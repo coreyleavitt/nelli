@@ -1088,6 +1088,21 @@ var expTaint {.compileTime.}: int
 
 const expansionDepthCap = 16
 
+proc indexNested(n: NimNode; module: string; ix: var ExpIndex) =
+  ## A template or macro defined inside a template's or macro's body is
+  ## defined where that is instantiated: the module's own scope, or an
+  ## importer's. It is indexed as the module's, and as exported (the
+  ## over-approximation: whether `*` is written is not told here).
+  if n.kind in {nnkTemplateDef, nnkMacroDef} and n.len >= 7:
+    let nm = nimIdentNormalize(routineNameOf(n[0]))
+    if nm.len == 0:
+      if ix.unknown.len == 0:
+        ix.unknown = "a definition whose name the scan cannot read: `" &
+                     n[0].repr & "`"
+    else:
+      ix.defs.mgetOrPut(nm, @[]).add (node: n, exported: true, module: module)
+  for c in n: indexNested(c, module, ix)
+
 proc indexWalk(n: NimNode; module, fromFile: string; including: var seq[string];
                ix: var ExpIndex) =
   case n.kind
@@ -1109,6 +1124,7 @@ proc indexWalk(n: NimNode; module, fromFile: string; including: var seq[string];
       else:
         ix.defs.mgetOrPut(nm, @[]).add (node: n,
           exported: n[0].kind == nnkPostfix, module: module)
+      indexNested(n[6], module, ix)
   of nnkIncludeStmt:
     let env = compileTimeEnv()
     for c in n:
@@ -1200,14 +1216,17 @@ proc scopeDefs(modRaw, name: string; acc: var seq[ExpDef]; why: var string) =
   for t in ix.imports:
     exportedDefsOf(t, name, acc, why, seen)
 
-proc expansionVerdict(modRaw, name: string; depth: int): string =
+proc expansionVerdict(modRaw, root, name: string; depth: int): string =
   ## "" or why the template or macro `name`, as a module `modRaw` sees it,
   ## may push a check option where it expands: a macro (its expansion is not
   ## read), a template whose text holds a check pragma, or one that calls such
-  ## a template or macro, each callee resolved in the scope of the module that
-  ## defines the caller. A name no user module in scope defines is the
-  ## toolchain's (none pushes, int6-w2), where every module in scope was read.
-  let vkey = normalPath(modRaw) & "|" & name
+  ## a template or macro. A callee is resolved in the scope of the module that
+  ## defines the caller AND in that of `root`, the module the outermost
+  ## template is instantiated in: a name the template's module does not
+  ## declare binds at the instantiation. A name no user module in scope
+  ## defines is the toolchain's (none pushes, int6-w2), where every module in
+  ## scope was read.
+  let vkey = normalPath(modRaw) & "|" & normalPath(root) & "|" & name
   if vkey in expVerdicts: return expVerdicts[vkey]
   if vkey in expActive:
     inc expTaint          # a cycle: the others on it are judged on their own
@@ -1218,6 +1237,8 @@ proc expansionVerdict(modRaw, name: string; depth: int): string =
   var defs: seq[ExpDef]
   var why = ""
   scopeDefs(modRaw, name, defs, why)
+  if why.len == 0 and normalPath(root) != normalPath(modRaw):
+    scopeDefs(root, name, defs, why)
   if why.len > 0:
     result = "a name the scan cannot resolve (" & why & ")"
     expVerdicts[vkey] = result
@@ -1249,7 +1270,7 @@ proc expansionVerdict(modRaw, name: string; depth: int): string =
         for c in n: gather(c, acc)
       gather(d.node[6], names)
       for nm in names:
-        let inner = expansionVerdict(d.module, nm, depth + 1)
+        let inner = expansionVerdict(d.module, root, nm, depth + 1)
         if inner.len > 0:
           result = "a template that expands `" & nm & "`, " & inner
           break judge
@@ -1285,7 +1306,7 @@ proc moduleLevelExpansionHost(file, root: string; ast, def: NimNode;
              "` (line " & $h.first & "), "
     if callee.len == 0:
       return at & "whose callee is not a name the scan reads"
-    let why = expansionVerdict(root, callee, 0)
+    let why = expansionVerdict(root, root, callee, 0)
     if why.len > 0:
       return at & "which is " & why & ": it takes that push's where it " &
              "stands, which the scan of the module's statements does not read"

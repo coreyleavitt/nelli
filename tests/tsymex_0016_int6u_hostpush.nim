@@ -31,6 +31,11 @@ import ./int6tlib/s0016_int6u_transx
 import ./int6tlib/s0016_int6u_zinc
 import ./int6tlib/s0016_int6u_zrev
 import ./int6tlib/s0016_int6u_deep
+import ./int6tlib/s0016_int6u_latelib
+import ./int6tlib/s0016_int6u_latehook
+import ./int6tlib/s0016_int6u_exprlib
+import ./int6tlib/s0016_int6u_tdeft
+import ./int6tlib/s0016_int6u_cap
 
 type R = range[0 .. 10]
 
@@ -118,6 +123,29 @@ deepT0:
 proc outerDeepTop(v: int) =
   if innerDeepTop(v) == 300: symexTarget("hit")
 
+# CR4-H1, round 3 review: a template's helpers bind where it is instantiated.
+aliasOff:
+  proc innerLateTop(w: int): int = int(R(w))
+proc outerLateTop(v: int) =
+  if innerLateTop(v) == 300: symexTarget("hit")
+
+# A template that defines the pushing template.
+defHelpers()
+pushyT:
+  proc innerTdefTop(w: int): int = int(R(w))
+proc outerTdefTop(v: int) =
+  if innerTdefTop(v) == 300: symexTarget("hit")
+
+# A pushing template named as a value in a template's body.
+viaExpr:
+  proc innerExprTop(w: int): int = int(R(w))
+proc outerExprTop(v: int) =
+  if innerExprTop(v) == 300: symexTarget("hit")
+
+# A chain read first from inside another (past the read depth), then directly.
+capB0(outerCapBTop): acc = acc + 7
+capA0(outerCapATop): acc = acc + 7
+
 proc innerNoCallTop(w: int): int = int(R(w))
 proc outerNoCallTop(v: int) =
   if innerNoCallTop(v) == 300: symexTarget("hit")
@@ -198,6 +226,32 @@ suite "int6-u: a routine at the module's level inside a template's or macro's pu
     check native(outerDeepTop(300)) == "hit"
     pinDecline(outerDeepTop, sk, feCheckOption, needle = "declared inside")
 
+  test "a callee the template binds at its instantiation site":
+    check native(outerLateTop(300)) == "hit"
+    pinDecline(outerLateTop, sk, feCheckOption, needle = "declared inside")
+
+  test "a template that defines the pushing template":
+    check native(outerTdefTop(300)) == "hit"
+    pinDecline(outerTdefTop, sk, feCheckOption, needle = "declared inside")
+
+  test "a pushing template named as a value, not called":
+    check native(outerExprTop(300)) == "hit"
+    pinDecline(outerExprTop, sk, feCheckOption, needle = "declared inside")
+
+  test "a chain past the read depth from deep inside another declines":
+    check native(outerCapBTop(7)) == "hit"
+    pinDecline(outerCapBTop, sk, feCheckOption, needle = "nests deeper")
+
+  test "the same chain read directly is read, not declined":
+    check native(outerCapATop(7)) == "hit"
+    let r = symexFind(outerCapATop, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxSat
+    check r.trusted
+    var ks: set[SymexErrorKind]
+    for e in r.errors: ks.incl e.kind
+    check feCheckOption notin ks
+
   test "the walker version carries the round-3 scope index (floor)":
     check parseInt(symexWalkerVersion) >= 489
 
@@ -237,3 +291,6 @@ suite "int6-u: walker version":
 
   test "walker version floor >= 492 (a template's product is not declined)":
     check parseInt(symexWalkerVersion) >= 492
+
+  test "walker version floor >= 493 (late-bound callees, value idents, cap verdicts)":
+    check parseInt(symexWalkerVersion) >= 493

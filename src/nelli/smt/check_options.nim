@@ -1260,11 +1260,10 @@ proc expansionVerdict(modRaw, root, name: string; depth: int): string =
         of nnkCall, nnkCommand, nnkCallStrLit: nm = calleeName(n)
         of nnkInfix, nnkPrefix, nnkPostfix:
           if n.len > 0: nm = nimIdentNormalize(nameOf(n[0]))
-        of nnkStmtList:
-          for c in n:
-            if c.kind in {nnkIdent, nnkDotExpr}:
-              let b = calleeName(c)
-              if b.len > 0 and b notin acc: acc.add b
+        of nnkIdent, nnkDotExpr:
+          # Any identifier may name a template (`discard hookOn`, an
+          # argument, a value); one that names none resolves to nothing.
+          nm = calleeName(n)
         else: discard
         if nm.len > 0 and nm notin acc: acc.add nm
         for c in n: gather(c, acc)

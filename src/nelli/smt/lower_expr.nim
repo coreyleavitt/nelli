@@ -3722,9 +3722,10 @@ proc maskedSeqData*(ctx: Z3Context; data: Z3AnyAst; len: Z3Int;
   let mask = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw, cuint(1),
     cast[ptr UncheckedArray[RawZ3App]](addr bound[0]), inRange.raw))
   # Each raw term is wrapped (owned) before the next API call.
-  let dsort = ctx.checkErr Z3_get_array_sort_domain(ctx.raw,
-    sortOfRaw(ctx, data.raw))
-  let blank = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw, dsort, dflt.raw))
+  # The domain sort is read inside the call that consumes it, never held.
+  let blank = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw,
+    ctx.checkErr Z3_get_array_sort_domain(ctx.raw, sortOfRaw(ctx, data.raw)),
+    dflt.raw))
   # `ite`'s declaration at the element sort, read off an `ite` term of it.
   let proto = wrap[Z3AnyAst](ctx, checkedIte(ctx, inRange.raw, dflt.raw, dflt.raw))
   let decl = ctx.checkErr Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, proto.raw))

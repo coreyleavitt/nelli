@@ -1077,6 +1077,7 @@ type ExpIndex = object
   unknown: string                       ## why the module's text is not read whole
   defs: Table[string, seq[ExpDef]]      ## per `nimIdentNormalize`d name
   imports: seq[string]                  ## what it imports, as `CompileEvent.targets`
+  topCalls: seq[string]                 ## callees of its module-level calls, normalized
 
 var expIndexCache {.compileTime.}: Table[string, ExpIndex]
 var expVerdicts {.compileTime.}: Table[string, string]
@@ -1130,6 +1131,11 @@ proc indexWalk(n: NimNode; module, fromFile: string; including: var seq[string];
         ix.defs.mgetOrPut(nm, @[]).add (node: n,
           exported: n[0].kind == nnkPostfix, module: module)
       indexNested(n[6], module, ix)
+  of nnkCall, nnkCommand, nnkCallStrLit, nnkIdent, nnkDotExpr:
+    # A module-level call may instantiate a template that defines templates
+    # (or run a macro that defines anything), into this module's scope.
+    let b = calleeName(n)
+    if b.len > 0 and b notin ix.topCalls: ix.topCalls.add b
   of nnkIncludeStmt:
     let env = compileTimeEnv()
     for c in n:
@@ -1183,6 +1189,19 @@ proc expTargetPath(t: string; why: var string): string =
   if isOwnRuntime(normalPath(path)) or isOwnSource(path): return ""
   path
 
+type ExpInjected = object
+  why: string                           ## a top-level call that may define anything
+  defs: Table[string, seq[ExpDef]]      ## templates and macros module-level calls define
+
+var expInjCache {.compileTime.}: Table[string, ExpInjected]
+var expInjActive {.compileTime.}: seq[string]
+
+proc injectedOf(raw: string): ExpInjected
+
+proc collectNestedDefs(n: NimNode; acc: var seq[NimNode]) =
+  if n.kind in {nnkTemplateDef, nnkMacroDef} and n.len >= 7: acc.add n
+  for c in n: collectNestedDefs(c, acc)
+
 proc exportedDefsOf(target, name: string; acc: var seq[ExpDef];
                     why: var string; seen: var seq[string]) =
   ## What the module `target` hands an importer under `name`: its exported
@@ -1204,10 +1223,63 @@ proc exportedDefsOf(target, name: string; acc: var seq[ExpDef];
     why = "`" & path.extractFilename & "` re-exports `" & name &
           "` from a module the scan does not place"
     return
+  var found = false
   for e in ix.defs.getOrDefault(name):
-    if e.exported: acc.add e
+    if e.exported: acc.add e; found = true
+  let inj = injectedOf(path)
+  for e in inj.defs.getOrDefault(name):
+    acc.add e; found = true
+  if not found and inj.why.len > 0:
+    why = "`" & path.extractFilename & "` may define `" & name & "`: " & inj.why
+    return
   for rt in d.reexports:
     exportedDefsOf(rt, name, acc, why, seen)
+
+proc injectedOf(raw: string): ExpInjected =
+  ## What the module-level calls of the module at `raw` define in its scope:
+  ## the templates and macros a called template's body defines, named as the
+  ## module's own exports (the over-approximation `indexNested` makes); and,
+  ## where a call is to a macro or cannot be resolved, why the module's scope
+  ## holds names its index does not. Resolved in the module's own scope.
+  let key = normalPath(raw)
+  if key in expInjCache: return expInjCache[key]
+  if key in expInjActive: return        # an import cycle: judged by the others
+  let ix = expIndexOf(raw)
+  if ix.unknown.len == 0 and ix.topCalls.len > 0:
+    expInjActive.add key
+    for c in ix.topCalls:
+      var cand: seq[ExpDef]
+      var w = ""
+      cand.add ix.defs.getOrDefault(c)
+      var seen = @[key]
+      for t in ix.imports: exportedDefsOf(t, c, cand, w, seen)
+      if w.len > 0:
+        if result.why.len == 0:
+          result.why = "its call of `" & c & "` cannot be resolved (" & w & ")"
+        continue
+      for e in cand:
+        if e.node.kind == nnkMacroDef:
+          # A macro's output is not read; one whose text can build a
+          # definition (it names a template or a macro, or parses source) may
+          # define one here. A wrapper macro that does not is no injection.
+          let body = e.node[6].repr.toLowerAscii
+          var builds = false
+          for mk in ["template", "macro", "parsestmt", "parseexpr", "getast",
+                     "staticread", "evalmacro"]:
+            if mk in body: builds = true
+          if builds and result.why.len == 0:
+            result.why = "it calls the macro `" & c & "` at its module " &
+                         "level, whose text can build a definition"
+        else:
+          var nested: seq[NimNode]
+          collectNestedDefs(e.node[6], nested)
+          for nd in nested:
+            let nm = nimIdentNormalize(routineNameOf(nd[0]))
+            if nm.len > 0:
+              result.defs.mgetOrPut(nm, @[]).add (node: nd, exported: true,
+                                                  module: e.module)
+    discard expInjActive.pop()
+  expInjCache[key] = result
 
 proc scopeDefs(modRaw, name: string; acc: var seq[ExpDef]; why: var string) =
   ## The templates and macros named `name` that a call in the module `modRaw`
@@ -1216,7 +1288,13 @@ proc scopeDefs(modRaw, name: string; acc: var seq[ExpDef]; why: var string) =
   if ix.unknown.len > 0:
     why = "`" & modRaw.extractFilename & "` is not read whole: " & ix.unknown
     return
-  acc.add ix.defs.getOrDefault(name)
+  let own = ix.defs.getOrDefault(name)
+  acc.add own
+  let inj = injectedOf(modRaw)
+  acc.add inj.defs.getOrDefault(name)
+  if own.len == 0 and inj.defs.getOrDefault(name).len == 0 and inj.why.len > 0:
+    why = "`" & modRaw.extractFilename & "` may define `" & name & "`: " & inj.why
+    return
   var seen = @[normalPath(modRaw)]
   for t in ix.imports:
     exportedDefsOf(t, name, acc, why, seen)

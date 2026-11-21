@@ -35,6 +35,7 @@ import ./int6tlib/s0016_int6u_latelib
 import ./int6tlib/s0016_int6u_latehook
 import ./int6tlib/s0016_int6u_exprlib
 import ./int6tlib/s0016_int6u_tdeft
+import ./int6tlib/s0016_int6u_injx
 import ./int6tlib/s0016_int6u_cap
 
 type R = range[0 .. 10]
@@ -136,6 +137,12 @@ pushyT:
 proc outerTdefTop(v: int) =
   if innerTdefTop(v) == 300: symexTarget("hit")
 
+# The pushing template is injected by a module this one does not import.
+pushyInj:
+  proc innerInjTop(w: int): int = int(R(w))
+proc outerInjTop(v: int) =
+  if innerInjTop(v) == 300: symexTarget("hit")
+
 # A pushing template named as a value in a template's body.
 viaExpr:
   proc innerExprTop(w: int): int = int(R(w))
@@ -233,6 +240,10 @@ suite "int6-u: a routine at the module's level inside a template's or macro's pu
   test "a template that defines the pushing template":
     check native(outerTdefTop(300)) == "hit"
     pinDecline(outerTdefTop, sk, feCheckOption, needle = "declared inside")
+
+  test "a pushing template a template defines in an imported module":
+    check native(outerInjTop(300)) == "hit"
+    pinDecline(outerInjTop, sk, feCheckOption, needle = "declared inside")
 
   test "a pushing template named as a value, not called":
     check native(outerExprTop(300)) == "hit"

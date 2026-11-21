@@ -1612,7 +1612,11 @@ const renderAsChoicesVersion* = "12"
   ##   of an expansion as a candidate callee, and keeps a verdict decided by
   ##   the read depth for that depth only. A routine under a late-bound or
   ##   nested pushing template changes from a walk to a decline; a chain
-  ##   once read too deep is read when reached shallower. No key bytes change.
+  ##   once read too deep is read when reached shallower; a module that
+  ##   instantiates a template-defining template at its module level exports
+  ##   the templates it defines (a module-level call of a macro whose text can
+  ##   build a definition fails closed for names the module does not hold).
+  ##   No key bytes change.
 
 const symexWalkerVersion* = "493"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own

@@ -4,9 +4,9 @@
 # measured on linux-c; a full run on that row holds the figure to its floor
 # (above it fails until the floor is raised); other rows are held only at or
 # above it. A changed exact-row count must be re-measured.
-typeclass	36	37
-typeop	31	33
-pragma	146	153
+typeclass	37	37
+typeop	33	33
+pragma	147	153
 magic	140	143
 stdlib	29	33
 build	11	13

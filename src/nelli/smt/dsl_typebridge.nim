@@ -107,6 +107,32 @@ const procValueSymKinds* = {nskProc, nskFunc}
   ## RFC-0005 S8bn (item 6). The routines a proc-typed value (a proc field's
   ## assignment, `dsl_parser.pfProcSym`) can name directly.
 
+type SymSet* = object
+  ## Symbol-identity membership in O(1) expected. A symbol has no hash of its
+  ## own (`signatureHash` is type-derived, so two same-typed locals collide),
+  ## so the buckets are keyed on spelling and declaration site, and a hit in
+  ## a bucket is confirmed with `==` (symbol identity for `nnkSym`): identity
+  ## decides, the key only narrows. Equal symbols have equal keys, so no
+  ## member is missed. RFC-0016 INT-71: a routine's reach can be the whole of
+  ## an imported library, and a linear scan of a seq of thousands, once per
+  ## name read, exceeded the compile-time VM's iteration limit.
+  buckets: Table[string, seq[NimNode]]
+
+proc symBucket(n: NimNode): string = n.strVal & "@" & n.lineInfo
+
+proc symHas*(s: SymSet; n: NimNode): bool =
+  let k = symBucket(n)
+  if k notin s.buckets: return false
+  for m in s.buckets[k]:
+    if m == n: return true
+  false
+
+proc symIncl*(s: var SymSet; n: NimNode): bool =
+  ## True when `n` was not a member (and now is).
+  if symHas(s, n): return false
+  s.buckets.mgetOrPut(symBucket(n), @[]).add n
+  true
+
 proc isUserRoutine*(sym: NimNode): bool =
   ## RFC-0005 S8c. True iff `sym` resolves to a routine declared OUTSIDE the
   ## stdlib -- the SUT's own procs, a nimble package's, nelli's. Such a call

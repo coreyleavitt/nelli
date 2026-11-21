@@ -9256,30 +9256,34 @@ proc calleeOuterSyms*(calleeSym: NimNode): seq[NimNode] =
   ## its body names (a call, or the routine passed on as a value). A
   ## lambda built inside the body is part of it, so its globals are found
   ## too. Symbol identity throughout.
+  ## RFC-0016 INT-71: the reach of a routine can be the whole of an imported
+  ## library (an open choice of `[]` names every overload in scope), so the
+  ## visited sets are `SymSet`s: a linear scan of a seq of thousands, once per
+  ## name read, exceeded the VM's iteration limit at compile time.
   var work: seq[NimNode]
-  var seenR: seq[NimNode]
+  var seenR: SymSet
+  var accSet: SymSet
   if calleeSym.kind == nnkSym: work.add calleeSym
   var acc: seq[NimNode]
   proc scan(n: NimNode; acc, work: var seq[NimNode]) =
     if n == nil: return
     if n.kind == nnkSym:
       if isModuleGlobal(n):
-        if not containsSym(acc, n): acc.add n
+        if symIncl(accSet, n): acc.add n
       elif isUserRoutine(n):
-        work.add n
+        if not symHas(seenR, n): work.add n
       return
     for c in n: scan(c, acc, work)
   var i = 0
   while i < work.len:
     let r = work[i]
     inc i
-    if containsSym(seenR, r): continue
-    seenR.add r
+    if not symIncl(seenR, r): continue
     let impl = resolveRoutineImpl(r)
     if impl == nil or impl.len < 7: continue
     if isNestedRoutine(r):
       for s in nestedCaptureSyms(impl):
-        if not containsSym(acc, s): acc.add s
+        if symIncl(accSet, s): acc.add s
     scan(body(impl), acc, work)
   acc
 

@@ -77,6 +77,20 @@ proc serialise(n: NimNode; s: var string; refs: var seq[NimNode]) =
     leaf(s, n.strVal & '/' & $n.symKind)
     if isUserRoutine(n): refs.add n
   of nnkCommentStmt, nnkEmpty, nnkNilLit, nnkNone, nnkType: discard
+  of nnkIdentDefs:
+    # RFC-0016 INT-71. The type slot is text the digest keys, but runs
+    # nothing: a template's `var x: seq[int]` keeps `seq[int]` there as a
+    # bracket over the open choice of every `[]` in scope at the template's
+    # definition, and collecting those as callees walked a whole imported
+    # library (thousands of routines) into the key. Its names are keyed, its
+    # routines are not collected.
+    s.add $n.len & '('
+    for i, c in n:
+      if i == n.len - 2:
+        var typeRefs: seq[NimNode]
+        serialise(c, s, typeRefs)
+      else: serialise(c, s, refs)
+    s.add ')'
   else:
     s.add $n.len & '('
     for c in n: serialise(c, s, refs)
@@ -135,18 +149,13 @@ proc implKey*(fn: NimNode): ImplKey =
   block:
     var s: string
     serialise(root[6], s, work)   # only for what it names
-  var seen: seq[NimNode] = @[fn]
+  var seen: SymSet
+  discard symIncl(seen, fn)
   var i = 0
   while i < work.len:
     let r = work[i]
     inc i
-    var dup = false
-    for x in seen:
-      if x == r:
-        dup = true
-        break
-    if dup: continue
-    seen.add r
+    if not symIncl(seen, r): continue
     if isOwnRuntime(r): continue
     let impl = r.getImpl
     if impl.kind notin RoutineNodes: continue

@@ -1088,6 +1088,11 @@ var expTaint {.compileTime.}: int
 
 const expansionDepthCap = 16
 
+var expCapHits {.compileTime.}: int
+var expCapVerdicts {.compileTime.}: Table[string, string]
+  ## A verdict that rests on the read depth holds for the depth it was reached
+  ## at only: keyed by it, never taken for the callee's own.
+
 proc indexNested(n: NimNode; module: string; ix: var ExpIndex) =
   ## A template or macro defined inside a template's or macro's body is
   ## defined where that is instantiated: the module's own scope, or an
@@ -1228,11 +1233,14 @@ proc expansionVerdict(modRaw, root, name: string; depth: int): string =
   ## scope was read.
   let vkey = normalPath(modRaw) & "|" & normalPath(root) & "|" & name
   if vkey in expVerdicts: return expVerdicts[vkey]
+  let ckey = vkey & "@" & $depth
+  if ckey in expCapVerdicts: return expCapVerdicts[ckey]
   if vkey in expActive:
     inc expTaint          # a cycle: the others on it are judged on their own
     return
   if depth > expansionDepthCap:
     inc expTaint
+    inc expCapHits
     return "a template whose expansion nests deeper than the scan reads"
   var defs: seq[ExpDef]
   var why = ""
@@ -1245,6 +1253,7 @@ proc expansionVerdict(modRaw, root, name: string; depth: int): string =
     return
   expActive.add vkey
   let t0 = expTaint
+  let c0 = expCapHits
   block judge:
     for d in defs:
       if d.node.kind == nnkMacroDef:
@@ -1274,7 +1283,12 @@ proc expansionVerdict(modRaw, root, name: string; depth: int): string =
           result = "a template that expands `" & nm & "`, " & inner
           break judge
   discard expActive.pop()
-  if result.len > 0 or expTaint == t0: expVerdicts[vkey] = result
+  if expCapHits != c0:
+    # The depth cap decided some part of it: not the callee's verdict at
+    # another depth. Kept for this depth, so a fan-out is judged once.
+    if result.len > 0: expCapVerdicts[ckey] = result
+  elif result.len > 0 or expTaint == t0:
+    expVerdicts[vkey] = result
 
 proc moduleLevelExpansionHost(file, root: string; ast, def: NimNode;
                               line: int): string =

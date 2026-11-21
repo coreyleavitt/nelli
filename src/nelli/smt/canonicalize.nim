@@ -1605,8 +1605,16 @@ const renderAsChoicesVersion* = "12"
   ##   for being unplaceable; each call spanning its line is judged by the
   ##   callee's expansion, which declines only when it may push. Verdicts of
   ##   such routines change from a decline to a walk. No key bytes change.
+  ## - RFC-0016 code review round 3 (492->493): the module-level expansion
+  ##   read resolves each callee in the defining module's scope and in the
+  ##   instantiating module's (a name a template does not declare binds
+  ##   there), indexes templates a template defines, takes every identifier
+  ##   of an expansion as a candidate callee, and keeps a verdict decided by
+  ##   the read depth for that depth only. A routine under a late-bound or
+  ##   nested pushing template changes from a walk to a decline; a chain
+  ##   once read too deep is read when reached shallower. No key bytes change.
 
-const symexWalkerVersion* = "492"
+const symexWalkerVersion* = "493"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

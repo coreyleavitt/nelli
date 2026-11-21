@@ -1881,6 +1881,9 @@ task test, "Run the test suite":
             # RFC-0016 W4 perf: a replay candidate's tail is walked when a
             # replay confirms it, and only then.
             "tsymex_0016_w4perf_demandtail",
+            # RFC-0016 W4 perf: an infeasible IndexDefect raise side is dropped
+            # by the bounded pre-check (the search count is pinned).
+            "tsymex_0016_w4perf_idxraise",
             # RFC-0016 0.10.0 review H2: the tail walk keeps a noinit read's kind.
             "tsymex_0016_cr2_h2_noinit_tail",
             # RFC-0016 0.10.0 review H3: modelPins pins no opaque-call havoc epoch.

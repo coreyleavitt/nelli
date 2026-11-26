@@ -1797,6 +1797,50 @@ type ExpSite = tuple[file: string; line: int]
   ## A position of the text; `line` 0 for none.
 
 proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
+                     rootScope: ExpScope; site: ExpSite; depth: int): string
+
+const expNoEntryKinds = {nnkStmtList, nnkStmtListExpr, nnkWhenStmt,
+                         nnkPragmaBlock, nnkImportStmt, nnkImportExceptStmt,
+                         nnkFromStmt, nnkExportStmt, nnkExportExceptStmt,
+                         nnkIncludeStmt}
+  ## The kinds `expClassify` makes no entry of (it descends into them, or
+  ## they name imports alone): with the entry kinds below, the whole of
+  ## `NimNodeKind`.
+
+proc expJudgeEntryAt(at: string; h: ExpEntry; line: int; root: string;
+                     rootScope: ExpScope; site: ExpSite; depth: int;
+                     reached: var seq[string]): string =
+  ## "" or why the entry `h` of the module `root`, whose text spans `line`
+  ## of its file, may lie where an expansion pushes a check option around
+  ## that line, by the entry's kind: a routine of the text by its body
+  ## statements spanning the line (`expWithin`); a template's text by placing
+  ## its product (`expPlaceProduct`, `site` the product's name's position and
+  ## `depth` the placement's, of the innermost template whose text holds the
+  ## line); a macro's text declines; any other statement by its closure
+  ## (`expJudge`). `at` opens the message. Exhaustive over `NimNodeKind`: an
+  ## entry of a kind `expClassify` builds none of declines.
+  case h.node.kind
+  of expNoEntryKinds:
+    at & "a statement of a kind that is no entry (" & $h.node.kind & ")" &
+      expTail
+  of nnkMacroDef:
+    at & "a macro's text, whose expansion the scan does not read" & expTail
+  of nnkTemplateDef:
+    let inner = expInnermostDef(h.node, line)
+    if inner.kind == nnkMacroDef:
+      return at & "in `" & expStatementAt(inner) & "` (line " &
+             $inner.lineInfoObj.line & "), a macro's text, whose " &
+             "expansion the scan does not read" & expTail
+    let tn = nimIdentNormalize(routineNameOf(inner[0]))
+    expPlaceProduct(at, tn, h, root, rootScope, site, depth)
+  of expRoutineKinds:
+    let w = expWithin(h.node, line, root, reached, stmt = false)
+    if w.len > 0: at & "in " & w & expTail else: ""
+  of expPlainKinds, nnkCall, nnkCommand, nnkCallStrLit:
+    let w = expJudge(h, root, reached)
+    if w.len > 0: at & "which " & w & expTail else: ""
+
+proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
                      rootScope: ExpScope; site: ExpSite; depth: int): string =
   ## RFC-0016 CR4-H1 round 8. "" or why the routine that is the product of
   ## the template `tn`, whose definition is the entry `tdef` (its text spans
@@ -1837,25 +1881,12 @@ proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
       if h.first > site.line or site.line > h.last: continue
       let hat = at & "a template instantiated inside `" &
                 expStatementAt(h.node) & "` (line " & $h.first & "), "
-      case h.node.kind
-      of nnkMacroDef:
-        return hat & "a macro's text, whose expansion the scan does not read" &
-               expTail
-      of nnkTemplateDef:
-        let inner = expInnermostDef(h.node, site.line)
-        if inner.kind == nnkMacroDef:
-          return hat & "in `" & expStatementAt(inner) & "` (line " &
-                 $inner.lineInfoObj.line & "), a macro's text, whose " &
-                 "expansion the scan does not read" & expTail
-        let hn = nimIdentNormalize(routineNameOf(inner[0]))
-        return expPlaceProduct(hat, hn, h, root, rootScope, (file: "", line: 0),
-                               depth + 1)
-      of expRoutineKinds:
-        let w = expWithin(h.node, site.line, root, reached, stmt = false)
-        if w.len > 0: return hat & "in " & w & expTail
-      else:
-        let w = expJudge(h, root, reached)
-        if w.len > 0: return hat & "which " & w & expTail
+      # A site inside another template's text makes the routine that
+      # template's product too, placed as its own (coarsely: the name's
+      # position tells nothing there).
+      let w = expJudgeEntryAt(hat, h, site.line, root, rootScope,
+                              (file: "", line: 0), depth + 1, reached)
+      if w.len > 0: return w
       inc judged
     if tn notin reached:
       return at & "a template its name's position (line " & $site.line &
@@ -1887,20 +1918,14 @@ proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
     inc sites
     for h in rootScope.entries:
       if h.file != s.file or h.first > s.first or s.first > h.last or
-         h.node == s.node or h.node.kind in {nnkTemplateDef, nnkMacroDef}:
+         h.node == s.node:
         continue
       var reached: seq[string]
-      let why =
-        if h.node.kind in expRoutineKinds:
-          let w = expWithin(h.node, s.first, root, reached, stmt = false)
-          if w.len > 0: "in " & w else: ""
-        else:
-          let w = expJudge(h, root, reached)
-          if w.len > 0: "which " & w else: ""
-      if why.len > 0:
-        return at & "a template instantiated inside `" &
-               expStatementAt(h.node) & "` (line " & $h.first & "), " &
-               why & expTail
+      let hat = at & "a template instantiated inside `" &
+                expStatementAt(h.node) & "` (line " & $h.first & "), "
+      let why = expJudgeEntryAt(hat, h, s.first, root, rootScope,
+                                (file: "", line: 0), depth + 1, reached)
+      if why.len > 0: return why
   if sites == 0:
     return at & "a template no statement of `" & root.extractFilename &
            "` is read to instantiate: its position is not in the text"
@@ -1920,31 +1945,14 @@ proc moduleLevelExpansionHost(file, root: string; def: NimNode;
     let at = "it is declared inside `" & expStatementAt(e.node) & "` (line " &
              $e.first & "), "
     var reached: seq[string]
-    case e.node.kind
-    of expRoutineKinds:
-      # A routine of the text: the one written at `line` is lexically inside
-      # it and takes its placement (every other entry spanning it spans the
-      # host, and is judged here too); the host's text around it is judged
-      # statement by statement (`expWithin`).
-      let why = expWithin(e.node, line, root, reached, stmt = false)
-      if why.len > 0: return at & "in " & why & expTail
-    of nnkMacroDef:
-      return at & "a macro's text, whose expansion the scan does not read" &
-             expTail
-    of nnkTemplateDef:
-      # The template's product (`expPlaceProduct`), of the innermost template
-      # whose text holds its line.
-      let inner = expInnermostDef(e.node, line)
-      if inner.kind == nnkMacroDef:
-        return at & "in `" & expStatementAt(inner) & "` (line " &
-               $inner.lineInfoObj.line & "), a macro's text, whose " &
-               "expansion the scan does not read" & expTail
-      let tn = nimIdentNormalize(routineNameOf(inner[0]))
-      let why = expPlaceProduct(at, tn, e, root, rootScope, site, 0)
-      if why.len > 0: return why
-    else:
-      let why = expJudge(e, root, reached)
-      if why.len > 0: return at & "which " & why & expTail
+    # By the entry's kind (`expJudgeEntryAt`): a routine of the text hosts
+    # the one written at `line`, which takes its placement (every other entry
+    # spanning it spans the host, and is judged here too), its text around
+    # the line judged statement by statement; a template's text makes it the
+    # template's product, placed by `site`; a macro's text declines; any
+    # other statement is judged by its closure.
+    let why = expJudgeEntryAt(at, e, line, root, rootScope, site, 0, reached)
+    if why.len > 0: return why
   if def == nil and spanned == 0:
     return "its definition is not in the text of `" & file.extractFilename &
            "` at line " & $line & ", and no statement there spans it: it is " &

@@ -1423,7 +1423,7 @@ proc expClosure(name, modRaw, root: string; depth: int): ExpVerdict =
     expVerdicts[vkey] = result
 
 proc expPeel(n: NimNode; module, fromFile: string;
-             including: var seq[string]; sc: var ExpScope)
+             including: var seq[string]; sc: var ExpScope; blocks = false)
 
 proc expClassify(n: NimNode; module, fromFile: string;
                  including: var seq[string]; sc: var ExpScope; spine: bool) =
@@ -1540,22 +1540,30 @@ proc expClassify(n: NimNode; module, fromFile: string;
     expPeel(n, module, fromFile, including, sc)
 
 proc expPeel(n: NimNode; module, fromFile: string;
-             including: var seq[string]; sc: var ExpScope) =
+             including: var seq[string]; sc: var ExpScope; blocks = false) =
   ## The trusted toolchain blocks (`expTrustedBlock`) nested under the entry
-  ## `n` (a `suite` inside a `block:`, a `test` inside that), at any depth
-  ## short of a definition's body: each is classified in its own, unread
-  ## placement, exactly as at the module's level, so its statements span the
-  ## routines in it and nothing it holds is the enclosing statement's
-  ## (`expIdents` leaves the same blocks out). `n`'s own blocks are the
-  ## caller's.
+  ## `n` (a `suite` inside a `block:`, a `test` inside a call block inside
+  ## that, one in a routine's body), at any depth: each is classified in its
+  ## own, unread placement, exactly as at the module's level, so its
+  ## statements span the routines in it and nothing it holds is the
+  ## enclosing statement's. The traversal is `expIdents`'s, node for node
+  ## (`blocks` as there): every block `expIdents` leaves out of an entry's
+  ## identifiers is classified here, so none is judged by nobody (R6-1).
+  ## `n`'s own blocks, at the entry itself, are the caller's.
+  if n.kind in {nnkIdent, nnkSym, nnkAccQuoted}: return
+  if n.kind in expOwnKinds:
+    if n.len > 4:
+      expPeel(n[4], module, fromFile, including, sc, blocks = true)
+    return
+  let trusted = blocks and expTrustedBlock(module, n)
+  if trusted:
+    for b in expCallBlocks(n):
+      expClassify(b, module, fromFile, including, sc, spine = false)
+  let own = (not blocks and n.kind in {nnkCall, nnkCommand, nnkCallStrLit}) or
+            trusted
   for c in n:
-    if c.kind in expOwnKinds: continue
-    if c.kind in {nnkStmtList, nnkDo} and
-       n.kind in {nnkCall, nnkCommand, nnkCallStrLit}: continue
-    if expTrustedBlock(module, c):
-      for b in expCallBlocks(c):
-        expClassify(b, module, fromFile, including, sc, spine = false)
-    expPeel(c, module, fromFile, including, sc)
+    if own and c.kind in {nnkStmtList, nnkDo}: continue
+    expPeel(c, module, fromFile, including, sc, blocks = true)
 
 proc expScopeOf(raw: string): ExpScope =
   ## The scope of the module at `raw`, built once per compile: a fixpoint

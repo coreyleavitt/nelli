@@ -80,6 +80,22 @@ block:
   proc outerPB(v: int) =
     if innerPB(v) == 300: symexTarget("hit")
 
+# R6-1: a trusted block (`suite`, `test`) nested below a call block that is
+# itself nested below a module-level plain statement. The spanning `block:`
+# leaves the trusted blocks out of its identifiers, so they must be peeled
+# into entries of their own at that depth, and the pushing `rangeOff` in the
+# `test` judged there.
+block:
+  wrapIt:
+    suite "r6a":
+      test "a trusted block under a call block under a plain statement":
+        rangeOff:
+          proc innerP(w: int): int = int(R(w))
+        proc outerP(v: int) =
+          if innerP(v) == 300: symexTarget("hit")
+        check native(outerP(300)) == "hit"
+        pinDecline(outerP, sk, feCheckOption, needle = "pushes check options")
+
 # R5-1: a pushing template defined inside a `suite` block, used there.
 suite "r5a":
   template lpush(body: untyped) =
@@ -114,3 +130,6 @@ suite "r5a":
 
   test "walker version floor >= 495 (every definition in the text is the scope's)":
     check parseInt(symexWalkerVersion) >= 495
+
+  test "walker version floor >= 496 (a trusted block is peeled at any depth)":
+    check parseInt(symexWalkerVersion) >= 496

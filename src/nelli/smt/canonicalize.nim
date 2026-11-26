@@ -1644,8 +1644,14 @@ const renderAsChoicesVersion* = "12"
   ##   spell, is incomplete; a pragma block's pragma slot is an entry. A
   ##   routine under a block-local, nested or untrusted-block pushing
   ##   template changes from a walk to a decline. No key bytes change.
+  ## - RFC-0016 code review round 7 (495->496): a trusted toolchain block
+  ##   (`suite`, `test`) nested at any depth below a module-level statement
+  ##   (under a call block, in a routine's body) is peeled into entries of its
+  ##   own, mirroring the spanning statement's identifiers, which leave it
+  ##   out. A routine under a pushing template inside such a block changes
+  ##   from a walk to a decline. No key bytes change.
 
-const symexWalkerVersion* = "495"
+const symexWalkerVersion* = "496"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

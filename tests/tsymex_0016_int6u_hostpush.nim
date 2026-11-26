@@ -313,3 +313,6 @@ suite "int6-u: walker version":
 
   test "walker version floor >= 494 (the structural, fail-closed expansion rule)":
     check parseInt(symexWalkerVersion) >= 494
+
+  test "walker version floor >= 495 (every definition in the text is the scope's)":
+    check parseInt(symexWalkerVersion) >= 495

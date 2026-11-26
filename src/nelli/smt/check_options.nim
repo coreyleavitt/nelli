@@ -1060,19 +1060,30 @@ proc typedPushingHost(impl: NimNode): string =
 # One model, a resolver over module scopes:
 #
 # * A module's SCOPE (`expScopeOf`) is its text classified by `defsWalk`'s
-#   partition: its template and macro definitions (an include's too, a
-#   definition nested in a definition's body too, as exported: whether `*` is
-#   written is not told at the instantiation), and every other statement
-#   with its line span, an ENTRY. A statement's identifiers (a definition's
-#   pragma slot alone: a macro pragma on a module-level routine may define
-#   anything beside it, where its statements are its own position's) are
-#   judged by their closures: every template reached injects the definitions its body
-#   holds into this scope (`viaTwo()` -> `defPush()` -> `template pushyR4`),
-#   so the scope is a fixpoint, rebuilt until no definition is added. The
-#   block of a call whose callee the scope finds is placed at the module's
-#   level and joins it (`wrapBlk: template pushyB* = ...`); a toolchain
-#   callee's block is not (its placement is its own, unread: unittest's
-#   `suite` opens a block).
+#   partition: every template and macro definition its text holds ANYWHERE
+#   (an include's, one nested in a definition's body, one inside a `suite`
+#   block, a `block:`, a routine's body: its visibility is over-approximated
+#   to the whole module, which can only add pushers and opacity; one nested
+#   in a body is exported, whether `*` is written is not told at the
+#   instantiation), and every other statement with its line span, an ENTRY
+#   (a pragma block's pragma slot is one, spanning the block). A statement's
+#   identifiers (a definition's pragma slot alone: a macro pragma on a
+#   module-level routine may define anything beside it, where its statements
+#   are its own position's; a call's own statement blocks left out, entries
+#   of their own, every block nested deeper kept, save a trusted toolchain
+#   block nested there, peeled into entries of its own) are judged by their
+#   closures: every template reached injects the definitions its body holds
+#   into this scope (`viaTwo()` -> `defPush()` -> `template pushyR4`), so the
+#   scope is a fixpoint, rebuilt until no definition is added (a statement
+#   not read whole by construction opens it once it settles: a callee an
+#   early round has not yet found is no verdict). The block of
+#   a call whose callee the scope finds is placed at the module's level and
+#   joins it (`wrapBlk: template pushyB* = ...`); the block of a toolchain
+#   block template trusted BY NAME (`expTrustedBlockCallees`: unittest's
+#   `suite` and `test`, which open a plain block) is its own, unread; the
+#   block of any other call no text in scope defines (a callee the scan
+#   cannot spell, a name not on the list) is not read: the call is
+#   incomplete.
 #
 # * A scope is OPEN when any of its statements expands a macro (its output is
 #   not read, so it may define anything), or a template whose closure is not
@@ -1127,6 +1138,8 @@ type ExpEntry = object
   node: NimNode
   spine: bool    ## placed at the module's scope (its level, or the block of
                  ## a call the scope resolves to a user template or macro)
+  why: string    ## "" or why the statement is not read whole by construction
+                 ## (a call block whose placement the scan does not read)
 
 type ExpScope = object
   open: string                       ## "" or why names no text defines may be the module's
@@ -1171,27 +1184,6 @@ const expPlainKinds = defsUnreadKinds - {nnkCall, nnkCommand, nnkCallStrLit}
   ## `defsWalk`'s unread kinds, the calls apart (`expClassify` opens their
   ## blocks): together with its other branches, the whole of `NimNodeKind`.
 
-proc expIdents(n: NimNode; acc: var seq[string]; blocks: bool) =
-  ## Every identifier `n` spells, `nimIdentNormalize`d, in order of first
-  ## sight: any one may name a template or a macro (a callee, a value, an
-  ## argument, a pragma). A quoted name the scan cannot spell is "" (judged
-  ## incomplete). With `blocks` false, a call's statement blocks are left out:
-  ## they are entries of their own (`expClassify`).
-  if n.kind in {nnkIdent, nnkSym}:
-    let s = nimIdentNormalize(n.strVal)
-    if s notin acc: acc.add s
-  elif n.kind == nnkAccQuoted:
-    let s = spelledName(n)
-    let k = if s.len == 0: "" else: nimIdentNormalize(s)
-    if k notin acc: acc.add k
-  elif n.kind in expOwnKinds:
-    if n.len > 4: expIdents(n[4], acc, blocks)
-  else:
-    let call = n.kind in {nnkCall, nnkCommand, nnkCallStrLit}
-    for c in n:
-      if call and not blocks and c.kind in {nnkStmtList, nnkDo}: continue
-      expIdents(c, acc, blocks)
-
 proc expParamNames(def: NimNode; acc: var seq[string]) =
   ## The formal and generic parameter names of a template or macro
   ## definition: bound to the arguments, they name no template of the scope.
@@ -1218,6 +1210,21 @@ proc expNestedDefs(n: NimNode; module: string; acc: var seq[ExpDef];
     else:
       acc.add (node: n, exported: true, module: module)
   for c in n: expNestedDefs(c, module, acc, why)
+
+proc expAddDef(sc: var ExpScope; d: ExpDef) =
+  ## `d` into the scope's definitions, once per node.
+  let nm = nimIdentNormalize(routineNameOf(d.node[0]))
+  for have in sc.defs.getOrDefault(nm):
+    if have.node == d.node: return
+  sc.defs.mgetOrPut(nm, @[]).add d
+
+const expTrustedBlockCallees = ["suite", "test"]
+  ## The toolchain's block templates whose block the scan leaves unplaced, by
+  ## name: unittest's `suite` and `test` open a plain block (which pushes
+  ## nothing, int6-w2), and a test file's routines stand in them. A
+  ## module-level call block of any other callee no text in scope defines is
+  ## incomplete (R5-3): the trust is no wider than this list, and a name on
+  ## it that some text in scope defines is that definition's.
 
 var expTargets {.compileTime.}: Table[string, tuple[path, why: string]]
 
@@ -1280,6 +1287,57 @@ proc expLookup(modRaw, name: string; cands: var seq[ExpDef];
   var seen = @[normalPath(modRaw)]
   for t in sc.imports:
     expExported(t, name, cands, open, seen)
+
+proc expCallBlocks(n: NimNode): seq[NimNode] =
+  ## The statement blocks a call carries (a `do` block's body among them).
+  if n.kind in {nnkCall, nnkCommand, nnkCallStrLit}:
+    for c in n:
+      if c.kind == nnkStmtList: result.add c
+      elif c.kind == nnkDo and c.len > 6: result.add c[6]
+
+proc expTrustedBlock(module: string; n: NimNode): bool =
+  ## `n` is a call with a statement block of a toolchain block template
+  ## trusted by name (`expTrustedBlockCallees`) that no text in the scope of
+  ## `module` defines: its block is its own position, unread, an entry of its
+  ## own (`expClassify`), wherever the call stands. A name on the list that
+  ## some text defines is that definition's (found wins over trust).
+  if expCallBlocks(n).len == 0: return false
+  let callee = calleeName(n)
+  if callee notin expTrustedBlockCallees: return false
+  var cands: seq[ExpDef]
+  var open = ""
+  expLookup(module, callee, cands, open)
+  cands.len == 0
+
+proc expIdents(n: NimNode; acc: var seq[string]; blocks: bool;
+               entryOf = "") =
+  ## Every identifier `n` spells, `nimIdentNormalize`d, in order of first
+  ## sight: any one may name a template or a macro (a callee, a value, an
+  ## argument, a pragma). A quoted name the scan cannot spell is "" (judged
+  ## incomplete). With `blocks` false, `n` is an entry (`expClassify`) and,
+  ## where it is a call, its OWN statement blocks are left out: they are
+  ## entries of their own. A call nested anywhere below keeps its blocks
+  ## (`expClassify` reaches none of them, so a `block:` holding a call whose
+  ## block calls a pushing template is judged here, whole), save a trusted
+  ## toolchain block (`expTrustedBlock`, in the scope of the module
+  ## `entryOf`): `expClassify` peels that one into entries of its own, and a
+  ## macro a `test` calls opens nothing at the module's level. `entryOf` is ""
+  ## for a template's body (a closure), which is read whole.
+  if n.kind in {nnkIdent, nnkSym}:
+    let s = nimIdentNormalize(n.strVal)
+    if s notin acc: acc.add s
+  elif n.kind == nnkAccQuoted:
+    let s = spelledName(n)
+    let k = if s.len == 0: "" else: nimIdentNormalize(s)
+    if k notin acc: acc.add k
+  elif n.kind in expOwnKinds:
+    if n.len > 4: expIdents(n[4], acc, blocks = true, entryOf)
+  else:
+    let own = (not blocks and n.kind in {nnkCall, nnkCommand, nnkCallStrLit}) or
+              (blocks and entryOf.len > 0 and expTrustedBlock(entryOf, n))
+    for c in n:
+      if own and c.kind in {nnkStmtList, nnkDo}: continue
+      expIdents(c, acc, blocks = true, entryOf)
 
 proc expClosure(name, modRaw, root: string; depth: int): ExpVerdict =
   ## The expansion closure of `name` as the module `modRaw` writes it, the
@@ -1364,45 +1422,65 @@ proc expClosure(name, modRaw, root: string; depth: int): ExpVerdict =
   elif result.why.len > 0 or expCycleTaint == t0:
     expVerdicts[vkey] = result
 
+proc expPeel(n: NimNode; module, fromFile: string;
+             including: var seq[string]; sc: var ExpScope)
+
 proc expClassify(n: NimNode; module, fromFile: string;
                  including: var seq[string]; sc: var ExpScope; spine: bool) =
   ## The statements of a module's text, by `defsWalk`'s partition of the node
-  ## kinds: definitions indexed (at the module's scope), every statement an
-  ## entry, a call's blocks placed at the module's scope where the callee is
-  ## found there and in their own, unread, otherwise. Exhaustive over
+  ## kinds: every definition the text holds indexed (at the module's scope,
+  ## wherever it stands: R5-1), every statement an entry, a call's blocks
+  ## placed at the module's scope where the callee is found there, in their
+  ## own, unread, where it is a toolchain block template trusted by name, and
+  ## not read otherwise. A trusted block nested below a statement (a `suite`
+  ## in a `block:`) is peeled into entries of its own too (`expPeel`), as
+  ## `expIdents` leaves it out of the statement's. Exhaustive over
   ## `NimNodeKind`: a kind a toolchain adds fails the build until classified.
-  template entry() =
+  template entry(w: string = "") =
     sc.entries.add ExpEntry(file: normalPath(fromFile),
-      first: n.lineInfoObj.line, last: lastLine(n), node: n, spine: spine)
+      first: n.lineInfoObj.line, last: lastLine(n), node: n, spine: spine,
+      why: w)
+  template defsIn(c: NimNode) =
+    # Every template or macro defined under `c`, at any depth, is the
+    # scope's (as exported: the over-approximation).
+    var why = ""
+    var nested: seq[ExpDef]
+    expNestedDefs(c, module, nested, why)
+    for e in nested: sc.expAddDef e
+    if why.len > 0 and sc.open.len == 0: sc.open = why
   case n.kind
   of nnkStmtList, nnkStmtListExpr:
     for c in n: expClassify(c, module, fromFile, including, sc, spine)
   of nnkWhenStmt:
     # Every branch may be compiled: fail closed.
     for br in n:
+      if br.len > 1: defsIn(br[0])
       if br.len > 0:
         expClassify(br[br.len - 1], module, fromFile, including, sc, spine)
   of nnkPragmaBlock:
+    # The pragma slot is an entry spanning the block (R5-6); the block's
+    # statements are their own.
+    if n.len > 0:
+      sc.entries.add ExpEntry(file: normalPath(fromFile),
+        first: n.lineInfoObj.line, last: lastLine(n), node: n[0], spine: spine)
+      defsIn(n[0])
+      expPeel(n[0], module, fromFile, including, sc)
     if n.len > 1: expClassify(n[1], module, fromFile, including, sc, spine)
   of nnkTemplateDef, nnkMacroDef:
     entry()
-    if spine and n.len >= 7:
+    if n.len >= 7:
       let nm = nimIdentNormalize(routineNameOf(n[0]))
       if nm.len == 0:
         if sc.open.len == 0:
           sc.open = "a definition whose name the scan cannot read: `" &
                     n[0].repr & "`"
       else:
-        sc.defs.mgetOrPut(nm, @[]).add (node: n,
-          exported: n[0].kind == nnkPostfix, module: module)
-      var why = ""
-      var nested: seq[ExpDef]
-      expNestedDefs(n[6], module, nested, why)
-      for e in nested:
-        sc.defs.mgetOrPut(nimIdentNormalize(routineNameOf(e.node[0])), @[]).add e
-      if why.len > 0 and sc.open.len == 0: sc.open = why
+        sc.expAddDef (node: n, exported: n[0].kind == nnkPostfix,
+                      module: module)
+      defsIn(n[6])
   of nnkProcDef, nnkFuncDef, nnkMethodDef, nnkConverterDef, nnkIteratorDef:
     entry()
+    defsIn(n)
   of nnkImportStmt, nnkImportExceptStmt, nnkFromStmt, nnkExportStmt,
      nnkExportExceptStmt:
     # Names alone; the scan's events hold the imports (`expScopeOf`), the
@@ -1428,23 +1506,56 @@ proc expClassify(n: NimNode; module, fromFile: string;
       expClassify(ast, module, path, including, sc, spine)
       discard including.pop()
   of nnkCall, nnkCommand, nnkCallStrLit:
-    entry()
-    var blocks: seq[NimNode]
+    let blocks = expCallBlocks(n)
     for c in n:
-      if c.kind == nnkStmtList: blocks.add c
-      elif c.kind == nnkDo and c.len > 6: blocks.add c[6]
+      if c.kind == nnkStmtList or (c.kind == nnkDo and c.len > 6): continue
+      defsIn(c)
+    expPeel(n, module, fromFile, including, sc)
+    var opened = false
+    var why = ""
     if blocks.len > 0:
-      var opened = false
-      if spine:
-        var cands: seq[ExpDef]
-        var open = ""
-        expLookup(module, calleeName(n), cands, open)
-        opened = cands.len > 0
-      for b in blocks:
-        expClassify(b, module, fromFile, including, sc, opened)
+      # The blocks' placement: the module's scope where the callee is a
+      # template or macro the scope finds (its body is read); their own,
+      # unread, where it is a toolchain block template trusted by name; not
+      # read otherwise (R5-3): a callee the scan cannot spell, or a name no
+      # text defines that is not on the list, may be anything.
+      let callee = calleeName(n)
+      var cands: seq[ExpDef]
+      var open = ""
+      if callee.len > 0: expLookup(module, callee, cands, open)
+      if cands.len > 0: opened = spine
+      elif callee notin expTrustedBlockCallees:
+        why = "a call" & (if callee.len > 0: " of `" & callee & "`"
+                          else: " whose callee the scan cannot spell") &
+              " with a statement block: no text in scope defines the " &
+              "callee, and it is no toolchain block template the scan " &
+              "trusts (`suite`, `test`), so the block's placement is not read"
+    entry(why)
+    for b in blocks:
+      expClassify(b, module, fromFile, including, sc, opened)
   of expPlainKinds:
     # A statement that defines nothing by name, whose identifiers may expand.
     entry()
+    defsIn(n)
+    expPeel(n, module, fromFile, including, sc)
+
+proc expPeel(n: NimNode; module, fromFile: string;
+             including: var seq[string]; sc: var ExpScope) =
+  ## The trusted toolchain blocks (`expTrustedBlock`) nested under the entry
+  ## `n` (a `suite` inside a `block:`, a `test` inside that), at any depth
+  ## short of a definition's body: each is classified in its own, unread
+  ## placement, exactly as at the module's level, so its statements span the
+  ## routines in it and nothing it holds is the enclosing statement's
+  ## (`expIdents` leaves the same blocks out). `n`'s own blocks are the
+  ## caller's.
+  for c in n:
+    if c.kind in expOwnKinds: continue
+    if c.kind in {nnkStmtList, nnkDo} and
+       n.kind in {nnkCall, nnkCommand, nnkCallStrLit}: continue
+    if expTrustedBlock(module, c):
+      for b in expCallBlocks(c):
+        expClassify(b, module, fromFile, including, sc, spine = false)
+    expPeel(c, module, fromFile, including, sc)
 
 proc expScopeOf(raw: string): ExpScope =
   ## The scope of the module at `raw`, built once per compile: a fixpoint
@@ -1487,7 +1598,7 @@ proc expScopeOf(raw: string): ExpScope =
       # macro pragma on a module-level routine may define anything beside it.
       if not e.spine: continue
       var names: seq[string]
-      expIdents(e.node, names, blocks = false)
+      expIdents(e.node, names, blocks = false, entryOf = raw)
       for nm in names:
         let v = expClosure(nm, raw, raw, 0)
         if v.why.len > 0:
@@ -1495,12 +1606,7 @@ proc expScopeOf(raw: string): ExpScope =
             next.open = "its statement at line " & $e.first & " expands `" &
                         nm & "`, " & v.why
         else:
-          for d in v.injects:
-            let dn = nimIdentNormalize(routineNameOf(d.node[0]))
-            var dup = false
-            for have in next.defs.getOrDefault(dn):
-              if have.node == d.node: dup = true
-            if not dup: next.defs.mgetOrPut(dn, @[]).add d
+          for d in v.injects: next.expAddDef d
     var same = next.open == sc.open and next.entries.len == sc.entries.len and
                next.defs.len == sc.defs.len
     if same:
@@ -1512,6 +1618,16 @@ proc expScopeOf(raw: string): ExpScope =
     if rounds > 32:
       sc.open = "its scope does not settle in the rounds the scan reads"
       break
+  # A statement not read whole by construction (a call block whose placement
+  # the scan does not read, R5-3) opens the scope: judged on the settled
+  # definitions alone. An early round reads the text against the round
+  # before, where a callee the text defines later, or a template injects,
+  # is not yet found; that `why` is no verdict, and `open` is kept, never
+  # reset (a lookup hands it back inside every later verdict), so it is
+  # promoted here. A `why` adds no definition: the fixpoint is the same.
+  for e in sc.entries:
+    if e.spine and e.why.len > 0 and sc.open.len == 0:
+      sc.open = "its statement at line " & $e.first & " is " & e.why
   discard expScopeActive.pop()
   expScopeWork.del key
   expScopes[key] = sc
@@ -1519,10 +1635,11 @@ proc expScopeOf(raw: string): ExpScope =
 
 proc expJudge(e: ExpEntry; root: string): string =
   ## "" or why the statement `e` of the module `root` may push a check option
-  ## around what it spans: some identifier's closure pushes, or is not read
-  ## whole.
+  ## around what it spans: its block's placement is not read, or some
+  ## identifier's closure pushes, or is not read whole.
+  if e.why.len > 0: return "is " & e.why
   var names: seq[string]
-  expIdents(e.node, names, blocks = false)
+  expIdents(e.node, names, blocks = false, entryOf = root)
   for nm in names:
     let v = expClosure(nm, root, root, 0)
     if v.why.len > 0:
@@ -1577,7 +1694,7 @@ proc moduleLevelExpansionHost(file, root: string; def: NimNode;
       for s in rootScope.entries:
         # A definition instantiates by its pragma slot alone (`expIdents`).
         var names: seq[string]
-        expIdents(s.node, names, blocks = false)
+        expIdents(s.node, names, blocks = false, entryOf = root)
         var reaches = false
         for nm in names:
           let v = expClosure(nm, root, root, 0)

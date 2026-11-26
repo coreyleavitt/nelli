@@ -1498,7 +1498,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## value identifiers, depth-keyed cap verdicts): 492->493.
     ## RFC-0016 code review round 5 (the structural, fail-closed module-level
     ## expansion rule: scopes, closures, open modules): 493->494.
-    check symexWalkerVersion == "494"
+    ## RFC-0016 code review round 6 (every definition in a module's text is
+    ## its scope's; nested and untrusted call blocks are judged): 494->495.
+    check symexWalkerVersion == "495"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

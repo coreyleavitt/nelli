@@ -1633,8 +1633,19 @@ const renderAsChoicesVersion* = "12"
   ##   macro-built pushing template change from a walk to a decline;
   ##   routines of open modules that are not plain definitions decline. No
   ##   key bytes change.
+  ## - RFC-0016 code review round 6 (494->495): every template or macro
+  ##   definition a module's text holds, wherever it stands (inside a `suite`
+  ##   or `test` block, a `block:`, a routine's body), is the module's
+  ##   scope's, so a use of a block-local pushing template declines; a
+  ##   spanning statement's identifiers keep every call block nested below
+  ##   the statement's own; a module-level call block is unplaced only where
+  ##   its callee is a toolchain block template trusted by name (`suite`,
+  ##   `test`), and any other callee no text defines, or one the scan cannot
+  ##   spell, is incomplete; a pragma block's pragma slot is an entry. A
+  ##   routine under a block-local, nested or untrusted-block pushing
+  ##   template changes from a walk to a decline. No key bytes change.
 
-const symexWalkerVersion* = "494"
+const symexWalkerVersion* = "495"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

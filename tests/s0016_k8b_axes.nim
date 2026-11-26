@@ -336,7 +336,11 @@ proc axisJoinProblems*(ex: seq[ExercisedRecord]; legRow: string;
     var need = floor[a].exercised
     for g in gaps:
       if g.row != legRow or g.axis != a: continue
-      if g.key in exercisedRows(mine)[a]:
+      if g.key notin modelledRows(a):
+        result.add scopePrefix[a] & ":" & g.key & ": names no exact row of " &
+          "the axis, so its gap (" & g.why & ") is stale; delete it from " &
+          "`rowGaps` in s0016_k8b_axes.nim"
+      elif g.key in exercisedRows(mine)[a]:
         result.add scopePrefix[a] & ":" & g.key & ": exercised on row " &
           legRow & ", so its gap (" & g.why & ") is stale; delete it from " &
           "`rowGaps` in s0016_k8b_axes.nim"

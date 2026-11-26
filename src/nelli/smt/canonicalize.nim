@@ -1617,8 +1617,24 @@ const renderAsChoicesVersion* = "12"
   ##   the templates it defines (a module-level call of a macro whose text can
   ##   build a definition fails closed for names the module does not hold).
   ##   No key bytes change.
+  ## - RFC-0016 code review round 5 (493->494): the module-level expansion
+  ##   read is structural, fail closed by construction: a routine at its
+  ##   module's level is read only where every statement spanning its line
+  ##   has an expansion closure the scan reads whole (every identifier,
+  ##   through every module in scope, the templates reached injecting the
+  ##   definitions their bodies hold) and finds pushing nothing; a module
+  ##   whose statements expand any user macro, or a template not read whole,
+  ##   is an open scope, in which a name no text defines is incomplete; a
+  ##   template's product is placed by every statement whose closure reaches
+  ##   the template; a routine whose definition the text does not hold at
+  ##   its line, unspanned, declines. The round-4 per-form machinery (the
+  ##   macro body-text keyword list, the one-level injection, the call hosts)
+  ##   is gone. Routines under a transitively injected, block-defined or
+  ##   macro-built pushing template change from a walk to a decline;
+  ##   routines of open modules that are not plain definitions decline. No
+  ##   key bytes change.
 
-const symexWalkerVersion* = "493"
+const symexWalkerVersion* = "494"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -19,6 +19,16 @@
 ## The templates live in their own module (`int6tlib`): the check scan reads
 ## a push in a template's text as a possible state of its own module's
 ## positions, which would make this suite's routines deviate.
+##
+## CR4-H1 round 5: the module-level rule is structural. A routine's position
+## is placed by the expansion closure of every statement spanning it, read
+## whole or declined; a module whose own module-level statements expand a
+## macro, or a template the scan cannot read whole, is an OPEN scope, in
+## which a name no text defines may be the module's. This module keeps its
+## scope closed (every module-level expansion here is read whole), so its
+## precision controls stay read; the open-scope forms (a module-level macro
+## call, a chain past the read depth, macro-built templates) are in
+## `tsymex_0016_int6u_hostpush_open`, which pins their cost.
 
 import std/[unittest, strutils, macros]
 import nelli
@@ -30,13 +40,14 @@ import ./int6tlib/s0016_int6t_pushers
 import ./int6tlib/s0016_int6u_transx
 import ./int6tlib/s0016_int6u_zinc
 import ./int6tlib/s0016_int6u_zrev
-import ./int6tlib/s0016_int6u_deep
 import ./int6tlib/s0016_int6u_latelib
 import ./int6tlib/s0016_int6u_latehook
 import ./int6tlib/s0016_int6u_exprlib
 import ./int6tlib/s0016_int6u_tdeft
 import ./int6tlib/s0016_int6u_injx
 import ./int6tlib/s0016_int6u_cap
+import ./int6tlib/s0016_int6u_transb
+import ./int6tlib/s0016_int6u_blk
 
 type R = range[0 .. 10]
 
@@ -89,18 +100,13 @@ suite "int6-u: routines inside test blocks (compile cost)":
     checkpoint show(x.errors)
     check x.status == sxRaised
 
-# CR4-H1: the same regions around a routine at the MODULE's level. The
-# helper module's template and macro are expanded here; the scan reads this
-# module's text alone, in which the matched push and pop are not.
+# CR4-H1: the same region around a routine at the MODULE's level. The
+# helper module's template is expanded here; the scan reads this module's
+# text alone, in which the matched push and pop are not.
 rangeOff:
   proc innerTmplTop(w: int): int = int(R(w))
 proc outerTmplTop(v: int) =
   if innerTmplTop(v) == 300: symexTarget("hit")
-
-emitRangeOff:
-  proc innerMacroTop(w: int): int = int(R(w))
-proc outerMacroTop(v: int) =
-  if innerMacroTop(v) == 300: symexTarget("hit")
 
 plainRegion:
   proc innerPlainTop(w: int): int = int(R(w))
@@ -118,11 +124,6 @@ rangeOffInc:
   proc innerIncTop(w: int): int = int(R(w))
 proc outerIncTop(v: int) =
   if innerIncTop(v) == 300: symexTarget("hit")
-
-deepT0:
-  proc innerDeepTop(w: int): int = int(R(w))
-proc outerDeepTop(v: int) =
-  if innerDeepTop(v) == 300: symexTarget("hit")
 
 # CR4-H1, round 3 review: a template's helpers bind where it is instantiated.
 aliasOff:
@@ -149,8 +150,28 @@ viaExpr:
 proc outerExprTop(v: int) =
   if innerExprTop(v) == 300: symexTarget("hit")
 
-# A chain read first from inside another (past the read depth), then directly.
-capB0(outerCapBTop): acc = acc + 7
+# CR4-H1, round 4 review (R4A-1): the injection is two instantiations deep
+# (`viaTwo` calls the template-defining template; the module this one
+# imports calls `viaTwo` at its level and re-exports nothing).
+pushyR4:
+  proc innerTwoTop(w: int): int = int(R(w))
+proc outerTwoTop(v: int) =
+  if innerTwoTop(v) == 300: symexTarget("hit")
+
+# CR4-H1, round 4 review (R4A-2): the pushing template is written inside the
+# block of a module-level template call (`wrapBlk:`), and a second block
+# calls the template that defines another.
+pushyB:
+  proc innerBlkTop(w: int): int = int(R(w))
+proc outerBlkTop(v: int) =
+  if innerBlkTop(v) == 300: symexTarget("hit")
+
+pushyBC:
+  proc innerBlkCallTop(w: int): int = int(R(w))
+proc outerBlkCallTop(v: int) =
+  if innerBlkCallTop(v) == 300: symexTarget("hit")
+
+# A chain of 10 templates, read directly: within the read depth, clean.
 capA0(outerCapATop): acc = acc + 7
 
 proc innerNoCallTop(w: int): int = int(R(w))
@@ -170,29 +191,17 @@ template prodProc(name, body: untyped) {.dirty.} =
     if acc == a: symexTarget("hit")
 prodProc(outerProd): prodRow(acc)
 
-# The same-module forms stand last: a push a template's text holds is a
+# The same-module form stands last: a push a template's text holds is a
 # possible state of every later position of its own module.
 template rangeOffHere(body: untyped) =
   {.push rangeChecks: off.}
   body
   {.pop.}
 
-macro emitRangeOffHere(body: untyped): untyped =
-  result = newStmtList(
-    nnkPragma.newTree(ident"push",
-      nnkExprColonExpr.newTree(ident"rangeChecks", ident"off")),
-    body,
-    nnkPragma.newTree(ident"pop"))
-
 rangeOffHere:
   proc innerTmplHere(w: int): int = int(R(w))
 proc outerTmplHere(v: int) =
   if innerTmplHere(v) == 300: symexTarget("hit")
-
-emitRangeOffHere:
-  proc innerMacroHere(w: int): int = int(R(w))
-proc outerMacroHere(v: int) =
-  if innerMacroHere(v) == 300: symexTarget("hit")
 
 template sameVerdict(imported, here: untyped) =
   let a = symexFind(imported, tLabel("hit"))
@@ -208,14 +217,10 @@ template sameVerdict(imported, here: untyped) =
   for e in b.errors: kb.incl e.kind
   check ka == kb
 
-suite "int6-u: a routine at the module's level inside a template's or macro's push":
+suite "int6-u: a routine at the module's level inside a template's push":
   test "an imported template's rangeChecks: off region":
     check native(outerTmplTop(300)) == "hit"
     pinDecline(outerTmplTop, sk, feCheckOption, needle = "declared inside")
-
-  test "an imported macro's rangeChecks: off region":
-    check native(outerMacroTop(300)) == "hit"
-    pinDecline(outerMacroTop, sk, feCheckOption, needle = "declared inside")
 
   test "a template that calls a pushing template of a module not imported":
     check native(outerTransTop(300)) == "hit"
@@ -228,10 +233,6 @@ suite "int6-u: a routine at the module's level inside a template's or macro's pu
   test "a routine in an included file, the template in its includer":
     check native(outerRev(300)) == "hit"
     pinDecline(outerRev, sk, feCheckOption, needle = "declared inside")
-
-  test "an expansion nested past the read depth declines (fails closed)":
-    check native(outerDeepTop(300)) == "hit"
-    pinDecline(outerDeepTop, sk, feCheckOption, needle = "declared inside")
 
   test "a callee the template binds at its instantiation site":
     check native(outerLateTop(300)) == "hit"
@@ -249,11 +250,19 @@ suite "int6-u: a routine at the module's level inside a template's or macro's pu
     check native(outerExprTop(300)) == "hit"
     pinDecline(outerExprTop, sk, feCheckOption, needle = "declared inside")
 
-  test "a chain past the read depth from deep inside another declines":
-    check native(outerCapBTop(7)) == "hit"
-    pinDecline(outerCapBTop, sk, feCheckOption, needle = "nests deeper")
+  test "a pushing template injected two instantiations deep (R4A-1)":
+    check native(outerTwoTop(300)) == "hit"
+    pinDecline(outerTwoTop, sk, feCheckOption, needle = "declared inside")
 
-  test "the same chain read directly is read, not declined":
+  test "a pushing template written in a module-level call's block (R4A-2)":
+    check native(outerBlkTop(300)) == "hit"
+    pinDecline(outerBlkTop, sk, feCheckOption, needle = "declared inside")
+
+  test "a pushing template defined by a call in a module-level call's block (R4A-2)":
+    check native(outerBlkCallTop(300)) == "hit"
+    pinDecline(outerBlkCallTop, sk, feCheckOption, needle = "declared inside")
+
+  test "a chain within the read depth is read, not declined":
     check native(outerCapATop(7)) == "hit"
     let r = symexFind(outerCapATop, tLabel("hit"))
     checkpoint show(r.errors)
@@ -280,10 +289,6 @@ suite "int6-u: a routine at the module's level inside a template's or macro's pu
     check native(outerTmplHere(300)) == "hit"
     sameVerdict(outerTmplTop, outerTmplHere)
 
-  test "the verdict equals the same-module macro's":
-    check native(outerMacroHere(300)) == "hit"
-    sameVerdict(outerMacroTop, outerMacroHere)
-
   test "an imported template that pushes nothing is walked (control)":
     check native(outerPlainTop(300)) == "RangeDefect"
     let x = pinFind(outerPlainTop, tRaisedExn("RangeDefect"))
@@ -305,3 +310,6 @@ suite "int6-u: walker version":
 
   test "walker version floor >= 493 (late-bound callees, value idents, cap verdicts)":
     check parseInt(symexWalkerVersion) >= 493
+
+  test "walker version floor >= 494 (the structural, fail-closed expansion rule)":
+    check parseInt(symexWalkerVersion) >= 494

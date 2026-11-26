@@ -75,7 +75,12 @@ name: fuzzer-msvc
 # run 40% over its estimate before the timeout bites) and seconds_per_test is
 # measured under vcc. Measured 2026-11-20: 373 tests x ~67 s = ~417 min of
 # work, so 417 / (60 / 1.4 = 42.9) needs 10 shards; 12 gives ~31 tests and
-# ~35 min per shard. Re-measure and resize when the glob grows.
+# ~35 min per shard. Re-measured 2026-11-21 (run 44884779172, 390 tests): a
+# shard of ~32 tests took 33 to 60 min, i.e. ~110 s per test, and shard 8
+# was cancelled by the timeout on its last test. 390 x 110 s = ~715 min over
+# 42.9 min needs 17 shards by the rule; round-robin keeps the spread within
+# a few minutes, so 16 (~24 tests, ~45 min) is the figure. Re-measure and
+# resize when the glob grows.
 # Setup per job is cheap: the Z3 prefix and the deps clones are
 # restored from actions/cache (.github/actions/setup-msvc-leg), and the Nim
 # artifact is a ~22MB digest-verified download.
@@ -128,7 +133,7 @@ concurrency:
 
 
 env:
-  WALKER_SHARDS: "12"
+  WALKER_SHARDS: "16"
 
 jobs:
   suites:

@@ -20,7 +20,12 @@
 ## * the cost: a routine a non-pushing local template produces (read in a
 ##   closed module, `outerProd` in hostpush) declines here, because the
 ##   template's body names identifiers no text defines (`acc`, `symexTarget`)
-##   in an open scope. A plain module-level routine stays read.
+##   in an open scope. A plain module-level routine stays read;
+## * round 6 (review round 5, R5-3): a module-level call block whose callee no
+##   text in scope defines is placed only where the callee is a toolchain
+##   block template the scan trusts (unittest's `suite` and `test`, which open
+##   a plain block); any other (`once:` here, a callee the scan cannot spell)
+##   is incomplete, and a routine in its block declines.
 ##
 ## Native, on the pinned toolchain: every pushed routine keeps `R(300)`
 ## unchecked (`outer*(300)` reaches the label); the controls raise.
@@ -139,3 +144,18 @@ suite "int6-u (open): the cost of an open scope":
 
   test "walker version floor >= 494 (the structural, fail-closed expansion rule)":
     check parseInt(symexWalkerVersion) >= 494
+
+  test "walker version floor >= 495 (every definition in the text is the scope's)":
+    check parseInt(symexWalkerVersion) >= 495
+
+# R5-3: a toolchain block template the scan does not trust by name. Native:
+# `once` pushes nothing, so the routine raises; the scan declines it. (`once`
+# scopes its body, so the test stands in it too.)
+once:
+  proc innerOnceTop(w: int): int = int(R(w))
+  proc outerOnceTop(v: int) =
+    if innerOnceTop(v) == 300: symexTarget("hit")
+  suite "int6-u (open): an untrusted toolchain block template":
+    test "a routine in its block declines (R5-3)":
+      check native(outerOnceTop(300)) == "RangeDefect"
+      pinDecline(outerOnceTop, sk, feCheckOption, needle = "the scan trusts")

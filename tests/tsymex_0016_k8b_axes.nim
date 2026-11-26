@@ -319,6 +319,16 @@ suite "K8b axes: the floor and K1's join":
                                     "mingw"), axBuild, "mingw")
     let p = axisJoinProblems(stale, "mingw", floor)
     check p.len == 1 and "stale" in p[0]
+    # RED: a gap whose key names no row of its axis is stale too, and lowers
+    # nothing: the row is held to the full floor
+    let gone = @[RowGap(row: "mingw", axis: axBuild, key: "nosuch/row",
+                        why: "a renamed row")]
+    let q = axisJoinProblems(mingw, "mingw", floor, gaps = gone)
+    check q.len == 2
+    check q.anyIt("names no exact row" in it and "nosuch/row" in it)
+    check q.anyIt("below the floor 2" in it)
+    # every committed gap names a row of its axis
+    for g in rowGaps: check g.key in modelledRows(g.axis)
 
   test "RED: a changed exact-row count must be re-measured":
     var floor = floorNow

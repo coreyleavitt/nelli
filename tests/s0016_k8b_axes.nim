@@ -288,7 +288,8 @@ const rowGaps* = @[
               "tsymex_0016_k8b_axes_build_setjmp skips there")]
 
 proc axisJoinProblems*(ex: seq[ExercisedRecord]; legRow: string;
-                       floor: AxisFigure; partial = false): seq[string] =
+                       floor: AxisFigure; partial = false;
+                       gaps = rowGaps): seq[string] =
   ## K1's reading of the axis records: every one well formed; every axis's
   ## exact-row count equal to the floor's (a changed denominator is
   ## re-measured); and each axis whose suites all ran on the leg at or above
@@ -297,7 +298,11 @@ proc axisJoinProblems*(ex: seq[ExercisedRecord]; legRow: string;
   ## axis with suites and NO records on the leg's row fails too (the leg ran
   ## none of them). Measured on linux-c; a full run on that row (or a local
   ## run) holds the figure to its floor, so one above it fails until the floor
-  ## is raised; other rows are held only at or above it.
+  ## is raised; other rows are held only at or above it. A gap (`gaps`,
+  ## `rowGaps`) lowers the floor on its row by one only while its key names an
+  ## exact row of its axis that the row did not exercise: one whose key names
+  ## no row (renamed, dropped) is stale and fails the join, as an exercised one
+  ## does.
   result = axisRecordProblems(ex)
   var mine: seq[ExercisedRecord]
   for r in ex:
@@ -329,7 +334,7 @@ proc axisJoinProblems*(ex: seq[ExercisedRecord]; legRow: string;
           "; the axis figure is judged on all of " & axisFiles[a].join(", ")
       continue
     var need = floor[a].exercised
-    for g in rowGaps:
+    for g in gaps:
       if g.row != legRow or g.axis != a: continue
       if g.key in exercisedRows(mine)[a]:
         result.add scopePrefix[a] & ":" & g.key & ": exercised on row " &

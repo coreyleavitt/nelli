@@ -2132,6 +2132,10 @@ task test, "Run the test suite":
             "tsymex_0016_int6u_hostpush_open",
             # RFC-0016 CR4-H1 round 5: a macro pragma on a module-level routine opens the module's scope (its output may define the pushing template).
             "tsymex_0016_int6u_hostpush_prag",
+            # RFC-0016 CR4-H1 round 6: every definition in a module's text is its scope's (a suite-local pushing template), and a call block nested under a plain statement is judged by the spanning statement.
+            "tsymex_0016_int6u_hostpush_r5",
+            # RFC-0016 CR4-H1 round 6 (R4A-4): an import cycle the scan alone sees opens the member met second; its reason names the cycle.
+            "tsymex_0016_int6u_hostpush_cycle",
             "tsymex_0016_int6u_compilecost",
             # RFC-0016 int6-u: sequtils' own audited loop-counter step is read through by the opaque scan (pre-int6-t verdicts).
             "tsymex_0016_int6u_seqinc",

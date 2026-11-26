@@ -268,6 +268,25 @@ proc renderAxisFloor*(f: AxisFigure): string =
 proc loadAxisFloor*(path = axisFloorFile): AxisFigure =
   parseAxisFloor(readFile(path))
 
+type RowGap* = object
+  ## An exact row a host cannot exercise at all: its suite is skipped there
+  ## for a reason of the platform, so the floor (measured on linux-c) is
+  ## lowered by one on that row alone. A gap is a defect's shadow, and it
+  ## ratchets out: once the row is exercised on its row the entry is stale and
+  ## the join fails until it is deleted.
+  row*: string       ## the leg's row (`NELLI_UNIVERSE_ROW`)
+  axis*: AxisScope
+  key*: string       ## the axis row (fragment key)
+  why*: string
+
+const rowGaps* = @[
+  RowGap(row: "mingw", axis: axBuild, key: "exceptions/setjmp",
+         why: "a Windows setjmp walk crashes entering its fiber (INT-12); " &
+              "tsymex_0016_k8b_axes_build_setjmp skips there"),
+  RowGap(row: "msvc", axis: axBuild, key: "exceptions/setjmp",
+         why: "a Windows setjmp walk crashes entering its fiber (INT-12); " &
+              "tsymex_0016_k8b_axes_build_setjmp skips there")]
+
 proc axisJoinProblems*(ex: seq[ExercisedRecord]; legRow: string;
                        floor: AxisFigure; partial = false): seq[string] =
   ## K1's reading of the axis records: every one well formed; every axis's
@@ -309,10 +328,18 @@ proc axisJoinProblems*(ex: seq[ExercisedRecord]; legRow: string;
           missing.join(", ") & (if legRow.len > 0: " on row " & legRow else: "") &
           "; the axis figure is judged on all of " & axisFiles[a].join(", ")
       continue
-    if fig[a].exercised < floor[a].exercised:
+    var need = floor[a].exercised
+    for g in rowGaps:
+      if g.row != legRow or g.axis != a: continue
+      if g.key in exercisedRows(mine)[a]:
+        result.add scopePrefix[a] & ":" & g.key & ": exercised on row " &
+          legRow & ", so its gap (" & g.why & ") is stale; delete it from " &
+          "`rowGaps` in s0016_k8b_axes.nim"
+      else: dec need
+    if fig[a].exercised < need:
       result.add scopePrefix[a] & ": " & $fig[a].exercised & "/" &
         $fig[a].total & " exact rows exercised is below the floor " &
-        $floor[a].exercised & " in " & axisFloorFile & "; unexercised: " &
+        $need & " in " & axisFloorFile & "; unexercised: " &
         unexercised(mine, a).join(", ")
     elif ratchetsOn(legRow, partial) and fig[a].exercised > floor[a].exercised:
       result.add scopePrefix[a] & ": " & $fig[a].exercised & "/" &

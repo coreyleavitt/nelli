@@ -303,6 +303,23 @@ suite "K8b axes: the floor and K1's join":
                            "msvc")
     check axisJoinProblems(other, "msvc", floor).len == 0
 
+  test "a row's gap lowers the floor on that row alone, and ratchets out":
+    var floor = floorNow
+    for a in AxisScope: floor[a].exercised = 0
+    floor[axBuild].exercised = 2
+    let keys = @["release"]
+    # mingw cannot exercise exceptions/setjmp (INT-12): one row under the
+    # floor of 2 passes there, and fails on a row with no gap
+    let mingw = withOthers(allFiles(axBuild, keys, "mingw"), axBuild, "mingw")
+    check axisJoinProblems(mingw, "mingw", floor).len == 0
+    let other = withOthers(allFiles(axBuild, keys, "msvc2"), axBuild, "msvc2")
+    check axisJoinProblems(other, "msvc2", floor).len == 1
+    # the gap is stale once the row is exercised on its row
+    let stale = withOthers(allFiles(axBuild, @["release", "exceptions/setjmp"],
+                                    "mingw"), axBuild, "mingw")
+    let p = axisJoinProblems(stale, "mingw", floor)
+    check p.len == 1 and "stale" in p[0]
+
   test "RED: a changed exact-row count must be re-measured":
     var floor = floorNow
     floor[axStdlibBody].total += 1

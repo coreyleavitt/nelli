@@ -1660,8 +1660,18 @@ const renderAsChoicesVersion* = "12"
   ##   whose closure is not read. Lambdas in ordinary bodies and parameter-
   ##   named template products change from a decline to a walk. No key bytes
   ##   change.
+  ## - RFC-0016 code review round 9 (497->498): a toolchain block trusted by
+  ##   name (`suite`, `test`) inside a template's body is its own position,
+  ##   left out of the template's closure (found wins over trust there too,
+  ##   in the template's module or in the root); a product declared inside
+  ##   one declines. A module's openness is positional: a lookup from a
+  ##   module-level statement before the first opening entry is closed
+  ##   (inside routine bodies every lookup keeps the whole module's openness).
+  ##   Template products beside a trusted block, and template products before
+  ##   a module-level macro call, change from a decline to a walk. No key
+  ##   bytes change.
 
-const symexWalkerVersion* = "497"
+const symexWalkerVersion* = "498"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

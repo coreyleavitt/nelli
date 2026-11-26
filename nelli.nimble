@@ -2136,6 +2136,8 @@ task test, "Run the test suite":
             "tsymex_0016_int6u_hostpush_r5",
             # RFC-0016 CR4-H1 round 6 (R4A-4): an import cycle the scan alone sees opens the member met second; its reason names the cycle.
             "tsymex_0016_int6u_hostpush_cycle",
+            # RFC-0016 CR4-H1 round 8: a lambda takes its host routine's placement, and a template's product named by a parameter is placed by the name's position (the instantiating statement), not by every unread closure of the module.
+            "tsymex_0016_int6u_hostpush_prec",
             "tsymex_0016_int6u_compilecost",
             # RFC-0016 int6-u: sequtils' own audited loop-counter step is read through by the opaque scan (pre-int6-t verdicts).
             "tsymex_0016_int6u_seqinc",

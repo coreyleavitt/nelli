@@ -93,6 +93,42 @@ macro emitProc(name: untyped): untyped =
   result = quote do:
     proc `name`(w: int): int = int(R(w))
 
+# Precision (round 9): a template whose body declares the routine and then
+# runs a toolchain block trusted by name (`test`) over it, instantiated in a
+# suite (the shape of the RFC-0005 cell suites). The block's statements
+# (`pinFind`, `check`: macros) are the block's own position, confined to its
+# scope, not the template's closure.
+template cT(name: untyped; body: untyped) {.dirty.} =
+  proc name(x: int) = body
+  test astToStr(name):
+    check native(name(4)) == "hit"
+    let r = pinFind(name, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxSat
+    check r.trusted
+    var ks: set[SymexErrorKind]
+    for e in r.errors: ks.incl e.kind
+    check feCheckOption notin ks
+
+# Soundness: a macro call no text trusts at the template's top level, before
+# the routine: its output may push around it.
+template cMac(name: untyped; body: untyped) {.dirty.} =
+  passThrough:
+    discard
+  proc name(x: int) = body
+  test astToStr(name):
+    check native(name(4)) == "hit"
+    pinDecline(name, sk, feCheckOption, needle = "a macro")
+
+# Soundness (a cost): the routine declared inside the trusted block of the
+# template's body: the block's statements are left out of the closure and
+# not placed, so nothing is read to stand around the routine.
+template cIn(name: untyped; body: untyped) {.dirty.} =
+  test astToStr(name):
+    proc name(x: int) = body
+    check native(name(4)) == "hit"
+    pinDecline(name, sk, feCheckOption, needle = "a trusted toolchain block")
+
 suite "int6-u (precision): a lambda in a routine's body":
   test "the build checks range":
     check coRange in buildSemantics.checks
@@ -149,3 +185,16 @@ suite "int6-u (precision): a template's product named by a parameter":
 
   test "walker version floor >= 497 (a lambda takes its host's placement; a template's product is placed by its name's position)":
     check parseInt(symexWalkerVersion) >= 497
+
+suite "int6-u (precision): a trusted block inside a template's body":
+  cT(cellT):
+    if x == 4: symexTarget("hit")
+
+  cMac(cellMac):
+    if x == 4: symexTarget("hit")
+
+  cIn(cellIn):
+    if x == 4: symexTarget("hit")
+
+  test "walker version floor >= 498 (a trusted block in a template's body is its own position; openness is positional)":
+    check parseInt(symexWalkerVersion) >= 498

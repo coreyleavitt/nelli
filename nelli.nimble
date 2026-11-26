@@ -2138,6 +2138,8 @@ task test, "Run the test suite":
             "tsymex_0016_int6u_hostpush_cycle",
             # RFC-0016 CR4-H1 round 8: a lambda takes its host routine's placement, and a template's product named by a parameter is placed by the name's position (the instantiating statement), not by every unread closure of the module.
             "tsymex_0016_int6u_hostpush_prec",
+            # RFC-0016 CR4-H1 round 9: a toolchain block trusted by name inside a template's body is its own position; found wins over trust there too, in the template's module or in the root.
+            "tsymex_0016_int6u_hostpush_shadow",
             "tsymex_0016_int6u_compilecost",
             # RFC-0016 int6-u: sequtils' own audited loop-counter step is read through by the opaque scan (pre-int6-t verdicts).
             "tsymex_0016_int6u_seqinc",

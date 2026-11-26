@@ -1143,6 +1143,8 @@ type ExpEntry = object
   ## block, by its file and line span.
   file: string
   module: string ## the module whose scope the entry is (the root, for an include)
+  ord: int       ## its ordinal among the scope's entries: text order, an
+                 ## include's inlined, a nested entry's after its holder's
   first, last: int
   node: NimNode
   spine: bool    ## placed at the module's scope (its level, or the block of
@@ -1152,6 +1154,9 @@ type ExpEntry = object
 
 type ExpScope = object
   open: string                       ## "" or why names no text defines may be the module's
+  openOrd: int                       ## the ordinal of the first opening entry (`ExpEntry.ord`):
+                                     ## a lookup from a module-level statement before it is
+                                     ## closed (round 9); 0 where the whole module is open
   defs: Table[string, seq[ExpDef]]   ## per `nimIdentNormalize`d name
   imports: seq[string]               ## as `CompileEvent.targets`
   entries: seq[ExpEntry]
@@ -1285,13 +1290,18 @@ proc expExported(target, name: string; cands: var seq[ExpDef];
     expExported(rt, name, cands, open, seen)
 
 proc expLookup(modRaw, name: string; cands: var seq[ExpDef];
-               open: var string) =
+               open: var string; at = -1) =
   ## The definitions `name` resolves to in the scope of the module `modRaw`:
   ## its own and injected, then its imports' exports. `open` is why a
   ## definition may be missed: the module's scope or one looked through is
-  ## open, or not read whole.
+  ## open, or not read whole. `at` is the ordinal of the module-level entry
+  ## of `modRaw` the lookup is made from, -1 for any position (a routine's
+  ## body, another module): the module's own openness is positional (round
+  ## 9), a lookup before its first opening entry is closed; an import's
+  ## openness is whole.
   let sc = expScopeOf(modRaw)
-  if sc.open.len > 0 and open.len == 0: open = sc.open
+  if sc.open.len > 0 and open.len == 0 and (at < 0 or sc.openOrd <= at):
+    open = sc.open
   cands.add sc.defs.getOrDefault(name)
   var seen = @[normalPath(modRaw)]
   for t in sc.imports:
@@ -1358,15 +1368,29 @@ proc expIdents(n: NimNode; acc: var seq[string]; blocks: bool;
       if own and c.kind in {nnkStmtList, nnkDo}: continue
       expIdents(c, acc, blocks = true, entryOf, rootOf)
 
-proc expClosure(name, modRaw, root: string; depth: int): ExpVerdict =
+proc expScopeNow(raw: string): ExpScope =
+  ## The scope of the module at `raw` as the lookups see it now: settled, or
+  ## the working one under construction (the round before), or none. No
+  ## taint: the lookups of the same closure take it.
+  let key = normalPath(raw)
+  if key in expScopes: expScopes[key] else: expScopeWork.getOrDefault(key)
+
+proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
   ## The expansion closure of `name` as the module `modRaw` writes it, the
-  ## outermost template instantiated in `root`: read whole and pushing or
-  ## not, or why it is not read whole (a macro, a name no text in scope
-  ## defines where the scope is open, a chain past the read depth, a module
-  ## not read whole).
+  ## outermost template instantiated in `root` by the statement at the root
+  ## ordinal `at` (-1: any position, a routine's body): read whole and
+  ## pushing or not, or why it is not read whole (a macro, a name no text in
+  ## scope defines where the scope is open at `at`, a chain past the read
+  ## depth, a module not read whole).
   if name.len == 0:
     return ExpVerdict(why: "a name the scan cannot read")
-  let vkey = normalPath(modRaw) & "|" & normalPath(root) & "|" & name
+  # Two position classes (round 9): before the root's first opening entry,
+  # where the root's own undeclared names are closed, and at or after it or
+  # anywhere, where they are open. A closed root has one class.
+  let rsc = expScopeNow(root)
+  let pos = if at >= 0 and rsc.open.len > 0 and at < rsc.openOrd: "|closed"
+            else: ""
+  let vkey = normalPath(modRaw) & "|" & normalPath(root) & "|" & name & pos
   if vkey in expVerdicts: return expVerdicts[vkey]
   let ckey = vkey & "@" & $depth
   if ckey in expCapVerdicts: return expCapVerdicts[ckey]
@@ -1383,10 +1407,11 @@ proc expClosure(name, modRaw, root: string; depth: int): ExpVerdict =
   let s0 = expScopeTaint
   var cands: seq[ExpDef]
   var open = ""
-  expLookup(modRaw, name, cands, open)
-  if cands.len == 0 and normalPath(root) != normalPath(modRaw):
+  let own = normalPath(root) == normalPath(modRaw)
+  expLookup(modRaw, name, cands, open, if own: at else: -1)
+  if cands.len == 0 and not own:
     # Undeclared where written: bound at the instantiation.
-    expLookup(root, name, cands, open)
+    expLookup(root, name, cands, open, at)
   if cands.len == 0:
     if open.len > 0:
       result.why = "a name the scan cannot resolve (" & open & ")"
@@ -1423,7 +1448,7 @@ proc expClosure(name, modRaw, root: string; depth: int): ExpVerdict =
                       rootOf = root)
       for nm in names:
         if nm in params: continue
-        let inner = expClosure(nm, d.module, root, depth + 1)
+        let inner = expClosure(nm, d.module, root, depth + 1, at)
         if inner.why.len > 0:
           result.why = "a template that expands `" & nm & "`, " & inner.why
           break judge
@@ -1484,8 +1509,8 @@ proc expClassify(n: NimNode; module, fromFile: string;
   ## `NimNodeKind`: a kind a toolchain adds fails the build until classified.
   template entry(w: string = "") =
     sc.entries.add ExpEntry(file: normalPath(fromFile), module: module,
-      first: n.lineInfoObj.line, last: lastLine(n), node: n, spine: spine,
-      why: w)
+      ord: sc.entries.len, first: n.lineInfoObj.line, last: lastLine(n),
+      node: n, spine: spine, why: w)
   template defsIn(c: NimNode) =
     # Every template or macro defined under `c`, at any depth, is the
     # scope's (as exported: the over-approximation).
@@ -1508,7 +1533,8 @@ proc expClassify(n: NimNode; module, fromFile: string;
     # statements are their own.
     if n.len > 0:
       sc.entries.add ExpEntry(file: normalPath(fromFile), module: module,
-        first: n.lineInfoObj.line, last: lastLine(n), node: n[0], spine: spine)
+        ord: sc.entries.len, first: n.lineInfoObj.line, last: lastLine(n),
+        node: n[0], spine: spine)
       defsIn(n[0])
       expPeel(n[0], module, fromFile, including, sc)
     if n.len > 1: expClassify(n[1], module, fromFile, including, sc, spine)
@@ -1556,14 +1582,16 @@ proc expClassify(n: NimNode; module, fromFile: string;
     for c in n:
       if c.kind == nnkStmtList or (c.kind == nnkDo and c.len > 6): continue
       defsIn(c)
-    expPeel(n, module, fromFile, including, sc)
     # The blocks' placement (`expCallBlockWhy`, R5-3): the module's scope
     # where the callee is a template or macro the scope finds (its body is
     # read); their own, unread, where it is a toolchain block template
-    # trusted by name; not read otherwise.
+    # trusted by name; not read otherwise. The entry before what it holds
+    # (`expPeel`, the blocks): an ordinal orders a nested entry after its
+    # holder's, whose opening reaches it.
     var found = false
     let why = expCallBlockWhy(n, module, found)
     entry(why)
+    expPeel(n, module, fromFile, including, sc)
     for b in blocks:
       expClassify(b, module, fromFile, including, sc, spine and found)
   of expPlainKinds:
@@ -1644,14 +1672,19 @@ proc expScopeOf(raw: string): ExpScope =
       var names: seq[string]
       expIdents(e.node, names, blocks = false, entryOf = raw)
       for nm in names:
-        let v = expClosure(nm, raw, raw, 0)
+        let v = expClosure(nm, raw, raw, 0, e.ord)
         if v.why.len > 0:
-          if next.open.len == 0:
+          # The FIRST opening entry (round 9): the minimum across rounds, an
+          # earlier entry may fail in a later round (an injected definition
+          # turns a name into a macro) after a later one opened the scope.
+          if next.open.len == 0 or e.ord < next.openOrd:
             next.open = "its statement at line " & $e.first & " expands `" &
                         nm & "`, " & v.why
+            next.openOrd = e.ord
         else:
           for d in v.injects: next.expAddDef d
-    var same = next.open == sc.open and next.entries.len == sc.entries.len and
+    var same = next.open == sc.open and next.openOrd == sc.openOrd and
+               next.entries.len == sc.entries.len and
                next.defs.len == sc.defs.len
     if same:
       for k, v in next.defs:
@@ -1661,6 +1694,7 @@ proc expScopeOf(raw: string): ExpScope =
     if same: break
     if rounds > 32:
       sc.open = "its scope does not settle in the rounds the scan reads"
+      sc.openOrd = 0
       break
   # A statement not read whole by construction (a call block whose placement
   # the scan does not read, R5-3) opens the scope: judged on the settled
@@ -1670,26 +1704,31 @@ proc expScopeOf(raw: string): ExpScope =
   # reset (a lookup hands it back inside every later verdict), so it is
   # promoted here. A `why` adds no definition: the fixpoint is the same.
   for e in sc.entries:
-    if e.spine and e.why.len > 0 and sc.open.len == 0:
+    if e.spine and e.why.len > 0 and (sc.open.len == 0 or e.ord < sc.openOrd):
       sc.open = "its statement at line " & $e.first & " is " & e.why
+      sc.openOrd = e.ord
   discard expScopeActive.pop()
   expScopeWork.del key
   expScopes[key] = sc
   sc
 
-proc expJudgeStmt(n: NimNode; root: string; reached: var seq[string]): string =
+proc expJudgeStmt(n: NimNode; root: string; reached: var seq[string];
+                  at = -1): string =
   ## "" or why the statement `n` of the module `root`, judged as a
   ## module-level statement is, may push a check option around what it
   ## spans: its blocks' placement is not read (R5-3), or some identifier's
   ## closure pushes, or is not read whole. The templates the closures reach
-  ## are added to `reached`.
+  ## are added to `reached`. `at` is the statement's ordinal among the root's
+  ## entries where it is one of them (`expJudge`), -1 for a statement of a
+  ## routine's body (`expWithin`: the body's lookups keep the whole module's
+  ## openness, a generic body is re-sem'd at each instantiation).
   var found = false
   let w = expCallBlockWhy(n, root, found)
   if w.len > 0: return "is " & w
   var names: seq[string]
   expIdents(n, names, blocks = false, entryOf = root)
   for nm in names:
-    let v = expClosure(nm, root, root, 0)
+    let v = expClosure(nm, root, root, 0, at)
     if v.why.len > 0:
       return "expands `" & nm & "`, " & v.why
     if v.pushes:
@@ -1701,7 +1740,10 @@ proc expJudge(e: ExpEntry; root: string; reached: var seq[string]): string =
   ## `expJudgeStmt` for the entry `e` (its blocks' placement was read when it
   ## was classified, `ExpEntry.why`).
   if e.why.len > 0: return "is " & e.why
-  expJudgeStmt(e.node, root, reached)
+  # An entry of the root's own scope is placed by its ordinal; one of another
+  # module's scope (`expEntriesAt`) at any position.
+  let at = if normalPath(e.module) == normalPath(root): e.ord else: -1
+  expJudgeStmt(e.node, root, reached, at)
 
 proc expStatementAt(n: NimNode): string =
   ## A statement's head, for a message.
@@ -1933,7 +1975,7 @@ proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
     expIdents(s.node, names, blocks = false, entryOf = root)
     var reaches = false
     for nm in names:
-      let v = expClosure(nm, root, root, 0)
+      let v = expClosure(nm, root, root, 0, s.ord)
       if v.why.len > 0:
         return at & "a template instantiated by the statement at line " &
                $s.first & " of `" & s.file.extractFilename & "`, which " &

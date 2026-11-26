@@ -2130,6 +2130,8 @@ task test, "Run the test suite":
             "tsymex_0016_int6u_hostpush",
             # RFC-0016 CR4-H1 round 5: the open-scope forms (a module-level macro call, a chain past the read depth, macro-built templates) decline, and the cost of an open scope is pinned.
             "tsymex_0016_int6u_hostpush_open",
+            # RFC-0016 CR4-H1 round 5: a macro pragma on a module-level routine opens the module's scope (its output may define the pushing template).
+            "tsymex_0016_int6u_hostpush_prag",
             "tsymex_0016_int6u_compilecost",
             # RFC-0016 int6-u: sequtils' own audited loop-counter step is read through by the opaque scan (pre-int6-t verdicts).
             "tsymex_0016_int6u_seqinc",

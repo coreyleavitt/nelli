@@ -640,7 +640,7 @@ proc recordImports(sc: var Scanner; n: NimNode): seq[string] =
       result.add found
       if found notin sc.res.imports: sc.res.imports.add found
 
-proc spelledName(n: NimNode): string =
+proc spelledName*(n: NimNode): string =
   ## A name as written: an identifier, or a quoted one's parts joined
   ## (`=destroy`, `[]=`). "" for anything else.
   result = nameOf(n)
@@ -905,7 +905,7 @@ proc targetStem(t: string): string =
   elif p.startsWith("?"): p = p[1 .. ^1]
   p.baseName.stemOf
 
-const defsUnreadKinds = {
+const defsUnreadKinds* = {
     nnkNone, nnkEmpty, nnkIdent, nnkSym, nnkType, nnkCharLit, nnkIntLit,
     nnkInt8Lit, nnkInt16Lit, nnkInt32Lit, nnkInt64Lit, nnkUIntLit, nnkUInt8Lit,
     nnkUInt16Lit, nnkUInt32Lit, nnkUInt64Lit, nnkFloatLit, nnkFloat32Lit,

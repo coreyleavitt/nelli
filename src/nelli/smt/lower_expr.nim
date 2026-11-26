@@ -3726,12 +3726,9 @@ proc maskedSeqData*(ctx: Z3Context; data: Z3AnyAst; len: Z3Int;
   let blank = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw,
     ctx.checkErr Z3_get_array_sort_domain(ctx.raw, sortOfRaw(ctx, data.raw)),
     dflt.raw))
-  # `ite`'s declaration at the element sort, read off an `ite` term of it.
+  # `ite` at the element sort: `mapArrayApp` takes its function symbol from this term.
   let proto = wrap[Z3AnyAst](ctx, checkedIte(ctx, inRange.raw, dflt.raw, dflt.raw))
-  let decl = ctx.checkErr Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, proto.raw))
-  var args = [mask.raw, data.raw, blank.raw]
-  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_map(ctx.raw, decl, cuint(3),
-    cast[ptr UncheckedArray[RawZ3Ast]](addr args[0])))
+  mapArrayApp(proto, [mask, data, blank])
 
 proc seqEqMasked*(a, b: SymVal): Option[Z3Bool] =
   ## RFC-0016 PRC-34. Whole-seq `==` with no length bound: equal lengths and

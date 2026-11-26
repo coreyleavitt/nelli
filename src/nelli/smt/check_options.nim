@@ -1109,10 +1109,18 @@ proc typedPushingHost(impl: NimNode): string =
 # under construction truncated is never cached as complete.
 #
 # PLACEMENT (`moduleLevelExpansionHost`): every entry spanning the routine's
-# line is judged. One that is another routine's definition is `pushingHost`'s.
-# A macro's definition spanning it: declined (the routine is the macro's
-# product). A template's definition spanning it: the routine is that
-# template's product, instantiated by every statement of the root whose
+# line is judged. One that is another routine's definition: the routine is
+# lexically inside it and takes its placement (the entries spanning the host
+# span it too); the host's own pushes are `pushingHost`'s and the typed
+# read's, and the statements of its body spanning the routine are judged as
+# the module's level is (`expWithin`: a macro call wrapping a lambda
+# declines). A macro's definition spanning it: declined (the routine is the
+# macro's product). A template's definition spanning it: the routine is that
+# template's product (`expPlaceProduct`), placed by its NAME symbol's
+# position where the name is a template parameter (the argument is written
+# at the instantiation: the statements spanning it are the instantiation
+# chain's outermost, judged, and one must reach the template), and otherwise
+# (a name in the template's own text) by every statement of the root whose
 # closure reaches the template, each judged, with the entries spanning it;
 # none found, declined. A routine whose definition the text does not hold at
 # its line, with no statement spanning it, is declined: it is the product of
@@ -1422,6 +1430,31 @@ proc expClosure(name, modRaw, root: string; depth: int): ExpVerdict =
   elif result.why.len > 0 or expCycleTaint == t0:
     expVerdicts[vkey] = result
 
+proc expCallBlockWhy(n: NimNode; module: string; found: var bool): string =
+  ## RFC-0016 R5-3. The placement of the statement blocks the call `n`
+  ## carries: `found` where the callee is a template or macro the scope of
+  ## `module` finds (the blocks are the module's scope's, their statements
+  ## judged there); "" too where it is a toolchain block template trusted by
+  ## name (`expTrustedBlockCallees`: the blocks are their own, unread); else
+  ## why the blocks' placement is not read (a callee the scan cannot spell,
+  ## or a name no text defines that is not on the list, may be anything).
+  ## "" for a statement that carries no block.
+  found = false
+  if expCallBlocks(n).len == 0: return
+  let callee = calleeName(n)
+  var cands: seq[ExpDef]
+  var open = ""
+  if callee.len > 0: expLookup(module, callee, cands, open)
+  if cands.len > 0:
+    found = true
+    return
+  if callee in expTrustedBlockCallees: return
+  "a call" & (if callee.len > 0: " of `" & callee & "`"
+              else: " whose callee the scan cannot spell") &
+    " with a statement block: no text in scope defines the callee, and it " &
+    "is no toolchain block template the scan trusts (`suite`, `test`), so " &
+    "the block's placement is not read"
+
 proc expPeel(n: NimNode; module, fromFile: string;
              including: var seq[string]; sc: var ExpScope; blocks = false)
 
@@ -1511,28 +1544,15 @@ proc expClassify(n: NimNode; module, fromFile: string;
       if c.kind == nnkStmtList or (c.kind == nnkDo and c.len > 6): continue
       defsIn(c)
     expPeel(n, module, fromFile, including, sc)
-    var opened = false
-    var why = ""
-    if blocks.len > 0:
-      # The blocks' placement: the module's scope where the callee is a
-      # template or macro the scope finds (its body is read); their own,
-      # unread, where it is a toolchain block template trusted by name; not
-      # read otherwise (R5-3): a callee the scan cannot spell, or a name no
-      # text defines that is not on the list, may be anything.
-      let callee = calleeName(n)
-      var cands: seq[ExpDef]
-      var open = ""
-      if callee.len > 0: expLookup(module, callee, cands, open)
-      if cands.len > 0: opened = spine
-      elif callee notin expTrustedBlockCallees:
-        why = "a call" & (if callee.len > 0: " of `" & callee & "`"
-                          else: " whose callee the scan cannot spell") &
-              " with a statement block: no text in scope defines the " &
-              "callee, and it is no toolchain block template the scan " &
-              "trusts (`suite`, `test`), so the block's placement is not read"
+    # The blocks' placement (`expCallBlockWhy`, R5-3): the module's scope
+    # where the callee is a template or macro the scope finds (its body is
+    # read); their own, unread, where it is a toolchain block template
+    # trusted by name; not read otherwise.
+    var found = false
+    let why = expCallBlockWhy(n, module, found)
     entry(why)
     for b in blocks:
-      expClassify(b, module, fromFile, including, sc, opened)
+      expClassify(b, module, fromFile, including, sc, spine and found)
   of expPlainKinds:
     # A statement that defines nothing by name, whose identifiers may expand.
     entry()
@@ -1543,13 +1563,16 @@ proc expPeel(n: NimNode; module, fromFile: string;
              including: var seq[string]; sc: var ExpScope; blocks = false) =
   ## The trusted toolchain blocks (`expTrustedBlock`) nested under the entry
   ## `n` (a `suite` inside a `block:`, a `test` inside a call block inside
-  ## that, one in a routine's body), at any depth: each is classified in its
-  ## own, unread placement, exactly as at the module's level, so its
-  ## statements span the routines in it and nothing it holds is the
-  ## enclosing statement's. The traversal is `expIdents`'s, node for node
-  ## (`blocks` as there): every block `expIdents` leaves out of an entry's
-  ## identifiers is classified here, so none is judged by nobody (R6-1).
-  ## `n`'s own blocks, at the entry itself, are the caller's.
+  ## that, one in a definition's pragma slot), at any depth: each is
+  ## classified in its own, unread placement, exactly as at the module's
+  ## level, so its statements span the routines in it and nothing it holds
+  ## is the enclosing statement's. The traversal is `expIdents`'s, node for
+  ## node (`blocks` as there): every block `expIdents` leaves out of an
+  ## entry's identifiers is classified here, so none is judged by nobody
+  ## (R6-1). Of a definition (`expOwnKinds`) both read the pragma slot alone,
+  ## never the body: a block in a routine's body is the body's, which the
+  ## routine declared in it is placed against by `expWithin` (R7-1). `n`'s
+  ## own blocks, at the entry itself, are the caller's.
   if n.kind in {nnkIdent, nnkSym, nnkAccQuoted}: return
   if n.kind in expOwnKinds:
     if n.len > 4:
@@ -1641,98 +1664,287 @@ proc expScopeOf(raw: string): ExpScope =
   expScopes[key] = sc
   sc
 
-proc expJudge(e: ExpEntry; root: string): string =
-  ## "" or why the statement `e` of the module `root` may push a check option
-  ## around what it spans: its block's placement is not read, or some
-  ## identifier's closure pushes, or is not read whole.
-  if e.why.len > 0: return "is " & e.why
+proc expJudgeStmt(n: NimNode; root: string; reached: var seq[string]): string =
+  ## "" or why the statement `n` of the module `root`, judged as a
+  ## module-level statement is, may push a check option around what it
+  ## spans: its blocks' placement is not read (R5-3), or some identifier's
+  ## closure pushes, or is not read whole. The templates the closures reach
+  ## are added to `reached`.
+  var found = false
+  let w = expCallBlockWhy(n, root, found)
+  if w.len > 0: return "is " & w
   var names: seq[string]
-  expIdents(e.node, names, blocks = false, entryOf = root)
+  expIdents(n, names, blocks = false, entryOf = root)
   for nm in names:
     let v = expClosure(nm, root, root, 0)
     if v.why.len > 0:
       return "expands `" & nm & "`, " & v.why
     if v.pushes:
       return "expands `" & nm & "`, a template whose text pushes check options"
+    for r in v.reached:
+      if r notin reached: reached.add r
+
+proc expJudge(e: ExpEntry; root: string; reached: var seq[string]): string =
+  ## `expJudgeStmt` for the entry `e` (its blocks' placement was read when it
+  ## was classified, `ExpEntry.why`).
+  if e.why.len > 0: return "is " & e.why
+  expJudgeStmt(e.node, root, reached)
 
 proc expStatementAt(n: NimNode): string =
   ## A statement's head, for a message.
   var h = n
   if n.kind in {nnkCall, nnkCommand, nnkCallStrLit} and n.len > 0: h = n[0]
+  elif n.kind in RoutineNodes and n.len > 0:
+    let nm = routineNameOf(n[0])
+    if nm.len > 0:
+      return (if n.kind == nnkLambda: "proc " else: ($n.kind)[3 .. ^4].toLowerAscii & " ") & nm
   let s = h.repr
   if s.len > 40: s[0 .. 36] & "..." else: s
 
 const expTail = ": it takes that push's where it stands, which the scan of " &
                 "the module's statements does not read"
 
-proc moduleLevelExpansionHost(file, root: string; def: NimNode;
-                              line: int): string =
-  ## RFC-0016 CR4-H1. "" or why the routine `def` (nil where the text holds
-  ## no definition by its name at `line`), written at `line` of `file` and
-  ## owned by the module `root`, lies where a template's or a macro's
-  ## expansion may push a check option around it. The header of this section
-  ## states the rule.
-  let rootKey = normalPath(root)
+const expRoutineKinds = {nnkProcDef, nnkFuncDef, nnkMethodDef, nnkIteratorDef,
+                         nnkConverterDef}
+  ## The definitions of the text a routine can be lexically inside, named.
+
+proc expSpans(n: NimNode; line: int): bool =
+  n.lineInfoObj.line <= line and line <= lastLine(n)
+
+proc expWithin(n: NimNode; line: int; root: string; reached: var seq[string];
+               stmt: bool): string =
+  ## RFC-0016 CR4-H1 round 8. "" or why the routine written at `line`,
+  ## lexically inside the node `n` of the text (a routine definition spanning
+  ## `line`, or a part of its body), may lie where an expansion pushes a
+  ## check option around it. A routine inside a routine of the text takes
+  ## the host's placement: the module-level statements spanning the host span
+  ## it too, and the caller judges them; the host's own pushes are
+  ## `pushingHost`'s and the typed read's (`typedPushingHost`, which holds a
+  ## template's or a macro's push in the body as well). What the host's text
+  ## EXPANDS around it is judged here, as the module's level is: every
+  ## statement of the body spanning `line` (`stmt`: `n` is one) by
+  ## `expJudgeStmt` (a macro call wrapping the routine declines: its output
+  ## may lift the routine anywhere; a pushing template's push is in the typed
+  ## body, and declines there), the blocks of a call among them statement by
+  ## statement, and a nested routine's pragma slot and body in turn. A
+  ## statement's identifiers hold every call block nested below the
+  ## statement's own (`expIdents`), so a statement in a nested block is
+  ## judged twice; the verdicts are cached.
+  if n.kind in expOwnKinds:
+    if n.len > 4:
+      var names: seq[string]
+      expIdents(n[4], names, blocks = false)
+      for nm in names:
+        let v = expClosure(nm, root, root, 0)
+        if v.why.len > 0:
+          return "the pragma `" & nm & "` of `" & expStatementAt(n) &
+                 "` (line " & $n.lineInfoObj.line & "), which is " & v.why
+        if v.pushes:
+          return "the pragma `" & nm & "` of `" & expStatementAt(n) &
+                 "` (line " & $n.lineInfoObj.line & "), a template whose " &
+                 "text pushes check options"
+    if n.len > 6 and expSpans(n[6], line):
+      return expWithin(n[6], line, root, reached, stmt = true)
+    return
+  if n.kind in {nnkStmtList, nnkStmtListExpr}:
+    for c in n:
+      if not expSpans(c, line): continue
+      let w = expWithin(c, line, root, reached, stmt = true)
+      if w.len > 0: return w
+    return
+  var own = false
+  if stmt:
+    let w = expJudgeStmt(n, root, reached)
+    if w.len > 0:
+      return "`" & expStatementAt(n) & "` (line " & $n.lineInfoObj.line &
+             "), which " & w
+    own = n.kind in {nnkCall, nnkCommand, nnkCallStrLit}
+  for c in n:
+    if not expSpans(c, line): continue
+    var w = ""
+    if own and c.kind == nnkStmtList:
+      w = expWithin(c, line, root, reached, stmt = true)
+    elif own and c.kind == nnkDo:
+      if c.len > 6 and expSpans(c[6], line):
+        w = expWithin(c[6], line, root, reached, stmt = true)
+    else:
+      w = expWithin(c, line, root, reached, stmt = false)
+    if w.len > 0: return w
+
+proc expInnermostDef(n: NimNode; line: int): NimNode =
+  ## The innermost template or macro definition under `n` whose text spans
+  ## `line` (`n` itself where none nests deeper).
+  result = n
+  for c in n:
+    if c.kind in {nnkTemplateDef, nnkMacroDef} and expSpans(c, line):
+      return expInnermostDef(c, line)
+    if c.kind notin {nnkIdent, nnkSym} and expSpans(c, line):
+      let d = expInnermostDef(c, line)
+      if d != c: return d
+
+proc expEntriesAt(root, file: string; rootScope: ExpScope): seq[ExpEntry] =
+  ## The entries of the scope of the module `root` in `file` (its own text,
+  ## an include's); another module's own where the root has none there (a
+  ## template's product keeps its body's line, in the template's module).
   let fileKey = normalPath(file)
-  var entries: seq[ExpEntry]
-  let rootScope = expScopeOf(root)
   for e in rootScope.entries:
-    if e.file == fileKey: entries.add e
-  if entries.len == 0 and fileKey != rootKey:
-    # Another module's file (a template's product keeps its body's line).
+    if e.file == fileKey: result.add e
+  if result.len == 0 and fileKey != normalPath(root):
     for e in expScopeOf(file).entries:
-      if e.file == fileKey: entries.add e
+      if e.file == fileKey: result.add e
+
+type ExpSite = tuple[file: string; line: int]
+  ## A position of the text; `line` 0 for none.
+
+proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
+                     rootScope: ExpScope; site: ExpSite; depth: int): string =
+  ## RFC-0016 CR4-H1 round 8. "" or why the routine that is the product of
+  ## the template `tn`, whose definition is the entry `tdef` (its text spans
+  ## the routine's line), lies where an expansion may push a check option
+  ## around it. `site` is the position of the routine's NAME symbol: a name
+  ## that is a template parameter is bound to an argument written in the
+  ## instantiating text (the call's arguments, in the root or in another
+  ## template's body), and keeps that position; a name written in the
+  ## template's own text (a literal, a gensym) has a position inside `tdef`,
+  ## which tells nothing of the instantiation.
+  ##
+  ## Placed EXACTLY where the site lies outside `tdef`: the statements
+  ## spanning the site are the instantiation chain's outermost, so each is
+  ## judged (`expJudge`), one that is a routine of the text by `expWithin`,
+  ## and some closure among them must reach `tn` (a site no judged statement
+  ## expands through is no instantiation the scan reads: declined). A site
+  ## inside another template's text (`template outer = pair(eX, ...)`) makes
+  ## the routine that template's product too, placed as its own; inside a
+  ## macro's text, declined. The positions are the compiler's: a macro
+  ## emitting the call hands the name whatever position its output says,
+  ## which lies inside some statement of the text (judged; one whose closure
+  ## is not read declines) or in none (declined below).
+  ##
+  ## Placed COARSELY otherwise, as rounds 5 to 7 placed every product: by
+  ## every statement of the root whose closure reaches the template, each
+  ## with the entries spanning it; a statement whose closure is not read
+  ## whole declines (a macro's output may instantiate `tn`, and its product's
+  ## name has this same position); none found, declined.
+  if depth > 8:
+    return at & "a template whose instantiation the scan places through " &
+           "more templates than it reads" & expTail
+  let inDef = site.file == tdef.file and tdef.first <= site.line and
+              site.line <= tdef.last
+  if site.line > 0 and site.file.len > 0 and not inDef:
+    var reached: seq[string]
+    var judged = 0
+    for h in expEntriesAt(root, site.file, rootScope):
+      if h.first > site.line or site.line > h.last: continue
+      let hat = at & "a template instantiated inside `" &
+                expStatementAt(h.node) & "` (line " & $h.first & "), "
+      case h.node.kind
+      of nnkMacroDef:
+        return hat & "a macro's text, whose expansion the scan does not read" &
+               expTail
+      of nnkTemplateDef:
+        let inner = expInnermostDef(h.node, site.line)
+        if inner.kind == nnkMacroDef:
+          return hat & "in `" & expStatementAt(inner) & "` (line " &
+                 $inner.lineInfoObj.line & "), a macro's text, whose " &
+                 "expansion the scan does not read" & expTail
+        let hn = nimIdentNormalize(routineNameOf(inner[0]))
+        return expPlaceProduct(hat, hn, h, root, rootScope, (file: "", line: 0),
+                               depth + 1)
+      of expRoutineKinds:
+        let w = expWithin(h.node, site.line, root, reached, stmt = false)
+        if w.len > 0: return hat & "in " & w & expTail
+      else:
+        let w = expJudge(h, root, reached)
+        if w.len > 0: return hat & "which " & w & expTail
+      inc judged
+    if tn notin reached:
+      return at & "a template its name's position (line " & $site.line &
+             " of `" & site.file.extractFilename & "`) places in no " &
+             "statement the scan reads to instantiate it (" & $judged &
+             " spanning it, none expanding `" & tn & "`): the instantiation " &
+             "is not in the text"
+    return ""
+  var sites = 0
+  for s in rootScope.entries:
+    # A definition instantiates by its pragma slot alone (`expIdents`).
+    var names: seq[string]
+    expIdents(s.node, names, blocks = false, entryOf = root)
+    var reaches = false
+    for nm in names:
+      let v = expClosure(nm, root, root, 0)
+      if v.why.len > 0:
+        return at & "a template instantiated by the statement at line " &
+               $s.first & " of `" & s.file.extractFilename & "`, which " &
+               "expands `" & nm & "`, " & v.why & expTail
+      if tn in v.reached:
+        reaches = true
+        if v.pushes:
+          return at & "a template instantiated by the statement at " &
+                 "line " & $s.first & " of `" & s.file.extractFilename &
+                 "`, which expands `" & nm & "`, a template whose text " &
+                 "pushes check options" & expTail
+    if not reaches: continue
+    inc sites
+    for h in rootScope.entries:
+      if h.file != s.file or h.first > s.first or s.first > h.last or
+         h.node == s.node or h.node.kind in {nnkTemplateDef, nnkMacroDef}:
+        continue
+      var reached: seq[string]
+      let why =
+        if h.node.kind in expRoutineKinds:
+          let w = expWithin(h.node, s.first, root, reached, stmt = false)
+          if w.len > 0: "in " & w else: ""
+        else:
+          let w = expJudge(h, root, reached)
+          if w.len > 0: "which " & w else: ""
+      if why.len > 0:
+        return at & "a template instantiated inside `" &
+               expStatementAt(h.node) & "` (line " & $h.first & "), " &
+               why & expTail
+  if sites == 0:
+    return at & "a template no statement of `" & root.extractFilename &
+           "` is read to instantiate: its position is not in the text"
+
+proc moduleLevelExpansionHost(file, root: string; def: NimNode;
+                              line: int; site: ExpSite): string =
+  ## RFC-0016 CR4-H1. "" or why the routine `def` (nil where the text holds
+  ## no definition by its name at `line`), written at `line` of `file`, owned
+  ## by the module `root`, its name symbol positioned at `site`, lies where a
+  ## template's or a macro's expansion may push a check option around it.
+  ## The header of this section states the rule.
+  let rootScope = expScopeOf(root)
   var spanned = 0
-  for e in entries:
+  for e in expEntriesAt(root, file, rootScope):
     if e.first > line or line > e.last or e.node == def: continue
-    if e.node.kind in {nnkProcDef, nnkFuncDef, nnkMethodDef, nnkIteratorDef,
-                       nnkConverterDef}:
-      continue    # a routine's body: `pushingHost`'s and the typed read's
     inc spanned
     let at = "it is declared inside `" & expStatementAt(e.node) & "` (line " &
              $e.first & "), "
-    if e.node.kind == nnkMacroDef:
+    var reached: seq[string]
+    case e.node.kind
+    of expRoutineKinds:
+      # A routine of the text: the one written at `line` is lexically inside
+      # it and takes its placement (every other entry spanning it spans the
+      # host, and is judged here too); the host's text around it is judged
+      # statement by statement (`expWithin`).
+      let why = expWithin(e.node, line, root, reached, stmt = false)
+      if why.len > 0: return at & "in " & why & expTail
+    of nnkMacroDef:
       return at & "a macro's text, whose expansion the scan does not read" &
              expTail
-    if e.node.kind == nnkTemplateDef:
-      # The template's product: placed by every statement of the root whose
-      # closure reaches the template, and by the entries spanning each.
-      let tn = nimIdentNormalize(routineNameOf(e.node[0]))
-      var sites = 0
-      for s in rootScope.entries:
-        # A definition instantiates by its pragma slot alone (`expIdents`).
-        var names: seq[string]
-        expIdents(s.node, names, blocks = false, entryOf = root)
-        var reaches = false
-        for nm in names:
-          let v = expClosure(nm, root, root, 0)
-          if v.why.len > 0:
-            return at & "a template instantiated by the statement at line " &
-                   $s.first & " of `" & root.extractFilename & "`, which " &
-                   "expands `" & nm & "`, " & v.why & expTail
-          if tn in v.reached:
-            reaches = true
-            if v.pushes:
-              return at & "a template instantiated by the statement at " &
-                     "line " & $s.first & " of `" & root.extractFilename &
-                     "`, which expands `" & nm & "`, a template whose text " &
-                     "pushes check options" & expTail
-        if not reaches: continue
-        inc sites
-        for h in rootScope.entries:
-          if h.file != s.file or h.first > s.first or s.first > h.last or
-             h.node == s.node or h.node.kind in expOwnKinds: continue
-          let why = expJudge(h, root)
-          if why.len > 0:
-            return at & "a template instantiated inside `" &
-                   expStatementAt(h.node) & "` (line " & $h.first & "), which " &
-                   why & expTail
-      if sites == 0:
-        return at & "a template no statement of `" & root.extractFilename &
-               "` is read to instantiate: its position is not in the text"
-      continue
-    let why = expJudge(e, root)
-    if why.len > 0: return at & "which " & why & expTail
+    of nnkTemplateDef:
+      # The template's product (`expPlaceProduct`), of the innermost template
+      # whose text holds its line.
+      let inner = expInnermostDef(e.node, line)
+      if inner.kind == nnkMacroDef:
+        return at & "in `" & expStatementAt(inner) & "` (line " &
+               $inner.lineInfoObj.line & "), a macro's text, whose " &
+               "expansion the scan does not read" & expTail
+      let tn = nimIdentNormalize(routineNameOf(inner[0]))
+      let why = expPlaceProduct(at, tn, e, root, rootScope, site, 0)
+      if why.len > 0: return why
+    else:
+      let why = expJudge(e, root, reached)
+      if why.len > 0: return at & "which " & why & expTail
   if def == nil and spanned == 0:
     return "its definition is not in the text of `" & file.extractFilename &
            "` at line " & $line & ", and no statement there spans it: it is " &
@@ -1801,7 +2013,19 @@ proc positionUnreadable(impl: NimNode; file: string; line: int;
       let def = findRoutineDef(ast, routineNameOf(impl[0]), line)
       let rootAt = anchored(moduleFileOf(impl[0], file))
       let root = if rootAt.len > 0: rootAt else: moduleFileOf(impl[0], file)
-      let top = moduleLevelExpansionHost(file, root, def, line)
+      # RFC-0016 CR4-H1 round 8: the name symbol's position. A template's
+      # product keeps its body's line, but a name bound to a template
+      # parameter is written at the instantiation (`expPlaceProduct`).
+      var nameNode = impl[0]
+      while nameNode.kind in {nnkPostfix, nnkPragmaExpr} and nameNode.len > 0:
+        nameNode = nameNode[if nameNode.kind == nnkPostfix: 1 else: 0]
+      let nli = nameNode.lineInfoObj
+      var site: ExpSite
+      if nli.filename.len > 0 and nli.line > 0:
+        let siteRaw = anchored(nli.filename)
+        site = (file: normalPath(if siteRaw.len > 0: siteRaw else: nli.filename),
+                line: nli.line)
+      let top = moduleLevelExpansionHost(file, root, def, line, site)
       if top.len > 0: return top
 
 proc stdlibDefClean(impl: NimNode; file: string; line: int;

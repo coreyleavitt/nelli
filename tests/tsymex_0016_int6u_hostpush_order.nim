@@ -56,6 +56,34 @@ rangeOff:
 proc viaPushedBefore(v: int) =
   if pushedBefore(v) == 300: symexTarget("hit")
 
+# R8-1: an opener NESTED in a module-level statement's call block. Nim sems
+# the block inside the template's expansion, before the rest of the body, so
+# the holder's own closure (it names `later`, no text defines) sees the scope
+# already open: a nested entry shares its top-level holder's ordinal.
+macro emitLater(): untyped =
+  result = parseStmt("template later() =\n  {.push rangeChecks: off.}\n")
+macro emitLaterB(): untyped =
+  result = parseStmt("template laterB() =\n  {.push rangeChecks: off.}\n")
+
+template wrap(body: untyped) =
+  body
+  later()
+  proc zed(w: int): int = int(R(w))
+wrap:
+  emitLater()
+proc viaZed(v: int) =
+  if zed(v) == 300: symexTarget("hit")
+
+template wrapB(body: untyped) =
+  body
+  laterB()
+  proc zedB(w: int): int = int(R(w))
+wrapB:
+  when true:
+    emitLaterB()
+proc viaZedB(v: int) =
+  if zedB(v) == 300: symexTarget("hit")
+
 # The opener: a module-level user macro call. Its output is not read, and
 # may define anything the statements after it name.
 macro makeByMacro(name: untyped): untyped =
@@ -93,5 +121,15 @@ suite "int6-u (precision): openness is positional":
     pinDecline(viaAfter, sk, feCheckOption,
                needle = "a name the scan cannot resolve")
 
-  test "walker version floor >= 498 (openness is positional)":
-    check parseInt(symexWalkerVersion) >= 498
+  test "R8-1: an opener in a template call's block opens the holder":
+    check native(viaZed(300)) == "hit"
+    pinDecline(viaZed, sk, feCheckOption,
+               needle = "a name the scan cannot resolve")
+
+  test "R8-1: the opener under a `when` inside the call block":
+    check native(viaZedB(300)) == "hit"
+    pinDecline(viaZedB, sk, feCheckOption,
+               needle = "a name the scan cannot resolve")
+
+  test "walker version floor >= 499 (openness is positional)":
+    check parseInt(symexWalkerVersion) >= 499

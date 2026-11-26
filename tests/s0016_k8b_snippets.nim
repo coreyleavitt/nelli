@@ -17,9 +17,11 @@
 ## `tsymex_0016_k8b_axes`), so a row that leaves `exact` fails here too.
 import nelli/smt/admission
 
-when defined(windows) and not defined(vcc):
-  # mingw gcc has no `__syscall` calling convention, which nimbase.h emits
-  # for `{.syscall.}` on Windows (N_SYSCALL). The `routine/syscall` and
+when defined(windows):
+  # Neither mingw gcc nor MSVC's cl has a `__syscall` calling convention, and
+  # nimbase.h emits it for `{.syscall.}` on Windows (N_SYSCALL, in its gcc and
+  # its _MSC_VER branch alike; cl rejects the generated declarations with
+  # C2061/C2143). The `routine/syscall` and
   # `type/syscall` fragments are programs the leg compiles natively, and the
   # axis floor counts them exercised on every row, so the convention is
   # defined away for the C compiler rather than the rows left out.

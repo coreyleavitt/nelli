@@ -1143,8 +1143,10 @@ type ExpEntry = object
   ## block, by its file and line span.
   file: string
   module: string ## the module whose scope the entry is (the root, for an include)
-  ord: int       ## its ordinal among the scope's entries: text order, an
-                 ## include's inlined, a nested entry's after its holder's
+  ord: int       ## its ordinal for rule B: that of its OUTERMOST module-level
+                 ## statement (an include's inlined at the include statement;
+                 ## a nested entry shares its holder's, as Nim sems a call's
+                 ## block inside the holder's own expansion)
   first, last: int
   node: NimNode
   spine: bool    ## placed at the module's scope (its level, or the block of
@@ -1160,6 +1162,8 @@ type ExpScope = object
   defs: Table[string, seq[ExpDef]]   ## per `nimIdentNormalize`d name
   imports: seq[string]               ## as `CompileEvent.targets`
   entries: seq[ExpEntry]
+  topOrd: int                        ## classification state: the ordinal of the module-level
+  depth: int                         ## statement being classified; nesting below one
 
 type ExpVerdict = object
   why: string            ## "" where the closure is read whole; else why not
@@ -1509,7 +1513,7 @@ proc expClassify(n: NimNode; module, fromFile: string;
   ## `NimNodeKind`: a kind a toolchain adds fails the build until classified.
   template entry(w: string = "") =
     sc.entries.add ExpEntry(file: normalPath(fromFile), module: module,
-      ord: sc.entries.len, first: n.lineInfoObj.line, last: lastLine(n),
+      ord: sc.topOrd, first: n.lineInfoObj.line, last: lastLine(n),
       node: n, spine: spine, why: w)
   template defsIn(c: NimNode) =
     # Every template or macro defined under `c`, at any depth, is the
@@ -1521,7 +1525,9 @@ proc expClassify(n: NimNode; module, fromFile: string;
     if why.len > 0 and sc.open.len == 0: sc.open = why
   case n.kind
   of nnkStmtList, nnkStmtListExpr:
-    for c in n: expClassify(c, module, fromFile, including, sc, spine)
+    for c in n:
+      if sc.depth == 0: inc sc.topOrd
+      expClassify(c, module, fromFile, including, sc, spine)
   of nnkWhenStmt:
     # Every branch may be compiled: fail closed.
     for br in n:
@@ -1533,10 +1539,12 @@ proc expClassify(n: NimNode; module, fromFile: string;
     # statements are their own.
     if n.len > 0:
       sc.entries.add ExpEntry(file: normalPath(fromFile), module: module,
-        ord: sc.entries.len, first: n.lineInfoObj.line, last: lastLine(n),
+        ord: sc.topOrd, first: n.lineInfoObj.line, last: lastLine(n),
         node: n[0], spine: spine)
       defsIn(n[0])
+      inc sc.depth
       expPeel(n[0], module, fromFile, including, sc)
+      dec sc.depth
     if n.len > 1: expClassify(n[1], module, fromFile, including, sc, spine)
   of nnkTemplateDef, nnkMacroDef:
     entry()
@@ -1575,7 +1583,9 @@ proc expClassify(n: NimNode; module, fromFile: string;
           sc.open = "`" & path.extractFilename & "` cannot be read"
         continue
       including.add normalPath(path)
+      inc sc.depth
       expClassify(ast, module, path, including, sc, spine)
+      dec sc.depth
       discard including.pop()
   of nnkCall, nnkCommand, nnkCallStrLit:
     let blocks = expCallBlocks(n)
@@ -1586,19 +1596,24 @@ proc expClassify(n: NimNode; module, fromFile: string;
     # where the callee is a template or macro the scope finds (its body is
     # read); their own, unread, where it is a toolchain block template
     # trusted by name; not read otherwise. The entry before what it holds
-    # (`expPeel`, the blocks): an ordinal orders a nested entry after its
-    # holder's, whose opening reaches it.
+    # (`expPeel`, the blocks): a nested entry takes its top-level
+    # holder's ordinal (R8-1: Nim sems a call's block inside the holder's
+    # own expansion, so an opener there opens the holder's closure too).
     var found = false
     let why = expCallBlockWhy(n, module, found)
     entry(why)
+    inc sc.depth
     expPeel(n, module, fromFile, including, sc)
     for b in blocks:
       expClassify(b, module, fromFile, including, sc, spine and found)
+    dec sc.depth
   of expPlainKinds:
     # A statement that defines nothing by name, whose identifiers may expand.
     entry()
     defsIn(n)
+    inc sc.depth
     expPeel(n, module, fromFile, including, sc)
+    dec sc.depth
 
 proc expPeel(n: NimNode; module, fromFile: string;
              including: var seq[string]; sc: var ExpScope; blocks = false) =
@@ -1662,6 +1677,8 @@ proc expScopeOf(raw: string): ExpScope =
     var next = sc
     next.defs = initTable[string, seq[ExpDef]]()
     next.entries = @[]
+    next.topOrd = -1
+    next.depth = 0
     var including = @[key]
     expClassify(ast, raw, raw, including, next, spine = true)
     for e in next.entries:

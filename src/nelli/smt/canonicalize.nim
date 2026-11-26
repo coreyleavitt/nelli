@@ -1670,8 +1670,14 @@ const renderAsChoicesVersion* = "12"
   ##   Template products beside a trusted block, and template products before
   ##   a module-level macro call, change from a decline to a walk. No key
   ##   bytes change.
+  ## - RFC-0016 code review round 10 (498->499, R8-1): an entry's ordinal for
+  ##   the positional openness is that of its outermost module-level
+  ##   statement, so an opener nested in a template call's block opens the
+  ##   holder's own closure. A module-level template call whose block holds a
+  ##   macro call and whose body names a macro-emitted name changes from a
+  ##   walk to a decline. No key bytes change.
 
-const symexWalkerVersion* = "498"
+const symexWalkerVersion* = "499"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

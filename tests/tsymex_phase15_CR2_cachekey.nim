@@ -1506,7 +1506,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## template's product is placed by its name's position): 496->497.
     ## RFC-0016 code review round 9 (a trusted block inside a template's body
     ## is its own position; a module's openness is positional): 497->498.
-    check symexWalkerVersion == "498"
+    ## RFC-0016 code review round 10 (a nested entry shares its top-level
+    ## holder's ordinal): 498->499.
+    check symexWalkerVersion == "499"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

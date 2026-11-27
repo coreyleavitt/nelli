@@ -2164,6 +2164,8 @@ task test, "Run the test suite":
             "tsymex_0016_w4_scanincomplete",
             # RFC-0016 W4 review: the compiler's exact sets per routine kind, and the scan's one reading equal to the compiler's where both read.
             "tsymex_0016_w4_agreement",
+            # RFC-0016 W4 round 11: an import's {.all.} names the same module as the import without it, in every form the parser gives it (unbracketed, bare, quoted, relative, aliased, bracketed, from, listed).
+            "tsymex_0016_w4_importall",
             # RFC-0016 W4 review: the scan fallback forced by -d:nelliScanCheckOptions (each twin's .nim.cfg) on a toolchain that has the API.
             "tsymex_0016_w4_getcheckopts_scan",
             "tsymex_0016_w4_order_scan",

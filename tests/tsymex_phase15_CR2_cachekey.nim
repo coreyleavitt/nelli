@@ -1523,8 +1523,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## ordered on their own. RFC-0016 W4 review, round 10 (504->505): a
     ## template's `when` judged per branch; a special-word pragma key, a
     ## bracketed `a {.all.}` import and a trusted block's callee no longer
-    ## open the scan's order.
-    check symexWalkerVersion == "505"
+    ## open the scan's order. RFC-0016 W4 round 11 (505->506): an import's
+    ## `{.all.}` names its module in every form (unbracketed, aliased), through
+    ## one path reader.
+    check symexWalkerVersion == "506"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

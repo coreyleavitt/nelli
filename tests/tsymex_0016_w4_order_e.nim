@@ -33,7 +33,7 @@ proc swappedR(v: int) =
 
 suite "W4 order rule (e): version floor":
   test "the walker is at or past the composed stack effect":
-    check parseInt(symexWalkerVersion) >= 505
+    check parseInt(symexWalkerVersion) >= 506
 
 suite "W4 order rule (e): a net-zero effect that takes the caller's frame":
   test "the natives":

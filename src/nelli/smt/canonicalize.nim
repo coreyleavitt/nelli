@@ -1748,8 +1748,22 @@ const renderAsChoicesVersion* = "12"
 ##   `{.all.}` import, move from a decline to a walk; a routine after a
 ##   when-branch push moves from a walk to a decline. With the API nothing
 ##   changes. No key bytes change.
+## - RFC-0016 W4 round 11 (505->506): an import's `{.all.}` names the same
+##   module as the import without it, in every form the parser gives it. The
+##   parser binds the pragma to the last path component (`import std/sequtils
+##   {.all.}` is `std/(sequtils {.all.})`) or to the alias (`as sq {.all.}`);
+##   round 10 read the bracketed item only, and the unbracketed form still
+##   fell through the include-path reader, an unplaced `?` target that opened
+##   the importing module's scope from its first lookup. Every reader of an
+##   import path (the import graph's targets, the push leak's names, an
+##   alias's name for `export`) now goes through one path reader
+##   (`check_scan.importPathOf`). Without the API, routines of a module that
+##   imports `std/x {.all.}` unbracketed, or any module importing it, move
+##   from a decline to a walk; an `export sq` of an `as sq {.all.}` alias
+##   re-exports the module instead of naming a symbol. With the API nothing
+##   changes. No key bytes change.
 
-const symexWalkerVersion* = "505"
+const symexWalkerVersion* = "506"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -33,7 +33,7 @@ proc whenR(v: int) =
 
 suite "W4 order rule (f): version floor":
   test "the walker is at or past the per-branch when effect":
-    check parseInt(symexWalkerVersion) >= 505
+    check parseInt(symexWalkerVersion) >= 506
 
 suite "W4 order rule (f): a template whose effect is one when branch's":
   test "the natives":

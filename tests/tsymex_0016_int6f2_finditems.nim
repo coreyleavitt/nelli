@@ -21,6 +21,22 @@
 ## `keepItIf`, `toSeq` and `toSeq2` need no such rule: each step is preceded
 ## by a checked index whose length bounds the counter, whatever iterator
 ## drives the loop (`tests/0016-allowlist/pushexempt.txt`).
+##
+## RFC-0016 W4 round 11: the seq and string verdicts are pinned per toolchain
+## on `compilerCheckOptions`. f07b43b5's `{ubSignedOverflow}` was the text
+## scan's reading of `items(seq)`'s and `items(string)`'s positions in
+## `system/iterators.nim`: the push in a sibling template's text
+## (`unCheckedInc`) is a possible state of every position of that module to
+## the scan (measured: `deviation(stateAt(...))` is `{overflowChecks}` at
+## every line of the file, as is `everything`), so the iterator's
+## `overflowChecks` read as maybe off and its own counter step, exempt
+## (`loopIncRegion`) and read under the owner's options, deposited a wide
+## signed overflow. The compiler records the instance's options exactly: that
+## module has no push but the template's own, so overflow checks are on, the
+## step is a checked `inc` (an `OverflowDefect` fork the opaque call may
+## raise) and the verdict a trusted sxSat. The distrust had no other cause:
+## the module has no `+%`-style operation and no other push, and natively the
+## step is bounded by `len(a)`, so it overflows never.
 
 import std/[unittest, strutils, sequtils, macros]
 import nelli
@@ -109,14 +125,22 @@ template verdict(fn: untyped; trustedWant: bool; kinds: set[UbKind]) =
 template unreadable(fn: untyped) =
   verdict(fn, false, {UbKind(ubTailUnverified)})
 
-suite "int6-f2: findIt over a stdlib items bounded by a length":
-  test "over a seq: {ubSignedOverflow} untrusted, as at f07b43b5":
-    check native(sutSeq(5)) == "hit"
-    verdict(sutSeq, false, {UbKind(ubSignedOverflow)})
+template lengthBounded(fn: untyped) =
+  ## f07b43b5's verdict on the scan: `{ubSignedOverflow}` untrusted; under the
+  ## compiler's options a trusted sxSat (W4 round 11, the module comment).
+  when compilerCheckOptions:
+    verdict(fn, true, default(set[UbKind]))
+  else:
+    verdict(fn, false, {UbKind(ubSignedOverflow)})
 
-  test "over a string: {ubSignedOverflow} untrusted, as at f07b43b5":
+suite "int6-f2: findIt over a stdlib items bounded by a length":
+  test "over a seq: {ubSignedOverflow} untrusted on the scan (f07b43b5), trusted with the compiler's options":
+    check native(sutSeq(5)) == "hit"
+    lengthBounded(sutSeq)
+
+  test "over a string: {ubSignedOverflow} untrusted on the scan (f07b43b5), trusted with the compiler's options":
     check native(sutString(5)) == "hit"
-    verdict(sutString, false, {UbKind(ubSignedOverflow)})
+    lengthBounded(sutString)
 
   test "over an int8 slice (at most 256 yields): a trusted sxSat, as at f07b43b5":
     check native(sutSlice8(5)) == "hit"

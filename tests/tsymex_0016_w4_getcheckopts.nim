@@ -103,7 +103,7 @@ when compilerCheckOptions:
 
 suite "W4 getCheckOptions: version floor":
   test "the walker is at or past the order rule's openers by shape":
-    check parseInt(symexWalkerVersion) >= 505
+    check parseInt(symexWalkerVersion) >= 506
   test "the resolver's switch: the API where the toolchain has it, unless the fallback is forced":
     # `-d:nelliScanCheckOptions` (the `_scan` twins' `.nim.cfg`) keeps the
     # fallback's branches covered on a toolchain that has the API.

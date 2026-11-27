@@ -354,5 +354,5 @@ suite "int6-u: walker version":
   test "walker version floor >= 495 (every definition in the text is the scope's)":
     check parseInt(symexWalkerVersion) >= 495
 
-  test "walker version floor >= 505 (a template's when judged per branch)":
-    check parseInt(symexWalkerVersion) >= 505
+  test "walker version floor >= 506 (an import's {.all.} names its module in every form)":
+    check parseInt(symexWalkerVersion) >= 506

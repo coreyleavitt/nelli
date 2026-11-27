@@ -487,27 +487,59 @@ const unlistedImport = "\0unknown-import"
   ## RFC-0016 K2F-3. An import whose path the scan cannot read: the module's
   ## options are unknown (`noteImport`, `recordImports`).
 
-proc importedNames(n: NimNode; into: var seq[string]) =
+proc unpragma(n: NimNode): NimNode =
+  ## RFC-0016 K2F-3, W4 round 11: `x {.all.}` is `x`. The parser binds an
+  ## import's pragma to the last path component (`import std/sequtils {.all.}`
+  ## is `std/(sequtils {.all.})`, not a pragma around the path) or to the
+  ## alias (`as sq {.all.}`): the pragma widens what is imported, never which
+  ## module or name. Every reader of an import path goes through
+  ## `importPathOf`, which unwraps it at each component.
+  if n.kind == nnkPragmaExpr and n.len > 0: n[0] else: n
+
+proc importPathOf(n: NimNode): string =
+  ## The module an import item names: `a`, `./a`, `../a`, `a/b`, `"a.nim"`,
+  ## the module of `a as b`. "" for a bracket (`recordImports` reads
+  ## `a/[b, c]` itself) or a path whose part is not placed; `unlistedImport`
+  ## for a shape not listed (RFC-0016 K2F-3), at any component. `x {.all.}`
+  ## at any component is `x` (`unpragma`).
+  let n = unpragma(n)
   case n.kind
-  of nnkIdent, nnkSym, nnkStrLit, nnkRStrLit, nnkTripleStrLit:
-    into.add n.strVal.baseName.stemOf
   of nnkInfix:
-    if n.len == 3:
-      if nameOf(n[0]) == "as": importedNames(n[1], into)
-      else: importedNames(n[2], into)
+    if n.len != 3: return unlistedImport
+    case nameOf(n[0])
+    of "as": importPathOf(n[1])
+    of "/":
+      let a = importPathOf(n[1])
+      let b = importPathOf(n[2])
+      if a == unlistedImport or b == unlistedImport: unlistedImport
+      elif a.len > 0 and b.len > 0: a & "/" & b
+      else: ""
+    else: ""
   of nnkPrefix:
-    if n.len == 2: importedNames(n[1], into)
-  of nnkBracket:
-    for c in n: importedNames(c, into)
-  of nnkPragmaExpr:
-    # RFC-0016 K2F-3: `import ./m {.all.}`. Dropped before, so a push the
-    # import was under did not leak into `m`.
-    if n.len > 0: importedNames(n[0], into)
-  else:
-    # RFC-0016 K2F-3 (RFC section 8.1): an import shape not listed. Its name
-    # cannot be read, so the leak lands on the empty name, which no module
-    # has: `unlistedImport` makes the module's options unknown instead.
-    into.add unlistedImport
+    if n.len != 2: return unlistedImport
+    let b = importPathOf(n[1])
+    if b == unlistedImport: unlistedImport
+    elif b.len == 0: ""
+    else:
+      case nameOf(n[0])
+      of "./": b
+      of "../": "../" & b
+      else: ""
+  of nnkIdent, nnkSym, nnkStrLit, nnkRStrLit, nnkTripleStrLit: n.strVal
+  of nnkBracket: ""
+  else: unlistedImport
+
+proc importedNames(n: NimNode; into: var seq[string]) =
+  ## The stem of each module an import item names (`importPathOf`), for the
+  ## leak of a push the import is under. RFC-0016 K2F-3 (RFC section 8.1): a
+  ## shape not listed has no name the leak could land on; `unlistedImport`
+  ## makes the module's options unknown instead.
+  if n.kind == nnkInfix and n.len == 3 and n[2].kind == nnkBracket:
+    for c in n[2]: importedNames(c, into)
+    return
+  let p = importPathOf(n)
+  if p == unlistedImport or p.len == 0: into.add unlistedImport
+  else: into.add p.baseName.stemOf
 
 proc noteImport(sc: var Scanner; n: NimNode) =
   ## What is pushed here reaches a module first compiled by this import, and what
@@ -556,27 +588,6 @@ proc isLibraryFile*(path: string; libDir = ""): bool =
   result = isLibraryFileRaw(path, libDir)
   libraryFileMemo[key] = result
 
-proc importPathOf(n: NimNode): string =
-  ## `a`, `./a`, `../a`, `a/b`, `"a.nim"`; "" for a bracket or an `as`.
-  ## RFC-0016 K2F-3: `a {.all.}` is `a`; any other shape is `unlistedImport`.
-  case n.kind
-  of nnkInfix:
-    if n.len == 3 and nameOf(n[0]) == "as": importPathOf(n[1])
-    else: includePathOf(n)
-  of nnkPrefix:
-    if n.len == 2 and nameOf(n[0]) == "../":
-      let b = includePathOf(n[1])
-      if b.len > 0: "../" & b else: ""
-    else: includePathOf(n)
-  of nnkPragmaExpr:
-    if n.len > 0: importPathOf(n[0]) else: unlistedImport
-  of nnkIdent, nnkSym, nnkStrLit, nnkRStrLit, nnkTripleStrLit:
-    includePathOf(n)
-  of nnkBracket:
-    ""    # `recordImports` reads `a/[b, c]` itself
-  else:
-    unlistedImport
-
 const stdlibDirs = ["pure", "core", "arch", "pure/collections",
                     "pure/concurrency", "pure/unidecode", "impure", "wrappers",
                     "wrappers/linenoise", "windows", "posix", "js",
@@ -611,13 +622,13 @@ proc recordImports(sc: var Scanner; n: NimNode): seq[string] =
           rels.add unlistedImport
           continue
         for b in c[2]:
-          # RFC-0016 K2F-3: `a {.all.}` is `a` inside a bracket as outside it
-          # (`importPathOf`): the pragma widens what is imported, never which
-          # module. An unplaced name was a `?` target that opened the whole
-          # scope (W4 review, round 10: `import std/[sequtils {.all.}]`).
-          let item = if b.kind == nnkPragmaExpr and b.len > 0: b[0] else: b
-          let tail = includePathOf(item)
-          if head.len > 0 and tail.len > 0: rels.add head & "/" & tail
+          # Each item read as a path of its own (`importPathOf`): `a {.all.}`
+          # is `a` inside a bracket as outside it. An unplaced name was a `?`
+          # target that opened the whole scope (W4 review, round 10:
+          # `import std/[sequtils {.all.}]`; round 11: the unbracketed form).
+          let tail = importPathOf(b)
+          if tail == unlistedImport: rels.add unlistedImport
+          elif head.len > 0 and tail.len > 0: rels.add head & "/" & tail
           else: rels.add ""   # int6-a6: a name not placed is a `?` target
       else:
         rels.add importPathOf(c)
@@ -1003,8 +1014,9 @@ proc defsWalk(sc: var Scanner; md: var ModuleDefs; n: NimNode;
     for c in parts:
       let one = if n.kind == nnkImportStmt: newTree(nnkImportStmt, c) else: c
       let targets = recordImports(sc, one)
+      # W4 round 11: `as sq {.all.}` puts the pragma on the alias.
       let alias = if c.kind == nnkInfix and c.len == 3 and
-                     nameOf(c[0]) == "as": nameOf(c[2])
+                     nameOf(c[0]) == "as": nameOf(unpragma(c[2]))
                   else: ""
       for t in targets:
         imports.add (name: (if alias.len > 0: alias else: targetStem(t)),

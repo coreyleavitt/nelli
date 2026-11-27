@@ -26,6 +26,25 @@
 ## The exported templates `findIt`, `keepItIf` and `toSeq` expand the step
 ## into the caller's own routine; they are exempt there by their counter
 ## (int6-x2, `tsymex_0016_int6x2_seqctr`).
+##
+## RFC-0016 W4 round 11: the verdicts are pinned per toolchain on
+## `compilerCheckOptions`. aaa74c4b's `ubSignedOverflow` (and `distribute`'s
+## `ubSignedDivZero`) was the text scan's reading of each routine's position
+## in `sequtils.nim`: the push in `unCheckedInc`'s text is a possible state of
+## every position of the module to the scan (measured: `deviation(stateAt(..))`
+## is `{overflowChecks}` at every step's line, as is `everything`), so each
+## routine's `overflowChecks` read as maybe off; its exempt step, read under
+## the owner's options, deposited a wide signed overflow, and `distribute`'s
+## `div` and `mod` (checked under overflowChecks) a division by zero. The
+## compiler records each instance's options exactly: the module has no push
+## but the template's own, so overflow checks are on in every one of these
+## routines, each step is a checked `inc` (an `OverflowDefect` fork) and the
+## divisions fork `DivByZeroDefect`. The distrust had no other cause: the
+## module has no `+%`-style operation and no other push (audited on 2.2.10,
+## both toolchains' `sequtils.nim` identical by hash), and every exempt step
+## is held below `high(int)` as the allowlist records. What stays is what
+## overflowChecks never governed: `distribute`'s `ubIntMinModMinusOne`
+## (`low(int) mod -1`), and `keepIf`'s and `delete`'s `ubTailUnverified`.
 
 import std/[unittest, strutils, sequtils]
 import nelli
@@ -92,27 +111,48 @@ template preT(fn: untyped; kinds: set[UbKind]) =
   check not r.trusted
   check r.soundness.undefinedKinds == kinds
 
+template preTrusted(fn: untyped) =
+  ## Under the compiler's options (W4 round 11): a trusted sxSat.
+  let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
+  checkpoint $r.status & " " & show(r.errors) & " " & $r.soundness
+  check r.status == sxSat
+  check r.trusted
+  check r.soundness.undefinedKinds == {}
+
+template byToolchain(fn: untyped; scanKinds, compilerKinds: set[UbKind]) =
+  ## aaa74c4b's verdict on the scan; under the compiler's options the same
+  ## less what overflowChecks governed (W4 round 11, the module comment).
+  when compilerCheckOptions: preT(fn, compilerKinds)
+  else: preT(fn, scanKinds)
+
+template byToolchainTrusted(fn: untyped; scanKinds: set[UbKind]) =
+  ## The same where nothing else was undefined: a trusted sxSat under the
+  ## compiler's options.
+  when compilerCheckOptions: preTrusted(fn)
+  else: preT(fn, scanKinds)
+
 suite "int6-u: sequtils' own loop-counter step is read through":
   test "an opaque concat":
     check native(sutConcat(5)) == "hit"
-    preT(sutConcat, {UbKind(ubSignedOverflow)})
+    byToolchainTrusted(sutConcat, {UbKind(ubSignedOverflow)})
 
   test "an opaque cycle":
     check native(sutCycle(5)) == "hit"
-    preT(sutCycle, {UbKind(ubSignedOverflow)})
+    byToolchainTrusted(sutCycle, {UbKind(ubSignedOverflow)})
 
   test "an opaque distribute":
     check native(sutDistribute(5)) == "hit"
-    preT(sutDistribute, {UbKind(ubIntMinModMinusOne), ubSignedOverflow,
-                         ubSignedDivZero})
+    byToolchain(sutDistribute, {UbKind(ubIntMinModMinusOne), ubSignedOverflow,
+                                ubSignedDivZero}, {UbKind(ubIntMinModMinusOne)})
 
   test "an opaque insert":
     check native(sutInsert(5)) == "hit"
-    preT(sutInsert, {UbKind(ubSignedOverflow)})
+    byToolchainTrusted(sutInsert, {UbKind(ubSignedOverflow)})
 
   test "an opaque keepIf":
     check native(sutKeepIf(5)) == "hit"
-    preT(sutKeepIf, {UbKind(ubSignedOverflow), ubTailUnverified})
+    byToolchain(sutKeepIf, {UbKind(ubSignedOverflow), ubTailUnverified},
+                {UbKind(ubTailUnverified)})
 
   test "an opaque delete":
     check native(sutDelete(5)) == "hit"
@@ -121,7 +161,7 @@ suite "int6-u: sequtils' own loop-counter step is read through":
 suite "int6-w2: the sequtils step of result":
   test "count steps result":
     check native(sutCount(5)) == "hit"
-    preT(sutCount, {UbKind(ubSignedOverflow)})
+    byToolchainTrusted(sutCount, {UbKind(ubSignedOverflow)})
 
 suite "int6-u: the exemption allowlist":
   test "sequtils' template is on it":

@@ -114,7 +114,7 @@ when compilerCheckOptions:
 
 suite "W4 agreement: version floor":
   test "the walker is at or past the order rule's openers by shape":
-    check parseInt(symexWalkerVersion) >= 505
+    check parseInt(symexWalkerVersion) >= 506
 
 suite "W4 agreement: the natives":
   test "the positions run as written":

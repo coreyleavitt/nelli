@@ -611,7 +611,12 @@ proc recordImports(sc: var Scanner; n: NimNode): seq[string] =
           rels.add unlistedImport
           continue
         for b in c[2]:
-          let tail = includePathOf(b)
+          # RFC-0016 K2F-3: `a {.all.}` is `a` inside a bracket as outside it
+          # (`importPathOf`): the pragma widens what is imported, never which
+          # module. An unplaced name was a `?` target that opened the whole
+          # scope (W4 review, round 10: `import std/[sequtils {.all.}]`).
+          let item = if b.kind == nnkPragmaExpr and b.len > 0: b[0] else: b
+          let tail = includePathOf(item)
           if head.len > 0 and tail.len > 0: rels.add head & "/" & tail
           else: rels.add ""   # int6-a6: a name not placed is a `?` target
       else:

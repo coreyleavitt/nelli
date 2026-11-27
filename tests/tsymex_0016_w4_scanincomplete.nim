@@ -42,7 +42,7 @@ macro assertsMaybeOffOf(fn: typed): bool =
 
 suite "W4 scan incomplete: version floor":
   test "the walker is at or past the conservative assertsMaybeOff":
-    check parseInt(symexWalkerVersion) >= 504
+    check parseInt(symexWalkerVersion) >= 505
 
 suite "W4 scan incomplete: the module the scan cannot read":
   test "the premise: this module's scan is unknown":

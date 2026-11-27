@@ -39,7 +39,7 @@ popP()
 
 suite "W4 order rule (d): version floor":
   test "the walker is at or past the composed stack effect":
-    check parseInt(symexWalkerVersion) >= 504
+    check parseInt(symexWalkerVersion) >= 505
 
 suite "W4 order rule (d): a stack effect composed of helpers":
   test "the natives":

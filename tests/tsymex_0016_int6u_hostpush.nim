@@ -354,5 +354,5 @@ suite "int6-u: walker version":
   test "walker version floor >= 495 (every definition in the text is the scope's)":
     check parseInt(symexWalkerVersion) >= 495
 
-  test "walker version floor >= 504 (a stack effect composed of helpers)":
-    check parseInt(symexWalkerVersion) >= 504
+  test "walker version floor >= 505 (a template's when judged per branch)":
+    check parseInt(symexWalkerVersion) >= 505

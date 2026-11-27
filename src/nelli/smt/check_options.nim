@@ -1435,6 +1435,76 @@ proc expTrustedBlock(module: string; n: NimNode; root = ""): bool =
     expLookup(root, callee, cands, open)
   cands.len == 0
 
+const nimSpecialWords = [
+    "addr", "and", "as", "asm", "bind", "block", "break", "case", "cast",
+    "concept", "const", "continue", "converter", "defer", "discard",
+    "distinct", "div", "do", "elif", "else", "end", "enum", "except",
+    "export", "finally", "for", "from", "func", "if", "import", "in",
+    "include", "interface", "is", "isnot", "iterator", "let", "macro",
+    "method", "mixin", "mod", "nil", "not", "notin", "object", "of", "or",
+    "out", "proc", "ptr", "raise", "ref", "return", "shl", "shr", "static",
+    "template", "try", "tuple", "type", "using", "var", "when", "while",
+    "xor", "yield", ":", "::", "=", ".", "..", "*", "-", "_", "magic",
+    "thread", "final", "profiler", "memtracker", "objchecks", "intdefine",
+    "strdefine", "booldefine", "cursor", "noalias", "effectsOf",
+    "uncheckedAssign", "runnableExamples", "immediate", "constructor",
+    "destructor", "delegator", "override", "importcpp", "cppNonPod",
+    "importobjc", "importCompilerProc", "importc", "importjs", "exportc",
+    "exportcpp", "exportnims", "incompleteStruct", "completeStruct",
+    "requiresInit", "align", "nodecl", "pure", "sideEffect", "header",
+    "noSideEffect", "gcsafe", "noreturn", "nosinks", "lib", "dynlib",
+    "compilerproc", "core", "procvar", "base", "used", "fatal", "error",
+    "warning", "hint", "warningAsError", "hintAsError", "line", "push",
+    "pop", "define", "undef", "lineDir", "stackTrace", "lineTrace", "link",
+    "compile", "linksys", "deprecated", "varargs", "callconv", "debugger",
+    "nimcall", "stdcall", "cdecl", "safecall", "syscall", "inline",
+    "noinline", "fastcall", "thiscall", "closure", "noconv", "on", "off",
+    "checks", "rangeChecks", "boundChecks", "overflowChecks", "nilChecks",
+    "floatChecks", "nanChecks", "infChecks", "styleChecks",
+    "staticBoundChecks", "nonReloadable", "executeOnReload", "assertions",
+    "patterns", "trmacros", "sinkInference", "warnings", "hints",
+    "optimization", "raises", "writes", "reads", "size", "effects", "tags",
+    "forbids", "requires", "ensures", "invariant", "assume", "assert",
+    "deadCodeElim", "safecode", "package", "noforward", "reorder",
+    "norewrite", "nodestroy", "pragma", "compileTime", "noinit", "passc",
+    "passl", "localPassC", "borrow", "discardable", "fieldChecks",
+    "subschar", "acyclic", "shallow", "unroll", "linearScanEnd",
+    "computedGoto", "experimental", "doctype", "write", "gensym", "inject",
+    "dirty", "inheritable", "threadvar", "emit", "asmNoStackFrame",
+    "asmSyntax", "implicitStatic", "global", "codegenDecl", "unchecked",
+    "guard", "locks", "partial", "explain", "liftlocals", "enforceNoRaises",
+    "systemRaisesDefect", "redefine", "callsite", "quirky", "extern", "goto",
+    "register", "union", "packed", "virtual", "volatile", "member", "bycopy",
+    "byref", "auto", "bool", "catch", "char", "class", "compl", "const_cast",
+    "default", "delete", "double", "dynamic_cast", "explicit", "false",
+    "float", "friend", "int", "long", "mutable", "namespace", "new",
+    "operator", "private", "protected", "public", "reinterpret_cast",
+    "restrict", "short", "signed", "sizeof", "static_cast", "struct",
+    "switch", "this", "throw", "true", "typedef", "typeid", "typeof",
+    "typename", "unsigned", "void", "alignas", "alignof", "constexpr",
+    "decltype", "nullptr", "noexcept", "thread_local", "static_assert",
+    "char16_t", "char32_t", "wchar_t", "stdin", "stdout", "stderr", "inout",
+    "oneway", "bitsize", "all", "sendable"]
+  ## RFC-0016 W4 review (round 10). The compiler's special words
+  ## (`compiler/wordrecg.nim`'s `TSpecialWord`, Nim 2.2.10, the toolchain the
+  ## scan is pinned to): every keyword and every built-in pragma name.
+
+proc isNimSpecialWord(n: NimNode): bool =
+  ## `n` is a plain identifier the compiler reads as one of its special words:
+  ## `whichKeyword` answers before any lookup, so the word names no user
+  ## template or macro wherever the compiler reads a pragma key
+  ## (`semProcAnnotation`'s `isPossibleMacroPragma` requires `whichPragma ==
+  ## wInvalid`). Identifier equality is Nim's (`nimIdentNormalize`: the first
+  ## character's case is kept, so `NoInline` is not `noinline`); a quoted
+  ## name (`nnkAccQuoted`) is `wInvalid` to `whichPragma`, and is not one.
+  n.kind in {nnkIdent, nnkSym} and nimIdentNormalize(n.strVal) in nimSpecialWords
+
+proc expPragmaKey(it: NimNode): NimNode =
+  ## The key of the pragma item `it`: its head where it is a call shape
+  ## (`rangeChecks: off`, `raises: []`, `deprecated("x")`), else itself.
+  if it.kind in {nnkExprColonExpr, nnkCall, nnkCommand} and it.len > 0: it[0]
+  else: it
+
 proc expIdents(n: NimNode; acc: var seq[string]; blocks: bool;
                entryOf = ""; rootOf = "") =
   ## Every identifier `n` spells, `nimIdentNormalize`d, in order of first
@@ -1463,12 +1533,50 @@ proc expIdents(n: NimNode; acc: var seq[string]; blocks: bool;
     if k notin acc: acc.add k
   elif n.kind in expOwnKinds:
     if n.len > 4: expIdents(n[4], acc, blocks = true, entryOf, rootOf)
+  elif n.kind == nnkPragma:
+    # RFC-0016 W4 review (round 10): a pragma key the compiler reads as one of
+    # its special words (`noinline`, `inline`, `used`, `push`, `rangeChecks`)
+    # expands nothing: `whichKeyword` decides it before any lookup, a macro
+    # or template pragma is tried only for a key that is no special word
+    # (`isPossibleMacroPragma`), and a user pragma (`{.pragma: w.}`) of that
+    # name, module-local by Nim's rule (never imported), expands to a pragma
+    # list applied under the same valid set, where `push` is no routine's
+    # (`stmtPragmas` alone hold it) and a non-keyword item must be a
+    # `{.pragma.}` annotation (`semCustomPragma`), which expands nothing. So
+    # the key is left out, whatever text in scope defines a template of its
+    # name; its arguments stay (a value is an expression, which may expand).
+    for it in n:
+      let key = expPragmaKey(it)
+      if isNimSpecialWord(key):
+        if key != it:
+          for i in 1 ..< it.len: expIdents(it[i], acc, blocks = true, entryOf, rootOf)
+      else:
+        expIdents(it, acc, blocks = true, entryOf, rootOf)
   else:
     let own = (not blocks and n.kind in {nnkCall, nnkCommand, nnkCallStrLit}) or
               (blocks and entryOf.len > 0 and expTrustedBlock(entryOf, n, rootOf))
     for c in n:
       if own and c.kind in {nnkStmtList, nnkDo}: continue
       expIdents(c, acc, blocks = true, entryOf, rootOf)
+
+proc expStmtNames(n: NimNode; root: string): seq[string] =
+  ## The identifiers of the module-level statement `n` of the module `root`
+  ## whose closures the order and spanning rules judge (`expIdents`, the
+  ## statement's own blocks left out: entries of their own). RFC-0016 W4
+  ## review (round 10): the callee of a toolchain block template trusted by
+  ## name (`expTrustedBlock`: `suite`, `test`, where no text in scope defines
+  ## the name) is left out as well. R5-3 and round 9 already read such a
+  ## call by that trust wherever it stands (its block its own position, its
+  ## statements confined to it, a plain block that pushes nothing); judging
+  ## the same call's callee as a name an unread expansion may have defined
+  ## read every `suite` after a module's first macro statement as an opener,
+  ## which no premise of the trust supports. Found wins over trust as before:
+  ## a `suite` some text defines is that definition's, and is looked up.
+  expIdents(n, result, blocks = false, entryOf = root)
+  if expTrustedBlock(root, n):
+    let callee = nimIdentNormalize(calleeName(n))
+    let i = result.find(callee)
+    if i >= 0: result.delete(i)
 
 proc expScopeNow(raw: string): ExpScope =
   ## The scope of the module at `raw` as the lookups see it now: settled, or
@@ -1537,6 +1645,33 @@ proc expEffect(n: NimNode; eff: var StackEff; params: seq[string];
   of nnkDo:
     for c in n:
       expEffect(c, eff, params, inner, module, root, stmts = false, idents)
+  of nnkWhenStmt:
+    # RFC-0016 W4 review (round 10). Nim compiles exactly one branch of a
+    # `when` (the first whose condition holds, else the `else`, else none),
+    # which the scan does not decide: each branch's effect is composed on its
+    # own from the depth reached here, and the `when`'s is their common one.
+    # Branches whose effects differ leave no one number (`mixed`, which
+    # `expClosure` reads as unbalanced: an opener), where a walk through
+    # every branch in sequence read `when c: {.push X.} else: {.pop.}` as a
+    # push then a pop, balanced, while the compiled branch alone pushes. A
+    # `when` with no `else` has an empty branch. An `if` or a `case` is not
+    # this: Nim sems every branch of those, in order, and a pragma statement
+    # takes effect at sem time, so the sequential walk is exact for them.
+    var common: StackEff
+    var first = true
+    var hasElse = false
+    for br in n:
+      var e = eff
+      if br.kind == nnkElse: hasElse = true
+      for c in br:
+        expEffect(c, e, params, inner, module, root, stmts, idents)
+      if first:
+        common = e
+        first = false
+      elif e != common:
+        common.mixed = true
+    if not hasElse and not first and eff != common: common.mixed = true
+    if not first: eff = common
   else:
     let own = idents and expTrustedBlock(module, n, root)
     for c in n:
@@ -1941,9 +2076,7 @@ proc expJudgeStmt(n: NimNode; root: string; reached: var seq[string];
   var found = false
   let w = expCallBlockWhy(n, root, found)
   if w.len > 0: return "is " & w
-  var names: seq[string]
-  expIdents(n, names, blocks = false, entryOf = root)
-  for nm in names:
+  for nm in expStmtNames(n, root):
     let v = expClosure(nm, root, root, 0, at)
     if v.why.len > 0:
       return "expands `" & nm & "`, " & v.why
@@ -2233,9 +2366,7 @@ proc expOrderOpener(e: ExpEntry; root: string): string =
   ## outlives the call.
   if e.why.len > 0: return "is " & e.why
   let at = if normalPath(e.module) == normalPath(root): e.ord else: -1
-  var names: seq[string]
-  expIdents(e.node, names, blocks = false, entryOf = root)
-  for nm in names:
+  for nm in expStmtNames(e.node, root):
     let v = expClosure(nm, root, root, 0, at)
     if v.why.len > 0: return "expands `" & nm & "`, " & v.why
     if v.unbalanced:

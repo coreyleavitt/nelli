@@ -64,7 +64,7 @@ popT()
 
 suite "W4 order rule: version floor":
   test "the walker is at or past the order rule's openers by shape":
-    check parseInt(symexWalkerVersion) >= 504
+    check parseInt(symexWalkerVersion) >= 505
 
 suite "W4 order rule: the build and the natives":
   test "the build checks range":

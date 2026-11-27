@@ -89,7 +89,21 @@ const seqSites = loopIncCounterSites("pure/collections/sequtils.nim")
 suite "int6-x2: sequtils' templates' own counter step is read through":
   test "an opaque findIt has its aaa74c4b verdict":
     check native(sutFindIt(5)) == "hit"
-    preT(sutFindIt, {UbKind(ubSignedOverflow)})
+    when compilerCheckOptions:
+      # RFC-0016 W4 review, round 10. aaa74c4b's `{ubSignedOverflow}` was the
+      # text scan's reading of `items(seq)`'s position in
+      # `system/iterators.nim`: a push in a sibling template's text
+      # (`unCheckedInc`) is a possible state of every position of that
+      # module to the scan, so the iterator's `overflowChecks` read as maybe
+      # off and its own counter step, exempt (`loopIncRegion`) and read under
+      # the owner's options, deposited a wide signed overflow. The compiler
+      # records the instance's options exactly (on), under which the step is
+      # a checked `inc`: an `OverflowDefect` fork the opaque call may raise,
+      # as keepItIf's are, and a trusted sxSat. The distrust had no other
+      # cause: natively the step is bounded by `len(a)` and overflows never.
+      preTrusted(sutFindIt)
+    else:
+      preT(sutFindIt, {UbKind(ubSignedOverflow)})
 
   test "an opaque keepItIf has its aaa74c4b verdict":
     check native(sutKeepItIf(5)) == "hit"

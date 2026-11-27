@@ -1520,8 +1520,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## `assertsMaybeOff` true on the compiler path where the scan is
     ## incomplete. RFC-0016 W4 review (503->504): a template's stack effect
     ## composed across its helpers in source order; an include's statements
-    ## ordered on their own.
-    check symexWalkerVersion == "504"
+    ## ordered on their own. RFC-0016 W4 review, round 10 (504->505): a
+    ## template's `when` judged per branch; a special-word pragma key, a
+    ## bracketed `a {.all.}` import and a trusted block's callee no longer
+    ## open the scan's order.
+    check symexWalkerVersion == "505"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

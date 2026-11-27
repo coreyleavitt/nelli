@@ -2158,6 +2158,8 @@ task test, "Run the test suite":
             "tsymex_0016_w4_order_d",
             # RFC-0016 W4 review: a net-zero pop-then-push takes the caller's frame and is an opener.
             "tsymex_0016_w4_order_e",
+            # RFC-0016 W4 review: a template whose stack effect is one `when` branch's; the branches judged apart, differing ones an opener.
+            "tsymex_0016_w4_order_f",
             # RFC-0016 W4 review: assertsMaybeOff is true where the scan cannot read the module, on the compiler path too.
             "tsymex_0016_w4_scanincomplete",
             # RFC-0016 W4 review: the compiler's exact sets per routine kind, and the scan's one reading equal to the compiler's where both read.
@@ -2169,6 +2171,7 @@ task test, "Run the test suite":
             "tsymex_0016_w4_order_c_scan",
             "tsymex_0016_w4_order_d_scan",
             "tsymex_0016_w4_order_e_scan",
+            "tsymex_0016_w4_order_f_scan",
             "tsymex_0016_w4_scanincomplete_scan",
             "tsymex_0016_w4_agreement_scan",
             # RFC-0016 CR4-H1 round 9: a toolchain block trusted by name inside a template's body is its own position; found wins over trust there too, in the template's module or in the root.

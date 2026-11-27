@@ -476,6 +476,19 @@ proc witnessSeqLen*(raw: int64): int =
   ## free, and the path does not depend on it).
   if raw >= 0 and raw <= maxWitnessSeqLen: int(raw) else: 0
 
+const preferredNestedSeqLen* = 64
+  ## RFC-0016 W4 perf. The nested seq length a witness is asked to
+  ## stay within where the path allows it (`boundWitnessLens`). A nested
+  ## seq's length has no allocation bound, and Z3 gives one the path does not
+  ## constrain an arbitrary model value (tens of thousands in the measured
+  ## runs): rendering it, and replaying it natively, cost more than the
+  ## whole walk. `maxWitnessSeqLen` stays the hard bound.
+
+var witnessBigLens {.threadvar.}: tuple[on: bool, terms: seq[Z3Int]]
+  ## `boundWitnessLens`'s probe: while `on`, `extractTreeValue` renders a
+  ## nested seq whose model length is over `preferredNestedSeqLen` as empty
+  ## and records its length term here, instead of rendering it.
+
 proc extractTreeValue*(m: Z3Model, w: var RawWitness, path: string,
                       sv: SymVal, ty: IRType) =
   ## RFC-0005 S8bc (item 3). Write the tree value `sv` of type `ty` -- an
@@ -547,7 +560,11 @@ proc extractTreeValue*(m: Z3Model, w: var RawWitness, path: string,
     # length up to `maxWitnessSeqLen` (was 1024: a path that needs a longer
     # nested seq rendered it empty, and the replay refuted the witness);
     # past that -- an unread length is free -- it renders empty.
-    let n = witnessSeqLen(m.evalInt(sv.seqLen)) # [placeholder-audited]
+    let lenTerm = sv.seqLen # [placeholder-audited]
+    var n = witnessSeqLen(m.evalInt(lenTerm))
+    if witnessBigLens.on and n > preferredNestedSeqLen:
+      witnessBigLens.terms.add lenTerm
+      n = 0
     w.seqLens[path] = n
     extractSeqElements(m, w, path, sv, n)
   of itTable:
@@ -6249,6 +6266,34 @@ proc pathRoots*(path: Path; extra: openArray[Z3Bool] = []): seq[Z3Bool] =
     injectShapeFault("roots")  # RFC-0005 S8ce: the query's roots held
   roots
 
+proc boundWitnessLens(ctx: Z3Context; roots: seq[Z3Bool];
+                      settings: SymexSettings; s0: Z3Solver; m0: Z3Model;
+                      env: Env; params: seq[IRParam]): RawWitness =
+  ## RFC-0016 W4 perf. `extractWitness` of `m0`, with each nested
+  ## seq whose model length is over `preferredNestedSeqLen` asked to be
+  ## within it: the query is searched again with those lengths bounded, and
+  ## the new model is used where it is SAT. A length the path forces past the
+  ## bound makes the bounded query UNSAT (or undecided), and the first model
+  ## is rendered whole, as before. The result is a model of the same query,
+  ## so it is as sound a witness as the first (the replay judges either).
+  var keep = s0            # the solvers the models belong to stay alive
+  var best = m0
+  var bounds: seq[Z3Bool]
+  for round in 0 ..< 4:
+    witnessBigLens = (on: true, terms: @[])
+    result = extractWitness(best, env, params)
+    let found = witnessBigLens.terms
+    witnessBigLens = (on: false, terms: @[])
+    if found.len == 0: return
+    for t in found: bounds.add t <= mkInt(ctx, preferredNestedSeqLen)
+    let (r2, s2, m2, _) = checkCapped(ctx, roots & bounds, settings,
+                                      settings.budget.queryRLimit)
+    if r2 != zsSat: break
+    keep = s2
+    best = m2
+  discard keep
+  result = extractWitness(best, env, params)
+
 proc trySolve*(ctx: Z3Context,
               path: Path,
               params: seq[IRParam],
@@ -6286,7 +6331,7 @@ proc trySolve*(ctx: Z3Context,
     currentWinningGlobals = @[]                     ## RFC-0005 S8bn
     for k in path.env.keys:
       if isGlobalEnvName(k): currentWinningGlobals.add k
-    var wit = extractWitness(m, envForExtract, params)
+    var wit = boundWitnessLens(ctx, roots, settings, s, m, envForExtract, params)
     (wit.pins, wit.pinsComplete) = modelPins(m, envForExtract, params)   ## RFC-0016 K10b
     (status: sxSat, witness: wit, undefWhy: "")
   of zsUnsat:

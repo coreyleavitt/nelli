@@ -1507,8 +1507,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 code review round 9 (a trusted block inside a template's body
     ## is its own position; a module's openness is positional): 497->498.
     ## RFC-0016 code review round 10 (a nested entry shares its top-level
-    ## holder's ordinal): 498->499.
-    check symexWalkerVersion == "499"
+    ## holder's ordinal): 498->499. RFC-0016 W4 perf (499->500): a
+    ## witness renders a nested seq within `preferredNestedSeqLen` where the
+    ## path allows it.
+    check symexWalkerVersion == "500"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

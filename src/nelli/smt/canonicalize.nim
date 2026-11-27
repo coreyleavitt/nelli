@@ -1676,8 +1676,18 @@ const renderAsChoicesVersion* = "12"
   ##   holder's own closure. A module-level template call whose block holds a
   ##   macro call and whose body names a macro-emitted name changes from a
   ##   walk to a decline. No key bytes change.
+  ## - RFC-0016 W4 perf (499->500): a witness renders a nested seq
+  ##   whose model length is over `preferredNestedSeqLen` within it where
+  ##   the path allows it (`walk_solve.boundWitnessLens`: the query is
+  ##   searched again with those lengths bounded; UNSAT or undecided keeps
+  ##   the first model). A tainted walk, which answers every target hit as a
+  ##   candidate and so extracts and replays each path's witness, rendered a
+  ##   length the path does not constrain at a model value in the tens of
+  ##   thousands (the `While` probe over a `seq[seq[int]]` parameter, about
+  ##   100 s). Verdicts are unchanged; the witness of such a path is shorter.
+  ##   No key bytes change.
 
-const symexWalkerVersion* = "499"
+const symexWalkerVersion* = "500"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

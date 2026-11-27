@@ -25,13 +25,16 @@ import ./k9cg_probes
 import nelli/smt/canonicalize
 import ./s8cu_helpers
 
-genProbes("s", "b", "seq[int]", "@[1]", "@[2]", seqNames, "E")
-
+# The hand-written probe stands before the macro call: a routine after a
+# module-level expansion the scan does not read declines without the
+# compiler's check options (RFC-0016 W4, SND-13).
 proc tabInsertE(k: int) =
   ## The `sInsertE` probe over the unbacked carrier (`seq[Table[int, int]]`).
   var o: seq[Table[int, int]] = @[]
   o.insert(initTable[int, int](), 0)
   symexTarget("t")
+
+genProbes("s", "b", "seq[int]", "@[1]", "@[2]", seqNames, "E")
 
 suite "K9c-g unbacked element paths (seq[seq[int]], empty literal)":
   test "seq[seq[int]] empty-literal paths never record weInternalWalkerFault":

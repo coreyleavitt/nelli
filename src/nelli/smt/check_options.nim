@@ -1187,11 +1187,21 @@ proc typedPushingHost(impl: NimNode): string =
 # an expansion the scan cannot place. The routine's own pragmas are judged
 # too (a macro pragma rewrites the definition where it stands).
 #
+# ORDER (`expHiddenPushBefore`, RFC-0016 W4, SND-13): a routine that FOLLOWS a
+# statement at the module's scope in statement position (a call, a bare name,
+# a pragma statement, a definition's macro pragma; `expOrderKinds`) whose
+# expansion the scan does not read, with
+# no written `{.pop.}` between them (one no written `{.push.}` after that
+# statement accounts for), is declined: the expansion may build a push whose
+# pop is another expansion's, or nowhere, and the text bounds it in neither
+# direction. A plain routine written before the module's first such statement
+# is read. Where the toolchain has `macros.getCheckOptions` the compiler's
+# reading replaces the scan's (`compilerPosition`), and such a routine walks.
+#
 # Toolchain and stdlib templates and macros keep their treatment: a module the
 # toolchain's (`lib:`), nelli's own, is not read, and a name it alone could
 # define is clean in a closed scope. A routine whose file the scan has no
-# text for (a routine `parseStmt` builds has none) is read as before: the
-# documented blind spot of a hidden push paired with a hidden pop.
+# text for (a routine `parseStmt` builds has none) is read as before.
 
 type ExpDef = tuple[node: NimNode, exported: bool, module: string]
   ## A template or macro definition a module's text holds (its includes',
@@ -2080,6 +2090,86 @@ proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
     return at & "a template no statement of `" & root.extractFilename &
            "` is read to instantiate: its position is not in the text"
 
+proc expUnreadStmt(e: ExpEntry; root: string): string =
+  ## "" or why the expansion of the statement `e` of the module `root` is
+  ## one the scan does not read whole: its blocks' placement is not read
+  ## (R5-3), or an identifier of it is a macro, a name no text in an open
+  ## scope defines, a chain past the read depth, or a module not read whole.
+  ## A template read whole whose text pushes is not one: its push is in the
+  ## text the scan holds, and the statement is judged where it spans a
+  ## routine (`expJudgeStmt`).
+  if e.why.len > 0: return "is " & e.why
+  let at = if normalPath(e.module) == normalPath(root): e.ord else: -1
+  var names: seq[string]
+  expIdents(e.node, names, blocks = false, entryOf = root)
+  for nm in names:
+    let v = expClosure(nm, root, root, 0, at)
+    if v.why.len > 0: return "expands `" & nm & "`, " & v.why
+
+const expOrderKinds = {nnkCall, nnkCommand, nnkCallStrLit, nnkIdent, nnkSym,
+                       nnkAccQuoted, nnkPragma} + expOwnKinds
+  ## The entry kinds `expHiddenPushBefore` judges: the statements whose
+  ## expansion can stand a `{.push.}` statement at the module's level.
+
+proc expHiddenPushBefore(file, root: string; def: NimNode; line: int;
+                         rootScope: ExpScope): string =
+  ## RFC-0016 W4 (SND-13). "" or why the routine written at `line` of `file`
+  ## (`def`, nil where the text holds no definition there) may lie under a
+  ## push an EARLIER statement's expansion built: it follows, in the module's
+  ## statement order, a statement at the module's scope (`ExpEntry.spine`)
+  ## whose expansion the scan does not read (`expUnreadStmt`), with no
+  ## written `{.pop.}` between them that no written `{.push.}` after that
+  ## statement accounts for. The product of such an expansion may be a
+  ## `{.push.}` whose `{.pop.}` is another expansion's, or nowhere: nothing
+  ## in the text bounds it in either direction, so the routine declines. The
+  ## statements spanning the routine are the caller's (CR4-H1); this is the
+  ## order rule, for the ones before it. The entries of another file of the
+  ## module (an include's) precede by ordinal; the file's own by line.
+  let fileKey = normalPath(file)
+  var defOrd = -1
+  for e in rootScope.entries:
+    if e.node == def:
+      defOrd = e.ord
+      break
+  if defOrd < 0:
+    for e in rootScope.entries:
+      if e.file == fileKey and e.first <= line and line <= e.last and
+         (defOrd < 0 or e.ord < defOrd):
+        defOrd = e.ord
+  var hidden = ""       # the statement whose push may stand open, for the message
+  var written = 0       # the written pushes since it, not yet popped
+  for e in rootScope.entries:
+    if not e.spine: continue
+    let before = if e.file == fileKey: e.last < line
+                 else: defOrd >= 0 and e.ord < defOrd
+    if not before: continue
+    if isPushPragma(e.node):
+      if hidden.len > 0: inc written
+      continue
+    if isPopPragma(e.node):
+      if hidden.len > 0:
+        if written > 0: dec written
+        else: hidden = ""
+      continue
+    if hidden.len > 0: continue      # the first such statement names the decline
+    # A statement-position expansion alone can put a `{.push.}` statement at
+    # the module's level: a call statement, a bare name, a pragma statement,
+    # a macro pragma on a definition (`expUnreadStmt` reads its slot). A
+    # type, const or var section's names are expression positions; in a
+    # module open from its first statement they are unresolvable too, and
+    # are not order openers (the spanning judgment keeps them).
+    if e.node.kind notin expOrderKinds: continue
+    let why = expUnreadStmt(e, root)
+    if why.len > 0:
+      hidden = "it follows `" & expStatementAt(e.node) & "` (line " &
+               $e.first & " of `" & e.file.extractFilename & "`), a " &
+               "statement at the module's scope which " & why
+      written = 0
+  if hidden.len > 0:
+    return hidden & ", with no written `{.pop.}` between them: a push its " &
+           "expansion builds there stands open where the routine is written, " &
+           "which the scan of the module's statements does not read"
+
 proc moduleLevelExpansionHost(file, root: string; def: NimNode;
                               line: int; site: ExpSite): string =
   ## RFC-0016 CR4-H1. "" or why the routine `def` (nil where the text holds
@@ -2107,6 +2197,9 @@ proc moduleLevelExpansionHost(file, root: string; def: NimNode;
     return "its definition is not in the text of `" & file.extractFilename &
            "` at line " & $line & ", and no statement there spans it: it is " &
            "the product of an expansion the scan cannot place"
+  # RFC-0016 W4 (SND-13): the statements BEFORE the routine, in order.
+  let earlier = expHiddenPushBefore(file, root, def, line, rootScope)
+  if earlier.len > 0: return earlier
   if def != nil and def.len > 4:
     var names: seq[string]
     expIdents(def[4], names, blocks = false)

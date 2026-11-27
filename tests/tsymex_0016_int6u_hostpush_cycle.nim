@@ -25,6 +25,13 @@ import ./int6tlib/s0016_int6u_cyca
 type R = range[0 .. 10]
 const sk = cellKey(faGeneric, "int6u_hostpush_open")
 
+# A plain module-level routine is read: it stands before the module's first
+# statement whose expansion the scan does not read (RFC-0016 W4, SND-13: one
+# after it declines).
+proc innerNoCallCyc(w: int): int = int(R(w))
+proc outerNoCallCyc(v: int) =
+  if innerNoCallCyc(v) == 300: symexTarget("hit")
+
 cycWrap:
   proc innerCycTop(w: int): int = int(R(w))
 proc outerCycTop(v: int) =
@@ -39,9 +46,17 @@ template prodProc(name, body: untyped) {.dirty.} =
     if acc == a: symexTarget("hit")
 prodProc(outerProdCyc): prodRow(acc)
 
-proc innerNoCallCyc(w: int): int = int(R(w))
-proc outerNoCallCyc(v: int) =
-  if innerNoCallCyc(v) == 300: symexTarget("hit")
+template walkedOrDeclines(name: untyped; needle: string) =
+  ## RFC-0016 W4: with the compiler's check options (`macros.getCheckOptions`,
+  ## toolchain patch 0010) the routine is walked and trusted, reaching the
+  ## label; without them the scan declines it.
+  when defined(nimHasGetCheckOptions):
+    let r = pinFind(name, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxSat
+    check r.trusted
+  else:
+    pinDecline(name, sk, feCheckOption, needle = needle)
 
 suite "int6-u (cycle): an import cycle the scan sees opens the member met second":
   test "the build checks range":
@@ -49,7 +64,7 @@ suite "int6-u (cycle): an import cycle the scan sees opens the member met second
 
   test "a local template's product declines, naming the cycle":
     check native(outerProdCyc(7)) == "hit"
-    pinDecline(outerProdCyc, sk, feCheckOption, needle = "import cycle")
+    walkedOrDeclines(outerProdCyc, "import cycle")
 
   test "a routine in a cycle member's non-pushing template block is read (control)":
     check native(outerCycTop(300)) == "RangeDefect"
@@ -65,3 +80,6 @@ suite "int6-u (cycle): an import cycle the scan sees opens the member met second
 
   test "walker version floor >= 495":
     check parseInt(symexWalkerVersion) >= 495
+
+  test "walker version floor >= 502 (a routine after an unread expansion declines)":
+    check parseInt(symexWalkerVersion) >= 502

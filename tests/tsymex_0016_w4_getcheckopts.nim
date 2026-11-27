@@ -5,15 +5,19 @@
 ## or a template produced are walked; on the other they decline
 ## `feCheckOption` as they did. Where both answers exist they must agree: the
 ## compiler's reading is one of the scan's possible readings, or the scan
-## declined (strictly more conservative). One shape is pinned as the known
-## exception: SND-13, a push and its pop both built by module-level macro
-## calls, where the scan asserts the build's checks and the compiler recorded
-## the push. It is the module-level expansion rule's documented blind spot
-## (`check_options.nim`, CR4-H1: a plain module-level routine of an open
-## module is read; `tsymex_0016_int6u_hostpush_open` pins that control), and
-## the API is what closes it.
+## declined (strictly more conservative). SND-13, a push and its pop both
+## built by module-level macro calls, is the shape that once broke this: no
+## pragma stands in the text, and the module-level expansion rule (CR4-H1)
+## judged the statements spanning the routine alone, so the scan asserted the
+## build's checks where the compiler recorded the push. The rule now declines
+## a routine that FOLLOWS a module-level statement whose expansion the scan
+## does not read, with no written `{.pop.}` between them (walker 502): the
+## hidden push cannot be bounded, so the fallback fails closed, and the API
+## is what walks the routine. A plain routine written before the module's
+## first such statement stays read (`plainR`, `pushedR` here;
+## `tsymex_0016_int6u_hostpush_open`'s control).
 ##
-## Walker version floor: 501 (the compiler's reading).
+## Walker version floor: 502 (the fallback's decline after an unread expansion).
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -98,8 +102,8 @@ when compilerCheckOptions:
   macro cc(fn: typed): untyped = newLit(compilerChecks(fn.getImpl))
 
 suite "W4 getCheckOptions: version floor":
-  test "the walker is at or past the compiler's reading":
-    check parseInt(symexWalkerVersion) >= 501
+  test "the walker is at or past the fallback's decline after an unread expansion":
+    check parseInt(symexWalkerVersion) >= 502
 
 suite "W4 getCheckOptions: routines the compiler alone can place":
   test "the build checks range":
@@ -132,11 +136,10 @@ suite "W4 getCheckOptions: routines the compiler alone can place":
     when compilerCheckOptions:
       walked(macPairR)
     else:
-      # The documented defect without the API (`tsymex_0016_k20_probes`):
-      # neither pragma is in the text, the routine reads as checked.
-      let r = symexFind(macPairR, tLabel("hit"), pinSettingsConst)
-      checkpoint $r.status & " " & show(r.errors)
-      check r.status == sxRaised
+      # Without the API neither pragma is in the text: the routine follows a
+      # module-level macro call with no written `{.pop.}` between, and the
+      # scan declines it (SND-13's fallback fix).
+      pinDecline(macPairR, sk, feCheckOption, needle = "follows")
 
 when compilerCheckOptions:
   suite "W4 getCheckOptions: the compiler's reading":
@@ -159,25 +162,20 @@ when compilerCheckOptions:
     agreeOn(macR)
     agreeOn(tplR)
 
-    test "macPairR: the scan's SND-13 blind spot, read against the compiler":
-      # KNOWN DEFECT (SND-13) of the fallback, pinned exactly: no written
-      # pragma stands at the position, so the scan neither declines nor
-      # allows `rangeChecks: off`; it asserts on. The compiler recorded off.
-      # A sound fallback would decline every module-level routine after a
-      # module-level call whose expansion the scan does not read, with no
-      # written `{.pop.}` between; the CR4-H1 rule reads such a routine by
-      # design, and `tsymex_0016_k20_probes` skip-lists this cell without
-      # the API. The agreement must not be restored by widening the scan's
-      # reading: a disagreement that turns into agreement here is a scan
-      # change to review, not a pass.
+    test "macPairR: the scan declines after the unread expansion (SND-13)":
+      # No written pragma stands at the position, and the routine follows
+      # module-level macro calls (`pushOffS()`, and the fixture macros above
+      # it) with no written `{.pop.}` between: the scan declines, which the
+      # compiler's `rangeChecks: off` is consistent with. The agreement must
+      # never be restored by the scan ASSERTING off: a reading here that
+      # places `coRange` in `maybeOff` is a scan change to review.
       let a = agreement(macPairR)
       checkpoint $a
-      check a.why.len == 0 and a.unreadable.len == 0
+      check a.unreadable.len > 0
+      check "follows" in a.unreadable
       check coRange notin a.on
-      check coRange in a.maybeOn
       check coRange notin a.maybeOff
-      check coRange notin a.leaked
-      check not agrees(a)
+      check agrees(a)
 
     test "the scan's reading of a macro-emitted routine is the conservative one":
       # The scan declines or allows the compiler's answer; it never asserts the

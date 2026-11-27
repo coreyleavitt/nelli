@@ -1695,8 +1695,16 @@ const renderAsChoicesVersion* = "12"
 ##   exactly where the scan declined `feCheckOption` or (SND-13) read it as
 ##   checked. Verdicts move (declines to walks, a false `sxRaised` to the
 ##   native verdict); without the API nothing changes. No key bytes change.
+## - RFC-0016 W4 SND-13 fallback (501->502): without the API, the module-level
+##   expansion rule (`check_options.expHiddenPushBefore`) declines a routine
+##   that follows a statement at the module's scope whose expansion the scan
+##   does not read (a macro call, a name an open scope cannot resolve), with
+##   no written `{.pop.}` between them: the hidden push is bounded in neither
+##   direction. SND-13's false `sxRaised` becomes a `feCheckOption` decline;
+##   routines after a fixture macro call decline where they were walked.
+##   With the API nothing changes. No key bytes change.
 
-const symexWalkerVersion* = "501"
+const symexWalkerVersion* = "502"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

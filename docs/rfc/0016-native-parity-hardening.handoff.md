@@ -2127,8 +2127,26 @@ resolved by recommendation; no fork reached Corey.
   s8cu_modules (both macro products), int55_parsedbyref, tfuzzmacro_astspike,
   r1_pcrelimits (every `nestProc` product), k20_probes (SND-13 exact under the
   API, the skip-listed known defect without it).
-- SND-13 on the fallback: decision pending (its row); the sound decline flips
-  about 70 pins in 15 suites and the `int6u_hostpush_open` round-5 control.
+- SND-13 on the fallback: decided and shipped (walker 502, its row). The
+  order rule `expHiddenPushBefore` declines a routine after a module-level
+  statement whose expansion the scan does not read, with no written `{.pop.}`
+  between; the round-5 controls (`int6u_hostpush_open`, `_prag`, `_cycle`)
+  moved before their module's first such statement, the fixture layouts of
+  `k20_probes`, `s8cu_modules`, `l3_quote_do`, `k9cg_unbacked_e`/`_n` put the
+  hand-written routines before the macro calls, and `k20_probes` `macPair`
+  is `pinDecline` without the API. `int6u_hostpush_open`'s decline pins are
+  branched on the define too (they walk with the API). The rule judges
+  statement-position entries only (`expOrderKinds`): in a module open from
+  its first statement (an open import, an import cycle) a `type` or `const`
+  section's names are unresolvable too, and judging them declined every
+  routine of `int6u_hostpush_open`/`_cycle` after `type R`. Trap: an `if`
+  or `block` statement's body is not descended for the order rule (a `when`
+  branch is, its statements being entries); the rule judges
+  statements at the module's scope (`ExpEntry.spine`) only; a macro call
+  inside a trusted toolchain block (`suite`/`test`) before a routine in the
+  same block is not an order opener, by round 9's confinement assumption. A
+  template read whole whose text pushes without a pop is not an opener
+  either (its push is text the scan holds); not probed.
 - Runners: the patched compiler is not in `localhost/nelli-dev`; a built
   `nim` is mounted over the image's (`scratchpad/dtb10.sh`, `NIM10=<dir>`).
   Both toolchains must be green: the image for the fallback, the mount for

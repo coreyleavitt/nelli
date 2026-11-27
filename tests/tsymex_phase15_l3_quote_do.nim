@@ -5,15 +5,18 @@ import ./s8cu_helpers
 
 # Phase 15 — Cluster L cycle L3: getAst / quote do macros (verification).
 
-# (a) quote-do macro emitting a `len` call, beside a hand-written twin.
+# (a) quote-do macro emitting a `len` call, beside a hand-written twin. The
+# twin stands before the macro call: a routine after a module-level expansion
+# the scan does not read declines without the compiler's check options
+# (RFC-0016 W4, SND-13).
+proc handWritten(s: seq[int]) =
+  if s.len > 3: symexTarget("long")
+
 macro withLenCheck(sutName: untyped): untyped =
   quote do:
     proc `sutName`(s: seq[int]) =
       if s.len > 3: symexTarget("long")
 withLenCheck(quoteSut)
-
-proc handWritten(s: seq[int]) =
-  if s.len > 3: symexTarget("long")
 
 # (b) quote-do macro emitting a call to a user-defined generic proc. The parser
 # monomorphizes generics before walking, so the inlined `doubleOrd[int]` body

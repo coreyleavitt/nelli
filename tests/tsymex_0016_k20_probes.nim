@@ -3,8 +3,9 @@
 ## claim, run through `symexFind` and natively with K9a's verbs. A probe that
 ## reproduces a defect pins the CURRENT behaviour: the test passes while the
 ## defect stands and fails the day it is fixed, which is the cue to re-pin the
-## row with `pinExact` or `pinDecline`. Rows: SND-13, CRH-06, CRH-09, INT-11,
-## INT-12, INT-15, W-19b, W-19c, W-24.
+## row with `pinExact` or `pinDecline`. Rows: SND-13 (re-pinned: `pinExact`
+## with the compiler's check options, `pinDecline` without), CRH-06, CRH-09,
+## INT-11, INT-12, INT-15, W-19b, W-19c, W-24.
 import std/[unittest, os, strutils, sets, tables, macros, sequtils]
 import system/ansi_c
 import nelli
@@ -102,22 +103,6 @@ proc opqNonzero(v: int) =
   var x = v
   cmemset(x, 0, 8)
   if x != 0: symexTarget("hit")
-
-# --- SND-13: a push AND its pop both built by macros ---------------------------
-
-type K = enum kA, kB
-type P = object
-  case k: K
-  of kA: x: int
-  of kB: y: int
-macro pushOffS(): untyped = parseStmt("{.push " & "fieldChecks: off.}")
-macro popS(): untyped = parseStmt("{.pop.}")
-pushOffS()
-proc macPair(v: int) =
-  var q = P(k: kA, x: v)
-  q.y = v
-  symexTarget("hit")
-popS()
 
 # --- W-19c: S1b block/break binding, S7 expression-position drains -------------
 
@@ -228,6 +213,25 @@ proc filterNever(s: seq[int]) =
 proc small(k: int) =
   if k * 3 == 21: symexTarget("hit")
 
+# --- SND-13: a push AND its pop both built by macros ---------------------------
+# Last among the routines: without the compiler's check options a routine
+# after a module-level expansion the scan does not read declines (RFC-0016
+# W4), so the probes above must precede these two macro calls.
+
+type K = enum kA, kB
+type P = object
+  case k: K
+  of kA: x: int
+  of kB: y: int
+macro pushOffS(): untyped = parseStmt("{.push " & "fieldChecks: off.}")
+macro popS(): untyped = parseStmt("{.pop.}")
+pushOffS()
+proc macPair(v: int) =
+  var q = P(k: kA, x: v)
+  q.y = v
+  symexTarget("hit")
+popS()
+
 proc res(fn: auto; tgt = tLabel("hit")): auto = symexFind(fn, tgt, pinSettingsConst)
 
 suite "RFC-0016 K2-0: crashes and faults (CRH-06, INT-11, W-19b)":
@@ -314,18 +318,14 @@ suite "RFC-0016 K2-0: soundness (SND-13)":
       check r.trusted
       discard pinExact(macPair, cellKey(axPragma, "push/macroBuiltPair"))
     else:
-      # KNOWN DEFECT (SND-13) without the API: neither the push nor the pop is
-      # in the source the scan reads, so the routine is read as checked and
-      # the walker reports the FieldDefect natively absent.
-      check r.status == sxRaised
-      check r.raisedTypeId == "FieldDefect"
-      var msg = ""
-      try:
-        discard pinExact(macPair, cellKey(axPragma, "push/macroBuiltPair"))
-      except PinFailure as e: msg = e.msg
-      check "sxRaised" in msg
-      skipCell(cellKey(axPragma, "push/macroBuiltPair"),
-               "K2-0 SND-13 reproduces: false sxRaised (FieldDefect) where native reaches the label with fieldChecks off")
+      # RFC-0016 W4 (SND-13 fixed on the fallback): neither the push nor the
+      # pop is in the source the scan reads, so the routine, which follows a
+      # module-level macro call with no written `{.pop.}` between, declines
+      # rather than being read as checked (the false `FieldDefect` it once
+      # reported).
+      check r.status == sxUnknown
+      pinDecline(macPair, cellKey(axPragma, "push/macroBuiltPair"),
+                 feCheckOption, needle = "follows")
 
   test "a push that is never popped declines (the scan reads it to the end)":
     # RFC-0016 int6: read to the end, the position is `fieldChecks: off` on

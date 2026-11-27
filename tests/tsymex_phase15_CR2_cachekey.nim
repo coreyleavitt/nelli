@@ -1511,8 +1511,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## witness renders a nested seq within `preferredNestedSeqLen` where the
     ## path allows it. RFC-0016 W4 getCheckOptions (500->501): a routine's
     ## check options are the compiler's where the toolchain has
-    ## `macros.getCheckOptions`.
-    check symexWalkerVersion == "501"
+    ## `macros.getCheckOptions`. RFC-0016 W4 SND-13 fallback (501->502): the
+    ## scan declines a routine after a module-level statement whose
+    ## expansion it does not read, with no written `{.pop.}` between.
+    check symexWalkerVersion == "502"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

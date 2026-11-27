@@ -27,6 +27,13 @@ type R = range[0 .. 10]
 
 const sk = cellKey(faGeneric, "int6u_hostpush")
 
+# A plain module-level routine of an open module is read: it stands before
+# the module's first statement whose expansion the scan does not read
+# (RFC-0016 W4, SND-13: one after it declines).
+proc innerNoCallPrag(w: int): int = int(R(w))
+proc outerNoCallPrag(v: int) =
+  if innerNoCallPrag(v) == 300: symexTarget("hit")
+
 # The macro pragma: the module's scope is open from here.
 proc anchorPrag() {.alsoDefines.} = discard
 
@@ -35,10 +42,17 @@ pushyPragTop:
 proc outerPragTop(v: int) =
   if innerPragTop(v) == 300: symexTarget("hit")
 
-# A plain module-level routine of an open module is read.
-proc innerNoCallPrag(w: int): int = int(R(w))
-proc outerNoCallPrag(v: int) =
-  if innerNoCallPrag(v) == 300: symexTarget("hit")
+template walkedOrDeclines(name: untyped; needle: string) =
+  ## RFC-0016 W4: with the compiler's check options (`macros.getCheckOptions`,
+  ## toolchain patch 0010) the routine is walked and trusted, reaching the
+  ## label; without them the scan declines it.
+  when defined(nimHasGetCheckOptions):
+    let r = pinFind(name, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxSat
+    check r.trusted
+  else:
+    pinDecline(name, sk, feCheckOption, needle = needle)
 
 suite "int6-u (pragma): a macro pragma on a module-level routine opens the scope":
   test "the build checks range":
@@ -47,7 +61,7 @@ suite "int6-u (pragma): a macro pragma on a module-level routine opens the scope
   test "a pushing template a macro pragma defines beside its routine":
     anchorPrag()
     check native(outerPragTop(300)) == "hit"
-    pinDecline(outerPragTop, sk, feCheckOption, needle = "declared inside")
+    walkedOrDeclines(outerPragTop, "declared inside")
 
   test "a plain module-level routine is read (control)":
     check native(outerNoCallPrag(300)) == "RangeDefect"
@@ -57,3 +71,6 @@ suite "int6-u (pragma): a macro pragma on a module-level routine opens the scope
 
   test "walker version floor >= 494 (the structural, fail-closed expansion rule)":
     check parseInt(symexWalkerVersion) >= 494
+
+  test "walker version floor >= 502 (a routine after an unread expansion declines)":
+    check parseInt(symexWalkerVersion) >= 502

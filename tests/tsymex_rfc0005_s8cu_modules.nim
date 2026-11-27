@@ -72,18 +72,10 @@ makeLocalAdder(adderFromHere)
 {.pop.}
 proc viaAdderHere(v: int) = hitIfWraps(adderFromHere(v))
 
-# A routine a macro generates: its line info is the macro's call.
-macro makeByMacro(name: untyped): untyped =
-  result = quote do:
-    proc `name`(v: int): int = v + 1
-{.push overflowChecks: off.}
-makeByMacro(adderByMacro)
-{.pop.}
-makeByMacro(adderByMacroClean)
-proc viaMacro(v: int) = hitIfWraps(adderByMacro(v))
-proc viaMacroClean(v: int) = hitIfWraps(adderByMacroClean(v))
-
-# The stdlib: `math.nim` is under `{.push checks: off.}` from line 157.
+# The stdlib, before the macro calls below (a routine after a module-level
+# expansion the scan does not read declines without the compiler's check
+# options, RFC-0016 W4 SND-13): `math.nim` is under `{.push checks: off.}`
+# from line 157.
 proc viaFloorDiv(a: int) =
   if a == 7 and floorDiv(a, 2) == 3: symexTarget("hit")
 proc viaIsPowerOfTwo(a: int) =
@@ -97,6 +89,17 @@ proc viaSqrt(a: float) =
   if a == 9.0 and sqrt(a) == 3.0: symexTarget("hit")
 proc viaStrip(a: string) =
   if a == " x" and a.strip == "x": symexTarget("hit")
+
+# A routine a macro generates: its line info is the macro's call.
+macro makeByMacro(name: untyped): untyped =
+  result = quote do:
+    proc `name`(v: int): int = v + 1
+{.push overflowChecks: off.}
+makeByMacro(adderByMacro)
+{.pop.}
+makeByMacro(adderByMacroClean)
+proc viaMacro(v: int) = hitIfWraps(adderByMacro(v))
+proc viaMacroClean(v: int) = hitIfWraps(adderByMacroClean(v))
 
 suite "S8cu: a callee in another module":
 

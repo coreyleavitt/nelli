@@ -18,14 +18,17 @@
 import std/[os, strutils]
 import ./k9cg_probes
 
-genProbes("s", "b", "seq[int]", "@[1]", "@[2]", seqNames, "N")
-
+# The hand-written probe stands before the macro call: a routine after a
+# module-level expansion the scan does not read declines without the
+# compiler's check options (RFC-0016 W4, SND-13).
 proc tabFilterItN(k: int) =
   ## `sFilterItN` over the unbacked carrier (`seq[Table[int, int]]`).
   symexAssume(k >= 0 and k <= 3)
   var o = newSeq[Table[int, int]](k)
   let m = o.filterIt(it.len > 0)
   if m.len >= 0: symexTarget("t")
+
+genProbes("s", "b", "seq[int]", "@[1]", "@[2]", seqNames, "N")
 
 suite "K9c-g unbacked element paths (seq[seq[int]], newSeq)":
   test "seq[seq[int]] newSeq paths never record weInternalWalkerFault":

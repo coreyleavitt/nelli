@@ -34,7 +34,9 @@ defViaLiteral()
 
 # The macro statement stands last: a routine after a module-level macro
 # statement the scan does not read declines without the compiler's check
-# options (RFC-0016 W4, SND-13), and (c) and (d) must stay read.
+# options (RFC-0016 W4, SND-13), and (c) and (d) must stay read. They must
+# stay read in `tsymex_phase15_l1_boundary_scan` too, which `include`s this
+# file: an include's statements keep their own order (W4 review).
 # (b) macro-emitted SUT (quote do)
 macro emitSut(sutName: untyped): untyped =
   quote do:
@@ -46,6 +48,7 @@ suite "symex Phase 15 — L1 template/macro boundary audit":
 
   test "template-defined SUT reaches parser as expanded proc and symexes":
     let r = pinFind(templateSut, tLabel("thit"))
+    checkpoint show(r.errors)
     check r.status == sxSat
 
   test "macro-emitted SUT reaches parser as expanded proc and symexes":
@@ -61,8 +64,10 @@ suite "symex Phase 15 — L1 template/macro boundary audit":
 
   test "{.dirty.} template-defined SUT also symexes soundly":
     let r = pinFind(dirtySut, tLabel("dhit"))
+    checkpoint show(r.errors)
     check r.status == sxSat
 
   test "template spelling the routine's own name also symexes soundly":
     let r = pinFind(literalSut, tLabel("lhit"))
+    checkpoint show(r.errors)
     check r.status == sxSat

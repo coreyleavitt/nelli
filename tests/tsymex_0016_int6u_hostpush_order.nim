@@ -26,6 +26,10 @@
 ## Native, on the pinned toolchain: every product is checked (no push stands
 ## around the plain ones; `R(300)` raises under `rangeOff` only by the push
 ## the scan declines).
+##
+## RFC-0016 W4: with `macros.getCheckOptions` the compiler places every
+## routine here, and each decline is a walk to the native verdict
+## (`pinDeclineOrWalk`).
 
 import std/[unittest, strutils, macros]
 import nelli
@@ -34,6 +38,7 @@ import nelli/smt/canonicalize
 import nelli/smt/errorkind
 import ./s8cu_helpers
 import ./int6tlib/s0016_int6t_pushers
+import ./int6tlib/s0016_int6u_walkpin
 
 type R = range[0 .. 10]
 const sk = cellKey(faGeneric, "int6u_hostpush_order")
@@ -113,23 +118,23 @@ suite "int6-u (precision): openness is positional":
 
   test "a pushing template's product before the opener declines":
     check native(viaPushedBefore(300)) == "hit"
-    pinDecline(viaPushedBefore, sk, feCheckOption,
-               needle = "pushes check options")
+    pinDeclineOrWalk(viaPushedBefore, sk, feCheckOption, "pushes check options",
+                     tLabel("hit"), sxSat)
 
   test "a template's product after the opener declines":
     check native(viaAfter(7)) == "hit"
-    pinDecline(viaAfter, sk, feCheckOption,
-               needle = "a name the scan cannot resolve")
+    pinDeclineOrWalk(viaAfter, sk, feCheckOption, "a name the scan cannot resolve",
+                     tLabel("hit"), sxSat)
 
   test "R8-1: an opener in a template call's block opens the holder":
     check native(viaZed(300)) == "hit"
-    pinDecline(viaZed, sk, feCheckOption,
-               needle = "a name the scan cannot resolve")
+    pinDeclineOrWalk(viaZed, sk, feCheckOption, "a name the scan cannot resolve",
+                     tLabel("hit"), sxSat)
 
   test "R8-1: the opener under a `when` inside the call block":
     check native(viaZedB(300)) == "hit"
-    pinDecline(viaZedB, sk, feCheckOption,
-               needle = "a name the scan cannot resolve")
+    pinDeclineOrWalk(viaZedB, sk, feCheckOption, "a name the scan cannot resolve",
+                     tLabel("hit"), sxSat)
 
   test "walker version floor >= 499 (openness is positional)":
     check parseInt(symexWalkerVersion) >= 499

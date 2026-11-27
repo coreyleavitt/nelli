@@ -29,6 +29,13 @@
 ## precision controls stay read; the open-scope forms (a module-level macro
 ## call, a chain past the read depth, macro-built templates) are in
 ## `tsymex_0016_int6u_hostpush_open`, which pins their cost.
+##
+## RFC-0016 W4: on a toolchain with `macros.getCheckOptions`
+## (`check_options.compilerCheckOptions`) the compiler places every routine
+## here, and the declines are walks to the native verdict (`pinDeclineOrWalk`).
+## The order rule (W4 review) must read `aliasOff` balanced: its push and pop
+## are two late-bound helpers' texts, composed (`check_options.expEffect`), so
+## the controls after it stay read; `tsymex_0016_w4_order_d` pins the shape.
 
 import std/[unittest, strutils, macros]
 import nelli
@@ -48,6 +55,7 @@ import ./int6tlib/s0016_int6u_injx
 import ./int6tlib/s0016_int6u_cap
 import ./int6tlib/s0016_int6u_transb
 import ./int6tlib/s0016_int6u_blk
+import ./int6tlib/s0016_int6u_walkpin
 
 type R = range[0 .. 10]
 
@@ -74,11 +82,13 @@ suite "int6-u: a routine declared inside a template's or macro's push":
 
   test "a template's rangeChecks: off region":
     check native(outerTmpl(300)) == "hit"
-    pinDecline(outerTmpl, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerTmpl, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a macro's rangeChecks: off region":
     check native(outerMacro(300)) == "hit"
-    pinDecline(outerMacro, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerMacro, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a template that pushes nothing (control)":
     check native(outerPlain(300)) == "RangeDefect"
@@ -130,6 +140,13 @@ aliasOff:
   proc innerLateTop(w: int): int = int(R(w))
 proc outerLateTop(v: int) =
   if innerLateTop(v) == 300: symexTarget("hit")
+
+# RFC-0016 W4 review: `aliasOff` is balanced by composition (a push in one
+# helper's text, the pop in another's): no opener, and the routine after it
+# is read.
+proc innerAfterPairTop(w: int): int = int(R(w))
+proc outerAfterPairTop(v: int) =
+  if innerAfterPairTop(v) == 300: symexTarget("hit")
 
 # A template that defines the pushing template.
 defHelpers()
@@ -220,47 +237,58 @@ template sameVerdict(imported, here: untyped) =
 suite "int6-u: a routine at the module's level inside a template's push":
   test "an imported template's rangeChecks: off region":
     check native(outerTmplTop(300)) == "hit"
-    pinDecline(outerTmplTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerTmplTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a template that calls a pushing template of a module not imported":
     check native(outerTransTop(300)) == "hit"
-    pinDecline(outerTransTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerTransTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a pushing template a module defines by `include`":
     check native(outerIncTop(300)) == "hit"
-    pinDecline(outerIncTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerIncTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a routine in an included file, the template in its includer":
     check native(outerRev(300)) == "hit"
-    pinDecline(outerRev, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerRev, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a callee the template binds at its instantiation site":
     check native(outerLateTop(300)) == "hit"
-    pinDecline(outerLateTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerLateTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a template that defines the pushing template":
     check native(outerTdefTop(300)) == "hit"
-    pinDecline(outerTdefTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerTdefTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a pushing template a template defines in an imported module":
     check native(outerInjTop(300)) == "hit"
-    pinDecline(outerInjTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerInjTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a pushing template named as a value, not called":
     check native(outerExprTop(300)) == "hit"
-    pinDecline(outerExprTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerExprTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a pushing template injected two instantiations deep (R4A-1)":
     check native(outerTwoTop(300)) == "hit"
-    pinDecline(outerTwoTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerTwoTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a pushing template written in a module-level call's block (R4A-2)":
     check native(outerBlkTop(300)) == "hit"
-    pinDecline(outerBlkTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerBlkTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a pushing template defined by a call in a module-level call's block (R4A-2)":
     check native(outerBlkCallTop(300)) == "hit"
-    pinDecline(outerBlkCallTop, sk, feCheckOption, needle = "declared inside")
+    pinDeclineOrWalk(outerBlkCallTop, sk, feCheckOption, "declared inside",
+                     tLabel("hit"), sxSat)
 
   test "a chain within the read depth is read, not declined":
     check native(outerCapATop(7)) == "hit"
@@ -301,6 +329,15 @@ suite "int6-u: a routine at the module's level inside a template's push":
     checkpoint show(x.errors)
     check x.status == sxRaised
 
+  test "a routine after a template balanced by two helpers is walked (control)":
+    check native(outerAfterPairTop(300)) == "RangeDefect"
+    let x = pinFind(outerAfterPairTop, tRaisedExn("RangeDefect"))
+    checkpoint show(x.errors)
+    check x.status == sxRaised
+    var ks: set[SymexErrorKind]
+    for e in x.errors: ks.incl e.kind
+    check feCheckOption notin ks
+
 suite "int6-u: walker version":
   test "walker version floor >= 486":
     check parseInt(symexWalkerVersion) >= 486
@@ -316,3 +353,6 @@ suite "int6-u: walker version":
 
   test "walker version floor >= 495 (every definition in the text is the scope's)":
     check parseInt(symexWalkerVersion) >= 495
+
+  test "walker version floor >= 504 (a stack effect composed of helpers)":
+    check parseInt(symexWalkerVersion) >= 504

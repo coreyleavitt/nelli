@@ -992,37 +992,6 @@ proc isPushPragma*(n: NimNode): bool =
 proc isPopPragma*(n: NimNode): bool =
   n.kind == nnkPragma and n.len == 1 and pragmaWord(n[0]) == "pop"
 
-proc stackEffect(n: NimNode; depth: var int; bad: var bool) =
-  ## `stackUnbalanced`'s walk: the pragma statements of `n` in source order,
-  ## a routine's, template's or macro's definition left out (a routine's
-  ## pushes are its own; a nested template's or macro's text expands where it
-  ## is called, and the closure judges that name).
-  if bad or n.kind in hostKinds + {nnkTemplateDef, nnkMacroDef}: return
-  if n.kind == nnkPragma:
-    if isPushPragma(n): inc depth
-    elif isPopPragma(n):
-      if depth == 0: bad = true else: dec depth
-    elif depth == 0 and inRoutineChecks(n, allChecks, allChecks).len > 0:
-      bad = true      # `{.rangeChecks: off.}` sets the CALLER's frame
-    return
-  for c in n: stackEffect(c, depth, bad)
-
-proc stackUnbalanced(n: NimNode): bool =
-  ## RFC-0016 W4 review (the order rule). Does the template body `n`, read
-  ## in source order, leave the option stack other than it found it: a push
-  ## no pop of its own text takes back, a pop that takes the caller's frame,
-  ## or a check set by the statement form at its outer level (the caller's
-  ## frame)? A body whose every pop matches a push of its own text and whose
-  ## every push is popped is balanced: `{.push X.}; body; {.pop.}` changes
-  ## nothing for the statements after the call, however many frames it
-  ## nests. A `{.push.}` that names no check still counts: it is a frame a
-  ## later written `{.pop.}` of the caller would take instead of the
-  ## caller's own.
-  var depth = 0
-  var bad = false
-  stackEffect(n, depth, bad)
-  bad or depth != 0
-
 proc namesCheck*(n: NimNode): bool =
   ## A push item naming a check option (`rangeChecks: off`, `checks: on`).
   let h = if n.kind == nnkExprColonExpr and n.len == 2: n[0] else: n
@@ -1227,9 +1196,11 @@ proc typedPushingHost(impl: NimNode): string =
 # is declined: a statement in statement position (a call, a bare name, a
 # pragma statement, a definition's macro pragma, a compound statement holding
 # any of these; `expOrderKinds`) whose expansion the scan does not read, or
-# which expands a template whose text leaves the option stack changed (a push
-# no pop of its text takes back, a pop of the caller's frame, a check set at
-# its outer level; `stackUnbalanced`). The expansion may build a push whose
+# which expands a template whose closure, expanded in source order, leaves the
+# option stack changed (a push no pop takes back, a pop of the caller's frame,
+# a check set at its outer level; `expEffect`, composed across the helpers it
+# calls: a push in one helper's text and the pop in another's is balanced, a
+# net-zero pop-then-push is not). The expansion may build a push whose
 # pop is another expansion's, or nowhere, and the text bounds it in neither
 # direction; no written `{.pop.}` clears it, since a pop takes one frame of a
 # number the text does not tell. A plain routine written before the module's
@@ -1256,9 +1227,10 @@ type ExpEntry = object
   file: string
   module: string ## the module whose scope the entry is (the root, for an include)
   ord: int       ## its ordinal for rule B: that of its OUTERMOST module-level
-                 ## statement (an include's inlined at the include statement;
-                 ## a nested entry shares its holder's, as Nim sems a call's
-                 ## block inside the holder's own expansion)
+                 ## statement (an include's statements are module-level
+                 ## statements of their own, in order, at the include's
+                 ## place; a nested entry shares its holder's, as Nim sems a
+                 ## call's block inside the holder's own expansion)
   first, last: int
   node: NimNode
   spine: bool    ## placed at the module's scope (its level, or the block of
@@ -1280,10 +1252,20 @@ type ExpScope = object
 type ExpVerdict = object
   why: string            ## "" where the closure is read whole; else why not
   pushes: bool           ## a template of the closure pushes check options
-  unbalanced: bool       ## a template of the closure leaves the option stack
-                         ## changed past its own text (`stackUnbalanced`): the
-                         ## order rule's opener, where `pushes` is the
-                         ## spanning rule's
+  unbalanced: bool       ## the closure, expanded in source order, leaves the
+                         ## option stack other than it found it (`expEffect`:
+                         ## a frame left pushed, a frame of the caller's
+                         ## taken, a check set in the caller's frame, or
+                         ## overloads whose effects differ): the order rule's
+                         ## opener, where `pushes` is the spanning rule's
+  net: int               ## the composed effect: frames the closure leaves
+                         ## pushed (negative: frames of the caller's it takes)
+  low: int               ## the lowest depth the composition reaches, relative
+                         ## to its start (<= 0: a pop below 0 is the caller's)
+  hasSet: bool           ## a check pragma in statement form (`{.rangeChecks:
+  setLow: int            ## off.}`) stands at relative depth `setLow` or above
+  mixed: bool            ## the name's definitions (overloads) have differing
+                         ## effects: no one number is the closure's
   injects: seq[ExpDef]   ## the definitions the reached templates' bodies hold
   reached: seq[string]   ## the names of the templates the closure reached
 
@@ -1495,6 +1477,74 @@ proc expScopeNow(raw: string): ExpScope =
   let key = normalPath(raw)
   if key in expScopes: expScopes[key] else: expScopeWork.getOrDefault(key)
 
+type StackEff = object
+  ## `expEffect`'s accumulator: the option stack's depth relative to where
+  ## the walk began, the lowest it reached, and the lowest at which a check
+  ## was set in statement form.
+  cur, low, setLow: int
+  hasSet, mixed: bool
+
+proc effApply(eff: var StackEff; v: ExpVerdict) =
+  ## The effect of expanding a closure of verdict `v` at the current depth.
+  if v.mixed: eff.mixed = true
+  if v.hasSet:
+    let at = eff.cur + v.setLow
+    eff.setLow = if eff.hasSet: min(eff.setLow, at) else: at
+    eff.hasSet = true
+  eff.low = min(eff.low, eff.cur + v.low)
+  eff.cur += v.net
+
+proc expEffect(n: NimNode; eff: var StackEff; params: seq[string];
+               inner: Table[string, ExpVerdict]; module, root: string;
+               stmts, idents: bool) =
+  ## RFC-0016 W4 review (the order rule), composed. The effect on the option
+  ## stack of expanding the template body `n`, read in SOURCE ORDER: a
+  ## written `{.push.}` is a frame, a written `{.pop.}` takes one (below the
+  ## start it is the caller's), a check pragma in statement form sets the
+  ## frame in force; a name that expands a template of the closure (`inner`,
+  ## the verdicts `expClosure` reached, a parameter aside) applies that
+  ## closure's own composed effect where it stands, so `hookOn(); body;
+  ## hookOff()` (a push in one helper's text, the pop in another's) is read
+  ## balanced, as `{.push X.}; body; {.pop.}` is, and `hookOn()` alone, or
+  ## `hookOff(); hookOn()` (net zero, the caller's frame taken), is not. The
+  ## traversal is `expIdents`'s: a definition's (`expOwnKinds`) pragma slot
+  ## alone, never its body (a routine's pushes are its own, `stmts` false
+  ## there: a pragma in the slot is the definition's); a trusted toolchain
+  ## block's statements are left out of the closure (`idents` false), its
+  ## written pragmas counted as before; a `do` block's body is a routine's.
+  if eff.mixed: return
+  case n.kind
+  of nnkIdent, nnkSym, nnkAccQuoted:
+    if not idents: return
+    let s = if n.kind == nnkAccQuoted: spelledName(n) else: n.strVal
+    let k = if s.len == 0: "" else: nimIdentNormalize(s)
+    if k.len == 0 or k in params: return
+    if k in inner: effApply(eff, inner[k])
+  of expOwnKinds:
+    if n.len > 4:
+      expEffect(n[4], eff, params, inner, module, root, stmts = false, idents)
+  of nnkPragma:
+    if stmts:
+      if isPushPragma(n): inc eff.cur
+      elif isPopPragma(n):
+        dec eff.cur
+        eff.low = min(eff.low, eff.cur)
+      elif inRoutineChecks(n, allChecks, allChecks).len > 0:
+        eff.setLow = if eff.hasSet: min(eff.setLow, eff.cur) else: eff.cur
+        eff.hasSet = true
+    for c in n:
+      expEffect(c, eff, params, inner, module, root, stmts = false, idents)
+  of nnkDo:
+    for c in n:
+      expEffect(c, eff, params, inner, module, root, stmts = false, idents)
+  else:
+    let own = idents and expTrustedBlock(module, n, root)
+    for c in n:
+      if own and c.kind == nnkDo: continue
+      let inBlock = own and c.kind == nnkStmtList
+      expEffect(c, eff, params, inner, module, root, stmts,
+                idents = idents and not inBlock)
+
 proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
   ## The expansion closure of `name` as the module `modRaw` writes it, the
   ## outermost template instantiated in `root` by the statement at the root
@@ -1542,6 +1592,7 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
   expActive.add vkey
   let t0 = expCycleTaint
   let c0 = expCapHits
+  var judged = 0
   block judge:
     for d in cands:
       if d.node.kind == nnkMacroDef:
@@ -1550,7 +1601,6 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
       let dn = nimIdentNormalize(routineNameOf(d.node[0]))
       if dn.len > 0 and dn notin result.reached: result.reached.add dn
       if pushesInBody(d.node[6]): result.pushes = true
-      if stackUnbalanced(d.node[6]): result.unbalanced = true
       var why = ""
       expNestedDefs(d.node[6], d.module, result.injects, why)
       if why.len > 0:
@@ -1567,17 +1617,44 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
           if id.kind == nnkIdentDefs and id.len >= 3:
             expIdents(id[id.len - 1], names, blocks = true, entryOf = d.module,
                       rootOf = root)
+      var inner: Table[string, ExpVerdict]
       for nm in names:
         if nm in params: continue
-        let inner = expClosure(nm, d.module, root, depth + 1, at)
-        if inner.why.len > 0:
-          result.why = "a template that expands `" & nm & "`, " & inner.why
+        let v = expClosure(nm, d.module, root, depth + 1, at)
+        if v.why.len > 0:
+          result.why = "a template that expands `" & nm & "`, " & v.why
           break judge
-        if inner.pushes: result.pushes = true
-        if inner.unbalanced: result.unbalanced = true
-        for e in inner.injects: result.injects.add e
-        for r in inner.reached:
+        inner[nm] = v
+        if v.pushes: result.pushes = true
+        for e in v.injects: result.injects.add e
+        for r in v.reached:
           if r notin result.reached: result.reached.add r
+      # The composed stack effect of this definition's text, in source order
+      # (`expEffect`); a default value expands at the call, before the body.
+      var eff: StackEff
+      if d.node.len > 3:
+        for id in d.node[3]:
+          if id.kind == nnkIdentDefs and id.len >= 3:
+            expEffect(id[id.len - 1], eff, params, inner, d.module, root,
+                      stmts = false, idents = true)
+      expEffect(d.node[6], eff, params, inner, d.module, root,
+                stmts = true, idents = true)
+      if judged == 0:
+        result.net = eff.cur
+        result.low = eff.low
+        result.hasSet = eff.hasSet
+        result.setLow = eff.setLow
+        result.mixed = eff.mixed
+      elif eff.mixed or eff.cur != result.net or eff.low != result.low or
+           eff.hasSet != result.hasSet or
+           (eff.hasSet and eff.setLow != result.setLow):
+        result.mixed = true
+      inc judged
+    # Judged as the module-level statement that expands it: a frame left
+    # pushed, a frame of the caller's taken, a check set in the caller's
+    # frame, or no one effect.
+    result.unbalanced = result.mixed or result.net != 0 or result.low < 0 or
+                        (result.hasSet and result.setLow == 0)
   discard expActive.pop()
   if expScopeTaint != s0:
     # Judged against a scope under construction: the final scope's verdict is
@@ -1701,9 +1778,13 @@ proc expClassify(n: NimNode; module, fromFile: string;
           sc.open = "`" & path.extractFilename & "` cannot be read"
         continue
       including.add normalPath(path)
-      inc sc.depth
+      # An include's statements are the module's own, sem'd inline and in
+      # order: each takes an ordinal of its own (`ExpEntry.ord`), not the
+      # include statement's, so a lookup from one before the module's first
+      # opening entry is closed (round 9) whether the text is the includer's
+      # or the include's. At depth below the module's level they share
+      # their holder's, as any nested entry does.
       expClassify(ast, module, path, including, sc, spine)
-      dec sc.depth
       discard including.pop()
   of nnkCall, nnkCommand, nnkCallStrLit:
     let blocks = expCallBlocks(n)
@@ -2144,10 +2225,12 @@ proc expOrderOpener(e: ExpEntry; root: string): string =
   ## blocks' placement is not read (R5-3), or a name of it expands a macro, a
   ## name no text in an open scope defines, a chain past the read depth, a
   ## module not read whole (the closure is not read), or a template whose
-  ## text is read whole and leaves a frame pushed, takes the caller's, or
-  ## sets the caller's (`ExpVerdict.unbalanced`). A balanced template
-  ## (`{.push X.}; body; {.pop.}`) is none of these: its pushes are text the
-  ## scan holds and nothing of them outlives the call.
+  ## closure is read whole and, composed in source order, leaves a frame
+  ## pushed, takes the caller's, or sets the caller's
+  ## (`ExpVerdict.unbalanced`, `expEffect`). A balanced template (`{.push
+  ## X.}; body; {.pop.}`, or the push and the pop in two helpers' texts) is
+  ## none of these: its pushes are text the scan holds and nothing of them
+  ## outlives the call.
   if e.why.len > 0: return "is " & e.why
   let at = if normalPath(e.module) == normalPath(root): e.ord else: -1
   var names: seq[string]
@@ -2156,9 +2239,9 @@ proc expOrderOpener(e: ExpEntry; root: string): string =
     let v = expClosure(nm, root, root, 0, at)
     if v.why.len > 0: return "expands `" & nm & "`, " & v.why
     if v.unbalanced:
-      return "expands `" & nm & "`, a template whose text leaves the option " &
-             "stack changed (a push no pop of its text takes back, a pop of " &
-             "the caller's frame, or a check set at its outer level)"
+      return "expands `" & nm & "`, a template whose expansion leaves the " &
+             "option stack changed (a push no pop takes back, a pop of the " &
+             "caller's frame, or a check set at its outer level)"
 
 const expCompoundKinds = {nnkBlockStmt, nnkBlockExpr, nnkIfStmt, nnkTryStmt,
                           nnkForStmt, nnkWhileStmt, nnkCaseStmt, nnkStaticStmt}

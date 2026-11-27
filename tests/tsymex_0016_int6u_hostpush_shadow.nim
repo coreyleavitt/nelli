@@ -14,6 +14,10 @@
 ## Native, on the pinned toolchain: the products stand BEFORE the block in
 ## the template's text, so the push never reaches them (`R(300)` raises); the
 ## scan reads no order inside a body, and the decline is its cost.
+##
+## RFC-0016 W4: with `macros.getCheckOptions` the compiler places the
+## products, and each decline is a walk to the native verdict (`RangeDefect`
+## raised; `pinDeclineOrWalk`).
 
 import std/[unittest, strutils, macros]
 import nelli
@@ -23,6 +27,7 @@ import nelli/smt/errorkind
 import ./s8cu_helpers
 import ./int6tlib/s0016_int6t_pushers
 import ./int6tlib/s0016_int6u_trustblk
+import ./int6tlib/s0016_int6u_walkpin
 
 type R = range[0 .. 10]
 const sk = cellKey(faGeneric, "int6u_hostpush_shadow")
@@ -53,11 +58,13 @@ suite "int6-u (soundness): a text in scope defines `test`":
 
   test "a `test` block of the template's own module declines":
     check native(viaOwn(300)) == "RangeDefect"
-    pinDecline(viaOwn, sk, feCheckOption, needle = "pushes check options")
+    pinDeclineOrWalk(viaOwn, sk, feCheckOption, "pushes check options",
+                     tRaisedExn("RangeDefect"), sxRaised)
 
   test "a `test` block bound at the instantiation declines":
     check native(viaRoot(300)) == "RangeDefect"
-    pinDecline(viaRoot, sk, feCheckOption, needle = "pushes check options")
+    pinDeclineOrWalk(viaRoot, sk, feCheckOption, "pushes check options",
+                     tRaisedExn("RangeDefect"), sxRaised)
 
   test "walker version floor >= 498 (a trusted block in a template's body is its own position; found wins over trust there too)":
     check parseInt(symexWalkerVersion) >= 498

@@ -6,7 +6,7 @@
 ## an opener now (`check_options.expHiddenPushBefore`). First opener of this
 ## module: `pushTwiceS()`.
 ##
-## Walker version floor: 503.
+## Walker version floor: 504.
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -33,7 +33,7 @@ proc twiceR(v: int) =
 
 suite "W4 order rule (b): version floor":
   test "the walker is at or past the order rule's openers by shape":
-    check parseInt(symexWalkerVersion) >= 503
+    check parseInt(symexWalkerVersion) >= 504
 
 suite "W4 order rule (b): two hidden pushes, one written pop":
   test "the natives":

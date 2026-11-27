@@ -16,7 +16,7 @@
 ##   `{.checks: off.}`, the scan reads the position whole and its one reading
 ##   IS the compiler's set.
 ##
-## Walker version floor: 503.
+## Walker version floor: 504.
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -114,7 +114,7 @@ when compilerCheckOptions:
 
 suite "W4 agreement: version floor":
   test "the walker is at or past the order rule's openers by shape":
-    check parseInt(symexWalkerVersion) >= 503
+    check parseInt(symexWalkerVersion) >= 504
 
 suite "W4 agreement: the natives":
   test "the positions run as written":

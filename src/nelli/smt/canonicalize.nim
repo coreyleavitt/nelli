@@ -1717,8 +1717,20 @@ const renderAsChoicesVersion* = "12"
 ##   `RoutineChecks.assertsMaybeOff` is true where the scan has not read the
 ##   module whole (`scanSide`): a shared stdlib iterator's `assert` then
 ##   declines instead of raising. No key bytes change.
+## - RFC-0016 W4 review (503->504): the order rule's opener by a template's
+##   stack effect is COMPOSED across the templates its text expands, in
+##   source order (`check_options.expEffect`): a push in one helper's text
+##   and the pop in another's is balanced (no opener; routines after it are
+##   read again where 503 declined them), a helper's push nothing takes back,
+##   or a net-zero pop-then-push that takes the caller's frame, is an opener.
+##   An `include`'s statements take ordinals of their own in the module's
+##   order, so a lookup from one before the module's first opening entry is
+##   closed, as the includer's own are. Without the API, routines after a
+##   pair-balanced template move from a decline to a walk; routines of an
+##   included file before the module's first macro statement likewise. With
+##   the API nothing changes. No key bytes change.
 
-const symexWalkerVersion* = "503"
+const symexWalkerVersion* = "504"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

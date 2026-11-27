@@ -28,6 +28,10 @@
 ##
 ## Native, on the pinned toolchain: the pushed routines keep `R(300)`
 ## unchecked (`outer*(300)` reaches the label); the controls read.
+##
+## RFC-0016 W4: with `macros.getCheckOptions` the compiler places every
+## routine here, and each decline is a walk to the native verdict
+## (`pinDeclineOrWalk`).
 
 import std/[unittest, strutils, macros]
 import nelli
@@ -36,6 +40,7 @@ import nelli/smt/canonicalize
 import nelli/smt/errorkind
 import ./s8cu_helpers
 import ./int6tlib/s0016_int6t_pushers
+import ./int6tlib/s0016_int6u_walkpin
 
 type R = range[0 .. 10]
 const sk = cellKey(faGeneric, "int6u_hostpush")
@@ -118,7 +123,8 @@ template cMac(name: untyped; body: untyped) {.dirty.} =
   proc name(x: int) = body
   test astToStr(name):
     check native(name(4)) == "hit"
-    pinDecline(name, sk, feCheckOption, needle = "a macro")
+    pinDeclineOrWalk(name, sk, feCheckOption, "a macro",
+                     tLabel("hit"), sxSat)
 
 # Soundness (a cost): the routine declared inside the trusted block of the
 # template's body: the block's statements are left out of the closure and
@@ -127,7 +133,8 @@ template cIn(name: untyped; body: untyped) {.dirty.} =
   test astToStr(name):
     proc name(x: int) = body
     check native(name(4)) == "hit"
-    pinDecline(name, sk, feCheckOption, needle = "a trusted toolchain block")
+    pinDeclineOrWalk(name, sk, feCheckOption, "a trusted toolchain block",
+                     tLabel("hit"), sxSat)
 
 suite "int6-u (precision): a lambda in a routine's body":
   test "the build checks range":
@@ -145,11 +152,13 @@ suite "int6-u (precision): a lambda in a routine's body":
 
   test "a lambda under a pushing template in the body declines":
     check native(outerLamPush(300)) == "hit"
-    pinDecline(outerLamPush, sk, feCheckOption, needle = "pushes check options")
+    pinDeclineOrWalk(outerLamPush, sk, feCheckOption, "pushes check options",
+                     tLabel("hit"), sxSat)
 
   test "a lambda under a macro call in the body declines":
     check native(outerLamMac(3)) == "hit"
-    pinDecline(outerLamMac, sk, feCheckOption, needle = "a macro")
+    pinDeclineOrWalk(outerLamMac, sk, feCheckOption, "a macro",
+                     tLabel("hit"), sxSat)
 
 suite "int6-u (precision): a template's product named by a parameter":
   test "a module-level instantiation is placed by the name's position":
@@ -174,14 +183,16 @@ suite "int6-u (precision): a template's product named by a parameter":
 
   test "an instantiation inside a pushing template's block declines":
     check native(outerPushed(300)) == "hit"
-    pinDecline(outerPushed, sk, feCheckOption, needle = "pushes check options")
+    pinDeclineOrWalk(outerPushed, sk, feCheckOption, "pushes check options",
+                     tLabel("hit"), sxSat)
 
   test "a routine a macro emits declines":
     emitProc(innerMac)
     proc outerMac(v: int) =
       if innerMac(v) == 300: symexTarget("hit")
     check native(outerMac(300)) == "RangeDefect"
-    pinDecline(outerMac, sk, feCheckOption, needle = "macro")
+    pinDeclineOrWalk(outerMac, sk, feCheckOption, "macro",
+                     tRaisedExn("RangeDefect"), sxRaised)
 
   test "walker version floor >= 497 (a lambda takes its host's placement; a template's product is placed by its name's position)":
     check parseInt(symexWalkerVersion) >= 497

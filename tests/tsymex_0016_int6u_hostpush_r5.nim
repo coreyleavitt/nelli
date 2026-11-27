@@ -29,6 +29,10 @@
 ##
 ## Native, on the pinned toolchain: `outerS(300)` and `outerB(300)` reach the
 ## label (the push is in force where the routines stand); the controls raise.
+##
+## RFC-0016 W4: with `macros.getCheckOptions` the compiler places every
+## routine here, and each decline is a walk to the native verdict
+## (`pinDeclineOrWalk`).
 
 import std/[unittest, strutils, macros]
 import nelli
@@ -37,6 +41,7 @@ import nelli/smt/canonicalize
 import nelli/smt/errorkind
 import ./s8cu_helpers
 import ./int6tlib/s0016_int6t_pushers
+import ./int6tlib/s0016_int6u_walkpin
 
 type R = range[0 .. 10]
 const sk = cellKey(faGeneric, "int6u_hostpush")
@@ -55,7 +60,8 @@ block:
     suite "r5b":
       test "double-nested call block":
         check native(outerB(300)) == "hit"
-        pinDecline(outerB, sk, feCheckOption, needle = "pushes check options")
+        pinDeclineOrWalk(outerB, sk, feCheckOption, "pushes check options",
+                     tLabel("hit"), sxSat)
 
 # The control for R5-2: the same nesting under templates that push nothing
 # (a `block:` scopes its routines, so the test stands in it too).
@@ -94,7 +100,8 @@ block:
         proc outerP(v: int) =
           if innerP(v) == 300: symexTarget("hit")
         check native(outerP(300)) == "hit"
-        pinDecline(outerP, sk, feCheckOption, needle = "pushes check options")
+        pinDeclineOrWalk(outerP, sk, feCheckOption, "pushes check options",
+                     tLabel("hit"), sxSat)
 
 # R5-1: a pushing template defined inside a `suite` block, used there.
 suite "r5a":
@@ -111,7 +118,8 @@ suite "r5a":
 
   test "suite-local pushing template":
     check native(outerS(300)) == "hit"
-    pinDecline(outerS, sk, feCheckOption, needle = "pushes check options")
+    pinDeclineOrWalk(outerS, sk, feCheckOption, "pushes check options",
+                     tLabel("hit"), sxSat)
 
   test "a routine in a module-level pragma block is read (control)":
     check native(outerPB(300)) == "RangeDefect"

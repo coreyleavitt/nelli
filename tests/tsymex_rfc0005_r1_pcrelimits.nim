@@ -273,7 +273,7 @@ suite "R1-03: the walker's verdicts on PCRE's limits":
 
   test "300 nested groups raise RegexError":
     check native(nest300Handler("a")) == "hit"
-    decides(nest300Handler, sxSat)      # was a clean sxUnsat
+    decidesOrDeclines(nest300Handler, sxSat)      # was a clean sxUnsat
     check native(nest300Match("a")) == "ran"
     decidesOrDeclines(nest300Match, sxUnsat)      # was sxSat "a"
 

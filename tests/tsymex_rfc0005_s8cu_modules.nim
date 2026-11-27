@@ -158,7 +158,12 @@ suite "S8cu: generated routines":
       # be placed by the text scan, so the routine declines, fail-closed.
       pinDecline(viaMacro, declKey, feCheckOption)
     check native(viaMacroClean(high(int))) == "OverflowDefect"
-    decides(viaMacroClean, sxRaised)
+    when defined(nimHasGetCheckOptions):
+      decides(viaMacroClean, sxRaised)
+    else:
+      # The clean product too: the scan cannot place a macro's output either
+      # way, so it declines rather than assuming the build's checks.
+      pinDecline(viaMacroClean, declKey, feCheckOption)
 
 suite "S8cu: the stdlib":
 

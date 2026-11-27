@@ -300,11 +300,12 @@ suite "RFC-0016 K2-0: crashes and faults (CRH-06, INT-11, W-19b)":
     check z.status != sxUnsat
 
 suite "RFC-0016 K2-0: soundness (SND-13)":
-  test "a macro-built push whose pop is macro-built too is a false sxRaised":
+  test "a macro-built push whose pop is macro-built too":
     # Natively the fieldChecks are off, so the discriminant write is silent.
     check native(macPair(4)) == "hit"
     let r = symexFind(macPair, tLabel("hit"), pinSettingsConst)
-    checkpoint $r.status & " " & r.raisedTypeId & " " & show(r.errors)
+    checkpoint $r.status & " " &
+      (if r.status == sxRaised: r.raisedTypeId else: "") & " " & show(r.errors)
     when defined(nimHasGetCheckOptions):
       # RFC-0016 W4: the compiler recorded `fieldChecks: off` on the symbol
       # (`macros.getCheckOptions`, toolchain patch 0010); the routine is

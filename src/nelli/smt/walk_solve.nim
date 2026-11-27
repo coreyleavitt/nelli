@@ -6273,26 +6273,31 @@ proc boundWitnessLens(ctx: Z3Context; roots: seq[Z3Bool];
   ## seq whose model length is over `preferredNestedSeqLen` asked to be
   ## within it: the query is searched again with those lengths bounded, and
   ## the new model is used where it is SAT. A length the path forces past the
-  ## bound makes the bounded query UNSAT (or undecided), and the first model
-  ## is rendered whole, as before. The result is a model of the same query,
-  ## so it is as sound a witness as the first (the replay judges either).
-  var keep = s0            # the solvers the models belong to stay alive
+  ## bound makes the bounded query UNSAT (or undecided), and the last SAT
+  ## model is rendered whole. The result is a model of the same query, so it
+  ## is as sound a witness as the first (the replay judges either). The
+  ## witness and its pins (`modelPins`, K10b) are read from that one model.
+  var keep = s0            # the solver the model belongs to stays alive
   var best = m0
   var bounds: seq[Z3Bool]
   for round in 0 ..< 4:
+    var found: seq[Z3Int]
     witnessBigLens = (on: true, terms: @[])
-    result = extractWitness(best, env, params)
-    let found = witnessBigLens.terms
-    witnessBigLens = (on: false, terms: @[])
-    if found.len == 0: return
+    try:
+      discard extractWitness(best, env, params)
+      found = witnessBigLens.terms
+    finally:
+      witnessBigLens = (on: false, terms: @[])
+    if found.len == 0: break
     for t in found: bounds.add t <= mkInt(ctx, preferredNestedSeqLen)
     let (r2, s2, m2, _) = checkCapped(ctx, roots & bounds, settings,
                                       settings.budget.queryRLimit)
     if r2 != zsSat: break
     keep = s2
     best = m2
-  discard keep
   result = extractWitness(best, env, params)
+  (result.pins, result.pinsComplete) = modelPins(best, env, params)
+  discard keep
 
 proc trySolve*(ctx: Z3Context,
               path: Path,
@@ -6331,8 +6336,8 @@ proc trySolve*(ctx: Z3Context,
     currentWinningGlobals = @[]                     ## RFC-0005 S8bn
     for k in path.env.keys:
       if isGlobalEnvName(k): currentWinningGlobals.add k
-    var wit = boundWitnessLens(ctx, roots, settings, s, m, envForExtract, params)
-    (wit.pins, wit.pinsComplete) = modelPins(m, envForExtract, params)   ## RFC-0016 K10b
+    # RFC-0016 K10b: the pins are read from the model the witness is.
+    let wit = boundWitnessLens(ctx, roots, settings, s, m, envForExtract, params)
     (status: sxSat, witness: wit, undefWhy: "")
   of zsUnsat:
     (status: sxUnsat, witness: RawWitness(), undefWhy: "")

@@ -131,6 +131,12 @@ template byToolchainTrusted(fn: untyped; scanKinds: set[UbKind]) =
   when compilerCheckOptions: preTrusted(fn)
   else: preT(fn, scanKinds)
 
+when compilerCheckOptions:
+  import ./int6tlib/stdlib_audit
+  suite "stdlib audit":
+    test "the compiler-path pins rest on the audited stdlib sources":
+      auditedStdlibPin()
+
 suite "int6-u: sequtils' own loop-counter step is read through":
   test "an opaque concat":
     check native(sutConcat(5)) == "hit"

@@ -86,6 +86,12 @@ template unreadable(fn: untyped) =
 
 const seqSites = loopIncCounterSites("pure/collections/sequtils.nim")
 
+when compilerCheckOptions:
+  import ./int6tlib/stdlib_audit
+  suite "stdlib audit":
+    test "the compiler-path pins rest on the audited stdlib sources":
+      auditedStdlibPin()
+
 suite "int6-x2: sequtils' templates' own counter step is read through":
   test "an opaque findIt has its aaa74c4b verdict":
     check native(sutFindIt(5)) == "hit"

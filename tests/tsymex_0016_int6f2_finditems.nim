@@ -133,6 +133,12 @@ template lengthBounded(fn: untyped) =
   else:
     verdict(fn, false, {UbKind(ubSignedOverflow)})
 
+when compilerCheckOptions:
+  import ./int6tlib/stdlib_audit
+  suite "stdlib audit":
+    test "the compiler-path pins rest on the audited stdlib sources":
+      auditedStdlibPin()
+
 suite "int6-f2: findIt over a stdlib items bounded by a length":
   test "over a seq: {ubSignedOverflow} untrusted on the scan (f07b43b5), trusted with the compiler's options":
     check native(sutSeq(5)) == "hit"

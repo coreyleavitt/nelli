@@ -1523,8 +1523,12 @@ proc isNimSpecialWord(n: NimNode): bool =
 
 proc expPragmaKey(it: NimNode): NimNode =
   ## The key of the pragma item `it`: its head where it is a call shape
-  ## (`rangeChecks: off`, `raises: []`, `deprecated("x")`), else itself.
-  if it.kind in {nnkExprColonExpr, nnkCall, nnkCommand} and it.len > 0: it[0]
+  ## (`rangeChecks: off`, `raises: []`, `deprecated("x")`, `deprecated"x"`),
+  ## else itself. Round 12: only the compiler's `nkPragmaCallKinds`
+  ## (`nnkExprColonExpr`, `nnkCall`, `nnkCallStrLit`) are call-shaped keys;
+  ## an `nnkCommand` item is none, so its head is not read as a key (the item
+  ## stands whole, fail-closed: its name is judged as any other).
+  if it.kind in {nnkExprColonExpr, nnkCall, nnkCallStrLit} and it.len > 0: it[0]
   else: it
 
 type
@@ -1689,8 +1693,18 @@ proc expStmtNames(n: NimNode; root: string): seq[string] =
   ## a `suite` some text defines is that definition's, and is looked up.
   ## Round 11: the callee POSITION is left out, not the name: the same name
   ## written elsewhere in the statement is judged.
-  if expTrustedBlock(root, n) and n[0].kind in {nnkIdent, nnkSym, nnkAccQuoted}:
+  if expTrustedBlock(root, n):
+    ## Round 12: the callee is the one `expTrustedBlock` trusted
+    ## (`calleeName`), so `a.suite` and `suite[T]` are left out as `suite` is.
+    ## What stands around the callee name is still judged: a receiver
+    ## (`a` of `a.suite`) and a generic argument (`T`) are names.
     var evs: seq[ExpEvent]
+    var h = n[0]
+    if h.kind == nnkBracketExpr and h.len > 0:
+      for i in 1 ..< h.len: expEvents(h[i], evs, true, root, exact = false)
+      h = h[0]
+    if h.kind == nnkDotExpr and h.len == 2:
+      expEvents(h[0], evs, true, root, exact = false)
     for i in 1 ..< n.len:
       if n[i].kind notin {nnkStmtList, nnkDo}:
         expEvents(n[i], evs, true, root, exact = false)

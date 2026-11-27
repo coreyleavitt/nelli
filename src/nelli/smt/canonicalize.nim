@@ -1719,7 +1719,7 @@ const renderAsChoicesVersion* = "12"
 ##   declines instead of raising. No key bytes change.
 ## - RFC-0016 W4 review (503->504): the order rule's opener by a template's
 ##   stack effect is COMPOSED across the templates its text expands, in
-##   source order (`check_options.expEffect`): a push in one helper's text
+##   source order (`check_options.expEffect`, now `expFold` over `expEvents`): a push in one helper's text
 ##   and the pop in another's is balanced (no opener; routines after it are
 ##   read again where 503 declined them), a helper's push nothing takes back,
 ##   or a net-zero pop-then-push that takes the caller's frame, is an opener.
@@ -1782,7 +1782,18 @@ const renderAsChoicesVersion* = "12"
 ##   from a decline to a walk. With the API nothing changes. No key bytes
 ##   change.
 
-const symexWalkerVersion* = "507"
+## - RFC-0016 W4 round 12 review (507->508): the text scan's order rule. A
+##   trusted block's callee is dropped as `expTrustedBlock` extracts it
+##   (`calleeName`: `a.suite`, `suite[T]` as well as `suite`), its receiver
+##   and generic arguments still judged; a pragma item's key is read for the
+##   compiler's `nkPragmaCallKinds` only (`k: v`, `k(v)`, `k"v"`, the last
+##   unwrapped: `{.deprecated"x".}` is a pragma word), not `nnkCommand`
+##   (fail-closed). Without the API, a routine after a dotted trusted block
+##   or a string-literal pragma word moves from a decline to a walk; one
+##   after an `nnkCommand` pragma item may move from a walk to a decline.
+##   With the API nothing changes. No key bytes change.
+
+const symexWalkerVersion* = "508"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

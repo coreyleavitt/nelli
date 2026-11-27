@@ -1528,8 +1528,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## one path reader. RFC-0016 W4 round 11 review (506->507): a step in a
     ## call's argument or a default has no one count in the composed stack
     ## effect; the pragma words skipped are wordrecg's less the codegen
-    ## keywords, compared normalised.
-    check symexWalkerVersion == "507"
+    ## keywords, compared normalised. RFC-0016 W4 round 12 review (507->508):
+    ## a trusted block's callee extracted as the trust reads it; a pragma
+    ## key's call shapes are the compiler's.
+    check symexWalkerVersion == "508"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

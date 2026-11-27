@@ -22,7 +22,7 @@
 ## unchecked natively. First opener of this module: `newT`'s pragma `new`.
 ## The drift pin of the compiler's pragma words is the last suite.
 ##
-## Walker version floor: 507.
+## Walker version floor: 508 (round 12: the callee and string-literal pragma keys).
 import std/[unittest, strutils, macros, os]
 import nelli
 import nelli/symex
@@ -54,6 +54,21 @@ suite "W4 order rule (h): a trusted block between":
 proc afterSuiteR(v: int) =
   if int(R(v)) == 3: symexTarget("hit")
 
+# Round 12: the callee of a trusted block is the one `expTrustedBlock` trusts
+# (`calleeName`), so a dotted `suite` is read as a plain one is
+# (`expStmtNames`); and a string-literal pragma item (`deprecated"x"`, an
+# `nnkCallStrLit`) has its word as its key, skipped as `noinline` is.
+"W4 order rule (h): a dotted trusted block between".suite:
+  test "it runs":
+    check idA(2) == 2
+
+proc afterDotSuiteR(v: int) =
+  if int(R(v)) == 3: symexTarget("hit")
+
+proc oldF(x: int): int {.deprecated"unused".} = x
+proc afterStrLitR(v: int) =
+  if int(R(v)) == 3: symexTarget("hit")
+
 proc newT() {.new.} = discard
 proc afterNewR(v: int) =
   if int(R(v)) == 300: symexTarget("hit")
@@ -64,7 +79,7 @@ popP()
 
 suite "W4 order rule (h): version floor":
   test "the walker is at or past the pragma-word rule":
-    check parseInt(symexWalkerVersion) >= 507
+    check parseInt(symexWalkerVersion) >= 508
 
 suite "W4 order rule (h): pragma keys, trusted callees, include ordinals":
   test "the natives":
@@ -73,6 +88,8 @@ suite "W4 order rule (h): pragma keys, trusted callees, include ordinals":
     check native(incR(3)) == "hit"
     check native(afterSpecialR(3)) == "hit"
     check native(afterSuiteR(3)) == "hit"
+    check native(afterDotSuiteR(3)) == "hit"
+    check native(afterStrLitR(3)) == "hit"
     check native(afterNewR(300)) == "hit"
   test "the control, before any opener":
     staysRead(plainR)
@@ -82,6 +99,10 @@ suite "W4 order rule (h): pragma keys, trusted callees, include ordinals":
     staysRead(afterSpecialR)
   test "a trusted suite's callee is no name":
     staysRead(afterSuiteR)
+  test "a dotted trusted block's callee is no name (round 12)":
+    staysRead(afterDotSuiteR)
+  test "a string-literal pragma item's word is a pragma word (round 12)":
+    staysRead(afterStrLitR)
   test "a user template named by a codegen keyword, as a pragma, is an opener":
     declinesAfter(afterNewR, "new")
 

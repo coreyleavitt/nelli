@@ -1,6 +1,7 @@
 ## RFC-0016 W4 (SND-13): the order rule and a template that expands an
 ## argument, or a parameter's default, other than once (round 11, F1). The
-## composed stack effect (`check_options.expEffect`) applied a helper's
+## composed stack effect (`check_options.expEffect`, now `expEvents` read by
+## `expFold`) applied a helper's
 ## effect once per place its name is written, but `twice(pushOffP())`
 ## expands `pushOffP()` twice: `twiceOff()` (that, then one `popP()`) reads
 ## balanced while a frame stays pushed, and `twiceR` after it runs
@@ -58,12 +59,12 @@ suite "W4 order rule (g): an argument expanded other than once":
     check orderVerdict(plainR, "twicePair") == ""
   test "a push expanded twice by its argument's template is an opener":
     declinesAfter(twiceR, "twiceOff")
-    check orderVerdict(plainR, "twiceOff").len > 0
+    check "leaves the option stack changed" in orderVerdict(plainR, "twiceOff")
   test "a pop its argument's template never expands":
-    check orderVerdict(plainR, "dropPop").len > 0
+    check "leaves the option stack changed" in orderVerdict(plainR, "dropPop")
   test "a push passed through two templates":
-    check orderVerdict(plainR, "relayOff").len > 0
+    check "leaves the option stack changed" in orderVerdict(plainR, "relayOff")
   test "a push as a parameter's default, expanded twice":
-    check orderVerdict(plainR, "defaultOff").len > 0
+    check "leaves the option stack changed" in orderVerdict(plainR, "defaultOff")
   test "a written push in a block argument expanded twice":
-    check orderVerdict(plainR, "blockOff").len > 0
+    check "leaves the option stack changed" in orderVerdict(plainR, "blockOff")

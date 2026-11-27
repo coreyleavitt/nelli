@@ -1,7 +1,7 @@
 ## RFC-0016 W4 round 11 (F1, the order rule): templates that expand an
 ## argument, or a parameter's default, other than once
 ## (`tsymex_0016_w4_order_g`). The composed stack effect
-## (`check_options.expEffect`) applied a helper's effect once per place its
+## (`check_options.expEffect`, now `expEvents` read by `expFold`) applied a helper's effect once per place its
 ## name is written; a template may expand its `untyped` argument twice, or
 ## never, so `twice(pushOffP())` followed by one pop reads balanced while one
 ## frame stays pushed. In a module of their own, as `s0016_w4_order_pairs`.

@@ -2,7 +2,7 @@
 ## one `when` branch's. `pushOffWhen()` compiles exactly one of its branches:
 ## the taken one pushes `rangeChecks: off` and nothing takes it back, the
 ## other pops. A composition reading every branch in sequence
-## (`check_options.expEffect` before this round) saw a push and then a pop,
+## (`check_options.expEffect` before this round; now `expFold`) saw a push and then a pop,
 ## balanced, and read `whenR` under the build's range checks while it runs
 ## unchecked natively. A `when`'s effect is each branch's on its own; where
 ## the branches differ no one number is the template's, and it is an opener.

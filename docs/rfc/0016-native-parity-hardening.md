@@ -4,7 +4,7 @@ id      = "0016"
 title   = "RFC — native-parity hardening: the walker agrees with the compiled program, or declines"
 state   = "in-progress"
 wiring  = "proven"
-review  = "pending"
+review  = "floor"
 profile = "rfc-flow@6"
 blocked_by = ["0005"]
 size = "l"
@@ -301,6 +301,25 @@ owner = "corey"
 date = 2026-11-20
 reason = "0.11.0 code review opened over 36e6e6a5..5ae4e19f (Wave 4: INT-34 module split, int6 check-push regions and opaque scan, K9e pin strength 92.9, wiring fixes A1-A5/B1-B10/C1-C9); prior floor review-4 was the 0.10.0 surface 882a6f73..a72c7334"
 ledger = "0016-review"
+
+[[audit]]
+id = "review-6"
+closes = "review"
+verdict = "floor"
+at = "b5ef85bd7c1078bda75f6ffb8cc90e90c017d4e3"
+owner = "corey"
+date = 2026-11-27
+reason = "round 13, 0 C/H/M at b5ef85bd (walker 508); rounds 1-13 over 36e6e6a5..b5ef85bd incl. toolchain patch 0010 and the check-option resolver; round-4 checkpoint chose the structural fail-closed resolver; round 11 F1/F3 fixed at 32828075"
+ledger = "0016-review"
+
+[[audit]]
+id = "wiring-2"
+closes = "wiring"
+verdict = "proven"
+at = "b5ef85bd7c1078bda75f6ffb8cc90e90c017d4e3"
+owner = "corey"
+date = 2026-11-27
+reason = "Wave 4 wiring audit over 36e6e6a5..5ae4e19f: A1-A5, B1-B10, C1-C9 fixed at f2583af2/5ae4e19f; the check-option resolver is reached from every symex check through routineChecks (text scan live on the published toolchain, pinned by the _scan twins in CI); the getCheckOptions path runs end to end on the patched toolchain (tsymex_0016_w4_getcheckopts green locally) and goes live in CI when toolchain patch 0010 publishes (fork Actions currently disabled)"
 +++
 
 # RFC — native-parity hardening: the walker agrees with the compiled program, or declines

@@ -2,7 +2,7 @@
 type = "review"
 id = "0016-review"
 title = "RFC-0016 code review ledger (0.9.2 Wave 1; 0.10.0 Waves 2-3; 0.11.0 Wave 4)"
-state = "pending"
+state = "floor"
 profile = "rfc-flow@6"
 +++
 
@@ -178,3 +178,33 @@ Six lenses ran: runtime soundness, parser soundness, replay and cache (opus); se
 
 **Mandate:** the default one, from the standing `/loop` instruction, as for Wave 1: fix everything through Medium, and leave the Lows except cheap ones, which are batched.
 
+
+**Surface widened (round 10):** the toolchain patch 0010 (`macros.getCheckOptions`) and the check-option resolver work that consumes it, `634d9269..b5ef85bd`, joined the surface when the decision was taken to ship the compiler API path with the text scan as its fail-closed fallback. Rounds 10 to 13 judge those deltas against the widened surface.
+
+## Round history (0.11.0)
+
+| round | delta | in-scope C/H/M | worst finding | fixed at |
+|---|---|---|---|---|
+| 1 | base `36e6e6a5..5ae4e19f` | 3 (1 H) | H1 an imported pushing template at module level was trusted | `c31b7f47`, `29547f27`, `62e0e9d5`, `61956330` (walker 486-487) |
+| 2 | `75871f36..13badacb` | 3 (2 H) | R2-1 transitive-import and include templates missed (fix-induced, false `sxRaised`) | push2 (walker 489-490) |
+| 3 | `13badacb..2e366482` | 3 | R3A-1 late-bound callee and template-defined template missed (fix-induced) | `wip/w4cr-r3fix` (walker 493) |
+| 4 | `2e366482..a777e2af` | 4 (3 H) | R4A-1 to R4A-3 expansion modelling gaps, all fix-induced | checkpoint: the operator chose a structural fail-closed resolver over further expansion modelling |
+| 5 | `a777e2af..52f11d62` (verify-only) | 2 (1 H) | R5-1 definitions inside an unresolved-callee block invisible (pre-existing) | `e528d8e3` (walker 495) |
+| 6 | `318967cc..e528d8e3` (verify-only) | 1 H | R6-1 `expPeel` skipped a nested non-trusted call's block (fix-induced) | `b56adc81` (walker 496) |
+| 7 | `e528d8e3..b56adc81` (verify-only) | 0 | Lows only | |
+| 8 | `b56adc81..0398c187` (precision fixes) | 1 H | R8-1 an opener macro nested in a found template's call block judged closed | `8b3c0bbd` (walker 499) |
+| 9 | `0398c187..8b3c0bbd` (verify-only) | 0 | Lows only (R9-1, R9-2) | |
+| 10 | `634d9269..948cc7c6` plus patch 0010 | 5 M | `assertsMaybeOff` ignored an incomplete scan; SND-13 skipped block/if/try/for/while/case openers; a pushing template from another module was not an opener; the fallback was unexercised in CI; the agreement test was vacuous | `c030bfa7` (walker 503); 12 `_scan` twins keep the fallback under CI |
+| 11 | `c030bfa7..37a110b8` | 2 H, 4 M | F1 an `untyped` argument a template expands twice was counted once; F3 the C/C++ keyword block (`new`, `default`, `int`, ...) was skipped as built-in pragma words although the compiler expands user macro and template pragmas of those names | `32828075` (walker 507), `cd0ccc69`, `a3bf9fe4` |
+| 12 | `37a110b8..6dbc97e1` (verify-only) | 1 M | the pragma-word drift test degraded to a version pin in CI (no compiler source in the toolchain artifact) | `58efe741` (generator plus the `special-words` CI job against the sha256-pinned 2.2.10 `wordrecg.nim`), `b5ef85bd` (walker 508) |
+| 13 | `6dbc97e1..b5ef85bd` (verify-only) | 0 | Lows only | |
+
+Rounds 2 to 4 were dominated by defects in the previous round's own fixes, all in the expansion modelling of `check_options`. The round-4 checkpoint replaced that modelling with a structural, fail-closed resolver. Round 11 found the two Highs in walker 504-506 work landed after round 10; both were fail-open regressions in the text scan only, and neither affects the compiler API path.
+
+**Floor reached at round 13:** 0 Critical, 0 High and 0 Medium inside the surface, at `b5ef85bd` (walker 508).
+
+**Open Lows carried forward:**
+- Round 13: `actions/checkout@v6` is a tag, not a SHA, as in the other workflows; the generator's table regex stops at the first `]` (caught by the equality check); `order_h` pins only the positive `a.suite:` case, not a pushing receiver or generic argument, nor `suite[T]`; `expTrustedBlock` ignores `open` (the round-10 trust premise).
+- Round 12: `scanOrderVerdict` is a test seam exported from the production module and repeats the `rootAt`/`rootRaw` resolution; `ExpVerdict.unbalanced` is stored rather than derived; the stdlib audit hashes two files only; `expEvents` recursion depth is unguarded on very deep infix chains (bounded by the parser in practice); `expNamesOf` deduplication is quadratic per statement; a qualified call of a balanced non-identity template is an opener (over-decline); template parameter type expressions are not read (pre-existing, untraced); `order_g`/`order_h` lack cases for command-call, method syntax, infix, object-constructor and `a[i]` argument forms (correct by trace).
+- Round 11: `includePathOf` and `importPathOf` are two readers of one grammar; `importedNames` special-cases the bracket form in three places; the `-d:nelliW4WhenTakesPop` direction of `order_f` is not compiled (at module level it pops a frame never pushed); `k20_probes` no longer pins the scan's decline of a nested proc under an open scope.
+- Earlier rounds: as listed in the round files (L1-1 long double alias, L2-3 to L2-7, L3-2 to L3-4, R2-4 to R2-8, R3A-2, R3A-3, R3B-3 to R3B-7, R4B-3 to R4B-7, R5-3 to R5-7, R6-2 to R6-4, R7-1, R7-2, R9-1, R9-2).

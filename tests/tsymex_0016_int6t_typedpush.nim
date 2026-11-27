@@ -15,6 +15,18 @@
 ## addition, so `v + 1` at `high(int)` raises no `OverflowDefect` (it is
 ## undefined; nothing is pinned about its value).
 ##
+## The stdlib loop verdicts are pinned per toolchain on `compilerCheckOptions`
+## (as `tsymex_0016_int6f2_finditems`, W4 round 11). `{ubSignedOverflow}` was
+## the text scan's reading of `items(seq)`, `pairs(string)` and `items(array)`
+## in `system/iterators.nim`: the push in the sibling template `unCheckedInc`'s
+## text is a possible state of every position of that module to the scan, so
+## the iterator's `overflowChecks` read as maybe off and its exempt counter
+## step, read under the owner's options, deposited a wide signed overflow.
+## The compiler records the instance's options exactly: the module has no
+## push but the template's own, so overflow checks are on, the step is a
+## checked `inc` and the verdict a trusted sxSat. Natively each step is
+## bounded by the loop's own length test, so it overflows never.
+##
 ## One push region is exempt, from an audited allowlist
 ## (`tests/0016-allowlist/pushexempt.txt`): the body of the toolchain's
 ## `system/iterators.nim` template `unCheckedInc`, inside a routine of that
@@ -105,15 +117,23 @@ template untrusted(fn: untyped) =
   check not r.trusted
   check UbKind(ubTailUnverified) in r.soundness.undefinedKinds
 
-template keepsVerdict(fn: untyped) =
-  ## int6-m6's verdict, recorded on its commit (986e77ab, walker 479): sxSat,
-  ## untrusted, the run's undefined kinds exactly `{ubSignedOverflow}` (the
-  ## scan's reading of the loop's own `inc`), never an unreadable tail.
+template verdict(fn: untyped; trustedWant: bool; kinds: set[UbKind]) =
   let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
   checkpoint $r.status & " " & show(r.errors) & " " & $r.soundness
   check r.status == sxSat
-  check not r.trusted
-  check r.soundness.undefinedKinds == {UbKind(ubSignedOverflow)}
+  check r.trusted == trustedWant
+  check r.soundness.undefinedKinds == kinds
+
+template keepsVerdict(fn: untyped) =
+  ## Never an unreadable tail. On the scan, int6-m6's verdict, recorded on
+  ## its commit (986e77ab, walker 479): sxSat, untrusted, the run's undefined
+  ## kinds exactly `{ubSignedOverflow}` (the scan's reading of the loop's own
+  ## `inc`). With the compiler's check options a trusted sxSat (the module
+  ## comment).
+  when compilerCheckOptions:
+    verdict(fn, true, default(set[UbKind]))
+  else:
+    verdict(fn, false, {UbKind(ubSignedOverflow)})
 
 suite "int6-t: a push the typed body holds makes an opaque body unreadable":
   test "the build checks overflow":

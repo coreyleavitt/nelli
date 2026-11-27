@@ -157,10 +157,15 @@ proc inExprTry(k: int) =
     y = bump()
   except ValueError: y = -1
   if y == -1 and g == 0: symexTarget("hit")
+# `drainF` is a routine of the module's level, not a one-line nested proc: on
+# the scan a nested `proc f(a, b: int): int = a * 10 + b` has its body on its
+# definition's line, and `+` there is a name the open scope (the module's
+# `pushOffS()` macro statement below) cannot resolve, so `f` declined with
+# `feCheckOption` and the cell `construct:drain/argOrder` lost its record.
+proc drainF(a, b: int): int = a * 10 + b
 proc drainOrder(k: int) =
   var g = 0
-  proc f(a, b: int): int = a * 10 + b
-  let y = f((g += 1; g), g)
+  let y = drainF((g += 1; g), g)
   if y == 11 and k == 3: symexTarget("hit")
 
 # --- CRH-09 -------------------------------------------------------------------
@@ -353,15 +358,10 @@ suite "RFC-0016 K2-0: closure probes (W-19c)":
                      domain = sampled([-5, 0, 1, 5, 7]))
     discard pinExact(inExprTry, cellKey(axConstruct, "drain/tryNestedProc"),
                      domain = sampled([-1, 0, 1, 5]))
-    when compilerCheckOptions:
-      discard pinExact(drainOrder, cellKey(axConstruct, "drain/argOrder"),
-                       domain = sampled([0, 3, 5]))
-    else:
-      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
-      # the check options of a routine a macro or a template produced cannot
-      # be placed by the text scan, so the routine declines, fail-closed.
-      pinDecline(drainOrder, cellKey(axConstruct, "drain/argOrder"),
-                 feCheckOption)
+    # Exact on both toolchains (the comment at `drainF`): the universe join
+    # needs a public exact record for this modelled cell on every leg.
+    discard pinExact(drainOrder, cellKey(axConstruct, "drain/argOrder"),
+                     domain = sampled([0, 3, 5]))
 
 suite "RFC-0016 K2-0: CRH-09 items":
   test "W-24: filterIt is walked, its verdicts agree with native":

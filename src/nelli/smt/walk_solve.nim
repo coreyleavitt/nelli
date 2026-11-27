@@ -6533,6 +6533,7 @@ proc resetWalkSolveState*(settings: SymexSettings) =
   currentClosureCallAxioms = @[]         ## Phase 15 C2b: reset ground-axiom sink
   ctxPruneLog = @[]                              ## RFC-0005 S8ax
   currentVariantHeaps = initTable[string, Z3AnyAst]() ## ADR-0013 D5 (Slice 2)
+  witnessBigLens = (on: false, terms: @[])          ## RFC-0016 W4 perf
   currentWinningGlobals = @[]                         ## RFC-0005 S8bn
   ptrLeafAims = initTable[int64, PtrLeafAim]()        ## RFC-0005 S8bn
   heapWitnessNominalRegistry = initTable[string, IRType]()  ## Cluster H H_witness
@@ -6556,7 +6557,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     intDivDeclKinds, int2bvDeclKind, eqDeclKind, ctxPruneLog,
     symexIfArmsPruned, symexIfArmsChecked, symexLoopIterations,
     eqsSplitCaps, fpIntervalDeclKinds, stallDeadline, walkStalled,
-    bvExtDeclKinds)
+    bvExtDeclKinds, witnessBigLens)
   when defined(symexQueryStats):
     releaseToDefault(
       symexQueryStats, symexQueryStatsPaused, symexFactsFirstOff,

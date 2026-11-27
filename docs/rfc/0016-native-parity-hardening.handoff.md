@@ -2151,4 +2151,62 @@ resolved by recommendation; no fork reached Corey.
   `nim` is mounted over the image's (`scratchpad/dtb10.sh`, `NIM10=<dir>`).
   Both toolchains must be green: the image for the fallback, the mount for
   the API.
+- W4 code review (walker 503), seven findings, each TDD'd:
+  1. `assertsMaybeOff` on the compiler path took `everything.maybeOff` of a
+     scan that may not have read the module (`unknown`, `runUnknown`, stale
+     text). The flag asks whether an `assert` may compile out ANYWHERE in
+     the module (a shared stdlib iterator instance takes its first
+     instantiation's options), which the compiler's per-routine answer does
+     not settle; `scanSide` (the scan-side prefix both readings share) now
+     returns `why` for an incomplete scan and `compilerPosition` sets the
+     flag true then, or'd with the compiler's own `rcAssert`
+     (`tsymex_0016_w4_scanincomplete`, a module whose `export ... except`
+     the scan does not list).
+  2. The order rule skipped `block`/`if`/`try`/`for`/`while`/`case`/`static`
+     entries by kind; Nim's option stack is not block-scoped
+     (`expCompoundKinds`; `tsymex_0016_w4_order_c`, natively `block:
+     pushOffS()` leaves the push in force).
+  3. A template of another module whose text pushes without popping was read
+     whole and not an opener. `ExpVerdict.unbalanced` (`stackUnbalanced`:
+     a push no pop of the text takes back, a pop of the caller's frame, a
+     check set at the outer level) is the order rule's opener, where
+     `pushes` stays the spanning rule's; a balanced `rangeOffX:` stays
+     transparent (`tsymex_0016_w4_order`).
+  4. A product of another module's template (`mkHitX(productR)`) had its
+     definition's text in the template's file, where no entry of the module
+     precedes it by ordinal: never "before". The routine's order position is
+     its own text where the text holds it, else its name's position where
+     that lies outside every definition's text (`expPlaceProduct`'s exact
+     case), else nothing: ordered against nothing, every statement may
+     precede it (fail closed) (`tsymex_0016_w4_order`).
+  5. A written `{.pop.}` cleared an opener; it takes one frame of a number
+     the text does not tell (`pushTwiceS()`). No written pop clears an
+     opener now: the module's first opener stands to its end and names the
+     decline (`tsymex_0016_w4_order_b`). This is the precise rule that is
+     sound; any credit to a written pop is wrong for some count. Trap met
+     writing the suite: a second written `{.pop.}` with no call between
+     makes the module unknown (the scan's own rule), so the fixture leaves
+     its second frame open to the module's end.
+  6. `agrees` accepted any scan decline, so only `plainR`/`pushedR` compared
+     anything. `tsymex_0016_w4_agreement` asserts the compiler's exact sets
+     per routine kind (method, converter, inline and closure iterator,
+     lambda, generic instance, a proc whose body pushes, two stdlib
+     routines) and, where both read (plain, pushed, nested, inner-popped,
+     statement-form `{.checks: off.}`, restored), the scan's one reading
+     equal to the compiler's set. The statement form inside a routine body
+     is no pragma (Nim rejects it), so it is read at the module's level.
+  7. `-d:nelliScanCheckOptions` forces `compilerCheckOptions` false; the
+     `tests/*_scan.nim` twins (`include` of the original, a `.nim.cfg` with
+     the define) cover the fallback on a toolchain that ships the API: the
+     six W4 suites and the six SND-13 re-pins, all registered in
+     `nelli.nimble`. Every test that branched on
+     `defined(nimHasGetCheckOptions)` to pick the resolver's behaviour now
+     branches on `check_options.compilerCheckOptions`
+     (`tfuzzmacro_astspike` probes the API itself and keeps the define).
+  Not touched, documented as the K2F-3 boundary: a push in a `var`/`let`/
+  `const` initializer (written or expanded) is read by no scan. Beyond the
+  gate list, the rule change can move pins only in a module whose
+  module-level compound statement holds an unread name or an unbalanced
+  template call; the gate ran the hostpush family and a cur-only probe set
+  of such modules (see the W4 review gate table in the session notes).
 

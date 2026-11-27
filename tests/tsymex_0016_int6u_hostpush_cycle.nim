@@ -17,6 +17,7 @@
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import nelli/smt/canonicalize
 import nelli/smt/errorkind
 import ./s8cu_helpers
@@ -50,7 +51,7 @@ template walkedOrDeclines(name: untyped; why: string) =
   ## RFC-0016 W4: with the compiler's check options (`macros.getCheckOptions`,
   ## toolchain patch 0010) the routine is walked and trusted, reaching the
   ## label; without them the scan declines it.
-  when defined(nimHasGetCheckOptions):
+  when compilerCheckOptions:
     let r = pinFind(name, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat

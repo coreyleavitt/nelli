@@ -10,6 +10,7 @@
 import std/[unittest, sets, math, macros, strutils]
 import nelli
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import ./s8cu_fix_callee
 import ./s8cu_helpers
 
@@ -153,7 +154,7 @@ suite "S8cu: generated routines":
 
   test "a macro, under the push and not":
     check native(viaMacro(high(int))) == "hit"
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       pinDecline(viaMacro, declKey, ubSignedOverflow)
     else:
       # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
@@ -161,7 +162,7 @@ suite "S8cu: generated routines":
       # be placed by the text scan, so the routine declines, fail-closed.
       pinDecline(viaMacro, declKey, feCheckOption)
     check native(viaMacroClean(high(int))) == "OverflowDefect"
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       decides(viaMacroClean, sxRaised)
     else:
       # The clean product too: the scan cannot place a macro's output either

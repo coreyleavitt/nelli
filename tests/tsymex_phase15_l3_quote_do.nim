@@ -1,6 +1,7 @@
 import std/unittest
 import std/macros
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import ./s8cu_helpers
 
 # Phase 15 — Cluster L cycle L3: getAst / quote do macros (verification).
@@ -34,7 +35,7 @@ suite "symex Phase 15 — L3 getAst/quote do macros":
     let rq = pinFind(quoteSut, tLabel("long"))
     let rh = pinFind(handWritten, tLabel("long"))
     check rh.status == sxSat
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       check rq.status == sxSat
       check rq.status == rh.status
     else:
@@ -48,7 +49,7 @@ suite "symex Phase 15 — L3 getAst/quote do macros":
     # doubleOrd(n) == 10 is reachable at n == 5; monomorphization + inlining
     # of the quote-do-emitted generic call must find it.
     let r = pinFind(genericSut, tLabel("doubled"))
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       check r.status == sxSat
     else:
       # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)

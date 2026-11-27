@@ -10,6 +10,7 @@
 import std/[unittest, macros, sequtils]
 import nelli
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import nelli/smt/admission
 import ./s8cu_helpers
 
@@ -49,7 +50,7 @@ suite "INT-55: a by-reference base in a parsed routine":
     check r.status == sxSat
 
   test "a ref-object field through a var formal compiles and is exact (unsat)":
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       let r = pinExact(i55RefField, cellKey(faExnMemory, "k8b/mem/refField"),
                        tLabel("hit"), all)
       check r.status == sxUnsat

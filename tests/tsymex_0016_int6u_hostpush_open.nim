@@ -42,6 +42,7 @@
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import nelli/smt/canonicalize
 import nelli/smt/errorkind
 import ./s8cu_helpers
@@ -115,7 +116,7 @@ proc outerMacroHere(v: int) =
 template walkedOrDeclines(name: untyped; why: string) =
   ## With the compiler's check options the routine is walked and trusted,
   ## reaching the label; without them the scan declines it.
-  when defined(nimHasGetCheckOptions):
+  when compilerCheckOptions:
     let r = pinFind(name, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
@@ -182,7 +183,7 @@ once:
   suite "int6-u (open): an untrusted toolchain block template":
     test "a routine in its block declines (R5-3)":
       check native(outerOnceTop(300)) == "RangeDefect"
-      when defined(nimHasGetCheckOptions):
+      when compilerCheckOptions:
         let x = pinFind(outerOnceTop, tRaisedExn("RangeDefect"))
         checkpoint show(x.errors)
         check x.status == sxRaised

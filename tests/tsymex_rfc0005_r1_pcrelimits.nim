@@ -24,6 +24,7 @@
 import std/[unittest, strutils, re, times, macros, sugar]
 import nelli
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import nelli/smt/pcre_syntax
 import nelli/smt/pcre_select
 import ./s8cu_helpers
@@ -239,7 +240,7 @@ template decidesOrDeclines(fn: untyped; want: SymexStatusKind) =
   ## pushes; with `macros.getCheckOptions` (toolchain patch 0010) the compiler
   ## places them and the verdict is `want`; without it they decline,
   ## fail-closed.
-  when defined(nimHasGetCheckOptions):
+  when compilerCheckOptions:
     decides(fn, want)
   else:
     let r = symexFind(fn, tLabel("hit"))

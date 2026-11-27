@@ -1514,7 +1514,12 @@ suite "Phase 15 CR-2 — version bumps":
     ## `macros.getCheckOptions`. RFC-0016 W4 SND-13 fallback (501->502): the
     ## scan declines a routine after a module-level statement whose
     ## expansion it does not read, with no written `{.pop.}` between.
-    check symexWalkerVersion == "502"
+    ## RFC-0016 W4 review (502->503): the order rule's openers by shape
+    ## (compound statements, unbalanced templates of another module, no
+    ## written pop clearing, products placed by their name's position), and
+    ## `assertsMaybeOff` true on the compiler path where the scan is
+    ## incomplete.
+    check symexWalkerVersion == "503"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

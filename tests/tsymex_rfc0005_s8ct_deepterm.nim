@@ -23,6 +23,7 @@
 
 import std/[unittest, strutils, re, macros, locks]
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import nelli/smt/runtime
 import nelli/smt/types
 import nelli/smt/errorkind
@@ -107,7 +108,7 @@ suite "S8ct: S8bl's alias step":
   # step came back to where it began, and the VM's call depth stopped the build.
   test "a chain of 40 aliases to a builtin is followed to its end":
     let r = symexFind(sutChain, tLabel("t"))
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       check r.status == sxSat
       if r.status == sxSat:
         check r.witness[0] == 7
@@ -125,7 +126,7 @@ suite "S8ct: S8bl's alias step":
 
   test "an opaque routine naming a `Lock` global builds":
     let r = symexFind(sutLock, tLabel("t"))
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       # On Windows the child cannot be handed a `Lock`, so replay declines.
       check r.status == (when defined(windows): sxUnknown else: sxSat)
     else:

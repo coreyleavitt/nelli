@@ -10,6 +10,7 @@ import std/[unittest, os, strutils, sets, tables, macros, sequtils]
 import system/ansi_c
 import nelli
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import ./s8cu_helpers
 import ./s8cu_fix_k20_nopop
 
@@ -310,7 +311,7 @@ suite "RFC-0016 K2-0: soundness (SND-13)":
     let r = symexFind(macPair, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " " &
       (if r.status == sxRaised: r.raisedTypeId else: "") & " " & show(r.errors)
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       # RFC-0016 W4: the compiler recorded `fieldChecks: off` on the symbol
       # (`macros.getCheckOptions`, toolchain patch 0010); the routine is
       # walked with the check off, as native runs it.
@@ -352,7 +353,7 @@ suite "RFC-0016 K2-0: closure probes (W-19c)":
                      domain = sampled([-5, 0, 1, 5, 7]))
     discard pinExact(inExprTry, cellKey(axConstruct, "drain/tryNestedProc"),
                      domain = sampled([-1, 0, 1, 5]))
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       discard pinExact(drainOrder, cellKey(axConstruct, "drain/argOrder"),
                        domain = sampled([0, 3, 5]))
     else:

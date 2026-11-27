@@ -95,6 +95,7 @@ task test, "Run the test suite":
             "tsymex_phase15_z4_walkctx",
             "tsymex_phase15_CR2_cachekey",
             "tsymex_phase15_l1_boundary",
+            "tsymex_phase15_l1_boundary_scan",   # RFC-0016 W4 review: the same on the forced scan fallback (-d:nelliScanCheckOptions)
             "tsymex_phase15_l2_untyped_template",
             "tsymex_phase15_l3_quote_do",
             "tsymex_phase15_F1_typebridge",
@@ -1727,6 +1728,7 @@ task test, "Run the test suite":
             "tsymex_rfc0005_b11_hoststate",
             "tsymex_rfc0005_b11_hoststate_reexec",
             "tsymex_rfc0005_s8ct_deepterm",
+            "tsymex_rfc0005_s8ct_deepterm_scan",   # RFC-0016 W4 review: the same on the forced scan fallback (-d:nelliScanCheckOptions)
             "tsymex_rfc0005_s8ct_deepterm_b",
             # Batch 11: row B19's exact SUT, split out of deepterm (86 s of its
             # 186 s on Windows, against a 240 s kill).
@@ -1774,6 +1776,7 @@ task test, "Run the test suite":
             "tsymex_0016_k8b_exnmemory_b",
             "tsymex_0016_k8b_generic_a",
             "tsymex_0016_k8b_generic_b",
+            "tsymex_0016_k8b_generic_b_scan",   # RFC-0016 W4 review: the same on the forced scan fallback (-d:nelliScanCheckOptions)
             # RFC-0016 K8b INT-56: the admission-axis suites (s0016_k8b_axes `axisFiles`)
             "tsymex_0016_k8b_axes",
             "tsymex_0016_k8b_axes_typeclass_a",
@@ -2132,16 +2135,36 @@ task test, "Run the test suite":
             "tsymex_0016_int6u_hostpush",
             # RFC-0016 CR4-H1 round 5: the open-scope forms (a module-level macro call, a chain past the read depth, macro-built templates) decline, and the cost of an open scope is pinned.
             "tsymex_0016_int6u_hostpush_open",
+            "tsymex_0016_int6u_hostpush_open_scan",   # RFC-0016 W4 review: the same on the forced scan fallback (-d:nelliScanCheckOptions)
             # RFC-0016 CR4-H1 round 5: a macro pragma on a module-level routine opens the module's scope (its output may define the pushing template).
             "tsymex_0016_int6u_hostpush_prag",
+            "tsymex_0016_int6u_hostpush_prag_scan",   # RFC-0016 W4 review: the same on the forced scan fallback (-d:nelliScanCheckOptions)
             # RFC-0016 CR4-H1 round 6: every definition in a module's text is its scope's (a suite-local pushing template), and a call block nested under a plain statement is judged by the spanning statement.
             "tsymex_0016_int6u_hostpush_r5",
             # RFC-0016 CR4-H1 round 6 (R4A-4): an import cycle the scan alone sees opens the member met second; its reason names the cycle.
             "tsymex_0016_int6u_hostpush_cycle",
+            "tsymex_0016_int6u_hostpush_cycle_scan",   # RFC-0016 W4 review: the same on the forced scan fallback (-d:nelliScanCheckOptions)
             # RFC-0016 CR4-H1 round 8: a lambda takes its host routine's placement, and a template's product named by a parameter is placed by the name's position (the instantiating statement), not by every unread closure of the module.
             "tsymex_0016_int6u_hostpush_prec",
             # RFC-0016 W4: the check-option resolver asks the compiler (`macros.getCheckOptions`, toolchain patch 0010) where the toolchain has it, the text scan otherwise; both readings agree; macro- and template-produced routines are walked with the API and decline without it.
             "tsymex_0016_w4_getcheckopts",
+            # RFC-0016 W4 review: the order rule's openers by shape (a template of another module whose text pushes without popping; a product of another module's template placed by its name's position), with the balanced template kept transparent.
+            "tsymex_0016_w4_order",
+            # RFC-0016 W4 review: two hidden pushes and one written pop; no written pop clears an opener.
+            "tsymex_0016_w4_order_b",
+            # RFC-0016 W4 review: a push built inside a module-level block or if statement is an opener.
+            "tsymex_0016_w4_order_c",
+            # RFC-0016 W4 review: assertsMaybeOff is true where the scan cannot read the module, on the compiler path too.
+            "tsymex_0016_w4_scanincomplete",
+            # RFC-0016 W4 review: the compiler's exact sets per routine kind, and the scan's one reading equal to the compiler's where both read.
+            "tsymex_0016_w4_agreement",
+            # RFC-0016 W4 review: the scan fallback forced by -d:nelliScanCheckOptions (each twin's .nim.cfg) on a toolchain that has the API.
+            "tsymex_0016_w4_getcheckopts_scan",
+            "tsymex_0016_w4_order_scan",
+            "tsymex_0016_w4_order_b_scan",
+            "tsymex_0016_w4_order_c_scan",
+            "tsymex_0016_w4_scanincomplete_scan",
+            "tsymex_0016_w4_agreement_scan",
             # RFC-0016 CR4-H1 round 9: a toolchain block trusted by name inside a template's body is its own position; found wins over trust there too, in the template's module or in the root.
             "tsymex_0016_int6u_hostpush_shadow",
             # RFC-0016 CR4-H1 round 9: a module's openness is positional (a lookup from a module-level statement before the first opening entry is closed; one at or after it, or from a routine's body, is open).

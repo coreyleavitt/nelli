@@ -17,7 +17,7 @@
 ## first such statement stays read (`plainR`, `pushedR` here;
 ## `tsymex_0016_int6u_hostpush_open`'s control).
 ##
-## Walker version floor: 502 (the fallback's decline after an unread expansion).
+## Walker version floor: 503 (the order rule's openers, by shape; W4 review).
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -102,8 +102,13 @@ when compilerCheckOptions:
   macro cc(fn: typed): untyped = newLit(compilerChecks(fn.getImpl))
 
 suite "W4 getCheckOptions: version floor":
-  test "the walker is at or past the fallback's decline after an unread expansion":
-    check parseInt(symexWalkerVersion) >= 502
+  test "the walker is at or past the order rule's openers by shape":
+    check parseInt(symexWalkerVersion) >= 503
+  test "the resolver's switch: the API where the toolchain has it, unless the fallback is forced":
+    # `-d:nelliScanCheckOptions` (the `_scan` twins' `.nim.cfg`) keeps the
+    # fallback's branches covered on a toolchain that has the API.
+    check compilerCheckOptions == (defined(nimHasGetCheckOptions) and
+                                   not defined(nelliScanCheckOptions))
 
 suite "W4 getCheckOptions: routines the compiler alone can place":
   test "the build checks range":

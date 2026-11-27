@@ -1,6 +1,7 @@
 import std/unittest
 import std/macros
 import nelli/symex
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import ./s8cu_helpers
 
 # Phase 15 — Cluster L (templates/macros), cycle L1: boundary audit.
@@ -49,7 +50,7 @@ suite "symex Phase 15 — L1 template/macro boundary audit":
 
   test "macro-emitted SUT reaches parser as expanded proc and symexes":
     let r = pinFind(macroSut, tLabel("mhit"))
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       check r.status == sxSat
     else:
       # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)

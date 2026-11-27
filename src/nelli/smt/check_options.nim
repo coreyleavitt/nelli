@@ -65,7 +65,8 @@ import ./check_scan    ## RFC-0016 D5: the pure scan; this module is its adapter
 import ./magic_rows    ## RFC-0016 int6-u: `magicIs`, for `loopIncRegion`
 export check_scan, buildprofile.CheckOption
 
-const compilerCheckOptions* = defined(nimHasGetCheckOptions)
+const compilerCheckOptions* = defined(nimHasGetCheckOptions) and
+                              not defined(nelliScanCheckOptions)
   ## RFC-0016 W4 (`getCheckOptions`). The toolchain's `macros.getCheckOptions`
   ## (patch 0010) reads a routine's check options off its compiler symbol
   ## (`PSym.options`): what `semProcAux` recorded at the declaration and what
@@ -73,6 +74,9 @@ const compilerCheckOptions* = defined(nimHasGetCheckOptions)
   ## a template produced, and for one under a push the text does not show.
   ## Where the toolchain has it, `routineChecks` asks it and the text scan is
   ## not the routine's position; without it the scan stays, fail-closed.
+  ## `-d:nelliScanCheckOptions` forces the scan on a toolchain that has the
+  ## API: the `tests/*_scan.nim` twins (each with a `.nim.cfg`) keep the
+  ## fallback's branches covered where CI's toolchain ships the API.
 
 when compilerCheckOptions:
   proc compilerChecks*(impl: NimNode): set[CheckOption] =
@@ -988,6 +992,37 @@ proc isPushPragma*(n: NimNode): bool =
 proc isPopPragma*(n: NimNode): bool =
   n.kind == nnkPragma and n.len == 1 and pragmaWord(n[0]) == "pop"
 
+proc stackEffect(n: NimNode; depth: var int; bad: var bool) =
+  ## `stackUnbalanced`'s walk: the pragma statements of `n` in source order,
+  ## a routine's, template's or macro's definition left out (a routine's
+  ## pushes are its own; a nested template's or macro's text expands where it
+  ## is called, and the closure judges that name).
+  if bad or n.kind in hostKinds + {nnkTemplateDef, nnkMacroDef}: return
+  if n.kind == nnkPragma:
+    if isPushPragma(n): inc depth
+    elif isPopPragma(n):
+      if depth == 0: bad = true else: dec depth
+    elif depth == 0 and inRoutineChecks(n, allChecks, allChecks).len > 0:
+      bad = true      # `{.rangeChecks: off.}` sets the CALLER's frame
+    return
+  for c in n: stackEffect(c, depth, bad)
+
+proc stackUnbalanced(n: NimNode): bool =
+  ## RFC-0016 W4 review (the order rule). Does the template body `n`, read
+  ## in source order, leave the option stack other than it found it: a push
+  ## no pop of its own text takes back, a pop that takes the caller's frame,
+  ## or a check set by the statement form at its outer level (the caller's
+  ## frame)? A body whose every pop matches a push of its own text and whose
+  ## every push is popped is balanced: `{.push X.}; body; {.pop.}` changes
+  ## nothing for the statements after the call, however many frames it
+  ## nests. A `{.push.}` that names no check still counts: it is a frame a
+  ## later written `{.pop.}` of the caller would take instead of the
+  ## caller's own.
+  var depth = 0
+  var bad = false
+  stackEffect(n, depth, bad)
+  bad or depth != 0
+
 proc namesCheck*(n: NimNode): bool =
   ## A push item naming a check option (`rangeChecks: off`, `checks: on`).
   let h = if n.kind == nnkExprColonExpr and n.len == 2: n[0] else: n
@@ -1188,15 +1223,22 @@ proc typedPushingHost(impl: NimNode): string =
 # too (a macro pragma rewrites the definition where it stands).
 #
 # ORDER (`expHiddenPushBefore`, RFC-0016 W4, SND-13): a routine that FOLLOWS a
-# statement at the module's scope in statement position (a call, a bare name,
-# a pragma statement, a definition's macro pragma; `expOrderKinds`) whose
-# expansion the scan does not read, with
-# no written `{.pop.}` between them (one no written `{.push.}` after that
-# statement accounts for), is declined: the expansion may build a push whose
+# statement at the module's scope which is an ORDER OPENER (`expOrderOpener`)
+# is declined: a statement in statement position (a call, a bare name, a
+# pragma statement, a definition's macro pragma, a compound statement holding
+# any of these; `expOrderKinds`) whose expansion the scan does not read, or
+# which expands a template whose text leaves the option stack changed (a push
+# no pop of its text takes back, a pop of the caller's frame, a check set at
+# its outer level; `stackUnbalanced`). The expansion may build a push whose
 # pop is another expansion's, or nowhere, and the text bounds it in neither
-# direction. A plain routine written before the module's first such statement
-# is read. Where the toolchain has `macros.getCheckOptions` the compiler's
-# reading replaces the scan's (`compilerPosition`), and such a routine walks.
+# direction; no written `{.pop.}` clears it, since a pop takes one frame of a
+# number the text does not tell. A plain routine written before the module's
+# first such statement is read; a balanced template (`{.push X.}; body;
+# {.pop.}`) opens nothing. A template's product is placed in the order by its
+# name's position, where that lies outside every definition's text; a routine
+# the order does not hold is declined where the module has any opener. Where
+# the toolchain has `macros.getCheckOptions` the compiler's reading replaces
+# the scan's (`compilerPosition`), and such a routine walks.
 #
 # Toolchain and stdlib templates and macros keep their treatment: a module the
 # toolchain's (`lib:`), nelli's own, is not read, and a name it alone could
@@ -1238,6 +1280,10 @@ type ExpScope = object
 type ExpVerdict = object
   why: string            ## "" where the closure is read whole; else why not
   pushes: bool           ## a template of the closure pushes check options
+  unbalanced: bool       ## a template of the closure leaves the option stack
+                         ## changed past its own text (`stackUnbalanced`): the
+                         ## order rule's opener, where `pushes` is the
+                         ## spanning rule's
   injects: seq[ExpDef]   ## the definitions the reached templates' bodies hold
   reached: seq[string]   ## the names of the templates the closure reached
 
@@ -1504,6 +1550,7 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
       let dn = nimIdentNormalize(routineNameOf(d.node[0]))
       if dn.len > 0 and dn notin result.reached: result.reached.add dn
       if pushesInBody(d.node[6]): result.pushes = true
+      if stackUnbalanced(d.node[6]): result.unbalanced = true
       var why = ""
       expNestedDefs(d.node[6], d.module, result.injects, why)
       if why.len > 0:
@@ -1527,6 +1574,7 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
           result.why = "a template that expands `" & nm & "`, " & inner.why
           break judge
         if inner.pushes: result.pushes = true
+        if inner.unbalanced: result.unbalanced = true
         for e in inner.injects: result.injects.add e
         for r in inner.reached:
           if r notin result.reached: result.reached.add r
@@ -2090,14 +2138,16 @@ proc expPlaceProduct(at, tn: string; tdef: ExpEntry; root: string;
     return at & "a template no statement of `" & root.extractFilename &
            "` is read to instantiate: its position is not in the text"
 
-proc expUnreadStmt(e: ExpEntry; root: string): string =
-  ## "" or why the expansion of the statement `e` of the module `root` is
-  ## one the scan does not read whole: its blocks' placement is not read
-  ## (R5-3), or an identifier of it is a macro, a name no text in an open
-  ## scope defines, a chain past the read depth, or a module not read whole.
-  ## A template read whole whose text pushes is not one: its push is in the
-  ## text the scan holds, and the statement is judged where it spans a
-  ## routine (`expJudgeStmt`).
+proc expOrderOpener(e: ExpEntry; root: string): string =
+  ## "" or why the module-level statement `e` of the module `root` may leave
+  ## the option stack other than it found it, where no text shows: its
+  ## blocks' placement is not read (R5-3), or a name of it expands a macro, a
+  ## name no text in an open scope defines, a chain past the read depth, a
+  ## module not read whole (the closure is not read), or a template whose
+  ## text is read whole and leaves a frame pushed, takes the caller's, or
+  ## sets the caller's (`ExpVerdict.unbalanced`). A balanced template
+  ## (`{.push X.}; body; {.pop.}`) is none of these: its pushes are text the
+  ## scan holds and nothing of them outlives the call.
   if e.why.len > 0: return "is " & e.why
   let at = if normalPath(e.module) == normalPath(root): e.ord else: -1
   var names: seq[string]
@@ -2105,70 +2155,105 @@ proc expUnreadStmt(e: ExpEntry; root: string): string =
   for nm in names:
     let v = expClosure(nm, root, root, 0, at)
     if v.why.len > 0: return "expands `" & nm & "`, " & v.why
+    if v.unbalanced:
+      return "expands `" & nm & "`, a template whose text leaves the option " &
+             "stack changed (a push no pop of its text takes back, a pop of " &
+             "the caller's frame, or a check set at its outer level)"
+
+const expCompoundKinds = {nnkBlockStmt, nnkBlockExpr, nnkIfStmt, nnkTryStmt,
+                          nnkForStmt, nnkWhileStmt, nnkCaseStmt, nnkStaticStmt}
+  ## A statement whose body is statements of the module's level: Nim's check
+  ## options are not block-scoped, so `block: pushOffS()` leaves its push in
+  ## force after the block (probed on 2.2.10: the options stay, the frame is
+  ## dropped at the block's end, and a `{.pop.}` written after it is an
+  ## error; `tests/tsymex_0016_w4_order_c.nim`). A `when` is no entry
+  ## (`expClassify` makes its branches' statements entries).
 
 const expOrderKinds = {nnkCall, nnkCommand, nnkCallStrLit, nnkIdent, nnkSym,
-                       nnkAccQuoted, nnkPragma} + expOwnKinds
+                       nnkAccQuoted, nnkPragma} + expOwnKinds + expCompoundKinds
   ## The entry kinds `expHiddenPushBefore` judges: the statements whose
-  ## expansion can stand a `{.push.}` statement at the module's level.
+  ## expansion can stand a `{.push.}` statement at the module's level: a call
+  ## statement, a bare name, a pragma statement, a macro pragma on a
+  ## definition (its pragma slot, `expIdents`), a compound statement holding
+  ## any of these. A type, const, var or let section's names are expression
+  ## positions, and are not order openers: a push there, written or expanded,
+  ## is outside what the check scan reads at all (K2F-3's `walk` reads no
+  ## pragma in a section), and in a module open from its first statement (an
+  ## open import, an import cycle) their names are unresolvable too.
 
-proc expHiddenPushBefore(file, root: string; def: NimNode; line: int;
-                         rootScope: ExpScope): string =
-  ## RFC-0016 W4 (SND-13). "" or why the routine written at `line` of `file`
-  ## (`def`, nil where the text holds no definition there) may lie under a
-  ## push an EARLIER statement's expansion built: it follows, in the module's
-  ## statement order, a statement at the module's scope (`ExpEntry.spine`)
-  ## whose expansion the scan does not read (`expUnreadStmt`), with no
-  ## written `{.pop.}` between them that no written `{.push.}` after that
-  ## statement accounts for. The product of such an expansion may be a
-  ## `{.push.}` whose `{.pop.}` is another expansion's, or nowhere: nothing
-  ## in the text bounds it in either direction, so the routine declines. The
-  ## statements spanning the routine are the caller's (CR4-H1); this is the
-  ## order rule, for the ones before it. The entries of another file of the
-  ## module (an include's) precede by ordinal; the file's own by line.
-  let fileKey = normalPath(file)
-  var defOrd = -1
-  for e in rootScope.entries:
-    if e.node == def:
-      defOrd = e.ord
-      break
-  if defOrd < 0:
+proc expHiddenPushBefore(root: string; rootScope: ExpScope;
+                         pos: ExpSite): string =
+  ## RFC-0016 W4 (SND-13). "" or why the routine whose position in the
+  ## module's order is `pos` (a file of the module and a line, or `line` 0
+  ## where the order does not hold it) may lie under a push an EARLIER
+  ## statement's expansion built: it follows, in the module's statement
+  ## order, a statement at the module's scope (`ExpEntry.spine`) that is an
+  ## order opener (`expOrderOpener`): one whose expansion the scan does not
+  ## read, or a template whose text leaves the stack changed. The product of
+  ## such a statement may be a `{.push.}` whose `{.pop.}` is another
+  ## expansion's, or nowhere, so the routine declines. The statements
+  ## spanning the routine are the caller's (CR4-H1); this is the order rule,
+  ## for the ones before it.
+  ##
+  ## No written `{.pop.}` clears an opener (W4 review, finding 5). A written
+  ## pop takes ONE frame, and the text does not tell how many an unread
+  ## expansion pushed: `pushTwiceS()` then `{.pop.}` leaves one in force
+  ## (`tests/tsymex_0016_w4_order_b.nim`). Nim compiles a pop with no frame
+  ## as an error, so a pop that compiles proves a frame was open, never that
+  ## the last one closed; an unbalanced template read whole tells its own
+  ## pushes but may take the caller's frames, so its net effect is not the
+  ## text's either. The first opener therefore stands for the rest of the
+  ## module, and names the decline. That is the precise rule that is sound:
+  ## any rule crediting a written pop is wrong for some count.
+  ##
+  ## The position (W4 review, finding 4): a routine the text holds is placed
+  ## at its own line (its file's entries precede it by line, another file's
+  ## of the module, an include's, by ordinal); a template's product, whose
+  ## definition's text is the template's file, is placed by its NAME's
+  ## position where that lies outside every template's and macro's text
+  ## (the instantiating statement's, `expPlaceProduct`'s exact case). A
+  ## routine placed nowhere (`line` 0: a product named in the template's own
+  ## text, one whose site no entry of the module spans) is ordered against
+  ## nothing, so every statement of the module may precede it: fail closed.
+  var posOrd = -1
+  if pos.line > 0:
     for e in rootScope.entries:
-      if e.file == fileKey and e.first <= line and line <= e.last and
-         (defOrd < 0 or e.ord < defOrd):
-        defOrd = e.ord
-  var hidden = ""       # the statement whose push may stand open, for the message
-  var written = 0       # the written pushes since it, not yet popped
+      if e.file == pos.file and e.first <= pos.line and pos.line <= e.last and
+         (posOrd < 0 or e.ord < posOrd):
+        posOrd = e.ord
+  let placed = posOrd >= 0
   for e in rootScope.entries:
     if not e.spine: continue
-    let before = if e.file == fileKey: e.last < line
-                 else: defOrd >= 0 and e.ord < defOrd
+    let before = if not placed: true
+                 elif e.file == pos.file: e.last < pos.line
+                 else: e.ord < posOrd
     if not before: continue
-    if isPushPragma(e.node):
-      if hidden.len > 0: inc written
-      continue
-    if isPopPragma(e.node):
-      if hidden.len > 0:
-        if written > 0: dec written
-        else: hidden = ""
-      continue
-    if hidden.len > 0: continue      # the first such statement names the decline
-    # A statement-position expansion alone can put a `{.push.}` statement at
-    # the module's level: a call statement, a bare name, a pragma statement,
-    # a macro pragma on a definition (`expUnreadStmt` reads its slot). A
-    # type, const or var section's names are expression positions; in a
-    # module open from its first statement they are unresolvable too, and
-    # are not order openers (the spanning judgment keeps them).
+    if isPushPragma(e.node) or isPopPragma(e.node): continue
     if e.node.kind notin expOrderKinds: continue
-    let why = expUnreadStmt(e, root)
-    if why.len > 0:
-      hidden = "it follows `" & expStatementAt(e.node) & "` (line " &
-               $e.first & " of `" & e.file.extractFilename & "`), a " &
-               "statement at the module's scope which " & why
-      written = 0
-  if hidden.len > 0:
-    return hidden & ", with no written `{.pop.}` between them: a push its " &
-           "expansion builds there stands open where the routine is written, " &
-           "which the scan of the module's statements does not read"
+    let why = expOrderOpener(e, root)
+    if why.len == 0: continue
+    let stmt = "`" & expStatementAt(e.node) & "` (line " & $e.first & " of `" &
+               e.file.extractFilename & "`), a statement at the module's " &
+               "scope which " & why
+    if placed:
+      return "it follows " & stmt & ": a push its expansion builds there " &
+             "stands open where the routine is written, and no written " &
+             "`{.pop.}` bounds it (a pop takes one frame of a number the " &
+             "text does not tell), which the scan of the module's " &
+             "statements does not read"
+    return "its position in the module's order is not in the text (the " &
+           "product of an expansion), and it may follow " & stmt &
+           ": a push its expansion builds there stands open where the " &
+           "routine is written, which the scan of the module's statements " &
+           "does not read"
+
+proc expInDefText(rootScope: ExpScope; site: ExpSite): bool =
+  ## The site lies in the text of a template's or a macro's definition the
+  ## module holds: a product named there is placed by no instantiation.
+  for e in rootScope.entries:
+    if e.file == site.file and e.first <= site.line and site.line <= e.last and
+       e.node.kind in {nnkTemplateDef, nnkMacroDef}:
+      return true
 
 proc moduleLevelExpansionHost(file, root: string; def: NimNode;
                               line: int; site: ExpSite): string =
@@ -2197,8 +2282,25 @@ proc moduleLevelExpansionHost(file, root: string; def: NimNode;
     return "its definition is not in the text of `" & file.extractFilename &
            "` at line " & $line & ", and no statement there spans it: it is " &
            "the product of an expansion the scan cannot place"
-  # RFC-0016 W4 (SND-13): the statements BEFORE the routine, in order.
-  let earlier = expHiddenPushBefore(file, root, def, line, rootScope)
+  # RFC-0016 W4 (SND-13): the statements BEFORE the routine, in order. Its
+  # position is its own text where the text holds it (a named definition, or
+  # a lambda: an entry of no template's or macro's text spans the line in
+  # the root's own scope), else its name's position outside every
+  # definition's text (a template's product, placed exactly), else none.
+  let fileKey = normalPath(file)
+  var pos: ExpSite = (file: fileKey, line: line)
+  var inText = def != nil
+  if not inText:
+    for e in rootScope.entries:
+      if e.file == fileKey and e.first <= line and line <= e.last and
+         e.node.kind notin {nnkTemplateDef, nnkMacroDef}:
+        inText = true
+        break
+  if not inText:
+    pos = if site.line > 0 and site.file.len > 0 and
+             not expInDefText(rootScope, site): site
+          else: (file: "", line: 0)
+  let earlier = expHiddenPushBefore(root, rootScope, pos)
   if earlier.len > 0: return earlier
   if def != nil and def.len > 4:
     var names: seq[string]
@@ -2338,12 +2440,20 @@ type ScanPosition* = object
   assertsMaybeOff*: bool    ## `RoutineChecks.assertsMaybeOff`
   scan*: ModuleScan         ## the module's scan, for the text reads that remain
 
-proc scannedPosition*(impl: NimNode; file, root, rootRaw: string): ScanPosition =
-  ## The text scan's reading of the position of `impl`, whose file is `file`
-  ## and whose module is `root` (`rootRaw` as the compiler spelt it), after
-  ## `scanOf(root, rootRaw)`. The pre-W4 reading, kept whole: the fallback
-  ## where the toolchain cannot answer, and what the compiler's answer is
-  ## checked against (`tests/tsymex_0016_w4_getcheckopts.nim`).
+proc scanSide(impl: NimNode; file, root, rootRaw: string): ScanPosition =
+  ## What the text scan holds of the module of `impl` (file `file`, module
+  ## `root`, `rootRaw` as the compiler spelt it), after `scanOf(root,
+  ## rootRaw)`, before any position is read against it: the scan to read
+  ## (RFC-0016 int6-a6: the compile order replayed, a user module read from
+  ## the state it was first compiled from), or `why` the module cannot be
+  ## read whole at all (an unknown module, text on disk the compiler did not
+  ## parse, an importer the graph cannot read), with `assertsMaybeOff` true
+  ## then. Read whole, `assertsMaybeOff` is whether an `assert` may compile
+  ## out ANYWHERE in the module (`everything.maybeOff`): a stdlib iterator
+  ## instance the module shares takes the options of its first
+  ## instantiation, wherever it stands, so the routine's own position does
+  ## not settle it. Both readings of a position rest on this
+  ## (`scannedPosition`, `compilerPosition`).
   let li = impl.lineInfoObj
   if moduleScans[root].unknown.len > 0:
     return ScanPosition(why: moduleScans[root].unknown, assertsMaybeOff: true,
@@ -2371,14 +2481,6 @@ proc scannedPosition*(impl: NimNode; file, root, rootRaw: string): ScanPosition 
       return ScanPosition(assertsMaybeOff: true, scan: scan,
         why: "the module's text on disk is not the text the compiler parsed: " &
              stale)
-  let st = stateAt(scan, file, li.line, li.column)
-  # RFC-0016 int6-a2: a position read both ways may be decided by a
-  # `defined(x)` the scan could not evaluate; the entry macro asks its call
-  # site (`undecidedDefines`) and expands again.
-  if st.maybeOn * st.maybeOff != {}: noteUndecided(scan)
-  result.st = st
-  result.assertsMaybeOff = coAssert in st.maybeOff or
-    coAssert in scan.everything.maybeOff
   # The coarse reading, where the compile order is not replayed (`runReplay.why`):
   # a user's importer hands on what it pushed to any module this walk reaches: the
   # chain from what it names is not read. `system.nim` and `math.nim` import under
@@ -2390,13 +2492,35 @@ proc scannedPosition*(impl: NimNode; file, root, rootRaw: string): ScanPosition 
   for l in moduleScans[root].importLeak:
     let e = (root: root, name: l.name, opts: l.opts)
     if e notin runLeaks: runLeaks.add e
-  let rootStdlib = isStdlibFile(root)
-  let rootSystem = isSystemFile(root)
-  if not rootStdlib:
+  if not isStdlibFile(root):
     enterGraph(rootRaw)
     enterGraph(querySetting(projectFull))
     if runUnknown.len > 0:
       return ScanPosition(why: runUnknown, assertsMaybeOff: true, scan: scan)
+  result.assertsMaybeOff = coAssert in scan.everything.maybeOff
+
+proc scannedPosition*(impl: NimNode; file, root, rootRaw: string): ScanPosition =
+  ## The text scan's reading of the position of `impl`, whose file is `file`
+  ## and whose module is `root` (`rootRaw` as the compiler spelt it), after
+  ## `scanOf(root, rootRaw)`. The pre-W4 reading, kept whole: the fallback
+  ## where the toolchain cannot answer, and what the compiler's answer is
+  ## checked against (`tests/tsymex_0016_w4_getcheckopts.nim`,
+  ## `tests/tsymex_0016_w4_agreement.nim`).
+  let li = impl.lineInfoObj
+  result = scanSide(impl, file, root, rootRaw)
+  if result.why.len > 0: return
+  let scan = result.scan
+  let st = stateAt(scan, file, li.line, li.column)
+  # RFC-0016 int6-a2: a position read both ways may be decided by a
+  # `defined(x)` the scan could not evaluate; the entry macro asks its call
+  # site (`undecidedDefines`) and expands again.
+  if st.maybeOn * st.maybeOff != {}: noteUndecided(scan)
+  result.st = st
+  result.assertsMaybeOff = result.assertsMaybeOff or coAssert in st.maybeOff
+  let rootLib = isLibraryFile(root, configuredLibDir)
+  let replayed = runReplay.exact and (rootLib or root in runReplay.entry)
+  let rootStdlib = isStdlibFile(root)
+  let rootSystem = isSystemFile(root)
   let moduleName = root.extractFilename.changeFileExt("")
   if replayed:
     # RFC-0016 int6-a6: a user module's leak is in its scan's start state,
@@ -2432,22 +2556,24 @@ proc scannedPosition*(impl: NimNode): ScanPosition =
   scannedPosition(impl, file, root, rootRaw)
 
 when compilerCheckOptions:
-  proc compilerPosition(impl: NimNode; root: string): ScanPosition =
+  proc compilerPosition(impl: NimNode; file, root, rootRaw: string): ScanPosition =
     ## RFC-0016 W4: the compiler recorded the routine's options on its symbol,
     ## wherever the pragma that set them stands (a macro's or a template's
     ## output, an importer's push, a `{.pop.}` a macro built): that is the
-    ## position, read whole. The module's text need not be known, agree with
-    ## the compiler's, or be replayed in compile order; no importer leaks into
-    ## it; no host or expansion has to be placed (`positionUnreadable`). The
-    ## scan still answers what the symbol does not: whether an `assert` an
-    ## iterator instance the module shares may have compiled out
-    ## (`everything.maybeOff`), and whether a stdlib definition's text names a
-    ## check (`stdlibDefClean`).
-    let scan = moduleScans[root]
+    ## position, read whole. The module's text need not agree with the
+    ## compiler's or be replayed in compile order for it; no importer leaks
+    ## into it; no host or expansion has to be placed (`positionUnreadable`).
+    ## The scan still answers what the symbol does not (`scanSide`): whether
+    ## an `assert` an iterator instance the module shares may have compiled
+    ## out, anywhere in the module, which is unknown where the scan has not
+    ## read the module whole (W4 review, finding 1: `assertsMaybeOff` is then
+    ## true, as the fallback has it; `tests/tsymex_0016_w4_scanincomplete.nim`),
+    ## and whether a stdlib definition's text names a check (`stdlibDefClean`).
+    let side = scanSide(impl, file, root, rootRaw)
     let st = compilerStateOf(impl)
-    ScanPosition(st: st, scan: scan,
-                 assertsMaybeOff: coAssert in st.maybeOff or
-                                  coAssert in scan.everything.maybeOff)
+    ScanPosition(st: st, scan: side.scan,
+                 assertsMaybeOff: side.why.len > 0 or side.assertsMaybeOff or
+                                  coAssert in st.maybeOff)
 
 proc routineChecks*(impl: NimNode): RoutineChecks =
   ## How `impl` (a typed routine definition) differs from the model.
@@ -2461,7 +2587,7 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
   if isOwnRuntime(root): return
   discard scanOf(root, rootRaw)
   let pos =
-    when compilerCheckOptions: compilerPosition(impl, root)
+    when compilerCheckOptions: compilerPosition(impl, file, root, rootRaw)
     else: scannedPosition(impl, file, root, rootRaw)
   if pos.why.len > 0:
     return RoutineChecks(checks: allChecks, assertsMaybeOff: true, why: pos.why)

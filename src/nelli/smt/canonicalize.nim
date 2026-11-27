@@ -1703,8 +1703,22 @@ const renderAsChoicesVersion* = "12"
 ##   direction. SND-13's false `sxRaised` becomes a `feCheckOption` decline;
 ##   routines after a fixture macro call decline where they were walked.
 ##   With the API nothing changes. No key bytes change.
+## - RFC-0016 W4 review (502->503): the order rule's openers by shape
+##   (`check_options.expHiddenPushBefore`): a compound module-level statement
+##   (`block`, `if`, `try`, `for`, `while`, `case`, `static`) holding an
+##   unread expansion opens; a template of another module whose text leaves
+##   the option stack changed (`stackUnbalanced`) opens, a balanced one does
+##   not; no written `{.pop.}` clears an opener (a pop takes one frame of a
+##   number the text does not tell); a template's product is placed in the
+##   order by its name's position, and a routine the order does not hold is
+##   declined where the module has any opener. Without the API, routines
+##   after such statements move from a walk (a false verdict where the
+##   hidden push was in force) to a `feCheckOption` decline. With the API,
+##   `RoutineChecks.assertsMaybeOff` is true where the scan has not read the
+##   module whole (`scanSide`): a shared stdlib iterator's `assert` then
+##   declines instead of raising. No key bytes change.
 
-const symexWalkerVersion* = "502"
+const symexWalkerVersion* = "503"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

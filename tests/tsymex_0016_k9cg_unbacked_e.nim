@@ -21,6 +21,7 @@
 ## per file still ran over the CI ceiling's 150 s on msvc (RFC-0016 INT-51),
 ## so each source has its own file.
 import std/strutils
+import nelli/smt/check_options   ## `compilerCheckOptions`: the resolver's own switch
 import ./k9cg_probes
 import nelli/smt/canonicalize
 import ./s8cu_helpers
@@ -50,7 +51,7 @@ suite "K9c-g unbacked element paths (seq[seq[int]], empty literal)":
     let r = pinFind(sForInE, tLabel("t"))
     check r.status == sxSat and r.trusted
     let w = pinFind(sWhileE, tLabel("t"))
-    when defined(nimHasGetCheckOptions):
+    when compilerCheckOptions:
       check w.status == sxSat and w.trusted
     else:
       # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)

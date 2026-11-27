@@ -1762,8 +1762,27 @@ const renderAsChoicesVersion* = "12"
 ##   from a decline to a walk; an `export sq` of an `as sq {.all.}` alias
 ##   re-exports the module instead of naming a symbol. With the API nothing
 ##   changes. No key bytes change.
+## - RFC-0016 W4 round 11 review (506->507): the text scan's order rule. A
+##   template may expand an argument, or a parameter's default, twice or
+##   never, so a step standing there has no one count: a name whose
+##   composed effect is not the identity, or a written push, pop or check
+##   pragma, in a call's argument or a default makes the closure no one
+##   effect, an opener (soundness: `twice(pushOffP()); popP()` read balanced
+##   while a frame stays pushed; `tests/tsymex_0016_w4_order_g.nim`). The
+##   pragma words a key is skipped for are wordrecg's less
+##   `nonPragmaWordsLow .. nonPragmaWordsHigh` (the C/C++ codegen keywords,
+##   which `whichPragma` maps to `wInvalid`: a user `template new` used as
+##   `{.new.}` expands; soundness), compared normalised (the camelCase
+##   words, `noSideEffect`, never matched). The names and the stack effect
+##   are read from one traversal (`check_options.expEvents`); a trusted
+##   block's callee is dropped by position, not by name. Without the API, a
+##   routine after a template that expands a pushing argument other than
+##   once, or after a codegen-keyword macro pragma, moves from a walk to a
+##   decline; a routine after a camelCase pragma word in an open scope moves
+##   from a decline to a walk. With the API nothing changes. No key bytes
+##   change.
 
-const symexWalkerVersion* = "506"
+const symexWalkerVersion* = "507"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

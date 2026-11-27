@@ -4,11 +4,11 @@
 ## helper's text, the pop in another's) read as an opener, and every routine
 ## after it declined, where `{.push X.}; body; {.pop.}` in one text was
 ## transparent. The closure's effect is composed in source order now
-## (`check_options.expEffect`): `pairOff` is balanced and no opener, and
+## (`check_options.expFold`): `pairOff` is balanced and no opener, and
 ## `pushOnly()` (a helper's push, nothing taking it back) is one. First
 ## opener of this module: `pushOnly()`.
 ##
-## Walker version floor: 504.
+## Walker version floor: 507.
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -39,7 +39,7 @@ popP()
 
 suite "W4 order rule (d): version floor":
   test "the walker is at or past the composed stack effect":
-    check parseInt(symexWalkerVersion) >= 506
+    check parseInt(symexWalkerVersion) >= 507
 
 suite "W4 order rule (d): a stack effect composed of helpers":
   test "the natives":

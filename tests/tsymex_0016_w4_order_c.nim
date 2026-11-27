@@ -9,7 +9,7 @@
 ## leaves the stack changed (`check_options.expHiddenPushBefore`). First
 ## opener of this module: the `block:`; the `if` after it is the same arm.
 ##
-## Walker version floor: 504.
+## Walker version floor: 507.
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -46,7 +46,7 @@ proc ifR(v: int) =
 
 suite "W4 order rule (c): version floor":
   test "the walker is at or past the order rule's openers by shape":
-    check parseInt(symexWalkerVersion) >= 506
+    check parseInt(symexWalkerVersion) >= 507
 
 suite "W4 order rule (c): a push built inside a compound statement":
   test "the natives":

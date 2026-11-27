@@ -4,10 +4,10 @@
 ## `rangeChecks: off` in force: `swappedR` runs unchecked natively while the
 ## text reads it under the written push. A rule crediting the net count alone
 ## would read it balanced; the composition tracks the lowest depth reached
-## (`check_options.expEffect`, the caller's frame taken), and it is an
+## (`check_options.expFold`, the caller's frame taken), and it is an
 ## opener. First opener of this module: `popThenPush()`.
 ##
-## Walker version floor: 504.
+## Walker version floor: 507.
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -33,7 +33,7 @@ proc swappedR(v: int) =
 
 suite "W4 order rule (e): version floor":
   test "the walker is at or past the composed stack effect":
-    check parseInt(symexWalkerVersion) >= 506
+    check parseInt(symexWalkerVersion) >= 507
 
 suite "W4 order rule (e): a net-zero effect that takes the caller's frame":
   test "the natives":

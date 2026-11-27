@@ -22,7 +22,7 @@
 ## template (`rangeOffX`, every pop matching a push of its own text) stays
 ## transparent: the precision the sound rule keeps.
 ##
-## Walker version floor: 504 (the order rule's openers, by shape).
+## Walker version floor: 507 (the order rule's openers, by shape).
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -64,7 +64,7 @@ popT()
 
 suite "W4 order rule: version floor":
   test "the walker is at or past the order rule's openers by shape":
-    check parseInt(symexWalkerVersion) >= 506
+    check parseInt(symexWalkerVersion) >= 507
 
 suite "W4 order rule: the build and the natives":
   test "the build checks range":

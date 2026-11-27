@@ -1198,7 +1198,7 @@ proc typedPushingHost(impl: NimNode): string =
 # any of these; `expOrderKinds`) whose expansion the scan does not read, or
 # which expands a template whose closure, expanded in source order, leaves the
 # option stack changed (a push no pop takes back, a pop of the caller's frame,
-# a check set at its outer level; `expEffect`, composed across the helpers it
+# a check set at its outer level; `expFold`, composed across the helpers it
 # calls: a push in one helper's text and the pop in another's is balanced, a
 # net-zero pop-then-push is not). The expansion may build a push whose
 # pop is another expansion's, or nowhere, and the text bounds it in neither
@@ -1249,23 +1249,29 @@ type ExpScope = object
   topOrd: int                        ## classification state: the ordinal of the module-level
   depth: int                         ## statement being classified; nesting below one
 
+type StackEff = object
+  ## A composed effect on the option stack (`expFold`): the depth relative to
+  ## where the walk began, the lowest it reached, and the lowest at which a
+  ## check was set in statement form.
+  cur, low, setLow: int
+  hasSet, mixed: bool
+
 type ExpVerdict = object
   why: string            ## "" where the closure is read whole; else why not
   pushes: bool           ## a template of the closure pushes check options
   unbalanced: bool       ## the closure, expanded in source order, leaves the
-                         ## option stack other than it found it (`expEffect`:
+                         ## option stack other than it found it (`expFold`:
                          ## a frame left pushed, a frame of the caller's
                          ## taken, a check set in the caller's frame, or
                          ## overloads whose effects differ): the order rule's
                          ## opener, where `pushes` is the spanning rule's
-  net: int               ## the composed effect: frames the closure leaves
-                         ## pushed (negative: frames of the caller's it takes)
-  low: int               ## the lowest depth the composition reaches, relative
-                         ## to its start (<= 0: a pop below 0 is the caller's)
-  hasSet: bool           ## a check pragma in statement form (`{.rangeChecks:
-  setLow: int            ## off.}`) stands at relative depth `setLow` or above
-  mixed: bool            ## the name's definitions (overloads) have differing
-                         ## effects: no one number is the closure's
+  eff: StackEff          ## the composed effect (`expFold`): `cur` the frames
+                         ## it leaves pushed (negative: frames of the
+                         ## caller's it takes), `low` the lowest depth it
+                         ## reaches, `setLow` the lowest at which a check
+                         ## pragma in statement form stands, `mixed` where
+                         ## the name's definitions (overloads) differ or no
+                         ## one count holds: no one number is the closure's
   injects: seq[ExpDef]   ## the definitions the reached templates' bodies hold
   reached: seq[string]   ## the names of the templates the closure reached
 
@@ -1435,7 +1441,7 @@ proc expTrustedBlock(module: string; n: NimNode; root = ""): bool =
     expLookup(root, callee, cands, open)
   cands.len == 0
 
-const nimSpecialWords = [
+const nimSpecialWords* = [
     "addr", "and", "as", "asm", "bind", "block", "break", "case", "cast",
     "concept", "const", "continue", "converter", "defer", "discard",
     "distinct", "div", "do", "elif", "else", "end", "enum", "except",
@@ -1475,29 +1481,42 @@ const nimSpecialWords = [
     "guard", "locks", "partial", "explain", "liftlocals", "enforceNoRaises",
     "systemRaisesDefect", "redefine", "callsite", "quirky", "extern", "goto",
     "register", "union", "packed", "virtual", "volatile", "member", "bycopy",
-    "byref", "auto", "bool", "catch", "char", "class", "compl", "const_cast",
-    "default", "delete", "double", "dynamic_cast", "explicit", "false",
-    "float", "friend", "int", "long", "mutable", "namespace", "new",
-    "operator", "private", "protected", "public", "reinterpret_cast",
-    "restrict", "short", "signed", "sizeof", "static_cast", "struct",
-    "switch", "this", "throw", "true", "typedef", "typeid", "typeof",
-    "typename", "unsigned", "void", "alignas", "alignof", "constexpr",
-    "decltype", "nullptr", "noexcept", "thread_local", "static_assert",
-    "char16_t", "char32_t", "wchar_t", "stdin", "stdout", "stderr", "inout",
-    "oneway", "bitsize", "all", "sendable"]
-  ## RFC-0016 W4 review (round 10). The compiler's special words
-  ## (`compiler/wordrecg.nim`'s `TSpecialWord`, Nim 2.2.10, the toolchain the
-  ## scan is pinned to): every keyword and every built-in pragma name.
+    "byref", "bitsize", "all", "sendable"]
+  ## RFC-0016 W4 review (rounds 10, 11). The words the compiler decides a
+  ## pragma key by before any lookup: `compiler/wordrecg.nim`'s
+  ## `TSpecialWord` on Nim 2.2.10 (the toolchain the scan is pinned to), less
+  ## `wInvalid` and less `nonPragmaWordsLow .. nonPragmaWordsHigh` (`wAuto ..
+  ## wOneWay`, the C/C++ codegen keywords: `new`, `default`, `int`, ...).
+  ## `trees.whichPragma` maps that range to `wInvalid`, and
+  ## `semstmts.isPossibleMacroPragma` takes any `wInvalid` key that is no
+  ## user pragma and no custom pragma for a macro or template pragma: a user
+  ## `template new(prc: untyped)` written `proc g() {.new.}` expands (round 11,
+  ## F3). Every word kept here is one `whichPragma` returns as itself, so the
+  ## compiler never expands it as a user pragma (it is a built-in pragma, an
+  ## invalid one for the position, or a keyword the lexer never makes an
+  ## identifier). Derived by listing the enum's string values in order and
+  ## dropping that range; `tests/tsymex_0016_w4_order_h.nim` re-derives it from
+  ## the compiler's source where that is at hand, and pins `NimVersion` to
+  ## 2.2.10 where it is not: regenerate it on a toolchain move.
+
+const nimSpecialWordKeys = block:
+  ## `nimSpecialWords` as `nimIdentNormalize` spells an identifier: the
+  ## compiler's identifier table is style-insensitive past the first
+  ## character, so `overflow_checks` is `wOverflowChecks` (round 11, F2: the
+  ## camelCase entries were compared unnormalised and never matched).
+  var r: seq[string]
+  for w in nimSpecialWords: r.add nimIdentNormalize(w)
+  r
 
 proc isNimSpecialWord(n: NimNode): bool =
-  ## `n` is a plain identifier the compiler reads as one of its special words:
-  ## `whichKeyword` answers before any lookup, so the word names no user
-  ## template or macro wherever the compiler reads a pragma key
-  ## (`semProcAnnotation`'s `isPossibleMacroPragma` requires `whichPragma ==
-  ## wInvalid`). Identifier equality is Nim's (`nimIdentNormalize`: the first
-  ## character's case is kept, so `NoInline` is not `noinline`); a quoted
-  ## name (`nnkAccQuoted`) is `wInvalid` to `whichPragma`, and is not one.
-  n.kind in {nnkIdent, nnkSym} and nimIdentNormalize(n.strVal) in nimSpecialWords
+  ## `n` is a plain identifier the compiler reads as one of its pragma words
+  ## (`nimSpecialWords`): `whichPragma` answers before any lookup, so the
+  ## word names no user template or macro wherever the compiler reads a
+  ## pragma key (`isPossibleMacroPragma` requires `whichPragma == wInvalid`).
+  ## Identifier equality is Nim's (`nimIdentNormalize`: the first character's
+  ## case is kept, so `NoInline` is not `noinline`); a quoted name
+  ## (`nnkAccQuoted`) is `wInvalid` to `whichPragma`, and is not one.
+  n.kind in {nnkIdent, nnkSym} and nimIdentNormalize(n.strVal) in nimSpecialWordKeys
 
 proc expPragmaKey(it: NimNode): NimNode =
   ## The key of the pragma item `it`: its head where it is a call shape
@@ -1505,59 +1524,152 @@ proc expPragmaKey(it: NimNode): NimNode =
   if it.kind in {nnkExprColonExpr, nnkCall, nnkCommand} and it.len > 0: it[0]
   else: it
 
-proc expIdents(n: NimNode; acc: var seq[string]; blocks: bool;
-               entryOf = ""; rootOf = "") =
-  ## Every identifier `n` spells, `nimIdentNormalize`d, in order of first
-  ## sight: any one may name a template or a macro (a callee, a value, an
-  ## argument, a pragma). A quoted name the scan cannot spell is "" (judged
-  ## incomplete). With `blocks` false, `n` is an entry (`expClassify`) and,
-  ## where it is a call, its OWN statement blocks are left out: they are
-  ## entries of their own. A call nested anywhere below keeps its blocks
-  ## (`expClassify` reaches none of them, so a `block:` holding a call whose
-  ## block calls a pushing template is judged here, whole), save a trusted
-  ## toolchain block (`expTrustedBlock`, in the scope of the module
-  ## `entryOf`): `expClassify` peels that one into entries of its own, and a
-  ## macro a `test` calls opens nothing at the module's level. For a
-  ## template's body (a closure), `entryOf` is the template's module and
-  ## `rootOf` the root it is instantiated in: a trusted block there is its own
-  ## position as well (round 9), its statements confined to the block's scope
-  ## (whatever they expand, a push among it, is undone at the block's close
-  ## and reaches no sibling of the block), and left out of the closure; a
-  ## product declared inside one declines (`expPlaceProduct`).
-  if n.kind in {nnkIdent, nnkSym}:
-    let s = nimIdentNormalize(n.strVal)
-    if s notin acc: acc.add s
-  elif n.kind == nnkAccQuoted:
-    let s = spelledName(n)
-    let k = if s.len == 0: "" else: nimIdentNormalize(s)
-    if k notin acc: acc.add k
-  elif n.kind in expOwnKinds:
-    if n.len > 4: expIdents(n[4], acc, blocks = true, entryOf, rootOf)
-  elif n.kind == nnkPragma:
-    # RFC-0016 W4 review (round 10): a pragma key the compiler reads as one of
-    # its special words (`noinline`, `inline`, `used`, `push`, `rangeChecks`)
-    # expands nothing: `whichKeyword` decides it before any lookup, a macro
-    # or template pragma is tried only for a key that is no special word
-    # (`isPossibleMacroPragma`), and a user pragma (`{.pragma: w.}`) of that
-    # name, module-local by Nim's rule (never imported), expands to a pragma
-    # list applied under the same valid set, where `push` is no routine's
-    # (`stmtPragmas` alone hold it) and a non-keyword item must be a
-    # `{.pragma.}` annotation (`semCustomPragma`), which expands nothing. So
-    # the key is left out, whatever text in scope defines a template of its
-    # name; its arguments stay (a value is an expression, which may expand).
+type
+  ExpEventKind = enum
+    evName   ## a name, which may expand a template or a macro
+    evPush   ## a written `{.push.}` statement
+    evPop    ## a written `{.pop.}` statement
+    evSet    ## a written check pragma in statement form (`{.rangeChecks: off.}`)
+    evWhen   ## a `when`: one branch of it is compiled
+  ExpEvent = object
+    ## RFC-0016 W4 round 11 (R11-D2). One step of a text's expansion, in
+    ## source order: what the closure's names (`expIdents`) and its composed
+    ## stack effect (`expFold`) are both read from (`expEvents`), so the two
+    ## readings cannot disagree on what the text holds.
+    exact: bool  ## expanded once, where it stands: false in a call's
+                 ## argument or a parameter's default (round 11, F1)
+    case kind: ExpEventKind
+    of evName: name: string   ## `nimIdentNormalize`d; "" where unspellable
+    of evWhen:
+      branches: seq[seq[ExpEvent]]
+      hasElse: bool
+    of evPush, evPop, evSet: discard
+
+const expHeadCallKinds = {nnkCall, nnkCommand, nnkCallStrLit, nnkInfix,
+                          nnkPrefix, nnkPostfix, nnkExprColonExpr,
+                          nnkHiddenCallConv}
+  ## Call shapes whose first child is the callee (a pragma item `k: v` is
+  ## `k` called on `v`): a plain name there is expanded once, where the call
+  ## stands; every other child is an argument.
+const expArgKinds = {nnkDotExpr, nnkBracketExpr, nnkCurlyExpr, nnkObjConstr}
+  ## Call shapes whose callee is no plain first child (`a.b`, `a[i]`, `a{i}`,
+  ## `T(f: v)`): every child is read as an argument.
+
+proc expEvents(n: NimNode; acc: var seq[ExpEvent]; blocks: bool;
+               entryOf = ""; rootOf = ""; stmts = true; idents = true;
+               exact = true) =
+  ## RFC-0016 W4 (rounds 4 to 11). The expansion steps of `n`, in source
+  ## order. Every identifier is a name (`evName`): any one may name a
+  ## template or a macro (a callee, a value, an argument, a pragma). With
+  ## `stmts`, a pragma statement is a push, a pop or a check set; a
+  ## definition's pragma slot is the definition's (`stmts` false there), as a
+  ## `do` block's body is a routine's.
+  ##
+  ## What the text holds that expands nothing, in this one place:
+  ## - a definition (`expOwnKinds`) is its pragma slot alone: its body is its
+  ##   own position's (a routine's pushes are its own; a nested template's or
+  ##   macro's body expands where it is called);
+  ## - a pragma key that is one of the compiler's pragma words
+  ##   (`isNimSpecialWord`): `whichPragma` decides it before any lookup, a
+  ##   macro or template pragma is tried only for a key that is none
+  ##   (`isPossibleMacroPragma`), and a user pragma (`{.pragma: w.}`),
+  ##   module-local by Nim's rule, expands to a pragma list applied under the
+  ##   same valid set, where a non-keyword item must be a `{.pragma.}`
+  ##   annotation (`semCustomPragma`). Its arguments stay (a value is an
+  ##   expression, which may expand);
+  ## - with `blocks` false, `n` is an entry (`expClassify`) and, where it is a
+  ##   call, its OWN statement blocks are left out: they are entries of their
+  ##   own. A call nested below keeps its blocks (`expClassify` reaches none
+  ##   of them), save a trusted toolchain block (`expTrustedBlock`, in the
+  ##   scope of the module `entryOf`, a template's body instantiated in
+  ##   `rootOf`): its block is its own position, unread (round 9), its names
+  ##   left out (`idents` false) and its written pragmas kept, as a plain
+  ##   block's.
+  ##
+  ## Round 11 (F1): a template may expand an argument twice, or never, and a
+  ## parameter's default once per use. A step in a call's argument (every
+  ## child of a call shape but a plain-name callee, `expHeadCallKinds`,
+  ## `expArgKinds`) or in a default is not `exact`: its count is not the
+  ## text's, and `expFold` reads no effect from it but the identity.
+  case n.kind
+  of nnkIdent, nnkSym, nnkAccQuoted:
+    if not idents: return
+    let s = if n.kind == nnkAccQuoted: spelledName(n) else: n.strVal
+    acc.add ExpEvent(kind: evName, exact: exact,
+                     name: if s.len == 0: "" else: nimIdentNormalize(s))
+  of expOwnKinds:
+    if n.len > 4:
+      expEvents(n[4], acc, true, entryOf, rootOf, stmts = false, idents, exact)
+  of nnkPragma:
+    if stmts:
+      if isPushPragma(n): acc.add ExpEvent(kind: evPush, exact: exact)
+      elif isPopPragma(n): acc.add ExpEvent(kind: evPop, exact: exact)
+      elif inRoutineChecks(n, allChecks, allChecks).len > 0:
+        acc.add ExpEvent(kind: evSet, exact: exact)
     for it in n:
       let key = expPragmaKey(it)
       if isNimSpecialWord(key):
         if key != it:
-          for i in 1 ..< it.len: expIdents(it[i], acc, blocks = true, entryOf, rootOf)
+          for i in 1 ..< it.len:
+            expEvents(it[i], acc, true, entryOf, rootOf, stmts = false,
+                      idents, exact = false)
       else:
-        expIdents(it, acc, blocks = true, entryOf, rootOf)
-  else:
-    let own = (not blocks and n.kind in {nnkCall, nnkCommand, nnkCallStrLit}) or
-              (blocks and entryOf.len > 0 and expTrustedBlock(entryOf, n, rootOf))
+        expEvents(it, acc, true, entryOf, rootOf, stmts = false, idents, exact)
+  of nnkDo:
     for c in n:
-      if own and c.kind in {nnkStmtList, nnkDo}: continue
-      expIdents(c, acc, blocks = true, entryOf, rootOf)
+      expEvents(c, acc, true, entryOf, rootOf, stmts = false, idents, exact)
+  of nnkWhenStmt:
+    # RFC-0016 W4 review (round 10). Nim compiles exactly one branch of a
+    # `when` (the first whose condition holds, else the `else`, else none),
+    # which the scan does not decide: each branch's steps are kept apart
+    # (`expFold` composes each on its own).
+    var ev = ExpEvent(kind: evWhen, exact: exact)
+    for br in n:
+      if br.kind == nnkElse: ev.hasElse = true
+      var b: seq[ExpEvent]
+      for c in br:
+        expEvents(c, b, true, entryOf, rootOf, stmts, idents, exact)
+      ev.branches.add b
+    acc.add ev
+  else:
+    let own = not blocks and n.kind in {nnkCall, nnkCommand, nnkCallStrLit}
+    let trusted = idents and blocks and entryOf.len > 0 and
+                  expTrustedBlock(entryOf, n, rootOf)
+    let head = n.kind in expHeadCallKinds
+    let args = n.kind in expArgKinds
+    for i in 0 ..< n.len:
+      let c = n[i]
+      if (own or trusted) and c.kind == nnkDo: continue
+      if own and c.kind == nnkStmtList: continue
+      if trusted and c.kind == nnkStmtList:
+        expEvents(c, acc, true, entryOf, rootOf, stmts, idents = false, exact)
+        continue
+      let callee = head and i == 0 and
+                   c.kind in {nnkIdent, nnkSym, nnkAccQuoted}
+      expEvents(c, acc, true, entryOf, rootOf, stmts, idents,
+                exact and not args and (callee or not head))
+
+proc expNamesOf(evs: seq[ExpEvent]; acc: var seq[string]) =
+  ## The names of `evs`, every `when` branch's among them, in order of first
+  ## sight.
+  for e in evs:
+    case e.kind
+    of evName:
+      if e.name notin acc: acc.add e.name
+    of evWhen:
+      for b in e.branches: expNamesOf(b, acc)
+    of evPush, evPop, evSet: discard
+
+proc expIdents(n: NimNode; acc: var seq[string]; blocks: bool;
+               entryOf = ""; rootOf = "") =
+  ## Every identifier `n` spells, `nimIdentNormalize`d, in order of first
+  ## sight (`expEvents`' names: what the text holds that expands nothing is
+  ## left out there). A quoted name the scan cannot spell is "" (judged
+  ## incomplete). `blocks`, `entryOf` and `rootOf` as `expEvents` reads them:
+  ## a product declared inside a trusted block declines (`expPlaceProduct`).
+  var evs: seq[ExpEvent]
+  expEvents(n, evs, blocks, entryOf, rootOf)
+  expNamesOf(evs, acc)
 
 proc expStmtNames(n: NimNode; root: string): seq[string] =
   ## The identifiers of the module-level statement `n` of the module `root`
@@ -1572,11 +1684,16 @@ proc expStmtNames(n: NimNode; root: string): seq[string] =
   ## read every `suite` after a module's first macro statement as an opener,
   ## which no premise of the trust supports. Found wins over trust as before:
   ## a `suite` some text defines is that definition's, and is looked up.
-  expIdents(n, result, blocks = false, entryOf = root)
-  if expTrustedBlock(root, n):
-    let callee = nimIdentNormalize(calleeName(n))
-    let i = result.find(callee)
-    if i >= 0: result.delete(i)
+  ## Round 11: the callee POSITION is left out, not the name: the same name
+  ## written elsewhere in the statement is judged.
+  if expTrustedBlock(root, n) and n[0].kind in {nnkIdent, nnkSym, nnkAccQuoted}:
+    var evs: seq[ExpEvent]
+    for i in 1 ..< n.len:
+      if n[i].kind notin {nnkStmtList, nnkDo}:
+        expEvents(n[i], evs, true, root, exact = false)
+    expNamesOf(evs, result)
+  else:
+    expIdents(n, result, blocks = false, entryOf = root)
 
 proc expScopeNow(raw: string): ExpScope =
   ## The scope of the module at `raw` as the lookups see it now: settled, or
@@ -1585,100 +1702,72 @@ proc expScopeNow(raw: string): ExpScope =
   let key = normalPath(raw)
   if key in expScopes: expScopes[key] else: expScopeWork.getOrDefault(key)
 
-type StackEff = object
-  ## `expEffect`'s accumulator: the option stack's depth relative to where
-  ## the walk began, the lowest it reached, and the lowest at which a check
-  ## was set in statement form.
-  cur, low, setLow: int
-  hasSet, mixed: bool
+proc identity(eff: StackEff): bool =
+  ## The effect leaves the option stack as it found it at every point: no
+  ## frame pushed or taken, no check set, one effect.
+  not eff.mixed and eff.cur == 0 and eff.low == 0 and not eff.hasSet
 
-proc effApply(eff: var StackEff; v: ExpVerdict) =
-  ## The effect of expanding a closure of verdict `v` at the current depth.
+proc effApply(eff: var StackEff; v: StackEff) =
+  ## The effect of expanding a closure of effect `v` at the current depth.
   if v.mixed: eff.mixed = true
   if v.hasSet:
     let at = eff.cur + v.setLow
     eff.setLow = if eff.hasSet: min(eff.setLow, at) else: at
     eff.hasSet = true
   eff.low = min(eff.low, eff.cur + v.low)
-  eff.cur += v.net
+  eff.cur += v.cur
 
-proc expEffect(n: NimNode; eff: var StackEff; params: seq[string];
-               inner: Table[string, ExpVerdict]; module, root: string;
-               stmts, idents: bool) =
+proc expFold(evs: seq[ExpEvent]; eff: var StackEff; params: seq[string];
+             inner: Table[string, ExpVerdict]) =
   ## RFC-0016 W4 review (the order rule), composed. The effect on the option
-  ## stack of expanding the template body `n`, read in SOURCE ORDER: a
-  ## written `{.push.}` is a frame, a written `{.pop.}` takes one (below the
-  ## start it is the caller's), a check pragma in statement form sets the
-  ## frame in force; a name that expands a template of the closure (`inner`,
-  ## the verdicts `expClosure` reached, a parameter aside) applies that
-  ## closure's own composed effect where it stands, so `hookOn(); body;
+  ## stack of the steps `evs` of a template's text (`expEvents`), in SOURCE
+  ## ORDER: a written `{.push.}` is a frame, a written `{.pop.}` takes one
+  ## (below the start it is the caller's), a check pragma in statement form
+  ## sets the frame in force; a name that expands a template of the closure
+  ## (`inner`, the verdicts `expClosure` reached, a parameter aside) applies
+  ## that closure's own composed effect where it stands, so `hookOn(); body;
   ## hookOff()` (a push in one helper's text, the pop in another's) is read
   ## balanced, as `{.push X.}; body; {.pop.}` is, and `hookOn()` alone, or
-  ## `hookOff(); hookOn()` (net zero, the caller's frame taken), is not. The
-  ## traversal is `expIdents`'s: a definition's (`expOwnKinds`) pragma slot
-  ## alone, never its body (a routine's pushes are its own, `stmts` false
-  ## there: a pragma in the slot is the definition's); a trusted toolchain
-  ## block's statements are left out of the closure (`idents` false), its
-  ## written pragmas counted as before; a `do` block's body is a routine's.
-  if eff.mixed: return
-  case n.kind
-  of nnkIdent, nnkSym, nnkAccQuoted:
-    if not idents: return
-    let s = if n.kind == nnkAccQuoted: spelledName(n) else: n.strVal
-    let k = if s.len == 0: "" else: nimIdentNormalize(s)
-    if k.len == 0 or k in params: return
-    if k in inner: effApply(eff, inner[k])
-  of expOwnKinds:
-    if n.len > 4:
-      expEffect(n[4], eff, params, inner, module, root, stmts = false, idents)
-  of nnkPragma:
-    if stmts:
-      if isPushPragma(n): inc eff.cur
-      elif isPopPragma(n):
-        dec eff.cur
-        eff.low = min(eff.low, eff.cur)
-      elif inRoutineChecks(n, allChecks, allChecks).len > 0:
-        eff.setLow = if eff.hasSet: min(eff.setLow, eff.cur) else: eff.cur
-        eff.hasSet = true
-    for c in n:
-      expEffect(c, eff, params, inner, module, root, stmts = false, idents)
-  of nnkDo:
-    for c in n:
-      expEffect(c, eff, params, inner, module, root, stmts = false, idents)
-  of nnkWhenStmt:
-    # RFC-0016 W4 review (round 10). Nim compiles exactly one branch of a
-    # `when` (the first whose condition holds, else the `else`, else none),
-    # which the scan does not decide: each branch's effect is composed on its
-    # own from the depth reached here, and the `when`'s is their common one.
-    # Branches whose effects differ leave no one number (`mixed`, which
-    # `expClosure` reads as unbalanced: an opener), where a walk through
-    # every branch in sequence read `when c: {.push X.} else: {.pop.}` as a
-    # push then a pop, balanced, while the compiled branch alone pushes. A
-    # `when` with no `else` has an empty branch. An `if` or a `case` is not
-    # this: Nim sems every branch of those, in order, and a pragma statement
-    # takes effect at sem time, so the sequential walk is exact for them.
-    var common: StackEff
-    var first = true
-    var hasElse = false
-    for br in n:
-      var e = eff
-      if br.kind == nnkElse: hasElse = true
-      for c in br:
-        expEffect(c, e, params, inner, module, root, stmts, idents)
-      if first:
-        common = e
-        first = false
-      elif e != common:
-        common.mixed = true
-    if not hasElse and not first and eff != common: common.mixed = true
-    if not first: eff = common
-  else:
-    let own = idents and expTrustedBlock(module, n, root)
-    for c in n:
-      if own and c.kind == nnkDo: continue
-      let inBlock = own and c.kind == nnkStmtList
-      expEffect(c, eff, params, inner, module, root, stmts,
-                idents = idents and not inBlock)
+  ## `hookOff(); hookOn()` (net zero, the caller's frame taken), is not.
+  ##
+  ## Round 11 (F1): a step that is not `exact` (in a call's argument, or a
+  ## default) is expanded as many times as the callee's text says, which may
+  ## be none or several: only an identity effect is the same at every count
+  ## and every place, so any other makes the composition no one effect
+  ## (`mixed`, an opener). `twice(pushOffP()); popP()` is not balanced.
+  ##
+  ## A `when` (round 10): each branch is composed on its own; branches whose
+  ## effects differ leave no one effect, a `when` without an `else` has an
+  ## empty branch. An `if` or a `case` is not this: Nim sems every branch of
+  ## those, in order, and a pragma statement takes effect at sem time, so
+  ## the sequential walk is exact for them.
+  for e in evs:
+    if eff.mixed: return
+    var step: StackEff
+    case e.kind
+    of evName:
+      if e.name.len == 0 or e.name in params or e.name notin inner: continue
+      step = inner[e.name].eff
+    of evPush:
+      step.cur = 1
+    of evPop:
+      step.cur = -1
+      step.low = -1
+    of evSet:
+      step.hasSet = true
+    of evWhen:
+      var first = true
+      for b in e.branches:
+        var be: StackEff
+        expFold(b, be, params, inner)
+        if first:
+          step = be
+          first = false
+        elif be != step:
+          step.mixed = true
+      if not e.hasElse and not first and not step.identity: step.mixed = true
+    if e.exact: effApply(eff, step)
+    elif not step.identity: eff.mixed = true
 
 proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
   ## The expansion closure of `name` as the module `modRaw` writes it, the
@@ -1743,15 +1832,19 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
         break judge
       var params: seq[string]
       expParamNames(d.node, params)
-      var names: seq[string]
-      expIdents(d.node[6], names, blocks = true, entryOf = d.module,
-                rootOf = root)
+      # The definition's steps (`expEvents`): its text, and its parameters'
+      # default values, which expand at the call, before the body, once per
+      # use of the parameter (not `exact`, round 11).
+      var defaults, body: seq[ExpEvent]
       if d.node.len > 3:
-        # A default value expands at the call.
         for id in d.node[3]:
           if id.kind == nnkIdentDefs and id.len >= 3:
-            expIdents(id[id.len - 1], names, blocks = true, entryOf = d.module,
-                      rootOf = root)
+            expEvents(id[id.len - 1], defaults, true, d.module, root,
+                      stmts = false, exact = false)
+      expEvents(d.node[6], body, true, d.module, root)
+      var names: seq[string]
+      expNamesOf(body, names)
+      expNamesOf(defaults, names)
       var inner: Table[string, ExpVerdict]
       for nm in names:
         if nm in params: continue
@@ -1765,31 +1858,19 @@ proc expClosure(name, modRaw, root: string; depth: int; at = -1): ExpVerdict =
         for r in v.reached:
           if r notin result.reached: result.reached.add r
       # The composed stack effect of this definition's text, in source order
-      # (`expEffect`); a default value expands at the call, before the body.
+      # (`expFold`).
       var eff: StackEff
-      if d.node.len > 3:
-        for id in d.node[3]:
-          if id.kind == nnkIdentDefs and id.len >= 3:
-            expEffect(id[id.len - 1], eff, params, inner, d.module, root,
-                      stmts = false, idents = true)
-      expEffect(d.node[6], eff, params, inner, d.module, root,
-                stmts = true, idents = true)
-      if judged == 0:
-        result.net = eff.cur
-        result.low = eff.low
-        result.hasSet = eff.hasSet
-        result.setLow = eff.setLow
-        result.mixed = eff.mixed
-      elif eff.mixed or eff.cur != result.net or eff.low != result.low or
-           eff.hasSet != result.hasSet or
-           (eff.hasSet and eff.setLow != result.setLow):
-        result.mixed = true
+      expFold(defaults, eff, params, inner)
+      expFold(body, eff, params, inner)
+      if judged == 0: result.eff = eff
+      elif eff != result.eff: result.eff.mixed = true
       inc judged
     # Judged as the module-level statement that expands it: a frame left
     # pushed, a frame of the caller's taken, a check set in the caller's
     # frame, or no one effect.
-    result.unbalanced = result.mixed or result.net != 0 or result.low < 0 or
-                        (result.hasSet and result.setLow == 0)
+    result.unbalanced = result.eff.mixed or result.eff.cur != 0 or
+                        result.eff.low < 0 or
+                        (result.eff.hasSet and result.eff.setLow == 0)
   discard expActive.pop()
   if expScopeTaint != s0:
     # Judged against a scope under construction: the final scope's verdict is
@@ -2360,7 +2441,7 @@ proc expOrderOpener(e: ExpEntry; root: string): string =
   ## module not read whole (the closure is not read), or a template whose
   ## closure is read whole and, composed in source order, leaves a frame
   ## pushed, takes the caller's, or sets the caller's
-  ## (`ExpVerdict.unbalanced`, `expEffect`). A balanced template (`{.push
+  ## (`ExpVerdict.unbalanced`, `expFold`). A balanced template (`{.push
   ## X.}; body; {.pop.}`, or the push and the pop in two helpers' texts) is
   ## none of these: its pushes are text the scan holds and nothing of them
   ## outlives the call.
@@ -2768,6 +2849,22 @@ proc scannedPosition*(impl: NimNode): ScanPosition =
   let root = normalPath(rootRaw)
   discard scanOf(root, rootRaw)
   scannedPosition(impl, file, root, rootRaw)
+
+proc scanOrderVerdict*(impl: NimNode; name: string): string =
+  ## The order rule's reading of the name `name` written as a module-level
+  ## statement of the module of the routine `impl` (`expOrderOpener`, one
+  ## name): "" where its closure is read whole and leaves the option stack as
+  ## it found it, else why not. The test seam for a closure's composed stack
+  ## effect (`tests/tsymex_0016_w4_order_g.nim`): a module's FIRST opener
+  ## hides every later one from `scannedPosition`.
+  let li = impl.lineInfoObj
+  let rootAt = anchored(moduleFileOf(impl[0], li.filename))
+  let rootRaw = if rootAt.len > 0: rootAt else: moduleFileOf(impl[0], li.filename)
+  discard scanOf(normalPath(rootRaw), rootRaw)
+  let v = expClosure(nimIdentNormalize(name), rootRaw, rootRaw, 0)
+  if v.why.len > 0: v.why
+  elif v.unbalanced: "a template whose expansion leaves the option stack changed"
+  else: ""
 
 when compilerCheckOptions:
   proc compilerPosition(impl: NimNode; file, root, rootRaw: string): ScanPosition =

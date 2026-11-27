@@ -14,7 +14,7 @@
 ## here declines; with the API the routine walks, and `assertsMaybeOff` must
 ## still be true.
 ##
-## Walker version floor: 504.
+## Walker version floor: 507.
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -42,7 +42,7 @@ macro assertsMaybeOffOf(fn: typed): bool =
 
 suite "W4 scan incomplete: version floor":
   test "the walker is at or past the conservative assertsMaybeOff":
-    check parseInt(symexWalkerVersion) >= 506
+    check parseInt(symexWalkerVersion) >= 507
 
 suite "W4 scan incomplete: the module the scan cannot read":
   test "the premise: this module's scan is unknown":

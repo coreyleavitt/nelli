@@ -97,5 +97,5 @@ suite "RFC-0016 W4 round 11: an import's {.all.} names its module":
     check aliasDefs.exportedNames.len == 0
 
 suite "RFC-0016 W4 round 11: walker version":
-  test "walker version floor >= 506":
-    check parseInt(symexWalkerVersion) >= 506
+  test "walker version floor >= 507":
+    check parseInt(symexWalkerVersion) >= 507

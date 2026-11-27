@@ -1525,8 +1525,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## bracketed `a {.all.}` import and a trusted block's callee no longer
     ## open the scan's order. RFC-0016 W4 round 11 (505->506): an import's
     ## `{.all.}` names its module in every form (unbracketed, aliased), through
-    ## one path reader.
-    check symexWalkerVersion == "506"
+    ## one path reader. RFC-0016 W4 round 11 review (506->507): a step in a
+    ## call's argument or a default has no one count in the composed stack
+    ## effect; the pragma words skipped are wordrecg's less the codegen
+    ## keywords, compared normalised.
+    check symexWalkerVersion == "507"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

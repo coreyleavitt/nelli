@@ -43,3 +43,12 @@ template declinesAfter(name: untyped; opener: string) =
     walked(name)
   else:
     pinDecline(name, sk, feCheckOption, needle = "follows")
+
+macro orderVerdict(fn: typed; name: static string): untyped =
+  ## The order rule's reading of the template `name` written as a statement
+  ## of `fn`'s module (`check_options.scanOrderVerdict`): "" where it is read
+  ## whole and balanced, else why not. A module's first opener hides every
+  ## later one from `scanReading`, so a module pins one opener end to end
+  ## and the rest by this.
+  beginCheckOptionRun()
+  newLit(scanOrderVerdict(fn.getImpl, name))

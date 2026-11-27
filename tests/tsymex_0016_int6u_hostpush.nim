@@ -34,7 +34,7 @@
 ## (`check_options.compilerCheckOptions`) the compiler places every routine
 ## here, and the declines are walks to the native verdict (`pinDeclineOrWalk`).
 ## The order rule (W4 review) must read `aliasOff` balanced: its push and pop
-## are two late-bound helpers' texts, composed (`check_options.expEffect`), so
+## are two late-bound helpers' texts, composed (`check_options.expFold`), so
 ## the controls after it stay read; `tsymex_0016_w4_order_d` pins the shape.
 
 import std/[unittest, strutils, macros]
@@ -354,5 +354,5 @@ suite "int6-u: walker version":
   test "walker version floor >= 495 (every definition in the text is the scope's)":
     check parseInt(symexWalkerVersion) >= 495
 
-  test "walker version floor >= 506 (an import's {.all.} names its module in every form)":
-    check parseInt(symexWalkerVersion) >= 506
+  test "walker version floor >= 507 (an import's {.all.} names its module in every form)":
+    check parseInt(symexWalkerVersion) >= 507

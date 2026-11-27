@@ -8,7 +8,7 @@
 ## the branches differ no one number is the template's, and it is an opener.
 ## First opener of this module: `pushOffWhen()`.
 ##
-## Walker version floor: 505.
+## Walker version floor: 507.
 import std/[unittest, strutils, macros]
 import nelli
 import nelli/symex
@@ -33,7 +33,7 @@ proc whenR(v: int) =
 
 suite "W4 order rule (f): version floor":
   test "the walker is at or past the per-branch when effect":
-    check parseInt(symexWalkerVersion) >= 506
+    check parseInt(symexWalkerVersion) >= 507
 
 suite "W4 order rule (f): a template whose effect is one when branch's":
   test "the natives":

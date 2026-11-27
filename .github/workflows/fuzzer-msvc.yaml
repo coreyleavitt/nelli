@@ -80,7 +80,12 @@ name: fuzzer-msvc
 # was cancelled by the timeout on its last test. 390 x 110 s = ~715 min over
 # 42.9 min needs 17 shards by the rule; round-robin keeps the spread within
 # a few minutes, so 16 (~24 tests, ~45 min) is the figure. Re-measure and
-# resize when the glob grows.
+# resize when the glob grows. Re-measured 2026-11-27 (runs at b5ef85bd and
+# 7d8fd7b3, 425 tests over 16 shards): 637 and 692 job-minutes, shards from
+# 24 to 60 min, the longest ~1.43x the mean, and shard 1 was cancelled by the
+# timeout. Round-robin no longer keeps the spread within a few minutes, so
+# the rule is applied to the longest shard, not the mean: 692 x 1.45 / 42.9
+# needs 24 shards (~18 tests, ~29 min mean, ~42 min longest).
 # Setup per job is cheap: the Z3 prefix and the deps clones are
 # restored from actions/cache (.github/actions/setup-msvc-leg), and the Nim
 # artifact is a ~22MB digest-verified download.
@@ -133,7 +138,7 @@ concurrency:
 
 
 env:
-  WALKER_SHARDS: "16"
+  WALKER_SHARDS: "24"
 
 jobs:
   suites:

@@ -12,74 +12,102 @@ versioning is [semantic](https://semver.org/spec/v2.0.0.html).
 > reconstructed below from its release commit for exactly that reason.
 > RFC-z3-optional S5 adopted this as a deliberate practice, not a one-off.
 
-## [0.10.0] — 2026-11-16
+## [0.11.0] — 2026-11-27
 
-Breaking. Upgrading: `docs/migration/0.10.0.md`.
+Breaking. Upgrading: `docs/migration/0.11.0.md`.
 
-This release is Waves 2 and 3 of RFC-0016 (native-parity hardening): the
-undefined-behaviour axis, the build profile in the cache key, the whole-run
-definedness check, and the removal of the two fields 0.9.2 deprecated; plus
-the code review of that surface (`docs/rfc/0016-review.md`, "0.10.0 review",
-nine rounds, floor at round 9).
+This release is Wave 4 of RFC-0016 (native-parity hardening): check options
+(`rangeChecks`, `boundChecks`, `fieldChecks`, `objChecks`, `overflowChecks`)
+are honoured per code region, so a `{.push.}` that disagrees with the build is
+walked as compiled instead of declining, together with the opaque scan that
+reads those pushes; the walk budget charges the walker's own work; command-syntax
+calls and float `range` stores are modelled; and INT-34 splits the symex runtime
+into leaf modules and records four API breaks. It also carries the code review
+of that surface (`docs/rfc/0016-review.md`, "0.11.0 review", thirteen rounds,
+floor at round 13) and the check-option resolver that review widened to cover:
+a toolchain patch (0010, `macros.getCheckOptions`) lets nelli ask the compiler
+for a routine's check options, with the text scan kept as the fail-closed
+fallback on a stock compiler.
 
-The walker version moves from `"287"` to `"472"`. Every 0.9.2 cache entry is
-orphaned and the first run after the upgrade is cold. The soundness codec
-stays at version 4.
+The walker version moves from `"369"` to `"508"`. Every 0.10.0 cache entry is
+orphaned (a cache key now starts with the walker version that wrote it) and the
+first run after the upgrade is cold. The soundness codec stays at version 4.
 
 ### Changed - breaking
 
-- Removed `SymexSettings.arithChecks` and `SymexResult.fromCache` (deprecated
-  in 0.9.2, INT-39). The build alone decides which arithmetic checks run; the
-  cache-hit flag is `SymexFinding.fromCache`. RFC-0016 K10d. With them go
-  `effectiveArithChecks`, `arithChecksDisagree` and `arithChecksFor`; read the
-  build's regime from `buildprofile.buildSemantics.checks` or
-  `arith_regime.buildRegime()`.
-- `SymexErrorKind` gains `ubTailUnverified`, `feHostUnadmitted`,
-  `feUnadmitted` and `feDefectExcluded`, and the `ub*` kinds
-  `ubArrayOutOfBounds`, `ubInvalidObjConversion` and
-  `ubInactiveVariantField`; `SymexTargetKind` gains `stkUndefined`
-  (`tUndefined`); `Soundness` gains `buildSegment` and `buildRow`; `UbKind`
-  widens to `ubUnsignedDivZero .. ubInactiveVariantField` and
-  `ubFloatToIntRange` moves.
-- The build and host half of the cache key is one `buildSegment(b, h)`;
-  `buildFlagsSegment`, `renderBuildFlags`, `verifiedLibs`/`VerifiedLib` and
-  `varParamMagics`/`VarMagicModel` are gone in favour of the admission
-  answers (`admitPcreLib`, `admitMagic`). `buildWraps` is replaced by
-  `arith_regime.buildRegime` / `programMayWrap`.
-- IR constructors take an admission proof: `mkZeroValue`, `mkMathCall`,
-  `mkOpaqueCall`. `mkArithBlock` takes an `ArithStamp` (made by
-  `arith_regime.stampFor`); `ArithScopeProof`, `arithFrom*` and `replayArith`
-  are deleted (review D2, a stamp can no longer be minted by a caller).
-- New settings `wholeRunDefinedness` (default on) and `budget.walkRLimit`.
+- `ArithScope` gains `asPushedOff` (appended) and `RoutineArithFacts` the field
+  `overflowOff`: an exhaustive `case` over `ArithScope` needs the arm
+  (migration §1).
+- `FindingGap.kind`, `FindingHint.kind` and `FindingHint.severity` are the
+  `SymexErrorKind` and `SymexErrorSeverity` enums, not strings; the exported
+  threadvar `engineSymexDbErrors` is removed; a cache key is
+  `w<walker>:<hex>`, not `sx2:<hex>` (INT-34, commit 4e7497b8; migration §8).
+- A `{.push.}` of a check option that disagrees with the build, which 0.10.0
+  declined, is walked as compiled, so a run that declined (`feCheckOption`,
+  `feOverflowCheckOption`) now decides (migration §2 and §3).
 
-### Changed - int6 (RFC-0016 native-parity, after the 0.10.0 review)
+### Changed - check-option resolver (RFC-0016 W4-gco)
 
-Each entry cites its section of `docs/migration/0.10.0.md`, or the commit
-where that note does not yet cover it.
+- **The compiler is asked where it can answer** (commit 6d3274a9, walker 501).
+  With the patched toolchain (`macros.getCheckOptions`, toolchain patch 0010,
+  `defined(nimHasGetCheckOptions)`), `routineChecks` reads the options the
+  compiler recorded on the routine's symbol, so a macro's or a template's
+  product and a routine between hidden pragmas are walked as compiled.
+  Otherwise the text of the module is read with a fail-closed scan, which
+  `-d:nelliScanCheckOptions` forces on either compiler; `tests/*_scan.nim`
+  twins keep the fallback under CI.
+- **Routines after an unresolvable module-level macro or pushing template
+  decline on the scan** (SND-13; commits 3fe88709 and 948cc7c6, walker 502).
+  A routine that follows, at the module's level, a statement whose expansion
+  the scan does not read (a macro call, a name an open scope cannot resolve, a
+  `block`/`if`/`try`/`for`/`while`/`case` holding one) or a template of another
+  module whose text leaves the option stack changed, declines `feCheckOption`.
+  No written `{.pop.}` clears such an opener (it takes one frame of a number
+  the text does not tell). The compiler path is not affected.
+- **The order rule composes and judges as the compiler does** (commits
+  c030bfa7, 6844bae3, dd0bf9a0, ff60ac57 and 32828075, walker 503 to 507): a
+  template's stack effect is composed across the helpers it calls, a `when` is
+  judged per branch, an argument a template may expand more than once is
+  unknown (it was counted once), `{.all.}` is read at every import path
+  component, and a user macro or template pragma named like a C or C++
+  keyword (`new`, `default`, `int`) is kept, where the keyword block was
+  skipped as a built-in pragma word. A trusted block's callee and a pragma key
+  follow the compiler's call shapes (commit b5ef85bd, walker 508).
+- **The pragma-word table is checked in CI** against the pinned Nim 2.2.10
+  source: `scripts/gen-nim-special-words.py` runs in the `special-words` job
+  against the sha256-pinned `wordrecg.nim` (commit 58efe741).
+- **Review fixes of the resolver** (commit c030bfa7, walker 503): the module's
+  `assert`-may-compile-out flag is set true when the scan is incomplete, the
+  order rule no longer skips compound statements by kind, and the compiler
+  path's agreement test asserts the compiler's exact sets per routine kind.
 
-- **Check options belong to the region they were compiled under** (migration
-  5b). A routine takes the effective `rangeChecks`, `boundChecks`, `fieldChecks`
+### Changed - check options by region, walk budget and INT-34 (RFC-0016 Wave 4)
+
+Each entry cites its section of `docs/migration/0.11.0.md`, or the commit
+where that note does not cover it.
+
+- **Check options belong to the region they were compiled under** (migration §2). A routine takes the effective `rangeChecks`, `boundChecks`, `fieldChecks`
   and `objChecks` of its own declaration, never its caller's `{.push.}`, so a
   routine under `{.push rangeChecks: on.}` in a range-off build is walked
   checked and a routine under `{.push rangeChecks: off.}` in a checked build is
   walked as that build is, instead of declining `feCheckOption`. The same
-  holds for `boundChecks`, `fieldChecks` and `objChecks` (5b), and a push
+  holds for `boundChecks`, `fieldChecks` and `objChecks` (§2), and a push
   position that is both on and off still declines `feCheckOption`. Walker 465.
-- **Per-region overflow checks** (migration 1, `arithChecks`; walker 467). A
+- **Per-region overflow checks** (migration §1, `arithChecks`; walker 467). A
   routine under `{.push overflowChecks: off.}` or `{.push checks: off.}` in a
   checked build is walked as a `--overflowChecks:off` build is (`ubSignedOverflow`
   on undefined overflow, an exact wrap for an 8 or 16 bit result or under
   `-d:nelliFwrapv`), instead of declining `feOverflowCheckOption`. Breaking for
   an exhaustive `case`: `ArithScope` gains `asPushedOff` (appended) and
-  `RoutineArithFacts` the field `overflowOff` (migration 1). A push that
+  `RoutineArithFacts` the field `overflowOff` (migration §1). A push that
   reaches a module through an importer still declines `feOverflowCheckOption`.
-- **Field-check push regions** (migration 5d; walker 469). A routine declared
+- **Field-check push regions** (migration §2; walker 469). A routine declared
   under `{.push fieldChecks: off.}` in a checked build is walked as a
   `--fieldChecks:off` build is (union bytes on c, `ubInactiveVariantField` on
   cpp), where it used to decline `feUnsupportedOp`; a program with such a
   region carries the variant image through its checked routines, which keep
   their `FieldDefect`. A program with no such region is unchanged.
-- **Stdlib push regions** (migration 5b, int6-a; walker 476). A stdlib routine
+- **Stdlib push regions** (migration §2, int6-a; walker 476). A stdlib routine
   whose module pushes `rangeChecks`, `boundChecks`, `fieldChecks` or
   `objChecks` off at its position (`system.nim`'s and `strutils.nim`'s
   `checks: off`, which cover `system.delete` and `strutils.cmpIgnoreStyle`)
@@ -88,7 +116,7 @@ where that note does not yet cover it.
   row are walked `asPushedOff`. A stdlib routine with a check pragma inside
   its own definition, or at a position the scan reads both ways, still
   declines.
-- **`when defined(x)` around a check push** (migration 5b, int6-a2; walker
+- **`when defined(x)` around a check push** (migration §2, int6-a2; walker
   477). A check pragma under `when defined(x)` (or `not`, `and`, `or` of such)
   at a position the walk reads is decided as it was compiled: the entry macro
   has its call site evaluate each `x` and expands once more, where the
@@ -98,7 +126,7 @@ where that note does not yet cover it.
   the name is undefined). A `when` on a `const`,
   `declared(...)` or any other name still declines, as does an entry whose
   `fn` is a lambda rather than a named routine.
-- **In-body push regions** (migration 5b, int6-a5; walker 477). A `{.push
+- **In-body push regions** (migration §2, int6-a5; walker 477). A `{.push
   ...checks: ....}` / `{.pop.}` pair among a user routine's own statements is
   walked as a region of that routine, under the scope and arithmetic the push
   gives it (nested pushes nest; a callee keeps its own declaration's; an
@@ -202,7 +230,7 @@ where that note does not yet cover it.
   a `{.closure.}` `items`, and an `int` slice (up to 2^64 values), leave an
   opaque callee using `findIt` unreadable. `keepItIf`, `toSeq` and `toSeq2`
   are unchanged: a checked index bounds each of their counters.
-- **A push leaked through an import** (migration 5b, int6-a6; walker 477). The
+- **A push leaked through an import** (migration §2, int6-a6; walker 477). The
   scan replays Nim's compile order (`system` first, then the import graph
   depth first from the project file, each module at the first import that
   reaches it): a user module first compiled under a `{.push rangeChecks:
@@ -216,7 +244,7 @@ where that note does not yet cover it.
   in a configuration file; and a stdlib module imported under a push that no
   earlier import compiled still makes every library routine read as under
   it.
-- **A module-level call of a proc** (migration 5b, int6-m6; walker 478). A
+- **A module-level call of a proc** (migration §2, int6-m6; walker 478). A
   module-level call before or under an import under a push no longer stops
   the compile-order replay where its callee's name is defined, in every
   module visible at the call, only as a `proc`, `func`, `method`,
@@ -227,33 +255,31 @@ where that note does not yet cover it.
   template, a macro, an overload set holding either, a name the text does
   not define, an operator statement, and an import before the call that the
   scan cannot place keep the coarse reading.
-- **Scanner text guard** (migration 1, int6-w, walker 468). The region reads
+- **Scanner text guard** (migration §1, int6-w, walker 468). The region reads
   place a routine in its module's text, read from disk during the compile. A
   routine whose text on disk ends before its position, or defines its name but
   not there, because the module was saved during the compile, now declines
   `feCheckOption` (rebuild without editing). An edit that moves no routine is
   not detected.
-- **Walk budget, per-context charge and model reuse** (migration 3 and
-  9 to 10, `walkRLimit`; commits 92a1f583 and aa7464d7). The walker's
+- **Walk budget, per-context charge and model reuse** (migration §6 and §7, `walkRLimit`; commits 92a1f583 and aa7464d7). The walker's
   own work is charged to `walkRLimit` at 15 units per term visit beside the Z3
-  units (migration 3). Each check's own Z3 context is also charged, so a walk of
+  units (migration §6). Each check's own Z3 context is also charged, so a walk of
   many small queries (a k-unroll such as `filterIt`) is bounded by the budget
   and not only by solver time (92a1f583, walker 464). The checks that act only
   on UNSAT are decided by a kept satisfying model before a search runs, which
   cuts the per-check cost without sharing a context (aa7464d7, walker 466). A
   walk the budget ends answers `sxUnknown` with `ckWalkWork`; raise
-  `walkRLimit` or set it `0` (migration 3).
-- **Command-syntax calls are walked** (commit 73e91183, walker 460; migration 7). A call spelled as a command (`f x`) in expression position
+  `walkRLimit` or set it `0` (migration §6).
+- **Command-syntax calls are walked** (commit 73e91183, walker 460; migration §4). A call spelled as a command (`f x`) in expression position
   was declined `feUnsupportedExprKind`, so every path through Nim 2.2.10's
   `filterIt` (it ends in `move result`) declined; `filterIt` is now walkable.
 - **NaN is admitted in float range stores** (commit 08039ffb, walker 463;
-  migration 8). A plain assignment or `+=`, `-=`, `*=` and `/=` on a
+  migration §5). A plain assignment or `+=`, `-=`, `*=` and `/=` on a
   float range location is a checked store that raises `RangeDefect` when the
   value is below `lo` or above `hi`; NaN passes that test natively, so the
   heap and parameter domains and the clamp now admit it. Nothing is raised
   under `--rangeChecks:off`.
-- **API breaks recorded by INT-34** (commit 4e7497b8, walker 416; migration
-  11, with before and after code). `FindingGap.kind`, `FindingHint.kind` and
+- **API breaks recorded by INT-34** (commit 4e7497b8, walker 416; migration §8, with before and after code). `FindingGap.kind`, `FindingHint.kind` and
   `FindingHint.severity` are the `SymexErrorKind` and `SymexErrorSeverity`
   enums, not strings (the cache stores them by name, so older records read the
   same and a name the build does not know is a miss). The exported threadvar
@@ -264,6 +290,62 @@ where that note does not yet cover it.
   that wrote it (`w416:`) instead of `sx2:`; `pruneForeignSymexRecords` is an
   opt-in sweep of records of other walker versions, and a backend lists its
   keys through the new optional `ExampleDatabase.primaryKeysImpl`.
+
+### Module layout (INT-34)
+
+`runtime.nim` is split into leaf modules (`walk_types`, `walk_path`,
+`lower_expr`, `walk_solve`, `walk_ctx`, `walk_expr`, `runtime_heap` and
+`symex_codec`, which holds the cache's record encodings). The public names are
+unchanged: a sweep diff against the pre-split baseline is empty. The one
+consumer-visible change is the API break listed above (migration §8).
+
+### Tests and CI
+
+- Pin-strength checks (K9e): survivor justification and generator agreement
+  are enforced by the pin-strength test, and a full run is committed with its
+  floor at 92.9 (commits 7ce5792f and 26788d85).
+- The MSVC walker leg runs in 12 shards, and several large suites are split
+  so no shard hits its timeout.
+
+## [0.10.0] — 2026-11-16
+
+Breaking. Upgrading: `docs/migration/0.10.0.md`.
+
+This release is Waves 2 and 3 of RFC-0016 (native-parity hardening): the
+undefined-behaviour axis, the build profile in the cache key, the whole-run
+definedness check, and the removal of the two fields 0.9.2 deprecated; plus
+the code review of that surface (`docs/rfc/0016-review.md`, "0.10.0 review",
+nine rounds, floor at round 9).
+
+The walker version moves from `"287"` to `"369"`. Every 0.9.2 cache entry is
+orphaned and the first run after the upgrade is cold. The soundness codec
+stays at version 4.
+
+### Changed - breaking
+
+- Removed `SymexSettings.arithChecks` and `SymexResult.fromCache` (deprecated
+  in 0.9.2, INT-39). The build alone decides which arithmetic checks run; the
+  cache-hit flag is `SymexFinding.fromCache`. RFC-0016 K10d. With them go
+  `effectiveArithChecks`, `arithChecksDisagree` and `arithChecksFor`; read the
+  build's regime from `buildprofile.buildSemantics.checks` or
+  `arith_regime.buildRegime()`.
+- `SymexErrorKind` gains `ubTailUnverified`, `feHostUnadmitted`,
+  `feUnadmitted` and `feDefectExcluded`, and the `ub*` kinds
+  `ubArrayOutOfBounds`, `ubInvalidObjConversion` and
+  `ubInactiveVariantField`; `SymexTargetKind` gains `stkUndefined`
+  (`tUndefined`); `Soundness` gains `buildSegment` and `buildRow`; `UbKind`
+  widens to `ubUnsignedDivZero .. ubInactiveVariantField` and
+  `ubFloatToIntRange` moves.
+- The build and host half of the cache key is one `buildSegment(b, h)`;
+  `buildFlagsSegment`, `renderBuildFlags`, `verifiedLibs`/`VerifiedLib` and
+  `varParamMagics`/`VarMagicModel` are gone in favour of the admission
+  answers (`admitPcreLib`, `admitMagic`). `buildWraps` is replaced by
+  `arith_regime.buildRegime` / `programMayWrap`.
+- IR constructors take an admission proof: `mkZeroValue`, `mkMathCall`,
+  `mkOpaqueCall`. `mkArithBlock` takes an `ArithStamp` (made by
+  `arith_regime.stampFor`); `ArithScopeProof`, `arithFrom*` and `replayArith`
+  are deleted (review D2, a stamp can no longer be minted by a caller).
+- New settings `wholeRunDefinedness` (default on) and `budget.walkRLimit`.
 
 ### Module layout
 
@@ -348,7 +430,7 @@ a consumer that imported an internal module by path.
   routine's arithmetic facts are stated once.
 - **`std/os` pruned from `symex.nim`** broke the `nelliVmAliasAudit` build
   only (R5-H1); the audit block imports what it uses.
-- Walker `"287"` to `"472"` (`symexWalkerVersion`): every cached verdict is
+- Walker `"287"` to `"369"` (`symexWalkerVersion`): every cached verdict is
   recomputed once.
 
 ## [0.9.2] — 2026-11-07

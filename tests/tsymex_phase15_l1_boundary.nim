@@ -46,7 +46,14 @@ suite "symex Phase 15 — L1 template/macro boundary audit":
 
   test "macro-emitted SUT reaches parser as expanded proc and symexes":
     let r = pinFind(macroSut, tLabel("mhit"))
-    check r.status == sxSat
+    when defined(nimHasGetCheckOptions):
+      check r.status == sxSat
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      check r.status == sxUnknown
+      check r.errors.named(feCheckOption)
 
   test "{.dirty.} template-defined SUT also symexes soundly":
     let r = pinFind(dirtySut, tLabel("dhit"))

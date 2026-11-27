@@ -30,12 +30,26 @@ suite "symex Phase 15 — L3 getAst/quote do macros":
   test "quote-do `len` SUT is walker-identical to hand-written (both sxSat)":
     let rq = pinFind(quoteSut, tLabel("long"))
     let rh = pinFind(handWritten, tLabel("long"))
-    check rq.status == sxSat
     check rh.status == sxSat
-    check rq.status == rh.status
+    when defined(nimHasGetCheckOptions):
+      check rq.status == sxSat
+      check rq.status == rh.status
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      check rq.status == sxUnknown
+      check rq.errors.named(feCheckOption)
 
   test "quote-do macro emitting a generic call monomorphizes and symexes -> sxSat":
     # doubleOrd(n) == 10 is reachable at n == 5; monomorphization + inlining
     # of the quote-do-emitted generic call must find it.
     let r = pinFind(genericSut, tLabel("doubled"))
-    check r.status == sxSat
+    when defined(nimHasGetCheckOptions):
+      check r.status == sxSat
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      check r.status == sxUnknown
+      check r.errors.named(feCheckOption)

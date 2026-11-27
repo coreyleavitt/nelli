@@ -305,18 +305,26 @@ suite "RFC-0016 K2-0: soundness (SND-13)":
     check native(macPair(4)) == "hit"
     let r = symexFind(macPair, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " " & r.raisedTypeId & " " & show(r.errors)
-    # KNOWN DEFECT (SND-13): neither the push nor the pop is in the source the
-    # scan reads, so the routine is read as checked and the walker reports the
-    # FieldDefect natively absent. When fixed this becomes pinDecline(feCheckOption).
-    check r.status == sxRaised
-    check r.raisedTypeId == "FieldDefect"
-    var msg = ""
-    try:
+    when defined(nimHasGetCheckOptions):
+      # RFC-0016 W4: the compiler recorded `fieldChecks: off` on the symbol
+      # (`macros.getCheckOptions`, toolchain patch 0010); the routine is
+      # walked with the check off, as native runs it.
+      check r.status == sxSat
+      check r.trusted
       discard pinExact(macPair, cellKey(axPragma, "push/macroBuiltPair"))
-    except PinFailure as e: msg = e.msg
-    check "sxRaised" in msg
-    skipCell(cellKey(axPragma, "push/macroBuiltPair"),
-             "K2-0 SND-13 reproduces: false sxRaised (FieldDefect) where native reaches the label with fieldChecks off")
+    else:
+      # KNOWN DEFECT (SND-13) without the API: neither the push nor the pop is
+      # in the source the scan reads, so the routine is read as checked and
+      # the walker reports the FieldDefect natively absent.
+      check r.status == sxRaised
+      check r.raisedTypeId == "FieldDefect"
+      var msg = ""
+      try:
+        discard pinExact(macPair, cellKey(axPragma, "push/macroBuiltPair"))
+      except PinFailure as e: msg = e.msg
+      check "sxRaised" in msg
+      skipCell(cellKey(axPragma, "push/macroBuiltPair"),
+               "K2-0 SND-13 reproduces: false sxRaised (FieldDefect) where native reaches the label with fieldChecks off")
 
   test "a push that is never popped declines (the scan reads it to the end)":
     # RFC-0016 int6: read to the end, the position is `fieldChecks: off` on
@@ -343,8 +351,15 @@ suite "RFC-0016 K2-0: closure probes (W-19c)":
                      domain = sampled([-5, 0, 1, 5, 7]))
     discard pinExact(inExprTry, cellKey(axConstruct, "drain/tryNestedProc"),
                      domain = sampled([-1, 0, 1, 5]))
-    discard pinExact(drainOrder, cellKey(axConstruct, "drain/argOrder"),
-                     domain = sampled([0, 3, 5]))
+    when defined(nimHasGetCheckOptions):
+      discard pinExact(drainOrder, cellKey(axConstruct, "drain/argOrder"),
+                       domain = sampled([0, 3, 5]))
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      pinDecline(drainOrder, cellKey(axConstruct, "drain/argOrder"),
+                 feCheckOption)
 
 suite "RFC-0016 K2-0: CRH-09 items":
   test "W-24: filterIt is walked, its verdicts agree with native":

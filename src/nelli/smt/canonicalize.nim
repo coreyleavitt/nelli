@@ -1686,8 +1686,17 @@ const renderAsChoicesVersion* = "12"
   ##   thousands (the `While` probe over a `seq[seq[int]]` parameter, about
   ##   100 s). Verdicts are unchanged; the witness of such a path is shorter.
   ##   No key bytes change.
+## - RFC-0016 W4 getCheckOptions (500->501): on a toolchain with
+##   `macros.getCheckOptions` (patch 0010, `nimHasGetCheckOptions`) a
+##   routine's check options are the compiler's (`PSym.options`,
+##   `check_options.compilerPosition`), not the text scan's reading of its
+##   position: a routine a macro or a template produced, one under an
+##   importer's push, one between a macro-built push and pop, is read
+##   exactly where the scan declined `feCheckOption` or (SND-13) read it as
+##   checked. Verdicts move (declines to walks, a false `sxRaised` to the
+##   native verdict); without the API nothing changes. No key bytes change.
 
-const symexWalkerVersion* = "500"
+const symexWalkerVersion* = "501"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

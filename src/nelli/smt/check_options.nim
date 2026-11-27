@@ -3,7 +3,11 @@
 ## The walker models Nim's default checks, and a routine compiled without one
 ## of them runs without it: reporting its raise is a false verdict. A routine's
 ## check options live on its compiler symbol (`PSym.options`), which no macro
-## API reads. Probed on the pinned toolchain: the typed AST of a routine is the
+## API of the stock toolchain reads. RFC-0016 W4: the patched toolchain's
+## `macros.getCheckOptions` (patch 0010, `defined(nimHasGetCheckOptions)`)
+## does, and where it is there `routineChecks` takes the compiler's answer
+## (`compilerPosition`); everything below is the text scan, the fallback
+## without it. Probed on the pinned toolchain: the typed AST of a routine is the
 ## same under `{.push checks: off.}` (a `nnkCheckedFieldExpr` and all, equal
 ## `symBodyHash`, an empty pragma slot), and `compileOption` reports the options
 ## where it is expanded, which is usually after the `{.pop.}`. So this reads the
@@ -60,6 +64,35 @@ import ./scan_kinds    ## RFC-0016 K2F-3: the shared scan kind lists
 import ./check_scan    ## RFC-0016 D5: the pure scan; this module is its adapter
 import ./magic_rows    ## RFC-0016 int6-u: `magicIs`, for `loopIncRegion`
 export check_scan, buildprofile.CheckOption
+
+const compilerCheckOptions* = defined(nimHasGetCheckOptions)
+  ## RFC-0016 W4 (`getCheckOptions`). The toolchain's `macros.getCheckOptions`
+  ## (patch 0010) reads a routine's check options off its compiler symbol
+  ## (`PSym.options`): what `semProcAux` recorded at the declaration and what
+  ## the code generator compiles the body under. Exact for a routine a macro or
+  ## a template produced, and for one under a push the text does not show.
+  ## Where the toolchain has it, `routineChecks` asks it and the text scan is
+  ## not the routine's position; without it the scan stays, fail-closed.
+
+when compilerCheckOptions:
+  proc compilerChecks*(impl: NimNode): set[CheckOption] =
+    ## RFC-0016 W4. The check options the compiler recorded on the routine
+    ## symbol of `impl` (a typed routine definition, or the symbol itself),
+    ## as the walker's `CheckOption`s: the toolchain's `RoutineCheck` members
+    ## the walker does not model (style, static bounds) are left out.
+    const map = [(rcObjCheck, coObj), (rcFieldCheck, coField),
+                 (rcRangeCheck, coRange), (rcBoundsCheck, coBound),
+                 (rcOverflowCheck, coOverflow), (rcNaNCheck, coNan),
+                 (rcInfCheck, coInf), (rcAssert, coAssert)]
+    let on = getCheckOptions(impl)
+    for (rc, co) in map:
+      if rc in on: result.incl co
+
+  proc compilerStateOf(impl: NimNode): CheckState =
+    ## The routine's position as the compiler compiled it: one reading, no
+    ## option both ways.
+    let on = compilerChecks(impl)
+    CheckState(maybeOn: on, maybeOff: everyOption - on)
 
 {.warning[Deprecated]: off.}   # `NimNode.owner`: no replacement in 2.2.10
 
@@ -2199,20 +2232,29 @@ proc stdlibRoutineKey*(impl: NimNode): string =
   result = root.extractFilename.changeFileExt("") & "." & impl[0].strVal
   if impl.kind == nnkIteratorDef: result.add "/iterator"
 
-proc routineChecks*(impl: NimNode): RoutineChecks =
-  ## How `impl` (a typed routine definition) differs from the model.
+type ScanPosition* = object
+  ## RFC-0016 W4. A routine's position, read: what `routineChecks` settles
+  ## into a `RoutineChecks`. The text scan's reading (`scannedPosition`), or
+  ## the compiler's (`compilerPosition`, where the toolchain has
+  ## `getCheckOptions`).
+  st*: CheckState           ## the check state at the position
+  leaked*: set[CheckOption] ## what an importer's push may hand the module
+  why*: string              ## set where the position could not be read at all
+  unreadable*: string       ## set where the state is not one setting
+                            ## (`positionUnreadable`)
+  assertsMaybeOff*: bool    ## `RoutineChecks.assertsMaybeOff`
+  scan*: ModuleScan         ## the module's scan, for the text reads that remain
+
+proc scannedPosition*(impl: NimNode; file, root, rootRaw: string): ScanPosition =
+  ## The text scan's reading of the position of `impl`, whose file is `file`
+  ## and whose module is `root` (`rootRaw` as the compiler spelt it), after
+  ## `scanOf(root, rootRaw)`. The pre-W4 reading, kept whole: the fallback
+  ## where the toolchain cannot answer, and what the compiler's answer is
+  ## checked against (`tests/tsymex_0016_w4_getcheckopts.nim`).
   let li = impl.lineInfoObj
-  let fileRaw = anchored(li.filename)
-  let file = normalPath(if fileRaw.len > 0: fileRaw else: li.filename)
-  if isOwnRuntime(file): return
-  let rootAt = anchored(moduleFileOf(impl[0], li.filename))
-  let rootRaw = if rootAt.len > 0: rootAt else: moduleFileOf(impl[0], li.filename)
-  let root = normalPath(rootRaw)
-  if isOwnRuntime(root): return
-  discard scanOf(root, rootRaw)
   if moduleScans[root].unknown.len > 0:
-    return RoutineChecks(checks: allChecks, assertsMaybeOff: true,
-                         why: moduleScans[root].unknown)
+    return ScanPosition(why: moduleScans[root].unknown, assertsMaybeOff: true,
+                        scan: moduleScans[root])
   # RFC-0016 int6-a6: the compile order replayed. A user module it reaches is
   # read from the state it was first compiled from; a library one takes what
   # an import under a push may hand it (`libTaint`).
@@ -2222,9 +2264,9 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
   let scan =
     if replayed and not rootLib: scanOf(root, rootRaw, runReplay.entry[root])
     else: moduleScans[root]
+  result.scan = scan
   if scan.unknown.len > 0:
-    return RoutineChecks(checks: allChecks, assertsMaybeOff: true,
-                         why: scan.unknown)
+    return ScanPosition(why: scan.unknown, assertsMaybeOff: true, scan: scan)
   # RFC-0016 int6-w: the scan's text is read from disk when a macro first asks,
   # not when the compiler parsed the module; a file edited in between places
   # the routine against pushes it was not compiled under. Not read, then.
@@ -2233,7 +2275,7 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
                               nameOf(if impl[0].kind == nnkPostfix: impl[0][1]
                                      else: impl[0]), li.line)
     if stale.len > 0:
-      return RoutineChecks(checks: allChecks, assertsMaybeOff: true,
+      return ScanPosition(assertsMaybeOff: true, scan: scan,
         why: "the module's text on disk is not the text the compiler parsed: " &
              stale)
   let st = stateAt(scan, file, li.line, li.column)
@@ -2241,7 +2283,7 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
   # `defined(x)` the scan could not evaluate; the entry macro asks its call
   # site (`undecidedDefines`) and expands again.
   if st.maybeOn * st.maybeOff != {}: noteUndecided(scan)
-  result.checks = deviation(st)
+  result.st = st
   result.assertsMaybeOff = coAssert in st.maybeOff or
     coAssert in scan.everything.maybeOff
   # The coarse reading, where the compile order is not replayed (`runReplay.why`):
@@ -2261,15 +2303,13 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
     enterGraph(rootRaw)
     enterGraph(querySetting(projectFull))
     if runUnknown.len > 0:
-      return RoutineChecks(checks: allChecks, assertsMaybeOff: true, why: runUnknown)
+      return ScanPosition(why: runUnknown, assertsMaybeOff: true, scan: scan)
   let moduleName = root.extractFilename.changeFileExt("")
-  var leaked: set[CheckOption]
   if replayed:
     # RFC-0016 int6-a6: a user module's leak is in its scan's start state,
     # a plain position state; `system` is compiled before any user code.
     if rootLib and not rootSystem:
-      leaked = runReplay.libTaint
-      result.checks = result.checks + leaked
+      result.leaked = runReplay.libTaint
   else:
     # The coarse reading (`runReplay.why`): an importer's push reaches every
     # module the named one may reach.
@@ -2282,8 +2322,62 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
         elif rk in runReach: root in runReach[rk] or rootStdlib
         else: true          # the named module was not found: any may be under it
       if reaches:
-        result.checks = result.checks + l.opts
-        leaked = leaked + l.opts
+        result.leaked = result.leaked + l.opts
+  result.unreadable = positionUnreadable(impl, file, li.line, st, scan)
+
+proc scannedPosition*(impl: NimNode): ScanPosition =
+  ## The text scan's reading of the position of `impl` alone, its file and
+  ## module found as `routineChecks` finds them: the scan's side of the
+  ## agreement check on a toolchain whose `routineChecks` asks the compiler.
+  let li = impl.lineInfoObj
+  let fileRaw = anchored(li.filename)
+  let file = normalPath(if fileRaw.len > 0: fileRaw else: li.filename)
+  let rootAt = anchored(moduleFileOf(impl[0], li.filename))
+  let rootRaw = if rootAt.len > 0: rootAt else: moduleFileOf(impl[0], li.filename)
+  let root = normalPath(rootRaw)
+  discard scanOf(root, rootRaw)
+  scannedPosition(impl, file, root, rootRaw)
+
+when compilerCheckOptions:
+  proc compilerPosition(impl: NimNode; root: string): ScanPosition =
+    ## RFC-0016 W4: the compiler recorded the routine's options on its symbol,
+    ## wherever the pragma that set them stands (a macro's or a template's
+    ## output, an importer's push, a `{.pop.}` a macro built): that is the
+    ## position, read whole. The module's text need not be known, agree with
+    ## the compiler's, or be replayed in compile order; no importer leaks into
+    ## it; no host or expansion has to be placed (`positionUnreadable`). The
+    ## scan still answers what the symbol does not: whether an `assert` an
+    ## iterator instance the module shares may have compiled out
+    ## (`everything.maybeOff`), and whether a stdlib definition's text names a
+    ## check (`stdlibDefClean`).
+    let scan = moduleScans[root]
+    let st = compilerStateOf(impl)
+    ScanPosition(st: st, scan: scan,
+                 assertsMaybeOff: coAssert in st.maybeOff or
+                                  coAssert in scan.everything.maybeOff)
+
+proc routineChecks*(impl: NimNode): RoutineChecks =
+  ## How `impl` (a typed routine definition) differs from the model.
+  let li = impl.lineInfoObj
+  let fileRaw = anchored(li.filename)
+  let file = normalPath(if fileRaw.len > 0: fileRaw else: li.filename)
+  if isOwnRuntime(file): return
+  let rootAt = anchored(moduleFileOf(impl[0], li.filename))
+  let rootRaw = if rootAt.len > 0: rootAt else: moduleFileOf(impl[0], li.filename)
+  let root = normalPath(rootRaw)
+  if isOwnRuntime(root): return
+  discard scanOf(root, rootRaw)
+  let pos =
+    when compilerCheckOptions: compilerPosition(impl, root)
+    else: scannedPosition(impl, file, root, rootRaw)
+  if pos.why.len > 0:
+    return RoutineChecks(checks: allChecks, assertsMaybeOff: true, why: pos.why)
+  let st = pos.st
+  let leaked = pos.leaked
+  let scan = pos.scan
+  let rootStdlib = isStdlibFile(root)
+  result.checks = deviation(st) + leaked
+  result.assertsMaybeOff = pos.assertsMaybeOff
   if result.checks * defaultOff != {} and not touchesFloat(impl[6]):
     result.checks = result.checks - defaultOff
   # RFC-0016 PRC-07 (float half): a float check on at every reading is walked.
@@ -2295,10 +2389,9 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
     result.checks.excl coInf
   result.overflowOn = coOverflow notin result.checks
   result.bodyRegions = not isStdlibFile(file)
-  let unreadable = positionUnreadable(impl, file, li.line, st, scan)
-  if unreadable.len > 0:
+  if pos.unreadable.len > 0:
     result.why = "the routine's range, bound, field, object or overflow checks differ " &
-      "within it, not modelled as one setting: " & unreadable
+      "within it, not modelled as one setting: " & pos.unreadable
   # RFC-0016 int6: a check the build has on and the routine's position has off
   # on every reading is modelled (`offModelled`): the walker scopes the body
   # without it. Ambiguous, leaked and stdlib positions stay deviations.

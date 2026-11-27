@@ -2140,6 +2140,8 @@ task test, "Run the test suite":
             "tsymex_0016_int6u_hostpush_cycle",
             # RFC-0016 CR4-H1 round 8: a lambda takes its host routine's placement, and a template's product named by a parameter is placed by the name's position (the instantiating statement), not by every unread closure of the module.
             "tsymex_0016_int6u_hostpush_prec",
+            # RFC-0016 W4: the check-option resolver asks the compiler (`macros.getCheckOptions`, toolchain patch 0010) where the toolchain has it, the text scan otherwise; both readings agree; macro- and template-produced routines are walked with the API and decline without it.
+            "tsymex_0016_w4_getcheckopts",
             # RFC-0016 CR4-H1 round 9: a toolchain block trusted by name inside a template's body is its own position; found wins over trust there too, in the template's module or in the root.
             "tsymex_0016_int6u_hostpush_shadow",
             # RFC-0016 CR4-H1 round 9: a module's openness is positional (a lookup from a module-level statement before the first opening entry is closed; one at or after it, or from a routine's body, is open).

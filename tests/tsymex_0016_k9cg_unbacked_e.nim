@@ -47,7 +47,14 @@ suite "K9c-g unbacked element paths (seq[seq[int]], empty literal)":
     let r = pinFind(sForInE, tLabel("t"))
     check r.status == sxSat and r.trusted
     let w = pinFind(sWhileE, tLabel("t"))
-    check w.status == sxSat and w.trusted
+    when defined(nimHasGetCheckOptions):
+      check w.status == sxSat and w.trusted
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      check not w.trusted
+      check w.errors.named(feCheckOption)
 
   test "walker version floor >= 374 (RFC-0016 K9c-g)":
     check parseInt(symexWalkerVersion) >= 374

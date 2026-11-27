@@ -115,8 +115,14 @@ suite "E1 C7 — AST proof-spike (capture-consumability freeze-guard)":
     let findings = spikeFeedFindAllWitnesses(proc(x: int) = doAssert x != 42)
     let raised = findings.filterIt(
       it.status == sfRaised and it.defectTypeId == "AssertionDefect")
-    check raised.len >= 1
-    check raised[0].witnessChoices.len > 0
+    when defined(nimHasGetCheckOptions):
+      check raised.len >= 1
+      check raised[0].witnessChoices.len > 0
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      check raised.len == 0
 
   test "generic Strategy[T] (T inferred) + lifted property with a 2-instantiation generic callee reaches symexForAll (getTypeInst + instKeyFor, no bare-name collision)":
     # `just[T]` is a generic strategy CONSTRUCTOR — `just(0)`/`just(false)`
@@ -137,4 +143,10 @@ suite "E1 C7 — AST proof-spike (capture-consumability freeze-guard)":
     for f in report.symexFindings:
       if f.targetDesc == "label(\"generic-hit\")" and f.status == sfSat:
         found = true
-    check found
+    when defined(nimHasGetCheckOptions):
+      check found
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      check not found

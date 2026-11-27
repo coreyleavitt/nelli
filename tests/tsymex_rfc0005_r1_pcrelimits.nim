@@ -234,6 +234,19 @@ macro nestProc(name: untyped; n: static int; handler: static bool): untyped =
           discard
 
 nestProc(nest300Handler, 300, true)
+template decidesOrDeclines(fn: untyped; want: SymexStatusKind) =
+  ## RFC-0016 W4: `nestProc`'s products are declared inside a host whose body
+  ## pushes; with `macros.getCheckOptions` (toolchain patch 0010) the compiler
+  ## places them and the verdict is `want`; without it they decline,
+  ## fail-closed.
+  when defined(nimHasGetCheckOptions):
+    decides(fn, want)
+  else:
+    let r = symexFind(fn, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxUnknown
+    check r.errors.named(feCheckOption)
+
 nestProc(nest300Match, 300, false)
 nestProc(nest250Match, 250, false)
 nestProc(nest2600Handler, 2600, true)
@@ -262,7 +275,7 @@ suite "R1-03: the walker's verdicts on PCRE's limits":
     check native(nest300Handler("a")) == "hit"
     decides(nest300Handler, sxSat)      # was a clean sxUnsat
     check native(nest300Match("a")) == "ran"
-    decides(nest300Match, sxUnsat)      # was sxSat "a"
+    decidesOrDeclines(nest300Match, sxUnsat)      # was sxSat "a"
 
   test "a pattern past PCRE's size is not decided":
     check native(big1700Handler("")) == "hit"
@@ -274,8 +287,8 @@ suite "R1-03: the walker's verdicts on PCRE's limits":
 
   test "CRH-04: 2600 nested groups raise RegexError":
     check native(nest2600Handler("a")) == "hit"
-    decides(nest2600Handler, sxSat)
+    decidesOrDeclines(nest2600Handler, sxSat)
 
   test "250 nested groups compile":
     check native(nest250Match("a")) == "hit"
-    decides(nest250Match, sxSat)
+    decidesOrDeclines(nest250Match, sxSat)

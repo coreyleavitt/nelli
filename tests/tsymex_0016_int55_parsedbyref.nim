@@ -49,6 +49,13 @@ suite "INT-55: a by-reference base in a parsed routine":
     check r.status == sxSat
 
   test "a ref-object field through a var formal compiles and is exact (unsat)":
-    let r = pinExact(i55RefField, cellKey(faExnMemory, "k8b/mem/refField"),
-                     tLabel("hit"), all)
-    check r.status == sxUnsat
+    when defined(nimHasGetCheckOptions):
+      let r = pinExact(i55RefField, cellKey(faExnMemory, "k8b/mem/refField"),
+                       tLabel("hit"), all)
+      check r.status == sxUnsat
+    else:
+      # RFC-0016 W4: without `macros.getCheckOptions` (toolchain patch 0010)
+      # the check options of a routine a macro or a template produced cannot
+      # be placed by the text scan, so the routine declines, fail-closed.
+      pinDecline(i55RefField, cellKey(faExnMemory, "k8b/mem/refField"),
+                 feCheckOption)

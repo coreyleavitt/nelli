@@ -533,9 +533,13 @@ proc isOwnSource*(path: string): bool =
   let p = normalPath(path)
   p == src & "/nelli.nim" or p.startsWith(src & "/nelli/")
 
-proc isLibraryFile*(path: string; libDir = ""): bool =
-  ## The stdlib and installed packages: not the program's own modules.
-  ## RFC-0016 PRC-43: the stdlib is also whatever is under `libDir`.
+var libraryFileMemo {.compileTime.}: Table[string, bool]
+  ## `isLibraryFile` per (path, libDir). Each `in` below is a substring search
+  ## whose skip table costs hundreds of VM loop iterations, and the question is
+  ## asked for the same few paths by every routine the compile walk registers
+  ## (the compile-time VM's iteration limit, on the replay suites).
+
+proc isLibraryFileRaw(path: string; libDir: string): bool =
   if libRelPath(path, libDir).len > 0: return true
   let p = "/" & normalPath(path)     # a relative `_deps/...` as well
   "/lib/pure/" in p or "/lib/std/" in p or "/lib/core/" in p or
@@ -543,6 +547,14 @@ proc isLibraryFile*(path: string; libDir = ""): bool =
     "/lib/deprecated/" in p or "/lib/posix/" in p or "/lib/windows/" in p or
     "/lib/js/" in p or "/lib/wrappers/" in p or "/.nimble/" in p or
     "/_deps/" in p or "/pkgs2/" in p or "/pkgs/" in p or isOwnSource(p)
+
+proc isLibraryFile*(path: string; libDir = ""): bool =
+  ## The stdlib and installed packages: not the program's own modules.
+  ## RFC-0016 PRC-43: the stdlib is also whatever is under `libDir`.
+  let key = libDir & "\n" & path
+  if key in libraryFileMemo: return libraryFileMemo[key]
+  result = isLibraryFileRaw(path, libDir)
+  libraryFileMemo[key] = result
 
 proc importPathOf(n: NimNode): string =
   ## `a`, `./a`, `../a`, `a/b`, `"a.nim"`; "" for a bracket or an `as`.
@@ -1111,6 +1123,15 @@ proc scannedAst*(m: ModuleScan; file: string): NimNode =
     if v.file == file and v.parse in 0 .. parsedAsts.high:
       return parsedAsts[v.parse]
   nil
+
+proc scannedParse*(m: ModuleScan; file: string): int =
+  ## The index of the parse `scannedAst` returns for `file`, -1 where the scan
+  ## read none: a name for that tree, so a lookup over it can be kept per tree.
+  let file = normalPath(file)
+  for v in m.visits:
+    if v.file == file and v.parse in 0 .. parsedAsts.high:
+      return v.parse
+  -1
 
 proc shapeOf(i: int) =
   ## RFC-0016 int6-s. Fills `parsedShapes[i]`, once per parsed text: linear in

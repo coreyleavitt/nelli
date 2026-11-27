@@ -157,22 +157,36 @@ proc moduleStemOf*(sym: NimNode): string =
   normalPath(moduleFileOf(sym, sym.lineInfoObj.filename))
     .extractFilename.changeFileExt("")
 
+var pathMemo {.compileTime.}: Table[string, bool]
+  ## The path predicates below, per (predicate, path): each `in` is a substring
+  ## search costing hundreds of VM loop iterations, asked of the same few paths
+  ## by every routine the compile walk registers.
+
 proc isOwnRuntime(path: string): bool =
   ## Nelli's own engine, which pushes for its own reasons and is not the program.
-  "/nelli/smt/" in path or path.endsWith("/nelli/engine/markers.nim")
+  let key = "o" & path
+  if key in pathMemo: return pathMemo[key]
+  result = "/nelli/smt/" in path or path.endsWith("/nelli/engine/markers.nim")
+  pathMemo[key] = result
 
 proc isSystemFile(path: string): bool =
   ## Compiled before any user code, so no user's import reaches it.
+  let key = "y" & path
+  if key in pathMemo: return pathMemo[key]
   let rel = libRelPath(path, configuredLibDir)
-  rel == "system.nim" or rel.startsWith("system/") or
+  result = rel == "system.nim" or rel.startsWith("system/") or
     path.endsWith("/lib/system.nim") or "/lib/system/" in path
+  pathMemo[key] = result
 
 proc isStdlibFile(path: string): bool =
+  let key = "l" & path
+  if key in pathMemo: return pathMemo[key]
   let rel = libRelPath(path, configuredLibDir)
-  isSystemFile(path) or "/lib/pure/" in path or "/lib/std/" in path or
+  result = isSystemFile(path) or "/lib/pure/" in path or "/lib/std/" in path or
     "/lib/core/" in path or "/lib/impure/" in path or
     rel.startsWith("pure/") or rel.startsWith("std/") or
     rel.startsWith("core/") or rel.startsWith("impure/")
+  pathMemo[key] = result
 
 proc typeHasFloat(t: NimNode; generic: bool; depth = 0): bool =
   ## `generic`: an uninstantiated `T` may be a float. A callee's own `T` says nothing
@@ -622,6 +636,19 @@ proc findRoutineDef(n: NimNode; name: string; line: int): NimNode =
   for c in n:
     let r = findRoutineDef(c, name, line)
     if r != nil: return r
+
+var routineDefMemo {.compileTime.}: Table[string, NimNode]
+var stdlibCleanMemo {.compileTime.}: Table[string, bool]
+
+proc findRoutineDefOf(n: NimNode; tree, name: string; line: int): NimNode =
+  ## `findRoutineDef`, kept per (tree, name, line): it walks the whole tree, a
+  ## stdlib module's text among them, and runs once per routine the compile
+  ## walk registers (the compile-time VM's iteration limit, on the replay
+  ## suites). `tree` names `n`: the scan's parse index, or the file's text.
+  let key = tree & "|" & name & ":" & $line
+  if key in routineDefMemo: return routineDefMemo[key]
+  result = findRoutineDef(n, name, line)
+  routineDefMemo[key] = result
 
 proc inRoutineChecks(n: NimNode; off, on: set[CheckOption]): string =
   ## "" or the first check pragma under `n` that names a check of `off` with a
@@ -2084,9 +2111,12 @@ proc positionUnreadable(impl: NimNode; file: string; line: int;
     # a second read from disk is another snapshot of a file that may be
     # edited during the compile.
     var ast = scannedAst(m, file)
-    if ast == nil: ast = bodyAstOf(file)
+    var tree = "s" & $scannedParse(m, file)
+    if ast == nil:
+      ast = bodyAstOf(file)
+      tree = "b" & normalPath(file)
     if ast != nil:
-      let def = findRoutineDef(ast, routineNameOf(impl[0]), line)
+      let def = findRoutineDefOf(ast, tree, routineNameOf(impl[0]), line)
       let host = pushingHost(file, ast, def, line)
       if host.len > 0:
         return "it is declared inside " & host & ", whose body pushes " &
@@ -2106,9 +2136,12 @@ proc positionUnreadable(impl: NimNode; file: string; line: int;
   # macro's call: the expansion's push is nowhere in this module's text.
   if not isStdlibFile(file):
     var ast = scannedAst(m, file)
-    if ast == nil: ast = bodyAstOf(file)
+    var tree = "s" & $scannedParse(m, file)
+    if ast == nil:
+      ast = bodyAstOf(file)
+      tree = "b" & normalPath(file)
     if ast != nil:
-      let def = findRoutineDef(ast, routineNameOf(impl[0]), line)
+      let def = findRoutineDefOf(ast, tree, routineNameOf(impl[0]), line)
       let rootAt = anchored(moduleFileOf(impl[0], file))
       let root = if rootAt.len > 0: rootAt else: moduleFileOf(impl[0], file)
       # RFC-0016 CR4-H1 round 8: the name symbol's position. A template's
@@ -2134,10 +2167,15 @@ proc stdlibDefClean(impl: NimNode; file: string; line: int;
   ## the definition cannot be found (fail closed: the push stays a deviation).
   let ast = scannedAst(m, file)
   if ast == nil: return false
-  let def = findRoutineDef(ast, routineNameOf(impl[0]), line)
-  if def == nil: return false
+  let name = routineNameOf(impl[0])
+  let tree = "s" & $scannedParse(m, file)
+  let key = tree & "|" & name & ":" & $line
+  if key in stdlibCleanMemo: return stdlibCleanMemo[key]
+  let def = findRoutineDefOf(ast, tree, name, line)
   # Every value of a named check is a hit with `off` and `on` both the set.
-  inRoutineChecks(def, scopedChecks, scopedChecks).len == 0
+  result = def != nil and
+           inRoutineChecks(def, scopedChecks, scopedChecks).len == 0
+  stdlibCleanMemo[key] = result
 
 proc routinePlace*(impl: NimNode): string =
   ## For a message: the routine, its file and line.

@@ -1497,7 +1497,10 @@ const nimSpecialWords* = [
   ## identifier). Derived by listing the enum's string values in order and
   ## dropping that range; `tests/tsymex_0016_w4_order_h.nim` re-derives it from
   ## the compiler's source where that is at hand, and pins `NimVersion` to
-  ## 2.2.10 where it is not: regenerate it on a toolchain move.
+  ## 2.2.10 where it is not. `scripts/gen-nim-special-words.py` emits and
+  ## checks it against a `wordrecg.nim`; CI runs the check against the
+  ## digest-pinned upstream file (rfc0016-ledger.yaml, `special-words`).
+  ## Regenerate with `emit` on a toolchain move.
 
 const nimSpecialWordKeys = block:
   ## `nimSpecialWords` as `nimIdentNormalize` spells an identifier: the

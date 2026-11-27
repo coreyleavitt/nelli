@@ -22,6 +22,8 @@ on:
       - scripts/stdlib-ledger.sh
       - src/nelli/smt/stdlib_ledger.nim
       - tests/tsymex_0016_*.nim
+      - scripts/gen-nim-special-words.py
+      - src/nelli/smt/check_options.nim
       - docs/rfc/0016-native-parity-hardening.md
       - docs/rfc/0016-native-parity-hardening.handoff.md
       - .github/workflows/rfc0016-ledger.yaml
@@ -36,6 +38,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # `check_options.nimSpecialWords` is the compiler's pragma-word table. The
+  # drift test in tests/tsymex_0016_w4_order_h.nim compares it only where the
+  # compiler source is on disk, which the toolchain artifact and the dev image
+  # do not ship, so here the pinned upstream file is fetched, its digest
+  # verified, and the table compared against it for real. On a toolchain move,
+  # change the tag and the digest together.
+  special-words:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: nimSpecialWords equals Nim 2.2.10 compiler/wordrecg.nim
+        shell: bash
+        env:
+          NIM_TAG: v2.2.10
+          WORDRECG_SHA256: f644e49897870e052769097acf4737910569e10f99d84ad41b0b37fc079e8873
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d)"
+          curl -fsSL --retry 3 -o "$d/wordrecg.nim" \
+            "https://raw.githubusercontent.com/nim-lang/Nim/$NIM_TAG/compiler/wordrecg.nim"
+          python3 -I scripts/gen-nim-special-words.py check "$d/wordrecg.nim" --sha256 "$WORDRECG_SHA256"
+          python3 -I scripts/gen-nim-special-words.py self-test "$d/wordrecg.nim" --sha256 "$WORDRECG_SHA256"
+
   ledger:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

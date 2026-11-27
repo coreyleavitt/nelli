@@ -1,6 +1,13 @@
 # RFC-0005 S8cm: seconds to compile and run each suite on symex-mingw
 # (mean over runs 46013877156, 45975684890). Written by scripts/ci-suite-times.py;
 # read by scripts/derive-ci-suites.ps1 to place the corpus shards.
+# tsymex_rfc0005_b11_hoststate and its _reexec twin are measured in these runs;
+# the s8ct estimates of 45 and 55 seconds they carried are superseded.
+# tsymex_r6_b6_optionregion (43.3) is RFC-0016 S8cg's measurement from
+# symex-mingw run 44050888448 (job 133928105873, compile and run). On Windows
+# it runs in the scan-tail matrix, not the corpus (derive-ci-suites.ps1
+# $matrixSuites), so that script ignores it; derive-linux-shards.py weights
+# it with this value in place of the median.
 tsymex_0016_adm1_admission	9.9
 tsymex_0016_admir	71.8
 tsymex_0016_allowlist_ceilings	14.1

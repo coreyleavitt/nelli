@@ -9,12 +9,12 @@
 | | |
 |---|---|
 | **Plan** | live |
-| **Build status** | The engine is at v0.10.0 (see `CHANGELOG.md`). Current work is tracked by RFC-0016 (`docs/rfc/0016-native-parity-hardening.md`); this plan is the historical build record and the home of the ADRs below |
+| **Build status** | The engine is at v0.11.0 (see `CHANGELOG.md`). Current work is tracked by RFC-0016 (`docs/rfc/0016-native-parity-hardening.md`); this plan is the historical build record and the home of the ADRs below |
 | **Trigger condition** | **none** — build proceeded without a champion consumer per user direction |
 | **SMT substrate** | [nim-z3](https://github.com/coreyleavitt/nim-z3) v1.0.0 (SemVer-stable, audit-cycle-closed 2026-05-31) |
 | **Test count** | not tracked here; `tests/tsymex_*.nim` is the corpus and `scripts/sweep.sh` the gate (see `CLAUDE.md`) |
-| **Walker version** | `symexWalkerVersion` in `src/nelli/smt/canonicalize.nim` is authoritative (369 at v0.10.0); it is bumped on every walker-semantics change |
-| **Rendering version** | `renderAsChoicesVersion` in the same file is authoritative (`"12"` at v0.10.0) |
+| **Walker version** | `symexWalkerVersion` in `src/nelli/smt/canonicalize.nim` is authoritative (508 at v0.11.0); it is bumped on every walker-semantics change |
+| **Rendering version** | `renderAsChoicesVersion` in the same file is authoritative (`"12"` at v0.11.0) |
 | **Deferrals** | All Shape-B follow-ups (#133-#145) closed except #138; Phase 11 deferrals: 6 of 12 closed, 6 open await consumer demand; Phase 12 deferrals: 15 entries logged in [`docs/symex/PHASE12_PLAN.md`](symex/PHASE12_PLAN.md) (toolchain bugs + intentional v1 scope cuts + cross-cycle corrections). |
 
 ### Phase-by-phase

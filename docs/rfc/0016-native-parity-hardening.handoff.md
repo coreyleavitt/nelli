@@ -2210,3 +2210,36 @@ resolved by recommendation; no fork reached Corey.
   template call; the gate ran the hostpush family and a cur-only probe set
   of such modules (see the W4 review gate table in the session notes).
 
+
+## 2026-11-27: 0.11.0 review closed at its floor (rounds 10-13, walker 508)
+
+- Round 10 widened the surface to toolchain patch 0010 (`macros.getCheckOptions`)
+  and the resolver that consumes it; its five Mediums closed at `c030bfa7`.
+- Walker 504-506 (`6844bae3`, `dd0bf9a0`, `ff60ac57`): stack effect composed
+  across template helpers, `when` judged per branch, special-word pragma keys
+  and trusted `suite`/`test` callees dropped from the order rule, `{.all.}`
+  read at every import path component. Round 11 found two fail-open
+  regressions in the text scan only: F1 (an `untyped` argument a template
+  expands twice counted once) and F3 (the C/C++ keyword block `wAuto..wOneWay`
+  skipped although the compiler expands user macro and template pragmas of
+  those names). Both closed at `32828075` (walker 507): a step inside a
+  call argument, `a.b`, `a[i]`, an object constructor or a default counts
+  only when its effect is the identity, and the pragma-word table is
+  generated from the 2.2.10 `wordrecg.nim`. One event walker (`expEvents`,
+  folded by `expFold` and `expNamesOf`) now holds every skip rule.
+- Round 12: the table is checked in CI by `scripts/gen-nim-special-words.py`
+  in the `special-words` job against the sha256-pinned 2.2.10 source
+  (`58efe741`); trusted-block callee and pragma-key shapes now follow the
+  compiler (`b5ef85bd`, walker 508). Round 13: Lows only.
+- The compiler-path pins for the stdlib `items`/`pairs`/`sequtils` verdicts
+  rest on `tests/int6tlib/stdlib_audit.nim` (NimVersion and SHA-1 of the two
+  audited files).
+- Open: toolchain patches 0009 and 0010 are pushed to the fork's `toolchain`
+  branch (`60284ac80`) but unpublished: GitHub reports Actions disabled for
+  `coreyleavitt/Nim` (dispatch returns 422 although the repository setting
+  says enabled), and no push since 2026-11-10 created a run. Pre-publish
+  digests are recorded in the session notes. Until it publishes, CI runs
+  the text-scan path only; the API path is gated locally on the patched
+  compiler.
+- Next: land on `main`, tag v0.11.0, then publish the toolchain once Actions
+  is restored and re-run CI on the API path.

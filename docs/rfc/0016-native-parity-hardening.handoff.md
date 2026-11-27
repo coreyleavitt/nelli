@@ -2111,3 +2111,26 @@ resolved by recommendation; no fork reached Corey.
   7. Wave 4.
 - Open forks: none (patch 0009 republish blocked on Corey).
 - Resume: the standing `/loop implement the next unimplemented rfc-0016 slice with /tdd, ...`; lane status lives in scratchpad w3z-plan.md.
+
+### W4-gco: `getCheckOptions` (branch `wip/w4-getcheckopts`, toolchain `toolchain-0010`)
+- Toolchain patch 0010 (`patches/2.2.10/0010-get-check-options.patch`):
+  `macros.getCheckOptions(routine): set[RoutineCheck]`, a VM callback over
+  `PSym.options`; accepts a routine symbol, a routine definition or a lambda,
+  refuses a template; define `nimHasGetCheckOptions`; VM test
+  `tests/get_check_options.nim` (c, cpp, and `--overflowChecks:off` stops on
+  its guard), registered in the three image workflows.
+- nelli: `check_options.compilerCheckOptions`, `compilerChecks`,
+  `compilerPosition`; `routineChecks` branches on the define with
+  `scannedPosition` as the fallback; walker 501, CR2 pin updated.
+- Pins branched on `defined(nimHasGetCheckOptions)` with a fail-closed else
+  (`feCheckOption` decline): l1_boundary, k9cg_unbacked_e, l3_quote_do,
+  s8cu_modules (both macro products), int55_parsedbyref, tfuzzmacro_astspike,
+  r1_pcrelimits (every `nestProc` product), k20_probes (SND-13 exact under the
+  API, the skip-listed known defect without it).
+- SND-13 on the fallback: decision pending (its row); the sound decline flips
+  about 70 pins in 15 suites and the `int6u_hostpush_open` round-5 control.
+- Runners: the patched compiler is not in `localhost/nelli-dev`; a built
+  `nim` is mounted over the image's (`scratchpad/dtb10.sh`, `NIM10=<dir>`).
+  Both toolchains must be green: the image for the fallback, the mount for
+  the API.
+

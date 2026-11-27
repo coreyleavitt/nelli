@@ -42,7 +42,7 @@ pushyPragTop:
 proc outerPragTop(v: int) =
   if innerPragTop(v) == 300: symexTarget("hit")
 
-template walkedOrDeclines(name: untyped; needle: string) =
+template walkedOrDeclines(name: untyped; why: string) =
   ## RFC-0016 W4: with the compiler's check options (`macros.getCheckOptions`,
   ## toolchain patch 0010) the routine is walked and trusted, reaching the
   ## label; without them the scan declines it.
@@ -52,7 +52,7 @@ template walkedOrDeclines(name: untyped; needle: string) =
     check r.status == sxSat
     check r.trusted
   else:
-    pinDecline(name, sk, feCheckOption, needle = needle)
+    pinDecline(name, sk, feCheckOption, needle = why)
 
 suite "int6-u (pragma): a macro pragma on a module-level routine opens the scope":
   test "the build checks range":

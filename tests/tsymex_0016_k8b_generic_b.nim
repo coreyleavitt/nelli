@@ -26,6 +26,17 @@ const
   k8bFirst {.intdefine.} = 13
   k8bCount {.intdefine.} = 13
 
+# AUD-07's hand-written SUTs stand before `familyHalf`, a module-level macro
+# statement: a routine after it is one the fallback scan cannot place (SND-13).
+proc aud07Never[T](x: T): T = x div T(0)
+proc aud07Twice[T](x: T): T = x * T(2) + T(1)
+proc aud07Sat(a: int8) =
+  when false: discard aud07Never(a)
+  if aud07Twice(int(a)) == 15: symexTarget("hit")
+proc aud07Unsat(a: int8) =
+  when false: discard aud07Never(a)
+  if aud07Twice(int(a)) == 0: symexTarget("hit")
+
 familyHalf(faGeneric, "geb", runBatch_geb, "tsymex_0016_k8b_generic_b.nim",
            k8bSeed, k8bFirst, k8bCount, 26)
 
@@ -57,15 +68,6 @@ suite "K8b faGeneric: AUD-07":
 # AUD-07's own pins: a hand-written SUT whose unit holds a generic never
 # instantiated (referenced only under `when false`), pinned sat and, over the
 # exhaustive int8 domain, unsat.
-proc aud07Never[T](x: T): T = x div T(0)
-proc aud07Twice[T](x: T): T = x * T(2) + T(1)
-proc aud07Sat(a: int8) =
-  when false: discard aud07Never(a)
-  if aud07Twice(int(a)) == 15: symexTarget("hit")
-proc aud07Unsat(a: int8) =
-  when false: discard aud07Never(a)
-  if aud07Twice(int(a)) == 0: symexTarget("hit")
-
 suite "K8b faGeneric: AUD-07 pins":
   test "the un-instantiated generic's SUT is exact, sat and unsat":
     let all = exhaustive(toSeq(low(int8) .. high(int8)))

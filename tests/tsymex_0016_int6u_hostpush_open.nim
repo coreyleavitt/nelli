@@ -112,7 +112,7 @@ emitRangeOffHere:
 proc outerMacroHere(v: int) =
   if innerMacroHere(v) == 300: symexTarget("hit")
 
-template walkedOrDeclines(name: untyped; needle: string) =
+template walkedOrDeclines(name: untyped; why: string) =
   ## With the compiler's check options the routine is walked and trusted,
   ## reaching the label; without them the scan declines it.
   when defined(nimHasGetCheckOptions):
@@ -121,7 +121,7 @@ template walkedOrDeclines(name: untyped; needle: string) =
     check r.status == sxSat
     check r.trusted
   else:
-    pinDecline(name, sk, feCheckOption, needle = needle)
+    pinDecline(name, sk, feCheckOption, needle = why)
 
 suite "int6-u (open): a routine at the module's level inside a macro's push":
   test "an imported macro's rangeChecks: off region":

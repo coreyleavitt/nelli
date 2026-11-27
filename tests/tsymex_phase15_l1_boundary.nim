@@ -17,13 +17,6 @@ template defViaTemplate(sutName: untyped) =
     if x == 42: symexTarget("thit")
 defViaTemplate(templateSut)
 
-# (b) macro-emitted SUT (quote do)
-macro emitSut(sutName: untyped): untyped =
-  quote do:
-    proc `sutName`(x: int) =
-      if x == 7: symexTarget("mhit")
-emitSut(macroSut)
-
 # (c) {.dirty.} template-defined SUT (no gensym; injects into caller scope)
 template defViaDirty() {.dirty.} =
   proc dirtySut(x: int) =
@@ -37,6 +30,16 @@ template defViaLiteral() =
   proc literalSut(x: int) =
     if x == 5: symexTarget("lhit")
 defViaLiteral()
+
+# The macro statement stands last: a routine after a module-level macro
+# statement the scan does not read declines without the compiler's check
+# options (RFC-0016 W4, SND-13), and (c) and (d) must stay read.
+# (b) macro-emitted SUT (quote do)
+macro emitSut(sutName: untyped): untyped =
+  quote do:
+    proc `sutName`(x: int) =
+      if x == 7: symexTarget("mhit")
+emitSut(macroSut)
 
 suite "symex Phase 15 — L1 template/macro boundary audit":
 

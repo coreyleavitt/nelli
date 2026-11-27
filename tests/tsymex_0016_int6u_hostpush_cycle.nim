@@ -46,7 +46,7 @@ template prodProc(name, body: untyped) {.dirty.} =
     if acc == a: symexTarget("hit")
 prodProc(outerProdCyc): prodRow(acc)
 
-template walkedOrDeclines(name: untyped; needle: string) =
+template walkedOrDeclines(name: untyped; why: string) =
   ## RFC-0016 W4: with the compiler's check options (`macros.getCheckOptions`,
   ## toolchain patch 0010) the routine is walked and trusted, reaching the
   ## label; without them the scan declines it.
@@ -56,7 +56,7 @@ template walkedOrDeclines(name: untyped; needle: string) =
     check r.status == sxSat
     check r.trusted
   else:
-    pinDecline(name, sk, feCheckOption, needle = needle)
+    pinDecline(name, sk, feCheckOption, needle = why)
 
 suite "int6-u (cycle): an import cycle the scan sees opens the member met second":
   test "the build checks range":

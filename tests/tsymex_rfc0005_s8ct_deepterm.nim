@@ -25,6 +25,7 @@ import std/[unittest, strutils, re, macros, locks]
 import nelli/symex
 import nelli/smt/runtime
 import nelli/smt/types
+import nelli/smt/errorkind
 import nelli/smt/canonicalize
 import z3
 
@@ -92,15 +93,27 @@ proc sutLock(k: int) =
   holdsIt(k)
   symexTarget("t")
 
+proc declinesOnScan[T](r: SymexResult[T]): bool =
+  ## RFC-0016 W4 (SND-13): without `macros.getCheckOptions` the text scan
+  ## cannot place a routine that follows `aliasChain(40)` (a module-level
+  ## macro statement whose output it does not read), so it declines with a
+  ## feCheckOption error naming "follows".
+  if r.trusted: return false
+  for e in r.errors:
+    if e.kind == feCheckOption and "follows" in e.msg: return true
+
 suite "S8ct: S8bl's alias step":
   # `getTypeInst` of the alias on the right of `Lock = SysLock` is `Lock`: the
   # step came back to where it began, and the VM's call depth stopped the build.
   test "a chain of 40 aliases to a builtin is followed to its end":
     let r = symexFind(sutChain, tLabel("t"))
-    check r.status == sxSat
-    if r.status == sxSat:
-      check r.witness[0] == 7
-      check reproduces(sutChain(r.witness[0]), "t")
+    when defined(nimHasGetCheckOptions):
+      check r.status == sxSat
+      if r.status == sxSat:
+        check r.witness[0] == 7
+        check reproduces(sutChain(r.witness[0]), "t")
+    else:
+      check declinesOnScan(r)
 
   test "two aliases to an object build, and decline as main does":
     let r = symexFind(sutTwoAliases, tLabel("t"))
@@ -112,8 +125,12 @@ suite "S8ct: S8bl's alias step":
 
   test "an opaque routine naming a `Lock` global builds":
     let r = symexFind(sutLock, tLabel("t"))
-    # On Windows the child cannot be handed a `Lock`, so replay declines.
-    check r.status == (when defined(windows): sxUnknown else: sxSat)
+    when defined(nimHasGetCheckOptions):
+      # On Windows the child cannot be handed a `Lock`, so replay declines.
+      check r.status == (when defined(windows): sxUnknown else: sxSat)
+    else:
+      # `holdsIt` follows `aliasChain(40)`: the scan declines it (SND-13).
+      check declinesOnScan(r)
 
 suite "S8ct: an array access wider than a term walk declines":
   test "a read past the limit is a fresh value, named":

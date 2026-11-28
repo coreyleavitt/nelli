@@ -1091,7 +1091,7 @@ const
               "variantConstructSymFreshCounter", "walkerWorkUnits",
               "walkerTermUnits", "walkerContextUnits", "arrayAccessTooWide",
               "bsCard", "reconcileFloat", "symbolicPositions", "termDepth",
-              "termTooDeep"]
+              "termTooDeep", "walkerLivePathFree", "walkerLivePathUnits"]
   ## Threadvars `resetLowerExprState` leaves alone: the thread's running
   ## work total, and the linked Z3's decl kinds (probed once per thread).
   leNotPerRun = ["walkerWorkUnits", "uninitArrKinds", "bvIvlDeclKinds"]

@@ -6167,6 +6167,26 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         of bOr:  binBV(lb, rb, `or`)
         of bXor: binBV(lb, rb, `xor`)
         else: raise newException(ValueError, "unreachable")  # [raise-audited: category-c: op-narrowed by caller dispatch (own label: unreachable)]
+      elif r.kind == svInt and l.kind in {svBV8, svBV16, svBV32, svBV64}:
+        # RFC-0016 PRC-STRLIB (W-41): the mirror of the arm above. `l` is a
+        # bit-vector (a variable the abstraction BV-allocated under this
+        # `and`/`or`/`xor`) and `r` a Z3 Int (`a.len shr 1`, a `.len`):
+        # bridge `r` to `l`'s width, following `l`'s signedness, as Nim's
+        # operation on two `int`s does. This was a `binBV` width-mismatch
+        # assertion (`binarySearch`'s `result or step`).
+        var rb =
+          if r.ziWidth in [8, 16, 32, 64] and
+             stampedIntToBV(r).kind == l.kind:
+            stampedIntToBV(r)
+          else:
+            var t = svIntToBV(r, l.kind)
+            t.signed = l.signed
+            t
+        case e.bop
+        of bAnd: binBV(l, rb, `and`)
+        of bOr:  binBV(l, rb, `or`)
+        of bXor: binBV(l, rb, `xor`)
+        else: raise newException(ValueError, "unreachable")  # [raise-audited: category-c: op-narrowed by caller dispatch (own label: unreachable)]
       else:
         case e.bop
         of bAnd: binBV(l, r, `and`)

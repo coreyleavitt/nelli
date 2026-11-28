@@ -1564,7 +1564,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## `for` calls leaves the expansion.
     ## RFC-0016 PRC-NESTVAR (530->531): a `case` part inside a branch of
     ## another is an axis with a parent guard (`VariantAxis.parentTags`).
-    check symexWalkerVersion == "531"
+    ## RFC-0016 PRC-STRLIB (531->534): string-library calls (W-41).
+    check symexWalkerVersion == "534"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

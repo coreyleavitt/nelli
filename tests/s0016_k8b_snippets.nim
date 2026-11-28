@@ -256,6 +256,12 @@ const stdlibSnippets = @[
   sn("math.trunc", "int(trunc(float(t) / 3.0))"),
   # `std/strutils` (imported by the stdlib suites): PRC-CTR's walked row
   sn("strutils.intToStr", "len(intToStr(t))"),
+  # PRC-STRLIB (W-41): `std/algorithm` and `std/strformat` (imported by the
+  # stdlib suites)
+  sn("algorithm.binarySearch", "binarySearch(@[1, 3, 5, 7], t)"),
+  sn("strformat.alignString", "len(fmt\"{$t}\")"),
+  sn("strformat.formatValue", "len(fmt\"{t}\")"),
+  sn("system.cmp", "cmp(t, u)"),
   sn("system.%%", "t %% 5"),
   sn("system.*%", "t *% u"),
   sn("system.+%", "t +% u"),

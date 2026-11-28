@@ -215,6 +215,53 @@ const explicitRows: seq[StdlibRow] = @[
     "walker emits neither `seq.last_indexof` nor `str.indexof` for `rfind` " &
     "and `find`; a coverage note, no wrong verdict", nrByDesign),
 
+  # PRC-STRLIB (W-41). `strutils.split` of a literal receiver is folded by
+  # Nim's own `split` (exact by construction); of a symbolic one its part
+  # count is unbounded.
+  neverFacet("strutils.split/symbolicReceiver",
+    "`split` of a receiver that is not a literal: the parts are a symbolic-" &
+    "length seq of strings, each free of the separator, which needs a " &
+    "universal quantifier over the seq (a string-solver hang risk), so the " &
+    "call has no exact model; a literal receiver is folded by Nim's own " &
+    "`split`", nrTheory, feUnsupportedOp),
+
+  # PRC-STRLIB (W-41). `cmp[T]` (system.nim:876) is `==` then `<` on the
+  # operands, so it is exact at every type whose operators are; the string
+  # overload is `memcmp`'s value (a facet below). `binarySearch` calls it.
+  walked("system.cmp",
+    "system.nim:876: `if x == y: return 0; if x < y: return -1; return 1`; " &
+    "no arithmetic", {}),
+  walked("algorithm.binarySearch",
+    "algorithm.nim:167: a halving loop over `(result + b) shr 1` and " &
+    "`result or step`; the signed `+` is the one overflow", ovf),
+  walked("strformat.formatValue",
+    "strformat.nim:493, 595: the `SomeInteger` and `string` overloads that " &
+    "`fmt` and `&` expand to: `result.add $value` for an empty specifier, " &
+    "the standard-format-specifier layout otherwise", ovf),
+  walked("strformat.alignString",
+    "strformat.nim:339: `result = s` for a zero `minimumWidth` (the empty " &
+    "specifier); otherwise `validateUtf8` / `runeLen` over the string and " &
+    "`repeat`, whose loops decline past the unwind bound", ovf),
+  neverFacet("strutils.%/formatString",
+    "`formatstr % args` (`strutils.%`, `format`, `addf`) interprets its " &
+    "format string: a loop over `$#`, `$N`, `$name` and `${name}` that " &
+    "raises `ValueError` on a bad one, so the result is a function of the " &
+    "format's text, not of a fixed operation on the operands; no exact model " &
+    "is built for it and the call declines (`fmt`/`&`, which expand to " &
+    "`formatValue` calls at compile time, are exact)", nrByDesign),
+  neverFacet("system.cmp/stringMagnitude",
+    "`cmp(x, y: string)` (system.nim:2215) is `memcmp`'s value (`nimCmpMem`) " &
+    "when the prefixes differ, whose magnitude is the C library's (a byte " &
+    "difference, or only a sign, by platform); only its sign is portable, so " &
+    "a result compared with 0 is exact (the comparison is `<`/`<=`/`==` on " &
+    "the strings) and any other use declines", nrPlatform),
+  neverFacet("strutils.parseFloat/decimalConversion",
+    "`parseFloat` (parseutils.nim `parseBiggestFloat`) reads a decimal " &
+    "string into the nearest double; SMT-LIB's string theory has no " &
+    "string-to-float conversion and the correctly rounded decimal-to-binary " &
+    "map has no closed form in the FP theory", nrTheory,
+    feUnsupportedOp),
+
   # STY-06: what the walker cannot model of the stdlib, one `never` cell each.
   neverFacet("algorithm.sort/symbolicLength",
     "sorting a symbolic-length sequence has no closed form in the theory " &

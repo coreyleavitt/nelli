@@ -11363,7 +11363,18 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
        not (addrOnly and bare.typeKind in {ntyRef, ntyPtr}):
       return "a formal whose address the callee takes"
     for j in 1 ..< n.len:
-      if n[j].typeKind == ntyProc: return "a routine passed in the same call"
+      if n[j].typeKind == ntyProc:
+        # RFC-0016 PRC-STRLIB (W-41): a top-level routine named directly
+        # (`binarySearch(a, key, cmp[T])`) has no environment to capture
+        # the local with; what it writes is `acc`'s (read above). A nested
+        # routine, a lambda, a parameter or a variable may capture it.
+        var rt = n[j]
+        while rt.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+              rt.len >= 1:
+          rt = rt[^1]
+        if not (rt.kind == nnkSym and namesRoutineDef(rt) and
+                not isNestedRoutine(rt)):
+          return "a routine passed in the same call"
     acc = OpaqueEffects(inert: true, writesOnly: true)
   elif acc.havoc.len > 0:
     return "memory the callee may write: a global or a capture"
@@ -13674,6 +13685,43 @@ proc literalBool(b: NimNode; into: var bool): bool =
     else: false
   else: false  # k2: fail-closed: false: the caller declines the call
 
+proc literalInt(b: NimNode; into: var int): bool =
+  ## RFC-0016 PRC-STRLIB. A literal `int` argument of the typed AST (`1`,
+  ## `-3`, or the `-1` a default materializes as): its value in `into`.
+  case b.kind
+  of nnkIntLit, nnkInt64Lit:
+    into = int(b.intVal); true
+  of nnkHiddenStdConv, nnkConv:
+    b.len >= 1 and literalInt(b[b.len - 1], into)
+  of nnkPrefix:
+    if b.len == 2 and b[0].kind in {nnkSym, nnkIdent} and
+       b[0].strVal == "-" and literalInt(b[1], into):
+      into = -into; true
+    else: false
+  else: false  # k2: fail-closed: false: the caller declines the call
+
+proc cmpStringSign(n: NimNode): tuple[ok: bool, a, b: NimNode, op: string] =
+  ## RFC-0016 PRC-STRLIB. `n` is `cmp(a, b) <op> 0` or `0 <op> cmp(a, b)` over
+  ## two strings (`op` one of `<`, `<=`, `==`): the strings' comparison that
+  ## has the same sign, `a <op'> b`. Only the literal `0` qualifies.
+  proc isStrCmp(c: NimNode): bool =
+    c.kind == nnkCall and c.len == 3 and c[0].kind == nnkSym and
+      c[0].strVal == "cmp" and c[1].typeKind == ntyString and
+      c[2].typeKind == ntyString
+  proc isZero(z: NimNode): bool =
+    z.kind in {nnkIntLit, nnkInt64Lit} and z.intVal == 0
+  let op = n[0].strVal
+  if isStrCmp(n[1]) and isZero(n[2]):
+    (true, n[1][1], n[1][2], op)
+  elif isZero(n[1]) and isStrCmp(n[2]):
+    # `0 < cmp(a, b)` is `a > b`, `0 <= cmp(a, b)` is `a >= b`
+    (true, n[2][1], n[2][2], (case op
+                              of "<": ">"
+                              of "<=": ">="
+                              else: op))
+  else:
+    (false, nil, nil, "")
+
 proc literalCharSet(n: NimNode; chars: var string): bool =
   ## A literal `set[char]` argument (`{'a', 'x' .. 'z'}`, through the typed
   ## AST's conversions): its members, in order, in `chars`. Shared by
@@ -14864,6 +14912,29 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `<`/`<=`/`==`. `{.borrow.}` operators stay on `borrowIntercept` below.
     if isUserCallee(n[0]):
       return parseRoutineCallExpr(n, n[0], preamble, ctx)
+    # RFC-0016 PRC-STRLIB (W-41): `formatstr % args` interprets its format
+    # string at run time (`strutils.%/formatString`): a named decline in
+    # place of the bare "unsupported infix operator".
+    if n.len == 3 and n[0].kind == nnkSym and n[0].strVal == "%" and
+       n[1].typeKind == ntyString:
+      preamble.add ctx.declineAtSite(
+        feUnsupportedOp,
+        siteMsg(n, facetNote("strutils.%/formatString") &
+                " (feUnsupportedOp)"),
+        "string % interpolation (feUnsupportedOp)")
+      let fmtDummy = zeroValueForType(classifyType(n).ty)
+      return (if fmtDummy != nil: fmtDummy else: mkStrLit(""))
+    # RFC-0016 PRC-STRLIB (W-41): `cmp(a, b) <op> 0` on strings reads only
+    # the sign of `cmp`, which is the comparison of the strings themselves
+    # (`<`, `<=`, `==`; `>`, `>=` and `!=` reach here as these with the
+    # operands swapped or negated). Its magnitude is `memcmp`'s, which
+    # differs by platform, so every other use declines (`cmpStringSign`).
+    if n.len == 3 and n[0].kind == nnkSym and
+       isBuiltinNamed(n[0], ["<", "<=", "=="]):
+      let sgn = cmpStringSign(n)
+      if sgn.ok:
+        let (l, r) = parseOperandPair(sgn.a, sgn.b, preamble, ctx)
+        return mkBinop(binopForInfix(sgn.op), l, r)
     # RFC-0016 PRC-STR-a2: system's seq `==` answers true at once for two
     # operands sharing one payload (`seqToPtr(x) == seqToPtr(y)`), so a seq
     # compared with a name for the same payload (`s == s`, `let t = s; t ==
@@ -16514,6 +16585,18 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             return mkStrOp(iekStrCount, (if overlap: "count:over" else: "count"),
                            @[parseExpr(n[1], preamble, ctx),
                              parseExpr(n[2], preamble, ctx)])
+        # RFC-0016 PRC-STRLIB (W-41): `strutils.contains(s, {literal set})`
+        # is `for c in s: if c in chars: return true`, that is, `count(s,
+        # chars) > 0` over the same literal set, so it lowers through the
+        # `count:set` definition (exact). A computed set, and the empty set
+        # (whose `count` raises), stay unregistered.
+        if isBuiltinNamed(calleeSym, ["contains"]) and n.len == 3:
+          var cchars: string
+          if literalCharSet(n[2], cchars) and cchars.len > 0:
+            return mkBinop(bGt,
+                           mkStrOp(iekStrCount, "count:set:" & cchars,
+                                   @[parseExpr(n[1], preamble, ctx)]),
+                           mkIntLit(0))
         # Round-4 Slice B (ADR-0026): `strutils.strip(s[, leading[,
         # trailing[, chars]]])` with LITERAL flags and a LITERAL char set →
         # `iekStrStrip` (decomposition constraints, runtime_strings.nim).
@@ -16546,6 +16629,63 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                    "specs) — degraded to sxUnknown (seUnsupportedStringOp)",
             "strip with non-literal spec (seUnsupportedStringOp)")
           return mkStrLit("")
+        # RFC-0016 PRC-STRLIB (W-41): `strutils.split(s, sep[, maxsplit])`
+        # with a literal separator (a char, a `set[char]` or a string) and a
+        # literal `maxsplit`. The separator and the limit ride in the op's
+        # text (`split:<c|s|t>:<maxsplit>:<separator bytes>`); the lowering
+        # folds a literal receiver with Nim's own `split` and declines a
+        # symbolic one by its facet. A separator or limit that is not a
+        # literal declines here, named (the char and set forms used to
+        # decline as `fixed-width integer` / `builtin set value` operands, and
+        # a string separator's limit was dropped).
+        if isBuiltinNamed(calleeSym, ["split"]) and n.len in 3 .. 4 and
+           n[2].typeKind in {ntyChar, ntySet, ntyString}:
+          var sepNode = n[2]
+          while sepNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and
+                sepNode.len >= 1:
+            sepNode = sepNode[sepNode.len - 1]
+          var mode = ""
+          var sepText = ""
+          if sepNode.kind == nnkCharLit:
+            mode = "c"; sepText = $char(sepNode.intVal and 0xFF)
+          elif sepNode.kind == nnkStrLit:
+            mode = "t"; sepText = sepNode.strVal
+          elif n[2].typeKind == ntySet and literalCharSet(n[2], sepText):
+            mode = "s"
+          var maxsplit = -1
+          let maxLit = n.len == 3 or literalInt(n[3], maxsplit)
+          if mode != "" and maxLit:
+            return mkStrOp(iekStrSplit,
+                           "split:" & mode & ":" & $maxsplit & ":" & sepText,
+                           @[parseExpr(n[1], preamble, ctx)])
+          if mode == "" and maxLit and n[2].typeKind == ntyString:
+            # a string separator that is not a literal: `split:v`, the
+            # separator an operand (folded when both are literals at walk
+            # time, else the facet's decline)
+            return mkStrOp(iekStrSplit, "split:v:" & $maxsplit & ":",
+                           @[parseExpr(n[1], preamble, ctx),
+                             parseExpr(n[2], preamble, ctx)])
+          preamble.add ctx.declineAtSite(
+            seUnsupportedStringOp,
+            "split with a non-literal char or set separator, or a " &
+                   "non-literal `maxsplit`, in `" & n.repr &
+                   "` is not modeled (the literal forms are) -- degraded " &
+                   "to sxUnknown (seUnsupportedStringOp)",
+            "split with a non-literal separator or maxsplit (seUnsupportedStringOp)")
+          let splitDummy = zeroValueForType(classifyType(n).ty)
+          return (if splitDummy != nil: splitDummy else: mkStrLit(""))
+        # RFC-0016 PRC-STRLIB (W-41): `cmp(a, b)` on strings outside a
+        # comparison with 0 (that form is the strings' own comparison, see
+        # the `nnkInfix` arm) has the C library's `memcmp` magnitude, which
+        # no portable model reproduces: it declines by its facet.
+        if isBuiltinNamed(calleeSym, ["cmp"]) and n.len == 3 and
+           n[2].typeKind == ntyString:
+          preamble.add ctx.declineAtSite(
+            feUnsupportedOp,
+            siteMsg(n, facetNote("system.cmp/stringMagnitude") &
+                    " (feUnsupportedOp)"),
+            "string cmp used as a value (feUnsupportedOp)")
+          return mkIntLit(0)
         let sm = getStdlibModelFor(calleeSym.strVal, itString)
         # Phase 15 G8: a call whose FIRST arg is an `itString` is NOT necessarily
         # a string OPERATION — it may be an ordinary USER PROC (or FUNC) whose

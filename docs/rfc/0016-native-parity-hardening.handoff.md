@@ -2913,3 +2913,59 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
   `pinExact` status is `sxRaised`, not `sxSat`; `symexFind`'s target must be
   a static expression (`tRaisedExn(...)` inline, not a `let`); Nim rejects
   `T(k: ka, x: a)` without naming the nested discriminator.
+
+## 2026-11-28 -- PRC-STRLIB: the string-library calls, exact or declined by name (walker 534, renumbered at landing), row W-41 (W-41b opened)
+
+- Branch `wip/w5-strlib` from 97d03c37 (walker 531). Walker 531 -> 534; the
+  control loop renumbers at landing. A lineage comment sits above
+  `symexWalkerVersion`; the exact pin is in `tsymex_phase15_CR2_cachekey`, the
+  floor in the new file.
+- Before -> after (every shape through `symexFind`, pinned natively with
+  `pinFind`/`pinDecline` in `tests/tsymex_0016_prc_strlib.nim`):
+
+  | function | before | after |
+  |---|---|---|
+  | `split` by char / set, literal receiver | decline (operand `fixed-width integer` / `builtin set value`) | exact (Nim's own `split` at walk time) |
+  | `split` by string with `maxsplit`, literal receiver | WRONG: the limit was dropped (`"a,b,c".split(",", 1)` read 3 parts) | exact |
+  | `split` maxsplit 0, negative, ends, adjacent, empty receiver, empty separator | decline / wrong as above | exact |
+  | `split`, symbolic receiver | decline (misleading reason for char and set) | decline by `strutils.split/symbolicReceiver` (theory) |
+  | `splitWhitespace` | decline (`beBudgetExhausted`) | unchanged (W-41b) |
+  | `contains(s, {literal set})` | decline | exact, as `count:set` > 0 |
+  | `cmp(a, b) <op> 0`, strings | decline (`feOverflowCheckOption`) | exact (the strings' own comparison) |
+  | `cmp(a, b)` any other use | decline | decline by `system.cmp/stringMagnitude` (platform: `memcmp`'s magnitude) |
+  | `count` char / string / set | exact | exact, pinned |
+  | `binarySearch`, int seq | decline (`feUnadmitted`) | exact |
+  | `binarySearch`, `seq[string]` | decline | decline at the closure call (S8bh), W-41b |
+  | `fmt"{x}"`, `&` of int / string, no specifier | decline (`feUnadmitted formatValue`) | exact |
+  | `fmt` with a specifier | decline | not pinned (W-41b) |
+  | `%` | decline (`unsupported infix operator`) | decline by `strutils.%/formatString` |
+  | `mapIt` | exact | exact, pinned |
+  | `toSeq(a .. b)` | decline | unchanged (W-41b) |
+  | `parseFloat` | decline (stale reason) | decline by `strutils.parseFloat/decimalConversion` (theory) |
+
+- Built: parser routes `split` with a literal separator and `maxsplit` to
+  `split:<c|s|t>:<maxsplit>:<sep>` (`dsl_parser`, beside `count`); the lowering
+  (`runtime_strings` `iekStrSplit`) folds a literal receiver and declines a
+  symbolic one by the facet; `contains(s, set)`; `cmpStringSign` rewrites
+  `cmp(a, b) <op> 0`; `%` and `cmp` named declines. Rows in `stdlib_rows`:
+  walked `system.cmp`, `algorithm.binarySearch`, `strformat.formatValue`,
+  `strformat.alignString`; facets `strutils.split/symbolicReceiver`,
+  `system.cmp/stringMagnitude`, `strutils.parseFloat/decimalConversion`,
+  `strutils.%/formatString`.
+- Three walker fixes `binarySearch` needed: `binBV` width mismatch when the
+  left of `or`/`and`/`xor` is a BV variable and the right a Z3 Int
+  (`lower_expr`, was `weInternalWalkerFault`); a top-level routine named in a
+  call no longer makes a local by-value argument decline as capturable
+  (`byValueWritten`); the rows above.
+- Axis fragments for the four exact rows are in `s0016_k8b_snippets`; the
+  stdlib suites (`_a`, `_b`) import `algorithm` and `strformat`. The floor in
+  `tests/0016-axis-rows.floor` was re-measured from the axes run (see the
+  commit).
+- W-41b, in order: `toSeq(a .. b)` (needs `len` of an `HSlice` or a literal
+  slice fold), `splitWhitespace` of a literal receiver, a bounded symbolic
+  `split` (K parts, taint past K), `fmt` specifiers, `binarySearch` over
+  strings.
+- Traps: `pinFind` on a function with only a `string` parameter and a literal
+  receiver elsewhere needs an `x: int` parameter to carry the literal case; a
+  raise target's `mapIt` over the whole int domain raises `OverflowDefect`
+  (bound `x`).

@@ -228,6 +228,19 @@ func buildTable(): AxisTable[PragmaSite, PragmaModel] =
 
 const pragmaAxis* = buildTable()
 
+func pragmaBackend*(name: string): string =
+  ## The one backend that can build a program using the pragma, "" when every
+  ## backend can (UNI-1). `exportcpp` / `importcpp` need the C++ backend,
+  ## `importObjC` the Objective-C one and `importjs` / `exportJs` the JS one.
+  ## A cell of such a name is not a cell of a build row whose backend cannot
+  ## compile it; no row of `BuildRow` builds `objc` or `js` (`nelli/symex` is
+  ## not built for JavaScript and no leg has an Objective-C compiler).
+  case name
+  of "exportcpp", "importcpp": "cpp"
+  of "importObjC": "objc"
+  of "importjs", "exportJs": "js"
+  else: ""
+
 func canonicalKey(place: PragmaPlace; name: string): string =
   ## The row key spelled as the table spells it, or the name as written.
   let want = nimIdentNormalize(placeKey(place) & "/" & name)

@@ -24,11 +24,6 @@ pragma:param/noalias	K8b	no exact exercised record: the cell is declined (the wa
 pragma:routine/asmNoStackFrame	K8b	no exact exercised record: the cell is declined (the walker refuses it), and K8b exercises only exact rows (modelledRows); a decline pin per cell is owed (PRAGMA-1)
 pragma:routine/constructor	K8b	no exact exercised record: the cell is declined (the walker refuses it), and K8b exercises only exact rows (modelledRows); a decline pin per cell is owed (PRAGMA-1)
 pragma:routine/emit	K8b	no exact exercised record: the cell is declined (the walker refuses it), and K8b exercises only exact rows (modelledRows); a decline pin per cell is owed (PRAGMA-1)
-pragma:routine/exportcpp	K8b	cpp backend only: the cpp pragma suite (tsymex_0016_k8b_axes_pragma_cpp) skips on a C-backend leg, so only linux-cpp has an exact native-agreeing exercised record [evidenced-on=linux-cpp]	rows=linux-c,linux-c-z3-4.13.4,mingw,msvc
 pragma:routine/importCompilerProc	K8b	no exact exercised record: the cell is declined (the walker refuses it), and K8b exercises only exact rows (modelledRows); a decline pin per cell is owed (PRAGMA-1)
-pragma:routine/importObjC	K8b	no leg evidences it: no Objective-C compiler on any leg (pragma_foreign skips); owner PRAGMA-1
 pragma:routine/importcpp	K8b	the cpp suite runs it but the walk declines (feOpaqueCallUnmodelled), so no exact exercised record; owner PRAGMA-1
-pragma:routine/importjs	K8b	no leg evidences it: the JS row cannot be built (pragma_foreign skips: nelli/symex is not built for JavaScript); owner PRAGMA-1
 pragma:routine/varargs	K8b	no exact exercised record: the cell is declined (the walker refuses it), and K8b exercises only exact rows (modelledRows); a decline pin per cell is owed (PRAGMA-1)
-pragma:type/importcpp	K8b	cpp backend only: the cpp pragma suite (tsymex_0016_k8b_axes_pragma_cpp) skips on a C-backend leg, so only linux-cpp has an exact native-agreeing exercised record [evidenced-on=linux-cpp]	rows=linux-c,linux-c-z3-4.13.4,mingw,msvc
-pragma:type/importjs	K8b	no leg evidences it: the JS row cannot be built (pragma_foreign skips: nelli/symex is not built for JavaScript); owner PRAGMA-1

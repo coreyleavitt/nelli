@@ -356,6 +356,22 @@ proc structural(u: seq[UCell]; allow: seq[Allow]; ids: HashSet[string]):
         result.add "allowlist entry " & a.key & ": row scope \"" & r &
                    "\" is not a build row (" & knownRows.join(", ") & ")"
 
+func rowBackend(legRow: string): string =
+  ## The Nim backend a build row compiles with. "" (no row named) is the
+  ## backend this test binary was built with.
+  case legRow
+  of "linux-cpp": "cpp"
+  of "": (when defined(cpp): "cpp" else: "c")
+  else: "c"
+
+func unbuildableOn(c: UCell; legRow: string): bool =
+  ## UNI-1: a pragma only one backend can build is no cell of a row on another
+  ## backend (classified, not allowlisted): `exportcpp` is a cell of
+  ## `linux-cpp` alone, and `importObjC` / `importjs` of no row.
+  if scopeOf(c.key) != "pragma": return false
+  let b = pragmaBackend(c.key[c.key.rfind('/') + 1 .. ^1])
+  b.len > 0 and b != rowBackend(legRow)
+
 func evidencedByExercise(u: UCell; ex: seq[ExercisedRecord];
                          legRow = ""): bool =
   ## UNI-1 (F3): an exercised record counts as pin evidence for a modelled
@@ -393,6 +409,7 @@ proc joinUniverse(u: seq[UCell]; recs: seq[PinRecord]; allow: seq[Allow];
     if legRow.len > 0 and c.key.startsWith("build:row/") and
        c.key != "build:row/" & legRow:
       continue
+    if c.unbuildableOn(legRow): continue
     let covered = recs.anyIt(c.evidences(it, legRow)) or
                   evidencedByExercise(c, ex, legRow)
     if not covered and not partial and c.key notin allowed:
@@ -1432,6 +1449,23 @@ suite "RFC-0016 UNI-1: an exact exercised record evidences a pragma or typeop ce
     let fails = joinUniverse(universe, @[], allowFor(@[c.key]), "linux-c",
                              false, @[axisRec(c, "exact")])
     check fails.anyIt("stale allowlist entry " & c.key in it)
+
+  test "RED: a cpp-only pragma cell is not in the linux-c row's universe":
+    for key in ["pragma:routine/exportcpp", "pragma:type/importcpp"]:
+      let c = universe.filterIt(it.key == key)[0]
+      check joinUniverse(universe, @[], allowFor(@[]), "linux-c").
+              filterIt(key in it).len == 0
+      check joinUniverse(universe, @[], allowFor(@[]), "mingw").
+              filterIt(key in it).len == 0
+      check c.unbuildableOn("linux-c") and not c.unbuildableOn("linux-cpp")
+      check namesCell(joinUniverse(universe, @[], allowFor(@[]), "linux-cpp"), c)
+
+  test "RED: an objc or js pragma cell is in no row's universe":
+    for key in ["pragma:routine/importObjC", "pragma:routine/importjs",
+                "pragma:type/importjs"]:
+      for row in knownRows:
+        check joinUniverse(universe, @[], allowFor(@[]), row).
+                filterIt(key in it).len == 0
 
   test "only pragma and typeop cells take exercised evidence":
     let c = firstModelled("magic")

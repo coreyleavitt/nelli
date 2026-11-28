@@ -15,6 +15,8 @@ import ./symex_codec   ## RFC-0016 INT-34 C1: the `finding*` projections
 import ./entry_parse
 import ./witness_fidelity
 import ./replay_footprint
+import ./replayproc
+import ./replayresult
 
 type
   SymexCoverageDefect* = object of AssertionDefect
@@ -77,7 +79,30 @@ proc hostRefusalReason*(s: Soundness): string =
       "or a replay that ended or hung its child)"
   else:
     "it is not host-runnable"
-proc assertCoveredByImpl*(self: NimNode; fn: NimNode; target: SymexTarget; testFn: NimNode; settings: SymexSettings): NimNode =
+type ChildSplat* = object
+  ## RFC-0016 INT-22. What the replay child that ran `assertCoveredBy`'s splat
+  ## says. `ran`: it ran the witness to an ending (else the splat is the
+  ## host's, as a witness no child could run always was). `reached`: it
+  ## reached the target. `ended`: not empty when it did not finish (it exited,
+  ## was signalled, or ran past the replay bound), saying how.
+  ran*, reached*: bool
+  ended*: string
+
+func childSplat*(rep: ReplayResult; timeoutMs: int): ChildSplat =
+  if rep.outcome in {roDeclined, roInconclusive} and not rep.endsChild:
+    return
+  result.ran = true
+  result.reached = rep.outcome == roConfirmed
+  if rep.endsChild:
+    result.ended =
+      if rep.child.ending == reTimedOut:
+        "timed out (replayTimeoutMs, " & $timeoutMs & " ms): " & rep.detail
+      else: "exit status: " & rep.detail
+
+func cleanTaint*(): Taint = default(Taint)
+  ## The path taint a clean winner's replay is gated by (`replayEligible`).
+
+proc assertCoveredByImpl*(self, replaySym: NimNode; fn: NimNode; target: SymexTarget; testFn: NimNode; settings: SymexSettings): NimNode =
   ## RFC-0016 D6: the body of the `assertCoveredBy` macro (`symex.nim`); `self` is the macro's symbol.
   # RFC-parser-normalization N1: routes through `parseEntryImpl`, same as
   # `symexFind` above — `parsed` is consumed at macro time via the same
@@ -198,6 +223,30 @@ proc assertCoveredByImpl*(self: NimNode; fn: NimNode; target: SymexTarget; testF
   # Review R1-10. The finding is the call's own: returned (discardable), or
   # carried by the `SymexCoverageDefect` the call raises.
   let sameFn = newLit(testFn.kind == nnkNilLit)
+  let timeoutLit = newLit(settings.replayTimeoutMs)
+  # The child runs a `testFn` that is a routine symbol and a target replay
+  # runs. A lambda `testFn` (`replayWitness` reads a routine's definition) or
+  # a target outside `replayInScope`-kinds (`tUndefined`, `tNilAccess`) keeps
+  # the host splat, with its old hazard.
+  let childSplatSym = bindSym"childSplat"
+  let cleanTaintSym = bindSym"cleanTaint"
+  let childable = actualTestFn.kind == nnkSym and
+    not resolveRoutineImpl(actualTestFn).isNil and
+    target.kind notin {stkUndefined, stkNilAccess}
+  # A copy: `quote` stamps its own position on a node it splices, and `fn`
+  # carries the call site the findings are keyed by (`fn.lineInfo` below).
+  let testFnCopy = copyNimTree(actualTestFn)
+  let childRun =
+    if childable:
+      quote do:
+        `childSplatSym`(`replaySym`(`testFnCopy`, `witId`, `targetExpr`,
+                                    `cleanTaintSym`(), `timeoutLit`), `timeoutLit`)
+    else:
+      quote do: ChildSplat()
+  let endsMsg = newLit("assertCoveredBy: the symex witness ends the process " &
+    "that runs it, after reaching the target or before it (it was run in a " &
+    "child, and is not run in this process); the child ended with " &
+    "")
   let unsafeMsg = newLit("assertCoveredBy: the symex witness is known to " &
     "end or hang the process that runs it after reaching the target (its " &
     "replay's child did not finish); it is not run in this process, so " &
@@ -255,13 +304,25 @@ proc assertCoveredByImpl*(self: NimNode; fn: NimNode; target: SymexTarget; testF
       let `witId` = `witField`
       let trustedClaim = `trustedSym`(`rId`)
       let runIt = `runnableSym`(`rId`.soundness)
+      # RFC-0016 INT-22. The splat runs in the replay child (fork, or a
+      # re-exec where there is no fork), never in this process: a clean winner
+      # is never replayed (D-0016-2), so nothing has learned that its witness
+      # ends the process. `childRan`: the child ran it to a verdict; a child
+      # that could not run it (no child, a witness that does not convert, a
+      # target replay does not run) leaves the splat below to this process, as
+      # before. `childEnded` says how a child that did not finish ended.
+      var childSplat = ChildSplat()
+      if runIt:
+        childSplat = `childRun`
+      let childRan = childSplat.ran
+      let childEnded = childSplat.ended
       symexCaptureBegin()
       var `assertionRaisedId` = false
       var `indexRaisedId` = false
       var `fieldRaisedId` = false
       var `anyRaisedId` = false   ## Phase 15 E2a: any exception raised
       try:
-        if runIt:
+        if runIt and not childRan:
           `splatBlock`
       except AssertionDefect:
         `assertionRaisedId` = true
@@ -282,12 +343,18 @@ proc assertCoveredByImpl*(self: NimNode; fn: NimNode; target: SymexTarget; testF
         # Under --panics:on a Defect is not catchable (W1-c2 owns that).
         `anyRaisedId` = true
       let `hitsId` = symexCaptureEnd()
-      let reached = runIt and `coveredExpr`
+      let reached =
+        if childRan: childSplat.reached and childEnded.len == 0
+        else: runIt and `coveredExpr`
       var covered = false
       var failure = ""
       if `rId`.soundness.witnessUnsafe and trustedClaim:
         if `sameFn` and `unsafeCovers`: covered = true
         else: failure = `unsafeMsg`
+      elif childEnded.len > 0:
+        # Not an untrusted miss: the witness is known to end or hang the
+        # process, whatever the claim's trust.
+        failure = `endsMsg` & childEnded
       elif reached:
         covered = true
       elif trustedClaim:

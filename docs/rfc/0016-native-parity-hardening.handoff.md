@@ -2387,3 +2387,31 @@ resolved by recommendation; no fork reached Corey.
 - Not done: the merge itself (RFC-0017 MOV-01). A walk past 1024 live paths for
   many statements now declines where it used to run; none is known in the
   corpus.
+
+### 2026-11-27 INT-22: `assertCoveredBy` runs the witness in the replay child, not the host
+
+- Defect: a clean, faithful winner is never replayed (D-0016-2), so nothing
+  learns that its witness ends the process after the target. `assertCoveredBy`
+  splatted it in the host; `proc quitAfter(k) = if k == 5: symexTarget("hit");
+  quit(0)` ended the test process with rc 0 and the rest of the suite did not
+  run (read green). RED: `tsymex_0016_int22_quitafter` stopped after the suite
+  header, rc 0.
+- Fix: the claim arm of `assertCoveredByImpl` (`cover_emit.nim`) runs the
+  testFn on the witness through `replayWitness` (fork on POSIX, re-exec on
+  Windows and under `-d:nelliReplayReexec`), and `childSplat` reads the
+  result. Normal return: covered as before. Exit, signal or the bound: a
+  `SymexCoverageDefect` naming the ending (the exit status, or the timeout and
+  `replayTimeoutMs`). `replayWitness` gained an optional `timeoutMs` so the
+  call's own settings bound the child. A witness no child can run (declined or
+  inconclusive: no fork or re-exec path, a witness that does not convert, a
+  target replay does not run such as `tNilAccess`) is still splatted in the
+  host, as before; that residue is the old hazard, now only where no child can
+  run it.
+- The verdict is untouched (still the clean `sxSat`); only the harness aid
+  moved. `symexForAll`'s seed stays in-process (an ordinary input to an
+  in-process property run), documented on the macro. Walker unchanged.
+- Behaviour change: the witness's effects on host globals no longer show after
+  `assertCoveredBy`; raise targets are matched as replay matches them
+  (`replayReached`).
+- Pins: `tsymex_0016_int22_quitafter` and its `_reexec` twin. The KNOWN DEFECT
+  case left `tsymex_0016_k20_probes_child`. Row INT-22 closed.

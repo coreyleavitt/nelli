@@ -1,5 +1,5 @@
 ## RFC-0016 K2-0 -- the probe batch, part 2: the hang probes W-22 (`parseBool`
-## on a length-4 string) and CRH-08 (`cmpIgnoreStyle`), and INT-22, PND-13 and
+## on a length-4 string) and CRH-08 (`cmpIgnoreStyle`), and PND-13 and
 ## HRV-06, which need a child process or share these fixtures. Each walks in a CHILD of this binary (the
 ## test re-executes itself with `K20_CHILD=<name>`), so a hang is observed, not
 ## suffered: the parent gives the child `childBudgetSecs`, then kills it.
@@ -33,11 +33,6 @@ proc cmpStyle(a: string) =
 
 proc small(k: int) =
   if k * 3 == 21: symexTarget("hit")
-
-proc quitAfter(k: int) =
-  if k == 5:
-    symexTarget("hit")
-    quit(0)
 
 macro chainAdd(n: static int): untyped =
   result = newStmtList()
@@ -99,12 +94,6 @@ proc childMain(name: string) =
   of "smallIdx":
     let r = symexFind(smallIdx, tLabel("hit"), pinSettingsConst)
     st = $r.status & " " & show(r.errors)
-  of "quit":
-    let r = symexFind(quitAfter, tLabel("hit"), pinSettingsConst)
-    echo "VERDICT ", r.status, " ", show(r.errors)
-    echo "ASSERTING"
-    discard assertCoveredBy(quitAfter, tLabel("hit"))
-    echo "SURVIVED"
   of "small": st = $symexFind(small, tLabel("hit"), pinSettingsConst).status
   else: quit(2)
   echo "VERDICT ", st
@@ -170,21 +159,6 @@ else:
       skipCell(cellKey(axStdlibBody, "strutils.cmpIgnoreStyle"),
                "K2-0 CRH-08: symexFind hangs (killed at " & $int(childBudgetSecs) &
                " s); a known defect pinned as the observed outcome")
-
-    test "INT-22: a clean faithful winner whose witness ends the process ends assertCoveredBy's host":
-      # The verdict is a clean sxSat (nothing replays a faithful winner), and
-      # `assertCoveredBy` then splats the witness into the host, where
-      # `quit(0)` after the target ends the process: "SURVIVED" never prints.
-      # KNOWN DEFECT (INT-22, unchanged from 0.8.0). The native run of this SUT
-      # ends its process too, so it is only ever run in the child.
-      let c = runChild("quit")
-      checkpoint "hung=" & $c.hung & " rc=" & $c.rc & " out=" & c.output
-      check not c.hung
-      check "VERDICT sxSat []" in c.output
-      check "ASSERTING" in c.output
-      check "SURVIVED" notin c.output
-      skipCell(cellKey(axConstruct, "quit/afterTarget/assertCoveredBy"),
-               "K2-0 INT-22 reproduces: clean sxSat, then assertCoveredBy's splat of the witness ends the host process (rc 0, no line after the call)")
 
     test "PND-13: a 1500-statement chain does not reach Z3's depth, it is slow in the walk":
       # The compile-time parser stops a SUT of 3000 such statements (the VM

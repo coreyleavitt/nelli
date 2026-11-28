@@ -62,6 +62,17 @@ macro assertCoveredBy*(fn: typed, target: static SymexTarget,
 macro assertCoveredBy*(fn: typed, targets: static openArray[SymexTarget], …)
 ```
 
+Harness note (RFC-0016 INT-22). `assertCoveredBy` runs the winner's witness in
+the replay child (fork on POSIX; re-exec on Windows and under
+`-d:nelliReplayReexec`), not in the test process, so a SUT that ends the
+process after the target (`quit`, a signal) fails the call with a named
+`SymexCoverageDefect` instead of ending the suite. A child that runs past
+`replayTimeoutMs` fails it naming the timeout. The witness's side effects on
+the host's globals no longer show after the call. Where no child can run the
+witness, the splat stays in the host as before. The verdict is unchanged (a
+clean winner is still never replayed to settle it); `symexForAll` still seeds
+the witness into its in-process property run, like any generated input.
+
 ### Markers (dual-mode procs — usable in random PBT too)
 
 | Marker | Outside symex | Inside symex |

@@ -223,6 +223,8 @@ macro symexForAll*(s: typed, fn: typed,
   ## Returns `untyped` matching the `symexFind` macro shape; the
   ## emitted expression has type `Report[T]` where `T` is the
   ## strategy's element type.
+  ## INT-22: a seed is an ordinary input to an in-process property run (the
+  ## hazard any generated input has), so it stays in-process, unlike `assertCoveredBy`'s.
   # Inspect `fn`'s formal-param count at macro time to decide
   # whether to pass `fn` directly as the property (single-arg) or
   # wrap it in a tuple-splatting lambda (multi-arg). The strategy
@@ -403,7 +405,8 @@ template symexTransparent*() {.pragma.}
 
 
 macro replayWitness*(fn: typed; witness: typed; target: SymexTarget;
-                     pathTaint: Taint): untyped =
+                     pathTaint: Taint,
+                     timeoutMs: static int = SymexSettings().replayTimeoutMs): untyped =
   ## RFC-0005 §4.2: execute `witness` (a `SymexResult.witness`, or
   ## `.raisedWitness`, of a `symexFind(fn, …)` run) against the REAL `fn`
   ## and report whether it reaches `target`, as a `ReplayResult`: its
@@ -425,7 +428,7 @@ macro replayWitness*(fn: typed; witness: typed; target: SymexTarget;
   ## It takes no `SymexSettings`, and uses the defaults: the macro-time parse
   ## of `fn` (which reads only its parameters, to type the witness) runs under
   ## `defaultSymexSettings()`'s `maxInstantiationsPerProc`, and the child is
-  ## killed at `SymexSettings().replayTimeoutMs` (10_000 ms). Why: this is the
+  ## killed at `timeoutMs` (default `SymexSettings().replayTimeoutMs`). Why: this is the
   ## direct-call form of the replay the entry macros run, and they do not
   ## call it -- they splice `emitReplayWitness` with their own settings'
   ## timeout (`emitRunSymexReplayed`). A caller who needs another bound, or
@@ -437,9 +440,9 @@ macro replayWitness*(fn: typed; witness: typed; target: SymexTarget;
     if pre != nil:
       return newTree(nnkStmtListExpr, pre,
                      newCall(bindSym"replayWitness", fn, witness, target,
-                             pathTaint))
+                             pathTaint, newLit(timeoutMs)))
   emitReplayWitness(fn, parseEntryParams(fn, "replayWitness"), witness, target,
-                    pathTaint)
+                    pathTaint, timeoutMs = newLit(timeoutMs))
 
 macro symexFind*(fn: typed,
                  target: static SymexTarget,
@@ -570,7 +573,7 @@ macro assertCoveredBy*(fn: typed,
   ## times, once per target; (2) a caller invoking `symexFind` directly
   ## never sees the duplicate -- it is specific to routing through
   ## `assertCoveredBy`.
-  assertCoveredByImpl(bindSym"assertCoveredBy", fn, target, testFn, settings)
+  assertCoveredByImpl(bindSym"assertCoveredBy", bindSym"replayWitness", fn, target, testFn, settings)
 
 macro assertCoveredBy*(fn: typed,
                        targets: static openArray[SymexTarget],

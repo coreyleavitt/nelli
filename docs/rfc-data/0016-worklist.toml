@@ -1512,11 +1512,11 @@ id = "INT-22"
 table = "5.8b"
 title = "A clean, faithful winner is never replayed, so nothing learns that its witness ends the process after the target. `assertCoveredBy` still splats it and `symexForAll` still seeds it, in the host (`symex.nim:4057-4061`, `:982`). Unchanged from 0.8.0; WA-2 closed only the replayed case (`witnessUnsafe`)"
 class = "crash, same as 0.8.0 **K2-0 probe (2026-11-08): reproduces.** `proc quitAfter(k) = if k == 5: symexTarget(\"hit\"); quit(0)`: the verdict is a clean `sxSat` with no errors; `assertCoveredBy(quitAfter, tLabel(\"hit\"))` then ends the host process (rc 0, nothing after the call runs). Pinned in a child process: `tests/tsymex_0016_k20_probes_child.nim`."
-state = "open"
-note = ""
+state = "closed"
+note = "`assertCoveredBy` now runs the winner's witness in the replay child (fork on POSIX, re-exec on Windows and under `-d:nelliReplayReexec`), not in the host (`cover_emit.nim` `childSplat`; `replayWitness` takes the settings' bound). A child that exits, is signalled or runs past `replayTimeoutMs` fails the call with a `SymexCoverageDefect` naming the ending; a normal return passes as before; a witness no child can run is still splatted in the host. D-0016-2 is untouched (the verdict stays the clean `sxSat`). `symexForAll`'s seed stays in-process, like any generated input. Walker unchanged"
 source = "0.9.1 wiring audit"
 cells = []
-pins = ["tsymex_0016_k20_probes_child"]
+pins = ["tsymex_0016_int22_quitafter", "tsymex_0016_int22_quitafter_reexec"]
 
 [[row]]
 id = "INT-23"

@@ -5,8 +5,7 @@
 ##     delta; each is pinned exact, and the delta both ways where it matters
 ##     (the user's `x - 1` raises in a checks-on build, the stdlib body is
 ##     unchecked and halts on the undefined overflow);
-##   * `divmod` is an opaque call (a tuple-returning generic the walker does
-##     not inline): a declined row, `feOpaqueCallUnmodelled`, naming its cell;
+##   * `divmod` is lowered by name (RFC-0016 PRC-41, `tsymex_0016_prc_libm1`);
 ##   * `ceilDiv` is lowered by name: exact inside its precondition; outside it
 ##     the asserts run or not by the options of its first instantiation, which
 ##     the walker cannot see, so such a path declines `feCheckOption`;
@@ -74,9 +73,10 @@ suite "K4c PRC-09: the modelled float routines are pinned exact":
     let r = pinExact(fRoundEven, cellKey(axStdlibBody, "math.round"),
                      domain = floats)
     check r.status == sxUnsat
-  test "math.round/places is a declined facet":
-    let c = cellKey(axStdlibBody, "math.round/places")
-    pinDecline(fRoundPlaces, c, feUnsupportedOpAborted, needle = render(c))
+  test "math.round/places is modelled (PRC-41: tsymex_0016_prc_libm1)":
+    let r = pinExact(fRoundPlaces, cellKey(axStdlibBody, "math.round/places"),
+                     domain = floats)
+    check r.status == sxSat
 
 suite "K4c PRC-09: the modelled names agree with the lowering":
   test "the modelled float names are rows admitted at ssFloatCall":

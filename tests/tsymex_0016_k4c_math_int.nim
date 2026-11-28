@@ -5,8 +5,7 @@
 ##     delta; each is pinned exact, and the delta both ways where it matters
 ##     (the user's `x - 1` raises in a checks-on build, the stdlib body is
 ##     unchecked and halts on the undefined overflow);
-##   * `divmod` is an opaque call (a tuple-returning generic the walker does
-##     not inline): a declined row, `feOpaqueCallUnmodelled`, naming its cell;
+##   * `divmod` is lowered by name (RFC-0016 PRC-41, `tsymex_0016_prc_libm1`);
 ##   * `ceilDiv` is lowered by name: exact inside its precondition; outside it
 ##     the asserts run or not by the options of its first instantiation, which
 ##     the walker cannot see, so such a path declines `feCheckOption`;
@@ -140,9 +139,10 @@ suite "K4c PRC-09: the integer routines are walked, with their delta":
     pinDecline(sEuclModZero, cellKey(axStdlibBody, "math.euclMod"),
                ubSignedDivZero)
     check symexFind(sEuclModZero, tLabel("hit")).status != sxRaised
-  test "math.divmod is a declined row (a tuple-returning generic is opaque)":
-    let c = cellKey(axStdlibBody, "math.divmod")
-    pinDecline(sDivmod, c, feOpaqueCallUnmodelled, needle = render(c))
+  test "math.divmod is lowered by name (PRC-41: tsymex_0016_prc_libm1)":
+    let r = pinExact(sDivmod, cellKey(axStdlibBody, "math.divmod"),
+                     domain = smallInts)
+    check r.status == sxSat
   test "math.sgn (the body trips nothing)":
     let r = pinExact(sSgn, cellKey(axStdlibBody, "math.sgn"),
                      domain = smallInts)

@@ -5,8 +5,7 @@
 ##     delta; each is pinned exact, and the delta both ways where it matters
 ##     (the user's `x - 1` raises in a checks-on build, the stdlib body is
 ##     unchecked and halts on the undefined overflow);
-##   * `divmod` is an opaque call (a tuple-returning generic the walker does
-##     not inline): a declined row, `feOpaqueCallUnmodelled`, naming its cell;
+##   * `divmod` is lowered by name (RFC-0016 PRC-41, `tsymex_0016_prc_libm1`);
 ##   * `ceilDiv` is lowered by name: exact inside its precondition; outside it
 ##     the asserts run or not by the options of its first instantiation, which
 ##     the walker cannot see, so such a path declines `feCheckOption`;
@@ -80,17 +79,3 @@ suite "K4c PRC-09: a reciprocal or composition is a declined row":
   declined1(dArccoth, "arccoth", arccoth(a))
   declined1(dArcsech, "arcsech", arcsech(a))
   declined1(dArccsch, "arccsch", arccsch(a))
-
-suite "K4c PRC-09: decompositions and float comparisons are declined rows":
-  declined1(dFrexp, "frexp", frexp(a).frac)
-  declined1(dSplitDecimal, "splitDecimal", splitDecimal(a).floatpart)
-  declined1(dDegToRad, "degToRad", degToRad(a))
-  declined1(dRadToDeg, "radToDeg", radToDeg(a))
-  declined2(dMod, "mod", a mod b)
-
-proc dAlmostEq(a, b: float) =
-  if almostEqual(a, b): symexTarget("hit")
-suite "K4c PRC-09: almostEqual":
-  test "math.almostEqual":
-    let c = cellKey(axStdlibBody, "math.almostEqual")
-    pinDecline(dAlmostEq, c, feUnsupportedOpAborted, needle = render(c))

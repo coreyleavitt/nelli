@@ -2094,6 +2094,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc_nestvar",
             # RFC-0016 PRC-STRLIB (W-41): split, contains(set), cmp, binarySearch, fmt, parseFloat, %.
             "tsymex_0016_prc_strlib",
+            # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).
+            "tsymex_0016_prc_libm1",
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.
             "tsymex_0016_prc43_libpath",
             # RFC-0016 PRC-45: the =dup sink positions PRC-44 left declining (except/finally, parameters, containers, cursor inference).

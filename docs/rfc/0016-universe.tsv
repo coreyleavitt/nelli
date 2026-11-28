@@ -5,7 +5,7 @@
 # axis typeop: 34 cells
 # axis pragma: 194 cells
 # axis magic: 244 cells
-# axis stdlib: 112 cells
+# axis stdlib: 114 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
 # axis readonly: 33 cells
 # axis defined: 25 cells
@@ -765,7 +765,7 @@ stdlib:algorithm.sort/symbolicLength	never	-
 stdlib:algorithm.sorted	modelled	-
 stdlib:deques.Deque	declined	-
 stdlib:math.abs	modelled	-
-stdlib:math.almostEqual	declined	-
+stdlib:math.almostEqual	modelled	-
 stdlib:math.arccos	declined	-
 stdlib:math.arccosh	declined	-
 stdlib:math.arccot	declined	-
@@ -790,8 +790,8 @@ stdlib:math.cot	declined	-
 stdlib:math.coth	declined	-
 stdlib:math.csc	declined	-
 stdlib:math.csch	declined	-
-stdlib:math.degToRad	declined	-
-stdlib:math.divmod	declined	-
+stdlib:math.degToRad	modelled	-
+stdlib:math.divmod	modelled	-
 stdlib:math.erf	declined	-
 stdlib:math.erfc	declined	-
 stdlib:math.euclDiv	modelled	-
@@ -800,7 +800,8 @@ stdlib:math.exp	declined	-
 stdlib:math.floor	modelled	-
 stdlib:math.floorDiv	modelled	-
 stdlib:math.floorMod	modelled	-
-stdlib:math.frexp	declined	-
+stdlib:math.frexp	modelled	-
+stdlib:math.frexp/exponent	declined	-
 stdlib:math.gamma	declined	-
 stdlib:math.hypot	declined	-
 stdlib:math.isFinite	never	-
@@ -815,20 +816,21 @@ stdlib:math.log10	declined	-
 stdlib:math.log2	declined	-
 stdlib:math.max	modelled	-
 stdlib:math.min	modelled	-
-stdlib:math.mod	declined	-
+stdlib:math.mod	modelled	-
+stdlib:math.mod/float64	declined	-
 stdlib:math.nextPowerOfTwo	modelled	-
 stdlib:math.nextafter	never	-
 stdlib:math.pow	declined	-
-stdlib:math.radToDeg	declined	-
+stdlib:math.radToDeg	modelled	-
 stdlib:math.round	modelled	-
-stdlib:math.round/places	declined	-
+stdlib:math.round/places	modelled	-
 stdlib:math.sec	declined	-
 stdlib:math.sech	declined	-
 stdlib:math.sgn	modelled	-
 stdlib:math.signbit	modelled	-
 stdlib:math.sin	declined	-
 stdlib:math.sinh	declined	-
-stdlib:math.splitDecimal	declined	-
+stdlib:math.splitDecimal	modelled	-
 stdlib:math.sqrt	modelled	-
 stdlib:math.tan	declined	-
 stdlib:math.tanh	declined	-

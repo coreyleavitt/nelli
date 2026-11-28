@@ -2981,3 +2981,23 @@ The six routines PRC-DEF named, plus `sort`, `mergeAlt` and `algorithm.*`, now h
   receiver elsewhere needs an `x: int` parameter to carry the literal case; a
   raise target's `mapIt` over the whole int domain raises `OverflowDefect`
   (bound `x`).
+
+## 2026-11-28 - PRC-LIBM1 (PRC-41 part 1, walker 533 -> 537)
+
+- Exact now: `frexp` (bit-field model, subnormals scaled; non-finite declines
+  path-locally), `splitDecimal` and `almostEqual` (stdlib bodies walked; rows
+  added), `degToRad`/`radToDeg` (`PI/180.0` constant, float32 narrows RNE),
+  float32 `mod` (`fp.rem` plus sign correction), `round(x, places)` for places
+  0..22 (float32 `x` is computed in float64, as Nim's `pow` resolves to the
+  float64 overload; 3M random pairs agree bit for bit), `divmod` (by name,
+  `feCheckOption` declines for a zero divisor and `low / -1`).
+- Still declined: float64 `mod` (`math.mod/float64`; `fp.rem` over the 11-bit
+  exponent does not terminate for `1e22 mod 7.0`, `5.5 mod 5e-324`), the `var`
+  exponent `frexp`, and the transcendentals (PRC-41 narrowed to these).
+- Fix found on the way: `float(Natural)` converted as a float; now
+  `mkConvIntToFloat`.
+- Floor: `tests/0016-axis-rows.floor` stdlib is `47 53` (47 measured from the
+  linux-c stdlib records; re-measure on a full K1 run). Universe ledger
+  regenerated (stdlib 112 -> 114 cells).
+- Trap: Z3 `fp.rem` at float64 hangs the solver without a timeout; a
+  probe run killed the container. float32 `mod` table takes about 3 minutes.

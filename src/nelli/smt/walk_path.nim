@@ -955,8 +955,11 @@ proc probeProto*(env: Env, e: IRExpr): Option[SymVal] =
       # This proto drives enum-ordinal literals (e.g. fcNan ordinal 4) to also
       # lower as BV64, keeping classify(f)==fcX comparisons in QF_BVFP (F5 safety).
       some(SymVal(kind: svBV64, signed: true, bv64: mkBitVec[64](0'i64)))
+    elif e.mathOp == "frexpExp":
+      some(SymVal(kind: svBV64, signed: true, bv64: mkBitVec[64](0'i64)))
     elif e.mathOp in ["abs", "sqrt", "min", "max",
-                      "floor", "ceil", "round", "trunc", "copySign"]:
+                      "floor", "ceil", "round", "trunc", "copySign", "mod",
+                      "degToRad", "radToDeg", "frexpFrac"]:
       if e.mathArgs.len > 0: probeProto(env, e.mathArgs[0]) else: none(SymVal)
     else:
       none(SymVal)

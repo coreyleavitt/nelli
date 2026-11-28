@@ -338,11 +338,19 @@ const mathRows: seq[StdlibRow] = block:
     walked("math.euclMod",
       "math.nim:912: `x mod y`, `result += abs(y)`: overflow (`abs`) and the " &
       "zero divisor", ovf),
-    (key: "math.divmod", row: refused[StdlibSite, StdlibBody](
-      some(feOpaqueCallUnmodelled),
-      "math.nim:832: a tuple-returning generic that writes `result[0]` and " &
-      "`result[1]`: the walker does not inline it (an opaque call), whatever " &
-      "the push")),
+    loweredByName("math.divmod",
+      "math.nim:98: `(x div y, x mod y)`: C `ldiv` for `int`, `long`, " &
+      "`clonglong` (an importc the walker cannot walk), a plain `div` and " &
+      "`mod` otherwise; the truncating pair either way, lowered by name " &
+      "(`parseDivmod`). Whether a zero divisor or `low(T) div -1` raises or " &
+      "traps (SIGFPE) depends on the options where `divmod` was first " &
+      "instantiated, which the walker cannot see, so those paths decline " &
+      "`feCheckOption`"),
+    walked("math.splitDecimal", "math.nim:1060: `abs`, `floor`, a subtraction " &
+      "and a negation, each modelled exactly (IEEE), so the body is walked", {}),
+    walked("math.almostEqual", "math.nim:295: `==`, `abs`, `epsilon(T)`, " &
+      "float products and `T(unitsInLastPlace)`, each exact, so the body is " &
+      "walked", {}),
     walked("math.sgn",
       "math.nim:1102: `ord(T(0) < x) - ord(x < T(0))`: the difference of two " &
       "booleans' ordinals cannot overflow", {}),
@@ -386,10 +394,36 @@ const mathRows: seq[StdlibRow] = block:
     floatModelled("copySign", "the sign of the second operand on the " &
       "magnitude of the first, exact"),
     floatModelled("classify", "FloatClass from the FP predicates, exact"),
-    ("math.round/places", refused[StdlibSite, StdlibBody](
+    ("math.round/places", modelled[StdlibSite, StdlibBody](StdlibBody(),
+      {ssFloatCall},
+      "math.nim:840: `round(x * mult) / mult`, `mult = pow(10.0, T(places))`; " &
+      "modelled for `places` in 0..22, where `10^places` is representable " &
+      "and so `pow` returns it exactly (a float32 `x` is computed in " &
+      "float64, `pow` resolving to its float64 overload, and narrows); a " &
+      "`places` outside that declines at the call (`feUnsupportedOp`), " &
+      "`pow`'s result there being the C library's", elsewhere = some(feUnsupportedOp))),
+    ("math.frexp/exponent", refused[StdlibSite, StdlibBody](
       some(feUnsupportedOpAborted),
-      "`round(x, places)` is `round(x * 10^places) / 10^places` through " &
-      "`pow`, which is not modelled")),
+      "`frexp(x, exponent)` (math.nim:1018) writes its `var int` out " &
+      "parameter, a store through a float-first call the lowering does not " &
+      "model; the tuple form `frexp(x)` is modelled")),
+    floatModelled("mod", "math.nim:789: C `fmod` on float32, the " &
+      "truncated-quotient remainder with `x`'s sign: `fp.rem` corrected by " &
+      "one `|y|` when its sign differs from `x`'s, exact"),
+    ("math.mod/float64", refused[StdlibSite, StdlibBody](
+      some(feUnsupportedOp),
+      "`fmod` on float64 is the same composition over `fp.rem`, but Z3's " &
+      "`fp.rem` circuit over the 11-bit exponent does not terminate for a " &
+      "large exponent difference (`5.5 mod 5e-324`, `1e22 mod 7.0` run past " &
+      "100 s; probed), so it is not built; PRC-41b needs a bounded-quotient " &
+      "model over bit-vectors")),
+    floatModelled("degToRad", "math.nim:1090: `d * T(RadPerDeg)`, " &
+      "`PI / 180.0` narrowed round-to-nearest for float32, exact"),
+    floatModelled("radToDeg", "math.nim:1100: `d / T(RadPerDeg)`, exact"),
+    floatModelled("frexp", "math.nim:977: C `frexp`, `(frac, exp)` from the " &
+      "IEEE bit fields (a subnormal scaled by `2^precision` first), exact; " &
+      "zero is `(x, 0)`, and a non-finite `x` declines at the call " &
+      "(`feUnsupportedOp`): C leaves its exponent unspecified"),
   ]
   r.add floatDeclined(["cbrt", "ln", "log10", "log2", "exp", "sin", "cos",
       "tan", "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "arctan2",
@@ -414,10 +448,6 @@ const mathRows: seq[StdlibRow] = block:
     "fact). The name stays recognised (`mathFpDeferredOps`) and declined: " &
     "SMT-LIB's FP theory has no next-representable-value primitive either",
     nrPlatform, feUnsupportedOpAborted)
-  r.add floatDeclined(["frexp", "splitDecimal", "degToRad", "radToDeg",
-      "almostEqual", "mod"],
-    "a float-first call is lowered by name (`lowerMathCall`), which has no " &
-    "arm for it, and its body is not walked")
   r
 
 const stdlibAxis* = axisTable[StdlibSite, StdlibBody](axStdlibBody,
@@ -452,7 +482,10 @@ func hasStdlibRow*(key: string): bool =
 
 func floatCallKey*(op: string; nargs: int): string =
   ## The row of a float-first `std/math` call: `round(x, places)` is a facet.
-  if op == "round" and nargs == 2: "math.round/places" else: "math." & op
+  if op == "round" and nargs == 2: "math.round/places"
+  elif op == "frexp" and nargs == 2: "math.frexp/exponent"
+  elif op in ["frexpFrac", "frexpExp"]: "math.frexp"
+  else: "math." & op
 
 proc admitFloatCall*(op: string; nargs: int): Admit[StdlibBody] =
   ## ADM-IR. The stdlib-body axis at `ssFloatCall` for `op`: the proof

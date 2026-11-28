@@ -26708,22 +26708,17 @@ proc conceptOperandName(t: NimNode): string =
     else: discard
   if ty.kind == nnkBracketExpr and ty.len == 3 and
      isBuiltinTypeHead(ty[0], ["range"]):
-    case ty[1].kind
-    of nnkIntLit: return "int"
-    of nnkInt8Lit: return "int8"
-    of nnkInt16Lit: return "int16"
-    of nnkInt32Lit: return "int32"
-    of nnkInt64Lit: return "int64"
-    of nnkUIntLit: return "uint"
-    of nnkUInt8Lit: return "uint8"
-    of nnkUInt16Lit: return "uint16"
-    of nnkUInt32Lit: return "uint32"
-    of nnkUInt64Lit: return "uint64"
-    of nnkFloatLit: return "float"
-    of nnkFloat32Lit: return "float32"
-    of nnkFloat64Lit: return "float64"
-    of nnkCharLit: return "char"
-    else: discard
+    # A range is its bounds' type; a bound kind not listed here keeps the
+    # range's own spelling, which matches no stdlib concept, so the
+    # backstop below declines it as a walker fault (fail-closed).
+    for (k, name) in [(nnkIntLit, "int"), (nnkInt8Lit, "int8"),
+                      (nnkInt16Lit, "int16"), (nnkInt32Lit, "int32"),
+                      (nnkInt64Lit, "int64"), (nnkUIntLit, "uint"),
+                      (nnkUInt8Lit, "uint8"), (nnkUInt16Lit, "uint16"),
+                      (nnkUInt32Lit, "uint32"), (nnkUInt64Lit, "uint64"),
+                      (nnkFloatLit, "float"), (nnkFloat32Lit, "float32"),
+                      (nnkFloat64Lit, "float64"), (nnkCharLit, "char")]:
+      if ty[1].kind == k: return name
   ty.repr
 
 proc conceptViolationMsg(impl: NimNode;

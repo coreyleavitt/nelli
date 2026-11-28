@@ -40,9 +40,9 @@ suite "symex Phase 15 — Z3 infrastructure":
     check checkInvariant7(ok) == true
 
   test "z3 infra: SymexErrorKind ordinals — Phase-15 kinds follow Phase-14 kinds":
-    check ord(feUnsupportedOp) > ord(ekZ3SolverError)
+    check ord(feUnsupportedOp) > ord(ekZ3Error)
     check $heDepthExhausted == "heDepthExhausted"
-    check $ekZ3MemoryError == "ekZ3MemoryError"
+    check $ekZ3Error == "ekZ3Error"
 
   test "z3 infra: SymexSettings defaults — defectExclusions + inlinePolicy":
     let s = defaultSymexSettings()

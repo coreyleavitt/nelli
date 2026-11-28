@@ -387,11 +387,10 @@ const freshKinds = [feUnsupportedOpHavoc, heNewFieldZeroUnsupported]
 # keyed on a user-only `inc(ptr)` overload.
 const substKinds = [feUnsupportedOp, seByteIterUnsupported, eeUnknownExnType,
                     geInstantiationCapped, geDistinctBarrier,
-                    feOpaqueCallUnmodelled, feEnumOrdinalUnresolved,
+                    feOpaqueCallUnmodelled,
                     feGlobalReadUnmodelled, feUnsupportedStmtKind,
                     weRecursionCycleCut]
-const haltKinds = [heDepthExhausted, heUnsafeCast, weBreakOutsideLoop,
-                   seVariantFieldOnDeclinedCtor, eeRaiseOutsideHandler,
+const haltKinds = [heDepthExhausted, heUnsafeCast, eeRaiseOutsideHandler,
                    eeHandlerReraiseUnmodelled]
 
 suite "RFC-0005 S6b (a) -- classOf rows":

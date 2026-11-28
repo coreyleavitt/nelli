@@ -67,6 +67,3 @@ suite "symex Phase 15 S10a — $int/parseInt digits-path (pre-E1 window)":
     let r = pinFind(parseNonDigit, tRaisedExn("ValueError"))
     check r.status == sxRaised
     check r.raisedTypeId == "ValueError"
-    # the S10a unsoundness-window hint is no longer emitted (S10b closed it).
-    for e in r.errors:
-      check e.kind != seParseIntPreE

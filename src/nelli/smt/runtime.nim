@@ -2431,11 +2431,14 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       # the path (mirrors `isUnsafeCast`'s "halt this path" idiom) rather
       # than fabricate arm data for a receiver that was never a real
       # variant to begin with. RFC-0005 S1: HALT site — token discarded.
-      w.halted(seVariantFieldOnDeclinedCtor,
+      # RFC-0016 K10d: the declined constructor's own statement halts the
+      # path before this read (every shape tried records only
+      # `feUnsupportedExprKind`), so this is a walker invariant violation.
+      w.halted(weInternalWalkerFault,
         "variant field '" & stmt.vfFieldName & "' read on a " &
              "receiver whose construction was already declined " &
              "(non-variant SymVal kind=" & $recv.kind & ") " &
-             "(seVariantFieldOnDeclinedCtor)")
+             "(weInternalWalkerFault)")
       continue
     # Build the matching-arm equalities + collect each arm's SymVal
     # for the requested field.
@@ -3768,11 +3771,13 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       # resolves every source `break` (a `block`'s, an unrolled loop's) to
       # its target, so this is reachable only from hand-built IR (Nim
       # rejects a `break` with nothing to leave).
-      # RFC-0005 S1b: HALT site — the recorded `weBreakOutsideLoop` is the run
-      # act (was a kindless run mark with no error); token discarded.
-      return w.halted(weBreakOutsideLoop,
+      # RFC-0005 S1b: HALT site — the recorded `weInternalWalkerFault` is the
+      # run act (was a kindless run mark with no error); token discarded.
+      # RFC-0016 K10d: a walker invariant violation, no source program
+      # reaches it.
+      return w.halted(weInternalWalkerFault,
         "`break` reached with no enclosing loop or block to leave — the " &
-             "breaking path is dropped (weBreakOutsideLoop)")
+             "breaking path is dropped (weInternalWalkerFault)")
     # RFC-0005 S8m: through every `finally` the jump leaves (`exitJump`).
     for p in paths:
       exitJump(p, target, isCont = false, w)
@@ -3785,9 +3790,9 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     if target < 0:
       # continue outside any loop — rejected by Nim itself, so reachable only
       # from hand-built IR. RFC-0005 S1b: HALT site, same kind as `break`.
-      return w.halted(weBreakOutsideLoop,
+      return w.halted(weInternalWalkerFault,
         "`continue` reached with no enclosing loop — the path is dropped " &
-             "(weBreakOutsideLoop)")
+             "(weInternalWalkerFault)")
     # RFC-0005 S8m: through every `finally` the jump leaves (`exitJump`).
     for p in paths:
       exitJump(p, target, isCont = true, w)
@@ -7667,15 +7672,13 @@ proc runSymexCaught(prog: SymexProgram,
                                        severity: severity(e.kind), msg: e.msg,
                                        scope: abortScope())])
   except Z3Error as e:
-    # Phase 15 Z3: map the Z3Error subclass name to the closed SymexErrorKind.
+    # Phase 15 Z3: any Z3Error subclass is `ekZ3Error` (RFC-0016 K10d: the
+    # memory / internal-fatal split had no trigger -- Z3's memory limit aborts
+    # or cancels a query instead of raising -- and `e.msg` names the code).
     # A caught Z3Error -> sxUnknown, so severity is sevError (invariant 7).
-    let ek = case $e.name
-             of "Z3MemoryError":   ekZ3MemoryError
-             of "Z3InternalError": ekZ3InternalError
-             of "Z3SolverError":   ekZ3SolverError
-             else:                 ekZ3Error
     RawResult(status: sxUnknown,
-              errors: @[SymexErrorInfo(kind: ek, severity: severity(ek), msg: e.msg,
+              errors: @[SymexErrorInfo(kind: ekZ3Error,
+                                       severity: severity(ekZ3Error), msg: e.msg,
                                        scope: abortScope())])
   except CatchableError as e:
     # Phase 16 CR-1c (RFC-chapulin-hardening, Cluster 2 — Crash-totality,
@@ -7869,8 +7872,7 @@ proc runSymex*(prog: SymexProgram,
   if z3ApiErrorCount > 0:
     var recorded = false
     for e in result.errors:
-      if e.kind in {ekZ3Error, ekZ3MemoryError, ekZ3InternalError,
-                    ekZ3SolverError}:
+      if e.kind == ekZ3Error:
         recorded = true
     if not recorded or result.status != sxUnknown:
       result = RawResult(status: sxUnknown, errors: result.errors &
@@ -9159,7 +9161,7 @@ type
       ## `loweringDegradeErrors` threadvar, see `counters.walkDegradeCount`'s
       ## own drain immediately below, W10/R9) into a count, but never once
       ## read `prog.parseErrors` — the seq of `SymexErrorInfo` a PARSE-TIME
-      ## decline (e.g. `feEnumOrdinalUnresolved`, `feGlobalReadUnmodelled`) is recorded
+      ## decline (e.g. `feUnsupportedExprKind`, `feGlobalReadUnmodelled`) is recorded
       ## into, before the walk itself ever starts (`dsl_parser.nim`'s
       ## `ctx.parseErrors`, threaded onto `SymexProgram.parseErrors` by
       ## `parseEntryImplWarned`, the SAME macro-time step `symexFind` and

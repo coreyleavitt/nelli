@@ -187,9 +187,6 @@ suite "S8g (1) float -> int: no RangeDefect, exact in range, fresh outside":
     check r.status == sxSat
     check reproduces(f2iNaturalOk(r.witness[0]), "s8g_f2i_natok")
 
-  test "feConvFloatToIntUndefined is dcFreshSymbol":
-    check classOf(feConvFloatToIntUndefined) == dcFreshSymbol
-
 # ---- (2) unary negation overflow ----------------------------------------------
 #
 # Probe (scratch probe, c and cpp identical):

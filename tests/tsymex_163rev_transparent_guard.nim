@@ -109,11 +109,8 @@ suite "#163 review R7 -- a transparent call is only deleted when it is provably 
     var specific = false
     var generic = false
     var internalFault = false
-    var retiredKind = false
     for e in r.errors:
       checkpoint($e.kind & ": " & e.msg)
-      if e.kind in {feTransparentArgNotInert, feTransparentResultUsed}:
-        retiredKind = true
       if e.kind == feOpaqueCallUnmodelled and "mutateT" in e.msg:
         generic = true
       if e.kind == weInternalWalkerFault:
@@ -126,7 +123,6 @@ suite "#163 review R7 -- a transparent call is only deleted when it is provably 
          av.callee == "mutateT":
         specific = true
     check r.annotationViolations.len == 1
-    check not retiredKind
     # No longer vetoed by a parse-time `sevError`: the opaque fallback's
     # taint makes the hit a candidate, which S10's replay may confirm
     # against the real fn (the target is reachable for essentially every
@@ -161,11 +157,8 @@ suite "#163 review R7 -- a transparent call is only deleted when it is provably 
     var specific = false
     var generic = false
     var internalFault = false
-    var retiredKind = false
     for e in r.errors:
       checkpoint($e.kind & ": " & e.msg)
-      if e.kind in {feTransparentArgNotInert, feTransparentResultUsed}:
-        retiredKind = true
       if e.kind == feOpaqueCallUnmodelled and "touchT" in e.msg:
         generic = true
       if e.kind == weInternalWalkerFault:
@@ -178,7 +171,6 @@ suite "#163 review R7 -- a transparent call is only deleted when it is provably 
          av.callee == "touchT":
         specific = true
     check r.annotationViolations.len == 1
-    check not retiredKind
     # No longer vetoed by a parse-time `sevError`: the opaque fallback's
     # taint makes the hit a candidate, which S10's replay may confirm
     # against the real fn (the target is reachable for essentially every
@@ -205,7 +197,6 @@ suite "#163 review R7 -- a transparent call is only deleted when it is provably 
     for e in r.errors:
       checkpoint($e.kind & ": " & e.msg)
       if e.kind == feOpaqueCallUnmodelled: opaqueUnmodelled = true
-      if e.kind == feTransparentArgNotInert: specificDegrade = true
       if e.kind == weInternalWalkerFault: internalFault = true
     specificDegrade = specificDegrade or r.annotationViolations.len > 0
     check r.status == sxRaised

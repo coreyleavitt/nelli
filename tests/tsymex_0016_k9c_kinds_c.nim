@@ -6,17 +6,14 @@
 ## that may well be trusted, and `pinHintJudge` records that it was named there.
 ## Both write the `pvDeclined` record naming `errorkind:<kind>`.
 ##
-## Not pinned here, no program reaches them through `symexFind`:
+## Not pinned here:
 ##   * feConvDomainExcluded, feConvFloatToIntUndefined, feFloatWidth,
 ##     feTransparentArgNotInert, feTransparentResultUsed, geUnresolvedGeneric,
-##     geVtableDispatch, hePtrArith, heUnsupportedVarRef: no producer
-##     (errorkind.nim retires or reserves each and nothing under src/ emits it);
-##     their deletion is W-64 (K10d).
-##   * feEnumOrdinalUnresolved: the arm after `enumBody` (dsl_parser.nim:13915) is
-##     reached only when `getTypeInst` of an enum-typed symbol lands on no
-##     enum body; seven shapes probed (holey enum through a generic `T: enum`
-##     and `T.high`, an alias, a const, a set literal, a generic object field,
-##     a call argument) all resolve (tsymex_163rev_enum_valueshapes agrees).
+##     geVtableDispatch, hePtrArith, heUnsupportedVarRef (no producer) and
+##     feEnumOrdinalUnresolved (its arm, taken when `getTypeInst` of an
+##     enum-typed symbol lands on no enum body, is reached by no shape tried;
+##     the decline is `feUnsupportedExprKind` now) were deleted by RFC-0016
+##     K10d-1; `tsymex_0016_k10d1_kinds` holds them out.
 ##   * heNilDerefMayBeCaught: stays scoped. It is produced only in an
 ##     `--exceptions:setjmp` build (walk_expr.nim); its pin is
 ##     tsymex_rfc0005_s8cu_nil_setjmp on linux-c, and the allowlist entry

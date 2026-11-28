@@ -810,29 +810,34 @@ proc extractFromSymVal*(m: Z3Model, w: var RawWitness, path: string,
     # base value instead of a silent empty leaf.
     extractFromSymVal(m, w, path, sv.distinctBaseSym[])
   of svUninterpRef:
-    # Phase 15 E8. An opaque exception ref (`getCurrentException()`): its fields
-    # are not modeled symbolically, so there is no witness leaf to extract.
-    # Emit an informational `eeUninterpRefExtraction` (sevHint, NOT halting) and
-    # drop the leaf. Drained into the sat finding's `errors` alongside F7's
-    # extraction errors.
-    let uninterpHint = SymexErrorInfo(
-      kind: eeUninterpRefExtraction, severity: severity(eeUninterpRefExtraction),
-      msg: "exception object fields not modeled symbolically (" & sv.typeTag & ")")
-    extractionErrors.add uninterpHint    # threadvar: fallback
-    syncExtractionError(uninterpHint)    # CR-9 Stage 5: LIVE WalkCtx field
+    # Phase 15 E8. An opaque exception ref (`getCurrentException()`): its
+    # fields are not modeled symbolically, so there is no witness leaf to
+    # extract. Every witness leaf is read from a parameter's value, and an
+    # exception ref there is a plain `svRef`, so reaching this arm is a walker
+    # invariant violation (RFC-0016 K10d; it was the sevHint
+    # `eeUninterpRefExtraction`). Drained into the sat finding's `errors`
+    # alongside F7's extraction errors.
+    let uninterpFault = SymexErrorInfo(
+      kind: weInternalWalkerFault, severity: severity(weInternalWalkerFault),
+      msg: "exception object fields not modeled symbolically (" &
+           sv.typeTag & "; weInternalWalkerFault)",
+      scope: walkSite())
+    extractionErrors.add uninterpFault    # threadvar: fallback
+    syncExtractionError(uninterpFault)    # CR-9 Stage 5: LIVE WalkCtx field
   of svClosure:
-    # Phase 15 C2a / R13 (Invariant 3). A closure as a top-level SUT RESULT has
-    # no concrete proc-value rendering (a proc cannot be reconstructed as a
-    # literal), so the closure VALUE itself is still classified `ceNotImplemented`
-    # (sevError) rather than silently dropped. BUT R13 (sub-track A) lets a
-    # closure CAPTURE a `ref T`/`ptr T` free variable; those captured refs DO
-    # have a sound heap witness. RFC-0005 S8h: each captured `svRef`/`svPtr`
-    # is a position under the field's sub-path, rendered (with its cell) by
-    # `buildHeapSnapshot` -- `collectRefPositions`'s svClosure arm. The
-    # closure-value rendering degrades gracefully (classified note).
-    let cloErr = SymexErrorInfo(kind: ceNotImplemented, severity: severity(ceNotImplemented),
-      msg: "closure as a top-level SUT result is not supported (no witness " &
-           "rendering for a proc value)",
+    # Phase 15 C2a / R13 (Invariant 3). A closure has no concrete proc-value
+    # rendering (a proc cannot be reconstructed as a literal). A closure-typed
+    # SUT parameter, or a closure field of one, is refused by the type bridge
+    # before the walk, so no witness leaf is ever a closure: reaching this arm
+    # is a walker invariant violation (RFC-0016 K10d; it was `ceNotImplemented`).
+    # R13 (sub-track A) lets a closure CAPTURE a `ref T`/`ptr T` free
+    # variable; RFC-0005 S8h: each captured `svRef`/`svPtr` is a position under
+    # the field's sub-path, rendered (with its cell) by `buildHeapSnapshot` --
+    # `collectRefPositions`'s svClosure arm.
+    let cloErr = SymexErrorInfo(kind: weInternalWalkerFault,
+      severity: severity(weInternalWalkerFault),
+      msg: "closure as a witness leaf (no witness rendering for a proc " &
+           "value; weInternalWalkerFault)",
       scope: walkSite())   # RFC-0005 S8: recorded at the hit that extracts
     extractionErrors.add cloErr          # threadvar: fallback
     syncExtractionError(cloErr)          # CR-9 Stage 5: LIVE WalkCtx field

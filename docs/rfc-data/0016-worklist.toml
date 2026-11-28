@@ -2282,11 +2282,13 @@ cells = []
 id = "W-64"
 table = "5.9"
 title = "12 `SymexErrorKind`s with no producer, two produced only in dead arms (HRV-05)"
-state = "open"
-note = ""
+state = "closed"
+note = "done (K10d-1, walker 513): 24 kinds leave `SymexErrorKind`. Sixteen had no producer under `src/` (`ceUnsupportedCapture`, `feConvDomainExcluded`, `feConvFloatToIntUndefined`, `feFloatWidth`, `feTransparentArgNotInert`, `feTransparentResultUsed`, `geUnresolvedGeneric`, `geVtableDispatch`, `hePtrArith`, `heUnsupportedVarRef`, `seByteIndexUnsupported`, `seBytesLengthTooLarge`, `seBytesSymbolicLength`, `seParseIntPreE`, `eeRaiseUnimplemented`, `eeTryUnimplemented`). Eight more were defensive arms no program reaches: `weBreakOutsideLoop` and `seVariantFieldOnDeclinedCtor` (their halts are `weInternalWalkerFault`, a walker invariant; the IR-level break and continue tests in `tsymex_rfc0005_s1b_kinds` still reach them), `ceNotImplemented` (an anonymous closure iterator is a typed `nnkLambda`, so the parser's `nnkIteratorDef` expression arm is gone, and a closure witness leaf is refused by the type bridge, so that arm is a `weInternalWalkerFault`), `eeUninterpRefExtraction` (likewise a `weInternalWalkerFault`), `feEnumOrdinalUnresolved` (the decline stays, as `feUnsupportedExprKind`: no enum shape tried defeats `getTypeInst`), `ekZ3SolverError` (nim-z3 has no such subclass) and `ekZ3MemoryError`, `ekZ3InternalError` (collapsed into `ekZ3Error`: Z3's memory limit aborts the process or cancels the query rather than raising). `ekZ3Error` stays in `errorkind.txt` (ceiling 1): it has a producer, but no program or setting reaches it and an errorkind cell has no `never` state to record that in. Ordinals moved, and a `stkUndefined` target's key spells a `UbKind` by `ord`, hence the walker bump; persisted findings carry a kind by name, and an unknown name reads as absent."
 slice = "K10d"
 home = "K1 (error-kind coverage), K10d"
+evidence = "`tsymex_0016_k10d1_kinds`: no deleted kind is an enum member or named on a code line under `src/`, the Z3 error is one kind, the undefined target's key spelling; `tsymex_0016_noproducer`: the marker count is 0 (ceiling `no-producer=marked` 16 -> 0, `errorkind.txt` 26 -> 1)"
 cells = []
+pins = ["tsymex_0016_k10d1_kinds", "tsymex_0016_noproducer"]
 
 [[row]]
 id = "W-65"

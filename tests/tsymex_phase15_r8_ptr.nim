@@ -79,18 +79,16 @@ suite "symex Phase 15 R8 — ptr T heap model + pointer-arith classification":
     check r.status == sxSat
     for e in r.errors:
       check e.severity != sevError
-      check e.kind != hePtrArith
 
   test "R8.2b: real pointer arithmetic (cast offset) → sxUnknown + heUnsafeCast":
     let r = pinFind(ptrCastArith, tLabel("hit"))
     check r.status == sxUnknown
     var sawCast = false
     for e in r.errors:
-      check e.kind != hePtrArith
       if e.kind == heUnsafeCast and e.severity == sevError: sawCast = true
     check sawCast
 
-  test "R8.3: inc/dec on an INT is unaffected (no hePtrArith)":
+  test "R8.3: inc/dec on an INT is unaffected":
     # The pointer-arith guard must key on a ptr-typed operand ONLY. A normal
     # int `inc`/`dec` must symex exactly as before.
     proc incInt(x: int) =
@@ -101,5 +99,3 @@ suite "symex Phase 15 R8 — ptr T heap model + pointer-arith classification":
         symexTarget("back")
     let r = pinFind(incInt, tLabel("back"))
     check r.status == sxSat
-    for e in r.errors:
-      check e.kind != hePtrArith

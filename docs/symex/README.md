@@ -492,8 +492,7 @@ Two things can happen to the omission, by kind:
   documents it as modulo 2^n, the same assumption the 8 and 16 bit
   arithmetic rows make). (A `range`
   target such as `Natural(f)` still raises `RangeDefect` for a converted
-  value outside the range.) It no longer records `feConvFloatToIntUndefined`,
-  which nothing produces now.
+  value outside the range.)
 - Three cases stay declines, not kinds: `<` over `ptr` (the order of two
   addresses is the allocator's), a use of `addr s[i]` after `s` may have
   resized, and a routine that declares a `{.noalias.}` parameter beside another
@@ -532,16 +531,13 @@ rest of the run is unchanged.
 | `feHostUnadmitted` | The host half of the build profile is not a verified one: the loaded libz3 is not 4.13.4 or 5.1, or no build row covers this build under it. Read once, at the first run (`symexFind`, `symexFindAllWitnesses`, `symexForAll`, `concolicCollect`, `concolicFlip`); the run decides nothing and is `sxUnknown` (a concolic collect carries it in `parseErrors`). It is not a raise. The message names the field and the value (`z3 4.12.2 is not a verified Z3 (4.13.4, 5.1)`). A libpcre outside the verified builds does not raise it: each regex call declines on its own (`psUnverifiedLib`). | Run against Z3 4.13.4 or 5.1. |
 | `feUnadmitted` | A cell with no row in its admission table: the code reached a construct, type, pragma, magic or build cell that the axis was never asked to classify. It declines, never a silent model, with `dcOmitted`: the path is dropped, so no target past the cell is claimed and a run that needed it is not trusted. sevError. Produced today by the magic axis for a `var`-parameter magic with no row. | Add the cell's row to its admission table, or avoid the construct. |
 | `feDefectExcluded` | A `Defect` raised on a feasible path reached the SUT boundary, and its `DefectKind` is in `settings.defectExclusions` (the default excludes `OutOfMemDefect` and `StackOverflowDefect`). The path ends with no finding, `dcOmitted`, so a search that raise could have answered is `sxUnknown`, never a trusted `sxUnsat`. sevError. | Remove the kind from `defectExclusions` to have the raise reported as a finding, or keep the exclusion and accept that runs reaching it are not trusted. |
-| `feConvFloatToIntUndefined` | No longer produced (K10a-float): an out-of-range float to int conversion is `ubFloatToIntRange`. | Bound the operand before the conversion. |
 | `feUnsupportedOp` | An unmodelled operation; its result is a substituted value. | Mark the callee `{.symexOpaque.}` or `{.symexTransparent.}`, or extend the model. |
 | `feUnsupportedOpHavoc` | As above where the result is a fresh unconstrained symbol (a superset). | None needed for an `sxUnsat`; an `sxSat` is replayed. |
 | `feUnsupportedOpAborted` | An unmodelled `math.<name>` or float operation aborted the whole walk. `sxUnknown` with no path. | Avoid the operation under analysis, or wrap it in an opaque callee. |
-| `feFloatWidth` | A `float32` <-> `float64` conversion the walker could not model exactly. No site produces it since K2b: both directions are exact (`fp.to_fp`, round-nearest-even). | None; report it if it appears. |
 | `feUnsupportedExprKind` | The parser met an expression shape outside the supported fragment. It used to stop the compile; it now declines. | Rewrite the expression, or see the supported fragment. |
 | `feUnsupportedStmtKind` | The same for a statement position (unmodelled assignment shapes, iterator forms, an uninitialised declaration the model cannot place). | As above. |
 | `feUnsupportedParamType` | A parameter type outside the supported scalar and container set. | Take a supported type at the analysed boundary. |
 | `feUnsupportedWitnessType` | The witness reader cannot render a `seq`, `Table` or `HashSet` element shape. | Use a renderable element type. |
-| `feEnumOrdinalUnresolved` | An enum constant's ordinal could not be resolved from its declaration. | Reference the constant through its type. |
 | `feExtractionFailed` | The solver's model value for a float could not be read back, so the witness renders lossily. A lossy witness is replayed or not trusted. | Treat the witness as an approximation. |
 | `feEvalOrderUnmodelled` | An operand Nim checks where it stands but reads after a later operand's call (`a[i] + f()`) where that call changes what the operand reads. | Bind the operand to a `let` first. |
 | `feGlobalReadUnmodelled` | A read of a module-level name the walk could not bind. | Pass the value as a parameter. |
@@ -572,11 +568,6 @@ part of the taint.
 | `feReplayTimedOut` | The replay outlived `SymexSettings.replayTimeoutMs`. Neither confirmed nor refuted. |
 | `feReplayCrashed` | The replay ended its child process (an exit, a signal, a system exception) before, or after, reaching the target. The message says how. |
 | `feReplayDeclined` | No child could run the replay (it could not start, or the state the SUT may reach cannot be handed to one). |
-
-Retired kinds (`feConvDomainExcluded`, `feTransparentArgNotInert`,
-`feTransparentResultUsed`) keep their ordinal and are never emitted; they stay
-in `SymexErrorKind` so cached entries and consumer `case` statements keep their
-meaning.
 
 `scripts/check-readme-kinds.sh` fails if a `fe*` or `ub*` member of
 `SymexErrorKind` (other than a retired one) is not named in this file.

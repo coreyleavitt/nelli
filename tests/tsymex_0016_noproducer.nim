@@ -151,4 +151,7 @@ suite "L-M3: producer-less error kinds (the tree)":
     let p = noProducerProblems(kinds, retired, none, marked, allowed)
     if p.len > 0: echo p.join("\n")
     check p.len == 0
-    check none.len >= 14              # a rule that finds nothing is broken
+    # W-64 (K10d-1) deleted the 16 that had none: a kind nothing produces is
+    # deleted, not marked. The synthetic suite above holds that the rule finds
+    # one when it exists.
+    check none.len == 0

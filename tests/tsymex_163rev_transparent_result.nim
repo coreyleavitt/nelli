@@ -62,15 +62,12 @@ suite "#163 review R10 -- a transparent result used in expression position names
     let r = pinFind(usesProbeR, tLabel("hit_r"))
     var generic = false
     var internalFault = false
-    var retiredKind = false
     for e in r.errors:
       checkpoint($e.kind & ": " & e.msg)
       if e.kind == feOpaqueCallUnmodelled and "probeR" in e.msg:
         generic = true
       if e.kind == weInternalWalkerFault:
         internalFault = true
-      if e.kind in {feTransparentResultUsed, feTransparentArgNotInert}:
-        retiredKind = true
     check r.annotationViolations.len == 1
     let av = r.annotationViolations[0]
     check av.pragma == saSymexTransparent
@@ -86,7 +83,6 @@ suite "#163 review R10 -- a transparent result used in expression position names
       check r.witness[0] + probeRState == Magic
     check generic
     check not internalFault
-    check not retiredKind
     # The whole point of R10: the specific message must NOT repeat the
     # generic message's (here, wrong) advice to apply the pragma -- the
     # callee already carries it. It must instead name the actual constraint:

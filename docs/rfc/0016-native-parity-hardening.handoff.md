@@ -2521,3 +2521,37 @@ resolved by recommendation; no fork reached Corey.
 ### 2026-11-28: Wave 5 REC-1 (bookkeeping), merged at the integration branch
 
 Closed 13 rows done in code: CRH-06, INT-11, SND-12, W-61, W-55, W-50, W-53, W-17, STY-09, SND-15, INF-01, CI-02, and W-19b (its two unpinned scan misses split into a new open row, W-19d: `mitems` instantiated under a push elsewhere, and an importer outside the module graph). CI-02 is evidenced by the cells `build:row/linux-cpp` and `build:row/linux-c-z3-4.13.4`. Six rows set to `never`: W-14 (`build:ptrBits=32`, nrPlatform), W-23 (`build:mm=refc`, nrByDesign), INT-12 (`build:exceptions/setjmp/windows`, nrPlatform), and three with new never cells pinned by `pinNever` in `tests/tsymex_0016_k5b_refusals.nim`: PND-03 (`build:stack/macosBsdFallback`), INT-25 (`build:replay/macosProcessGroup`), both nrPlatform, and PRC-32 (`build:z3/spendHistory`, nrUnobservable). The PND-03/INT-25 pin only proves that `os=macosx` is refused; it is the most a Linux and Windows CI can show. Fence slices D1, S8cg, S8ch, S8ci, S8co, S8ck-r and rv0005-lows flipped to done. Left open: W-52 (the shift half needs its own pin; the sizeof half is `build:sizeof/host`) and W-62. Merged with the Wave 5 soundness slices: `ids.txt` is 52 lines (ceiling 52). Verified at c4139c1d: universe, allowlist ceilings, k5b refusals, k8b axes, crh07 rawhold census, s1b kinds, all rc 0.
+
+### 2026-11-28: Wave 5 K10d-1 (W-64, unpinned error kinds), walker 512 -> 513
+
+Twenty-four kinds leave `SymexErrorKind`; `errorkind.txt` falls from 26 lines to
+1 (ceiling 26 -> 1) and `no-producer=marked` from 16 to 0. W-64 is closed.
+
+- Sixteen had no producer under `src/` and are deleted outright (the list is in
+  `docs/migration/0.12.0.md`). Eight more were defensive arms no program
+  reaches, probed through `symexFind`: `weBreakOutsideLoop`,
+  `seVariantFieldOnDeclinedCtor`, `eeUninterpRefExtraction` and
+  `ceNotImplemented` now halt `weInternalWalkerFault` (an anonymous closure
+  iterator types as `nnkLambda`, so the parser's `nnkIteratorDef` expression arm
+  was dead and is gone; the bridge refuses a closure-typed parameter or field, so
+  a closure witness leaf cannot arise); `feEnumOrdinalUnresolved` is
+  `feUnsupportedExprKind`; `ekZ3SolverError`, `ekZ3MemoryError` and
+  `ekZ3InternalError` are `ekZ3Error` (nim-z3 has no solver-error subclass, and
+  Z3's memory limit aborts or cancels rather than raising).
+- RFC assumption that was wrong: an errorkind cell has no `never` mechanism
+  (`pinNever` serves axis cells in state "never" only). `ekZ3Error` therefore
+  stays allowlisted (K10d, ceiling 1) with its reason spelled out; it has a
+  producer (`runSymexCaught`'s `Z3Error` arm) that no program or setting
+  reaches. Not inventing a new class, per the standing decision.
+- Trap: nim-z3 segfaults on a nil context when Z3 memory is exhausted at
+  context creation (`memory_max_size` 1 segfaults, 128 or lower SIGABRTs), so
+  it is no trigger for a pin.
+- Walker 513: a `stkUndefined` target's key spells a `UbKind` by `ord`
+  (`canonicalize.nim`, `ubKinds` loop), which the deletion shifted. Persisted
+  findings store a kind by name (`storedEnum`, `symex_codec.nim`), so no stored
+  record changes meaning; an unknown name reads as absent. CR2 exact pin and the
+  new `tsymex_0016_k10d1_kinds` floor pin move to 513.
+- Tests: new `tsymex_0016_k10d1_kinds` (no deleted kind is a member or named on
+  a code line under `src/`); the IR `break`/`continue` cases in
+  `tsymex_rfc0005_s1b_kinds` now evidence `weInternalWalkerFault`; 16 test files
+  lost assertions naming deleted kinds.

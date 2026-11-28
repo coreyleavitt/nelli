@@ -46,10 +46,10 @@ suite "RFC-0005 S1 (a) -- the channel algebra":
                         eeUnknownExnType, geInstantiationCapped,
                         geDistinctBarrier, heDepthExhausted, heUnsafeCast,
                         heNewFieldZeroUnsupported,
-                        feOpaqueCallUnmodelled, feEnumOrdinalUnresolved,
-                        feGlobalReadUnmodelled, seVariantFieldOnDeclinedCtor,
+                        feOpaqueCallUnmodelled,
+                        feGlobalReadUnmodelled,
                         feUnsupportedStmtKind, weRecursionCycleCut,
-                        eeHandlerReraiseUnmodelled, weBreakOutsideLoop,
+                        eeHandlerReraiseUnmodelled,
                         # RFC-0005 S7: the closure / HOF declines.
                         ceUnsupportedHof, ceClosureUnknownCallee,
                         ceClosureBodyUncertain, ceClosureBodyDiverged,
@@ -58,8 +58,6 @@ suite "RFC-0005 S1 (a) -- the channel algebra":
                         seParseIntLaxSyntax, feReplayRefuted,
                         # RFC-0005 S9: capture by reference.
                         ceCaptureByRefUnmodelled,
-                        # RFC-0005 S8g: an out-of-range float-to-int value.
-                        feConvFloatToIntUndefined,
                         # RFC-0005 S8l: a `return` in a `finally` on a
                         # raised exit (backend-divergent).
                         eeFinallyReturnOnRaise,

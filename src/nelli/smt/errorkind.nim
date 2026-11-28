@@ -40,50 +40,14 @@ type
     ## sibling for the minority funnel and keep this member for the majority
     ## (never retire-and-append-two -- each retirement is a permanent
     ## tombstone in every consumer `case`).
-    ekZ3Error, ekZ3MemoryError, ekZ3InternalError, ekZ3SolverError,
+    ekZ3Error,
     feUnsupportedOp, feExtractionFailed,
-    feConvDomainExcluded, ## retired R16-2 — do not reuse ordinal.
-                          ## (Was: sevHint emitted when float→int conversion domain
-                          ## was bounded to the target integer range. Replaced by a
-                          ## real RangeDefect raise fork in R16-2; the hint emission
-                          ## was removed. Ordinal kept for CR-16 cache-key stability.)
     seUnsupportedStringOp, seUnsupportedRegex, seZ3StringIncomplete,
     seZ3VersionMissing,   ## Phase 15 S5: op requires a newer Z3 (e.g.
                           ## `Z3_mk_seq_replace_all`, absent < 4.15.5).
-    seBytesSymbolicLength, ## RETIRED RFC-0005 S8c -- retained for ordinal
-                           ## stability, NEVER EMITTED. Was the `bytes(s)`
-                           ## model's symbolic-length decline; that model was
-                           ## reachable only through a USER proc named `bytes`
-                           ## (Nim's stdlib has none), and S8c walks user
-                           ## routines instead of name-matching them.
-    seBytesLengthTooLarge, ## RETIRED RFC-0005 S8c -- as `seBytesSymbolicLength`
-                           ## (the same deleted `bytes(s)` model's length cap).
-    seByteIndexUnsupported, ## reserved/unused: no distinct runtime degrade site
-                            ## for symbolic byte-index constructs — string index
-                            ## `s[i]` is handled upstream through a different path
-                            ## (the walker resolves the BV8 element directly).
-                            ## Retained for enum ordinal stability (shifting would
-                            ## invalidate any external consumer relying on ordinal
-                            ## values).
     seByteIterUnsupported,
     seUnsupportedTableValType, seUnsupportedSetCharInterop,
     seNestedSeqUnsupported,
-    seParseIntPreE,       ## Phase 15 S10a: parseInt non-digit input returned an
-                          ## unconstrained model until S10b's raises-path landed.
-                          ## NO LONGER EMITTED (S10b closed the window — a non-digit
-                          ## parseInt now RAISES `ValueError`). Variant retained for
-                          ## enum/cache stability; the emission is gone.
-    eeUninterpRefExtraction,
-    eeRaiseUnimplemented,  ## retired: Phase 15 E1 declined an `isRaise` while
-                           ## raise-flow was unmodeled. NO LONGER EMITTED
-                           ## (E2b+ models raise; RFC-0016 H1 removed the dead
-                           ## exception and its catch arm). Retained for
-                           ## enum/cache stability.
-    eeTryUnimplemented,    ## retired: Phase 15 E1 declined an `isTry` while
-                           ## try/except was unmodeled. NO LONGER EMITTED
-                           ## (E3+ models it; RFC-0016 H1 removed the dead
-                           ## exception and its catch arm). Retained for
-                           ## enum/cache stability.
     eeRaiseOutsideHandler, ## Phase 15 E2b: a bare `raise` (re-raise) reached
                            ## with an empty handler stack and no in-flight
                            ## exception — nothing to re-raise. sevError →
@@ -99,24 +63,12 @@ type
                            ## Invariant 3). sevWarning (verdict may still be
                            ## valid; the type may simply not be modeled yet).
     geInstantiationCapped, geConceptViolation,
-    geUnresolvedGeneric,   ## reserved/unused: unresolved-generic constructs
-                           ## produce a compile-time error() or fall to
-                           ## geInstantiationCapped + sawUnknown → sxUnknown;
-                           ## this variant is NEVER emitted. Retained for enum
-                           ## ordinal stability (shifting would invalidate any
-                           ## external consumer relying on ordinal values).
     geDistinctBijectivitySkipped,
     geDistinctBarrier,    ## Phase 15 G4 (net-new, sevError): an operation
                           ## attempted an IMPLICIT coercion between a `distinct`
                           ## type and its base (or two distinct types) without an
                           ## explicit conversion. The type wall forbids it
                           ## (Invariant 3 — classified, never a silent UNSAT).
-    ceNotImplemented,
-    ceUnsupportedCapture,  ## reserved/unused: a `ref T`-capturing closure was
-                           ## previously classified here (before R13 landed the
-                           ## heap machinery). R13 lifts the restriction; captures
-                           ## of ref/ptr locals now succeed. This variant is NEVER
-                           ## emitted. Retained for enum ordinal stability.
     ceUnsupportedHof,
     ceClosureUnknownCallee, ## Phase 15 C2b (ADR-0009 D6, Invariant 3): a
                             ## closure CALL whose callee variable does not
@@ -129,16 +81,8 @@ type
                             ## (the `CallFrameCtx.closureInlineCount` budget).
                             ## sevError → sxUnknown (Invariant 3).
     heDepthExhausted, heUnsafeCast,
-    hePtrArith,            ## RETIRED RFC-0005 S8c -- retained for ordinal
-                           ## stability, NEVER EMITTED. Its one producer keyed
-                           ## on `inc`/`dec` over a `ptr` operand, a call that
-                           ## exists only as a USER overload (`system.inc`
-                           ## takes an Ordinal); S8c walks that user routine.
-                           ## Real pointer arithmetic goes through `cast`,
-                           ## which records `heUnsafeCast`.
     hePtrFamily,
     heFreshnessCapExceeded,
-    heUnsupportedVarRef,   ## reserved/unused: nothing emits it; the ordinal is kept.
     # `heRefVariantUnsupported` stood here until RFC-0005 S8m: S8l modelled
     # every ref-variant shape it declined, and S8m retired it; its six
     # unreachable carriers raise `weInternalWalkerFault` now.
@@ -151,16 +95,6 @@ type
                            ## heap semantics. RFC-0005 S4: `liftHeapValue`'s
                            ## unsupported-pointee read no longer emits this
                            ## kind (split to `heUnsupportedPointeeRead`).
-    geVtableDispatch,      ## Phase 16 INV (reserved/unused): subtype-dispatch /
-                           ## vtable method call — when a `nnkMethodDef` callee
-                           ## reaches `ensureProcRegistered`, the current walker
-                           ## fires a compile-time `error()` rather than yielding
-                           ## a classified sxUnknown (Phase 15 deferred; a future
-                           ## phase wires the emission). NEVER EMITTED. Appended
-                           ## at enum tail to preserve ordinal stability of all
-                           ## preceding members (shifting would invalidate any
-                           ## external consumer relying on ordinal values).
-                           ## sevError → sxUnknown (Invariant 3).
     ceClosureBodyUncertain ## RFC-chapulin-hardening SND-1b (walker v39): a
                            ## closure-body return sub-path had `cp.uncertain ==
                            ## true` (SND-1 taint from an unmodeled statement,
@@ -409,104 +343,6 @@ type
                           ## (Invariant 3; the soundness behavior is
                           ## UNCHANGED — only the classification is honest).
                           ## Appended at enum tail (ordinal stability).
-    feEnumOrdinalUnresolved ## Issue #163 review R19: `dsl_parser.parseExpr`'s
-                          ## `nnkSym` arm resolves an enum CONSTANT's ordinal
-                          ## by finding its declaring `nnkEnumTy` body via
-                          ## `n.getTypeInst` -> `getImpl` (R15's fix — the
-                          ## only route that keeps explicit field values,
-                          ## per R15's own `getType`-discards-values probe).
-                          ## This kind fires when `getTypeInst` does NOT
-                          ## resolve to a usable enum impl. The RETIRED
-                          ## fallback here used to re-resolve via the direct
-                          ## `n.getType` path instead — but that path is
-                          ## PROVEN (same R15 probe) to always reconstruct
-                          ## the enum with every explicit value discarded,
-                          ## so it could only ever be right for a dense
-                          ## zero-based enum by coincidence, and silently
-                          ## wrong (a confidently-embedded, provably
-                          ## incorrect constant) for any enum with an
-                          ## explicit non-auto ordinal — the exact defect
-                          ## class R15 exists to close, reopened one level
-                          ## up. Whether some generic- or alias-mediated
-                          ## shape can still defeat `getTypeInst` for a
-                          ## legitimately-typed enum field symbol is not
-                          ## enumerated; per Invariant 3, the answer to "not
-                          ## proven unreachable" is to decline and name the
-                          ## cause, not guess. `fe` (front-end): the failure
-                          ## is in ordinary constant resolution, not a
-                          ## walker-internal fault. sevError → sxUnknown.
-                          ## Appended at enum tail (ordinal stability).
-    feTransparentArgNotInert ## RETIRED RFC-0005 S8 (§13.3, i3 -- Corey
-                          ## 2026-09-26) -- retained for ordinal stability,
-                          ## NEVER EMITTED. Not a decline: nothing is
-                          ## approximated because of it (the opaque fallback's
-                          ## own `feOpaqueCallUnmodelled` taints every path
-                          ## through the call); it reports that the user's
-                          ## pragma claim is false. That report now rides the
-                          ## verdict-neutral `AnnotationViolation` channel
-                          ## (`avArgNotInert`). History follows.
-                          ## Issue #163 review R7: a `{.symexTransparent.}`
-                          ## callee in STATEMENT position was deleted
-                          ## UNCONDITIONALLY (`dsl_parser.nim`'s statement-arm
-                          ## `hasSymexTransparentPragma` branch) -- never
-                          ## consulting `isInertArg`/`isInertOpaqueCall`, the
-                          ## very predicate its OPAQUE sibling a few lines
-                          ## below applies to the same argument shapes. A
-                          ## `var` formal (`nnkHiddenAddr`) or a `ref`/`ptr`/
-                          ## object-that-may-carry-a-ref argument lets the
-                          ## real callee write through or observe state the
-                          ## deleted call's absence cannot account for --
-                          ## `withMutateT`/`mutate(m); if m != x: ...` is the
-                          ## concrete false-`sxUnsat` witness. The parser now
-                          ## emits THIS kind (parse-time, `ctx.parseErrors`)
-                          ## naming the callee and which promise it broke,
-                          ## alongside the generic `feOpaqueCallUnmodelled`
-                          ## the resulting opaque-call fallback also produces
-                          ## at walk time -- so the message a caller sees is
-                          ## specific ("tagged `{.symexTransparent.}` but
-                          ## takes a writable argument, treated as opaque")
-                          ## rather than only the generic unmodelled-call
-                          ## text, which would otherwise tell an already-
-                          ## compliant caller to do the very thing they
-                          ## already did. `fe` (front-end): the parser's own
-                          ## pragma-honouring decision, not a walker fault.
-                          ## sevError -> sxUnknown (Invariant 3 -- fails
-                          ## SAFE, never a silent wrong verdict). Appended at
-                          ## the enum tail WHEN IT LANDED (ordinal stability);
-                          ## `feTransparentResultUsed` (R10) was appended after
-                          ## it, so this is no longer the last member -- append
-                          ## new kinds after the CURRENT tail, not here.
-    feTransparentResultUsed ## RETIRED RFC-0005 S8 (§13.3, i3 -- Corey
-                          ## 2026-09-26) -- retained for ordinal stability,
-                          ## NEVER EMITTED; now the `AnnotationViolation`
-                          ## channel's `avResultUsed` (see
-                          ## `feTransparentArgNotInert`, above). History
-                          ## follows.
-                          ## Issue #163 review R10: the OTHER way a
-                          ## `{.symexTransparent.}` callee can over-claim its
-                          ## promise -- R7 (`feTransparentArgNotInert`, above)
-                          ## covers the statement-position/non-inert-argument
-                          ## route; this covers the EXPRESSION-position route,
-                          ## where the call's RESULT is used. Both routes fall
-                          ## back to `{.symexOpaque.}` handling
-                          ## (`dsl_parser.nim`'s expression-position call arm)
-                          ## and both also reach the generic
-                          ## `feOpaqueCallUnmodelled` at walk time -- but that
-                          ## generic message tells the caller to "mark it
-                          ## `{.symexTransparent.}`", which is actively wrong
-                          ## advice for a callee that already carries the
-                          ## pragma. The parser now emits THIS kind
-                          ## (parse-time, `ctx.parseErrors`) naming the callee
-                          ## and the real broken promise -- the pragma is
-                          ## honoured only in STATEMENT position, not that the
-                          ## pragma is missing. `fe` (front-end): the parser's
-                          ## own pragma-honouring decision, not a walker
-                          ## fault. sevError -> sxUnknown (Invariant 3 --
-                          ## fails SAFE, never a silent wrong verdict).
-                          ## Appended at the enum tail WHEN IT LANDED (ordinal
-                          ## stability); `feGlobalReadUnmodelled` was appended
-                          ## after it, so this is no longer the last member --
-                          ## append new kinds after the CURRENT tail, not here.
     feGlobalReadUnmodelled ## Issues #161/#163 handoff: `lower`'s `iekVar` arm
                           ## (`runtime.nim`) reached a name absent from the
                           ## current `env` -- the walker does not model
@@ -527,36 +363,9 @@ type
                           ## this unblocks: #163 slice 4's opaque-call
                           ## inertness proof relies on this decline being
                           ## real and classified -- see `isInertOpaqueCall`'s
-                          ## doc, dsl_parser.nim. `seVariantFieldOnDeclinedCtor`
-                          ## was appended after it, so this is no longer the
-                          ## last member -- append new kinds after the
-                          ## CURRENT tail, not here.
-    seVariantFieldOnDeclinedCtor ## #163 regression fix (post-round-9 gate).
-                          ## `isVariantField`'s walker arm (`runtime.nim`)
-                          ## reached a receiver SymVal that is NEITHER
-                          ## `svVariant` NOR `svMultiVariant` -- reachable
-                          ## ONLY when the receiver's own CONSTRUCTION already
-                          ## declined (`itVariant`/`itMultiVariant` object-
-                          ## constructor edge cases in `dsl_parser.nim` return
-                          ## a bound placeholder, per `unsupportedFieldPlaceholder`'s
-                          ## own documented residual: no literal IR constructor
-                          ## exists for a variant-shaped value, so the
-                          ## placeholder is a plain `mkIntLit(0)`, deliberately
-                          ## NOT variant-shaped) -- a later field read on that
-                          ## already-tainted value is a REAL, reachable
-                          ## consequence of an ALREADY-recorded classified
-                          ## decline, not a fresh walker bug. Before this
-                          ## kind, the receiver-kind mismatch was a bare
-                          ## `doAssert false` (an uncatchable `AssertionDefect`
-                          ## crash), reported at the `runSymex` boundary as
-                          ## `weInternalWalkerFault` -- an internal-bug
-                          ## attribution for an ordinary, everywhere-
-                          ## applicable consequence of an existing, honestly-
-                          ## classified construction gap. sevError ->
-                          ## sxUnknown (Invariant 3). Appended at enum tail
-                          ## (ordinal stability). The RFC-0005 S1b kinds were
-                          ## appended after it, so this is no longer the last
-                          ## member -- append new kinds after the CURRENT tail.
+                          ## doc, dsl_parser.nim. It is not the last member --
+                          ## append new kinds after the CURRENT tail, not
+                          ## here.
     # ---- RFC-0005 S1b (§2.2 "the premise 'every taint site has a kind in
     # hand' is false"): the kinds for the degrade sites that recorded NO
     # `SymexErrorInfo` before S1b. Each of these sites used to reach the
@@ -618,15 +427,6 @@ type
                           ## caller and the continuation past the call is
                           ## made infeasible (exit coverage `false`), so the
                           ## site is a halt: `dcOmitted`.
-    weBreakOutsideLoop    ## RFC-0005 S1b: an `isBreak`/`isContinue` reached
-                          ## with an EMPTY loop stack. Surface route: the
-                          ## parser flattens `block:` into its body, so a
-                          ## `break` out of a top-level `block` arrives here
-                          ## with no loop frame; the breaking path is dropped
-                          ## instead of resuming after the block. (`continue`
-                          ## outside a loop is rejected by Nim itself, so it
-                          ## is reachable only from hand-built IR.) sevError
-                          ## -> sxUnknown.
     beSolverUndef         ## RFC-0005 S1b (§3.1's solver-undef row): `trySolve`
                           ## returned `zsUnknown` -- Z3 gave up on a path that
                           ## reached a finding (the `isTargetLabel` hit or
@@ -808,24 +608,6 @@ type
                           ## is not carried back to the caller). `classOf` is
                           ## `dcSubstituted`: a stale value is forced, or a
                           ## write is dropped. sevError, via `closureDegrade`.
-    feConvFloatToIntUndefined ## reserved/unused (nothing produces it now). RFC-0005 S8g. A float -> int conversion
-                          ## whose operand may lie outside the target type's
-                          ## range (NaN, +-Inf, or a finite value whose
-                          ## truncation does not fit). Nim 2.2.10 never
-                          ## raises there -- its generated C casts first and
-                          ## range-checks the CAST value -- and the cast is
-                          ## C-level undefined (x86-64 gives `low(int)` for
-                          ## `int`, 0 for `int32(1e30)`, the low byte for
-                          ## `int8(300.0)`; other targets differ). The
-                          ## out-of-range continuation takes a FRESH value of
-                          ## the target type on its own path
-                          ## (`drainConvFloatToIntFresh`); the in-range one
-                          ## is exact and clean. `classOf` is `dcFreshSymbol`:
-                          ## every value any platform produces is a model of
-                          ## the fresh symbol, nothing is forked away, and a
-                          ## candidate on that path is replay-gated. Recorded
-                          ## once per drain whose out-of-range half does not
-                          ## simplify to `false`. sevError.
     eeFinallyReturnOnRaise ## RFC-0005 S8l. A `return` inside a `finally`
                           ## that is running on a RAISED exit (the try body
                           ## or an `except` arm raised, nothing caught it).
@@ -941,19 +723,6 @@ type
                           ## read, so the path declines. Every other build
                           ## crashes there (SIGSEGV) and no handler runs.
                           ## sevError.
-    feFloatWidth          ## reserved/unused (nothing produces it since K2b). RFC-0016 W1-e (W-04). A conversion between
-                          ## `float32` and `float64`, explicit (`float32(x)`,
-                          ## `float64(y)`) or one the compiler inserts (a
-                          ## `float32` passed or assigned where a `float64`
-                          ## is expected). The two widths are different Z3
-                          ## sorts; the conversion was the transparent
-                          ## pass-through, so a value of one width flowed on
-                          ## as the other. RFC-0016 K2b models the
-                          ## conversion exactly (`fp.to_fp`, RNE), so
-                          ## nothing produces this kind now.
-                          ## `classOf` is `dcNoAnswer`, as
-                          ## `feUnsupportedExprKind`. sevError. See
-                          ## `docs/symex/README.md`, "Float widths".
     # RFC-0016 W1-d1a (section 9.1 item 4): the undefined-behaviour kinds,
     # declared together and contiguous so `UbKind` is one range. Each names a
     # place where the program's behaviour is undefined, not a Defect and not
@@ -1158,9 +927,8 @@ type
 # `ceClosureUnknownCallee` are `dcSubstituted` (the closure is never
 # applied / the stand-in has a fixed name), `ceClosureBodyUncertain` is
 # `dcFreshSymbol` (the call result is fresh per occurrence since S7) and
-# `ceClosureBodyDiverged` is a halt (`dcOmitted`). `ceNotImplemented` and
-# `feExtractionFailed` stay `dcNoAnswer`: the former's sites are all ⊤ by
-# construction; the latter is an extraction / witness sink recorded only
+# `ceClosureBodyDiverged` is a halt (`dcOmitted`). `feExtractionFailed`
+# stays `dcNoAnswer`: it is an extraction / witness sink recorded only
 # on the SAT branch AFTER the verdict, outside `runTaintOf` -- S10's
 # replay gate owns it.
 #
@@ -1171,9 +939,6 @@ type
 # per-site class parameter.
 const kindInfo*: array[SymexErrorKind, KindInfo] = [
     ekZ3Error: (class: dcNoAnswer, severity: sevError),
-    ekZ3MemoryError: (class: dcNoAnswer, severity: sevError),
-    ekZ3InternalError: (class: dcNoAnswer, severity: sevError),
-    ekZ3SolverError: (class: dcNoAnswer, severity: sevError),
     feUnsupportedOp: (class: dcSubstituted, severity: sevError),
     # S6b (split -> feUnsupportedOpHavoc, feUnsupportedOpAborted): the
     # majority funnel substitutes -- `retBindEq`'s vacuous `true` (also
@@ -1188,7 +953,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # zero / dropped statement) and the unregistered-callee arm (fresh
     # retSym, callee effects dropped).
     feExtractionFailed: (class: dcNoAnswer, severity: sevError),
-    feConvDomainExcluded: (class: dcNoAnswer, severity: sevError),
     seUnsupportedStringOp: (class: dcNoAnswer, severity: sevError),
     # S5 audited, NOT reclassified: `degradeStrArm`'s fresh symbol is fine,
     # but the kind's sites drop behaviour -- `requireStr` fails in
@@ -1216,11 +980,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # `replace` without the Z3 >= 4.15.5 gates --
     # operands lowered (and the pattern parsed) first, then a fresh per-read
     # `degradeStrArm` symbol. The op is total in Nim, so nothing is dropped.
-    seBytesSymbolicLength: (class: dcNoAnswer, severity: sevError),
-    seBytesLengthTooLarge: (class: dcNoAnswer, severity: sevError),
-    # RFC-0005 S8c: retired, never emitted -- the `bytes(s)` model they
-    # classified is deleted. The row stays only because `classOf` is total.
-    seByteIndexUnsupported: (class: dcNoAnswer, severity: sevError),
     seByteIterUnsupported: (class: dcSubstituted, severity: sevError),
     # S6b: the one site is a parse-time decline of `for c in s` over a
     # symbolic string -- the loop statement is DROPPED (`mkUnsupported`,
@@ -1240,10 +999,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # receiver without lowering their bound/argument operands, `iteSV`
     # forwards one operand, the HOF inline arms share fixed names, and the
     # parse site drops a statement. ⊤.
-    seParseIntPreE: (class: dcNoAnswer, severity: sevError),
-    eeUninterpRefExtraction: (class: dcNoAnswer, severity: sevHint),
-    eeRaiseUnimplemented: (class: dcNoAnswer, severity: sevError),
-    eeTryUnimplemented: (class: dcNoAnswer, severity: sevError),
     eeRaiseOutsideHandler: (class: dcOmitted, severity: sevError),
     # S6b: the live site (`isRaise`, a bare `raise` with no in-flight
     # exception and no handler) is a HALT -- the token is discarded and the
@@ -1266,18 +1021,10 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # missing-callee arm binds a fresh `retSym` and drops the callee's
     # var-param / heap writes and raises (its actuals are never lowered).
     geConceptViolation: (class: dcNoAnswer, severity: sevError),
-    geUnresolvedGeneric: (class: dcNoAnswer, severity: sevError),
     geDistinctBijectivitySkipped: (class: dcNoAnswer, severity: sevHint),
     geDistinctBarrier: (class: dcSubstituted, severity: sevError),
     # S6b: as geInstantiationCapped -- the declined callee key reaches the
     # same missing-callee arm (fresh retSym, callee effects dropped).
-    ceNotImplemented: (class: dcNoAnswer, severity: sevError),
-    # S7 audited: every site is ⊤ on both coordinates by construction -- the
-    # parse-time closure-iterator `mkUnsupported` marker (the walker's
-    # `isUnsupported` arm), the extraction sink's closure-typed SUT result,
-    # and the `runSymex` boundary abort. None is a value substitution the
-    # veto alone guards: the marker taints its reaching path ⊤ itself.
-    ceUnsupportedCapture: (class: dcNoAnswer, severity: sevError),
     ceUnsupportedHof: (class: dcSubstituted, severity: sevError),
     # S7: all four `lowerHofCall` axiom-path declines (symbolic-length
     # `filter`, capturing / non-int `map`, the `mapArray` map whose function
@@ -1307,12 +1054,8 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # S6b: recorded at parse time (the `cast[ptr T]`/`addr` binding); the
     # walker's `isUnsafeCast` arm returns `@[]` -- every path through the
     # binding is dropped, nothing is bound in its place.
-    hePtrArith: (class: dcNoAnswer, severity: sevError),
-    # RFC-0005 S8c: retired, never emitted -- its producer keyed on a
-    # user-only `inc`/`dec(ptr)` overload. Row kept: `classOf` is total.
     hePtrFamily: (class: dcNoAnswer, severity: sevHint),
     heFreshnessCapExceeded: (class: dcNoAnswer, severity: sevHint),
-    heUnsupportedVarRef: (class: dcNoAnswer, severity: sevError),
     heUnsupportedOwnership: (class: dcNoAnswer, severity: sevError),
     # S4 audited: `allocateSym`'s `__ownership:` arm substitutes a
     # `.unalloc` svBool keyed on the allocation's own name (a 2-valued sort
@@ -1323,7 +1066,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # substitute, they do not havoc -- `walkHeapArm`'s non-ref/ptr-SymVal
     # deref reads bind a placeholder WITHOUT the NilAccessDefect fork (a
     # dropped raise branch), its deref writes DROP the write (stale heap).
-    geVtableDispatch: (class: dcNoAnswer, severity: sevError),
     ceClosureBodyUncertain: (class: dcFreshSymbol, severity: sevError),
     # S7: the tainted body arm is dropped from the ground axioms, so the
     # call's result -- a fresh constant PER OCCURRENCE since S7 (was a
@@ -1374,22 +1116,11 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     feOpaqueCallUnmodelled: (class: dcSubstituted, severity: sevError),
     # S6b (RFC §3.1's round-2 correction): the opaque call's result is a
     # fresh havoc, but the callee's mutations and raises are DROPPED.
-    feEnumOrdinalUnresolved: (class: dcSubstituted, severity: sevError),
-    # S6b: the parser replaces the unresolved enum constant with the literal
-    # `0` -- a forced value.
-    feTransparentArgNotInert: (class: dcNoAnswer, severity: sevError),
-    feTransparentResultUsed: (class: dcNoAnswer, severity: sevError),
-    # RFC-0005 S8 (§13.3, i3): retired, never emitted -- the report rides
-    # the verdict-neutral `AnnotationViolation` channel. The row stays only
-    # because `classOf` is total over the (ordinal-stable) enum.
     feGlobalReadUnmodelled: (class: dcSubstituted, severity: sevError),
     # S6b: the read returns `__globalReadHavoc_<name>` -- ONE name per
     # global, so two reads correlate where a write between them makes them
     # differ in reality -- at a sort guessed as `tInt(64)` when no prototype
     # is in scope. Correlated / mis-sorted, not fresh.
-    seVariantFieldOnDeclinedCtor: (class: dcOmitted, severity: sevError),
-    # S6b: `isVariantField` on a receiver whose construction already
-    # declined is a HALT (`discard w.degrade(...)` + `continue`).
     # RFC-0005 S1b: the minted kinds (classified by S6b).
     # RFC-0005 S8cu: the routine's unchecked behaviour is not walked, and the
     # walk that follows stands for the checked one.
@@ -1409,9 +1140,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # and the body's raises are routed to the caller, so nothing survives
     # past the call to carry a coordinate; the token is discarded. The run
     # keeps `{scIncomplete}` for any body path a budget or halt dropped.
-    weBreakOutsideLoop: (class: dcOmitted, severity: sevError),
-    # S6b: both sites (`isBreak` / `isContinue` outside a loop) are HALTS --
-    # the token is discarded and the walk returns `@[]`.
     beSolverUndef: (class: dcNoAnswer, severity: sevError),
     # RFC-0005 S4: the one fresh-symbol arm of the `allocDegrade` funnel.
     heUnsupportedPointeeRead: (class: dcFreshSymbol, severity: sevError),
@@ -1459,12 +1187,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # RFC-0005 S9: the body reads the construction-time snapshot of a capture
     # that may have been written since (a forced, possibly stale value), or
     # its write to a capture is dropped at the call's exit.
-    feConvFloatToIntUndefined: (class: dcFreshSymbol, severity: sevError),
-    # The out-of-range float -> int continuation: a fresh value of the
-    # target type stands for a platform-defined cast result, every operand
-    # is lowered and the raise drains run on that path too -- nothing is
-    # dropped (the in-range continuation is forked clean beside it).
-    # RFC-0005 S8l.
     eeFinallyReturnOnRaise: (class: dcOmitted, severity: sevError),
     # A HALT: the path whose `finally` returns during a raised exit is
     # dropped (token discarded), because c re-raises and cpp returns.
@@ -1503,9 +1225,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # RFC-0005 S8cu: what runs past a nil dereference in a setjmp build is not
     # known; the path stops, so nothing is substituted for it.
     heNilDerefMayBeCaught: (class: dcNoAnswer, severity: sevError),
-    feFloatWidth: (class: dcNoAnswer, severity: sevError),
-    # RFC-0016 W1-e: a parse-site decline with a typed-zero dummy, the class
-    # of `feUnsupportedExprKind`.
     ubUnsignedDivZero: (class: dcOmitted, severity: sevError),
     ubIntMinModMinusOne: (class: dcOmitted, severity: sevError),
     ubSignedOverflow: (class: dcOmitted, severity: sevError),

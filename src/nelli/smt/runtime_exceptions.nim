@@ -34,8 +34,8 @@ proc lowerExnArm*(env: Env, e: IRExpr): SymVal =
   of iekGetCurrentExn:
     # Phase 15 E8. `getCurrentException()`. Returns an opaque `svUninterpRef`
     # keyed by the in-flight type: a FRESH uninterpreted-sort constant whose
-    # sort is `Exn_<inFlightId>`. Fields are not modeled (extraction emits an
-    # `eeUninterpRefExtraction` sevHint). Out of a handler → `eeNotInHandler`.
+    # sort is `Exn_<inFlightId>`. Fields are not modeled (no witness leaf is
+    # read from it). Out of a handler → `eeNotInHandler`.
     if currentInFlightTypeId.isNone:
       raise (ref SymexNotInHandlerError)(  # [raise-audited: boundary-abort -- caught by runSymexCaught -> sxUnknown + eeNotInHandler, never a silent UNSAT; reached outside a handler from nested frames by tsymex_phase15_E8 (D3-fix-c)]
         msg: "getCurrentException")

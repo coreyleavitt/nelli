@@ -11,8 +11,8 @@ ceiling-offenders-z3-4.13.4.txt	743
 census.txt	50
 skipsites.txt	91
 defined.txt	0
-errorkind.txt	26
-ids.txt	52
+errorkind.txt	1
+ids.txt	51
 linux-host-known-red.txt	0
 magic.txt	0
 nightly-cpp-known-red.txt	1
@@ -26,4 +26,4 @@ stdlib.txt	0
 typeclass.txt	29
 typeop.txt	7
 rows=scoped	11
-no-producer=marked	16
+no-producer=marked	0

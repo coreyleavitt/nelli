@@ -2,15 +2,11 @@
 ## kind through `symexFind` and `pinDeclineJudge` records the `errorkind:<kind>`
 ## evidence (a `pvDeclined` record naming the kind).
 ##
-## Not pinned here, no program reaches them: seByteIndexUnsupported,
-## seBytesLengthTooLarge, seBytesSymbolicLength, seParseIntPreE (no producer:
-## errorkind.nim retires or reserves each and nothing under src/ emits it; their
-## deletion is W-64, K10d), and seVariantFieldOnDeclinedCtor (its only producer,
-## runtime.nim `isVariantField`'s non-variant receiver arm, is never reached:
-## every declined variant constructor tried (a missing discriminant, directly,
-## through a callee, by reassignment, a ref variant; a multi-case constructor
-## with symbolic tags) records only feUnsupportedExprKind and no variant-field
-## halt).
+## Not pinned here: seByteIndexUnsupported, seBytesLengthTooLarge,
+## seBytesSymbolicLength, seParseIntPreE (no producer) and
+## seVariantFieldOnDeclinedCtor (its only arm was never reached: every declined
+## variant constructor tried records only feUnsupportedExprKind) were deleted by
+## RFC-0016 K10d-1; `tsymex_0016_k10d1_kinds` holds them out.
 import std/[unittest, tables, sets, strutils, unicode]
 import nelli/symex
 import nelli/smt/types

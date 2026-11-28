@@ -1953,7 +1953,16 @@ const renderAsChoicesVersion* = "12"
 ##   as a use-after-free. A `case` object in a heap cell reached through a
 ##   global is pinned exact. No key bytes change.
 
-const symexWalkerVersion* = "535"
+## - RFC-0016 PRC-LIBM1 (535->536): the `math` composition routines: float
+##   `mod` (C `fmod`: `fp.rem` corrected to the truncated quotient),
+##   `degToRad`, `radToDeg`, `frexp` (the tuple, from the IEEE bit fields),
+##   `round(x, places)` for `places` in 0..22 (0..10 for float32), `divmod`
+##   (lowered by name; a zero divisor or `low(T) div -1` declines
+##   `feCheckOption`), and `splitDecimal` and `almostEqual` walked by body;
+##   `float(k)` of a `Natural`/`range` operand converts (it was a walker fault).
+##   No key bytes change.
+
+const symexWalkerVersion* = "536"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

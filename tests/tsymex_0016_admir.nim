@@ -198,7 +198,7 @@ suite "ADM-IR: the stdlib-body axis, float calls (mkMathCall)":
     if buildRegime() == rgChecked:
       check mkArithBlock(stampFor(f), @[mkBreak()]).blkArith.provenance ==
         asUnchecked
-      for key in ["math.divmod", "math.ceilDiv", "math.sgn"]:
+      for key in ["math.ceilDiv", "math.sgn"]:
         expect AssertionDefect:
           discard stampFor(RoutineArithFacts(readable: true,
                                              overflowDeviates: true,

@@ -17,6 +17,7 @@ import ./symval
 import ./walk_state
 import ./definedness
 import ./heap_model   ## R2-4: `iteSV`, the SymVal merge
+import ./stdlib_rows  ## PRC-41: `facetNote`, the float64 `mod` facet
 
 proc mkFloatLitSym(v: float64, width: int): SymVal =
   ## Phase 15 F2: lower a float literal to a Z3 FP numeral, honoring
@@ -73,6 +74,53 @@ proc toBv64ForFp(sv: SymVal): Z3BitVec[64] =
     raise newException(ValueError,  # [raise-audited: category-c: float() takes only integer operands (Nim sem), and an integer-typed expression lowers to svBV8/16/32/64 or svInt, all handled above]
       "float(): operand is not an integer — got " & $sv.kind)
 
+proc fmodFp*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41. C `fmod` (`math.mod` on floats): the remainder of the
+  ## TRUNCATED quotient, sign of `x`, always exact. SMT-LIB's `fp.rem` is the
+  ## IEEE remainder (the quotient rounds to nearest even), `r` in
+  ## `[-|y|/2, |y|/2]`; it is `fmod` when `r` is zero or has `x`'s sign, and
+  ## otherwise one `|y|` short of it, `r +- |y|` toward `x`'s side. That sum is
+  ## the exact fmod, representable, so the rounding add returns it unrounded.
+  ## NaN, an infinite `x` and a zero `y` are NaN on both sides; `y` infinite
+  ## leaves a finite `x` unchanged on both. Used at float32 only: the float64
+  ## circuit does not terminate for a large exponent difference.
+  let r = rem(x, y)
+  let signDiffers = (isNegative(r) and not isNegative(x)) or
+                    (not isNegative(r) and isNegative(x))
+  let fix = (not isZero(r)) and signDiffers
+  let yAbs = abs(y)
+  ite(fix, ite(isNegative(x), r - yAbs, r + yAbs), r)
+
+proc frexpFrac*[E, S: static int](x: Z3Fp[E, S]): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41. The mantissa of C `frexp` for a finite `x`: `x` with its
+  ## exponent set so the magnitude lies in `[0.5, 1)`, sign kept; `x` itself
+  ## for a zero (either sign), an infinity and a NaN (glibc, musl and the
+  ## UCRT return them, with exponent 0). A subnormal is first scaled by
+  ## `2^S`, exact, into the normal range; the fraction's exponent field is
+  ## then `bias - 1`.
+  let scale = mkFp[E, S](pow(2.0, float64(S)))
+  let sub = isSubnormal(x)
+  let y = ite(sub, x * scale, x)
+  let bits = toIeeeBv(y)
+  let sgn = extract(bits, E + S - 1, E + S - 1)
+  let mant = extract(bits, S - 2, 0)
+  let ef = mkBitVec[E](uint((1 shl (E - 1)) - 2))   # bias - 1
+  let fracN = bvToFpBits(concat(concat(sgn, ef), mant), Z3Fp[E, S])
+  ite(isZero(x) or isInf(x) or isNaN(x), x, fracN)
+
+proc frexpExp*[E, S: static int](x: Z3Fp[E, S]): Z3BitVec[64] =
+  ## RFC-0016 PRC-41. The exponent of C `frexp` as an `int` (64-bit), `x ==
+  ## frac * 2^exp`: the biased field less `bias - 1`, less `S` for a
+  ## subnormal (scaled by `2^S` first); 0 for a zero, an infinity, a NaN.
+  let scale = mkFp[E, S](pow(2.0, float64(S)))
+  let sub = isSubnormal(x)
+  let y = ite(sub, x * scale, x)
+  let bits = toIeeeBv(y)
+  let ef = zeroExtend(extract(bits, E + S - 2, S - 1), 64 - E)
+  let e = ef - mkBitVec[64](int64((1 shl (E - 1)) - 2)) -
+          ite(sub, mkBitVec[64](int64(S)), mkBitVec[64](0'i64))
+  ite(isZero(x) or isInf(x) or isNaN(x), mkBitVec[64](0'i64), e)
+
 proc lowerMathCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 F6. Lower a std/math float op or FP predicate to its
   ## Z3-FP-native ast. Symmetric over svFloat32 / svFloat64. Deferred and
@@ -122,6 +170,28 @@ proc lowerMathCall(env: Env, e: IRExpr): SymVal =
     return (if a.kind == svFloat32: f32(roundToIntegral(rmRTP(), a.fp32))
             else: f64(roundToIntegral(rmRTP(), a.fp64)))
   of "round":
+    if e.mathArgs.len == 2:
+      # RFC-0016 PRC-41: math.nim:840 `round(x * mult) / mult` with `mult =
+      # pow(10.0, T(places))`. Nim 2.2.10 resolves that `pow` to the float64
+      # overload for float32 too (probed: 3M random `(x, places)` pairs
+      # agree bit for bit), so a float32 `x` widens, the product, `round` and
+      # the quotient are float64, and the result narrows: `round(2.675'f32,
+      # 2) == 2.67'f32`, not the float32 product's `2.68`. `pow(10, k)` is
+      # exact for `k` in 0..22 (a libm `pow` is within 1 ulp, so it returns
+      # the representable value; probed), `places == 0` is `mult == 1.0`.
+      # The parser declines `places` outside 0..22 path-locally; this arm is
+      # the in-range value (outside it `mult` is 1.0, never observed).
+      let pl = lowerHooks.lower(env, e.mathArgs[1], none(SymVal))
+      doAssert pl.kind == svBV64, "math.round: places is an int"
+      var mult = mkFloat64(1.0)
+      for k in 1 .. 22:
+        mult = ite(pl.bv64 == mkBitVec[64](int64(k)),
+                   mkFloat64(pow(10.0, float64(k))), mult)
+      let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
+                 else: a.fp64)
+      let r64 = roundToIntegral(rmRNA(), x64 * mult) / mult
+      return (if a.kind == svFloat32: f32(toFp(rmRNE(), r64, Z3Float32))
+              else: f64(r64))
     # C `round`: to nearest, ties away from zero (RNA), not banker's.
     return (if a.kind == svFloat32: f32(roundToIntegral(rmRNA(), a.fp32))
             else: f64(roundToIntegral(rmRNA(), a.fp64)))
@@ -177,6 +247,35 @@ proc lowerMathCall(env: Env, e: IRExpr): SymVal =
       return f32(ite(isNegative(b.fp32), -abs(a.fp32), abs(a.fp32)))
     else:
       return f64(ite(isNegative(b.fp64), -abs(a.fp64), abs(a.fp64)))
+  of "mod":
+    # RFC-0016 PRC-41: `math.mod`, C `fmod`, for float32. float64 is its own
+    # declined facet (`math.mod/float64`): `fp.rem`'s circuit over the
+    # 11-bit exponent does not terminate for a large exponent difference
+    # (`5.5 mod 5e-324`, `1e22 mod 7.0`), so it is never built for float64.
+    doAssert e.mathArgs.len == 2, "math.mod expects two args"
+    let b = lowerHooks.lower(env, e.mathArgs[1], none(SymVal))
+    if a.kind != svFloat32 or b.kind != svFloat32:
+      raise (ref SymexUnsupportedOpError)(op: "math.mod",  # [raise-audited: boundary-abort -- caught by runSymexCaught -> sxUnknown + feUnsupportedOpAborted; the parser declines float64 `mod` by its facet before the node exists, so a defensive decline]
+        msg: "math.mod on float64 is not modeled by the symex engine -- " &
+             facetNote("math.mod/float64"))
+    return f32(fmodFp(a.fp32, b.fp32))
+  of "degToRad", "radToDeg":
+    # RFC-0016 PRC-41: math.nim:1090 `d * T(RadPerDeg)`, :1100 `d / T(RadPerDeg)`,
+    # `RadPerDeg = PI / 180.0` (a float64 constant, narrowed RNE for float32).
+    let k64 = PI / 180.0
+    if a.kind == svFloat32:
+      let k = mkFloat32(float32(k64))
+      return f32(if op == "degToRad": a.fp32 * k else: a.fp32 / k)
+    else:
+      let k = mkFloat64(k64)
+      return f64(if op == "degToRad": a.fp64 * k else: a.fp64 / k)
+  of "frexpFrac":
+    return (if a.kind == svFloat32: f32(frexpFrac(a.fp32))
+            else: f64(frexpFrac(a.fp64)))
+  of "frexpExp":
+    return SymVal(kind: svBV64, signed: true,
+                  bv64: (if a.kind == svFloat32: frexpExp(a.fp32)
+                         else: frexpExp(a.fp64)))
   else:
     raise (ref SymexUnsupportedOpError)(op: "math." & op,  # [raise-audited: boundary-abort -- caught by runSymexCaught -> sxUnknown + feUnsupportedOpAborted, never a silent UNSAT; unmodeled math.<op> pinned from nested frames by tsymex_phase15_F6 (D3-fix-c)]
       msg: "math." & op & " is not modeled by the symex engine")

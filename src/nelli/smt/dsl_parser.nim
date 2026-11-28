@@ -10243,6 +10243,98 @@ proc parseCeilDiv(n: NimNode; proof: Admit[StdlibBody];
                      srcSite(n))
     result = mkConvIntReinterpret(q, w, ty.signed)
 
+proc parseDivmod(n: NimNode; proof: Admit[StdlibBody];
+                 preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-41. `math.divmod(x, y)` (math.nim:98), by name: `(x div y,
+  ## x mod y)`, the truncating pair. For `int`, `clong` and `clonglong` Nim
+  ## calls C `ldiv`/`lldiv`; for the other widths it is `x div y`, `x mod y`
+  ## under math.nim's `checks: off` push. A zero divisor, and `low(T) div -1`
+  ## of a signed `T`, raise (`compileOption("overflowChecks")`, read where the
+  ## generic was first instantiated, as `ceilDiv`'s asserts) or trap (SIGFPE),
+  ## so the walker cannot say which: that path is declined (`feCheckOption`,
+  ## naming the cell). Inside the precondition the pair is exact.
+  let tupTy = classifyType(n).ty
+  let ty = classifyType(n[1]).ty
+  if ty.kind != itInt or ty.width notin [8, 16, 32, 64] or
+     tupTy.kind != itTuple or tupTy.fields.len != 2:
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`divmod` on a " & $ty.kind & " of width " & $ty.width &
+              " is not modelled (feUnsupportedOp)"),
+      "`divmod` on an unmodelled operand (feUnsupportedOp)")
+    let dummy = zeroValueForType(tupTy)
+    return (if dummy != nil: dummy else: mkIntLit(0))
+  lowerMagic(proof):
+    let (xe, ye) = parseOperandPair(n[1], n[2], preamble, ctx)
+    let xn = freshSynth(ctx, "divmodX")
+    let yn = freshSynth(ctx, "divmodY")
+    preamble.add mkLet(xn, ty, xe)
+    preamble.add mkLet(yn, ty, ye)
+    let x = mkVar(xn)
+    let y = mkVar(yn)
+    var bad = mkBinop(bEq, y, mkIntLit(0))
+    if ty.signed:
+      let lo = if ty.width == 64: low(int64) else: -(int64(1) shl (ty.width - 1))
+      bad = mkBinop(bOr, bad, mkBinop(bAnd, mkBinop(bEq, x, mkIntLit(lo)),
+                                      mkBinop(bEq, y, mkIntLit(-1))))
+    let cell = "stdlib:math.divmod"
+    preamble.add mkIf(@[mkBranch(bad,
+      ctx.declineAtSite(feCheckOption,
+        siteMsg(n, cell & ": a zero divisor" &
+                (if ty.signed: " or `low(T) div -1`" else: "") & " raises or " &
+                "traps by the options where `divmod` was first instantiated, " &
+                "which the walker cannot see (feCheckOption)"),
+        cell & ": zero divisor or overflow (feCheckOption)", halt = true))])
+    let q = withSite(mkBinop(bDiv, x, y), srcSite(n))
+    let r = withSite(mkBinop(bMod, x, y), srcSite(n))
+    result = mkTupleLit(@[q, r], tupTy)
+
+proc parseFrexp(n: NimNode; proof: Admit[StdlibBody];
+                preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-41. `frexp(x)` (math.nim:977), C `frexp`, as the tuple
+  ## `(frac, exp)`: the two halves are the lowering's `frexpFrac` and
+  ## `frexpExp` of one binding of `x`. C leaves the exponent of an infinity
+  ## or a NaN unspecified (glibc, musl and the UCRT give 0), so a non-finite
+  ## `x` is declined path-locally (`x - x == 0.0` is the finite test).
+  let tupTy = classifyType(n).ty
+  let xty = classifyType(n[1]).ty
+  let xn = freshSynth(ctx, "frexpX")
+  preamble.add mkLet(xn, xty, parseExpr(n[1], preamble, ctx))
+  let x = mkVar(xn)
+  let width = if xty.kind == itFloat32: 32 else: 64
+  let finite = mkBinop(bEq, mkBinop(bSub, x, x), mkFloatLit(0.0, width))
+  let cell = "stdlib:math.frexp"
+  preamble.add mkIf(@[mkBranch(mkUnop(uNot, finite),
+    ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, cell & ": the exponent of an infinity or a NaN is " &
+              "unspecified by C (feUnsupportedOp)"),
+      cell & ": a non-finite operand (feUnsupportedOp)"))])
+  mkTupleLit(@[mkMathCall(proof, "frexpFrac", @[x]),
+               mkMathCall(proof, "frexpExp", @[x])], tupTy)
+
+proc parseRoundPlaces(n: NimNode; proof: Admit[StdlibBody];
+                      preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-41. `round(x, places)` (math.nim:840), exact for `places`
+  ## in `0 .. 22`, where `10^places` is representable and `pow(10, places)`
+  ## is it (for float32 too: Nim computes it in float64); any other `places`
+  ## is the C
+  ## library's `pow` and is declined path-locally (`feUnsupportedOp`).
+  let xty = classifyType(n[1]).ty
+  let xn = freshSynth(ctx, "roundX")
+  let pn = freshSynth(ctx, "roundP")
+  preamble.add mkLet(xn, xty, parseExpr(n[1], preamble, ctx))
+  preamble.add mkLet(pn, tInt(64, signed = true), parseExpr(n[2], preamble, ctx))
+  let p = mkVar(pn)
+  let hi = 22
+  let cell = "stdlib:math.round/places"
+  preamble.add mkIf(@[mkBranch(
+    mkBinop(bOr, mkBinop(bLt, p, mkIntLit(0)), mkBinop(bGt, p, mkIntLit(hi))),
+    ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, cell & ": `places` outside 0.." & $hi & ", where " &
+              "`pow(10, places)` is the C library's, not an exact power " &
+              "(feUnsupportedOp)"),
+      cell & ": places outside 0.." & $hi & " (feUnsupportedOp)"))])
+  mkMathCall(proof, "round", @[mkVar(xn), p])
+
 proc bindBoolChoice(cond: IRExpr; ty: IRType; onTrue, onFalse: IRExpr;
                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8cb. A temp holding `onTrue` when `cond`, else `onFalse`: the
@@ -14456,7 +14548,11 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
          isFloatWidthChange(operand, n):
       # RFC-0016 K2b (W-04): exact `fp.to_fp`, RNE.
       convertFloatWidth(n, operand, preamble, ctx)
-    elif tgt in fltTyNames and src in intTyNames:
+    elif tgt in fltTyNames and (src in intTyNames or
+         (operand.typeKind != ntyNone and
+          classifyType(operand).ty.kind == itInt)):
+      # PRC-41: a `range` of an int (`Natural`, `Positive`: `T(unitsInLastPlace)`
+      # in `almostEqual`) converts as its base, which the name test missed.
       mkConvIntToFloat(parseExpr(operand, preamble, ctx), if tgt == "float32": 32 else: 64)
     elif tgt in intTyNames and src in fltTyNames:
       # RFC-0005 S8g: the target's own width and signedness (`int8(f)` was
@@ -16984,7 +17080,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       let cn = calleeSym.strVal
       if n.len >= 2:
         let firstCls = classifyType(n[1])
-        if firstCls.ty.kind in {itFloat32, itFloat64}:
+        if firstCls.ty.kind in {itFloat32, itFloat64} and
+           not (cn notin mathFpModeledOps and isStdMathProc(calleeSym) and
+                admitStdlibBody("math." & cn, ssBodyWalk).admitted):
           # Known modeled/deferred names always route to iekMathCall. Any
           # OTHER float-receiver call into the Nim stdlib (e.g. `ln`, `sin`)
           # is an unmodeled std/math op — also route it so the runtime emits
@@ -16995,6 +17093,21 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           if cn in ["toInt", "toBiggestInt"] and n.len == 2 and
              isStdlibDecl(calleeSym) and admitFloatCall(cn, 1).admitted:
             return parseToIntCall(n, calleeSym, preamble, ctx)
+          # RFC-0016 PRC-41: the two compositions whose call is a tuple or
+          # carries a range guard are built from their parts, behind the row.
+          if cn == "mod" and n.len == 3 and isStdMathProc(calleeSym) and
+             firstCls.ty.kind == itFloat64:
+            let why = facetNote("math.mod/float64")
+            preamble.add ctx.declineAtSite(feUnsupportedOp,
+              "math.mod is not modeled by the symex engine -- " & why, why)
+            let dummy = zeroValueForType(classifyType(n).ty)
+            return (if dummy != nil: dummy else: mkIntLit(0))
+          if isStdMathProc(calleeSym) and
+             ((cn == "frexp" and n.len == 2) or (cn == "round" and n.len == 3)):
+            let adm = admitFloatCall(cn, n.len - 1)
+            if adm.admitted:
+              return (if cn == "frexp": parseFrexp(n, adm, preamble, ctx)
+                      else: parseRoundPlaces(n, adm, preamble, ctx))
           if cn in mathFpModeledOps or cn in mathFpDeferredOps or
              isStdMathProc(calleeSym):
             var mArgs: seq[IRExpr]
@@ -17020,6 +17133,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         let adm = admitNameCall("math.ceilDiv")
         if adm.admitted:
           return parseCeilDiv(n, adm, preamble, ctx)
+      if impl != nil and stdlibRoutineKey(impl) == "math.divmod":
+        let adm = admitNameCall("math.divmod")
+        if adm.admitted:
+          return parseDivmod(n, adm, preamble, ctx)
     # A7 (ADR-0017 Path B): `ord(r)` where `r` classifies as tInt (Rune → tInt).
     # `ord` is a magic intrinsic with no parseable body; for a type already
     # classified to tInt (e.g. Rune after A7 intercept), `ord` is the identity

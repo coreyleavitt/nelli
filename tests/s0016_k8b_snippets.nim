@@ -254,6 +254,8 @@ const stdlibSnippets = @[
   sn("math.toFloat32", "int(float32(float(t) * 0.5))"),
   sn("math.toFloat64", "int(float64(float32(t)) * 0.5)"),
   sn("math.trunc", "int(trunc(float(t) / 3.0))"),
+  # `std/strutils` (imported by the stdlib suites): PRC-CTR's walked row
+  sn("strutils.intToStr", "len(intToStr(t))"),
   sn("system.%%", "t %% 5"),
   sn("system.*%", "t *% u"),
   sn("system.+%", "t +% u"),

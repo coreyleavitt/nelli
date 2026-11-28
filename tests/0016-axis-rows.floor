@@ -8,7 +8,7 @@ typeclass	37	37
 typeop	33	33
 pragma	155	161
 magic	140	143
-stdlib	29	33
+stdlib	30	34
 build	11	13
 readonly	13	13
 defined	21	21

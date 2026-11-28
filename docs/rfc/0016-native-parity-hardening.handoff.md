@@ -2718,3 +2718,7 @@ Tests: `tsymex_0016_prc_ctr_a` (min/max/low/high) and `tsymex_0016_prc_ctr_b` (`
   redundant, so the two lines were removed (ceiling 2 -> 0) rather than
   repointed; `errorkind.txt` points at INF-06. PRC-04's title now reads 380
   sites, 82 kinds.
+
+### 2026-11-28: Wave 5 merge fix, the stdlib axis floor after PRC-CTR
+
+PRC-CTR's `strutils.intToStr` row raised the stdlib-body axis to 34 admitted rows, but the row had no fragment and `tests/0016-axis-rows.floor` still read 29/33, so `tsymex_0016_k8b_axes` failed its floor check once FIX-R and PRC-CTR met on `wip/w5-int`. Added the fragment `len(intToStr(t))` to `tests/s0016_k8b_snippets.nim`; both stdlib axis suites ran on c, 30 programs exact, 0 declined, 0 disagree, 30 rows exercised. The floor is now 30/34, measured on linux-c with the dev image. A slice that adds an axis row must add its fragment and re-measure the floor in the same change: the k8b axes test is the one that catches it.

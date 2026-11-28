@@ -1704,9 +1704,10 @@ id = "INT-40"
 table = "5.8c"
 title = "A fork replay child inherits the host's current value of a routine `{.global.}`, so after earlier host calls a walker SAT through that global can be confirmed from run history; the verdict carries no `runDependence` (re-exec replay starts from the initial value and refutes)"
 class = "soundness: run-history dependence; unverified beyond code reading"
-state = "open"
-note = ""
+state = "closed"
+note = ": the premise does not reproduce as unsoundness. Run through `symexFind` on both paths (`tsymex_0016_int40_routineglobal`, and its `-d:nelliReplayReexec` twin): the walk havocs the routine global (`feGlobalHavoc`), a fork child inherits the host's advanced value and a re-exec child starts from the declaration's initial value, and each confirms only a witness its own child hit. Which witness is confirmed differs by path; no trusted `sxSat` fails its own replay and no trusted `sxUnsat` appears. Pinned per path; walker unchanged at 508"
 source = "0.9.2 review SC1 (residual, predates Wave 1)"
+pins = ["tsymex_0016_int40_routineglobal", "tsymex_0016_int40_routineglobal_reexec"]
 cells = []
 
 [[row]]

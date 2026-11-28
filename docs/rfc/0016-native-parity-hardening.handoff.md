@@ -2257,3 +2257,17 @@ resolved by recommendation; no fork reached Corey.
 - Pins already in place: `d1_regime_helpers` F-3,
   `tsymex_0016_checksoff`, `tsymex_rfc0005_s8aa_remainder`.
 - Row AUD-02 closed, its `ids.txt` line removed, `ids.txt` ceiling 70 to 69.
+
+## 2026-11-27: INT-40 closed by pin (branch `wip/w5-int40`, walker unchanged at 508)
+
+- Probed through `symexFind` on both replay paths. The routine `{.global.}` is
+  havocked by the walk (`feGlobalHavoc`), so a hit through it is confirmed only
+  by a replay. After host calls advance the global, a fork child sees the
+  advanced value and a re-exec child (Windows, or `-d:nelliReplayReexec`) sees
+  the initial one, so the two paths confirm different witnesses. Each confirmed
+  witness is a run its own child hit; no trusted `sxUnsat` appeared and no
+  trusted `sxSat` failed its replay. The row's soundness premise does not
+  reproduce, so no fail-closed change was made and no verdict moved.
+- Pins: `tsymex_0016_int40_routineglobal` (fork on Linux) and
+  `tsymex_0016_int40_routineglobal_reexec` (re-exec twin), both registered in
+  `nelli.nimble`. Row closed, `ids.txt` line removed, ceiling 68 to 67.

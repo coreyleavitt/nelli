@@ -2981,3 +2981,40 @@ The six routines PRC-DEF named, plus `sort`, `mergeAlt` and `algorithm.*`, now h
   receiver elsewhere needs an `x: int` parameter to carry the literal case; a
   raise target's `mapIt` over the whole int domain raises `OverflowDefect`
   (bound `x`).
+
+## 2026-11-28 - HANG-1 follow-up: the S8ac step bounds measure raw solver work, not the charge
+
+Symptom: `tsymex_rfc0005_s8ac_remainder` "a quotient of the scan result and of
+the offset are found" failed `walkSteps() <= 5_000_000` (`6884361`), red from
+dacf81aa (HANG-1), green at b93c194c.
+
+Cause: not a change in the solver's work. `walkSteps()` summed
+`SymexQueryStat.rlimitDelta`, which is `ownContextUnits` growth, and HANG-1
+made `ownContextUnits` the CHARGE (a seq-searching check of >= 10k units is
+counted 16x). Per-query stats for `dp`/`ds` q5 (the one seq search; same Z3
+search at both points: conflicts 340/640, decisions 9627/12319, props
+26376/42327):
+
+| | b93c194c | HANG-1 head (before) | head (after) |
+|---|---|---|---|
+| `dp` q5 rlimitDelta | 412,703 | 4,900,163 | 4,900,163 (charge, unchanged) |
+| `dp` q5 raw | - | - | 412,703 |
+| `ds` q5 rlimitDelta | 543,872 | 6,874,892 | 6,874,892 |
+| `ds` q5 raw | - | - | 543,872 |
+| `ds` walkSteps | 553,341 | 6,884,361 | 553,341 |
+
+(The raw figures equal b93c194c exactly. The charge is 11.9x / 12.6x raw, not
+16x: only the checks that mention a seq term and clear the 10k floor are
+weighted, the rest of the query's searches are charged raw; not broken down
+further.) Lowering the
+per-check rlimit did not bite: the walk's remaining budget over 16 is far above
+these queries' bound, so no check was cancelled or retried.
+
+Fix: no change to HANG-1's charging (a long seq search still ends on
+`ckWalkWork`; its pins stay green). The stats gain `rawDelta`
+(`ownContextRawUnits`, the unweighted sum `ownContextCheck` adds), shown as
+`raw=` in `symexQueryStatsSummary`; the `walkSteps()` of the three
+shared-bound files (s8ac, s8ad, s8aj_c) sum `rawDelta`, which is what their
+5M bounds were measured against. `rlimitDelta` keeps meaning the charged units
+(s8bp/s8by and others assert on that). The bound is unchanged. No verdict
+change, walker version unchanged (532).

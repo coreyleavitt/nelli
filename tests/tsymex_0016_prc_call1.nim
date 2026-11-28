@@ -130,3 +130,177 @@ suite "PRC-CALL 1: the order Nim reads an operand in":
     check not r.trusted
     check r.errors.named(feEvalOrderUnmodelled)
     check "may write what" in show(r.errors)
+
+# --- PRC-36: a `var`-returning routine used as an actual ---------------------
+# The callee's returned path over its `var` formals, the actuals substituted,
+# each other formal bound once in order. Each shape is a program Nim runs.
+proc vr(x: var int): var int = x
+proc vs(s: var seq[int]; i: int): var int = s[i]
+proc vsn(s: var seq[int]; i: int): var int = s[i + 1]
+proc bump(x: var int) = inc x
+proc setTo(x: var int; v: int) = x = v
+proc nop(x: var int) = discard
+
+
+proc v1(n: int) =     # a plain int through a var-returning identity
+  var x = n
+  bump(vr(x))
+  if x == n + 1 and n == 4: symexTarget("hit")
+proc v1d(n: int) =
+  var x = n
+  if n > -100 and n < 100:
+    bump(vr(x))
+    if x == n: symexTarget("hit")
+proc v2(n: int) =     # a seq element at a literal index
+  reset()
+  bump(vs(gs, 1))
+  if gs[1] == 21 and gs[0] == 10 and n == 0: symexTarget("hit")
+proc v2d(n: int) =
+  reset()
+  bump(vs(gs, 1))
+  if gs[1] == 20: symexTarget("hit")
+proc v3(n: int) =     # a symbolic index
+  var s = @[1, 2, 3]
+  if n >= 0 and n < 3:
+    setTo(vs(s, n), 9)
+    if s[2] == 9 and s[0] == 1 and s[1] == 2: symexTarget("hit")
+proc v3d(n: int) =
+  var s = @[1, 2, 3]
+  if n >= 0 and n < 3:
+    setTo(vs(s, n), 9)
+    if s[0] == 9 and s[2] == 9: symexTarget("hit")
+proc v4(n: int) =     # the index call runs once
+  reset()
+  bump(vs(gs, nextI()))
+  if gs[0] == 11 and gi == 1 and n == 0: symexTarget("hit")
+proc v4d(n: int) =
+  reset()
+  bump(vs(gs, nextI()))
+  if gs[1] == 21 or gi == 2: symexTarget("hit")
+proc v5(n: int) =     # an index past the end raises at the call
+  reset()
+  gi = n
+  nop(vs(gs, gi))
+  symexTarget("hit")
+proc v6(n: int) =     # the callee indexes at i + 1
+  reset()
+  if n >= 0 and n < 2:
+    bump(vsn(gs, n))
+    if gs[2] == 31 and n == 1: symexTarget("hit")
+proc v7(n: int) =     # inc and dec on the returned location
+  reset()
+  inc(vs(gs, 0), n)
+  dec(vs(gs, 1))
+  if gs[0] == 13 and gs[1] == 19 and n == 3: symexTarget("hit")
+proc v7d(n: int) =
+  var x = n
+  inc(vr(x))
+  if x == n + 1 and n == 6: symexTarget("hit")
+proc v8(n: int) =     # swap of two returned locations
+  reset()
+  swap(vs(gs, 0), vs(gs, 2))
+  if gs[0] == 30 and gs[2] == 10 and n == 0: symexTarget("hit")
+proc v9(n: int) =     # a symbolic second index may equal the first
+  reset()
+  if n >= 0 and n < 3:
+    swap(vs(gs, 0), vs(gs, n))
+    if n == 0 and gs[0] == 10: symexTarget("hit")
+    if n == 2 and gs[0] == 30 and gs[2] == 10: symexTarget("hit")
+proc v10(n: int) =    # an assignment to the returned location
+  reset()
+  vs(gs, 1) = n
+  if gs[1] == 5 and n == 5: symexTarget("hit")
+
+# declines by name
+proc vg(i: int): var int = gs[i]
+proc vl(i: int): var int =
+  var loc {.global.} = 0
+  loc
+proc vm(s: var seq[int]; i: int): var int =
+  if i > 0: result = s[0] else: result = s[1]
+proc vw(s: var seq[int]; i: int): var int =
+  inc gi
+  s[i]
+proc vgi(s: var seq[int]): var int = s[gi]
+proc vcall(s: var seq[int]; i: int): var int = vs(s, nextI() + i)
+proc d1(n: int) =
+  reset()
+  bump(vg(1))
+  symexTarget("hit")
+proc d2(n: int) =
+  bump(vl(1))
+  symexTarget("hit")
+proc d3(n: int) =
+  reset()
+  bump(vm(gs, n))
+  symexTarget("hit")
+proc d4(n: int) =
+  reset()
+  bump(vw(gs, 1))
+  symexTarget("hit")
+proc d5(n: int) =
+  reset()
+  bump(vgi(gs))
+  symexTarget("hit")
+proc d6(n: int) =
+  reset()
+  bump(vcall(gs, 0))
+  symexTarget("hit")
+
+proc two(a: var int; s: var seq[int]) =
+  s[0] = 7
+  a = a + 1
+proc pair(a: int; b: var int) = b = b + a
+proc d7(n: int) =     # the location and the seq it is in, passed together
+  reset()
+  two(vs(gs, 0), gs)
+  if gs[0] == 8 and n == 0: symexTarget("hit")
+proc d7d(n: int) =
+  reset()
+  two(vs(gs, 0), gs)
+  if gs[0] == 11: symexTarget("hit")
+proc d8(n: int) =     # an earlier actual with an effect
+  reset()
+  pair(nextI(), vs(gs, 0))
+  symexTarget("hit")
+
+suite "PRC-36":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 544
+
+  test "a var-returning identity as a var actual":
+    check pinFind(v1, tLabel("hit")).status == sxSat
+    check pinFind(v1d, tLabel("hit")).status == sxUnsat
+
+  test "a seq element at a literal and a symbolic index":
+    check pinFind(v2, tLabel("hit")).status == sxSat
+    check pinFind(v2d, tLabel("hit")).status == sxUnsat
+    check pinFind(v3, tLabel("hit")).status == sxSat
+    check pinFind(v3d, tLabel("hit")).status == sxUnsat
+    check pinFind(v6, tLabel("hit")).status == sxSat
+
+  test "the index call runs once; the callee's check runs at the call":
+    check pinFind(v4, tLabel("hit")).status == sxSat
+    check pinFind(v4d, tLabel("hit")).status == sxUnsat
+    check pinFind(v5, tRaisedExn("IndexDefect")).status == sxRaised
+
+  test "inc, dec, assignment and swap on the returned location":
+    check pinFind(v7, tLabel("hit")).status == sxSat
+    check pinFind(v7d, tLabel("hit")).status == sxSat
+    check pinFind(v8, tLabel("hit")).status == sxSat
+    check pinFind(v9, tLabel("hit")).status == sxSat
+    check pinFind(v10, tLabel("hit")).status == sxSat
+
+  test "a body that returns anything but a path over its var formals declines":
+    for r in [symexFind(d1, tLabel("hit")), symexFind(d2, tLabel("hit")),
+              symexFind(d3, tLabel("hit")), symexFind(d4, tLabel("hit")),
+              symexFind(d5, tLabel("hit")), symexFind(d6, tLabel("hit"))]:
+      check not r.trusted
+      check r.errors.named(feUnsupportedOp)
+
+  test "the location with the seq it is in (as `gs[0]` would be), and an earlier effect":
+    check pinFind(d7, tLabel("hit")).status == sxSat
+    check pinFind(d7d, tLabel("hit")).status == sxUnsat
+    let r8 = symexFind(d8, tLabel("hit"))
+    check not r8.trusted
+    check r8.errors.named(feEvalOrderUnmodelled)

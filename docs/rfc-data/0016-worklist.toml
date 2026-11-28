@@ -764,10 +764,22 @@ pins = ["tsymex_0016_prc_call1"]
 id = "PRC-36"
 table = "5.2c"
 title = "Exact model of a `var`-returning actual (`rab(t[\"a\"], t, \"a\")`)"
-state = "open"
-note = "open, part 1 (2026-11-28) probed: `bump(vr(x))` (var-returning `vr(a: var int): var int`, an int, a seq element `vs(s, 1)`) declines `feUnsupportedOp` '`var` argument `vr(x)` of `bump` is not a location the walk can write back to'; `inc(vr(x))` declines `feUnsupportedOp` '`inc` on `vr(x)` is not modelled'. Both are sound declines (no verdict observed wrong). The exact model needs the location the callee returns, as a path over its var formals, substituted by the actuals (each other formal bound once, in order); a body that returns anything but such a path, or two actuals that may alias, stays a decline by name."
+state = "closed"
+note = "closed on `wip/w5-call2` (walker 544, PRC-CALL part 2) for a user routine whose body is `result = <path>` over its `var` formals (field, index, deref): `bump(vs(s, 1))`, `inc(vr(x))`, `dec(vs(s, i))`, `swap(vs(s, 0), vs(s, i))`, `vs(s, 1) = v`. The path is taken with the actuals substituted, each by-value actual an index reads (or that has an effect) bound once in order, a `var` actual's index calls hoisted; the callee's index check runs where the location is used. Declined by name (`feUnsupportedOp`): a body that is not the one assignment, or whose path is a global, a local or a call, or an index that reads a `var` formal or calls a routine, or a callee with a checks pragma. An earlier argument with an effect declines `feEvalOrderUnmodelled`. The stdlib spellings (`t[\"a\"]`, `mgetOrPut`) and a call through a proc value stay declines: PRC-52."
 source = "SND-01; HRV-01"
+evidence = "red: every shape was `sxUnknown` (`feUnsupportedOp`, 'not a location the walk can write back to' and '`inc` on this receiver is not modelled'); green on c and cpp in `tests/tsymex_0016_prc_call1.nim` suite PRC-36, each definite verdict `pinFind` against the compiled run."
 cells = []
+pins = ["tsymex_0016_prc_call1"]
+
+[[row]]
+id = "PRC-52"
+table = "5.2c"
+title = "A stdlib `var`-returning actual (`rab(t[\"a\"], t, \"a\")`, `mgetOrPut`) and a `var`-returning call through a proc value, exact"
+state = "open"
+note = "remainder of PRC-36: the user-routine model (path over `var` formals) does not reach a stdlib getter, whose body is not a path, nor `closureCallIR`. Both decline `feUnsupportedOp` today, pinned."
+source = "PRC-36"
+cells = []
+pins = ["tsymex_rfc0005_s8cq_varret", "tsymex_rfc0005_s8cq_byvalue"]
 
 [[row]]
 id = "PRC-37"

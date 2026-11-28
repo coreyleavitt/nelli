@@ -1577,7 +1577,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-HEAPA part 2 (538->539): procCall, GC_ref, new(p, finalizer) (PRC-19..21).
     ## RFC-0016 PRC-CALL part 1 (539->543): a call in the index of an `inc`,
     ## `dec` or `swap` actual runs once (PRC-28).
-    check symexWalkerVersion == "543"
+    ## RFC-0016 PRC-CALL part 2 (543->544): a `var`-returning call as a `var`
+    ## actual or a receiver names its location (PRC-36).
+    check symexWalkerVersion == "544"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

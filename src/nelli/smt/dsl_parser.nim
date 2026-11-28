@@ -11639,6 +11639,217 @@ proc formalIsVar(calleeSym: NimNode; k: int): bool =
       inc pos
   false
 
+type VarRetShape = object
+  ## RFC-0016 PRC-36. A user routine returning `var T` whose whole body is
+  ## `result = <path over its var formals>`: the path `path`, and its
+  ## formals in order (`isVar` marks the `var` ones).
+  path: NimNode
+  formals: seq[NimNode]
+  isVar: seq[bool]
+
+proc isUserVarCall(c: NimNode): bool =
+  ## RFC-0016 PRC-36. `c` calls a user routine whose return type is `var T`.
+  if c.kind notin {nnkCall, nnkCommand} or c.len == 0 or
+     c[0].kind != nnkSym or not isUserCallee(c[0]): return false
+  let impl = resolveRoutineImpl(c[0])
+  impl != nil and impl.len > 7 and impl[3].kind == nnkFormalParams and
+    impl[3].len > 0 and impl[3][0].kind == nnkVarTy
+
+proc varRetShape(c: NimNode; why: var string): VarRetShape =
+  ## RFC-0016 PRC-36. The shape of the `var`-returning call `c`'s callee, or
+  ## a nil `path` with `why` naming what keeps it out: a body that is not a
+  ## single assignment of `result`, or whose path is not rooted at a `var`
+  ## formal through field, index and dereference (a global, a local, a call).
+  let impl = resolveRoutineImpl(c[0])
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: why = "an unusual formal list"; return
+    for m in 0 ..< d.len - 2:
+      if d[m].kind != nnkSym: why = "a formal with a pragma"; return
+      result.formals.add d[m]
+      result.isVar.add d[^2].kind == nnkVarTy
+  if result.formals.len != c.len - 1:
+    why = "an argument count the formals do not match"; return
+  for pr in impl[4]:
+    if "check" in pr.repr.toLowerAscii:
+      why = "a pragma that changes the callee's checks"; return
+  var b = impl[6]
+  if b.kind == nnkStmtList and b.len == 1: b = b[0]
+  if b.kind != nnkAsgn or b[0].kind != nnkSym or symKind(b[0]) != nskResult or
+     b[1].kind != nnkHiddenAddr or b[1].len != 1:
+    why = "a body that is not the one assignment `result = <path>`"; return
+  result.path = b[1][0]
+
+proc substVarRetPath(p: NimNode; sh: VarRetShape; vals: seq[NimNode];
+                     inIndex: bool; why: var string): NimNode =
+  ## RFC-0016 PRC-36. The returned path `p` with each formal replaced by its
+  ## actual (`vals`): a `var` formal by the location, a by-value one by a
+  ## literal or the bound mark. nil with `why` when `p` is not a path over the
+  ## `var` formals with an index that reads by-value formals alone.
+  proc formalAt(s: NimNode): int =
+    for k, f in sh.formals:
+      if f == s: return k
+    -1
+  if p.kind == nnkSym:
+    let k = formalAt(p)
+    if k < 0 or sh.isVar[k] or not inIndex:
+      why = "a path that names `" & p.repr & "`, not a formal"; return nil
+    return vals[k]
+  if p.kind in {nnkCharLit .. nnkUInt64Lit}:
+    if inIndex: return p
+    why = "a literal in the path"; return nil
+  if p.kind == nnkHiddenDeref and p.len == 1 and p[0].kind == nnkSym:
+    let k = formalAt(p[0])
+    if k >= 0 and sh.isVar[k]:
+      if inIndex:
+        why = "an index that reads the var formal `" & p[0].repr & "`"; return nil
+      return vals[k]
+  if inIndex:
+    if p.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix}:
+      if p.len == 0 or p[0].kind != nnkSym or isUserCallee(p[0]):
+        why = "an index that calls a routine"; return nil
+    elif p.kind notin {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv, nnkPar}:
+      why = "an index of kind " & $p.kind; return nil
+  elif p.kind notin {nnkHiddenDeref, nnkDerefExpr, nnkDotExpr, nnkBracketExpr}:
+    why = "a path step of kind " & $p.kind; return nil
+  result = copyNimNode(p)
+  for k in 0 ..< p.len:
+    let c = p[k]
+    if c.kind in {nnkType, nnkEmpty} or
+       (p.kind == nnkDotExpr and k == 1) or
+       (inIndex and k == 0 and p.kind in {nnkCall, nnkCommand, nnkInfix,
+                                           nnkPrefix}):
+      result.add c
+      continue
+    let sub = substVarRetPath(c, sh, vals,
+                              inIndex or (p.kind == nnkBracketExpr and k > 0),
+                              why)
+    if sub.isNil: return nil
+    result.add sub
+
+proc pathNamesFormal(p: NimNode; f: NimNode): bool =
+  if p == f: return true
+  for c in p:
+    if pathNamesFormal(c, f): return true
+  false
+
+proc resolveVarCalls(a: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
+                     why: var string): NimNode
+
+proc resolveVarCall(c: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
+                    why: var string): NimNode =
+  ## RFC-0016 PRC-36. The location the `var`-returning call `c` names, in the
+  ## caller's terms: the callee's returned path over its `var` formals with
+  ## the actuals substituted. The actuals run once, in order, here: a `var`
+  ## actual's index calls, and each by-value actual a path reads (or that has
+  ## an effect) into a bound `let`. nil with `why` set when the callee is
+  ## outside the shape (`varRetShape`) or an actual runs a routine in its
+  ## location. The callee's own index check is the substituted path's, run
+  ## where the location is used, with nothing between the call and the use.
+  let sh = varRetShape(c, why)
+  if sh.path.isNil: return nil
+  var vals = newSeq[NimNode](sh.formals.len)
+  # The check that nothing else can reach the path comes first: the actuals
+  # are lowered only once the callee's shape is known.
+  for k in 0 ..< sh.formals.len:
+    let a = c[k + 1]
+    if sh.isVar[k]:
+      var inner = if a.kind == nnkHiddenAddr and a.len == 1: a[0] else: a
+      inner = resolveVarCalls(inner, preamble, ctx, why)
+      if inner.isNil: return nil
+      if hasIndexCall(inner, false):
+        inner = hoistIndexCalls(inner, false, preamble, ctx)
+      if lvalueHasCall(inner):
+        why = "a var actual `" & inner.repr & "` that runs a routine"; return nil
+      vals[k] = inner
+    elif a.kind in {nnkCharLit .. nnkUInt64Lit}:
+      vals[k] = a
+    else:
+      let used = pathNamesFormal(sh.path, sh.formals[k])
+      if not used and plainActual(a): continue
+      let ty = classifyType(a).ty
+      if not used:
+        preamble.add mkLet(freshSynth(ctx, "vrArg"), ty,
+                           parseExpr(a, preamble, ctx))
+        continue
+      let ti = a.getTypeInst
+      let mk = markByRef(if ti.kind == nnkSym: ti else: bindSym"int")
+      if mk.isNil or ty.kind != itInt:
+        why = "an index of a type the walk cannot bind"; return nil
+      preamble.add mkLet(byRefName(mk), ty, parseExpr(a, preamble, ctx))
+      vals[k] = mk
+  substVarRetPath(sh.path, sh, vals, false, why)
+
+proc resolveVarCalls(a: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
+                     why: var string): NimNode =
+  ## RFC-0016 PRC-36. The lvalue path `a` with each `var`-returning user
+  ## call on it (`vs(s, 1)`, `vs(s, 1).f`) replaced by the location it names
+  ## (`resolveVarCall`); `a` itself when it has none. nil with `why` set on a
+  ## call outside the shape.
+  if a.kind == nnkHiddenDeref and a.len == 1 and isUserVarCall(a[0]):
+    return resolveVarCall(a[0], preamble, ctx, why)
+  if isUserVarCall(a):
+    return resolveVarCall(a, preamble, ctx, why)
+  var kids: seq[NimNode]
+  var changed = false
+  for k in 0 ..< a.len:
+    var c = a[k]
+    if lvalueStepKid(a, k):
+      c = resolveVarCalls(c, preamble, ctx, why)
+      if c.isNil: return nil
+    if c != a[k]: changed = true
+    kids.add c
+  if not changed: return a
+  result = copyNimNode(a)
+  for c in kids: result.add c
+
+proc resolveVarActuals(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                       ctx: ParseCtx): NimNode =
+  ## RFC-0016 PRC-36. The call `n` with each `var` formal's actual that is a
+  ## `var`-returning user call replaced by the location it names
+  ## (`resolveVarCall`), or `n` itself when there is none. A callee outside
+  ## the shape, or an earlier actual with an effect (the location would be
+  ## resolved ahead of it), is a decline by name; the actual stays, and the
+  ## write-back decline of the call follows.
+  result = n
+  for i in 1 ..< n.len:
+    let a = n[i]
+    # Nim hands the call itself to the `var` formal (its type is `var T`);
+    # a hidden address of a dereference of it is the same call.
+    var call = a
+    if a.kind == nnkHiddenAddr and a.len == 1 and
+       a[0].kind == nnkHiddenDeref and a[0].len == 1:
+      call = call
+    if not (isUserVarCall(call) and formalIsVar(calleeSym, i - 1)):
+      continue
+    var why = ""
+    var early = false
+    for j in 1 ..< i:
+      if not plainActual(result[j]): early = true
+    if early:
+      preamble.add ctx.declineAtSite(feEvalOrderUnmodelled,
+        siteMsg(n, "the `var` argument `" & call.repr & "` of `" &
+                macros.strVal(calleeSym) & "` names its location after an " &
+                "earlier argument that runs: Nim evaluates the arguments in " &
+                "order (feEvalOrderUnmodelled)"),
+        "var-returning actual after an argument with an effect")
+      continue
+    let lv = resolveVarCall(call, preamble, ctx, why)
+    if lv.isNil:
+      preamble.add ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "the `var` argument `" & call.repr & "` of `" &
+                macros.strVal(calleeSym) & "` is a call whose callee " &
+                "returns `var` through " & why & " (feUnsupportedOp)"),
+        "var-returning actual outside the modelled shape (feUnsupportedOp)")
+      continue
+    if result == n:
+      result = copyNimNode(n)
+      for c in n: result.add c
+    let b = if a.kind == nnkHiddenAddr: copyNimNode(a)
+            else: newNimNode(nnkHiddenAddr)   # the call's own type is `var T`
+    b.add lv
+    result[i] = b
+
 proc seqViewPeer(n: NimNode; i: int; lv: NimNode;
                  heapSteps: seq[NimNode]): tuple[arg: int; field: string] =
   ## RFC-0005 S8cn (item 5). The actual that hands the callee the seq whose
@@ -11754,7 +11965,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
   # RFC-0016 INT-89: a view call handed to a `var` formal is the address it
   # returns; the C++ backend spells it `HiddenAddr(HiddenDeref(<call>))`,
   # the C one the bare call: one shape for both (`viewAddrExpr` below).
-  var n = varSeqViews(bareViewActuals(n0, calleeSym))
+  var n = resolveVarActuals(varSeqViews(bareViewActuals(n0, calleeSym)),
+                            calleeSym, preamble, ctx)
   var argIRs: seq[IRExpr]
   var byRefs: seq[ByRefSub]   ## RFC-0005 S8ba
   var writeBacks: seq[IRStmt]
@@ -23303,6 +23515,24 @@ proc writeBack(target: NimNode; val: IRExpr; preamble: var seq[IRStmt];
   ## RFC-0005 S8bl. `target = val` through the plain assignment's lvalue arm.
   parseAsgn(nnkAsgn.newTree(target, newEmptyNode()), val, preamble, ctx)
 
+proc resolvedLvalue(lv: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): NimNode =
+  ## RFC-0016 PRC-36. `lv` with each `var`-returning call on its path
+  ## replaced by the location it names (`resolveVarCalls`); `lv` itself, with
+  ## a decline by name recorded, when a call is outside the shape.
+  var why = ""
+  result = resolveVarCalls(lv, preamble, ctx, why)
+  if result.isNil:
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(lv, "`" & lv.repr & "` calls a routine that returns `var` " &
+              "through " & why & " (feUnsupportedOp)"),
+      "var-returning call outside the modelled shape (feUnsupportedOp)")
+    result = lv
+
+proc hoistIndexOf(l: NimNode; preamble: var seq[IRStmt];
+                  ctx: ParseCtx): NimNode =
+  if hasIndexCall(l, false): hoistIndexCalls(l, false, preamble, ctx) else: l
+
 proc hoistedLvalue(lv: NimNode; preamble: var seq[IRStmt];
                    ctx: ParseCtx): NimNode =
   ## RFC-0016 PRC-28. The by-address lvalue `lv` of a magic that reads then
@@ -23310,7 +23540,7 @@ proc hoistedLvalue(lv: NimNode; preamble: var seq[IRStmt];
   ## an index evaluated once, here, in order (`hoistIndexCalls`), as Nim takes
   ## the address once. The read and the write-back then reach the element
   ## through the one bound value. `lv` itself when no index calls.
-  if hasIndexCall(lv, false): hoistIndexCalls(lv, false, preamble, ctx) else: lv
+  hoistIndexOf(resolvedLvalue(lv, preamble, ctx), preamble, ctx)
 
 proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
                        ctx: ParseCtx): IRStmt =
@@ -23546,16 +23776,19 @@ proc parseVarMagicStmt(n: NimNode; preamble: var seq[IRStmt];
       # RFC-0016 PRC-28: a call in either index runs once, in order. Nim
       # reads the first operand's address after the second's calls, so a
       # call that may write what the first reads is not modelled.
-      if n[2].kind != nnkSym and lvalueHasCall(n[2]) and
-         unwrapHidden(n[1]).kind != nnkSym and
-         not laterLeavesLvalue(n[1], @[n[2]]):
+      # PRC-36: a `var`-returning call names its location first.
+      let sw1 = resolvedLvalue(n[1], preamble, ctx)
+      let sw2 = resolvedLvalue(n[2], preamble, ctx)
+      if sw2.kind != nnkSym and lvalueHasCall(sw2) and
+         unwrapHidden(sw1).kind != nnkSym and
+         not laterLeavesLvalue(sw1, @[sw2]):
         return ctx.declineAtSite(feEvalOrderUnmodelled,
           siteMsg(n, "`swap`: a call in `" & n[2].repr & "` may write what `" &
                   n[1].repr & "` reads (feEvalOrderUnmodelled)"),
           "`swap`'s second operand may write its first operand's lvalue " &
           "(feEvalOrderUnmodelled)")
-      let la = hoistedLvalue(n[1], preamble, ctx)
-      let lb = hoistedLvalue(n[2], preamble, ctx)
+      let la = hoistIndexOf(sw1, preamble, ctx)
+      let lb = hoistIndexOf(sw2, preamble, ctx)
       let ta = pureLvalueTarget(la)
       let tb = pureLvalueTarget(lb)
       if ta == nil or tb == nil: return varMagicShapeDecline(n, magic, ctx)
@@ -24461,6 +24694,19 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
     return ctx.declineMarker(feUnsupportedStmtKind,
       "a discriminator written through a ref or ptr under " &
       "`{.cast(uncheckedAssign).}` is not modelled (feUnsupportedStmtKind)")
+  # RFC-0016 PRC-36: `vs(s, 1) = v`, a `var`-returning call as the target,
+  # stores to the location it names.
+  if n[0].kind == nnkHiddenDeref and n[0].len == 1 and
+     isUserVarCall(n[0][0]):
+    if rhsOverride == nil and not plainActual(n[1]):
+      return ctx.declineAtSite(feEvalOrderUnmodelled,
+        siteMsg(n, "`" & n[0].repr & " = " & n[1].repr & "`: the order of " &
+                "the target's call and the value's effects is not modelled " &
+                "(feEvalOrderUnmodelled)"),
+        "var-returning assignment target before a value with an effect")
+    let tgt = resolvedLvalue(n[0], preamble, ctx)
+    if tgt != n[0]:
+      return parseAsgn(nnkAsgn.newTree(tgt, n[1]), rhsOverride, preamble, ctx)
   # RFC-0005 S8bc (item 7): `t.mgetOrPut(k, d) = v`. Nim runs the call (the
   # insert of an absent key, with `d` evaluated) before the right-hand side,
   # then stores through the reference: the call's read is parsed for its

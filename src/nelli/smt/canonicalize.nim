@@ -1989,7 +1989,12 @@ const renderAsChoicesVersion* = "12"
 ##   location whose index calls a routine (`inc(gs[nextI()])`) bind the call
 ##   once, before the read and the write-back, as Nim takes the address once.
 ##   Each declined (`feUnsupportedOp`) before. No key bytes change.
-const symexWalkerVersion* = "543"
+## 544 (RFC-0016 PRC-CALL part 2, PRC-36): a call to a user routine that
+##   returns `var T` through a path over its `var` formals (`vs(s, i)` for
+##   `s[i]`) names that location where it is used as a `var` actual or the
+##   receiver of `inc`, `dec`, `swap` or an assignment, its by-value actuals
+##   bound once in order. Each declined before. No key bytes change.
+const symexWalkerVersion* = "544"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

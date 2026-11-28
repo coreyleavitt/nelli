@@ -62,12 +62,10 @@ proc g6(a: int) =
   gp = create(V)
   gp.x = a
   if gp.x == 3 and gp.k == ka: symexTarget("hit")
-  dealloc(gp)
 proc g7(a: int) =
   gp = create(V)
   gp.y = a
   if a == 3: symexTarget("hit")
-  dealloc(gp)
 
 proc g8(a: int) =
   gm = new(M)
@@ -169,6 +167,126 @@ proc u4(a: int) =
     if p.a == 3: symexTarget("hit")
     dealloc(p)
 
+# -- PRC-HEAPA-1b: a freed cell with another name --
+type
+  Holder = object
+    h: ptr P
+  Node = ref object
+    q: ptr P
+
+var gAlias: ptr P
+var gSeq: seq[ptr P]
+
+proc keep(q: ptr P) = gAlias = q
+proc peek(q: ptr P): int = q.a
+proc grab(p: ptr P): ptr P = p
+proc fill(q: var ptr P) = q = nil
+
+proc b1(a: int) =
+  let p = create(P)
+  p.a = a
+  let q = p
+  dealloc(p)
+  if q.a == 3: symexTarget("hit")
+proc b2(a: int) =
+  let p = create(P)
+  p.a = a
+  var h: Holder
+  h.h = p
+  dealloc(p)
+  if h.h.a == 3: symexTarget("hit")
+proc b3(a: int) =
+  let p = create(P)
+  p.a = a
+  var s = @[p]
+  dealloc(p)
+  if s[0].a == 3: symexTarget("hit")
+proc b4(a: int) =
+  let p = create(P)
+  p.a = a
+  gAlias = p
+  dealloc(p)
+  if gAlias.a == 3: symexTarget("hit")
+proc b5(a: int) =
+  let p = create(P)
+  p.a = a
+  keep(p)
+  dealloc(p)
+  if gAlias.a == 3: symexTarget("hit")
+proc b6r(a: int): ptr P =
+  result = create(P)
+  result.a = a
+  dealloc(result)
+proc b6(a: int) =
+  if b6r(a).a == 3: symexTarget("hit")
+proc b7(a: int) =
+  let p = create(P)
+  p.a = a
+  let f = proc (): int = p.a
+  dealloc(p)
+  if f() == 3: symexTarget("hit")
+proc b8(a: int) =
+  let p = create(P)
+  p.a = a
+  let q = grab(p)
+  dealloc(p)
+  if q.a == 3: symexTarget("hit")
+proc b9(a: int) =
+  var p = create(P)
+  p.a = a
+  let q = addr p.a
+  dealloc(p)
+  if q[] == 3: symexTarget("hit")
+proc b10(a: int) =
+  var p = create(P)
+  p.a = a
+  let q = p
+  p = create(P)
+  dealloc(q)
+  if a == 3: symexTarget("hit")
+proc b11(a: int) =
+  let p = create(P)
+  p.a = a
+  let n = Node(q: p)
+  dealloc(p)
+  if n.q.a == 3: symexTarget("hit")
+proc b12(a: int) =
+  var p = create(P)
+  p = create(P)
+  p.a = a
+  dealloc(p)
+  if a == 3: symexTarget("hit")
+proc b14(a: int) =
+  gp = create(V)
+  gp.x = a
+  dealloc(gp)
+  if a == 3: symexTarget("hit")
+proc b13p(p: ptr P) =
+  dealloc(p)
+proc b13(a: int) =
+  let p = create(P)
+  p.a = a
+  b13p(p)
+  if p.a == 3: symexTarget("hit")
+proc k1(a: int) =
+  let p = create(P)
+  p.a = a
+  p.b = p.a + 1
+  if p.isNil: symexTarget("hit")
+  if p != nil and p.b == 4: symexTarget("hit")
+  dealloc(p)
+proc k2(a: int) =
+  let p = create(int)
+  p[] = a
+  if p[] == 3: symexTarget("hit")
+  dealloc(p)
+proc k3(a: int) =
+  let p = create(P)
+  p.a = a
+  let v = p[]
+  dealloc(p)
+  if v.a == 3: symexTarget("hit")
+
 let ptrCell = cellKey(axTypeClass, "ptr")
 let objCell = cellKey(axTypeClass, "object")
 let createCell = cellKey(faCallShape, "lifetime/create")
@@ -213,3 +331,29 @@ suite "PRC-HEAPA part 1: a typed raw-heap allocation is a zeroed cell":
     pinDecline(u3, createCell, feUnsupportedOp, needle = "use-after-free")
   test "a cell made and freed inside a loop is exact":
     check pinExact(u4, createCell, domain = idom).status == sxSat
+
+suite "PRC-HEAPA-1b: a freed cell with another name declines":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 539
+  test "an alias, a store, an argument, a return or a capture declines":
+    pinDecline(b1, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b2, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b3, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b4, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b5, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b6, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b7, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b8, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b9, createCell, heUnsafeCast)  # `addr` is declined before the free
+    pinDecline(b10, createCell, feUnsupportedOp, needle = "another name")
+    pinDecline(b11, createCell, feUnsupportedOp, needle = "another name")
+  test "a parameter pointer freed in a callee declines":
+    pinDecline(b13, createCell, feUnsupportedOp, needle = "another name")
+  test "a global pointer freed declines: any routine may name it":
+    pinDecline(b14, createCell, feUnsupportedOp, needle = "another name")
+  test "a reassigned pointer declines":
+    pinDecline(b12, createCell, feUnsupportedOp, needle = "another name")
+  test "field access, a nil test and a copy of the pointee stay exact":
+    check pinExact(k1, createCell, domain = idom).status == sxSat
+    check pinExact(k2, createCell, domain = idom).status == sxSat
+    check pinExact(k3, createCell, domain = idom).status == sxSat

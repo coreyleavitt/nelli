@@ -356,11 +356,12 @@ pins = ["tsymex_rfc0005_s8cf_limits"]
 id = "SND-12"
 table = "5.1"
 title = "`let` cursor over a shared global: `gc_shared`"
-state = "open"
-note = ""
 source = "S8cn blocker probe 1"
 evidence = "No test contains `gc_shared`. Nearest pin is the local-seq cursor `sCur`/`cu_shared` (`tests/tsymex_rfc0005_s8cn_seqview_e.nim:124-128`). Probe and both-sha logs at `origin/worker-sls2:worker-reports/s8cn-blocker/`. Mechanism `letCursorDecline`, `dsl_parser.nim:16698-16706`. Port probe 1 (a `let` cursor over a shared global): native HIT + `status != sxUnsat`, expect `sxUnknown`."
+state = "closed"
+note = ": pinned by W1-p (REC-1, 2026-11-27): `tests/tsymex_0016_w1p_probes.nim` `SND-12 gc_shared` runs the native check (the cursor aliases the global) and `pinDecline`s the walker (`letCursor/sharedGlobal`, `sxUnknown`, never `sxUnsat`)"
 cells = []
+pins = ["tsymex_0016_w1p_probes"]
 
 [[row]]
 id = "SND-13"
@@ -387,10 +388,10 @@ cells = []
 id = "SND-15"
 table = "5.1"
 title = "`searchDfa` missed a verifier declining while its last state was expanded: the search ended `ok=true` with a wrong language (`skNoOcc` for `(?:a(*SKIP:x))+z|a+c(*SKIP)z|(*MARK:y)(?:b(*SKIP:y))+d|b*e` was empty, rejecting `x`, which native `std/re` finds no occurrence in), read by `find(...) == -1`"
-state = "open"
-note = ": fixed, pending landing on main. `rfc-0016-w4f1hot` reads `vok` after the state loop too (the S8co check, PRC-33 item 6b, taken alone), walker 381 -> 401. The row closes when the branch lands"
 source = "S8co (`rfc-0016-w4s8co`, `7c63099e..8003591b`), reproduced on main 316b086e"
 evidence = "`tests/tsymex_0016_f1_searchdfa_vok.nim`: a built `skNoOcc` language must agree with native `std/re` on a 16-subject corpus (red on main: empty language, 9 subjects disagree; red again with the check removed). No wrong walker verdict was found on main: `find(...) == -1` / `not contains` over a symbolic one- and two-byte subject pinned to `x` / `xx` answer `sxSat` before and after the fix (pinned `!= sxUnsat`)"
+state = "closed"
+note = ": fixed and landed (REC-1, 2026-11-27): `rfc-0016-w4f1hot` is an ancestor of main; `tests/tsymex_0016_f1_searchdfa_vok.nim` pins it"
 cells = []
 pins = ["tsymex_0016_f1_searchdfa_vok"]
 
@@ -780,12 +781,13 @@ pins = ["tsymex_0016_s8ci_eqsplit", "tsymex_rfc0005_s8by_remainder"]
 [[row]]
 id = "PRC-32"
 table = "5.2m"
-state = "open"
-note = "precision only: every outcome was `zsSat` in every regime"
 home = "S8cj item 1"
 source = "`docs/rfc/0016-research/S8cj.md` (\"The mechanism\", \"Conclusions\"); `s8cj/hist-*.log`"
 moves = "a fresh thread's spend on a query follows what earlier threads ran (72,124 to 5,854,994 units on Z3 5.1). **Mechanism found (S8cj, 2026-11-07):** the input is Z3's process-wide allocation count (`Z3_get_estimated_alloc_size`), read by the default solver's tactic strategy as the `memory` probe: the QF_NIA portfolio's `cofactor_term_ite` preamble step runs only under 20 MB and its `nla2bv` + SAT stage only under 100 MB (`qfnia_tactic.cpp`), above which the smt core searches instead (72,053 → 876,223 in Z3's term order, 72,124 → 5,854,994 in the own-context order; 26,622 → 23,883 and 26,693 → 911,591 on 4.13.4). Deterministic and reversible (freeing the contexts restores the figures); not threads, addresses, malloc arenas or mmap thresholds. What grew the count was each exited thread's last `newContext()` left in nim-z3's current-context threadvar (17 MB per thread), and in a run `resetSymexRunState` leaving the walk context current after the run: fixed in `runSymex` / `runConcolicCollectImpl` (restore the previous current context), pinned by `tsymex_0016_s8cj_runctx`. The \"function of the query alone\" claims (S8bm, S8bp, `queryTermOrder`, `ownContextSolver`, `concreteScratchCheck`, the `s8by_remainder` header) now read \"the query and the process's Z3 memory\". Design alternative not taken: an explicit-tactic solver (`smt` / `Z3_mk_simple_solver`) would make spend memory-independent at the price of the portfolio's bit-blasting stage (72k against 876k-5.85M on factoring) and a walker version bump. The portfolio also has wall-clock `try_for` stages (2 s, 3 s), a third process-external axis on budget precision."
-cells = []
+state = "never"
+note = ": a measured non-finding (REC-1, 2026-11-27): every outcome was `zsSat` in every regime, so spend history moves cost, never a verdict; cell `build:z3/spendHistory`"
+never_reason = "nrUnobservable"
+cells = ["build:z3/spendHistory"]
 
 [[row]]
 id = "PRC-33"
@@ -1010,10 +1012,10 @@ cells = []
 id = "CRH-06"
 table = "5.3"
 title = "`zeroMem` and `copyMem` on `addr x`: a named decline (`feUnsupportedOp`, S8ax), not modelled. Model it"
-state = "open"
-note = ""
 source = "S8cl remainder; ex-PRC-16"
 evidence = "the only `zeroMem`/`copyMem` pins are the opaque-global form (`tests/tsymex_rfc0005_s8cs_routes2.nim:125,131,363`) and the `addr x` decline. **K2-0 probe (2026-11-08): reproduced a walker fault** (`weInternalWalkerFault: FieldDefect ... 'ptrPointeeTy' ... kind = itUninterp` on `zeroMem(addr x, sizeof(x))` and `copyMem(addr y, addr x, sizeof(int))`, both `sxUnknown`; native reaches the label). **Since INT-83 (e8b48a20) it is a named decline:** a `pointer` is held as `ptr` of its own placeholder pointee, so `addr x` passed as one is declined by name (`feUnsupportedOp`, S8ax, on `addr x` and `addr y`; `sxUnknown`, no walker fault). Re-pinned from a fault to `pinDecline` by 1605bab4. Open: model the call, then back to §5.2 as precision. Pinned: `tests/tsymex_0016_k20_probes.nim`."
+state = "closed"
+note = ": decline pinned (REC-1, 2026-11-27): since INT-83 (`e8b48a20`) `zeroMem`/`copyMem` on `addr x` is a named decline (`feUnsupportedOp`, S8ax), no walker fault; pinned `pinDecline` in `tests/tsymex_0016_k20_probes.nim`"
 cells = []
 pins = ["tsymex_0016_k20_probes"]
 
@@ -1065,11 +1067,11 @@ cells = []
 id = "CI-02"
 table = "5.4"
 title = "A permanent cpp CI leg. No leg runs cpp today; n42 and n43 broke on cpp for several batches unnoticed (sort B21). Also run Z3 4.13.4 on a schedule: until now batch gates were c on Z3 5.1 only, and full 4.13.4 and cpp sweeps run only at the release gate"
-state = "open"
-note = ""
 source = "S8cl item 5; sort B21; ledger (release gate)"
 evidence = "`.github/workflows/` = `fuzzer-mingw`, `fuzzer-msvc`, `symex-mingw`, `tianguis-publish`; no Linux leg, no cpp, no `schedule:`. Z3 4.13.4 already runs on every push on all three Windows legs, so the 'run 4.13.4 on a schedule' half is struck; what remains is CI-A (Linux c, every push) and CI-B (cpp and 4.13.4 on Linux), §11."
-cells = []
+state = "closed"
+note = ": shipped (REC-1, 2026-11-27): `.github/workflows/symex-nightly.yaml` runs the `cpp` and `z3-4.13.4` legs on Linux on a schedule (CI-B), and `symex-linux.yaml` runs c on every push (CI-A)"
+cells = ["build:row/linux-cpp", "build:row/linux-c-z3-4.13.4"]
 
 [[row]]
 id = "CI-03"
@@ -1085,11 +1087,12 @@ cells = []
 id = "INF-01"
 table = "5.5"
 title = "The differential fuzzing harness (§4), slice D1"
-state = "open"
-note = ""
 source = "coordinator ledger, S8cq blocker (2026-11-02)"
 evidence = "every sort blocker was found by hand"
+state = "closed"
+note = ": slice D1 shipped (REC-1, 2026-11-27): the generator, job and sink (`tests/s0016_k8a_gen.nim`, `.github/workflows/k8a-differential.yaml`, `tests/s0016_k8a_sink.nim`), the K8b families at their pairwise floor (`tests/0016-pairwise.floor` 55/55, 61/61, 47/47), the axis floor (`tests/0016-axis-rows.floor`), and `blockedRows` empty; pinned by `tsymex_0016_k8b_pairs`"
 cells = []
+pins = ["tsymex_0016_k8b_pairs"]
 
 [[row]]
 id = "INF-02"
@@ -1186,11 +1189,12 @@ cells = []
 id = "PND-03"
 table = "5.7"
 title = "Stack size on macOS and the BSDs (compiled with `--compileOnly` only, never run)"
-state = "open"
-note = ""
 source = "sort U3; S8cp item 6"
 why = "no host; the item asks for a 2 MiB fallback where never run One row with S8cp-r item 6; home K5b; a compile-only macOS leg cannot exercise the 2 MiB fallback."
-cells = []
+state = "never"
+note = ": no macOS or BSD host (REC-1, 2026-11-27): compile-only evidence; `os=macosx` is refused by name and the cell `build:stack/macosBsdFallback` records it"
+never_reason = "nrPlatform"
+cells = ["build:stack/macosBsdFallback"]
 
 [[row]]
 id = "PND-04"
@@ -1398,9 +1402,9 @@ id = "INT-11"
 table = "5.8a"
 title = "The `trace1` row of `tsymex_rfc0005_s8cs_routes` (a `=trace` hook only the cycle collector runs) is a walker fault, `coerceIntLit` on an `svPtr`; `main` stops the compile on it Add a walker pin expecting a named decline on `trace1` (today Nim-only, `s8cs_routes.nim:195-199`), then fix `coerceIntLit`."
 class = "crash (walker fault) **K2-0 probe (2026-11-08): reproduces on this head.** `trace1` (a `=trace` hook only the cycle collector runs) ends `sxUnknown` with `weInternalWalkerFault: ValueError: coerceIntLit: composite prototype for integer literal kind=svPtr`; native reaches the label. A dynamic-subtype `=destroy` (W-19b) is the same fault. Pinned: `tests/tsymex_0016_k20_probes.nim`."
-state = "open"
-note = ""
 source = "S8cs (coordinator, release intake)"
+state = "closed"
+note = ": the `=trace` hook only the cycle collector runs declines by name (REC-1, 2026-11-27); `tests/tsymex_0016_k20_probes.nim` `INT-11` pins no `coerceIntLit` fault and `pinDecline` on `hook/=trace/cycleCollector`"
 cells = []
 pins = ["tsymex_0016_k20_probes"]
 
@@ -1409,10 +1413,11 @@ id = "INT-12"
 table = "5.8a"
 title = "Under `--exceptions:setjmp` on Windows, the walker crashes entering its 16 MB fiber (SIGSEGV in `runSymexCaught`, before any walk). The same fiber and the same crash as `main`; the setjmp suite pins the default crash on Windows and cpp"
 class = "crash, same as `main` **K2-0 (2026-11-08): not probed, Windows only.** The crash is in the 16 MB fiber under setjmp on Windows; this build is Linux. `skipCell` in `tests/tsymex_0016_k20_probes.nim`; the Linux c arm of `tsymex_rfc0005_s8cu_nil_setjmp` is green and carries the Windows pin. **Open; admission refuses it (R-M1):** `admitBuild` refuses `--os:windows --exceptions:setjmp` by name (`bfExceptions`, cell `build:exceptions/setjmp/windows`, `tests/tsymex_0016_k5b_refusals.nim`); the fiber crash itself is not fixed."
-state = "open"
-note = ""
 source = "S8cu, \"Windows\""
-cells = []
+state = "never"
+note = ": stays refused (REC-1, 2026-11-27): the Windows setjmp fiber crash is not fixed; admission refuses `--os:windows --exceptions:setjmp` by name (`bfExceptions`, `tests/tsymex_0016_k5b_refusals.nim`)"
+never_reason = "nrPlatform"
+cells = ["build:exceptions/setjmp/windows"]
 pins = ["tsymex_0016_k20_probes"]
 
 [[row]]
@@ -1544,10 +1549,11 @@ id = "INT-25"
 table = "5.8b"
 title = "Hypothesis: on macOS a kill at `replayTimeoutMs` does not reach the SUT's own child processes, and the child does not die with the host. `setpgid` and `PR_SET_PDEATHSIG` are Linux-only (`replayproc.nim:393`, `:471`, `:1095`, `:1105`). There is no macOS CI to probe it Includes HRV-03: on macOS/musl `quit(n)` is reported as exit 0 in the hint (`replayproc.nim:100-108`)."
 class = "unclear (hypothesis; no macOS host)"
-state = "open"
-note = ""
 source = "0.9.1 wiring audit"
-cells = []
+state = "never"
+note = ": a hypothesis with no macOS host (REC-1, 2026-11-27); `os=macosx` is refused by name and the cell `build:replay/macosProcessGroup` records it"
+never_reason = "nrPlatform"
+cells = ["build:replay/macosProcessGroup"]
 
 [[row]]
 id = "INT-26"
@@ -1945,21 +1951,23 @@ cells = ["typeop:fieldDefault/int", "typeop:fieldDefault/float64", "typeop:field
 id = "W-14"
 table = "5.9"
 title = "`int` hard-coded as BV64; i386 unread"
-state = "open"
-note = ""
 slice = "K5b"
 home = "K5b (32-bit refused)"
-cells = []
+state = "never"
+note = ": stays refused (REC-1, 2026-11-27): `ptrBits=32` is refused by name (`admitBuild`, `bfPtrBits`); no 32-bit CI leg"
+never_reason = "nrPlatform"
+cells = ["build:ptrBits=32"]
 
 [[row]]
 id = "W-17"
 table = "5.9"
 title = "`nimOldCaseObjects`/`strictCaseObjects` unread"
-state = "open"
-note = ""
 slice = "K5a"
 home = "K5a (`caseObjects` field)"
+state = "closed"
+note = ": `nimOldCaseObjects` is read (`caseObjects`, `buildprofile.nim:208`) and a `cmOld` build has no row and is refused by name (REC-1, 2026-11-27); pinned in `tests/tsymex_0016_k5b_refusals.nim` (`caseObjects = cmOld`)"
 cells = []
+pins = ["tsymex_0016_k5b_refusals", "tsymex_0016_k5a_profile"]
 
 [[row]]
 id = "W-22"
@@ -1976,11 +1984,12 @@ pins = ["tsymex_0016_k20_probes_child"]
 id = "W-23"
 table = "5.9"
 title = "`--mm:refc` stops the compile"
-state = "open"
-note = ""
 slice = "W1-c1b"
 home = "W1-c1b (refusal)"
-cells = []
+state = "never"
+note = ": stays refused by design (D-0016-7, REC-1, 2026-11-27): `mm=refc` is refused by name (`bfMm`); pinned by `tsymex_0016_int30_refcfiber`, `tsymex_0016_k5b_refusals`"
+never_reason = "nrByDesign"
+cells = ["build:mm=refc"]
 
 [[row]]
 id = "W-24"
@@ -2007,11 +2016,12 @@ cells = []
 id = "W-50"
 table = "5.9"
 title = "the build profile keyed and read"
-state = "open"
-note = ""
 slice = "K5a"
 home = "W1-c1a, K5a"
+state = "closed"
+note = ": the build profile is keyed and read (REC-1, 2026-11-27): `buildSemantics` reads every field at `src/nelli/smt/buildprofile.nim` (mm, exceptions, backend, fwrapv, ptrBits, cpu, os, endian, caseObjects, danger, release, threads, stackTrace, lineTrace) and `admitBuild` refuses by name; pinned by `tsymex_0016_k5a_profile`, `tsymex_0016_k5a_reads`, `tsymex_0016_k5b_refusals`"
 cells = []
+pins = ["tsymex_0016_k5a_profile", "tsymex_0016_k5a_reads", "tsymex_0016_k5b_refusals"]
 
 [[row]]
 id = "W-51"
@@ -2038,31 +2048,34 @@ cells = ["build:sizeof/host"]
 id = "W-53"
 table = "5.9"
 title = "INT-31 widened to every build read"
-state = "open"
-note = ""
 slice = "K5a"
 home = "K5a"
+state = "closed"
+note = ": INT-31 is closed and every build read goes through the profile (REC-1, 2026-11-27); pinned by `tsymex_0016_k5a_reads`, `tsymex_0016_k5a_profile`, `tsymex_0016_k5b_refusals`"
 cells = []
+pins = ["tsymex_0016_k5a_profile", "tsymex_0016_k5a_reads", "tsymex_0016_k5b_refusals"]
 
 [[row]]
 id = "W-55"
 table = "5.9"
 title = "the native-pin helper copied per file"
-state = "open"
-note = ""
 slice = "K9b"
 home = "K9a, K9b"
+state = "closed"
+note = ": one shared copy remains (REC-1, 2026-11-27): `nativeHits` is defined only in `tests/s8cu_helpers.nim:44,52` and imported by the suites; no per-file `nativeHits` definition is left. The out-of-process `nativeRun`/`nativeHit` of the `s8ct_isolation` suites and `b11_hoststate` are subprocess runners with another signature, not copies"
 cells = []
+pins = ["tsymex_0016_k9a_pins"]
 
 [[row]]
 id = "W-61"
 table = "5.9"
 title = "probe agreements with no pin"
-state = "open"
-note = ""
 slice = "K9d-0"
 home = "W1-p, K9d-0"
+state = "closed"
+note = ": the probe agreements are pinned (REC-1, 2026-11-27): SND-07 `ua3_diff`, SND-12 `gc_shared`, INT-21 `ai_caught` in `tests/tsymex_0016_w1p_probes.nim`"
 cells = []
+pins = ["tsymex_0016_w1p_probes"]
 
 [[row]]
 id = "W-15"
@@ -2080,12 +2093,22 @@ cells = []
 id = "W-19b"
 table = "5.9"
 title = "S8cs \"not covered\" store routes (threads, signals, dynamic-subtype hooks, ORC cycle collector); Windows re-exec unseen macro hooks; S8cu scan misses (`mitems` instantiated under a push elsewhere, never-popped push, importer outside the graph, nelli under a user push); opaque proc with `var T` params leaves the environment unmutated"
-state = "open"
-note = "K2-0 (2026-11-08), per item. Reproduces as walker faults (`sxUnknown`, never a wrong verdict): threads (`createThread`: `ptrPointeeTy`), dynamic-subtype `=destroy` hook and the ORC cycle collector (`coerceIntLit`, INT-11). Declines, no fault: signal handlers (`feOpaqueCallUnmodelled`), never-popped push (`feCheckOption`). Closed: opaque proc with a `var T` parameter (`feGlobalHavoc` havoc of the argument; no stale value is trusted); nelli under a user push (WA-A pins it as documented, no decline). Open: a macro-built push with a macro-built pop (SND-13, false `sxRaised`); `mitems` under a push elsewhere (INT-21 pins the in-module form only); importer outside the graph (no SUT shape found). Windows re-exec macro hooks: `skipCell`, no Windows host. Pins: `tests/tsymex_0016_k20_probes.nim`."
+state = "closed"
+note = "REC-1 (2026-11-27): every item with a SUT shape is pinned or recorded; the two without one moved to W-19d. K2-0 (2026-11-08), per item. Reproduces as walker faults (`sxUnknown`, never a wrong verdict): threads (`createThread`: `ptrPointeeTy`), dynamic-subtype `=destroy` hook and the ORC cycle collector (`coerceIntLit`, INT-11). Declines, no fault: signal handlers (`feOpaqueCallUnmodelled`), never-popped push (`feCheckOption`). Closed: opaque proc with a `var T` parameter (`feGlobalHavoc` havoc of the argument; no stale value is trusted); nelli under a user push (WA-A pins it as documented, no decline). Open: a macro-built push with a macro-built pop (SND-13, false `sxRaised`); `mitems` under a push elsewhere (INT-21 pins the in-module form only); importer outside the graph (no SUT shape found). Windows re-exec macro hooks: `skipCell`, no Windows host. Pins: `tests/tsymex_0016_k20_probes.nim`."
 slice = "K2-0"
 home = "K2-0 (probe each), then fix or a `never` record"
 cells = []
 pins = ["tsymex_0016_k20_probes"]
+
+[[row]]
+id = "W-19d"
+table = "5.9"
+title = "S8cu scan misses with no pin: `mitems` instantiated under a push elsewhere (INT-21 pins the in-module form only), and an importer outside the graph (no SUT shape found yet). Split out of W-19b"
+state = "open"
+note = ""
+slice = "K2-0"
+home = "K2-0 (probe each, then a pin or a `never` record)"
+cells = []
 
 [[row]]
 id = "W-19c"
@@ -2415,11 +2438,11 @@ never_reason = "nrUnobservable"
 id = "STY-09"
 table = "5.9"
 title = "the AUD-01, AUD-09 and AUD-11 records"
-state = "open"
-note = ""
 slice = "K4c"
 home = "K5b (AUD-01), K2a (AUD-09), K4c (AUD-11)"
-cells = []
+state = "closed"
+note = ": the three records exist (REC-1, 2026-11-27): AUD-01 `build:setting/isLoose`, AUD-09 `build:semantics/globalLiteralEntry`, AUD-11 `stdlib:strutils.rfind/indexofLink`, each a `never` cell"
+cells = ["build:setting/isLoose", "build:semantics/globalLiteralEntry", "stdlib:strutils.rfind/indexofLink"]
 
 [[row]]
 id = "INT-48"

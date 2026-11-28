@@ -41,6 +41,7 @@ suite "K5b: the build axis has a cell for every refusal":
     for want in ["mm=refc", "ptrBits=32", "endian=big", "cpu=arm64",
                  "os=macosx", "fwrapv/vcc", "exceptions/setjmp/windows", "nim/unpatched", "z3/unverified", "pcre/unverified",
                  "profile/unprojectable", "finally/returnOnRaise", "z3/deepUnsat",
+                 "stack/macosBsdFallback", "replay/macosProcessGroup", "z3/spendHistory",
                  "setting/isLoose", "semantics/globalLiteralEntry", "sizeof/host", "mm=arc", "mm=atomicArc",
                  "useMalloc", "exceptions/setjmp", "release", "fwrapv"]:
       check want in have
@@ -187,6 +188,28 @@ suite "K5b: the hazards that stay (never cells)":
     pinNever(cell"sizeof/host",
              sizeof(int) * 8 == buildSemantics.ptrBits and sizeof(int) == 8,
              "sizeof(int) = " & $sizeof(int) & " on a refused-unless-64-bit axis")
+
+proc sSpend(x: int) =
+  if x == 3: symexTarget("hit")
+
+suite "K5b: platform and unobservable hazards with no host or no verdict effect":
+  test "PND-03 and INT-25: macOS is refused, so neither macOS item is run":
+    var b = base
+    b.os = osMacosx
+    let refused = admitBuild(b, gcc)
+    pinNever(cell"stack/macosBsdFallback",
+             refused.isSome and refused.get.field == bfOs,
+             "no macOS host; os=macosx is refused by name")
+    pinNever(cell"replay/macosProcessGroup",
+             refused.isSome and refused.get.field == bfOs,
+             "no macOS host; os=macosx is refused by name")
+
+  test "PRC-32: the solver's spend history does not move a verdict":
+    let a = symexFind(sSpend, tLabel("hit"), pinSettingsConst)
+    let c = symexFind(sSpend, tLabel("hit"), pinSettingsConst)
+    pinNever(cell"z3/spendHistory",
+             a.status == sxSat and c.status == sxSat and a.trusted and c.trusted,
+             "two runs in one process, " & $a.status & " and " & $c.status)
 
 suite "K5b: the stock-Nim corpus slice":
   # `NELLI_STOCK_NIM` names an unmodified Nim 2.2.10. No CI leg has one (the

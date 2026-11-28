@@ -141,7 +141,8 @@ proc d10(a: int) =
   var f: Fn
   if a == 3: f = inc1
   if f.isNil: symexTarget("hit")
-# a call through a proc variable bound to a named routine has no model yet
+# a call through a proc variable bound to a named routine: PRC-13b, decided
+# since walker 551 (`tsymex_0016_prc_call4`)
 proc k1(a: int) =
   let f: Cl = if a > 0: inc1 else: nil
   if f != nil and f(a) == 4: symexTarget("hit")
@@ -225,10 +226,10 @@ suite "PRC-VIEWS part 1":
     check pinExact(d8, procCell, domain = idom).status == sxSat
     check pinExact(d9, procCell, domain = idom).status == sxSat
     check pinExact(d10, procCell, domain = idom).status == sxSat
-  test "PRC-13: a proc-typed parameter and a call through a variable decline":
+  test "PRC-13: a proc-typed parameter declines; a call through a variable decides":
     pinDecline(d12, procCell, ceUnsupportedHof)
-    pinDecline(k1, procCell, feUnsupportedOp, needle = "callee `f`")
-    pinDecline(k2, procCell, feUnsupportedOp, needle = "callee `f`")
+    check pinExact(k1, procCell, domain = idom).status == sxSat
+    check pinExact(k2, procCell, domain = idom).status == sxSat
   test "PRC-11: len of a nested seq's element":
     check pinExact(c1, nestRead, domain = idom).status == sxSat
     check pinExact(c2, nestRead, domain = idom).status == sxSat

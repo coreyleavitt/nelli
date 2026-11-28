@@ -3229,6 +3229,19 @@ const procValueHeadKinds = {nskVar, nskLet, nskParam, nskForVar, nskTemp,
   ## exported `dsl_typebridge.procValueSymKinds` is the routines a proc
   ## value can name, which this module-level constant shadowed.)
 
+proc procTypeOf(n: NimNode): NimNode =
+  ## RFC-0016 PRC-13b. The `nnkProcTy` that `n`'s type is, or nil. A value
+  ## of a NAMED proc type (`type Cl = proc (x: int): int`, with or without
+  ## a calling convention) has that name's symbol as its `getTypeInst`, not
+  ## the `nnkProcTy`, so every test of `getTypeInst.kind == nnkProcTy` missed
+  ## it and a call through such a variable was no closure call.
+  let ti = n.getTypeInst
+  if ti.kind == nnkProcTy: return ti
+  if ti.kind == nnkSym:
+    let im = ti.getTypeImpl
+    if im.kind == nnkProcTy: return im
+  nil
+
 type LateAddr = object
   ## RFC-0005 S8bk. Where a by-address argument's lvalue was lowered
   ## (`userCallStmt`): its address and value reads are
@@ -12786,7 +12799,7 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
   ## a whole seq's view is the seq (`varSeqViews`), an array's or a slice's
   ## a temporary written back over the elements it views.
   var n = varSeqViews(n0)   # RFC-0005 S8br: and its hoisted index calls
-  let ti = calleeSym.getTypeInst
+  let ti = (let pt = procTypeOf(calleeSym); if pt != nil: pt else: calleeSym.getTypeInst)
   var varTys: seq[IRType]
   var anyVar = false
   var retVoid = true
@@ -13476,14 +13489,14 @@ proc scanProcFieldAssigns*(fn: NimNode) =
         var l = n[0]
         if l.kind == nnkCheckedFieldExpr and l.len >= 1: l = l[0]
         if l.kind == nnkDotExpr and l.len == 2 and l[1].kind == nnkSym and
-           l.getTypeInst.kind == nnkProcTy:
+           procTypeOf(l) != nil:
           let ps = pfProcSym(n[1])
           if ps != nil: pfAdd(pfObjKey(l[0]) & "." & macros.strVal(l[1]), ps)
     of nnkObjConstr:
       for i in 1 ..< n.len:
         let c = n[i]
         if c.kind == nnkExprColonExpr and c.len == 2 and c[0].kind == nnkSym and
-           c[1].kind != nnkNilLit and c[1].getTypeInst.kind == nnkProcTy:
+           c[1].kind != nnkNilLit and procTypeOf(c[1]) != nil:
           let ps = pfProcSym(c[1])
           if ps != nil: pfAdd(pfObjKey(n) & "." & macros.strVal(c[0]), ps)
     of mayScanLeafKinds, mayScanNoCodeKinds, nnkPragma:
@@ -13529,7 +13542,7 @@ proc isProcFieldCall(n: NimNode): bool =
   ## (`o.f(x)`: the callee is a field access of proc type).
   n.kind in {nnkCall, nnkCommand} and n.len >= 1 and
     n[0].kind in {nnkDotExpr, nnkCheckedFieldExpr} and
-    n[0].getTypeInst.kind == nnkProcTy
+    procTypeOf(n[0]) != nil
 
 proc procFieldCallIR(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx):
     tuple[e: IRExpr, hoisted: bool] =
@@ -13566,7 +13579,7 @@ proc procFieldCallIR(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx):
       preamble.add mkFieldDeref(codeT, parseExpr(operand, preamble, ctx),
                                 tInt(64, signed = true), pointee,
                                 "@pf_" & field, isPtr)
-      let pt = n[0].getTypeInst      # nnkProcTy[FormalParams[ret, ...], ...]
+      let pt = procTypeOf(n[0])      # nnkProcTy[FormalParams[ret, ...], ...]
       let rt = if pt.len > 0 and pt[0].kind == nnkFormalParams: pt[0][0]
                else: newEmptyNode()
       let isVoid = rt.kind == nnkEmpty or
@@ -13780,8 +13793,7 @@ proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
     if calleeSym.kind == nnkSym:
       let impl = calleeSym.getImpl
       if impl.kind notin routineShapedForClosureDetect:
-        let ti = calleeSym.getTypeInst
-        if ti.kind == nnkProcTy:
+        if procTypeOf(calleeSym) != nil:
           # RFC-0005 S8bh: with its `var`/`addr` effects; RFC-0005 S8ax:
           # its arguments in Nim's evaluation order.
           return closureCallIR(n, calleeSym, calleeName, preamble, ctx,
@@ -16464,8 +16476,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     block earlyClosureCallDetect:
       let impl = calleeSym.getImpl
       if impl.kind notin routineShapedForClosureDetect:
-        let ti = calleeSym.getTypeInst
-        if ti.kind == nnkProcTy:
+        if procTypeOf(calleeSym) != nil:
           # RFC-0005 S8bh: with its `var`/`addr` effects.
           return closureCallIR(n, calleeSym, calleeSym.strVal, preamble, ctx).e
     # Phase 15 C4 (Des-LOW-L3). DSL higher-order calls — `filter`/`map`/`fold`
@@ -21955,7 +21966,7 @@ proc mayRearm(n, o: NimNode): bool =
   of nnkSym:
     if containsSym(@[o], n): return true
     if isNestedRoutine(n): return true
-    if symKind(n) in procValueHeadKinds and n.getTypeInst.kind == nnkProcTy:
+    if symKind(n) in procValueHeadKinds and procTypeOf(n) != nil:
       return true
     return false
   of nnkDotExpr:
@@ -21991,7 +22002,7 @@ proc mayResizeSeq(n, s: NimNode): bool =
   of nnkSym:
     if containsSym(@[s], n): return true
     if isNestedRoutine(n): return true
-    if symKind(n) in procValueHeadKinds and n.getTypeInst.kind == nnkProcTy:
+    if symKind(n) in procValueHeadKinds and procTypeOf(n) != nil:
       return true
     return false
   of nnkBracketExpr:
@@ -26839,7 +26850,7 @@ proc parseStmtInner(n: NimNode,
       elif (block:
               let impl = calleeSym.getImpl
               impl.kind notin routineShapedForClosureDetect and
-                calleeSym.getTypeInst.kind == nnkProcTy):
+                procTypeOf(calleeSym) != nil):
         # The closure call is value-producing IR; in statement position its
         # EFFECTS (a `symexTarget`/write inside the lowered body) are what matter,
         # so bind it to a synthetic sink `let` (the `discardExn` idiom) — the

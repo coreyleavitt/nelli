@@ -2024,8 +2024,14 @@ const renderAsChoicesVersion* = "12"
 ##   value's own static type or an ancestor, and a descendant declines by
 ##   name (W-45). Verdicts change from `sxUnknown` to exact. No key bytes
 ##   change.
+## - RFC-0016 PRC-CALL part 4 (546->551; numbered in the w5 lane): a call
+##   through a variable of a NAMED proc type is a closure call, as one of an
+##   unnamed proc type was (PRC-13b), and a stdlib Table slot (`t[k]`,
+##   `t.mgetOrPut(k, d)`) handed to a `var` formal or receiver is the location
+##   the callee writes (PRC-52). Verdicts change from `sxUnknown` to exact. No
+##   key bytes change.
 
-const symexWalkerVersion* = "546"
+const symexWalkerVersion* = "551"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

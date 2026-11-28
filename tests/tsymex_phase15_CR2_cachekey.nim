@@ -1588,7 +1588,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## carries the variant's byte image on c (PRC-37).
     ## RFC-0016 PRC-HEAPB (545->546): a Table value of ref type, `of` on a
     ## value object.
-    check symexWalkerVersion == "546"
+    ## RFC-0016 PRC-CALL part 4 (546->551): a call through a named proc type
+    ## variable, a stdlib Table slot as a `var` actual (PRC-13b, PRC-52).
+    check symexWalkerVersion == "551"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

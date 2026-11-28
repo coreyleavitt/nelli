@@ -147,11 +147,63 @@ proc sutMixedCmp(a: float32, b: float64) =
 proc sutMixedAdd(a: float32, b: float64) =
   if a + b == 2.0: symexTarget("same")
 
+proc sutMixedSub(a: float32, b: float64) =
+  if a - b == 0.25: symexTarget("same")
+
+proc sutMixedMul(a: float32, b: float64) =
+  if a * b == 6.0: symexTarget("same")
+
+proc sutMixedDiv(a: float32, b: float64) =
+  if a / b == 0.5: symexTarget("same")
+
+proc sutMixedAddRev(a: float64, b: float32) =
+  if a + b == 2.0: symexTarget("same")
+
+proc sutMixedSubRev(a: float64, b: float32) =
+  if a - b == 0.25: symexTarget("same")
+
+proc sutMixedDivRev(a: float64, b: float32) =
+  if a / b == 0.5: symexTarget("same")
+
+proc sutMixedAddAssign(a: float64, b: float32) =
+  var s = a
+  s += b
+  if s == 2.0: symexTarget("same")
+
+proc sutMixedMulAssign(a: float64, b: float32) =
+  var s = a
+  s *= b
+  if s == 6.0: symexTarget("same")
+
+# 0.1 is not exact in float32, so a float32 that widens to 0.1'f32's double
+# sums differently from the double 0.1: the widening must be exact, not a
+# re-rounding.
+proc sutMixedWide(a: float32, b: float64) =
+  if a == 0.1'f32 and a + b == 0.1'f32.float64 + 1.0: symexTarget("same")
+
 suite "W1-e operand widening":
   test "float32 widened as a binary operand is exact and not declined":
     let r = symexFind(sutMixedCmp, tLabel("same"))
     check r.status == sxSat
 
-  test "mixed float32 + float64 arithmetic is not declined":
-    let r = symexFind(sutMixedAdd, tLabel("same"))
-    check r.status != sxUnknown
+
+
+  test "version floor 518 (FW-MIX)":
+    check parseInt(symexWalkerVersion) >= 518
+
+  test "mixed float32 + float64 arithmetic is exact (+ - * /, either order)":
+    for r in [pinFind(sutMixedAdd, tLabel("same")).status,
+              pinFind(sutMixedSub, tLabel("same")).status,
+              pinFind(sutMixedMul, tLabel("same")).status,
+              pinFind(sutMixedDiv, tLabel("same")).status,
+              pinFind(sutMixedAddRev, tLabel("same")).status,
+              pinFind(sutMixedSubRev, tLabel("same")).status,
+              pinFind(sutMixedDivRev, tLabel("same")).status]:
+      check r == sxSat
+
+  test "mixed compound assignment is exact":
+    check pinFind(sutMixedAddAssign, tLabel("same")).status == sxSat
+    check pinFind(sutMixedMulAssign, tLabel("same")).status == sxSat
+
+  test "the widening is exact, not a re-rounding":
+    check pinFind(sutMixedWide, tLabel("same")).status == sxSat

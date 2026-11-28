@@ -766,6 +766,7 @@ proc tabValTerms*(v: SymVal; valTy: IRType): Option[seq[Z3AnyAst]] =
     var r: seq[Z3AnyAst]
     for raw in svLeafAsts(v, valTy): r.add wrap[Z3AnyAst](ctx, raw)
     some(r)
+  of tvRef: (if v.kind == svRef: some(@[v.refAst]) else: none(seq[Z3AnyAst]))
   of tvStr: (if v.kind == svString: some(@[toAnyAst(v.str)]) else: none(seq[Z3AnyAst]))
   of tvF32: (if v.kind == svFloat32: some(@[toAnyAst(v.fp32)]) else: none(seq[Z3AnyAst]))
   of tvF64: (if v.kind == svFloat64: some(@[toAnyAst(v.fp64)]) else: none(seq[Z3AnyAst]))

@@ -90,7 +90,8 @@ proc refCellFidelity(ty: IRType; noms: Table[string, IRType];
     of itTable:
       # RFC-0005 S8ar: every backed shape (`readCellTable` reads the real
       # key and value types, so a `char` key or value is faithful here).
-      if isBackedTableTy(f.tabKeyTy, f.tabValTy): wfFaithful
+      if isBackedTableTy(f.tabKeyTy, f.tabValTy) and
+         f.tabValTy.kind != itRef: wfFaithful   # PRC-HEAPB: refs are not rendered
       else: wfLossy
     of itSet:
       if isRenderableSetElemTy(f.setElemTy): wfFaithful else: wfLossy

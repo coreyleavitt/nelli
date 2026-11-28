@@ -30,7 +30,7 @@ template reproduces(call: untyped; label: string): bool =
 type
   Widget = object
     a: int
-    b: Table[string, ref int]
+    b: Table[(int, int), ref int]
 
   ShapeKind = enum skWidgets, skCount
 
@@ -76,7 +76,8 @@ suite "S8bx (2): one classifier for the predicate and the reader":
 
   test "the element no reader reads is unrenderable on its own":
     let w = IRType(kind: itTuple, objectName: "Widget",
-                   fields: @[tInt(), IRType(kind: itTable, tabKeyTy: tString(),
+                   fields: @[tInt(), IRType(kind: itTable, tabKeyTy: IRType(kind: itTuple,
+                       fields: @[tInt(), tInt()], fieldNames: @["a", "b"]),
                      tabValTy: IRType(kind: itRef, refPointeeTy: tInt()))],
                    fieldNames: @["a", "b"])
     let s = IRType(kind: itSeq, seqElemTy: w)

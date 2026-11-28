@@ -2017,8 +2017,15 @@ const renderAsChoicesVersion* = "12"
 ##   discriminator write and the new arm's fields are the old arm's bytes at the
 ##   layout's offsets (PRC-37). A hooked type, cpp and a bool or range arm keep
 ##   `feUncheckedDiscBytes`. No key bytes change.
+## - RFC-0016 PRC-HEAPB (545->546): a `Table[K, ref T]` value is a heap address
+##   (a lookup is an address in the heap model, `tvRef`), so cells reached
+##   through two keys, or through a copy of the table, follow heap identity
+##   (W-44); `of` on a value object is decided by the type where `T` is the
+##   value's own static type or an ancestor, and a descendant declines by
+##   name (W-45). Verdicts change from `sxUnknown` to exact. No key bytes
+##   change.
 
-const symexWalkerVersion* = "545"
+const symexWalkerVersion* = "546"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

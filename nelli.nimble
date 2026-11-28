@@ -1716,6 +1716,12 @@ task test, "Run the test suite":
             "tsymex_0016_prc01_reexec",
             "tsymex_0016_prc02_reexec",
             "tsymex_0016_prc02m_find",
+            "tsymex_0016_int40_routineglobal",
+            "tsymex_0016_int40_routineglobal_reexec",
+            "tsymex_0016_replay3_oom",
+            "tsymex_0016_replay3_oom_malloc",
+            "tsymex_0016_int15_ctrlc",
+            "tsymex_0016_int15_ctrlc_reexec",
             "tsymex_0016_w3z_r10_closenv",
             "tsymex_0016_w3z_r10_nestedreplay",
             "tsymex_0016_w3z_r11_closstr",
@@ -1903,6 +1909,7 @@ task test, "Run the test suite":
             "tsymex_0016_w3z_p18_signed_counter",
             # RFC-0016 code review 0.10.0: H4 (loop bound reads), H7 (mayWriteMagics).
             "tsymex_0016_cr3_loopbound",
+            "tsymex_0016_crh03_refmerge",
             "tsymex_0016_cr3_maywrite",
             "tsymex_0016_w3z_p2_iter_off",
             "tsymex_0016_w3z_p2_fwrapv",
@@ -1986,7 +1993,7 @@ task test, "Run the test suite":
             "tsymex_0016_int57_orderproof_b20_same_e",
             "tsymex_0016_int57_orderproof_b20_mixed",
             "tsymex_0016_int74_renderslice",
-            # RFC-0016 K2-0: the probe batch (SND-13, CRH-06, CRH-08, CRH-09, INT-11, INT-12, INT-15, INT-22, PND-13, W-19b, W-19c, W-22, W-24).
+            # RFC-0016 K2-0: the probe batch (SND-13, CRH-06, CRH-08, CRH-09, INT-11, INT-12, INT-22, PND-13, W-19b, W-19c, W-22, W-24).
             "tsymex_0016_k20_probes",
             "tsymex_0016_k20_probes_child",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).
@@ -2012,6 +2019,14 @@ task test, "Run the test suite":
             "tsymex_0016_w1d3_undefined",
             # RFC-0016 W1-d2: checks-off signed arithmetic is undefined, not a wrap; arithChecks derives from the build (W-07).
             "tsymex_0016_checksoff",
+            # RFC-0016 K9c-a: decline pins for the be/ce/ee/we error kinds.
+            "tsymex_0016_k9c_kinds_a",
+            # RFC-0016 K9c-b: decline pins for the se error kinds.
+            "tsymex_0016_k9c_kinds_b",
+            # RFC-0016 K9c-c: pins for the fe/ge/he error kinds.
+            "tsymex_0016_k9c_kinds_c",
+            # RFC-0016 WF-1: a read taken off a declined constructor declines, never a walker fault.
+            "tsymex_0016_wf1_declined_ctor_read",
             "tsymex_0016_w1d2_wraps",
             # RFC-0016 W1-d2c: a routine under `push overflowChecks: on` in a checks-off build raises OverflowDefect (per-routine ArithScope).
             "tsymex_0016_w1d2c_pushon",

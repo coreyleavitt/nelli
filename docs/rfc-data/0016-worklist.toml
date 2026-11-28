@@ -978,11 +978,12 @@ pins = ["tsymex_rfc0005_s8cl_lifetime_b"]
 id = "CRH-03"
 table = "5.3"
 title = "A ref-local merge runs out of memory and is killed Includes INT-02's figures (8.36 GB under an 8 GB limit, killed at 124-135 s, same on `main`); no `iteDeep` pin in `tests/`; borders RFC-0017 P1 (path merging), which does not cite it."
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-27, CRH-03, walker 511): a walk whose live path set doubles per guard (a `ref` local rebuilt on a guard, nothing joined) is cut as `ckWalkWork` (`beBudgetExhaustedPrune`), not killed"
 source = "S8ct"
-evidence = "an OOM kill that matches `main`; earlier measured as a 250 s merge, and a silent exit at 300 merges under audit. Bound it to a decline within budget; that bounded decline stays here as a `declined` cell, and only the merge itself moves to RFC-0017 (MOV-01)"
+evidence = "an OOM kill that matches `main`; earlier measured as a 250 s merge, and a silent exit at 300 merges under audit. Bound it to a decline within budget; that bounded decline stays here as a `declined` cell, and only the merge itself moves to RFC-0017 (MOV-01). Charge: `walkBlock` bills each live path past 1024 (`walkerLivePathFree`) 40,000 units (`walkerLivePathUnits`) per statement to `walkRLimit`; measured under `NELLI_MEM_MB=3000` (about 25 KB a live path, 408 MB at 8,192 paths, killed near 2^16): `iteDeep` itself is not in the tree, so the pin is the shape that reproduces it, `tests/tsymex_0016_crh03_refmerge.nim` (24 guards: killed before, a named decline in 59 s with the compile after). The merge itself stays RFC-0017 MOV-01"
 cells = []
+pins = ["tsymex_0016_crh03_refmerge"]
 
 [[row]]
 id = "CRH-04"
@@ -1439,11 +1440,11 @@ id = "INT-15"
 table = "5.8a"
 title = "`setControlCHook` is not among the runtime hooks `hostRuntimeHook` checks, so a re-executed replay does not decline when the host set one, and the child runs without it. Not classified: needs a three-way row"
 class = "unclassified (§5.7 rule) **K2-0 (2026-11-08): Linux half probed by reading, Windows half not runnable.** A fork replay copies the host's hooks, so there is no divergence on Linux or macOS; the re-exec replay is Windows-only. `hostRuntimeHook` (`replayproc.nim`) checks six hooks and not `setControlCHook`. `skipCell` in `tests/tsymex_0016_k20_probes.nim`. Classification: a Windows-only replay-fidelity gap; its three-way row needs a Windows leg."
-state = "open"
-note = ""
+state = "closed"
+note = ": `putHostHooks` (the proc the row calls `hostRuntimeHook`) now declines when `SIGINT` holds a handler other than the runtime's own (read once as `replayproc` loads, compared when the hooks are put), naming `setControlCHook`; it is run-dependent. Pinned through `symexFind` and `replayWitness` on the re-exec path (`tsymex_0016_int15_ctrlc_reexec`, run on Linux under `-d:nelliReplayReexec`; Windows takes the same path, the cross-compile builds) and on the fork path, where the child copies the handler and confirms (`tsymex_0016_int15_ctrlc`). A hook set by a module loaded before `replayproc` is not seen. Walker 509"
 source = "batch 11 (`replayproc.nim`)"
 cells = []
-pins = ["tsymex_0016_k20_probes"]
+pins = ["tsymex_0016_int15_ctrlc", "tsymex_0016_int15_ctrlc_reexec"]
 
 [[row]]
 id = "INT-16"
@@ -1522,10 +1523,11 @@ id = "INT-23"
 table = "5.8b"
 title = "A replay that ends at a memory limit is run-dependent only when the child's `outOfMemHook` reports it (`replayproc.nim:423-424`, `:1272-1273`). Under `-d:useMalloc` the hook is not reached, and a kernel OOM kill is a `reSignalled` SIGKILL, so either is cached as a permanent `:unk`"
 class = "precision"
-state = "open"
-note = ""
+state = "closed"
+note = ": reproduced under `-d:useMalloc` only: the child dies of `SIGSEGV` (the failed allocation returns nil, no `outOfMemHook` runs), which was read as the program's own crash, so `runDependence` was `{}` and the `:unk` was cached and served. `signalledFromOutside` now counts `SIGSEGV` as run-dependent when `useMalloc` is defined (indistinguishable from a SUT nil dereference, so conservative: a verdict not stored is only re-derived). The default build (hook reports the limit) and a SIGKILL (`reSignalled`, run-dependent since INT-32) already were; pinned in both builds. Walker 509"
 source = "0.9.1 wiring audit"
 cells = []
+pins = ["tsymex_0016_replay3_oom", "tsymex_0016_replay3_oom_malloc"]
 
 [[row]]
 id = "INT-24"
@@ -1704,9 +1706,10 @@ id = "INT-40"
 table = "5.8c"
 title = "A fork replay child inherits the host's current value of a routine `{.global.}`, so after earlier host calls a walker SAT through that global can be confirmed from run history; the verdict carries no `runDependence` (re-exec replay starts from the initial value and refutes)"
 class = "soundness: run-history dependence; unverified beyond code reading"
-state = "open"
-note = ""
+state = "closed"
+note = ": the premise does not reproduce as unsoundness. Run through `symexFind` on both paths (`tsymex_0016_int40_routineglobal`, and its `-d:nelliReplayReexec` twin): the walk havocs the routine global (`feGlobalHavoc`), a fork child inherits the host's advanced value and a re-exec child starts from the declaration's initial value, and each confirms only a witness its own child hit. Which witness is confirmed differs by path; no trusted `sxSat` fails its own replay and no trusted `sxUnsat` appears. Pinned per path; walker unchanged at 508"
 source = "0.9.2 review SC1 (residual, predates Wave 1)"
+pins = ["tsymex_0016_int40_routineglobal", "tsymex_0016_int40_routineglobal_reexec"]
 cells = []
 
 [[row]]

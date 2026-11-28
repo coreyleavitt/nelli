@@ -16,7 +16,7 @@
 ## hung inside the walk and not still starting. A control child (`small`) takes
 ## the same route and must finish.
 ##
-## Walker version floor: 509 (HANG-1).
+## Walker version floor: 512 (HANG-1).
 import std/[streams, unittest, os, osproc, strutils, times, sets, macros, tables]
 import nelli
 import nelli/symex
@@ -163,7 +163,7 @@ else:
       check "VERDICT sxSat" in c.output
 
     test "walker version floor (HANG-1)":
-      check parseInt(symexWalkerVersion) >= 509
+      check parseInt(symexWalkerVersion) >= 512
 
     test "W-22: parseBool on a length-4 string ends on the walk budget":
       # HANG-1. Measured on the c backend, Z3 5.1.0, walkRLimit 60M: 59.4 s

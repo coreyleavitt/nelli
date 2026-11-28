@@ -1793,7 +1793,33 @@ const renderAsChoicesVersion* = "12"
 ##   after an `nnkCommand` pragma item may move from a walk to a decline.
 ##   With the API nothing changes. No key bytes change.
 
-## - RFC-0016 HANG-1 (508->509): a check that mentions a sequence-sorted term,
+## - RFC-0016 REPLAY-3 (508->509): two replay endings are run-dependent that
+##   were not. INT-23: under `-d:useMalloc` a child that dies of `SIGSEGV`
+##   (a failed allocation at the memory limit returns nil, no hook runs) is
+##   `rdReplay`, so its `:unk` is no longer stored. INT-15: a re-executed
+##   replay declines while the host holds a `setControlCHook` handler. A
+##   verdict moves from a stored `:unk` or a confirmed witness to an
+##   unstored decline, on a `-d:useMalloc` build or a re-exec path with the
+##   hook set. No key bytes change.
+
+## - RFC-0016 WF-1 (509->510): an arm-specific field read taken straight off a
+##   declined variant constructor (`T(axis1: x, ...).a1`) bound its receiver,
+##   the declined constructor's zero-value placeholder, into an
+##   `isVariantField` statement that lowers it as a leaf; it ended in
+##   `weInternalWalkerFault`. The receiver is bound to a `let` first, so the
+##   run ends in the constructor's `feUnsupportedExprKind` decline. A
+##   verdict moves from a fault (`sxUnknown`) to a classified `sxUnknown`.
+##   No key bytes change.
+
+## - RFC-0016 CRH-03 (510->511): `walkBlock` charges every live path past
+##   `walkerLivePathFree` (1024) `walkerLivePathUnits` per statement to the
+##   walk's `walkRLimit` budget. A walk whose live set doubles per guard
+##   (a `ref` local rebuilt on a guard, nothing joined) was killed by memory
+##   exhaustion with the budget nearly unspent; it is now cut as `ckWalkWork`
+##   (`beBudgetExhaustedPrune`, `sxUnknown`). A walk never past 1024 live
+##   paths spends the same units. No key bytes change.
+
+## - RFC-0016 HANG-1 (511->512): a check that mentions a sequence-sorted term,
 ##   ran with the sequence theory on and spent at least `seqSearchUnitsFloor`
 ##   Z3 units is charged `seqSearchUnitWeight` times them against the walk
 ##   budget (`ownContextCheck`), and its rlimit is lowered to what the walk
@@ -1801,7 +1827,7 @@ const renderAsChoicesVersion* = "12"
 ##   (the verdict was `sxUnknown`/`ckWalkWork` already); a decided walk moves
 ##   only past 62.5M seq-searching units. No key bytes change.
 
-const symexWalkerVersion* = "509"
+const symexWalkerVersion* = "512"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

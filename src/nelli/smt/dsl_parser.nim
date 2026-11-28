@@ -15336,8 +15336,13 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         if isUnsupportedFieldPlaceholder(fieldTy):
           return declineUnsupportedFieldRead(n, fieldName, fieldTy, preamble, ctx)
         let synth = freshSynth(ctx, "vf")
+        # RFC-0016 WF-1: the receiver of `isVariantField` is lowered as a
+        # side-effect-free leaf, so one that is not a variable or a field
+        # chain (the placeholder a declined constructor leaves, read at once:
+        # `T(...).a`) is bound to a `let` first, as `isIndex`'s is.
+        let recvIR = liftIndexContainer(objIR, lhsCls.ty, preamble, ctx)
         preamble.add mkVariantFieldStmt(
-          synth, objIR, fieldName, fieldTy, matchingTags, siteLoc(n),
+          synth, recvIR, fieldName, fieldTy, matchingTags, siteLoc(n),
           variantTy = lhsCls.ty)
         mkVar(synth)
     of itMultiVariant:
@@ -15382,8 +15387,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         if isUnsupportedFieldPlaceholder(fieldTy):
           return declineUnsupportedFieldRead(n, fieldName, fieldTy, preamble, ctx)
         let synth = freshSynth(ctx, "vf")
+        let recvIR = liftIndexContainer(objIR, lhsCls.ty, preamble, ctx)  # WF-1, as above
         preamble.add mkVariantFieldStmt(
-          synth, objIR, fieldName, fieldTy, matchingTags, siteLoc(n))
+          synth, recvIR, fieldName, fieldTy, matchingTags, siteLoc(n))
         mkVar(synth)
     else:
       # v65 (§0 clause (b)): `.field` on an unclassified/unmodeled type —

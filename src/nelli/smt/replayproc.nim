@@ -420,6 +420,22 @@ proc refusedHostHook*(why: string): ReplayChild =
           "reaches; a Linux or macOS run forks and replays it)",
           runDependent = true)
 
+proc sigintHandler(sig: cint; handler: pointer): pointer
+  {.importc: "signal", header: "<signal.h>".}
+
+proc currentSigint(): pointer =
+  ## The disposition of `SIGINT` now. `signal` can only be read by setting it,
+  ## so it is set to the default and put back at once.
+  result = sigintHandler(2, nil)
+  discard sigintHandler(2, result)
+
+let runtimeSigint = currentSigint()
+  ## RFC-0016 INT-15. `SIGINT` as this module loads, which is the runtime's own
+  ## handler (the system module installs it first). `setControlCHook` replaces
+  ## it, and `unsetControlCHook` puts it back, so a different one now is a
+  ## hook the host set. A hook set by a module loaded before this one is not
+  ## seen.
+
 proc putHostHooks*(w: var WireWriter): string =
   ## RFC-0005 batch 11, RFC-0016 INT-13. The runtime hooks of the stdlib's that
   ## the program set, handed to a re-executed child, which starts without
@@ -429,7 +445,8 @@ proc putHostHooks*(w: var WireWriter): string =
   ## (`replaywire.nim`), so one naming a routine the replayed code names (whose
   ## state the child is then handed) is installed in the child, and any other
   ## declines. Returns "", or the hook that declines, named.
-  ## `setControlCHook` is not among them (INT-15).
+  ## RFC-0016 INT-15. `setControlCHook` stores no proc value anyone can read
+  ## back, only a `SIGINT` handler, so one the host set always declines.
   template put(h: untyped) =
     when declared(h):
       try:
@@ -443,6 +460,9 @@ proc putHostHooks*(w: var WireWriter): string =
   put unhandledExceptionHook
   put onUnhandledException
   put errorMessageWriter
+  if currentSigint() != runtimeSigint:
+    return "`setControlCHook`, a runtime hook the host set (a Ctrl-C " &
+           "handler, which a re-executed child cannot be handed)"
   ""
 
 
@@ -818,10 +838,17 @@ func signalledFromOutside*(c: ReplayChild): bool =
   ## with `kill` cannot be told from one sent from outside, so it is
   ## run-dependent too: conservative, a verdict not stored is only re-derived.
   ## Windows reports a system exception code, always the program's.
+  ## RFC-0016 INT-23. Under `-d:useMalloc` an allocation that fails at the
+  ## replay's memory limit raises nothing and runs no `outOfMemHook`: Nim
+  ## writes through the nil the allocator returned, and the child dies of
+  ## `SIGSEGV`, which no run can tell from a SUT's own nil dereference. So
+  ## there a `SIGSEGV` is run-dependent too, conservatively (a verdict not
+  ## stored is only re-derived).
   when defined(posix):
     c.ending == reSignalled and
-      c.code notin [int(SIGSEGV), int(SIGBUS), int(SIGFPE), int(SIGILL),
-                    int(SIGABRT), int(SIGTRAP), int(SIGSYS)]
+      (c.code notin [int(SIGSEGV), int(SIGBUS), int(SIGFPE), int(SIGILL),
+                     int(SIGABRT), int(SIGTRAP), int(SIGSYS)] or
+       (defined(useMalloc) and c.code == int(SIGSEGV)))
   else:
     false
 

@@ -64,6 +64,7 @@ export lower_expr.obligationLog, lower_expr.sliceViewCounter,
        lower_expr.variantLitFreshCounter,
        lower_expr.variantConstructSymFreshCounter, lower_expr.walkerWorkUnits,
        lower_expr.walkerTermUnits, lower_expr.walkerContextUnits,
+       lower_expr.walkerLivePathFree, lower_expr.walkerLivePathUnits,
        lower_expr.arrayAccessTooWide, lower_expr.bsCard,
        lower_expr.reconcileFloat, lower_expr.symbolicPositions,
        lower_expr.termDepth, lower_expr.termTooDeep
@@ -609,6 +610,14 @@ proc walkBlock(stmts: seq[IRStmt], paths: seq[Path], w: var WalkCtx): seq[Path] 
     if w.shouldStop: return
     result = walk(s, result, w)
     if result.len == 0: return
+    # RFC-0016 CRH-03. The live set is held memory the solver's units do not
+    # see: a walk whose paths double per guard ran out of memory with its
+    # `walkRLimit` nearly unspent. Charge the paths past the free allowance,
+    # per statement; `shouldStop` then ends the walk as `ckWalkWork`.
+    if result.len > walkerLivePathFree:
+      walkerWorkUnits +=
+        (result.len - walkerLivePathFree) * walkerLivePathUnits
+      chargeWalkWork()
     # Phase 14 cycle C3 (ADR-0004). Post-step frontier prune. A
     # `maxFrontierSize` of 0 keeps the unbounded baseline; any
     # positive value triggers highest-uncertainty-first eviction:

@@ -2295,7 +2295,7 @@ resolved by recommendation; no fork reached Corey.
 - No test or source changed; rows W-22 and CRH-08 stay open with the finding
   recorded in their evidence. Instrumentation was reverted.
 
-## 2026-11-27 -- HANG-1 implemented (W-22, CRH-08 closed; walker 508 -> 509)
+## 2026-11-27 -- HANG-1 implemented (W-22, CRH-08 closed; walker 511 -> 512)
 
 - Charge: `ownContextCheck` (`walk_solve.nim`) charges a check that mentions a
   seq-sorted term, ran with the sequence theory on, and spent at least
@@ -2313,7 +2313,7 @@ resolved by recommendation; no fork reached Corey.
   own; it now does, and s8cn_step1d is green.
 - Pins: `tests/tsymex_0016_k20_probes_child.nim` runs both probes in-process
   under `walkRLimit` 40M, `pinDeclineJudge` `beBudgetExhaustedPrune` "walk work
-  cap" + `pinCapJudge` `ckWalkWork`. RED on 177289d2 was the version-floor test
+  cap" + `pinCapJudge` `ckWalkWork`. RED on the base was the version-floor test
   (the in-process pins pass on verdict at 40M but take about 40 s each there).
 - Units re-pinned: `tsymex_rfc0005_s8by_remainder` lastNl on Z3 5.1 went from
   498,821 to 3,062,336 units (same sxSat; its step-3 model search of 154,580
@@ -2322,3 +2322,133 @@ resolved by recommendation; no fork reached Corey.
 - Follow-up: precision root (`toLowerAscii` over a symbolic char without the
   `str.to_code`/`int_to_bv 8` bridge) belongs to PRC-STRLIB evidence:
   `cmpIgnoreStyle`, `parseBool`/`normalize`.
+
+## 2026-11-27: INT-40 closed by pin (branch `wip/w5-int40`, walker unchanged at 508)
+
+- Probed through `symexFind` on both replay paths. The routine `{.global.}` is
+  havocked by the walk (`feGlobalHavoc`), so a hit through it is confirmed only
+  by a replay. After host calls advance the global, a fork child sees the
+  advanced value and a re-exec child (Windows, or `-d:nelliReplayReexec`) sees
+  the initial one, so the two paths confirm different witnesses. Each confirmed
+  witness is a run its own child hit; no trusted `sxUnsat` appeared and no
+  trusted `sxSat` failed its replay. The row's soundness premise does not
+  reproduce, so no fail-closed change was made and no verdict moved.
+- Pins: `tsymex_0016_int40_routineglobal` (fork on Linux) and
+  `tsymex_0016_int40_routineglobal_reexec` (re-exec twin), both registered in
+  `nelli.nimble`. Row closed, `ids.txt` line removed, ceiling 68 to 67.
+
+## 2026-11-27: REPLAY-3, INT-23 and INT-15 closed (branch `wip/w5-replay3`, walker 508 to 509)
+
+- INT-23 reproduced under `-d:useMalloc` only. The failed allocation at the
+  child's address-space limit returns nil and no `outOfMemHook` runs, so the
+  child dies of `SIGSEGV`, which was read as the program's own crash:
+  `runDependence == {}` and the `:unk` was cached and served on the next run.
+  `signalledFromOutside` (`replayproc.nim`) now counts `SIGSEGV` as
+  run-dependent when `useMalloc` is defined; the cost is a SUT's own nil
+  dereference there is re-derived each run, which is the safe side. The default
+  build and a self-sent SIGKILL (the OOM killer's ending) were already
+  run-dependent (INT-32) and are pinned as such.
+- INT-15: `putHostHooks` (the row's `hostRuntimeHook`) now declines while
+  `SIGINT` holds a handler other than the runtime's own, read once as
+  `replayproc` loads. `setControlCHook` stores no readable proc value, so the
+  decline is unconditional. A hook set by a module loaded before `replayproc`
+  is not seen. Windows takes the same path as Linux under
+  `-d:nelliReplayReexec`, where it was run; the cross-compile is clean.
+- Pins: `tsymex_0016_replay3_oom` and `_malloc` (cfg `-d:useMalloc`),
+  `tsymex_0016_int15_ctrlc` and `_reexec`, all registered. The K2-0 skipCell in
+  `tsymex_0016_k20_probes` is replaced by the exact decline pin.
+- Rows INT-23 and INT-15 closed, the INT-23 `ids.txt` line removed, ceiling 67
+  to 66, `CR2_cachekey` pinned at 509.
+
+## 2026-11-27: K9C-a, K9C-b, K9C-c: error kinds pinned through `symexFind` (branch `wip/w5-k9cd`, no walker change)
+
+- Pins: `tsymex_0016_k9c_kinds_a` (10 kinds: be/ce/ee/we), `_b` (9: se), `_c`
+  (17: fe/ge/he), 36 in all. Each SUT reaches its kind through `symexFind`; the
+  `errorkind.txt` line of each is removed, and its ceiling is 26 (was 43 before
+  `_c`, 30 before this entry). One record writer, two judges in `s8cu_helpers`:
+  `pinDeclineJudge` (halting: not trusted, the kind recorded) and
+  `pinHintJudge` (a `sevHint` kind rides a verdict that may be trusted); both
+  write the `pvDeclined` record the universe test reads, so it needed no change.
+- The last four of `_c`: `feExtractionFailed` (an `int` and a `bool` pointer
+  at one address, both constrained), `feReplayCrashed` (a lossy winner whose
+  real run `quit`s off the label; a `quit` after the label records nothing),
+  `heNewFieldZeroUnsupported` (`new` of a ref with a `seq[Table[int, int]]`
+  field, label read through the field's free cell), `geConceptViolation`.
+- Finding: `geConceptViolation` is reached by a valid program. `Natural` (and
+  any `range`) is accepted for `T: SomeInteger`, but `conceptViolationMsg`
+  (`dsl_parser.nim:26389`) matches the type's repr against a name table, so the
+  instantiation is declined `sxUnknown`. `byte`, `cint`, `clong` and an alias
+  of `int` resolve. A precision gap, not unsound; not fixed here.
+- Unreachable here: `feEnumOrdinalUnresolved` (`dsl_parser.nim:13915`) needs
+  `getTypeInst` to miss an enum-typed symbol; seven shapes (holey enum, alias,
+  generic `T: enum`, `T.high`, const, set literal, generic field) all resolve.
+  `heNilDerefMayBeCaught` is produced only under `--exceptions:setjmp`; its
+  `rows=mingw,msvc,linux-cpp` scope is already exactly the rows that cannot
+  build it, and linux-c is evidenced by `tsymex_rfc0005_s8cu_nil_setjmp`.
+- No producer, left for K10D-1 (W-64): `ceUnsupportedCapture`,
+  `eeRaiseUnimplemented`, `eeTryUnimplemented`, `feConvDomainExcluded`,
+  `feConvFloatToIntUndefined`, `feFloatWidth`, `feTransparentArgNotInert`,
+  `feTransparentResultUsed`, `geUnresolvedGeneric`, `geVtableDispatch`,
+  `hePtrArith`, `heUnsupportedVarRef`, `seByteIndexUnsupported`,
+  `seBytesLengthTooLarge`, `seBytesSymbolicLength`, `seParseIntPreE`.
+- Still K9c in `errorkind.txt`, not attempted here: `ceNotImplemented`,
+  `eeUninterpRefExtraction`, `ekZ3Error`, `ekZ3InternalError`,
+  `ekZ3MemoryError`, `ekZ3SolverError`, `feEnumOrdinalUnresolved`,
+  `seVariantFieldOnDeclinedCtor`, `weBreakOutsideLoop`,
+  `weInternalWalkerFault`. The work list has no K9c row to close.
+
+### 2026-11-27 WF-1: a read off a declined constructor is a decline, not a walker fault
+
+- Defect (found by K9C-b's probes): `TwoAxis(axis1: x, axis2: kbP).a1 == 7`, an
+  arm-specific field read applied to a multi-case constructor with a symbolic
+  discriminant (declined, `feUnsupportedExprKind`), ended in
+  `weInternalWalkerFault: lowerLeafInExpr expected side-effect-free container
+  expr; got iekZeroValue` (`walk_expr.nim`). The same read after
+  `let v = TwoAxis(...)` was already a clean decline.
+- Root cause: the declined constructor returns `unsupportedFieldPlaceholder`
+  (an `iekZeroValue`, with its taint statement in the preamble); the
+  `itVariant` and `itMultiVariant` field-read arms of `parseExpr`
+  (`dsl_parser.nim`, the two `mkVariantFieldStmt` sites) passed the receiver
+  expression to `isVariantField` unbound, and `runtime.nim` lowers that
+  receiver through `lowerLeafInExpr`, which admits only a variable or a field
+  chain. `isIndex` receivers already go through `liftIndexContainer` for this
+  reason. Both sites now do: the receiver is bound to a `let` first, so the
+  placeholder is lowered as any `let` value and the constructor's taint ends
+  the run. `lowerLeafInExpr`'s assertion is unchanged (it is the guard).
+- Walker 509 to 510. `tests/tsymex_0016_wf1_declined_ctor_read.nim` pins, via
+  `symexFind`, the arm read (both axes), the discriminant read, the bound
+  form, an array and a seq index into the declined constructor, and a call
+  argument (read in the callee), each `feUnsupportedExprKind`; a non-variant
+  constructor with an unbacked field declines `seUnsupportedTableKeyType`
+  (never reached the fault). The CR2 exact pin is updated.
+
+### 2026-11-27 CRH-03: a walk whose live set doubles per guard is cut by the work budget, not killed
+
+- Defect: a `ref` local rebuilt on a guard, many guards in a row, ran out of
+  memory (RFC-0005 S8ct's `iteDeep`: 8.36 GB, killed at 124-135 s, the same
+  on `main`). `iteDeep`'s own SUT is not in the tree (no file names it), so the
+  reproducer is the shape: `q = Node(v: i, next: q)` under `if k == i`, 24
+  times (`tests/tsymex_0016_crh03_refmerge.nim`).
+- Where the memory goes (measured, podman c, `NELLI_MEM_MB=3000`, a temporary
+  `walkBlock` counter, reverted): the live path set. Nothing joins the forks
+  (path merging is RFC-0017 MOV-01), so it is 2^i paths after the i-th guard,
+  about 25 KB each (408 MB `getOccupiedMem` at 8,192 paths, n=13). Time and
+  memory double per guard: 0.5 s at n=9, 9 s at n=13; the cgroup cap kills it
+  near n=16. The per-path term DAG and heap snapshots are what a path holds;
+  the term DAG is shared across paths, the state is not.
+- Why no budget bit: the checks along the way are cheap and few, so
+  `walkRLimit` (Z3 units plus query-building and context charges) was far from
+  spent; `maxFrontierSize` defaults to 0 and its default stays so
+  (`tsymex_163rev_frontier_default`: a 66-path genuine UNSAT was lost to 256).
+- Fix: `walkBlock` charges every live path past `walkerLivePathFree` (1024, 16x
+  the largest known frontier) `walkerLivePathUnits` (40,000) per statement to
+  the walk's work total and calls `chargeWalkWork`; `shouldStop` then ends the
+  walk as `ckWalkWork` (`beBudgetExhaustedPrune`, `sxUnknown`). Count-based,
+  host independent. No new error kind. Calibration is in the constants' docs
+  (`lower_expr.nim`): the default `walkRLimit` is spent at 14 to 15 guards
+  (about 16,000 paths, 400 MB, 20 s).
+- Walker 510 to 511; CR2 exact pin updated; floor pin in the new test. Row
+  CRH-03 closed (pins), its `ids.txt` entry and the ceiling (66 to 65) removed.
+- Not done: the merge itself (RFC-0017 MOV-01). A walk past 1024 live paths for
+  many statements now declines where it used to run; none is known in the
+  corpus.

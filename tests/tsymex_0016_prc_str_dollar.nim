@@ -89,7 +89,7 @@ let sdom = sampled(["", "a", "x", "b", "xy", "q\"q"])
 
 suite "PRC-STR-b: $ of seq, array, tuple, object, set, cstring":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 530
+    check parseInt(symexWalkerVersion) >= 536
 
   test "seq of int, a negative element, and the dead conjunct":
     check pinExact(seqI, dollarCell, domain = idom).status == sxSat

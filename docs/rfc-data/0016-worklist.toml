@@ -2162,10 +2162,11 @@ aliases = ["HRV-40", "HRV-41"]
 id = "W-34"
 table = "5.9"
 title = "`$` of seq/array/tuple/object/set/cstring (C-05, PRC-35; needs PRC-07 for `addQuoted`)"
-state = "open"
-note = ""
-home = "Wave 4"
+state = "closed"
+note = "fixed in the walker (536): system's generic `$` of a seq, array, set, tuple and object is walked as a routine (`collectionToString`, the tuple `$`, `objectdollar.$`, `fields` unrolled per field in the instance), so the text is the native one and each element's `$` is its own call. `addQuoted` of a string or char is modelled for the bytes it leaves alone (quotes, `\\x` escapes), `addInt` is the decimal text of its operand, `$` of a cstring is the string. Four stdlib rows (`dollars.$`, `dollars.collectionToString`, `objectdollar.$`, `system.addQuoted`) with K8b fragments; the stdlib axis floor is 45 of 53. Remainder: none opened; the byte-level escape table for non-printable bytes in `addQuoted` is covered by the sampled char and string domains only"
 cells = []
+pins = ["tsymex_0016_prc_str_dollar", "tsymex_0016_prc_str_dollar_decl"]
+evidence = "before: every `$` of a container was `sxUnknown` (system's generic `$` unadmitted); after: green `tsymex_0016_prc_str_dollar` and `_decl` on c and cpp, every definite verdict pinned by pinExact against the compiled run"
 
 [[row]]
 id = "W-35"

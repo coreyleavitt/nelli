@@ -2513,6 +2513,17 @@ note = ": repository wording (CLAUDE.md, scripts/sweep-diff.sh), outside this RF
 cells = []
 
 [[row]]
+id = "W-70"
+table = "5.9"
+title = "`seqAliasRisk` read only the direct fields of an object: an inherited parent's seq of floats was missed (W-35 follow-up, PRC-STR-a2)"
+home = "Wave 5 ALIAS-VAR (`wip/w5-aliasvar`)"
+state = "closed"
+note = "fixed in the walker (526): `seqAliasRisk`'s object arm walks the `of Base` parent recursively and every record node (nested `nnkRecList`, `nnkRecCase` with its `nnkOfBranch`/`nnkElse` branches, `nnkRecWhen` branches); an unread node kind is risk (`# k2: fail-closed`). `isFreshOperand`'s object-constructor arm no longer reads the constructor's type child as a component value, which had made every constructor of a risky object non-fresh (`x == Child(f: @[a])` declined). Shapes found exact today and pinned: a variant object cannot reach system's `==` (Nim rejects `fields` over a `case` object, so its user `==` holds the seq `==` whose operands are not fresh and decline), a `when` branch and a generic instance (`getTypeImpl` gives the instantiated fields) already declined. Not changed: a nested `case` object stops the walker (`field not present in any arm`), and `Gen[int]` `==` declines `eqBV on non-BV SymVal (kind=tuple value)`; neither involves aliasing"
+cells = []
+pins = ["tsymex_0016_alias_var"]
+evidence = "red at 628e19f7 (pinDecline over each shape): `Child(f: @[a], n: 1)` and a grandchild `x == x` were sxSat, trusted, where the native `x == x` is true by payload address (a NaN `a`); a variant, variant-else, tuple-held variant, `when` and generic instance already declined and a plain field control declined. Green: `tsymex_0016_alias_var` on c and cpp (every definite verdict pinned by pinExact against the compiled run; the declines by pinDecline)"
+
+[[row]]
 id = "MOV-01"
 table = "5.9"
 title = "the moves to RFC-0017 (N20, OQ1, CRH-03's OOM, `maxLoopUnwind`, #138, caps): record each in RFC-0017 with its id, then close here"

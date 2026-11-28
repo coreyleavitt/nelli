@@ -1546,8 +1546,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 FW-MIX (517->518): mixed float32/float64 arithmetic widens.
     ## RFC-0016 PRAGMA-1
     ## (518->519): local and `bycopy` pragmas that change no value are
-    ## admitted.
-    check symexWalkerVersion == "519"
+    ## admitted. RFC-0016 ALIAS-VAR (519->526): `seqAliasRisk` reads
+    ## inherited, variant and `when` fields.
+    check symexWalkerVersion == "526"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

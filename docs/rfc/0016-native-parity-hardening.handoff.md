@@ -2682,3 +2682,27 @@ Closed PRC-04, W-48, W-49 (pins the census; each also names one errorkind cell, 
   redundant, so the two lines were removed (ceiling 2 -> 0) rather than
   repointed; `errorkind.txt` points at INF-06. PRC-04's title now reads 380
   sites, 82 kinds.
+
+## 2026-11-28 -- ALIAS-VAR: seqAliasRisk reads every field of an object (walker 519 -> 526)
+
+- Slice of PRC-STR-a2 (W-35), row W-70. `seqAliasRisk`'s object arm read only
+  the `IdentDefs` directly in the record list, so an inherited parent's seq of
+  floats (`object of Base`, recursively) was "no risk": `x == x` of a `Child`
+  over a NaN was sxSat (trusted) where native is true by payload address. It now
+  walks the parent, nested `nnkRecList`, `nnkRecCase` (every `nnkOfBranch` and
+  `nnkElse`) and `nnkRecWhen` branches; an unread kind is risk (k2 tagged).
+- Per shape, before -> after: parent `x == x` sat -> decline; grandparent sat ->
+  decline; variant, variant-else and tuple-held variant, `when` branch, generic
+  `Gen[float]`, plain field: declined before and after. A variant object never
+  reaches system's `==` (Nim rejects `fields` over a `case` object), so its user
+  `==` holds the seq `==` on `a.f`/`b.f`, non-fresh operands that decline at that
+  site; `getTypeImpl` already flattens a `when` and instantiates a generic.
+- `isFreshOperand`'s `nnkObjConstr` arm iterated child 0 (the type) as a
+  component, so every constructor of a risky object was non-fresh and
+  `x == Child(f: @[a], n: 1)` declined; child 0 is skipped (exact now, pinned).
+- Found, not changed (no aliasing): a nested `case` object stops the walker
+  (`field j not present in any arm`); `Gen[int]` `==` declines `eqBV on non-BV
+  SymVal (kind=tuple value)`; a fresh variant operand declines inside the user's
+  `==` (a precision loss).
+- Tests: `tests/tsymex_0016_alias_var.nim` (registered), walker pin 526 in
+  `tsymex_phase15_CR2_cachekey`.

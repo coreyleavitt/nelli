@@ -2071,6 +2071,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc_str_eq",
             # RFC-0016 PRC-STR-a2 (W-35): payload aliasing under seq `==`.
             "tsymex_0016_prc_str_eqalias",
+            # RFC-0016 ALIAS-VAR (W-35c): payload aliasing through variant, inherited, `when` and generic object fields.
+            "tsymex_0016_alias_var",
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.
             "tsymex_0016_prc43_libpath",
             # RFC-0016 PRC-45: the =dup sink positions PRC-44 left declining (except/finally, parameters, containers, cursor inference).

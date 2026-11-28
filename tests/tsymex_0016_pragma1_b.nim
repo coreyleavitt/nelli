@@ -28,7 +28,7 @@ proc pNoAlias(k: int) =
 
 # --- routines ------------------------------------------------------------------
 # `__declspec(naked)` is not accepted for x64 by cl.exe (C4235): no vcc build
-# carries it (the cell is allowlisted on that row)
+# carries it (the cell is not a cell of the msvc row: `pragmaCompiler`)
 when not defined(vcc):
   proc rAsmNoStackFrame(x: int) {.asmNoStackFrame.} = discard
 proc rVarargs(x: int): int {.varargs.} = x
@@ -79,28 +79,3 @@ suite "RFC-0016 PRAGMA-1: parameter and routine pragmas":
     pinDecline(tImportCompilerProc,
                cellKey(axPragma, "routine/importCompilerProc"),
                feUnsupportedOp, needle = "importCompilerProc")
-
-  test "never: Nim rejects these pragmas at their place":
-    block:
-      let c = compiles((block:
-        var x {.bitsize: 3.}: int
-        discard x))
-      pinNever(cellKey(axPragma, "local/bitsize"), not c,
-               "`{.bitsize.}` on a local: invalid pragma")
-    block:
-      let c = compiles((block:
-        var x {.size: 4.} = 1
-        discard x))
-      pinNever(cellKey(axPragma, "local/size"), not c,
-               "`{.size.}` on a local: invalid pragma")
-    block:
-      let c = compiles((block:
-        var x = 1
-        var x {.redefine.} = 2
-        discard x))
-      pinNever(cellKey(axPragma, "local/redefine"), not c,
-               "`{.redefine.}` on a local: invalid pragma")
-    block:
-      let c = compiles((proc (x: int): int {.emit: "".} = x))
-      pinNever(cellKey(axPragma, "routine/emit"), not c,
-               "`{.emit.}` on a routine: invalid pragma (a statement pragma)")

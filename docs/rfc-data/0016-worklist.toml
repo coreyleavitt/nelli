@@ -452,9 +452,9 @@ cells = []
 [[row]]
 id = "PRC-04"
 table = "5.2b"
-title = "Inventory every decline RFC-0005 added or widened, and give each an exact model or a recorded reason it stays. Generate the list from the code (decline sites and `SymexErrorKind` members, 6cbfe8f against the tag), not from memory. Known families to seed it: S8cq's by-value allowlist (types where Nim's copy behaviour varies); S8cs's fail-closed global write routes (hooks, opaque routines behind a local alias, `{.emit.}`); S8ct's replay declines (quit, nil deref, unbounded recursion; W1, W2); S8cu's check-option source scan; S8cl's \"magic with no body declines\"; S8cf's past-safe-length `zsUnknown`; S8ca's `viewFollows` \"any other write declines\"; S8bk's `feEvalOrderUnmodelled` late address Includes INT-10 (the seven `feGlobalRouteUnproved` pins). The inventory is generated, not written: K2a's census plus K1's `SymexErrorKind` axis (354 decline sites, 91 members, 12 with no producer)."
+title = "Inventory every decline RFC-0005 added or widened, and give each an exact model or a recorded reason it stays. Generate the list from the code (decline sites and `SymexErrorKind` members, 6cbfe8f against the tag), not from memory. Known families to seed it: S8cq's by-value allowlist (types where Nim's copy behaviour varies); S8cs's fail-closed global write routes (hooks, opaque routines behind a local alias, `{.emit.}`); S8ct's replay declines (quit, nil deref, unbounded recursion; W1, W2); S8cu's check-option source scan; S8cl's \"magic with no body declines\"; S8cf's past-safe-length `zsUnknown`; S8ca's `viewFollows` \"any other write declines\"; S8bk's `feEvalOrderUnmodelled` late address Includes INT-10 (the seven `feGlobalRouteUnproved` pins). The inventory is generated, not written: K2a's census plus K1's `SymexErrorKind` axis (380 decline sites, 82 kinds, none with no producer; INV-1 counts them)."
 state = "closed"
-note = ": done (INV-1): `tests/tsymex_0016_inv1_declines.nim` enumerates every site under `src/nelli/smt/` that names a `SymexErrorKind` in a producing position (a `declineAtSite`, `degrade`, `halted`, `refused` or `raise` of an engine error type), keyed by file, enclosing routine and kind. Each key maps to an open or never row naming the kind's cell, or to the kind's own cell, or to `tests/0016-allowlist/declines.txt` (two keys, the `ekZ3Error` backstop, ceiling 2 only falls); an unmapped key and a stale entry fail. The mapping is by kind: it proves every site has a recorded home, not that each site is pinned on its own. The exact models still owed stay on the PRC rows that name them (PRC-05, PRC-12, PRC-13, PRC-36, PRC-37 and the rest) and on the W-48 rows."
+note = ": done (INV-1): `tests/tsymex_0016_inv1_declines.nim` enumerates every site under `src/nelli/smt/` that names a `SymexErrorKind` in a producing position (a `declineAtSite`, `degrade`, `halted`, `refused` or `raise` of an engine error type), keyed by file, enclosing routine and kind. Each key maps to an open or never row naming the kind's cell, or to the kind's own cell, or to `tests/0016-allowlist/declines.txt` (empty, ceiling 0: the two `ekZ3Error` backstop keys it held are homed by the open INF-06, which names the cell); an unmapped key and a stale entry fail. The mapping is by kind: it proves every site has a recorded home, not that each site is pinned on its own. The exact models still owed stay on the PRC rows that name them (PRC-05, PRC-12, PRC-13, PRC-36, PRC-37 and the rest) and on the W-48 rows."
 source = "Corey's split, 2026-11-02"
 evidence = "decline-before-verdict was the release fix for most blockers (ledger, 2026-11-02 entries); each decline is sound and costs precision"
 cells = ["errorkind:ekZ3Error"]
@@ -3267,3 +3267,14 @@ home = "wave 4 wiring fixes (`wip/w4perf-filterit`)"
 source = "`tsymex_0016_k9cg_unbacked_p_filterit` header; int6 D1b's measurement of the shape"
 cells = []
 pins = ["tsymex_0016_int94_dupcopy", "tsymex_0016_k9cg_unbacked_p_filterit"]
+
+[[row]]
+id = "INF-06"
+table = "5.5"
+title = "`ekZ3Error` has a producer but no trigger: nim-z3 segfaults (nil context) instead of raising `Z3Error` when Z3 memory is exhausted at context creation (`memory_max_size` 1 SIGSEGV, 128 and below SIGABRT); fix nim-z3 to raise, then pin `ekZ3Error` through that trigger"
+state = "open"
+note = "found by INV-1 (PRC-04): `runSymexCaught`'s `Z3Error` arm and `runSymex`'s run-end override produce the kind, and no program or setting reaches them. The probe that tried to reach it is the memory limit: at context creation Z3 returns a nil context, which nim-z3 dereferences (SIGSEGV at `memory_max_size` 1, SIGABRT at 128 and below) instead of raising. Closes when nim-z3 raises `Z3Error` there and a `pinDecline` asserts `ekZ3Error` through it, which removes the `errorkind.txt` line"
+source = "INV-1 (PRC-04); K10d"
+evidence = "the two producing sites were listed in `tests/0016-allowlist/declines.txt` under the closed W-64 until this row named the cell (an open row naming the cell homes them: the census fails a `declines.txt` line it makes redundant)"
+home = "nim-z3 (raise `Z3Error` at context creation), K10d"
+cells = ["errorkind:ekZ3Error"]

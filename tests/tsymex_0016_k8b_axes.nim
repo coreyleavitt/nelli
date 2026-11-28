@@ -171,7 +171,8 @@ suite "K8b axes: the blocked rows (an open defect keeps a row out of the stream)
         let want = (a == axDefinedness and s.key == "read/uninitialised") or
                    (a == axDefinedness and s.key == "call/opaqueBody") or
                    (a == axPragma and s.key in ["routine/importc",
-                     "routine/header", "routine/nodecl", "routine/dynlib"])
+                     "routine/header", "routine/nodecl", "routine/dynlib",
+                     "routine/importcpp"])
         checkpoint scopePrefix[a] & ":" & s.key
         check (s.undefined.len > 0) == want
 

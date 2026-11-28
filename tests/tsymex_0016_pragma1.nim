@@ -7,6 +7,7 @@
 import std/[unittest, os, strutils, locks, decls]
 import nelli
 import nelli/symex
+import nelli/smt/pragmaaxes
 import ./s8cu_helpers
 
 var gLock: Lock
@@ -107,3 +108,29 @@ suite "RFC-0016 PRAGMA-1: local pragmas":
   test "local/threadvar declines":
     pinDecline(lThreadvar, cellKey(axPragma, "local/threadvar"),
                feLocalPragma, needle = "threadvar")
+
+suite "RFC-0016 PRAGMA-1: a pragma Nim rejects is not a cell":
+  ## `bitsize` and `size` are field and type pragmas, `redefine` is not a local
+  ## pragma, `emit` is a statement pragma: the compiler refuses each at the
+  ## place, so no program carries it and the axis has no row for it (it was a
+  ## `never` row of reason `nrPlatform`, which misstates why).
+  test "local/bitsize is rejected on a local":
+    check not compiles((block:
+      var x {.bitsize: 3.}: int
+      discard x))
+  test "local/size is rejected on a local":
+    check not compiles((block:
+      var x {.size: 4.} = 1
+      discard x))
+  test "local/redefine is rejected on a local":
+    check not compiles((block:
+      var x = 1
+      var x {.redefine.} = 2
+      discard x))
+  test "routine/emit is rejected on a routine":
+    check not compiles((proc (x: int): int {.emit: "".} = x))
+  test "the axis holds no row for any of the four":
+    var have: seq[string]
+    for c in pragmaAxis.cells: have.add render(c.cell)
+    for k in ["local/bitsize", "local/size", "local/redefine", "routine/emit"]:
+      check ("pragma:" & k) notin have

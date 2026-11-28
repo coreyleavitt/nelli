@@ -3,7 +3,7 @@
 # axis construct: 112 cells
 # axis typeclass: 73 cells
 # axis typeop: 34 cells
-# axis pragma: 198 cells
+# axis pragma: 194 cells
 # axis magic: 244 cells
 # axis stdlib: 95 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
@@ -543,7 +543,6 @@ pragma:field/size	never	-
 pragma:field/used	modelled	-
 pragma:field/volatile	never	-
 pragma:local/align	modelled	-
-pragma:local/bitsize	never	-
 pragma:local/byaddr	modelled	-
 pragma:local/codegenDecl	declined	-
 pragma:local/compileTime	modelled	-
@@ -560,9 +559,7 @@ pragma:local/importc	declined	-
 pragma:local/inject	modelled	-
 pragma:local/nodecl	declined	-
 pragma:local/noinit	modelled	-
-pragma:local/redefine	never	-
 pragma:local/register	modelled	-
-pragma:local/size	never	-
 pragma:local/threadvar	declined	-
 pragma:local/used	modelled	-
 pragma:local/volatile	modelled	-
@@ -596,7 +593,6 @@ pragma:routine/dirty	modelled	-
 pragma:routine/discardable	modelled	-
 pragma:routine/dynlib	modelled	-
 pragma:routine/effectsOf	modelled	-
-pragma:routine/emit	never	-
 pragma:routine/enforceNoRaises	modelled	-
 pragma:routine/ensures	modelled	-
 pragma:routine/epollPacked	modelled	-

@@ -14013,6 +14013,28 @@ proc parseOfTest(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
   let tp = pointeeOf(t)
   let sc = hierChain(op)
   let tc = hierChain(tp)
+  if o != nil and o.kind in {itTuple, itVariant} and t != nil and
+     t.kind == o.kind and sc.len > 0 and tc.len > 0 and sc[0] == tc[0]:
+    # RFC-0016 PRC-HEAPB (W-45). A value of an object type (not a ref): `of`
+    # is the compiler's test of the run-time type tag the value carries.
+    # `T` the value's own static type or an ancestor of it is true whatever
+    # the tag (the tag is a descendant of the static type); a sibling off
+    # the chain is false. A descendant of the static type reads a tag a
+    # value-object assignment copies whole (`let b: B = d` keeps `D`'s tag
+    # natively): the model keeps none, so that declines by name.
+    let short = min(sc.len, tc.len)
+    if sc[0 ..< short] != tc[0 ..< short]:
+      discard parseExpr(operand, preamble, ctx)
+      return mkBoolLit(false)
+    if tc.len <= sc.len:
+      discard parseExpr(operand, preamble, ctx)
+      return mkBoolLit(true)
+    preamble.add ctx.declineAtSite(feUnsupportedExprKind,
+      siteMsg(n, "`of` a descendant of the static type of a value object: " &
+              "the run-time tag a value assignment copies is not modelled " &
+              "(RFC-0016 PRC-HEAPB; feUnsupportedExprKind)"),
+      "`of` a descendant on a value object (feUnsupportedExprKind)")
+    return mkBoolLit(false)
   if o == nil or o.kind notin {itRef, itPtr} or sc.len == 0 or tc.len == 0 or
      sc[0] != tc[0]:
     preamble.add ctx.declineAtSite(feUnsupportedExprKind,

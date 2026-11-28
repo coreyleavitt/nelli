@@ -3799,8 +3799,11 @@ func isTableValTy*(valTy: IRType): bool =
   ## (`seUnsupportedTableValType`): the data array holds one term per key,
   ## and none of those is one term.
   ## RFC-0005 S8at: and a container value (`isTableContainerValTy`).
+  ## RFC-0016 PRC-HEAPB (W-44): and a `ref T`, one heap address (the seq of
+  ## refs' element sort, `Ref_T`); a free table of refs has no witness reader
+  ## (`isRenderableTableTy`).
   valTy != nil and (isContainerIntLeaf(valTy) or
-                    valTy.kind in {itString, itFloat32, itFloat64} or
+                    valTy.kind in {itString, itFloat32, itFloat64, itRef} or
                     isTableContainerValTy(valTy))
 
 func isBackedTableTy*(keyTy, valTy: IRType): bool =
@@ -3985,6 +3988,9 @@ proc isRenderableTableTy*(keyTy, valTy: IRType): bool =
       # RFC-0005 S8bc: a seq of a tree element (`readSeqAs`).
       (isTreeSeqElemTy(valTy.seqElemTy) and isRenderableWitnessTy(valTy))
   of itTable: isRenderableTableTy(valTy.tabKeyTy, valTy.tabValTy)
+  # RFC-0016 PRC-HEAPB (W-44): the pointees of the addresses a table holds
+  # are the heap's, which a table witness does not render.
+  of itRef: false
   # RFC-0005 S8bz (item 2): an aggregate value, part by part.
   of itTuple, itArray, itVariant, itMultiVariant: isRenderableWitnessTy(valTy)
   else: true

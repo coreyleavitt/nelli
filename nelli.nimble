@@ -2101,6 +2101,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",
             "tsymex_0016_prc_heapa2",
+            # RFC-0016 PRC-HEAPB (W-42, W-44, W-45, W-46): Table of ref values, `of` on a value object, sets by value.
+            "tsymex_0016_prc_heapb",
             # RFC-0016 PRC-STRLIB (W-41): split, contains(set), cmp, binarySearch, fmt, parseFloat, %.
             "tsymex_0016_prc_strlib",
             # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).

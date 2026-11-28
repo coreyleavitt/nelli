@@ -402,6 +402,7 @@ proc tabValAt*(ctx: Z3Context; sv: SymVal; keyRaw: RawZ3Ast): SymVal =
   of tvF32: SymVal(kind: svFloat32, fp32: wrap[Z3Float32](ctx, sel0.raw))
   of tvF64: SymVal(kind: svFloat64, fp64: wrap[Z3Float64](ctx, sel0.raw))
   of tvCell: cellValue(wrap[Z3BitVec[64]](ctx, sel0.raw), valTy)
+  of tvRef: liftHeapValue(ctx, sel0.raw, valTy)   # RFC-0016 PRC-HEAPB
   of tvTree:
     var leaves = @[sel0]
     for m in sv.tabDataMore:

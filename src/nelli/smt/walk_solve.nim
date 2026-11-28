@@ -403,6 +403,11 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
       if vty.kind == itInt and vty.hasRange:   # S8z: bool
         x = clampToDeclaredRange(x, vty)
       w.intVals[vpath] = x
+    of tvRef:
+      # RFC-0016 PRC-HEAPB (W-44): no free table of refs reaches here
+      # (`isRenderableTableTy`); the addresses a local table holds are the
+      # heap's, written by its own snapshot.
+      discard
     of tvStr:
       w.strVals[vpath] = evalStrBytesOrEmpty(m, v.str).get("")
     of tvF32, tvF64:

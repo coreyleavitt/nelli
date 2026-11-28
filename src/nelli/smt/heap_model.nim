@@ -3671,6 +3671,7 @@ type TabValLeaf* = enum
   ## RFC-0005 S8at: `tvTree`, a container value held leaf-split, one data
   ## array per leaf (`tabValLeaves`).
   tvCell, tvStr, tvF32, tvF64, tvTree
+  tvRef   ## RFC-0016 PRC-HEAPB (W-44): a `ref T` value, its heap address
 
 func tabValLeaf*(valTy: IRType): TabValLeaf =
   if isTableContainerValTy(valTy): return tvTree   ## RFC-0005 S8at
@@ -3678,6 +3679,7 @@ func tabValLeaf*(valTy: IRType): TabValLeaf =
   of itString: tvStr
   of itFloat32: tvF32
   of itFloat64: tvF64
+  of itRef: tvRef
   else: tvCell
 
 proc tabTreeDataVars(name: string; keyTy, valTy: IRType): seq[Z3AnyAst]
@@ -3693,6 +3695,8 @@ proc tabDataVarOf[K](name: string; valTy: IRType): Z3AnyAst =
   case tabValLeaf(valTy)
   of tvTree: tabTreeDataVars(name, (when K is Z3String: tString() else: tInt()),
                              valTy)[0]
+  of tvRef: tabTreeDataVars(name, (when K is Z3String: tString() else: tInt()),
+                            valTy)[0]
   of tvCell: toAnyAst(mkArrayVar[K, Z3BitVec[64]](name))
   of tvStr:  toAnyAst(mkArrayVar[K, Z3String](name))
   of tvF32:  toAnyAst(mkArrayVar[K, Z3Float32](name))
@@ -3714,6 +3718,8 @@ proc tabDataZeroOf[K](valTy: IRType): Z3AnyAst =
   case tabValLeaf(valTy)
   of tvTree: tabTreeDataZero((when K is Z3String: tString() else: tInt()),
                              valTy)[0]
+  of tvRef: tabTreeDataZero((when K is Z3String: tString() else: tInt()),
+                            valTy)[0]
   of tvCell: toAnyAst(mkConstArray[K, Z3BitVec[64]](mkBitVec[64](0'i64)))
   of tvStr:  toAnyAst(mkConstArray[K, Z3String](mkString("")))
   of tvF32:  toAnyAst(mkConstArray[K, Z3Float32](mkFloat32(0'f32)))

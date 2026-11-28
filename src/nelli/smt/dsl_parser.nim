@@ -21531,6 +21531,18 @@ proc addrRootSym(t: NimNode): NimNode =
     return t[0]
   nil
 
+proc stableRefRoot(t: NimNode): bool =
+  ## RFC-0016 PRC-14. `t` is the implicit dereference of a `ref` that names
+  ## one object for the routine's whole activation: a `let`, or a parameter
+  ## passed by value (never a `var` formal and never a `var` local, which a
+  ## later assignment re-points). A field path under it names one location
+  ## for as long as a pointer to it lives, as it does under a value object's
+  ## variable.
+  t.kind == nnkHiddenDeref and t.len == 1 and t[0].kind == nnkSym and
+    t[0].typeKind == ntyRef and not isModuleGlobal(t[0]) and
+    (symKind(t[0]) == nskLet or
+     (symKind(t[0]) == nskParam and t[0].getTypeInst.kind != nnkVarTy))
+
 proc fixedAddrNode(e: NimNode): NimNode =
   ## RFC-0005 S8an/S8as. `e` (through conversions) when it is `addr lv` and
   ## `lv` names the same location for as long as a pointer to it lives: a
@@ -21555,7 +21567,7 @@ proc fixedAddrNode(e: NimNode): NimNode =
       if ix.kind notin {nnkCharLit .. nnkUInt64Lit}: return nil
       t = t[0]
     else: break
-  if addrRootSym(t) == nil: return nil
+  if addrRootSym(t) == nil and not stableRefRoot(t): return nil
   a
 
 proc addrAliasDecl(c: NimNode): tuple[p, addrNode: NimNode] =

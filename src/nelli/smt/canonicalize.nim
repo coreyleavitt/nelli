@@ -1943,7 +1943,17 @@ const renderAsChoicesVersion* = "12"
 ##   name; a by-value parameter's `lent` view is its own copy. No key bytes
 ##   change.
 
-const symexWalkerVersion* = "534"
+## - RFC-0016 PRC-HEAPA part 1 (534->538; 535-537 are other slices'): a typed
+##   raw-heap allocation is `new`'s cell. `create(T)` and
+##   `cast[ptr T](alloc0(sizeof(T)))` bind a fresh zeroed cell of the pointee
+##   (`heapAllocShape`, `mkNewT`) in place of the allocator's body; `createU`,
+##   `alloc`, `create(T, n)` and a cast to a pointer of another size decline
+##   by name; `dealloc(p)` of a typed pointer is nothing unless a later use
+##   of `p` (or a loop it outlives) can reach the freed cell, which declines
+##   as a use-after-free. A `case` object in a heap cell reached through a
+##   global is pinned exact. No key bytes change.
+
+const symexWalkerVersion* = "538"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

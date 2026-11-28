@@ -218,13 +218,9 @@ suite "S8cl (2): wasMoved, and what cannot be read declines":
     for l in ["cr", "gr", "wn"]:
       checkpoint l
       check l in h
-    # `create` walks into the allocator, and the stdlib body it reaches differs
-    # by toolchain and OS: the local Linux image stops on the call budget and a
-    # param type, Windows on `{.align.}` of `BigChunk` and compiled-out checks.
-    # `feUnsupportedOp` (the hook whose formals cannot be read) is on every one.
-    declines(sutCreate, "cr", "create"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
+    # RFC-0016 PRC-18: `create(T)` is `new`'s zeroed cell, not the allocator's
+    # body (which differed by toolchain and OS and declined on every one).
+    check symexFind(sutCreate, tLabel("cr")).status == sxSat
     # RFC-0016 INT-83: arc.nim's `cast[pointer]` keeps the address now, so
     # GC_ref declines one statement later, at `nimIncRef`'s write through an
     # integer-computed address (`cast[Cell](cast[int](p) -% ...).rc = ...`).
@@ -237,7 +233,7 @@ suite "S8cl (2): wasMoved, and what cannot be read declines":
       check r.errors.named(feUnsupportedParamType)
       check r.errors.named(feUnsupportedStmtKind)
     # RFC-0016 CRH-02: the two compile stops as K9 pins.
-    pinDecline(sutCreate, cellKey(faCallShape, "lifetime/create"), feUnsupportedOp, tLabel("cr"))
+    check pinExact(sutCreate, cellKey(faCallShape, "lifetime/create"), tLabel("cr"), sampled([0, 1, 3, 4])).status == sxSat
     pinDecline(sutGcRef, cellKey(axMagic, "GCref"), feUnsupportedStmtKind, tLabel("gr"), needle = "cast[Cell]")
 
 suite "S8cl (2b): a pointer to a type the bridge declines (RFC-0016 K9c follow-up)":

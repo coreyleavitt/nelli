@@ -604,11 +604,23 @@ cells = []
 id = "PRC-15"
 table = "5.2c"
 title = "A case object reaching a heap cell, as a global"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-heapa1` (walker 538, PRC-HEAPA part 1): a `case` object, single or multi-variant, in a heap cell a global reaches (`gv = new(V)`, `gp = create(V)`) reads and writes through the value model with its `FieldDefect` check, and is pinned exact (it already was: the row's premise was the entry value, which is not specific to a `case` object). The entry value of a global that reaches a heap cell (`irTypeRefFree`, `programGlobal`) declines `feGlobalReadUnmodelled` for any pointee, a plain `ref P` included: moved to PRC-15b"
 source = "S8cd item 3"
-evidence = "no entry-value model; declines (`recvValue` reads it at its type)"
+evidence = "probe at e869c8ad: `gv = new(V); gv[] = V(k: ka, x: a)`, `gp = addr v`, a field write and a wrong-arm read were already exact (`sxSat`, `sxRaised`); an unwritten `ref V`, `ptr V`, `ref M` or `ref P` global read at entry is `sxUnknown` `feGlobalReadUnmodelled`. Green (c, cpp): `tsymex_0016_prc_heapa1` pins g1-g9 (`pinExact`, `FieldDefect` as `tRaisedExn`) and the entry shapes `pinDecline`"
 cells = []
+pins = ["tsymex_0016_prc_heapa1"]
+
+[[row]]
+id = "PRC-15b"
+table = "5.2c"
+title = "The entry value of a module-level `ref`/`ptr` global (any pointee) has no model: a read before the walk writes it declines"
+state = "open"
+note = "open: split from PRC-15 (PRC-HEAPA part 1, 2026-11-28). `programGlobal` models a global's entry value only when its type reaches no heap cell (`irTypeRefFree`); a `ref V`, `ptr V`, `ref M` or `ref P` global read before the walk wrote it declines `feGlobalReadUnmodelled`, pinned in `tests/tsymex_0016_prc_heapa1.nim` (`e1`, `e2`). A model needs a nil-or-cell entry value whose pointee fields are free, and a witness replay that sets the global (a cell the property never allocates)."
+source = "PRC-15; S8cd item 3"
+evidence = "`lower_expr.nim` `entryValueOf` / `walk_path.nim` `programGlobal`; `tests/tsymex_0016_prc_heapa1.nim` `e1`, `e2`"
+cells = []
+pins = ["tsymex_0016_prc_heapa1"]
 
 [[row]]
 id = "PRC-16"
@@ -624,21 +636,23 @@ cells = []
 id = "PRC-17"
 table = "5.2c"
 title = "`alloc0` behind a cast"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-heapa1` (walker 538, PRC-HEAPA part 1): `cast[ptr T](alloc0(sizeof(T)))` binds a fresh zeroed cell of the pointee (`heapAllocShape`, `mkNewT`, as a local `new(T)`), as a `let`, a `var` or an assignment; `alloc` (uninitialised), `alloc0(n * sizeof(T))` and a cast to a pointer of another size decline `feUnsupportedOp` by name. `dealloc(p)` of a typed pointer is nothing unless a later use of `p`, or a loop `p` outlives, can reach the cell: that declines as a use-after-free"
 source = "S8cl remainder"
-evidence = "`heUnsafeCast`"
+evidence = "red (c, e869c8ad): `let p = cast[ptr P](alloc0(sizeof(P)))` with a read or a write was `sxUnknown` (the walk entered `alloc0Impl`: `feUnsupportedOp` on `BigChunk`'s `{.align.}`, `feCheckOption`, `feOverflowCheckOption`, `feUnadmitted`). Green (c, cpp): `tsymex_0016_prc_heapa1`: a field reads 0 (`sxSat`), a write then a read (`sxSat`), a non-zero read `sxUnsat`, a `var` then an assignment `sxSat`; `alloc`, `2 * sizeof(P)` and `cast[ptr int]` declines by name; a read, a second `dealloc` and a looped `dealloc` after `dealloc` decline"
 cells = []
+pins = ["tsymex_0016_prc_heapa1"]
 
 [[row]]
 id = "PRC-18"
 table = "5.2c"
 title = "`create`"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-heapa1` (walker 538, PRC-HEAPA part 1): `create(T)` is a fresh zeroed cell of `T` (`heapAllocShape`, `mkNewT`); `createU` and `create(T, n)` decline `feUnsupportedOp` by name. `tests/tsymex_rfc0005_s8cl_lifetime_b.nim`'s `sutCreate` moved from a pinned decline to `pinExact`"
 source = "S8cl item 2; sort S12"
-evidence = "compile stop closed: `tests/tsymex_rfc0005_s8cl_lifetime_b.nim:93-98,225` `declines(sutCreate, \"cr\", \"create\")`, pinned `:240` after `nativeHits`; precision only."
+evidence = "red (c, e869c8ad): `create(P)`, `create(int)` and `createU(P)` were `sxUnknown` (`feUnadmitted`: `create`/`createU` have no stdlib row, `feUnsupportedOp` on `BigChunk`, `feGlobalReadUnmodelled` on the typedesc argument). Green (c, cpp): `tsymex_0016_prc_heapa1`: `create(P)` fields read 0, a write reads back (`sxSat`), `create(int)` reads 0 (`sxUnsat` for a non-zero read); `createU` and `create(P, 2)` decline by name; `sutCreate` exact"
 cells = []
+pins = ["tsymex_0016_prc_heapa1", "tsymex_rfc0005_s8cl_lifetime_b"]
 
 [[row]]
 id = "PRC-19"

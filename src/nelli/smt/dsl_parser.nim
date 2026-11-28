@@ -3695,6 +3695,7 @@ proc isVarIndirection(n: NimNode): bool =
   let t = n[0].getTypeInst
   (not t.isNil and t.kind == nnkVarTy) or n[0].typeKind == ntyVar
 
+proc sameSym(a, b: NimNode): bool  ## RFC-0016 PRC-17 fwd decl (defined below)
 proc unwrapHidden(n: NimNode): NimNode  ## Round-6 B1 fwd decl (defined
                                          ## below, beside `sameSym`):
                                          ## `parseExpr`'s itSeq bracket/`.len`
@@ -17895,6 +17896,115 @@ proc unsafeCastReason(n: NimNode): string =
   else:  # k2: n/a: "": no raw-pointer guard; the lowering that follows decides
     ""
 
+
+type
+  HeapAllocKind = enum
+    hakNone     ## not a raw-heap allocation this model recognises
+    hakZero     ## a zeroed cell of the pointee: `create(T)`, `cast[ptr T](alloc0(sizeof(T)))`
+    hakDecline  ## a raw allocation that names no model: declined by name
+
+proc heapAllocShape(n: NimNode): tuple[kind: HeapAllocKind, why: string] =
+  ## RFC-0016 PRC-17/PRC-18. A raw-heap allocation expression whose result is a
+  ## typed pointer. `create(T)` and `cast[ptr T](alloc0(sizeof(T)))` are `new`'s
+  ## cell: zeroed memory of exactly the pointee (`mkNewT`, every field zero).
+  ## `createU`/`alloc` hand out uninitialised memory, `create(T, n)` and a size
+  ## other than `sizeof(T)` more or less than one cell: each declines by name.
+  if n.isNil: return (hakNone, "")
+  let core = unwrapHidden(n)
+  proc litArg(c: NimNode): NimNode =
+    ## an integer argument past its implicit `Positive`/`Natural` conversion
+    result = unwrapHidden(c)
+    while result.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          result.len > 0:
+      result = unwrapHidden(result[result.len - 1])
+  proc headName(c: NimNode): string =
+    if c.kind in {nnkCall, nnkCommand} and c.len >= 1 and c[0].kind == nnkSym and
+       not isUserCallee(c[0]): c[0].strVal
+    else: ""
+  if core.kind in {nnkCall, nnkCommand}:
+    case headName(core)
+    of "create":
+      if core.len == 3 and litArg(core[2]).kind == nnkIntLit and
+         litArg(core[2]).intVal == 1:
+        return (hakZero, "")
+      return (hakDecline, "`create(T, n)` of other than one cell is not modelled")
+    of "createU":
+      return (hakDecline, "`createU`: uninitialised memory is not modelled")
+    else: return (hakNone, "")
+  if core.kind == nnkCast and core.len == 2 and core.typeKind == ntyPtr:
+    var inner = unwrapHidden(core[1])
+    # `alloc0`/`alloc` are templates: the call sits last in a StmtListExpr
+    if inner.kind == nnkStmtListExpr and inner.len > 0:
+      inner = unwrapHidden(inner[inner.len - 1])
+    case headName(inner)
+    of "alloc0", "alloc0Impl":
+      let ptrTy = core.getTypeImpl
+      let pointee = if ptrTy.kind == nnkPtrTy and ptrTy.len == 1: ptrTy[0]
+                    else: nil
+      let sz = litArg(inner[inner.len - 1])
+      if inner.len == 2 and not pointee.isNil and sz.kind == nnkIntLit and
+         sz.intVal > 0 and sz.intVal == getSize(pointee):
+        return (hakZero, "")
+      return (hakDecline, "`alloc0` cast to a pointer whose pointee is not " &
+                          "the allocation's size is not modelled")
+    of "alloc", "allocImpl":
+      return (hakDecline, "`alloc`: uninitialised memory is not modelled")
+    else: return (hakNone, "")
+  (hakNone, "")
+
+proc deallocedPtr(n: NimNode): NimNode =
+  ## RFC-0016 PRC-17/PRC-18. The pointer symbol `dealloc(p)` frees, when the
+  ## statement `n` is that call on a typed pointer (`ptr T`, passed through
+  ## the implicit conversion to `pointer`); nil for any other call.
+  if n.kind notin {nnkCall, nnkCommand} or n.len != 2 or n[0].kind != nnkSym or
+     n[0].strVal != "dealloc" or isUserCallee(n[0]):
+    return nil
+  var a = n[1]
+  while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and a.len > 0:
+    a = a[a.len - 1]
+  if a.kind == nnkSym and a.symKind in {nskVar, nskLet, nskParam, nskResult} and
+     classifyType(a).ty.kind == itPtr: a else: nil
+
+proc usedAfterFree(body, call, p: NimNode): string =
+  ## RFC-0016 PRC-17/PRC-18. Why the cell `dealloc(p)` (`call`) frees may be
+  ## touched again, "" if nothing in `body` can: a use of `p` written after
+  ## the call (a second `dealloc` included), or a `dealloc` inside a loop that
+  ## `p` outlives (the next iteration reads the freed cell). Source order, so
+  ## a use on a path the free does not reach declines too: conservative.
+  if body.isNil: return "the routine's body is not in reach"
+  let at = call.lineInfoObj
+  var after = false
+  var outlives = false
+  proc isLoop(c: NimNode): bool = c.kind in {nnkWhileStmt, nnkForStmt}
+  proc scan(c: NimNode; loops: seq[NimNode]) =
+    if c.kind == nnkSym:
+      if sameSym(c, p):
+        let li = c.lineInfoObj
+        if li.line > at.line or (li.line == at.line and li.column > at.column):
+          after = true
+      return
+    if c.kind in {nnkCall, nnkCommand} and c.len > 0 and c[0].kind == nnkSym and
+       c[0].strVal == "dealloc" and c.lineInfoObj.line == at.line and
+       c.lineInfoObj.column == at.column and c.lineInfoObj.filename == at.filename:
+      # a free in a loop: `p` must be bound inside that same loop
+      for l in loops:
+        var boundIn = false
+        proc finds(d: NimNode) =
+          if d.kind == nnkIdentDefs and d.len >= 1:
+            for k in 0 ..< d.len - 2:
+              if sameSym(d[k], p): boundIn = true
+          for k in d: finds(k)
+        finds(l)
+        if not boundIn: outlives = true
+      return
+    for k in c:
+      if c.kind in RoutineNodes and k != c[0] and c != body: continue
+      scan(k, (if isLoop(c): loops & @[c] else: loops))
+  scan(body, @[])
+  if after: "a use of the pointer after `dealloc` (use-after-free)"
+  elif outlives: "`dealloc` in a loop the pointer outlives (use-after-free)"
+  else: ""
+
 # ---- A3 (ADR-0014): closure/inline iterator inlining -------------------------
 #
 # A `for x in it(args):` whose iterable is a direct call to a user-defined
@@ -24130,6 +24240,14 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
       let classified = classifyType(lhs)
       if classified.ty.kind in {itRef, itPtr}:
         return mkNewT(nm, classified.ty)
+    # RFC-0016 PRC-17/PRC-18: `p = create(T)` / `p = cast[ptr T](alloc0(..))`.
+    if rhsOverride == nil:
+      let ha = heapAllocShape(n[1])
+      if ha.kind == hakZero and classifyType(lhs).ty.kind == itPtr:
+        return mkNewT(nm, classifyType(lhs).ty)
+      elif ha.kind == hakDecline:
+        return ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n[1], ha.why & " (feUnsupportedOp)"), ha.why, halt = true)
     # A range target's check is the conversion Nim puts on the RHS (S8i:
     # the hidden one on `q = x`, or an explicit `q = R(x)`), lowered with
     # it. An RHS of the target's own type has none and Nim checks nothing.
@@ -25659,7 +25777,8 @@ proc parseStmtInner(n: NimNode,
         # field cell, `fieldCellOf`).
         let ucReason = if addrCellLocal(valNode) != nil or
                           elemCellOf(valNode).root != nil or
-                          fieldCellOf(valNode).root != nil: ""
+                          fieldCellOf(valNode).root != nil or
+                          heapAllocShape(valNode).kind != hakNone: ""
                        else: unsafeCastReason(valNode)
         if ucReason.len > 0:
           stmts.add ctx.declineUnsafeCast(
@@ -25676,6 +25795,17 @@ proc parseStmtInner(n: NimNode,
           let classified = classifyType(id[j])
           stmts.add mkNewT(id[j].strVal, classified.ty)
         continue
+      block:
+        # RFC-0016 PRC-17/PRC-18: a raw-heap allocation of a typed pointer.
+        let ha = heapAllocShape(valNode)
+        if ha.kind == hakZero:
+          for j in 0 ..< id.len - 2:
+            stmts.add mkNewT(id[j].strVal, classifyType(id[j]).ty)
+          continue
+        elif ha.kind == hakDecline:
+          stmts.add ctx.declineAtSite(feUnsupportedOp,
+            siteMsg(valNode, ha.why & " (feUnsupportedOp)"), ha.why, halt = true)
+          continue
       # RFC-0005 S8bq (item 3): `let r = re"..."` with a pattern PCRE
       # accepts -- a regex call given `r` reads the literal.
       if n.kind == nnkLetSection and id.len == 3 and id[0].kind == nnkSym:
@@ -25832,6 +25962,17 @@ proc parseStmtInner(n: NimNode,
       # (`weInternalWalkerFault`, "svRef vs svBV64").
       let recv = unwrapHidden(n[1])
       mkNewT(recv.strVal, classifyType(recv).ty)
+    elif deallocedPtr(n) != nil:
+      # RFC-0016 PRC-17/PRC-18: `dealloc(p)` of a typed pointer ends a cell the
+      # model never allocated from a heap of its own: nothing to do while no
+      # later statement can reach it, a named decline where one can.
+      let why = usedAfterFree(ctx.procScoped.dupBody, n, deallocedPtr(n))
+      if why.len > 0:
+        ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, why & " is not modelled (feUnsupportedOp)"), why,
+          halt = true)
+      else:
+        mkBlock(@[])
     elif n.len == 3 and n[0].kind == nnkSym and
          isBuiltinNamed(n[0], ["incl", "excl"]) and
          unwrapHidden(n[1]).typeKind != ntyNone and

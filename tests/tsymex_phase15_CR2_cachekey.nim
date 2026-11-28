@@ -1584,7 +1584,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## its row's `feUnsupportedOp`, not the foreign-import opaque call.
     ## RFC-0016 PRC-VIEWS part 2 (543->544): a `HashSet[string]` is modelled
     ## (PRC-12).
-    check symexWalkerVersion == "544"
+    ## RFC-0016 PRC-CALL part 3 (544->545): an unchecked discriminator write
+    ## carries the variant's byte image on c (PRC-37).
+    check symexWalkerVersion == "545"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

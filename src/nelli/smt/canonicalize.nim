@@ -2011,8 +2011,14 @@ const renderAsChoicesVersion* = "12"
 ##   object) is held as a string-keyed table's present array; `incl`, `excl`,
 ##   `in`, `len` and a copy read and write it. Each declined
 ##   (`seUnsupportedSetCharInterop`) before. No key bytes change.
+## - RFC-0016 PRC-CALL part 3 (544->545): a
+##   `{.cast(uncheckedAssign).}` block on the c backend marks the program
+##   `fieldImage`, so a value variant carries its byte image through the
+##   discriminator write and the new arm's fields are the old arm's bytes at the
+##   layout's offsets (PRC-37). A hooked type, cpp and a bool or range arm keep
+##   `feUncheckedDiscBytes`. No key bytes change.
 
-const symexWalkerVersion* = "544"
+const symexWalkerVersion* = "545"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

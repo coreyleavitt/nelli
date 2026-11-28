@@ -87,10 +87,16 @@ suite "RFC-0016 W1-p: the probe agreements":
       check "ua3_same" in r.hits
       check "ua3_diff" notin r.hits
       check r.raised.len == 0
-    pinDecline(ua3Diff, cellKey(axConstruct, "uncheckedAssign/diff"),
-               feUncheckedDiscBytes)
-    let r = symexFind(ua3Diff, tLabel("hit"), pinSettingsConst)
-    check r.status == sxUnknown
+    # PRC-37 (walker 547): on c the new arm is the old arm's bytes, exact and
+    # unreachable, as the native run shows; cpp keeps the decline.
+    when defined(cpp):
+      pinDecline(ua3Diff, cellKey(axConstruct, "uncheckedAssign/diff"),
+                 feUncheckedDiscBytes)
+      let r = symexFind(ua3Diff, tLabel("hit"), pinSettingsConst)
+      check r.status == sxUnknown
+    else:
+      let r = pinExact(ua3Diff, cellKey(axConstruct, "uncheckedAssign/diff"))
+      check r.status == sxUnsat
 
   test "SND-12 gc_shared: a let cursor over a shared global is not a copy":
     # Natively the cursor aliases the global, so the write shows through.

@@ -801,11 +801,24 @@ pins = ["tsymex_rfc0005_s8cq_varret", "tsymex_rfc0005_s8cq_byvalue"]
 id = "PRC-37"
 table = "5.2c"
 title = "`uncheckedAssign` where the other arm's bytes differ: exact model"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-call3` (walker 545, PRC-CALL part 3) on the c backend for a value variant (`itVariant`) with no lifetime hook (`not vNoCopyMem`) and a layout derived (`unionImageGate`): a `{.cast(uncheckedAssign).}` discriminator block marks the program `fieldImage`, so every value variant carries its byte image (the PRC-07 slice B model, built for `--fieldChecks:off`), the discriminator write keeps it (`discWriteOutcomes`, `dwmHavoc` with an image) and the new arm's fields are read from it at the layout's offset, width and encoding. A field the new arm shares with the old is its own slot, unchanged. The premise was right (every shape was `sxUnknown`, `feUncheckedDiscBytes`), and the model needed no new layout: the image and `variantLayout` existed. Declined by name, unchanged: a hooked type (it resets; `=copy` even `.error`), a bool or range new-arm field over bytes that are no value of it, a packed or union local (K3c), cpp, a multi-variant, a ref or ptr variant; the remainder is PRC-53."
+evidence = "red: every shape `sxUnknown` (`feUncheckedDiscBytes`) in `tests/tsymex_0016_prc_call3.nim` at 4a259937; green on c, each definite verdict `pinExact` against the compiled run (same width, a half of the old arm's bytes, a plain field before the case, written first or written back, a float over an int, through a `var` formal and a global). SND-07's own `ua3Diff` is now exact `sxUnsat` (natively `ua3_diff` is never reached), its decline pin moved to a hooked type."
 source = "SND-07; HRV-02"
 cells = []
+pins = ["tsymex_0016_prc_call3", "tsymex_0016_w1p_probes"]
 aliases = ["HRV-69"]
+
+[[row]]
+id = "PRC-53"
+table = "5.2c"
+title = "`uncheckedAssign` byte overlay beyond a c value variant: cpp, ref and multi-variant, packed, bool and range arms, hooked types"
+state = "open"
+note = ""
+source = "PRC-37 (W5, `wip/w5-call3`)"
+moves = "the exact byte overlay where PRC-37 declines by name: (1) cpp, where a union member other than the last written is undefined, so the read is a finding or a decline (`activeMemberTracked`, `ubInactiveVariantField`); (2) a ref or ptr variant (`isHeapDiscriminator` declines at the parse), and an `itMultiVariant`, which has no image; (3) a packed or union local, declined by K3c's `typePragmaReason`, though `variantLayout` derives the packed layout; (4) a bool or range new-arm field over foreign bytes (`bitsPlace` none: no value, so `FieldDefect`-free but unmodelled); (5) a hooked type, where Nim resets the memory (a model of the reset, `dwmZeroing` has it for ARC managed fields only)"
+pins = ["tsymex_0016_prc_call3"]
+cells = []
 
 [[row]]
 id = "PRC-29"

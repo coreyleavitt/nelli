@@ -2065,6 +2065,8 @@ task test, "Run the test suite":
             "tsymex_0016_s8cpr_shapes",
             # RFC-0016 PRC-35: stdlib precision models (toInt, $float, repr, an enum hole, =dup through a user hook).
             "tsymex_0016_prc35_models",
+            # RFC-0016 PRC-STR-a (W-35): `==` and `!=` on seq, array and tuple.
+            "tsymex_0016_prc_str_eq",
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.
             "tsymex_0016_prc43_libpath",
             # RFC-0016 PRC-45: the =dup sink positions PRC-44 left declining (except/finally, parameters, containers, cursor inference).

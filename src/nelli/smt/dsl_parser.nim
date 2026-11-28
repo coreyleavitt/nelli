@@ -4330,7 +4330,9 @@ proc isSystemRecordEq(sym: NimNode): bool =
   if sym.kind != nnkSym: return false
   let impl = resolveRoutineImpl(sym)
   impl != nil and
-    impl.lineInfoObj.filename.replace('\\', '/').endsWith("/lib/system.nim")
+    (let f = impl.lineInfoObj.filename.replace('\\', '/');
+     f.endsWith("/lib/system.nim") or
+     f.endsWith("/lib/system/comparisons.nim"))
 
 proc recordAtomEqIR(l, r: IRExpr; recTy: IRType): IRExpr =
   ## RFC-0016 PRC-34. System's `==` on two records of atoms: the
@@ -14739,15 +14741,43 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         return recordAtomEqIR(mkVar(lt), mkVar(rt), recTy)
       if isSystemRecordEq(n[0]):
         return parseRoutineCallExpr(n, n[0], preamble, ctx)
+    # RFC-0016 PRC-STR-a: system's seq `==` answers true at once for two
+    # operands sharing one payload (`seqToPtr(x) == seqToPtr(y)`), so `s == s`
+    # over a NaN element is true natively where the element loop says false.
+    # The one shape this can see (the same variable twice, an element type
+    # with a float in it) declines; a payload shared across a call boundary
+    # is out of its reach (the walk keeps no payload address).
+    if n.len == 3 and n[0].kind == nnkSym and isBuiltinNamed(n[0], ["=="]) and
+       n[1].typeKind == ntySequence and n[2].typeKind == ntySequence and
+       n[1].kind == nnkSym and n[2].kind == nnkSym and
+       n[1].strVal == n[2].strVal and
+       "float" in n[1].getTypeInst.repr.toLowerAscii:
+      preamble.add ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "RFC-0016 PRC-STR-a: `==` of a seq with itself over a " &
+                "float element (`" & n[1].getTypeInst.repr & "`): Nim " &
+                "compares the one payload by address, true for a NaN " &
+                "element, which the element loop does not say " &
+                "(feUnsupportedOp)"),
+        "seq == of one seq with itself over a float element (feUnsupportedOp)")
+      return mkBoolLit(false)
     # RFC-0016 PRC-34: system's generic `==` on two seqs compares lengths,
     # then elements with the element type's `==`, reached through `mixin`.
     # Over an atom element (`isAtomSeqType`) the walker models it whole
     # (`seqEqZ3`); any other element's `==` may be a user's (an enum or a
     # `distinct` lifts to a builtin value the walker cannot tell apart), so
     # the comparison declines here.
+    # RFC-0016 PRC-STR-a (W-35): a seq of any other element, and an array of
+    # any element, walks the compiler's instance of system's `==` (the same
+    # route a record takes, `isSystemRecordEq`): its loop calls the element
+    # type's `==` as Nim resolved it, a user's overload included, nested
+    # seq/array/tuple elements recursing through their own instances. An
+    # operator that is no system instance declines as before.
     if n.len == 3 and n[0].kind == nnkSym and isBuiltinNamed(n[0], ["=="]) and
-       n[1].typeKind == ntySequence and n[2].typeKind == ntySequence and
-       not isAtomSeqType(n[1].getTypeInst):
+       ((n[1].typeKind == ntySequence and n[2].typeKind == ntySequence and
+         not isAtomSeqType(n[1].getTypeInst)) or
+        (n[1].typeKind == ntyArray and n[2].typeKind == ntyArray)):
+      if isSystemRecordEq(n[0]):
+        return parseRoutineCallExpr(n, n[0], preamble, ctx)
       preamble.add ctx.declineAtSite(feUnsupportedOp,
         siteMsg(n, "RFC-0016 PRC-34: `==` on two seqs whose element type's " &
                 "`==` may be a user's (`" & n[1].getTypeInst.repr &
@@ -23957,6 +23987,43 @@ proc parseBorrowViewedStmt(rw: NimNode,
   result = parseStmtInner(rw, preamble, ctx)
   borrowBaseViews.setLen mark
 
+proc mentionsSeqToPtr(n: NimNode): bool =
+  ## RFC-0016 PRC-STR-a. `n` calls `seqToPtr`, the payload-identity probe of
+  ## system's seq `==` (system/comparisons.nim).
+  if n.kind == nnkSym and n.strVal == "seqToPtr": return true
+  for c in n:
+    if mentionsSeqToPtr(c): return true
+
+proc nimvmRuntimeBranch(n: NimNode): NimNode =
+  ## RFC-0016 PRC-STR-a. `n` is a `when nimvm: ... else: ...` statement: the
+  ## walker models the run, never a compile-time evaluation, so the `else`
+  ## branch is the program's. System's seq `==` opens that branch with `if
+  ## seqToPtr(x) == seqToPtr(y): return true`, a shortcut on one shared
+  ## payload that decides nothing the length and element loop below does not
+  ## (a payload equal to itself holds equal elements): it is dropped, as the
+  ## seq has no payload address in the model. nil for any other `when`,
+  ## a user's `when nimvm` included (the declined `Nimvm` magic row).
+  if n.len < 1 or n[0].kind != nnkElifBranch or n[0].len != 2: return nil
+  let c = n[0][0]
+  if c.kind notin {nnkSym, nnkIdent} or c.strVal != "nimvm" and
+     not c.strVal.endsWith(":system.nimvm"): return nil
+  if n.len != 2 or n[1].kind != nnkElse: return nil
+  var items = @[n[1][0]]
+  if n[1][0].kind == nnkStmtList:
+    items = @[]
+    for st in n[1][0]: items.add st
+  # Only system's seq `==` (its else branch declares `seqToPtr`): a user's
+  # `when nimvm` stays the declined `Nimvm` magic row.
+  var isSeqEq = false
+  for st in items:
+    if mentionsSeqToPtr(st): isSeqEq = true
+  if not isSeqEq: return nil
+  result = newNimNode(nnkStmtList)
+  for st in items:
+    if st.kind == nnkIfStmt and st.len == 1 and mentionsSeqToPtr(st[0][0]):
+      continue
+    result.add st
+
 proc parseStmtInner(n: NimNode,
                     preamble: var seq[IRStmt],
                     ctx: ParseCtx): IRStmt =
@@ -24022,6 +24089,11 @@ proc parseStmtInner(n: NimNode,
   of nnkStmtList, nnkStmtListExpr, nnkBlockStmt:
     let inner = if n.kind == nnkBlockStmt: n[1] else: n
     parseDeferList(stmtListItems(inner), 0, ctx)
+  of nnkWhenStmt:
+    let rt = nimvmRuntimeBranch(n)
+    if rt != nil: parseStmt(rt, ctx)
+    else: ctx.declineMarker(feUnsupportedStmtKind,
+                            &"statement kind {n.kind} not in supported fragment")
   of nnkIfStmt, nnkIfExpr:
     # Each condition's preamble runs just before that condition is tested:
     # the first one's before the if, a later one's in the else of the arm

@@ -2588,3 +2588,11 @@ Twenty-four kinds leave `SymexErrorKind`; `errorkind.txt` falls from 26 lines to
   a code line under `src/`); the IR `break`/`continue` cases in
   `tsymex_rfc0005_s1b_kinds` now evidence `weInternalWalkerFault`; 16 test files
   lost assertions naming deleted kinds.
+
+### 2026-11-28: Wave 5 PRC-STR-a (W-35: `==` on seq/array/tuple), walker 512 to 514
+
+Closed W-35. A seq of atoms and a tuple of atoms were already exact (PRC-34); what declined was an array (`eqBV on non-BV SymVal`) and a seq of any non-atom element (`feUnsupportedOp`: a seq, array, tuple, enum or a type with a user `==`). Both now walk the compiler's instance of system's `==` (`isSystemRecordEq` accepts `system/comparisons.nim` beside `system.nim`), so each element is compared with the `==` Nim resolved, a user's overload included, and nested seq/array/tuple elements recurse through their own instances. Two supports: a `when nimvm` statement in system's seq `==` (recognised by its `seqToPtr` declaration; a user's `when nimvm` stays the declined `Nimvm` magic row) lowers its runtime branch (`nimvmRuntimeBranch`; the cond symbol is scope-prefixed, `__gl:system.nimvm`), and system's seq `==` payload shortcut (`if seqToPtr(x) == seqToPtr(y): return true`) is dropped from it. Float elements are IEEE (NaN unequal to itself, +0.0 equal to -0.0).
+
+Kept as a pinned decline: a seq compared with itself over a float element (`s == s`), because Nim answers it true by payload address even for a NaN element, which the element loop does not say. Not reachable by the walk, so left as a trap: a payload shared across a call boundary (`f(s, s)` into a callee's `x == y` over floats) is not seen; the same already held for the atom `seq[float]` path.
+
+Tests: `tsymex_0016_prc_str_eq` (c and cpp; every definite verdict `pinExact`, the self-comparison `pinDecline`); `tsymex_0016_s8cpr_shapes` now decides the enum-element and nested-seq shapes it pinned as declines. CR2 pin 514, ids.txt ceiling 52 to 51.

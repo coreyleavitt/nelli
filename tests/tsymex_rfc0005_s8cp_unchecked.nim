@@ -213,11 +213,17 @@ suite "RFC-0005 S8cp (2): a plain object":
     verdict(keepsBranch, tFieldDefect(), sxUnsat)
   test "keeping the branch: a replayed hit":
     verdict(keepsBranch, tLabel("live"), sxSat)
-  test "keeping the branch: the other label declines, as the object may have a hook":
+  test "keeping the branch: the other label (c: the bytes are carried, exact; cpp declines)":
+    # RFC-0016 PRC-37: on c a `Plain` (no hook, `supportsCopyMem`) keeps its
+    # byte image through the write, so `o.x` is `v` and `dead` is unreachable
+    # (the native run above reaches `live` only).
     let r = symexFind(keepsBranch, tLabel("dead"))
     checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.hasKind(feUncheckedDiscBytes)
+    when defined(cpp):
+      check r.status == sxUnknown
+      check r.errors.hasKind(feUncheckedDiscBytes)
+    else:
+      check r.status == sxUnsat
   test "changing the branch: no raise (was a false sxRaised)":
     verdict(changesBranch, tFieldDefect(), sxUnsat)
   test "changing the branch: reached (was a false sxRaised)":
@@ -226,8 +232,13 @@ suite "RFC-0005 S8cp (2): a plain object":
     verdict(changesBranch, tLabel("dead"), sxUnsat)
   test "the other arm over the same bytes (was a false sxRaised)":
     verdict(readsOtherArm, tLabel("same"), sxSat)
-  test "the other arm differing declines (was a false sxRaised, main a false sxSat)":
-    verdict(readsOtherArm, tLabel("diff"), sxUnknown)
+  test "the other arm differing (was a false sxRaised, main a false sxSat; PRC-37: c is exact)":
+    # The bytes are the old arm's, so `diff` is never reached (the native run
+    # above); cpp has no image and declines.
+    when defined(cpp):
+      verdict(readsOtherArm, tLabel("diff"), sxUnknown)
+    else:
+      verdict(readsOtherArm, tLabel("diff"), sxUnsat)
   test "a symbolic tag":
     verdict(freeTag, tFieldDefect(), sxUnsat)
     verdict(freeTag, tLabel("live"), sxSat)

@@ -25556,6 +25556,12 @@ proc parseStmtInner(n: NimNode,
         return ctx.declineMarker(feUnsupportedStmtKind,
           "the address of a discriminator under `{.cast(uncheckedAssign).}` " &
           "(a `var` argument, `addr`) is not modelled (feUnsupportedStmtKind)")
+      # RFC-0016 PRC-37: on c the new arm reads the old arm's bytes at the
+      # layout's offsets, so the program carries the variants' byte image
+      # (`SymexProgram.fieldImage`). A type with a lifetime hook carries none
+      # (`unionImageGate`: it resets) and cpp has no image either.
+      if buildSemantics.backend == beC:
+        ctx.fieldsUncheckedSomewhere = true
       inc ctx.procScoped.uncheckedAssign
       let body = parseStmt(n[n.len - 1], ctx)
       dec ctx.procScoped.uncheckedAssign

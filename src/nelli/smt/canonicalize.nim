@@ -2006,8 +2006,14 @@ const renderAsChoicesVersion* = "12"
 ##   `openArray[char]` overload, importc'd) records the row's `feUnsupportedOp`
 ##   at `ensureProcRegistered`, where it recorded `feOpaqueCallUnmodelled`
 ##   through the foreign-import opaque arm first. No key bytes change.
+## - RFC-0016 PRC-CALL part 3 (543->547; 544 to 546 are other slices'): a
+##   `{.cast(uncheckedAssign).}` block on the c backend marks the program
+##   `fieldImage`, so a value variant carries its byte image through the
+##   discriminator write and the new arm's fields are the old arm's bytes at the
+##   layout's offsets (PRC-37). A hooked type, cpp and a bool or range arm keep
+##   `feUncheckedDiscBytes`. No key bytes change.
 
-const symexWalkerVersion* = "543"
+const symexWalkerVersion* = "547"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

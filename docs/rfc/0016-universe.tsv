@@ -5,7 +5,7 @@
 # axis typeop: 34 cells
 # axis pragma: 194 cells
 # axis magic: 244 cells
-# axis stdlib: 116 cells
+# axis stdlib: 120 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
 # axis readonly: 33 cells
 # axis defined: 25 cells
@@ -764,6 +764,8 @@ stdlib:algorithm.sort	modelled	-
 stdlib:algorithm.sort/symbolicLength	never	-
 stdlib:algorithm.sorted	modelled	-
 stdlib:deques.Deque	declined	-
+stdlib:dollars.$	modelled	-
+stdlib:dollars.collectionToString	modelled	-
 stdlib:math.abs	modelled	-
 stdlib:math.almostEqual	modelled	-
 stdlib:math.arccos	declined	-
@@ -839,6 +841,7 @@ stdlib:math.toFloat32	modelled	-
 stdlib:math.toFloat64	modelled	-
 stdlib:math.toInt	modelled	-
 stdlib:math.trunc	modelled	-
+stdlib:objectdollar.$	modelled	-
 stdlib:options.==	modelled	-
 stdlib:options.Option	modelled	-
 stdlib:options.Option/pointerT	declined	-
@@ -866,6 +869,7 @@ stdlib:system./%	modelled	-
 stdlib:system.<%	modelled	-
 stdlib:system.<=%	modelled	-
 stdlib:system.==	modelled	-
+stdlib:system.addQuoted	modelled	-
 stdlib:system.cmp	modelled	-
 stdlib:system.cmp/string	never	-
 stdlib:system.countdown/iterator	declined	-

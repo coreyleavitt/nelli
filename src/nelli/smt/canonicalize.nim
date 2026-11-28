@@ -1960,9 +1960,13 @@ const renderAsChoicesVersion* = "12"
 ##   (lowered by name; a zero divisor or `low(T) div -1` declines
 ##   `feCheckOption`), and `splitDecimal` and `almostEqual` walked by body;
 ##   `float(k)` of a `Natural`/`range` operand converts (it was a walker fault).
+## - RFC-0016 PRC-STR-b (536->537): `$` of a seq, array, tuple, object and set
+##   walks system's generic `$` as a routine (`collectionToString`, the tuple
+##   and object `$`), `addQuoted` of a string or char is modelled for the
+##   bytes it leaves alone, and `addInt` is the decimal text of its operand.
 ##   No key bytes change.
 
-const symexWalkerVersion* = "536"
+const symexWalkerVersion* = "537"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -10507,6 +10507,57 @@ proc parseReprString(opnd, n: NimNode; preamble: var seq[IRStmt];
                     mkBlock(@[declined, mkLet(res, strTy, mkStrLit(""))]))
   mkVar(res)
 
+proc addQuotedArgType(a: NimNode): string =
+  ## `string` or `char` when the element `a` of an `addQuoted` is one, seen
+  ## through the `lent` of `items` over a seq; else "".
+  var r = a.getTypeInst.repr
+  for pre in ["lent ", "var "]:
+    if r.startsWith(pre): r = r[pre.len .. ^1]
+  if r in ["string", "char"]: r else: ""
+
+proc parseAddQuoted(n: NimNode; recvName: string; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-STR-b (W-34). `addQuoted(s, x)` of a string or a char
+  ## (system.nim:2704): `x` between double (string) or single (char) quotes,
+  ## each byte through `addEscapedChar`. Exact for the bytes it leaves alone,
+  ## 32..126 but `"`, `'` and `\`: the unescaped text between the quotes. A
+  ## value holding any other byte declines at the call (the escapes are not
+  ## modelled, as `parseReprString`'s are not; a symbolic string cannot be
+  ## walked byte by byte, `for c in x` over it being unbounded).
+  let strTy = IRType(kind: itString)
+  let isChar = addQuotedArgType(n[2]) == "char"
+  let v = freshSynth(ctx, "addQuotedArg")
+  preamble.add mkLet(v, classifyType(n[2]).ty, parseExpr(n[2], preamble, ctx))
+  let res = freshSynth(ctx, "addQuotedRes")
+  let inDomain = freshSynth(ctx, "addQuotedPlain")
+  if isChar:
+    let c = mkVar(v)
+    let notEsc = mkBinop(bAnd, mkBinop(bNe, c, mkIntLit(34)),
+                   mkBinop(bAnd, mkBinop(bNe, c, mkIntLit(39)),
+                                 mkBinop(bNe, c, mkIntLit(92))))
+    preamble.add mkLet(inDomain, IRType(kind: itBool),
+      mkBinop(bAnd, mkBinop(bAnd, mkBinop(bGe, c, mkIntLit(32)),
+                                  mkBinop(bLe, c, mkIntLit(126))), notEsc))
+  else:
+    preamble.add mkLet(inDomain, IRType(kind: itBool),
+      mkStrOp(iekStrMatch, encodeRegexSpec("match", "re",
+                "[\\x20\\x21\\x23-\\x26\\x28-\\x5b\\x5d-\\x7e]*\\z"),
+              @[mkVar(v), mkIntLit(0)], IRType(kind: itBool)))
+  var body: seq[IRStmt]
+  let q = if isChar: "'" else: "\""
+  let mid = if isChar: mkStrOp(iekStrConcat, "$char", @[mkStrLit(""), mkVar(v)])
+            else: mkVar(v)
+  let quoted = strCat(@[mkStrLit(q), mid, mkStrLit(q)], body, ctx)
+  body.add mkLet(res, strTy, quoted)
+  let declined = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`addQuoted` of a " & (if isChar: "char" else: "string") &
+            " holding a byte it escapes (outside 32..126, or a quote or a " &
+            "backslash) is not modelled (feUnsupportedOp)"),
+    "`addQuoted` of a byte it escapes (feUnsupportedOp)")
+  preamble.add mkIf(@[mkBranch(mkVar(inDomain), mkBlock(body))],
+                    mkBlock(@[declined, mkLet(res, strTy, mkStrLit(""))]))
+  mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), mkVar(res)]))
+
 proc parseToIntCall(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                     ctx: ParseCtx): IRExpr =
   ## RFC-0016 PRC-35. system's `toInt(f)` / `toBiggestInt(f)`
@@ -10557,6 +10608,9 @@ proc parseRuneSize(opnd: NimNode; preamble: var seq[IRStmt];
   preamble.add lowerCondChain(arms, mkLet(tmp, i64, mkIntLit(6)), preamble)
   mkVar(tmp)
 
+proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
+                          ctx: ParseCtx): IRExpr
+
 proc parseToStr(opnd, n: NimNode; preamble: var seq[IRStmt];
                 ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8cb (item 5). system's `$` (and `repr`, the same magics for a
@@ -10606,6 +10660,23 @@ proc parseToStr(opnd, n: NimNode; preamble: var seq[IRStmt];
       return mkStrOp(iekStrUnsupported, "$float", @[])
     else:
       return parseFloatToStr(opnd, n, ty, preamble, ctx)
+  # RFC-0016 PRC-STR-b (W-34): `$` of a seq, array, tuple, object or set is
+  # system's generic `$` (dollars.nim: `collectionToString`, `addQuoted`,
+  # `fields`), not a magic. Walk the compiler's instance as ordinary code so
+  # the text is the native one, quote marks and all.
+  # A set of more than 32 members (a `set[char]`) is one `addQuoted` per
+  # member in the walk, outrunning the work cap (never on cpp within 900 s):
+  # declined at the call, by name, before it is walked.
+  if tk == ntySet and getSize(opnd) > 4:
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`$` of a set of more than 32 members (`" & opnd.repr &
+              "`) is not modelled (feUnsupportedOp)"),
+      "`$` of a set of more than 32 members (feUnsupportedOp)")
+    return mkStrLit("")
+  if n.len == 2 and n[0].kind == nnkSym and n[0].strVal == "$" and
+     not isUserCallee(n[0]) and isStdlibDecl(n[0]) and
+     resolveRoutineImpl(n[0]) != nil:
+    return parseRoutineCallExpr(n, n[0], preamble, ctx)
   preamble.add ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "`$` of a " & $ty.kind & " operand (`" & opnd.repr &
             "`) is not modelled (feUnsupportedOp)"),
@@ -26206,6 +26277,25 @@ proc parseStmtInner(n: NimNode,
           # This arm must precede the `itSeq` `add` arm below (a string is NOT
           # an itSeq, but the explicit guard keeps the classification
           # intentional and self-documenting).
+          # RFC-0016 PRC-STR-b (W-34): the compiler rewrites `s.add($x)` of
+          # an integer to digitsutils' `addInt(s, x)` (system's `$` of a
+          # collection reaches it through `addQuoted`). It is the decimal
+          # text of `x` appended, the same text `$x` is (`iekIntToStr`), so
+          # it is lowered as `s := s & $x` rather than walked as the
+          # digit-pair loop over `cast[uint64]`.
+          if calleeName == "addQuoted" and isStdlibDecl(calleeSym) and
+             recvCls.ty.kind == itString and n.len == 3 and
+             addQuotedArgType(n[2]).len > 0:
+            return parseAddQuoted(n, recvName, preamble, ctx)
+          if calleeName == "addInt" and isStdlibDecl(calleeSym) and
+             recvCls.ty.kind == itString and n.len == 3 and
+             n[2].typeKind in {ntyInt, ntyInt8, ntyInt16, ntyInt32,
+                               ntyInt64} and
+             not isRuneTyped(n[2]):
+            let argIR = parseExpr(n[2], preamble, ctx)
+            return mkAssign(recvName,
+              mkStrOp(iekStrConcat, "&", @[mkVar(recvName),
+                mkStrOp(iekIntToStr, "$", @[argIR])]))
           if calleeName == "add" and recvCls.ty.kind == itString and n.len == 3:
             # RFC-0005 S8p: a `char` argument is the 1-byte string with that
             # byte -- `iekStrConcat` bridges a char operand on its right

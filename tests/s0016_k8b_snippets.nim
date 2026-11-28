@@ -232,6 +232,11 @@ const magicSnippets = @[
 const stdlibSnippets = @[
   sn("math.abs", "abs(t)"),
   sn("math.almostEqual", "ord(almostEqual(float(t), float(u)))"),
+  # PRC-STR-b: system's `$` of a collection, walked by body
+  sn("dollars.$", "len($[t, 2])"),
+  sn("dollars.collectionToString", "len($(@[t]))"),
+  sn("objectdollar.$", "len($N_R(x: t))", top = "type N_R = object\n  x: int"),
+  sn("system.addQuoted", "len($(@[t + 1]))"),
   sn("math.ceil", "int(ceil(float(t) / 2.0))"),
   sn("math.ceilDiv", "ceilDiv(t + 128, 3)"),
   sn("math.classify", "ord(classify(float(t)))"),

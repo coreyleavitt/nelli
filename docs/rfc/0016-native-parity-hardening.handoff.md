@@ -3059,3 +3059,13 @@ A typed raw-heap allocation is `new`'s cell. `create(T)` and `cast[ptr T](alloc0
   regenerated (stdlib 112 -> 114 cells).
 - Trap: Z3 `fp.rem` at float64 hangs the solver without a timeout; a
   probe run killed the container. float32 `mod` table takes about 3 minutes.
+
+## 2026-11-28 -- PRC-STR-b (W-34 `$` of containers closed), walker 537 (renumbered from 536 at landing)
+
+`$` of a seq, array, tuple, object and set walks system's generic `$` as an ordinary routine; `addQuoted` of a string or char is modelled and `addInt` is the decimal text of its operand.
+
+- Walker (`dsl_parser.nim`): `collectionToString`, the tuple `$` and `objectdollar.$` are walked by body (`fields` unrolled per field in the instance), each element's `$` its own call; `addQuoted` quotes and escapes a string or char for the bytes it leaves alone; `addInt` lowers to the integer's text.
+- Rows (`stdlib_rows.nim`): `dollars.$`, `dollars.collectionToString`, `objectdollar.$`, `system.addQuoted`, all walked/modelled, with K8b fragments in `s0016_k8b_snippets.nim`. The stdlib axis floor is `45 53` (the merge with STRLIB and options rows). The universe ledger grew by `objectdollar.$` and `system.addQuoted` (modelled); nothing moved from modelled to declined.
+- Before -> after (every shape was `sxUnknown`, system's generic `$` unadmitted): seq of int (sat, dead conjunct unsat, negative element), seq of string and char (quotes and single quotes), empty seq, array, named and unnamed tuple, object, set of a range, cstring, `len($s)`: now exact, pinned against the compiled run.
+- Tests: `tests/tsymex_0016_prc_str_dollar.nim` and `_decl.nim` (registered), walker pin 536 in `tsymex_phase15_CR2_cachekey`, floor pin `>= 536`.
+- Traps: a cpp kill (rc=137) was seen once on `prc_str_dollar_decl`, green on rerun; the merge onto STRLIB/GEN rows produced no duplicate `walked(` keys.

@@ -4633,7 +4633,8 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
                                                e.mvlAxisFields[ai],
                                                ty.mvObjectName & "." & ax.discName)
     axes.add VariantAxisSym(discName: ax.discName, disc: discBoxed,
-                            armFields: armFields, armFieldNames: armNames)
+                            armFields: armFields, armFieldNames: armNames,
+                            parentAxis: ax.parentAxis, parentTags: ax.parentTags)
   SymVal(kind: svMultiVariant, mvObjectName: ty.mvObjectName, mvAxes: axes,
          mvPlainFields: plainFields, mvPlainFieldNames: ty.mvPlainFieldNames)
 

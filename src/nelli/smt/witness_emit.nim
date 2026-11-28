@@ -878,6 +878,10 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
     type AxisBind = tuple[
       discName: string,
       tagVal: NimNode,   ## RFC-0005 S8e: `DiscTy(ordinal)`, not the member name
+      tagOrd: int,       ## RFC-0016 PRC-NESTVAR: the ordinal, for a child's gate
+      present: bool,     ## PRC-NESTVAR: false for a nested axis whose parent
+                         ## branch the witness does not select (naming it is
+                         ## a compile error in Nim; its value is unreadable)
       armFieldNames: seq[string],
       armFieldReaders: seq[NimNode]]
     proc emitMVBranch(axisIdx: int,
@@ -889,6 +893,7 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
             ty.mvPlainFieldTypes[i], path & "." & fname, witId)
           ctor.add nnkExprColonExpr.newTree(ident(fname), fReader)
         for ab in chosen:
+          if not ab.present: continue
           ctor.add nnkExprColonExpr.newTree(
             ident(ab.discName), ab.tagVal)
           for j, fn in ab.armFieldNames:
@@ -896,6 +901,16 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
               ident(fn), ab.armFieldReaders[j])
         return ctor
       let ax = ty.mvAxes[axisIdx]
+      # RFC-0016 PRC-NESTVAR: a nested axis is rendered only under the
+      # parent branch it is declared in (`chosen` is indexed as `mvAxes`).
+      if ax.isNested and not (chosen[ax.parentAxis].present and
+                              tagSelects(ty.mvAxes[ax.parentAxis],
+                                         ax.parentTags,
+                                         chosen[ax.parentAxis].tagOrd)):
+        return emitMVBranch(axisIdx + 1, chosen & @[
+          (discName: ax.discName, tagVal: NimNode(nil), tagOrd: -1,
+           present: false, armFieldNames: newSeq[string](),
+           armFieldReaders: newSeq[NimNode]())])
       let discPath = path & "." & ax.discName
       let (discTyId, discReaderExpr) =
         emitTyAndReader(ax.discTy, discPath, witId)
@@ -924,6 +939,7 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
             armReaders.add fr
           let body = emitMVBranch(axisIdx + 1, chosen & @[
             (discName: ax.discName, tagVal: newCall(discTyId, newLit(tagOrd)),
+             tagOrd: tagOrd, present: true,
              armFieldNames: arm.fieldNames, armFieldReaders: armReaders)])
           caseStmt.add nnkOfBranch.newTree(tagLit, body)
       # RFC-0005 S8s: a NON-enum (`range[lo..hi]`) discriminator has no
@@ -966,7 +982,7 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
             let (_, fr) = emitTyAndReader(elseArm.fieldTypes[j], armPath, witId)
             armReaders.add fr
           let body = emitMVBranch(axisIdx + 1, chosen & @[
-            (discName: ax.discName, tagVal: selId,
+            (discName: ax.discName, tagVal: selId, tagOrd: -1, present: true,
              armFieldNames: elseArm.fieldNames, armFieldReaders: armReaders)])
           var ofBr = newTree(nnkOfBranch)
           for r in ranges: ofBr.add r

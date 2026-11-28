@@ -1562,7 +1562,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## `==` on a generic record instance walks as on a plain object.
     ## RFC-0016 PRC-ITER (529->530): a `return` in a closure iterator a
     ## `for` calls leaves the expansion.
-    check symexWalkerVersion == "530"
+    ## RFC-0016 PRC-NESTVAR (530->533): a `case` part inside a branch of
+    ## another is an axis with a parent guard (`VariantAxis.parentTags`).
+    check symexWalkerVersion == "533"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

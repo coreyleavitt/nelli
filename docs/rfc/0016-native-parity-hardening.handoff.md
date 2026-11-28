@@ -2854,3 +2854,58 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
 - New cells: `for/inlineIter/{yieldShape,finallyOnJump,varTuple}`, `for/closureIter/return` (decided), `for/closureIter/{valueCall,finally}` (decline feUnsupportedStmtKind). Universe ledger regenerated.
 - Closed W-39, W-40; opened W-40b (closure iterator as a value) and W-40c (closure iterator with a `finally` exact; a `var` element after a resize). `ids.txt` lost W-39 and W-40, ceiling 47 -> 45.
 - Tests: `tests/tsymex_0016_prc_iter.nim` (registered), walker pin 530 in `tsymex_phase15_CR2_cachekey` and a floor in the new file. Traps: a `while true` iterator exhausts the budget on an unreachable-label pin (use a counted `while`); a closure iterator's `return` inside a `for` body with a `finally` declines before it is read.
+## 2026-11-28 -- PRC-NESTVAR: a `case` part inside a branch of another is a parent-guarded axis (walker 533), row W-71b
+
+- Slice for W-71b (the precision loss REC-OBJ split off W-71). Design: no
+  parallel nested model. `VariantAxis` (the `itMultiVariant` axis) carries
+  `parentAxis`/`parentTags` (the parent axis index and the arm tags of the
+  branch the nested `case` is declared in; -1 the parent's `else`; nested iff
+  `parentTags.len > 0`), and `VariantAxisSym` mirrors it on the value. The
+  type bridge flattens nested `nnkRecCase`s parent-first (`addAxis`), so an
+  object with a nested part is always an `itMultiVariant` (2+ axes) and the
+  single-`case` `itVariant` path is untouched. The guard is computed in ONE
+  place, `axisGate` (heap_model.nim, beside `variantDiscEq`): the conjunction
+  along the parent chain of each parent discriminator's arm membership
+  (`armMembership`, extracted from `isVariantField`'s inline else-arm logic,
+  now shared). `isVariantField`'s walker arm conjoins it with the owning
+  axis's own membership; a nested discriminator read is an `isVariantField`
+  over the parent's tags whose per-arm binding is the nested discriminator
+  (the parser routes it there instead of the ungated `iekField`). A nested
+  discriminator write gets the same gated read first (`vfWrite`), as a field
+  write does. The nested discriminator is NOT an arm field of the parent (one
+  storage place, no divergence on writes). Construction: an unnamed nested
+  discriminator is Nim's default (ordinal 0). The witness emitter renders a
+  nested axis only under the parent branch it is declared in (`tagSelects`;
+  naming it elsewhere is a Nim compile error). `IRType.==`, `$` and the
+  canonical form (`;under=`) carry the parent, so nesting is part of the key.
+- Per shape, before -> after (c; each `pinExact` against the compiled run):
+  construct each branch path + read under it, read of the nested
+  discriminator (named, and defaulted by an unnamed `j`), write to a nested
+  field, parameter with both discriminators symbolic (`case v.k ... case
+  v.j`), seq element, object field, three levels deep: decline
+  (`feUnsupportedExprKind` / `feUnsupportedParamType`) -> exact sat. Read
+  under the wrong outer branch, nested discriminator under the wrong outer
+  branch, right outer + wrong inner branch, write under the wrong inner
+  branch, through a parameter, seq element, object field, middle and outer
+  level of three: decline -> exact `sxRaised` (`FieldDefect`). Nested
+  discriminator write (`v.j = ja` same branch, `v.j = jb` branch change,
+  under the wrong outer branch): decline `feUnsupportedExprKind` -> decline
+  `feUnsupportedStmtKind` (pinned; W-71c). One-level variant: exact, unchanged.
+- Declines added by name (soundness, not pinned yet): a nested-axis field
+  read or written through a `ref`/`ptr` (`runtime_heap`'s multi-variant view
+  dispatch, `feUnsupportedOp`: the axis views are independent, the guard has
+  no heap twin); an unchecked write of a discriminator a nested part depends
+  on (`discReassignStmt`, `feUnsupportedStmtKind`: no child-axis reset in
+  `discWriteOutcomes`). Both are W-71c.
+- `fieldChecks:off`: a multi-variant's unchecked wrong-arm read is already a
+  degrade (`__declinedFieldRead`), not a union model; a nested axis takes the
+  same path by construction. Not pinned.
+- Tests: `tests/tsymex_0016_prc_nestvar.nim` (registered), `tsymex_0016_rec_obj`'s
+  five decline pins now exact, walker pin 533 in `tsymex_phase15_CR2_cachekey`
+  and a floor in the new file. Run on c only: the two files, CR2_cachekey,
+  universe. NOT run: cpp, `tsymex_0016_alias_var`, the variant suites
+  (`command grep -ln 'case k: \|case kind: \|itMultiVariant\|multiVariant' tests/tsymex_*.nim`),
+  k2a census (no new `case` over a node kind). Traps: a raise target's
+  `pinExact` status is `sxRaised`, not `sxSat`; `symexFind`'s target must be
+  a static expression (`tRaisedExn(...)` inline, not a `let`); Nim rejects
+  `T(k: ka, x: a)` without naming the nested discriminator.

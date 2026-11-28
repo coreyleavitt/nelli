@@ -1912,7 +1912,7 @@ const renderAsChoicesVersion* = "12"
 ##   calls leaves the expansion (it was declined); a `finally` around a
 ##   `yield` and a `var` element of a tuple yield are pinned as modelled.
 
-const symexWalkerVersion* = "530"
+const symexWalkerVersion* = "533"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -7751,6 +7751,10 @@ proc canonicalize*(t: IRType): string =
       for dt in ax.discTags: ordParts.add dt.name & "=" & $dt.ord
       axisParts.add "axis(" & ax.discName & "=" & canonicalize(ax.discTy) &
                     ";dtags=[" & ordParts.join(",") & "]" &
+                    # RFC-0016 PRC-NESTVAR: a nested axis names its parent.
+                    (if ax.parentTags.len > 0:
+                       ";under=" & $ax.parentAxis & ":" & $ax.parentTags
+                     else: "") &
                     ";[" & armParts.join(",") & "])"
     "Ty<MVr:" & t.mvObjectName &
       ";plain=[" & plainParts.join(";") & "]" &

@@ -3617,7 +3617,25 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       # discriminator alone, as Nim checks it), or a plain field. Until S8l
       # this was a recorded decline (`heRefVariantUnsupported`, N46
       # follow-up) -- every field access through an inline `ref MV`.
-      let view = mvAxisView(stmt.dObjTy, mvAxisOfField(stmt.dObjTy, stmt.dField))
+      let axIx = mvAxisOfField(stmt.dObjTy, stmt.dField)
+      if stmt.dObjTy.mvAxes[axIx].isNested:
+        # RFC-0016 PRC-NESTVAR. The axis views are independent; a nested
+        # axis's parent guard (`axisGate`, the value model) has no heap
+        # twin yet, so a read of its field through a ref declines by name
+        # (an unguarded read would miss Nim's `FieldDefect`).
+        var outp: seq[Path]
+        for p in paths:
+          var scratch: seq[Z3Bool]
+          var env2 = p.env
+          env2[stmt.dRetName] = allocateSym(stmt.dElemTy,
+            freshDegradeName("__declinedNestedRefRead"), scratch)
+          let d = w.degrade(feUnsupportedOp,
+            "RFC-0016 PRC-NESTVAR: field `" & stmt.dField & "` of a nested " &
+            "`case` part read through a ref or ptr is not modelled " &
+            "(feUnsupportedOp)")
+          outp.add forkPathTainted(p, p.pc & scratch, env2, d)
+        return exact(outp)
+      let view = mvAxisView(stmt.dObjTy, axIx)
       return walkHeapArm(IRStmt(kind: isDeref, dRetName: stmt.dRetName,
                                 dPtr: stmt.dPtr, dElemTy: stmt.dElemTy,
                                 dPtrFamily: stmt.dPtrFamily, dField: stmt.dField,
@@ -4492,7 +4510,18 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       # RFC-0005 S8l. The write-side sibling of the `isDeref` arm's view
       # dispatch: a discriminator write is checked against its own axis's
       # branches, an arm-field write against its own axis's discriminator.
-      let view = mvAxisView(stmt.dwObjTy, mvAxisOfField(stmt.dwObjTy, stmt.dwField))
+      let axIxW = mvAxisOfField(stmt.dwObjTy, stmt.dwField)
+      if stmt.dwObjTy.mvAxes[axIxW].isNested:
+        # RFC-0016 PRC-NESTVAR: the write-side twin of the read decline above.
+        var outp: seq[Path]
+        for p in paths:
+          let d = w.degrade(feUnsupportedOp,
+            "RFC-0016 PRC-NESTVAR: field `" & stmt.dwField & "` of a nested " &
+            "`case` part written through a ref or ptr is not modelled " &
+            "(feUnsupportedOp)")
+          outp.add forkPathTainted(p, p.pc, p.env, d)
+        return exact(outp)
+      let view = mvAxisView(stmt.dwObjTy, axIxW)
       return walkHeapArm(IRStmt(kind: isDerefWrite, dwPtr: stmt.dwPtr,
                                 dwValue: stmt.dwValue, dwElemTy: stmt.dwElemTy,
                                 dwPtrFamily: stmt.dwPtrFamily, dwField: stmt.dwField,

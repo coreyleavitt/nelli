@@ -168,6 +168,17 @@ type
       ## bound the disc range when an `else:` arm is present on this
       ## axis; the witness emitter uses names to render `of <tagName>:`
       ## branches for else-covered ordinals.
+    parentAxis*:   int
+    parentTags*:   seq[int]
+      ## RFC-0016 PRC-NESTVAR. A `case` part declared inside a branch of
+      ## another `case` part is an axis that exists only while the parent
+      ## axis (`mvAxes[parentAxis]`, always an earlier index) holds one of
+      ## `parentTags` (arm tag ordinals; -1 names the parent's `else` arm).
+      ## Nested iff `parentTags.len > 0`. Every read or write gate of a
+      ## field under the axis, and of its discriminator, is the conjunction
+      ## along the parent chain (`axisGate`), so a wrong outer branch raises
+      ## `FieldDefect` as Nim does. Part of `IRType.==` and the canonical
+      ## form: two objects differing only in nesting are different types.
 
   IRType* = ref object  ## ref because itTuple/itArray/itVariant recurse.
     typeKey*: string
@@ -4242,6 +4253,28 @@ proc mkMultiVariant*(objectName: string,
          mvPlainFieldTypes: plainFieldTypes,
          mvNominalId: nominalId)   # RFC-0005 S8l
 
+proc isNested*(ax: VariantAxis): bool {.inline.} =
+  ## RFC-0016 PRC-NESTVAR. The axis lives inside a branch of another.
+  ax.parentTags.len > 0
+
+proc hasNestedAxis*(t: IRType): bool =
+  ## RFC-0016 PRC-NESTVAR. `t` is a multi-variant with a nested `case` part.
+  if t == nil or t.kind != itMultiVariant: return false
+  for ax in t.mvAxes:
+    if ax.isNested: return true
+  false
+
+proc tagSelects*(ax: VariantAxis; tags: seq[int]; ord: int): bool =
+  ## RFC-0016 PRC-NESTVAR. The discriminator value `ord` of axis `ax` is one
+  ## of the arm tags `tags`: a listed ordinal, or any ordinal no explicit
+  ## arm names when `tags` holds the `else` sentinel (-1).
+  if ord in tags: return true
+  if -1 in tags:
+    for arm in ax.arms:
+      if not arm.isElse and arm.tagOrdinal == ord: return false
+    return true
+  false
+
 proc `==`*(a, b: IRType): bool =
   if a.isNil or b.isNil: return a.isNil and b.isNil
   if a.kind != b.kind: return false
@@ -4322,6 +4355,8 @@ proc `==`*(a, b: IRType): bool =
       if ax.discName     != bx.discName:     return false
       if ax.discTy       != bx.discTy:       return false
       if ax.discTags != bx.discTags: return false
+      if ax.parentAxis != bx.parentAxis or ax.parentTags != bx.parentTags:
+        return false   # RFC-0016 PRC-NESTVAR
       if ax.arms.len     != bx.arms.len:     return false
       for k, arm in ax.arms:
         let barm = bx.arms[k]
@@ -4394,7 +4429,10 @@ proc `$`*(t: IRType): string =
       for j, arm in ax.arms:
         if j > 0: armsStr.add " | "
         armsStr.add (if arm.isElse: "else" else: arm.tagName)
-      axesStr.add ax.discName & ": " & $ax.discTy & " ⇒ {" & armsStr & "}"
+      axesStr.add ax.discName & ": " & $ax.discTy &
+        (if ax.parentTags.len > 0:
+           " under " & t.mvAxes[ax.parentAxis].discName & "∈" & $ax.parentTags
+         else: "") & " ⇒ {" & armsStr & "}"
     t.mvObjectName & "{" & plainStr & axesStr & "}"
 
 proc plainEnglishTypeKind*(k: IRTypeKind): string =

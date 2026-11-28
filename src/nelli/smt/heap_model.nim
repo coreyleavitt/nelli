@@ -663,6 +663,54 @@ proc variantDiscEq*(d: SymVal, tagOrd: int64): Z3Bool =
       "variantDiscEq: discriminator must be a BV or Z3Int kind (got " &
       $d.kind & ")")
 
+proc armMembership*(disc: SymVal; armFields: OrderedTable[int, seq[SymVal]];
+                    tags: seq[int]): Z3Bool =
+  ## RFC-0016 PRC-NESTVAR (extracted from `isVariantField`'s walker arm).
+  ## `disc` selects one of the arms `tags` of the axis whose arm table is
+  ## `armFields`: a disjunction of `disc == tag`, where the `else` sentinel
+  ## (-1) is the conjunction of `disc != t` over the axis's explicit tags
+  ## (ADR-0003 D2, computed lazily, never a tag-set seq).
+  var seeded = false
+  for tag in tags:
+    var armEq: Z3Bool
+    if tag == -1:
+      var conj: Z3Bool
+      var cseeded = false
+      for otherTag in armFields.keys:
+        if otherTag == -1: continue
+        let neg = not variantDiscEq(disc, int64(otherTag))
+        if not cseeded: conj = neg; cseeded = true
+        else:           conj = conj and neg
+      if not cseeded:
+        raise newException(ValueError,  # [raise-audited: category-c: documented parser-invariant (own comment family: parser should not have emitted such an IR)]
+          "armMembership: else-only variant has no non-else arms to " &
+          "negate against (degenerate; the parser should not have " &
+          "emitted such an IR)")
+      armEq = conj
+    else:
+      armEq = variantDiscEq(disc, int64(tag))
+    if not seeded: result = armEq; seeded = true
+    else:          result = result or armEq
+  doAssert seeded, "armMembership: the parser produced an empty tag list"
+
+proc axisGate*(sv: SymVal; axisIx: int): Option[Z3Bool] =
+  ## RFC-0016 PRC-NESTVAR. The condition under which axis `axisIx` of the
+  ## multi-variant value `sv` exists: the conjunction, along the parent
+  ## chain, of each parent discriminator selecting the branch the child is
+  ## declared in. `none` for a top-level axis. The ONE place a nested
+  ## axis's guard is computed; every field or discriminator access of the
+  ## axis conjoins it with its own arm membership.
+  doAssert sv.kind == svMultiVariant, "axisGate: not a multi-variant"
+  var ix = axisIx
+  var acc: Option[Z3Bool]
+  while sv.mvAxes[ix].parentTags.len > 0:
+    let pix = sv.mvAxes[ix].parentAxis
+    let pax = sv.mvAxes[pix]
+    let g = armMembership(pax.disc[], pax.armFields, sv.mvAxes[ix].parentTags)
+    acc = some(if acc.isSome: acc.get and g else: g)
+    ix = pix
+  acc
+
 proc discDomainOf*(arms: seq[VariantArm];
                   discTags: seq[tuple[name: string, ord: int]];
                   discTy: IRType): tuple[minOrd, maxOrd: int64, ordSet: seq[int]] =
@@ -3017,7 +3065,8 @@ proc tyOf*(sv: SymVal): IRType =
                             fieldNames: ax.armFieldNames[tagOrdinal],
                             fieldTypes: tys)
       axes.add VariantAxis(discName: ax.discName,
-                           discTy: tyOf(ax.disc[]), arms: arms)
+                           discTy: tyOf(ax.disc[]), arms: arms,
+                           parentAxis: ax.parentAxis, parentTags: ax.parentTags)
     var mvPlainTys: seq[IRType]
     for pf in sv.mvPlainFields: mvPlainTys.add tyOf(pf)
     mkMultiVariant(sv.mvObjectName, axes,
@@ -4093,7 +4142,8 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
         pcOut.add clause
       axisSyms.add VariantAxisSym(
         discName: ax.discName, disc: discBoxed,
-        armFields: armFields, armFieldNames: armNames)
+        armFields: armFields, armFieldNames: armNames,
+        parentAxis: ax.parentAxis, parentTags: ax.parentTags)
     SymVal(kind: svMultiVariant, mvObjectName: ty.mvObjectName,
            mvAxes: axisSyms,
            mvPlainFields: plainFields,
@@ -4838,7 +4888,9 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
           armFields[arm.tagOrdinal] = fields
           armNames[arm.tagOrdinal]  = arm.fieldNames
         axes.add VariantAxisSym(discName: ax.discName, disc: discBoxed,
-                                armFields: armFields, armFieldNames: armNames)
+                                armFields: armFields, armFieldNames: armNames,
+                                parentAxis: ax.parentAxis,
+                                parentTags: ax.parentTags)
       return SymVal(kind: svMultiVariant, mvObjectName: t.mvObjectName,
                     mvAxes: axes, mvPlainFields: plainFields,
                     mvPlainFieldNames: t.mvPlainFieldNames)

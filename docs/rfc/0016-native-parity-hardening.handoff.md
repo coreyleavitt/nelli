@@ -3117,7 +3117,7 @@ Soundness gap left by PRC-HEAPA part 1. `dealloc(p)` was the exact no-op when no
 - Open: PRC-52, the stdlib spellings (`t["a"]`, `mgetOrPut`) and a var-returning call through a proc value (`closureCallIR`), still decline and stay pinned by `s8cq_varret`. Not probed: a var-returning call as the receiver of `setLen`/`move`/`new`/`reset`, or at the root of a field path (`vr(o).f`, handled by `resolveVarCalls` but not pinned).
 - Trap: the typed actual of a `var` formal is the call itself (type `var T`), not `HiddenAddr(HiddenDeref(call))`; the rewritten actual is a fresh untyped `HiddenAddr` (`argTys` for it is nil, which `orderOperands` tolerates).
 
-## 2026-11-28 - W5 PBF (k4b_cells ParseBiggestFloat pin) - `wip/w5-pbf`, walker 545
+## 2026-11-28 - W5 PBF (k4b_cells ParseBiggestFloat pin) - `wip/w5-pbf`, walker 543 (renumbered from 545 at landing)
 
 - Regression from PRC-DEF (7d5a5bde): the pin's SUT passed a `string`, which resolves to the stdlib wrapper `parseBiggestFloat(s: string, number: var BiggestFloat, start = 0)`. Its `start = 0` formal used to fail `formalsReadable` (`feUnsupportedOp`); now readable, the wrapper reaches stdlib admission and declines `feUnadmitted` (no row). The magic row was never what decided.
 - Second fault, behind it: a direct call of the importc'd magic (`openArray[char]` overload) took the foreign-import opaque arm (`isBodilessForeign`) and recorded `feOpaqueCallUnmodelled`, before `ensureProcRegistered`'s `varMagic` gate. Fix: `foreignOpaqueCall` (`dsl_parser.nim`, before `BorrowInfo`) is `isBodilessForeign` minus a `var`-formal magic the axis declines; the three call-site arms read it, the K6b `opaqueRoutine` scan keeps `isBodilessForeign`. The declined row now decides by name and kind.

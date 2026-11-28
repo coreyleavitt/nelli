@@ -5,7 +5,7 @@
 # axis typeop: 34 cells
 # axis pragma: 194 cells
 # axis magic: 244 cells
-# axis stdlib: 120 cells
+# axis stdlib: 122 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
 # axis readonly: 33 cells
 # axis defined: 25 cells
@@ -360,8 +360,8 @@ magic:FieldPairs	modelled	-
 magic:Fields	modelled	-
 magic:Finished	declined	-
 magic:Forall	never	-
-magic:GCref	declined	-
-magic:GCunref	declined	-
+magic:GCref	modelled	-
+magic:GCunref	modelled	-
 magic:GetImpl	never	-
 magic:GetImplTransf	never	-
 magic:GetTypeInfo	declined	-
@@ -457,7 +457,7 @@ magic:NctLen	never	-
 magic:NctNext	never	-
 magic:NctPut	never	-
 magic:New	modelled	-
-magic:NewFinalize	declined	-
+magic:NewFinalize	modelled	-
 magic:NewSeq	modelled	-
 magic:NewSeqOfCap	modelled	-
 magic:NewString	modelled	-
@@ -483,7 +483,7 @@ magic:Plugin	never	-
 magic:PlusSet	modelled	-
 magic:Pred	modelled	-
 magic:PrivateAccess	never	-
-magic:ProcCall	declined	-
+magic:ProcCall	modelled	-
 magic:QuoteAst	never	-
 magic:Range	never	-
 magic:Repr	modelled	-

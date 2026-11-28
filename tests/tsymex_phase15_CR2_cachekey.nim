@@ -1575,7 +1575,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-HEAPA-1b (537->538): a freed cell with another name
     ## declines.
     ## RFC-0016 PRC-HEAPA part 2 (538->539): procCall, GC_ref, new(p, finalizer) (PRC-19..21).
-    check symexWalkerVersion == "539"
+    ## RFC-0016 PRC-VIEWS part 1 (539->542): named proc types, a view of a ref's field.
+    check symexWalkerVersion == "542"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

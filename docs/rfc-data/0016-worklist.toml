@@ -564,11 +564,12 @@ cells = []
 id = "PRC-11"
 table = "5.2c"
 title = "`len` of a nested seq: a `seq[seq[int]]` heap field, or a proc value's result of that type"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-views1` (walker 542, PRC-VIEWS part 1): the premise was wrong. `len(s[i])` of a `seq[seq[int]]` (a local, a ref object's field, a parameter, a call's result, after `setLen`, `add` or `newSeq`) was already exact, with the `IndexDefect` on the outer index; pinned exact."
 source = "S8cd remainder"
-evidence = "Not re-probed since 136ad60 (S8cd's base); re-probe at head before work. declines on the unsupported nested element representation; last probed at 136ad60"
+evidence = "probe at ce08bd66 (c): `s[1].len`, `s[0].add` then `len`, `s[i].len`, `h.g[1].len` (ref field), a `seq[seq[int]]` parameter, `mk(a)[1].len`, `newSeq[seq[int]](2)` with `s[1].setLen(3)` and `s[2].len` (IndexDefect) were all `sxSat`/`sxRaised`. Green (c, cpp): `tsymex_0016_prc_views1` (`c1`-`c9`)"
 cells = []
+pins = ["tsymex_0016_prc_views1"]
 
 [[row]]
 id = "PRC-12"
@@ -584,21 +585,34 @@ cells = []
 id = "PRC-13"
 table = "5.2c"
 title = "`f != nil` on a proc value with no lambda the walker built"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-views1` (walker 542, PRC-VIEWS part 1): `f != nil`, `f == nil` and `f.isNil` on a proc value were decided for a lambda or an unnamed proc type already (INT-65); a value of a NAMED proc type (`type Cl = proc (x: int): int`, also with `{.nimcall.}`) classified `__unsupported:Cl`, so its `nil` declined `feUnsupportedExprKind`. A named proc type is now the proc type it names (`dsl_typebridge.nim` alias arm). A call through a proc variable bound to a named routine is a different shape: moved to PRC-13b."
 source = "S8cd remainder"
-evidence = "Not re-probed since 136ad60 (S8cd's base); re-probe at head before work. `ceUnsupportedHof`; last probed at 136ad60"
+evidence = "probe at ce08bd66 (c): `let f: Cl = inc1; f != nil` and `var f: Cl; f == nil` declined `feUnsupportedExprKind` (nil of `uninterp[__unsupported:Cl]`), `f.isNil` `feUnsupportedOp`. Green (c, cpp): `tsymex_0016_prc_views1` (`d1`-`d10` exact; `d12` a proc-typed parameter `ceUnsupportedHof`)"
 cells = []
+pins = ["tsymex_0016_prc_views1"]
 
 [[row]]
 id = "PRC-14"
 table = "5.2c"
 title = "`addr o.xs` bound by a `let`"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-views1` (walker 542, PRC-VIEWS part 1): `let p = addr o.xs` (and `addr o.n`) of a value object's field was already exact (`p[]` reads, `p[].add`, `p[][i] = v`, a write to `o.xs` seen through `p`, a copy of `o` not aliased, an out-of-range `IndexDefect`); pinned. The field of a `ref` object declined `heUnsafeCast`: the address path rooted at a `let` ref or a by-value ref parameter (`stableRefRoot`, `fixedAddrNode`) now names the field for as long as `p` lives. A `var` ref, which a later assignment re-points, still declines `heUnsafeCast`, pinned."
 source = "S8cd remainder"
-evidence = "Not re-probed since 136ad60 (S8cd's base); re-probe at head before work. `heUnsafeCast`; last probed at 136ad60"
+evidence = "probe at ce08bd66 (c): value-object shapes `sxSat`/`sxUnsat`/`sxRaised`; `OR = ref object` shapes `heUnsafeCast` (unsafe pointer materialisation (addr)). Green (c, cpp): `tsymex_0016_prc_views1` (`a1`-`a9`, `r1`-`r5` exact, `r6`, `r7` `pinDecline`)"
 cells = []
+pins = ["tsymex_0016_prc_views1"]
+
+[[row]]
+id = "PRC-13b"
+table = "5.2c"
+title = "A call through a proc variable bound to a named routine (`let f: Cl = inc1; f(a)`) has no model"
+state = "open"
+note = "open: split from PRC-13 (PRC-VIEWS part 1, 2026-11-28). `f(a)` where `f` is a proc-typed local or `var` holding a named routine (not a lambda the walker built) declines `feUnsupportedOp` (\"call to unregistered callee `f`\", \"cannot resolve `getImpl` for callee `f`\"), pinned in `tests/tsymex_0016_prc_views1.nim` (`k1`, `k2`). A proc-typed parameter declines `ceUnsupportedHof` (`d12`). A model dispatches over the finite set of routines the value may hold (`f` is nil or one of the routines assigned to it), as a closure site does."
+source = "PRC-13"
+evidence = "`tests/tsymex_0016_prc_views1.nim` `k1`, `k2`, `d12`; `dsl_parser.nim` `parseRoutineCallExpr`"
+cells = []
+pins = ["tsymex_0016_prc_views1"]
 
 [[row]]
 id = "PRC-15"

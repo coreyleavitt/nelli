@@ -1984,8 +1984,17 @@ const renderAsChoicesVersion* = "12"
 ##   `new(p, finalizer)` is `new(p)`'s cell for a finalizer that writes no
 ##   global or cell and raises nothing, any other declines (PRC-19). No key
 ##   bytes change.
+## - RFC-0016 PRC-VIEWS part 1 (539->542; 540-541 are reserved for in-flight
+##   work): a named proc type (`type Cl = proc (x: int): int`) is the proc
+##   type it names, so a value of it is a routine or closure or nil and
+##   `f == nil`, `f != nil` and `f.isNil` decide (PRC-13); `let p = addr
+##   o.f` of a field of a `ref` object held by a `let` or a by-value
+##   parameter is the field's own spelling for as long as `p` lives, as it
+##   is under a value object's variable (PRC-14); `len` of a nested seq's
+##   element needed no change (PRC-11, pinned). Verdicts change from
+##   `sxUnknown` to exact. No key bytes change.
 
-const symexWalkerVersion* = "539"
+const symexWalkerVersion* = "542"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

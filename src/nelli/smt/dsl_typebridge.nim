@@ -2280,6 +2280,13 @@ proc classifyType*(ty: NimNode): ClassifiedType =
     # user `Natural = int` is a plain `int`, not `system.Natural`).
     if resolved.kind == nnkSym:
       let aliasImpl = resolved.getImpl
+      # RFC-0016 PRC-13: a named proc type (`type Cl = proc (x: int): int`)
+      # is the proc type it names: the same `__closure` placeholder as the
+      # spelled-out one, so a value of it takes the routine-or-closure-or-nil
+      # model.
+      if aliasImpl.kind == nnkTypeDef and aliasImpl.len >= 3 and
+         aliasImpl[2].kind == nnkProcTy:
+        return unranged(tUninterp("__closure"))
       if aliasImpl.kind == nnkTypeDef and aliasImpl.len >= 3 and
          aliasImpl[2].kind in {nnkSym, nnkBracketExpr} and
          aliasImpl[2] != resolved and resolved notin aliasTrail and

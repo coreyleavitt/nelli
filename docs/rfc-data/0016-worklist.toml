@@ -227,7 +227,7 @@ home = "W1-d2"
 evidence = "P"
 cause = "`runtime.nim:24500-24502` consumes the marker with no token; the settings route (`:8881-8897`, `:19032`) is the same model"
 sha = "0aa6b3bb"
-aliases = ["F-0007"]
+aliases = ["F-0007", "HRV-37"]
 cells = []
 pins = ["tsymex_0016_w1d2_wraps", "tsymex_0016_checksoff"]
 
@@ -383,6 +383,7 @@ note = ""
 source = "decision D-0016-8"
 evidence = "owned by RFC-0014; this RFC carries no work"
 cells = []
+aliases = ["HRV-33", "HRV-34", "HRV-35", "HRV-42", "HRV-61"]
 
 [[row]]
 id = "SND-15"
@@ -452,11 +453,12 @@ cells = []
 id = "PRC-04"
 table = "5.2b"
 title = "Inventory every decline RFC-0005 added or widened, and give each an exact model or a recorded reason it stays. Generate the list from the code (decline sites and `SymexErrorKind` members, 6cbfe8f against the tag), not from memory. Known families to seed it: S8cq's by-value allowlist (types where Nim's copy behaviour varies); S8cs's fail-closed global write routes (hooks, opaque routines behind a local alias, `{.emit.}`); S8ct's replay declines (quit, nil deref, unbounded recursion; W1, W2); S8cu's check-option source scan; S8cl's \"magic with no body declines\"; S8cf's past-safe-length `zsUnknown`; S8ca's `viewFollows` \"any other write declines\"; S8bk's `feEvalOrderUnmodelled` late address Includes INT-10 (the seven `feGlobalRouteUnproved` pins). The inventory is generated, not written: K2a's census plus K1's `SymexErrorKind` axis (354 decline sites, 91 members, 12 with no producer)."
-state = "open"
-note = ""
+state = "closed"
+note = ": done (INV-1): `tests/tsymex_0016_inv1_declines.nim` enumerates every site under `src/nelli/smt/` that names a `SymexErrorKind` in a producing position (a `declineAtSite`, `degrade`, `halted`, `refused` or `raise` of an engine error type), keyed by file, enclosing routine and kind. Each key maps to an open or never row naming the kind's cell, or to the kind's own cell, or to `tests/0016-allowlist/declines.txt` (two keys, the `ekZ3Error` backstop, ceiling 2 only falls); an unmapped key and a stale entry fail. The mapping is by kind: it proves every site has a recorded home, not that each site is pinned on its own. The exact models still owed stay on the PRC rows that name them (PRC-05, PRC-12, PRC-13, PRC-36, PRC-37 and the rest) and on the W-48 rows."
 source = "Corey's split, 2026-11-02"
 evidence = "decline-before-verdict was the release fix for most blockers (ledger, 2026-11-02 entries); each decline is sound and costs precision"
-cells = []
+cells = ["errorkind:ekZ3Error"]
+pins = ["tsymex_0016_inv1_declines"]
 
 [[row]]
 id = "PRC-05"
@@ -467,6 +469,7 @@ note = ""
 source = "`worker-reports/s8cn.md` \"Declines for RFC-0016\""
 evidence = "listed by S8cn as precision; `let c = s` varies across 9 build settings (ledger), so the model must be per build or stay declined"
 cells = []
+aliases = ["HRV-72", "HRV-75", "HRV-88"]
 
 [[row]]
 id = "PRC-06"
@@ -557,7 +560,7 @@ cells = []
 [[row]]
 id = "PRC-12"
 table = "5.2c"
-title = "`HashSet[string]` behind a pointer or in a heap field Includes AUD-08 (non-int64 `HashSet` elements as a parameter or local, `defaultZero` `runtime.nim:6689-6792`) and the `Table` non-string-key half."
+title = "`HashSet[string]` behind a pointer or in a heap field Includes AUD-08 (non-int64 `HashSet` elements as a parameter or local, `defaultZero` `heap_model.nim:4704`, the `itSet, itTable` arm `:4797-4811`) and the `Table` non-string-key half."
 state = "open"
 note = ""
 source = "S8cd remainder"
@@ -621,7 +624,7 @@ title = "`create`"
 state = "open"
 note = ""
 source = "S8cl item 2; sort S12"
-evidence = "compile stop closed: `tests/tsymex_rfc0005_s8cl_lifetime_b.nim:96-102,193-199` `declines(sutCreate, \"cr\", \"create\")` after `nativeHits`; precision only."
+evidence = "compile stop closed: `tests/tsymex_rfc0005_s8cl_lifetime_b.nim:93-98,225` `declines(sutCreate, \"cr\", \"create\")`, pinned `:240` after `nativeHits`; precision only."
 cells = []
 
 [[row]]
@@ -641,7 +644,7 @@ title = "`GC_ref` (and an object with a `when` member, which `GC_ref` reaches th
 state = "open"
 note = ""
 source = "S8cl item 2; sort S12"
-evidence = "`s8cl_lifetime_b.nim:104-110,200-201` `declines(sutGcRef, \"gr\", \"nnkCast\")`, `declines(sutWhenMember, \"wn\", \"WhenMember\")`; precision only."
+evidence = "`tests/tsymex_rfc0005_s8cl_lifetime_b.nim:124,231` `declines(sutGcRef, \"gr\", \"nnkAsgn shape: cast[Cell]\")` (pinned `:241`), `:140,234` `declines(sutWhenMember, \"wn\", \"WhenMember\")`; precision only."
 cells = []
 
 [[row]]
@@ -743,6 +746,7 @@ state = "open"
 note = ""
 source = "SND-07; HRV-02"
 cells = []
+aliases = ["HRV-69"]
 
 [[row]]
 id = "PRC-29"
@@ -1052,6 +1056,7 @@ source = "research round, `docs/rfc/0016-research/MERGED-worklist.md` W-25, W-28
 evidence = "read only: probe each, then a named decline or a fix **K2-0 probe (2026-11-08), one result per item** (`tests/tsymex_0016_k20_probes.nim` unless noted). N35 (HRV-43): `while chk(i) and i < 10` with a `while`+`continue` callee, both operand orders, does not reproduce: `sxSat` with a `beBudgetExhausted` taint, no OOM, no fault. `cast[int32]` over a helper (HRV-45): does not reproduce; a named `feUnsupportedExprKind` (`nnkCast`) decline. Bitwise `not` (W-25): does not reproduce; `(not k) + 1 == 5` agrees with native (`pinExact`). `<` on `ptr` (W-28): does not reproduce; named `feUnsupportedOp` decline (`ref/ptr comparison op bLt`). `{'0'..'9'}` `in`/`contains` (HRV-47) and `array[Enum, T]` indexing (HRV-49): both agree with native. Cumulative Z3 MEMOUT (HRV-51): 30 sequential `symexFind` calls in one binary, all `sxSat`, no MEMOUT. `mkIntLit(0)` placeholder (HRV-06): never a bare verdict; the Table and HashSet omitted-field cases decline `feUnsupportedOpHavoc`, the array, distinct and tuple cases agree with native (`tests/tsymex_0016_k20_probes_child.nim`). PCRE interpreter SIGSEGV (HRV-46): reproduces natively on Linux at 100000 subject bytes (`pinCrash`, `ceSegv`; 10000 bytes do not crash, so 8000 is a Windows PCRE 8.45 figure); no walker verdict is involved. `$simplify` literal-test hang sites (HRV-50): not probed with a SUT; the one big-term probe (1500 straight-line additions) is slow in the walk but is a cost curve (see PND-13), not a located `$simplify` print. Remaining open from this row: HRV-46's native crash (needs a decline or a documented `never`) and HRV-50 (needs a site-level probe)."
 cells = []
 pins = ["tsymex_0016_k20_probes", "tsymex_0016_k20_probes_child"]
+aliases = ["HRV-43", "HRV-45", "HRV-46", "HRV-47", "HRV-48", "HRV-49", "HRV-50", "HRV-51"]
 
 [[row]]
 id = "CI-01"
@@ -1340,7 +1345,7 @@ cells = []
 [[row]]
 id = "INT-05"
 table = "5.8a"
-title = "An object field of a two-alias type stops the compile (`expected 'O = Alias'`), at `main` and on the channel; pinned \"declines as main does\" in `tsymex_rfc0005_s8ct_deepterm` Evidence: builds and declines as `main` does (`feUnsupportedParamType`), `tests/tsymex_rfc0005_s8ct_deepterm.nim:105-111`; not a compile stop."
+title = "An object field of a two-alias type stops the compile (`expected 'O = Alias'`), at `main` and on the channel; pinned \"declines as main does\" in `tsymex_rfc0005_s8ct_deepterm` Evidence: builds and declines as `main` does (`feUnsupportedParamType`), `tests/tsymex_rfc0005_s8ct_deepterm.nim:121-128`; not a compile stop."
 class = "precision"
 state = "open"
 note = ""
@@ -1569,12 +1574,13 @@ pins = ["tsymex_0016_h1_findall_regexerror"]
 [[row]]
 id = "INT-27"
 table = "5.8b"
-title = "Under `--panics:on` `replayInScope` declines every target (`replayInScope`, `symex.nim:2318`; the gate `:3169`), so every lossy clean winner is `rsUnconfirmed` (`settleWinner`, `:3387`) and none is `trusted()`. In W1-c2's scope (the panics profile, §11)."
+title = "Under `--panics:on` `replayInScope` declines every target (`replayInScope`, `replay_footprint.nim:100`; the `nimPanics` gate `:125-126`), so every lossy clean winner is `rsUnconfirmed` (`settleWinner`, `replay_settle.nim:242`) and none is `trusted()`. In W1-c2's scope (the panics profile, §11)."
 class = "precision"
 state = "open"
 note = ""
 source = "0.9.1 wiring audit"
 cells = []
+aliases = ["HRV-100"]
 
 [[row]]
 id = "INT-28"
@@ -1619,6 +1625,7 @@ note = ": fixed (slice `rv0005-lows`). Part 2 (branch `rfc-0016-w4rvlows-b`, wal
 source = "0005 review R2-16, R2-20, R3-16"
 cells = ["construct:cache/key/impl", "construct:cache/key/toolchain"]
 pins = ["tsymex_0016_int31_keyholes", "tsymex_0016_int31_libkey"]
+aliases = ["HRV-36"]
 
 [[row]]
 id = "INT-32"
@@ -1801,6 +1808,7 @@ note = ": stays by design: `never(reason)` cell, written by K1a-test"
 source = "S8w"
 never_reason = "nrByDesign"
 cells = ["build:setting/isLoose"]
+aliases = ["HRV-101"]
 
 [[row]]
 id = "AUD-02"
@@ -2099,6 +2107,7 @@ slice = "K2-0"
 home = "K2-0 (probe each), then fix or a `never` record"
 cells = []
 pins = ["tsymex_0016_k20_probes"]
+aliases = ["HRV-38", "HRV-39", "HRV-71", "HRV-82"]
 
 [[row]]
 id = "W-19d"
@@ -2120,6 +2129,7 @@ slice = "K2-0"
 home = "K2-0 (probe), then fix"
 cells = []
 pins = ["tsymex_0016_k20_probes"]
+aliases = ["HRV-40", "HRV-41"]
 
 [[row]]
 id = "W-34"
@@ -2167,6 +2177,7 @@ state = "open"
 note = ""
 home = "Wave 4"
 cells = []
+aliases = ["HRV-20", "HRV-58"]
 
 [[row]]
 id = "W-39"
@@ -2185,6 +2196,7 @@ state = "open"
 note = ""
 home = "Wave 4"
 cells = []
+aliases = ["HRV-14", "HRV-15", "HRV-23", "HRV-80"]
 
 [[row]]
 id = "W-41"
@@ -2246,19 +2258,174 @@ pins = ["tsymex_0016_k4c_cells"]
 id = "W-48"
 table = "5.9"
 title = "harvested precision with no row (the HRV list in the research file)"
-state = "open"
-note = ""
-home = "Wave 4; many close on a probe"
-cells = []
+state = "closed"
+note = ": done (INV-1): every HRV id of the research files (110) now names a row: 27 already did (row text), 38 are aliases of an existing row, 32 are aliases of the 13 rows added here, and those 13 are `HRV-07`, `-09`, `-11`, `-13`, `-21`, `-24`, `-64`, `-73`, `-79`, `-81`, `-85`, `-86` open, `HRV-98` owned by RFC-0015). Nine of the open ones name the decline kind's cell; `HRV-11`, `HRV-13` and `HRV-24` have no decline to name and sit in `ids.txt`. Pinned by `tests/tsymex_0016_inv1_declines.nim`, which fails an HRV id no row names."
+home = "Wave 5 INV-1 (`wip/w5-inv1`)"
+cells = ["errorkind:feUnsupportedOp"]
+pins = ["tsymex_0016_inv1_declines"]
 
 [[row]]
 id = "W-49"
 table = "5.9"
 title = "open PRC/INT/AUD rows after the reconciliation, evidence refreshed"
+state = "closed"
+note = ": done (INV-1): the open PRC, INT and AUD rows were checked for a cited file:line that no longer holds; five did and were refreshed (PRC-12 `defaultZero` moved from `runtime.nim` to `heap_model.nim:4704`; PRC-18 and PRC-20 re-cited to the lines of `tsymex_rfc0005_s8cl_lifetime_b`; INT-05 to `tsymex_rfc0005_s8ct_deepterm.nim:121-128`; INT-27 from `symex.nim` to `replay_footprint.nim:100` and `replay_settle.nim:242`). Found by reading each cite against its file; the census test pins only the bound (a cite of an open PRC, INT or AUD row lies inside its file, which catches `INT-27`'s `symex.nim:2318`), because drift of content inside a file is not mechanically checkable."
+home = "Wave 5 INV-1 (`wip/w5-inv1`)"
+cells = ["errorkind:feUnsupportedParamType"]
+pins = ["tsymex_0016_inv1_declines"]
+
+[[row]]
+id = "HRV-07"
+table = "5.9"
+title = "Value shapes with no exact model that decline `feUnsupportedOp`: a composite-typed proc return through a raise fork or implicit-result path; an array or seq of proc values indexed symbolically; `distinct` of `distinct` (no ground eject axiom); a multi-case object constructor with a symbolic discriminator and the multi-variant static-tag reassign; a ref-typed field initialised from a non-address expression; `ref` variant construction past the cardinality budget"
 state = "open"
 note = ""
-home = "Wave 4"
+source = "E-reconcile.md HRV-07"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-07, 08, 10, 16, 17, 77."
+cells = ["errorkind:feUnsupportedOp"]
+aliases = ["HRV-08", "HRV-10", "HRV-16", "HRV-17", "HRV-77"]
+
+[[row]]
+id = "HRV-09"
+table = "5.9"
+title = "Symbolic-length `filter`, `map` with captures and `fold` decline `ceUnsupportedHof` (no Z3 seq filter; PRC-13 is a different shape of the same kind)"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-09"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-09."
+cells = ["errorkind:ceUnsupportedHof"]
+
+[[row]]
+id = "HRV-79"
+table = "5.9"
+title = "A `var T` capture declines `ceCaptureByRefUnmodelled`; ADR-0009 and `closures.md` still name `ceUnsupportedCapture`, a kind K10d-1 deleted"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-79"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-79."
+cells = ["errorkind:ceCaptureByRefUnmodelled"]
+
+[[row]]
+id = "HRV-81"
+table = "5.9"
+title = "Slice assignment `s[a..b] = v`, `countup/countdown(step)`, `set[T]` union and intersection, `case s: string`, `for c in s` over a free string, `varargs`, and `s[i] in set[char]` (`seUnsupportedSetCharInterop`, 9 sites); the `nnkCurly` set literal in strutils routing"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-81"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-81, 59; closure unverified for several (the P16 handoff says shipped)."
+cells = ["errorkind:seUnsupportedSetCharInterop"]
+aliases = ["HRV-59"]
+
+[[row]]
+id = "HRV-73"
+table = "5.9"
+title = "Strings and regex ops that stay `sxUnknown` by `seUnsupportedStringOp`: `toOct`, `findRe` (no Z3 indexOf on a regex)"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-73"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-73, 78; closure unverified after the PCRE move."
+cells = ["errorkind:seUnsupportedStringOp"]
+aliases = ["HRV-78"]
+
+[[row]]
+id = "HRV-85"
+table = "5.9"
+title = "The 0.9.0 known-gap list with no row: generic callees decline and generic ref objects (`Box[int]`) stay `sxUnknown`; `heNewFieldZeroUnsupported`; reassigning a declined construction; `maxSeqLen` and `seqQueryRLimit` `beSolverUndef`; `maxRecursiveValueDepth = 2` is a const; `feTableIterOrder`; a seq constructor past 2^20; the `unsafeNew` cases; `push` in a body; the setjmp nil dereference"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-85"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-85, 76."
+cells = ["errorkind:feTableIterOrder", "errorkind:heNewFieldZeroUnsupported", "errorkind:beSolverUndef"]
+aliases = ["HRV-76"]
+
+[[row]]
+id = "HRV-86"
+table = "5.9"
+title = "Known-gap items of 0.9.0 to 0.9.1: a proc value with no target (`ceClosureUnknownCallee`); `replace` without `str.replace_all` on an old Z3 (`seZ3VersionMissing`); module vars of wire-uncarriable types decline Windows replay; `succ/pred/inc/dec` on a type whose bounds are not read; accepted PCRE patterns past 65536 decline; a check-off callee forks a Defect"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-86"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-86."
+cells = ["errorkind:ceClosureUnknownCallee", "errorkind:seZ3VersionMissing"]
+
+[[row]]
+id = "HRV-64"
+table = "5.9"
+title = "By-value and allocation shapes that decline with a known Nim answer: a string of unknown provenance with a by-value copy; declined magics with no row (`newStringUninit`, `deepCopy`, `shallowCopy`, `<` of `pointer`, `finished`, `cstring` `isNil` and `$`, `=destroy`); a multi-axis variant result holding a `newSeqUninit` seq; small sets and arrays by value, `{.bycopy.}`, `lent`; targets under `dec`, `+=`, `setLen`, `move`, `new`; a constructor omitting a `seq[byte]` field"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-64"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-64, 65, 67, 68, 57; PRC-04 named 64 a \"stays\" candidate; this census does not decide that, the row does."
+cells = ["errorkind:feUnsupportedOp", "errorkind:feUnsupportedStmtKind"]
+aliases = ["HRV-65", "HRV-67", "HRV-68", "HRV-57"]
+
+[[row]]
+id = "HRV-21"
+table = "5.9"
+title = "Engine paths that decline or over-degrade to `sxUnknown` with no model: `raise <existing exception value>` (no value tracking); a `symexFind` nested inside a replayed SUT; `collectUserExnAncestors` skipping `nnkType` except types; a `!=` or compound while guard with `continue` (over-degrades, #157, #155)"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-21"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-21, 66, 74, 87."
+cells = ["errorkind:feUnsupportedOp"]
+aliases = ["HRV-66", "HRV-74", "HRV-87"]
+
+[[row]]
+id = "HRV-11"
+table = "5.9"
+title = "Witness rendering gaps (sound, but not reproducible): `seq[ref T]` elements render as default cells; a heap field of container, variant or nested-by-value type renders `<unsupported>`; `seq[(string, string)]` formal reader gap; in-solver-only witness shapes"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-11"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-11, 30, 56, 83; the `seq[Node]` length-only half is under PRC-05."
 cells = []
+aliases = ["HRV-30", "HRV-56", "HRV-83"]
+
+[[row]]
+id = "HRV-13"
+table = "5.9"
+title = "Non-decline engine and API gaps: concolic G1b does not symbolicate `ckFloat`, `ckBytes`, `ckString` draws, and binds only scalar top-level params (HRV-84); no raised-verdict channel and the fuzzer-side design records (HRV-103, HRV-104); `sxRaised` loses a non-literal `newException` message (HRV-12); a `symexTarget` nested in an unsupported statement is silently unreachable (HRV-22); `symexForAll` named-field tuple strategies are a compile `error` (HRV-28); relational proofs across a call-inlining boundary can diverge (HRV-60)"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-13"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-12, 13, 22, 28, 60, 84, 103, 104."
+cells = []
+aliases = ["HRV-12", "HRV-22", "HRV-28", "HRV-60", "HRV-84", "HRV-103", "HRV-104"]
+
+[[row]]
+id = "HRV-24"
+table = "5.9"
+title = "Interval and overflow precision with no decline to name: under `-d:danger` or `overflowChecks:off` one unprovable node disables interval promotion everywhere (HRV-24); `iekStrLen` and `iekStrToInt` intervals stay BV (HRV-25); byte-wise `xor` pushing a BV into a Sequence-theory bound declines (HRV-55); `acRange` int-width narrowing and the same-width reinterpret conversions, possibly stale (HRV-29, HRV-54); sentinel-width overflow forks, a decision not a slice (HRV-52); `acRange` not credited under `rangeChecks: off` (HRV-70)"
+state = "open"
+note = ""
+source = "E-reconcile.md HRV-24"
+home = "Wave 4 (W-48 harvest)"
+evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-24, 25, 29, 52, 54, 55, 70."
+cells = []
+aliases = ["HRV-25", "HRV-29", "HRV-52", "HRV-54", "HRV-55", "HRV-70"]
+
+[[row]]
+id = "HRV-98"
+table = "5.9"
+title = "The four `macros.owner` guards in `dsl_parser.nim` are correctness-load-bearing (extract `originModule`), and `forAllWithSymexSeeds` hardcodes `inMemoryDatabase()`; both owned by RFC-0015 (#171, #165)"
+state = "owned:RFC-0015"
+note = ""
+source = "E-reconcile.md HRV-98"
+home = "Wave 4 (W-48 harvest)"
+evidence = "owned by RFC-0015; this RFC carries no work"
+cells = []
+aliases = ["HRV-102"]
 
 [[row]]
 id = "W-62"
@@ -2269,6 +2436,7 @@ note = ": H1 did: R1-12 pinned (`tsymex_0016_h1_runreset`; R1-13 was already pin
 slice = "K5b"
 home = "CI-B, H1; the refc cell K5b"
 cells = []
+aliases = ["HRV-89", "HRV-90", "HRV-91", "HRV-92", "HRV-93", "HRV-94", "HRV-95"]
 
 [[row]]
 id = "W-63"
@@ -2301,6 +2469,7 @@ note = ": H1 removed four catch arms and their exception types that nothing rais
 slice = "H1"
 home = "H1"
 cells = []
+aliases = ["HRV-31", "HRV-32"]
 
 [[row]]
 id = "W-66"
@@ -2311,6 +2480,7 @@ note = ": H1 closed all six on 2026-11-16, each with its pin re-run green at b9d
 slice = "H1"
 home = "H1"
 cells = []
+aliases = ["HRV-96"]
 
 [[row]]
 id = "W-67"
@@ -2321,6 +2491,7 @@ note = ": the decision is commit. RFC-0002 (parser normalization) shipped in v0.
 slice = "H1"
 home = "H1"
 cells = []
+aliases = ["HRV-97"]
 
 [[row]]
 id = "W-68"
@@ -2331,6 +2502,7 @@ note = ": H1 refreshed SYMEX_PLAN's status block and its out-of-scope list, ADR-
 slice = "H1"
 home = "H1"
 cells = []
+aliases = ["HRV-106", "HRV-107", "HRV-108", "HRV-109", "HRV-110"]
 
 [[row]]
 id = "W-69"
@@ -2721,7 +2893,6 @@ slice = "K8b"
 source = "RFC-0016 K8b, the admission-axis suites (INT-56), seed 20261117"
 cells = ["defined:read/uninitialised", "defined:call/opaqueBody"]
 pins = ["tsymex_0016_int69_undefinedaxis"]
-
 
 [[row]]
 id = "INT-70"

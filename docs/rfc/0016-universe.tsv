@@ -5,7 +5,7 @@
 # axis typeop: 34 cells
 # axis pragma: 194 cells
 # axis magic: 244 cells
-# axis stdlib: 95 cells
+# axis stdlib: 106 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
 # axis readonly: 33 cells
 # axis defined: 25 cells
@@ -757,7 +757,11 @@ readonly:viewwhole/lent-loop	declined	-
 readonly:viewwhole/scalar-read	modelled	-
 readonly:viewwhole/tuple-copy	modelled	-
 readonly:viewwhole/var-copy	declined	-
+stdlib:algorithm.*	modelled	-
+stdlib:algorithm.mergeAlt	modelled	-
+stdlib:algorithm.sort	modelled	-
 stdlib:algorithm.sort/symbolicLength	never	-
+stdlib:algorithm.sorted	modelled	-
 stdlib:deques.Deque	declined	-
 stdlib:math.abs	modelled	-
 stdlib:math.almostEqual	declined	-
@@ -833,7 +837,12 @@ stdlib:math.toFloat64	modelled	-
 stdlib:math.toInt	modelled	-
 stdlib:math.trunc	modelled	-
 stdlib:options.Option	declined	-
+stdlib:parseutils.parseHex	modelled	-
 stdlib:sets.HashSet/iterationOrder	never	-
+stdlib:strutils.align	modelled	-
+stdlib:strutils.alignLeft	modelled	-
+stdlib:strutils.formatBiggestFloat	declined	-
+stdlib:strutils.formatFloat	declined	-
 stdlib:strutils.intToStr	modelled	-
 stdlib:strutils.rfind/indexofLink	never	-
 stdlib:system.$/float	modelled	-
@@ -845,6 +854,8 @@ stdlib:system./%	modelled	-
 stdlib:system.<%	modelled	-
 stdlib:system.<=%	modelled	-
 stdlib:system.==	modelled	-
+stdlib:system.cmp	modelled	-
+stdlib:system.cmp/string	never	-
 stdlib:system.countdown/iterator	declined	-
 stdlib:system.countup/iterator	declined	-
 stdlib:tables.CountTable	declined	-

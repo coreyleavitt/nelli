@@ -66,20 +66,17 @@ proc sVarBump(x: int): bool =
   bump(v)
   if v == 8: symexTarget("hit")
   result = true
-proc sParseHex(n: int): bool =
+proc sParseHex(n: int) =
   var v: int
   if parseHex("ff", v) == 2 and v == 255 and n == 1: symexTarget("hit")
-  result = true
 
-proc sSortCmp(n: int): bool =
+proc sSortCmp(n: int) =
   var s = @[3, 1, 2]
   s.sort(system.cmp[int], Descending)
   if s[0] == 3 and n == 1: symexTarget("hit")
-  result = true
-proc sSortedCmp(n: int): bool =
+proc sSortedCmp(n: int) =
   let s = sorted(@[3, 1, 2], system.cmp[int], Descending)
   if s[0] == 3 and n == 1: symexTarget("hit")
-  result = true
 
 proc appG[T](a, b: T; c: proc (x, y: T): int): bool = c(a, b) > 0
 proc myCmp[T](x, y: T): int =
@@ -95,9 +92,8 @@ proc sAppTwo(x: int): bool =
   if appG(x, 3, myCmp[int]) and appG('b', 'a', myCmp[char]):
     symexTarget("hit")
   result = true
-proc sAppSys(x: int): bool =
+proc sAppSys(x: int) =
   if appG(x, 3, system.cmp[int]): symexTarget("hit")
-  result = true
 
 suite "PRC-GENVAR":
   test "version floor":
@@ -110,14 +106,10 @@ suite "PRC-GENVAR":
     check r.trusted
     check r.witness[0] == 7
 
-  test "parseHex(s, var int) no longer declines on its instantiation":
-    # `T` binds at `int` and meets `SomeInteger`. The call then declines
-    # because the stdlib table has no row for `parseHex` (W-36b).
-    let r = symexFind(sParseHex, tLabel("hit"))
-    check r.status == sxUnknown
-    check not r.errors.named(weInternalWalkerFault)
-    check r.errors.named(feUnadmitted)
-    check "stdlib:parseutils.parseHex" in show(r.errors)
+  test "parseHex(s, var int): `T` binds at int, and the call is walked":
+    # PRC-STDROWS gave `parseHex` its row: exact
+    let c = cellKey(axStdlibBody, "parseutils.parseHex")
+    check pinExact(sParseHex, c, domain = sampled([0, 1])).status == sxSat
 
   test "a Natural for T: SomeInteger":
     let r = pinFind(sNatural, tLabel("hit"))
@@ -153,21 +145,17 @@ suite "PRC-GENVAR":
     check r.status == sxSat
     check r.witness[0] > 3
 
-  test "system.cmp[int] as a value declines for its missing row, not its param":
-    let r = symexFind(sAppSys, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnadmitted)
-    check "stdlib:system.cmp" in show(r.errors)
-    check not r.errors.named(feUnsupportedParamType)
+  test "system.cmp[int] as a value is walked":
+    let c = cellKey(axStdlibBody, "system.cmp")
+    let r = pinExact(sAppSys, c, domain = boundaryInts)
+    check r.status == sxSat
+    check r.witness[0] > 3
 
-  test "sort / sorted with system.cmp[int]: the reported kind is the callee's":
-    let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(sSortCmp, c, feUnsupportedOp, needle = render(c))
-    let r = symexFind(sSortedCmp, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnadmitted)
-    check "stdlib:algorithm.sorted" in show(r.errors)
-    check not r.errors.named(feUnsupportedParamType)
+  test "sort / sorted with system.cmp[int], Descending":
+    check pinExact(sSortCmp, cellKey(axStdlibBody, "algorithm.sort"),
+                   domain = sampled([0, 1])).status == sxSat
+    check pinExact(sSortedCmp, cellKey(axStdlibBody, "algorithm.sorted"),
+                   domain = sampled([0, 1])).status == sxSat
 
   test "an alias of an integer type is that type":
     for r in [pinFind(sByte, tLabel("hit")), pinFind(sCint, tLabel("hit")),

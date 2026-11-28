@@ -256,6 +256,20 @@ const stdlibSnippets = @[
   sn("math.trunc", "int(trunc(float(t) / 3.0))"),
   # `std/strutils` (imported by the stdlib suites): PRC-CTR's walked row
   sn("strutils.intToStr", "len(intToStr(t))"),
+  # PRC-STDROWS (W-36b). `std/algorithm` and `std/parseutils` are imported by
+  # the stdlib suites. A fixed length keeps `sort`'s loops closed.
+  sn("parseutils.parseHex", "V_v + V_n",
+     "var V_v = 0\n  let V_n = parseHex(if t > 0: \"1f\" else: \"0x2a\", V_v)"),
+  sn("system.cmp", "cmp(t, u)"),
+  sn("algorithm.sort", "V_s[0] * 2 + V_s[2]",
+     "var V_s = @[t, u, 3]\n  V_s.sort()"),
+  sn("algorithm.mergeAlt", "V_s[0] * 2 + V_s[2]",
+     "var V_s = @[t, u, 3]\n  V_s.sort(system.cmp[int], Descending)"),
+  sn("algorithm.sorted", "sorted(@[t, u, 3])[1]"),
+  sn("algorithm.*", "(t * Descending) + (u * Ascending)"),
+  sn("strutils.align", "len(align(\"ab\", 3 + (t and 3)))"),
+  sn("strutils.alignLeft",
+     "len(alignLeft(\"ab\", 3 + (t and 3), '.')) + ord(alignLeft(\"ab\", 4)[3] == ' ')"),
   sn("system.%%", "t %% 5"),
   sn("system.*%", "t *% u"),
   sn("system.+%", "t +% u"),

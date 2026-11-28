@@ -92,7 +92,9 @@ suite "K4c STY-02: iteration order is a never row":
 suite "K4c STY-06: what the walker cannot model of the stdlib":
   test "stdlib:algorithm.sort/symbolicLength":
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(sSort, c, feUnsupportedOp, needle = render(c))
+    # PRC-STDROWS: `sort` is walked by body (exact at a concrete length), so
+    # a symbolic length declines at the loop unwind, not at the call
+    pinDecline(sSort, c, beBudgetExhausted, needle = "maxLoopUnwind")
   test "concurrency and full Unicode case folding are never rows":
     var seen = 0
     for c in stdlibAxis.cells:

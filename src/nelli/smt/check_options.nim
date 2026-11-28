@@ -225,6 +225,12 @@ proc isStdlibFile(path: string): bool =
     rel.startsWith("core/") or rel.startsWith("impure/")
   pathMemo[key] = result
 
+proc isStdlibNode*(n: NimNode): bool =
+  ## RFC-0016 PRC-STDROWS. `n` is a node of a file of the toolchain's `lib/`.
+  let f = n.lineInfoObj.filename
+  let a = anchored(f)
+  isStdlibFile(normalPath(if a.len > 0: a else: f))
+
 proc typeHasFloat(t: NimNode; generic: bool; depth = 0): bool =
   ## `generic`: an uninstantiated `T` may be a float. A callee's own `T` says nothing
   ## of this routine's arithmetic.
@@ -2738,6 +2744,14 @@ proc stdlibRoutineKey*(impl: NimNode): string =
   if not isStdlibFile(root): return
   result = root.extractFilename.changeFileExt("") & "." & impl[0].strVal
   if impl.kind == nnkIteratorDef: result.add "/iterator"
+  # RFC-0016 PRC-STDROWS (W-36b). `system.cmp(x, y: string)` is its own
+  # routine (a `memcmp` whose result magnitude is the C library's), where
+  # `cmp[T]` is `==` and `<`: a key of its own.
+  if result == "system.cmp" and impl.len > 3 and
+     impl[3].kind == nnkFormalParams and impl[3].len > 1 and
+     impl[3][1].kind == nnkIdentDefs and impl[3][1].len >= 3 and
+     impl[3][1][impl[3][1].len - 2].typeKind == ntyString:
+    result.add "/string"
 
 type ScanPosition* = object
   ## RFC-0016 W4. A routine's position, read: what `routineChecks` settles

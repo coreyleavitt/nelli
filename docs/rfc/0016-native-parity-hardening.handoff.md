@@ -2913,3 +2913,15 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
   `pinExact` status is `sxRaised`, not `sxSat`; `symexFind`'s target must be
   a static expression (`tRaisedExn(...)` inline, not a `let`); Nim rejects
   `T(k: ka, x: a)` without naming the nested discriminator.
+
+## 2026-11-28 -- PRC-STDROWS (W-36b closed, W-36c opened), walker 532 (renumbered from 531 at landing) (`wip/w5-stdrows`)
+
+The six routines PRC-DEF named, plus `sort`, `mergeAlt` and `algorithm.*`, now have stdlib-axis rows; each is pinned against the compiled run.
+
+- Rows (`stdlib_rows.nim`): walked `parseutils.parseHex`, `system.cmp`, `algorithm.sort`/`sorted`/`mergeAlt`/`*`, `strutils.align`/`alignLeft`; a `never` facet `system.cmp/string` (in `callDeclines`, replacing the `algorithm.sort` entry); refused (`feOpaqueCallUnmodelled`) `strutils.formatFloat`/`formatBiggestFloat`. `stdlibRoutineKey` appends `/string` for `system.cmp` over a string; `isStdlibNode` is new in `check_options.nim`.
+- Walker (`dsl_parser.nim`): a range label in a `case` branch (`of 'a' .. 'f'`, `of 1 .. 5`) lowers to its bounds (`lowerOfBranchLabels`); `parseStrSliceAssign` walks `s[a .. b] = t` (`..`, `..<`, `^k`) with literal-folded Int bounds (a let-bound bound lowers as BV and declines, CR-17), the equal-length write raising `IndexDefect`, a splice outside the string and `s[a .. b] = s` declining by name; `nimvmRuntimeBranch` takes the runtime branch for any stdlib `when nimvm`; `x * Descending` is routed to the routine (`algorithm.*`), where the integer-product reading made it `0`.
+- Why `sort` is walked, not modelled: a permutation needs a multiset (HRV-105). The body is exact for a concrete length; a symbolic length declines `beBudgetExhausted` at `maxLoopUnwind`. The `algorithm.sort/symbolicLength` facet is kept and its pin (`tsymex_0016_k4c_cells`) now names the unwind.
+- Why `formatFloat` is refused: its body ends in `c_snprintf` over a `cstring`; a walked row would claim an exactness it never reaches.
+- Limits (W-36c): seq slice assignment; `system.cmp` over strings; `sorted` over strings or a closure comparator (`maxCallDepth`); `myCmp[string]` as a value (S8bh); a partial write before an `IndexDefect` is not reproduced.
+- Per routine, before -> after: parseHex (literal), cmp[int] called, cmp[int] as a value, sorted/sort (concrete length), align, alignLeft: `feUnadmitted` -> exact. formatFloat: `feUnadmitted` -> `feOpaqueCallUnmodelled`. sort (symbolic length): decline -> `beBudgetExhausted` naming `maxLoopUnwind`. cmp over strings: `feUnadmitted` -> named facet decline.
+- Tests: `tsymex_0016_prc_stdrows_a`, `_b` (registered), the declines in `prc_def`/`prc_genvar` replaced by exact pins; walker pin 532 in `tsymex_phase15_CR2_cachekey`; K8b fragments for the new rows in `s0016_k8b_snippets.nim`; `tests/0016-axis-rows.floor` re-measured; `docs/rfc/0016-universe.tsv` regenerated (stdlib 95 -> 106 cells).

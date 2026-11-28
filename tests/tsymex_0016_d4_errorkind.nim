@@ -32,7 +32,6 @@ const expected: seq[(SymexErrorKind, DegradeClass, SymexErrorSeverity)] = @[
     (eeNotInHandler, dcNoAnswer, sevError),
     (eeUnknownExnType, dcSubstituted, sevWarning),
     (geInstantiationCapped, dcSubstituted, sevError),
-    (geConceptViolation, dcNoAnswer, sevError),
     (geDistinctBijectivitySkipped, dcNoAnswer, sevHint),
     (geDistinctBarrier, dcSubstituted, sevError),
     (ceUnsupportedHof, dcSubstituted, sevError),

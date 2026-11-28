@@ -30,7 +30,9 @@ const
     # a defensive arm no program reaches
     "ceNotImplemented", "eeUninterpRefExtraction", "ekZ3InternalError",
     "ekZ3MemoryError", "ekZ3SolverError", "feEnumOrdinalUnresolved",
-    "seVariantFieldOnDeclinedCtor", "weBreakOutsideLoop"]
+    "seVariantFieldOnDeclinedCtor", "weBreakOutsideLoop",
+    # RFC-0016 GECV: Nim rejects a concept violation before the walker
+    "geConceptViolation"]
 
 proc codePart(line: string): string =
   let i = line.find('#')
@@ -46,7 +48,7 @@ proc identsIn(s: string): seq[string] =
 
 suite "RFC-0016 K10d-1: deleted error kinds stay deleted":
   test "version floor":
-    check parseInt(symexWalkerVersion) >= 513
+    check parseInt(symexWalkerVersion) >= 528
 
   test "no deleted kind is a member of SymexErrorKind":
     let names = toSeq(SymexErrorKind).mapIt($it).toHashSet

@@ -26984,7 +26984,10 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   # anchor at all.
   let conceptMsg = conceptViolationMsg(impl, typeSubst)
   if conceptMsg.len > 0:
-    return ctx.declineCallee(geConceptViolation, conceptMsg, key)
+    # Nim accepted this program, so a non-conforming binding means the
+    # walker bound the wrong type: a walker fault, not a user decline.
+    return ctx.declineCallee(weInternalWalkerFault,
+      "internal walker fault: " & conceptMsg, key)
   # Phase 15 G1c (ADR-0008 D7 / OQ5): per-BASE-proc instantiation cap. Every
   # DISTINCT instantiation of ONE generic proc shares a counter (keyed by the
   # generic's definition site, below) while different generic procs count

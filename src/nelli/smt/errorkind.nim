@@ -62,7 +62,7 @@ type
                            ## (conservative — no silent false-negative,
                            ## Invariant 3). sevWarning (verdict may still be
                            ## valid; the type may simply not be modeled yet).
-    geInstantiationCapped, geConceptViolation,
+    geInstantiationCapped,
     geDistinctBijectivitySkipped,
     geDistinctBarrier,    ## Phase 15 G4 (net-new, sevError): an operation
                           ## attempted an IMPLICIT coercion between a `distinct`
@@ -1020,7 +1020,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # S6b: the over-cap instantiation is never registered; the walker's
     # missing-callee arm binds a fresh `retSym` and drops the callee's
     # var-param / heap writes and raises (its actuals are never lowered).
-    geConceptViolation: (class: dcNoAnswer, severity: sevError),
     geDistinctBijectivitySkipped: (class: dcNoAnswer, severity: sevHint),
     geDistinctBarrier: (class: dcSubstituted, severity: sevError),
     # S6b: as geInstantiationCapped -- the declined callee key reaches the

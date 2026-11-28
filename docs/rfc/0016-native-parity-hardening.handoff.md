@@ -2789,3 +2789,17 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
 - Traps: `myCmp[string]` as a value declines for a different reason (a string
   argument to a closure call, RFC-0005 S8bh); the proc-value instance key uses
   `instKeyFor`, so a change there moves it too.
+
+## 2026-11-28 -- GECV (F4, producer-less kind), walker 528 (`wip/w5-gecv`)
+
+- `geConceptViolation` is deleted, as K10d-1 did for 24 kinds. Nim's semcheck
+  rejects a binding that violates a generic's concept before the walker runs, so
+  the walker's check in `ensureProcRegistered` (`dsl_parser.nim`) can only fire
+  on a walker fault; it now declines `weInternalWalkerFault` with the concept
+  message. The enum member and its `errorkind.nim` row are gone.
+- `errorkind.txt` lost its `geConceptViolation` line, ceiling 2 -> 1
+  (reverses the PRC-GENVAR raise). `tsymex_0016_d4_errorkind` lost its row;
+  `tsymex_0016_k10d1_kinds` holds the name out and floors the walker at 528;
+  `docs/migration/0.12.0.md` lists it. The PRC-GENVAR worklist note is updated.
+- Walker 527 -> 528: later `SymexErrorKind` ordinals moved (a `stkUndefined`
+  key spells a `UbKind` by `ord`); `tsymex_phase15_CR2_cachekey` pins 528.

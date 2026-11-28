@@ -23,8 +23,7 @@
 ## (walker 523) reads a type by its kind and a range by its bounds, so every
 ## program Nim compiles conforms and nothing valid reaches the kind; it is a
 ## guard (`conformsToStdlibConcept`, pinned directly in
-## `tsymex_phase15_g6_concept_constraint`). `tests/0016-allowlist/errorkind.txt`
-## carries it.
+## `tsymex_phase15_g6_concept_constraint`). `geConceptViolation` was deleted by RFC-0016 GECV (walker 528).
 import std/[unittest, tables, strutils, os]
 import nelli
 import nelli/symex

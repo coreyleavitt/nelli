@@ -10,7 +10,7 @@
 # axis readonly: 33 cells
 # axis defined: 25 cells
 # build rows: 5
-# error kinds: 82
+# error kinds: 81
 # cap kinds: 10
 cell	state	detail
 build:8.37 2015-04-28|interp	modelled	-
@@ -243,7 +243,6 @@ errorkind:feUnsupportedOpHavoc	kind	dcFreshSymbol
 errorkind:feUnsupportedParamType	kind	dcNoAnswer
 errorkind:feUnsupportedStmtKind	kind	dcSubstituted
 errorkind:feUnsupportedWitnessType	kind	dcNoAnswer
-errorkind:geConceptViolation	kind	dcNoAnswer
 errorkind:geDistinctBarrier	kind	dcSubstituted
 errorkind:geDistinctBijectivitySkipped	kind	dcNoAnswer
 errorkind:geInstantiationCapped	kind	dcSubstituted

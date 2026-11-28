@@ -115,7 +115,7 @@ suite "PRC-GENVAR":
     # because the stdlib table has no row for `parseHex` (W-36b).
     let r = symexFind(sParseHex, tLabel("hit"))
     check r.status == sxUnknown
-    check not r.errors.named(geConceptViolation)
+    check not r.errors.named(weInternalWalkerFault)
     check r.errors.named(feUnadmitted)
     check "stdlib:parseutils.parseHex" in show(r.errors)
 

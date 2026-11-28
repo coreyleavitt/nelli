@@ -1896,7 +1896,13 @@ const renderAsChoicesVersion* = "12"
 ##   `range[0 .. 9]`) by its base type, where both declined
 ##   (`geConceptViolation`). No key bytes change.
 
-const symexWalkerVersion* = "527"
+## - RFC-0016 GECV (527->528): `geConceptViolation` leaves `SymexErrorKind`
+##   (no program Nim compiles reaches it; the backstop is
+##   `weInternalWalkerFault`), which moves the ordinal of every later kind,
+##   and a `stkUndefined` target's key spells a `UbKind` by `ord`. No key bytes
+##   change for a target that is not `stkUndefined`.
+
+const symexWalkerVersion* = "528"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

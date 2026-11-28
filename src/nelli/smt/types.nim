@@ -3812,7 +3812,9 @@ func isBackedTableTy*(keyTy, valTy: IRType): bool =
 
 func isBackedSetElemTy*(elemTy: IRType): bool =
   ## RFC-0005 S8z. The `HashSet[T]` element types `allocateSym` backs.
-  isContainerIntLeaf(elemTy)
+  ## RFC-0016 PRC-12: and a `string`, held as a string-keyed table holds its
+  ## present array (`Array String Bool`, `registerSetBase`).
+  isContainerIntLeaf(elemTy) or (elemTy != nil and elemTy.kind == itString)
 
 # ---------------------------------------------------------------------------
 # RFC-0005 S8ar / S8ap / S8at: the heap's cell model, moved here from
@@ -3993,8 +3995,9 @@ proc isRenderableSetElemTy*(elemTy: IRType): bool =
   ## Mirrors exactly the shape `emitTyAndReader`'s `itSet` arm can render:
   ## every backed element type (RFC-0005 S8z; was `HashSet[int64]`).
   ## RFC-0005 S8am: see `isRenderableTableTy`'s own note -- the 8-bit
-  ## unsigned exclusion is gone.
-  isBackedSetElemTy(elemTy)
+  ## unsigned exclusion is gone. RFC-0016 PRC-12: a `string` element is
+  ## modelled but not yet rendered (a witness holding one declines).
+  isContainerIntLeaf(elemTy)
 
 proc isRecursionPlaceholder*(ty: IRType): bool =
   ## Cluster H Step C (ADR-0022 Round-2). True iff `ty` is a

@@ -2006,8 +2006,13 @@ const renderAsChoicesVersion* = "12"
 ##   `openArray[char]` overload, importc'd) records the row's `feUnsupportedOp`
 ##   at `ensureProcRegistered`, where it recorded `feOpaqueCallUnmodelled`
 ##   through the foreign-import opaque arm first. No key bytes change.
+## - RFC-0016 PRC-VIEWS part 2 (543->544, PRC-12, AUD-08, PRC-10): a
+##   `HashSet[string]` (a local, a field of a value object, a field of a `ref`
+##   object) is held as a string-keyed table's present array; `incl`, `excl`,
+##   `in`, `len` and a copy read and write it. Each declined
+##   (`seUnsupportedSetCharInterop`) before. No key bytes change.
 
-const symexWalkerVersion* = "543"
+const symexWalkerVersion* = "544"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

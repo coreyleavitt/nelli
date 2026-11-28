@@ -1582,7 +1582,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## actual or a receiver names its location (PRC-36).
     ## RFC-0016 W5 PBF (542->543): a declined `var`-formal magic call records
     ## its row's `feUnsupportedOp`, not the foreign-import opaque call.
-    check symexWalkerVersion == "543"
+    ## RFC-0016 PRC-VIEWS part 2 (543->544): a `HashSet[string]` is modelled
+    ## (PRC-12).
+    check symexWalkerVersion == "544"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

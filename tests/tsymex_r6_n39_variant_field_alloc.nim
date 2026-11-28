@@ -104,7 +104,7 @@ type
     ## type (only `HashSet[int]`/BV[64] is backed by `allocateSym`).
     case kind: VKind
     of vkGood: x: int
-    of vkBad: s: HashSet[string]
+    of vkBad: s: HashSet[float]
 
   VGood = object
     ## Companion: every arm is fully backed (plain `int` fields) — proves

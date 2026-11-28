@@ -2100,6 +2100,8 @@ task test, "Run the test suite":
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",
+            # RFC-0016 PRC-VIEWS part 2 (PRC-12, AUD-08, PRC-10): HashSet[string] behind a field; the length cap is a budget.
+            "tsymex_0016_prc_views2",
             "tsymex_0016_prc_heapa2",
             # RFC-0016 PRC-STRLIB (W-41): split, contains(set), cmp, binarySearch, fmt, parseFloat, %.
             "tsymex_0016_prc_strlib",

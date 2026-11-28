@@ -2621,3 +2621,36 @@ W-48: the research files hold 110 HRV ids. 27 were already named in a row's text
 W-49: five open rows cited a line that no longer holds and were re-cited (PRC-12 `defaultZero` to `heap_model.nim:4704`, PRC-18 and PRC-20 to the current lines of `tsymex_rfc0005_s8cl_lifetime_b`, INT-05 to `tsymex_rfc0005_s8ct_deepterm.nim:121-128`, INT-27 to `replay_footprint.nim:100` and `replay_settle.nim:242`). Found by reading; the test pins only the bound (a cite inside its file), so content drift inside a file stays a manual check.
 
 Closed PRC-04, W-48, W-49 (pins the census; each also names one errorkind cell, because a closed row with a pin that writes no K9 record needs a cell). `ids.txt` lost those three lines and gained the three HRV rows above: 50 lines, ceiling stays 50 (it cannot fall further without evidencing an open row). Trap: PRC-04's title still quotes "354 decline sites, 91 members"; the head has 82 members after K10d-1.
+
+### 2026-11-28 PRAGMA-1: the 27 pragma cells the allowlist held, each pinned (walker 519, renumbered from 515 at merge)
+- `tests/0016-allowlist/pragma.txt` is empty of debt (ceiling 27 to 0): one
+  `rows=msvc` entry stays for `routine/asmNoStackFrame` (cl.exe has no
+  `__declspec(naked)` on x64, so no vcc build carries the pragma; `rows=scoped`
+  11 to 12, a platform classification). Pins: `tsymex_0016_pragma1` (locals),
+  `tsymex_0016_pragma1_b` (params, routines, never cells).
+- Exact, native agrees (`pinExact`, and an axis snippet each in
+  `s0016_k8b_snippets`): `local/align`, `register`, `volatile`, `deprecated`
+  (a storage hint or a warning), `guard` (a static lock check), `compileTime`
+  (kept out of the run-time program), `byaddr` (`std/decls`'s macro expands
+  before the walk, to a pointer local and a template, both ordinary), and
+  `param/bycopy` (the call model passes by copy; a `var` formal declines, it is
+  an address whatever the pragma says). The table moved them from declined to
+  modelled, so the axis exercises 8 more exact rows.
+- Declined, pinned with the kind the walker emits: `local/codegenDecl`
+  (arbitrary C text), `exportc`, `extern`, `nodecl`, `header`, `importc`,
+  `dynlib`, `threadvar` (`feLocalPragma`); `param/byref` (a global the callee
+  writes shows through it), `param/noalias` (a precondition on the caller,
+  K10b), `routine/asmNoStackFrame`, `constructor` (cpp only, scoped through
+  `pragmaBackend`), `varargs`, `importCompilerProc` (`feUnsupportedOp`).
+  `routine/varargs` is reached only on a Nim-bodied routine: an `importc`
+  varargs routine is the opaque-call arm first (`feOpaqueCallUnmodelled`).
+- Never (`nrPlatform`, `pinNever`: Nim rejects the pragma at that place):
+  `local/bitsize`, `local/size`, `local/redefine`, `routine/emit` (a statement
+  pragma). The table rows moved from declined to `never`.
+- `routine/importcpp` was exact-able all along: the snippet read the opaque
+  call's result (a decline); it now discards it with `ubTailUnverified`, as
+  `routine/importc` does.
+- Found: a formal written `x {.noalias.}: ptr T` stopped the walker's own build
+  (`node has no type`: `ptrFormalShape` read the type of the `nnkPragmaExpr`
+  wrapper); `formalSymNode` strips it at the three formal loops and the target's
+  `paramSyms`. That is the walker change that bumps the walker (519 after renumbering).

@@ -2000,6 +2000,8 @@ task test, "Run the test suite":
             "tsymex_0016_k20_probes_child",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).
             "tsymex_0016_w1b_localpragma",
+            # RFC-0016 PRAGMA-1: one pin per pragma-axis cell the allowlist held.
+            "tsymex_0016_pragma1", "tsymex_0016_pragma1_b",
             # RFC-0016 code review: zero-parameter SUTs through every entry point.
             "tsymex_0016_cr_zeroarg",
             # RFC-0016 W1-g: x in a..b / notin lower to bound comparisons (W-31).

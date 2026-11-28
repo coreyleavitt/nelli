@@ -894,7 +894,10 @@ proc emitIRType*(t: IRType): NimNode =
         nnkExprColonExpr.newTree(ident"discName", newLit(ax.discName)),
         nnkExprColonExpr.newTree(ident"discTy",   emitIRType(ax.discTy)),
         nnkExprColonExpr.newTree(ident"arms",     prefix(armsLit, "@")),
-        nnkExprColonExpr.newTree(ident"discTags", prefix(discTagsLit, "@")))
+        nnkExprColonExpr.newTree(ident"discTags", prefix(discTagsLit, "@")),
+        # RFC-0016 PRC-NESTVAR: a nested axis's parent guard.
+        nnkExprColonExpr.newTree(ident"parentAxis", newLit(ax.parentAxis)),
+        nnkExprColonExpr.newTree(ident"parentTags", newLit(ax.parentTags)))
     var plainNamesLit = newTree(nnkBracket)
     for n in t.mvPlainFieldNames: plainNamesLit.add newLit(n)
     var plainTypesLit = newTree(nnkBracket)
@@ -15561,10 +15564,26 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       let objIR = parseExpr(n[0], preamble, ctx)
       let plainIx = lhsCls.ty.mvPlainFieldNames.find(fieldName)
       var isDiscOrPlain = plainIx >= 0
+      var nestedAxis = -1
       if not isDiscOrPlain:
-        for ax in lhsCls.ty.mvAxes:
-          if fieldName == ax.discName: isDiscOrPlain = true; break
-      if isDiscOrPlain:
+        for xi, ax in lhsCls.ty.mvAxes:
+          if fieldName == ax.discName:
+            if ax.isNested: nestedAxis = xi
+            else: isDiscOrPlain = true
+            break
+      if nestedAxis >= 0:
+        # RFC-0016 PRC-NESTVAR: a nested discriminator exists only while
+        # its parent selects the branch it is declared in, so its read is
+        # gated like an arm field of the parent (`isVariantField` over the
+        # parent's tags; the walker binds the nested discriminator).
+        let ax = lhsCls.ty.mvAxes[nestedAxis]
+        let synth = freshSynth(ctx, "vf")
+        let recvIR = liftIndexContainer(objIR, lhsCls.ty, preamble, ctx)
+        preamble.add mkVariantFieldStmt(
+          synth, recvIR, fieldName, ax.discTy, ax.parentTags, siteLoc(n),
+          variantTy = lhsCls.ty)
+        mkVar(synth)
+      elif isDiscOrPlain:
         # Round-6 Bug #2: a PLAIN (shared-across-axes) field can itself
         # carry the scoped-decline placeholder (a disc field never can —
         # always itInt). Same treatment as itVariant's plain-field arm above.
@@ -17291,9 +17310,15 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       var mvFields: seq[seq[IRExpr]]
       var mvOk = true
       for ax in objTyFull.mvAxes:
-        if not byNameMV.hasKey(ax.discName): mvOk = false; break
-        let tagIR = discTagLit(parseExpr(byNameMV[ax.discName], preamble, ctx))
-        if tagIR.kind != iekIntLit: mvOk = false; break
+        # RFC-0016 PRC-NESTVAR: a nested discriminator the constructor does
+        # not name is Nim's default (the branch not selected, or selected
+        # with the discriminator's zero value), as an unnamed field is.
+        let tagIR =
+          if byNameMV.hasKey(ax.discName):
+            discTagLit(parseExpr(byNameMV[ax.discName], preamble, ctx))
+          elif ax.isNested: mkIntLit(0)
+          else: IRExpr(nil)
+        if tagIR == nil or tagIR.kind != iekIntLit: mvOk = false; break
         var found = false
         # RFC-0005 S8u: a literal no explicit arm of this axis names selects
         # its `else` arm, as in the single-case arm above.
@@ -22327,8 +22352,25 @@ proc discReassignStmt(recvName: string; ty: IRType; discName: string;
                                branchGroups(ty.vArms), mode, ty)
     return mkVariantReassignSymbolic(recvName, "", tagIR, branchGroups(ty.vArms),
                                      mode, ty)
-  for ax in ty.mvAxes:
+  for xi, ax in ty.mvAxes:
     if ax.discName == discName:
+      # RFC-0016 PRC-NESTVAR. A nested discriminator is written through its
+      # parent's branch: the write's check is the gated read of it (the
+      # out-of-branch path raises `FieldDefect`, as a field write's does).
+      if ax.isNested:
+        let synth = freshSynth(ctx, "vf")
+        preamble.add mkVariantFieldStmt(
+          synth, mkVar(recvName), ax.discName, ax.discTy, ax.parentTags,
+          siteLoc(rhsNode), write = true, variantTy = ty)
+      # An unchecked branch change of an axis with a nested part leaves the
+      # nested discriminator's bytes undefined in Nim; the walker's outcome
+      # model has no reset for a child axis, so it declines by name.
+      if mode != dwmChecked:
+        for cx in ty.mvAxes:
+          if cx.isNested and cx.parentAxis == xi:
+            return ctx.declineMarker(feUnsupportedStmtKind,
+              "RFC-0016 PRC-NESTVAR: an unchecked write of discriminator `" &
+              discName & "`, which a nested `case` part depends on")
       return mkVariantReassignSymbolic(recvName, ax.discName, tagIR,
                                        branchGroups(ax.arms), mode)
   ctx.declineMarker(feUnsupportedStmtKind,

@@ -426,6 +426,12 @@ type
     disc*:          ref SymVal
     armFields*:     OrderedTable[int, seq[SymVal]]
     armFieldNames*: OrderedTable[int, seq[string]]
+    parentAxis*:    int
+    parentTags*:    seq[int]
+      ## RFC-0016 PRC-NESTVAR. `VariantAxis.parentAxis`/`parentTags` of the
+      ## axis this value's axis was built from: the axis is readable only
+      ## while `mvAxes[parentAxis]`'s discriminator is one of `parentTags`
+      ## (`axisGate`). Empty `parentTags`: a top-level axis.
 
   Env* = OrderedTable[string, SymVal]
 

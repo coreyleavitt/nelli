@@ -2592,10 +2592,21 @@ id = "W-71b"
 table = "5.9"
 title = "a nested `case` object (a `case` part inside a branch of another) declines by name (`feUnsupportedExprKind`, `feUnsupportedParamType`) where Nim's semantics are exact: construction, a field read or write gated by both discriminators"
 home = "Wave 5 PRC-NESTVAR"
-state = "open"
-note = "Open precision, split from W-71 (REC-OBJ, walker 529). Declines, never a wrong verdict; pinned as declines in `tests/tsymex_0016_rec_obj.nim`. The exact model needs a variant axis with a parent discriminator and tag set, so a read emits the parent's `isVariantField` gate before its own (the variant machinery reads `itMultiVariant` and `mvAxes` at about 270 sites, none with a gated axis)."
+state = "closed"
+note = "fixed in the walker (531): the nested `case` part is an axis of the `itMultiVariant` with a parent guard (`VariantAxis.parentAxis`/`parentTags`, mirrored on `VariantAxisSym`); `axisGate` (one place) conjoins each parent discriminator's arm membership (`armMembership`, extracted from `isVariantField`'s arm) with the axis's own, for field reads and writes and for a read of the nested discriminator (an `isVariantField` over the parent's tags). The type bridge flattens nested parts parent-first; the witness emitter renders a nested axis only under its parent's branch. Remaining: W-71c (a nested discriminator write declines `feUnsupportedStmtKind`; an unchecked write of a parent discriminator declines by name; a nested axis read through a ref or ptr declines `feUnsupportedOp`)"
 cells = []
-pins = ["tsymex_0016_rec_obj"]
+pins = ["tsymex_0016_prc_nestvar", "tsymex_0016_rec_obj"]
+evidence = "red: `tsymex_0016_rec_obj`'s five nested shapes pinned declines (`feUnsupportedExprKind`, a parameter `feUnsupportedParamType`). Green (c): `tsymex_0016_prc_nestvar`: construction of each branch path with a read under it, a read of the nested discriminator (named and defaulted), a write to a nested field, the object as a parameter with both discriminators symbolic, a seq element, an object field and three levels deep each `pinExact` sat; a read under the wrong outer branch, of the nested discriminator under the wrong outer branch, under the right outer and wrong inner branch, a write under the wrong inner branch, through a parameter, a seq element, an object field and at the middle and outer level of three each `pinExact` `sxRaised` (`FieldDefect`); `tsymex_0016_rec_obj`'s five shapes now exact"
+
+[[row]]
+id = "W-71c"
+table = "5.9"
+title = "a nested `case` object's remaining declines: a write to the nested discriminator (`v.j = jb`, `feUnsupportedStmtKind`), an unchecked (`uncheckedAssign` or `fieldChecks:off`) write of a discriminator a nested part depends on, and a field of a nested axis read or written through a `ref`/`ptr` (`feUnsupportedOp`)"
+home = "Wave 5 PRC-NESTVAR"
+state = "open"
+note = "Open precision, split from W-71b (PRC-NESTVAR, walker 531). Declines, never a wrong verdict; the discriminator write is pinned in `tests/tsymex_0016_prc_nestvar.nim`. The value model has the gate (`axisGate`); the write path declines before `discReassignStmt`'s nested-axis arm (which already emits the parent-gated check), the parent write needs the child axis reset in `discWriteOutcomes`, and the heap path (`mvAxisView`, one single-axis view per axis) has no twin of the guard."
+cells = []
+pins = ["tsymex_0016_prc_nestvar"]
 
 [[row]]
 id = "W-72"

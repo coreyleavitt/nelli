@@ -2131,7 +2131,8 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
             newAxes[axisIx] = VariantAxisSym(
               discName: oldAxis.discName, disc: newDiscBoxed,
               armFields: o.arms,
-              armFieldNames: oldAxis.armFieldNames)
+              armFieldNames: oldAxis.armFieldNames,
+              parentAxis: oldAxis.parentAxis, parentTags: oldAxis.parentTags)
             let newSV = SymVal(kind: svMultiVariant,
                                mvObjectName: oldSV.mvObjectName,
                                mvAxes: newAxes,
@@ -2389,6 +2390,11 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     var disc: SymVal
     var armFieldsTbl: OrderedTable[int, seq[SymVal]]
     var armFieldNamesTbl: OrderedTable[int, seq[string]]
+    # RFC-0016 PRC-NESTVAR: the parent chain's guard of the owning axis,
+    # and, for a read of a nested discriminator, the value every parent
+    # arm binds (the nested axis's own discriminator).
+    var gate: Option[Z3Bool]
+    var nestedDisc: Option[SymVal]
     case recv.kind
     of svVariant:
       disc            = recv.vDisc[]
@@ -2400,19 +2406,28 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       # unchecked; a checked one tests the discriminator (below).
       if recv.vActive != nil and fieldsUnchecked(): disc = recv.vActive[]
     of svMultiVariant:
-      var found = false
-      for ax in recv.mvAxes:
+      var owningIx = -1
+      for xi, ax in recv.mvAxes:
         for _, names in ax.armFieldNames.pairs:
           if stmt.vfFieldName in names:
-            disc             = ax.disc[]
-            armFieldsTbl     = ax.armFields
-            armFieldNamesTbl = ax.armFieldNames
-            found = true
+            owningIx = xi
             break
-        if found: break
-      doAssert found,
+        if owningIx >= 0: break
+      if owningIx < 0:
+        # RFC-0016 PRC-NESTVAR: a nested discriminator is read through its
+        # parent axis's arms (`vfMatchingTags` are the parent's tags).
+        for xi, ax in recv.mvAxes:
+          if ax.discName == stmt.vfFieldName and ax.parentTags.len > 0:
+            owningIx = ax.parentAxis
+            nestedDisc = some(ax.disc[])
+            break
+      doAssert owningIx >= 0,
         "isVariantField on svMultiVariant: no axis owns field " &
         stmt.vfFieldName
+      disc             = recv.mvAxes[owningIx].disc[]
+      armFieldsTbl     = recv.mvAxes[owningIx].armFields
+      armFieldNamesTbl = recv.mvAxes[owningIx].armFieldNames
+      gate = axisGate(recv, owningIx)
     else:
       # #163 regression fix (post-round-9 gate). A receiver that is
       # NEITHER `svVariant` NOR `svMultiVariant` here is reachable ONLY
@@ -2442,39 +2457,25 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       continue
     # Build the matching-arm equalities + collect each arm's SymVal
     # for the requested field.
-    var armEqs: seq[Z3Bool]
+    var armTags: seq[int]
     var armBindings: seq[(int, SymVal)]
     for tag in stmt.vfMatchingTags:
+      if nestedDisc.isSome:
+        armTags.add tag
+        armBindings.add (tag, nestedDisc.get)
+        continue
       let armNames  = armFieldNamesTbl[tag]
       let fieldIx   = armNames.find(stmt.vfFieldName)
       if fieldIx < 0: continue
-      let armEq =
-        if tag == -1:
-          # Phase 14 cycle A2: else-arm membership is the
-          # conjunction of negations against all non-else arms on
-          # the same axis (ADR-0003 D2).
-          var conj: Z3Bool
-          var seeded = false
-          for otherTag in armFieldsTbl.keys:
-            if otherTag == -1: continue
-            let neg = not variantDiscEq(disc, int64(otherTag))
-            if not seeded: conj = neg; seeded = true
-            else:          conj = conj and neg
-          if not seeded:
-            raise newException(ValueError,  # [raise-audited: category-c: documented parser-invariant (own comment family: parser should not have emitted such an IR)]
-              "isVariantField: else-only variant has no non-else " &
-              "arms to negate against (degenerate; the parser " &
-              "should not have emitted such an IR)")
-          conj
-        else:
-          variantDiscEq(disc, int64(tag))
-      armEqs.add armEq
+      armTags.add tag
       armBindings.add (tag, armFieldsTbl[tag][fieldIx])
-    doAssert armEqs.len > 0,
+    doAssert armTags.len > 0,
       "isVariantField: parser produced an empty matchingTags list"
-    var inArmCond = armEqs[0]
-    for k in 1 ..< armEqs.len:
-      inArmCond = inArmCond or armEqs[k]
+    # Phase 14 cycle A2 (`armMembership`): an else arm's membership is the
+    # conjunction of negations against the axis's explicit arms. RFC-0016
+    # PRC-NESTVAR: a nested axis exists only under its parents' branches.
+    var inArmCond = armMembership(disc, armFieldsTbl, armTags)
+    if gate.isSome: inArmCond = gate.get and inArmCond
     let outOfArmCond = not inArmCond
     # FieldDefect fork — Phase 16 D1a unconditional under `wmExplore`;
     # R14 narrows the `wmFollowConcrete` case — see `maybeForkDefect`'s

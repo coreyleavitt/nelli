@@ -965,23 +965,6 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
   for member in recList:
     if member.kind == nnkRecWhen:
       return tUninterp("__unsupported:" & s, unsupportedRefKey(nameSym))
-  # RFC-0016 REC-OBJ. A `case` part inside a branch of another (`of ka:
-  # case j: J ...`) is a discriminator that exists only while the outer one
-  # selects its branch. The arm model holds each branch's plain fields and
-  # dropped the nested part, so a read of its fields stopped the build ("field
-  # `x` not present in any arm"). The type is unsupported: its use declines
-  # by name (`feUnsupportedParamType`), as an object holding a `when` does.
-  if hasRecCase:
-    for member in recList:
-      if member.kind != nnkRecCase: continue
-      for k in 1 ..< member.len:
-        let body = member[k][member[k].len - 1]
-        if body.kind == nnkRecCase:
-          return tUninterp("__unsupported:" & s, unsupportedRefKey(nameSym))
-        if body.kind == nnkRecList:
-          for armMember in body:
-            if armMember.kind == nnkRecCase:
-              return tUninterp("__unsupported:" & s, unsupportedRefKey(nameSym))
   if hasRecCase:
     # ---- Phase 11 single-axis + Phase 14 multi-axis lowering --
     # Each `nnkRecCase` in `recList` becomes one VariantAxis.
@@ -991,22 +974,20 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
     var axes: seq[VariantAxis]
     var plainFieldNames: seq[string]
     var plainFieldTypes: seq[IRType]
-    for member in recList:
-      case member.kind
-      of nnkIdentDefs:
-        # Plain field group `name1, name2, ..., type, default`.
-        let rawFty = classifyFieldType(member[member.len - 2]).ty  ## R9: ref field → heap ref
-        let fty = scopedDeclineFieldTy(rawFty, member[0], member)  ## Bug #2
-        for j in 0 ..< member.len - 2:
-          plainFieldNames.add fieldNameStr(member[j], j)
-          plainFieldTypes.add fty
-      of nnkRecCase:
+    # RFC-0016 PRC-NESTVAR. A `case` part declared inside a branch of
+    # another (`of ka: case j: J ...`) is an axis of its own whose guard is
+    # the parent axis selecting that branch (`VariantAxis.parentTags`); the
+    # axes are flattened parent-first, so a child's `parentAxis` index is
+    # already assigned when the child is built. It made the type
+    # unsupported before (REC-OBJ): the arm model dropped the nested part.
+    proc addAxis(member: NimNode; parentAxis: int; parentTags: seq[int]) =
         # Parse one recCase into a VariantAxis. The walker reads
         # each axis independently and conjoins per-axis
         # constraints on the same `pcOut` (ADR-0003 D1).
         var discName = ""
         var discTy: IRType = nil
         var arms: seq[VariantArm]
+        var nested: seq[tuple[node: NimNode, tags: seq[int]]]
         let discDef = member[0]
         discName = fieldNameStr(discDef[0], 0)
         discTy = classifyType(discDef[discDef.len - 2]).ty
@@ -1068,7 +1049,10 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
           let bodyMembers = if body.kind == nnkRecList: toSeq(body.children)
                             elif body.kind == nnkIdentDefs: @[body]
                             else: @[]
+          var nestedHere: seq[NimNode]
+          if body.kind == nnkRecCase: nestedHere.add body
           for armMember in bodyMembers:
+            if armMember.kind == nnkRecCase: nestedHere.add armMember
             if armMember.kind != nnkIdentDefs: continue
             let rawFty = classifyFieldType(armMember[armMember.len - 2]).ty  ## R9: ref field → heap ref
             let fty = scopedDeclineFieldTy(rawFty, armMember[0], armMember)  ## Bug #2
@@ -1085,6 +1069,7 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
               fieldTypes: armFieldTypes,
               branchIx: k,   # RFC-0005 S8f
               isElse: true)
+            for nn in nestedHere: nested.add (nn, @[-1])
             continue
           # Emit one arm per tag literal listed in this branch.
           var tags: seq[tuple[name: string, ord: int]]
@@ -1119,6 +1104,9 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
               fieldNames: armFieldNames,
               fieldTypes: armFieldTypes,
               branchIx: k)   # RFC-0005 S8f: tags of one `of` share it
+          var branchOrds: seq[int]
+          for (_, tagOrd) in tags: branchOrds.add tagOrd
+          for nn in nestedHere: nested.add (nn, branchOrds)
         # Phase 14 cycle A2. Snapshot the disc enum's full (name,
         # ordinal) domain — walker uses ords to bound the disc
         # range when an `else:` arm is present; witness emitter
@@ -1129,7 +1117,21 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
           discTags.add (name: eo.name, ord: eo.ordinal)
         axes.add VariantAxis(discName: discName,
                              discTy: discTy, arms: arms,
-                             discTags: discTags)
+                             discTags: discTags,
+                             parentAxis: parentAxis, parentTags: parentTags)
+        let thisIx = axes.len - 1
+        for (nn, tags) in nested: addAxis(nn, thisIx, tags)
+    for member in recList:
+      case member.kind
+      of nnkIdentDefs:
+        # Plain field group `name1, name2, ..., type, default`.
+        let rawFty = classifyFieldType(member[member.len - 2]).ty  ## R9: ref field → heap ref
+        let fty = scopedDeclineFieldTy(rawFty, member[0], member)  ## Bug #2
+        for j in 0 ..< member.len - 2:
+          plainFieldNames.add fieldNameStr(member[j], j)
+          plainFieldTypes.add fty
+      of nnkRecCase:
+        addAxis(member, -1, @[])
       else:
         error("symex Phase 11: unsupported object member shape " &
               $member.kind, member)

@@ -2103,6 +2103,8 @@ task test, "Run the test suite":
             "tsymex_0016_universe",
             # RFC-0016 K2a: the dispatch census (every NimNode case and its else, Survivors(/Degrade( literals, bare skip(, platform arms) against its ratcheted allowlist.
             "tsymex_0016_k2a_census",
+            # RFC-0016 INV-1: the decline inventory (every site that names a SymexErrorKind, mapped to a row, a cell or declines.txt), the HRV harvest (W-48) and the cites of open rows (W-49).
+            "tsymex_0016_inv1_declines",
             # RFC-0016 K9c: no decline assertion without a kind (the census of `check r.status == sxUnknown` blocks that name no SymexErrorKind), ratcheted at its ceiling.
             "tsymex_0016_k9c_census",
             "tsymex_0016_k9cg_unbacked_e",

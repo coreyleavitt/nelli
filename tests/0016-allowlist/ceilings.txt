@@ -12,6 +12,7 @@ census.txt	50
 skipsites.txt	91
 defined.txt	0
 errorkind.txt	1
+declines.txt	2
 ids.txt	50
 linux-host-known-red.txt	0
 magic.txt	0

@@ -40,6 +40,39 @@ suite "RFC-0016 K2c: classifyType reads the named-feature rows":
     check not admitTypeClass(ntyFloat128, tcClassify).admitted
     pinDecline(pf128, cellKey(axTypeClass, "float128"), feUnsupportedParamType)
 
+suite "RFC-0016 TC-1: kinds no parameter can have are never rows":
+  const unwritable = [ntyNone, ntyEmpty, ntyNil, ntyError, ntyForward,
+    ntyInferred, ntyExpr, ntyStmt, ntyVoid, ntyStatic, ntyTypeDesc,
+    ntyAnything, ntyBuiltInTypeClass, ntyUserTypeClass, ntyUserTypeClassInst,
+    ntyCompositeTypeClass, ntyAnd, ntyOr, ntyNot, ntyOrdinal, ntyFromExpr,
+    ntyGenericBody, ntyGenericInvocation, ntyGenericParam, ntyOptDeprecated,
+    ntyUnused0, ntyUnused1, ntyUnused2]
+
+  proc isNever(key: string): bool =
+    for c in typeClassTable.cells:
+      if render(c.cell) == "typeclass:" & key:
+        return not c.admitted and c.intent == iNever
+    false
+
+  test "each is refused at every site and is a `never` row (nrUnobservable)":
+    check unwritable.len == 28
+    for k in unwritable:
+      for site in TypeClassSite:
+        check not admitTypeClass(k, site).admitted
+      pinNever(CellKey(scope: axTypeClass, key: classKey(k)), isNever(classKey(k)),
+               "NimTypeKind " & $k & " is compiler-internal, a generic " &
+               "constraint or a meta kind; classifyType reads a resolved " &
+               "type spelling and a target's formals are instantiated, so " &
+               "no parameter type has it")
+
+  test "STY-06: a signalling-NaN payload is a `never` row (nrUnobservable)":
+    # A payload is bits of a float, not a type; Z3's FP theory has one NaN and
+    # every IEEE operation quiets a signalling one.
+    pinNever(CellKey(scope: axTypeClass, key: "float/sNaNPayload"),
+             isNever("float/sNaNPayload"),
+             "an sNaN loaded as float64 keeps its payload bits only until " &
+             "an arithmetic operation quiets it; the model has one NaN")
+
 suite "RFC-0016 K2c: walker version":
   test "version floor: K2c bumped the walker to 298":
     check parseInt(symexWalkerVersion) >= 298

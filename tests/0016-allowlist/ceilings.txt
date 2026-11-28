@@ -23,7 +23,7 @@ pushexempt.txt	2
 rawhold.txt	315
 rawlife.txt	69
 stdlib.txt	0
-typeclass.txt	29
+typeclass.txt	0
 typeop.txt	7
 rows=scoped	11
 no-producer=marked	16

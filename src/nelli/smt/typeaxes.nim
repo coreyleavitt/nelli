@@ -88,6 +88,23 @@ const
                {ntyString, ntySequence, ntyOpenArray, ntyArray, ntySet,
                 ntyTuple, ntyObject, ntyDistinct, ntyAlias, ntyGenericInst,
                 ntyVar}
+  ## RFC-0016 TC-1. The kinds no parameter type can have: a constraint or
+  ## meta kind (`and`, `or`, `not`, `anything`, `static`, `typeDesc`, the
+  ## type-class kinds, `expr`, `stmt`), a compiler-internal placeholder (`none`,
+  ## `empty`, `nil`, `error`, `forward`, `inferred`, the generic-body kinds,
+  ## `unused0..2`, `optDeprecated`) or a result-only one (`void`). A concrete
+  ## routine is a target, so its formals are instantiated types; a generic one
+  ## is not a target (it is walked only at an instance). `classifyType` also
+  ## reads a type by its resolved spelling, not by `typeKind`, so none of
+  ## these is a spelling it can meet. No program observes the cell: the
+  ## ledger's `nrUnobservable`.
+  neverKinds = {ntyNone, ntyEmpty, ntyNil, ntyError, ntyForward, ntyInferred,
+                ntyExpr, ntyStmt, ntyVoid, ntyStatic, ntyTypeDesc, ntyAnything,
+                ntyBuiltInTypeClass, ntyUserTypeClass, ntyUserTypeClassInst,
+                ntyCompositeTypeClass, ntyAnd, ntyOr, ntyNot, ntyOrdinal,
+                ntyFromExpr, ntyGenericBody, ntyGenericInvocation,
+                ntyGenericParam, ntyOptDeprecated, ntyUnused0, ntyUnused1,
+                ntyUnused2}
   byValueLeaf = {ntyBool, ntyChar, ntyEnum, ntyRange, ntyRef, ntyPtr,
                  ntyPointer, ntyProc, ntyCString} +
                 {ntyInt .. ntyInt64} + {ntyUInt .. ntyUInt64} +
@@ -125,6 +142,12 @@ func classRows(): seq[ClassKey] =
         "STY-06: `c_long_double` is x87 80-bit on x86-64 and 64-bit on " &
         "MSVC and some ARM targets, so its value is the C target's, not Nim's",
         iNever, nrPlatform))
+    elif k in neverKinds:
+      result.add (key, refused[TypeClassSite, TypeClassModel](
+        some(feUnsupportedParamType),
+        "RFC-0016 TC-1: no concrete parameter type has this kind (a " &
+        "compiler-internal, generic-constraint or meta kind), so no program " &
+        "reaches `classifyType` with it", iNever, nrUnobservable))
     else:
       result.add (key, refused[TypeClassSite, TypeClassModel](
         some(feUnsupportedParamType),
@@ -155,7 +178,8 @@ func classRows(): seq[ClassKey] =
   result.add ("float/sNaNPayload",
     refused[TypeClassSite, TypeClassModel](none(SymexErrorKind),
       "STY-06: the IEEE theory has one NaN, so a signalling-NaN payload " &
-      "cannot be represented", iNever, nrTheory))
+      "cannot be represented; the payload bits are unobservable through " &
+      "any IEEE operation, which quiets it (K4c)", iNever, nrUnobservable))
 
 const typeClassTable* = axisTable[TypeClassSite, TypeClassModel](
   axTypeClass, classRows())

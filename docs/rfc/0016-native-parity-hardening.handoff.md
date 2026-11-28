@@ -2452,3 +2452,34 @@ resolved by recommendation; no fork reached Corey.
   fails the call with the named defect; re-exec runs it as a child of the test
   binary and asserts rc 1 and the message), `tsymex_0016_int40_routineglobal`
   and `_reexec`. Walker unchanged.
+
+### 2026-11-28 UNI-1: exercised K8b records evidence pragma and typeop cells (F3 a)
+
+- `tests/tsymex_0016_universe.nim`: `joinUniverse` takes the leg's exercised
+  records (`ex`) and `evidencedByExercise` counts one as evidence for a
+  `modelled` `pragma` or `typeop` cell when its outcome is `exact`, it names
+  the cell and it is from the leg's row. The record already carries native
+  agreement: the generator sets `okExact` only after `pinExactImpl` (through
+  `symexFind` and the native differential) passed, and a native mismatch is
+  `disagree`, a decline `declined`. So the writer is unchanged and the reader
+  keys on `exact` alone; `disagree`, `declined`, `skipped` and another leg's
+  row are no evidence. A declined or never cell is not evidenced by an exact
+  record. Four RED/GREEN unit tests in the UNI-1 suite; the main join passes
+  `loadExercised(pinDirEnv)`.
+- Real records: the nine pragma axis suites and `k8b_axes_typeop`, run on c and
+  cpp into one pin dir each, evidence 130 of 162 `pragma.txt` entries on both
+  rows and all 7 `typeop.txt` entries. `typeop.txt` is empty (ceiling 0).
+  `pragma.txt` is 30 entries (ceiling 30) plus two `rows=` entries
+  (`routine/exportcpp`, `type/importcpp`: cpp-backend only, evidenced on
+  linux-cpp, so `rows=scoped` goes 11 to 13; a platform classification, not
+  owed work).
+- Still without evidence (the axis exercises only exact rows): the 18 declined
+  `local/*` (align bitsize byaddr codegenDecl compileTime deprecated dynlib
+  exportc extern guard header importc nodecl redefine register size threadvar
+  volatile), `param/bycopy|byref|noalias`, `routine/asmNoStackFrame|constructor|
+  emit|importCompilerProc|varargs` (declined: a decline pin per cell is owed,
+  PRAGMA-1), `routine/importcpp` (the cpp suite runs it and the walk declines,
+  `feOpaqueCallUnmodelled`), and `routine/importObjC`, `routine/importjs`,
+  `type/importjs` (no leg builds them). Windows rows were not run here; the
+  axis floor holds each suite to every row, so a Windows red names a suite that
+  skipped there.

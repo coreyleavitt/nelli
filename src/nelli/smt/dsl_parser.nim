@@ -6265,15 +6265,41 @@ proc hasVarFormal(impl: NimNode): bool =
       return true
   false
 
+func formalSymNode(n: NimNode): NimNode =
+  ## RFC-0016 PRAGMA-1. The symbol of a formal's name node: a formal written
+  ## `x {.noalias.}: ptr int` is an `nnkPragmaExpr` around it, and
+  ## `getTypeImpl` / `strVal` of the wrapper has no type (a compile error in
+  ## the walker's own build).
+  if n.kind == nnkPragmaExpr and n.len > 0: n[0] else: n
+
+proc formalDefaultType(id: NimNode; j = 0): NimNode =
+  ## RFC-0016 PRC-DEF (W-36). The type of formal `j` of `id`, an
+  ## `nnkIdentDefs` of a routine declaration, when its written type slot is
+  ## empty (`order = SortOrder.Ascending`, `padding = ' '`,
+  ## `precision: range[-1..32] = 16` keeps its slot): the type the compiler
+  ## gave the formal's symbol, else the default expression's own type. `nil`
+  ## when neither is typed.
+  if id.kind != nnkIdentDefs or id.len < 3: return nil
+  let sym = formalSymNode(id[j])
+  if sym.kind == nnkSym and sym.typeKind != ntyNone:
+    return sym.getTypeInst
+  let dflt = id[^1]
+  if dflt.kind != nnkEmpty and dflt.typeKind != ntyNone:
+    return dflt.getTypeInst
+  nil
+
 proc formalsReadable(impl: NimNode): bool =
   ## RFC-0005 S8cl (item 2). Every formal of the routine declaration `impl`
   ## is an `nnkIdentDefs` with a type, as `parseCalleeImpl` reads them. A hook
-  ## the compiler generates holds an `nnkArgList` (`isGeneratedHook`); the
-  ## instance of a generic can keep a formal typed only by its default
-  ## (`create`'s `size = 1.Positive`).
+  ## the compiler generates holds an `nnkArgList` (`isGeneratedHook`).
+  ## RFC-0016 PRC-DEF (W-36): a formal typed only by its default (`sort`'s
+  ## `order = Ascending`, `align`'s `padding = ' '`) is readable when its
+  ## symbol (or the default) carries the type (`formalDefaultType`).
   let formal = impl.params
   for i in 1 ..< formal.len:
-    if formal[i].kind != nnkIdentDefs or formal[i][^2].kind == nnkEmpty:
+    if formal[i].kind != nnkIdentDefs: return false
+    if formal[i][^2].kind == nnkEmpty and
+       formalDefaultType(formal[i]) == nil:
       return false
   true
 
@@ -9016,13 +9042,6 @@ proc dropVarIndirection(n, f: NimNode): NimNode =
   if n.len == 0: return n
   result = copyNimNode(n)
   for c in n: result.add dropVarIndirection(c, f)
-
-func formalSymNode(n: NimNode): NimNode =
-  ## RFC-0016 PRAGMA-1. The symbol of a formal's name node: a formal written
-  ## `x {.noalias.}: ptr int` is an `nnkPragmaExpr` around it, and
-  ## `getTypeImpl` / `strVal` of the wrapper has no type (a compile error in
-  ## the walker's own build).
-  if n.kind == nnkPragmaExpr and n.len > 0: n[0] else: n
 
 proc ptrFormalShape(callee: NimNode; idx: int; seen: var seq[string];
                     sh: var WriteShape): bool   ## RFC-0016 E3c fwd decl
@@ -26637,19 +26656,14 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
           "routine `" & name & "` is not modelled -- " & facetNote(facet) &
           " -- path degraded to sxUnknown (feUnsupportedOp)", name & "#facet")
     # RFC-0005 S8cl (item 2). A routine whose formals are not `nnkIdentDefs`
-    # (the compiler's generated hooks) cannot be read: it declines, so
-    # `parseCalleeImpl`'s `expectKind` never fails the build on one.
+    # (the compiler's generated hooks), or one with an untyped formal that has
+    # no default to type it (`formalDefaultType`), cannot be read: it
+    # declines, so `parseCalleeImpl`'s `expectKind` never fails the build.
     if not formalsReadable(impl):
-      # RFC-0016 K4c (STY-06): `algorithm.sort` is such a routine (its
-      # `order = Ascending` formal) and a `never` facet of the stdlib axis.
-      let facetKey = stdlibRoutineKey(impl) & "/symbolicLength"
-      let facet =
-        if stdlibAxis.hasRow(facetKey): " -- " & facetNote(facetKey)
-        else: ""
       return ctx.declineCallee(feUnsupportedOp,
         "routine `" & name & "`, whose formals cannot be read (a " &
-        "compiler-generated hook, a formal typed by its default), is not modelled " &
-        "-- path degraded to sxUnknown (feUnsupportedOp)" & facet,
+        "compiler-generated hook), is not modelled " &
+        "-- path degraded to sxUnknown (feUnsupportedOp)",
         name & "#hook")
   # RFC-0016 K3c: the pragma axis. A routine pragma with no row, a parameter
   # pragma the axis declines, or a formal or result type carrying `{.union.}`,
@@ -27089,9 +27103,11 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
       if flatIx < inst.params.len: inst.params[flatIx] else: nil)
     # RFC-0005 S8at: a parameter declared by its default alone, with no
     # instance formal to read (a non-generic callee): its default's type.
-    if tyNode.kind == nnkEmpty and id[id.len - 1].kind != nnkEmpty and
-       id[id.len - 1].typeKind != ntyNone:
-      tyNode = id[id.len - 1].getTypeInst
+    # RFC-0016 PRC-DEF (W-36): the formal's own symbol first (a declared
+    # `range` or `Natural` is not its default literal's `int`).
+    if tyNode.kind == nnkEmpty:
+      let dt = formalDefaultType(id)
+      if dt != nil: tyNode = dt
     let cls = classifyType(tyNode)
     let isVar = tyNode.kind == nnkVarTy
     let base = flatIx

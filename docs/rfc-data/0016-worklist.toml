@@ -2155,9 +2155,21 @@ evidence = "red at e0978927 (probe over the same shapes): an array `==` (int, ne
 id = "W-36"
 table = "5.9"
 title = "formals typed by a default are unreadable: `sort`, `sorted`, `align`, `formatFloat`, `parseHex` (C-06; the `sort` compile stop of CRH-01 is gone at 83c1d304, and it now declines)"
+state = "closed"
+note = "fixed in the walker (522, PRC-DEF): `formalsReadable` declined every routine with a formal typed by its default alone (an empty type slot), and the binding path read the default expression's type (an `int` for a declared `range`); `formalDefaultType` reads the type from the formal's symbol, then the default. User routines with `pad = 'x'`, `k = 5`, `n = 3.Natural`, an enum and a string default are exact, called with and without the default, positional and named. The five stdlib calls the row named now decline for reasons that are not the formal, each pinned: `align`, `alignLeft`, `formatFloat` and `sorted` have no stdlib-axis row (`feUnadmitted`), `sort` declines by its `never` facet (`callDeclines`), `parseHex(s, var int)` instantiates its generic at `var[int]` (`geConceptViolation`). Those reasons are W-36b."
+home = "Wave 5 PRC-DEF (`wip/w5-prcdef`)"
+pins = ["tsymex_0016_prc_def"]
+cells = []
+evidence = "red at 06fc3909 (probe over the same shapes): all of them declined `feUnsupportedOp`, `routine ... whose formals cannot be read (a compiler-generated hook, a formal typed by its default)`, the user shapes included."
+
+[[row]]
+id = "W-36b"
+table = "5.9"
+title = "the stdlib calls W-36 named still decline, each for its own reason: `align`, `alignLeft`, `formatFloat`, `sorted` have no stdlib-axis row (`feUnadmitted`); `sort` has no model (`algorithm.sort/symbolicLength`, HRV-105); `parseHex(s, v)` with a `var int` out-param instantiates the generic `T` at `var[int]` and fails its `SomeInteger` concept (`geConceptViolation`), and `sort`/`sorted` with `system.cmp[int]` declines on the proc value's generic param (`feUnsupportedParamType`)"
 state = "open"
-note = ""
-home = "Wave 4"
+note = "Open precision, split from W-36 (PRC-DEF). Declines, never a wrong verdict. Each is pinned as a decline in `tests/tsymex_0016_prc_def.nim`. The `parseHex` instantiation at `var[int]` is a defect of the generic-instantiation path (a `var T` formal's type argument keeps the `var`), not of the stdlib table; `align`/`alignLeft` bodies also reach a slice assignment (`result[0 .. len(s) - 1] = s`) the walker does not model."
+home = "Wave 5 (after PRC-DEF)"
+pins = ["tsymex_0016_prc_def"]
 cells = []
 
 [[row]]

@@ -2654,3 +2654,31 @@ Closed PRC-04, W-48, W-49 (pins the census; each also names one errorkind cell, 
   (`node has no type`: `ptrFormalShape` read the type of the `nnkPragmaExpr`
   wrapper); `formalSymNode` strips it at the three formal loops and the target's
   `paramSyms`. That is the walker change that bumps the walker (519 after renumbering).
+
+## 2026-11-28 -- PRC-DEF (W-36), walker 519 -> 522 (`wip/w5-prcdef`)
+
+- Closed W-36: a formal declared by its default alone (`pad = 'x'`,
+  `order = SortOrder.Ascending`) has an empty type slot in the routine's
+  formal list. `formalsReadable` declined every routine with one, user
+  routines included (`f1(x, pad = 'x')` was `feUnsupportedOp`, "formals cannot
+  be read"), and the binding path in `parseCalleeImpl` took the default
+  literal's type (an `int` for what is declared `Natural`). `formalDefaultType`
+  (`dsl_parser.nim`, beside `formalSymNode`, which moved up with it) reads the
+  type from the formal's symbol, then from the default; both sites use it.
+- Before/after (walker 519 -> 522), each pinned in
+  `tests/tsymex_0016_prc_def.nim` (`pinFind`, native replay): defaulted
+  char/int/Natural/enum/string formals, with and without the default,
+  positional and named: `feUnsupportedOp` -> exact `sxSat`/`sxUnsat`. Stdlib:
+  `align`, `alignLeft`, `formatFloat`, `sorted` -> `feUnadmitted` (no
+  stdlib-axis row); `sort` -> `feUnsupportedOp` by its `never` facet, now a
+  `callDeclines` entry (it was the unreadable-formal branch's addendum);
+  `parseHex(s, var int)` -> `geConceptViolation` (generic `T` instantiated at
+  `var[int]`); `sort`/`sorted` with `system.cmp[int]` also name
+  `feUnsupportedParamType` on the proc value's generic param. Nothing was
+  admitted that is not exact. The remaining reasons are W-36b (open).
+- Traps: a stdlib routine's decline kind can move when its formals become
+  readable (the reason that was hiding behind the formal appears); run the
+  tests that pin a stdlib decline. `create`'s lifetime pins
+  (`tsymex_rfc0005_s8cl_lifetime*`) name "the hook whose formals cannot be
+  read" and were re-run.
+- Allowlist: W-36 removed from `ids.txt`, ceiling 50 -> 49.

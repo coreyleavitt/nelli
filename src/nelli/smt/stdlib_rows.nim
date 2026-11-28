@@ -209,8 +209,8 @@ const explicitRows: seq[StdlibRow] = @[
   # STY-06: what the walker cannot model of the stdlib, one `never` cell each.
   neverFacet("algorithm.sort/symbolicLength",
     "sorting a symbolic-length sequence has no closed form in the theory " &
-    "(HRV-105); `sort`'s `order = Ascending` formal also declines as a " &
-    "generated hook", nrTheory),
+    "(HRV-105); no `algorithm.sort` call is modelled (`callDeclines`)",
+    nrTheory),
   neverFacet("typedthreads.createThread/concurrency",
     "concurrency inside the SUT: a second thread's interleaving is not a " &
     "path the walker enumerates (HRV-105); `createThread` is a walker fault " &
@@ -371,12 +371,15 @@ proc facetNote*(key: string): string =
   ## (`stdlib:sets.HashSet/iterationOrder: ...`): what a decline appends.
   admitStdlibBody(key, ssFacet).decline[1]
 
-const callDeclines*: array[2, tuple[routine, facet: string]] = [
+const callDeclines*: array[3, tuple[routine, facet: string]] = [
   ## The routines whose CALL declines by a `never` facet's name, before the
   ## body is registered (`ensureProcRegistered`): STY-06's full Unicode case
   ## fold and concurrency. A walked body here would either not end
   ## (`toLower`: a binary search over the case tables) or fault the walker
-  ## (`createThread`, W-19b).
+  ## (`createThread`, W-19b). RFC-0016 PRC-DEF (W-36): `algorithm.sort`, whose
+  ## `order = Ascending` formal was the unreadable formal that used to decline
+  ## it; now readable, the call still has no model and says so by its facet.
+  ("algorithm.sort", "algorithm.sort/symbolicLength"),
   ("unicode.toLower", "unicode.toLower/fullCaseFold"),
   ("typedthreads.createThread", "typedthreads.createThread/concurrency")]
 

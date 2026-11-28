@@ -1869,7 +1869,12 @@ const renderAsChoicesVersion* = "12"
 ##   `x {.noalias.}: ptr T` no longer fails the walker's own build
 ##   (`formalSymNode`). No key bytes change.
 
-const symexWalkerVersion* = "519"
+## - RFC-0016 PRC-DEF (519->522): a routine formal typed only by its default
+##   (`pad = 'x'`, `order = SortOrder.Ascending`) is read from the formal's
+##   symbol, so the call binds and fills the default where it declined
+##   (`feUnsupportedOp`). No key bytes change.
+
+const symexWalkerVersion* = "522"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

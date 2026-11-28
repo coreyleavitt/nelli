@@ -174,12 +174,22 @@ proc formalParamTypes*(fn: NimNode): seq[NimNode] =
       t = nnkBracketExpr.newTree(bindSym"seq", t[1])
     for _ in 0 ..< d.len - 2: result.add t
 
-proc isThreadvarSym(n: NimNode): bool =
-  ## RFC-0005 S8bo. `n` is the symbol of a `{.threadvar.}` variable.
+proc varImpl(n: NimNode): NimNode =
+  ## RFC-0016 W-15. The definition of the variable `n`, or nil when the
+  ## compiler cannot give one. A caller treats nil as unknown, never as "no":
+  ## a variable whose pragmas cannot be read may be a thread variable or a C
+  ## variable, so the footprint is opened (fail closed). Probing every
+  ## `nskVar`/`nskLet` shape the scan reaches (module, tuple-unpacked,
+  ## macro- and template-injected, threadvar, compileTime, importc, generic
+  ## instance locals and `{.global.}`s) found `getImpl` total on them, so the
+  ## nil arm is the fail-closed default, not a path a known program takes.
+  try: n.getImpl
+  except CatchableError: nil
+
+proc isThreadvarSym(n, impl: NimNode): bool =
+  ## RFC-0005 S8bo. `n` is the symbol of a `{.threadvar.}` variable; `impl`
+  ## is `varImpl(n)`, not nil.
   if n.kind != nnkSym or symKind(n) != nskVar: return false
-  let impl =
-    try: n.getImpl
-    except CatchableError: return false
   if impl.kind != nnkIdentDefs or impl.len < 1 or
      impl[0].kind != nnkPragmaExpr or impl[0].len < 2:
     return false
@@ -300,11 +310,9 @@ proc typeMayHaveHook(t: NimNode; seen: var seq[string]): bool =
     # program type this scan cannot see.
     return true
 
-proc isImportedVar(n: NimNode): bool =
-  ## RFC-0005 S8ct. `n` is a C variable, as opposed to storage of this program.
-  let impl =
-    try: n.getImpl
-    except CatchableError: return false
+proc isImportedVar(impl: NimNode): bool =
+  ## RFC-0005 S8ct. `impl` (`varImpl` of a symbol, not nil) defines a C
+  ## variable, as opposed to storage of this program.
   if impl.kind != nnkIdentDefs or impl.len < 1 or
      impl[0].kind != nnkPragmaExpr or impl[0].len < 2:
     return false
@@ -336,10 +344,13 @@ proc scanFootprint(n: NimNode; user: bool; owner: string; selfKey: string;
       # A stdlib `let` cannot change, and its module has initialised by the time
       # a child reaches the call site. A stdlib thread variable is the child's
       # own, as it would be any new thread's.
-      if symKind(n) in {nskVar, nskLet} and isThreadvarSym(n):
+      let impl = if symKind(n) in {nskVar, nskLet}: varImpl(n) else: nil
+      if symKind(n) in {nskVar, nskLet} and impl.isNil:
+        acc.markOpen("`" & n.strVal & "`, whose definition cannot be read")
+      elif symKind(n) in {nskVar, nskLet} and isThreadvarSym(n, impl):
         if user: acc.globals.add n
       elif symKind(n) in {nskVar, nskLet} and isModuleGlobal(n):
-        if isImportedVar(n):
+        if isImportedVar(impl):
           # A C variable holds what no marshalling can see. The stdlib's are the
           # C library's (`stdout`), which the child has its own of.
           if user: acc.markOpen("`" & n.strVal & "`, a C variable")

@@ -50,7 +50,6 @@ W-50	K5a	no cell or pin names it yet; the row's home names this slice
 W-53	K5a	no cell or pin names it yet; the row's home names this slice
 W-55	K9b	no cell or pin names it yet; the row's home names this slice
 W-61	K9d-0	no cell or pin names it yet; the row's home names this slice
-W-15	K2a	no cell or pin names it yet; the row's home names this slice
 W-34	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 W-35	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 W-36	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do

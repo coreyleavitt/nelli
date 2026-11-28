@@ -2243,3 +2243,5 @@ resolved by recommendation; no fork reached Corey.
   compiler.
 - Next: land on `main`, tag v0.11.0, then publish the toolchain once Actions
   is restored and re-run CI on the API path.
+
+- **2026-11-27: W-15 closed (fail closed by construction).** `varImpl` (`src/nelli/smt/replay_footprint.nim`) returns nil when `getImpl` raises, and `scanFootprint` opens the footprint on nil instead of reading the symbol as a plain, replayable variable. Probing every `nskVar`/`nskLet` shape the scan reaches found `getImpl` total on them, so no program reaches the arm: no verdict moves and the walker stays at 508. Pins: `tsymex_rfc0005_s8bo_replay` (thread variables) and `tsymex_rfc0005_s8ct_isolation_b` (C variables). `ids.txt` ceiling 70 to 69.

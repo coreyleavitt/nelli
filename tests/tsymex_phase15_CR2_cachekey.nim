@@ -1532,8 +1532,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## a trusted block's callee extracted as the trust reads it; a pragma
     ## key's call shapes are the compiler's. RFC-0016 REPLAY-3 (508->509):
     ## a replay ended by memory exhaustion under `-d:useMalloc` and one whose
-    ## host set a Ctrl-C hook are run-dependent.
-    check symexWalkerVersion == "509"
+    ## host set a Ctrl-C hook are run-dependent. RFC-0016 WF-1 (509->510):
+    ## a variant-field read off a declined constructor binds its receiver.
+    check symexWalkerVersion == "510"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

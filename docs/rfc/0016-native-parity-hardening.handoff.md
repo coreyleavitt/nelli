@@ -2331,3 +2331,28 @@ resolved by recommendation; no fork reached Corey.
   `ekZ3MemoryError`, `ekZ3SolverError`, `feEnumOrdinalUnresolved`,
   `seVariantFieldOnDeclinedCtor`, `weBreakOutsideLoop`,
   `weInternalWalkerFault`. The work list has no K9c row to close.
+
+### 2026-11-27 WF-1: a read off a declined constructor is a decline, not a walker fault
+
+- Defect (found by K9C-b's probes): `TwoAxis(axis1: x, axis2: kbP).a1 == 7`, an
+  arm-specific field read applied to a multi-case constructor with a symbolic
+  discriminant (declined, `feUnsupportedExprKind`), ended in
+  `weInternalWalkerFault: lowerLeafInExpr expected side-effect-free container
+  expr; got iekZeroValue` (`walk_expr.nim`). The same read after
+  `let v = TwoAxis(...)` was already a clean decline.
+- Root cause: the declined constructor returns `unsupportedFieldPlaceholder`
+  (an `iekZeroValue`, with its taint statement in the preamble); the
+  `itVariant` and `itMultiVariant` field-read arms of `parseExpr`
+  (`dsl_parser.nim`, the two `mkVariantFieldStmt` sites) passed the receiver
+  expression to `isVariantField` unbound, and `runtime.nim` lowers that
+  receiver through `lowerLeafInExpr`, which admits only a variable or a field
+  chain. `isIndex` receivers already go through `liftIndexContainer` for this
+  reason. Both sites now do: the receiver is bound to a `let` first, so the
+  placeholder is lowered as any `let` value and the constructor's taint ends
+  the run. `lowerLeafInExpr`'s assertion is unchanged (it is the guard).
+- Walker 509 to 510. `tests/tsymex_0016_wf1_declined_ctor_read.nim` pins, via
+  `symexFind`, the arm read (both axes), the discriminant read, the bound
+  form, an array and a seq index into the declined constructor, and a call
+  argument (read in the callee), each `feUnsupportedExprKind`; a non-variant
+  constructor with an unbacked field declines `seUnsupportedTableKeyType`
+  (never reached the fault). The CR2 exact pin is updated.

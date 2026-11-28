@@ -1802,7 +1802,16 @@ const renderAsChoicesVersion* = "12"
 ##   unstored decline, on a `-d:useMalloc` build or a re-exec path with the
 ##   hook set. No key bytes change.
 
-const symexWalkerVersion* = "509"
+## - RFC-0016 WF-1 (509->510): an arm-specific field read taken straight off a
+##   declined variant constructor (`T(axis1: x, ...).a1`) bound its receiver,
+##   the declined constructor's zero-value placeholder, into an
+##   `isVariantField` statement that lowers it as a leaf; it ended in
+##   `weInternalWalkerFault`. The receiver is bound to a `let` first, so the
+##   run ends in the constructor's `feUnsupportedExprKind` decline. A
+##   verdict moves from a fault (`sxUnknown`) to a classified `sxUnknown`.
+##   No key bytes change.
+
+const symexWalkerVersion* = "510"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

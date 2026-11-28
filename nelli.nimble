@@ -2024,6 +2024,8 @@ task test, "Run the test suite":
             "tsymex_0016_k9c_kinds_b",
             # RFC-0016 K9c-c: pins for the fe/ge/he error kinds.
             "tsymex_0016_k9c_kinds_c",
+            # RFC-0016 WF-1: a read taken off a declined constructor declines, never a walker fault.
+            "tsymex_0016_wf1_declined_ctor_read",
             "tsymex_0016_w1d2_wraps",
             # RFC-0016 W1-d2c: a routine under `push overflowChecks: on` in a checks-off build raises OverflowDefect (per-routine ArithScope).
             "tsymex_0016_w1d2c_pushon",

@@ -67,7 +67,7 @@ proc s8dRealBool(b: bool) =
   if b and not b:
     symexTarget("s8d_real_bool")
 
-proc s8dRealOption(o: Option[int]) =
+proc s8dRealOption(o: Option[ref int]) =
   if o.isSome:
     symexTarget("s8d_real_option")
 
@@ -101,7 +101,8 @@ suite "RFC-0005 S8d -- a user type named like a stdlib type head is not the stdl
   test "user generic `Option`: a user generic object, never options.Option's model":
     ## RFC-0005 S8bn (item 8) classifies a user generic object instance, so
     ## this real hit is sxSat (it was the recorded user-generic decline);
-    ## `options.Option` below stays declined (no model exists for it).
+    ## `options.Option` of a pointer type below stays declined (PRC-GEN: of a
+    ## value type it is walked).
     let r = symexFind(s8dOption, tLabel("s8d_option"))
     dump(r.errors)
     check r.status == sxSat
@@ -179,7 +180,7 @@ suite "RFC-0005 S8d -- controls: the stdlib type heads keep their models":
     dump(r.errors)
     check r.status == sxUnsat
 
-  test "options.Option stays the recorded decline":
+  test "options.Option of a ref stays the recorded decline":
     let r = symexFind(s8dRealOption, tLabel("s8d_real_option"))
     dump(r.errors)
     check r.status == sxUnknown

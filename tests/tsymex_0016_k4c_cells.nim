@@ -17,7 +17,7 @@ import nelli/smt/admission
 import nelli/smt/stdlib_rows
 import ./s8cu_helpers
 
-proc sOpt(o: Option[int]) =
+proc sOpt(o: Option[ref int]) =
   if o.isSome: symexTarget("hit")
 proc sOT(o: OrderedTable[int, int]) =
   if o.len == 1: symexTarget("hit")
@@ -54,14 +54,14 @@ template declined(sut: untyped; cell: static string; kind: SymexErrorKind) =
     pinDecline(sut, c, kind, needle = render(c))
 
 suite "K4c W-47: stdlib generic objects are rows":
-  declined(sOpt, "options.Option", feUnsupportedParamType)
+  declined(sOpt, "options.Option/pointerT", feUnsupportedParamType)
   declined(sOT, "tables.OrderedTable", feUnsupportedParamType)
   declined(sCT, "tables.CountTable", feUnsupportedParamType)
   declined(sDq, "deques.Deque", feUnsupportedParamType)
 
   test "a declined row names a kind and is open work (iModel)":
     for c in stdlibAxis.cells:
-      if render(c.cell) in ["stdlib:options.Option", "stdlib:deques.Deque"]:
+      if render(c.cell) in ["stdlib:options.Option/pointerT", "stdlib:deques.Deque"]:
         check not c.admitted
         check c.intent == iModel
 

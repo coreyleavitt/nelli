@@ -76,6 +76,13 @@ func unsignedOp(key, note: string): StdlibRow =
                                           note,
                                           elsewhere = some(feUnsupportedOp)))
 
+func walkedAndNamed(key, note: string): StdlibRow =
+  ## A routine walked by its body whose type-argument call is also lowered by
+  ## name (`none(T)`: its argument is a type, which a body walk cannot bind).
+  (key, modelled[StdlibSite, StdlibBody](
+    StdlibBody(exercises: {}, deltaKnown: true), {ssBodyWalk, ssNameCall},
+    note, elsewhere = some(feUnsupportedOp)))
+
 func declinedType(key, note: string): StdlibRow =
   (key, refused[StdlibSite, StdlibBody](some(feUnsupportedParamType), note))
 
@@ -216,11 +223,34 @@ const explicitRows: seq[StdlibRow] = @[
     "`%.*e`, `%.*g`) into a buffer: a foreign call whose output is the C " &
     "library's, not modelled")),
 
+  # PRC-GEN (PRC-42). `std/options.Option` for a value type is the object
+  # `(val: T, has: bool)`; its routines are walked by their bodies. The ledger
+  # holds `some`, `get`, `isSome`, `isNone`; the rows below add the rest of
+  # the surface the pins exercise, and `none`, whose type argument is
+  # lowered by name.
+  walkedAndNamed("options.none",
+    "options.nim:144: `Option[T]()`, the zero pair (`has` false); the " &
+    "typedesc form is lowered by name (`zeroValueForType`), the generic " &
+    "form walked"),
+  walked("options.option",
+    "options.nim:104: `Option[T](has: true, val: val)` for a value type", {}),
+  walked("options.==",
+    "options.nim: both none, or both some with equal values; a `none`'s " &
+    "`val` is not compared", {}),
+
+
   # W-47 (B-11, HRV-62). The stdlib generic objects the type bridge declines,
   # by row instead of by the bare catch-all. Open precision (`iModel`).
-  declinedType("options.Option",
-    "a stdlib generic object: its fields are not read (`userGenericObjectImpl` " &
-    "refuses a stdlib declaration)"),
+  (key: "options.Option", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
+    {ssType},
+    "`Option[T]` of a value type is the object `(val: T, has: bool)`, read " &
+    "as a user generic object (`userGenericObjectImpl`) and walked by " &
+    "`options`' own bodies",
+    elsewhere = some(feUnsupportedParamType))),
+  declinedType("options.Option/pointerT",
+    "an `Option` of a pointer type (`ref`, `ptr`, `pointer`, `proc`): Nim " &
+    "stores `none` as `nil` in a one-field object (`when T is SomePointer`), " &
+    "not the `(val, has)` pair a value type's `Option` is, which is walked"),
   declinedType("tables.OrderedTable",
     "a stdlib generic object: its hash-table layout is not modelled"),
   declinedType("tables.CountTable",

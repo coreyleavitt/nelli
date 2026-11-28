@@ -10998,9 +10998,16 @@ proc typeCopiedByValue(ty: NimNode; depth = 0): bool =
       if impl.len < 3 or impl[0].kind != nnkEmpty or impl[1].kind != nnkEmpty:
         return false
       if impl[2].kind == nnkEmpty: return true
-      for f in impl[2]:
-        if f.kind != nnkIdentDefs or not typeCopiedByValue(f[^2], depth + 1):
-          return false
+      # RFC-0016 PRC-GEN: a `when` part of an instance (`Option[T]`'s) comes
+      # back as a RecList inside the RecList; its fields are fields.
+      var stack = @[impl[2]]
+      while stack.len > 0:
+        let l = stack.pop
+        for f in l:
+          if f.kind == nnkRecList: stack.add f
+          elif f.kind != nnkIdentDefs or
+               not typeCopiedByValue(f[^2], depth + 1):
+            return false
       true
     of nnkTupleTy, nnkTupleConstr:
       for f in impl:
@@ -11027,8 +11034,13 @@ proc typeHoldsRef(ty: NimNode; depth = 0): bool =
     case impl.kind
     of nnkObjectTy:
       if impl.len < 3 or impl[2].kind == nnkEmpty: return impl.len < 3
-      for f in impl[2]:
-        if f.kind != nnkIdentDefs or typeHoldsRef(f[^2], depth + 1): return true
+      var stack = @[impl[2]]   # RFC-0016 PRC-GEN: a `when` part's RecList
+      while stack.len > 0:
+        let l = stack.pop
+        for f in l:
+          if f.kind == nnkRecList: stack.add f
+          elif f.kind != nnkIdentDefs or typeHoldsRef(f[^2], depth + 1):
+            return true
       false
     of nnkTupleTy, nnkTupleConstr:
       for f in impl:
@@ -11354,6 +11366,16 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
   # as the actual's location (`addrTakenArrayFormal`), not a copy; an actual
   # it cannot be passed so declines at the call (`arrayFormalActualDecline`).
   if addrTakenArrayFormal(impl, k): return ""
+  # RFC-0016 PRC-GEN: `std/options.get` of a by-value PARAMETER of a copied
+  # type holding no reference. The parameter is this frame's own copy, nothing
+  # writes a parameter, and `get`'s body (`self.val` behind a defect) writes
+  # nothing and stores no address, so its `lent` view is read before anything
+  # else runs. Any other `lent` routine keeps the decline.
+  if isOptionsDecl(calleeSym) and bare.kind == nnkSym and
+     symKind(bare) == nskParam and bare.typeKind != ntyVar and
+     typeCopiedByValue(bare.getTypeInst) and
+     not typeHoldsRef(bare.getTypeInst):
+    return ""
   # RFC-0016 INT-89: the address of a view call nothing reads through
   # (`addrOnly`, `#viewaddr`) holds no memory past the call.
   if not addrOnly and typeIsLent(impl[3][0]): return "a `lent` result"
@@ -14947,6 +14969,12 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       # after `f`'s write (see `isEagerIR`).
       let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)
       return mkBitSet(op, @[l, r], setTy)
+    # RFC-0016 PRC-GEN (PRC-42): `std/options`' own `==` on two `Option`s:
+    # both none, or both some with equal values. It is not system's field
+    # loop (a `none`'s `val` is not compared), so its body is walked.
+    if n.len == 3 and n[0].kind == nnkSym and n[0].strVal == "==" and
+       isOptionsDecl(n[0]):
+      return parseRoutineCallExpr(n, n[0], preamble, ctx)
     # RFC-0016 PRC-34: system's generic `==` on two tuples or two plain
     # objects (`!=` reaches here as `not ==`) is `for a, b in fields(x, y):
     # if a != b: return false`. Over fields whose types are atoms
@@ -15840,6 +15868,14 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     if n.len == 2 and isBuiltinNamed(calleeSym, ["len"]) and
        n[1].typeKind != ntyNone and classifyType(n[1]).ty.kind == itArray:
       return mkIntLit(int64(classifyType(n[1]).ty.size))
+    # RFC-0016 PRC-GEN (PRC-42): `none(T)` (options.nim:144) is
+    # `Option[T]()`: the zero of the `(val, has)` pair, `has` false. Its
+    # argument is a type, which a body walk cannot bind.
+    if calleeSym.strVal == "none" and n.len == 2 and
+       n[1].typeKind == ntyTypeDesc and isOptionsDecl(calleeSym) and
+       admitStdlibBody("options.none", ssNameCall).admitted:
+      let z = zeroValueForType(classifyType(n).ty)
+      if z != nil: return z
     # RFC-0005 S8at: `zeroDefault(T)` -- what the compiler fills an omitted
     # field of an object constructor with (Nim 2, e.g. the injected
     # `bv: BV(kind: 0, a: zeroDefault(int))` of `BVH(n: n)`) -- and

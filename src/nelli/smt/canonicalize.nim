@@ -1927,7 +1927,15 @@ const renderAsChoicesVersion* = "12"
 ##   `alignLeft` are walked by body; `system.cmp` on strings and
 ##   `strutils.formatFloat` decline by name. No key bytes change.
 
-const symexWalkerVersion* = "532"
+## - RFC-0016 PRC-GEN (532->535; 533 and 534 are other lanes'): `std/options.
+##   Option[T]` for a value type is the object `(val, has)` and is walked by
+##   `options`' own bodies (`some`, `none`, `isSome`, `isNone`, `get`,
+##   `get(default)`, `==`); `get` of a `none` raises UnpackDefect; an
+##   `Option` of a pointer type declines by name. `none(T)` is lowered by
+##   name; a by-value parameter's `lent` view is its own copy. No key bytes
+##   change.
+
+const symexWalkerVersion* = "535"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

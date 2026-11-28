@@ -270,6 +270,12 @@ const stdlibSnippets = @[
   sn("strutils.align", "len(align(\"ab\", 3 + (t and 3)))"),
   sn("strutils.alignLeft",
      "len(alignLeft(\"ab\", 3 + (t and 3), '.')) + ord(alignLeft(\"ab\", 4)[3] == ' ')"),
+  # PRC-GEN (PRC-42): `std/options` (imported by the stdlib suites)
+  sn("options.Option", "(if V_o.isSome: V_o.get else: u)",
+     "let V_o = (if t > 0: some(t) else: none(int))"),
+  sn("options.none", "ord(none(int).isNone) + t"),
+  sn("options.option", "option(t).get"),
+  sn("options.==", "ord(some(t) == some(u)) + ord(some(t) == none(int))"),
   sn("system.%%", "t %% 5"),
   sn("system.*%", "t *% u"),
   sn("system.+%", "t +% u"),

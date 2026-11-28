@@ -1383,12 +1383,28 @@ proc genericParamArg(n: NimNode): int =
     if a.name == nm: return i
   -1
 
+proc isOptionsDecl*(sym: NimNode): bool =
+  ## RFC-0016 PRC-GEN (PRC-42). `sym` is declared in `std/options`, by its
+  ## file (a user module named `options` is not).
+  sym.kind == nnkSym and isStdlibDecl(sym) and
+    sym.getImpl.lineInfoObj.filename.replace('\\', '/').endsWith("/options.nim")
+
+proc isStdlibOption(head: NimNode): bool =
+  ## `head` is `std/options.Option`, by symbol (a user type of the name is a
+  ## user generic, not this).
+  head.kind == nnkSym and head.symKind == nskType and head.strVal == "Option" and
+    isOptionsDecl(head)
+
 proc userGenericObjectImpl(head: NimNode): NimNode =
   ## RFC-0005 S8bn (item 8). The `TypeDef` of a user generic object type
   ## (`type G[T] = object ...` / `ref object ...` / `ptr object ...`), or
   ## nil. RFC-0005 S8bw (item 3): one with a `case` part too.
-  if head.kind != nnkSym or head.symKind != nskType or isStdlibDecl(head):
-    return nil
+  if head.kind != nnkSym or head.symKind != nskType: return nil
+  # RFC-0016 PRC-GEN (PRC-42). `std/options.Option` is the one stdlib
+  # generic object read as a user one: its `when T is SomePointer` part is
+  # chosen by `classifyGenericInstance` (`isStdlibOption`).
+  let stdOpt = isStdlibOption(head)
+  if isStdlibDecl(head) and not stdOpt: return nil
   let impl = head.getImpl
   if impl.kind != nnkTypeDef or impl.len < 3 or
      impl[1].kind != nnkGenericParams: return nil
@@ -1397,7 +1413,8 @@ proc userGenericObjectImpl(head: NimNode): NimNode =
   if u.kind != nnkObjectTy or u.len < 3: return nil
   if u[2].kind == nnkRecList:
     for d in u[2]:
-      if d.kind notin {nnkIdentDefs, nnkRecCase}: return nil
+      if d.kind notin {nnkIdentDefs, nnkRecCase} and
+         not (stdOpt and d.kind == nnkRecWhen): return nil
   impl
 
 proc genericParamNames(impl: NimNode): seq[string] =
@@ -1477,7 +1494,22 @@ proc classifyGenericInstance(head, impl: NimNode;
         variant = classifyObjectRecordFields(head, u[2],
                                              isRefWrapped = wrap != nnkEmpty)
         break
-  if variant == nil and u[2].kind == nnkRecList:
+  if variant == nil and isStdlibOption(head):
+    # `Option[T]` is `(val: T, has: bool)` for a value type. For a pointer
+    # type (`ref`, `ptr`, `pointer`, `proc`) Nim stores `none` as `nil` in a
+    # one-field object: not this layout, so it declines by name.
+    let at = args[0].ty
+    if at.kind in {itRef, itPtr} or
+       (at.kind == itUninterp and at.uninterpName.startsWith("__closure")):
+      discard genericFrames.pop()
+      discard genericInProgress.pop()
+      let a = admitStdlibBody("options.Option/pointerT", ssType,
+                              absent = some(feUnsupportedParamType))
+      return unranged(tUninterp("__unsupported:" & spelling &
+        (if a.admitted: "" else: " [" & a.decline[1] & "]")))
+    names = @["val", "has"]
+    fields = @[at, tBool()]
+  elif variant == nil and u[2].kind == nnkRecList:
     for d in u[2]:
       let tn = d[d.len - 2]
       let k = genericParamArg(tn)

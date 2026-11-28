@@ -1766,9 +1766,10 @@ proc retBindEq*(retSym, retVal: SymVal): Z3Bool =
   ## `isReturn` arm). This is a *binding*, not a user-facing `==`, so it
   ## must be SOUND on every reachable return value — in particular it must
   ## NOT prune a path that returns `NaN`. Floats therefore use a structural
-  ## equality (`(a == b) or (both NaN)`) rather than the bare IEEE `==`
+  ## equality (SMT `=`, one NaN value) rather than the bare IEEE `==`
   ## (which is `false` for `NaN == NaN` and would kill a NaN-returning
-  ## path). Int/bool/string keep their native structural equality. This is
+  ## path, and `true` for `+0.0 == -0.0`, which left the sign of a returned
+  ## zero free: RFC-0016 W-37b). Int/bool/string keep their native structural equality. This is
   ## what lets a value-returning generic instantiated at `float64`/`string`
   ## flow its result into the caller (G3 centerpiece: the float bridge
   ## reached THROUGH a generic call, not just at a top-level float param).
@@ -1831,9 +1832,11 @@ proc retBindEq*(retSym, retVal: SymVal): Z3Bool =
   of svBV32: retSym.bv32 == retVal.bv32
   of svBV64: retSym.bv64 == retVal.bv64
   of svFloat32:
-    (retSym.fp32 == retVal.fp32) or (isNaN(retSym.fp32) and isNaN(retVal.fp32))
+    wrap[Z3Bool](retSym.fp32.ctx, checkedEq(retSym.fp32.ctx,
+      retSym.fp32.raw, retVal.fp32.raw))
   of svFloat64:
-    (retSym.fp64 == retVal.fp64) or (isNaN(retSym.fp64) and isNaN(retVal.fp64))
+    wrap[Z3Bool](retSym.fp64.ctx, checkedEq(retSym.fp64.ctx,
+      retSym.fp64.raw, retVal.fp64.raw))
   of svString: retSym.str == retVal.str
   of svSeq:
     ## Round-6 Bug #2 (scoped decline): reached recursively from the

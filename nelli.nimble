@@ -2079,6 +2079,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc_ctr_b",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.
             "tsymex_0016_alias_var",
+            # RFC-0016 NEGZERO (W-37b): the sign of a float zero across a call.
+            "tsymex_0016_negzero",
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.
             "tsymex_0016_prc43_libpath",
             # RFC-0016 PRC-45: the =dup sink positions PRC-44 left declining (except/finally, parameters, containers, cursor inference).

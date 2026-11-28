@@ -2745,3 +2745,13 @@ PRC-CTR's `strutils.intToStr` row raised the stdlib-body axis to 34 admitted row
   `==` (a precision loss).
 - Tests: `tests/tsymex_0016_alias_var.nim` (registered), walker pin 525 in
   `tsymex_phase15_CR2_cachekey`.
+
+### 2026-11-28: Wave 5 NEGZERO (W-37b: the sign of a float zero across a routine call), walker 526, renumbered from 525 at merge (`wip/w5-negzero`)
+
+Closed W-37b. Root cause: a routine call's result is a fresh symbol (`retSym`) bound to the value the callee returns by `retBindEq` (`lower_expr.nim`, the `svFloat32`/`svFloat64` arms), and the float arms bound with the IEEE `==` (`(a == b) or (both NaN)`). Under IEEE `==`, `+0.0 == -0.0`, so the binding left the sign of a returned zero free to the solver: `1.0 / idf(0.0) < 0.0` was sxSat. The NaN disjunct had been added for the same binding's other IEEE gap (`NaN == NaN` is false); the zero gap was the sibling. The fix binds by SMT `=` (`checkedEq`, which Z3 reads on a float sort as identity: one NaN value, `+0.0` and `-0.0` distinct), so both gaps close with no disjunct.
+
+Probe through `symexFind` first (c), against the native run: `idf(0.0)`, a literal `litf()`, `result = 0.0`, `return x`, a float32 return, a returned tuple and object field, a symbolic zero through the call (`a == 0.0`, `1.0/a >= 0.0`, `1.0/idf(a) < 0.0`) and `classify` were wrong (sxSat); a `var` out-parameter, a template and a local `let m = 0.0` were already exact (they bind by substitution, not by `retBindEq`). Every float in a returned tuple, object, array or seq reaches the same leaf arm (`retBindEq` recurses; a seq's data array already bound by `checkedEq`), so one site covers them; each is pinned.
+
+Sites checked and left: `svLeafEq` (`lower_expr.nim`, tuple/array/seq-element `==`) keeps IEEE `==` on floats because it is the user-visible `==` (natively `@[0.0] == @[-0.0]`, `(0.0, 1) == (-0.0, 1)` are true); argument binding is direct substitution (no equation); `iteSV` merges are Z3 `ite` over the exact values.
+
+Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`result`/`return`/literal/nested/conditional, `classify`, `copySign`, float32, tuple/object/array/seq, `var` out-param, symbolic zero both signs, NaN and a nonzero value still crossing, `max(@[a, 0.0])`); two sign-of-zero pins added to `tsymex_0016_prc_ctr_a` (`maxFZero`, `maxFZeroPos`). Walker 524 -> 525 (floor pin, `tsymex_phase15_CR2_cachekey` exact pin). No ids.txt or cell change; no ceiling moved.

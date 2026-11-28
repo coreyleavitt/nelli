@@ -43,6 +43,10 @@ proc maxFNan(a: float) =
   if max(@[a, 2.0]) == 2.0 and a != a: symexTarget("hit")
 proc maxFNanFirst(a: float) =
   if max(@[2.0, a]) == 2.0 and a != a: symexTarget("hit")
+proc maxFZero(a: float) =
+  if a < 0.0 and 1.0 / max(@[a, 0.0]) < 0.0: symexTarget("hit")
+proc maxFZeroPos(a: float) =
+  if a < 0.0 and 1.0 / max(@[a, 0.0]) > 0.0: symexTarget("hit")
 proc minC(s: seq[char]) =
   if s.len > 0 and min(s) == 'c': symexTarget("hit")
 proc maxC(s: seq[char]) =
@@ -118,6 +122,9 @@ suite "PRC-CTR: min/max(openArray), low/high of a seq or array":
     check pinFind(minF, tLabel("hit")).status == sxSat
     check pinFind(maxF, tLabel("hit")).status == sxSat
     check pinFind(minFNan, tLabel("hit")).status == sxUnsat
+    # the sign of the zero that came back through the call (W-37b)
+    check pinFind(maxFZero, tLabel("hit")).status == sxUnsat
+    check pinFind(maxFZeroPos, tLabel("hit")).status == sxSat
     check pinFind(minFNanFirst, tLabel("hit")).status == sxSat
     check pinFind(maxFNan, tLabel("hit")).status == sxUnsat
     check pinFind(maxFNanFirst, tLabel("hit")).status == sxSat

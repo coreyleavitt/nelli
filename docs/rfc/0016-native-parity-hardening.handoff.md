@@ -2243,3 +2243,16 @@ resolved by recommendation; no fork reached Corey.
   compiler.
 - Next: land on `main`, tag v0.11.0, then publish the toolchain once Actions
   is restored and re-run CI on the API path.
+
+## 2026-11-27: AUD-02 closed by structure (branch `wip/w5-aud02`, walker unchanged at 508)
+
+- The plan's defect is stale. `SymexSettings.arithChecks` left in K10d, so
+  "zero check off, overflow on" cannot be written: `emits(acDivByZero)` and
+  `emits(acOverflow)` both read `regime == rgChecked` (`arith_regime.nim:265`),
+  and the unchecked regime sends a zero divisor to the trap sink
+  (`lower_expr.nim:3546`, S8aa). Nim has no independent switch either: the C
+  code generator emits the zero check under `overflowChecks`. There is
+  nothing to refuse, so no refusal was added and the walker did not change.
+- Pins already in place: `d1_regime_helpers` F-3,
+  `tsymex_0016_checksoff`, `tsymex_rfc0005_s8aa_remainder`.
+- Row AUD-02 closed, its `ids.txt` line removed, `ids.txt` ceiling 70 to 69.

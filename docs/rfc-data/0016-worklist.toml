@@ -1798,9 +1798,10 @@ id = "AUD-02"
 table = "5.8d"
 title = "`acDivByZero` off with `acOverflow` on leaves the continuation unconstrained at a zero divisor. A nelli setting with no Nim counterpart (Nim's zero check rides on `overflowChecks`); a witness relying on it would trap on replay, which S8ct's child contains"
 class = "unclear (policy); not worse than `main`"
-state = "open"
-note = ""
+state = "closed"
+note = ": by structure, not by a refusal. `SymexSettings.arithChecks` was removed in K10d, so the combination (zero check off, overflow on) cannot be expressed: `emits(acDivByZero)` and `emits(acOverflow)` both read `regime == rgChecked` (`arith_regime.nim:265`), and the unchecked regime sends a zero divisor to the trap sink (`lower_expr.nim:3546`, S8aa), never an unconstrained continuation. Pinned by `d1_regime_helpers` F-3 (`emits(acDivByZero) == (regime == rgChecked)`), `tsymex_0016_checksoff`, and `tsymex_rfc0005_s8aa_remainder`. Nim has no independent switch: the C code generator emits the zero check under `overflowChecks`"
 source = "S8aa"
+pins = ["tsymex_rfc0005_s8aa_remainder"]
 cells = []
 
 [[row]]

@@ -2654,3 +2654,31 @@ Closed PRC-04, W-48, W-49 (pins the census; each also names one errorkind cell, 
   (`node has no type`: `ptrFormalShape` read the type of the `nnkPragmaExpr`
   wrapper); `formalSymNode` strips it at the three formal loops and the target's
   `paramSyms`. That is the walker change that bumps the walker (519 after renumbering).
+
+## 2026-11-28 -- FIX-R: four Wave 5 follow-ups (walker unchanged, 519)
+
+- K2a census red: the two `else: false` arms of `seqAliasRisk` (`n/a`: a kind
+  holding no seq compared by `==`) and `isFreshOperand` (`fail-closed`: a name,
+  field or element read may share, so it is not fresh) now carry their K2F-4
+  tags. Eight platform sites (int22, int40, pragma1_b x3, replay3 x3) are in
+  `skipsites.txt` with a class and reason; its ceiling rose 91 -> 99 (new sites,
+  the section 8.2 rule). Latent, not changed here: `seqAliasRisk`'s object arm
+  reads `IdentDefs` only, so a variant (`nnkRecCase`) field or an inherited
+  parent's fields are not inspected; handling them would decline more and bump
+  the walker.
+- `rows=scoped` 12 -> 11: `pragmaCompiler` (pragmaaxes.nim) generalises
+  `pragmaBackend` to a C compiler; the universe test's `rowCompiler` (msvc for
+  the msvc row, gcc for the rest) feeds `unbuildableOn`. `asmNoStackFrame` is
+  gcc-only: Nim's `genProcAux` (compiler/cgen.nim ~1274) emits
+  `__declspec(naked)` for vcc, and cl.exe rejects naked on x64 (C4235; the
+  Microsoft claim is not re-verified here, no Windows host). The scoped line in
+  `pragma.txt` is gone.
+- `local/bitsize`, `local/size`, `local/redefine`, `routine/emit` are no
+  longer `never nrPlatform` cells; `tsymex_0016_pragma1` pins that the compiler
+  rejects each. The field-pragma `neverField` rows carry the same `nrPlatform`
+  wording and were not touched.
+- INF-06 (open, 5.5) owns `ekZ3Error` (cell `errorkind:ekZ3Error`). An open
+  row naming the cell makes the INV-1 census call a `declines.txt` line
+  redundant, so the two lines were removed (ceiling 2 -> 0) rather than
+  repointed; `errorkind.txt` points at INF-06. PRC-04's title now reads 380
+  sites, 82 kinds.

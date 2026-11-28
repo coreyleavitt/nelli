@@ -4366,7 +4366,7 @@ proc seqAliasRisk(ty: NimNode; depth = 0): bool =
     false
   of nnkVarTy, nnkDistinctTy:
     impl.len >= 1 and seqAliasRisk(impl[0], depth + 1)
-  else: false
+  else: false  # k2: n/a: a kind that holds no seq compared by `==` (ref, ptr, enum, set, proc, an atom); false is "no risk" and the caller takes the exact path
 
 proc isFreshOperand(n: NimNode): bool =
   ## RFC-0016 PRC-STR-a2. `n` evaluates to a value no other live name
@@ -4400,7 +4400,7 @@ proc isFreshOperand(n: NimNode): bool =
     not (rt.kind == nnkVarTy or
          (rt.kind == nnkBracketExpr and rt.len > 0 and rt[0].kind == nnkSym and
           rt[0].strVal in ["lent", "var"]))
-  else: false
+  else: false  # k2: fail-closed: false: a name, field or element read may share a payload, so the caller treats it as not fresh and declines
 
 proc inSystemComparisons(n: NimNode): bool =
   ## `n` was written in system's own `==` (an instance the walker compiled

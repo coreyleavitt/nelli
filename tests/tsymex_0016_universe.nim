@@ -364,13 +364,26 @@ func rowBackend(legRow: string): string =
   of "": (when defined(cpp): "cpp" else: "c")
   else: "c"
 
+func rowCompiler(legRow: string): string =
+  ## The C compiler family a build row compiles with: msvc for the `msvc` row,
+  ## gcc for the others (mingw is gcc). "" (no row named) is the family this
+  ## test binary was built with.
+  case legRow
+  of "msvc": "msvc"
+  of "": (when defined(vcc): "msvc" else: "gcc")
+  else: "gcc"
+
 func unbuildableOn(c: UCell; legRow: string): bool =
   ## UNI-1: a pragma only one backend can build is no cell of a row on another
   ## backend (classified, not allowlisted): `exportcpp` is a cell of
-  ## `linux-cpp` alone, and `importObjC` / `importjs` of no row.
+  ## `linux-cpp` alone, and `importObjC` / `importjs` of no row. The same for
+  ## a C compiler (`pragmaCompiler`): `asmNoStackFrame` is no cell of `msvc`.
   if scopeOf(c.key) != "pragma": return false
-  let b = pragmaBackend(c.key[c.key.rfind('/') + 1 .. ^1])
-  b.len > 0 and b != rowBackend(legRow)
+  let name = c.key[c.key.rfind('/') + 1 .. ^1]
+  let b = pragmaBackend(name)
+  let cc = pragmaCompiler(name)
+  (b.len > 0 and b != rowBackend(legRow)) or
+    (cc.len > 0 and cc != rowCompiler(legRow))
 
 func evidencedByExercise(u: UCell; ex: seq[ExercisedRecord];
                          legRow = ""): bool =
@@ -1459,6 +1472,16 @@ suite "RFC-0016 UNI-1: an exact exercised record evidences a pragma or typeop ce
               filterIt(key in it).len == 0
       check c.unbuildableOn("linux-c") and not c.unbuildableOn("linux-cpp")
       check namesCell(joinUniverse(universe, @[], allowFor(@[]), "linux-cpp"), c)
+
+  test "RED: asmNoStackFrame is not in the msvc row's universe but is in linux-c's":
+    let c = universe.filterIt(it.key == "pragma:routine/asmNoStackFrame")[0]
+    check c.unbuildableOn("msvc")
+    check not c.unbuildableOn("linux-c")
+    check not c.unbuildableOn("linux-cpp")
+    check not c.unbuildableOn("mingw")
+    check joinUniverse(universe, @[], allowFor(@[]), "msvc").
+            filterIt(c.key in it).len == 0
+    check namesCell(joinUniverse(universe, @[], allowFor(@[]), "linux-c"), c)
 
   test "RED: an objc or js pragma cell is in no row's universe":
     for key in ["pragma:routine/importObjC", "pragma:routine/importjs",

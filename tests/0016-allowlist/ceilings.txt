@@ -9,10 +9,10 @@ ceiling-offenders-cpp.txt	782
 ceiling-offenders-msvc.txt	422
 ceiling-offenders-z3-4.13.4.txt	743
 census.txt	50
-skipsites.txt	91
+skipsites.txt	99
 defined.txt	0
 errorkind.txt	1
-declines.txt	2
+declines.txt	0
 ids.txt	50
 linux-host-known-red.txt	0
 magic.txt	0

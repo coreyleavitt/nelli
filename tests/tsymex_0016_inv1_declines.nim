@@ -476,8 +476,10 @@ suite "RFC-0016 INV-1: the decline census (the tree)":
       if errorTypeKind(t).len > 0: check errorTypeKind(t) in kinds
 
   test "declines.txt is classified debt: every line names a row, with the ceiling lowered with it":
-    check allow.len == 2
-    for a in allow: check a.key.endsWith(":ekZ3Error")
+    check allow.len == 0
+    # the `ekZ3Error` backstop sites are homed by the open row INF-06 that
+    # names the cell (a `declines.txt` line for them would be redundant)
+    check homes.rowOf.getOrDefault("ekZ3Error") == "INF-06"
 
   test "W-48: every HRV id of the research files is named by a row":
     var research = initHashSet[string]()

@@ -87,18 +87,6 @@ func neverField(names: openArray[string]; why: string): seq[PragmaKey] =
                                        some(feUnsupportedOp), why, iNever,
                                        nrPlatform)
 
-func neverLocal(names: openArray[string]; why: string): seq[PragmaKey] =
-  ## A local pragma the toolchain refuses: a `never` cell (`nrPlatform`).
-  refusedEach[PragmaSite, PragmaModel](placeKey(ppLocal) & "/", names,
-                                       some(feLocalPragma), why, iNever,
-                                       nrPlatform)
-
-func neverRoutine(names: openArray[string]; why: string): seq[PragmaKey] =
-  ## A routine pragma the toolchain refuses: a `never` cell (`nrPlatform`).
-  refusedEach[PragmaSite, PragmaModel](placeKey(ppRoutine) & "/", names,
-                                       some(feUnsupportedOp), why, iNever,
-                                       nrPlatform)
-
 func pragmaRows(): seq[PragmaKey] =
   # --- the local list (W1-b) ------------------------------------------------
   result.add read(ppLocal, ["noinit"],
@@ -136,10 +124,9 @@ func pragmaRows(): seq[PragmaKey] =
     "model does not represent: a format of C text (`codegenDecl`), a " &
     "per-thread or foreign symbol (`threadvar`, `importc`, `exportc`, " &
     "`extern`, `nodecl`, `header`, `dynlib`)")
-  result.add neverLocal(["bitsize", "size", "redefine"],
-    "Nim rejects it on a local (`invalid pragma`, `tsymex_0016_pragma1_b`), " &
-    "so no program carries it; the row stays a decline if a toolchain " &
-    "accepts it")
+  # `bitsize`, `size`, `redefine` on a local and `emit` on a routine are not
+  # rows: Nim rejects each (a field or type pragma, a statement pragma), so no
+  # program carries it and it is no cell (`tsymex_0016_pragma1`)
   # --- the routine list -------------------------------------------------------
   result.add inert(ppRoutine,
     ["inline", "noinline", "noSideEffect", "sideEffect", "gcsafe", "benign",
@@ -195,9 +182,6 @@ func pragmaRows(): seq[PragmaKey] =
     "changes the routine's generated C/C++ (its declaration, a C++ " &
     "constructor, a frameless assembler body, C varargs), which the walk " &
     "does not read")
-  result.add neverRoutine(["emit"],
-    "Nim rejects it on a routine (`invalid pragma`: `emit` is a statement " &
-    "pragma, `tsymex_0016_pragma1_b`), so no program carries it there")
   result.add declined(ppRoutine, ["importCompilerProc"], feUnsupportedOp,
     "a body supplied by the compiler's runtime, not by the declaration: an " &
     "empty body walked would answer the zero default")
@@ -278,6 +262,19 @@ func pragmaBackend*(name: string): string =
   of "exportcpp", "importcpp", "constructor": "cpp"
   of "importObjC": "objc"
   of "importjs", "exportJs": "js"
+  else: ""
+
+func pragmaCompiler*(name: string): string =
+  ## The one C compiler family that can build a program using the pragma, ""
+  ## when every compiler can ("gcc" is the family of the gcc and mingw rows,
+  ## "msvc" that of the msvc row). A cell of such a name is not a cell of a
+  ## row on another compiler, as `pragmaBackend` does for a backend.
+  ## `asmNoStackFrame` sets `sfPure`, which `genProcAux` (compiler/cgen.nim)
+  ## emits as `__declspec(naked)` for a C compiler with declspec (vcc), and
+  ## cl.exe does not accept `naked` on x64 (warning/error C4235), so no vcc
+  ## build carries it; gcc gets `__attribute__((naked))`.
+  case name
+  of "asmNoStackFrame": "gcc"
   else: ""
 
 func canonicalKey(place: PragmaPlace; name: string): string =

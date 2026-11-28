@@ -11,30 +11,17 @@ errorkind:ekZ3MemoryError	K9c	no pinDecline asserts this kind; K9c finds each ki
 errorkind:ekZ3SolverError	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:feConvDomainExcluded	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:feConvFloatToIntUndefined	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:feDefectExcluded	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:feEnumOrdinalUnresolved	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:feExtractionFailed	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:feFloatWidth	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:feHostUnadmitted	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:feOpaqueEffectHavoc	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:feReplayCrashed	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:feReplayDeclined	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:feReplayRefuted	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:feReplayTimedOut	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:feTransparentArgNotInert	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:feTransparentResultUsed	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:geConceptViolation	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:geDistinctBarrier	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:geDistinctBijectivitySkipped	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:geInstantiationCapped	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:geUnresolvedGeneric	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:geVtableDispatch	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:heFreshnessCapExceeded	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:heNewFieldZeroUnsupported	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:hePtrArith	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:hePtrFamily	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:heUnsafeCast	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:heUnsupportedPointeeRead	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:heUnsupportedVarRef	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:seByteIndexUnsupported	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:seBytesLengthTooLarge	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]

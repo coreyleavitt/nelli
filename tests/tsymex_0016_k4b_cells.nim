@@ -173,8 +173,12 @@ proc sDestroy(a: int) =
   `=destroy`(s)
   if a == 5: symexTarget("hit")
 proc sParseBigFloat(a: int) =
+  # RFC-0016 W5 (PBF): the `openArray[char]` overload is the magic; a string
+  # actual picks `parseBiggestFloat(s: string, ..., start = 0)`, a stdlib
+  # wrapper with no row, which declines as `feUnadmitted` before the magic.
   var f = 0.0
-  let n = parseBiggestFloat("1.5", f)
+  let cs = ['1', '.', '5']
+  let n = parseBiggestFloat(cs, f)
   if n == 3 and a == 5: symexTarget("hit")
 proc sProcCall(k: int) =
   let r = procCall(k4Id(k))

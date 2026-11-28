@@ -6434,6 +6434,16 @@ proc isBodilessForeign(calleeSym: NimNode): bool =
     if hasSymexPragma(calleeSym, name): return true
   false
 
+proc foreignOpaqueCall(calleeSym: NimNode): bool =
+  ## RFC-0016 W5 (PBF). `isBodilessForeign`, except a system magic with a
+  ## `var` parameter that the magic axis declines at `msProcRegister`
+  ## (`parseBiggestFloat`, importc'd): `ensureProcRegistered` declines it by the
+  ## row's name and kind, and the opaque-call fallback must not pre-empt that
+  ## gate. The call-site arms read this; the K6b scan keeps `isBodilessForeign`.
+  if not isBodilessForeign(calleeSym): return false
+  let vm = calleeVarMagic(calleeSym)
+  not (vm.isSome and not vm.get.admitted)
+
 type BorrowInfo = object
   ## Phase 15 G5. Classification of an operator symbol as a `{.borrow.}` shim.
   isBorrow*:        bool
@@ -13729,7 +13739,7 @@ proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
   # one is walked, not blacked out. Only the pragma / foreign arms apply to it.
   if (opaModel.kind == smkOpaqueEffectful and not userCallee) or
      hasSymexOpaquePragma(calleeSym) or
-     hasSymexTransparentPragma(calleeSym) or isBodilessForeign(calleeSym):
+     hasSymexTransparentPragma(calleeSym) or foreignOpaqueCall(calleeSym):
     # #163 review R10: the callee over-claimed `{.symexTransparent.}` on
     # the OTHER route from R7's (`isInertOpaqueCall` gate, statement
     # position, above) — its RESULT IS USED, here in expression position.
@@ -22789,7 +22799,7 @@ proc parseRoutineCallStmt(n, calleeSym: NimNode, preamble: var seq[IRStmt],
     let argIRs = parseOrderedArgs(n, 1, preamble, ctx)
     mkOpaqueCall(calleeName, "", argIRs, tBool(), unscanned, false)
   elif (m.kind == smkOpaqueEffectful and not userCallee) or
-       hasSymexOpaquePragma(calleeSym) or isBodilessForeign(calleeSym):
+       hasSymexOpaquePragma(calleeSym) or foreignOpaqueCall(calleeSym):
     # RFC-0005 S8c: the name catalog is stdlib names; a same-named user
     # routine is walked (the final arm), only its pragmas can black it out.
     # RFC-0005 S8b: a bodiless foreign callee joins this arm (see
@@ -26825,7 +26835,7 @@ proc parseStmtInner(n: NimNode,
         let m = getStdlibModelFor(calleeName, itBool)  ## kind ignored
         if userCallee or hasSymexTransparentPragma(calleeSym) or
            m.kind == smkOpaqueEffectful or hasSymexOpaquePragma(calleeSym) or
-           isBodilessForeign(calleeSym):
+           foreignOpaqueCall(calleeSym):
           parseRoutineCallStmt(n, calleeSym, preamble, ctx)
         # #145 mutations recognised by name + receiver kind.
         elif recv1 != nil and recv1.kind == nnkSym:

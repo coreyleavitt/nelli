@@ -2001,8 +2001,13 @@ const renderAsChoicesVersion* = "12"
 ##   `s[i]`) names that location where it is used as a `var` actual or the
 ##   receiver of `inc`, `dec`, `swap` or an assignment, its by-value actuals
 ##   bound once in order. Each declined before. No key bytes change.
+## - RFC-0016 W5 PBF (542->545): a call to a system magic with a `var`
+##   parameter that the magic axis declines (`parseBiggestFloat`'s
+##   `openArray[char]` overload, importc'd) records the row's `feUnsupportedOp`
+##   at `ensureProcRegistered`, where it recorded `feOpaqueCallUnmodelled`
+##   through the foreign-import opaque arm first. No key bytes change.
 
-const symexWalkerVersion* = "542"
+const symexWalkerVersion* = "545"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

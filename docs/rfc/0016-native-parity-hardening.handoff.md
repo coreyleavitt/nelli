@@ -3116,3 +3116,10 @@ Soundness gap left by PRC-HEAPA part 1. `dealloc(p)` was the exact no-op when no
 - Pins: `tests/tsymex_0016_prc_call1.nim` suite "PRC-36", `pinFind` on c and cpp. Walker 544: floor pin, `CR2_cachekey` exact pin, lineage comment.
 - Open: PRC-52, the stdlib spellings (`t["a"]`, `mgetOrPut`) and a var-returning call through a proc value (`closureCallIR`), still decline and stay pinned by `s8cq_varret`. Not probed: a var-returning call as the receiver of `setLen`/`move`/`new`/`reset`, or at the root of a field path (`vr(o).f`, handled by `resolveVarCalls` but not pinned).
 - Trap: the typed actual of a `var` formal is the call itself (type `var T`), not `HiddenAddr(HiddenDeref(call))`; the rewritten actual is a fresh untyped `HiddenAddr` (`argTys` for it is nil, which `orderOperands` tolerates).
+
+## 2026-11-28 - W5 PBF (k4b_cells ParseBiggestFloat pin) - `wip/w5-pbf`, walker 545
+
+- Regression from PRC-DEF (7d5a5bde): the pin's SUT passed a `string`, which resolves to the stdlib wrapper `parseBiggestFloat(s: string, number: var BiggestFloat, start = 0)`. Its `start = 0` formal used to fail `formalsReadable` (`feUnsupportedOp`); now readable, the wrapper reaches stdlib admission and declines `feUnadmitted` (no row). The magic row was never what decided.
+- Second fault, behind it: a direct call of the importc'd magic (`openArray[char]` overload) took the foreign-import opaque arm (`isBodilessForeign`) and recorded `feOpaqueCallUnmodelled`, before `ensureProcRegistered`'s `varMagic` gate. Fix: `foreignOpaqueCall` (`dsl_parser.nim`, before `BorrowInfo`) is `isBodilessForeign` minus a `var`-formal magic the axis declines; the three call-site arms read it, the K6b `opaqueRoutine` scan keeps `isBodilessForeign`. The declined row now decides by name and kind.
+- `sParseBigFloat` in `tsymex_0016_k4b_cells.nim` now calls the `openArray[char]` overload, so the pin exercises the magic. Walker 545 (recorded error kind changes): lineage comment and `CR2_cachekey` exact pin.
+- Trap: a `string` actual to `parseBiggestFloat`/`parseFloat` never reaches the magic; it declines at the wrapper (`feUnadmitted`, no stdlib row).

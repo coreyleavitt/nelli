@@ -154,6 +154,27 @@ const explicitRows: seq[StdlibRow] = @[
     "unrolled per field in the instance; each field's `==` is its own call " &
     "with its own row, and the body itself does no arithmetic", {}),
 
+  # PRC-STR-b (W-34). system's generic `$` of a seq, array, set, tuple and
+  # object is ordinary code (`collectionToString`, `addQuoted`, `fields`
+  # unrolled per field in the instance), walked as a routine so the text is
+  # the native one. Strings are appended and `len` is read: no arithmetic
+  # check of its own; each element's `$` is its own call with its own row.
+  walked("dollars.$",
+    "dollars.nim:119..147: `collectionToString` and the tuple `$` append " &
+    "`addQuoted` of each element to a string; no arithmetic", {}),
+  walked("dollars.collectionToString",
+    "dollars.nim:100: the `{`/`@[`/`[` prefix, each element through " &
+    "`addQuoted` separated by \", \", then the suffix; the element loop's " &
+    "index steps are the only signed arithmetic", ovf),
+  walked("system.addQuoted",
+    "system.nim:2704: a string element is quoted and escaped byte by byte " &
+    "(`addEscapedChar`'s printable range, `\\x` and two hex digits for the " &
+    "rest), a char the same between single quotes, any other `T` through " &
+    "its `$`; the byte loop's index steps are the signed arithmetic", ovf),
+  walked("objectdollar.$",
+    "objectdollar.nim:5: `$` of an object, `fields` unrolled per field in " &
+    "the instance, each field through `addQuoted`", {}),
+
   # PRC-CTR (W-38). `intToStr` (strutils.nim:1136): `$abs(x)`, then `'0' &
   # result` up to `minchars` characters and a leading '-'. The only check it
   # can trip is `overflowChecks` (`abs(low(int))`); strutils pushes no

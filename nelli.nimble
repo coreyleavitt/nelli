@@ -2076,6 +2076,9 @@ task test, "Run the test suite":
             "tsymex_0016_prc_str_eq",
             # RFC-0016 PRC-STR-a2 (W-35): payload aliasing under seq `==`.
             "tsymex_0016_prc_str_eqalias",
+            # RFC-0016 PRC-STR-b (W-34): `$` of seq, array, tuple, object, set, cstring.
+            "tsymex_0016_prc_str_dollar",
+            "tsymex_0016_prc_str_dollar_decl",
             # RFC-0016 PRC-CTR (W-37, W-38): min/max(openArray), low/high of a
             # seq, `&` with a char, add(char), intToStr.
             "tsymex_0016_prc_ctr_a",

@@ -176,7 +176,7 @@ let idom = sampled([0, 1, 3, 4])
 
 suite "PRC-HEAPA part 1: a typed raw-heap allocation is a zeroed cell":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 538
+    check parseInt(symexWalkerVersion) >= 535
   test "PRC-15: a case object in a heap cell reached through a global":
     check pinExact(g1, objCell, domain = idom).status == sxSat
     check pinExact(g2, objCell, target = tRaisedExn("FieldDefect"), domain = idom).status == sxRaised

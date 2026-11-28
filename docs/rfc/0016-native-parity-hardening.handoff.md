@@ -2257,3 +2257,40 @@ resolved by recommendation; no fork reached Corey.
 - Pins already in place: `d1_regime_helpers` F-3,
   `tsymex_0016_checksoff`, `tsymex_rfc0005_s8aa_remainder`.
 - Row AUD-02 closed, its `ids.txt` line removed, `ids.txt` ceiling 70 to 69.
+
+## 2026-11-27: HANG-1 blocked, the premise is wrong (branch `wip/w5-hang1`, walker unchanged at 508)
+
+- W-22 and CRH-08 are not non-terminating walks and "no budget bites" is
+  false. Measured on `cmpIgnoreStyle(a, "abc")` under `pinSettingsConst`
+  (c backend, Z3 5.1.0): the run ends after 11 min 5 s as `sxUnknown` with
+  `beSolverUndef` (the 600 s solver stall backstop, INT-57) plus
+  `beBudgetExhausted` (`maxLoopUnwind=5`). `walkRLimit` (1e9 units) would
+  end it too, at about 1e9 / 1.0M units per second, past 15 min.
+- Where the time goes (alarm-sampled stacks, 200 samples: 131 in
+  `Z3_solver_check`, 42 in `Z3_mk_context_rc`; per-check timing over a 60 s
+  run: 2291 checks, 37 s in solves, 64 checks of 0.3 to 1.8 s each ending
+  `zsUnknown` at 125,000 units). Every slow check is a
+  `loopArmInfeasible` / `refuteStatus` prune query whose path condition
+  carries a symbolic character through `str.at`, `str.to_code`,
+  `int_to_bv 8`, `bvule`, `bvadd` (what `toLowerAscii` lowers to). Such a
+  query burns Z3 time without ticking `rlimit` (about 0.1M units/s against
+  the walker's calibration of about 4M units/s, `lower_expr.nim` walker
+  charge comment), so K7's `walkUnitsSpent` charges them one tenth to one
+  fortieth of their wall time.
+- The path set also grows about 20x per outer unroll (the outer
+  `while true` shows 1, 23 active paths at iterations 0, 1; the nested
+  skip-underscore loops fork per prefix), with no state merging, so even a
+  correctly charged walk is minutes at the default `walkRLimit`.
+- So the fix is not "charge the stdlib-body loop": the loop is already
+  charged. Candidates, each a design decision (none taken here):
+  (a) charge an exhausted (`zsUnknown`) own-context check at a wall-time
+  faithful rate, which moves every heavy suite's `walkRLimit` ceiling and
+  needs a sweep against a baseline; (b) lower the prune checks' rlimit or
+  skip them after a run of unknowns (precision trade, `defaultLoopPruneRLimit`);
+  (c) encode `toLowerAscii`/char comparisons without the str-to-BV bridge
+  (the STR precision slices); (d) pin the two as `pinDecline` under a
+  deliberately small `walkRLimit` setting so the budget machinery, not the
+  default, is what is pinned. (d) is cheap and honest but does not fix the
+  cost at defaults; (a)+(c) is the root.
+- No test or source changed; rows W-22 and CRH-08 stay open with the finding
+  recorded in their evidence. Instrumentation was reverted.

@@ -1035,7 +1035,7 @@ title = "The `cmpIgnoreStyle` hang"
 state = "open"
 note = ""
 source = "PND-12; S8cu (resumed 2026-11-02)"
-evidence = "no `main` column yet; S8cu is producing the three-way table. **K2-0 probe (2026-11-08): reproduces.** `if cmpIgnoreStyle(a, \"abc\") == 0` over a string parameter: `symexFind` is still running after 25 s in a child process (the marker file shows it entered the walk; a control walk finishes in under a second). Native terminates. Pinned in `tests/tsymex_0016_k20_probes_child.nim` (child re-execution with its own budget)."
+evidence = "no `main` column yet; S8cu is producing the three-way table. **K2-0 probe (2026-11-08): reproduces.** `if cmpIgnoreStyle(a, \"abc\") == 0` over a string parameter: `symexFind` is still running after 25 s in a child process (the marker file shows it entered the walk; a control walk finishes in under a second). Native terminates. Pinned in `tests/tsymex_0016_k20_probes_child.nim` (child re-execution with its own budget). **HANG-1 (2026-11-27): not a non-terminating walk.** Run under `pinSettingsConst` the `cmpIgnoreStyle` walk ends at the 600 s stall backstop with `sxUnknown` (`beSolverUndef` stall + `beBudgetExhausted` maxLoopUnwind), about 11 min. The cost is Z3 time the K7 units under-charge: loop-arm prune checks over `str.to_code`/`int_to_bv`/`bvule` (toLowerAscii on a symbolic char) end `zsUnknown` after 125k units yet take 0.3 to 1.8 s each (about 0.1M units/s against the 4M units/s the walker charge is calibrated to); the paths grow about 20x per outer iteration (23 active at iteration 1)."
 cells = []
 pins = ["tsymex_0016_k20_probes_child"]
 
@@ -1963,7 +1963,7 @@ id = "W-22"
 table = "5.9"
 title = "`parseBool` with `len 4` hangs"
 state = "open"
-note = "K2-0 (2026-11-08) reproduces: the walk is still running after 25 s (child process, marker file shows it entered `symexFind`); pinned in `tests/tsymex_0016_k20_probes_child.nim` (CRH-08 hangs the same way)."
+note = "K2-0 (2026-11-08) reproduces: the walk is still running after 25 s (child process, marker file shows it entered `symexFind`); pinned in `tests/tsymex_0016_k20_probes_child.nim` (CRH-08 hangs the same way). **HANG-1 (2026-11-27): not a non-terminating walk.** Run under `pinSettingsConst` the the walk walk ends at the 600 s stall backstop with `sxUnknown` (`beSolverUndef` stall + `beBudgetExhausted` maxLoopUnwind), about 11 min. The cost is Z3 time the K7 units under-charge: loop-arm prune checks over `str.to_code`/`int_to_bv`/`bvule` (toLowerAscii on a symbolic char) end `zsUnknown` after 125k units yet take 0.3 to 1.8 s each (about 0.1M units/s against the 4M units/s the walker charge is calibrated to); the paths grow about 20x per outer iteration (23 active at iteration 1)."
 slice = "K2-0"
 home = "K2-0 (with CRH-09)"
 cells = []

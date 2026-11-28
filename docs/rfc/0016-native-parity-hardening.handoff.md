@@ -2258,6 +2258,71 @@ resolved by recommendation; no fork reached Corey.
   `tsymex_0016_checksoff`, `tsymex_rfc0005_s8aa_remainder`.
 - Row AUD-02 closed, its `ids.txt` line removed, `ids.txt` ceiling 70 to 69.
 
+## 2026-11-27: HANG-1 blocked, the premise is wrong (branch `wip/w5-hang1`, walker unchanged at 508)
+
+- W-22 and CRH-08 are not non-terminating walks and "no budget bites" is
+  false. Measured on `cmpIgnoreStyle(a, "abc")` under `pinSettingsConst`
+  (c backend, Z3 5.1.0): the run ends after 11 min 5 s as `sxUnknown` with
+  `beSolverUndef` (the 600 s solver stall backstop, INT-57) plus
+  `beBudgetExhausted` (`maxLoopUnwind=5`). `walkRLimit` (1e9 units) would
+  end it too, at about 1e9 / 1.0M units per second, past 15 min.
+- Where the time goes (alarm-sampled stacks, 200 samples: 131 in
+  `Z3_solver_check`, 42 in `Z3_mk_context_rc`; per-check timing over a 60 s
+  run: 2291 checks, 37 s in solves, 64 checks of 0.3 to 1.8 s each ending
+  `zsUnknown` at 125,000 units). Every slow check is a
+  `loopArmInfeasible` / `refuteStatus` prune query whose path condition
+  carries a symbolic character through `str.at`, `str.to_code`,
+  `int_to_bv 8`, `bvule`, `bvadd` (what `toLowerAscii` lowers to). Such a
+  query burns Z3 time without ticking `rlimit` (about 0.1M units/s against
+  the walker's calibration of about 4M units/s, `lower_expr.nim` walker
+  charge comment), so K7's `walkUnitsSpent` charges them one tenth to one
+  fortieth of their wall time.
+- The path set also grows about 20x per outer unroll (the outer
+  `while true` shows 1, 23 active paths at iterations 0, 1; the nested
+  skip-underscore loops fork per prefix), with no state merging, so even a
+  correctly charged walk is minutes at the default `walkRLimit`.
+- So the fix is not "charge the stdlib-body loop": the loop is already
+  charged. Candidates, each a design decision (none taken here):
+  (a) charge an exhausted (`zsUnknown`) own-context check at a wall-time
+  faithful rate, which moves every heavy suite's `walkRLimit` ceiling and
+  needs a sweep against a baseline; (b) lower the prune checks' rlimit or
+  skip them after a run of unknowns (precision trade, `defaultLoopPruneRLimit`);
+  (c) encode `toLowerAscii`/char comparisons without the str-to-BV bridge
+  (the STR precision slices); (d) pin the two as `pinDecline` under a
+  deliberately small `walkRLimit` setting so the budget machinery, not the
+  default, is what is pinned. (d) is cheap and honest but does not fix the
+  cost at defaults; (a)+(c) is the root.
+- No test or source changed; rows W-22 and CRH-08 stay open with the finding
+  recorded in their evidence. Instrumentation was reverted.
+
+## 2026-11-27 -- HANG-1 implemented (W-22, CRH-08 closed; walker 511 -> 512)
+
+- Charge: `ownContextCheck` (`walk_solve.nim`) charges a check that mentions a
+  seq-sorted term, ran with the sequence theory on, and spent at least
+  `seqSearchUnitsFloor` (10,000) Z3 units `seqSearchUnitWeight` (16) times them
+  (constants and the measurement table in `lower_expr.nim` beside
+  `walkerContextUnits`; `budget.nim` `walkRLimit` doc). The per-solver facts
+  moved into one record table `ownSolverMeta` (replaces `eqsSplitCaps`);
+  `queryShape` (replaces the term-count walk) reports the seq mention.
+  Overshoot guard in `ownContextSolver`: a seq-searching query's bound is
+  `min(its own rlimit, left / 16)` where `left` is `workLeftRLimit(0)`.
+- Trap met: the first guard was `workLeftRLimit(rlimit) div 16`, which divides
+  every seq query's own bound by 16 and turned `grow_pad_dead` /
+  `grow_stale_dead` (`tsymex_rfc0005_s8cn_step1d`, trusted sxUnsat at baseline)
+  into untrusted sxUnknown. The guard may only lower a bound below the query's
+  own; it now does, and s8cn_step1d is green.
+- Pins: `tests/tsymex_0016_k20_probes_child.nim` runs both probes in-process
+  under `walkRLimit` 40M, `pinDeclineJudge` `beBudgetExhaustedPrune` "walk work
+  cap" + `pinCapJudge` `ckWalkWork`. RED on the base was the version-floor test
+  (the in-process pins pass on verdict at 40M but take about 40 s each there).
+- Units re-pinned: `tsymex_rfc0005_s8by_remainder` lastNl on Z3 5.1 went from
+  498,821 to 3,062,336 units (same sxSat; its step-3 model search of 154,580
+  units is now charged 16x); the "fewer than before S8by" bounds are scaled by
+  the weight.
+- Follow-up: precision root (`toLowerAscii` over a symbolic char without the
+  `str.to_code`/`int_to_bv 8` bridge) belongs to PRC-STRLIB evidence:
+  `cmpIgnoreStyle`, `parseBool`/`normalize`.
+
 ## 2026-11-27: INT-40 closed by pin (branch `wip/w5-int40`, walker unchanged at 508)
 
 - Probed through `symexFind` on both replay paths. The routine `{.global.}` is

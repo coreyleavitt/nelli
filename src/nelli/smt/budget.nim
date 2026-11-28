@@ -237,6 +237,15 @@ type
       ## `maxLoopUnwind`) is decided, `sxSat` and trusted, at 1,188,988,028
       ## units (354 s on c, podman), 19% past this default; the cap is kept,
       ## not raised to fit one walk.
+      ##
+      ## Re-measured for HANG-1 (sequence searches, `seqSearchUnitWeight`):
+      ## `cmpIgnoreStyle(a, "abc")` under `walkRLimit` 60M ran 59.4 s for
+      ## 61.08M units, 1.03M units/s against the calibrated 3.9M, because
+      ## the checks that mentioned a seq term and ended `canceled` at 125k
+      ## units ran at 4.95 us/unit (19.5x the 0.254 calibration); at the
+      ## default it walked to the 600 s stall backstop. Such a check is now
+      ## charged 16x its units (see `seqSearchUnitWeight`), so the walk ends
+      ## on this budget (`ckWalkWork`), not on the clock.
     tailWalkCappedChecks*: int = 5
       ## RFC-0016 W3-z R9. The work units the whole-run gate's tail walk
       ## (`verifyTailDefined`, one per label `sxSat` and per replay candidate)

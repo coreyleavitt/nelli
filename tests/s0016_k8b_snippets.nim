@@ -275,6 +275,12 @@ const stdlibSnippets = @[
   sn("algorithm.binarySearch", "binarySearch(@[1, 3, 5, 7], t)"),
   sn("strformat.alignString", "len(fmt\"{$t}\")"),
   sn("strformat.formatValue", "len(fmt\"{t}\")"),
+  # PRC-GEN (PRC-42): `std/options` (imported by the stdlib suites)
+  sn("options.Option", "(if V_o.isSome: V_o.get else: u)",
+     "let V_o = (if t > 0: some(t) else: none(int))"),
+  sn("options.none", "ord(none(int).isNone) + t"),
+  sn("options.option", "option(t).get"),
+  sn("options.==", "ord(some(t) == some(u)) + ord(some(t) == none(int))"),
   sn("system.%%", "t %% 5"),
   sn("system.*%", "t *% u"),
   sn("system.+%", "t +% u"),

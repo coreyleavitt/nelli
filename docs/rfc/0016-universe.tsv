@@ -5,7 +5,7 @@
 # axis typeop: 34 cells
 # axis pragma: 194 cells
 # axis magic: 244 cells
-# axis stdlib: 112 cells
+# axis stdlib: 116 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
 # axis readonly: 33 cells
 # axis defined: 25 cells
@@ -837,7 +837,11 @@ stdlib:math.toFloat32	modelled	-
 stdlib:math.toFloat64	modelled	-
 stdlib:math.toInt	modelled	-
 stdlib:math.trunc	modelled	-
-stdlib:options.Option	declined	-
+stdlib:options.==	modelled	-
+stdlib:options.Option	modelled	-
+stdlib:options.Option/pointerT	declined	-
+stdlib:options.none	modelled	-
+stdlib:options.option	modelled	-
 stdlib:parseutils.parseHex	modelled	-
 stdlib:sets.HashSet/iterationOrder	never	-
 stdlib:strformat.alignString	modelled	-

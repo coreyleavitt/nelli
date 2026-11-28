@@ -2555,3 +2555,36 @@ Closed 13 rows done in code: CRH-06, INT-11, SND-12, W-61, W-55, W-50, W-53, W-1
   `type/importjs` (no leg builds them). Windows rows were not run here; the
   axis floor holds each suite to every row, so a Windows red names a suite that
   skipped there.
+
+### 2026-11-28 PRAGMA-1: the 27 pragma cells the allowlist held, each pinned (walker 515)
+- `tests/0016-allowlist/pragma.txt` is empty of debt (ceiling 27 to 0): one
+  `rows=msvc` entry stays for `routine/asmNoStackFrame` (cl.exe has no
+  `__declspec(naked)` on x64, so no vcc build carries the pragma; `rows=scoped`
+  11 to 12, a platform classification). Pins: `tsymex_0016_pragma1` (locals),
+  `tsymex_0016_pragma1_b` (params, routines, never cells).
+- Exact, native agrees (`pinExact`, and an axis snippet each in
+  `s0016_k8b_snippets`): `local/align`, `register`, `volatile`, `deprecated`
+  (a storage hint or a warning), `guard` (a static lock check), `compileTime`
+  (kept out of the run-time program), `byaddr` (`std/decls`'s macro expands
+  before the walk, to a pointer local and a template, both ordinary), and
+  `param/bycopy` (the call model passes by copy; a `var` formal declines, it is
+  an address whatever the pragma says). The table moved them from declined to
+  modelled, so the axis exercises 8 more exact rows.
+- Declined, pinned with the kind the walker emits: `local/codegenDecl`
+  (arbitrary C text), `exportc`, `extern`, `nodecl`, `header`, `importc`,
+  `dynlib`, `threadvar` (`feLocalPragma`); `param/byref` (a global the callee
+  writes shows through it), `param/noalias` (a precondition on the caller,
+  K10b), `routine/asmNoStackFrame`, `constructor` (cpp only, scoped through
+  `pragmaBackend`), `varargs`, `importCompilerProc` (`feUnsupportedOp`).
+  `routine/varargs` is reached only on a Nim-bodied routine: an `importc`
+  varargs routine is the opaque-call arm first (`feOpaqueCallUnmodelled`).
+- Never (`nrPlatform`, `pinNever`: Nim rejects the pragma at that place):
+  `local/bitsize`, `local/size`, `local/redefine`, `routine/emit` (a statement
+  pragma). The table rows moved from declined to `never`.
+- `routine/importcpp` was exact-able all along: the snippet read the opaque
+  call's result (a decline); it now discards it with `ubTailUnverified`, as
+  `routine/importc` does.
+- Found: a formal written `x {.noalias.}: ptr T` stopped the walker's own build
+  (`node has no type`: `ptrFormalShape` read the type of the `nnkPragmaExpr`
+  wrapper); `formalSymNode` strips it at the three formal loops and the target's
+  `paramSyms`. That is the walker change that bumps 512 to 515.

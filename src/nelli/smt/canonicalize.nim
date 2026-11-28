@@ -1827,7 +1827,15 @@ const renderAsChoicesVersion* = "12"
 ##   (the verdict was `sxUnknown`/`ckWalkWork` already); a decided walk moves
 ##   only past 62.5M seq-searching units. No key bytes change.
 
-const symexWalkerVersion* = "512"
+## - RFC-0016 PRAGMA-1 (512->515; 513 and 514 are other lanes'): a local
+##   pragma that changes no value a single-threaded walk computes (`align`,
+##   `register`, `volatile`, `deprecated`, `guard`, `compileTime`, `byaddr`)
+##   and a `{.bycopy.}` formal that is not `var` are admitted, where they
+##   declined (`feLocalPragma`, `feUnsupportedOp`); a formal written
+##   `x {.noalias.}: ptr T` no longer fails the walker's own build
+##   (`formalSymNode`). No key bytes change.
+
+const symexWalkerVersion* = "515"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

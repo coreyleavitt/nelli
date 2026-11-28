@@ -601,11 +601,16 @@ message (`assumedAbsentNote`):
 
 A pragma on a local `var` or `let` is either admitted or declined. Admitted:
 `noinit` (the local reads as an indeterminate value until written, see
-`ubIndeterminateRead`), `global`, `inject`, `gensym` and `used`. Any other
-(`cursor`, `align`, `volatile`, `codegenDecl`, ...) is declined with
-`feLocalPragma` on every path that reaches the declaration. The declaration is
-still lowered so later uses resolve. To analyse the routine, move the pragma
-off it. The catalogue row is under "Constructs the walker declines".
+`ubIndeterminateRead`), `global`, `inject`, `gensym` and `used`, and the ones
+that change no value a single-threaded walk computes: `align`, `register`,
+`volatile`, `deprecated`, `guard`, `compileTime` and `byaddr` (a macro from
+`std/decls` that expands before the walk). Any other (`cursor`, `codegenDecl`,
+`threadvar`, `importc`, `exportc`, `extern`, `nodecl`, `header`, `dynlib`) is
+declined with `feLocalPragma` on every path that reaches the declaration. The
+declaration is still lowered so later uses resolve. To analyse the routine,
+move the pragma off it. `bitsize`, `size` and `redefine` are rejected by Nim on
+a local, so no program carries them. The catalogue row is under "Constructs the
+walker declines".
 
 ## Out of scope for v1 (diagnosed at macro time)
 

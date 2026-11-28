@@ -87,6 +87,18 @@ func neverField(names: openArray[string]; why: string): seq[PragmaKey] =
                                        some(feUnsupportedOp), why, iNever,
                                        nrPlatform)
 
+func neverLocal(names: openArray[string]; why: string): seq[PragmaKey] =
+  ## A local pragma the toolchain refuses: a `never` cell (`nrPlatform`).
+  refusedEach[PragmaSite, PragmaModel](placeKey(ppLocal) & "/", names,
+                                       some(feLocalPragma), why, iNever,
+                                       nrPlatform)
+
+func neverRoutine(names: openArray[string]; why: string): seq[PragmaKey] =
+  ## A routine pragma the toolchain refuses: a `never` cell (`nrPlatform`).
+  refusedEach[PragmaSite, PragmaModel](placeKey(ppRoutine) & "/", names,
+                                       some(feUnsupportedOp), why, iNever,
+                                       nrPlatform)
+
 func pragmaRows(): seq[PragmaKey] =
   # --- the local list (W1-b) ------------------------------------------------
   result.add read(ppLocal, ["noinit"],
@@ -101,14 +113,33 @@ func pragmaRows(): seq[PragmaKey] =
   result.add declined(ppLocal, ["cursor"], feLocalPragma,
     "a non-owning alias of its source's storage; the copy model reads a " &
     "stale value after a write through the source (PRC-39 models it)")
+  result.add inert(ppLocal, ["align", "register", "volatile"],
+    "a storage hint (alignment, a register, a volatile access): the value " &
+    "a read returns is the one last written, in a single-threaded walk")
+  result.add inert(ppLocal, ["deprecated"],
+    "a warning at a use; no code is changed")
+  result.add inert(ppLocal, ["guard"],
+    "names the lock a static check wants held (`locks`); no run-time effect")
+  result.add inert(ppLocal, ["compileTime"],
+    "a compile-time variable: the compiler keeps it out of the run-time " &
+    "program (a use there does not compile), so no value the walk computes " &
+    "reads it")
+  result.add inert(ppLocal, ["byaddr"],
+    "`std/decls`'s macro pragma: it is expanded before the walk sees the " &
+    "declaration, into a pointer local and a template, both ordinary " &
+    "constructs (an alias reads the value its target holds)")
   result.add declined(ppLocal,
-    ["align", "codegenDecl", "volatile", "register", "compileTime",
-     "threadvar", "guard", "exportc", "importc", "extern", "nodecl",
-     "header", "dynlib", "deprecated", "bitsize", "size", "byaddr",
-     "redefine"],
+    ["codegenDecl", "threadvar", "exportc", "importc", "extern",
+     "nodecl", "header", "dynlib"],
     feLocalPragma,
     "changes the generated code or the storage of the local, which the " &
-    "model does not represent")
+    "model does not represent: a format of C text (`codegenDecl`), a " &
+    "per-thread or foreign symbol (`threadvar`, `importc`, `exportc`, " &
+    "`extern`, `nodecl`, `header`, `dynlib`)")
+  result.add neverLocal(["bitsize", "size", "redefine"],
+    "Nim rejects it on a local (`invalid pragma`, `tsymex_0016_pragma1_b`), " &
+    "so no program carries it; the row stays a decline if a toolchain " &
+    "accepts it")
   # --- the routine list -------------------------------------------------------
   result.add inert(ppRoutine,
     ["inline", "noinline", "noSideEffect", "sideEffect", "gcsafe", "benign",
@@ -159,20 +190,28 @@ func pragmaRows(): seq[PragmaKey] =
     "bitwise copy and nothing is destroyed, which the copy model (hooks " &
     "run) does not represent")
   result.add declined(ppRoutine,
-    ["codegenDecl", "constructor", "asmNoStackFrame", "emit", "varargs"],
+    ["codegenDecl", "constructor", "asmNoStackFrame", "varargs"],
     feUnsupportedOp,
     "changes the routine's generated C/C++ (its declaration, a C++ " &
-    "constructor, a frameless assembler body, emitted code, C varargs), " &
-    "which the walk does not read")
+    "constructor, a frameless assembler body, C varargs), which the walk " &
+    "does not read")
+  result.add neverRoutine(["emit"],
+    "Nim rejects it on a routine (`invalid pragma`: `emit` is a statement " &
+    "pragma, `tsymex_0016_pragma1_b`), so no program carries it there")
   result.add declined(ppRoutine, ["importCompilerProc"], feUnsupportedOp,
     "a body supplied by the compiler's runtime, not by the declaration: an " &
     "empty body walked would answer the zero default")
   # --- the parameter list -------------------------------------------------------
   result.add inert(ppParam, ["inject", "used"],
     "template hygiene or a hint; no run-time effect")
-  result.add declined(ppParam, ["byref", "bycopy"], feUnsupportedOp,
-    "fixes how the formal is passed: a callee's write through a `byref` " &
-    "formal shows in the caller, and the call model passes by copy")
+  result.add read(ppParam, ["bycopy"],
+    "passes the formal by value, which is what the call model does: a " &
+    "callee's write cannot show in the caller. A `var` formal declines " &
+    "(`routinePragmaReason`: a `var` is passed by address whatever the pragma)")
+  result.add declined(ppParam, ["byref"], feUnsupportedOp,
+    "passes the formal by address: a global the caller's actual names and " &
+    "the callee writes shows through the formal, and the call model passes " &
+    "by copy")
   result.add declined(ppParam, ["noalias"], feUnsupportedOp,
     "C `restrict`: an assertion that the formals do not overlap, undefined " &
     "when false; an `OperandClass` of the definedness axis (K10b)")
@@ -230,13 +269,13 @@ const pragmaAxis* = buildTable()
 
 func pragmaBackend*(name: string): string =
   ## The one backend that can build a program using the pragma, "" when every
-  ## backend can (UNI-1). `exportcpp` / `importcpp` need the C++ backend,
+  ## backend can (UNI-1). `exportcpp` / `importcpp` / `constructor` need the C++ backend,
   ## `importObjC` the Objective-C one and `importjs` / `exportJs` the JS one.
   ## A cell of such a name is not a cell of a build row whose backend cannot
   ## compile it; no row of `BuildRow` builds `objc` or `js` (`nelli/symex` is
   ## not built for JavaScript and no leg has an Objective-C compiler).
   case name
-  of "exportcpp", "importcpp": "cpp"
+  of "exportcpp", "importcpp", "constructor": "cpp"
   of "importObjC": "objc"
   of "importjs", "exportJs": "js"
   else: ""

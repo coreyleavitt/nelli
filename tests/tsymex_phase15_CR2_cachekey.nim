@@ -1537,8 +1537,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 CRH-03 (510->511): the live-path charge in `walkBlock`; a
     ## doubling walk ends as `ckWalkWork`, not a memory kill.
     ## RFC-0016 HANG-1 (511->512): a sequence search is charged
-    ## `seqSearchUnitWeight` times its Z3 units.
-    check symexWalkerVersion == "512"
+    ## `seqSearchUnitWeight` times its Z3 units. RFC-0016 PRAGMA-1
+    ## (512->515): local and `bycopy` pragmas that change no value are
+    ## admitted.
+    check symexWalkerVersion == "515"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

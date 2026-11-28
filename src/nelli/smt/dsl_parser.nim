@@ -8925,6 +8925,13 @@ proc dropVarIndirection(n, f: NimNode): NimNode =
   result = copyNimNode(n)
   for c in n: result.add dropVarIndirection(c, f)
 
+func formalSymNode(n: NimNode): NimNode =
+  ## RFC-0016 PRAGMA-1. The symbol of a formal's name node: a formal written
+  ## `x {.noalias.}: ptr int` is an `nnkPragmaExpr` around it, and
+  ## `getTypeImpl` / `strVal` of the wrapper has no type (a compile error in
+  ## the walker's own build).
+  if n.kind == nnkPragmaExpr and n.len > 0: n[0] else: n
+
 proc ptrFormalShape(callee: NimNode; idx: int; seen: var seq[string];
                     sh: var WriteShape): bool   ## RFC-0016 E3c fwd decl
 proc viewFormalShape(callee: NimNode; idx: int; seen: var seq[string];
@@ -9126,13 +9133,13 @@ proc ptrFormalShape(callee: NimNode; idx: int; seen: var seq[string];
     if id.kind != nnkIdentDefs: return false
     for j in 0 ..< id.len - 2:
       if k == idx:
-        fsym = id[j]
+        fsym = formalSymNode(id[j])
         if id[^2].kind == nnkVarTy:
           # RFC-0005 S8au: `p: var ptr T`.
           if id[^2].len != 1 or id[^2][0].getTypeImpl.kind != nnkPtrTy:
             return false
           isVarF = true
-        elif id[j].getTypeImpl.kind != nnkPtrTy:
+        elif formalSymNode(id[j]).getTypeImpl.kind != nnkPtrTy:
           return false
       inc k
   if fsym == nil or fsym.kind != nnkSym: return false
@@ -9181,7 +9188,7 @@ proc viewFormalShape(callee: NimNode; idx: int; seen: var seq[string];
     for j in 0 ..< id.len - 2:
       if k == idx:
         if id[^2].kind != nnkVarTy: return false
-        fsym = id[j]
+        fsym = formalSymNode(id[j])
       inc k
   if fsym == nil or fsym.kind != nnkSym: return false
   fsym = formalInBody(impl, fsym)
@@ -19030,9 +19037,10 @@ proc collectStringBackedByteSeqParamsImpl(procDef: NimNode,
   for i in 1 ..< formalParams.len:
     let id = formalParams[i]
     for j in 0 ..< id.len - 2:
-      paramNames.incl id[j].strVal
-      paramSyms[id[j].strVal] = id[j]
-      formalSyms.add id[j]
+      let fs = formalSymNode(id[j])
+      paramNames.incl fs.strVal
+      paramSyms[fs.strVal] = fs
+      formalSyms.add fs
   if paramNames.len == 0: return
   var candidates: HashSet[string]
   proc considerCandidate(sNode: NimNode, litNodeOpt: Option[NimNode]) =
@@ -21196,6 +21204,14 @@ proc routinePragmaReason(impl: NimNode): tuple[kind: SymexErrorKind, msg: string
             let a = admitPragma(ppParam, pragmaName(p), psRoutineDecl)
             if not a.admitted:
               return (a.decline[0].get, a.decline[1])
+            # `bycopy` is read where a formal is a value: a `var` formal is
+            # an address whatever the pragma says, and a write through it
+            # shows in the caller, which `bycopy` does not model.
+            if nimIdentNormalize(pragmaName(p)) == "bycopy" and
+               f[^2].kind == nnkVarTy:
+              return (feUnsupportedOp,
+                "pragma:param/bycopy on a `var` formal: it is passed by " &
+                "address and a write through it shows in the caller")
   (feUnadmitted, "")
 
 proc routineIsNoinit(impl: NimNode): bool =

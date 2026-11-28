@@ -525,6 +525,18 @@ const pragmaSnippets = @[
   sn("field/used", "N_O(x: t).x", top = "type N_O = object\n  x {.used.}: int"),
   sn("local/used", "V_x", "let V_x {.used.} = t"),
   sn("local/noinit", "V_x", "var V_x {.noinit.}: int\n  V_x = t"),
+  # PRAGMA-1: storage hints and a warning change no value the walk computes
+  sn("local/align", "V_x", "var V_x {.align: 16.} = t"),
+  sn("local/register", "V_x", "var V_x {.register.} = t"),
+  sn("local/volatile", "V_x", "var V_x {.volatile.} = t"),
+  sn("local/deprecated", "V_x", "var V_x {.deprecated.} = t"),
+  sn("local/guard", "V_x", "var V_x {.guard: N_lk.} = t",
+     top = "import std/locks\nvar N_lk: Lock"),
+  sn("local/compileTime", "t", "var V_x {.compileTime.} = 4"),
+  sn("local/byaddr", "V_x", "var V_y = t\n  var V_x {.byaddr.} = V_y",
+     top = "import std/decls"),
+  sn("param/bycopy", "N_f(t)",
+     top = "proc N_f(x {.bycopy.}: int): int = x * 2 + 1"),
   # --- the rows outside the first table ---------------------------------------
   sn("local/global", "V_g", "var V_g {.global.} = 0\n  V_g = t"),
   # template hygiene: the `let` is the SUT's local once the template expands
@@ -658,8 +670,11 @@ const pragmaSnippets = @[
              "int(N_S(quot: cint(t)).quot)"),
   # rows only a backend some legs lack can carry: each runs in its own suite
   # (`ownRows`)
-  sn("routine/importcpp", "int(N_abs(cint(t)))",
-     top = "proc N_abs(x: cint): cint {.importcpp: \"abs(@)\", header: \"<cstdlib>\".}"),
+  # a foreign routine is the opaque-call arm: its result is any value, so the
+  # predicate does not rest on it (as `routine/importc` above)
+  sn("routine/importcpp", "t", post = "discard N_abs(cint(t))",
+     top = "proc N_abs(x: cint): cint {.importcpp: \"abs(@)\", header: \"<cstdlib>\".}",
+     undefined = "ubTailUnverified"),
   routinePragma("exportcpp", "exportcpp: \"N_fx\""),
   typePragma("importcpp", "type N_I {.importcpp: \"int\", nodecl.} = int32",
              "int(N_I(t) + 1)"),

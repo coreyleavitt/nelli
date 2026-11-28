@@ -56,7 +56,7 @@ import nelli/smt/canonicalize
 type
   Widget = object
     a: int
-    b: Table[string, ref int]
+    b: Table[(int, int), ref int]
       # RFC-0005 S8bc: a seq of a plain object is renderable since S8bc.
       # RFC-0005 S8bl: so is a seq element holding a ref; one holding a
       # ref inside a Table is not (`treeRefPartInContainer`).

@@ -2354,15 +2354,26 @@ cells = []
 id = "W-44"
 table = "5.9"
 title = "`Table[K, ref T]`/`seq[T]` values; Table non-string keys at zero-init (B-09, HRV-04)"
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-28, PRC-HEAPB): a `Table[K, ref T]` value is a heap address (`tvRef`); a free table of refs (a parameter) declines and a table-of-ref field is `wfLossy`"
 home = "Wave 4"
 cells = []
+pins = ["tsymex_0016_prc_heapb"]
 
 [[row]]
 id = "W-45"
 table = "5.9"
 title = "value-object slicing, `of` on values (natively `of` is true on a sliced value) (B-12)"
+state = "closed"
+note = ": done for the own-type and ancestor shapes (2026-11-28, PRC-HEAPB): `x of T` on a value object is decided statically; the descendant shape is W-45b"
+home = "Wave 4"
+cells = []
+pins = ["tsymex_0016_prc_heapb"]
+
+[[row]]
+id = "W-45b"
+table = "5.9"
+title = "`of` a descendant on a value slot (natively the type tag is copied whole by a value assignment, so `of` is true on a sliced value); needs the copied type tag modelled"
 state = "open"
 note = ""
 home = "Wave 4"
@@ -2372,10 +2383,11 @@ cells = []
 id = "W-46"
 table = "5.9"
 title = "set by value; a set over 8 bytes passed by pointer untracked (B-10)"
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-28, PRC-HEAPB): the set shapes, `set[0..255]` by value and `var` included, were already exact; pinned"
 home = "Wave 4"
 cells = []
+pins = ["tsymex_0016_prc_heapb"]
 
 [[row]]
 id = "W-47"

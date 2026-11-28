@@ -18193,6 +18193,103 @@ proc usedAfterFree(body, call, p: NimNode): string =
   elif outlives: "`dealloc` in a loop the pointer outlives (use-after-free)"
   else: ""
 
+proc cellHasOtherName(body, p: NimNode): string =
+  ## RFC-0016 PRC-HEAPA-1b. Why the cell `dealloc(p)` frees may be reachable
+  ## through a name other than `p`, "" if it provably is not. `usedAfterFree`
+  ## follows the SYMBOL `p`; `let q = p; dealloc(p); q.a` touches the freed
+  ## cell through `q`, which the native run reads (undefined behaviour). So the
+  ## free is the exact no-op only when every use of `p` in the routine is a
+  ## field or pointee access through `p` itself, a nil test, the `dealloc(p)`
+  ## call, or its binding, and that binding is a direct raw allocation made
+  ## once. Anything else (a value use of `p`: a binding or assignment right
+  ## side, an argument, a `return`, a constructor field, a seq element, `addr`,
+  ## a capture) names an escape. A parameter, a `result` or a pointer bound to
+  ## anything but an allocation has callers or sources that hold the cell too.
+  if body.isNil: return "the routine's body is not in reach"
+  var declared = 0
+  var bound = 0
+  var badBind = false
+  var escape = ""
+  proc isNilLit(c: NimNode): bool = unwrapHidden(c).kind == nnkNilLit
+  proc climb(c: NimNode; anc: seq[NimNode]): int =
+    ## index into `anc` of the nearest ancestor that is not a conversion
+    result = anc.len - 1
+    while result >= 0 and anc[result].kind in
+          {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv}:
+      dec result
+  proc scan(c: NimNode; anc: seq[NimNode]; pos: seq[int]; nested: bool) =
+    if escape.len > 0: return
+    let isTop = anc.len == 0
+    if c.kind == nnkSym:
+      if not sameSym(c, p): return
+      if nested:
+        escape = "captured by a nested routine"; return
+      let up = climb(c, anc)
+      if up < 0:
+        escape = "used as a value"; return
+      let par = anc[up]
+      let ci = pos[up]  # index of the branch holding `p` in `par`
+      if par.kind == nnkIdentDefs:
+        if par.len >= 3 and ci == par.len - 1:
+          escape = "bound to another name"
+        else: discard  # its own declaration, counted below
+      elif par.kind in {nnkAsgn, nnkFastAsgn}:
+        if par.len == 2 and ci == 0: discard  # counted below
+        else: escape = "assigned to another place"
+      elif par.kind in {nnkCall, nnkCommand, nnkInfix}:
+        if par.len == 2 and par[0].kind == nnkSym and
+           not isUserCallee(par[0]) and par[0].strVal == "dealloc":
+          discard
+        elif par.len == 2 and par[0].kind == nnkSym and
+             not isUserCallee(par[0]) and par[0].strVal == "isNil":
+          discard
+        elif par.len == 3 and par[0].kind == nnkSym and
+             not isUserCallee(par[0]) and par[0].strVal in ["==", "!="] and
+             (isNilLit(par[1]) or isNilLit(par[2])):
+          discard
+        else: escape = "passed to a call"
+      elif par.kind in {nnkHiddenDeref, nnkDerefExpr, nnkDotExpr,
+                        nnkBracketExpr, nnkCheckedFieldExpr}:
+        if ci != 0:
+          escape = "used as a value"
+        else:
+          # a place through `p`: an address taken of it names the cell
+          var i = up
+          while i > 0 and anc[i - 1].kind in {nnkHiddenDeref, nnkDerefExpr,
+                nnkDotExpr, nnkBracketExpr, nnkCheckedFieldExpr} and
+                pos[i - 1] == 0:
+            dec i
+          if i > 0 and anc[i - 1].kind in {nnkAddr, nnkHiddenAddr}:
+            escape = "its address is taken"
+      else:
+        escape = "used as a value"
+      return
+    if c.kind == nnkIdentDefs and c.len >= 3:
+      for k in 0 ..< c.len - 2:
+        if sameSym(c[k], p):
+          inc declared
+          if c[^1].kind != nnkEmpty:
+            inc bound
+            if heapAllocShape(c[^1]).kind == hakNone: badBind = true
+    elif c.kind in {nnkAsgn, nnkFastAsgn} and c.len == 2 and sameSym(c[0], p):
+      inc bound
+      if heapAllocShape(c[1]).kind == hakNone: badBind = true
+    for ki in 0 ..< c.len:
+      let isNested = nested or (c.kind in RoutineNodes and not isTop)
+      scan(c[ki], anc & @[c], pos & @[ki], isNested)
+  scan(body, @[], @[], false)
+  if escape.len > 0:
+    return "use-after-free: `" & p.strVal & "` may have another name (" & escape & ")"
+  if declared != 1:
+    return "use-after-free: `" & p.strVal & "` may have another name (a parameter, `result` " &
+           "or a pointer not declared here)"
+  if bound > 1:
+    return "use-after-free: `" & p.strVal & "` may have another name (reassigned)"
+  if badBind:
+    return "use-after-free: `" & p.strVal & "` may have another name (bound to something " &
+           "other than a direct allocation)"
+  ""
+
 # ---- A3 (ADR-0014): closure/inline iterator inlining -------------------------
 #
 # A `for x in it(args):` whose iterable is a direct call to a user-defined
@@ -26153,8 +26250,11 @@ proc parseStmtInner(n: NimNode,
     elif deallocedPtr(n) != nil:
       # RFC-0016 PRC-17/PRC-18: `dealloc(p)` of a typed pointer ends a cell the
       # model never allocated from a heap of its own: nothing to do while no
-      # later statement can reach it, a named decline where one can.
-      let why = usedAfterFree(ctx.procScoped.dupBody, n, deallocedPtr(n))
+      # later statement or other name can reach it, a named decline where one
+      # can (PRC-HEAPA-1b: `cellHasOtherName`).
+      let why0 = usedAfterFree(ctx.procScoped.dupBody, n, deallocedPtr(n))
+      let why = if why0.len > 0: why0
+                else: cellHasOtherName(ctx.procScoped.dupBody, deallocedPtr(n))
       if why.len > 0:
         ctx.declineAtSite(feUnsupportedOp,
           siteMsg(n, why & " is not modelled (feUnsupportedOp)"), why,

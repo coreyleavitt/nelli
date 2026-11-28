@@ -1952,7 +1952,7 @@ const renderAsChoicesVersion* = "12"
 ##   of `p` (or a loop it outlives) can reach the freed cell, which declines
 ##   as a use-after-free. A `case` object in a heap cell reached through a
 ##   global is pinned exact. No key bytes change.
-
+##
 ## - RFC-0016 PRC-LIBM1 (535->536): the `math` composition routines: float
 ##   `mod` (C `fmod`: `fp.rem` corrected to the truncated quotient),
 ##   `degToRad`, `radToDeg`, `frexp` (the tuple, from the IEEE bit fields),
@@ -1965,8 +1965,16 @@ const renderAsChoicesVersion* = "12"
 ##   and object `$`), `addQuoted` of a string or char is modelled for the
 ##   bytes it leaves alone, and `addInt` is the decimal text of its operand.
 ##   No key bytes change.
+## - RFC-0016 PRC-HEAPA-1b (537->538): `dealloc(p)` of a typed pointer is the
+##   exact no-op only when the cell has no other name. `usedAfterFree` follows
+##   the symbol `p`; a use through an alias (`let q = p`), a store of `p`
+##   (field, seq, global), an argument, a `return`/`result =`, `addr` or a
+##   capture was invisible to it and the walk read the freed cell, which the
+##   native run reads as undefined behaviour. `cellHasOtherName` declines
+##   those by name, as does a parameter or reassigned pointer. No key bytes
+##   change.
 
-const symexWalkerVersion* = "537"
+const symexWalkerVersion* = "538"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

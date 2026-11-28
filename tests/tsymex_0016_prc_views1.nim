@@ -194,7 +194,7 @@ let idom = sampled([0, 1, 3, 4])
 
 suite "PRC-VIEWS part 1":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 542
+    check parseInt(symexWalkerVersion) >= 540
   test "PRC-14: a pointer view of a field of a value":
     check pinExact(a1, ptrCell, domain = idom).status == sxSat
     check pinExact(a2, ptrCell, domain = idom).status == sxSat

@@ -565,7 +565,7 @@ id = "PRC-11"
 table = "5.2c"
 title = "`len` of a nested seq: a `seq[seq[int]]` heap field, or a proc value's result of that type"
 state = "closed"
-note = "closed on `wip/w5-views1` (walker 542, PRC-VIEWS part 1): the premise was wrong. `len(s[i])` of a `seq[seq[int]]` (a local, a ref object's field, a parameter, a call's result, after `setLen`, `add` or `newSeq`) was already exact, with the `IndexDefect` on the outer index; pinned exact."
+note = "closed on `wip/w5-views1` (walker 540, PRC-VIEWS part 1): the premise was wrong. `len(s[i])` of a `seq[seq[int]]` (a local, a ref object's field, a parameter, a call's result, after `setLen`, `add` or `newSeq`) was already exact, with the `IndexDefect` on the outer index; pinned exact."
 source = "S8cd remainder"
 evidence = "probe at ce08bd66 (c): `s[1].len`, `s[0].add` then `len`, `s[i].len`, `h.g[1].len` (ref field), a `seq[seq[int]]` parameter, `mk(a)[1].len`, `newSeq[seq[int]](2)` with `s[1].setLen(3)` and `s[2].len` (IndexDefect) were all `sxSat`/`sxRaised`. Green (c, cpp): `tsymex_0016_prc_views1` (`c1`-`c9`)"
 cells = []
@@ -586,7 +586,7 @@ id = "PRC-13"
 table = "5.2c"
 title = "`f != nil` on a proc value with no lambda the walker built"
 state = "closed"
-note = "closed on `wip/w5-views1` (walker 542, PRC-VIEWS part 1): `f != nil`, `f == nil` and `f.isNil` on a proc value were decided for a lambda or an unnamed proc type already (INT-65); a value of a NAMED proc type (`type Cl = proc (x: int): int`, also with `{.nimcall.}`) classified `__unsupported:Cl`, so its `nil` declined `feUnsupportedExprKind`. A named proc type is now the proc type it names (`dsl_typebridge.nim` alias arm). A call through a proc variable bound to a named routine is a different shape: moved to PRC-13b."
+note = "closed on `wip/w5-views1` (walker 540, PRC-VIEWS part 1): `f != nil`, `f == nil` and `f.isNil` on a proc value were decided for a lambda or an unnamed proc type already (INT-65); a value of a NAMED proc type (`type Cl = proc (x: int): int`, also with `{.nimcall.}`) classified `__unsupported:Cl`, so its `nil` declined `feUnsupportedExprKind`. A named proc type is now the proc type it names (`dsl_typebridge.nim` alias arm). A call through a proc variable bound to a named routine is a different shape: moved to PRC-13b."
 source = "S8cd remainder"
 evidence = "probe at ce08bd66 (c): `let f: Cl = inc1; f != nil` and `var f: Cl; f == nil` declined `feUnsupportedExprKind` (nil of `uninterp[__unsupported:Cl]`), `f.isNil` `feUnsupportedOp`. Green (c, cpp): `tsymex_0016_prc_views1` (`d1`-`d10` exact; `d12` a proc-typed parameter `ceUnsupportedHof`)"
 cells = []
@@ -597,7 +597,7 @@ id = "PRC-14"
 table = "5.2c"
 title = "`addr o.xs` bound by a `let`"
 state = "closed"
-note = "closed on `wip/w5-views1` (walker 542, PRC-VIEWS part 1): `let p = addr o.xs` (and `addr o.n`) of a value object's field was already exact (`p[]` reads, `p[].add`, `p[][i] = v`, a write to `o.xs` seen through `p`, a copy of `o` not aliased, an out-of-range `IndexDefect`); pinned. The field of a `ref` object declined `heUnsafeCast`: the address path rooted at a `let` ref or a by-value ref parameter (`stableRefRoot`, `fixedAddrNode`) now names the field for as long as `p` lives. A `var` ref, which a later assignment re-points, still declines `heUnsafeCast`, pinned."
+note = "closed on `wip/w5-views1` (walker 540, PRC-VIEWS part 1): `let p = addr o.xs` (and `addr o.n`) of a value object's field was already exact (`p[]` reads, `p[].add`, `p[][i] = v`, a write to `o.xs` seen through `p`, a copy of `o` not aliased, an out-of-range `IndexDefect`); pinned. The field of a `ref` object declined `heUnsafeCast`: the address path rooted at a `let` ref or a by-value ref parameter (`stableRefRoot`, `fixedAddrNode`) now names the field for as long as `p` lives. A `var` ref, which a later assignment re-points, still declines `heUnsafeCast`, pinned."
 source = "S8cd remainder"
 evidence = "probe at ce08bd66 (c): value-object shapes `sxSat`/`sxUnsat`/`sxRaised`; `OR = ref object` shapes `heUnsafeCast` (unsafe pointer materialisation (addr)). Green (c, cpp): `tsymex_0016_prc_views1` (`a1`-`a9`, `r1`-`r5` exact, `r6`, `r7` `pinDecline`)"
 cells = []
@@ -767,20 +767,33 @@ pins = ["tsymex_rfc0005_s8bt_limit_langs_b"]
 id = "PRC-28"
 table = "5.2c"
 title = "S8cq item 4: `inc(gs[nextI()])`, `inc(getV())`, `swap(gs[nextI()], x)`; a read-only by-value global through a proc value (`pr`). ~~`addr` of a global in a walked callee (`wp_dead`, `heUnsafeCast`); `unsafeAddr` of a by-value array formal in a walked callee~~ (these two are PRC-30 / S8ch)"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-call1` (walker 541, PRC-CALL part 1). `inc`, `dec` and `swap` on a location whose index calls a routine (`inc(gs[nextI()])`, `swap(gs[nextI()], x)`, `swap(gs[nextI()], gs[nextI()])`) bind each call once, left to right, before the read and the write-back (`hoistedLvalue`, over S8br's `hoistIndexCalls`). A read-only by-value global through a proc value (`f(gv, n)`) was already exact: the row's premise was wrong for it, and it is pinned. No walk evaluated the index twice: each shape declined (`feUnsupportedOp`) before, so there was no soundness fault."
 source = "S8cq item 4"
-evidence = "the coordinator released it to this RFC if it would delay batch 10; the last two bullets are S8ch's items and are struck here"
+evidence = "red: `inc(gs[nextI()])`, `inc(gs[nextI()], n)`, `swap(gs[nextI()], x)` were `sxUnknown` (`feUnsupportedOp`, 'not modelled'); green after on c and cpp in `tests/tsymex_0016_prc_call1.nim`, every verdict `pinFind` against the compiled run. Earlier note: the coordinator released it to this RFC if it would delay batch 10; the last two bullets are S8ch's items and are struck here"
 cells = []
+pins = ["tsymex_0016_prc_call1"]
 
 [[row]]
 id = "PRC-36"
 table = "5.2c"
 title = "Exact model of a `var`-returning actual (`rab(t[\"a\"], t, \"a\")`)"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-call2` (walker 542, PRC-CALL part 2) for a user routine whose body is `result = <path>` over its `var` formals (field, index, deref): `bump(vs(s, 1))`, `inc(vr(x))`, `dec(vs(s, i))`, `swap(vs(s, 0), vs(s, i))`, `vs(s, 1) = v`. The path is taken with the actuals substituted, each by-value actual an index reads (or that has an effect) bound once in order, a `var` actual's index calls hoisted; the callee's index check runs where the location is used. Declined by name (`feUnsupportedOp`): a body that is not the one assignment, or whose path is a global, a local or a call, or an index that reads a `var` formal or calls a routine, or a callee with a checks pragma. An earlier argument with an effect declines `feEvalOrderUnmodelled`. The stdlib spellings (`t[\"a\"]`, `mgetOrPut`) and a call through a proc value stay declines: PRC-52."
 source = "SND-01; HRV-01"
+evidence = "red: every shape was `sxUnknown` (`feUnsupportedOp`, 'not a location the walk can write back to' and '`inc` on this receiver is not modelled'); green on c and cpp in `tests/tsymex_0016_prc_call1.nim` suite PRC-36, each definite verdict `pinFind` against the compiled run."
 cells = []
+pins = ["tsymex_0016_prc_call1"]
+
+[[row]]
+id = "PRC-52"
+table = "5.2c"
+title = "A stdlib `var`-returning actual (`rab(t[\"a\"], t, \"a\")`, `mgetOrPut`) and a `var`-returning call through a proc value, exact"
+state = "open"
+note = "remainder of PRC-36: the user-routine model (path over `var` formals) does not reach a stdlib getter, whose body is not a path, nor `closureCallIR`. Both decline `feUnsupportedOp` today, pinned."
+source = "PRC-36"
+cells = []
+pins = ["tsymex_rfc0005_s8cq_varret", "tsymex_rfc0005_s8cq_byvalue"]
 
 [[row]]
 id = "PRC-37"

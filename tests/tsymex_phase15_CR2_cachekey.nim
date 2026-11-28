@@ -1575,7 +1575,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-HEAPA-1b (537->538): a freed cell with another name
     ## declines.
     ## RFC-0016 PRC-HEAPA part 2 (538->539): procCall, GC_ref, new(p, finalizer) (PRC-19..21).
-    ## RFC-0016 PRC-VIEWS part 1 (539->542): named proc types, a view of a ref's field.
+    ## RFC-0016 PRC-VIEWS part 1 (539->540): named proc types, a view of a ref's field.
+    ## RFC-0016 PRC-CALL part 1 (540->541): a call in the index of an `inc`,
+    ## `dec` or `swap` actual runs once (PRC-28).
+    ## RFC-0016 PRC-CALL part 2 (541->542): a `var`-returning call as a `var`
+    ## actual or a receiver names its location (PRC-36).
     check symexWalkerVersion == "542"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

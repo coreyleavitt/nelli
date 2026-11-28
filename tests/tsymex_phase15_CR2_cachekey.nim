@@ -1558,7 +1558,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## pointee; a stdlib concept matches a range type by its base.
     ## RFC-0016 GECV (527->528): `geConceptViolation` is deleted; the
     ## backstop is `weInternalWalkerFault`.
-    check symexWalkerVersion == "528"
+    ## RFC-0016 REC-OBJ (528->529): a nested `case` object declines by name;
+    ## `==` on a generic record instance walks as on a plain object.
+    check symexWalkerVersion == "529"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -1902,7 +1902,13 @@ const renderAsChoicesVersion* = "12"
 ##   and a `stkUndefined` target's key spells a `UbKind` by `ord`. No key bytes
 ##   change for a target that is not `stkUndefined`.
 
-const symexWalkerVersion* = "528"
+## - RFC-0016 REC-OBJ (528->529): an object holding a
+##   `case` part inside a branch of another is an unsupported type and its use
+##   declines by name (the walk stopped the build); system's `==` on a generic
+##   instance of a record walks as over a plain object (it declined `eqBV` on a
+##   record value). No key bytes change.
+
+const symexWalkerVersion* = "529"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

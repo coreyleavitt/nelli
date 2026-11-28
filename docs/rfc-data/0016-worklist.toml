@@ -2553,6 +2553,38 @@ pins = ["tsymex_0016_alias_var"]
 evidence = "red at 628e19f7 (pinDecline over each shape): `Child(f: @[a], n: 1)` and a grandchild `x == x` were sxSat, trusted, where the native `x == x` is true by payload address (a NaN `a`); a variant, variant-else, tuple-held variant, `when` and generic instance already declined and a plain field control declined. Green: `tsymex_0016_alias_var` on c and cpp (every definite verdict pinned by pinExact against the compiled run; the declines by pinDecline)"
 
 [[row]]
+id = "W-71"
+table = "5.9"
+title = "a `case` part inside a branch of another `case` part stopped the walker's build (`field not present in any arm`), found by ALIAS-VAR"
+home = "Wave 5 REC-OBJ (`wip/w5-recobj`)"
+state = "closed"
+note = "fixed in the walker (529): the arm model holds each branch's plain fields and dropped a nested `nnkRecCase`, so a read of its field raised a compile-time `error` over the whole test file. `dsl_typebridge`'s object classifier now returns the unsupported-type placeholder (as for an object holding a `when`), so a construction declines `feUnsupportedExprKind` (so do the reads and writes after it) and a parameter `feUnsupportedParamType` and the build goes on. Not modelled exactly: a nested discriminator exists only while the outer one selects its branch, and the variant lowering (reads, writes, reassignment, heap fields, witness text, the fieldChecks-off union layout) has no gated axis; an exact model is a larger slice and is the remaining precision loss"
+cells = []
+pins = ["tsymex_0016_rec_obj"]
+evidence = "red: a reproducer file reading `Nested(k: ka, j: ja, x: a).x` failed to compile (`field `x` not present in any arm of `V{k: u8[0..1] => ka() | kb(z: i64)}``, rc=1). Green: `tsymex_0016_rec_obj` on c and cpp (construct, read of the nested field and discriminator, an outer-branch field, a write and a parameter each pinDecline (`feUnsupportedExprKind`, a parameter `feUnsupportedParamType`); a one-level variant stays exact)"
+
+[[row]]
+id = "W-71b"
+table = "5.9"
+title = "a nested `case` object (a `case` part inside a branch of another) declines by name (`feUnsupportedExprKind`, `feUnsupportedParamType`) where Nim's semantics are exact: construction, a field read or write gated by both discriminators"
+home = "Wave 5 PRC-NESTVAR"
+state = "open"
+note = "Open precision, split from W-71 (REC-OBJ, walker 529). Declines, never a wrong verdict; pinned as declines in `tests/tsymex_0016_rec_obj.nim`. The exact model needs a variant axis with a parent discriminator and tag set, so a read emits the parent's `isVariantField` gate before its own (the variant machinery reads `itMultiVariant` and `mvAxes` at about 270 sites, none with a gated axis)."
+cells = []
+pins = ["tsymex_0016_rec_obj"]
+
+[[row]]
+id = "W-72"
+table = "5.9"
+title = "system's `==` on a generic object instance (`Gen[int]`) declined `eqBV on non-BV SymVal (kind=tuple value)`, found by ALIAS-VAR"
+home = "Wave 5 REC-OBJ (`wip/w5-recobj`)"
+state = "closed"
+note = "fixed in the walker (529): the record `==` route tested `typeKind in {ntyTuple, ntyObject}`, and a generic instance is `ntyGenericInst`, so it skipped the route and `lowerCmp` reached `eqBV` with a record value (an ordinary `feUnsupportedOp` decline, not reported as a walker fault: the comparison of an unmodelled kind is a documented, classified degrade). `ntyGenericInst` joins the set, only where the instance lowers to a record (`itTuple`), so a generic `ref` or `seq` keeps its own `==`. `Gen[int]` (seq field), `Gen2[int]` (generic and int fields) and `Gen2[string]` are exact"
+cells = []
+pins = ["tsymex_0016_rec_obj"]
+evidence = "red: `Gen[int]` `p == q` declined `eqBV on non-BV SymVal (kind=tuple value)` (feUnsupportedOp). Green: `tsymex_0016_rec_obj` on c and cpp (each shape pinExact against the compiled run)"
+
+[[row]]
 id = "MOV-01"
 table = "5.9"
 title = "the moves to RFC-0017 (N20, OQ1, CRH-03's OOM, `maxLoopUnwind`, #138, caps): record each in RFC-0017 with its id, then close here"

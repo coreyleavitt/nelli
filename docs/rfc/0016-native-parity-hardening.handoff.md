@@ -2803,3 +2803,37 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
   `docs/migration/0.12.0.md` lists it. The PRC-GENVAR worklist note is updated.
 - Walker 527 -> 528: later `SymexErrorKind` ordinals moved (a `stkUndefined`
   key spells a `UbKind` by `ord`); `tsymex_phase15_CR2_cachekey` pins 528.
+## 2026-11-28 -- REC-OBJ: a nested `case` object declines, `==` on a generic record instance walks (walker 529, renumbered from 527 at merge)
+
+- Slice of the two defects ALIAS-VAR found, rows W-71 and W-72.
+- W-71: an object whose `case` part sits inside a branch of another
+  (`of ka: case j: J ...`) stopped the build of the whole file with `field `x`
+  not present in any arm` (`parseExpr`'s itVariant arm): `dsl_typebridge`'s arm
+  loop kept each branch's `nnkIdentDefs` and silently dropped a nested
+  `nnkRecCase`. The classifier now returns the unsupported-type placeholder for
+  such an object (as it does for one holding a `when`), so a construction
+  declines `feUnsupportedExprKind`, the reads and writes after it follow, and a
+  parameter declines `feUnsupportedParamType`. The build goes on.
+  Not exact, by design of this slice: a nested discriminator exists only while
+  the outer one selects its branch, and the variant lowering (reads, writes,
+  discriminator reassignment, heap fields, witness text, the `fieldChecks:off`
+  union layout) has no gated axis; ~270 sites read `itMultiVariant`/`mvAxes`.
+  An exact model (a `VariantAxis` with a parent discriminator and tag set, the
+  read emitting the parent's `isVariantField` gate before its own) is the open
+  precision loss, a slice of its own.
+- W-72: system's record `==` route tested `typeKind in {ntyTuple, ntyObject}`;
+  `Gen[int]` is `ntyGenericInst`, so it skipped the route and `lowerCmp`
+  reached `eqBV` with a record value (a classified `feUnsupportedOp`, not
+  reported as a fault: it is the documented degrade for an unmodelled operand
+  kind, `N46`). `ntyGenericInst` joins the set where the instance lowers to a
+  record (`itTuple`); a generic `ref`/`seq` keeps its own `==`.
+- Per shape, before -> after (c): nested variant construct+read x, read j, read
+  z, write x: build stopped -> decline `feUnsupportedExprKind`; nested variant
+  parameter: build stopped -> decline `feUnsupportedParamType`; one-level
+  variant read: exact, unchanged; `Gen[int]` `==`, `==` of equal operands, `!=`,
+  `Gen2[int]` on the generic field and on the int field, `Gen2[string]`:
+  `feUnsupportedOp` -> exact (`pinExact` against the compiled run); non-generic
+  `Plain` `==`: exact, unchanged.
+- Tests: `tests/tsymex_0016_rec_obj.nim` (registered), walker pin 527 in
+  `tsymex_phase15_CR2_cachekey` (526 belongs to another slice; the control loop
+  renumbers at landing).

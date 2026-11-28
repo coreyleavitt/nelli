@@ -2084,6 +2084,8 @@ task test, "Run the test suite":
             "tsymex_0016_alias_var",
             # RFC-0016 NEGZERO (W-37b): the sign of a float zero across a call.
             "tsymex_0016_negzero",
+            # RFC-0016 REC-OBJ (W-71, W-72): a nested `case` object declines by name; `==` on a generic record instance.
+            "tsymex_0016_rec_obj",
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.
             "tsymex_0016_prc43_libpath",
             # RFC-0016 PRC-45: the =dup sink positions PRC-44 left declining (except/finally, parameters, containers, cursor inference).

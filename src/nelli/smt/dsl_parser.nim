@@ -14893,8 +14893,14 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `==` may be a user's, reached through `mixin`, and the instance calls
     # the one Nim resolved.
     if n.len == 3 and n[0].kind == nnkSym and isBuiltinNamed(n[0], ["=="]) and
-       n[1].typeKind in {ntyTuple, ntyObject} and
-       n[2].typeKind == n[1].typeKind:
+       n[1].typeKind in {ntyTuple, ntyObject, ntyGenericInst} and
+       n[2].typeKind == n[1].typeKind and
+       # RFC-0016 REC-OBJ: a generic instance (`Gen[int]`) is `ntyGenericInst`,
+       # not `ntyObject`, so it missed this route and reached `eqBV` with a
+       # record value. Only one that lowers to a record takes it: a generic
+       # `ref` or `seq` keeps its own `==`.
+       (n[1].typeKind != ntyGenericInst or
+        classifyType(n[1]).ty.kind == itTuple):
       let recTy = classifyType(n[1]).ty
       let atoms = atomRecordFieldTypes(n[1].getTypeInst)
       var leaves = recTy.kind == itTuple and atoms.len > 0 and

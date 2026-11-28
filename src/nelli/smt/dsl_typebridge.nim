@@ -965,6 +965,23 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
   for member in recList:
     if member.kind == nnkRecWhen:
       return tUninterp("__unsupported:" & s, unsupportedRefKey(nameSym))
+  # RFC-0016 REC-OBJ. A `case` part inside a branch of another (`of ka:
+  # case j: J ...`) is a discriminator that exists only while the outer one
+  # selects its branch. The arm model holds each branch's plain fields and
+  # dropped the nested part, so a read of its fields stopped the build ("field
+  # `x` not present in any arm"). The type is unsupported: its use declines
+  # by name (`feUnsupportedParamType`), as an object holding a `when` does.
+  if hasRecCase:
+    for member in recList:
+      if member.kind != nnkRecCase: continue
+      for k in 1 ..< member.len:
+        let body = member[k][member[k].len - 1]
+        if body.kind == nnkRecCase:
+          return tUninterp("__unsupported:" & s, unsupportedRefKey(nameSym))
+        if body.kind == nnkRecList:
+          for armMember in body:
+            if armMember.kind == nnkRecCase:
+              return tUninterp("__unsupported:" & s, unsupportedRefKey(nameSym))
   if hasRecCase:
     # ---- Phase 11 single-axis + Phase 14 multi-axis lowering --
     # Each `nnkRecCase` in `recList` becomes one VariantAxis.

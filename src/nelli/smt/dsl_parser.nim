@@ -10613,7 +10613,7 @@ proc parseRuneSize(opnd: NimNode; preamble: var seq[IRStmt];
   mkVar(tmp)
 
 proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
-                          ctx: ParseCtx): IRExpr
+                          ctx: ParseCtx, staticBind = false): IRExpr
 
 proc parseToStr(opnd, n: NimNode; preamble: var seq[IRStmt];
                 ctx: ParseCtx): IRExpr =
@@ -23303,6 +23303,15 @@ proc writeBack(target: NimNode; val: IRExpr; preamble: var seq[IRStmt];
   ## RFC-0005 S8bl. `target = val` through the plain assignment's lvalue arm.
   parseAsgn(nnkAsgn.newTree(target, newEmptyNode()), val, preamble, ctx)
 
+proc hoistedLvalue(lv: NimNode; preamble: var seq[IRStmt];
+                   ctx: ParseCtx): NimNode =
+  ## RFC-0016 PRC-28. The by-address lvalue `lv` of a magic that reads then
+  ## writes it (`inc(gs[nextI()])`, `swap(gs[nextI()], x)`), with each call in
+  ## an index evaluated once, here, in order (`hoistIndexCalls`), as Nim takes
+  ## the address once. The read and the write-back then reach the element
+  ## through the one bound value. `lv` itself when no index calls.
+  if hasIndexCall(lv, false): hoistIndexCalls(lv, false, preamble, ctx) else: lv
+
 proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
                        ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8bc (item 7). `inc(x[, y])` / `dec(x[, y])` -- the system
@@ -23325,16 +23334,20 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
   ##     no-op.
   let lty = classifyType(n[1]).ty
   let isInc = n[0].strVal == "inc"
+  # RFC-0016 PRC-28: a call in an index runs once, before the step.
+  let recv =
+    if lty.kind != itInt or lty.hasRange: n[1]
+    else: hoistedLvalue(n[1], preamble, ctx)
   let target =
     if lty.kind != itInt or lty.hasRange: nil
-    else: pureLvalueTarget(n[1])
+    else: pureLvalueTarget(recv)
   if target == nil:
     return ctx.declineAtSite(feUnsupportedOp,
       siteMsg(n, "`" & n[0].strVal & "` on `" & n[1].repr & "` (" &
               $lty.kind & ") is not modelled -- path degraded to sxUnknown"),
       "`" & n[0].strVal & "` on this receiver is not modelled")
   let oldTmp = freshSynth(ctx, "incOld")
-  preamble.add mkLet(oldTmp, lty, parseExpr(n[1], preamble, ctx))
+  preamble.add mkLet(oldTmp, lty, parseExpr(recv, preamble, ctx))
   let stepIR = if n.len >= 3: parseExpr(n[2], preamble, ctx) else: mkIntLit(1)
   let newVal = siteBinop(if isInc: bAdd else: bSub, mkVar(oldTmp), stepIR, n)
   parseAsgn(nnkAsgn.newTree(target, newEmptyNode()), newVal, preamble, ctx)
@@ -23530,14 +23543,27 @@ proc parseVarMagicStmt(n: NimNode; preamble: var seq[IRStmt];
     case magic
     of "Swap":
       if n.len != 3: return varMagicShapeDecline(n, magic, ctx)
-      let ta = pureLvalueTarget(n[1])
-      let tb = pureLvalueTarget(n[2])
+      # RFC-0016 PRC-28: a call in either index runs once, in order. Nim
+      # reads the first operand's address after the second's calls, so a
+      # call that may write what the first reads is not modelled.
+      if n[2].kind != nnkSym and lvalueHasCall(n[2]) and
+         unwrapHidden(n[1]).kind != nnkSym and
+         not laterLeavesLvalue(n[1], @[n[2]]):
+        return ctx.declineAtSite(feEvalOrderUnmodelled,
+          siteMsg(n, "`swap`: a call in `" & n[2].repr & "` may write what `" &
+                  n[1].repr & "` reads (feEvalOrderUnmodelled)"),
+          "`swap`'s second operand may write its first operand's lvalue " &
+          "(feEvalOrderUnmodelled)")
+      let la = hoistedLvalue(n[1], preamble, ctx)
+      let lb = hoistedLvalue(n[2], preamble, ctx)
+      let ta = pureLvalueTarget(la)
+      let tb = pureLvalueTarget(lb)
       if ta == nil or tb == nil: return varMagicShapeDecline(n, magic, ctx)
       let ty = classifyType(n[1]).ty
       let a0 = freshSynth(ctx, "swapA")
-      preamble.add mkLet(a0, ty, parseExpr(n[1], preamble, ctx))
+      preamble.add mkLet(a0, ty, parseExpr(la, preamble, ctx))
       let b0 = freshSynth(ctx, "swapB")
-      preamble.add mkLet(b0, ty, parseExpr(n[2], preamble, ctx))
+      preamble.add mkLet(b0, ty, parseExpr(lb, preamble, ctx))
       preamble.add writeBack(ta, mkVar(b0), preamble, ctx)
       writeBack(tb, mkVar(a0), preamble, ctx)
     of "WasMoved":

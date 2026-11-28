@@ -753,18 +753,19 @@ pins = ["tsymex_rfc0005_s8bt_limit_langs_b"]
 id = "PRC-28"
 table = "5.2c"
 title = "S8cq item 4: `inc(gs[nextI()])`, `inc(getV())`, `swap(gs[nextI()], x)`; a read-only by-value global through a proc value (`pr`). ~~`addr` of a global in a walked callee (`wp_dead`, `heUnsafeCast`); `unsafeAddr` of a by-value array formal in a walked callee~~ (these two are PRC-30 / S8ch)"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-call1` (walker 543, PRC-CALL part 1). `inc`, `dec` and `swap` on a location whose index calls a routine (`inc(gs[nextI()])`, `swap(gs[nextI()], x)`, `swap(gs[nextI()], gs[nextI()])`) bind each call once, left to right, before the read and the write-back (`hoistedLvalue`, over S8br's `hoistIndexCalls`). A read-only by-value global through a proc value (`f(gv, n)`) was already exact: the row's premise was wrong for it, and it is pinned. No walk evaluated the index twice: each shape declined (`feUnsupportedOp`) before, so there was no soundness fault."
 source = "S8cq item 4"
-evidence = "the coordinator released it to this RFC if it would delay batch 10; the last two bullets are S8ch's items and are struck here"
+evidence = "red: `inc(gs[nextI()])`, `inc(gs[nextI()], n)`, `swap(gs[nextI()], x)` were `sxUnknown` (`feUnsupportedOp`, 'not modelled'); green after on c and cpp in `tests/tsymex_0016_prc_call1.nim`, every verdict `pinFind` against the compiled run. Earlier note: the coordinator released it to this RFC if it would delay batch 10; the last two bullets are S8ch's items and are struck here"
 cells = []
+pins = ["tsymex_0016_prc_call1"]
 
 [[row]]
 id = "PRC-36"
 table = "5.2c"
 title = "Exact model of a `var`-returning actual (`rab(t[\"a\"], t, \"a\")`)"
 state = "open"
-note = ""
+note = "open, part 1 (2026-11-28) probed: `bump(vr(x))` (var-returning `vr(a: var int): var int`, an int, a seq element `vs(s, 1)`) declines `feUnsupportedOp` '`var` argument `vr(x)` of `bump` is not a location the walk can write back to'; `inc(vr(x))` declines `feUnsupportedOp` '`inc` on `vr(x)` is not modelled'. Both are sound declines (no verdict observed wrong). The exact model needs the location the callee returns, as a path over its var formals, substituted by the actuals (each other formal bound once, in order); a body that returns anything but such a path, or two actuals that may alias, stays a decline by name."
 source = "SND-01; HRV-01"
 cells = []
 

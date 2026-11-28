@@ -1985,7 +1985,11 @@ const renderAsChoicesVersion* = "12"
 ##   global or cell and raises nothing, any other declines (PRC-19). No key
 ##   bytes change.
 
-const symexWalkerVersion* = "539"
+## 543 (RFC-0016 PRC-CALL part 1, PRC-28): `inc`, `dec` and `swap` on a
+##   location whose index calls a routine (`inc(gs[nextI()])`) bind the call
+##   once, before the read and the write-back, as Nim takes the address once.
+##   Each declined (`feUnsupportedOp`) before. No key bytes change.
+const symexWalkerVersion* = "543"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

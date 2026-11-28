@@ -1874,12 +1874,18 @@ const renderAsChoicesVersion* = "12"
 ##   symbol, so the call binds and fills the default where it declined
 ##   (`feUnsupportedOp`). No key bytes change.
 
-## - RFC-0016 PRC-CTR (523->524): `low`/`high` of a seq value fold (0 and
+## - RFC-0016 PRC-CTR (522->524): `low`/`high` of a seq value fold (0 and
 ##   `len - 1`), so system's `min`/`max(openArray)` instance walks; `&` of a
 ##   string and a char, `s.add(c)` and `strutils.intToStr` are modelled
 ##   (see the handoff). Was a decline by name. No key bytes change.
 
-const symexWalkerVersion* = "524"
+## - RFC-0016 ALIAS-VAR (524->525): `seqAliasRisk` reads every field an
+##   object can hold (an inherited parent's, a variant part's branches, nested
+##   record lists and `when` branches; an unread node kind is risk), so a seq
+##   `==` or record `==` of an object whose inherited field is a seq of floats
+##   declines where it answered from the elementwise model. No key bytes change.
+
+const symexWalkerVersion* = "525"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

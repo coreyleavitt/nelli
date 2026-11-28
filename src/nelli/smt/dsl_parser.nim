@@ -4359,11 +4359,32 @@ proc seqAliasRisk(ty: NimNode; depth = 0): bool =
         return true
     false
   of nnkObjectTy:
-    if impl.len >= 3 and impl[2].kind == nnkRecList:
-      for d in impl[2]:
-        if d.kind == nnkIdentDefs and seqAliasRisk(d[^2], depth + 1):
-          return true
-    false
+    # RFC-0016 ALIAS-VAR: every field the object can hold: an inherited
+    # parent's (recursively), and a record list's variant part, nested lists
+    # and `when` branches. A node kind not read here is risk (fail closed).
+    if impl.len >= 2 and impl[1].kind == nnkOfInherit and impl[1].len > 0 and
+       seqAliasRisk(impl[1][0], depth + 1):
+      return true
+    if impl.len < 3: return false   # an object type always has three children
+    proc recRisk(rec: NimNode; d: int): bool =
+      if d > 8: return true
+      case rec.kind
+      of nnkEmpty: false
+      of nnkIdentDefs: seqAliasRisk(rec[^2], d + 1)
+      of nnkRecList, nnkRecCase:
+        for c in rec:
+          if recRisk(c, d + 1): return true
+        false
+      of nnkRecWhen:
+        for c in rec:
+          if c.kind in {nnkElifBranch, nnkElse} and c.len > 0:
+            if recRisk(c[^1], d + 1): return true
+          else: return true  # k2: fail-closed: true: an unread `when` child is risk
+        false
+      of nnkOfBranch, nnkElifBranch, nnkElse:
+        rec.len == 0 or recRisk(rec[^1], d + 1)   # the leading nodes are labels
+      else: true  # k2: fail-closed: true: an unread record node kind is risk
+    recRisk(impl[2], depth)
   of nnkVarTy, nnkDistinctTy:
     impl.len >= 1 and seqAliasRisk(impl[0], depth + 1)
   else: false  # k2: n/a: a kind that holds no seq compared by `==` (ref, ptr, enum, set, proc, an atom); false is "no risk" and the caller takes the exact path
@@ -4379,7 +4400,8 @@ proc isFreshOperand(n: NimNode): bool =
     # A constructor owns only what its components own: `(s, 1) == (s, 1)`
     # over a seq `s` is true natively (the tuple holds `s`'s payload), so a
     # component of a type that can carry the risk must itself be fresh.
-    for c in n:
+    for i, c in n:
+      if n.kind == nnkObjConstr and i == 0: continue   # the type, not a value
       let v = if c.kind == nnkExprColonExpr: c[1] else: c
       if v.typeKind != ntyNone and seqAliasRisk(v.getTypeInst) and
          not isFreshOperand(v):

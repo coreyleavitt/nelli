@@ -2722,3 +2722,26 @@ Tests: `tsymex_0016_prc_ctr_a` (min/max/low/high) and `tsymex_0016_prc_ctr_b` (`
 ### 2026-11-28: Wave 5 merge fix, the stdlib axis floor after PRC-CTR
 
 PRC-CTR's `strutils.intToStr` row raised the stdlib-body axis to 34 admitted rows, but the row had no fragment and `tests/0016-axis-rows.floor` still read 29/33, so `tsymex_0016_k8b_axes` failed its floor check once FIX-R and PRC-CTR met on `wip/w5-int`. Added the fragment `len(intToStr(t))` to `tests/s0016_k8b_snippets.nim`; both stdlib axis suites ran on c, 30 programs exact, 0 declined, 0 disagree, 30 rows exercised. The floor is now 30/34, measured on linux-c with the dev image. A slice that adds an axis row must add its fragment and re-measure the floor in the same change: the k8b axes test is the one that catches it.
+## 2026-11-28 -- ALIAS-VAR: seqAliasRisk reads every field of an object (walker 525, renumbered from 526 at merge)
+
+- Slice of PRC-STR-a2 (W-35), row W-70. `seqAliasRisk`'s object arm read only
+  the `IdentDefs` directly in the record list, so an inherited parent's seq of
+  floats (`object of Base`, recursively) was "no risk": `x == x` of a `Child`
+  over a NaN was sxSat (trusted) where native is true by payload address. It now
+  walks the parent, nested `nnkRecList`, `nnkRecCase` (every `nnkOfBranch` and
+  `nnkElse`) and `nnkRecWhen` branches; an unread kind is risk (k2 tagged).
+- Per shape, before -> after: parent `x == x` sat -> decline; grandparent sat ->
+  decline; variant, variant-else and tuple-held variant, `when` branch, generic
+  `Gen[float]`, plain field: declined before and after. A variant object never
+  reaches system's `==` (Nim rejects `fields` over a `case` object), so its user
+  `==` holds the seq `==` on `a.f`/`b.f`, non-fresh operands that decline at that
+  site; `getTypeImpl` already flattens a `when` and instantiates a generic.
+- `isFreshOperand`'s `nnkObjConstr` arm iterated child 0 (the type) as a
+  component, so every constructor of a risky object was non-fresh and
+  `x == Child(f: @[a], n: 1)` declined; child 0 is skipped (exact now, pinned).
+- Found, not changed (no aliasing): a nested `case` object stops the walker
+  (`field j not present in any arm`); `Gen[int]` `==` declines `eqBV on non-BV
+  SymVal (kind=tuple value)`; a fresh variant operand declines inside the user's
+  `==` (a precision loss).
+- Tests: `tests/tsymex_0016_alias_var.nim` (registered), walker pin 525 in
+  `tsymex_phase15_CR2_cachekey`.

@@ -17697,13 +17697,11 @@ proc hasReturnShallow(n: NimNode): bool =
 proc hasFinallyShallow(n: NimNode): bool =
   ## True iff `n` holds a `finally` (a `try`'s, or a `defer`'s) outside
   ## nested routine definitions.
-  case n.kind
-  of nnkFinally: return true
-  of nestedRoutineScanBoundary: return false
-  else:
-    for c in n:
-      if hasFinallyShallow(c): return true
-    false
+  if n.kind in {nnkFinally, nnkDefer}: return true
+  if n.kind in nestedRoutineScanBoundary: return false
+  for c in n:
+    if hasFinallyShallow(c): return true
+  false
 
 proc hasKindShallow(n: NimNode, kinds: set[NimNodeKind]): bool =
   ## Shared walk behind `hasBreakContinueShallow`/`hasContinueShallow`: true

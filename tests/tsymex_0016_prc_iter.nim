@@ -68,6 +68,11 @@ iterator retFin(r: var int): int {.closure.} =
   finally:
     r += 100
 
+iterator retDefer(r: var int): int {.closure.} =
+  defer: r += 100
+  yield 1
+  yield 2
+
 iterator retFirst(n: int): int {.closure.} =
   if n == 0: return
   yield n
@@ -216,6 +221,10 @@ proc pReturnFinBreak(k: int) =
   var r = 0
   for x in retFin(r): break
   if r == 100 and k == 0: symexTarget("hit")
+proc pDeferBreak(k: int) =
+  var r = 0
+  for x in retDefer(r): break
+  if r == 100 and k == 0: symexTarget("hit")
 proc pReturnFirst(k: int) =
   var c = 0
   for x in retFirst(k): c += x
@@ -345,6 +354,9 @@ suite "PRC-ITER: a closure iterator called":
     pinDecline(pReturnFin, cf, feUnsupportedStmtKind, needle = "has a `finally`")
   test "a break over it declines (native: the finally never runs)":
     pinDecline(pReturnFinBreak, cf, feUnsupportedStmtKind, needle = "has a `finally`")
+
+  test "a defer in a closure iterator declines like a finally":
+    pinDecline(pDeferBreak, cf, feUnsupportedStmtKind, needle = "has a `finally`")
 
 suite "PRC-ITER: a written non-symbol bound (W-39)":
   test "..< s.len, setLen": discard pinExact(wSetLen, dd, domain = small)

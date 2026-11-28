@@ -49,10 +49,16 @@ suite "INT-40: a routine's {.global.} advanced by earlier host calls":
       skipUnadmitted()
     else:
       # The host has run `sutOne` and `sutTwo` once: each global holds 1.
-      sutOne(0)
+      # A definite verdict is pinned natively (`pinFind`) in the state the
+      # host holds when it is pinned, which is the state the replay child saw
+      # on the fork path. A fresh child saw the initial state, which the host
+      # holds for `sutOne` only if nothing advanced it first: there the
+      # verdict is pinned before `sutOne` is advanced (a fresh child's
+      # verdict does not depend on the host's history, `two` shows).
       sutTwo(0)
-      let one = symexFind(sutOne, tLabel("t"))     # hit needs the global at 0
-      let two = symexFind(sutTwo, tLabel("t"))     # hit needs the global at 1
+      when not childIsFresh: sutOne(0)
+      let one = pinFind(sutOne, tLabel("t"))       # hit needs the global at 0
+      let two = pinFind(sutTwo, tLabel("t"))       # hit needs the global at 1
       for r in [one, two]:
         check r.status != sxUnsat
         if r.status == sxSat:
@@ -69,7 +75,7 @@ suite "INT-40: a routine's {.global.} advanced by earlier host calls":
       # Advanced twice more: the fork child follows the host.
       sutThree(0)
       sutThree(0)
-      let three = symexFind(sutThree, tLabel("t"))  # needs 2 before the call
+      let three = pinFind(sutThree, tLabel("t"))  # needs 2 before the call
       check three.status != sxUnsat
       when childIsFresh:
         check three.status == sxUnknown

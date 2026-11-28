@@ -220,7 +220,10 @@ proc emitWitnessSplat*(callee: NimNode; nParams: int; witId: NimNode;
   var call = newCall(callee)
   var pvars: seq[NimNode]
   for i in 0 ..< nParams:
-    let pvar = genSym(nskVar, "pvar" & $i)
+    # RFC-0016 INT-22: a plain ident, declared in the splat's own scope (a
+    # genSym keeps the owner of the routine the macro ran in, and a child
+    # closure that holds a local then "misses" it from its environment).
+    let pvar = ident("nelliPvar" & $i)
     pvars.add pvar
     let elem = nnkBracketExpr.newTree(witId, newLit(i))
     let init =

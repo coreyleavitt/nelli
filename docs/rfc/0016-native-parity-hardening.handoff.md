@@ -2415,3 +2415,40 @@ resolved by recommendation; no fork reached Corey.
   (`replayReached`).
 - Pins: `tsymex_0016_int22_quitafter` and its `_reexec` twin. The KNOWN DEFECT
   case left `tsymex_0016_k20_probes_child`. Row INT-22 closed.
+
+### 2026-11-28 INT-22 follow-up: the host residue is guarded, a lambda `testFn` runs in the fork child, the bookkeeping is real
+
+- Host residue. A witness no child runs was still splatted in the host, where a
+  SUT that quits after the target ended the test process (rc 0, a green read).
+  (a) The fork path now runs an unnamed `testFn` in the child:
+  `replayWitness` reads a routine's definition, so `assertCoveredByImpl` calls
+  `emitReplayWitness` directly for a lambda, with the lambda bound to a local
+  (`callee`, new on `emitStartReplay`/`emitReplayWitness`). That surfaced a
+  latent defect: the child closure's own locals were `genSym`s (`replayEscaped`,
+  `replayArgsBound`, `replayHits`, and the splat's `pvarN`), which carry the owner
+  of the routine the macro ran in, so a closure that holds a local failed with
+  `internal error: environment misses`. They are plain idents declared in the
+  closure's own scope now (`replay_emit.nim`, `witness_fidelity.nim`).
+  (b) Every splat that still runs in the host is guarded (`hostSplatArm` /
+  `hostSplatDisarm`, `cover_emit.nim`): an `addExitProc` hook, armed only while
+  the splat runs, writes the call site and the witness to stderr and ends the
+  process with `_Exit(1)` if the process ends inside it (verified under
+  `quit(0)`, rc 1). That path is now: a lambda `testFn` where there is no fork
+  (Windows, `-d:nelliReplayReexec`). A `tUndefined`/`tNilAccess` target never
+  reaches a splat at all (its witness is not `hostRunnable`), which the test
+  pins with a `testFn` that would quit; a declined replay of a named routine
+  cannot reach it with a compilable splat (a witness that does not convert
+  does not compile in the host either).
+- Bookkeeping. The INT-22 line in `closed-legacy.txt` is gone (ceiling 36 is
+  unchanged: the line had been added without a ceiling bump, so the file held
+  37 against 36). The int22 pins record the clean `sxSat` of `quitAfter`
+  through `symexFind` and `pinJudge`, with the native run in a child of the
+  binary (`pinExact` would run `quit` in the suite's process).
+- Census. `tsymex_0016_int40_routineglobal` (and its twin) asserted verdicts
+  with a bare `symexFind`; its three calls are `pinFind` now. On the re-exec
+  path the child sees the initial global, so `sutOne` is pinned before the host
+  advances it.
+- Tests: `tsymex_0016_int22_quitafter` and `_reexec` (the lambda case: fork
+  fails the call with the named defect; re-exec runs it as a child of the test
+  binary and asserts rc 1 and the message), `tsymex_0016_int40_routineglobal`
+  and `_reexec`. Walker unchanged.

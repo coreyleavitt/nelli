@@ -84,7 +84,8 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                         timeoutMs: NimNode = newLit(
                           SymexSettings().replayTimeoutMs);
                         child: ChildWitness = ChildWitness();
-                        hoist: NimNode = nil): NimNode =
+                        hoist: NimNode = nil;
+                        callee: NimNode = nil): NimNode =
   ## RFC-0005 S2: the macro-time half of `replayWitness`, spliced by S10 into
   ## the entry macros' shared replay emitter (`emitRunSymexReplayed`). Emits
   ## an expression of type `PendingReplay`: the replay started, not waited
@@ -113,6 +114,10 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
   ## not be built inside that routine; both ends read it from the entry's
   ## `{.global.}` registry. A hoisted `child.blobTy` must not name the
   ## expression's own symbols.
+  ## `callee` (RFC-0016 INT-22), when given, is what the child's splat calls
+  ## in place of `fn`: a local bound to the unnamed routine `fn` is, so the
+  ## child's closure holds a symbol, not a routine node. `fn` still types it.
+  let call = if callee == nil: fn else: callee
   let fidelity = paramsFidelity(params)
   if fidelity == wfUnexecutable:
     # Decided at macro time: the splat is not even emitted, so a placeholder
@@ -124,9 +129,13 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
     return newCall(bindSym"decidedReplay", newCall(bindSym"replayNotRun"))
   let witId = genSym(nskLet, "replayWit")
   let tgtId = genSym(nskLet, "replayTarget")
-  let escId = genSym(nskVar, "replayEscaped")
-  let boundId = genSym(nskVar, "replayArgsBound")
-  let hitsId = genSym(nskLet, "replayHits")       # RFC-0005 S8be
+  # RFC-0016 INT-22: plain idents, declared in the run's own scope. A genSym
+  # carries the owner of the routine the macro ran in, so a child closure that
+  # needs an environment (it holds a local, the bound unnamed `testFn`) found
+  # these "missing" from it (`environment misses: replayEscaped`).
+  let escId = ident("nelliReplayEscaped")
+  let boundId = ident("nelliReplayArgsBound")
+  let hitsId = ident("nelliReplayHits")           # RFC-0005 S8be
   let childRes = genSym(nskLet, "replayChild")    # RFC-0005 S8ct
   # RFC-0005 S8bn (item 2): the module-level `var`s `fn` can reach, which a
   # `ptr` parameter's witness may be aimed at.
@@ -138,7 +147,7 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
   # a nested frame, so an enclosing user capture (`assertCoveredBy`) keeps its
   # hits and does not see ours.
   proc runBody(childWitId, childTgtId: NimNode): NimNode =
-    let splat = emitWitnessSplat(fn, params.len, childWitId, paramTys,
+    let splat = emitWitnessSplat(call, params.len, childWitId, paramTys,
                                  newAssignment(boundId, newLit(true)),
                                  params, globals)
     result = quote do:
@@ -366,11 +375,12 @@ proc emitReplayWitness*(fn: NimNode; params: seq[IRParam];
                         timeoutMs: NimNode = newLit(
                           SymexSettings().replayTimeoutMs);
                         child: ChildWitness = ChildWitness();
-                        hoist: NimNode = nil): NimNode =
+                        hoist: NimNode = nil;
+                        callee: NimNode = nil): NimNode =
   ## `emitStartReplay`, waited out: an expression of type `ReplayResult`.
   newCall(bindSym"awaitReplay",
           emitStartReplay(fn, params, witness, target, pathTaint, extraLossy,
-                          nilDeref, timeoutMs, child, hoist))
+                          nilDeref, timeoutMs, child, hoist, callee))
 
 proc methodPrelude*(fn: NimNode): NimNode =
   ## RFC-0005 S8bn (item 6). nil when every method `fn` calls (transitively)

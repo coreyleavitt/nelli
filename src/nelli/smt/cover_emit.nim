@@ -6,7 +6,7 @@
 ## re-exported by `symex.nim`; the macro itself (its documented signature)
 ## stays there and delegates to `assertCoveredByImpl`.
 
-import std/[macros, strutils]
+import std/[macros, strutils, exitprocs]
 import ./dsl
 import ../engine/types as engineTypes
 from ../engine/frame import recordSymexFinding, FindingOrigin
@@ -17,6 +17,7 @@ import ./witness_fidelity
 import ./replay_footprint
 import ./replayproc
 import ./replayresult
+import ./replay_emit
 
 type
   SymexCoverageDefect* = object of AssertionDefect
@@ -101,6 +102,43 @@ func childSplat*(rep: ReplayResult; timeoutMs: int): ChildSplat =
 
 func cleanTaint*(): Taint = default(Taint)
   ## The path taint a clean winner's replay is gated by (`replayEligible`).
+
+# RFC-0016 INT-22 (follow-up). A witness no child runs is splatted in the host
+# (a lambda `testFn` where there is no fork, a target replay does not run, a
+# replay that declined). A SUT that ends the process after the target would
+# end the test process with the status it chose, mid-suite, and a `quit(0)`
+# reads as a green run. While the host splat runs, an exit hook is armed: a
+# process that ends inside it says so on stderr, naming the call and the
+# witness, and ends with status 1.
+var hostSplatArmed {.global.} = false
+var hostSplatHooked {.global.} = false
+var hostSplatSite {.global.}, hostSplatWit {.global.}: string
+
+proc hostSplatImmediateExit(code: cint) {.importc: "_Exit", header: "<stdlib.h>", noreturn.}
+
+proc hostSplatExitHook() {.noconv.} =
+  if hostSplatArmed:
+    hostSplatArmed = false
+    try:
+      stderr.write("assertCoveredBy: the symex witness ended the process " &
+        "that ran it in this process (the call at " & hostSplatSite &
+        ", witness " & hostSplatWit & "); the process is ended with status " &
+        "1, so a witness that quits does not read as a passing run\n")
+      stderr.flushFile()
+    except IOError: discard
+    hostSplatImmediateExit(1)
+
+proc hostSplatArm*(site, witness: string) =
+  ## Armed just before `assertCoveredBy` splats a witness in this process.
+  hostSplatSite = site
+  hostSplatWit = witness
+  if not hostSplatHooked:
+    hostSplatHooked = true
+    addExitProc(hostSplatExitHook)
+  hostSplatArmed = true
+
+proc hostSplatDisarm*() =
+  hostSplatArmed = false
 
 proc assertCoveredByImpl*(self, replaySym: NimNode; fn: NimNode; target: SymexTarget; testFn: NimNode; settings: SymexSettings): NimNode =
   ## RFC-0016 D6: the body of the `assertCoveredBy` macro (`symex.nim`); `self` is the macro's symbol.
@@ -224,25 +262,47 @@ proc assertCoveredByImpl*(self, replaySym: NimNode; fn: NimNode; target: SymexTa
   # carried by the `SymexCoverageDefect` the call raises.
   let sameFn = newLit(testFn.kind == nnkNilLit)
   let timeoutLit = newLit(settings.replayTimeoutMs)
-  # The child runs a `testFn` that is a routine symbol and a target replay
-  # runs. A lambda `testFn` (`replayWitness` reads a routine's definition) or
-  # a target outside `replayInScope`-kinds (`tUndefined`, `tNilAccess`) keeps
-  # the host splat, with its old hazard.
+  # The child runs a `testFn` that is a routine symbol or, where the child is
+  # a fork of this process, an unnamed routine (it is in the address space;
+  # `replayWitness` reads a routine's definition, so a lambda goes to
+  # `emitReplayWitness` directly). A re-exec child cannot run an unnamed
+  # routine, nor can any child run a target outside `replayInScope`
+  # (`tUndefined`, `tNilAccess`; their witnesses are not host-runnable either,
+  # so nothing is splatted for them): a witness left to the host is splatted
+  # under the exit guard (`hostSplatArm`).
   let childSplatSym = bindSym"childSplat"
   let cleanTaintSym = bindSym"cleanTaint"
-  let childable = actualTestFn.kind == nnkSym and
-    not resolveRoutineImpl(actualTestFn).isNil and
-    target.kind notin {stkUndefined, stkNilAccess}
+  let isNamed = actualTestFn.kind == nnkSym and
+    not resolveRoutineImpl(actualTestFn).isNil
+  let isUnnamed = replayForks and not isNamed and
+    (actualTestFn.kind in {nnkLambda, nnkDo} or
+     not resolveRoutineOrLambdaImpl(actualTestFn).isNil)
+  let targetRuns = target.kind notin {stkUndefined, stkNilAccess}
   # A copy: `quote` stamps its own position on a node it splices, and `fn`
   # carries the call site the findings are keyed by (`fn.lineInfo` below).
   let testFnCopy = copyNimTree(actualTestFn)
   let childRun =
-    if childable:
+    if isNamed and targetRuns:
       quote do:
         `childSplatSym`(`replaySym`(`testFnCopy`, `witId`, `targetExpr`,
                                     `cleanTaintSym`(), `timeoutLit`), `timeoutLit`)
+    elif isUnnamed and targetRuns:
+      # Bound first: the child's closure calls a local, not the typed lambda
+      # node itself (a routine node spliced into another routine's body).
+      let lam = genSym(nskLet, "testFnLam")
+      let call = newCall(childSplatSym,
+                         emitReplayWitness(testFnCopy, parsed.params, witId, targetExpr,
+                                           newCall(cleanTaintSym),
+                                           timeoutMs = timeoutLit, callee = lam),
+                         timeoutLit)
+      quote do:
+        (block:
+          let `lam` = `testFnCopy`
+          `call`)
     else:
       quote do: ChildSplat()
+  let armSym = bindSym"hostSplatArm"
+  let disarmSym = bindSym"hostSplatDisarm"
   let endsMsg = newLit("assertCoveredBy: the symex witness ends the process " &
     "that runs it, after reaching the target or before it (it was run in a " &
     "child, and is not run in this process); the child ended with " &
@@ -323,7 +383,11 @@ proc assertCoveredByImpl*(self, replaySym: NimNode; fn: NimNode; target: SymexTa
       var `anyRaisedId` = false   ## Phase 15 E2a: any exception raised
       try:
         if runIt and not childRan:
-          `splatBlock`
+          `armSym`(`siteLit`, repr(`witId`))
+          try:
+            `splatBlock`
+          finally:
+            `disarmSym`()
       except AssertionDefect:
         `assertionRaisedId` = true
         `anyRaisedId` = true

@@ -1549,8 +1549,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## admitted. RFC-0016 PRC-DEF (519->522): a formal typed only by its
     ## default is read from its symbol.
     ## RFC-0016 PRC-CTR (523->524): `low`/`high` of a seq, `&` with a char,
-    ## `intToStr`.
-    check symexWalkerVersion == "524"
+    ## `intToStr`. RFC-0016 NEGZERO (524->525): a returned float zero keeps
+    ## its sign (`retBindEq` is SMT `=`).
+    check symexWalkerVersion == "525"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

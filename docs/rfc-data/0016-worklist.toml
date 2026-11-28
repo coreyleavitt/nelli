@@ -2188,12 +2188,13 @@ id = "W-37b"
 table = "5.9"
 title = "the sign of a float zero that came back through a routine call (found by PRC-CTR)"
 class = "soundness"
-state = "open"
-note = "`proc idf(x: float): float = x`; `let m = idf(0.0)`; `1.0 / m < 0.0` is sxSat with witness (0,) (natively false: m is +0.0), and `m.classify == fcNegZero` and `== fcZero` are both sxSat; `let m = 0.0` and a `var` local are exact (sxUnsat). The same reaches `max(@[a, 0.0])` for a negative `a` (`1.0 / max(@[a, 0.0]) < 0.0` is sxSat, native false). A zero returned across a routine boundary is not pinned to the callee's value in sign. Not caused by W-37 (a user routine reproduces it); PRC-CTR pins no sign-of-zero verdict over a call result"
-home = "Wave 5 PRC-CTR (`wip/w5-prcctr`)"
+state = "closed"
+note = "fixed in the walker (525): the call result is a fresh symbol bound to the callee's returned value by `retBindEq` (`lower_expr.nim`), and the float arms bound with the IEEE `==` (`(a == b) or both NaN`), under which `+0.0 == -0.0`; the sign of a returned zero was left free. They now bind by SMT `=` (`checkedEq`, one NaN value, +0.0 and -0.0 distinct), which also covers a float in a returned tuple, object, array, seq (each recurses to the leaf), a float32, `result =` and `return x`, and the `max(@[a, 0.0])` of PRC-CTR. A `var` out-parameter and a template were already exact. Found: `proc idf(x: float): float = x`; `let m = idf(0.0)`; `1.0 / m < 0.0` is sxSat with witness (0,) (natively false: m is +0.0), and `m.classify == fcNegZero` and `== fcZero` are both sxSat; `let m = 0.0` and a `var` local are exact (sxUnsat). The same reaches `max(@[a, 0.0])` for a negative `a` (`1.0 / max(@[a, 0.0]) < 0.0` is sxSat, native false). A zero returned across a routine boundary is not pinned to the callee's value in sign. Not caused by W-37 (a user routine reproduces it); PRC-CTR pins no sign-of-zero verdict over a call result"
+home = "Wave 5 NEGZERO (`wip/w5-negzero`)"
 source = "PRC-CTR probe, `maxFZero` pinFind failure"
 cells = []
-pins = ["tsymex_0016_prc_ctr_a"]
+pins = ["tsymex_0016_negzero", "tsymex_0016_prc_ctr_a"]
+evidence = "red at c5c21577 (probe over the same shapes): `idf(0.0)`, a literal `litf()`, `result = 0.0`, `return x`, float32, a returned tuple/object, a symbolic zero (`a == 0.0` with `1.0/a >= 0.0`, then `1.0 / idf(a) < 0.0`) and `classify` were all sxSat against the native run; the var out-parameter and the template were already exact. Green: `tsymex_0016_negzero` (c and cpp) and the two new pins in `tsymex_0016_prc_ctr_a`, every definite verdict pinned by pinFind against the compiled run"
 
 [[row]]
 id = "W-38"

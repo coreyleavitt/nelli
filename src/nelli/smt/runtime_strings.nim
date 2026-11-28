@@ -1239,8 +1239,10 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # literal operand lowers via the iekStrLit → mkString path). Byte-faithful
     # (ADR-0006): concat is byte-wise, so the result length is additive.
     # strArgs = [lhs, rhs].
+    # RFC-0016 PRC-CTR (W-38): the left operand may be a char too
+    # (`'c' & s`), the 1-byte string, as on the right.
     let l = lowerStrOperand(env, e.strArgs[0])
-    requireStr(l, "iekStrConcat")
+    let lStr = needleAsStr(l, "iekStrConcat")
     # RFC-0005 S8p: the right operand may be a char (`s.add('z')`), the
     # 1-byte string with that byte (`needleAsStr`, exact under ADR-0006).
     let r = lowerStrOperand(env, e.strArgs[1])
@@ -1248,7 +1250,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # and `add` (`s.add y`, `s &= y`) copies a literal's memory first, even
     # to append nothing (probed: `"ab".add ""` then a write through a
     # pointer is not seen by a copy taken before).
-    SymVal(kind: svString, str: concat(l.str, needleAsStr(r, "iekStrConcat")),
+    SymVal(kind: svString, str: concat(lStr, needleAsStr(r, "iekStrConcat")),
            strBuf: sbOwned)
   of iekIntToStr:
     lowerIntToStr(lowerStrOperand(env, e.strArgs[0]))

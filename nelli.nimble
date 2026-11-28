@@ -2073,6 +2073,10 @@ task test, "Run the test suite":
             "tsymex_0016_prc_str_eq",
             # RFC-0016 PRC-STR-a2 (W-35): payload aliasing under seq `==`.
             "tsymex_0016_prc_str_eqalias",
+            # RFC-0016 PRC-CTR (W-37, W-38): min/max(openArray), low/high of a
+            # seq, `&` with a char, add(char), intToStr.
+            "tsymex_0016_prc_ctr_a",
+            "tsymex_0016_prc_ctr_b",
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.
             "tsymex_0016_prc43_libpath",
             # RFC-0016 PRC-45: the =dup sink positions PRC-44 left declining (except/finally, parameters, containers, cursor inference).

@@ -270,6 +270,11 @@ const stdlibSnippets = @[
   sn("strutils.align", "len(align(\"ab\", 3 + (t and 3)))"),
   sn("strutils.alignLeft",
      "len(alignLeft(\"ab\", 3 + (t and 3), '.')) + ord(alignLeft(\"ab\", 4)[3] == ' ')"),
+  # PRC-STRLIB (W-41): `std/algorithm` and `std/strformat` (imported by the
+  # stdlib suites)
+  sn("algorithm.binarySearch", "binarySearch(@[1, 3, 5, 7], t)"),
+  sn("strformat.alignString", "len(fmt\"{$t}\")"),
+  sn("strformat.formatValue", "len(fmt\"{t}\")"),
   sn("system.%%", "t %% 5"),
   sn("system.*%", "t *% u"),
   sn("system.+%", "t +% u"),

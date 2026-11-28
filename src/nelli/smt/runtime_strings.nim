@@ -1053,56 +1053,80 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
              "(general path → sxUnknown)")
     SymVal(kind: svString, str: joinStrSeq(recv, sep.str))
   of iekStrSplit:
-    # Phase 15 S5. `s.split(sep)` → `seq[string]`. Two TRACTABLE special cases
-    # only (the general symbolic path is a universal quantifier over a symbolic
-    # seq — a Z3 string-solver hang risk — so it is classified, not encoded):
-    #   (a) empty-sep: sep is the literal "" → `@[s]`, for ANY receiver.
-    #       RFC-0005 S8g: this was a byte-wise split (`@["a","b","c"]`) and a
-    #       decline for a symbolic receiver; Nim's `split` never matches an
-    #       empty separator (`substrEq` of "" is false, strutils.nim:509-538),
-    #       so the result is one part (probe: `"abc".split("") ==
-    #       @["abc"]`, `"".split("") == @[""]`).
-    #   (b) concrete-inline: receiver AND sep are string LITERALS → compute the
-    #       Nim split and emit a concrete `svSeq` of literal parts. No quantifier.
-    # Anything else (symbolic receiver or symbolic sep) → seZ3StringIncomplete.
-    let recvIR = e.strArgs[0]
-    let sepIR  = e.strArgs[1]
-    if sepIR.kind == iekStrLit and sepIR.sval.len == 0:
-      # (a) empty-sep: the one-element seq holding the receiver itself.
-      let recvSym = lowerHooks.lower(env, recvIR, none(SymVal))
-      requireStr(recvSym, "iekStrSplit")
+    # Phase 15 S5; RFC-0016 PRC-STRLIB (W-41). `strutils.split(s, sep,
+    # maxsplit)`, the parser's `split:<c|s|t>:<maxsplit>:<separator>` (a char,
+    # a `set[char]` or a string separator, each a literal, and a literal
+    # `maxsplit`). Three cases:
+    #   (a) an empty string separator: Nim's `split` never matches an empty
+    #       separator (`substrEq` of "" is false, strutils.nim:509-538), so
+    #       the result is one part, the receiver, for ANY receiver and
+    #       `maxsplit` (RFC-0005 S8g; pinned natively, `maxsplit` included).
+    #   (b) a receiver that is a literal at walk time (a literal, or a name
+    #       bound to one): the split is computed here by Nim's own `split`
+    #       with the same arguments, exact by construction, no quantifier.
+    #   (c) a symbolic receiver: the parts are a symbolic-length seq of
+    #       strings free of the separator, a universal quantifier over a
+    #       symbolic seq (a Z3 string-solver hang risk), so the call declines
+    #       by the `strutils.split/symbolicReceiver` facet (STY-06).
+    let parts4 = e.strOp.split(':', 3)
+    if parts4.len != 4 or parts4[0] != "split":
+      # a `split` whose separator is not a char, a set or a string (the
+      # parser's route above takes those): not modelled
+      raise (ref SymexUnsupportedStringOpError)(op: e.strOp,  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
+        msg: "string op `" & e.strOp & "` is not modeled: its separator is " &
+             "not a char, a set or a string")
+    let mode = parts4[1]
+    let maxsplit = parseInt(parts4[2])
+    let sepText = parts4[3]
+    # The receiver is lowered BEFORE any decline: the kind is
+    # `dcFreshSymbol`, so the receiver's raise forks may not be dropped with
+    # the op (`s.split($(a div b))`, RFC-0005 S5).
+    let recv = lowerStrOperand(env, e.strArgs[0])
+    requireStr(recv, "iekStrSplit")
+    if mode == "t" and sepText.len == 0:
       let arr = store(mkConstArray[Z3Int, Z3String](mkString("")), mkInt(0),
-                      recvSym.str)
-      SymVal(kind: svSeq, seqLen: mkInt(1), seqDataRaw: toAnyAst(arr),
-             seqElemTy: tString())
-    elif recvIR.kind == iekStrLit and sepIR.kind == iekStrLit:
-      # (b) concrete-inline. Both sides literal → split in Nim, emit literals.
-      let parts = recvIR.sval.split(sepIR.sval)
-      # CR-11/CR-18: same cap guard as (a). A separator that appears rarely in a
-      # large literal can still produce O(literal_len) parts — same DoS risk.
+                      recv.str)
+      return SymVal(kind: svSeq, seqLen: mkInt(1), seqDataRaw: toAnyAst(arr),
+                    seqElemTy: tString())
+    var sepVar = sepText
+    var sepKnown = mode != "v"
+    if mode == "v":
+      # a string separator that is an operand: lowered here, after the
+      # receiver, as Nim evaluates them
+      let sepSym = lowerStrOperand(env, e.strArgs[1])
+      requireStr(sepSym, "iekStrSplit")
+      let sl = literalStringBytes(sepSym.str)
+      if sl.ok:
+        sepVar = sl.s
+        sepKnown = true
+        if sepVar.len == 0:
+          let arr = store(mkConstArray[Z3Int, Z3String](mkString("")),
+                          mkInt(0), recv.str)
+          return SymVal(kind: svSeq, seqLen: mkInt(1),
+                        seqDataRaw: toAnyAst(arr), seqElemTy: tString())
+    let lit = literalStringBytes(recv.str)
+    if lit.ok and sepKnown:
+      let parts =
+        case mode
+        of "c": lit.s.split(sepText[0], maxsplit)
+        of "s":
+          var cs: set[char]
+          for c in sepText: cs.incl c
+          lit.s.split(cs, maxsplit)
+        else: lit.s.split(sepVar, maxsplit)
+      # CR-11/CR-18: a separator that appears rarely in a large literal can
+      # still produce O(literal_len) parts, the same DoS risk as a huge store
+      # chain.
       let splitCap = currentMaxSplitParts
       if splitCap > 0 and parts.len > splitCap:
         raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
           msg: "concrete split produces " & $parts.len & " parts (cap=" &
                $splitCap & " maxSplitParts); classify sxUnknown to prevent " &
                "compile-time DoS from huge-literal Z3 store chain")
-      mkConcreteStrSeq(parts)
-    else:
-      # (c) general symbolic path. The RFC's join(parts,sep)==s + universal
-      # `not contains(parts[i],sep)` + seqLen<=maxSplitParts encoding is a
-      # universal quantifier over a symbolic seq[string] — the biggest hang
-      # risk in Cluster S. Conservatively classified rather than encoded
-      # (ADR-0006, Invariant 3 — structured sxUnknown, never a hang).
-      # RFC-0005 S5: lower receiver AND separator BEFORE declining -- the
-      # kind is `dcFreshSymbol`, so neither operand's raise forks may be
-      # dropped with the op (`s.split($(a div b))`).
-      let recvSym = lowerHooks.lower(env, recvIR, none(SymVal))
-      requireStr(recvSym, "iekStrSplit")
-      let sepSym = lowerHooks.lower(env, sepIR, none(SymVal))
-      requireStr(sepSym, "iekStrSplit")
-      raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
-        msg: "general symbolic string.split is not bounded-encodable " &
-             "(universal-quantifier hang risk; general path → sxUnknown)")
+      return mkConcreteStrSeq(parts)
+    raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
+      msg: "string.split of a symbolic receiver is not bounded-encodable -- " &
+           facetNote("strutils.split/symbolicReceiver"))
   of iekStrMatch, iekStrFindRe, iekStrCaptureRe:
     # Phase 15 S6b; RFC-0005 S8ay. Every `std/re` entry point but replace
     # (see `lowerRegexCall`); RFC-0005 S8bb: and a captures overload's
@@ -1689,6 +1713,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       msg: "string op `" & opName & "` is not modeled until its Cluster-S cycle" &
            # RFC-0016 K4c (STY-06): `unicode.toLower` is a `never` facet.
            (if opName == "toLower": " -- " & facetNote("unicode.toLower/fullCaseFold")
+            elif opName == "parseFloat":
+              " -- " & facetNote("strutils.parseFloat/decimalConversion")
             else: ""))
   else:
     # N46 (round-6 re-review, ADR-0023/SND-3 class widening): was a bare

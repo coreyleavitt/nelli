@@ -39,7 +39,7 @@ proc cmpC(a, b: char) =
 proc cmpF(a: float) =
   if cmp(a, 1.0) == 0: symexTarget("hit")
 proc cmpS(a, b: string) =
-  if cmp(a, b) < 0: symexTarget("hit")
+  if cmp(a, b) == -1: symexTarget("hit")
 proc appG[T](a, b: T; c: proc (x, y: T): int): bool = c(a, b) > 0
 proc myCmp[T](x, y: T): int =
   if x < y: -1 elif x == y: 0 else: 1
@@ -130,7 +130,7 @@ suite "PRC-STDROWS b: parseHex, cmp, sort, sorted, align, alignLeft":
     let c = cellKey(axStdlibBody, "system.cmp")
     check pinExact(valI, c, domain = idom).status == sxSat
 
-  test "system.cmp on strings declines: the magnitude is memcmp's":
+  test "system.cmp on strings, its value used, declines: the magnitude is memcmp's":
     let c = cellKey(axStdlibBody, "system.cmp/string")
     pinDecline(cmpS, c, feUnsupportedOp, needle = render(c))
 

@@ -1927,7 +1927,15 @@ const renderAsChoicesVersion* = "12"
 ##   `alignLeft` are walked by body; `system.cmp` on strings and
 ##   `strutils.formatFloat` decline by name. No key bytes change.
 
-const symexWalkerVersion* = "532"
+## - RFC-0016 PRC-STRLIB (532->533): the string-library calls beside the
+##   string theory (W-41): `contains(s, {literal set})`, `split` by a char, a
+##   set or with `maxsplit` (a literal receiver is folded, a symbolic one
+##   declines by its `strutils.split/symbolicReceiver` facet), `cmp(a, b) <=>
+##   0` on strings, and the stdlib rows `system.cmp`, `algorithm.binarySearch`
+##   and `strformat.formatValue`; the string `cmp` facet is PRC-STDROWS'
+##   `system.cmp/string`. No key bytes change.
+
+const symexWalkerVersion* = "533"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

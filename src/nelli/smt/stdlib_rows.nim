@@ -179,7 +179,8 @@ const explicitRows: seq[StdlibRow] = @[
     "system.nim:2215: `cmp(x, y: string)` is `nimCmpMem` over the shorter " &
     "length (a `memcmp`), then `x.len - y.len`; the magnitude of a `memcmp` " &
     "result is the C library's (the doc says so), so only its sign is " &
-    "specified and an exact value is not modelled", nrPlatform),
+    "specified: a result compared with 0 is exact (the comparison is " &
+    "`<`/`<=`/`==` on the strings, PRC-STRLIB) and any other use declines", nrPlatform),
   walked("algorithm.sorted",
     "algorithm.nim:431: `result = newSeq`, a copy of `a`, then `sort(result, " &
     "cmp, order)`: exact for a seq of concrete length; the comparator is " &
@@ -267,6 +268,45 @@ const explicitRows: seq[StdlibRow] = @[
     "the S8aw link between `L` and `indexof` covers native terms only; the " &
     "walker emits neither `seq.last_indexof` nor `str.indexof` for `rfind` " &
     "and `find`; a coverage note, no wrong verdict", nrByDesign),
+
+  # PRC-STRLIB (W-41). `strutils.split` of a literal receiver is folded by
+  # Nim's own `split` (exact by construction); of a symbolic one its part
+  # count is unbounded.
+  neverFacet("strutils.split/symbolicReceiver",
+    "`split` of a receiver that is not a literal: the parts are a symbolic-" &
+    "length seq of strings, each free of the separator, which needs a " &
+    "universal quantifier over the seq (a string-solver hang risk), so the " &
+    "call has no exact model; a literal receiver is folded by Nim's own " &
+    "`split`", nrTheory, feUnsupportedOp),
+
+  # PRC-STRLIB (W-41). `cmp[T]` (system.nim:876) is `==` then `<` on the
+  # operands, so it is exact at every type whose operators are; the string
+  # overload is `memcmp`'s value (the `system.cmp/string` facet). `binarySearch`
+  # calls it.
+  walked("algorithm.binarySearch",
+    "algorithm.nim:167: a halving loop over `(result + b) shr 1` and " &
+    "`result or step`; the signed `+` is the one overflow", ovf),
+  walked("strformat.formatValue",
+    "strformat.nim:493, 595: the `SomeInteger` and `string` overloads that " &
+    "`fmt` and `&` expand to: `result.add $value` for an empty specifier, " &
+    "the standard-format-specifier layout otherwise", ovf),
+  walked("strformat.alignString",
+    "strformat.nim:339: `result = s` for a zero `minimumWidth` (the empty " &
+    "specifier); otherwise `validateUtf8` / `runeLen` over the string and " &
+    "`repeat`, whose loops decline past the unwind bound", ovf),
+  neverFacet("strutils.%/formatString",
+    "`formatstr % args` (`strutils.%`, `format`, `addf`) interprets its " &
+    "format string: a loop over `$#`, `$N`, `$name` and `${name}` that " &
+    "raises `ValueError` on a bad one, so the result is a function of the " &
+    "format's text, not of a fixed operation on the operands; no exact model " &
+    "is built for it and the call declines (`fmt`/`&`, which expand to " &
+    "`formatValue` calls at compile time, are exact)", nrByDesign),
+  neverFacet("strutils.parseFloat/decimalConversion",
+    "`parseFloat` (parseutils.nim `parseBiggestFloat`) reads a decimal " &
+    "string into the nearest double; SMT-LIB's string theory has no " &
+    "string-to-float conversion and the correctly rounded decimal-to-binary " &
+    "map has no closed form in the FP theory", nrTheory,
+    feUnsupportedOp),
 
   # STY-06: what the walker cannot model of the stdlib, one `never` cell each.
   neverFacet("algorithm.sort/symbolicLength",

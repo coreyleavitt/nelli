@@ -931,6 +931,32 @@ const walkerContextUnits* = 20_000
   ## the rest the per-query passes. The context stays fresh: it is what
   ## makes a search a function of its query (RFC-0005 S8bm; `refuteStatus`).
 
+const walkerLivePathFree* = 1024
+  ## RFC-0016 CRH-03. The live paths one statement may carry before it is
+  ## charged (`walkerLivePathUnits`). 16x the largest frontier the corpus is
+  ## known to reach (66 live paths, `tsymex_r6_a4_construct_interactions`
+  ## A4-3b; see `tsymex_163rev_frontier_default`), so a walk that is merely wide
+  ## pays nothing; only a doubling walk (a guard per statement, nothing joined)
+  ## reaches it, at the tenth guard.
+
+const walkerLivePathUnits* = 40_000
+  ## RFC-0016 CRH-03. Units charged per live path past `walkerLivePathFree`,
+  ## per statement (`walkBlock`): the memory a held path costs, which neither
+  ## the solver's step count nor the query term visits count. Count-based (a
+  ## function of the frontier size alone), so a cut walk is the same on every
+  ## host.
+  ##
+  ## Measured (2026-11-27, podman `nelli-dev`, c, `NELLI_MEM_MB=3000`,
+  ## `tests/tsymex_0016_crh03_refmerge`'s shape with n guards in a row, each
+  ## rebuilding a `ref` local): live paths 2^n; 0.5 s at n=9, 9 s and 408 MB
+  ## (`getOccupiedMem`) at n=13, time and memory doubling per guard, so about
+  ## 25 KB a live path; the walk was killed near n=16 (about 2^16 paths). The
+  ## summed charge to the n-th guard is about 2^(n+1) path-statements, so 40,000
+  ## cuts the default `walkRLimit` (1e9) at n=14 to 15: about 16,000 live paths,
+  ## 400 MB and 20 s, a factor 7 under the cap with room for heavier states.
+  ## It is no wall-time rate (a path-statement is about 10 us of walker time,
+  ## 40 units by `walkerTermUnits`' scale); it prices the retained state.
+
 template chargeWalkerTerms*(n: int) =
   ## One count-based charge (a function of the query's terms alone, so the
   ## verdict is the same on every host).

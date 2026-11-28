@@ -978,11 +978,12 @@ pins = ["tsymex_rfc0005_s8cl_lifetime_b"]
 id = "CRH-03"
 table = "5.3"
 title = "A ref-local merge runs out of memory and is killed Includes INT-02's figures (8.36 GB under an 8 GB limit, killed at 124-135 s, same on `main`); no `iteDeep` pin in `tests/`; borders RFC-0017 P1 (path merging), which does not cite it."
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-27, CRH-03, walker 511): a walk whose live path set doubles per guard (a `ref` local rebuilt on a guard, nothing joined) is cut as `ckWalkWork` (`beBudgetExhaustedPrune`), not killed"
 source = "S8ct"
-evidence = "an OOM kill that matches `main`; earlier measured as a 250 s merge, and a silent exit at 300 merges under audit. Bound it to a decline within budget; that bounded decline stays here as a `declined` cell, and only the merge itself moves to RFC-0017 (MOV-01)"
+evidence = "an OOM kill that matches `main`; earlier measured as a 250 s merge, and a silent exit at 300 merges under audit. Bound it to a decline within budget; that bounded decline stays here as a `declined` cell, and only the merge itself moves to RFC-0017 (MOV-01). Charge: `walkBlock` bills each live path past 1024 (`walkerLivePathFree`) 40,000 units (`walkerLivePathUnits`) per statement to `walkRLimit`; measured under `NELLI_MEM_MB=3000` (about 25 KB a live path, 408 MB at 8,192 paths, killed near 2^16): `iteDeep` itself is not in the tree, so the pin is the shape that reproduces it, `tests/tsymex_0016_crh03_refmerge.nim` (24 guards: killed before, a named decline in 59 s with the compile after). The merge itself stays RFC-0017 MOV-01"
 cells = []
+pins = ["tsymex_0016_crh03_refmerge"]
 
 [[row]]
 id = "CRH-04"

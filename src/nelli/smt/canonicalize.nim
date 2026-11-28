@@ -1811,7 +1811,15 @@ const renderAsChoicesVersion* = "12"
 ##   verdict moves from a fault (`sxUnknown`) to a classified `sxUnknown`.
 ##   No key bytes change.
 
-const symexWalkerVersion* = "510"
+## - RFC-0016 CRH-03 (510->511): `walkBlock` charges every live path past
+##   `walkerLivePathFree` (1024) `walkerLivePathUnits` per statement to the
+##   walk's `walkRLimit` budget. A walk whose live set doubles per guard
+##   (a `ref` local rebuilt on a guard, nothing joined) was killed by memory
+##   exhaustion with the budget nearly unspent; it is now cut as `ckWalkWork`
+##   (`beBudgetExhaustedPrune`, `sxUnknown`). A walk never past 1024 live
+##   paths spends the same units. No key bytes change.
+
+const symexWalkerVersion* = "511"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

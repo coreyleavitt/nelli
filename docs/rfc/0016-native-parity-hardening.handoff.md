@@ -2356,3 +2356,34 @@ resolved by recommendation; no fork reached Corey.
   argument (read in the callee), each `feUnsupportedExprKind`; a non-variant
   constructor with an unbacked field declines `seUnsupportedTableKeyType`
   (never reached the fault). The CR2 exact pin is updated.
+
+### 2026-11-27 CRH-03: a walk whose live set doubles per guard is cut by the work budget, not killed
+
+- Defect: a `ref` local rebuilt on a guard, many guards in a row, ran out of
+  memory (RFC-0005 S8ct's `iteDeep`: 8.36 GB, killed at 124-135 s, the same
+  on `main`). `iteDeep`'s own SUT is not in the tree (no file names it), so the
+  reproducer is the shape: `q = Node(v: i, next: q)` under `if k == i`, 24
+  times (`tests/tsymex_0016_crh03_refmerge.nim`).
+- Where the memory goes (measured, podman c, `NELLI_MEM_MB=3000`, a temporary
+  `walkBlock` counter, reverted): the live path set. Nothing joins the forks
+  (path merging is RFC-0017 MOV-01), so it is 2^i paths after the i-th guard,
+  about 25 KB each (408 MB `getOccupiedMem` at 8,192 paths, n=13). Time and
+  memory double per guard: 0.5 s at n=9, 9 s at n=13; the cgroup cap kills it
+  near n=16. The per-path term DAG and heap snapshots are what a path holds;
+  the term DAG is shared across paths, the state is not.
+- Why no budget bit: the checks along the way are cheap and few, so
+  `walkRLimit` (Z3 units plus query-building and context charges) was far from
+  spent; `maxFrontierSize` defaults to 0 and its default stays so
+  (`tsymex_163rev_frontier_default`: a 66-path genuine UNSAT was lost to 256).
+- Fix: `walkBlock` charges every live path past `walkerLivePathFree` (1024, 16x
+  the largest known frontier) `walkerLivePathUnits` (40,000) per statement to
+  the walk's work total and calls `chargeWalkWork`; `shouldStop` then ends the
+  walk as `ckWalkWork` (`beBudgetExhaustedPrune`, `sxUnknown`). Count-based,
+  host independent. No new error kind. Calibration is in the constants' docs
+  (`lower_expr.nim`): the default `walkRLimit` is spent at 14 to 15 guards
+  (about 16,000 paths, 400 MB, 20 s).
+- Walker 510 to 511; CR2 exact pin updated; floor pin in the new test. Row
+  CRH-03 closed (pins), its `ids.txt` entry and the ceiling (66 to 65) removed.
+- Not done: the merge itself (RFC-0017 MOV-01). A walk past 1024 live paths for
+  many statements now declines where it used to run; none is known in the
+  corpus.

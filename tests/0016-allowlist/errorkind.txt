@@ -39,17 +39,8 @@ errorkind:heUnsupportedVarRef	K10d	no producer: errorkind.nim marks it retired o
 errorkind:seByteIndexUnsupported	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:seBytesLengthTooLarge	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
 errorkind:seBytesSymbolicLength	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:seParseIntLaxSyntax	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:seParseIntPreE	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:seRecursiveValueDepth	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:seRuneDecodeSymbolic	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:seUnsupportedCompoundSortLeaf	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:seUnsupportedSetCharInterop	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:seUnsupportedTableKeyType	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:seUnsupportedTableValType	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:seVariantFieldOnDeclinedCtor	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:seZ3StringIncomplete	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:seZ3VersionMissing	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:weBreakOutsideLoop	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:weInternalWalkerFault	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
 errorkind:heNilDerefMayBeCaught	K9c	produced only in an --exceptions:setjmp build (walk_expr.nim); its sole pin test tsymex_rfc0005_s8cu_nil_setjmp is not defined(windows) because setjmp on Windows crashes the walker fiber (INT-12), and the cpp backend cannot build setjmp; linux-c evidences it, so the entry applies to the rows that cannot [evidenced-on=linux-c,linux-c-z3-4.13.4]	rows=mingw,msvc,linux-cpp

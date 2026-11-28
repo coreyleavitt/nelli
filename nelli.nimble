@@ -2020,6 +2020,8 @@ task test, "Run the test suite":
             "tsymex_0016_checksoff",
             # RFC-0016 K9c-a: decline pins for the be/ce/ee/we error kinds.
             "tsymex_0016_k9c_kinds_a",
+            # RFC-0016 K9c-b: decline pins for the se error kinds.
+            "tsymex_0016_k9c_kinds_b",
             "tsymex_0016_w1d2_wraps",
             # RFC-0016 W1-d2c: a routine under `push overflowChecks: on` in a checks-off build raises OverflowDefect (per-routine ArithScope).
             "tsymex_0016_w1d2c_pushon",

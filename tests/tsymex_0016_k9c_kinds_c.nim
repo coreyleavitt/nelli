@@ -18,9 +18,13 @@
 ##     `--exceptions:setjmp` build (walk_expr.nim); its pin is
 ##     tsymex_rfc0005_s8cu_nil_setjmp on linux-c, and the allowlist entry
 ##     already applies only to the rows that cannot build it (rows=).
-## geConceptViolation is pinned on `Natural`, a `range` that Nim accepts for
-## `T: SomeInteger` but whose repr is not in the concept's name table
-## (dsl_parser.nim:26389): a valid program declined (a precision gap).
+## geConceptViolation is no longer pinned: it was pinned on `Natural`, a
+## `range` Nim accepts for `T: SomeInteger` (a wrong decline). PRC-GENVAR
+## (walker 523) reads a type by its kind and a range by its bounds, so every
+## program Nim compiles conforms and nothing valid reaches the kind; it is a
+## guard (`conformsToStdlibConcept`, pinned directly in
+## `tsymex_phase15_g6_concept_constraint`). `tests/0016-allowlist/errorkind.txt`
+## carries it.
 import std/[unittest, tables, strutils, os]
 import nelli
 import nelli/symex
@@ -166,12 +170,6 @@ proc newZeroField(n: int) =
   let b = ZBox(v: n)
   if b.items.x == 7 and n == 1: symexTarget("hit")
 
-# geConceptViolation: a `Natural` (a range) bound to `T: SomeInteger`.
-proc gtInt[T: SomeInteger](x: T): bool = x > T(3)
-
-proc useNatural(v: Natural) =
-  if gtInt(v): symexTarget("hit")
-
 suite "RFC-0016 K9c-c: fe/ge/he kinds":
   test "feDefectExcluded (an excluded AssertionDefect)":
     pinK(symexFind(assertF, tLabel("never_reached"), excludeAssert), "feDefectExcluded", tLabel("never_reached"), feDefectExcluded)
@@ -217,5 +215,3 @@ suite "RFC-0016 K9c-c: fe/ge/he kinds":
     pinH(symexFind(lossyCrash, tLabel("hit"), pinSettingsConst), "feReplayCrashed", tLabel("hit"), feReplayCrashed)
   test "heNewFieldZeroUnsupported":
     pinK(symexFind(newZeroField, tLabel("hit"), pinSettingsConst), "heNewFieldZeroUnsupported", tLabel("hit"), heNewFieldZeroUnsupported)
-  test "geConceptViolation":
-    pinK(symexFind(useNatural, tLabel("hit"), pinSettingsConst), "geConceptViolation", tLabel("hit"), geConceptViolation)

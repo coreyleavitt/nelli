@@ -3647,6 +3647,9 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
                           varMagic: Option[Admit[MagicModel]]): string
 proc hasGenericParams(impl: NimNode): bool  ## RFC-0005 S8ba (fwd)
 proc bodyHashPart(calleeSym, impl: NimNode): string  ## C3 site key (fwd)
+proc genericInstanceForValue(procSym, impl: NimNode): tuple[impl: NimNode,
+                                                            key: string]
+  ## RFC-0016 PRC-GENVAR (fwd)
 proc calleeIntOffsetReturnPositions(calleeSym: NimNode): seq[int]
   ## Round-6 B5 fwd decl (ADR-0028 Leg 1, chained composition; defined below,
   ## beside `collectIntOffsetParams`, since it shares `tryMatchScanPairIdiomShape`/
@@ -4243,7 +4246,7 @@ proc parseLambda(n: NimNode, ctx: ParseCtx): IRExpr =
   inc ctx.lambdaCounter
   parseRoutineToLambda(n, ctx, site)
 
-proc parseProcAsValue(procSym, impl: NimNode, ctx: ParseCtx): IRExpr =
+proc parseProcAsValue(procSym, implIn: NimNode, ctx: ParseCtx): IRExpr =
   ## Phase 15 C3 (ADR-0009, reconciliation §F-C). A TOP-LEVEL proc referenced in
   ## VALUE position (`let g = double`) → an `iekLambda` with `lambdaCaptures =
   ## @[]` (a unit-env closure: a module-scope proc has no free variables). The
@@ -4255,8 +4258,14 @@ proc parseProcAsValue(procSym, impl: NimNode, ctx: ParseCtx): IRExpr =
   ## walker materializes the zero-field unit-env via the C2a empty-capture path.
   # RFC-0005 S8an: a nested routine's site is its declaration
   # (`nestedSiteKey`), not its spelling and body alone.
+  # RFC-0016 PRC-GENVAR: an explicitly instantiated generic (`cmp[int]`)
+  # arrives with the GENERIC impl (formals typed `T`); it is read at the
+  # instance's own types, and keyed by them, so `cmp[int]` and `cmp[string]`
+  # are two closures.
+  let (impl, instKey) = genericInstanceForValue(procSym, implIn)
   let site = (siteHash: int64(hash(
                 if isNestedRoutine(procSym): nestedSiteKey(procSym, impl)
+                elif instKey.len > 0: instKey
                 else: bodyHashPart(procSym, impl))), declOrder: 0)
   # RFC-0005 S8e: the proc's body runs in a unit-env closure of its own --
   # its own naming scope, as a callee's is.
@@ -26233,9 +26242,11 @@ const
   someUnsignedIntTypes = ["uint", "uint8", "uint16", "uint32", "uint64"]
   someSignedIntTypes   = ["int", "int8", "int16", "int32", "int64"]
   someFloatTypes       = ["float", "float32", "float64"]
-  # `SomeOrdinal` = signed ints + unsigned ints + char + bool + enums. We list
-  # the closed scalar members; enum types are recognised structurally below.
-  someOrdinalExtra     = ["char", "bool"]
+  # `SomeOrdinal` = `int|int8|int16|int32|int64|bool|enum|uint|uint8|uint16|
+  # uint32|uint64` (lib/system/basic_types.nim): signed ints + unsigned ints +
+  # bool + enums, and NOT `char`. We list the closed scalar members; enum types
+  # are recognised structurally (`isEnumTypeNode`).
+  someOrdinalExtra     = ["bool"]
 
 proc stdlibConceptMembers(conceptName: string): seq[string] =
   ## The concrete type names that satisfy a stdlib type-class concept.
@@ -26391,6 +26402,16 @@ proc staticParamNames(impl: NimNode): HashSet[string] =
   for p in resolveGenericDescriptor(impl).params:
     if p.isStatic: result.incl p.name
 
+proc stripVarType(t: NimNode): NimNode =
+  ## RFC-0016 PRC-GENVAR. `t` without the `var` / `lent` wrapper a hidden
+  ## address or a `var` formal puts on a type: `var[int]` is `int`. A generic
+  ## parameter is never itself a `var` type (Nim binds `T` to the pointee).
+  if t.kind == nnkVarTy and t.len == 1: return stripVarType(t[0])
+  if t.kind == nnkBracketExpr and t.len == 2 and
+     isBuiltinTypeHead(t[0], ["var", "lent"]):
+    return stripVarType(t[1])
+  t
+
 proc gatherTypeSubst(callSite: NimNode, impl: NimNode): Table[string, NimNode] =
   ## RFC-parser-normalization N2: `impl` is always already resolved by the
   ## sole caller (`ensureProcRegistered`, via `resolveRoutineImpl`) — a
@@ -26465,7 +26486,11 @@ proc gatherTypeSubst(callSite: NimNode, impl: NimNode): Table[string, NimNode] =
       if argIx < callSite.len:
         let argTy = callSite[argIx].getType
         if tyNode.kind in {nnkIdent, nnkSym} and tyNode.strVal in genericNames:
-          result[tyNode.strVal] = argTy
+          # RFC-0016 PRC-GENVAR: the `var` of a `var T` formal belongs to the
+          # formal, not to `T`. The actual of a `var` formal is a hidden
+          # address whose type is `var[int]`; binding that kept the wrapper
+          # in `T` (`parseHex(s, v)` failed `SomeInteger` at `var[int]`).
+          result[tyNode.strVal] = stripVarType(argTy)
         else:
           # Phase 15 G7: a STATIC param used as an array dimension
           # (`array[N, int]`). Bind `N` to its concrete literal so
@@ -26551,6 +26576,104 @@ proc instKeyFor(calleeSym: NimNode, typeSubst: Table[string, NimNode],
     parts.add k & "=" & typeSubst[k].repr
   name & "#" & bodyHashPart(calleeSym, impl) & "#" & parts.join(";")
 
+proc genericInstanceForValue(procSym, impl: NimNode): tuple[impl: NimNode,
+                                                            key: string] =
+  ## RFC-0016 PRC-GENVAR. A generic routine's instance named as a VALUE
+  ## (`cmp[int]`, `myMax[string]`): `getImpl` gives the generic definition
+  ## (formals typed `T`), the instance's own proc type (`getTypeInst`) gives
+  ## the formals at their concrete types. The generic names are bound by
+  ## matching the two structurally, the impl is rewritten at them
+  ## (`monomorphize`), and `key` is the instantiation key. An impl that is
+  ## not generic, a symbol whose type is not a proc type, or a generic name
+  ## the formals do not bind (a `static` one) is returned unchanged with an
+  ## empty key: the lambda is then read as before.
+  result = (impl, "")
+  if not hasGenericParams(impl): return
+  let ti = try: procSym.getTypeInst except CatchableError: return
+  if ti.kind != nnkProcTy or ti.len < 1 or ti[0].kind != nnkFormalParams:
+    return
+  var names: HashSet[string]
+  for p in resolveGenericDescriptor(impl).params:
+    if p.isStatic: return
+    names.incl p.name
+  proc slots(fp: NimNode): seq[NimNode] =
+    ## The return type, then one entry per formal name.
+    result.add fp[0]
+    for i in 1 ..< fp.len:
+      let id = fp[i]
+      if id.kind != nnkIdentDefs: continue
+      for j in 0 ..< id.len - 2: result.add id[id.len - 2]
+  var acc = initTable[string, NimNode]()
+  proc match(f, a: NimNode) =
+    let f = (if f.kind == nnkVarTy and f.len == 1: f[0] else: f)
+    let a = stripVarType(a)
+    if f.kind in {nnkIdent, nnkSym}:
+      if f.strVal in names and f.strVal notin acc: acc[f.strVal] = a
+    elif f.kind == nnkBracketExpr and a.kind == nnkBracketExpr and
+         f.len == a.len:
+      for i in 1 ..< f.len: match(f[i], a[i])
+  let fs = slots(impl[3])
+  let ts = slots(ti[0])
+  if fs.len != ts.len: return
+  for i in 0 ..< fs.len:
+    if fs[i].kind != nnkEmpty and ts[i].kind != nnkEmpty: match(fs[i], ts[i])
+  for n in names:
+    if n notin acc: return
+  result = (monomorphize(impl, acc), instKeyFor(procSym, acc, impl))
+
+proc conceptOperandName(t: NimNode): string =
+  ## RFC-0016 PRC-GENVAR. The type name a stdlib concept is checked against.
+  ## Nim's `SomeInteger` (`SomeSignedInt | SomeUnsignedInt`) matches a
+  ## `range` type by its BASE type (`Natural`, `range[0 .. 9]` are ints), and
+  ## does not match a `distinct` one (that stays its own name, so it is
+  ## still a violation). A range's base is the type of its bounds, read
+  ## from the literal kind `getType` gives them; a range over bounds this
+  ## does not recognise keeps its printed name, which no concept lists (a
+  ## decline, never a wrong conformance).
+  var ty = stripVarType(t)
+  if ty.kind == nnkSym:
+    let tk = try: ty.typeKind except CatchableError: ntyNone
+    case tk
+    of ntyRange:
+      ty = try: ty.getType except CatchableError: ty
+    # An alias (`byte`, `cint`, `BiggestInt`, a user `type MyInt = int`) is
+    # its target's kind, not its own spelling.
+    of ntyInt: return "int"
+    of ntyInt8: return "int8"
+    of ntyInt16: return "int16"
+    of ntyInt32: return "int32"
+    of ntyInt64: return "int64"
+    of ntyUInt: return "uint"
+    of ntyUInt8: return "uint8"
+    of ntyUInt16: return "uint16"
+    of ntyUInt32: return "uint32"
+    of ntyUInt64: return "uint64"
+    of ntyFloat: return "float"
+    of ntyFloat32: return "float32"
+    of ntyFloat64: return "float64"
+    of ntyChar: return "char"
+    of ntyBool: return "bool"
+    else: discard
+  if ty.kind == nnkBracketExpr and ty.len == 3 and
+     isBuiltinTypeHead(ty[0], ["range"]):
+    case ty[1].kind
+    of nnkIntLit: return "int"
+    of nnkInt8Lit: return "int8"
+    of nnkInt16Lit: return "int16"
+    of nnkInt32Lit: return "int32"
+    of nnkInt64Lit: return "int64"
+    of nnkUIntLit: return "uint"
+    of nnkUInt8Lit: return "uint8"
+    of nnkUInt16Lit: return "uint16"
+    of nnkUInt32Lit: return "uint32"
+    of nnkUInt64Lit: return "uint64"
+    of nnkFloatLit: return "float"
+    of nnkFloat32Lit: return "float32"
+    of nnkFloat64Lit: return "float64"
+    of nnkCharLit: return "char"
+    else: discard
+  ty.repr
+
 proc conceptViolationMsg(impl: NimNode;
                          typeSubst: Table[string, NimNode]): string =
   ## Phase 15 G6, hoisted by RFC-0005 S8 out of `parseCalleeImpl` so the
@@ -26567,7 +26690,7 @@ proc conceptViolationMsg(impl: NimNode;
       else: p.constraint.repr
     if p.name in typeSubst and isStdlibConcept(constraintName):
       let resolvedNode = typeSubst[p.name]
-      let resolved = resolvedNode.repr
+      let resolved = conceptOperandName(resolvedNode)
       # CR-15: a user enum satisfies `SomeOrdinal` structurally (the
       # semchecker validated it); flagging it would be a spurious decline.
       let isOrdinalEnum = constraintName == "SomeOrdinal" and

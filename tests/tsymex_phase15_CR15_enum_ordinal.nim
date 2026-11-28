@@ -60,5 +60,6 @@ suite "symex Phase 15 CR-15 — SomeOrdinal recognises user enum types":
     check conformsToStdlibConcept("SomeOrdinal", "float64") == false
     # Conforming scalar types still accepted.
     check conformsToStdlibConcept("SomeOrdinal", "int") == true
-    check conformsToStdlibConcept("SomeOrdinal", "char") == true
+    # lib/system/basic_types.nim: `SomeOrdinal` has no `char`.
+    check conformsToStdlibConcept("SomeOrdinal", "char") == false
     check conformsToStdlibConcept("SomeOrdinal", "bool") == true

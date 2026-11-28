@@ -174,9 +174,9 @@ suite "PRC-DEF: the named stdlib calls decline for a reason that is not the form
                      "stdlib:strutils.formatFloat")
     check declinedBy(symexFind(sFormatFloatDef, tLabel("hit")), feUnadmitted,
                      "stdlib:strutils.formatFloat")
-  test "parseutils.parseHex: the `var` out-param instantiates the generic at var[int]":
-    check declinedBy(symexFind(sParseHex, tLabel("hit")), geConceptViolation,
-                     "var[int]")
+  test "parseutils.parseHex: `T` binds at int (PRC-GENVAR); the call has no stdlib row":
+    check declinedBy(symexFind(sParseHex, tLabel("hit")), feUnadmitted,
+                     "stdlib:parseutils.parseHex")
   test "algorithm.sort: the never facet, by the call (callDeclines)":
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
     pinDecline(sSortAsc, c, feUnsupportedOp, needle = render(c))

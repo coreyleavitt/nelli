@@ -163,6 +163,59 @@ const explicitRows: seq[StdlibRow] = @[
     "minchars - len(result)`, `result = '-' & result` for a negative `x`; " &
     "`abs(low(int))` is the one overflow", ovf),
 
+  # PRC-STDROWS (W-36b). The calls PRC-DEF named, walked by their compiler
+  # bodies. None of these modules pushes `checks: off`, so a row's delta is
+  # the checks its body can trip, kept for a toolchain that does.
+  walked("parseutils.parseHex",
+    "parseutils.nim:159 / :812: `output = output shl 4 or T(ord(s[i]) - " &
+    "ord('0'))` per hex digit, a `case` over char ranges, `inc(i, 2)` past a " &
+    "`0x` / `#` prefix; `shl` wraps, the conversion to `T` does not narrow " &
+    "a digit, and nothing else is signed arithmetic", ovf),
+  walked("system.cmp",
+    "system.nim:876: `cmp[T]` is `x == y`, `x < y`, then 0 / -1 / 1, with " &
+    "the `==` and `<` the instance resolved; the string overload is its own " &
+    "routine (`system.cmp/string`)", {}),
+  neverFacet("system.cmp/string",
+    "system.nim:2215: `cmp(x, y: string)` is `nimCmpMem` over the shorter " &
+    "length (a `memcmp`), then `x.len - y.len`; the magnitude of a `memcmp` " &
+    "result is the C library's (the doc says so), so only its sign is " &
+    "specified and an exact value is not modelled", nrPlatform),
+  walked("algorithm.sorted",
+    "algorithm.nim:431: `result = newSeq`, a copy of `a`, then `sort(result, " &
+    "cmp, order)`: exact for a seq of concrete length; the comparator is " &
+    "called as the proc value it is", ovf),
+  walked("algorithm.sort",
+    "algorithm.nim:376: a bottom-up merge sort (`mergeAlt`) over the " &
+    "`while s < n` / `while m >= 0` loops: exact where the length is " &
+    "concrete, so the loops close; a symbolic length meets the loop unwind " &
+    "bound (`algorithm.sort/symbolicLength`)", ovf),
+  walked("algorithm.*",
+    "algorithm.nim:55: `x * order` is `(x xor y) - y` with `y = ord(order) - " &
+    "1`, the sign flip of a comparator's result: `-low(int)` overflows", ovf),
+  walked("algorithm.mergeAlt",
+    "algorithm.nim:329: the merge of two runs by `cmp(a[m], a[m+1]) * " &
+    "order`: the product overflows for a comparator that returns " &
+    "`low(int)` under `Descending`", ovf),
+  walked("strutils.align",
+    "strutils.nim:1382: `newString(count)`, then `result[i] = padding` for " &
+    "the spaces and `result[i] = s[i - spaces]` for the string, one byte " &
+    "each", ovf),
+  walked("strutils.alignLeft",
+    "strutils.nim:1409: `newString(count)`, the slice assignment `result[0 " &
+    ".. s.len - 1] = s` (modelled, `parseStrSliceAssign`) and `result[i] = " &
+    "padding` for the rest", ovf),
+  (key: "strutils.formatFloat", row: refused[StdlibSite, StdlibBody](
+    some(feOpaqueCallUnmodelled),
+    "strutils.nim:2582: `formatBiggestFloat`, which formats with the C " &
+    "library's `snprintf` (`%.*f`, `%.*e`, `%.*g`) into a buffer: a foreign " &
+    "call whose output is the C library's, not modelled (`$` of a float " &
+    "is: `system.$/float`)")),
+  (key: "strutils.formatBiggestFloat", row: refused[StdlibSite, StdlibBody](
+    some(feOpaqueCallUnmodelled),
+    "strutils.nim:2506: formats with the C library's `snprintf` (`%.*f`, " &
+    "`%.*e`, `%.*g`) into a buffer: a foreign call whose output is the C " &
+    "library's, not modelled")),
+
   # W-47 (B-11, HRV-62). The stdlib generic objects the type bridge declines,
   # by row instead of by the bare catch-all. Open precision (`iModel`).
   declinedType("options.Option",
@@ -218,7 +271,10 @@ const explicitRows: seq[StdlibRow] = @[
   # STY-06: what the walker cannot model of the stdlib, one `never` cell each.
   neverFacet("algorithm.sort/symbolicLength",
     "sorting a symbolic-length sequence has no closed form in the theory " &
-    "(HRV-105); no `algorithm.sort` call is modelled (`callDeclines`)",
+    "(HRV-105): the output is a permutation of the input, which Z3's " &
+    "sequence theory cannot state without a multiset; `algorithm.sort` and " &
+    "`sorted` are walked by body, exact at a concrete length, and a " &
+    "symbolic length declines at the walker's loop unwind (`maxLoopUnwind`)",
     nrTheory),
   neverFacet("typedthreads.createThread/concurrency",
     "concurrency inside the SUT: a second thread's interleaving is not a " &
@@ -385,10 +441,9 @@ const callDeclines*: array[3, tuple[routine, facet: string]] = [
   ## body is registered (`ensureProcRegistered`): STY-06's full Unicode case
   ## fold and concurrency. A walked body here would either not end
   ## (`toLower`: a binary search over the case tables) or fault the walker
-  ## (`createThread`, W-19b). RFC-0016 PRC-DEF (W-36): `algorithm.sort`, whose
-  ## `order = Ascending` formal was the unreadable formal that used to decline
-  ## it; now readable, the call still has no model and says so by its facet.
-  ("algorithm.sort", "algorithm.sort/symbolicLength"),
+  ## (`createThread`, W-19b). RFC-0016 PRC-STDROWS: the string `cmp`, whose
+  ## result magnitude is the C library's; `algorithm.sort` is walked now.
+  ("system.cmp/string", "system.cmp/string"),
   ("unicode.toLower", "unicode.toLower/fullCaseFold"),
   ("typedthreads.createThread", "typedthreads.createThread/concurrency")]
 

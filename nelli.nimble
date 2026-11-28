@@ -2080,6 +2080,10 @@ task test, "Run the test suite":
             # seq, `&` with a char, add(char), intToStr.
             "tsymex_0016_prc_ctr_a",
             "tsymex_0016_prc_ctr_b",
+            # RFC-0016 PRC-STDROWS (W-36b): `case` range labels, a string
+            # slice assignment, and the stdlib rows PRC-DEF named.
+            "tsymex_0016_prc_stdrows_a",
+            "tsymex_0016_prc_stdrows_b",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.
             "tsymex_0016_alias_var",
             # RFC-0016 NEGZERO (W-37b): the sign of a float zero across a call.

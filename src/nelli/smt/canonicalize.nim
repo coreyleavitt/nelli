@@ -1908,7 +1908,16 @@ const renderAsChoicesVersion* = "12"
 ##   instance of a record walks as over a plain object (it declined `eqBV` on a
 ##   record value). No key bytes change.
 
-const symexWalkerVersion* = "529"
+## - RFC-0016 PRC-STDROWS (529->531): a `case` range label (`of 'a' .. 'f'`,
+##   `of 1 .. 9`) matches by bounds (it declined `nnkRange`); `s[a .. b] = t`
+##   on a string is modelled (a splice, an IndexDefect for an equal-length
+##   write outside the string, a named decline for a splice outside it); a
+##   stdlib `when nimvm` is its run branch; `system.cmp[T]`,
+##   `parseutils.parseHex`, `algorithm.sort`/`sorted`, `strutils.align`/
+##   `alignLeft` are walked by body; `system.cmp` on strings and
+##   `strutils.formatFloat` decline by name. No key bytes change.
+
+const symexWalkerVersion* = "531"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

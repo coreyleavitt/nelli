@@ -1560,7 +1560,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## backstop is `weInternalWalkerFault`.
     ## RFC-0016 REC-OBJ (528->529): a nested `case` object declines by name;
     ## `==` on a generic record instance walks as on a plain object.
-    check symexWalkerVersion == "529"
+    ## RFC-0016 PRC-STDROWS (529->531): `case` range labels, a string slice
+    ## assignment, stdlib `when nimvm`, the stdlib rows of W-36b.
+    check symexWalkerVersion == "531"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

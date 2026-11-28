@@ -57,53 +57,35 @@ proc userMixedNamed(x: int): bool =
   if mixed(x, b = 'd') == 20: symexTarget("hit")
   result = true
 
-proc sAlign(n: int): bool =
+proc sAlign(n: int) =
   if align("ab", 4).len == 4 and n == 1: symexTarget("hit")
-  result = true
-proc sAlignPad(n: int): bool =
+proc sAlignPad(n: int) =
   if align("ab", 4, '0') == "00ab" and n == 1: symexTarget("hit")
-  result = true
-proc sAlignLeft(n: int): bool =
+proc sAlignLeft(n: int) =
   if alignLeft("ab", 4) == "ab  " and n == 1: symexTarget("hit")
-  result = true
 proc sFormatFloat(n: int): bool =
   if formatFloat(1.5, ffDecimal, 2) == "1.50" and n == 1: symexTarget("hit")
   result = true
 proc sFormatFloatDef(n: int): bool =
   if formatFloat(1.5).len > 0 and n == 1: symexTarget("hit")
   result = true
-proc sParseHex(n: int): bool =
+proc sParseHex(n: int) =
   var v: int
   if parseHex("ff", v) == 2 and v == 255 and n == 1: symexTarget("hit")
-  result = true
-proc sSortAsc(n: int): bool =
+proc sSortAsc(n: int) =
   var s = @[3, 1, 2]
   s.sort()
   if s[0] == 1 and n == 1: symexTarget("hit")
-  result = true
-proc sSortDesc(n: int): bool =
+proc sSortDesc(n: int) =
   var s = @[3, 1, 2]
   s.sort(system.cmp[int], Descending)
   if s[0] == 3 and n == 1: symexTarget("hit")
-  result = true
-proc sSortedAsc(n: int): bool =
+proc sSortedAsc(n: int) =
   let s = sorted(@[3, 1, 2])
   if s[0] == 1 and n == 1: symexTarget("hit")
-  result = true
-proc sSortedDesc(n: int): bool =
+proc sSortedDesc(n: int) =
   let s = sorted(@[3, 1, 2], system.cmp[int], Descending)
   if s[0] == 3 and n == 1: symexTarget("hit")
-  result = true
-
-proc declinedBy[T](r: SymexResult[T]; kind: SymexErrorKind; needle: string): bool =
-  ## `r` is an untrusted decline, `kind` was recorded with `needle` in its
-  ## message, and no error is the old unreadable-formal decline.
-  if r.status != sxUnknown or r.trusted: return false
-  var hit = false
-  for e in r.errors:
-    if "formals cannot be read" in e.msg: return false
-    if e.kind == kind and needle in e.msg: hit = true
-  hit
 
 suite "PRC-DEF: formals typed by a default":
   test "version floor":
@@ -158,31 +140,31 @@ suite "PRC-DEF: formals typed by a default":
     check n.status == sxSat
     check n.witness[0] == 10
 
-suite "PRC-DEF: the named stdlib calls decline for a reason that is not the formal":
-  # `align`, `alignLeft`, `formatFloat`, `sorted`: the stdlib axis has no row
-  # (absent is a decline, feUnadmitted). Modelling each is its own work: W-36b.
+suite "PRC-DEF: the named stdlib calls (W-36b, PRC-STDROWS)":
+  # Each declined for a reason that was not the formal (`feUnadmitted`, no
+  # stdlib-axis row). PRC-STDROWS gives them rows: exact, but `formatFloat`.
+  let dom = sampled([0, 1, 2])
   test "strutils.align":
-    check declinedBy(symexFind(sAlign, tLabel("hit")), feUnadmitted,
-                     "stdlib:strutils.align")
-    check declinedBy(symexFind(sAlignPad, tLabel("hit")), feUnadmitted,
-                     "stdlib:strutils.align")
+    let c = cellKey(axStdlibBody, "strutils.align")
+    check pinExact(sAlign, c, domain = dom).status == sxSat
+    check pinExact(sAlignPad, c, domain = dom).status == sxSat
   test "strutils.alignLeft":
-    check declinedBy(symexFind(sAlignLeft, tLabel("hit")), feUnadmitted,
-                     "stdlib:strutils.alignLeft")
-  test "strutils.formatFloat":
-    check declinedBy(symexFind(sFormatFloat, tLabel("hit")), feUnadmitted,
-                     "stdlib:strutils.formatFloat")
-    check declinedBy(symexFind(sFormatFloatDef, tLabel("hit")), feUnadmitted,
-                     "stdlib:strutils.formatFloat")
-  test "parseutils.parseHex: `T` binds at int (PRC-GENVAR); the call has no stdlib row":
-    check declinedBy(symexFind(sParseHex, tLabel("hit")), feUnadmitted,
-                     "stdlib:parseutils.parseHex")
-  test "algorithm.sort: the never facet, by the call (callDeclines)":
-    let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(sSortAsc, c, feUnsupportedOp, needle = render(c))
-    pinDecline(sSortDesc, c, feUnsupportedOp, needle = render(c))
+    let c = cellKey(axStdlibBody, "strutils.alignLeft")
+    check pinExact(sAlignLeft, c, domain = dom).status == sxSat
+  test "strutils.formatFloat declines at the C library's snprintf":
+    let c = cellKey(axStdlibBody, "strutils.formatFloat")
+    pinDecline(sFormatFloat, c, feOpaqueCallUnmodelled, needle = render(c))
+    pinDecline(sFormatFloatDef, c, feOpaqueCallUnmodelled, needle = render(c))
+  test "parseutils.parseHex":
+    let c = cellKey(axStdlibBody, "parseutils.parseHex")
+    check pinExact(sParseHex, c, domain = dom).status == sxSat
+  test "algorithm.sort":
+    let c = cellKey(axStdlibBody, "algorithm.sort")
+    check pinExact(sSortAsc, c, domain = dom).status == sxSat
+    check pinExact(sSortDesc, c, domain = dom).status == sxSat
   test "algorithm.sorted":
-    check declinedBy(symexFind(sSortedAsc, tLabel("hit")), feUnadmitted,
-                     "stdlib:algorithm.sorted")
-    check declinedBy(symexFind(sSortedDesc, tLabel("hit")), feUnadmitted,
-                     "stdlib:algorithm.sorted")
+    let c = cellKey(axStdlibBody, "algorithm.sorted")
+    # the default comparator reaches `mergeAlt` by value and past the call
+    # depth: a named decline (W-36c)
+    pinDecline(sSortedAsc, c, feUnsupportedOp, needle = "by-value argument")
+    check pinExact(sSortedDesc, c, domain = dom).status == sxSat

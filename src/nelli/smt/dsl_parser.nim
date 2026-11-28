@@ -8212,6 +8212,38 @@ proc lowerOfBranchLabels(arm: NimNode, scrutinee: IRExpr,
   ## sound, just less precise).
   var narrowOk = true
   for j in 0 ..< arm.len - 1:
+    # RFC-0016 PRC-STDROWS (W-36b). A range label `of 'a' .. 'f'` / `of 1 .. 9`
+    # (an `nnkRange`, its bounds constants) holds when the scrutinee lies in
+    # it, bounds included: `lo <= x and x <= hi`. A byte read `s[i]` stays
+    # inline (CR-17(a)) and declines an ordering comparison, so a range of
+    # bytes is the disjunction of its members' equalities.
+    var lab = arm[j]
+    while lab.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and lab.len == 2 and
+          lab[0].kind == nnkEmpty:
+      lab = lab[1]
+    if lab.kind == nnkRange and lab.len == 2:
+      var lo = lab[0]
+      var hi = lab[1]
+      while lo.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and lo.len == 2 and
+            lo[0].kind == nnkEmpty: lo = lo[1]
+      while hi.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and hi.len == 2 and
+            hi[0].kind == nnkEmpty: hi = hi[1]
+      var rangeCond: IRExpr = nil
+      if scrutinee.kind == iekStrAt and
+         lo.kind in nnkCharLit .. nnkUInt64Lit and
+         hi.kind in nnkCharLit .. nnkUInt64Lit:
+        for code in lo.intVal .. hi.intVal:
+          let eq = mkBinop(bEq, scrutinee, mkIntLit(code))
+          rangeCond = if rangeCond == nil: eq else: mkBinop(bOr, rangeCond, eq)
+        if rangeCond == nil: rangeCond = mkBoolLit(false)
+      else:
+        rangeCond = mkBinop(bAnd,
+          mkBinop(bGe, scrutinee, parseExpr(lo, preamble, ctx)),
+          mkBinop(bLe, scrutinee, parseExpr(hi, preamble, ctx)))
+      result.cond = if result.cond == nil: rangeCond
+                    else: mkBinop(bOr, result.cond, rangeCond)
+      narrowOk = false
+      continue
     let labelIR = parseExpr(arm[j], preamble, ctx)
     let eq = mkBinop(bEq, scrutinee, labelIR)
     result.cond = if result.cond == nil: eq else: mkBinop(bOr, result.cond, eq)
@@ -14841,6 +14873,14 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `<`/`<=`/`==`. `{.borrow.}` operators stay on `borrowIntercept` below.
     if isUserCallee(n[0]):
       return parseRoutineCallExpr(n, n[0], preamble, ctx)
+    # RFC-0016 PRC-STDROWS: `algorithm.*` (`x * Descending` flips the sign of a
+    # comparator's result, algorithm.nim:55) is a stdlib routine that shares
+    # the integer product's spelling: read as that product, its enum operand
+    # is its ordinal (0), so every Descending comparison was `0`.
+    if n[0].kind == nnkSym:
+      let ri = resolveRoutineImpl(n[0])
+      if ri != nil and stdlibRoutineKey(ri) == "algorithm.*":
+        return parseRoutineCallExpr(n, n[0], preamble, ctx)
     # RFC-0016 PRC-STR-a2: system's seq `==` answers true at once for two
     # operands sharing one payload (`seqToPtr(x) == seqToPtr(y)`), so a seq
     # compared with a name for the same payload (`s == s`, `let t = s; t ==
@@ -23328,6 +23368,93 @@ proc strCharCheck(recvIR, idxIR: IRExpr; preamble: var seq[IRStmt];
   preamble.add mkLet(freshSynth(ctx, "awck"), tInt(8, signed = false),
                      mkStrOp(iekStrAt, "[]", @[recvIR, idxIR]))
 
+proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
+                         ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-STDROWS (W-36b). `s[a .. b] = t` on a string variable,
+  ## system's `[]=`(var string, HSlice, string) (indices.nim:88), exactly:
+  ## `a` and `L = b - a + 1` are read (a `^k` bound is `s.len - k`), then
+  ##   * `L == t.len`: `s[i + a] = t[i]` for `i < L`; nothing for `L <= 0`,
+  ##     an IndexDefect for `L > 0` and a window outside `0 ..< s.len`;
+  ##   * otherwise `spliceImpl`: the window `a ..< a + max(0, L)` is replaced
+  ##     by `t`, so `s[0 ..< a] & t & s[a + max(0, L) ..]` for `0 <= a` and
+  ##     the window inside the string. A splice outside that (its shifted
+  ##     reads and the enlarging `setLen` past the end) declines by name.
+  ## A write that raises has already stored the bytes before the bad one
+  ## (`s[i + a] = t[i]`, one at a time); the raise ends the path, so only a
+  ## handler that reads `s` afterwards sees the difference.
+  ## Nil when `n` is not that shape (a seq, an unnamed receiver, no literal
+  ## `..` / `..<` slice).
+  if n.len != 4 or n[0].kind != nnkSym or not isBuiltinNamed(n[0], ["[]="]):
+    return nil
+  let recv = unwrapHidden(n[1])
+  if recv.kind != nnkSym or recv.symKind notin {nskVar, nskResult, nskParam} or
+     recv.typeKind != ntyString or classifyType(recv).ty.kind != itString:
+    return nil
+  var idxNode = n[2]
+  while idxNode.kind in {nnkHiddenDeref, nnkHiddenAddr, nnkHiddenStdConv,
+                         nnkStmtListExpr} and idxNode.len >= 1:
+    idxNode = idxNode[idxNode.len - 1]
+  if idxNode.kind != nnkInfix or idxNode.len != 3 or
+     not isBuiltinNamed(idxNode[0], ["..", "..<"]):
+    return nil
+  # `s[a .. b] = s`: the value is the receiver itself, which `spliceImpl`
+  # reads while it moves and resizes it (an enlarged `s.len` is read by the
+  # fill loop). A copy of it, as the walk binds, is not that run.
+  let valNode = unwrapHidden(n[3])
+  if valNode.kind == nnkSym and valNode.strVal == recv.strVal:
+    return ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "RFC-0016 PRC-STDROWS: the slice assignment `" & n.repr &
+              "` assigns a string to a slice of itself, which `spliceImpl` " &
+              "reads while it resizes it (feUnsupportedOp)"),
+      "string slice assignment: the string's own value (feUnsupportedOp)")
+  let sIR = mkVar(recv.strVal)
+  # The bounds stay expressions, not `let`s: a bound bound to a variable is a
+  # bit-vector, which `iekStrSubstr` declines (CR-17); a literal or `len`
+  # arithmetic is Int-sorted. Their calls are already in `preamble`.
+  let aIR = parseStrSliceBound(idxNode[1], sIR, preamble, ctx)
+  var hiIR = parseStrSliceBound(idxNode[2], sIR, preamble, ctx)
+  if idxNode[0].strVal == "..<": hiIR = mkBinop(bSub, hiIR, mkIntLit(1))
+  let tName = freshSynth(ctx, "ssaT")
+  preamble.add mkLet(tName, tString(), parseExpr(n[3], preamble, ctx))
+  # Literal arithmetic is folded: an unfolded `0 - 1` lowers as a bit-vector,
+  # which `iekStrSubstr` declines as a bound (CR-17).
+  proc fold(op: IRBinop; x, y: IRExpr): IRExpr =
+    if x.kind == iekIntLit and y.kind == iekIntLit:
+      mkIntLit(if op == bAdd: x.ival + y.ival else: x.ival - y.ival)
+    else: mkBinop(op, x, y)
+  let a = aIR
+  let L = fold(bAdd, fold(bSub, hiIR, aIR), mkIntLit(1))
+  let t = mkVar(tName)
+  let lenS = mkStrOp(iekStrLen, "len", @[sIR])
+  let lenT = mkStrOp(iekStrLen, "len", @[t])
+  let eqLen = mkBinop(bEq, L, lenT)
+  let aOk = mkBinop(bGe, a, mkIntLit(0))
+  let prefix = mkStrOp(iekStrSubstr, "substr", @[sIR, mkIntLit(0),
+                                                 fold(bSub, a, mkIntLit(1))])
+  proc spliced(tailFrom: IRExpr): IRStmt =
+    mkAssign(recv.strVal, mkStrOp(iekStrConcat, "&",
+      @[mkStrOp(iekStrConcat, "&", @[prefix, t]),
+        mkStrOp(iekStrSubstr, "substr", @[sIR, tailFrom])]))
+  let positive = mkBinop(bGt, L, mkIntLit(0))
+  mkIf(@[
+    # `L == t.len` with nothing to write
+    mkBranch(mkBinop(bAnd, eqLen, mkBinop(bLe, L, mkIntLit(0))), mkBlock(@[])),
+    # a window of `L > 0` bytes inside the string
+    mkBranch(mkBinop(bAnd, mkBinop(bAnd, positive, aOk),
+                     mkBinop(bLe, fold(bAdd, a, L), lenS)),
+             spliced(fold(bAdd, a, L))),
+    # an empty or negative window (an insertion) at `a <= s.len`
+    mkBranch(mkBinop(bAnd, mkBinop(bAnd, mkBinop(bLe, L, mkIntLit(0)), aOk),
+                     mkBinop(bLe, a, lenS)),
+             spliced(a)),
+    # every write of an equal-length slice is checked
+    mkBranch(eqLen, mkRaise("IndexDefect", nil))],
+    ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "RFC-0016 PRC-STDROWS: a splice slice assignment `" &
+              n.repr & "` outside its string (`spliceImpl` shifts and " &
+              "enlarges past the end) is not modelled (feUnsupportedOp)"),
+      "string slice assignment: a splice outside the string (feUnsupportedOp)"))
+
 proc dottedRefField(fieldNode: NimNode; operand: var NimNode;
                     fieldName: var string): bool =
   ## RFC-0005 S8ap. True iff `fieldNode` is a ref/ptr object's field
@@ -24214,7 +24341,11 @@ proc nimvmRuntimeBranch(n: NimNode): NimNode =
   var isSeqEq = false
   for st in items:
     if mentionsSeqToPtr(st): isSeqEq = true
-  if not isSeqEq: return nil
+  # RFC-0016 PRC-STDROWS: any `when nimvm` of the toolchain's own `lib/` is
+  # the run's `else` branch (`formatBiggestFloat`'s `discard "implemented in
+  # the vmops"` is the VM's). A user's stays the declined `Nimvm` row.
+  if not isSeqEq:
+    return (if isStdlibNode(n): n[1][0] else: nil)
   result = newNimNode(nnkStmtList)
   for st in items:
     if st.kind == nnkIfStmt and st.len == 1 and mentionsSeqToPtr(st[0][0]):
@@ -25337,6 +25468,7 @@ proc parseStmtInner(n: NimNode,
                           containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]))
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
+    var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`
     # nnkCommand is the command-syntax form of a call (e.g.
     # `echo "x"` vs `echo("x")`). Same shape, same dispatch.
     if isMarkerCall(n, "symexTarget"):
@@ -25384,6 +25516,11 @@ proc parseStmtInner(n: NimNode,
           stmts.add pre
           stmts.add mkAssume(c)
         mkBlock(stmts)
+    elif n.len == 4 and (block:
+           let ssa = parseStrSliceAssign(n, preamble, ctx)
+           if ssa != nil: ssaResult = ssa
+           ssa != nil):
+      ssaResult
     elif n.len == 2 and isNewCall(n) and
          (block:
             let recv = unwrapHidden(n[1])

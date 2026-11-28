@@ -10613,7 +10613,7 @@ proc parseRuneSize(opnd: NimNode; preamble: var seq[IRStmt];
   mkVar(tmp)
 
 proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
-                          ctx: ParseCtx): IRExpr
+                          ctx: ParseCtx, staticBind = false): IRExpr
 
 proc parseToStr(opnd, n: NimNode; preamble: var seq[IRStmt];
                 ctx: ParseCtx): IRExpr =

@@ -80,9 +80,3 @@ suite "symex Phase 16 INV — structured SymexErrorKind wiring":
     check r.errors.len >= 1
     check r.errors[0].kind == seByteIterUnsupported
 
-  test "geVtableDispatch: exists in SymexErrorKind enum (compile-time check)":
-    ## geVtableDispatch was appended at the enum tail (after heUnresolvedRef)
-    ## to preserve ordinal stability of all preceding members. Not emitted
-    ## today (reserved for a future phase that classifies method/vtable dispatch
-    ## instead of firing a compile-time error()).
-    check geVtableDispatch is SymexErrorKind

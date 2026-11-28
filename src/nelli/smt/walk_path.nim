@@ -559,7 +559,7 @@ proc isConcolicFollowWalk*(): bool =
   ## over-approximates the run as the explore walk does, so it reads a global
   ## as the explore walk does (its entry value); before, the concolic safety
   ## net bound it a 64-bit integer whatever its type, and a case-object
-  ## global's field read halted the tail walk (`seVariantFieldOnDeclinedCtor`),
+  ## global's field read halted the tail walk (`weInternalWalkerFault`),
   ## failing a replay-confirmed sxSat closed (`ubTailUnverified`).
   if currentWalkCtxPtr != nil:
     let wp = cast[ptr WalkCtx](currentWalkCtxPtr)

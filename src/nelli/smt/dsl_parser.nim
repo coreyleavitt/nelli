@@ -2556,7 +2556,7 @@ proc wholeObjectPointee(pointeeTy: IRType): bool =
 # one, which the walker applied to the innermost `isWhile`: `break outer`
 # left only the inner loop (a false `sxSat` on the code after it), a
 # `block`'s `break` left the enclosing loop, a `break` out of a top-level
-# `block` or an unrolled array loop halted (`weBreakOutsideLoop`), and a
+# `block` or an unrolled array loop halted (`weInternalWalkerFault`), and a
 # `continue` in a `for` loop skipped the desugared increment, replaying the
 # same iteration to the unroll bound. The parser now resolves each jump to
 # the construct Nim leaves; a labelled `isBlock` is emitted only for a block
@@ -2599,7 +2599,7 @@ proc resolveBreak(n: NimNode; ctx: ParseCtx): IRStmt =
   let label = if n.len > 0: n[0] else: newEmptyNode()
   if label.kind == nnkEmpty:
     if ctx.procScoped.jumpTargets.len == 0:
-      return mkBreak()   # no enclosing loop: the walker's weBreakOutsideLoop
+      return mkBreak()   # no enclosing loop: the walker's weInternalWalkerFault
     return breakVia(ctx, ctx.procScoped.jumpTargets.high)
   for i in countdown(ctx.procScoped.jumpTargets.high, 0):
     # RFC-0005 S8x: read through the index, as `breakVia` and
@@ -2618,7 +2618,7 @@ proc resolveContinue(ctx: ParseCtx): IRStmt =
       if not t.contViaBlock: return mkContinue()
       if t.contLabel.len == 0: t.contLabel = freshSynth(ctx, "cont")
       return mkBreak(t.contLabel)
-  mkContinue()   # no enclosing loop: the walker's weBreakOutsideLoop
+  mkContinue()   # no enclosing loop: the walker's weInternalWalkerFault
 
 # ---- RFC-0005 S8ay: `std/re` call recognition -------------------------------
 
@@ -13912,14 +13912,14 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             # decline, matching this proc's own established degrade idiom
             # (the else-less case-expression arm elsewhere in this file).
             preamble.add ctx.declineAtSite(
-              feEnumOrdinalUnresolved,
+              feUnsupportedExprKind,
               siteMsg(n, "enum constant '" & s & "' -- getTypeInst " &
                                 "did not resolve to its declaring enum " &
                                 "type; declining rather than embedding a " &
-                                "positional guess (feEnumOrdinalUnresolved, " &
+                                "positional guess (feUnsupportedExprKind, " &
                                 "issue #163 review R19)"),
               "enum constant '" & s & "' ordinal " &
-                                         "unresolved (feEnumOrdinalUnresolved)")
+                                         "unresolved (feUnsupportedExprKind)")
             return mkIntLit(0)
         # `n` is not enum-typed at all (`directTy.kind != nnkEnumTy`) --
         # fall through to the ordinary symbol-resolution paths below
@@ -14078,27 +14078,6 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # expression-position proc/func def (vs the nnkLambda surface form) →
     # iekLambda. (ADR-0009: `func` is treated identically to `proc` here.)
     parseLambda(n, ctx)
-  of nnkIteratorDef:
-    # Phase 15 C1 (ADR-0009 Deferred). A closure iterator
-    # (`iterator(): T {.closure.}`) in expression position is OUT OF SCOPE for
-    # Cluster C → emit an iekLambda carrying an iterator marker so the walker
-    # stub fires a classified `ceNotImplemented` (Invariant 3 — not a crash).
-    # The detail string is surfaced at walk time via the stub message.
-    var captures, mutCaptures: seq[string]
-    var seen: HashSet[string]
-    var bound: HashSet[string]
-    let bodyNode = body(n)
-    collectBoundLocals(bodyNode, bound)
-    collectFreeVarRefs(bodyNode, bound, captures, seen, mutCaptures)
-    let site = (siteHash: int64(hash("closure-iterator:" & lambdaBodyHash(n))),
-                declOrder: ctx.lambdaCounter)
-    inc ctx.lambdaCounter
-    # Body is replaced with a sentinel unsupported stmt (closure iterators have
-    # no symex-representable body); the walker never descends it (it stubs the
-    # whole iekLambda first).
-    mkLambda(site.siteHash, site.declOrder, @[],
-             ctx.declineMarker(ceNotImplemented, "closure iterators not yet supported"),
-             captures, tBool(), mutCaptures)
   of nnkCast:
     # RFC-0016 W3-z P16. `cast[ptr T](0)` is the target's nil (no address).
     if isNilPtrCast(n):

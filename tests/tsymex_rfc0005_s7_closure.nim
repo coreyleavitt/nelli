@@ -224,9 +224,8 @@ suite "RFC-0005 S7 (a) -- the closure/HOF kinds leave the ⊤ default":
   test "ceClosureBodyDiverged (the caller continuation is made infeasible: a halt) is dcOmitted":
     check classOf(ceClosureBodyDiverged) == dcOmitted
 
-  test "ceInlineBudgetExceeded stays dcSubstituted (S6a) and ceNotImplemented / feExtractionFailed stay dcNoAnswer":
+  test "ceInlineBudgetExceeded stays dcSubstituted (S6a) and feExtractionFailed stay dcNoAnswer":
     check classOf(ceInlineBudgetExceeded) == dcSubstituted
-    check classOf(ceNotImplemented) == dcNoAnswer
     check classOf(feExtractionFailed) == dcNoAnswer
 
 # =============================================================================

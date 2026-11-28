@@ -1827,7 +1827,18 @@ const renderAsChoicesVersion* = "12"
 ##   (the verdict was `sxUnknown`/`ckWalkWork` already); a decided walk moves
 ##   only past 62.5M seq-searching units. No key bytes change.
 
-const symexWalkerVersion* = "512"
+## - RFC-0016 K10d (512->513): the 16 kinds nothing produced and `ceNotImplemented`,
+##   `eeUninterpRefExtraction`, `ekZ3MemoryError`, `ekZ3InternalError`,
+##   `ekZ3SolverError`, `feEnumOrdinalUnresolved`, `seVariantFieldOnDeclinedCtor`
+##   and `weBreakOutsideLoop` leave `SymexErrorKind`, so every later ordinal
+##   moves. A `stkUndefined` target's key spells a `UbKind` by `ord`, so its
+##   bytes change; a stored record under the old spelling would name another
+##   kind. Cached findings keep their kind by name and an unknown name reads
+##   as absent. The unresolved-enum decline is `feUnsupportedExprKind`, a
+##   halt on a loop-less jump or a non-variant variant-field receiver is
+##   `weInternalWalkerFault`; no source program reaches those.
+
+const symexWalkerVersion* = "513"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

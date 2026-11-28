@@ -10,7 +10,7 @@
 # axis readonly: 33 cells
 # axis defined: 25 cells
 # build rows: 5
-# error kinds: 106
+# error kinds: 82
 # cap kinds: 10
 cell	state	detail
 build:8.37 2015-04-28|interp	modelled	-
@@ -209,30 +209,18 @@ errorkind:ceClosureBodyDiverged	kind	dcOmitted
 errorkind:ceClosureBodyUncertain	kind	dcFreshSymbol
 errorkind:ceClosureUnknownCallee	kind	dcSubstituted
 errorkind:ceInlineBudgetExceeded	kind	dcSubstituted
-errorkind:ceNotImplemented	kind	dcNoAnswer
-errorkind:ceUnsupportedCapture	kind	dcNoAnswer
 errorkind:ceUnsupportedHof	kind	dcSubstituted
 errorkind:eeFinallyJumpOnRaise	kind	dcOmitted
 errorkind:eeFinallyReturnOnRaise	kind	dcOmitted
 errorkind:eeHandlerReraiseUnmodelled	kind	dcOmitted
 errorkind:eeNotInHandler	kind	dcNoAnswer
 errorkind:eeRaiseOutsideHandler	kind	dcOmitted
-errorkind:eeRaiseUnimplemented	kind	dcNoAnswer
-errorkind:eeTryUnimplemented	kind	dcNoAnswer
-errorkind:eeUninterpRefExtraction	kind	dcNoAnswer
 errorkind:eeUnknownExnType	kind	dcSubstituted
 errorkind:ekZ3Error	kind	dcNoAnswer
-errorkind:ekZ3InternalError	kind	dcNoAnswer
-errorkind:ekZ3MemoryError	kind	dcNoAnswer
-errorkind:ekZ3SolverError	kind	dcNoAnswer
 errorkind:feCheckOption	kind	dcSubstituted
-errorkind:feConvDomainExcluded	kind	dcNoAnswer
-errorkind:feConvFloatToIntUndefined	kind	dcFreshSymbol
 errorkind:feDefectExcluded	kind	dcOmitted
-errorkind:feEnumOrdinalUnresolved	kind	dcSubstituted
 errorkind:feEvalOrderUnmodelled	kind	dcNoAnswer
 errorkind:feExtractionFailed	kind	dcNoAnswer
-errorkind:feFloatWidth	kind	dcNoAnswer
 errorkind:feGlobalHavoc	kind	dcFreshSymbol
 errorkind:feGlobalReadUnmodelled	kind	dcSubstituted
 errorkind:feGlobalRouteUnproved	kind	dcSubstituted
@@ -246,8 +234,6 @@ errorkind:feReplayDeclined	kind	dcFreshSymbol
 errorkind:feReplayRefuted	kind	dcFreshSymbol
 errorkind:feReplayTimedOut	kind	dcFreshSymbol
 errorkind:feTableIterOrder	kind	dcFreshSymbol
-errorkind:feTransparentArgNotInert	kind	dcNoAnswer
-errorkind:feTransparentResultUsed	kind	dcNoAnswer
 errorkind:feUnadmitted	kind	dcOmitted
 errorkind:feUncheckedDiscBytes	kind	dcFreshSymbol
 errorkind:feUnsupportedExprKind	kind	dcNoAnswer
@@ -261,26 +247,18 @@ errorkind:geConceptViolation	kind	dcNoAnswer
 errorkind:geDistinctBarrier	kind	dcSubstituted
 errorkind:geDistinctBijectivitySkipped	kind	dcNoAnswer
 errorkind:geInstantiationCapped	kind	dcSubstituted
-errorkind:geUnresolvedGeneric	kind	dcNoAnswer
-errorkind:geVtableDispatch	kind	dcNoAnswer
 errorkind:heDepthExhausted	kind	dcOmitted
 errorkind:heFreshnessCapExceeded	kind	dcNoAnswer
 errorkind:heNewFieldZeroUnsupported	kind	dcFreshSymbol
 errorkind:heNilDerefMayBeCaught	kind	dcNoAnswer
-errorkind:hePtrArith	kind	dcNoAnswer
 errorkind:hePtrFamily	kind	dcNoAnswer
 errorkind:heUnresolvedRef	kind	dcNoAnswer
 errorkind:heUnsafeCast	kind	dcOmitted
 errorkind:heUnsupportedOwnership	kind	dcNoAnswer
 errorkind:heUnsupportedPointeeRead	kind	dcFreshSymbol
-errorkind:heUnsupportedVarRef	kind	dcNoAnswer
-errorkind:seByteIndexUnsupported	kind	dcNoAnswer
 errorkind:seByteIterUnsupported	kind	dcSubstituted
-errorkind:seBytesLengthTooLarge	kind	dcNoAnswer
-errorkind:seBytesSymbolicLength	kind	dcNoAnswer
 errorkind:seNestedSeqUnsupported	kind	dcNoAnswer
 errorkind:seParseIntLaxSyntax	kind	dcFreshSymbol
-errorkind:seParseIntPreE	kind	dcNoAnswer
 errorkind:seRecursiveValueDepth	kind	dcNoAnswer
 errorkind:seRuneDecodeSymbolic	kind	dcSubstituted
 errorkind:seUnsupportedCompoundSortLeaf	kind	dcSubstituted
@@ -289,7 +267,6 @@ errorkind:seUnsupportedSetCharInterop	kind	dcNoAnswer
 errorkind:seUnsupportedStringOp	kind	dcNoAnswer
 errorkind:seUnsupportedTableKeyType	kind	dcNoAnswer
 errorkind:seUnsupportedTableValType	kind	dcNoAnswer
-errorkind:seVariantFieldOnDeclinedCtor	kind	dcOmitted
 errorkind:seZ3StringIncomplete	kind	dcFreshSymbol
 errorkind:seZ3VersionMissing	kind	dcFreshSymbol
 errorkind:ubArrayOutOfBounds	kind	dcOmitted
@@ -302,7 +279,6 @@ errorkind:ubSignedDivZero	kind	dcOmitted
 errorkind:ubSignedOverflow	kind	dcOmitted
 errorkind:ubTailUnverified	kind	dcOmitted
 errorkind:ubUnsignedDivZero	kind	dcOmitted
-errorkind:weBreakOutsideLoop	kind	dcOmitted
 errorkind:weInternalWalkerFault	kind	dcNoAnswer
 errorkind:weRecursionCycleCut	kind	dcSubstituted
 magic:AbsI	modelled	-

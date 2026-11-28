@@ -54,9 +54,6 @@ suite "symex Phase 15 S10b — parseInt raises-path + $float/parseFloat":
     let r = pinFind(parseRaises, tRaisedExn("ValueError"))
     check r.status == sxRaised
     check r.raisedTypeId == "ValueError"
-    # The S10a unsoundness-window hint is gone — closed by the raises-path.
-    for e in r.errors:
-      check e.kind != seParseIntPreE
 
   test "parseInt: parseInt(\"-42\") is sxSat with int value -42 (regression)":
     let r = pinFind(parseNeg, tLabel("piNeg"))

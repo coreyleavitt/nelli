@@ -2,12 +2,11 @@
 ## reaches its kind through `symexFind` and `pinDeclineJudge` records the
 ## `errorkind:<kind>` evidence (a `pvDeclined` record naming the kind).
 ##
-## Not pinned here, no program reaches them through `symexFind`: ceNotImplemented
-## (closure iterators are declined at their use, a closure-typed witness leaf
-## needs a closure-typed input the bridge refuses), eeUninterpRefExtraction (an
-## exception-ref input is a plain ref, never an svUninterpRef leaf),
-## weBreakOutsideLoop (the parser resolves every source break), the ekZ3* kinds
-## (a Z3 API fault) and weInternalWalkerFault (a walker bug; pinDecline refuses it).
+## Not pinned here: weInternalWalkerFault (a walker bug; pinDecline refuses it)
+## and ekZ3Error (a Z3 API fault no program or setting reaches; see errorkind.txt).
+## The kinds that no program reached (ceNotImplemented, eeUninterpRefExtraction,
+## weBreakOutsideLoop, ekZ3MemoryError, ekZ3InternalError, ekZ3SolverError) were
+## deleted by RFC-0016 K10d-1; `tsymex_0016_k10d1_kinds` holds them out.
 import std/unittest
 import nelli/symex
 import nelli/smt/types

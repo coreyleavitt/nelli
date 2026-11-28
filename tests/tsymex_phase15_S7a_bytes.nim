@@ -55,13 +55,11 @@ suite "symex Phase 15 S7a — byte view (RFC-0005 S8c: no name-matched bytes mod
     let r = pinFind(bytesAIs65, tLabel("hit"))
     check r.status == sxUnknown
     check r.errors.hasKind(seByteIterUnsupported)
-    check not r.errors.hasKind(seBytesLengthTooLarge)
 
   test "a user `bytes` helper over a parameter is walked: sxUnknown, seByteIterUnsupported":
     let r = pinFind(bytesSymbolicLen, tLabel("hit"))
     check r.status == sxUnknown
     check r.errors.hasKind(seByteIterUnsupported)
-    check not r.errors.hasKind(seBytesSymbolicLength)
 
   test "\"é\" is the raw 2 bytes [0xC3, 0xA9] through s[i] (byte-faithful, sat)":
     let r = pinFind(eacuteIsTwoRawBytes, tLabel("hit"))

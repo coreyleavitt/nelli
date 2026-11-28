@@ -233,7 +233,6 @@ suite "RFC-0005 S8 (a) -- a false annotation claim is its own channel (§13.3, i
     checkpoint(show(r.errors))
     var opaque = false
     for e in r.errors:
-      check e.kind notin {feTransparentResultUsed, feTransparentArgNotInert}
       if e.kind == feOpaqueCallUnmodelled and "probeS8" in e.msg: opaque = true
     check opaque
     check r.status != sxUnsat
@@ -244,8 +243,6 @@ suite "RFC-0005 S8 (a) -- a false annotation claim is its own channel (§13.3, i
     check r.annotationViolations.len == 1
     check r.annotationViolations[0].kind == avArgNotInert
     check r.annotationViolations[0].callee == "bumpS8"
-    for e in r.errors:
-      check e.kind notin {feTransparentResultUsed, feTransparentArgNotInert}
     check r.status != sxUnsat
 
   test "the channel is on RawResult on every branch, and verdict-neutral: no parse record, no run taint":
@@ -537,11 +534,6 @@ suite "RFC-0005 S8 (e) -- structural totality pin":
     checkpoint($minters)
     for m in minters:
       check m in ["declineAtSite", "declineMarker", "declineUnsafeCast"]
-
-  test "no parser site records a retired transparent kind (§13.3, i3)":
-    for (r, t) in codeLines(parserSrc):
-      check "feTransparentResultUsed" notin t
-      check "feTransparentArgNotInert" notin t
 
   test "every sevError SymexErrorInfo construction in src names its scope (the one unplaced one by name)":
     ## §2.5 point 4, pinned against the code: a construction that could be

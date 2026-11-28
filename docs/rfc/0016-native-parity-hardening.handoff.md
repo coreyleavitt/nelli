@@ -2555,3 +2555,36 @@ Closed 13 rows done in code: CRH-06, INT-11, SND-12, W-61, W-55, W-50, W-53, W-1
   `type/importjs` (no leg builds them). Windows rows were not run here; the
   axis floor holds each suite to every row, so a Windows red names a suite that
   skipped there.
+### 2026-11-28: Wave 5 K10d-1 (W-64, unpinned error kinds), walker 512 -> 513
+
+Twenty-four kinds leave `SymexErrorKind`; `errorkind.txt` falls from 26 lines to
+1 (ceiling 26 -> 1) and `no-producer=marked` from 16 to 0. W-64 is closed.
+
+- Sixteen had no producer under `src/` and are deleted outright (the list is in
+  `docs/migration/0.12.0.md`). Eight more were defensive arms no program
+  reaches, probed through `symexFind`: `weBreakOutsideLoop`,
+  `seVariantFieldOnDeclinedCtor`, `eeUninterpRefExtraction` and
+  `ceNotImplemented` now halt `weInternalWalkerFault` (an anonymous closure
+  iterator types as `nnkLambda`, so the parser's `nnkIteratorDef` expression arm
+  was dead and is gone; the bridge refuses a closure-typed parameter or field, so
+  a closure witness leaf cannot arise); `feEnumOrdinalUnresolved` is
+  `feUnsupportedExprKind`; `ekZ3SolverError`, `ekZ3MemoryError` and
+  `ekZ3InternalError` are `ekZ3Error` (nim-z3 has no solver-error subclass, and
+  Z3's memory limit aborts or cancels rather than raising).
+- RFC assumption that was wrong: an errorkind cell has no `never` mechanism
+  (`pinNever` serves axis cells in state "never" only). `ekZ3Error` therefore
+  stays allowlisted (K10d, ceiling 1) with its reason spelled out; it has a
+  producer (`runSymexCaught`'s `Z3Error` arm) that no program or setting
+  reaches. Not inventing a new class, per the standing decision.
+- Trap: nim-z3 segfaults on a nil context when Z3 memory is exhausted at
+  context creation (`memory_max_size` 1 segfaults, 128 or lower SIGABRTs), so
+  it is no trigger for a pin.
+- Walker 513: a `stkUndefined` target's key spells a `UbKind` by `ord`
+  (`canonicalize.nim`, `ubKinds` loop), which the deletion shifted. Persisted
+  findings store a kind by name (`storedEnum`, `symex_codec.nim`), so no stored
+  record changes meaning; an unknown name reads as absent. CR2 exact pin and the
+  new `tsymex_0016_k10d1_kinds` floor pin move to 513.
+- Tests: new `tsymex_0016_k10d1_kinds` (no deleted kind is a member or named on
+  a code line under `src/`); the IR `break`/`continue` cases in
+  `tsymex_rfc0005_s1b_kinds` now evidence `weInternalWalkerFault`; 16 test files
+  lost assertions naming deleted kinds.

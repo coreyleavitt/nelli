@@ -1,31 +1,6 @@
 # RFC-0016 K1a-cells allowlist. Line: cell<TAB>slice<TAB>reason. An entry is removed in the commit whose pins evidence the cell
 # (tsymex_0016_universe fails a stale entry). The slice is the RFC slice expected to fill the cell.
-errorkind:ceNotImplemented	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:ceUnsupportedCapture	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:eeRaiseUnimplemented	K9c	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:eeTryUnimplemented	K9c	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:eeUninterpRefExtraction	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:ekZ3Error	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:ekZ3InternalError	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:ekZ3MemoryError	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:ekZ3SolverError	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:feConvDomainExcluded	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:feConvFloatToIntUndefined	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:feEnumOrdinalUnresolved	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:feFloatWidth	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:feTransparentArgNotInert	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:feTransparentResultUsed	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:geUnresolvedGeneric	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:geVtableDispatch	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:hePtrArith	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:heUnsupportedVarRef	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:seByteIndexUnsupported	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:seBytesLengthTooLarge	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:seBytesSymbolicLength	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:seParseIntPreE	K10d	no producer: errorkind.nim marks it retired or reserved, and nothing under src/ emits it; deletion is W-64 (K10d) [no-producer]
-errorkind:seVariantFieldOnDeclinedCtor	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:weBreakOutsideLoop	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
-errorkind:weInternalWalkerFault	K9c	no pinDecline asserts this kind; K9c finds each kind by running its decline assertions, and W-64 (K10d) deletes a kind with no producer
+errorkind:ekZ3Error	K10d	no pinDecline asserts this kind: it is the Z3 API-error backstop (`runSymexCaught`'s `Z3Error` arm, and the run-end override for an error whose raise a backend lost), and no program or setting reaches it. Z3's memory limit aborts the process or cancels the query instead of raising, the walker's own solver parameters are fixed, and a sort mismatch is guarded and recorded as weInternalWalkerFault. An errorkind cell has no `never` state to record that in (K10d-1)
 errorkind:heNilDerefMayBeCaught	K9c	produced only in an --exceptions:setjmp build (walk_expr.nim); its sole pin test tsymex_rfc0005_s8cu_nil_setjmp is not defined(windows) because setjmp on Windows crashes the walker fiber (INT-12), and the cpp backend cannot build setjmp; linux-c evidences it, so the entry applies to the rows that cannot [evidenced-on=linux-c,linux-c-z3-4.13.4]	rows=mingw,msvc,linux-cpp
 errorkind:ubInactiveVariantField	K10a-axis	only the cpp backend halts a read through the inactive variant arm (tsymex_0016_fieldoff pinDeclines it there); the c backend shares the arm bytes, so every other row has no undefined behaviour to record [evidenced-on=linux-cpp]	rows=linux-c,linux-c-z3-4.13.4,mingw,msvc
 errorkind:beSolverUndef	K9c	its decline pin (tsymex_rfc0005_s8cf_limits, a call stopped past MATCH_LIMIT) runs only under the interpreter PCRE: the Windows legs load Nim's pcre64.dll (8.37, JIT), whose limit accounting is a separate build row, so the test records no decline there; linux-c and linux-cpp evidence it, so the entry applies to the rows that cannot [evidenced-on=linux-c,linux-cpp,linux-c-z3-4.13.4]	rows=mingw,msvc

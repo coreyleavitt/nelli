@@ -85,7 +85,6 @@ suite "W1-e float widths":
     let r = pinExact(sutRoundTrip, cellKey(axConstruct, "conv/float32<-float64"),
                      target = tLabel("same"), domain = dom)
     check r.status == sxSat
-    check not r.errors.named(feFloatWidth)
 
   test "0.1 is not representable in float32: the round trip never matches":
     let r = pinExact(sutRound01, cellKey(axConstruct, "conv/float32<-float64"),
@@ -130,7 +129,7 @@ suite "W1-e float widths":
 
   test "float32 arithmetic without a width change is not declined":
     let r = symexFind(sutNoConv32, tLabel("same"))
-    check not r.errors.named(feFloatWidth)
+    check r.status != sxUnknown
 
   test "int -> float64 is unchanged":
     let r = pinExact(sutIntToFloat, cellKey(axConstruct, "conv/float64<-int"),
@@ -152,8 +151,7 @@ suite "W1-e operand widening":
   test "float32 widened as a binary operand is exact and not declined":
     let r = symexFind(sutMixedCmp, tLabel("same"))
     check r.status == sxSat
-    check not r.errors.named(feFloatWidth)
 
   test "mixed float32 + float64 arithmetic is not declined":
     let r = symexFind(sutMixedAdd, tLabel("same"))
-    check not r.errors.named(feFloatWidth)
+    check r.status != sxUnknown

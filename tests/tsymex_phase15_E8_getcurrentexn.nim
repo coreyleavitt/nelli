@@ -11,8 +11,7 @@
 ##     (or "" for a zero-arg `raise newException(T)` whose msg is none).
 ##   - `getCurrentException()` returns an opaque `svUninterpRef` keyed by the
 ##     in-flight type (`sortName == "Exn_" & typeId`, `typeTag == typeId`);
-##     fields are not modeled (extraction emits an `eeUninterpRefExtraction`
-##     sevHint).
+##     fields are not modeled (no witness leaf is read from it).
 ##
 ## E8 is ADDITIVE under walker version "7" (no bump). It depends on E3/E5
 ## already setting `w.frame.inFlightExn` for the duration of the handler body.

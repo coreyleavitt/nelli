@@ -1560,9 +1560,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## backstop is `weInternalWalkerFault`.
     ## RFC-0016 REC-OBJ (528->529): a nested `case` object declines by name;
     ## `==` on a generic record instance walks as on a plain object.
-    ## RFC-0016 PRC-ITER (529->532): a `return` in a closure iterator a
+    ## RFC-0016 PRC-ITER (529->530): a `return` in a closure iterator a
     ## `for` calls leaves the expansion.
-    check symexWalkerVersion == "532"
+    check symexWalkerVersion == "530"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

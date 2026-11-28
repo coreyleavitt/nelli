@@ -299,7 +299,7 @@ proc wLoBound(k: int) =
 
 suite "PRC-ITER: the walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 532
+    check parseInt(symexWalkerVersion) >= 530
 
 suite "PRC-ITER: yield under case, for, try":
   test "case": discard pinExact(pCase, ys, domain = small)

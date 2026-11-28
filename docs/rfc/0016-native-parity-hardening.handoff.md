@@ -2837,7 +2837,7 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
 - Tests: `tests/tsymex_0016_rec_obj.nim` (registered), walker pin 527 in
   `tsymex_phase15_CR2_cachekey` (526 belongs to another slice; the control loop
   renumbers at landing).
-## 2026-11-28 -- PRC-ITER: iterator shapes exact or declined by name (walker 532, renumbered at landing), rows W-40, W-39
+## 2026-11-28 -- PRC-ITER: iterator shapes exact or declined by name (walker 530, renumbered from 532 at landing), rows W-40, W-39
 
 - Slice for W-40 (A-11) and W-39 (A-04). Probed every shape through `symexFind`
   before touching the walker; most were already exact (P2, P11, P13, P17).
@@ -2853,4 +2853,4 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
 - `tsymex_a3_closure_iterators` T4 and T5 asserted the old decline of `return`; they now pin the exact verdict.
 - New cells: `for/inlineIter/{yieldShape,finallyOnJump,varTuple}`, `for/closureIter/return` (decided), `for/closureIter/{valueCall,finally}` (decline feUnsupportedStmtKind). Universe ledger regenerated.
 - Closed W-39, W-40; opened W-40b (closure iterator as a value) and W-40c (closure iterator with a `finally` exact; a `var` element after a resize). `ids.txt` lost W-39 and W-40, ceiling 47 -> 45.
-- Tests: `tests/tsymex_0016_prc_iter.nim` (registered), walker pin 532 in `tsymex_phase15_CR2_cachekey` and a floor in the new file. Traps: a `while true` iterator exhausts the budget on an unreachable-label pin (use a counted `while`); a closure iterator's `return` inside a `for` body with a `finally` declines before it is read.
+- Tests: `tests/tsymex_0016_prc_iter.nim` (registered), walker pin 530 in `tsymex_phase15_CR2_cachekey` and a floor in the new file. Traps: a `while true` iterator exhausts the budget on an unreachable-label pin (use a counted `while`); a closure iterator's `return` inside a `for` body with a `finally` declines before it is read.

@@ -3,7 +3,7 @@
 ## `pinDeclineJudge` (not trusted, the kind recorded, no walker fault); a kind
 ## that is a `sevHint` (the replay kinds, `hePtrFamily`, `heFreshnessCapExceeded`,
 ## `geDistinctBijectivitySkipped`) never taints the run, so it rides a verdict
-## that may well be trusted, and `pinHint` records that it was named there.
+## that may well be trusted, and `pinHintJudge` records that it was named there.
 ## Both write the `pvDeclined` record naming `errorkind:<kind>`.
 ##
 ## Not pinned here, no program reaches them through `symexFind`:
@@ -12,16 +12,18 @@
 ##     geVtableDispatch, hePtrArith, heUnsupportedVarRef: no producer
 ##     (errorkind.nim retires or reserves each and nothing under src/ emits it);
 ##     their deletion is W-64 (K10d).
-##   * geConceptViolation: parse-time, on a stdlib concept whose resolved type
-##     does not conform; Nim's own semchecker rejects such a call before the
-##     macro sees it (tsymex_phase15_g6_concept_constraint says so).
-##   * feEnumOrdinalUnresolved: the arm after `enumBody` is nil for an
-##     enum-typed symbol (dsl_parser.nim `enumBody` resolution); no enum shape
-##     Nim accepts defeats `getTypeInst` (tsymex_163rev_enum_valueshapes).
-##   * heNilDerefMayBeCaught: stays scoped (setjmp builds only).
-## Tried, shape not found yet (handoff): feExtractionFailed (crossPtrBoth is
-## sxUnsat here), feReplayCrashed (a `quit` after the label records no hint),
-## heNewFieldZeroUnsupported (array and distinct fields of a `ref` zero fine).
+##   * feEnumOrdinalUnresolved: the arm after `enumBody` (dsl_parser.nim:13915) is
+##     reached only when `getTypeInst` of an enum-typed symbol lands on no
+##     enum body; seven shapes probed (holey enum through a generic `T: enum`
+##     and `T.high`, an alias, a const, a set literal, a generic object field,
+##     a call argument) all resolve (tsymex_163rev_enum_valueshapes agrees).
+##   * heNilDerefMayBeCaught: stays scoped. It is produced only in an
+##     `--exceptions:setjmp` build (walk_expr.nim); its pin is
+##     tsymex_rfc0005_s8cu_nil_setjmp on linux-c, and the allowlist entry
+##     already applies only to the rows that cannot build it (rows=).
+## geConceptViolation is pinned on `Natural`, a `range` that Nim accepts for
+## `T: SomeInteger` but whose repr is not in the concept's name table
+## (dsl_parser.nim:26389): a valid program declined (a precision gap).
 import std/[unittest, tables, strutils, os]
 import nelli
 import nelli/symex
@@ -33,25 +35,6 @@ import ./helpers/r10_closenv_sut
 
 template ck(name: static string): CellKey = cellKey(axConstruct, "k9c/" & name)
 
-proc pinHint[T](res: SymexResult[T]; name: static string; tgt: SymexTarget;
-                kind: SymexErrorKind; file: string) =
-  ## `kind` (a hint) was recorded on the verdict, and no walker fault was.
-  var named = false
-  var seen: seq[string]
-  for e in res.errors:
-    seen.add $e.kind
-    if e.kind == weInternalWalkerFault:
-      raise newException(PinFailure, "pinHint " & name &
-                         ": an internal walker fault: " & e.msg)
-    if e.kind == kind: named = true
-  if not named:
-    raise newException(PinFailure, "pinHint " & name & ": no " & $kind &
-                       " was recorded; errors: " & seen.join(","))
-  writePinRecord(PinRecord(testFile: file, entry: "symexFind", cell: ck(name),
-    target: describeTarget(tgt), domain: "-", verdict: pvDeclined,
-    walker: $res.status, declineKind: $kind,
-    native: "not run: the kind is a hint on the verdict"))
-
 template pinK(r: untyped; name: static string; tgt: SymexTarget;
               kind: SymexErrorKind; excluding: set[SymexErrorKind] = {}) =
   pinDeclineJudge(r, ck(name), tgt, kind, "tsymex_0016_k9c_kinds_c.nim",
@@ -59,7 +42,7 @@ template pinK(r: untyped; name: static string; tgt: SymexTarget;
 
 template pinH(r: untyped; name: static string; tgt: SymexTarget;
               kind: SymexErrorKind) =
-  pinHint(r, name, tgt, kind, "tsymex_0016_k9c_kinds_c.nim")
+  pinHintJudge(r, ck(name), tgt, kind, "tsymex_0016_k9c_kinds_c.nim")
 
 const
   excludeAssert = withSymexSettings() do (s: var SymexSettings):
@@ -155,6 +138,43 @@ proc heapRead() =
     heapSink = p.tp[0]
     symexTarget("hit")
 
+# feExtractionFailed: one address held at an int and a bool sort, both constrained.
+proc extractBoth(a: ptr int; b: ptr bool) =
+  if a != nil and b != nil and cast[pointer](a) == cast[pointer](b) and
+     a[] == 5 and b[]:
+    symexTarget("hit")
+
+# feReplayCrashed: a lossy winner whose real run ends its process off the label.
+type R2Stub = object
+  kind: int
+  a: int
+  b: int
+
+proc lossyCrash(v: R2Stub) =
+  if v.a == 5:
+    symexTarget("hit")
+  else:
+    quit(9)
+
+# heNewFieldZeroUnsupported: `new` of a ref whose field holds a seq of tables.
+type
+  ZDist = object
+    ys: seq[Table[int, int]]
+    x: int
+  ZBox = ref object
+    items: ZDist
+    v: int
+
+proc newZeroField(n: int) =
+  let b = ZBox(v: n)
+  if b.items.x == 7 and n == 1: symexTarget("hit")
+
+# geConceptViolation: a `Natural` (a range) bound to `T: SomeInteger`.
+proc gtInt[T: SomeInteger](x: T): bool = x > T(3)
+
+proc useNatural(v: Natural) =
+  if gtInt(v): symexTarget("hit")
+
 suite "RFC-0016 K9c-c: fe/ge/he kinds":
   test "feDefectExcluded (an excluded AssertionDefect)":
     pinK(symexFind(assertF, tLabel("never_reached"), excludeAssert), "feDefectExcluded", tLabel("never_reached"), feDefectExcluded)
@@ -194,3 +214,11 @@ suite "RFC-0016 K9c-c: fe/ge/he kinds":
     pinK(symexFind(nonzeroCast, tLabel("hit"), pinSettingsConst), "heUnsafeCast", tLabel("hit"), heUnsafeCast)
   test "heUnsupportedPointeeRead":
     pinK(symexFind(heapRead, tLabel("hit"), pinSettingsConst), "heUnsupportedPointeeRead", tLabel("hit"), heUnsupportedPointeeRead)
+  test "feExtractionFailed":
+    pinK(symexFind(extractBoth, tLabel("hit"), pinSettingsConst), "feExtractionFailed", tLabel("hit"), feExtractionFailed)
+  test "feReplayCrashed":
+    pinH(symexFind(lossyCrash, tLabel("hit"), pinSettingsConst), "feReplayCrashed", tLabel("hit"), feReplayCrashed)
+  test "heNewFieldZeroUnsupported":
+    pinK(symexFind(newZeroField, tLabel("hit"), pinSettingsConst), "heNewFieldZeroUnsupported", tLabel("hit"), heNewFieldZeroUnsupported)
+  test "geConceptViolation":
+    pinK(symexFind(useNatural, tLabel("hit"), pinSettingsConst), "geConceptViolation", tLabel("hit"), geConceptViolation)

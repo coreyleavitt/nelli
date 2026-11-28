@@ -2294,3 +2294,40 @@ resolved by recommendation; no fork reached Corey.
   `tsymex_0016_k20_probes` is replaced by the exact decline pin.
 - Rows INT-23 and INT-15 closed, the INT-23 `ids.txt` line removed, ceiling 67
   to 66, `CR2_cachekey` pinned at 509.
+
+## 2026-11-27: K9C-a, K9C-b, K9C-c: error kinds pinned through `symexFind` (branch `wip/w5-k9cd`, no walker change)
+
+- Pins: `tsymex_0016_k9c_kinds_a` (10 kinds: be/ce/ee/we), `_b` (9: se), `_c`
+  (17: fe/ge/he), 36 in all. Each SUT reaches its kind through `symexFind`; the
+  `errorkind.txt` line of each is removed, and its ceiling is 26 (was 43 before
+  `_c`, 30 before this entry). One record writer, two judges in `s8cu_helpers`:
+  `pinDeclineJudge` (halting: not trusted, the kind recorded) and
+  `pinHintJudge` (a `sevHint` kind rides a verdict that may be trusted); both
+  write the `pvDeclined` record the universe test reads, so it needed no change.
+- The last four of `_c`: `feExtractionFailed` (an `int` and a `bool` pointer
+  at one address, both constrained), `feReplayCrashed` (a lossy winner whose
+  real run `quit`s off the label; a `quit` after the label records nothing),
+  `heNewFieldZeroUnsupported` (`new` of a ref with a `seq[Table[int, int]]`
+  field, label read through the field's free cell), `geConceptViolation`.
+- Finding: `geConceptViolation` is reached by a valid program. `Natural` (and
+  any `range`) is accepted for `T: SomeInteger`, but `conceptViolationMsg`
+  (`dsl_parser.nim:26389`) matches the type's repr against a name table, so the
+  instantiation is declined `sxUnknown`. `byte`, `cint`, `clong` and an alias
+  of `int` resolve. A precision gap, not unsound; not fixed here.
+- Unreachable here: `feEnumOrdinalUnresolved` (`dsl_parser.nim:13915`) needs
+  `getTypeInst` to miss an enum-typed symbol; seven shapes (holey enum, alias,
+  generic `T: enum`, `T.high`, const, set literal, generic field) all resolve.
+  `heNilDerefMayBeCaught` is produced only under `--exceptions:setjmp`; its
+  `rows=mingw,msvc,linux-cpp` scope is already exactly the rows that cannot
+  build it, and linux-c is evidenced by `tsymex_rfc0005_s8cu_nil_setjmp`.
+- No producer, left for K10D-1 (W-64): `ceUnsupportedCapture`,
+  `eeRaiseUnimplemented`, `eeTryUnimplemented`, `feConvDomainExcluded`,
+  `feConvFloatToIntUndefined`, `feFloatWidth`, `feTransparentArgNotInert`,
+  `feTransparentResultUsed`, `geUnresolvedGeneric`, `geVtableDispatch`,
+  `hePtrArith`, `heUnsupportedVarRef`, `seByteIndexUnsupported`,
+  `seBytesLengthTooLarge`, `seBytesSymbolicLength`, `seParseIntPreE`.
+- Still K9c in `errorkind.txt`, not attempted here: `ceNotImplemented`,
+  `eeUninterpRefExtraction`, `ekZ3Error`, `ekZ3InternalError`,
+  `ekZ3MemoryError`, `ekZ3SolverError`, `feEnumOrdinalUnresolved`,
+  `seVariantFieldOnDeclinedCtor`, `weBreakOutsideLoop`,
+  `weInternalWalkerFault`. The work list has no K9c row to close.

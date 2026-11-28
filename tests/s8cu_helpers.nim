@@ -2485,6 +2485,14 @@ macro pinFind*(fn: typed; target: untyped;
 
 # --- pinDecline ------------------------------------------------------------
 
+proc writeDeclineRecord[T](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
+                           kind: SymexErrorKind; file: string; native: string) =
+  ## The one writer behind both judges: the `pvDeclined` record that
+  ## evidences `errorkind:<kind>`.
+  writePinRecord(PinRecord(testFile: file, entry: "symexFind", cell: key,
+    target: describeTarget(tgt), domain: "-", verdict: pvDeclined,
+    walker: $res.status, declineKind: $kind, native: native))
+
 proc pinDeclineJudge*[T](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
                          kind: SymexErrorKind; file: string;
                          needle: string = "";
@@ -2514,10 +2522,27 @@ proc pinDeclineJudge*[T](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
     if not found:
       pinFail("pinDecline " & cell & ": no " & $kind & " message contains \"" &
               needle & "\"; errors: " & show(res.errors))
-  writePinRecord(PinRecord(testFile: file, entry: "symexFind", cell: key,
-    target: describeTarget(tgt), domain: "-", verdict: pvDeclined,
-    walker: $res.status, declineKind: $kind,
-    native: "not run: the cell declines"))
+  writeDeclineRecord(res, key, tgt, kind, file,
+                     "not run: the cell declines")
+
+proc pinHintJudge*[T](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
+                      kind: SymexErrorKind; file: string) =
+  ## The hint-severity judge. A `sevHint` kind never taints the run, so the
+  ## verdict may be trusted; `kind` was recorded on it and no internal walker
+  ## fault was. Writes the same record as `pinDeclineJudge`.
+  let cell = render(key)
+  for e in res.errors:
+    if e.kind == weInternalWalkerFault:
+      pinFail("pinHint " & cell & ": an internal walker fault was recorded: " &
+              e.msg)
+  var recorded = false
+  for e in res.errors:
+    if e.kind == kind: recorded = true   # a hint never taints, so not `named`
+  if not recorded:
+    pinFail("pinHint " & cell & ": no " & $kind & " was recorded; errors: " &
+            kindsOf(res.errors))
+  writeDeclineRecord(res, key, tgt, kind, file,
+                     "not run: the kind is a hint on the verdict")
 
 template pinDecline*(fn: untyped; key: CellKey; kind: SymexErrorKind;
                      target: untyped = tLabel("hit"); needle: string = "";

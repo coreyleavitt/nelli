@@ -2294,3 +2294,31 @@ resolved by recommendation; no fork reached Corey.
   cost at defaults; (a)+(c) is the root.
 - No test or source changed; rows W-22 and CRH-08 stay open with the finding
   recorded in their evidence. Instrumentation was reverted.
+
+## 2026-11-27 -- HANG-1 implemented (W-22, CRH-08 closed; walker 508 -> 509)
+
+- Charge: `ownContextCheck` (`walk_solve.nim`) charges a check that mentions a
+  seq-sorted term, ran with the sequence theory on, and spent at least
+  `seqSearchUnitsFloor` (10,000) Z3 units `seqSearchUnitWeight` (16) times them
+  (constants and the measurement table in `lower_expr.nim` beside
+  `walkerContextUnits`; `budget.nim` `walkRLimit` doc). The per-solver facts
+  moved into one record table `ownSolverMeta` (replaces `eqsSplitCaps`);
+  `queryShape` (replaces the term-count walk) reports the seq mention.
+  Overshoot guard in `ownContextSolver`: a seq-searching query's bound is
+  `min(its own rlimit, left / 16)` where `left` is `workLeftRLimit(0)`.
+- Trap met: the first guard was `workLeftRLimit(rlimit) div 16`, which divides
+  every seq query's own bound by 16 and turned `grow_pad_dead` /
+  `grow_stale_dead` (`tsymex_rfc0005_s8cn_step1d`, trusted sxUnsat at baseline)
+  into untrusted sxUnknown. The guard may only lower a bound below the query's
+  own; it now does, and s8cn_step1d is green.
+- Pins: `tests/tsymex_0016_k20_probes_child.nim` runs both probes in-process
+  under `walkRLimit` 40M, `pinDeclineJudge` `beBudgetExhaustedPrune` "walk work
+  cap" + `pinCapJudge` `ckWalkWork`. RED on 177289d2 was the version-floor test
+  (the in-process pins pass on verdict at 40M but take about 40 s each there).
+- Units re-pinned: `tsymex_rfc0005_s8by_remainder` lastNl on Z3 5.1 went from
+  498,821 to 3,062,336 units (same sxSat; its step-3 model search of 154,580
+  units is now charged 16x); the "fewer than before S8by" bounds are scaled by
+  the weight.
+- Follow-up: precision root (`toLowerAscii` over a symbolic char without the
+  `str.to_code`/`int_to_bv 8` bridge) belongs to PRC-STRLIB evidence:
+  `cmpIgnoreStyle`, `parseBool`/`normalize`.

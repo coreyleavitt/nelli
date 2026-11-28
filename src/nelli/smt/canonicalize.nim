@@ -1793,7 +1793,15 @@ const renderAsChoicesVersion* = "12"
 ##   after an `nnkCommand` pragma item may move from a walk to a decline.
 ##   With the API nothing changes. No key bytes change.
 
-const symexWalkerVersion* = "508"
+## - RFC-0016 HANG-1 (508->509): a check that mentions a sequence-sorted term,
+##   ran with the sequence theory on and spent at least `seqSearchUnitsFloor`
+##   Z3 units is charged `seqSearchUnitWeight` times them against the walk
+##   budget (`ownContextCheck`), and its rlimit is lowered to what the walk
+##   has left over that weight. A walk cut by `walkRLimit` is cut earlier
+##   (the verdict was `sxUnknown`/`ckWalkWork` already); a decided walk moves
+##   only past 62.5M seq-searching units. No key bytes change.
+
+const symexWalkerVersion* = "509"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

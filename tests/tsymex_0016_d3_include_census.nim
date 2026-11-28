@@ -1238,7 +1238,7 @@ const
   slvNotPerRun = ["symexTargetSolveStats", "ownContextUnits",
                  "symexZ3CallCount", "seqCapDeclKinds", "fpIntervalDeclKinds",
                  "byteDomainKinds", "deepTermsLeftAlone",
-                 "theoryFreeNeedsSimple", "stallDeadline", "eqsSplitCaps",
+                 "theoryFreeNeedsSimple", "stallDeadline", "ownSolverMeta",
                  "intDivDeclKinds", "int2bvDeclKind", "eqDeclKind",
                  "bvExtDeclKinds", "symexIfArmsPruned", "symexIfArmsChecked",
                  "symexLoopIterations"]

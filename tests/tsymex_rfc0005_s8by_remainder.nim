@@ -231,8 +231,11 @@ suite "S8by (2): no (1b) or (1c) after a facts-first SAT":
     ## 295,900 and (1c) 311,463 (498,821 without them in S8bp's term
     ## order); 1,499,189 on 4.13.4. (1c) is the facts-first query again,
     ## so it cost what that check did.
-    if z351: check w.units < 1_106_184
-    else: check w.units < 1_499_189
+    ## RFC-0016 HANG-1: a sequence search of 10,000 units or more is charged
+    ## `seqSearchUnitWeight` times, so the bound is the old one weighted.
+    const weight = 16   # seqSearchUnitWeight
+    if z351: check w.units < 1_106_184 * weight
+    else: check w.units < 1_499_189 * weight
 
   test "preSufNl: still UNSAT by step 1d, with no 1b, 1c or 1c-capped":
     let w = walk(preSufNl, "s8by_presuf", defaultSymexSettings())
@@ -269,7 +272,10 @@ suite "S8by (3), RFC-0016 S8ci: a query's terms in Z3's own translation order":
     ## image (786,490; the earlier 786,466 was a stale reading).
     let w = walk(lastNl, "s8by_lastnl", smallCap)
     check w.status == sxSat
-    if z351: check w.units == 498_821
+    ## RFC-0016 HANG-1: the same walk with its sequence searches (the step 3
+    ## model search, 154,580 Z3 units) charged `seqSearchUnitWeight` (16)
+    ## times: 3,062,336 units on Z3 5.1 (was 498,821; the verdict is the same).
+    if z351: check w.units == 3_062_336
     else: check w.units == 786_490
 
   test "symexWalkerVersion >= 379 (S8ci: Z3's translation order)":

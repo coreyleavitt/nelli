@@ -4136,10 +4136,13 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   result.setParams(solverParams)
   for c in roots: result.add(c)
 
-proc queryTermCount*(ctx: Z3Context; roots: openArray[Z3Bool]): int =
+proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
+    tuple[terms: int, seqMention: bool] =
   ## RFC-0016 S8ci. The number of distinct terms of `roots`: what
   ## translating them into a context of their own visits, each once
   ## (`ownContextSolver`'s K7 charge). A function of the query alone.
+  ## RFC-0016 HANG-1: and whether any term is of a sequence sort (the
+  ## input of `seqSearchUnitWeight`'s rule, `ownContextCheck`).
   var done: HashSet[int]
   var stack: seq[Z3AnyAst]
   for c in roots: stack.add toAnyAst(c)
@@ -4148,9 +4151,15 @@ proc queryTermCount*(ctx: Z3Context; roots: openArray[Z3Bool]): int =
     let id = astId(ctx, t.raw)
     if id in done: continue
     done.incl id
-    inc result
+    inc result.terms
+    if not result.seqMention and getSortKind(t) == skSeq:
+      result.seqMention = true
     if getAstKind(t) == akApp:
       for a in unpackApp(t).args: stack.add a
+
+proc queryTermCount*(ctx: Z3Context; roots: openArray[Z3Bool]): int =
+  ## The `terms` of `queryShape`.
+  queryShape(ctx, roots).terms
 
 const eqsSplitShare* = (num: 7'u, den: 8'u)
   ## RFC-0016 S8ci. The share of an own-context search's bound that Z3's
@@ -4165,12 +4174,14 @@ proc eqsSplitFirst*(rlimit: uint): uint =
   ## bound cannot overflow.
   rlimit - (rlimit div eqsSplitShare.den) * (eqsSplitShare.den - eqsSplitShare.num)
 
-var eqsSplitCaps* {.threadvar.}: Table[pointer, uint]
-  ## RFC-0016 S8ci. The whole bound of each `ownContextSolver` solver not
-  ## yet checked, keyed by the solver: the solver itself carries only its
-  ## first share (`eqsSplitFirst`, see `ownContextSolver`), and
-  ## `ownContextCheck` gives a search that share did not decide the rest.
-  ## Removed when it is checked.
+var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch: bool]]
+  ## RFC-0016 S8ci / HANG-1. What `ownContextCheck` needs to know of each
+  ## `ownContextSolver` solver not yet checked, keyed by the solver, in one
+  ## record: `cap`, the whole bound (`0` none; the solver itself carries only
+  ## its first share, `eqsSplitFirst`, and `ownContextCheck` gives a search
+  ## that share did not decide the rest), and `seqSearch`, whether the query
+  ## mentions a sequence-sorted term and runs with the sequence theory on
+  ## (`seqSearchUnitWeight`). Removed when it is checked.
 
 when defined(symexQueryStats):
   var symexEqsSplits* {.threadvar.}: int
@@ -4207,21 +4218,38 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   let prev = currentContext()
   let own = newContext()
   setCurrentContext(prev)
-  chargeWalkerTerms(queryTermCount(ctx, roots))   ## RFC-0016 K7: one translate visit per term
+  let shape = queryShape(ctx, roots)
+  chargeWalkerTerms(shape.terms)   ## RFC-0016 K7: one translate visit per term
   walkerWorkUnits += walkerContextUnits            ## RFC-0016 int6 D1b: the solver's fixed cost
   let terms = newAstVector(ctx)
   for c in roots: terms.add toAnyAst(c)
   let made = translate(terms, own)
   var inOwn = newSeq[Z3Bool](roots.len)
   for i in 0 ..< roots.len: inOwn[i] = wrap[Z3Bool](own, made[i])
-  result = querySolver(own, inOwn, rlimit, seqTheory)
+  # RFC-0016 HANG-1: a seq-searching query's bound is lowered so that its
+  # weighted charge (`ownContextCheck`) cannot overshoot what the walk has
+  # left: at weight W the check spends at most left / W units, charged W x.
+  let seqSearch = seqTheory and shape.seqMention
+  var bound = rlimit
+  if seqSearch:
+    # What the walk has left (0: no walk or tail budget), over the weight:
+    # only a bound that is smaller than the query's own is applied, so a
+    # search keeps its whole `rlimit` until the walk's budget is near.
+    let left = workLeftRLimit(0'u)
+    if left != 0'u:
+      let weighted = max(1'u, left div seqSearchUnitWeight)
+      if bound == 0'u or weighted < bound: bound = weighted
+  result = querySolver(own, inOwn, bound, seqTheory)
   # RFC-0016 S8ci: Z3's defaults get the first share of the bound; the
   # rest is `ownContextCheck`'s, without the cheap equality search.
-  if rlimit > 1'u and eqsSplitFirst(rlimit) < rlimit:
+  var cap = 0'u
+  if bound > 1'u and eqsSplitFirst(bound) < bound:
     let first = newParams(own)
-    first.set("rlimit", eqsSplitFirst(rlimit))
+    first.set("rlimit", eqsSplitFirst(bound))
     result.setParams(first)
-    eqsSplitCaps[cast[pointer](result)] = rlimit
+    cap = bound
+  if cap != 0'u or seqSearch:
+    ownSolverMeta[cast[pointer](result)] = (cap: cap, seqSearch: seqSearch)
 
 when defined(symexTestInjectWalkerFault):
   proc injectedSolveFaultTerms*(s: Z3Solver): seq[Z3Bool] =
@@ -4282,18 +4310,22 @@ proc ownContextCheck*(s: Z3Solver;
     if not st.contains("rlimit count"): 0'u
     elif st.isInt("rlimit count"): uint(st.getInt("rlimit count"))
     else: uint(st.getFloat("rlimit count"))
-  var cap: uint
-  if eqsSplitCaps.pop(cast[pointer](s), cap) and result == zsUnknown:
+  var meta: tuple[cap: uint, seqSearch: bool]
+  let known = ownSolverMeta.pop(cast[pointer](s), meta)
+  if known and meta.cap != 0'u and result == zsUnknown:
     let spent = spentIn(st)
-    if spent >= eqsSplitFirst(cap) and spent < cap:
+    if spent >= eqsSplitFirst(meta.cap) and spent < meta.cap:
       let rest = newParams(s.ctx)
-      rest.set("rlimit", cap - spent)
+      rest.set("rlimit", meta.cap - spent)
       rest.set("smt.arith.propagate_eqs", false)
       s.setParams(rest)
       when defined(symexQueryStats): inc symexEqsSplits
       result = solveBounded(s, assumptions)
       st = s.getStatistics()
-  ownContextUnits += int(spentIn(st))
+  var units = spentIn(st)
+  if known and meta.seqSearch and units >= seqSearchUnitsFloor:
+    units *= seqSearchUnitWeight   # RFC-0016 HANG-1, see `seqSearchUnitWeight`
+  ownContextUnits += int(units)
   chargeWalkWork()   ## RFC-0016 K7
 
 var intDivDeclKinds* {.threadvar.}:
@@ -6556,7 +6588,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     walkWorkExhausted, tailUnitsCeil, tailWorkExhausted, tailUnitsRun,
     intDivDeclKinds, int2bvDeclKind, eqDeclKind, ctxPruneLog,
     symexIfArmsPruned, symexIfArmsChecked, symexLoopIterations,
-    eqsSplitCaps, fpIntervalDeclKinds, stallDeadline, walkStalled,
+    ownSolverMeta, fpIntervalDeclKinds, stallDeadline, walkStalled,
     bvExtDeclKinds, witnessBigLens)
   when defined(symexQueryStats):
     releaseToDefault(

@@ -1,17 +1,22 @@
-## RFC-0016 K2-0 -- the probe batch, part 2: the hang probes W-22 (`parseBool`
-## on a length-4 string) and CRH-08 (`cmpIgnoreStyle`), and INT-22, PND-13 and
-## HRV-06, which need a child process or share these fixtures. Each walks in a CHILD of this binary (the
-## test re-executes itself with `K20_CHILD=<name>`), so a hang is observed, not
-## suffered: the parent gives the child `childBudgetSecs`, then kills it.
+## RFC-0016 K2-0 -- the probe batch, part 2: INT-22, PND-13 and HRV-06, which
+## need a child process or share these fixtures; and (HANG-1) the pins of the
+## two former hang probes W-22 (`parseBool` on a length-4 string) and CRH-08
+## (`cmpIgnoreStyle`). Those two are NOT non-terminating walks: they are
+## seq-theory searches whose Z3 time the walk budget under-charged 3.8x, so a
+## default walk ran to the 600 s stall backstop. HANG-1 charges a seq-searching
+## check by a deterministic weight (`seqSearchUnitWeight`, `ownContextCheck`),
+## and each pin now runs IN-PROCESS under a small `walkRLimit` (40M units, about
+## 10 s at the calibrated rate) and must end `sxUnknown` on the walk work cap
+## (`beBudgetExhaustedPrune`), not on the stall.
 ##
-## A child writes a marker file just before it calls `symexFind`, so a child
-## that is still running after the budget is hung inside the walk and not still
-## starting. A control child (`small`) takes the same route and must finish,
-## which shows the budget is long enough for an ordinary walk.
+## The rest walk in a CHILD of this binary (the test re-executes itself with
+## `K20_CHILD=<name>`), so a hang is observed, not suffered: the parent gives
+## the child `childBudgetSecs`, then kills it. A child writes a marker file just
+## before it calls `symexFind`, so a child still running after the budget is
+## hung inside the walk and not still starting. A control child (`small`) takes
+## the same route and must finish.
 ##
-## These pin the CURRENT behaviour of a known defect: when a hang is fixed the
-## test fails, and the row (W-22, CRH-08) is then re-pinned with `pinExact` or
-## `pinDecline`.
+## Walker version floor: 509 (HANG-1).
 import std/[streams, unittest, os, osproc, strutils, times, sets, macros, tables]
 import nelli
 import nelli/symex
@@ -21,6 +26,12 @@ if getEnv("NELLI_PIN_DIR").len == 0:
   putEnv("NELLI_PIN_DIR", getTempDir() / ("k20h_pins_" & $getCurrentProcessId()))
 
 const childBudgetSecs = 25.0
+
+proc mkSmallBudget(): SymexSettings =
+  ## About 10 s of walking at the calibrated 3.9M units/s (HANG-1).
+  result = pinSettingsConst
+  result.budget.walkRLimit = 40_000_000
+const smallBudget = mkSmallBudget()
 
 proc parseBoolLen4(s: string) =
   if s.len == 4:
@@ -88,8 +99,6 @@ proc childMain(name: string) =
   writeFile(mark, "entered")
   var st = ""
   case name
-  of "parseBool": st = $symexFind(parseBoolLen4, tLabel("hit"), pinSettingsConst).status
-  of "cmpIgnoreStyle": st = $symexFind(cmpStyle, tLabel("hit"), pinSettingsConst).status
   of "bigTerm":
     let r = symexFind(bigTerm, tLabel("hit"), pinSettingsConst)
     st = $r.status & " " & show(r.errors)
@@ -153,23 +162,29 @@ else:
       check c.rc == 0
       check "VERDICT sxSat" in c.output
 
-    test "W-22: parseBool on a length-4 string hangs the walk":
-      let c = runChild("parseBool")
-      checkpoint "hung=" & $c.hung & " secs=" & $c.secs & " out=" & c.output
-      check c.entered
-      check c.hung
-      skipCell(cellKey(axStdlibBody, "strutils.parseBool/len4"),
-               "K2-0 W-22: symexFind hangs (no budget bites; killed at " &
-               $int(childBudgetSecs) & " s); a known defect pinned as the observed outcome")
+    test "walker version floor (HANG-1)":
+      check parseInt(symexWalkerVersion) >= 509
 
-    test "CRH-08: cmpIgnoreStyle hangs the walk":
-      let c = runChild("cmpIgnoreStyle")
-      checkpoint "hung=" & $c.hung & " secs=" & $c.secs & " out=" & c.output
-      check c.entered
-      check c.hung
-      skipCell(cellKey(axStdlibBody, "strutils.cmpIgnoreStyle"),
-               "K2-0 CRH-08: symexFind hangs (killed at " & $int(childBudgetSecs) &
-               " s); a known defect pinned as the observed outcome")
+    test "W-22: parseBool on a length-4 string ends on the walk budget":
+      # HANG-1. Measured on the c backend, Z3 5.1.0, walkRLimit 60M: 59.4 s
+      # for 61.08M units (1.03M units/s against the calibrated 3.9M) before
+      # the seq-search weight; the walk ends `ckWalkWork`, not the stall.
+      let r = symexFind(parseBoolLen4, tLabel("hit"), smallBudget)
+      check r.status == sxUnknown
+      check not r.trusted
+      pinDeclineJudge(r, cellKey(axStdlibBody, "strutils.parseBool/len4"),
+                      tLabel("hit"), beBudgetExhaustedPrune,
+                      instantiationInfo(-1).filename, "walk work cap", {})
+      pinCapJudge(r, "ckWalkWork", tLabel("hit"), instantiationInfo(-1).filename)
+
+    test "CRH-08: cmpIgnoreStyle ends on the walk budget":
+      let r = symexFind(cmpStyle, tLabel("hit"), smallBudget)
+      check r.status == sxUnknown
+      check not r.trusted
+      pinDeclineJudge(r, cellKey(axStdlibBody, "strutils.cmpIgnoreStyle"),
+                      tLabel("hit"), beBudgetExhaustedPrune,
+                      instantiationInfo(-1).filename, "walk work cap", {})
+      pinCapJudge(r, "ckWalkWork", tLabel("hit"), instantiationInfo(-1).filename)
 
     test "INT-22: a clean faithful winner whose witness ends the process ends assertCoveredBy's host":
       # The verdict is a clean sxSat (nothing replays a faithful winner), and

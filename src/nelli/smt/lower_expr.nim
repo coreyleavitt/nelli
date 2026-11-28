@@ -931,6 +931,38 @@ const walkerContextUnits* = 20_000
   ## the rest the per-query passes. The context stays fresh: it is what
   ## makes a search a function of its query (RFC-0005 S8bm; `refuteStatus`).
 
+const seqSearchUnitsFloor* = 10_000'u
+  ## RFC-0016 HANG-1. A check is charged `seqSearchUnitWeight` times its Z3
+  ## units only if it spent at least this many: the cheap decided
+  ## sequence-theory checks (<= 1e3 units at 0.41-0.45 us/unit, 1870 UNSAT
+  ## checks at 0.44 us/unit, 1.7x the 0.254 us/unit calibration) are
+  ## charged as they are. The 1e4-unit bucket is where the per-unit cost
+  ## leaves that band (median 2.21 us/unit).
+
+const seqSearchUnitWeight* = 16'u
+  ## RFC-0016 HANG-1. The multiplier on a sequence search's Z3 units
+  ## (`ownContextCheck`: a query that mentions a sequence-sorted term, run
+  ## with the sequence theory on, and spent at least `seqSearchUnitsFloor`).
+  ## Z3 ticks `rlimit` once per `get_cancel_flag()` in the SMT core loop,
+  ## while the seq solver's final checks, LP make-feasible and the
+  ## `str.to_code`/`int_to_bv` bridging are not ticked, so the wall time per
+  ## unit rises with the depth of the search. Measured (`cmpIgnoreStyle(a,
+  ## "abc")`, c, Z3 5.1.0, walkRLimit 60M, per-check trace of 2186 own
+  ## contexts): the walk spent 61.08M units in 59.4 s, 1.03M units/s
+  ## against the calibrated 3.9M (0.254 us/unit), so the budget
+  ## under-charged this shape 3.8x. 90% of the solve time (35.3 s) was 76
+  ## checks that ran the seq theory, mentioned a seq term and ended
+  ## `zsUnknown` ("canceled") at exactly 125,000 units: 4.95 us/unit mean
+  ## (19.5x the calibration). 40 seq checks ending `zsSat`: 2.24 us/unit
+  ## (8.8x). By bucket, seq theory on: 1e4 units median 2.21 us/unit (8.7x),
+  ## 1e5 units median 3.89 (15x), exhausted checks 20x. 16 sits in that
+  ## range. Expected: 76 x 125k x 16 + 40 x ~26k x 16 = about 230M units per
+  ## 60 s, 3.8M units/s: the calibrated rate. A deterministic function of the
+  ## query text and Z3's step count (not a clock), so verdicts stay
+  ## host-independent and cacheable. A decided walk moves only if its
+  ## seq-searching units x 16 reach `walkRLimit` (more than 62.5M
+  ## seq-searching units at the default).
+
 template chargeWalkerTerms*(n: int) =
   ## One count-based charge (a function of the query's terms alone, so the
   ## verdict is the same on every host).

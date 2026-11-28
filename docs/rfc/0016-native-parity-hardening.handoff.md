@@ -2858,7 +2858,7 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
 ### 2026-11-28: Wave 5 merge fix after PRC-ITER, the census and `defer`
 
 `tsymex_0016_k2a_census` failed on `wip/w5-int` after PRC-ITER: `hasFinallyShallow` was a new transparent `case n.kind` site. It is now two membership tests and a loop, with no census entry. Its doc said it also finds a `defer`, which it did not; it now matches `nnkDefer` too. A `defer` in a closure iterator already declined (`statement kind nnkDefer not in supported fragment`), so no verdict changes and the walker version stays 530; the decline now names the `finally` cell. New pin in `tests/tsymex_0016_prc_iter.nim` ("a defer in a closure iterator declines like a finally"), red first on the old message, then green. `tsymex_0016_prc_iter` and `tsymex_0016_k2a_census` pass on c.
-## 2026-11-28 -- PRC-NESTVAR: a `case` part inside a branch of another is a parent-guarded axis (walker 533), row W-71b
+## 2026-11-28 -- PRC-NESTVAR: a `case` part inside a branch of another is a parent-guarded axis (walker 531, renumbered from 533 at landing), row W-71b
 
 - Slice for W-71b (the precision loss REC-OBJ split off W-71). Design: no
   parallel nested model. `VariantAxis` (the `itMultiVariant` axis) carries
@@ -2905,7 +2905,7 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
   degrade (`__declinedFieldRead`), not a union model; a nested axis takes the
   same path by construction. Not pinned.
 - Tests: `tests/tsymex_0016_prc_nestvar.nim` (registered), `tsymex_0016_rec_obj`'s
-  five decline pins now exact, walker pin 533 in `tsymex_phase15_CR2_cachekey`
+  five decline pins now exact, walker pin 531 in `tsymex_phase15_CR2_cachekey`
   and a floor in the new file. Run on c only: the two files, CR2_cachekey,
   universe. NOT run: cpp, `tsymex_0016_alias_var`, the variant suites
   (`command grep -ln 'case k: \|case kind: \|itMultiVariant\|multiVariant' tests/tsymex_*.nim`),

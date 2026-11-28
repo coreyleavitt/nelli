@@ -552,8 +552,8 @@ const buildCells* = axisTable[BuildSite, bool](axBuild, [
     "claimed and not given", iNever, nrPlatform)),
   ("exceptions/setjmp/windows", refused[BuildSite, bool](none(SymexErrorKind),
     "--exceptions:setjmp on Windows: the walk crashes entering its 16 MB " &
-    "fiber (INT-12, open), so admission refuses the build by name until the " &
-    "crash is fixed")),
+    "fiber (INT-12); admission refuses the build by name and the refusal is " &
+    "the standing answer", iNever, nrPlatform)),
   ("nim/unpatched", refused[BuildSite, bool](none(SymexErrorKind),
     "an unpatched Nim 2.2.10 is an unverified toolchain: the cells were " &
     "decided on the patched one (the macro VM the parser runs in included)")),
@@ -587,6 +587,19 @@ const buildCells* = axisTable[BuildSite, bool](axBuild, [
     "W-52: `sizeof` and shift widths are facts of the host the walker " &
     "reads from its own build, not modelled per target",
     iNever, nrPlatform)),
+  ("stack/macosBsdFallback", refused[BuildSite, bool](none(SymexErrorKind),
+    "PND-03 (S8cp-r item 6): the 2 MiB stack fallback on macOS and the BSDs " &
+    "was only ever compiled (`--compileOnly`); no host runs it, and admission " &
+    "refuses `os=macosx`", iNever, nrPlatform)),
+  ("replay/macosProcessGroup", refused[BuildSite, bool](none(SymexErrorKind),
+    "INT-25 (hypothesis): whether a kill at `replayTimeoutMs` reaches the " &
+    "SUT's own children on macOS (`setpgid`, `PR_SET_PDEATHSIG` are " &
+    "Linux-only) cannot be probed: no macOS host", iNever, nrPlatform)),
+  ("z3/spendHistory", refused[BuildSite, bool](none(SymexErrorKind),
+    "PRC-32 (S8cj): a query's solver spend follows the process's Z3 memory " &
+    "(the `memory` probe of Z3's default strategy); every outcome measured " &
+    "was `zsSat` in every regime, so only spend moves, never a verdict",
+    iNever, nrUnobservable)),
   # C flags `querySetting` cannot see (K10c): nelli assumes them absent
   # (`BuildProvenance.assumedAbsent`), so no SUT-level pin can observe them.
   ("cflags/sanitize", refused[BuildSite, bool](none(SymexErrorKind),

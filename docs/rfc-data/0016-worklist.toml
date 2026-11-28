@@ -2134,10 +2134,12 @@ cells = []
 id = "W-35"
 table = "5.9"
 title = "`==` on seq/array/tuple (C-08, PRC-34, HRV-53)"
-state = "open"
-note = ""
-home = "Wave 4"
+home = "Wave 5 PRC-STR-a (`wip/w5-prceq`)"
+state = "closed"
+note = "fixed in the walker (514): a seq of atoms keeps PRC-34's quantifier-free form (`seqEqZ3`: equal lengths, element-wise `==` under a sound length bound, else the masked data arrays); an array, and a seq of any non-atom element (a seq, array, tuple, enum, `distinct` or a type with a user `==`), walk the compiler's instance of system's `==` (`isSystemRecordEq`, now also `system/comparisons.nim`), whose element `==` is the one Nim resolved, so a user's overload runs and nested seq/array/tuple elements recurse through their own instances. A `when nimvm` statement in system's seq `==` (recognised by its `seqToPtr` declaration; a user's stays the declined `Nimvm` magic row) lowers its runtime branch (`nimvmRuntimeBranch`), and system's seq `==` payload-address shortcut (`seqToPtr(x) == seqToPtr(y)`) is dropped. A float element is IEEE (NaN unequal to itself, +0.0 equal to -0.0). Left declining by name: a seq compared with itself over a float element (`s == s`: Nim answers true by payload address for a NaN element, the element loop false); the walk keeps no payload address, so a payload shared across a call boundary (`f(s, s)` into `x == y`) is out of reach. An unbounded seq of floats keeps `seqEqMasked`'s decline"
 cells = []
+pins = ["tsymex_0016_prc_str_eq"]
+evidence = "red at e0978927 (probe over the same shapes): an array `==` (int, nested, float, user element) was `eqBV on non-BV SymVal (kind=array value)`, and a seq of seq, tuple, enum or user-`==` element declined `feUnsupportedOp`, all sxUnknown; seq/tuple of atoms, symbolic length and strings were already sat/unsat. Green: `tsymex_0016_prc_str_eq` on c and cpp (every definite verdict pinned by pinExact against the compiled run; the self-comparison pinned by pinDecline)"
 
 [[row]]
 id = "W-36"

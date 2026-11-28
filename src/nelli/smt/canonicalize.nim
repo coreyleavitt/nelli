@@ -1827,7 +1827,16 @@ const renderAsChoicesVersion* = "12"
 ##   (the verdict was `sxUnknown`/`ckWalkWork` already); a decided walk moves
 ##   only past 62.5M seq-searching units. No key bytes change.
 
-const symexWalkerVersion* = "512"
+## - RFC-0016 PRC-STR-a (512->514; 513 is another slice's): `==` and `!=` on
+##   an array, and on a seq of any element but an atom, walk the compiler's
+##   instance of system's `==` (`isSystemRecordEq`, now also system/
+##   comparisons.nim), whose element `==` is the one Nim resolved, a user's
+##   included; a system seq `==`'s `when nimvm` lowers its runtime branch, and its
+##   payload-address shortcut is dropped. A seq compared with
+##   itself over a float element declines. Was an `eqBV` decline for an
+##   array and a non-atom seq. No key bytes change.
+
+const symexWalkerVersion* = "514"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

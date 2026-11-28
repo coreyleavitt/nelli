@@ -669,16 +669,12 @@ suite "RFC-0016 PRC-34: whole-seq ==":
     decides(seqStrEq, sxSat)
   test "string elements: unreachable":
     decides(seqStrEqDead, sxUnsat)
-  test "an enum element with a user `==` declines":
-    let r = symexFind(seqEnum, tLabel("hit"))
-    checkpoint show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedOp)
-  test "a nested seq declines":
-    let r = symexFind(seqNested, tLabel("hit"))
-    checkpoint show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedOp)
+  # RFC-0016 PRC-STR-a: a non-atom element walks system's instance, so the
+  # element's own `==` (an enum's user overload, a nested seq's) decides.
+  test "an enum element with a user `==`: reached (PRC-STR-a)":
+    decides(seqEnum, sxSat)
+  test "a nested seq: reached (PRC-STR-a)":
+    decides(seqNested, sxSat)
 
 suite "RFC-0016 PRC-34: a type section in a routine body":
   test "native":

@@ -1176,6 +1176,9 @@ type
       ## RFC-0016 W3-z P13. 0: a `break` leaves this target. N > 0: it leaves
       ## the target at index N-1 instead (a for-body's `break` leaves the
       ## iterator expansion, which encloses the yield site).
+    closureExpansion*: bool
+      ## RFC-0016 PRC-ITER. The expansion of a closure iterator: its `return`
+      ## leaves it (`resolveIterReturn`).
 
   ProcScopedCollectors* = object
     ## D4 (design finding, accepted). Every field below is proc-scoped parse
@@ -1559,14 +1562,17 @@ type
                                    ## with identical bodies.
     yieldHandlers*: seq[tuple[bindings: seq[(string, IRType)],
                               forBody: NimNode, expansion: int,
-                              name: string, dupMark: string]]
+                              name: string, dupMark: string,
+                              loopSyms: seq[NimNode]]]
                                    ## RFC-0016 W3-z P11. One entry per inline
                                    ## iterator body being parsed: the loop
                                    ## variables and the for-body its `yield`s
                                    ## bind to. A `yield` reached through a
                                    ## statement the body-walker does not
                                    ## recurse into (a nested `for`) answers to
-                                   ## the top entry.
+                                   ## the top entry. `loopSyms`: the `for`'s
+                                   ## loop variables (PRC-ITER: a `var`
+                                   ## element is spelled as its location).
     copiedIterFormals*: seq[tuple[formal, body: NimNode]]
                                    ## RFC-0016 INT-79. The by-value formals of
                                    ## the inline iterators being expanded that
@@ -2610,6 +2616,20 @@ proc resolveBreak(n: NimNode; ctx: ParseCtx): IRStmt =
       return breakVia(ctx, i)
   ctx.declineMarker(feUnsupportedStmtKind,
     "`break " & label.repr & "`: its block is not a modelled break target")
+
+proc resolveIterReturn(ctx: ParseCtx): Option[IRStmt] =
+  ## RFC-0016 PRC-ITER. A bare `return` in the body of a closure iterator a
+  ## `for` calls ends the loop: it leaves the expansion, through the
+  ## iterator's own loops and `finally`s. A for-body (`brkTo`) is outside
+  ## its iterator: its `return` is the next enclosing expansion's, or the
+  ## routine's own (none).
+  var i = ctx.procScoped.jumpTargets.high
+  while i >= 0:
+    template t: untyped = ctx.procScoped.jumpTargets[i]
+    if t.closureExpansion: return some(breakVia(ctx, i))
+    if t.brkTo > 0: i = t.brkTo - 2     # past the expansion this body is of
+    else: dec i
+  none(IRStmt)
 
 proc resolveContinue(ctx: ParseCtx): IRStmt =
   for i in countdown(ctx.procScoped.jumpTargets.high, 0):
@@ -17674,6 +17694,17 @@ proc hasReturnShallow(n: NimNode): bool =
       if hasReturnShallow(c): return true
     false
 
+proc hasFinallyShallow(n: NimNode): bool =
+  ## True iff `n` holds a `finally` (a `try`'s, or a `defer`'s) outside
+  ## nested routine definitions.
+  case n.kind
+  of nnkFinally: return true
+  of nestedRoutineScanBoundary: return false
+  else:
+    for c in n:
+      if hasFinallyShallow(c): return true
+    false
+
 proc hasKindShallow(n: NimNode, kinds: set[NimNodeKind]): bool =
   ## Shared walk behind `hasBreakContinueShallow`/`hasContinueShallow`: true
   ## iff `n` contains a node whose kind is in `kinds`, outside nested loops
@@ -20314,6 +20345,14 @@ proc enterDupCopy(yieldNode: NimNode; ctx: ParseCtx): int =
 proc leaveDupCopy(depth: int; ctx: ParseCtx) =
   if depth >= 0: ctx.procScoped.dupCopy.setLen(depth)
 
+proc varElementSub(el: NimNode): ByRefSub =
+  ## RFC-0016 PRC-ITER. The location a `var` element `el` (`nnkHiddenAddr(loc)`)
+  ## is yielded at, as the for-body's loop variable.
+  let tail = copyNimTree(stripFieldChecks(el[0]))
+  result = ByRefSub(isPtr: false, tail: tail)
+  result.addrNode = newNimNode(nnkHiddenAddr)
+  result.addrNode.add copyNimTree(tail)
+
 proc parseYieldArm(n: NimNode, iterVarBindings: seq[(string, IRType)],
                    forBodyNode: NimNode, ctx: ParseCtx): IRStmt =
   ## `parseIterBodyStmt`'s `yield`: its loop variables bound, then the
@@ -20321,6 +20360,14 @@ proc parseYieldArm(n: NimNode, iterVarBindings: seq[(string, IRType)],
   if iterVarBindings.len == 1:
     # D2 step 3 (single-var, A3-S1): yield rewrite → let <iterVar> = <e>; <forBody>
     # This path is byte-identical to the original A3-S1 implementation.
+    # RFC-0016 PRC-ITER: a `var` element yielded by address is the loop
+    # variable's location (the multi-variable arm below says why).
+    let el0 = n[0]
+    if el0.kind == nnkHiddenAddr and el0.len == 1 and
+       ctx.yieldHandlers.len > 0 and ctx.yieldHandlers[^1].loopSyms.len == 1:
+      return parseForBody(
+        substByRefBody(forBodyNode, ctx.yieldHandlers[^1].loopSyms[0],
+                       varElementSub(el0)), ctx)
     var yp: seq[IRStmt]
     let yieldIR = parseExpr(n[0], yp, ctx)
     let bindStmt = mkLet(iterVarBindings[0][0], iterVarBindings[0][1], yieldIR)
@@ -20348,12 +20395,25 @@ proc parseYieldArm(n: NimNode, iterVarBindings: seq[(string, IRType)],
         $iterVarBindings.len & " vars (ADR-0014 S2, Invariant 3)")
     # Emit one `let varK = elemK` per loop variable, in order.
     var stmts: seq[IRStmt]
+    var forBody = forBodyNode
     for k in 0 ..< iterVarBindings.len:
+      # RFC-0016 PRC-ITER. A `var` element (`yield (i, s[i])` of `(int, var
+      # int)`) is yielded by address: Nim's expansion makes the loop
+      # variable that location, so the for-body spells it as the location
+      # (`substByRefBody`, as `mitems`'s element is). A copy lost the
+      # body's writes through it.
+      let el = tupleConstr[k]
+      if el.kind == nnkHiddenAddr and el.len == 1 and
+         ctx.yieldHandlers.len > 0 and
+         k < ctx.yieldHandlers[^1].loopSyms.len:
+        forBody = substByRefBody(forBody, ctx.yieldHandlers[^1].loopSyms[k],
+                                 varElementSub(el))
+        continue
       var elemPre: seq[IRStmt]
-      let elemIR = parseExpr(tupleConstr[k], elemPre, ctx)
+      let elemIR = parseExpr(el, elemPre, ctx)
       for s in elemPre: stmts.add s
       stmts.add mkLet(iterVarBindings[k][0], iterVarBindings[k][1], elemIR)
-    let bodyIR = parseForBody(forBodyNode, ctx)
+    let bodyIR = parseForBody(forBody, ctx)
     stmts.add bodyIR
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
 
@@ -24843,11 +24903,13 @@ proc parseStmtInner(n: NimNode,
       # Collect all loop-variable names. Single-var (S1): n.len == 3, [iterName].
       # Multi-var tuple-yield (S2a): n.len > 3, each n[vi] nnkSym for vi in 0..n.len-3.
       var loopVarNames: seq[string]
+      var loopSyms: seq[NimNode]
       for vi in 0 ..< n.len - 2:
         if n[vi].kind != nnkSym:
           return ctx.declineMarker(feUnsupportedStmtKind, "A3-S2a: loop variable at index " & $vi &
             " is " & $n[vi].kind & " (expected nnkSym; ADR-0014 S2)")
         loopVarNames.add n[vi].strVal
+        loopSyms.add n[vi]
       let itSym = iterExpr[0]
       # Try to resolve the callee's implementation. A builtin/magic/unresolvable
       # sym causes getImpl to raise; catch and fall through (→ sxUnknown, sound).
@@ -24897,9 +24959,19 @@ proc parseStmtInner(n: NimNode,
             "nnkYieldStmt — may be post-transf lowered; cannot inline " &
             "(ADR-0014 D2-0a, CRIT-4)")
         # (b) No bare `return` in body — early-finish mis-modeled by proc-return
-        if hasReturnShallow(implBody):
+        # RFC-0016 PRC-ITER: only a closure iterator may `return` (Nim: "'return'
+        # not allowed here" in an inline one); it leaves the expansion.
+        if hasReturnShallow(implBody) and not isClosureIter:
           return ctx.declineMarker(feUnsupportedStmtKind, "iterator " & itSym.strVal & " contains `return` " &
             "— early-finish not yet modeled in A3-S1 (ADR-0014 D2-0b, CRIT-1)")
+        # RFC-0016 PRC-ITER: a closure iterator a `for` calls is not inlined by
+        # Nim: the loop calls it, so a `break`, a proc `return` or an exception
+        # in the for-body abandons it, and its `finally` never runs. The
+        # expansion would run it.
+        if isClosureIter and hasFinallyShallow(implBody):
+          return ctx.declineMarker(feUnsupportedStmtKind, "closure iterator " &
+            itSym.strVal & " has a `finally`: a for-body that leaves the " &
+            "loop abandons the iterator without running it (PRC-ITER)")
         # (d) Recursion guard: if this iterator is already being inlined, degrade
         let itSymName = itSym.strVal
         if itSymName in ctx.activeIterators:
@@ -25030,13 +25102,15 @@ proc parseStmtInner(n: NimNode,
         # RFC-0016 W3-z P13. The expansion is a block a for-body's `break`
         # leaves (`parseForBody`); the iterator's own loops bind their own.
         ctx.pushJumpTarget(isLoop = false)
+        ctx.procScoped.jumpTargets[^1].closureExpansion = isClosureIter
         # RFC-0016 PRC-48: a `for` the `=dup` scan reads inlined: each copy
         # of its body at a `yield` is keyed by it (`parseIterBodyStmt`).
         ctx.yieldHandlers.add (bindings: iterVarBindings, forBody: bodyNode,
                                expansion: ctx.procScoped.jumpTargets.high,
                                name: itSymName,
                                dupMark: (if dupInlinable(n): bodyNode.lineInfo
-                                         else: ""))
+                                         else: ""),
+                               loopSyms: loopSyms)
         var bodyIR = parseIterBodyStmt(iterBody, iterVarBindings, bodyNode, ctx)
         discard ctx.yieldHandlers.pop()
         bodyIR = wrapJumpBlock(ctx.popJumpTarget().brkLabel, bodyIR)
@@ -25077,7 +25151,13 @@ proc parseStmtInner(n: NimNode,
     #   * `return EXPR` in a value-returning proc  → ReturnStmt[Asgn(result, EXPR)]
     # Phase 3 handles both.
     let inner = n[0]
-    if inner.kind == nnkEmpty:
+    let iterRet = resolveIterReturn(ctx)
+    if iterRet.isSome:
+      if inner.kind != nnkEmpty:
+        ctx.declineMarker(feUnsupportedStmtKind,
+          "a `return` with a value in a closure iterator")
+      else: iterRet.get
+    elif inner.kind == nnkEmpty:
       mkReturn()
     elif inner.kind == nnkAsgn and inner[0].kind == nnkSym and
          inner[0].strVal == "result":

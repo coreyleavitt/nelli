@@ -238,35 +238,29 @@ suite "A3 Slice 1 — closure/inline iterator inlining (ADR-0014)":
       check "sum3" notin nativeHits(sutA3BreakInBody(1))
       check "sum3" notin nativeHits(sutA3BreakInBody(0))
 
-  # ---- T4: false-positive guard — return in iterator (CRIT-1 / D2-0b) ----
-  test "T4: iterator containing `return` → sxUnknown (pre-scan 0b)":
-    ## Without pre-scan 0(b): bare iterator `return` inlines to proc-return →
-    ## drops the path or leaves caller retSym unconstrained → false positive.
-    ## Pre-scan 0(b) degrades the whole for → sxUnknown.
-    let r = symexFind(sutA3ReturnIter, tLabel("got42"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedStmtKind)
+  # ---- T4: return in a closure iterator (CRIT-1 / D2-0b; PRC-ITER) ----
+  # The pre-scan declined it, since an inlined bare `return` would be the
+  # proc's own. Since PRC-ITER (walker 532) the `return` leaves the
+  # expansion, as it ends the loop natively; the shapes are pinned in
+  # `tsymex_0016_prc_iter`.
+  test "T4: iterator containing `return` leaves the loop, exact":
+    if hostAdmission().isSome: skipUnadmitted()
+    else:
+      let r = pinExact(sutA3ReturnIter,
+                       cellKey(axConstruct, "for/closureIter/return"),
+                       target = tLabel("got42"),
+                       domain = sampled([0, 1, -1, 5]))
+      check r.status == sxSat
 
-  # ---- T5: soundness — label AFTER return-bearing iterator is reachable ----
-  # SND-1 (RFC-chapulin-hardening Cluster 1, walker v38) update: `isUnsupported`
-  # still does NOT drop the path (it is not halt-the-path, unlike `isUnsafeCast`),
-  # but it now TAINTS every surviving path `uncertain = true` before continuing.
-  # The label after the degraded `for` IS still reached on the continuing path
-  # (the degrade remains transparent, not path-dropping — `paths.len` is
-  # preserved), but the `isTargetLabel` chokepoint now demotes any sxSat found
-  # on an `uncertain` path to `sxUnknown` — this is a GENERAL walker-level fix
-  # (not per-site), so this SUT (which happens not to depend on anything the
-  # degraded `for` would have mutated) is intentionally treated the same as any
-  # other post-drop target: `sxUnknown`, not a distinguishable "reached but
-  # tainted" status. (Pre-SND-1 this test asserted `sxSat` — that assertion
-  # encoded exactly the unsoundness SND-1 closes: an unrelated downstream
-  # target on a path that dropped a mutation is not distinguishable, in
-  # general, from one that DOES depend on the dropped mutation, so the walker
-  # must conservatively degrade both alike.)
-  test "T5: label after for-over-return-iter → sxUnknown (SND-1: post-drop path is tainted uncertain)":
-    let r = symexFind(sutA3LabelAfterReturnIter, tLabel("afterLoop"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedStmtKind)
+  # ---- T5: the label after the loop is reached on the return path too ----
+  test "T5: label after for-over-return-iter is reached":
+    if hostAdmission().isSome: skipUnadmitted()
+    else:
+      let r = pinExact(sutA3LabelAfterReturnIter,
+                       cellKey(axConstruct, "for/closureIter/return"),
+                       target = tLabel("afterLoop"),
+                       domain = sampled([0, 1, -1, 5]))
+      check r.status == sxSat
 
   # ---- T6: recursion guard (CRIT-3) — no compile-time hang; degraded inner for is tainted ----
   # The recursion guard (D2-0d) stops the infinite parse-time re-inlining: the fact

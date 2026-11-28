@@ -1908,7 +1908,11 @@ const renderAsChoicesVersion* = "12"
 ##   instance of a record walks as over a plain object (it declined `eqBV` on a
 ##   record value). No key bytes change.
 
-const symexWalkerVersion* = "529"
+## - RFC-0016 PRC-ITER (529->532): a `return` in a closure iterator a `for`
+##   calls leaves the expansion (it was declined); a `finally` around a
+##   `yield` and a `var` element of a tuple yield are pinned as modelled.
+
+const symexWalkerVersion* = "532"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

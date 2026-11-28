@@ -2837,3 +2837,20 @@ Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`re
 - Tests: `tests/tsymex_0016_rec_obj.nim` (registered), walker pin 527 in
   `tsymex_phase15_CR2_cachekey` (526 belongs to another slice; the control loop
   renumbers at landing).
+## 2026-11-28 -- PRC-ITER: iterator shapes exact or declined by name (walker 532, renumbered at landing), rows W-40, W-39
+
+- Slice for W-40 (A-11) and W-39 (A-04). Probed every shape through `symexFind`
+  before touching the walker; most were already exact (P2, P11, P13, P17).
+- Per shape, before -> after (c and cpp; each pinned with `pinExact` against the
+  compiled run unless declined):
+  - `yield` under `case` (every branch), a nested `for`, `try`: exact -> exact (now pinned).
+  - `finally` around a `yield`, for-body `break` / `continue` / full run: exact -> exact (pinned; the inline expansion runs the `finally`, as Nim does).
+  - `return` in a closure iterator a `for` calls (`return` is a compile error in an inline iterator, so closure only): `sxUnknown` (pre-scan 0b) -> exact. `resolveIterReturn` finds the closure expansion's jump target (`JumpTarget.closureExpansion`), skipping past a for-body's own marker (`brkTo`), so a `return` in the for-body is the proc's or an outer closure iterator's. Through nested loops, before the first yield, code after the loop: exact.
+  - tuple yield of a `var` element, `yield (i, s[i])` of `(int, var int)`, and single `yield s[i]` of `var int`: false `sxUnsat` (the loop variable was a copy; every write through it was lost, SOUNDNESS) -> exact. `parseYieldArm` spells the loop variable as the yielded location (`varElementSub`, `substByRefBody`, as `mitems`'s element is); the handler carries the `for`'s loop symbols (`yieldHandlers.loopSyms`).
+  - closure iterator with a `finally` called by a `for`: false `sxSat` (Nim does not inline it, so a breaking for-body never runs the `finally`; the expansion did, SOUNDNESS) -> declined `feUnsupportedStmtKind` (`hasFinallyShallow`).
+  - closure iterator used as a value (`let c = it; c(); finished(c)`): declined `feUnsupportedStmtKind` (unchanged), now pinned. Open: W-40b.
+  - W-39: already exact since P17; pinned the setLen shrink, a field bound the body shrinks (a direct mapping, re-read) and a moved symbol lower bound. No walker change.
+- `tsymex_a3_closure_iterators` T4 and T5 asserted the old decline of `return`; they now pin the exact verdict.
+- New cells: `for/inlineIter/{yieldShape,finallyOnJump,varTuple}`, `for/closureIter/return` (decided), `for/closureIter/{valueCall,finally}` (decline feUnsupportedStmtKind). Universe ledger regenerated.
+- Closed W-39, W-40; opened W-40b (closure iterator as a value) and W-40c (closure iterator with a `finally` exact; a `var` element after a resize). `ids.txt` lost W-39 and W-40, ceiling 47 -> 45.
+- Tests: `tests/tsymex_0016_prc_iter.nim` (registered), walker pin 532 in `tsymex_phase15_CR2_cachekey` and a floor in the new file. Traps: a `while true` iterator exhausts the budget on an unreachable-label pin (use a counted `while`); a closure iterator's `return` inside a `for` body with a `finally` declines before it is read.

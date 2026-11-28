@@ -86,6 +86,24 @@ func constructRows(): seq[ConstructKey] =
     "an inline iterator: it leaves the whole expansion, resumes after the " &
     "current `yield`, or leaves the labelled block (W3-z P13)")
   result.add decided(
+    ["for/inlineIter/yieldShape", "for/inlineIter/finallyOnJump",
+     "for/inlineIter/varTuple"],
+    "a `for` over an inline iterator whose `yield` sits under a `case`, a " &
+    "nested `for` or a `try`; a `finally` around the `yield` runs when the " &
+    "for-body breaks, continues or the loop ends; a tuple yield of a `var` " &
+    "element written through (PRC-ITER)")
+  result.add decided(
+    ["for/closureIter/return"],
+    "a `return` in a closure iterator a `for` calls ends the loop, through " &
+    "any loop or `finally` of the iterator; one in the for-body is the " &
+    "routine's own (PRC-ITER)")
+  result.add declines(some(feUnsupportedStmtKind), ["for/closureIter/valueCall",
+                                                    "for/closureIter/finally"],
+    "a closure iterator held in a value and called (`let c = it; c()`, " &
+    "`finished(c)`) is a state machine object the walk does not model; a " &
+    "closure iterator with a `finally` called by a `for`, which Nim does not " &
+    "inline: a for-body that leaves the loop never runs it (PRC-ITER)")
+  result.add decided(
     ["for/countup", "for/countdown"],
     "`for i in countup(a, b[, step])` / `countdown` over an `int`-like " &
     "counter, modelled by the `for` arm beside `..`: bounds and step read " &

@@ -1877,6 +1877,9 @@ task test, "Run the test suite":
             "tsymex_0016_k7_splitlines_unbounded",
             # RFC-0016 PRC-DEF (W-36): a formal typed only by its default.
             "tsymex_0016_prc_def",
+            # RFC-0016 PRC-GENVAR (W-36b): a `var T` formal, a range for a
+            # concept, a generic instance as a proc value.
+            "tsymex_0016_prc_genvar",
             "tsymex_0016_k10aa_axis",
             "tsymex_0016_k10af_float",
             "tsymex_0016_k10af_sites",

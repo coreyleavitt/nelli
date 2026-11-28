@@ -2755,3 +2755,37 @@ Probe through `symexFind` first (c), against the native run: `idf(0.0)`, a liter
 Sites checked and left: `svLeafEq` (`lower_expr.nim`, tuple/array/seq-element `==`) keeps IEEE `==` on floats because it is the user-visible `==` (natively `@[0.0] == @[-0.0]`, `(0.0, 1) == (-0.0, 1)` are true); argument binding is direct substitution (no equation); `iteSV` merges are Z3 `ite` over the exact values.
 
 Tests: `tsymex_0016_negzero` (c and cpp; version floor 526, return via `let`/`result`/`return`/literal/nested/conditional, `classify`, `copySign`, float32, tuple/object/array/seq, `var` out-param, symbolic zero both signs, NaN and a nonzero value still crossing, `max(@[a, 0.0])`); two sign-of-zero pins added to `tsymex_0016_prc_ctr_a` (`maxFZero`, `maxFZeroPos`). Walker 524 -> 525 (floor pin, `tsymex_phase15_CR2_cachekey` exact pin). No ids.txt or cell change; no ceiling moved.
+
+## 2026-11-28 -- PRC-GENVAR (W-36b, part), walker 527, renumbered from 523 at merge (`wip/w5-genvar`)
+
+- Three false declines of the generic-instantiation path, each now exact or a
+  correctly named decline (`tests/tsymex_0016_prc_genvar.nim`, `pinFind`):
+  1. A `var T` formal bound `T` to the actual's type, `var[int]` (the hidden
+     address). `gatherTypeSubst` now strips the wrapper (`stripVarType`).
+     `parseHex(s, v)`: `geConceptViolation` -> `feUnadmitted`
+     (`stdlib:parseutils.parseHex`, no stdlib-axis row; its body is not
+     walked). A user `bump[T: SomeInteger](x: var T)` is exact.
+  2. The concept check compared the type's printed name with a table.
+     `conceptOperandName` reads a `range` by the type of its bounds, so
+     `Natural`, `range[0 .. 9]`, float ranges and enum ranges conform, and an
+     alias (`byte`, `cint`, `type MyInt = int`) is read by its kind; a
+     `distinct` stays a violation (Nim rejects it too: a `not compiles` pin).
+     `SomeOrdinal` lost `char` (lib/system/basic_types.nim has none; the
+     CR15 test pinned it). Before: `geConceptViolation` -> now exact `sxSat`.
+  3. A generic instance named as a proc value (`myCmp[int]`) arrived with the
+     generic impl (formals typed `T`); `genericInstanceForValue` binds the names
+     from the instance's proc type, rewrites the impl and keys the closure by
+     the instance. User `appG(x, 3, myCmp[int])`: `feUnsupportedParamType` ->
+     exact `sxSat`/`sxUnsat`; two instances in one run do not share a closure.
+     `system.cmp[int]` now declines `feUnadmitted` (`stdlib:system.cmp`);
+     `sorted(s, cmp[int])` `feUnadmitted` (`sorted`); `sort(s, cmp[int])`
+     `feUnsupportedOp` (the sort facet; it never named the param kind).
+- `geConceptViolation`: its only pin (`tsymex_0016_k9c_kinds_c`, a `Natural`)
+  was the wrong decline, and no program Nim compiles reaches the kind now (a
+  `distinct` int does not compile; `range[false .. true]` is not a type). The
+  pin is removed and `errorkind.txt` carries the kind (`ceilings.txt`
+  errorkind 1 -> 2, a RAISE: flagged for the control loop; the alternative is
+  to delete the kind, which moves every `SymexErrorKind` ordinal).
+- Traps: `myCmp[string]` as a value declines for a different reason (a string
+  argument to a closure call, RFC-0005 S8bh); the proc-value instance key uses
+  `instKeyFor`, so a change there moves it too.

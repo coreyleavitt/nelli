@@ -127,8 +127,10 @@ proc uSubWrap(data: seq[byte], start, y: uint) =
 const exactUnchecked = SymexSettings(integerSemantics: isExact)
 
 proc walkSteps(): int =
-  ## The walk's Z3 steps: the sum of each query's own count.
-  for q in symexQueryStats: result += q.rlimitDelta
+  ## The walk's Z3 steps: the sum of each query's own RAW count (`rawDelta`,
+  ## the solver's work; `rlimitDelta` charges a sequence search
+  ## `seqSearchUnitWeight` times against the walk budget, RFC-0016 HANG-1).
+  for q in symexQueryStats: result += q.rawDelta
 
 suite "S8aj (2): an unchecked sum that wraps decides":
 

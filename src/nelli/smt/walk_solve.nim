@@ -2015,6 +2015,12 @@ var symexTargetSolveStats* {.threadvar.}:
   ## the `rlimit` every target-hit solve spent. Deterministic, like the
   ## `rlimit` it is read from.
 
+var ownContextRawUnits* {.threadvar.}: int
+  ## RFC-0016 HANG-1 follow-up. The Z3 units every own-context search really
+  ## spent, UNWEIGHTED: `ownContextUnits` charges a sequence search
+  ## `seqSearchUnitWeight` times its units against the walk budget, so it is
+  ## no longer the solver's raw work. The stats' `rawDelta` reads this.
+
 var ownContextUnits* {.threadvar.}: int
   ## RFC-0005 S8bm. The Z3 units every search spent in a context of its
   ## own (`ownContextSolver`), running total for the thread. RFC-0005
@@ -2060,6 +2066,9 @@ when defined(symexQueryStats):
     rlimitDelta*:  int     ## RFC-0005 S8ac: the steps THIS query spent,
                            ## every solver `checkCapped` ran for it
                            ## included (deterministic).
+    rawDelta*:     int     ## RFC-0016 HANG-1: the raw Z3 units this query
+                           ## spent, before `seqSearchUnitWeight`'s charge
+                           ## (`rlimitDelta` is the charged count).
     conflicts*:    int
     decisions*:    int
     propagations*: int
@@ -2109,7 +2118,7 @@ when defined(symexQueryStats):
     else: 0
 
   proc recordQueryStat*(s: Z3Solver, nAsserts: int, status: string,
-                       unitsBefore: int) =
+                       unitsBefore: int, rawBefore: int) =
     ## Called immediately after `check()`. Statistics are valid for
     ## sat/unsat/UNKNOWN alike -- the truncated-by-rlimit case is precisely
     ## the one N45 cares about (B5-4's trip-wire query), so it must not be
@@ -2123,6 +2132,7 @@ when defined(symexQueryStats):
       assertions:   nAsserts,
       rlimit:       ownContextUnits,
       rlimitDelta:  ownContextUnits - unitsBefore,
+      rawDelta:     ownContextRawUnits - rawBefore,
       conflicts:    statInt(st, "conflicts"),
       decisions:    statInt(st, "decisions"),
       propagations: statInt(st, "propagations"),
@@ -2137,7 +2147,7 @@ when defined(symexQueryStats):
     result = ""
     for i, q in symexQueryStats:
       result.add "  q" & $i & " " & q.status & " asserts=" & $q.assertions &
-                 " rlimit=" & $q.rlimit & " drlimit=" & $q.rlimitDelta &
+                 " rlimit=" & $q.rlimit & " drlimit=" & $q.rlimitDelta & " raw=" & $q.rawDelta &
                  " conflicts=" & $q.conflicts &
                  " decisions=" & $q.decisions & " props=" & $q.propagations &
                  " memMB=" & $q.memoryMb & "\n"
@@ -4328,6 +4338,7 @@ proc ownContextCheck*(s: Z3Solver;
       result = solveBounded(s, assumptions)
       st = s.getStatistics()
   var units = spentIn(st)
+  ownContextRawUnits += int(units)
   if known and meta.seqSearch and units >= seqSearchUnitsFloor:
     units *= seqSearchUnitWeight   # RFC-0016 HANG-1, see `seqSearchUnitWeight`
   ownContextUnits += int(units)
@@ -6350,6 +6361,7 @@ proc trySolve*(ctx: Z3Context,
   inc symexZ3CallCount
   when defined(symexQueryStats):
     let unitsBefore = ownContextUnits   # RFC-0005 S8bp
+    let rawBefore = ownContextRawUnits
   let (r, s, model, why) = checkCapped(ctx, roots, settings,
                                        settings.budget.queryRLimit)
   when defined(symexQueryStats):
@@ -6360,7 +6372,7 @@ proc trySolve*(ctx: Z3Context,
         (case r
          of zsSat: "sat"
          of zsUnsat: "unsat"
-         else: "unknown"), unitsBefore)
+         else: "unknown"), unitsBefore, rawBefore)
   case r
   of zsSat:
     let m = model
@@ -6586,7 +6598,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentVariantHeaps, currentWinningGlobals,
     heapWitnessNominalRegistry, currentClosureCallAxioms,
     extractionErrors, unknownExnWarnings, ptrLeafAims,
-    symexTargetSolveStats, ownContextUnits, symexZ3CallCount, satModels,
+    symexTargetSolveStats, ownContextUnits, ownContextRawUnits, symexZ3CallCount, satModels,
     seqCapDeclKinds, byteDomainKinds, deepTermsLeftAlone,
     theoryFreeNeedsSimple, queryTimeoutMsCur, nativeStackCutFlag,
     queryTimedOutFlag, walkerWorkBase, walkUnitsBase, walkRLimitCur,

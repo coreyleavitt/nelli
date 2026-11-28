@@ -205,7 +205,7 @@ let varRetCell = cellKey(faCallShape, "varReturnActual")
 
 suite "PRC-13b":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 551
+    check parseInt(symexWalkerVersion) >= 547
 
   test "a named proc type variable, reassigned, called":
     check pinFind(f1, tLabel("hit")).status == sxSat

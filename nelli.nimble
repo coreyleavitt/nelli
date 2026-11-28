@@ -2098,6 +2098,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_nestvar",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
+            "tsymex_0016_prc_heapa2",
             # RFC-0016 PRC-STRLIB (W-41): split, contains(set), cmp, binarySearch, fmt, parseFloat, %.
             "tsymex_0016_prc_strlib",
             # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).

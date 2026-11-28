@@ -248,6 +248,10 @@ var dispatchedMethods {.compileTime.}: seq[NimNode]
   ## is, chosen for the receiver's dynamic type. Never cleared: an entry is
   ## a fact about a symbol.
 
+var staticBoundMethods {.compileTime.}: seq[NimNode]
+  ## RFC-0016 PRC-21. The methods a `procCall` names: each is called as the
+  ## routine itself, never dispatched, so no override can be the callee.
+
 proc resolveRoutineImpl*(sym: NimNode): NimNode =
   ## THE shared nil-core (RFC-parser-normalization Invariant-3's "one
   ## predicate"). `getImpl`s `sym`; returns the impl node when its kind is
@@ -11523,7 +11527,8 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
   for s in syms:
     if containsSym(outer, s):
       return "`" & s.strVal & "`, which the callee also reaches by name"
-  if symKind(calleeSym) == nskMethod: return "a method's actual"
+  if symKind(calleeSym) == nskMethod and calleeSym notin staticBoundMethods:
+    return "a method's actual"
   let impl = resolveRoutineImpl(calleeSym)
   if impl == nil or impl.len < 7: return "a routine with no body to read"
   # RFC-0016 S8ch: an array formal whose address the callee takes is passed
@@ -13460,8 +13465,25 @@ proc parseBitSetInclExcl(n: NimNode; preamble: var seq[IRStmt];
   parseAsgn(nnkAsgn.newTree(lv, newEmptyNode()),
             mkBitSet(op, @[cur, k], setTy), preamble, ctx)
 
+proc procCallInner(n, calleeSym: NimNode): NimNode =
+  ## RFC-0016 PRC-21. `procCall m(args)` is a static call of `m`'s own body:
+  ## the call `m(args)` (its one actual, `procCall`'s formal being untyped),
+  ## which a method call would dispatch on its receiver's dynamic type and
+  ## `procCall` binds to the routine the compiler resolved at the call. nil
+  ## when `n` is not `procCall` of a call to a user routine.
+  if n.len != 2 or not magicIs(routineMagic(calleeSym), "ProcCall"): return nil
+  let inner = n[1]
+  if inner.kind notin {nnkCall, nnkCommand} or inner.len == 0 or
+     inner[0].kind != nnkSym or not isUserRoutine(inner[0]): return nil
+  # A method's body is walked only where a call selects it (`getImpl` of a
+  # method is not a routine kind otherwise); this call selects `m` itself.
+  if symKind(inner[0]) == nskMethod:
+    dispatchedMethods.add inner[0]
+    staticBoundMethods.add inner[0]
+  inner
+
 proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
-                          ctx: ParseCtx): IRExpr =
+                          ctx: ParseCtx, staticBind = false): IRExpr =
   ## RFC-0005 S8c. An expression-position call to a ROUTINE (not a builtin
   ## model): the opaque/foreign/transparent arms, a call through a
   ## proc-valued variable, else the A-normalised user-proc call. `n` is the
@@ -13470,6 +13492,10 @@ proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
   ## the callee at `n[0]` and its arguments at `n[1..]`). Split out of the
   ## `nnkCall` arm so the user-callee gates of all four arms reach the SAME
   ## routine-call handling, not a copy of it.
+  let pcInner = procCallInner(n, calleeSym)
+  if pcInner != nil:
+    return parseRoutineCallExpr(pcInner, pcInner[0], preamble, ctx,
+                                staticBind = true)
   let userCallee = isUserRoutine(calleeSym)
   # Opaque effectful proc (#137 + Phase 9 user extension via
   # `{.symexOpaque.}` pragma) — fresh-symbolic return, no body walk.
@@ -13543,7 +13569,8 @@ proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
   # walker looks up — it MUST be the `mkCall` callee name (not the bare name).
   # RFC-0005 S8bn (item 6): a method dispatches on the receiver's dynamic
   # type.
-  if calleeSym.kind == nnkSym and calleeSym.symKind == nskMethod:
+  if not staticBind and calleeSym.kind == nnkSym and
+     calleeSym.symKind == nskMethod:
     let synthM = freshSynth(ctx, calleeName)
     let d = methodDispatchStmt(n, calleeSym, synthM, classifyType(n).ty,
                                preamble, ctx)
@@ -13708,12 +13735,17 @@ proc methodDispatchStmt(n, calleeSym: NimNode; retName: string;
   else: mkIf(branches, fb)
 
 proc userOrMethodCallStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
-                          ctx: ParseCtx): IRStmt =
+                          ctx: ParseCtx; staticBind = false): IRStmt =
   ## RFC-0005 S8bn (item 6). A statement-position user call: a method
   ## dispatches on the receiver's dynamic type (`methodDispatchStmt`);
   ## anything else, or a method not dispatchable so, is walked (or
   ## declined) as before.
-  if calleeSym.kind == nnkSym and calleeSym.symKind == nskMethod:
+  let pcInner = procCallInner(n, calleeSym)
+  if pcInner != nil:
+    return userOrMethodCallStmt(pcInner, pcInner[0], preamble, ctx,
+                                staticBind = true)
+  if not staticBind and calleeSym.kind == nnkSym and
+     calleeSym.symKind == nskMethod:
     let d = methodDispatchStmt(n, calleeSym, "", tBool(), preamble, ctx)
     if d != nil: return d
   let callKey = ensureProcRegistered(ctx, calleeSym, n,
@@ -18152,6 +18184,112 @@ proc deallocedPtr(n: NimNode): NimNode =
     a = a[a.len - 1]
   if a.kind == nnkSym and a.symKind in {nskVar, nskLet, nskParam, nskResult} and
      classifyType(a).ty.kind == itPtr: a else: nil
+
+proc userDestroyFree(t: NimNode): bool  ## RFC-0016 PRC-20 fwd decl (route scan)
+
+proc gcRefCallName(n: NimNode): string =
+  ## RFC-0016 PRC-20. "GC_ref" or "GC_unref" when `n` is system's call of that
+  ## name (arc.nim's, a plain routine under `--mm:orc`/`arc`) on one `ref`, else
+  ## "".
+  if n.kind notin {nnkCall, nnkCommand} or n.len != 2 or n[0].kind != nnkSym:
+    return ""
+  let nm = n[0].strVal
+  if nm notin ["GC_ref", "GC_unref"] or isUserCallee(n[0]) or
+     not isStdlibDecl(n[0]): return ""
+  if unwrapHidden(n[1]).typeKind != ntyRef: return ""
+  nm
+
+proc gcRefDecline(body, call: NimNode): string =
+  ## RFC-0016 PRC-20. Why `GC_ref(p)` / `GC_unref(p)` (`call`) is not nothing,
+  ## "" if it is. Under `--mm:orc`/`arc` they move the cell's count: nothing a
+  ## walked call can read, unless (1) a finalizer or a user `=destroy` runs when
+  ## the count reaches zero, which the count then decides the time of
+  ## (`userDestroyFree`), or (2) a `GC_unref` is not the release of an earlier
+  ## `GC_ref` of the same variable: the count goes to zero under a live
+  ## reference and the cell is destroyed, which is undefined from there on.
+  ## The release is proved only for a local, never reassigned, nested routine
+  ## free variable, whose `GC_ref` is an earlier statement of the same list.
+  let name = call[0].strVal
+  let arg = unwrapHidden(call[1])
+  let rt = arg.getTypeImpl
+  if rt.kind != nnkRefTy or rt.len != 1 or not userDestroyFree(rt[0]):
+    return "`" & name & "` of a cell whose type may have a finalizer or a " &
+           "user `=destroy` hook (the count decides when it runs)"
+  if name == "GC_ref": return ""
+  if body.isNil: return "the routine's body is not in reach"
+  if arg.kind != nnkSym or arg.symKind notin {nskVar, nskLet, nskParam, nskResult}:
+    return "`GC_unref` of an expression that is not a local variable"
+  let at = call.lineInfoObj
+  proc isHere(c: NimNode): bool =
+    c.kind in {nnkCall, nnkCommand} and c.len == 2 and c[0].kind == nnkSym and
+      c[0].strVal == "GC_unref" and c.lineInfoObj.line == at.line and
+      c.lineInfoObj.column == at.column and c.lineInfoObj.filename == at.filename
+  proc isCallOf(c: NimNode; nm: string): bool =
+    c.kind in {nnkCall, nnkCommand} and c.len == 2 and c[0].kind == nnkSym and
+      c[0].strVal == nm and sameSym(unwrapHidden(c[1]), arg)
+  proc moves(c: NimNode): bool =
+    ## `arg` rebound, its address taken, or named by a nested routine
+    if c.kind in {nnkAsgn, nnkFastAsgn} and c.len == 2 and
+       sameSym(unwrapHidden(c[0]), arg): return true
+    if c.kind in {nnkHiddenAddr, nnkAddr} and c.len == 1 and
+       sameSym(unwrapHidden(c[0]), arg): return true
+    if c.kind in {nnkCall, nnkCommand} and c.len >= 2 and c[0].kind == nnkSym and
+       c[0].strVal in ["new", "unsafeNew", "wasMoved", "=wasMoved", "reset",
+                       "swap", "move", "=sink", "=copy", "=destroy"]:
+      # a magic whose `var` formal carries no `nnkHiddenAddr` (`FakeVarParams`)
+      for k in 1 ..< c.len:
+        if sameSym(unwrapHidden(c[k]), arg): return true
+    if c.kind in {nnkIdentDefs, nnkVarTuple} and c.len >= 2 and
+       sameSym(c[0], arg) and c[^1].kind != nnkEmpty: return true
+    if c.kind in RoutineNodes and c != body:
+      var named = false
+      proc has(d: NimNode) =
+        if sameSym(d, arg): named = true
+        for k in d: has(k)
+      has(c)
+      return named
+    for k in c:
+      if moves(k): return true
+    false
+  proc nestedNames(c: NimNode): bool =
+    ## a nested routine names `arg`: it may rebind it whenever it is called
+    for k in c:
+      if k.kind in RoutineNodes and k != body:
+        var named = false
+        proc has(d: NimNode) =
+          if sameSym(d, arg): named = true
+          for e in d: has(e)
+        has(k)
+        if named: return true
+      elif nestedNames(k): return true
+    false
+  var verdict = "`GC_unref` is not the release of an earlier `GC_ref` of the " &
+                "same variable (the count reaching zero destroys the cell)"
+  var found = false
+  proc scan(c: NimNode) =
+    if found: return
+    if c.kind in {nnkStmtList, nnkStmtListExpr}:
+      for i in 0 ..< c.len:
+        if isHere(c[i]):
+          found = true
+          var refs = 0
+          var first = -1
+          for j in 0 ..< i:
+            if isCallOf(c[j], "GC_ref"):
+              inc refs
+              if first < 0: first = j
+            elif isCallOf(c[j], "GC_unref"): dec refs
+          if refs >= 1:
+            var stable = true
+            for j in first + 1 ..< i:
+              if moves(c[j]): stable = false
+            if stable and not nestedNames(body): verdict = ""
+          return
+    for k in c:
+      if c.kind in RoutineNodes and k != c[0] and c != body: continue
+      scan(k)
+  scan(body)
+  verdict
 
 proc usedAfterFree(body, call, p: NimNode): string =
   ## RFC-0016 PRC-17/PRC-18. Why the cell `dealloc(p)` (`call`) frees may be
@@ -23334,6 +23472,26 @@ proc parseUnsafeNew(n: NimNode; preamble: var seq[IRStmt];
   preamble.add mkNewT(cell, ty)
   writeBack(target, mkVar(cell), preamble, ctx)
 
+proc finalizerEffects(fin: NimNode; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-19. Why the finalizer `fin` of `new(p, fin)` may be seen by
+  ## the program, "" if it cannot: it runs at the last reference's drop, at a
+  ## point the walk does not model, so it must write no global and no cell,
+  ## raise nothing and not loop.
+  var f = fin
+  while f.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv,
+                   nnkHiddenCallConv} and f.len > 0: f = f[^1]
+  if f.kind != nnkSym or symKind(f) notin {nskProc, nskFunc} or
+     not isUserRoutine(f):
+    return "the finalizer is not a named routine"
+  let eff = opaqueWriteSummary(f)
+  if not eff.inert:
+    return "the finalizer's effects cannot be bounded (" & eff.why & ")"
+  if eff.havoc.len > 0 or eff.heapAll or eff.heapTys.len > 0:
+    return "the finalizer writes a global or a heap cell"
+  if opaqueRaiseTypes(f, ctx).len > 0:
+    return "the finalizer may raise"
+  ""
+
 proc parseVarMagicStmt(n: NimNode; preamble: var seq[IRStmt];
                        ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8bl (item 1). A statement-position call of a system magic
@@ -23387,6 +23545,24 @@ proc parseVarMagicStmt(n: NimNode; preamble: var seq[IRStmt];
       parseZeroWrite(n, magic, preamble, ctx)
     of "SetLengthSeq", "SetLengthStr", "SetLengthSeqUninit":
       parseSetLen(n, magic, preamble, ctx)
+    of "NewFinalize":
+      # RFC-0016 PRC-19. `new(p, finalizer)` is `new(p)`'s cell, the
+      # finalizer being the type's `=destroy`: it runs when the last reference
+      # goes (a `p = nil`, a scope's end), which the walk does not model, so it
+      # is dropped only for a finalizer with nothing to observe.
+      if n.len != 3: return varMagicShapeDecline(n, magic, ctx)
+      let target = pureLvalueTarget(n[1])
+      let ty = classifyType(n[1]).ty
+      if target == nil or ty.kind != itRef:
+        return varMagicShapeDecline(n, magic, ctx)
+      let why = finalizerEffects(n[2], ctx)
+      if why.len > 0:
+        return ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, "`new(p, finalizer)`: " & why & " (feUnsupportedOp)"),
+          "`new(p, finalizer)` with a finalizer that may be observed: " & why)
+      let cell = freshSynth(ctx, "newCell")
+      preamble.add mkNewT(cell, ty)
+      writeBack(target, mkVar(cell), preamble, ctx)
     of "Asgn":
       if n.len != 3: return varMagicShapeDecline(n, magic, ctx)
       parseAsgn(nnkAsgn.newTree(unwrapHidden(n[1]), n[2]), nil, preamble, ctx)
@@ -26260,6 +26436,19 @@ proc parseStmtInner(n: NimNode,
           siteMsg(n, why & " is not modelled (feUnsupportedOp)"), why,
           halt = true)
       else:
+        mkBlock(@[])
+    elif gcRefCallName(n).len > 0:
+      # RFC-0016 PRC-20: the count of a cell is not a value the walk reads.
+      let why = gcRefDecline(ctx.procScoped.dupBody, n)
+      if why.len > 0:
+        ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, why & " is not modelled (feUnsupportedOp)"), why,
+          halt = true)
+      else:
+        # The argument is evaluated (a call in it runs), nothing else.
+        if unwrapHidden(n[1]).kind != nnkSym:
+          preamble.add mkLet(freshSynth(ctx, "gcRefArg"), classifyType(n[1]).ty,
+                             parseExpr(n[1], preamble, ctx))
         mkBlock(@[])
     elif n.len == 3 and n[0].kind == nnkSym and
          isBuiltinNamed(n[0], ["incl", "excl"]) and
@@ -30667,6 +30856,67 @@ proc dupDestroyKind(t: NimNode; depth = 0): DupDestroy =
     of ddNontrivial: return ddNontrivial
     of ddUnknown: result = ddUnknown
     of ddTrivial: discard
+
+proc userDestroyFree(t: NimNode): bool =
+  ## RFC-0016 PRC-20. Whether no type a value of `t` holds, through fields,
+  ## elements and pointees, has a user `=destroy` (a `new(p, finalizer)`
+  ## binds the finalizer as one): a count that decides when it runs is then
+  ## not observable. False for a type whose hooks are not read (`typeHooks`),
+  ## one with a base type (a subtype's hooks are another's), or a shape not
+  ## read here. A type met again while it is being read is judged at its
+  ## first visit.
+  var seen: seq[string]
+  proc recTypes(r: NimNode; parts: var seq[NimNode]): bool =
+    case r.kind
+    of nnkIdentDefs: parts.add r[^2]; true
+    of nnkRecList, nnkRecCase, nnkOfBranch, nnkElse:
+      for c in r:
+        if c.kind in {nnkIdentDefs, nnkRecList, nnkRecCase, nnkOfBranch,
+                      nnkElse}:
+          if not recTypes(c, parts): return false
+      true
+    of nnkEmpty: true
+    else: false  # k2: fail-closed: false: an unread member (`when`, a sym)
+  proc go(t: NimNode; depth: int): bool =
+    if t.isNil or depth > 24: return false
+    case t.typeKind
+    of ntyBool, ntyChar, ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
+       ntyUInt, ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyFloat,
+       ntyFloat32, ntyFloat64, ntyEnum, ntyRange, ntySet, ntyPtr, ntyPointer,
+       ntyCString, ntyString:
+      return true
+    of ntyObject, ntyTuple, ntyArray, ntySequence, ntyRef, ntyDistinct:
+      discard
+    else: return false  # k2: fail-closed: false: an unread type kind
+    if t.kind == nnkSym and symKind(t) == nskType and
+       t.typeKind in {ntyObject, ntyRef}:
+      let tk = routeTypeKey(t)
+      if tk in seen: return true
+      seen.add tk
+    if t.kind == nnkSym and symKind(t) == nskType and t.typeKind == ntyObject:
+      let tk = routeTypeKey(t)
+      if tk notin typeHooks or tk in unprovedTypes: return false
+      for h in typeHooks[tk]:
+        if macros.strVal(h) == "=destroy": return false
+    let impl = t.getTypeImpl
+    var parts: seq[NimNode]
+    case impl.kind
+    of nnkObjectTy:
+      if impl.len < 3 or impl[1].kind != nnkEmpty: return false
+      if not recTypes(impl[2], parts): return false
+    of nnkTupleTy, nnkTupleConstr:
+      for d in impl: parts.add(if d.kind == nnkIdentDefs: d[^2] else: d)
+    of nnkRefTy:
+      if impl.len != 1: return false
+      parts.add impl[0]
+    of nnkBracketExpr:
+      if impl.len notin {2, 3}: return false
+      parts.add impl[^1]
+    else: return false  # k2: fail-closed: false: an unread shape
+    for q in parts:
+      if not go(q, depth + 1): return false
+    true
+  go(t, 0)
 
 type DupAsgn = object
   ## PRC-46. Whether a type has `tfHasAsgn` (`known`, `has`), and the node

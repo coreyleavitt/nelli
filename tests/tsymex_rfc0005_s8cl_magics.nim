@@ -225,16 +225,11 @@ suite "S8cl (1b): a magic with no body declines":
     discard pinExact(sutEnsureMove, cellKey(axMagic, "EnsureMove"), tLabel("em"))
     discard pinExact(sutEnsureMove, cellKey(axMagic, "EnsureMove"), tLabel("em_dead"))
 
-  test "procCall declines, each label":
-    declines(sutProcCall, "pc", "ProcCall"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-    declines(sutProcCall, "pc_dead", "ProcCall"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-    # RFC-0016 SND-06: the decline as K9 pins (exact model: PRC-21).
-    pinDecline(sutProcCall, cellKey(axMagic, "ProcCall"), feUnsupportedOp, tLabel("pc"))
-    pinDecline(sutProcCall, cellKey(axMagic, "ProcCall"), feUnsupportedOp, tLabel("pc_dead"))
+  test "procCall is a static call, as the native run has it (PRC-21)":
+    clean(sutProcCall, "pc", sxSat)
+    clean(sutProcCall, "pc_dead", sxUnsat)
+    check pinExact(sutProcCall, cellKey(axMagic, "ProcCall"), tLabel("pc")).status == sxSat
+    check pinExact(sutProcCall, cellKey(axMagic, "ProcCall"), tLabel("pc_dead")).status == sxUnsat
 
 suite "S8cl: walker version":
   test "symexWalkerVersion >= 248":

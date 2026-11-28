@@ -658,31 +658,34 @@ pins = ["tsymex_0016_prc_heapa1", "tsymex_rfc0005_s8cl_lifetime_b"]
 id = "PRC-19"
 table = "5.2c"
 title = "`new(p, finalizer)`"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-heapa2` (walker 539, PRC-HEAPA part 2): `new(p, fin)` is `new(p)`s zeroed cell when the finalizer (the type destroy hook) writes no global or cell but its own and raises nothing (`finalizerEffects`, `NewFinalize` row modelled); any other finalizer declines `feUnsupportedOp` by name. A finalizer is walked nowhere: the drop point is not modelled"
 source = "S8cl item 1"
-evidence = "declines"
+evidence = "red (c, 4111247f): `new(p, fin)` was `sxUnknown` (`feUnsupportedOp`, hasVarFormal decline). Green: `tsymex_0016_prc_heapa2`"
 cells = []
+pins = ["tsymex_0016_prc_heapa2"]
 
 [[row]]
 id = "PRC-20"
 table = "5.2c"
 title = "`GC_ref` (and an object with a `when` member, which `GC_ref` reaches through `RefHeader`)"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-heapa2` (walker 539): `GC_ref`/`GC_unref` of a `ref` are their argument evaluation (`gcRefCallName`, `gcRefDecline`); a pointee type that may have a finalizer or user `=destroy` (`userDestroyFree`), and a `GC_unref` that is not the release of an earlier `GC_ref` of the same local in the same statement list, decline by name. `GCref`/`GCunref` rows partial. The `when`-member half (`sutWhenMember`) is a separate shape and stays declined"
 source = "S8cl item 2; sort S12"
-evidence = "`tests/tsymex_rfc0005_s8cl_lifetime_b.nim:124,231` `declines(sutGcRef, \"gr\", \"nnkAsgn shape: cast[Cell]\")` (pinned `:241`), `:140,234` `declines(sutWhenMember, \"wn\", \"WhenMember\")`; precision only."
+evidence = "red (c): `GC_ref` declined at `nimIncRef` `cast[Cell]` write (`feUnsupportedStmtKind`). Green: `tsymex_0016_prc_heapa2`, `tsymex_0016_k4b_cells`"
 cells = []
+pins = ["tsymex_0016_prc_heapa2"]
 
 [[row]]
 id = "PRC-21"
 table = "5.2c"
 title = "`procCall` exact model"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-heapa2` (walker 539): `procCall f(args)` is a static call of the resolved routine (`procCallInner`); a method it names is walked as itself, never dispatched (`staticBoundMethods`). `ProcCall` row partial; other actual shapes still decline"
 source = "S8cl item 1; sort S6"
-evidence = "declines since S8cl (empty magic body)"
+evidence = "red (c): statement, value and method-super forms were `sxUnknown` (`feUnsupportedOp`, empty magic body). Green: `tsymex_0016_prc_heapa2` (routine, method, base-typed receiver, two-level hierarchy; sat and unsat), `s8cl_magics`, `b10_integration_b`"
 cells = []
+pins = ["tsymex_0016_prc_heapa2"]
 
 [[row]]
 id = "PRC-22"

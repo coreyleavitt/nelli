@@ -64,7 +64,7 @@ suite "RFC-0016 K4a-table: the magic axis":
       check admitMagic(m, msArm).admitted
 
   test "a declined magic names its cell and a kind":
-    for m in ["XorSet", "LePtr", "DeepCopy", "Destroy", "NewFinalize"]:
+    for m in ["XorSet", "LePtr", "DeepCopy", "Destroy", "Trace"]:
       checkpoint m
       let a = admitMagic(m, msArm)
       check not a.admitted

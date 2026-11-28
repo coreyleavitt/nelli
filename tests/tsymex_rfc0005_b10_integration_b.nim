@@ -121,26 +121,12 @@ suite "RFC-0005 batch 10: integration":
     check "pc_method" in hits
     check "pc_method_dead" notin hits
 
-  test "procCall: every form declines, naming the magic":
-    declines(pcStmt, "pc_stmt", "procCall"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-    declines(pcStmt, "pc_stmt_dead", "procCall"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-    declines(pcValue, "pc_value", "procCall"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-    # `feGlobalRouteUnproved` (a method call whose overrides cannot be listed)
-    # is recorded only by a toolchain without the dispatch table (patch 0008,
-    # `hasMethodTable`), such as the local dev image; `feUnsupportedOp` is
-    # recorded either way.
-    declines(pcMethod, "pc_method", "procCall"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-    declines(pcMethod, "pc_method_dead", "procCall"):
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
+  test "procCall: every form is a static call (PRC-21)":
+    check symexFind(pcStmt, tLabel("pc_stmt")).status == sxSat
+    check symexFind(pcStmt, tLabel("pc_stmt_dead")).status == sxUnsat
+    check symexFind(pcValue, tLabel("pc_value")).status == sxSat
+    check symexFind(pcMethod, tLabel("pc_method")).status == sxSat
+    check symexFind(pcMethod, tLabel("pc_method_dead")).status == sxUnsat
 
   test "proc-value results: nim":
     symexCaptureBegin()

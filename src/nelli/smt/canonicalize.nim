@@ -1962,7 +1962,17 @@ const renderAsChoicesVersion* = "12"
 ##   `float(k)` of a `Natural`/`range` operand converts (it was a walker fault).
 ##   No key bytes change.
 
-const symexWalkerVersion* = "536"
+## - RFC-0016 PRC-HEAPA part 2 (536->540): `procCall f(args)` is a static
+##   call of the routine the compiler resolved: a method it names is walked
+##   as itself, not dispatched on the receiver's dynamic type (PRC-21);
+##   `GC_ref`/`GC_unref` on a `ref` are their argument's evaluation, declined
+##   for a cell whose type may have a finalizer or user `=destroy`, and for a
+##   `GC_unref` that is not the release of an earlier `GC_ref` (PRC-20);
+##   `new(p, finalizer)` is `new(p)`'s cell for a finalizer that writes no
+##   global or cell and raises nothing, any other declines (PRC-19). No key
+##   bytes change.
+
+const symexWalkerVersion* = "540"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

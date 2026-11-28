@@ -265,13 +265,13 @@ suite "K4b: the reachable magic cells, through symexFind":
   exactCell(sEqCString, "EqCString")
   # RFC-0016 INT-83: arc.nim's `cast[pointer]` keeps the address, so GC_ref
   # declines at `nimIncRef`'s `cast[Cell]` write (as s8cl_lifetime_b pins).
-  declineCell(sGCref, "GCref", feUnsupportedStmtKind)
-  declineCell(sGCunref, "GCunref", feUnsupportedOp)
+  exactCell(sGCref, "GCref")
+  exactCell(sGCunref, "GCunref")
   declineCell(sGetTypeInfo, "GetTypeInfo", feUnsupportedOp)
   declineCell(sTrace, "Trace", feUnsupportedOp)
   declineCell(sDestroy, "Destroy", feUnsupportedOp)
   declineCell(sParseBigFloat, "ParseBiggestFloat", feUnsupportedOp)
-  declineCell(sProcCall, "ProcCall", feUnsupportedOp)
+  exactCell(sProcCall, "ProcCall")
   declineCell(sXorSet, "XorSet", feUnsupportedOp)
   exactCell(sFields, "Fields")
   exactCell(sFieldPairs, "FieldPairs")

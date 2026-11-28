@@ -356,8 +356,40 @@ proc structural(u: seq[UCell]; allow: seq[Allow]; ids: HashSet[string]):
         result.add "allowlist entry " & a.key & ": row scope \"" & r &
                    "\" is not a build row (" & knownRows.join(", ") & ")"
 
+func rowBackend(legRow: string): string =
+  ## The Nim backend a build row compiles with. "" (no row named) is the
+  ## backend this test binary was built with.
+  case legRow
+  of "linux-cpp": "cpp"
+  of "": (when defined(cpp): "cpp" else: "c")
+  else: "c"
+
+func unbuildableOn(c: UCell; legRow: string): bool =
+  ## UNI-1: a pragma only one backend can build is no cell of a row on another
+  ## backend (classified, not allowlisted): `exportcpp` is a cell of
+  ## `linux-cpp` alone, and `importObjC` / `importjs` of no row.
+  if scopeOf(c.key) != "pragma": return false
+  let b = pragmaBackend(c.key[c.key.rfind('/') + 1 .. ^1])
+  b.len > 0 and b != rowBackend(legRow)
+
+func evidencedByExercise(u: UCell; ex: seq[ExercisedRecord];
+                         legRow = ""): bool =
+  ## UNI-1 (F3): an exercised record counts as pin evidence for a modelled
+  ## `pragma` or `typeop` cell when it is `exact` (the walker's `symexFind`
+  ## verdict was trusted AND the native run on the same build reproduced it:
+  ## `okExact` is set only after `pinExactImpl` passed, a `disagree` or
+  ## `declined` run is a different outcome), names the cell, and comes from
+  ## the leg's row. A record without agreement is not evidence.
+  if u.state != "modelled" or scopeOf(u.key) notin ["pragma", "typeop"]:
+    return false
+  for r in ex:
+    if r.outcome != "exact" or (legRow.len > 0 and r.row != legRow): continue
+    for c in r.cells:
+      if render(c) == u.key: return true
+
 proc joinUniverse(u: seq[UCell]; recs: seq[PinRecord]; allow: seq[Allow];
-                  legRow = ""; partial = false): seq[string] =
+                  legRow = ""; partial = false;
+                  ex: seq[ExercisedRecord] = @[]): seq[string] =
   ## One message per failing cell. Needs the records of one run.
   ##
   ## `legRow` (K1a-ci) scopes the join to one CI leg: a leg runs ONE build row,
@@ -377,7 +409,9 @@ proc joinUniverse(u: seq[UCell]; recs: seq[PinRecord]; allow: seq[Allow];
     if legRow.len > 0 and c.key.startsWith("build:row/") and
        c.key != "build:row/" & legRow:
       continue
-    let covered = recs.anyIt(c.evidences(it, legRow))
+    if c.unbuildableOn(legRow): continue
+    let covered = recs.anyIt(c.evidences(it, legRow)) or
+                  evidencedByExercise(c, ex, legRow)
     if not covered and not partial and c.key notin allowed:
       var why = "no pin record evidences it"
       if c.state == "modelled" and recs.anyIt(c.sampledOnlyBy(it, legRow)):
@@ -1201,7 +1235,7 @@ suite "RFC-0016 K1a-cells: the join over this run's records":
       echo "universe: the join was NOT evaluated (NELLI_PIN_DIR is unset)"
     elif recs.len > 0:
       let fails = joinUniverse(universe, recs, loadAllow(allowDir),
-                               legRowEnv, partialEnv)
+                               legRowEnv, partialEnv, loadExercised(pinDirEnv))
       checkpoint "NELLI_PIN_DIR=" & pinDirEnv & " (" & $recs.len &
                  " records)\n" & fails.join("\n")
       check fails.len == 0
@@ -1376,6 +1410,68 @@ suite "RFC-0016 K1a-last: empty and stale record directories fail":
     putEnv("NELLI_PIN_NOW", "1800000000")
     check pinNow().toUnix == 1_800_000_000
     delEnv("NELLI_PIN_NOW")
+
+suite "RFC-0016 UNI-1: an exact exercised record evidences a pragma or typeop cell":
+  proc firstModelled(scope: string): UCell =
+    for c in universe:
+      if scopeOf(c.key) == scope and c.state == "modelled": return c
+    raise newException(ValueError, "no modelled " & scope & " cell")
+
+  proc axisRec(c: UCell; outcome: string; row = "linux-c"): ExercisedRecord =
+    let k = parseCellKey(c.key).get
+    ExercisedRecord(testFile: "tsymex_0016_k8b_axes_pragma_a.nim",
+                    family: k.scope, outcome: outcome, variant: "orig",
+                    row: row, cells: @[k])
+
+  proc namesCell(fails: seq[string]; c: UCell): bool =
+    fails.anyIt(c.key in it)
+
+  test "RED: an exact record with native agreement evidences the cell":
+    for scope in ["pragma", "typeop"]:
+      let c = firstModelled(scope)
+      let fails = joinUniverse(universe, @[], allowFor(@[]), "linux-c", false,
+                               @[axisRec(c, "exact")])
+      check not namesCell(fails, c)
+
+  test "RED: a record without agreement, or from another leg, is no evidence":
+    for scope in ["pragma", "typeop"]:
+      let c = firstModelled(scope)
+      for bad in ["disagree", "declined", "skipped"]:
+        let fails = joinUniverse(universe, @[], allowFor(@[]), "linux-c",
+                                 false, @[axisRec(c, bad)])
+        check namesCell(fails, c)
+      let other = joinUniverse(universe, @[], allowFor(@[]), "linux-c", false,
+                               @[axisRec(c, "exact", "mingw")])
+      check namesCell(other, c)
+
+  test "RED: an allowlist entry for an evidenced pragma cell is stale":
+    let c = firstModelled("pragma")
+    let fails = joinUniverse(universe, @[], allowFor(@[c.key]), "linux-c",
+                             false, @[axisRec(c, "exact")])
+    check fails.anyIt("stale allowlist entry " & c.key in it)
+
+  test "RED: a cpp-only pragma cell is not in the linux-c row's universe":
+    for key in ["pragma:routine/exportcpp", "pragma:type/importcpp"]:
+      let c = universe.filterIt(it.key == key)[0]
+      check joinUniverse(universe, @[], allowFor(@[]), "linux-c").
+              filterIt(key in it).len == 0
+      check joinUniverse(universe, @[], allowFor(@[]), "mingw").
+              filterIt(key in it).len == 0
+      check c.unbuildableOn("linux-c") and not c.unbuildableOn("linux-cpp")
+      check namesCell(joinUniverse(universe, @[], allowFor(@[]), "linux-cpp"), c)
+
+  test "RED: an objc or js pragma cell is in no row's universe":
+    for key in ["pragma:routine/importObjC", "pragma:routine/importjs",
+                "pragma:type/importjs"]:
+      for row in knownRows:
+        check joinUniverse(universe, @[], allowFor(@[]), row).
+                filterIt(key in it).len == 0
+
+  test "only pragma and typeop cells take exercised evidence":
+    let c = firstModelled("magic")
+    let fails = joinUniverse(universe, @[], allowFor(@[]), "linux-c", false,
+                             @[axisRec(c, "exact")])
+    check namesCell(fails, c)
 
 # --- K1a-ids: the work list ------------------------------------------------
 

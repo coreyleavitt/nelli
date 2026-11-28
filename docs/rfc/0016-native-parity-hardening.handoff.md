@@ -2525,3 +2525,33 @@ Closed 13 rows done in code: CRH-06, INT-11, SND-12, W-61, W-55, W-50, W-53, W-1
 ### 2026-11-28: Wave 5 TC-1 (type-class never rows)
 
 `tests/0016-allowlist/typeclass.txt` is empty (ceiling 29 to 0). The 28 `NimTypeKind`s no parameter type can have (`and`, `or`, `not`, `anything`, `static`, `typeDesc`, `void`, `nil`, `empty`, `error`, the type-class and generic-body kinds, `unused0..2` and the rest) are `never` rows of the type-class axis in `src/nelli/smt/typeaxes.nim` (`neverKinds`), reason `nrUnobservable`: no program observes the cell, which is the enum's meaning (`nrByDesign` is a chosen limit, `nrTheory` a solver limit). They still decline `feUnsupportedParamType` at every site, so no behaviour moves. `float/sNaNPayload` was already a `never` row (`nrTheory`); it is now `nrUnobservable`, since Z3's FP theory has one NaN and every IEEE operation quiets a signalling one (the ledger-only reason; STY-06's own row reason is unchanged). Reachability: `classifyType` reads a resolved type spelling, not `typeKind`; `typeCopiedByValue` is the one reader of a formal's `typeKind`, and a probe echoing it over a generic `typedesc` formal and a `static` array dimension saw only the target's own formals (`ntyInt8`). Reachable kinds (`range`, `distinct`, `genericInst`) are not in the set. Pins: `pinNever` for all 29 cells in `tests/tsymex_0016_k2c_typeclass_c.nim` (a false `holds` fails the pin: the row must be refused at every site and `never`). No worklist row owned `typeclass.txt` (CRH-01 and STY-06 are closed on the same cells), so none was opened or closed. Walker unchanged (512).
+### 2026-11-28 UNI-1: exercised K8b records evidence pragma and typeop cells (F3 a)
+
+- `tests/tsymex_0016_universe.nim`: `joinUniverse` takes the leg's exercised
+  records (`ex`) and `evidencedByExercise` counts one as evidence for a
+  `modelled` `pragma` or `typeop` cell when its outcome is `exact`, it names
+  the cell and it is from the leg's row. The record already carries native
+  agreement: the generator sets `okExact` only after `pinExactImpl` (through
+  `symexFind` and the native differential) passed, and a native mismatch is
+  `disagree`, a decline `declined`. So the writer is unchanged and the reader
+  keys on `exact` alone; `disagree`, `declined`, `skipped` and another leg's
+  row are no evidence. A declined or never cell is not evidenced by an exact
+  record. Four RED/GREEN unit tests in the UNI-1 suite; the main join passes
+  `loadExercised(pinDirEnv)`.
+- Real records: the nine pragma axis suites and `k8b_axes_typeop`, run on c and
+  cpp into one pin dir each, evidence 130 of 162 `pragma.txt` entries on both
+  rows and all 7 `typeop.txt` entries. `typeop.txt` is empty (ceiling 0).
+  `pragma.txt` is 30 entries (ceiling 30) plus two `rows=` entries
+  (`routine/exportcpp`, `type/importcpp`: cpp-backend only, evidenced on
+  linux-cpp, so `rows=scoped` goes 11 to 13; a platform classification, not
+  owed work).
+- Still without evidence (the axis exercises only exact rows): the 18 declined
+  `local/*` (align bitsize byaddr codegenDecl compileTime deprecated dynlib
+  exportc extern guard header importc nodecl redefine register size threadvar
+  volatile), `param/bycopy|byref|noalias`, `routine/asmNoStackFrame|constructor|
+  emit|importCompilerProc|varargs` (declined: a decline pin per cell is owed,
+  PRAGMA-1), `routine/importcpp` (the cpp suite runs it and the walk declines,
+  `feOpaqueCallUnmodelled`), and `routine/importObjC`, `routine/importjs`,
+  `type/importjs` (no leg builds them). Windows rows were not run here; the
+  axis floor holds each suite to every row, so a Windows red names a suite that
+  skipped there.

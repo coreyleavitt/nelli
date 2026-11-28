@@ -1530,8 +1530,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## effect; the pragma words skipped are wordrecg's less the codegen
     ## keywords, compared normalised. RFC-0016 W4 round 12 review (507->508):
     ## a trusted block's callee extracted as the trust reads it; a pragma
-    ## key's call shapes are the compiler's.
-    check symexWalkerVersion == "508"
+    ## key's call shapes are the compiler's. RFC-0016 REPLAY-3 (508->509):
+    ## a replay ended by memory exhaustion under `-d:useMalloc` and one whose
+    ## host set a Ctrl-C hook are run-dependent.
+    check symexWalkerVersion == "509"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

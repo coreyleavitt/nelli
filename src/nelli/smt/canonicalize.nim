@@ -1793,7 +1793,16 @@ const renderAsChoicesVersion* = "12"
 ##   after an `nnkCommand` pragma item may move from a walk to a decline.
 ##   With the API nothing changes. No key bytes change.
 
-const symexWalkerVersion* = "508"
+## - RFC-0016 REPLAY-3 (508->509): two replay endings are run-dependent that
+##   were not. INT-23: under `-d:useMalloc` a child that dies of `SIGSEGV`
+##   (a failed allocation at the memory limit returns nil, no hook runs) is
+##   `rdReplay`, so its `:unk` is no longer stored. INT-15: a re-executed
+##   replay declines while the host holds a `setControlCHook` handler. A
+##   verdict moves from a stored `:unk` or a confirmed witness to an
+##   unstored decline, on a `-d:useMalloc` build or a re-exec path with the
+##   hook set. No key bytes change.
+
+const symexWalkerVersion* = "509"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

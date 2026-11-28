@@ -1439,11 +1439,11 @@ id = "INT-15"
 table = "5.8a"
 title = "`setControlCHook` is not among the runtime hooks `hostRuntimeHook` checks, so a re-executed replay does not decline when the host set one, and the child runs without it. Not classified: needs a three-way row"
 class = "unclassified (§5.7 rule) **K2-0 (2026-11-08): Linux half probed by reading, Windows half not runnable.** A fork replay copies the host's hooks, so there is no divergence on Linux or macOS; the re-exec replay is Windows-only. `hostRuntimeHook` (`replayproc.nim`) checks six hooks and not `setControlCHook`. `skipCell` in `tests/tsymex_0016_k20_probes.nim`. Classification: a Windows-only replay-fidelity gap; its three-way row needs a Windows leg."
-state = "open"
-note = ""
+state = "closed"
+note = ": `putHostHooks` (the proc the row calls `hostRuntimeHook`) now declines when `SIGINT` holds a handler other than the runtime's own (read once as `replayproc` loads, compared when the hooks are put), naming `setControlCHook`; it is run-dependent. Pinned through `symexFind` and `replayWitness` on the re-exec path (`tsymex_0016_int15_ctrlc_reexec`, run on Linux under `-d:nelliReplayReexec`; Windows takes the same path, the cross-compile builds) and on the fork path, where the child copies the handler and confirms (`tsymex_0016_int15_ctrlc`). A hook set by a module loaded before `replayproc` is not seen. Walker 509"
 source = "batch 11 (`replayproc.nim`)"
 cells = []
-pins = ["tsymex_0016_k20_probes"]
+pins = ["tsymex_0016_int15_ctrlc", "tsymex_0016_int15_ctrlc_reexec"]
 
 [[row]]
 id = "INT-16"
@@ -1522,10 +1522,11 @@ id = "INT-23"
 table = "5.8b"
 title = "A replay that ends at a memory limit is run-dependent only when the child's `outOfMemHook` reports it (`replayproc.nim:423-424`, `:1272-1273`). Under `-d:useMalloc` the hook is not reached, and a kernel OOM kill is a `reSignalled` SIGKILL, so either is cached as a permanent `:unk`"
 class = "precision"
-state = "open"
-note = ""
+state = "closed"
+note = ": reproduced under `-d:useMalloc` only: the child dies of `SIGSEGV` (the failed allocation returns nil, no `outOfMemHook` runs), which was read as the program's own crash, so `runDependence` was `{}` and the `:unk` was cached and served. `signalledFromOutside` now counts `SIGSEGV` as run-dependent when `useMalloc` is defined (indistinguishable from a SUT nil dereference, so conservative: a verdict not stored is only re-derived). The default build (hook reports the limit) and a SIGKILL (`reSignalled`, run-dependent since INT-32) already were; pinned in both builds. Walker 509"
 source = "0.9.1 wiring audit"
 cells = []
+pins = ["tsymex_0016_replay3_oom", "tsymex_0016_replay3_oom_malloc"]
 
 [[row]]
 id = "INT-24"

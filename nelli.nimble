@@ -1718,6 +1718,10 @@ task test, "Run the test suite":
             "tsymex_0016_prc02m_find",
             "tsymex_0016_int40_routineglobal",
             "tsymex_0016_int40_routineglobal_reexec",
+            "tsymex_0016_replay3_oom",
+            "tsymex_0016_replay3_oom_malloc",
+            "tsymex_0016_int15_ctrlc",
+            "tsymex_0016_int15_ctrlc_reexec",
             "tsymex_0016_w3z_r10_closenv",
             "tsymex_0016_w3z_r10_nestedreplay",
             "tsymex_0016_w3z_r11_closstr",
@@ -1988,7 +1992,7 @@ task test, "Run the test suite":
             "tsymex_0016_int57_orderproof_b20_same_e",
             "tsymex_0016_int57_orderproof_b20_mixed",
             "tsymex_0016_int74_renderslice",
-            # RFC-0016 K2-0: the probe batch (SND-13, CRH-06, CRH-08, CRH-09, INT-11, INT-12, INT-15, INT-22, PND-13, W-19b, W-19c, W-22, W-24).
+            # RFC-0016 K2-0: the probe batch (SND-13, CRH-06, CRH-08, CRH-09, INT-11, INT-12, INT-22, PND-13, W-19b, W-19c, W-22, W-24).
             "tsymex_0016_k20_probes",
             "tsymex_0016_k20_probes_child",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).

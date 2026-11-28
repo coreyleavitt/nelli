@@ -2271,3 +2271,26 @@ resolved by recommendation; no fork reached Corey.
 - Pins: `tsymex_0016_int40_routineglobal` (fork on Linux) and
   `tsymex_0016_int40_routineglobal_reexec` (re-exec twin), both registered in
   `nelli.nimble`. Row closed, `ids.txt` line removed, ceiling 68 to 67.
+
+## 2026-11-27: REPLAY-3, INT-23 and INT-15 closed (branch `wip/w5-replay3`, walker 508 to 509)
+
+- INT-23 reproduced under `-d:useMalloc` only. The failed allocation at the
+  child's address-space limit returns nil and no `outOfMemHook` runs, so the
+  child dies of `SIGSEGV`, which was read as the program's own crash:
+  `runDependence == {}` and the `:unk` was cached and served on the next run.
+  `signalledFromOutside` (`replayproc.nim`) now counts `SIGSEGV` as
+  run-dependent when `useMalloc` is defined; the cost is a SUT's own nil
+  dereference there is re-derived each run, which is the safe side. The default
+  build and a self-sent SIGKILL (the OOM killer's ending) were already
+  run-dependent (INT-32) and are pinned as such.
+- INT-15: `putHostHooks` (the row's `hostRuntimeHook`) now declines while
+  `SIGINT` holds a handler other than the runtime's own, read once as
+  `replayproc` loads. `setControlCHook` stores no readable proc value, so the
+  decline is unconditional. A hook set by a module loaded before `replayproc`
+  is not seen. Windows takes the same path as Linux under
+  `-d:nelliReplayReexec`, where it was run; the cross-compile is clean.
+- Pins: `tsymex_0016_replay3_oom` and `_malloc` (cfg `-d:useMalloc`),
+  `tsymex_0016_int15_ctrlc` and `_reexec`, all registered. The K2-0 skipCell in
+  `tsymex_0016_k20_probes` is replaced by the exact decline pin.
+- Rows INT-23 and INT-15 closed, the INT-23 `ids.txt` line removed, ceiling 67
+  to 66, `CR2_cachekey` pinned at 509.

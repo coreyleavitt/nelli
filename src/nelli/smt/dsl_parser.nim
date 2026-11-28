@@ -4319,6 +4319,96 @@ proc isAtomSeqType(seqTy: NimNode): bool =
   let et = impl[1].getTypeImpl
   et.kind == nnkSym and et.strVal in atomEqTypeNames
 
+proc seqEqReflexive(ty: NimNode; depth = 0): bool =
+  ## RFC-0016 PRC-STR-a2. `ty` is a seq or array whose every leaf is an atom
+  ## with a reflexive `==` (not a float), through seq and array nesting only:
+  ## system's seq `==` payload shortcut (`seqToPtr(x) == seqToPtr(y)`) cannot
+  ## change such a comparison's result.
+  if ty == nil or depth > 8: return false
+  let impl = ty.getTypeImpl
+  if impl.kind == nnkSym:
+    return impl.strVal in atomEqTypeNames and
+           impl.strVal notin ["float", "float32", "float64"]
+  if impl.kind != nnkBracketExpr or impl[0].kind != nnkSym: return false
+  case impl[0].strVal
+  of "seq": impl.len == 2 and seqEqReflexive(impl[1], depth + 1)
+  of "array": impl.len == 3 and seqEqReflexive(impl[2], depth + 1)
+  else: false
+
+proc seqAliasRisk(ty: NimNode; depth = 0): bool =
+  ## RFC-0016 PRC-STR-a2. A value of `ty` holds a seq whose element `==` may
+  ## be non-reflexive (a float, a user's `==`, anything `seqEqReflexive`
+  ## does not prove), so system's payload-address shortcut in seq `==` can
+  ## answer true where the element loop answers false.
+  if ty == nil or depth > 8: return false
+  let impl = ty.getTypeImpl
+  case impl.kind
+  of nnkBracketExpr:
+    if impl[0].kind != nnkSym: return false
+    case impl[0].strVal
+    of "seq":
+      impl.len == 2 and (not seqEqReflexive(impl[1]) or
+                         seqAliasRisk(impl[1], depth + 1))
+    of "array": impl.len == 3 and seqAliasRisk(impl[2], depth + 1)
+    of "var", "lent", "sink", "distinct": impl.len == 2 and
+                                           seqAliasRisk(impl[1], depth + 1)
+    else: false
+  of nnkTupleTy, nnkTupleConstr:
+    for d in impl:
+      if seqAliasRisk(if d.kind == nnkIdentDefs: d[^2] else: d, depth + 1):
+        return true
+    false
+  of nnkObjectTy:
+    if impl.len >= 3 and impl[2].kind == nnkRecList:
+      for d in impl[2]:
+        if d.kind == nnkIdentDefs and seqAliasRisk(d[^2], depth + 1):
+          return true
+    false
+  of nnkVarTy, nnkDistinctTy:
+    impl.len >= 1 and seqAliasRisk(impl[0], depth + 1)
+  else: false
+
+proc isFreshOperand(n: NimNode): bool =
+  ## RFC-0016 PRC-STR-a2. `n` evaluates to a value no other live name
+  ## shares a payload with: a construction (`@[..]`, an array, tuple or
+  ## object constructor) or a call returning by value. A name, a field or an
+  ## element read, a `lent` or `var` result, may share.
+  case n.kind
+  of nnkNilLit: true
+  of nnkBracket, nnkTupleConstr, nnkObjConstr:
+    # A constructor owns only what its components own: `(s, 1) == (s, 1)`
+    # over a seq `s` is true natively (the tuple holds `s`'s payload), so a
+    # component of a type that can carry the risk must itself be fresh.
+    for c in n:
+      let v = if c.kind == nnkExprColonExpr: c[1] else: c
+      if v.typeKind != ntyNone and seqAliasRisk(v.getTypeInst) and
+         not isFreshOperand(v):
+        return false
+    true
+  of nnkHiddenStdConv, nnkHiddenSubConv, nnkConv, nnkHiddenAddr,
+     nnkStmtListExpr, nnkPar:
+    n.len > 0 and isFreshOperand(n[^1])
+  of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkCallStrLit:
+    if n.len == 0 or n[0].kind != nnkSym: return false
+    if n[0].strVal == "@":     # a seq literal owns what its elements own
+      for i in 1 ..< n.len:
+        if not isFreshOperand(n[i]): return false
+      return true
+    let ft = n[0].getTypeImpl
+    if ft.kind != nnkProcTy or ft.len == 0 or ft[0].len == 0: return false
+    let rt = ft[0][0]
+    not (rt.kind == nnkVarTy or
+         (rt.kind == nnkBracketExpr and rt.len > 0 and rt[0].kind == nnkSym and
+          rt[0].strVal in ["lent", "var"]))
+  else: false
+
+proc inSystemComparisons(n: NimNode): bool =
+  ## `n` was written in system's own `==` (an instance the walker compiled
+  ## from `system.nim` or `system/comparisons.nim`): the operand pair there
+  ## is the outer comparison's elements, decided at its entry.
+  let f = n.lineInfoObj.filename.replace('\\', '/')
+  f.endsWith("/lib/system.nim") or f.endsWith("/lib/system/comparisons.nim")
+
 proc isSystemRecordEq(sym: NimNode): bool =
   ## RFC-0016 PRC-34. `sym` is an instance of system's generic `==` on a
   ## tuple or an object. Its body, as the compiler instantiated it, has the
@@ -14694,6 +14784,30 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `<`/`<=`/`==`. `{.borrow.}` operators stay on `borrowIntercept` below.
     if isUserCallee(n[0]):
       return parseRoutineCallExpr(n, n[0], preamble, ctx)
+    # RFC-0016 PRC-STR-a2: system's seq `==` answers true at once for two
+    # operands sharing one payload (`seqToPtr(x) == seqToPtr(y)`), so a seq
+    # compared with a name for the same payload (`s == s`, `let t = s; t ==
+    # s`, a field and a local bound to it, `f(s, s)` into a callee's `x ==
+    # y`) is true natively where the element loop of a non-reflexive element
+    # (a float's NaN, a user's `==`) says false. The walk keeps no payload
+    # address, so a comparison decides only where an operand is a fresh
+    # value (`isFreshOperand`: it shares with nothing) or the element's `==`
+    # is reflexive (`seqAliasRisk`); otherwise it declines by name. The
+    # elements of an operand a walked instance of system's `==` compares are
+    # that comparison's, decided at its entry (`inSystemComparisons`).
+    if n.len == 3 and n[0].kind == nnkSym and isBuiltinNamed(n[0], ["=="]) and
+       n[1].typeKind != ntyNone and n[2].typeKind != ntyNone and
+       not inSystemComparisons(n) and
+       seqAliasRisk(n[1].getTypeInst) and seqAliasRisk(n[2].getTypeInst) and
+       not (isFreshOperand(n[1]) or isFreshOperand(n[2])):
+      preamble.add ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "RFC-0016 PRC-STR-a2: `==` of `" & n[1].getTypeInst.repr &
+                "` whose operands may share one payload: Nim answers true " &
+                "by payload address where the element `==` of a NaN or a " &
+                "user's `==` says false, and the walk keeps no payload " &
+                "address (feUnsupportedOp)"),
+        "== of possibly aliased seqs over a non-reflexive element (feUnsupportedOp)")
+      return mkBoolLit(false)
     # RFC-0005 S8bq (item 2): `+ - * <= < ==` on builtin sets (`>=`, `>`
     # and `!=` reach here as `<=`, `<` and `not ==`). Typed operators only:
     # an untyped operand (the isolation entry point) has no type to read.
@@ -14741,25 +14855,6 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         return recordAtomEqIR(mkVar(lt), mkVar(rt), recTy)
       if isSystemRecordEq(n[0]):
         return parseRoutineCallExpr(n, n[0], preamble, ctx)
-    # RFC-0016 PRC-STR-a: system's seq `==` answers true at once for two
-    # operands sharing one payload (`seqToPtr(x) == seqToPtr(y)`), so `s == s`
-    # over a NaN element is true natively where the element loop says false.
-    # The one shape this can see (the same variable twice, an element type
-    # with a float in it) declines; a payload shared across a call boundary
-    # is out of its reach (the walk keeps no payload address).
-    if n.len == 3 and n[0].kind == nnkSym and isBuiltinNamed(n[0], ["=="]) and
-       n[1].typeKind == ntySequence and n[2].typeKind == ntySequence and
-       n[1].kind == nnkSym and n[2].kind == nnkSym and
-       n[1].strVal == n[2].strVal and
-       "float" in n[1].getTypeInst.repr.toLowerAscii:
-      preamble.add ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, "RFC-0016 PRC-STR-a: `==` of a seq with itself over a " &
-                "float element (`" & n[1].getTypeInst.repr & "`): Nim " &
-                "compares the one payload by address, true for a NaN " &
-                "element, which the element loop does not say " &
-                "(feUnsupportedOp)"),
-        "seq == of one seq with itself over a float element (feUnsupportedOp)")
-      return mkBoolLit(false)
     # RFC-0016 PRC-34: system's generic `==` on two seqs compares lengths,
     # then elements with the element type's `==`, reached through `mixin`.
     # Over an atom element (`isAtomSeqType`) the walker models it whole

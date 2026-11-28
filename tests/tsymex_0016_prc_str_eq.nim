@@ -156,8 +156,8 @@ suite "PRC-STR-a: == and != on seq, array and tuple":
     check pinExact(zeroSeq, eqCell, domain = fdom).status == sxSat
     check pinExact(zeroNest, eqCell, domain = fdom).status == sxSat
 
-  test "a seq compared with itself over a float element declines":
-    pinDecline(selfSeqNan, eqCell, feUnsupportedOp, needle = "with itself")
+  test "a seq compared with itself over a float element declines (PRC-STR-a2)":
+    pinDecline(selfSeqNan, eqCell, feUnsupportedOp, needle = "payload")
 
   test "symbolic length: the length conjunct and the element-wise formula":
     check pinExact(symLen, eqCell, domain = sqdom).status == sxSat

@@ -1847,7 +1847,16 @@ const renderAsChoicesVersion* = "12"
 ##   itself over a float element declines. Was an `eqBV` decline for an
 ##   array and a non-atom seq. No key bytes change.
 
-const symexWalkerVersion* = "514"
+## - RFC-0016 PRC-STR-a2 (514->517): a seq, array, tuple or record `==`
+##   holding a seq whose element `==` may be non-reflexive (a float, a user's
+##   `==`) declines by name unless an operand is a fresh value (a
+##   construction or a by-value call): Nim's payload-address shortcut makes
+##   `s == s`, `let t = s; t == s`, a field and a local bound to it, and a
+##   payload shared across a call boundary true where the element loop says
+##   false, and the walk keeps no payload address. Replaces PRC-STR-a's
+##   syntactic `s == s` decline. No key bytes change.
+
+const symexWalkerVersion* = "517"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -1552,7 +1552,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## `intToStr`.
     ## RFC-0016 ALIAS-VAR (524->525): `seqAliasRisk` reads
     ## inherited, variant and `when` fields.
-    check symexWalkerVersion == "525"
+    ## RFC-0016 REC-OBJ (525->527): a nested `case` object declines by name;
+    ## `==` on a generic record instance walks as on a plain object.
+    check symexWalkerVersion == "527"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

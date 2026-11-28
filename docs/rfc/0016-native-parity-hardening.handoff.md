@@ -2596,3 +2596,9 @@ Closed W-35. A seq of atoms and a tuple of atoms were already exact (PRC-34); wh
 Kept as a pinned decline: a seq compared with itself over a float element (`s == s`), because Nim answers it true by payload address even for a NaN element, which the element loop does not say. Not reachable by the walk, so left as a trap: a payload shared across a call boundary (`f(s, s)` into a callee's `x == y` over floats) is not seen; the same already held for the atom `seq[float]` path.
 
 Tests: `tsymex_0016_prc_str_eq` (c and cpp; every definite verdict `pinExact`, the self-comparison `pinDecline`); `tsymex_0016_s8cpr_shapes` now decides the enum-element and nested-seq shapes it pinned as declines. CR2 pin 514, ids.txt ceiling 52 to 51.
+
+## 2026-11-28 -- FW-MIX: mixed float32/float64 arithmetic (walker 514 to 516)
+
+`a + b` with `a: float32`, `b: float64` was `sxUnknown` with `weInternalWalkerFault`: `arithFloat` asserted equal operand kinds, while `cmpFloat` already widened through `reconcileFloat`. `arithFloat` (`lower_expr.nim`) now takes the same widening (float32 to float64, `fpToFp` RNE, exact) and returns a float64, so `+ - * /` agree in either operand order. `+=` and `*=` on a float64 with a float32 operand were already exact (the compound assignment widens before the call); now pinned.
+
+Tests: `tsymex_0016_w1e_floatwidth` (c and cpp): `+ - * /`, reversed order, `+=`, `*=` and an exactness probe through `pinFind`, each `sxSat` with the witness hitting natively; version floor 516. CR2 pin 516 (515 left for the control loop's renumbering). No worklist row, cell or allowlist change.

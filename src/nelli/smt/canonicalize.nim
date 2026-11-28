@@ -1847,7 +1847,12 @@ const renderAsChoicesVersion* = "12"
 ##   itself over a float element declines. Was an `eqBV` decline for an
 ##   array and a non-atom seq. No key bytes change.
 
-const symexWalkerVersion* = "514"
+## - RFC-0016 FW-MIX (514->516): `+ - * /` on a float32 and a float64
+##   operand widen the float32 exactly (`fpToFp`, RNE), as a comparison already
+##   did, and the result is a float64. Was a `weInternalWalkerFault`
+##   (`arithFloat` asserted equal kinds). No key bytes change.
+
+const symexWalkerVersion* = "516"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

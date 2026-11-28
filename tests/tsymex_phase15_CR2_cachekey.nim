@@ -1541,7 +1541,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## 26 members leave `SymexErrorKind`, so a `UbKind`'s `ord` moves.
     ## RFC-0016 PRC-STR-a
     ## (513->514): `==` on an array or a non-atom seq walks system's instance.
-    check symexWalkerVersion == "514"
+    ## RFC-0016 FW-MIX (514->516): mixed float32/float64 arithmetic widens.
+    check symexWalkerVersion == "516"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -2778,6 +2778,11 @@ proc arithFloat*(a, b: SymVal, op: IRBinop): SymVal =
   ## Phase 15 F3: IEEE arithmetic via Z3 FP theory. The Z3Fp `+ - * /`
   ## operators default to round-to-nearest-even (ADR-0005 / OQ2). Division
   ## by zero follows IEEE (yields ±Inf / NaN) — not a defect.
+  # RFC-0016 FW-MIX: a mixed-width pair (`a: float32` + `b: float64`) takes
+  # the widening `cmpFloat` takes: Nim converts the float32 operand to float64
+  # (`fpToFp`, RNE, exact) and calls the float64 operator, so the result is a
+  # float64.
+  let (a, b) = reconcileFloat(a, b)
   doAssert a.kind == b.kind and a.kind in {svFloat32, svFloat64}
   if a.kind == svFloat32:
     SymVal(kind: svFloat32, fp32:

@@ -12,7 +12,7 @@ census.txt	50
 skipsites.txt	91
 defined.txt	0
 errorkind.txt	1
-ids.txt	50
+ids.txt	48
 linux-host-known-red.txt	0
 magic.txt	0
 nightly-cpp-known-red.txt	1

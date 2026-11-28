@@ -154,6 +154,15 @@ const explicitRows: seq[StdlibRow] = @[
     "unrolled per field in the instance; each field's `==` is its own call " &
     "with its own row, and the body itself does no arithmetic", {}),
 
+  # PRC-CTR (W-38). `intToStr` (strutils.nim:1136): `$abs(x)`, then `'0' &
+  # result` up to `minchars` characters and a leading '-'. The only check it
+  # can trip is `overflowChecks` (`abs(low(int))`); strutils pushes no
+  # `checks: off`.
+  walked("strutils.intToStr",
+    "strutils.nim:1136: `result = $abs(x)`, `result = '0' & result` for `1 .. " &
+    "minchars - len(result)`, `result = '-' & result` for a negative `x`; " &
+    "`abs(low(int))` is the one overflow", ovf),
+
   # W-47 (B-11, HRV-62). The stdlib generic objects the type bridge declines,
   # by row instead of by the bare catch-all. Open precision (`iModel`).
   declinedType("options.Option",

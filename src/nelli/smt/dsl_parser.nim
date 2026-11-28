@@ -14887,6 +14887,23 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # Chained `a & b & c` is left-associative: the typed AST nests it as
     # `(a & b) & c`, so each `&` is its own binary node and recursion on the
     # operands handles the chain naturally.
+    # RFC-0016 PRC-CTR (W-38): a CHAR operand on either side (`s & 'c'`,
+    # `'c' & s`, `'a' & 'b'`) is the 1-byte string with that byte, as
+    # `s.add('c')` already took it on the right (`needleAsStr`, exact under
+    # the byte-faithful model); the result is a string.
+    proc strOrChar(x: NimNode): bool =
+      x.typeKind != ntyNone and
+        (unwrapHidden(x).typeKind == ntyChar or
+         classifyType(x).ty.kind == itString)
+    if n[0].strVal == "&" and n[0].kind == nnkSym and isStdlibDecl(n[0]) and
+       strOrChar(n[1]) and strOrChar(n[2]) and
+       classifyType(n).ty.kind == itString and
+       (classifyType(n[1]).ty.kind == itString or
+        classifyType(n[2]).ty.kind == itString or
+        (unwrapHidden(n[1]).typeKind == ntyChar and
+         unwrapHidden(n[2]).typeKind == ntyChar)):
+      let (lhs, rhs) = parseOperandPair(n[1], n[2], preamble, ctx)
+      return mkStrOp(iekStrConcat, "&", @[lhs, rhs])
     if n[0].strVal == "&" and
        classifyType(n[1]).ty.kind == itString and
        classifyType(n[2]).ty.kind == itString:
@@ -15692,6 +15709,19 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
        n.typeKind != ntyNone and isStdlibDecl(calleeSym):
       let z = zeroValueForType(classifyType(n).ty)
       if z != nil: return z
+    # RFC-0016 PRC-CTR (W-37): `low(s)` / `high(s)` of a seq or openArray
+    # VALUE. A seq is 0-indexed, so `low` is 0 and `high` is `len(s) - 1`
+    # (-1 for the empty seq), as `system.high` is defined for a seq. The
+    # receiver is read once, as `len(s)` reads it. This is what the
+    # compiler's `min`/`max(openArray)` instance (`for i in 1..high(x)`)
+    # needs to be walked.
+    if calleeSym.strVal in ["low", "high"] and n.len == 2 and
+       calleeSym.kind == nnkSym and isStdlibDecl(calleeSym) and
+       n[1].typeKind notin {ntyNone, ntyTypeDesc} and
+       classifyType(n[1]).ty.kind == itSeq:
+      if calleeSym.strVal == "low": return mkIntLit(0)
+      return mkBinop(bSub, parseSeqLenAccess(n[1], parseExpr(n[1], preamble, ctx), ctx),
+                     mkIntLit(1))
     if calleeSym.strVal in ["low", "high"] and n.len == 2 and not isStringHigh:
       let tyName = typeNodeName(n[1])
       # RFC-0005 S8cb (item 5): `high(x)` of a VALUE is its type's bound (a

@@ -93,7 +93,7 @@ proc refCellFidelity(ty: IRType; noms: Table[string, IRType];
       if isBackedTableTy(f.tabKeyTy, f.tabValTy): wfFaithful
       else: wfLossy
     of itSet:
-      if isBackedSetElemTy(f.setElemTy): wfFaithful else: wfLossy
+      if isRenderableSetElemTy(f.setElemTy): wfFaithful else: wfLossy
     # RFC-0005 S8ar: a by-value object / tuple, array and `distinct` field,
     # held leaf-split (`heapCompoundTy`), written part by part by
     # `renderHeapValue` and read by `readCellField`'s `fieldPairs` / array /

@@ -747,6 +747,12 @@ proc tabKeyTerm*(k: SymVal; keyTy: IRType): Option[Z3AnyAst] =
   noteSetKey(c.get)
   some(toAnyAst(c.get))
 
+proc setElemTerm*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
+  ## RFC-0016 PRC-12. The term a backed `HashSet` holds element `v` at: a
+  ## key term as a table's (`tabKeyTerm`: the string itself, or the 64-bit
+  ## cell, recorded among the run's key terms).
+  tabKeyTerm(v, elemTy)
+
 proc tabValTerms*(v: SymVal; valTy: IRType): Option[seq[Z3AnyAst]] =
   ## RFC-0005 S8ar (`tabValTerm`). The terms a backed table stores value
   ## `v` as, one per data array (`TabValLeaf`); `none` for a value that is
@@ -5611,43 +5617,43 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svSet, "`s.incl(x)`"): return recv
     # RFC-0005 S8z: the element at its own width, into its 64-bit cell.
-    let elemSV = lower(env, e.mutArg, intLitProto(recv.setElemTy))
-    let elemOpt = cellOf(elemSV, recv.setElemTy)   ## RFC-0005 S8u
+    let elemSV = lower(env, e.mutArg, seqElemLitProto(recv.setElemTy))
+    let elemOpt = setElemTerm(elemSV, recv.setElemTy)   ## RFC-0005 S8u
     if elemOpt.isNone:
       queueDegrade(feUnsupportedOp,
         "iekSetIncl: element lowered to " & plainEnglishSymValKind(elemSV.kind) &
         " — expected a " & $recv.setElemTy & " (feUnsupportedOp)")
       return recv
     let elem = elemOpt.get
-    let typed = wrap[Z3Array[Z3BitVec[64], Z3Bool]](
-      recv.setMembersRaw.ctx, recv.setMembersRaw.raw)
-    noteSetKey(elem)   ## RFC-0005 S8f
-    let wasMember = select(typed, elem)
-    let newMembers = store(typed, elem, mkBool(true))
+    let sctx = recv.setMembersRaw.ctx
+    let wasMember = wrap[Z3Bool](sctx,
+      checkedSelect(sctx, recv.setMembersRaw.raw, elem.raw))
+    let newMembers = wrap[Z3AnyAst](sctx,
+      checkedStore(sctx, recv.setMembersRaw.raw, elem.raw, mkBool(true).raw))
     let newSize = ite(wasMember, recv.setSize, recv.setSize + mkInt(1))
     SymVal(kind: svSet,
-      setMembersRaw: toAnyAst(newMembers),
+      setMembersRaw: newMembers,
       setSize: newSize, setElemTy: recv.setElemTy)
   of iekSetExcl:
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svSet, "`s.excl(x)`"): return recv
     # RFC-0005 S8z: the element at its own width, into its 64-bit cell.
-    let elemSV = lower(env, e.mutArg, intLitProto(recv.setElemTy))
-    let elemOpt = cellOf(elemSV, recv.setElemTy)   ## RFC-0005 S8u
+    let elemSV = lower(env, e.mutArg, seqElemLitProto(recv.setElemTy))
+    let elemOpt = setElemTerm(elemSV, recv.setElemTy)   ## RFC-0005 S8u
     if elemOpt.isNone:
       queueDegrade(feUnsupportedOp,
         "iekSetExcl: element lowered to " & plainEnglishSymValKind(elemSV.kind) &
         " — expected a " & $recv.setElemTy & " (feUnsupportedOp)")
       return recv
     let elem = elemOpt.get
-    let typed = wrap[Z3Array[Z3BitVec[64], Z3Bool]](
-      recv.setMembersRaw.ctx, recv.setMembersRaw.raw)
-    noteSetKey(elem)   ## RFC-0005 S8f
-    let wasMember = select(typed, elem)
-    let newMembers = store(typed, elem, mkBool(false))
+    let sctx = recv.setMembersRaw.ctx
+    let wasMember = wrap[Z3Bool](sctx,
+      checkedSelect(sctx, recv.setMembersRaw.raw, elem.raw))
+    let newMembers = wrap[Z3AnyAst](sctx,
+      checkedStore(sctx, recv.setMembersRaw.raw, elem.raw, mkBool(false).raw))
     let newSize = ite(wasMember, recv.setSize - mkInt(1), recv.setSize)
     SymVal(kind: svSet,
-      setMembersRaw: toAnyAst(newMembers),
+      setMembersRaw: newMembers,
       setSize: newSize, setElemTy: recv.setElemTy)
   of iekSeqDel:
     # N14 (RFC-chapulin-hardening bucket-2): `mySeq.del(i)` — Nim's O(1)
@@ -5887,14 +5893,14 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         return allocateSym(tBool(), freshDegradeName("__setContainsDegrade"), fresh)
       # RFC-0005 S8z: the key at the element type's width, into its 64-bit
       # cell (`cellOf`; was a 64-bit prototype for every element type).
-      let keySV = lower(env, e.key, intLitProto(recv.setElemTy))
+      let keySV = lower(env, e.key, seqElemLitProto(recv.setElemTy))
       # v64 (sibling audit, chapulin catalog #3 class): an svInt key is a
       # LEGITIMATE arrival — `.len`/`.find`/`parseInt` results lower
       # unconditionally to svInt (CR-1a), so `s.len in myIntSet` reached the
       # former `doAssert keySV.kind == svBV64` and native-crashed. Bridge
       # svInt→BV64 via `svIntToBV` (CR-1a precedent, inside `cellOf`);
       # anything else degrades IN-BAND per SND-3 instead of asserting.
-      let keyCell = cellOf(keySV, recv.setElemTy)
+      let keyCell = setElemTerm(keySV, recv.setElemTy)
       if keyCell.isNone:
         queueDegrade(weInternalWalkerFault,
           "HashSet membership key lowered to " & plainEnglishSymValKind(keySV.kind) &
@@ -5906,10 +5912,9 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # the extractor renders its model value -- a symbolically-keyed
       # membership can be satisfied by a const-true model array, leaving
       # nothing else to enumerate the witness from.
-      noteSetKey(keyCell.get)
-      let typed = wrap[Z3Array[Z3BitVec[64], Z3Bool]](
-        recv.setMembersRaw.ctx, recv.setMembersRaw.raw)
-      ofBool(select(typed, keyCell.get))
+      let sctx = recv.setMembersRaw.ctx
+      ofBool(wrap[Z3Bool](sctx,
+        checkedSelect(sctx, recv.setMembersRaw.raw, keyCell.get.raw)))
     else:
       # N46 (round-6 re-review, ADR-0023/SND-3 class widening): was a raw
       # `raise newException`. `x in mySeq`/`x in myArray`/`x in myString`

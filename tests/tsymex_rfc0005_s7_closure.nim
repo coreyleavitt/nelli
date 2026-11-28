@@ -110,7 +110,7 @@ type
   S7FreshResult = object
     case k: S7FreshKind
     of s7fkB: b: int
-    else: a: HashSet[string]
+    else: a: HashSet[float]
     case j: S7FreshKind
     of s7fkA: c: int
     of s7fkB: d: int

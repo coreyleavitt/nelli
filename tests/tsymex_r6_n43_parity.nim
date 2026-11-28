@@ -173,7 +173,7 @@ suite "symex N43 -- predicate matrix (unallocatableFieldIssue)":
 
   test "itSet: good elem allocatable; bad elem not":
     check unallocatableFieldIssue(tSet(tInt(64, signed = true))).isNone
-    check unallocatableFieldIssue(tSet(tString())).isSome
+    check unallocatableFieldIssue(tSet(tFloat64())).isSome
     ## RFC-0005 S8z: a narrower int element is backed (was the bad cell).
     check unallocatableFieldIssue(tSet(tInt(32, signed = true))).isNone
 
@@ -221,7 +221,7 @@ type
     good:        int
     tableKeyBad: Table[(int, int), string]  ## RFC-0005 S8at: was `float`, now backed
     tableValBad: Table[string, S8bzDistinctTup]  ## RFC-0005 S8z: was `int32`; S8at: was `seq[int]`; S8bz: was a tuple
-    setBad:      HashSet[string]         ## RFC-0005 S8z: was `int32`, now backed
+    setBad:      HashSet[float]         ## RFC-0005 S8z: was `int32`, now backed
     ownBad:      Atomic[bool]
       ## The REAL `std/atomics.Atomic[T]` (`__ownership:Atomic`). RFC-0005
       ## S8d: formerly a local `WeakRef[T] = distinct T` stand-in matched by
@@ -329,7 +329,7 @@ suite "symex N43 -- allocator confirmation via heap-deref (genuinely unguarded a
     check seUnsupportedTableValType in errorKinds(r)
 
   test "N43-H3: HashSet bad-elem field -- predicted unallocatable (Part 1), allocator confirms: sxUnknown, seUnsupportedSetCharInterop, no crash":
-    check unallocatableFieldIssue(tSet(tString())).isSome
+    check unallocatableFieldIssue(tSet(tFloat64())).isSome
     let r = pinFind(n43HeapSetBlock, tLabel("n43_heap_set"))
     checkpoint("status: " & $r.status)
     for e in r.errors: checkpoint($e.kind & ": " & e.msg)

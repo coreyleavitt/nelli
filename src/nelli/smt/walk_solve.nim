@@ -697,6 +697,9 @@ proc extractSetMembers*(m: Z3Model, w: var RawWitness, path: string,
   ## RFC-0005 S8z: a narrower element type renders only the terms whose
   ## cells are in its domain (`containerCardConds` counts only those), and
   ## fills from the domain's low end.
+  # RFC-0016 PRC-12: a `string` element is modelled, not rendered (a witness
+  # holding one declines at `isRenderableWitnessTy`); nothing to read here.
+  if sv.setElemTy.kind == itString: return
   doAssert isBackedSetElemTy(sv.setElemTy)
   let ety = sv.setElemTy
   let typed = wrap[Z3Array[Z3BitVec[64], Z3Bool]](

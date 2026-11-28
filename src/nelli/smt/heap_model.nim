@@ -299,6 +299,12 @@ func cellDomainSize*(ty: IRType): int64 =
     let span = cast[uint64](d.hi) - cast[uint64](d.lo)
     if span >= uint64(high(int64)): high(int64) else: int64(span) + 1
 
+func setSizeCeiling(elemTy: IRType): int64 =
+  ## RFC-0016 PRC-12. The input bound of a set's size: its element domain, and
+  ## 1024 as for a seq (a string has no finite domain).
+  if elemTy.kind == itString: 1024'i64
+  else: min(1024'i64, cellDomainSize(elemTy))
+
 type ContainerCardRegistry* = object
   ## RFC-0005 S8f. What ties a `Table`'s / `HashSet`'s `len` to its content.
   ##
@@ -370,7 +376,11 @@ proc registerTableBase*(present: Z3AnyAst; size: Z3Int; keyTy: IRType) =
 
 proc registerSetBase*(members: Z3AnyAst; size: Z3Int; elemTy: IRType) =
   ## RFC-0005 S8f. An allocated `HashSet[T]`: its member array and size.
-  if firstSighting(cast[pointer](members.raw)):
+  ## RFC-0016 PRC-12: a `string` element's member array is a string-keyed
+  ## present array, registered as a table's is.
+  if elemTy.kind == itString:
+    registerTableBase(members, size, elemTy)
+  elif firstSighting(cast[pointer](members.raw)):
     containerCard.setBases.add (members: members, size: size, elemTy: elemTy)
 
 proc registerTabTreeBase*(sv: SymVal) =
@@ -1920,9 +1930,10 @@ proc svCellWf*(sv: SymVal; ty: IRType; nested: bool; bounded = true): seq[Z3Bool
     registerSetBase(sv.setMembersRaw, sv.setSize, ty.setElemTy)
     if bounded:
       @[sv.setSize >= mkInt(0),
-        sv.setSize <= mkInt(min(1024'i64, cellDomainSize(ty.setElemTy)))]
+        sv.setSize <= mkInt(setSizeCeiling(ty.setElemTy))]
     else:
-      @[sv.setSize >= mkInt(0), sv.setSize <= mkInt(cellDomainSize(ty.setElemTy))]
+      if ty.setElemTy.kind == itString: @[sv.setSize >= mkInt(0)]
+      else: @[sv.setSize >= mkInt(0), sv.setSize <= mkInt(cellDomainSize(ty.setElemTy))]
   of svTuple:
     var r: seq[Z3Bool]
     for i, f in sv.fields: r.add svCellWf(f, ty.fields[i], true, bounded)
@@ -4427,11 +4438,10 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
     # held in the 64-bit cell (`cellOf`); a narrower one also bounds the
     # size by its domain.
     if isBackedSetElemTy(ty.setElemTy):
-      let memAst = toAnyAst(
-        mkArrayVar[Z3BitVec[64], Z3Bool](baseName & ".members"))
+      let memAst = tabPresentVar(baseName & ".members", ty.setElemTy)
       let sizeSym = mkIntVar(baseName & ".len")
       pcOut.add (sizeSym >= mkInt(0))
-      pcOut.add (sizeSym <= mkInt(min(1024'i64, cellDomainSize(ty.setElemTy))))
+      pcOut.add (sizeSym <= mkInt(setSizeCeiling(ty.setElemTy)))
       # RFC-0005 S8f: tie `sizeSym` to the member array at every check.
       registerSetBase(memAst, sizeSym, ty.setElemTy)
       SymVal(kind: svSet, setMembersRaw: memAst,
@@ -4855,8 +4865,12 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
     if containerZeroBacked(t):
       if t.kind == itTable:
         return emptyTable(t.tabKeyTy, t.tabValTy)   # RFC-0005 S8ar
-      let members = mkConstArray[Z3BitVec[64], Z3Bool](mkBool(false))
-      return SymVal(kind: svSet, setMembersRaw: toAnyAst(members),
+      let members =
+        if t.setElemTy.kind == itString:
+          toAnyAst(mkConstArray[Z3String, Z3Bool](mkBool(false)))
+        else:
+          toAnyAst(mkConstArray[Z3BitVec[64], Z3Bool](mkBool(false)))
+      return SymVal(kind: svSet, setMembersRaw: members,
                     setSize: mkInt(0), setElemTy: t.setElemTy)
     raise newException(ValueError,  # [raise-audited: category-c: documented out-of-scope invariant (RFC A5 sub-deferral, container zero-init of a shape allocateSym does not back) -- every defaultZero call site now wraps in try/except or checks defaultZeroTotal (N46, S8u)]
       "A5 zero-init: container field " & $t &

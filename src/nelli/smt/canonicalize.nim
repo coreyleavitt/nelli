@@ -2024,8 +2024,16 @@ const renderAsChoicesVersion* = "12"
 ##   value's own static type or an ancestor, and a descendant declines by
 ##   name (W-45). Verdicts change from `sxUnknown` to exact. No key bytes
 ##   change.
+## - RFC-0016 PRC-HEAPC (546->550, renumbered at landing): a value object of
+##   an inheritance hierarchy the program tests with `of` against a proper
+##   descendant carries the run-type tag as hidden fields (`@lvl1 ..`), as
+##   the native object header does: a constructor sets it, every value copy
+##   and conversion keeps it, a free value ranges over the type and its
+##   descendants, and `of` reads it (W-45b). A program without such a test
+##   keeps its terms and key bytes; a gated one's canonical form carries the
+##   hidden fields.
 
-const symexWalkerVersion* = "546"
+const symexWalkerVersion* = "550"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

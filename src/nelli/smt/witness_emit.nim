@@ -443,6 +443,7 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
       else:
         var objVal = newTree(nnkObjConstr, objTyId)
         for i, fty in ty.fields:
+          if isHiddenField(ty.fieldNames[i]): continue   # PRC-HEAPC: a tag
           let suffix = "." & ty.fieldNames[i]
           # RFC-0016 K2c: a field the walker declines (`pointer`,
           # `UncheckedArray`, ...) renders as the `int` placeholder, which is
@@ -457,7 +458,36 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
           let (_, sv) = emitTyAndReader(fty, path & suffix, witId)
           objVal.add newTree(nnkExprColonExpr,
             ident(ty.fieldNames[i]), sv)
-        (objTyId, objVal)
+        var res: NimNode = objVal
+        if ty.hasValueTag:
+          # RFC-0016 PRC-HEAPC (W-45b). The value's run-type tag names a
+          # descendant of the static type: build it as that type (its
+          # fields beyond the static type's left at their zero) and convert,
+          # as the native copy of the header keeps `of` true. A tag naming
+          # no registered type stays the static type's own object.
+          let chain = ty.inheritChain
+          var fam: seq[IRType]
+          for t in hierFamily(chain[0]):
+            let tc = hierChain(t)
+            if tc.len > chain.len and tc.len - 1 <= valueTagCap and
+               tc[0 ..< chain.len] == chain and witnessTypeSym(t) != nil:
+              fam.add t
+          fam.sort(proc (a, b: IRType): int =
+            cmp(hierChain(a).len, hierChain(b).len))
+          for t in fam:
+            let tc = hierChain(t)
+            var cond: NimNode = nil
+            for lvl in chain.len ..< tc.len:
+              let (_, tag) = emitTyAndReader(tInt(64, signed = true),
+                path & "." & valueTagPrefix & $lvl, witId)
+              let eq = infix(tag, "==", newLit(inheritTagCode(tc[lvl])))
+              cond = if cond == nil: eq else: infix(cond, "and", eq)
+            var dyn = newTree(nnkObjConstr, userTypeName(t, t.objectName))
+            for k in 1 ..< objVal.len: dyn.add copyNimTree(objVal[k])
+            res = newTree(nnkIfExpr,
+              newTree(nnkElifExpr, cond, newCall(copyNimTree(objTyId), dyn)),
+              newTree(nnkElseExpr, res))
+        (objTyId, res)
     else:
       # Anonymous: nnkTupleConstr (positional) or nnkTupleTy (named).
       let named = ty.fieldNames.len > 0 and ty.fieldNames[0].len > 0

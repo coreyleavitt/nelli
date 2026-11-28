@@ -495,6 +495,31 @@ proc withInheritInfo(t: IRType, sym: NimNode): IRType =
   t.ownedFieldIds = info.ownedIds
   t
 
+var valueOfRoots* {.compileTime.}: Table[string, bool]
+  ## RFC-0016 PRC-HEAPC (W-45b). The roots (`inheritChain[0]`) of the
+  ## hierarchies whose value objects carry the hidden run-type tag in this
+  ## program: those the program tests with `of` against a proper descendant
+  ## of the operand's static type. Set by the entry parse before any type is
+  ## classified (`gateValueOf`); empty keeps every term as it was.
+
+proc withValueTag(t: IRType): IRType =
+  ## RFC-0016 PRC-HEAPC. The value object `t` of a gated hierarchy with the
+  ## hidden tag fields `@lvl1 .. @lvl<valueTagCap>` appended; `t` itself when
+  ## its hierarchy is not gated. A hierarchy deeper than the cap declines by
+  ## name (an unsupported type).
+  if t.kind != itTuple or t.inheritChain.len == 0 or
+     not valueOfRoots.getOrDefault(t.inheritChain[0]): return t
+  if t.inheritChain.len - 1 > valueTagCap:
+    return tUninterp("__unsupported:" & t.objectName &
+      " (an inheritance hierarchy deeper than the value run-type tag covers)")
+  if t.hasValueTag: return t
+  let sameOffs = t.cFieldOffsets.len == t.fields.len
+  for j in 1 .. valueTagCap:
+    t.fields.add tInt(64, signed = true)
+    t.fieldNames.add valueTagPrefix & $j
+    if sameOffs: t.cFieldOffsets.add -1
+  t
+
 var witnessTypeSyms {.compileTime.}: Table[string, NimNode]
   ## RFC-0005 S8e. `IRType.typeKey` -> the symbol of the named user type it
   ## was classified from. Never cleared: an entry is a fact about a symbol,
@@ -2127,6 +2152,7 @@ proc classifyType*(ty: NimNode): ClassifiedType =
             if parTy.kind in {itRef, itPtr}:
               parTy = if parTy.kind == itRef: parTy.refPointeeTy
                       else: parTy.ptrPointeeTy
+            parTy = withoutValueTag(parTy)   # RFC-0016 PRC-HEAPC
           if pointee.kind == itTuple and parTy != nil and
              parTy.kind == itVariant:
             var v = tVariant(objectName = pointee.objectName,
@@ -2156,7 +2182,9 @@ proc classifyType*(ty: NimNode): ClassifiedType =
       if refWrapNode != nil:   # RFC-0005 S8l: variants too
         return unranged(if refWrapNode.kind == nnkPtrTy: tPtr(pointee)
                          else: tRef(pointee))
-      # A non-ref object (plain or variant).
+      # A non-ref object (plain or variant). RFC-0016 PRC-HEAPC: a plain one
+      # of a gated hierarchy carries the hidden run-type tag.
+      if pointee.kind == itTuple: pointee = withValueTag(pointee)
       return unranged(pointee)
   # ---- structural match: Nim's builtin set[T] ----
   # RFC-0005 S8bq (item 2). `set[T]` over a base type with at most 2^16

@@ -4490,6 +4490,7 @@ proc recordAtomEqIR(l, r: IRExpr; recTy: IRType): IRExpr =
   ## field.
   result = nil
   for i in 0 ..< recTy.fields.len:
+    if isHiddenField(recTy.fieldNames[i]): continue   # PRC-HEAPC: the header
     let eq = mkBinop(bEq, mkField(l, i, recTy.fieldNames[i]),
                      mkField(r, i, recTy.fieldNames[i]))
     result = if result == nil: eq else: mkBinop(bAnd, result, eq)
@@ -13987,6 +13988,36 @@ proc isOfTest(n: NimNode): bool =
     n[0].kind == nnkSym and macros.strVal(n[0]) == "of" and
     not isUserCallee(n[0])
 
+proc valueUpConv(n: NimNode; preamble: var seq[IRStmt];
+                 ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-HEAPC (W-45b). `n` converts a value object to another of
+  ## its hierarchy (`B(d)`, or the implicit conversion of a bind, an
+  ## assignment, an argument, a return): a copy of the target's own fields,
+  ## and, as the native copy of the header does, of the run-type tag. nil
+  ## where `n` is not that (the caller's own arm then runs), so a program
+  ## whose hierarchy carries no hidden tag keeps its terms.
+  if n.len < 2: return nil
+  let operand = n[n.len - 1]
+  if operand.typeKind == ntyNone or n.typeKind == ntyNone: return nil
+  let t = classifyType(n).ty
+  let o = classifyType(operand).ty
+  if t == nil or o == nil or t.kind != itTuple or o.kind != itTuple or
+     not t.hasValueTag or not o.hasValueTag or t.fieldNames == o.fieldNames:
+    return nil
+  let sc = hierChain(o)
+  let tc = hierChain(t)
+  if sc.len == 0 or tc.len == 0 or sc[0] != tc[0] or tc.len > sc.len or
+     sc[0 ..< tc.len] != tc:
+    return nil
+  let cell = freshSynth(ctx, "valConv")
+  preamble.add mkLet(cell, o, parseExpr(operand, preamble, ctx))
+  var elems: seq[IRExpr]
+  for nm in t.fieldNames:
+    let ix = o.fieldNames.find(nm)
+    if ix < 0: return nil
+    elems.add mkField(mkVar(cell), ix, nm)
+  mkTupleLit(elems, t)
+
 proc parseOfTest(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8bn (item 7). `x of T` over a ref (or ptr) of an inheritance
   ## hierarchy: false for nil, else a test of `x`'s run-type tag (S8bh's
@@ -14029,6 +14060,22 @@ proc parseOfTest(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
     if tc.len <= sc.len:
       discard parseExpr(operand, preamble, ctx)
       return mkBoolLit(true)
+    if o.kind == itTuple and o.hasValueTag and valueTagCap + 1 >= tc.len:
+      # RFC-0016 PRC-HEAPC (W-45b). The tag the value carries (its hidden
+      # fields, copied by every value copy as the native header is): `T`'s
+      # chain below the static type's, level by level.
+      registerHierPointee(t)   # a witness may need a `T`
+      let cell = freshSynth(ctx, "ofVal")
+      preamble.add mkLet(cell, o, parseExpr(operand, preamble, ctx))
+      var ok: IRExpr = nil
+      for lvl in sc.len ..< tc.len:
+        let nm = valueTagPrefix & $lvl
+        let ix = o.fieldNames.find(nm)
+        if ix < 0: break
+        let eq = mkBinop(bEq, mkField(mkVar(cell), ix, nm),
+                         mkIntLit(inheritTagCode(tc[lvl])))
+        ok = if ok == nil: eq else: mkBinop(bAnd, ok, eq)
+      if ok != nil: return ok
     preamble.add ctx.declineAtSite(feUnsupportedExprKind,
       siteMsg(n, "`of` a descendant of the static type of a value object: " &
               "the run-time tag a value assignment copies is not modelled " &
@@ -14830,6 +14877,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # Phase 15 F5: detect int<->float conversions; other explicit conversions
     # (int widening, etc.) fall through to pass-through unwrapping.
     let operand = n[n.len - 1]
+    block:
+      let vc = valueUpConv(n, preamble, ctx)   # RFC-0016 PRC-HEAPC
+      if vc != nil: return vc
     # RFC-0016 INT-83. `pointer(q)` of a typed address.
     block:
       let pc = pointerCastIR(n, preamble, ctx)
@@ -15075,6 +15125,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   of nnkHiddenStdConv, nnkHiddenSubConv, nnkHiddenAddr:
     # RFC-0016 INT-83. A typed address passed or bound where a `pointer` is
     # expected.
+    if n.kind != nnkHiddenAddr:
+      let vc = valueUpConv(n, preamble, ctx)   # RFC-0016 PRC-HEAPC
+      if vc != nil: return vc
     if n.kind != nnkHiddenAddr:
       let pc = pointerCastIR(n, preamble, ctx)
       if pc != nil: return pc
@@ -18230,7 +18283,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     for i, fieldName in objTy.fieldNames:
       let fty = objTy.fields[i]
       let isRefField = fty.kind in {itRef, itPtr}
-      if byName.hasKey(fieldName):
+      if isHiddenField(fieldName):
+        # RFC-0016 PRC-HEAPC: a constructor sets the run-type tag to its own.
+        elems.add mkIntLit(valueTagCode(objTy, valueTagLevel(fieldName)))
+      elif byName.hasKey(fieldName):
         let valNode = byName[fieldName]
         if isRefField and valNode.kind == nnkNilLit:
           # P2b: `next: nil` — bare `parseExpr` has no general `nnkNilLit` arm
@@ -29138,6 +29194,63 @@ proc entryParam(id: NimNode; j: int): IRParam =
           hasRange: classified.range.hasRange,
           isVar: tyNode.kind == nnkVarTy)
 
+proc ofTargetType(n: NimNode): IRType =
+  ## RFC-0016 PRC-HEAPC. The type `T` of the `x of T` test `n`.
+  var tn = n[2].getTypeInst
+  if tn.kind == nnkBracketExpr and tn.len == 2 and tn[0].kind == nnkSym and
+     macros.strVal(tn[0]).normalize == "typedesc":
+    tn = tn[1]
+  classifyType(tn).ty
+
+proc valueOfTestRoot(n: NimNode): string =
+  ## RFC-0016 PRC-HEAPC. `n` is `x of T` with `x` a value object (not a ref)
+  ## and `T` a proper descendant of its static type: the hierarchy's root id.
+  ## "" for any other node.
+  if not isOfTest(n): return ""
+  let o = classifyType(n[1]).ty
+  if o == nil or o.kind != itTuple: return ""
+  let t = ofTargetType(n)
+  if t == nil or t.kind != itTuple: return ""
+  let sc = hierChain(o)
+  let tc = hierChain(t)
+  if sc.len == 0 or tc.len <= sc.len or tc[0 ..< sc.len] != sc: return ""
+  sc[0]
+
+proc gateValueOf(entry: NimNode) =
+  ## RFC-0016 PRC-HEAPC (W-45b). Decides, before any type is classified,
+  ## which hierarchies' value objects carry the hidden run-type tag in this
+  ## program: those some routine reachable from `entry` tests with `of`
+  ## against a proper descendant (`valueOfTestRoot`). Walks the typed bodies
+  ## of the user routines the entry calls, once each. A program without such
+  ## a test gates nothing, and keeps every term it had.
+  valueOfRoots.clear()
+  var seen: seq[string]
+  var work: seq[NimNode] = @[entry]
+  var steps = 0
+  while work.len > 0 and steps < 4000:
+    let impl = work.pop()
+    if impl.kind notin RoutineNodes or impl.len < 7: continue
+    var stack: seq[NimNode] = @[impl[6]]
+    while stack.len > 0 and steps < 4000:
+      inc steps
+      let n = stack.pop()
+      if n.kind == nnkSym:
+        if n.symKind in {nskProc, nskFunc, nskMethod, nskConverter} and
+           not isStdlibDecl(n):
+          let key = macros.strVal(n) & "@" & $n.lineInfoObj
+          if key in seen: continue
+          seen.add key
+          let cand = if n.symKind == nskMethod: methodOverrides(n) else: @[n]
+          for c in cand:
+            let ci = c.getImpl
+            if ci.kind in RoutineNodes and ci.len >= 7 and
+               ci[6].kind != nnkEmpty and not hasGenericParams(ci):
+              work.add ci
+        continue
+      let root = valueOfTestRoot(n)
+      if root.len > 0: valueOfRoots[root] = true
+      for c in n: stack.add c
+
 proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   ## RFC-parser-normalization N2: `procDef` is always already resolved by
   ## its callers (`resolveEntryImpl`'s hard-error wrapper, or an internal
@@ -29150,6 +29263,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   # RFC-0005 S8cu: before the body is parsed, so its callees see this module's
   # importers.
   beginCheckOptionRun()
+  gateValueOf(procDef)   # RFC-0016 PRC-HEAPC: before any type is classified
   let checkOpts = routineChecks(procDef)
   # RFC-0005 S8e: claim every declaration's IR name by SYMBOL before any
   # pre-pass or IR build reads a name (`scoped_names`): a shadowing local

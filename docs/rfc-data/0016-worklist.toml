@@ -2389,10 +2389,11 @@ pins = ["tsymex_0016_prc_heapb"]
 id = "W-45b"
 table = "5.9"
 title = "`of` a descendant on a value slot (natively the type tag is copied whole by a value assignment, so `of` is true on a sliced value); needs the copied type tag modelled"
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-28, PRC-HEAPC): a value object of a hierarchy the program tests with `of` against a proper descendant carries the run-type tag as hidden fields (`@lvl<j>`), set by a constructor, copied by every value copy and conversion, ranging over the type's descendants for a free value"
 home = "Wave 4"
 cells = []
+pins = ["tsymex_0016_prc_heapc"]
 
 [[row]]
 id = "W-46"

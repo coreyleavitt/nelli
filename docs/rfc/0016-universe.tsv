@@ -764,6 +764,8 @@ stdlib:algorithm.sort	modelled	-
 stdlib:algorithm.sort/symbolicLength	never	-
 stdlib:algorithm.sorted	modelled	-
 stdlib:deques.Deque	declined	-
+stdlib:dollars.$	modelled	-
+stdlib:dollars.collectionToString	modelled	-
 stdlib:math.abs	modelled	-
 stdlib:math.almostEqual	declined	-
 stdlib:math.arccos	declined	-

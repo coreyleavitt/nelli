@@ -5535,7 +5535,7 @@ proc seqElemAt*(seqSV: SymVal, idx: Z3Int): SymVal =
     # inert placeholder is exact. Otherwise the read declines
     # `seNestedSeqUnsupported`. Neither is a walker fault.
     if not isBackedSeqElemTy(seqSV.seqElemTy):
-      if $simplify(seqSV.seqLen) == "0": # [placeholder-audited]
+      if foldedIsZero(seqSV.seqLen): # [placeholder-audited]
         var scratch: seq[Z3Bool]
         return allocateSym(seqSV.seqElemTy,
                            freshDegradeName("__seqElemAtEmpty"), scratch)

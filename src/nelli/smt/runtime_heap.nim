@@ -2125,7 +2125,7 @@ proc tabNoDeletion(ctx: Z3Context; arr: Z3AnyAst; depth = 0): bool =
   case z3OpName(ctx, a.raw)
   of "store":
     let v = z3Arg(ctx, a.raw, 2)
-    if $simplify(wrap[Z3Bool](ctx, v.raw)) != "true": return false
+    if foldedBoolValue(wrap[Z3Bool](ctx, v.raw)) != Z3_L_TRUE: return false
     tabNoDeletion(ctx, z3Arg(ctx, a.raw, 0), depth + 1)
   of "ite":
     tabNoDeletion(ctx, z3Arg(ctx, a.raw, 1), depth + 1) and
@@ -2138,7 +2138,7 @@ proc sameTerm(ctx: Z3Context; w: WalkCtx; p: Path; a, b: Z3AnyAst): bool =
   ## (`loopArmInfeasible`, bounded; an undecided query is "not equal").
   if a.raw == b.raw: return true
   let eq = wrap[Z3Bool](ctx, checkedEq(ctx, a.raw, b.raw))
-  if $simplify(eq) == "true": return true
+  if foldedBoolValue(eq) == Z3_L_TRUE: return true
   loopArmInfeasible(ctx, p, not eq, w.settings)
 
 proc ptrHeapArmCond(ctx: Z3Context; p: Path; key: string; objAddr: Z3AnyAst):

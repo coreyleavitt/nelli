@@ -601,7 +601,7 @@ proc ifArmInfeasible*(w: var WalkCtx; armPath: Path; last: Z3Bool;
     if st.checks >= ifSiteProbeMax and st.prunes * 4 < st.checks:
       return false
   inc symexIfArmsChecked
-  result = $simplify(last) == "false" or
+  result = foldedBoolValue(last) == Z3_L_FALSE or
            pathInfeasible(w.z3, armPath, w.settings)
   if result: inc symexIfArmsPruned
   if not recursive:
@@ -1120,7 +1120,7 @@ proc drainParseIntRaises*(p: Path, w: var WalkCtx): seq[Path] =
     return @[p]
   const msg = "invalid integer: parseInt"
   var laxLive: seq[bool]
-  for c in conds: laxLive.add($simplify(c.lax) != "false")
+  for c in conds: laxLive.add(foldedBoolValue(c.lax) != Z3_L_FALSE)
   var laxTok: Degrade
   if true in laxLive:
     laxTok = w.degrade(seParseIntLaxSyntax,

@@ -2007,6 +2007,8 @@ task test, "Run the test suite":
             # RFC-0016 K2-0: the probe batch (SND-13, CRH-06, CRH-08, CRH-09, INT-11, INT-12, INT-22, PND-13, W-19b, W-19c, W-22, W-24).
             "tsymex_0016_k20_probes",
             "tsymex_0016_k20_probes_child",
+            # RFC-0016 CRH-09: the harvested crash and hang items (HRV-46, HRV-48 to HRV-50).
+            "tsymex_0016_crh09_harvest",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).
             "tsymex_0016_w1b_localpragma",
             # RFC-0016 PRAGMA-1: one pin per pragma-axis cell the allowlist held.

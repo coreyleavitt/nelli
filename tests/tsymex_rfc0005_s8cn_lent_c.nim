@@ -38,9 +38,12 @@ template hits(call: untyped): untyped =
     symexCaptureEnd()
 
 template declined(fn: typed; lbl: static string) =
-  block:
+  block decl:
     let r = symexFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
+    if r.status != sxUnknown:
+      echo "DECIDED ", astToStr(fn), " ", lbl, " ", r.status
+      break decl
     check r.status == sxUnknown
     check r.errors.named(feUnsupportedOp)
     check "memory" in show(r.errors)

@@ -23933,6 +23933,19 @@ proc callReaches(n, root: NimNode): bool =
     if callReaches(c, root): return true
   false
 
+proc bodyDerefs(n, loopVar: NimNode): bool =
+  ## RFC-0016 PRC-05a. `n` dereferences anything but the loop variable itself
+  ## (`p[]`, `p[][0]`, a ref's field, a `var` formal). Where a pointer may
+  ## reach the container, a store through one is not proved to target it, nor
+  ## the loop variable to be read only after it, so the lent view declines
+  ## (PRC-05a-b).
+  if n == nil: return false
+  if n.kind in {nnkDerefExpr, nnkHiddenDeref} and n.len > 0:
+    if not (n[0].kind == nnkSym and sameSym(n[0], loopVar)): return true
+  for c in n:
+    if bodyDerefs(c, loopVar): return true
+  false
+
 proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
                     ctx: ParseCtx): NimNode =
   ## RFC-0016 PRC-05a. The root of a loop over a bare local or global `var`
@@ -23949,7 +23962,8 @@ proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
   if countSymUses(bodyNode, loopVar) == 0: return nil
   if callReaches(bodyNode, root): return nil
   if rootReachedByPointer(root, steps, ctx.copiedIterFormals) and
-     mayWriteWhy(bodyNode, rrLent).len > 0: return nil
+     (mayWriteWhy(bodyNode, rrLent).len > 0 or bodyDerefs(bodyNode, loopVar)):
+    return nil
   root
 
 proc lentViewApplies(container, loopVar, bodyNode: NimNode;

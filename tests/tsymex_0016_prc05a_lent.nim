@@ -381,8 +381,10 @@ suite "PRC-05a, PRC-05d: a lent loop that writes its container":
     pinDecline(dTabDel, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dTabAdd, declKey, feUnsupportedOp, needle = "rehashed")
 
-  test "a local pointer to the seq or an element: the write is read through":
-    check pinFind(dPtrLocal, tLabel("hit")).status == sxSat
-    check pinFind(dPtrLocalOld, tLabel("hit")).status == sxUnsat
-    check pinFind(dElemPtr, tLabel("hit")).status == sxSat
-    check pinFind(dElemPtrOld, tLabel("hit")).status == sxUnsat
+  test "a local pointer to the seq or an element keeps its decline":
+    # No guard proves the pointer targets the loop's container nor that the
+    # variable is read only after the write: PRC-05a-b.
+    pinDecline(dPtrLocal, declKey, feUnsupportedOp, needle = "memory")
+    pinDecline(dElemPtr, declKey, feUnsupportedOp, needle = "memory")
+    pinDecline(dPtrLocalOld, declKey, feUnsupportedOp, needle = "memory")
+    pinDecline(dElemPtrOld, declKey, feUnsupportedOp, needle = "memory")

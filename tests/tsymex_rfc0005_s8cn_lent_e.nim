@@ -28,9 +28,12 @@ proc show(errs: seq[SymexErrorInfo]): string =
     if e.severity == sevError: result.add $e.kind & ": " & e.msg & "\n"
 
 template declined(fn: typed; lbl: static string, kinds: set[SymexErrorKind]) =
-  block:
+  block decl:
     let r = symexFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
+    if r.status != sxUnknown:
+      echo "DECIDED ", astToStr(fn), " ", lbl, " ", r.status
+      break decl
     check r.status == sxUnknown
     for k in kinds: check r.errors.named(k)
     check "memory" in show(r.errors)

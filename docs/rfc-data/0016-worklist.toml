@@ -910,11 +910,22 @@ evidence = "red: `inc(gvar())`, `gvar() = a`, `bump(gvar())`, `gfld() = a`, and 
 id = "PRC-52c"
 table = "5.2c"
 title = "A call through a proc value that may hold several routines, or a closure, returning `var T`: exact location by target"
-state = "open"
-note = "split from PRC-52b (walker 555). Declined by name today (`isVarProcValueCall`, `feUnsupportedOp`), never a wrong verdict: a reassigned `var` proc value or a closure returning `var` names a location that depends on the routine held, and the walker dispatches a closure call per path at walk time with no location-valued result. An exact model needs a location-valued IR form (or a per-target case split carried from the walker's closure dispatch into the var-result binding), including a closure returning a `var` of a captured local. The cpp native program for the proc-value shapes emits an uninitialised reference temporary; probe cpp before pinning."
+state = "closed"
+note = "closed on `wip/w5-call7` (walker 570, PRC-CALL part 7) on the c backend. A statement that names a location through a call to a local `var`/`let` proc value returning `var T` and holding one of several top-level routines (`procValueTargets` reads the set off the declaring routine: every assignment, a nil, never passed, aliased or address-taken) is split by the routine held (`splitVarProcStmt`: `if f == r:` per routine, the call respelled as the direct call the PRC-36 arm models; a value outside the set is a named decline). A closure or nested routine returning a `var` of a local it captured, and a proc value that can only hold one lambda, resolve to the captured local itself (`varRetShapeOf`, `substVarRetPath`), also under an index (`arr[k]`) and a field path. Native (c; cpp does not compile these programs, its emitted reference temporary is uninitialised, so the proc-value spellings are c only): the routine held decides the location, a closure's `var` return aliases the captured local, a write to the local after the closure is seen through it. Declined by name, unchanged: a proc value passed, aliased or assigned other than a routine, a lambda or nil (a parameter, `viaParam`), and a captured local handed by address to a callee through the closure (`bump(f())`: `ceCaptureByRefUnmodelled`, the order of the env write and the frame write is not modelled). The remainder is PRC-52d."
+evidence = "red: every multi-target and closure shape `sxUnknown` (`feUnsupportedOp`, a proc value that may hold several routines or a closure) at d196dc77; green on c, each definite verdict `pinFind` against the compiled run (tests/tsymex_0016_prc_call7.nim; the floor test also on cpp). `tsymex_0016_prc_call6` `m1`-`m4` moved from `pinDecline` to exact."
 source = "PRC-52b"
 cells = []
-pins = ["tsymex_0016_prc_call6"]
+pins = ["tsymex_0016_prc_call7", "tsymex_0016_prc_call6"]
+
+[[row]]
+id = "PRC-52d"
+table = "5.2c"
+title = "A `var`-returning closure call whose captured local is handed by address (`bump(f())`), and a proc value holding lambdas with routines"
+state = "open"
+note = "split from PRC-52c (walker 570). Two declines by name remain, never a wrong verdict. (1) `bump(f())` / `bump(f(o))` where `f` is a closure returning a `var` of a captured local: `ceCaptureByRefUnmodelled` (the closure's env write and the frame's write to the local in one statement are not ordered by the walk); `inc(f())` and `f() = v` are exact. Needs the env-write ordering the by-ref capture model lacks. (2) A `var` proc value assigned several lambdas, or a lambda and a routine: `splitVarProcStmt` splits on routines only, so it declines (`varProcValueWhy`); a closure compares by its site, so an arm per lambda is possible once the lambda body shape is read per arm. Native probe first; cpp cannot build these programs."
+source = "PRC-52c"
+cells = []
+pins = ["tsymex_0016_prc_call7"]
 
 [[row]]
 id = "PRC-37"

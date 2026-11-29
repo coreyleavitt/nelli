@@ -292,7 +292,10 @@ suite "PRC-36":
     check pinFind(v10, tLabel("hit")).status == sxSat
 
   test "a body that returns anything but a path over its var formals declines":
-    for r in [symexFind(d1, tLabel("hit")), symexFind(d2, tLabel("hit")),
+    # `d1` (`vg`, a global's element) is exact since RFC-0016 PRC-52b: a path
+    # rooted at a module-level variable is the caller's own name for it.
+    check pinFind(d1, tLabel("hit")).status == sxSat
+    for r in [symexFind(d2, tLabel("hit")),
               symexFind(d3, tLabel("hit")), symexFind(d4, tLabel("hit")),
               symexFind(d5, tLabel("hit")), symexFind(d6, tLabel("hit"))]:
       check not r.trusted

@@ -2142,7 +2142,16 @@ const renderAsChoicesVersion* = "12"
 ##   `binarySearch(a, key)` over a `seq[string]` is decided; an instantiated
 ##   generic's own formals are no outer reach of its closure. Verdicts change: a `split` or `binarySearch` that declined is decided.
 
-const symexWalkerVersion* = "563"
+## - RFC-0016 PRC-52c (563->570): a call through a local proc value returning
+##   `var T` is exact. A proc value that may hold several routines splits the
+##   statement by the routine held (`if f == r:` per assigned routine, the
+##   direct PRC-36 call in each arm, a named decline for the rest); a proc
+##   value that holds one lambda, a lambda or a nested routine returning a
+##   `var` of a captured local, resolve to the captured local itself. Verdicts
+##   change: a `var`-returning proc value call that declined is decided; a
+##   captured local passed by address through such a call still declines.
+
+const symexWalkerVersion* = "570"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -10,7 +10,8 @@
 ## that can only name one routine is respelled as the direct call
 ## (`devirtProcLets`), so the proc-value spellings are the direct ones. A proc
 ## value that may hold several routines (a reassigned `var`) or a closure
-## returns a location that depends on the routine held: declined by name.
+## returns a location that depends on the routine held: declined by name here,
+## exact since RFC-0016 PRC-52c (`tsymex_0016_prc_call7`).
 ## Every definite verdict is pinned against the compiled program's own run.
 ## (The proc-value spellings are c only: the cpp backend emits an
 ## uninitialised reference temporary for the native program itself.)
@@ -180,8 +181,11 @@ suite "PRC-52b":
       check pinFind(q3, tLabel("hit")).status == sxSat
       check pinFind(q4, tLabel("hit")).status == sxSat
 
-    test "a proc value that may hold several routines declines by name":
-      pinDecline(m1, varRetCell, feUnsupportedOp, needle = "proc value")
-      pinDecline(m2, varRetCell, feUnsupportedOp, needle = "proc value")
-      pinDecline(m3, varRetCell, feUnsupportedOp, needle = "proc value")
-      pinDecline(m4, varRetCell, feUnsupportedOp, needle = "proc value")
+    test "a proc value that may hold several routines, or a closure, is exact":
+      # RFC-0016 PRC-52c moved these from a named decline to exact; the
+      # definite verdicts against the compiled run are in
+      # `tsymex_0016_prc_call7`.
+      check pinFind(m1, tLabel("hit")).status == sxSat
+      check pinFind(m2, tLabel("hit")).status == sxSat
+      check pinFind(m3, tLabel("hit")).status == sxSat
+      check pinFind(m4, tLabel("hit")).status == sxSat

@@ -420,6 +420,15 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
       if heapTreeTy(vty): extractTreeValue(m, w, vpath, v, vty)
       else: extractFromSymVal(m, w, vpath, v)
   let present = sv.tabPresentRaw
+  # RFC-0016 PRC-42e: a CountTable holds a key only at a non-zero count, and a
+  # fresh key (named by no term, so read by none) has no constrained one:
+  # it is rendered at 1, never at the model's free 0.
+  var isCount = false
+  for b in containerCard.tabCountBases:
+    if b.data.raw == sv.tabDataRaw.raw: isCount = true
+  proc emitFresh(w: var RawWitness; k: string; keyRaw: RawZ3Ast) =
+    if isCount: w.intVals[path & "." & k] = 1'i64
+    else: emit(w, k, keyRaw)
   if kty.kind == itString:
     var named: HashSet[string]   ## every term's value, present or not
     for t in containerCard.tabKeys:
@@ -437,7 +446,7 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
       if k notin named:
         keyList.add k
         let ks = mkString(k)
-        emit(w, k, ks.raw)
+        emitFresh(w, k, ks.raw)
   else:
     var named: HashSet[int64]
     for t in containerCard.setKeys:
@@ -456,7 +465,7 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
       if fill notin named:
         keyList.add $fill
         let kc = mkBitVec[64](fill)
-        emit(w, $fill, kc.raw)
+        emitFresh(w, $fill, kc.raw)
       if d.bounded and fill == d.hi: break
       inc fill
   w.tabKeys[path] = keyList
@@ -1910,6 +1919,24 @@ proc buildHeapSnapshot*(m: Z3Model, w: var RawWitness, env: Env,
       break
   b.entries
 
+proc entryGlobalPositions(env: Env): tuple[env: Env; params: seq[IRParam]] =
+  ## RFC-0016 PRC-15c. The `ref`/`ptr` globals whose entry value this run
+  ## read (`globalEntryVals`), as witness positions beside the parameters: the
+  ## heap snapshot then holds the cell each one is (or nil), and the replay
+  ## sets the global to it. Named by `entryGlobalParamName`.
+  result.env = env
+  var names: seq[string]
+  for name in globalEntryVals.keys: names.add name
+  sort(names)
+  for name in names:
+    let g = programGlobal(name)
+    if g.isNone or g.get.ty == nil or g.get.ty.kind notin {itRef, itPtr}:
+      continue
+    if isPointerTy(g.get.ty): continue
+    let pn = entryGlobalParamName(name)
+    result.env[pn] = globalEntryVals[name]
+    result.params.add IRParam(name: pn, ty: g.get.ty)
+
 proc extractWitness*(m: Z3Model, env: Env, params: seq[IRParam]): RawWitness =
   result.paramOrder = newSeq[string](params.len)
   for i, p in params:
@@ -1918,7 +1945,10 @@ proc extractWitness*(m: Z3Model, env: Env, params: seq[IRParam]): RawWitness =
   # Phase 15 R12: the heap-snapshot witness. RFC-0005 S8h: it is also where
   # every cell's leaves are written (`<cell>.<field>`, `<cell>` for a scalar
   # pointee) -- the typed witness's `resolveRef` reads them there.
-  result.heapSnapshot = buildHeapSnapshot(m, result, env, params)
+  # RFC-0016 PRC-15c: the global entry values ride in it, after the
+  # parameters (`paramOrder` stays the parameters').
+  let eg = entryGlobalPositions(env)
+  result.heapSnapshot = buildHeapSnapshot(m, result, eg.env, params & eg.params)
 
 proc modelPins*(m: Z3Model, env: Env, params: seq[IRParam]):
     tuple[pins: seq[Z3Bool], complete: bool] =
@@ -4093,6 +4123,7 @@ proc logWalkUnits*(target, status: string) =
     units: walkUnitsSpent(), target: target, status: status,
     walkerUnits: walkerWorkUnits - walkerWorkBase, hasWalkerUnits: true))
 
+
 proc solveBounded*(s: Z3Solver; assumptions: openArray[Z3Bool] = []): Z3Status =
   ## RFC-0005 S8bu. `s.check()` (under `assumptions`, `checkWith`), noting
   ## a solve the wall clock cut off (`queryTimeoutMs`).
@@ -4953,6 +4984,434 @@ const recFactsRLimit* = 100_000'u
   ## slowest S8bt pin, Z3 5.1); a query they do not refute ran the larger
   ## budget out for nothing (`s8bb_replace`'s `a|ab` pin: 0.4 s became 7 s).
 
+var bvIntFormKinds {.threadvar.}: tuple[ready: bool,
+    uninterp, add, sub, mul, neg, slt, sle, sgt, sge, ult, ule, ugt, uge,
+    sext, zext, smulNoOvfl, smulNoUdfl, umulNoOvfl, bv2nat, sbv2int, int2bv,
+    eq, iff, ite, andK, orK, notK, implies, xorK, distinctK, trueK, falseK,
+    iAdd, iSub, iMul, iNeg, iLe, iLt, iGe, iGt, iDiv, iMod: int]
+  ## RFC-0016 CRH-10. The decl kinds `bvIntForm` reads, taken from the linked
+  ## Z3 (its C enum's values are positional, and differ between the pinned
+  ## Z3s). A kind is kept only when the probe term is an application of it to
+  ## exactly the probe's operands: a constructor the linked Z3 expands (a
+  ## signed `bv2int` is an `ite` on Z3 5.1; `bvmul_no_overflow` may be a
+  ## circuit) reads as `-1`, which no term's kind equals, so its terms are
+  ## not translated, never translated as the wrong operator.
+
+proc ensureBvIntFormKinds() =
+  if bvIntFormKinds.ready: return
+  let ctx = probeContext()
+  let r = ctx.raw
+  let x = mkBitVecVar[8](ctx, "__bvi_x")
+  let y = mkBitVecVar[8](ctx, "__bvi_y")
+  let p = mkBoolVar(ctx, "__bvi_p")
+  let q = mkBoolVar(ctx, "__bvi_q")
+  let i = mkIntVar(ctx, "__bvi_i")
+  let j = mkIntVar(ctx, "__bvi_j")
+  var held: seq[Z3AnyAst]
+  proc kindOf(t: RawZ3Ast; args: openArray[RawZ3Ast]): int =
+    held.add wrap[Z3AnyAst](ctx, t)
+    if Z3_get_ast_kind(r, t) != Z3_APP_AST: return -1
+    let app = Z3_to_app(r, t)
+    if int(Z3_get_app_num_args(r, app)) != args.len: return -1
+    for k, a in args:
+      if astId(ctx, Z3_get_app_arg(r, app, cuint(k))) != astId(ctx, a): return -1
+    ord(Z3_get_decl_kind(r, Z3_get_app_decl(r, app)))
+  template two(f: untyped; a, b: RawZ3Ast): RawZ3Ast =
+    block:
+      var args2 = [a, b]
+      ctx.checkErr f(r, 2, cast[ptr UncheckedArray[RawZ3Ast]](args2[0].addr))
+  let (xr, yr, pr, qr, ir, jr) = (x.raw, y.raw, p.raw, q.raw, i.raw, j.raw)
+  bvIntFormKinds = (ready: true,
+    uninterp: kindOf(xr, []),
+    add: kindOf(ctx.checkErr Z3_mk_bvadd(r, xr, yr), [xr, yr]),
+    sub: kindOf(ctx.checkErr Z3_mk_bvsub(r, xr, yr), [xr, yr]),
+    mul: kindOf(ctx.checkErr Z3_mk_bvmul(r, xr, yr), [xr, yr]),
+    neg: kindOf(ctx.checkErr Z3_mk_bvneg(r, xr), [xr]),
+    slt: kindOf(ctx.checkErr Z3_mk_bvslt(r, xr, yr), [xr, yr]),
+    sle: kindOf(ctx.checkErr Z3_mk_bvsle(r, xr, yr), [xr, yr]),
+    sgt: kindOf(ctx.checkErr Z3_mk_bvsgt(r, xr, yr), [xr, yr]),
+    sge: kindOf(ctx.checkErr Z3_mk_bvsge(r, xr, yr), [xr, yr]),
+    ult: kindOf(ctx.checkErr Z3_mk_bvult(r, xr, yr), [xr, yr]),
+    ule: kindOf(ctx.checkErr Z3_mk_bvule(r, xr, yr), [xr, yr]),
+    ugt: kindOf(ctx.checkErr Z3_mk_bvugt(r, xr, yr), [xr, yr]),
+    uge: kindOf(ctx.checkErr Z3_mk_bvuge(r, xr, yr), [xr, yr]),
+    sext: kindOf(ctx.checkErr Z3_mk_sign_ext(r, 8, xr), [xr]),
+    zext: kindOf(ctx.checkErr Z3_mk_zero_ext(r, 8, xr), [xr]),
+    smulNoOvfl: kindOf(ctx.checkErr Z3_mk_bvmul_no_overflow(r, xr, yr, true), [xr, yr]),
+    smulNoUdfl: kindOf(ctx.checkErr Z3_mk_bvmul_no_underflow(r, xr, yr), [xr, yr]),
+    umulNoOvfl: kindOf(ctx.checkErr Z3_mk_bvmul_no_overflow(r, xr, yr, false), [xr, yr]),
+    bv2nat: kindOf(ctx.checkErr Z3_mk_bv2int(r, xr, false), [xr]),
+    sbv2int: kindOf(ctx.checkErr Z3_mk_bv2int(r, xr, true), [xr]),
+    int2bv: kindOf(ctx.checkErr Z3_mk_int2bv(r, 8, ir), [ir]),
+    eq: kindOf(ctx.checkErr Z3_mk_eq(r, xr, yr), [xr, yr]),
+    iff: kindOf(ctx.checkErr Z3_mk_iff(r, pr, qr), [pr, qr]),
+    ite: kindOf(ctx.checkErr Z3_mk_ite(r, pr, xr, yr), [pr, xr, yr]),
+    andK: kindOf(two(Z3_mk_and, pr, qr), [pr, qr]),
+    orK: kindOf(two(Z3_mk_or, pr, qr), [pr, qr]),
+    notK: kindOf(ctx.checkErr Z3_mk_not(r, pr), [pr]),
+    implies: kindOf(ctx.checkErr Z3_mk_implies(r, pr, qr), [pr, qr]),
+    xorK: kindOf(ctx.checkErr Z3_mk_xor(r, pr, qr), [pr, qr]),
+    distinctK: kindOf(two(Z3_mk_distinct, xr, yr), [xr, yr]),
+    trueK: kindOf(ctx.checkErr Z3_mk_true(r), []),
+    falseK: kindOf(ctx.checkErr Z3_mk_false(r), []),
+    iAdd: kindOf(two(Z3_mk_add, ir, jr), [ir, jr]),
+    iSub: kindOf(two(Z3_mk_sub, ir, jr), [ir, jr]),
+    iMul: kindOf(two(Z3_mk_mul, ir, jr), [ir, jr]),
+    iNeg: kindOf(ctx.checkErr Z3_mk_unary_minus(r, ir), [ir]),
+    iLe: kindOf(ctx.checkErr Z3_mk_le(r, ir, jr), [ir, jr]),
+    iLt: kindOf(ctx.checkErr Z3_mk_lt(r, ir, jr), [ir, jr]),
+    iGe: kindOf(ctx.checkErr Z3_mk_ge(r, ir, jr), [ir, jr]),
+    iGt: kindOf(ctx.checkErr Z3_mk_gt(r, ir, jr), [ir, jr]),
+    iDiv: kindOf(ctx.checkErr Z3_mk_div(r, ir, jr), [ir, jr]),
+    iMod: kindOf(ctx.checkErr Z3_mk_mod(r, ir, jr), [ir, jr]))
+
+const bvIntFormNodeBudget* = 2048
+  ## RFC-0016 CRH-10. The most distinct subterms `bvIntForm` translates
+  ## before it gives up (no step is run): it recurses once per subterm.
+
+const bvIntFormRLimit* = 1_000_000'u
+  ## RFC-0016 CRH-10. The budget of each of `checkCapped`'s asks of the
+  ## query's integer form (`bvIntForm`), the size of the facts-first check's
+  ## (`factsFirstRLimit`). There are up to two, before the bit-vector query:
+  ## the exact form (`exactFacts`, asked only when a no-overflow fact changed
+  ## it) and then the wrapped form; a SAT of a complete form adds one pinned
+  ## ask of the query under this budget too. A query neither form refutes
+  ## pays them for nothing (at most 2M units, plus the pinned ask). The add
+  ## side of `x * x + k` (CRH-10) is refuted in 6,731 units on Z3 5.1.
+
+type BvIntForm* = object
+  ## RFC-0016 CRH-10. `bvIntForm`'s result.
+  roots*: seq[Z3Bool]      ## the integer form; empty: no step is run
+  complete*: bool          ## every root was translated (none left out)
+  vars*: seq[tuple[bv, iv: Z3AnyAst]]
+    ## each bit-vector variable and the integer that stands for it
+  usedFacts*: bool
+    ## (`exactFacts`) a no-overflow fact changed the form: without one it
+    ## is the wrapped form exactly
+
+proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvIntForm =
+  ## RFC-0016 CRH-10. `roots` over the integers, or nothing when no root
+  ## multiplies two bit-vector terms neither of which is a numeral (a
+  ## nonlinear product). Each bit-vector term of width `w` (at most 64) is
+  ## its signed value, an integer in `[-2^(w-1), 2^(w-1))`: a variable is a
+  ## fresh integer in that range; `bvadd`, `bvsub`, `bvneg` and `bvmul` are
+  ## the exact sum, difference, negation and product wrapped back into the
+  ## range (`r == e - 2^w * q`, `r` in range, `q` a fresh integer: `q` is
+  ## fixed by `e`, so this is the two's complement result exactly); the
+  ## signed comparisons compare the values, the unsigned ones the unsigned
+  ## values (`v + 2^w` for a negative `v`); `bvsmul_noovfl` /
+  ## `bvsmul_noudfl` / `bvumul_noovfl` bound the exact product; a sign
+  ## extension is its operand's value, a zero extension its unsigned value;
+  ## `bv2nat` / signed `bv2int` the unsigned / signed value, `int2bv` its
+  ## operand wrapped. Integer arithmetic, `ite`, `=`, `distinct` and the
+  ## Boolean connectives are rebuilt over the translated operands. A root
+  ## that holds any other term (an `extract`, a concat, a shift, a bitwise
+  ## op, a division or remainder of bit-vectors, an uninterpreted function,
+  ## a string, an array, a width past 64) is left out whole, never in part.
+  ##
+  ## `exactFacts` (the exact form): first the roots are scanned for the
+  ## no-overflow facts they assert, through their conjuncts only (`and`,
+  ## `not` of an `or`, `not` flipping the polarity; never under an `or`, an
+  ## `ite`, an `=>` or an `=`, where a fact holds in some models but not in
+  ## all): a `bvmul x y` with both `bvsmul_noovfl x y` and `bvsmul_noudfl x
+  ## y` asserted, or a `bvadd x y` with both halves of Z3's signed
+  ## `bvadd_no_overflow` / `bvadd_no_underflow` asserted, is the exact
+  ## product or sum, unwrapped, wherever it occurs: in every model of the
+  ## roots it does not wrap. And each such half, wherever it occurs, reads
+  ## as the exact bound it is equivalent to (`x + y <= hi`, `lo <= x + y`):
+  ## two in-range operands of one sign wrap to the other sign exactly when
+  ## their sum leaves the range. `usedFacts` says whether either changed the
+  ## form; without one it is the wrapped form, which `checkCapped` asks next.
+  ##
+  ## So every model of `roots` is a model of the result (each variable read
+  ## as its signed value, each fresh `q` as its quotient), and with a root
+  ## left out the result has more: its UNSAT is the query's own. With none
+  ## left out (`complete`) the two have the same models, read through the
+  ## same map; `checkCapped` still takes a model of the result only as
+  ## values to pin each bit-vector variable to (`vars`), and asks the query
+  ## itself under them, so a SAT it returns is the query's own model.
+  ## `tsymex_0016_crh10_bvintform` checks each op, both forms, against Z3's
+  ## own bit-vector verdict.
+  ##
+  ## Why: a nonlinear product of bit-vectors is decided by bit-blasting a
+  ## multiplier circuit, and refuting one (the overflow side of `x * x + k`
+  ## once `x * x` is known not to overflow) is hard for the SAT solver: the
+  ## 64-bit query spent its whole `queryRLimit`, 250M units over 56 to 87 s,
+  ## and was undecided (`canceled`), on each of the walk's two asks
+  ## (CRH-10). Over the integers Z3's nonlinear arithmetic refutes the same
+  ## query in 6,731 units.
+  if roots.len == 0: return
+  ensureBvIntFormKinds()
+  let K = bvIntFormKinds
+  let r = ctx.raw
+  var held: seq[Z3AnyAst]
+  proc keep(t: RawZ3Ast): RawZ3Ast =
+    held.add wrap[Z3AnyAst](ctx, t)
+    t
+  let intSort = Z3_get_sort(r, keep(ctx.checkErr Z3_mk_int64(r, 0,
+    Z3_mk_int_sort(r))))
+  proc lit(s: string): RawZ3Ast =
+    keep(ctx.checkErr Z3_mk_numeral(r, s.cstring, intSort))
+  proc lit(v: int64): RawZ3Ast = keep(ctx.checkErr Z3_mk_int64(r, v, intSort))
+  proc pow2(w: int): RawZ3Ast =
+    if w < 63: lit(1'i64 shl w)
+    elif w == 63: lit("9223372036854775808")
+    else: lit("18446744073709551616")
+  proc lo(w: int): RawZ3Ast =
+    if w < 64: lit(-(1'i64 shl (w - 1))) else: lit(low(int64))
+  proc hi(w: int): RawZ3Ast =
+    if w < 64: lit((1'i64 shl (w - 1)) - 1) else: lit(high(int64))
+  template nary(f: untyped; args: seq[RawZ3Ast]): RawZ3Ast =
+    block:
+      var a2 = args
+      keep(ctx.checkErr f(r, cuint(a2.len),
+                          cast[ptr UncheckedArray[RawZ3Ast]](a2[0].addr)))
+  proc le(a, b: RawZ3Ast): RawZ3Ast = keep(ctx.checkErr Z3_mk_le(r, a, b))
+  proc lt(a, b: RawZ3Ast): RawZ3Ast = keep(ctx.checkErr Z3_mk_lt(r, a, b))
+  var side: seq[RawZ3Ast]
+  proc fresh(w: int): RawZ3Ast =
+    ## A fresh integer in the signed range of width `w`.
+    result = keep(ctx.checkErr Z3_mk_fresh_const(r, "__bvi_v", intSort))
+    side.add le(lo(w), result)
+    side.add le(result, hi(w))
+  proc wrapW(e: RawZ3Ast; w: int): RawZ3Ast =
+    ## `e` wrapped into the signed range of width `w`: `r == e - 2^w * q`,
+    ## and `q == 0` when `e` is in the range (a theorem: `r` and `e` both in
+    ## it differ by less than `2^w`).
+    result = fresh(w)
+    let q = keep(ctx.checkErr Z3_mk_fresh_const(r, "__bvi_q", intSort))
+    side.add keep(ctx.checkErr Z3_mk_eq(r, result,
+      nary(Z3_mk_sub, @[e, nary(Z3_mk_mul, @[pow2(w), q])])))
+    side.add keep(ctx.checkErr Z3_mk_implies(r,
+      nary(Z3_mk_and, @[le(lo(w), e), le(e, hi(w))]),
+      keep(ctx.checkErr Z3_mk_eq(r, q, lit(0)))))
+  proc unsignedOf(v: RawZ3Ast; w: int): RawZ3Ast =
+    keep(ctx.checkErr Z3_mk_ite(r, lt(v, lit(0)),
+                                nary(Z3_mk_add, @[v, pow2(w)]), v))
+  proc widthOf(t: RawZ3Ast): int =
+    let s = Z3_get_sort(r, t)
+    if Z3_get_sort_kind(r, s) != Z3_BV_SORT: return 0
+    int(Z3_get_bv_sort_size(r, s))
+  proc kindOf(t: RawZ3Ast): int =
+    # Not `-1`: that is what a kind the linked Z3 expands reads as
+    # (`bvIntFormKinds`), and a non-application (a numeral, a quantifier, a
+    # bound variable) must match no kind, or `scan` would open it as one.
+    if Z3_get_ast_kind(r, t) != Z3_APP_AST: return low(int)
+    ord(Z3_get_decl_kind(r, Z3_get_app_decl(r, Z3_to_app(r, t))))
+  proc argOf(t: RawZ3Ast; i: int): RawZ3Ast =
+    Z3_get_app_arg(r, Z3_to_app(r, t), cuint(i))
+  proc nArgs(t: RawZ3Ast): int =
+    int(Z3_get_app_num_args(r, Z3_to_app(r, t)))
+  proc isZero(t: RawZ3Ast): bool =
+    var u: uint64
+    Z3_get_ast_kind(r, t) == Z3_NUMERAL_AST and
+      Z3_get_numeral_uint64(r, t, addr u) and u == 0
+  proc addSide(t: RawZ3Ast): tuple[ok, pos: bool; sum: RawZ3Ast] =
+    ## `t` as the half of a signed `bvadd_no_overflow` (`pos`: both
+    ## operands positive gives a positive sum) or `bvadd_no_underflow`
+    ## (both negative gives a negative sum) Z3 builds it as:
+    ## `(=> (and (bvslt 0 x) (bvslt 0 y)) (bvslt 0 (bvadd x y)))`.
+    if kindOf(t) != K.implies: return
+    let c = argOf(t, 0)
+    let d = argOf(t, 1)
+    if kindOf(c) != K.andK or nArgs(c) != 2 or kindOf(d) != K.slt: return
+    let c0 = argOf(c, 0)
+    let c1 = argOf(c, 1)
+    if kindOf(c0) != K.slt or kindOf(c1) != K.slt: return
+    let pos = isZero(argOf(d, 0))
+    let sum = if pos: argOf(d, 1) else: argOf(d, 0)
+    if not (if pos: isZero(argOf(c0, 0)) and isZero(argOf(c1, 0))
+            else: isZero(argOf(d, 1)) and isZero(argOf(c0, 1)) and
+                  isZero(argOf(c1, 1))):
+      return
+    if kindOf(sum) != K.add or nArgs(sum) != 2: return
+    let x = if pos: argOf(c0, 1) else: argOf(c0, 0)
+    let y = if pos: argOf(c1, 1) else: argOf(c1, 0)
+    if astId(ctx, x) != astId(ctx, argOf(sum, 0)) or
+       astId(ctx, y) != astId(ctx, argOf(sum, 1)):
+      return
+    (true, pos, sum)
+  # The no-overflow facts the roots assert (each root's conjuncts): a
+  # `bvadd` or `bvmul` with both its sides asserted is the exact sum or
+  # product, unwrapped, wherever it occurs (the roots hold, so it does not
+  # wrap).
+  var addPos, addNeg, mulOv, mulUd: HashSet[int]
+  proc mulKey(x, y: RawZ3Ast): int =
+    astId(ctx, keep(ctx.checkErr Z3_mk_bvmul(r, x, y)))
+  proc scan(t: RawZ3Ast; pos: bool) =
+    let k = kindOf(t)
+    if k == K.notK: scan(argOf(t, 0), not pos)
+    elif pos and k == K.andK:
+      for i in 0 ..< nArgs(t): scan(argOf(t, i), true)
+    elif not pos and k == K.orK:
+      for i in 0 ..< nArgs(t): scan(argOf(t, i), false)
+    elif pos and k == K.smulNoOvfl: mulOv.incl mulKey(argOf(t, 0), argOf(t, 1))
+    elif pos and k == K.smulNoUdfl: mulUd.incl mulKey(argOf(t, 0), argOf(t, 1))
+    elif pos:
+      let a = addSide(t)
+      if a.ok:
+        if a.pos: addPos.incl astId(ctx, a.sum)
+        else: addNeg.incl astId(ctx, a.sum)
+  if exactFacts:
+    for root in roots: scan(root.raw, true)
+  var memo: Table[int, RawZ3Ast]
+  var vars: seq[tuple[bv, iv: Z3AnyAst]]
+  var budget = bvIntFormNodeBudget
+  var nonlinear = false
+  var usedFacts = false
+  proc tr(t: RawZ3Ast): RawZ3Ast =
+    ## `t` translated (a `Bool` stays a `Bool`, a bit-vector becomes its
+    ## signed value, an `Int` stays an `Int`), or a nil handle.
+    let id = astId(ctx, t)
+    if id in memo: return memo[id]
+    dec budget
+    if budget < 0: return default(RawZ3Ast)
+    chargeWalkerTerms(1)
+    let sk = Z3_get_sort_kind(r, Z3_get_sort(r, t))
+    if sk notin {Z3_BOOL_SORT, Z3_INT_SORT, Z3_BV_SORT}: return default(RawZ3Ast)
+    let w = widthOf(t)
+    if sk == Z3_BV_SORT and (w < 1 or w > 64): return default(RawZ3Ast)
+    let ak = Z3_get_ast_kind(r, t)
+    if ak == Z3_NUMERAL_AST:
+      if sk != Z3_BV_SORT:
+        memo[id] = t
+        return t
+      var u: uint64
+      if not Z3_get_numeral_uint64(r, t, addr u): return default(RawZ3Ast)
+      let v = if w >= 64: cast[int64](u)
+              elif u >= (1'u64 shl (w - 1)): int64(u) - (1'i64 shl w)
+              else: int64(u)
+      result = lit(v)
+      memo[id] = result
+      return
+    if ak != Z3_APP_AST: return default(RawZ3Ast)
+    let app = Z3_to_app(r, t)
+    let n = int(Z3_get_app_num_args(r, app))
+    let decl = Z3_get_app_decl(r, app)
+    let k = ord(Z3_get_decl_kind(r, decl))
+    proc arg(i: int): RawZ3Ast = Z3_get_app_arg(r, app, cuint(i))
+    var args: seq[RawZ3Ast]
+    if k == K.uninterp and n == 0:
+      result = (if sk == Z3_BV_SORT: fresh(w) else: t)
+      memo[id] = result
+      if sk == Z3_BV_SORT:
+        vars.add (bv: wrap[Z3AnyAst](ctx, t), iv: wrap[Z3AnyAst](ctx, result))
+      return
+    if k == K.uninterp: return default(RawZ3Ast)
+    for i in 0 ..< n:
+      let a = tr(arg(i))
+      if a.isNil: return default(RawZ3Ast)
+      args.add a
+    if k == K.trueK or k == K.falseK:
+      result = t
+    elif k == K.add or k == K.sub or k == K.mul:
+      if n < 1: return default(RawZ3Ast)
+      if k == K.mul:
+        var symbolic = 0
+        for i in 0 ..< n:
+          if Z3_get_ast_kind(r, arg(i)) != Z3_NUMERAL_AST: inc symbolic
+        if symbolic >= 2: nonlinear = true
+      let e = if n == 1: args[0]
+              elif k == K.add: nary(Z3_mk_add, args)
+              elif k == K.sub: nary(Z3_mk_sub, args)
+              else: nary(Z3_mk_mul, args)
+      let unwrapped =
+        if k == K.add: id in addPos and id in addNeg
+        elif k == K.mul and n == 2: id in mulOv and id in mulUd
+        else: false
+      if unwrapped: usedFacts = true
+      result = if unwrapped: e else: wrapW(e, w)
+    elif k == K.neg:
+      result = wrapW(keep(ctx.checkErr Z3_mk_unary_minus(r, args[0])), w)
+    elif k == K.slt: result = lt(args[0], args[1])
+    elif k == K.sle: result = le(args[0], args[1])
+    elif k == K.sgt: result = lt(args[1], args[0])
+    elif k == K.sge: result = le(args[1], args[0])
+    elif k == K.ult or k == K.ule or k == K.ugt or k == K.uge:
+      let aw = widthOf(arg(0))
+      let a = unsignedOf(args[0], aw)
+      let b = unsignedOf(args[1], aw)
+      result = if k == K.ult: lt(a, b) elif k == K.ule: le(a, b)
+               elif k == K.ugt: lt(b, a) else: le(b, a)
+    elif k == K.smulNoOvfl or k == K.smulNoUdfl or k == K.umulNoOvfl:
+      let aw = widthOf(arg(0))
+      if k == K.umulNoOvfl:
+        let p = nary(Z3_mk_mul, @[unsignedOf(args[0], aw), unsignedOf(args[1], aw)])
+        result = lt(p, pow2(aw))
+      else:
+        let p = nary(Z3_mk_mul, @[args[0], args[1]])
+        result = if k == K.smulNoOvfl: le(p, hi(aw)) else: le(lo(aw), p)
+    elif k == K.sext:
+      result = args[0]
+    elif k == K.zext or k == K.bv2nat:
+      result = unsignedOf(args[0], widthOf(arg(0)))
+    elif k == K.sbv2int:
+      result = args[0]
+    elif k == K.int2bv:
+      result = wrapW(args[0], w)
+    elif k == K.ite:
+      result = keep(ctx.checkErr Z3_mk_ite(r, args[0], args[1], args[2]))
+    elif k == K.eq or k == K.iff:
+      if n != 2: return default(RawZ3Ast)
+      result = keep(ctx.checkErr Z3_mk_eq(r, args[0], args[1]))
+    elif k == K.distinctK: result = nary(Z3_mk_distinct, args)
+    elif k == K.andK: result = nary(Z3_mk_and, args)
+    elif k == K.orK: result = nary(Z3_mk_or, args)
+    elif k == K.notK: result = keep(ctx.checkErr Z3_mk_not(r, args[0]))
+    elif k == K.implies:
+      let a = if exactFacts: addSide(t) else: (false, false, default(RawZ3Ast))
+      if a.ok:
+        # Exactly the sum's bound: two in-range operands both positive (or
+        # both negative) wrap to the other sign exactly when their sum
+        # leaves the range, and their sum cannot leave it otherwise.
+        let e = nary(Z3_mk_add, @[tr(argOf(a.sum, 0)), tr(argOf(a.sum, 1))])
+        let aw = widthOf(a.sum)
+        usedFacts = true
+        result = if a.pos: le(e, hi(aw)) else: le(lo(aw), e)
+      else:
+        result = keep(ctx.checkErr Z3_mk_implies(r, args[0], args[1]))
+    elif k == K.xorK: result = keep(ctx.checkErr Z3_mk_xor(r, args[0], args[1]))
+    elif k == K.iAdd: result = nary(Z3_mk_add, args)
+    elif k == K.iSub: result = nary(Z3_mk_sub, args)
+    elif k == K.iMul: result = nary(Z3_mk_mul, args)
+    elif k == K.iNeg: result = keep(ctx.checkErr Z3_mk_unary_minus(r, args[0]))
+    elif k == K.iLe: result = le(args[0], args[1])
+    elif k == K.iLt: result = lt(args[0], args[1])
+    elif k == K.iGe: result = le(args[1], args[0])
+    elif k == K.iGt: result = lt(args[1], args[0])
+    elif k == K.iDiv: result = keep(ctx.checkErr Z3_mk_div(r, args[0], args[1]))
+    elif k == K.iMod: result = keep(ctx.checkErr Z3_mk_mod(r, args[0], args[1]))
+    else: return default(RawZ3Ast)
+    memo[id] = result
+  var outs: seq[RawZ3Ast]
+  for root in roots:
+    let t = tr(root.raw)
+    if budget < 0: return
+    if not t.isNil: outs.add t
+  if not nonlinear or outs.len == 0: return
+  for t in outs & side: result.roots.add wrap[Z3Bool](ctx, t)
+  result.complete = outs.len == roots.len
+  result.vars = vars
+  result.usedFacts = usedFacts
+
+proc bvIntFormPins*(ctx: Z3Context; form: BvIntForm; s: Z3Solver): seq[Z3Bool] =
+  ## RFC-0016 CRH-10. Each bit-vector variable of `form` equal to the value
+  ## the model of `s` (a SAT check of `form.roots`, in a context of its own)
+  ## gives the integer that stands for it, as a numeral of its width;
+  ## nothing when a value is not a numeral.
+  let r = ctx.raw
+  let m = s.model()
+  for (bv, iv) in form.vars:
+    let v = m.eval(translate(wrap[Z3Int](ctx, iv.raw), s.ctx))
+    var n: int64
+    if not Z3_get_numeral_int64(v.ctx.raw, v.raw, addr n): return @[]
+    let srt = Z3_get_sort(r, bv.raw)
+    let w = int(Z3_get_bv_sort_size(r, srt))
+    let u = if w >= 64: cast[uint64](n)
+            else: cast[uint64](n) and ((1'u64 shl w) - 1)
+    let lit = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_unsigned_int64(r, u, srt))
+    result.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(r, bv.raw, lit.raw))
+
 proc byteDomainLeaves*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3String] =
   ## RFC-0005 S8cn. The string constants with a byte-domain constraint `x in
   ## (\x00..\xff)*` among `roots` (`allocateSym`'s `itString` arm).
@@ -5293,6 +5752,30 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
       let sAbs = ownContextSolver(ctx, cardFree, pre)
       if counted("cardFree", ownContextCheck(sAbs)) == zsUnsat:
         return (zsUnsat, sAbs, nil, "")
+  # RFC-0016 CRH-10: a query that multiplies two bit-vector terms is asked
+  # first over the integers (`bvIntForm`), each form under
+  # `bvIntFormRLimit`: its UNSAT is the query's own, and no multiplier is
+  # bit-blasted. The exact form comes first (the no-overflow facts the roots
+  # assert read as exact bounds, the sums and products they cover unwrapped:
+  # no quotient for nonlinear arithmetic to search), and only when a fact
+  # changed it; then the wrapped form. A model of a form, when every root
+  # was translated, pins each bit-vector variable, and the query itself is
+  # asked under the pins: the multipliers fold to numerals, and a SAT there
+  # is a model of the query.
+  for exactFacts in [true, false]:
+    let nia = bvIntForm(ctx, rootsIn, exactFacts)
+    if nia.roots.len > 0 and (nia.usedFacts or not exactFacts):
+      let pre = if rlimit == 0: bvIntFormRLimit else: min(rlimit, bvIntFormRLimit)
+      let sNia = ownContextSolver(ctx, nia.roots, pre)
+      let rNia = counted("bvIntForm", ownContextCheck(sNia))
+      if rNia == zsUnsat:
+        return (zsUnsat, sNia, nil, "")
+      if rNia == zsSat and nia.complete:
+        let pins = bvIntFormPins(ctx, nia, sNia)
+        if pins.len > 0:
+          let sPin = ownContextSolver(ctx, rootsIn & pins, pre)
+          if counted("bvIntFormPinned", ownContextCheck(sPin)) == zsSat:
+            return (zsSat, sPin, translate(sPin.model(), ctx), "")
   template plain(): untyped =
     let s = ownContextSolver(ctx, rootsIn, rlimit)
     let r = counted("plain", ownContextCheck(s))

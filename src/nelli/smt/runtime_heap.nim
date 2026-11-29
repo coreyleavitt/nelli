@@ -740,8 +740,8 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
     let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty), refSort,
                                 vl.multiCellCount(mgate.get))
     keepHeaps(p, cells)
-    let img = multiAxisImage(mgate.get, ty, result.mvAxes, multiTopAxis(ty),
-                             imageSelect(ctx, cells, refAst))
+    let img = multiTopsImage(mgate.get, ty, result.mvAxes,
+                           imageSelect(ctx, cells, refAst))
     if img.isSome: result.mvImage = img.get
 
 proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
@@ -2125,7 +2125,7 @@ proc tabNoDeletion(ctx: Z3Context; arr: Z3AnyAst; depth = 0): bool =
   case z3OpName(ctx, a.raw)
   of "store":
     let v = z3Arg(ctx, a.raw, 2)
-    if $simplify(wrap[Z3Bool](ctx, v.raw)) != "true": return false
+    if foldedBoolValue(wrap[Z3Bool](ctx, v.raw)) != Z3_L_TRUE: return false
     tabNoDeletion(ctx, z3Arg(ctx, a.raw, 0), depth + 1)
   of "ite":
     tabNoDeletion(ctx, z3Arg(ctx, a.raw, 1), depth + 1) and
@@ -2138,7 +2138,7 @@ proc sameTerm(ctx: Z3Context; w: WalkCtx; p: Path; a, b: Z3AnyAst): bool =
   ## (`loopArmInfeasible`, bounded; an undecided query is "not equal").
   if a.raw == b.raw: return true
   let eq = wrap[Z3Bool](ctx, checkedEq(ctx, a.raw, b.raw))
-  if $simplify(eq) == "true": return true
+  if foldedBoolValue(eq) == Z3_L_TRUE: return true
   loopArmInfeasible(ctx, p, not eq, w.settings)
 
 proc ptrHeapArmCond(ctx: Z3Context; p: Path; key: string; objAddr: Z3AnyAst):
@@ -3897,7 +3897,8 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
       else:
         var tagSel = mkBool(false)
         for t in tags:
-          tagSel = tagSel or variantDiscEq(val.mvAxes[axIx].disc[], int64(t))
+          tagSel = tagSel or armMembership(val.mvAxes[axIx].disc[],
+                                           val.mvAxes[axIx].armFields, @[t])
         inCond = if g.isSome: g.get and tagSel else: tagSel
       let outCond = not inCond
       if guardLiteral(outCond) == glFalse:
@@ -3985,7 +3986,8 @@ proc multiRefImageWrite(stmt: IRStmt; mv: IRType; axIx: int;
       let g = axisGate(val, axIx)
       var tagSel = mkBool(false)
       for t in tags:
-        tagSel = tagSel or variantDiscEq(val.mvAxes[axIx].disc[], int64(t))
+        tagSel = tagSel or armMembership(val.mvAxes[axIx].disc[],
+                                         val.mvAxes[axIx].armFields, @[t])
       let inCond = if g.isSome: g.get and tagSel else: tagSel
       let outCond = not inCond
       if guardLiteral(outCond) == glFalse:
@@ -4088,12 +4090,22 @@ proc multiRefDiscWrite(stmt: IRStmt; mv: IRType; axIx: int;
             "nested `case` with no byte image (fieldChecksOffLayout)")
           continue
         var anyTag = mkBool(false)
+        var explicitTags: seq[int]
+        for arm in axis.arms:
+          if not arm.isElse: explicitTags.add arm.tagOrdinal
         for arm in axis.arms:
           let t = int64(arm.tagOrdinal)
-          let ct = moved and variantDiscEq(valSV, t)
-          anyTag = anyTag or variantDiscEq(valSV, t)
+          # W-71f slice F: the `else` arm (key -1) takes every value of no
+          # explicit tag, and its new discriminator is the written value
+          var isTag = mkBool(true)
+          if arm.isElse:
+            for et in explicitTags: isTag = isTag and not variantDiscEq(valSV, int64(et))
+          else: isTag = variantDiscEq(valSV, t)
+          let ct = moved and isTag
+          anyTag = anyTag or isTag
           if guardLiteral(ct) == glFalse: continue
-          let newDisc = discConst(axis.discTy, t)
+          let newDisc = if arm.isElse: discFromRhs(valSV, oldDisc)
+                        else: discConst(axis.discTy, t)
           let mm = multiAxisMove(mv, val.mvAxes, axIx, int(t), newDisc,
                                  val.mvImage)
           var okCond = ct

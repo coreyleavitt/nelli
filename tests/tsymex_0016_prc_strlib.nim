@@ -192,9 +192,12 @@ suite "PRC-STRLIB: cmp on strings":
     check pinFind(cmpPrefix, tLabel("hit")).status == sxSat
     check pinFind(cmpHigh, tLabel("hit")).status == sxSat
     check pinFind(cmpHighDead, tLabel("hit")).status == sxUnsat
-  test "the magnitude, or a result kept in a variable, declines by the facet":
+  test "the magnitude declines by the facet":
     pinDecline(cmpValue, cmpCell, feUnsupportedOp, needle = render(cmpCell))
-    pinDecline(cmpLet, cmpCell, feUnsupportedOp, needle = render(cmpCell))
+  test "a result kept in a variable and read only for its sign is exact (W-36d)":
+    # it declined by the facet before: `tsymex_0016_w36d_stdrows` pins the
+    # sat and unsat twins; here the shape's verdict, judged natively
+    check pinFind(cmpLet, tLabel("hit")).status == sxSat
 
 # ---- binarySearch -----------------------------------------------------------
 proc bsHit(x: int) =

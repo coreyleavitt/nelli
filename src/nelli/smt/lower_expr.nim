@@ -1516,7 +1516,7 @@ proc uninitReadCond*(seqSV: SymVal; idx: Z3Int): Option[Z3Bool] =
   if not sc.mentionsUninitBase(seqSV.seqDataRaw.raw): # [placeholder-audited]
     return none(Z3Bool)
   let u = sc.uninitAt(seqSV.seqDataRaw.raw, idx) # [placeholder-audited]
-  if $simplify(u) == "false": none(Z3Bool) else: some(u)
+  if foldedBoolValue(u) == Z3_L_FALSE: none(Z3Bool) else: some(u)
 
 proc svMentionsUninit*(sv: SymVal): bool
 
@@ -2368,7 +2368,8 @@ proc arraySelect*(elems: seq[SymVal]; idx: SymVal; lo: int64): SymVal =
   for k in 0 ..< elems.len:
     let v = lo + int64(k)
     if v < mn or v > mx: continue
-    if $simplify(symEq(idx, coerceIntLit(idx, v))) == "true": return elems[k]
+    if foldedBoolValue(symEq(idx, coerceIntLit(idx, v))) == Z3_L_TRUE:
+      return elems[k]
   result = elems[0]
   for k in 1 ..< elems.len:
     let v = lo + int64(k)
@@ -2395,9 +2396,9 @@ proc arrayStore*(elems: seq[SymVal]; idx: SymVal; lo: int64;
       # RFC-0005 S8ar: a position the index folds to (or away from) takes
       # the value (or keeps its own) with no merge -- see `arraySelect`.
       let eq = symEq(idx, coerceIntLit(idx, v))
-      case $simplify(eq)
-      of "true": result.add val
-      of "false": result.add elems[k]
+      case foldedBoolValue(eq)
+      of Z3_L_TRUE: result.add val
+      of Z3_L_FALSE: result.add elems[k]
       else: result.add iteSV(eq, val, elems[k])
 
 # Width-uniform BV arithmetic. Both operands must be the same width.
@@ -4707,18 +4708,31 @@ proc discFromImage*(lay: vl.MultiLayout; ty: IRType; nj: int;
   of vl.pkEnum:
     let d = bitsPlace(raw, dp, none((vl.Place, SymVal)))
     if d.isNone: return
+    # one of the enum's tags: an explicit arm's, or, with an `else` arm (its
+    # key -1 is no value), any other of the domain (W-71f slice F)
     var inR: Z3Bool
     var seeded = false
+    var hasElse = false
     for arm in ty.mvAxes[nj].arms:
+      if arm.isElse: hasElse = true; continue
       let c = variantDiscEq(d.get, int64(arm.tagOrdinal))
       inR = (if seeded: inR or c else: c)
       seeded = true
+    if hasElse:
+      if ty.mvAxes[nj].discTags.len == 0: return
+      for dt in ty.mvAxes[nj].discTags:
+        let c = variantDiscEq(d.get, int64(dt.ord))
+        inR = (if seeded: inR or c else: c)
+        seeded = true
     if not seeded: return
     some((d.get, inR))
   of vl.pkBool:
     let one = raw == mkBitVec[64](1'i64)
     some((ofBool(one), one or (raw == mkBitVec[64](0'i64))))
   else: none((SymVal, Z3Bool))
+
+const allArmsTag = low(int)
+  ## `axisFromImage`'s `only` for every arm of the axis (-1 is the `else` arm's).
 
 proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym];
                    ax: int; only: int; img: seq[Z3BitVec[64]];
@@ -4729,7 +4743,7 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
   ## under it takes its discriminator from the bytes too. False when a place
   ## is not a value of its bytes (a bool, a restricted range).
   var tags: seq[int]
-  if only >= 0: tags.add only
+  if only != allArmsTag: tags.add only
   else:
     for arm in ty.mvAxes[ax].arms: tags.add arm.tagOrdinal
   for tag in tags:
@@ -4740,8 +4754,9 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
     # W-71f slice C: an arm the axis's discriminator is literally not (and so
     # nothing under it) is read by no access until a write moves it, which
     # reads it again from the bytes: it observes no unwritten byte.
-    let tagLive = live and (only >= 0 or
-      guardLiteral(variantDiscEq(axes[ax].disc[], int64(tag))) != glFalse)
+    let tagLive = live and (only != allArmsTag or
+      guardLiteral(armMembership(axes[ax].disc[], axes[ax].armFields,
+                                 @[tag])) != glFalse)
     for j, p in places:
       let v = bitsPlace(imgReadDef(img, p.off - lay.unionOff, p.size), p,
                         none((vl.Place, SymVal)))
@@ -4766,9 +4781,11 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
       # a nested part's own range matters only when `tag`'s branch is the one
       # selected, which the caller's `only` or the disjunction of arms below
       # fixes: here `tag` is selected exactly when `ax`'s disc says so
-      conds.add (if only >= 0: inR
-                 else: (not variantDiscEq(axes[ax].disc[], int64(tag))) or inR)
-      if not axisFromImage(lay, ty, axes, nj, -1, img, conds, leaf, tagLive):
+      conds.add (if only != allArmsTag: inR
+                 else: (not armMembership(axes[ax].disc[], axes[ax].armFields,
+                                          @[tag])) or inR)
+      if not axisFromImage(lay, ty, axes, nj, allArmsTag, img, conds, leaf,
+                           tagLive):
         return false
   true
 
@@ -4842,7 +4859,7 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
   # (indeterminate: the constructor does not zero what it names whole).
   let gate = multiImageGate(ty)
   if gate.isSome:
-    let img = multiAxisImage(gate.get, ty, axes, multiTopAxis(ty),
+    let img = multiTopsImage(gate.get, ty, axes,
                              (if e.mvlZeroFilled: multiZeroImage(gate.get)
                               else: multiUnwrittenImage(gate.get)))
     if img.isSome: result.mvImage = img.get
@@ -4902,7 +4919,8 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
                 if nv.isNone: continue
                 if active.isNone:
                   let g = axisGate(recv, bi)
-                  let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
+                  let sel = armMembership(recv.mvAxes[bi].disc[],
+                                          recv.mvAxes[bi].armFields, @[btag])
                   active = some(if g.isSome: g.get and sel else: sel)
                 result.mvAxes[bi].armFields[btag][j] =
                   iteSV(active.get, nv.get,
@@ -5070,6 +5088,13 @@ proc entryValueOf*(name: string): SymVal =
     globalEntryVals[name] =
       allocateSym(g.ty, "__glEntry_" & displayName(name), facts)
     for f in facts: globalEntryFacts.add f
+    if g.nonNil and globalEntryVals[name].kind in {svRef, svPtr}:
+      # RFC-0016 PRC-15e. A `let g = new(P)`: the binding holds the one cell
+      # module init allocated, never nil. Its fields stay free.
+      let sv = globalEntryVals[name]
+      let addrAst = (if sv.kind == svRef: sv.refAst else: sv.ptrAst)
+      globalEntryFacts.add(not wrap[Z3Bool](ctx,
+        checkedEq(ctx, addrAst.raw, refNilAst(sv).raw)))
     block:   # RFC-0016 INT-82: a global's entry value is entry state
       var acc: seq[RawZ3Ast]
       svAsts(globalEntryVals[name], acc)
@@ -6031,7 +6056,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # Otherwise the in-bounds side declines, as `iekSeqAdd`'s S8bl arm.
       # `lower` cannot query the solver (`unbackedElemSurvivor`), so empty
       # is decided on the length term itself.
-      if $simplify(lenZi) == "0": return recv
+      if foldedIsZero(lenZi): return recv
       let declineMsg = "iekSeqDel: an element removed from a seq of " &
         $recv.seqElemTy & ", an element type the model does not back " &
         "(seNestedSeqUnsupported)"

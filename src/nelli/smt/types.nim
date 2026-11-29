@@ -436,6 +436,10 @@ type
       discard
     of itSeq:
       seqElemTy*: IRType
+      seqDeque*: bool
+        ## RFC-0016 PRC-42c. True for `deques.Deque[T]`: the elements front
+        ## to back, as a seq holds them (`addFirst` is an insert at 0). Part
+        ## of the type's identity (equality, key); default false.
       seqUnsupportedFieldReason*: string
         ## Round-6 Bug #2 (scoped decline). "" (the default) for an ordinary
         ## `itSeq` — set by `dsl_typebridge.tUnsupportedFieldSeq` for a
@@ -1974,6 +1978,10 @@ type
       slLoc*:     string         ## siteLoc idiom, for the walk-time decline.
       slFresh*:   bool           ## RFC-0005 S8cl: `newString`: the result is
                                  ## a new allocation, memory of its own.
+      slUninit*:  bool           ## RFC-0005 S8cl (walker 605):
+                                 ## `newStringUninit`: length `slLen`, bytes
+                                 ## Nim leaves unspecified (a fresh string,
+                                 ## the path tainted `feUnsupportedOpHavoc`).
     of isUnsafeCast:
       ucReason*: string          ## Phase 15 R11: which unsafe pointer-materialisation
                                  ## pattern was routed (`"cast[ptr T]"`, `"addr"`).
@@ -2065,6 +2073,11 @@ type
                        ## a `var` (other code may have written it) and for
                        ## a `let` with any other initialiser (one value per
                        ## run, unknown): the entry value is then free.
+    nonNil*: bool      ## RFC-0016 PRC-15e. A `let` `ref`/`ptr` initialised by
+                       ## an allocation (`new(P)`, `P(a: 3)`, `create(P)`):
+                       ## the binding is immutable and module init made it
+                       ## point at one cell, so it is never nil; the cell's
+                       ## fields stay free (code may have written them).
     hiddenRoute*: string
                        ## RFC-0005 S8cs. Why a store the walk does not see may
                        ## reach this global (`symexGlobalRoutes`); "" when
@@ -2476,6 +2489,10 @@ type
     site*:    string   ## the op's anchor, as the halt names it
     witness*: T
 
+  EntryApply* = tuple[apply, restore: proc () {.closure.}]
+    ## RFC-0016 PRC-15c. See `SymexResult.entryApply`: `apply` sets the
+    ## globals (remembering what they held), `restore` puts them back.
+
   SymexResult*[T] = object
     abstractions*: AbstractionLog
     obligations*:  ObligationLog
@@ -2526,6 +2543,12 @@ type
       ## `maxUndefinedFindings`, like `diagnostics`). Each rhymes with
       ## `FindingUndefined` on `SymexFinding`. A halt under another target
       ## names `tUndefined` as the next query.
+    entryApply*: EntryApply
+      ## RFC-0016 PRC-15c. Sets each `ref`/`ptr` global the witness chose an
+      ## entry value for (nil, or a cell with the witnessed fields) and returns
+      ## the closure that puts them back; nil when the run read no such global.
+      ## The native judge (`pinFind`) runs the witness under it, as the replay
+      ## child does.
     case status*: SymexStatusKind
     of sxSat:
       witness*: T
@@ -3468,6 +3491,10 @@ proc tPtr*(pointeeTy: IRType): IRType =
 proc tSeq*(elemTy: IRType): IRType =
   IRType(kind: itSeq, seqElemTy: elemTy)
 
+proc tDeque*(elemTy: IRType): IRType =
+  ## RFC-0016 PRC-42c. `deques.Deque[T]`: a seq of the elements front to back.
+  IRType(kind: itSeq, seqElemTy: elemTy, seqDeque: true)
+
 proc tUnsupportedFieldSeq*(elemTy: IRType, reason: string,
                             kind: SymexErrorKind = seNestedSeqUnsupported): IRType =
   ## Round-6 Bug #2 (scoped decline) — see the doc block beside
@@ -4082,9 +4109,10 @@ proc isRenderableTableTy*(keyTy, valTy: IRType): bool =
   if not isBackedTableTy(keyTy, valTy): return false
   case valTy.kind
   of itSeq:
-    valTy.seqElemTy.kind in {itInt, itFloat32, itFloat64, itBool, itString} or
+    not valTy.seqDeque and
+    (valTy.seqElemTy.kind in {itInt, itFloat32, itFloat64, itBool, itString} or
       # RFC-0005 S8bc: a seq of a tree element (`readSeqAs`).
-      (isTreeSeqElemTy(valTy.seqElemTy) and isRenderableWitnessTy(valTy))
+      (isTreeSeqElemTy(valTy.seqElemTy) and isRenderableWitnessTy(valTy)))
   of itTable: valTy.tabFlavor == tfPlain and
     isRenderableTableTy(valTy.tabKeyTy, valTy.tabValTy)
   # RFC-0016 PRC-HEAPB (W-44): the pointees of the addresses a table holds
@@ -4093,6 +4121,15 @@ proc isRenderableTableTy*(keyTy, valTy: IRType): bool =
   # RFC-0005 S8bz (item 2): an aggregate value, part by part.
   of itTuple, itArray, itVariant, itMultiVariant: isRenderableWitnessTy(valTy)
   else: true
+
+proc isRenderableFlavoredParamTy*(ty: IRType): bool =
+  ## RFC-0016 PRC-42d. A top-level `OrderedTable[K, V]` parameter whose
+  ## entries render as a `Table`'s do (`readOrderedTableAs`). Not for a
+  ## nested position (a table inside an object's field is read by
+  ## `readCellField`, which has no such arm). RFC-0016 PRC-42e: a `CountTable`
+  ## too (`readCountTableAs`).
+  ty.kind == itTable and ty.tabFlavor in {tfOrdered, tfCount} and
+    isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)
 
 proc isRenderableSetElemTy*(elemTy: IRType): bool =
   ## Mirrors exactly the shape `emitTyAndReader`'s `itSet` arm can render:
@@ -4230,6 +4267,9 @@ proc isRenderableWitnessTy*(ty: IRType): bool =
     # `itSeq` arm dispatches on (`seqWitnessReader`). A placeholder reads no
     # content, and its element TYPE is always rendered (a reader no witness
     # reaches is never emitted), so it is renderable whatever its element.
+    # RFC-0016 PRC-42c: a `Deque` has private fields (a ring buffer), so its
+    # witness is not rendered: a Deque parameter declines.
+    if ty.seqDeque: return false
     case seqWitnessReader(ty)
     of swrPlaceholder: true
     # A `ref` element is a position, and the reader builds its pointee's
@@ -4428,7 +4468,7 @@ proc `==`*(a, b: IRType): bool =
       if a.fieldNames[i] != b.fieldNames[i]: return false
     true
   of itArray: a.size == b.size and a.elemTy == b.elemTy
-  of itSeq:   a.seqElemTy == b.seqElemTy
+  of itSeq:   a.seqElemTy == b.seqElemTy and a.seqDeque == b.seqDeque
   of itTable: a.tabKeyTy == b.tabKeyTy and a.tabValTy == b.tabValTy and
     a.tabFlavor == b.tabFlavor
   of itSet:   a.setElemTy == b.setElemTy
@@ -4510,7 +4550,7 @@ proc `$`*(t: IRType): string =
   of itString:
     "string"
   of itSeq:
-    "seq[" & $t.seqElemTy & "]"
+    (if t.seqDeque: "Deque[" else: "seq[") & $t.seqElemTy & "]"
   of itTable:
     case t.tabFlavor
     of tfPlain:   "Table[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"
@@ -4764,10 +4804,26 @@ proc mkOpaqueCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
          opaqueUndefinedFixed: scan.fixedUndefinedKinds,   # RFC-0016 W3-z R7
          opaqueUndefinedVia: scan.viaKeys)
 
+proc noEntryApply*(): EntryApply = discard
+  ## RFC-0016 PRC-15c. No global to set.
+
+proc entryGlobalParamName*(irName: string): string =
+  ## RFC-0016 PRC-15c. The witness position a `ref`/`ptr` global's entry value
+  ## is rendered under (a parameter's name, for the heap snapshot): the IR
+  ## name with every character that is no letter or digit escaped as `_xx`
+  ## (so `.` and `:` of `__gl:<module>.<x>` never read as a path step).
+  result = "nelliEntry_"
+  for c in irName:
+    if c in {'a'..'z', 'A'..'Z', '0'..'9'}: result.add c
+    else:
+      result.add '_'
+      result.add "0123456789abcdef"[ord(c) shr 4]
+      result.add "0123456789abcdef"[ord(c) and 15]
+
 proc mkIRGlobal*(name: string, ty: IRType, isVar: bool,
-                 init: IRExpr): IRGlobal =
+                 init: IRExpr, nonNil = false): IRGlobal =
   ## RFC-0005 S8as. See `IRGlobal`.
-  IRGlobal(name: name, ty: ty, isVar: isVar, init: init)
+  IRGlobal(name: name, ty: ty, isVar: isVar, init: init, nonNil: nonNil)
 
 const
   routeAnyStore* = "!routeAnyStore"
@@ -4951,10 +5007,11 @@ proc mkTabKeysStmt*(retName: string, recv: IRExpr, keyTy: IRType,
          tkLoc: loc)
 
 proc mkSetLenStmt*(retName: string, base, newLen: IRExpr, ty: IRType,
-                   loc: string = ""; fresh = false): IRStmt =
+                   loc: string = ""; fresh = false;
+                   uninit = false): IRStmt =
   ## RFC-0005 S8bl (item 1). `retName := setLen(base, newLen)`.
   IRStmt(kind: isSetLen, slRetName: retName, slBase: base, slLen: newLen,
-         slTy: ty, slLoc: loc, slFresh: fresh)
+         slTy: ty, slLoc: loc, slFresh: fresh, slUninit: uninit)
 
 proc mkAssert*(cond: IRExpr): IRStmt =
   IRStmt(kind: isAssert, acond: cond)

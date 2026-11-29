@@ -294,7 +294,8 @@ const explicitRows: seq[StdlibRow] = @[
   (key: "tables.OrderedTable", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
     {ssType},
     "`OrderedTable[K, V]` is the `Table` map (`itTable`, flavor " &
-    "`tfOrdered`); insertion order (iteration, `$`, `==`) is not modelled",
+    "`tfOrdered`); insertion order (iteration, `$`, `==`) is not modelled; a " &
+    "top-level parameter's witness is rendered (PRC-42d)",
     elsewhere = some(feUnsupportedParamType))),
   (key: "tables.CountTable", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
     {ssType},
@@ -303,8 +304,21 @@ const explicitRows: seq[StdlibRow] = @[
     "store, or remove at 0; `largest`, `smallest` (slot-order tie-break), " &
     "`sort`, `merge`, `$` and `==` are not modelled",
     elsewhere = some(feUnsupportedParamType))),
-  declinedType("deques.Deque",
-    "a stdlib generic object: its ring buffer is not modelled"),
+  # RFC-0016 PRC-42c. A `Deque[T]` is the seq of its elements front to back
+  # (`seqDeque`): `addLast` is an add, `addFirst` an insert at 0, `popFirst`
+  # reads index 0 and removes it, `popLast` is a pop; an empty one raises
+  # `IndexDefect`. Its ring buffer (`head`, `tail`, the power-of-two
+  # capacity) is not observable from the API, so it is not modelled; a
+  # Deque PARAMETER declines (its witness is not rendered).
+  (key: "deques.Deque", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
+    {ssType},
+    "`Deque[T]` is the seq of its elements front to back: `addFirst`, " &
+    "`addLast`, `popFirst`, `popLast`, `peekFirst`, `peekLast`, `[]`, " &
+    "`[]=`, `len`, `==`, `clear` and a `for` are exact, and (PRC-42d) `in` " &
+    "(int, bool, string elements), `$` (int, bool elements), `toDeque` of an " &
+    "array literal and `shrink` of literal counts; `hash`, `mitems` and a " &
+    "parameter are not modelled",
+    elsewhere = some(feUnsupportedParamType))),
 
   # W3-z P3b / P15 / P17. The system counting iterators are keyed
   # `<name>/iterator` (P3). Over an `int`-like counter, and over an `uint`,

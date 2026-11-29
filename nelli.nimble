@@ -1944,6 +1944,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_iter_b",
             "tsymex_0016_iter_exc",
             "tsymex_0016_w40b_iterval",
+            "tsymex_0016_w40d_iterescape",
             "tsymex_0016_danger",
             "tsymex_0016_boundoff",
             "tsymex_0016_objoff",
@@ -2007,6 +2008,12 @@ task test, "Run the test suite":
             # RFC-0016 K2-0: the probe batch (SND-13, CRH-06, CRH-08, CRH-09, INT-11, INT-12, INT-22, PND-13, W-19b, W-19c, W-22, W-24).
             "tsymex_0016_k20_probes",
             "tsymex_0016_k20_probes_child",
+            # RFC-0016 CRH-09: the harvested crash and hang items (HRV-46, HRV-48 to HRV-50).
+            "tsymex_0016_crh09_harvest",
+            # RFC-0016 CRH-10: the integer form of a nonlinear bit-vector query (bvIntForm), op by op and against native.
+            "tsymex_0016_crh10_bvintform",
+            # RFC-0016 CRH-11: a call in the index of an assignment target is evaluated once, in order (a[abs(x) mod 4] = v, a[f(x)][g(x)] = v, inc / += through one).
+            "tsymex_0016_crh11_indexcall",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).
             "tsymex_0016_w1b_localpragma",
             # RFC-0016 PRAGMA-1: one pin per pragma-axis cell the allowlist held.
@@ -2093,8 +2100,14 @@ task test, "Run the test suite":
             "tsymex_0016_prc_stdrows_a",
             "tsymex_0016_prc_stdrows_b",
             "tsymex_0016_w36c_stdrows",
+            "tsymex_0016_w36d_stdrows",
             "tsymex_0016_prc_gen_a",
             "tsymex_0016_prc42b_ctr",
+            "tsymex_0016_prc42c_deque",
+            "tsymex_0016_prc42d_containers",
+            "tsymex_0016_prc42e_counttable",
+            "tsymex_0016_hrv81_shapes",
+            "tsymex_0016_hrv81b_rest",
             "tsymex_0016_prc_call1",
             "tsymex_0016_prc_call3",
             "tsymex_0016_prc_call4",
@@ -2103,12 +2116,15 @@ task test, "Run the test suite":
             "tsymex_0016_prc_call7",
             "tsymex_0016_prc_call8",
             "tsymex_0016_prc_call9",
+            "tsymex_0016_prc52f_procarg",
             # RFC-0016 PRC-05: S8cn's declines, triaged; a read-only reach by name.
             "tsymex_0016_prc05_s8cn",
             "tsymex_0016_prc05k_clearpop",
             "tsymex_0016_prc05a_lent",
             "tsymex_0016_prc05_cg",
             "tsymex_0016_prc05_g",
+            # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.
+            "tsymex_0016_snd12_galias_cursor",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.
             "tsymex_0016_alias_var",
             # RFC-0016 NEGZERO (W-37b): the sign of a float zero across a call.
@@ -2127,8 +2143,12 @@ task test, "Run the test suite":
             "tsymex_0016_prc_nestvar_f",
             # RFC-0016 PRC-NESTVAR part g (W-71f slice E): the out-of-arm field store and the branch-changing discriminator write through a ref to a nested case, through the cell's byte image.
             "tsymex_0016_prc_nestvar_g",
+            # RFC-0016 PRC-NESTVAR part h (W-71f slice F): an `else` arm in the byte image, and a same-branch write of a nested discriminator through a ref.
+            "tsymex_0016_prc_nestvar_h",
             # RFC-0016 PRC-53: a bool or checked range field of the new arm of an unchecked discriminator write, over the old arm's bytes.
             "tsymex_0016_prc53_overlay",
+            "tsymex_0016_prc53b_overlay",
+            "tsymex_0016_prc53c_overlay",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",
@@ -2137,6 +2157,13 @@ task test, "Run the test suite":
             "tsymex_0016_prc_heapa2",
             # RFC-0016 PRC-15b: the entry value of a module-level ref/ptr global.
             "tsymex_0016_prc15b_refglobal",
+            "tsymex_0016_prc15c_globalentry",
+            # RFC-0016 PRC-15d: a ref/ptr global with an initialiser.
+            "tsymex_0016_prc15d_globalinit",
+            # RFC-0016 PRC-15e: a `let` ref/ptr global bound to an allocation.
+            "tsymex_0016_prc15e_letnew",
+            # RFC-0016 PRC-03: a witness ptr aimed at a global (S8cr's three holes).
+            "tsymex_0016_prc03_ptrglobal",
             # RFC-0016 PRC-HEAPB (W-42, W-44, W-45, W-46): Table of ref values, `of` on a value object, sets by value.
             "tsymex_0016_prc_heapb",
             "tsymex_0016_prc_strview",
@@ -2362,6 +2389,8 @@ task test, "Run the test suite":
             "tsymex_0016_int88_crossptralias",
             # RFC-0016 INT-90: two exact-layout views of one address agree byte-wise; a store at one sort is read at the other.
             "tsymex_0016_int90_crosssortheap",
+            # RFC-0016 INT-18: an explicit =dup / =sink call is exact (S8cb probe p7).
+            "tsymex_0016_int18_sortn3",
             # RFC-0016 INT-90: every write of a path's heaps goes through heapPut (a shared view's leaf is spliced or desyncs the path).
             "tsymex_0016_int90_heapput_audit",
             # RFC-0016 INT-93: a local's address is an object of its own (distinct from other locals and the entry state; its fields and elements at their offsets).

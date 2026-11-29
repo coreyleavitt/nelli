@@ -231,7 +231,15 @@ suite "RFC-0005 S8cp (2): a plain object":
   test "changing the branch: the tag and plain field are exact":
     verdict(changesBranch, tLabel("dead"), sxUnsat)
   test "the other arm over the same bytes (was a false sxRaised)":
-    verdict(readsOtherArm, tLabel("same"), sxSat)
+    # PRC-53b: on cpp the old member stays active, so the read through the
+    # new arm is undefined (`ubInactiveVariantField`) and the path ends there.
+    when defined(cpp):
+      let r = symexFind(readsOtherArm, tLabel("same"))
+      checkpoint $r.status & " " & show(r.errors)
+      check r.status != sxSat
+      check not (r.status == sxUnsat and r.trusted)
+    else:
+      verdict(readsOtherArm, tLabel("same"), sxSat)
   test "the other arm differing (was a false sxRaised, main a false sxSat; PRC-37: c is exact)":
     # The bytes are the old arm's, so `diff` is never reached (the native run
     # above); cpp has no image and declines.
@@ -261,7 +269,12 @@ suite "RFC-0005 S8cp (2): a plain object":
     verdict(multiAxis, tFieldDefect(), sxUnsat)
     verdict(multiAxis, tLabel("live"), sxSat)
     verdict(multiAxis, tLabel("dead"), sxUnsat)
-    verdict(multiAxis, tLabel("diff"), sxUnknown)
+    # PRC-53c: on c each case part is its own union, so `ay` reads `ax`'s
+    # bytes and `diff` is unreachable; cpp keeps the decline (PRC-53d).
+    when defined(cpp):
+      verdict(multiAxis, tLabel("diff"), sxUnknown)
+    else:
+      verdict(multiAxis, tLabel("diff"), sxUnsat)
   test "a global":
     verdict(onGlobal, tFieldDefect(), sxUnsat)
     verdict(onGlobal, tLabel("live"), sxSat)

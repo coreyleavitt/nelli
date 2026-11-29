@@ -305,12 +305,14 @@ suite "PRC-HEAPA part 1: a typed raw-heap allocation is a zeroed cell":
     check pinExact(g7, objCell, target = tRaisedExn("FieldDefect"), domain = idom).status == sxRaised
     check pinExact(g8, objCell, domain = idom).status == sxSat
     check pinExact(g9, objCell, target = tRaisedExn("FieldDefect"), domain = idom).status == sxRaised
-  test "a hit through the entry value of a global reaching a heap cell is not trusted":
-    ## PRC-15b: the entry value is modelled (`tsymex_0016_prc15b_refglobal`),
-    ## the read taints the path `feGlobalHavoc`; a hit that needs the global
-    ## set is not one the compiled program reaches (PRC-15c).
-    pinDecline(e1, objCell, feGlobalHavoc)
-    pinDecline(e2, objCell, feGlobalHavoc)
+  test "a hit through the entry value of a global reaching a heap cell is exact":
+    ## PRC-15b modelled the entry value (`feGlobalHavoc`); PRC-15c has the
+    ## witness set the global, so the replay and the native judge reach the
+    ## hit (`tsymex_0016_prc15c_globalentry`).
+    for r in [pinFind(e1, tLabel("hit"), pinSettingsConst),
+              pinFind(e2, tLabel("hit"), pinSettingsConst)]:
+      check r.status == sxSat
+      check r.trusted
   test "PRC-17: alloc0 behind a cast is zeroed":
     check pinExact(a1, ptrCell, domain = idom).status == sxSat
     check pinExact(a2, ptrCell, domain = idom).status == sxSat

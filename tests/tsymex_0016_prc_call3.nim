@@ -208,15 +208,21 @@ when not defined(cpp):
       check not r.trusted
     test "a bool over the bytes: exact where they are 0 or 1 (PRC-53)":
       discard pinExact(sBool, uk, domain = sampled([0'u8, 1, 2, 255]))
-    test "a type with a hook resets: the decline stays":
-      pinDecline(sHooked, uk, feUncheckedDiscBytes)
+    test "a type with a hook resets: the new arm is zero (PRC-53b, exact)":
+      discard pinExact(sHooked, uk)
     test "a packed object is declined where its local is declared":
       pinDecline(sPacked, uk, feUnsupportedOp, needle = "packed")
 else:
   suite "RFC-0016 PRC-37: the other arm's bytes after an unchecked discriminator write (cpp)":
-    test "no byte image on cpp: the new arm keeps the decline":
-      pinDecline(sSame, uk, feUncheckedDiscBytes)
-      pinDecline(sHooked, uk, feUncheckedDiscBytes)
+    test "cpp: a read through the new arm is undefined, a hooked type zeroes it (PRC-53b)":
+      # C++ leaves a union member other than the last written undefined, so
+      # the read is decided `ubInactiveVariantField`, never a trusted unsat.
+      let r = symexFind(sSame, tLabel("hit"))
+      checkpoint $r.status & " " & show(r.errors)
+      check r.status != sxSat
+      check not (r.status == sxUnsat and r.trusted)
+      check symexFind(sSame, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+      discard pinExact(sHooked, uk)
 
 suite "RFC-0016 PRC-37: the walker version":
   test "a version floor":

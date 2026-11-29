@@ -100,10 +100,6 @@ suite "PRC-52e":
       check pinFind(outerRoot, tLabel("hit")).status == sxSat
       check pinFind(outerRootD, tLabel("hit")).status == sxUnsat
     test "declines by name":
-      pinDecline(viaLam, varRetCell, feUnsupportedOp,
-                 needle = "not a top-level routine")
-      pinDecline(viaLocal, varRetCell, feUnsupportedOp,
-                 needle = "not a top-level routine")
       pinDecline(viaCaller, varRetCell, feUnsupportedOp,
                  needle = "not a top-level routine")
       pinDecline(viaParam, varRetCell, feUnsupportedOp,

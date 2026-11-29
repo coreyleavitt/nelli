@@ -80,24 +80,27 @@ suite "PRC-15b: the entry value of a ref/ptr global":
   test "a write replaces the entry value":
     check pinFind(w1, tLabel("hit"), pinSettingsConst).status == sxUnsat
     check pinFind(w2, tLabel("hit"), pinSettingsConst).status == sxSat
-  test "a hit that needs the entry value set is replay-checked, never trusted":
+  test "a hit that needs the entry value set is exact (PRC-15c)":
+    ## The witness sets the global (`tsymex_0016_prc15c_globalentry`).
     let r = pinFind(e1, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
-    check r.status == sxUnknown
-    check not r.trusted
+    check r.status == sxSat
+    check r.trusted
   test "a global and a parameter may hold one cell":
     let r1 = symexFind(al1, tLabel("hit"), pinSettingsConst)
     checkpoint show(r1.errors)
     check r1.status == sxUnsat
     let r2 = symexFind(al2, tLabel("hit"), pinSettingsConst)
     checkpoint show(r2.errors)
-    check r2.status != sxUnsat
-    check not r2.trusted
+    check r2.status == sxSat    # PRC-15c: the witness sets the global
+    check r2.trusted
   test "a `let` ref global: a hit its value allows is replay-checked":
     check pinFind(l1, tLabel("hit"), pinSettingsConst).status == sxSat
     check pinFind(l3, tLabel("hit"), pinSettingsConst).status == sxSat
-  test "a `let` ref global: a hit the program never reaches is not trusted":
-    ## The `nil` initialiser is not read as a literal (PRC-15c): the walk
-    ## holds any entry value, so the hit is a candidate no run confirms.
-    pinDecline(l2, objCell, feGlobalHavoc)
-    pinDecline(l4, objCell, feGlobalHavoc)
+  test "a `let` ref global: a hit the program never reaches":
+    ## PRC-15d: the `nil` initialiser is a literal, so `gLNil` holds nil
+    ## whenever the property runs, and a hit needing it non-nil is unsat.
+    ## `new(P)` is computed, but the binding is immutable and module init
+    ## allocated its cell, so it is never nil (PRC-15e): unsat too.
+    check pinFind(l2, tLabel("hit"), pinSettingsConst).status == sxUnsat
+    check pinFind(l4, tLabel("hit"), pinSettingsConst).status == sxUnsat

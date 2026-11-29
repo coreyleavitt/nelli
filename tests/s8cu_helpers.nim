@@ -14,6 +14,9 @@ from nelli/smt/errorkind import UbKind
 from nelli/smt/types import undefinedKinds, `$`
 import nelli/smt/buildprofile
 import ./probe_build
+from nelli/smt/dsl_parser import calleeOuterSyms   ## RFC-0016 PRC-03
+from nelli/smt/scoped_names import isModuleGlobal, globalIRName
+from nelli/smt/runtime import ptrAimsAt
 import ./k9d_regex
 export admission, probe_build, k9d_regex
 
@@ -222,6 +225,11 @@ func showArg*[T](v: T): string =
     for i in low(v) .. high(v): domPut(parts, showArg(v[i]))
     (when T is seq: "@" else: "") & "[" & parts.join(", ") & "]"
   elif T is Table:
+    var parts: seq[string]
+    for k, x in tables.pairs(v): domPut(parts, showArg(k) & ": " & showArg(x))
+    "{" & parts.join(", ") & "}"
+  elif T is OrderedTable or T is CountTable:
+    # PRC-42d: a flavored-table parameter's witness, the entries in order
     var parts: seq[string]
     for k, x in tables.pairs(v): domPut(parts, showArg(k) & ": " & showArg(x))
     "{" & parts.join(", ") & "}"
@@ -1271,8 +1279,8 @@ macro harvestLiterals*(fn: typed): untyped =
 template prefixDomain*(T: typedesc): bool =
   ## a type whose generated domain is in priority order (its prefix is its core)
   T is string or T is cstring or T is seq or T is array or T is set or
-    T is Table or T is HashSet or T is SomeFloat or T is ref or T is ptr or
-    T is pointer
+    T is Table or T is OrderedTable or T is CountTable or T is HashSet or
+    T is SomeFloat or T is ref or T is ptr or T is pointer
 
 proc thinDomain*[T](d: var Domain[T]) =
   ## A field of an aggregate too large to cross in full keeps its extremes and
@@ -1797,6 +1805,30 @@ proc tableDomain[K, V](t: typedesc[Table[K, V]]): Domain[Table[K, V]] =
       for i, ki in ko: tb[kc[ki]] = vc[vs[i]]
       domPut(result.values, tb)
 
+proc orderedTableDomain[K, V](t: typedesc[OrderedTable[K, V]]):
+    Domain[OrderedTable[K, V]] =
+  ## PRC-42d: the `Table` domain's shapes, in insertion order.
+  let kc = coreOf(boundaryOf(K), collCoreMax)
+  let vc = coreOf(boundaryOf(V), 3)
+  for ko in orderShapes(domLen(kc)):
+    for vs in valueShapes(ko.len, domLen(vc)):
+      if domLen(result.values) >= seqDomainCap: return
+      var tb = initOrderedTable[K, V]()
+      for i, ki in ko: tb[kc[ki]] = vc[vs[i]]
+      domPut(result.values, tb)
+
+proc countTableDomain[K](t: typedesc[CountTable[K]]): Domain[CountTable[K]] =
+  ## PRC-42d: the same shapes, each key at a positive count (a zero count is
+  ## an absent key).
+  let kc = coreOf(boundaryOf(K), collCoreMax)
+  let counts = [1, 2, 4]
+  for ko in orderShapes(domLen(kc)):
+    for vs in valueShapes(ko.len, counts.len):
+      if domLen(result.values) >= seqDomainCap: return
+      var tb = initCountTable[K]()
+      for i, ki in ko: tb[kc[ki]] = counts[vs[i]]
+      domPut(result.values, tb)
+
 proc hashSetDomain[E](t: typedesc[HashSet[E]]): Domain[HashSet[E]] =
   let cv = coreOf(boundaryOf(E), collCoreMax)
   for ko in orderShapes(domLen(cv)):
@@ -2126,6 +2158,10 @@ proc boundaryOf*[T](t: typedesc[T]): Domain[T] =
     setDomain(T)
   elif T is Table:
     tableDomain(T)
+  elif T is OrderedTable:
+    orderedTableDomain(T)
+  elif T is CountTable:
+    countTableDomain(T)
   elif T is HashSet:
     hashSetDomain(T)
   elif T is tuple or (T is object and not (T is ref)):
@@ -2233,6 +2269,10 @@ proc holeOf*[T](x: T): string =
       let h = holeOf(e)
       if h.len > 0: return h
   elif T is Table:
+    for k, v in tables.pairs(x):
+      let h = holeOf(k) & holeOf(v)
+      if h.len > 0: return h
+  elif T is OrderedTable or T is CountTable:
     for k, v in tables.pairs(x):
       let h = holeOf(k) & holeOf(v)
       if h.len > 0: return h
@@ -2384,12 +2424,37 @@ macro pinFind*(fn: typed; target: untyped;
     wbody.add nnkVarSection.newTree(nnkIdentDefs.newTree(a, tsyms[i],
       newCall(bindSym("witnessAs", brOpen), tsyms[i], nnkBracketExpr.newTree(w, newLit(i)))))
     wcall.add a
+  # RFC-0016 PRC-03. A `ptr` parameter the witness aimed at a module-level
+  # variable the SUT reaches is handed that variable's address, as the replay's
+  # splat does (`emitWitnessSplat`): the witness cell is no one's global.
+  block:
+    var globals: seq[NimNode]
+    for g in calleeOuterSyms(fn):
+      if isModuleGlobal(g) and g.symKind == nskVar: globals.add g
+    for i in 0 ..< types.len:
+      let a = wcall[i + 1]
+      for g in globals:
+        let nm = newLit(globalIRName(g))
+        wbody.add quote do:
+          when typeof(`a`) is ptr:
+            when typeof(addr `g`) is typeof(`a`):
+              if ptrAimsAt(cast[pointer](`a`), `nm`): `a` = addr `g`
   # A SUT with a result: the native run discards it.
   let rty = fn.getTypeInst[0][0]
   let returns = rty.kind != nnkEmpty and not rty.eqIdent("void")
   template used(c: NimNode): NimNode =
     (if returns: nnkDiscardStmt.newTree(c) else: c)
-  wbody.add newCall(bindSym("nativeRun", brOpen), used(wcall))
+  # RFC-0016 PRC-15c: the witness's entry value of each ref/ptr global the walk
+  # read is set while the witness runs, and put back after (a native run that
+  # leaves a global set would leak into the next replay of this process).
+  let nrId = genSym(nskLet, "nrWit")
+  let applyIt = quote do:
+    if `res`.entryApply.apply != nil: `res`.entryApply.apply()
+  wbody.add applyIt
+  wbody.add newLetStmt(nrId, newCall(bindSym("nativeRun", brOpen), used(wcall)))
+  wbody.add quote do:
+    if `res`.entryApply.restore != nil: `res`.entryApply.restore()
+  wbody.add nrId
   # The domain: one generated domain per parameter, nested loops, capped.
   let doms = newStmtList()
   let hints = harvest(fn)

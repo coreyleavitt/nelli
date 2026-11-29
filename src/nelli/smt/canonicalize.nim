@@ -2338,7 +2338,116 @@ const renderAsChoicesVersion* = "12"
 ##   where that asks only the sign (`< 1`, `<= -1`, `> -1`, `>= 1`) is the
 ##   strings' own comparison. Verdicts change: those shapes declined before.
 
-## - RFC-0016 PRC-05a, PRC-05d (585->596): a `lent` loop (`items` over a seq, a Table's `values` and `keys`) whose
+## - RFC-0016 PRC-NESTVAR-f (585->586, renumbered from 594 at landing): W-71f slice F. An `else` arm is an arm of the
+##   multi-variant's byte image (c, `fieldChecks:off`): `multiImageGate` accepts it (its key -1 is no ordinal), the arm
+##   selections of the image (`multiAxisImage`, a move, a field store, a ref read and write) are `armMembership`, a
+##   nested discriminator read from bytes is in range where it is any tag of its enum, and a discriminator written
+##   through a ref into an `else` arm moves over the image with the written value as its tag. Verdicts change: an
+##   access of a `case` object with an `else` arm outside its arm, or a move to or from it, `feUncheckedDiscBytes` or
+##   a decline before, is decided on c.
+
+## - RFC-0016 SND-12 (586->587, renumbered from 595 at landing): a soundness regression of PRC-05c the integration
+##   gate found. A `#galias` callee is specialised only when its by-value seq formal is read where it stands
+##   (`formalReadInPlace`: an element of a copied type, a call's actual, a `for`'s iterable, the result). A
+##   `let c = s` or `var c = s` is a cursor natively when cursor inference proves the formal unwritten, and
+##   spelled as the global the walk copied it: a trusted wrong `sxUnsat`. Verdicts change: those shapes, and an
+##   element owning memory held the same way, decline again ("reaches by name"); no key bytes change.
+
+## - RFC-0016 PRC-52f (587->588, renumbered from 598 at landing): a proc-typed formal returning `var T` whose actual
+##   is a capture-free lambda is specialised to it (`procActualBinds`, key `#procarg:f=lambda@<site>`; its call heads
+##   name the lambda, `singleLambdaTarget`), and a call passing a LOCAL proc value for one is split by the routine it
+##   holds (`splitProcActualStmt`, `f == r`, the else a decline). A lambda with a capture, or one whose formal is
+##   used other than called, stays declined (PRC-52g). Verdicts change: those shapes, declined before, are exact on c.
+
+## - RFC-0016 PRC-NESTVAR-f round trip (588->589, renumbered from 597 at landing): the byte image's conversion of an `int` field (`normSlot`,
+##   `bv64Operand`) takes back the bit-vector an Int was converted from (`convertedBits`, `intOfBV`), as `leafBits`
+##   does, instead of `int2bv` of the conversion. A parent discriminator moved twice through a ref (`r.k = lb;
+##   r.k = la`, then `r.x != a`) reached Z3 as `int2bv(bv2int(bytes))` nested in the stored image, a query Z3 did not
+##   return from under its rlimit (killed at 300 s to 900 s on c). Verdicts change: that shape is an exact sxUnsat in
+##   well under a second; the terms of every image write of an Int-converted field change, no key bytes do.
+
+## - RFC-0016 W-71f item 8 (589->590, renumbered from 600 at landing): an `int` field of a free ref read into the byte
+##   image (an Int-heap cell no write reached, `select(h, r)` of a heap constant) gets its own signed bit-vector once
+##   (`freeCellBits`), recorded as the cell's conversion (`intOfBV`) with `select(h, r) == bv2int(b)` an entry fact,
+##   and the bits of an `ite` of converted Ints are the `ite` of their bits (`intTermBits`). The image reads `b`, and
+##   a guard comparing the cell with a bit-vector meets it as `b`: no `int2bv` of a free Int against `bv2int` of the
+##   other side, which Z3 did not return from (killed at 240 s to 300 s on c). Verdicts change: that shape is exact
+##   in under a second; no key bytes change.
+
+## - RFC-0016 PRC-42c (590->591, renumbered from 603 at landing): `deques.Deque[T]` is the seq of its elements front to back (`seqDeque` on `itSeq`, key
+##   `Ty<Sq:..:deque>`; a plain seq's key is unchanged). `addLast` is an add, `addFirst` an insert at 0, `popFirst` reads
+##   index 0 and removes it, `popLast` is a pop, `peekFirst`/`peekLast` read the ends, `[]` raises RangeDefect for a
+##   negative index (`Natural`) and IndexDefect past the end, `[]=`, `clear`, `len`, `contains` and a `for` are the
+##   seq's. `$`, `==`, `hash`, `shrink`, `toDeque` and a Deque parameter stay declined. Verdicts change: every Deque
+##   program, declined before.
+
+## - RFC-0005 S8cl (591->592, renumbered from 605 at landing): `newStringUninit(n)` is modelled where the walk entered its body and declined at the
+##   `cast[ptr NimStringV2](addr result)` it stores the length through (`heUnsafeCast`, after PRC-HEAPA's `alloc0`
+##   recognition let the walk get that far; it was `feUnsupportedStmtKind` before). Its result is a fresh string of
+##   exactly `n` bytes (the same `Natural` guard and bound as `newString`), its bytes unspecified: the path is tainted
+##   `feUnsupportedOpHavoc`, so a hit is replayed natively and a byte-dependent one is not trusted, while the length
+##   alone is exact (an `sxUnsat` is sound over a fresh leaf). `isSetLen` canonicalises `;uninit` as it does `;fresh`.
+##   Verdicts change: a program calling `newStringUninit` (or `substr`'s copy of one) declined before.
+
+## - RFC-0016 CRH-10 (592->593, renumbered from 601 at landing): a query that multiplies two bit-vector terms (a nonlinear product) is asked first
+##   over the integers (`bvIntForm`, `checkCapped`): each term its signed value, each `bvadd` / `bvsub` / `bvneg` /
+##   `bvmul` the exact result wrapped back into range by a fresh quotient, under `bvIntFormRLimit` (1M). Its UNSAT is
+##   the query's own; a model of it pins every bit-vector variable and the query itself is asked under the pins, so
+##   a SAT there is the query's model. The overflow side of `x = x * x + k` once `x * x` is known not to overflow
+##   spent the whole `queryRLimit` (250M units, 56 to 90 s) undecided on each of two asks, and four steps ended on
+##   `walkRLimit` (`ckWalkWork`, 267 to 296 s). Verdicts change: those shapes are exact in under a second; a
+##   nonlinear query's witness may be another model; no key bytes change.
+
+## - RFC-0016 CRH-11 (593->594, renumbered from 607 at landing): a call in the index of an assignment target (`a[abs(x) mod 4] = v`,
+##   `a[f(x)][g(x)] = v`, `a[next()] += v`, `inc a[abs(x)]`) is evaluated once, before the value, into a `let`
+##   (`hoistIndexCalls` with `all`), and the target is lowered over it. Verdicts change: those shapes declined
+##   (`unsupported nnkAsgn shape`, or `feUnsupportedOp` for `op=`) before; no key bytes change.
+
+## - RFC-0016 W-36d (594->595, renumbered from 606 at landing): `let c = cmp(a, b)` over strings is the sign (-1, 0 or 1)
+##   when every later use of `c` in its list reads only the sign (`signOnlyUses`: `c < 0`, `0 <= c`, `c == 0`,
+##   `c < 1`, ...); any other read of it still declines by `system.cmp/string`. `chargedCallDepth` also leaves the
+##   one `mergeAlt` frame `sort` calls out of the budget, so `sorted`/`sort` with a closure comparator over a
+##   concrete length decides where it declined at `maxCallDepth`. Verdicts change: those programs, declined before.
+
+## - RFC-0016 PRC-15c (595->596, renumbered from 608 at landing): the witness sets the entry value of a `ref`/`ptr` global. The global's entry value (`entryValueOf`,
+##   nil or a cell, PRC-15b) rides in the heap snapshot beside the parameters (`entryGlobalParamName`), the replay child assigns each
+##   global it renders before the property runs, and the native judge (`pinFind`) does the same (`SymexResult.entryApply`). A hit through
+##   it is then a trusted `sxSat` where the compiled program takes it; an `sxUnsat` is unchanged.
+## - RFC-0016 PRC-53b (596->597, renumbered from 609 at landing): an `{.cast(uncheckedAssign).}` discriminator write is modelled on three more shapes. A scalar-only
+##   variant with a hook of its own (`vNoCopyMem`: `=copy` as `{.error.}`, `=sink`) zeroes the case (`effectiveDiscMode`:
+##   `dwmZeroing`), so the new arm reads 0 where it was a fresh value. A write through a `ref` or `ptr` variant is the
+##   `fieldChecks: off` store of the tag (parsed in a scope without `fieldChecks`), exact on c; before, `feUnsupportedStmtKind`.
+##   On cpp the old member stays the active one (`vActive`) and the new arm has no value to carry: a read through it is
+##   `ubInactiveVariantField`, as under `--fieldChecks:off`; a program with an unchecked write now carries the active member on
+##   cpp, as on c it carries the image. Verdicts change: those programs, declined before; no key bytes change.
+
+## - RFC-0016 PRC-15d (597->598, renumbered from 610 at landing): a `let` `ref`/`ptr` global initialised by `nil` holds nil (`IRGlobal.init`, as a literal scalar `let` holds its
+##   literal), so a hit that needs it non-nil is `sxUnsat` where it was an untrusted candidate. A `var` and a computed `let` stay free.
+## - RFC-0016 PRC-53c (598->599, renumbered from 612 at landing): an object of two (or more) top-level `case` parts has a byte layout: each part is a
+##   union of its own (`k`, a union, `j`, a union; `multiVariantLayout`), the image spans from the first union and `multiTopsImage`
+##   lays each part's arms over it. An `{.cast(uncheckedAssign).}` write to one part's tag re-images only that part (the new arm reads the
+##   old arm's bytes) and moves nothing in the other, so a hit through it is `sxUnsat` where it was `feUncheckedDiscBytes` (c).
+## - RFC-0016 W-40d (599->600, renumbered from 613 at landing): a closure iterator value escapes its binding, passed to a proc that calls it (`drain(c)`,
+##   `drain(it)`, forwarded on) and aliased (`let d = c`). The state of a value bound in the entry routine is `__gl:`-named cells
+##   (the yield count, `done`, the raise flag), threaded through every call, so a callee's `c()`/`finished(c)` and an alias's `d()`
+##   advance the one state the caller reads next; the callee is registered specialised to those cells, its iterator formal dropped.
+##   A field, a capture, an iterator with arguments, a value bound inside a callee and a call after a raise stay declined by name.
+##   Verdicts change: the shapes, declined before, are decided. Key bytes change only for a program holding an iterator value.
+## - RFC-0016 PRC-15e (600->601, renumbered from 614 at landing): a `let` `ref`/`ptr` global bound to an allocation (`new(P)`, `P(a: 3)`, `create(P)`) is never nil
+##   (`IRGlobal.nonNil`, an entry fact) and its fields stay free; the replay writes the witness cell's fields through the binding's own
+##   pointer (`entryGlobals` `fixed`), since a `let` cannot be rebound. `g.isNil` is `sxUnsat` where it was an untrusted `feGlobalHavoc`
+##   candidate; a field condition is a trusted `sxSat`. Key bytes change only for a program with such a global (`!nn` in `gl=`).
+## - RFC-0016 PRC-42d (601->602, renumbered from 615 at landing): a `Deque`'s `x in d` (the linear scan, int/bool/string elements), `$d` (`[1, 2]`, int/bool
+##   elements), `toDeque` of an array literal and `shrink` of literal counts are the seq flavour's (a loop or an unrolled edit over the elements), and a
+##   top-level `OrderedTable` parameter's witness is rendered (`readOrderedTableAs`). Verdicts change: those, declined before.
+## - RFC-0016 PRC-42e (602->603, renumbered from 617 at landing): a top-level `CountTable` parameter is decided: a free CountTable holds a key only at a non-zero count
+##   (`containerCardConds`: `present(k) => data(k) /= 0` at every key term; a key no term names is rendered at count 1,
+##   `readCountTableAs`). A Deque's `$` of string elements is `addQuotedText`'s, and `toDeque` of a seq variable is its copy. Verdicts
+##   change: those, declined before.
+## - RFC-0016 HRV-81b (603->604, renumbered from 619 at landing): `strutils.find(s, {literal set}[, start])` and `rfind` lower (`find:set:` / `rfind:set:`, `lowerFindSet`): the first (last)
+##   byte of `s[start ..]` in the set as a fresh index over `pre ++ c ++ post` (`stripDecompConds`), or -1. Verdicts change: those, declined
+##   `seUnsupportedStringOp` before (a computed set, start or last still declines). No key bytes change.
+## - RFC-0016 PRC-05a, PRC-05d (604->620): a `lent` loop (`items` over a seq, a Table's `values` and `keys`) whose
 ##   body stores an element of the container binds its variable to the element's location (`items`: `c[k]`, as `mitems`
 ##   does; `values`: read again after each statement that may write the Table; `keys`: declines where a key is added or
 ##   removed), so the write is seen through it; and `pairs` / an array's `items` over an element that holds memory
@@ -2346,7 +2455,7 @@ const renderAsChoicesVersion* = "12"
 ##   pointer, an `addr`, a callee reaching the container by name and a proc value keep their decline. Verdicts change:
 ##   those shapes declined before.
 
-const symexWalkerVersion* = "596"
+const symexWalkerVersion* = "620"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8125,7 +8234,8 @@ proc canonicalize*(t: IRType): string =
     "Ty<A:" & $t.size & ":" & canonicalize(t.elemTy) &
       (if t.lo != 0: ":lo=" & $t.lo else: "") & ">"
   of itSeq:
-    "Ty<Sq:" & canonicalize(t.seqElemTy) & ">"
+    "Ty<Sq:" & canonicalize(t.seqElemTy) &
+      (if t.seqDeque: ":deque" else: "") & ">"   # PRC-42c: a seq's key is unchanged
   of itTable:
     "Ty<Tb:" & canonicalize(t.tabKeyTy) & ";" & canonicalize(t.tabValTy) &
       (case t.tabFlavor    # PRC-42b: a plain table's key is unchanged
@@ -8614,7 +8724,8 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     let slSlot = "$" & $bindLocal(env, s.slRetName)
     "St<SL:" & slSlot & "=" & canonicalize(s.slBase, env) & "," &
       canonicalize(s.slLen, env) & ";ty=" & canonicalize(s.slTy) &
-      (if s.slFresh: ";fresh" else: "") & ">"
+      (if s.slFresh: ";fresh" else: "") &
+      (if s.slUninit: ";uninit" else: "") & ">"
   of isSeqPop:
     # N14. Distinct `SqP:` prefix; both operand NAMES are content-addressed
     # via `lookupLocal`/`bindLocal` exactly like `isIndexAssign`/`isIndex`
@@ -8793,7 +8904,8 @@ proc canonicalize*(prog: SymexProgram): string =
   for g in prog.globals:
     glParts.add g.name & ":" & canonicalize(g.ty) & "=" &
       (if g.init == nil: "free" else: canonicalize(g.init)) &
-      (if g.hiddenRoute.len > 0: "!hidden" else: "")   ## RFC-0005 S8cs
+      (if g.hiddenRoute.len > 0: "!hidden" else: "") &   ## RFC-0005 S8cs
+      (if g.nonNil: "!nn" else: "")   ## RFC-0016 PRC-15e
   let glPart = if glParts.len == 0: "" else: ";gl=[" & glParts.join(",") & "]"
   # RFC-0005 W1: the user exception hierarchy decides which handler catches a
   # raise and whether it is a defect, and is not in the IR (a type is named,

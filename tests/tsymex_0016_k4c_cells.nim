@@ -53,11 +53,16 @@ suite "K4c W-47: stdlib generic objects are rows":
   declined(sOpt, "options.Option/pointerT", feUnsupportedParamType)
   # PRC-42b: `tables.OrderedTable` and `tables.CountTable` are modelled rows
   # (`tests/tsymex_0016_prc42b_ctr.nim`).
-  declined(sDq, "deques.Deque", feUnsupportedParamType)
+  # PRC-42c: `deques.Deque` is a modelled row too (`tests/tsymex_0016_prc42c_deque.nim`);
+  # a Deque PARAMETER is still not decided (its witness is not rendered).
+  test "a Deque parameter is not decided":
+    let f = symexFind(sDq, tLabel("hit"))
+    check f.status == sxUnknown
+    check not f.trusted
 
   test "a declined row names a kind and is open work (iModel)":
     for c in stdlibAxis.cells:
-      if render(c.cell) in ["stdlib:options.Option/pointerT", "stdlib:deques.Deque"]:
+      if render(c.cell) in ["stdlib:options.Option/pointerT"]:
         check not c.admitted
         check c.intent == iModel
 

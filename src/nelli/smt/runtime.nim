@@ -1252,7 +1252,7 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
           # facts select between two models of ONE execution, as
           # `drainConvFloatToIntFresh`'s do, so they ride in
           # `defectSurvivorPc`.
-          if $simplify(unwritten.get) != "true":
+          if foldedBoolValue(unwritten.get) != Z3_L_TRUE:
             let written = forkPath(cp, inPc, newEnv)
             written.defectSurvivorPc.add not unwritten.get
             survivors.add written
@@ -1634,7 +1634,7 @@ proc walkSeqPopArm(stmt: IRStmt, paths: seq[Path],
     let unwritten = uninitReadCond(recvSV, newLenZi)
     if unwritten.isSome:
       # RFC-0005 S8bq: as `isIndex`'s element read.
-      if $simplify(unwritten.get) != "true":
+      if foldedBoolValue(unwritten.get) != Z3_L_TRUE:
         let written = forkPath(p, p.pc & @[not emptyCond], newEnv)
         written.defectSurvivorPc.add not unwritten.get
         survivors.add written
@@ -1783,10 +1783,10 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
     var env2 = p.env
     env2[stmt.tkRetName] = ks
     let atMostOne = tsv.tabSize <= mkZ3IntLit(1)
-    let lit = $simplify(atMostOne)
-    if lit != "false":
+    let lit = foldedBoolValue(atMostOne)
+    if lit != Z3_L_FALSE:
       survivors.add forkPath(p, p.pc & facts & @[atMostOne], env2)
-    if lit != "true":
+    if lit != Z3_L_TRUE:
       let d = w.degrade(feTableIterOrder,
         locPrefix & "iteration over a Table with two or more entries: " &
         "Nim visits the keys in hash order, the model in any order -- a " &
@@ -1857,6 +1857,23 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       let newLen = toZ3Int(lenSV0)
       let oldLen = len(baseSV.str)
       let grows = newLen > oldLen
+      if stmt.slUninit:
+        # RFC-0005 S8cl (walker 605): `newStringUninit`. A fresh leaf of
+        # exactly `newLen` bytes, no content fact (Nim leaves the bytes
+        # unspecified), the path tainted: a witness is replayed, and a hit
+        # on a byte is not trusted. `newLen` is not negative (the parser's
+        # `Natural` guard forked that).
+        var leafU: seq[Z3Bool]
+        var rU = allocateSym(tString(),
+          freshDegradeName("__newStrUninit"), leafU)
+        rU.strBuf = sbOwned
+        env2[stmt.slRetName] = rU
+        let d = w.degrade(feUnsupportedOpHavoc,
+          "`newStringUninit` bytes are unspecified: a result that depends on " &
+          "one is not reproduced -- path degraded to sxUnknown")
+        survivors.add forkPathTainted(p, p.pc & leafU &
+          @[len(rU.str) == newLen], env2, d)
+        continue
       # RFC-0016 PRC-STRLIB-f (W-41f). A literal cut to a numeral length
       # inside it (`newStringOfCap`'s `""` at 0, which every `fmt` text
       # starts from) is the literal prefix itself: one path, no leaf. With
@@ -2020,7 +2037,8 @@ proc walkVariantReassignArm(stmt: IRStmt, paths: seq[Path],
                          vPlainFields: oldSV.vPlainFields,       # shared:
                          vPlainFieldNames: oldSV.vPlainFieldNames, # preserved.
                          vImage: (if o.keepImage: oldSV.vImage else: @[]),
-                         vActive: oldSV.vActive)   # RFC-0016 PRC-07 B
+                         vActive: (if effectiveDiscMode(stmt.vrMode, stmt.vrVariantTy) == dwmZeroing and oldSV.vActive != nil:
+                                   activeOf(newDiscInner) else: oldSV.vActive))   # RFC-0016 PRC-07 B, PRC-53b
       child.env[stmt.vrObjName] = newSV
       out2.add child
   return exact(out2)
@@ -2155,7 +2173,8 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
                                vPlainFields: oldSV.vPlainFields,
                                vPlainFieldNames: oldSV.vPlainFieldNames,
                                vImage: (if o.keepImage: oldSV.vImage else: @[]),
-                               vActive: oldSV.vActive)   # RFC-0016 PRC-07 B
+                               vActive: (if effectiveDiscMode(stmt.vrsMode, stmt.vrsVariantTy) == dwmZeroing and oldSV.vActive != nil:
+                                     activeOf(newDiscInner) else: oldSV.vActive))   # RFC-0016 PRC-07 B, PRC-53b
             child.env[stmt.vrsObjName] = newSV
             out2.add child
       of svMultiVariant:
@@ -2727,7 +2746,8 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
                         covers = true
                     if covers:
                       let g = axisGate(recv, bi)
-                      let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
+                      let sel = armMembership(recv.mvAxes[bi].disc[],
+                                              recv.mvAxes[bi].armFields, @[btag])
                       bad = bad or (if g.isSome: g.get and sel else: sel)
                   # a nested discriminator the write covers, where its axis exists
                   if recv.mvAxes[bi].parentTags.len > 0 and
@@ -2811,11 +2831,20 @@ proc chargedCallDepth(w: WalkCtx): int =
   ## budget is only a bound on how much is walked: a frame not counted adds
   ## nothing a verdict reads, and the hard budget (`hardCallDepth`) and the
   ## native stack guard still see every frame.
+  ## RFC-0016 W-36d. And the one `algorithm.mergeAlt` frame `sort` calls
+  ## (algorithm.nim:376): the library's own helper for `sort`'s merge, one
+  ## level of its body, not of the user's call chain. A comparator that is a closure is then one
+  ## level (its lambda) past `sort`, as a named routine's is, and the
+  ## lambda's own `cmp` is the third, in the budget. The comparator's callees
+  ## are charged as ever.
   var free = 0
+  var mergeFree = 0
   for f in w.callStack:
     let c = f.callee
     if free < 2 and (c == "sorted" or c.startsWith("sorted#")): inc free
-  w.callStack.len - free
+    elif mergeFree < 1 and (c == "mergeAlt" or c.startsWith("mergeAlt#")):
+      inc mergeFree
+  w.callStack.len - free - mergeFree
 
 proc walkCallArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =
@@ -10332,6 +10361,12 @@ proc readFloat*(w: RawWitness, name: string): float = w.float64Vals[name]
 proc readFloat32*(w: RawWitness, name: string): float32 = w.float32Vals[name]
 
 proc readHeapSnapshot*(w: RawWitness): seq[HeapSnapshotEntry] = w.heapSnapshot
+
+proc witnessHasEntry*(w: RawWitness, name: string): bool =
+  ## RFC-0016 PRC-15c. The witness holds a position `name` (a global's entry
+  ## value the run read, `entryGlobalParamName`), nil or a cell.
+  for e in w.heapSnapshot:
+    if e.name == name: return true
   ## Phase 15 R12. Public accessor for the heap-snapshot witness (RawWitness is
   ## not an exported type, so the `symexFind` macro reaches the field through
   ## this proc). Empty for a SUT with no ref/ptr params.
@@ -11236,6 +11271,20 @@ proc readTableAs*[K, V](w: RawWitness, name: string): Table[K, V] =
     var v: V
     if witnessTabVal(w, name & "." & k, v):
       result[witnessTabKey[K](k)] = v
+
+proc readOrderedTableAs*[K, V](w: RawWitness, name: string): OrderedTable[K, V] =
+  ## RFC-0016 PRC-42d. A witness `OrderedTable[K, V]`: the entries of the
+  ## `Table` witness (insertion order is not modelled, so any order stands).
+  result = initOrderedTable[K, V]()
+  for k, v in pairs(readTableAs[K, V](w, name)): result[k] = v
+
+proc readCountTableAs*[K](w: RawWitness, name: string): CountTable[K] =
+  ## RFC-0016 PRC-42e. A witness `CountTable[K]`: the entries of the `Table`
+  ## witness, each count stored by `inc` (`[]=` asserts a non-negative count,
+  ## and a CountTable can hold a negative one). A count of 0 is no entry, as
+  ## it is in a real one.
+  result = initCountTable[K]()
+  for k, v in pairs(readTableAs[K, int](w, name)): result.inc(k, v)
 
 # ---- Phase 15 Cluster C (C2a): closure-construction test hooks ---------------
 #

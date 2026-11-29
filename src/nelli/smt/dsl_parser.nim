@@ -841,7 +841,11 @@ proc emitIRType*(t: IRType): NimNode =
     else:
       newCall(bindSym"tSeq", emitIRType(t.seqElemTy))
   of itTable:
-    newCall(bindSym"tTable", emitIRType(t.tabKeyTy), emitIRType(t.tabValTy))
+    # RFC-0016 PRC-42e: the flavor crosses the round trip too (it was
+    # dropped here, so a `CountTable` parameter was allocated as a plain
+    # `Table`: an absent key raised `KeyError`, and no zero-count fact held).
+    newCall(bindSym"tTable", emitIRType(t.tabKeyTy), emitIRType(t.tabValTy),
+            newLit(t.tabFlavor))
   of itSet:
     newCall(bindSym"tSet", emitIRType(t.setElemTy))
   of itBitSet:     ## RFC-0005 S8bq
@@ -1075,7 +1079,8 @@ proc emitStmt*(s: IRStmt): NimNode =
   of isSetLen:    # RFC-0005 S8bl (item 1)
     newCall(bindSym"mkSetLenStmt",
             newLit(s.slRetName), emitExpr(s.slBase), emitExpr(s.slLen),
-            emitIRType(s.slTy), newLit(s.slLoc), newLit(s.slFresh))
+            emitIRType(s.slTy), newLit(s.slLoc), newLit(s.slFresh),
+            newLit(s.slUninit))
   of isVariantField:
     var tagsLit = newTree(nnkBracket)
     for t in s.vfMatchingTags: tagsLit.add newLit(t)
@@ -1497,10 +1502,22 @@ type
     ## names the same ones: the iterator's arguments are those of its first).
     itSym*: NimNode
     n*, done*, poison*: string
-    argsSet*: bool
-    args*: seq[string]
+    isShared*: bool
+      ## RFC-0016 W-40d: the state names are `__gl:`-named cells, threaded
+      ## through every call, so an alias and a callee advance the one state.
+
+  IterBind* = object
+    ## RFC-0016 W-40d. An iterator formal of a callee and the state its
+    ## caller passes for it.
+    formal*: string
+    iv*: IterValue
 
   ParseCtx* = ref object
+    iterSpec*: seq[IterBind]       ## RFC-0016 W-40d: read (and cleared) by
+                                   ## the next `ensureProcRegistered`.
+    iterArgs*: Table[string, seq[string]]
+                                   ## RFC-0016 W-40d: the arguments of an
+                                   ## iterator value's first call, by `n`.
     iterVals*: Table[string, IterValue]
                                    ## RFC-0016 W-40b. Each `let c = it` of a
                                    ## replayable closure iterator, by name.
@@ -1771,6 +1788,11 @@ type
                                    ## `resultValueDead`, the fields of
                                    ## `result` the caller reads
                                    ## (`resultSlotDead`).
+    signCmpLocals*: seq[NimNode]
+                                   ## RFC-0016 W-36d. The `let c = cmp(a, b)`
+                                   ## (strings) locals every later use of
+                                   ## which reads only the sign
+                                   ## (`signOnlyUses`): bound to -1, 0 or 1.
     deadLocalsBound*: seq[NimNode]
                                    ## RFC-0016 INT-92. The `deadLocals` a
                                    ## later statement names, each use dead
@@ -3791,7 +3813,11 @@ proc isVarIndirection(n: NimNode): bool =
   ## `nnkDotExpr`, whose operand type is the `ref` itself).
   if n.kind != nnkHiddenDeref or n.len != 1: return false
   let t = n[0].getTypeInst
-  (not t.isNil and t.kind == nnkVarTy) or n[0].typeKind == ntyVar
+  # RFC-0016 PRC-42c: a `lent R` result (`options.get` of an `Option[ref]`) is
+  # the same indirection; read as a ref deref it was the pointee, not the ref.
+  (not t.isNil and t.kind == nnkVarTy) or n[0].typeKind == ntyVar or
+    (not t.isNil and t.kind == nnkBracketExpr and t.len == 2 and
+     t[0].kind == nnkSym and t[0].strVal == "lent")
 
 proc sameSym(a, b: NimNode): bool  ## RFC-0016 PRC-17 fwd decl (defined below)
 proc unwrapHidden(n: NimNode): NimNode  ## Round-6 B1 fwd decl (defined
@@ -10073,14 +10099,18 @@ proc byRefSub(calleeSym: NimNode; idx: int; lv0, actual: NimNode;
   if f.isNil or mentionsSym(substByRefBody(impl[6], f, b), f): return
   b
 
-proc indexCallToBind(ix: NimNode): bool =
+proc indexCallToBind(ix: NimNode; all = false): bool =
   ## RFC-0005 S8br. `ix`, inside an index, is a call of a user routine, or
   ## (RFC-0005 S8cc) one through a proc value or any other head: Nim
   ## evaluates it where the argument stands, into a temporary. False for a
   ## builtin (`len`, `+`), which is read inline with the index.
+  ## RFC-0016 CRH-11: with `all`, a builtin call (`abs(x)`) is bound too:
+  ## the assignment, `inc` and `op=` re-read the lvalue, and a call the
+  ## lowering would evaluate twice is evaluated once, where Nim does.
   ix.kind in {nnkCall, nnkCommand} and ix.len > 0 and
     (ix[0].kind != nnkSym or isUserCallee(ix[0]) or
-     symKind(ix[0]) in procValueHeadKinds)
+     symKind(ix[0]) in procValueHeadKinds or
+     (all and symKind(ix[0]) != nskType))
 
 proc lvalueStepKid(a: NimNode; k: int): bool =
   ## RFC-0005 S8br. Child `k` of the lvalue path step `a` is itself on the
@@ -10093,15 +10123,15 @@ proc lvalueStepKid(a: NimNode; k: int): bool =
     k == a.len - 1
   else: false  # k2: fail-closed: false: an index, its call hoisted; lvalueHasCall says may-call
 
-proc hasIndexCall(a: NimNode; inIndex: bool): bool =
+proc hasIndexCall(a: NimNode; inIndex: bool; all = false): bool =
   ## RFC-0005 S8br. Whether `hoistIndexCalls` would evaluate a call in an
   ## index of the by-address actual `a`.
-  if inIndex and indexCallToBind(a): return true
+  if inIndex and indexCallToBind(a, all): return true
   for k in 0 ..< a.len:
     if inIndex or lvalueStepKid(a, k):
-      if hasIndexCall(a[k], inIndex): return true
+      if hasIndexCall(a[k], inIndex, all): return true
     elif a.kind == nnkBracketExpr and k > 0:
-      if hasIndexCall(a[k], true): return true
+      if hasIndexCall(a[k], true, all): return true
   false
 
 proc indexCallLeft(a: NimNode; inIndex: bool): NimNode =
@@ -10133,7 +10163,7 @@ proc indexCallDecline(lv, n, calleeSym: NimNode; ctx: ParseCtx): IRStmt =
     "index call in a by-address argument (feUnsupportedOp)")
 
 proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
-                     ctx: ParseCtx): NimNode =
+                     ctx: ParseCtx; all = false): NimNode =
   ## RFC-0005 S8br. A by-address actual `a` (`gArr[nextI()]`, `addr
   ## gs[nextI()]`) with each call in an index on its lvalue path evaluated
   ## once, here, root first, and replaced by a mark naming the `let` that
@@ -10150,7 +10180,7 @@ proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
   ## (`placeLateAddr`) keeps the `let` where it stands (it is not a lazy
   ## read). The copy-out re-parsed the call and declined (`unsupported
   ## nnkAsgn shape`, `pureIndexExpr`). `a` itself when nothing changed.
-  if inIndex and indexCallToBind(a):
+  if inIndex and indexCallToBind(a, all):
     let ty = a.getTypeInst
     let mk = markByRef(if ty.kind == nnkSym: ty else: bindSym"int")
     if mk.isNil: return a
@@ -10162,10 +10192,10 @@ proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
   for k in 0 ..< a.len:
     let c = a[k]
     let sub =
-      if inIndex: hoistIndexCalls(c, true, preamble, ctx)
-      elif lvalueStepKid(a, k): hoistIndexCalls(c, false, preamble, ctx)
+      if inIndex: hoistIndexCalls(c, true, preamble, ctx, all)
+      elif lvalueStepKid(a, k): hoistIndexCalls(c, false, preamble, ctx, all)
       elif a.kind == nnkBracketExpr and k > 0:
-        hoistIndexCalls(c, true, preamble, ctx)
+        hoistIndexCalls(c, true, preamble, ctx, all)
       else: c
     if sub != c: changed = true
     kids.add sub
@@ -10702,19 +10732,21 @@ proc addQuotedArgType(a: NimNode): string =
     if r.startsWith(pre): r = r[pre.len .. ^1]
   if r in ["string", "char"]: r else: ""
 
-proc parseAddQuoted(n: NimNode; recvName: string; preamble: var seq[IRStmt];
-                    ctx: ParseCtx): IRStmt =
-  ## RFC-0016 PRC-STR-b (W-34). `addQuoted(s, x)` of a string or a char
-  ## (system.nim:2704): `x` between double (string) or single (char) quotes,
-  ## each byte through `addEscapedChar`. Exact for the bytes it leaves alone,
-  ## 32..126 but `"`, `'` and `\`: the unescaped text between the quotes. A
-  ## value holding any other byte declines at the call (the escapes are not
-  ## modelled, as `parseReprString`'s are not; a symbolic string cannot be
-  ## walked byte by byte, `for c in x` over it being unbounded).
+proc addQuotedText(n: NimNode; elemIR: IRExpr; elemTy: IRType; isChar: bool;
+                   preamble: var seq[IRStmt]; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-STR-b (W-34). The text `addQuoted` appends for the string
+  ## or char value `elemIR` (system.nim:2704): it between double (string) or
+  ## single (char) quotes, each byte through `addEscapedChar`. Exact for the
+  ## bytes it leaves alone, 32..126 but `"`, `'` and `\`: the unescaped text
+  ## between the quotes. A value holding any other byte declines at the call
+  ## (the escapes are not modelled, as `parseReprString`'s are not; a
+  ## symbolic string cannot be walked byte by byte, `for c in x` over it
+  ## being unbounded). Returns the name of the text (a `string` local). `n`
+  ## is the call or the element's site. RFC-0016 PRC-42e: shared with a
+  ## Deque's `$`.
   let strTy = IRType(kind: itString)
-  let isChar = addQuotedArgType(n[2]) == "char"
   let v = freshSynth(ctx, "addQuotedArg")
-  preamble.add mkLet(v, classifyType(n[2]).ty, parseExpr(n[2], preamble, ctx))
+  preamble.add mkLet(v, elemTy, elemIR)
   let res = freshSynth(ctx, "addQuotedRes")
   let inDomain = freshSynth(ctx, "addQuotedPlain")
   if isChar:
@@ -10743,6 +10775,15 @@ proc parseAddQuoted(n: NimNode; recvName: string; preamble: var seq[IRStmt];
     "`addQuoted` of a byte it escapes (feUnsupportedOp)")
   preamble.add mkIf(@[mkBranch(mkVar(inDomain), mkBlock(body))],
                     mkBlock(@[declined, mkLet(res, strTy, mkStrLit(""))]))
+  res
+
+proc parseAddQuoted(n: NimNode; recvName: string; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-STR-b (W-34). `addQuoted(s, x)` of a string or a char:
+  ## `s & addQuotedText(x)`.
+  let isChar = addQuotedArgType(n[2]) == "char"
+  let res = addQuotedText(n, parseExpr(n[2], preamble, ctx),
+                          classifyType(n[2]).ty, isChar, preamble, ctx)
   mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), mkVar(res)]))
 
 proc parseToIntCall(n, calleeSym: NimNode; preamble: var seq[IRStmt];
@@ -12144,6 +12185,59 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
       sc.elemWrite = true
   for i in 0 ..< n.len: scanGlobalAlias(n[i], g, n, i, sc, depth)
 
+proc formalReadInPlace(n, f: NimNode; anc: var seq[tuple[n: NimNode; i: int]]): bool =
+  ## RFC-0016 SND-12. Every use of the by-value seq formal `f` in `n` reads the
+  ## memory where it stands, so spelling it as the global (`substGlobalFormal`)
+  ## keeps Nim's meaning. A use is climbed through the path it heads (`f[i]`,
+  ## `.x`, a hidden conversion, a statement-list value's tail) until the value
+  ## is copied (`typeCopiedByValue`: an `int` element is read there), or to
+  ## the node holding it, which must be a call's actual, a `for`'s iterable
+  ## (Nim's `items` yields views into the payload, and the global's own
+  ## `for` decline reads the body's writes), or the routine's result (Nim
+  ## copies the seq into `result`). Anything else may hold the payload: a
+  ## `let c = s` or `var c = s` is a cursor natively when cursor inference
+  ## proves the FORMAL unwritten (probed, orc, c: `c[0]` reads the global's
+  ## later element write), and spelled as the global the walk copies it, a
+  ## trusted wrong `sxUnsat`. The address, a constructor and an assignment
+  ## to another location are not followed either. `anc` holds the
+  ## ancestors of `n` with each one's child index on the way down.
+  if n.kind == nnkSym:
+    if not containsSym(@[f], n): return true
+    var k = anc.high
+    var cur = n
+    while k >= 0:
+      let p = anc[k].n
+      let i = anc[k].i
+      if p.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv, nnkPar} or
+         p.kind in {nnkStmtListExpr, nnkStmtList} and i == p.len - 1 or
+         p.kind in {nnkBracketExpr, nnkDotExpr, nnkCheckedFieldExpr} and
+         i == 0:
+        cur = p
+        dec k
+        if p.kind in {nnkBracketExpr, nnkDotExpr, nnkCheckedFieldExpr} and
+           cur.typeKind != ntyNone and typeCopiedByValue(cur.getTypeInst) and
+           not typeHoldsRef(cur.getTypeInst):
+          return true
+        continue
+      break
+    # The body's own value: the routine's result.
+    if k < 0: return true
+    let p = anc[k].n
+    let i = anc[k].i
+    if p.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkHiddenCallConv}:
+      return i > 0 and p[0].kind == nnkSym and
+             p[0].strVal notin ["addr", "unsafeAddr"]
+    if p.kind == nnkForStmt: return i == p.len - 2
+    if p.kind in {nnkAsgn, nnkFastAsgn}:
+      return i == 1 and p[0].kind == nnkSym and symKind(p[0]) == nskResult
+    return p.kind == nnkReturnStmt
+  for i in 0 ..< n.len:
+    anc.add (n: n, i: i)
+    let ok = formalReadInPlace(n[i], f, anc)
+    discard anc.pop
+    if not ok: return false
+  true
+
 proc globalAliasBinds(impl, callSite: NimNode): seq[tuple[formal, global: NimNode; k: int]] =
   ## RFC-0016 PRC-05c. The by-value formals of `impl` at which `callSite`
   ## passes a module-level seq the callee (with what it calls) also reaches by
@@ -12177,6 +12271,12 @@ proc globalAliasBinds(impl, callSite: NimNode): seq[tuple[formal, global: NimNod
       scanGlobalAlias(impl[6], a, nil, 0, sc, 0)
       if sc.bad or not sc.elemWrite: continue
       # The formal itself must be only read: a by-value parameter is.
+      # RFC-0016 SND-12: and read where it stands, never held past the
+      # global's element write (`formalReadInPlace`): a `let c = s` the walk
+      # would copy was a trusted wrong `sxUnsat`.
+      let fb = formalInBody(impl, d[m])
+      var anc: seq[tuple[n: NimNode; i: int]]
+      if fb.isNil or not formalReadInPlace(impl[6], fb, anc): continue
       result.add (formal: d[m], global: a, k: pos - 1)
 
 proc substGlobalFormal(n, f, g: NimNode): NimNode =
@@ -12416,7 +12516,11 @@ type ProcValueTargets = object
   lambdas: seq[NimNode]
   why: string
 
-proc procValueTargets(f: NimNode): ProcValueTargets =
+proc procValueTargets(f: NimNode; byValArg = false): ProcValueTargets =
+  ## RFC-0016 PRC-52f: with `byValArg`, `f` may also be passed as a BY-VALUE
+  ## actual of a user routine's formal (the call `splitProcActualStmt` splits
+  ## by `f`): a by-value pass cannot change `f`, so the routine's assignments
+  ## are still the whole target set.
   ## RFC-0016 PRC-52c. The routines the local `var` or `let` proc value `f`
   ## may hold when called, the finite set its declaring routine assigns it.
   result.ok = false
@@ -12462,6 +12566,16 @@ proc procValueTargets(f: NimNode): ProcValueTargets =
     if n.kind in {nnkCall, nnkCommand} and n.len > 0 and n[0] == f:
       for i in 1 ..< n.len: scan(n[i])
       return
+    if byValArg and n.kind in {nnkCall, nnkCommand} and n.len > 0 and
+       n[0].kind == nnkSym and resolveRoutineImpl(n[0]) != nil:
+      for i in 1 ..< n.len:
+        var a = n[i]
+        while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+              a.len > 0:
+          a = a[^1]
+        if a == f and not formalIsVar(n[0], i - 1): continue
+        scan(n[i])
+      return
     if n.kind == nnkAsgn and n.len == 2 and n[0] == f:
       add(n[1]); scan(n[1]); return
     if n.kind == nnkIdentDefs and n.len >= 3 and n[0] == f:
@@ -12496,6 +12610,9 @@ proc singleLambdaTarget(callee: NimNode; ctx: ParseCtx): NimNode =
   ## or the lambda the statement being parsed is split to (`varProcArmLam`).
   if ctx.varProcArmLam != nil and callee == ctx.varProcArmSym:
     return ctx.varProcArmLam
+  # RFC-0016 PRC-52f: a callee specialised to a capture-free lambda actual
+  # (`procActualBinds`) names the lambda itself at its call heads.
+  if callee.kind == nnkLambda: return callee
   let t = procValueTargets(callee)
   if t.ok and t.routines.len == 0 and t.lambdas.len == 1 and not t.isNil:
     return t.lambdas[0]
@@ -12878,6 +12995,9 @@ proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
   locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix], mode: "gvar",
             tys: @[])
 
+proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
+                    preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt
+  ## RFC-0016 W-40d (fwd)
 proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                   retTy: IRType; offsetPositions: seq[int];
                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
@@ -13635,6 +13755,304 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                    name & ": initial size above " &
                    $maxModelledInitialSize))])
   zeroValueForType(cls.ty)
+
+proc varSymOperand(n: NimNode): NimNode  ## fwd decl (defined below)
+
+const dequeRoutineNames = ["initDeque", "toDeque", "len", "[]", "[]=",
+  "items", "mitems", "pairs", "contains", "addFirst", "addLast", "peekFirst",
+  "peekLast", "popFirst", "popLast", "clear", "shrink", "$", "==", "hash"]
+  ## RFC-0016 PRC-42c. The public routines of `std/deques`.
+
+proc isDequeCall(n: NimNode): bool =
+  ## RFC-0016 PRC-42c. A call to a routine of `std/deques`. Decided from the
+  ## symbol's module, never its name alone (`len`, `[]`, `clear` are everywhere).
+  n.len >= 1 and n[0].kind == nnkSym and
+    n[0].strVal in dequeRoutineNames and isStdlibDecl(n[0]) and
+    moduleStemOf(n[0]) == "deques"
+
+proc dequeDeclineExpr(n: NimNode; what: string; preamble: var seq[IRStmt];
+                      ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42c. A `Deque` routine the seq model does not cover: named,
+  ## never walked (the ring buffer's private fields are not the model's).
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`" & what & "` of a Deque is not modelled (the deque is the " &
+            "seq of its elements; `hash` and `mitems` are not, nor are a " &
+            "non-literal `shrink` count, a non-literal `toDeque` argument " &
+            "or a `$`/`in` of other than int, bool and string elements) -- path degraded to sxUnknown"),
+    "Deque " & what & " is not modelled")
+  let ty = if n.typeKind != ntyNone: classifyType(n).ty else: nil
+  let dummy = if ty != nil: zeroValueForType(ty) else: nil
+  if dummy != nil: dummy else: mkIntLit(0)
+
+proc dequeRecv(n: NimNode): NimNode =
+  ## The receiver of a Deque call as a variable (`var` formal or local), else nil.
+  if n.len < 2: return nil
+  # The seq arms' own receiver rule (`unwrapHidden`): a `var` formal's
+  # receiver is wrapped in hidden nodes that `varSymOperand` does not peel
+  # (observed under cpp: `d.addFirst(x)` in a proc with `d: var Deque`).
+  let r = unwrapHidden(n[1])
+  if r.kind == nnkSym: r else: nil
+
+proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42c. A `std/deques` call in expression position. `len`,
+  ## `contains`, `items`, `pairs` and `[]` read the seq the Deque is; the
+  ## rest is built here. `nil` leaves the call to the seq arms.
+  let name = calleeSym.strVal
+  case name
+  of "len", "items", "pairs", "==": return nil
+  of "initDeque":
+    # `initDeque[T](initialSize)`: the empty deque; `nextPowerOfTwo` of the
+    # size is the ring's capacity, not observable. A negative size is not
+    # modelled (the `Natural`/`nextPowerOfTwo` path).
+    if n.len == 2:
+      var lit = n[1]
+      while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
+        lit = lit[lit.len - 1]
+      if not (lit.kind in nnkCharLit..nnkUInt64Lit and lit.intVal >= 0 and
+              lit.intVal <= maxModelledInitialSize):
+        return dequeDeclineExpr(n, "initDeque with a non-literal size",
+                                preamble, ctx)
+    return zeroValueForType(classifyType(n).ty)
+  of "[]":
+    if n.len == 3:
+      let rcls = classifyType(n[1])
+      var idxNode = n[2]
+      while idxNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and idxNode.len >= 1:
+        idxNode = idxNode[idxNode.len - 1]
+      if rcls.ty.kind == itSeq and idxNode.typeKind != ntyNone and
+         classifyType(idxNode).ty.kind == itInt:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let idxIR = parseAtomicOperand(idxNode, preamble, ctx)
+        # `i: Natural`: the conversion at the call raises RangeDefect for a
+        # negative index, before the body's bound check (IndexDefect).
+        preamble.add mkIf(@[mkBranch(mkBinop(bLt, idxIR, mkIntLit(0)),
+                                     mkRaise("RangeDefect", nil))])
+        let synth = freshSynth(ctx, "idx")
+        preamble.add mkIndexStmt(synth, recvIR, idxIR, rcls.ty.seqElemTy,
+                                 siteLoc(n))
+        ctx.seqIndexRets.incl synth
+        return mkVar(synth)
+    return dequeDeclineExpr(n, "[] of this index", preamble, ctx)
+  of "peekFirst", "peekLast":
+    if n.len == 2:
+      let rcls = classifyType(n[1])
+      if rcls.ty.kind == itSeq:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let idxIR =
+          if name == "peekFirst": mkIntLit(0)
+          else: mkBinop(bSub, mkSeqLen(recvIR), mkIntLit(1))
+        let synth = freshSynth(ctx, "idx")
+        preamble.add mkIndexStmt(synth, recvIR, idxIR, rcls.ty.seqElemTy,
+                                 siteLoc(n))
+        ctx.seqIndexRets.incl synth
+        return mkVar(synth)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  of "contains":
+    # PRC-42d: `x in d` is the linear scan `contains` is (`for e in deq: if
+    # e == item: return true`); the elements it compares with `==` are
+    # values (an int, a bool, a string), else it is declined by name.
+    if n.len == 3:
+      let rcls = classifyType(n[1])
+      if rcls.ty.kind == itSeq and
+         rcls.ty.seqElemTy.kind in {itInt, itBool, itString}:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let keyIR = parseExpr(n[2], preamble, ctx)
+        let kv = freshSynth(ctx, "dqkey")
+        preamble.add mkLet(kv, rcls.ty.seqElemTy, keyIR)
+        let cnt = freshSynth(ctx, "dqcnt")
+        preamble.add mkLet(cnt, tInt(), mkSeqLen(recvIR))
+        let iv = freshSynth(ctx, "dqiv")
+        preamble.add mkLet(iv, tInt(), mkIntLit(0))
+        let found = freshSynth(ctx, "dqfound")
+        preamble.add mkLet(found, tBool(), mkBoolLit(false))
+        let ev = freshSynth(ctx, "dqel")
+        let body = @[
+          mkIndexStmt(ev, recvIR, mkVar(iv), rcls.ty.seqElemTy, siteLoc(n)),
+          mkIf(@[mkBranch(mkBinop(bEq, mkVar(ev), mkVar(kv)),
+                          mkAssign(found, mkBoolLit(true)))]),
+          mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))]
+        ctx.seqIndexRets.incl ev
+        preamble.add mkWhile(mkBinop(bAnd,
+          mkBinop(bLt, mkVar(iv), mkVar(cnt)),
+          mkUnop(uNot, mkVar(found))), mkBlock(body))
+        return mkVar(found)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  of "$":
+    # PRC-42d: `[1, 2]` (`addQuoted` of an int or a bool is its `$`).
+    # PRC-42e: a string element is `addQuotedText`'s (quoted; a byte it
+    # escapes declines at the element); a char element stays declined.
+    if n.len == 2:
+      let rcls = classifyType(n[1])
+      if rcls.ty.kind == itSeq and
+         rcls.ty.seqElemTy.kind in {itInt, itBool, itString}:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let strTy = tString()
+        let res = freshSynth(ctx, "dqstr")
+        preamble.add mkLet(res, strTy, mkStrLit("["))
+        let cnt = freshSynth(ctx, "dqcnt")
+        preamble.add mkLet(cnt, tInt(), mkSeqLen(recvIR))
+        let iv = freshSynth(ctx, "dqiv")
+        preamble.add mkLet(iv, tInt(), mkIntLit(0))
+        let ev = freshSynth(ctx, "dqel")
+        ctx.seqIndexRets.incl ev
+        var body: seq[IRStmt]
+        body.add mkIndexStmt(ev, recvIR, mkVar(iv), rcls.ty.seqElemTy,
+                             siteLoc(n))
+        body.add mkIf(@[mkBranch(mkBinop(bGt, mkVar(iv), mkIntLit(0)),
+          mkAssign(res, mkStrOp(iekStrConcat, "&",
+                                @[mkVar(res), mkStrLit(", ")])))])
+        let shown =
+          if rcls.ty.seqElemTy.kind == itString:
+            mkVar(addQuotedText(n, mkVar(ev), rcls.ty.seqElemTy, false,
+                                body, ctx))
+          elif rcls.ty.seqElemTy.kind == itInt:
+            mkStrOp(iekIntToStr, "$", @[mkVar(ev)])
+          else:
+            bindBoolChoice(mkVar(ev), strTy, mkStrLit("true"),
+                           mkStrLit("false"), body, ctx)
+        body.add mkAssign(res, mkStrOp(iekStrConcat, "&",
+                                       @[mkVar(res), shown]))
+        body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+        preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(cnt)),
+                             mkBlock(body))
+        preamble.add mkAssign(res, mkStrOp(iekStrConcat, "&",
+                                           @[mkVar(res), mkStrLit("]")]))
+        return mkVar(res)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  of "toDeque":
+    # PRC-42d: `toDeque([a, b, c])` (an array literal) is the deque of its
+    # elements in order; any other argument is declined by name.
+    # PRC-42e: a seq VARIABLE of the same element type is its copy.
+    if n.len == 2:
+      var lit = n[1]
+      while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
+        lit = lit[lit.len - 1]
+      let ty = classifyType(n).ty
+      if lit.kind == nnkSym and ty.kind == itSeq:
+        let acls = classifyType(lit)
+        if acls.ty.kind == itSeq and acls.ty.seqElemTy == ty.seqElemTy:
+          let res = freshSynth(ctx, "dqtd")
+          preamble.add mkLet(res, ty, zeroValueForType(ty))
+          preamble.add mkAssign(res, parseExpr(lit, preamble, ctx))
+          return mkVar(res)
+      if lit.kind == nnkBracket and lit.len <= 64 and ty.kind == itSeq:
+        let res = freshSynth(ctx, "dqtd")
+        preamble.add mkLet(res, ty, zeroValueForType(ty))
+        for e in lit:
+          preamble.add mkAssign(res,
+            mkSeqAdd(mkVar(res), parseExpr(e, preamble, ctx)))
+        return mkVar(res)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  of "popFirst", "popLast":
+    let recv = dequeRecv(n)
+    if recv != nil and n.len == 2:
+      let rcls = classifyType(recv)
+      if rcls.ty.kind == itSeq:
+        let synth = freshSynth(ctx, "dqpop")
+        if name == "popLast":
+          preamble.add mkSeqPopStmt(recv.strVal, synth, siteLoc(n),
+                                    rcls.ty.seqElemTy)
+        else:
+          # The read is the empty check (IndexDefect); then the front goes.
+          preamble.add mkIndexStmt(synth, mkVar(recv.strVal), mkIntLit(0),
+                                   rcls.ty.seqElemTy, siteLoc(n))
+          ctx.seqIndexRets.incl synth
+          preamble.add mkAssign(recv.strVal,
+            mkSeqDel(mkVar(recv.strVal), mkIntLit(0), shift = true))
+        return mkVar(synth)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  else:
+    return dequeDeclineExpr(n, name, preamble, ctx)
+
+proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42c. A `std/deques` call in statement position: `addLast`,
+  ## `addFirst`, `clear`, `d[i] = v`, and a discarded `popFirst`/`popLast`.
+  ## `nil` leaves `len`/`contains`/... to the seq arms.
+  let name = calleeSym.strVal
+  let recv = dequeRecv(n)
+  let rty = if recv != nil: classifyType(recv).ty else: nil
+  let isDq = rty != nil and rty.kind == itSeq and rty.seqDeque
+  case name
+  of "addLast":
+    if isDq and n.len == 3:
+      return mkAssign(recv.strVal,
+        mkSeqAdd(mkVar(recv.strVal), parseExpr(n[2], preamble, ctx)))
+  of "addFirst":
+    if isDq and n.len == 3:
+      # The seq `insert(v, 0)`: the grow phase, then the place phase.
+      let tv = freshSynth(ctx, "insv")
+      let ti = freshSynth(ctx, "insi")
+      preamble.add mkLet(tv, rty.seqElemTy, parseExpr(n[2], preamble, ctx))
+      preamble.add mkLet(ti, tInt(), mkIntLit(0), isIntOffsetLocal = true)
+      preamble.add mkAssign(recv.strVal,
+        mkSeqInsert(mkVar(recv.strVal), mkVar(tv), mkVar(ti), grow = true))
+      return mkAssign(recv.strVal,
+        mkSeqInsert(mkVar(recv.strVal), mkVar(tv), mkVar(ti)))
+  of "clear":
+    if isDq and n.len == 2:
+      return mkAssign(recv.strVal, zeroValueForType(rty))
+  of "[]=":
+    if isDq and n.len == 4:
+      var idxNode = n[2]
+      while idxNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and idxNode.len >= 1:
+        idxNode = idxNode[idxNode.len - 1]
+      if idxNode.typeKind != ntyNone and classifyType(idxNode).ty.kind == itInt:
+        let idxIR = parseAtomicOperand(idxNode, preamble, ctx)
+        preamble.add mkIf(@[mkBranch(mkBinop(bLt, idxIR, mkIntLit(0)),
+                                     mkRaise("RangeDefect", nil))])
+        let checkSynth = freshSynth(ctx, boundsCheckSynthWord)
+        preamble.add mkIndexStmt(checkSynth, mkVar(recv.strVal), idxIR,
+                                 rty.seqElemTy, siteLoc(n))
+        let valIR = parseExpr(n[3], preamble, ctx)
+        return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n))
+  of "shrink":
+    # PRC-42d: `shrink(fromFirst, fromLast)` with literal counts. More than
+    # the length in total empties the deque (the guard is the SUM, so a
+    # negative count still counts there); otherwise a count above 0 removes
+    # that many from its end (a negative one removes none).
+    if isDq and n.len == 4:
+      var a = n[2]
+      var b = n[3]
+      while a.kind in {nnkHiddenStdConv, nnkConv} and a.len >= 1:
+        a = a[a.len - 1]
+      while b.kind in {nnkHiddenStdConv, nnkConv} and b.len >= 1:
+        b = b[b.len - 1]
+      if a.kind in nnkCharLit..nnkUInt64Lit and
+         b.kind in nnkCharLit..nnkUInt64Lit and
+         abs(a.intVal) <= 64 and abs(b.intVal) <= 64:
+        var arms: seq[IRStmt]
+        for _ in 0 ..< max(a.intVal, 0):
+          arms.add mkAssign(recv.strVal,
+            mkSeqDel(mkVar(recv.strVal), mkIntLit(0), shift = true))
+        for _ in 0 ..< max(b.intVal, 0):
+          arms.add mkAssign(recv.strVal,
+            mkSeqDel(mkVar(recv.strVal),
+                     mkBinop(bSub, mkSeqLen(mkVar(recv.strVal)), mkIntLit(1)),
+                     shift = true))
+        return mkIf(@[mkBranch(
+          mkBinop(bGt, mkIntLit(a.intVal + b.intVal),
+                  mkSeqLen(mkVar(recv.strVal))),
+          mkAssign(recv.strVal, zeroValueForType(rty)))],
+          mkBlock(arms))
+  of "len", "contains", "items", "pairs": return nil
+  of "popFirst", "popLast", "peekFirst", "peekLast", "[]":
+    # a discarded result
+    let v = parseDequeExpr(n, calleeSym, preamble, ctx)
+    return mkLet(freshSynth(ctx, "dqsink"), classifyType(n).ty, v)
+  else: discard
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`" & name & "` of a Deque is not modelled (the deque is the " &
+            "seq of its elements; `hash` and `mitems` are not, nor are a " &
+            "non-literal `shrink` count, a non-literal `toDeque` argument " &
+            "or a `$`/`in` of other than int, bool and string elements) -- path degraded to sxUnknown"),
+    "Deque " & name & " is not modelled")
+  mkBlock(@[])
 
 proc parseNewSeqLen(lenNode: NimNode; name: string;
                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
@@ -14951,6 +15369,13 @@ proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
     if d != nil:
       preamble.add d
       return mkVar(synthM)
+  block iterArg:   # RFC-0016 W-40d: a closure iterator passed on
+    let synthI = freshSynth(ctx, calleeName)
+    let st = iterEscapeCall(n, calleeSym, synthI, classifyType(n).ty,
+                            preamble, ctx)
+    if st != nil:
+      preamble.add st
+      return mkVar(synthI)
   let callKey = ensureProcRegistered(ctx, calleeSym, n,
                                      varMagic = calleeVarMagic(calleeSym))
   let retCls = classifyType(n)
@@ -15122,6 +15547,9 @@ proc userOrMethodCallStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
      calleeSym.symKind == nskMethod:
     let d = methodDispatchStmt(n, calleeSym, "", tBool(), preamble, ctx)
     if d != nil: return d
+  block iterArg:   # RFC-0016 W-40d: a closure iterator passed on
+    let st = iterEscapeCall(n, calleeSym, "", tBool(), preamble, ctx)
+    if st != nil: return st
   let callKey = ensureProcRegistered(ctx, calleeSym, n,
                                      varMagic = calleeVarMagic(calleeSym))
   # RFC-0005 batch 10: `procCall`'s formal is `untyped`, so the actual of
@@ -15729,11 +16157,29 @@ proc replayArgOk(a: NimNode): bool =
     (a.kind == nnkSym and symKind(a) in {nskConst, nskEnumField} ) or
     (a.kind == nnkSym and symKind(a) == nskParam and a.typeKind != ntyVar)
 
-proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
-  ## `let c = it` of a closure iterator: bind its state. False: not
-  ## replayable (the caller declines by name; `why` is in the marker).
-  let valNode = id[id.len - 1]
-  let itSym = valNode
+proc iterStateNames(ctx: ParseCtx; shared: bool): IterValue =
+  ## The state names of a new iterator value. The entry routine's own are
+  ## `__gl:`-named cells (RFC-0016 W-40d), which every call threads, so a
+  ## callee the value is passed to advances the caller's state; a callee's
+  ## own stay locals (a recursive routine would share a cell).
+  let pre = if shared: "__gl:@w40d." else: ""
+  IterValue(n: pre & freshSynth(ctx, "itn"),
+            done: pre & freshSynth(ctx, "itdone"),
+            poison: pre & freshSynth(ctx, "itpz"), isShared: shared)
+
+proc bindIterState(iv: IterValue; stmts: var seq[IRStmt]) =
+  let zero = [mkIntLit(0), mkBoolLit(false), mkBoolLit(false)]
+  let names = [iv.n, iv.done, iv.poison]
+  let tys = [tInt(64, signed = true), IRType(kind: itBool),
+             IRType(kind: itBool)]
+  for i in 0 .. 2:
+    stmts.add(if iv.isShared: mkAssign(names[i], zero[i])
+              else: mkLet(names[i], tys[i], zero[i]))
+
+proc iterValueOf(itSym: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt];
+                 tuplePat = false): tuple[ok: bool, iv: IterValue] =
+  ## The state of a fresh value of the closure iterator `itSym`, bound in
+  ## `stmts`; not ok (a marker in `stmts`) when it is not replayable.
   var impl: NimNode = nil
   try: impl = itSym.getImpl
   except CatchableError: discard
@@ -15741,22 +16187,24 @@ proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
     impl[4].kind == nnkPragma and impl[4].findChild(
       it.kind in {nnkIdent, nnkSym} and it.strVal == "closure") != nil
   var why = ""
-  if id.len != 3: why = "a tuple binding"
+  if tuplePat: why = "a tuple binding"
   elif not isClosure: why = "it is not a closure iterator"
   else: why = replayableIterator(itSym)
   if why.len > 0:
     stmts.add ctx.declineMarker(feUnsupportedStmtKind,
-      "iterator value binding `" & valNode.strVal & "` not supported: " & why)
-    return false
-  let name = id[0].strVal
-  var iv = IterValue(itSym: itSym, n: freshSynth(ctx, "itn"),
-                     done: freshSynth(ctx, "itdone"),
-                     poison: freshSynth(ctx, "itpz"))
-  stmts.add mkLet(iv.n, tInt(64, signed = true), mkIntLit(0))
-  stmts.add mkLet(iv.done, IRType(kind: itBool), mkBoolLit(false))
-  stmts.add mkLet(iv.poison, IRType(kind: itBool), mkBoolLit(false))
-  ctx.iterVals[name] = iv
-  true
+      "iterator value binding `" & itSym.strVal & "` not supported: " & why)
+    return
+  var iv = iterStateNames(ctx, ctx.parsing.len == 0)
+  iv.itSym = itSym
+  bindIterState(iv, stmts)
+  (true, iv)
+
+proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
+  ## `let c = it` of a closure iterator: bind its state. False: not
+  ## replayable (the caller declines by name; `why` is in the marker).
+  let r = iterValueOf(id[id.len - 1], ctx, stmts, id.len != 3)
+  if r.ok: ctx.iterVals[id[0].strVal] = r.iv
+  r.ok
 
 proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
                         ctx: ParseCtx): IRExpr =
@@ -15766,8 +16214,8 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
     if n.strVal notin ctx.iterVals: return nil
     preamble.add ctx.declineMarker(feUnsupportedStmtKind,
       "iterator value `" & n.strVal & "` used other than as `" & n.strVal &
-      "()` or `finished(" & n.strVal & ")`: an iterator that is passed, " &
-      "stored or captured has no resumable state here (W-40c)")
+      "()` or `finished(" & n.strVal & ")`: an iterator that is stored in " &
+      "a field or captured has no resumable state here (W-40e)")
     return mkIntLit(0)
   if n.kind notin {nnkCall, nnkCommand} or n.len == 0: return nil
   if n.len == 2 and n[0].kind == nnkSym and n[0].strVal == "finished" and
@@ -15790,10 +16238,9 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
              "parameter (the first call's arguments are the iterator's)"
     reprs.add n[i].repr
   if decl.len == 0:
-    if not ctx.iterVals[key].argsSet:
-      ctx.iterVals[key].argsSet = true
-      ctx.iterVals[key].args = reprs
-    elif ctx.iterVals[key].args != reprs:
+    if ctx.iterVals[key].n notin ctx.iterArgs:
+      ctx.iterArgs[ctx.iterVals[key].n] = reprs
+    elif ctx.iterArgs[ctx.iterVals[key].n] != reprs:
       decl = "calls with different arguments (the first call's are the " &
              "iterator's)"
   let elemTy = classifyType(formal[0]).ty
@@ -15835,6 +16282,90 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
                     mkAssign(iv.done, mkBoolLit(true)))]),
     mkAssign(iv.poison, mkBoolLit(false))]))])
   mkVar(rp.res)
+
+proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
+                    preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-40d. A user routine called with a closure iterator for an
+  ## argument: a bound value `c` (`let c = it`) or the iterator itself
+  ## (`drain(it)`, a fresh value). The value is the state cells the caller
+  ## bound (`__gl:`-named, threaded through every call), so the callee's
+  ## `c()` and `finished(c)` advance the one state the caller reads next; the
+  ## callee is registered specialised to those cells (`ctx.iterSpec`, its
+  ## iterator formal dropped). Nil for a call with no such argument.
+  if calleeSym.kind != nnkSym: return nil
+  var hasIter = false
+  for i in 1 ..< n0.len:
+    let a = n0[i]
+    if a.kind == nnkSym and ((a.strVal in ctx.iterVals and
+         symKind(a) in {nskLet, nskTemp, nskParam}) or
+         symKind(a) == nskIterator):
+      hasIter = true
+  if not hasIter: return nil
+  template bindRet() =
+    # The declined call's value is read by the caller's own code: a zero.
+    if retName.len > 0 and retTy != nil:
+      let z = zeroValueForType(retTy)
+      if z != nil: preamble.add mkLet(retName, retTy, z)
+  template decl(why: string): IRStmt =
+    bindRet()
+    ctx.declineMarker(feUnsupportedStmtKind,
+      "iterator value passed to `" & calleeSym.strVal & "`: " & why &
+      " (W-40e)")
+  let impl = resolveRoutineImpl(calleeSym)
+  if impl == nil or impl.kind notin {nnkProcDef, nnkFuncDef} or
+     hasGenericParams(impl) or impl[3].kind != nnkFormalParams:
+    return decl("a callee that is not a plain top-level routine")
+  var names: seq[string]
+  var tys: seq[NimNode]
+  for fi in 1 ..< impl[3].len:
+    let pd = impl[3][fi]
+    if pd.kind != nnkIdentDefs: return decl("unreadable formals")
+    for pj in 0 ..< pd.len - 2:
+      names.add pd[pj].strVal
+      tys.add pd[^2]
+  if names.len != n0.len - 1:
+    return decl("a call that does not pass every formal")
+  var spec: seq[IterBind]
+  var rest = newNimNode(nnkCall, n0)
+  rest.add n0[0]
+  var restArgs: seq[NimNode]
+  for i in 1 ..< n0.len:
+    let a = n0[i]
+    if a.kind == nnkSym and a.strVal in ctx.iterVals and
+       symKind(a) in {nskLet, nskTemp, nskParam}:
+      let iv = ctx.iterVals[a.strVal]
+      spec.add IterBind(formal: names[i - 1], iv: iv)
+    elif a.kind == nnkSym and symKind(a) == nskIterator:
+      var pre: seq[IRStmt]
+      let r = iterValueOf(a, ctx, pre)
+      preamble.add pre
+      if not r.ok:
+        bindRet()
+        return mkBlock(@[])
+      spec.add IterBind(formal: names[i - 1], iv: r.iv)
+    else:
+      let tk = tys[i - 1].typeKind
+      if tk notin {ntyInt .. ntyUInt64, ntyBool, ntyChar, ntyEnum} or
+         tys[i - 1].kind == nnkVarTy:
+        return decl("another argument that is not a by-value scalar")
+      rest.add a
+      restArgs.add a
+  for b in spec:
+    var fm = 0
+    let fi = b.iv.itSym.getImpl[3]
+    for k in 1 ..< fi.len:
+      if fi[k].kind == nnkIdentDefs: fm += fi[k].len - 2
+    if fm != 0:
+      return decl("an iterator that takes arguments")
+    if not b.iv.isShared:
+      return decl("a value bound inside a callee")
+  var argIRs: seq[IRExpr]
+  for a in restArgs: argIRs.add parseExpr(a, preamble, ctx)
+  ctx.iterSpec = spec
+  let key = ensureProcRegistered(ctx, calleeSym, rest,
+                                 varMagic = calleeVarMagic(calleeSym))
+  ctx.iterSpec = @[]
+  mkCall(key, retName, argIRs, retTy)
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 W-40b: an iterator value's `c()`, `finished(c)` or bare use.
@@ -16826,6 +17357,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # discriminator; symex just lowers the inner dot-expr.
     parseExpr(n[0], preamble, ctx)
   of nnkInfix:
+    if isDequeCall(n):   # RFC-0016 PRC-42c: `==` of two Deques
+      let dqIR = parseDequeExpr(n, n[0], preamble, ctx)
+      if dqIR != nil: return dqIR
     # RFC-0005 S8c: an operator whose head resolved to a USER routine (`+` on
     # a `distinct int`, `==` on an object, `<` with custom semantics, ...) is
     # a routine call, not the builtin `binopForInfix` models by the operator's
@@ -17228,6 +17762,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                         (if op == bMod: {} else: ctx.floatCheckedHere()))
       else: mkBinop(op, l, r)
   of nnkPrefix:
+    if isDequeCall(n):   # RFC-0016 PRC-42c: `$` of a Deque
+      let dqIR = parseDequeExpr(n, n[0], preamble, ctx)
+      if dqIR != nil: return dqIR
     # RFC-0005 S8c: a user prefix operator (`-`/`not`/`$`/`@` on a user type)
     # is a routine call, not the builtin its spelling names.
     if isUserCallee(n[0]):
@@ -17713,6 +18250,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `abs`/... is not that builtin; it is walked like any other user call.
     if isUserCallee(calleeSym):
       return parseRoutineCallExpr(n, calleeSym, preamble, ctx)
+    if isDequeCall(n):   # RFC-0016 PRC-42c
+      let dqIR = parseDequeExpr(n, calleeSym, preamble, ctx)
+      if dqIR != nil: return dqIR
     # RFC-0005 S8bq: a `re` / `rex` constructor, before
     # `ensureProcRegistered` walks it (see `parseRegexCtor`).
     if regexCtorCall(n) != nil:
@@ -18525,6 +19065,24 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           of "toLowerAscii": return mkStrOp(iekStrToLower, calleeSym.strVal, caseArgs)
           of "toUpperAscii": return mkStrOp(iekStrToUpper, calleeSym.strVal, caseArgs)
           else:              return mkStrOp(iekStrUnsupported, calleeSym.strVal, caseArgs)
+        # RFC-0016 HRV-81b: `strutils.find(s, {literal set})` and `rfind`: the
+        # first (last) index at or after a literal `start` whose byte is a
+        # member, or -1 (`find:set:` / `rfind:set:`, `lowerFindSet`). `last`
+        # stays its default; a computed set, `start` or `last` keeps the
+        # `seUnsupportedStringOp` decline below.
+        if isBuiltinNamed(calleeSym, ["find", "rfind"]) and n.len in 3 .. 5 and
+           n[1].typeKind == ntyString:
+          var fchars: string
+          var fstart = 0
+          var flast = -1
+          if literalCharSet(n[2], fchars) and
+             (n.len < 4 or literalInt(n[3], fstart)) and
+             (n.len < 5 or literalInt(n[4], flast)) and
+             fstart >= 0 and flast == -1:
+            return mkStrOp(
+              (if calleeSym.strVal == "find": iekStrFind else: iekStrRfind),
+              calleeSym.strVal & ":set:" & $fstart & ":" & fchars,
+              @[parseExpr(n[1], preamble, ctx)])
         # RFC-0005 S8cf (item 11): `strutils.count(s, c)` and `count(s, sub)`
         # with `overlapping` false and a literal, non-empty `sub` (an empty
         # one raises). RFC-0016 S8co (PRC-33 item 9): a literal `overlapping`
@@ -24256,6 +24814,50 @@ proc letCursorDecline(c: NimNode; rest: seq[NimNode]; ctx: ParseCtx): IRStmt =
             why & "): not modelled (RFC-0016) (feUnsupportedOp)"),
     "a `let` holding memory that may be written")
 
+proc signLitOfNode(z: NimNode; v: var int64): bool =
+  ## RFC-0016 W-36d. `z` is an integer literal (`0`, `-1`, ...): its value.
+  var x = 0
+  if z.kind in {nnkIntLit, nnkInt64Lit}: v = z.intVal; true
+  elif literalInt(z, x): v = int64(x); true
+  else: false
+
+proc signOnlyUses(n, sym: NimNode): bool =
+  ## RFC-0016 W-36d. Every occurrence of `sym` in `n` is an operand of
+  ## `<`, `<=` or `==` whose other operand is the literal next to `0` that
+  ## still asks only for the sign (the forms `cmpStringSign` reads): over the
+  ## integers a value of -1, 0 or 1 of the right sign answers each of them as
+  ## `cmp`'s own magnitude does. Any other occurrence (a `== 1`, `cmp + 1`, a
+  ## return, an argument, a closure's capture) reads the magnitude.
+  if n.kind == nnkSym:
+    return n != sym
+  if n.kind in {nnkInfix, nnkCall} and n.len == 3 and
+     n[0].kind == nnkSym and isBuiltinNamed(n[0], ["<", "<=", "=="]):
+    let op = n[0].strVal
+    var k: int64
+    if n[1].kind == nnkSym and n[1] == sym and signLitOfNode(n[2], k):
+      return (op == "<" and k in [0'i64, 1]) or
+             (op == "<=" and k in [0'i64, -1]) or (op == "==" and k == 0)
+    if n[2].kind == nnkSym and n[2] == sym and signLitOfNode(n[1], k):
+      return (op == "<" and k in [0'i64, -1]) or
+             (op == "<=" and k in [0'i64, 1]) or (op == "==" and k == 0)
+  for c in n:
+    if not signOnlyUses(c, sym): return false
+  true
+
+proc isStringCmpCall(c: NimNode): bool =
+  ## RFC-0016 W-36d. `c` is `system.cmp` over two strings.
+  c.kind == nnkCall and c.len == 3 and c[0].kind == nnkSym and
+    c[0].strVal == "cmp" and c[1].typeKind == ntyString and
+    c[2].typeKind == ntyString
+
+proc noteSignCmp(ctx: ParseCtx; def: NimNode; rest: NimNode) =
+  ## RFC-0016 W-36d. `def`, the one `nnkIdentDefs` of a `let`, binds
+  ## `cmp(a, b)` over strings that `rest` (the later statements of its list,
+  ## its scope) reads only for its sign: `signCmpLocals`.
+  if def[0].kind == nnkSym and isStringCmpCall(unwrapHidden(def[2])) and
+     countSymUses(rest, def[0]) > 0 and signOnlyUses(rest, def[0]):
+    ctx.signCmpLocals.add def[0]
+
 proc noteDeadLocal(ctx: ParseCtx; def: NimNode; rest: NimNode) =
   ## RFC-0016 INT-86. `def`, the one `nnkIdentDefs` of a let/var section,
   ## declares a local that `rest` (the statements after it in its list, its
@@ -24300,6 +24902,8 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
       var rest = newNimNode(nnkStmtList)
       for j in k + 1 ..< items.len: rest.add items[j]
       ctx.noteDeadLocal(c[0], rest)
+      if c.kind == nnkLetSection and c[0][0].kind == nnkSym:
+        ctx.noteSignCmp(c[0], rest)
     if c.kind == nnkDefer:
       let fin = parseStmt(c[c.len - 1], ctx)   # lexically first
       stmts.add mkTry(parseDeferList(items, k + 1, ctx), @[], fin)
@@ -25288,7 +25892,8 @@ proc resolvedLvalue(lv: NimNode; preamble: var seq[IRStmt];
 
 proc hoistIndexOf(l: NimNode; preamble: var seq[IRStmt];
                   ctx: ParseCtx): NimNode =
-  if hasIndexCall(l, false): hoistIndexCalls(l, false, preamble, ctx) else: l
+  if hasIndexCall(l, false, true): hoistIndexCalls(l, false, preamble, ctx, true)
+  else: l
 
 proc hoistedLvalue(lv: NimNode; preamble: var seq[IRStmt];
                    ctx: ParseCtx): NimNode =
@@ -25633,6 +26238,21 @@ proc parseNewStringExpr(n: NimNode; preamble: var seq[IRStmt];
   ## opaque call: every path through it declined. nil for any other call.
   let magic = callMagic(n)
   if n.len != 2: return nil
+  if isBuiltinNamed(n[0], ["newStringUninit"]):
+    # RFC-0005 S8cl (walker 605). `newStringUninit(len)`: a string of length
+    # exactly `len` (system.nim: the length is stored, `data[len]` is NUL),
+    # its bytes unspecified (`newStringOfCap`'s memory, never zeroed). Under
+    # ORC it is a plain proc whose body stores the length through a
+    # `cast[ptr NimStringV2](addr result)`; walking that declined at the
+    # cast, by an accident of how far the walk got. The guard on `len` is
+    # `newString`'s. A fresh string of that length, the path tainted
+    # (`feUnsupportedOpHavoc`, replay-gated): a hit that reads a byte is
+    # never trusted, one that reads the length alone is exact.
+    let lenIR = parseNewSeqLen(n[1], n[0].strVal, preamble, ctx)
+    let tmp = freshSynth(ctx, "newStrUninit")
+    preamble.add mkSetLenStmt(tmp, mkStrLit(""), lenIR, tString(),
+      siteLoc(n), fresh = true, uninit = true)
+    return mkVar(tmp)
   dispatchMagic(msNewString):
     case magic
     of "NewString", "NewStringOfCap":
@@ -26538,10 +27158,22 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
     if d != nil: return parseAsgn(n, d, preamble, ctx)
   # RFC-0005 S8cp (item 2): the heap model's discriminator store checks its
   # branch and keeps its one array per tag (S8l); unchecked, it declines.
+  # RFC-0016 PRC-53b: unchecked, it is the plain store of the tag `fieldChecks:
+  # off` emits (probed natively, c and cpp: the bytes stay, the new arm reads
+  # them), so the statement is parsed in a scope without `fieldChecks`, which
+  # the heap model's store (`fieldsUnchecked`) takes exactly; the rest of the
+  # block keeps its checks.
   if ctx.procScoped.uncheckedAssign > 0 and isHeapDiscriminator(n[0]):
-    return ctx.declineMarker(feUnsupportedStmtKind,
-      "a discriminator written through a ref or ptr under " &
-      "`{.cast(uncheckedAssign).}` is not modelled (feUnsupportedStmtKind)")
+    let cur = if ctx.checkScopes.len > 0: ctx.checkScopes[^1]
+              else: buildSemantics.checks * scopeChecks
+    let offHere = cur - {coField}
+    ctx.openCheckScope(offHere)
+    let keep = ctx.procScoped.uncheckedAssign
+    ctx.procScoped.uncheckedAssign = 0
+    let inner = parseAsgn(n, rhsOverride, preamble, ctx)
+    ctx.procScoped.uncheckedAssign = keep
+    discard ctx.checkScopes.pop()
+    return mkBlock(@[inner]).withCheckScope(offHere)
   # RFC-0016 PRC-36: `vs(s, 1) = v`, a `var`-returning call as the target,
   # stores to the location it names.
   if varCallOnPath(n[0]):
@@ -26562,6 +27194,21 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
     discard parseExpr(n[0], preamble, ctx)
     return parseAsgn(nnkAsgn.newTree(elemLvalueBracket(n[0]), n[1]),
                      rhsOverride, preamble, ctx)
+  # RFC-0016 CRH-11: a call in an index of the target (`a[abs(x) mod 4] = v`,
+  # `a[f(x)][g(x)] = v`) was the "unsupported nnkAsgn shape" decline: the
+  # arms below lower the target's path more than once, so the call would run
+  # more than once. Nim evaluates it once, before the value; it is bound to a
+  # `let` here, in order, and the target is rebuilt over the mark. A bare seq,
+  # string or Table receiver binds its index once itself.
+  if n[0].kind != nnkSym and hasIndexCall(n[0], false, true):
+    let t0 = unwrapHidden(n[0])
+    let bare = t0.kind == nnkBracketExpr and t0.len == 2 and
+      unwrapHidden(t0[0]).kind == nnkSym and
+      classifyType(unwrapHidden(t0[0])).ty.kind in {itSeq, itString, itTable}
+    if not bare:
+      let h = hoistIndexCalls(n[0], false, preamble, ctx, true)
+      if h != n[0]:
+        return parseAsgn(nnkAsgn.newTree(h, n[1]), rhsOverride, preamble, ctx)
   # Shapes after semcheck (some forms get re-wrapped):
   #   * `name = expr`                 — simple env reassignment
   #   * `t[k] = v`                    — Table set
@@ -27411,8 +28058,7 @@ proc parseStmtInner(n: NimNode,
       # layout's offsets, so the program carries the variants' byte image
       # (`SymexProgram.fieldImage`). A type with a lifetime hook carries none
       # (`unionImageGate`: it resets) and cpp has no image either.
-      if buildSemantics.backend == beC:
-        ctx.fieldsUncheckedSomewhere = true
+      ctx.fieldsUncheckedSomewhere = true
       inc ctx.procScoped.uncheckedAssign
       let body = parseStmt(n[n.len - 1], ctx)
       dec ctx.procScoped.uncheckedAssign
@@ -28332,6 +28978,24 @@ proc parseStmtInner(n: NimNode,
         return mkLet((if bound: n[0][0].strVal
                       else: freshSynth(ctx, "deadSink")),
                      classifyType(ini).ty, v)
+    # RFC-0016 W-36d: `let c = cmp(a, b)` over strings that every later use
+    # reads only for its sign is the sign, -1, 0 or 1 (`signOnlyUses`).
+    if n.kind == nnkLetSection and n.len == 1 and
+       n[0].kind == nnkIdentDefs and n[0].len == 3 and
+       n[0][0] in ctx.signCmpLocals:
+      let call = unwrapHidden(n[0][2])
+      let sTy = classifyType(call[1]).ty
+      let (l, r) = parseOperandPair(call[1], call[2], preamble, ctx)
+      let ta = freshSynth(ctx, "cmpa")
+      let tb = freshSynth(ctx, "cmpb")
+      let nm = n[0][0].strVal
+      return mkBlock(@[
+        mkLet(ta, sTy, l), mkLet(tb, sTy, r),
+        mkIf(@[mkBranch(mkBinop(bLt, mkVar(ta), mkVar(tb)),
+                        mkLet(nm, tInt(), mkIntLit(-1))),
+               mkBranch(mkBinop(bEq, mkVar(ta), mkVar(tb)),
+                        mkLet(nm, tInt(), mkIntLit(0)))],
+             mkLet(nm, tInt(), mkIntLit(1)))])
     var stmts: seq[IRStmt]
     for id0 in n:
       id0.expectKind nnkIdentDefs
@@ -28485,6 +29149,13 @@ proc parseStmtInner(n: NimNode,
       # D1 uses getImpl at AST level (not the IR env), so the missing env entry
       # is irrelevant; getImpl on a nskLet sym returns IdentDefs, not nnkIteratorDef,
       # so D1 emits mkUnsupported too → sxUnknown (CRIT-5, D6 deferred).
+      # RFC-0016 W-40d: `let d = c` of a bound iterator value is the one
+      # state under a second name: an alias advances what `c` does.
+      if n.kind == nnkLetSection and id.len == 3 and valNode.kind == nnkSym and
+         id[0].kind == nnkSym and valNode.strVal in ctx.iterVals and
+         symKind(valNode) in {nskLet, nskTemp}:
+        ctx.iterVals[id[0].strVal] = ctx.iterVals[valNode.strVal]
+        continue
       if valNode.kind == nnkSym and symKind(valNode) == nskIterator:
         # RFC-0016 W-40b: a closure iterator held in a `let` is a replayed
         # state (`bindIterValue`); it declines by name when it cannot be.
@@ -28754,6 +29425,9 @@ proc parseStmtInner(n: NimNode,
         # below (`add`/`del`/`insert`/`incl`/`excl`/`[]=`).
         let userCallee = isUserCallee(calleeSym)
         let m = getStdlibModelFor(calleeName, itBool)  ## kind ignored
+        if not userCallee and isDequeCall(n):   # RFC-0016 PRC-42c
+          let dqStmt = parseDequeStmt(n, calleeSym, preamble, ctx)
+          if dqStmt != nil: return dqStmt
         if userCallee or hasSymexTransparentPragma(calleeSym) or
            m.kind == smkOpaqueEffectful or hasSymexOpaquePragma(calleeSym) or
            foreignOpaqueCall(calleeSym):
@@ -29277,6 +29951,19 @@ proc parseStmtInner(n: NimNode,
        (augOp.strVal in ["+=", "-=", "*=", "&="] or
         augOp.strVal == "/=" and
           classifyType(n[1]).ty.kind in {itFloat32, itFloat64}):
+      # RFC-0016 CRH-11: a call in an index is evaluated once, here, and the
+      # statement is lowered over the mark.
+      let augT = unwrapHidden(n[1])
+      if augT.kind != nnkSym and
+         not (augT.kind == nnkBracketExpr and augT.len == 2 and
+              unwrapHidden(augT[0]).kind == nnkSym and
+              classifyType(unwrapHidden(augT[0])).ty.kind == itSeq) and
+         hasIndexCall(n[1], false, true):
+        let h = hoistIndexCalls(n[1], false, preamble, ctx, true)
+        if h != n[1]:
+          let n2 = copyNimNode(n)
+          for i in 0 ..< n.len: n2.add(if i == 1: h else: n[i])
+          return parseStmtInner(n2, preamble, ctx)
       let lhs = unwrapHidden(n[1])
       # RFC-0005 S8cq: every arm below reads the lvalue and writes it back, each
       # lowering it (`lvalueHasCall`), but for a seq variable's element, whose
@@ -29638,8 +30325,64 @@ proc splitVarProcStmt(n: NimNode, ctx: ParseCtx): IRStmt =
     "a var-returning proc value outside the routines it is assigned")
   mkIf(branches, miss)
 
+proc splitProcActualStmt(n: NimNode, ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-52f. The statement call `n` passes a LOCAL proc value for a
+  ## proc-typed formal returning `var T` (`var f = fx; if a > 0: f = fy;
+  ## viaParam(f, a)`). The callee is specialised to a top-level routine
+  ## (`procActualBinds`), so the statement is split by the routine the proc
+  ## value holds: for each routine it is assigned (`procValueTargets`), `if
+  ## f == r:` the call passing `r`, as `splitVarProcStmt` does for a call
+  ## through it. The else (a nil, or a value outside the set) is a decline by
+  ## name. nil when `n` is not such a call, or the proc value is assigned a
+  ## lambda (a lambda actual stays declined: its captures are the caller's).
+  ## Not on C++ (INT-95: the specialisation is never made there).
+  when defined(cpp): return nil
+  if n.kind notin {nnkCall, nnkCommand} or n.len < 2 or
+     n[0].kind != nnkSym: return nil
+  let impl = resolveRoutineImpl(n[0])
+  if impl == nil or impl.len < 7 or impl[3].kind != nnkFormalParams or
+     hasGenericParams(impl): return nil
+  var pos = 0
+  var act: NimNode = nil
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return nil
+    for m in 0 ..< d.len - 2:
+      inc pos
+      if act != nil or d[m].kind != nnkSym or pos >= n.len: continue
+      let pt = procTypeOf(d[m])
+      if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+         pt[0].len == 0 or pt[0][0].kind != nnkVarTy: continue
+      var a = n[pos]
+      while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            a.len > 0:
+        a = a[^1]
+      if a.kind == nnkSym and symKind(a) in {nskVar, nskLet} and
+         not isModuleGlobal(a): act = a
+  if act == nil: return nil
+  let tg = procValueTargets(act, byValArg = true)
+  if not tg.ok or tg.routines.len == 0 or tg.lambdas.len > 0: return nil
+  var branches: seq[IRBranch]
+  for r in tg.routines:
+    var preamble: seq[IRStmt]
+    let cond = mkBinop(bEq, parseExpr(act, preamble, ctx),
+                       parseExpr(r, preamble, ctx))
+    let body = parseStmt(substCallNode(n, act, r), ctx)
+    branches.add IRBranch(cond: cond,
+      body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))
+  let miss = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "the call passes `" & act.repr & "` for a proc formal " &
+            "returning `var`, and the proc value holds none of the " &
+            "routines it is assigned (a nil proc value, which natively " &
+            "ends the process) (feUnsupportedOp)"),
+    "a var-returning proc actual outside the routines it is assigned")
+  mkIf(branches, miss)
+
 proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
   var preamble: seq[IRStmt]
+  block:   ## RFC-0016 PRC-52f: a local proc value passed for a var-returning proc formal
+    let sp = splitProcActualStmt(n, ctx)
+    if sp != nil: return sp
   block:   ## RFC-0016 PRC-52c: a var-returning call through a multi-target proc value
     let sp = splitVarProcStmt(n, ctx)
     if sp != nil: return sp
@@ -30188,6 +30931,42 @@ type ProcActualBind = object
   ## the top-level routine the call passes for it.
   formal: NimNode
   routine: NimNode
+  lambda: NimNode   ## RFC-0016 PRC-52f: a capture-free lambda, `routine` nil
+
+proc lambdaCaptureFree(lam: NimNode): bool =
+  ## RFC-0016 PRC-52f. The lambda `lam` names no value it does not declare:
+  ## no local of the enclosing routine, no parameter of it, no module-level
+  ## `var`. A capture is the caller's own name, which the specialised callee
+  ## cannot spell, and a global the callee also writes would be reached two
+  ## ways, so either keeps the lambda out (a decline, PRC-52g).
+  if lam.kind != nnkLambda or lam.len < 7: return false
+  var own: seq[NimNode]
+  collectDeclaredSyms(lam, own)
+  var ok = true
+  proc scan(n: NimNode) =
+    if not ok: return
+    if n.kind == nnkSym:
+      if symKind(n) in {nskVar, nskLet, nskParam, nskForVar, nskTemp} and
+         not containsSym(own, n): ok = false
+      elif symKind(n) in {nskProc, nskFunc, nskIterator, nskMethod,
+                          nskConverter, nskTemplate, nskMacro} and
+           isNestedRoutine(n): ok = false
+      return
+    for c in n: scan(c)
+  scan(lam[6])
+  ok
+
+proc onlyCalledAsHead(n, f: NimNode): bool =
+  ## RFC-0016 PRC-52f. Every use of the formal `f` in `n` is the head of a
+  ## call (`f(o)`), never passed on, compared or stored.
+  if n.kind == nnkSym: return not containsSym(@[f], n)
+  if n.kind in {nnkCall, nnkCommand} and n.len > 0 and n[0] == f:
+    for i in 1 ..< n.len:
+      if not onlyCalledAsHead(n[i], f): return false
+    return true
+  for c in n:
+    if not onlyCalledAsHead(c, f): return false
+  true
 
 proc procActualBinds(impl, callSite: NimNode): seq[ProcActualBind] =
   ## RFC-0016 PRC-52e. The formals of the non-generic routine `impl` whose
@@ -30218,6 +30997,9 @@ proc procActualBinds(impl, callSite: NimNode): seq[ProcActualBind] =
       if a.kind == nnkSym and resolveRoutineImpl(a) != nil and
          namesRoutineDef(a) and not isNestedRoutine(a):
         result.add ProcActualBind(formal: d[m], routine: a)
+      elif a.kind == nnkLambda and lambdaCaptureFree(a) and
+           onlyCalledAsHead(impl[6], formalInBody(impl, d[m])):
+        result.add ProcActualBind(formal: d[m], lambda: a)
 
 proc substProcSym(n, f, r: NimNode): NimNode =
   if n.kind == nnkSym and containsSym(@[f], n): return r
@@ -30231,7 +31013,8 @@ proc substProcFormals(impl: NimNode; binds: seq[ProcActualBind]): NimNode =
   result = copyNimTree(impl)
   var bd = impl[6]
   for b in binds:
-    bd = substProcSym(bd, formalInBody(impl, b.formal), b.routine)
+    bd = substProcSym(bd, formalInBody(impl, b.formal),
+                      if b.routine != nil: b.routine else: b.lambda)
   result[6] = bd
 
 proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
@@ -30254,6 +31037,8 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     error("symex Phase 3: callee position is not a symbol — got " &
           $calleeSym.kind & " in `" & calleeSym.repr & "`", calleeSym)
   let name = calleeSym.strVal
+  let iterSpecHere = ctx.iterSpec   ## RFC-0016 W-40d
+  ctx.iterSpec = @[]
   var impl = resolveRoutineImpl(calleeSym)  ## RFC-parser-normalization N2
   if impl == nil:
     # v67 (§0 clause (b), dev item 1): this was a macro-time `error()` —
@@ -30408,6 +31193,33 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
        not containsSym(@[ctx.keySyms[key]], calleeSym):
       key = name & "#" & bodyHashPart(calleeSym, impl) & "#ovl"
     if not ctx.keySyms.hasKey(key): ctx.keySyms[key] = calleeSym
+  # RFC-0016 W-40d: a callee passed a closure iterator is specialised to the
+  # state cells the caller bound for it, its iterator formals dropped.
+  if iterSpecHere.len > 0:
+    for b in iterSpecHere:
+      key.add "#iterarg:" & b.formal & "=" & b.iv.itSym.strVal & "@" &
+              b.iv.n & "," & b.iv.done & "," & b.iv.poison
+    if key notin ctx.procs and key notin ctx.parsing:
+      var spec = copyNimTree(impl)
+      var fp = copyNimNode(impl[3])
+      fp.add impl[3][0]
+      for fi in 1 ..< impl[3].len:
+        let pd = impl[3][fi]
+        var kept = copyNimNode(pd)
+        var nk = 0
+        for pj in 0 ..< pd.len - 2:
+          var drop = false
+          for b in iterSpecHere:
+            if b.formal == pd[pj].strVal: drop = true
+          if not drop:
+            kept.add pd[pj]
+            inc nk
+        if nk == 0: continue
+        kept.add pd[^2]
+        kept.add pd[^1]
+        fp.add kept
+      spec[3] = fp
+      impl = spec
   # RFC-0005 S8ba: a by-reference specialisation is its own routine, keyed
   # by the formals it replaces and the shape of each lvalue (its base type
   # and field path), not by the caller's variable. A recursive call that
@@ -30427,8 +31239,13 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     let pbs = procActualBinds(impl, callSite)
     if pbs.len > 0:
       for b in pbs:
-        key.add "#procarg:" & b.formal.strVal & "=" & b.routine.strVal &
-                "#" & bodyHashPart(b.routine, resolveRoutineImpl(b.routine))
+        if b.routine != nil:
+          key.add "#procarg:" & b.formal.strVal & "=" & b.routine.strVal &
+                  "#" & bodyHashPart(b.routine, resolveRoutineImpl(b.routine))
+        else:
+          let li = b.lambda.lineInfoObj
+          key.add "#procarg:" & b.formal.strVal & "=lambda@" & li.filename &
+                  ":" & $li.line & ":" & $li.column
       if key notin ctx.procs and key notin ctx.parsing:
         impl = substProcFormals(impl, pbs)
   # RFC-0016 PRC-05c: a by-value module-level seq the callee writes elements
@@ -30599,9 +31416,15 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   ctx.resultValueDead = deadRes
   ctx.deadResultLive = @[]
   ctx.resultLiveFields = deadLive
+  # RFC-0016 W-40d: the caller's iterator values are not the callee's by
+  # name; only the ones passed in are.
+  var savedIterVals = ctx.iterVals
+  ctx.iterVals = initTable[string, IterValue]()
+  for b in iterSpecHere: ctx.iterVals[b.formal] = b.iv
   var sig = parseCalleeImpl(impl, ctx, typeSubst,
     if typeSubst.len > 0 and calleeSym.kind == nnkSym: calleeSym.getTypeInst
     else: nil, byRef)
+  ctx.iterVals = savedIterVals
   ctx.deadResultCallNode = savedDeadResNode
   ctx.resultValueDead = savedValueDead
   ctx.deadResultLive = savedDeadLive
@@ -30950,10 +31773,12 @@ proc collectGlobals(ctx: ParseCtx): seq[IRGlobal] =
   ## the walk then reads that literal. A `var` may hold anything by the
   ## time the property runs -- other code, an earlier test, may have
   ## assigned it -- so its entry value is free (the walker's
-  ## `entryValueOf`), as is a `let` whose initialiser is computed.
+  ## `entryValueOf`), as is a `let` whose initialiser is computed. A
+  ## `ref`/`ptr` `let` initialised by `nil` holds nil (PRC-15d).
   for g in seenModuleGlobals():
     let ty = classifyType(g.getTypeInst).ty
     var init: IRExpr = nil
+    var nonNil = false
     if g.symKind == nskLet and
        ty.kind in {itInt, itBool, itFloat32, itFloat64, itString}:
       let impl = g.getImpl
@@ -30962,7 +31787,21 @@ proc collectGlobals(ctx: ParseCtx): seq[IRGlobal] =
         var pre: seq[IRStmt]
         let ir = parseExpr(impl[^1], pre, ctx)
         if pre.len == 0: init = ir
-    result.add mkIRGlobal(globalIRName(g), ty, g.symKind == nskVar, init)
+    elif g.symKind == nskLet and ty.kind in {itRef, itPtr}:
+      # RFC-0016 PRC-15d. `let g: ref P = nil` holds nil whenever the
+      # property runs, as a literal scalar `let` holds its literal. A `var`
+      # (any initialiser) and a computed `let` (`new(P)`) stay free.
+      # (A `nnkNilLit` node compares equal to `nil` in the macro VM, so the
+      # literal is found by kind, never by `!= nil`.)
+      let impl = g.getImpl
+      if impl.kind == nnkIdentDefs and impl.len >= 3:
+        var v = impl[^1]
+        while v.kind in {nnkHiddenStdConv, nnkConv} and v.len == 2:
+          v = v[1]
+        if v.kind == nnkNilLit: init = mkNil(ty)
+        elif isAllocInit(v): nonNil = true
+    result.add mkIRGlobal(globalIRName(g), ty, g.symKind == nskVar, init,
+                          nonNil)
 
 proc emitGlobals(gs: seq[IRGlobal]): NimNode =
   ## RFC-0005 S8as.
@@ -30970,7 +31809,8 @@ proc emitGlobals(gs: seq[IRGlobal]): NimNode =
   for g in gs:
     lit.add newCall(bindSym"mkIRGlobal", newLit(g.name), emitIRType(g.ty),
                     newLit(g.isVar),
-                    (if g.init == nil: newNilLit() else: emitExpr(g.init)))
+                    (if g.init == nil: newNilLit() else: emitExpr(g.init)),
+                    newLit(g.nonNil))
   if gs.len == 0:
     return newCall(newTree(nnkBracketExpr, ident"newSeq", bindSym"IRGlobal"))
   prefix(lit, "@")
@@ -31211,7 +32051,7 @@ proc demoteUnrenderableWitnessTy(ty: IRType): IRType =
   ## always the WHOLE top-level parameter (sound: the run degrades to
   ## `sxUnknown` regardless of the body, and no dummy is ever rendered as a
   ## false `sxSat`).
-  if isRenderableWitnessTy(ty): ty
+  if isRenderableWitnessTy(ty) or isRenderableFlavoredParamTy(ty): ty
   else: tUninterp("__unsupported_witness:" & $ty)
 
 proc entryParam(id: NimNode; j: int): IRParam =

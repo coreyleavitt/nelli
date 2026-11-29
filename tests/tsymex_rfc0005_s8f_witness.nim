@@ -278,17 +278,17 @@ suite "S8f (c) the other container models":
     check r.witness[0].len == 100
     check reproduces(strLen100(r.witness[0]), "s8f_str_len100")
 
-  test "OrderedTable is not modelled: declined, never a claim":
+  test "an OrderedTable parameter is decided (PRC-42d) and its witness reproduces":
     let r = symexFind(oLen2, tLabel("s8f_o_len2"))
     checkpoint($r.status & " " & show(r.errors))
-    check r.status == sxUnknown
-    check r.errors.hasKind(feUnsupportedParamType)
+    check r.status == sxSat
+    check reproduces(oLen2(r.witness[0]), "s8f_o_len2")
 
-  test "CountTable is not modelled: declined, never a claim":
+  test "a CountTable parameter is decided (PRC-42e) and its witness reproduces":
     let r = symexFind(cLen2, tLabel("s8f_c_len2"))
     checkpoint($r.status & " " & show(r.errors))
-    check r.status == sxUnknown
-    check r.errors.hasKind(feUnsupportedParamType)
+    check r.status == sxSat
+    check reproduces(cLen2(r.witness[0]), "s8f_c_len2")
 
 # ---- (e) variant witnesses: found by replaying every clean sxSat -------------
 

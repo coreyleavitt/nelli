@@ -1676,10 +1676,58 @@ suite "Phase 15 CR-2 — version bumps":
     ## No key bytes change.
     ## RFC-0016 W-36c (584->585): a seq slice assignment, and `cmp` on strings
     ## read against `1` and `-1` for its sign. No key bytes change.
-    ## RFC-0016 PRC-05a, PRC-05d (585->596): a `lent` loop that writes its
+    ## RFC-0016 PRC-NESTVAR-f (585->586): an `else` arm in the byte image of a
+    ## multi-variant. No key bytes change.
+    ## RFC-0016 SND-12 (586->587): a `#galias` callee whose by-value seq
+    ## formal is held past the global's element write (`let c = s`) is not
+    ## specialised; the call declines again. No key bytes change.
+    ## RFC-0016 PRC-52f (587->588): a proc-typed formal returning `var T`
+    ## whose actual is a capture-free lambda is specialised to it (`#procarg:`
+    ## key); a local proc value passed for it splits the statement by the
+    ## routine it holds. No key bytes change.
+    ## RFC-0016 PRC-NESTVAR-f round trip (588->589): the byte image of an
+    ## `int` field converted from a bit-vector is that bit-vector
+    ## (`convertedBits`). No key bytes change.
+    ## RFC-0016 W-71f item 8 (589->590): a free Int-heap cell read into the
+    ## byte image is its own bit-vector (`freeCellBits`). No key bytes change.
+    ## RFC-0016 PRC-42c (590->591): a `Deque` is the seq of its elements
+    ## front to back (`Ty<Sq:..:deque>`); a plain seq's key is unchanged.
+    ## RFC-0005 S8cl (591->592): `newStringUninit` is a fresh string of its
+    ## length, its path tainted; `isSetLen` keys `;uninit`.
+    ## RFC-0016 CRH-10 (592->593): a query with a nonlinear bit-vector product
+    ## is asked first over the integers (`bvIntForm`). No key bytes change.
+    ## RFC-0016 CRH-11 (593->594): a call in an assignment target's index is
+    ## bound once, before the value. No key bytes change.
+    ## RFC-0016 W-36d (594->595): `let c = cmp(a, b)` over strings read only
+    ## for its sign is -1, 0 or 1; the `mergeAlt` frame is not charged.
+    ## RFC-0016 PRC-15c (595->596): the witness sets the entry value of a
+    ## `ref`/`ptr` global (replay and native judge). No key bytes change.
+    ## RFC-0016 PRC-53b (596->597): an unchecked discriminator write of a hooked
+    ## variant zeroes the new arm, one through a ref or ptr variant is exact
+    ## (c), and cpp tracks the active member. No key bytes change.
+    ## RFC-0016 PRC-15d (597->598): a `ref`/`ptr` `let` global initialised by
+    ## `nil` holds nil. Its key bytes change (`gl=` carries the nil), no
+    ## other program's do.
+    ## RFC-0016 PRC-53c (598->599): an object of two `case` parts has a
+    ## byte layout, one union per part. No key bytes change.
+    ## RFC-0016 W-40d (599->600): a closure iterator passed to a proc that
+    ## calls it, and an alias of one, share the one state (`__gl:` cells).
+    ## RFC-0016 PRC-15e (600->601): a `let` ref/ptr global bound to an
+    ## allocation is never nil. Key bytes change (`gl=` carries `!nn`) only
+    ## for a program with one.
+    ## RFC-0016 PRC-42d (601->602): a Deque's `contains`, `$`, `toDeque` of
+    ## an array literal and `shrink` of literal counts (the seq flavour), and
+    ## a top-level `OrderedTable` parameter's witness. No key
+    ## bytes change.
+    ## RFC-0016 PRC-42e (602->603): a top-level `CountTable` parameter (a
+    ## key is present only at a non-zero count), a Deque's `$` of string
+    ## elements, `toDeque` of a seq variable. No key bytes change.
+    ## RFC-0016 HRV-81b (603->604): `find`/`rfind` of a literal `set[char]`
+    ## (`lowerFindSet`), declined before. No key bytes change.
+    ## RFC-0016 PRC-05a, PRC-05d (604->620): a `lent` loop that writes its
     ## container binds the element's location; `pairs` over an element that
     ## holds memory is a copy. No key bytes change.
-    check symexWalkerVersion == "596"
+    check symexWalkerVersion == "620"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

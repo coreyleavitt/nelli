@@ -660,11 +660,9 @@ suite "PRC-07: --fieldChecks:off":
     check r.status == sxSat
     check r.witness[0] == 3
     # c: the union image carries the bytes, so the new arm is exact (slice B,
-    # below); cpp holds no image and keeps the havoc model
-    when defined(cpp):
-      check r.errors.named(feUncheckedDiscBytes)
-    else:
-      check not r.errors.named(feUncheckedDiscBytes)
+    # below); cpp: the old member stays active, nothing is havocked
+    # (RFC-0016 PRC-53b)
+    check not r.errors.named(feUncheckedDiscBytes)
     check not r.errors.named(feCheckOption)
 
   test "a branch-changing discriminator write through a ref is exact":

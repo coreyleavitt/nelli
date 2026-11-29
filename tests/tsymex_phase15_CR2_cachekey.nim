@@ -1702,7 +1702,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## for its sign is -1, 0 or 1; the `mergeAlt` frame is not charged.
     ## RFC-0016 PRC-15c (595->596): the witness sets the entry value of a
     ## `ref`/`ptr` global (replay and native judge). No key bytes change.
-    check symexWalkerVersion == "596"
+    ## RFC-0016 PRC-53b (596->597): an unchecked discriminator write of a hooked
+    ## variant zeroes the new arm, one through a ref or ptr variant is exact
+    ## (c), and cpp tracks the active member. No key bytes change.
+    check symexWalkerVersion == "597"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

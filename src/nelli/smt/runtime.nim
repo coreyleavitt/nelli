@@ -2037,7 +2037,8 @@ proc walkVariantReassignArm(stmt: IRStmt, paths: seq[Path],
                          vPlainFields: oldSV.vPlainFields,       # shared:
                          vPlainFieldNames: oldSV.vPlainFieldNames, # preserved.
                          vImage: (if o.keepImage: oldSV.vImage else: @[]),
-                         vActive: oldSV.vActive)   # RFC-0016 PRC-07 B
+                         vActive: (if effectiveDiscMode(stmt.vrMode, stmt.vrVariantTy) == dwmZeroing and oldSV.vActive != nil:
+                                   activeOf(newDiscInner) else: oldSV.vActive))   # RFC-0016 PRC-07 B, PRC-53b
       child.env[stmt.vrObjName] = newSV
       out2.add child
   return exact(out2)
@@ -2172,7 +2173,8 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
                                vPlainFields: oldSV.vPlainFields,
                                vPlainFieldNames: oldSV.vPlainFieldNames,
                                vImage: (if o.keepImage: oldSV.vImage else: @[]),
-                               vActive: oldSV.vActive)   # RFC-0016 PRC-07 B
+                               vActive: (if effectiveDiscMode(stmt.vrsMode, stmt.vrsVariantTy) == dwmZeroing and oldSV.vActive != nil:
+                                     activeOf(newDiscInner) else: oldSV.vActive))   # RFC-0016 PRC-07 B, PRC-53b
             child.env[stmt.vrsObjName] = newSV
             out2.add child
       of svMultiVariant:

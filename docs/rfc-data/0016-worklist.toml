@@ -1241,12 +1241,25 @@ pins = ["tsymex_0016_prc53_overlay", "tsymex_0016_prc_call3"]
 [[row]]
 id = "PRC-53b"
 table = "5.2c"
-title = "`uncheckedAssign` byte overlay still declined: cpp, ref and ptr, multi-variant with two `case` parts, packed, hooked"
-state = "open"
-note = "split from PRC-53 (walker 583). Verdicts at head, each `sxUnknown`: cpp value variant (`feUncheckedDiscBytes`); `ref`/`ptr` variant (`feUnsupportedStmtKind`); a multi-variant of two top-level `case` parts (`feUncheckedDiscBytes`); a packed local (`feUnsupportedOp`, K3c); a hooked type (`feUncheckedDiscBytes`, kept by name). Reasons: cpp has no byte image (`unionImageGate` is c only) and a union member read other than the last written is undefined there, so a definite verdict needs the `activeMemberTracked` model plus a native claim per compiler; a ref variant needs the parser to stop declining `isHeapDiscriminator` under the cast and a lowering of the write through the cell's image (`multiRefDiscWrite` and `multiRefImageRead` exist for a plain write under `--fieldChecks:off`; the single-`case` ref has `cellImage`); two `case` parts need `multiVariantLayout` to derive a layout with more than one top axis (the C struct holds one union per `case`, so the two do not overlap, and a write to one moves nothing in the other); packed needs the K3c `pragma:type/packed` cell lifted for a variant; a hooked type resets, a model of which (`dwmZeroing`) exists for ARC-managed fields only."
+title = "`uncheckedAssign` byte overlay still declined: cpp, ref and ptr, hooked (multi-variant of two `case` parts and packed moved to PRC-53c)"
+state = "closed"
+note = "closed on `wip/w5-prc53b` (walker 597) for three of the five shapes; the other two are PRC-53c. Native layout first (generated code of the pinned toolchain, c and cpp print the same bytes for every shape): (1) hooked: a scalar-only variant with a hook of its own (`=copy` as `{.error.}`, `=sink`; a user `=destroy` is a compile error under a discriminator write) gets a destructor and the write zeroes the case, so the new arm reads 0, not the old bytes; the parse cannot read a hook, so `effectiveDiscMode` (`walk_expr.nim`) reads `vNoCopyMem` at the walk and takes `dwmZeroing`: exact on c and cpp, was `feUncheckedDiscBytes`. (2) ref and ptr: the store through a heap discriminator under the cast is the `fieldChecks:off` store of the tag (the bytes stay), so the parser takes it in a scope without `fieldChecks` (`withCheckScope`) and the heap model's existing exact arm answers it, c exact: `r.b` after `r.k = kB` reads the old bytes, a `ptr` the same; was `feUnsupportedStmtKind`. (3) cpp: the layout and bytes do not differ from c, but C++ leaves a union member other than the last written undefined, and the model already says so (`activeMemberTracked`, `ubInactiveVariantField`, `--fieldChecks:off`); a program with an unchecked write now carries the active member on cpp, the write havocs nothing (`discWriteOutcomes`: the old member stays active), and a read through the new arm is decided `ubInactiveVariantField` (halting, `tUndefined` finds it), a write to the new arm or a move back is defined and exact; was `feUncheckedDiscBytes` on every cpp program. A zeroing write on cpp makes the new tag the active member (the memory is re-initialised). The bool and range arms of PRC-53 are therefore UB on cpp, not exact bytes."
+evidence = "probed natively at head 8dab2881 (c and cpp, one program per shape): plain `i: uint32` then `k = kB` reads `b` = 221 (low byte); hooked reads 0; ref and ptr 221; packed `Pk` (b at 0, c at 1, size 6) reads b 221, c 11189196 (0xAABBCC); two `case` parts (size 16): `k = kB` reads `b` = the low byte of `i`, `j = kB` reads `q` = the low byte of `p`, neither moves the other. Walker before to after: hooked c and cpp `sxUnknown` to exact (`sHk` unsat on `o.b != 0`, sat on `o.b == 0`); ref and ptr c `sxUnknown` to exact `sxSat`/`sxUnsat` against the compiled run; value and ref variant cpp `sxUnknown` (`feUncheckedDiscBytes`) to a decided `ubInactiveVariantField` (the label unreached, `tUndefined` sat). Pins `tests/tsymex_0016_prc53b_overlay.nim` (c and cpp), `tests/tsymex_0016_prc53_overlay.nim` (moved), `tests/tsymex_0016_fieldoff.nim` (a cpp expectation moved)."
 source = "PRC-53"
-moves = "the exact byte overlay on cpp, through a ref or ptr variant, for a multi-variant of two `case` parts, a packed local, and a hooked type"
-pins = ["tsymex_0016_prc53_overlay"]
+moves = "the exact byte overlay through a ref or ptr variant (c), a hooked variant's zeroing, and the cpp active-member model for an unchecked discriminator write"
+pins = ["tsymex_0016_prc53b_overlay", "tsymex_0016_prc53_overlay", "tsymex_0016_fieldoff"]
+cells = []
+
+[[row]]
+id = "PRC-53c"
+table = "5.2c"
+title = "`uncheckedAssign` byte overlay still declined: a multi-variant of two `case` parts, a packed variant"
+state = "open"
+note = "split from PRC-53b (walker 597). Verdicts at head: a multi-variant of two top-level `case` parts (`feUncheckedDiscBytes`: `multiVariantLayout` derives one top axis, but the C struct holds one union per `case`, so a write to one axis reads its own union's bytes and moves nothing in the other; natively `k = kB` reads `b` as the low byte of `i`, probed on c and cpp), and a packed local (`feUnsupportedOp`, the K3c `pragma:type/packed` cell, which `variantLayout` already derives: `b` at offset 0, `c` at 1). A hit on either is replayed natively, so a sat is confirmed; the unsat side is what stays declined. Needs: a layout of two top axes with one image per axis (`SymVal.mvImage` is one), and the K3c cell lifted for a variant whose layout is derived (a universe ledger cell and an axis floor move)."
+evidence = "`tests/tsymex_0016_prc53b_overlay.nim` suite \"the shapes still declined by name\": `sTwoKLow` and `sTwoJLow` (natively never a hit) `pinDecline` `feUncheckedDiscBytes`, `sPacked` `pinDecline` `feUnsupportedOp`, on c and cpp."
+source = "PRC-53b"
+moves = "the exact byte overlay for a multi-variant of two `case` parts and a packed local"
+pins = ["tsymex_0016_prc53b_overlay"]
 cells = []
 
 [[row]]

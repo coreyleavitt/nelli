@@ -2399,7 +2399,34 @@ proc resetKidAxes*(axes: seq[VariantAxisSym]; axisIx: int; zero: bool;
         f = armScalarAfter(f, zero, declined)
     result[i] = ax
 
-proc discWriteOutcomes*(mode: DiscWriteMode;
+proc scalarOnlyVariant(ty: IRType): bool =
+  ## Every field of the variant `ty`, plain or of an arm, is a scalar (an
+  ## integer, bool or float): a hook on it is the object's own.
+  proc scalar(t: IRType): bool =
+    t != nil and t.kind in {itInt, itBool, itFloat32, itFloat64}
+  if ty == nil or ty.kind != itVariant or ty.vInheritChain.len > 0: return false
+  for f in ty.vPlainFieldTypes:
+    if not scalar(f): return false
+  for arm in ty.vArms:
+    for f in arm.fieldTypes:
+      if not scalar(f): return false
+  true
+
+proc effectiveDiscMode*(mode: DiscWriteMode; ty: IRType): DiscWriteMode =
+  ## RFC-0016 PRC-53b. The parse names `dwmHavoc` for an object whose hooks a
+  ## macro cannot read; the walk reads `vNoCopyMem` (the compiler's
+  ## `supportsCopyMem`). A scalar-only variant with a hook of its own (`=copy`
+  ## as `{.error.}`, `=sink`, `=wasMoved`; a user `=destroy` is a compile error
+  ## under a discriminator write) gets a destructor, and the write zeroes the
+  ## case (ARC/ORC; probed natively, c and cpp, tsymex_0016_prc53b_overlay).
+  if mode != dwmHavoc or ty == nil or not ty.vNoCopyMem or
+     not scalarOnlyVariant(ty): return mode
+  when defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc):
+    dwmZeroing
+  else:
+    mode
+
+proc discWriteOutcomes*(modeIn: DiscWriteMode;
                        armFields: OrderedTable[int, seq[SymVal]];
                        oldDisc: SymVal; newTag: int;
                        branches: seq[seq[int]];
@@ -2419,6 +2446,7 @@ proc discWriteOutcomes*(mode: DiscWriteMode;
   ## `tests/tsymex_rfc0005_s8cp_unchecked.nim`.
   ## May leave a merge-degrade effect pending (`carryBranchFields`): the caller
   ## drains.
+  let mode = effectiveDiscMode(modeIn, variantTy)
   if mode == dwmChecked:
     return @[DiscOutcome(cond: sameBranchCond(oldDisc, newTag, branches),
                          arms: carryBranchFields(armFields, oldDisc, newTag, branches))]
@@ -2477,6 +2505,21 @@ proc discWriteOutcomes*(mode: DiscWriteMode;
         carried.cond = carried.cond and inV
         result.add carried
         movedCond = movedCond and not inV
+  # RFC-0016 PRC-53b (cpp). The store is of the tag alone and the bytes stay
+  # (native c and cpp agree), but a union member other than the last written
+  # is not the active one: it holds no value to carry. The old member stays
+  # active (`vActive`), so a read through the new arm is
+  # `ubInactiveVariantField` (decided at the read, as `--fieldChecks:off`),
+  # and a write to the new arm makes it active. Nothing to havoc.
+  if mode == dwmHavoc and not axisOfMulti and variantTy != nil and
+     image.len == 0 and activeMemberTracked(variantTy) and
+     not variantTy.vNoCopyMem:
+    var elseArm = false
+    for arm in variantTy.vArms:
+      if arm.isElse: elseArm = true
+    if not elseArm:
+      result.add DiscOutcome(cond: movedCond, arms: armFields)
+      return
   var changed = DiscOutcome(cond: movedCond, arms: armFields,
                             havoc: mode == dwmHavoc, resetKids: axisOfMulti)
   if key in armFields:

@@ -2219,7 +2219,17 @@ const renderAsChoicesVersion* = "12"
 ##   from its slots. An out-of-arm READ of a field of it is the image's
 ##   bytes. Verdicts change: those reads, `feUnsupportedOp` before, are decided.
 
-const symexWalkerVersion* = "571"
+## - RFC-0016 PRC-NESTVAR-f (571->579): the axis write, W-71f slice B. A
+##   discriminator written under `{.cast(uncheckedAssign).}` of a multi-variant
+##   that carries its image no longer drops it: a nested discriminator's bytes
+##   go into the image, and a move to another branch reads the new arm's fields
+##   and every axis under it (any depth), discriminator included, from the
+##   bytes (`multiAxisMove`), split on those discriminators being in their
+##   enum's range; the out-of-range side is the old fresh outcome. Verdicts
+##   change: `v.j = jb` then `y`, `k = kb; k = ka` then `y`, a `kb` field over
+##   `x`, `feUncheckedDiscBytes` before, are decided.
+
+const symexWalkerVersion* = "579"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

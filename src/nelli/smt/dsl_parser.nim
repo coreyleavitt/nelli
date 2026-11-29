@@ -24313,8 +24313,10 @@ proc discReassignStmt(recvName: string; ty: IRType; discName: string;
       # part depends on stores the tag alone: the same value or the same
       # branch leaves the nested part, another branch leaves it Nim's
       # unspecified bytes (`resetKidAxes`, in the walker).
+      # RFC-0016 PRC-NESTVAR-f (W-71f slice B): the type, for the layout the
+      # write moves the byte image by.
       return mkVariantReassignSymbolic(recvName, ax.discName, tagIR,
-                                       branchGroups(ax.arms), mode)
+                                       branchGroups(ax.arms), mode, ty)
   ctx.declineMarker(feUnsupportedStmtKind,
     "RFC-0005 S8at: discriminator `" & discName & "` names no axis of `" &
     $ty & "`")

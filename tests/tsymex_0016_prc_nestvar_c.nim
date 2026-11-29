@@ -165,14 +165,25 @@ suite "PRC-NESTVAR-c: unchecked writes of a nested case object":
   test "the parent discriminator, another branch":
     check pinFind(pMoveTag, tLabel("hit")).status == sxSat
     check pinFind(pMoveZ, tLabel("hit")).status == sxSat
-    # natively unsat; the model has no byte image, so the fresh `z` cannot show it
-    pinDecline(pMoveZWrong, objCell, feUncheckedDiscBytes, needle = "W-71e")
+    # natively unsat: `z` is `j`'s byte. c holds the byte image (W-71f slice B,
+    # walker 579); cpp keeps the fresh value
+    when defined(cpp):
+      pinDecline(pMoveZWrong, objCell, feUncheckedDiscBytes, needle = "W-71e")
+    else:
+      check pinFind(pMoveZWrong, tLabel("hit")).status == sxUnsat
   test "the nested part after another branch is a fresh value":
-    pinDecline(pMoveW, objCell, feUncheckedDiscBytes, needle = "W-71e")
-    pinDecline(pBack, objCell, feUncheckedDiscBytes, needle = "W-71e")
+    when defined(cpp):
+      pinDecline(pMoveW, objCell, feUncheckedDiscBytes, needle = "W-71e")
+      pinDecline(pBack, objCell, feUncheckedDiscBytes, needle = "W-71e")
+    else:
+      check pinFind(pMoveW, tLabel("hit")).status == sxSat
+      check pinFind(pBack, tLabel("hit")).status == sxSat
   test "the nested discriminator itself":
     check pinFind(nSame, tLabel("hit")).status == sxSat
-    pinDecline(nMove, objCell, feUncheckedDiscBytes, needle = "W-71e")
+    when defined(cpp):
+      pinDecline(nMove, objCell, feUncheckedDiscBytes, needle = "W-71e")
+    else:
+      check pinFind(nMove, tLabel("hit")).status == sxSat
   test "the nested discriminator under the wrong outer branch":
     check pinFind(nOuter, tLabel("hit")).status == sxRaised
   test "a nested axis through a ref, fieldChecks off":

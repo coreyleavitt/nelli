@@ -2162,6 +2162,12 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
                                           guard, candidateTags)
         for tag in candidateTags:
           if followTag.isSome and tag != followTag.get(): continue
+          # RFC-0016 PRC-NESTVAR-f (W-71f slice B): a tag the written value
+          # cannot be (a literal) is no path; left in, a later out-of-branch
+          # read on it was a decline no refutation pruned (its guard is `true`).
+          if stmt.vrsMode == dwmHavoc and oldSV.mvImage.len > 0 and
+             guardLiteral(guard(int64(tag))) == glFalse:
+            continue
           let chosen = forkPath(cp, cp.pc & @[guard(int64(tag))], cp.env)
           if stmt.vrsMode == dwmChecked:
             maybeForkDefect(chosen, not sameBranchCond(oldAxis.disc[], tag, stmt.vrsBranches),
@@ -2185,13 +2191,53 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
           let outcomes = discWriteOutcomes(stmt.vrsMode, oldAxis.armFields,
                                            oldAxis.disc[], tag, stmt.vrsBranches,
                                            symEq(oldAxis.disc[], newDiscInner),
+                                           image = oldSV.mvImage,
                                            axisOfMulti = true)
           let chosenM = drainPendingLowerEffects(chosen)
+          # RFC-0016 PRC-NESTVAR-f (W-71f slice B). Each way the write goes,
+          # with the axes and the byte image after it. A write that stores the
+          # tag alone (`dwmHavoc`) puts a nested discriminator's bytes in the
+          # image; a move to another branch reads the new arm's fields and
+          # every axis under it from the bytes, where each nested
+          # discriminator is in its enum's range. The side where one is not,
+          # or a place the bytes are no value of, is the fresh outcome.
+          type Cand = tuple[o: DiscOutcome, axes: seq[VariantAxisSym],
+                            img: seq[Z3BitVec[64]], leaf: string]
+          var cands: seq[Cand]
+          let imgOk = oldSV.mvImage.len > 0 and stmt.vrsMode == dwmHavoc and
+                      stmt.vrsVariantTy != nil and
+                      stmt.vrsVariantTy.kind == itMultiVariant
           for o0 in outcomes:
             var o = o0
+            if imgOk and not o.decline:
+              if o.resetKids:
+                let mv = multiAxisMove(stmt.vrsVariantTy, oldSV.mvAxes, axisIx,
+                                       tag, newDiscInner, oldSV.mvImage)
+                if mv.isSome:
+                  var ex = o
+                  ex.havoc = false
+                  ex.resetKids = false
+                  ex.arms = mv.get.axes[axisIx].armFields
+                  var fresh = o
+                  if mv.get.inRange.isSome:
+                    ex.cond = o.cond and mv.get.inRange.get
+                    fresh.cond = o.cond and not mv.get.inRange.get
+                  cands.add (ex, mv.get.axes, mv.get.image, mv.get.unwritten)
+                  if mv.get.inRange.isSome: cands.add (fresh, oldSV.mvAxes, @[], "")
+                  continue
+                cands.add (o, oldSV.mvAxes, @[], "")
+              else:
+                let img = if o.keepImage: oldSV.mvImage
+                          else: multiAxisWriteBytes(stmt.vrsVariantTy, axisIx,
+                                                    newDiscInner, oldSV.mvImage)
+                cands.add (o, oldSV.mvAxes, img, "")
+            else:
+              cands.add (o, oldSV.mvAxes, @[], "")
+          for (o1, axes0, img0, leaf0) in cands:
+            var o = o1
             # RFC-0016 PRC-NESTVAR-c (W-71d): a nested part under an axis that
             # moved to another branch holds Nim's unspecified bytes.
-            var newAxes = oldSV.mvAxes
+            var newAxes = axes0
             if o.resetKids and not o.decline and stmt.vrsMode != dwmChecked:
               newAxes = resetKidAxes(newAxes, axisIx, stmt.vrsMode == dwmZeroing,
                                      o.decline)
@@ -2202,6 +2248,11 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
             if o.decline:
               out2.add child
               continue
+            if leaf0.len > 0:
+              # a field or discriminator read from bytes no write reached
+              taintInPlace(child, w.degrade(unwrittenKind(leaf0),
+                                            unwrittenMsg(leaf0),
+                                            ub = unwrittenUb(leaf0)))
             newAxes[axisIx] = VariantAxisSym(
               discName: oldAxis.discName, disc: newDiscBoxed,
               armFields: o.arms,
@@ -2211,7 +2262,8 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
                                mvObjectName: oldSV.mvObjectName,
                                mvAxes: newAxes,
                                mvPlainFields: oldSV.mvPlainFields,
-                               mvPlainFieldNames: oldSV.mvPlainFieldNames)
+                               mvPlainFieldNames: oldSV.mvPlainFieldNames,
+                               mvImage: img0)
             child.env[stmt.vrsObjName] = newSV
             out2.add child
       else:

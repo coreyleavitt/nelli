@@ -214,6 +214,89 @@ proc rParamOk(v: Wd) =
 proc rParamZ(v: Wd) =
   if v.k == ka and v.j == jb and v.z != 1: symexTarget("hit")
 
+# -- W-71f slice B: a discriminator write moves the bytes, not the fields --
+# `v.k = kb` stores byte 0 and nothing else; the nested discriminator and the
+# new arm's fields are then the bytes in the image. Natively (checked by the
+# `pinFind` replay): `z` reads `j`'s byte, `w` reads `x`'s, `v.k = ka` back
+# reads `j` from `z`'s byte, and `v.j = jb` over `ja` reads `y` as `x`'s.
+proc wJ(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.j = jb
+  if v.y == 3: symexTarget("hit")
+proc wJNot(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.j = jb
+  if v.y == 3 and a != 3: symexTarget("hit")
+proc wKbW(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.w == 3: symexTarget("hit")
+proc wKbWNot(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.w == 3 and a != 3: symexTarget("hit")
+proc wKbZ(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.z == 1: symexTarget("hit")
+proc wKbZWrong(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.z == 0: symexTarget("hit")
+proc wBack(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+    v.k = ka
+  if v.j == jb and v.y == 3: symexTarget("hit")
+proc wBackNot(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+    v.k = ka
+  if v.y == 3 and a != 3: symexTarget("hit")
+proc wBackJ(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+    v.k = ka
+  if v.j == ja: symexTarget("hit")
+proc wFromKb(a: int) =
+  # `z` is 1: `j` is `jb`, and `y` is `w`'s bytes
+  var v = Wd(k: kb, z: 1, w: a)
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if v.j == jb and v.y == 3: symexTarget("hit")
+proc wFromKbNot(a: int) =
+  var v = Wd(k: kb, z: 1, w: a)
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if v.y == 3 and a != 3: symexTarget("hit")
+proc wFromKbBad(a: int) =
+  # `z` is 5: no value of `J`, so the nested part holds a fresh value
+  var v = Wd(k: kb, z: 5, w: a)
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if v.j == ja: symexTarget("hit")
+proc wSh(a: int) =
+  # `Sh`'s nested part under two tags: moving between them leaves the bytes
+  var v = Sh(k: j1, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = j2
+    v.j = ja
+  if v.x == 3: symexTarget("hit")
+proc wShNot(a: int) =
+  var v = Sh(k: j1, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = j2
+    v.j = ja
+  if v.x == 3 and a != 3: symexTarget("hit")
 suite "PRC-NESTVAR-d: the layout of a nested case object":
   test "every field's offset and the size, set against the compiled object":
     var a = Wd(k: ka, j: ja, x: 1)
@@ -282,7 +365,7 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
     check mlRejectsOthers(Wd)
 
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 571
+    check parseInt(symexWalkerVersion) >= 579
 
   # c: the bytes of the union (C11 6.5.2.3 note 95). cpp reads a union member
   # other than the last written as undefined, which no byte image defines
@@ -321,3 +404,38 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
       check pinExact(rParam, objCell, domain = boundaryOf(Wd)).status == sxUnsat
       check pinExact(rParamOk, objCell, domain = boundaryOf(Wd)).status == sxSat
       check pinExact(rParamZ, objCell, domain = boundaryOf(Wd)).status == sxUnsat
+
+  test "a discriminator write moves the bytes: the new arm's fields are the image's":
+    when defined(cpp):
+      pinDecline(wJ, objCell, feUncheckedDiscBytes)
+      pinDecline(wKbW, objCell, feUncheckedDiscBytes)
+      # (`wKbZ` is sat on cpp too: the fresh `z` can be 1, as `pMoveZ` in `_c`)
+      check pinFind(wKbZ, tLabel("hit")).status == sxSat
+      pinDecline(wBack, objCell, feUncheckedDiscBytes)
+    else:
+      check pinFind(wJ, tLabel("hit")).status == sxSat
+      check pinFind(wJNot, tLabel("hit")).status == sxUnsat
+      check pinFind(wKbW, tLabel("hit")).status == sxSat
+      check pinFind(wKbWNot, tLabel("hit")).status == sxUnsat
+      check pinFind(wKbZ, tLabel("hit")).status == sxSat
+      check pinFind(wKbZWrong, tLabel("hit")).status == sxUnsat
+      check pinFind(wBack, tLabel("hit")).status == sxSat
+      check pinFind(wBackNot, tLabel("hit")).status == sxUnsat
+      check pinFind(wBackJ, tLabel("hit")).status == sxUnsat
+
+  test "a move to the branch that holds the nested part reads it from the bytes":
+    when defined(cpp):
+      pinDecline(wFromKb, objCell, feUncheckedDiscBytes)
+    else:
+      check pinFind(wFromKb, tLabel("hit")).status == sxSat
+      check pinFind(wFromKbNot, tLabel("hit")).status == sxUnsat
+      # `z` is no value of the nested discriminator's enum: a fresh value,
+      # so the hit is a witness to replay and not decided here
+      pinDecline(wFromKbBad, objCell, feUncheckedDiscBytes)
+
+  test "two tags sharing the nested part, a move between them":
+    when defined(cpp):
+      pinDecline(wSh, objCell, feUncheckedDiscBytes)
+    else:
+      check pinFind(wSh, tLabel("hit")).status == sxSat
+      check pinFind(wShNot, tLabel("hit")).status == sxUnsat

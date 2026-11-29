@@ -4859,7 +4859,7 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
   # (indeterminate: the constructor does not zero what it names whole).
   let gate = multiImageGate(ty)
   if gate.isSome:
-    let img = multiAxisImage(gate.get, ty, axes, multiTopAxis(ty),
+    let img = multiTopsImage(gate.get, ty, axes,
                              (if e.mvlZeroFilled: multiZeroImage(gate.get)
                               else: multiUnwrittenImage(gate.get)))
     if img.isSome: result.mvImage = img.get

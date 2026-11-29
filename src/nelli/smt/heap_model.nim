@@ -4006,7 +4006,9 @@ proc multiImageGate*(ty: IRType): Option[vl.MultiLayout]
   ## RFC-0016 PRC-NESTVAR-f (W-71f) fwd-decls: the byte image of a nested
   ## layout, its gate, and its construction from the axes' slots.
 
-proc multiTopAxis*(ty: IRType): int
+proc multiTopsImage*(lay: vl.MultiLayout; ty: IRType;
+                     axes: seq[VariantAxisSym]; base: seq[Z3BitVec[64]]):
+    Option[seq[Z3BitVec[64]]]
 
 proc multiZeroImage*(lay: vl.MultiLayout): seq[Z3BitVec[64]]
 
@@ -4422,7 +4424,7 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
       var fill: seq[Z3BitVec[64]]
       for i in 0 ..< n: fill.add mkBitVecVar[64](baseName & ".@bytes" & $i)
       for i in 0 ..< n: fill.add mkBitVec[64](0'i64)
-      let img = multiAxisImage(mvGate.get, ty, axisSyms, multiTopAxis(ty), fill)
+      let img = multiTopsImage(mvGate.get, ty, axisSyms, fill)
       if img.isSome: mvSv.mvImage = img.get
     mvSv
   of itInt:
@@ -5054,12 +5056,6 @@ proc multiImageGate*(ty: IRType): Option[vl.MultiLayout] =
   let lay = vl.multiVariantLayout(ty)
   if lay.ok: some(lay) else: none(vl.MultiLayout)
 
-proc multiTopAxis*(ty: IRType): int =
-  ## The axis no branch of another holds (the layout derives exactly one).
-  for i, ax in ty.mvAxes:
-    if ax.parentTags.len == 0: return i
-  -1
-
 proc multiZeroImage*(lay: vl.MultiLayout): seq[Z3BitVec[64]] =
   ## Every byte the zero of the object's initialisation, none indeterminate.
   for _ in 0 ..< 2 * vl.multiCellCount(lay): result.add mkBitVec[64](0'i64)
@@ -5103,6 +5099,21 @@ proc multiAxisImage*(lay: vl.MultiLayout; ty: IRType; axes: seq[VariantAxisSym];
     for i in 0 ..< res.len:
       res[i] = iteFolded(sel, img[i], res[i])
   some(res)
+
+proc multiTopsImage*(lay: vl.MultiLayout; ty: IRType; axes: seq[VariantAxisSym];
+                     base: seq[Z3BitVec[64]]): Option[seq[Z3BitVec[64]]] =
+  ## RFC-0016 PRC-53c. `multiAxisImage` of every top-level axis (no branch of
+  ## another holds it), in turn: each `case` part is a union of its own, so the
+  ## parts' bytes are disjoint and one part's image leaves the other's alone.
+  var img = base
+  var any = false
+  for i, ax in ty.mvAxes:
+    if ax.parentTags.len > 0: continue
+    let r = multiAxisImage(lay, ty, axes, i, img)
+    if r.isNone: return
+    img = r.get
+    any = true
+  if any: some(img) else: none(seq[Z3BitVec[64]])
 
 proc bsRawNum*(ctx: Z3Context; n: int; v: string): Z3AnyAst =
   ## The `n`-bit numeral `v` (decimal).

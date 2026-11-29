@@ -2423,7 +2423,11 @@ const renderAsChoicesVersion* = "12"
 
 ## - RFC-0016 PRC-15d (597->598, renumbered from 610 at landing): a `let` `ref`/`ptr` global initialised by `nil` holds nil (`IRGlobal.init`, as a literal scalar `let` holds its
 ##   literal), so a hit that needs it non-nil is `sxUnsat` where it was an untrusted candidate. A `var` and a computed `let` stay free.
-const symexWalkerVersion* = "598"
+## - RFC-0016 PRC-53c (598->612, the control loop renumbers): an object of two (or more) top-level `case` parts has a byte layout: each part is a
+##   union of its own (`k`, a union, `j`, a union; `multiVariantLayout`), the image spans from the first union and `multiTopsImage`
+##   lays each part's arms over it. An `{.cast(uncheckedAssign).}` write to one part's tag re-images only that part (the new arm reads the
+##   old arm's bytes) and moves nothing in the other, so a hit through it is `sxUnsat` where it was `feUncheckedDiscBytes` (c).
+const symexWalkerVersion* = "612"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

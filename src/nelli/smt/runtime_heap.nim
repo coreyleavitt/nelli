@@ -740,8 +740,8 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
     let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty), refSort,
                                 vl.multiCellCount(mgate.get))
     keepHeaps(p, cells)
-    let img = multiAxisImage(mgate.get, ty, result.mvAxes, multiTopAxis(ty),
-                             imageSelect(ctx, cells, refAst))
+    let img = multiTopsImage(mgate.get, ty, result.mvAxes,
+                           imageSelect(ctx, cells, refAst))
     if img.isSome: result.mvImage = img.get
 
 proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;

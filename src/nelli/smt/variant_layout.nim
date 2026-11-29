@@ -294,10 +294,9 @@ func layoutAxis(ty: IRType; ax, base: int; record: bool;
 
 func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
                          ptrBits: int; layoutPragma = ""): MultiLayout =
-  ## The C layout of an `itMultiVariant` that has one top-level `case` and any
-  ## nesting of others under its branches, every field a scalar. `ok` is false,
-  ## with the reason, for any other shape (two `case` parts side by side, two in
-  ## one branch, an inheritance hierarchy, a layout pragma, a target whose C
+  ## The C layout of an `itMultiVariant` that has top-level `case` parts (a union
+  ## each) and any nesting of others under their branches, every field a scalar. `ok` is false,
+  ## with the reason, for any other shape (two in one branch, an inheritance hierarchy, a layout pragma, a target whose C
   ## layout is not derived): the caller keeps its fresh values.
   func no(why: string): MultiLayout = MultiLayout(ok: false, why: why)
   if ty == nil or ty.kind != itMultiVariant:
@@ -309,12 +308,10 @@ func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
   if layoutPragma.len > 0:
     return no("a `{." & layoutPragma & ".}` object whose C layout is not " &
               "derived")
-  var top = -1
+  var tops: seq[int]
   for i, ax in ty.mvAxes:
-    if ax.parentTags.len == 0:
-      if top >= 0: return no("two `case` parts side by side")
-      top = i
-  if top < 0: return no("no top-level `case` part")
+    if ax.parentTags.len == 0: tops.add i
+  if tops.len == 0: return no("no top-level `case` part")
   var res = MultiLayout(ok: true)
   res.discs = newSeq[Place](ty.mvAxes.len)
   res.arms = newSeq[OrderedTable[int, seq[Place]]](ty.mvAxes.len)
@@ -323,23 +320,32 @@ func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
   for i, n in ty.mvPlainFieldNames:
     if not place(false, off, align, n, ty.mvPlainFieldTypes[i], res.plain, 0):
       return no("plain field `" & n & "` of a type whose size is not derived")
-  let (dsz, _) = scalar(ty.mvAxes[top].discTy)
-  if dsz == 0: return no("a discriminator whose size is not derived")
-  off = alignUp(off, dsz)
-  res.discs[top] = Place(name: ty.mvAxes[top].discName, off: off, size: dsz,
-                         kind: scalar(ty.mvAxes[top].discTy).kind,
-                         ty: ty.mvAxes[top].discTy)
-  off += dsz
-  align = max(align, dsz)
+  # RFC-0016 PRC-53c. Each top-level `case` part is its own member run: its
+  # discriminator, then its union, at the next multiple of the union's
+  # alignment (probed natively, c and cpp: `Two` of two `case` parts is
+  # `k`, a union, `j`, a union). The byte image spans from the first union to
+  # the end of the object; the gaps (a later discriminator, padding) are bytes
+  # no place reads.
   var why = ""
-  let (usz, ual) = layoutAxis(ty, top, 0, false, res, why)
-  if usz < 0: return no(why)
-  res.unionOff = alignUp(off, ual)
-  let (rsz, _) = layoutAxis(ty, top, res.unionOff, true, res, why)
-  if rsz < 0: return no(why)
-  align = max(align, ual)
+  for ti, top in tops:
+    let (dsz, _) = scalar(ty.mvAxes[top].discTy)
+    if dsz == 0: return no("a discriminator whose size is not derived")
+    off = alignUp(off, dsz)
+    res.discs[top] = Place(name: ty.mvAxes[top].discName, off: off, size: dsz,
+                           kind: scalar(ty.mvAxes[top].discTy).kind,
+                           ty: ty.mvAxes[top].discTy)
+    off += dsz
+    align = max(align, dsz)
+    let (usz, ual) = layoutAxis(ty, top, 0, false, res, why)
+    if usz < 0: return no(why)
+    let uoff = alignUp(off, ual)
+    let (rsz, _) = layoutAxis(ty, top, uoff, true, res, why)
+    if rsz < 0: return no(why)
+    if ti == 0: res.unionOff = uoff
+    off = uoff + usz
+    align = max(align, ual)
   res.align = align
-  res.size = alignUp(res.unionOff + usz, align)
+  res.size = alignUp(off, align)
   res
 
 func multiVariantLayout*(ty: IRType): MultiLayout =

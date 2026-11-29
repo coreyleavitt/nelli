@@ -3695,3 +3695,4 @@ note = "not filed. Reproducer (nim cpp, 2.2.10 with patches 0001-0008, none touc
 source = "PRC-52d part 0"
 evidence = "probes in the PRC-52d session: r1, r4, e4-e6, g2, g3, g5, g7, g8 fail to compile on cpp; g4 (nimcall, a parameter) and the nimcall local compile and lose the write; g1, g6, e3 (unannotated) are right on both."
 cells = []
+pins = ["tsymex_0016_prc_call8"]

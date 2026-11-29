@@ -10078,14 +10078,18 @@ proc byRefSub(calleeSym: NimNode; idx: int; lv0, actual: NimNode;
   if f.isNil or mentionsSym(substByRefBody(impl[6], f, b), f): return
   b
 
-proc indexCallToBind(ix: NimNode): bool =
+proc indexCallToBind(ix: NimNode; all = false): bool =
   ## RFC-0005 S8br. `ix`, inside an index, is a call of a user routine, or
   ## (RFC-0005 S8cc) one through a proc value or any other head: Nim
   ## evaluates it where the argument stands, into a temporary. False for a
   ## builtin (`len`, `+`), which is read inline with the index.
+  ## RFC-0016 CRH-11: with `all`, a builtin call (`abs(x)`) is bound too:
+  ## the assignment, `inc` and `op=` re-read the lvalue, and a call the
+  ## lowering would evaluate twice is evaluated once, where Nim does.
   ix.kind in {nnkCall, nnkCommand} and ix.len > 0 and
     (ix[0].kind != nnkSym or isUserCallee(ix[0]) or
-     symKind(ix[0]) in procValueHeadKinds)
+     symKind(ix[0]) in procValueHeadKinds or
+     (all and symKind(ix[0]) != nskType))
 
 proc lvalueStepKid(a: NimNode; k: int): bool =
   ## RFC-0005 S8br. Child `k` of the lvalue path step `a` is itself on the
@@ -10098,15 +10102,15 @@ proc lvalueStepKid(a: NimNode; k: int): bool =
     k == a.len - 1
   else: false  # k2: fail-closed: false: an index, its call hoisted; lvalueHasCall says may-call
 
-proc hasIndexCall(a: NimNode; inIndex: bool): bool =
+proc hasIndexCall(a: NimNode; inIndex: bool; all = false): bool =
   ## RFC-0005 S8br. Whether `hoistIndexCalls` would evaluate a call in an
   ## index of the by-address actual `a`.
-  if inIndex and indexCallToBind(a): return true
+  if inIndex and indexCallToBind(a, all): return true
   for k in 0 ..< a.len:
     if inIndex or lvalueStepKid(a, k):
-      if hasIndexCall(a[k], inIndex): return true
+      if hasIndexCall(a[k], inIndex, all): return true
     elif a.kind == nnkBracketExpr and k > 0:
-      if hasIndexCall(a[k], true): return true
+      if hasIndexCall(a[k], true, all): return true
   false
 
 proc indexCallLeft(a: NimNode; inIndex: bool): NimNode =
@@ -10138,7 +10142,7 @@ proc indexCallDecline(lv, n, calleeSym: NimNode; ctx: ParseCtx): IRStmt =
     "index call in a by-address argument (feUnsupportedOp)")
 
 proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
-                     ctx: ParseCtx): NimNode =
+                     ctx: ParseCtx; all = false): NimNode =
   ## RFC-0005 S8br. A by-address actual `a` (`gArr[nextI()]`, `addr
   ## gs[nextI()]`) with each call in an index on its lvalue path evaluated
   ## once, here, root first, and replaced by a mark naming the `let` that
@@ -10155,7 +10159,7 @@ proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
   ## (`placeLateAddr`) keeps the `let` where it stands (it is not a lazy
   ## read). The copy-out re-parsed the call and declined (`unsupported
   ## nnkAsgn shape`, `pureIndexExpr`). `a` itself when nothing changed.
-  if inIndex and indexCallToBind(a):
+  if inIndex and indexCallToBind(a, all):
     let ty = a.getTypeInst
     let mk = markByRef(if ty.kind == nnkSym: ty else: bindSym"int")
     if mk.isNil: return a
@@ -10167,10 +10171,10 @@ proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
   for k in 0 ..< a.len:
     let c = a[k]
     let sub =
-      if inIndex: hoistIndexCalls(c, true, preamble, ctx)
-      elif lvalueStepKid(a, k): hoistIndexCalls(c, false, preamble, ctx)
+      if inIndex: hoistIndexCalls(c, true, preamble, ctx, all)
+      elif lvalueStepKid(a, k): hoistIndexCalls(c, false, preamble, ctx, all)
       elif a.kind == nnkBracketExpr and k > 0:
-        hoistIndexCalls(c, true, preamble, ctx)
+        hoistIndexCalls(c, true, preamble, ctx, all)
       else: c
     if sub != c: changed = true
     kids.add sub
@@ -25400,7 +25404,8 @@ proc resolvedLvalue(lv: NimNode; preamble: var seq[IRStmt];
 
 proc hoistIndexOf(l: NimNode; preamble: var seq[IRStmt];
                   ctx: ParseCtx): NimNode =
-  if hasIndexCall(l, false): hoistIndexCalls(l, false, preamble, ctx) else: l
+  if hasIndexCall(l, false, true): hoistIndexCalls(l, false, preamble, ctx, true)
+  else: l
 
 proc hoistedLvalue(lv: NimNode; preamble: var seq[IRStmt];
                    ctx: ParseCtx): NimNode =
@@ -26642,6 +26647,21 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
     discard parseExpr(n[0], preamble, ctx)
     return parseAsgn(nnkAsgn.newTree(elemLvalueBracket(n[0]), n[1]),
                      rhsOverride, preamble, ctx)
+  # RFC-0016 CRH-11: a call in an index of the target (`a[abs(x) mod 4] = v`,
+  # `a[f(x)][g(x)] = v`) was the "unsupported nnkAsgn shape" decline: the
+  # arms below lower the target's path more than once, so the call would run
+  # more than once. Nim evaluates it once, before the value; it is bound to a
+  # `let` here, in order, and the target is rebuilt over the mark. A bare seq,
+  # string or Table receiver binds its index once itself.
+  if n[0].kind != nnkSym and hasIndexCall(n[0], false, true):
+    let t0 = unwrapHidden(n[0])
+    let bare = t0.kind == nnkBracketExpr and t0.len == 2 and
+      unwrapHidden(t0[0]).kind == nnkSym and
+      classifyType(unwrapHidden(t0[0])).ty.kind in {itSeq, itString, itTable}
+    if not bare:
+      let h = hoistIndexCalls(n[0], false, preamble, ctx, true)
+      if h != n[0]:
+        return parseAsgn(nnkAsgn.newTree(h, n[1]), rhsOverride, preamble, ctx)
   # Shapes after semcheck (some forms get re-wrapped):
   #   * `name = expr`                 — simple env reassignment
   #   * `t[k] = v`                    — Table set
@@ -29335,6 +29355,19 @@ proc parseStmtInner(n: NimNode,
        (augOp.strVal in ["+=", "-=", "*=", "&="] or
         augOp.strVal == "/=" and
           classifyType(n[1]).ty.kind in {itFloat32, itFloat64}):
+      # RFC-0016 CRH-11: a call in an index is evaluated once, here, and the
+      # statement is lowered over the mark.
+      let augT = unwrapHidden(n[1])
+      if augT.kind != nnkSym and
+         not (augT.kind == nnkBracketExpr and augT.len == 2 and
+              unwrapHidden(augT[0]).kind == nnkSym and
+              classifyType(unwrapHidden(augT[0])).ty.kind == itSeq) and
+         hasIndexCall(n[1], false, true):
+        let h = hoistIndexCalls(n[1], false, preamble, ctx, true)
+        if h != n[1]:
+          let n2 = copyNimNode(n)
+          for i in 0 ..< n.len: n2.add(if i == 1: h else: n[i])
+          return parseStmtInner(n2, preamble, ctx)
       let lhs = unwrapHidden(n[1])
       # RFC-0005 S8cq: every arm below reads the lvalue and writes it back, each
       # lowering it (`lvalueHasCall`), but for a seq variable's element, whose

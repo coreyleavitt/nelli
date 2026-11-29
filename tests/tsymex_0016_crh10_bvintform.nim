@@ -300,12 +300,16 @@ proc arrLetIdx(k: int8) =
   if a[0] == 2 and k > 1: symexTarget("hit")                      # k = 3
 
 suite "CRH-10 (3): a[abs(x) mod 4] after a nonlinear step":
-  test "probe":
-    template probe(fn: untyped) =
+  ## CRH-11: these declined (`unsupported nnkAsgn shape`) until the call in the
+  ## target's index was bound once; now judged natively.
+  test "the five probed shapes":
+    template judged(fn: untyped) =
       let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
-      echo "PROBE ", astToStr(fn), " ", r.status, " ", r.trusted, " ", r.errors
-    probe(arrAbs)
-    probe(arrAbsLinear)
-    probe(arrAbsCall)
-    probe(arrModOnly)
-    probe(arrLetIdx)
+      checkpoint astToStr(fn) & ": " & $r.status & " " & $r.errors
+      check r.status == sxSat
+      check r.trusted
+    judged(arrAbs)
+    judged(arrAbsLinear)
+    judged(arrAbsCall)
+    judged(arrModOnly)
+    judged(arrLetIdx)

@@ -1563,12 +1563,12 @@ pins = ["tsymex_0016_crh09_harvest", "tsymex_0016_crh10_bvintform"]
 id = "CRH-11"
 table = "5.3"
 title = "An array element assignment whose index is a call (`a[abs(x) mod 4] = 2`, `a[abs(x)] = 2`) declines `feUnsupportedStmtKind` (`unsupported nnkAsgn shape`)"
-state = "open"
-note = ""
+state = "closed"
+note = ": fixed in the parser (walker 607): a call in the index of an assignment target is bound to a `let`, once and before the value, and the target is lowered over it"
 source = "CRH-10 (2026-11-29)"
-evidence = "found closing CRH-10. Probed in `tests/tsymex_0016_crh10_bvintform.nim` suite (3) (c, walker 601): `a[abs(x) mod 4] = 2` after a nonlinear step and after a linear one, and `a[abs(x)] = 2`, are all `sxUnknown` with `feUnsupportedStmtKind` `unsupported nnkAsgn shape`; `a[x mod 4] = 2` and `let i = abs(x) mod 4; a[i] = 2` walk `sxSat` trusted. So the index's call, not the arithmetic, is the shape the assignment parser does not take. The probe prints the verdicts; turning it into `pinDecline` / `pinFind` pins is the first step."
+evidence = "found closing CRH-10. Probed in `tests/tsymex_0016_crh10_bvintform.nim` suite (3) (c, walker 601): `a[abs(x) mod 4] = 2` after a nonlinear step and after a linear one, and `a[abs(x)] = 2`, are all `sxUnknown` with `feUnsupportedStmtKind` `unsupported nnkAsgn shape`; `a[x mod 4] = 2` and `let i = abs(x) mod 4; a[i] = 2` walk `sxSat` trusted. So the index's call, not the arithmetic, is the shape the assignment parser does not take. The probe prints the verdicts; turning it into `pinDecline` / `pinFind` pins is the first step. **Closed (2026-11-29, walker 607, `wip/w5-crh11`).** Cause: the array-element arm (`fieldStep`) takes an index only if `pureIndexExpr` (no call), so a builtin or user call in the index of an array target fell to the catch-all; `inc` hoisted a user call (S8br) but not a builtin, and `+=` declined (`feUnsupportedOp`). Fix (`dsl_parser.nim`): `hoistIndexCalls` / `hasIndexCall` / `indexCallToBind` take `all`, which binds a builtin call (`abs(x)`) as well; `parseAsgn` (a target that is not a bare seq, string or Table receiver) and the `op=` arm hoist each call in the target's index, root first, into a `let` before the value is lowered, and rebuild the target over the mark; `hoistIndexOf` (inc, dec, swap) binds builtins too. Evaluation order, native on c and cpp: the index call runs before the value's, for an array and for a seq (the model already did for a seq). Verdicts, before to after (c): `a[abs(x) mod 4] = 2`, `a[abs(x)] = 2`, `a[f(x)] = v` (array), `a[next()] = v`, `a[i(x)][j(x)] = v`, `a[f(x)] += v` and the out-of-range ones: `sxUnknown` to exact. Pins: `tests/tsymex_0016_crh11_indexcall.nim` (new): 14 tests, sat and unsat twins, side effect once, order, nested, inc, `+=`, IndexDefect; suite (3) of `tsymex_0016_crh10_bvintform` now pins the five probed shapes."
 cells = []
-pins = ["tsymex_0016_crh10_bvintform"]
+pins = ["tsymex_0016_crh10_bvintform", "tsymex_0016_crh11_indexcall"]
 
 [[row]]
 id = "CI-01"

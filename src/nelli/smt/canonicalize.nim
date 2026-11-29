@@ -2398,7 +2398,12 @@ const renderAsChoicesVersion* = "12"
 ##   `walkRLimit` (`ckWalkWork`, 267 to 296 s). Verdicts change: those shapes are exact in under a second; a
 ##   nonlinear query's witness may be another model; no key bytes change.
 
-const symexWalkerVersion* = "593"
+## - RFC-0016 CRH-11 (593->607, renumbered at landing): a call in the index of an assignment target (`a[abs(x) mod 4] = v`,
+##   `a[f(x)][g(x)] = v`, `a[next()] += v`, `inc a[abs(x)]`) is evaluated once, before the value, into a `let`
+##   (`hoistIndexCalls` with `all`), and the target is lowered over it. Verdicts change: those shapes declined
+##   (`unsupported nnkAsgn shape`, or `feUnsupportedOp` for `op=`) before; no key bytes change.
+
+const symexWalkerVersion* = "607"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

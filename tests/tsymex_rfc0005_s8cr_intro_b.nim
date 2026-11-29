@@ -187,18 +187,18 @@ template pinCovered(sut: untyped; label: string) =
 template pinParamStore(sut: untyped; label: string) =
   ## A store through a `ptr` parameter that may address a global only read.
   ## The walk binds the global at its entry value (S8cd's `ptrTargets`), so the
-  ## candidate is `feGlobalHavoc`. It was a false `sxUnsat` before S8cd. The
-  ## replay's witness pointer does not address the global, so the run misses
-  ## and refutes the candidate: exactly `sxUnknown`, where Nim reaches the label
-  ## (the oracle above). A replay that aims a pointer at a global would make
-  ## this `sxSat`, and this pin then moves with it.
+  ## candidate is `feGlobalHavoc`. It was a false `sxUnsat` before S8cd.
+  ## RFC-0016 PRC-03: the replay aims the witness pointer at the global
+  ## (`@aim:<global>`, S8bn), so the compiled program takes the hit: a trusted
+  ## `sxSat`, where Nim reaches the label (the oracle above). The pin read
+  ## `sxUnknown` only because the oracle left each global at 7, so the store
+  ## the replay made changed nothing; the oracle now puts them back.
   let r = symexFind(sut, tLabel(label))
   checkpoint $r.status & " " & show(r.errors)
   check r.errors.hasKind(feGlobalHavoc)
-  # RFC-0005 S8ct: a re-executed replay names why it cannot run (a proc value).
-  check r.errors.hasKind(feReplayRefuted) or
-        (replayReexecs and declinedNotMarshallable(r.errors))
-  check r.status == sxUnknown
+  # RFC-0005 S8ct: a re-executed replay may name why it cannot run.
+  check decidedOrNotMarshallable(r, sxSat)
+  if r.status == sxSat: check r.trusted
 
 suite "coverage invariant: a write the walk models reaches the global":
   test "a direct write":
@@ -223,10 +223,13 @@ suite "coverage invariant: a store through a ptr parameter":
   test "oracle: Nim reaches every label":
     gCovParam = 1
     check reachedNatively(covParam(addr gCovParam), "cov_param")
+    gCovParam = 1
     gCovParamCallee = 1
     check reachedNatively(covParamCallee(addr gCovParamCallee), "cov_param_callee")
+    gCovParamCallee = 1
     gCovParamValue = 1
     check reachedNatively(covParamValue(addr gCovParamValue), "cov_param_value")
+    gCovParamValue = 1
   test "the store is direct":
     pinParamStore(covParam, "cov_param")
   test "the store is in a callee":

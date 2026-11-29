@@ -542,11 +542,12 @@ cells = []
 id = "PRC-03"
 table = "5.2a"
 title = "Replay cannot aim a witness `ptr` at a global: S8cr's three open holes"
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-29, no walker change): the premise was stale. Replay already aims a witness `ptr` at a global's storage (S8bn, `@aim:<global>`, `ptrAimsAt` in `emitWitnessSplat`); the three holes (`covParam`, `covParamCallee`, `covParamValue`) are a trusted `sxSat` on c. The `sxUnknown` the S8cr pins read came from the oracle test, which left each global at 7 so the replay's store changed nothing (`feReplayRefuted`). Fixed in the test: the oracle restores the globals and `pinParamStore` pins the trusted `sxSat`. `pinFind`'s native judge did not aim the witness pointer either, so it refused the hit; it now hands a `ptr` parameter the global it was aimed at, as the splat does. Pinned in `tests/tsymex_0016_prc03_ptrglobal.nim` (direct, callee, proc value; a hit the aimed global contradicts and a store of the value already there are never a trusted `sxSat`)."
 source = "S8cr; batch 10 integrator"
 evidence = "the three open-hole pins give `sxUnknown` (`feGlobalHavoc`, `feReplayRefuted`), not `sxSat`; the false `sxUnsat` is closed, the precision is not"
 cells = []
+pins = ["tsymex_0016_prc03_ptrglobal"]
 
 [[row]]
 id = "PRC-04"

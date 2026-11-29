@@ -14,6 +14,9 @@ from nelli/smt/errorkind import UbKind
 from nelli/smt/types import undefinedKinds, `$`
 import nelli/smt/buildprofile
 import ./probe_build
+from nelli/smt/dsl_parser import calleeOuterSyms   ## RFC-0016 PRC-03
+from nelli/smt/scoped_names import isModuleGlobal, globalIRName
+from nelli/smt/runtime import ptrAimsAt
 import ./k9d_regex
 export admission, probe_build, k9d_regex
 
@@ -2384,6 +2387,21 @@ macro pinFind*(fn: typed; target: untyped;
     wbody.add nnkVarSection.newTree(nnkIdentDefs.newTree(a, tsyms[i],
       newCall(bindSym("witnessAs", brOpen), tsyms[i], nnkBracketExpr.newTree(w, newLit(i)))))
     wcall.add a
+  # RFC-0016 PRC-03. A `ptr` parameter the witness aimed at a module-level
+  # variable the SUT reaches is handed that variable's address, as the replay's
+  # splat does (`emitWitnessSplat`): the witness cell is no one's global.
+  block:
+    var globals: seq[NimNode]
+    for g in calleeOuterSyms(fn):
+      if isModuleGlobal(g) and g.symKind == nskVar: globals.add g
+    for i in 0 ..< types.len:
+      let a = wcall[i + 1]
+      for g in globals:
+        let nm = newLit(globalIRName(g))
+        wbody.add quote do:
+          when typeof(`a`) is ptr:
+            when typeof(addr `g`) is typeof(`a`):
+              if ptrAimsAt(cast[pointer](`a`), `nm`): `a` = addr `g`
   # A SUT with a result: the native run discards it.
   let rty = fn.getTypeInst[0][0]
   let returns = rty.kind != nnkEmpty and not rty.eqIdent("void")

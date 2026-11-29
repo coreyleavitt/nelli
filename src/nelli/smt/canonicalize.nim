@@ -2359,7 +2359,14 @@ const renderAsChoicesVersion* = "12"
 ##   holds (`splitProcActualStmt`, `f == r`, the else a decline). A lambda with a capture, or one whose formal is
 ##   used other than called, stays declined (PRC-52g). Verdicts change: those shapes, declined before, are exact on c.
 
-const symexWalkerVersion* = "588"
+## - RFC-0016 PRC-NESTVAR-f round trip (588->589, renumbered from 597 at landing): the byte image's conversion of an `int` field (`normSlot`,
+##   `bv64Operand`) takes back the bit-vector an Int was converted from (`convertedBits`, `intOfBV`), as `leafBits`
+##   does, instead of `int2bv` of the conversion. A parent discriminator moved twice through a ref (`r.k = lb;
+##   r.k = la`, then `r.x != a`) reached Z3 as `int2bv(bv2int(bytes))` nested in the stored image, a query Z3 did not
+##   return from under its rlimit (killed at 300 s to 900 s on c). Verdicts change: that shape is an exact sxUnsat in
+##   well under a second; the terms of every image write of an Int-converted field change, no key bytes do.
+
+const symexWalkerVersion* = "589"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

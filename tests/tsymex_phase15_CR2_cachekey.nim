@@ -1685,7 +1685,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## whose actual is a capture-free lambda is specialised to it (`#procarg:`
     ## key); a local proc value passed for it splits the statement by the
     ## routine it holds. No key bytes change.
-    check symexWalkerVersion == "588"
+    ## RFC-0016 PRC-NESTVAR-f round trip (588->589): the byte image of an
+    ## `int` field converted from a bit-vector is that bit-vector
+    ## (`convertedBits`). No key bytes change.
+    check symexWalkerVersion == "589"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

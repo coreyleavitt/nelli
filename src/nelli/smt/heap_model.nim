@@ -3115,6 +3115,29 @@ proc bvOfInt*(sv: SymVal): Option[SymVal] =
     return none(SymVal)
   some(e.bv)
 
+proc convertedBits*(sv: SymVal; width: int): Option[SymVal] =
+  ## RFC-0016 W-71f (the round-trip non-termination). The bit-vector of
+  ## `width` bits an `svInt` is the conversion of (`intOfBV`), whatever its
+  ## signedness: `int2bv(bv2int(v))` is `v` at `v`'s own width under either
+  ## conversion, so the bytes are `v`'s, unconverted. `runtime_heap.leafBits`
+  ## takes the same bytes back (INT-90d); the byte image's own conversion
+  ## (`normSlot`, `bv64Operand`) did not, and an `int` field moved twice
+  ## through a ref's image reached Z3 as `int2bv(bv2int(bytes))` nested in
+  ## the stored image, a query Z3 did not return from.
+  if sv.kind != svInt: return none(SymVal)
+  let k = cast[uint](cast[pointer](sv.zi.raw))
+  if k notin intOfBV: return none(SymVal)
+  let e = intOfBV[k]
+  if cast[pointer](e.zi.raw) != cast[pointer](sv.zi.raw): return none(SymVal)
+  let w = case e.bv.kind
+          of svBV8: 8
+          of svBV16: 16
+          of svBV32: 32
+          of svBV64: 64
+          else: 0
+  if w != width: return none(SymVal)
+  some(e.bv)
+
 proc reconcileInt*(a, b: SymVal): (SymVal, SymVal) =
   ## CR-9(c) Stage B. When the two operands have DIFFERENT int-family kinds
   ## (e.g. svBV64 vs svInt, or svBV32 vs svBV64), convert both to svInt via
@@ -4692,7 +4715,9 @@ proc bv64Operand*(v: SymVal): Option[Z3BitVec[64]] =
   ## converted (`svIntToBV`, exact for an int64). `none` for any other kind.
   case v.kind
   of svBV64: some(v.bv64)
-  of svInt: some(svIntToBV(v, svBV64).bv64)
+  of svInt:
+    let b = convertedBits(v, 64)   # W-71f: the bytes it came from
+    if b.isSome: some(b.get.bv64) else: some(svIntToBV(v, svBV64).bv64)
   else: none(Z3BitVec[64])
 
 proc stampedIntToBV*(sv: SymVal): SymVal =
@@ -4832,6 +4857,13 @@ proc normSlot*(v: SymVal; ty: IRType): SymVal =
   if wide > ty.width and ty.width in [8, 16, 32]:
     return truncBV(v, ty.width, ty.signed)
   if v.kind != svInt: return v
+  # W-71f: an Int converted from a bit-vector of the field's width is those
+  # bits (`convertedBits`), not `int2bv` of the conversion
+  let back = convertedBits(v, ty.width)
+  if back.isSome:
+    result = back.get
+    result.signed = ty.signed
+    return
   result = svIntToBV(v, case ty.width
                         of 8: svBV8
                         of 16: svBV16

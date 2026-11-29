@@ -306,6 +306,43 @@ proc sParamN(r: SRef) =
     r.j = j3
     r.k = lb
     if r.z != 2: symexTarget("hit")
+# -- a parent discriminator moved there and back through a ref ---------------
+# Each hung on c before walker 589 (killed at 300 s to 900 s): the `int` field
+# `x` went to the image as `int2bv(bv2int(bytes))` and Z3 did not return.
+proc rtX(a: int) =
+  let r = SRef(k: la, j: j1, x: a)
+  r.k = lb
+  r.k = la
+  if r.x == a: symexTarget("hit")
+proc rtXn(a: int) =
+  let r = SRef(k: la, j: j1, x: a)
+  r.k = lb
+  r.k = la
+  if r.x != a: symexTarget("hit")
+proc rtSameX(a: int) =
+  let r = SRef(k: la, j: j1, x: a)
+  r.j = j3
+  r.k = lb
+  r.k = la
+  if r.x == a: symexTarget("hit")
+proc rtSameXn(a: int) =
+  let r = SRef(k: la, j: j1, x: a)
+  r.j = j3
+  r.k = lb
+  r.k = la
+  if r.x != a: symexTarget("hit")
+proc rtW(a: int) =
+  let r = SRef(k: la, j: j1, x: a)
+  r.k = lb
+  r.k = la
+  r.k = lb
+  if r.w == a: symexTarget("hit")
+proc rtWn(a: int) =
+  let r = SRef(k: la, j: j1, x: a)
+  r.k = lb
+  r.k = la
+  r.k = lb
+  if r.w != a: symexTarget("hit")
 
 template want(f: untyped; st: SymexStatusKind) =
   ## c: the verdict the compiled object gives (`pinFind` replays a sat and
@@ -385,8 +422,19 @@ suite "PRC-NESTVAR-h: a same-branch write of a nested discriminator":
     want(sBack, sxSat)
     want(sBackN, sxUnsat)
   test "a parameter ref":
-    # a free ref: never the wrong side (the unsat twin is not pinned: the
-    # round trip through the bytes is a mixed-theory query)
+    # a free ref: the sat side is never the wrong side; the unsat twin is
+    # exact (probed at walker 589: the byte of `j` crosses no Int)
     when not defined(cpp):
       check pinFind(sParam, tLabel("hit")).status != sxUnsat
-      check pinFind(sParamN, tLabel("hit")).status != sxSat
+      want(sParamN, sxUnsat)
+
+suite "PRC-NESTVAR-h: a parent discriminator moved there and back through a ref":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 589
+  test "the int field reads its own bytes back":
+    want(rtX, sxSat)
+    want(rtXn, sxUnsat)
+    want(rtSameX, sxSat)
+    want(rtSameXn, sxUnsat)
+    want(rtW, sxSat)
+    want(rtWn, sxUnsat)

@@ -5040,10 +5040,13 @@ const bvIntFormNodeBudget* = 2048
   ## before it gives up (no step is run): it recurses once per subterm.
 
 const bvIntFormRLimit* = 1_000_000'u
-  ## RFC-0016 CRH-10. The budget of `checkCapped`'s step over the query's
-  ## integer form (`bvIntForm`), the size of the facts-first check's
-  ## (`factsFirstRLimit`): it is asked before the bit-vector query, and a
-  ## query it does not refute in this much pays it for nothing. The add
+  ## RFC-0016 CRH-10. The budget of each of `checkCapped`'s asks of the
+  ## query's integer form (`bvIntForm`), the size of the facts-first check's
+  ## (`factsFirstRLimit`). There are up to two, before the bit-vector query:
+  ## the exact form (`exactFacts`, asked only when a no-overflow fact changed
+  ## it) and then the wrapped form; a SAT of a complete form adds one pinned
+  ## ask of the query under this budget too. A query neither form refutes
+  ## pays them for nothing (at most 2M units, plus the pinned ask). The add
   ## side of `x * x + k` (CRH-10) is refuted in 6,731 units on Z3 5.1.
 
 type BvIntForm* = object
@@ -5072,8 +5075,23 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
   ## `bv2nat` / signed `bv2int` the unsigned / signed value, `int2bv` its
   ## operand wrapped. Integer arithmetic, `ite`, `=`, `distinct` and the
   ## Boolean connectives are rebuilt over the translated operands. A root
-  ## that holds any other term (an `extract`, a shift, a division of
-  ## bit-vectors, a string, an array) is left out.
+  ## that holds any other term (an `extract`, a concat, a shift, a bitwise
+  ## op, a division or remainder of bit-vectors, an uninterpreted function,
+  ## a string, an array, a width past 64) is left out whole, never in part.
+  ##
+  ## `exactFacts` (the exact form): first the roots are scanned for the
+  ## no-overflow facts they assert, through their conjuncts only (`and`,
+  ## `not` of an `or`, `not` flipping the polarity; never under an `or`, an
+  ## `ite`, an `=>` or an `=`, where a fact holds in some models but not in
+  ## all): a `bvmul x y` with both `bvsmul_noovfl x y` and `bvsmul_noudfl x
+  ## y` asserted, or a `bvadd x y` with both halves of Z3's signed
+  ## `bvadd_no_overflow` / `bvadd_no_underflow` asserted, is the exact
+  ## product or sum, unwrapped, wherever it occurs: in every model of the
+  ## roots it does not wrap. And each such half, wherever it occurs, reads
+  ## as the exact bound it is equivalent to (`x + y <= hi`, `lo <= x + y`):
+  ## two in-range operands of one sign wrap to the other sign exactly when
+  ## their sum leaves the range. `usedFacts` says whether either changed the
+  ## form; without one it is the wrapped form, which `checkCapped` asks next.
   ##
   ## So every model of `roots` is a model of the result (each variable read
   ## as its signed value, each fresh `q` as its quotient), and with a root
@@ -5082,6 +5100,8 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
   ## same map; `checkCapped` still takes a model of the result only as
   ## values to pin each bit-vector variable to (`vars`), and asks the query
   ## itself under them, so a SAT it returns is the query's own model.
+  ## `tsymex_0016_crh10_bvintform` checks each op, both forms, against Z3's
+  ## own bit-vector verdict.
   ##
   ## Why: a nonlinear product of bit-vectors is decided by bit-blasting a
   ## multiplier circuit, and refuting one (the overflow side of `x * x + k`
@@ -5143,7 +5163,10 @@ proc bvIntForm*(ctx: Z3Context; roots: openArray[Z3Bool]; exactFacts: bool): BvI
     if Z3_get_sort_kind(r, s) != Z3_BV_SORT: return 0
     int(Z3_get_bv_sort_size(r, s))
   proc kindOf(t: RawZ3Ast): int =
-    if Z3_get_ast_kind(r, t) != Z3_APP_AST: return -1
+    # Not `-1`: that is what a kind the linked Z3 expands reads as
+    # (`bvIntFormKinds`), and a non-application (a numeral, a quantifier, a
+    # bound variable) must match no kind, or `scan` would open it as one.
+    if Z3_get_ast_kind(r, t) != Z3_APP_AST: return low(int)
     ord(Z3_get_decl_kind(r, Z3_get_app_decl(r, Z3_to_app(r, t))))
   proc argOf(t: RawZ3Ast; i: int): RawZ3Ast =
     Z3_get_app_arg(r, Z3_to_app(r, t), cuint(i))
@@ -5700,11 +5723,15 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
       if counted("cardFree", ownContextCheck(sAbs)) == zsUnsat:
         return (zsUnsat, sAbs, nil, "")
   # RFC-0016 CRH-10: a query that multiplies two bit-vector terms is asked
-  # first over the integers (`bvIntForm`), under a small budget: its UNSAT
-  # is the query's own, and no multiplier is bit-blasted. A model of it, when
-  # every root was translated, pins each bit-vector variable, and the query
-  # itself is asked under the pins: the multipliers fold to numerals, and a
-  # SAT there is a model of the query.
+  # first over the integers (`bvIntForm`), each form under
+  # `bvIntFormRLimit`: its UNSAT is the query's own, and no multiplier is
+  # bit-blasted. The exact form comes first (the no-overflow facts the roots
+  # assert read as exact bounds, the sums and products they cover unwrapped:
+  # no quotient for nonlinear arithmetic to search), and only when a fact
+  # changed it; then the wrapped form. A model of a form, when every root
+  # was translated, pins each bit-vector variable, and the query itself is
+  # asked under the pins: the multipliers fold to numerals, and a SAT there
+  # is a model of the query.
   for exactFacts in [true, false]:
     let nia = bvIntForm(ctx, rootsIn, exactFacts)
     if nia.roots.len > 0 and (nia.usedFacts or not exactFacts):

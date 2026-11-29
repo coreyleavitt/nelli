@@ -2009,6 +2009,8 @@ task test, "Run the test suite":
             "tsymex_0016_k20_probes_child",
             # RFC-0016 CRH-09: the harvested crash and hang items (HRV-46, HRV-48 to HRV-50).
             "tsymex_0016_crh09_harvest",
+            # RFC-0016 CRH-10: the integer form of a nonlinear bit-vector query (bvIntForm), op by op and against native.
+            "tsymex_0016_crh10_bvintform",
             # RFC-0016 W1-b: local pragmas outside the allowlist decline (W-02).
             "tsymex_0016_w1b_localpragma",
             # RFC-0016 PRAGMA-1: one pin per pragma-axis cell the allowlist held.

@@ -707,12 +707,13 @@ pins = ["tsymex_0016_prc05_s8cn"]
 id = "PRC-05k"
 table = "5.2b"
 title = "`t.clear()` and `t.pop(k, v)` on a Table, with or without a view"
-state = "open"
-note = "`feUnadmitted` \"stdlib:tables.clear\" and \"stdlib:tables.pop\" (no row in the stdlib table) at head, pinned `clearView`, `popView`, `clearPlain`, `popPlain`: the plain forms decline too. Recommended design: `clear` is the empty table (`initTable`) assigned to the receiver and `pop` is `hasKey` then read then `del`; both with a live view read the slot after the change, which depends on the hashes (as PRC-05n), so the view forms stay declined until the slot model exists."
+state = "closed"
+note = "closed on `wip/w5-prc05k` (walker 593) for the plain forms of all three flavors (Table, OrderedTable, CountTable; `take` is `pop`). `clear` is the empty table (`zeroValueForType`, what `initTable` gives) assigned to the receiver; `pop` is `hasKey`, then only when present `v` takes the stored value and the key is deleted, the bool being `hasKey` (`parseTablePop`, a `let` and an `if` in the preamble, so a pop under `and` runs only when reached). The receiver and `v` must be bare variables, anything else keeps the decline. With a live `mpairs` view over a ONE-entry table both are exact through the existing view machinery (`reload` after a statement that writes the Table: the removal empties the slot the view is on, the view reads zero, and the iterator's length check raises AssertionDefect at the end of the iteration): pinned `sxSat` for a zero read, `sxRaised` for the label past it. Over TWO or more entries the slot after the change depends on the hashes: those decline `feUnsupportedOp` by name (\"a key was removed from the Table while iterating over it\"), owned by PRC-05n."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "red at 0f826ad8: `clearPlain`, `popPlain` `feUnadmitted` \"stdlib:tables.clear\" / \"stdlib:tables.pop\"; green after on c and cpp in `tests/tsymex_0016_prc05k_clearpop.nim`, each verdict `pinFind` against the compiled run"
+moves = "`clear` and `pop` of a Table, OrderedTable and CountTable, with no view or a one-entry view"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05k_clearpop", "tsymex_0016_prc05_s8cn"]
 
 [[row]]
 id = "PRC-05l"
@@ -741,7 +742,7 @@ id = "PRC-05n"
 table = "5.2b"
 title = "`del` of an entry in a two-entry table under a view (hash-dependent backshift)"
 state = "open"
-note = "`feTableIterOrder` \"del\" at head, pinned `delTwo`. A one-entry table's only entry is at its home slot and is decided; past that the slot the view is on depends on the hashes (`rb_hash`, `r2_zero`). Stays a NAMED DECLINE: the hash functions of the key types would have to be modelled to decide it."
+note = "`feTableIterOrder` \"del\" at head, pinned `delTwo`. A one-entry table's only entry is at its home slot and is decided; past that the slot the view is on depends on the hashes (`rb_hash`, `r2_zero`). The two-entry view forms of `clear` and `pop` (`clearViewTwo`, `popViewTwo`, from PRC-05k) read the same hash-dependent slot after the change and decline `feUnsupportedOp` by name, pinned in `tsymex_0016_prc05k_clearpop`. Stays a NAMED DECLINE: the hash functions of the key types would have to be modelled to decide it."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
 evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []

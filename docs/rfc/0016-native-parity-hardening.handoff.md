@@ -3663,3 +3663,9 @@ W-52 was probed at walker 580 and every shape was already exact; the work was th
 - Premise corrections: `OrderedTable ==` is order-SENSITIVE in this toolchain (tables.nim:1765); `some(nil)` of a pointer raises AssertionDefect, it is not none (`option(nil)` is none).
 - Not modelled, declined by name or replay-gated: insertion order for two or more entries, `$`, `==`, `largest`/`smallest`, flavored-table parameters, Deque; `o.get.a` is a sound walker fault (PRC-42c).
 - Tests: `tests/tsymex_0016_prc42b_ctr.nim`.
+### 2026-11-29 PRC-05k: `clear` and `pop` of a Table (walker 593, the control loop renumbers), row PRC-05k closed for the plain forms
+- Branch `wip/w5-prc05k` from 0f826ad8 (walker 582). Lineage comment in `canonicalize.nim`, exact pin in `tsymex_phase15_CR2_cachekey`, floor in `tests/tsymex_0016_prc05k_clearpop.nim` (registered in `nelli.nimble`).
+- Before (`sxUnknown`, `feUnadmitted`): `clearPlain`, `popPlain`, `clearView`, `popView`. After: the plain forms exact for Table, OrderedTable and CountTable (and `take`); the view forms over one entry are exact too (the existing `reload` machinery: the view reads zero, the iterator length check raises `AssertionDefect`), and over two or more entries decline `feUnsupportedOp` "a key was removed from the Table while iterating over it" (PRC-05n).
+- Model (`dsl_parser.nim`): `clear` is `t := empty` (statement arm beside `del`); `parseTablePop` lowers `pop` to `had = hasKey(t, k)`, then `if had: v = t[k]; t = del(t, k)`, returning `had`. Receiver and `v` must be bare variables (`HiddenAddr` peeled); a field, element or `TableRef` keeps the decline.
+- Premise corrected: the view forms were not left declined by the new arms; they were already sound through `reload`. Two-entry view forms folded into PRC-05n (same hash-dependent slot).
+- Tests: `tests/tsymex_0016_prc05k_clearpop.nim`; the plain pins left `tsymex_0016_prc05_s8cn`.

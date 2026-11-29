@@ -1669,7 +1669,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-42b (581->582): CountTable and OrderedTable as flavored
     ## `itTable`, `Option` of a pointer type as `(val: T)`. A flavored
     ## table's type key gains `:count` / `:ordered`; a plain one is unchanged.
-    check symexWalkerVersion == "582"
+    ## RFC-0016 PRC-05k (582->593): `clear` and `pop` of a Table, no view.
+    ## No key bytes change.
+    check symexWalkerVersion == "593"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

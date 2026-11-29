@@ -2319,7 +2319,12 @@ const renderAsChoicesVersion* = "12"
 ##   flavor is part of the type key (`:count`, `:ordered`; a plain Table's key is unchanged). A CountTable reads 0 for an
 ##   absent key, `inc` stores or removes at 0; insertion order is not modelled. Verdicts change: those, declined before.
 
-const symexWalkerVersion* = "582"
+## - RFC-0016 PRC-05k (582->593, renumbered at landing): `t.clear()` and `t.pop(k, v)` of a Table, OrderedTable or
+##   CountTable. `clear` is the empty table assigned to the receiver; `pop` is `hasKey`, then (present only) `v` takes
+##   the stored value and the key is deleted, and the bool is `hasKey`. With a live view the slot after the change
+##   depends on the hashes, so those forms stay declined (PRC-05n). Verdicts change: the plain forms, declined before.
+
+const symexWalkerVersion* = "593"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

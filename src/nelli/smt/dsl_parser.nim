@@ -13712,6 +13712,41 @@ proc countTableSet(n: NimNode; recvName: string; tabTy: IRType;
                  mkAssign(recvName, mkTableDel(recvIR, keyIR)))],
        mkAssign(recvName, mkTableSet(recvIR, keyIR, valIR)))
 
+proc varSymOperand(n: NimNode): NimNode =
+  ## RFC-0016 PRC-05k. The symbol a `var` actual names: the argument with the
+  ## compiler's `HiddenAddr` peeled, `nil` for anything but a bare symbol (a
+  ## field, an element, a dereference: those keep their decline).
+  var x = n
+  if x.kind == nnkHiddenAddr and x.len == 1: x = x[0]
+  if x.kind == nnkSym: x else: nil
+
+proc parseTablePop(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                   ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-05k. `t.pop(key, val)` of a Table, OrderedTable or
+  ## CountTable (all three bodies are `rawGet`, then `val = move(...)` and a
+  ## delete when present): the bool is `hasKey(t, key)`, and only when it is
+  ## true `val` takes the stored value and the key leaves the table; `val`
+  ## is untouched otherwise. `nil` for any other call (a `val` that is not a
+  ## bare variable, a `TableRef`).
+  if calleeSym.kind != nnkSym or calleeSym.strVal notin ["pop", "take"] or n.len != 4 or
+     not isStdlibDecl(calleeSym):
+    return nil
+  let recv = varSymOperand(n[1])
+  let val = varSymOperand(n[3])
+  if recv == nil or val == nil or recv.strVal == val.strVal: return nil
+  let cls = classifyType(recv)
+  if cls.ty.kind != itTable: return nil
+  let recvIR = mkVar(recv.strVal)
+  let keyIR = parseAtomicOperand(n[2], preamble, ctx)
+  let had = freshSynth(ctx, "tpop")
+  let got = freshSynth(ctx, "tpopv")
+  preamble.add mkLet(had, tBool(), mkContains(recvIR, keyIR))
+  preamble.add mkIf(@[mkBranch(mkVar(had), mkBlock(@[
+    mkIndexStmt(got, recvIR, keyIR, cls.ty.tabValTy),
+    mkAssign(val.strVal, mkVar(got)),
+    mkAssign(recv.strVal, mkTableDel(recvIR, keyIR))]))])
+  mkVar(had)
+
 proc parseGetOrDefault(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                        ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8bc. The stdlib's `getOrDefault(t, key)` /
@@ -18749,6 +18784,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           preamble.add mkSeqPopStmt(recv.strVal, synth, siteLoc(n),
                                     recvCls.ty.seqElemTy)   # RFC-0005 S8ba
           return mkVar(synth)
+    block:
+      let popIR = parseTablePop(n, calleeSym, preamble, ctx)   # PRC-05k
+      if popIR != nil: return popIR
     block:
       # RFC-0005 S8bl (item 1): `move(x)`.
       let mvIR = parseMoveExpr(n, calleeSym, preamble, ctx)
@@ -28534,6 +28572,13 @@ proc parseStmtInner(n: NimNode,
           elif calleeName == "[]=" and recvCls.ty.kind == itTable and
                recvCls.ty.tabFlavor == tfCount and n.len == 4:
             countTableSet(n, recvName, recvCls.ty, preamble, ctx)
+          # RFC-0016 PRC-05k: `t.clear()` of a Table, OrderedTable or
+          # CountTable is the empty table (the stdlib's `initTable`).
+          elif calleeName == "clear" and recvCls.ty.kind == itTable and
+               n.len == 2 and isStdlibDecl(calleeSym) and
+               n[1].kind in {nnkSym, nnkHiddenAddr} and
+               varSymOperand(n[1]) != nil:
+            mkAssign(recvName, zeroValueForType(recvCls.ty))
           # `t.del(k)` on a Table
           elif calleeName == "del" and recvCls.ty.kind == itTable and n.len == 3:
             let key = parseExpr(n[2], preamble, ctx)

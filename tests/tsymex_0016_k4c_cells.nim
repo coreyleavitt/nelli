@@ -17,12 +17,8 @@ import nelli/smt/admission
 import nelli/smt/stdlib_rows
 import ./s8cu_helpers
 
-proc sOpt(o: Option[ref int]) =
+proc sOpt(o: Option[proc (x: int): int {.closure.}]) =
   if o.isSome: symexTarget("hit")
-proc sOT(o: OrderedTable[int, int]) =
-  if o.len == 1: symexTarget("hit")
-proc sCT(o: CountTable[int]) =
-  if o.len == 1: symexTarget("hit")
 proc sDq(o: Deque[int]) =
   if o.len == 1: symexTarget("hit")
 proc sHS(a: int) =
@@ -55,8 +51,8 @@ template declined(sut: untyped; cell: static string; kind: SymexErrorKind) =
 
 suite "K4c W-47: stdlib generic objects are rows":
   declined(sOpt, "options.Option/pointerT", feUnsupportedParamType)
-  declined(sOT, "tables.OrderedTable", feUnsupportedParamType)
-  declined(sCT, "tables.CountTable", feUnsupportedParamType)
+  # PRC-42b: `tables.OrderedTable` and `tables.CountTable` are modelled rows
+  # (`tests/tsymex_0016_prc42b_ctr.nim`).
   declined(sDq, "deques.Deque", feUnsupportedParamType)
 
   test "a declined row names a kind and is open work (iModel)":

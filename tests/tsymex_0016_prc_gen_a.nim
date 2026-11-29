@@ -125,12 +125,11 @@ suite "PRC-GEN a: std/options.Option":
     checkpoint show(r.errors)
     check r.status == sxSat
 
-  test "an Option of a ref type declines by name":
-    proc orf(n: int) =
-      let o = if n > 0: some(R(a: n)) else: none(R)
+  test "an Option of a proc type declines by name":
+    # PRC-42b made an Option of a ref/ptr exact; a proc stays declined.
+    proc orf(o: Option[proc (x: int): int {.closure.}]) =
       if o.isSome: symexTarget("hit")
     let r = symexFind(orf, tLabel("hit"))
     check not r.trusted
-    check r.errors.named(feUnsupportedParamType) or
-          r.errors.named(feUnsupportedExprKind)
+    check r.errors.named(feUnsupportedParamType)
     check "pointer type" in show(r.errors)

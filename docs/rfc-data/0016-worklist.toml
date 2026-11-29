@@ -842,13 +842,26 @@ pins = ["tsymex_0016_prc_gen_a", "tsymex_0016_k4c_cells"]
 [[row]]
 id = "PRC-42b"
 table = "5.2b"
-title = "`options.Option` of a pointer type, `tables.OrderedTable`, `tables.CountTable` and `deques.Deque` have no exact model: each declines `feUnsupportedParamType` by its row (the remainder of PRC-42)"
-state = "open"
-note = "open: split from PRC-42 (PRC-GEN, 2026-11-28). Deque is the nearest: `Deque[T]` is `(data: seq[T], head, tail: uint)`; reading `deques.Deque` as a user generic in `userGenericObjectImpl` admits the type (a Deque parameter is sat), but its bodies stop at three named places. (1) `unlikely(c)` is `when nimvm: c else: unlikelyProc(c)` in VALUE position: `parseExpr` needs `nimvmRuntimeBranch` there (a forward declaration, 4 lines) and `unlikelyProc`/`likelyProc` (an `importc` `NIM_UNLIKELY` macro: the identity) lowered by name with a stdlib row. (2) `move deq.data[deq.head and mask(deq)]`: `parseMoveExpr` declines a call in the index; `hoistIndexCalls` before `pureLvalueTarget` (as a `var` actual's) fixes it. (3) `expandIfNeeded` runs `for x in mitems(deq)` (`deq.data[(head + c) and mask]` yielded as a `var`): S8bu's `mitems` is over a seq or array location only (`feUnsupportedStmtKind`), so a fifth push to a default `initDeque()` (capacity 4) declines; `initDeque(n)` pre-sizes. A symbolic-length loop `for i in 0 ..< n: d.addLast(i)` declines `beBudgetExhausted` at `maxLoopUnwind` as `sort` does. A Deque PARAMETER must stay a decline (its fields are private, and `data.len` a power of two with `tail - head <= len` is an invariant a free record does not keep: a witness would be unconstructible); no hook declines a param by type yet. OrderedTable and CountTable: not started (extend the `Table` model: `itTable` with an insertion-index array, resp. `inc`/`[]` of a missing key 0)"
+title = "`options.Option` of a pointer type, `tables.OrderedTable` and `tables.CountTable` have no exact model: each declines `feUnsupportedParamType` by its row (the remainder of PRC-42; `deques.Deque` moved to PRC-42c)"
+state = "closed"
+note = "closed on `wip/w5-prc42b` (walker 588) for the three. `OrderedTable[K, V]` and `CountTable[K]` are `itTable` with a `TabFlavor` (`tfOrdered`, `tfCount`; `CountTable` is `Table[K, int]`), so every Table arm applies (`[]`, `[]=`, `del`, `len`, `hasKey`, `getOrDefault`, `mgetOrPut`, a `for` over the keys). The flavor is in the type key (`:ordered`, `:count`; a plain Table's key is unchanged). `initOrderedTable` and `initCountTable` go through `parseInitContainer`. CountTable: `t[k]` of an absent key is 0 (no `KeyError`), `inc(t, k, v)` stores `old + v` (checked add) and removes the key at 0, `t[k] = v` stores, removes at 0, and declines a negative `v` (an `assert` that `--assertions:off` compiles out); `largest`/`smallest` (slot-order tie-break) stay declined. Insertion order is NOT modelled: a `for` over two or more entries is replay-gated as a Table's hash order, `$` and `==` stay declined by their absent rows. Premise corrected: `OrderedTable ==` is ORDER-SENSITIVE in this Nim (tables.nim:1765, `a != b` for the same pairs in another order). `Option[ref T]`/`ptr`/`pointer` is the one-field object `(val: T)` (`none` is nil); `some(nil)` is an `AssertionDefect` (`assert not val.isNil`), not none; `option(nil)` is none; `get` of a pointer option is NOT decided yet (PRC-42c): the `byValueWritten` exemption was added but the `get(o)` result still declines or faults. An `Option` of a `proc` stays declined (cell `options.Option/pointerT`)."
 home = "W5"
 source = "B-11, HRV-62; PRC-42"
-moves = "Deque, OrderedTable, CountTable and a pointer-typed Option become exact or a named decline per operation"
-cells = ["stdlib:options.Option/pointerT", "stdlib:tables.OrderedTable", "stdlib:tables.CountTable", "stdlib:deques.Deque"]
+evidence = "red at af9ebee3: every probe `sxUnknown` (`feUnadmitted` on `initOrderedTable`, `initCountTable`, `initDeque`; `feUnsupportedParamType` on a Deque, OrderedTable or CountTable parameter; the pointer Option an object-constructor decline, and a walker fault on `some(p)`); green after on c and cpp in `tests/tsymex_0016_prc42b_ctr.nim`, each verdict `pinFind` against the compiled run"
+moves = "CountTable and OrderedTable lookups, stores, `del`, `len`, `inc`; `Option` of a ref: construct, query, `get` into a `let`"
+cells = ["stdlib:options.Option/pointerT", "stdlib:tables.OrderedTable", "stdlib:tables.CountTable"]
+pins = ["tsymex_0016_prc42b_ctr"]
+
+[[row]]
+id = "PRC-42c"
+table = "5.2b"
+title = "`deques.Deque` has no exact model, and the PRC-42b containers' insertion order, `largest`/`smallest`, `$`, `==` and a `get(o).field` chain are not modelled"
+state = "open"
+note = "open: split from PRC-42b. (1) Deque: `Deque[T]` is `(data: seq[T], head, tail: uint)`; the blockers are `unlikely(c)` in value position (`nimvmRuntimeBranch` in `parseExpr`, `unlikelyProc`/`likelyProc` lowered as the identity), `move deq.data[head and mask(deq)]` (`hoistIndexCalls` in `parseMoveExpr`), and `for x in mitems(deq)` in `expandIfNeeded` (a push past capacity 4); a Deque PARAMETER must stay a decline (private fields, power-of-two invariant). An alternative worth costing: a Deque as a seq flavor, `addLast` = add, `addFirst` = insert at 0, `popFirst`/`popLast`/`peek*` raising IndexDefect when empty. (2) OrderedTable: insertion order (iteration with two or more entries, `$`, `==`, which is order-SENSITIVE) needs a key sequence kept beside the map. (3) CountTable: `largest`/`smallest` tie-break by hash slot (build-sensitive), `sort`, `merge`, `$`, `==`, `[]=` of a negative count. (4) An OrderedTable/CountTable PARAMETER: its witness is not rendered (`isRenderableWitnessTy` is false for a flavored table). (5) `o.get.a` of an `Option[ref T]` (a `get(o)` view under a field read) is a walker fault, `lowerLeafInExpr` meeting an `iekTupleLit` (sound, sxUnknown; `let r = o.get; r.a` is also sxUnknown): `get` of an Option of a ref is the first thing to fix."
+home = "W5"
+source = "PRC-42b"
+moves = "Deque, ordered iteration, CountTable extremes, flavored-table parameters"
+cells = ["stdlib:deques.Deque"]
 
 [[row]]
 id = "PRC-10"

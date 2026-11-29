@@ -12247,6 +12247,16 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
      typeCopiedByValue(bare.getTypeInst) and
      not typeHoldsRef(bare.getTypeInst):
     return ""
+  # RFC-0016 PRC-42b: the same for an `Option` of a pointer type held in a
+  # parameter, a `let` or a `var`: `get`'s `lent` view is the pointer value
+  # (`val`), read at once; nothing in the call writes it, and a later write
+  # to the option cannot reach a value the caller has already copied.
+  if isOptionsDecl(calleeSym) and bare.kind == nnkSym and
+     symKind(bare) in {nskParam, nskLet, nskVar} and bare.typeKind != ntyVar:
+    let oty = bare.getTypeInst
+    if oty.kind == nnkBracketExpr and oty.len == 2 and
+       oty[1].typeKind in {ntyRef, ntyPtr, ntyPointer}:
+      return ""
   # RFC-0016 INT-89: the address of a view call nothing reads through
   # (`addrOnly`, `#viewaddr`) holds no memory past the call.
   if not addrOnly and typeIsLent(impl[3][0]): return "a `lent` result"
@@ -13596,7 +13606,8 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   ## `OverflowDefect`) or exhausts memory allocating the store, depending on
   ## its value and the host: that path is declined, scoped to it.
   if calleeSym.kind != nnkSym or
-     calleeSym.strVal notin ["initTable", "initHashSet"] or
+     calleeSym.strVal notin ["initTable", "initHashSet", "initOrderedTable",
+                             "initCountTable"] or
      not isStdlibDecl(calleeSym) or n.len > 2:
     return nil
   let cls = classifyType(n)
@@ -13652,6 +13663,54 @@ proc parseNewSeqLen(lenNode: NimNode; name: string;
                "path degraded to sxUnknown",
                name & ": length above " & $maxModelledInitialSize))])
   lenIR
+
+proc countTableValue(recvIR, keyIR: IRExpr; tabTy: IRType;
+                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42b. A `CountTable`'s `t[key]`: the count at `key`, and 0
+  ## for an absent one (`ctget(t, key, 0)`: no `KeyError`). The table holds
+  ## only non-zero counts, as the stdlib's does (`inc` to 0 deletes).
+  let valTy = tabTy.tabValTy
+  let synth = freshSynth(ctx, "tcnt")
+  preamble.add mkIf(
+    @[mkBranch(mkContains(recvIR, keyIR),
+               mkIndexStmt(synth, recvIR, keyIR, valTy))],
+    mkLet(synth, valTy, mkIntLit(0)))
+  mkVar(synth)
+
+proc countTableInc(n: NimNode; recvName: string; tabTy: IRType;
+                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42b. `inc(t, key, val)` of a `CountTable`: the count at
+  ## `key` becomes `old + val` (a checked add: `OverflowDefect`), stored when
+  ## non-zero and removed when 0 -- an absent key with `val == 0` is a
+  ## no-op, as the stdlib's (`if val != 0: insertImpl()`).
+  let recvIR = mkVar(recvName)
+  let keyIR = parseAtomicOperand(n[2], preamble, ctx)
+  let valIR = parseAtomicOperand(n[3], preamble, ctx)
+  let cur = countTableValue(recvIR, keyIR, tabTy, preamble, ctx)
+  let sum = freshSynth(ctx, "tsum")
+  preamble.add mkLet(sum, tabTy.tabValTy, mkBinop(bAdd, cur, valIR))
+  mkIf(@[mkBranch(mkBinop(bEq, mkVar(sum), mkIntLit(0)),
+                  mkAssign(recvName, mkTableDel(recvIR, keyIR)))],
+       mkAssign(recvName, mkTableSet(recvIR, keyIR, mkVar(sum))))
+
+proc countTableSet(n: NimNode; recvName: string; tabTy: IRType;
+                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42b. `t[key] = val` of a `CountTable`: 0 removes the key,
+  ## a positive count stores it, a negative one is `assert val >= 0` (an
+  ## `AssertionDefect`, compiled out under `--assertions:off`): that path
+  ## declines.
+  let recvIR = mkVar(recvName)
+  let keyIR = parseAtomicOperand(n[2], preamble, ctx)
+  let valIR = parseAtomicOperand(n[3], preamble, ctx)
+  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)),
+                  ctx.declineAtSite(feUnsupportedOp,
+                    "`CountTable[]=` of a negative count is `assert val " &
+                    ">= 0`, an AssertionDefect that `--assertions:off` " &
+                    "compiles out -- path degraded to sxUnknown",
+                    "CountTable []=: negative count")),
+        mkBranch(mkBinop(bEq, valIR, mkIntLit(0)),
+                 mkAssign(recvName, mkTableDel(recvIR, keyIR)))],
+       mkAssign(recvName, mkTableSet(recvIR, keyIR, valIR)))
 
 proc parseGetOrDefault(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                        ctx: ParseCtx): IRExpr =
@@ -18713,6 +18772,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
                                         recvCls.ty, preamble, ctx)
         let keyIR  = parseExpr(n[2], preamble, ctx)
+        if recvCls.ty.tabFlavor == tfCount:
+          return countTableValue(recvIR, keyIR, recvCls.ty, preamble, ctx)
         let synth = freshSynth(ctx, "tget")
         preamble.add mkIndexStmt(synth, recvIR, keyIR, recvCls.ty.tabValTy)
         return mkVar(synth)
@@ -24178,7 +24239,8 @@ proc isKnownMutatingReceiverCall(calleeName: string, recv: NimNode,
   of "del": (cls.ty.kind in {itSeq, itTable}) and argc == 3
   of "insert": cls.ty.kind == itSeq and argc == 4
   of "incl", "excl": cls.ty.kind == itSet and argc == 3
-  of "[]=": cls.ty.kind == itTable and argc == 4
+  of "[]=": cls.ty.kind == itTable and cls.ty.tabFlavor != tfCount and
+            argc == 4
   else: false
 
 proc parseRoutineCallStmt(n, calleeSym: NimNode, preamble: var seq[IRStmt],
@@ -26384,7 +26446,7 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
     let recv = unwrapHidden(lhs[0])
     if recv.kind == nnkSym:
       let recvCls = classifyType(recv)
-      if recvCls.ty.kind == itTable:
+      if recvCls.ty.kind == itTable and recvCls.ty.tabFlavor != tfCount:
         let key = parseExpr(lhs[1], preamble, ctx)
         let val = asgnRhs()
         return mkAssign(recv.strVal,
@@ -26449,7 +26511,8 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
       if fk == itSeq:
         return dottedFieldIndexAssign(n, recv, lhs[1], rhsOverride, n[1],
                                       preamble, ctx)
-      if fk in {itTable, itString}:
+      if fk in {itTable, itString} and
+         classifyType(recv).ty.tabFlavorOrPlain != tfCount:
         block:   # RFC-0005 S8cq: the index below is lowered before the path
           let d = lvalueCallDecline(recv, lhs, ctx)
           if d != nil: return d
@@ -28282,6 +28345,13 @@ proc parseStmtInner(n: NimNode,
          classifyType(unwrapHidden(n[1])).ty.kind == itBitSet:
       # RFC-0005 S8bq (item 2). `incl` / `excl` on a builtin set.
       parseBitSetInclExcl(n, preamble, ctx)
+    elif n.len == 4 and n[0].kind == nnkSym and n[0].strVal == "inc" and
+         isStdlibDecl(n[0]) and unwrapHidden(n[1]).kind == nnkSym and
+         unwrapHidden(n[1]).typeKind != ntyNone and
+         classifyType(unwrapHidden(n[1])).ty.tabFlavorOrPlain == tfCount:
+      # RFC-0016 PRC-42b: `inc(t, key, val)` of a bare `CountTable`.
+      let ctRecv = unwrapHidden(n[1])
+      countTableInc(n, ctRecv.strVal, classifyType(ctRecv).ty, preamble, ctx)
     elif n.len >= 2 and n[0].kind == nnkSym and isBuiltinNamed(n[0], ["inc", "dec"]) and
          (block:
             let recv = unwrapHidden(n[1])
@@ -28459,6 +28529,11 @@ proc parseStmtInner(n: NimNode,
             preamble.add mkAssign(recvName,
               mkSeqInsert(mkVar(recvName), args[0], args[1], grow = true))
             mkAssign(recvName, mkSeqInsert(mkVar(recvName), args[0], args[1]))
+          # RFC-0016 PRC-42b: `t[k] = v` of a CountTable (`inc` is parsed
+          # before this chain, beside the int `inc`).
+          elif calleeName == "[]=" and recvCls.ty.kind == itTable and
+               recvCls.ty.tabFlavor == tfCount and n.len == 4:
+            countTableSet(n, recvName, recvCls.ty, preamble, ctx)
           # `t.del(k)` on a Table
           elif calleeName == "del" and recvCls.ty.kind == itTable and n.len == 3:
             let key = parseExpr(n[2], preamble, ctx)

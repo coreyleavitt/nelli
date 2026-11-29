@@ -67,7 +67,7 @@ proc s8dRealBool(b: bool) =
   if b and not b:
     symexTarget("s8d_real_bool")
 
-proc s8dRealOption(o: Option[ref int]) =
+proc s8dRealOption(o: Option[proc (x: int): int {.closure.}]) =
   if o.isSome:
     symexTarget("s8d_real_option")
 
@@ -180,7 +180,7 @@ suite "RFC-0005 S8d -- controls: the stdlib type heads keep their models":
     dump(r.errors)
     check r.status == sxUnsat
 
-  test "options.Option of a ref stays the recorded decline":
+  test "options.Option of a proc stays the recorded decline":
     let r = symexFind(s8dRealOption, tLabel("s8d_real_option"))
     dump(r.errors)
     check r.status == sxUnknown

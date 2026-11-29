@@ -3624,3 +3624,11 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - `tsymex_0016_prc_iter`: the decline pin of `pClCall` became `pinExact`.
 - Open (W-40d): an iterator value that escapes (a proc argument, a field of a state machine object, a capture) needs a resumable state on the heap shared by caller and callee; an impure iterator needs its locals kept across calls. Neither fits the replay.
 - Traps: the `for` arm consumes `pendingReplay` at the A3 path, and the call site clears it after `parseStmt` so a for that declines early leaves none for the next; `replayScan` is `if`-chained, not a `case n.kind`, so it adds no census site.
+
+### 2026-11-29 PRC-42b: CountTable, OrderedTable and Option of a pointer (walker 588, the control loop renumbers), row PRC-42b closed, PRC-42c opened
+- Branch `wip/w5-prc42b` from af9ebee3 (walker 580). Lineage comment in `canonicalize.nim`, exact pin in `tsymex_phase15_CR2_cachekey`, floor in `tests/tsymex_0016_prc42b_ctr.nim` (registered in `nelli.nimble`).
+- Probed at af9ebee3 (all `sxUnknown`): `initOrderedTable`, `initCountTable`, `initDeque` `feUnadmitted`; a Deque, OrderedTable or CountTable parameter `feUnsupportedParamType`; an `Option[R]` of a ref an object-constructor decline, `some(p)` a walker fault.
+- Model: `TabFlavor` (`tfPlain`, `tfOrdered`, `tfCount`) on `itTable` (`types.nim`); the type bridge classifies `OrderedTable[K, V]` and `CountTable[K]` (`Table[K, int]`) beside `Table`, so every Table arm applies. The flavor is in the type key (`:ordered`, `:count`). CountTable: `t[k]` absent reads 0; `inc` is `old + v` stored, removed at 0; `t[k] = v` removes at 0 and declines a negative count. `Option` of a ref/ptr/pointer is the one-field `(val: T)`; `get` of such an option is NOT decided (sxUnknown; the `byValueWritten` exemption added is not sufficient, cause not found: PRC-42c).
+- Premise corrections: `OrderedTable ==` is order-SENSITIVE in this toolchain (tables.nim:1765); `some(nil)` of a pointer raises AssertionDefect, it is not none (`option(nil)` is none).
+- Not modelled, declined by name or replay-gated: insertion order for two or more entries, `$`, `==`, `largest`/`smallest`, flavored-table parameters, Deque; `o.get.a` is a sound walker fault (PRC-42c).
+- Tests: `tests/tsymex_0016_prc42b_ctr.nim`.

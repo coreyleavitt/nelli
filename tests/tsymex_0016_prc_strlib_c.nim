@@ -11,7 +11,7 @@ import ./s8cu_helpers
 
 suite "PRC-STRLIB-c: walker version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 568
+    check parseInt(symexWalkerVersion) >= 563
 
 # ---- binarySearch over a seq[string] ------------------------------------------
 proc bsFound(s: string) =

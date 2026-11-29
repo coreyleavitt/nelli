@@ -2133,7 +2133,7 @@ const renderAsChoicesVersion* = "12"
 ##   shape (a false `sxSat` for "the handler ran", a false `sxUnsat` for "the
 ##   raise escaped").
 
-## - RFC-0016 PRC-STRLIB-c (562->568, renumbered by the control loop): `split` of
+## - RFC-0016 PRC-STRLIB-c (562->563, renumbered from 568 at landing): `split` of
 ##   a symbolic receiver by a literal char or string separator is unrolled to 6
 ##   parts through `str.indexof`, the one execution past them a fresh seq on a
 ##   path tainted through the `uninitReadConds` sink (now `TaintCond`: kind and
@@ -2142,7 +2142,7 @@ const renderAsChoicesVersion* = "12"
 ##   `binarySearch(a, key)` over a `seq[string]` is decided; an instantiated
 ##   generic's own formals are no outer reach of its closure. Verdicts change: a `split` or `binarySearch` that declined is decided.
 
-const symexWalkerVersion* = "568"
+const symexWalkerVersion* = "563"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

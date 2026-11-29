@@ -212,3 +212,162 @@ func accessPlace*(lay: VariantLayout; tags: openArray[int];
     if lay.arms.hasKey(t):
       for p in lay.arms[t]:
         if p.name == name: return some(p)
+
+# ---- RFC-0016 PRC-NESTVAR-e (W-71e): the layout of a nested `case` object ----
+#
+# A `case` part declared inside a branch of another is emitted by Nim as one
+# more member of that branch's struct:
+#
+#     struct { <plain>; <outer disc>;
+#              union { <outer arm A>: struct { <fields>; <inner disc>;
+#                                              union { <inner arms> } };
+#                      <outer arm B>: struct { <fields> } } }
+#
+# so the inner discriminator and its union sit after the branch's own fields,
+# the union at the next multiple of ITS largest alignment, and an outer
+# arm's size covers both. The same C ABI rules as `variantLayout` give every
+# offset; nothing here is hard-coded per shape. Probed on c and cpp alike
+# (`tests/tsymex_0016_prc_nestvar_d.nim`, the walker's offsets set against
+# `addr` of every field of the compiled object). Not yet consumed by the
+# walker: the byte image of a nested layout (W-71e) is the remainder.
+
+type
+  MultiLayout* = object
+    ok*: bool
+    why*: string
+    size*, align*: int
+    unionOff*: int          ## where the one top-level union starts
+    plain*: seq[Place]
+    discs*: seq[Place]      ## per axis, the discriminator's place
+    arms*: seq[OrderedTable[int, seq[Place]]]
+      ## per axis: tag ordinal -> the places of that arm's own fields (not of
+      ## an axis nested under it)
+
+func layoutAxis(ty: IRType; ax, base: int; record: bool;
+                res: var MultiLayout; why: var string): tuple[size, align: int] =
+  ## The union of axis `ax` placed at absolute byte `base`: its size (rounded
+  ## to its alignment) and alignment; with `record`, also its places into
+  ## `res`. A routine of its own with no closure, as `place` (VM-evaluable).
+  ## `size` is -1, with `why`, for a shape not derived.
+  var uAlign, uSize = 1
+  for arm in ty.mvAxes[ax].arms:
+    var at = 0
+    var al = 1
+    var ps: seq[Place]
+    for j, n in arm.fieldNames:
+      if not place(false, at, al, n, arm.fieldTypes[j], ps, base):
+        why = "field `" & n & "` of a type whose size is not derived"
+        return (-1, 1)
+    var nested = -1
+    for nj in 0 ..< ty.mvAxes.len:
+      if nj == ax or ty.mvAxes[nj].parentTags.len == 0 or
+         ty.mvAxes[nj].parentAxis != ax or
+         arm.tagOrdinal notin ty.mvAxes[nj].parentTags:
+        continue
+      if nested >= 0:
+        why = "two `case` parts in one branch"
+        return (-1, 1)
+      nested = nj
+    if nested >= 0:
+      let (dsz, _) = scalar(ty.mvAxes[nested].discTy)
+      if dsz == 0:
+        why = "a nested discriminator whose size is not derived"
+        return (-1, 1)
+      var dps: seq[Place]
+      if not place(false, at, al, ty.mvAxes[nested].discName,
+                   ty.mvAxes[nested].discTy, dps, base):
+        why = "a nested discriminator whose size is not derived"
+        return (-1, 1)
+      if record: res.discs[nested] = dps[0]
+      let (nsz, nal) = layoutAxis(ty, nested, 0, false, res, why)
+      if nsz < 0: return (-1, 1)
+      at = alignUp(at, nal)
+      if record:
+        let (rsz, _) = layoutAxis(ty, nested, base + at, true, res, why)
+        if rsz < 0: return (-1, 1)
+      at += nsz
+      al = max(al, nal)
+    uAlign = max(uAlign, al)
+    uSize = max(uSize, alignUp(at, al))
+    if record: res.arms[ax][arm.tagOrdinal] = ps
+  (alignUp(uSize, uAlign), uAlign)
+
+func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
+                         ptrBits: int; layoutPragma = ""): MultiLayout =
+  ## The C layout of an `itMultiVariant` that has one top-level `case` and any
+  ## nesting of others under its branches, every field a scalar. `ok` is false,
+  ## with the reason, for any other shape (two `case` parts side by side, two in
+  ## one branch, an inheritance hierarchy, a layout pragma, a target whose C
+  ## layout is not derived): the caller keeps its fresh values.
+  func no(why: string): MultiLayout = MultiLayout(ok: false, why: why)
+  if ty == nil or ty.kind != itMultiVariant:
+    return no("not a multi-axis variant")
+  if endian != enLittle: return no("a big-endian target")
+  if cpu notin {cpuAmd64, cpuArm64} or ptrBits != 64:
+    return no("a target whose C layout is not derived (only 64-bit amd64 " &
+              "and arm64)")
+  if layoutPragma.len > 0:
+    return no("a `{." & layoutPragma & ".}` object whose C layout is not " &
+              "derived")
+  var top = -1
+  for i, ax in ty.mvAxes:
+    if ax.parentTags.len == 0:
+      if top >= 0: return no("two `case` parts side by side")
+      top = i
+  if top < 0: return no("no top-level `case` part")
+  var res = MultiLayout(ok: true)
+  res.discs = newSeq[Place](ty.mvAxes.len)
+  res.arms = newSeq[OrderedTable[int, seq[Place]]](ty.mvAxes.len)
+  var off = 0
+  var align = 1
+  for i, n in ty.mvPlainFieldNames:
+    if not place(false, off, align, n, ty.mvPlainFieldTypes[i], res.plain, 0):
+      return no("plain field `" & n & "` of a type whose size is not derived")
+  let (dsz, _) = scalar(ty.mvAxes[top].discTy)
+  if dsz == 0: return no("a discriminator whose size is not derived")
+  off = alignUp(off, dsz)
+  res.discs[top] = Place(name: ty.mvAxes[top].discName, off: off, size: dsz,
+                         kind: scalar(ty.mvAxes[top].discTy).kind,
+                         ty: ty.mvAxes[top].discTy)
+  off += dsz
+  align = max(align, dsz)
+  var why = ""
+  let (usz, ual) = layoutAxis(ty, top, 0, false, res, why)
+  if usz < 0: return no(why)
+  res.unionOff = alignUp(off, ual)
+  let (rsz, _) = layoutAxis(ty, top, res.unionOff, true, res, why)
+  if rsz < 0: return no(why)
+  align = max(align, ual)
+  res.align = align
+  res.size = alignUp(res.unionOff + usz, align)
+  res
+
+func multiVariantLayout*(ty: IRType): MultiLayout =
+  multiVariantLayout(ty, buildSemantics.cpu, buildSemantics.endian,
+                     buildSemantics.ptrBits)
+
+func multiLayoutPlaces*(lay: MultiLayout): seq[Place] =
+  ## Every field once (by name), in the order the layout reports them: the
+  ## plain fields, then each axis's discriminator and its arms' fields.
+  if not lay.ok: return
+  var seen: seq[string]
+  for p in lay.plain:
+    if p.name notin seen:
+      seen.add p.name
+      result.add p
+  for ax in 0 ..< lay.discs.len:
+    if lay.discs[ax].name notin seen:
+      seen.add lay.discs[ax].name
+      result.add lay.discs[ax]
+    for _, ps in lay.arms[ax]:
+      for p in ps:
+        if p.name notin seen:
+          seen.add p.name
+          result.add p
+
+func multiLayoutDump*(lay: MultiLayout): string =
+  ## `size=24;k@0;j@8;x@16`: the object's size, then each field's offset.
+  if not lay.ok: return "declined: " & lay.why
+  result = "size=" & $lay.size
+  for p in multiLayoutPlaces(lay):
+    result.add ";" & p.name & "@" & $p.off

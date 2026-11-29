@@ -25121,7 +25121,15 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
         let valIR = asgnRhs()
         return mkFieldDerefWrite(ptrIR, valIR, fieldTy, pointeeTy,
                                  fieldName, isPtr)
-  let lhs = unwrapHidden(n[0])
+  # RFC-0016 PRC-NESTVAR-b: a nested discriminator (`v.j`, declared inside a
+  # branch of `v.k`) is a field of an arm, so Nim wraps its access in the
+  # `nnkCheckedFieldExpr` of the arm check. The write is the discriminator
+  # reassignment below, whose gate (`discReassignStmt`) is that check.
+  let lhs0 = unwrapHidden(n[0])
+  let lhs = if lhs0.kind == nnkCheckedFieldExpr and lhs0.len >= 1 and
+               lhs0[0].kind == nnkDotExpr and isDiscriminatorField(lhs0[0]) and
+               not isHeapDiscriminator(lhs0[0]): lhs0[0]
+            else: lhs0
   if lhs.kind == nnkBracketExpr and lhs.len == 2 and
      lhs[0].kind in {nnkDerefExpr, nnkHiddenDeref} and lhs[0].len == 1 and
      not isVarIndirection(lhs[0]):
@@ -25337,14 +25345,14 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
         # Identify which axis owns `fieldNode.strVal` as discName.
         for ax in recvCls.ty.mvAxes:
           if ax.discName == fieldNode.strVal:
-            let rhs = unwrapHidden(n[1])
-            let tagIR = parseExpr(rhs, preamble, ctx)
             # Multi-axis disc reassign — static or symbolic, both
-            # go through the A4 symbolic IR for now (no Phase 11
-            # static path was ever implemented for multi-axis).
-            return mkVariantReassignSymbolic(
-              recv.strVal, ax.discName, tagIR, branchGroups(ax.arms),
-              discWriteMode(recvCls.ty, ctx))
+            # go through the A4 symbolic IR (no Phase 11 static path
+            # was ever implemented for multi-axis). RFC-0016
+            # PRC-NESTVAR-b: through `discReassignStmt`, which gates a
+            # nested axis by its parent's branch and declines an unchecked
+            # write a nested part depends on.
+            return discReassignStmt(recv.strVal, recvCls.ty, fieldNode.strVal,
+                                    n[1], preamble, ctx)
   # RFC-0005 S8p: `o.a = v` on a value tuple / object (see
   # `valueFieldWrite`). A ranged int field keeps the decline unless `v` is
   # itself the range-checked conversion: the rebuilt root assignment has no

@@ -1602,7 +1602,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (`f(s[i], s)`, W-42).
     ## RFC-0016 SND-STRLIT (552->553): a `var char` into a string that may be
     ## a literal's read-only memory declines (native SIGSEGV).
-    check symexWalkerVersion == "553"
+    ## RFC-0016 PRC-NESTVAR-b (553->554): a write of a nested case part's
+    ## discriminator, and a nested axis through a ref (W-71c).
+    check symexWalkerVersion == "554"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

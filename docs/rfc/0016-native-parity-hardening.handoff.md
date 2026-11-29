@@ -3319,3 +3319,45 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - Before: every shape above was a trusted `sxSat`. After: literal-backed and unknown-provenance shapes decline `feUnsupportedOp` ("may be a literal's"); owned shapes stay exact.
 - Fix: parser `strCharLoc` records a `strchar` VarLoc for a `var` actual `s[i]` / `o.f[i]` of a string; `bindVarLocs` declines unless the held string has `strBuf == sbOwned`. Supporting: `$n` and `setLen` results are `sbOwned`; a call's string result keeps `sbOwned` when the callee's `result` was owned (`ownedRetOf`, and the call cache entry when every exit is owned).
 - Known costs and gaps: a read-only callee on a literal string declines too (the walk does not look inside); a string behind a ref and a `seq[string]` element's chars are not recorded (unmodelled, not decided differently). Not run: cpp of any suite, `prc_heapb`, CR2, `k2a_census`, `allowlist_ceilings`, `universe` (the universe tsv may change), and `scripts/check-worklist.sh write` for the new row. The floor and CR2 pins were written to 556.
+## 2026-11-28 -- PRC-NESTVAR-b: the writes of a nested `case` part, and a nested axis through a ref (walker 554, renumbered from 557 at landing), row W-71c (`wip/w5-nestvarb`)
+
+- Cause of the by-value decline: Nim wraps the access to a nested
+  discriminator (`v.j`, declared inside a branch of `v.k`) in the arm's
+  `nnkCheckedFieldExpr`, and `parseAsgn` matched only `nnkDotExpr`, so every
+  `v.j = x` fell to `unsupported nnkAsgn shape` (`feUnsupportedStmtKind`). The
+  assignment now strips that wrapper when its inner dot names a discriminator
+  of a by-value object (`isDiscriminatorField`, not `isHeapDiscriminator`). A
+  direct write of a multi-variant discriminator now goes through
+  `discReassignStmt` (it was a second inline copy that lacked the nested
+  gate): the parent-gated read (`FieldDefect` outside the parent's branch),
+  then the checked branch-change check on the axis itself.
+- Through a ref or ptr: the axis views of the heap are independent
+  (`mvAxisView`), so `nestedAxisGate` (runtime_heap, before `walkHeapArm`'s
+  view dispatch) reads each ancestor's discriminator from its own view's heap
+  (with the disc-range clause, per address), forks `FieldDefect` on the side
+  outside the branch and continues under it. It guards a field read, a field
+  write and the nested discriminator. A construction's init writes
+  (`dwInit`) are not gated (the constructor names the parents first). Under
+  `fieldChecks:off` the read and write still decline `feUnsupportedOp` (no
+  union image of a nested part).
+- Per shape, before -> after (c, and cpp; each `pinExact` against the compiled
+  run): `v.j = ja` (same value), shared-branch `j1 -> j2` (keeps `x`), a
+  symbolic right-hand side, a parameter with both discriminators symbolic,
+  a seq element's and an object field's `.j = ja`: decline
+  `feUnsupportedStmtKind` -> exact sat. `v.j = jb` from `ja`, `v.j = jb` under
+  the wrong outer branch, `j1 -> j3`, the symbolic right-hand side's other
+  side, a parameter's `w.j = jb`, a seq element's and an object field's
+  change: decline -> exact `sxRaised` (`FieldDefect`). The parent's own
+  discriminator (same value, change, shared parent branches): already exact,
+  pinned now. A nested axis through a `ref` (read, write, wrong inner, wrong
+  outer, `r.j = ja`, `r.j = jb`, a `ref` parameter): decline `feUnsupportedOp`
+  -> exact. `{.cast(uncheckedAssign).}` writes: `v.j = jb` stays
+  `feUncheckedDiscBytes` (a multi-variant has no byte image), `v.k = kb`
+  declines `feUnsupportedStmtKind` (a nested part depends on it); both now
+  pinned, remainder W-71d.
+- Row W-71c closed; W-71d opened (the unchecked writes, and `fieldChecks:off`
+  through a ref). `ids.txt` did not name W-71c, so its ceiling (25) is
+  unchanged.
+- Tests: `tests/tsymex_0016_prc_nestvar_b.nim` (registered), the three
+  declines pinned in `tsymex_0016_prc_nestvar` removed (now exact there), walker
+  pin 554 in `tsymex_phase15_CR2_cachekey`, floor in the new file.

@@ -1664,7 +1664,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## through the cell's byte image. No key bytes change.
     ## RFC-0016 W-40b (579->580): a closure iterator held in a `let`, a
     ## replayed state. No key bytes change.
-    check symexWalkerVersion == "580"
+    ## RFC-0016 W-36c (580->591): a seq slice assignment, and `cmp` on strings
+    ## read against `1` and `-1` for its sign. No key bytes change.
+    check symexWalkerVersion == "591"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

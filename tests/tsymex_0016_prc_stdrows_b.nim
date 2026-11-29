@@ -48,6 +48,9 @@ proc valI(x: int) =
 proc valS(n: int) =
   if appG("a", "b", myCmp[string]) and n == 1: symexTarget("hit")
 
+proc valS2(n: int) =
+  if appG("b", "a", myCmp[string]) and n == 1: symexTarget("hit")
+
 proc sortC(n: int) =
   var s = @[3, 1, 2]
   s.sort()
@@ -134,11 +137,11 @@ suite "PRC-STDROWS b: parseHex, cmp, sort, sorted, align, alignLeft":
     let c = cellKey(axStdlibBody, "system.cmp/string")
     pinDecline(cmpS, c, feUnsupportedOp, needle = render(c))
 
-  test "a string argument to a closure call stays declined (RFC-0005 S8bh)":
-    let r = symexFind(valS, tLabel("hit"))
-    check not r.trusted
-    check r.errors.named(feUnsupportedOp)
-    check "RFC-0005 S8bh" in show(r.errors)
+  test "a string argument to a closure call is exact (W-36c)":
+    # RFC-0005 S8bh declined it; the declined shape decides now, and is
+    # pinned against the compiled run.
+    check pinFind(valS, tLabel("hit")).status == sxUnsat
+    check pinFind(valS2, tLabel("hit")).status == sxSat
 
   test "algorithm.sort, concrete length":
     let c = cellKey(axStdlibBody, "algorithm.sort")

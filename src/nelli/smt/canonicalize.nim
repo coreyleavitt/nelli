@@ -2304,7 +2304,14 @@ const renderAsChoicesVersion* = "12"
 ##   is passed, stored or captured, and an impure one still decline by name.
 ##   Verdicts change: the shape, declined before, is decided.
 
-const symexWalkerVersion* = "580"
+## - RFC-0016 W-36c (580->591): `s[a .. b] = t` on a seq is modelled as on a
+##   string (the equal-length write, the splice by `s[0 .. a - 1] & t &
+##   s[a + L .. ]`, an IndexDefect for a write outside the seq, a named decline
+##   for a splice outside it); `cmp(a, b)` on strings read against `1`, `-1`
+##   where that asks only the sign (`< 1`, `<= -1`, `> -1`, `>= 1`) is the
+##   strings' own comparison. Verdicts change: those shapes declined before.
+
+const symexWalkerVersion* = "591"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

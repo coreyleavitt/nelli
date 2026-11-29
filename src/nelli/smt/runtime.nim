@@ -2800,6 +2800,23 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       survivors.add (if stmt.vfWrite: exact else: observed(exact, exactVal, w))
   exact(survivors)
 
+
+proc chargedCallDepth(w: WalkCtx): int =
+  ## RFC-0016 W-36c. The inlining depth `maxCallDepth` bounds: the frames
+  ## held, less the (at most two) `algorithm.sorted` wrappers that only copy
+  ## the argument and forward to `sort` (algorithm.nim:431, :453). Sorted by
+  ## the default comparator is `sorted` -> `sorted` -> `sort` -> `mergeAlt` ->
+  ## `cmp`, one level past what `sort` itself needs, so a concrete-length
+  ## `sorted(s)` declined at the depth budget where `s.sort()` was exact. A
+  ## budget is only a bound on how much is walked: a frame not counted adds
+  ## nothing a verdict reads, and the hard budget (`hardCallDepth`) and the
+  ## native stack guard still see every frame.
+  var free = 0
+  for f in w.callStack:
+    let c = f.callee
+    if free < 2 and (c == "sorted" or c.startsWith("sorted#")): inc free
+  w.callStack.len - free
+
 proc walkCallArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =
   ## RFC-0005 batch 6. `walkStmt`'s `isCall` arm, in a proc of its
@@ -3024,8 +3041,9 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
   # stack the walk needs (`nativeStackShort`); the decline is in-band, a
   # hard-budget decline the extension's root reads as one.
   let stackLeft = nativeStackShort(w)
+  let charged = chargedCallDepth(w)
   let overDepth = stackLeft >= 0 or
-    w.callStack.len >= w.settings.budget.maxCallDepth
+    charged >= w.settings.budget.maxCallDepth
   var depthLive: seq[Path]
   var extendDepth = false
   if overDepth:
@@ -3057,7 +3075,7 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
     # `maxCallDepth`, exactly as before S8ax: an unbounded recursion costs
     # what it did, and only one its arguments bound is followed.
     let extRoot = extendDepth and
-      w.callStack.len == w.settings.budget.maxCallDepth
+      charged == w.settings.budget.maxCallDepth
     let hardMark = w.depthHardHits
     let outerExtMark = w.extHardMark
     if extRoot: w.extHardMark = hardMark

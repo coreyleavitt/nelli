@@ -79,7 +79,7 @@ proc vFull(a: int) =
 
 suite "PRC-NESTVAR-f: the cell image of a nested case layout":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 583
+    check parseInt(symexWalkerVersion) >= 576
 
   test "a ref constructor names the cell's bytes":
     when defined(cpp):

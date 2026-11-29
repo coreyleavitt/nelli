@@ -2252,7 +2252,7 @@ const renderAsChoicesVersion* = "12"
 ##   1; any other byte is the declined side). A bool nested discriminator is a
 ##   value of the axis write (`discFromImage`). Verdicts change: those accesses,
 ##   declined before, are decided.
-## - RFC-0016 PRC-NESTVAR-f (575->583): W-71f slice D. A ref to a multi-variant
+## - RFC-0016 PRC-NESTVAR-f (575->576, renumbered from 583 at landing): W-71f slice D. A ref to a multi-variant
 ##   whose layout is derived carries the byte image in its heap cell
 ##   (`__@img`/`__@msk`, stored bytes under the active chain's fields): `new`
 ##   is zero (an uninit constructor, naming every field of the active chain,
@@ -2262,7 +2262,7 @@ const renderAsChoicesVersion* = "12"
 ##   field of its active chain is zero-filled (`mvlZeroFilled`, the `Z` suffix
 ##   of its key). Verdicts change: those reads, declined before, are decided.
 
-const symexWalkerVersion* = "583"
+const symexWalkerVersion* = "576"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

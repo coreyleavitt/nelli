@@ -1652,9 +1652,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-NESTVAR-f (574->575): the out-of-arm write of a value,
     ## the nested discriminator read outside its branch and a bool nested
     ## discriminator, through the image. No key bytes change.
-    ## RFC-0016 PRC-NESTVAR-f (575->583): the cell image of a ref to a nested
+    ## RFC-0016 PRC-NESTVAR-f (575->576): the cell image of a ref to a nested
     ## `case`, and the zero-filled multi-literal (a `Z` suffix on its key).
-    check symexWalkerVersion == "583"
+    check symexWalkerVersion == "576"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -11935,6 +11935,21 @@ proc bareViewActuals(n0, calleeSym: NimNode): NimNode =
         for c in n0: result.add c
       result[i] = a[0][0]
 
+proc tableSlotActual(a: NimNode): NimNode =
+  ## RFC-0016 PRC-52. `a`, an actual of a `var` formal, is a stdlib Table
+  ## slot: the call `t[k]` (its `var` overload) or `t.mgetOrPut(k[, d])`, of a
+  ## modelled `Table`, possibly under hidden address and dereference nodes.
+  ## The call, or nil.
+  var c = a
+  while c.kind in {nnkHiddenAddr, nnkHiddenDeref} and c.len == 1: c = c[0]
+  if c.kind notin {nnkCall, nnkCommand} or c[0].kind != nnkSym or
+     not isStdlibDecl(c[0]): return nil
+  let nm = c[0].strVal
+  if not ((nm == "[]" and c.len == 3) or
+          (nm == "mgetOrPut" and c.len in [3, 4])): return nil
+  if classifyType(unwrapHidden(c[1])).ty.kind != itTable: return nil
+  c
+
 proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                   retTy: IRType; offsetPositions: seq[int];
                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
@@ -12086,6 +12101,80 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       let nn = copyNimNode(n)
       for k in 0 ..< n.len: nn.add(if k == i: h else: n[k])
       n = nn
+    # RFC-0016 PRC-52: a Table slot handed to a `var` formal. Nim passes the
+    # slot's address; the walk copies the slot in (`[]` raises `KeyError`
+    # here, `mgetOrPut` inserts), runs the callee on a temporary, and writes
+    # `t[k] = tmp` back on every exit, a raise included (the callee writes
+    # through the address before it raises). That is Nim's only while the
+    # callee cannot reach the slot or its table another way, so the table
+    # must be a local whose address is never taken, no other actual may name
+    # it or hold a closure, and the callee may not capture it or reach a
+    # closure through a global.
+    let slotCall = if formalIsVar(calleeSym, i - 1): tableSlotActual(n[i])
+                   else: nil
+    if slotCall != nil:
+      let slotBase = unwrapHidden(slotCall[1])
+      let slotValTy = classifyType(slotBase).ty.tabValTy
+      var slotWhy = ""
+      if slotBase.kind != nnkSym or symKind(slotBase) != nskVar or
+         isModuleGlobal(slotBase):
+        slotWhy = "its table is not a local variable"
+      elif varActualPtrSafety(slotBase) != 1:
+        slotWhy = "its table's address is taken"
+      elif slotValTy == nil:
+        slotWhy = "its value type is not modelled"
+      elif containsSym(outerOf(), slotBase):
+        slotWhy = "the callee captures its table"
+      else:
+        for j in 1 ..< n.len:
+          if j == i: continue
+          if mentionsSym(n[j], slotBase):
+            slotWhy = "another argument names its table"
+          elif n[j].typeKind != ntyNone and
+               "proc" in n[j].getTypeImpl.repr:
+            slotWhy = "another argument may hold a closure over its table"
+        for g in outerOf():
+          if "proc" in g.getTypeImpl.repr:
+            slotWhy = "the callee reaches a closure through `" &
+                      macros.strVal(g) & "`"
+      var slotCallN = slotCall
+      let slotKey = unwrapHidden(slotCall[2])
+      if slotWhy.len == 0 and slotKey.kind notin {nnkCharLit .. nnkUInt64Lit,
+          nnkFloatLit .. nnkFloat64Lit, nnkStrLit .. nnkTripleStrLit}:
+        # The key is evaluated once, here; the write-back addresses it by
+        # that value, whatever the callee does to the variable it came from.
+        let kty = slotCall[2].getTypeInst
+        let mk = if kty.kind == nnkSym: markByRef(kty) else: nil
+        if mk.isNil: slotWhy = "its key's type is not nameable"
+        else:
+          preamble.add mkLet(byRefName(mk), classifyType(slotCall[2]).ty,
+                             parseExpr(slotCall[2], preamble, ctx))
+          slotCallN = copyNimTree(slotCall)
+          slotCallN[2] = mk
+      if slotWhy.len > 0:
+        preamble.add ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, "`var` argument `" & n[i].repr & "` of `" &
+                  calleeSym.strVal & "` is a table slot the callee may " &
+                  "reach another way: " & slotWhy & " (feUnsupportedOp)"),
+          "table slot argument write-back not modelled (feUnsupportedOp)")
+        let dummy = if slotValTy != nil: zeroValueForType(slotValTy) else: nil
+        argIRs.add(if dummy != nil: dummy else: mkIntLit(0))
+        continue
+      let slotLo = preamble.len
+      let slotIR = parseExpr(slotCallN, preamble, ctx)
+      let slotTmp = freshSynth(ctx, "slotArg")
+      preamble.add mkLet(slotTmp, slotValTy, slotIR)
+      var wbPre: seq[IRStmt]
+      let w = parseAsgn(nnkAsgn.newTree(
+                nnkBracketExpr.newTree(slotCallN[1], slotCallN[2]),
+                newEmptyNode()), mkVar(slotTmp), wbPre, ctx)
+      writeBacks.add(if wbPre.len == 0: w else: mkBlock(wbPre & @[w]))
+      markCopyRead(slotIR, preamble, slotLo)
+      if slotBase.strVal notin guards: guards.add slotBase.strVal
+      varSafe[i - 1] = 1
+      anyVarActual = true
+      argIRs.add mkVar(slotTmp)
+      continue
     let addrLv = addrActualLvalue(n[i])
     if addrLv != nil:
       var heapSteps: seq[NimNode]

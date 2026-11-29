@@ -2030,8 +2030,16 @@ const renderAsChoicesVersion* = "12"
 ##   `t.mgetOrPut(k, d)`) handed to a `var` formal or receiver is the location
 ##   the callee writes (PRC-52). Verdicts change from `sxUnknown` to exact. No
 ##   key bytes change.
+## - RFC-0016 PRC-CALL part 5 (547->552): a stdlib Table slot (`t[k]`,
+##   `t.mgetOrPut(k, d)`) handed to a user routine's `var` formal or receiver
+##   is copied in at the actual (`KeyError` for `[]`, the insert for
+##   `mgetOrPut`), the formal bound to a temporary and `t[k] = tmp` written
+##   back on every exit (PRC-52). A table that is not a local with its address
+##   untaken, another actual naming it or holding a closure, and a callee that
+##   captures it or reaches a closure through a global decline by name.
+##   Verdicts change from `sxUnknown` to exact. No key bytes change.
 
-const symexWalkerVersion* = "547"
+const symexWalkerVersion* = "552"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

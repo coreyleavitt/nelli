@@ -1590,7 +1590,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## value object.
     ## RFC-0016 PRC-CALL part 4 (546->547): a call through a named proc type
     ## variable, a stdlib Table slot as a `var` actual (PRC-13b, PRC-52).
-    check symexWalkerVersion == "547"
+    ## RFC-0016 PRC-CALL part 5 (547->552): a Table slot as a user routine's
+    ## `var` actual, copied in and written back (PRC-52).
+    check symexWalkerVersion == "552"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

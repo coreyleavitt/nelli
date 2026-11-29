@@ -290,6 +290,25 @@ proc probeContext*(): Z3Context =
   result = newContext()
   setCurrentContext(prev)
 
+proc foldedBoolValue*(b: Z3Bool): Z3_lbool =
+  ## RFC-0016 CRH-09 (HRV-50). `b` simplified, read off the term as a Z3
+  ## literal: `Z3_L_TRUE` / `Z3_L_FALSE`, else `Z3_L_UNDEF`. The one reader of a
+  ## simplified guard: comparing `$simplify(b)` to `"true"` printed the whole
+  ## simplified term whenever it was not a literal, and a term sharing its
+  ## subterms (the nested `split` overflow, a folded index chain) prints in
+  ## time exponential in its depth (RFC-0005 S8bv: 400 s on one guard).
+  let s = simplify(b)
+  Z3_get_bool_value(s.ctx.raw, s.raw)
+
+proc foldedIsZero*(i: Z3Int): bool =
+  ## RFC-0016 CRH-09 (HRV-50). `i` simplifies to the numeral 0, read off the
+  ## term and not off its printed form (see `foldedBoolValue`).
+  let s = simplify(i)
+  let ctx = s.ctx
+  if not Z3_is_numeral_ast(ctx.raw, s.raw): return false
+  var v: int64
+  Z3_get_numeral_int64(ctx.raw, s.raw, addr v) and v == 0
+
 const termWalkMaxDepth* = 256
   ## RFC-0005 S8ct. The deepest term a recursive walk of a Z3 term takes. A term
   ## can be far deeper than the stack or Nim's call depth limit allow, and either

@@ -153,7 +153,7 @@ proc boundedSplit(recv: Z3String; sep: string; maxsplit: int): SymVal =
                  mkString(""))
   let exact = SymVal(kind: svSeq, seqLen: count, seqDataRaw: toAnyAst(arr),
                      seqElemTy: tString())
-  if $simplify(overflow) == "false":
+  if foldedBoolValue(overflow) == Z3_L_FALSE:
     return exact
   syncUninitReadCond(overflow, seZ3StringIncomplete,
     "split of a symbolic receiver with more than " & $splitUnrollParts &
@@ -224,7 +224,7 @@ proc boundedSplitSet(recv: Z3String; seps: set[char]; maxsplit: int): SymVal =
       rest = next
   let exact = SymVal(kind: svSeq, seqLen: count, seqDataRaw: toAnyAst(arr),
                      seqElemTy: tString())
-  if $simplify(overflow) == "false":
+  if foldedBoolValue(overflow) == Z3_L_FALSE:
     return exact
   syncUninitReadCond(overflow, seZ3StringIncomplete,
     "split of a symbolic receiver by a set with more than " &

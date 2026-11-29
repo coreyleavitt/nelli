@@ -1516,7 +1516,7 @@ proc uninitReadCond*(seqSV: SymVal; idx: Z3Int): Option[Z3Bool] =
   if not sc.mentionsUninitBase(seqSV.seqDataRaw.raw): # [placeholder-audited]
     return none(Z3Bool)
   let u = sc.uninitAt(seqSV.seqDataRaw.raw, idx) # [placeholder-audited]
-  if $simplify(u) == "false": none(Z3Bool) else: some(u)
+  if foldedBoolValue(u) == Z3_L_FALSE: none(Z3Bool) else: some(u)
 
 proc svMentionsUninit*(sv: SymVal): bool
 
@@ -2368,7 +2368,8 @@ proc arraySelect*(elems: seq[SymVal]; idx: SymVal; lo: int64): SymVal =
   for k in 0 ..< elems.len:
     let v = lo + int64(k)
     if v < mn or v > mx: continue
-    if $simplify(symEq(idx, coerceIntLit(idx, v))) == "true": return elems[k]
+    if foldedBoolValue(symEq(idx, coerceIntLit(idx, v))) == Z3_L_TRUE:
+      return elems[k]
   result = elems[0]
   for k in 1 ..< elems.len:
     let v = lo + int64(k)
@@ -2395,9 +2396,9 @@ proc arrayStore*(elems: seq[SymVal]; idx: SymVal; lo: int64;
       # RFC-0005 S8ar: a position the index folds to (or away from) takes
       # the value (or keeps its own) with no merge -- see `arraySelect`.
       let eq = symEq(idx, coerceIntLit(idx, v))
-      case $simplify(eq)
-      of "true": result.add val
-      of "false": result.add elems[k]
+      case foldedBoolValue(eq)
+      of Z3_L_TRUE: result.add val
+      of Z3_L_FALSE: result.add elems[k]
       else: result.add iteSV(eq, val, elems[k])
 
 # Width-uniform BV arithmetic. Both operands must be the same width.
@@ -6048,7 +6049,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # Otherwise the in-bounds side declines, as `iekSeqAdd`'s S8bl arm.
       # `lower` cannot query the solver (`unbackedElemSurvivor`), so empty
       # is decided on the length term itself.
-      if $simplify(lenZi) == "0": return recv
+      if foldedIsZero(lenZi): return recv
       let declineMsg = "iekSeqDel: an element removed from a seq of " &
         $recv.seqElemTy & ", an element type the model does not back " &
         "(seNestedSeqUnsupported)"

@@ -1252,7 +1252,7 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
           # facts select between two models of ONE execution, as
           # `drainConvFloatToIntFresh`'s do, so they ride in
           # `defectSurvivorPc`.
-          if $simplify(unwritten.get) != "true":
+          if foldedBoolValue(unwritten.get) != Z3_L_TRUE:
             let written = forkPath(cp, inPc, newEnv)
             written.defectSurvivorPc.add not unwritten.get
             survivors.add written
@@ -1634,7 +1634,7 @@ proc walkSeqPopArm(stmt: IRStmt, paths: seq[Path],
     let unwritten = uninitReadCond(recvSV, newLenZi)
     if unwritten.isSome:
       # RFC-0005 S8bq: as `isIndex`'s element read.
-      if $simplify(unwritten.get) != "true":
+      if foldedBoolValue(unwritten.get) != Z3_L_TRUE:
         let written = forkPath(p, p.pc & @[not emptyCond], newEnv)
         written.defectSurvivorPc.add not unwritten.get
         survivors.add written
@@ -1783,10 +1783,10 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
     var env2 = p.env
     env2[stmt.tkRetName] = ks
     let atMostOne = tsv.tabSize <= mkZ3IntLit(1)
-    let lit = $simplify(atMostOne)
-    if lit != "false":
+    let lit = foldedBoolValue(atMostOne)
+    if lit != Z3_L_FALSE:
       survivors.add forkPath(p, p.pc & facts & @[atMostOne], env2)
-    if lit != "true":
+    if lit != Z3_L_TRUE:
       let d = w.degrade(feTableIterOrder,
         locPrefix & "iteration over a Table with two or more entries: " &
         "Nim visits the keys in hash order, the model in any order -- a " &

@@ -1608,9 +1608,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## `var T`, through a call or a `let` proc value (PRC-52b).
     ## RFC-0016 SND-STRLIT-B (555->556): the same, from every carrier of the
     ## string (an array's element, a tuple's field, `addr s[i]`).
-    ## RFC-0016 SND-STRLIT-C (556->561): the owned strings of a seq of strings
+    ## RFC-0016 SND-STRLIT-C (556->557): the owned strings of a seq of strings
     ## and of a tuple field, and the transitive read-only callee.
-    check symexWalkerVersion == "561"
+    check symexWalkerVersion == "557"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

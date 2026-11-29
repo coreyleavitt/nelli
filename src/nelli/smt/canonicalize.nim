@@ -2076,7 +2076,7 @@ const renderAsChoicesVersion* = "12"
 ##   owned. Verdicts change from a trusted `sxSat`/`sxUnsat` to `sxUnknown`
 ##   for the literal-backed shapes. Call keys of a `var char` of a string
 ##   gain a `:strchar` loc.
-## - RFC-0016 SND-STRLIT-C (556->561): the owned strings of a seq of strings
+## - RFC-0016 SND-STRLIT-C (556->557, renumbered from 561 at landing): the owned strings of a seq of strings
 ##   (`seqStrOwned`, one bit for the whole seq: every element owns its memory),
 ##   of a tuple field, and the read-only callee made transitive (a `var char`
 ##   handed on to a read-only `var char` formal) and extended to a `ptr char`
@@ -2085,7 +2085,7 @@ const renderAsChoicesVersion* = "12"
 ##   `ss[i][j] = c` write-back, is now exact; a literal element still
 ##   declines. Verdicts change from `sxUnknown` to exact. No key bytes change.
 
-const symexWalkerVersion* = "561"
+const symexWalkerVersion* = "557"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

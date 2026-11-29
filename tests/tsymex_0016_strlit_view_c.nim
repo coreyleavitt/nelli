@@ -60,7 +60,7 @@ proc tp_setlit(k: int) = (var t = ($k & "bc", 1); t[0] = "abc"; fW(t[0][0]); hit
 
 suite "SND-STRLIT-C":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 561
+    check parseInt(symexWalkerVersion) >= 557
   test "an owned seq of strings is exact":
     check pinFind(sq_dollar, tLabel("hit")).status == sxSat
     check pinFind(sq_dollar_d, tLabel("hit")).status == sxUnsat

@@ -144,6 +144,11 @@ proc uncheckedJ(a: int) =
   {.cast(uncheckedAssign).}:
     v.j = jb
   if v.y == 3: symexTarget("hit")
+proc uncheckedJN(a: int) =
+  var v = Nested(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.j = jb
+  if v.y == 3 and a != 3: symexTarget("hit")
 proc uncheckedK(a: int) =
   var v = Nested(k: ka, j: ja, x: a)
   {.cast(uncheckedAssign).}:
@@ -190,6 +195,14 @@ suite "PRC-NESTVAR-b: writes of a nested case object":
   test "a ref parameter":
     check pinExact(refParam, objCell, domain = boundaryOf(NRef)).status == sxSat
   test "an unchecked write":
-    pinDecline(uncheckedJ, objCell, feUncheckedDiscBytes)
+    # W-71f (slice B): `v.j = jb` over the nested union is exact on c (y reads
+    # x's bytes); pinned against the compiled object. cpp keeps no image.
+    when defined(cpp):
+      pinDecline(uncheckedJ, objCell, feUncheckedDiscBytes)
+    else:
+      check pinFind(uncheckedJ, tLabel("hit")).status == sxSat
+      check pinFind(uncheckedJN, tLabel("hit")).status == sxUnsat
     # W-71d (PRC-NESTVAR-c): the parent's write is modelled, a fresh new arm
-    pinDecline(uncheckedK, objCell, feUncheckedDiscBytes)
+    # (read since W-71f slice B from the bytes: `z` is 8 bytes at the offset of
+    # `j`, whose padding no write reached, so the read is untrusted)
+    pinDecline(uncheckedK, objCell, feGlobalHavoc)

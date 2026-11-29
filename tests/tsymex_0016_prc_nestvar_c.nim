@@ -192,13 +192,21 @@ suite "PRC-NESTVAR-c: unchecked writes of a nested case object":
     check pinFind(oDisc, tLabel("hit")).status == sxSat
     check pinExact(oParam, objCell, domain = boundaryOf(WRef)).status == sxSat
   test "outside the parent's branch the bytes are the other branch's":
-    pinDecline(oOuterBranch, objCell, feUnsupportedOp,
-               needle = "parent discriminator selects another branch")
-    pinDecline(oOuterBranchWrite, objCell, feUnsupportedOp,
-               needle = "parent discriminator selects another branch")
+    # W-71f slices D and E: a ref's out-of-arm read and write are exact on c
+    # (the bytes of the cell); cpp keeps no image
+    when defined(cpp):
+      pinDecline(oOuterBranch, objCell, feUnsupportedOp,
+                 needle = "parent discriminator selects another branch")
+      pinDecline(oOuterBranchWrite, objCell, feUnsupportedOp,
+                 needle = "parent discriminator selects another branch")
+    else:
+      check pinFind(oOuterBranch, tLabel("hit")).status == sxSat
+      check pinFind(oOuterBranchWrite, tLabel("hit")).status == sxSat
   test "the inner discriminator's other arm":
     # cpp reads a union member other than the last written as undefined
     when defined(cpp):
       pinDecline(oInner, objCell, ubInactiveVariantField)
     else:
-      pinDecline(oInner, objCell, feUnsupportedOp, needle = "fieldChecksOffLayout")
+      # W-71f slice D: a ref's inner arm read is the cell's bytes (`y` is
+      # `x`'s): exact on c
+      check pinFind(oInner, tLabel("hit")).status == sxSat

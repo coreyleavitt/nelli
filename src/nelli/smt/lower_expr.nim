@@ -4817,6 +4817,92 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
                               else: multiUnwrittenImage(gate.get)))
     if img.isSome: result.mvImage = img.get
 
+proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
+                      tags: seq[int]; newVal: SymVal;
+                      found: var bool): SymVal =
+  ## RFC-0005 S8s, RFC-0016 PRC-NESTVAR-f (W-71f). `recv` (a multi-variant)
+  ## with the arm field `field` of the arms `tags` replaced by `newVal`, and
+  ## the byte image written (`lowerVariantFieldSet`'s multi-variant body,
+  ## which a write through a ref's cell value shares). `found` is whether
+  ## some arm slot names the field.
+  result = recv
+  found = false
+  for ai, ax in recv.mvAxes:
+    for tag in tags:
+      if not ax.armFieldNames.hasKey(tag): continue
+      let ix = ax.armFieldNames[tag].find(field)
+      if ix < 0: continue
+      found = true
+      result.mvAxes[ai].armFields[tag][ix] = newVal
+    if found:
+      # RFC-0016 PRC-NESTVAR-f (W-71f): an in-arm write is into the top
+      # union's bytes. No other field of the active chain overlaps it (the
+      # arms of one chain are disjoint), and the other arms' slots are
+      # not read while the discriminators say so (a read of one is the
+      # image's bytes); a place not derived leaves no image.
+      if result.mvImage.len > 0:
+        var lay: vl.MultiLayout
+        var tp: Option[vl.Place]
+        if vty != nil and vty.kind == itMultiVariant:
+          lay = vl.multiVariantLayout(vty)
+          tp = vl.multiAccessPlace(lay, ai, tags, field)
+        let bits = if lay.ok and tp.isSome: placeBits(newVal, tp.get)
+                   else: none(Z3BitVec[64])
+        if bits.isNone:
+          result.mvImage = @[]   # no image: a later out-of-arm read declines
+        else:
+          result.mvImage = imgWrite(result.mvImage, tp.get.off - lay.unionOff,
+                                    tp.get.size, bits.get)
+          # W-71f slice C: a write to a field out of the active arm lands in
+          # bytes the active chain's other fields cover: each takes its value
+          # from the image under the selection that makes it active (every
+          # other slot is unreachable until a discriminator write re-reads
+          # it).
+          for bi in 0 ..< lay.arms.len:
+            for btag, places in lay.arms[bi]:
+              if not recv.mvAxes[bi].armFields.hasKey(btag) or
+                 recv.mvAxes[bi].armFields[btag].len != places.len:
+                continue
+              var active: Option[Z3Bool]
+              for j, f in places:
+                if f.name == field or not overlaps(f, tp.get): continue
+                let nv = bitsPlace(imgReadDef(result.mvImage,
+                                              f.off - lay.unionOff, f.size),
+                                   f, some((tp.get, newVal)))
+                if nv.isNone: continue
+                if active.isNone:
+                  let g = axisGate(recv, bi)
+                  let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
+                  active = some(if g.isSome: g.get and sel else: sel)
+                result.mvAxes[bi].armFields[btag][j] =
+                  iteSV(active.get, nv.get,
+                        normSlot(result.mvAxes[bi].armFields[btag][j], f.ty))
+
+proc multiFieldStoreDeclined*(vty: IRType; ai: int; field: string;
+                              tags: seq[int]; newVal: SymVal): string =
+  ## The reason a write of `newVal` to the arm field `field` of axis `ai`
+  ## (outside its arm) has no exact image outcome, or "": the field's place
+  ## or bytes are not derived, a field the bytes cover is no value of them (a
+  ## bool, a restricted place), or the bytes cover a nested discriminator
+  ## (its new value depends on the written one: the ordered remainder).
+  if vty == nil or vty.kind != itMultiVariant: return "no layout"
+  let lay = vl.multiVariantLayout(vty)
+  if not lay.ok: return "no layout"
+  let tp = vl.multiAccessPlace(lay, ai, tags, field)
+  if tp.isNone: return "the field has no derived place"
+  if placeBits(newVal, tp.get).isNone: return "the value has no bytes"
+  for nj in 0 ..< vty.mvAxes.len:
+    if vty.mvAxes[nj].parentTags.len > 0 and nj < lay.discs.len and
+       overlaps(lay.discs[nj], tp.get):
+      return "the bytes cover a nested discriminator"
+  for bi in 0 ..< lay.arms.len:
+    for btag, places in lay.arms[bi]:
+      for f in places:
+        if f.name == field or not overlaps(f, tp.get): continue
+        let probe = bitsPlace(mkBitVec[64](0'i64), f, some((tp.get, newVal)))
+        if probe.isNone: return "a field the bytes cover holds only its own values"
+  ""
+
 proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =
   ## RFC-0005 S8s. `v.f = x` on a value variant or multi-variant: `v`'s new
   ## value is its old one with field `f` replaced by `x`. A plain field has
@@ -4892,58 +4978,20 @@ proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =
     if pix >= 0:
       result.mvPlainFields[pix] = replaced(recv.mvPlainFields[pix])
       return
-    var newVal: Option[SymVal]
-    for ai, ax in recv.mvAxes:
-      for tag in e.vfsTags:
-        if not ax.armFieldNames.hasKey(tag): continue
-        let ix = ax.armFieldNames[tag].find(e.vfsFieldName)
-        if ix < 0: continue
-        if newVal.isNone: newVal = some(replaced(ax.armFields[tag][ix]))
-        result.mvAxes[ai].armFields[tag][ix] = newVal.get
-      if newVal.isSome:
-        # RFC-0016 PRC-NESTVAR-f (W-71f): an in-arm write is into the top
-        # union's bytes. No other field of the active chain overlaps it (the
-        # arms of one chain are disjoint), and the other arms' slots are
-        # not read while the discriminators say so (a read of one is the
-        # image's bytes); a place not derived leaves no image.
-        if result.mvImage.len > 0:
-          var lay: vl.MultiLayout
-          var tp: Option[vl.Place]
-          if e.vfsVariantTy != nil and e.vfsVariantTy.kind == itMultiVariant:
-            lay = vl.multiVariantLayout(e.vfsVariantTy)
-            tp = vl.multiAccessPlace(lay, ai, e.vfsTags, e.vfsFieldName)
-          let bits = if lay.ok and tp.isSome: placeBits(newVal.get, tp.get)
-                     else: none(Z3BitVec[64])
-          if bits.isNone:
-            result.mvImage = @[]   # no image: a later out-of-arm read declines
-          else:
-            result.mvImage = imgWrite(result.mvImage, tp.get.off - lay.unionOff,
-                                      tp.get.size, bits.get)
-            # RFC-0016 PRC-NESTVAR-f (W-71f slice C): a write to a field out
-            # of the active arm lands in bytes the active chain's other
-            # fields cover: each takes its value from the image under the
-            # selection that makes it active (every other slot is
-            # unreachable until a discriminator write re-reads it).
-            for bi in 0 ..< lay.arms.len:
-              for btag, places in lay.arms[bi]:
-                if not recv.mvAxes[bi].armFields.hasKey(btag) or
-                   recv.mvAxes[bi].armFields[btag].len != places.len:
-                  continue
-                var active: Option[Z3Bool]
-                for j, f in places:
-                  if f.name == e.vfsFieldName or not overlaps(f, tp.get): continue
-                  let nv = bitsPlace(imgReadDef(result.mvImage,
-                                                f.off - lay.unionOff, f.size),
-                                     f, some((tp.get, newVal.get)))
-                  if nv.isNone: continue
-                  if active.isNone:
-                    let g = axisGate(recv, bi)
-                    let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
-                    active = some(if g.isSome: g.get and sel else: sel)
-                  result.mvAxes[bi].armFields[btag][j] =
-                    iteSV(active.get, nv.get,
-                          normSlot(result.mvAxes[bi].armFields[btag][j], f.ty))
-        return
+    var proto = none(SymVal)
+    block findSlot:
+      for ai, ax in recv.mvAxes:
+        for tag in e.vfsTags:
+          if not ax.armFieldNames.hasKey(tag): continue
+          let ix = ax.armFieldNames[tag].find(e.vfsFieldName)
+          if ix < 0: continue
+          proto = some(ax.armFields[tag][ix])
+          break findSlot
+    if proto.isSome:
+      var found = false
+      result = multiFieldStore(recv, e.vfsVariantTy, e.vfsFieldName, e.vfsTags,
+                               replaced(proto.get), found)
+      if found: return
   else:
     discard
   # The receiver is not a variant (its construction already declined and

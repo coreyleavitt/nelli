@@ -12819,6 +12819,30 @@ proc calleeRunsNoClosure(calleeSym: NimNode): bool =
   scanOpaqueEffects(calleeSym, acc, seen, stack)
   acc.inert
 
+proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
+                   preamble: var seq[IRStmt]; ctx: ParseCtx;
+                   locs: var seq[VarLoc]) =
+  ## RFC-0016 PRC-05g. `sqG(gsq[i])`: a scalar element of a module-level seq
+  ## passed to a `var` formal. Natively the formal is the element's cell, so a
+  ## callee that also reads or writes `gsq` by name shares the location with
+  ## it. Recorded (mode `gvar`, the index read into a `let`) so the walk can
+  ## keep the formal and the global's element equal in the callee
+  ## (`globalSlotBinds`). Only when no other actual of the call names the
+  ## global, and the index is free of side effects.
+  if lv.kind != nnkBracketExpr or lv.len != 2 or lv[0].kind != nnkSym or
+     symKind(lv[0]) != nskVar or not isModuleGlobal(lv[0]) or
+     lv[0].typeKind != ntySequence or not stableIndex(lv[1], []):
+    return
+  let ety = classifyType(lv).ty
+  if ety == nil or ety.kind notin {itInt, itBool, itFloat32, itFloat64}:
+    return
+  for j in 1 ..< n.len:
+    if j != argIx and mentionsSym(n[j], lv[0]): return
+  let ix = freshSynth(ctx, "varLocIx")
+  preamble.add mkLet(ix, classifyType(lv[1]).ty, parseExpr(lv[1], preamble, ctx))
+  locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix], mode: "gvar",
+            tys: @[])
+
 proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                   retTy: IRType; offsetPositions: seq[int];
                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
@@ -13443,6 +13467,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
             preamble.add mkLet(t, classifyType(lv).ty, ir)
             ir = mkVar(t)
           varLocOf(lv, ir.vname, "var", preamble, ctx, locs)   ## RFC-0005 S8bs
+          globalSlotLoc(lv, ir.vname, n, i, preamble, ctx, locs)   ## RFC-0016 PRC-05g
           # RFC-0016 SND-STRLIT-B: a callee that only reads the `var char`
           # leaves the string's memory alone (a literal's stays one): no
           # decline, and no copy-out, which would read as a write.

@@ -1211,6 +1211,59 @@ func guardedOuterNames*(roots, captures: seq[string]): seq[string] =
     if (isGlobalEnvName(g) or g in captures) and g notin result:
       result.add g
 
+type GlobalSlotBind* = tuple[formal, root: string; ix: SymVal; ty: IRType]
+
+proc globalSlotBinds*(locs: seq[VarLoc]; callerEnv: Env;
+                      varArgs: seq[(string, string)];
+                      sig: ProcSig): seq[GlobalSlotBind] =
+  ## RFC-0016 PRC-05g. The `var` formals a call binds to an element of a
+  ## module-level seq the walk holds (`IRStmt.cVarLocs`, mode `gvar`: `sqG(gsq[i])`).
+  ## Natively the formal is that element's cell, so the callee's by-name access
+  ## of the global and its own formal are one location. Each is a `slot` entry
+  ## of the callee's frame with the global as the root (`syncAddrCells`), and
+  ## the global is no longer withheld from the callee (`slotGuards`). A call
+  ## the walk cannot bind (the seq not yet written, the index unbound) keeps
+  ## the global withheld and declines on a by-name access.
+  for loc in locs:
+    if loc.mode != "gvar" or loc.path.len != 1 or
+       not loc.path[0].startsWith("[") or not isGlobalEnvName(loc.root) or
+       not callerEnv.hasKey(loc.root) or callerEnv[loc.root].kind != svSeq:
+      continue
+    let nm = loc.path[0][1 .. ^1]
+    if not callerEnv.hasKey(nm): continue
+    var formal = ""
+    for (f, callerName) in varArgs:
+      if callerName == loc.temp: formal = f
+    if formal.len == 0: continue
+    for prm in sig.params:
+      if prm.name == formal and prm.isVar and prm.ty != nil and
+         prm.ty.kind in {itInt, itBool, itFloat32, itFloat64}:
+        result.add (formal: formal, root: loc.root, ix: callerEnv[nm],
+                    ty: prm.ty)
+
+proc slotGuards*(guarded: seq[string]; binds: seq[GlobalSlotBind];
+                 callerCells: seq[AddrCellEntry]; cargs: seq[IRExpr];
+                 sig: ProcSig): seq[string] =
+  ## RFC-0016 PRC-05g. `guarded` with the globals this call binds to an element
+  ## formal released (`globalSlotBinds`), and with the global of each `slot`
+  ## entry of the caller's frame withheld again when the call passes that
+  ## entry's formal on by address: the inner callee's formal is then a copy of
+  ## the one the frame keeps equal, and a by-name read of the global in it
+  ## would see the element before the inner callee's write.
+  for g in guarded:
+    var released = false
+    for b in binds:
+      if b.root == g: released = true
+    if not released: result.add g
+  for c in callerCells:
+    if c.slot.len == 0 or not isGlobalEnvName(c.slot) or c.slot in result:
+      continue
+    for i, a in cargs:
+      if a.kind == iekVar and a.vname == c.local and i < sig.params.len and
+         sig.params[i].isVar:
+        result.add c.slot
+        break
+
 proc threadOuterBindings*(calleeEnv: var Env; callerEnv: Env;
                          captures, guarded: seq[string]): bool =
   ## RFC-0005 S8an. Copy the caller's globals and the callee's captures

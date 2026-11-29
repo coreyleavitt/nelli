@@ -2403,7 +2403,11 @@ const renderAsChoicesVersion* = "12"
 ##   (`hoistIndexCalls` with `all`), and the target is lowered over it. Verdicts change: those shapes declined
 ##   (`unsupported nnkAsgn shape`, or `feUnsupportedOp` for `op=`) before; no key bytes change.
 
-const symexWalkerVersion* = "594"
+## - RFC-0016 PRC-15c (594->608): the witness sets the entry value of a `ref`/`ptr` global. The global's entry value (`entryValueOf`,
+##   nil or a cell, PRC-15b) rides in the heap snapshot beside the parameters (`entryGlobalParamName`), the replay child assigns each
+##   global it renders before the property runs, and the native judge (`pinFind`) does the same (`SymexResult.entryApply`). A hit through
+##   it is then a trusted `sxSat` where the compiled program takes it; an `sxUnsat` is unchanged.
+const symexWalkerVersion* = "608"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

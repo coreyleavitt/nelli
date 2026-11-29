@@ -2484,6 +2484,10 @@ type
     site*:    string   ## the op's anchor, as the halt names it
     witness*: T
 
+  EntryApply* = tuple[apply, restore: proc () {.closure.}]
+    ## RFC-0016 PRC-15c. See `SymexResult.entryApply`: `apply` sets the
+    ## globals (remembering what they held), `restore` puts them back.
+
   SymexResult*[T] = object
     abstractions*: AbstractionLog
     obligations*:  ObligationLog
@@ -2534,6 +2538,12 @@ type
       ## `maxUndefinedFindings`, like `diagnostics`). Each rhymes with
       ## `FindingUndefined` on `SymexFinding`. A halt under another target
       ## names `tUndefined` as the next query.
+    entryApply*: EntryApply
+      ## RFC-0016 PRC-15c. Sets each `ref`/`ptr` global the witness chose an
+      ## entry value for (nil, or a cell with the witnessed fields) and returns
+      ## the closure that puts them back; nil when the run read no such global.
+      ## The native judge (`pinFind`) runs the witness under it, as the replay
+      ## child does.
     case status*: SymexStatusKind
     of sxSat:
       witness*: T
@@ -4779,6 +4789,22 @@ proc mkOpaqueCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
          opaqueUndefined: scan.undefinedKinds,
          opaqueUndefinedFixed: scan.fixedUndefinedKinds,   # RFC-0016 W3-z R7
          opaqueUndefinedVia: scan.viaKeys)
+
+proc noEntryApply*(): EntryApply = discard
+  ## RFC-0016 PRC-15c. No global to set.
+
+proc entryGlobalParamName*(irName: string): string =
+  ## RFC-0016 PRC-15c. The witness position a `ref`/`ptr` global's entry value
+  ## is rendered under (a parameter's name, for the heap snapshot): the IR
+  ## name with every character that is no letter or digit escaped as `_xx`
+  ## (so `.` and `:` of `__gl:<module>.<x>` never read as a path step).
+  result = "nelliEntry_"
+  for c in irName:
+    if c in {'a'..'z', 'A'..'Z', '0'..'9'}: result.add c
+    else:
+      result.add '_'
+      result.add "0123456789abcdef"[ord(c) shr 4]
+      result.add "0123456789abcdef"[ord(c) and 15]
 
 proc mkIRGlobal*(name: string, ty: IRType, isVar: bool,
                  init: IRExpr): IRGlobal =

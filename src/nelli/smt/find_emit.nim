@@ -37,6 +37,47 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
   let witId = genSym(nskLet, "rawWit")
   let (tupleTy, witnessTup) = emitWitnessTuple(parsed.params, witId)
 
+  # RFC-0016 PRC-15c. The `ref`/`ptr` globals the witness sets at entry: the
+  # witness is the first `params.len` elements of the one tuple that also
+  # holds them (one `RefWitness`, so a cell a global and a parameter share is
+  # one object), and `entryApply` sets them for a native run of the witness.
+  let egs = entryGlobals(fn)
+  let extId = genSym(nskLet, "extWit")
+  var witnessExpr = witnessTup
+  var entryApplyExpr: NimNode = newCall(bindSym"noEntryApply")
+  var extBind = newStmtList()
+  var entryDecl = newStmtList()
+  if egs.len > 0:
+    var allParams = parsed.params
+    for e in egs: allParams.add e.p
+    let (_, extTup) = emitWitnessTuple(allParams, witId, egs.len)
+    witnessExpr = newTree(nnkTupleConstr)
+    for i in 0 ..< parsed.params.len:
+      witnessExpr.add nnkBracketExpr.newTree(extId, newLit(i))
+    var olds = newStmtList()
+    var sets = newStmtList()
+    var restores = newStmtList()
+    for i, e in egs:
+      let g = e.g
+      let pos = newLit(parsed.params.len + i)
+      let old = genSym(nskVar, "entryOld")
+      olds.add newVarStmt(old, newCall(ident"default",
+        newCall(ident"typeof", g)))
+      sets.add quote do:
+        `old` = `g`
+        when typeof(`extId`[`pos`][1]) is typeof(`g`):
+          if `extId`[`pos`][0]: `g` = `extId`[`pos`][1]
+      restores.add quote do:
+        `g` = `old`
+    let applyId = genSym(nskLet, "entryApplyP")
+    let restoreId = genSym(nskLet, "entryRestoreP")
+    entryApplyExpr = quote do:
+      (apply: `applyId`, restore: `restoreId`)
+    entryDecl = quote do:
+      `olds`
+      let `applyId`: proc () {.closure.} = proc () = `sets`
+      let `restoreId`: proc () {.closure.} = proc () = `restores`
+    extBind = newStmtList(newLetStmt(extId, extTup), entryDecl)
   # ADR-0012 D2: a SEPARATE gensym for the per-diagnostic RawWitness
   # binding inside the diagnostics loop. Using a distinct name avoids any
   # shadowing concern with the outer `witId` binding.
@@ -90,7 +131,9 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
       case raw.status
       of sxSat:
         let `witId` = raw.witness
-        SymexResult[`tupleTy`](status: sxSat, witness: `witnessTup`,
+        `extBind`
+        SymexResult[`tupleTy`](status: sxSat, witness: `witnessExpr`,
+                               entryApply: `entryApplyExpr`,
                                abstractions: raw.abstractions,
                                obligations: raw.obligations,
                                callStats: raw.callStats,
@@ -130,9 +173,11 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
         # the shared `witnessTup` reader reconstructs the SUT input tuple exactly
         # as on the `sxSat` path.
         let `witId` = raw.raisedWitness
+        `extBind`
         SymexResult[`tupleTy`](status: sxRaised,
                                raisedTypeId: raw.raisedTypeId,
-                               raisedWitness: `witnessTup`,
+                               raisedWitness: `witnessExpr`,
+                               entryApply: `entryApplyExpr`,
                                abstractions: raw.abstractions,
                                obligations: raw.obligations,
                                callStats: raw.callStats,

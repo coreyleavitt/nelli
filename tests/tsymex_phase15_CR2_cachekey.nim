@@ -1698,7 +1698,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## is asked first over the integers (`bvIntForm`). No key bytes change.
     ## RFC-0016 CRH-11 (593->594): a call in an assignment target's index is
     ## bound once, before the value. No key bytes change.
-    check symexWalkerVersion == "594"
+    ## RFC-0016 PRC-15c (594->608): the witness sets the entry value of a
+    ## `ref`/`ptr` global (replay and native judge). No key bytes change.
+    check symexWalkerVersion == "608"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

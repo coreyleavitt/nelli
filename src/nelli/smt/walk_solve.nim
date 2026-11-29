@@ -1910,6 +1910,24 @@ proc buildHeapSnapshot*(m: Z3Model, w: var RawWitness, env: Env,
       break
   b.entries
 
+proc entryGlobalPositions(env: Env): tuple[env: Env; params: seq[IRParam]] =
+  ## RFC-0016 PRC-15c. The `ref`/`ptr` globals whose entry value this run
+  ## read (`globalEntryVals`), as witness positions beside the parameters: the
+  ## heap snapshot then holds the cell each one is (or nil), and the replay
+  ## sets the global to it. Named by `entryGlobalParamName`.
+  result.env = env
+  var names: seq[string]
+  for name in globalEntryVals.keys: names.add name
+  sort(names)
+  for name in names:
+    let g = programGlobal(name)
+    if g.isNone or g.get.ty == nil or g.get.ty.kind notin {itRef, itPtr}:
+      continue
+    if isPointerTy(g.get.ty): continue
+    let pn = entryGlobalParamName(name)
+    result.env[pn] = globalEntryVals[name]
+    result.params.add IRParam(name: pn, ty: g.get.ty)
+
 proc extractWitness*(m: Z3Model, env: Env, params: seq[IRParam]): RawWitness =
   result.paramOrder = newSeq[string](params.len)
   for i, p in params:
@@ -1918,7 +1936,10 @@ proc extractWitness*(m: Z3Model, env: Env, params: seq[IRParam]): RawWitness =
   # Phase 15 R12: the heap-snapshot witness. RFC-0005 S8h: it is also where
   # every cell's leaves are written (`<cell>.<field>`, `<cell>` for a scalar
   # pointee) -- the typed witness's `resolveRef` reads them there.
-  result.heapSnapshot = buildHeapSnapshot(m, result, env, params)
+  # RFC-0016 PRC-15c: the global entry values ride in it, after the
+  # parameters (`paramOrder` stays the parameters').
+  let eg = entryGlobalPositions(env)
+  result.heapSnapshot = buildHeapSnapshot(m, result, eg.env, params & eg.params)
 
 proc modelPins*(m: Z3Model, env: Env, params: seq[IRParam]):
     tuple[pins: seq[Z3Bool], complete: bool] =

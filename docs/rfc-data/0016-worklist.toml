@@ -972,12 +972,23 @@ pins = ["tsymex_0016_prc_heapa1", "tsymex_0016_prc15b_refglobal"]
 id = "PRC-15c"
 table = "5.2c"
 title = "A hit through the entry value of a `ref`/`ptr` global that the witness must set is never exact (sound, replay-refuted)"
-state = "open"
-note = "open: split from PRC-15b (walker 581). The entry value is modelled, so `sxUnsat` stands and a nil-entry hit is exact, but a hit needing the global non-nil (`if not g.isNil and g.a == 3`, a global aliasing a parameter) is `sxUnknown` `feReplayRefuted`: the witness carries parameters only, and the replay child (`replay_emit`: `getGlobals`/`putGlobals`) wires each global as the parent process holds it, so no replay can set a global to a cell the model picked. Needed: (1) the witness gains the entry assignment of each read ref global (an address, nil or the cell's fields, rendered from the heap snapshot as a parameter's is: `HeapSnapshotEntry`), (2) the replay child sets the global before the property runs (exported, non-`let`; a `let` or an unexported one stays declined), (3) `pinFind`/`pinExact` set it on the native side. Also: a `let g: ref P = nil` (and `new(P)`) initialiser is not read as the entry value (`GlobalInfo.init` is set for a literal only), so `not g.isNil` of a `let nil` is an untrusted candidate instead of `sxUnsat`, and `g.isNil` of a `let new(P)` likewise; reading a nil or a `new(P)` initialiser exactly would decide both."
+state = "closed"
+note = "closed on `wip/w5-prc15c` (walker 608). The witness carries the entry value of each `ref`/`ptr` global the walk read: `extractWitness` adds a position per read global (`entryGlobalParamName`, from `globalEntryVals`) to the heap-snapshot build, so the cell, its fields and a nested ref are rendered as a parameter's are, under one `RefWitness` (a cell a global and a parameter share is one object). `emitWitnessTuple` gives them as `(set, value)` pairs after the parameters (`nEntry`, `witnessHasEntry`: set only when the walk read the global); `emitRunSymexReplayed`/`emitStartReplay` assign each before the property runs, in the replay child (never the host), and `symexFind` gives the native judge the same assignment as `SymexResult.entryApply` (`apply`/`restore`; `pinFind` runs the witness under it and puts the globals back). Only a module-level `var` of `ref`/`ptr` type whose witness renders faithfully is set (`entryGlobals`); any other shape keeps the process's value and the hit stays an untrusted candidate (`feGlobalHavoc`, `feReplayRefuted`). Before (594, c, `pinFind`): `not g.isNil and g.a == 3`, a nested-ref chain, a `ptr` global, a write-then-read through the entry cell and `al2` were `sxUnknown` `feReplayRefuted` (or an untrusted `sxSat` `feGlobalHavoc`). After: each is a trusted `sxSat` replayed natively; the contradicting twins (`g.a == 3 and g.a == 4`, `g.isNil` after `not g.isNil`, write then read of a different value, `p == g` then a write seen through `g`) are `sxUnsat`. Not done (PRC-15d): a `let g: ref P = nil` / `new(P)` initialiser is not read as the entry value, so `l2`/`l4` stay untrusted candidates."
 source = "PRC-15b"
-evidence = "`tests/tsymex_0016_prc15b_refglobal.nim` `e1`, `al2` (`feReplayRefuted`), `l2`, `l4` (`feGlobalHavoc`, untrusted); `tests/tsymex_0016_prc_heapa1.nim` `e1`, `e2` (`feGlobalHavoc`, untrusted)"
+evidence = "`tests/tsymex_0016_prc15c_globalentry.nim` (c, cpp): sat and never-unsat twins for a nil entry, a non-nil entry with a field condition, a `ptr` global, a ref to an object with a nested ref and a write-then-read; `tsymex_0016_prc15b_refglobal` `e1`/`al2` and `tsymex_0016_prc_heapa1` `e1`/`e2` are now trusted `sxSat`"
 cells = []
-pins = ["tsymex_0016_prc15b_refglobal", "tsymex_0016_prc_heapa1"]
+pins = ["tsymex_0016_prc15c_globalentry", "tsymex_0016_prc15b_refglobal", "tsymex_0016_prc_heapa1"]
+
+[[row]]
+id = "PRC-15d"
+table = "5.2c"
+title = "A `let` ref/ptr global initialised by `nil` or `new(T)` is not read as its entry value, so a hit its initialiser rules out is an untrusted candidate"
+state = "open"
+note = "open: split from PRC-15c (walker 608). `IRGlobal.init` is set for a literal only, so `not g.isNil` of `let g: ref P = nil` is an untrusted `sxSat` (`feGlobalHavoc`) instead of `sxUnsat`, and `g.isNil` of a `let g = new(P)` likewise. Reading a nil or a `new(P)` initialiser exactly would decide both. A `var` of a shape the witness cannot render faithfully, or a global the witness does not reach (cyclic cells, a `ptr` to stack memory), keeps the `feGlobalHavoc` taint."
+source = "PRC-15c"
+evidence = "`tests/tsymex_0016_prc15b_refglobal.nim` `l2`, `l4` (`feGlobalHavoc`, untrusted)"
+cells = []
+pins = ["tsymex_0016_prc15b_refglobal"]
 
 [[row]]
 id = "PRC-16"

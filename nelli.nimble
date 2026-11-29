@@ -2148,6 +2148,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_heapa2",
             # RFC-0016 PRC-15b: the entry value of a module-level ref/ptr global.
             "tsymex_0016_prc15b_refglobal",
+            "tsymex_0016_prc15c_globalentry",
             # RFC-0016 PRC-03: a witness ptr aimed at a global (S8cr's three holes).
             "tsymex_0016_prc03_ptrglobal",
             # RFC-0016 PRC-HEAPB (W-42, W-44, W-45, W-46): Table of ref values, `of` on a value object, sets by value.

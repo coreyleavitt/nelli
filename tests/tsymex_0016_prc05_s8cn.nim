@@ -317,7 +317,9 @@ suite "PRC-05: S8cn's declines":
     pinDecline(viaVarProc, declKey, feUnsupportedOp)
 
   test "PRC-05g: by a global's name":
-    pinDecline(byGlobalName, declKey, feUnsupportedOp)
+    # Exact since walker 584 (PRC-05g): the element is a `slot` entry rooted
+    # at the global (`tsymex_0016_prc05_g`).
+    check pinFind(byGlobalName, tLabel("hit")).status == sxSat
 
   test "PRC-05h: two elements of one seq with the seq":
     pinDecline(twoSame, declKey, feUnsupportedOp)

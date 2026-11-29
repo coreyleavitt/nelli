@@ -651,12 +651,23 @@ pins = ["tsymex_0016_prc05_s8cn"]
 id = "PRC-05g"
 table = "5.2b"
 title = "A callee that reaches a seq by a global's name while the element is passed (`sqG`, `gw`)"
-state = "open"
-note = "`feUnsupportedOp` at head, pinned `byGlobalName` (\"reached by a callee both through the element and by the global's name\"). The walk passes a copy and withholds the name. Recommended design: the element of a global seq as a `var` actual is that global's cell (`cViewAliases` with the global as the root), so the callee's by-name read sees the formal's write. Worked at walker 574, not done: the `#galias:` specialisation of PRC-05c does not carry over, because the formal here is a `var` formal whose actual `gsq[i]` names the caller's index (the callee's `i` is another formal), so a spelling of the formal as `gsq[<caller index>]` needs the index passed as a hidden argument in the formal's place (as `byRefSub` does for a heap ref) or a `slot` entry in `bindViewAliases` naming the global (`AddrCellEntry.slot` is a formal's name today; `varLocOf` records nothing for a module-level root, so no global has a cell for the formal to bind to). The mpairs loop variable reaches the call as the element `gsq[i]` (S8bu), with `gsq` a `cGuardRoots` root, which `lower_expr` declines on a by-name read (`callGuardedNames`). Still pinned `byGlobalName`, `feUnsupportedOp`."
+state = "closed"
+note = "closed on `wip/w5-prc05g` (walker 584) for a scalar element of a module-level SEQ the walk holds. Design: the global is the root of a `slot` entry (`AddrCellEntry.slot`, the machinery of an `mpairs` view and its Table): the parser records the actual as a `gvar` `VarLoc` (`globalSlotLoc`, the index read into a `let`), the walker binds the `var` formal to the global's element at that index (`globalSlotBinds`) and no longer withholds the global (`slotGuards`), and `syncAddrCells` keeps the formal and the element equal statement by statement, so the callee's by-name reads and writes and the formal's are one location. A call that passes the formal on to a callee reaches the global withheld again (declines on a by-name access). Native probe (orc/arc c, orc c/cpp via pinFind): the formal is the element's cell on every build. Kept declined, named PRC-05g-b."
+evidence = "red (walker 575, c): `sqG(gsq[i])` `feUnsupportedOp` \"reached by a callee both through ...\"; green (584), each definite verdict `pinFind`ed on c and cpp (tests/tsymex_0016_prc05_g.nim): the formal write seen by name (an mpairs loop, an index, another element), the name's write seen by the formal, both, a symbolic by-name index, a return; the moved pin `byGlobalName` (`tsymex_0016_prc05_s8cn`) is `sxSat`."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_g", "tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05g-b"
+table = "5.2b"
+title = "An element of a global seq passed as `var`, past the scalar element read by name: a helper's element write, a header write, a non-scalar element, an array, a global not yet written"
+state = "open"
+note = "`feUnsupportedOp`, pinned (`tsymex_0016_prc05_g`). (1) A helper that writes an element by name (`helperW()` then the formal): the frame cannot tell the seq's changed term from a resize, so it declines \"resized or assigned whole\"; fix: tell an element write from a header write by the callee's effect summary. (2) A header write (`add`, whole assignment, `setLen`) while the element is held: by design a decline (the formal keeps the old payload, undefined once freed). (3) A formal passed on to a callee that reaches the global (`passOn`). (4) A global array, a string or object element, a seq of seqs. (5) The global unwritten in the walk (its entry value is not in the env, so the global stays withheld)."
+source = "PRC-05g"
+evidence = "probed at walker 584 (`tsymex_0016_prc05_g`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_g"]
 
 [[row]]
 id = "PRC-05h"

@@ -2094,7 +2094,20 @@ const renderAsChoicesVersion* = "12"
 ##   (the native SIGSEGV). Verdicts change from `sxUnknown` ("may be a
 ##   literal's") to exact. No key bytes change.
 
-const symexWalkerVersion* = "558"
+## - RFC-0016 SND-STRLIT-E (558->563): the ownership of a string is followed
+##   two refs deep (the loc carries the parser's type of each object a field
+##   step is a field of, `VarLoc.tys`), per string of an object or tuple that
+##   is an element of a seq (`ownLeafPaths`: one ownership array per string
+##   path, `locGet`/`locSet` step into the element), at a closure call (a
+##   `var char` of a string is now recorded there, as it was not: a literal's
+##   was a trusted verdict; an ownership term runs the body where it holds
+##   and routes the other side as a tainted crash), and behind an index that
+##   `stableIndex` does not vouch for (evaluated once into a `let`). Verdicts
+##   change from `sxUnknown` ("may be a literal's") to exact, and a closure
+##   call's `var char` of a literal from a wrong `sxSat` to a decline. No key
+##   bytes change.
+
+const symexWalkerVersion* = "563"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

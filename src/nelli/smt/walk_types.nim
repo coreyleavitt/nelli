@@ -1112,6 +1112,9 @@ type
                       ## named callee. Before S7 `popFrame` discarded them (a
                       ## raised target through a closure was a false `sxUnsat`).
                       ## Reset alongside the scalar raise sinks.
+    callerStrOwn*: Table[string, tuple[val, own: Z3AnyAst]]
+                      ## RFC-0016 SND-STRLIT-E: the caller path's `strOwn`,
+                      ## for a closure call's `var` character of a string field.
     callerHeaps*: Table[string, Z3AnyAst]
                       ## CR-9 Stage 6 Group-3 (currentCallerHeaps migration).
                       ## LIVE copy of the caller path's heaps, written by
@@ -1334,6 +1337,7 @@ type
     exitHeaps*: Table[string, Z3AnyAst]
     exitAlloc*: Table[string, int]
     exitLiveRefs*: Table[string, seq[Z3AnyAst]]
+    callerStrOwn*: Table[string, tuple[val, own: Z3AnyAst]]
     callerHeaps*: Table[string, Z3AnyAst]
     callerHeapDepth*: int
     callerAlloc*: Table[string, int]

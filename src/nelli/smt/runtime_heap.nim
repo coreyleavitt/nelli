@@ -839,13 +839,19 @@ proc strOwnRead*(ctx: Z3Context; p: Path; key: string; curArr: Z3AnyAst;
   none(Z3Bool)
 
 proc heapStrOwnAt*(ctx: Z3Context; p: Path; root: SymVal;
-                   path: seq[string]): Option[Z3Bool] =
+                   path: seq[string]; tys: seq[IRType] = @[]): Option[Z3Bool] =
   ## Whether the string at `path`, fields reached from the ref `root` (every
   ## step but the last a field holding a ref), owns its memory.
+  ## RFC-0016 SND-STRLIT-E: `tys`, when it names one per step, is the full
+  ## type of the object each step is a field of: a ref field's pointee in
+  ## the walk is a placeholder with no field list, so the second ref's
+  ## object is named by the parser's type, not the walk's.
   var cur = root
   if cur.kind != svRef or cur.refPointee == nil: return none(Z3Bool)
   var ty = cur.refPointee
   for i, f in path:
+    if tys.len == path.len and tys[i] != nil and fieldSplitPointee(tys[i]):
+      ty = tys[i]
     if cur.kind != svRef or not fieldSplitPointee(ty): return none(Z3Bool)
     let ix = ty.fieldNames.find(f)
     if ix < 0: return none(Z3Bool)
@@ -906,6 +912,14 @@ proc arrayLocIx(ix: SymVal; n: int): Option[int] =
   except CatchableError: discard
   none(int)
 
+proc tupleLocIx(v: SymVal; st: string): int =
+  ## RFC-0016 SND-STRLIT-E. The field a path step names: a field's name, or
+  ## `#<n>`, the position of a field of an unnamed tuple.
+  if st.len > 1 and st[0] == '#':
+    try: return parseInt(st[1 .. ^1])
+    except ValueError: return -1
+  v.fieldNames.find(st)
+
 proc locGet*(v: SymVal; path: seq[string]; ixs: seq[SymVal];
             k = 0; j = 0): Option[SymVal] =
   ## RFC-0005 S8bs. The part of `v` at `path` (`AddrCellEntry`): a field of
@@ -932,21 +946,24 @@ proc locGet*(v: SymVal; path: seq[string]; ixs: seq[SymVal];
       res = iteSV(symEq(ixs[j], coerceIntLit(ixs[j], int64(q))), parts[q], res)
     return some(res)
   if st.startsWith("["):
-    if j >= ixs.len or v.kind != svSeq or isTreeSeqElemTy(v.seqElemTy) or
+    # RFC-0016 SND-STRLIT-E: an object or tuple element that holds a string
+    # (a tree element) steps too: each of its strings carries its own
+    # ownership (`seqElemOwned`).
+    let strTree = v.kind == svSeq and isTreeSeqElemTy(v.seqElemTy) and
+                  ownLeafPaths(v.seqElemTy).len > 0
+    if j >= ixs.len or v.kind != svSeq or
+       (isTreeSeqElemTy(v.seqElemTy) and not strTree) or
        not isBackedSeqElemTy(v.seqElemTy) or
-       v.seqElemTy.kind notin {itInt, itBool, itFloat32, itFloat64, itString}:
+       (not strTree and
+        v.seqElemTy.kind notin {itInt, itBool, itFloat32, itFloat64, itString}):
       return none(SymVal)
-    var el = seqElemAt(v, toZ3Int(ixs[j]))
-    # RFC-0016 SND-STRLIT-C: an element of a seq of strings that all own
-    # their memory owns its own.
-    if v.seqStrOwned and el.kind == svString: el.strBuf = sbOwned
-    elif el.kind == svString:
-      # RFC-0016 SND-STRLIT-D: per element ownership, as a term
-      el.strOwnT = seqElemOwnT(v, toZ3Int(ixs[j]))
+    # RFC-0016 SND-STRLIT-C, D: an element of a seq of strings that all own
+    # their memory owns its own, else its ownership is a term.
+    let el = seqElemOwned(v, toZ3Int(ixs[j]))
     return locGet(el, path, ixs, k + 1, j + 1)
   case v.kind
   of svTuple:
-    let i = v.fieldNames.find(st)
+    let i = tupleLocIx(v, st)
     if i >= 0 and i < v.fields.len:
       return locGet(v.fields[i], path, ixs, k + 1, j)
   of svVariant:
@@ -983,21 +1000,27 @@ proc locSet*(v: SymVal; path: seq[string]; ixs: seq[SymVal]; x: SymVal;
   if st.startsWith("["):
     if locGet(v, path[k .. k], ixs[j .. ^1]).isNone: return none(SymVal)
     let idx = toZ3Int(ixs[j])
-    let r = locSet(seqElemAt(v, idx), path, ixs, x, k + 1, j + 1)
+    let r = locSet(seqElemOwned(v, idx), path, ixs, x, k + 1, j + 1)
     if r.isNone: return none(SymVal)
     var nv = v
-    nv.seqDataRaw = storeSeqElem(v.seqDataRaw, v.seqElemTy, idx, r.get) # [placeholder-audited]
+    if isTreeSeqElemTy(v.seqElemTy):
+      # RFC-0016 SND-STRLIT-E: every leaf of the element stored
+      let arrs = seqStoreArrs(v, idx, r.get)
+      if arrs.isNone: return none(SymVal)
+      nv = withSeqArrsOf(v, arrs.get)
+    else:
+      nv.seqDataRaw = storeSeqElem(v.seqDataRaw, v.seqElemTy, idx, r.get) # [placeholder-audited]
     nv.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a store is not known
     nv.seqOwn = @[]
-    if k + 1 >= path.len and r.get.kind == svString:
-      # RFC-0016 SND-STRLIT-D: the string stored at the element
+    if ownLeafPaths(v.seqElemTy).len > 0:
+      # RFC-0016 SND-STRLIT-D, E: the strings stored at the element
       let own = seqOwnStore(v, idx, r.get)
       nv.seqStrOwned = own.seqStrOwned
       nv.seqOwn = own.seqOwn
     return some(nv)
   case v.kind
   of svTuple:
-    let i = v.fieldNames.find(st)
+    let i = tupleLocIx(v, st)
     if i >= 0 and i < v.fields.len:
       let r = locSet(v.fields[i], path, ixs, x, k + 1, j)
       if r.isNone: return none(SymVal)

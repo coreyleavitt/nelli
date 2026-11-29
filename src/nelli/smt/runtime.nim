@@ -748,7 +748,8 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
       if held.isNone and loc.path.len > 0 and
          callerEnv.hasKey(loc.root) and callerEnv[loc.root].kind == svRef:
         # RFC-0016 SND-STRLIT-D: a string behind a ref: the cell's ownership
-        let t = heapStrOwnAt(ctx, calleePath, callerEnv[loc.root], loc.path)
+        let t = heapStrOwnAt(ctx, calleePath, callerEnv[loc.root], loc.path,
+                              loc.tys)
         if t.isSome:
           held = some(SymVal(kind: svString, strBuf: sbUnknown, strOwnT: t))
       if held.isSome and held.get.kind == svString and
@@ -6682,6 +6683,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   let chainHeap = pending.didMutate
   let descentBase = Path(pc: @[], env: descentEnv,
                          taint: {},  ## RFC-0005 S1: descent starts clean
+                         strOwn: pending.callerStrOwn,   ## SND-STRLIT-E
                          heaps: (if chainHeap: pending.exitHeaps
                                  else: pending.callerHeaps),
                          heapDepth: pending.callerHeapDepth,
@@ -6737,8 +6739,25 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                             locs, varArgs, argVars, paramNames, entryCells,
                             elemShares, w, ownGuards)
       if why.len == 0 and ownGuards.len > 0:
-        why = "a `var` character of a string whose ownership depends on " &
-              "the path, through a closure call"
+        # RFC-0016 SND-STRLIT-E: a `var` character of a string whose
+        # ownership is a term. The body runs where it holds (the branch
+        # condition every exit carries, so the call's coverage fact confines
+        # the caller to it); where it does not, the write is the native
+        # SIGSEGV, routed to the caller as a body's raise is, on a path
+        # tainted by name (as `walkCallArm` does for a direct call).
+        var owned = mkBool(true)
+        for g in ownGuards: owned = owned and g
+        let crashSide = forkPathTainted(descentBase,
+          descentBase.pc & @[not owned], descentBase.env,
+          w.degrade(feUnsupportedOp,
+            "closure call through " & label & ": a `var` character of a " &
+            "string that, on this path, may be a literal's read-only memory " &
+            "(natively a write through it is a SIGSEGV, as no copy is made " &
+            "first): the walk does not know the string owns its memory " &
+            "(feUnsupportedOp)"))
+        w.frame.exits.escaped.park(EscapedRaise(path: crashSide,
+          typeId: "NilAccessDefect", msg: none(string), crash: true))
+        descentBase.pc.add owned
       if why.len > 0:
         closureDegrade(feUnsupportedOp,
           "closure call through " & label & ": " & why & "; the body's " &

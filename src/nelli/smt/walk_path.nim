@@ -525,6 +525,7 @@ proc seedCallerHeapInWalkCtx*(p: Path) =
   if currentWalkCtxPtr != nil:
     let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
     wp[].callerHeaps = p.heaps
+    wp[].callerStrOwn = p.strOwn   ## RFC-0016 SND-STRLIT-E
     wp[].callerHeapDepth = p.heapDepth
     wp[].callerAllocCounters = p.allocCounters
     wp[].callerLiveRefs = p.liveRefs

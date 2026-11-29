@@ -98,14 +98,11 @@ suite "SND-STRLIT-D ref":
   test "a literal behind a ref declines, through an alias too":
     pinDecline(r_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(r_alias_lit, strCell, feUnsupportedOp, needle = why)
-  test "remainder SND-17e: a string two refs deep, a seq of objects or tuples":
-    # the inner ref's pointee is a depth-truncated placeholder type in the
-    # walk (no field list), so its field heap cannot be named from the loc
-    pinDecline(r_nest, strCell, feUnsupportedOp, needle = why)
-    pinDecline(r_nest_set, strCell, feUnsupportedOp, needle = why)
+  test "SND-17e (closed in tsymex_0016_strlit_view_e): owned is exact, a literal declines":
+    check pinFind(r_nest, tLabel("hit")).status == sxSat
+    check pinFind(r_nest_set, tLabel("hit")).status == sxSat
+    check pinFind(o_own, tLabel("hit")).status == sxSat
+    check pinFind(t_own, tLabel("hit")).status == sxSat
     pinDecline(r_nest_lit, strCell, feUnsupportedOp, needle = why)
-    # a seq element that is an object or tuple has no per element ownership
-    pinDecline(o_own, strCell, feUnsupportedOp, needle = why)
     pinDecline(o_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(t_own, strCell, feUnsupportedOp, needle = why)
     pinDecline(t_lit, strCell, feUnsupportedOp, needle = why)

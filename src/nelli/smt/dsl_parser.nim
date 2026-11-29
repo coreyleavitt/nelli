@@ -390,6 +390,26 @@ proc emitIRType*(t: IRType): NimNode
 proc emitStmt*(s: IRStmt): NimNode
 proc emitParam(p: IRParam): NimNode     ## fwd: Phase 15 C1 (lambdaParams)
 
+proc emitVarLocs(locs: seq[VarLoc]): NimNode =
+  ## RFC-0005 S8bs, RFC-0016 SND-STRLIT-E. A call's `VarLoc`s as a literal:
+  ## `tys` holds types, which `newLit` cannot lift.
+  var arr = newTree(nnkBracket)
+  for l in locs:
+    var tyArr = newTree(nnkBracket)
+    for t in l.tys: tyArr.add emitIRType(t)
+    let tysNode =
+      if l.tys.len == 0:
+        newCall(newTree(nnkBracketExpr, bindSym"newSeq", bindSym"IRType"))
+      else: newCall(bindSym"@", tyArr)
+    arr.add newTree(nnkTupleConstr,
+      newTree(nnkExprColonExpr, ident"temp", newLit(l.temp)),
+      newTree(nnkExprColonExpr, ident"root", newLit(l.root)),
+      newTree(nnkExprColonExpr, ident"path", newLit(l.path)),
+      newTree(nnkExprColonExpr, ident"mode", newLit(l.mode)),
+      newTree(nnkExprColonExpr, ident"tys", tysNode))
+  if locs.len == 0: newCall(newTree(nnkBracketExpr, bindSym"newSeq", bindSym"VarLoc"))
+  else: newCall(bindSym"@", arr)
+
 var globalTyCache {.compileTime.}: Table[string, IRType]
 
 proc globalVarTy(name: string): IRType =
@@ -612,7 +632,7 @@ proc emitExpr*(e: IRExpr): NimNode =
     newCall(bindSym"mkClosureCall", newLit(e.ccCallee), prefix(argsLit, "@"),
             newCall(bindSym"@", vtLit), newCall(bindSym"@", alLit),
             newCall(bindSym"@", adLit), newCall(bindSym"@", tcLit),
-            newLit(e.ccVarLocs), newCall(bindSym"@", vpLit),
+            emitVarLocs(e.ccVarLocs), newCall(bindSym"@", vpLit),
             # RFC-0005 S8cd: the declared result type.
             (if e.ccRetTy.isNil: newCall(bindSym"IRType", newNilLit())
              else: emitIRType(e.ccRetTy)))
@@ -1027,7 +1047,7 @@ proc emitStmt*(s: IRStmt): NimNode =
               newLit(s.callee), newLit(s.retName),
               emitExprSeq(s.cargs), emitIRType(s.retTy),
               prefix(posLit, "@"), newLit(s.cGuardRoots),
-              newLit(s.cVarLocs), newLit(s.cVarPtrSafe),   ## RFC-0005 S8bs, S8bn
+              emitVarLocs(s.cVarLocs), newLit(s.cVarPtrSafe),   ## RFC-0005 S8bs, S8bn
               newLit(s.cViewAliases))                      ## RFC-0005 S8bx
   of isIndex:
     newCall(bindSym"mkIndexStmt",
@@ -10090,6 +10110,65 @@ proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
   result = copyNimNode(a)
   for c in kids: result.add c
 
+proc pureIndexExpr(n: NimNode): bool  ## fwd decl: RFC-0005 S8z
+
+proc unstableIndex(a: NimNode; k: int): bool =
+  ## RFC-0016 SND-STRLIT-E. Child `k` of the lvalue step `a` is the index of
+  ## a seq or an array that `stableIndex` does not vouch for (a computed
+  ## one, `k and 1`) and that calls nothing.
+  a.kind == nnkBracketExpr and k == 1 and a.len == 2 and
+    a[0].typeKind in {ntySequence, ntyArray} and
+    a[1].kind notin {nnkSym, nnkCharLit .. nnkUInt64Lit} and
+    byRefName(a[1]).len == 0 and
+    not stableIndex(a[1], []) and pureIndexExpr(a[1])
+
+proc hasUnstableIndex(a: NimNode): bool =
+  for k in 0 ..< a.len:
+    if lvalueStepKid(a, k):
+      if hasUnstableIndex(a[k]): return true
+    elif unstableIndex(a, k): return true
+  false
+
+proc hoistUnstableIndices(a: NimNode; preamble: var seq[IRStmt];
+                          ctx: ParseCtx): NimNode =
+  ## RFC-0016 SND-STRLIT-E. The by-address actual `a` of a string's
+  ## character (`ss[k and 1][0]`) with each computed index on its lvalue
+  ## path evaluated once, here, root first, and replaced by a mark naming
+  ## the `let` that holds it (as `hoistIndexCalls` does for a call): the
+  ## copy-in, the copy-out and the walk's record of where the string is
+  ## (`varLocOf`) then reach one element. `a` itself when nothing changed.
+  var kids: seq[NimNode]
+  var changed = false
+  for k in 0 ..< a.len:
+    let c = a[k]
+    var sub = c
+    if lvalueStepKid(a, k):
+      sub = hoistUnstableIndices(c, preamble, ctx)
+    elif unstableIndex(a, k):
+      let ty = c.getTypeInst
+      let mk = markByRef(if ty.kind == nnkSym: ty else: bindSym"int")
+      if not mk.isNil:
+        preamble.add mkLet(byRefName(mk), classifyType(c).ty,
+                           parseExpr(c, preamble, ctx))
+        sub = mk
+    if sub != c: changed = true
+    kids.add sub
+  if not changed: return a
+  result = copyNimNode(a)
+  for c in kids: result.add c
+
+proc strCharActual(a: NimNode): bool =
+  ## RFC-0016 SND-STRLIT-E. The by-address actual `a` (`var` or `addr`) is
+  ## a character of a string, `s[i]`.
+  var lv = a
+  while lv.kind in {nnkHiddenAddr, nnkAddr, nnkHiddenDeref} and lv.len == 1:
+    lv = lv[0]
+  if lv.kind == nnkCall and lv.len == 2 and lv[0].kind == nnkSym and
+     macros.strVal(lv[0]) == "addr":
+    lv = lv[1]
+  lv.kind == nnkBracketExpr and lv.len == 2 and
+    lv[0].typeKind == ntyString
+
 proc isToOpenArray(n: NimNode): bool =
   ## RFC-0005 S8bu. `n` is system's `toOpenArray(x, first, last)`.
   n.kind in {nnkCall, nnkCommand} and n.len == 4 and n[0].kind == nnkSym and
@@ -10806,8 +10885,11 @@ proc varLocOf(lv: NimNode; temp, mode: string;
         rev.add t
         t = t[0]
         continue
+      # RFC-0016 SND-STRLIT-E: for `strchar`, a computed index bound once
+      # into a `let` (`hoistUnstableIndices`) is a fixed value too.
       if t.len != 2 or t[0].typeKind notin {ntySequence, ntyArray} or
-         not stableIndex(t[1], []):
+         not (stableIndex(t[1], []) or
+              (mode == "strchar" and byRefName(t[1]).len > 0)):
         ok = false
         break
       rev.add t
@@ -10830,7 +10912,11 @@ proc varLocOf(lv: NimNode; temp, mode: string;
       if st.kind == nnkDotExpr:
         path.add macros.strVal(st[1])
       elif st[0].typeKind == ntyTuple:   ## RFC-0016 SND-STRLIT-C
-        path.add classifyType(st[0]).ty.fieldNames[int(st[1].intVal)]
+        # RFC-0016 SND-STRLIT-E: an unnamed tuple's field is its position
+        # (`#<n>`): every name of one is "", which `locGet` would read as
+        # the first.
+        let fnm = classifyType(st[0]).ty.fieldNames[int(st[1].intVal)]
+        path.add(if fnm.len > 0: fnm else: "#" & $int(st[1].intVal))
       else:
         let ix = freshSynth(ctx, "varLocIx")
         var ixIR = parseExpr(st[1], preamble, ctx)
@@ -10841,7 +10927,7 @@ proc varLocOf(lv: NimNode; temp, mode: string;
           if lo != 0: ixIR = mkBinop(bSub, ixIR, mkIntLit(lo))
         preamble.add mkLet(ix, classifyType(st[1]).ty, ixIR)
         path.add "[" & ix
-  locs.add (temp: temp, root: strVal(root), path: path, mode: mode)
+  locs.add (temp: temp, root: strVal(root), path: path, mode: mode, tys: @[])
 
 proc charFormalReadOnly(callee: NimNode; idx: int; ptrFormal: bool;
                         seen: var seq[string]): bool =
@@ -10959,6 +11045,7 @@ proc strCharLoc(lv, call: NimNode; temp: string;
   var t = lv[0]
   while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
   var fields: seq[string]
+  var owners: seq[IRType]   ## RFC-0016 SND-STRLIT-E
   var ok = true
   while t.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
     if t.kind == nnkCheckedFieldExpr:
@@ -10970,14 +11057,27 @@ proc strCharLoc(lv, call: NimNode; temp: string;
       ok = false
       break
     fields.add macros.strVal(t[1])
+    block:
+      # RFC-0016 SND-STRLIT-E: the full type of the object this is a field
+      # of: the walk's own pointee of a ref field has no field list.
+      var base = t[0]
+      while base.kind in {nnkHiddenDeref, nnkDerefExpr} and base.len == 1:
+        base = base[0]
+      let bty = classifyType(base).ty
+      owners.add(if bty != nil and bty.kind == itRef: bty.refPointeeTy
+                 else: bty)
     t = t[0]
     while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
   if ok and t.kind == nnkSym and
      symKind(t) in {nskVar, nskLet, nskParam, nskResult, nskForVar} and
      not isModuleGlobal(t):
     var path: seq[string]
-    for k in countdown(fields.high, 0): path.add fields[k]
-    locs.add (temp: temp, root: strVal(t), path: path, mode: "strchar")
+    var tys: seq[IRType]
+    for k in countdown(fields.high, 0):
+      path.add fields[k]
+      tys.add owners[k]
+    locs.add (temp: temp, root: strVal(t), path: path, mode: "strchar",
+              tys: tys)
     return
   preamble.add ctx.declineAtSite(feUnsupportedOp,
     siteMsg(call, "a `var` character (or `addr`) of `" & lv.repr & "` " &
@@ -11057,7 +11157,7 @@ proc byValueLoc(arg: NimNode; k: int; preamble: var seq[IRStmt];
       var vl: seq[VarLoc]
       varLocOf(st, "#" & $k, "var", preamble, ctx, vl)
       for l in vl:
-        locs.add (temp: l.temp, root: l.root, path: @["?"], mode: "copy")
+        locs.add (temp: l.temp, root: l.root, path: @["?"], mode: "copy", tys: @[])
     return
   var a = arg
   while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and a.len > 0 and
@@ -12314,6 +12414,13 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       let nn = copyNimNode(n)
       for k in 0 ..< n.len: nn.add(if k == i: h else: n[k])
       n = nn
+    if argFixed[^1] and strCharActual(n[i]) and hasUnstableIndex(n[i]):
+      # RFC-0016 SND-STRLIT-E: a computed index of the string's holder
+      # (`ss[k and 1][0]`), evaluated once, here.
+      let h = hoistUnstableIndices(n[i], preamble, ctx)
+      let nn = copyNimNode(n)
+      for k in 0 ..< n.len: nn.add(if k == i: h else: n[k])
+      n = nn
     # RFC-0016 PRC-52: a Table slot handed to a `var` formal. Nim passes the
     # slot's address; the walk copies the slot in (`[]` raises `KeyError`
     # here, `mgetOrPut` inserts), runs the callee on a temporary, and writes
@@ -12595,7 +12702,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
         var vl: seq[VarLoc]
         varLocOf(lv, t, "var", preamble, ctx, vl)
         for l in vl:
-          locs.add (temp: l.temp, root: l.root, path: @["?"], mode: l.mode)
+          locs.add (temp: l.temp, root: l.root, path: @["?"], mode: l.mode, tys: @[])
         writeBacks.add viewWriteBack(view, n[i], t, lo, ctx)
       argIRs.add mkVar(t)
       continue
@@ -13295,7 +13402,7 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
       var vl: seq[VarLoc]
       varLocOf(vlv, t, "var", preamble, ctx, vl)
       for l in vl:
-        locs.add (temp: l.temp, root: l.root, path: @["?"], mode: l.mode)
+        locs.add (temp: l.temp, root: l.root, path: @["?"], mode: l.mode, tys: @[])
       cellBacks.add viewWriteBack(view, n[i], t, lo, ctx)
       argIRs.add mkVar(t)
       continue
@@ -13438,6 +13545,9 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
                           later: laterActuals(n, i))
     temps[i] = t
     varLocOf(lv, t, "var", preamble, ctx, locs)   ## RFC-0005 S8bu
+    # RFC-0016 SND-STRLIT-E: a `var char` of a string through a closure:
+    # the body writes through it, as a named callee's does.
+    strCharLoc(lv, n, t, preamble, ctx, locs)
     if byRefHeap:
       # RFC-0005 S8ca: the ref the lvalue is in, read once (as Nim takes
       # the location's address once); the formal is bound to the object's
@@ -13445,7 +13555,7 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
       let rt = freshSynth(ctx, "varRef")
       preamble.add mkLet(rt, classifyType(tail.deref[0]).ty,
                          parseExpr(tail.deref[0], preamble, ctx))
-      locs.add (temp: t, root: rt, path: tail.path, mode: "ref")
+      locs.add (temp: t, root: rt, path: tail.path, mode: "ref", tys: @[])
     backs.add (i: i, lv: lv)
     argIRs.add mkVar(t)
   # RFC-0005 batch 5 (S8bk on S8bh's path): Nim takes a `var` / `addr`

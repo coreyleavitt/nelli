@@ -472,7 +472,7 @@ proc takePendingLowerEffects*(w: var WalkCtx): PendingLowerEffects =
     closureRaises: w.closureRaises, closureVarOuts: w.closureVarOuts,
     exitPc: currentClosureExitPc, didMutate: w.closureDidMutateHeap,
     exitHeaps: w.closureExitHeaps, exitAlloc: w.closureExitAllocCounters,
-    exitLiveRefs: w.closureExitLiveRefs, callerHeaps: w.callerHeaps,
+    exitLiveRefs: w.closureExitLiveRefs, callerHeaps: w.callerHeaps, callerStrOwn: w.callerStrOwn,
     callerHeapDepth: w.callerHeapDepth, callerAlloc: w.callerAllocCounters,
     callerLiveRefs: w.callerLiveRefs,
     envWrites: closureEnvWrites, readNames: loweringReadNames)
@@ -518,6 +518,7 @@ proc restorePendingLowerEffects*(w: var WalkCtx; s: PendingLowerEffects) =
   w.closureExitAllocCounters = s.exitAlloc
   currentClosureExitAllocCounters = s.exitAlloc
   w.closureExitLiveRefs = s.exitLiveRefs; currentClosureExitLiveRefs = s.exitLiveRefs
+  w.callerStrOwn = s.callerStrOwn
   w.callerHeaps = s.callerHeaps; currentCallerHeaps = s.callerHeaps
   w.callerHeapDepth = s.callerHeapDepth; currentCallerHeapDepth = s.callerHeapDepth
   w.callerAllocCounters = s.callerAlloc; currentCallerAllocCounters = s.callerAlloc

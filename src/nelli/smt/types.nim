@@ -1448,7 +1448,12 @@ type
     typeIds*: seq[string]  ## qualified Nim exception type names
     body*:    IRStmt
 
-  VarLoc* = tuple[temp, root: string; path: seq[string]; mode: string]
+  VarLoc* = tuple[temp, root: string; path: seq[string]; mode: string;
+                  tys: seq[IRType]]
+    ## RFC-0016 SND-STRLIT-E: `tys`, for a `strchar` path of field steps
+    ## through refs, the full type of the object each step is a field of
+    ## (the walk's own pointee of a ref field is a depth-truncated
+    ## placeholder with no field list); empty when not recorded.
     ## RFC-0005 S8bs. Where an argument the walk passes as a value came from
     ## (`IRStmt.cVarLocs`), when Nim passes it by address or shares its
     ## memory. `mode` is:

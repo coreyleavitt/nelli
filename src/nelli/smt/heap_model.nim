@@ -3189,41 +3189,86 @@ proc ownArrFree(name: string): Z3AnyAst =
   let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, name.cstring)
   wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, arrSort))
 
-func seqOwnTracked*(sv: SymVal): bool =
-  ## Whether `sv` is a seq of strings whose per element ownership is known.
-  sv.kind == svSeq and sv.seqElemTy != nil and sv.seqElemTy.kind == itString and
-    (sv.seqStrOwned or sv.seqOwn.len == 1)
+proc ownLeafPaths*(elemTy: IRType): seq[seq[int]] =
+  ## RFC-0016 SND-STRLIT-E. The string leaves of a seq element of type
+  ## `elemTy`, each as the positions of the fields that reach it: `@[@[]]`
+  ## for a string element, one path per string of an object or tuple (and of
+  ## the ones it holds by value), none for any other element. A seq of such
+  ## elements keeps one ownership array per path (`SymVal.seqOwn`).
+  if elemTy == nil: return @[]
+  let ty = seqCellTy(elemTy)
+  if ty == nil: return @[]
+  if ty.kind == itString: return @[newSeq[int]()]
+  if ty.kind != itTuple or ty.isPlaceholder: return @[]
+  for i, f in ty.fields:
+    for sub in ownLeafPaths(f):
+      result.add @[i] & sub
 
-proc seqOwnArr(sv: SymVal): Z3AnyAst =
-  ## The ownership array of `sv`, a free one (every element unknown) when it
-  ## holds none.
+proc ownLeafOf*(v: SymVal; p: seq[int]; k = 0): Option[SymVal] =
+  ## The string at the field path `p` of the value `v`, when `v` holds it.
+  if k >= p.len:
+    return if v.kind == svString: some(v) else: none(SymVal)
+  if v.kind != svTuple or p[k] >= v.fields.len: return none(SymVal)
+  ownLeafOf(v.fields[p[k]], p, k + 1)
+
+proc withOwnLeaf(v: SymVal; p: seq[int]; k: int; owned: bool;
+                 term: Option[Z3Bool]): SymVal =
+  ## `v` with the string at `p` marked `sbOwned` (`owned`), else carrying
+  ## the ownership `term`.
+  if k >= p.len:
+    if v.kind != svString: return v
+    result = v
+    if owned: result.strBuf = sbOwned
+    else: result.strOwnT = term
+    return
+  if v.kind != svTuple or p[k] >= v.fields.len: return v
+  result = v
+  result.fields[p[k]] = withOwnLeaf(v.fields[p[k]], p, k + 1, owned, term)
+
+proc ownBitOf*(v: SymVal; p: seq[int]): Z3Bool =
+  ## Whether the string at `p` of the element `v` owns its memory.
+  let l = ownLeafOf(v, p)
+  if l.isNone: mkBool(false) else: ownBit(l.get)
+
+proc seqOwnTracked*(sv: SymVal): bool =
+  ## Whether `sv` is a seq of strings (or of objects and tuples that hold
+  ## some) whose per element ownership is known.
+  if sv.kind != svSeq or sv.seqElemTy == nil: return false
+  let n = ownLeafPaths(sv.seqElemTy).len
+  n > 0 and (sv.seqStrOwned or sv.seqOwn.len == n)
+
+proc seqOwnArr(sv: SymVal; i, n: int): Z3AnyAst =
+  ## The ownership array of string path `i` (of `n`) of `sv`, a free one
+  ## (every element unknown) when it holds none.
   if sv.seqStrOwned: ownArrConst(true)
-  elif sv.seqOwn.len == 1: sv.seqOwn[0]
+  elif sv.seqOwn.len == n: sv.seqOwn[i]
   else: ownArrFree(freshDegradeName("__seqOwn"))
 
 proc seqOwnStore*(sv: SymVal; idx: Z3Int; v: SymVal): SymVal =
   ## `sv`, a seq, after `v` is stored at `idx` (data arrays already
   ## rebuilt by the caller, `sv`'s ownership still on it): the ownership of
-  ## the string stored there. Not a seq of strings: unchanged.
+  ## each string stored there. Not a seq of strings, objects or tuples with
+  ## strings: unchanged.
   result = sv
-  if sv.kind != svSeq or sv.seqElemTy == nil or sv.seqElemTy.kind != itString:
-    return
-  if sv.seqStrOwned and v.kind == svString and v.strBuf == sbOwned: return
+  if sv.kind != svSeq or sv.seqElemTy == nil: return
+  let paths = ownLeafPaths(sv.seqElemTy)
+  if paths.len == 0: return
+  if sv.seqStrOwned:
+    var all = true
+    for p in paths:
+      let l = ownLeafOf(v, p)
+      if l.isNone or l.get.strBuf != sbOwned:
+        all = false
+        break
+    if all: return
   let ctx = requireCurrentContext()
-  let bit = ownBit(v)
+  var arrs: seq[Z3AnyAst]
+  for i, p in paths:
+    let bit = ownBitOf(v, p)
+    arrs.add wrap[Z3AnyAst](ctx, checkedStore(ctx,
+      seqOwnArr(sv, i, paths.len).raw, idx.raw, bit.raw))
   result.seqStrOwned = false
-  result.seqOwn = @[wrap[Z3AnyAst](ctx, checkedStore(ctx, seqOwnArr(sv).raw,
-                                                      idx.raw, bit.raw))]
-
-proc seqElemOwnT*(sv: SymVal; idx: Z3Int): Option[Z3Bool] =
-  ## Whether element `idx` of `sv` owns its memory, as a term; `none` when
-  ## the seq does not know.
-  if sv.kind != svSeq or sv.seqElemTy == nil or sv.seqElemTy.kind != itString:
-    return none(Z3Bool)
-  if sv.seqStrOwned: return some(mkBool(true))
-  if sv.seqOwn.len != 1: return none(Z3Bool)
-  let ctx = requireCurrentContext()
-  some(wrap[Z3Bool](ctx, checkedSelect(ctx, sv.seqOwn[0].raw, idx.raw)))
+  result.seqOwn = arrs
 
 proc heapStepsOf*(sv: SymVal): int =
   ## RFC-0005 S8ar. A ref's or ptr's heap steps from a root (`refSteps`);
@@ -3506,8 +3551,10 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
         if not r.seqStrOwned and seqOwnTracked(t) and seqOwnTracked(e):
           # RFC-0016 SND-STRLIT-D: the ownership merges as the data does
           let ctx2 = requireCurrentContext()
-          r.seqOwn = @[wrap[Z3AnyAst](ctx2, checkedIte(ctx2, cond.raw,
-            seqOwnArr(t).raw, seqOwnArr(e).raw))]
+          let n2 = ownLeafPaths(t.seqElemTy).len
+          for i2 in 0 ..< n2:
+            r.seqOwn.add wrap[Z3AnyAst](ctx2, checkedIte(ctx2, cond.raw,
+              seqOwnArr(t, i2, n2).raw, seqOwnArr(e, i2, n2).raw))
         r.seqLen = ite(cond, t.seqLen, e.seqLen) # [placeholder-audited]
         r.seqSteps = max(t.seqSteps, e.seqSteps)
         return r
@@ -4954,7 +5001,7 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
       # element's cell type (`seqCellTy`, normalised by both helpers).
       var empty = mkSeqSV(mkInt(0), allocateSeqArrs(t.seqElemTy, baseName & ".data"),
                           t.seqElemTy)
-      empty.seqStrOwned = t.seqElemTy.kind == itString   ## RFC-0016 SND-STRLIT-C
+      empty.seqStrOwned = ownLeafPaths(t.seqElemTy).len > 0   ## RFC-0016 SND-STRLIT-C, E
       empty
   of itSet, itTable:
     # RFC-0005 S8u: the empty container, for the shapes `allocateSym` backs
@@ -5296,6 +5343,23 @@ proc seqElemAt*(seqSV: SymVal, idx: Z3Int): SymVal =
 # a thread that exits leaks none of it. A threadvar added to this module
 # is named here, or tsymex_0016_s8ckr_threadstate_audit fails.
 import ../thread_state
+
+proc seqElemOwned*(sv: SymVal; idx: Z3Int): SymVal =
+  ## Element `idx` of `sv` (`seqElemAt`), each string of it carrying whether
+  ## it owns its memory: `sbOwned` when the seq knows all of them do, else
+  ## the term (`strOwnT`) its ownership array gives; unknown when the seq
+  ## holds none.
+  result = seqElemAt(sv, idx)
+  let paths = ownLeafPaths(sv.seqElemTy)
+  if paths.len == 0: return
+  if sv.seqStrOwned:
+    for p in paths:
+      result = withOwnLeaf(result, p, 0, true, none(Z3Bool))
+  elif sv.seqOwn.len == paths.len:
+    let ctx = requireCurrentContext()
+    for i, p in paths:
+      let t = wrap[Z3Bool](ctx, checkedSelect(ctx, sv.seqOwn[i].raw, idx.raw))
+      result = withOwnLeaf(result, p, 0, false, some(t))
 
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(allocEnumZeroLegal, distinctBijectivityHints,

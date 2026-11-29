@@ -455,11 +455,12 @@ pins = ["tsymex_0016_strlit_view_c", "tsymex_0016_strlit_view_d"]
 id = "SND-17e"
 table = "5.2c"
 title = "Precision remainder of SND-17d: a string two refs deep (`o.b.name[0]`) and a string of a seq of objects or tuples (`ss[0].name[0]`, `ss[0][0][0]`) as a `var char` actual, exact"
-state = "open"
-note = "split from SND-17d (walker 558). Declines `feUnsupportedOp` (\"may be a literal's\"), never a wrong verdict. Two refs deep: the inner ref's pointee is a depth-truncated placeholder type in the walk (no field list, `fieldSplitPointee` false), so `heapStrOwnAt` cannot name its field heap from the loc's path; the parser knows the full type (`classifyType` of `o.b`), so it needs a type per step on the `strchar` `VarLoc`. A seq of objects or tuples: `locGet` and `locSet` step into a seq only for a scalar or string element (`storeSeqElem`), and `seqOwn` is one array, so it needs one ownership array per string path of the element (`ownPaths`), `seqOwnStore` reading each string field of the stored value, a tree element's store through `seqStoreArrs` in the copy-out, and `locGet` annotating each string field of `seqElemAt`. A `var char` of an ownership term through a closure call declines (`bindVarLocs` at the closure site has no fork)"
+state = "closed"
+note = "walker 563: a string two refs deep is exact (the `strchar` `VarLoc` carries the parser's type of each object a field step is a field of, `VarLoc.tys`, and `heapStrOwnAt` takes the owner's type from it where the walk's pointee is a depth-truncated placeholder). A seq of objects or tuples keeps one ownership array per string path (`ownLeafPaths`, `seqOwn`, `seqOwnStore`, `seqElemOwned`) and `locGet`/`locSet` step into the element (an unnamed tuple's field is the step `#<n>`). A closure call records the `var char` loc (`strCharLoc`) as a direct call does; before, a closure call of a literal's char was a wrong trusted `sxSat`, now it declines, and an ownership term runs the body where it holds and parks the other side as a tainted crash escape the caller routes (`applyClosureGround`); the caller's `strOwn` reaches the descent (`callerStrOwn`). A pure index `stableIndex` does not vouch for (`ss[k and 1][0]`) is evaluated once into a `markByRef` let (`hoistUnstableIndices`). Named declines, no wrong verdict: a literal on any of these; an array of strings (no ownership kept); the not-owned side of a fork"
 source = "SND-17d"
+evidence = "native (c and cpp, ORC): the same as SND-17c. Before: `o.b.name[0]`, `ss[0].name[0]`, `ss[0][0][0]`, a closure call of an owned string and `ss[k and 1][0]` declined `feUnsupportedOp` (\"may be a literal's\"); after: exact, each `pinFind`ed against the compiled run; a literal two refs deep, in an element, at a closure call and behind a computed index declines"
 cells = []
-pins = ["tsymex_0016_strlit_view_d"]
+pins = ["tsymex_0016_strlit_view_d", "tsymex_0016_strlit_view_e"]
 
 [[row]]
 id = "PRC-01"

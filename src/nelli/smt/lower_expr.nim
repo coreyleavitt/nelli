@@ -4418,24 +4418,32 @@ proc lowerSeqLit*(env: Env, e: IRExpr): SymVal =
     elif elemTy.kind == itBool: some(ofBool(mkBool(false)))
     else: none(SymVal)
   var ownedAll = true   ## RFC-0016 SND-STRLIT-C
-  var ownBits: seq[Z3Bool]   ## RFC-0016 SND-STRLIT-D
+  let ownPaths = ownLeafPaths(elemTy)   ## RFC-0016 SND-STRLIT-D, E
+  var ownBits: seq[seq[Z3Bool]]
   for i, ce in e.seqLitElems:
     let elemSV = lower(env, ce, elemProto)
     let cur = mkSeqSV(mkInt(i), arrs, elemTy)
     let stored = seqStoreArrs(cur, mkInt(i), elemSV)
     if stored.isNone: return seqStoreDecline("seq literal", elemTy, elemSV)
     arrs = stored.get
-    ownedAll = ownedAll and elemSV.kind == svString and elemSV.strBuf == sbOwned
-    ownBits.add ownBit(elemSV)
+    var bits: seq[Z3Bool]
+    for p in ownPaths:
+      let l = ownLeafOf(elemSV, p)
+      ownedAll = ownedAll and l.isSome and l.get.strBuf == sbOwned
+      bits.add ownBitOf(elemSV, p)
+    ownBits.add bits
   result = mkSeqSV(mkInt(e.seqLitElems.len), arrs, elemTy)
-  result.seqStrOwned = ownedAll and elemTy.kind == itString   ## RFC-0016 SND-STRLIT-C
-  if elemTy.kind == itString and not result.seqStrOwned:
-    # RFC-0016 SND-STRLIT-D: per element, over an all-literal base
-    var own = ownArrConst(false)
+  result.seqStrOwned = ownedAll and ownPaths.len > 0   ## RFC-0016 SND-STRLIT-C
+  if ownPaths.len > 0 and not result.seqStrOwned:
+    # RFC-0016 SND-STRLIT-D: per element (and per string of an object or
+    # tuple element, SND-STRLIT-E), over an all-literal base
     let ctx = requireCurrentContext()
-    for i, bit in ownBits:
-      own = wrap[Z3AnyAst](ctx, checkedStore(ctx, own.raw, mkInt(i).raw, bit.raw))
-    result.seqOwn = @[own]
+    for pi in 0 ..< ownPaths.len:
+      var own = ownArrConst(false)
+      for i, bits in ownBits:
+        own = wrap[Z3AnyAst](ctx, checkedStore(ctx, own.raw, mkInt(i).raw,
+                                               bits[pi].raw))
+      result.seqOwn.add own
 
 proc seqNewZeroArrs*(elemTy: IRType): seq[Z3AnyAst] =
   ## RFC-0005 batch 6. The data arrays of a zeroed `newSeq` of `elemTy`:
@@ -4481,7 +4489,7 @@ proc lowerSeqNew*(env: Env, e: IRExpr): SymVal =
     # are any arrays of the element's leaf sorts.
     result = mkSeqSV(mkInt(0), allocateSeqArrs(elemTy,
                      freshDegradeName("__newSeqOfCap.data")), elemTy)
-    result.seqStrOwned = elemTy.kind == itString   ## RFC-0016 SND-STRLIT-C: no element
+    result.seqStrOwned = ownLeafPaths(elemTy).len > 0   ## RFC-0016 SND-STRLIT-C, E: no element
     return
   if not e.snZeroed:
     let arrs = allocateSeqArrs(elemTy, freshDegradeName("__newSeqUninit.data"))
@@ -4500,7 +4508,7 @@ proc lowerSeqNew*(env: Env, e: IRExpr): SymVal =
   result = mkSeqSV(toZ3Int(lenSV), seqNewZeroArrs(elemTy), elemTy)
   # RFC-0016 SND-STRLIT-C: a zeroed element is a nil string, no literal's
   # buffer (and there is no character to write through).
-  result.seqStrOwned = elemTy.kind == itString
+  result.seqStrOwned = ownLeafPaths(elemTy).len > 0   ## RFC-0016 SND-STRLIT-E
 
 proc lowerTupleLit*(env: Env, e: IRExpr): SymVal =
   ## RFC-chapulin-hardening P1. `(a, b, c)` → svTuple. Unlike `lowerSeqLit`

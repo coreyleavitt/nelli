@@ -2107,7 +2107,7 @@ const renderAsChoicesVersion* = "12"
 ##   call's `var char` of a literal from a wrong `sxSat` to a decline. No key
 ##   bytes change.
 
-## - RFC-0016 SND-STRLIT-F (559->564, renumbered at landing): the ownership of a string is followed for an
+## - RFC-0016 SND-STRLIT-F (559->560, renumbered from 564 at landing): the ownership of a string is followed for an
 ##   element of an `array[N, string]`. A merge of two strings (the index fold
 ##   of a symbolic array index) keeps whose memory each side is (`iteSV`); an
 ##   array element of a seq keeps one ownership array per string of the array
@@ -2117,7 +2117,7 @@ const renderAsChoicesVersion* = "12"
 ##   array step of such a path. Verdicts change from `sxUnknown` ("may be a
 ##   literal's") to exact. No key bytes change.
 
-const symexWalkerVersion* = "564"
+const symexWalkerVersion* = "560"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

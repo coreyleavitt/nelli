@@ -42,7 +42,7 @@ proc a_addr_lit(k: int) = (var a = ["abc", "d"]; fP(addr a[0][0]); hitZ())
 
 suite "SND-STRLIT-F array local":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 564
+    check parseInt(symexWalkerVersion) >= 560
   test "an owned element is exact":
     check pinFind(a_own, tLabel("hit")).status == sxSat
     check pinFind(a_second, tLabel("hit")).status == sxSat

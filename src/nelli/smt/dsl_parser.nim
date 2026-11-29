@@ -9775,7 +9775,17 @@ proc lambdaEffects(n: NimNode; ctx: ParseCtx; lam: IRExpr;
     collectOuterRefs(bodyNode, refs, nested)
     var os: seq[NimNode]
     for s in refs:
-      if not containsSym(decls, s) and not containsSym(os, s): os.add s
+      # RFC-0016 PRC-STRLIB-c (W-41c): the body of an INSTANTIATED generic
+      # (`cmp[string]` handed to `binarySearch`) names the instance's formal
+      # parameters, which are not the symbols of the generic definition's
+      # formal list `decls` holds: a formal read in its own routine is no
+      # outer reach, whichever copy of the symbol it is.
+      var ownFormal = false
+      if symKind(s) == nskParam:
+        for f in syms:
+          if f.kind == nnkSym and f.strVal == s.strVal: ownFormal = true
+      if not containsSym(decls, s) and not ownFormal and
+         not containsSym(os, s): os.add s
     var work = nested
     proc scan(m: NimNode; os, work: var seq[NimNode]) =
       if m == nil: return

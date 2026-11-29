@@ -1619,7 +1619,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## a ref, an array field of up to 1024 strings in a seq element.
     ## RFC-0016 SND-18 (561->562): a closure iterator's `except` around a
     ## `yield` does not receive a for-body's raise.
-    check symexWalkerVersion == "562"
+    ## RFC-0016 PRC-STRLIB-c (562->568): `split` of a symbolic receiver unrolled
+    ## to 6 parts, `binarySearch` over a `seq[string]`.
+    check symexWalkerVersion == "568"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

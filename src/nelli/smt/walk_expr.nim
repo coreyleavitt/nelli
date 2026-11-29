@@ -1205,12 +1205,12 @@ proc drainUninitReads*(p: Path, w: var WalkCtx): seq[Path] =
   w.sinks.uninitReadConds = @[]
   if conds.len == 0:
     return @[p]
-  var anyRead = conds[0]
-  for i in 1 ..< conds.len: anyRead = anyRead or conds[i]
+  var anyRead = conds[0].cond
+  for i in 1 ..< conds.len: anyRead = anyRead or conds[i].cond
   let surv = forkPath(p, p.pc, p.env)
   surv.defectSurvivorPc.add(not anyRead)
   result = @[surv]
-  let tok = w.degrade(uninitReadKind, uninitReadMsg)
+  let tok = w.degrade(conds[0].kind, conds[0].msg)
   let alt = forkPathTainted(p, p.pc, p.env, tok)
   alt.defectSurvivorPc.add anyRead
   result.add alt

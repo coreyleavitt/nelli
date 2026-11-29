@@ -2747,10 +2747,16 @@ proc stdlibRoutineKey*(impl: NimNode): string =
   # RFC-0016 PRC-STDROWS (W-36b). `system.cmp(x, y: string)` is its own
   # routine (a `memcmp` whose result magnitude is the C library's), where
   # `cmp[T]` is `==` and `<`: a key of its own.
-  if result == "system.cmp" and impl.len > 3 and
+  # RFC-0016 PRC-STRLIB-c (W-41c): the generic `cmp[T]` instantiated at
+  # `string` (what `binarySearch(a, key)` hands its comparator, `cmp[T]`) has
+  # the same first formal but is `==` then `<` (exactly -1, 0 or 1): it is
+  # `system.cmp`, not the `memcmp` overload. The overload is the one whose
+  # body is the C library's `nimCmpMem` (or none: the forward declaration).
+  if result == "system.cmp" and impl.len > 6 and
      impl[3].kind == nnkFormalParams and impl[3].len > 1 and
      impl[3][1].kind == nnkIdentDefs and impl[3][1].len >= 3 and
-     impl[3][1][impl[3][1].len - 2].typeKind == ntyString:
+     impl[3][1][impl[3][1].len - 2].typeKind == ntyString and
+     (impl[6].kind == nnkEmpty or "nimCmpMem" in impl[6].repr):
     result.add "/string"
 
 type ScanPosition* = object

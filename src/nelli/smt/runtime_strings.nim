@@ -110,6 +110,62 @@ proc joinStrSeq(parts: SymVal, sep: Z3String): Z3String =
     result = concat(result, sep)
     result = concat(result, select(typed, mkInt(i)))
 
+const splitUnrollParts* = 6
+  ## RFC-0016 PRC-STRLIB-c (W-41c). The part count `boundedSplit` models
+  ## exactly: a receiver with more separators than this is the model's
+  ## overflow path, tainted (`boundedSplit`).
+
+proc boundedSplit(recv: Z3String; sep: string; maxsplit: int): SymVal =
+  ## RFC-0016 PRC-STRLIB-c (W-41c). `strutils.split` of a SYMBOLIC receiver
+  ## by a non-empty literal char or string separator, unrolled to `splitUnrollParts`
+  ## parts through `str.indexof` / `str.substr`: part `i` is the text before
+  ## the first separator of what the earlier parts left, the last part the
+  ## rest (Nim's `split`, `maxsplit` splits at most, an empty part kept).
+  ## Exact while the receiver has fewer than `splitUnrollParts` separators.
+  ## The one execution it cannot read, one more separator past the last part
+  ## it models, is the deposit `overflow`: `drainUninitReads` forks the
+  ## continuation, clean where it does not hold (this value, exact) and
+  ## tainted where it does (the value is a fresh seq, `dcFreshSymbol`), so an
+  ## UNSAT is withheld and a SAT replay-gated on those paths only.
+  let parts = if maxsplit >= 0: min(maxsplit + 1, splitUnrollParts)
+              else: splitUnrollParts
+  var rest = recv
+  var alive = mkBool(true)
+  var arr = mkConstArray[Z3Int, Z3String](mkString(""))
+  var count = mkInt(1)
+  var overflow = mkBool(false)
+  for i in 0 ..< parts:
+    let mayCut = maxsplit < 0 or i < maxsplit
+    let cutLen = mkInt(sep.len)
+    let cutAt = if mayCut: indexOf(rest, mkString(sep), mkInt(0))
+                else: mkInt(-1)
+    let found = mkBool(mayCut) and cutAt >= mkInt(0)
+    arr = store(arr, mkInt(i),
+                ite(alive, ite(found, substr(rest, mkInt(0), cutAt), rest),
+                    mkString("")))
+    if i == parts - 1:
+      overflow = alive and found
+    else:
+      alive = alive and found
+      count = count + ite(alive, mkInt(1), mkInt(0))
+      rest = ite(found,
+                 substr(rest, cutAt + cutLen, len(rest) - cutAt - cutLen),
+                 mkString(""))
+  let exact = SymVal(kind: svSeq, seqLen: count, seqDataRaw: toAnyAst(arr),
+                     seqElemTy: tString())
+  if $simplify(overflow) == "false":
+    return exact
+  syncUninitReadCond(overflow, seZ3StringIncomplete,
+    "split of a symbolic receiver with more than " & $splitUnrollParts &
+    " parts is not modelled: the unrolling stops at " & $parts &
+    " parts, and past them the result is a fresh seq (" &
+    facetNote("strutils.split/symbolicReceiver") & ")")
+  var facts: seq[Z3Bool]
+  let fresh = allocateSym(tSeq(tString()), freshDegradeName("__splitOverflow"),
+                          facts, false, @[])
+  for f in facts: stripDecompConds.add f
+  iteSV(overflow, fresh, exact)
+
 proc runeToUtf8Sym(r: Z3Int): Z3String =
   ## Phase 16 A7-S2; RFC-0016 INT-72. Encode a Rune value r (Z3Int, an int32:
   ## `classifyType`'s Rune range) as std/unicode's `toUTF8` does
@@ -1191,8 +1247,19 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
                $splitCap & " maxSplitParts); classify sxUnknown to prevent " &
                "compile-time DoS from huge-literal Z3 store chain")
       return mkConcreteStrSeq(parts)
+    # RFC-0016 PRC-STRLIB-c (W-41c): a symbolic receiver by a literal
+    # separator, unrolled to `splitUnrollParts` parts, the paths past them
+    # tainted (`boundedSplit`).
+    if sepKnown and (mode != "t" or sepText.len > 0):
+      case mode
+      of "c": return boundedSplit(recv.str, sepText.substr(0, 0), maxsplit)
+      of "s": discard   # a set: not unrolled (below), a solver-hang risk
+      else:
+        if sepVar.len > 0:
+          return boundedSplit(recv.str, sepVar, maxsplit)
     raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
-      msg: "string.split of a symbolic receiver is not bounded-encodable -- " &
+      msg: "string.split of a symbolic receiver by a set, or by a separator " &
+           "that is not a literal, is not bounded-encodable -- " &
            facetNote("strutils.split/symbolicReceiver"))
   of iekStrMatch, iekStrFindRe, iekStrCaptureRe:
     # Phase 15 S6b; RFC-0005 S8ay. Every `std/re` entry point but replace

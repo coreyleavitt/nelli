@@ -7266,7 +7266,7 @@ proc hofElemAt(seqSV: SymVal; i: int): SymVal =
   ## tainted. S8bq tainted the whole path in-band.
   let u = uninitReadCond(seqSV, mkInt(i))
   if u.isSome:
-    syncUninitReadCond(u.get)
+    syncUninitReadCond(u.get, uninitReadKind, uninitReadMsg)
   seqElemAt(seqSV, mkInt(i))
 
 proc lowerHofCall(env: Env, e: IRExpr): SymVal =

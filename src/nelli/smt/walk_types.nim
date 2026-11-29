@@ -1327,7 +1327,7 @@ type
     convBound*: seq[ConvBound]
     rangeDefect*: seq[Z3Bool]
     arithTrap*: seq[ArithTrap]                    ## RFC-0005 S8i
-    uninitRead*: seq[Z3Bool]                   ## RFC-0005 S8bv
+    uninitRead*: seq[TaintCond]                   ## RFC-0005 S8bv
     regexRaise*: seq[string]                   ## RFC-0005 S8ay
     raiseOrder*: seq[RaiseSinkKind]            ## RFC-0005 S8bb
     closureRaises*: seq[ClosureRaise]

@@ -64,6 +64,16 @@ type ConvBound* = object
 proc convBoundOf*(domain: Z3Bool, site: string, cls: OperandClass): ConvBound =
   ConvBound(cond: domain, site: site, cls: cls)
 
+type TaintCond* = object
+  ## RFC-0016 PRC-STRLIB-c (W-41c). One `uninitReadConds` deposit: the
+  ## condition under which an expression's lowered value is only an
+  ## over-approximation, and the decline kind and message the taint carries.
+  ## The sink is the per-path incompleteness channel: `drainUninitReads` forks
+  ## the continuation clean where no deposit holds and tainted where one does.
+  cond*: Z3Bool
+  kind*: SymexErrorKind
+  msg*: string
+
 type ArithTrap* = object
   ## RFC-0016 W1-d1a. One `arithTrapConds` deposit: the trap predicate, and
   ## whether the C division is UNDEFINED there rather than a definite
@@ -355,7 +365,7 @@ type LowerSinks* = object
     ## existing `isAssign` shape exactly, so the lighter sink route applies.
     ## `drainSeqOobRaises` (via `drainScalarRaiseForks`) reads and resets this
     ## sink, forking each predicate as a routed `IndexDefect` raise path.
-  uninitReadConds*: seq[Z3Bool]
+  uninitReadConds*: seq[TaintCond]
     ## RFC-0005 S8bv (item 4). The conditions under which an inline `map` /
     ## `filter` / `fold` read an unwritten `newSeqUninit` element (`hofElemAt`,
     ## one per element read that may be unwritten). `lower` has no path to
@@ -553,11 +563,13 @@ proc syncRegexRaiseMsg*(msg: string) =
     currentLowerSinks[].regexRaiseMsgs.add msg
     currentLowerSinks[].raiseOrder.add rskRegex   # RFC-0005 S8bb
 
-proc syncUninitReadCond*(cond: Z3Bool) =
-  ## RFC-0005 S8bv. An inline HOF's unwritten-element read condition. See
-  ## syncParseIntRaiseCond.
+proc syncUninitReadCond*(cond: Z3Bool; kind: SymexErrorKind; msg: string) =
+  ## RFC-0005 S8bv; RFC-0016 PRC-STRLIB-c. A per-path taint condition: an
+  ## inline HOF's unwritten-element read (S8bv), or the part count a bounded
+  ## `split` model does not cover (W-41c). See syncParseIntRaiseCond.
   if currentLowerSinks != nil:
-    currentLowerSinks[].uninitReadConds.add cond
+    currentLowerSinks[].uninitReadConds.add TaintCond(cond: cond, kind: kind,
+                                                      msg: msg)
     currentLowerSinks[].raiseOrder.add rskUninitRead
 
 proc syncArithTrapCond*(cond: ArithTrap) =

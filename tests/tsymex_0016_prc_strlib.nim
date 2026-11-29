@@ -87,18 +87,9 @@ proc spLetBoundDead(x: int) =
   if s.split('=', 1) != @["k", "v=w"] and x == 1: symexTarget("hit")
 
 let splitCell = cellKey(axStdlibBody, "strutils.split/symbolicReceiver")
-proc spSymChar(s: string) =
-  let p = s.split(',')
-  if p.len == 3 and p[1] == "b": symexTarget("hit")
-proc spSymStr(s: string) =
-  let p = s.split(", ")
-  if p.len == 2 and p[0] == "a": symexTarget("hit")
 proc spSymSet(s: string) =
   let p = s.split({',', ';'})
   if p.len == 3 and p[2] == "z": symexTarget("hit")
-proc spSymMax(s: string) =
-  let p = s.split(',', 1)
-  if p.len == 2 and p[1] == "b,c": symexTarget("hit")
 
 proc spSymSep(s: string; sep: string) =
   let p = s.split(sep)
@@ -147,14 +138,10 @@ suite "PRC-STRLIB: split":
   test "a symbolic separator declines by the facet":
     pinDecline(spSymSep, splitCell, seZ3StringIncomplete,
                needle = render(splitCell))
-  test "a symbolic receiver declines by the facet":
-    pinDecline(spSymChar, splitCell, seZ3StringIncomplete,
-               needle = render(splitCell))
-    pinDecline(spSymStr, splitCell, seZ3StringIncomplete,
-               needle = render(splitCell))
+  test "a symbolic receiver split by a set declines by the facet":
+    # a char or string separator is exact to 6 parts since W-41c
+    # (`tsymex_0016_prc_strlib_c`)
     pinDecline(spSymSet, splitCell, seZ3StringIncomplete,
-               needle = render(splitCell))
-    pinDecline(spSymMax, splitCell, seZ3StringIncomplete,
                needle = render(splitCell))
 
 # ---- cmp(string, string) ----------------------------------------------------
@@ -235,8 +222,6 @@ proc bsOddDead(x: int) =
 proc bsEmpty(x: int) =
   var e: seq[int]
   if binarySearch(e, x) == -1 and x == 1: symexTarget("hit")
-proc bsStr(s: string) =
-  if binarySearch(@["a", "c", "e"], s) == 1: symexTarget("hit")
 suite "PRC-STRLIB: algorithm.binarySearch":
   test "a literal sorted seq, int key":
     check pinFind(bsHit, tLabel("hit")).status == sxSat
@@ -246,9 +231,7 @@ suite "PRC-STRLIB: algorithm.binarySearch":
     check pinFind(bsOdd, tLabel("hit")).status == sxSat
     check pinFind(bsOddDead, tLabel("hit")).status == sxUnsat
     check pinFind(bsEmpty, tLabel("hit")).status == sxSat
-  test "a string key declines at the closure call (RFC-0005 S8bh), by name":
-    pinDecline(bsStr, cellKey(axStdlibBody, "algorithm.binarySearch"),
-               feUnsupportedOp, needle = "closure call through `cmp`")
+  # a string key is exact since W-41c (`tsymex_0016_prc_strlib_c`)
 
 # ---- fmt, & -----------------------------------------------------------------
 proc fmtInt(x: int) =

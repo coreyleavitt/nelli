@@ -2480,12 +2480,22 @@ evidence = "probe through `symexFind` at ca376ef2 (walker 549): `toSeq(0 .. 2)`,
 [[row]]
 id = "W-41c"
 table = "5.9"
-title = "the string-library remainder W-41b left: a bounded model of `split` / `splitWhitespace` of a symbolic receiver, `fmt` with a format specifier, `binarySearch` over a `seq[string]`"
-state = "open"
-note = "Open precision, declines never a wrong verdict. (1) `split` and `splitWhitespace` of a symbolic string decline by their facets (`strutils.split/symbolicReceiver`, `strutils.splitWhitespace/symbolicReceiver`): a K-part unrolling through `str.indexof` is exact only up to K parts, and the walker has no way to taint just the paths past K (a degrade taints every path; a `symexAssume`-style bound is unsound for an UNSAT). Needs a per-path incomplete-bound taint. (2) `fmt\"{x:5}\"` declines at `strformat.formatInt` (no row) and at `swap` of `result[idx]` characters (an argument shape the magic does not model); `fmt\"{s:>4}\"` at `unicode.validateUtf8` (no row) and `runeLen` of a symbolic string (ADR-0017). (3) `binarySearch(@[\"a\", \"c\"], s)` declines by `system.cmp/string` (the magnitude of `memcmp` is platform-defined, though `binarySearch` reads only its sign) and at the closure call through `cmp` (RFC-0005 S8bh, a string argument)."
-home = "Wave 5 (after PRC-STRLIB-b)"
-pins = ["tsymex_0016_prc_strlib", "tsymex_0016_prc_strlib_b"]
+title = "the string-library remainder W-41b left: a bounded model of `split` of a symbolic receiver, `binarySearch` over a `seq[string]` (`fmt` with a format specifier and `splitWhitespace` moved to W-41d)"
+state = "closed"
+note = "fixed in the walker (568, PRC-STRLIB-c). Before -> after, each pinned in `tests/tsymex_0016_prc_strlib_c.nim`: `binarySearch(@[\"a\", \"c\"], s)` and its `cmp[string]` spelling, a prefix key, a byte above 0x7f: decline (`system.cmp/string` facet, then the closure call through `cmp`) -> exact (the comparator `binarySearch` hands down is the generic `cmp[T]` at `string`, `==` then `<`, exactly -1, 0 or 1, which `stdlibRoutineKey` had keyed as the `memcmp` overload; and an instantiated generic's own formals were counted as outer reach of its closure); `s.split(c)` / `s.split(\"..\")` / `maxsplit` of a symbolic receiver: decline (`strutils.split/symbolicReceiver`) -> exact to 6 parts through `str.indexof`, the execution past them a fresh seq on a path tainted through the per-path taint sink (`uninitReadConds`, now `TaintCond`), so a SAT there is replayed and an UNSAT is withheld on those paths only. `cmp(a, b)` of strings used as a value (the overload's magnitude), a set separator and a non-literal separator still decline by their facets, pinned."
+home = "Wave 5 PRC-STRLIB-c (`wip/w5-strlibc`)"
+pins = ["tsymex_0016_prc_strlib", "tsymex_0016_prc_strlib_b", "tsymex_0016_prc_strlib_c"]
 cells = []
+
+[[row]]
+id = "W-41d"
+table = "5.9"
+title = "the string-library remainder W-41c left: `fmt` with a format specifier, `splitWhitespace` of a symbolic receiver, `split` by a set"
+state = "open"
+note = "Open precision, declines never a wrong verdict. (1) `fmt\"{x:5}\"` of a symbolic int: with `strformat.formatInt`, `mkDigit` and `strutils.repeat` admitted as walked rows and `swap` of two chars of a string variable accepted, the walk reaches the digit loop and ends `beBudgetExhausted` (`maxLoopUnwind` over a 20-digit `uint64`), `beSolverUndef` on a `RangeDefect` and `beBudgetExhaustedPrune` (walkRLimit spent), so the rows and the swap arm were not landed. Recommended design: route `formatInt` of radix 10 in the parser to `$n` (the existing int-to-string) and the padding to the existing string ops, instead of walking the digit loop. (2) `fmt\"{s:>4}\"` declines at `unicode.validateUtf8` (no row) and `runeLen` of a symbolic string (ADR-0017): exact only where every byte is ASCII, `validateUtf8 == -1` and `runeLen == len`; recommended design: an IR op for the two that deposits `not ascii(s)` into the per-path taint sink (`syncUninitReadCond`, as `boundedSplit` does) and is exact on the ASCII side. (3) `splitWhitespace` of a symbolic receiver: the leading-whitespace skip is not expressible with `str.indexof`; needs the `strip` decomposition per part (regex membership, a solver-hang risk to probe first) under the same 6-part taint. (4) `split` by a `set[char]`: a min-over-`indexof` unrolling hung Z3 on `s.split({comma, semicolon}) == @[..] and s == ..` and was not landed."
+home = "Wave 5 (after PRC-STRLIB-c)"
+pins = ["tsymex_0016_prc_strlib", "tsymex_0016_prc_strlib_b", "tsymex_0016_prc_strlib_c"]
+cells = ["stdlib:strutils.splitWhitespace/symbolicReceiver"]
 
 [[row]]
 id = "W-42"

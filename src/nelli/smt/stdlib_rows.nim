@@ -340,9 +340,12 @@ const explicitRows: seq[StdlibRow] = @[
   neverFacet("strutils.split/symbolicReceiver",
     "`split` of a receiver that is not a literal: the parts are a symbolic-" &
     "length seq of strings, each free of the separator, which needs a " &
-    "universal quantifier over the seq (a string-solver hang risk), so the " &
-    "call has no exact model; a literal receiver is folded by Nim's own " &
-    "`split`", nrTheory, feUnsupportedOp),
+    "universal quantifier over the seq (a string-solver hang risk). A " &
+    "literal separator is unrolled to 6 parts through `str.indexof` " &
+    "(PRC-STRLIB-c, exact while the receiver has fewer separators; the " &
+    "paths past 6 parts are a fresh seq on a tainted path); a separator " &
+    "that is not a literal declines; a literal receiver is folded by Nim's " &
+    "own `split`", nrTheory, feUnsupportedOp),
 
   # PRC-STRLIB-b (W-41b). `splitWhitespace` of a literal receiver is folded
   # by Nim's own routine; of a symbolic one its part count is unbounded.

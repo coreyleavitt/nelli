@@ -233,10 +233,9 @@ suite "W-36c: seq slice assignment, string cmp sign, sorted":
     check pinFind(sd2d, tLabel("hit")).status == sxUnsat
     check pinFind(sd3, tLabel("hit")).status == sxUnsat
 
-  test "algorithm.sorted with a closure comparator declines at the call depth":
-    let r = symexFind(sd6, tLabel("hit"))
-    check not r.trusted
-    check r.errors.named(beBudgetExhaustedUnmodelled)
+  test "algorithm.sorted with a closure comparator (exact since W-36d)":
+    # it declined `beBudgetExhaustedUnmodelled` at the call depth here
+    check pinFind(sd6, tLabel("hit")).status == sxSat
 
   test "strutils.formatFloat declines at the C library's snprintf":
     let c = cellKey(axStdlibBody, "strutils.formatFloat")

@@ -2829,11 +2829,20 @@ proc chargedCallDepth(w: WalkCtx): int =
   ## budget is only a bound on how much is walked: a frame not counted adds
   ## nothing a verdict reads, and the hard budget (`hardCallDepth`) and the
   ## native stack guard still see every frame.
+  ## RFC-0016 W-36d. And the one `algorithm.mergeAlt` frame `sort` calls
+  ## (algorithm.nim:376): the library's own helper for `sort`'s merge, one
+  ## level of its body, not of the user's call chain. A comparator that is a closure is then one
+  ## level (its lambda) past `sort`, as a named routine's is, and the
+  ## lambda's own `cmp` is the third, in the budget. The comparator's callees
+  ## are charged as ever.
   var free = 0
+  var mergeFree = 0
   for f in w.callStack:
     let c = f.callee
     if free < 2 and (c == "sorted" or c.startsWith("sorted#")): inc free
-  w.callStack.len - free
+    elif mergeFree < 1 and (c == "mergeAlt" or c.startsWith("mergeAlt#")):
+      inc mergeFree
+  w.callStack.len - free - mergeFree
 
 proc walkCallArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =

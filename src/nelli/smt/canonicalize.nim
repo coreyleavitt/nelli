@@ -2403,7 +2403,13 @@ const renderAsChoicesVersion* = "12"
 ##   (`hoistIndexCalls` with `all`), and the target is lowered over it. Verdicts change: those shapes declined
 ##   (`unsupported nnkAsgn shape`, or `feUnsupportedOp` for `op=`) before; no key bytes change.
 
-const symexWalkerVersion* = "594"
+## - RFC-0016 W-36d (594->595, renumbered from 606 at landing): `let c = cmp(a, b)` over strings is the sign (-1, 0 or 1)
+##   when every later use of `c` in its list reads only the sign (`signOnlyUses`: `c < 0`, `0 <= c`, `c == 0`,
+##   `c < 1`, ...); any other read of it still declines by `system.cmp/string`. `chargedCallDepth` also leaves the
+##   one `mergeAlt` frame `sort` calls out of the budget, so `sorted`/`sort` with a closure comparator over a
+##   concrete length decides where it declined at `maxCallDepth`. Verdicts change: those programs, declined before.
+
+const symexWalkerVersion* = "595"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

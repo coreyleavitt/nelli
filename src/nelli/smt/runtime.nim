@@ -2469,6 +2469,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     # arm binds (the nested axis's own discriminator).
     var gate: Option[Z3Bool]
     var nestedDisc: Option[SymVal]
+    var owningAxis = -1   # RFC-0016 PRC-NESTVAR-f: the multi-variant's axis
     case recv.kind
     of svVariant:
       disc            = recv.vDisc[]
@@ -2498,6 +2499,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       doAssert owningIx >= 0,
         "isVariantField on svMultiVariant: no axis owns field " &
         stmt.vfFieldName
+      owningAxis       = owningIx
       disc             = recv.mvAxes[owningIx].disc[]
       armFieldsTbl     = recv.mvAxes[owningIx].armFields
       armFieldNamesTbl = recv.mvAxes[owningIx].armFieldNames
@@ -2606,6 +2608,24 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
                 exactCond = some(outOfArmCond)
                 exactVal = v.get
                 declineAny = false
+        elif recv.kind == svMultiVariant and recv.mvImage.len > 0 and
+             stmt.vfVariantTy != nil and stmt.vfVariantTy.kind == itMultiVariant and
+             not stmt.vfWrite and nestedDisc.isNone:
+          # RFC-0016 PRC-NESTVAR-f (W-71f): the same read through the nested
+          # layout's image: the field's bytes of the top union, whichever
+          # branch is active. An out-of-arm write, and a read of a nested
+          # discriminator, stay declined.
+          let lay = vl.multiVariantLayout(stmt.vfVariantTy)
+          let tp = vl.multiAccessPlace(lay, owningAxis, stmt.vfMatchingTags,
+                                       stmt.vfFieldName)
+          if lay.ok and tp.isSome:
+            let v = bitsPlace(imgReadDef(recv.mvImage, tp.get.off - lay.unionOff,
+                                         tp.get.size),
+                              tp.get, none((vl.Place, SymVal)))
+            if v.isSome:
+              exactCond = some(outOfArmCond)
+              exactVal = v.get
+              declineAny = false
         if declineAny:
           declinedSide = inactiveFieldSide(p, declinedCond, denv, stmt.vfLoc, w,
                                            stmt.vfWrite)

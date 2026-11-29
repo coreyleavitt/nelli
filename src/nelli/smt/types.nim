@@ -586,6 +586,15 @@ type
         ## FIELD's placeholder pointee and a `ref Obj` param name one sort
         ## (was a Z3 sort error). NOT part of `IRType.==` or the canonical
         ## form.
+      mvLayoutPragma*:    string
+        ## RFC-0016 PRC-NESTVAR-f (W-71f). `vLayoutPragma` for a
+        ## multi-variant: the pragma on the object's declaration that
+        ## changes its C layout ("packed", or one the layout declines).
+        ## Identity only, as `vLayoutPragma`.
+      mvNoCopyMem*:       bool
+        ## RFC-0016 PRC-NESTVAR-f (W-71f). `vNoCopyMem` for a multi-variant:
+        ## `not supportsCopyMem(T)`; the byte image is not carried
+        ## (`multiImageGate`). Part of `==` and the canonical form.
 
   ## IRExprKind prefix convention (M2):
   ##   iek* — value-producing expressions (may appear in rvalue position)
@@ -4315,7 +4324,9 @@ proc mkMultiVariant*(objectName: string,
                      axes: seq[VariantAxis],
                      plainFieldNames: seq[string] = @[],
                      plainFieldTypes: seq[IRType] = @[];
-                     nominalId = ""): IRType =
+                     nominalId = "";
+                     layoutPragma = "";
+                     noCopyMem = false): IRType =
   ## Phase 14 (ADR-0003 D1). Constructor for multi-recCase variants.
   ## Asserts `axes.len >= 2` — single-recCase objects MUST use
   ## `tVariant` instead. The two IR kinds are intentionally disjoint
@@ -4327,7 +4338,9 @@ proc mkMultiVariant*(objectName: string,
          mvAxes: axes,
          mvPlainFieldNames: plainFieldNames,
          mvPlainFieldTypes: plainFieldTypes,
-         mvNominalId: nominalId)   # RFC-0005 S8l
+         mvNominalId: nominalId,   # RFC-0005 S8l
+         mvLayoutPragma: layoutPragma,   # RFC-0016 PRC-NESTVAR-f
+         mvNoCopyMem: noCopyMem)
 
 proc isNested*(ax: VariantAxis): bool {.inline.} =
   ## RFC-0016 PRC-NESTVAR. The axis lives inside a branch of another.
@@ -4421,6 +4434,7 @@ proc `==`*(a, b: IRType): bool =
     true
   of itMultiVariant:
     if a.mvObjectName      != b.mvObjectName:      return false
+    if a.mvNoCopyMem       != b.mvNoCopyMem:       return false
     if a.mvPlainFieldNames != b.mvPlainFieldNames: return false
     if a.mvPlainFieldTypes.len != b.mvPlainFieldTypes.len: return false
     for j, ft in a.mvPlainFieldTypes:

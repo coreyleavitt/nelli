@@ -16,9 +16,12 @@
 ## The overlay is the bytes: a field of another branch at the same place and
 ## size reads what was written there (checked below for a `uncheckedAssign`
 ## write of the outer tag, `v.k = kb`, which stores byte 0 and nothing else).
-## Not consumed by the walker yet: the byte image of a nested layout, the
-## image on the multi-variant value and its heap cell, and its upkeep are the
-## remainder of W-71e (see the handoff).
+##
+## W-71f slice A (the last suite): the walker carries those bytes
+## (`SymVal.mvImage`) of a value multi-variant on c, built by construction, a
+## free parameter and a zeroed local and kept by an in-arm field write, and an
+## out-of-arm READ is the image's bytes. No discriminator write is involved;
+## the axis write, the heap cell and the out-of-arm write are the remainder.
 import std/[unittest, macros, strutils, options]
 import nelli
 import nelli/symex
@@ -159,6 +162,58 @@ macro mlPlace(T: typedesc; name: static string): untyped =
     if p.name == name: return newTree(nnkTupleConstr, newLit(p.off), newLit(p.size))
   error("no field " & name)
 
+# -- W-71f slice A: the byte image of a nested layout, read out of the arm --
+# Construction alone fixes these bytes: `Wd(k: ka, j: ja, x: a)` writes `j`
+# (1 byte at 8) and `x` (8 bytes at 16), and `z` (uint8 at 8) and `w` (int64
+# at 16) read those same bytes, with no discriminator write.
+let objCell = cellKey(axTypeClass, "object")
+proc rW(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  if v.w == 3: symexTarget("hit")
+proc rWNot(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  if v.w == 3 and a != 3: symexTarget("hit")
+proc rZa(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  if v.z == 0: symexTarget("hit")
+proc rZaNot(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  if v.z != 0: symexTarget("hit")
+proc rZb(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  if v.z == 1: symexTarget("hit")
+proc rZbNot(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  if v.z != 1: symexTarget("hit")
+proc rXofW(a: int) =
+  var v = Wd(k: kb, z: 1, w: a)
+  if v.x == 3: symexTarget("hit")
+proc rXofWNot(a: int) =
+  var v = Wd(k: kb, z: 1, w: a)
+  if v.x == 3 and a != 3: symexTarget("hit")
+proc rYofW(a: int) =
+  var v = Wd(k: kb, z: 1, w: a)
+  if v.y == 3: symexTarget("hit")
+proc rWrite(a: int) =
+  # an in-arm write lands in the bytes the other branch's field reads
+  var v = Wd(k: ka, j: ja, x: 0)
+  v.x = a
+  if v.w == 3: symexTarget("hit")
+proc rWriteNot(a: int) =
+  var v = Wd(k: ka, j: ja, x: 0)
+  v.x = a
+  if v.w == 3 and a != 3: symexTarget("hit")
+proc rPad(a: int) =
+  # bytes 9..15 are padding no write reached: not a value to pin
+  var v = Wd(k: ka, j: ja, x: a)
+  if v.k == ka and v.x == a and v.w == a: symexTarget("hit")
+proc rParam(v: Wd) =
+  if v.k == ka and v.j == ja and v.w == 3 and v.x != 3: symexTarget("hit")
+proc rParamOk(v: Wd) =
+  if v.k == ka and v.j == ja and v.w == 3 and v.x == 3: symexTarget("hit")
+proc rParamZ(v: Wd) =
+  if v.k == ka and v.j == jb and v.z != 1: symexTarget("hit")
+
 suite "PRC-NESTVAR-d: the layout of a nested case object":
   test "every field's offset and the size, set against the compiled object":
     var a = Wd(k: ka, j: ja, x: 1)
@@ -225,3 +280,44 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
 
   test "the layout is declined, never guessed, for a layout the walker holds no pragma for":
     check mlRejectsOthers(Wd)
+
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 571
+
+  # c: the bytes of the union (C11 6.5.2.3 note 95). cpp reads a union member
+  # other than the last written as undefined, which no byte image defines
+  # (`ubInactiveVariantField`).
+  test "an out-of-arm field of a constructed object reads the bytes construction wrote":
+    when defined(cpp):
+      pinDecline(rW, objCell, ubInactiveVariantField)
+      pinDecline(rZa, objCell, ubInactiveVariantField)
+      pinDecline(rZb, objCell, ubInactiveVariantField)
+      pinDecline(rXofW, objCell, ubInactiveVariantField)
+      pinDecline(rYofW, objCell, ubInactiveVariantField)
+      pinDecline(rPad, objCell, ubInactiveVariantField)
+    else:
+      check pinFind(rW, tLabel("hit")).status == sxSat
+      check pinFind(rWNot, tLabel("hit")).status == sxUnsat
+      check pinFind(rZa, tLabel("hit")).status == sxSat
+      check pinFind(rZaNot, tLabel("hit")).status == sxUnsat
+      check pinFind(rZb, tLabel("hit")).status == sxSat
+      check pinFind(rZbNot, tLabel("hit")).status == sxUnsat
+      check pinFind(rXofW, tLabel("hit")).status == sxSat
+      check pinFind(rXofWNot, tLabel("hit")).status == sxUnsat
+      check pinFind(rYofW, tLabel("hit")).status == sxSat
+      check pinFind(rPad, tLabel("hit")).status == sxSat
+
+  test "an in-arm write is in the bytes another branch's field reads":
+    when defined(cpp):
+      pinDecline(rWrite, objCell, ubInactiveVariantField)
+    else:
+      check pinFind(rWrite, tLabel("hit")).status == sxSat
+      check pinFind(rWriteNot, tLabel("hit")).status == sxUnsat
+
+  test "a free object's out-of-arm field is its bytes":
+    when defined(cpp):
+      pinDecline(rParam, objCell, ubInactiveVariantField)
+    else:
+      check pinExact(rParam, objCell, domain = boundaryOf(Wd)).status == sxUnsat
+      check pinExact(rParamOk, objCell, domain = boundaryOf(Wd)).status == sxSat
+      check pinExact(rParamZ, objCell, domain = boundaryOf(Wd)).status == sxUnsat

@@ -704,6 +704,7 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
   ## and writes.
   var scratchPC: seq[Z3Bool]
   result = allocateSym(ty, "__addrCellProto", scratchPC)
+  result.mvImage = @[]   # RFC-0016 PRC-NESTVAR-f: a cell holds no image yet
   let refSort = allocRefSort(ctx, ty)
   for xi in 0 ..< ty.mvAxes.len:
     let view = mvAxisView(ty, xi)
@@ -1403,6 +1404,7 @@ proc withArmField*(v: SymVal; field: string; tags: seq[int];
   if v.kind == svTuple:
     result.fields[tupleFieldIx(v, field)] = x
   elif v.kind == svMultiVariant:
+    result.mvImage = @[]   # RFC-0016 PRC-NESTVAR-f: a slot set apart from it
     for xi in 0 ..< result.mvAxes.len:
       for t in tags:
         if result.mvAxes[xi].armFieldNames.hasKey(t):
@@ -1987,6 +1989,7 @@ proc svWithPath(sv: SymVal; path: seq[int]; v: SymVal; i = 0): SymVal =
         let k = sv.vArmFieldNames[t].find(nm)
         result.vArmFields[t][k] = svWithPath(sv.vArmFields[t][k], path, v, i + 1)
   of svMultiVariant:
+    result.mvImage = @[]   # RFC-0016 PRC-NESTVAR-f: a slot set apart from it
     if path[i] >= 0:
       result.mvPlainFields[path[i]] = svWithPath(sv.mvPlainFields[path[i]],
                                                  path, v, i + 1)

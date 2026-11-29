@@ -261,6 +261,11 @@ proc sutDiscToRange(v: int32) =
   o.k = kwb
   if o.r == 3'i32: symexTarget("hit")
 
+proc sutDiscToRangeOut(v: int32) =
+  var o = Pr(k: kwa, x: v)
+  o.k = kwb
+  if o.r == 200'i32 or o.r == -1'i32 or o.r == 10'i32: symexTarget("hit")
+
 proc sutPadRead(v: int32) =
   let o = Pd(k: kwa, x: v)
   if o.pb == 5: symexTarget("hit")
@@ -868,13 +873,24 @@ when not defined(cpp):
       check r.trusted
       check not r.errors.named(feUncheckedDiscBytes)
 
-    test "a discriminator write to a range arm (range checks on) keeps the havoc model":
-      # a range holds only its own values: foreign bytes are no value of it
-      # while the walker may assume range facts, so the new arm is the havoc
-      let r = symexFind(sutDiscToRange, tLabel("hit"))
+    test "a discriminator write to a range arm (range checks on) reads the old bytes":
+      # PRC-53 (walker 583): the range arm reads the old arm's bytes as a plain
+      # load of the base integer (native, c: a stored 3 gives `o.r == 3`, a
+      # stored 200 gives `o.r == 200`). The in-range side is exact; the
+      # out-of-range side keeps the replayed havoc, so it is never a trusted
+      # unsat (the twin below).
+      let r = pinExact(sutDiscToRange, fk, domain = sampled(
+        [3'i32, 0'i32, 9'i32, 200'i32, -1'i32]))
+      check r.status == sxSat
+      check (r.witness[0] and 0xFF) == 3
+
+    test "a range arm over out-of-range bytes is never a trusted unsat":
+      for v in [200'i32, -1'i32, 10'i32]:
+        let n = nativeRun(sutDiscToRangeOut(v))
+        check "hit" in n.hits
+      let r = symexFind(sutDiscToRangeOut, tLabel("hit"))
       checkpoint show(r.errors)
-      check r.status == sxUnknown
-      check r.errors.named(feUncheckedDiscBytes)
+      check not (r.status == sxUnsat and r.trusted)
 
 # PRC-07 slice B, zero-fill. Native, from the generated C (debug and release,
 # c and cpp alike): `var x: V`, `default(V)` and a `result` that is not

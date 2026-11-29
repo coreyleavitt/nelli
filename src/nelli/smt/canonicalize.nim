@@ -2381,7 +2381,15 @@ const renderAsChoicesVersion* = "12"
 ##   seq's. `$`, `==`, `hash`, `shrink`, `toDeque` and a Deque parameter stay declined. Verdicts change: every Deque
 ##   program, declined before.
 
-const symexWalkerVersion* = "591"
+## - RFC-0005 S8cl (591->605): `newStringUninit(n)` is modelled where the walk entered its body and declined at the
+##   `cast[ptr NimStringV2](addr result)` it stores the length through (`heUnsafeCast`, after PRC-HEAPA's `alloc0`
+##   recognition let the walk get that far; it was `feUnsupportedStmtKind` before). Its result is a fresh string of
+##   exactly `n` bytes (the same `Natural` guard and bound as `newString`), its bytes unspecified: the path is tainted
+##   `feUnsupportedOpHavoc`, so a hit is replayed natively and a byte-dependent one is not trusted, while the length
+##   alone is exact (an `sxUnsat` is sound over a fresh leaf). `isSetLen` canonicalises `;uninit` as it does `;fresh`.
+##   Verdicts change: a program calling `newStringUninit` (or `substr`'s copy of one) declined before.
+
+const symexWalkerVersion* = "605"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8650,7 +8658,8 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     let slSlot = "$" & $bindLocal(env, s.slRetName)
     "St<SL:" & slSlot & "=" & canonicalize(s.slBase, env) & "," &
       canonicalize(s.slLen, env) & ";ty=" & canonicalize(s.slTy) &
-      (if s.slFresh: ";fresh" else: "") & ">"
+      (if s.slFresh: ";fresh" else: "") &
+      (if s.slUninit: ";uninit" else: "") & ">"
   of isSeqPop:
     # N14. Distinct `SqP:` prefix; both operand NAMES are content-addressed
     # via `lookupLocal`/`bindLocal` exactly like `isIndexAssign`/`isIndex`

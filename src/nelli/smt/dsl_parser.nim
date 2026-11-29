@@ -1075,7 +1075,8 @@ proc emitStmt*(s: IRStmt): NimNode =
   of isSetLen:    # RFC-0005 S8bl (item 1)
     newCall(bindSym"mkSetLenStmt",
             newLit(s.slRetName), emitExpr(s.slBase), emitExpr(s.slLen),
-            emitIRType(s.slTy), newLit(s.slLoc), newLit(s.slFresh))
+            emitIRType(s.slTy), newLit(s.slLoc), newLit(s.slFresh),
+            newLit(s.slUninit))
   of isVariantField:
     var tagsLit = newTree(nnkBracket)
     for t in s.vfMatchingTags: tagsLit.add newLit(t)
@@ -25744,6 +25745,21 @@ proc parseNewStringExpr(n: NimNode; preamble: var seq[IRStmt];
   ## opaque call: every path through it declined. nil for any other call.
   let magic = callMagic(n)
   if n.len != 2: return nil
+  if isBuiltinNamed(n[0], ["newStringUninit"]):
+    # RFC-0005 S8cl (walker 605). `newStringUninit(len)`: a string of length
+    # exactly `len` (system.nim: the length is stored, `data[len]` is NUL),
+    # its bytes unspecified (`newStringOfCap`'s memory, never zeroed). Under
+    # ORC it is a plain proc whose body stores the length through a
+    # `cast[ptr NimStringV2](addr result)`; walking that declined at the
+    # cast, by an accident of how far the walk got. The guard on `len` is
+    # `newString`'s. A fresh string of that length, the path tainted
+    # (`feUnsupportedOpHavoc`, replay-gated): a hit that reads a byte is
+    # never trusted, one that reads the length alone is exact.
+    let lenIR = parseNewSeqLen(n[1], n[0].strVal, preamble, ctx)
+    let tmp = freshSynth(ctx, "newStrUninit")
+    preamble.add mkSetLenStmt(tmp, mkStrLit(""), lenIR, tString(),
+      siteLoc(n), fresh = true, uninit = true)
+    return mkVar(tmp)
   dispatchMagic(msNewString):
     case magic
     of "NewString", "NewStringOfCap":

@@ -10,8 +10,8 @@
 ##
 ## Every expectation below is Nim's (each "nim" test runs the SUTs natively
 ## under a capture frame and checks which labels they hit).
-from ./s8cu_helpers import named
-import std/[unittest, strutils, sets]
+from ./s8cu_helpers import named, pinFind
+import std/[unittest, strutils, sets, os]
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
@@ -40,6 +40,11 @@ template declines(fn: typed, lbl, why: string, body: untyped): untyped =
     body
 
 from ./s8cu_helpers import nativeHits
+
+# pinFind writes a record per definite verdict: keep them out of tests/.pins.
+let pinTmp = getTempDir() / ("s8cl_strings_" & $getCurrentProcessId())
+createDir(pinTmp)
+putEnv("NELLI_PIN_DIR", pinTmp)
 
 const ks = [-3, 0, 1, 2, 3, 4, 5, 7]
 
@@ -105,22 +110,74 @@ proc sutOpaqueView(k: int) =
   if r == 'a' and k == 3: symexTarget("bu")
 
 proc sutUninit(k: int) =
-  ## Its bytes are unspecified: never read as modelled.
+  ## Its length is exact, its bytes unspecified: a hit on the length alone is
+  ## exact, one on a byte is never trusted.
   let s = newStringUninit(2)
   if s.len == 2 and k == 3: symexTarget("ui")
+  if s.len != 2 and k == 3: symexTarget("ui_dead")
+
+proc sutUninitByte(k: int) =
+  ## 'q' is not what the allocation holds natively, and nothing says it is
+  ## not: the model's fresh byte may be 'q', the replay is what decides.
+  let s = newStringUninit(2)
+  if s.len == 2 and s[0] == 'q' and k == 3: symexTarget("ub")
+
+proc sutUninitSym(k: int) =
+  ## A symbolic length: `Natural`'s check, then exactly that many bytes.
+  var hit = false
+  if k < 100:
+    try:
+      let s = newStringUninit(k)
+      if s.len == 3: symexTarget("us")
+      if s.len != k: symexTarget("us_dead")
+    except RangeDefect:
+      hit = true
+  if hit and k == -3: symexTarget("ur")
+  if hit and k >= 0: symexTarget("ur_dead")
+
+proc sutUninitSubstr(k: int) =
+  ## `substr` copies through `newStringUninit`: the length is `last - first + 1`.
+  let s = "abcdef"
+  let t = s.substr(1, 3)
+  if t.len == 3 and k == 3: symexTarget("ss")
+  if t.len != 3 and k == 3: symexTarget("ss_dead")
+
+proc sutSeqUninitialized(k: int) =
+  ## The other stdlib body that stores a length through a cast of `addr
+  ## result` (`newSeqImpl`'s twin); PRC-HEAPA's `alloc0` recognition must not
+  ## let a walk into it.
+  {.push warning[Deprecated]: off.}
+  let s = newSeqUninitialized[int](3)
+  {.pop.}
+  if s.len == 3 and k == 3: symexTarget("su")
+
+proc sutCStrArr(k: int) =
+  ## `alloc0` behind a cast in a stdlib body (`allocCStringArray`).
+  let a = allocCStringArray(["ab", "c"])
+  if a != nil and k == 3: symexTarget("ca")
+  deallocCStringArray(a)
 
 suite "S8cl (4): newString is fresh memory":
   test "nim":
     let h = nativeHits(sutZeroed, ks) + nativeHits(sutWrite, ks) +
             nativeHits(sutLength, ks) + nativeHits(sutCap, ks) +
             nativeHits(sutFreshView, ks) + nativeHits(sutOpaqueView, ks) +
-            nativeHits(sutUninit, ks)
+            nativeHits(sutUninit, ks) + nativeHits(sutUninitByte, ks) +
+            nativeHits(sutUninitSym, ks) + nativeHits(sutUninitSubstr, ks)
     for l in ["nz", "nw", "nl", "nr", "nc", "bf"]:
       checkpoint l
       check l in h
       check (l & "_dead") notin h
     check "bu" in h
     check "ui" in h
+    check "ui_dead" notin h
+    check "ub" notin h
+    for l in ["us", "ur", "ss"]:
+      checkpoint l
+      check l in h
+    for l in ["us_dead", "ur_dead", "ss_dead"]:
+      checkpoint l
+      check l notin h
 
   test "its bytes and its writes":
     clean(sutZeroed, "nz", sxSat)
@@ -153,11 +210,49 @@ suite "S8cl (4): newString is fresh memory":
       check r.status == sxUnknown
       check r.errors.named(feOpaqueCallUnmodelled)
       check r.errors.named(feUnsupportedOp)
-    let u = symexFind(sutUninit, tLabel("ui"))
-    checkpoint $u.status & " " & show(u.errors)
-    check u.status == sxUnknown
-    check u.errors.named(feUnsupportedStmtKind)
+
+  test "newStringUninit: the length is exact, a byte is never trusted":
+    # judged natively: pinFind reproduces a definite verdict and records it
+    let hit = pinFind(sutUninit, tLabel("ui"))
+    checkpoint $hit.status & " " & show(hit.errors)
+    check hit.status == sxSat
+    let dead = pinFind(sutUninit, tLabel("ui_dead"))
+    checkpoint $dead.status & " " & show(dead.errors)
+    check dead.status == sxUnsat
+    let sym = pinFind(sutUninitSym, tLabel("us"))
+    checkpoint $sym.status & " " & show(sym.errors)
+    check sym.status == sxSat
+    let symDead = pinFind(sutUninitSym, tLabel("us_dead"))
+    checkpoint $symDead.status & " " & show(symDead.errors)
+    check symDead.status == sxUnsat
+    let rng = pinFind(sutUninitSym, tLabel("ur"))
+    checkpoint $rng.status & " " & show(rng.errors)
+    check rng.status == sxSat
+    let rngDead = pinFind(sutUninitSym, tLabel("ur_dead"))
+    checkpoint $rngDead.status & " " & show(rngDead.errors)
+    check rngDead.status == sxUnsat
+    let sub = pinFind(sutUninitSubstr, tLabel("ss"))
+    checkpoint $sub.status & " " & show(sub.errors)
+    check sub.status == sxSat
+    let subDead = pinFind(sutUninitSubstr, tLabel("ss_dead"))
+    checkpoint $subDead.status & " " & show(subDead.errors)
+    check subDead.status == sxUnsat
+    # a byte read: natively unreachable, so neither sxSat nor sxUnsat
+    let b = symexFind(sutUninitByte, tLabel("ub"))
+    checkpoint $b.status & " " & show(b.errors)
+    check b.status == sxUnknown
+    check b.errors.named(feUnsupportedOpHavoc)
+
+  test "the other stdlib alloc0 / length-cast bodies stay declined by name":
+    for r in [symexFind(sutSeqUninitialized, tLabel("su")),
+              symexFind(sutCStrArr, tLabel("ca"))]:
+      checkpoint $r.status & " " & show(r.errors)
+      check r.status == sxUnknown
+      check r.errors.named(feUnadmitted)
 
 suite "S8cl: walker version":
   test "symexWalkerVersion >= 248":
     check parseInt(symexWalkerVersion) >= 248
+
+  test "symexWalkerVersion >= 605 (newStringUninit is modelled)":
+    check parseInt(symexWalkerVersion) >= 605

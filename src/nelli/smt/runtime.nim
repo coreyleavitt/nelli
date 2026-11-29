@@ -1857,6 +1857,23 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       let newLen = toZ3Int(lenSV0)
       let oldLen = len(baseSV.str)
       let grows = newLen > oldLen
+      if stmt.slUninit:
+        # RFC-0005 S8cl (walker 605): `newStringUninit`. A fresh leaf of
+        # exactly `newLen` bytes, no content fact (Nim leaves the bytes
+        # unspecified), the path tainted: a witness is replayed, and a hit
+        # on a byte is not trusted. `newLen` is not negative (the parser's
+        # `Natural` guard forked that).
+        var leafU: seq[Z3Bool]
+        var rU = allocateSym(tString(),
+          freshDegradeName("__newStrUninit"), leafU)
+        rU.strBuf = sbOwned
+        env2[stmt.slRetName] = rU
+        let d = w.degrade(feUnsupportedOpHavoc,
+          "`newStringUninit` bytes are unspecified: a result that depends on " &
+          "one is not reproduced -- path degraded to sxUnknown")
+        survivors.add forkPathTainted(p, p.pc & leafU &
+          @[len(rU.str) == newLen], env2, d)
+        continue
       # RFC-0016 PRC-STRLIB-f (W-41f). A literal cut to a numeral length
       # inside it (`newStringOfCap`'s `""` at 0, which every `fmt` text
       # starts from) is the literal prefix itself: one path, no leaf. With

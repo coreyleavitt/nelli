@@ -2374,14 +2374,14 @@ const renderAsChoicesVersion* = "12"
 ##   other side, which Z3 did not return from (killed at 240 s to 300 s on c). Verdicts change: that shape is exact
 ##   in under a second; no key bytes change.
 
-## - RFC-0016 PRC-42c (590->603): `deques.Deque[T]` is the seq of its elements front to back (`seqDeque` on `itSeq`, key
+## - RFC-0016 PRC-42c (590->591, renumbered from 603 at landing): `deques.Deque[T]` is the seq of its elements front to back (`seqDeque` on `itSeq`, key
 ##   `Ty<Sq:..:deque>`; a plain seq's key is unchanged). `addLast` is an add, `addFirst` an insert at 0, `popFirst` reads
 ##   index 0 and removes it, `popLast` is a pop, `peekFirst`/`peekLast` read the ends, `[]` raises RangeDefect for a
 ##   negative index (`Natural`) and IndexDefect past the end, `[]=`, `clear`, `len`, `contains` and a `for` are the
 ##   seq's. `$`, `==`, `hash`, `shrink`, `toDeque` and a Deque parameter stay declined. Verdicts change: every Deque
 ##   program, declined before.
 
-const symexWalkerVersion* = "603"
+const symexWalkerVersion* = "591"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

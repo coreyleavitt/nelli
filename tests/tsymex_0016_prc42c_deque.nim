@@ -273,7 +273,7 @@ proc x5(d: Deque[int]) =
 
 suite "PRC-42c: Deque":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 603
+    check parseInt(symexWalkerVersion) >= 591
 
   test "addFirst and addLast order, index, len":
     check pinFind(d1, tLabel("hit")).status == sxSat

@@ -109,13 +109,11 @@ suite "INT-82: a fresh allocation is never a caller's ref":
   test "a seq parameter's element is not a node the SUT constructs":
     check pinFind(seqElemEqFresh, tLabel("hit")).status == sxUnsat
 
-  test "a global ref read before any write is declined, not answered":
-    # A module-level ref's entry value is not modelled (no false sxSat to
-    # fix): the read declines. Were it modelled, `entryValueOf` notes it as
-    # entry state and this becomes the sxUnsat the others are.
-    let r = pinFind(globalEqFresh, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == feGlobalReadUnmodelled)
+  test "a global ref read before any write is not a node the SUT constructs":
+    # RFC-0016 PRC-15b: a module-level ref's entry value is modelled
+    # (`entryValueOf` notes it as entry state), so this is the sxUnsat the
+    # others are; it was a decline (`feGlobalReadUnmodelled`) before.
+    check pinFind(globalEqFresh, tLabel("hit")).status == sxUnsat
 
   test "an object of new and one of a constructor are two objects":
     check pinFind(newEqCtor, tLabel("hit")).status == sxUnsat

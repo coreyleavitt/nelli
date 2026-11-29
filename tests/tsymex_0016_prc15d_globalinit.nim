@@ -4,8 +4,8 @@
 ## `var` may have been written by other code before the property runs, so its
 ## entry value is free whatever it was initialised to, and the witness sets it
 ## (PRC-15c). `nil` is a literal, so `let g: ref P = nil` holds nil exactly;
-## `let g = new(P)` is one value per run, unknown, so it stays free (a
-## named `feGlobalHavoc` decline: the replay cannot set a `let`).
+## `let g = new(P)` is a computed initialiser, so its cell is unknown, but
+## the binding is never nil (PRC-15e; `tsymex_0016_prc15e_letnew`).
 import std/[unittest, strutils, sequtils]
 import nelli
 import nelli/symex
@@ -101,11 +101,9 @@ suite "PRC-15d: a ref/ptr global with an initialiser":
     unsat(ln2)
     sat(lp1)
     unsat(lp2)
-  test "let = new(P) is computed: free, a named decline":
-    let r = symexFind(lw2, tLabel("hit"), pinSettingsConst)
-    check not r.trusted
-    check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == feGlobalHavoc)
+  test "let = new(P): never nil (PRC-15e)":
+    unsat(lw2)
+    sat(lw1)
   test "var with an initialiser is free: the witness sets it":
     sat(vn1)
     sat(vn2)

@@ -31397,6 +31397,7 @@ proc collectGlobals(ctx: ParseCtx): seq[IRGlobal] =
   for g in seenModuleGlobals():
     let ty = classifyType(g.getTypeInst).ty
     var init: IRExpr = nil
+    var nonNil = false
     if g.symKind == nskLet and
        ty.kind in {itInt, itBool, itFloat32, itFloat64, itString}:
       let impl = g.getImpl
@@ -31417,7 +31418,9 @@ proc collectGlobals(ctx: ParseCtx): seq[IRGlobal] =
         while v.kind in {nnkHiddenStdConv, nnkConv} and v.len == 2:
           v = v[1]
         if v.kind == nnkNilLit: init = mkNil(ty)
-    result.add mkIRGlobal(globalIRName(g), ty, g.symKind == nskVar, init)
+        elif isAllocInit(v): nonNil = true
+    result.add mkIRGlobal(globalIRName(g), ty, g.symKind == nskVar, init,
+                          nonNil)
 
 proc emitGlobals(gs: seq[IRGlobal]): NimNode =
   ## RFC-0005 S8as.
@@ -31425,7 +31428,8 @@ proc emitGlobals(gs: seq[IRGlobal]): NimNode =
   for g in gs:
     lit.add newCall(bindSym"mkIRGlobal", newLit(g.name), emitIRType(g.ty),
                     newLit(g.isVar),
-                    (if g.init == nil: newNilLit() else: emitExpr(g.init)))
+                    (if g.init == nil: newNilLit() else: emitExpr(g.init)),
+                    newLit(g.nonNil))
   if gs.len == 0:
     return newCall(newTree(nnkBracketExpr, ident"newSeq", bindSym"IRGlobal"))
   prefix(lit, "@")

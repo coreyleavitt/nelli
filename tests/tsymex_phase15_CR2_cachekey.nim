@@ -1712,7 +1712,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## byte layout, one union per part. No key bytes change.
     ## RFC-0016 W-40d (599->600): a closure iterator passed to a proc that
     ## calls it, and an alias of one, share the one state (`__gl:` cells).
-    check symexWalkerVersion == "600"
+    ## RFC-0016 PRC-15e (600->614): a `let` ref/ptr global bound to an
+    ## allocation is never nil. Key bytes change (`gl=` carries `!nn`) only
+    ## for a program with one.
+    check symexWalkerVersion == "614"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

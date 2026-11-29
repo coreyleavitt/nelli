@@ -86,7 +86,7 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                         child: ChildWitness = ChildWitness();
                         hoist: NimNode = nil;
                         callee: NimNode = nil;
-                        entry: seq[tuple[g: NimNode; idx: int]] = @[]): NimNode =
+                        entry: seq[tuple[g: NimNode; idx: int; fixed: bool]] = @[]): NimNode =
   ## RFC-0005 S2: the macro-time half of `replayWitness`, spliced by S10 into
   ## the entry macros' shared replay emitter (`emitRunSymexReplayed`). Emits
   ## an expression of type `PendingReplay`: the replay started, not waited
@@ -156,11 +156,18 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                                  newAssignment(boundId, newLit(true)),
                                  params, globals)
     var setEntry = newStmtList()
-    for (g, k) in entry:
+    for (g, k, fixed) in entry:
       let pos = newLit(k)
-      setEntry.add quote do:
-        when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
-          if `childWitId`[`pos`][0]: `g` = `childWitId`[`pos`][1]
+      if fixed:
+        # RFC-0016 PRC-15e: a `let` cannot be assigned; its cell's fields can.
+        setEntry.add quote do:
+          when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
+            if `childWitId`[`pos`][0] and not `childWitId`[`pos`][1].isNil:
+              `g`[] = `childWitId`[`pos`][1][]
+      else:
+        setEntry.add quote do:
+          when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
+            if `childWitId`[`pos`][0]: `g` = `childWitId`[`pos`][1]
     result = quote do:
       var `escId`: ref Exception = nil
       var `boundId` = false

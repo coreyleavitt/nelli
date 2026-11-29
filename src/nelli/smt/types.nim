@@ -2073,6 +2073,11 @@ type
                        ## a `var` (other code may have written it) and for
                        ## a `let` with any other initialiser (one value per
                        ## run, unknown): the entry value is then free.
+    nonNil*: bool      ## RFC-0016 PRC-15e. A `let` `ref`/`ptr` initialised by
+                       ## an allocation (`new(P)`, `P(a: 3)`, `create(P)`):
+                       ## the binding is immutable and module init made it
+                       ## point at one cell, so it is never nil; the cell's
+                       ## fields stay free (code may have written them).
     hiddenRoute*: string
                        ## RFC-0005 S8cs. Why a store the walk does not see may
                        ## reach this global (`symexGlobalRoutes`); "" when
@@ -4807,9 +4812,9 @@ proc entryGlobalParamName*(irName: string): string =
       result.add "0123456789abcdef"[ord(c) and 15]
 
 proc mkIRGlobal*(name: string, ty: IRType, isVar: bool,
-                 init: IRExpr): IRGlobal =
+                 init: IRExpr, nonNil = false): IRGlobal =
   ## RFC-0005 S8as. See `IRGlobal`.
-  IRGlobal(name: name, ty: ty, isVar: isVar, init: init)
+  IRGlobal(name: name, ty: ty, isVar: isVar, init: init, nonNil: nonNil)
 
 const
   routeAnyStore* = "!routeAnyStore"

@@ -327,3 +327,30 @@ proc scopedRepr*(n: NimNode): string =
     if i > 0: result.add ","
     result.add scopedRepr(c)
   result.add ")"
+
+proc isAllocInit*(v: NimNode): bool =
+  ## RFC-0016 PRC-15e. `v`, the initialiser of a `let` `ref`/`ptr`, always
+  ## yields a live cell: system's `new(T)` / `new T` / `create(T)`, or an
+  ## object constructor of the ref type. Anything else (a call the walker
+  ## cannot see into) may return nil.
+  var v = v
+  while v.kind in {nnkHiddenStdConv, nnkConv} and v.len == 2: v = v[1]
+  case v.kind
+  of nnkObjConstr: true
+  of nnkCall, nnkCommand:
+    # The symbol's own node carries the use site's position, so the callee
+    # is identified by its owner module: system's `new`, memalloc's `create`.
+    v.len >= 2 and v[0].kind == nnkSym and
+      macros.strVal(v[0]) in ["new", "create"] and
+      (let o = owner(v[0]);
+       o.kind == nnkSym and symKind(o) == nskModule and
+         macros.strVal(o) in ["system", "memalloc"])
+  else: false  # k2: fail-closed: false: the global's entry value stays free (it may be nil), as before PRC-15e
+
+proc letAllocGlobal*(g: NimNode): bool =
+  ## RFC-0016 PRC-15e. `g` is a module-level `let` whose initialiser
+  ## allocates (`isAllocInit`): one cell, made by module init, that the
+  ## binding never leaves.
+  if g.kind != nnkSym or symKind(g) != nskLet: return false
+  let impl = g.getImpl
+  impl.kind == nnkIdentDefs and impl.len >= 3 and isAllocInit(impl[^1])

@@ -5088,6 +5088,13 @@ proc entryValueOf*(name: string): SymVal =
     globalEntryVals[name] =
       allocateSym(g.ty, "__glEntry_" & displayName(name), facts)
     for f in facts: globalEntryFacts.add f
+    if g.nonNil and globalEntryVals[name].kind in {svRef, svPtr}:
+      # RFC-0016 PRC-15e. A `let g = new(P)`: the binding holds the one cell
+      # module init allocated, never nil. Its fields stay free.
+      let sv = globalEntryVals[name]
+      let addrAst = (if sv.kind == svRef: sv.refAst else: sv.ptrAst)
+      globalEntryFacts.add(not wrap[Z3Bool](ctx,
+        checkedEq(ctx, addrAst.raw, refNilAst(sv).raw)))
     block:   # RFC-0016 INT-82: a global's entry value is entry state
       var acc: seq[RawZ3Ast]
       svAsts(globalEntryVals[name], acc)

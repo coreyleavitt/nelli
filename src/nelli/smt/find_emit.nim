@@ -61,14 +61,27 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
       let g = e.g
       let pos = newLit(parsed.params.len + i)
       let old = genSym(nskVar, "entryOld")
-      olds.add newVarStmt(old, newCall(ident"default",
-        newCall(ident"typeof", g)))
-      sets.add quote do:
-        `old` = `g`
-        when typeof(`extId`[`pos`][1]) is typeof(`g`):
-          if `extId`[`pos`][0]: `g` = `extId`[`pos`][1]
-      restores.add quote do:
-        `g` = `old`
+      if e.fixed:
+        # RFC-0016 PRC-15e: a `let` ref is never rebound; the witness cell's
+        # fields are written through it and put back.
+        olds.add newVarStmt(old, newCall(ident"default",
+          newCall(ident"typeof", newTree(nnkBracketExpr, g))))
+        sets.add quote do:
+          `old` = `g`[]
+          when typeof(`extId`[`pos`][1]) is typeof(`g`):
+            if `extId`[`pos`][0] and not `extId`[`pos`][1].isNil:
+              `g`[] = `extId`[`pos`][1][]
+        restores.add quote do:
+          `g`[] = `old`
+      else:
+        olds.add newVarStmt(old, newCall(ident"default",
+          newCall(ident"typeof", g)))
+        sets.add quote do:
+          `old` = `g`
+          when typeof(`extId`[`pos`][1]) is typeof(`g`):
+            if `extId`[`pos`][0]: `g` = `extId`[`pos`][1]
+        restores.add quote do:
+          `g` = `old`
     let applyId = genSym(nskLet, "entryApplyP")
     let restoreId = genSym(nskLet, "entryRestoreP")
     entryApplyExpr = quote do:

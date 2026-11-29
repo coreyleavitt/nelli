@@ -922,11 +922,22 @@ pins = ["tsymex_0016_prc_call7", "tsymex_0016_prc_call6"]
 id = "PRC-52d"
 table = "5.2c"
 title = "A `var`-returning closure call whose captured local is handed by address (`bump(f())`), and a proc value holding lambdas with routines"
-state = "open"
-note = "split from PRC-52c (walker 566). Two declines by name remain, never a wrong verdict. (1) `bump(f())` / `bump(f(o))` where `f` is a closure returning a `var` of a captured local: `ceCaptureByRefUnmodelled` (the closure's env write and the frame's write to the local in one statement are not ordered by the walk); `inc(f())` and `f() = v` are exact. Needs the env-write ordering the by-ref capture model lacks. (2) A `var` proc value assigned several lambdas, or a lambda and a routine: `splitVarProcStmt` splits on routines only, so it declines (`varProcValueWhy`); a closure compares by its site, so an arm per lambda is possible once the lambda body shape is read per arm. Native probe first; cpp cannot build these programs."
+state = "closed"
+note = "closed on `wip/w5-call8` (walker 573, PRC-CALL part 8) on c and cpp. (1) A statement through a local proc value that may hold several lambdas, or lambdas and routines, is split by the one held: `procValueTargets` already read the set, `splitVarProcStmt` now adds an arm per lambda (`if f == <lambda>:`, the call read as that lambda's, `varProcArmLam`); a lambda keeps the site it was first parsed under when a split compares against it (`lamSites`), so the comparison is by site. (2) `bump(f())` over a captured local: natively the lifted local IS the closure's env cell, so the callee's parameter is the cell and its copy-out lands in both; the reconcile's by-address clash is real only while a closure can run inside the callee. A `var` actual that is a local of the caller, handed to a top-level routine whose body and callees call through no proc value (`calleeRunsNoClosure`), is no longer a guarded root, so it is exact; a callee that takes a closure to run still declines (`ceCaptureByRefUnmodelled`). (3) cpp, INT-95: a proc value declared with a WRITTEN proc type returning `var` (`var f: OF = fx`) is declined on the cpp build by name; an unannotated one (`var f = fx`, `var f = proc ...`) is exact on both. The remainder is PRC-52e."
+evidence = "red (walker 566): every multi-lambda shape `sxUnknown` (the miss arm, or `feUnsupportedOp` `varProcValueWhy`) and `bump(f())` `ceCaptureByRefUnmodelled`; green on c and cpp, each definite verdict `pinFind` against the compiled run (tests/tsymex_0016_prc_call8.nim): two and three lambdas over captured locals and a field, a lambda and a routine, a nil then a lambda, `bump(f())` twice and over a field, a write through the local between; the unannotated routine spellings on cpp. `tsymex_0016_prc_call7` `c3` moved from `pinDecline` to exact."
 source = "PRC-52c"
 cells = []
-pins = ["tsymex_0016_prc_call7"]
+pins = ["tsymex_0016_prc_call8", "tsymex_0016_prc_call7"]
+
+[[row]]
+id = "PRC-52e"
+table = "5.2c"
+title = "A proc value that is a parameter, returning `var T`: the routines its callers pass"
+state = "open"
+note = "split from PRC-52d (walker 573). A call through a proc-typed PARAMETER (`proc viaParam(f: OF; a: int) = ... f(o) = a`) declines by name (`feUnsupportedOp`, \"a proc value that is a parameter\"): the location depends on the actual of each caller, and the routine is walked once. Exact needs either the routines the call sites in scope pass (a specialisation of the callee per actual routine, as a `var`-actual does) or a split over the proc value's runtime site (`f == r`) with the set read off every caller of the routine; neither exists. On cpp a parameter's type is written, so INT-95 declines it there regardless."
+source = "PRC-52d"
+cells = []
+pins = ["tsymex_0016_prc_call8"]
 
 [[row]]
 id = "PRC-37"
@@ -3641,3 +3652,14 @@ source = "INV-1 (PRC-04); K10d"
 evidence = "the two producing sites were listed in `tests/0016-allowlist/declines.txt` under the closed W-64 until this row named the cell (an open row naming the cell homes them: the census fails a `declines.txt` line it makes redundant)"
 home = "nim-z3 (raise `Z3Error` at context creation), K10d"
 cells = ["errorkind:ekZ3Error"]
+
+[[row]]
+id = "INT-95"
+table = "5.8c"
+title = "Nim cpp: a call through a proc value of a WRITTEN proc type returning `var T` does not compile, or drops the write (upstream Nim issue candidate; PRC-52d part 0)"
+class = "upstream defect, no nelli verdict; the walker declines the shape on cpp"
+state = "open"
+note = "not filed. Reproducer (nim cpp, 2.2.10 with patches 0001-0008, none touches it): `type O = object\n  x: int\n  OF = proc (o: var O): var int\nproc fx(o: var O): var int = o.x\nproc main() =\n  var f: OF = fx\n  var o = O()\n  f(o) = 5\n  echo o\nmain()` fails in g++ (`NI& T5_;` then `T5_ = (NI&)0;`, `invalid cast of a prvalue expression of type 'int' to type 'NI&'`, 'declared as reference but not initialized'). With `{.nimcall.}` on the type it compiles and prints `(x: 0)`, c prints `(x: 5)`: the generated typedef is `N_NIMCALL_PTR(NI&, ...)` for the written type while every routine and lambda is declared `NI*` (`auto T4_ = f_1(...)` then `T4_ = 5` writes a copy). A proc value whose type is the routine's own (`var f = fx`) or a lambda's, and a direct call, are fine. Also hit by a parameter `f: proc (o: var O): var int` and a value returned as `OF`."
+source = "PRC-52d part 0"
+evidence = "probes in the PRC-52d session: r1, r4, e4-e6, g2, g3, g5, g7, g8 fail to compile on cpp; g4 (nimcall, a parameter) and the nimcall local compile and lose the write; g1, g6, e3 (unannotated) are right on both."
+cells = []

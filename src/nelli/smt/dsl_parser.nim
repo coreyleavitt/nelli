@@ -12144,6 +12144,59 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
       sc.elemWrite = true
   for i in 0 ..< n.len: scanGlobalAlias(n[i], g, n, i, sc, depth)
 
+proc formalReadInPlace(n, f: NimNode; anc: var seq[tuple[n: NimNode; i: int]]): bool =
+  ## RFC-0016 SND-12. Every use of the by-value seq formal `f` in `n` reads the
+  ## memory where it stands, so spelling it as the global (`substGlobalFormal`)
+  ## keeps Nim's meaning. A use is climbed through the path it heads (`f[i]`,
+  ## `.x`, a hidden conversion, a statement-list value's tail) until the value
+  ## is copied (`typeCopiedByValue`: an `int` element is read there), or to
+  ## the node holding it, which must be a call's actual, a `for`'s iterable
+  ## (Nim's `items` yields views into the payload, and the global's own
+  ## `for` decline reads the body's writes), or the routine's result (Nim
+  ## copies the seq into `result`). Anything else may hold the payload: a
+  ## `let c = s` or `var c = s` is a cursor natively when cursor inference
+  ## proves the FORMAL unwritten (probed, orc, c: `c[0]` reads the global's
+  ## later element write), and spelled as the global the walk copies it, a
+  ## trusted wrong `sxUnsat`. The address, a constructor and an assignment
+  ## to another location are not followed either. `anc` holds the
+  ## ancestors of `n` with each one's child index on the way down.
+  if n.kind == nnkSym:
+    if not containsSym(@[f], n): return true
+    var k = anc.high
+    var cur = n
+    while k >= 0:
+      let p = anc[k].n
+      let i = anc[k].i
+      if p.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv, nnkPar} or
+         p.kind in {nnkStmtListExpr, nnkStmtList} and i == p.len - 1 or
+         p.kind in {nnkBracketExpr, nnkDotExpr, nnkCheckedFieldExpr} and
+         i == 0:
+        cur = p
+        dec k
+        if p.kind in {nnkBracketExpr, nnkDotExpr, nnkCheckedFieldExpr} and
+           cur.typeKind != ntyNone and typeCopiedByValue(cur.getTypeInst) and
+           not typeHoldsRef(cur.getTypeInst):
+          return true
+        continue
+      break
+    # The body's own value: the routine's result.
+    if k < 0: return true
+    let p = anc[k].n
+    let i = anc[k].i
+    if p.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkHiddenCallConv}:
+      return i > 0 and p[0].kind == nnkSym and
+             p[0].strVal notin ["addr", "unsafeAddr"]
+    if p.kind == nnkForStmt: return i == p.len - 2
+    if p.kind in {nnkAsgn, nnkFastAsgn}:
+      return i == 1 and p[0].kind == nnkSym and symKind(p[0]) == nskResult
+    return p.kind == nnkReturnStmt
+  for i in 0 ..< n.len:
+    anc.add (n: n, i: i)
+    let ok = formalReadInPlace(n[i], f, anc)
+    discard anc.pop
+    if not ok: return false
+  true
+
 proc globalAliasBinds(impl, callSite: NimNode): seq[tuple[formal, global: NimNode; k: int]] =
   ## RFC-0016 PRC-05c. The by-value formals of `impl` at which `callSite`
   ## passes a module-level seq the callee (with what it calls) also reaches by
@@ -12177,6 +12230,12 @@ proc globalAliasBinds(impl, callSite: NimNode): seq[tuple[formal, global: NimNod
       scanGlobalAlias(impl[6], a, nil, 0, sc, 0)
       if sc.bad or not sc.elemWrite: continue
       # The formal itself must be only read: a by-value parameter is.
+      # RFC-0016 SND-12: and read where it stands, never held past the
+      # global's element write (`formalReadInPlace`): a `let c = s` the walk
+      # would copy was a trusted wrong `sxUnsat`.
+      let fb = formalInBody(impl, d[m])
+      var anc: seq[tuple[n: NimNode; i: int]]
+      if fb.isNil or not formalReadInPlace(impl[6], fb, anc): continue
       result.add (formal: d[m], global: a, k: pos - 1)
 
 proc substGlobalFormal(n, f, g: NimNode): NimNode =

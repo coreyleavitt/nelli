@@ -2331,7 +2331,14 @@ const renderAsChoicesVersion* = "12"
 ##   the stored value and the key is deleted, and the bool is `hasKey`. With a live view the slot after the change
 ##   depends on the hashes, so those forms stay declined (PRC-05n). Verdicts change: the plain forms, declined before.
 
-const symexWalkerVersion* = "584"
+## - RFC-0016 SND-12 (584->595, the control loop renumbers): a soundness regression of PRC-05c the integration
+##   gate found. A `#galias` callee is specialised only when its by-value seq formal is read where it stands
+##   (`formalReadInPlace`: an element of a copied type, a call's actual, a `for`'s iterable, the result). A
+##   `let c = s` or `var c = s` is a cursor natively when cursor inference proves the formal unwritten, and
+##   spelled as the global the walk copied it: a trusted wrong `sxUnsat`. Verdicts change: those shapes, and an
+##   element owning memory held the same way, decline again ("reaches by name"); no key bytes change.
+
+const symexWalkerVersion* = "595"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

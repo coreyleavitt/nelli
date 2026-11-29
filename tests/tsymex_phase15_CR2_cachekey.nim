@@ -1674,7 +1674,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## they are a value of it. No key bytes change.
     ## RFC-0016 PRC-05k (583->584): `clear` and `pop` of a Table, no view.
     ## No key bytes change.
-    check symexWalkerVersion == "584"
+    ## RFC-0016 SND-12 (584->595): a `#galias` callee whose by-value seq
+    ## formal is held past the global's element write (`let c = s`) is not
+    ## specialised; the call declines again. No key bytes change.
+    check symexWalkerVersion == "595"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

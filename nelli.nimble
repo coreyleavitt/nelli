@@ -2107,6 +2107,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc05k_clearpop",
             "tsymex_0016_prc05_cg",
             "tsymex_0016_prc05_g",
+            # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.
+            "tsymex_0016_snd12_galias_cursor",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.
             "tsymex_0016_alias_var",
             # RFC-0016 NEGZERO (W-37b): the sign of a float zero across a call.

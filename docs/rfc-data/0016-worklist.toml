@@ -3099,13 +3099,27 @@ cells = ["errorkind:ceCaptureByRefUnmodelled"]
 id = "HRV-81"
 table = "5.9"
 title = "Slice assignment `s[a..b] = v`, `countup/countdown(step)`, `set[T]` union and intersection, `case s: string`, `for c in s` over a free string, `varargs`, and `s[i] in set[char]` (`seUnsupportedSetCharInterop`, 9 sites); the `nnkCurly` set literal in strutils routing"
-state = "open"
-note = ""
-source = "E-reconcile.md HRV-81"
+state = "closed"
+note = "closed on `wip/w5-hrv81` (walker 603, no walker change): re-verified at head, every item the harvest named is exact except three, which moved to HRV-81b. Exact (c, `pinFind` against the compiled run): `s[i] in {'a'..'c'}` and a char in a set literal or `Digits`/`Whitespace` (`isConstSetElem` arm of the set-literal membership, S8bi/S8bq; the 9 `seUnsupportedSetCharInterop` sites now decline only a `HashSet` of an element type with no backed cell, `HashSet[float]`), set `+` `*` `-` over char and int sets, `countup`/`countdown` with a literal step (W3-z P15), `case s: string`, a string slice assignment in range and a seq slice assignment (PRC-STDROWS 532, W-36c 585; only the out-of-range splice declines, a diagnostic on a path never walked), and a set literal as a `chars` argument (`strip`, `contains`, `count`)."
 home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-81, 59; closure unverified for several (the P16 handoff says shipped)."
-cells = ["errorkind:seUnsupportedSetCharInterop"]
+source = "E-reconcile.md HRV-81"
+evidence = "re-probed at 2414faf0 (walker 603), c: the exact ones are `sxSat`/`sxUnsat` against the compiled run in `tests/tsymex_0016_hrv81_shapes.nim` (c and cpp), each with a refuting twin where the shape has an unreachable form. The decline pins of that file are HRV-81b's evidence."
+moves = "s[i] in set[char], set union/intersection/difference, countup/countdown step, case over a string, slice assignment, a set literal in strutils routing"
 aliases = ["HRV-59"]
+pins = ["tsymex_0016_hrv81_shapes"]
+
+[[row]]
+id = "HRV-81b"
+table = "5.9"
+title = "the remainder of HRV-81: `for c in s` over a free string (`seByteIterUnsupported`), a `varargs` parameter or call, `find`/`rfind` with a set needle, a `HashSet` of an unbacked element type"
+state = "open"
+note = "open: split from HRV-81. (1) `for c in s` over a symbolic-length string needs an unbounded unroll (ADR-0006); the index loop `for i in 0 ..< s.len` is exact. (2) `varargs[T]` has no IR: a parameter is `feUnsupportedParamType`, a call to a routine taking one is `feUnsupportedStmtKind` (`itUninterp` container). (3) `find`/`rfind` with a `set[char]` needle lowers the needle to a set value, which `needleAsStr` refuses (`seUnsupportedStringOp`); a model is the first (last) index whose byte is a member, an axiomatised fresh int as `lowerIndexSplit` does for a char needle. (4) `HashSet[float]` and other unbacked element types keep `seUnsupportedSetCharInterop`."
+home = "W5"
+source = "HRV-81"
+evidence = "probed at 2414faf0 (walker 603), c: `tsymex_0016_hrv81_shapes` pins `e1`/`e3` (`seByteIterUnsupported`), `g1`/`g3`, `h3`/`h6`/`i2` (`seUnsupportedStringOp`) and a `HashSet[float]` field (`seUnsupportedSetCharInterop`), each `sxUnknown` with the named kind."
+moves = "for-in over a free string, varargs, find/rfind with a set needle"
+cells = ["errorkind:seUnsupportedSetCharInterop", "errorkind:seByteIterUnsupported"]
+pins = ["tsymex_0016_hrv81_shapes"]
 
 [[row]]
 id = "HRV-73"

@@ -2015,12 +2015,15 @@ cells = []
 [[row]]
 id = "INT-18"
 table = "5.8a"
-title = "Probe p7 (sort N3) now declines (sxUnknown) where `main` decides correctly (sxSat; native hits at k=3). A precision loss on this SUT, not a soundness one. Its old rc=139 did not recur in 450 runs per tree (c, cpp, ASan)"
+title = "S8cb probe p7 (an explicit user `=dup` call, then a read of the copy; the row was mistitled \"sort N3\") declined (`sxUnknown`) on `8177eb27` where `main` decides it (`sxSat`). A precision loss on this SUT, not a soundness one. Its old rc=139 did not recur in 450 runs per tree (c, cpp, ASan)"
 class = "precision"
-state = "open"
-note = ""
+state = "closed"
+note = "`sxSat`, replay-confirmed, at walker 597 (c and cpp); no walker change. Pinned with sat, never-UNSAT and unsat twins in `tests/tsymex_0016_int18_sortn3.nim`."
 source = "pre-tag probes on `8177eb27`"
+evidence = "the probe (`sxUnknown` on `8177eb27`, `sxSat` on `6cbfe8f`) is `sxSat` at walker 597 on c, with and without the unused hook proc; `pinFind` reproduces the sat twin, the never-UNSAT twin and the unsat twin natively on c and cpp"
+aliases = []
 cells = []
+pins = ["tsymex_0016_int18_sortn3"]
 
 [[row]]
 id = "INT-19"

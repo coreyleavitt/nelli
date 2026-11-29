@@ -2378,6 +2378,8 @@ task test, "Run the test suite":
             "tsymex_0016_int88_crossptralias",
             # RFC-0016 INT-90: two exact-layout views of one address agree byte-wise; a store at one sort is read at the other.
             "tsymex_0016_int90_crosssortheap",
+            # RFC-0016 INT-18: an explicit =dup / =sink call is exact (S8cb probe p7).
+            "tsymex_0016_int18_sortn3",
             # RFC-0016 INT-90: every write of a path's heaps goes through heapPut (a shared view's leaf is spliced or desyncs the path).
             "tsymex_0016_int90_heapput_audit",
             # RFC-0016 INT-93: a local's address is an object of its own (distinct from other locals and the entry state; its fields and elements at their offsets).

@@ -2457,6 +2457,7 @@ proc walkVariantConstructSymArm(stmt: IRStmt, paths: seq[Path],
       of svBV32: discSV.bv32 == mkBitVec[32](tagOrd)
       of svBV64: discSV.bv64 == mkBitVec[64](tagOrd)
       of svInt:  discSV.zi   == mkZ3IntLit(tagOrd)
+      of svBool: discSV.bo   == mkBool(tagOrd != 0)   ## RFC-0016 HRV-07: a `bool` disc
       else:
         raise newException(ValueError,  # [raise-audited: category-c: discriminator-kind invariant (isVariantConstructSym's discriminator is always BV/Z3Int-allocated)]
           "isVariantConstructSym: disc must lower to a BV or Z3Int " &

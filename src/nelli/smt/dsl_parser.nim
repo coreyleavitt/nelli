@@ -19639,6 +19639,18 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `mathInterception`, and never reach here).
     let resultTy = classifyType(n).ty
     let tmp = freshSynth(ctx, "ifexpr")
+    proc ifExprArmStmt(bodyNode: NimNode): IRStmt =
+      ## RFC-0016 HRV-07: an arm that yields no value (`raise ...`, the
+      ## `if c: raise E else: P(...)` implicit result) is parsed as a
+      ## statement and binds nothing, as `hoistCaseExpr`'s arm is: the raise
+      ## ends the path, so the temp is never read on it. It was the CR-2a
+      ## decline of `nnkRaiseStmt` (and a composite result left free).
+      if not armYieldsValue(bodyNode):
+        return parseStmt(bodyNode, ctx)
+      var bodyPre: seq[IRStmt]
+      let bodyIR = parseExpr(bodyNode, bodyPre, ctx)
+      bodyPre.add mkLet(tmp, resultTy, bodyIR)
+      (if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre))
     var arms: seq[CondArm]   # RFC-0005 review R1-01: `lowerCondChain`
     var elseBody: IRStmt = nil
     for arm in n:
@@ -19646,16 +19658,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       of nnkElifBranch, nnkElifExpr:
         var condPre: seq[IRStmt]
         let condIR = parseExpr(arm[0], condPre, ctx)
-        var bodyPre: seq[IRStmt]
-        let bodyIR = parseExpr(arm[1], bodyPre, ctx)
-        bodyPre.add mkLet(tmp, resultTy, bodyIR)
-        arms.add (condPre, mkBranch(condIR,
-          if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre)))
+        arms.add (condPre, mkBranch(condIR, ifExprArmStmt(arm[1])))
       of nnkElse, nnkElseExpr:
-        var bodyPre: seq[IRStmt]
-        let bodyIR = parseExpr(arm[0], bodyPre, ctx)
-        bodyPre.add mkLet(tmp, resultTy, bodyIR)
-        elseBody = if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre)
+        elseBody = ifExprArmStmt(arm[0])
       else:
         error(&"symex M5: unexpected if-expr arm kind {arm.kind}", arm)
     let ifSt = lowerCondChain(arms, elseBody, preamble)
@@ -19906,10 +19911,27 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         let discNode = byNameDisc[objTyFull.vDiscName]
         var tagSet: seq[int] = @[]
         var narrowed = false
+        # RFC-0016 HRV-07: the ordinals only an `else` arm covers are values
+        # of the discriminator too. The tag set held the explicit arms'
+        # alone, so a target on an else-covered value was a false `sxUnsat`
+        # (`V(k: k)` with `else: z: int`, `k == b20`). They are enumerated
+        # from the enum's own domain and bounded by the fork budget
+        # (`maxVariantConstructorForks`, a named decline past it); a
+        # discriminator with no enumerable domain (a range alias) declines.
+        var hasElseArm = false
+        for arm in objTyFull.vArms:
+          if arm.isElse: hasElseArm = true
+        var elseOrds: seq[int] = @[]
+        if hasElseArm:
+          for dt in objTyFull.vDiscTags:
+            var explicit = false
+            for arm in objTyFull.vArms:
+              if not arm.isElse and arm.tagOrdinal == dt.ord: explicit = true
+            if not explicit and dt.ord notin elseOrds: elseOrds.add dt.ord
         for i in countdown(ctx.procScoped.caseNarrow.high, 0):
           if ctx.procScoped.caseNarrow[i].subjectRepr == scopedRepr(discNode):  ## RFC-0005 S8e
             for t in ctx.procScoped.caseNarrow[i].tags:
-              var isRealArm = false
+              var isRealArm = t in elseOrds
               for arm in objTyFull.vArms:
                 if not arm.isElse and arm.tagOrdinal == t: isRealArm = true; break
               if isRealArm and t notin tagSet: tagSet.add t
@@ -19918,6 +19940,18 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         if not narrowed:
           for arm in objTyFull.vArms:
             if not arm.isElse: tagSet.add arm.tagOrdinal
+          for t in elseOrds:
+            if t notin tagSet: tagSet.add t
+        if hasElseArm and objTyFull.vDiscTags.len == 0:
+          preamble.add ctx.declineAtSite(
+            feUnsupportedExprKind,
+            siteMsg(n, "A3: symbolic-discriminant variant constructor over " &
+                              "an `else` arm whose discriminator has no " &
+                              "enumerable domain (a range alias)"),
+            "A3: symbolic-discriminant constructor over an else-covered " &
+                                        "range discriminator unmodeled " &
+                                        "(feUnsupportedExprKind)")
+          return unsupportedFieldPlaceholder(objTyFull)
         var plainFieldExprsSym: seq[IRExpr]
         for i, fieldName in objTyFull.vPlainFieldNames:
           plainFieldExprsSym.add parseVariantCtorField(

@@ -19266,6 +19266,17 @@ proc hasFinallyShallow(n: NimNode): bool =
     if hasFinallyShallow(c): return true
   false
 
+proc hasExceptAroundYield(n: NimNode): bool =
+  ## RFC-0016 SND-18. True iff `n` holds a `try` with an `except` arm whose
+  ## body holds a `yield`, outside nested routine definitions.
+  if n.kind == nnkTryStmt and n.len > 1 and hasYieldShallow(n[0]):
+    for k in 1 ..< n.len:
+      if n[k].kind == nnkExceptBranch: return true
+  if n.kind in nestedRoutineScanBoundary: return false
+  for c in n:
+    if hasExceptAroundYield(c): return true
+  false
+
 proc hasDeferShallow(n: NimNode): bool =
   ## True iff `n` holds a `defer` outside nested routine definitions.
   if n.kind == nnkDefer: return true
@@ -26956,7 +26967,9 @@ proc parseStmtInner(n: NimNode,
         # that says the for-body is running (`parseForBody`, the `try` arm).
         let guardsAtFor = ctx.procScoped.abandonGuards
         var abandonFlag = ""
-        if isClosureIter and hasFinallyShallow(implBody):
+        # SND-18: the same flag guards an `except` around a `yield`.
+        if isClosureIter and (hasFinallyShallow(implBody) or
+                              hasExceptAroundYield(implBody)):
           abandonFlag = freshSynth(ctx, "abandon")
           preambleStmts.add mkLet(abandonFlag, IRType(kind: itBool),
                                   mkBoolLit(false))
@@ -27903,8 +27916,15 @@ proc parseStmtInner(n: NimNode,
           let hid = typeIdOf(arm[j], ctx)
           if hid.isNone: unnamedHandler = true
           else: typeIds.add hid.get
-        handlers.add ExceptHandler(typeIds: typeIds,
-                                   body: parseStmt(arm[arm.len - 1], ctx))
+        var hbody = parseStmt(arm[arm.len - 1], ctx)
+        # RFC-0016 SND-18: a closure iterator is not on the stack while the
+        # for-body runs, so a for-body raise never reaches its `except`
+        # around a `yield`: with the flag up the handler re-raises instead.
+        if ctx.procScoped.abandonGuards.len > 0 and
+           ctx.procScoped.abandonGuards[^1].len > 0 and hasYieldShallow(n[0]):
+          hbody = mkBlock(@[mkIf(@[mkBranch(
+            mkVar(ctx.procScoped.abandonGuards[^1]), mkReraise())]), hbody])
+        handlers.add ExceptHandler(typeIds: typeIds, body: hbody)
       of nnkFinally:
         finallyBody = parseStmt(arm[0], ctx)
         # RFC-0016 PRC-ITER-b: a closure iterator's `finally` runs unless the

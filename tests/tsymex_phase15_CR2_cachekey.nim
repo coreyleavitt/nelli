@@ -1615,7 +1615,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 SND-STRLIT-E (558->559): a string two refs deep, of an object
     ## or tuple in a seq, at a closure call, behind a computed index.
     ## RFC-0016 SND-STRLIT-F (559->560): an element of an `array[N, string]`.
-    check symexWalkerVersion == "560"
+    ## RFC-0016 SND-18 (560->566): a closure iterator's `except` around a
+    ## `yield` does not receive a for-body's raise.
+    check symexWalkerVersion == "566"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -15393,26 +15393,44 @@ proc literalInt(b: NimNode; into: var int): bool =
   else: false  # k2: fail-closed: false: the caller declines the call
 
 proc cmpStringSign(n: NimNode): tuple[ok: bool, a, b: NimNode, op: string] =
-  ## RFC-0016 PRC-STRLIB. `n` is `cmp(a, b) <op> 0` or `0 <op> cmp(a, b)` over
+  ## RFC-0016 PRC-STRLIB. `n` is `cmp(a, b) <op> k` or `k <op> cmp(a, b)` over
   ## two strings (`op` one of `<`, `<=`, `==`): the strings' comparison that
-  ## has the same sign, `a <op'> b`. Only the literal `0` qualifies.
+  ## has the same sign, `a <op'> b`.
+  ## RFC-0016 W-36c: `k` is `0`, or the one literal next to it that still asks
+  ## only for the sign: over the integers `cmp < 1` is `cmp <= 0`, `cmp <= -1`
+  ## is `cmp < 0`, `-1 < cmp` is `cmp >= 0` and `1 <= cmp` is `cmp > 0`. Any
+  ## other literal (`== -1`, `== 1`, `< -1`, `<= 1`, `> 1`) reads the
+  ## magnitude, `memcmp`'s, which is the C library's (the facet), and falls
+  ## through to the call's own decline.
   proc isStrCmp(c: NimNode): bool =
     c.kind == nnkCall and c.len == 3 and c[0].kind == nnkSym and
       c[0].strVal == "cmp" and c[1].typeKind == ntyString and
       c[2].typeKind == ntyString
-  proc isZero(z: NimNode): bool =
-    z.kind in {nnkIntLit, nnkInt64Lit} and z.intVal == 0
+  proc lit(z: NimNode; v: var int64): bool =
+    var x = 0
+    if z.kind in {nnkIntLit, nnkInt64Lit}: v = z.intVal; true
+    elif literalInt(z, x): v = int64(x); true
+    else: false
   let op = n[0].strVal
-  if isStrCmp(n[1]) and isZero(n[2]):
-    (true, n[1][1], n[1][2], op)
-  elif isZero(n[1]) and isStrCmp(n[2]):
-    # `0 < cmp(a, b)` is `a > b`, `0 <= cmp(a, b)` is `a >= b`
-    (true, n[2][1], n[2][2], (case op
-                              of "<": ">"
-                              of "<=": ">="
-                              else: op))
-  else:
-    (false, nil, nil, "")
+  var k: int64
+  if isStrCmp(n[1]) and lit(n[2], k):
+    # `cmp <op> k`, normalised to `cmp <op'> 0`
+    let (x, y) = (n[1][1], n[1][2])
+    if op == "<" and k == 0: return (true, x, y, "<")
+    if op == "<" and k == 1: return (true, x, y, "<=")
+    if op == "<=" and k == 0: return (true, x, y, "<=")
+    if op == "<=" and k == -1: return (true, x, y, "<")
+    if op == "==" and k == 0: return (true, x, y, "==")
+  elif lit(n[1], k) and isStrCmp(n[2]):
+    # `k <op> cmp(a, b)`: `0 < cmp` is `a > b`, `0 <= cmp` is `a >= b`,
+    # `-1 < cmp` is `a >= b`, `1 <= cmp` is `a > b`
+    let (x, y) = (n[2][1], n[2][2])
+    if op == "<" and k == 0: return (true, x, y, ">")
+    if op == "<" and k == -1: return (true, x, y, ">=")
+    if op == "<=" and k == 0: return (true, x, y, ">=")
+    if op == "<=" and k == 1: return (true, x, y, ">")
+    if op == "==" and k == 0: return (true, x, y, "==")
+  (false, nil, nil, "")
 
 proc literalCharSet(n: NimNode; chars: var string): bool =
   ## A literal `set[char]` argument (`{'a', 'x' .. 'z'}`, through the typed
@@ -26066,6 +26084,20 @@ proc strCharCheck(recvIR, idxIR: IRExpr; preamble: var seq[IRStmt];
   preamble.add mkLet(freshSynth(ctx, "awck"), tInt(8, signed = false),
                      mkStrOp(iekStrAt, "[]", @[recvIR, idxIR]))
 
+proc parseSeqSliceBound(boundNode: NimNode, recvIR: IRExpr,
+                        preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
+  ## RFC-0016 W-36c. One bound of a seq slice assignment: `parseStrSliceBound`
+  ## over `iekSeqLen`.
+  var b = boundNode
+  while b.kind in {nnkHiddenStdConv, nnkStmtListExpr} and b.len >= 1:
+    b = b[b.len - 1]
+  if b.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and b.len == 2 and
+     b[0].kind in {nnkSym, nnkIdent} and
+     isBuiltinNamed(b[0], ["BackwardsIndex", "^"]):
+    mkBinop(bSub, mkSeqLen(recvIR), parseExpr(b[1], preamble, ctx))
+  else:
+    parseExpr(boundNode, preamble, ctx)
+
 proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
                          ctx: ParseCtx): IRStmt =
   ## RFC-0016 PRC-STDROWS (W-36b). `s[a .. b] = t` on a string variable,
@@ -26080,13 +26112,23 @@ proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
   ## A write that raises has already stored the bytes before the bad one
   ## (`s[i + a] = t[i]`, one at a time); the raise ends the path, so only a
   ## handler that reads `s` afterwards sees the difference.
-  ## Nil when `n` is not that shape (a seq, an unnamed receiver, no literal
-  ## `..` / `..<` slice).
+  ## RFC-0016 W-36c: the same on a `seq[T]` variable and a `seq[T]` value
+  ## (system's `[]=`(var seq, HSlice, openArray), indices.nim:150, the same
+  ## shape and the same `spliceImpl`): the window is replaced over the seq
+  ## theory, `s[0 .. a - 1] & t & s[a + L .. s.len - 1]`.
+  ## Nil when `n` is not that shape (an unnamed receiver, a value of another
+  ## type, no literal `..` / `..<` slice).
   if n.len != 4 or n[0].kind != nnkSym or not isBuiltinNamed(n[0], ["[]="]):
     return nil
   let recv = unwrapHidden(n[1])
-  if recv.kind != nnkSym or recv.symKind notin {nskVar, nskResult, nskParam} or
-     recv.typeKind != ntyString or classifyType(recv).ty.kind != itString:
+  if recv.kind != nnkSym or recv.symKind notin {nskVar, nskResult, nskParam}:
+    return nil
+  let isSeq = recv.typeKind == ntySequence and
+              classifyType(recv).ty.kind == itSeq and
+              unwrapHidden(n[3]).typeKind == ntySequence and
+              not receiverIsStringBacked(recv, ctx)
+  if not isSeq and (recv.typeKind != ntyString or
+                    classifyType(recv).ty.kind != itString):
     return nil
   var idxNode = n[2]
   while idxNode.kind in {nnkHiddenDeref, nnkHiddenAddr, nnkHiddenStdConv,
@@ -26106,14 +26148,28 @@ proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
               "reads while it resizes it (feUnsupportedOp)"),
       "string slice assignment: the string's own value (feUnsupportedOp)")
   let sIR = mkVar(recv.strVal)
+  proc lenOf(x: IRExpr): IRExpr =
+    if isSeq: mkSeqLen(x) else: mkStrOp(iekStrLen, "len", @[x])
+  template boundOf(b: NimNode): IRExpr =
+    ## `^k` is `s.len - k`.
+    (if not isSeq: parseStrSliceBound(b, sIR, preamble, ctx)
+     else: parseSeqSliceBound(b, sIR, preamble, ctx))
   # The bounds stay expressions, not `let`s: a bound bound to a variable is a
   # bit-vector, which `iekStrSubstr` declines (CR-17); a literal or `len`
   # arithmetic is Int-sorted. Their calls are already in `preamble`.
-  let aIR = parseStrSliceBound(idxNode[1], sIR, preamble, ctx)
-  var hiIR = parseStrSliceBound(idxNode[2], sIR, preamble, ctx)
+  let aIR = boundOf(idxNode[1])
+  var hiIR = boundOf(idxNode[2])
   if idxNode[0].strVal == "..<": hiIR = mkBinop(bSub, hiIR, mkIntLit(1))
   let tName = freshSynth(ctx, "ssaT")
-  preamble.add mkLet(tName, tString(), parseExpr(n[3], preamble, ctx))
+  var tVal = parseExpr(n[3], preamble, ctx)
+  if isSeq and tVal.kind == iekSeqLit and tVal.seqLitElems.len == 0 and
+     not tVal.seqLitDeclinedPlaceholder:
+    # an empty `@[]` under the `openArray` conversion takes no element type:
+    # a Bool-sorted placeholder that the concatenation below cannot mix with
+    # the receiver's elements (`weInternalWalkerFault`, an ill-sorted term)
+    tVal = mkSeqLit(@[], classifyType(recv).ty.seqElemTy)
+  preamble.add mkLet(tName,
+                     (if isSeq: classifyType(recv).ty else: tString()), tVal)
   # Literal arithmetic is folded: an unfolded `0 - 1` lowers as a bit-vector,
   # which `iekStrSubstr` declines as a bound (CR-17).
   proc fold(op: IRBinop; x, y: IRExpr): IRExpr =
@@ -26123,16 +26179,22 @@ proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
   let a = aIR
   let L = fold(bAdd, fold(bSub, hiIR, aIR), mkIntLit(1))
   let t = mkVar(tName)
-  let lenS = mkStrOp(iekStrLen, "len", @[sIR])
-  let lenT = mkStrOp(iekStrLen, "len", @[t])
+  let lenS = lenOf(sIR)
+  let lenT = lenOf(t)
   let eqLen = mkBinop(bEq, L, lenT)
   let aOk = mkBinop(bGe, a, mkIntLit(0))
-  let prefix = mkStrOp(iekStrSubstr, "substr", @[sIR, mkIntLit(0),
-                                                 fold(bSub, a, mkIntLit(1))])
+  let prefix =
+    if isSeq: mkSeqSlice(sIR, mkIntLit(0), fold(bSub, a, mkIntLit(1)))
+    else: mkStrOp(iekStrSubstr, "substr", @[sIR, mkIntLit(0),
+                                            fold(bSub, a, mkIntLit(1))])
   proc spliced(tailFrom: IRExpr): IRStmt =
-    mkAssign(recv.strVal, mkStrOp(iekStrConcat, "&",
-      @[mkStrOp(iekStrConcat, "&", @[prefix, t]),
-        mkStrOp(iekStrSubstr, "substr", @[sIR, tailFrom])]))
+    if isSeq:
+      mkAssign(recv.strVal, mkSeqConcat(mkSeqConcat(prefix, t),
+        mkSeqSlice(sIR, tailFrom, fold(bSub, lenS, mkIntLit(1)))))
+    else:
+      mkAssign(recv.strVal, mkStrOp(iekStrConcat, "&",
+        @[mkStrOp(iekStrConcat, "&", @[prefix, t]),
+          mkStrOp(iekStrSubstr, "substr", @[sIR, tailFrom])]))
   let positive = mkBinop(bGt, L, mkIntLit(0))
   mkIf(@[
     # `L == t.len` with nothing to write

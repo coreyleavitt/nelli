@@ -2092,6 +2092,7 @@ task test, "Run the test suite":
             # slice assignment, and the stdlib rows PRC-DEF named.
             "tsymex_0016_prc_stdrows_a",
             "tsymex_0016_prc_stdrows_b",
+            "tsymex_0016_w36c_stdrows",
             "tsymex_0016_prc_gen_a",
             "tsymex_0016_prc42b_ctr",
             "tsymex_0016_prc_call1",

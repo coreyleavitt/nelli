@@ -2331,7 +2331,14 @@ const renderAsChoicesVersion* = "12"
 ##   the stored value and the key is deleted, and the bool is `hasKey`. With a live view the slot after the change
 ##   depends on the hashes, so those forms stay declined (PRC-05n). Verdicts change: the plain forms, declined before.
 
-const symexWalkerVersion* = "584"
+## - RFC-0016 W-36c (584->585, renumbered from 591 at landing): `s[a .. b] = t` on a seq is modelled as on a
+##   string (the equal-length write, the splice by `s[0 .. a - 1] & t &
+##   s[a + L .. ]`, an IndexDefect for a write outside the seq, a named decline
+##   for a splice outside it); `cmp(a, b)` on strings read against `1`, `-1`
+##   where that asks only the sign (`< 1`, `<= -1`, `> -1`, `>= 1`) is the
+##   strings' own comparison. Verdicts change: those shapes declined before.
+
+const symexWalkerVersion* = "585"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

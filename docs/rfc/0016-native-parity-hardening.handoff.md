@@ -3266,3 +3266,44 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
   those of the first call. Its `finally` runs on the call that ends it, and
   not on a value that goes out of scope unfinished (probed: `r` stays 0).
   Cost: O(n^2) walk for n calls under the loop unwind bound.
+## 2026-11-28 -- PRC-STRLIB-b: `toSeq(a .. b)` and `splitWhitespace`, the rest declined by name (walker 551, renumbered from 554 at landing), row W-41b (W-41c opened)
+
+- Branch `wip/w5-strlibb` from ca376ef2 (walker 549). Walker 549 -> 554; the
+  control loop renumbers at landing. Lineage comment above `symexWalkerVersion`,
+  exact pin in `tsymex_phase15_CR2_cachekey`, floor in the new file.
+- Every listed shape was probed through `symexFind` first (all `sxUnknown` at
+  549). Before -> after, pinned natively in `tests/tsymex_0016_prc_strlib_b.nim`:
+
+  | shape | before | after |
+  |---|---|---|
+  | `toSeq(a .. b)`, `toSeq(a ..< b)`, ints, literal or symbolic bound | decline (`unsupported infix operator ..`; `system.len` and `system.HSlice` no row; for-loop container `itTuple`) | exact |
+  | `splitWhitespace`, literal receiver (`maxsplit` literal) | decline (`seUnsupportedStringOp`, a bit-vector slice bound) | exact (Nim's own routine at walk time) |
+  | `splitWhitespace`, symbolic receiver | decline (`beBudgetExhausted`, the loop-unwind budget) | decline by `strutils.splitWhitespace/symbolicReceiver` (theory) |
+  | `split`, symbolic receiver | decline by `strutils.split/symbolicReceiver` (replay refuted the fresh-seq candidate) | unchanged, W-41c |
+  | `fmt"{x:5}"`, `fmt"{s:>4}"` | decline (`formatInt` / `validateUtf8` no row, `swap` shape, `runeLen` symbolic) | unchanged, W-41c |
+  | `binarySearch` over `seq[string]` | decline (`system.cmp/string` facet, then the closure call) | unchanged, W-41c |
+
+- Premise check: the row said `toSeq(0 .. 2)` fails on `len` of an `HSlice`.
+  True, but three more gaps stood behind it: the `..` infix as a value, the
+  `HSlice` type (a stdlib generic object, declined by the type bridge), and
+  `items` over an `HSlice` (the loop's container was a tuple).
+- Built: `isStdlibHSlice` (`dsl_typebridge`) reads `HSlice[T, U]` as the plain
+  object `(a, b)`; `a .. b` / `a ..< b` over ints as a value builds that tuple
+  (`dsl_parser`, nnkInfix arm, `..<` via the checked `pred`); the for-loop
+  `items` arm gets an `itTuple` case for an `int` HSlice (both bounds read once,
+  then the `a .. b` counting loop); rows `system.HSlice` (ssType), `system..`
+  and `system.len` (walked); `splitWhitespace` routes to
+  `split:w:<maxsplit>:` through `iekStrSplit` (`runtime_strings`), literal
+  receivers folded, symbolic declined by the new facet row. K8b fragments for
+  the three rows are in `s0016_k8b_snippets`.
+- Not modelled, and why (W-41c): a bounded `split` of a symbolic receiver. The
+  parts are expressible with `str.indexof` / `str.substr` for K parts, but the
+  result is exact only while the receiver has at most K-1 separators; the
+  walker can taint every path of a call (a degrade) or add a bound as an
+  assumption (unsound for an UNSAT), never just the paths past K. `fmt`
+  specifiers need `formatInt`'s `swap` over string characters and
+  `validateUtf8`; `binarySearch` over strings needs the closure call to take a
+  string and the `cmp` string facet's sign-only reading through a closure.
+- Traps: a loop over a symbolic `HSlice` bound is a `while`, so the k-unroll
+  bound (`maxLoopUnwind` 5) leaves a symbolic `toSeq(0 .. x)` with an `x`
+  range wider than 4 `sxUnknown` on an UNSAT query; the pins bound `x`.

@@ -2053,8 +2053,15 @@ const renderAsChoicesVersion* = "12"
 ##   runs (W-40c). It runs when the iterator ends by itself. Verdicts change
 ##   from `sxUnknown` to exact. A program with such an iterator carries the
 ##   flag in its canonical form.
+## - RFC-0016 PRC-STRLIB-b (550->551, renumbered from 554 at landing): `a .. b` as a
+##   value is system's `HSlice` (a plain object, walked by its own `..` and
+##   `len` bodies), so `toSeq(a .. b)` is exact; `splitWhitespace` of a
+##   literal receiver is folded by Nim's own routine, of a symbolic one it
+##   declines by the `strutils.splitWhitespace/symbolicReceiver` facet (it
+##   exhausted the unwind budget). Verdicts change from `sxUnknown` to
+##   exact. No key bytes change.
 
-const symexWalkerVersion* = "550"
+const symexWalkerVersion* = "551"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

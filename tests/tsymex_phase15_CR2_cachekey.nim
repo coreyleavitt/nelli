@@ -1596,7 +1596,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## `var` actual, copied in and written back (PRC-52).
     ## RFC-0016 PRC-ITER-b (549->550): a closure iterator's `finally` skipped
     ## when the for-body leaves the loop (W-40c).
-    check symexWalkerVersion == "550"
+    ## RFC-0016 PRC-STRLIB-b (550->551): `a .. b` as an `HSlice` value
+    ## (`toSeq(a .. b)`), `splitWhitespace` of a literal receiver (W-41b).
+    check symexWalkerVersion == "551"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

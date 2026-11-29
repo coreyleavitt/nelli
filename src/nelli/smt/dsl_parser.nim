@@ -15581,6 +15581,20 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `<`/`<=`/`==`. `{.borrow.}` operators stay on `borrowIntercept` below.
     if isUserCallee(n[0]):
       return parseRoutineCallExpr(n, n[0], preamble, ctx)
+    # RFC-0016 PRC-STRLIB-b (W-41b): `a .. b` over `int`s as a VALUE is
+    # system's `HSlice[int, int](a: a, b: b)` (`toSeq(a .. b)`); `a ..< b`
+    # is `a .. pred(b)`. A `for` over the range never reaches here (the
+    # loop's own arm reads it).
+    if n.len == 3 and n[0].kind == nnkSym and
+       isBuiltinNamed(n[0], ["..", "..<"]) and
+       n[1].typeKind == ntyInt and n[2].typeKind == ntyInt:
+      let hsTy = classifyType(n).ty
+      if hsTy.kind == itTuple and hsTy.fields.len == 2:
+        let loE = parseAtomicOperand(n[1], preamble, ctx)
+        var hiE = parseAtomicOperand(n[2], preamble, ctx)
+        if n[0].strVal == "..<":
+          hiE = siteBinop(bSub, hiE, mkIntLit(1), n)
+        return mkTupleLit(@[loE, hiE], hsTy)
     # RFC-0016 PRC-STDROWS: `algorithm.*` (`x * Descending` flips the sign of a
     # comparator's result, algorithm.nim:55) is a stdlib routine that shares
     # the integer product's spelling: read as that product, its enum operand
@@ -17328,6 +17342,17 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         # literal declines here, named (the char and set forms used to
         # decline as `fixed-width integer` / `builtin set value` operands, and
         # a string separator's limit was dropped).
+        # RFC-0016 PRC-STRLIB-b (W-41b): `splitWhitespace(s[, maxsplit])`
+        # with a literal `maxsplit` rides as `split:w:<maxsplit>:`; a literal
+        # receiver is folded by Nim's own `splitWhitespace`, a symbolic one
+        # declines by its facet (the loop it walked before exhausted the
+        # unwind budget).
+        if isBuiltinNamed(calleeSym, ["splitWhitespace"]) and n.len in 2 .. 3 and
+           n[1].typeKind == ntyString:
+          var wsMax = -1
+          if n.len == 2 or literalInt(n[2], wsMax):
+            return mkStrOp(iekStrSplit, "split:w:" & $wsMax & ":",
+                           @[parseExpr(n[1], preamble, ctx)])
         if isBuiltinNamed(calleeSym, ["split"]) and n.len in 3 .. 4 and
            n[2].typeKind in {ntyChar, ntySet, ntyString}:
           var sepNode = n[2]
@@ -26246,6 +26271,32 @@ proc parseStmtInner(n: NimNode,
         allStmts.add lenInit
         allStmts.add whileSt
         mkBlock(allStmts)
+      of itTuple:
+        # RFC-0016 PRC-STRLIB-b (W-41b). `system.items(s: Slice[T])` is
+        #   var i = s.a; while i <= s.b: yield i; inc i
+        # over a copy of the slice, so both bounds are read once, before the
+        # loop (`toSeq(a .. b)` binds the `HSlice` and iterates it). An
+        # `int` slice only; any other tuple declines.
+        if recvCls.ty.objectName.startsWith("HSlice") and
+           recvCls.ty.fields.len == 2 and not isPairs and parts.len == 0 and
+           iterVar.typeKind == ntyInt:
+          var preamble3: seq[IRStmt]
+          let hsIR = parseExpr(container, preamble3, ctx)
+          let hsTmp = freshSynth(ctx, "hs")
+          preamble3.add mkLet(hsTmp, recvCls.ty, hsIR)
+          let ivName = freshSynth(ctx, "iv")
+          let hiName = freshSynth(ctx, "hshi")
+          preamble3.add mkLet(ivName, intTy, mkField(mkVar(hsTmp), 0, "a"))
+          preamble3.add mkLet(hiName, intTy, mkField(mkVar(hsTmp), 1, "b"))
+          let cond = mkBinop(bLe, mkVar(ivName), mkVar(hiName))
+          let bindIter = smallCounterBind(iterVar, iterName, ivName, intTy)
+          let incIv = mkAssign(ivName,
+            mkBinop(bAdd, mkVar(ivName), mkIntLit(1)))
+          preamble3.add boundedWhile(cond, @[], @[bindIter, body, incIv])
+          mkBlock(preamble3)
+        else:
+          ctx.declineMarker(feUnsupportedStmtKind,
+            &"unsupported for-loop container kind: {recvCls.ty.kind}")
       of itBitSet:
         # RFC-0005 S8bv (item 1). `system.items(a: set[T])` is
         #   var i = low(T); while i <= high(T): (if T(i) in a: yield T(i)); inc i

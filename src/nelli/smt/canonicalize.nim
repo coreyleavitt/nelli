@@ -2160,7 +2160,16 @@ const renderAsChoicesVersion* = "12"
 ##   another string of the same element goes from `sxUnknown` ("may be a
 ##   literal's") to exact. No key bytes change.
 
-const symexWalkerVersion* = "565"
+## - RFC-0016 PRC-NESTVAR-c (565->572): an unchecked write of a discriminator a
+##   nested `case` part depends on is modelled (was `feUnsupportedStmtKind`):
+##   the same value, and a value of the same branch, change nothing; another
+##   branch gives the new arm and every nested axis under it a fresh value
+##   (`feUncheckedDiscBytes`; zero where the write zeroes). A nested axis read
+##   or written through a `ref` or `ptr` under `fieldChecks:off` is exact under
+##   its parent's branch (was `feUnsupportedOp`); outside it, a named decline.
+##   Verdicts change, no key bytes do.
+
+const symexWalkerVersion* = "572"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

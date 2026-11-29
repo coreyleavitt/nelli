@@ -1,0 +1,193 @@
+## RFC-0016 PRC-NESTVAR part c (W-71d). The unchecked writes of a `case` object
+## whose `case` part sits inside a branch of another, and a nested axis read or
+## written through a `ref` with `fieldChecks` off.
+##
+## Native, c and cpp alike (probed with `--fieldChecks:off`, 24-byte object):
+## the tag is the first byte; the nested part is laid out as one anonymous
+## union over the parent's branches, at offset 8 (`j` at 8, `x`/`y` at 16;
+## the other branch's `z` at 8, a field after it at 16). A
+## `{.cast(uncheckedAssign).}` write of a discriminator stores that one byte
+## and nothing else, so the same value changes nothing, a value of the same
+## branch leaves every field, and another branch leaves the nested part's bytes
+## in place for the new branch's fields to overlay. Which bytes a field reads is
+## the overlay (`z` over `j`, a second field over `x`/`y`); the padding between
+## and every byte no write reached are whatever the stack held (different on
+## c and cpp, and between runs), so a wider field than the bytes written is not
+## a value to pin. A `new` cell is zeroed, a constructor does not clear the
+## arms it does not name.
+##
+## What this file pins: a write of a parent discriminator no longer declines
+## (`feUnsupportedStmtKind`): the same value and a shared branch are exact; another
+## branch is a fresh value of the new arm and of the nested part under it (the
+## model has no byte image of a nested layout, W-71e), `feUncheckedDiscBytes`.
+## A nested axis read or written through a `ref` under `fieldChecks:off` is
+## exact under the parent's branch; outside it the bytes are the other branch's
+## and the side declines `feUnsupportedOp`. Every definite verdict is pinned
+## against the compiled run.
+import std/[unittest, strutils]
+import nelli
+import nelli/symex
+import nelli/smt/admission
+import nelli/smt/canonicalize
+import ./s8cu_helpers
+
+type
+  K = enum ka, kb
+  J = enum ja, jb
+  J3 = enum j1, j2, j3
+  Wd = object                  ## a field of `kb` over the nested part's bytes
+    case k: K
+    of ka:
+      case j: J
+      of ja: x: int
+      of jb: y: int
+    of kb:
+      z: uint8
+      w: int64
+  Both = object               ## the nested part sits under two values of the parent
+    case k: J3
+    of j1, j2:
+      case j: J
+      of ja: x: int
+      of jb: y: int
+    of j3: z: int
+  WRef = ref Wd
+
+let objCell = cellKey(axTypeClass, "object")
+
+# -- a write of the parent's discriminator, unchecked --
+proc pSame(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if v.x == 3: symexTarget("hit")
+proc pSameJ(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if v.j == jb and v.y == 3: symexTarget("hit")
+proc pShared(a: int) =
+  var v = Both(k: j1, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = j2
+  if v.y == 3 and v.j == jb and v.k == j2: symexTarget("hit")
+proc pSharedWrong(a: int) =
+  var v = Both(k: j1, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = j2
+  if v.j == ja: symexTarget("hit")
+proc pMoveTag(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.k == kb and a == 3: symexTarget("hit")
+proc pMoveZ(a: int) =
+  # `z` is one byte over `j`'s: deterministic natively
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.z == 1: symexTarget("hit")
+proc pMoveZWrong(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.z == 0: symexTarget("hit")
+proc pMoveW(a: int) =
+  # `w` is over `x`: natively `a`
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.w == 3: symexTarget("hit")
+proc pBack(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+    v.k = ka
+  if v.j == jb and v.y == 3: symexTarget("hit")
+proc pWrongBranch(a: int) =
+  # the nested part is no field of `kb`
+  var v = Wd(k: kb, z: 1, w: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  if v.j == ja: symexTarget("hit")
+# -- a write of the nested discriminator itself, unchecked --
+proc nSame(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.j = ja
+  if v.x == 3: symexTarget("hit")
+proc nMove(a: int) =
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.j = jb
+  if v.y == 3: symexTarget("hit")
+proc nOuter(a: int) =
+  var v = Wd(k: kb, z: 1, w: a)
+  {.cast(uncheckedAssign).}:
+    v.j = jb
+  if a == 3: symexTarget("hit")
+
+# -- a nested axis through a ref, `fieldChecks` off --
+{.push fieldChecks: off.}
+proc oRead(a: int) =
+  let r = WRef(k: ka, j: ja, x: a)
+  if r.x == 3: symexTarget("hit")
+proc oWrite(a: int) =
+  let r = WRef(k: ka, j: ja, x: 0)
+  r.x = a
+  if r.x == 3: symexTarget("hit")
+proc oDisc(a: int) =
+  let r = WRef(k: ka, j: jb, y: a)
+  if r.j == jb and r.y == 3: symexTarget("hit")
+proc oParam(r: WRef) =
+  if r != nil and r.k == ka and r.j == ja and r.x == 3: symexTarget("hit")
+proc oOuterBranch(a: int) =
+  let r = WRef(k: kb, z: 1, w: a)
+  if r.x == 3: symexTarget("hit")
+proc oOuterBranchWrite(a: int) =
+  let r = WRef(k: kb, z: 1, w: a)
+  r.x = 5
+  if a == 3: symexTarget("hit")
+proc oInner(a: int) =
+  let r = WRef(k: ka, j: ja, x: a)
+  if r.y == 3: symexTarget("hit")
+{.pop.}
+
+suite "PRC-NESTVAR-c: unchecked writes of a nested case object":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 572
+  test "the parent discriminator, the same value":
+    check pinFind(pSame, tLabel("hit")).status == sxSat
+    check pinFind(pSameJ, tLabel("hit")).status == sxSat
+  test "the parent discriminator, a value of the same branch":
+    check pinFind(pShared, tLabel("hit")).status == sxSat
+    check pinFind(pSharedWrong, tLabel("hit")).status == sxUnsat
+  test "the parent discriminator, another branch":
+    check pinFind(pMoveTag, tLabel("hit")).status == sxSat
+    check pinFind(pMoveZ, tLabel("hit")).status == sxSat
+    # natively unsat; the model has no byte image, so the fresh `z` cannot show it
+    pinDecline(pMoveZWrong, objCell, feUncheckedDiscBytes, needle = "W-71e")
+  test "the nested part after another branch is a fresh value":
+    pinDecline(pMoveW, objCell, feUncheckedDiscBytes, needle = "W-71e")
+    pinDecline(pBack, objCell, feUncheckedDiscBytes, needle = "W-71e")
+  test "the nested discriminator itself":
+    check pinFind(nSame, tLabel("hit")).status == sxSat
+    pinDecline(nMove, objCell, feUncheckedDiscBytes, needle = "W-71e")
+  test "the nested discriminator under the wrong outer branch":
+    check pinFind(nOuter, tLabel("hit")).status == sxRaised
+  test "a nested axis through a ref, fieldChecks off":
+    check pinFind(oRead, tLabel("hit")).status == sxSat
+    check pinFind(oWrite, tLabel("hit")).status == sxSat
+    check pinFind(oDisc, tLabel("hit")).status == sxSat
+    check pinExact(oParam, objCell, domain = boundaryOf(WRef)).status == sxSat
+  test "outside the parent's branch the bytes are the other branch's":
+    pinDecline(oOuterBranch, objCell, feUnsupportedOp,
+               needle = "parent discriminator selects another branch")
+    pinDecline(oOuterBranchWrite, objCell, feUnsupportedOp,
+               needle = "parent discriminator selects another branch")
+  test "the inner discriminator's other arm":
+    # cpp reads a union member other than the last written as undefined
+    when defined(cpp):
+      pinDecline(oInner, objCell, ubInactiveVariantField)
+    else:
+      pinDecline(oInner, objCell, feUnsupportedOp, needle = "fieldChecksOffLayout")

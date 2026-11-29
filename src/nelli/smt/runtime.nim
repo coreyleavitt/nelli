@@ -2184,9 +2184,17 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
           newDiscBoxed[] = newDiscInner
           let outcomes = discWriteOutcomes(stmt.vrsMode, oldAxis.armFields,
                                            oldAxis.disc[], tag, stmt.vrsBranches,
-                                           symEq(oldAxis.disc[], newDiscInner))
+                                           symEq(oldAxis.disc[], newDiscInner),
+                                           axisOfMulti = true)
           let chosenM = drainPendingLowerEffects(chosen)
-          for o in outcomes:
+          for o0 in outcomes:
+            var o = o0
+            # RFC-0016 PRC-NESTVAR-c (W-71d): a nested part under an axis that
+            # moved to another branch holds Nim's unspecified bytes.
+            var newAxes = oldSV.mvAxes
+            if o.resetKids and not o.decline and stmt.vrsMode != dwmChecked:
+              newAxes = resetKidAxes(newAxes, axisIx, stmt.vrsMode == dwmZeroing,
+                                     o.decline)
             # RFC-0016 PRC-07: an outcome that records a decline or a havoc is not
             # recorded for a side the guard rules out (`x.k = ka` of a `ka`).
             if (o.decline or o.havoc) and guardLiteral(o.cond) == glFalse: continue
@@ -2194,7 +2202,6 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
             if o.decline:
               out2.add child
               continue
-            var newAxes = oldSV.mvAxes
             newAxes[axisIx] = VariantAxisSym(
               discName: oldAxis.discName, disc: newDiscBoxed,
               armFields: o.arms,

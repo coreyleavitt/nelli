@@ -3733,7 +3733,9 @@ proc refVariantWholeStore(ctx: Z3Context; p: Path; refSort: RawZ3Sort;
     for c in heapCellStore(ctx, cell, refAst, parts[i], s.ty): result.add c
 
 proc nestedAxisGate(ptrExpr: IRExpr; mv: IRType; axIx: int;
-                    paths: seq[Path]; w: var WalkCtx): seq[Path] =
+                    paths: seq[Path]; w: var WalkCtx;
+                    declineField = ""; retName = "";
+                    retTy: IRType = nil): seq[Path] =
   ## RFC-0016 PRC-NESTVAR-b (W-71c). A field (or the discriminator) of the
   ## nested axis `axIx` of the multi-variant `mv`, reached through a ref or
   ## ptr, exists only while each ancestor discriminator selects the branch
@@ -3744,6 +3746,12 @@ proc nestedAxisGate(ptrExpr: IRExpr; mv: IRType; axIx: int;
   ## `FieldDefect` (the value model's `axisGate`), and the path goes on
   ## under the branch. A ref the path cannot resolve passes through to the
   ## arm, which degrades it as it does for any field.
+  ## RFC-0016 PRC-NESTVAR-c (W-71d). With `declineField` (a `fieldChecks:off`
+  ## access: no `FieldDefect`), the side outside the branch is not a raise:
+  ## the field's bytes are the parent's other branch's, and a nested part
+  ## has no byte image, so that side declines by name (`retName`, a read's
+  ## destination, takes a fresh value of `retTy`); the side under the branch
+  ## is exact.
   let ctx = w.z3
   for p0 in paths:
     if w.shouldStop: return
@@ -3782,8 +3790,23 @@ proc nestedAxisGate(ptrExpr: IRExpr; mv: IRType; axIx: int;
           member = member or variantDiscEq(disc, int64(tag))
       gate = gate and member
       ix = pix
-    discard forkDefect(forkPath(cur, cur.pc, cur.env), not gate, "FieldDefect",
-                       none(string), w)
+    if declineField.len > 0:
+      let outPc = cur.pc & @[not gate]
+      if not pathInfeasible(ctx, forkPath(cur, outPc, cur.env), w.settings):
+        var env2 = cur.env
+        var scratch: seq[Z3Bool]
+        if retName.len > 0 and retTy != nil:
+          env2[retName] = allocateSym(retTy,
+            freshDegradeName("__declinedNestedRefRead"), scratch)
+        let d = w.degrade(feUnsupportedOp,
+          "RFC-0016 PRC-NESTVAR-c: field `" & declineField & "` of a nested " &
+          "`case` part accessed through a ref or ptr under `fieldChecks:off` " &
+          "while a parent discriminator selects another branch: the bytes are " &
+          "that branch's and a nested part has no byte image (feUnsupportedOp)")
+        result.add forkPathTainted(cur, outPc & scratch, env2, d)
+    else:
+      discard forkDefect(forkPath(cur, cur.pc, cur.env), not gate, "FieldDefect",
+                         none(string), w)
     if w.shouldStop: return
     cur.pc.add gate
     result.add cur
@@ -3840,22 +3863,12 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       if stmt.dObjTy.mvAxes[axIx].isNested:
         # RFC-0016 PRC-NESTVAR-b. The axis views are independent; a nested
         # axis's parent guard is applied here (`nestedAxisGate`). With
-        # `fieldChecks:off` the guard is no raise, and a nested part's
-        # union image is not modelled: a read declines by name.
-        if fieldsUnchecked():
-          var outp: seq[Path]
-          for p in paths:
-            var scratch: seq[Z3Bool]
-            var env2 = p.env
-            env2[stmt.dRetName] = allocateSym(stmt.dElemTy,
-              freshDegradeName("__declinedNestedRefRead"), scratch)
-            let d = w.degrade(feUnsupportedOp,
-              "RFC-0016 PRC-NESTVAR: field `" & stmt.dField & "` of a nested " &
-              "`case` part read through a ref or ptr under `fieldChecks:off` " &
-              "is not modelled (feUnsupportedOp)")
-            outp.add forkPathTainted(p, p.pc & scratch, env2, d)
-          return exact(outp)
-        gated = nestedAxisGate(stmt.dPtr, stmt.dObjTy, axIx, paths, w)
+        # `fieldChecks:off` the guard is no raise: under the parent's branch
+        # the read is exact, outside it a nested part has no byte image and
+        # that side declines by name (W-71d).
+        gated = nestedAxisGate(stmt.dPtr, stmt.dObjTy, axIx, paths, w,
+                               (if fieldsUnchecked(): stmt.dField else: ""),
+                               stmt.dRetName, stmt.dElemTy)
       let view = mvAxisView(stmt.dObjTy, axIx)
       return walkHeapArm(IRStmt(kind: isDeref, dRetName: stmt.dRetName,
                                 dPtr: stmt.dPtr, dElemTy: stmt.dElemTy,
@@ -4745,16 +4758,8 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       var gatedW = paths
       if stmt.dwObjTy.mvAxes[axIxW].isNested and not stmt.dwInit:
         # RFC-0016 PRC-NESTVAR-b: the write-side twin of the read's guard.
-        if fieldsUnchecked():
-          var outp: seq[Path]
-          for p in paths:
-            let d = w.degrade(feUnsupportedOp,
-              "RFC-0016 PRC-NESTVAR: field `" & stmt.dwField & "` of a nested " &
-              "`case` part written through a ref or ptr under " &
-              "`fieldChecks:off` is not modelled (feUnsupportedOp)")
-            outp.add forkPathTainted(p, p.pc, p.env, d)
-          return exact(outp)
-        gatedW = nestedAxisGate(stmt.dwPtr, stmt.dwObjTy, axIxW, paths, w)
+        gatedW = nestedAxisGate(stmt.dwPtr, stmt.dwObjTy, axIxW, paths, w,
+                                (if fieldsUnchecked(): stmt.dwField else: ""))
       let view = mvAxisView(stmt.dwObjTy, axIxW)
       return walkHeapArm(IRStmt(kind: isDerefWrite, dwPtr: stmt.dwPtr,
                                 dwValue: stmt.dwValue, dwElemTy: stmt.dwElemTy,

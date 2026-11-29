@@ -24106,15 +24106,10 @@ proc discReassignStmt(recvName: string; ty: IRType; discName: string;
         preamble.add mkVariantFieldStmt(
           synth, mkVar(recvName), ax.discName, ax.discTy, ax.parentTags,
           siteLoc(rhsNode), write = true, variantTy = ty)
-      # An unchecked branch change of an axis with a nested part leaves the
-      # nested discriminator's bytes undefined in Nim; the walker's outcome
-      # model has no reset for a child axis, so it declines by name.
-      if mode != dwmChecked:
-        for cx in ty.mvAxes:
-          if cx.isNested and cx.parentAxis == xi:
-            return ctx.declineMarker(feUnsupportedStmtKind,
-              "RFC-0016 PRC-NESTVAR: an unchecked write of discriminator `" &
-              discName & "`, which a nested `case` part depends on")
+      # RFC-0016 PRC-NESTVAR-c (W-71d). An unchecked write of an axis a nested
+      # part depends on stores the tag alone: the same value or the same
+      # branch leaves the nested part, another branch leaves it Nim's
+      # unspecified bytes (`resetKidAxes`, in the walker).
       return mkVariantReassignSymbolic(recvName, ax.discName, tagIR,
                                        branchGroups(ax.arms), mode)
   ctx.declineMarker(feUnsupportedStmtKind,

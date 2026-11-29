@@ -2378,13 +2378,35 @@ proc armScalarAfter*(sv: SymVal; zero: bool; declined: var bool): SymVal =
   var scratch: seq[Z3Bool]
   allocateSym(ty, freshDegradeName("__uncheckedArm"), scratch)
 
+proc resetKidAxes*(axes: seq[VariantAxisSym]; axisIx: int; zero: bool;
+                   declined: var bool): seq[VariantAxisSym] =
+  ## RFC-0016 PRC-NESTVAR-c (W-71d). `axes` after the axis `axisIx` moved to
+  ## another branch under `{.cast(uncheckedAssign).}`: each axis nested under
+  ## it, at any depth, holds bytes Nim leaves (a fresh value of its type, no
+  ## range fact) or, on an object that zeroes, the zero. `declined` for a field
+  ## of a type with no such value (`armScalarAfter`).
+  result = axes
+  var under = @[axisIx]
+  for i in axisIx + 1 ..< axes.len:
+    if axes[i].parentTags.len == 0 or axes[i].parentAxis notin under: continue
+    under.add i
+    var ax = axes[i]
+    let d = new(SymVal)
+    d[] = armScalarAfter(ax.disc[], zero, declined)
+    ax.disc = d
+    for tag, fs in ax.armFields.mpairs:
+      for f in fs.mitems:
+        f = armScalarAfter(f, zero, declined)
+    result[i] = ax
+
 proc discWriteOutcomes*(mode: DiscWriteMode;
                        armFields: OrderedTable[int, seq[SymVal]];
                        oldDisc: SymVal; newTag: int;
                        branches: seq[seq[int]];
                        sameValue: Z3Bool;
                        variantTy: IRType = nil;
-                       image: seq[Z3BitVec[64]] = @[]): seq[DiscOutcome] =
+                       image: seq[Z3BitVec[64]] = @[];
+                       axisOfMulti = false): seq[DiscOutcome] =
   ## RFC-0005 S8cp (item 2). What an assignment of the tag `newTag` to a
   ## discriminator leaves in the arm fields (`DiscWriteMode`). Under
   ## `{.cast(uncheckedAssign).}` nothing raises, and the same value changes
@@ -2402,6 +2424,19 @@ proc discWriteOutcomes*(mode: DiscWriteMode;
                          arms: carryBranchFields(armFields, oldDisc, newTag, branches))]
   result.add DiscOutcome(cond: sameValue, arms: armFields,
                          keepImage: image.len > 0)
+  # RFC-0016 PRC-NESTVAR-c (W-71d). An axis of a multi-variant, on an object
+  # whose write only stores the tag (`dwmHavoc`): a value that shares the old
+  # value's branch leaves every field where it was (the branch's fields are
+  # the same storage; natively checked, `tsymex_0016_prc_nestvar_c`), so the
+  # carried fields are exact, no havoc, and a nested part under the axis is
+  # untouched.
+  var movedCond = not sameValue
+  if axisOfMulti and mode == dwmHavoc and newTag >= 0:
+    let sameBr = sameBranchCond(oldDisc, newTag, branches)
+    result.add DiscOutcome(cond: (not sameValue) and sameBr,
+                           arms: carryBranchFields(armFields, oldDisc, newTag,
+                                                   branches))
+    movedCond = (not sameValue) and not sameBr
   var key = -1
   if newTag >= 0:
     for g in branches:
@@ -2427,8 +2462,8 @@ proc discWriteOutcomes*(mode: DiscWriteMode;
         carried.arms[key] = after
         result.add carried
         return
-  var changed = DiscOutcome(cond: not sameValue, arms: armFields,
-                            havoc: mode == dwmHavoc)
+  var changed = DiscOutcome(cond: movedCond, arms: armFields,
+                            havoc: mode == dwmHavoc, resetKids: axisOfMulti)
   if key in armFields:
     var after: seq[SymVal]
     for f in armFields[key]:
@@ -2443,7 +2478,18 @@ proc discOutcomePath*(p: Path; o: DiscOutcome; w: var WalkCtx): Path =
       "an arm field of this type after a discriminator write under " &
       "`{.cast(uncheckedAssign).}` is not modelled (feUnsupportedOp)"))
   result = forkPath(p, p.pc & @[o.cond], p.env)
-  if o.havoc:
+  if o.havoc and o.resetKids:
+    # RFC-0016 PRC-NESTVAR-c (W-71d): an axis of a multi-axis object. The
+    # bytes are deterministic natively, but the image `unionImageGate` models
+    # is a single `case`'s, so the model keeps the fresh value (W-71e).
+    taintInPlace(result, w.degrade(feUncheckedDiscBytes,
+      "a discriminator of a multi-axis `case` object (a nested part, or two " &
+      "`case` parts) written under `{.cast(uncheckedAssign).}` to another " &
+      "branch: the new arm and any nested part under the axis read the old " &
+      "bytes, a byte image the model keeps for a single `case` only (W-71e), " &
+      "so they hold a fresh value and a hit through them is replayed " &
+      "(feUncheckedDiscBytes)"))
+  elif o.havoc:
     taintInPlace(result, w.degrade(feUncheckedDiscBytes,
       "a discriminator written under `{.cast(uncheckedAssign).}`: the new arm " &
       "holds the old bytes or zero, by whether the object has a hook, so a hit " &

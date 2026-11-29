@@ -1105,6 +1105,21 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
           return SymVal(kind: svSeq, seqLen: mkInt(1),
                         seqDataRaw: toAnyAst(arr), seqElemTy: tString())
     let lit = literalStringBytes(recv.str)
+    if mode == "w":
+      # RFC-0016 PRC-STRLIB-b (W-41b): `splitWhitespace`, folded for a
+      # literal receiver by Nim's own routine; a symbolic one is the facet.
+      if not lit.ok:
+        raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
+          msg: "string.splitWhitespace of a symbolic receiver is not " &
+               "bounded-encodable -- " &
+               facetNote("strutils.splitWhitespace/symbolicReceiver"))
+      let wparts = lit.s.splitWhitespace(maxsplit)
+      let wcap = currentMaxSplitParts
+      if wcap > 0 and wparts.len > wcap:
+        raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
+          msg: "concrete splitWhitespace produces " & $wparts.len &
+               " parts (cap=" & $wcap & " maxSplitParts); classify sxUnknown")
+      return mkConcreteStrSeq(wparts)
     if lit.ok and sepKnown:
       let parts =
         case mode

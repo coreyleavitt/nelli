@@ -1594,7 +1594,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (`of` a descendant, W-45b).
     ## RFC-0016 PRC-CALL part 5 (548->549): a Table slot as a user routine's
     ## `var` actual, copied in and written back (PRC-52).
-    check symexWalkerVersion == "549"
+    ## RFC-0016 PRC-STRLIB-b (549->554): `a .. b` as an `HSlice` value
+    ## (`toSeq(a .. b)`), `splitWhitespace` of a literal receiver (W-41b).
+    check symexWalkerVersion == "554"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

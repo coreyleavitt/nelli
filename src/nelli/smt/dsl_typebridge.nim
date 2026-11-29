@@ -1420,6 +1420,13 @@ proc isStdlibOption(head: NimNode): bool =
   head.kind == nnkSym and head.symKind == nskType and head.strVal == "Option" and
     isOptionsDecl(head)
 
+proc isStdlibHSlice*(head: NimNode): bool =
+  ## RFC-0016 PRC-STRLIB-b (W-41b). `head` is system's `HSlice[T, U]`, by
+  ## symbol: the plain object `(a: T, b: U)` a `a .. b` builds, read as a
+  ## user generic object (a user type of the name is a user generic, not this).
+  head.kind == nnkSym and head.symKind == nskType and head.strVal == "HSlice" and
+    isStdlibDecl(head)
+
 proc userGenericObjectImpl(head: NimNode): NimNode =
   ## RFC-0005 S8bn (item 8). The `TypeDef` of a user generic object type
   ## (`type G[T] = object ...` / `ref object ...` / `ptr object ...`), or
@@ -1429,7 +1436,8 @@ proc userGenericObjectImpl(head: NimNode): NimNode =
   # generic object read as a user one: its `when T is SomePointer` part is
   # chosen by `classifyGenericInstance` (`isStdlibOption`).
   let stdOpt = isStdlibOption(head)
-  if isStdlibDecl(head) and not stdOpt: return nil
+  if isStdlibDecl(head) and not stdOpt and not isStdlibHSlice(head):
+    return nil
   let impl = head.getImpl
   if impl.kind != nnkTypeDef or impl.len < 3 or
      impl[1].kind != nnkGenericParams: return nil

@@ -2045,8 +2045,15 @@ const renderAsChoicesVersion* = "12"
 ##   untaken, another actual naming it or holding a closure, and a callee that
 ##   captures it or reaches a closure through a global decline by name.
 ##   Verdicts change from `sxUnknown` to exact. No key bytes change.
+## - RFC-0016 PRC-STRLIB-b (549->554, renumbered at landing): `a .. b` as a
+##   value is system's `HSlice` (a plain object, walked by its own `..` and
+##   `len` bodies), so `toSeq(a .. b)` is exact; `splitWhitespace` of a
+##   literal receiver is folded by Nim's own routine, of a symbolic one it
+##   declines by the `strutils.splitWhitespace/symbolicReceiver` facet (it
+##   exhausted the unwind budget). Verdicts change from `sxUnknown` to
+##   exact. No key bytes change.
 
-const symexWalkerVersion* = "549"
+const symexWalkerVersion* = "554"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

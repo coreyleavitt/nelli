@@ -269,6 +269,20 @@ const explicitRows: seq[StdlibRow] = @[
     "as a user generic object (`userGenericObjectImpl`) and walked by " &
     "`options`' own bodies",
     elsewhere = some(feUnsupportedParamType))),
+  # RFC-0016 PRC-STRLIB-b (W-41b). `a .. b` builds system's `HSlice[T, U]`,
+  # the plain object `(a: T, b: U)`; `toSeq(a .. b)` reads its `len` and its
+  # fields.
+  (key: "system.HSlice", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
+    {ssType},
+    "`HSlice[T, U]` is the plain object `(a: T, b: U)`, read as a user " &
+    "generic object (`userGenericObjectImpl`) and walked by system's own " &
+    "`..` and `len` bodies",
+    elsewhere = some(feUnsupportedParamType))),
+  walked("system...",
+    "system.nim: `a .. b` is `HSlice[T, U](a: a, b: b)`", {}),
+  walked("system.len",
+    "system.nim:1459: `len` of an `HSlice` is `max(b - a + 1, 0)`; the " &
+    "container overloads are magics", {}),
   declinedType("options.Option/pointerT",
     "an `Option` of a pointer type (`ref`, `ptr`, `pointer`, `proc`): Nim " &
     "stores `none` as `nil` in a one-field object (`when T is SomePointer`), " &
@@ -329,6 +343,16 @@ const explicitRows: seq[StdlibRow] = @[
     "universal quantifier over the seq (a string-solver hang risk), so the " &
     "call has no exact model; a literal receiver is folded by Nim's own " &
     "`split`", nrTheory, feUnsupportedOp),
+
+  # PRC-STRLIB-b (W-41b). `splitWhitespace` of a literal receiver is folded
+  # by Nim's own routine; of a symbolic one its part count is unbounded.
+  neverFacet("strutils.splitWhitespace/symbolicReceiver",
+    "`splitWhitespace` of a receiver that is not a literal: the parts are a " &
+    "symbolic-length seq of non-empty runs of non-whitespace bytes, which " &
+    "needs a universal quantifier over the seq (a string-solver hang risk; " &
+    "a K-part bound would need a taint past K the string theory cannot " &
+    "state), so the call has no exact model; a literal receiver is folded " &
+    "by Nim's own `splitWhitespace`", nrTheory, feUnsupportedOp),
 
   # PRC-STRLIB (W-41). `cmp[T]` (system.nim:876) is `==` then `<` on the
   # operands, so it is exact at every type whose operators are; the string

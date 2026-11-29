@@ -288,6 +288,10 @@ const stdlibSnippets = @[
   sn("algorithm.binarySearch", "binarySearch(@[1, 3, 5, 7], t)"),
   sn("strformat.alignString", "len(fmt\"{$t}\")"),
   sn("strformat.formatValue", "len(fmt\"{t}\")"),
+  # PRC-STRLIB-b (W-41b): `a .. b` as an `HSlice` value
+  sn("system.HSlice", "(t .. 3).b"),
+  sn("system...", "(t .. 3).a"),
+  sn("system.len", "(t .. 3).len"),
   # PRC-GEN (PRC-42): `std/options` (imported by the stdlib suites)
   sn("options.Option", "(if V_o.isSome: V_o.get else: u)",
      "let V_o = (if t > 0: some(t) else: none(int))"),

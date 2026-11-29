@@ -170,7 +170,7 @@ suite "batch 9: a by-value location the body also reaches declines":
     pinDecline(sCapture, declKey, ceCaptureByRefUnmodelled, tLabel("cap_dead"))
 
   test "a global seq and a global Table":
-    pinDecline(sGlobalSeq, declKey, feUnsupportedOp, tLabel("gseq_live"))
-    pinDecline(sGlobalSeq, declKey, feUnsupportedOp, tLabel("gseq_dead"))
+    verdict(sGlobalSeq, "gseq_live", sxSat)
+    verdict(sGlobalSeq, "gseq_dead", sxUnsat)
     pinDecline(sGlobalTable, declKey, feUnsupportedOp, tLabel("gtab_live"))
     pinDecline(sGlobalTable, declKey, feUnsupportedOp, tLabel("gtab_dead"))

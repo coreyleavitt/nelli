@@ -728,11 +728,11 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
       # seq's element (`[<index>`); an index the walk does not hold, or a
       # step it does not follow (`?`), is a string it cannot vouch for.
       var held = none(SymVal)
+      var sx: seq[SymVal]   ## the indices of the path's `[` steps
       if callerEnv.hasKey(loc.root):
         if loc.path.len == 0: held = some(callerEnv[loc.root])
         else:
           var sp: seq[string]
-          var sx: seq[SymVal]
           var known = true
           for st in loc.path:
             if st == "?":
@@ -749,7 +749,7 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
          callerEnv.hasKey(loc.root) and callerEnv[loc.root].kind == svRef:
         # RFC-0016 SND-STRLIT-D: a string behind a ref: the cell's ownership
         let t = heapStrOwnAt(ctx, calleePath, callerEnv[loc.root], loc.path,
-                              loc.tys)
+                              loc.tys, sx)
         if t.isSome:
           held = some(SymVal(kind: svString, strBuf: sbUnknown, strOwnT: t))
       if held.isSome and held.get.kind == svString and

@@ -811,6 +811,12 @@ proc addrCellValue*(ctx: Z3Context; p: Path; ty: IRType;
 func sameRawAst(a, b: Z3AnyAst): bool =
   cast[pointer](a.raw) == cast[pointer](b.raw)
 
+func strArrayTy*(ty: IRType): bool =
+  ## RFC-0016 SND-STRLIT-F. An `array[N, string]`: each string is a leaf of
+  ## its own heap (`heapLeafSuffixes`), in element order.
+  ty != nil and ty.kind == itArray and ty.elemTy != nil and
+    ty.elemTy.kind == itString
+
 proc strOwnWrite*(ctx: Z3Context; p: Path; key: string; preArr: Z3AnyAst;
                   refSort: RawZ3Sort; refAst: Z3AnyAst; v: SymVal) =
   ## The string `v` was stored at `refAst` of the field heap `key`, whose
@@ -838,8 +844,21 @@ proc strOwnRead*(ctx: Z3Context; p: Path; key: string; curArr: Z3AnyAst;
                                                 refAst.raw)))
   none(Z3Bool)
 
+proc arrayLocIx(ix: SymVal; n: int): Option[int] =
+  ## RFC-0005 S8bu. The position an array step's index (`locGet`) names,
+  ## when its term folds to a numeral in `0 ..< n`.
+  if ix.kind notin {svInt, svBV8, svBV16, svBV32, svBV64}: return none(int)
+  let folded = simplify(toZ3Int(ix))
+  if getAstKind(folded) != akNumeral: return none(int)
+  try:
+    let k = parseInt(getNumeralString(folded))
+    if k >= 0 and k < n: return some(k)
+  except CatchableError: discard
+  none(int)
+
 proc heapStrOwnAt*(ctx: Z3Context; p: Path; root: SymVal;
-                   path: seq[string]; tys: seq[IRType] = @[]): Option[Z3Bool] =
+                   path: seq[string]; tys: seq[IRType] = @[];
+                   ixs: seq[SymVal] = @[]): Option[Z3Bool] =
   ## Whether the string at `path`, fields reached from the ref `root` (every
   ## step but the last a field holding a ref), owns its memory.
   ## RFC-0016 SND-STRLIT-E: `tys`, when it names one per step, is the full
@@ -850,6 +869,7 @@ proc heapStrOwnAt*(ctx: Z3Context; p: Path; root: SymVal;
   if cur.kind != svRef or cur.refPointee == nil: return none(Z3Bool)
   var ty = cur.refPointee
   for i, f in path:
+    if f.startsWith("["): return none(Z3Bool)   # taken with its array field
     if tys.len == path.len and tys[i] != nil and fieldSplitPointee(tys[i]):
       ty = tys[i]
     if cur.kind != svRef or not fieldSplitPointee(ty): return none(Z3Bool)
@@ -857,8 +877,23 @@ proc heapStrOwnAt*(ctx: Z3Context; p: Path; root: SymVal;
     if ix < 0: return none(Z3Bool)
     let fty = ty.fields[ix]
     let key = fieldHeapKey(ty, f)
-    if not p.heaps.hasKey(key): return none(Z3Bool)
+    if not strArrayTy(fty) and not p.heaps.hasKey(key): return none(Z3Bool)
     let cell = heapCellArrays(ctx, p, key, allocRefSort(ctx, ty), fty)
+    if i + 1 == path.high and path[i + 1].startsWith("[") and
+       strArrayTy(fty) and ixs.len == 1 and cell.len == fty.size:
+      # RFC-0016 SND-STRLIT-F: a string of an `array[N, string]` field, one
+      # leaf heap per element; a symbolic index picks the leaf's term
+      var terms: seq[Z3Bool]
+      for c in cell:
+        let t = strOwnRead(ctx, p, c.key, c.arr, cur.refAst)
+        if t.isNone: return none(Z3Bool)
+        terms.add t.get
+      let at = arrayLocIx(ixs[0], terms.len)
+      if at.isSome: return some(terms[at.get])
+      var res = terms[0]
+      for q in 1 ..< terms.len:
+        res = ite(symEq(ixs[0], coerceIntLit(ixs[0], int64(q))), terms[q], res)
+      return some(res)
     if i == path.high:
       if fty.kind != itString: return none(Z3Bool)
       return strOwnRead(ctx, p, key, cell[0].arr, cur.refAst)
@@ -899,18 +934,6 @@ proc addrCellStore*(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
   let stored = heapCellStore(ctx, cell, refAst, heapStoreValue(v, proto, ty), ty)
   for c in stored: heapPut(p, c.key, c.arr, hwStore)
   heapCellSelect(ctx, stored, refAst, ty)
-
-proc arrayLocIx(ix: SymVal; n: int): Option[int] =
-  ## RFC-0005 S8bu. The position an array step's index (`locGet`) names,
-  ## when its term folds to a numeral in `0 ..< n`.
-  if ix.kind notin {svInt, svBV8, svBV16, svBV32, svBV64}: return none(int)
-  let folded = simplify(toZ3Int(ix))
-  if getAstKind(folded) != akNumeral: return none(int)
-  try:
-    let k = parseInt(getNumeralString(folded))
-    if k >= 0 and k < n: return some(k)
-  except CatchableError: discard
-  none(int)
 
 proc tupleLocIx(v: SymVal; st: string): int =
   ## RFC-0016 SND-STRLIT-E. The field a path step names: a field's name, or
@@ -4254,6 +4277,11 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         stampHeapSteps(valSV, step)   ## RFC-0005 S8ar
         if isField and not isDiscDeref and valSV.kind == svString:
           valSV.strOwnT = strOwnRead(ctx, cp, heapKey, cell[0].arr, refAst)   ## RFC-0016 SND-STRLIT-D
+        elif isField and not isDiscDeref and strArrayTy(stmt.dElemTy) and
+             valSV.kind == svArray and valSV.arrElems.len == cell.len:
+          for i in 0 ..< cell.len:   ## RFC-0016 SND-STRLIT-F: one leaf heap per string
+            valSV.arrElems[i].strOwnT =
+              strOwnRead(ctx, cp, cell[i].key, cell[i].arr, refAst)
         # RFC-0016 INT-90: the other sorts' views of this address agree.
         crossSortLink(ctx, cp, typeId, sortTy, refAst)
         # N46-followup (walker v113): a SECOND drain, immediately after the
@@ -5280,6 +5308,13 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
             # RFC-0016 SND-STRLIT-D: whose memory the stored string is
             strOwnWrite(ctx, child, heapKey, cell[0].arr,
                         allocRefSort(ctx, sortTy), refAst, valSV)
+          elif isField and not isDiscWrite and strArrayTy(stmt.dwElemTy) and
+               valSV.kind == svArray and valSV.arrElems.len == cell.len:
+            # RFC-0016 SND-STRLIT-F: an `array[N, string]` field holds each
+            # string in its own leaf heap
+            for i in 0 ..< cell.len:
+              strOwnWrite(ctx, child, cell[i].key, cell[i].arr,
+                          allocRefSort(ctx, sortTy), refAst, valSV.arrElems[i])
           survivors.add child
     exact(survivors)
   else:

@@ -11047,6 +11047,17 @@ proc strCharLoc(lv, call: NimNode; temp: string;
   var fields: seq[string]
   var owners: seq[IRType]   ## RFC-0016 SND-STRLIT-E
   var ok = true
+  # RFC-0016 SND-STRLIT-F: the string is an element of an `array[N, string]`
+  # field (`h.names[i][j]`, behind a ref): the array step ends the path
+  var arrStep: NimNode = nil
+  if t.kind == nnkBracketExpr and t.len == 2 and
+     t[0].typeKind == ntyArray and
+     (stableIndex(t[1], []) or byRefName(t[1]).len > 0):
+    var inner = t[0]
+    while inner.kind == nnkHiddenDeref and inner.len == 1: inner = inner[0]
+    if inner.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
+      arrStep = t
+      t = inner
   while t.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
     if t.kind == nnkCheckedFieldExpr:
       if t.len < 1 or t[0].kind != nnkDotExpr:
@@ -11076,6 +11087,14 @@ proc strCharLoc(lv, call: NimNode; temp: string;
     for k in countdown(fields.high, 0):
       path.add fields[k]
       tys.add owners[k]
+    if arrStep != nil:
+      let ix = freshSynth(ctx, "varLocIx")
+      var ixIR = parseExpr(arrStep[1], preamble, ctx)
+      let lo = arrayIndexLow(arrStep[0])
+      if lo != 0: ixIR = mkBinop(bSub, ixIR, mkIntLit(lo))
+      preamble.add mkLet(ix, classifyType(arrStep[1]).ty, ixIR)
+      path.add "[" & ix
+      tys.add nil
     locs.add (temp: temp, root: strVal(t), path: path, mode: "strchar",
               tys: tys)
     return

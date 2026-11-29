@@ -128,10 +128,10 @@ suite "SND-STRLIT-E unstable index":
   test "an index expression is evaluated once":
     check pinFind(u_set, tLabel("hit")).status == sxSat
     check pinFind(u_own, tLabel("hit")).status == sxSat
+    # an owned array of strings is exact (SND-STRLIT-F)
+    check pinFind(u_arr, tLabel("hit")).status == sxSat
   test "a literal still declines":
     pinDecline(u_lit, strCell, feUnsupportedOp, needle = why)
-    # an array of strings keeps no ownership (named, not in this row)
-    pinDecline(u_arr, strCell, feUnsupportedOp, needle = why)
     pinDecline(u_cond, strCell, feUnsupportedOp, needle = why)
 
 # 3. a closure call site

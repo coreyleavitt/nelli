@@ -3199,6 +3199,15 @@ proc ownLeafPaths*(elemTy: IRType): seq[seq[int]] =
   let ty = seqCellTy(elemTy)
   if ty == nil: return @[]
   if ty.kind == itString: return @[newSeq[int]()]
+  if ty.kind == itArray:
+    # RFC-0016 SND-STRLIT-F: an array element of the seq holds its strings
+    # by position (`array[N, string]`, nested too), a bounded few.
+    if ty.size <= 0 or ty.size > 64 or ty.elemTy == nil: return @[]
+    for i in 0 ..< ty.size:
+      for sub in ownLeafPaths(ty.elemTy):
+        result.add @[i] & sub
+    if result.len > 256: return @[]
+    return
   if ty.kind != itTuple or ty.isPlaceholder: return @[]
   for i, f in ty.fields:
     for sub in ownLeafPaths(f):
@@ -3208,6 +3217,9 @@ proc ownLeafOf*(v: SymVal; p: seq[int]; k = 0): Option[SymVal] =
   ## The string at the field path `p` of the value `v`, when `v` holds it.
   if k >= p.len:
     return if v.kind == svString: some(v) else: none(SymVal)
+  if v.kind == svArray:   # RFC-0016 SND-STRLIT-F
+    if p[k] >= v.arrElems.len: return none(SymVal)
+    return ownLeafOf(v.arrElems[p[k]], p, k + 1)
   if v.kind != svTuple or p[k] >= v.fields.len: return none(SymVal)
   ownLeafOf(v.fields[p[k]], p, k + 1)
 
@@ -3220,6 +3232,11 @@ proc withOwnLeaf(v: SymVal; p: seq[int]; k: int; owned: bool;
     result = v
     if owned: result.strBuf = sbOwned
     else: result.strOwnT = term
+    return
+  if v.kind == svArray:   # RFC-0016 SND-STRLIT-F
+    if p[k] >= v.arrElems.len: return v
+    result = v
+    result.arrElems[p[k]] = withOwnLeaf(v.arrElems[p[k]], p, k + 1, owned, term)
     return
   if v.kind != svTuple or p[k] >= v.fields.len: return v
   result = v
@@ -3566,7 +3583,16 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
     # of the group arm below, so reading an `array[N, string]` element
     # (the index fold merges every element, a literal index too) was never
     # decided: the captures overloads' `matches` arrays are such arrays.
-    SymVal(kind: svString, str: ite(cond, t.str, e.str))
+    result = SymVal(kind: svString, str: ite(cond, t.str, e.str))
+    # RFC-0016 SND-STRLIT-F: whose memory the merged string is: the
+    # ownership of the side the condition picks
+    if t.strBuf == sbOwned and e.strBuf == sbOwned:
+      result.strBuf = sbOwned
+    elif t.strBuf == sbLiteral and e.strBuf == sbLiteral:
+      result.strBuf = sbLiteral
+    else:
+      result.strOwnT = some(ite(cond, ownBit(t), ownBit(e)))
+    return
   of svTable, svSet, svVariant, svMultiVariant:
     # N46: same walk-reachable array-index-merge hazard as the
     # `svUninterpRef` arm above -- see its comment. `svSeq` is peeled off

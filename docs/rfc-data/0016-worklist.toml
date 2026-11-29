@@ -466,11 +466,12 @@ pins = ["tsymex_0016_strlit_view_d", "tsymex_0016_strlit_view_e"]
 id = "SND-17f"
 table = "5.2c"
 title = "An array of strings' element char as a `var char` actual, exact when owned"
-state = "open"
-note = "split from SND-17e (walker 559). Declines `feUnsupportedOp` (\"may be a literal's\"), never a wrong verdict: an `array[N, string]` keeps no per-element string ownership, so an owned element (`a[0] = $k`) declines like a literal one. Exact needs the per-element ownership array SND-17d gave a seq of strings, carried for arrays (and an array field of an object). Pinned in `tsymex_0016_strlit_view_e`."
+state = "closed"
+note = "walker 564: an `array[N, string]` element's ownership is followed. A local or by-value field array already held `strBuf` per element; what declined was a symbolic index (the index fold's `iteSV` dropped `strBuf`, now it keeps both sides' ownership, or an `ite` term), an array element of a seq (`ownLeafPaths` lists an array's strings by position, `ownLeafOf`/`withOwnLeaf` step an `svArray`, so `seqOwn` is one array per string of the array) and an `array[N, string]` field behind a ref (each string is a leaf heap, `Path.strOwn` is kept per leaf by the field write and constructor, read at the field read and by `heapStrOwnAt`'s array step; the parser records the array step of the path). Named declines, no wrong verdict: a literal element on any of these, an array copy's source after the copy's element is written (`var b = a; b[0] = $k` leaves `a[0]` a literal), an array of arrays behind a ref, an array field of more than 64 strings in a seq element"
 source = "SND-17e"
+evidence = "native (c and cpp, ORC): the same as SND-17c; an array copy is a value copy, so `var b = a; b[0] = $k` leaves `a[0]` a literal (still rc 139 written). Before: `a[k and 1][0]`, `ss[0][0][0]` of a seq of arrays, `h.names[0][0]` of a ref's array field declined `feUnsupportedOp` (\"may be a literal's\"); after: exact, each `pinFind`ed against the compiled run"
 cells = []
-pins = ["tsymex_0016_strlit_view_e"]
+pins = ["tsymex_0016_strlit_view_e", "tsymex_0016_strlit_view_f"]
 
 [[row]]
 id = "PRC-01"

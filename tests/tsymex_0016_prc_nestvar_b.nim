@@ -191,4 +191,5 @@ suite "PRC-NESTVAR-b: writes of a nested case object":
     check pinExact(refParam, objCell, domain = boundaryOf(NRef)).status == sxSat
   test "an unchecked write":
     pinDecline(uncheckedJ, objCell, feUncheckedDiscBytes)
-    pinDecline(uncheckedK, objCell, feUnsupportedStmtKind)
+    # W-71d (PRC-NESTVAR-c): the parent's write is modelled, a fresh new arm
+    pinDecline(uncheckedK, objCell, feUncheckedDiscBytes)

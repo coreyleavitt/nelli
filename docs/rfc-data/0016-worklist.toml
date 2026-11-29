@@ -2887,10 +2887,21 @@ id = "W-71d"
 table = "5.9"
 title = "a nested `case` object's unchecked writes and `fieldChecks:off` reads through a `ref`/`ptr`: an `uncheckedAssign` write of a discriminator a nested part depends on, and a nested axis field read or written through a `ref`/`ptr` with `fieldChecks:off`"
 home = "Wave 5 PRC-NESTVAR"
-state = "open"
-note = "Open precision, split from W-71c (PRC-NESTVAR-b, walker 554). Declines, never a wrong verdict. An `uncheckedAssign` write of the parent (`v.k = kb`) declines `feUnsupportedStmtKind` (the outcome model has no reset of a child axis); one of the nested discriminator itself keeps the multi-variant `feUncheckedDiscBytes` (the byte image `unionImageGate` is a single-`case` model). A nested axis through a ref under `fieldChecks:off` declines `feUnsupportedOp` (no union image of a nested part)."
+state = "closed"
+note = "fixed in the walker (567), the deterministic part: an `uncheckedAssign` write of the parent (`v.k = kb`) no longer declines `feUnsupportedStmtKind`. Natively (c and cpp agree) it stores the tag byte and nothing else, so the same value and a value of the same branch change nothing (exact, the nested part carried), and another branch leaves the nested part's bytes for the new branch's fields to overlay: the new arm and every nested axis under it take a fresh value with no range fact (`resetKidAxes`, zero where the write zeroes), `feUncheckedDiscBytes`, a hit replayed, an unsat stands. A nested axis through a `ref`/`ptr` under `fieldChecks:off` is exact under its parent's branch (`nestedAxisGate`, was `feUnsupportedOp`); outside it the bytes are the other branch's and that side declines `feUnsupportedOp` by name. Not deterministic or not built: a write of the nested discriminator itself keeps `feUncheckedDiscBytes` (now worded as the multi-axis image gap). Remaining: W-71e"
 cells = []
-pins = ["tsymex_0016_prc_nestvar_b"]
+pins = ["tsymex_0016_prc_nestvar_b", "tsymex_0016_prc_nestvar_c"]
+evidence = "red (c): `v.k = ka` (same value), `v.k = j2` (shared branch), `v.k = kb` each declined `feUnsupportedStmtKind`; `r.x` read, `r.x = a`, `r.j` and a `ref` parameter's field, with `fieldChecks:off`, each declined `feUnsupportedOp`. Green (c and cpp): `tsymex_0016_prc_nestvar_c`: the same value and the shared branch `pinFind` sat (and the wrong nested value unsat), another branch's tag, a `z` over `j`'s byte `pinFind` sat; the fresh nested part, `w` over `x`, the written-back object and `v.j = jb` pinned `feUncheckedDiscBytes` (needle W-71e); the nested discriminator under the wrong outer branch `sxRaised`; a nested axis through a `ref` under `fieldChecks:off` (read, write, discriminator, `ref` parameter) exact, the parent's other branch (read, write) and the inner discriminator's other arm pinned `feUnsupportedOp`"
+
+[[row]]
+id = "W-71e"
+table = "5.9"
+title = "the byte image of a nested `case` layout: a field of one branch over the nested part's bytes after an unchecked write, the nested discriminator's unchecked write, and a nested axis read outside its parent's branch through a `ref` with `fieldChecks:off`"
+home = "Wave 5 PRC-NESTVAR"
+state = "open"
+note = "Open precision, split from W-71d (walker 567). Declines or fresh values, never a wrong verdict. Natively deterministic (c and cpp, `--fieldChecks:off`, probed): the object is the tag byte, then one anonymous union at offset 8 over the parent's branches (`j` at 8 and `x`/`y` at 16 under `ka`, `z` at 8 and a later field at 16 under `kb`); an unchecked write stores the tag byte only, so `v.w` after `v.k = kb` reads `x`'s bytes, `v.z` reads `j`'s, `v.k = ka` back returns `j` and `y` unless a `kb` field was written between, `v.j = jb` over `ja` reads `y` as `x`'s bytes, and a `new` cell is zeroed (`r.y` through a ref reads `x`'s bytes, `r.z` is 0). Bytes no write reached (the padding, a field wider than what was written, a constructor's unnamed arms) are the stack's, differing between runs and backends: those stay fresh. What is missing is `variantLayout` for a multi-variant (nested union at its offset), a `vImage` on a multi-variant value and on its heap cell, and the image through construction, field stores, merges and `discWriteOutcomes` for an axis. The model gives the new arm and the nested part a fresh value (`feUncheckedDiscBytes`), so `v.k = kb; v.k = ka; v.y == a` is `sxUnknown` and `v.w == v.x`-style punning is not decided."
+cells = []
+pins = ["tsymex_0016_prc_nestvar_c"]
 
 [[row]]
 id = "W-72"

@@ -1402,6 +1402,9 @@ type DiscOutcome* = object
   arms*: OrderedTable[int, seq[SymVal]]    ## the arm fields after it
   havoc*: bool     ## the arm holds a fresh value (`feUncheckedDiscBytes`)
   decline*: bool   ## a field of the arm has no fresh or zero value here
+  resetKids*: bool ## PRC-NESTVAR-c: the axis moved to another branch, so a
+                  ## nested part under it holds Nim's unspecified bytes (a
+                  ## fresh value, or the zero when the write zeroes)
   keepImage*: bool ## PRC-07 slice B (c): the union image is carried over; the
                   ## new arm's fields are read from it (no havoc)
 

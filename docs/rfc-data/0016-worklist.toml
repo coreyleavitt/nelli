@@ -1552,12 +1552,23 @@ aliases = ["HRV-43", "HRV-45", "HRV-46", "HRV-47", "HRV-48", "HRV-49", "HRV-50",
 id = "CRH-10"
 table = "5.3"
 title = "A nonlinear integer chain (`x = x * x + k`, then an equality or an `abs(x) mod 4` array index) is still running at 40 s"
+state = "closed"
+note = ": fixed in the walker (593): a nonlinear bit-vector query is asked first over the integers (`bvIntForm`); the `a[abs(x) mod 4]` form is a separate statement-shape decline, CRH-11"
+source = "CRH-09 (2026-11-29)"
+evidence = "found probing HRV-50's array-select sites. SUTs, each in a child with a 40 s cap: `var x = k; x = x * x + k; a[abs(x) mod 4] = 2; if a[0] == 2 and k > 1` (one step), the same with two and four steps, and `four steps; if x == 5 and k > 1` with no array: all still running at 40 s. A linear control (sixteen `+ k`) ends in 0.5 s. The four-step array form also did not end inside a 400 s bound that included its build. Not a print site (the same run after the `$simplify` fix), so it is nonlinear Z3 time: the question is whether a walk ends on `ckWalkWork` or on the 600 s stall backstop (HANG-1's family: Z3 time the walk's unit charge under-counts). Not yet separated: run the one-step form to its end and record the verdict and the stop reason. **Closed (2026-11-29, walker 601, `wip/w5-crh10`).** Stop reason: four `x = x * x + k` steps ran to `walkRLimit` (`ckWalkWork`, 267 to 296 s, `beSolverUndef`); each overflow-side ask spent the whole 250M `queryRLimit` undecided. Fix (`walk_solve.nim`): `bvIntForm` / `bvIntFormPins` and a `checkCapped` step: a query with a product of two non-numeral bit-vector terms is asked over the integers under `bvIntFormRLimit` (1M), the exact form (no-overflow facts among the roots' conjuncts read as exact bounds, covered sums and products unwrapped) before the wrapped form; an integer UNSAT is the query's, a complete form's SAT pins the bit-vector variables and the query is re-asked under them. The chain ends in 1.5 s, exact. Soundness review: every op over-approximates (signed values; wrap `r == e - 2^w*q` with the `q == 0` lemma, exact incl. INT_MIN; unsigned comparisons through `v + 2^w`; divisions, remainders, shifts, extract/concat, bitwise ops and uninterpreted functions decline the whole root); facts are read only through `and` / `not`-of-`or` conjuncts, never under `or`, `ite`, `=>` or `=`. Hardening only: the form's local `kindOf` returns `low(int)`, not `-1`, for a non-application so it can never match a kind the linked Z3 expands. Pins: `tests/tsymex_0016_crh10_bvintform.nim` (new): 960 width-4 forms and 76 decided width-64 forms against Z3's own bit-vector verdict, no hole (facts under `or` / `ite` / `=>` / negation included); Z3's no-overflow predicates equal the bounds the form reads (8-bit); 19 nonlinear SUTs over one-byte parameters judged natively by `pinFind` (signed and unsigned products, symbolic `mod` / `div`, mixed `int32` / `int64`, `uint64`, three- and four-step chains). Gates (c): universe 113/113, k2a_census 24/24, n36 14/14, augmented_assign 8/8, int57_backstop 6/6 (cubes still decline), 161_overflow 18/18, k4c_math_int 14/14; cpp crh09_harvest 10/10. The array form: `a[abs(x) mod 4] = 2` is `feUnsupportedStmtKind` (`unsupported nnkAsgn shape`) independent of the nonlinear step (a linear `x` and `a[abs(x)]` decline the same; `a[x mod 4]` and `let i = abs(x) mod 4; a[i]` walk `sxSat`): CRH-11."
+cells = []
+pins = ["tsymex_0016_crh09_harvest", "tsymex_0016_crh10_bvintform"]
+
+[[row]]
+id = "CRH-11"
+table = "5.3"
+title = "An array element assignment whose index is a call (`a[abs(x) mod 4] = 2`, `a[abs(x)] = 2`) declines `feUnsupportedStmtKind` (`unsupported nnkAsgn shape`)"
 state = "open"
 note = ""
-source = "CRH-09 (2026-11-29)"
-evidence = "found probing HRV-50's array-select sites. SUTs, each in a child with a 40 s cap: `var x = k; x = x * x + k; a[abs(x) mod 4] = 2; if a[0] == 2 and k > 1` (one step), the same with two and four steps, and `four steps; if x == 5 and k > 1` with no array: all still running at 40 s. A linear control (sixteen `+ k`) ends in 0.5 s. The four-step array form also did not end inside a 400 s bound that included its build. Not a print site (the same run after the `$simplify` fix), so it is nonlinear Z3 time: the question is whether a walk ends on `ckWalkWork` or on the 600 s stall backstop (HANG-1's family: Z3 time the walk's unit charge under-counts). Not yet separated: run the one-step form to its end and record the verdict and the stop reason."
+source = "CRH-10 (2026-11-29)"
+evidence = "found closing CRH-10. Probed in `tests/tsymex_0016_crh10_bvintform.nim` suite (3) (c, walker 601): `a[abs(x) mod 4] = 2` after a nonlinear step and after a linear one, and `a[abs(x)] = 2`, are all `sxUnknown` with `feUnsupportedStmtKind` `unsupported nnkAsgn shape`; `a[x mod 4] = 2` and `let i = abs(x) mod 4; a[i] = 2` walk `sxSat` trusted. So the index's call, not the arithmetic, is the shape the assignment parser does not take. The probe prints the verdicts; turning it into `pinDecline` / `pinFind` pins is the first step."
 cells = []
-pins = ["tsymex_0016_crh09_harvest"]
+pins = ["tsymex_0016_crh10_bvintform"]
 
 [[row]]
 id = "CI-01"

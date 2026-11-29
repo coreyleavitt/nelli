@@ -1694,7 +1694,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## front to back (`Ty<Sq:..:deque>`); a plain seq's key is unchanged.
     ## RFC-0005 S8cl (591->592): `newStringUninit` is a fresh string of its
     ## length, its path tainted; `isSetLen` keys `;uninit`.
-    check symexWalkerVersion == "592"
+    ## RFC-0016 CRH-10 (592->593): a query with a nonlinear bit-vector product
+    ## is asked first over the integers (`bvIntForm`). No key bytes change.
+    check symexWalkerVersion == "593"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

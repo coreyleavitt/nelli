@@ -349,8 +349,8 @@ suite "PRC-ITER: return in a closure iterator":
   test "a closure iterator in a for": discard pinExact(pClFor, ret, domain = small)
 
 suite "PRC-ITER: a closure iterator called":
-  test "declined by name":
-    pinDecline(pClCall, cv, feUnsupportedStmtKind, needle = "iterator value binding")
+  test "held in a value is exact (W-40b)":
+    discard pinExact(pClCall, cv, domain = small)
   test "a closure iterator with a finally, in a for (PRC-ITER-b)":
     discard pinExact(pReturnFin, cf, domain = small)
   test "a break over it: the finally never runs (PRC-ITER-b)":

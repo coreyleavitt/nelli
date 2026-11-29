@@ -1659,7 +1659,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05g (577->578): an element of a global seq passed as a
     ## `var` actual, the name read by the callee, is a `slot` entry. The call's
     ## `cVarLocs` gains a `gvar` mode; no key bytes change.
-    check symexWalkerVersion == "578"
+    ## RFC-0016 W-40b (578->587): a closure iterator held in a `let`, a
+    ## replayed state. No key bytes change.
+    check symexWalkerVersion == "587"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

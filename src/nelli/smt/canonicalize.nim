@@ -2285,7 +2285,16 @@ const renderAsChoicesVersion* = "12"
 ##   element, or passes the formal on to a callee that reaches the global,
 ##   still declines. Verdicts change: those calls, declined before, are decided.
 
-const symexWalkerVersion* = "578"
+## - RFC-0016 W-40b (578->587): a closure iterator held in a `let` (`let c = it;
+##   c(); finished(c)`) is a replayed state: a synthetic yield count and a
+##   `done` flag, each `c()` the iterator's expansion re-walked with its
+##   yields skipped up to the count (`IterReplay`). Exact for an iterator that
+##   touches only its own locals and scalar formals, called with the same
+##   arguments each time; a call after a raise out of a call, an iterator that
+##   is passed, stored or captured, and an impure one still decline by name.
+##   Verdicts change: the shape, declined before, is decided.
+
+const symexWalkerVersion* = "587"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

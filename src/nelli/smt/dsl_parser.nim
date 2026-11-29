@@ -1481,7 +1481,31 @@ type
     iterMark*: int
     open*: seq[int]
 
+  IterReplay* = object
+    ## RFC-0016 W-40b. A closure iterator held in a value (`let c = it`) is a
+    ## state: `n`, the yields it has handed out, and `done`. Each `c()` is the
+    ## iterator's expansion re-walked, its yields skipped up to the `n`-th
+    ## (`seen` counts them), which stores its value in `res`, sets `hit`,
+    ## bumps `n` and leaves the expansion. `active` marks the expansion the
+    ## next `for` arm builds as such a replay (`ParseCtx.pendingReplay`).
+    active*: bool
+    n*, seen*, hit*, res*: string
+
+  IterValue* = object
+    ## RFC-0016 W-40b. The static binding of an iterator value: its iterator,
+    ## the state names, and the arguments of the first call (every later call
+    ## names the same ones: the iterator's arguments are those of its first).
+    itSym*: NimNode
+    n*, done*, poison*: string
+    argsSet*: bool
+    args*: seq[string]
+
   ParseCtx* = ref object
+    iterVals*: Table[string, IterValue]
+                                   ## RFC-0016 W-40b. Each `let c = it` of a
+                                   ## replayable closure iterator, by name.
+    pendingReplay*: IterReplay     ## RFC-0016 W-40b: read by the next `for`
+                                   ## arm's iterator expansion.
     regionFrames*: seq[RegionFrame]
                                    ## RFC-0016 int6-a5. Per routine being
                                    ## parsed, innermost last (`RegionFrame`).
@@ -1606,7 +1630,8 @@ type
                               name: string, dupMark: string,
                               loopSyms: seq[NimNode],
                               abandonFlag: string,
-                              guards: seq[string]]]
+                              guards: seq[string],
+                              replay: IterReplay]]
                                    ## RFC-0016 W3-z P11. One entry per inline
                                    ## iterator body being parsed: the loop
                                    ## variables and the for-body its `yield`s
@@ -15501,7 +15526,209 @@ proc cstrAliasHazard(procDef: NimNode; params: seq[IRParam]): string =
     return "a write through a ref or a pointer"
   ""
 
+# ---- RFC-0016 W-40b: a closure iterator held in a value ---------------------
+# `let c = it` binds a state, not a value: `n` yields handed out and `done`.
+# Each `c()` re-walks the iterator's expansion, its yields skipped up to the
+# `n`-th (`IterReplay`), so the model is exact for an iterator whose body
+# reads and writes nothing but its own locals and by-value scalar formals
+# (`replayScan`): a replay then repeats no effect and reads no state the
+# calls between could have moved. The state lives in three synthetic locals;
+# nothing is stored in the heap, so a `c` that escapes (an argument, a field,
+# a capture) has no binding and declines.
+
+const replaySafeCallees = ["+", "-", "*", "div", "mod", "and", "or", "not",
+  "xor", "shl", "shr", "==", "!=", "<", "<=", ">", ">=", "..", "..<", "inc",
+  "dec", "abs", "min", "max", "ord", "len", "high", "low", "countup",
+  "countdown", "[]", "[]="]
+const replaySafeOwners = ["system", "arithmetics", "comparisons"]
+
+proc replayRoot(n: NimNode): NimNode =
+  var e = n
+  while e.kind in {nnkDotExpr, nnkBracketExpr, nnkHiddenAddr, nnkHiddenDeref,
+                   nnkCheckedFieldExpr} and e.len > 0:
+    e = e[0]
+  e
+
+proc replayScan(n: NimNode; itName: string): string =
+  ## "" when `n` (an iterator body) touches only the iterator's own locals,
+  ## else why not. A kind not listed here is descended into.
+  if n.kind in {nnkTryStmt, nnkRaiseStmt, nnkDefer, nnkPragmaBlock, nnkCast,
+                nnkLambda, nnkDo, nnkProcDef, nnkFuncDef, nnkIteratorDef,
+                nnkMethodDef, nnkConverterDef, nnkTemplateDef, nnkMacroDef,
+                nnkAsmStmt, nnkDerefExpr, nnkAddr}:
+    return "a `" & $n.kind & "` in its body"
+  if n.kind == nnkSym:
+    let sk = symKind(n)
+    if sk in {nskVar, nskLet, nskForVar, nskTemp, nskResult, nskParam}:
+      let o = n.owner
+      if o.kind != nnkSym or o.strVal != itName:
+        return "it names `" & n.strVal & "`, which is not its own"
+      if n.typeKind in {ntyRef, ntyPtr, ntyPointer, ntyProc, ntyVar,
+                        ntyCstring}:
+        return "its local `" & n.strVal & "` holds a reference"
+    elif sk notin {nskConst, nskEnumField, nskType, nskLabel, nskField,
+                   nskGenericParam}:
+      return "it names the routine `" & n.strVal & "` as a value"
+    return ""
+  if n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix}:
+    let h = n[0]
+    if h.kind != nnkSym or symKind(h) notin {nskProc, nskFunc, nskIterator,
+                                             nskConverter} or
+       h.strVal notin replaySafeCallees:
+      return "it calls `" & h.repr & "`, whose effects are not known"
+    let o = h.owner
+    if o.kind != nnkSym or o.strVal notin replaySafeOwners:
+      return "it calls `" & h.repr & "`, which is not the system's own"
+    for i in 1 ..< n.len:
+      let r = replayScan(n[i], itName)
+      if r.len > 0: return r
+    return ""
+  if n.kind in {nnkAsgn, nnkFastAsgn} and replayRoot(n[0]).kind != nnkSym:
+    return "it assigns through a pointer"
+  for c in n:
+    let r = replayScan(c, itName)
+    if r.len > 0: return r
+  ""
+
+proc replayableIterator(itSym: NimNode): string =
+  ## "" when the closure iterator `itSym` may be held as a replayed state.
+  let o = itSym.owner
+  if o.kind != nnkSym or symKind(o) != nskModule:
+    return "it is declared inside a routine (it may capture)"
+  var impl: NimNode = nil
+  try: impl = itSym.getImpl
+  except CatchableError: discard
+  if impl == nil or impl.kind != nnkIteratorDef:
+    return "its body cannot be read"
+  let formal = impl[3]
+  for fi in 1 ..< formal.len:
+    let pd = formal[fi]
+    if pd.kind != nnkIdentDefs: continue
+    for pj in 0 ..< pd.len - 2:
+      if pd[pj].typeKind notin {ntyInt .. ntyUInt64, ntyBool, ntyChar,
+                                ntyEnum}:
+        return "its formal `" & pd[pj].strVal & "` is not a by-value scalar"
+  replayScan(body(impl), itSym.strVal)
+
+proc replayArgOk(a: NimNode): bool =
+  ## An argument the iterator's first call and every later one read alike: a
+  ## literal, a constant, or a by-value parameter (immutable).
+  a.kind in {nnkIntLit .. nnkUInt64Lit, nnkCharLit} or
+    (a.kind == nnkSym and symKind(a) in {nskConst, nskEnumField} ) or
+    (a.kind == nnkSym and symKind(a) == nskParam and a.typeKind != ntyVar)
+
+proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
+  ## `let c = it` of a closure iterator: bind its state. False: not
+  ## replayable (the caller declines by name; `why` is in the marker).
+  let valNode = id[id.len - 1]
+  let itSym = valNode
+  var impl: NimNode = nil
+  try: impl = itSym.getImpl
+  except CatchableError: discard
+  let isClosure = impl != nil and impl.kind == nnkIteratorDef and
+    impl[4].kind == nnkPragma and impl[4].findChild(
+      it.kind in {nnkIdent, nnkSym} and it.strVal == "closure") != nil
+  var why = ""
+  if id.len != 3: why = "a tuple binding"
+  elif not isClosure: why = "it is not a closure iterator"
+  else: why = replayableIterator(itSym)
+  if why.len > 0:
+    stmts.add ctx.declineMarker(feUnsupportedStmtKind,
+      "iterator value binding `" & valNode.strVal & "` not supported: " & why)
+    return false
+  let name = id[0].strVal
+  var iv = IterValue(itSym: itSym, n: freshSynth(ctx, "itn"),
+                     done: freshSynth(ctx, "itdone"),
+                     poison: freshSynth(ctx, "itpz"))
+  stmts.add mkLet(iv.n, tInt(64, signed = true), mkIntLit(0))
+  stmts.add mkLet(iv.done, IRType(kind: itBool), mkBoolLit(false))
+  stmts.add mkLet(iv.poison, IRType(kind: itBool), mkBoolLit(false))
+  ctx.iterVals[name] = iv
+  true
+
+proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
+                        ctx: ParseCtx): IRExpr =
+  ## `c()`, `finished(c)` or a bare `c`, for a `c` `bindIterValue` bound; nil
+  ## for anything else.
+  if n.kind == nnkSym:
+    if n.strVal notin ctx.iterVals: return nil
+    preamble.add ctx.declineMarker(feUnsupportedStmtKind,
+      "iterator value `" & n.strVal & "` used other than as `" & n.strVal &
+      "()` or `finished(" & n.strVal & ")`: an iterator that is passed, " &
+      "stored or captured has no resumable state here (W-40c)")
+    return mkIntLit(0)
+  if n.kind notin {nnkCall, nnkCommand} or n.len == 0: return nil
+  if n.len == 2 and n[0].kind == nnkSym and n[0].strVal == "finished" and
+     n[1].kind == nnkSym and n[1].strVal in ctx.iterVals:
+    return mkVar(ctx.iterVals[n[1].strVal].done)
+  if n[0].kind != nnkSym or n[0].strVal notin ctx.iterVals: return nil
+  let key = n[0].strVal
+  let itSym = ctx.iterVals[key].itSym
+  let impl = itSym.getImpl
+  let formal = impl[3]
+  var nformals = 0
+  for fi in 1 ..< formal.len:
+    if formal[fi].kind == nnkIdentDefs: nformals += formal[fi].len - 2
+  var decl = ""
+  if n.len - 1 != nformals: decl = "a call that passes other than every formal"
+  var reprs: seq[string]
+  for i in 1 ..< n.len:
+    if not replayArgOk(n[i]):
+      decl = "an argument that is not a literal, a constant or a by-value " &
+             "parameter (the first call's arguments are the iterator's)"
+    reprs.add n[i].repr
+  if decl.len == 0:
+    if not ctx.iterVals[key].argsSet:
+      ctx.iterVals[key].argsSet = true
+      ctx.iterVals[key].args = reprs
+    elif ctx.iterVals[key].args != reprs:
+      decl = "calls with different arguments (the first call's are the " &
+             "iterator's)"
+  let elemTy = classifyType(formal[0]).ty
+  let zero = zeroValueForType(elemTy)
+  if decl.len == 0 and zero == nil:
+    decl = "an element type with no zero value"
+  if decl.len > 0:
+    preamble.add ctx.declineMarker(feUnsupportedStmtKind,
+      "iterator value `" & key & "` called with " & decl)
+    return mkIntLit(0)
+  let iv = ctx.iterVals[key]
+  let rp = IterReplay(active: true, n: iv.n, seen: freshSynth(ctx, "itseen"),
+                      hit: freshSynth(ctx, "ithit"),
+                      res: freshSynth(ctx, "itres"))
+  # The expansion `for w in it(args): <replayed>`.
+  let loopVar = genSym(nskForVar, "w40b")
+  let call = newNimNode(nnkCall, n)
+  call.add itSym
+  for i in 1 ..< n.len: call.add n[i]
+  let forNode = newNimNode(nnkForStmt, n)
+  forNode.add loopVar
+  forNode.add call
+  forNode.add newNimNode(nnkStmtList, n)
+  ctx.pendingReplay = rp
+  let expansion = parseStmt(forNode, ctx)
+  ctx.pendingReplay = IterReplay()
+  preamble.add mkLet(rp.res, elemTy, zero)
+  preamble.add mkLet(rp.seen, tInt(64, signed = true), mkIntLit(0))
+  preamble.add mkLet(rp.hit, IRType(kind: itBool), mkBoolLit(false))
+  # A raise out of a replay leaves the iterator half-run, which a replay
+  # cannot resume: a call after it declines.
+  preamble.add mkIf(@[mkBranch(mkVar(iv.poison), ctx.declineMarker(
+    feUnsupportedStmtKind,
+    "iterator value `" & key & "` called again after a call that raised"))])
+  preamble.add mkIf(@[mkBranch(mkUnop(uNot, mkVar(iv.done)), mkBlock(@[
+    mkAssign(iv.poison, mkBoolLit(true)),
+    expansion,
+    mkIf(@[mkBranch(mkUnop(uNot, mkVar(rp.hit)),
+                    mkAssign(iv.done, mkBoolLit(true)))]),
+    mkAssign(iv.poison, mkBoolLit(false))]))])
+  mkVar(rp.res)
+
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
+  # RFC-0016 W-40b: an iterator value's `c()`, `finished(c)` or bare use.
+  if ctx.iterVals.len > 0:
+    let iv = parseIterValueExpr(n, preamble, ctx)
+    if iv != nil: return iv
   # RFC-0016 INT-92: a field of a call's object value, the only part read:
   # the callee's writes of its other fields are dead (`#resultdead:<f>`).
   if n.kind == nnkDotExpr and n.len == 2 and n[1].kind == nnkSym and
@@ -22576,6 +22803,22 @@ proc parseYieldArm(n: NimNode, iterVarBindings: seq[(string, IRType)],
                    forBodyNode: NimNode, ctx: ParseCtx): IRStmt =
   ## `parseIterBodyStmt`'s `yield`: its loop variables bound, then the
   ## for-body.
+  # RFC-0016 W-40b. A `yield` in the replay of a `c()` call: the one the
+  # call is due (the `n`-th) hands its value out and leaves the expansion;
+  # an earlier one only counts.
+  if ctx.yieldHandlers.len > 0 and ctx.yieldHandlers[^1].replay.active:
+    let rp = ctx.yieldHandlers[^1].replay
+    let exp = ctx.yieldHandlers[^1].expansion
+    var yp: seq[IRStmt]
+    let yieldIR = parseExpr(n[0], yp, ctx)
+    let one = mkIntLit(1)
+    yp.add mkAssign(rp.res, yieldIR)
+    yp.add mkAssign(rp.hit, mkBoolLit(true))
+    yp.add mkAssign(rp.n, mkBinop(bAdd, mkVar(rp.n), one))
+    yp.add breakVia(ctx, exp)
+    return mkIf(@[mkBranch(mkBinop(bEq, mkVar(rp.seen), mkVar(rp.n)),
+                           mkBlock(yp))],
+                mkAssign(rp.seen, mkBinop(bAdd, mkVar(rp.seen), mkIntLit(1))))
   if iterVarBindings.len == 1:
     # D2 step 3 (single-var, A3-S1): yield rewrite → let <iterVar> = <e>; <forBody>
     # This path is byte-identical to the original A3-S1 implementation.
@@ -27593,6 +27836,9 @@ proc parseStmtInner(n: NimNode,
         # RFC-0016 PRC-ITER-b. A closure iterator with a `finally`: the flag
         # that says the for-body is running (`parseForBody`, the `try` arm).
         let guardsAtFor = ctx.procScoped.abandonGuards
+        # RFC-0016 W-40b: this expansion is one `c()` call's replay.
+        let replayHere = ctx.pendingReplay
+        ctx.pendingReplay = IterReplay()
         var abandonFlag = ""
         # SND-18: the same flag guards an `except` around a `yield`.
         if isClosureIter and (hasFinallyShallow(implBody) or
@@ -27607,7 +27853,8 @@ proc parseStmtInner(n: NimNode,
                                          else: ""),
                                loopSyms: loopSyms,
                                abandonFlag: abandonFlag,
-                               guards: guardsAtFor)
+                               guards: guardsAtFor,
+                               replay: replayHere)
         ctx.procScoped.abandonGuards.add abandonFlag
         var bodyIR = parseIterBodyStmt(iterBody, iterVarBindings, bodyNode, ctx)
         discard ctx.procScoped.abandonGuards.pop()
@@ -27857,8 +28104,14 @@ proc parseStmtInner(n: NimNode,
       # is irrelevant; getImpl on a nskLet sym returns IdentDefs, not nnkIteratorDef,
       # so D1 emits mkUnsupported too → sxUnknown (CRIT-5, D6 deferred).
       if valNode.kind == nnkSym and symKind(valNode) == nskIterator:
-        stmts.add ctx.declineMarker(feUnsupportedStmtKind, "iterator value binding `" & valNode.strVal &
-          "` not supported (ADR-0014 D6 deferred)")
+        # RFC-0016 W-40b: a closure iterator held in a `let` is a replayed
+        # state (`bindIterValue`); it declines by name when it cannot be.
+        if n.kind == nnkLetSection:
+          discard bindIterValue(id, ctx, stmts)
+        else:
+          stmts.add ctx.declineMarker(feUnsupportedStmtKind,
+            "iterator value binding `" & valNode.strVal &
+            "` not supported: a `var` can be reassigned (ADR-0014 D6)")
         continue
       # Uninitialized `var x: T` (no initializer): the value node is nnkEmpty.
       # Nim zero-initializes, so bind each name to its type's ZERO value rather

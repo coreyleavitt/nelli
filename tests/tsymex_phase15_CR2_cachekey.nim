@@ -1708,9 +1708,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-15d (597->598): a `ref`/`ptr` `let` global initialised by
     ## `nil` holds nil. Its key bytes change (`gl=` carries the nil), no
     ## other program's do.
-    ## RFC-0016 PRC-53c (598->612): an object of two `case` parts has a
+    ## RFC-0016 PRC-53c (598->599): an object of two `case` parts has a
     ## byte layout, one union per part. No key bytes change.
-    check symexWalkerVersion == "612"
+    check symexWalkerVersion == "599"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -183,4 +183,4 @@ suite "RFC-0016 PRC-53c: a packed variant stays declined (PRC-53d)":
 
 suite "RFC-0016 PRC-53c: the walker version":
   test "a version floor":
-    check parseInt(symexWalkerVersion) >= 612
+    check parseInt(symexWalkerVersion) >= 599

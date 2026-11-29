@@ -4546,7 +4546,9 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             if pending: continue
           let tabO = locGet(env2[c.slot], c.path, @[])
           let tabV = if tabO.isSome: tabO.get else: env2[c.slot]
-          if tabV.kind == svSeq:
+          if tabV.kind in {svSeq, svString}:
+            # RFC-0016 W-42: a string is the same shape, its element a char
+            # (`strByteAt`, `strSetAtValue`), its in-place write `s[i] = c`.
             # RFC-0005 S8cn (item 5): `f(s[i], s)`, one location as the
             # Table's slot is. A resize or an assignment of the whole gave the
             # seq other memory, and the formal still points at the old: not
@@ -4564,14 +4566,19 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
                 if arg.kind == iekVar and arg.vname == c.local: hasV = true
                 elif irFieldPath(arg) == c.slot: hasS = true
               pairedCall = hasV and hasS
+            let slotCharStore = tabV.kind == svString and src.assignsChar and
+                                src.assigned == c.slot
             if snapQ.isSome and not sameSymVal(tabV, snapQ.get) and
                not pairedCall and c.slot notin writtenThrough and
-               not src.indexesInto(c.slot):
+               not src.indexesInto(c.slot) and not slotCharStore:
               if q == nil: q = forkPath(p, p.pc, p.env)
               viewWhy = "the seq was resized or assigned whole while its " &
                         "element was held"
               continue
-            let elemO = locGet(tabV, @["["], c.ixs)
+            let elemO = (if tabV.kind == svString:
+                           some(liftBV(strByteAt(tabV.str, toZ3Int(c.ixs[0])),
+                                       false))
+                         else: locGet(tabV, @["["], c.ixs))
             if elemO.isNone:
               viewWhy = "the walk does not follow an element of this seq"
               continue
@@ -4583,18 +4590,21 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             if not vCh and not tCh: continue
             if q == nil: q = forkPath(p, p.pc, p.env)
             let tabLast = lastWriteTo(src, c.slot) or
-              src.indexesInto(c.slot)
+              src.indexesInto(c.slot) or slotCharStore
             if vCh and tCh and not lastWriteTo(src, c.local) and not tabLast:
               viewWhy = "the view and the seq were both written in one statement"
             elif vCh and not tabLast:
-              let nv = locSet(tabV, @["["], c.ixs, xv)
+              let nv = (if tabV.kind == svString:
+                          some(strSetAtValue(tabV.str, toZ3Int(c.ixs[0]), xv))
+                        else: locSet(tabV, @["["], c.ixs, xv))
               let holder = if nv.isSome: locSet(env2[c.slot], c.path, @[], nv.get)
                            else: none(SymVal)
               if holder.isNone:
                 viewWhy = "the walk does not find the seq in its holder"
                 continue
               env2[c.slot] = holder.get
-              env2[c.local] = locGet(nv.get, @["["], c.ixs).get
+              env2[c.local] = (if tabV.kind == svString: xv
+                               else: locGet(nv.get, @["["], c.ixs).get)
               # A sibling view of this seq (`f(s[0], s[1], s)`) sees an element
               # store, not a resize.
               writtenThrough.add c.slot

@@ -2060,8 +2060,14 @@ const renderAsChoicesVersion* = "12"
 ##   declines by the `strutils.splitWhitespace/symbolicReceiver` facet (it
 ##   exhausted the unwind budget). Verdicts change from `sxUnknown` to
 ##   exact. No key bytes change.
+## - RFC-0016 PRC-STRVIEW (551->552, renumbered from 553 at landing): `f(s[i], s)` with `s` a string: the
+##   `var char` formal and the string are one memory, as a seq's element and
+##   its seq are. A write through the char is seen as `s[i]` and a write of
+##   `s[i]` through the char; a resize or whole assignment of the string while
+##   the char is held declines by name (W-42). The shape declined before. No
+##   key bytes change.
 
-const symexWalkerVersion* = "551"
+const symexWalkerVersion* = "552"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

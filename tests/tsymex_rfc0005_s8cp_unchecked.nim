@@ -269,7 +269,12 @@ suite "RFC-0005 S8cp (2): a plain object":
     verdict(multiAxis, tFieldDefect(), sxUnsat)
     verdict(multiAxis, tLabel("live"), sxSat)
     verdict(multiAxis, tLabel("dead"), sxUnsat)
-    verdict(multiAxis, tLabel("diff"), sxUnknown)
+    # PRC-53c: on c each case part is its own union, so `ay` reads `ax`'s
+    # bytes and `diff` is unreachable; cpp keeps the decline (PRC-53d).
+    when defined(cpp):
+      verdict(multiAxis, tLabel("diff"), sxUnknown)
+    else:
+      verdict(multiAxis, tLabel("diff"), sxUnsat)
   test "a global":
     verdict(onGlobal, tFieldDefect(), sxUnsat)
     verdict(onGlobal, tLabel("live"), sxSat)

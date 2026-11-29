@@ -3209,7 +3209,10 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
         # (`guarded`): it would reach the callee twice, and copy-in/
         # copy-out of the argument would then not be Nim's semantics. A
         # callee that touches a withheld name declines.
-        let guarded = guardedOuterNames(stmt.cGuardRoots, sig.captures)
+        let slotBinds = globalSlotBinds(stmt.cVarLocs, p.env, varArgs, sig)
+        let guarded = slotGuards(
+          guardedOuterNames(stmt.cGuardRoots, sig.captures), slotBinds,
+          w.frame.addrCells, stmt.cargs, sig)   ## RFC-0016 PRC-05g
         discard threadOuterBindings(calleeEnv, p.env,
                                                sig.captures, guarded)
         # RFC-0005 S8ax: an address-taken variable the callee reaches by
@@ -3288,6 +3291,9 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
         let locWhy = bindVarLocs(calleePath, p.env, w.frame.addrCells,
           w.frame.frameId, stmt.cVarLocs, varArgs, argVars, paramNames,
           entryCells, elemShares, w, ownGuards)
+        for b in slotBinds:   ## RFC-0016 PRC-05g
+          entryCells.add (local: b.formal, cell: "", ty: b.ty, path: @[],
+                          ixs: @[b.ix], bound: true, view: false, slot: b.root)
         if locWhy.len > 0:
           taintInPlace(calleePath, w.degrade(feUnsupportedOp,
             "RFC-0005 S8bs: call to `" & stmt.callee & "`: " & locWhy &

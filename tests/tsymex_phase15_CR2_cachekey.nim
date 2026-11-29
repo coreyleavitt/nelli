@@ -1656,7 +1656,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## `case`, and the zero-filled multi-literal (a `Z` suffix on its key).
     ## RFC-0016 PRC-STRLIB-f (576->577): a concatenation of renderings against
     ## a literal decided by part, `fmt` in radix 2/8/16, a string precision.
-    check symexWalkerVersion == "577"
+    ## RFC-0016 PRC-05g (577->578): an element of a global seq passed as a
+    ## `var` actual, the name read by the callee, is a `slot` entry. The call's
+    ## `cVarLocs` gains a `gvar` mode; no key bytes change.
+    check symexWalkerVersion == "578"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

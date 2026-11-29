@@ -237,6 +237,41 @@ proc boundedSplitSet(recv: Z3String; seps: set[char]; maxsplit: int): SymVal =
   for f in facts: stripDecompConds.add f
   iteSV(overflow, fresh, exact)
 
+proc lowerFindSet(recv: Z3String; op: string; last: bool): SymVal =
+  ## RFC-0016 HRV-81b. `s.find(chars, start)` / `s.rfind(chars, start)` of a
+  ## literal `set[char]` (`op` is `find:set:<start>:<chars>`; `last` for
+  ## `rfind`): the first (last) index at or after `start` whose byte is in the
+  ## set, or -1. A fresh Int `ix`; the tail `t = s[start ..]` (empty past the
+  ## end, as the loop `for i in start .. s.high` is) is `pre ++ c ++ post`
+  ## when some byte is in the set, `ix = start + len(pre)`, with `c` one byte
+  ## of the set and `pre` (`post` for `rfind`) free of it; otherwise `ix` is
+  ## -1. The set bytes the tail lacks fix `pre`, `c` and `post`, so the value
+  ## is the same in every model.
+  let body = op[op.find(':', op.find(":set:") + 5) + 1 .. ^1]
+  let startTxt = op[op.find(":set:") + 5 ..< op.find(':', op.find(":set:") + 5)]
+  var cs: set[char]
+  for c in body: cs.incl c
+  let startAt = parseInt(startTxt)
+  let tail = if startAt == 0: recv
+             else: substr(recv, mkInt(startAt), len(recv) - mkInt(startAt))
+  let setRe = byteSetRe(cs)
+  let notSet = star(byteSetRe({'\0' .. '\xff'} - cs))
+  inc stripSynthCounter
+  let tag = "__findset" & $stripSynthCounter
+  var alloc: seq[Z3Bool]
+  let pre = allocateSym(tString(), tag & "_pre", alloc, false, @[]).str
+  let hit = allocateSym(tString(), tag & "_hit", alloc, false, @[]).str
+  let post = allocateSym(tString(), tag & "_post", alloc, false, @[]).str
+  for c in alloc: stripDecompConds.add c
+  let ix = mkIntVar(tag & "_ix")
+  let found = not matches(tail, notSet)
+  stripDecompConds.add (not found) or
+    ((tail == concat(pre, concat(hit, post))) and matches(hit, setRe) and
+     matches(if last: post else: pre, notSet) and
+     (ix == mkInt(startAt) + len(pre)))
+  stripDecompConds.add found or (ix == mkInt(-1))
+  SymVal(kind: svInt, zi: ix)
+
 const splitWsUnrollParts* = 4
   ## RFC-0016 PRC-STRLIB-d (W-41d). The part count `boundedSplitWs` models.
 
@@ -1322,6 +1357,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # clean degrade) fixed as part of this same slice.
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrFind")
+    if e.strOp.startsWith("find:set:"):
+      return lowerFindSet(recv.str, e.strOp, last = false)
     # v65: char needle bridged via needleAsStr — `rest.find(']')` was the
     # first walker-backlog entry the round-3 Defect net caught in the field
     # (the real parseTftpUri).
@@ -1349,6 +1386,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # (ADR-0006) offset convention as `find`; strArgs = [recv, sub].
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrRfind")
+    if e.strOp.startsWith("rfind:set:"):
+      return lowerFindSet(recv.str, e.strOp, last = true)
     # v65: char needle bridged via needleAsStr (`hostPort.rfind(':')`).
     let sub = needleAsStr(lowerStrOperand(env, e.strArgs[1]), "iekStrRfind")
     # RFC-0005 S8au: split like `find` (`lowerIndexSplit`, `last`): the

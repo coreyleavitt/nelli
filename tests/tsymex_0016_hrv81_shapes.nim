@@ -151,7 +151,7 @@ proc hsf(p: ref FOuter) =
 
 suite "HRV-81: exact at head":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 603
+    check parseInt(symexWalkerVersion) >= 619
 
   test "s[i] in set[char] and a char in a set (no seUnsupportedSetCharInterop)":
     sat(a1); unsat(a1d); sat(a2); sat(a3); sat(a4); sat(a5); sat(a6)
@@ -174,6 +174,11 @@ suite "HRV-81: exact at head":
   test "a set literal in strutils routing":
     sat(h1); sat(h2); sat(h4); sat(h7); sat(h8)
 
+  test "find / rfind with a literal set needle (HRV-81b)":
+    # declined `seUnsupportedStringOp` at walker 603; exact since 619
+    # (`lowerFindSet`), with its twins in `tsymex_0016_hrv81b_rest`
+    sat(h3); sat(h6); sat(i2)
+
 suite "HRV-81b: what stays declined, by name":
   test "for c in s over a free string":
     declines(e1, seByteIterUnsupported)
@@ -184,11 +189,6 @@ suite "HRV-81b: what stays declined, by name":
   test "a varargs parameter and a varargs call":
     declines(g1, feUnsupportedParamType)
     declines(g3, feUnsupportedStmtKind)
-
-  test "find / rfind with a set needle":
-    declines(h3, seUnsupportedStringOp)
-    declines(h6, seUnsupportedStringOp)
-    declines(i2, seUnsupportedStringOp)
 
   test "a HashSet of an element type with no backed cell":
     declines(hsf, seUnsupportedSetCharInterop)

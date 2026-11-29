@@ -19065,6 +19065,24 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           of "toLowerAscii": return mkStrOp(iekStrToLower, calleeSym.strVal, caseArgs)
           of "toUpperAscii": return mkStrOp(iekStrToUpper, calleeSym.strVal, caseArgs)
           else:              return mkStrOp(iekStrUnsupported, calleeSym.strVal, caseArgs)
+        # RFC-0016 HRV-81b: `strutils.find(s, {literal set})` and `rfind`: the
+        # first (last) index at or after a literal `start` whose byte is a
+        # member, or -1 (`find:set:` / `rfind:set:`, `lowerFindSet`). `last`
+        # stays its default; a computed set, `start` or `last` keeps the
+        # `seUnsupportedStringOp` decline below.
+        if isBuiltinNamed(calleeSym, ["find", "rfind"]) and n.len in 3 .. 5 and
+           n[1].typeKind == ntyString:
+          var fchars: string
+          var fstart = 0
+          var flast = -1
+          if literalCharSet(n[2], fchars) and
+             (n.len < 4 or literalInt(n[3], fstart)) and
+             (n.len < 5 or literalInt(n[4], flast)) and
+             fstart >= 0 and flast == -1:
+            return mkStrOp(
+              (if calleeSym.strVal == "find": iekStrFind else: iekStrRfind),
+              calleeSym.strVal & ":set:" & $fstart & ":" & fchars,
+              @[parseExpr(n[1], preamble, ctx)])
         # RFC-0005 S8cf (item 11): `strutils.count(s, c)` and `count(s, sub)`
         # with `overlapping` false and a literal, non-empty `sub` (an empty
         # one raises). RFC-0016 S8co (PRC-33 item 9): a literal `overlapping`

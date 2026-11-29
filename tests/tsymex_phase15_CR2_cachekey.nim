@@ -1722,7 +1722,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-42e (602->603): a top-level `CountTable` parameter (a
     ## key is present only at a non-zero count), a Deque's `$` of string
     ## elements, `toDeque` of a seq variable. No key bytes change.
-    check symexWalkerVersion == "603"
+    ## RFC-0016 HRV-81b (603->619): `find`/`rfind` of a literal `set[char]`
+    ## (`lowerFindSet`), declined before. No key bytes change.
+    check symexWalkerVersion == "619"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

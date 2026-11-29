@@ -3111,13 +3111,25 @@ pins = ["tsymex_0016_hrv81_shapes"]
 [[row]]
 id = "HRV-81b"
 table = "5.9"
-title = "the remainder of HRV-81: `for c in s` over a free string (`seByteIterUnsupported`), a `varargs` parameter or call, `find`/`rfind` with a set needle, a `HashSet` of an unbacked element type"
-state = "open"
-note = "open: split from HRV-81. (1) `for c in s` over a symbolic-length string needs an unbounded unroll (ADR-0006); the index loop `for i in 0 ..< s.len` is exact. (2) `varargs[T]` has no IR: a parameter is `feUnsupportedParamType`, a call to a routine taking one is `feUnsupportedStmtKind` (`itUninterp` container). (3) `find`/`rfind` with a `set[char]` needle lowers the needle to a set value, which `needleAsStr` refuses (`seUnsupportedStringOp`); a model is the first (last) index whose byte is a member, an axiomatised fresh int as `lowerIndexSplit` does for a char needle. (4) `HashSet[float]` and other unbacked element types keep `seUnsupportedSetCharInterop`."
+title = "`find`/`rfind` with a literal `set[char]` needle, and the HRV-81 `n in {1,2} * {2,3}` `sxRaised` question"
+state = "closed"
+note = "closed on `wip/w5-hrv81b` (walker 619): `s.find({..})` and `s.rfind({..})` of a literal set, with a literal non-negative `start` (`last` its default), lower to a fresh index with the decomposition of the tail `s[start ..]` as `pre ++ c ++ post` (`lowerFindSet`, `find:set:` / `rfind:set:`): the first (last) byte in the set, or -1; they declined `seUnsupportedStringOp` (`needleAsStr` refused the set value). A computed set, `start` or `last` keeps that decline. The `sxRaised` the HRV-81 agent saw is correct, not a bug: a set HELD IN A VARIABLE (`var s = {1,2}; n in s * t`) converts `n` to the set's base range and raises `RangeDefect` natively for an out-of-range `n` (probed: -1 and 65535 raise, 0 to 4 do not), so a label that needs `n == 1` after it is unreachable while the raise is reachable, `sxRaised` confirmed by the replay; a constant-folded literal `n in {1,2} * {2,3}` never raises natively (Nim folds it to `n == 2`) and the walker agrees (`sxSat`/`sxUnsat`, no raise). `countdown(10, 0)` with no step is the step-1 loop: its 11 trips exceed `maxLoopUnwind` (5), a budget decline (`beBudgetExhausted`) shared with `for i in 0 ..< 11`, not a modelling gap; no ceiling was raised."
 home = "W5"
 source = "HRV-81"
-evidence = "probed at 2414faf0 (walker 603), c: `tsymex_0016_hrv81_shapes` pins `e1`/`e3` (`seByteIterUnsupported`), `g1`/`g3`, `h3`/`h6`/`i2` (`seUnsupportedStringOp`) and a `HashSet[float]` field (`seUnsupportedSetCharInterop`), each `sxUnknown` with the named kind."
-moves = "for-in over a free string, varargs, find/rfind with a set needle"
+evidence = "`tests/tsymex_0016_hrv81b_rest.nim` (c and cpp): `pinFind` against the compiled run, each shape with a reachable and a refuting twin; the budget pins decline by `beBudgetExhausted`. `h3`/`h6`/`i2` of `tsymex_0016_hrv81_shapes` moved from decline pins to `sxSat`."
+moves = "find/rfind with a literal set needle"
+pins = ["tsymex_0016_hrv81b_rest", "tsymex_0016_hrv81_shapes"]
+
+[[row]]
+id = "HRV-81c"
+table = "5.9"
+title = "the remainder of HRV-81b: `for c in s` over a free string (`seByteIterUnsupported`), a `varargs` parameter or call, a `HashSet` of an unbacked element type (`HashSet[float]`)"
+state = "open"
+note = "open: split from HRV-81b, kept declined by name. (1) `for c in s` over a symbolic-length string needs an unbounded unroll (ADR-0006); the index loop `for i in 0 ..< s.len` is exact. (2) `varargs[T]` has no IR: a parameter is `feUnsupportedParamType`, a call to a routine taking one is `feUnsupportedStmtKind` (`itUninterp` container). (3) `HashSet[float]` and other unbacked element types keep `seUnsupportedSetCharInterop`. Not cheap: none has a bounded model."
+home = "W5"
+source = "HRV-81b"
+evidence = "`tests/tsymex_0016_hrv81_shapes.nim` pins `e1`/`e3` (`seByteIterUnsupported`), `g1`/`g3` (`feUnsupportedParamType`, `feUnsupportedStmtKind`) and a `HashSet[float]` field (`seUnsupportedSetCharInterop`), each `sxUnknown` with the named kind (c and cpp)."
+moves = "for-in over a free string, varargs, a HashSet of an unbacked element type"
 cells = ["errorkind:seUnsupportedSetCharInterop", "errorkind:seByteIterUnsupported"]
 pins = ["tsymex_0016_hrv81_shapes"]
 

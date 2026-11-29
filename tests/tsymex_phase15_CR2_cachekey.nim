@@ -1681,7 +1681,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 SND-12 (586->587): a `#galias` callee whose by-value seq
     ## formal is held past the global's element write (`let c = s`) is not
     ## specialised; the call declines again. No key bytes change.
-    check symexWalkerVersion == "587"
+    ## RFC-0016 PRC-NESTVAR-f round trip (587->597): the byte image of an
+    ## `int` field converted from a bit-vector is that bit-vector
+    ## (`convertedBits`). No key bytes change.
+    check symexWalkerVersion == "597"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

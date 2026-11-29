@@ -2326,7 +2326,15 @@ const renderAsChoicesVersion* = "12"
 ##   exact; the other side keeps the replayed havoc. Verdicts change: a hit
 ##   through such a field, `feUncheckedDiscBytes` before, is decided.
 
-const symexWalkerVersion* = "583"
+## - RFC-0016 PRC-NESTVAR-f (583->594, the control loop renumbers): W-71f slice F. An `else` arm is an arm of the
+##   multi-variant's byte image (c, `fieldChecks:off`): `multiImageGate` accepts it (its key -1 is no ordinal), the arm
+##   selections of the image (`multiAxisImage`, a move, a field store, a ref read and write) are `armMembership`, a
+##   nested discriminator read from bytes is in range where it is any tag of its enum, and a discriminator written
+##   through a ref into an `else` arm moves over the image with the written value as its tag. Verdicts change: an
+##   access of a `case` object with an `else` arm outside its arm, or a move to or from it, `feUncheckedDiscBytes` or
+##   a decline before, is decided on c.
+
+const symexWalkerVersion* = "594"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

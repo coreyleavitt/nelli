@@ -2431,7 +2431,7 @@ proc discWriteOutcomes*(mode: DiscWriteMode;
   # carried fields are exact, no havoc, and a nested part under the axis is
   # untouched.
   var movedCond = not sameValue
-  if axisOfMulti and mode == dwmHavoc and newTag >= 0:
+  if axisOfMulti and mode == dwmHavoc and (newTag >= 0 or image.len > 0):
     let sameBr = sameBranchCond(oldDisc, newTag, branches)
     result.add DiscOutcome(cond: (not sameValue) and sameBr,
                            arms: carryBranchFields(armFields, oldDisc, newTag,

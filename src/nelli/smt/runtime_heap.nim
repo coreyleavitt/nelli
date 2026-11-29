@@ -3897,7 +3897,8 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
       else:
         var tagSel = mkBool(false)
         for t in tags:
-          tagSel = tagSel or variantDiscEq(val.mvAxes[axIx].disc[], int64(t))
+          tagSel = tagSel or armMembership(val.mvAxes[axIx].disc[],
+                                           val.mvAxes[axIx].armFields, @[t])
         inCond = if g.isSome: g.get and tagSel else: tagSel
       let outCond = not inCond
       if guardLiteral(outCond) == glFalse:
@@ -3985,7 +3986,8 @@ proc multiRefImageWrite(stmt: IRStmt; mv: IRType; axIx: int;
       let g = axisGate(val, axIx)
       var tagSel = mkBool(false)
       for t in tags:
-        tagSel = tagSel or variantDiscEq(val.mvAxes[axIx].disc[], int64(t))
+        tagSel = tagSel or armMembership(val.mvAxes[axIx].disc[],
+                                         val.mvAxes[axIx].armFields, @[t])
       let inCond = if g.isSome: g.get and tagSel else: tagSel
       let outCond = not inCond
       if guardLiteral(outCond) == glFalse:
@@ -4088,12 +4090,22 @@ proc multiRefDiscWrite(stmt: IRStmt; mv: IRType; axIx: int;
             "nested `case` with no byte image (fieldChecksOffLayout)")
           continue
         var anyTag = mkBool(false)
+        var explicitTags: seq[int]
+        for arm in axis.arms:
+          if not arm.isElse: explicitTags.add arm.tagOrdinal
         for arm in axis.arms:
           let t = int64(arm.tagOrdinal)
-          let ct = moved and variantDiscEq(valSV, t)
-          anyTag = anyTag or variantDiscEq(valSV, t)
+          # W-71f slice F: the `else` arm (key -1) takes every value of no
+          # explicit tag, and its new discriminator is the written value
+          var isTag = mkBool(true)
+          if arm.isElse:
+            for et in explicitTags: isTag = isTag and not variantDiscEq(valSV, int64(et))
+          else: isTag = variantDiscEq(valSV, t)
+          let ct = moved and isTag
+          anyTag = anyTag or isTag
           if guardLiteral(ct) == glFalse: continue
-          let newDisc = discConst(axis.discTy, t)
+          let newDisc = if arm.isElse: discFromRhs(valSV, oldDisc)
+                        else: discConst(axis.discTy, t)
           let mm = multiAxisMove(mv, val.mvAxes, axIx, int(t), newDisc,
                                  val.mvImage)
           var okCond = ct

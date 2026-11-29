@@ -4939,14 +4939,19 @@ proc multiImageGate*(ty: IRType): Option[vl.MultiLayout] =
   ## carries its byte image under: as `unionImageGate`, a c-backend program
   ## some region of which reads fields unchecked, a type without lifetime
   ## hooks, and a layout derived (`multiVariantLayout`, under the pragma the
-  ## type carries). An `else` arm is not modelled (its key is no ordinal the
-  ## image selects by): no image.
+  ## type carries). An `else` arm (W-71f slice F) is an arm of the image, keyed
+  ## -1 as everywhere: selected by `armMembership` (no explicit tag of its
+  ## axis), never by `disc == -1`. An axis of nothing but an `else` arm has no
+  ## explicit tag to take the complement of: no image.
   if ty == nil or ty.kind != itMultiVariant: return
   if not unionImageAt() or buildSemantics.backend != beC: return
   if ty.mvNoCopyMem: return
   for ax in ty.mvAxes:
+    var explicit = false
     for arm in ax.arms:
-      if arm.tagOrdinal < 0 or arm.isElse: return
+      if arm.isElse != (arm.tagOrdinal < 0): return
+      if not arm.isElse: explicit = true
+    if not explicit: return
   let lay = vl.multiVariantLayout(ty)
   if lay.ok: some(lay) else: none(vl.MultiLayout)
 
@@ -4995,7 +5000,7 @@ proc multiAxisImage*(lay: vl.MultiLayout; ty: IRType; axes: seq[VariantAxisSym];
       let sub = multiAxisImage(lay, ty, axes, nj, img)
       if sub.isNone: return
       img = sub.get
-    let sel = variantDiscEq(axes[ax].disc[], int64(tag))
+    let sel = armMembership(axes[ax].disc[], axes[ax].armFields, @[tag])
     for i in 0 ..< res.len:
       res[i] = iteFolded(sel, img[i], res[i])
   some(res)

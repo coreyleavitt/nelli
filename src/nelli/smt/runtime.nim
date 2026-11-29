@@ -2727,7 +2727,8 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
                         covers = true
                     if covers:
                       let g = axisGate(recv, bi)
-                      let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
+                      let sel = armMembership(recv.mvAxes[bi].disc[],
+                                              recv.mvAxes[bi].armFields, @[btag])
                       bad = bad or (if g.isSome: g.get and sel else: sel)
                   # a nested discriminator the write covers, where its axis exists
                   if recv.mvAxes[bi].parentTags.len > 0 and

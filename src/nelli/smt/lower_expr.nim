@@ -4707,18 +4707,31 @@ proc discFromImage*(lay: vl.MultiLayout; ty: IRType; nj: int;
   of vl.pkEnum:
     let d = bitsPlace(raw, dp, none((vl.Place, SymVal)))
     if d.isNone: return
+    # one of the enum's tags: an explicit arm's, or, with an `else` arm (its
+    # key -1 is no value), any other of the domain (W-71f slice F)
     var inR: Z3Bool
     var seeded = false
+    var hasElse = false
     for arm in ty.mvAxes[nj].arms:
+      if arm.isElse: hasElse = true; continue
       let c = variantDiscEq(d.get, int64(arm.tagOrdinal))
       inR = (if seeded: inR or c else: c)
       seeded = true
+    if hasElse:
+      if ty.mvAxes[nj].discTags.len == 0: return
+      for dt in ty.mvAxes[nj].discTags:
+        let c = variantDiscEq(d.get, int64(dt.ord))
+        inR = (if seeded: inR or c else: c)
+        seeded = true
     if not seeded: return
     some((d.get, inR))
   of vl.pkBool:
     let one = raw == mkBitVec[64](1'i64)
     some((ofBool(one), one or (raw == mkBitVec[64](0'i64))))
   else: none((SymVal, Z3Bool))
+
+const allArmsTag = low(int)
+  ## `axisFromImage`'s `only` for every arm of the axis (-1 is the `else` arm's).
 
 proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym];
                    ax: int; only: int; img: seq[Z3BitVec[64]];
@@ -4729,7 +4742,7 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
   ## under it takes its discriminator from the bytes too. False when a place
   ## is not a value of its bytes (a bool, a restricted range).
   var tags: seq[int]
-  if only >= 0: tags.add only
+  if only != allArmsTag: tags.add only
   else:
     for arm in ty.mvAxes[ax].arms: tags.add arm.tagOrdinal
   for tag in tags:
@@ -4740,8 +4753,9 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
     # W-71f slice C: an arm the axis's discriminator is literally not (and so
     # nothing under it) is read by no access until a write moves it, which
     # reads it again from the bytes: it observes no unwritten byte.
-    let tagLive = live and (only >= 0 or
-      guardLiteral(variantDiscEq(axes[ax].disc[], int64(tag))) != glFalse)
+    let tagLive = live and (only != allArmsTag or
+      guardLiteral(armMembership(axes[ax].disc[], axes[ax].armFields,
+                                 @[tag])) != glFalse)
     for j, p in places:
       let v = bitsPlace(imgReadDef(img, p.off - lay.unionOff, p.size), p,
                         none((vl.Place, SymVal)))
@@ -4766,9 +4780,11 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
       # a nested part's own range matters only when `tag`'s branch is the one
       # selected, which the caller's `only` or the disjunction of arms below
       # fixes: here `tag` is selected exactly when `ax`'s disc says so
-      conds.add (if only >= 0: inR
-                 else: (not variantDiscEq(axes[ax].disc[], int64(tag))) or inR)
-      if not axisFromImage(lay, ty, axes, nj, -1, img, conds, leaf, tagLive):
+      conds.add (if only != allArmsTag: inR
+                 else: (not armMembership(axes[ax].disc[], axes[ax].armFields,
+                                          @[tag])) or inR)
+      if not axisFromImage(lay, ty, axes, nj, allArmsTag, img, conds, leaf,
+                           tagLive):
         return false
   true
 
@@ -4902,7 +4918,8 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
                 if nv.isNone: continue
                 if active.isNone:
                   let g = axisGate(recv, bi)
-                  let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
+                  let sel = armMembership(recv.mvAxes[bi].disc[],
+                                          recv.mvAxes[bi].armFields, @[btag])
                   active = some(if g.isSome: g.get and sel else: sel)
                 result.mvAxes[bi].armFields[btag][j] =
                   iteSV(active.get, nv.get,

@@ -113,7 +113,7 @@ template unsat(f: untyped) =
 
 suite "HRV-81b: find / rfind with a literal set":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 619
+    check parseInt(symexWalkerVersion) >= 604
   test "find":
     sat(fs1); unsat(fs1d); sat(fs2); unsat(fs2d)
   test "find from a literal start":

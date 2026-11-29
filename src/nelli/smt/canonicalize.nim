@@ -2444,10 +2444,10 @@ const renderAsChoicesVersion* = "12"
 ##   (`containerCardConds`: `present(k) => data(k) /= 0` at every key term; a key no term names is rendered at count 1,
 ##   `readCountTableAs`). A Deque's `$` of string elements is `addQuotedText`'s, and `toDeque` of a seq variable is its copy. Verdicts
 ##   change: those, declined before.
-## - RFC-0016 HRV-81b (603->619): `strutils.find(s, {literal set}[, start])` and `rfind` lower (`find:set:` / `rfind:set:`, `lowerFindSet`): the first (last)
+## - RFC-0016 HRV-81b (603->604, renumbered from 619 at landing): `strutils.find(s, {literal set}[, start])` and `rfind` lower (`find:set:` / `rfind:set:`, `lowerFindSet`): the first (last)
 ##   byte of `s[start ..]` in the set as a fresh index over `pre ++ c ++ post` (`stripDecompConds`), or -1. Verdicts change: those, declined
 ##   `seUnsupportedStringOp` before (a computed set, start or last still declines). No key bytes change.
-const symexWalkerVersion* = "619"
+const symexWalkerVersion* = "604"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

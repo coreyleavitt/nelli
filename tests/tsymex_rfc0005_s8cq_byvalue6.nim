@@ -16,6 +16,7 @@
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
+import ./s8cu_helpers except show
 
 var natHits: HashSet[string]
 
@@ -33,7 +34,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
   ## Nim's own answer on the input loop above, then the walker's. Neither may
   ## contradict the other: `sxUnknown` is the decline RFC-0016 inherits.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     var parts: seq[string]
     for e in r.errors: parts.add $e.kind & ": " & e.msg
     checkpoint lbl & " " & $r.status & " [" & parts.join(", ") & "]"
@@ -45,7 +46,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
 template pinFree(fn: typed; lbl: static string; want: SymexStatusKind) =
   ## As `pin`, for a shape Nim gives no one answer on: only the decline holds.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status
     check r.status == want
 import std/[tables, strutils]
@@ -274,8 +275,8 @@ suite "tsymex_rfc0005_s8cq_byvalue6":
     pin(p_gen, "gen_rx", false, sxUnknown)
     pin(p_sink, "sink_r50", false, sxUnknown)
     pin(p_sink, "sink_rx", true, sxUnknown)
-    pin(p_ret, "ret_r50", true, sxUnknown)
-    pin(p_ret, "ret_rx", false, sxUnknown)
+    pin(p_ret, "ret_r50", true, sxSat)
+    pin(p_ret, "ret_rx", false, sxUnsat)
     pin(p_reto, "reto_r50", true, sxUnknown)
     pin(p_reto, "reto_rx", false, sxUnknown)
     pin(p_lent, "lent_r50", true, sxUnknown)

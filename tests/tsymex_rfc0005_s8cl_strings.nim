@@ -254,5 +254,5 @@ suite "S8cl: walker version":
   test "symexWalkerVersion >= 248":
     check parseInt(symexWalkerVersion) >= 248
 
-  test "symexWalkerVersion >= 605 (newStringUninit is modelled)":
-    check parseInt(symexWalkerVersion) >= 605
+  test "symexWalkerVersion >= 592 (newStringUninit is modelled)":
+    check parseInt(symexWalkerVersion) >= 592

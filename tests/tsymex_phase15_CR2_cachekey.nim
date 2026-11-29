@@ -1692,9 +1692,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## byte image is its own bit-vector (`freeCellBits`). No key bytes change.
     ## RFC-0016 PRC-42c (590->591): a `Deque` is the seq of its elements
     ## front to back (`Ty<Sq:..:deque>`); a plain seq's key is unchanged.
-    ## RFC-0005 S8cl (591->605): `newStringUninit` is a fresh string of its
+    ## RFC-0005 S8cl (591->592): `newStringUninit` is a fresh string of its
     ## length, its path tainted; `isSetLen` keys `;uninit`.
-    check symexWalkerVersion == "605"
+    check symexWalkerVersion == "592"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

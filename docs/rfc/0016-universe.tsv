@@ -3,7 +3,7 @@
 # axis construct: 118 cells
 # axis typeclass: 73 cells
 # axis typeop: 34 cells
-# axis pragma: 194 cells
+# axis pragma: 195 cells
 # axis magic: 244 cells
 # axis stdlib: 122 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
@@ -662,6 +662,7 @@ pragma:routine/profiler	modelled	-
 pragma:routine/quirky	modelled	-
 pragma:routine/raises	modelled	-
 pragma:routine/rangeChecks	modelled	-
+pragma:routine/redefine	modelled	-
 pragma:routine/requires	modelled	-
 pragma:routine/rtl	modelled	-
 pragma:routine/rtlFunc	modelled	-

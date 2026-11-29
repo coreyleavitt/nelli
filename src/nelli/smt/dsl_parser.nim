@@ -1698,6 +1698,9 @@ type
                                    ## value, and `varProcArmLam` the one lambda
                                    ## this arm takes it to hold.
     varProcArmLam*: NimNode
+    entrySym*: NimNode
+                                   ## RFC-0016 PRC-52e. The walk's entry
+                                   ## routine's symbol (`parseProc`).
     viewAddrCall*: NimNode
                                    ## RFC-0016 INT-89. The call returning
                                    ## `var T`/`lent T` whose result is
@@ -12203,6 +12206,13 @@ proc procValueTargets(f: NimNode): ProcValueTargets =
   if f.kind == nnkSym and symKind(f) == nskParam:
     result.why = "a proc value that is a parameter: the routine it holds is " &
       "the caller's actual, which the walk does not enumerate"
+    # RFC-0016 INT-95 (PRC-52e): a parameter's proc type is always written,
+    # which the C++ backend declares returning a reference where every
+    # routine returns a pointer; the call is never specialised there.
+    when defined(cpp):
+      result.why = "a proc value that is a parameter, of a written proc " &
+        "type returning `var`: the C++ backend (INT-95) does not compile a " &
+        "call through it, or drops its write"
     return
   if f.kind != nnkSym or symKind(f) notin {nskVar, nskLet} or
      isModuleGlobal(f):
@@ -12406,6 +12416,22 @@ proc resolveVarCall(c: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
       let t = procValueTargets(c[0])
       why = if t.why.len > 0 and "proc value" in t.why: t.why
             else: varProcValueWhy
+      # RFC-0016 PRC-52e: a parameter of the walk's entry routine has no
+      # caller, so no routine it can hold is known (any routine of its type
+      # could be passed); one of a callee whose call passed no top-level
+      # routine (a lambda, a local proc value) names that instead.
+      when not defined(cpp):
+        if c[0].kind == nnkSym and symKind(c[0]) == nskParam:
+          let own = owner(c[0])
+          why = if ctx.entrySym != nil and own.kind == nnkSym and
+                   containsSym(@[ctx.entrySym], own):
+                  "a proc value that is a parameter of the entry routine: " &
+                  "an entry-point proc parameter has no target set (any " &
+                  "routine of its type could be passed)"
+                else:
+                  "a proc value that is a parameter, whose actual here is " &
+                  "not a top-level routine (a lambda, a local proc value, " &
+                  "a parameter of the caller): its target set is not known"
       return nil
     sh = varRetShapeOf(lam, c.len - 1, true, why)
   else:
@@ -29231,6 +29257,57 @@ proc stubBody(body: NimNode): bool =
       macros.strVal(body[0]) == "runnableExamples"
   else: false  # k2: fail-closed: false: K4b walks only an admitted mmBody row, else declines
 
+type ProcActualBind = object
+  ## RFC-0016 PRC-52e. A `var`-returning proc-typed formal of a callee, and
+  ## the top-level routine the call passes for it.
+  formal: NimNode
+  routine: NimNode
+
+proc procActualBinds(impl, callSite: NimNode): seq[ProcActualBind] =
+  ## RFC-0016 PRC-52e. The formals of the non-generic routine `impl` whose
+  ## type is a proc type returning `var T`, and at which `callSite` passes a
+  ## top-level routine (not a lambda, a local proc value or a nested
+  ## routine). The callee is registered specialised to them
+  ## (`substProcFormals`): the location a call through such a formal names
+  ## is the passed routine's, which the PRC-36 arm models.
+  if callSite.kind notin {nnkCall, nnkCommand} or impl.len < 7 or
+     impl[3].kind != nnkFormalParams: return
+  # RFC-0016 INT-95: on the C++ backend a parameter of a written proc type
+  # returning `var` is not a call that runs as written; it stays declined.
+  when defined(cpp): return
+  var pos = 0
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return
+    for m in 0 ..< d.len - 2:
+      inc pos
+      if d[m].kind != nnkSym or pos >= callSite.len: continue
+      let pt = procTypeOf(d[m])
+      if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+         pt[0].len == 0 or pt[0][0].kind != nnkVarTy: continue
+      var a = callSite[pos]
+      while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            a.len > 0:
+        a = a[^1]
+      if a.kind == nnkSym and resolveRoutineImpl(a) != nil and
+         namesRoutineDef(a) and not isNestedRoutine(a):
+        result.add ProcActualBind(formal: d[m], routine: a)
+
+proc substProcSym(n, f, r: NimNode): NimNode =
+  if n.kind == nnkSym and containsSym(@[f], n): return r
+  if n.len == 0: return n
+  result = copyNimNode(n)
+  for c in n: result.add substProcSym(c, f, r)
+
+proc substProcFormals(impl: NimNode; binds: seq[ProcActualBind]): NimNode =
+  ## RFC-0016 PRC-52e. `impl` with each bound formal's every use (a call's
+  ## head, or the formal passed on) spelled as the routine passed for it.
+  result = copyNimTree(impl)
+  var bd = impl[6]
+  for b in binds:
+    bd = substProcSym(bd, formalInBody(impl, b.formal), b.routine)
+  result[6] = bd
+
 proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
                           callSite: NimNode = nil;
                           byRef: seq[ByRefSub] = @[];
@@ -29416,6 +29493,18 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     for b in byRef: key.add "#byref" & $b.idx & ":" & b.keyPart
     if key notin ctx.procs and key notin ctx.parsing and typeSubst.len == 0:
       impl = substByRefImpl(impl, byRef)
+  # RFC-0016 PRC-52e: a callee with a `var`-returning proc-typed formal is
+  # specialised to the top-level routine the call passes for it, under a key
+  # of its own (the routine's identity), so a call through the formal is the
+  # direct call.
+  if callSite != nil and typeSubst.len == 0:
+    let pbs = procActualBinds(impl, callSite)
+    if pbs.len > 0:
+      for b in pbs:
+        key.add "#procarg:" & b.formal.strVal & "=" & b.routine.strVal &
+                "#" & bodyHashPart(b.routine, resolveRoutineImpl(b.routine))
+      if key notin ctx.procs and key notin ctx.parsing:
+        impl = substProcFormals(impl, pbs)
   # RFC-0016 INT-89: the callee of a discarded view call computes only the
   # address it returns (`viewResultLower`), under a key of its own.
   let viewAddr = ctx.viewAddrCall != nil and callSite != nil and
@@ -30269,6 +30358,8 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   let formalParams = procDef[3]
   formalParams.expectKind nnkFormalParams
   let ctx = newParseCtx(maxInstantiationsPerProc)
+  ctx.entrySym = if procDef.len > 0 and procDef[0].kind == nnkSym: procDef[0]
+                 else: nil
   # RFC-0005 S8cu: before the body is parsed, so its callees see this module's
   # importers.
   beginCheckOptionRun()

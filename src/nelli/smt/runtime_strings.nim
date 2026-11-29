@@ -166,10 +166,81 @@ proc boundedSplit(recv: Z3String; sep: string; maxsplit: int): SymVal =
   for f in facts: stripDecompConds.add f
   iteSV(overflow, fresh, exact)
 
+proc byteSetRegex(inSet: set[char]): Z3Regex[Z3String] =
+  ## The regex over the one-byte strings whose byte is in `inSet` (a union of
+  ## the maximal byte ranges, `\x00` .. `\xff`); `inSet` must be non-empty.
+  var rs: seq[Z3Regex[Z3String]]
+  var i = 0
+  while i < 256:
+    if char(i) in inSet:
+      var j = i
+      while j + 1 < 256 and char(j + 1) in inSet: inc j
+      rs.add (if i == j: mkRegex(mkString($char(i)))
+              else: range(mkString($char(i)), mkString($char(j))))
+      i = j + 1
+    else: inc i
+  if rs.len == 1: rs[0] else: union(rs)
+
+proc boundedSplitSet(recv: Z3String; seps: set[char]; maxsplit: int): SymVal =
+  ## RFC-0016 PRC-STRLIB-e (W-41e). `strutils.split` of a SYMBOLIC receiver
+  ## by a non-empty `set[char]`, unrolled to `splitUnrollParts` parts over
+  ## fresh strings, as `boundedSplitWs`. What is left of the receiver before
+  ## part `i` is either free of the set (the last part, `found` false) or
+  ## `part ++ sep ++ next`, `part` free of the set and `sep` one byte of it:
+  ## the three are fixed by the receiver. `maxsplit` splits at most. The
+  ## execution past the last part, one more separator, is the deposit
+  ## `overflow` (tainted, as `boundedSplit`).
+  let setRe = byteSetRegex(seps)
+  let notSet = star(byteSetRegex({'\0' .. '\xff'} - seps))
+  let parts = if maxsplit >= 0: min(maxsplit + 1, splitUnrollParts)
+              else: splitUnrollParts
+  var rest = recv
+  var alive = mkBool(true)
+  var arr = mkConstArray[Z3Int, Z3String](mkString(""))
+  var count = mkInt(1)
+  var overflow = mkBool(false)
+  for i in 0 ..< parts:
+    let mayCut = maxsplit < 0 or i < maxsplit
+    let found = if mayCut: not matches(rest, notSet) else: mkBool(false)
+    inc stripSynthCounter
+    let tag = "__splitset" & $stripSynthCounter
+    var alloc: seq[Z3Bool]
+    let part = allocateSym(tString(), tag & "_part", alloc, false, @[]).str
+    let sepc = allocateSym(tString(), tag & "_sep", alloc, false, @[]).str
+    let next = allocateSym(tString(), tag & "_next", alloc, false, @[]).str
+    for c in alloc: stripDecompConds.add c
+    # found: rest = part ++ sep ++ next, part free of the set, sep in it;
+    # else: the part is all of rest and the remainder is empty
+    stripDecompConds.add (not found) or
+      ((rest == concat(part, concat(sepc, next))) and matches(part, notSet) and
+       matches(sepc, setRe))
+    stripDecompConds.add found or ((part == rest) and (next == mkString("")))
+    arr = store(arr, mkInt(i), ite(alive, part, mkString("")))
+    if i == parts - 1:
+      overflow = alive and found
+    else:
+      alive = alive and found
+      count = count + ite(alive, mkInt(1), mkInt(0))
+      rest = next
+  let exact = SymVal(kind: svSeq, seqLen: count, seqDataRaw: toAnyAst(arr),
+                     seqElemTy: tString())
+  if $simplify(overflow) == "false":
+    return exact
+  syncUninitReadCond(overflow, seZ3StringIncomplete,
+    "split of a symbolic receiver by a set with more than " &
+    $splitUnrollParts & " parts is not modelled: the unrolling stops at " &
+    $parts & " parts, and past them the result is a fresh seq (" &
+    facetNote("strutils.split/symbolicReceiver") & ")")
+  var facts: seq[Z3Bool]
+  let fresh = allocateSym(tSeq(tString()), freshDegradeName("__splitOverflow"),
+                          facts, false, @[])
+  for f in facts: stripDecompConds.add f
+  iteSV(overflow, fresh, exact)
+
 const splitWsUnrollParts* = 4
   ## RFC-0016 PRC-STRLIB-d (W-41d). The part count `boundedSplitWs` models.
 
-proc boundedSplitWs(recv: Z3String): SymVal =
+proc boundedSplitWs(recv: Z3String; maxsplit = -1): SymVal =
   ## RFC-0016 PRC-STRLIB-d (W-41d). `splitWhitespace` of a SYMBOLIC receiver
   ## (no `maxsplit`), unrolled to `splitWsUnrollParts` parts. What is left of
   ## the receiver before part `i` is `pre ++ core ++ post` over fresh strings
@@ -177,7 +248,10 @@ proc boundedSplitWs(recv: Z3String): SymVal =
   ## run of non-whitespace (empty only when the rest is all whitespace) and
   ## `post` is empty or starts with whitespace, which fixes all three. The
   ## parts are the non-empty cores; one more run past the last part is the
-  ## deposit `overflow` (tainted, as `boundedSplit`).
+  ## deposit `overflow` (tainted, as `boundedSplit`). RFC-0016 PRC-STRLIB-e
+  ## (W-41e): with a `maxsplit` (>= 0) the part numbered `maxsplit` is what
+  ## remains from the start of its run to the end, trailing whitespace kept
+  ## (`oldSplit`: `last = len(s)` at `splits == 0`), and nothing follows it.
   let ws = union(@[mkRegex(mkString(" ")), mkRegex(mkString("\t")),
                    mkRegex(mkString("\x0b")), mkRegex(mkString("\x0c")),
                    mkRegex(mkString("\r")), mkRegex(mkString("\n"))])
@@ -189,6 +263,7 @@ proc boundedSplitWs(recv: Z3String): SymVal =
   var rest = recv
   var arr = mkConstArray[Z3Int, Z3String](mkString(""))
   var count = mkInt(0)
+  var capped = false   ## the part numbered `maxsplit` was reached
   for i in 0 ..< splitWsUnrollParts:
     inc stripSynthCounter
     let tag = "__splitws" & $stripSynthCounter
@@ -203,10 +278,15 @@ proc boundedSplitWs(recv: Z3String): SymVal =
     stripDecompConds.add (core != mkString("")) or (post == mkString(""))
     stripDecompConds.add (post == mkString("")) or
       matches(substr(post, mkInt(0), mkInt(1)), ws)
+    if maxsplit >= 0 and i == maxsplit:
+      arr = store(arr, mkInt(i), concat(core, post))
+      count = count + ite(core != mkString(""), mkInt(1), mkInt(0))
+      capped = true
+      break
     arr = store(arr, mkInt(i), core)
     count = count + ite(core != mkString(""), mkInt(1), mkInt(0))
     rest = post
-  let overflow = not matches(rest, wsStar)
+  let overflow = if capped: mkBool(false) else: not matches(rest, wsStar)
   let exact = SymVal(kind: svSeq, seqLen: count, seqDataRaw: toAnyAst(arr),
                      seqElemTy: tString())
   syncUninitReadCond(overflow, seZ3StringIncomplete,
@@ -754,6 +834,48 @@ proc replaceAtPointsPlain(sp: RegexSpec; pr: PcreParse;
   regexPointSite(sp, pr, recv, by, mkInt(0), r, @[], declined = true)
   SymVal(kind: svString, str: r)
 
+proc decimalDigits(v: Z3Int; negative: bool; maxDigits: int): Z3String =
+  ## RFC-0016 PRC-STRLIB-e (W-41e). The decimal text of `v`: `-` when `v` is
+  ## below 0 (`negative`: it may be) and the digits of its magnitude `m`, for
+  ## a `v` of at most `maxDigits` digits. The digits are fresh integers in
+  ## [0, 9] with `m = sum d_j 10^j` (a fact of the path, as `strip`'s parts),
+  ## and `m` below `10^k` picks the k-digit text, a concatenation of
+  ## `str.from_code (48 + d_j)`: no `str.from_int`, whose pair in one
+  ## equality outran `seqQueryRLimit` (two int8 fields: `sxUnknown` after 120
+  ## s; two int8 fields now decide in 5 s). Exact for every `v` with `|v|`
+  ## below `10^maxDigits`.
+  let m = if negative: ite(v < mkInt(0), mkInt(0) - v, v) else: v
+  var ds: seq[Z3Int]
+  var sum = mkInt(0)
+  var pw = 1
+  for j in 0 ..< maxDigits:
+    let d = mkIntVar(freshDegradeName("__fmtDigit"))
+    stripDecompConds.add d >= mkInt(0)
+    stripDecompConds.add d <= mkInt(9)
+    sum = sum + mkInt(pw) * d
+    ds.add d
+    if j < maxDigits - 1: pw = pw * 10
+  stripDecompConds.add m == sum
+  var texts = @[fromCode(mkInt(48) + ds[0])]
+  for k in 1 ..< maxDigits:
+    texts.add concat(fromCode(mkInt(48) + ds[k]), texts[k - 1])
+  var body = texts[maxDigits - 1]
+  var bound = pw
+  for k in countdown(maxDigits - 2, 0):
+    body = ite(m < mkInt(bound), texts[k], body)
+    bound = bound div 10
+  if negative: concat(ite(v < mkInt(0), mkString("-"), mkString("")), body)
+  else: body
+
+proc magnitudeDigits(width: int; signed: bool): int =
+  ## The decimal digits of the largest magnitude of a `width`-bit value.
+  var mx = if signed: 1'u64 shl (width - 1)
+           elif width == 64: high(uint64) else: (1'u64 shl width) - 1
+  result = 1
+  while mx >= 10'u64:
+    mx = mx div 10'u64
+    inc result
+
 proc lowerIntToStr(operand: SymVal): SymVal =
   ## `$n` of an int-typed `operand`: the walker's `iekIntToStr` term, and the
   ## rendering registered for `strLenOf`, `renderCmp` and `strByteAt`.
@@ -779,11 +901,6 @@ proc lowerIntToStr(operand: SymVal): SymVal =
     of svInt: true
     of svBV8, svBV16, svBV32, svBV64: operand.signed
     else: true
-  let rendered =
-    if mayBeNegative:
-      ite(v < mkInt(0), concat(mkString("-"), toStr(mkInt(0) - v)), toStr(v))
-    else:
-      toStr(v)
   # RFC-0016 INT-57: the rendering of a bit-vector is registered, so its
   # length and its order against another (`strLenOf`, `renderCmp`) are
   # decided as bit-vector formulas, not by the sequence solver.
@@ -792,6 +909,20 @@ proc lowerIntToStr(operand: SymVal): SymVal =
   if bv.kind == svInt:
     let back = bvOfInt(bv)
     if back.isSome: bv = back.get
+  let rendered =
+    if bv.kind in {svBV8, svBV16}:
+      # RFC-0016 PRC-STRLIB-e (W-41e): the digits of a value of at most five
+      # digits, from fresh digit variables (`decimalDigits`), not
+      # `str.from_int`: two `str.from_int` renders in one equality were
+      # `sxUnknown`. A 32- or 64-bit value keeps `str.from_int` (W-41f:
+      # two such renders in one query are still `sxUnknown`).
+      let width = if bv.kind == svBV8: 8 else: 16
+      decimalDigits(v, mayBeNegative and bv.signed,
+                    magnitudeDigits(width, bv.signed))
+    elif mayBeNegative:
+      ite(v < mkInt(0), concat(mkString("-"), toStr(mkInt(0) - v)), toStr(v))
+    else:
+      toStr(v)
   if bv.kind in {svBV8, svBV16, svBV32, svBV64}:
     registerIntRender(rendered, wrap[Z3AnyAst](rendered.ctx, rawAnyAstOf(bv)),
                       bvKindWidth(bv.kind), bv.signed)
@@ -1290,13 +1421,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     if mode == "w":
       # RFC-0016 PRC-STRLIB-b (W-41b): `splitWhitespace`, folded for a
       # literal receiver by Nim's own routine; a symbolic one is the facet.
-      if not lit.ok and maxsplit < 0:
-        return boundedSplitWs(recv.str)
       if not lit.ok:
-        raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
-          msg: "string.splitWhitespace of a symbolic receiver is not " &
-               "bounded-encodable -- " &
-               facetNote("strutils.splitWhitespace/symbolicReceiver"))
+        return boundedSplitWs(recv.str, maxsplit)
       let wparts = lit.s.splitWhitespace(maxsplit)
       let wcap = currentMaxSplitParts
       if wcap > 0 and wparts.len > wcap:
@@ -1329,7 +1455,12 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     if sepKnown and (mode != "t" or sepText.len > 0):
       case mode
       of "c": return boundedSplit(recv.str, sepText.substr(0, 0), maxsplit)
-      of "s": discard   # a set: not unrolled (below), a solver-hang risk
+      of "s":
+        # RFC-0016 PRC-STRLIB-e (W-41e): a set, by the class decomposition
+        # (`boundedSplitSet`; a min over `indexof` hung Z3)
+        var cs: set[char]
+        for c in sepText: cs.incl c
+        if cs.card > 0: return boundedSplitSet(recv.str, cs, maxsplit)
       else:
         if sepVar.len > 0:
           return boundedSplit(recv.str, sepVar, maxsplit)

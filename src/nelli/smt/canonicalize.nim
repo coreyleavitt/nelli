@@ -2152,7 +2152,16 @@ const renderAsChoicesVersion* = "12"
 ##   `strformat.formatValue/specifier`. Verdicts change: a `fmt` with a
 ##   specifier that ended in the unwind bound is decided.
 
-const symexWalkerVersion* = "564"
+## - RFC-0016 PRC-STRLIB-e (564->571): `split` of a symbolic receiver by a set
+##   of chars and `splitWhitespace(s, maxsplit)` are unrolled over fresh
+##   part/separator/remainder strings with a char-class regex per part (to 6
+##   and 4 parts, a tainted path past them); `fmt` of a bool or an enum with
+##   a width or alignment is read where the specifier literal is; `$n` of an
+##   8- or 16-bit integer is its digits from fresh digit variables, not
+##   `str.from_int` (two renders in one equality ended `sxUnknown`). Verdicts
+##   change: those that declined or ended undecided are decided.
+
+const symexWalkerVersion* = "571"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

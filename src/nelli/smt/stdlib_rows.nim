@@ -344,17 +344,20 @@ const explicitRows: seq[StdlibRow] = @[
     "literal separator is unrolled to 6 parts through `str.indexof` " &
     "(PRC-STRLIB-c, exact while the receiver has fewer separators; the " &
     "paths past 6 parts are a fresh seq on a tainted path); a separator " &
-    "that is not a literal declines; a literal receiver is folded by Nim's " &
-    "own `split`", nrTheory, feUnsupportedOp),
+    "that is not a literal declines; a set of chars is the same 6 parts " &
+    "over a fresh part, separator and remainder per step with a char-class " &
+    "regex (PRC-STRLIB-e; a min over `indexof` hung Z3); a literal receiver " &
+    "is folded by Nim's own `split`", nrTheory, feUnsupportedOp),
 
   # PRC-STRLIB-b (W-41b). `splitWhitespace` of a literal receiver is folded
   # by Nim's own routine; of a symbolic one its part count is unbounded.
   neverFacet("strutils.splitWhitespace/symbolicReceiver",
-    "`splitWhitespace` of a receiver that is not a literal, with a " &
-    "`maxsplit`: no model (the remainder part keeps its trailing " &
-    "whitespace). Without one the parts are unrolled to 4 over fresh " &
-    "pre/core/post strings (PRC-STRLIB-d, exact up to 4 parts, a tainted " &
-    "path past them); a literal receiver is folded by Nim's own " &
+    "`splitWhitespace` of a receiver that is not a literal: the parts are " &
+    "unrolled to 4 over fresh pre/core/post strings (PRC-STRLIB-d, exact up " &
+    "to 4 parts, a tainted path past them); with a literal `maxsplit` the " &
+    "part numbered `maxsplit` is the rest of the receiver from its first " &
+    "byte, trailing whitespace kept (PRC-STRLIB-e); a `maxsplit` that is " &
+    "not a literal declines; a literal receiver is folded by Nim's own " &
     "`splitWhitespace`", nrTheory, feUnsupportedOp),
 
   # PRC-STRLIB (W-41). `cmp[T]` (system.nim:876) is `==` then `<` on the
@@ -372,13 +375,15 @@ const explicitRows: seq[StdlibRow] = @[
   # read at parse time (Nim's own `parseStandardFormatSpecifier`) and laid out
   # from `$n`, `substr` and `&`, not walked from `formatInt`.
   neverFacet("strformat.formatValue/specifier",
-    "a format specifier the `fmt`/`&` lowering does not read: a radix other " &
-    "than 10 (`x`, `X`, `o`, `b`), a width above 64, a precision of a " &
-    "string, a float or any value that is not an integer or a string " &
-    "(`formatInt`'s digit loop and `formatFloat`'s decimal conversion are " &
-    "not walked: the loop outruns the unwind bound). A radix-10 integer " &
-    "specifier (width, alignment, fill, sign, zero pad) and a string's " &
-    "width and alignment are exact (PRC-STRLIB-d)", nrTheory),
+    "a format specifier the `fmt`/`&` lowering does not read: a width above " &
+    "64, a precision of a string, a radix other than 10 of an integer (`x`, " &
+    "`X`, `o`, `b`, `#`: the digits as bit-vector extracts end `sxUnknown` " &
+    "at `seqQueryRLimit`, 40 to 80 s on `int` and `int32`), a float or any " &
+    "value that is not an integer, a string, a bool or an enum " &
+    "(`formatFloat`'s decimal conversion is not walked). An integer's " &
+    "width, alignment, fill, sign and zero pad, and the width and " &
+    "alignment of a string, a bool or an enum, are exact (PRC-STRLIB-d and " &
+    "-e)", nrTheory),
   neverFacet("strformat.alignString/nonAscii",
     "`alignString` pads a string by its rune count, which is its byte " &
     "length where every byte is ASCII; a byte above 0x7f makes the count " &

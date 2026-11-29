@@ -2103,6 +2103,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_call7",
             "tsymex_0016_prc_call8",
             "tsymex_0016_prc_call9",
+            "tsymex_0016_prc52f_procarg",
             # RFC-0016 PRC-05: S8cn's declines, triaged; a read-only reach by name.
             "tsymex_0016_prc05_s8cn",
             "tsymex_0016_prc05k_clearpop",

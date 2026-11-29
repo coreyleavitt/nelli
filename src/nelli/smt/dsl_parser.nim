@@ -12475,7 +12475,11 @@ type ProcValueTargets = object
   lambdas: seq[NimNode]
   why: string
 
-proc procValueTargets(f: NimNode): ProcValueTargets =
+proc procValueTargets(f: NimNode; byValArg = false): ProcValueTargets =
+  ## RFC-0016 PRC-52f: with `byValArg`, `f` may also be passed as a BY-VALUE
+  ## actual of a user routine's formal (the call `splitProcActualStmt` splits
+  ## by `f`): a by-value pass cannot change `f`, so the routine's assignments
+  ## are still the whole target set.
   ## RFC-0016 PRC-52c. The routines the local `var` or `let` proc value `f`
   ## may hold when called, the finite set its declaring routine assigns it.
   result.ok = false
@@ -12521,6 +12525,16 @@ proc procValueTargets(f: NimNode): ProcValueTargets =
     if n.kind in {nnkCall, nnkCommand} and n.len > 0 and n[0] == f:
       for i in 1 ..< n.len: scan(n[i])
       return
+    if byValArg and n.kind in {nnkCall, nnkCommand} and n.len > 0 and
+       n[0].kind == nnkSym and resolveRoutineImpl(n[0]) != nil:
+      for i in 1 ..< n.len:
+        var a = n[i]
+        while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+              a.len > 0:
+          a = a[^1]
+        if a == f and not formalIsVar(n[0], i - 1): continue
+        scan(n[i])
+      return
     if n.kind == nnkAsgn and n.len == 2 and n[0] == f:
       add(n[1]); scan(n[1]); return
     if n.kind == nnkIdentDefs and n.len >= 3 and n[0] == f:
@@ -12555,6 +12569,9 @@ proc singleLambdaTarget(callee: NimNode; ctx: ParseCtx): NimNode =
   ## or the lambda the statement being parsed is split to (`varProcArmLam`).
   if ctx.varProcArmLam != nil and callee == ctx.varProcArmSym:
     return ctx.varProcArmLam
+  # RFC-0016 PRC-52f: a callee specialised to a capture-free lambda actual
+  # (`procActualBinds`) names the lambda itself at its call heads.
+  if callee.kind == nnkLambda: return callee
   let t = procValueTargets(callee)
   if t.ok and t.routines.len == 0 and t.lambdas.len == 1 and not t.isNil:
     return t.lambdas[0]
@@ -29478,8 +29495,64 @@ proc splitVarProcStmt(n: NimNode, ctx: ParseCtx): IRStmt =
     "a var-returning proc value outside the routines it is assigned")
   mkIf(branches, miss)
 
+proc splitProcActualStmt(n: NimNode, ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-52f. The statement call `n` passes a LOCAL proc value for a
+  ## proc-typed formal returning `var T` (`var f = fx; if a > 0: f = fy;
+  ## viaParam(f, a)`). The callee is specialised to a top-level routine
+  ## (`procActualBinds`), so the statement is split by the routine the proc
+  ## value holds: for each routine it is assigned (`procValueTargets`), `if
+  ## f == r:` the call passing `r`, as `splitVarProcStmt` does for a call
+  ## through it. The else (a nil, or a value outside the set) is a decline by
+  ## name. nil when `n` is not such a call, or the proc value is assigned a
+  ## lambda (a lambda actual stays declined: its captures are the caller's).
+  ## Not on C++ (INT-95: the specialisation is never made there).
+  when defined(cpp): return nil
+  if n.kind notin {nnkCall, nnkCommand} or n.len < 2 or
+     n[0].kind != nnkSym: return nil
+  let impl = resolveRoutineImpl(n[0])
+  if impl == nil or impl.len < 7 or impl[3].kind != nnkFormalParams or
+     hasGenericParams(impl): return nil
+  var pos = 0
+  var act: NimNode = nil
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return nil
+    for m in 0 ..< d.len - 2:
+      inc pos
+      if act != nil or d[m].kind != nnkSym or pos >= n.len: continue
+      let pt = procTypeOf(d[m])
+      if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+         pt[0].len == 0 or pt[0][0].kind != nnkVarTy: continue
+      var a = n[pos]
+      while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            a.len > 0:
+        a = a[^1]
+      if a.kind == nnkSym and symKind(a) in {nskVar, nskLet} and
+         not isModuleGlobal(a): act = a
+  if act == nil: return nil
+  let tg = procValueTargets(act, byValArg = true)
+  if not tg.ok or tg.routines.len == 0 or tg.lambdas.len > 0: return nil
+  var branches: seq[IRBranch]
+  for r in tg.routines:
+    var preamble: seq[IRStmt]
+    let cond = mkBinop(bEq, parseExpr(act, preamble, ctx),
+                       parseExpr(r, preamble, ctx))
+    let body = parseStmt(substCallNode(n, act, r), ctx)
+    branches.add IRBranch(cond: cond,
+      body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))
+  let miss = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "the call passes `" & act.repr & "` for a proc formal " &
+            "returning `var`, and the proc value holds none of the " &
+            "routines it is assigned (a nil proc value, which natively " &
+            "ends the process) (feUnsupportedOp)"),
+    "a var-returning proc actual outside the routines it is assigned")
+  mkIf(branches, miss)
+
 proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
   var preamble: seq[IRStmt]
+  block:   ## RFC-0016 PRC-52f: a local proc value passed for a var-returning proc formal
+    let sp = splitProcActualStmt(n, ctx)
+    if sp != nil: return sp
   block:   ## RFC-0016 PRC-52c: a var-returning call through a multi-target proc value
     let sp = splitVarProcStmt(n, ctx)
     if sp != nil: return sp
@@ -30028,6 +30101,42 @@ type ProcActualBind = object
   ## the top-level routine the call passes for it.
   formal: NimNode
   routine: NimNode
+  lambda: NimNode   ## RFC-0016 PRC-52f: a capture-free lambda, `routine` nil
+
+proc lambdaCaptureFree(lam: NimNode): bool =
+  ## RFC-0016 PRC-52f. The lambda `lam` names no value it does not declare:
+  ## no local of the enclosing routine, no parameter of it, no module-level
+  ## `var`. A capture is the caller's own name, which the specialised callee
+  ## cannot spell, and a global the callee also writes would be reached two
+  ## ways, so either keeps the lambda out (a decline, PRC-52g).
+  if lam.kind != nnkLambda or lam.len < 7: return false
+  var own: seq[NimNode]
+  collectDeclaredSyms(lam, own)
+  var ok = true
+  proc scan(n: NimNode) =
+    if not ok: return
+    if n.kind == nnkSym:
+      if symKind(n) in {nskVar, nskLet, nskParam, nskForVar, nskTemp} and
+         not containsSym(own, n): ok = false
+      elif symKind(n) in {nskProc, nskFunc, nskIterator, nskMethod,
+                          nskConverter, nskTemplate, nskMacro} and
+           isNestedRoutine(n): ok = false
+      return
+    for c in n: scan(c)
+  scan(lam[6])
+  ok
+
+proc onlyCalledAsHead(n, f: NimNode): bool =
+  ## RFC-0016 PRC-52f. Every use of the formal `f` in `n` is the head of a
+  ## call (`f(o)`), never passed on, compared or stored.
+  if n.kind == nnkSym: return not containsSym(@[f], n)
+  if n.kind in {nnkCall, nnkCommand} and n.len > 0 and n[0] == f:
+    for i in 1 ..< n.len:
+      if not onlyCalledAsHead(n[i], f): return false
+    return true
+  for c in n:
+    if not onlyCalledAsHead(c, f): return false
+  true
 
 proc procActualBinds(impl, callSite: NimNode): seq[ProcActualBind] =
   ## RFC-0016 PRC-52e. The formals of the non-generic routine `impl` whose
@@ -30058,6 +30167,9 @@ proc procActualBinds(impl, callSite: NimNode): seq[ProcActualBind] =
       if a.kind == nnkSym and resolveRoutineImpl(a) != nil and
          namesRoutineDef(a) and not isNestedRoutine(a):
         result.add ProcActualBind(formal: d[m], routine: a)
+      elif a.kind == nnkLambda and lambdaCaptureFree(a) and
+           onlyCalledAsHead(impl[6], formalInBody(impl, d[m])):
+        result.add ProcActualBind(formal: d[m], lambda: a)
 
 proc substProcSym(n, f, r: NimNode): NimNode =
   if n.kind == nnkSym and containsSym(@[f], n): return r
@@ -30071,7 +30183,8 @@ proc substProcFormals(impl: NimNode; binds: seq[ProcActualBind]): NimNode =
   result = copyNimTree(impl)
   var bd = impl[6]
   for b in binds:
-    bd = substProcSym(bd, formalInBody(impl, b.formal), b.routine)
+    bd = substProcSym(bd, formalInBody(impl, b.formal),
+                      if b.routine != nil: b.routine else: b.lambda)
   result[6] = bd
 
 proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
@@ -30267,8 +30380,13 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     let pbs = procActualBinds(impl, callSite)
     if pbs.len > 0:
       for b in pbs:
-        key.add "#procarg:" & b.formal.strVal & "=" & b.routine.strVal &
-                "#" & bodyHashPart(b.routine, resolveRoutineImpl(b.routine))
+        if b.routine != nil:
+          key.add "#procarg:" & b.formal.strVal & "=" & b.routine.strVal &
+                  "#" & bodyHashPart(b.routine, resolveRoutineImpl(b.routine))
+        else:
+          let li = b.lambda.lineInfoObj
+          key.add "#procarg:" & b.formal.strVal & "=lambda@" & li.filename &
+                  ":" & $li.line & ":" & $li.column
       if key notin ctx.procs and key notin ctx.parsing:
         impl = substProcFormals(impl, pbs)
   # RFC-0016 PRC-05c: a by-value module-level seq the callee writes elements

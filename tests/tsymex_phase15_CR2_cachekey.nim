@@ -1681,7 +1681,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 SND-12 (586->587): a `#galias` callee whose by-value seq
     ## formal is held past the global's element write (`let c = s`) is not
     ## specialised; the call declines again. No key bytes change.
-    check symexWalkerVersion == "587"
+    ## RFC-0016 PRC-52f (587->598): a proc-typed formal returning `var T`
+    ## whose actual is a capture-free lambda is specialised to it (`#procarg:`
+    ## key); a local proc value passed for it splits the statement by the
+    ## routine it holds. No key bytes change.
+    check symexWalkerVersion == "598"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

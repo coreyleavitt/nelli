@@ -1772,6 +1772,11 @@ type
                                    ## `resultValueDead`, the fields of
                                    ## `result` the caller reads
                                    ## (`resultSlotDead`).
+    signCmpLocals*: seq[NimNode]
+                                   ## RFC-0016 W-36d. The `let c = cmp(a, b)`
+                                   ## (strings) locals every later use of
+                                   ## which reads only the sign
+                                   ## (`signOnlyUses`): bound to -1, 0 or 1.
     deadLocalsBound*: seq[NimNode]
                                    ## RFC-0016 INT-92. The `deadLocals` a
                                    ## later statement names, each use dead
@@ -24368,6 +24373,50 @@ proc letCursorDecline(c: NimNode; rest: seq[NimNode]; ctx: ParseCtx): IRStmt =
             why & "): not modelled (RFC-0016) (feUnsupportedOp)"),
     "a `let` holding memory that may be written")
 
+proc signLitOfNode(z: NimNode; v: var int64): bool =
+  ## RFC-0016 W-36d. `z` is an integer literal (`0`, `-1`, ...): its value.
+  var x = 0
+  if z.kind in {nnkIntLit, nnkInt64Lit}: v = z.intVal; true
+  elif literalInt(z, x): v = int64(x); true
+  else: false
+
+proc signOnlyUses(n, sym: NimNode): bool =
+  ## RFC-0016 W-36d. Every occurrence of `sym` in `n` is an operand of
+  ## `<`, `<=` or `==` whose other operand is the literal next to `0` that
+  ## still asks only for the sign (the forms `cmpStringSign` reads): over the
+  ## integers a value of -1, 0 or 1 of the right sign answers each of them as
+  ## `cmp`'s own magnitude does. Any other occurrence (a `== 1`, `cmp + 1`, a
+  ## return, an argument, a closure's capture) reads the magnitude.
+  if n.kind == nnkSym:
+    return n != sym
+  if n.kind in {nnkInfix, nnkCall} and n.len == 3 and
+     n[0].kind == nnkSym and isBuiltinNamed(n[0], ["<", "<=", "=="]):
+    let op = n[0].strVal
+    var k: int64
+    if n[1].kind == nnkSym and n[1] == sym and signLitOfNode(n[2], k):
+      return (op == "<" and k in [0'i64, 1]) or
+             (op == "<=" and k in [0'i64, -1]) or (op == "==" and k == 0)
+    if n[2].kind == nnkSym and n[2] == sym and signLitOfNode(n[1], k):
+      return (op == "<" and k in [0'i64, -1]) or
+             (op == "<=" and k in [0'i64, 1]) or (op == "==" and k == 0)
+  for c in n:
+    if not signOnlyUses(c, sym): return false
+  true
+
+proc isStringCmpCall(c: NimNode): bool =
+  ## RFC-0016 W-36d. `c` is `system.cmp` over two strings.
+  c.kind == nnkCall and c.len == 3 and c[0].kind == nnkSym and
+    c[0].strVal == "cmp" and c[1].typeKind == ntyString and
+    c[2].typeKind == ntyString
+
+proc noteSignCmp(ctx: ParseCtx; def: NimNode; rest: NimNode) =
+  ## RFC-0016 W-36d. `def`, the one `nnkIdentDefs` of a `let`, binds
+  ## `cmp(a, b)` over strings that `rest` (the later statements of its list,
+  ## its scope) reads only for its sign: `signCmpLocals`.
+  if def[0].kind == nnkSym and isStringCmpCall(unwrapHidden(def[2])) and
+     countSymUses(rest, def[0]) > 0 and signOnlyUses(rest, def[0]):
+    ctx.signCmpLocals.add def[0]
+
 proc noteDeadLocal(ctx: ParseCtx; def: NimNode; rest: NimNode) =
   ## RFC-0016 INT-86. `def`, the one `nnkIdentDefs` of a let/var section,
   ## declares a local that `rest` (the statements after it in its list, its
@@ -24412,6 +24461,8 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
       var rest = newNimNode(nnkStmtList)
       for j in k + 1 ..< items.len: rest.add items[j]
       ctx.noteDeadLocal(c[0], rest)
+      if c.kind == nnkLetSection and c[0][0].kind == nnkSym:
+        ctx.noteSignCmp(c[0], rest)
     if c.kind == nnkDefer:
       let fin = parseStmt(c[c.len - 1], ctx)   # lexically first
       stmts.add mkTry(parseDeferList(items, k + 1, ctx), @[], fin)
@@ -28387,6 +28438,24 @@ proc parseStmtInner(n: NimNode,
         return mkLet((if bound: n[0][0].strVal
                       else: freshSynth(ctx, "deadSink")),
                      classifyType(ini).ty, v)
+    # RFC-0016 W-36d: `let c = cmp(a, b)` over strings that every later use
+    # reads only for its sign is the sign, -1, 0 or 1 (`signOnlyUses`).
+    if n.kind == nnkLetSection and n.len == 1 and
+       n[0].kind == nnkIdentDefs and n[0].len == 3 and
+       n[0][0] in ctx.signCmpLocals:
+      let call = unwrapHidden(n[0][2])
+      let sTy = classifyType(call[1]).ty
+      let (l, r) = parseOperandPair(call[1], call[2], preamble, ctx)
+      let ta = freshSynth(ctx, "cmpa")
+      let tb = freshSynth(ctx, "cmpb")
+      let nm = n[0][0].strVal
+      return mkBlock(@[
+        mkLet(ta, sTy, l), mkLet(tb, sTy, r),
+        mkIf(@[mkBranch(mkBinop(bLt, mkVar(ta), mkVar(tb)),
+                        mkLet(nm, tInt(), mkIntLit(-1))),
+               mkBranch(mkBinop(bEq, mkVar(ta), mkVar(tb)),
+                        mkLet(nm, tInt(), mkIntLit(0)))],
+             mkLet(nm, tInt(), mkIntLit(1)))])
     var stmts: seq[IRStmt]
     for id0 in n:
       id0.expectKind nnkIdentDefs

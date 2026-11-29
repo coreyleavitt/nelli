@@ -933,11 +933,22 @@ pins = ["tsymex_0016_prc_call8", "tsymex_0016_prc_call7"]
 id = "PRC-52e"
 table = "5.2c"
 title = "A proc value that is a parameter, returning `var T`: the routines its callers pass"
-state = "open"
-note = "split from PRC-52d (walker 568). A call through a proc-typed PARAMETER (`proc viaParam(f: OF; a: int) = ... f(o) = a`) declines by name (`feUnsupportedOp`, \"a proc value that is a parameter\"): the location depends on the actual of each caller, and the routine is walked once. Exact needs either the routines the call sites in scope pass (a specialisation of the callee per actual routine, as a `var`-actual does) or a split over the proc value's runtime site (`f == r`) with the set read off every caller of the routine; neither exists. On cpp a parameter's type is written, so INT-95 declines it there regardless."
+state = "closed"
+note = "closed on `wip/w5-call9` (walker 575, PRC-CALL part 9) on c; cpp declines by INT-95. Design (a), per-actual specialisation: a call whose callee has a proc-typed formal returning `var T` and passes a top-level routine for it registers the callee specialised to that routine (`procActualBinds`, `substProcFormals`; the key gains `#procarg:<formal>=<routine>#<hash>`), every use of the formal in the body (a call head, or the formal passed on to another callee) spelled as the routine, so `f(o) = a` is the direct call the PRC-36 arm models. Exact, not a split: the callee is walked once per routine passed. (b), the walk's own entry: a parameter with no caller can hold any routine of its type, closures of other modules and nil, so no finite set is sound; it declines by name (\"an entry-point proc parameter has no target set\"), as `symexFind` already does for a plain-value proc parameter (`ceUnsupportedHof`: no lambda the walker built); no module-routine enumeration was added. cpp: a parameter's proc type is always written, so INT-95 applies; the call is never specialised and declines naming INT-95. The remainder is PRC-52f."
+evidence = "red (walker 568, c): `viaParam(fy, a)` and every spelling below `feUnsupportedOp` \"a proc value that is a parameter\"; green (575), each definite verdict `pinFind`ed against the compiled run (tests/tsymex_0016_prc_call9.nim): a routine passed (`f(o) = a`), one callee with two routines in sequence, `bump(f(o))` twice, the formal passed on to a second callee. `tsymex_0016_prc_call8` `viaParamRoot` moved from a decline pin to exact on c (INT-95 decline on cpp)."
 source = "PRC-52d"
 cells = []
-pins = ["tsymex_0016_prc_call8"]
+pins = ["tsymex_0016_prc_call9", "tsymex_0016_prc_call8"]
+
+[[row]]
+id = "PRC-52f"
+table = "5.2c"
+title = "A proc-typed parameter returning `var T` whose actual is a lambda, a local proc value or the caller's own parameter"
+state = "open"
+note = "split from PRC-52e (walker 575). The specialisation binds a top-level routine only. A lambda actual (`viaParam(proc (o: var O): var int = o.y, a)`) has an environment of the caller's locals, which the callee's body cannot name, so it needs the callee walked with the lambda's captures as the caller's names (as `singleLambdaTarget` does inside one routine); a local proc value actual (`var f = fx; if a > 0: f = fy; viaParam(f, a)`) needs the call statement split by `f == r` over `procValueTargets` (as `splitVarProcStmt` does for a call through it); a caller's own parameter passed on is exact when the caller is itself specialised (pinned) and a decline otherwise. Each declines by name (\"whose actual here is not a top-level routine\"), never a wrong verdict. The entry-point parameter is not a remainder: its target set is unbounded."
+source = "PRC-52e"
+cells = []
+pins = ["tsymex_0016_prc_call9"]
 
 [[row]]
 id = "PRC-37"

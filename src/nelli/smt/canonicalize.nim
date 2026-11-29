@@ -2190,7 +2190,16 @@ const renderAsChoicesVersion* = "12"
 ##   not compile or drops its write). The guarded roots of such a call change,
 ##   so its canonical form does.
 
-const symexWalkerVersion* = "568"
+## - RFC-0016 PRC-52e (568->575): a call through a proc-typed PARAMETER
+##   returning `var T` is exact where the call passes a top-level routine for
+##   it: the callee is registered specialised to that routine (its key gains
+##   `#procarg:`), and the call through the formal is the direct call the
+##   PRC-36 arm models. A lambda, a local proc value, a caller's parameter and
+##   the walk's own entry still decline, each by its own name; on the C++
+##   backend a parameter's written proc type declines naming INT-95. The
+##   registered callee's key changes for such a call only.
+
+const symexWalkerVersion* = "575"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

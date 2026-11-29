@@ -187,5 +187,8 @@ suite "PRC-52d":
     else:
       check pinFind(w1, tLabel("hit")).status == sxSat
 
-  test "a proc value parameter declines by name":
-    pinDecline(viaParamRoot, varRetCell, feUnsupportedOp, needle = "parameter")
+  test "a proc value parameter: exact on c (PRC-52e), INT-95 on cpp":
+    when defined(cpp):
+      pinDecline(viaParamRoot, varRetCell, feUnsupportedOp, needle = "INT-95")
+    else:
+      check pinFind(viaParamRoot, tLabel("hit")).status == sxSat

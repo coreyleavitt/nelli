@@ -218,5 +218,5 @@ suite "PRC-52c":
     test "a captured local handed by address (PRC-52d: now exact)":
       check pinFind(c3, tLabel("hit")).status == sxSat
 
-    test "a proc value parameter still declines by name":
-      pinDecline(viaParamRoot, varRetCell, feUnsupportedOp, needle = "proc value")
+    test "a proc value parameter (PRC-52e: now exact)":
+      check pinFind(viaParamRoot, tLabel("hit")).status == sxSat

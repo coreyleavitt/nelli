@@ -1678,7 +1678,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## read against `1` and `-1` for its sign. No key bytes change.
     ## RFC-0016 PRC-NESTVAR-f (585->586): an `else` arm in the byte image of a
     ## multi-variant. No key bytes change.
-    check symexWalkerVersion == "586"
+    ## RFC-0016 SND-12 (586->587): a `#galias` callee whose by-value seq
+    ## formal is held past the global's element write (`let c = s`) is not
+    ## specialised; the call declines again. No key bytes change.
+    check symexWalkerVersion == "587"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

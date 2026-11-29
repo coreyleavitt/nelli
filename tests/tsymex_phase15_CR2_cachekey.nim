@@ -1690,7 +1690,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (`convertedBits`). No key bytes change.
     ## RFC-0016 W-71f item 8 (589->590): a free Int-heap cell read into the
     ## byte image is its own bit-vector (`freeCellBits`). No key bytes change.
-    check symexWalkerVersion == "590"
+    ## RFC-0016 CRH-10 (590->601): a query with a nonlinear bit-vector product
+    ## is asked first over the integers (`bvIntForm`). No key bytes change.
+    check symexWalkerVersion == "601"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

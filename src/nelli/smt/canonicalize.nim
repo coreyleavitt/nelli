@@ -2374,7 +2374,16 @@ const renderAsChoicesVersion* = "12"
 ##   other side, which Z3 did not return from (killed at 240 s to 300 s on c). Verdicts change: that shape is exact
 ##   in under a second; no key bytes change.
 
-const symexWalkerVersion* = "590"
+## - RFC-0016 CRH-10 (590->601): a query that multiplies two bit-vector terms (a nonlinear product) is asked first
+##   over the integers (`bvIntForm`, `checkCapped`): each term its signed value, each `bvadd` / `bvsub` / `bvneg` /
+##   `bvmul` the exact result wrapped back into range by a fresh quotient, under `bvIntFormRLimit` (1M). Its UNSAT is
+##   the query's own; a model of it pins every bit-vector variable and the query itself is asked under the pins, so
+##   a SAT there is the query's model. The overflow side of `x = x * x + k` once `x * x` is known not to overflow
+##   spent the whole `queryRLimit` (250M units, 56 to 90 s) undecided on each of two asks, and four steps ended on
+##   `walkRLimit` (`ckWalkWork`, 267 to 296 s). Verdicts change: those shapes are exact in under a second; a
+##   nonlinear query's witness may be another model; no key bytes change.
+
+const symexWalkerVersion* = "601"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

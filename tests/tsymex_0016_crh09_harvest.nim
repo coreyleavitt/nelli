@@ -11,10 +11,13 @@
 ##   HRV-50  the `$simplify(..)` literal tests: a nested `split` hung the walk
 ##           in the PRINT of its overflow term (fixed: the term is read, not
 ##           printed, `foldedBoolValue` / `foldedIsZero` in `z3check.nim`);
-##   CRH-10  a nonlinear chain, found on the way: pinned as still running at
-##           40 s in a child (the day it ends, the pin fails: re-pin it).
-## No walker semantics change (a literal is read off the term instead of off
-## its printed form), so there is no version bump.
+##   CRH-10  a nonlinear chain, found on the way: four `x = x * x + k` steps
+##           ran to `walkRLimit` (267 to 296 s, `beSolverUndef`); fixed in the
+##           walker (601): a query with a nonlinear product is asked first over
+##           the integers (`bvIntForm`), and each shape below is exact, judged
+##           natively, and ends well inside the child's 40 s.
+## CRH-09 changed no walker semantics (a literal is read off the term instead
+## of off its printed form); CRH-10 bumps the walker to 601.
 import std/[unittest, strutils, re, os, osproc, streams, times]
 import nelli
 import nelli/symex
@@ -79,6 +82,20 @@ proc nonlin4(k: int) =
   var x = k
   step(); step(); step(); step()
   if x == 5 and k > 1: symexTarget("hit")
+proc nonlin4unsat(k: int) =
+  if k > 1 and k < 6:
+    var x = k
+    step(); step(); step(); step()
+    if x == 5: symexTarget("hit")
+proc nonlin4sat(k: int) =
+  if k > 1 and k < 6:
+    var x = k
+    step(); step(); step(); step()
+    if x == 2090918: symexTarget("hit")   # k = 2
+proc nonlin1sat(k: int) =
+  var x = k
+  step()
+  if x == 12: symexTarget("hit")          # k = 3 or k = -4
 proc linear16(k: int) =
   var x = k
   x = x + k + k + k + k + k + k + k + k + k + k + k + k + k + k + k + k
@@ -103,6 +120,10 @@ if getEnv("CRH09_CHILD").len > 0:
     echo "VERDICT ", symexFind(nonlin4, tLabel("hit"), pinSettingsConst).status
   of "linear16":
     echo "VERDICT ", symexFind(linear16, tLabel("hit"), pinSettingsConst).status
+  of "nonlin4unsat":
+    echo "VERDICT ", symexFind(nonlin4unsat, tLabel("hit"), pinSettingsConst).status
+  of "nonlin4sat":
+    echo "VERDICT ", symexFind(nonlin4sat, tLabel("hit"), pinSettingsConst).status
   else: discard
   quit(0)
 
@@ -162,16 +183,34 @@ suite "RFC-0016 CRH-09: HRV-50 ($simplify literal tests)":
     checkpoint bad.join(", ")
     check bad.len == 0
 
-suite "RFC-0016 CRH-10: a nonlinear chain (open)":
+suite "RFC-0016 CRH-10: a nonlinear chain":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 601
+
   test "control: the linear chain ends inside the cap":
     let c = runChild("linear16")
     checkpoint c.output
     check not c.hung
     check "VERDICT sx" in c.output
 
-  test "four `x = x * x + k` steps are still running at the cap":
-    # Found probing HRV-50's array-select sites; not a print site. The pin
-    # fails the day the walk ends inside 40 s: record the verdict and the stop
-    # reason (`ckWalkWork` or the 600 s stall) on CRH-10 and re-pin.
-    let c = runChild("nonlin4")
-    check c.hung
+  test "four `x = x * x + k` steps end inside the cap, exact":
+    # Before 601: `sxRaised` with `beSolverUndef`, the walk ended on
+    # `walkRLimit` at 267 to 296 s (each overflow fork's 250M-unit ask
+    # undecided). Now 1.5 s on eos.
+    for (name, want) in [("nonlin4", "VERDICT sxRaised"),
+                         ("nonlin4unsat", "VERDICT sxUnsat"),
+                         ("nonlin4sat", "VERDICT sxSat")]:
+      let c = runChild(name)
+      checkpoint name & ": " & c.output
+      check not c.hung
+      check want in c.output
+
+  test "each verdict is judged natively":
+    let r4 = pinFind(nonlin4, tLabel("hit"), pinSettingsConst)
+    check r4.status == sxRaised
+    check r4.errors.len == 0
+    check pinFind(nonlin4unsat, tLabel("hit"), pinSettingsConst).status == sxUnsat
+    check pinFind(nonlin4sat, tLabel("hit"), pinSettingsConst).status == sxSat
+    let r1 = pinFind(nonlin1sat, tLabel("hit"), pinSettingsConst)
+    check r1.status == sxSat
+    check r1.errors.len == 0

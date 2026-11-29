@@ -97,8 +97,11 @@ suite "PRC-15b: the entry value of a ref/ptr global":
   test "a `let` ref global: a hit its value allows is replay-checked":
     check pinFind(l1, tLabel("hit"), pinSettingsConst).status == sxSat
     check pinFind(l3, tLabel("hit"), pinSettingsConst).status == sxSat
-  test "a `let` ref global: a hit the program never reaches is not trusted":
-    ## The `nil` initialiser is not read as a literal (PRC-15c): the walk
-    ## holds any entry value, so the hit is a candidate no run confirms.
-    pinDecline(l2, objCell, feGlobalHavoc)
+  test "a `let` ref global: a hit the program never reaches":
+    ## PRC-15d: the `nil` initialiser is a literal, so `gLNil` holds nil
+    ## whenever the property runs, and a hit needing it non-nil is unsat.
+    ## `new(P)` is computed (one value per run, unknown): the entry value is
+    ## free, and the replay cannot set a `let`, so the hit stays a named
+    ## decline.
+    check pinFind(l2, tLabel("hit"), pinSettingsConst).status == sxUnsat
     pinDecline(l4, objCell, feGlobalHavoc)

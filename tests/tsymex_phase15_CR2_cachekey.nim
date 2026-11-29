@@ -1705,7 +1705,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-53b (596->597): an unchecked discriminator write of a hooked
     ## variant zeroes the new arm, one through a ref or ptr variant is exact
     ## (c), and cpp tracks the active member. No key bytes change.
-    check symexWalkerVersion == "597"
+    ## RFC-0016 PRC-15d (597->598): a `ref`/`ptr` `let` global initialised by
+    ## `nil` holds nil. Its key bytes change (`gl=` carries the nil), no
+    ## other program's do.
+    check symexWalkerVersion == "598"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

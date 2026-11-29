@@ -2421,7 +2421,9 @@ const renderAsChoicesVersion* = "12"
 ##   `ubInactiveVariantField`, as under `--fieldChecks:off`; a program with an unchecked write now carries the active member on
 ##   cpp, as on c it carries the image. Verdicts change: those programs, declined before; no key bytes change.
 
-const symexWalkerVersion* = "597"
+## - RFC-0016 PRC-15d (597->598, renumbered from 610 at landing): a `let` `ref`/`ptr` global initialised by `nil` holds nil (`IRGlobal.init`, as a literal scalar `let` holds its
+##   literal), so a hit that needs it non-nil is `sxUnsat` where it was an untrusted candidate. A `var` and a computed `let` stay free.
+const symexWalkerVersion* = "598"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -4664,9 +4664,36 @@ type AxisMove* = object
   unwritten*: string           ## an unwritten part a derived value mentions
                                ## (bytes no write reached), or ""
 
+proc discFromImage*(lay: vl.MultiLayout; ty: IRType; nj: int;
+                    img: seq[Z3BitVec[64]]): Option[tuple[d: SymVal, inR: Z3Bool]] =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f slice C). The nested axis `nj`'s
+  ## discriminator as its bytes in `img` read, and the condition that those
+  ## bytes are a value of its type: one of its enum's tags, or, for a bool, a
+  ## byte of 0 or 1 (C `bool` holds nothing else; any other byte is no value
+  ## of it, the fresh side). `none` when the place is neither.
+  let dp = lay.discs[nj]
+  let raw = imgReadDef(img, dp.off - lay.unionOff, dp.size)
+  case dp.kind
+  of vl.pkEnum:
+    let d = bitsPlace(raw, dp, none((vl.Place, SymVal)))
+    if d.isNone: return
+    var inR: Z3Bool
+    var seeded = false
+    for arm in ty.mvAxes[nj].arms:
+      let c = variantDiscEq(d.get, int64(arm.tagOrdinal))
+      inR = (if seeded: inR or c else: c)
+      seeded = true
+    if not seeded: return
+    some((d.get, inR))
+  of vl.pkBool:
+    let one = raw == mkBitVec[64](1'i64)
+    some((ofBool(one), one or (raw == mkBitVec[64](0'i64))))
+  else: none((SymVal, Z3Bool))
+
 proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym];
                    ax: int; only: int; img: seq[Z3BitVec[64]];
-                   conds: var seq[Z3Bool]; leaf: var string): bool =
+                   conds: var seq[Z3Bool]; leaf: var string;
+                   live = true): bool =
   ## The fields of axis `ax` (every arm's, or the arm `only` when >= 0) and,
   ## recursively, of each axis nested under an arm read from `img`: an axis
   ## under it takes its discriminator from the bytes too. False when a place
@@ -4680,39 +4707,39 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
       return false
     let places = lay.arms[ax][tag]
     if places.len != axes[ax].armFields[tag].len: return false
+    # W-71f slice C: an arm the axis's discriminator is literally not (and so
+    # nothing under it) is read by no access until a write moves it, which
+    # reads it again from the bytes: it observes no unwritten byte.
+    let tagLive = live and (only >= 0 or
+      guardLiteral(variantDiscEq(axes[ax].disc[], int64(tag))) != glFalse)
     for j, p in places:
       let v = bitsPlace(imgReadDef(img, p.off - lay.unionOff, p.size), p,
                         none((vl.Place, SymVal)))
       if v.isNone: return false
       axes[ax].armFields[tag][j] = v.get
-      if leaf.len == 0: leaf = unwrittenIn(v.get)
+      if tagLive and leaf.len == 0: leaf = unwrittenIn(v.get)
     for nj in 0 ..< ty.mvAxes.len:
       if nj == ax or ty.mvAxes[nj].parentTags.len == 0 or
          ty.mvAxes[nj].parentAxis != ax or tag notin ty.mvAxes[nj].parentTags:
         continue
-      let dp = lay.discs[nj]
-      if dp.kind != vl.pkEnum: return false
-      let d = bitsPlace(imgReadDef(img, dp.off - lay.unionOff, dp.size), dp,
-                        none((vl.Place, SymVal)))
-      if d.isNone: return false
-      if leaf.len == 0: leaf = unwrittenIn(d.get)
+      let dd = discFromImage(lay, ty, nj, img)
+      if dd.isNone: return false
+      let d = dd.get.d
+      let inR = dd.get.inR
+      if tagLive and leaf.len == 0: leaf = unwrittenIn(d)
       let boxed = new(SymVal)
-      boxed[] = d.get
+      boxed[] = d
       axes[nj].disc = boxed
       # the enum's every value is an arm of the axis (no `else` arm, the
       # gate); the bytes are a value of it when one arm's tag equals them
-      var inR: Z3Bool
-      var seeded = false
-      for arm in ty.mvAxes[nj].arms:
-        let c = variantDiscEq(d.get, int64(arm.tagOrdinal))
-        inR = (if seeded: inR or c else: c)
-        seeded = true
+      # (a bool: a byte of 0 or 1)
       # a nested part's own range matters only when `tag`'s branch is the one
       # selected, which the caller's `only` or the disjunction of arms below
       # fixes: here `tag` is selected exactly when `ax`'s disc says so
       conds.add (if only >= 0: inR
                  else: (not variantDiscEq(axes[ax].disc[], int64(tag))) or inR)
-      if not axisFromImage(lay, ty, axes, nj, -1, img, conds, leaf): return false
+      if not axisFromImage(lay, ty, axes, nj, -1, img, conds, leaf, tagLive):
+        return false
   true
 
 proc multiAxisMove*(ty: IRType; axes: seq[VariantAxisSym]; ax, newTag: int;
@@ -4891,6 +4918,30 @@ proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =
           else:
             result.mvImage = imgWrite(result.mvImage, tp.get.off - lay.unionOff,
                                       tp.get.size, bits.get)
+            # RFC-0016 PRC-NESTVAR-f (W-71f slice C): a write to a field out
+            # of the active arm lands in bytes the active chain's other
+            # fields cover: each takes its value from the image under the
+            # selection that makes it active (every other slot is
+            # unreachable until a discriminator write re-reads it).
+            for bi in 0 ..< lay.arms.len:
+              for btag, places in lay.arms[bi]:
+                if not recv.mvAxes[bi].armFields.hasKey(btag) or
+                   recv.mvAxes[bi].armFields[btag].len != places.len:
+                  continue
+                var active: Option[Z3Bool]
+                for j, f in places:
+                  if f.name == e.vfsFieldName or not overlaps(f, tp.get): continue
+                  let nv = bitsPlace(imgReadDef(result.mvImage,
+                                                f.off - lay.unionOff, f.size),
+                                     f, some((tp.get, newVal.get)))
+                  if nv.isNone: continue
+                  if active.isNone:
+                    let g = axisGate(recv, bi)
+                    let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
+                    active = some(if g.isSome: g.get and sel else: sel)
+                  result.mvAxes[bi].armFields[btag][j] =
+                    iteSV(active.get, nv.get,
+                          normSlot(result.mvAxes[bi].armFields[btag][j], f.ty))
         return
   else:
     discard

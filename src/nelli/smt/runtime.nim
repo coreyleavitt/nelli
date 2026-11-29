@@ -2522,6 +2522,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     var gate: Option[Z3Bool]
     var nestedDisc: Option[SymVal]
     var owningAxis = -1   # RFC-0016 PRC-NESTVAR-f: the multi-variant's axis
+    var nestedAxis = -1   # slice C: the axis a read of a nested discriminator names
     case recv.kind
     of svVariant:
       disc            = recv.vDisc[]
@@ -2547,6 +2548,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
           if ax.discName == stmt.vfFieldName and ax.parentTags.len > 0:
             owningIx = ax.parentAxis
             nestedDisc = some(ax.disc[])
+            nestedAxis = xi
             break
       doAssert owningIx >= 0,
         "isVariantField on svMultiVariant: no axis owns field " &
@@ -2661,23 +2663,64 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
                 exactVal = v.get
                 declineAny = false
         elif recv.kind == svMultiVariant and recv.mvImage.len > 0 and
-             stmt.vfVariantTy != nil and stmt.vfVariantTy.kind == itMultiVariant and
-             not stmt.vfWrite and nestedDisc.isNone:
-          # RFC-0016 PRC-NESTVAR-f (W-71f): the same read through the nested
+             stmt.vfVariantTy != nil and stmt.vfVariantTy.kind == itMultiVariant:
+          # RFC-0016 PRC-NESTVAR-f (W-71f): the same access through the nested
           # layout's image: the field's bytes of the top union, whichever
-          # branch is active. An out-of-arm write, and a read of a nested
-          # discriminator, stay declined.
+          # branch is active. Slice C: an out-of-arm WRITE (below) and the
+          # read of a nested discriminator outside its branch.
           let lay = vl.multiVariantLayout(stmt.vfVariantTy)
-          let tp = vl.multiAccessPlace(lay, owningAxis, stmt.vfMatchingTags,
-                                       stmt.vfFieldName)
-          if lay.ok and tp.isSome:
-            let v = bitsPlace(imgReadDef(recv.mvImage, tp.get.off - lay.unionOff,
-                                         tp.get.size),
-                              tp.get, none((vl.Place, SymVal)))
-            if v.isSome:
-              exactCond = some(outOfArmCond)
-              exactVal = v.get
-              declineAny = false
+          if nestedDisc.isSome and not stmt.vfWrite:
+            # the discriminator's bytes are a value of its type (an enum's
+            # tag, a bool's 0 or 1); the rest is the declined side
+            if lay.ok and nestedAxis >= 0 and nestedAxis < lay.discs.len:
+              let dd = discFromImage(lay, stmt.vfVariantTy, nestedAxis,
+                                     recv.mvImage)
+              if dd.isSome:
+                exactCond = some(outOfArmCond and dd.get.inR)
+                exactVal = dd.get.d
+                declinedCond = outOfArmCond and not dd.get.inR
+          elif nestedDisc.isNone:
+            let tp = vl.multiAccessPlace(lay, owningAxis, stmt.vfMatchingTags,
+                                         stmt.vfFieldName)
+            if lay.ok and tp.isSome:
+              if not stmt.vfWrite:
+                let v = bitsPlace(imgReadDef(recv.mvImage, tp.get.off - lay.unionOff,
+                                             tp.get.size),
+                                  tp.get, none((vl.Place, SymVal)))
+                if v.isSome:
+                  exactCond = some(outOfArmCond)
+                  exactVal = v.get
+                  declineAny = false
+              else:
+                # a write is exact where every field the written bytes cover in
+                # the active chain takes a value of them (`writeExactArm`'s
+                # test over each axis's arms), and no active nested
+                # discriminator is covered (its new value depends on the
+                # written one, no condition of this statement). The rest is
+                # declined (`fieldChecksOffLayout`, path-local).
+                var bad = mkBool(false)
+                for bi in 0 ..< lay.arms.len:
+                  for btag, places in lay.arms[bi]:
+                    var covers = false
+                    for f in places:
+                      if f.name == stmt.vfFieldName or not overlaps(f, tp.get):
+                        continue
+                      if f.kind notin {vl.pkInt, vl.pkEnum, vl.pkOpaque} and
+                         not (f.kind == vl.pkRestricted and rangeUnchecked()) and
+                         not samePlace(f, tp.get):
+                        covers = true
+                    if covers:
+                      let g = axisGate(recv, bi)
+                      let sel = variantDiscEq(recv.mvAxes[bi].disc[], int64(btag))
+                      bad = bad or (if g.isSome: g.get and sel else: sel)
+                  # a nested discriminator the write covers, where its axis exists
+                  if recv.mvAxes[bi].parentTags.len > 0 and
+                     overlaps(lay.discs[bi], tp.get):
+                    let g = axisGate(recv, bi)
+                    bad = bad or (if g.isSome: g.get else: mkBool(true))
+                exactCond = some(outOfArmCond and not bad)
+                exactVal = denv[stmt.vfRetName]   # the pre-write read is unused
+                declinedCond = outOfArmCond and bad
         if declineAny:
           declinedSide = inactiveFieldSide(p, declinedCond, denv, stmt.vfLoc, w,
                                            stmt.vfWrite)

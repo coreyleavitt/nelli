@@ -433,11 +433,10 @@ proc variantSlots(ty: IRType): seq[VariantSlot] =
 proc imageHeapKey(baseId: string; i: int; mask: bool): string =
   baseId & (if mask: "__@msk" else: "__@img") & $i
 
-proc imageHeapCells(ctx: Z3Context; p: Path; baseId: string;
-                    refSort: RawZ3Sort; lay: vl.VariantLayout): HeapCell =
-  ## The stored image heaps of the case object `baseId` on `p`: data cells
-  ## then mask cells. Reads `p`, never writes it.
-  let n = unionCellCount(lay)
+proc imageHeapCellsN(ctx: Z3Context; p: Path; baseId: string;
+                     refSort: RawZ3Sort; n: int): HeapCell =
+  ## The stored image heaps of the case object `baseId` on `p`, `n` data
+  ## cells then `n` mask cells. Reads `p`, never writes it.
   let zero = mkBitVec[64](0'i64)
   let bvSort = sortOfRaw(ctx, zero.raw)
   for i in 0 ..< 2 * n:
@@ -453,6 +452,10 @@ proc imageHeapCells(ctx: Z3Context; p: Path; baseId: string;
     else:
       result.add (k, wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(
         ctx.raw, refSort, zero.raw)))
+
+proc imageHeapCells(ctx: Z3Context; p: Path; baseId: string;
+                    refSort: RawZ3Sort; lay: vl.VariantLayout): HeapCell =
+  imageHeapCellsN(ctx, p, baseId, refSort, unionCellCount(lay))
 
 proc imageSelect(ctx: Z3Context; cells: HeapCell;
                  refAst: Z3AnyAst): seq[Z3BitVec[64]] =
@@ -704,13 +707,17 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
   ## and writes.
   var scratchPC: seq[Z3Bool]
   result = allocateSym(ty, "__addrCellProto", scratchPC)
-  result.mvImage = @[]   # RFC-0016 PRC-NESTVAR-f: a cell holds no image yet
+  result.mvImage = @[]
   let refSort = allocRefSort(ctx, ty)
+  let mgate = multiImageGate(ty)   # RFC-0016 PRC-NESTVAR-f (W-71f slice D)
   for xi in 0 ..< ty.mvAxes.len:
     let view = mvAxisView(ty, xi)
     for sl in variantSlots(view):
       let cell = heapCellArrays(ctx, p, sl.key, refSort, sl.ty, sl.variantTy)
       let v = heapCellSelect(ctx, cell, refAst, sl.ty)
+      if mgate.isSome:
+        keepHeaps(p, cell)
+        for c in readRangeConds(v, sl.ty): p.pc.add c
       case sl.kind
       of 'd':
         var d = new SymVal
@@ -723,6 +730,19 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
         if result.mvAxes[xi].armFieldNames.hasKey(sl.ord):
           let i = result.mvAxes[xi].armFieldNames[sl.ord].find(sl.name)
           if i >= 0: result.mvAxes[xi].armFields[sl.ord][i] = v
+  # RFC-0016 PRC-NESTVAR-f (W-71f slice D): the cell's byte image is the
+  # stored heaps with the active chain's fields and nested discriminators
+  # laid over them (`multiAxisImage`), as `cellImage` does for a single
+  # `case`. Any writer of a field of the active chain keeps it without
+  # touching the heaps. None when a place is not derived: the cell has no
+  # image and a later out-of-arm read declines.
+  if mgate.isSome:
+    let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty), refSort,
+                                vl.multiCellCount(mgate.get))
+    keepHeaps(p, cells)
+    let img = multiAxisImage(mgate.get, ty, result.mvAxes, multiTopAxis(ty),
+                             imageSelect(ctx, cells, refAst))
+    if img.isSome: result.mvImage = img.get
 
 proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
                            refAst: Z3AnyAst; v: SymVal) =
@@ -758,6 +778,18 @@ proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
       for c in heapCellStore(ctx, cell, refAst,
                              heapStoreValue(fv, proto, sl.ty), sl.ty):
         heapPut(p, c.key, c.arr, hwStore)
+  # RFC-0016 PRC-NESTVAR-f (W-71f slice D): the value's byte image goes with
+  # it; a value with none marks every byte indeterminate, so no later
+  # out-of-arm read of the cell is exact.
+  let mgate = multiImageGate(ty)
+  if mgate.isSome:
+    let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty), refSort,
+                                vl.multiCellCount(mgate.get))
+    var img = v.mvImage
+    if img.len != cells.len:
+      img = imageSelect(ctx, cells, refAst)
+      for i in cells.len div 2 ..< cells.len: img[i] = mkBitVec[64](-1'i64)
+    imageStore(ctx, p, cells, refAst, img)
 
 proc objectCellValue(ctx: Z3Context; p: Path; ty: IRType;
                      refAst: Z3AnyAst): SymVal =
@@ -3738,7 +3770,7 @@ proc refVariantWholeStore(ctx: Z3Context; p: Path; refSort: RawZ3Sort;
 proc nestedAxisGate(ptrExpr: IRExpr; mv: IRType; axIx: int;
                     paths: seq[Path]; w: var WalkCtx;
                     declineField = ""; retName = "";
-                    retTy: IRType = nil): seq[Path] =
+                    retTy: IRType = nil; gateHolds = false): seq[Path] =
   ## RFC-0016 PRC-NESTVAR-b (W-71c). A field (or the discriminator) of the
   ## nested axis `axIx` of the multi-variant `mv`, reached through a ref or
   ## ptr, exists only while each ancestor discriminator selects the branch
@@ -3793,7 +3825,11 @@ proc nestedAxisGate(ptrExpr: IRExpr; mv: IRType; axIx: int;
           member = member or variantDiscEq(disc, int64(tag))
       gate = gate and member
       ix = pix
-    if declineField.len > 0:
+    if gateHolds:
+      # RFC-0016 PRC-NESTVAR-f (W-71f slice D): the caller's path already
+      # holds the gate (`multiRefImageRead` took the other side apart).
+      discard
+    elif declineField.len > 0:
       let outPc = cur.pc & @[not gate]
       if not pathInfeasible(ctx, forkPath(cur, outPc, cur.env), w.settings):
         var env2 = cur.env
@@ -3813,6 +3849,94 @@ proc nestedAxisGate(ptrExpr: IRExpr; mv: IRType; axIx: int;
     if w.shouldStop: return
     cur.pc.add gate
     result.add cur
+
+proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
+                       retName: string; retTy: IRType; paths: seq[Path];
+                       w: var WalkCtx; inArm, unsplit: var seq[Path]): seq[Path] =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f slice D). The read of an arm field of axis
+  ## `axIx`, or of a nested axis's discriminator, of a multi-variant through
+  ## a ref or ptr, in a `fieldChecks:off` c program, whose cell carries the
+  ## byte image (`multiVariantCellValue`). The side where the access is in
+  ## its branch (every ancestor discriminator selects the axis's branch and,
+  ## for an arm field, the axis's own selects an arm naming it) is the field's
+  ## heap as ever: those paths go to `inArm`. The other side is the field's
+  ## bytes of the image (the value model's `isVariantField` read), where they
+  ## are a value of it; a read of a byte no write reached taints the path,
+  ## and the rest is declined on its own path. Returns the paths of the
+  ## out-of-branch side. `inArm` holds the ancestors' gate; `unsplit` paths
+  ## have no image to answer from and keep the view arm's whole handling.
+  let ctx = w.z3
+  let lay = multiImageGate(mv)
+  if lay.isNone:
+    unsplit.add paths
+    return
+  let isDisc = field == mv.mvAxes[axIx].discName
+  var tags: seq[int]
+  if not isDisc:
+    for arm in mv.mvAxes[axIx].arms:
+      if arm.fieldNames.find(field) >= 0: tags.add arm.tagOrdinal
+  for p0 in paths:
+    if w.shouldStop: return
+    let (refSV, p) = lowerLeafInExpr(p0, ptrExpr)
+    let refAst = case refSV.kind
+      of svRef: refSV.refAst
+      else:   # a ptr's routing and family hints stay the view arm's
+        unsplit.add p0
+        continue
+    for cp0 in nilDerefFork(p, refAst, mvAxisView(mv, axIx), w):
+      if w.shouldStop: return
+      let cp = drainPendingLowerEffects(cp0)
+      let val = multiVariantCellValue(ctx, cp, mv, refAst)
+      if val.mvImage.len == 0:
+        unsplit.add cp
+        continue
+      let g = axisGate(val, axIx)
+      var inCond: Z3Bool
+      if isDisc:
+        inCond = if g.isSome: g.get else: mkBool(true)
+      else:
+        var tagSel = mkBool(false)
+        for t in tags:
+          tagSel = tagSel or variantDiscEq(val.mvAxes[axIx].disc[], int64(t))
+        inCond = if g.isSome: g.get and tagSel else: tagSel
+      let outCond = not inCond
+      if guardLiteral(outCond) == glFalse:
+        inArm.add cp
+        continue
+      var exactVal: Option[SymVal]
+      var inR = mkBool(true)
+      if isDisc:
+        let dd = discFromImage(lay.get, mv, axIx, val.mvImage)
+        if dd.isSome:
+          exactVal = some(dd.get.d)
+          inR = dd.get.inR
+      else:
+        let tp = vl.multiAccessPlace(lay.get, axIx, tags, field)
+        if tp.isSome:
+          exactVal = bitsPlace(imgReadDef(val.mvImage,
+                                          tp.get.off - lay.get.unionOff,
+                                          tp.get.size),
+                               tp.get, none((vl.Place, SymVal)))
+      var declined = some(outCond)
+      if exactVal.isSome:
+        var envX = cp.env
+        envX[retName] = exactVal.get
+        var ex = forkPath(cp, cp.pc & @[outCond, inR], envX)
+        let part = unwrittenIn(exactVal.get, simplified = true)
+        if part.len > 0:
+          taintInPlace(ex, w.degrade(unwrittenKind(part), unwrittenMsg(part),
+                                     ub = unwrittenUb(part)))
+        result.add ex
+        # only a discriminator's bytes can be no value of it
+        declined = if isDisc: some(outCond and not inR) else: none(Z3Bool)
+      if declined.isSome:
+        var denv = cp.env
+        var scratch: seq[Z3Bool]
+        denv[retName] = allocateSym(retTy, freshDegradeName("__declinedFieldRead"),
+                                    scratch)
+        result.add inactiveFieldSide(forkPath(cp, cp.pc, cp.env), declined.get,
+                                     denv, "", w)
+      inArm.add forkPath(cp, cp.pc & @[inCond], cp.env)
 
 proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
   ## Stage 7 (CR-7) Cluster R extraction. Called from `walk`'s case arm for
@@ -3863,20 +3987,45 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       # follow-up) -- every field access through an inline `ref MV`.
       let axIx = mvAxisOfField(stmt.dObjTy, stmt.dField)
       var gated = paths
+      var imageSide: seq[Path]
+      # RFC-0016 PRC-NESTVAR-f (W-71f slice D): a cell with a byte image
+      # answers the read outside the field's branch from the bytes.
+      var imgPaths = paths
+      var unsplit: seq[Path]
+      var imgSplit = false
+      if fieldsUnchecked() and multiImageGate(stmt.dObjTy).isSome and
+         (stmt.dField != stmt.dObjTy.mvAxes[axIx].discName or
+          stmt.dObjTy.mvAxes[axIx].isNested) and
+         stmt.dField notin stmt.dObjTy.mvPlainFieldNames:
+        var inArm: seq[Path]
+        imageSide = multiRefImageRead(stmt.dPtr, stmt.dObjTy, axIx, stmt.dField,
+                                      stmt.dRetName, stmt.dElemTy, paths, w,
+                                      inArm, unsplit)
+        imgPaths = inArm
+        imgSplit = true
       if stmt.dObjTy.mvAxes[axIx].isNested:
         # RFC-0016 PRC-NESTVAR-b. The axis views are independent; a nested
         # axis's parent guard is applied here (`nestedAxisGate`). With
         # `fieldChecks:off` the guard is no raise: under the parent's branch
         # the read is exact, outside it a nested part has no byte image and
         # that side declines by name (W-71d).
-        gated = nestedAxisGate(stmt.dPtr, stmt.dObjTy, axIx, paths, w,
-                               (if fieldsUnchecked(): stmt.dField else: ""),
-                               stmt.dRetName, stmt.dElemTy)
+        let declineName = (if fieldsUnchecked(): stmt.dField else: "")
+        gated = nestedAxisGate(stmt.dPtr, stmt.dObjTy, axIx, imgPaths, w,
+                               declineName, stmt.dRetName, stmt.dElemTy,
+                               gateHolds = imgSplit)
+        if imgSplit:
+          gated = gated & nestedAxisGate(stmt.dPtr, stmt.dObjTy, axIx, unsplit,
+                                         w, declineName, stmt.dRetName,
+                                         stmt.dElemTy)
+      else:
+        gated = imgPaths & unsplit
       let view = mvAxisView(stmt.dObjTy, axIx)
-      return walkHeapArm(IRStmt(kind: isDeref, dRetName: stmt.dRetName,
+      var viewRes = walkHeapArm(IRStmt(kind: isDeref, dRetName: stmt.dRetName,
                                 dPtr: stmt.dPtr, dElemTy: stmt.dElemTy,
                                 dPtrFamily: stmt.dPtrFamily, dField: stmt.dField,
                                 dObjTy: view), gated, w)
+      viewRes.live = imageSide & viewRes.live
+      return viewRes
     # For itVariant: classify the field — disc, plain, or arm-specific.
     let isVariantPointee = isField and stmt.dObjTy.kind == itVariant
     let isDiscDeref = isVariantPointee and stmt.dField == stmt.dObjTy.vDiscName
@@ -4677,6 +4826,16 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           # (the constructor's initialising discriminator store included).
           if heapActiveTracked(pointee):
             storeActive(ctx, child, pointee, newRef, none(SymVal))
+        elif pointee.kind == itMultiVariant:
+          # RFC-0016 PRC-NESTVAR-f (W-71f slice D): the nested layout's cell
+          # image, zero for `new` and indeterminate for an uninit constructor.
+          let mgate = multiImageGate(pointee)
+          if mgate.isSome:
+            imageStore(ctx, child,
+                       imageHeapCellsN(ctx, child, typeId, refSort,
+                                       vl.multiCellCount(mgate.get)),
+                       newRef, (if stmt.nUninit: multiUnwrittenImage(mgate.get)
+                                else: multiZeroImage(mgate.get)))
       else:
         # RFC-0005 S8g: a NON-object pointee (`new int`, `new bool`, ...) is
         # zero-initialised too (probe: `new int` reads 0, `new float` 0.0,

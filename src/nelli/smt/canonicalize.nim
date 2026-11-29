@@ -2252,8 +2252,17 @@ const renderAsChoicesVersion* = "12"
 ##   1; any other byte is the declined side). A bool nested discriminator is a
 ##   value of the axis write (`discFromImage`). Verdicts change: those accesses,
 ##   declined before, are decided.
+## - RFC-0016 PRC-NESTVAR-f (575->583): W-71f slice D. A ref to a multi-variant
+##   whose layout is derived carries the byte image in its heap cell
+##   (`__@img`/`__@msk`, stored bytes under the active chain's fields): `new`
+##   is zero (an uninit constructor, naming every field of the active chain,
+##   indeterminate), a whole-cell store keeps the value's image, and a read
+##   through the ref of a field outside its arm, or of a nested discriminator
+##   outside its branch, is the bytes of the cell. A multi-literal omitting a
+##   field of its active chain is zero-filled (`mvlZeroFilled`, the `Z` suffix
+##   of its key). Verdicts change: those reads, declined before, are decided.
 
-const symexWalkerVersion* = "575"
+const symexWalkerVersion* = "583"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8271,7 +8280,7 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
     var plainParts: seq[string]
     for x in e.mvlPlainFields: plainParts.add canonicalize(x, env)
     "Ex<MVL:" & canonicalize(e.mvlTy) & ";[" & axisParts.join(";") & "];[" &
-      plainParts.join(",") & "]>"
+      plainParts.join(",") & "]" & (if e.mvlZeroFilled: "Z" else: "") & ">"
   of iekVariantFieldSet:
     # RFC-0005 S8s. Distinct `VFS:` prefix; the arm tags are in the key.
     var tags: seq[string]

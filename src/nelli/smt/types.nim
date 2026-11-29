@@ -1045,6 +1045,9 @@ type
                                    ## per axis: the ACTIVE arm's field exprs,
                                    ## in that arm's `fieldNames` order
       mvlPlainFields*: seq[IRExpr] ## `mvlTy.mvPlainFieldNames` order
+      mvlZeroFilled*: bool         ## RFC-0016 PRC-NESTVAR-f (W-71f slice D):
+                                   ## the constructor omits a field of the
+                                   ## active chain, so Nim zeroes the object
     of iekVariantFieldSet:
       vfsRecv*:      IRExpr       ## the variant value written into
       vfsFieldName*: string       ## the field replaced (never a discriminator)
@@ -3018,7 +3021,8 @@ proc mkVariantLit*(ty: IRType, tagOrd: int, tagName: string,
 
 proc mkMultiVariantLit*(ty: IRType, axisTags: seq[int],
                         axisFields: seq[seq[IRExpr]],
-                        plainFields: seq[IRExpr]): IRExpr =
+                        plainFields: seq[IRExpr];
+                        zeroFilled = false): IRExpr =
   ## RFC-0005 S8p. `ty` is the full `itMultiVariant` IRType; `axisTags[i]`
   ## is the literal discriminator of `ty.mvAxes[i]` and `axisFields[i]` the
   ## field exprs of the arm it selects, in its `fieldNames` order. RFC-0005
@@ -3030,7 +3034,8 @@ proc mkMultiVariantLit*(ty: IRType, axisTags: seq[int],
   doAssert plainFields.len == ty.mvPlainFieldNames.len,
     "mkMultiVariantLit: plain-field arity mismatch"
   IRExpr(kind: iekMultiVariantLit, mvlTy: ty, mvlAxisTags: axisTags,
-         mvlAxisFields: axisFields, mvlPlainFields: plainFields)
+         mvlAxisFields: axisFields, mvlPlainFields: plainFields,
+         mvlZeroFilled: zeroFilled)
 
 proc mkVariantFieldSet*(recv: IRExpr, fieldName: string, tags: seq[int],
                          val: IRExpr; variantTy: IRType = nil): IRExpr =

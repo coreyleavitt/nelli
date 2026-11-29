@@ -4813,7 +4813,8 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
   let gate = multiImageGate(ty)
   if gate.isSome:
     let img = multiAxisImage(gate.get, ty, axes, multiTopAxis(ty),
-                             multiUnwrittenImage(gate.get))
+                             (if e.mvlZeroFilled: multiZeroImage(gate.get)
+                              else: multiUnwrittenImage(gate.get)))
     if img.isSome: result.mvImage = img.get
 
 proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =

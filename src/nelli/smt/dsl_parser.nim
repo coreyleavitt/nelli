@@ -526,7 +526,8 @@ proc emitExpr*(e: IRExpr): NimNode =
     let tagsLit = newTree(nnkBracket)
     for t in e.mvlAxisTags: tagsLit.add newLit(t)
     newCall(bindSym"mkMultiVariantLit", emitIRType(e.mvlTy),
-            prefix(tagsLit, "@"), prefix(axesLit, "@"), prefix(plainLit, "@"))
+            prefix(tagsLit, "@"), prefix(axesLit, "@"), prefix(plainLit, "@"),
+            newLit(e.mvlZeroFilled))
   of iekVariantFieldSet:   ## RFC-0005 S8s
     let tagsLit = newTree(nnkBracket)
     for t in e.vfsTags: tagsLit.add newLit(t)
@@ -19089,7 +19090,30 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         for i, fieldName in objTyFull.mvPlainFieldNames:
           mvPlain.add parseVariantCtorField(fieldName, objTyFull.mvPlainFieldTypes[i],
                                             byNameMV, n, preamble, ctx)
-        return mkMultiVariantLit(objTyFull, mvTags, mvFields, mvPlain)
+        # RFC-0016 PRC-NESTVAR-f (W-71f slice D): Nim zeroes the object when
+        # the constructor omits a field of the ACTIVE chain (an arm field of
+        # an axis whose branch its parents select, or a plain field), as for
+        # a single `case`; the arms of an axis no branch selects are no part
+        # of the constructor.
+        var mvZero = false
+        for fieldName in objTyFull.mvPlainFieldNames:
+          if not byNameMV.hasKey(fieldName) or
+             ctorFilledDefault(byNameMV[fieldName], n): mvZero = true
+        var mvActive = newSeq[bool](objTyFull.mvAxes.len)
+        for round in 0 .. objTyFull.mvAxes.len:
+          for ai, ax in objTyFull.mvAxes:
+            let act =
+              if ax.parentTags.len == 0: true
+              else: mvActive[ax.parentAxis] and mvTags[ax.parentAxis] in ax.parentTags
+            mvActive[ai] = act
+        for ai, ax in objTyFull.mvAxes:
+          if not mvActive[ai]: continue
+          for arm in ax.arms:
+            if arm.isElse or arm.tagOrdinal != mvTags[ai]: continue
+            for fieldName in arm.fieldNames:
+              if not byNameMV.hasKey(fieldName) or
+                 ctorFilledDefault(byNameMV[fieldName], n): mvZero = true
+        return mkMultiVariantLit(objTyFull, mvTags, mvFields, mvPlain, mvZero)
       # Round-6 A1: retained decline, split into its OWN arm (see the
       # `of itVariant:` comment above for why un-splitting is a named DoD
       # item, not an assumed side effect). Message updated to cite
@@ -19209,6 +19233,44 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
               for fieldName in arm.fieldNames:
                 if not byName.hasKey(fieldName) or
                    ctorFilledDefault(byName[fieldName], n): uninit = false
+        elif objTy.kind == itMultiVariant:
+          # RFC-0016 PRC-NESTVAR-f (W-71f slice D): the same rule over the
+          # active chain of a multi-variant: every plain field, every
+          # discriminator of the chain (each a constant) and every field of
+          # each of its arms named (pinned natively, `nimNewObjUninit`).
+          uninit = true
+          for fieldName in plainNames:
+            if not byName.hasKey(fieldName) or
+               ctorFilledDefault(byName[fieldName], n): uninit = false
+          var axTag = newSeq[int](axes.len)
+          var axAct = newSeq[bool](axes.len)
+          var axSet = newSeq[bool](axes.len)
+          for round in 0 .. axes.len:
+            for ai, ax in axes:
+              if axSet[ai]: continue
+              var act = ax.parentTags.len == 0
+              if not act:
+                if not axSet[ax.parentAxis]: continue
+                act = axAct[ax.parentAxis] and axTag[ax.parentAxis] in ax.parentTags
+              axSet[ai] = true
+              axAct[ai] = act
+              if not act: continue
+              axTag[ai] = -99
+              if not byName.hasKey(ax.discName):
+                uninit = false
+                continue
+              var scratchPre: seq[IRStmt]
+              let tagIR0 = discTagLit(parseExpr(byName[ax.discName],
+                                                scratchPre, ctx))
+              if tagIR0.kind != iekIntLit or scratchPre.len != 0:
+                uninit = false
+                continue
+              axTag[ai] = int(tagIR0.ival)
+              for arm in ax.arms:
+                if tagIR0.ival != arm.tagOrdinal: continue
+                for fieldName in arm.fieldNames:
+                  if not byName.hasKey(fieldName) or
+                     ctorFilledDefault(byName[fieldName], n): uninit = false
         preamble.add mkNewT(tmp, objTyFull, uninit = uninit)
         for ax in axes:
           if byName.hasKey(ax.discName):

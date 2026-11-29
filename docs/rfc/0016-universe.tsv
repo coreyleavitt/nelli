@@ -767,7 +767,7 @@ stdlib:algorithm.mergeAlt	modelled	-
 stdlib:algorithm.sort	modelled	-
 stdlib:algorithm.sort/symbolicLength	never	-
 stdlib:algorithm.sorted	modelled	-
-stdlib:deques.Deque	declined	-
+stdlib:deques.Deque	modelled	-
 stdlib:dollars.$	modelled	-
 stdlib:dollars.collectionToString	modelled	-
 stdlib:math.abs	modelled	-

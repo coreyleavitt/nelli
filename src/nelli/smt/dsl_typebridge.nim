@@ -2234,7 +2234,7 @@ proc classifyType*(ty: NimNode): ClassifiedType =
   if resolved.kind == nnkBracketExpr and
      isBuiltinTypeHead(resolved[0],
                        ["seq", "Table", "OrderedTable", "CountTable",
-                        "HashSet", "Atomic", "openArray"]):
+                        "HashSet", "Atomic", "openArray", "Deque"]):
     let head = resolved[0].strVal
     case head
     of "seq", "openArray":
@@ -2251,6 +2251,11 @@ proc classifyType*(ty: NimNode): ClassifiedType =
       let kty = classifyType(resolved[1]).ty
       let vty = classifyType(resolved[2]).ty
       return unranged(tTable(kty, vty))
+    of "Deque":
+      # RFC-0016 PRC-42c. The elements front to back, as a seq holds them.
+      if resolved.len != 2:
+        error("symex (PRC-42c): Deque type must be `Deque[T]`", resolved)
+      return unranged(tDeque(classifyType(resolved[1]).ty))
     of "OrderedTable":
       # RFC-0016 PRC-42b. The same map as `Table`; insertion order (the
       # iteration order, `$`, `==`) is not modelled.

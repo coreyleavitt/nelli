@@ -436,6 +436,10 @@ type
       discard
     of itSeq:
       seqElemTy*: IRType
+      seqDeque*: bool
+        ## RFC-0016 PRC-42c. True for `deques.Deque[T]`: the elements front
+        ## to back, as a seq holds them (`addFirst` is an insert at 0). Part
+        ## of the type's identity (equality, key); default false.
       seqUnsupportedFieldReason*: string
         ## Round-6 Bug #2 (scoped decline). "" (the default) for an ordinary
         ## `itSeq` — set by `dsl_typebridge.tUnsupportedFieldSeq` for a
@@ -3468,6 +3472,10 @@ proc tPtr*(pointeeTy: IRType): IRType =
 proc tSeq*(elemTy: IRType): IRType =
   IRType(kind: itSeq, seqElemTy: elemTy)
 
+proc tDeque*(elemTy: IRType): IRType =
+  ## RFC-0016 PRC-42c. `deques.Deque[T]`: a seq of the elements front to back.
+  IRType(kind: itSeq, seqElemTy: elemTy, seqDeque: true)
+
 proc tUnsupportedFieldSeq*(elemTy: IRType, reason: string,
                             kind: SymexErrorKind = seNestedSeqUnsupported): IRType =
   ## Round-6 Bug #2 (scoped decline) — see the doc block beside
@@ -4082,9 +4090,10 @@ proc isRenderableTableTy*(keyTy, valTy: IRType): bool =
   if not isBackedTableTy(keyTy, valTy): return false
   case valTy.kind
   of itSeq:
-    valTy.seqElemTy.kind in {itInt, itFloat32, itFloat64, itBool, itString} or
+    not valTy.seqDeque and
+    (valTy.seqElemTy.kind in {itInt, itFloat32, itFloat64, itBool, itString} or
       # RFC-0005 S8bc: a seq of a tree element (`readSeqAs`).
-      (isTreeSeqElemTy(valTy.seqElemTy) and isRenderableWitnessTy(valTy))
+      (isTreeSeqElemTy(valTy.seqElemTy) and isRenderableWitnessTy(valTy)))
   of itTable: valTy.tabFlavor == tfPlain and
     isRenderableTableTy(valTy.tabKeyTy, valTy.tabValTy)
   # RFC-0016 PRC-HEAPB (W-44): the pointees of the addresses a table holds
@@ -4230,6 +4239,9 @@ proc isRenderableWitnessTy*(ty: IRType): bool =
     # `itSeq` arm dispatches on (`seqWitnessReader`). A placeholder reads no
     # content, and its element TYPE is always rendered (a reader no witness
     # reaches is never emitted), so it is renderable whatever its element.
+    # RFC-0016 PRC-42c: a `Deque` has private fields (a ring buffer), so its
+    # witness is not rendered: a Deque parameter declines.
+    if ty.seqDeque: return false
     case seqWitnessReader(ty)
     of swrPlaceholder: true
     # A `ref` element is a position, and the reader builds its pointee's
@@ -4428,7 +4440,7 @@ proc `==`*(a, b: IRType): bool =
       if a.fieldNames[i] != b.fieldNames[i]: return false
     true
   of itArray: a.size == b.size and a.elemTy == b.elemTy
-  of itSeq:   a.seqElemTy == b.seqElemTy
+  of itSeq:   a.seqElemTy == b.seqElemTy and a.seqDeque == b.seqDeque
   of itTable: a.tabKeyTy == b.tabKeyTy and a.tabValTy == b.tabValTy and
     a.tabFlavor == b.tabFlavor
   of itSet:   a.setElemTy == b.setElemTy
@@ -4510,7 +4522,7 @@ proc `$`*(t: IRType): string =
   of itString:
     "string"
   of itSeq:
-    "seq[" & $t.seqElemTy & "]"
+    (if t.seqDeque: "Deque[" else: "seq[") & $t.seqElemTy & "]"
   of itTable:
     case t.tabFlavor
     of tfPlain:   "Table[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"

@@ -3791,7 +3791,11 @@ proc isVarIndirection(n: NimNode): bool =
   ## `nnkDotExpr`, whose operand type is the `ref` itself).
   if n.kind != nnkHiddenDeref or n.len != 1: return false
   let t = n[0].getTypeInst
-  (not t.isNil and t.kind == nnkVarTy) or n[0].typeKind == ntyVar
+  # RFC-0016 PRC-42c: a `lent R` result (`options.get` of an `Option[ref]`) is
+  # the same indirection; read as a ref deref it was the pointee, not the ref.
+  (not t.isNil and t.kind == nnkVarTy) or n[0].typeKind == ntyVar or
+    (not t.isNil and t.kind == nnkBracketExpr and t.len == 2 and
+     t[0].kind == nnkSym and t[0].strVal == "lent")
 
 proc sameSym(a, b: NimNode): bool  ## RFC-0016 PRC-17 fwd decl (defined below)
 proc unwrapHidden(n: NimNode): NimNode  ## Round-6 B1 fwd decl (defined
@@ -13712,6 +13716,175 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                    $maxModelledInitialSize))])
   zeroValueForType(cls.ty)
 
+proc varSymOperand(n: NimNode): NimNode  ## fwd decl (defined below)
+
+const dequeRoutineNames = ["initDeque", "toDeque", "len", "[]", "[]=",
+  "items", "mitems", "pairs", "contains", "addFirst", "addLast", "peekFirst",
+  "peekLast", "popFirst", "popLast", "clear", "shrink", "$", "==", "hash"]
+  ## RFC-0016 PRC-42c. The public routines of `std/deques`.
+
+proc isDequeCall(n: NimNode): bool =
+  ## RFC-0016 PRC-42c. A call to a routine of `std/deques`. Decided from the
+  ## symbol's module, never its name alone (`len`, `[]`, `clear` are everywhere).
+  n.len >= 1 and n[0].kind == nnkSym and
+    n[0].strVal in dequeRoutineNames and isStdlibDecl(n[0]) and
+    moduleStemOf(n[0]) == "deques"
+
+proc dequeDeclineExpr(n: NimNode; what: string; preamble: var seq[IRStmt];
+                      ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42c. A `Deque` routine the seq model does not cover: named,
+  ## never walked (the ring buffer's private fields are not the model's).
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`" & what & "` of a Deque is not modelled (the deque is the " &
+            "seq of its elements; `$`, `contains`, `hash`, `shrink`, `toDeque` and " &
+            "`mitems` are not) -- path degraded to sxUnknown"),
+    "Deque " & what & " is not modelled")
+  let ty = if n.typeKind != ntyNone: classifyType(n).ty else: nil
+  let dummy = if ty != nil: zeroValueForType(ty) else: nil
+  if dummy != nil: dummy else: mkIntLit(0)
+
+proc dequeRecv(n: NimNode): NimNode =
+  ## The receiver of a Deque call as a variable (`var` formal or local), else nil.
+  if n.len < 2: return nil
+  # The seq arms' own receiver rule (`unwrapHidden`): a `var` formal's
+  # receiver is wrapped in hidden nodes that `varSymOperand` does not peel
+  # (observed under cpp: `d.addFirst(x)` in a proc with `d: var Deque`).
+  let r = unwrapHidden(n[1])
+  if r.kind == nnkSym: r else: nil
+
+proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42c. A `std/deques` call in expression position. `len`,
+  ## `contains`, `items`, `pairs` and `[]` read the seq the Deque is; the
+  ## rest is built here. `nil` leaves the call to the seq arms.
+  let name = calleeSym.strVal
+  case name
+  of "len", "items", "pairs", "==": return nil
+  of "initDeque":
+    # `initDeque[T](initialSize)`: the empty deque; `nextPowerOfTwo` of the
+    # size is the ring's capacity, not observable. A negative size is not
+    # modelled (the `Natural`/`nextPowerOfTwo` path).
+    if n.len == 2:
+      var lit = n[1]
+      while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
+        lit = lit[lit.len - 1]
+      if not (lit.kind in nnkCharLit..nnkUInt64Lit and lit.intVal >= 0 and
+              lit.intVal <= maxModelledInitialSize):
+        return dequeDeclineExpr(n, "initDeque with a non-literal size",
+                                preamble, ctx)
+    return zeroValueForType(classifyType(n).ty)
+  of "[]":
+    if n.len == 3:
+      let rcls = classifyType(n[1])
+      var idxNode = n[2]
+      while idxNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and idxNode.len >= 1:
+        idxNode = idxNode[idxNode.len - 1]
+      if rcls.ty.kind == itSeq and idxNode.typeKind != ntyNone and
+         classifyType(idxNode).ty.kind == itInt:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let idxIR = parseAtomicOperand(idxNode, preamble, ctx)
+        # `i: Natural`: the conversion at the call raises RangeDefect for a
+        # negative index, before the body's bound check (IndexDefect).
+        preamble.add mkIf(@[mkBranch(mkBinop(bLt, idxIR, mkIntLit(0)),
+                                     mkRaise("RangeDefect", nil))])
+        let synth = freshSynth(ctx, "idx")
+        preamble.add mkIndexStmt(synth, recvIR, idxIR, rcls.ty.seqElemTy,
+                                 siteLoc(n))
+        ctx.seqIndexRets.incl synth
+        return mkVar(synth)
+    return dequeDeclineExpr(n, "[] of this index", preamble, ctx)
+  of "peekFirst", "peekLast":
+    if n.len == 2:
+      let rcls = classifyType(n[1])
+      if rcls.ty.kind == itSeq:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let idxIR =
+          if name == "peekFirst": mkIntLit(0)
+          else: mkBinop(bSub, mkSeqLen(recvIR), mkIntLit(1))
+        let synth = freshSynth(ctx, "idx")
+        preamble.add mkIndexStmt(synth, recvIR, idxIR, rcls.ty.seqElemTy,
+                                 siteLoc(n))
+        ctx.seqIndexRets.incl synth
+        return mkVar(synth)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  of "popFirst", "popLast":
+    let recv = dequeRecv(n)
+    if recv != nil and n.len == 2:
+      let rcls = classifyType(recv)
+      if rcls.ty.kind == itSeq:
+        let synth = freshSynth(ctx, "dqpop")
+        if name == "popLast":
+          preamble.add mkSeqPopStmt(recv.strVal, synth, siteLoc(n),
+                                    rcls.ty.seqElemTy)
+        else:
+          # The read is the empty check (IndexDefect); then the front goes.
+          preamble.add mkIndexStmt(synth, mkVar(recv.strVal), mkIntLit(0),
+                                   rcls.ty.seqElemTy, siteLoc(n))
+          ctx.seqIndexRets.incl synth
+          preamble.add mkAssign(recv.strVal,
+            mkSeqDel(mkVar(recv.strVal), mkIntLit(0), shift = true))
+        return mkVar(synth)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  else:
+    return dequeDeclineExpr(n, name, preamble, ctx)
+
+proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42c. A `std/deques` call in statement position: `addLast`,
+  ## `addFirst`, `clear`, `d[i] = v`, and a discarded `popFirst`/`popLast`.
+  ## `nil` leaves `len`/`contains`/... to the seq arms.
+  let name = calleeSym.strVal
+  let recv = dequeRecv(n)
+  let rty = if recv != nil: classifyType(recv).ty else: nil
+  let isDq = rty != nil and rty.kind == itSeq and rty.seqDeque
+  case name
+  of "addLast":
+    if isDq and n.len == 3:
+      return mkAssign(recv.strVal,
+        mkSeqAdd(mkVar(recv.strVal), parseExpr(n[2], preamble, ctx)))
+  of "addFirst":
+    if isDq and n.len == 3:
+      # The seq `insert(v, 0)`: the grow phase, then the place phase.
+      let tv = freshSynth(ctx, "insv")
+      let ti = freshSynth(ctx, "insi")
+      preamble.add mkLet(tv, rty.seqElemTy, parseExpr(n[2], preamble, ctx))
+      preamble.add mkLet(ti, tInt(), mkIntLit(0), isIntOffsetLocal = true)
+      preamble.add mkAssign(recv.strVal,
+        mkSeqInsert(mkVar(recv.strVal), mkVar(tv), mkVar(ti), grow = true))
+      return mkAssign(recv.strVal,
+        mkSeqInsert(mkVar(recv.strVal), mkVar(tv), mkVar(ti)))
+  of "clear":
+    if isDq and n.len == 2:
+      return mkAssign(recv.strVal, zeroValueForType(rty))
+  of "[]=":
+    if isDq and n.len == 4:
+      var idxNode = n[2]
+      while idxNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and idxNode.len >= 1:
+        idxNode = idxNode[idxNode.len - 1]
+      if idxNode.typeKind != ntyNone and classifyType(idxNode).ty.kind == itInt:
+        let idxIR = parseAtomicOperand(idxNode, preamble, ctx)
+        preamble.add mkIf(@[mkBranch(mkBinop(bLt, idxIR, mkIntLit(0)),
+                                     mkRaise("RangeDefect", nil))])
+        let checkSynth = freshSynth(ctx, boundsCheckSynthWord)
+        preamble.add mkIndexStmt(checkSynth, mkVar(recv.strVal), idxIR,
+                                 rty.seqElemTy, siteLoc(n))
+        let valIR = parseExpr(n[3], preamble, ctx)
+        return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n))
+  of "len", "contains", "items", "pairs": return nil
+  of "popFirst", "popLast", "peekFirst", "peekLast", "[]":
+    # a discarded result
+    let v = parseDequeExpr(n, calleeSym, preamble, ctx)
+    return mkLet(freshSynth(ctx, "dqsink"), classifyType(n).ty, v)
+  else: discard
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`" & name & "` of a Deque is not modelled (the deque is the " &
+            "seq of its elements; `$`, `contains`, `hash`, `shrink`, `toDeque` and " &
+            "`mitems` are not) -- path degraded to sxUnknown"),
+    "Deque " & name & " is not modelled")
+  mkBlock(@[])
+
 proc parseNewSeqLen(lenNode: NimNode; name: string;
                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8bc (item 5). `newSeq`'s length, guarded as Nim guards it:
@@ -16902,6 +17075,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # discriminator; symex just lowers the inner dot-expr.
     parseExpr(n[0], preamble, ctx)
   of nnkInfix:
+    if isDequeCall(n):   # RFC-0016 PRC-42c: `==` of two Deques
+      let dqIR = parseDequeExpr(n, n[0], preamble, ctx)
+      if dqIR != nil: return dqIR
     # RFC-0005 S8c: an operator whose head resolved to a USER routine (`+` on
     # a `distinct int`, `==` on an object, `<` with custom semantics, ...) is
     # a routine call, not the builtin `binopForInfix` models by the operator's
@@ -17304,6 +17480,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                         (if op == bMod: {} else: ctx.floatCheckedHere()))
       else: mkBinop(op, l, r)
   of nnkPrefix:
+    if isDequeCall(n):   # RFC-0016 PRC-42c: `$` of a Deque
+      let dqIR = parseDequeExpr(n, n[0], preamble, ctx)
+      if dqIR != nil: return dqIR
     # RFC-0005 S8c: a user prefix operator (`-`/`not`/`$`/`@` on a user type)
     # is a routine call, not the builtin its spelling names.
     if isUserCallee(n[0]):
@@ -17789,6 +17968,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `abs`/... is not that builtin; it is walked like any other user call.
     if isUserCallee(calleeSym):
       return parseRoutineCallExpr(n, calleeSym, preamble, ctx)
+    if isDequeCall(n):   # RFC-0016 PRC-42c
+      let dqIR = parseDequeExpr(n, calleeSym, preamble, ctx)
+      if dqIR != nil: return dqIR
     # RFC-0005 S8bq: a `re` / `rex` constructor, before
     # `ensureProcRegistered` walks it (see `parseRegexCtor`).
     if regexCtorCall(n) != nil:
@@ -28611,6 +28793,9 @@ proc parseStmtInner(n: NimNode,
         # below (`add`/`del`/`insert`/`incl`/`excl`/`[]=`).
         let userCallee = isUserCallee(calleeSym)
         let m = getStdlibModelFor(calleeName, itBool)  ## kind ignored
+        if not userCallee and isDequeCall(n):   # RFC-0016 PRC-42c
+          let dqStmt = parseDequeStmt(n, calleeSym, preamble, ctx)
+          if dqStmt != nil: return dqStmt
         if userCallee or hasSymexTransparentPragma(calleeSym) or
            m.kind == smkOpaqueEffectful or hasSymexOpaquePragma(calleeSym) or
            foreignOpaqueCall(calleeSym):

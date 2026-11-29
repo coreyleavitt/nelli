@@ -181,14 +181,13 @@ suite "PRC-42b: OrderedTable":
   test "iteration over one entry is exact":
     check pinFind(ot6, tLabel("hit")).status == sxSat
 
-suite "PRC-42b: what stays declined":
-  test "get of an Option of a ref is not decided (sound, PRC-42c)":
-    # `get(o)` of a pointer option: a walker fault (`lowerLeafInExpr` meets
-    # an `iekTupleLit`) under a field read, a decline in a `let`.
-    for f in [symexFind(p8, tLabel("hit")), symexFind(p2, tLabel("hit")),
-              symexFind(p7, tLabel("hit"))]:
-      check f.status == sxUnknown
-      check not f.trusted
+suite "PRC-42b: what stays declined (get of an Option of a ref moved to PRC-42c)":
+  test "get of an Option of a ref is decided (PRC-42c)":
+    # `get(o)` returns `lent R`; its `HiddenDeref` was read as a ref deref (the
+    # pointee, a tuple) under a field read and in a `let`. PRC-42c.
+    for f in [pinFind(p8, tLabel("hit")), pinFind(p2, tLabel("hit")),
+              pinFind(p7, tLabel("hit"))]:
+      check f.status == sxSat
 
   test "a flavored table parameter is not decided":
     # The witness of a flavored table is not rendered, so no `sxSat` (an

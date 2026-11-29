@@ -2097,6 +2097,7 @@ task test, "Run the test suite":
             "tsymex_0016_w36c_stdrows",
             "tsymex_0016_prc_gen_a",
             "tsymex_0016_prc42b_ctr",
+            "tsymex_0016_prc42c_deque",
             "tsymex_0016_prc_call1",
             "tsymex_0016_prc_call3",
             "tsymex_0016_prc_call4",

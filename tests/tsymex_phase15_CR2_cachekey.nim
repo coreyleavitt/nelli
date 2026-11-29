@@ -1690,7 +1690,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (`convertedBits`). No key bytes change.
     ## RFC-0016 W-71f item 8 (589->590): a free Int-heap cell read into the
     ## byte image is its own bit-vector (`freeCellBits`). No key bytes change.
-    check symexWalkerVersion == "590"
+    ## RFC-0016 PRC-42c (590->603): a `Deque` is the seq of its elements
+    ## front to back (`Ty<Sq:..:deque>`); a plain seq's key is unchanged.
+    check symexWalkerVersion == "603"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

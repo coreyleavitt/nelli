@@ -2688,7 +2688,6 @@ title = "a closure iterator used as a value: `let c = it; c()` with `finished(c)
 state = "closed"
 note = "W-40b (2026-11-29, walker 580). `let c = it; c(); finished(c)` on a local `let` of a top-level closure iterator: declined (`iterator value binding`) -> exact, pinned on c and cpp in `tests/tsymex_0016_w40b_iterval.nim` (drained, in order, finished on the call that ends it, defaults after the end, an iterator that yields nothing, a symbolic argument, `return`, nested loops, two independent values, a fresh value per loop trip, a call on one branch). The value is a state, not a heap object: a yield count `n` and a `done` flag in synthetic locals, and each `c()` re-walks the iterator's expansion with its yields skipped up to the `n`-th (`IterReplay`, the existing for-loop closure-iterator expansion with the yield arm swapped), so no new IR, no walker change and no heap model. Exact for an iterator that touches only its own locals and scalar formals (`replayScan`), called with the same literal, constant or by-value parameter arguments each time; a call after a call that raised declines (the iterator is half-run, which a replay cannot resume). Declined by name and pinned: an iterator passed to a proc and one stored in a field (`feGlobalReadUnmodelled`: the iterator value has no binding), an alias of `c`, a `var c`, other arguments on a later call, a local as an argument, an iterator that writes a global or has a `try`. Open remainder: W-40d"
 home = "Wave 5 PRC-ITER remainder (W-40b)"
-cells = ["construct:for/closureIter/valueCall"]
 pins = ["tsymex_0016_w40b_iterval", "tsymex_0016_prc_iter"]
 evidence = "red: all four shapes `sxUnknown` on 578 (`iterator value binding`, then an unbound `cnt3`). Green: `tsymex_0016_w40b_iterval` on c and cpp"
 
@@ -2699,7 +2698,7 @@ title = "a closure iterator value that escapes: passed to a proc, stored in a fi
 state = "open"
 note = "declined by name, pinned by `tsymex_0016_w40b_iterval`, sound. Needs a resumable state that outlives the binding (a heap object holding the yield count, `done` and the captured environment, passed by reference), so a callee's `c()` and a field's `o.it()` advance the one state the caller sees; and, for an impure iterator, the iterator's own locals kept across calls instead of replayed. Out of reach of the replay model, which reads no state the calls between could have moved"
 home = "Wave 5 PRC-ITER remainder"
-cells = []
+cells = ["construct:for/closureIter/valueCall"]
 pins = ["tsymex_0016_w40b_iterval"]
 
 [[row]]

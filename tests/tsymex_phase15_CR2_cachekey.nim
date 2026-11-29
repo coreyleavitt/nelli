@@ -1649,7 +1649,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## axes from them. No key bytes change.
     ## RFC-0016 PRC-05c (573->574): a by-value global seq the callee writes
     ## elements of by name is specialised (`#galias:` key). No key bytes change.
-    check symexWalkerVersion == "574"
+    ## RFC-0016 PRC-NESTVAR-f (574->575): the out-of-arm write of a value,
+    ## the nested discriminator read outside its branch and a bool nested
+    ## discriminator, through the image. No key bytes change.
+    check symexWalkerVersion == "575"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

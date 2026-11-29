@@ -2243,7 +2243,17 @@ const renderAsChoicesVersion* = "12"
 ##   keeps the decline. Verdicts change: `feUnsupportedOp` ("reaches by name")
 ##   before, decided after.
 
-const symexWalkerVersion* = "574"
+## - RFC-0016 PRC-NESTVAR-f (574->575, renumbered from 581 at landing): W-71f slice C. An out-of-arm WRITE of
+##   a value of a multi-variant that carries its image is exact: the bytes go
+##   into the image and every field of the active chain they cover takes its
+##   value from it (declined where one is a bool or restricted place, or where
+##   an active nested discriminator is covered). A nested discriminator read
+##   outside its branch is its bytes in the image (an enum tag, a bool's 0 or
+##   1; any other byte is the declined side). A bool nested discriminator is a
+##   value of the axis write (`discFromImage`). Verdicts change: those accesses,
+##   declined before, are decided.
+
+const symexWalkerVersion* = "575"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

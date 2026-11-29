@@ -2115,6 +2115,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_strview",
             "tsymex_0016_strlit_view",
             "tsymex_0016_strlit_view_b",
+            "tsymex_0016_strlit_view_c",
             # RFC-0016 PRC-HEAPC (W-45b): `of` a descendant on a value slot; the decline pinned against the native tag copy.
             "tsymex_0016_prc_heapc",
             # RFC-0016 PRC-STRLIB (W-41): split, contains(set), cmp, binarySearch, fmt, parseFloat, %.

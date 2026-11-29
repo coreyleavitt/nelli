@@ -10794,6 +10794,18 @@ proc varLocOf(lv: NimNode; temp, mode: string;
       t = t[0]
     of nnkBracketExpr:
       # RFC-0005 S8bu: an array's element too (`locGet`).
+      # RFC-0016 SND-STRLIT-C: a tuple's positional field, for `strchar`
+      # only (the string's ownership is that field's).
+      if mode == "strchar" and t.len == 2 and t[0].typeKind == ntyTuple and
+         t[1].kind in {nnkIntLit .. nnkInt64Lit}:
+        let tty = classifyType(t[0]).ty
+        let ix = int(t[1].intVal)
+        if tty == nil or ix < 0 or ix >= tty.fieldNames.len:
+          ok = false
+          break
+        rev.add t
+        t = t[0]
+        continue
       if t.len != 2 or t[0].typeKind notin {ntySequence, ntyArray} or
          not stableIndex(t[1], []):
         ok = false
@@ -10817,6 +10829,8 @@ proc varLocOf(lv: NimNode; temp, mode: string;
       let st = rev[k]
       if st.kind == nnkDotExpr:
         path.add macros.strVal(st[1])
+      elif st[0].typeKind == ntyTuple:   ## RFC-0016 SND-STRLIT-C
+        path.add classifyType(st[0]).ty.fieldNames[int(st[1].intVal)]
       else:
         let ix = freshSynth(ctx, "varLocIx")
         var ixIR = parseExpr(st[1], preamble, ctx)
@@ -10829,14 +10843,23 @@ proc varLocOf(lv: NimNode; temp, mode: string;
         path.add "[" & ix
   locs.add (temp: temp, root: strVal(root), path: path, mode: mode)
 
-proc varCharFormalReadOnly(callee: NimNode; idx: int): bool =
+proc charFormalReadOnly(callee: NimNode; idx: int; ptrFormal: bool;
+                        seen: var seq[string]): bool =
   ## RFC-0016 SND-STRLIT-B. User routine `callee`'s `idx`-th formal is a
-  ## `var char` the body only reads: every use is the value (`c == 'a'`,
-  ## `ord(c)`, a by-value argument), never a store to it, its `addr`, or
-  ## the hand-on to a `var` formal (`nnkHiddenAddr`). Such a callee makes
-  ## no write through the formal, so a string still on a literal's
-  ## read-only buffer is not written (natively: no SIGSEGV).
+  ## `var char` (`ptrFormal` false) or a `ptr char` the body only reads:
+  ## every use is the value (`c == 'a'`, `ord(c)`, `p[]`, a by-value
+  ## argument), never a store to it, its `addr`, or an escape (a `let`
+  ## of the pointer, a capture). Such a callee makes no write through the
+  ## formal, so a string still on a literal's read-only buffer is not
+  ## written (natively: no SIGSEGV).
+  ## RFC-0016 SND-STRLIT-C: handing the formal on as the actual of another
+  ## routine's formal of the same kind is a use only if that formal is read
+  ## only too (transitive; a recursion back into a pair under analysis adds
+  ## no use, so it holds). `seen` holds the (routine, formal) pairs under
+  ## analysis.
   if callee.kind != nnkSym or symKind(callee) != nskProc: return false
+  let key = callee.lineInfo & ":" & macros.strVal(callee) & "#" & $idx
+  if key in seen: return true
   let impl = resolveRoutineImpl(callee)
   if impl == nil or impl.len < 7 or impl[3].kind != nnkFormalParams:
     return false
@@ -10847,21 +10870,39 @@ proc varCharFormalReadOnly(callee: NimNode; idx: int): bool =
     if d.kind != nnkIdentDefs: return false
     for q in 0 ..< d.len - 2:
       if pos == idx:
-        if d[^2].kind != nnkVarTy or d[^2].len != 1 or
-           d[^2][0].typeKind != ntyChar:
+        if ptrFormal:
+          if d[^2].kind != nnkPtrTy or d[^2].len != 1 or
+             d[^2][0].typeKind != ntyChar:
+            return false
+        elif d[^2].kind != nnkVarTy or d[^2].len != 1 or
+             d[^2][0].typeKind != ntyChar:
           return false
         fsym = formalSymNode(d[q])
       inc pos
   if fsym == nil or fsym.kind != nnkSym: return false
   fsym = formalInBody(impl, fsym)
   if fsym == nil: return false
-  proc ok(n, parent: NimNode; slot: int): bool =
+  seen.add key
+  defer: seen.setLen(seen.len - 1)
+  proc handedOn(parent: NimNode; slot: int; seen: var seq[string]): bool =
+    # `g(.., c, ..)`: the formal as the actual of a routine's formal of the
+    # same kind, which must itself be read only.
+    parent != nil and parent.kind in {nnkCall, nnkCommand} and slot >= 1 and
+      parent[0].kind == nnkSym and
+      charFormalReadOnly(parent[0], slot - 1, ptrFormal, seen)
+  proc ok(n, parent: NimNode; slot: int; seen: var seq[string]): bool =
     if n.kind == nnkSym:
       if not containsSym(@[fsym], n): return true
-      # a use of the formal: only its dereferenced value, in a read slot
-      if parent.isNil or parent.kind != nnkHiddenDeref: return false
-      return true
-    if n.kind == nnkHiddenDeref and n.len == 1 and isSymOf(n[0], fsym):
+      if parent.isNil: return false
+      if not ptrFormal and parent.kind == nnkHiddenDeref: return true
+      return handedOn(parent, slot, seen)
+    # the C++ backend spells the hand-on `HiddenAddr(HiddenDeref(c))`
+    if not ptrFormal and n.kind == nnkHiddenAddr and n.len == 1 and
+       n[0].kind == nnkHiddenDeref and n[0].len == 1 and
+       isSymOf(n[0][0], fsym):
+      return handedOn(parent, slot, seen)
+    if n.kind == (if ptrFormal: nnkDerefExpr else: nnkHiddenDeref) and
+       n.len == 1 and isSymOf(n[0], fsym):
       if parent.isNil: return false
       let pk = parent.kind
       if pk in {nnkAsgn, nnkFastAsgn}:
@@ -10878,9 +10919,19 @@ proc varCharFormalReadOnly(callee: NimNode; idx: int): bool =
                   nnkMethodDef, nnkConverterDef} and mentionsSym(n, fsym):
       return false
     for k in 0 ..< n.len:
-      if not ok(n[k], n, k): return false
+      if not ok(n[k], n, k, seen): return false
     true
-  ok(impl[6], nil, 0)
+  ok(impl[6], nil, 0, seen)
+
+proc varCharFormalReadOnly(callee: NimNode; idx: int): bool =
+  ## RFC-0016 SND-STRLIT-B. A `var char` formal the body only reads.
+  var seen: seq[string]
+  charFormalReadOnly(callee, idx, false, seen)
+
+proc ptrCharFormalReadOnly(callee: NimNode; idx: int): bool =
+  ## RFC-0016 SND-STRLIT-C. A `ptr char` formal the body only reads.
+  var seen: seq[string]
+  charFormalReadOnly(callee, idx, true, seen)
 
 proc strCharLoc(lv, call: NimNode; temp: string;
                 preamble: var seq[IRStmt]; ctx: ParseCtx;
@@ -10896,8 +10947,9 @@ proc strCharLoc(lv, call: NimNode; temp: string;
   ## ref's root and path (the walker declines it: the heap's strings carry
   ## no ownership), and a string held anywhere else (a global, a call's
   ## result, a heap location of a seq element) declines here by name.
-  ## A callee that only reads the `var char` (`varCharFormalReadOnly`)
-  ## writes nothing through it: nothing is recorded.
+  ## A callee that only reads the `var char` (`varCharFormalReadOnly`), or
+  ## the `ptr char` of an `addr` actual (`charFormalReadOnly`), writes
+  ## nothing through it: nothing is recorded.
   if readOnly: return
   if lv.kind != nnkBracketExpr or lv.len != 2: return
   if classifyType(lv[0]).ty.kind != itString: return
@@ -12454,7 +12506,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                   "location in the walk (feUnsupportedOp)"),
           "addr argument reachable through a global (feUnsupportedOp)")
       varLocOf(addrLv, cell, "addr", preamble, ctx, locs)   ## RFC-0005 S8bs
-      strCharLoc(addrLv, n, cell, preamble, ctx, locs)   ## RFC-0016 SND-STRLIT-B
+      strCharLoc(addrLv, n, cell, preamble, ctx, locs,   ## RFC-0016 SND-STRLIT-B
+                 n[0].kind == nnkSym and ptrCharFormalReadOnly(n[0], i - 1))
       block:   # RFC-0005 S8cq: the copy-in and the copy-out each lower it
         let d = lvalueCallDecline(addrLv, n, ctx)
         if d != nil: preamble.add d
@@ -12473,7 +12526,13 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       var wbPre = @[mkPtrDeref(back, mkVar(cell), elemTy, cell = true)]
       let w = parseAsgn(nnkAsgn.newTree(addrLv, newEmptyNode()), mkVar(back),
                         wbPre, ctx)
-      writeBacks.add mkBlock(wbPre & @[w])
+      # RFC-0016 SND-STRLIT-C: a read-only `ptr char` formal of a string's
+      # character leaves it alone: no copy-out, which would read as a write
+      # (the string would look owned to the next writer).
+      if not (addrLv.kind == nnkBracketExpr and addrLv.len == 2 and
+              classifyType(addrLv[0]).ty.kind == itString and
+              ptrCharFormalReadOnly(n[0], i - 1)):
+        writeBacks.add mkBlock(wbPre & @[w])
       let icd = indexCallDecline(addrLv, n, calleeSym, ctx)   ## RFC-0005 S8br
       if icd != nil: writeBacks.add icd
       argIRs.add mkVar(cell)
@@ -13333,7 +13392,8 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
       let ptrTy = classifyType(n[i]).ty
       let elemTy = classifyType(lv).ty
       varLocOf(lv, cell, "addr", preamble, ctx, locs)   ## RFC-0005 S8bu
-      strCharLoc(lv, n, cell, preamble, ctx, locs)   ## RFC-0016 SND-STRLIT-B
+      strCharLoc(lv, n, cell, preamble, ctx, locs,   ## RFC-0016 SND-STRLIT-B
+                 n[0].kind == nnkSym and ptrCharFormalReadOnly(n[0], i - 1))
       block:   # RFC-0005 S8cq: the copy-in and the copy-out each lower it
         let d = lvalueCallDecline(lv, n, ctx)
         if d != nil: declines.add d
@@ -13351,7 +13411,12 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
       var wbPre = @[mkPtrDeref(back, mkVar(cell), elemTy, cell = true)]
       let w = parseAsgn(nnkAsgn.newTree(lv, newEmptyNode()), mkVar(back),
                         wbPre, ctx)
-      cellBacks.add mkBlock(wbPre & @[w])
+      # RFC-0016 SND-STRLIT-C: no copy-out for a read-only `ptr char` formal
+      # of a string's character (as at the direct call).
+      if not (lv.kind == nnkBracketExpr and lv.len == 2 and
+              classifyType(lv[0]).ty.kind == itString and
+              n[0].kind == nnkSym and ptrCharFormalReadOnly(n[0], i - 1)):
+        cellBacks.add mkBlock(wbPre & @[w])
       argIRs.add mkVar(cell)
       addrArgs.add k
       continue
@@ -23432,8 +23497,12 @@ proc fieldStep(lhs: NimNode; step: var FieldStep): bool =
     # RFC-0016 PRC-34 / PRC-23: or an element of an inner seq of a seq of
     # seqs (`s[i][j] = v`): the inner seq is read, stored into and written
     # back to the outer seq, the outer index checked first, as Nim does.
+    # RFC-0016 SND-STRLIT-C: or an element string of a seq of strings
+    # (`ss[i][j] = c`, the copy-out of a `var char` into one): the string is
+    # read, written and stored back at `i`, the index checked first.
     if not seqBackedTy(recvTy) or
-       not (isTreeSeqElemTy(recvTy.seqElemTy) or nestedSeqElemRecv(recv)):
+       not (isTreeSeqElemTy(recvTy.seqElemTy) or nestedSeqElemRecv(recv) or
+            seqCellTy(recvTy.seqElemTy).kind == itString):
       return false
     var ixNode = t[1]
     while ixNode.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and ixNode.len >= 1:

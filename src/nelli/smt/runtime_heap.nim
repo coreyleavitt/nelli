@@ -878,7 +878,11 @@ proc locGet*(v: SymVal; path: seq[string]; ixs: seq[SymVal];
        not isBackedSeqElemTy(v.seqElemTy) or
        v.seqElemTy.kind notin {itInt, itBool, itFloat32, itFloat64, itString}:
       return none(SymVal)
-    return locGet(seqElemAt(v, toZ3Int(ixs[j])), path, ixs, k + 1, j + 1)
+    var el = seqElemAt(v, toZ3Int(ixs[j]))
+    # RFC-0016 SND-STRLIT-C: an element of a seq of strings that all own
+    # their memory owns its own.
+    if v.seqStrOwned and el.kind == svString: el.strBuf = sbOwned
+    return locGet(el, path, ixs, k + 1, j + 1)
   case v.kind
   of svTuple:
     let i = v.fieldNames.find(st)
@@ -922,6 +926,7 @@ proc locSet*(v: SymVal; path: seq[string]; ixs: seq[SymVal]; x: SymVal;
     if r.isNone: return none(SymVal)
     var nv = v
     nv.seqDataRaw = storeSeqElem(v.seqDataRaw, v.seqElemTy, idx, r.get) # [placeholder-audited]
+    nv.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a store is not known
     return some(nv)
   case v.kind
   of svTuple:
@@ -3397,6 +3402,7 @@ proc ptrTargetWrite(ctx: Z3Context; w: var WalkCtx; p: Path; ptrAst: Z3AnyAst;
                                                    elemTermIn(ctx, val, sq.seqDataRaw))) # [placeholder-audited]
       sq.seqDataRaw = wrap[Z3AnyAst](ctx, checkedIte(ctx, guard.raw, data2.raw, # [placeholder-audited]
                                                      sq.seqDataRaw.raw)) # [placeholder-audited]
+      sq.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a store is not known
       p.env[t.envName] = svWithPath(root, t.path, sq)
     elif t.tabKey:
       let root = p.env[t.envName]

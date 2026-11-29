@@ -1525,6 +1525,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         var newEnv = vp.env
         newEnv[stmt.iaRecvName] = mkSeqSV(recvSV.seqLen, storedOpt.get, # [placeholder-audited]
           recvSV.seqElemTy)
+        newEnv[stmt.iaRecvName].seqStrOwned =   ## RFC-0016 SND-STRLIT-C
+          seqOwnedAfter(recvSV.seqStrOwned, valSV)
         survivors.add forkPath(vp, vp.pc & @[inLoCond, inHiCond], newEnv)
   exact(survivors)
 

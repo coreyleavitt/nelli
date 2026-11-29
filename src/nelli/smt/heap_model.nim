@@ -1346,6 +1346,7 @@ proc svWithLeaves*(ctx: Z3Context; proto: SymVal; leaves: seq[Z3AnyAst];
     result.seqDataRaw = leaves[0] # [placeholder-audited]
     result.seqLen = wrap[Z3Int](ctx, leaves[1].raw) # [placeholder-audited]
     result.seqDataMore = leaves[2 .. ^1]   ## RFC-0005 S8bc
+    result.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a read-back is not known
   of svTable:
     result.tabDataRaw = leaves[0]
     result.tabPresentRaw = leaves[1]
@@ -3162,6 +3163,7 @@ proc withSeqArrsOf*(sv: SymVal; arrs: seq[Z3AnyAst]): SymVal =
   result = sv
   result.seqDataRaw = arrs[0] # [placeholder-audited]
   result.seqDataMore = arrs[1 .. ^1]
+  result.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a rebuild is not known
 
 proc heapStepsOf*(sv: SymVal): int =
   ## RFC-0005 S8ar. A ref's or ptr's heap steps from a root (`refSteps`);
@@ -3440,6 +3442,7 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
           arrs.add wrap[Z3AnyAst](ctx, checkedIte(ctx, cond.raw,
             ta[i].raw, ea[i].raw))
         var r = withSeqArrsOf(t, arrs)
+        r.seqStrOwned = t.seqStrOwned and e.seqStrOwned   ## RFC-0016 SND-STRLIT-C
         r.seqLen = ite(cond, t.seqLen, e.seqLen) # [placeholder-audited]
         r.seqSteps = max(t.seqSteps, e.seqSteps)
         return r
@@ -4884,8 +4887,10 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
       # len. Mirrors Nim's `default(seq[T]) == @[]`.
       # RFC-0005 S8bc: one array per leaf of a tree element; S8ba: of the
       # element's cell type (`seqCellTy`, normalised by both helpers).
-      mkSeqSV(mkInt(0), allocateSeqArrs(t.seqElemTy, baseName & ".data"),
-              t.seqElemTy)
+      var empty = mkSeqSV(mkInt(0), allocateSeqArrs(t.seqElemTy, baseName & ".data"),
+                          t.seqElemTy)
+      empty.seqStrOwned = t.seqElemTy.kind == itString   ## RFC-0016 SND-STRLIT-C
+      empty
   of itSet, itTable:
     # RFC-0005 S8u: the empty container, for the shapes `allocateSym` backs
     # (`Table[string, int]`, `HashSet[int]`): no key present (a constant

@@ -4417,13 +4417,16 @@ proc lowerSeqLit*(env: Env, e: IRExpr): SymVal =
     if elemTy.kind == itInt: some(bvConst(elemTy, 0))
     elif elemTy.kind == itBool: some(ofBool(mkBool(false)))
     else: none(SymVal)
+  var ownedAll = true   ## RFC-0016 SND-STRLIT-C
   for i, ce in e.seqLitElems:
     let elemSV = lower(env, ce, elemProto)
     let cur = mkSeqSV(mkInt(i), arrs, elemTy)
     let stored = seqStoreArrs(cur, mkInt(i), elemSV)
     if stored.isNone: return seqStoreDecline("seq literal", elemTy, elemSV)
     arrs = stored.get
-  mkSeqSV(mkInt(e.seqLitElems.len), arrs, elemTy)
+    ownedAll = ownedAll and elemSV.kind == svString and elemSV.strBuf == sbOwned
+  result = mkSeqSV(mkInt(e.seqLitElems.len), arrs, elemTy)
+  result.seqStrOwned = ownedAll and elemTy.kind == itString   ## RFC-0016 SND-STRLIT-C
 
 proc seqNewZeroArrs*(elemTy: IRType): seq[Z3AnyAst] =
   ## RFC-0005 batch 6. The data arrays of a zeroed `newSeq` of `elemTy`:
@@ -4467,8 +4470,10 @@ proc lowerSeqNew*(env: Env, e: IRExpr): SymVal =
   if e.snOfCap:
     # Length 0: no element is ever read below the length, so the arrays
     # are any arrays of the element's leaf sorts.
-    return mkSeqSV(mkInt(0), allocateSeqArrs(elemTy,
+    result = mkSeqSV(mkInt(0), allocateSeqArrs(elemTy,
                      freshDegradeName("__newSeqOfCap.data")), elemTy)
+    result.seqStrOwned = elemTy.kind == itString   ## RFC-0016 SND-STRLIT-C: no element
+    return
   if not e.snZeroed:
     let arrs = allocateSeqArrs(elemTy, freshDegradeName("__newSeqUninit.data"))
     if arrs.len == 1:
@@ -4483,7 +4488,10 @@ proc lowerSeqNew*(env: Env, e: IRExpr): SymVal =
       queueDegrade(feUnsupportedOpHavoc,
         "newSeqUninit element values are unspecified — degraded to sxUnknown")
     return mkSeqSV(toZ3Int(lenSV), arrs, elemTy)
-  mkSeqSV(toZ3Int(lenSV), seqNewZeroArrs(elemTy), elemTy)
+  result = mkSeqSV(toZ3Int(lenSV), seqNewZeroArrs(elemTy), elemTy)
+  # RFC-0016 SND-STRLIT-C: a zeroed element is a nil string, no literal's
+  # buffer (and there is no character to write through).
+  result.seqStrOwned = elemTy.kind == itString
 
 proc lowerTupleLit*(env: Env, e: IRExpr): SymVal =
   ## RFC-chapulin-hardening P1. `(a, b, c)` → svTuple. Unlike `lowerSeqLit`
@@ -5519,7 +5527,10 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # RFC-0005 S8bc: every leaf of a tree element (`seqStoreArrs`).
     let stored = seqStoreArrs(recv, oldLen, val)
     if stored.isNone: return seqStoreDecline("iekSeqAdd", recv.seqElemTy, val)
-    mkSeqSV(newLen, stored.get, recv.seqElemTy)
+    block:
+      var grown = mkSeqSV(newLen, stored.get, recv.seqElemTy)
+      grown.seqStrOwned = seqOwnedAfter(recv.seqStrOwned, val)   ## RFC-0016 SND-STRLIT-C
+      grown
   of iekTableSet:
     let recv = lower(env, e.tabRecv)
     if containerRecvDeclined(recv, svTable, "`t[k] = v`"): return recv

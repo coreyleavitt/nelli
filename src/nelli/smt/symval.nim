@@ -286,6 +286,12 @@ type
         ## N47-followup (walker v110). Mirrors `IRType.seqUnsupportedFieldKind`
         ## alongside the reason above; meaningful only when
         ## `seqUnsupportedFieldReason.len > 0`.
+      seqStrOwned*: bool
+        ## RFC-0016 SND-STRLIT-C. A seq of strings every element of which
+        ## owns its memory (`StrBuf`: not a literal's read-only buffer).
+        ## `false`, the default, is "not known": a fresh seq, any rebuild
+        ## (`withSeqArrsOf`, `mkSeqSV`) and a seq of anything else. Only a
+        ## store the walk models (`seqOwnedAfter`) carries it on.
       seqSteps*: int
         ## RFC-0005 S8ar. The heap steps (`refSteps`) of the cell this seq
         ## was read from; an element ref read out of it is that many steps
@@ -723,6 +729,13 @@ proc truncBV*(v: SymVal, tgtWidth: int, tgtSigned: bool): SymVal =
     SymVal(kind: svBV8, signed: tgtSigned, bv8: extract(v.bv16, 7, 0))
   else:
     raiseAssert "truncBV: unsupported operand kind: " & $v.kind
+
+func seqOwnedAfter*(oldOwned: bool; v: SymVal): bool =
+  ## RFC-0016 SND-STRLIT-C. Whether a seq of strings still has every element
+  ## owning its memory (`seqStrOwned`) after `v` is stored into it: it did,
+  ## and `v` owns its memory too. A value the walk does not know owns its
+  ## memory (a literal, a read of unknown provenance) clears it.
+  oldOwned and v.kind == svString and v.strBuf == sbOwned
 
 proc mkSeqSV*(len: Z3Int; arrs: seq[Z3AnyAst]; elemTy: IRType): SymVal =
   ## RFC-0005 S8bc. A backed seq value of `elemTy` from its length and its

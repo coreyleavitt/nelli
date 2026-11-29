@@ -257,6 +257,11 @@ type
     of svString:
       str*: Z3String
       strBuf*: StrBuf   ## RFC-0005 S8ca: whose memory it is (Nim's)
+      strOwnT*: Option[Z3Bool]
+        ## RFC-0016 SND-STRLIT-D. For a `strBuf` of `sbUnknown`: the term
+        ## that holds exactly when the string owns its memory, read from
+        ## the ownership a seq element or a heap cell carries. `none` is
+        ## "not known".
     of svSeq:
       seqLen*:     Z3Int
       seqDataRaw*: Z3AnyAst       ## erased Z3Array[Z3Int, sortOf(T)]
@@ -286,6 +291,11 @@ type
         ## N47-followup (walker v110). Mirrors `IRType.seqUnsupportedFieldKind`
         ## alongside the reason above; meaningful only when
         ## `seqUnsupportedFieldReason.len > 0`.
+      seqOwn*: seq[Z3AnyAst]
+        ## RFC-0016 SND-STRLIT-D. Per element ownership of the strings of a
+        ## seq: one `Int -> Bool` array per string of the element
+        ## (`ownPaths`), read when `seqStrOwned` is false. Empty is "not
+        ## known". Every rebuild of the data arrays clears it.
       seqStrOwned*: bool
         ## RFC-0016 SND-STRLIT-C. A seq of strings every element of which
         ## owns its memory (`StrBuf`: not a literal's read-only buffer).
@@ -729,6 +739,16 @@ proc truncBV*(v: SymVal, tgtWidth: int, tgtSigned: bool): SymVal =
     SymVal(kind: svBV8, signed: tgtSigned, bv8: extract(v.bv16, 7, 0))
   else:
     raiseAssert "truncBV: unsupported operand kind: " & $v.kind
+
+proc ownBit*(v: SymVal): Z3Bool =
+  ## RFC-0016 SND-STRLIT-D. Whether `v`, stored as a string, owns its
+  ## memory: an owned one does, a literal does not, one of unknown
+  ## provenance only as far as its read ownership term says so.
+  if v.kind != svString: return mkBool(false)
+  case v.strBuf
+  of sbOwned: mkBool(true)
+  of sbLiteral: mkBool(false)
+  of sbUnknown: (if v.strOwnT.isSome: v.strOwnT.get else: mkBool(false))
 
 func seqOwnedAfter*(oldOwned: bool; v: SymVal): bool =
   ## RFC-0016 SND-STRLIT-C. Whether a seq of strings still has every element

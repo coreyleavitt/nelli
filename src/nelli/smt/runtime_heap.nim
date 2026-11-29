@@ -803,6 +803,64 @@ proc addrCellValue*(ctx: Z3Context; p: Path; ty: IRType;
                             ty)
   heapCellSelect(ctx, cell, refAst, ty)
 
+# RFC-0016 SND-STRLIT-D. Whose memory a string held in a heap cell is
+# (`Path.strOwn`): a ref to Bool array per string field heap, recorded with
+# the stores the walk models (a field write, an object constructor's field)
+# and read back as `SymVal.strOwnT`.
+
+func sameRawAst(a, b: Z3AnyAst): bool =
+  cast[pointer](a.raw) == cast[pointer](b.raw)
+
+proc strOwnWrite*(ctx: Z3Context; p: Path; key: string; preArr: Z3AnyAst;
+                  refSort: RawZ3Sort; refAst: Z3AnyAst; v: SymVal) =
+  ## The string `v` was stored at `refAst` of the field heap `key`, whose
+  ## array was `preArr` before the store (`p.heaps[key]` is the new one).
+  if not p.heaps.hasKey(key): return
+  var base: Z3AnyAst
+  if p.strOwn.hasKey(key) and sameRawAst(p.strOwn[key].val, preArr):
+    base = p.strOwn[key].own
+  else:
+    let arrSort = ctx.checkErr Z3_mk_array_sort(ctx.raw, refSort,
+                                                ctx.checkErr Z3_mk_bool_sort(ctx.raw))
+    let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, ("ownin_" & key).cstring)
+    base = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, arrSort))
+  let bit = ownBit(v)
+  p.strOwn[key] = (val: p.heaps[key],
+                   own: wrap[Z3AnyAst](ctx, checkedStore(ctx, base.raw,
+                                                         refAst.raw, bit.raw)))
+
+proc strOwnRead*(ctx: Z3Context; p: Path; key: string; curArr: Z3AnyAst;
+                 refAst: Z3AnyAst): Option[Z3Bool] =
+  ## Whether the string at `refAst` of the field heap `key` (now `curArr`)
+  ## owns its memory, when a modelled store recorded it.
+  if p.strOwn.hasKey(key) and sameRawAst(p.strOwn[key].val, curArr):
+    return some(wrap[Z3Bool](ctx, checkedSelect(ctx, p.strOwn[key].own.raw,
+                                                refAst.raw)))
+  none(Z3Bool)
+
+proc heapStrOwnAt*(ctx: Z3Context; p: Path; root: SymVal;
+                   path: seq[string]): Option[Z3Bool] =
+  ## Whether the string at `path`, fields reached from the ref `root` (every
+  ## step but the last a field holding a ref), owns its memory.
+  var cur = root
+  if cur.kind != svRef or cur.refPointee == nil: return none(Z3Bool)
+  var ty = cur.refPointee
+  for i, f in path:
+    if cur.kind != svRef or not fieldSplitPointee(ty): return none(Z3Bool)
+    let ix = ty.fieldNames.find(f)
+    if ix < 0: return none(Z3Bool)
+    let fty = ty.fields[ix]
+    let key = fieldHeapKey(ty, f)
+    if not p.heaps.hasKey(key): return none(Z3Bool)
+    let cell = heapCellArrays(ctx, p, key, allocRefSort(ctx, ty), fty)
+    if i == path.high:
+      if fty.kind != itString: return none(Z3Bool)
+      return strOwnRead(ctx, p, key, cell[0].arr, cur.refAst)
+    if fty.kind != itRef: return none(Z3Bool)
+    cur = heapCellSelect(ctx, cell, cur.refAst, fty)
+    ty = fty.refPointeeTy
+  none(Z3Bool)
+
 func keepStrBuf*(stored, v: SymVal): SymVal =
   ## RFC-0005 S8ca. `stored`, the value of a cell `v` was just stored into
   ## and read back from, with `v`'s `StrBuf`: the heap holds the string's
@@ -882,6 +940,9 @@ proc locGet*(v: SymVal; path: seq[string]; ixs: seq[SymVal];
     # RFC-0016 SND-STRLIT-C: an element of a seq of strings that all own
     # their memory owns its own.
     if v.seqStrOwned and el.kind == svString: el.strBuf = sbOwned
+    elif el.kind == svString:
+      # RFC-0016 SND-STRLIT-D: per element ownership, as a term
+      el.strOwnT = seqElemOwnT(v, toZ3Int(ixs[j]))
     return locGet(el, path, ixs, k + 1, j + 1)
   case v.kind
   of svTuple:
@@ -927,6 +988,12 @@ proc locSet*(v: SymVal; path: seq[string]; ixs: seq[SymVal]; x: SymVal;
     var nv = v
     nv.seqDataRaw = storeSeqElem(v.seqDataRaw, v.seqElemTy, idx, r.get) # [placeholder-audited]
     nv.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a store is not known
+    nv.seqOwn = @[]
+    if k + 1 >= path.len and r.get.kind == svString:
+      # RFC-0016 SND-STRLIT-D: the string stored at the element
+      let own = seqOwnStore(v, idx, r.get)
+      nv.seqStrOwned = own.seqStrOwned
+      nv.seqOwn = own.seqOwn
     return some(nv)
   case v.kind
   of svTuple:
@@ -3403,6 +3470,7 @@ proc ptrTargetWrite(ctx: Z3Context; w: var WalkCtx; p: Path; ptrAst: Z3AnyAst;
       sq.seqDataRaw = wrap[Z3AnyAst](ctx, checkedIte(ctx, guard.raw, data2.raw, # [placeholder-audited]
                                                      sq.seqDataRaw.raw)) # [placeholder-audited]
       sq.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a store is not known
+      sq.seqOwn = @[]
       p.env[t.envName] = svWithPath(root, t.path, sq)
     elif t.tabKey:
       let root = p.env[t.envName]
@@ -4161,6 +4229,8 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         newEnv = cp.env
         var valSV = heapCellSelect(ctx, cell, refAst, stmt.dElemTy)
         stampHeapSteps(valSV, step)   ## RFC-0005 S8ar
+        if isField and not isDiscDeref and valSV.kind == svString:
+          valSV.strOwnT = strOwnRead(ctx, cp, heapKey, cell[0].arr, refAst)   ## RFC-0016 SND-STRLIT-D
         # RFC-0016 INT-90: the other sorts' views of this address agree.
         crossSortLink(ctx, cp, typeId, sortTy, refAst)
         # N46-followup (walker v113): a SECOND drain, immediately after the
@@ -5183,6 +5253,10 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           # arm's N42 note establishes above (idempotent; a no-op when nothing
           # degraded).
           child = drainPendingLowerEffects(child)
+          if isField and not isDiscWrite and stmt.dwElemTy.kind == itString:
+            # RFC-0016 SND-STRLIT-D: whose memory the stored string is
+            strOwnWrite(ctx, child, heapKey, cell[0].arr,
+                        allocRefSort(ctx, sortTy), refAst, valSV)
           survivors.add child
     exact(survivors)
   else:

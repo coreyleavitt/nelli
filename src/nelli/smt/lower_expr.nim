@@ -4418,6 +4418,7 @@ proc lowerSeqLit*(env: Env, e: IRExpr): SymVal =
     elif elemTy.kind == itBool: some(ofBool(mkBool(false)))
     else: none(SymVal)
   var ownedAll = true   ## RFC-0016 SND-STRLIT-C
+  var ownBits: seq[Z3Bool]   ## RFC-0016 SND-STRLIT-D
   for i, ce in e.seqLitElems:
     let elemSV = lower(env, ce, elemProto)
     let cur = mkSeqSV(mkInt(i), arrs, elemTy)
@@ -4425,8 +4426,16 @@ proc lowerSeqLit*(env: Env, e: IRExpr): SymVal =
     if stored.isNone: return seqStoreDecline("seq literal", elemTy, elemSV)
     arrs = stored.get
     ownedAll = ownedAll and elemSV.kind == svString and elemSV.strBuf == sbOwned
+    ownBits.add ownBit(elemSV)
   result = mkSeqSV(mkInt(e.seqLitElems.len), arrs, elemTy)
   result.seqStrOwned = ownedAll and elemTy.kind == itString   ## RFC-0016 SND-STRLIT-C
+  if elemTy.kind == itString and not result.seqStrOwned:
+    # RFC-0016 SND-STRLIT-D: per element, over an all-literal base
+    var own = ownArrConst(false)
+    let ctx = requireCurrentContext()
+    for i, bit in ownBits:
+      own = wrap[Z3AnyAst](ctx, checkedStore(ctx, own.raw, mkInt(i).raw, bit.raw))
+    result.seqOwn = @[own]
 
 proc seqNewZeroArrs*(elemTy: IRType): seq[Z3AnyAst] =
   ## RFC-0005 batch 6. The data arrays of a zeroed `newSeq` of `elemTy`:
@@ -5529,7 +5538,9 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     if stored.isNone: return seqStoreDecline("iekSeqAdd", recv.seqElemTy, val)
     block:
       var grown = mkSeqSV(newLen, stored.get, recv.seqElemTy)
-      grown.seqStrOwned = seqOwnedAfter(recv.seqStrOwned, val)   ## RFC-0016 SND-STRLIT-C
+      let own = seqOwnStore(recv, oldLen, val)   ## RFC-0016 SND-STRLIT-C, D
+      grown.seqStrOwned = own.seqStrOwned
+      grown.seqOwn = own.seqOwn
       grown
   of iekTableSet:
     let recv = lower(env, e.tabRecv)

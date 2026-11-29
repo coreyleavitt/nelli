@@ -675,7 +675,8 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
                  params: seq[string];
                  cells: var seq[AddrCellEntry];
                  elemShares: var seq[(string, string)];
-                 w: var WalkCtx): string =
+                 w: var WalkCtx;
+                 ownGuards: var seq[Z3Bool]): string =
   ## RFC-0005 S8bs. A `var` actual that is a path into a routine's variable
   ## (`b.x`, `IRStmt.cVarLocs`) is passed by copy-in/copy-out, through a
   ## temporary written back after the call. That is Nim's semantics only
@@ -744,6 +745,22 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
               else: known = false
             else: sp.add st
           if known: held = locGet(callerEnv[loc.root], sp, sx)
+      if held.isNone and loc.path.len > 0 and
+         callerEnv.hasKey(loc.root) and callerEnv[loc.root].kind == svRef:
+        # RFC-0016 SND-STRLIT-D: a string behind a ref: the cell's ownership
+        let t = heapStrOwnAt(ctx, calleePath, callerEnv[loc.root], loc.path)
+        if t.isSome:
+          held = some(SymVal(kind: svString, strBuf: sbUnknown, strOwnT: t))
+      if held.isSome and held.get.kind == svString and
+         held.get.strBuf == sbUnknown and held.get.strOwnT.isSome:
+        # RFC-0016 SND-STRLIT-D: ownership known as a term. True: the
+        # binding stands. Neither: the call runs on the path where it
+        # holds, and the other side is the native crash, declined.
+        let f = foldedBool(ctx, held.get.strOwnT.get)
+        if f.isSome and f.get: continue
+        if f.isNone:
+          ownGuards.add held.get.strOwnT.get
+          continue
       if held.isNone or held.get.kind != svString or
          held.get.strBuf != sbOwned:
         return "a `var` character of `" & displayName(loc.root) & "` points " &
@@ -1525,8 +1542,10 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         var newEnv = vp.env
         newEnv[stmt.iaRecvName] = mkSeqSV(recvSV.seqLen, storedOpt.get, # [placeholder-audited]
           recvSV.seqElemTy)
-        newEnv[stmt.iaRecvName].seqStrOwned =   ## RFC-0016 SND-STRLIT-C
-          seqOwnedAfter(recvSV.seqStrOwned, valSV)
+        block:   ## RFC-0016 SND-STRLIT-C, D
+          let own = seqOwnStore(recvSV, toZ3Int(idxSV), valSV)
+          newEnv[stmt.iaRecvName].seqStrOwned = own.seqStrOwned
+          newEnv[stmt.iaRecvName].seqOwn = own.seqOwn
         survivors.add forkPath(vp, vp.pc & @[inLoCond, inHiCond], newEnv)
   exact(survivors)
 
@@ -3126,9 +3145,10 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
           paramNames.add f.name
           if i < stmt.cargs.len and stmt.cargs[i].kind == iekVar:
             argVars.add (f.name, stmt.cargs[i].vname)
+        var ownGuards: seq[Z3Bool]   ## RFC-0016 SND-STRLIT-D
         let locWhy = bindVarLocs(calleePath, p.env, w.frame.addrCells,
           w.frame.frameId, stmt.cVarLocs, varArgs, argVars, paramNames,
-          entryCells, elemShares, w)
+          entryCells, elemShares, w, ownGuards)
         if locWhy.len > 0:
           taintInPlace(calleePath, w.degrade(feUnsupportedOp,
             "RFC-0005 S8bs: call to `" & stmt.callee & "`: " & locWhy &
@@ -3158,7 +3178,24 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
                 "Table, " & viewWhy & " (RFC-0005 S8bx; feUnsupportedOp)"))
         let guardMark = callGuardedNames.len   ## RFC-0005 S8an
         for g in guarded: callGuardedNames.add g
-        let fallThroughRaw = walk(sig.body, @[calleeIn], w)
+        var calleeStarts = @[calleeIn]
+        if ownGuards.len > 0 and locWhy.len == 0:
+          # RFC-0016 SND-STRLIT-D: a `var` character of a string whose
+          # ownership is a term. The owned path runs the body; the other is
+          # the native SIGSEGV (a write through a literal's buffer), which
+          # the walk declines by name.
+          var owned = mkBool(true)
+          for g in ownGuards: owned = owned and g
+          let crashSide = forkPathTainted(calleeIn, calleeIn.pc & @[not owned],
+            calleeIn.env, w.degrade(feUnsupportedOp,
+              "call to `" & stmt.callee & "`: a `var` character of a string " &
+              "that, on this path, may be a literal's read-only memory " &
+              "(natively a write through it is a SIGSEGV, as no copy is " &
+              "made first): the walk does not know the string owns its " &
+              "memory (feUnsupportedOp)"))
+          calleeIn.pc.add owned
+          calleeStarts.add crashSide
+        let fallThroughRaw = walk(sig.body, calleeStarts, w)
         callGuardedNames.setLen(guardMark)
         # Round-6 A6-rider (walker v86): a callee whose body reaches the end
         # via IMPLICIT fallthrough (no explicit `return`) after a
@@ -6695,9 +6732,13 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         if i < argSyms.len and i < argNames.len and argNames[i].len > 0:
           argVars.add (p.name, argNames[i])
       var elemShares: seq[(string, string)]
-      let why = bindVarLocs(descentBase, callerEnv, callerCells, callerFrameId,
+      var ownGuards: seq[Z3Bool]   ## RFC-0016 SND-STRLIT-D
+      var why = bindVarLocs(descentBase, callerEnv, callerCells, callerFrameId,
                             locs, varArgs, argVars, paramNames, entryCells,
-                            elemShares, w)
+                            elemShares, w, ownGuards)
+      if why.len == 0 and ownGuards.len > 0:
+        why = "a `var` character of a string whose ownership depends on " &
+              "the path, through a closure call"
       if why.len > 0:
         closureDegrade(feUnsupportedOp,
           "closure call through " & label & ": " & why & "; the body's " &

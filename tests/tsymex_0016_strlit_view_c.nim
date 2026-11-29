@@ -37,15 +37,14 @@ proc sq_cw_src(k: int) = (var ss = newSeq[string](1); ss[0] = $k & "bc"; var t =
 # not owned: a literal element
 proc sq_lit(k: int) = (var ss = @["abc"]; fW(ss[0][0]); hitZ())
 proc sq_addlit(k: int) = (var ss: seq[string]; ss.add "abc"; fW(ss[0][0]); hitZ())
-proc sq_mixed(k: int) = (var ss: seq[string]; ss.add $k & "bc"; ss.add "abc"; fW(ss[0][0]); hitZ())
+proc sq_mixed(k: int) = (var ss: seq[string]; ss.add $k & "bc"; ss.add "abc"; fW(ss[0][0]); hitZ())   # SND-17d: exact (element 0 is owned)
 proc sq_setlit(k: int) = (var ss = newSeq[string](1); ss[0] = "abc"; fW(ss[0][0]); hitZ())
 proc sq_addr_lit(k: int) = (var ss = @["abc"]; fP(addr ss[0][0]); hitZ())
 proc sq_cw_lit(k: int) = (var ss = @["abc"]; var t = ss; t[0][0] = 'x'; fW(ss[0][0]); hitZ())
 proc sq_branch(k: int) = (var ss: seq[string]; (if k > 2: ss.add $k & "bc" else: ss.add "abc"); fW(ss[0][0]); (if k == 1: symexTarget("hit")))
 
-# one bit for the whole seq: a literal first, then overwritten, stays declined
+# SND-STRLIT-D: a literal first, then overwritten, and a ref's string are exact
 proc sq_lit_then_set(k: int) = (var ss = @["abc"]; ss[0] = $k & "bc"; fW(ss[0][0]); hitZ())
-# a ref's string: no ownership kept there
 type Rf = ref object
   s: string
 proc rf_own(k: int) = (let r = Rf(s: $k & "bc"); fW(r.s[0]); hitZ())
@@ -72,17 +71,18 @@ suite "SND-STRLIT-C":
     check pinFind(sq_addr, tLabel("hit")).status == sxSat
     check pinFind(sq_cw, tLabel("hit")).status == sxSat
     check pinFind(sq_cw_src, tLabel("hit")).status == sxUnsat
+    # SND-STRLIT-D: element 0 owns its memory, the literal one is element 1
+    check pinFind(sq_mixed, tLabel("hit")).status == sxSat
   test "a seq of strings with a literal element declines":
     pinDecline(sq_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(sq_addlit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_mixed, strCell, feUnsupportedOp, needle = why)
     pinDecline(sq_setlit, strCell, feUnsupportedOp, needle = why)
     pinDecline(sq_addr_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(sq_cw_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(sq_branch, strCell, feUnsupportedOp, needle = why)
-  test "the remainder declines: a seq overwritten, a ref's string (SND-17d)":
-    pinDecline(sq_lit_then_set, strCell, feUnsupportedOp, needle = why)
-    pinDecline(rf_own, strCell, feUnsupportedOp, needle = why)
+  test "a seq overwritten, a ref's string: exact since SND-17d":
+    check pinFind(sq_lit_then_set, tLabel("hit")).status == sxSat
+    check pinFind(rf_own, tLabel("hit")).status == sxSat
   test "an owned tuple string is exact":
     check pinFind(tp_own, tLabel("hit")).status == sxSat
     check pinFind(tp_set, tLabel("hit")).status == sxSat

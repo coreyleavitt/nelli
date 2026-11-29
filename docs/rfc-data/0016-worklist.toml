@@ -443,12 +443,23 @@ pins = ["tsymex_0016_strlit_view_b", "tsymex_0016_strlit_view_c"]
 [[row]]
 id = "SND-17d"
 table = "5.2c"
-title = "Precision remainder of SND-17c: a ref's string char as a `var char` actual, a per-element ownership of a seq of strings, and a seq of object or tuple strings, exact"
-state = "open"
-note = "split from SND-17c (walker 557). Declines `feUnsupportedOp` (\"may be a literal's\"), never a wrong verdict. A string behind a ref lives in a heap cell array that holds bytes, not whose memory they are, and refs alias: a per-cell ownership bit would need a heap-wide ghost array kept through every store, copy and aliasing write. A seq of strings has one bit for the whole seq, so `@[\"abc\"]` then `ss[0] = $k` stays declined (the other elements, or the seq length, are not known); per-element needs a ghost `Int -> Bool` array through every seq operation. A string of a seq of objects or tuples (`ss[0].name[0]`) has no ownership at all"
+title = "Precision remainder of SND-17c: a ref's string char as a `var char` actual, a per-element ownership of a seq of strings, exact; a string two refs deep and a seq of object or tuple strings split to SND-17e"
+state = "closed"
+note = "walker 562: a seq of strings carries per element ownership as a term (`seqOwn`, an `Int -> Bool` array beside the data; `seqStrOwned` stays the all-owned fast path), kept by the stores the walk models (`seqOwnStore`: a literal, `[]=`, `add`, the copy-out of a char write; a merge `ite`s the arrays), cleared by every other rebuild; `locGet` reads an element's ownership as `SymVal.strOwnT`. A string behind a ref keeps its ownership per cell in `Path.strOwn` (a ref to Bool array beside each string field heap, valid while the heap array is the one it was recorded with, so an unmodelled store leaves it unread), written by a field write and an object constructor's field, read back at a field read and by `heapStrOwnAt` (an alias reads the same cell). `bindVarLocs` hands the call an ownership term as a guard: the call runs under it, and the not-owned path is declined by name (the native SIGSEGV; there is no fault outcome for it, a nil deref's `crashRaise` is a Nim defect). Remainder SND-17e"
 source = "SND-17c"
+evidence = "native (c and cpp, ORC): the same as SND-17c. Before: a ref's string (`r.s[0]`), a literal element overwritten by an owned string (`@[\"abc\"]` then `ss[0] = $k`), an owned element of a mixed seq (`add $k`, `add \"abc\"`, writing element 0), a seq element overwritten under a branch declined `feUnsupportedOp`; after: exact, each `pinFind`ed against the compiled run (a ref's string through an alias, `addr`, `add`, a parameter ref written first; a symbolic index; a branch whose owned side is decided and whose literal side declines); a literal behind a ref (alias too) and a literal element still decline"
 cells = []
-pins = ["tsymex_0016_strlit_view_b", "tsymex_0016_strlit_view_c"]
+pins = ["tsymex_0016_strlit_view_c", "tsymex_0016_strlit_view_d"]
+
+[[row]]
+id = "SND-17e"
+table = "5.2c"
+title = "Precision remainder of SND-17d: a string two refs deep (`o.b.name[0]`) and a string of a seq of objects or tuples (`ss[0].name[0]`, `ss[0][0][0]`) as a `var char` actual, exact"
+state = "open"
+note = "split from SND-17d (walker 562). Declines `feUnsupportedOp` (\"may be a literal's\"), never a wrong verdict. Two refs deep: the inner ref's pointee is a depth-truncated placeholder type in the walk (no field list, `fieldSplitPointee` false), so `heapStrOwnAt` cannot name its field heap from the loc's path; the parser knows the full type (`classifyType` of `o.b`), so it needs a type per step on the `strchar` `VarLoc`. A seq of objects or tuples: `locGet` and `locSet` step into a seq only for a scalar or string element (`storeSeqElem`), and `seqOwn` is one array, so it needs one ownership array per string path of the element (`ownPaths`), `seqOwnStore` reading each string field of the stored value, a tree element's store through `seqStoreArrs` in the copy-out, and `locGet` annotating each string field of `seqElemAt`. A `var char` of an ownership term through a closure call declines (`bindVarLocs` at the closure site has no fork)"
+source = "SND-17d"
+cells = []
+pins = ["tsymex_0016_strlit_view_d"]
 
 [[row]]
 id = "PRC-01"

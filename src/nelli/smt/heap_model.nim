@@ -1347,6 +1347,7 @@ proc svWithLeaves*(ctx: Z3Context; proto: SymVal; leaves: seq[Z3AnyAst];
     result.seqLen = wrap[Z3Int](ctx, leaves[1].raw) # [placeholder-audited]
     result.seqDataMore = leaves[2 .. ^1]   ## RFC-0005 S8bc
     result.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a read-back is not known
+    result.seqOwn = @[]
   of svTable:
     result.tabDataRaw = leaves[0]
     result.tabPresentRaw = leaves[1]
@@ -3164,6 +3165,65 @@ proc withSeqArrsOf*(sv: SymVal; arrs: seq[Z3AnyAst]): SymVal =
   result.seqDataRaw = arrs[0] # [placeholder-audited]
   result.seqDataMore = arrs[1 .. ^1]
   result.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a rebuild is not known
+  result.seqOwn = @[]          ## RFC-0016 SND-STRLIT-D
+
+# RFC-0016 SND-STRLIT-D. Per element ownership of a seq of strings: one
+# `Int -> Bool` array beside the data (`SymVal.seqOwn`), kept by exactly the
+# stores the walk models (`seqOwnStore`); any other rebuild clears it, and an
+# unknown seq stays unknown (a read of its element declines).
+
+proc ownIntSort(ctx: Z3Context): RawZ3Sort =
+  let hold = mkZ3IntLit(0)
+  ctx.checkErr Z3_get_sort(ctx.raw, hold.raw)
+
+proc ownArrConst*(v: bool): Z3AnyAst =
+  ## An ownership array holding `v` at every index.
+  let ctx = requireCurrentContext()
+  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw,
+    ownIntSort(ctx), mkBool(v).raw))
+
+proc ownArrFree(name: string): Z3AnyAst =
+  let ctx = requireCurrentContext()
+  let arrSort = ctx.checkErr Z3_mk_array_sort(ctx.raw, ownIntSort(ctx),
+                                              ctx.checkErr Z3_mk_bool_sort(ctx.raw))
+  let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, name.cstring)
+  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, arrSort))
+
+func seqOwnTracked*(sv: SymVal): bool =
+  ## Whether `sv` is a seq of strings whose per element ownership is known.
+  sv.kind == svSeq and sv.seqElemTy != nil and sv.seqElemTy.kind == itString and
+    (sv.seqStrOwned or sv.seqOwn.len == 1)
+
+proc seqOwnArr(sv: SymVal): Z3AnyAst =
+  ## The ownership array of `sv`, a free one (every element unknown) when it
+  ## holds none.
+  if sv.seqStrOwned: ownArrConst(true)
+  elif sv.seqOwn.len == 1: sv.seqOwn[0]
+  else: ownArrFree(freshDegradeName("__seqOwn"))
+
+proc seqOwnStore*(sv: SymVal; idx: Z3Int; v: SymVal): SymVal =
+  ## `sv`, a seq, after `v` is stored at `idx` (data arrays already
+  ## rebuilt by the caller, `sv`'s ownership still on it): the ownership of
+  ## the string stored there. Not a seq of strings: unchanged.
+  result = sv
+  if sv.kind != svSeq or sv.seqElemTy == nil or sv.seqElemTy.kind != itString:
+    return
+  if sv.seqStrOwned and v.kind == svString and v.strBuf == sbOwned: return
+  let ctx = requireCurrentContext()
+  let bit = ownBit(v)
+  result.seqStrOwned = false
+  result.seqOwn = @[wrap[Z3AnyAst](ctx, checkedStore(ctx, seqOwnArr(sv).raw,
+                                                      idx.raw, bit.raw))]
+
+proc seqElemOwnT*(sv: SymVal; idx: Z3Int): Option[Z3Bool] =
+  ## Whether element `idx` of `sv` owns its memory, as a term; `none` when
+  ## the seq does not know.
+  if sv.kind != svSeq or sv.seqElemTy == nil or sv.seqElemTy.kind != itString:
+    return none(Z3Bool)
+  if sv.seqStrOwned: return some(mkBool(true))
+  if sv.seqOwn.len != 1: return none(Z3Bool)
+  let ctx = requireCurrentContext()
+  some(wrap[Z3Bool](ctx, checkedSelect(ctx, sv.seqOwn[0].raw, idx.raw)))
 
 proc heapStepsOf*(sv: SymVal): int =
   ## RFC-0005 S8ar. A ref's or ptr's heap steps from a root (`refSteps`);
@@ -3443,6 +3503,11 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
             ta[i].raw, ea[i].raw))
         var r = withSeqArrsOf(t, arrs)
         r.seqStrOwned = t.seqStrOwned and e.seqStrOwned   ## RFC-0016 SND-STRLIT-C
+        if not r.seqStrOwned and seqOwnTracked(t) and seqOwnTracked(e):
+          # RFC-0016 SND-STRLIT-D: the ownership merges as the data does
+          let ctx2 = requireCurrentContext()
+          r.seqOwn = @[wrap[Z3AnyAst](ctx2, checkedIte(ctx2, cond.raw,
+            seqOwnArr(t).raw, seqOwnArr(e).raw))]
         r.seqLen = ite(cond, t.seqLen, e.seqLen) # [placeholder-audited]
         r.seqSteps = max(t.seqSteps, e.seqSteps)
         return r

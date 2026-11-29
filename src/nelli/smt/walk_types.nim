@@ -205,6 +205,12 @@ type
     inPlaceSteps*: seq[InPlaceStep]
       ## RFC-0005 S8ca. The in-place element writes this path made while it
       ## had a `viewMarks` entry, in order. Inherited as `viewMarks` is.
+    strOwn*: Table[string, tuple[val, own: Z3AnyAst]]
+      ## RFC-0016 SND-STRLIT-D. Per string field heap (its key): the ref to
+      ## Bool array saying which cells hold a string that owns its memory,
+      ## valid while the heap array is still `val`, the one it was recorded
+      ## beside. Any store the walk does not model changes the array, which
+      ## makes the entry unread (a read of the ownership is then unknown).
 
   Degrade* = object
     ## RFC-0005 S1 (§2.2 "One funnel performs all three acts"). The token a

@@ -100,8 +100,7 @@ suite "PRC-15b: the entry value of a ref/ptr global":
   test "a `let` ref global: a hit the program never reaches":
     ## PRC-15d: the `nil` initialiser is a literal, so `gLNil` holds nil
     ## whenever the property runs, and a hit needing it non-nil is unsat.
-    ## `new(P)` is computed (one value per run, unknown): the entry value is
-    ## free, and the replay cannot set a `let`, so the hit stays a named
-    ## decline.
+    ## `new(P)` is computed, but the binding is immutable and module init
+    ## allocated its cell, so it is never nil (PRC-15e): unsat too.
     check pinFind(l2, tLabel("hit"), pinSettingsConst).status == sxUnsat
-    pinDecline(l4, objCell, feGlobalHavoc)
+    check pinFind(l4, tLabel("hit"), pinSettingsConst).status == sxUnsat

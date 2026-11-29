@@ -2433,7 +2433,11 @@ const renderAsChoicesVersion* = "12"
 ##   advance the one state the caller reads next; the callee is registered specialised to those cells, its iterator formal dropped.
 ##   A field, a capture, an iterator with arguments, a value bound inside a callee and a call after a raise stay declined by name.
 ##   Verdicts change: the shapes, declined before, are decided. Key bytes change only for a program holding an iterator value.
-const symexWalkerVersion* = "600"
+## - RFC-0016 PRC-15e (600->601, renumbered from 614 at landing): a `let` `ref`/`ptr` global bound to an allocation (`new(P)`, `P(a: 3)`, `create(P)`) is never nil
+##   (`IRGlobal.nonNil`, an entry fact) and its fields stay free; the replay writes the witness cell's fields through the binding's own
+##   pointer (`entryGlobals` `fixed`), since a `let` cannot be rebound. `g.isNil` is `sxUnsat` where it was an untrusted `feGlobalHavoc`
+##   candidate; a field condition is a trusted `sxSat`. Key bytes change only for a program with such a global (`!nn` in `gl=`).
+const symexWalkerVersion* = "601"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8882,7 +8886,8 @@ proc canonicalize*(prog: SymexProgram): string =
   for g in prog.globals:
     glParts.add g.name & ":" & canonicalize(g.ty) & "=" &
       (if g.init == nil: "free" else: canonicalize(g.init)) &
-      (if g.hiddenRoute.len > 0: "!hidden" else: "")   ## RFC-0005 S8cs
+      (if g.hiddenRoute.len > 0: "!hidden" else: "") &   ## RFC-0005 S8cs
+      (if g.nonNil: "!nn" else: "")   ## RFC-0016 PRC-15e
   let glPart = if glParts.len == 0: "" else: ";gl=[" & glParts.join(",") & "]"
   # RFC-0005 W1: the user exception hierarchy decides which handler catches a
   # raise and whether it is a defect, and is not in the IR (a type is named,

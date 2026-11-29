@@ -994,12 +994,23 @@ pins = ["tsymex_0016_prc15d_globalinit", "tsymex_0016_prc15b_refglobal"]
 id = "PRC-15e"
 table = "5.2c"
 title = "A `let` ref global initialised by `new(T)` is free, so a hit its initialiser rules out (`g.isNil`) is an untrusted candidate"
-state = "open"
-note = "open: split from PRC-15d (walker 598). `let g = new(P)` is a computed initialiser (one value per run), so by the scalar-global convention its entry value is free, and the replay cannot set a `let`: `g.isNil` is `sxUnknown` `feGlobalHavoc` (+ `feReplayRefuted`), where the program can never hit. Deciding it needs a non-nil entry cell with free fields (the ref is immutable, its fields are not), which no initialiser model gives yet."
+state = "closed"
+note = "closed on `wip/w5-prc15e` (walker 601). A `let` `ref`/`ptr` bound to an allocation (`new(P)`, `new P`, `P(a: 3)` of a ref type, `create(P)`; `isAllocInit`) is immutable as a binding and module init pointed it at one cell: `IRGlobal.nonNil` adds the entry fact `g != nil`, and the cell's fields stay free (other code may have written them; the constructor's values are not the entry value). The replay cannot rebind a `let`, so `entryGlobals` lists it `fixed` and the replay child and `entryApply` write the witness cell's FIELDS through the pointer the global already holds (`g[] = w[]`, restored by `entryApply.restore`). Before (600, c, `pinFind`): `g.isNil` (`lw2`, `l4`) `sxUnknown` `feGlobalHavoc` + `feReplayRefuted`; `not g.isNil and g.a == 3` `sxUnknown` (replay refuted). After: `g.isNil` `sxUnsat` (ref, typed, constructor, `create`, nested-field object), `not g.isNil and g.a == 3` trusted `sxSat`, `g.a == 3 and g.a == 4` `sxUnsat`, a write then read through `g` exact, a `ptr` from `create` exact, a nested ref field `gNs.next.v == 7` trusted `sxSat`, a cell the property allocates is distinct from `g` (`new(P) == g` `sxUnsat`). `let g = nil` and `var` globals are unchanged. Not done (PRC-15f): a parameter that must be the global's own cell (`p == g`): the hit is real but the replay hands the parameter its own cell, so it stays untrusted."
 source = "PRC-15d"
-evidence = "`tests/tsymex_0016_prc15d_globalinit.nim` `lw2`; `tests/tsymex_0016_prc15b_refglobal.nim` `l4` (`feGlobalHavoc`, untrusted)"
+evidence = "`tests/tsymex_0016_prc15e_letnew.nim` (c, cpp): sat/unsat twins for each shape and a never-unsat oracle run over the compiled program; `lw2` of `tsymex_0016_prc15d_globalinit` and `l4` of `tsymex_0016_prc15b_refglobal` moved from `feGlobalHavoc` decline pins to `sxUnsat`"
 cells = []
-pins = ["tsymex_0016_prc15d_globalinit", "tsymex_0016_prc15b_refglobal"]
+pins = ["tsymex_0016_prc15e_letnew", "tsymex_0016_prc15d_globalinit", "tsymex_0016_prc15b_refglobal"]
+
+[[row]]
+id = "PRC-15f"
+table = "5.2c"
+title = "A parameter that must be the cell a `let` allocation global holds is an untrusted candidate (the replay gives the parameter its own cell)"
+state = "open"
+note = "open: split from PRC-15e (walker 601). `p == g` for a `let g = new(P)` is reachable natively (pass `g`), and the walker finds it, but the witness renders the parameter's cell and the global's fields as one cell while the replay writes the global's fields into the global's own cell and passes the parameter a separate one, so the replay refutes it: `al1` is `sxUnknown` (`feGlobalHavoc`, `feReplayRefuted`), never trusted. A fix makes the witness parameter, when the witness names the global's cell, the global itself (a ref to the existing cell), and a cyclic cell reachable from the binding the same way."
+source = "PRC-15e"
+evidence = "`tests/tsymex_0016_prc15e_letnew.nim` `al1` (`notTrusted`)"
+cells = []
+pins = ["tsymex_0016_prc15e_letnew"]
 
 [[row]]
 id = "PRC-16"

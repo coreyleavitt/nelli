@@ -563,12 +563,191 @@ pins = ["tsymex_0016_inv1_declines"]
 id = "PRC-05"
 table = "5.2b"
 title = "S8cn's declines, each to an exact model with native pins: a `lent` loop with a possible write, and a `let` cursor; a by-value actual reached by name, reads included (b9 `sReadOnly` now `feUnsupportedOp`); non-scalar `pairs` and array `items`; a `let` over a formal with any ptr or ref write; a `var`, parameter or computed proc value with a view and a Table (`closureTakesView`); by global name (`sqG`, `gw`); `f(s[i], s[0], s)` and `f(s[0], s[0], s)`; a pointer plus a Table call; a mutated local copy; `t.clear` and `t.pop`; `Table[string, VObj]`; a non-scalar by-value view; `nl2_other_live`, `nl2_same_dead`; two-entry `del` (hash-dependent); the ds, dt, dv forms Includes CRH-05: a pointer plus 11 Table inserts takes past 1400 s; the pin uses one insert. The 'ds, dt, dv forms' are not in `s8cn.md:186-203`: cite their source or drop them."
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-29, walker 572): umbrella split. Fixed: a by-value actual the callee reaches by name and only reads (`byValueWritten`). Already exact, pinned: `Table[string, V]` for a record or a case object V with no view, `nl2_same_live`, and a `seq[Node]` witness (it carries its elements and replays: HRV-75's \"length-only\" is stale). Split into PRC-05a (lent loop), 05b (let cursor, per build or declined), 05c (by-name write), 05d (non-scalar pairs, array items), 05e (let over a formal), 05f (proc value with view and Table), 05g (global name), 05h (two elements with the seq, HRV-72), 05i (pointer plus Table call), 05j (mutated local copy), 05k (clear, pop), 05l (non-scalar by-value view), 05m (non-literal key write), 05n (two-entry del), 05o (pointer plus inserts, CRH-05), 05p (ADR-0003 remainder, HRV-88)."
 source = "`worker-reports/s8cn.md` \"Declines for RFC-0016\""
-evidence = "listed by S8cn as precision; `let c = s` varies across 9 build settings (ledger), so the model must be per build or stay declined"
+evidence = "triaged at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp): every item probed as a `symexFind`; the read-only reach by name is made exact, a record or a variant as a Table value and `nl2_same_live` were already exact (now pinned), the rest are named declines each owned by PRC-05a to PRC-05p. The \"ds, dt, dv forms\" are not S8cn's (they are labels of S8at and S8ap, decided at their slices) and are dropped. CRH-05 (a pointer plus 11 inserts) is PRC-05o."
 cells = []
-aliases = ["HRV-72", "HRV-75", "HRV-88"]
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05a"
+table = "5.2b"
+title = "A `lent` loop (`items` over a seq or openArray, a Table's `values` and `keys`) whose body may write the container: exact model"
+state = "open"
+note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`, `mayWriteRoot`), at head, pinned `lentItems` and `lentTabValues` in `tsymex_0016_prc05_s8cn` and by `tsymex_rfc0005_s8cn_lent*` (each also run natively). Natively the loop variable is the slot's memory on every setting, so a write in the body (by name, a `var` actual, a callee, a pointer, a global alias) is read through it. Recommended design: bind the loop variable to the element's location (the substitution `mitems` already uses, read-only) instead of a copy, so the write is seen through it; keep the decline for a pointer or a global alias until those cells are modelled."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05b"
+table = "5.2b"
+title = "A `let c = s` cursor over a seq, string, Table, set or holder, `s` written while `c` is read: model per build or stay declined"
+state = "open"
+note = "`feUnsupportedOp` \"memory\" (`letCursorDecline`), at head, pinned `letCursor`. The verdict varies across the nine build settings (`tsymex_rfc0005_s8cn_lentnative`: default, orc, arc, refc, each of default, orc and refc with `-d:release`, orc and refc with `-d:danger`): refc shares always; orc and arc share over a by-value formal and copy a global, or a local written in the routine. It stays DECLINED by name: no verdict holds on all settings, and the walker does not read the memory manager's cursor inference. Recommended design: read the build's memory manager from `buildSemantics`, model refc as a shared location and orc/arc by the cursor rule (`c` is a cursor when `s` is never mutated in the routine and `c` is not), and keep the decline for any other setting."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05c"
+table = "5.2b"
+title = "A by-value actual the callee reaches by NAME and WRITES (`f(gs)` with `gs[0] = 99; a[0]`): the formal is the global's memory"
+state = "open"
+note = "`feUnsupportedOp` \"reaches by name\" (`byValueWritten`), at head, pinned `wrByName`. Walker 572 decides the read-only half of the same shape (`rdG(gsq)` reading `gsq[0] + s[0]`: exact, `rdOk`, `rdOkD`, `rdOkLen`, each `pinFind`ed on c and cpp); a callee that may write a global, a capture or the heap through the name keeps the decline, since natively the formal reads the write. Recommended design: treat the formal and the global as one location (the `byValueLoc` cell S8bs keeps for a local, with the global's address cell), written back at the call's end, as a `var` actual is."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05d"
+table = "5.2b"
+title = "`pairs` over a seq of non-scalars and an array's `items` over non-scalars with a write in the body: exact model"
+state = "open"
+note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`), at head, pinned `nsPairs` and `nsArrItems`. A scalar through `pairs`, an array's `items` and a Table's `pairs` copy on every setting and stay decided. Recommended design: as PRC-05a, the loop variable is the element's location."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05e"
+table = "5.2b"
+title = "A `let` over a by-value formal while a pointer or ref writes the actual: exact model"
+state = "open"
+note = "`feUnsupportedOp` at head, pinned `letFormalCall` (`letFormal(s, addr s)`). Depends on PRC-05b: orc and arc share a `let` over a by-value formal. Recommended design: with PRC-05b's per-build rule, a formal is a cursor whose actual a pointer write reaches."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05f"
+table = "5.2b"
+title = "A `var`, parameter or computed proc value handed a view and its Table (`closureTakesView`)"
+state = "open"
+note = "`feUnsupportedOp` at head, pinned `viaVarProc` (`var f = rab; f(v, t, k)` under `mpairs`). A `let` that names its proc is decided (`devirtProcLets`). Recommended design: split the call by the routines the proc value may hold (`procValueTargets`, as PRC-52c and PRC-52d do for `var T` returns), then each arm is the direct call the walk already decides."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05g"
+table = "5.2b"
+title = "A callee that reaches a seq by a global's name while the element is passed (`sqG`, `gw`)"
+state = "open"
+note = "`feUnsupportedOp` at head, pinned `byGlobalName` (\"reached by a callee both through the element and by the global's name\"). The walk passes a copy and withholds the name. Recommended design: the element of a global seq as a `var` actual is that global's cell (`cViewAliases` with the global as the root), so the callee's by-name read sees the formal's write."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05h"
+table = "5.2b"
+title = "`f(s[i], s[0], s)` and `f(s[0], s[0], s)`: two elements of one seq, one index computed or equal, with the seq"
+state = "open"
+note = "`feUnsupportedOp` \"is not a variable and the callee may reach it another way\" at head, pinned `twoSame` and `twoComputed`; a direct `f(x, x)` also declines (a `let` proc value called with one variable twice is decided). Recommended design: `aliasPath` index pairs (S8ax) already fork two by-address actuals into one location under `i == j`; extend the pair to the seq actual (the seq is the same memory as each element's cell) so the call is decided on both arms."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+aliases = ["HRV-72"]
+
+[[row]]
+id = "PRC-05i"
+table = "5.2b"
+title = "A pointer to the view (`Hold(w: addr v)`) with a call receiving the Table, and a key added under it"
+state = "open"
+note = "`feUnsupportedOp` \"a call recei...\" at head, pinned `ptrAndTable`; the key-added form (`feUnsupportedOp` \"a key added under an `mpairs` view ...\") is pinned `ptrGrow1`. A false `sxUnsat` and `sxSat` were the S8cn finding that made both decline. Recommended design: the pointer's cell is the slot's cell, as `addr v` of a view is for a body that never grows the table; growth stays declined because the rehash is not modelled."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05j"
+table = "5.2b"
+title = "A callee holding the Table in a mutated local copy (`var c = t; ...; c[k] = 1`) with a view live"
+state = "open"
+note = "`feTableIterOrder` and `feUnsupportedOp` (`bindsViewWhole`, \"holding the whole of one\") at head, pinned `mutatedCopy`. Natively a `var c = t` copies on every setting, so the verdict is decidable, but the IR keeps no `var` against `let` mark on a local binding (`bindsViewWholeShape` reads `isLet`). Recommended design: the parser marks a `var` local (always a copy) on the IR `let`, and `bindsViewWholeShape` skips it; a `let` (a cursor under ORC) keeps the decline."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05k"
+table = "5.2b"
+title = "`t.clear()` and `t.pop(k, v)` on a Table, with or without a view"
+state = "open"
+note = "`feUnadmitted` \"stdlib:tables.clear\" and \"stdlib:tables.pop\" (no row in the stdlib table) at head, pinned `clearView`, `popView`, `clearPlain`, `popPlain`: the plain forms decline too. Recommended design: `clear` is the empty table (`initTable`) assigned to the receiver and `pop` is `hasKey` then read then `del`; both with a live view read the slot after the change, which depends on the hashes (as PRC-05n), so the view forms stay declined until the slot model exists."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05l"
+table = "5.2b"
+title = "A by-value actual that is a non-scalar view of a Table (`rdv(t[\"a\"], t, \"a\")` with a record value)"
+state = "open"
+note = "`feUnsupportedOp` at head (\"`var` argument `t` ... also reached through another argument\"; a larger record: \"by-value argument `t[\\\"a\\\"]` ... may share its memory\"), pinned `byValView`. A scalar view is decided. Recommended design: a by-value formal larger than three words is passed by address (`ccgIntroducedPtr`), so it is the element's location: model it as the `var` view of PRC-05c, with the callee's write to the Table seen through it."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05m"
+table = "5.2b"
+title = "A callee's write to a Table at a non-literal key under an `mpairs` view, where the key is another entry or a new one (`nl2_other_live`, `nl2_same_dead`)"
+state = "open"
+note = "`feTableIterOrder` at head, pinned `otherKey` (`nl2_same_live` is exact, `sxSat`; the other two labels decline). A new key may rehash and leave the view on the old slots, so a write past it may be lost; the capacity is not modelled. Recommended design: model the table's capacity (`slotsNeeded`, `mustRehash`) as a symbolic count, or fork the key-added path on rehash and decline only the fork whose write could be lost."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05n"
+table = "5.2b"
+title = "`del` of an entry in a two-entry table under a view (hash-dependent backshift)"
+state = "open"
+note = "`feTableIterOrder` \"del\" at head, pinned `delTwo`. A one-entry table's only entry is at its home slot and is decided; past that the slot the view is on depends on the hashes (`rb_hash`, `r2_zero`). Stays a NAMED DECLINE: the hash functions of the key types would have to be modelled to decide it."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05o"
+table = "5.2b"
+title = "A pointer to the view plus a Table call, and a loop of many inserts under it (the 11-insert liveness case, CRH-05)"
+state = "open"
+note = "the one-insert form `feUnsupportedOp` \"a key added under an `mpairs` view\" at head, pinned `ptrGrow1`; a pointer plus 11 Table inserts ran past 1400 s (a liveness cost, not a verdict), so the pin uses one insert. Stays a named decline plus the cost-bounded pin. Recommended design: after PRC-05i, bound the insert loop's unroll and measure the rlimit on a single shape before widening the pin."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05p"
+table = "5.2b"
+title = "ADR-0003's remainder: float/string/object discriminators, parallel symex, generic procs under `symexForAll`"
+state = "open"
+note = "Carried from HRV-88. Float, string and object discriminators are not legal Nim (a `case` discriminator must be ordinal), so that third is moot. A generic routine as the entry of `symexForAll` is refused at compile time (pinned by `compiles`, `tsymex_0016_prc05_s8cn`); parallel symex (more than one worker over one query) is a design item with no code and no row. Recommended design: decide whether a generic entry should instantiate at the type the strategy names (`symexForAll(integers(...), genEntry)` could infer `T`); parallel symex wants its own RFC."
+source = "PRC-05 (S8cn declines, split 2026-11-29)"
+evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_s8cn"]
+aliases = ["HRV-88"]
+
 
 [[row]]
 id = "PRC-06"

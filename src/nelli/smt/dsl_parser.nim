@@ -12041,9 +12041,14 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
       if not viaAddr: return ""
   var syms: seq[NimNode]
   lvalueVarSyms(bare, syms)
+  # RFC-0016 PRC-05: a callee that reaches the actual's root by name is read
+  # through the shared memory only when it may write something; the decline
+  # is kept for that case below (`nameReach`), after the effect scan.
+  var nameReach = ""
   for s in syms:
     if containsSym(outer, s):
-      return "`" & s.strVal & "`, which the callee also reaches by name"
+      nameReach = "`" & s.strVal & "`, which the callee also reaches by name"
+      break
   if symKind(calleeSym) == nskMethod and calleeSym notin staticBoundMethods:
     return "a method's actual"
   let impl = resolveRoutineImpl(calleeSym)
@@ -12088,6 +12093,12 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
           if vc[c].kind notin {nnkHiddenAddr, nnkAddr}:
             scanRead(vc[c], acc, seen, stack)
   if not acc.inert: return "memory the callee may write: " & acc.why
+  # RFC-0016 PRC-05: the callee reaches the actual by name and writes nothing
+  # a global, a capture or the heap holds: the formal and the name read the
+  # same bytes (`tsymex_0016_prc05_s8cn`, the read-only reach).
+  if nameReach.len > 0 and
+     (acc.havoc.len > 0 or acc.heapAll or acc.heapTys.len > 0):
+    return nameReach
   # A local's memory has no other name but a pointer to it, and S8bs keeps that
   # cell and the formal one location (`byValueLoc`): what the callee writes is
   # not this memory, or is modelled as it. The pins are S8bs's and S8ca's. A

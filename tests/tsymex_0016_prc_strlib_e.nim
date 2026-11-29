@@ -95,8 +95,6 @@ proc feLeftDead(e: Hue) =
   if fmt"{e:<7}|" == "hBlue  |" and e != hBlue: symexTarget("hit")
 proc feWide(e: Hue) =
   if fmt"{e:>2}" == "hRed": symexTarget("hit")
-proc fbPrec(b: bool) =
-  if fmt"{b:.1}" == "t": symexTarget("hit")
 
 suite "PRC-STRLIB-e: fmt of a bool or an enum with a specifier":
   test "width, alignment and fill are exact":
@@ -111,10 +109,6 @@ suite "PRC-STRLIB-e: fmt of a bool or an enum with a specifier":
     check pinFind(feLeft, tLabel("hit")).status == sxSat
     check pinFind(feLeftDead, tLabel("hit")).status == sxUnsat
     check pinFind(feWide, tLabel("hit")).status == sxSat
-  test "a precision of one still declines by the facet":
-    pinDecline(fbPrec, cellKey(axStdlibBody, "strformat.formatValue/specifier"),
-               feUnsupportedOp,
-               needle = render(cellKey(axStdlibBody, "strformat.formatValue/specifier")))
 
 # ---- splitWhitespace(s, maxsplit) ---------------------------------------------
 proc wmCount(s: string) =
@@ -151,18 +145,6 @@ suite "PRC-STRLIB-e: splitWhitespace with a maxsplit":
   test "past 4 parts the path is tainted: never an UNSAT":
     check symexFind(wmBeyond, tLabel("hit")).status != sxUnsat
     check pinFind(wmBeyondImpossible, tLabel("hit")).status == sxUnsat
-
-# ---- fmt of an integer in radix 2, 8 and 16 declines --------------------------
-let alignCell = cellKey(axStdlibBody, "strformat.formatValue/specifier")
-proc rxHex(x: int) =
-  if fmt"{x:x}" == "2a": symexTarget("hit")
-proc rxBin(x: int8) =
-  if fmt"{x:#b}" == "0b101": symexTarget("hit")
-
-suite "PRC-STRLIB-e: fmt of an integer in a radix other than 10":
-  test "declines by the facet (W-41f)":
-    pinDecline(rxHex, alignCell, feUnsupportedOp, needle = render(alignCell))
-    pinDecline(rxBin, alignCell, feUnsupportedOp, needle = render(alignCell))
 
 # ---- two integer fields in one query -------------------------------------------
 proc tfTwo(x, y: int8) =

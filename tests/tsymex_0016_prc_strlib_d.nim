@@ -92,7 +92,6 @@ suite "PRC-STRLIB-d: fmt of an integer with a specifier":
     check pinFind(fiUnsignedDead, tLabel("hit")).status == sxUnsat
 
 # ---- fmt of a string with an alignment ----------------------------------------
-let alignCell = cellKey(axStdlibBody, "strformat.formatValue/specifier")
 proc fsRight(s: string) =
   if fmt"{s:>4}" == "  ab": symexTarget("hit")
 proc fsRightDead(s: string) =
@@ -117,10 +116,6 @@ proc fsHigh(s: string) =
   if fmt"{s:>4}" == "  h\xc3\xa9": symexTarget("hit")
 proc fsAsciiOnly(s: string) =
   if fmt"{s:>4}" == "  ab" and s.len == 2: symexTarget("hit")
-proc fsPrec(s: string) =
-  if fmt"{s:.1}" == "a": symexTarget("hit")
-proc fiHex(x: int) =
-  if fmt"{x:x}" == "2a": symexTarget("hit")
 
 suite "PRC-STRLIB-d: fmt of a string with an alignment":
   test "ASCII padding is exact":
@@ -138,9 +133,6 @@ suite "PRC-STRLIB-d: fmt of a string with an alignment":
     # replayed, and a refuted one is `sxUnknown`, never `sxUnsat`
     check symexFind(fsHigh, tLabel("hit")).status != sxUnsat
     check pinFind(fsAsciiOnly, tLabel("hit")).status == sxSat
-  test "a specifier it does not lower declines by the facet":
-    pinDecline(fsPrec, alignCell, feUnsupportedOp, needle = render(alignCell))
-    pinDecline(fiHex, alignCell, feUnsupportedOp, needle = render(alignCell))
 
 # ---- splitWhitespace of a symbolic receiver -----------------------------------
 proc wsCount(s: string) =

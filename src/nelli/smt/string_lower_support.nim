@@ -447,6 +447,9 @@ type IntRender = object
   v: Z3AnyAst        ## the bit-vector it renders
   width: int
   signed: bool
+  radix: int         ## RFC-0016 PRC-STRLIB-f: 10 (`$v`), or 2, 8 or 16
+                     ## (`fmt`'s `b`, `o`, `x`/`X` of the magnitude)
+  upper: bool        ## radix 16 with `A`-`F` (`X`); else `a`-`f`
 
 var intRenders {.threadvar.}: Table[uint, IntRender]
   ## RFC-0016 INT-57. Every `$v` of a bit-vector lowered this run, keyed by
@@ -454,14 +457,20 @@ var intRenders {.threadvar.}: Table[uint, IntRender]
   ## is not reused while it is listed, as `intOfBV`'s are).
 
 proc registerIntRender*(term: Z3String; v: Z3AnyAst; width: int;
-                        signed: bool) =
+                        signed: bool; radix = 10; upper = false) =
   ## RFC-0016 INT-57. `term` is `$v`, `v` a `width`-bit bit-vector. RFC-0016
   ## INT-74: a `v` that is a narrower kind's value extended (`int(a)` for an
   ## `int8` `a` is `sign_extend(56, a)`) is recorded as that kind: the same
   ## integer, so the same rendering, and its narrower bands are the ones
   ## `tsymex_0016_int74_renderslice` proves (a sign extension of a signed
   ## value, a zero extension of any, read as unsigned).
+  ## RFC-0016 PRC-STRLIB-f (W-41f): `radix` 2, 8 or 16 registers the digits
+  ## of `v` in that radix (`fmt"{x:x}"`'s digits, Nim's `mkDigit`: `0`-`9`,
+  ## then `a`-`f`, or `A`-`F` when `upper`); its length and its equality
+  ## with a literal are decided here (`renderLen`, `catLitCmp`); a byte of it
+  ## or its order against another keeps the string lowering.
   if width notin [8, 16, 32, 64]: return
+  if radix notin [2, 8, 10, 16]: return
   let ctx = term.ctx
   var (v, width, signed) = (v, width, signed)
   let probe = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw,
@@ -484,7 +493,8 @@ proc registerIntRender*(term: Z3String; v: Z3AnyAst; width: int;
     v = wrap[Z3AnyAst](ctx, inner)
     width = iw
   intRenders[cast[uint](cast[pointer](term.raw))] =
-    IntRender(term: term, v: v, width: width, signed: signed)
+    IntRender(term: term, v: v, width: width, signed: signed, radix: radix,
+              upper: upper)
 
 proc renderOf(t: Z3String): Option[IntRender] =
   let k = cast[uint](cast[pointer](t.raw))
@@ -499,14 +509,22 @@ proc renderKindOf*(t: Z3String):
   let r = renderOf(t)
   if r.isSome: return some((r.get.v, r.get.width, r.get.signed))
 
-proc digitCount(x: uint64): int =
+proc digitCount(x: uint64; radix = 10): int =
   var y = x
   result = 1
-  while y >= 10'u64:
-    y = y div 10'u64
+  while y >= uint64(radix):
+    y = y div uint64(radix)
     inc result
 
 proc pow10Text(k: int): string = "1" & repeat('0', k)
+
+proc powText(radix, k: int): string =
+  ## `radix^k` in decimal, for a `radix^k` below `2^64` (every threshold of
+  ## a 64-bit magnitude's digit count is).
+  if radix == 10: return pow10Text(k)
+  var p = 1'u64
+  for _ in 0 ..< k: p = p * uint64(radix)
+  $p
 
 proc maxMagnitude(r: IntRender): uint64 =
   ## The largest magnitude `r` renders: `2^(w-1)` (`low`) signed, `2^w - 1`.
@@ -533,18 +551,19 @@ proc renderLen(ctx: Z3Context; r: IntRender): Z3Int =
       result = ite(below(k), mkInt(ctx, k), result)
   let w = r.width
   let v = r.v
+  let radix = r.radix   # RFC-0016 PRC-STRLIB-f: the thresholds are `radix^k`
   if not r.signed:
-    return chain(ctx, digitCount(maxMagnitude(r)), proc (k: int): Z3Bool =
+    return chain(ctx, digitCount(maxMagnitude(r), radix), proc (k: int): Z3Bool =
       rbool(ctx, ctx.checkErr Z3_mk_bvult(ctx.raw, v.raw,
-                                          bvNumOwned(ctx, pow10Text(k), w).raw)))
-  let posLen = chain(ctx, digitCount(maxMagnitude(r) - 1),
+                                          bvNumOwned(ctx, powText(radix, k), w).raw)))
+  let posLen = chain(ctx, digitCount(maxMagnitude(r) - 1, radix),
     proc (k: int): Z3Bool =
       rbool(ctx, ctx.checkErr Z3_mk_bvslt(ctx.raw, v.raw,
-                                          bvNumOwned(ctx, pow10Text(k), w).raw)))
-  let negLen = chain(ctx, digitCount(maxMagnitude(r)),
+                                          bvNumOwned(ctx, powText(radix, k), w).raw)))
+  let negLen = chain(ctx, digitCount(maxMagnitude(r), radix),
     proc (k: int): Z3Bool =
       rbool(ctx, ctx.checkErr Z3_mk_bvsgt(ctx.raw, v.raw,
-                                          bvNumOwned(ctx, "-" & pow10Text(k), w).raw)))
+                                          bvNumOwned(ctx, "-" & powText(radix, k), w).raw)))
   ite(isNeg(ctx, r), mkInt(ctx, 1) + negLen, posLen)
 
 proc magnitude(ctx: Z3Context; r: IntRender; width: int): Z3AnyAst =
@@ -654,6 +673,9 @@ proc renderCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
   ## and padded key, `renderKey`); `none` otherwise.
   if op notin {bEq, bNe, bLt, bLe, bGt, bGe}: return
   if renderOf(a).isNone or renderOf(b).isNone: return
+  # RFC-0016 PRC-STRLIB-f: the padded key is a decimal one; a radix
+  # rendering's order keeps the string lowering.
+  if renderOf(a).get.radix != 10 or renderOf(b).get.radix != 10: return
   if op in {bGt, bGe}:
     return renderCmp(b, a, if op == bGt: bLt else: bLe)
   if op == bNe:
@@ -730,7 +752,7 @@ proc isSubstrApp(ctx: Z3Context; t: RawZ3Ast): bool =
                                                      Z3_to_app(ctx.raw, probe.raw)))
   Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app)) == pk
 
-proc smallNumeral(ctx: Z3Context; t: RawZ3Ast): Option[int] =
+proc smallNumeral*(ctx: Z3Context; t: RawZ3Ast): Option[int] =
   ## RFC-0016 INT-74. `t`'s value when it folds to an integer numeral in
   ## `-2^31 .. 2^31`.
   let folded = ctx.checkErr Z3_simplify(ctx.raw, t)
@@ -870,6 +892,9 @@ proc byteAtOpt(t: Z3String; k: int; hit: var bool): Z3AnyAst =
   let r = renderOf(t)
   if r.isSome:
     if r.get.width > byteAtMaxWidth: return walkerRead()
+    # RFC-0016 PRC-STRLIB-f: `digitByte` divides by ten; a radix rendering's
+    # byte is the walker's read.
+    if r.get.radix != 10: return walkerRead()
     hit = true
     return renderByte(ctx, r.get, k)
   if literalLen(t) >= 0:
@@ -967,6 +992,175 @@ proc litCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
         else: c >= 0
       if holds: res = res or (x.c and y.c)
   some(res)
+
+# ---- RFC-0016 PRC-STRLIB-f (W-41f): a concatenation against a literal ------
+#
+# `p_1 ++ ... ++ p_n == "lit"`, where each part is a literal, a registered
+# rendering (`$v`, or `fmt`'s digits of `|v|` in a radix), a prefix of a
+# literal cut by a computed count (`fmt`'s fill, `str.substr(fill, 0, n)`) or
+# an `ite` tree over literals (a merged `$b`), is decided without the string:
+# the literal splits into consecutive slices, one per part, and the equality
+# holds when some split has every part equal to its slice. A part's slice can
+# only be one of a few lengths (a rendering has one to twenty-one bytes, a
+# fill zero to its literal's length, a literal its own), and a part's equality
+# with a fixed slice is a formula over its value: a rendering equals a slice
+# that is a canonical render of some value `c` of its width when `v = c` (no
+# other slice: no leading zero, no `-0`, no `+`, the radix's digits in the
+# case `mkDigit` writes), a fill equals its literal's prefix of the slice's
+# length when its count cuts there, a literal when the bytes agree. The
+# match is built over (part, offset) once each, so it is a term of at most
+# `parts x (|lit| + 1)` nodes, each a disjunction over the part's lengths.
+#
+# Measured on Z3 alone (rlimit 20M): two `str.from_int` renders of 32 bits
+# in one equality are `unknown` at 20M (W-41e); the same pair from digit
+# variables 8.0M (unsat) and from `10^5` chunks of digit variables 5.1M (sat)
+# and 8.0M (unsat), two 64-bit chunked renders over 20M, a 64-bit hex render
+# from digit variables 2.7M to 3.9M and over 20M for its negative refutation,
+# a hex render from bit-vector nibbles under literal `ite`s over 20M at every
+# shape. This form puts no string term to the solver: a pair of 64-bit
+# renders, the three-field `fmt`, the radix shapes and their refutations are
+# each decided in well under a second.
+
+const catLitMaxWork = 20000
+  ## Calls of the matcher before the comparison keeps the string lowering.
+const catLitMaxLen = 256
+  ## The widest literal and the most parts restated; past either the
+  ## comparison keeps the string lowering.
+
+proc maxPositive(r: IntRender): uint64 =
+  ## The largest value `r` renders without a `-`.
+  if r.signed: maxMagnitude(r) - 1 else: maxMagnitude(r)
+
+proc renderLitEq(ctx: Z3Context; r: IntRender; s: string): Option[Z3Bool] =
+  ## `r`'s rendering equals the literal `s`: `v = c` when `s` is the canonical
+  ## render of a `c` in `v`'s range, else `none` (no value renders as `s`).
+  var neg = false
+  var digits = s
+  if r.signed and s.len > 0 and s[0] == '-':
+    neg = true
+    digits = s[1 .. ^1]
+  if digits.len == 0: return
+  if digits.len > 1 and digits[0] == '0': return
+  if neg and digits == "0": return
+  var m = 0'u64
+  for c in digits:
+    var d = -1
+    if c in {'0' .. '9'}: d = ord(c) - ord('0')
+    elif r.radix == 16 and not r.upper and c in {'a' .. 'f'}: d = ord(c) - ord('a') + 10
+    elif r.radix == 16 and r.upper and c in {'A' .. 'F'}: d = ord(c) - ord('A') + 10
+    if d < 0 or d >= r.radix: return
+    if m > (high(uint64) - uint64(d)) div uint64(r.radix): return
+    m = m * uint64(r.radix) + uint64(d)
+  if neg:
+    if m > maxMagnitude(r): return
+  elif m > maxPositive(r): return
+  var u = if neg: (not m) + 1'u64 else: m
+  if r.width < 64: u = u and ((1'u64 shl r.width) - 1)
+  some(rbool(ctx, checkedEq(ctx, r.v.raw, bvNumOwned(ctx, $u, r.width).raw)))
+
+proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
+  ## RFC-0016 PRC-STRLIB-f (W-41f). `a op b` (`==`, `!=`) when one side is
+  ## a literal and the other a concatenation (or one part) of literals,
+  ## registered renderings, fills, and `ite`s over such concatenations (the
+  ## sign branch of `fmt`'s layout, a merged `$b`), as a formula over the
+  ## parts' values (the module comment above); `none` otherwise, and when
+  ## every part is a literal (the rewriter's own case).
+  ##
+  ## The term is read where it lies: an `ite` is split at the condition, each
+  ## branch followed by the parts after it, so the `fmt` layout needs no
+  ## flattening to expose its renderings.
+  if op notin {bEq, bNe}: return
+  let ctx = a.ctx
+  var (cat, lit) = (a, b)
+  if literalLen(lit) < 0:
+    if literalLen(cat) < 0: return
+    swap(cat, lit)
+  elif literalLen(cat) >= 0: return
+  let lb = literalStringBytes(lit)
+  if not lb.ok or lb.s.len > catLitMaxLen: return
+  let L = lb.s
+  let tr = mkBool(ctx, true)
+  let fl = mkBool(ctx, false)
+  var sawValue = false
+  var bail = false
+  var work = 0
+  var memo = initTable[string, Z3Bool]()
+  proc match(items: seq[Z3String]; off: int): Z3Bool =
+    ## `items[0] ++ items[1] ++ ... == L[off ..]`
+    if bail: return fl
+    inc work
+    if work > catLitMaxWork:
+      bail = true
+      return fl
+    if items.len == 0: return mkBool(ctx, off == L.len)
+    var key = $off
+    for t in items: key.add ":" & $cast[uint](t.raw)
+    if key in memo: return memo[key]
+    let h = items[0]
+    let rest = items[1 .. ^1]
+    if isConcatApp(ctx, h.raw):
+      let (_, parts) = unpackApp(h)
+      var next: seq[Z3String]
+      for p in parts: next.add wrap[Z3String](ctx, p.raw)
+      result = match(next & rest, off)
+    elif literalLen(h) >= 0:
+      let b = literalStringBytes(h)
+      if not b.ok:
+        bail = true
+        return fl
+      if off + b.s.len <= L.len and L[off ..< off + b.s.len] == b.s:
+        result = match(rest, off + b.s.len)
+      else:
+        result = fl
+    elif renderOf(h).isSome:
+      sawValue = true
+      let r = renderOf(h).get
+      let most = digitCount(maxMagnitude(r), r.radix) +
+                 (if r.signed: 1 else: 0)
+      result = fl
+      for l in 1 .. most:
+        if off + l > L.len: break
+        let eq = renderLitEq(ctx, r, L[off ..< off + l])
+        if eq.isNone: continue
+        result = result or (eq.get and match(rest, off + l))
+    elif isIteApp(ctx, h.raw):
+      sawValue = true
+      let (_, args) = unpackApp(h)
+      let c = asZ3Bool(args[0])
+      let th = match(@[wrap[Z3String](ctx, args[1].raw)] & rest, off)
+      let el = match(@[wrap[Z3String](ctx, args[2].raw)] & rest, off)
+      result = (c and th) or ((not c) and el)
+    elif isSubstrApp(ctx, h.raw):
+      # `str.substr(u, i, n)` of a literal `u` at a numeral `i >= 0`: the
+      # prefix of `u[i ..]` of `n` bytes, clamped to `[0, |u| - i]`
+      let (_, args) = unpackApp(h)
+      let u = wrap[Z3String](ctx, args[0].raw)
+      let ub = if literalLen(u) < 0: (ok: false, s: "")
+               else: literalStringBytes(u)
+      let i = smallNumeral(ctx, args[1].raw)
+      if not ub.ok or i.isNone or i.get < 0:
+        bail = true
+        return fl
+      let n = wrap[Z3Int](ctx, args[2].raw)
+      let tail = if i.get >= ub.s.len: "" else: ub.s[i.get .. ^1]
+      sawValue = true
+      result = fl
+      for l in 0 .. tail.len:
+        if off + l > L.len: break
+        if tail[0 ..< l] != L[off ..< off + l]: continue
+        let cond =
+          if tail.len == 0: tr
+          elif l == 0: n <= mkInt(ctx, 0)
+          elif l < tail.len: n == mkInt(ctx, l)
+          else: n >= mkInt(ctx, l)
+        result = result or (cond and match(rest, off + l))
+    else:
+      bail = true
+      return fl
+    memo[key] = result
+  let eq = match(@[cat], 0)
+  if bail or not sawValue: return
+  some(if op == bEq: eq else: not eq)
 
 proc resetStringSupport*() =
   ## The per-run reset of the split registry. `notInFormOverride` is a test

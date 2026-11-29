@@ -834,6 +834,42 @@ proc replaceAtPointsPlain(sp: RegexSpec; pr: PcreParse;
   regexPointSite(sp, pr, recv, by, mkInt(0), r, @[], declined = true)
   SymVal(kind: svString, str: r)
 
+proc radixDigits(v: Z3Int; negative: bool; maxDigits, radix: int;
+                 upper: bool): Z3String =
+  ## RFC-0016 PRC-STRLIB-f (W-41f). `decimalDigits` in any radix of 2, 8, 10
+  ## or 16: digits in [0, radix - 1] with `m = sum d_j radix^j`, the digit
+  ## above 9 the letter `mkDigit` writes (`a`-`f`, or `A`-`F` when `upper`).
+  ## Measured on Z3 alone (rlimit 20M): a 64-bit hex render against a literal
+  ## 2.7M (sat) to 3.9M (unsat), its negative refutation over 20M; against a
+  ## literal the walker does not put this term to the solver (`catLitCmp`),
+  ## so the term carries the other uses (a symbolic comparand, `find`).
+  let m = if negative: ite(v < mkInt(0), mkInt(0) - v, v) else: v
+  var ds: seq[Z3Int]
+  var sum = mkInt(0)
+  var pw = 1'u64
+  for j in 0 ..< maxDigits:
+    let d = mkIntVar(freshDegradeName("__fmtDigit"))
+    stripDecompConds.add d >= mkInt(0)
+    stripDecompConds.add d <= mkInt(radix - 1)
+    sum = sum + mkBigInt($pw) * d
+    ds.add d
+    if j < maxDigits - 1: pw = pw * uint64(radix)
+  stripDecompConds.add m == sum
+  proc digitChar(d: Z3Int): Z3String =
+    if radix <= 10: fromCode(mkInt(48) + d)
+    else: fromCode(ite(d < mkInt(10), mkInt(48) + d,
+                       mkInt(if upper: 55 else: 87) + d))
+  var texts = @[digitChar(ds[0])]
+  for k in 1 ..< maxDigits:
+    texts.add concat(digitChar(ds[k]), texts[k - 1])
+  var body = texts[maxDigits - 1]
+  var bound = pw
+  for k in countdown(maxDigits - 2, 0):
+    body = ite(m < mkBigInt($bound), texts[k], body)
+    bound = bound div uint64(radix)
+  if negative: concat(ite(v < mkInt(0), mkString("-"), mkString("")), body)
+  else: body
+
 proc decimalDigits(v: Z3Int; negative: bool; maxDigits: int): Z3String =
   ## RFC-0016 PRC-STRLIB-e (W-41e). The decimal text of `v`: `-` when `v` is
   ## below 0 (`negative`: it may be) and the digits of its magnitude `m`, for
@@ -844,44 +880,110 @@ proc decimalDigits(v: Z3Int; negative: bool; maxDigits: int): Z3String =
   ## equality outran `seqQueryRLimit` (two int8 fields: `sxUnknown` after 120
   ## s; two int8 fields now decide in 5 s). Exact for every `v` with `|v|`
   ## below `10^maxDigits`.
-  let m = if negative: ite(v < mkInt(0), mkInt(0) - v, v) else: v
-  var ds: seq[Z3Int]
-  var sum = mkInt(0)
-  var pw = 1
-  for j in 0 ..< maxDigits:
-    let d = mkIntVar(freshDegradeName("__fmtDigit"))
-    stripDecompConds.add d >= mkInt(0)
-    stripDecompConds.add d <= mkInt(9)
-    sum = sum + mkInt(pw) * d
-    ds.add d
-    if j < maxDigits - 1: pw = pw * 10
-  stripDecompConds.add m == sum
-  var texts = @[fromCode(mkInt(48) + ds[0])]
-  for k in 1 ..< maxDigits:
-    texts.add concat(fromCode(mkInt(48) + ds[k]), texts[k - 1])
-  var body = texts[maxDigits - 1]
-  var bound = pw
-  for k in countdown(maxDigits - 2, 0):
-    body = ite(m < mkInt(bound), texts[k], body)
-    bound = bound div 10
-  if negative: concat(ite(v < mkInt(0), mkString("-"), mkString("")), body)
-  else: body
+  radixDigits(v, negative, maxDigits, 10, false)
 
-proc magnitudeDigits(width: int; signed: bool): int =
-  ## The decimal digits of the largest magnitude of a `width`-bit value.
+proc magnitudeDigits(width: int; signed: bool; radix = 10): int =
+  ## The digits, in `radix`, of the largest magnitude of a `width`-bit value.
   var mx = if signed: 1'u64 shl (width - 1)
            elif width == 64: high(uint64) else: (1'u64 shl width) - 1
   result = 1
-  while mx >= 10'u64:
-    mx = mx div 10'u64
+  while mx >= uint64(radix):
+    mx = mx div uint64(radix)
     inc result
 
-proc lowerIntToStr(operand: SymVal): SymVal =
+proc bitRadixDigits(m: Z3AnyAst; width, radix: int; upper: bool): Z3String =
+  ## RFC-0016 PRC-STRLIB-f (W-41f). The digits of the `width`-bit magnitude `m`
+  ## in radix 2, 8 or 16: each digit one bit group of `m` (an extract), its
+  ## character `str.from_code`, the text the `ite` on `m < radix^k` over the
+  ## suffixes of the digit string. A term of `m` alone: no fresh variable and
+  ## no fact on the path (`radixDigits` adds a sum over digit variables to
+  ## every path that renders, 16 of them for a 64-bit hex: its refutations
+  ## ran out `seqQueryRLimit` on the facts alone, though a comparison with a
+  ## literal never reads the term, `catLitCmp`).
+  let ctx = m.ctx
+  let bits = case radix
+    of 2: 1
+    of 8: 3
+    else: 4
+  let nd = magnitudeDigits(width, false, radix)
+  var texts: seq[Z3String]
+  for j in 0 ..< nd:
+    let hi = min(bits * j + bits - 1, width - 1)
+    let ex = ctx.checkErr Z3_mk_extract(ctx.raw, cuint(hi), cuint(bits * j),
+                                        m.raw)
+    let d = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, ex, false))
+    let ch =
+      if radix <= 10: fromCode(mkInt(48) + d)
+      else: fromCode(ite(d < mkInt(10), mkInt(48) + d,
+                         mkInt(if upper: 55 else: 87) + d))
+    texts.add(if j == 0: ch else: concat(ch, texts[j - 1]))
+  # All `nd` digits (leading zeros), cut to the magnitude's own count: a flat
+  # term, not an `ite` chain over the suffixes (two of those in one text
+  # outran `walkRLimit` in the rewriter alone).
+  let bvSort = ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(width))
+  var bound = 1'u64
+  for _ in 0 ..< nd - 1: bound = bound * uint64(radix)
+  var count = mkInt(nd)
+  for k in countdown(nd - 1, 1):
+    let lt = wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_bvult(ctx.raw, m.raw,
+      ctx.checkErr Z3_mk_numeral(ctx.raw, cstring($bound), bvSort)))
+    count = ite(lt, mkInt(k), count)
+    bound = bound div uint64(radix)
+  substr(texts[nd - 1], mkInt(nd) - count, count)
+
+proc bvMagnitude(bv: SymVal): SymVal =
+  ## RFC-0016 PRC-STRLIB-f. `|bv|` as an UNSIGNED bit-vector of `bv`'s width
+  ## (`-low` is `2^(w-1)`, as `formatInt`'s `uint64(not n) + 1`); an unsigned
+  ## `bv` is itself.
+  if not bv.signed: return bv
+  template mag(f: untyped; W: static int): untyped =
+    let zero = mkBitVec[W](0)
+    ite(bvslt(bv.f, zero), -bv.f, bv.f)
+  case bv.kind
+  of svBV8: SymVal(kind: svBV8, bv8: mag(bv8, 8), signed: false)
+  of svBV16: SymVal(kind: svBV16, bv16: mag(bv16, 16), signed: false)
+  of svBV32: SymVal(kind: svBV32, bv32: mag(bv32, 32), signed: false)
+  of svBV64: SymVal(kind: svBV64, bv64: mag(bv64, 64), signed: false)
+  else: bv
+
+proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
   ## `$n` of an int-typed `operand`: the walker's `iekIntToStr` term, and the
   ## rendering registered for `strLenOf`, `renderCmp` and `strByteAt`.
   ## Private (the module's one entry is `lowerStrArm`): the proofs
   ## (`tsymex_0016_int74_renderslice`, `tsymex_0016_int57_orderproof`) reach
   ## it as the walker does, through an `iekIntToStr` over a bound variable.
+  ## RFC-0016 PRC-STRLIB-f (W-41f): `strOp` `$mag:<radix>:<typ>` is `fmt`'s
+  ## `formatInt` digit loop: the digits of `|n|` in `radix` (2, 8, 10, 16),
+  ## no sign, `typ` `X` upper-case; the rendering registered as the unsigned
+  ## magnitude in that radix.
+  if strOp.startsWith("$mag:"):
+    let f = strOp.split(':')
+    let radix = parseInt(f[1])
+    let upper = f[2] == "X"
+    var bv = operand
+    if bv.kind == svDistinct: bv = ejectBase(bv)
+    if bv.kind == svInt:
+      let back = bvOfInt(bv)
+      if back.isSome: bv = back.get
+    if bv.kind in {svBV8, svBV16, svBV32, svBV64}:
+      let m = bvMagnitude(bv)
+      let width = bvKindWidth(m.kind)
+      let mv = toZ3Int(m)
+      let mAst = wrap[Z3AnyAst](mv.ctx, rawAnyAstOf(m))
+      let rendered =
+        if radix == 10 and m.kind in {svBV32, svBV64}: toStr(mv)
+        elif radix != 10: bitRadixDigits(mAst, width, radix, upper)
+        else: radixDigits(mv, false, magnitudeDigits(width, false, radix),
+                          radix, upper)
+      registerIntRender(rendered, mAst, width, false, radix, upper)
+      return SymVal(kind: svString, str: rendered, strBuf: sbOwned)
+    # an Int with no bit-vector behind it: a Nim int, so 64 bits of magnitude
+    let v = toZ3Int(operand)
+    let mv = ite(v < mkInt(0), mkInt(0) - v, v)
+    let rendered =
+      if radix == 10: toStr(mv)
+      else: radixDigits(mv, false, magnitudeDigits(64, true, radix), radix, upper)
+    return SymVal(kind: svString, str: rendered, strBuf: sbOwned)
   # Phase 15 S10a. `$n` (system.`$` on an int) → Z3 `(str.from-int n)`
   # (`Z3_mk_int_to_str`), exposed by nim-z3 as `toStr` on `Z3Int`. Result is a
   # decimal-string svString. (Z3's `int.to.str` is the empty string for a
@@ -1004,7 +1106,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # equals the Nim byte length, so this is exact.
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrLen")
-    if e.strOp == "runeLen":
+    if e.strOp == "runeLen" or e.strOp.startsWith("runeCut:"):
       # RFC-0016 PRC-STRLIB-d (W-41d). The rune count `strformat.alignString`
       # pads by (`validateUtf8 == -1`: `runeLen`, else `len`): the byte
       # length where every byte is ASCII. A string with a byte above 0x7f is
@@ -1023,6 +1125,20 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       let fresh = mkIntVar(freshDegradeName("__fmtRuneLen"))
       stripDecompConds.add fresh >= mkInt(0)
       stripDecompConds.add fresh <= byteLen
+      if e.strOp.startsWith("runeCut:"):
+        # RFC-0016 PRC-STRLIB-f (W-41f). `formatValue` of a string with a
+        # precision `p` keeps the first `p` RUNES (`runeOffset`) when `p` is
+        # below the rune count: the BYTE count it keeps, `min(p, len)` where
+        # every byte is ASCII. Where a byte is above 0x7f the count is the
+        # fresh one in [min(p, len), len] (a prefix, or all of it), so the
+        # tainted path holds every text the real cut can give and the taint is not lost to
+        # an equality the byte cut would have refuted.
+        let p = parseInt(e.strOp["runeCut:".len .. ^1])
+        let kept = ite(mkInt(p) < byteLen, mkInt(p), byteLen)
+        # a rune is at least one byte (`runeOffset` steps over at least one
+        # per rune), so `p` runes are at least `min(p, len)` bytes
+        stripDecompConds.add fresh >= kept
+        return SymVal(kind: svInt, zi: ite(nonAscii, fresh, kept))
       return SymVal(kind: svInt, zi: ite(nonAscii, fresh, byteLen))
     SymVal(kind: svInt, zi: strLenOf(recv.str))   # RFC-0016 INT-57
   of iekStrAt:
@@ -1618,7 +1734,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     SymVal(kind: svString, str: concat(lStr, needleAsStr(r, "iekStrConcat")),
            strBuf: sbOwned)
   of iekIntToStr:
-    lowerIntToStr(lowerStrOperand(env, e.strArgs[0]))
+    lowerIntToStr(lowerStrOperand(env, e.strArgs[0]), e.strOp)
   of iekStrToInt:
     # Phase 15 S10a + S10b. `parseInt(s)` — both the DIGITS-PATH (S10a) and the
     # RAISES-PATH (S10b, now that E1–E6 shipped the exception walker).

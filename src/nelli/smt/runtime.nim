@@ -1857,6 +1857,22 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       let newLen = toZ3Int(lenSV0)
       let oldLen = len(baseSV.str)
       let grows = newLen > oldLen
+      # RFC-0016 PRC-STRLIB-f (W-41f). A literal cut to a numeral length
+      # inside it (`newStringOfCap`'s `""` at 0, which every `fmt` text
+      # starts from) is the literal prefix itself: one path, no leaf. With
+      # the leaf, a `fmt` text was a concatenation that began at a fresh
+      # string, and `catLitCmp` could not read it against a literal (the
+      # leaf's value is a fact of the path, not a term).
+      if literalLen(baseSV.str) >= 0 and
+         smallNumeral(newLen.ctx, newLen.raw).isSome:
+        let n = smallNumeral(newLen.ctx, newLen.raw).get
+        if n >= 0 and n <= literalLen(baseSV.str):
+          let cut = simplify(substr(baseSV.str, mkInt(0), newLen))
+          if literalLen(cut) >= 0:
+            env2[stmt.slRetName] = SymVal(kind: svString, str: cut,
+                                          strBuf: sbOwned)
+            survivors.add forkPath(p, p.pc, env2)
+            continue
       # Two paths, the shrink (or no change) and the grow, so each binds a
       # plain term (a `str.at` over an `ite` of strings ran Z3 out of
       # `seqQueryRLimit`). The grow appends a fresh pad of the added

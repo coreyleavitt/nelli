@@ -376,14 +376,12 @@ const explicitRows: seq[StdlibRow] = @[
   # from `$n`, `substr` and `&`, not walked from `formatInt`.
   neverFacet("strformat.formatValue/specifier",
     "a format specifier the `fmt`/`&` lowering does not read: a width above " &
-    "64, a precision of a string, a radix other than 10 of an integer (`x`, " &
-    "`X`, `o`, `b`, `#`: the digits as bit-vector extracts end `sxUnknown` " &
-    "at `seqQueryRLimit`, 40 to 80 s on `int` and `int32`), a float or any " &
-    "value that is not an integer, a string, a bool or an enum " &
-    "(`formatFloat`'s decimal conversion is not walked). An integer's " &
-    "width, alignment, fill, sign and zero pad, and the width and " &
-    "alignment of a string, a bool or an enum, are exact (PRC-STRLIB-d and " &
-    "-e)", nrTheory),
+    "64 (the pad is a prefix of a literal that wide), a float or any value " &
+    "that is not an integer, a string, a bool or an enum (`formatFloat` is " &
+    "`formatBiggestFloat`'s `sprintf` digits, not walked). An integer's " &
+    "width, alignment, fill, sign, zero pad and radix (`d`, `x`, `X`, `o`, " &
+    "`b`, `#`), and the width, alignment and precision of a string, a bool " &
+    "or an enum, are exact (PRC-STRLIB-d, -e and -f)", nrTheory),
   neverFacet("strformat.alignString/nonAscii",
     "`alignString` pads a string by its rune count, which is its byte " &
     "length where every byte is ASCII; a byte above 0x7f makes the count " &

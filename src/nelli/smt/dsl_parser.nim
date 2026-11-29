@@ -10917,12 +10917,23 @@ proc parseFormatValue(n: NimNode; recvName: string;
     # strformat.nim:595 `formatValue` of a string: `alignString` of the value
     if spec.typ notin {'s', '\0'}:
       return decline("type `" & $spec.typ & "` of a string")
-    if spec.precision != -1:
-      return decline("a precision of a string")
-    let sv = freshSynth(ctx, "fmtStr")
+    var sv = freshSynth(ctx, "fmtStr")
     preamble.add mkLet(sv, strTy,
       if viaDollar: parseToStr(opnd, n, preamble, ctx)
       else: parseExpr(opnd, preamble, ctx))
+    if spec.precision != -1:
+      # RFC-0016 PRC-STRLIB-f (W-41f). strformat.nim:606: a precision below
+      # the rune count cuts the value to that many RUNES (`setLen` at
+      # `runeOffset`); where every byte is ASCII a rune is a byte, so the
+      # cut is `substr(value, 0, precision - 1)` under the same rune count
+      # the alignment reads (strOp "runeLen": a byte above 0x7f taints the
+      # path, so the cut there is never a definite verdict).
+      let cut = freshSynth(ctx, "fmtCut")
+      let kept = mkStrOp(iekStrLen, "runeCut:" & $spec.precision, @[mkVar(sv)])
+      preamble.add mkLet(cut, strTy,
+        mkStrOp(iekStrSubstr, "substr",
+                @[mkVar(sv), mkIntLit(0), mkBinop(bSub, kept, mkIntLit(1))]))
+      sv = cut
     if w == 0:
       return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
                                         @[mkVar(recvName), mkVar(sv)]))
@@ -10941,38 +10952,46 @@ proc parseFormatValue(n: NimNode; recvName: string;
                                   ntyInt64, ntyUInt, ntyUInt8, ntyUInt16,
                                   ntyUInt32, ntyUInt64} and
      not isRuneTyped(opnd):
-    # strformat.nim:427 `formatInt` of radix 10: `$n` and the layout. A
-    # radix of 2, 8 or 16 (`b`, `o`, `x`, `X`) declines: its digits as
-    # bit-vector extracts end `sxUnknown` at `seqQueryRLimit` (W-41f).
-    if spec.typ notin {'d', '\0'}:
-      return decline("type `" & $spec.typ & "` of an integer (not radix 10)")
+    # strformat.nim:370 `formatInt`: the digits of the magnitude in the
+    # specifier's radix (`toRadix`: `d` 10, `x`/`X` 16, `o` 8, `b` 2) and the
+    # layout. RFC-0016 PRC-STRLIB-f (W-41f): the digits are one rendering of
+    # `|n|` (`iekIntToStr` "$mag:<radix>:<typ>", registered as the unsigned
+    # magnitude in that radix), so a comparison with a literal is a formula
+    # over `n` (`catLitCmp`), whatever the radix; `#` prefixes `0x` (for `x`
+    # AND `X`), `0b` or `0o` after the sign and before the zero pad.
+    let radix = case spec.typ
+      of 'd', '\0': 10
+      of 'x', 'X': 16
+      of 'o': 8
+      of 'b': 2
+      else: 0
+    if radix == 0:
+      return decline("type `" & $spec.typ & "` of an integer")
+    let xx = if not spec.alternateForm: ""
+             else: (case spec.typ
+                    of 'x', 'X': "0x"
+                    of 'b': "0b"
+                    of 'o': "0o"
+                    else: "")
     let signed = tk in {ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64}
     let v = freshSynth(ctx, "fmtInt")
     preamble.add mkLet(v, cls, parseExpr(opnd, preamble, ctx))
-    let txt = freshSynth(ctx, "fmtDec")
-    preamble.add mkLet(txt, strTy, mkStrOp(iekIntToStr, "$", @[mkVar(v)]))
+    let digits = freshSynth(ctx, "fmtDigits")
+    preamble.add mkLet(digits, strTy,
+      mkStrOp(iekIntToStr, "$mag:" & $radix & ":" & $spec.typ, @[mkVar(v)]))
     let r = freshSynth(ctx, "fmtLaid")
     proc laid(negative: bool): IRStmt =
       ## `result` of `formatInt` before its alignment, for a sign known here
       var stmts: seq[IRStmt]
-      let digits = freshSynth(ctx, "fmtDigits")
-      let txtLen = mkStrOp(iekStrLen, "len", @[mkVar(txt)])
-      var dLen: IRExpr = txtLen
-      if negative:
-        stmts.add mkLet(digits, strTy,
-                        mkStrOp(iekStrSubstr, "substr",
-                                @[mkVar(txt), mkIntLit(1)]))
-        dLen = mkBinop(bSub, txtLen, mkIntLit(1))
-      else:
-        stmts.add mkLet(digits, strTy, mkVar(txt))
+      let dLen = mkStrOp(iekStrLen, "len", @[mkVar(digits)])
       let hasSign = negative or spec.sign != '-'
       let prefix =
-        if negative: "-"
-        elif spec.sign != '-': $spec.sign
-        else: ""
+        (if negative: "-"
+         elif spec.sign != '-': $spec.sign
+         else: "") & xx
       var body: IRExpr = mkVar(digits)
       if spec.padWithZero and w > 0:
-        let fillN = mkBinop(bSub, mkBinop(bSub, mkIntLit(w), dLen),
+        let fillN = mkBinop(bSub, mkBinop(bSub, mkIntLit(w - xx.len), dLen),
                             mkIntLit(if hasSign: 1 else: 0))
         body = mkStrOp(iekStrConcat, "&", @[fmtRepeat('0', w, fillN), body])
       stmts.add mkLet(r, strTy,

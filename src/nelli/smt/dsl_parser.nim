@@ -11884,7 +11884,8 @@ proc seqViewPeer(n: NimNode; i: int; lv: NimNode;
   ## move the index (the location is fixed where the actual stands).
   if lv.kind != nnkBracketExpr or lv.len != 2 or heapSteps.len > 0: return
   let base = lv[0]
-  if classifyType(base).ty.kind != itSeq: return
+  # RFC-0016 W-42: a char of a string is a view of it as an element is of a seq.
+  if classifyType(base).ty.kind notin {itSeq, itString}: return
   for j in 1 ..< n.len:
     if not plainActual(n[j]): return
   var found = 0

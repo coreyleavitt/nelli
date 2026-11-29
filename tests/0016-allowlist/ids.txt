@@ -18,7 +18,6 @@ INT-42	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precisi
 INT-43	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 AUD-05	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 W-27	K2a	no cell or pin names it yet; the row's home names this slice
-W-42	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 W-62	K5b	no cell or pin names it yet; the row's home names this slice
 HRV-11	W4-z	no cell or pin names it yet: a harvested gap with no decline kind to name (W-48 closed on naming it); it closes on a probe or a slice of the Wave 4 precision rows, or W4-z
 HRV-13	W4-z	no cell or pin names it yet: a harvested gap with no decline kind to name (W-48 closed on naming it); it closes on a probe or a slice of the Wave 4 precision rows, or W4-z

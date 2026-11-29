@@ -2360,10 +2360,11 @@ cells = []
 id = "W-42"
 table = "5.9"
 title = "`string` element view beside the whole `vs(s[0], s)` (B-03)"
-state = "open"
-note = ""
+state = "closed"
+note = ": done (2026-11-28, PRC-STRVIEW): a `var char` of a string beside the string is one memory with it (`syncAddrCells`' string arm); a resize of the string while the char is held declines by name"
 home = "Wave 4"
 cells = []
+pins = ["tsymex_0016_prc_strview", "tsymex_0016_prc_heapb"]
 
 [[row]]
 id = "W-44"

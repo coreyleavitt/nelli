@@ -687,6 +687,57 @@ proc lowerIntToStr(operand: SymVal): SymVal =
                       bvKindWidth(bv.kind), bv.signed)
   SymVal(kind: svString, str: rendered)
 
+proc strSetAtValue*(s: Z3String; i: Z3Int; cv: SymVal): SymVal =
+  ## RFC-0005 S8ca; RFC-0016 W-42. `s` with the byte at `i` replaced by `cv`:
+  ## the term `iekStrSetAt` lowers to, without its bounds sink (a caller that
+  ## has read `s[i]` already forked the IndexDefect).
+  let lenFold = simplify(len(s))
+  if getAstKind(lenFold) == akNumeral:
+    # A string of known length (at most `strSetAtUnroll`): one splice per
+    # position, chosen by `i` (`ite`), each at constant offsets. The
+    # splice at a symbolic `i` took Z3 minutes to refute an UNSAT query
+    # (`s[k] = 'z'` then `s[k] != 'z'`: 110-350 s each, measured, and as
+    # long through `seq.mapi`); the unrolled form decides it at once.
+    var n = -1
+    try: n = parseInt(getNumeralString(lenFold))
+    except CatchableError: n = -1
+    if n >= 0 and n <= strSetAtUnroll:
+      let ctx = requireCurrentContext()
+      let c = needleAsStr(cv, "iekStrSetAt")
+      var acc = s
+      for j in countdown(n - 1, 0):
+        let w = concat(concat(substr(s, mkInt(0), mkInt(j)), c),
+                       substr(s, mkInt(j + 1), mkInt(n - j - 1)))
+        let pick = i == mkInt(j)
+        acc = wrap[Z3String](ctx, checkedIte(ctx, pick.raw, w.raw, acc.raw))
+      return SymVal(kind: svString, strBuf: sbOwned, str: acc)
+  if cv.kind == svBV8:
+    # `seq.mapi` over `s`: char `j` is `c` where `j == i`, else `s`'s
+    # (quantifier-free, as `iekStrFromChars`).
+    let ctx = requireCurrentContext()
+    inc strCharsCounter
+    let jVar = mkIntVar("__strset_j" & $strCharsCounter)
+    let xVar = mkCharVar("__strset_x" & $strCharsCounter)
+    let wide = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_zero_ext(ctx.raw,
+      uint32(UnicodeCharWidth - 8), cv.bv8.raw))
+    let ch = wrap[Z3AnyAst](ctx,
+      ctx.checkErr Z3_mk_char_from_bv(ctx.raw, wide.raw))
+    let hit = jVar == i
+    let body = wrap[Z3AnyAst](ctx, checkedIte(ctx, hit.raw, ch.raw,
+                                               xVar.raw))
+    var apps = [ctx.checkErr Z3_to_app(ctx.raw, jVar.raw),
+                ctx.checkErr Z3_to_app(ctx.raw, xVar.raw)]
+    let lam = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw,
+      2'u32, cast[ptr UncheckedArray[RawZ3App]](addr apps[0]), body.raw))
+    let zero = mkInt(0)
+    return SymVal(kind: svString, strBuf: sbOwned,
+           str: wrap[Z3String](ctx, ctx.checkErr Z3_mk_seq_mapi(ctx.raw,
+                                     lam.raw, zero.raw, s.raw)))
+  let c = needleAsStr(cv, "iekStrSetAt")
+  SymVal(kind: svString, strBuf: sbOwned,
+         str: concat(concat(substr(s, mkInt(0), i), c),
+                     substr(s, i + mkInt(1), len(s) - i - mkInt(1))))
+
 proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
   ## Stage 7 (CR-7) Cluster S extraction. Called from `lower`'s case arm for
   ## `iekStrLit` and `StrOpKinds`. Params: `env` and `e` are the same as
@@ -1595,52 +1646,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # has no read before it (`dottedFieldMutate`); after one, it is false.
     let oob = not (i >= mkInt(0) and i < len(s))
     lowerHooks.depositStrIndexOob(oob)
-    let lenFold = simplify(len(s))
-    if getAstKind(lenFold) == akNumeral:
-      # A string of known length (at most `strSetAtUnroll`): one splice per
-      # position, chosen by `i` (`ite`), each at constant offsets. The
-      # splice at a symbolic `i` took Z3 minutes to refute an UNSAT query
-      # (`s[k] = 'z'` then `s[k] != 'z'`: 110-350 s each, measured, and as
-      # long through `seq.mapi`); the unrolled form decides it at once.
-      var n = -1
-      try: n = parseInt(getNumeralString(lenFold))
-      except CatchableError: n = -1
-      if n >= 0 and n <= strSetAtUnroll:
-        let ctx = requireCurrentContext()
-        let c = needleAsStr(cv, "iekStrSetAt")
-        var acc = s
-        for j in countdown(n - 1, 0):
-          let w = concat(concat(substr(s, mkInt(0), mkInt(j)), c),
-                         substr(s, mkInt(j + 1), mkInt(n - j - 1)))
-          let pick = i == mkInt(j)
-          acc = wrap[Z3String](ctx, checkedIte(ctx, pick.raw, w.raw, acc.raw))
-        return SymVal(kind: svString, strBuf: sbOwned, str: acc)
-    if cv.kind == svBV8:
-      # `seq.mapi` over `s`: char `j` is `c` where `j == i`, else `s`'s
-      # (quantifier-free, as `iekStrFromChars`).
-      let ctx = requireCurrentContext()
-      inc strCharsCounter
-      let jVar = mkIntVar("__strset_j" & $strCharsCounter)
-      let xVar = mkCharVar("__strset_x" & $strCharsCounter)
-      let wide = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_zero_ext(ctx.raw,
-        uint32(UnicodeCharWidth - 8), cv.bv8.raw))
-      let ch = wrap[Z3AnyAst](ctx,
-        ctx.checkErr Z3_mk_char_from_bv(ctx.raw, wide.raw))
-      let hit = jVar == i
-      let body = wrap[Z3AnyAst](ctx, checkedIte(ctx, hit.raw, ch.raw,
-                                                 xVar.raw))
-      var apps = [ctx.checkErr Z3_to_app(ctx.raw, jVar.raw),
-                  ctx.checkErr Z3_to_app(ctx.raw, xVar.raw)]
-      let lam = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw,
-        2'u32, cast[ptr UncheckedArray[RawZ3App]](addr apps[0]), body.raw))
-      let zero = mkInt(0)
-      return SymVal(kind: svString, strBuf: sbOwned,
-             str: wrap[Z3String](ctx, ctx.checkErr Z3_mk_seq_mapi(ctx.raw,
-                                       lam.raw, zero.raw, s.raw)))
-    let c = needleAsStr(cv, "iekStrSetAt")
-    SymVal(kind: svString, strBuf: sbOwned,
-           str: concat(concat(substr(s, mkInt(0), i), c),
-                       substr(s, i + mkInt(1), len(s) - i - mkInt(1))))
+    return strSetAtValue(s, i, cv)
   of iekStrChars:
     # RFC-0005 S8ca. The `openArray[char]` view of a string: `s.len` chars,
     # element `i` the byte `s[i]` (as `iekStrAt` reads it), a lambda over

@@ -6,7 +6,7 @@
 ## heap identity.
 ## W-45: `of` on a value object is the compiler's test of the value's tag.
 ## W-46: a set by value is a copy of its bits, whatever its size.
-## W-42: an element view beside its whole stays a named decline.
+## W-42: a char view beside its string is decided (`tsymex_0016_prc_strview`).
 import std/[unittest, strutils, tables]
 import nelli
 import nelli/symex
@@ -204,11 +204,14 @@ proc tp(t: Table[int, Cell]; k: int) =
 proc vs(c: var char; s: string) =
   c = 'z'
   if s[0] == 'z': symexTarget("hit")
+proc mkS(): string =   # an owned string: a literal's bytes are read-only natively
+  result = newStringOfCap(8)
+  result.add "abc"
 proc w1(k: int) =
-  var s = "abc"
+  var s = mkS()
   vs(s[0], s)
 proc w2(k: int) =
-  var s = "abc"
+  var s = mkS()
   if k == 1: vs(s[0], s)
 
 suite "PRC-HEAPB":
@@ -259,6 +262,6 @@ suite "PRC-HEAPB":
     let r = symexFind(tp, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxUnknown
-  test "W-42: an element view beside its whole declines by name":
-    pinDecline(w1, strCell, feUnsupportedOp, needle = "share its memory")
-    pinDecline(w2, strCell, feUnsupportedOp, needle = "share its memory")
+  test "W-42: a char view beside its string is decided (PRC-STRVIEW)":
+    check pinFind(w1, tLabel("hit")).status == sxSat
+    check pinFind(w2, tLabel("hit")).status == sxSat

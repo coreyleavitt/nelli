@@ -2037,8 +2037,14 @@ const renderAsChoicesVersion* = "12"
 ##   descendants, and `of` reads it (W-45b). A program without such a test
 ##   keeps its terms and key bytes; a gated one's canonical form carries the
 ##   hidden fields.
+## - RFC-0016 PRC-STRVIEW (548->553): `f(s[i], s)` with `s` a string: the
+##   `var char` formal and the string are one memory, as a seq's element and
+##   its seq are. A write through the char is seen as `s[i]` and a write of
+##   `s[i]` through the char; a resize or whole assignment of the string while
+##   the char is held declines by name (W-42). The shape declined before. No
+##   key bytes change.
 
-const symexWalkerVersion* = "548"
+const symexWalkerVersion* = "553"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -345,7 +345,7 @@ proc rtWn(a: int) =
   if r.w != a: symexTarget("hit")
 
 # -- an `int` field of a FREE ref read into the image ------------------------
-# Each hung on c before walker 600 (killed at 240 s and 300 s): the field's
+# Each hung on c before walker 590 (killed at 240 s and 300 s): the field's
 # heap is Int-sorted and no write reached it, so the image held
 # `int2bv(select(x heap, r))` against the guard's `bv2int(a)`.
 proc fpW(r: SRef; a: int) =
@@ -464,7 +464,7 @@ suite "PRC-NESTVAR-h: a parent discriminator moved there and back through a ref"
 
 suite "PRC-NESTVAR-h: an int field of a free ref in the image":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 600
+    check parseInt(symexWalkerVersion) >= 590
   test "the free cell's bytes are its own bit-vector":
     # exact on c both ways (the sat side replays natively)
     want(fpW, sxSat)

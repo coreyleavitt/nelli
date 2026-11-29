@@ -1702,7 +1702,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## for its sign is -1, 0 or 1; the `mergeAlt` frame is not charged.
     ## RFC-0016 PRC-15c (595->596): the witness sets the entry value of a
     ## `ref`/`ptr` global (replay and native judge). No key bytes change.
-    check symexWalkerVersion == "596"
+    ## RFC-0016 PRC-15d (596->610): a `ref`/`ptr` `let` global initialised by
+    ## `nil` holds nil. Its key bytes change (`gl=` carries the nil), no
+    ## other program's do.
+    check symexWalkerVersion == "610"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -2413,7 +2413,9 @@ const renderAsChoicesVersion* = "12"
 ##   nil or a cell, PRC-15b) rides in the heap snapshot beside the parameters (`entryGlobalParamName`), the replay child assigns each
 ##   global it renders before the property runs, and the native judge (`pinFind`) does the same (`SymexResult.entryApply`). A hit through
 ##   it is then a trusted `sxSat` where the compiled program takes it; an `sxUnsat` is unchanged.
-const symexWalkerVersion* = "596"
+## - RFC-0016 PRC-15d (596->610): a `let` `ref`/`ptr` global initialised by `nil` holds nil (`IRGlobal.init`, as a literal scalar `let` holds its
+##   literal), so a hit that needs it non-nil is `sxUnsat` where it was an untrusted candidate. A `var` and a computed `let` stay free.
+const symexWalkerVersion* = "610"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

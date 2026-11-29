@@ -31211,7 +31211,8 @@ proc collectGlobals(ctx: ParseCtx): seq[IRGlobal] =
   ## the walk then reads that literal. A `var` may hold anything by the
   ## time the property runs -- other code, an earlier test, may have
   ## assigned it -- so its entry value is free (the walker's
-  ## `entryValueOf`), as is a `let` whose initialiser is computed.
+  ## `entryValueOf`), as is a `let` whose initialiser is computed. A
+  ## `ref`/`ptr` `let` initialised by `nil` holds nil (PRC-15d).
   for g in seenModuleGlobals():
     let ty = classifyType(g.getTypeInst).ty
     var init: IRExpr = nil
@@ -31223,6 +31224,18 @@ proc collectGlobals(ctx: ParseCtx): seq[IRGlobal] =
         var pre: seq[IRStmt]
         let ir = parseExpr(impl[^1], pre, ctx)
         if pre.len == 0: init = ir
+    elif g.symKind == nskLet and ty.kind in {itRef, itPtr}:
+      # RFC-0016 PRC-15d. `let g: ref P = nil` holds nil whenever the
+      # property runs, as a literal scalar `let` holds its literal. A `var`
+      # (any initialiser) and a computed `let` (`new(P)`) stay free.
+      # (A `nnkNilLit` node compares equal to `nil` in the macro VM, so the
+      # literal is found by kind, never by `!= nil`.)
+      let impl = g.getImpl
+      if impl.kind == nnkIdentDefs and impl.len >= 3:
+        var v = impl[^1]
+        while v.kind in {nnkHiddenStdConv, nnkConv} and v.len == 2:
+          v = v[1]
+        if v.kind == nnkNilLit: init = mkNil(ty)
     result.add mkIRGlobal(globalIRName(g), ty, g.symKind == nskVar, init)
 
 proc emitGlobals(gs: seq[IRGlobal]): NimNode =

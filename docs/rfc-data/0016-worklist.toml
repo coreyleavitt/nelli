@@ -982,13 +982,24 @@ pins = ["tsymex_0016_prc15c_globalentry", "tsymex_0016_prc15b_refglobal", "tsyme
 [[row]]
 id = "PRC-15d"
 table = "5.2c"
-title = "A `let` ref/ptr global initialised by `nil` or `new(T)` is not read as its entry value, so a hit its initialiser rules out is an untrusted candidate"
-state = "open"
-note = "open: split from PRC-15c (walker 596). `IRGlobal.init` is set for a literal only, so `not g.isNil` of `let g: ref P = nil` is an untrusted `sxSat` (`feGlobalHavoc`) instead of `sxUnsat`, and `g.isNil` of a `let g = new(P)` likewise. Reading a nil or a `new(P)` initialiser exactly would decide both. A `var` of a shape the witness cannot render faithfully, or a global the witness does not reach (cyclic cells, a `ptr` to stack memory), keeps the `feGlobalHavoc` taint."
+title = "A `let` ref/ptr global initialised by `nil` is not read as its entry value, so a hit its initialiser rules out is an untrusted candidate"
+state = "closed"
+note = "closed on `wip/w5-prc15d` (walker 610). Semantics follow the scalar-global convention (`IRGlobal.init`): only an immutable `let` initialised by a literal holds a value the property can rely on; a `var` may have been written by other code, so its entry value is free whatever its initialiser, and the PRC-15c witness path is the right one for it (`var g: ref P = nil` / `= new(P)` hit trusted `sxSat` through a set cell or nil). `nil` is a literal, so `collectGlobals` now gives a `let` `ref`/`ptr` global initialised by `nil` `init = mkNil(ty)`: `not g.isNil` is `sxUnsat` (was an untrusted `feGlobalHavoc` candidate, replay-refuted), `g.isNil` stays `sxSat`. (b) the cyclic cell `r3` is a definite trusted `sxSat` (`gNest.next == gNest and gNest.v == 9`), and a contradiction over it (`gNest.next.v == 8`) is `sxUnsat`. (c) a `ptr` to stack memory (`addr loc`, a read, a write seen through `loc`) is exact: `sxSat` trusted and `sxUnsat` twins. `let g = new(P)` is computed (one value per run, unknown), so it stays free and a named decline: opened as PRC-15e."
 source = "PRC-15c"
-evidence = "`tests/tsymex_0016_prc15b_refglobal.nim` `l2`, `l4` (`feGlobalHavoc`, untrusted)"
+evidence = "`tests/tsymex_0016_prc15d_globalinit.nim` (c, cpp): sat and never-unsat twins for `let` nil (ref and ptr), `var` with a nil/new/ptr initialiser, the cyclic cell and the stack ptr; `tsymex_0016_prc15b_refglobal` `l2` moved from `feGlobalHavoc` untrusted to `sxUnsat`"
 cells = []
-pins = ["tsymex_0016_prc15b_refglobal"]
+pins = ["tsymex_0016_prc15d_globalinit", "tsymex_0016_prc15b_refglobal"]
+
+[[row]]
+id = "PRC-15e"
+table = "5.2c"
+title = "A `let` ref global initialised by `new(T)` is free, so a hit its initialiser rules out (`g.isNil`) is an untrusted candidate"
+state = "open"
+note = "open: split from PRC-15d (walker 610). `let g = new(P)` is a computed initialiser (one value per run), so by the scalar-global convention its entry value is free, and the replay cannot set a `let`: `g.isNil` is `sxUnknown` `feGlobalHavoc` (+ `feReplayRefuted`), where the program can never hit. Deciding it needs a non-nil entry cell with free fields (the ref is immutable, its fields are not), which no initialiser model gives yet."
+source = "PRC-15d"
+evidence = "`tests/tsymex_0016_prc15d_globalinit.nim` `lw2`; `tests/tsymex_0016_prc15b_refglobal.nim` `l4` (`feGlobalHavoc`, untrusted)"
+cells = []
+pins = ["tsymex_0016_prc15d_globalinit", "tsymex_0016_prc15b_refglobal"]
 
 [[row]]
 id = "PRC-16"

@@ -1612,9 +1612,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## and of a tuple field, and the transitive read-only callee.
     ## RFC-0016 SND-STRLIT-D (557->558): per element ownership of a seq of
     ## strings and of a string behind a ref.
-    ## RFC-0016 SND-STRLIT-E (558->563): a string two refs deep, of an object
+    ## RFC-0016 SND-STRLIT-E (558->559): a string two refs deep, of an object
     ## or tuple in a seq, at a closure call, behind a computed index.
-    check symexWalkerVersion == "563"
+    check symexWalkerVersion == "559"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

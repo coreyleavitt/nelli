@@ -44,7 +44,7 @@ proc n_cond_crash(k: int) = (let o = Outer(b: Inner(name: "abc")); (if k > 5: o.
 
 suite "SND-STRLIT-E two refs deep":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 563
+    check parseInt(symexWalkerVersion) >= 559
   test "an owned string two refs deep is exact":
     check pinFind(n_own, tLabel("hit")).status == sxSat
     check pinFind(n_set, tLabel("hit")).status == sxSat

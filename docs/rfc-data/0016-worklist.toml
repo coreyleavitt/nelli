@@ -2472,11 +2472,12 @@ pins = ["tsymex_0016_k5b_cfg_mm_arc", "tsymex_0016_k5b_cfg_mm_atomicarc", "tsyme
 id = "W-52"
 table = "5.9"
 title = "shifts and `sizeof` as host facts; symbolic `low(int) div -1`"
-state = "open"
-note = ": K5b done for `sizeof` (the never cell `build:sizeof/host`); the shifts half has no cell yet"
+state = "closed"
+note = ": probed at walker 580, all three shapes were already exact and are now pinned natively on c and cpp (`tsymex_0016_w52_hostfacts`): the count of `shl`/`shr`/`ashr` is masked to the operand width (S8ac), literal and runtime alike; `sizeof` is the compiler's folded host size, and an unfoldable one declines `feUnsupportedOp`; symbolic `low(T) div -1` forks `OverflowDefect` checked, declines `ubSignedOverflow` unchecked at 32 and 64 bits and is defined at 8 and 16 bits. No walker change"
 slice = "K5b"
 home = "`div -1`: W1-d1a; `sizeof`: a `never(nrPlatform)` cell, K5b"
 cells = ["build:sizeof/host"]
+pins = ["tsymex_0016_w52_hostfacts", "tsymex_0016_k5b_refusals", "tsymex_0016_w1d1a_intminmod"]
 
 [[row]]
 id = "W-53"

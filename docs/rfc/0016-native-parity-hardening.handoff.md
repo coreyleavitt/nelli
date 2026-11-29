@@ -3624,3 +3624,13 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - `tsymex_0016_prc_iter`: the decline pin of `pClCall` became `pinExact`.
 - Open (W-40d): an iterator value that escapes (a proc argument, a field of a state machine object, a capture) needs a resumable state on the heap shared by caller and callee; an impure iterator needs its locals kept across calls. Neither fits the replay.
 - Traps: the `for` arm consumes `pendingReplay` at the A3 path, and the call site clears it after `parseStmt` so a for that declines early leaves none for the next; `replayScan` is `if`-chained, not a `case n.kind`, so it adds no census site.
+
+### 2026-11-29: W-52 closed by pins, no walker change
+
+W-52 was probed at walker 580 and every shape was already exact; the work was the missing native pins (`tests/tsymex_0016_w52_hostfacts.nim`, c and cpp green).
+
+- Shifts: the count of `shl`/`shr`/`ashr` is masked to the operand width (S8ac `shiftCountBV`), for a runtime and a literal count, at int, uint, int32, int8, uint8 operands and a uint8 count. `n >= 64` wraps, `n == -1` shifts by 63. Exact `sxSat` and `sxUnsat` (`n == 64` cannot make `x shl n == 0`), each judged natively.
+- `sizeof`: the compiler folds it to the host's literal before the walker sees it, so builtin, object, tuple, array, packed, variant, enum, seq, generic-instance and `sizeof(x)` are exact and trusted. A size the compiler cannot fold (`posix.Stat`) declines `feUnsupportedOp` by name (`magic:SizeOf`), pinned with `pinDecline`. Other targets stay refused by `build:sizeof/host` and the K5b admission.
+- Symbolic `low(T) div -1`: checks on, `sxRaised` `OverflowDefect` at 64, 32, 16 and 8 bits. Checks off: 64 and 32 bits decline `ubSignedOverflow` (undefined); 16 and 8 bits are an exact `sxSat` (C computes in int, the wrap is defined), judged natively.
+- No walker bump: nothing in `src/` changed, so no floor, CR2 or lineage edit. The test's floor is 580. The row is closed; no W-52b.
+- Not run: the arithmetic/overflow suites named in the brief (no source change). `tsymex_0016_k2a_census` shows only the known `scanGlobalAlias` site; `k5b_refusals` and `r6_n36` pass.

@@ -2109,6 +2109,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc_nestvar_b",
             # RFC-0016 PRC-NESTVAR part c (W-71d): an unchecked write of a parent discriminator, and a nested axis through a ref with fieldChecks off.
             "tsymex_0016_prc_nestvar_c",
+            # RFC-0016 PRC-NESTVAR part d (W-71e): the C layout of a nested `case` object, set against the compiled object.
+            "tsymex_0016_prc_nestvar_d",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

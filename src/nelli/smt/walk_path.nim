@@ -579,7 +579,11 @@ proc programGlobal*(name: string): Option[IRGlobal] =
   let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
   if not wp.statics.globals.hasKey(name): return none(IRGlobal)
   let g = wp.statics.globals[name]
-  if not irTypeRefFree(g.ty): return none(IRGlobal)
+  # RFC-0016 PRC-15b: a `ref`/`ptr` global's entry value is nil or a cell
+  # the property did not allocate, as a `ref` parameter's is (`allocateSym`
+  # of the pointer: an address, its pointee free in the logical heap).
+  if not irTypeRefFree(g.ty) and g.ty.kind notin {itRef, itPtr}:
+    return none(IRGlobal)
   some(g)
 
 proc globalHiddenRoute*(name: string): string =

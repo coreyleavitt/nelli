@@ -1220,6 +1220,17 @@ type
                                    ## `resolveContinue` name the construct
                                    ## Nim leaves. Proc-scoped: a `break`
                                    ## never crosses a routine boundary.
+    abandonGuards*: seq[string]
+                                   ## RFC-0016 PRC-ITER-b. LEXICAL stack, one
+                                   ## entry per iterator body being parsed (an
+                                   ## empty string for one whose `finally`s
+                                   ## nothing guards): the flag a closure
+                                   ## iterator's `finally` reads. The `for`
+                                   ## calls the iterator, so a for-body that
+                                   ## leaves the loop abandons it and the
+                                   ## `finally` never runs: the flag is set
+                                   ## while the for-body runs, and the
+                                   ## `finally` is `if not flag`.
     caseNarrow*: seq[tuple[subjectRepr: string, tags: seq[int]]]
                                    ## Round-6 A3 (ADR-0029). LEXICAL stack of
                                    ## `case`-branch tag-set narrowings, pushed
@@ -1570,7 +1581,9 @@ type
     yieldHandlers*: seq[tuple[bindings: seq[(string, IRType)],
                               forBody: NimNode, expansion: int,
                               name: string, dupMark: string,
-                              loopSyms: seq[NimNode]]]
+                              loopSyms: seq[NimNode],
+                              abandonFlag: string,
+                              guards: seq[string]]]
                                    ## RFC-0016 W3-z P11. One entry per inline
                                    ## iterator body being parsed: the loop
                                    ## variables and the for-body its `yield`s
@@ -1580,6 +1593,10 @@ type
                                    ## the top entry. `loopSyms`: the `for`'s
                                    ## loop variables (PRC-ITER: a `var`
                                    ## element is spelled as its location).
+                                   ## PRC-ITER-b: `abandonFlag` is set while
+                                   ## the for-body runs ("" when the iterator
+                                   ## has no `finally` to guard); `guards` is
+                                   ## `abandonGuards` where the `for` stands.
     copiedIterFormals*: seq[tuple[formal, body: NimNode]]
                                    ## RFC-0016 INT-79. The by-value formals of
                                    ## the inline iterators being expanded that
@@ -18869,12 +18886,20 @@ proc hasReturnShallow(n: NimNode): bool =
     false
 
 proc hasFinallyShallow(n: NimNode): bool =
-  ## True iff `n` holds a `finally` (a `try`'s, or a `defer`'s) outside
-  ## nested routine definitions.
-  if n.kind in {nnkFinally, nnkDefer}: return true
+  ## True iff `n` holds a `finally` (a `try`'s) outside nested routine
+  ## definitions.
+  if n.kind == nnkFinally: return true
   if n.kind in nestedRoutineScanBoundary: return false
   for c in n:
     if hasFinallyShallow(c): return true
+  false
+
+proc hasDeferShallow(n: NimNode): bool =
+  ## True iff `n` holds a `defer` outside nested routine definitions.
+  if n.kind == nnkDefer: return true
+  if n.kind in nestedRoutineScanBoundary: return false
+  for c in n:
+    if hasDeferShallow(c): return true
   false
 
 proc hasKindShallow(n: NimNode, kinds: set[NimNodeKind]): bool =
@@ -21484,6 +21509,10 @@ proc parseForBody(forBodyNode: NimNode; ctx: ParseCtx): IRStmt =
   # P13. The for-body is a loop body of the caller: its `break` leaves the
   # whole expansion, its `continue` this yield site. The loops of the
   # iterator body between the expansion and here are not its jump targets.
+  # PRC-ITER-b: the for-body is parsed where its `for` stands.
+  let savedGuards = ctx.procScoped.abandonGuards
+  ctx.procScoped.abandonGuards = handler.guards
+  defer: ctx.procScoped.abandonGuards = savedGuards
   var keep = ctx.procScoped.jumpTargets[handler.expansion + 1 .. ^1]   # a copy (S8x)
   ctx.procScoped.jumpTargets.setLen(handler.expansion + 1)
   ctx.pushJumpTarget(isLoop = true, contViaBlock = true)
@@ -21492,15 +21521,21 @@ proc parseForBody(forBodyNode: NimNode; ctx: ParseCtx): IRStmt =
     ctx.procScoped.jumpTargets.setLen(handler.expansion + 1)
     for t in keep: ctx.procScoped.jumpTargets.add t
   if ctx.iterBodies.len == 0 or not ctx.iterBodies[^1].own:
-    return parseJumpedBody(forBodyNode, ctx)
-  # The for-body is outside the iterator: its own entry leaves the stack.
-  let entry = ctx.iterBodies.pop()
-  var caller = entry.caller   # a copy: the body below may push iterator bodies (VM let-aliasing, S8ab)
-  ctx.openCheckScope caller
-  result = parseJumpedBody(forBodyNode, ctx)
-  discard ctx.checkScopes.pop()
-  ctx.iterBodies.add entry
-  result = mkBlock(@[result]).withCheckScope(caller)
+    result = parseJumpedBody(forBodyNode, ctx)
+  else:
+    # The for-body is outside the iterator: its own entry leaves the stack.
+    let entry = ctx.iterBodies.pop()
+    var caller = entry.caller   # a copy: the body below may push iterator bodies (VM let-aliasing, S8ab)
+    ctx.openCheckScope caller
+    result = parseJumpedBody(forBodyNode, ctx)
+    discard ctx.checkScopes.pop()
+    ctx.iterBodies.add entry
+    result = mkBlock(@[result]).withCheckScope(caller)
+  # PRC-ITER-b: while the for-body runs the iterator is suspended; a jump
+  # out of it leaves the flag set, so the iterator's `finally` is skipped.
+  if handler.abandonFlag.len > 0:
+    result = mkBlock(@[mkAssign(handler.abandonFlag, mkBoolLit(true)), result,
+                       mkAssign(handler.abandonFlag, mkBoolLit(false))])
 
 proc enterDupCopy(yieldNode: NimNode; ctx: ParseCtx): int =
   ## RFC-0016 PRC-48. The `yield` `yieldNode` and the for-body at it: a copy
@@ -26368,14 +26403,13 @@ proc parseStmtInner(n: NimNode,
         if hasReturnShallow(implBody) and not isClosureIter:
           return ctx.declineMarker(feUnsupportedStmtKind, "iterator " & itSym.strVal & " contains `return` " &
             "— early-finish not yet modeled in A3-S1 (ADR-0014 D2-0b, CRIT-1)")
-        # RFC-0016 PRC-ITER: a closure iterator a `for` calls is not inlined by
-        # Nim: the loop calls it, so a `break`, a proc `return` or an exception
-        # in the for-body abandons it, and its `finally` never runs. The
-        # expansion would run it.
-        if isClosureIter and hasFinallyShallow(implBody):
+        # RFC-0016 PRC-ITER: a `defer` of a closure iterator is a `finally`
+        # the for-body's leaving jumps skip (PRC-ITER-b: `abandonGuards`);
+        # its scope end is not modelled in an iterator body.
+        if isClosureIter and hasDeferShallow(implBody):
           return ctx.declineMarker(feUnsupportedStmtKind, "closure iterator " &
-            itSym.strVal & " has a `finally`: a for-body that leaves the " &
-            "loop abandons the iterator without running it (PRC-ITER)")
+            itSym.strVal & " has a `defer`: not modelled in an iterator " &
+            "body (PRC-ITER)")
         # (d) Recursion guard: if this iterator is already being inlined, degrade
         let itSymName = itSym.strVal
         if itSymName in ctx.activeIterators:
@@ -26509,13 +26543,25 @@ proc parseStmtInner(n: NimNode,
         ctx.procScoped.jumpTargets[^1].closureExpansion = isClosureIter
         # RFC-0016 PRC-48: a `for` the `=dup` scan reads inlined: each copy
         # of its body at a `yield` is keyed by it (`parseIterBodyStmt`).
+        # RFC-0016 PRC-ITER-b. A closure iterator with a `finally`: the flag
+        # that says the for-body is running (`parseForBody`, the `try` arm).
+        let guardsAtFor = ctx.procScoped.abandonGuards
+        var abandonFlag = ""
+        if isClosureIter and hasFinallyShallow(implBody):
+          abandonFlag = freshSynth(ctx, "abandon")
+          preambleStmts.add mkLet(abandonFlag, IRType(kind: itBool),
+                                  mkBoolLit(false))
         ctx.yieldHandlers.add (bindings: iterVarBindings, forBody: bodyNode,
                                expansion: ctx.procScoped.jumpTargets.high,
                                name: itSymName,
                                dupMark: (if dupInlinable(n): bodyNode.lineInfo
                                          else: ""),
-                               loopSyms: loopSyms)
+                               loopSyms: loopSyms,
+                               abandonFlag: abandonFlag,
+                               guards: guardsAtFor)
+        ctx.procScoped.abandonGuards.add abandonFlag
         var bodyIR = parseIterBodyStmt(iterBody, iterVarBindings, bodyNode, ctx)
+        discard ctx.procScoped.abandonGuards.pop()
         discard ctx.yieldHandlers.pop()
         bodyIR = wrapJumpBlock(ctx.popJumpTarget().brkLabel, bodyIR)
         if ownScope:
@@ -27452,6 +27498,13 @@ proc parseStmtInner(n: NimNode,
                                    body: parseStmt(arm[arm.len - 1], ctx))
       of nnkFinally:
         finallyBody = parseStmt(arm[0], ctx)
+        # RFC-0016 PRC-ITER-b: a closure iterator's `finally` runs unless the
+        # for-body abandoned the iterator (`abandonGuards`).
+        if ctx.procScoped.abandonGuards.len > 0 and
+           ctx.procScoped.abandonGuards[^1].len > 0:
+          finallyBody = mkIf(@[mkBranch(
+            mkUnop(uNot, mkVar(ctx.procScoped.abandonGuards[^1])),
+            finallyBody)])
       else:
         discard
     if unnamedHandler:

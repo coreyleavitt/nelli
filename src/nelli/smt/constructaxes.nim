@@ -97,12 +97,17 @@ func constructRows(): seq[ConstructKey] =
     "a `return` in a closure iterator a `for` calls ends the loop, through " &
     "any loop or `finally` of the iterator; one in the for-body is the " &
     "routine's own (PRC-ITER)")
+  result.add decided(
+    ["for/closureIter/finally"],
+    "a closure iterator with a `finally`, called by a `for`: Nim calls it, so " &
+    "a for-body that leaves the loop (`break`, a routine `return`, a labelled " &
+    "`break`, a raise) abandons it and the `finally` never runs; it runs when " &
+    "the iterator ends, by its own end, `return` or raise (PRC-ITER-b)")
   result.add declines(some(feUnsupportedStmtKind), ["for/closureIter/valueCall",
-                                                    "for/closureIter/finally"],
+                                                    "for/closureIter/defer"],
     "a closure iterator held in a value and called (`let c = it; c()`, " &
     "`finished(c)`) is a state machine object the walk does not model; a " &
-    "closure iterator with a `finally` called by a `for`, which Nim does not " &
-    "inline: a for-body that leaves the loop never runs it (PRC-ITER)")
+    "closure iterator with a `defer` called by a `for` (PRC-ITER)")
   result.add decided(
     ["for/countup", "for/countdown"],
     "`for i in countup(a, b[, step])` / `countdown` over an `int`-like " &

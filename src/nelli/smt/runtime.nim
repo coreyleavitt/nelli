@@ -11278,6 +11278,14 @@ proc readOrderedTableAs*[K, V](w: RawWitness, name: string): OrderedTable[K, V] 
   result = initOrderedTable[K, V]()
   for k, v in pairs(readTableAs[K, V](w, name)): result[k] = v
 
+proc readCountTableAs*[K](w: RawWitness, name: string): CountTable[K] =
+  ## RFC-0016 PRC-42e. A witness `CountTable[K]`: the entries of the `Table`
+  ## witness, each count stored by `inc` (`[]=` asserts a non-negative count,
+  ## and a CountTable can hold a negative one). A count of 0 is no entry, as
+  ## it is in a real one.
+  result = initCountTable[K]()
+  for k, v in pairs(readTableAs[K, int](w, name)): result.inc(k, v)
+
 # ---- Phase 15 Cluster C (C2a): closure-construction test hooks ---------------
 #
 # These hooks let a test introspect the CONSTRUCTED `svClosure` (env snapshot +

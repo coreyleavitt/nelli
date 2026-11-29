@@ -4126,8 +4126,9 @@ proc isRenderableFlavoredParamTy*(ty: IRType): bool =
   ## RFC-0016 PRC-42d. A top-level `OrderedTable[K, V]` parameter whose
   ## entries render as a `Table`'s do (`readOrderedTableAs`). Not for a
   ## nested position (a table inside an object's field is read by
-  ## `readCellField`, which has no such arm), and not a `CountTable`.
-  ty.kind == itTable and ty.tabFlavor == tfOrdered and
+  ## `readCellField`, which has no such arm). RFC-0016 PRC-42e: a `CountTable`
+  ## too (`readCountTableAs`).
+  ty.kind == itTable and ty.tabFlavor in {tfOrdered, tfCount} and
     isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)
 
 proc isRenderableSetElemTy*(elemTy: IRType): bool =

@@ -420,6 +420,15 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
       if heapTreeTy(vty): extractTreeValue(m, w, vpath, v, vty)
       else: extractFromSymVal(m, w, vpath, v)
   let present = sv.tabPresentRaw
+  # RFC-0016 PRC-42e: a CountTable holds a key only at a non-zero count, and a
+  # fresh key (named by no term, so read by none) has no constrained one:
+  # it is rendered at 1, never at the model's free 0.
+  var isCount = false
+  for b in containerCard.tabCountBases:
+    if b.data.raw == sv.tabDataRaw.raw: isCount = true
+  proc emitFresh(w: var RawWitness; k: string; keyRaw: RawZ3Ast) =
+    if isCount: w.intVals[path & "." & k] = 1'i64
+    else: emit(w, k, keyRaw)
   if kty.kind == itString:
     var named: HashSet[string]   ## every term's value, present or not
     for t in containerCard.tabKeys:
@@ -437,7 +446,7 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
       if k notin named:
         keyList.add k
         let ks = mkString(k)
-        emit(w, k, ks.raw)
+        emitFresh(w, k, ks.raw)
   else:
     var named: HashSet[int64]
     for t in containerCard.setKeys:
@@ -456,7 +465,7 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
       if fill notin named:
         keyList.add $fill
         let kc = mkBitVec[64](fill)
-        emit(w, $fill, kc.raw)
+        emitFresh(w, $fill, kc.raw)
       if d.bounded and fill == d.hi: break
       inc fill
   w.tabKeys[path] = keyList

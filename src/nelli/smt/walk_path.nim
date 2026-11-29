@@ -471,6 +471,20 @@ proc containerCardConds*(): seq[Z3Bool] =
   # fault (C++) or, lost on the C backend's unwind, a false sxUnsat.
   for k in containerCard.tabKeys:
     result.add seqStrElemConds(SymVal(kind: svString, str: k))
+  # RFC-0016 PRC-42e: an input CountTable holds a key only at a non-zero
+  # count (`rawGet` stops at a 0 cell, `inc` to 0 deletes). True of every
+  # real CountTable at every key, so it prunes no real input.
+  for b in containerCard.tabCountBases:
+    let ctx = b.present.ctx
+    var keys: seq[RawZ3Ast]
+    if b.strKey:
+      for k in containerCard.tabKeys: keys.add k.raw
+    else:
+      for k in containerCard.setKeys: keys.add k.raw
+    for k in keys:
+      let here = wrap[Z3Bool](ctx, checkedSelect(ctx, b.present.raw, k))
+      let cnt = wrap[Z3BitVec[64]](ctx, checkedSelect(ctx, b.data.raw, k))
+      result.add ((not here) or (cnt != mkBitVec[64](0'i64)))
   for b in containerCard.tabBases:
     let present = wrap[Z3Array[Z3String, Z3Bool]](b.present.ctx, b.present.raw)
     result.add (b.size >= distinctPresentCount(present, containerCard.tabKeys))

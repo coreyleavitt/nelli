@@ -171,14 +171,8 @@ proc h6d(n: int) =
   if d.len == 1: symexTarget("hit")
 
 # declined
-proc x1(n: int) =
-  var d = initDeque[string]()
-  d.addLast("a")
-  if $d == "[\"a\"]": symexTarget("hit")
-proc x2(n: int) =
-  var s = @[1, n]
-  var d = toDeque(s)
-  if d.len == 2: symexTarget("hit")
+# x1 (`$` of a string deque), x2 (`toDeque` of a seq) and x9 (a CountTable
+# parameter) are decided in PRC-42e (`tsymex_0016_prc42e_counttable`).
 proc x3(n: int) =
   var d = toDeque([1, 2, 3])
   d.shrink(fromFirst = n)
@@ -208,9 +202,6 @@ proc p3(t: OrderedTable[string, int]) =
   if t.hasKey("a") and t["a"] == 2: symexTarget("hit")
 proc p3d(t: OrderedTable[string, int]) =
   if t.hasKey("a") and t["a"] == 2 and t.len == 0: symexTarget("hit")
-proc x9(t: CountTable[int]) =
-  # declined: the model's present array may hold a key at count 0
-  if t[3] == 0 and t.hasKey(3): symexTarget("hit")
 proc x10(n: int) =
   var t = initCountTable[int]()
   t.inc(1, 2)
@@ -283,10 +274,9 @@ suite "PRC-42d: what stays declined":
     checkpoint show(f.errors)
     check "feTableIterOrder" in show(f.errors)
   test "named, not decided":
-    for f in [symexFind(x1, tLabel("hit")), symexFind(x2, tLabel("hit")),
-              symexFind(x3, tLabel("hit")), symexFind(x4, tLabel("hit")),
+    for f in [symexFind(x3, tLabel("hit")), symexFind(x4, tLabel("hit")),
               symexFind(x5, tLabel("hit")), symexFind(x6, tLabel("hit")),
-              symexFind(x9, tLabel("hit")), symexFind(x10, tLabel("hit"))]:
+              symexFind(x10, tLabel("hit"))]:
       checkpoint show(f.errors)
       check f.status == sxUnknown
       check not f.trusted

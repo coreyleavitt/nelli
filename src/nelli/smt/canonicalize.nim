@@ -2440,7 +2440,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-42d (601->602, renumbered from 615 at landing): a `Deque`'s `x in d` (the linear scan, int/bool/string elements), `$d` (`[1, 2]`, int/bool
 ##   elements), `toDeque` of an array literal and `shrink` of literal counts are the seq flavour's (a loop or an unrolled edit over the elements), and a
 ##   top-level `OrderedTable` parameter's witness is rendered (`readOrderedTableAs`). Verdicts change: those, declined before.
-const symexWalkerVersion* = "602"
+## - RFC-0016 PRC-42e (602->617): a top-level `CountTable` parameter is decided: a free CountTable holds a key only at a non-zero count
+##   (`containerCardConds`: `present(k) => data(k) /= 0` at every key term; a key no term names is rendered at count 1,
+##   `readCountTableAs`). A Deque's `$` of string elements is `addQuotedText`'s, and `toDeque` of a seq variable is its copy. Verdicts
+##   change: those, declined before.
+const symexWalkerVersion* = "617"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

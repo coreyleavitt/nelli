@@ -841,7 +841,11 @@ proc emitIRType*(t: IRType): NimNode =
     else:
       newCall(bindSym"tSeq", emitIRType(t.seqElemTy))
   of itTable:
-    newCall(bindSym"tTable", emitIRType(t.tabKeyTy), emitIRType(t.tabValTy))
+    # RFC-0016 PRC-42e: the flavor crosses the round trip too (it was
+    # dropped here, so a `CountTable` parameter was allocated as a plain
+    # `Table`: an absent key raised `KeyError`, and no zero-count fact held).
+    newCall(bindSym"tTable", emitIRType(t.tabKeyTy), emitIRType(t.tabValTy),
+            newLit(t.tabFlavor))
   of itSet:
     newCall(bindSym"tSet", emitIRType(t.setElemTy))
   of itBitSet:     ## RFC-0005 S8bq
@@ -10728,19 +10732,21 @@ proc addQuotedArgType(a: NimNode): string =
     if r.startsWith(pre): r = r[pre.len .. ^1]
   if r in ["string", "char"]: r else: ""
 
-proc parseAddQuoted(n: NimNode; recvName: string; preamble: var seq[IRStmt];
-                    ctx: ParseCtx): IRStmt =
-  ## RFC-0016 PRC-STR-b (W-34). `addQuoted(s, x)` of a string or a char
-  ## (system.nim:2704): `x` between double (string) or single (char) quotes,
-  ## each byte through `addEscapedChar`. Exact for the bytes it leaves alone,
-  ## 32..126 but `"`, `'` and `\`: the unescaped text between the quotes. A
-  ## value holding any other byte declines at the call (the escapes are not
-  ## modelled, as `parseReprString`'s are not; a symbolic string cannot be
-  ## walked byte by byte, `for c in x` over it being unbounded).
+proc addQuotedText(n: NimNode; elemIR: IRExpr; elemTy: IRType; isChar: bool;
+                   preamble: var seq[IRStmt]; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-STR-b (W-34). The text `addQuoted` appends for the string
+  ## or char value `elemIR` (system.nim:2704): it between double (string) or
+  ## single (char) quotes, each byte through `addEscapedChar`. Exact for the
+  ## bytes it leaves alone, 32..126 but `"`, `'` and `\`: the unescaped text
+  ## between the quotes. A value holding any other byte declines at the call
+  ## (the escapes are not modelled, as `parseReprString`'s are not; a
+  ## symbolic string cannot be walked byte by byte, `for c in x` over it
+  ## being unbounded). Returns the name of the text (a `string` local). `n`
+  ## is the call or the element's site. RFC-0016 PRC-42e: shared with a
+  ## Deque's `$`.
   let strTy = IRType(kind: itString)
-  let isChar = addQuotedArgType(n[2]) == "char"
   let v = freshSynth(ctx, "addQuotedArg")
-  preamble.add mkLet(v, classifyType(n[2]).ty, parseExpr(n[2], preamble, ctx))
+  preamble.add mkLet(v, elemTy, elemIR)
   let res = freshSynth(ctx, "addQuotedRes")
   let inDomain = freshSynth(ctx, "addQuotedPlain")
   if isChar:
@@ -10769,6 +10775,15 @@ proc parseAddQuoted(n: NimNode; recvName: string; preamble: var seq[IRStmt];
     "`addQuoted` of a byte it escapes (feUnsupportedOp)")
   preamble.add mkIf(@[mkBranch(mkVar(inDomain), mkBlock(body))],
                     mkBlock(@[declined, mkLet(res, strTy, mkStrLit(""))]))
+  res
+
+proc parseAddQuoted(n: NimNode; recvName: string; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-STR-b (W-34). `addQuoted(s, x)` of a string or a char:
+  ## `s & addQuotedText(x)`.
+  let isChar = addQuotedArgType(n[2]) == "char"
+  let res = addQuotedText(n, parseExpr(n[2], preamble, ctx),
+                          classifyType(n[2]).ty, isChar, preamble, ctx)
   mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), mkVar(res)]))
 
 proc parseToIntCall(n, calleeSym: NimNode; preamble: var seq[IRStmt];
@@ -13867,11 +13882,13 @@ proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
         return mkVar(found)
     return dequeDeclineExpr(n, name, preamble, ctx)
   of "$":
-    # PRC-42d: `[1, 2]` (`addQuoted` of an int or a bool is its `$`; a
-    # string or char element is quoted and escaped, which is declined).
+    # PRC-42d: `[1, 2]` (`addQuoted` of an int or a bool is its `$`).
+    # PRC-42e: a string element is `addQuotedText`'s (quoted; a byte it
+    # escapes declines at the element); a char element stays declined.
     if n.len == 2:
       let rcls = classifyType(n[1])
-      if rcls.ty.kind == itSeq and rcls.ty.seqElemTy.kind in {itInt, itBool}:
+      if rcls.ty.kind == itSeq and
+         rcls.ty.seqElemTy.kind in {itInt, itBool, itString}:
         let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
                                         rcls.ty, preamble, ctx)
         let strTy = tString()
@@ -13890,7 +13907,10 @@ proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
           mkAssign(res, mkStrOp(iekStrConcat, "&",
                                 @[mkVar(res), mkStrLit(", ")])))])
         let shown =
-          if rcls.ty.seqElemTy.kind == itInt:
+          if rcls.ty.seqElemTy.kind == itString:
+            mkVar(addQuotedText(n, mkVar(ev), rcls.ty.seqElemTy, false,
+                                body, ctx))
+          elif rcls.ty.seqElemTy.kind == itInt:
             mkStrOp(iekIntToStr, "$", @[mkVar(ev)])
           else:
             bindBoolChoice(mkVar(ev), strTy, mkStrLit("true"),
@@ -13907,11 +13927,19 @@ proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   of "toDeque":
     # PRC-42d: `toDeque([a, b, c])` (an array literal) is the deque of its
     # elements in order; any other argument is declined by name.
+    # PRC-42e: a seq VARIABLE of the same element type is its copy.
     if n.len == 2:
       var lit = n[1]
       while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
         lit = lit[lit.len - 1]
       let ty = classifyType(n).ty
+      if lit.kind == nnkSym and ty.kind == itSeq:
+        let acls = classifyType(lit)
+        if acls.ty.kind == itSeq and acls.ty.seqElemTy == ty.seqElemTy:
+          let res = freshSynth(ctx, "dqtd")
+          preamble.add mkLet(res, ty, zeroValueForType(ty))
+          preamble.add mkAssign(res, parseExpr(lit, preamble, ctx))
+          return mkVar(res)
       if lit.kind == nnkBracket and lit.len <= 64 and ty.kind == itSeq:
         let res = freshSynth(ctx, "dqtd")
         preamble.add mkLet(res, ty, zeroValueForType(ty))

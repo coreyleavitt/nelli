@@ -189,14 +189,9 @@ suite "PRC-42b: what stays declined (get of an Option of a ref moved to PRC-42c)
               pinFind(p7, tLabel("hit"))]:
       check f.status == sxSat
 
-  test "an OrderedTable parameter is decided (PRC-42d), a CountTable one is not":
-    # PRC-42d renders an OrderedTable parameter's witness; a CountTable's
-    # stays declined (the model's present array may hold a key at count 0).
+  test "an OrderedTable (PRC-42d) and a CountTable (PRC-42e) parameter are decided":
     check pinFind(otp, tLabel("hit")).status == sxSat
-    let f = symexFind(ctp, tLabel("hit"))
-    checkpoint show(f.errors)
-    check f.status != sxSat
-    check not f.trusted
+    check pinFind(ctp, tLabel("hit")).status == sxSat
 
 suite "PRC-42b: the rows' cells are exact":
   test "the cells":

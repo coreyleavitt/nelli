@@ -349,6 +349,10 @@ type ContainerCardRegistry* = object
     ## RFC-0005 S8at. Every INPUT table whose value is a container
     ## (`tvTree`): the facts a free value of its value type has
     ## (`svCellWf`) hold at every key, and are stated at every key term.
+  tabCountBases*: seq[tuple[present, data: Z3AnyAst, strKey: bool]]
+    ## RFC-0016 PRC-42e. Every INPUT `CountTable`: a real one holds a key
+    ## iff its count is not 0 (`rawGet` stops at a 0 cell), so `present(k)
+    ## => data(k) /= 0` holds at every key term (`containerCardConds`).
   seen:      HashSet[pointer]
 
 var containerCard* {.threadvar.}: ContainerCardRegistry
@@ -4678,6 +4682,9 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
                          tabPresentRaw: presentAst, tabSize: sizeSym,
                          tabKeyTy: ty.tabKeyTy, tabValTy: ty.tabValTy)
         registerTabTreeBase(tsv)   ## RFC-0005 S8at
+        if ty.tabFlavor == tfCount:   ## RFC-0016 PRC-42e
+          containerCard.tabCountBases.add (present: presentAst, data: dataAst,
+                                           strKey: ty.tabKeyTy.kind == itString)
         tsv
       else:
         # N40: was `raise (ref SymexUnsupportedTableValTypeError)` -- see

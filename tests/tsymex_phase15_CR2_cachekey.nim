@@ -1625,7 +1625,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## of an integer or a string.
     ## RFC-0016 SND-STRLIT-H (564->565): an owned string of a seq element
     ## keeps its ownership across a literal store to a sibling string.
-    check symexWalkerVersion == "565"
+    ## RFC-0016 PRC-52c (565->566): a call through a proc value returning
+    ## `var T`: a split by routine, a closure's captured local.
+    check symexWalkerVersion == "566"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

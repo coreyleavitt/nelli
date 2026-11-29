@@ -12125,6 +12125,10 @@ type VarRetShape = object
   path: NimNode
   formals: seq[NimNode]
   isVar: seq[bool]
+  closure: bool       ## RFC-0016 PRC-52c: a lambda or nested routine, whose
+                      ## path may name a local it captured from its enclosing
+                      ## routine (`own` lists what it declares itself)
+  own: seq[NimNode]
 
 proc isUserVarCall(c: NimNode): bool =
   ## RFC-0016 PRC-36. `c` calls a user routine whose return type is `var T`.
@@ -12145,6 +12149,78 @@ proc isVarProcValueCall(c: NimNode): bool =
   pt != nil and pt.len > 0 and pt[0].kind == nnkFormalParams and
     pt[0].len > 0 and pt[0][0].kind == nnkVarTy
 
+type ProcValueTargets = object
+  ## RFC-0016 PRC-52c. What a local proc value may hold, read off the
+  ## routine that declares it: `routines` (top-level routines, by symbol),
+  ## `lambdas`, and `isNil` when it may hold none (declared without a value,
+  ## or assigned `nil`). `ok` is false when the proc value is used any other
+  ## way than called, assigned or declared (passed, aliased, address taken),
+  ## or is assigned anything but a routine, a lambda or nil: the set is then
+  ## not known.
+  ok: bool
+  isNil: bool
+  routines: seq[NimNode]
+  lambdas: seq[NimNode]
+  why: string
+
+proc procValueTargets(f: NimNode): ProcValueTargets =
+  ## RFC-0016 PRC-52c. The routines the local `var` or `let` proc value `f`
+  ## may hold when called, the finite set its declaring routine assigns it.
+  result.ok = false
+  if f.kind != nnkSym or symKind(f) notin {nskVar, nskLet} or
+     isModuleGlobal(f):
+    result.why = "a proc value that is not a local variable"; return
+  let own = owner(f)
+  let impl = if own.kind == nnkSym: resolveRoutineImpl(own) else: nil
+  if impl == nil or impl.len < 7:
+    result.why = "a proc value declared outside a routine"; return
+  var ok = true
+  var res = ProcValueTargets()
+  proc add(x0: NimNode) =
+    var x = x0
+    while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          x.len > 0:
+      x = x[^1]
+    if x.kind == nnkNilLit: res.isNil = true
+    elif x.kind == nnkLambda:
+      if x notin res.lambdas: res.lambdas.add x
+    elif x.kind == nnkSym:
+      if resolveRoutineImpl(x) != nil and namesRoutineDef(x) and
+         not isNestedRoutine(x):
+        if not containsSym(res.routines, x): res.routines.add x
+      else: ok = false
+    else: ok = false
+  proc scan(n: NimNode) =
+    if n.kind == nnkSym:
+      if n == f: ok = false          # a use that is not a call or an assignment
+      return
+    if n.kind in {nnkCall, nnkCommand} and n.len > 0 and n[0] == f:
+      for i in 1 ..< n.len: scan(n[i])
+      return
+    if n.kind == nnkAsgn and n.len == 2 and n[0] == f:
+      add(n[1]); scan(n[1]); return
+    if n.kind == nnkIdentDefs and n.len >= 3 and n[0] == f:
+      if n[^1].kind == nnkEmpty: res.isNil = true
+      else: add(n[^1]); scan(n[^1])
+      return
+    for c in n: scan(c)
+  scan(impl[6])
+  if not ok:
+    result.why = "a proc value that is passed, aliased or assigned other " &
+      "than a routine, a lambda or nil"
+    return
+  res.ok = res.routines.len + res.lambdas.len > 0
+  if not res.ok: res.why = "a proc value that holds no routine"
+  res
+
+proc singleLambdaTarget(callee: NimNode): NimNode =
+  ## RFC-0016 PRC-52c. The one lambda the local proc value `callee` can only
+  ## hold (`let f = proc (): var int = l`), nil otherwise.
+  let t = procValueTargets(callee)
+  if t.ok and t.routines.len == 0 and t.lambdas.len == 1 and not t.isNil:
+    return t.lambdas[0]
+  nil
+
 proc varCallOnPath(a: NimNode): bool =
   ## RFC-0016 PRC-52b. A `var`-returning call (a user routine or a proc value)
   ## stands on the lvalue path `a`: `f()`, `f().x`, `f()[i].x`.
@@ -12158,12 +12234,16 @@ proc varCallOnPath(a: NimNode): bool =
 const varProcValueWhy = "a proc value that may hold several routines or a " &
   "closure: the location it returns depends on the routine it holds"
 
-proc varRetShape(c: NimNode; why: var string): VarRetShape =
-  ## RFC-0016 PRC-36. The shape of the `var`-returning call `c`'s callee, or
-  ## a nil `path` with `why` naming what keeps it out: a body that is not a
-  ## single assignment of `result`, or whose path is not rooted at a `var`
-  ## formal through field, index and dereference (a global, a local, a call).
-  let impl = resolveRoutineImpl(c[0])
+proc varRetShapeOf(impl: NimNode; nargs: int; closure: bool;
+                   why: var string): VarRetShape =
+  ## RFC-0016 PRC-36. The shape of the `var`-returning routine `impl` called
+  ## with `nargs` actuals, or a nil `path` with `why` naming what keeps it
+  ## out: a body that is not a single assignment of `result`, or whose path
+  ## is not rooted at a `var` formal through field, index and dereference (a
+  ## global, a local, a call). RFC-0016 PRC-52c: `closure` (a lambda or a
+  ## nested routine) also takes a path rooted at a local it captured.
+  result.closure = closure
+  if closure: collectDeclaredSyms(impl, result.own)
   for j in 1 ..< impl[3].len:
     let d = impl[3][j]
     if d.kind != nnkIdentDefs: why = "an unusual formal list"; return
@@ -12171,7 +12251,7 @@ proc varRetShape(c: NimNode; why: var string): VarRetShape =
       if d[m].kind != nnkSym: why = "a formal with a pragma"; return
       result.formals.add d[m]
       result.isVar.add d[^2].kind == nnkVarTy
-  if result.formals.len != c.len - 1:
+  if result.formals.len != nargs:
     why = "an argument count the formals do not match"; return
   for pr in impl[4]:
     if "check" in pr.repr.toLowerAscii:
@@ -12182,6 +12262,10 @@ proc varRetShape(c: NimNode; why: var string): VarRetShape =
      b[1].kind != nnkHiddenAddr or b[1].len != 1:
     why = "a body that is not the one assignment `result = <path>`"; return
   result.path = b[1][0]
+
+proc varRetShape(c: NimNode; why: var string): VarRetShape =
+  ## RFC-0016 PRC-36. `varRetShapeOf` for the user routine `c` calls.
+  varRetShapeOf(resolveRoutineImpl(c[0]), c.len - 1, isNestedRoutine(c[0]), why)
 
 proc substVarRetPath(p: NimNode; sh: VarRetShape; vals: seq[NimNode];
                      inIndex: bool; why: var string): NimNode =
@@ -12199,6 +12283,11 @@ proc substVarRetPath(p: NimNode; sh: VarRetShape; vals: seq[NimNode];
     # path rooted at it (`result = gv`, `result = g.f`) is the same path in
     # the caller. A routine's own local or a `let` is not.
     if k < 0 and not inIndex and symKind(p) == nskVar and isModuleGlobal(p):
+      return p
+    # RFC-0016 PRC-52c: a closure's path rooted at a local it captured is the
+    # enclosing routine's variable, which the caller names the same.
+    if k < 0 and not inIndex and sh.closure and symKind(p) == nskVar and
+       not isModuleGlobal(p) and not containsSym(sh.own, p):
       return p
     if k < 0 or sh.isVar[k] or not inIndex:
       why = "a path that names `" & p.repr & "`, not a formal"; return nil
@@ -12254,9 +12343,17 @@ proc resolveVarCall(c: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
   ## outside the shape (`varRetShape`) or an actual runs a routine in its
   ## location. The callee's own index check is the substituted path's, run
   ## where the location is used, with nothing between the call and the use.
+  var sh: VarRetShape
   if isVarProcValueCall(c):
-    why = varProcValueWhy; return nil
-  let sh = varRetShape(c, why)
+    # RFC-0016 PRC-52c: a proc value that can only hold one lambda. One that
+    # may hold several routines was split by statement before this
+    # (`splitVarProcStmt`); anything else is declined.
+    let lam = singleLambdaTarget(c[0])
+    if lam == nil:
+      why = varProcValueWhy; return nil
+    sh = varRetShapeOf(lam, c.len - 1, true, why)
+  else:
+    sh = varRetShape(c, why)
   if sh.path.isNil: return nil
   var vals = newSeq[NimNode](sh.formals.len)
   # The check that nothing else can reach the path comes first: the actuals
@@ -12297,9 +12394,9 @@ proc resolveVarCalls(a: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
   ## (`resolveVarCall`); `a` itself when it has none. nil with `why` set on a
   ## call outside the shape.
   if a.kind == nnkHiddenDeref and a.len == 1 and isVarProcValueCall(a[0]):
-    why = varProcValueWhy; return nil
+    return resolveVarCall(a[0], preamble, ctx, why)
   if isVarProcValueCall(a):
-    why = varProcValueWhy; return nil
+    return resolveVarCall(a, preamble, ctx, why)
   if a.kind == nnkHiddenDeref and a.len == 1 and isUserVarCall(a[0]):
     return resolveVarCall(a[0], preamble, ctx, why)
   if isUserVarCall(a):
@@ -28427,8 +28524,78 @@ proc parseStmt*(n: NimNode, ctx: ParseCtx): IRStmt =
     return wrapJumpBlock(jt.brkLabel, body)
   parseStmtBare(n, ctx)
 
+proc findVarProcCall(a: NimNode): NimNode =
+  ## RFC-0016 PRC-52c. The call through a proc value that returns `var T`
+  ## standing on the lvalue path `a` (`f(o)`, `f(o).x`), nil when none.
+  if a.kind == nnkHiddenDeref and a.len == 1 and isVarProcValueCall(a[0]):
+    return a[0]
+  if isVarProcValueCall(a): return a
+  for k in 0 ..< a.len:
+    if lvalueStepKid(a, k):
+      let r = findVarProcCall(a[k])
+      if r != nil: return r
+  nil
+
+proc substCallNode(n, target, repl: NimNode): NimNode =
+  ## `n` with the node `target` (by identity) replaced by `repl`.
+  if n == target: return repl
+  result = copyNimNode(n)
+  for c in n: result.add substCallNode(c, target, repl)
+
+proc splitVarProcStmt(n: NimNode, ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-52c. The simple statement `n` names a location through a
+  ## call to a local proc value that returns `var T` and holds one of several
+  ## routines (`var f: OF = fx; if a > 0: f = fy; f(o) = 5`). The location
+  ## depends on the routine held, so the statement is split by it: for each
+  ## routine the proc value is assigned (`procValueTargets`), `if f == r:`
+  ## the statement with the call respelled as the direct call to `r`, which
+  ## the PRC-36 arm models. A closure value compares by its site, a
+  ## per-path constant in the walk (`closureEq`). The `else` (a nil, or a
+  ## value outside the set the routine assigns) is a decline by name. nil
+  ## when `n` is not such a statement or the set is not a set of routines.
+  var call: NimNode = nil
+  if n.kind == nnkAsgn:
+    if n.len == 2: call = findVarProcCall(n[0])
+  elif n.kind in {nnkCall, nnkCommand}:
+    for i in 1 ..< n.len:
+      let a = n[i]
+      # A user routine's by-value formal reads the value (`HiddenDeref`); a
+      # magic's (`inc`, `add`) takes the location the same way.
+      if a.kind == nnkHiddenDeref and n[0].kind == nnkSym and
+         resolveRoutineImpl(n[0]) != nil and not formalIsVar(n[0], i - 1):
+        continue
+      var t = a
+      if t.kind == nnkHiddenAddr and t.len == 1: t = t[0]
+      call = findVarProcCall(t)
+      if call != nil: break
+  if call == nil or call[0].kind != nnkSym: return nil
+  let tg = procValueTargets(call[0])
+  if not tg.ok or tg.routines.len == 0 or tg.lambdas.len > 0: return nil
+  var branches: seq[IRBranch]
+  for r in tg.routines:
+    var preamble: seq[IRStmt]
+    let cond = mkBinop(bEq, parseExpr(call[0], preamble, ctx),
+                       parseExpr(r, preamble, ctx))
+    let direct = copyNimNode(call)
+    direct.add r
+    for i in 1 ..< call.len: direct.add call[i]
+    let body = parseStmt(substCallNode(n, call, direct), ctx)
+    # (a routine's call in `n` after the split is one statement per arm)
+    branches.add IRBranch(cond: cond,
+      body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))
+  let miss = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "the call through `" & call[0].repr & "` returns `var`, and " &
+            "the proc value holds none of the routines it is assigned (a " &
+            "nil proc value, which natively ends the process) " &
+            "(feUnsupportedOp)"),
+    "a var-returning proc value outside the routines it is assigned")
+  mkIf(branches, miss)
+
 proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
   var preamble: seq[IRStmt]
+  block:   ## RFC-0016 PRC-52c: a var-returning call through a multi-target proc value
+    let sp = splitVarProcStmt(n, ctx)
+    if sp != nil: return sp
   block:   ## RFC-0016 INT-87: a write through a `cstring` declines by name
     let w = cstringWriteDecline(n, ctx)
     if w != nil: return w

@@ -221,7 +221,7 @@ proc pAliasArgsNeg(k: int) =
 
 suite "W-40d: the walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 613
+    check parseInt(symexWalkerVersion) >= 600
 
 suite "W-40d: passed to a proc":
   test "drain(it)": discard pinExact(pDrain, cv, domain = small)

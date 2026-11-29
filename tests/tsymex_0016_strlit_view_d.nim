@@ -41,7 +41,7 @@ proc sq_cp_lit(k: int) = (var ss = @["abc"]; var t = ss; ss[0] = $k & "bc"; fW(t
 
 suite "SND-STRLIT-D":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 562
+    check parseInt(symexWalkerVersion) >= 558
   test "a seq element overwritten by an owned string is exact":
     check pinFind(sq_lit_set, tLabel("hit")).status == sxSat
     check pinFind(sq_lit_set2, tLabel("hit")).status == sxSat

@@ -5,8 +5,8 @@
 ## and `setLen` copy first. The walk modelled it as an owned string, a
 ## trusted verdict for a crash. Now a `var char` of a string the walk does
 ## not know owns its memory declines by name; the owned shapes (fresh,
-## appended, assigned to, built by `&`) stay exact. A read-only callee is
-## declined too: the walk does not look inside the callee for it.
+## appended, assigned to, built by `&`) stay exact. A callee that only
+## reads the `var char` writes nothing through it and is exact (SND-17b).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -69,8 +69,11 @@ proc l8(k: int) =              # a string field
   var b = Box(name: "abc")
   fW(b.name[0])
   if b.name[0] == 'z' and k == 3: symexTarget("hit")
-proc l9(k: int) =              # read-only callee: native fine, declined anyway
+proc l9(k: int) =              # read-only callee: native fine, exact (SND-17b)
   var s = "abc"
+  fR(s[0], k)
+proc l9d(k: int) =
+  var s = "xbd"
   fR(s[0], k)
 
 # owned: exact
@@ -144,7 +147,9 @@ suite "SND-STRLIT":
     pinDecline(l6, strCell, feUnsupportedOp, needle = why)
     pinDecline(l7, strCell, feUnsupportedOp, needle = why)
     pinDecline(l8, strCell, feUnsupportedOp, needle = why)
-    pinDecline(l9, strCell, feUnsupportedOp, needle = why)
+  test "a read-only callee on a literal-backed string is exact":
+    check pinFind(l9, tLabel("hit")).status == sxSat
+    check pinFind(l9d, tLabel("hit")).status == sxUnsat
   test "a var char into an owned string stays exact":
     check pinFind(o1, tLabel("hit")).status == sxSat
     check pinFind(o1d, tLabel("hit")).status == sxUnsat

@@ -1602,7 +1602,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (`f(s[i], s)`, W-42).
     ## RFC-0016 SND-STRLIT (552->553): a `var char` into a string that may be
     ## a literal's read-only memory declines (native SIGSEGV).
-    check symexWalkerVersion == "553"
+    ## RFC-0016 SND-STRLIT-B (553->558): the same, from every carrier of the
+    ## string (an array's element, a tuple's field, `addr s[i]`).
+    check symexWalkerVersion == "558"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

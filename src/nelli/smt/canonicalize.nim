@@ -2077,7 +2077,18 @@ const renderAsChoicesVersion* = "12"
 ##   for the literal-backed shapes. Call keys of a `var char` of a string
 ##   gain a `:strchar` loc.
 
-const symexWalkerVersion* = "553"
+## - RFC-0016 SND-STRLIT-B (553->558, renumbered at landing): the rest of
+##   SND-STRLIT. A `var char` of a string, or `addr s[i]` of one, is
+##   modelled only when the string's holder is known to own its memory,
+##   whatever the carrier: an array's element, a tuple's or an object's
+##   field, a string behind a ref, a module-level string, a seq's element
+##   (the walk keeps no per-element ownership: declined). Before, the array,
+##   tuple, seq-of-object and `addr` shapes were a trusted `sxSat` for a
+##   native SIGSEGV. The `strchar` loc's path now carries the carrier's
+##   steps (`[<index>`, fields), and an `addr` actual records one too. The
+##   owned array and object strings stay exact.
+
+const symexWalkerVersion* = "558"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

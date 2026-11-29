@@ -723,10 +723,27 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
       # through it without `prepareMutation`, so a string still on a
       # literal's read-only memory (or of unknown provenance) crashes
       # natively. Only a string the walk knows owns its memory is modelled.
-      let held =
-        if not callerEnv.hasKey(loc.root): none(SymVal)
-        elif loc.path.len == 0: some(callerEnv[loc.root])
-        else: locGet(callerEnv[loc.root], loc.path, @[])
+      # RFC-0016 SND-STRLIT-B: the path may step into an array's or a
+      # seq's element (`[<index>`); an index the walk does not hold, or a
+      # step it does not follow (`?`), is a string it cannot vouch for.
+      var held = none(SymVal)
+      if callerEnv.hasKey(loc.root):
+        if loc.path.len == 0: held = some(callerEnv[loc.root])
+        else:
+          var sp: seq[string]
+          var sx: seq[SymVal]
+          var known = true
+          for st in loc.path:
+            if st == "?":
+              known = false
+            elif st.startsWith("["):
+              let nm = st[1 .. ^1]
+              if callerEnv.hasKey(nm):
+                sp.add "["
+                sx.add callerEnv[nm]
+              else: known = false
+            else: sp.add st
+          if known: held = locGet(callerEnv[loc.root], sp, sx)
       if held.isNone or held.get.kind != svString or
          held.get.strBuf != sbOwned:
         return "a `var` character of `" & displayName(loc.root) & "` points " &

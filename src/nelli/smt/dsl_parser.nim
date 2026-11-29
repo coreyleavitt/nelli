@@ -1498,10 +1498,22 @@ type
     ## names the same ones: the iterator's arguments are those of its first).
     itSym*: NimNode
     n*, done*, poison*: string
-    argsSet*: bool
-    args*: seq[string]
+    isShared*: bool
+      ## RFC-0016 W-40d: the state names are `__gl:`-named cells, threaded
+      ## through every call, so an alias and a callee advance the one state.
+
+  IterBind* = object
+    ## RFC-0016 W-40d. An iterator formal of a callee and the state its
+    ## caller passes for it.
+    formal*: string
+    iv*: IterValue
 
   ParseCtx* = ref object
+    iterSpec*: seq[IterBind]       ## RFC-0016 W-40d: read (and cleared) by
+                                   ## the next `ensureProcRegistered`.
+    iterArgs*: Table[string, seq[string]]
+                                   ## RFC-0016 W-40d: the arguments of an
+                                   ## iterator value's first call, by `n`.
     iterVals*: Table[string, IterValue]
                                    ## RFC-0016 W-40b. Each `let c = it` of a
                                    ## replayable closure iterator, by name.
@@ -12968,6 +12980,9 @@ proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
   locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix], mode: "gvar",
             tys: @[])
 
+proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
+                    preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt
+  ## RFC-0016 W-40d (fwd)
 proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                   retTy: IRType; offsetPositions: seq[int];
                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
@@ -15210,6 +15225,13 @@ proc parseRoutineCallExpr(n, calleeSym: NimNode, preamble: var seq[IRStmt],
     if d != nil:
       preamble.add d
       return mkVar(synthM)
+  block iterArg:   # RFC-0016 W-40d: a closure iterator passed on
+    let synthI = freshSynth(ctx, calleeName)
+    let st = iterEscapeCall(n, calleeSym, synthI, classifyType(n).ty,
+                            preamble, ctx)
+    if st != nil:
+      preamble.add st
+      return mkVar(synthI)
   let callKey = ensureProcRegistered(ctx, calleeSym, n,
                                      varMagic = calleeVarMagic(calleeSym))
   let retCls = classifyType(n)
@@ -15381,6 +15403,9 @@ proc userOrMethodCallStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
      calleeSym.symKind == nskMethod:
     let d = methodDispatchStmt(n, calleeSym, "", tBool(), preamble, ctx)
     if d != nil: return d
+  block iterArg:   # RFC-0016 W-40d: a closure iterator passed on
+    let st = iterEscapeCall(n, calleeSym, "", tBool(), preamble, ctx)
+    if st != nil: return st
   let callKey = ensureProcRegistered(ctx, calleeSym, n,
                                      varMagic = calleeVarMagic(calleeSym))
   # RFC-0005 batch 10: `procCall`'s formal is `untyped`, so the actual of
@@ -15988,11 +16013,29 @@ proc replayArgOk(a: NimNode): bool =
     (a.kind == nnkSym and symKind(a) in {nskConst, nskEnumField} ) or
     (a.kind == nnkSym and symKind(a) == nskParam and a.typeKind != ntyVar)
 
-proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
-  ## `let c = it` of a closure iterator: bind its state. False: not
-  ## replayable (the caller declines by name; `why` is in the marker).
-  let valNode = id[id.len - 1]
-  let itSym = valNode
+proc iterStateNames(ctx: ParseCtx; shared: bool): IterValue =
+  ## The state names of a new iterator value. The entry routine's own are
+  ## `__gl:`-named cells (RFC-0016 W-40d), which every call threads, so a
+  ## callee the value is passed to advances the caller's state; a callee's
+  ## own stay locals (a recursive routine would share a cell).
+  let pre = if shared: "__gl:@w40d." else: ""
+  IterValue(n: pre & freshSynth(ctx, "itn"),
+            done: pre & freshSynth(ctx, "itdone"),
+            poison: pre & freshSynth(ctx, "itpz"), isShared: shared)
+
+proc bindIterState(iv: IterValue; stmts: var seq[IRStmt]) =
+  let zero = [mkIntLit(0), mkBoolLit(false), mkBoolLit(false)]
+  let names = [iv.n, iv.done, iv.poison]
+  let tys = [tInt(64, signed = true), IRType(kind: itBool),
+             IRType(kind: itBool)]
+  for i in 0 .. 2:
+    stmts.add(if iv.isShared: mkAssign(names[i], zero[i])
+              else: mkLet(names[i], tys[i], zero[i]))
+
+proc iterValueOf(itSym: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt];
+                 tuplePat = false): tuple[ok: bool, iv: IterValue] =
+  ## The state of a fresh value of the closure iterator `itSym`, bound in
+  ## `stmts`; not ok (a marker in `stmts`) when it is not replayable.
   var impl: NimNode = nil
   try: impl = itSym.getImpl
   except CatchableError: discard
@@ -16000,22 +16043,24 @@ proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
     impl[4].kind == nnkPragma and impl[4].findChild(
       it.kind in {nnkIdent, nnkSym} and it.strVal == "closure") != nil
   var why = ""
-  if id.len != 3: why = "a tuple binding"
+  if tuplePat: why = "a tuple binding"
   elif not isClosure: why = "it is not a closure iterator"
   else: why = replayableIterator(itSym)
   if why.len > 0:
     stmts.add ctx.declineMarker(feUnsupportedStmtKind,
-      "iterator value binding `" & valNode.strVal & "` not supported: " & why)
-    return false
-  let name = id[0].strVal
-  var iv = IterValue(itSym: itSym, n: freshSynth(ctx, "itn"),
-                     done: freshSynth(ctx, "itdone"),
-                     poison: freshSynth(ctx, "itpz"))
-  stmts.add mkLet(iv.n, tInt(64, signed = true), mkIntLit(0))
-  stmts.add mkLet(iv.done, IRType(kind: itBool), mkBoolLit(false))
-  stmts.add mkLet(iv.poison, IRType(kind: itBool), mkBoolLit(false))
-  ctx.iterVals[name] = iv
-  true
+      "iterator value binding `" & itSym.strVal & "` not supported: " & why)
+    return
+  var iv = iterStateNames(ctx, ctx.parsing.len == 0)
+  iv.itSym = itSym
+  bindIterState(iv, stmts)
+  (true, iv)
+
+proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
+  ## `let c = it` of a closure iterator: bind its state. False: not
+  ## replayable (the caller declines by name; `why` is in the marker).
+  let r = iterValueOf(id[id.len - 1], ctx, stmts, id.len != 3)
+  if r.ok: ctx.iterVals[id[0].strVal] = r.iv
+  r.ok
 
 proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
                         ctx: ParseCtx): IRExpr =
@@ -16025,8 +16070,8 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
     if n.strVal notin ctx.iterVals: return nil
     preamble.add ctx.declineMarker(feUnsupportedStmtKind,
       "iterator value `" & n.strVal & "` used other than as `" & n.strVal &
-      "()` or `finished(" & n.strVal & ")`: an iterator that is passed, " &
-      "stored or captured has no resumable state here (W-40c)")
+      "()` or `finished(" & n.strVal & ")`: an iterator that is stored in " &
+      "a field or captured has no resumable state here (W-40e)")
     return mkIntLit(0)
   if n.kind notin {nnkCall, nnkCommand} or n.len == 0: return nil
   if n.len == 2 and n[0].kind == nnkSym and n[0].strVal == "finished" and
@@ -16049,10 +16094,9 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
              "parameter (the first call's arguments are the iterator's)"
     reprs.add n[i].repr
   if decl.len == 0:
-    if not ctx.iterVals[key].argsSet:
-      ctx.iterVals[key].argsSet = true
-      ctx.iterVals[key].args = reprs
-    elif ctx.iterVals[key].args != reprs:
+    if ctx.iterVals[key].n notin ctx.iterArgs:
+      ctx.iterArgs[ctx.iterVals[key].n] = reprs
+    elif ctx.iterArgs[ctx.iterVals[key].n] != reprs:
       decl = "calls with different arguments (the first call's are the " &
              "iterator's)"
   let elemTy = classifyType(formal[0]).ty
@@ -16094,6 +16138,90 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
                     mkAssign(iv.done, mkBoolLit(true)))]),
     mkAssign(iv.poison, mkBoolLit(false))]))])
   mkVar(rp.res)
+
+proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
+                    preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-40d. A user routine called with a closure iterator for an
+  ## argument: a bound value `c` (`let c = it`) or the iterator itself
+  ## (`drain(it)`, a fresh value). The value is the state cells the caller
+  ## bound (`__gl:`-named, threaded through every call), so the callee's
+  ## `c()` and `finished(c)` advance the one state the caller reads next; the
+  ## callee is registered specialised to those cells (`ctx.iterSpec`, its
+  ## iterator formal dropped). Nil for a call with no such argument.
+  if calleeSym.kind != nnkSym: return nil
+  var hasIter = false
+  for i in 1 ..< n0.len:
+    let a = n0[i]
+    if a.kind == nnkSym and ((a.strVal in ctx.iterVals and
+         symKind(a) in {nskLet, nskTemp, nskParam}) or
+         symKind(a) == nskIterator):
+      hasIter = true
+  if not hasIter: return nil
+  template bindRet() =
+    # The declined call's value is read by the caller's own code: a zero.
+    if retName.len > 0 and retTy != nil:
+      let z = zeroValueForType(retTy)
+      if z != nil: preamble.add mkLet(retName, retTy, z)
+  template decl(why: string): IRStmt =
+    bindRet()
+    ctx.declineMarker(feUnsupportedStmtKind,
+      "iterator value passed to `" & calleeSym.strVal & "`: " & why &
+      " (W-40e)")
+  let impl = resolveRoutineImpl(calleeSym)
+  if impl == nil or impl.kind notin {nnkProcDef, nnkFuncDef} or
+     hasGenericParams(impl) or impl[3].kind != nnkFormalParams:
+    return decl("a callee that is not a plain top-level routine")
+  var names: seq[string]
+  var tys: seq[NimNode]
+  for fi in 1 ..< impl[3].len:
+    let pd = impl[3][fi]
+    if pd.kind != nnkIdentDefs: return decl("unreadable formals")
+    for pj in 0 ..< pd.len - 2:
+      names.add pd[pj].strVal
+      tys.add pd[^2]
+  if names.len != n0.len - 1:
+    return decl("a call that does not pass every formal")
+  var spec: seq[IterBind]
+  var rest = newNimNode(nnkCall, n0)
+  rest.add n0[0]
+  var restArgs: seq[NimNode]
+  for i in 1 ..< n0.len:
+    let a = n0[i]
+    if a.kind == nnkSym and a.strVal in ctx.iterVals and
+       symKind(a) in {nskLet, nskTemp, nskParam}:
+      let iv = ctx.iterVals[a.strVal]
+      spec.add IterBind(formal: names[i - 1], iv: iv)
+    elif a.kind == nnkSym and symKind(a) == nskIterator:
+      var pre: seq[IRStmt]
+      let r = iterValueOf(a, ctx, pre)
+      preamble.add pre
+      if not r.ok:
+        bindRet()
+        return mkBlock(@[])
+      spec.add IterBind(formal: names[i - 1], iv: r.iv)
+    else:
+      let tk = tys[i - 1].typeKind
+      if tk notin {ntyInt .. ntyUInt64, ntyBool, ntyChar, ntyEnum} or
+         tys[i - 1].kind == nnkVarTy:
+        return decl("another argument that is not a by-value scalar")
+      rest.add a
+      restArgs.add a
+  for b in spec:
+    var fm = 0
+    let fi = b.iv.itSym.getImpl[3]
+    for k in 1 ..< fi.len:
+      if fi[k].kind == nnkIdentDefs: fm += fi[k].len - 2
+    if fm != 0:
+      return decl("an iterator that takes arguments")
+    if not b.iv.isShared:
+      return decl("a value bound inside a callee")
+  var argIRs: seq[IRExpr]
+  for a in restArgs: argIRs.add parseExpr(a, preamble, ctx)
+  ctx.iterSpec = spec
+  let key = ensureProcRegistered(ctx, calleeSym, rest,
+                                 varMagic = calleeVarMagic(calleeSym))
+  ctx.iterSpec = @[]
+  mkCall(key, retName, argIRs, retTy)
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 W-40b: an iterator value's `c()`, `finished(c)` or bare use.
@@ -28640,6 +28768,13 @@ proc parseStmtInner(n: NimNode,
       # D1 uses getImpl at AST level (not the IR env), so the missing env entry
       # is irrelevant; getImpl on a nskLet sym returns IdentDefs, not nnkIteratorDef,
       # so D1 emits mkUnsupported too → sxUnknown (CRIT-5, D6 deferred).
+      # RFC-0016 W-40d: `let d = c` of a bound iterator value is the one
+      # state under a second name: an alias advances what `c` does.
+      if n.kind == nnkLetSection and id.len == 3 and valNode.kind == nnkSym and
+         id[0].kind == nnkSym and valNode.strVal in ctx.iterVals and
+         symKind(valNode) in {nskLet, nskTemp}:
+        ctx.iterVals[id[0].strVal] = ctx.iterVals[valNode.strVal]
+        continue
       if valNode.kind == nnkSym and symKind(valNode) == nskIterator:
         # RFC-0016 W-40b: a closure iterator held in a `let` is a replayed
         # state (`bindIterValue`); it declines by name when it cannot be.
@@ -30521,6 +30656,8 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     error("symex Phase 3: callee position is not a symbol — got " &
           $calleeSym.kind & " in `" & calleeSym.repr & "`", calleeSym)
   let name = calleeSym.strVal
+  let iterSpecHere = ctx.iterSpec   ## RFC-0016 W-40d
+  ctx.iterSpec = @[]
   var impl = resolveRoutineImpl(calleeSym)  ## RFC-parser-normalization N2
   if impl == nil:
     # v67 (§0 clause (b), dev item 1): this was a macro-time `error()` —
@@ -30675,6 +30812,33 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
        not containsSym(@[ctx.keySyms[key]], calleeSym):
       key = name & "#" & bodyHashPart(calleeSym, impl) & "#ovl"
     if not ctx.keySyms.hasKey(key): ctx.keySyms[key] = calleeSym
+  # RFC-0016 W-40d: a callee passed a closure iterator is specialised to the
+  # state cells the caller bound for it, its iterator formals dropped.
+  if iterSpecHere.len > 0:
+    for b in iterSpecHere:
+      key.add "#iterarg:" & b.formal & "=" & b.iv.itSym.strVal & "@" &
+              b.iv.n & "," & b.iv.done & "," & b.iv.poison
+    if key notin ctx.procs and key notin ctx.parsing:
+      var spec = copyNimTree(impl)
+      var fp = copyNimNode(impl[3])
+      fp.add impl[3][0]
+      for fi in 1 ..< impl[3].len:
+        let pd = impl[3][fi]
+        var kept = copyNimNode(pd)
+        var nk = 0
+        for pj in 0 ..< pd.len - 2:
+          var drop = false
+          for b in iterSpecHere:
+            if b.formal == pd[pj].strVal: drop = true
+          if not drop:
+            kept.add pd[pj]
+            inc nk
+        if nk == 0: continue
+        kept.add pd[^2]
+        kept.add pd[^1]
+        fp.add kept
+      spec[3] = fp
+      impl = spec
   # RFC-0005 S8ba: a by-reference specialisation is its own routine, keyed
   # by the formals it replaces and the shape of each lvalue (its base type
   # and field path), not by the caller's variable. A recursive call that
@@ -30871,9 +31035,15 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   ctx.resultValueDead = deadRes
   ctx.deadResultLive = @[]
   ctx.resultLiveFields = deadLive
+  # RFC-0016 W-40d: the caller's iterator values are not the callee's by
+  # name; only the ones passed in are.
+  var savedIterVals = ctx.iterVals
+  ctx.iterVals = initTable[string, IterValue]()
+  for b in iterSpecHere: ctx.iterVals[b.formal] = b.iv
   var sig = parseCalleeImpl(impl, ctx, typeSubst,
     if typeSubst.len > 0 and calleeSym.kind == nnkSym: calleeSym.getTypeInst
     else: nil, byRef)
+  ctx.iterVals = savedIterVals
   ctx.deadResultCallNode = savedDeadResNode
   ctx.resultValueDead = savedValueDead
   ctx.deadResultLive = savedDeadLive

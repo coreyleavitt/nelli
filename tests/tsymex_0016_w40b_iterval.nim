@@ -7,8 +7,8 @@
 ## on its first call; the arguments are those of the first call; two values
 ## of one iterator are independent. The model is a state (the yields handed
 ## out, `done`) and each call a replay of the iterator's expansion. An
-## iterator passed to a proc, stored in a field, impure, or called with other
-## arguments declines by name (W-40c). Every verdict is pinned against the
+## iterator passed to a proc and aliased are exact since W-40d (tsymex_0016_w40d_iterescape);
+## stored in a field, impure, or called with other arguments declines by name. Every verdict is pinned against the
 ## compiled run.
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
@@ -267,17 +267,17 @@ proc pVar(k: int) =
   var c = cnt3
   if c() == 1 and k == 0: symexTarget("hit")
 
-suite "W-40b: declined by name (W-40c)":
+suite "W-40b: declined by name (W-40c; the pass and the alias are W-40d)":
   test "a call after a call that raised":
     pinDecline(pRaiseRecall, cv, feUnsupportedStmtKind, needle = "after a call that raised")
   test "a raise caught, no further call": discard pinExact(pRaiseCaught, cv, domain = small)
   test "a raise caught, unreachable": discard pinExact(pRaiseCaughtNeg, cv, domain = small)
-  test "passed to a proc":
-    pinDecline(pPassed, cv, feGlobalReadUnmodelled, needle = "cnt3")
+  test "passed to a proc (exact since W-40d)":
+    discard pinExact(pPassed, cv, domain = small)
   test "stored in a field":
     pinDecline(pField, cv, feGlobalReadUnmodelled, needle = "cnt3")
-  test "aliased":
-    pinDecline(pAlias, cv, feUnsupportedStmtKind, needle = "used other than")
+  test "aliased (exact since W-40d)":
+    discard pinExact(pAlias, cv, domain = small)
   test "called with other arguments":
     pinDecline(pOtherArgs, cv, feUnsupportedStmtKind, needle = "different arguments")
   test "called with a local":

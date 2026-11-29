@@ -2427,7 +2427,13 @@ const renderAsChoicesVersion* = "12"
 ##   union of its own (`k`, a union, `j`, a union; `multiVariantLayout`), the image spans from the first union and `multiTopsImage`
 ##   lays each part's arms over it. An `{.cast(uncheckedAssign).}` write to one part's tag re-images only that part (the new arm reads the
 ##   old arm's bytes) and moves nothing in the other, so a hit through it is `sxUnsat` where it was `feUncheckedDiscBytes` (c).
-const symexWalkerVersion* = "599"
+## - RFC-0016 W-40d (599->613): a closure iterator value escapes its binding, passed to a proc that calls it (`drain(c)`,
+##   `drain(it)`, forwarded on) and aliased (`let d = c`). The state of a value bound in the entry routine is `__gl:`-named cells
+##   (the yield count, `done`, the raise flag), threaded through every call, so a callee's `c()`/`finished(c)` and an alias's `d()`
+##   advance the one state the caller reads next; the callee is registered specialised to those cells, its iterator formal dropped.
+##   A field, a capture, an iterator with arguments, a value bound inside a callee and a call after a raise stay declined by name.
+##   Verdicts change: the shapes, declined before, are decided. Key bytes change only for a program holding an iterator value.
+const symexWalkerVersion* = "613"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

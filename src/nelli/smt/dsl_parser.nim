@@ -10829,33 +10829,111 @@ proc varLocOf(lv: NimNode; temp, mode: string;
         path.add "[" & ix
   locs.add (temp: temp, root: strVal(root), path: path, mode: mode)
 
-proc strCharLoc(lv: NimNode; temp: string; locs: var seq[VarLoc]) =
+proc varCharFormalReadOnly(callee: NimNode; idx: int): bool =
+  ## RFC-0016 SND-STRLIT-B. User routine `callee`'s `idx`-th formal is a
+  ## `var char` the body only reads: every use is the value (`c == 'a'`,
+  ## `ord(c)`, a by-value argument), never a store to it, its `addr`, or
+  ## the hand-on to a `var` formal (`nnkHiddenAddr`). Such a callee makes
+  ## no write through the formal, so a string still on a literal's
+  ## read-only buffer is not written (natively: no SIGSEGV).
+  if callee.kind != nnkSym or symKind(callee) != nskProc: return false
+  let impl = resolveRoutineImpl(callee)
+  if impl == nil or impl.len < 7 or impl[3].kind != nnkFormalParams:
+    return false
+  var pos = 0
+  var fsym: NimNode = nil
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return false
+    for q in 0 ..< d.len - 2:
+      if pos == idx:
+        if d[^2].kind != nnkVarTy or d[^2].len != 1 or
+           d[^2][0].typeKind != ntyChar:
+          return false
+        fsym = formalSymNode(d[q])
+      inc pos
+  if fsym == nil or fsym.kind != nnkSym: return false
+  fsym = formalInBody(impl, fsym)
+  if fsym == nil: return false
+  proc ok(n, parent: NimNode; slot: int): bool =
+    if n.kind == nnkSym:
+      if not containsSym(@[fsym], n): return true
+      # a use of the formal: only its dereferenced value, in a read slot
+      if parent.isNil or parent.kind != nnkHiddenDeref: return false
+      return true
+    if n.kind == nnkHiddenDeref and n.len == 1 and isSymOf(n[0], fsym):
+      if parent.isNil: return false
+      let pk = parent.kind
+      if pk in {nnkAsgn, nnkFastAsgn}:
+        if slot == 0: return false
+      elif pk in {nnkHiddenAddr, nnkAddr, nnkDotExpr, nnkBracketExpr,
+                  nnkLambda, nnkProcDef, nnkFuncDef, nnkIteratorDef,
+                  nnkMethodDef, nnkConverterDef}:
+        return false
+      elif pk in {nnkCall, nnkCommand} and parent[0].kind == nnkSym and
+           macros.strVal(parent[0]) in ["addr", "unsafeAddr"]:
+        return false
+      return true
+    if n.kind in {nnkLambda, nnkProcDef, nnkFuncDef, nnkIteratorDef,
+                  nnkMethodDef, nnkConverterDef} and mentionsSym(n, fsym):
+      return false
+    for k in 0 ..< n.len:
+      if not ok(n[k], n, k): return false
+    true
+  ok(impl[6], nil, 0)
+
+proc strCharLoc(lv, call: NimNode; temp: string;
+                preamble: var seq[IRStmt]; ctx: ParseCtx;
+                locs: var seq[VarLoc]; readOnly = false) =
   ## RFC-0016 SND-STRLIT. A `var` actual `s[i]` of a string (or of a string
-  ## field, `o.name[i]`): the formal points into the string's buffer, and
-  ## Nim does not copy a literal's read-only buffer for that (a write
-  ## through it is a SIGSEGV; `s[i] = c` does copy). Recorded as mode
-  ## `strchar` so the walker declines when the string may still be literal
-  ## memory (`bindVarLocs`). A string behind a ref or reached through
-  ## another step is not recorded.
+  ## field, `o.name[i]`), or its address (`addr s[i]`): the formal points
+  ## into the string's buffer, and Nim does not copy a literal's read-only
+  ## buffer for that (a write through it is a SIGSEGV; `s[i] = c` does
+  ## copy). Recorded as mode `strchar` so the walker declines when the
+  ## string may still be literal memory (`bindVarLocs`).
+  ## RFC-0016 SND-STRLIT-B: the string's path is the one `varLocOf` records
+  ## (fields, an array's or a seq's element), a string behind a ref is the
+  ## ref's root and path (the walker declines it: the heap's strings carry
+  ## no ownership), and a string held anywhere else (a global, a call's
+  ## result, a heap location of a seq element) declines here by name.
+  ## A callee that only reads the `var char` (`varCharFormalReadOnly`)
+  ## writes nothing through it: nothing is recorded.
+  if readOnly: return
   if lv.kind != nnkBracketExpr or lv.len != 2: return
+  if classifyType(lv[0]).ty.kind != itString: return
+  let before = locs.len
+  varLocOf(lv[0], temp, "strchar", preamble, ctx, locs)
+  if locs.len > before: return
   var t = lv[0]
   while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
-  if classifyType(lv[0]).ty.kind != itString: return
   var fields: seq[string]
+  var ok = true
   while t.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
     if t.kind == nnkCheckedFieldExpr:
-      if t.len < 1 or t[0].kind != nnkDotExpr: return
+      if t.len < 1 or t[0].kind != nnkDotExpr:
+        ok = false
+        break
       t = t[0]
-    if t.len != 2 or t[1].kind != nnkSym: return
+    if t.len != 2 or t[1].kind != nnkSym:
+      ok = false
+      break
     fields.add macros.strVal(t[1])
     t = t[0]
     while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
-  if t.kind != nnkSym or
-     symKind(t) notin {nskVar, nskLet, nskParam, nskResult, nskForVar} or
-     isModuleGlobal(t): return
-  var path: seq[string]
-  for k in countdown(fields.high, 0): path.add fields[k]
-  locs.add (temp: temp, root: strVal(t), path: path, mode: "strchar")
+  if ok and t.kind == nnkSym and
+     symKind(t) in {nskVar, nskLet, nskParam, nskResult, nskForVar} and
+     not isModuleGlobal(t):
+    var path: seq[string]
+    for k in countdown(fields.high, 0): path.add fields[k]
+    locs.add (temp: temp, root: strVal(t), path: path, mode: "strchar")
+    return
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(call, "a `var` character (or `addr`) of `" & lv.repr & "` " &
+            "points into the string's buffer, which may be a literal's " &
+            "read-only memory (natively a write through it is a SIGSEGV, " &
+            "as no copy is made first): the string is held where the " &
+            "walk does not know it owns its memory (feUnsupportedOp)"),
+    "var char of a string of unknown provenance (feUnsupportedOp)")
 
 proc holdsPayload(t: NimNode; depth: int): bool =
   ## RFC-0005 S8bs. A value of type `t` holds a seq's or a string's buffer.
@@ -12376,6 +12454,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                   "location in the walk (feUnsupportedOp)"),
           "addr argument reachable through a global (feUnsupportedOp)")
       varLocOf(addrLv, cell, "addr", preamble, ctx, locs)   ## RFC-0005 S8bs
+      strCharLoc(addrLv, n, cell, preamble, ctx, locs)   ## RFC-0016 SND-STRLIT-B
       block:   # RFC-0005 S8cq: the copy-in and the copy-out each lower it
         let d = lvalueCallDecline(addrLv, n, ctx)
         if d != nil: preamble.add d
@@ -12637,7 +12716,13 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
             preamble.add mkLet(t, classifyType(lv).ty, ir)
             ir = mkVar(t)
           varLocOf(lv, ir.vname, "var", preamble, ctx, locs)   ## RFC-0005 S8bs
-          strCharLoc(lv, ir.vname, locs)   ## RFC-0016 SND-STRLIT
+          # RFC-0016 SND-STRLIT-B: a callee that only reads the `var char`
+          # leaves the string's memory alone (a literal's stays one): no
+          # decline, and no copy-out, which would read as a write.
+          let roChar = lv.kind == nnkBracketExpr and lv.len == 2 and
+                       classifyType(lv[0]).ty.kind == itString and
+                       varCharFormalReadOnly(calleeSym, i - 1)
+          strCharLoc(lv, n, ir.vname, preamble, ctx, locs, roChar)   ## RFC-0016 SND-STRLIT
           block:   # RFC-0005 S8cq: the copy-in and the copy-out each lower it
             let d = lvalueCallDecline(lv, n, ctx)
             if d != nil: preamble.add d
@@ -12648,7 +12733,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
           let w = parseAsgn(nnkAsgn.newTree(lv, newEmptyNode()), ir, wbPre, ctx)
           # An lvalue shape `parseAsgn` declines is its own scoped marker
           # (`isUnsupported`): every path leaving the call reaches it.
-          writeBacks.add(if wbPre.len == 0: w else: mkBlock(wbPre & @[w]))
+          if not roChar:
+            writeBacks.add(if wbPre.len == 0: w else: mkBlock(wbPre & @[w]))
           let icd = indexCallDecline(lv, n, calleeSym, ctx)   ## RFC-0005 S8br
           if icd != nil: writeBacks.add icd
           # RFC-0005 S8bk: copied in at the call, through the address the
@@ -13247,6 +13333,7 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
       let ptrTy = classifyType(n[i]).ty
       let elemTy = classifyType(lv).ty
       varLocOf(lv, cell, "addr", preamble, ctx, locs)   ## RFC-0005 S8bu
+      strCharLoc(lv, n, cell, preamble, ctx, locs)   ## RFC-0016 SND-STRLIT-B
       block:   # RFC-0005 S8cq: the copy-in and the copy-out each lower it
         let d = lvalueCallDecline(lv, n, ctx)
         if d != nil: declines.add d

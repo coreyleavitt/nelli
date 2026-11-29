@@ -2077,16 +2077,7 @@ const renderAsChoicesVersion* = "12"
 ##   for the literal-backed shapes. Call keys of a `var char` of a string
 ##   gain a `:strchar` loc.
 
-## - RFC-0016 PRC-CALL part 6 (554->555, renumbered from 559 at landing): a routine returning `var T` whose
-##   result is a module-level variable (`proc gvar(): var int = gv`, `go.x`)
-##   is resolved to that global (`varRetShape` took only paths over a `var`
-##   formal), so `inc(gvar())`, `bump(gvar())`, `gvar() = v` and the same
-##   through a `let` proc value that names one routine are exact. A call
-##   through a proc value that may hold several routines, or a closure,
-##   returning `var T` declines by name (`isVarProcValueCall`). Verdicts
-##   change from `sxUnknown` to exact.
-
-const symexWalkerVersion* = "555"
+const symexWalkerVersion* = "556"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

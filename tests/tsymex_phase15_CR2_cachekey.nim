@@ -1606,7 +1606,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## discriminator, and a nested axis through a ref (W-71c).
     ## RFC-0016 PRC-CALL part 6 (554->555): a routine returning a global
     ## `var T`, through a call or a `let` proc value (PRC-52b).
-    check symexWalkerVersion == "555"
+    ## RFC-0016 SND-STRLIT-B (555->556): the same, from every carrier of the
+    ## string (an array's element, a tuple's field, `addr s[i]`).
+    check symexWalkerVersion == "556"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

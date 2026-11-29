@@ -153,7 +153,7 @@ let varRetCell = cellKey(faCallShape, "varReturnActual")
 
 suite "PRC-52b":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 559
+    check parseInt(symexWalkerVersion) >= 555
 
   test "a routine returning a global var, called directly":
     check pinFind(d1, tLabel("hit")).status == sxSat

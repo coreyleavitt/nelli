@@ -1604,9 +1604,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## a literal's read-only memory declines (native SIGSEGV).
     ## RFC-0016 PRC-NESTVAR-b (553->554): a write of a nested case part's
     ## discriminator, and a nested axis through a ref (W-71c).
-    ## RFC-0016 PRC-CALL part 6 (554->559): a routine returning a global
+    ## RFC-0016 PRC-CALL part 6 (554->555): a routine returning a global
     ## `var T`, through a call or a `let` proc value (PRC-52b).
-    check symexWalkerVersion == "559"
+    check symexWalkerVersion == "555"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

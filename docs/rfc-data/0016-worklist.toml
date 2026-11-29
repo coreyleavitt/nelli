@@ -813,11 +813,21 @@ id = "PRC-52b"
 table = "5.2c"
 title = "A call through a proc value returning `var T` (`inc(f())`, `bump(f())`), exact"
 state = "closed"
-note = "closed on `wip/w5-call6` (walker 559, PRC-CALL part 6). The premise was half right: a `let` proc value that names one routine is already respelled as the direct call (`devirtProcLets`, S8cn), so the proc-value spellings were the direct ones, and the blocker was the one PRC-36 named: `varRetShape` took only a result path rooted at a `var` formal, so a routine returning a global (`proc gvar(): var int = gv`, `go.x`) declined for a direct call and through the alias alike. A path rooted at a module-level `var` is now the same path in the caller (`substVarRetPath`), and an assignment target with a var-returning call anywhere on its path (`gobj().y = v`) takes the arm (`varCallOnPath`). Declined by name, pinned: a proc value that may hold several routines (a reassigned `var`) or a closure returns a location that depends on the routine held, and the walker dispatches a closure per path with no location to return (`isVarProcValueCall`); a call in the value after a var-returning target (`gvar() = gvar() + 1`, `feEvalOrderUnmodelled`). The `p1`/`p2` pins in `tsymex_0016_prc_call4` moved to exact."
+note = "closed on `wip/w5-call6` (walker 555, PRC-CALL part 6). The premise was half right: a `let` proc value that names one routine is already respelled as the direct call (`devirtProcLets`, S8cn), so the proc-value spellings were the direct ones, and the blocker was the one PRC-36 named: `varRetShape` took only a result path rooted at a `var` formal, so a routine returning a global (`proc gvar(): var int = gv`, `go.x`) declined for a direct call and through the alias alike. A path rooted at a module-level `var` is now the same path in the caller (`substVarRetPath`), and an assignment target with a var-returning call anywhere on its path (`gobj().y = v`) takes the arm (`varCallOnPath`). Declined by name, pinned: a proc value that may hold several routines (a reassigned `var`) or a closure returns a location that depends on the routine held, and the walker dispatches a closure per path with no location to return (`isVarProcValueCall`); a call in the value after a var-returning target (`gvar() = gvar() + 1`, `feEvalOrderUnmodelled`). The `p1`/`p2` pins in `tsymex_0016_prc_call4` moved to exact."
 source = "PRC-52"
 cells = []
 pins = ["tsymex_0016_prc_call6", "tsymex_0016_prc_call4"]
 evidence = "red: `inc(gvar())`, `gvar() = a`, `bump(gvar())`, `gfld() = a`, and the same through `let f: VF = gvar` were `sxUnknown` (`feUnsupportedOp`, a path that names `gv`) at 6ea065eb; green on c (the direct shapes on cpp too), each definite verdict `pinFind` against the compiled run."
+
+[[row]]
+id = "PRC-52c"
+table = "5.2c"
+title = "A call through a proc value that may hold several routines, or a closure, returning `var T`: exact location by target"
+state = "open"
+note = "split from PRC-52b (walker 555). Declined by name today (`isVarProcValueCall`, `feUnsupportedOp`), never a wrong verdict: a reassigned `var` proc value or a closure returning `var` names a location that depends on the routine held, and the walker dispatches a closure call per path at walk time with no location-valued result. An exact model needs a location-valued IR form (or a per-target case split carried from the walker's closure dispatch into the var-result binding), including a closure returning a `var` of a captured local. The cpp native program for the proc-value shapes emits an uninitialised reference temporary; probe cpp before pinning."
+source = "PRC-52b"
+cells = []
+pins = ["tsymex_0016_prc_call6"]
 
 [[row]]
 id = "PRC-37"

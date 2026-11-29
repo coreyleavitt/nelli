@@ -231,7 +231,12 @@ suite "RFC-0005 S8cp (2): a plain object":
   test "changing the branch: the tag and plain field are exact":
     verdict(changesBranch, tLabel("dead"), sxUnsat)
   test "the other arm over the same bytes (was a false sxRaised)":
-    verdict(readsOtherArm, tLabel("same"), sxSat)
+    # PRC-53b: on cpp the old member stays active, so the read through the
+    # new arm is undefined (`ubInactiveVariantField`) and the path ends there.
+    when defined(cpp):
+      check symexFind(readsOtherArm, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+    else:
+      verdict(readsOtherArm, tLabel("same"), sxSat)
   test "the other arm differing (was a false sxRaised, main a false sxSat; PRC-37: c is exact)":
     # The bytes are the old arm's, so `diff` is never reached (the native run
     # above); cpp has no image and declines.

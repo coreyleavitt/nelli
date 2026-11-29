@@ -344,6 +344,29 @@ proc rtWn(a: int) =
   r.k = lb
   if r.w != a: symexTarget("hit")
 
+# -- an `int` field of a FREE ref read into the image ------------------------
+# Each hung on c before walker 600 (killed at 240 s and 300 s): the field's
+# heap is Int-sorted and no write reached it, so the image held
+# `int2bv(select(x heap, r))` against the guard's `bv2int(a)`.
+proc fpW(r: SRef; a: int) =
+  if r != nil and r.k == la and r.j == j1 and r.x == a:
+    r.k = lb
+    if r.w == a: symexTarget("hit")
+proc fpWn(r: SRef; a: int) =
+  if r != nil and r.k == la and r.j == j1 and r.x == a:
+    r.k = lb
+    if r.w != a: symexTarget("hit")
+proc fpRtX(r: SRef; a: int) =
+  if r != nil and r.k == la and r.j == j1 and r.x == a:
+    r.k = lb
+    r.k = la
+    if r.x == a: symexTarget("hit")
+proc fpRtXn(r: SRef; a: int) =
+  if r != nil and r.k == la and r.j == j1 and r.x == a:
+    r.k = lb
+    r.k = la
+    if r.x != a: symexTarget("hit")
+
 template want(f: untyped; st: SymexStatusKind) =
   ## c: the verdict the compiled object gives (`pinFind` replays a sat and
   ## checks an unsat over the native domain). cpp has no image: never the
@@ -438,3 +461,13 @@ suite "PRC-NESTVAR-h: a parent discriminator moved there and back through a ref"
     want(rtSameXn, sxUnsat)
     want(rtW, sxSat)
     want(rtWn, sxUnsat)
+
+suite "PRC-NESTVAR-h: an int field of a free ref in the image":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 600
+  test "the free cell's bytes are its own bit-vector":
+    # exact on c both ways (the sat side replays natively)
+    want(fpW, sxSat)
+    want(fpWn, sxUnsat)
+    want(fpRtX, sxSat)
+    want(fpRtXn, sxUnsat)

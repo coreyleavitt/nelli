@@ -2366,7 +2366,15 @@ const renderAsChoicesVersion* = "12"
 ##   return from under its rlimit (killed at 300 s to 900 s on c). Verdicts change: that shape is an exact sxUnsat in
 ##   well under a second; the terms of every image write of an Int-converted field change, no key bytes do.
 
-const symexWalkerVersion* = "589"
+## - RFC-0016 W-71f item 8 (589->600, the control loop renumbers): an `int` field of a free ref read into the byte
+##   image (an Int-heap cell no write reached, `select(h, r)` of a heap constant) gets its own signed bit-vector once
+##   (`freeCellBits`), recorded as the cell's conversion (`intOfBV`) with `select(h, r) == bv2int(b)` an entry fact,
+##   and the bits of an `ite` of converted Ints are the `ite` of their bits (`intTermBits`). The image reads `b`, and
+##   a guard comparing the cell with a bit-vector meets it as `b`: no `int2bv` of a free Int against `bv2int` of the
+##   other side, which Z3 did not return from (killed at 240 s to 300 s on c). Verdicts change: that shape is exact
+##   in under a second; no key bytes change.
+
+const symexWalkerVersion* = "600"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -3097,23 +3097,53 @@ proc tyOf*(sv: SymVal): IRType =
 # When no env-resident var is reachable (e.g. `5 + 6`), no prototype
 # exists and the caller defaults to BV[64] signed.
 
+proc intTermBits(ctx: Z3Context; t: RawZ3Ast; depth = 0): Option[SymVal] =
+  ## The bit-vector the Int term `t` is the conversion of: `intOfBV`'s entry
+  ## for `t`, or, for `ite(c, t1, t2)` whose branches are each the conversion
+  ## of a bit-vector of one kind and signedness, `ite(c, v1, v2)` (RFC-0016
+  ## W-71f item 8: a field two arms declare is read as the `ite` of its two
+  ## heaps, and the bit-vectors of a free cell, `freeCellBits`, meet the
+  ## guard through it). Exact: the conversion commutes with `ite`.
+  let k = cast[uint](cast[pointer](t))
+  if k in intOfBV:
+    let e = intOfBV[k]
+    if cast[pointer](e.zi.raw) == cast[pointer](t): return some(e.bv)
+  if depth >= 32 or Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST:
+    return none(SymVal)
+  if iteDeclKind == 0:
+    let pc = probeContext()
+    let a = mkBoolVar(pc, "__w71f8_ite_probe_a")
+    let it = checkedIte(pc, mkBoolVar(pc, "__w71f8_ite_probe_c").raw,
+                        a.raw, mkBoolVar(pc, "__w71f8_ite_probe_b").raw)
+    iteDeclKind = ord(Z3_get_decl_kind(pc.raw,
+      Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, it)))) + 1
+  let app = Z3_to_app(ctx.raw, t)
+  if ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) + 1 !=
+     iteDeclKind or Z3_get_app_num_args(ctx.raw, app) != 3:
+    return none(SymVal)
+  let c = wrap[Z3Bool](ctx, Z3_get_app_arg(ctx.raw, app, 0))
+  let a = intTermBits(ctx, Z3_get_app_arg(ctx.raw, app, 1), depth + 1)
+  if a.isNone: return none(SymVal)
+  let b = intTermBits(ctx, Z3_get_app_arg(ctx.raw, app, 2), depth + 1)
+  if b.isNone or b.get.kind != a.get.kind or b.get.signed != a.get.signed:
+    return none(SymVal)
+  some(iteSV(c, a.get, b.get))
+
 proc bvOfInt*(sv: SymVal): Option[SymVal] =
   ## RFC-0005 S8ax. The bit-vector `sv` (an `svInt`) is the conversion of,
   ## if `intOfBV` lists it and its width and signedness agree.
   if sv.kind != svInt: return none(SymVal)
-  let k = cast[uint](cast[pointer](sv.zi.raw))
-  if k notin intOfBV: return none(SymVal)
-  let e = intOfBV[k]
-  if cast[pointer](e.zi.raw) != cast[pointer](sv.zi.raw): return none(SymVal)
-  let w = case e.bv.kind
+  let bits = intTermBits(sv.zi.ctx, sv.zi.raw)
+  if bits.isNone: return none(SymVal)
+  let w = case bits.get.kind
           of svBV8: 8
           of svBV16: 16
           of svBV32: 32
           else: 64
   if sv.ziWidth != 0 and (sv.ziWidth != w or
-                          sv.ziSigned != e.bv.signed):
+                          sv.ziSigned != bits.get.signed):
     return none(SymVal)
-  some(e.bv)
+  bits
 
 proc convertedBits*(sv: SymVal; width: int): Option[SymVal] =
   ## RFC-0016 W-71f (the round-trip non-termination). The bit-vector of
@@ -3125,18 +3155,52 @@ proc convertedBits*(sv: SymVal; width: int): Option[SymVal] =
   ## through a ref's image reached Z3 as `int2bv(bv2int(bytes))` nested in
   ## the stored image, a query Z3 did not return from.
   if sv.kind != svInt: return none(SymVal)
-  let k = cast[uint](cast[pointer](sv.zi.raw))
-  if k notin intOfBV: return none(SymVal)
-  let e = intOfBV[k]
-  if cast[pointer](e.zi.raw) != cast[pointer](sv.zi.raw): return none(SymVal)
-  let w = case e.bv.kind
+  let bits = intTermBits(sv.zi.ctx, sv.zi.raw)
+  if bits.isNone: return none(SymVal)
+  let w = case bits.get.kind
           of svBV8: 8
           of svBV16: 16
           of svBV32: 32
           of svBV64: 64
           else: 0
   if w != width: return none(SymVal)
-  some(e.bv)
+  bits
+
+proc freeCellBits*(sv: SymVal; width: int): Option[SymVal] =
+  ## RFC-0016 W-71f item 8. The bit-vector of an Int-heap cell no write
+  ## reached (`select(h, r)` of a heap constant: an input's, or an opaque
+  ## call's havoc), minted where the byte image first needs its bytes: a
+  ## fresh signed bit-vector `b` of the cell's width, recorded as the
+  ## cell's conversion (`intOfBV`) with `select(h, r) == bv2int(b)` among
+  ## the run's entry facts (`globalEntryFacts`, as `intCellRangeFacts`'
+  ## bounds: every real heap holds, at every address, an `int`, which is
+  ## the conversion of its own bits). Every later read of the cell's bytes
+  ## is then `b` (`convertedBits`), and every comparison of the cell with a
+  ## bit-vector meets it as `b` (`reconcileInt`), so no query holds
+  ## `int2bv` of the free cell against `bv2int` of the other side: the F5
+  ## mix Z3 did not return from, with no bit-vector to fold to. The Int
+  ## cell is unchanged for every Int consumer. `none` for any other term.
+  # only an `int` cell's own value (`liftHeapValue`'s stamp for an
+  # `intHeapCell`): a signed 64-bit Nim value, so the signed conversion is
+  # onto its whole range and the fact prunes no real heap
+  if sv.kind != svInt or width != 64 or sv.ziWidth != 64 or not sv.ziSigned:
+    return none(SymVal)
+  let ctx = sv.zi.ctx
+  let t = sv.zi.raw
+  discard peelSelect(ctx, t)   # reads `selectDeclKind`
+  if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST: return none(SymVal)
+  let app = Z3_to_app(ctx.raw, t)
+  if ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) + 1 !=
+     selectDeclKind or Z3_get_app_num_args(ctx.raw, app) != 2:
+    return none(SymVal)
+  let arr = Z3_get_app_arg(ctx.raw, app, 0)
+  if Z3_get_ast_kind(ctx.raw, arr) != Z3_APP_AST or
+     Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, arr)) != 0:
+    return none(SymVal)
+  let b = liftBV(mkBitVecVar[64](ctx, "__cellbits!" & $astId(ctx, t)), true)
+  intOfBV[cast[uint](cast[pointer](t))] = (zi: sv.zi, bv: b)
+  globalEntryFacts.add(sv.zi == bvToZ3Int(b))
+  some(b)
 
 proc reconcileInt*(a, b: SymVal): (SymVal, SymVal) =
   ## CR-9(c) Stage B. When the two operands have DIFFERENT int-family kinds
@@ -4859,7 +4923,10 @@ proc normSlot*(v: SymVal; ty: IRType): SymVal =
   if v.kind != svInt: return v
   # W-71f: an Int converted from a bit-vector of the field's width is those
   # bits (`convertedBits`), not `int2bv` of the conversion
-  let back = convertedBits(v, ty.width)
+  var back = convertedBits(v, ty.width)
+  # W-71f item 8: a cell no write reached has no bit-vector it came from;
+  # it gets its own, once (`freeCellBits`)
+  if back.isNone and ty.signed: back = freeCellBits(v, ty.width)
   if back.isSome:
     result = back.get
     result.signed = ty.signed

@@ -2409,7 +2409,15 @@ const renderAsChoicesVersion* = "12"
 ##   one `mergeAlt` frame `sort` calls out of the budget, so `sorted`/`sort` with a closure comparator over a
 ##   concrete length decides where it declined at `maxCallDepth`. Verdicts change: those programs, declined before.
 
-const symexWalkerVersion* = "595"
+## - RFC-0016 PRC-53b (595->609): an `{.cast(uncheckedAssign).}` discriminator write is modelled on three more shapes. A scalar-only
+##   variant with a hook of its own (`vNoCopyMem`: `=copy` as `{.error.}`, `=sink`) zeroes the case (`effectiveDiscMode`:
+##   `dwmZeroing`), so the new arm reads 0 where it was a fresh value. A write through a `ref` or `ptr` variant is the
+##   `fieldChecks: off` store of the tag (parsed in a scope without `fieldChecks`), exact on c; before, `feUnsupportedStmtKind`.
+##   On cpp the old member stays the active one (`vActive`) and the new arm has no value to carry: a read through it is
+##   `ubInactiveVariantField`, as under `--fieldChecks:off`; a program with an unchecked write now carries the active member on
+##   cpp, as on c it carries the image. Verdicts change: those programs, declined before; no key bytes change.
+
+const symexWalkerVersion* = "609"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

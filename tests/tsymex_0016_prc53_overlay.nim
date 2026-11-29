@@ -124,6 +124,15 @@ template neverWrong(fn: untyped; wantUnsat: bool) =
   checkpoint $r.status & " " & show(r.errors)
   check not (r.status == sxUnsat and r.trusted)
 
+template ubOnly(fn: untyped) =
+  ## cpp: the read through the new arm is decided undefined, nothing declined
+  let r = symexFind(fn, tLabel("hit"))
+  checkpoint $r.status & " " & show(r.errors)
+  check r.status != sxSat
+  check not (r.status == sxUnsat and r.trusted)
+  check not r.errors.named(feUncheckedDiscBytes)
+  check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+
 when not defined(cpp):
   suite "RFC-0016 PRC-53: a bool or range arm over the old arm's bytes (c)":
     test "a bool: the bytes of 0 and 1 are exact":
@@ -142,14 +151,16 @@ when not defined(cpp):
     test "a range beside a plain field of the same arm":
       discard pinExact(sRw, uk, domain = sampled([0x0103'u16, 0x0003, 0x0100, 0x0203, 0]))
       neverWrong(sRwNot, true)    # unsat on the bytes that are a value; the rest replays
-    test "a hooked type resets: the decline stays":
-      pinDecline(sHooked, uk, feUncheckedDiscBytes)
+    test "a hooked type zeroes the new arm (PRC-53b)":
+      discard pinExact(sHooked, uk, domain = sampled([0'u8, 1, 2, 7, 255]))
 else:
   suite "RFC-0016 PRC-53: a bool or range arm over the old arm's bytes (cpp)":
-    test "no byte image on cpp: the decline stays":
-      pinDecline(sBool, uk, feUncheckedDiscBytes)
-      pinDecline(sRu, uk, feUncheckedDiscBytes)
-      pinDecline(sHooked, uk, feUncheckedDiscBytes)
+    test "no byte image on cpp: the old member stays active (PRC-53b)":
+      # a read through the new arm is `ubInactiveVariantField`, decided at the
+      # read; the old declines are gone
+      ubOnly(sBool)
+      ubOnly(sRu)
+      discard pinExact(sHooked, uk, domain = sampled([0'u8, 1, 2, 7, 255]))
 
 suite "RFC-0016 PRC-53: the walker version":
   test "a version floor":

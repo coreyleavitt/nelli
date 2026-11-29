@@ -1700,7 +1700,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## bound once, before the value. No key bytes change.
     ## RFC-0016 W-36d (594->595): `let c = cmp(a, b)` over strings read only
     ## for its sign is -1, 0 or 1; the `mergeAlt` frame is not charged.
-    check symexWalkerVersion == "595"
+    ## RFC-0016 PRC-53b (595->609): an unchecked discriminator write of a hooked
+    ## variant zeroes the new arm, one through a ref or ptr variant is exact
+    ## (c), and cpp tracks the active member. No key bytes change.
+    check symexWalkerVersion == "609"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

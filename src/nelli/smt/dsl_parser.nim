@@ -26674,10 +26674,22 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
     if d != nil: return parseAsgn(n, d, preamble, ctx)
   # RFC-0005 S8cp (item 2): the heap model's discriminator store checks its
   # branch and keeps its one array per tag (S8l); unchecked, it declines.
+  # RFC-0016 PRC-53b: unchecked, it is the plain store of the tag `fieldChecks:
+  # off` emits (probed natively, c and cpp: the bytes stay, the new arm reads
+  # them), so the statement is parsed in a scope without `fieldChecks`, which
+  # the heap model's store (`fieldsUnchecked`) takes exactly; the rest of the
+  # block keeps its checks.
   if ctx.procScoped.uncheckedAssign > 0 and isHeapDiscriminator(n[0]):
-    return ctx.declineMarker(feUnsupportedStmtKind,
-      "a discriminator written through a ref or ptr under " &
-      "`{.cast(uncheckedAssign).}` is not modelled (feUnsupportedStmtKind)")
+    let cur = if ctx.checkScopes.len > 0: ctx.checkScopes[^1]
+              else: buildSemantics.checks * scopeChecks
+    let offHere = cur - {coField}
+    ctx.openCheckScope(offHere)
+    let keep = ctx.procScoped.uncheckedAssign
+    ctx.procScoped.uncheckedAssign = 0
+    let inner = parseAsgn(n, rhsOverride, preamble, ctx)
+    ctx.procScoped.uncheckedAssign = keep
+    discard ctx.checkScopes.pop()
+    return mkBlock(@[inner]).withCheckScope(offHere)
   # RFC-0016 PRC-36: `vs(s, 1) = v`, a `var`-returning call as the target,
   # stores to the location it names.
   if varCallOnPath(n[0]):
@@ -27545,8 +27557,7 @@ proc parseStmtInner(n: NimNode,
       # layout's offsets, so the program carries the variants' byte image
       # (`SymexProgram.fieldImage`). A type with a lifetime hook carries none
       # (`unionImageGate`: it resets) and cpp has no image either.
-      if buildSemantics.backend == beC:
-        ctx.fieldsUncheckedSomewhere = true
+      ctx.fieldsUncheckedSomewhere = true
       inc ctx.procScoped.uncheckedAssign
       let body = parseStmt(n[n.len - 1], ctx)
       dec ctx.procScoped.uncheckedAssign

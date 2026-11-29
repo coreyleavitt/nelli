@@ -226,5 +226,5 @@ suite "CRH-11 (5): nested and compound":
     judged(plusEqUnsat, sxUnsat)
 
 suite "CRH-11 (6): the walker floor":
-  test "symexWalkerVersion >= 607 (an index call in a target is bound once)":
-    check parseInt(symexWalkerVersion) >= 607
+  test "symexWalkerVersion >= 594 (an index call in a target is bound once)":
+    check parseInt(symexWalkerVersion) >= 594

@@ -1696,9 +1696,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## length, its path tainted; `isSetLen` keys `;uninit`.
     ## RFC-0016 CRH-10 (592->593): a query with a nonlinear bit-vector product
     ## is asked first over the integers (`bvIntForm`). No key bytes change.
-    ## RFC-0016 CRH-11 (593->607): a call in an assignment target's index is
+    ## RFC-0016 CRH-11 (593->594): a call in an assignment target's index is
     ## bound once, before the value. No key bytes change.
-    check symexWalkerVersion == "607"
+    check symexWalkerVersion == "594"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

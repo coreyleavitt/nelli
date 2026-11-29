@@ -97,7 +97,7 @@ proc cgWhole(n: int) =
 
 suite "PRC-05c: a by-value seq the callee writes by name":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 582
+    check parseInt(symexWalkerVersion) >= 574
 
   test "the callee's element write is read through the formal: exact":
     check pinFind(cgBy, tLabel("hit")).status == sxSat

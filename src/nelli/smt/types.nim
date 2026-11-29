@@ -3297,6 +3297,68 @@ proc inheritTagCode*(nominalId: string): int64 =
   result = int64(h and 0x3FFF_FFFF_FFFF_FFFF'u64)
   if result == 0: result = 1
 
+const
+  valueTagPrefix* = "@lvl"
+    ## RFC-0016 PRC-HEAPC (W-45b). The hidden fields a value object of an
+    ## inheritance hierarchy carries when a program tests `of` against a
+    ## proper descendant (`@lvl<j>`, as a ref's tag cells are named). They
+    ## hold the run-type tag the native object header holds, which every
+    ## value copy copies.
+  valueTagCap* = 3
+    ## The hierarchy depth the hidden tag covers (levels `1 .. valueTagCap`).
+
+proc isHiddenField*(name: string): bool =
+  ## RFC-0016 PRC-HEAPC. `name` is a hidden tag field, not a user field.
+  name.len > 1 and name[0] == '@'
+
+proc valueTagLevel*(name: string): int =
+  ## RFC-0016 PRC-HEAPC. The level `j` of the hidden field `@lvl<j>`, or 0.
+  if name.len <= valueTagPrefix.len or
+     name[0 ..< valueTagPrefix.len] != valueTagPrefix: return 0
+  result = 0
+  for c in name[valueTagPrefix.len .. ^1]:
+    if c notin {'0' .. '9'}: return 0
+    result = result * 10 + (ord(c) - ord('0'))
+
+proc userFieldNames*(t: IRType): seq[string] =
+  ## RFC-0016 PRC-HEAPC. The field names of the object type `t` a user wrote:
+  ## `fieldNames` without the hidden tag fields. Every reader that renders,
+  ## compares or iterates fields as the program sees them reads this.
+  if t == nil or t.kind != itTuple: return
+  for n in t.fieldNames:
+    if not isHiddenField(n): result.add n
+
+proc hasValueTag*(t: IRType): bool =
+  ## RFC-0016 PRC-HEAPC. `t` carries the hidden tag fields.
+  if t == nil or t.kind != itTuple: return false
+  for n in t.fieldNames:
+    if isHiddenField(n): return true
+
+proc valueTagCode*(t: IRType; level: int): int64 =
+  ## RFC-0016 PRC-HEAPC. The tag a freshly constructed `t` holds at `level`:
+  ## its chain's code at that depth, 0 below its own depth.
+  if t == nil or t.kind != itTuple: return 0
+  let c = t.inheritChain
+  if level >= 1 and level < c.len: inheritTagCode(c[level]) else: 0
+
+proc withoutValueTag*(t: IRType): IRType =
+  ## RFC-0016 PRC-HEAPC. `t` without its hidden tag fields (a ref's pointee
+  ## keeps its tags as heap cells, never as fields).
+  if not hasValueTag(t): return t
+  result = IRType(kind: itTuple)
+  result[] = t[]
+  var fs: seq[IRType]
+  var ns: seq[string]
+  var os: seq[int]
+  for i, n in t.fieldNames:
+    if isHiddenField(n): continue
+    fs.add t.fields[i]
+    ns.add n
+    if i < t.cFieldOffsets.len: os.add t.cFieldOffsets[i]
+  result.fields = fs
+  result.fieldNames = ns
+  result.cFieldOffsets = os
+
 proc tArray*(elemTy: IRType, size: int, lo: int64 = 0): IRType =
   IRType(kind: itArray, elemTy: elemTy, size: size, lo: lo)
 
@@ -3368,11 +3430,11 @@ proc tDistinct*(name: string, base: IRType): IRType =
 
 proc tRef*(pointeeTy: IRType): IRType =
   ## Phase 15 R1a (ADR-0010): a `ref T` type carrying its pointee `T`.
-  IRType(kind: itRef, refPointeeTy: pointeeTy)
+  IRType(kind: itRef, refPointeeTy: withoutValueTag(pointeeTy))
 
 proc tPtr*(pointeeTy: IRType): IRType =
   ## Phase 15 R1a (ADR-0010): a `ptr T` type carrying its pointee `T`.
-  IRType(kind: itPtr, ptrPointeeTy: pointeeTy)
+  IRType(kind: itPtr, ptrPointeeTy: withoutValueTag(pointeeTy))
 
 proc tSeq*(elemTy: IRType): IRType =
   IRType(kind: itSeq, seqElemTy: elemTy)

@@ -118,7 +118,7 @@ proc o6(k: int) =
   let e = E(x: k, y: 7, z: 1)
   let d: D = e
   if d of D and d of B and k == 3: symexTarget("hit")
-# a descendant of the static type reads the tag a value assignment copies
+# a descendant of the static type reads the tag a value assignment copies (W-45b)
 proc o7(k: int) =
   let b = B(x: k)
   if b of D and k == 3: symexTarget("hit")
@@ -236,9 +236,9 @@ suite "PRC-HEAPB":
     check pinFind(o4, tLabel("hit")).status == sxSat
     check pinFind(o5, tLabel("hit")).status == sxSat
     check pinFind(o6, tLabel("hit")).status == sxSat
-  test "W-45: of a descendant reads a tag the model does not keep":
-    pinDecline(d3, objCell, feUnsupportedExprKind, needle = "descendant")
-    pinDecline(o7, objCell, feUnsupportedExprKind, needle = "descendant")
+  test "W-45: of a descendant reads the tag the copy kept (W-45b)":
+    check pinFind(d3, tLabel("hit")).status == sxSat
+    check pinFind(o7, tLabel("hit")).status == sxUnsat
   test "W-44: a Table value of ref type is a heap address":
     check pinFind(t1, tLabel("hit")).status == sxSat
     check pinFind(t1d, tLabel("hit")).status == sxUnsat

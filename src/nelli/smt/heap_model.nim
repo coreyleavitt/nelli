@@ -4252,6 +4252,26 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
           fields.add v
         else:
           fields.add allocateSym(ft, baseName & suffix, pcOut)
+      if ty.hasValueTag:
+        # RFC-0016 PRC-HEAPC (W-45b). A free value of a gated hierarchy type
+        # holds its static type's own tag at the depths up to its own, and
+        # below them some descendant's: a non-negative code, nonzero only
+        # where the level above is (a chain is a prefix of a path).
+        var prev: SymVal
+        var havePrev = false
+        for i, nm in ty.fieldNames:
+          let lv = valueTagLevel(nm)
+          if lv == 0 or fields[i].kind != svBV64: continue
+          if lv < ty.inheritChain.len:
+            let code = valueTagCode(ty, lv)
+            for c in bvRangeConds(fields[i], code, code, true): pcOut.add c
+          else:
+            pcOut.add bvsge(fields[i].bv64, 0'i64)
+            if lv > ty.inheritChain.len and havePrev:
+              pcOut.add(bvsle(fields[i].bv64, 0'i64) or
+                        bvsge(prev.bv64, 1'i64))
+          prev = fields[i]
+          havePrev = true
       SymVal(kind: svTuple, fields: fields, fieldNames: ty.fieldNames)
   of itArray:
     # Allocation cost mirrored in allocCostOf (types.nim) -- update both together.
@@ -4809,7 +4829,13 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
     for i, ft in t.fields:
       let suffix = if t.fieldNames[i].len > 0: "." & t.fieldNames[i]
                    else: "." & $i
-      fields.add defaultZero(ft, baseName & suffix)
+      let lv = valueTagLevel(t.fieldNames[i])
+      if lv > 0 and ft.kind == itInt and ft.width == 64:
+        # RFC-0016 PRC-HEAPC: a zero value of a gated type is that type's own
+        # object, so its run-type tag is its own.
+        fields.add liftBV(mkBitVec[64](valueTagCode(t, lv)), ft.signed)
+      else:
+        fields.add defaultZero(ft, baseName & suffix)
     SymVal(kind: svTuple, fields: fields, fieldNames: t.fieldNames)
   of itArray:
     var elems: seq[SymVal]

@@ -2026,12 +2026,19 @@ const renderAsChoicesVersion* = "12"
 ##   change.
 ## - RFC-0016 PRC-CALL part 4 (546->547): a call
 ##   through a variable of a NAMED proc type is a closure call, as one of an
-##   unnamed proc type was (PRC-13b), and a stdlib Table slot (`t[k]`,
-##   `t.mgetOrPut(k, d)`) handed to a `var` formal or receiver is the location
-##   the callee writes (PRC-52). Verdicts change from `sxUnknown` to exact. No
-##   key bytes change.
+##   unnamed proc type was (PRC-13b); the proc-type test reads the type's
+##   implementation, so such a call is also seen to move a seq or rearm a
+##   ref. Verdicts change from `sxUnknown` to exact. No key bytes change.
+## - RFC-0016 PRC-HEAPC (547->548): a value object of
+##   an inheritance hierarchy the program tests with `of` against a proper
+##   descendant carries the run-type tag as hidden fields (`@lvl1 ..`), as
+##   the native object header does: a constructor sets it, every value copy
+##   and conversion keeps it, a free value ranges over the type and its
+##   descendants, and `of` reads it (W-45b). A program without such a test
+##   keeps its terms and key bytes; a gated one's canonical form carries the
+##   hidden fields.
 
-const symexWalkerVersion* = "547"
+const symexWalkerVersion* = "548"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

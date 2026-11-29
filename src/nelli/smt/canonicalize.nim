@@ -2117,7 +2117,15 @@ const renderAsChoicesVersion* = "12"
 ##   array step of such a path. Verdicts change from `sxUnknown` ("may be a
 ##   literal's") to exact. No key bytes change.
 
-const symexWalkerVersion* = "560"
+## - RFC-0016 SND-STRLIT-G (560->565): the ownership of a string is followed
+##   for an array of arrays of strings behind a ref (`strArrayDims`: one leaf
+##   heap per string, row-major; `heapStrOwnAt` takes an index per level and
+##   the parser records one array step per level), and for an array field of
+##   up to `ownLeafCap` (1024) strings in a seq element (was 64 per array, 256
+##   per element). Verdicts change from `sxUnknown` ("may be a literal's") to
+##   exact. No key bytes change.
+
+const symexWalkerVersion* = "565"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

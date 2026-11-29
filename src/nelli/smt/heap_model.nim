@@ -3189,6 +3189,13 @@ proc ownArrFree(name: string): Z3AnyAst =
   let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, name.cstring)
   wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, arrSort))
 
+const ownLeafCap* = 1024
+  ## RFC-0016 SND-STRLIT-G. The most string leaves a seq element may hold and
+  ## still have its ownership tracked (one `Int -> Bool` array per leaf). The
+  ## element's value model is itself one `SymVal` per array position, so a
+  ## leaf array costs a constant factor on a cost the walk already pays; the
+  ## cap bounds a pathological `array[100_000, string]`, not a typical one.
+
 proc ownLeafPaths*(elemTy: IRType): seq[seq[int]] =
   ## RFC-0016 SND-STRLIT-E. The string leaves of a seq element of type
   ## `elemTy`, each as the positions of the fields that reach it: `@[@[]]`
@@ -3202,11 +3209,11 @@ proc ownLeafPaths*(elemTy: IRType): seq[seq[int]] =
   if ty.kind == itArray:
     # RFC-0016 SND-STRLIT-F: an array element of the seq holds its strings
     # by position (`array[N, string]`, nested too), a bounded few.
-    if ty.size <= 0 or ty.size > 64 or ty.elemTy == nil: return @[]
+    if ty.size <= 0 or ty.size > ownLeafCap or ty.elemTy == nil: return @[]
     for i in 0 ..< ty.size:
       for sub in ownLeafPaths(ty.elemTy):
         result.add @[i] & sub
-    if result.len > 256: return @[]
+    if result.len > ownLeafCap: return @[]
     return
   if ty.kind != itTuple or ty.isPlaceholder: return @[]
   for i, f in ty.fields:

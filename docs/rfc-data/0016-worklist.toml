@@ -477,11 +477,22 @@ pins = ["tsymex_0016_strlit_view_e", "tsymex_0016_strlit_view_f"]
 id = "SND-17g"
 table = "5.2c"
 title = "String ownership corner carriers SND-17f left: an array of arrays of strings behind a ref, an array field of more than 64 strings in a seq element"
-state = "open"
-note = "split from SND-17f (walker 560). Declines `feUnsupportedOp` (\"may be a literal's\"), never a wrong verdict: the ref-side leaf resolution (`heapStrOwnAt`) takes one trailing array step, and the per-leaf ownership arrays of a seq element are capped at 64 string leaves. Exact needs the multi-step array leaf path behind a ref and an uncapped (or sparse) per-leaf ownership map."
+state = "closed"
+note = "walker 565: an array of arrays (any depth) of strings behind a ref is exact (`strArrayDims`: one leaf heap per string, row-major; `Path.strOwn` is kept per leaf by the field write and constructor and read at the field read; `heapStrOwnAt` takes one index per level and the parser's `strCharLoc` records one array step per level). The 64-string cap on a seq element's array (256 per element) was a cost bound on one `Int -> Bool` array per leaf, not a soundness one; it is now `ownLeafCap` (1024 leaves) and measured: an owned write through a 70, 300 and 1000 string array field of a seq element is exact in 1.0 s, 1.3 s and 9.1 s (walker + Z3, c). Past 1024 strings it declines by that constant. Named declines kept: a literal on any shape, a seq element of more than `ownLeafCap` strings. Found, not changed: SND-17h"
 source = "SND-17f"
+evidence = "native (c and cpp, ORC): the same as SND-17c, an owned string written through a `var char` or `addr` actual is fine, a literal's buffer is rc 139. Before (walker 560): `h.grid[i][j][0]` and `ss[0].names[69][0]` of a 70-string array field declined `feUnsupportedOp` (\"may be a literal's\"); after: exact, each `pinFind`ed against the compiled run (c and cpp)"
 cells = []
-pins = ["tsymex_0016_strlit_view_f"]
+pins = ["tsymex_0016_strlit_view_f", "tsymex_0016_strlit_view_g"]
+
+[[row]]
+id = "SND-17h"
+table = "5.2c"
+title = "An owned string of a seq element declines after a literal is stored to another string of the same element"
+state = "open"
+note = "found by SND-17g, no array or cap involved: `var ss = newSeq[B](1); ss[0].b = $k & \"x\"; ss[0].a = \"abc\"; fW(ss[0].b[0])` (B an object of two strings; also a tuple, and an array element of a seq) is `sxUnknown` (\"may be a literal's\") though `ss[0].b` is owned natively, while the literal stored first (`ss[0].a = \"abc\"` then `ss[0].b = ..`) is exact. A decline, never a wrong verdict. Pinned `x_after` in `tsymex_0016_strlit_view_g`; the owned-then-literal order loses the owned leaf's `seqOwn` term somewhere in `locSet`'s element store"
+source = "SND-17g"
+cells = []
+pins = ["tsymex_0016_strlit_view_g"]
 
 [[row]]
 id = "PRC-01"

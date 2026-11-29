@@ -11049,15 +11049,24 @@ proc strCharLoc(lv, call: NimNode; temp: string;
   var ok = true
   # RFC-0016 SND-STRLIT-F: the string is an element of an `array[N, string]`
   # field (`h.names[i][j]`, behind a ref): the array step ends the path
-  var arrStep: NimNode = nil
-  if t.kind == nnkBracketExpr and t.len == 2 and
-     t[0].typeKind == ntyArray and
-     (stableIndex(t[1], []) or byRefName(t[1]).len > 0):
-    var inner = t[0]
-    while inner.kind == nnkHiddenDeref and inner.len == 1: inner = inner[0]
-    if inner.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
-      arrStep = t
-      t = inner
+  # RFC-0016 SND-STRLIT-G: an array of arrays of strings steps once per
+  # level, innermost step last (`h.grid[i][j][c]`: the steps are `[j`, then
+  # `[i` peeled outward)
+  var arrSteps: seq[NimNode]   ## outermost first
+  block peel:
+    var u = t
+    var found: seq[NimNode]   ## innermost first
+    while true:
+      while u.kind == nnkHiddenDeref and u.len == 1: u = u[0]
+      if u.kind == nnkBracketExpr and u.len == 2 and
+         u[0].typeKind == ntyArray and
+         (stableIndex(u[1], []) or byRefName(u[1]).len > 0):
+        found.add u
+        u = u[0]
+      else: break
+    if found.len > 0 and u.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
+      for q in countdown(found.high, 0): arrSteps.add found[q]
+      t = u
   while t.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
     if t.kind == nnkCheckedFieldExpr:
       if t.len < 1 or t[0].kind != nnkDotExpr:
@@ -11087,7 +11096,7 @@ proc strCharLoc(lv, call: NimNode; temp: string;
     for k in countdown(fields.high, 0):
       path.add fields[k]
       tys.add owners[k]
-    if arrStep != nil:
+    for arrStep in arrSteps:
       let ix = freshSynth(ctx, "varLocIx")
       var ixIR = parseExpr(arrStep[1], preamble, ctx)
       let lo = arrayIndexLow(arrStep[0])

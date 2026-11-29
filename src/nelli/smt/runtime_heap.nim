@@ -811,11 +811,38 @@ proc addrCellValue*(ctx: Z3Context; p: Path; ty: IRType;
 func sameRawAst(a, b: Z3AnyAst): bool =
   cast[pointer](a.raw) == cast[pointer](b.raw)
 
-func strArrayTy*(ty: IRType): bool =
-  ## RFC-0016 SND-STRLIT-F. An `array[N, string]`: each string is a leaf of
-  ## its own heap (`heapLeafSuffixes`), in element order.
-  ty != nil and ty.kind == itArray and ty.elemTy != nil and
-    ty.elemTy.kind == itString
+func strArrayDims*(ty: IRType): seq[int] =
+  ## RFC-0016 SND-STRLIT-F, G. The sizes of an `array[N, string]`, or of an
+  ## array of arrays (to any depth) of strings, outermost first: each string
+  ## is a leaf of its own heap (`heapLeafSuffixes`), in row-major order. Empty
+  ## for any other type.
+  var t = ty
+  while t != nil and t.kind == itArray and t.elemTy != nil:
+    if t.size <= 0: return @[]
+    result.add t.size
+    t = t.elemTy
+  if t == nil or t.kind != itString: result = @[]
+
+func strArrayTy*(ty: IRType): bool = strArrayDims(ty).len > 0
+
+func strArrayCount*(ty: IRType): int =
+  ## The strings an array of `strArrayTy` holds.
+  result = 1
+  for d in strArrayDims(ty): result *= d
+
+proc strLeafList(sv: SymVal): seq[SymVal] =
+  ## The strings of an array value of `strArrayTy`, row-major.
+  if sv.kind == svArray:
+    for e in sv.arrElems: result.add strLeafList(e)
+  elif sv.kind == svString: result.add sv
+
+proc stampStrLeaves(sv: var SymVal; terms: seq[Option[Z3Bool]]; n: var int) =
+  ## `sv`'s strings, row-major, take the ownership terms in order.
+  if sv.kind == svArray:
+    for e in sv.arrElems.mitems: stampStrLeaves(e, terms, n)
+  elif sv.kind == svString:
+    if n < terms.len: sv.strOwnT = terms[n]
+    inc n
 
 proc strOwnWrite*(ctx: Z3Context; p: Path; key: string; preArr: Z3AnyAst;
                   refSort: RawZ3Sort; refAst: Z3AnyAst; v: SymVal) =
@@ -879,20 +906,35 @@ proc heapStrOwnAt*(ctx: Z3Context; p: Path; root: SymVal;
     let key = fieldHeapKey(ty, f)
     if not strArrayTy(fty) and not p.heaps.hasKey(key): return none(Z3Bool)
     let cell = heapCellArrays(ctx, p, key, allocRefSort(ctx, ty), fty)
-    if i + 1 == path.high and path[i + 1].startsWith("[") and
-       strArrayTy(fty) and ixs.len == 1 and cell.len == fty.size:
-      # RFC-0016 SND-STRLIT-F: a string of an `array[N, string]` field, one
-      # leaf heap per element; a symbolic index picks the leaf's term
+    if i < path.high and path[i + 1].startsWith("[") and strArrayTy(fty):
+      # RFC-0016 SND-STRLIT-F, G: a string of an array field of strings (to
+      # any depth), one leaf heap per element; a symbolic index picks the
+      # leaf's term
+      let dims = strArrayDims(fty)
+      var allIx = path.high - i == dims.len and ixs.len == dims.len
+      for q in i + 1 .. path.high:
+        if not path[q].startsWith("["): allIx = false
+      if not allIx or cell.len != strArrayCount(fty): return none(Z3Bool)
       var terms: seq[Z3Bool]
       for c in cell:
         let t = strOwnRead(ctx, p, c.key, c.arr, cur.refAst)
         if t.isNone: return none(Z3Bool)
         terms.add t.get
-      let at = arrayLocIx(ixs[0], terms.len)
-      if at.isSome: return some(terms[at.get])
+      var at = 0
+      var folded = true
+      for d in 0 ..< dims.len:
+        let k = arrayLocIx(ixs[d], dims[d])
+        if k.isNone: folded = false; break
+        at = at * dims[d] + k.get
+      if folded: return some(terms[at])
       var res = terms[0]
       for q in 1 ..< terms.len:
-        res = ite(symEq(ixs[0], coerceIntLit(ixs[0], int64(q))), terms[q], res)
+        var rem = q
+        var conj = mkBool(true)
+        for d in countdown(dims.high, 0):
+          conj = conj and symEq(ixs[d], coerceIntLit(ixs[d], int64(rem mod dims[d])))
+          rem = rem div dims[d]
+        res = ite(conj, terms[q], res)
       return some(res)
     if i == path.high:
       if fty.kind != itString: return none(Z3Bool)
@@ -4278,10 +4320,13 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         if isField and not isDiscDeref and valSV.kind == svString:
           valSV.strOwnT = strOwnRead(ctx, cp, heapKey, cell[0].arr, refAst)   ## RFC-0016 SND-STRLIT-D
         elif isField and not isDiscDeref and strArrayTy(stmt.dElemTy) and
-             valSV.kind == svArray and valSV.arrElems.len == cell.len:
-          for i in 0 ..< cell.len:   ## RFC-0016 SND-STRLIT-F: one leaf heap per string
-            valSV.arrElems[i].strOwnT =
-              strOwnRead(ctx, cp, cell[i].key, cell[i].arr, refAst)
+             valSV.kind == svArray and strLeafList(valSV).len == cell.len:
+          # RFC-0016 SND-STRLIT-F, G: one leaf heap per string, row-major
+          var terms: seq[Option[Z3Bool]]
+          for i in 0 ..< cell.len:
+            terms.add strOwnRead(ctx, cp, cell[i].key, cell[i].arr, refAst)
+          var at = 0
+          stampStrLeaves(valSV, terms, at)
         # RFC-0016 INT-90: the other sorts' views of this address agree.
         crossSortLink(ctx, cp, typeId, sortTy, refAst)
         # N46-followup (walker v113): a SECOND drain, immediately after the
@@ -5309,12 +5354,13 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
             strOwnWrite(ctx, child, heapKey, cell[0].arr,
                         allocRefSort(ctx, sortTy), refAst, valSV)
           elif isField and not isDiscWrite and strArrayTy(stmt.dwElemTy) and
-               valSV.kind == svArray and valSV.arrElems.len == cell.len:
-            # RFC-0016 SND-STRLIT-F: an `array[N, string]` field holds each
-            # string in its own leaf heap
+               valSV.kind == svArray and strLeafList(valSV).len == cell.len:
+            # RFC-0016 SND-STRLIT-F, G: an array field of strings holds each
+            # string in its own leaf heap, row-major
+            let leaves = strLeafList(valSV)
             for i in 0 ..< cell.len:
               strOwnWrite(ctx, child, cell[i].key, cell[i].arr,
-                          allocRefSort(ctx, sortTy), refAst, valSV.arrElems[i])
+                          allocRefSort(ctx, sortTy), refAst, leaves[i])
           survivors.add child
     exact(survivors)
   else:

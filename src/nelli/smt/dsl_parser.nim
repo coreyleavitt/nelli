@@ -1685,6 +1685,19 @@ type
                                    ## value bound to one lands in a dead C
                                    ## variable, whose load is the C
                                    ## optimiser's to keep (`deadReadOf`).
+    lamSites*: seq[tuple[node: NimNode, order: int, reuse: bool]]
+                                   ## RFC-0016 PRC-52d. The `declOrder` each
+                                   ## lambda node was given when parsed; one
+                                   ## a split statement compares a proc value
+                                   ## with (`reuse`) keeps it when parsed
+                                   ## again, so the comparison is by site.
+    varProcArmSym*: NimNode
+                                   ## RFC-0016 PRC-52d. While a statement
+                                   ## split by the lambda a proc value holds
+                                   ## (`splitVarProcStmt`) is parsed: the proc
+                                   ## value, and `varProcArmLam` the one lambda
+                                   ## this arm takes it to hold.
+    varProcArmLam*: NimNode
     viewAddrCall*: NimNode
                                    ## RFC-0016 INT-89. The call returning
                                    ## `var T`/`lent T` whose result is
@@ -4320,8 +4333,17 @@ proc parseLambda(n: NimNode, ctx: ParseCtx): IRExpr =
   ## Phase 15 Cluster C (C1, ADR-0009). Parse an `nnkLambda` / expression-
   ## position `nnkProcDef` into an `iekLambda` keyed by `(lineInfo-hash,
   ## declOrder)` (D3 — a nameless lambda has no symbol for `symBodyHash`).
-  let site = (siteHash: int64(hash(lambdaBodyHash(n))), declOrder: ctx.lambdaCounter)
-  inc ctx.lambdaCounter
+  var order = ctx.lambdaCounter
+  var known = false
+  for e in ctx.lamSites:
+    if e.node == n:
+      known = true
+      if e.reuse: order = e.order
+      break
+  if order == ctx.lambdaCounter:
+    inc ctx.lambdaCounter
+    if not known: ctx.lamSites.add (node: n, order: order, reuse: false)
+  let site = (siteHash: int64(hash(lambdaBodyHash(n))), declOrder: order)
   parseRoutineToLambda(n, ctx, site)
 
 proc parseProcAsValue(procSym, implIn: NimNode, ctx: ParseCtx): IRExpr =
@@ -12167,6 +12189,10 @@ proc procValueTargets(f: NimNode): ProcValueTargets =
   ## RFC-0016 PRC-52c. The routines the local `var` or `let` proc value `f`
   ## may hold when called, the finite set its declaring routine assigns it.
   result.ok = false
+  if f.kind == nnkSym and symKind(f) == nskParam:
+    result.why = "a proc value that is a parameter: the routine it holds is " &
+      "the caller's actual, which the walk does not enumerate"
+    return
   if f.kind != nnkSym or symKind(f) notin {nskVar, nskLet} or
      isModuleGlobal(f):
     result.why = "a proc value that is not a local variable"; return
@@ -12175,6 +12201,7 @@ proc procValueTargets(f: NimNode): ProcValueTargets =
   if impl == nil or impl.len < 7:
     result.why = "a proc value declared outside a routine"; return
   var ok = true
+  var annotated = false
   var res = ProcValueTargets()
   proc add(x0: NimNode) =
     var x = x0
@@ -12200,6 +12227,7 @@ proc procValueTargets(f: NimNode): ProcValueTargets =
     if n.kind == nnkAsgn and n.len == 2 and n[0] == f:
       add(n[1]); scan(n[1]); return
     if n.kind == nnkIdentDefs and n.len >= 3 and n[0] == f:
+      if n[^2].kind != nnkEmpty: annotated = true
       if n[^1].kind == nnkEmpty: res.isNil = true
       else: add(n[^1]); scan(n[^1])
       return
@@ -12211,11 +12239,25 @@ proc procValueTargets(f: NimNode): ProcValueTargets =
     return
   res.ok = res.routines.len + res.lambdas.len > 0
   if not res.ok: res.why = "a proc value that holds no routine"
+  # RFC-0016 INT-95: the C++ backend gives a proc type WRITTEN with a `var`
+  # return (`var f: OF = fx`) a reference-returning signature, while every
+  # routine and lambda returns a pointer. A closure-convention call through it
+  # does not compile; a `nimcall` one compiles and drops the write. A proc
+  # value whose type is the routine's own (`var f = fx`) is exact on both.
+  when defined(cpp):
+    if res.ok and annotated:
+      res.ok = false
+      res.why = "a proc value declared with a written proc type returning " &
+        "`var`: the C++ backend (INT-95) does not compile a call through " &
+        "it, or drops its write"
   res
 
-proc singleLambdaTarget(callee: NimNode): NimNode =
+proc singleLambdaTarget(callee: NimNode; ctx: ParseCtx): NimNode =
   ## RFC-0016 PRC-52c. The one lambda the local proc value `callee` can only
-  ## hold (`let f = proc (): var int = l`), nil otherwise.
+  ## hold (`let f = proc (): var int = l`), nil otherwise. RFC-0016 PRC-52d:
+  ## or the lambda the statement being parsed is split to (`varProcArmLam`).
+  if ctx.varProcArmLam != nil and callee == ctx.varProcArmSym:
+    return ctx.varProcArmLam
   let t = procValueTargets(callee)
   if t.ok and t.routines.len == 0 and t.lambdas.len == 1 and not t.isNil:
     return t.lambdas[0]
@@ -12348,9 +12390,12 @@ proc resolveVarCall(c: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
     # RFC-0016 PRC-52c: a proc value that can only hold one lambda. One that
     # may hold several routines was split by statement before this
     # (`splitVarProcStmt`); anything else is declined.
-    let lam = singleLambdaTarget(c[0])
+    let lam = singleLambdaTarget(c[0], ctx)
     if lam == nil:
-      why = varProcValueWhy; return nil
+      let t = procValueTargets(c[0])
+      why = if t.why.len > 0 and "proc value" in t.why: t.why
+            else: varProcValueWhy
+      return nil
     sh = varRetShapeOf(lam, c.len - 1, true, why)
   else:
     sh = varRetShape(c, why)
@@ -12539,6 +12584,21 @@ proc tableSlotActual(a: NimNode): NimNode =
           (nm == "mgetOrPut" and c.len in [3, 4])): return nil
   if classifyType(unwrapHidden(c[1])).ty.kind != itTable: return nil
   c
+
+proc calleeRunsNoClosure(calleeSym: NimNode): bool =
+  ## RFC-0016 PRC-52d. A call of `calleeSym` cannot run a closure, nor reach a
+  ## local of the caller by name: a top-level routine (it captures nothing)
+  ## whose body, and the routines it calls, call through no proc value.
+  ## A local `var` actual's root is then reached through the formal alone, so
+  ## a by-reference capture of it is no hazard: Nim's parameter is the
+  ## closure environment's cell, which the callee's copy-out writes back
+  ## (the cell and the local agree after the call).
+  if calleeSym.kind != nnkSym or isNestedRoutine(calleeSym) or
+     resolveRoutineImpl(calleeSym) == nil: return false
+  var acc = OpaqueEffects(inert: true, writesOnly: true)
+  var seen, stack: seq[NimNode]
+  scanOpaqueEffects(calleeSym, acc, seen, stack)
+  acc.inert
 
 proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                   retTy: IRType; offsetPositions: seq[int];
@@ -13108,6 +13168,11 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
         var syms: seq[NimNode]
         lvalueVarSyms(lv, syms)
         for s in syms:
+          # RFC-0016 PRC-52d: a local the callee cannot reach by name, handed
+          # to a callee that runs no closure, needs no guard.
+          if symKind(s) in {nskVar, nskLet, nskParam} and
+             not isModuleGlobal(s) and calleeRunsNoClosure(calleeSym):
+            continue
           if s.strVal notin guards: guards.add s.strVal
       if lv.kind == nnkSym:
         # RFC-0005 S8an: a plain variable named by another argument that
@@ -28564,9 +28629,33 @@ proc splitVarProcStmt(n: NimNode, ctx: ParseCtx): IRStmt =
       call = findVarProcCall(t)
       if call != nil: break
   if call == nil or call[0].kind != nnkSym: return nil
+  if ctx.varProcArmLam != nil and call[0] == ctx.varProcArmSym: return nil
   let tg = procValueTargets(call[0])
-  if not tg.ok or tg.routines.len == 0 or tg.lambdas.len > 0: return nil
+  if not tg.ok: return nil
+  # one lambda and nothing else is the proc value's own closure (`resolveVarCall`)
+  if tg.routines.len == 0 and tg.lambdas.len == 1 and not tg.isNil: return nil
   var branches: seq[IRBranch]
+  for lam in tg.lambdas:
+    # RFC-0016 PRC-52d: an arm per lambda, the call kept and read as that
+    # lambda's (`varProcArmLam`). A closure compares by its site.
+    var preamble: seq[IRStmt]
+    var seen = false
+    for e in ctx.lamSites.mitems:
+      if e.node == lam: e.reuse = true; seen = true
+    if not seen:
+      ctx.lamSites.add (node: lam, order: ctx.lambdaCounter, reuse: true)
+      inc ctx.lambdaCounter
+    let cond = mkBinop(bEq, parseExpr(call[0], preamble, ctx),
+                       parseExpr(lam, preamble, ctx))
+    let savedSym = ctx.varProcArmSym
+    let savedLam = ctx.varProcArmLam
+    ctx.varProcArmSym = call[0]
+    ctx.varProcArmLam = lam
+    let body = parseStmt(n, ctx)
+    ctx.varProcArmSym = savedSym
+    ctx.varProcArmLam = savedLam
+    branches.add IRBranch(cond: cond,
+      body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))
   for r in tg.routines:
     var preamble: seq[IRStmt]
     let cond = mkBinop(bEq, parseExpr(call[0], preamble, ctx),

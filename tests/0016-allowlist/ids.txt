@@ -24,6 +24,7 @@ HRV-13	W4-z	no cell or pin names it yet: a harvested gap with no decline kind to
 HRV-24	W4-z	no cell or pin names it yet: a harvested gap with no decline kind to name (W-48 closed on naming it); it closes on a probe or a slice of the Wave 4 precision rows, or W4-z
 PRC-02b	W4-z	follow-up toolchain slice; the decline it would lift is pinned in tsymex_0016_prc02_reexec, no cell names it yet
 INT-48	W4-z	upstream Nim issue candidate; nelli has no cell for it
+INT-95	W4-z	upstream Nim issue candidate (cpp var-return through a written proc type); the walker declines the shape on cpp, pinned by PRC-52e's sibling file
 INT-50	W4-z	intake #173-#175 ceiling regressions (F-0009): a CI-D time ratchet, no cell can name it; closes when rfc-0016-w4perf and rfc-0016-w4perfb land and a nightly ceiling step is clean
 INT-51	W4-z	intake #173-#175 new ceiling offenders (F-0010): a CI-D time ratchet, no cell can name it; closes when a Wave 4 split slice splits or speeds up the six tests
 W-19d	K2-0	no cell or pin names it yet; split out of W-19b (REC-1)

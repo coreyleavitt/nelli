@@ -126,7 +126,7 @@ proc c2(a: int) =
   let f = proc (): var int = l
   f() = a
   if l == 4: symexTarget("hit")
-proc c3(a: int) =       # a captured local handed by address to a callee: declined
+proc c3(a: int) =       # a captured local handed by address to a callee (exact since PRC-52d)
   if a > 100 or a < -100: return
   var l = a
   let f = proc (): var int = l
@@ -215,8 +215,8 @@ suite "PRC-52c":
       check pinFind(c7, tLabel("hit")).status == sxSat
       check pinFind(c8, tLabel("hit")).status == sxSat
 
-    test "a captured local handed by address declines by name":
-      pinDecline(c3, declKey, ceCaptureByRefUnmodelled, needle = "capture")
+    test "a captured local handed by address (PRC-52d: now exact)":
+      check pinFind(c3, tLabel("hit")).status == sxSat
 
     test "a proc value parameter still declines by name":
       pinDecline(viaParamRoot, varRetCell, feUnsupportedOp, needle = "proc value")

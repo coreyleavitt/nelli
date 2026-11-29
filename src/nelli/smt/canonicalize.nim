@@ -2178,7 +2178,19 @@ const renderAsChoicesVersion* = "12"
 ##   its parent's branch (was `feUnsupportedOp`); outside it, a named decline.
 ##   Verdicts change, no key bytes do.
 
-const symexWalkerVersion* = "567"
+## - RFC-0016 PRC-52d (567->568, renumbered from 573 at landing): a call through a local proc value returning
+##   `var T` that may hold several lambdas, or a lambda and routines, splits
+##   the statement by the lambda held (`if f == <lambda>:`, one arm per site,
+##   the call read as that lambda's); a captured local handed by address
+##   (`bump(f())`) to a top-level callee whose body and callees call through
+##   no proc value is no longer a by-reference-capture clash (the cell and the
+##   local agree after the call's copy-out), where it declined
+##   (`ceCaptureByRefUnmodelled`); a proc value declared with a written proc
+##   type returning `var` declines on the C++ backend (INT-95: the call does
+##   not compile or drops its write). The guarded roots of such a call change,
+##   so its canonical form does.
+
+const symexWalkerVersion* = "568"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

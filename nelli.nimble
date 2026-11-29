@@ -2106,6 +2106,7 @@ task test, "Run the test suite":
             # RFC-0016 PRC-05: S8cn's declines, triaged; a read-only reach by name.
             "tsymex_0016_prc05_s8cn",
             "tsymex_0016_prc05k_clearpop",
+            "tsymex_0016_prc05a_lent",
             "tsymex_0016_prc05_cg",
             "tsymex_0016_prc05_g",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.

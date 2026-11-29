@@ -124,9 +124,10 @@ func pragmaRows(): seq[PragmaKey] =
     "model does not represent: a format of C text (`codegenDecl`), a " &
     "per-thread or foreign symbol (`threadvar`, `importc`, `exportc`, " &
     "`extern`, `nodecl`, `header`, `dynlib`)")
-  # `bitsize`, `size`, `redefine` on a local and `emit` on a routine are not
-  # rows: Nim rejects each (a field or type pragma, a statement pragma), so no
-  # program carries it and it is no cell (`tsymex_0016_pragma1`)
+  # `bitsize`, `size` and `redefine` on a local and `emit` on a routine are not
+  # rows: Nim rejects each (a field or type pragma, a template pragma, a
+  # statement pragma), so no program carries it and it is no cell
+  # (`tsymex_0016_pragma1`). `redefine` on a template is `routine/redefine`.
   # --- the routine list -------------------------------------------------------
   result.add inert(ppRoutine,
     ["inline", "noinline", "noSideEffect", "sideEffect", "gcsafe", "benign",
@@ -137,7 +138,7 @@ func pragmaRows(): seq[PragmaKey] =
      "lineTrace", "enforceNoRaises", "systemRaisesDefect", "nonReloadable",
      "noWeirdTarget", "noNimJs", "nimhcr", "hcrInline", "multisync", "since",
      "requires", "ensures", "base", "operator", "profiler", "debugger",
-     "dirty", "callsite", "async", "parseRaises", "parseFormatRaises",
+     "dirty", "redefine", "callsite", "async", "parseRaises", "parseFormatRaises",
      "auditDelete", "executeOnReload", "quirky", "evalonce", "myShallow",
      "epollPacked", "outParamsAt", "importIconv", "lcrypto", "boehmGC",
      "gcMark", "nosinks", "errorNoReturn", "fatal", "nimbaseH", "sendable"],

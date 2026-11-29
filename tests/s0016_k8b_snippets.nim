@@ -603,6 +603,8 @@ const pragmaSnippets = @[
            "{.effectsOf: p.} = p(x) * 2"),
   sn("routine/dirty", "N_f(t)",
      top = "template N_f(x: int): int {.dirty.} = x * 2 + 1"),
+  sn("routine/redefine", "N_f(t)",
+     top = "template N_f(x: int): int {.redefine.} = x * 2 + 1"),
   sn("routine/callsite", "N_f(t)",
      top = "template N_f(x: int): int {.callsite.} = x * 2 + 1"),
   pushedPragma("assertions", "assertions: on"),

@@ -230,14 +230,6 @@ proc g7(n: int) =
   if r.a == 3: symexTarget("hit")
 
 # declined
-proc x6(n: int) =
-  var d = initDeque[int]()
-  d.addLast(n)
-  if 3 in d: symexTarget("hit")
-proc x1(n: int) =
-  var d = initDeque[int]()
-  d.addLast(n)
-  if $d == "[3]": symexTarget("hit")
 proc e1(n: int) =
   var d = initDeque[int]()
   var e = initDeque[int]()
@@ -259,15 +251,6 @@ proc e2(n: int) =
   var e = initDeque[int]()
   d.addLast(n)
   if d != e: symexTarget("hit")
-proc x3(n: int) =
-  var d = toDeque([1, 2, n])
-  if d.len == 3: symexTarget("hit")
-proc x4(n: int) =
-  var d = initDeque[int]()
-  d.addLast(n)
-  d.addLast(n)
-  d.shrink(fromFirst = 1)
-  if d.len == 1: symexTarget("hit")
 proc x5(d: Deque[int]) =
   if d.len == 1: symexTarget("hit")
 
@@ -341,10 +324,8 @@ suite "PRC-42c: what stays declined":
     check f.status == sxUnknown
     check not f.trusted
 
-  test "$, in, toDeque, shrink and a parameter are not decided":
-    for f in [symexFind(x1, tLabel("hit")),
-              symexFind(x3, tLabel("hit")), symexFind(x4, tLabel("hit")), symexFind(x6, tLabel("hit")),
-              symexFind(x5, tLabel("hit"))]:
+  test "a parameter is not decided (`$`, `in`, `toDeque` and `shrink` are PRC-42d's)":
+    for f in [symexFind(x5, tLabel("hit"))]:
       checkpoint show(f.errors)
       check f.status == sxUnknown
       check not f.trusted

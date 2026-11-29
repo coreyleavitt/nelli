@@ -4117,6 +4117,14 @@ proc isRenderableTableTy*(keyTy, valTy: IRType): bool =
   of itTuple, itArray, itVariant, itMultiVariant: isRenderableWitnessTy(valTy)
   else: true
 
+proc isRenderableFlavoredParamTy*(ty: IRType): bool =
+  ## RFC-0016 PRC-42d. A top-level `OrderedTable[K, V]` parameter whose
+  ## entries render as a `Table`'s do (`readOrderedTableAs`). Not for a
+  ## nested position (a table inside an object's field is read by
+  ## `readCellField`, which has no such arm), and not a `CountTable`.
+  ty.kind == itTable and ty.tabFlavor == tfOrdered and
+    isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)
+
 proc isRenderableSetElemTy*(elemTy: IRType): bool =
   ## Mirrors exactly the shape `emitTyAndReader`'s `itSet` arm can render:
   ## every backed element type (RFC-0005 S8z; was `HashSet[int64]`).

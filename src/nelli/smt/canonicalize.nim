@@ -2433,7 +2433,10 @@ const renderAsChoicesVersion* = "12"
 ##   advance the one state the caller reads next; the callee is registered specialised to those cells, its iterator formal dropped.
 ##   A field, a capture, an iterator with arguments, a value bound inside a callee and a call after a raise stay declined by name.
 ##   Verdicts change: the shapes, declined before, are decided. Key bytes change only for a program holding an iterator value.
-const symexWalkerVersion* = "600"
+## - RFC-0016 PRC-42d (600->615, the control loop renumbers): a `Deque`'s `x in d` (the linear scan, int/bool/string elements), `$d` (`[1, 2]`, int/bool
+##   elements), `toDeque` of an array literal and `shrink` of literal counts are the seq flavour's (a loop or an unrolled edit over the elements), and a
+##   top-level `OrderedTable` parameter's witness is rendered (`readOrderedTableAs`). Verdicts change: those, declined before.
+const symexWalkerVersion* = "615"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

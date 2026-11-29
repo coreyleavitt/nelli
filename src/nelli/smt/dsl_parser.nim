@@ -13761,8 +13761,9 @@ proc dequeDeclineExpr(n: NimNode; what: string; preamble: var seq[IRStmt];
   ## never walked (the ring buffer's private fields are not the model's).
   preamble.add ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "`" & what & "` of a Deque is not modelled (the deque is the " &
-            "seq of its elements; `$`, `contains`, `hash`, `shrink`, `toDeque` and " &
-            "`mitems` are not) -- path degraded to sxUnknown"),
+            "seq of its elements; `hash` and `mitems` are not, nor are a " &
+            "non-literal `shrink` count, a non-literal `toDeque` argument " &
+            "or a `$`/`in` of other than int, bool and string elements) -- path degraded to sxUnknown"),
     "Deque " & what & " is not modelled")
   let ty = if n.typeKind != ntyNone: classifyType(n).ty else: nil
   let dummy = if ty != nil: zeroValueForType(ty) else: nil
@@ -13834,6 +13835,91 @@ proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
         ctx.seqIndexRets.incl synth
         return mkVar(synth)
     return dequeDeclineExpr(n, name, preamble, ctx)
+  of "contains":
+    # PRC-42d: `x in d` is the linear scan `contains` is (`for e in deq: if
+    # e == item: return true`); the elements it compares with `==` are
+    # values (an int, a bool, a string), else it is declined by name.
+    if n.len == 3:
+      let rcls = classifyType(n[1])
+      if rcls.ty.kind == itSeq and
+         rcls.ty.seqElemTy.kind in {itInt, itBool, itString}:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let keyIR = parseExpr(n[2], preamble, ctx)
+        let kv = freshSynth(ctx, "dqkey")
+        preamble.add mkLet(kv, rcls.ty.seqElemTy, keyIR)
+        let cnt = freshSynth(ctx, "dqcnt")
+        preamble.add mkLet(cnt, tInt(), mkSeqLen(recvIR))
+        let iv = freshSynth(ctx, "dqiv")
+        preamble.add mkLet(iv, tInt(), mkIntLit(0))
+        let found = freshSynth(ctx, "dqfound")
+        preamble.add mkLet(found, tBool(), mkBoolLit(false))
+        let ev = freshSynth(ctx, "dqel")
+        let body = @[
+          mkIndexStmt(ev, recvIR, mkVar(iv), rcls.ty.seqElemTy, siteLoc(n)),
+          mkIf(@[mkBranch(mkBinop(bEq, mkVar(ev), mkVar(kv)),
+                          mkAssign(found, mkBoolLit(true)))]),
+          mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))]
+        ctx.seqIndexRets.incl ev
+        preamble.add mkWhile(mkBinop(bAnd,
+          mkBinop(bLt, mkVar(iv), mkVar(cnt)),
+          mkUnop(uNot, mkVar(found))), mkBlock(body))
+        return mkVar(found)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  of "$":
+    # PRC-42d: `[1, 2]` (`addQuoted` of an int or a bool is its `$`; a
+    # string or char element is quoted and escaped, which is declined).
+    if n.len == 2:
+      let rcls = classifyType(n[1])
+      if rcls.ty.kind == itSeq and rcls.ty.seqElemTy.kind in {itInt, itBool}:
+        let recvIR = liftIndexContainer(parseExpr(n[1], preamble, ctx),
+                                        rcls.ty, preamble, ctx)
+        let strTy = tString()
+        let res = freshSynth(ctx, "dqstr")
+        preamble.add mkLet(res, strTy, mkStrLit("["))
+        let cnt = freshSynth(ctx, "dqcnt")
+        preamble.add mkLet(cnt, tInt(), mkSeqLen(recvIR))
+        let iv = freshSynth(ctx, "dqiv")
+        preamble.add mkLet(iv, tInt(), mkIntLit(0))
+        let ev = freshSynth(ctx, "dqel")
+        ctx.seqIndexRets.incl ev
+        var body: seq[IRStmt]
+        body.add mkIndexStmt(ev, recvIR, mkVar(iv), rcls.ty.seqElemTy,
+                             siteLoc(n))
+        body.add mkIf(@[mkBranch(mkBinop(bGt, mkVar(iv), mkIntLit(0)),
+          mkAssign(res, mkStrOp(iekStrConcat, "&",
+                                @[mkVar(res), mkStrLit(", ")])))])
+        let shown =
+          if rcls.ty.seqElemTy.kind == itInt:
+            mkStrOp(iekIntToStr, "$", @[mkVar(ev)])
+          else:
+            bindBoolChoice(mkVar(ev), strTy, mkStrLit("true"),
+                           mkStrLit("false"), body, ctx)
+        body.add mkAssign(res, mkStrOp(iekStrConcat, "&",
+                                       @[mkVar(res), shown]))
+        body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+        preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(cnt)),
+                             mkBlock(body))
+        preamble.add mkAssign(res, mkStrOp(iekStrConcat, "&",
+                                           @[mkVar(res), mkStrLit("]")]))
+        return mkVar(res)
+    return dequeDeclineExpr(n, name, preamble, ctx)
+  of "toDeque":
+    # PRC-42d: `toDeque([a, b, c])` (an array literal) is the deque of its
+    # elements in order; any other argument is declined by name.
+    if n.len == 2:
+      var lit = n[1]
+      while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
+        lit = lit[lit.len - 1]
+      let ty = classifyType(n).ty
+      if lit.kind == nnkBracket and lit.len <= 64 and ty.kind == itSeq:
+        let res = freshSynth(ctx, "dqtd")
+        preamble.add mkLet(res, ty, zeroValueForType(ty))
+        for e in lit:
+          preamble.add mkAssign(res,
+            mkSeqAdd(mkVar(res), parseExpr(e, preamble, ctx)))
+        return mkVar(res)
+    return dequeDeclineExpr(n, name, preamble, ctx)
   of "popFirst", "popLast":
     let recv = dequeRecv(n)
     if recv != nil and n.len == 2:
@@ -13897,6 +13983,35 @@ proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                                  rty.seqElemTy, siteLoc(n))
         let valIR = parseExpr(n[3], preamble, ctx)
         return mkIndexAssignStmt(recv.strVal, idxIR, valIR, siteLoc(n))
+  of "shrink":
+    # PRC-42d: `shrink(fromFirst, fromLast)` with literal counts. More than
+    # the length in total empties the deque (the guard is the SUM, so a
+    # negative count still counts there); otherwise a count above 0 removes
+    # that many from its end (a negative one removes none).
+    if isDq and n.len == 4:
+      var a = n[2]
+      var b = n[3]
+      while a.kind in {nnkHiddenStdConv, nnkConv} and a.len >= 1:
+        a = a[a.len - 1]
+      while b.kind in {nnkHiddenStdConv, nnkConv} and b.len >= 1:
+        b = b[b.len - 1]
+      if a.kind in nnkCharLit..nnkUInt64Lit and
+         b.kind in nnkCharLit..nnkUInt64Lit and
+         abs(a.intVal) <= 64 and abs(b.intVal) <= 64:
+        var arms: seq[IRStmt]
+        for _ in 0 ..< max(a.intVal, 0):
+          arms.add mkAssign(recv.strVal,
+            mkSeqDel(mkVar(recv.strVal), mkIntLit(0), shift = true))
+        for _ in 0 ..< max(b.intVal, 0):
+          arms.add mkAssign(recv.strVal,
+            mkSeqDel(mkVar(recv.strVal),
+                     mkBinop(bSub, mkSeqLen(mkVar(recv.strVal)), mkIntLit(1)),
+                     shift = true))
+        return mkIf(@[mkBranch(
+          mkBinop(bGt, mkIntLit(a.intVal + b.intVal),
+                  mkSeqLen(mkVar(recv.strVal))),
+          mkAssign(recv.strVal, zeroValueForType(rty)))],
+          mkBlock(arms))
   of "len", "contains", "items", "pairs": return nil
   of "popFirst", "popLast", "peekFirst", "peekLast", "[]":
     # a discarded result
@@ -13905,8 +14020,9 @@ proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   else: discard
   preamble.add ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "`" & name & "` of a Deque is not modelled (the deque is the " &
-            "seq of its elements; `$`, `contains`, `hash`, `shrink`, `toDeque` and " &
-            "`mitems` are not) -- path degraded to sxUnknown"),
+            "seq of its elements; `hash` and `mitems` are not, nor are a " &
+            "non-literal `shrink` count, a non-literal `toDeque` argument " &
+            "or a `$`/`in` of other than int, bool and string elements) -- path degraded to sxUnknown"),
     "Deque " & name & " is not modelled")
   mkBlock(@[])
 
@@ -31666,7 +31782,7 @@ proc demoteUnrenderableWitnessTy(ty: IRType): IRType =
   ## always the WHOLE top-level parameter (sound: the run degrades to
   ## `sxUnknown` regardless of the body, and no dummy is ever rendered as a
   ## false `sxSat`).
-  if isRenderableWitnessTy(ty): ty
+  if isRenderableWitnessTy(ty) or isRenderableFlavoredParamTy(ty): ty
   else: tUninterp("__unsupported_witness:" & $ty)
 
 proc entryParam(id: NimNode; j: int): IRParam =

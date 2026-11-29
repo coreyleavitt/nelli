@@ -103,6 +103,12 @@ func constructRows(): seq[ConstructKey] =
     "a for-body that leaves the loop (`break`, a routine `return`, a labelled " &
     "`break`, a raise) abandons it and the `finally` never runs; it runs when " &
     "the iterator ends, by its own end, `return` or raise (PRC-ITER-b)")
+  result.add decided(
+    ["for/inlineIter/exceptYield", "for/closureIter/exceptYield"],
+    "a `try ... except` around a `yield`, under a `for`: an inline iterator's " &
+    "`except` receives the for-body's raise; a closure iterator is called, " &
+    "not on the stack while the body runs, so the raise leaves the loop and " &
+    "its `except` never runs, though its own raise is caught (SND-18)")
   result.add declines(some(feUnsupportedStmtKind), ["for/closureIter/valueCall",
                                                     "for/closureIter/defer"],
     "a closure iterator held in a value and called (`let c = it; c()`, " &

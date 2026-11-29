@@ -2125,7 +2125,15 @@ const renderAsChoicesVersion* = "12"
 ##   per element). Verdicts change from `sxUnknown` ("may be a literal's") to
 ##   exact. No key bytes change.
 
-const symexWalkerVersion* = "561"
+## - RFC-0016 SND-18 (561->562, renumbered from 566 at landing): a closure iterator's
+##   `except` around a `yield` no longer receives a for-body's raise (native:
+##   the iterator is called, not on the stack, so the raise leaves the loop).
+##   The PRC-ITER-b abandon flag also guards such a handler, which re-raises
+##   while the for-body runs. Verdicts change on a for-body raise under that
+##   shape (a false `sxSat` for "the handler ran", a false `sxUnsat` for "the
+##   raise escaped").
+
+const symexWalkerVersion* = "562"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

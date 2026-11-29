@@ -347,7 +347,7 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
       checkpoint(report)
     check violations.len == 0
 
-  test "pattern (A) site inventory: 37 marked lines across the runtime family (6 runtime.nim + 20 runtime_strings.nim + 6 runtime_heap.nim + 5 runtime_exceptions/floats when pinned)":
+  test "pattern (A) site inventory: 40 marked lines across the runtime family (6 runtime.nim + 20 runtime_strings.nim + 6 runtime_heap.nim + 5 runtime_exceptions/floats when pinned)":
     ## A count drift means a site was added, removed, or silently
     ## duplicated/split since this audit was written -- re-examine by hand
     ## (bump this count deliberately, in the same commit as the review).
@@ -401,9 +401,25 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## `SymexNotInHandlerError` / `SymexUnsupportedOpError` that
     ## `runSymexCaught` turns into sxUnknown, pinned from nested frames by the
     ## E8 and F6 suites. No site was added; five were newly scanned.
-    check total == 37
+    ## 37 -> 40 (RFC-0016 PRC-41 part 1, 0e13c56f; PRC-STRLIB / W-41,
+    ## b0012e0d0). Three new marked sites, each adjudicated by reading its
+    ## call path, none converted:
+    ##   - `runtime_floats.nim`'s `math.mod` float64 raise
+    ##     (`SymexUnsupportedOpError`, PRC-41 part 1): `boundary-abort`. The
+    ##     parser declines float64 `mod` by its `math.mod/float64` facet before
+    ##     the node exists, so this is a defensive decline; `runSymexCaught`
+    ##     turns it into sxUnknown + `feUnsupportedOpAborted`, the same
+    ##     contract as the file's other two sites.
+    ##   - `runtime_strings.nim`'s `split` unmodelled-separator raise
+    ##     (`SymexUnsupportedStringOpError`, W-41): `converted-at-chokepoint`.
+    ##   - `runtime_strings.nim`'s `split` symbolic-receiver / non-literal
+    ##     separator raise (`SymexZ3StringIncompleteError`, W-41):
+    ##     `converted-at-chokepoint`. Both string sites are reached only from
+    ##     `lowerStrArm`, through plain proc frames, so `degradeStrArm` at
+    ##     `lower()`'s call site catches them, as for every sibling.
+    check total == 40
 
-  test "pattern (B) site inventory: 89 marked lines across the runtime family (80 runtime.nim + 0 runtime_strings.nim + 3 runtime_heap.nim + 6 runtime_exceptions/floats/closures when pinned)":
+  test "pattern (B) site inventory: 90 marked lines across the runtime family (80 runtime.nim + 0 runtime_strings.nim + 3 runtime_heap.nim + 6 runtime_exceptions/floats/closures when pinned)":
     ## N46-followup-3: runtime.nim 78 -> 75 (rawAnyAstOf/iekField/
     ## storeSeqElem no longer raw raises, not re-marked -- see this file's
     ## own N46-followup-3 header note and `symexWalkerVersion`'s doc comment).
@@ -487,9 +503,14 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## existing helper keeps a lowering's unexpected-kind `else` out of
     ## pattern (B); its siblings in the same file (`float()`'s, `int()`'s,
     ## `lowerFloatArm`'s final else) are category-c the same way.
-    check total == 89
+    ## 89 -> 90 (RFC-0016 PRC-STRLIB / W-41, b0012e0d0). One new marked
+    ## site: `lower_expr.nim`'s bridged mixed BV/Int `bAnd`/`bOr`/`bXor` arm,
+    ## the `else` of its `case e.bop`. Category-c, the same argument as its
+    ## five `unreachable` siblings: the enclosing `of bAnd, bOr, bXor` arm of
+    ## `lower` (`lower_expr.nim:6283`) is the only caller dispatch, so no other op reaches it.
+    check total == 90
 
-  test "N46-followup-3: pattern (B) category breakdown -- 89 category-c, 0 category-d (runtime family) -- category-d backlog CLOSED":
+  test "N46-followup-3: pattern (B) category breakdown -- 90 category-c, 0 category-d (runtime family) -- category-d backlog CLOSED":
     ## Sub-breakdown of the pattern-(B) inventory above, pinned separately so
     ## a future slice that resolves a `category-d` (uncertain) entry into
     ## `category-c` (proven) -- or vice versa, if a `category-c` argument
@@ -521,7 +542,9 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## 89 -> 88 (RFC-0016 K9c-g): see the inventory above.
     ## 88 -> 89 (RFC-0016 int6, audited int6-r2): the same
     ## `iekConvFloatRange` operand-kind site added above (category-c).
-    check cCount == 89
+    ## 89 -> 90 (RFC-0016 W-41): the same `bAnd`/`bOr`/`bXor` bridge site
+    ## added above (category-c).
+    check cCount == 90
     check dCount == 0
 
   test "N46-followup-2: pattern (A) LEDGERED-LIVE backlog CLOSED -- zero remain (runtime family)":

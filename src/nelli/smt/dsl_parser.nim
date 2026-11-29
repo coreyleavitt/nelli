@@ -10901,14 +10901,22 @@ proc parseFormatValue(n: NimNode; recvName: string;
   let opnd = n[2]
   let tk = opnd.typeKind
   let cls = classifyType(opnd).ty
-  if cls.kind == itString and tk == ntyString:
+  # RFC-0016 PRC-STRLIB-e (W-41e): a bool or an enum is `formatValue[T: not
+  # SomeInteger]` (strformat.nim:631), `formatValue(result, $value, spec)`
+  # with `specifier` a parameter of that generic, not a literal: it is read
+  # here, where the literal is, and the text is `$value` aligned as a string.
+  let viaDollar = not isRuneTyped(opnd) and
+                  (tk == ntyEnum or cls.kind == itBool) and tk != ntyString
+  if (cls.kind == itString and tk == ntyString) or viaDollar:
     # strformat.nim:595 `formatValue` of a string: `alignString` of the value
     if spec.typ notin {'s', '\0'}:
       return decline("type `" & $spec.typ & "` of a string")
     if spec.precision != -1:
       return decline("a precision of a string")
     let sv = freshSynth(ctx, "fmtStr")
-    preamble.add mkLet(sv, strTy, parseExpr(opnd, preamble, ctx))
+    preamble.add mkLet(sv, strTy,
+      if viaDollar: parseToStr(opnd, n, preamble, ctx)
+      else: parseExpr(opnd, preamble, ctx))
     if w == 0:
       return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
                                         @[mkVar(recvName), mkVar(sv)]))
@@ -10927,7 +10935,9 @@ proc parseFormatValue(n: NimNode; recvName: string;
                                   ntyInt64, ntyUInt, ntyUInt8, ntyUInt16,
                                   ntyUInt32, ntyUInt64} and
      not isRuneTyped(opnd):
-    # strformat.nim:427 `formatInt` of radix 10: `$n` and the layout
+    # strformat.nim:427 `formatInt` of radix 10: `$n` and the layout. A
+    # radix of 2, 8 or 16 (`b`, `o`, `x`, `X`) declines: its digits as
+    # bit-vector extracts end `sxUnknown` at `seqQueryRLimit` (W-41f).
     if spec.typ notin {'d', '\0'}:
       return decline("type `" & $spec.typ & "` of an integer (not radix 10)")
     let signed = tk in {ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64}
@@ -10960,7 +10970,8 @@ proc parseFormatValue(n: NimNode; recvName: string;
                             mkIntLit(if hasSign: 1 else: 0))
         body = mkStrOp(iekStrConcat, "&", @[fmtRepeat('0', w, fillN), body])
       stmts.add mkLet(r, strTy,
-                      mkStrOp(iekStrConcat, "&", @[mkStrLit(prefix), body]))
+                      mkStrOp(iekStrConcat, "&",
+                              @[mkStrLit(prefix), body]))
       mkBlock(stmts)
     if signed:
       preamble.add mkIf(

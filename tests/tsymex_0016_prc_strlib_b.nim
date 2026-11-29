@@ -44,7 +44,6 @@ suite "PRC-STRLIB-b: toSeq(a .. b)":
     check pinFind(tsSymDead, tLabel("hit")).status == sxUnsat
 
 # ---- splitWhitespace ----------------------------------------------------------
-let swCell = cellKey(axStdlibBody, "strutils.splitWhitespace/symbolicReceiver")
 proc swLit(x: int) =
   if "a  b\tc\n".splitWhitespace() == @["a", "b", "c"] and x == 1:
     symexTarget("hit")
@@ -61,9 +60,6 @@ proc swMax(x: int) =
 proc swMaxDead(x: int) =
   if "a b  c d".splitWhitespace(1) != @["a", "b  c d"] and x == 1:
     symexTarget("hit")
-proc swSym(s: string) =
-  if s.splitWhitespace(1).len == 2 and s.len == 3: symexTarget("hit")
-
 suite "PRC-STRLIB-b: splitWhitespace":
   test "a literal receiver is exact":
     check pinFind(swLit, tLabel("hit")).status == sxSat
@@ -72,6 +68,3 @@ suite "PRC-STRLIB-b: splitWhitespace":
     check pinFind(swEmptyDead, tLabel("hit")).status == sxUnsat
     check pinFind(swMax, tLabel("hit")).status == sxSat
     check pinFind(swMaxDead, tLabel("hit")).status == sxUnsat
-  test "a symbolic receiver with a maxsplit declines by the facet":
-    # without a `maxsplit` it is exact to 4 parts since W-41d (`_strlib_d`)
-    pinDecline(swSym, swCell, seZ3StringIncomplete, needle = render(swCell))

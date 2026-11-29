@@ -85,8 +85,6 @@ proc spMany(s: string) =
   if s.split(',').len == 9 and s.len == 17: symexTarget("hit")
 proc spManyImpossible(s: string) =
   if s.split(',').len > 7 and s.len == 3: symexTarget("hit")
-proc spSet(s: string) =
-  if s.split({',', ';'}).len == 3 and s.len == 5: symexTarget("hit")
 proc spSymSep(s, sep: string) =
   if s.split(sep).len == 2: symexTarget("hit")
 
@@ -108,8 +106,7 @@ suite "PRC-STRLIB-c: split of a symbolic receiver":
     check symexFind(spMany, tLabel("hit")).status != sxUnsat
     # 7 or more parts need 6 separators: infeasible in 3 bytes
     check pinFind(spManyImpossible, tLabel("hit")).status == sxUnsat
-  test "a set or a symbolic separator declines by the facet":
-    pinDecline(spSet, splitCell, seZ3StringIncomplete,
-               needle = render(splitCell))
+  test "a symbolic separator declines by the facet":
+    # a set is exact since W-41e (`tsymex_0016_prc_strlib_e`)
     pinDecline(spSymSep, splitCell, seZ3StringIncomplete,
                needle = render(splitCell))

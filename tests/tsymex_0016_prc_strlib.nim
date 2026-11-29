@@ -87,10 +87,6 @@ proc spLetBoundDead(x: int) =
   if s.split('=', 1) != @["k", "v=w"] and x == 1: symexTarget("hit")
 
 let splitCell = cellKey(axStdlibBody, "strutils.split/symbolicReceiver")
-proc spSymSet(s: string) =
-  let p = s.split({',', ';'})
-  if p.len == 3 and p[2] == "z": symexTarget("hit")
-
 proc spSymSep(s: string; sep: string) =
   let p = s.split(sep)
   if p.len == 2: symexTarget("hit")
@@ -137,11 +133,6 @@ suite "PRC-STRLIB: split":
     check pinFind(spVarSepMax, tLabel("hit")).status == sxSat
   test "a symbolic separator declines by the facet":
     pinDecline(spSymSep, splitCell, seZ3StringIncomplete,
-               needle = render(splitCell))
-  test "a symbolic receiver split by a set declines by the facet":
-    # a char or string separator is exact to 6 parts since W-41c
-    # (`tsymex_0016_prc_strlib_c`)
-    pinDecline(spSymSet, splitCell, seZ3StringIncomplete,
                needle = render(splitCell))
 
 # ---- cmp(string, string) ----------------------------------------------------

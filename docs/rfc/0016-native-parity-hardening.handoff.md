@@ -3399,7 +3399,7 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - Tests: `tests/tsymex_0016_strlit_view_d.nim` (registered), walker pin 558 in `CR2_cachekey`, floor in the new file, lineage comment in `canonicalize.nim`. SND-17d closed, SND-17e opened, `check-worklist.sh write` run.
 
 
-### 2026-11-28 SND-STRLIT-E (SND-17e) on `wip/w5-strlite` (walker 559)
+### 2026-11-28 SND-STRLIT-E (SND-17e) on `wip/w5-strlite` (walker 559, renumbered from 563 at landing)
 - Native (c and cpp, ORC), as SND-STRLIT-C and -D: a `var char` actual written through into a string on a literal's buffer is rc 139, owned is fine. Probed first (`symexFind`, c, walker 558): every owned shape below was `sxUnknown` ("may be a literal's"), a literal one too.
 - Two refs deep: the `strchar` `VarLoc` carries `tys`, the parser's type of each object a field step is a field of (`strCharLoc`; `VarLoc` is built through `emitVarLocs` where a call carries it). `heapStrOwnAt` takes the owner's type from it where the walk's pointee is a depth-truncated placeholder (`fieldSplitPointee` false).
 - A seq of objects or tuples: `ownLeafPaths(elemTy)` lists the string leaves of an element; `seqOwn` is one `Int -> Bool` array per leaf, `seqOwnStore`, `seqOwnArr`, the `iteSV` merge and `lowerSeqLit` work per leaf, `seqElemOwned` rebuilds an element with each leaf annotated, and `locGet`/`locSet` step into a tree element that holds a string. An unnamed tuple's field is the path step `#<n>` (`tupleLocIx`): every field name of one is empty, so the name read as the first field.

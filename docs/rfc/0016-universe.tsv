@@ -884,8 +884,8 @@ stdlib:system.cmp/string	never	-
 stdlib:system.countdown/iterator	declined	-
 stdlib:system.countup/iterator	declined	-
 stdlib:system.len	modelled	-
-stdlib:tables.CountTable	declined	-
-stdlib:tables.OrderedTable	declined	-
+stdlib:tables.CountTable	modelled	-
+stdlib:tables.OrderedTable	modelled	-
 stdlib:tables.Table/iterationOrder	never	-
 stdlib:typedthreads.createThread/concurrency	never	-
 stdlib:unicode.toLower/fullCaseFold	never	-

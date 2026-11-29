@@ -849,7 +849,7 @@ home = "W5"
 source = "B-11, HRV-62; PRC-42"
 evidence = "red at af9ebee3: every probe `sxUnknown` (`feUnadmitted` on `initOrderedTable`, `initCountTable`, `initDeque`; `feUnsupportedParamType` on a Deque, OrderedTable or CountTable parameter; the pointer Option an object-constructor decline, and a walker fault on `some(p)`); green after on c and cpp in `tests/tsymex_0016_prc42b_ctr.nim`, each verdict `pinFind` against the compiled run"
 moves = "CountTable and OrderedTable lookups, stores, `del`, `len`, `inc`; `Option` of a ref: construct, query, `get` into a `let`"
-cells = ["stdlib:options.Option/pointerT", "stdlib:tables.OrderedTable", "stdlib:tables.CountTable"]
+cells = ["stdlib:tables.OrderedTable", "stdlib:tables.CountTable"]
 pins = ["tsymex_0016_prc42b_ctr"]
 
 [[row]]
@@ -861,7 +861,7 @@ note = "open: split from PRC-42b. (1) Deque: `Deque[T]` is `(data: seq[T], head,
 home = "W5"
 source = "PRC-42b"
 moves = "Deque, ordered iteration, CountTable extremes, flavored-table parameters"
-cells = ["stdlib:deques.Deque"]
+cells = ["stdlib:deques.Deque", "stdlib:options.Option/pointerT"]
 
 [[row]]
 id = "PRC-10"

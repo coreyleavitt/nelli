@@ -195,30 +195,8 @@ proc mutatedCopy(t0: Table[string, int]) =
   for k, v in t.mpairs:
     if tc2(v, t, k) == x: symexTarget("hit")
 
-# ---- PRC-05k: `clear` and `pop` ------------------------------------------------
-proc clearView(t0: Table[string, int]) =
-  guardT()
-  var t = t0
-  for k, v in t.mpairs:
-    t.clear()
-    if v == 5: symexTarget("hit")
-proc popView(t0: Table[string, int]) =
-  guardT()
-  var t = t0
-  for k, v in t.mpairs:
-    var y = 0
-    discard t.pop("a", y)
-    if v == 5: symexTarget("hit")
-proc clearPlain(t0: Table[string, int]) =
-  guardT()
-  var t = t0
-  t.clear()
-  if t.len == 0: symexTarget("hit")
-proc popPlain(t0: Table[string, int]) =
-  guardT()
-  var t = t0
-  var y = 0
-  if t.pop("a", y) and y == x: symexTarget("hit")
+# PRC-05k (`clear` and `pop`, with and without a view) is exact since walker
+# 584 and pinned in `tsymex_0016_prc05k_clearpop`.
 
 # ---- exact: a Table value type with a variant arm -----------------------------
 proc varVal(n: int) =
@@ -330,12 +308,6 @@ suite "PRC-05: S8cn's declines":
 
   test "PRC-05j: a mutated local copy":
     pinDecline(mutatedCopy, declKey, feTableIterOrder)
-
-  test "PRC-05k: clear and pop":
-    pinDecline(clearView, declKey, feUnadmitted, needle = "tables.clear")
-    pinDecline(popView, declKey, feUnadmitted, needle = "tables.pop")
-    pinDecline(clearPlain, declKey, feUnadmitted, needle = "tables.clear")
-    pinDecline(popPlain, declKey, feUnadmitted, needle = "tables.pop")
 
   test "PRC-05l: a non-scalar by-value view":
     pinDecline(byValView, declKey, feUnsupportedOp)

@@ -2326,7 +2326,12 @@ const renderAsChoicesVersion* = "12"
 ##   exact; the other side keeps the replayed havoc. Verdicts change: a hit
 ##   through such a field, `feUncheckedDiscBytes` before, is decided.
 
-const symexWalkerVersion* = "583"
+## - RFC-0016 PRC-05k (583->584, renumbered from 593 at landing): `t.clear()` and `t.pop(k, v)` of a Table, OrderedTable or
+##   CountTable. `clear` is the empty table assigned to the receiver; `pop` is `hasKey`, then (present only) `v` takes
+##   the stored value and the key is deleted, and the bool is `hasKey`. With a live view the slot after the change
+##   depends on the hashes, so those forms stay declined (PRC-05n). Verdicts change: the plain forms, declined before.
+
+const symexWalkerVersion* = "584"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

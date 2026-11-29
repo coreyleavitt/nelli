@@ -2066,7 +2066,7 @@ const renderAsChoicesVersion* = "12"
 ##   `s[i]` through the char; a resize or whole assignment of the string while
 ##   the char is held declines by name (W-42). The shape declined before. No
 ##   key bytes change.
-## - RFC-0016 SND-STRLIT (552->556, renumbered at landing): a `var char`
+## - RFC-0016 SND-STRLIT (552->553, renumbered from 556 at landing): a `var char`
 ##   into a string's buffer (`f(s[i])`, `f(s[i], s)`) is modelled only when
 ##   the walk knows the string owns its memory. A literal's buffer is
 ##   read-only and Nim makes no copy for a `var` actual (a write is a
@@ -2077,7 +2077,7 @@ const renderAsChoicesVersion* = "12"
 ##   for the literal-backed shapes. Call keys of a `var char` of a string
 ##   gain a `:strchar` loc.
 
-const symexWalkerVersion* = "556"
+const symexWalkerVersion* = "553"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

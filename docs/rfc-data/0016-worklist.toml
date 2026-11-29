@@ -414,7 +414,7 @@ title = "A `var char` into a string literal's buffer (`var s = \"abc\"; f(s[0])`
 source = "PRC-STRVIEW (W-42) trap note"
 evidence = "native probes (c and cpp, ORC, same on both): a `var char` actual into a literal-backed string crashes (rc 139) when the callee writes: lone `f(s[0])`, `vs(s[0], s)`, a copy `t = s` of the literal, a copy written while `s` stays literal, an `addr s[0]` write; a read-only callee does not crash. `s.add`, `s[1] = x`, `setLen` (shrink, grow, same), `s & \"\"`, `$k`, `newString`, `newStringOfCap` + `add` are fine. Before: all trusted `sxSat`. After: the literal-backed or unknown-provenance shapes decline `feUnsupportedOp` (`bindVarLocs`, mode `strchar`); the owned shapes stay exact"
 state = "closed"
-note = "walker 556: `var char` of a string needs `strBuf == sbOwned` at the call; `$n`, `setLen` and a callee's owned string result now carry `sbOwned`. Known precision cost: a read-only callee on a literal-backed string declines too; a string field through a ref, and `seq[string]` elements, are not covered"
+note = "walker 553: `var char` of a string needs `strBuf == sbOwned` at the call; `$n`, `setLen` and a callee's owned string result now carry `sbOwned`. Known precision cost: a read-only callee on a literal-backed string declines too; a string field through a ref, and `seq[string]` elements, are not covered"
 cells = []
 pins = ["tsymex_0016_strlit_view"]
 

@@ -134,7 +134,7 @@ proc o10(k: int) =
 
 suite "SND-STRLIT":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 556
+    check parseInt(symexWalkerVersion) >= 553
   test "a var char into a literal-backed string declines by name":
     pinDecline(l1, strCell, feUnsupportedOp, needle = why)
     pinDecline(l2, strCell, feUnsupportedOp, needle = why)

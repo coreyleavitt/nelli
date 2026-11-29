@@ -2198,8 +2198,13 @@ const renderAsChoicesVersion* = "12"
 ##   8- or 16-bit integer is its digits from fresh digit variables, not
 ##   `str.from_int` (two renders in one equality ended `sxUnknown`). Verdicts
 ##   change: those that declined or ended undecided are decided.
+## - RFC-0016 PRC-05 (569->577): a by-value actual the callee reaches by name
+##   and only READS is decided (`byValueWritten`'s reach-by-name decline is
+##   kept only for a callee that may write a global, a capture or the heap).
+##   Verdicts change: `f(gs)` with a body that reads `gs` and the formal,
+##   writing nothing, was declined and is exact.
 
-const symexWalkerVersion* = "569"
+const symexWalkerVersion* = "577"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

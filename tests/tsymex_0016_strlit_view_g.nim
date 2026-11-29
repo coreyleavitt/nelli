@@ -46,7 +46,7 @@ proc g_addr_lit(k: int) = (let h = GRef(grid: [["abc", "d"], ["e", "f"]], n: 1);
 
 suite "SND-STRLIT-G array of arrays behind a ref":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 565
+    check parseInt(symexWalkerVersion) >= 561
   test "an owned string is exact":
     check pinFind(g_own, tLabel("hit")).status == sxSat
     check pinFind(g_set, tLabel("hit")).status == sxSat

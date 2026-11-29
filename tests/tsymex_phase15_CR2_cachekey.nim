@@ -1615,9 +1615,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 SND-STRLIT-E (558->559): a string two refs deep, of an object
     ## or tuple in a seq, at a closure call, behind a computed index.
     ## RFC-0016 SND-STRLIT-F (559->560): an element of an `array[N, string]`.
-    ## RFC-0016 SND-STRLIT-G (560->565): an array of arrays of strings behind
+    ## RFC-0016 SND-STRLIT-G (560->561): an array of arrays of strings behind
     ## a ref, an array field of up to 1024 strings in a seq element.
-    check symexWalkerVersion == "565"
+    check symexWalkerVersion == "561"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

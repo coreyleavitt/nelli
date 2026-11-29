@@ -107,7 +107,7 @@ let varRetCell = cellKey(faCallShape, "varReturnActual")
 
 suite "PRC-52f":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 598
+    check parseInt(symexWalkerVersion) >= 588
 
   when defined(cpp):
     test "cpp: a written proc type parameter declines naming INT-95":

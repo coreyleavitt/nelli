@@ -2353,13 +2353,13 @@ const renderAsChoicesVersion* = "12"
 ##   spelled as the global the walk copied it: a trusted wrong `sxUnsat`. Verdicts change: those shapes, and an
 ##   element owning memory held the same way, decline again ("reaches by name"); no key bytes change.
 
-## - RFC-0016 PRC-52f (587->598, renumbered by the control loop): a proc-typed formal returning `var T` whose actual
+## - RFC-0016 PRC-52f (587->588, renumbered from 598 at landing): a proc-typed formal returning `var T` whose actual
 ##   is a capture-free lambda is specialised to it (`procActualBinds`, key `#procarg:f=lambda@<site>`; its call heads
 ##   name the lambda, `singleLambdaTarget`), and a call passing a LOCAL proc value for one is split by the routine it
 ##   holds (`splitProcActualStmt`, `f == r`, the else a decline). A lambda with a capture, or one whose formal is
 ##   used other than called, stays declined (PRC-52g). Verdicts change: those shapes, declined before, are exact on c.
 
-const symexWalkerVersion* = "598"
+const symexWalkerVersion* = "588"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

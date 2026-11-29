@@ -2234,7 +2234,16 @@ const renderAsChoicesVersion* = "12"
 ##   change: `v.j = jb` then `y`, `k = kb; k = ka` then `y`, a `kb` field over
 ##   `x`, `feUncheckedDiscBytes` before, are decided.
 
-const symexWalkerVersion* = "573"
+## - RFC-0016 PRC-05c (573->582, renumbered by the control loop): a by-value
+##   module-level seq the callee writes ELEMENTS of by name (`wrG(gsq)` with
+##   `gsq[0] = 99; s[0]`). Nim shares the payload with the formal on every
+##   memory manager and backend, so the callee is specialised under a
+##   `#galias:` key with the formal's uses spelled as the global (one
+##   location); a callee that writes the seq whole, adds, or sets its length
+##   keeps the decline. Verdicts change: `feUnsupportedOp` ("reaches by name")
+##   before, decided after.
+
+const symexWalkerVersion* = "582"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -12005,6 +12005,141 @@ proc arrayFormalActualDecline(n: NimNode; i: int): string =
     return ""
   "`" & bare.repr & "` is a part of a location the walk passes as a copy"
 
+type GlobalAliasScan = object
+  ## RFC-0016 PRC-05c. What a routine, with every user routine it calls,
+  ## does to a module-level seq `g`: `elemWrite` an element is written or
+  ## passed by address, `bad` anything else the formal-is-the-global model
+  ## cannot follow (a whole-seq write or `var` use, a call through a proc
+  ## value, a method, a lambda).
+  elemWrite: bool
+  bad: bool
+  seen: seq[NimNode]
+
+proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
+                     depth: int)
+
+proc scanGlobalAliasBody(callee, g: NimNode; sc: var GlobalAliasScan;
+                         depth: int) =
+  if depth > 6 or sc.bad: return
+  if containsSym(sc.seen, callee): return
+  sc.seen.add callee
+  let impl = resolveRoutineImpl(callee)
+  if impl == nil or impl.len < 7:
+    sc.bad = true
+    return
+  if impl[6].kind == nnkEmpty: return
+  if hasGenericParams(impl):
+    sc.bad = true
+    return
+  scanGlobalAlias(impl[6], g, nil, 0, sc, depth + 1)
+
+proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
+                     depth: int) =
+  ## RFC-0016 PRC-05c. `pk` is `n`'s position in `parent`.
+  if sc.bad: return
+  case n.kind
+  of nnkSym:
+    if containsSym(@[g], n):
+      # A bare use of the global: a read (a by-value actual, `len`, a copy)
+      # is the value as it stands. Written whole, or passed by address, the
+      # seq's header changes, and the formal (a copy of the header) does not
+      # follow.
+      if parent != nil and
+         ((parent.kind in {nnkAsgn, nnkFastAsgn} and pk == 0) or
+          parent.kind in {nnkHiddenAddr, nnkAddr}):
+        sc.bad = true
+    return
+  of nnkBracketExpr:
+    if n.len >= 1 and n[0].kind == nnkSym and containsSym(@[g], n[0]):
+      # An element: a write is an assignment to it (or a part of it) or its
+      # address. The index is scanned as any expression.
+      for i in 1 ..< n.len: scanGlobalAlias(n[i], g, n, i, sc, depth)
+      return
+  of nnkLambda, nnkDo, nnkProcDef, nnkFuncDef, nnkMethodDef, nnkIteratorDef,
+     nnkTemplateDef, nnkMacroDef, nnkConverterDef:
+    sc.bad = true
+    return
+  of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix, nnkHiddenCallConv:
+    if n.len > 0:
+      let h = n[0]
+      if h.kind != nnkSym: sc.bad = true; return
+      if symKind(h) in procValueHeadKinds or symKind(h) == nskMethod:
+        sc.bad = true; return
+      # A magic's `var` formal (`add`, `setLen`) has no `nnkHiddenAddr` on its
+      # actual: the formal's own type says the global is passed by address.
+      let hi = h.getImpl
+      if hi.kind in RoutineNodes and hi.len > 3 and
+         hi[3].kind == nnkFormalParams:
+        var ai = 1
+        for fi in 1 ..< hi[3].len:
+          let fd = hi[3][fi]
+          if fd.kind != nnkIdentDefs: continue
+          for _ in 0 ..< fd.len - 2:
+            if ai < n.len and fd[^2].kind in {nnkVarTy, nnkOutTy}:
+              var x = n[ai]
+              while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+                    x.len > 0: x = x[^1]
+              if x.kind == nnkSym and containsSym(@[g], x): sc.bad = true
+            inc ai
+      else:
+        for ai in 1 ..< n.len:
+          if n[ai].kind == nnkSym and containsSym(@[g], n[ai]): sc.bad = true
+      if isUserCallee(h): scanGlobalAliasBody(h, g, sc, depth)
+  else: discard
+  # An element written: the left of an assignment (or the address of one) is
+  # a path from the global through `[]`/`.`; mark it when it reaches `g`.
+  if n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2 or
+     n.kind in {nnkHiddenAddr, nnkAddr} and n.len == 1:
+    var t = n[0]
+    while t.kind in {nnkBracketExpr, nnkDotExpr, nnkCheckedFieldExpr,
+                     nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          t.len > 0:
+      t = t[0]
+    if t.kind == nnkSym and containsSym(@[g], t) and n[0].kind != nnkSym:
+      sc.elemWrite = true
+  for i in 0 ..< n.len: scanGlobalAlias(n[i], g, n, i, sc, depth)
+
+proc globalAliasBinds(impl, callSite: NimNode): seq[tuple[formal, global: NimNode; k: int]] =
+  ## RFC-0016 PRC-05c. The by-value formals of `impl` at which `callSite`
+  ## passes a module-level seq the callee (with what it calls) also reaches by
+  ## name and writes ELEMENTS of (`f(gs)` with `gs[0] = 99; s[0]`). Nim passes
+  ## a seq by its header, sharing the payload on every memory manager and
+  ## backend (probed: refc, orc and arc, c and cpp), so the formal reads the
+  ## element the name wrote: the callee is specialised with the formal's every
+  ## use spelled as the global (`substGlobalFormal`), one location. A callee
+  ## that writes the seq whole, adds, or sets its length keeps its decline
+  ## (the formal keeps the old header). A string is not here: a literal is
+  ## shared and copied on write only on some settings.
+  if callSite.kind notin {nnkCall, nnkCommand} or impl.len < 7 or
+     impl[3].kind != nnkFormalParams or hasGenericParams(impl): return
+  var pos = 0
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return
+    for m in 0 ..< d.len - 2:
+      inc pos
+      if d[m].kind != nnkSym or pos >= callSite.len: continue
+      if d[^2].kind == nnkVarTy or d[m].typeKind != ntySequence: continue
+      var a = callSite[pos]
+      while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            a.len > 0:
+        a = a[^1]
+      if a.kind != nnkSym or not isModuleGlobal(a) or
+         a.typeKind != ntySequence: continue
+      var sc: GlobalAliasScan
+      let me = if impl[0].kind == nnkSym: impl[0] else: nil
+      if me != nil: sc.seen.add me
+      scanGlobalAlias(impl[6], a, nil, 0, sc, 0)
+      if sc.bad or not sc.elemWrite: continue
+      # The formal itself must be only read: a by-value parameter is.
+      result.add (formal: d[m], global: a, k: pos - 1)
+
+proc substGlobalFormal(n, f, g: NimNode): NimNode =
+  if n.kind == nnkSym and containsSym(@[f], n): return g
+  if n.len == 0: return n
+  result = copyNimNode(n)
+  for c in n: result.add substGlobalFormal(c, f, g)
+
 proc byValueWritten(n, a, calleeSym: NimNode; k: int;
                     outer: seq[NimNode]; addrOnly = false): string =
   ## RFC-0005 S8cq. Why the call `n` is not known to leave alone the memory its
@@ -12093,6 +12228,20 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
           if vc[c].kind notin {nnkHiddenAddr, nnkAddr}:
             scanRead(vc[c], acc, seen, stack)
   if not acc.inert: return "memory the callee may write: " & acc.why
+  # RFC-0016 PRC-05c: a module-level seq the callee writes ELEMENTS of by
+  # name while it is the by-value actual: the callee is specialised with the
+  # formal spelled as the global (`globalAliasBinds`), so the one location is
+  # read through either name. The other actuals' effects still decide.
+  if nameReach.len > 0 and not (acc.heapAll or acc.heapTys.len > 0):
+    var aliased = false
+    for b in globalAliasBinds(impl, n):
+      if b.k == k: aliased = true
+    if aliased:
+      opaqueArgEffects(n, calleeSym, acc)
+      if not acc.inert: return "memory the callee may write: " & acc.why
+      if acc.heapAll or acc.heapTys.len > 0:
+        return "memory the callee may write through a ref or a pointer"
+      return ""
   # RFC-0016 PRC-05: the callee reaches the actual by name and writes nothing
   # a global, a capture or the heap holds: the formal and the name read the
   # same bytes (`tsymex_0016_prc05_s8cn`, the read-only reach).
@@ -29522,6 +29671,20 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
                 "#" & bodyHashPart(b.routine, resolveRoutineImpl(b.routine))
       if key notin ctx.procs and key notin ctx.parsing:
         impl = substProcFormals(impl, pbs)
+  # RFC-0016 PRC-05c: a by-value module-level seq the callee writes elements
+  # of by name is the callee's own location: specialised, under its own key.
+  if callSite != nil and typeSubst.len == 0:
+    let gbs = globalAliasBinds(impl, callSite)
+    if gbs.len > 0:
+      for b in gbs:
+        key.add "#galias:" & b.formal.strVal & "=" & b.global.strVal
+      if key notin ctx.procs and key notin ctx.parsing:
+        var spec = copyNimTree(impl)
+        var bd = impl[6]
+        for b in gbs:
+          bd = substGlobalFormal(bd, formalInBody(impl, b.formal), b.global)
+        spec[6] = bd
+        impl = spec
   # RFC-0016 INT-89: the callee of a discarded view call computes only the
   # address it returns (`viewResultLower`), under a key of its own.
   let viewAddr = ctx.viewAddrCall != nil and callSite != nil and

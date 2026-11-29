@@ -10,7 +10,7 @@
 ## Fixed here: a by-value actual the callee reaches by name and only READS
 ## (`rdG(gsq)` with `gsq[0] + s[0]`): the callee writes nothing a global, a
 ## capture or the heap holds, so the formal and the name read the same
-## bytes. A callee that writes (`wrG`) keeps its decline.
+## bytes. A callee that writes an element (`wrG`) is exact since walker 582 (PRC-05c).
 ##
 ## The "ds, dt, dv forms" the row also names are not S8cn's: they are the
 ## labels `ds`, `dt` and `dv` of S8at (`tsymex_rfc0005_s8at_remainder_d`:
@@ -78,7 +78,7 @@ proc rdOkLen(n: int) =
   gsq = @[n, n]
   if rdGLen(gsq) == 4: symexTarget("hit")
 
-# ---- still declined: the callee WRITES what it reaches by name ----------------
+# ---- PRC-05c, exact at 582: the callee WRITES an element it reaches by name --
 proc wrG(s: seq[int]): int =
   gsq[0] = 99
   s[0]
@@ -293,7 +293,8 @@ suite "PRC-05: S8cn's declines":
     check pinFind(rdOkLen, tLabel("hit")).status == sxSat
 
   test "PRC-05c: a by-value actual the callee reaches by name and writes":
-    pinDecline(wrByName, declKey, feUnsupportedOp, needle = "reaches by name")
+    # Moved at walker 582: exact (tsymex_0016_prc05_cg has the rest).
+    check pinFind(wrByName, tLabel("hit")).status == sxSat
 
   test "the callee's write at the view's own key is exact":
     check pinFind(otherKey, tLabel("nl2_same_live")).status == sxSat

@@ -596,12 +596,23 @@ pins = ["tsymex_0016_prc05_s8cn"]
 id = "PRC-05c"
 table = "5.2b"
 title = "A by-value actual the callee reaches by NAME and WRITES (`f(gs)` with `gs[0] = 99; a[0]`): the formal is the global's memory"
-state = "open"
-note = "`feUnsupportedOp` \"reaches by name\" (`byValueWritten`), at head, pinned `wrByName`. Walker 572 decides the read-only half of the same shape (`rdG(gsq)` reading `gsq[0] + s[0]`: exact, `rdOk`, `rdOkD`, `rdOkLen`, each `pinFind`ed on c and cpp); a callee that may write a global, a capture or the heap through the name keeps the decline, since natively the formal reads the write. Recommended design: treat the formal and the global as one location (the `byValueLoc` cell S8bs keeps for a local, with the global's address cell), written back at the call's end, as a `var` actual is."
+state = "closed"
+note = "closed on `wip/w5-prc05cg` (walker 582) for a module-level SEQ the callee (with every user routine it calls) writes ELEMENTS of by name. Native probe (refc, orc, arc; c, cpp): a seq passed by value is its header, the payload shared, so `wrG(gsq)` with `gsq[0] = 99; s[0]` is 99 on every setting. Design: the callee is specialised under a `#galias:<formal>=<global>` key with the formal's every use spelled as the global (`globalAliasBinds`, `scanGlobalAlias`, `substGlobalFormal` in `dsl_parser.nim`, called from `byValueWritten` and `ensureProcRegistered`): one location, so the walk's by-name read and the formal agree. Kept declined (named, PRC-05c-b): a callee that writes the seq whole, adds, sets its length or passes it by address (the formal keeps the old header), a generic or method or proc-value or lambda callee in the reach, and any heap write."
+evidence = "red (walker 573, c): `wrG(gsq)` `feUnsupportedOp` \"reaches by name\"; green (582), each definite verdict `pinFind`ed on c and cpp (tests/tsymex_0016_prc05_cg.nim): `wrG` (99 and its negation), an index write, read-then-write, a write through a helper, a loop; the add and the whole-seq write stay `feUnsupportedOp` \"reaches by name\"."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_cg", "tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05c-b"
+table = "5.2b"
+title = "A by-value actual the callee reaches by name and writes, past the element writes of a global seq: a string, an array, a larger object, a header write"
+state = "open"
+note = "`feUnsupportedOp` \"reaches by name\", pinned `cgAdd` and `cgWhole` (`tsymex_0016_prc05_cg`). Native probe (orc and arc, c): a global array and an object larger than three words are passed by address, so a write by name is read through the formal (99); a small object is a copy (1); a string built at run time shares (122), a literal-backed one does not (97, copy on write): the string verdict is build-specific (refc, orc, arc), so it needs a model per build or a named decline. A seq whose header the callee changes (`add`, whole assign, `setLen`) keeps the formal on the old header, and under orc the old payload may be freed (the formal then dangles: undefined natively), so the decline there is by design unless the walk models the old header. Recommended: the array and the larger object take the same `#galias:` specialisation (always the same memory, any write); string and header writes stay named declines."
+source = "PRC-05c"
+evidence = "probed at walker 573 (native, orc/arc c, refc/orc/arc c and cpp for the seq); pinned at 582"
+cells = []
+pins = ["tsymex_0016_prc05_cg"]
 
 [[row]]
 id = "PRC-05d"
@@ -641,7 +652,7 @@ id = "PRC-05g"
 table = "5.2b"
 title = "A callee that reaches a seq by a global's name while the element is passed (`sqG`, `gw`)"
 state = "open"
-note = "`feUnsupportedOp` at head, pinned `byGlobalName` (\"reached by a callee both through the element and by the global's name\"). The walk passes a copy and withholds the name. Recommended design: the element of a global seq as a `var` actual is that global's cell (`cViewAliases` with the global as the root), so the callee's by-name read sees the formal's write."
+note = "`feUnsupportedOp` at head, pinned `byGlobalName` (\"reached by a callee both through the element and by the global's name\"). The walk passes a copy and withholds the name. Recommended design: the element of a global seq as a `var` actual is that global's cell (`cViewAliases` with the global as the root), so the callee's by-name read sees the formal's write. Worked at walker 582, not done: the `#galias:` specialisation of PRC-05c does not carry over, because the formal here is a `var` formal whose actual `gsq[i]` names the caller's index (the callee's `i` is another formal), so a spelling of the formal as `gsq[<caller index>]` needs the index passed as a hidden argument in the formal's place (as `byRefSub` does for a heap ref) or a `slot` entry in `bindViewAliases` naming the global (`AddrCellEntry.slot` is a formal's name today; `varLocOf` records nothing for a module-level root, so no global has a cell for the formal to bind to). The mpairs loop variable reaches the call as the element `gsq[i]` (S8bu), with `gsq` a `cGuardRoots` root, which `lower_expr` declines on a by-name read (`callGuardedNames`). Still pinned `byGlobalName`, `feUnsupportedOp`."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
 evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []

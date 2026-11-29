@@ -152,8 +152,8 @@ suite "batch 8: module-level containers":
   test "a global seq with the element and its seq: decided (RFC-0005 S8cn)":
     verdict(sSeqPass, "sp_dead", sxUnsat)
   test "a global seq by its name with the element: declines":
-    pinDecline(sSeqDirect, declKey, feUnsupportedOp, tLabel("sd_dead"))
-    pinDecline(sSeqDirectW, declKey, feUnsupportedOp, tLabel("sw_dead"))
+    verdict(sSeqDirect, "sd_dead", sxUnsat)
+    verdict(sSeqDirectW, "sw_dead", sxUnsat)
 
 suite "batch 8: walker version":
 

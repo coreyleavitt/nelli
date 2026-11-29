@@ -181,8 +181,8 @@ suite "batch 9: a by-value location the body also reaches declines":
 
 
   test "a body that only reads":
-    pinDecline(sReadOnly, declKey, feUnsupportedOp, tLabel("ro_live"))
-    pinDecline(sReadOnly, declKey, feUnsupportedOp, tLabel("ro_dead"))
+    verdict(sReadOnly, "ro_live", sxSat)
+    verdict(sReadOnly, "ro_dead", sxUnsat)
 
 suite "batch 9: a call returning var as a var actual declines":
 

@@ -34,7 +34,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
   ## Nim's own answer on the input loop above, then the walker's. Neither may
   ## contradict the other: `sxUnknown` is the decline RFC-0016 inherits.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     var parts: seq[string]
     for e in r.errors: parts.add $e.kind & ": " & e.msg
     checkpoint lbl & " " & $r.status & " [" & parts.join(", ") & "]"
@@ -46,7 +46,7 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
 template pinFree(fn: typed; lbl: static string; want: SymexStatusKind) =
   ## As `pin`, for a shape Nim gives no one answer on: only the decline holds.
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status
     check r.status == want
 import nelli/smt/canonicalize
@@ -150,16 +150,16 @@ suite "tsymex_rfc0005_s8cq_byvalue":
     check parseInt(symexWalkerVersion) >= 252
 
   test "verdicts against Nim":
-    pin(sDirect, "dg_r50", true, sxUnknown)
-    pin(sDirect, "dg_rx", false, sxUnknown)
+    pin(sDirect, "dg_r50", true, sxSat)
+    pin(sDirect, "dg_rx", false, sxUnsat)
     pin(sSm, "sm_r50", false, sxUnsat)
     pin(sSm, "sm_rx", true, sxSat)
     pin(sBig, "bg_r50", true, sxUnknown)
     pin(sBig, "bg_rx", false, sxUnknown)
     pin(sInner, "in_r50", true, sxUnknown)
     pin(sInner, "in_rx", false, sxUnknown)
-    pin(sOuter, "ou_r50", true, sxUnknown)
-    pin(sOuter, "ou_rx", false, sxUnknown)
+    pin(sOuter, "ou_r50", true, sxSat)
+    pin(sOuter, "ou_rx", false, sxUnsat)
     pin(sVc, "vc_rx1", true, sxUnknown)
     pin(sVc, "vc_rx", false, sxUnknown)
 
@@ -168,7 +168,5 @@ suite "tsymex_rfc0005_s8cq_byvalue":
     # (exact model: PRC-36).
     let k = cellKey(faCallShape, "varReturnActual")
     pinDecline(sVc, k, feUnsupportedOp, tLabel("vc_rx1"))
-    pinDecline(sDirect, k, feUnsupportedOp, tLabel("dg_r50"))
     pinDecline(sBig, k, feUnsupportedOp, tLabel("bg_r50"))
     pinDecline(sInner, k, feUnsupportedOp, tLabel("in_r50"))
-    pinDecline(sOuter, k, feUnsupportedOp, tLabel("ou_r50"))

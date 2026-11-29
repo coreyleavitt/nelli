@@ -2338,12 +2338,13 @@ pins = ["tsymex_0016_prc_iter"]
 [[row]]
 id = "W-40c"
 table = "5.9"
-title = "a closure iterator with a `finally`, called by a `for`: declined (Nim abandons it on a break, a proc `return` or an exception in the for-body, never running the `finally`)"
-state = "open"
-note = "declined by name (feUnsupportedStmtKind, `has a `finally``), pinned by `tsymex_0016_prc_iter` with a breaking and a full for-body. Exact needs the for-body's leaving jumps to skip the iterator's `finally` handlers, which the IR's labelled break does not express. Also open: a `var` element the for-body outlives by resizing the seq it points into (native: a dangling address, no stable verdict to pin; the walk reads the live element)"
-home = "Wave 5 PRC-ITER remainder"
+title = "a closure iterator with a `finally`, called by a `for`: a for-body that leaves the loop abandons it and the `finally` never runs"
+state = "closed"
+note = "PRC-ITER-b (2026-11-28, walker 555). Exact and pinned on c and cpp (the two agree: probed). Nim calls a closure iterator once per element, so a `break`, a routine `return`, a labelled `break` or a raise in the for-body abandons it and its `finally` never runs; it runs when the iterator ends by itself (its end, its own `return`, its own raise), and for a `continue`. The expansion carries a flag set while the for-body runs (`parseForBody`) and the iterator's `finally` is `if not flag` (`abandonGuards`), so no new IR and no walker change. Nested iterators each carry their own flag (a break out of both abandons both); the for-body's own `finally` is the caller's and runs. A closure iterator with a `defer` stays declined by name (cell `for/closureIter/defer`). Open remainder: a `var` element the for-body outlives by resizing the seq it points into (native: a dangling address, no stable verdict to pin; the walk reads the live element)"
+home = "Wave 5 PRC-ITER-b (`wip/w5-iter`)"
 cells = ["construct:for/closureIter/finally"]
-pins = ["tsymex_0016_prc_iter"]
+pins = ["tsymex_0016_prc_iter_b", "tsymex_0016_prc_iter"]
+evidence = "red: `tsymex_0016_prc_iter_b` on 549: all 30 shapes `sxUnknown` (feUnsupportedStmtKind). Green: the same file on c and cpp"
 
 [[row]]
 id = "W-41"

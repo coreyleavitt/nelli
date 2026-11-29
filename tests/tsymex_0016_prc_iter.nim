@@ -88,6 +88,7 @@ const
   ret = cellKey(axConstruct, "for/closureIter/return")
   cv = cellKey(axConstruct, "for/closureIter/valueCall")
   cf = cellKey(axConstruct, "for/closureIter/finally")
+  cd = cellKey(axConstruct, "for/closureIter/defer")
   dd = cellKey(axConstruct, "for/dotdot/boundOnce")
   small = sampled([0, 1, 2, 3, 4, 5, 6, -1, 30])
 
@@ -350,13 +351,12 @@ suite "PRC-ITER: return in a closure iterator":
 suite "PRC-ITER: a closure iterator called":
   test "declined by name":
     pinDecline(pClCall, cv, feUnsupportedStmtKind, needle = "iterator value binding")
-  test "a closure iterator with a finally, in a for, declines":
-    pinDecline(pReturnFin, cf, feUnsupportedStmtKind, needle = "has a `finally`")
-  test "a break over it declines (native: the finally never runs)":
-    pinDecline(pReturnFinBreak, cf, feUnsupportedStmtKind, needle = "has a `finally`")
-
-  test "a defer in a closure iterator declines like a finally":
-    pinDecline(pDeferBreak, cf, feUnsupportedStmtKind, needle = "has a `finally`")
+  test "a closure iterator with a finally, in a for (PRC-ITER-b)":
+    discard pinExact(pReturnFin, cf, domain = small)
+  test "a break over it: the finally never runs (PRC-ITER-b)":
+    discard pinExact(pReturnFinBreak, cf, domain = small)
+  test "a defer in a closure iterator declines":
+    pinDecline(pDeferBreak, cd, feUnsupportedStmtKind, needle = "has a `defer`")
 
 suite "PRC-ITER: a written non-symbol bound (W-39)":
   test "..< s.len, setLen": discard pinExact(wSetLen, dd, domain = small)

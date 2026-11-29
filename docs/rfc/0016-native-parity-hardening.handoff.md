@@ -3203,3 +3203,66 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - `tests/0016-axis-rows.floor`: pragma 155 161 -> 156 162, measured on linux-c from the pragma axis suites (156 distinct cells, `routine/redefine` among them).
 - Green on c: `tsymex_0016_k3c_pragmaaxis`, `tsymex_0016_pragma1`, `tsymex_0016_pragma1_b`, `tsymex_0016_k8b_axes_pragma_a`..`_f`.
 - Owed, not run (host oversubscribed): `tsymex_0016_k8b_axes` after the floor edit (it failed only on the stale total 161 vs 162), `tsymex_0016_universe` and the copy of `tests/.pins/universe.derived.tsv` to `docs/rfc/0016-universe.tsv` (one new pragma cell), `tsymex_0016_allowlist_ceilings`, `tsymex_phase15_CR2_cachekey`. `tests/0016-allowlist/pragma.txt` names no `redefine`.
+
+## 2026-11-28 -- PRC-ITER-b: a closure iterator's `finally` under a `for` (walker 555), row W-40c; W-40b analysed, open
+
+- Slice for W-40c. W-40b (a closure iterator as a value) is left open with the
+  design below: it is a second slice, not a stretch of this one.
+- Probed natively on c and cpp (identical): a `for` over a closure iterator
+  with `try: yield .. finally: r += 100` runs the `finally` on a full run, a
+  `continue`, the iterator's own `return` and its own raise; it never runs it
+  after a for-body `break`, a routine `return`, a labelled `break` or a raise
+  in the for-body (the iterator is abandoned, not destroyed). A fresh
+  expansion is a fresh iterator.
+- Model: no new IR. A closure iterator whose body has a `finally` gets a bool
+  flag local (`__sym_abandon_N`, in the expansion's preamble). `parseForBody`
+  wraps the for-body in `flag = true; body; flag = false`; a jump out of the
+  body leaves it true, and an exception unwinding through the iterator's
+  `finally` sees it true. The `try` arm of `parseStmt` guards an iterator's
+  `finally` as `if not flag` (`ProcScopedCollectors.abandonGuards`, a lexical
+  stack with one entry per iterator body, empty for one with nothing to
+  guard; `parseForBody` swaps in the stack where its `for` stands, so the
+  for-body's own `try` and an enclosing iterator's are not mis-guarded).
+  Nested closure iterators each carry a flag: a break out of both abandons
+  both. The `defer` of a closure iterator stays a decline by name (new cell
+  `for/closureIter/defer`).
+- Per shape, before -> after (c and cpp; each `pinExact` against the compiled
+  run): full run, break (constant and symbolic element), break never taken,
+  continue, routine return in the body (taken and not), raise in the body
+  (taken and not), raise in the iterator, the iterator's own `return`
+  (alone and with a body break), two nested `finally`s (full, break),
+  symbolic count (break, ends first, empty), nested iterators (inner break,
+  both break, labelled break out of both), labelled break, the for-body's own
+  `finally`, a fresh iterator after an abandoned one: `sxUnknown`
+  (feUnsupportedStmtKind, 30 of 30) -> exact.
+- `tsymex_0016_prc_iter`: the two decline pins of a `finally` are now
+  `pinExact` (the break one is an unreachable-target pin), the `defer` pin
+  moved to the new decline cell. Cell `for/closureIter/finally` is decided.
+- Open on this row, unchanged: a `var` element the for-body outlives by
+  resizing the seq it points into (native: a dangling address).
+- Not modelled, adjacent (not probed, no pin): a `try ... except` in a closure
+  iterator around a `yield` receives a for-body's raise in the expansion;
+  native never delivers it (the iterator is not on the stack). If it is wrong
+  it is the same flag: guard the handler entry. Probe it first.
+- W-40b design (open). Today declined, `iterator value binding`
+  (`dsl_parser.nim`, the `let` arm). A general model is a resumable state per
+  object (more than three modules). A parser-only subset is exact and enough
+  for `let c = it; c(); finished(c)` on a local that is never reassigned,
+  aliased, passed to a routine or stored in a field (decline otherwise):
+  represent `c` as a synthetic int counter `n` plus the static binding
+  (iterator, bound args); each `c()` is a REPLAY of the expansion that skips
+  the first `n` yields (a yield before the target is a no-op, the target
+  yield stores its value into a result local and leaves the expansion by the
+  labelled break, `n += 1`); an expansion that reaches its end without the
+  target yield sets `done` and returns the default value; `finished(c)` reads
+  `done`. A replay repeats the iterator's side effects, so it is exact only
+  for an iterator whose body writes nothing outside its own locals and reads
+  no capture, global or `var` param that can change between calls: pre-scan
+  and decline the rest. Probed natively (c = cpp): `c()` yields the values
+  in order with `finished(c)` false; the call after the last yield runs the
+  `finally` and returns the default value (0, `""`) with `finished(c)` true,
+  and every later call returns the default value again; an iterator that
+  yields nothing is finished on its first call; the iterator's args are
+  those of the first call. Its `finally` runs on the call that ends it, and
+  not on a value that goes out of scope unfinished (probed: `r` stays 0).
+  Cost: O(n^2) walk for n calls under the loop unwind bound.

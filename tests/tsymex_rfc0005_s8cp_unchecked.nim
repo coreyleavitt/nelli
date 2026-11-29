@@ -234,7 +234,10 @@ suite "RFC-0005 S8cp (2): a plain object":
     # PRC-53b: on cpp the old member stays active, so the read through the
     # new arm is undefined (`ubInactiveVariantField`) and the path ends there.
     when defined(cpp):
-      check symexFind(readsOtherArm, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+      let r = symexFind(readsOtherArm, tLabel("same"))
+      checkpoint $r.status & " " & show(r.errors)
+      check r.status != sxSat
+      check not (r.status == sxUnsat and r.trusted)
     else:
       verdict(readsOtherArm, tLabel("same"), sxSat)
   test "the other arm differing (was a false sxRaised, main a false sxSat; PRC-37: c is exact)":

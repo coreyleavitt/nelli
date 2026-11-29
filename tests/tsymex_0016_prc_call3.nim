@@ -217,7 +217,7 @@ else:
     test "cpp: a read through the new arm is undefined, a hooked type zeroes it (PRC-53b)":
       # C++ leaves a union member other than the last written undefined, so
       # the read is decided `ubInactiveVariantField`, never a trusted unsat.
-      let r = symexFind(sSame, uk)
+      let r = symexFind(sSame, tLabel("hit"))
       checkpoint $r.status & " " & show(r.errors)
       check r.status != sxSat
       check not (r.status == sxUnsat and r.trusted)

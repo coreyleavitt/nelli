@@ -2447,12 +2447,12 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-81b (603->604, renumbered from 619 at landing): `strutils.find(s, {literal set}[, start])` and `rfind` lower (`find:set:` / `rfind:set:`, `lowerFindSet`): the first (last)
 ##   byte of `s[start ..]` in the set as a fresh index over `pre ++ c ++ post` (`stripDecompConds`), or -1. Verdicts change: those, declined
 ##   `seUnsupportedStringOp` before (a computed set, start or last still declines). No key bytes change.
-## - RFC-0016 HRV-07 (604->620): an if-expression arm that raises is a statement (`ifExprArmStmt`, as `hoistCaseExpr`'s arm), so a composite
+## - RFC-0016 HRV-07 (604->605, renumbered from 620 at landing): an if-expression arm that raises is a statement (`ifExprArmStmt`, as `hoistCaseExpr`'s arm), so a composite
 ##   result through `if c: raise E else: P(..)` binds; a `bool` symbolic discriminator of a variant constructor constructs
 ##   (`isVariantConstructSym`, was `weInternalWalkerFault`); the ordinals only an `else` arm covers join a symbolic discriminator's tag set
 ##   (a target on one was a false `sxUnsat`), bounded by `maxVariantConstructorForks`, a range-alias discriminator declines. Verdicts change:
 ##   those. No key bytes change.
-const symexWalkerVersion* = "620"
+const symexWalkerVersion* = "605"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

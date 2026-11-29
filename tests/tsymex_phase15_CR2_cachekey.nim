@@ -1724,11 +1724,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## elements, `toDeque` of a seq variable. No key bytes change.
     ## RFC-0016 HRV-81b (603->604): `find`/`rfind` of a literal `set[char]`
     ## (`lowerFindSet`), declined before. No key bytes change.
-    ## RFC-0016 HRV-07 (604->620): an if-expression arm that raises is a
+    ## RFC-0016 HRV-07 (604->605): an if-expression arm that raises is a
     ## statement (a composite result through it binds), a `bool` symbolic
     ## discriminator constructs, and the else-covered ordinals join a symbolic
     ## discriminator's tag set (a false `sxUnsat` before). No key bytes change.
-    check symexWalkerVersion == "620"
+    check symexWalkerVersion == "605"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

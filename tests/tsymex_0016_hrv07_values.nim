@@ -1,5 +1,5 @@
 ## RFC-0016 HRV-07: the value shapes the row harvested at walker 272 as
-## `feUnsupportedOp` declines, re-verified at head (walker 620). Each exact
+## `feUnsupportedOp` declines, re-verified at head (walker 605). Each exact
 ## shape is pinned `pinFind` (native replay on c and cpp), a reachable twin
 ## `sxSat` and a refuting twin `sxUnsat`; each shape that stays declined is
 ## pinned by its named kind (HRV-07b).
@@ -286,12 +286,12 @@ template declines(f: untyped; k: SymexErrorKind) =
 
 suite "HRV-07: exact at head":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 620
+    check parseInt(symexWalkerVersion) >= 605
 
   test "a composite return through a raise fork (statement raise, S8p/S8s/S8u)":
     sat(c1); unsat(c1d)
 
-  test "a composite return of an if-expression with a raise arm (620)":
+  test "a composite return of an if-expression with a raise arm (605)":
     sat(c2); unsat(c2d); sat(c3); unsat(c3d)
     sat(c4); unsat(c4d); sat(c6); unsat(c6d)
 
@@ -308,10 +308,10 @@ suite "HRV-07: exact at head":
   test "a variant constructor with a symbolic discriminator":
     sat(v1); unsat(v1d); sat(v2)
 
-  test "a bool discriminator (620)":
+  test "a bool discriminator (605)":
     sat(v3); unsat(v3d); sat(v4)
 
-  test "an else-covered discriminator (620, was a false sxUnsat)":
+  test "an else-covered discriminator (605, was a false sxUnsat)":
     sat(v5); unsat(v5d); sat(v6)
 
   test "the static-tag reassign of a multi-variant":

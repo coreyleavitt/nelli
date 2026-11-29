@@ -2453,15 +2453,30 @@ proc discWriteOutcomes*(mode: DiscWriteMode;
       var carried = DiscOutcome(cond: not sameValue, arms: armFields,
                                 keepImage: true)
       var after: seq[SymVal]
+      # RFC-0016 PRC-53: a bool or checked range field reads its bytes as
+      # a value only where they are one (`bitsPlaceIn`); the other side is
+      # declined on its own path.
+      var inV = mkBool(true)
+      var split = false
       for j, f in lay.arms[key]:
-        let nv = bitsPlace(imgReadDef(image, f.off - lay.unionOff, f.size), f,
-                           none((vl.Place, SymVal)))
-        if nv.isNone: break
+        let raw = imgReadDef(image, f.off - lay.unionOff, f.size)
+        var nv = bitsPlace(raw, f, none((vl.Place, SymVal)))
+        if nv.isNone:
+          let bi = bitsPlaceIn(raw, f)
+          if bi.isNone: break
+          nv = some(bi.get.v)
+          inV = inV and bi.get.inV
+          split = true
         after.add nv.get
       if after.len == lay.arms[key].len:
         carried.arms[key] = after
+        if not split:
+          result.add carried
+          return
+        # the in-value side is exact; the rest takes the havoc below
+        carried.cond = carried.cond and inV
         result.add carried
-        return
+        movedCond = movedCond and not inV
   var changed = DiscOutcome(cond: movedCond, arms: armFields,
                             havoc: mode == dwmHavoc, resetKids: axisOfMulti)
   if key in armFields:

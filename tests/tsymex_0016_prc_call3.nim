@@ -206,8 +206,8 @@ when not defined(cpp):
       checkpoint $r.status & " " & show(r.errors)
       check r.status != sxUnsat
       check not r.trusted
-    test "a bool over arbitrary bytes keeps the decline":
-      pinDecline(sBool, uk, feUncheckedDiscBytes)
+    test "a bool over the bytes: exact where they are 0 or 1 (PRC-53)":
+      discard pinExact(sBool, uk, domain = sampled([0'u8, 1, 2, 255]))
     test "a type with a hook resets: the decline stays":
       pinDecline(sHooked, uk, feUncheckedDiscBytes)
     test "a packed object is declined where its local is declared":

@@ -2319,7 +2319,14 @@ const renderAsChoicesVersion* = "12"
 ##   flavor is part of the type key (`:count`, `:ordered`; a plain Table's key is unchanged). A CountTable reads 0 for an
 ##   absent key, `inc` stores or removes at 0; insertion order is not modelled. Verdicts change: those, declined before.
 
-const symexWalkerVersion* = "582"
+## - RFC-0016 PRC-53 (582->583, renumbered from 592 at landing): the new arm of an unchecked discriminator
+##   write (`{.cast(uncheckedAssign).}`), c: a bool field, or a `range` field
+##   with its checks on, reads the old arm's bytes as a value on the side
+##   where they are one (a byte of 0 or 1; an integer in the range's bounds),
+##   exact; the other side keeps the replayed havoc. Verdicts change: a hit
+##   through such a field, `feUncheckedDiscBytes` before, is decided.
+
+const symexWalkerVersion* = "583"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

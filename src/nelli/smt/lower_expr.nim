@@ -668,6 +668,31 @@ proc bitsPlace*(bits: Z3BitVec[64]; p: vl.Place;
   of vl.pkInt, vl.pkEnum:
     some(cellValue(bits and byteMask(p.size), p.ty))
 
+proc bitsPlaceIn*(bits: Z3BitVec[64]; p: vl.Place): Option[tuple[v: SymVal, inV: Z3Bool]] =
+  ## RFC-0016 PRC-53. The value of a bool or range (checks on) field whose
+  ## bytes are the low `p.size` bytes of `bits`, and the condition that those
+  ## bytes are a value of it: a bool's byte is 0 or 1, a range's integer lies in
+  ## its bounds. Natively a load of any other byte is a plain load of the
+  ## base integer (a range) or C's `bool` (undefined), so only the side the
+  ## condition holds is exact; the caller declines the other on its own path.
+  ## `none` for any other place, or a bound a 64-bit compare does not hold.
+  if p.kind == vl.pkBool:
+    let one = bits == mkBitVec[64](1'i64)
+    return some((ofBool(one), one or (bits == mkBitVec[64](0'i64))))
+  if p.kind != vl.pkRestricted or rangeUnchecked() or not p.ty.hasRange:
+    return
+  let lo = p.ty.rangeLo
+  let hi = p.ty.rangeHi
+  let v = cellValue(bits and byteMask(p.size), p.ty)
+  if p.ty.signed:
+    let sh = 64 - 8 * p.size
+    let x = if sh == 0: bits else: ashr(bits shl mkBitVec[64](int64(sh)), mkBitVec[64](int64(sh)))
+    some((v, bvsle(mkBitVec[64](lo), x) and bvsle(x, mkBitVec[64](hi))))
+  else:
+    if lo < 0 or hi < 0: return
+    let x = bits and byteMask(p.size)
+    some((v, bvule(mkBitVec[64](lo), x) and bvule(x, mkBitVec[64](hi))))
+
 proc imgReadAt*(img: seq[Z3BitVec[64]]; base, off, size: int): Z3BitVec[64] =
   result = mkBitVec[64](0'i64)
   var at = off

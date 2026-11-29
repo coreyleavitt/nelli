@@ -2314,7 +2314,14 @@ const renderAsChoicesVersion* = "12"
 ##   is passed, stored or captured, and an impure one still decline by name.
 ##   Verdicts change: the shape, declined before, is decided.
 
-const symexWalkerVersion* = "581"
+## - RFC-0016 PRC-53 (581->592): the new arm of an unchecked discriminator
+##   write (`{.cast(uncheckedAssign).}`), c: a bool field, or a `range` field
+##   with its checks on, reads the old arm's bytes as a value on the side
+##   where they are one (a byte of 0 or 1; an integer in the range's bounds),
+##   exact; the other side keeps the replayed havoc. Verdicts change: a hit
+##   through such a field, `feUncheckedDiscBytes` before, is decided.
+
+const symexWalkerVersion* = "592"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

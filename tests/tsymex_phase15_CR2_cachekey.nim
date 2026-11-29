@@ -1666,7 +1666,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## replayed state. No key bytes change.
     ## RFC-0016 PRC-15b (580->581): the entry value of a `ref`/`ptr` global, an
     ## address as a parameter's. No key bytes change.
-    check symexWalkerVersion == "581"
+    ## RFC-0016 PRC-53 (581->592): a bool or checked `range` field of the new
+    ## arm of an unchecked discriminator write, read from the old bytes where
+    ## they are a value of it. No key bytes change.
+    check symexWalkerVersion == "592"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

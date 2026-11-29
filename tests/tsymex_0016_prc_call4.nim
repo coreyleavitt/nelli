@@ -10,7 +10,8 @@
 ## PRC-52: `inc(t["a"])`, `t.mgetOrPut(k, d) += v`, `inc(t.mgetOrPut(k, d))`
 ## and `t["a"] += v` are already exact (S8bc, S8at); a Table slot handed to a
 ## user routine's `var` formal is `tsymex_0016_prc_call5`'s. A call through a
-## proc value returning `var T` still declines `feUnsupportedOp`, pinned here.
+## proc value returning `var T` is `tsymex_0016_prc_call6`'s (PRC-52b); `p1`, `p2`
+## here are its first two shapes, exact.
 ## Every definite verdict is pinned against the compiled program's own run.
 import std/[unittest, strutils, tables]
 import nelli
@@ -117,7 +118,6 @@ proc e6(a: int) =
   symexTarget("hit")
 
 let procCell = cellKey(axTypeClass, "proc")
-let varRetCell = cellKey(faCallShape, "varReturnActual")
 
 suite "PRC-13b":
   test "walker version floor":
@@ -146,6 +146,6 @@ suite "PRC-52":
     check pinFind(e6, tRaisedExn("KeyError")).status == sxRaised
 
   when not defined(cpp):
-    test "a var-returning call through a proc value declines by name":
-      pinDecline(p1, varRetCell, feUnsupportedOp)
-      pinDecline(p2, varRetCell, feUnsupportedOp)
+    test "a var-returning call through a proc value is exact (PRC-52b)":
+      check pinFind(p1, tLabel("hit")).status == sxSat
+      check pinFind(p2, tLabel("hit")).status == sxSat

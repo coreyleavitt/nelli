@@ -11724,6 +11724,30 @@ proc isUserVarCall(c: NimNode): bool =
   impl != nil and impl.len > 7 and impl[3].kind == nnkFormalParams and
     impl[3].len > 0 and impl[3][0].kind == nnkVarTy
 
+proc isVarProcValueCall(c: NimNode): bool =
+  ## RFC-0016 PRC-52b. `c` calls through a proc value (a variable, a
+  ## parameter, a field, a lambda) whose proc type returns `var T`. A `let`
+  ## that can only name one routine is respelled as the direct call by
+  ## `devirtProcLets`, so what is left may hold several routines or a closure.
+  if c.kind notin {nnkCall, nnkCommand} or c.len == 0: return false
+  if c[0].kind == nnkSym and resolveRoutineImpl(c[0]) != nil: return false
+  let pt = procTypeOf(c[0])
+  pt != nil and pt.len > 0 and pt[0].kind == nnkFormalParams and
+    pt[0].len > 0 and pt[0][0].kind == nnkVarTy
+
+proc varCallOnPath(a: NimNode): bool =
+  ## RFC-0016 PRC-52b. A `var`-returning call (a user routine or a proc value)
+  ## stands on the lvalue path `a`: `f()`, `f().x`, `f()[i].x`.
+  if a.kind == nnkHiddenDeref and a.len == 1 and
+     (isUserVarCall(a[0]) or isVarProcValueCall(a[0])): return true
+  if isUserVarCall(a) or isVarProcValueCall(a): return true
+  for k in 0 ..< a.len:
+    if lvalueStepKid(a, k) and varCallOnPath(a[k]): return true
+  false
+
+const varProcValueWhy = "a proc value that may hold several routines or a " &
+  "closure: the location it returns depends on the routine it holds"
+
 proc varRetShape(c: NimNode; why: var string): VarRetShape =
   ## RFC-0016 PRC-36. The shape of the `var`-returning call `c`'s callee, or
   ## a nil `path` with `why` naming what keeps it out: a body that is not a
@@ -11761,6 +11785,11 @@ proc substVarRetPath(p: NimNode; sh: VarRetShape; vals: seq[NimNode];
     -1
   if p.kind == nnkSym:
     let k = formalAt(p)
+    # RFC-0016 PRC-52b: a module-level `var` is one fixed location, so a
+    # path rooted at it (`result = gv`, `result = g.f`) is the same path in
+    # the caller. A routine's own local or a `let` is not.
+    if k < 0 and not inIndex and symKind(p) == nskVar and isModuleGlobal(p):
+      return p
     if k < 0 or sh.isVar[k] or not inIndex:
       why = "a path that names `" & p.repr & "`, not a formal"; return nil
     return vals[k]
@@ -11815,6 +11844,8 @@ proc resolveVarCall(c: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
   ## outside the shape (`varRetShape`) or an actual runs a routine in its
   ## location. The callee's own index check is the substituted path's, run
   ## where the location is used, with nothing between the call and the use.
+  if isVarProcValueCall(c):
+    why = varProcValueWhy; return nil
   let sh = varRetShape(c, why)
   if sh.path.isNil: return nil
   var vals = newSeq[NimNode](sh.formals.len)
@@ -11855,6 +11886,10 @@ proc resolveVarCalls(a: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
   ## call on it (`vs(s, 1)`, `vs(s, 1).f`) replaced by the location it names
   ## (`resolveVarCall`); `a` itself when it has none. nil with `why` set on a
   ## call outside the shape.
+  if a.kind == nnkHiddenDeref and a.len == 1 and isVarProcValueCall(a[0]):
+    why = varProcValueWhy; return nil
+  if isVarProcValueCall(a):
+    why = varProcValueWhy; return nil
   if a.kind == nnkHiddenDeref and a.len == 1 and isUserVarCall(a[0]):
     return resolveVarCall(a[0], preamble, ctx, why)
   if isUserVarCall(a):
@@ -11889,7 +11924,8 @@ proc resolveVarActuals(n, calleeSym: NimNode; preamble: var seq[IRStmt];
     if a.kind == nnkHiddenAddr and a.len == 1 and
        a[0].kind == nnkHiddenDeref and a[0].len == 1:
       call = call
-    if not (isUserVarCall(call) and formalIsVar(calleeSym, i - 1)):
+    if not ((isUserVarCall(call) or isVarProcValueCall(call)) and
+            formalIsVar(calleeSym, i - 1)):
       continue
     var why = ""
     var early = false
@@ -24986,8 +25022,7 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
       "`{.cast(uncheckedAssign).}` is not modelled (feUnsupportedStmtKind)")
   # RFC-0016 PRC-36: `vs(s, 1) = v`, a `var`-returning call as the target,
   # stores to the location it names.
-  if n[0].kind == nnkHiddenDeref and n[0].len == 1 and
-     isUserVarCall(n[0][0]):
+  if varCallOnPath(n[0]):
     if rhsOverride == nil and not plainActual(n[1]):
       return ctx.declineAtSite(feEvalOrderUnmodelled,
         siteMsg(n, "`" & n[0].repr & " = " & n[1].repr & "`: the order of " &

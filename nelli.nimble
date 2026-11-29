@@ -2094,6 +2094,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_call3",
             "tsymex_0016_prc_call4",
             "tsymex_0016_prc_call5",
+            "tsymex_0016_prc_call6",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.
             "tsymex_0016_alias_var",
             # RFC-0016 NEGZERO (W-37b): the sign of a float zero across a call.

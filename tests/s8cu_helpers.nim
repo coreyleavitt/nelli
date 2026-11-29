@@ -2407,7 +2407,17 @@ macro pinFind*(fn: typed; target: untyped;
   let returns = rty.kind != nnkEmpty and not rty.eqIdent("void")
   template used(c: NimNode): NimNode =
     (if returns: nnkDiscardStmt.newTree(c) else: c)
-  wbody.add newCall(bindSym("nativeRun", brOpen), used(wcall))
+  # RFC-0016 PRC-15c: the witness's entry value of each ref/ptr global the walk
+  # read is set while the witness runs, and put back after (a native run that
+  # leaves a global set would leak into the next replay of this process).
+  let nrId = genSym(nskLet, "nrWit")
+  let applyIt = quote do:
+    if `res`.entryApply.apply != nil: `res`.entryApply.apply()
+  wbody.add applyIt
+  wbody.add newLetStmt(nrId, newCall(bindSym("nativeRun", brOpen), used(wcall)))
+  wbody.add quote do:
+    if `res`.entryApply.restore != nil: `res`.entryApply.restore()
+  wbody.add nrId
   # The domain: one generated domain per parameter, nested loops, capped.
   let doms = newStmtList()
   let hints = harvest(fn)

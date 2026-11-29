@@ -16,6 +16,24 @@ import ./proc_lift
 import ./witness_emit
 import ./witness_fidelity
 import ./replay_emit
+from ./scoped_names import isModuleGlobal, globalIRName
+
+proc entryGlobals*(fn: NimNode): seq[tuple[g: NimNode; p: IRParam]] =
+  ## RFC-0016 PRC-15c. The module-level `var`s of `ref`/`ptr` type `fn` can
+  ## reach, each with the witness position its entry value is rendered under
+  ## (`entryGlobalParamName`). Only a type whose witness renders faithfully:
+  ## any other global keeps the value the replay process holds, and the hit
+  ## stays unconfirmed (never trusted).
+  var seen: seq[string]
+  for g in calleeOuterSyms(fn):
+    if not isModuleGlobal(g) or g.symKind != nskVar: continue
+    if globalIRName(g) in seen: continue
+    seen.add globalIRName(g)
+    let ty = classifyType(g.getTypeInst).ty
+    if ty == nil or ty.kind notin {itRef, itPtr} or isPointerTy(ty): continue
+    let p = IRParam(name: entryGlobalParamName(globalIRName(g)), ty: ty)
+    if paramsFidelity(@[p]) != wfFaithful: continue
+    result.add (g: g, p: p)
 
 proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
                           prog, target, settings: NimNode;
@@ -74,7 +92,16 @@ proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
                 `staticLossy`)
   runCall.add cbId
   let witId  = genSym(nskLet, "candRawWit")
-  let (tupleTy, witnessTup) = emitWitnessTuple(params, witId)
+  # RFC-0016 PRC-15c: the entry values of the ref/ptr globals follow the
+  # parameters in the replay's witness (`replayTy`); the splat reads the first
+  # `params.len`.
+  let egs = entryGlobals(fn)
+  var allParams = params
+  var entryAt: seq[tuple[g: NimNode; idx: int]]
+  for i, e in egs:
+    allParams.add e.p
+    entryAt.add (g: e.g, idx: params.len + i)
+  let (tupleTy, witnessTup) = emitWitnessTuple(allParams, witId, egs.len)
   let settledId = genSym(nskVar, "settled")
   let tgtId     = genSym(nskLet, "searchTarget")
   let candId    = genSym(nskParam, "cand")
@@ -98,8 +125,13 @@ proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
                                    newDotExpr(rawId, ident"procValueSites"))
   # A zero-param `fn` has the empty tuple `()` as its witness, which is a
   # value but not a type annotation -- so annotate only a non-empty one.
+  var shownTup: NimNode = typedId
+  if egs.len > 0:
+    shownTup = newTree(nnkTupleConstr)
+    for i in 0 ..< params.len:
+      shownTup.add nnkBracketExpr.newTree(typedId, newLit(i))
   let typedDecl =
-    if params.len == 0:
+    if allParams.len == 0:
       quote do:
         let `typedId` {.used.} = `witnessTup`
     else:
@@ -111,14 +143,14 @@ proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
   when replayReexecs:
     let childRaw = genSym(nskVar, "childRaw")
     let childWit = genSym(nskLet, "childWitness")
-    let (childTy, childTup) = emitWitnessTuple(params, childRaw)
+    let (childTy, childTup) = emitWitnessTuple(allParams, childRaw, egs.len)
     # The child's entry is hoisted out of `replayOne` (below), so its blob's
     # type is named without `witId`, which is `replayOne`'s.
     let blobTy = bindSym"CandidateInput"
     child = ChildWitness(blob: witId, blobTy: blobTy,
                          blobId: childRaw, witId: childWit,
                          decl:
-                           if params.len == 0:
+                           if allParams.len == 0:
                              quote do:
                                let `childWit` {.used.} = `childTup`
                            else:
@@ -134,7 +166,7 @@ proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
     newCall(bindSym"candidateLossy", candId),
     newDotExpr(candId, ident"nilDerefOnPath"),
     newDotExpr(settings, ident"replayTimeoutMs"),   # RFC-0005 S8be
-    child, hoisted)
+    child, hoisted, entry = entryAt)
   # RFC-0016 W4 perf: the candidates are replayed inside the run
   # (`CandidateReplay`), which walks the tail of the one a replay confirms
   # while its context is live, and settled here, in the order they ran, once
@@ -152,7 +184,7 @@ proc emitRunSymexReplayed*(fn: NimNode; params: seq[IRParam];
         `typedDecl`
         let `replayedId` = `replay`
         (started: `replayedId`,
-         shown: (when compiles($`typedId`): $`typedId` else: ""))
+         shown: (when compiles($`shownTup`): $`shownTup` else: ""))
       var `recordsId`: seq[tuple[i: int; started: PendingReplay; shown: string]]
       let `cbId`: `cbTy` = proc (`idxId`: seq[int];
                                  cands: seq[SatCandidate]): int =

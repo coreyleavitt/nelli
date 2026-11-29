@@ -116,6 +116,7 @@ proc stdName(name: string): NimNode =
   of "witnessIntAs": bindSym"witnessIntAs"             # RFC-0005 S8bv
   of "readSeqLen": bindSym"readSeqLen"
   of "newRefWitness": bindSym"newRefWitness"      # RFC-0005 S8h
+  of "witnessHasEntry": bindSym"witnessHasEntry"  # RFC-0016 PRC-15c
   of "resolveRef": bindSym"resolveRef"            # RFC-0005 S8h
   of "refElemPos": bindSym"refElemPos"            # RFC-0005 S8h
   of "registerCellType": bindSym"registerCellType"  # RFC-0016 INT-81
@@ -1202,11 +1203,17 @@ proc emitPtrSizes(params: seq[IRParam]; ctxId, witId: NimNode): NimNode =
     result.add nnkWhenStmt.newTree(nnkElifBranch.newTree(
       newCall(ident"compiles", copyNimTree(call)), newStmtList(call)))
 
-proc emitWitnessTuple*(params: seq[IRParam]; witId: NimNode): (NimNode, NimNode) =
+proc emitWitnessTuple*(params: seq[IRParam]; witId: NimNode;
+                       nEntry: int = 0): (NimNode, NimNode) =
   ## The witness tuple of `params` over the `RawWitness` `witId`: (its type,
   ## its value). RFC-0005 S8h: every `ref`/`ptr` position in it resolves
   ## through ONE `RefWitness`, bound once around the tuple, so a cell held by
   ## two params (or a param and a field, or two elements) is one object.
+  ## RFC-0016 PRC-15c: the last `nEntry` of `params` are the entry values of
+  ## `ref`/`ptr` globals (`entryGlobalParamName`); each is the pair
+  ## `(set, value)`, `set` true when the witness holds the position (the walk
+  ## read the global), built in the same context as the parameters so a cell
+  ## a global and a parameter share is one object.
   let ctxId = genSym(nskLet, "refWit")
   let (savedCtx, savedUsed) = (witnessRefCtx, witnessRefCtxUsed)
   witnessRefCtx = ctxId
@@ -1214,10 +1221,16 @@ proc emitWitnessTuple*(params: seq[IRParam]; witId: NimNode): (NimNode, NimNode)
   var tupleTy = newTree(nnkTupleConstr)
   var tup = newTree(nnkTupleConstr)
   var vals: seq[NimNode]
-  for p in params:
+  let nPlain = params.len - nEntry
+  for i, p in params:
     let (pTy, pVal) = emitTyAndReader(p.ty, p.name, witId)
-    tupleTy.add pTy
-    tup.add pVal
+    if i >= nPlain:
+      tupleTy.add nnkTupleConstr.newTree(stdName("bool"), pTy)
+      tup.add nnkTupleConstr.newTree(
+        newCall(stdName("witnessHasEntry"), witId, newLit(p.name)), pVal)
+    else:
+      tupleTy.add pTy
+      tup.add pVal
     vals.add pVal
   let used = witnessRefCtxUsed
   (witnessRefCtx, witnessRefCtxUsed) = (savedCtx, savedUsed)
@@ -1246,8 +1259,15 @@ proc emitWitnessTuple*(params: seq[IRParam]; witId: NimNode): (NimNode, NimNode)
       if r != rank: continue
       ids[i] = genSym(nskLet, "witPos")
       stmts.add newTree(nnkLetSection,
-        newIdentDefs(ids[i], copyNimTree(tupleTy[i]), vals[i]))
+        newIdentDefs(ids[i],
+          copyNimTree(if i >= nPlain: tupleTy[i][1] else: tupleTy[i]),
+          vals[i]))
   var ordered = newTree(nnkTupleConstr)
-  for id in ids: ordered.add id
+  for i, id in ids:
+    if i >= nPlain:
+      ordered.add nnkTupleConstr.newTree(
+        newCall(stdName("witnessHasEntry"), witId, newLit(params[i].name)), id)
+    else:
+      ordered.add id
   stmts.add ordered
   (tupleTy, nnkBlockExpr.newTree(newEmptyNode(), stmts))

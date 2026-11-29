@@ -85,7 +85,8 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
                           SymexSettings().replayTimeoutMs);
                         child: ChildWitness = ChildWitness();
                         hoist: NimNode = nil;
-                        callee: NimNode = nil): NimNode =
+                        callee: NimNode = nil;
+                        entry: seq[tuple[g: NimNode; idx: int]] = @[]): NimNode =
   ## RFC-0005 S2: the macro-time half of `replayWitness`, spliced by S10 into
   ## the entry macros' shared replay emitter (`emitRunSymexReplayed`). Emits
   ## an expression of type `PendingReplay`: the replay started, not waited
@@ -114,6 +115,10 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
   ## not be built inside that routine; both ends read it from the entry's
   ## `{.global.}` registry. A hoisted `child.blobTy` must not name the
   ## expression's own symbols.
+  ## `entry` (RFC-0016 PRC-15c): the `ref`/`ptr` globals the witness chose an
+  ## entry value for, each with the position of its `(set, value)` pair in the
+  ## witness tuple. The run assigns each global the value before `fn` runs
+  ## (in the child, never the host), when the walk read it.
   ## `callee` (RFC-0016 INT-22), when given, is what the child's splat calls
   ## in place of `fn`: a local bound to the unnamed routine `fn` is, so the
   ## child's closure holds a symbol, not a routine node. `fn` still types it.
@@ -150,12 +155,19 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
     let splat = emitWitnessSplat(call, params.len, childWitId, paramTys,
                                  newAssignment(boundId, newLit(true)),
                                  params, globals)
+    var setEntry = newStmtList()
+    for (g, k) in entry:
+      let pos = newLit(k)
+      setEntry.add quote do:
+        when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
+          if `childWitId`[`pos`][0]: `g` = `childWitId`[`pos`][1]
     result = quote do:
       var `escId`: ref Exception = nil
       var `boundId` = false
       symexCaptureBegin()
       armReplayHit(targetLabelOf(`childTgtId`))
       try:
+        `setEntry`
         `splat`
       except Exception as e:
         `escId` = e

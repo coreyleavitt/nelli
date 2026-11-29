@@ -2409,7 +2409,11 @@ const renderAsChoicesVersion* = "12"
 ##   one `mergeAlt` frame `sort` calls out of the budget, so `sorted`/`sort` with a closure comparator over a
 ##   concrete length decides where it declined at `maxCallDepth`. Verdicts change: those programs, declined before.
 
-const symexWalkerVersion* = "595"
+## - RFC-0016 PRC-15c (595->596, renumbered from 608 at landing): the witness sets the entry value of a `ref`/`ptr` global. The global's entry value (`entryValueOf`,
+##   nil or a cell, PRC-15b) rides in the heap snapshot beside the parameters (`entryGlobalParamName`), the replay child assigns each
+##   global it renders before the property runs, and the native judge (`pinFind`) does the same (`SymexResult.entryApply`). A hit through
+##   it is then a trusted `sxSat` where the compiled program takes it; an `sxUnsat` is unchanged.
+const symexWalkerVersion* = "596"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

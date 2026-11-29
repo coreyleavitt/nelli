@@ -1700,7 +1700,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## bound once, before the value. No key bytes change.
     ## RFC-0016 W-36d (594->595): `let c = cmp(a, b)` over strings read only
     ## for its sign is -1, 0 or 1; the `mergeAlt` frame is not charged.
-    check symexWalkerVersion == "595"
+    ## RFC-0016 PRC-15c (595->596): the witness sets the entry value of a
+    ## `ref`/`ptr` global (replay and native judge). No key bytes change.
+    check symexWalkerVersion == "596"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

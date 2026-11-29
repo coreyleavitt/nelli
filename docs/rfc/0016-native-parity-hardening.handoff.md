@@ -3313,3 +3313,46 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - Before -> after (c and cpp, pinned by `tsymex_0016_prc_strview`): `vs(s[0], s)` by-value and `var s`, write via char read as `s[0]`, write `s[0]` read via char, in turn, symbolic char/index, caller reads after: sxUnknown -> exact sxSat/sxUnsat. `s.add` while held: still a named decline. `heapb` w1/w2 flipped to sxSat.
 - Trap (native UB, not modelled): a `var char` into a string LITERAL's storage (`var s = "abc"; vs(s[0], s)`) is a SIGSEGV natively (the literal is read-only and passing `s[0]` as `var` does no prepareMutation). The model decides it as if the string were owned. The tests build the string with `newStringOfCap` + `add`. A `char(k)` conversion out of 0..255 raises natively, so symbolic-char shapes are guarded.
 - Closed W-42 (toml, `ids.txt` 26 -> 25, ceiling lowered, `check-worklist.sh write`).
+
+## 2026-11-28 -- PRC-NESTVAR-b: the writes of a nested `case` part, and a nested axis through a ref (walker 557, renumbered at landing), row W-71c (`wip/w5-nestvarb`)
+
+- Cause of the by-value decline: Nim wraps the access to a nested
+  discriminator (`v.j`, declared inside a branch of `v.k`) in the arm's
+  `nnkCheckedFieldExpr`, and `parseAsgn` matched only `nnkDotExpr`, so every
+  `v.j = x` fell to `unsupported nnkAsgn shape` (`feUnsupportedStmtKind`). The
+  assignment now strips that wrapper when its inner dot names a discriminator
+  of a by-value object (`isDiscriminatorField`, not `isHeapDiscriminator`). A
+  direct write of a multi-variant discriminator now goes through
+  `discReassignStmt` (it was a second inline copy that lacked the nested
+  gate): the parent-gated read (`FieldDefect` outside the parent's branch),
+  then the checked branch-change check on the axis itself.
+- Through a ref or ptr: the axis views of the heap are independent
+  (`mvAxisView`), so `nestedAxisGate` (runtime_heap, before `walkHeapArm`'s
+  view dispatch) reads each ancestor's discriminator from its own view's heap
+  (with the disc-range clause, per address), forks `FieldDefect` on the side
+  outside the branch and continues under it. It guards a field read, a field
+  write and the nested discriminator. A construction's init writes
+  (`dwInit`) are not gated (the constructor names the parents first). Under
+  `fieldChecks:off` the read and write still decline `feUnsupportedOp` (no
+  union image of a nested part).
+- Per shape, before -> after (c, and cpp; each `pinExact` against the compiled
+  run): `v.j = ja` (same value), shared-branch `j1 -> j2` (keeps `x`), a
+  symbolic right-hand side, a parameter with both discriminators symbolic,
+  a seq element's and an object field's `.j = ja`: decline
+  `feUnsupportedStmtKind` -> exact sat. `v.j = jb` from `ja`, `v.j = jb` under
+  the wrong outer branch, `j1 -> j3`, the symbolic right-hand side's other
+  side, a parameter's `w.j = jb`, a seq element's and an object field's
+  change: decline -> exact `sxRaised` (`FieldDefect`). The parent's own
+  discriminator (same value, change, shared parent branches): already exact,
+  pinned now. A nested axis through a `ref` (read, write, wrong inner, wrong
+  outer, `r.j = ja`, `r.j = jb`, a `ref` parameter): decline `feUnsupportedOp`
+  -> exact. `{.cast(uncheckedAssign).}` writes: `v.j = jb` stays
+  `feUncheckedDiscBytes` (a multi-variant has no byte image), `v.k = kb`
+  declines `feUnsupportedStmtKind` (a nested part depends on it); both now
+  pinned, remainder W-71d.
+- Row W-71c closed; W-71d opened (the unchecked writes, and `fieldChecks:off`
+  through a ref). `ids.txt` did not name W-71c, so its ceiling (25) is
+  unchanged.
+- Tests: `tests/tsymex_0016_prc_nestvar_b.nim` (registered), the three
+  declines pinned in `tsymex_0016_prc_nestvar` removed (now exact there), walker
+  pin 557 in `tsymex_phase15_CR2_cachekey`, floor in the new file.

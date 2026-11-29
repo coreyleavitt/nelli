@@ -2101,6 +2101,8 @@ task test, "Run the test suite":
             # RFC-0016 REC-OBJ (W-71, W-72): a nested `case` object declines by name; `==` on a generic record instance.
             "tsymex_0016_rec_obj",
             "tsymex_0016_prc_nestvar",
+            # RFC-0016 PRC-NESTVAR part b (W-71c): a write of a nested discriminator, and a nested axis through a ref.
+            "tsymex_0016_prc_nestvar_b",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

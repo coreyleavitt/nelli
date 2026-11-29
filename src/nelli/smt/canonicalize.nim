@@ -2067,7 +2067,20 @@ const renderAsChoicesVersion* = "12"
 ##   the char is held declines by name (W-42). The shape declined before. No
 ##   key bytes change.
 
-const symexWalkerVersion* = "552"
+## - RFC-0016 PRC-NESTVAR-b (552->557, renumbered at landing): a write of a nested
+##   `case` part's discriminator (`v.j = jb`; Nim wraps it in the arm's
+##   `nnkCheckedFieldExpr`, which the assignment arm did not unwrap) is the
+##   discriminator reassignment gated by the parent's branch (`FieldDefect` out
+##   of it, the branch-change check inside it), by value and through a seq
+##   element or object field. A field or the discriminator of a nested axis
+##   through a `ref`/`ptr` is read and written under the same parent guard
+##   (`nestedAxisGate`: each ancestor's discriminator read from its own axis
+##   view's heap). A direct write of a multi-variant discriminator goes through
+##   `discReassignStmt`, so an unchecked write of a discriminator a nested part
+##   depends on declines by name. Verdicts change from `sxUnknown` to exact. No
+##   key bytes change.
+
+const symexWalkerVersion* = "557"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

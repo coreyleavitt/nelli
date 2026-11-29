@@ -66,7 +66,7 @@ proc wrongInner(a: int) =
 proc wrongOuterDisc(a: int) =
   let v = Nested(k: kb, z: a)
   if v.j == ja: symexTarget("hit")
-# -- a write to a nested field; a nested discriminator write --
+# -- a write to a nested field --
 proc writeX(a: int) =
   var v = Nested(k: ka, j: ja, x: 0)
   v.x = a
@@ -75,18 +75,7 @@ proc writeXWrongInner(a: int) =
   var v = Nested(k: ka, j: jb, y: 0)
   v.x = a
   if v.x == 3: symexTarget("hit")
-proc writeJSame(a: int) =
-  var v = Nested(k: ka, j: ja, x: a)
-  v.j = ja
-  if v.x == 3: symexTarget("hit")
-proc writeJChange(a: int) =
-  var v = Nested(k: ka, j: ja, x: a)
-  v.j = jb
-  if v.y == 3: symexTarget("hit")
-proc writeJWrongOuter(a: int) =
-  var v = Nested(k: kb, z: a)
-  v.j = jb
-  if v.z == 3: symexTarget("hit")
+# (a nested discriminator write: `tsymex_0016_prc_nestvar_b`, W-71c)
 # -- the object as a parameter, both discriminators symbolic --
 proc paramCase(v: Nested) =
   case v.k
@@ -170,13 +159,6 @@ suite "PRC-NESTVAR: a case part inside a branch of another":
   test "a write to a nested field":
     check pinExact(writeX, objCell, domain = idom).status == sxSat
     check pinExact(writeXWrongInner, objCell, target = tRaisedExn("FieldDefect"), domain = idom).status == sxRaised
-  test "a nested discriminator write declines by name (W-71c)":
-    # The write path never reaches `discReassignStmt`'s gated nested-axis
-    # arm; it declines upstream. Never a wrong verdict; the exact model is
-    # the open remainder W-71c.
-    pinDecline(writeJSame, objCell, feUnsupportedStmtKind)
-    pinDecline(writeJChange, objCell, feUnsupportedStmtKind)
-    pinDecline(writeJWrongOuter, objCell, feUnsupportedStmtKind)
   test "the object as a parameter with symbolic discriminators":
     check pinExact(paramCase, objCell, domain = boundaryOf(Nested)).status == sxSat
     check pinExact(paramCaseInner, objCell, domain = boundaryOf(Nested)).status == sxSat

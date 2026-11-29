@@ -2285,7 +2285,17 @@ const renderAsChoicesVersion* = "12"
 ##   element, or passes the formal on to a callee that reaches the global,
 ##   still declines. Verdicts change: those calls, declined before, are decided.
 
-const symexWalkerVersion* = "578"
+## - RFC-0016 PRC-NESTVAR-f (578->579, renumbered from 585 at landing): W-71f slice E. A write through a ref
+##   to a multi-variant whose cell carries the byte image: an arm field
+##   stored outside its branch is the cell value with the field written
+##   (`multiFieldStore`: bytes into the image, the covered fields of the active
+##   chain re-read), stored back; a discriminator write that changes branch is
+##   `multiAxisMove` over the cell value, per tag. A read through a ref no
+##   longer takes the unwritten-byte taint when the value is the same whatever
+##   those bytes hold, and a path the solver refutes does not reach the view
+##   arm's decline. Verdicts change: those writes, declined before, are decided.
+
+const symexWalkerVersion* = "579"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

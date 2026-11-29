@@ -2119,6 +2119,8 @@ task test, "Run the test suite":
             # RFC-0016 PRC-NESTVAR part e (W-71f slice C): the out-of-arm write, the nested discriminator read outside its branch and a bool nested discriminator, through the byte image.
             "tsymex_0016_prc_nestvar_e",
             "tsymex_0016_prc_nestvar_f",
+            # RFC-0016 PRC-NESTVAR part g (W-71f slice E): the out-of-arm field store and the branch-changing discriminator write through a ref to a nested case, through the cell's byte image.
+            "tsymex_0016_prc_nestvar_g",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

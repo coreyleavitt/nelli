@@ -3923,7 +3923,12 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
         envX[retName] = exactVal.get
         var ex = forkPath(cp, cp.pc & @[outCond, inR], envX)
         let part = unwrittenIn(exactVal.get, simplified = true)
-        if part.len > 0:
+        # W-71f slice E: a mask the simplifier leaves unfolded (a nested
+        # discriminator under a ka-chain) is no observation when the value is
+        # the same whatever the unwritten parts hold, on this path.
+        if part.len > 0 and
+           not unwrittenIndependent(ctx, ex, exactVal.get, newSeq[Z3Bool](),
+                                    w.settings):
           taintInPlace(ex, w.degrade(unwrittenKind(part), unwrittenMsg(part),
                                      ub = unwrittenUb(part)))
         result.add ex
@@ -3936,7 +3941,201 @@ proc multiRefImageRead(ptrExpr: IRExpr; mv: IRType; axIx: int; field: string;
                                     scratch)
         result.add inactiveFieldSide(forkPath(cp, cp.pc, cp.env), declined.get,
                                      denv, "", w)
-      inArm.add forkPath(cp, cp.pc & @[inCond], cp.env)
+      # the in-branch side: a path the solver refutes goes no further (the
+      # view arm's own out-of-branch decline on it would be recorded all the
+      # same)
+      let inPath = forkPath(cp, cp.pc & @[inCond], cp.env)
+      if not pathInfeasible(ctx, inPath, w.settings): inArm.add inPath
+
+proc multiRefImageWrite(stmt: IRStmt; mv: IRType; axIx: int;
+                        paths: seq[Path]; w: var WalkCtx;
+                        inArm, unsplit: var seq[Path]): seq[Path] =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f slice E, item 2). The write of an arm
+  ## field of axis `axIx` of a multi-variant through a ref, in a
+  ## `fieldChecks:off` c program whose cell carries the byte image. The side
+  ## in the field's branch goes to `inArm` (the view arm stores it as ever);
+  ## the other side is the cell value with the field written
+  ## (`multiFieldStore`: the bytes into the image, every field of the active
+  ## chain they cover re-read), stored back; a write whose bytes are no value
+  ## of a covered field, or cover an active nested discriminator, is the
+  ## declined side. Returns the paths of the out-of-branch side.
+  let ctx = w.z3
+  let lay = multiImageGate(mv)
+  if lay.isNone:
+    unsplit.add paths
+    return
+  var tags: seq[int]
+  for arm in mv.mvAxes[axIx].arms:
+    if arm.fieldNames.find(stmt.dwField) >= 0: tags.add arm.tagOrdinal
+  for p0 in paths:
+    if w.shouldStop: return
+    let (refSV, p) = lowerLeafInExpr(p0, stmt.dwPtr)
+    let refAst = case refSV.kind
+      of svRef: refSV.refAst
+      else:
+        unsplit.add p0
+        continue
+    for cp0 in nilDerefFork(p, refAst, mvAxisView(mv, axIx), w):
+      if w.shouldStop: return
+      let cp = drainPendingLowerEffects(cp0)
+      let val = multiVariantCellValue(ctx, cp, mv, refAst)
+      if val.mvImage.len == 0:
+        unsplit.add cp
+        continue
+      let g = axisGate(val, axIx)
+      var tagSel = mkBool(false)
+      for t in tags:
+        tagSel = tagSel or variantDiscEq(val.mvAxes[axIx].disc[], int64(t))
+      let inCond = if g.isSome: g.get and tagSel else: tagSel
+      let outCond = not inCond
+      if guardLiteral(outCond) == glFalse:
+        inArm.add cp
+        continue
+      var cpO = forkPath(cp, cp.pc & @[outCond], cp.env)
+      var scratch: seq[Z3Bool]
+      let proto = allocateSym(stmt.dwElemTy, "__armWriteProto", scratch)
+      cpO = drainPendingLowerEffects(cpO)
+      let (valRaw, cpL) = lowerInExpr(cpO, stmt.dwValue, w, some(proto))
+      for cpR in drainScalarRaiseForks(cpL, w):
+        let valSV = heapStoreValue(valRaw, proto, stmt.dwElemTy)
+        let why = multiFieldStoreDeclined(mv, axIx, stmt.dwField, tags, valSV)
+        var found = false
+        let nv = if why.len == 0:
+                   multiFieldStore(val, mv, stmt.dwField, tags, valSV, found)
+                 else: val
+        if why.len > 0 or not found:
+          if pathInfeasible(ctx, cpR, w.settings): continue
+          result.add degradeHeapArmForPath(cpR, w.degrade(feUnsupportedOp,
+            "an out-of-branch field store through a `ref` to a nested `case` (" &
+            (if why.len > 0: why else: "no slot") & ") -- path degraded " &
+            "to sxUnknown"))
+          continue
+        var child = forkPath(cpR, cpR.pc, cpR.env)
+        multiVariantCellStore(ctx, child, mv, refAst, nv)
+        result.add drainPendingLowerEffects(child)
+      if guardLiteral(inCond) != glFalse:
+        let inPath = forkPath(cp, cp.pc & @[inCond], cp.env)
+        if not pathInfeasible(ctx, inPath, w.settings): inArm.add inPath
+
+proc multiRefDiscWrite(stmt: IRStmt; mv: IRType; axIx: int;
+                       paths: seq[Path]; w: var WalkCtx;
+                       rest: var seq[Path]): seq[Path] =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f slice E, item 3). The write of axis
+  ## `axIx`'s discriminator of a multi-variant through a ref, `fieldChecks:off`
+  ## c, cell with the byte image. The side that stays on the axis's branch
+  ## goes to `rest` (the view arm, as ever); the side that moves to another
+  ## branch, per tag the value can be, is `multiAxisMove` over the cell value
+  ## (the new arm's fields and every axis under it read from the bytes, each
+  ## nested discriminator in its enum's range), stored back. The side where a
+  ## byte is no value, a place is not derived, or the value is no tag of the
+  ## axis is declined on its own path. Returns the moved paths.
+  let ctx = w.z3
+  let imaged = multiImageGate(mv).isSome
+  var nestedAny = false
+  for ax in mv.mvAxes:
+    if ax.parentTags.len > 0: nestedAny = true
+  if not imaged and not nestedAny:
+    rest.add paths
+    return
+  let axis = mv.mvAxes[axIx]
+  let groups = branchGroups(axis.arms)
+  proc declined(res: var seq[Path]; w: var WalkCtx; base: Path;
+                pc: seq[Z3Bool]; msg: string) =
+    # a side the solver refutes is no decline (the degrade is recorded as
+    # the path is built)
+    let dp = forkPath(base, pc, base.env)
+    if pathInfeasible(ctx, dp, w.settings): return
+    res.add forkPathTainted(base, pc, base.env,
+      w.degrade(feUnsupportedOp, msg))
+  for p0 in paths:
+    if w.shouldStop: return
+    let (refSV, p) = lowerLeafInExpr(p0, stmt.dwPtr)
+    let refAst = case refSV.kind
+      of svRef: refSV.refAst
+      else:
+        rest.add p0
+        continue
+    for cp0 in nilDerefFork(p, refAst, mvAxisView(mv, axIx), w):
+      if w.shouldStop: return
+      let cp = drainPendingLowerEffects(cp0)
+      let val = multiVariantCellValue(ctx, cp, mv, refAst)
+      if imaged and val.mvImage.len == 0:
+        rest.add cp
+        continue
+      var scratch: seq[Z3Bool]
+      let proto = allocateSym(stmt.dwElemTy, "__discWriteProto", scratch)
+      let (valRaw, cpL) = lowerInExpr(cp, stmt.dwValue, w, some(proto))
+      for cpR in drainScalarRaiseForks(cpL, w):
+        let valSV = heapStoreValue(valRaw, proto, stmt.dwElemTy)
+        let oldDisc = val.mvAxes[axIx].disc[]
+        var basePc = cpR.pc
+        let rng = refVariantDiscRangeClause(mvAxisView(mv, axIx), oldDisc)
+        if rng.isSome: basePc = basePc & @[rng.get]
+        let g = axisGate(val, axIx)
+        let same = sameBranchSymCond(oldDisc, valSV, groups)
+        let moved = if g.isSome: g.get and not same else: not same
+        if guardLiteral(moved) == glFalse:
+          rest.add forkPath(cpR, basePc, cpR.env)
+          continue
+        rest.add forkPath(cpR, basePc & @[not moved], cpR.env)
+        if not imaged:
+          # no byte image (cpp, or a hooked type): the other views' heaps do
+          # not follow a branch change of this one, and the new branch holds
+          # the old bytes (a read of a nested discriminator after `r.k = ka`
+          # was the zero of its heap, a wrong unsat): declined
+          declined(result, w, cpR, basePc & @[moved],
+            "a branch-changing discriminator write through a `ref` to a " &
+            "nested `case` with no byte image (fieldChecksOffLayout)")
+          continue
+        var anyTag = mkBool(false)
+        for arm in axis.arms:
+          let t = int64(arm.tagOrdinal)
+          let ct = moved and variantDiscEq(valSV, t)
+          anyTag = anyTag or variantDiscEq(valSV, t)
+          if guardLiteral(ct) == glFalse: continue
+          let newDisc = discConst(axis.discTy, t)
+          let mm = multiAxisMove(mv, val.mvAxes, axIx, int(t), newDisc,
+                                 val.mvImage)
+          var okCond = ct
+          if mm.isSome and mm.get.inRange.isSome:
+            okCond = ct and mm.get.inRange.get
+            let bad = ct and not mm.get.inRange.get
+            declined(result, w, cpR, basePc & @[bad],
+              "a discriminator write through a `ref` to a nested `case` " &
+              "whose bytes are no value of a nested discriminator " &
+              "(feUncheckedDiscBytes)")
+          if mm.isNone:
+            declined(result, w, cpR, basePc & @[ct],
+              "a branch-changing discriminator write through a `ref` to a " &
+              "nested `case` whose place is not derived (fieldChecksOffLayout)")
+            continue
+          var child = forkPath(cpR, basePc & @[okCond], cpR.env)
+          var nv = val
+          nv.mvAxes = mm.get.axes
+          let boxed = new(SymVal)
+          boxed[] = newDisc
+          nv.mvAxes[axIx].disc = boxed
+          nv.mvImage = mm.get.image
+          multiVariantCellStore(ctx, child, mv, refAst, nv)
+          var seen = SymVal(kind: svTuple)
+          for axn in nv.mvAxes:
+            seen.fields.add axn.disc[]
+            for tg, fl in axn.armFields:
+              for fv in fl: seen.fields.add fv
+          seen.fieldNames = newSeq[string](seen.fields.len)
+          if mm.get.unwritten.len > 0 and
+             not unwrittenIndependent(ctx, child, seen, newSeq[Z3Bool](),
+                                      w.settings):
+            taintInPlace(child, w.degrade(unwrittenKind(mm.get.unwritten),
+                                          unwrittenMsg(mm.get.unwritten),
+                                          ub = unwrittenUb(mm.get.unwritten)))
+          result.add drainPendingLowerEffects(child)
+        # a value that is no tag of the axis: declined
+        let none = moved and not anyTag
+        if guardLiteral(none) != glFalse:
+          declined(result, w, cpR, basePc & @[none],
+            "a discriminator write through a `ref` to a nested `case` of a " &
+            "value no tag of it (fieldChecksOffLayout)")
 
 proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
   ## Stage 7 (CR-7) Cluster R extraction. Called from `walk`'s case arm for
@@ -4918,15 +5117,47 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       # branches, an arm-field write against its own axis's discriminator.
       let axIxW = mvAxisOfField(stmt.dwObjTy, stmt.dwField)
       var gatedW = paths
+      # RFC-0016 PRC-NESTVAR-f (W-71f slice E): a cell with a byte image
+      # takes the out-of-branch field store and the branch-changing
+      # discriminator write exactly (c, `fieldChecks:off`).
+      var mineW: seq[Path]
+      var heldW: seq[Path]
+      var imgSplitW = false
+      var unsplitW: seq[Path]
+      if fieldsUnchecked() and not stmt.dwInit and
+         stmt.dwField notin stmt.dwObjTy.mvPlainFieldNames and
+         (multiImageGate(stmt.dwObjTy).isSome or
+          stmt.dwField == stmt.dwObjTy.mvAxes[axIxW].discName):
+        if stmt.dwField == stmt.dwObjTy.mvAxes[axIxW].discName:
+          var restW: seq[Path]
+          mineW = multiRefDiscWrite(stmt, stmt.dwObjTy, axIxW, paths, w, restW)
+          gatedW = restW
+        else:
+          var inArmW: seq[Path]
+          mineW = multiRefImageWrite(stmt, stmt.dwObjTy, axIxW, paths, w,
+                                     inArmW, unsplitW)
+          gatedW = inArmW
+          imgSplitW = true
       if stmt.dwObjTy.mvAxes[axIxW].isNested and not stmt.dwInit:
         # RFC-0016 PRC-NESTVAR-b: the write-side twin of the read's guard.
-        gatedW = nestedAxisGate(stmt.dwPtr, stmt.dwObjTy, axIxW, paths, w,
-                                (if fieldsUnchecked(): stmt.dwField else: ""))
+        let declineW = (if fieldsUnchecked(): stmt.dwField else: "")
+        if imgSplitW:
+          # `inArm` holds the ancestors' gate (`multiRefImageWrite`)
+          heldW = nestedAxisGate(stmt.dwPtr, stmt.dwObjTy, axIxW, unsplitW, w,
+                                 declineW)
+        else:
+          gatedW = nestedAxisGate(stmt.dwPtr, stmt.dwObjTy, axIxW, gatedW, w,
+                                  declineW)
+      elif imgSplitW:
+        heldW = unsplitW
+      if imgSplitW: gatedW = gatedW & heldW
       let view = mvAxisView(stmt.dwObjTy, axIxW)
-      return walkHeapArm(IRStmt(kind: isDerefWrite, dwPtr: stmt.dwPtr,
+      var viewResW = walkHeapArm(IRStmt(kind: isDerefWrite, dwPtr: stmt.dwPtr,
                                 dwValue: stmt.dwValue, dwElemTy: stmt.dwElemTy,
                                 dwPtrFamily: stmt.dwPtrFamily, dwField: stmt.dwField,
                                 dwObjTy: view, dwInit: stmt.dwInit), gatedW, w)
+      viewResW.live = mineW & viewResW.live
+      return viewResW
     let isVariantPointeeW = isField and stmt.dwObjTy.kind == itVariant
     let isDiscWrite = isVariantPointeeW and stmt.dwField == stmt.dwObjTy.vDiscName
     let isArmFieldWrite = isVariantPointeeW and not isDiscWrite and
@@ -5400,7 +5631,9 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
                 contPc = basePc
                 if declineCond.isSome: contPc = basePc & @[not declineCond.get]
               if declineCond.isSome and
-                 guardLiteral(declineCond.get) != glFalse:
+                 guardLiteral(declineCond.get) != glFalse and
+                 not pathInfeasible(ctx, forkPath(cp, basePc & @[declineCond.get],
+                                                  cp.env), w.settings):
                 let (dk, dwhy) = admitDefined(aoField, ocInactiveBytes,
                                               dsField).decline
                 survivors.add forkPathTainted(

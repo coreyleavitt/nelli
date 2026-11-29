@@ -1594,9 +1594,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (`of` a descendant, W-45b).
     ## RFC-0016 PRC-CALL part 5 (548->549): a Table slot as a user routine's
     ## `var` actual, copied in and written back (PRC-52).
-    ## RFC-0016 PRC-ITER-b (549->555): a closure iterator's `finally` skipped
+    ## RFC-0016 PRC-ITER-b (549->550): a closure iterator's `finally` skipped
     ## when the for-body leaves the loop (W-40c).
-    check symexWalkerVersion == "555"
+    check symexWalkerVersion == "550"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

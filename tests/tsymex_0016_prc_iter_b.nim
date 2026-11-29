@@ -243,7 +243,7 @@ proc pAgainNeg(k: int) =
 
 suite "PRC-ITER-b: the walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 555
+    check parseInt(symexWalkerVersion) >= 550
 
 suite "PRC-ITER-b: a closure iterator's finally, a for over it":
   test "full run": discard pinExact(pFull, cf, domain = small)

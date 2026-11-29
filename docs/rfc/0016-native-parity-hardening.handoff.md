@@ -3204,7 +3204,7 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - Green on c: `tsymex_0016_k3c_pragmaaxis`, `tsymex_0016_pragma1`, `tsymex_0016_pragma1_b`, `tsymex_0016_k8b_axes_pragma_a`..`_f`.
 - Owed, not run (host oversubscribed): `tsymex_0016_k8b_axes` after the floor edit (it failed only on the stale total 161 vs 162), `tsymex_0016_universe` and the copy of `tests/.pins/universe.derived.tsv` to `docs/rfc/0016-universe.tsv` (one new pragma cell), `tsymex_0016_allowlist_ceilings`, `tsymex_phase15_CR2_cachekey`. `tests/0016-allowlist/pragma.txt` names no `redefine`.
 
-## 2026-11-28 -- PRC-ITER-b: a closure iterator's `finally` under a `for` (walker 555), row W-40c; W-40b analysed, open
+## 2026-11-28 -- PRC-ITER-b: a closure iterator's `finally` under a `for` (walker 550, renumbered from 555 at landing), row W-40c; W-40b analysed, open
 
 - Slice for W-40c. W-40b (a closure iterator as a value) is left open with the
   design below: it is a second slice, not a stretch of this one.

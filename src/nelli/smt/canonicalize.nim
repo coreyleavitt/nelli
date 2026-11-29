@@ -2045,7 +2045,7 @@ const renderAsChoicesVersion* = "12"
 ##   untaken, another actual naming it or holding a closure, and a callee that
 ##   captures it or reaches a closure through a global decline by name.
 ##   Verdicts change from `sxUnknown` to exact. No key bytes change.
-## - RFC-0016 PRC-ITER-b (549->555): a closure iterator with a `finally`
+## - RFC-0016 PRC-ITER-b (549->550): a closure iterator with a `finally`
 ##   that a `for` calls is expanded with a flag set while the for-body runs,
 ##   and the `finally` is `if not flag`: a for-body that leaves the loop
 ##   (`break`, a routine `return`, a labelled `break`, a raise) abandons the
@@ -2054,7 +2054,7 @@ const renderAsChoicesVersion* = "12"
 ##   from `sxUnknown` to exact. A program with such an iterator carries the
 ##   flag in its canonical form.
 
-const symexWalkerVersion* = "555"
+const symexWalkerVersion* = "550"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -1943,6 +1943,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_iter",
             "tsymex_0016_prc_iter_b",
             "tsymex_0016_iter_exc",
+            "tsymex_0016_w40b_iterval",
             "tsymex_0016_danger",
             "tsymex_0016_boundoff",
             "tsymex_0016_objoff",

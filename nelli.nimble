@@ -2137,6 +2137,12 @@ task test, "Run the test suite":
             "tsymex_0016_prc_strlib_c",
             "tsymex_0016_prc_strlib_d",
             "tsymex_0016_prc_strlib_e",
+            "tsymex_0016_prc_strlib_f",
+            "tsymex_0016_prc_strlib_f_fmt",
+            "tsymex_0016_prc_strlib_f_hex",
+            "tsymex_0016_prc_strlib_f_hexform",
+            "tsymex_0016_prc_strlib_f_binoct",
+            "tsymex_0016_prc_strlib_f_prec",
             # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).
             "tsymex_0016_prc_libm1",
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.

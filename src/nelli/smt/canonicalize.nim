@@ -2208,7 +2208,22 @@ const renderAsChoicesVersion* = "12"
 ##   backend a parameter's written proc type declines naming INT-95. The
 ##   registered callee's key changes for such a call only.
 
-const symexWalkerVersion* = "570"
+## - RFC-0016 PRC-STRLIB-f (570->578): a concatenation of integer renderings,
+##   `fmt` fills and literals compared with a literal is a formula over the
+##   values, split by part and by the sign branch (`catLitCmp`), so two or
+##   three 32- or 64-bit renderings in one equality decide; `fmt` of an
+##   integer in radix 2, 8 or 16 (`x`, `X`, `o`, `b`, `#`, the zero pad and
+##   sign) is exact, its digits one rendering of the magnitude
+##   (`$mag:<radix>:<typ>`, from bit groups of it: no digit variable, no
+##   fact); `setLen` of a literal to a numeral length inside it (every `fmt`
+##   text starts at `newStringOfCap`'s) is the literal prefix, not a fresh
+##   leaf; `fmt` of a string (a bool, an enum) with a precision is exact on
+##   ASCII, and past a byte above 0x7f the kept byte count is a fresh one in
+##   [min(p, len), len] on a tainted path (`runeCut:<p>`), as the alignment's
+##   rune count is. Verdicts change: those shapes declined or ended
+##   `sxUnknown` at `seqQueryRLimit`.
+
+const symexWalkerVersion* = "578"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

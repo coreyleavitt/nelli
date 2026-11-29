@@ -2898,6 +2898,11 @@ proc cmpString*(a, b: SymVal, op: IRBinop): SymVal =
   if byValue.isSome: return ofBool(byValue.get)
   let byCases = litCmp(a.str, b.str, op)
   if byCases.isSome: return ofBool(byCases.get)
+  # RFC-0016 PRC-STRLIB-f (W-41f): a concatenation of renderings, fills and
+  # literals against a literal (`$x & ":" & $y == "12:-5"`, a `fmt` text)
+  # is a formula over the values, split by part (`catLitCmp`).
+  let byParts = catLitCmp(a.str, b.str, op)
+  if byParts.isSome: return ofBool(byParts.get)
   case op
   of bEq: ofBool(a.str == b.str)
   of bNe: ofBool(a.str != b.str)

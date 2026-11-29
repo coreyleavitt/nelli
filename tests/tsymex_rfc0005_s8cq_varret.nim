@@ -162,8 +162,8 @@ suite "tsymex_rfc0005_s8cq_varret":
     pin(p02, "p02_rx", false, sxUnknown)
     pin(p03, "p03_rx", true, sxUnknown)
     pin(p03, "p03_ne", false, sxUnknown)
-    pin(p04, "p04_one", true, sxUnknown)
-    pin(p04, "p04_ne", false, sxUnknown)
+    pin(p04, "p04_one", true, sxSat)   # PRC-52: exact now
+    pin(p04, "p04_ne", false, sxRaised)   # x == int.high: the bump overflows
     pin(p05, "p05_once", true, sxUnknown)
     pin(p05, "p05_ne", false, sxUnknown)
     pin(p06, "p06_once", true, sxUnknown)
@@ -182,7 +182,6 @@ suite "tsymex_rfc0005_s8cq_varret":
     pinDecline(p01, k, feUnsupportedOp, tLabel("p01_r50"))
     pinDecline(p02, k, feUnsupportedOp, tLabel("p02_r50"))
     pinDecline(p03, k, feUnsupportedOp, tLabel("p03_rx"))
-    pinDecline(p04, k, feUnsupportedOp, tLabel("p04_one"))
     pinDecline(p05, k, feUnsupportedStmtKind, tLabel("p05_once"))
     pinDecline(p06, k, feUnsupportedOp, tLabel("p06_once"))
     pinDecline(p07, k, feUnsupportedOp, tLabel("p07_once"))

@@ -790,12 +790,22 @@ pins = ["tsymex_0016_prc_call1"]
 [[row]]
 id = "PRC-52"
 table = "5.2c"
-title = "A stdlib `var`-returning actual (`rab(t[\"a\"], t, \"a\")`, `mgetOrPut`) and a `var`-returning call through a proc value, exact"
-state = "open"
-note = "remainder of PRC-36. Probed on `wip/w5-call4` (walker 547): `inc(t[\"a\"])`, `t[\"a\"] += v`, `t.mgetOrPut(k, d) += v`, `inc(t.mgetOrPut(k, d))` and `t.mgetOrPut(k, @[]).add(v)` are already exact (S8at, S8bc), pinned `e1`-`e6`. Still declined `feUnsupportedOp`, pinned: a Table slot (`t[k]`, `t.mgetOrPut(k, d)`) handed to a USER routine's `var` formal or receiver (`bump(t[\"a\"])`, `t[\"a\"].bump()`, `grow(t.mgetOrPut(k, d))`), and a call through a proc value returning `var T` (`inc(f())`, `bump(f())`). The model, tried and backed out: replace the actual by the slot as a location (as PRC-36 does for a user routine's path). The slot has no typed lvalue node: Nim types it as the call `[](t, k)`, and an untyped `nnkBracketExpr(t, k)` (what `elemLvalueBracket` builds for `parseAsgn`) reaches `classifyType` in `userCallStmt`'s copy-in and aborts (`node has no type`). Remainder: give `userCallStmt` a slot actual (copy-in `t[k]`, KeyError at the actual, write-back `t[k] = tmp` on return and on raise, decline when another actual names `t` or the key's variables, a global `t` or a nested-routine callee)."
+title = "A stdlib table slot (`t[\"a\"]`, `t.mgetOrPut(k, d)`) handed to a user routine's `var` formal or receiver, exact"
+state = "closed"
+note = "closed on `wip/w5-call5` (walker 549, PRC-CALL part 5) for a slot of a local `Table` whose address is never taken: `bump(t[\"a\"])`, `setTo(t[\"a\"], 7)`, `t[\"a\"].bump()`, `grow(t[\"a\"])`, `bump(t.mgetOrPut(k, d))`. `userCallStmt` copies the slot in at the actual (`KeyError` for `[]`, the insert for `mgetOrPut`, the default once), binds the formal to a temporary and writes `t[k] = tmp` back on every exit, a raise included (a callee that writes then raises leaves the write, as natively); a computed key is evaluated once (`markByRef`). Declined by name (`feUnsupportedOp`), each pinned: another actual that names the table or holds a closure (`rab(t[\"a\"], t, \"a\")`), a global table, a table parameter, a callee that captures the table (a nested routine) or reaches a closure through a global, and a key variable another actual passes by `var`. The call through a proc value returning `var T` is the remainder: PRC-52b."
 source = "PRC-36"
 cells = []
-pins = ["tsymex_rfc0005_s8cq_varret", "tsymex_rfc0005_s8cq_byvalue", "tsymex_0016_prc_call4"]
+pins = ["tsymex_0016_prc_call5", "tsymex_rfc0005_s8cq_varret", "tsymex_rfc0005_s8cq_byvalue", "tsymex_0016_prc_call4"]
+
+[[row]]
+id = "PRC-52b"
+table = "5.2c"
+title = "A call through a proc value returning `var T` (`inc(f())`, `bump(f())`), exact"
+state = "open"
+note = "remainder of PRC-52. Still declined `feUnsupportedOp` (c only: the cpp backend emits an uninitialised reference temporary for the native program), pinned `p1`, `p2` in `tsymex_0016_prc_call4`. Not attempted in `wip/w5-call5`: the callee those shapes name (`gvar`, `result = gv`) returns a global, which PRC-36's `varRetShape` declines for a direct call too, so resolving the `let f = gvar` alias statically (`procLetTarget`) would still land on a decline. Needs a model of a `var`-returning routine whose result is a global or a local ref, then the alias resolution."
+source = "PRC-52"
+cells = []
+pins = ["tsymex_0016_prc_call4"]
 
 [[row]]
 id = "PRC-37"

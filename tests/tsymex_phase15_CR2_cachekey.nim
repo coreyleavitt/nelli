@@ -1644,7 +1644,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## `mvNoCopyMem` (a suffix when set).
     ## RFC-0016 PRC-05 (571->572): a by-value actual the callee reaches by
     ## name and only reads.
-    check symexWalkerVersion == "572"
+    ## RFC-0016 PRC-NESTVAR-f (572->573): the axis write of a multi-variant
+    ## with an image moves the bytes and derives the new arm and the nested
+    ## axes from them. No key bytes change.
+    check symexWalkerVersion == "573"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

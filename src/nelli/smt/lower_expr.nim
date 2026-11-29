@@ -4654,6 +4654,109 @@ proc lowerVariantLit*(env: Env, e: IRExpr): SymVal =
   sv
 
 
+type AxisMove* = object
+  ## RFC-0016 PRC-NESTVAR-f (W-71f slice B). An axis moved to another branch
+  ## under `{.cast(uncheckedAssign).}`, read out of the image.
+  axes*: seq[VariantAxisSym]   ## the axes after the move
+  image*: seq[Z3BitVec[64]]    ## the image with the new discriminator's bytes
+  inRange*: Option[Z3Bool]     ## every derived nested discriminator is in its
+                               ## enum's range (none: trivially)
+  unwritten*: string           ## an unwritten part a derived value mentions
+                               ## (bytes no write reached), or ""
+
+proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym];
+                   ax: int; only: int; img: seq[Z3BitVec[64]];
+                   conds: var seq[Z3Bool]; leaf: var string): bool =
+  ## The fields of axis `ax` (every arm's, or the arm `only` when >= 0) and,
+  ## recursively, of each axis nested under an arm read from `img`: an axis
+  ## under it takes its discriminator from the bytes too. False when a place
+  ## is not a value of its bytes (a bool, a restricted range).
+  var tags: seq[int]
+  if only >= 0: tags.add only
+  else:
+    for arm in ty.mvAxes[ax].arms: tags.add arm.tagOrdinal
+  for tag in tags:
+    if not lay.arms[ax].hasKey(tag) or not axes[ax].armFields.hasKey(tag):
+      return false
+    let places = lay.arms[ax][tag]
+    if places.len != axes[ax].armFields[tag].len: return false
+    for j, p in places:
+      let v = bitsPlace(imgReadDef(img, p.off - lay.unionOff, p.size), p,
+                        none((vl.Place, SymVal)))
+      if v.isNone: return false
+      axes[ax].armFields[tag][j] = v.get
+      if leaf.len == 0: leaf = unwrittenIn(v.get)
+    for nj in 0 ..< ty.mvAxes.len:
+      if nj == ax or ty.mvAxes[nj].parentTags.len == 0 or
+         ty.mvAxes[nj].parentAxis != ax or tag notin ty.mvAxes[nj].parentTags:
+        continue
+      let dp = lay.discs[nj]
+      if dp.kind != vl.pkEnum: return false
+      let d = bitsPlace(imgReadDef(img, dp.off - lay.unionOff, dp.size), dp,
+                        none((vl.Place, SymVal)))
+      if d.isNone: return false
+      if leaf.len == 0: leaf = unwrittenIn(d.get)
+      let boxed = new(SymVal)
+      boxed[] = d.get
+      axes[nj].disc = boxed
+      # the enum's every value is an arm of the axis (no `else` arm, the
+      # gate); the bytes are a value of it when one arm's tag equals them
+      var inR: Z3Bool
+      var seeded = false
+      for arm in ty.mvAxes[nj].arms:
+        let c = variantDiscEq(d.get, int64(arm.tagOrdinal))
+        inR = (if seeded: inR or c else: c)
+        seeded = true
+      # a nested part's own range matters only when `tag`'s branch is the one
+      # selected, which the caller's `only` or the disjunction of arms below
+      # fixes: here `tag` is selected exactly when `ax`'s disc says so
+      conds.add (if only >= 0: inR
+                 else: (not variantDiscEq(axes[ax].disc[], int64(tag))) or inR)
+      if not axisFromImage(lay, ty, axes, nj, -1, img, conds, leaf): return false
+  true
+
+proc multiAxisMove*(ty: IRType; axes: seq[VariantAxisSym]; ax, newTag: int;
+                    newDisc: SymVal; image: seq[Z3BitVec[64]]):
+    Option[AxisMove] =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f slice B). The axis `ax` of a value whose
+  ## discriminator was written the tag `newTag` (bytes only, nothing else
+  ## changes): a nested axis's new discriminator's bytes go into the image,
+  ## then the new arm's fields, and every axis under (`ax`, `newTag`) at any
+  ## depth, take their discriminator and fields from the bytes. `none` when
+  ## the layout or a place is not derived.
+  if image.len == 0: return
+  let gate = multiImageGate(ty)
+  if gate.isNone: return
+  let lay = gate.get
+  var img = image
+  if ty.mvAxes[ax].parentTags.len > 0:
+    let dp = lay.discs[ax]
+    let b = placeBits(newDisc, dp)
+    if b.isNone: return
+    img = imgWrite(img, dp.off - lay.unionOff, dp.size, b.get)
+  var res = axes
+  var conds: seq[Z3Bool]
+  var leaf = ""
+  if not axisFromImage(lay, ty, res, ax, newTag, img, conds, leaf): return
+  var mv = AxisMove(axes: res, image: img, unwritten: leaf)
+  for c in conds:
+    mv.inRange = some(if mv.inRange.isSome: mv.inRange.get and c else: c)
+  some(mv)
+
+proc multiAxisWriteBytes*(ty: IRType; ax: int; newDisc: SymVal;
+                          image: seq[Z3BitVec[64]]): seq[Z3BitVec[64]] =
+  ## The image after an axis's discriminator is stored (a nested one's bytes
+  ## sit in it; the top one's do not): `image` itself, or empty when the
+  ## discriminator's bytes are not derived.
+  if image.len == 0: return
+  let gate = multiImageGate(ty)
+  if gate.isNone: return
+  if ty.mvAxes[ax].parentTags.len == 0: return image
+  let dp = gate.get.discs[ax]
+  let b = placeBits(newDisc, dp)
+  if b.isNone: return
+  imgWrite(image, dp.off - gate.get.unionOff, dp.size, b.get)
+
 proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
   ## RFC-0005 S8p. `T(k: tagLit, ..., j: tagLit2, ...)` over an
   ## `itMultiVariant` -> svMultiVariant: `lowerVariantLit` once per axis

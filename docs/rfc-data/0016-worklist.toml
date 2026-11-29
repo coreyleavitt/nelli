@@ -870,15 +870,28 @@ pins = ["tsymex_0016_prc42c_deque"]
 [[row]]
 id = "PRC-42d"
 table = "5.2b"
-title = "the remainder of PRC-42c: an `Option` of a proc, OrderedTable insertion order, CountTable extremes, `$` and flavored-table parameters, and a Deque's `contains`, `$`, `toDeque`, `shrink`"
-state = "open"
-note = "open: split from PRC-42c. (1) `Option[proc]`/closure (cell `options.Option/pointerT`) is declined by name; `Option[pointer]` was not probed apart from the ref/ptr cases. (2) `get(o)` of a `var` Option of a ref declines (`feUnsupportedOp`: the by-value `self` of `isNone` may share memory the callee writes through a pointer); `get` of a `var` Option could take the same walked body once the `byValueWritten` exemption covers a one-field pointer object. (3) OrderedTable: insertion order (iteration with two or more entries, `$`, `==`, which is order-SENSITIVE) needs a key sequence kept beside the map. (4) CountTable: `largest`/`smallest` tie-break by hash slot (build-sensitive, declined until proved natively), `sort`, `merge`, `$`, `==`, `[]=` of a negative count. (5) An OrderedTable/CountTable PARAMETER: its witness is not rendered (`isRenderableWitnessTy` is false for a flavored table). (6) Deque: `x in d` (`contains`, the seq's `iekContains` is not lowered for any seq), `$d` (`[1, 2]`, not the seq's `@[1, 2]`), `toDeque`, `shrink`, `hash`, `mitems` and a Deque PARAMETER (private fields) are declined by name."
+title = "a Deque's `contains`, `$`, `toDeque` and `shrink`, and an OrderedTable parameter's witness"
+state = "closed"
+note = "closed on `wip/w5-prc42d` (walker 602). Built: (1) Deque `x in d` is the linear scan `contains` is (a `while` over the elements with the `==` of the element; int, bool and string elements, any other declined by name); `$d` is `[1, 2]` (`addQuoted` of an int or a bool is its `$`; a string or char element is quoted and escaped, declined); `toDeque` of an array literal is the deque of its elements in order (a seq or array variable declines, as does a literal of more than 64 elements); `shrink(fromFirst, fromLast)` of literal counts (the guard is the SUM, so a negative count still counts there, and a negative count removes nothing). A symbolic `shrink` count, `hash` and `mitems` stay declined by name. (2) A top-level `OrderedTable[K, V]` PARAMETER has its witness rendered (`readOrderedTableAs`, the entries of the `Table` witness); a flavored table nested in an object field is not (`readCellField` has no such arm). A `CountTable[K]` PARAMETER stays declined, found unsound: the model's present array may hold a key at count 0, which no CountTable does, so `t[3] == 0 and t.hasKey(3)` was a trusted false `sxSat` (the witness reader dropped the zero entry); a `present => data /= 0` fact per key term in `containerCardConds` (`tabCountBases`, registered at allocation) did not remove it (the key term the read noted is not in `tabKeys`/`setKeys` at that point, not diagnosed), so it was backed out. Not built, moved to PRC-42e: OrderedTable insertion order (iteration with two or more entries stays replay-gated, `feTableIterOrder`; `$`, `==` and a key sequence kept beside the map are a change to every table site of the parser), a CountTable parameter (the zero-count false sat), CountTable `largest`/`smallest` (a tie breaks by hash slot, build-sensitive, unproved natively), `sort`, `merge`, `$`, `==`, `[]=` of a negative count, `get` of a `var` Option of a ref (the `byValueWritten` exemption of a one-field pointer object is not proved sound here: `isNone`'s by-value `self` can share memory the callee writes through), and `Option[proc]` (cell `options.Option/pointerT`), and a Deque PARAMETER."
 home = "W5"
 source = "PRC-42c"
-evidence = "probed at walker 591: `tsymex_0016_prc42c_deque` pins the Deque shapes that are exact and declines the rest by name (`$`, `in`, `toDeque`, `shrink`, a parameter, `get` of a `var` Option)"
-moves = "ordered iteration, CountTable extremes, flavored-table parameters, Option of a proc, Deque `contains` and `$`"
+evidence = "red at 6a30e448: `3 in d`, `$d`, `toDeque([1, 2, n])` and `d.shrink(fromFirst = 1)` were `sxUnknown` (`feUnsupportedOp`, `Deque <name> is not modelled`); an `OrderedTable`/`CountTable` parameter was `sxUnknown` (`feUnsupportedWitnessType`); green after on c and cpp in `tests/tsymex_0016_prc42d_containers.nim`, each verdict `pinFind` against the compiled run, each with a sat twin and a never-UNSAT twin"
+moves = "Deque `contains`, `$`, `toDeque`, `shrink`; an OrderedTable parameter"
+cells = ["stdlib:deques.Deque"]
+pins = ["tsymex_0016_prc42d_containers", "tsymex_0016_prc42c_deque"]
+
+[[row]]
+id = "PRC-42e"
+table = "5.2b"
+title = "the remainder of PRC-42d: OrderedTable insertion order, CountTable extremes, `get` of a `var` Option of a ref, an `Option` of a proc, a Deque parameter"
+state = "open"
+note = "open: split from PRC-42d. (1) OrderedTable insertion order: iteration with two or more entries is replay-gated (`feTableIterOrder`, pinned in `tsymex_0016_prc42d_containers` `x7`); an exact model keeps a key sequence beside the map (an insert of an absent key appends, `del` removes, `==` is order-sensitive, `$`), a change to every table site of the parser. (2) a CountTable parameter (the zero-count false sat), CountTable `largest`/`smallest` (tie-break by hash slot, build-sensitive; a unique extreme with no tie could be exact), `sort`, `merge`, `$`, `==`, `[]=` of a negative count. (3) `get(o)` of a `var` Option of a ref declines (`byValueWritten`). (4) `Option[proc]`/closure (cell `options.Option/pointerT`), `Option[pointer]`. (5) A Deque PARAMETER (private fields; a witness could be built with `toDeque` of the seq witness), `hash`, `mitems`; a flavored table nested in an object field."
+home = "W5"
+source = "PRC-42d"
+evidence = "probed at walker 602: `tsymex_0016_prc42d_containers` pins the shapes that stay declined (`x1` a `$` of a string deque, `x2` `toDeque` of a seq, `x3` a symbolic `shrink`, `x4` a Deque parameter, `x5` `hash`, `x6` a float deque `in`, `x7` ordered iteration, `x9` a CountTable parameter, `x10` `largest`)"
+moves = "ordered iteration, CountTable extremes, `get` of a var Option, Option of a proc"
 cells = ["stdlib:options.Option/pointerT"]
-pins = ["tsymex_0016_prc42c_deque"]
+pins = ["tsymex_0016_prc42d_containers"]
 
 [[row]]
 id = "PRC-10"

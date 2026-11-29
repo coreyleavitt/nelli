@@ -11272,6 +11272,12 @@ proc readTableAs*[K, V](w: RawWitness, name: string): Table[K, V] =
     if witnessTabVal(w, name & "." & k, v):
       result[witnessTabKey[K](k)] = v
 
+proc readOrderedTableAs*[K, V](w: RawWitness, name: string): OrderedTable[K, V] =
+  ## RFC-0016 PRC-42d. A witness `OrderedTable[K, V]`: the entries of the
+  ## `Table` witness (insertion order is not modelled, so any order stands).
+  result = initOrderedTable[K, V]()
+  for k, v in pairs(readTableAs[K, V](w, name)): result[k] = v
+
 # ---- Phase 15 Cluster C (C2a): closure-construction test hooks ---------------
 #
 # These hooks let a test introspect the CONSTRUCTED `svClosure` (env snapshot +

@@ -228,6 +228,11 @@ func showArg*[T](v: T): string =
     var parts: seq[string]
     for k, x in tables.pairs(v): domPut(parts, showArg(k) & ": " & showArg(x))
     "{" & parts.join(", ") & "}"
+  elif T is OrderedTable or T is CountTable:
+    # PRC-42d: a flavored-table parameter's witness, the entries in order
+    var parts: seq[string]
+    for k, x in tables.pairs(v): domPut(parts, showArg(k) & ": " & showArg(x))
+    "{" & parts.join(", ") & "}"
   elif T is HashSet:
     var parts: seq[string]
     for e in sets.items(v): domPut(parts, showArg(e))
@@ -1274,8 +1279,8 @@ macro harvestLiterals*(fn: typed): untyped =
 template prefixDomain*(T: typedesc): bool =
   ## a type whose generated domain is in priority order (its prefix is its core)
   T is string or T is cstring or T is seq or T is array or T is set or
-    T is Table or T is HashSet or T is SomeFloat or T is ref or T is ptr or
-    T is pointer
+    T is Table or T is OrderedTable or T is CountTable or T is HashSet or
+    T is SomeFloat or T is ref or T is ptr or T is pointer
 
 proc thinDomain*[T](d: var Domain[T]) =
   ## A field of an aggregate too large to cross in full keeps its extremes and
@@ -1800,6 +1805,30 @@ proc tableDomain[K, V](t: typedesc[Table[K, V]]): Domain[Table[K, V]] =
       for i, ki in ko: tb[kc[ki]] = vc[vs[i]]
       domPut(result.values, tb)
 
+proc orderedTableDomain[K, V](t: typedesc[OrderedTable[K, V]]):
+    Domain[OrderedTable[K, V]] =
+  ## PRC-42d: the `Table` domain's shapes, in insertion order.
+  let kc = coreOf(boundaryOf(K), collCoreMax)
+  let vc = coreOf(boundaryOf(V), 3)
+  for ko in orderShapes(domLen(kc)):
+    for vs in valueShapes(ko.len, domLen(vc)):
+      if domLen(result.values) >= seqDomainCap: return
+      var tb = initOrderedTable[K, V]()
+      for i, ki in ko: tb[kc[ki]] = vc[vs[i]]
+      domPut(result.values, tb)
+
+proc countTableDomain[K](t: typedesc[CountTable[K]]): Domain[CountTable[K]] =
+  ## PRC-42d: the same shapes, each key at a positive count (a zero count is
+  ## an absent key).
+  let kc = coreOf(boundaryOf(K), collCoreMax)
+  let counts = [1, 2, 4]
+  for ko in orderShapes(domLen(kc)):
+    for vs in valueShapes(ko.len, counts.len):
+      if domLen(result.values) >= seqDomainCap: return
+      var tb = initCountTable[K]()
+      for i, ki in ko: tb[kc[ki]] = counts[vs[i]]
+      domPut(result.values, tb)
+
 proc hashSetDomain[E](t: typedesc[HashSet[E]]): Domain[HashSet[E]] =
   let cv = coreOf(boundaryOf(E), collCoreMax)
   for ko in orderShapes(domLen(cv)):
@@ -2129,6 +2158,10 @@ proc boundaryOf*[T](t: typedesc[T]): Domain[T] =
     setDomain(T)
   elif T is Table:
     tableDomain(T)
+  elif T is OrderedTable:
+    orderedTableDomain(T)
+  elif T is CountTable:
+    countTableDomain(T)
   elif T is HashSet:
     hashSetDomain(T)
   elif T is tuple or (T is object and not (T is ref)):
@@ -2236,6 +2269,10 @@ proc holeOf*[T](x: T): string =
       let h = holeOf(e)
       if h.len > 0: return h
   elif T is Table:
+    for k, v in tables.pairs(x):
+      let h = holeOf(k) & holeOf(v)
+      if h.len > 0: return h
+  elif T is OrderedTable or T is CountTable:
     for k, v in tables.pairs(x):
       let h = holeOf(k) & holeOf(v)
       if h.len > 0: return h

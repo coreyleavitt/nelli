@@ -108,6 +108,8 @@ proc stdName(name: string): NimNode =
   of "readTableStrInt": bindSym"readTableStrInt"
   of "readSetInt": bindSym"readSetInt"
   of "readTableAs": bindSym"readTableAs"   # RFC-0005 S8ar
+  of "readOrderedTableAs": bindSym"readOrderedTableAs"   # RFC-0016 PRC-42d
+  of "OrderedTable": bindSym"OrderedTable"               # RFC-0016 PRC-42d
   of "readSetIntAs": bindSym"readSetIntAs"             # RFC-0005 S8z
   of "readSeqAs": bindSym"readSeqAs"                   # RFC-0005 S8bc
   of "set": bindSym"set"                               # RFC-0005 S8bq
@@ -691,7 +693,20 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
   of itTable:
     # Phase 5 cycle 5: Table[string, int]. RFC-0005 S8z: and every other
     # renderable value type, read through `readTableAs[K, V]` (S8ar).
-    if ty.tabKeyTy.kind == itString and
+    if ty.tabFlavor == tfOrdered and isRenderableTableTy(ty.tabKeyTy, ty.tabValTy):
+      # RFC-0016 PRC-42d: a parameter `OrderedTable[K, V]` (top level only,
+      # `demoteUnrenderableWitnessTy`): the entries of the Table's witness,
+      # in the flavor's own type. A CountTable parameter stays declined (the
+      # model's present array may hold a key at count 0, which no CountTable
+      # does).
+      let (keyTyNode, _) = emitTyAndReader(ty.tabKeyTy, path, witId)
+      let (valTyNode, _) = emitTyAndReader(ty.tabValTy, path, witId)
+      (newTree(nnkBracketExpr, stdName("OrderedTable"), keyTyNode,
+               copyNimTree(valTyNode)),
+       newCall(newTree(nnkBracketExpr, stdName("readOrderedTableAs"),
+                       copyNimTree(keyTyNode), valTyNode),
+               witId, newLit(path)))
+    elif ty.tabKeyTy.kind == itString and
        ty.tabValTy.kind == itInt and ty.tabValTy.signed and
        ty.tabValTy.width == 64 and ty.tabValTy.enumName.len == 0:
       let tabTy = newTree(nnkBracketExpr,

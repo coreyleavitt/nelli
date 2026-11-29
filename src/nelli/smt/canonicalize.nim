@@ -2437,7 +2437,10 @@ const renderAsChoicesVersion* = "12"
 ##   (`IRGlobal.nonNil`, an entry fact) and its fields stay free; the replay writes the witness cell's fields through the binding's own
 ##   pointer (`entryGlobals` `fixed`), since a `let` cannot be rebound. `g.isNil` is `sxUnsat` where it was an untrusted `feGlobalHavoc`
 ##   candidate; a field condition is a trusted `sxSat`. Key bytes change only for a program with such a global (`!nn` in `gl=`).
-const symexWalkerVersion* = "601"
+## - RFC-0016 PRC-42d (601->602, renumbered from 615 at landing): a `Deque`'s `x in d` (the linear scan, int/bool/string elements), `$d` (`[1, 2]`, int/bool
+##   elements), `toDeque` of an array literal and `shrink` of literal counts are the seq flavour's (a loop or an unrolled edit over the elements), and a
+##   top-level `OrderedTable` parameter's witness is rendered (`readOrderedTableAs`). Verdicts change: those, declined before.
+const symexWalkerVersion* = "602"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -2295,6 +2295,16 @@ const renderAsChoicesVersion* = "12"
 ##   those bytes hold, and a path the solver refutes does not reach the view
 ##   arm's decline. Verdicts change: those writes, declined before, are decided.
 
+## - RFC-0016 PRC-15b (580->581, renumbered from 590 at landing): the entry value of a module-level `ref` or
+##   `ptr` global is modelled (`programGlobal`, `entryValueOf`): an address as
+##   a `ref` parameter's, nil or a cell the property did not allocate, its
+##   pointee free in the logical heap, one value per run shared by every read
+##   and every aliasing parameter. A read of it taints the path
+##   `feGlobalHavoc`: an `sxUnsat` stands for every entry value, a hit is
+##   decided only when a replay of the compiled program (which carries the
+##   global as the process holds it) confirms it. Verdicts change: a read of
+##   such a global, `feGlobalReadUnmodelled` before, is decided or replay-refuted.
+
 ## - RFC-0016 W-40b (579->580, renumbered from 587 at landing): a closure iterator held in a `let` (`let c = it;
 ##   c(); finished(c)`) is a replayed state: a synthetic yield count and a
 ##   `done` flag, each `c()` the iterator's expansion re-walked with its
@@ -2304,7 +2314,7 @@ const renderAsChoicesVersion* = "12"
 ##   is passed, stored or captured, and an impure one still decline by name.
 ##   Verdicts change: the shape, declined before, is decided.
 
-const symexWalkerVersion* = "580"
+const symexWalkerVersion* = "581"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

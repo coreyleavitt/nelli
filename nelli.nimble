@@ -2129,6 +2129,8 @@ task test, "Run the test suite":
             # RFC-0016 PRC-VIEWS part 2 (PRC-12, AUD-08, PRC-10): HashSet[string] behind a field; the length cap is a budget.
             "tsymex_0016_prc_views2",
             "tsymex_0016_prc_heapa2",
+            # RFC-0016 PRC-15b: the entry value of a module-level ref/ptr global.
+            "tsymex_0016_prc15b_refglobal",
             # RFC-0016 PRC-HEAPB (W-42, W-44, W-45, W-46): Table of ref values, `of` on a value object, sets by value.
             "tsymex_0016_prc_heapb",
             "tsymex_0016_prc_strview",

@@ -10829,6 +10829,34 @@ proc varLocOf(lv: NimNode; temp, mode: string;
         path.add "[" & ix
   locs.add (temp: temp, root: strVal(root), path: path, mode: mode)
 
+proc strCharLoc(lv: NimNode; temp: string; locs: var seq[VarLoc]) =
+  ## RFC-0016 SND-STRLIT. A `var` actual `s[i]` of a string (or of a string
+  ## field, `o.name[i]`): the formal points into the string's buffer, and
+  ## Nim does not copy a literal's read-only buffer for that (a write
+  ## through it is a SIGSEGV; `s[i] = c` does copy). Recorded as mode
+  ## `strchar` so the walker declines when the string may still be literal
+  ## memory (`bindVarLocs`). A string behind a ref or reached through
+  ## another step is not recorded.
+  if lv.kind != nnkBracketExpr or lv.len != 2: return
+  var t = lv[0]
+  while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
+  if classifyType(lv[0]).ty.kind != itString: return
+  var fields: seq[string]
+  while t.kind in {nnkDotExpr, nnkCheckedFieldExpr}:
+    if t.kind == nnkCheckedFieldExpr:
+      if t.len < 1 or t[0].kind != nnkDotExpr: return
+      t = t[0]
+    if t.len != 2 or t[1].kind != nnkSym: return
+    fields.add macros.strVal(t[1])
+    t = t[0]
+    while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
+  if t.kind != nnkSym or
+     symKind(t) notin {nskVar, nskLet, nskParam, nskResult, nskForVar} or
+     isModuleGlobal(t): return
+  var path: seq[string]
+  for k in countdown(fields.high, 0): path.add fields[k]
+  locs.add (temp: temp, root: strVal(t), path: path, mode: "strchar")
+
 proc holdsPayload(t: NimNode; depth: int): bool =
   ## RFC-0005 S8bs. A value of type `t` holds a seq's or a string's buffer.
   if depth > 8: return true
@@ -12573,6 +12601,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
             preamble.add mkLet(t, classifyType(lv).ty, ir)
             ir = mkVar(t)
           varLocOf(lv, ir.vname, "var", preamble, ctx, locs)   ## RFC-0005 S8bs
+          strCharLoc(lv, ir.vname, locs)   ## RFC-0016 SND-STRLIT
           block:   # RFC-0005 S8cq: the copy-in and the copy-out each lower it
             let d = lvalueCallDecline(lv, n, ctx)
             if d != nil: preamble.add d

@@ -685,7 +685,8 @@ proc lowerIntToStr(operand: SymVal): SymVal =
   if bv.kind in {svBV8, svBV16, svBV32, svBV64}:
     registerIntRender(rendered, wrap[Z3AnyAst](rendered.ctx, rawAnyAstOf(bv)),
                       bvKindWidth(bv.kind), bv.signed)
-  SymVal(kind: svString, str: rendered)
+  # RFC-0016 SND-STRLIT: `$n` allocates (probed), its memory is its own.
+  SymVal(kind: svString, str: rendered, strBuf: sbOwned)
 
 proc strSetAtValue*(s: Z3String; i: Z3Int; cv: SymVal): SymVal =
   ## RFC-0005 S8ca; RFC-0016 W-42. `s` with the byte at `i` replaced by `cv`:

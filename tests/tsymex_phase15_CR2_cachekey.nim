@@ -1600,7 +1600,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (`toSeq(a .. b)`), `splitWhitespace` of a literal receiver (W-41b).
     ## RFC-0016 PRC-STRVIEW (551->552): a char of a string beside the string
     ## (`f(s[i], s)`, W-42).
-    check symexWalkerVersion == "552"
+    ## RFC-0016 SND-STRLIT (552->556): a `var char` into a string that may be
+    ## a literal's read-only memory declines (native SIGSEGV).
+    check symexWalkerVersion == "556"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

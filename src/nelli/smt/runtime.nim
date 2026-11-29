@@ -660,6 +660,15 @@ func addrPartName(formal: string): string =
   ## the call's pointer names.
   "__addrPart#" & formal
 
+proc ownedRetOf(callee: Env; v: SymVal): SymVal =
+  ## RFC-0016 SND-STRLIT. A call's string result, bound to a symbol the
+  ## walk constrains equal to the callee's `result`, keeps whose memory it
+  ## is: a callee that returned its own string returned owned memory.
+  result = v
+  if v.kind == svString and callee.hasKey("result") and
+     callee["result"].kind == svString and callee["result"].strBuf == sbOwned:
+    result.strBuf = sbOwned
+
 proc bindVarLocs(calleePath: Path; callerEnv: Env;
                  callerCells: seq[AddrCellEntry]; callerFrame: int;
                  locs: seq[VarLoc]; varArgs, argVars: seq[(string, string)];
@@ -709,6 +718,23 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
   ## seen through the copy, an assignment of the whole is not).
   let ctx = w.z3
   for loc in locs:
+    if loc.mode == "strchar":
+      # RFC-0016 SND-STRLIT: a `var char` into a string's buffer. Nim writes
+      # through it without `prepareMutation`, so a string still on a
+      # literal's read-only memory (or of unknown provenance) crashes
+      # natively. Only a string the walk knows owns its memory is modelled.
+      let held =
+        if not callerEnv.hasKey(loc.root): none(SymVal)
+        elif loc.path.len == 0: some(callerEnv[loc.root])
+        else: locGet(callerEnv[loc.root], loc.path, @[])
+      if held.isNone or held.get.kind != svString or
+         held.get.strBuf != sbOwned:
+        return "a `var` character of `" & displayName(loc.root) & "` points " &
+               "into the string's buffer, which may be a literal's " &
+               "read-only memory (natively a write through it is a " &
+               "SIGSEGV, as no copy is made first): the walk does not " &
+               "know the string owns its memory"
+      continue
     if loc.mode == "ref":
       # RFC-0005 S8ca: a `var` actual in a field of an object behind a ref
       # (`grb.x`, the ref read into `root` at the call) is passed by
@@ -1810,7 +1836,9 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       var rShrink = allocateSym(tString(),
         freshDegradeName("__setLenStr"), leafShrink)
       # RFC-0005 S8cl (item 4): a `newString`'s memory is its own.
-      if stmt.slFresh: rShrink.strBuf = sbOwned
+      # RFC-0016 SND-STRLIT: and `setLen` copies a literal's first (probed,
+      # shrink, grow and same length, c and cpp), so the result is owned.
+      rShrink.strBuf = sbOwned
       var envShrink = env2
       envShrink[stmt.slRetName] = rShrink
       survivors.add forkPath(p, p.pc & leafShrink & @[not grows,
@@ -1819,7 +1847,7 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       var rGrow = allocateSym(tString(),
         freshDegradeName("__setLenStr"), leafGrow)
       let pad = mkStringVar(freshDegradeName("__setLenPad"))
-      if stmt.slFresh: rGrow.strBuf = sbOwned
+      rGrow.strBuf = sbOwned
       env2[stmt.slRetName] = rGrow
       survivors.add forkPath(p, p.pc & leafGrow & @[grows,
         len(pad) == newLen - oldLen,
@@ -3310,7 +3338,17 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
           var exits: seq[seq[Z3Bool]]
           for cp in exitPaths:
             exits.add retInit & cp.pc[p.pc.len ..< cp.pc.len]
-          let entry = CallCacheEntry(retSym: retSym, exits: exits,
+          # RFC-0016 SND-STRLIT: a string every exit returns owned is owned.
+          var cachedRet = retSym
+          if cachedRet.kind == svString:
+            var allOwned = true
+            for cp in exitPaths:
+              if not (cp.env.hasKey("result") and
+                      cp.env["result"].kind == svString and
+                      cp.env["result"].strBuf == sbOwned):
+                allOwned = false
+            if allOwned: cachedRet.strBuf = sbOwned
+          let entry = CallCacheEntry(retSym: cachedRet, exits: exits,
                                      args: argVals, outer: outerIn,
                                      pruneFacts: pruneFacts)
           # A bucket holds one entry per distinct context it was walked
@@ -3321,7 +3359,7 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
         for cp in frame.exits.returnedPaths.contents & fallThrough:
           var newEnv = p.env
           if stmt.retName.len > 0:
-            newEnv[stmt.retName] =
+            newEnv[stmt.retName] = ownedRetOf(cp.env,
               if closureRet and cp.env.hasKey("result") and
                   closureValueBuilt(cp.env["result"], stmt.retTy):
                 cp.env["result"]    # RFC-0005 S8z
@@ -3334,7 +3372,7 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
                 # start symbol each iteration, and Z3 spent its whole
                 # `seqQueryRLimit` refuting each infeasible loop exit.
                 groundedLike(retSym, cp.env["result"])
-              else: retSym
+              else: retSym)
           # RFC-0005 S8an: the callee's globals and captures, as it left
           # them (before the `var` write-back, which is the later store).
           carryOuterBindings(newEnv, cp.env, sig.captures, guarded)

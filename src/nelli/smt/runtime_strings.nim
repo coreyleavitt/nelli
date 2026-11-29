@@ -166,6 +166,60 @@ proc boundedSplit(recv: Z3String; sep: string; maxsplit: int): SymVal =
   for f in facts: stripDecompConds.add f
   iteSV(overflow, fresh, exact)
 
+const splitWsUnrollParts* = 4
+  ## RFC-0016 PRC-STRLIB-d (W-41d). The part count `boundedSplitWs` models.
+
+proc boundedSplitWs(recv: Z3String): SymVal =
+  ## RFC-0016 PRC-STRLIB-d (W-41d). `splitWhitespace` of a SYMBOLIC receiver
+  ## (no `maxsplit`), unrolled to `splitWsUnrollParts` parts. What is left of
+  ## the receiver before part `i` is `pre ++ core ++ post` over fresh strings
+  ## (`stripDecompConds`, as `strip`): `pre` is whitespace, `core` the next
+  ## run of non-whitespace (empty only when the rest is all whitespace) and
+  ## `post` is empty or starts with whitespace, which fixes all three. The
+  ## parts are the non-empty cores; one more run past the last part is the
+  ## deposit `overflow` (tainted, as `boundedSplit`).
+  let ws = union(@[mkRegex(mkString(" ")), mkRegex(mkString("\t")),
+                   mkRegex(mkString("\x0b")), mkRegex(mkString("\x0c")),
+                   mkRegex(mkString("\r")), mkRegex(mkString("\n"))])
+  let wsStar = star(ws)
+  let nws = union(@[range(mkString("\x00"), mkString("\x08")),
+                    range(mkString("\x0e"), mkString("\x1f")),
+                    range(mkString("\x21"), mkString("\xff"))])
+  let nwsStar = star(nws)
+  var rest = recv
+  var arr = mkConstArray[Z3Int, Z3String](mkString(""))
+  var count = mkInt(0)
+  for i in 0 ..< splitWsUnrollParts:
+    inc stripSynthCounter
+    let tag = "__splitws" & $stripSynthCounter
+    var alloc: seq[Z3Bool]
+    let pre = allocateSym(tString(), tag & "_pre", alloc, false, @[]).str
+    let core = allocateSym(tString(), tag & "_core", alloc, false, @[]).str
+    let post = allocateSym(tString(), tag & "_post", alloc, false, @[]).str
+    for c in alloc: stripDecompConds.add c
+    stripDecompConds.add rest == concat(pre, concat(core, post))
+    stripDecompConds.add matches(pre, wsStar)
+    stripDecompConds.add matches(core, nwsStar)
+    stripDecompConds.add (core != mkString("")) or (post == mkString(""))
+    stripDecompConds.add (post == mkString("")) or
+      matches(substr(post, mkInt(0), mkInt(1)), ws)
+    arr = store(arr, mkInt(i), core)
+    count = count + ite(core != mkString(""), mkInt(1), mkInt(0))
+    rest = post
+  let overflow = not matches(rest, wsStar)
+  let exact = SymVal(kind: svSeq, seqLen: count, seqDataRaw: toAnyAst(arr),
+                     seqElemTy: tString())
+  syncUninitReadCond(overflow, seZ3StringIncomplete,
+    "splitWhitespace of a symbolic receiver with more than " &
+    $splitWsUnrollParts & " parts is not modelled: the unrolling stops at " &
+    $splitWsUnrollParts & " parts, and past them the result is a fresh seq (" &
+    facetNote("strutils.splitWhitespace/symbolicReceiver") & ")")
+  var facts: seq[Z3Bool]
+  let fresh = allocateSym(tSeq(tString()), freshDegradeName("__splitWsOverflow"),
+                          facts, false, @[])
+  for f in facts: stripDecompConds.add f
+  iteSV(overflow, fresh, exact)
+
 proc runeToUtf8Sym(r: Z3Int): Z3String =
   ## Phase 16 A7-S2; RFC-0016 INT-72. Encode a Rune value r (Z3Int, an int32:
   ## `classifyType`'s Rune range) as std/unicode's `toUTF8` does
@@ -819,6 +873,26 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # equals the Nim byte length, so this is exact.
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrLen")
+    if e.strOp == "runeLen":
+      # RFC-0016 PRC-STRLIB-d (W-41d). The rune count `strformat.alignString`
+      # pads by (`validateUtf8 == -1`: `runeLen`, else `len`): the byte
+      # length where every byte is ASCII. A string with a byte above 0x7f is
+      # the deposit `nonAscii`: `drainUninitReads` forks the continuation,
+      # clean where it does not hold (this value, exact) and tainted where it
+      # does (a fresh count in [0, len], so an UNSAT is withheld and a SAT
+      # replay-gated on those paths only).
+      let byteLen = strLenOf(recv.str)
+      let nonAscii = not matches(recv.str,
+                                 star(range(mkString("\x00"), mkString("\x7f"))))
+      syncUninitReadCond(nonAscii, seZ3StringIncomplete,
+        "a string with a byte above 0x7f has a rune count the model does " &
+        "not read (`unicode.runeLen` of a symbolic string): the aligned " &
+        "text past it is a fresh count (" &
+        facetNote("strformat.alignString/nonAscii") & ")")
+      let fresh = mkIntVar(freshDegradeName("__fmtRuneLen"))
+      stripDecompConds.add fresh >= mkInt(0)
+      stripDecompConds.add fresh <= byteLen
+      return SymVal(kind: svInt, zi: ite(nonAscii, fresh, byteLen))
     SymVal(kind: svInt, zi: strLenOf(recv.str))   # RFC-0016 INT-57
   of iekStrAt:
     # Phase 15 S3 / RFC-chapulin-hardening SND-4 (ADR-0024). `s[i]` (read) → a
@@ -1216,6 +1290,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     if mode == "w":
       # RFC-0016 PRC-STRLIB-b (W-41b): `splitWhitespace`, folded for a
       # literal receiver by Nim's own routine; a symbolic one is the facet.
+      if not lit.ok and maxsplit < 0:
+        return boundedSplitWs(recv.str)
       if not lit.ok:
         raise (ref SymexZ3StringIncompleteError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
           msg: "string.splitWhitespace of a symbolic receiver is not " &

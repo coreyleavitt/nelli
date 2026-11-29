@@ -350,12 +350,12 @@ const explicitRows: seq[StdlibRow] = @[
   # PRC-STRLIB-b (W-41b). `splitWhitespace` of a literal receiver is folded
   # by Nim's own routine; of a symbolic one its part count is unbounded.
   neverFacet("strutils.splitWhitespace/symbolicReceiver",
-    "`splitWhitespace` of a receiver that is not a literal: the parts are a " &
-    "symbolic-length seq of non-empty runs of non-whitespace bytes, which " &
-    "needs a universal quantifier over the seq (a string-solver hang risk; " &
-    "a K-part bound would need a taint past K the string theory cannot " &
-    "state), so the call has no exact model; a literal receiver is folded " &
-    "by Nim's own `splitWhitespace`", nrTheory, feUnsupportedOp),
+    "`splitWhitespace` of a receiver that is not a literal, with a " &
+    "`maxsplit`: no model (the remainder part keeps its trailing " &
+    "whitespace). Without one the parts are unrolled to 4 over fresh " &
+    "pre/core/post strings (PRC-STRLIB-d, exact up to 4 parts, a tainted " &
+    "path past them); a literal receiver is folded by Nim's own " &
+    "`splitWhitespace`", nrTheory, feUnsupportedOp),
 
   # PRC-STRLIB (W-41). `cmp[T]` (system.nim:876) is `==` then `<` on the
   # operands, so it is exact at every type whose operators are; the string
@@ -368,6 +368,23 @@ const explicitRows: seq[StdlibRow] = @[
     "strformat.nim:493, 595: the `SomeInteger` and `string` overloads that " &
     "`fmt` and `&` expand to: `result.add $value` for an empty specifier, " &
     "the standard-format-specifier layout otherwise", ovf),
+  # PRC-STRLIB-d (W-41d). A literal specifier of an integer or a string is
+  # read at parse time (Nim's own `parseStandardFormatSpecifier`) and laid out
+  # from `$n`, `substr` and `&`, not walked from `formatInt`.
+  neverFacet("strformat.formatValue/specifier",
+    "a format specifier the `fmt`/`&` lowering does not read: a radix other " &
+    "than 10 (`x`, `X`, `o`, `b`), a width above 64, a precision of a " &
+    "string, a float or any value that is not an integer or a string " &
+    "(`formatInt`'s digit loop and `formatFloat`'s decimal conversion are " &
+    "not walked: the loop outruns the unwind bound). A radix-10 integer " &
+    "specifier (width, alignment, fill, sign, zero pad) and a string's " &
+    "width and alignment are exact (PRC-STRLIB-d)", nrTheory),
+  neverFacet("strformat.alignString/nonAscii",
+    "`alignString` pads a string by its rune count, which is its byte " &
+    "length where every byte is ASCII; a byte above 0x7f makes the count " &
+    "UTF-8 grouping over an unknown byte stream (ADR-0017), so the path " &
+    "through one is tainted (a fresh count), never read",
+    nrTheory, seZ3StringIncomplete),
   walked("strformat.alignString",
     "strformat.nim:339: `result = s` for a zero `minimumWidth` (the empty " &
     "specifier); otherwise `validateUtf8` / `runeLen` over the string and " &

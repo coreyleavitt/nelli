@@ -10817,6 +10817,148 @@ proc parseToStr(opnd, n: NimNode; preamble: var seq[IRStmt];
     "`$` of a " & $ty.kind & " (feUnsupportedOp)")
   mkStrLit("")
 
+const fmtWidthCap = 64
+  ## The widest `minimumWidth` the format specifier lowering models: the pad
+  ## is a prefix of a literal of that many fill bytes.
+
+proc fmtRepeat(fill: char; w: int; k: IRExpr): IRExpr =
+  ## `repeat(fill, k)` of a count `0 <= k <= w`, and "" of a count below 0
+  ## (a clamped prefix of `w` fill bytes). RFC-0016 PRC-STRLIB-d (W-41d).
+  if w <= 0: return mkStrLit("")
+  mkStrOp(iekStrSubstr, "substr",
+          @[mkStrLit(repeat($fill, w)), mkIntLit(0),
+            mkBinop(bSub, k, mkIntLit(1))])
+
+proc fmtPadded(body: IRExpr; toFill: IRExpr; w: int; align, fill: char;
+               intDefault: bool; preamble: var seq[IRStmt]): IRExpr =
+  ## `body` with `toFill` (`w` minus its width) fill bytes added, as
+  ## strformat's `formatInt` tail (`intDefault`: right-aligned unless `<` or
+  ## `^`, the latter raising `RangeDefect` when `toFill` is negative) or its
+  ## `alignString` (left-aligned unless `>` or `^`) lays them.
+  if align == '<' or (align == '\0' and not intDefault):
+    mkStrOp(iekStrConcat, "&", @[body, fmtRepeat(fill, w, toFill)])
+  elif align == '^':
+    if intDefault:
+      preamble.add mkIf(@[mkBranch(mkBinop(bLt, toFill, mkIntLit(0)),
+                                   mkRaise("RangeDefect", nil))])
+    let half = mkBinop(bDiv, toFill, mkIntLit(2))
+    mkStrOp(iekStrConcat, "&",
+      @[mkStrOp(iekStrConcat, "&", @[fmtRepeat(fill, w, half), body]),
+        fmtRepeat(fill, w, mkBinop(bSub, toFill, half))])
+  else:
+    mkStrOp(iekStrConcat, "&", @[fmtRepeat(fill, w, toFill), body])
+
+proc parseFormatValue(n: NimNode; recvName: string;
+                      preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-STRLIB-d (W-41d). `formatValue(result, v, "<spec>")`, what
+  ## `fmt"{v:<spec>}"` and `&"..."` expand to, of an integer or a string `v`
+  ## and a literal specifier: Nim's own `parseStandardFormatSpecifier` reads
+  ## the specifier here, and the text is built from the operations the walker
+  ## has, not walked from `formatInt` (its digit loop outruns the unwind
+  ## bound). nil when the call is not this shape (the empty specifier is
+  ## `$v`, walked as before); a specifier it does not lower declines by the
+  ## `strformat.formatValue/specifier` facet.
+  let specLit = n[3]
+  if specLit.kind notin {nnkStrLit, nnkRStrLit, nnkTripleStrLit} or
+     specLit.strVal.len == 0:
+    return nil
+  let strTy = IRType(kind: itString)
+  proc decline(why: string): IRStmt =
+    ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, facetNote("strformat.formatValue/specifier") & ": " & why &
+              " (feUnsupportedOp)"),
+      "formatValue specifier (feUnsupportedOp)")
+  var spec: StandardFormatSpecifier
+  try:
+    spec = parseStandardFormatSpecifier(specLit.strVal)
+  except ValueError:
+    return decline("`" & specLit.strVal & "` is not a standard specifier")
+  let w = spec.minimumWidth
+  if w > fmtWidthCap:
+    return decline("a width above " & $fmtWidthCap)
+  let opnd = n[2]
+  let tk = opnd.typeKind
+  let cls = classifyType(opnd).ty
+  if cls.kind == itString and tk == ntyString:
+    # strformat.nim:595 `formatValue` of a string: `alignString` of the value
+    if spec.typ notin {'s', '\0'}:
+      return decline("type `" & $spec.typ & "` of a string")
+    if spec.precision != -1:
+      return decline("a precision of a string")
+    let sv = freshSynth(ctx, "fmtStr")
+    preamble.add mkLet(sv, strTy, parseExpr(opnd, preamble, ctx))
+    if w == 0:
+      return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
+                                        @[mkVar(recvName), mkVar(sv)]))
+    # `alignString` pads by RUNES; the byte length is the rune count where
+    # every byte is ASCII, and a path where one is not is tainted
+    # (`iekStrLen` of strOp "runeLen", RFC-0016 PRC-STRLIB-d). A fill count
+    # of 0 or less leaves the value (every pad is "" then).
+    let toFill = mkBinop(bSub, mkIntLit(w),
+                         mkStrOp(iekStrLen, "runeLen", @[mkVar(sv)]))
+    let res = freshSynth(ctx, "fmtAligned")
+    preamble.add mkLet(res, strTy,
+      fmtPadded(mkVar(sv), toFill, w, spec.align, spec.fill, false, preamble))
+    return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
+                                      @[mkVar(recvName), mkVar(res)]))
+  if cls.kind == itInt and tk in {ntyInt, ntyInt8, ntyInt16, ntyInt32,
+                                  ntyInt64, ntyUInt, ntyUInt8, ntyUInt16,
+                                  ntyUInt32, ntyUInt64} and
+     not isRuneTyped(opnd):
+    # strformat.nim:427 `formatInt` of radix 10: `$n` and the layout
+    if spec.typ notin {'d', '\0'}:
+      return decline("type `" & $spec.typ & "` of an integer (not radix 10)")
+    let signed = tk in {ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64}
+    let v = freshSynth(ctx, "fmtInt")
+    preamble.add mkLet(v, cls, parseExpr(opnd, preamble, ctx))
+    let txt = freshSynth(ctx, "fmtDec")
+    preamble.add mkLet(txt, strTy, mkStrOp(iekIntToStr, "$", @[mkVar(v)]))
+    let r = freshSynth(ctx, "fmtLaid")
+    proc laid(negative: bool): IRStmt =
+      ## `result` of `formatInt` before its alignment, for a sign known here
+      var stmts: seq[IRStmt]
+      let digits = freshSynth(ctx, "fmtDigits")
+      let txtLen = mkStrOp(iekStrLen, "len", @[mkVar(txt)])
+      var dLen: IRExpr = txtLen
+      if negative:
+        stmts.add mkLet(digits, strTy,
+                        mkStrOp(iekStrSubstr, "substr",
+                                @[mkVar(txt), mkIntLit(1)]))
+        dLen = mkBinop(bSub, txtLen, mkIntLit(1))
+      else:
+        stmts.add mkLet(digits, strTy, mkVar(txt))
+      let hasSign = negative or spec.sign != '-'
+      let prefix =
+        if negative: "-"
+        elif spec.sign != '-': $spec.sign
+        else: ""
+      var body: IRExpr = mkVar(digits)
+      if spec.padWithZero and w > 0:
+        let fillN = mkBinop(bSub, mkBinop(bSub, mkIntLit(w), dLen),
+                            mkIntLit(if hasSign: 1 else: 0))
+        body = mkStrOp(iekStrConcat, "&", @[fmtRepeat('0', w, fillN), body])
+      stmts.add mkLet(r, strTy,
+                      mkStrOp(iekStrConcat, "&", @[mkStrLit(prefix), body]))
+      mkBlock(stmts)
+    if signed:
+      preamble.add mkIf(
+        @[mkBranch(mkBinop(bLt, mkVar(v), mkIntLit(0)), laid(true))],
+        laid(false))
+    else:
+      preamble.add laid(false)
+    var res: IRExpr = mkVar(r)
+    if w > 0:
+      let toFill = mkBinop(bSub, mkIntLit(w),
+                           mkStrOp(iekStrLen, "len", @[mkVar(r)]))
+      let aligned = freshSynth(ctx, "fmtAligned")
+      let align = if spec.align == '\0': '>' else: spec.align
+      preamble.add mkLet(aligned, strTy,
+        fmtPadded(mkVar(r), toFill, w, align, spec.fill, true, preamble))
+      res = mkVar(aligned)
+    return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
+                                      @[mkVar(recvName), res]))
+  decline("a value of type `" & opnd.getTypeInst.repr & "`")
+
 proc isPlainValueType(t: IRType): bool =
   ## RFC-0005 S8cb. A value of `t` holds no object and no pointer, so no user
   ## lifetime hook runs on a copy of it.
@@ -27541,6 +27683,10 @@ proc parseStmtInner(n: NimNode,
              recvCls.ty.kind == itString and n.len == 3 and
              addQuotedArgType(n[2]).len > 0:
             return parseAddQuoted(n, recvName, preamble, ctx)
+          if calleeName == "formatValue" and isStdlibDecl(calleeSym) and
+             recvCls.ty.kind == itString and n.len == 4:
+            let fvStmt = parseFormatValue(n, recvName, preamble, ctx)
+            if fvStmt != nil: return fvStmt
           if calleeName == "addInt" and isStdlibDecl(calleeSym) and
              recvCls.ty.kind == itString and n.len == 3 and
              n[2].typeKind in {ntyInt, ntyInt8, ntyInt16, ntyInt32,

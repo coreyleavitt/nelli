@@ -488,11 +488,12 @@ pins = ["tsymex_0016_strlit_view_f", "tsymex_0016_strlit_view_g"]
 id = "SND-17h"
 table = "5.2c"
 title = "An owned string of a seq element declines after a literal is stored to another string of the same element"
-state = "open"
-note = "found by SND-17g, no array or cap involved: `var ss = newSeq[B](1); ss[0].b = $k & \"x\"; ss[0].a = \"abc\"; fW(ss[0].b[0])` (B an object of two strings; also a tuple, and an array element of a seq) is `sxUnknown` (\"may be a literal's\") though `ss[0].b` is owned natively, while the literal stored first (`ss[0].a = \"abc\"` then `ss[0].b = ..`) is exact. A decline, never a wrong verdict. Pinned `x_after` in `tsymex_0016_strlit_view_g`; the owned-then-literal order loses the owned leaf's `seqOwn` term somewhere in `locSet`'s element store"
+state = "closed"
+note = "walker 567: the read of a seq element that holds strings (`isIndex`, a tree element) used `seqElemAt`, which drops each string's ownership, so a field store that rebuilt the element from that read (`ss[0].b = \"lit\"`) recorded its other owned strings as not owned (`seqOwnStore`). It uses `seqElemOwned` now, so a store updates only the leaf it writes. Exact: owned then literal and the reverse, three fields, a tuple, `seq[array[4, string]]`, symbolic indices; a literal still declines. Moved pin: `x_after` in `tsymex_0016_strlit_view_g`"
 source = "SND-17g"
 cells = []
-pins = ["tsymex_0016_strlit_view_g"]
+evidence = "native (c and cpp, ORC): an owned string written through a `var char` or `addr` actual is fine, a literal's buffer is rc 139. Before (walker 561): `ss[0].a = $k; ss[0].b = \"lit\"; fW(ss[0].a[0])` declined `feUnsupportedOp` (\"may be a literal's\"); after: exact, each `pinFind`ed against the compiled run (c and cpp)"
+pins = ["tsymex_0016_strlit_view_g", "tsymex_0016_strlit_view_h"]
 
 [[row]]
 id = "PRC-01"

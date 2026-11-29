@@ -1156,7 +1156,7 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
           # its declared range, a case object's discriminator in its
           # domain. Not the `[0, 1024]` bound of an INPUT seq (`allocateSym`):
           # an element the body stored may hold a longer seq.
-          indexed = seqElemAt(arrSV, idxZi)
+          indexed = seqElemOwned(arrSV, idxZi)   ## RFC-0016 SND-17h: keep the leaves' ownership
           rangeConds = svCellWf(indexed, arrSV.seqElemTy, true, bounded = false)
           var newEnv = cp.env
           newEnv[stmt.ixRetName] = indexed

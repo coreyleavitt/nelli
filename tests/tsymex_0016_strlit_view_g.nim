@@ -91,9 +91,8 @@ type
     names: array[1100, string]
     n: int
 proc o_own(k: int) = (var ss = newSeq[Over](1); ss[0].names[0] = $k & "bc"; fW(ss[0].names[0][0]); hitIf(ss[0].names[0][0]))
-# found: an owned store, then a literal stored to another string of the same
-# seq element (`seqOwn` after `locSet`), declines though the read is owned (no
-# array or cap involved: a two-string object does the same). Pinned, SND-17h
+# an owned store, then a literal stored to another string of the same seq
+# element: exact since SND-17h (was a decline: the element read dropped ownership)
 proc x_after(k: int) = (var ss = newSeq[Big](1); ss[0].names[69] = $k & "bc"; ss[0].names[0] = "abc"; fW(ss[0].names[69][0]); hitIf(ss[0].names[69][0]))
 proc x_before(k: int) = (var ss = newSeq[Big](1); ss[0].names[0] = "abc"; ss[0].names[69] = $k & "bc"; fW(ss[0].names[69][0]); hitIf(ss[0].names[69][0]))
 proc a_own(k: int) = (var ss = newSeq[array[70, string]](1); ss[0][69] = $k & "bc"; fW(ss[0][69][0]); hitIf(ss[0][69][0]))
@@ -117,5 +116,5 @@ suite "SND-STRLIT-G array field of more than 64 strings in a seq element":
     pinDecline(a_lit, strCell, feUnsupportedOp, needle = why)
   test "more than ownLeafCap strings in an element declines by name":
     pinDecline(o_own, strCell, feUnsupportedOp, needle = why)
-  test "an owned store then a literal sibling declines (SND-17h)":
-    pinDecline(x_after, strCell, feUnsupportedOp, needle = why)
+  test "an owned store then a literal sibling is exact (SND-17h)":
+    check pinFind(x_after, tLabel("hit")).status == sxSat

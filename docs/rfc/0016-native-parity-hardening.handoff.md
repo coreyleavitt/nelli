@@ -3425,3 +3425,12 @@ FIX-R deleted the `local/redefine` never row, which left `redefine` with no row 
 - Found, not changed (SND-17h, pinned `x_after`): an owned store to one string of a seq element followed by a literal stored to another string of the same element declines, with no array or cap involved (a two-string object does it too, and `seq[array[4, string]]`); the reverse order is exact. Never a wrong verdict.
 - Moved pins: none (`strlit_view_f` pinned neither shape; its row note named both as declines and is updated).
 - Tests: `tests/tsymex_0016_strlit_view_g.nim` (registered), walker pin 561 in `CR2_cachekey`, floor in the new file, lineage comment in `canonicalize.nim`. SND-17g closed, SND-17h opened, `check-worklist.sh write` run.
+
+### 2026-11-29 SND-STRLIT-H (SND-17h) on `wip/w5-strlith` (walker 567)
+- Native (c and cpp, ORC), as SND-STRLIT-C to -G: a `var char` or `addr` actual written through into a string on a literal's buffer is rc 139, owned is fine.
+- Before (walker 561, `symexFind`, c): an owned string stored to one string of a seq element, then a literal stored to another string of the same element, then `fW(ss[0].a[0])` was `sxUnknown` ("may be a literal's"). Object of two and of three strings, a tuple, `seq[array[4, string]]` and a symbolic index all did it; the reverse order and a store to a different element were exact.
+- Cause: `ss[0].b = "lit"` rebuilds the element from a read of it, and the tree-element read in `walkIsIndex` used `seqElemAt`, which carries no ownership, so every untouched string came back unknown. `seqOwnStore` then recorded `a` as not owned (the first store was fine: it kept the all-owned fast path). The reverse order only worked because the owned store came last. `locGet`/`locSet` already used `seqElemOwned`.
+- Fix: the tree-element read uses `seqElemOwned` (runtime.nim), so a store updates only the leaf it writes and the others keep their ownership. No change to `seqOwnStore`.
+- After: exact, each `pinFind`ed (c and cpp): owned then literal and the reverse, three fields (read first, middle, last), a tuple, `seq[array[4, string]]`, `addr`, symbolic and mixed indices. Declined by name: a literal read on each shape, a literal overwritten by an owned then literal, a symbolic-index literal store.
+- Moved pin: `x_after` in `tsymex_0016_strlit_view_g` (decline to exact).
+- Tests: `tests/tsymex_0016_strlit_view_h.nim` (registered), walker pin 567 in `CR2_cachekey`, floor in the new file, lineage comment in `canonicalize.nim`. SND-17h closed, `check-worklist.sh write` run.

@@ -2125,7 +2125,15 @@ const renderAsChoicesVersion* = "12"
 ##   per element). Verdicts change from `sxUnknown` ("may be a literal's") to
 ##   exact. No key bytes change.
 
-const symexWalkerVersion* = "561"
+## - RFC-0016 SND-STRLIT-H (561->567): a read of a seq element that holds
+##   strings (`isIndex` of a tree element) keeps each string's ownership
+##   (`seqElemOwned`, was `seqElemAt`), so a field store that rebuilds the
+##   element from that read (`ss[0].b = "lit"`) no longer records its other
+##   owned strings as not owned. An owned store then a literal store to
+##   another string of the same element goes from `sxUnknown` ("may be a
+##   literal's") to exact. No key bytes change.
+
+const symexWalkerVersion* = "567"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

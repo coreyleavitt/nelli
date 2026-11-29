@@ -1617,7 +1617,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 SND-STRLIT-F (559->560): an element of an `array[N, string]`.
     ## RFC-0016 SND-STRLIT-G (560->561): an array of arrays of strings behind
     ## a ref, an array field of up to 1024 strings in a seq element.
-    check symexWalkerVersion == "561"
+    ## RFC-0016 SND-STRLIT-H (561->567): an owned string of a seq element
+    ## keeps its ownership across a literal store to a sibling string.
+    check symexWalkerVersion == "567"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

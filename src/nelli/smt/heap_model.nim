@@ -1081,6 +1081,7 @@ proc svWithParts*(proto: SymVal; ty: IRType; parts: seq[SymVal]): SymVal =
         var fs = newSeq[SymVal](arm.fieldTypes.len)
         for j in 0 ..< fs.len: fs[j] = next()
         result.mvAxes[xi].armFields[arm.tagOrdinal] = fs
+    result.mvImage = @[]   # RFC-0016 PRC-NESTVAR-f: rebuilt from slots alone
   else: discard
 
 proc heapLeafSuffixes*(ty: IRType): seq[string] =
@@ -3914,6 +3915,18 @@ proc iteFolded*[T: Z3Term](cond: Z3Bool; t, e: T): T =
 
 proc unionImageGate*(ty: IRType): Option[vl.VariantLayout]
 
+proc multiImageGate*(ty: IRType): Option[vl.MultiLayout]
+  ## RFC-0016 PRC-NESTVAR-f (W-71f) fwd-decls: the byte image of a nested
+  ## layout, its gate, and its construction from the axes' slots.
+
+proc multiTopAxis*(ty: IRType): int
+
+proc multiZeroImage*(lay: vl.MultiLayout): seq[Z3BitVec[64]]
+
+proc multiAxisImage*(lay: vl.MultiLayout; ty: IRType; axes: seq[VariantAxisSym];
+                     ax: int; base: seq[Z3BitVec[64]]):
+    Option[seq[Z3BitVec[64]]]
+
 proc activeMemberTracked*(ty: IRType): bool
 
 proc unionCellCount*(lay: vl.VariantLayout): int
@@ -4309,10 +4322,22 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
         discName: ax.discName, disc: discBoxed,
         armFields: armFields, armFieldNames: armNames,
         parentAxis: ax.parentAxis, parentTags: ax.parentTags)
-    SymVal(kind: svMultiVariant, mvObjectName: ty.mvObjectName,
-           mvAxes: axisSyms,
-           mvPlainFields: plainFields,
-           mvPlainFieldNames: ty.mvPlainFieldNames)
+    var mvSv = SymVal(kind: svMultiVariant, mvObjectName: ty.mvObjectName,
+                      mvAxes: axisSyms,
+                      mvPlainFields: plainFields,
+                      mvPlainFieldNames: ty.mvPlainFieldNames)
+    # RFC-0016 PRC-NESTVAR-f (W-71f): a free object's bytes no active field
+    # covers are free (fresh cells, none indeterminate); the active chain's
+    # fields and nested discriminators are its slots' bytes.
+    let mvGate = multiImageGate(ty)
+    if mvGate.isSome:
+      let n = vl.multiCellCount(mvGate.get)
+      var fill: seq[Z3BitVec[64]]
+      for i in 0 ..< n: fill.add mkBitVecVar[64](baseName & ".@bytes" & $i)
+      for i in 0 ..< n: fill.add mkBitVec[64](0'i64)
+      let img = multiAxisImage(mvGate.get, ty, axisSyms, multiTopAxis(ty), fill)
+      if img.isSome: mvSv.mvImage = img.get
+    mvSv
   of itInt:
     # Round-6 B5 (ADR-0028 Leg 1, chained composition): position 0 marks a
     # bare (non-tuple) scan-offset return — allocate svInt directly rather
@@ -4909,6 +4934,72 @@ proc variantImage(lay: vl.VariantLayout; disc: SymVal;
     for i in 0 ..< result.len:
       result[i] = iteFolded(sel, ai.get[i], result[i])
 
+proc multiImageGate*(ty: IRType): Option[vl.MultiLayout] =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f). The layout a multi-variant of `ty`
+  ## carries its byte image under: as `unionImageGate`, a c-backend program
+  ## some region of which reads fields unchecked, a type without lifetime
+  ## hooks, and a layout derived (`multiVariantLayout`, under the pragma the
+  ## type carries). An `else` arm is not modelled (its key is no ordinal the
+  ## image selects by): no image.
+  if ty == nil or ty.kind != itMultiVariant: return
+  if not unionImageAt() or buildSemantics.backend != beC: return
+  if ty.mvNoCopyMem: return
+  for ax in ty.mvAxes:
+    for arm in ax.arms:
+      if arm.tagOrdinal < 0 or arm.isElse: return
+  let lay = vl.multiVariantLayout(ty)
+  if lay.ok: some(lay) else: none(vl.MultiLayout)
+
+proc multiTopAxis*(ty: IRType): int =
+  ## The axis no branch of another holds (the layout derives exactly one).
+  for i, ax in ty.mvAxes:
+    if ax.parentTags.len == 0: return i
+  -1
+
+proc multiZeroImage*(lay: vl.MultiLayout): seq[Z3BitVec[64]] =
+  ## Every byte the zero of the object's initialisation, none indeterminate.
+  for _ in 0 ..< 2 * vl.multiCellCount(lay): result.add mkBitVec[64](0'i64)
+
+proc multiAxisImage*(lay: vl.MultiLayout; ty: IRType; axes: seq[VariantAxisSym];
+                     ax: int; base: seq[Z3BitVec[64]]):
+    Option[seq[Z3BitVec[64]]] =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f). `base` with the bytes of axis `ax`'s
+  ## active arm laid over it, whichever arm the discriminator selects: that
+  ## arm's fields at their places, then, for a `case` part nested under it,
+  ## the nested discriminator's bytes and the same for that axis. `none` when
+  ## a slot's bytes are not derived. A nested axis under a branch the parent
+  ## does not select is applied under that selection only, so an inactive
+  ## chain's bytes stay `base`'s.
+  var res = base
+  for arm in ty.mvAxes[ax].arms:
+    let tag = arm.tagOrdinal
+    if not lay.arms[ax].hasKey(tag) or not axes[ax].armFields.hasKey(tag):
+      return
+    let places = lay.arms[ax][tag]
+    let slots = axes[ax].armFields[tag]
+    if places.len != slots.len: return
+    var img = base
+    for j, p in places:
+      let b = placeBits(slots[j], p)
+      if b.isNone: return
+      img = imgWrite(img, p.off - lay.unionOff, p.size, b.get)
+    for nj in 0 ..< ty.mvAxes.len:
+      if nj == ax or ty.mvAxes[nj].parentTags.len == 0 or
+         ty.mvAxes[nj].parentAxis != ax or
+         tag notin ty.mvAxes[nj].parentTags:
+        continue
+      let dp = lay.discs[nj]
+      let b = placeBits(axes[nj].disc[], dp)
+      if b.isNone: return
+      img = imgWrite(img, dp.off - lay.unionOff, dp.size, b.get)
+      let sub = multiAxisImage(lay, ty, axes, nj, img)
+      if sub.isNone: return
+      img = sub.get
+    let sel = variantDiscEq(axes[ax].disc[], int64(tag))
+    for i in 0 ..< res.len:
+      res[i] = iteFolded(sel, img[i], res[i])
+  some(res)
+
 proc bsRawNum*(ctx: Z3Context; n: int; v: string): Z3AnyAst =
   ## The `n`-bit numeral `v` (decimal).
   let srt = ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(n))
@@ -5087,9 +5178,12 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
                                 armFields: armFields, armFieldNames: armNames,
                                 parentAxis: ax.parentAxis,
                                 parentTags: ax.parentTags)
-      return SymVal(kind: svMultiVariant, mvObjectName: t.mvObjectName,
-                    mvAxes: axes, mvPlainFields: plainFields,
-                    mvPlainFieldNames: t.mvPlainFieldNames)
+      var zsv = SymVal(kind: svMultiVariant, mvObjectName: t.mvObjectName,
+                       mvAxes: axes, mvPlainFields: plainFields,
+                       mvPlainFieldNames: t.mvPlainFieldNames)
+      let zgate = multiImageGate(t)   # RFC-0016 PRC-NESTVAR-f: all zero
+      if zgate.isSome: zsv.mvImage = multiZeroImage(zgate.get)
+      return zsv
     if t.kind == itVariant and variantZeroTotal(t):
       let discBoxed = new(SymVal)
       discBoxed[] = defaultZero(t.vDiscTy, baseName & "." & t.vDiscName)

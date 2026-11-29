@@ -931,7 +931,9 @@ proc emitIRType*(t: IRType): NimNode =
       prefix(axesLit, "@"),
       prefix(plainNamesLit, "@"),
       prefix(plainTypesLit, "@"),
-      newLit(t.mvNominalId))   # RFC-0005 S8l: keys the `Ref_<id>` sort
+      newLit(t.mvNominalId),   # RFC-0005 S8l: keys the `Ref_<id>` sort
+      newLit(t.mvLayoutPragma),   # RFC-0016 PRC-NESTVAR-f
+      noCopyMemExpr(t))
 
 proc emitBranch(br: IRBranch): NimNode =
   newCall(bindSym"mkBranch", emitExpr(br.cond), emitStmt(br.body))
@@ -17061,7 +17063,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         let synth = freshSynth(ctx, "vf")
         let recvIR = liftIndexContainer(objIR, lhsCls.ty, preamble, ctx)  # WF-1, as above
         preamble.add mkVariantFieldStmt(
-          synth, recvIR, fieldName, fieldTy, matchingTags, siteLoc(n))
+          synth, recvIR, fieldName, fieldTy, matchingTags, siteLoc(n),
+          variantTy = lhsCls.ty)   # RFC-0016 PRC-NESTVAR-f (W-71f)
         mkVar(synth)
     else:
       # v65 (§0 clause (b)): `.field` on an unclassified/unmodeled type —
@@ -24121,7 +24124,8 @@ proc valueFieldWrite(lhs: NimNode, newVal: IRExpr,
       mkTupleLit(elems, step.recvTy)
     else:
       mkVariantFieldSet(recvIR, step.name, step.tags, newVal,
-                        (if step.recvTy.kind == itVariant: step.recvTy
+                        (if step.recvTy.kind in {itVariant, itMultiVariant}:
+                           step.recvTy   # RFC-0016 PRC-NESTVAR-f (W-71f)
                          else: nil))
   var operand: NimNode
   var fieldName: string

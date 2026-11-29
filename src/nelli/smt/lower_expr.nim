@@ -628,6 +628,12 @@ proc unwrittenImage*(lay: vl.VariantLayout): seq[Z3BitVec[64]] =
   for _ in 0 ..< unionCellCount(lay): result.add mkBitVec[64](0'i64)
   for _ in 0 ..< unionCellCount(lay): result.add mkBitVec[64](-1'i64)
 
+proc multiUnwrittenImage*(lay: vl.MultiLayout): seq[Z3BitVec[64]] =
+  ## `unwrittenImage` of a nested layout: every byte indeterminate.
+  let n = vl.multiCellCount(lay)
+  for _ in 0 ..< n: result.add mkBitVec[64](0'i64)
+  for _ in 0 ..< n: result.add mkBitVec[64](-1'i64)
+
 proc samePlace*(f, w: vl.Place): bool =
   f.off == w.off and f.size == w.size and f.kind == w.kind and
     f.ty.kind == w.ty.kind and (f.kind == vl.pkBool or f.ty == w.ty)
@@ -2124,6 +2130,9 @@ proc freshRetSym*(ty: IRType, name: string, pcOut: var seq[Z3Bool],
     let half = result.vImage.len div 2
     for i in 0 ..< half:
       result.vImage[half + i] = mkBitVecVar[64](name & ".@mask" & $i)
+  # RFC-0016 PRC-NESTVAR-f: a returned nested layout carries no image (its
+  # bytes are the callee's to say, and `retBindEq` binds slots only).
+  if result.kind == svMultiVariant: result.mvImage = @[]
 
 proc coerceIntLit*(proto: SymVal, ival: int64): SymVal =
   ## Build a SymVal representing literal `ival` at `proto`'s
@@ -4665,8 +4674,17 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
     axes.add VariantAxisSym(discName: ax.discName, disc: discBoxed,
                             armFields: armFields, armFieldNames: armNames,
                             parentAxis: ax.parentAxis, parentTags: ax.parentTags)
-  SymVal(kind: svMultiVariant, mvObjectName: ty.mvObjectName, mvAxes: axes,
-         mvPlainFields: plainFields, mvPlainFieldNames: ty.mvPlainFieldNames)
+  result = SymVal(kind: svMultiVariant, mvObjectName: ty.mvObjectName,
+                  mvAxes: axes, mvPlainFields: plainFields,
+                  mvPlainFieldNames: ty.mvPlainFieldNames)
+  # RFC-0016 PRC-NESTVAR-f (W-71f): the top union's bytes are the active
+  # chain's fields and nested discriminators over bytes no write reached
+  # (indeterminate: the constructor does not zero what it names whole).
+  let gate = multiImageGate(ty)
+  if gate.isSome:
+    let img = multiAxisImage(gate.get, ty, axes, multiTopAxis(ty),
+                             multiUnwrittenImage(gate.get))
+    if img.isSome: result.mvImage = img.get
 
 proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =
   ## RFC-0005 S8s. `v.f = x` on a value variant or multi-variant: `v`'s new
@@ -4751,7 +4769,26 @@ proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =
         if ix < 0: continue
         if newVal.isNone: newVal = some(replaced(ax.armFields[tag][ix]))
         result.mvAxes[ai].armFields[tag][ix] = newVal.get
-      if newVal.isSome: return
+      if newVal.isSome:
+        # RFC-0016 PRC-NESTVAR-f (W-71f): an in-arm write is into the top
+        # union's bytes. No other field of the active chain overlaps it (the
+        # arms of one chain are disjoint), and the other arms' slots are
+        # not read while the discriminators say so (a read of one is the
+        # image's bytes); a place not derived leaves no image.
+        if result.mvImage.len > 0:
+          var lay: vl.MultiLayout
+          var tp: Option[vl.Place]
+          if e.vfsVariantTy != nil and e.vfsVariantTy.kind == itMultiVariant:
+            lay = vl.multiVariantLayout(e.vfsVariantTy)
+            tp = vl.multiAccessPlace(lay, ai, e.vfsTags, e.vfsFieldName)
+          let bits = if lay.ok and tp.isSome: placeBits(newVal.get, tp.get)
+                     else: none(Z3BitVec[64])
+          if bits.isNone:
+            result.mvImage = @[]   # no image: a later out-of-arm read declines
+          else:
+            result.mvImage = imgWrite(result.mvImage, tp.get.off - lay.unionOff,
+                                      tp.get.size, bits.get)
+        return
   else:
     discard
   # The receiver is not a variant (its construction already declined and

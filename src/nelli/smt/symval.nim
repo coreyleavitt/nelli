@@ -366,6 +366,13 @@ type
       mvAxes*:            seq[VariantAxisSym]
       mvPlainFields*:     seq[SymVal]
       mvPlainFieldNames*: seq[string]
+      mvImage*:           seq[Z3BitVec[64]]
+        ## RFC-0016 PRC-NESTVAR-f (W-71f). `vImage` of a nested layout (c,
+        ## `--fieldChecks:off` only): the top union's bytes from
+        ## `MultiLayout.unionOff`, n data cells then n indeterminate-byte
+        ## mask cells; empty = none. Kept coherent by construction, a
+        ## free parameter, an in-arm field write, and DROPPED wherever a
+        ## value is rebuilt from its slots alone.
     of svUninterpRef:
       ## Phase 15 Z3b. Opaque reference: an uninterpreted-sort Z3 ast plus
       ## diagnostic names. Fields are not modelled; produced by cluster E.
@@ -854,6 +861,10 @@ proc sameSymVal*(a, b: SymVal): bool =
         if not b.mvAxes[xi].armFields.hasKey(tag) or
            not allSame(fs, b.mvAxes[xi].armFields[tag]):
           return false
+    # RFC-0016 PRC-NESTVAR-f: the byte image is part of the value.
+    if a.mvImage.len != b.mvImage.len: return false
+    for i in 0 ..< a.mvImage.len:
+      if not same(a.mvImage[i], b.mvImage[i]): return false
     true
 
 

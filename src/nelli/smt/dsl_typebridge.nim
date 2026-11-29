@@ -1191,7 +1191,21 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
         axes = axes,
         plainFieldNames = plainFieldNames,
         plainFieldTypes = plainFieldTypes,
-        nominalId = nominalId(nameSym)).keyedBySym(nameSym)   # RFC-0005 S8l
+        nominalId = nominalId(nameSym),                       # RFC-0005 S8l
+        # RFC-0016 PRC-NESTVAR-f (W-71f): as the single `case`'s, over every
+        # axis's discriminator and arm fields.
+        layoutPragma = block:
+          var ns = plainFieldNames
+          var ts = plainFieldTypes
+          for ax in axes:
+            ns.add ax.discName
+            ts.add ax.discTy
+            for arm in ax.arms:
+              ns.add arm.fieldNames
+              ts.add arm.fieldTypes
+          let mis = fieldSizeMismatchOf(recList, ns, ts)
+          if mis.len > 0: mis else: layoutPragmaOf(nameSym, recList)
+        ).keyedBySym(nameSym)
   # ---- Phase-4 plain-record path: only plain fields --------------
   var fields: seq[IRType]
   var names: seq[string]

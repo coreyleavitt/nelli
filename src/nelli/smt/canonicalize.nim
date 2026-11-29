@@ -2199,7 +2199,18 @@ const renderAsChoicesVersion* = "12"
 ##   `str.from_int` (two renders in one equality ended `sxUnknown`). Verdicts
 ##   change: those that declined or ended undecided are decided.
 
-const symexWalkerVersion* = "569"
+## - RFC-0016 PRC-NESTVAR-f (569->576, renumbered at landing): the byte image of
+##   a nested `case` layout, W-71f slice A. A multi-variant carries the C
+##   layout pragma and no-copy-mem flags a single `case` does
+##   (`IRType.mvLayoutPragma`/`mvNoCopyMem`; the latter is in `==` and, only
+##   when set, in the canonical key). On the c backend with `fieldChecks:off`
+##   and a derived layout, a value carries the top union's bytes
+##   (`SymVal.mvImage`): built by construction, a free parameter and a zeroed
+##   local, kept by an in-arm field write, dropped wherever a value is rebuilt
+##   from its slots. An out-of-arm READ of a field of it is the image's
+##   bytes. Verdicts change: those reads, `feUnsupportedOp` before, are decided.
+
+const symexWalkerVersion* = "576"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8045,7 +8056,10 @@ proc canonicalize*(t: IRType): string =
                     ";[" & armParts.join(",") & "])"
     "Ty<MVr:" & t.mvObjectName &
       ";plain=[" & plainParts.join(";") & "]" &
-      ";axes=[" & axisParts.join(";") & "]>"
+      ";axes=[" & axisParts.join(";") & "]" &
+      # RFC-0016 PRC-NESTVAR-f: a type with lifetime hooks carries no byte
+      # image (absent for a plain-bits type, so its key does not move).
+      (if t.mvNoCopyMem: ";nocopymem" else: "") & ">"
 
 # ---- Local-name rewriting ---------------------------------------------------
 #

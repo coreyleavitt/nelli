@@ -228,8 +228,8 @@ func accessPlace*(lay: VariantLayout; tags: openArray[int];
 # arm's size covers both. The same C ABI rules as `variantLayout` give every
 # offset; nothing here is hard-coded per shape. Probed on c and cpp alike
 # (`tests/tsymex_0016_prc_nestvar_d.nim`, the walker's offsets set against
-# `addr` of every field of the compiled object). Not yet consumed by the
-# walker: the byte image of a nested layout (W-71e) is the remainder.
+# `addr` of every field of the compiled object). The walker's byte image of a
+# nested layout (`SymVal.mvImage`, W-71f) is read at these places.
 
 type
   MultiLayout* = object
@@ -343,8 +343,27 @@ func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
   res
 
 func multiVariantLayout*(ty: IRType): MultiLayout =
+  ## The layout for the target this build compiles for, under the pragma the
+  ## type carries (`IRType.mvLayoutPragma`: any non-empty one declines).
   multiVariantLayout(ty, buildSemantics.cpu, buildSemantics.endian,
-                     buildSemantics.ptrBits)
+                     buildSemantics.ptrBits,
+                     (if ty != nil and ty.kind == itMultiVariant:
+                        ty.mvLayoutPragma else: ""))
+
+func multiAccessPlace*(lay: MultiLayout; axis: int; tags: openArray[int];
+                       name: string): Option[Place] =
+  ## The place of arm field `name` of axis `axis`, in the first of `tags` that
+  ## declares it.
+  if not lay.ok or axis < 0 or axis >= lay.arms.len: return
+  for t in tags:
+    if lay.arms[axis].hasKey(t):
+      for p in lay.arms[axis][t]:
+        if p.name == name: return some(p)
+
+func multiCellCount*(lay: MultiLayout): int =
+  ## The 64-bit cells of the top union's byte image (`SymVal.mvImage` holds
+  ## this many data cells, then this many mask cells).
+  (lay.size - lay.unionOff + 7) div 8
 
 func multiLayoutPlaces*(lay: MultiLayout): seq[Place] =
   ## Every field once (by name), in the order the layout reports them: the

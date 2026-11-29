@@ -1073,11 +1073,12 @@ cells = []
 id = "PRC-26"
 table = "5.2c"
 title = "`nsc_dead` returns `beSolverUndef`"
-state = "open"
-note = ""
+state = "closed"
+note = "closed 2026-11-29 (walker 590, no semantics change): not reproducible; the label `nsc_dead` exists in no source, test, handoff or git history (`git log --all -S` finds only this row). The three nearest labels, run on c at 14ae08b5, are all decided and none carries `beSolverUndef`: `nc_dead` of `sutNameClash` (`tests/tsymex_rfc0005_s8an_remainder_b.nim:106`) `sxUnsat`; `nc_dead` of `sutCap`, a `newStringOfCap` SUT (`tests/tsymex_rfc0005_s8cl_strings.nim:87`) `sxUnsat`; `ns_dead` of `sutNestedSameFrame` (`tests/s8bs_suts.nim:617`, pinned at `tests/tsymex_rfc0005_s8bs_byvalue.nim:44`) `sxUnsat`. The row is closed on its own evidence line (re-collect the SUT or drop the row): the SUT cannot be re-collected, so there is no cause to find. A real `nsc_dead` that surfaces reopens as a new row."
 source = "batch 10 integrator"
 evidence = "`nsc_dead` is in no test; re-collect the SUT from the batch-10 integrator notes or drop the row."
 cells = []
+pins = ["tsymex_rfc0005_s8an_remainder_b", "tsymex_rfc0005_s8bs_byvalue"]
 
 [[row]]
 id = "PRC-27"

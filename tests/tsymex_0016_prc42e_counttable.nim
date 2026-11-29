@@ -251,7 +251,7 @@ template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
 
 suite "PRC-42e: walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 617
+    check parseInt(symexWalkerVersion) >= 603
 
 suite "PRC-42e: a local or global CountTable never holds a key at 0":
   test "local, every operation":

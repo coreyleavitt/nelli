@@ -2142,7 +2142,7 @@ const renderAsChoicesVersion* = "12"
 ##   `binarySearch(a, key)` over a `seq[string]` is decided; an instantiated
 ##   generic's own formals are no outer reach of its closure. Verdicts change: a `split` or `binarySearch` that declined is decided.
 
-## - RFC-0016 PRC-STRLIB-d (563->569): `fmt`/`&` of an integer or a string with a
+## - RFC-0016 PRC-STRLIB-d (563->564, renumbered from 569 at landing): `fmt`/`&` of an integer or a string with a
 ##   literal format specifier is lowered at parse time from `$n`, `substr` and
 ##   `&` (Nim's own `parseStandardFormatSpecifier` reads it): a radix-10 integer
 ##   width, alignment, fill, sign and zero pad is exact, and a string's width
@@ -2152,7 +2152,7 @@ const renderAsChoicesVersion* = "12"
 ##   `strformat.formatValue/specifier`. Verdicts change: a `fmt` with a
 ##   specifier that ended in the unwind bound is decided.
 
-const symexWalkerVersion* = "569"
+const symexWalkerVersion* = "564"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

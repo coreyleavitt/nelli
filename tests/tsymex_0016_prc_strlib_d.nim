@@ -11,7 +11,7 @@ import ./s8cu_helpers
 
 suite "PRC-STRLIB-d: walker version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 569
+    check parseInt(symexWalkerVersion) >= 564
 
 # ---- fmt of an integer with a format specifier ------------------------------
 proc fiWidth(x: int) =

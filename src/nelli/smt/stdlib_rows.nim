@@ -287,10 +287,22 @@ const explicitRows: seq[StdlibRow] = @[
     "an `Option` of a pointer type (`ref`, `ptr`, `pointer`, `proc`): Nim " &
     "stores `none` as `nil` in a one-field object (`when T is SomePointer`), " &
     "not the `(val, has)` pair a value type's `Option` is, which is walked"),
-  declinedType("tables.OrderedTable",
-    "a stdlib generic object: its hash-table layout is not modelled"),
-  declinedType("tables.CountTable",
-    "a stdlib generic object: its hash-table layout is not modelled"),
+  # RFC-0016 PRC-42b. Both are the `itTable` map the `Table` model is, with
+  # a flavor (`TabFlavor`): lookup, store, `del`, `len`, `hasKey` and a
+  # `for` over the keys are the Table's; insertion order is not modelled (a
+  # `for` over two or more entries is replay-gated, as a Table's hash order).
+  (key: "tables.OrderedTable", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
+    {ssType},
+    "`OrderedTable[K, V]` is the `Table` map (`itTable`, flavor " &
+    "`tfOrdered`); insertion order (iteration, `$`, `==`) is not modelled",
+    elsewhere = some(feUnsupportedParamType))),
+  (key: "tables.CountTable", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
+    {ssType},
+    "`CountTable[K]` is `Table[K, int]` (flavor `tfCount`) holding only " &
+    "non-zero counts: `t[k]` of an absent key is 0, `inc` and `t[k] = v` " &
+    "store, or remove at 0; `largest`, `smallest` (slot-order tie-break), " &
+    "`sort`, `merge`, `$` and `==` are not modelled",
+    elsewhere = some(feUnsupportedParamType))),
   declinedType("deques.Deque",
     "a stdlib generic object: its ring buffer is not modelled"),
 

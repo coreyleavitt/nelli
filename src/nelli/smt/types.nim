@@ -64,6 +64,15 @@ type
     of moFieldDefault: zero*: ZeroModel
 
 type
+  TabFlavor* = enum
+    ## RFC-0016 PRC-42b. Which stdlib table an `itTable` is. All three are
+    ## the same key -> value map; the flavor changes only what a lookup of a
+    ## missing key does (`CountTable`: 0, no `KeyError`), and which part of
+    ## the surface is modelled (insertion order is not).
+    tfPlain    ## `Table[K, V]`
+    tfOrdered  ## `OrderedTable[K, V]`
+    tfCount    ## `CountTable[K]`: `Table[K, int]`, absent is 0
+
   IRBinop* = enum
     bAdd, bSub, bMul, bDiv, bMod
     bAnd, bOr, bXor              ## bool×bool→bool, or bitwise on integers —
@@ -457,6 +466,7 @@ type
     of itTable:
       tabKeyTy*: IRType
       tabValTy*: IRType
+      tabFlavor*: TabFlavor   ## RFC-0016 PRC-42b (default `tfPlain`)
     of itSet:
       setElemTy*: IRType
     of itBitSet:
@@ -3475,8 +3485,12 @@ proc tUnsupportedFieldSeq*(elemTy: IRType, reason: string,
   IRType(kind: itSeq, seqElemTy: elemTy, seqUnsupportedFieldReason: reason,
          seqUnsupportedFieldKind: kind)
 
-proc tTable*(keyTy, valTy: IRType): IRType =
-  IRType(kind: itTable, tabKeyTy: keyTy, tabValTy: valTy)
+proc tabFlavorOrPlain*(t: IRType): TabFlavor =
+  ## RFC-0016 PRC-42b. The flavor of a table type; `tfPlain` for any other.
+  if t != nil and t.kind == itTable: t.tabFlavor else: tfPlain
+
+proc tTable*(keyTy, valTy: IRType; flavor = tfPlain): IRType =
+  IRType(kind: itTable, tabKeyTy: keyTy, tabValTy: valTy, tabFlavor: flavor)
 
 proc tSet*(elemTy: IRType): IRType =
   IRType(kind: itSet, setElemTy: elemTy)
@@ -3866,7 +3880,8 @@ func isTableContainerValTy*(valTy: IRType): bool =
     (valTy.kind == itSeq and valTy.seqUnsupportedFieldReason.len == 0 and
      isBackedSeqElemTy(valTy.seqElemTy)) or
     (valTy.kind == itSet and isContainerIntLeaf(valTy.setElemTy)) or
-    (valTy.kind == itTable and isBackedTableTy(valTy.tabKeyTy, valTy.tabValTy)) or
+    (valTy.kind == itTable and valTy.tabFlavor == tfPlain and
+     isBackedTableTy(valTy.tabKeyTy, valTy.tabValTy)) or
     # RFC-0005 S8bz (item 2): a by-value tuple, object, array or case object,
     # one data array per leaf, as a seq holds it (`isTreeSeqElemTy`).
     (valTy.kind in {itTuple, itArray, itVariant, itMultiVariant} and
@@ -3959,7 +3974,7 @@ func heapCompoundTy*(ty: IRType): bool =
       (ty.seqUnsupportedFieldReason.len > 0 and
        ty.seqUnsupportedFieldKind == seRecursiveValueDepth)
   of itTable:
-    isBackedTableTy(ty.tabKeyTy, ty.tabValTy)
+    ty.tabFlavor == tfPlain and isBackedTableTy(ty.tabKeyTy, ty.tabValTy)
   of itSet: isBackedSetElemTy(ty.setElemTy)
   of itTuple:
     if ty.isPlaceholder or ty.fields.len == 0: return false
@@ -4070,7 +4085,8 @@ proc isRenderableTableTy*(keyTy, valTy: IRType): bool =
     valTy.seqElemTy.kind in {itInt, itFloat32, itFloat64, itBool, itString} or
       # RFC-0005 S8bc: a seq of a tree element (`readSeqAs`).
       (isTreeSeqElemTy(valTy.seqElemTy) and isRenderableWitnessTy(valTy))
-  of itTable: isRenderableTableTy(valTy.tabKeyTy, valTy.tabValTy)
+  of itTable: valTy.tabFlavor == tfPlain and
+    isRenderableTableTy(valTy.tabKeyTy, valTy.tabValTy)
   # RFC-0016 PRC-HEAPB (W-44): the pointees of the addresses a table holds
   # are the heap's, which a table witness does not render.
   of itRef: false
@@ -4232,7 +4248,8 @@ proc isRenderableWitnessTy*(ty: IRType): bool =
         not treeRefPartInContainer(ty.seqElemTy)
     of swrNone: false
   of itTable:
-    isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)   ## leaf-only (no recursion)
+    ty.tabFlavor == tfPlain and
+      isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)   ## leaf-only (no recursion)
   of itSet:
     isRenderableSetElemTy(ty.setElemTy)             ## leaf-only (no recursion)
   of itBitSet:
@@ -4412,7 +4429,8 @@ proc `==`*(a, b: IRType): bool =
     true
   of itArray: a.size == b.size and a.elemTy == b.elemTy
   of itSeq:   a.seqElemTy == b.seqElemTy
-  of itTable: a.tabKeyTy == b.tabKeyTy and a.tabValTy == b.tabValTy
+  of itTable: a.tabKeyTy == b.tabKeyTy and a.tabValTy == b.tabValTy and
+    a.tabFlavor == b.tabFlavor
   of itSet:   a.setElemTy == b.setElemTy
   of itBitSet: a.bsElemTy == b.bsElemTy and                ## RFC-0005 S8bq
     bitSetDomain(a.bsElemTy) == bitSetDomain(b.bsElemTy)
@@ -4494,7 +4512,10 @@ proc `$`*(t: IRType): string =
   of itSeq:
     "seq[" & $t.seqElemTy & "]"
   of itTable:
-    "Table[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"
+    case t.tabFlavor
+    of tfPlain:   "Table[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"
+    of tfOrdered: "OrderedTable[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"
+    of tfCount:   "CountTable[" & $t.tabKeyTy & "]"
   of itSet:
     "HashSet[" & $t.setElemTy & "]"
   of itBitSet:

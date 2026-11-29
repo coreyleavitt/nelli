@@ -1546,16 +1546,22 @@ proc classifyGenericInstance(head, impl: NimNode;
     # type (`ref`, `ptr`, `pointer`, `proc`) Nim stores `none` as `nil` in a
     # one-field object: not this layout, so it declines by name.
     let at = args[0].ty
-    if at.kind in {itRef, itPtr} or
-       (at.kind == itUninterp and at.uninterpName.startsWith("__closure")):
+    if at.kind in {itRef, itPtr}:
+      # RFC-0016 PRC-42b. The one-field object `(val: T)`: `none` is the nil
+      # `val`, and `options`' own bodies (`some`, `option`, `isSome`,
+      # `isNone`, `get`, `==`) walk its `when T is SomePointer` branch.
+      names = @["val"]
+      fields = @[at]
+    elif at.kind == itUninterp and at.uninterpName.startsWith("__closure"):
       discard genericFrames.pop()
       discard genericInProgress.pop()
       let a = admitStdlibBody("options.Option/pointerT", ssType,
                               absent = some(feUnsupportedParamType))
       return unranged(tUninterp("__unsupported:" & spelling &
         (if a.admitted: "" else: " [" & a.decline[1] & "]")))
-    names = @["val", "has"]
-    fields = @[at, tBool()]
+    else:
+      names = @["val", "has"]
+      fields = @[at, tBool()]
   elif variant == nil and u[2].kind == nnkRecList:
     for d in u[2]:
       let tn = d[d.len - 2]
@@ -2227,7 +2233,8 @@ proc classifyType*(ty: NimNode): ClassifiedType =
   # (a recorded `feUnsupportedParamType`), never the hash-table model.
   if resolved.kind == nnkBracketExpr and
      isBuiltinTypeHead(resolved[0],
-                       ["seq", "Table", "HashSet", "Atomic", "openArray"]):
+                       ["seq", "Table", "OrderedTable", "CountTable",
+                        "HashSet", "Atomic", "openArray"]):
     let head = resolved[0].strVal
     case head
     of "seq", "openArray":
@@ -2244,6 +2251,21 @@ proc classifyType*(ty: NimNode): ClassifiedType =
       let kty = classifyType(resolved[1]).ty
       let vty = classifyType(resolved[2]).ty
       return unranged(tTable(kty, vty))
+    of "OrderedTable":
+      # RFC-0016 PRC-42b. The same map as `Table`; insertion order (the
+      # iteration order, `$`, `==`) is not modelled.
+      if resolved.len != 3:
+        error("symex (PRC-42b): OrderedTable type must be `OrderedTable[K, V]`",
+              resolved)
+      return unranged(tTable(classifyType(resolved[1]).ty,
+                             classifyType(resolved[2]).ty, tfOrdered))
+    of "CountTable":
+      # RFC-0016 PRC-42b. `Table[K, int]` whose absent key reads 0.
+      if resolved.len != 2:
+        error("symex (PRC-42b): CountTable type must be `CountTable[K]`",
+              resolved)
+      return unranged(tTable(classifyType(resolved[1]).ty,
+                             tInt(64, signed = true), tfCount))
     of "HashSet":
       if resolved.len != 2:
         error("symex (Phase 5): HashSet type must be `HashSet[T]`", resolved)

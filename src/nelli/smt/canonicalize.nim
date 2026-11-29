@@ -2314,7 +2314,12 @@ const renderAsChoicesVersion* = "12"
 ##   is passed, stored or captured, and an impure one still decline by name.
 ##   Verdicts change: the shape, declined before, is decided.
 
-const symexWalkerVersion* = "581"
+## - RFC-0016 PRC-42b (581->582, renumbered from 588 at landing): `CountTable[K]` and `OrderedTable[K, V]` are `itTable` with a
+##   flavor (`tfCount`, `tfOrdered`), and `Option` of a `ref`/`ptr`/`pointer` is the one-field object `(val: T)`. The
+##   flavor is part of the type key (`:count`, `:ordered`; a plain Table's key is unchanged). A CountTable reads 0 for an
+##   absent key, `inc` stores or removes at 0; insertion order is not modelled. Verdicts change: those, declined before.
+
+const symexWalkerVersion* = "582"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8095,7 +8100,11 @@ proc canonicalize*(t: IRType): string =
   of itSeq:
     "Ty<Sq:" & canonicalize(t.seqElemTy) & ">"
   of itTable:
-    "Ty<Tb:" & canonicalize(t.tabKeyTy) & ";" & canonicalize(t.tabValTy) & ">"
+    "Ty<Tb:" & canonicalize(t.tabKeyTy) & ";" & canonicalize(t.tabValTy) &
+      (case t.tabFlavor    # PRC-42b: a plain table's key is unchanged
+       of tfPlain: ""
+       of tfOrdered: ":ordered"
+       of tfCount: ":count") & ">"
   of itSet:
     "Ty<Se:" & canonicalize(t.setElemTy) & ">"
   of itBitSet:   ## RFC-0005 S8bq: Nim's builtin `set[T]`

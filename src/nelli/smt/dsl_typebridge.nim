@@ -690,6 +690,24 @@ proc enumOrdBitsNeeded(minOrd, maxOrd: int64, signed: bool): int =
     elif maxOrd <= 0xFFFFFFFF'i64: 32
     else: 64
 
+proc typeDefThroughAliases*(tySym: NimNode): NimNode =
+  ## RFC-0016 INT-05. The `nnkTypeDef` a type symbol's alias chain ends at:
+  ## `type E1 = E; E2 = E1` gives `E`'s definition for `E2`. A definition
+  ## whose right side is not a bare type symbol ends the chain (an enum, an
+  ## object, a `distinct`, which stays its own type). Nil when `tySym` is
+  ## not a type symbol with a definition, or the chain returns on itself.
+  if tySym.kind != nnkSym: return nil
+  var cur = tySym
+  var seen: seq[NimNode]
+  while seen.len < 256:
+    let impl = cur.getImpl
+    if impl.kind != nnkTypeDef or impl.len < 3: return nil
+    if impl[2].kind != nnkSym or impl[2] == cur or impl[2] in seen:
+      return impl
+    seen.add cur
+    cur = impl[2]
+  nil
+
 proc enumFieldOrdinals*(enumBody: NimNode): seq[(string, int64)] =
   ## Issue #163 review round 2 (R18/R23), structural fix approved ahead of
   ## the per-finding patches: SINGLE source of truth for walking an
@@ -1028,8 +1046,12 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
         # `getImpl` on it failed the whole file's compile ("node is not a
         # symbol"). It has no enum to read; it takes the non-enum arm below,
         # exactly as a named `range` alias does.
-        let dImpl = if discTypeSym.kind == nnkSym: discTypeSym.getImpl
-                    else: newEmptyNode()
+        # RFC-0016 INT-05: an alias of the enum (`case k: E2`, `E2 = E1;
+        # E1 = E`) is the enum; its definition is the enum's.
+        var dImpl = newEmptyNode()
+        if discTypeSym.kind == nnkSym:
+          dImpl = typeDefThroughAliases(discTypeSym)
+          if dImpl == nil: dImpl = discTypeSym.getImpl
         if dImpl.kind == nnkTypeDef and dImpl.len >= 3 and
            dImpl[2].kind == nnkEnumTy:
           # nnkEnumTy children: first is nnkEmpty, rest are
@@ -1725,6 +1747,8 @@ proc classifyEnumSubrange(rangeNode: NimNode): Option[ClassifiedType] =
   some(ClassifiedType(ty: base.withEnumRange(lo.intVal, hi.intVal),
                       range: (true, lo.intVal, hi.intVal)))
 
+proc classifyResolvedType(resolved: NimNode): ClassifiedType   ## fwd decl (INT-05)
+
 proc classifyType*(ty: NimNode): ClassifiedType =
   ## Map a typed-AST type node to a `ClassifiedType`.
   # RFC-0005 S8bc: an argument of a borrowed routine, viewed at its base.
@@ -1787,6 +1811,13 @@ proc classifyType*(ty: NimNode): ClassifiedType =
   var resolved = ty.getTypeInst
   if resolved.kind == nnkVarTy and resolved.len == 1:
     resolved = resolved[0]
+  classifyResolvedType(resolved)
+
+proc classifyResolvedType(resolved: NimNode): ClassifiedType =
+  ## `classifyType` past its `getTypeInst`: `resolved` is a type node as the
+  ## compiler resolved it. RFC-0016 INT-05: the alias arm enters here with
+  ## the symbol an alias names, since the typed node on an alias's right
+  ## resolves (`getTypeInst`) back to the alias itself.
   # RFC-0016 K2c (STY-06): `c_longdouble` is Nim's spelling of the C target's
   # `long double` (x87 80-bit on x86-64, 64-bit on MSVC and some ARM). It
   # aliases `float64` for the compiler, so the alias walk below would model it
@@ -2367,21 +2398,24 @@ proc classifyType*(ty: NimNode): ClassifiedType =
       if aliasImpl.kind == nnkTypeDef and aliasImpl.len >= 3 and
          aliasImpl[2].kind in {nnkSym, nnkBracketExpr} and
          aliasImpl[2] != resolved and resolved notin aliasTrail and
-         aliasTrail.len < maxAliasesFollowed and
-         # RFC-0005 S8cq: `type A = O` gives `O`'s symbol `A`'s type back, and
-         # this arm would classify the two in turn until the VM's depth limit
-         # stopped the compile. The catch-all below declines it.
-         not (aliasImpl[2].kind == nnkSym and
-              aliasImpl[2].getTypeInst.kind == nnkSym and
-              aliasImpl[2].getTypeInst == resolved):
+         aliasTrail.len < maxAliasesFollowed:
         # RFC-0005 S8ct: the typed node on an alias's right can name the alias.
-        # With `Lock = SysLock; SysLock = SysLockObj`, and any chain of two
-        # aliases to an object, `getTypeInst` of the `SysLock` in `Lock`'s
-        # definition is `Lock`, so this step came back to where it began until
-        # the VM's call depth stopped the build. A symbol already on the trail
-        # is that return: the type is unsupported, as it was before S8bl.
+        # With `Lock = SysLock; SysLock = SysLockObj`, and any alias of an
+        # object (`type A = O`, S8cq; `B = A; A = O`), `getTypeInst` of the
+        # symbol on the right is the alias being classified (or one on the
+        # trail), so classifying it through `classifyType` came back to where
+        # it began. RFC-0016 INT-05: that symbol is classified as it stands
+        # (`classifyResolvedType`, no `getTypeInst`), so the chain is followed
+        # by its definitions to the type it ends at; before, the arm declined
+        # (`feUnsupportedParamType`) every alias of an object. A symbol
+        # already on the trail is a real cycle, and the catch-all declines it.
+        let rhs = aliasImpl[2]
+        var direct = false
+        if rhs.kind == nnkSym:
+          let back = rhs.getTypeInst
+          direct = back.kind == nnkSym and (back == resolved or back in aliasTrail)
         aliasTrail.add resolved
-        result = classifyType(aliasImpl[2])
+        result = if direct: classifyResolvedType(rhs) else: classifyType(rhs)
         discard aliasTrail.pop()
         return
     # RFC-chapulin-hardening CR-2b (Cluster 2 — Crash-totality, round-2

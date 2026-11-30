@@ -6957,6 +6957,34 @@ var symexIfArmsChecked* {.threadvar.}: int
   ## RFC-0005 S8ax. Counts the `if` arms (and else paths) `ifArmInfeasible`
   ## sent to the solver. Always on; tests reset it and read it.
 
+proc provenIndexWindow*(ctx: Z3Context; path: Path; idx: SymVal; lo: int64;
+                       n: int; inBounds: openArray[Z3Bool];
+                       settings: SymexSettings): tuple[mn, mx: int64] =
+  ## RFC-0016 INT-06. The values of `lo ..< lo + n` the path PROVES `idx`
+  ## confined to, for an access `symbolicPositions` finds wider than a term
+  ## walk takes (`a[n and 7]` on `array[1024, int]`: the int type holds every
+  ## position, the path holds eight). `inBounds` are the access's own bounds
+  ## conditions, which the surviving path carries.
+  ##
+  ## Two bounded queries at most, each the path plus `inBounds` plus "the
+  ## index is outside this `termWalkMaxDepth`-wide window", asked of
+  ## `loopArmInfeasible`: the window at the array's start, then the one at its
+  ## end. Only an UNSAT within the rlimit narrows; an undecided query, or an
+  ## index that sits elsewhere in the array, keeps the whole type window and so
+  ## the decline (INT-06b). The caller walks the narrowed access over the
+  ## window alone, which is every position a native run can reach on this path:
+  ## the facts it rests on are logged as any feasibility drop is
+  ## (`logPrune`), so a cached call summary stays keyed on them.
+  result = (low(int64), high(int64))
+  if n <= termWalkMaxDepth: return
+  var base = mkBool(true)
+  for c in inBounds: base = base and c
+  let w = termWalkMaxDepth
+  for start in [lo, lo + int64(n - w)]:
+    let (wLo, wHi) = arrayIndexConds(idx, start, w)
+    if loopArmInfeasible(ctx, path, base and not (wLo and wHi), settings):
+      return (start, start + int64(w) - 1)
+
 proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
                           extra: openArray[Z3Bool];
                           settings: SymexSettings): bool =

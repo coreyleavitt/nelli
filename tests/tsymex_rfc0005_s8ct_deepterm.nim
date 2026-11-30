@@ -34,14 +34,17 @@ import ./s8cu_helpers   ## `pinDecline`: the one kind-naming decline (K9b)
 const sk = cellKey(faGeneric, "s8ct_deepterm")
 
 proc wideRead(k: int) =
-  ## `pad[k and 7]` may name any of 4096 positions by its type.
+  ## `pad[k]` may name any of 4096 positions; nothing but the bounds confines
+  ## it (INT-06: `pad[k and 7]` is confined, and exact, in
+  ## `tsymex_0016_int06_confined`).
   var pad: array[4096, int]
-  if pad[k and 7] == 0:
+  if k >= 0 and k < 4096 and pad[k] == 0:
     symexTarget("t")
 
 proc wideWrite(k: int) =
   var pad: array[4096, int]
-  pad[k and 7] = 1
+  if k >= 0 and k < 4096:
+    pad[k] = 1
   if k == 3:
     symexTarget("t")
 

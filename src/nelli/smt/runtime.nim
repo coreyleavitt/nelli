@@ -1334,7 +1334,12 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
                    stmt.ixLoc, w)
       # RFC-0005 S8ct: an index that may name more positions than a term walk
       # takes reads a fresh value instead (`arrayAccessTooWide`).
-      if arrayAccessTooWide(idxSV, stmt.ixLo, n):
+      # RFC-0016 INT-06: the width is the path's, when the path confines it.
+      let ixWin = if arrayAccessTooWide(idxSV, stmt.ixLo, n):
+                    provenIndexWindow(w.z3, cp, idxSV, stmt.ixLo, n,
+                                      [inLoCond, inHiCond], w.settings)
+                  else: (low(int64), high(int64))
+      if arrayAccessTooWide(idxSV, stmt.ixLo, n, ixWin):
         let locPrefix = if stmt.ixLoc.len > 0: stmt.ixLoc & ": " else: ""
         let dw = w.degrade(feUnsupportedOpHavoc,
           locPrefix & "isIndex: an array of " & $n & " elements at a " &
@@ -1345,7 +1350,7 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
           declinedIndexEnv(cp.env, stmt, stmt.ixElemTy), dw)
         continue
       # In-bounds path continues with binding; build the value via ite.
-      var indexed = arraySelect(arrSV.arrElems, idxSV, stmt.ixLo)
+      var indexed = arraySelect(arrSV.arrElems, idxSV, stmt.ixLo, ixWin)
       var unwrittenPart =
         if stmt.ixCheckOnly: ""
         else: globalReadPart(stmt.ixArr, indexed, simplified = true)
@@ -1422,7 +1427,13 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
                                         seqElemLitProto(elemTy))
         for vp in drainScalarRaiseForks(valP, w):
           let aligned = alignIntKind(valSV, recvSV.arrElems[0].kind)
-          if aligned.isSome and arrayAccessTooWide(idxSV, stmt.iaLo, n):
+          # RFC-0016 INT-06: see `isIndex`'s window.
+          let iaWin = if aligned.isSome and
+                         arrayAccessTooWide(idxSV, stmt.iaLo, n):
+                        provenIndexWindow(w.z3, vp, idxSV, stmt.iaLo, n,
+                                          [inLoCond, inHiCond], w.settings)
+                      else: (low(int64), high(int64))
+          if aligned.isSome and arrayAccessTooWide(idxSV, stmt.iaLo, n, iaWin):
             # RFC-0005 S8ct: see `arrayAccessTooWide`. The write is dropped, as
             # below: a stale env (`feUnsupportedStmtKind`), never an sxUnsat.
             let locPrefix = if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: ""
@@ -1450,7 +1461,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           let vpM = drainPendingLowerEffects(vp)
           var newEnv = vpM.env
           newEnv[stmt.iaRecvName] = SymVal(kind: svArray,
-            arrElems: arrayStore(recvSV.arrElems, idxSV, stmt.iaLo, aligned.get),
+            arrElems: arrayStore(recvSV.arrElems, idxSV, stmt.iaLo, aligned.get, iaWin),
             arrElemTy: elemTy)
           survivors.add forkPath(vpM, vpM.pc & @[inLoCond, inHiCond], newEnv)
       continue

@@ -1946,6 +1946,7 @@ task test, "Run the test suite":
             "tsymex_0016_w40b_iterval",
             "tsymex_0016_w40d_iterescape",
             "tsymex_0016_w40e_iterstate",
+            "tsymex_0016_int06_confined",   # RFC-0016 INT-06: a confined index is exact; INT-06b stays declined
             "tsymex_0016_danger",
             "tsymex_0016_boundoff",
             "tsymex_0016_objoff",

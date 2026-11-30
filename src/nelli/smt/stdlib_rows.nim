@@ -409,16 +409,19 @@ const explicitRows: seq[StdlibRow] = @[
   # from `$n`, `substr` and `&`, not walked from `formatInt`.
   neverFacet("strformat.formatValue/specifier",
     "a format specifier the `fmt`/`&` lowering does not read: a width above " &
-    "64 (the pad is a prefix of a literal that wide), a float of type `e`, " &
-    "`g` or none (they need the decimal exponent floor(log10 |x|)), of a " &
-    "precision above 12 or of a magnitude of 2^k or more (`k = 62 - " &
-    "bits(10^p)`: the scaled digits are one unsigned 64-bit value), or any " &
-    "value that is not an integer, a float, a string, a bool or an enum. An " &
-    "integer's width, alignment, fill, sign, zero pad and radix (`d`, `x`, " &
-    "`X`, `o`, `b`, `#`), the width, alignment and precision of a string, a " &
-    "bool or an enum, and a float of type `f`/`F` inside those bounds " &
-    "(`formatFloat`'s `%#.<p>f`: the exact value rounded half to even, W-41h) " &
-    "are exact (PRC-STRLIB-d, -e and -f)", nrTheory),
+    "64 (the pad is a prefix of a literal that wide), a float of a " &
+    "precision 13 to 32, a float of type `f`/`F` of a magnitude of 2^k or " &
+    "more (`k = 62 - bits(10^p)`: the scaled digits are one unsigned 64-bit " &
+    "value), a nonzero float of type `e`/`E`, `g`/`G` or none below 2^-100 " &
+    "or from 2^63 in magnitude, or any value that is not an integer, a " &
+    "float, a string, a bool or an enum. An integer's width, alignment, " &
+    "fill, sign, zero pad and radix (`d`, `x`, `X`, `o`, `b`, `#`), the " &
+    "width, alignment and precision of a string, a bool or an enum, a float " &
+    "of type `f`/`F` inside those bounds (`formatFloat`'s `%#.<p>f`: the " &
+    "exact value rounded half to even, W-41h), of type `e`/`E` and `g`/`G` " &
+    "or none inside them (`%#.<p>e`, `%g`, `%#.<P>g`, W-41i), and a float " &
+    "precision above 32 (a `RangeDefect`) are exact (PRC-STRLIB-d, -e and " &
+    "-f)", nrTheory),
   neverFacet("strformat.alignString/nonAscii",
     "a string precision above 64 over a string with a byte above 0x7f: " &
     "the bytes kept are `runeOffset` of the precision, which the model " &

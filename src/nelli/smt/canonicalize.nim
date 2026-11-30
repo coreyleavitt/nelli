@@ -2565,12 +2565,12 @@ const renderAsChoicesVersion* = "12"
 ##   the lambda `lambda i. body(xs[i])`, a `filter` the recursive count `cnt(n)` with element `k` at `nth(k, 0)` (`Z3_add_rec_def`). A body that raises, writes a
 ##   capture or the heap, or descends a closure keeps the bounded unroll. A captured closure value contributes no funcSym domain sort (`buildClosure`), so a body
 ##   calling it is exact. Verdicts change: those shapes, `sxUnknown` `beBudgetExhaustedUnmodelled` / `seUnsupportedCompoundSortLeaf` before. No key bytes change.
-## - RFC-0016 HRV-09d (643->668): a closure body's descent no longer leaves its own path as the caller's (`currentCallerPc`, taint, undefined
+## - RFC-0016 HRV-09d (643->644, renumbered from 668 at landing): a closure body's descent no longer leaves its own path as the caller's (`currentCallerPc`, taint, undefined
 ##   restored in `applyClosureGround`): a second closure call in one expression is solved under the caller's pc, and a pure `map`/`filter` body's raise
 ##   dead only under the caller's bound (`x mod 10 + c`) refutes. A `map`/`filter` body that raises (and writes nothing) is exact past the bound: each
 ##   raise forks at a fresh first raising index `k` (`none(k)`, a recursive "no application below `k` raises"), the continuation holds `none(len)`.
 ##   Verdicts change: those shapes, `sxUnknown` `beBudgetExhaustedUnmodelled` before (and a target in a second closure body). No key bytes change.
-const symexWalkerVersion* = "668"
+const symexWalkerVersion* = "644"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

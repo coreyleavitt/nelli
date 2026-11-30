@@ -141,7 +141,7 @@ template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
 
 suite "HRV-09d":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 668
+    check parseInt(symexWalkerVersion) >= 644
 
   test "(0a) a second closure call is solved under the caller's pc":
     sat(w1s); unsat(w1r)

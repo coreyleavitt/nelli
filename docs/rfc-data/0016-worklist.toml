@@ -3353,11 +3353,13 @@ cells = ["errorkind:feUnsupportedOp"]
 id = "HRV-11"
 table = "5.9"
 title = "Witness rendering gaps (sound, but not reproducible): `seq[ref T]` elements render as default cells; a heap field of container, variant or nested-by-value type renders `<unsupported>`; `seq[(string, string)]` formal reader gap; in-solver-only witness shapes"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-hrv11` (walker 617, no walker change): re-verified at head, every gap of the row harvested at walker 272 is already exact. The heap renderers landed since (RFC-0005 S8ap, S8ar, S8at, S8bc): a `seq[ref T]` element renders from its heap cell (an `@name` position, a nil inline), a heap field of container (`seq`, `Table`), tuple, array, nested by-value object, variant or `seq` of those renders recursively as the same type does in a param position, and a `seq[(string, string)]` formal reads. Each is pinned `pinFind` (the witness is replayed natively and must hit the target) with a refuting twin; the renderer was probed first, no code changed. The in-solver-only remainder is a decline, not a rendering: a ref chain past `maxHeapDepth` (8) is `sxUnknown` `heDepthExhausted`, pinned, so no witness is rendered for it."
 source = "E-reconcile.md HRV-11"
 home = "Wave 4 (W-48 harvest)"
 evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-11, 30, 56, 83; the `seq[Node]` length-only half is under PRC-05."
+pins = ["tsymex_0016_hrv11_witness"]
+moves = "witness rendering of seq[ref T] elements and container, variant, nested heap fields: re-verified exact, pinned"
 cells = []
 aliases = ["HRV-30", "HRV-56", "HRV-83"]
 

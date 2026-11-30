@@ -29150,9 +29150,11 @@ proc parseStmtInner(n: NimNode,
               let d = lentLoopDecline(n, container, p, bodyNode, ctx,
                                       iterExpr[0].strVal)
               if d != nil: return d
-        elif recvCls.ty.kind == itSeq and not isPairs and
-             lentViewApplies(container, iterVar, bodyNode, ctx):
+        elif recvCls.ty.kind == itSeq and not recvCls.ty.seqDeque and
+             not isPairs and lentViewApplies(container, iterVar, bodyNode, ctx):
           # RFC-0016 PRC-05a: the variable is the element's location.
+          # Not a Deque: `deques.items` is no `yield c[k]` loop, so
+          # `parseMutIter` declines it; it stays on the by-value path below.
           return parseMutIter(n, iterExpr, bodyNode, ctx, lent = true)
         elif recvCls.ty.kind == itSeq and not isPairs or
              not (alwaysCopied(elemTy) or

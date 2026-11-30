@@ -280,6 +280,9 @@ suite "PRC-42c: Deque":
     check pinFind(d6, tLabel("hit")).status == sxSat
     check pinFind(d6b, tLabel("hit")).status == sxSat
     check pinFind(d6d, tLabel("hit")).status == sxUnsat
+  test "walker version floor (a Deque loop is not a lent view)":
+    check parseInt(symexWalkerVersion) >= 628
+
   test "iteration is front to back":
     check pinFind(d7, tLabel("hit")).status == sxSat
     check pinFind(d7d, tLabel("hit")).status == sxUnsat

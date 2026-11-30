@@ -552,6 +552,8 @@ const pragmaSnippets = @[
              "N_O(s: @[t]).s[0]"),
   typePragma("deprecated", "type N_O {.deprecated.} = object\n  x: int",
              "N_O(x: t).x"),
+  typePragma("bycopy", "type N_O {.bycopy.} = object\n  x: int",
+             "N_O(x: t).x"),
   typePragma("exportc", "type N_O {.exportc: \"N_O\".} = object\n  x: int",
              "N_O(x: t).x"),
   typePragma("align", "type N_O = object\n  x {.align: 16.}: int", "N_O(x: t).x"),

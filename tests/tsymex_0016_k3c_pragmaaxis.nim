@@ -139,7 +139,7 @@ proc viaByRefCallee(k: int) =
 
 proc byCopyCallee(o: ByCopyObj): int = o.a + 1
 proc viaByCopyCallee(k: int) =
-  if byCopyCallee(gBC) == 5 and k == 1: symexTarget("hit")
+  if byCopyCallee(ByCopyObj(a: k)) == 6: symexTarget("hit")
 
 proc pureLocal(k: int) =
   var o = PureObj(a: k)
@@ -190,8 +190,9 @@ suite "RFC-0016 K3c: the pragma axis":
     checkpoint "pragmas with no row: " & $missing
     check missing.len == 0
 
-  test "the four layout and passing pragmas decline at the type place":
-    for n in ["union", "packed", "byref", "bycopy"]:
+  test "the layout and passing pragmas decline at the type place (bycopy is read, HRV-64)":
+    check admitPragma(ppType, "bycopy", psTypeDecl).admitted
+    for n in ["union", "packed", "byref"]:
       let a = admitPragma(ppType, n, psTypeDecl)
       check not a.admitted
       check a.decline[0] == some(feUnsupportedOp)
@@ -224,9 +225,8 @@ suite "RFC-0016 K3c: the pragma axis":
     pinDecline(byRefLocal, cellKey(axPragma, "type/byref"), feUnsupportedOp,
                needle = "pragma:type/byref")
 
-  test "a bycopy local declines":
-    pinDecline(byCopyLocal, cellKey(axPragma, "type/bycopy"), feUnsupportedOp,
-               needle = "pragma:type/bycopy")
+  test "a bycopy local is exact (HRV-64)":
+    discard pinExact(byCopyLocal, cellKey(axPragma, "type/bycopy"))
 
   test "a union module-level variable declines":
     pinDecline(unionGlobal, cellKey(axPragma, "type/union"), feUnsupportedOp,
@@ -252,9 +252,8 @@ suite "RFC-0016 K3c: the pragma axis":
     pinDecline(viaByRefCallee, cellKey(axPragma, "type/byref"),
                feUnsupportedOp, needle = "pragma:type/byref")
 
-  test "a bycopy formal of a callee declines":
-    pinDecline(viaByCopyCallee, cellKey(axPragma, "type/bycopy"),
-               feUnsupportedOp, needle = "pragma:type/bycopy")
+  test "a bycopy formal of a callee is exact (HRV-64)":
+    discard pinExact(viaByCopyCallee, cellKey(axPragma, "type/bycopy"))
 
   test "a routine pragma with no row declines (absent is a decline)":
     pinDecline(routineMarker, cellKey(axPragma, "routine/exportnims"),

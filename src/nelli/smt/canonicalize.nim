@@ -2485,7 +2485,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-21 (612->613, renumbered from 627 at landing): `raise e` is exact for a `var` local initialised by `newException(T, ..)` and never written again in its routine (raises `T`), and for the `as e`
 ##   binding of the innermost enclosing `except` handler (the bare re-raise of what it caught, so its dynamic type). A reassigned `var`, one taken by address and a binding of an
 ##   outer handler raised from a nested one stay `eeUnknownExnType`. No key bytes change.
-const symexWalkerVersion* = "613"
+## - RFC-0016 HRV-64 (613->630): an augmented assignment (`+=`, `-=`, `*=`, `&=`) whose target is a numeric or string location reached through a ref, a ptr, a seq element or a chain of them
+##   (`r.x += 2`, `s[i].x -= 1`, `r.s[i] += 1`, `r.f *= 2.0`, `r.st &= "x"`) is the read, operate and write-back of the simple variable's arm, where it declined `feUnsupportedStmtKind`; a range-typed
+##   target keeps its decline. `{.bycopy.}` on an object type is read (`pragma:type/bycopy`, `feUnsupportedOp` before): the type is passed by value at any size, so `typeCopiedByValue` does not cap
+##   its weight. Verdicts change: those shapes, declined before. No key bytes change.
+const symexWalkerVersion* = "630"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

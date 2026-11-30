@@ -3274,13 +3274,27 @@ cells = ["errorkind:ceClosureUnknownCallee", "errorkind:seZ3VersionMissing"]
 id = "HRV-64"
 table = "5.9"
 title = "By-value and allocation shapes that decline with a known Nim answer: a string of unknown provenance with a by-value copy; declined magics with no row (`newStringUninit`, `deepCopy`, `shallowCopy`, `<` of `pointer`, `finished`, `cstring` `isNil` and `$`, `=destroy`); a multi-axis variant result holding a `newSeqUninit` seq; small sets and arrays by value, `{.bycopy.}`, `lent`; targets under `dec`, `+=`, `setLen`, `move`, `new`; a constructor omitting a `seq[byte]` field"
-state = "open"
-note = "`newStringUninit` is modelled since walker 592 (RFC-0005 S8cl): a fresh string of exactly its length, bytes unspecified, the path tainted `feUnsupportedOpHavoc` (a byte-dependent hit is not trusted, a length-only one is exact). The rest of the row is open."
+state = "closed"
+note = "closed on `wip/w5-hrv64` (walker 630). Re-verified at head (613), c, each item by one `pinFind` probe, then fixed where Nim's answer is clear. Fixed: an augmented assignment (`+=`, `-=`, `*=`, `&=`) whose target is reached through a ref, a ptr, a seq element or a chain of them (`r.x += 2`, `p[].y -= 2`, `s[i].x += 1`, `r.s[i] += 1`, `o.r.x += 1`, `r.f *= 2.0`, `r.st &= \"x\"`) declined `feUnsupportedStmtKind` (\"LHS is not a simple variable\"; a `*=` argument is a `HiddenAddr`), now the simple variable's read, operate and write-back through `parseAsgn`, each fork (nil, bounds, overflow) kept; a range-typed target keeps its decline. `{.bycopy.}` on an object type (`pragma:type/bycopy`, `feUnsupportedOp`) is read (`pragmaaxes`, `typeCopiedByValue`): passed by value at any size, so a by-value formal of one is judged copied and a callee's write to a global the actual names does not show (`byvalue3` `p_byc` moved from `sxUnknown` to exact). Exact before this row, so stale in the harvest: a string copied by value from a param object's field, a seq element or `$n`; `cstring` of a literal with `isNil` and `$`; `newSeqUninit` in a variant result; a set, an array and an array of arrays by value; a `lent` result; `dec`, `+=`, `setLen`, `move` and `new` of a local's field or element; a constructor omitting a `seq[byte]` field; `finished` of a `let` bound to a named closure iterator (W-40b); `newStringUninit` (walker 592). `deepCopy` and `shallowCopy` do not compile under orc (`--deepcopy:on` is a flag a test file cannot set; `shallowCopy` is not in the arc/orc system), so they are `never` rows. The rest is HRV-64b, each named"
+evidence = "`tests/tsymex_0016_hrv64_byvalue.nim`: `aRef`, `aRefSub`, `aRefMul`, `aRefFloat`, `aRefStr`, `aPtr`, `aPtrDeref`, `aRefSeq`, `aSeqObj`, `aTupRef` (each with a refuting twin), `aOverflow` and `aIndex` (raise through the target), `bCopy` and `bCopyRef`, and the by-value shapes, each `pinFind` natively on c and cpp; `tests/tsymex_0016_k3c_pragmaaxis.nim` pins `type/bycopy` exact; `tests/tsymex_rfc0005_s8cq_byvalue3.nim` `p_byc`"
 source = "E-reconcile.md HRV-64"
 home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-64, 65, 67, 68, 57; PRC-04 named 64 a \"stays\" candidate; this census does not decide that, the row does."
-cells = ["errorkind:feUnsupportedOp", "errorkind:feUnsupportedStmtKind"]
+moves = "an augmented assignment through a ref, ptr or seq element, and a `{.bycopy.}` object, exact; the stale shapes of the row recorded exact"
+pins = ["tsymex_0016_hrv64_byvalue", "tsymex_0016_k3c_pragmaaxis"]
+cells = []
 aliases = ["HRV-65", "HRV-67", "HRV-68", "HRV-57"]
+
+[[row]]
+id = "HRV-64b"
+table = "5.9"
+title = "By-value and allocation declines kept by name after HRV-64: `<` over pointers, `finished` of a lambda iterator or a `var` iterator value, `cstring(s)` of a held string, a user `=destroy` that writes a global, a by-value array passed to a `lent`-result routine, a range-typed target of an augmented assignment through a ref"
+state = "open"
+note = "split from HRV-64 (walker 630). (1) `<` of two pointers: the order of two addresses is the allocator's, not a value of the program (STY-03, `defined:order/pointer`), so it stays declined. (2) `finished(it)` of a lambda iterator (`let it = iterator (): int {.closure.} = ..`) and of a `var c = namedIter` (a `var` can be reassigned, ADR-0014 D6): only a `let` bound to a named closure iterator is replayed (W-40b, W-40d); the `Finished` magic cell stays declined (`tsymex_0016_k4b_cells`). (3) `cstring(s)` of a string the routine holds aliases its buffer, and `$` of it stops at the first NUL: a model needs a never-written string and the NUL cut. (4) a user `=destroy` whose body writes a global: the compiler inserts the call, so the walk does not see it (`feGlobalRouteUnproved`); an explicit `=destroy(x)` call likewise. (5) a by-value array handed to a routine returning `lent`: the callee takes its formal's address (`feUnsupportedOp`, a `const` array may be emitted as constant data). (6) `r.x += v` where the field is a range: the rebuilt write has no `RangeDefect` fork. (7) A `r.s[^1] += v` (a `BackwardsIndex` through a hidden deref) is not parsed (`feUnsupportedExprKind`)"
+evidence = "`tests/tsymex_0016_hrv64_byvalue.nim`: `ptrLt`, `finLambda`, `finVar`, `cstrHeld`, `destroyHook`, `aRange` each `sxUnknown`; `tests/tsymex_0016_k4b_cells.nim` (`Destroy`, `Finished`, `LtPtr`, `LePtr` declined cells)"
+source = "HRV-64"
+moves = "`finished` of a lambda or `var` iterator, `cstring(s)` of a held string, a user `=destroy` that writes a global, a `lent` array formal, a range-typed augmented target; `<` over pointers stays declined by design (STY-03)"
+pins = ["tsymex_0016_hrv64_byvalue"]
+cells = ["errorkind:feUnsupportedOp", "errorkind:feUnsupportedStmtKind"]
 
 [[row]]
 id = "HRV-21"

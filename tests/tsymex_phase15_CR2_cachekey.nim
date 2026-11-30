@@ -1754,7 +1754,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## No key bytes change.
     ## RFC-0016 HRV-21 (612->613): `raise e` of a never-rewritten `var` local
     ## or of the enclosing handler's own binding is exact. No key bytes change.
-    check symexWalkerVersion == "613"
+    ## RFC-0016 HRV-64 (613->630): an augmented assignment through a ref, a
+    ## ptr or a seq element is exact; `{.bycopy.}` on a type is read. No key
+    ## bytes change.
+    check symexWalkerVersion == "630"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

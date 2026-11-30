@@ -7087,7 +7087,13 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         declined.add displayName(nm) & " (applied outside the frame that " &
                      "built the closure)"
         continue
-      if ty == nil or not irTypeRefFree(ty) or
+      # RFC-0016 HRV-79b: a captured local lives in its env cell, which
+      # IS a heap cell of Nim's (the frame and every closure of it share
+      # it); a value reaching further heap cells is bound as any call
+      # result is, the cells it reaches threading through the heap. Only
+      # a module-level variable keeps the ref-free requirement.
+      let heapOk = nm in clo.closureMutCaptures and cellOf.hasKey(nm)
+      if ty == nil or (not irTypeRefFree(ty) and not heapOk) or
          (not byRefEntry.hasKey(nm) and programGlobal(nm).isNone):
         declined.add displayName(nm) & " (its value reaches heap cells)"
         continue

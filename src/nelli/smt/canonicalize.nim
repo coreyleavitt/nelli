@@ -2501,7 +2501,9 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-42g (617->618, renumbered from 635 at landing): `for x in mitems(d)` over a `Deque` is walked as the seq's `mitems` is (`parseMutIter`: the element is the location `d[k]`, a write
 ##   through it is a write to the deque, a length changed by the end of an iteration is Nim's `assert`); it declined `feUnsupportedStmtKind` before. Verdicts change: those loops,
 ##   `sxUnknown` before. No key bytes change.
-const symexWalkerVersion* = "618"
+## - RFC-0016 HRV-79b (618->638): the write-back of a by-reference capture whose value reaches heap cells (a `ref`, a seq of them) is carried (`applyClosureGround`, `heapOk`), the cells it
+##   reaches threading through the heap as a call result's do; it declined `ceCaptureByRefUnmodelled` before. Verdicts change: those closure calls, `sxUnknown` before. No key bytes change.
+const symexWalkerVersion* = "638"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -3202,13 +3202,25 @@ pins = ["tsymex_0016_hrv79_varcapture"]
 id = "HRV-79b"
 table = "5.9"
 title = "A captured local written by a closure applied outside the frame that built it, or whose value reaches heap cells, declines `ceCaptureByRefUnmodelled`"
+state = "closed"
+note = "closed on `wip/w5-hrv79b` (walker 618 to 638). At head the applied-outside-the-frame half was already exact (the env cell of S8ax is threaded as a global): a counter returned from a proc and applied twice, two calls building two envs, a callee applying the closure, two closures sharing one env, a captured seq written by one and read by the other, a per-iteration env in a loop. What declined was the write-back of a captured local whose type reaches heap cells (`irTypeRefFree`): a `ref` reassigned, a seq of refs grown. `applyClosureGround` now carries it for a celled by-reference capture (`heapOk`): the value is bound as a call result is and the cells it reaches thread through the heap; a module-level variable keeps the ref-free requirement. Each sat is replayed natively and has an exact `sxUnsat` twin (an alias taken before keeps the old cell, the new cell is distinct from a later allocation, a ref bound to an existing one shares it, nil then a cell, the variable and a cell it reaches written in one body). The cell `errorkind:ceCaptureByRefUnmodelled` stays declined: its remaining producers are HRV-79c."
+home = "W5"
+source = "HRV-79"
+evidence = "`tests/tsymex_0016_hrv79b_envcell.nim` (c and cpp): `pinFind` against the compiled run, each shape with a refuting twin."
+moves = "capture env cell"
+pins = ["tsymex_0016_hrv79b_envcell"]
+
+[[row]]
+id = "HRV-79c"
+table = "5.9"
+title = "A closure built by a closure, and a callee that runs a closure over a `var`-returned capture, decline `ceCaptureByRefUnmodelled`"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-79"
-evidence = "`tests/tsymex_0016_hrv79_varcapture.nim`: the decline pin `ceCaptureByRefUnmodelled` for a callee that runs the closure over a captured local (also `tsymex_0016_prc_call8` c5). These two producers in `runtime.nim` (writeBack, `uncelled`) are what is left of the kind."
+source = "HRV-79b"
+evidence = "`tests/tsymex_0016_hrv79b_envcell.nim` (HRV-79c suite): a closure result of a closure (`ceUnsupportedHof`, the env of the inner one is not a value the walk builds) and `tsymex_0016_hrv79_varcapture` c5 (also `prc_call8`). A closure stored into a container and called through it, or passed to an unknown callee, is not modelled either: the walk has no value for it."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
-pins = ["tsymex_0016_hrv79_varcapture"]
+pins = ["tsymex_0016_hrv79b_envcell", "tsymex_0016_hrv79_varcapture"]
 
 [[row]]
 id = "HRV-81"

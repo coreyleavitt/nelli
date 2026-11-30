@@ -1046,6 +1046,9 @@ proc svPartsOf*(sv: SymVal; ty: IRType): seq[SymVal] =
     result.add sv.vPlainFields
     for arm in ty.vArms: result.add sv.vArmFields[arm.tagOrdinal]
   of itMultiVariant:
+    # RFC-0016 PRC-53d: a part set apart from the value keeps no active member
+    if sv.divergedActive:
+      queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
     result.add sv.mvPlainFields
     for xi, ax in ty.mvAxes:
       result.add sv.mvAxes[xi].disc[]
@@ -4969,6 +4972,22 @@ proc activeMemberTracked*(ty: IRType): bool =
   ## (`unionImageAt`): a value variant carries the arm last written.
   ty != nil and ty.kind == itVariant and unionImageAt() and
     buildSemantics.backend == beCpp
+
+proc multiAxisActiveTracked*(ty: IRType; axisIx: int): bool =
+  ## RFC-0016 PRC-53d. cpp, a program some region of which reads fields
+  ## unchecked: the axis `axisIx` of a multi-variant of top-level `case` parts
+  ## carries the member last written (`VariantAxisSym.active`). Not a part
+  ## with an `else` arm (no one tag names its member), a nested part, or an
+  ## object with a hook.
+  if ty == nil or ty.kind != itMultiVariant or not unionImageAt() or
+     buildSemantics.backend != beCpp or ty.mvNoCopyMem or
+     axisIx < 0 or axisIx >= ty.mvAxes.len:
+    return false
+  for ax in ty.mvAxes:
+    if ax.parentTags.len > 0: return false
+  for arm in ty.mvAxes[axisIx].arms:
+    if arm.isElse: return false
+  true
 
 proc unionCellCount*(lay: vl.VariantLayout): int =
   (lay.size - lay.unionOff + 7) div 8

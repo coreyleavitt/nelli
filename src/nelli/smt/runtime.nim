@@ -2223,11 +2223,13 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
             if tag < 0: discFromRhs(rhsSV, oldAxis.disc[]) else: newDiscConst
           let newDiscBoxed = new(SymVal)
           newDiscBoxed[] = newDiscInner
+          let axisTracked = multiAxisActiveTracked(stmt.vrsVariantTy, axisIx)
           let outcomes = discWriteOutcomes(stmt.vrsMode, oldAxis.armFields,
                                            oldAxis.disc[], tag, stmt.vrsBranches,
                                            symEq(oldAxis.disc[], newDiscInner),
                                            image = oldSV.mvImage,
-                                           axisOfMulti = true)
+                                           axisOfMulti = true,
+                                           axisActive = axisTracked)
           let chosenM = drainPendingLowerEffects(chosen)
           # RFC-0016 PRC-NESTVAR-f (W-71f slice B). Each way the write goes,
           # with the axes and the byte image after it. A write that stores the
@@ -2292,6 +2294,14 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
               discName: oldAxis.discName, disc: newDiscBoxed,
               armFields: o.arms,
               armFieldNames: oldAxis.armFieldNames,
+              # RFC-0016 PRC-53d (cpp): a tag-only write leaves the old member
+              # active; a checked write stays in its branch, which holds one
+              # storage.
+              active: (if axisTracked and stmt.vrsMode == dwmHavoc and
+                          not o.havoc:
+                         (if oldAxis.active != nil: oldAxis.active
+                          else: activeOf(oldAxis.disc[]))
+                       else: oldAxis.active),
               parentAxis: oldAxis.parentAxis, parentTags: oldAxis.parentTags)
             let newSV = SymVal(kind: svMultiVariant,
                                mvObjectName: oldSV.mvObjectName,
@@ -2557,6 +2567,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     # arm binds (the nested axis's own discriminator).
     var gate: Option[Z3Bool]
     var nestedDisc: Option[SymVal]
+    var actRef: ref SymVal   # PRC-53d: the active member of the axis read (cpp), nil = the discriminator's
     var owningAxis = -1   # RFC-0016 PRC-NESTVAR-f: the multi-variant's axis
     var nestedAxis = -1   # slice C: the axis a read of a nested discriminator names
     case recv.kind
@@ -2568,6 +2579,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       # is defined through is the union's active member, the arm last
       # written, not the discriminator's. int6-f: only where the access is
       # unchecked; a checked one tests the discriminator (below).
+      actRef = recv.vActive
       if recv.vActive != nil and fieldsUnchecked(): disc = recv.vActive[]
     of svMultiVariant:
       var owningIx = -1
@@ -2594,6 +2606,11 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       armFieldsTbl     = recv.mvAxes[owningIx].armFields
       armFieldNamesTbl = recv.mvAxes[owningIx].armFieldNames
       gate = axisGate(recv, owningIx)
+      # RFC-0016 PRC-53d (cpp): an axis an unchecked discriminator write left
+      # with another member active reads through that member, as a value
+      # variant's `vActive`; nil is the discriminator's own arm.
+      actRef = recv.mvAxes[owningIx].active
+      if actRef != nil and fieldsUnchecked(): disc = actRef[]
     else:
       # #163 regression fix (post-round-9 gate). A receiver that is
       # NEITHER `svVariant` NOR `svMultiVariant` here is reachable ONLY
@@ -2655,7 +2672,8 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     var activeOk: Option[Z3Bool]   # int6-f: a checked read's active member
     if fieldsUnchecked():
       # RFC-0016 PRC-07: no `FieldDefect`; the side is a union access.
-      if recv.kind == svVariant and recv.vActive != nil and stmt.vfWrite:
+      if (recv.kind == svVariant or recv.kind == svMultiVariant) and
+         actRef != nil and stmt.vfWrite:
         # slice B, cpp: a write to any member is defined and makes it the
         # active one (`lowerVariantFieldSet` records it): no side to halt
         # or decline, and no constraint on the path.
@@ -2767,7 +2785,8 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       # still a read of a union member; where an unchecked region wrote
       # another arm's member (`vActive`), it is not the active one, which is
       # undefined. A write makes its member active (`lowerVariantFieldSet`).
-      if recv.kind == svVariant and recv.vActive != nil and not stmt.vfWrite:
+      if (recv.kind == svVariant or recv.kind == svMultiVariant) and
+         actRef != nil and not stmt.vfWrite:
         var actIn: Z3Bool
         var seeded = false
         for tag in stmt.vfMatchingTags:
@@ -2777,9 +2796,9 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
               var conj = mkBool(true)
               for otherTag in armFieldsTbl.keys:
                 if otherTag != -1:
-                  conj = conj and not variantDiscEq(recv.vActive[], int64(otherTag))
+                  conj = conj and not variantDiscEq(actRef[], int64(otherTag))
               conj
-            else: variantDiscEq(recv.vActive[], int64(tag))
+            else: variantDiscEq(actRef[], int64(tag))
           actIn = (if seeded: actIn or c else: c)
           seeded = true
         if seeded:
@@ -3454,6 +3473,10 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
               elif (let nd = noinitReturnDegrade(retVal, w); nd.isSome):
                 # RFC-0016 0.10.0 review H5: as `completeReturn`'s.
                 fallThrough.add forkPathTainted(cp, cp.pc, cp.env, nd.get)
+              elif retVal.divergedActive:
+                # RFC-0016 PRC-53d: as `completeReturn`'s.
+                fallThrough.add forkPathTainted(cp, cp.pc, cp.env,
+                  w.degrade(feUncheckedDiscBytes, divergedActiveMsg))
               elif not noteUninitReturn(retSym, retVal, cp.pc) and
                    svMentionsUninit(retVal):
                 # RFC-0005 S8bq: as `completeReturn`'s.

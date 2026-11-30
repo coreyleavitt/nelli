@@ -88,12 +88,17 @@ suite "RFC-0016 W1-p: the probe agreements":
       check "ua3_diff" notin r.hits
       check r.raised.len == 0
     # PRC-37 (walker 547): on c the new arm is the old arm's bytes, exact and
-    # unreachable, as the native run shows; cpp keeps the decline.
+    # unreachable, as the native run shows. cpp (PRC-53b): the old member
+    # stays active and the read through the new arm is undefined, decided
+    # `ubInactiveVariantField`; never a trusted verdict the native run cannot
+    # confirm (it reaches `diff` for no input).
     when defined(cpp):
-      pinDecline(ua3Diff, cellKey(axConstruct, "uncheckedAssign/diff"),
-                 feUncheckedDiscBytes)
       let r = symexFind(ua3Diff, tLabel("hit"), pinSettingsConst)
-      check r.status == sxUnknown
+      check r.status != sxSat
+      check not (r.status == sxUnsat and r.trusted)
+      check not r.errors.named(feUncheckedDiscBytes)
+      check symexFind(ua3Diff, tUndefined({UbKind(ubInactiveVariantField)}),
+                      pinSettingsConst).status == sxSat
     else:
       let r = pinExact(ua3Diff, cellKey(axConstruct, "uncheckedAssign/diff"))
       check r.status == sxUnsat

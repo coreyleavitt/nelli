@@ -126,6 +126,15 @@ template neverUnsat(fn: untyped) =
   checkpoint $r.status & " " & show(r.errors)
   check not (r.status == sxUnsat and r.trusted)
 
+template ubOnly(fn: untyped) =
+  ## cpp: the read through the new arm is decided undefined, nothing declined
+  let r = symexFind(fn, tLabel("hit"))
+  checkpoint $r.status & " " & show(r.errors)
+  check r.status != sxSat
+  check not (r.status == sxUnsat and r.trusted)
+  check not r.errors.named(feUncheckedDiscBytes)
+  check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+
 const dom = sampled([0xAABBCCDD'u32, 0, 1, 0xDD, 0x1DD, 0xAA01'u32, 0xBB02'u32,
                      7, 0x100])
 
@@ -154,26 +163,22 @@ when not defined(cpp):
 else:
   suite "RFC-0016 PRC-53c: two `case` parts (cpp)":
     # cpp keeps no byte image (a union member other than the last written is
-    # undefined); the active member of a multi-variant is not tracked, so a
-    # write to a part's tag stays declined (PRC-53d). A hit is replayed
-    # natively, so the sat side is confirmed.
-    test "the new arm is declined by name":
-      pinDecline(sTwoKLow, uk, feUncheckedDiscBytes)
+    # undefined). PRC-53d: each axis carries its active member, so the read
+    # through the new arm is `ubInactiveVariantField`.
+    test "the new arm is undefined":
+      ubOnly(sTwoKLow)
+      ubOnly(sTwoK)
     test "and the second part's":
-      pinDecline(sTwoJLow, uk, feUncheckedDiscBytes)
+      ubOnly(sTwoJLow)
+      ubOnly(sTwoJ)
     test "the other union is untouched: exact on cpp too":
-      # the havoc is the new arm's alone; the second part's fields are
-      # where they were
+      # the second part's fields are where they were
       discard pinExact(sTwoKOther, uk, domain = dom)
       discard pinExact(sTwoKOtherSat, uk, domain = dom)
-    test "the sat side is replayed, never unsat":
-      check symexFind(sTwoK, tLabel("hit")).status == sxSat
-      check symexFind(sTwoJ, tLabel("hit")).status == sxSat
-      neverUnsat(sTwoK)
-      neverUnsat(sTwoJ)
+    test "never a trusted unsat for a native hit":
       neverUnsat(sTwoBothSat)
 
-suite "RFC-0016 PRC-53c: a packed variant stays declined (PRC-53d)":
+suite "RFC-0016 PRC-53c: a packed variant stays declined (PRC-53e)":
   test "the K3c type-pragma wall, at the local":
     pinDecline(sPacked, uk, feUnsupportedOp, needle = "packed")
   test "and at a formal: the wall is not the overlay's alone":

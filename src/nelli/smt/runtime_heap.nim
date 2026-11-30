@@ -749,6 +749,10 @@ proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
   ## RFC-0005 S8cb (item 3). Store the multi-axis case object `v` into its cell
   ## at `refAst` on `p`, heap by heap (`multiVariantCellValue`'s).
   let refSort = allocRefSort(ctx, ty)
+  # RFC-0016 PRC-53d (cpp): the cell holds no active member (a load gives the
+  # discriminator's), so a value whose member is another is not stored.
+  if v.divergedActive:
+    queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
   for xi in 0 ..< ty.mvAxes.len:
     let view = mvAxisView(ty, xi)
     for sl in variantSlots(view):

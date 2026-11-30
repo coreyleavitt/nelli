@@ -2152,6 +2152,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc53_overlay",
             "tsymex_0016_prc53b_overlay",
             "tsymex_0016_prc53c_overlay",
+            "tsymex_0016_prc53d_overlay",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

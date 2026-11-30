@@ -1746,7 +1746,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-42f (609->610): CountTable `==`, `$`, `merge`,
     ## `toCountTable`, `largest`/`smallest` of a unique extreme, a table in an
     ## object field, a Deque parameter. No key bytes change.
-    check symexWalkerVersion == "610"
+    ## RFC-0016 PRC-53d (610->611): the unchecked discriminator write of a
+    ## multi-variant on cpp carries the member written (`active`). No key
+    ## bytes change.
+    check symexWalkerVersion == "611"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

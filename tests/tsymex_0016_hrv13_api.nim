@@ -34,6 +34,11 @@ proc rTwoPaths(x: int) =
 proc rSymbolic(s: string) =
   if s.len == 3: raise newException(ValueError, s)
 
+var gMsg = "g"
+proc rGlobal(x: int) =
+  gMsg = "h"
+  if x == 3: raise newException(ValueError, gMsg)
+
 proc rLiteral(x: int) =
   if x == 3: raise newException(ValueError, "lit")
 
@@ -99,6 +104,9 @@ suite "HRV-12: a newException message the walk holds":
   test "a concatenation of locals and literals":
     let r = symexFind(rConcat, tRaisedExn("ValueError"))
     check r.raisedMsg == some("boom!boom")
+  test "a global's message is not folded (the walk does not own its value)":
+    let r = symexFind(rGlobal, tRaisedExn("ValueError"))
+    check r.raisedMsg.isNone
   test "allRaiseFindings carries it":
     let r = symexFind(rLocal, tRaisedExn("ValueError"))
     check allRaiseFindings(r)[0].raisedMsg == some("boom")

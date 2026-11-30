@@ -3834,6 +3834,12 @@ proc parseLoopBody(bodyNode: NimNode; ctx: ParseCtx; unrolled = false):
   let body = parseStmt(bodyNode, ctx)
   let jt = ctx.popJumpTarget()
   (wrapJumpBlock(jt.contLabel, body), jt.brkLabel)
+proc procArgLambdaPart(lam: NimNode): string =
+  ## RFC-0016 PRC-52f. The part of a specialised callee's key naming the
+  ## lambda its proc-typed formal is bound to (`procActualBinds`): its site.
+  let li = lam.lineInfoObj
+  "=lambda@" & li.filename & ":" & $li.line & ":" & $li.column
+
 proc zeroValueForType(ty: IRType): IRExpr  ## CR-2a fwd decl (defined below):
                                             ## parseExpr's expression-kind
                                             ## catch-all needs this to build a
@@ -12688,6 +12694,9 @@ type VarRetShape = object
                       ## path may name a local it captured from its enclosing
                       ## routine (`own` lists what it declares itself)
   own: seq[NimNode]
+  capIdx: seq[tuple[sym, mark: NimNode]]
+    ## RFC-0016 PRC-52g: a captured variable an index of the closure's path
+    ## reads, and the mark bound to its value at the call (`substVarRetPath`)
 
 proc isUserVarCall(c: NimNode): bool =
   ## RFC-0016 PRC-36. `c` calls a user routine whose return type is `var T`.
@@ -12870,6 +12879,23 @@ proc varRetShape(c: NimNode; why: var string): VarRetShape =
   ## RFC-0016 PRC-36. `varRetShapeOf` for the user routine `c` calls.
   varRetShapeOf(resolveRoutineImpl(c[0]), c.len - 1, isNestedRoutine(c[0]), why)
 
+proc closureIndexCaptures(p: NimNode; sh: VarRetShape; inIndex: bool;
+                          into: var seq[NimNode]) =
+  ## RFC-0016 PRC-52g. The variables of an enclosing routine that an index
+  ## of the closure path `p` reads: not a formal, not the closure's own, not
+  ## a module-level `var`.
+  if p.kind == nnkSym:
+    if inIndex and symKind(p) in {nskVar, nskLet, nskParam, nskForVar} and
+       not isModuleGlobal(p) and not containsSym(sh.own, p) and
+       not containsSym(sh.formals, p) and not containsSym(into, p):
+      into.add p
+    return
+  if p.kind == nnkBracketExpr and p.len == 2:
+    closureIndexCaptures(p[0], sh, inIndex, into)
+    closureIndexCaptures(p[1], sh, true, into)
+    return
+  for c in p: closureIndexCaptures(c, sh, inIndex, into)
+
 proc substVarRetPath(p: NimNode; sh: VarRetShape; vals: seq[NimNode];
                      inIndex: bool; why: var string): NimNode =
   ## RFC-0016 PRC-36. The returned path `p` with each formal replaced by its
@@ -12892,6 +12918,11 @@ proc substVarRetPath(p: NimNode; sh: VarRetShape; vals: seq[NimNode];
     if k < 0 and not inIndex and sh.closure and symKind(p) == nskVar and
        not isModuleGlobal(p) and not containsSym(sh.own, p):
       return p
+    # RFC-0016 PRC-52g: a captured variable an index reads, bound at the
+    # call as a by-value formal's actual is (`closureIndexCaptures`).
+    if k < 0 and inIndex:
+      for (cs, mk) in sh.capIdx:
+        if cs == p: return mk
     if k < 0 or sh.isVar[k] or not inIndex:
       why = "a path that names `" & p.repr & "`, not a formal"; return nil
     return vals[k]
@@ -13007,6 +13038,20 @@ proc resolveVarCall(c: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
         why = "an index of a type the walk cannot bind"; return nil
       preamble.add mkLet(byRefName(mk), ty, parseExpr(a, preamble, ctx))
       vals[k] = mk
+  # RFC-0016 PRC-52g: a closure's index that reads a variable it captured
+  # (`o.a[k]`, `k` the enclosing routine's) reads it when the call runs:
+  # bound here, after the actuals, as a by-value formal's index is.
+  if sh.closure:
+    var caps: seq[NimNode]
+    closureIndexCaptures(sh.path, sh, false, caps)
+    for cs in caps:
+      let ti = cs.getTypeInst
+      let ty = classifyType(cs).ty
+      let mk = markByRef(if ti.kind == nnkSym: ti else: bindSym"int")
+      if mk.isNil or ty.kind != itInt:
+        why = "an index of a type the walk cannot bind"; return nil
+      preamble.add mkLet(byRefName(mk), ty, parseExpr(cs, preamble, ctx))
+      sh.capIdx.add (sym: cs, mark: mk)
   substVarRetPath(sh.path, sh, vals, false, why)
 
 proc resolveVarCalls(a: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
@@ -13315,6 +13360,21 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
     argTys.add(if n[i].typeKind != ntyNone: classifyType(n[i]).ty else: nil)
     argFixed.add(n[i].kind == nnkHiddenAddr or addrActualLvalue(n[i]) != nil)
     argLate.add LateAddr()
+    # RFC-0016 PRC-52g: a lambda the callee is specialised to (its key names
+    # the lambda's site) is spelled at every use of the formal, which the
+    # callee then never reads (`onlyCalledAsHead`). The closure is not built:
+    # its captures are the caller's own variables, which the callee reaches
+    # by name (`ProcSig.captures`), not through an env cell of this frame.
+    block:
+      var a = n[i]
+      while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            a.len > 0:
+        a = a[^1]
+      if a.kind == nnkLambda and
+         ("#procarg:" in callKey) and
+         (procArgLambdaPart(a) & "#") in (callKey & "#"):
+        argIRs.add mkIntLit(0)
+        continue
     # RFC-0005 S8cn: one the callee also reaches by name: `gWrite(gs)` with
     # `gs[0] = 50; a[0]` is 50 natively, and the walk binds the formal to a
     # copy. A false `sxUnsat`, clean, on the channel (batch 9's `byValueTouch`
@@ -31790,7 +31850,8 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
                      typeSubst: Table[string, NimNode] =
                        initTable[string, NimNode](),
                      instTy: NimNode = nil;
-                     byRef: seq[ByRefSub] = @[]): ProcSig
+                     byRef: seq[ByRefSub] = @[];
+                     procSubst: seq[tuple[formal, node: NimNode]] = @[]): ProcSig
 
 # ---- Phase 15 G6: stdlib concept membership (trust boundary) ---------------
 #
@@ -32292,13 +32353,18 @@ type ProcActualBind = object
   formal: NimNode
   routine: NimNode
   lambda: NimNode   ## RFC-0016 PRC-52f: a capture-free lambda, `routine` nil
+  captures: seq[string]
+    ## RFC-0016 PRC-52g: the caller's locals and parameters the lambda names,
+    ## as the caller's scope names them. The specialised callee reaches them
+    ## as a nested routine reaches its enclosing variables (`ProcSig.captures`).
 
-proc lambdaCaptureFree(lam: NimNode): bool =
-  ## RFC-0016 PRC-52f. The lambda `lam` names no value it does not declare:
-  ## no local of the enclosing routine, no parameter of it, no module-level
-  ## `var`. A capture is the caller's own name, which the specialised callee
-  ## cannot spell, and a global the callee also writes would be reached two
-  ## ways, so either keeps the lambda out (a decline, PRC-52g).
+proc lambdaCaptureNames(lam: NimNode; names: var seq[string]): bool =
+  ## RFC-0016 PRC-52g. The variables of the enclosing routines that the lambda
+  ## `lam` names without declaring (`nestedCaptureSyms`), as the current scope
+  ## names them, into `names`. A module-level `var` is no capture (the walker
+  ## threads globals through every frame, and the substituted body names it
+  ## as the lambda does). False when the lambda names a nested routine or a
+  ## compiler temporary, whose identity the callee cannot reach.
   if lam.kind != nnkLambda or lam.len < 7: return false
   var own: seq[NimNode]
   collectDeclaredSyms(lam, own)
@@ -32306,15 +32372,18 @@ proc lambdaCaptureFree(lam: NimNode): bool =
   proc scan(n: NimNode) =
     if not ok: return
     if n.kind == nnkSym:
-      if symKind(n) in {nskVar, nskLet, nskParam, nskForVar, nskTemp} and
-         not containsSym(own, n): ok = false
+      if symKind(n) == nskTemp and not containsSym(own, n): ok = false
       elif symKind(n) in {nskProc, nskFunc, nskIterator, nskMethod,
                           nskConverter, nskTemplate, nskMacro} and
            isNestedRoutine(n): ok = false
       return
     for c in n: scan(c)
   scan(lam[6])
-  ok
+  if not ok: return false
+  for s in nestedCaptureSyms(lam):
+    let nm = s.strVal
+    if nm notin names: names.add nm
+  true
 
 proc onlyCalledAsHead(n, f: NimNode): bool =
   ## RFC-0016 PRC-52f. Every use of the formal `f` in `n` is the head of a
@@ -32328,18 +32397,27 @@ proc onlyCalledAsHead(n, f: NimNode): bool =
     if not onlyCalledAsHead(c, f): return false
   true
 
-proc procActualBinds(impl, callSite: NimNode): seq[ProcActualBind] =
+proc procActualBinds(impl, callSite: NimNode;
+                     typeSubst: Table[string, NimNode] =
+                       initTable[string, NimNode]()): seq[ProcActualBind] =
   ## RFC-0016 PRC-52e. The formals of the non-generic routine `impl` whose
   ## type is a proc type returning `var T`, and at which `callSite` passes a
   ## top-level routine (not a lambda, a local proc value or a nested
   ## routine). The callee is registered specialised to them
   ## (`substProcFormals`): the location a call through such a formal names
   ## is the passed routine's, which the PRC-36 arm models.
+  ##
+  ## RFC-0016 PRC-52g: a lambda actual may capture. Its captures are the
+  ## caller's names, which the specialised callee reaches as a nested
+  ## routine does (`captures`). A generic callee's formal of a type
+  ## parameter (`f: F`) bound to a lambda returning `var T` is bound too: its
+  ## type is the lambda's own, inferred, so INT-95 (a WRITTEN proc type on
+  ## the C++ backend) does not apply to it. Natively a written closure type
+  ## cannot take a lambda that carries an environment (the C backend rejects
+  ## the call, "incompatible type for argument"), so a capturing lambda for
+  ## a written formal compiles only when it captures no local (a global).
   if callSite.kind notin {nnkCall, nnkCommand} or impl.len < 7 or
      impl[3].kind != nnkFormalParams: return
-  # RFC-0016 INT-95: on the C++ backend a parameter of a written proc type
-  # returning `var` is not a call that runs as written; it stays declined.
-  when defined(cpp): return
   var pos = 0
   for j in 1 ..< impl[3].len:
     let d = impl[3][j]
@@ -32347,19 +32425,38 @@ proc procActualBinds(impl, callSite: NimNode): seq[ProcActualBind] =
     for m in 0 ..< d.len - 2:
       inc pos
       if d[m].kind != nnkSym or pos >= callSite.len: continue
-      let pt = procTypeOf(d[m])
-      if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
-         pt[0].len == 0 or pt[0][0].kind != nnkVarTy: continue
       var a = callSite[pos]
       while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
             a.len > 0:
         a = a[^1]
+      # RFC-0016 PRC-52g: a formal whose type is a type parameter.
+      let tparam = typeSubst.len > 0 and d[^2].kind in {nnkSym, nnkIdent} and
+                   typeSubst.hasKey(macros.strVal(d[^2]))
+      if tparam:
+        if a.kind != nnkLambda or a.len < 7 or
+           a[3].kind != nnkFormalParams or a[3].len == 0 or
+           a[3][0].kind != nnkVarTy: continue
+        var caps: seq[string]
+        if lambdaCaptureNames(a, caps) and
+           onlyCalledAsHead(impl[6], formalInBody(impl, d[m])):
+          result.add ProcActualBind(formal: d[m], lambda: a, captures: caps)
+        continue
+      # RFC-0016 INT-95: on the C++ backend a parameter of a written proc type
+      # returning `var` is not a call that runs as written; it stays declined.
+      when defined(cpp): continue
+      let pt = procTypeOf(d[m])
+      if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+         pt[0].len == 0 or pt[0][0].kind != nnkVarTy: continue
       if a.kind == nnkSym and resolveRoutineImpl(a) != nil and
          namesRoutineDef(a) and not isNestedRoutine(a):
         result.add ProcActualBind(formal: d[m], routine: a)
-      elif a.kind == nnkLambda and lambdaCaptureFree(a) and
+      elif a.kind == nnkLambda and
            onlyCalledAsHead(impl[6], formalInBody(impl, d[m])):
-        result.add ProcActualBind(formal: d[m], lambda: a)
+        var caps: seq[string]
+        # A written type takes no environment natively (see above): a lambda
+        # over a local is no program, so only a global-reading one binds.
+        if lambdaCaptureNames(a, caps) and caps.len == 0:
+          result.add ProcActualBind(formal: d[m], lambda: a, captures: caps)
 
 proc substProcSym(n, f, r: NimNode): NimNode =
   if n.kind == nnkSym and containsSym(@[f], n): return r
@@ -32595,19 +32692,26 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   # specialised to the top-level routine the call passes for it, under a key
   # of its own (the routine's identity), so a call through the formal is the
   # direct call.
-  if callSite != nil and typeSubst.len == 0:
-    let pbs = procActualBinds(impl, callSite)
+  # RFC-0016 PRC-52g: a generic callee too, for a formal of a type
+  # parameter bound to a lambda; its body is specialised once monomorphised
+  # (`parseCalleeImpl`), as a by-reference one is (S8bd).
+  var lamCaptures: seq[string]
+  var genProcSubst: seq[tuple[formal, node: NimNode]]
+  if callSite != nil:
+    let pbs = procActualBinds(impl, callSite, typeSubst)
     if pbs.len > 0:
       for b in pbs:
         if b.routine != nil:
           key.add "#procarg:" & b.formal.strVal & "=" & b.routine.strVal &
                   "#" & bodyHashPart(b.routine, resolveRoutineImpl(b.routine))
         else:
-          let li = b.lambda.lineInfoObj
-          key.add "#procarg:" & b.formal.strVal & "=lambda@" & li.filename &
-                  ":" & $li.line & ":" & $li.column
+          key.add "#procarg:" & b.formal.strVal & procArgLambdaPart(b.lambda)
+          for c in b.captures:
+            if c notin lamCaptures: lamCaptures.add c
       if key notin ctx.procs and key notin ctx.parsing:
-        impl = substProcFormals(impl, pbs)
+        if typeSubst.len == 0: impl = substProcFormals(impl, pbs)
+        else:
+          for b in pbs: genProcSubst.add (formal: b.formal, node: b.lambda)
   # RFC-0016 PRC-05c: a by-value module-level seq the callee writes elements
   # of by name is the callee's own location: specialised, under its own key.
   if callSite != nil and typeSubst.len == 0:
@@ -32743,7 +32847,11 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   # names them (computed before the callee's scope opens; it would inherit
   # the same renames). Its own locals and parameters keep clear of those
   # names, so the walker can copy them into the callee's env.
-  let captures = nestedCaptureNames(calleeSym, resolveRoutineImpl(calleeSym))
+  var captures = nestedCaptureNames(calleeSym, resolveRoutineImpl(calleeSym))
+  # RFC-0016 PRC-52g: a callee specialised to a capturing lambda reaches the
+  # lambda's captures, the caller's own variables, the same way.
+  for c in lamCaptures:
+    if c notin captures: captures.add c
   let savedNames = enterNameScope()
   reserveScopedNames(captures)
   claimRoutine(impl)
@@ -32785,7 +32893,7 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   for b in iterSpecHere: ctx.iterVals[b.formal] = b.iv
   var sig = parseCalleeImpl(impl, ctx, typeSubst,
     if typeSubst.len > 0 and calleeSym.kind == nnkSym: calleeSym.getTypeInst
-    else: nil, byRef)
+    else: nil, byRef, genProcSubst)
   ctx.iterVals = savedIterVals
   ctx.curRoutine = savedCurRoutine
   ctx.deadResultCallNode = savedDeadResNode
@@ -32850,7 +32958,8 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
                      typeSubst: Table[string, NimNode] =
                        initTable[string, NimNode](),
                      instTy: NimNode = nil;
-                     byRef: seq[ByRefSub] = @[]): ProcSig =
+                     byRef: seq[ByRefSub] = @[];
+                     procSubst: seq[tuple[formal, node: NimNode]] = @[]): ProcSig =
   ## Build a `ProcSig` from a callee's `nnkProcDef`. Recursively parses
   ## the body; the parsing-set in `ctx` short-circuits mutual recursion.
   ## For generic procs, `typeSubst` carries `T → concreteTypeNode`
@@ -32875,6 +32984,15 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
   # passes (already concrete) is not rewritten with the type parameters.
   if byRef.len > 0 and typeSubst.len > 0:
     monoImpl = substByRefImpl(monoImpl, byRef)
+  # RFC-0016 PRC-52g: and to the lambda its proc-typed formal is bound to
+  # (`procActualBinds`), each use of the formal spelled as the lambda.
+  if procSubst.len > 0 and typeSubst.len > 0:
+    var spec = copyNimTree(monoImpl)
+    var bd = monoImpl[6]
+    for (f, r) in procSubst:
+      bd = substProcSym(bd, formalInBody(monoImpl, f), r)
+    spec[6] = bd
+    monoImpl = spec
   # Phase 15 G6: capture concept constraints + validate stdlib conformance.
   # `resolveGenericDescriptor(impl)` (RFC-parser-normalization C2) resolves
   # each param on the ORIGINAL (pre-monomorphize) impl. For each param whose

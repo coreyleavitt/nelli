@@ -4548,3 +4548,4 @@ Walker 645 -> 646 (renumbered from 667 at landing). Branch `wip/w5-hrv81e`.
   change, and the mutation check (disable the `itTable` disjunct in
   `isTreeSeqElemTy`; the seqtab pins should go red).
 - HRV-73b mutation check (fa0b62ec, c, hrv73b_radix 7/7 unmutated): A (signed operand zero-extended) fails the past-width check; B (negative `toHex` long pad 0 not F) fails the more-than-64-digits check; C (pad length/content facts dropped) fails both symbolic-len checks; D (no `RangeDefect` for len below 1) fails the raise check. All four caught.
+- HRV-85b mutation check (7d514a26, c, hrv85b_seqtab 23/23 unmutated): A (Table disjunct out of `isTreeSeqElemTy`) fails 18; C (a seq-of-Table zero of length 1 in `defaultZero`) fails 13 including the new-ref field. B (add aliases its source) has no one-line form: an element is an immutable leaf term, so the copy is structural.

@@ -114,9 +114,9 @@ proc tabStrVal(x: int) =
   if x > 0 and t.len == 1: symexTarget("s8z_tsv")
 
 proc setStr(x: int) =
-  var s: HashSet[float]
-  s.incl 1.0
-  if x > 0 and 1.0 in s: symexTarget("s8z_ss")
+  var s: HashSet[(int, int)]
+  s.incl((1, 1))
+  if x > 0 and (1, 1) in s: symexTarget("s8z_ss")
 
 proc errKinds(r: auto): seq[SymexErrorKind] =
   for e in r.errors: result.add e.kind

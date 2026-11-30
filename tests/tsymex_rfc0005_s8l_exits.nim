@@ -197,7 +197,7 @@ proc callsBareVariant(x: int) =
 
 type
   BareMV = object
-    ## Two `case` sections: a multi-variant with a `HashSet[float]` arm
+    ## Two `case` sections: a multi-variant with a `HashSet[(int, int)]` arm
     ## field (no backed cell sort), which has no modelled zero value.
     ## (RFC-0005 S8n gave single-case variants one, S8p multi-variants with
     ## an explicit ordinal-0 arm on every axis, S8s those whose ordinal 0
@@ -206,7 +206,7 @@ type
     ## previous shape.)
     case k: BareVK
     of bvB: b: int
-    else: a: HashSet[float]
+    else: a: HashSet[(int, int)]
     case j: BareVK
     of bvA: c: int
     of bvB: d: int
@@ -385,7 +385,7 @@ suite "S8l (1) finally runs on a return exit":
     ## own and lacks a modelled zero any more (S8z gave an enum with no
     ## ordinal 0 its zero, this pin's previous field; a `range` excluding
     ## 0 cannot be a result's untouched field in Nim). The remaining
-    ## no-zero field, an unbacked `HashSet[float]`, allocates with its
+    ## no-zero field, an unbacked `HashSet[(int, int)]`, allocates with its
     ## `seUnsupportedSetCharInterop` (dcNoAnswer), so the run is honestly
     ## sxUnknown: never the unsound sxUnsat, and no longer taint-only.
     let r = symexFind(callsBareMultiVariant, tLabel("s8l_bare_mv_dead"))

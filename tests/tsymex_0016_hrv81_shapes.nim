@@ -2,7 +2,7 @@
 ## re-verified at head (walker 603). Each exact shape is pinned `pinFind`
 ## (native replay on c and cpp), a reachable twin `sxSat` and a refuting twin
 ## `sxUnsat`; each shape that stays declined is pinned by its named kind
-## (HRV-81b, then HRV-81c, now HRV-81d).
+## (HRV-81b, then HRV-81c, then HRV-81d, exact since walker 661).
 import std/[unittest, strutils, sets, sequtils]
 import nelli
 import nelli/symex
@@ -192,7 +192,9 @@ suite "HRV-81c: exact since walker 636":
     check pinFind(g1, tLabel("hit")).status == sxSat
     check pinFind(g3, tLabel("hit")).status == sxSat
 
-suite "HRV-81d: what stays declined, by name":
+suite "HRV-81d: exact since walker 661":
 
-  test "a HashSet of an element type with no backed cell":
-    declines(hsf, seUnsupportedSetCharInterop)
+  test "a HashSet[float] field behind a ref":
+    # declined `seUnsupportedSetCharInterop` to walker 636; the float set is
+    # backed since 661, with its twins in `tsymex_0016_hrv81d_floatset`
+    sat(hsf)

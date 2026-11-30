@@ -63,7 +63,7 @@ type
   BadHeap = object
     tableKeyBad: Table[(int, int), string]
     tableValBad: Table[string, DistinctTup]
-    setBad: HashSet[float]
+    setBad: HashSet[(int, int)]
   BadOuter = object
     next: ref BadHeap
     m: int

@@ -11132,6 +11132,9 @@ proc readCellSet[E](c: RefWitness; path: string; f: var HashSet[E]) =
   f = initHashSet[E]()
   when E is SomeInteger or E is enum or E is char or E is bool:
     for v in cellSetMembers(c, path): f.incl E(v)
+  elif E is SomeFloat:
+    # RFC-0016 HRV-81d: a float member from its cell's IEEE bits.
+    for v in cellSetMembers(c, path): f.incl witnessIntAs[E](v)
 
 proc readCellField[F](c: RefWitness; path: string; f: var F) =
   ## RFC-0005 S8h. One field of a cell (or a scalar pointee). The kinds the
@@ -11416,7 +11419,11 @@ proc readSetInt*(w: RawWitness, name: string): HashSet[int] =
 proc witnessIntAs*[T](v: int64): T =
   ## RFC-0005 S8z. A container cell's witness value (`cellModelValue`) as
   ## the element type `T`: a 64-bit unsigned value keeps its bits.
+  ## RFC-0016 HRV-81d: a float cell is its IEEE bit pattern (`floatKeyCell`),
+  ## a `float32`'s in the low 32 bits.
   when T is uint64 or T is uint: cast[T](v)
+  elif T is float32: cast[float32](uint32(v and 0xFFFF_FFFF'i64))
+  elif T is SomeFloat: T(cast[float64](v))
   else: T(v)
 
 proc witnessTabKey*[K](k: string): K =
@@ -11424,8 +11431,6 @@ proc witnessTabKey*[K](k: string): K =
   ## string as itself, a cell key from its decimal.
   ## RFC-0005 S8at: a float key from its IEEE bit pattern (`floatKeyCell`).
   when K is string: k
-  elif K is float32: cast[float32](uint32(parseBiggestInt(k) and 0xFFFF_FFFF'i64))
-  elif K is SomeFloat: K(cast[float64](parseBiggestInt(k)))
   else: witnessIntAs[K](parseBiggestInt(k))
 
 proc readBitSetAs*[T](w: RawWitness, name: string): set[T] =

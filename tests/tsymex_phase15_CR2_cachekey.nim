@@ -1809,7 +1809,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## a concrete length past `seqInlineThreshold` is the budget deposit. No key bytes change.
     ## RFC-0016 HRV-81c (635->636, renumbered from 659 at landing): `for c in s` over a string is the index loop with the length assert; a `varargs[T]` formal is a
     ## `seq[T]` and a call's argument array its actual; `seByteIterUnsupported` leaves the enum.
-    check symexWalkerVersion == "636"
+    ## RFC-0016 HRV-81d (636->661): a `HashSet[float]` / `HashSet[float32]` is backed in the float key cell, a NaN `incl` adding an entry no
+    ## lookup finds. No key bytes change.
+    check symexWalkerVersion == "661"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

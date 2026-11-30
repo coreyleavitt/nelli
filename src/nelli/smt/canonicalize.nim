@@ -2537,7 +2537,11 @@ const renderAsChoicesVersion* = "12"
 ##   guarded per element (`ite(index < len, exit, before)`, `applyClosureGuarded`); a body that havocs a heap epoch declines `ceUnsupportedHof`. A concrete length past `seqInlineThreshold` takes the
 ##   same unroll with an always-true overflow (the budget deposit `beBudgetExhaustedUnmodelled`, SAT replay-gated) instead of the axiom path. Verdicts change: those shapes, `sxUnknown` `ceUnsupportedHof` before. No key bytes change.
 ## - RFC-0016 HRV-81c (635->636, renumbered from 659 at landing): `for c in s` / `for i, c in s` over a string is system's byte iterator, the index loop over the length read once with the seq iterator's length assert (`AssertionDefect` when the body changes the length), under the loop budget; a `varargs[T]` (and `varargs[T, conv]`) formal is the `seq[T]` an `openArray[T]` is held as, and a call's argument array, a seq or an array passed whole, or `[]`, is its actual. `seByteIterUnsupported` lost its only producer and leaves `SymexErrorKind` (ordinals after it shift). Verdicts change: each was `sxUnknown` (`seByteIterUnsupported`, `feUnsupportedParamType`, `feUnsupportedStmtKind`) and is exact or a budget `sxUnknown`; `f()` of a varargs routine was a compile error and is exact.
-const symexWalkerVersion* = "636"
+## - RFC-0016 HRV-81d (636->661): a `HashSet[float]` / `HashSet[float32]` is backed (`isBackedSetElemTy`), its members held in the float `Table` key's cell
+##   (`floatKeyCell`: `-0.0` folded onto `0.0`, as `hash(x + 0.0)` and `==` make them one member). A NaN is never `==` to a member: `incl` of a NaN adds an entry
+##   no lookup reaches (the size grows, the member array is unchanged), and `contains`/`excl` of a NaN find nothing (`tabKeyNaN`). A free one renders from its
+##   cells' IEEE bits (`witnessIntAs`); a `Table` value of one is backed too. Verdicts change: each was `sxUnknown` `seUnsupportedSetCharInterop`. No key bytes change.
+const symexWalkerVersion* = "661"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

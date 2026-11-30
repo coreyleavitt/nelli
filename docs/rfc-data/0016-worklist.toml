@@ -3392,14 +3392,27 @@ pins = ["tsymex_0016_hrv81c", "tsymex_0016_hrv81_shapes"]
 id = "HRV-81d"
 table = "5.9"
 title = "the remainder of HRV-81c: a `HashSet` of an unbacked element type (`HashSet[float]`)"
-state = "open"
-note = "open: split from HRV-81c, kept declined by name (`seUnsupportedSetCharInterop`, `hsf` in `tsymex_0016_hrv81_shapes`). Measured, not cheap: the float key cell `floatKeyCell` (one cell for -0.0 and 0.0, as `hash(x + 0.0)` and `==` make them one member) exists for `Table`, but a set needs more. `incl(s, NaN)` inserts a NEW entry every time (setimpl.nim `inclImpl`: `rawGet` compares `hcode` then `key == key`, false for a NaN), so `len` grows with no member a `contains` finds, and `excl`/`contains` of a NaN do nothing: the `iekSetIncl`/`iekSetExcl`/`iekContains` arms update the member array and size by `wasMember` and need the `tabKeyNaN` split the table arms have. The witness side is the larger part: `extractSetMembers` renders cells as ints and fills the size with unnamed cells, so a free `HashSet[float]` needs a float rendering of each cell and a fill of distinct non-NaN floats (or NaNs, each its own entry), plus the reader in `isRenderableWitnessTy`."
+state = "closed"
+note = "closed at walker 661: `HashSet[float]` and `HashSet[float32]` are backed (`isBackedSetElemTy`), each member in the float `Table` key's 64-bit cell (`floatKeyCell`). Native source read (Nim 2.2.10): `hash(x: float)` hashes `x + 0.0` (hashes.nim), so `-0.0` and `0.0` hash alike, and `==` makes them one member: both are the cell of `+0.0`; a `float32` element hashes through the same `hash(float)`. A lookup compares the hash and then `key == key` (hashcommon.nim `rawGetKnownHCImpl`), false for a NaN, so `incl` of a NaN inserts a new entry every time (setimpl.nim `inclImpl`). The `iekSetIncl`/`iekSetExcl`/`iekContains` arms take the `tabKeyNaN` split the table arms have: `incl(NaN)` grows the size and leaves the member array, `excl(NaN)` and `NaN in s` find nothing. A free set renders from its cells (`extractSetMembers`, unchanged: the named members, then a fill of distinct non-NaN cells from `+0.0` up) and reads each cell back as its IEEE bits (`witnessIntAs` for a float `T`, which `witnessTabKey` now delegates to; `readCellSet` for a heap field). A `Table` value of a float set is backed too (`isTableContainerValTy`). Not in scope, as for every `HashSet`: `==` of two sets (`feUnsupportedOp`, PRC-STR-a2) and iteration (`sets.HashSet/iterationOrder`). Every other unbacked element type (a tuple, object, seq, ref or distinct) stays `seUnsupportedSetCharInterop`, moved to HRV-81e."
 home = "W5"
 source = "HRV-81c"
-evidence = "`tests/tsymex_0016_hrv81_shapes.nim` pins a `HashSet[float]` field behind a ref param (`hsf`) `sxUnknown` with `seUnsupportedSetCharInterop` (c and cpp, walker 636)."
-moves = "a HashSet of an unbacked element type"
+evidence = "`tests/tsymex_0016_hrv81d_floatset.nim` (c and cpp): `pinFind` against the compiled run, each shape with a reachable and a refuting twin: a free set parameter, `card`, a symbolic member, a NaN never found in a free set, `-0.0` finding the member `0.0`, `excl`/`incl` on a copy of a free set, a NaN `incl` growing `len` twice with no member found, `excl` of a NaN removing nothing, `-0.0` and `0.0` one member of a local set, `float32` (free and local, NaN and the signed zero), a field behind a ref, a `Table[string, HashSet[float]]` value. `tsymex_0016_hrv81_shapes` `hsf` decline to `sxSat`. Mutation: dropping the set NaN split and the `-0.0` fold each failed their groups; restored."
+moves = "a HashSet of floats"
+cells = []
+pins = ["tsymex_0016_hrv81d_floatset", "tsymex_0016_hrv81_shapes"]
+
+[[row]]
+id = "HRV-81e"
+table = "5.9"
+title = "the remainder of HRV-81d: a `HashSet` of a tuple, object, seq, ref or distinct element"
+state = "open"
+note = "open: split from HRV-81d, kept declined by name (`seUnsupportedSetCharInterop`, `setStr` in `tsymex_rfc0005_s8z_remainder_c`, now a `HashSet[(int, int)]`). Measured, not cheap: every backed set holds a member as ONE term (a 64-bit cell, or a Z3 string), the key of its member array. An aggregate element has no such term: it needs a member array keyed by a tuple sort (or a leaf-split key), the key terms and `containerCardConds` count over that sort, and an extractor and reader per element shape. Equality is the element type's `==`: structural for a tuple or object, which a float part makes non-reflexive (a NaN part, the `-0.0` fold per part), address for a ref, a user `==`/`hash` for a distinct or object that declares one. The fixtures that used `HashSet[float]` as the unbacked example (`k9c_kinds_b`, `r6_n39`, `r6_n43`, `r6_r2_zerodefault_result`, `s6b_ops`, `s7_closure`, `s8i_models`, `s8l_exits`, `s8z_remainder_c`) use `HashSet[(int, int)]` since walker 661."
+home = "W5"
+source = "HRV-81d"
+evidence = "`tests/tsymex_rfc0005_s8z_remainder_c.nim` pins a local `HashSet[(int, int)]` (`setStr`) `sxUnknown` with `seUnsupportedSetCharInterop` (c, walker 661)."
+moves = "a HashSet of an aggregate element"
 cells = ["errorkind:seUnsupportedSetCharInterop"]
-pins = ["tsymex_0016_hrv81_shapes"]
+pins = ["tsymex_rfc0005_s8z_remainder_c"]
 
 [[row]]
 id = "HRV-73"

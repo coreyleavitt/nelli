@@ -106,7 +106,20 @@ proc buildClosure(env: Env, e: IRExpr): SymVal =
       "buildClosure: no-capture lambda (unit-env, C3) must have a zero-field " &
       "env, got " & $envRecord.fields.len & " fields"
   # 2. Get-or-create the per-site funcSym.
-  let envLeafSorts = sortOfTuple(envRecord)
+  # RFC-0016 HRV-09c: a captured closure VALUE has no Z3 sort (a Nim-side
+  # record, never a leaf), and the decl is applied to nothing since RFC-0005
+  # S7 (its range sort alone is read), so such a capture contributes no
+  # domain sort. Deriving one declined `seUnsupportedCompoundSortLeaf`
+  # (`rawAnyAstOf`) and left `g(x) + 1` in a `map` body `sxUnknown`; the
+  # body's call of `g` is a closure call like any other.
+  proc closureFree(sv: SymVal): SymVal =
+    if sv.kind != svTuple: return sv
+    result = SymVal(kind: svTuple)
+    for i, f in sv.fields:
+      if f.kind == svClosure: continue
+      result.fields.add closureFree(f)
+      if i < sv.fieldNames.len: result.fieldNames.add sv.fieldNames[i]
+  let envLeafSorts = sortOfTuple(closureFree(envRecord))
   # The representatives whose terms are all that hold the raw sorts below,
   # alive until the decl is made over them (`paramSorts`). A sort freed
   # before that was read again by `sortFingerprint` and handed to

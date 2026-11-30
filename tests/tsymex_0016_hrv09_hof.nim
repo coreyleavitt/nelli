@@ -146,15 +146,15 @@ suite "HRV-09":
     check pinFind(r1, tRaisedExn("DivByZeroDefect")).status == sxRaised
     check pinFind(r2, tRaisedExn("DivByZeroDefect")).status == sxUnsat
 
-  test "past the bound declines by name":
+  test "HRV-09c: past the bound a pure body is exact (a recursive count, a lambda)":
     for f in [pinFind(b1, tLabel("hit")), pinFind(b2, tLabel("hit"))]:
-      check f.status == sxUnknown
-      check named(f.errors, beBudgetExhaustedUnmodelled)
+      check f.status == sxSat
+      check not named(f.errors, beBudgetExhaustedUnmodelled)
 
-  test "HRV-09b: a concrete length past seqInlineThreshold is the named budget":
+  test "HRV-09c: a concrete length past seqInlineThreshold is exact":
     let r = pinFind(c1, tLabel("hit"))
-    check r.status == sxUnknown
-    check named(r.errors, beBudgetExhaustedUnmodelled)
+    check r.status == sxSat
+    check not named(r.errors, beBudgetExhaustedUnmodelled)
     check not named(r.errors, ceUnsupportedHof)
 
   test "the sequtils templates over a seq of unknown length":

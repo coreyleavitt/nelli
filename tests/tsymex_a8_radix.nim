@@ -10,7 +10,7 @@
 ##   toHex(x: uint16)        → 4-char hex (same)
 ##   toBin(x: uint8, 8)      → 8-char binary with literal-len arg
 ##
-## RFC-0016 HRV-73b (walker 669): `toOct` with a signed operand past its
+## RFC-0016 HRV-73b (walker 647): `toOct` with a signed operand past its
 ## width and `toHex(x, n)` with a symbolic `n` lower too (the native 64-bit
 ## digit loop); `tsymex_0016_hrv73b_radix` pins the rest.
 ##

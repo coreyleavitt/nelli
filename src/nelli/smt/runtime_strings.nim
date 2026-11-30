@@ -1023,7 +1023,7 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
       "$fsci: operand is not a float: " & $operand.kind
     let f = strOp.split(':')
     let p = parseInt(f[1])
-    let (n, e) = fmtSciRound(operand, p)
+    let (n, e, _) = fmtSciRound(operand, p)
     let neg = bvslt(e, mkBitVec[64](0'u))
     if f[2] == "s":
       return SymVal(kind: svString, strBuf: sbOwned,
@@ -1038,8 +1038,9 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
                          "$mag:10:d")
   if strOp.startsWith("$fgen:"):
     # RFC-0016 W-41i. `{x:g}` of a finite nonzero float, unsigned: C's
-    # `%#.<P>g` (`$fgen:<P>:0`, a precision given) or `%g` (`$fgen:6:1`, none:
-    # trailing fraction zeros stripped, and the point with them). With `N`
+    # `%#.<P>g` (`$fgen:<P>:0:<L>`, a precision given) or `%g`
+    # (`$fgen:6:1:<L>`, none: trailing fraction zeros stripped, and the point
+    # with them); `<L>` is the exponent letter, `e` or `E`. With `N`
     # and `X` of `fmtSciRound` at `P - 1` (`X` the exponent after the
     # rounding, as C reads it): `-4 <= X < P` is the `f` style with `d = P -
     # 1 - X` fraction digits (`Q = N div 10^d`, `R = N mod 10^d`, the same
@@ -1053,7 +1054,8 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     let f = strOp.split(':')
     let pP = parseInt(f[1])
     let strip = f[2] == "1"
-    let (n, x) = fmtSciRound(operand, pP - 1)
+    let letter = f[3]
+    let (n, x, carried) = fmtSciRound(operand, pP - 1)
     let b64 = proc (v: int): Z3BitVec[64] = mkBitVec[64](uint64(v))
     let render = proc (v: Z3BitVec[64]): Z3String =
       lowerIntToStr(SymVal(kind: svBV64, bv64: v, signed: false),
@@ -1081,6 +1083,16 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
       rr = bvudiv(r, pt)
       dd = d - t
       hasPt = r != b64(0)
+    # glibc (probed, Nim 2.2.10 on Linux): where the value before the
+    # rounding has `P` integer digits, so `f` style is chosen with no
+    # fraction digit, and the rounding carries to `10^P` (`.3g` of 999.5,
+    # `.6g` of 999999.5, `.2g` of 99.95), the text turns to `e` style but
+    # keeps the fraction digit count, 0: `1.e+03`, not C's `1.00e+03`.
+    # Stripped it is `1e+03` either way. A carry from any other exponent
+    # follows C (`.3g` of 9.996 is `10.0`, of 99999.95 `1.00e+05`, of
+    # 9.9996e-5 `0.000100`).
+    let quirk = carried and (x == b64(pP))
+    dd = ite(quirk, b64(0), dd)
     # the digits of `rr` (one for zero), and the zeros before them
     var nd = b64(1)
     for i in 1 .. maxD:
@@ -1091,7 +1103,7 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
       zeros = ite(c == b64(i), mkString(repeat('0', i)), zeros)
     let ax = ite(xNeg, b64(0) - x, x)
     let tail = ite(fStyle, mkString(""),
-      concat(concat(mkString("e"), ite(xNeg, mkString("-"), mkString("+"))),
+      concat(concat(mkString(letter), ite(xNeg, mkString("-"), mkString("+"))),
              concat(ite(bvult(ax, b64(10)), mkString("0"), mkString("")),
                     render(ax))))
     let frac = ite(hasPt and (dd != b64(0)), concat(zeros, render(rr)),

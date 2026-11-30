@@ -380,10 +380,10 @@ proc dfBig(x: float) =
   if x == 1e300 and fmt"{x:.2f}".len == 304: symexTarget("hit")
 
 suite "W-41h float fmt: what stays declined":
-  test "e, g and a bare width: the decimal exponent":
-    pinDecline(dfE, specCell, feUnsupportedOp, needle = "floor(log10")
-    pinDecline(dfG, specCell, feUnsupportedOp, needle = "floor(log10")
-    pinDecline(dfBare, specCell, feUnsupportedOp, needle = "floor(log10")
+  test "e, g and a bare width over an unconstrained value (W-41i: exact in their window)":
+    pinDecline(dfE, specCell, feUnsupportedOp, needle = "at type e")
+    pinDecline(dfG, specCell, feUnsupportedOp, needle = "at type g")
+    pinDecline(dfBare, specCell, feUnsupportedOp, needle = "at type g")
   test "a precision above 12":
     pinDecline(dfPrec, specCell, feUnsupportedOp,
                needle = "a float precision above 12")

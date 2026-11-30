@@ -183,13 +183,15 @@ proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
   let n = ite(upward, nUp, ite(tooSmall, mkBitVec[WW](0'u), nDown))
   extract(n, 63, 0)
 
-proc fmtSciRound*(a: SymVal; p: int): tuple[n, e: Z3BitVec[64]] =
+proc fmtSciRound*(a: SymVal; p: int):
+    tuple[n, e: Z3BitVec[64]; carried: Z3Bool] =
   ## RFC-0016 W-41i. The digits and the decimal exponent behind C's
   ## `printf("%.<p>e", x)` of a finite NONZERO `x` (float32 widens first,
   ## exact): `E = floor(log10 |x|)` and `N = round_half_even(|x| * 10^(p -
   ## E))`, `10^p <= N <= 10^(p+1)`; `N = 10^(p+1)` (the rounding carried)
   ## is `N = 10^p` at `E + 1`. `n` is `N`, `e` is the final exponent as a
-  ## signed 64-bit value. The value is the true one only for
+  ## signed 64-bit value, `carried` whether the rounding carried (the
+  ## exponent before it is `e - 1`). The value is the true one only for
   ## `2^-fmtSciLowLog2 <= |x| < 2^fmtSciHighLog2` (the caller guards that,
   ## and the zero, NaN and infinite arms).
   ##
@@ -277,6 +279,7 @@ proc fmtSciRound*(a: SymVal; p: int): tuple[n, e: Z3BitVec[64]] =
   let nPre = ite(big, n1, n0)
   let ePre = ite(big, e0 + one, e0)
   let carry = nPre == top
+  result.carried = carry
   result.n = ite(carry, mkBitVec[64](fmtPow10(p)), nPre)
   result.e = ite(carry, ePre + one, ePre)
 

@@ -1,4 +1,4 @@
-## RFC-0016 W-41i: `fmt` of a float with the `e` / `E` type, and the
+## RFC-0016 W-41i: `fmt` of a float with the `e` / `E` and `g` / `G` types, a bare width, and the
 ## magnitude bound of `f`.
 ## `formatFloat` with `e` is `formatBiggestFloat(x, ffScientific, p)`, C's
 ## `snprintf("%#.<p>e")` (`%e`, six places, with no precision): one digit,
@@ -203,17 +203,31 @@ suite "W-41i float fmt: e layout":
 # ---- `e` over a symbolic value ------------------------------------------------
 proc eSym(x: float) =
   if x > -1e6 and x < 1e6 and fmt"{x:.2e}" == "3.14e+02": symexTarget("hit")
+# over `(-1e6, 1e6)` a nonzero value below 2^-100 is in the domain and reaches
+# the decline: the refutation is not trusted (the decline is what is pinned).
+# From 1.0 up the decline is unreachable and the refutation is exact.
 proc eSymDead(x: float) =
   if x > -1e6 and x < 1e6 and x < 313.4 and fmt"{x:.2e}" == "3.14e+02":
     symexTarget("hit")
 proc eSymShort(x: float) =
   if x > -1e6 and x < 1e6 and fmt"{x:.2e}" == "3.14e+2": symexTarget("hit")
+proc eSymInDead(x: float) =
+  if x >= 1.0 and x < 1e6 and x < 313.4 and fmt"{x:.2e}" == "3.14e+02":
+    symexTarget("hit")
+proc eSymInShort(x: float) =
+  if x >= 1.0 and x < 1e6 and fmt"{x:.2e}" == "3.14e+2": symexTarget("hit")
+proc eSymInSat(x: float) =
+  if x >= 1.0 and x < 1e6 and fmt"{x:.2e}" == "3.14e+02": symexTarget("hit")
 
 suite "W-41i float fmt: e over a symbolic float":
-  test "a witness and its refutations":
+  test "a witness and its refutations, inside the window":
     check pinFind(eSym, tLabel("hit")).status == sxSat
-    check pinFind(eSymDead, tLabel("hit")).status == sxUnsat
-    check pinFind(eSymShort, tLabel("hit")).status == sxUnsat
+    check pinFind(eSymInSat, tLabel("hit")).status == sxSat
+    check pinFind(eSymInDead, tLabel("hit")).status == sxUnsat
+    check pinFind(eSymInShort, tLabel("hit")).status == sxUnsat
+  test "a domain that reaches below 2^-100 declines, never refutes":
+    pinDecline(eSymDead, specCell, feUnsupportedOp, needle = "at type e")
+    pinDecline(eSymShort, specCell, feUnsupportedOp, needle = "at type e")
 
 # ---- `e` outside the window declines by name ----------------------------------
 # natively 1e100 is `1.000000e+100`, 5e-324 `4.940656e-324`
@@ -226,3 +240,215 @@ suite "W-41i float fmt: e outside its window":
   test "declined by name":
     pinDecline(eHuge, specCell, feUnsupportedOp, needle = "at type e")
     pinDecline(eTiny, specCell, feUnsupportedOp, needle = "at type e")
+
+# ---- `g`: C's `%g` (no precision: six digits, trailing zeros stripped) and
+# `%#.<P>g` (a precision: zeros and the point kept) ------------------------------
+# natively `{x:g}`: 1.5 `1.5`, 100000.0 `100000`, 1e6 `1e+06`, 0.0001
+# `0.0001`, 1e-5 `1e-05`, 123456789.0 `1.23457e+08`, 0.00012345 `0.00012345`
+proc gStrip(x: float) =
+  if x == 1.5 and fmt"{x:g}" == "1.5": symexTarget("hit")
+proc gStripDead(x: float) =
+  if x == 1.5 and fmt"{x:g}" == "1.50000": symexTarget("hit")
+proc gInt(x: float) =
+  if x == 100000.0 and fmt"{x:g}" == "100000": symexTarget("hit")
+proc gIntDead(x: float) =
+  if x == 100000.0 and fmt"{x:g}" == "100000.": symexTarget("hit")
+proc gExpUp(x: float) =
+  if x == 1e6 and fmt"{x:g}" == "1e+06": symexTarget("hit")
+proc gExpUpDead(x: float) =
+  if x == 1e6 and fmt"{x:g}" == "1000000": symexTarget("hit")
+proc gSmallF(x: float) =
+  if x == 0.0001 and fmt"{x:g}" == "0.0001": symexTarget("hit")
+proc gSmallFDead(x: float) =
+  if x == 0.0001 and fmt"{x:g}" == "1e-04": symexTarget("hit")
+proc gSmallE(x: float) =
+  if x == 0.00001 and fmt"{x:g}" == "1e-05": symexTarget("hit")
+proc gSmallEDead(x: float) =
+  if x == 0.00001 and fmt"{x:g}" == "0.00001": symexTarget("hit")
+proc gRound(x: float) =
+  if x == 123456789.0 and fmt"{x:g}" == "1.23457e+08": symexTarget("hit")
+proc gRoundDead(x: float) =
+  if x == 123456789.0 and fmt"{x:g}" == "1.23456e+08": symexTarget("hit")
+proc gLong(x: float) =
+  if x == 0.00012345 and fmt"{x:g}" == "0.00012345": symexTarget("hit")
+proc gLongDead(x: float) =
+  if x == 0.00012345 and fmt"{x:g}" == "0.000123450": symexTarget("hit")
+
+suite "W-41i float fmt: g without a precision":
+  test "six significant digits, zeros stripped, e below 1e-4 and from 1e6":
+    check pinFind(gStrip, tLabel("hit")).status == sxSat
+    check pinFind(gStripDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gInt, tLabel("hit")).status == sxSat
+    check pinFind(gIntDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gExpUp, tLabel("hit")).status == sxSat
+    check pinFind(gExpUpDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gSmallF, tLabel("hit")).status == sxSat
+    check pinFind(gSmallFDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gSmallE, tLabel("hit")).status == sxSat
+    check pinFind(gSmallEDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gRound, tLabel("hit")).status == sxSat
+    check pinFind(gRoundDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gLong, tLabel("hit")).status == sxSat
+    check pinFind(gLongDead, tLabel("hit")).status == sxUnsat
+
+# natively `.3g`: 1.5 `1.50`, 125.0 `125.`, 99.95 `100.`, 999.5 `1.e+03`,
+# 0.0001 `0.000100`; `.0g` is one digit: 0.5 `0.5`, 1.5 `2.`
+proc gP3(x: float) =
+  if x == 1.5 and fmt"{x:.3g}" == "1.50": symexTarget("hit")
+proc gP3Dead(x: float) =
+  if x == 1.5 and fmt"{x:.3g}" == "1.5": symexTarget("hit")
+proc gP3Point(x: float) =
+  if x == 125.0 and fmt"{x:.3g}" == "125.": symexTarget("hit")
+proc gP3PointDead(x: float) =
+  if x == 125.0 and fmt"{x:.3g}" == "125": symexTarget("hit")
+proc gP3Carry(x: float) =
+  if x == 99.95 and fmt"{x:.3g}" == "100.": symexTarget("hit")
+proc gP3CarryE(x: float) =
+  if x == 999.5 and fmt"{x:.3g}" == "1.e+03": symexTarget("hit")
+proc gP3CarryEDead(x: float) =
+  if x == 999.5 and fmt"{x:.3g}" == "1000.": symexTarget("hit")
+proc gP3Small(x: float) =
+  if x == 0.0001 and fmt"{x:.3g}" == "0.000100": symexTarget("hit")
+# glibc: a value with `P` integer digits whose rounding carries to `10^P`
+# turns to `e` style with no fraction digit (`1.e+03`, where C's text is
+# `1.00e+03`); a carry from any other exponent follows C: `.6g` of 999999.5
+# `1.e+06`, `.2g` of 99.95 `1.e+02`; `.3g` of 9.996 `10.0`, of 99999.95
+# `1.00e+05`, of 9.9996e-5 `0.000100`
+proc gQuirk6(x: float) =
+  if x == 999999.5 and fmt"{x:.6g}" == "1.e+06": symexTarget("hit")
+proc gQuirk6Dead(x: float) =
+  if x == 999999.5 and fmt"{x:.6g}" == "1.00000e+06": symexTarget("hit")
+proc gQuirk2(x: float) =
+  if x == 99.95 and fmt"{x:.2g}" == "1.e+02": symexTarget("hit")
+proc gCarryF(x: float) =
+  if x == 9.996 and fmt"{x:.3g}" == "10.0": symexTarget("hit")
+proc gCarryFDead(x: float) =
+  if x == 9.996 and fmt"{x:.3g}" == "10.": symexTarget("hit")
+proc gCarryE(x: float) =
+  if x == 99999.95 and fmt"{x:.3g}" == "1.00e+05": symexTarget("hit")
+proc gCarryEDead(x: float) =
+  if x == 99999.95 and fmt"{x:.3g}" == "1.e+05": symexTarget("hit")
+proc gCarryEF(x: float) =
+  if x == 9.9996e-5 and fmt"{x:.3g}" == "0.000100": symexTarget("hit")
+proc gCarryEFDead(x: float) =
+  if x == 9.9996e-5 and fmt"{x:.3g}" == "1.00e-04": symexTarget("hit")
+proc gP0(x: float) =
+  if x == 0.5 and fmt"{x:.0g}" == "0.5": symexTarget("hit")
+proc gP0Up(x: float) =
+  if x == 1.5 and fmt"{x:.0g}" == "2.": symexTarget("hit")
+proc gP0UpDead(x: float) =
+  if x == 1.5 and fmt"{x:.0g}" == "2": symexTarget("hit")
+# `.12g` of 1e10 is `10000000000.0`
+proc gP12(x: float) =
+  if x == 1e10 and fmt"{x:.12g}" == "10000000000.0": symexTarget("hit")
+proc gP12Dead(x: float) =
+  if x == 1e10 and fmt"{x:.12g}" == "1.00000000000e+10": symexTarget("hit")
+
+suite "W-41i float fmt: g with a precision":
+  test "the zeros and the point are kept":
+    check pinFind(gP3, tLabel("hit")).status == sxSat
+    check pinFind(gP3Dead, tLabel("hit")).status == sxUnsat
+    check pinFind(gP3Point, tLabel("hit")).status == sxSat
+    check pinFind(gP3PointDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gP3Small, tLabel("hit")).status == sxSat
+    check pinFind(gP12, tLabel("hit")).status == sxSat
+    check pinFind(gP12Dead, tLabel("hit")).status == sxUnsat
+  test "the style is chosen after the rounding":
+    check pinFind(gP3Carry, tLabel("hit")).status == sxSat
+    check pinFind(gP3CarryE, tLabel("hit")).status == sxSat
+    check pinFind(gP3CarryEDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gQuirk6, tLabel("hit")).status == sxSat
+    check pinFind(gQuirk6Dead, tLabel("hit")).status == sxUnsat
+    check pinFind(gQuirk2, tLabel("hit")).status == sxSat
+    check pinFind(gCarryF, tLabel("hit")).status == sxSat
+    check pinFind(gCarryFDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gCarryE, tLabel("hit")).status == sxSat
+    check pinFind(gCarryEDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gCarryEF, tLabel("hit")).status == sxSat
+    check pinFind(gCarryEFDead, tLabel("hit")).status == sxUnsat
+  test "precision 0 is one digit":
+    check pinFind(gP0, tLabel("hit")).status == sxSat
+    check pinFind(gP0Up, tLabel("hit")).status == sxSat
+    check pinFind(gP0UpDead, tLabel("hit")).status == sxUnsat
+
+# zero: `{x:g}` `0`, -0.0 `-0`, `.3g` `0.00`; `G` upper-cases (1e10 `1E+10`);
+# a bare width is `%g`: `{x:8}` of 1.5 `     1.5`, `{x:12}` of 1234567.0
+# ` 1.23457e+06`; `{x:010g}` of -0.0 `00000000-0`
+proc gZero(x: float) =
+  if x == 0.0 and not signbit(x) and fmt"{x:g}" == "0": symexTarget("hit")
+proc gNegZero(x: float) =
+  if x == 0.0 and signbit(x) and fmt"{x:g}" == "-0": symexTarget("hit")
+proc gZeroP3(x: float) =
+  if x == 0.0 and not signbit(x) and fmt"{x:.3g}" == "0.00": symexTarget("hit")
+proc gZeroDead(x: float) =
+  if x == 0.0 and fmt"{x:g}" == "0.0": symexTarget("hit")
+proc gUpper(x: float) =
+  if x == 1e10 and fmt"{x:G}" == "1E+10": symexTarget("hit")
+proc gUpperDead(x: float) =
+  if x == 1e10 and fmt"{x:G}" == "1e+10": symexTarget("hit")
+proc gBare(x: float) =
+  if x == 1.5 and fmt"{x:8}" == "     1.5": symexTarget("hit")
+proc gBareE(x: float) =
+  if x == 1234567.0 and fmt"{x:12}" == " 1.23457e+06": symexTarget("hit")
+proc gBareDead(x: float) =
+  if x == 1.5 and fmt"{x:8}" == "1.500000": symexTarget("hit")
+proc gPadNegZero(x: float) =
+  if x == 0.0 and signbit(x) and fmt"{x:010g}" == "00000000-0": symexTarget("hit")
+proc gNan(x: float) =
+  if x != x and fmt"{x:G}" == "NAN": symexTarget("hit")
+
+suite "W-41i float fmt: g layout":
+  test "zero":
+    check pinFind(gZero, tLabel("hit")).status == sxSat
+    check pinFind(gNegZero, tLabel("hit")).status == sxSat
+    check pinFind(gZeroP3, tLabel("hit")).status == sxSat
+    check pinFind(gZeroDead, tLabel("hit")).status == sxUnsat
+  test "G, a bare width, the zero pad":
+    check pinFind(gUpper, tLabel("hit")).status == sxSat
+    check pinFind(gUpperDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gBare, tLabel("hit")).status == sxSat
+    check pinFind(gBareE, tLabel("hit")).status == sxSat
+    check pinFind(gBareDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gPadNegZero, tLabel("hit")).status == sxSat
+    check pinFind(gNan, tLabel("hit")).status == sxSat
+
+# the refutations keep to `[1, 1e6)`, where the decline is unreachable
+proc gSym(x: float) =
+  if x > -1e6 and x < 1e6 and fmt"{x:g}" == "3.14": symexTarget("hit")
+proc gSymDead(x: float) =
+  if x >= 1.0 and x < 1e6 and x > 3.15 and fmt"{x:g}" == "3.14": symexTarget("hit")
+proc gSymZeros(x: float) =
+  if x >= 1.0 and x < 1e6 and fmt"{x:g}" == "3.140": symexTarget("hit")
+
+suite "W-41i float fmt: g over a symbolic float":
+  test "a witness and its refutations":
+    check pinFind(gSym, tLabel("hit")).status == sxSat
+    check pinFind(gSymDead, tLabel("hit")).status == sxUnsat
+    check pinFind(gSymZeros, tLabel("hit")).status == sxUnsat
+
+proc gHuge(x: float) =
+  if x == 1e100 and fmt"{x:g}" == "1e+100": symexTarget("hit")
+
+suite "W-41i float fmt: g outside its window":
+  test "declined by name":
+    pinDecline(gHuge, specCell, feUnsupportedOp, needle = "at type g")
+
+# ---- a precision above 32 raises, whatever the value -------------------------
+# natively `{x:.33f}`, `{x:.40e}`, `{x:.33g}` raise `RangeDefect`
+# (`formatBiggestFloat` takes a `range[-1..32]` precision), NaN included
+proc pRaiseF(x: float) =
+  if fmt"{x:.33f}".len > 0: symexTarget("hit")
+proc pRaiseE(x: float) =
+  if fmt"{x:.40e}".len > 0: symexTarget("hit")
+proc pRaiseG(x: float) =
+  if x != x and fmt"{x:.33g}".len > 0: symexTarget("hit")
+# `.12g` (the cap) of 0.5 raises nothing
+proc pNoRaise(x: float) =
+  if x == 0.5 and fmt"{x:.12g}".len > 0: symexTarget("hit")
+
+suite "W-41i float fmt: a precision above 32":
+  test "raises RangeDefect":
+    check pinFind(pRaiseF, tRaisedExn("RangeDefect")).status == sxRaised
+    check pinFind(pRaiseE, tRaisedExn("RangeDefect")).status == sxRaised
+    check pinFind(pRaiseG, tRaisedExn("RangeDefect")).status == sxRaised
+    check pinFind(pNoRaise, tRaisedExn("RangeDefect")).status == sxUnsat

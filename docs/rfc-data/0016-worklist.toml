@@ -3176,11 +3176,22 @@ cells = ["stdlib:strformat.formatValue/specifier", "stdlib:strformat.alignString
 id = "W-41i"
 table = "5.9"
 title = "the string-library remainder W-41h left: a float `fmt` of type e/g, a magnitude above 2^k, a refutation over an unconstrained float, a precision above 64 over a non-ASCII string"
-state = "open"
+state = "closed"
 source = "W-41h"
-note = "Open, never a wrong verdict; none is a ceiling. (1) `{x:e}`, `{x:g}`, a bare width over a float: floor(log10 |x|) with a symbolic power of ten has no exact quantifier-free form found. (2) `{x:.2f}` of |x| >= 2^55 (2^42 at .6f): above 2^52 the text is the digits of m << e (up to 309), a 1024-bit integer to render; unmeasured. Its reachable decline also withholds every sxUnsat over an unconstrained float (`fmt\"{x:.2f}\" == \"0.1\"` is sxUnknown; sxSat is still found and replayed). (3) A precision above 64 over a string with a byte above 0x7f: measured at runeWalkCap 128, no cheaper (sxUnknown at 9 to 27 s where 64 gave sxSat 12.7 s or tainted 0.2 s), so it needs a different encoding of runeOffsets, not a wider cap."
+note = "closed at walker 679 (a placeholder; renumbered at landing). (1) CLOSED in a window: `{x:e}`/`{x:E}` (`%#.<p>e`, `.6e` with no precision), `{x:g}`/`{x:G}` and a bare width such as `{x:8}` (`%g`: six significant digits, trailing zeros and the point stripped; with a precision `%#.<P>g`, P = max(p, 1), zeros and the point kept) are exact for x == 0 and for 2^-100 <= |x| < 2^63, precision 0..12. `fmtSciRound` (runtime_floats.nim) takes E0 = ((f - 1023) * 78913) >> 18 from the exponent field (equal to floor(n log10 2) on [-1100, 1100], probed), computes floor(|x| * 10^(p - E0)) and its rounding bits in 160-bit bit-vector arithmetic (5^j a table), corrects E by one, rounds half to even and folds the carry into the exponent; strOps `$fsci:<p>:q|r|x|s` (e) and `$fgen:<P>:<strip>:<letter>` (g). glibc quirk measured and modelled: a value with P integer digits whose rounding carries to 10^P prints `1.e+03` (`.3g` of 999.5, `.6g` of 999999.5, `.2g` of 99.95), not C's `1.00e+03`; every other carry follows C (`.3g` of 9.996 `10.0`, of 99999.95 `1.00e+05`, of 9.9996e-5 `0.000100`). A precision above 32 raises RangeDefect exactly, whatever the value (`formatBiggestFloat` takes range[-1..32]). A nonzero value outside the window declines by name (`at type e` / `at type g`); its reachable decline withholds an sxUnsat over a domain reaching below 2^-100 (pinned), and constrained to [1, 1e6) the refutation is exact (pinned). Fixed in passing: `E` had printed a lower-case `e` exponent letter, a wrong sxUnsat for `{x:E} == 1.500000E+00` before the computed letter went through the case map. (2) `f` above 2^k and a refutation over an unconstrained float: unchanged, carried to W-41j; the near-limit pins (2^55 - 4 exact at `.2f`, 2^62 declined) are in the new file. (3) unchanged, carried to W-41j. Pinned natively (`pinFind`, sxSat and sxUnsat twins) in `tests/tsymex_0016_w41i_floatfmt.nim`."
 home = "Wave 5 (after W-41h)"
-pins = ["tsymex_0016_w41h_floatfmt"]
+pins = ["tsymex_0016_w41h_floatfmt", "tsymex_0016_w41i_floatfmt"]
+cells = ["stdlib:strformat.formatValue/specifier", "stdlib:strformat.alignString/nonAscii"]
+
+[[row]]
+id = "W-41j"
+table = "5.9"
+title = "the float fmt remainder W-41i left: f above 2^k, e/g outside [2^-100, 2^63), a precision 13 to 32, a precision above 64 over a non-ASCII string"
+state = "open"
+source = "W-41i"
+note = "Open, never a wrong verdict; none is a ceiling. (1) `{x:.2f}` of |x| >= 2^55 (2^42 at .6f): above 2^52 the text is the digits of m << e (up to 309), a 1024-bit integer to render; unmeasured. Its reachable decline withholds every sxUnsat over an unconstrained float (`fmt\"{x:.2f}\" == \"0.1\"` is sxUnknown; sxSat is still found and replayed). (2) `e` and `g` of a nonzero |x| < 2^-100 or >= 2^63 decline by name (`at type e` / `at type g`): the scale 5^(p - E) outgrows the 160-bit working width below, the integer part is not a 64-bit value above; natively 1e100 is `1.000000e+100`, 5e-324 `4.940656e-324`. The same reachable decline withholds an sxUnsat over a domain reaching below 2^-100. (3) A precision 13 to 32 for `f`, `e` and `g` declines (`a float precision above 12`): 10^(p+1) passes the 64-bit N. (4) A precision above 64 over a string with a byte above 0x7f: measured at runeWalkCap 128 (W-41h), no cheaper (sxUnknown at 9 to 27 s where 64 gave sxSat 12.7 s or tainted 0.2 s), so it needs a different encoding of runeOffsets, not a wider cap."
+home = "Wave 5 (after W-41i)"
+pins = ["tsymex_0016_w41h_floatfmt", "tsymex_0016_w41i_floatfmt"]
 cells = ["stdlib:strformat.formatValue/specifier", "stdlib:strformat.alignString/nonAscii"]
 
 [[row]]

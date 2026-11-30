@@ -3285,14 +3285,27 @@ aliases = ["HRV-65", "HRV-67", "HRV-68", "HRV-57"]
 [[row]]
 id = "HRV-21"
 table = "5.9"
-title = "Engine paths that decline or over-degrade to `sxUnknown` with no model: `raise <existing exception value>` (no value tracking); a `symexFind` nested inside a replayed SUT; `collectUserExnAncestors` skipping `nnkType` except types; a `!=` or compound while guard with `continue` (over-degrades, #157, #155)"
-state = "open"
-note = ""
+title = "Engine paths that declined or over-degraded to `sxUnknown` with no model: `raise <existing exception value>` (a `var` local, a handler binding), `collectUserExnAncestors` and `nnkType` except types, a `!=` or compound while guard with `continue`"
+state = "closed"
+note = "closed on `wip/w5-hrv21` (walker 613). Re-verified at head, c, each by one `pinFind` probe. `raise e` of a `var` local bound to `newException(T, ..)`: `sxUnknown` (`eeUnknownExnType`; only a `let` was exact, W1-a) to exact, when the routine never writes the var again (`assignedAfterInit`: an assignment, an address taken by `addr`, a `var` argument or a cast declines); `raise e` of the innermost enclosing handler's own `as e` (never written): `sxUnknown` to the bare re-raise of what it caught, its dynamic type (`ProcScopedCollectors.handlerBinds`). HRV-74 (`collectUserExnAncestors` skips `nnkType`) was stale: `typeIdOf` resolves an `except` branch's `nnkType` to its symbol before the call, so a subtype raise is caught by its parent's handler and not the reverse, exact before this row (W1-a, `e0c8237e`). HRV-87 (a `!=` or compound `while` guard with `continue`, #155, #157) was exact at 611 over a concrete bound (`while i != 3`, `while i < 4 and i != 9`, each with a refuting twin); the shape the A1 corpus still pins degraded is a symbolic bound (`i < n + 1`, `beBudgetExhaustedAssumedBound`), a budget not a guard, now HRV-21b. The rest is HRV-21b, each named: a reassigned or address-taken `var`, a handler binding raised from a nested handler, the symbolic-bound `continue` loop, a `symexFind` inside a replayed SUT"
+evidence = "`tests/tsymex_0016_hrv21_engine.nim`: `hvVar`, `hvVarSub` (sat `sxRaised` and refuting twin), `hvRethrow`, `hvRethrowNoRaise`, `hvRethrowCaught` (sat and refuting), `hvHierCaught`, `hvHierUncaught`, `hvWhileNe`, `hvWhileNeRef`, `hvWhileComp`, `hvWhileCompRef`, each `pinFind` natively on c and cpp; `hvVarReassigned`, `hvVarSwapped`, `hvRethrowNested` stay `sxUnknown`"
 source = "E-reconcile.md HRV-21"
-home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-21, 66, 74, 87."
-cells = ["errorkind:feUnsupportedOp"]
+moves = "`raise e` of a never-rewritten `var` local and of the enclosing handler's binding; HRV-74 and HRV-87 recorded exact"
+pins = ["tsymex_0016_hrv21_engine"]
+cells = []
 aliases = ["HRV-66", "HRV-74", "HRV-87"]
+
+[[row]]
+id = "HRV-21b"
+table = "5.9"
+title = "Engine declines kept by name after HRV-21: a reassigned or address-taken `var` raised by `raise e`, a handler binding raised from a nested handler, a `continue` loop with a symbolic bound (`i < n + 1`, budget), a `symexFind` inside a replayed SUT (HRV-66)"
+state = "open"
+note = "split from HRV-21 (walker 613). (1) `raise e` of a `var` written again after its initialisation, passed as a `var` argument or addressed: the dynamic type is the last write's, which a flow-insensitive scan cannot name, so `eeUnknownExnType` (`hvVarReassigned`, `hvVarSwapped`); a per-path type for a ref local would model it. (2) `raise e` of an outer handler's binding from a nested handler: the bare `raise` there is the inner exception, so the binding is not the current one (`hvRethrowNested`). (3) A `while` with `continue` and a symbolic bound degrades to `beBudgetExhaustedAssumedBound` where its no-`continue` twin is `sxSat` (`tsymex_phase15_A1_loopguard` (b)): a loop-shape summary, not a guard defect, and no budget is raised for it. (4) A replay inside a replay's child declines on every platform (0005 handoff): a `symexFind` the replayed SUT itself runs"
+evidence = "`tests/tsymex_0016_hrv21_engine.nim`: `hvVarReassigned`, `hvVarSwapped`, `hvRethrowNested` `sxUnknown`. `tests/tsymex_phase15_A1_loopguard.nim` (b): `sxUnknown` with `beBudgetExhaustedAssumedBound`"
+source = "HRV-21"
+moves = "an exact `raise e` for a rewritten `var` and a nested handler's outer binding, the symbolic-bound `continue` loop, a nested replay"
+pins = ["tsymex_0016_hrv21_engine", "tsymex_phase15_A1_loopguard"]
+cells = ["errorkind:feUnsupportedOp"]
 
 [[row]]
 id = "HRV-11"

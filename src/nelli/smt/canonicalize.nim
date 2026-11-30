@@ -2482,7 +2482,10 @@ const renderAsChoicesVersion* = "12"
 ##   statement that may write the container is the element as the iteration began, whatever reaches the container (a callee by name, a pointer, a `var` formal, a resize, a
 ##   whole assignment, a key added or removed); a size change is the iterator's own `AssertionDefect`, and a store that keeps the size is read afresh by the next step. A body that
 ##   names the variable from the first write on keeps its decline. Verdicts change: those shapes, declined before.
-const symexWalkerVersion* = "612"
+## - RFC-0016 HRV-21 (612->613, renumbered from 627 at landing): `raise e` is exact for a `var` local initialised by `newException(T, ..)` and never written again in its routine (raises `T`), and for the `as e`
+##   binding of the innermost enclosing `except` handler (the bare re-raise of what it caught, so its dynamic type). A reassigned `var`, one taken by address and a binding of an
+##   outer handler raised from a nested one stay `eeUnknownExnType`. No key bytes change.
+const symexWalkerVersion* = "613"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -4395,3 +4395,4 @@ cpp.
   - `closureChoice != 0` makes `sameClosureCells` false, so two choices never merge.
   - The pending list is a threadvar truncated by statement mark. A statement that never reaches `leaveStmt` (an exception escape) leaves its entries, which the next settle of an enclosing statement takes; such a path holds no choice value, so it is kept unforked.
   - The probe runner used `symexFind`, not `pinFind`. Every verdict cited here is from the `pinFind` suites.
+- HRV-79e mutation check (9977534b, c, hrv79e_closure 16/16 unmutated): A (no `cellVars` binding) fails the five var-formal checks; B (no closure choice, back to `ceUnsupportedHof`) fails the seven choice checks; C (proc-valued params allocate a sort again) fails seven, including the closure-taking-a-closure check. All three caught.

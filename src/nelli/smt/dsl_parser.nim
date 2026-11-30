@@ -520,7 +520,12 @@ proc emitExpr*(e: IRExpr): NimNode =
     for fs in e.mvlAxisFields:
       var lit = newTree(nnkBracket)
       for c in fs: lit.add emitExpr(c)
-      axesLit.add prefix(lit, "@")
+      # RFC-0016 HRV-07b: an axis arm with no fields is a typed empty seq,
+      # not `@[]` (two of them in `@[@[], @[]]` have no element type).
+      axesLit.add(if fs.len == 0:
+                    newCall(newTree(nnkBracketExpr, bindSym"newSeq",
+                                    bindSym"IRExpr"))
+                  else: prefix(lit, "@"))
     var plainLit = newTree(nnkBracket)
     for c in e.mvlPlainFields: plainLit.add emitExpr(c)
     let tagsLit = newTree(nnkBracket)
@@ -4206,6 +4211,95 @@ proc dropDeadProcLets(n, root: NimNode): bool =
   for c in n:
     if dropDeadProcLets(c, root): result = true
 
+const maxProcArrayDesugar = 16
+  ## RFC-0016 HRV-07b. The longest array of routines a symbolic index is
+  ## unrolled over (one `if` arm each).
+
+proc procArrayCallElems(callee: NimNode): seq[NimNode] =
+  ## RFC-0016 HRV-07b. `callee` is `fs[i]` with a symbolic int `i` and `fs` a
+  ## `let` array (`[f0, f1]`, from 0) or seq (`@[f0, f1]`) literal whose every
+  ## element is a top-level routine (`procLetTarget`): those routines in
+  ## index order. A `let` is never resized or written, so its length and its
+  ## elements are what the literal says. Empty for any other shape, which keeps
+  ## its decline.
+  if callee.kind != nnkBracketExpr or callee.len != 2: return
+  let arr = callee[0]
+  if arr.kind != nnkSym or symKind(arr) != nskLet: return
+  var idx = callee[1]
+  while idx.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and idx.len > 0:
+    idx = idx[^1]
+  if idx.typeKind != ntyInt: return
+  # an array indexed by a literal, or by an if-expression of literals, is
+  # exact already (the element is read at a known index); a seq of routines
+  # has no value model, so every index of it is unrolled
+  if arr.typeKind == ntyArray and idx.kind in {nnkCharLit .. nnkUInt64Lit, nnkIfExpr}:
+    return
+  let impl = arr.getImpl
+  if impl.kind != nnkIdentDefs or impl.len != 3: return
+  proc strip(x: NimNode): NimNode =
+    result = x
+    while result.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          result.len > 0:
+      result = result[^1]
+  var init = strip(impl[2])
+  if init.kind in {nnkCall, nnkPrefix, nnkCommand} and init.len == 2 and
+     init[0].kind == nnkSym and init[0].strVal == "@":
+    init = strip(init[1])
+  if init.kind != nnkBracket or init.len == 0 or
+     init.len > maxProcArrayDesugar: return
+  if arr.typeKind == ntyArray:
+    let ti = arr.getTypeInst
+    if ti.kind != nnkBracketExpr or ti.len != 3 or ti[1].kind != nnkInfix or
+       ti[1].len != 3 or ti[1][1].kind != nnkIntLit or
+       ti[1][2].kind != nnkIntLit or ti[1][1].intVal != 0 or
+       ti[1][2].intVal != init.len - 1: return
+  elif arr.typeKind != ntySequence: return
+  for e in init:
+    let t = procLetTarget(strip(e))
+    if t == nil: return @[]
+    result.add t
+
+proc countProcArrayUses(n, sym: NimNode; other: var int) =
+  ## RFC-0016 HRV-07b. The uses of `sym` in `n` that are not the callee base
+  ## of a call `procArrayCallElems` unrolls (`other`; the declaration counts).
+  if n.kind == nnkSym:
+    if n == sym: inc other
+    return
+  if n.kind in {nnkCall, nnkCommand} and n.len > 0 and
+     n[0].kind == nnkBracketExpr and n[0].len == 2 and n[0][0] == sym and
+     procArrayCallElems(n[0]).len > 0:
+    countProcArrayUses(n[0][1], sym, other)
+    for i in 1 ..< n.len: countProcArrayUses(n[i], sym, other)
+    return
+  for c in n: countProcArrayUses(c, sym, other)
+
+proc dropDeadProcArrayLets(n, root: NimNode): bool =
+  ## RFC-0016 HRV-07b. Remove from `n` each `let` of a literal array or seq of
+  ## routines whose every other use in `root` is a call unrolled over its
+  ## elements: nothing reads the value, and a seq of proc values has none
+  ## (`seNestedSeqUnsupported`).
+  if n.kind == nnkLetSection:
+    var i = n.len - 1
+    while i >= 0:
+      let d = n[i]
+      if d.kind == nnkIdentDefs and d.len == 3 and d[0].kind == nnkSym:
+        var other = 0
+        countProcArrayUses(root, d[0], other)
+        var hasUse = false
+        proc anyUse(x: NimNode) =
+          if x.kind in {nnkCall, nnkCommand} and x.len > 0 and
+             x[0].kind == nnkBracketExpr and x[0].len == 2 and
+             x[0][0] == d[0] and procArrayCallElems(x[0]).len > 0:
+            hasUse = true
+          for c in x: anyUse(c)
+        anyUse(root)
+        if hasUse and other == 1:
+          n.del(i)
+          result = true
+      dec i
+  for c in n:
+    if dropDeadProcArrayLets(c, root): result = true
+
 proc devirtProcLets(n: NimNode): NimNode =
   ## RFC-0005 S8cn. `n` with each call through a `let` proc value spelled as
   ## the direct call it is (`procLetTarget`), so a call handing over an
@@ -4216,8 +4310,12 @@ proc devirtProcLets(n: NimNode): NimNode =
   ## too, since lowering it would decline the same way; one still used as a
   ## value stays, and declines as it did.
   let copy = copyNimTree(n)
-  if not rewriteProcLetCalls(copy): return n
-  while dropDeadProcLets(copy, copy): discard
+  let rewrote = rewriteProcLetCalls(copy)
+  if rewrote:
+    while dropDeadProcLets(copy, copy): discard
+  # RFC-0016 HRV-07b: a let array/seq of routines read only through unrolled calls
+  let dropped = dropDeadProcArrayLets(copy, copy)
+  if not rewrote and not dropped: return n
   copy
 
 proc collectDeclaredSyms(n: NimNode; into: var seq[NimNode]) =
@@ -15176,6 +15274,178 @@ proc procFieldCallIR(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx):
   preamble.add mkLet(fv, classifyType(n[0]).ty, parseExpr(n[0], preamble, ctx))
   closureCallIR(n, n[0], fv, preamble, ctx)
 
+proc procArrayCallIR(n: NimNode; elems: seq[NimNode];
+                     preamble: var seq[IRStmt]; ctx: ParseCtx;
+                     isVoid: bool): IRExpr =
+  ## RFC-0016 HRV-07b. `fs[i](args)` with a symbolic `i` over a literal array
+  ## or seq of top-level routines (`procArrayCallElems`): a closure is a
+  ## parse-time site key, not a Z3 term, so there is nothing to merge. The
+  ## index is read once, then `if i == 0: f0(args) elif i == 1: f1(args) ...
+  ## else: raise IndexDefect`: each arm is the DIRECT call of that routine, so
+  ## the arguments are parsed (and evaluated) once, on the path that takes
+  ## the arm, after the index check as Nim evaluates the callee first. The
+  ## elements and the length are fixed by the `let`, so nothing else can move.
+  # the index as written: an array's `int` index is wrapped in a hidden
+  # conversion to its index range, whose check is a `RangeDefect` here where
+  # native raises `IndexDefect` (the arm below)
+  var ixNode = n[0][1]
+  while ixNode.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and ixNode.len > 0:
+    ixNode = ixNode[^1]
+  let idxTy = classifyType(ixNode).ty
+  let idxIR = parseExpr(ixNode, preamble, ctx)
+  let itmp = freshSynth(ctx, "pix")
+  preamble.add mkLet(itmp, idxTy, idxIR)
+  let resultTy = if isVoid: nil else: classifyType(n).ty
+  let tmp = freshSynth(ctx, "pcall")
+  var branches: seq[IRBranch]
+  for k, e in elems:
+    let call = copyNimTree(n)
+    call[0] = e
+    let body =
+      if isVoid: parseStmt(call, ctx)
+      else:
+        var bodyPre: seq[IRStmt]
+        let bodyIR = parseExpr(call, bodyPre, ctx)
+        bodyPre.add mkLet(tmp, resultTy, bodyIR)
+        (if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre))
+    branches.add mkBranch(mkBinop(bEq, mkVar(itmp), mkIntLit(int64(k))), body)
+  preamble.add mkIf(branches, mkRaise("IndexDefect", nil))
+  if isVoid: mkBoolLit(true) else: mkVar(tmp)
+
+proc mvSymbolicCtor(n: NimNode; objTy: IRType;
+                    byName: Table[string, NimNode]; tagIRs: seq[IRExpr];
+                    preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-07b. A multi-case object constructor (`MV(k: k, j: kC)`)
+  ## with at least one symbolic discriminator, over axes with no parent. The
+  ## discriminators are bound once, then the constructor forks per tag across
+  ## the cartesian product of the symbolic axes' tag sets (the explicit arms
+  ## and, past an `else`, the ordinals only it covers), each arm the literal
+  ## `iekMultiVariantLit` the static-tag path builds: `if k == 0 and j == 0:
+  ## <lit> elif ...`. The product is bounded by `maxVariantConstructorForks`
+  ## (not raised): past it the construction declines
+  ## `beBudgetExhaustedUnmodelled`, as the single-case form does. Nil for a
+  ## shape it does not take (a nested axis, a missing discriminator); that
+  ## keeps the caller's decline.
+  for ax in objTy.mvAxes:
+    if ax.parentTags.len > 0: return nil
+  if tagIRs.len != objTy.mvAxes.len: return nil
+  for t in tagIRs:
+    if t == nil: return nil
+  var cands: seq[seq[int]]
+  var symAxis: seq[bool]
+  var discVars: seq[string]
+  var product = 1
+  for i, ax in objTy.mvAxes:
+    var hasElse = false
+    var explicitOrds: seq[int]
+    for arm in ax.arms:
+      if arm.isElse: hasElse = true
+      elif arm.tagOrdinal notin explicitOrds: explicitOrds.add arm.tagOrdinal
+    if tagIRs[i].kind == iekIntLit:
+      cands.add @[int(tagIRs[i].ival)]
+      symAxis.add false
+      discVars.add ""
+      continue
+    var ords = explicitOrds
+    if hasElse:
+      if ax.discTags.len == 0:
+        preamble.add ctx.declineAtSite(
+          feUnsupportedExprKind,
+          siteMsg(n, "HRV-07b: symbolic-discriminant multi-case constructor " &
+                     "over an `else` arm whose discriminator has no " &
+                     "enumerable domain (a range alias)"),
+          "a multi-case constructor over an else-covered range " &
+            "discriminator unmodeled (feUnsupportedExprKind)")
+        return unsupportedFieldPlaceholder(objTy)
+      for dt in ax.discTags:
+        if dt.ord notin ords: ords.add dt.ord
+    if ords.len == 0: return nil
+    cands.add ords
+    symAxis.add true
+    discVars.add freshSynth(ctx, "mvDisc")
+    product *= ords.len
+  let budget = ResourceBudget().maxVariantConstructorForks
+  if budget > 0 and product > budget:
+    preamble.add ctx.declineAtSite(
+      beBudgetExhaustedUnmodelled,
+      siteMsg(n, "HRV-07b: multi-case constructor fork budget exhausted " &
+                 "(maxVariantConstructorForks=" & $budget & ", feasible " &
+                 "tags=" & $product & ") -- construction unmodeled " &
+                 "(beBudgetExhaustedUnmodelled)"),
+      "a multi-case constructor past the fork budget " &
+        "(beBudgetExhaustedUnmodelled)")
+    return unsupportedFieldPlaceholder(objTy)
+  for i, ax in objTy.mvAxes:
+    if symAxis[i]:
+      preamble.add mkLet(discVars[i], ax.discTy, tagIRs[i])
+  let tmp = freshSynth(ctx, "mvCtor")
+  var branches: seq[IRBranch]
+  var ix = newSeq[int](objTy.mvAxes.len)
+  while true:
+    var cond: IRExpr = nil
+    var tags: seq[int]
+    for i in 0 ..< objTy.mvAxes.len:
+      tags.add cands[i][ix[i]]
+      if symAxis[i]:
+        let c = mkBinop(bEq, mkVar(discVars[i]),
+                        (if objTy.mvAxes[i].discTy.kind == itBool:
+                           mkBoolLit(tags[i] != 0)
+                         else: mkIntLit(int64(tags[i]))))
+        cond = if cond == nil: c else: mkBinop(bAnd, cond, c)
+    var pre: seq[IRStmt]
+    var fields: seq[seq[IRExpr]]
+    var zero = false
+    for i, ax in objTy.mvAxes:
+      var namesExplicit = false
+      for arm in ax.arms:
+        if not arm.isElse and arm.tagOrdinal == tags[i]: namesExplicit = true
+      var found = false
+      for arm in ax.arms:
+        if (if namesExplicit: not arm.isElse and arm.tagOrdinal == tags[i]
+            else: arm.isElse):
+          var fs: seq[IRExpr]
+          for j, fieldName in arm.fieldNames:
+            fs.add parseVariantCtorField(fieldName, arm.fieldTypes[j],
+                                         byName, n, pre, ctx)
+            if not byName.hasKey(fieldName) or
+               ctorFilledDefault(byName[fieldName], n): zero = true
+          fields.add fs
+          found = true
+          break
+      if not found:
+        preamble.add ctx.declineAtSite(
+          feUnsupportedExprKind,
+          siteMsg(n, "HRV-07b: a multi-case constructor tag no arm covers"),
+          "a multi-case constructor tag no arm covers " &
+            "(feUnsupportedExprKind)")
+        return unsupportedFieldPlaceholder(objTy)
+    var plain: seq[IRExpr]
+    for j, fieldName in objTy.mvPlainFieldNames:
+      plain.add parseVariantCtorField(fieldName, objTy.mvPlainFieldTypes[j],
+                                      byName, n, pre, ctx)
+      if not byName.hasKey(fieldName) or
+         ctorFilledDefault(byName[fieldName], n): zero = true
+    pre.add mkLet(tmp, objTy, mkMultiVariantLit(objTy, tags, fields, plain, zero))
+    let body = if pre.len == 1: pre[0] else: mkBlock(pre)
+    if cond == nil:
+      # every axis literal: the one arm, unconditionally
+      preamble.add body
+      return mkVar(tmp)
+    branches.add mkBranch(cond, body)
+    var k = objTy.mvAxes.len - 1
+    while k >= 0:
+      inc ix[k]
+      if ix[k] < cands[k].len: break
+      ix[k] = 0
+      dec k
+    if k < 0: break
+  # the tag sets are the whole domain of each discriminator, so the last
+  # combination is the `else` (and the temp is bound on every path)
+  let lastBody = branches[^1].body
+  branches.setLen branches.len - 1
+  preamble.add(if branches.len == 0: lastBody else: mkIf(branches, lastBody))
+  mkVar(tmp)
+
 proc parseBitSetLit(n: NimNode; setTy: IRType; preamble: var seq[IRStmt];
                     ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8bq (item 2, and item 5's non-constant elements). A set
@@ -18229,6 +18499,11 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     if isProcFieldCall(n):
       return procFieldCallIR(n, preamble, ctx).e   ## RFC-0005 S8bn
     let calleeSym = n[0]
+    block procArrayCall:   # RFC-0016 HRV-07b
+      let pae = procArrayCallElems(calleeSym)
+      if pae.len > 0:
+        return procArrayCallIR(n, pae, preamble, ctx,
+                               n.typeKind in {ntyVoid, ntyNone})
     if calleeSym.kind != nnkSym and calleeSym.typeKind == ntyProc:
       # RFC-0005 S8be: a call through a proc-valued expression that is not
       # a variable (`t.f()`, a closure in a returned tuple): bind the
@@ -20033,6 +20308,26 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       for k in 1 ..< n.len:
         if n[k].kind == nnkExprColonExpr:
           byNameMV[n[k][0].strVal] = n[k][1]
+      block mvSymbolic:
+        # RFC-0016 HRV-07b: a symbolic discriminator forks per tag. The
+        # discriminators are parsed once here; if every one is a literal they
+        # carry no effect and the static-tag path below parses them again.
+        var discPre: seq[IRStmt]
+        var discIRs: seq[IRExpr]
+        var anySym = false
+        for ax in objTyFull.mvAxes:
+          if not byNameMV.hasKey(ax.discName):
+            break mvSymbolic
+          let t = discTagLit(parseExpr(byNameMV[ax.discName], discPre, ctx))
+          if t.kind != iekIntLit: anySym = true
+          discIRs.add t
+        if not anySym: break mvSymbolic
+        var symPre: seq[IRStmt]
+        let r = mvSymbolicCtor(n, objTyFull, byNameMV, discIRs, symPre, ctx)
+        if r == nil: break mvSymbolic
+        for st in discPre: preamble.add st
+        for st in symPre: preamble.add st
+        return r
       var mvTags: seq[int]
       var mvFields: seq[seq[IRExpr]]
       var mvOk = true
@@ -29204,6 +29499,11 @@ proc parseStmtInner(n: NimNode,
         let cc = procFieldCallIR(n, preamble, ctx)
         if cc.hoisted: mkBlock(@[])
         else: mkLet(freshSynth(ctx, "closureCallSink"), tBool(), cc.e)
+      elif procArrayCallElems(calleeSym).len > 0:
+        # RFC-0016 HRV-07b: a symbolic index into a literal array of routines.
+        discard procArrayCallIR(n, procArrayCallElems(calleeSym), preamble,
+                                ctx, true)
+        mkBlock(@[])
       elif calleeSym.kind != nnkSym:
         ctx.declineMarker(feUnsupportedStmtKind, &"call to `{n[0].repr}` not in supported fragment")
       # Phase 15 R13 (sub-track A). A CLOSURE CALL through a proc-valued

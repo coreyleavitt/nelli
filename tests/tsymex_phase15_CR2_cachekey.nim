@@ -1731,7 +1731,13 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-15f (605->606): a parameter that is a `let` allocation
     ## global's own cell is handed the global's pointer by the replay. No
     ## key bytes change.
-    check symexWalkerVersion == "606"
+    ## RFC-0016 HRV-07b (606->607): a symbolic index into a literal `let`
+    ## array or seq of top-level routines (`fs[i](n)`) is an `if` over the
+    ## literal indices whose out-of-range arm raises `IndexDefect`; a
+    ## multi-case object constructor with a symbolic discriminator forks per
+    ## tag across the cartesian product of its `case` parts, within
+    ## `maxVariantConstructorForks`. No key bytes change.
+    check symexWalkerVersion == "607"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -243,7 +243,7 @@ template unsat(f: untyped) =
 
 suite "HRV-79b: a closure applied away from the frame that built it":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 638
+    check parseInt(symexWalkerVersion) >= 619
   test "counter returned from a proc, applied twice":
     sat(c1); unsat(c1d)
   test "two calls build two envs":

@@ -1766,9 +1766,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## change.
     ## RFC-0016 PRC-42g (617->618): `for x in mitems(d)` over a Deque is
     ## walked as the seq's `mitems` is. No key bytes change.
-    ## RFC-0016 HRV-79b (618->638): a by-reference capture whose value
+    ## RFC-0016 HRV-79b (618->619): a by-reference capture whose value
     ## reaches heap cells is written back. No key bytes change.
-    check symexWalkerVersion == "638"
+    check symexWalkerVersion == "619"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -26680,12 +26680,23 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
   ##     no-op.
   let lty = classifyType(n[1]).ty
   let isInc = n[0].strVal == "inc"
+  # RFC-0016 HRV-86 (item 4). An enum, `char` or ranged receiver that is not a
+  # bare variable (a field, a seq element) is checked against its own type's
+  # bounds as the bare-variable arm is (`ordStepBounds`, `OverflowDefect`
+  # outside them); a range whose bounds are not read declines as it did.
+  var oLo, oHi: int64
+  let osc =
+    if lty.kind == itInt and (lty.hasRange or
+         unwrapHidden(n[1]).typeKind in {ntyChar, ntyEnum}):
+      ordStepBounds(unwrapHidden(n[1]), ownRange = true, oLo, oHi)
+    else: oscIntFamily
+  let intLike = lty.kind == itInt and osc != oscUnknown
   # RFC-0016 PRC-28: a call in an index runs once, before the step.
   let recv =
-    if lty.kind != itInt or lty.hasRange: n[1]
+    if not intLike: n[1]
     else: hoistedLvalue(n[1], preamble, ctx)
   let target =
-    if lty.kind != itInt or lty.hasRange: nil
+    if not intLike: nil
     else: pureLvalueTarget(recv)
   if target == nil:
     return ctx.declineAtSite(feUnsupportedOp,
@@ -26695,7 +26706,24 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
   let oldTmp = freshSynth(ctx, "incOld")
   preamble.add mkLet(oldTmp, lty, parseExpr(recv, preamble, ctx))
   let stepIR = if n.len >= 3: parseExpr(n[2], preamble, ctx) else: mkIntLit(1)
-  let newVal = siteBinop(if isInc: bAdd else: bSub, mkVar(oldTmp), stepIR, n)
+  var newVal = siteBinop(if isInc: bAdd else: bSub, mkVar(oldTmp), stepIR, n)
+  if osc == oscBounds:
+    let stepTy = if n.len >= 3: classifyType(n[2]).ty else: nil
+    let checked = checkedOrdinalStep(mkVar(oldTmp), lty, stepIR, stepTy,
+                                     isInc, oLo, oHi, preamble, ctx)
+    if checked == nil:
+      return ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "`" & n[0].strVal & "` on `" & n[1].repr & "` (" &
+                $lty.kind & ") is not modelled -- path degraded to sxUnknown"),
+        "`" & n[0].strVal & "` on this receiver is not modelled")
+    # A ranged field's store keeps its decline unless the value is itself the
+    # range-checked conversion (`parseAsgn`, `carriesRangeCheck`); the step
+    # is inside the bounds here, so the 64-bit case carries the marker too.
+    newVal =
+      if lty.hasRange and checked.kind != iekConvIntWidth:
+        mkConvIntWidth(checked, lty.width, lty.signed, lty.width, lty.signed,
+                       hasRange = true, lo = oLo, hi = oHi)
+      else: checked
   parseAsgn(nnkAsgn.newTree(target, newEmptyNode()), newVal, preamble, ctx)
 
 proc smallCounterBind(iterVar: NimNode; iterName, ivName: string;

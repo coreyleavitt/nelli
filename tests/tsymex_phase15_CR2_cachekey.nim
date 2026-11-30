@@ -1758,7 +1758,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## not a lent view. No key bytes change.
     ## RFC-0016 HRV-73 (614->615): `toOct(x, len)` lowers (`iekRadixFmt`, base
     ## 8); a signed operand read past its width declines. No key bytes change.
-    check symexWalkerVersion == "615"
+    ## RFC-0016 HRV-86 (615->632): `inc`/`dec` of an enum, `char` or ranged
+    ## field or seq element is bounds-checked (`OverflowDefect`). No key bytes
+    ## change.
+    check symexWalkerVersion == "632"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

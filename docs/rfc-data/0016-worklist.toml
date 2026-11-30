@@ -3277,12 +3277,26 @@ aliases = ["HRV-76"]
 id = "HRV-86"
 table = "5.9"
 title = "Known-gap items of 0.9.0 to 0.9.1: a proc value with no target (`ceClosureUnknownCallee`); `replace` without `str.replace_all` on an old Z3 (`seZ3VersionMissing`); module vars of wire-uncarriable types decline Windows replay; `succ/pred/inc/dec` on a type whose bounds are not read; accepted PCRE patterns past 65536 decline; a check-off callee forks a Defect"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-hrv86` (walker 632). Re-verified at head (615), c, each by one `pinFind`/`symexFind` probe. (1) a proc value with no target (an input's proc field): `sxUnknown` by `ceClosureUnknownCallee` and `feUnsupportedOp`, effects havocked, an honest decline (no body exists to run); the lambdas and proc parameters the walk can name are exact; moved to HRV-86b. (2) `replace`, string and char form: `sxUnknown` by `seZ3VersionMissing` (needs `Z3_mk_seq_replace_all`, Z3 4.15.5 and `-d:z3WithSeqReplaceAll`), an environment-bound decline, moved to HRV-86b. (3) a case-object module var crosses the wire since PRC-01 (the 0.9.0 migration note that lists it is stale; confirmed under `-d:nelliReplayReexec`, the Windows path, in `tsymex_0016_hrv86_knowngaps_reexec`); an inheriting object and a C-imported struct still decline `replay not marshallable` there, a platform-bound decline pinned on both. (4) `succ`/`pred`/`inc`/`dec` of an enum, `char` or ranged ordinal that is a bare variable was exact since `00101ddb` (0.9.1); FIXED here: the same on a field, a seq element or an array element (`parseIncDecLvalue` took only an unranged int, so `inc o.e` was `sxUnknown`): `OverflowDefect` outside the type's bounds, each with a refuting twin, `pinFind` on c and cpp. Still declined by name, HRV-86b: `bool` (`succ`, `pred`, `inc`, `dec`; native raises `OverflowDefect` at the ends, the bool is a Z3 bool, not an int), `succ` of a range over `char` (a hidden narrowing conversion, `feUnsupportedExprKind`), a range over an unsigned base under `inc`/`dec` (native raises nothing; the out-of-range value is not modelled). (5) a pattern whose compiled-size bound passes PCRE's 65536 units declines `seUnsupportedRegex` (`pcreMaxLength`, a ceiling that never goes up); one within it is exact. (6) a check-off callee forks no Defect since int6 (`84a0db48`, int6-o `72bb313a`; a routine under `push checks: off` is walked with those checks off, `offModelled`): `int(R(x))` raises no `RangeDefect`, a guarded `a[i]` raises no `IndexDefect`, each with a checks-on twin that does; an unguarded `a[i]` or a signed `+` under checks off is undefined behaviour and ends the path with `ubArrayOutOfBounds` / `ubSignedOverflow`, by name"
 source = "E-reconcile.md HRV-86"
-home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-86."
+home = "W5"
+evidence = "`tests/tsymex_0016_hrv86_knowngaps.nim` (c and cpp), `tests/tsymex_0016_hrv86_knowngaps_reexec.nim` (c) and `tests/tsymex_rfc0005_s8bc_remainder_b3.nim`: `pinFind` against the compiled run for the exact shapes, each with a reachable and a refuting twin; `pinDecline` for the named declines. Harvested at walker 272, re-probed at 615."
+moves = "inc/dec of an enum, char or ranged field, seq element or array element"
+pins = ["tsymex_0016_hrv86_knowngaps", "tsymex_0016_hrv86_knowngaps_reexec", "tsymex_rfc0005_s8bc_remainder_b3"]
+
+[[row]]
+id = "HRV-86b"
+table = "5.9"
+title = "the remainder of HRV-86: a proc value with no target (`ceClosureUnknownCallee`), `replace` on a Z3 without `str.replace_all` (`seZ3VersionMissing`), `inc`/`dec`/`succ`/`pred` of a `bool`, `succ` of a range over `char`, `inc`/`dec` of a range over an unsigned base, a wire-uncarriable module var on the Windows replay"
+state = "open"
+note = "open: split from HRV-86, kept declined by name, each pinned in `tsymex_0016_hrv86_knowngaps`. A proc value with no target has no body to run (an input's heap proc field); the exact model would be a havoc over the procs the program names, not a body. `replace` needs a Z3 with `Z3_mk_seq_replace_all` (4.15.5, `-d:z3WithSeqReplaceAll`): environment-bound, it lifts with the toolchain. A `bool` step needs the Z3 bool read as 0/1 (`ordStepBounds` has no bool arm). `succ(x)` of a `range['a'..'c']` meets the hidden narrowing conversion to `char`. A range over an unsigned base under `inc`/`dec` is unchecked natively and the out-of-range value is not modelled (K9e). A module var of an inheriting object or a C-imported struct has no wire encoding, so the re-executed (Windows) replay declines: platform-bound. The 65536-unit PCRE ceiling is a budget and is not raised"
+source = "HRV-86"
+home = "W5"
+evidence = "`tests/tsymex_0016_hrv86_knowngaps.nim` (c and cpp) and its `_reexec` twin: each decline by `pinDecline` / `replayWitness`, kind named."
+moves = "bool steps, succ of a char range, unsigned-range inc/dec"
 cells = ["errorkind:ceClosureUnknownCallee", "errorkind:seZ3VersionMissing"]
+pins = ["tsymex_0016_hrv86_knowngaps", "tsymex_0016_hrv86_knowngaps_reexec"]
 
 [[row]]
 id = "HRV-64"

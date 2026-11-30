@@ -2491,7 +2491,10 @@ const renderAsChoicesVersion* = "12"
 ##   digit). A `toHex`/`toBin`/`toOct` of a signed operand whose digits reach past its width, or of more than 64 digits, declines by name (the native call sign-extends a
 ##   BiggestInt). `nre`'s `find`/`match`/`contains` no longer take the `std/re` arm (a false `sxRaised`; they decline). Verdicts change: `toOct`, declined
 ##   `seUnsupportedStringOp` before; `nre` calls, a false `sxRaised(RangeDefect)` before. No key bytes change.
-const symexWalkerVersion* = "615"
+## - RFC-0016 HRV-86 (615->632): `inc`/`dec` of an enum, `char` or ranged ordinal that is a field, a seq element or another lvalue (not a bare variable) is checked against its own
+##   type's bounds as the bare-variable arm is, `OverflowDefect` outside them (`ordStepBounds`, `checkedOrdinalStep`); it declined `feUnsupportedOp` before. A range whose bounds are
+##   not read still declines. Verdicts change: those receivers, `sxUnknown` before. No key bytes change.
+const symexWalkerVersion* = "632"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

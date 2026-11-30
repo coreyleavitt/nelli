@@ -2109,6 +2109,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc42f_containers",
             "tsymex_0016_hrv81_shapes",
             "tsymex_0016_hrv73_strops",
+            "tsymex_0016_hrv86_knowngaps",
+            "tsymex_0016_hrv86_knowngaps_reexec",
             "tsymex_0016_hrv81b_rest",
             "tsymex_0016_hrv79_varcapture",
             "tsymex_0016_hrv07_values",

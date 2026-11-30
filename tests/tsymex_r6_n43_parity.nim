@@ -220,17 +220,32 @@ suite "symex N43 -- predicate matrix (unallocatableFieldIssue)":
 
 type
   S8bzDistinctTup = distinct (int, int)
-  N43BadHeap = object
-    good:        int
-    tableKeyBad: Table[(int, int), string]  ## RFC-0005 S8at: was `float`, now backed
-    tableValBad: Table[string, S8bzDistinctTup]  ## RFC-0005 S8z: was `int32`; S8at: was `seq[int]`; S8bz: was a tuple
-    setBad:      HashSet[(int, int)]    ## RFC-0005 S8z: was `int32`; HRV-81d: was `float`, now backed
-    ownBad:      Atomic[bool]
-      ## The REAL `std/atomics.Atomic[T]` (`__ownership:Atomic`). RFC-0005
-      ## S8d: formerly a local `WeakRef[T] = distinct T` stand-in matched by
-      ## head NAME -- the substitution S8d removes (Nim's lib has no
-      ## `WeakRef`), as in tests/tsymex_r6_n42_deref_taint.nim.
 
+## `Atomic[T]` is a `std::atomic`, which C++ neither copies nor assigns, so a
+## native replay that copies a witness holding one (the generated domain's
+## `domPut`, the SUT's own `n43OwnSink = p.next.ownBad`) does not compile on
+## cpp. The cpp variant of the heap object therefore has no `ownBad`, and the
+## ownership cell (N43-H4) is c-only; the other heap rows run on both backends.
+when defined(cpp):
+  type N43BadHeap = object
+      good:        int
+      tableKeyBad: Table[(int, int), string]  ## RFC-0005 S8at: was `float`, now backed
+      tableValBad: Table[string, S8bzDistinctTup]  ## RFC-0005 S8z: was `int32`; S8at: was `seq[int]`; S8bz: was a tuple
+      setBad:      HashSet[(int, int)]    ## RFC-0005 S8z: was `int32`; HRV-81d: was `float`, now backed
+
+else:
+  type N43BadHeap = object
+      good:        int
+      tableKeyBad: Table[(int, int), string]  ## RFC-0005 S8at: was `float`, now backed
+      tableValBad: Table[string, S8bzDistinctTup]  ## RFC-0005 S8z: was `int32`; S8at: was `seq[int]`; S8bz: was a tuple
+      setBad:      HashSet[(int, int)]    ## RFC-0005 S8z: was `int32`; HRV-81d: was `float`, now backed
+      ownBad:      Atomic[bool]
+        ## The REAL `std/atomics.Atomic[T]` (`__ownership:Atomic`). RFC-0005
+        ## S8d: formerly a local `WeakRef[T] = distinct T` stand-in matched by
+        ## head NAME -- the substitution S8d removes (Nim's lib has no
+        ## `WeakRef`), as in tests/tsymex_r6_n42_deref_taint.nim.
+
+type
   N43Outer = object
     ## Two-hop indirection, mirroring tests/tsymex_r6_n42_deref_taint.nim's
     ## own N42Outer*/N42Bad* shapes exactly, and for the SAME reason its
@@ -257,7 +272,8 @@ type
     m: int
 
 var n43IntSink: int
-var n43OwnSink: Atomic[bool]
+when not defined(cpp):
+  var n43OwnSink: Atomic[bool]
   ## RFC-0016 INT-86: `discard p.next.field` is not loaded (walker 447 walks
   ## nothing for it: with both refs non-nil each label below is a
   ## native-confirmed sxSat), so each read stores its value, or a
@@ -287,11 +303,12 @@ proc n43HeapSetBlock(p: ref N43Outer) =
       n43IntSink = p.next.setBad.len
       symexTarget("n43_heap_set")
 
-proc n43HeapOwnershipBlock(p: ref N43Outer) =
-  if p != nil:
-    if p.next != nil:
-      n43OwnSink = p.next.ownBad
-      symexTarget("n43_heap_ownership")
+when not defined(cpp):
+  proc n43HeapOwnershipBlock(p: ref N43Outer) =
+    if p != nil:
+      if p.next != nil:
+        n43OwnSink = p.next.ownBad
+        symexTarget("n43_heap_ownership")
 
 suite "symex N43 -- allocator confirmation via heap-deref (genuinely unguarded allocateSym reach)":
 
@@ -339,13 +356,14 @@ suite "symex N43 -- allocator confirmation via heap-deref (genuinely unguarded a
     check r.status == sxUnknown
     check seUnsupportedSetCharInterop in errorKinds(r)
 
-  test "N43-H4: ownership-wrapped field -- predicted unallocatable (Part 1), allocator confirms: sxUnknown, heUnsupportedOwnership, no crash":
-    check unallocatableFieldIssue(tUninterp("__ownership:Atomic")).isSome
-    let r = pinFind(n43HeapOwnershipBlock, tLabel("n43_heap_ownership"))
-    checkpoint("status: " & $r.status)
-    for e in r.errors: checkpoint($e.kind & ": " & e.msg)
-    check r.status == sxUnknown
-    check heUnsupportedOwnership in errorKinds(r)
+  when not defined(cpp):
+    test "N43-H4: ownership-wrapped field -- predicted unallocatable (Part 1), allocator confirms: sxUnknown, heUnsupportedOwnership, no crash":
+      check unallocatableFieldIssue(tUninterp("__ownership:Atomic")).isSome
+      let r = pinFind(n43HeapOwnershipBlock, tLabel("n43_heap_ownership"))
+      checkpoint("status: " & $r.status)
+      for e in r.errors: checkpoint($e.kind & ": " & e.msg)
+      check r.status == sxUnknown
+      check heUnsupportedOwnership in errorKinds(r)
 
 # -----------------------------------------------------------------------------
 # Composite-nesting cells: routed via a LAMBDA param type (paramSorts /

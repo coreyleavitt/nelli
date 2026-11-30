@@ -4320,3 +4320,20 @@ W-36c is closed in the walker; (1) `formatFloat` and (2) `sort` over a symbolic 
 - Not done, HRV-79e: `h(f(), g)` with `h` a closure (S8bh touch overlap), and a closure-returning closure whose exits build different lambdas (`ceUnsupportedHof`); the cell `errorkind:ceCaptureByRefUnmodelled` moves there (it still has producers).
 - Mutation check: not run (the slice stopped at its context budget). Suggested: drop the calling frame's adoption of the callee's cells in `walkCallArm` (expect c1-c5 to fail by a native PinFailure), and drop the `augRhsAppliesProcValue` hoist (expect a1-a6 and hrv79c e2 to decline).
 - Tests, all green: c and cpp `tsymex_0016_hrv79d_capture` (19/19), `tsymex_0016_hrv79c_capture` (18/18); c `tsymex_0016_prc52g_capvar` (9/9); cpp `tsymex_0016_prc52g_capvar` does NOT compile natively (g++: `'T1_' declared as reference but not initialized`, an `NI&` cast of a prvalue, in the test's own SUT code; PRC-52g never ran cpp, so it is most likely there at base, not yet checked); c `tsymex_phase15_CR2_cachekey` (exact pin 665, lineage), `tsymex_rfc0005_s7_closure`, `tsymex_0016_hrv79b_envcell`, `tsymex_0016_hrv79_varcapture`, `tsymex_0016_prc_call8`. `ids.txt` does not list HRV-79d. `check-worklist.sh write` ran as the last edit. Not run: `tsymex_0016_universe` (run it after `check-worklist.sh write`), Windows, the full sweep.
+
+## 2026-11-30 -- r6_n43_parity cpp: Atomic[bool] heap field cannot be a native witness on cpp
+
+`tests/tsymex_r6_n43_parity.nim` did not compile on cpp: `N43BadHeap.ownBad:
+Atomic[bool]` is a `std::atomic`, which C++ neither copies nor assigns, and
+`pinFind`'s generated domain for the heap object (`boundaryOf` -> `objectDomain`
+-> `domPut`, plus the SUT's own `n43OwnSink = p.next.ownBad`) copies it. The
+field predates HRV-81d (7da83820 only swapped `setBad`'s element type), and
+`tests/s8cu_helpers.nim` was not changed; whether the row ever built on cpp
+before was not bisected. A helper-side `Atomic` branch was tried and fails
+further out (the containing object and every domain copy are deleted too), so
+the fix is in the test: on cpp `N43BadHeap` has no `ownBad` (a type-level
+`when`, since a `when` inside the object made the walker see the type as
+unsupported and broke N43-H0) and N43-H4, the ownership cell, is c-only. The
+other heap rows run on both backends. Not a replay-emitter bug: the replay
+would need to copy an atomic witness, which has no C++ spelling. Green on c and
+cpp.

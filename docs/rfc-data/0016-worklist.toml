@@ -2029,10 +2029,26 @@ id = "INT-06"
 table = "5.8a"
 title = "The array-width decline (`termWalkMaxDepth`) catches an `int` index the path confines (`a[n and 7]`): the count reads the index's type, not the path"
 class = "precision"
-state = "open"
-note = ""
+state = "closed"
+note = "INT-06 (2026-11-30, walker 646, renumbered at landing). An access of an array longer than `termWalkMaxDepth` (256) at a symbolic index is exact over the positions the PATH proves the index can name, not declined. Design: `provenIndexWindow` (walk_solve) asks the bounded feasibility check (`loopArmInfeasible`, rlimit `loopPruneRLimit`) whether the path, the access's bounds and `index outside the array's first 256 positions` is UNSAT, then the same for the last 256 positions; an UNSAT narrows the access to that window (`indexWindow` in `lower_expr`: `symbolicPositions`, `arraySelect`, `arrayStore` take it beside the BV type window), anything else keeps the whole type window and so the decline. A solver proof was chosen over a syntactic one (mask, `mod`, range type) because it covers all of them and every guard the path holds with one mechanism, and it is sound by construction (an undecided query never narrows); the facts it rests on are logged (`logPrune`) so a cached call summary stays keyed on them. It runs only where the decline would fire, so no existing small-array query changes. Declined -> exact, pinned on c and cpp in `tests/tsymex_0016_int06_confined.nim` with refuting twins that are exactly `sxUnsat`: `pad[k and 7]`, `pad[k mod 8]` (k >= 0), a `0 ..< 8` guard, a guard at `0 ..< 256`, `pad[1023 - (k and 7)]`, a `uint8` index, and writes (the cell written, a far cell untouched). `tests/tsymex_rfc0005_s8ct_deepterm.nim`'s two decline pins moved from `pad[k and 7]` to a guarded `pad[k]` (still declined). Remainder: INT-06b"
+home = "Wave 5 precision"
 source = "S8ct, \"For RFC-0016\" 6"
 cells = []
+pins = ["tsymex_0016_int06_confined", "tsymex_rfc0005_s8ct_deepterm"]
+evidence = "red: `pad[k and 7] == 9` on `array[1024, int]` was `sxUnknown` (`feUnsupportedOpHavoc`, `termWalkMaxDepth`) on 624. Green: `tests/tsymex_0016_int06_confined.nim` on c and cpp; mutations (the proof forced true, the window one short) turn the edge, end and INT-06b pins red"
+
+[[row]]
+id = "INT-06b"
+table = "5.8a"
+title = "The array-width decline still fires for an index confined to a window that touches neither end of the array (`a[512 + (n and 7)]`), to more than 256 positions (`0 ..< 300` of 1024), or by a fact the bounded check cannot decide"
+class = "precision"
+state = "open"
+note = "INT-06b (2026-11-30). `provenIndexWindow` tries only the first and the last 256 positions. A window in the middle, one wider than the limit, and an unconfined index stay declined by name and never `sxUnsat` (`feUnsupportedOpHavoc` for a read, `feUnsupportedStmtKind` for a write). A fix would anchor a window on a model value of the index (one more query) or lift the 256 cap for a window the path proves, which needs the walks over the term to stop at the limit instead"
+home = "Wave 5 precision"
+source = "INT-06"
+cells = []
+pins = ["tsymex_0016_int06_confined"]
+evidence = "pinned: `INT-06b` suite of `tests/tsymex_0016_int06_confined.nim` (mid window, 0 ..< 300, free index, writes)"
 
 [[row]]
 id = "INT-07"

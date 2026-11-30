@@ -2328,28 +2328,38 @@ proc literalPosition*(idx: SymVal; lo: int64; n: int): int =
   if v < lo or v - lo >= int64(n): return -1
   int(v - lo)
 
-proc symbolicPositions*(idx: SymVal; lo: int64; n: int): int =
+proc indexWindow(idx: SymVal; win: tuple[mn, mx: int64]): tuple[mn, mx: int64] =
+  ## RFC-0016 INT-06. The values an access may name: the index type's window,
+  ## narrowed to `win`, the range the path was PROVEN to confine the index to
+  ## (`provenIndexWindow`; the whole of `int64` when nothing was proven).
+  let (mn, mx) = if idx.kind in {svBV8, svBV16, svBV32, svBV64}:
+                   bvIndexWindow(idx)
+                 else: (low(int64), high(int64))
+  (max(mn, win.mn), min(mx, win.mx))
+
+proc symbolicPositions*(idx: SymVal; lo: int64; n: int;
+                        win: tuple[mn, mx: int64] = (low(int64), high(int64))): int =
   ## RFC-0005 S8ct. How many positions an access at `idx` merges: 0 for a
   ## literal index, else those of `0 ..< n` the index's type can hold. Past
   ## `termWalkMaxDepth` the access declines (`arrayAccessTooWide`).
   if literalPosition(idx, lo, n) >= 0: return 0
-  let (mn, mx) = if idx.kind in {svBV8, svBV16, svBV32, svBV64}:
-                   bvIndexWindow(idx)
-                 else: (low(int64), high(int64))
+  let (mn, mx) = indexWindow(idx, win)
   for k in 0 ..< n:
     let v = lo + int64(k)
     if v >= mn and v <= mx: inc result
 
-proc arrayAccessTooWide*(idx: SymVal; lo: int64; n: int): bool =
+proc arrayAccessTooWide*(idx: SymVal; lo: int64; n: int;
+                         win: tuple[mn, mx: int64] = (low(int64), high(int64))): bool =
   ## RFC-0005 S8ct. An access at a symbolic index merges every position its
   ## index may name: a term as deep as the array is long, built a position at a
   ## time. Past `termWalkMaxDepth` positions it is deeper than the term walks
   ## take, and the walk itself is unbounded by any budget (`array[4096, int]`
   ## behind a recursion inlined 24 deep walked for seven minutes), so the
   ## access declines instead: a read is a fresh value, a write is dropped.
-  symbolicPositions(idx, lo, n) > termWalkMaxDepth
+  symbolicPositions(idx, lo, n, win) > termWalkMaxDepth
 
-proc arraySelect*(elems: seq[SymVal]; idx: SymVal; lo: int64): SymVal =
+proc arraySelect*(elems: seq[SymVal]; idx: SymVal; lo: int64;
+                  win: tuple[mn, mx: int64] = (low(int64), high(int64))): SymVal =
   ## RFC-0005 S8z. Element `idx` of an array whose first index is `lo`, as
   ## an ite chain over the positions (element `k` is Nim's index `lo + k`),
   ## under the caller's in-bounds conditions. A position whose index the
@@ -2362,22 +2372,29 @@ proc arraySelect*(elems: seq[SymVal]; idx: SymVal; lo: int64): SymVal =
   ## a fresh seq even at a constant index.
   let at = literalPosition(idx, lo, elems.len)   # RFC-0005 S8ct
   if at >= 0: return elems[at]
-  let (mn, mx) = if idx.kind in {svBV8, svBV16, svBV32, svBV64}:
-                   bvIndexWindow(idx)
-                 else: (low(int64), high(int64))
+  let (mn, mx) = indexWindow(idx, win)   # RFC-0016 INT-06
   for k in 0 ..< elems.len:
     let v = lo + int64(k)
     if v < mn or v > mx: continue
     if foldedBoolValue(symEq(idx, coerceIntLit(idx, v))) == Z3_L_TRUE:
       return elems[k]
-  result = elems[0]
-  for k in 1 ..< elems.len:
+  # RFC-0016 INT-06: the chain starts at the first position the window holds
+  # (position 0 when nothing was proven), so a proven window merges only its
+  # own elements.
+  var first = -1
+  for k in 0 ..< elems.len:
     let v = lo + int64(k)
-    if v < mn or v > mx: continue
-    result = iteSV(symEq(idx, coerceIntLit(idx, v)), elems[k], result)
+    if v >= mn and v <= mx:
+      if first < 0:
+        first = k
+        result = elems[k]
+      else:
+        result = iteSV(symEq(idx, coerceIntLit(idx, v)), elems[k], result)
+  if first < 0: result = elems[0]
 
 proc arrayStore*(elems: seq[SymVal]; idx: SymVal; lo: int64;
-                val: SymVal): seq[SymVal] =
+                val: SymVal;
+                win: tuple[mn, mx: int64] = (low(int64), high(int64))): seq[SymVal] =
   ## RFC-0005 S8z. The array `elems` with element `idx` replaced by `val`:
   ## each position becomes `ite(idx == lo + k, val, old[k])`. Under the
   ## caller's in-bounds conditions exactly one position is written.
@@ -2386,9 +2403,7 @@ proc arrayStore*(elems: seq[SymVal]; idx: SymVal; lo: int64;
     result = elems
     result[at] = val
     return
-  let (mn, mx) = if idx.kind in {svBV8, svBV16, svBV32, svBV64}:
-                   bvIndexWindow(idx)
-                 else: (low(int64), high(int64))
+  let (mn, mx) = indexWindow(idx, win)   # RFC-0016 INT-06
   for k in 0 ..< elems.len:
     let v = lo + int64(k)
     if v < mn or v > mx: result.add elems[k]

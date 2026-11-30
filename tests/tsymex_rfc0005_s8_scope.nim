@@ -140,24 +140,19 @@ proc castDeadS8(x: int) =
     if y == 1:
       symexTarget("s8_cast_dead")
 
-type
-  S8ClassBObj = object
-    case k: bool
-    of true: a: int
-    of false: b: int
-  S8ClassBRef = ref S8ClassBObj
+var s8Sink: int
 
 proc classBS8(x: int) =
   ## Class B: a statement outside the modelled set -- a marker with no
-  ## parse record (its reach record is its only record): a discriminator
-  ## written through a ref under `{.cast(uncheckedAssign).}` (`parseAsgn`'s
-  ## marker; PRC-37 owns modelling it). A nested seq element's `+=`
-  ## (`qq[0][x and 1] += 2` on `@[@[x, x]]`) was this exhibit until
-  ## RFC-0016 S8cp-r (walker 400) stored through the inner seq, and float
-  ## `/=` before that, until RFC-0016 PRC-07 modelled it.
-  let p = S8ClassBRef(k: true, a: x)
-  {.cast(uncheckedAssign).}:
-    p.k = false
+  ## parse record (its reach record is its only record): a destructured
+  ## `var` view of a tuple component, `for (a, b) in mitems(st)` (declined
+  ## by name, `tsymex_0016_int75_fortuple.nim`). A discriminator written
+  ## through a ref under `{.cast(uncheckedAssign).}` was this exhibit until
+  ## RFC-0016 PRC-53 (8f95445f, walker 592; 2672cc49, walker 609, through a
+  ## ref) modelled it; a nested seq element's `+=` before that (S8cp-r,
+  ## walker 400), and float `/=` before that (PRC-07).
+  var st = @[(x, 2), (3, 4)]
+  for (a, b) in mitems(st): s8Sink = a + b
   if x > 1:
     symexTarget("s8_classb")
 

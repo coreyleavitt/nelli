@@ -180,11 +180,12 @@ var s3Sink: int
 # constant index, which S8u models, then at a SYMBOLIC index, which S8z
 # models, then a single-level SEQ element's, which S8am models, then a
 # NESTED seq element's (`qq[0][b and 1] += b` on `@[@[p.x, p.y]]`), which
-# RFC-0016 S8cp-r (walker 400) models. It is now a discriminator written
-# through a ref under `{.cast(uncheckedAssign).}` (`parseAsgn`'s marker;
-# PRC-37 owns modelling it): a Class-B `isUnsupported` statement the
-# parser still has no arm for, the one `tsymex_rfc0005_s8_scope.nim`'s
-# Class B exhibit uses.
+# RFC-0016 S8cp-r (walker 400) models. Then a discriminator written through
+# a ref under `{.cast(uncheckedAssign).}`, which RFC-0016 PRC-53 (8f95445f,
+# walker 592) and 2672cc49 (walker 609, through a ref or ptr) model; that
+# shape is pinned exact in family 2a ("modelled since PRC-53"). It is now a
+# `for (a, b) in mitems(st)` over a seq of tuples: the destructured `var`
+# view of a component, declined by name (`tsymex_0016_int75_fortuple.nim`).
 type S3F3Point = object
   x, y: int
 type
@@ -320,18 +321,16 @@ proc s3w2Base(x: int) =
 
 proc s3w2F3Before(p: S3F3Point, b: int, poisonOn: bool) =
   withPoisonedArm(paBefore, poisonOn):
-    let q = S3F3DiscRef(k: true, a: p.x)
-    {.cast(uncheckedAssign).}:
-      q.k = false
+    var st = @[(p.x, 2), (3, 4)]
+    for (a, b) in mitems(st): s3Sink = a + b
   do:
     if b == 7:
       raise newException(ValueError, "s3 w2 f3 before")
 
 proc s3w2F3After(p: S3F3Point, b: int, poisonOn: bool) =
   withPoisonedArm(paAfter, poisonOn):
-    let q = S3F3DiscRef(k: true, a: p.x)
-    {.cast(uncheckedAssign).}:
-      q.k = false
+    var st = @[(p.x, 2), (3, 4)]
+    for (a, b) in mitems(st): s3Sink = a + b
   do:
     if b == 7:
       raise newException(ValueError, "s3 w2 f3 after")
@@ -426,9 +425,8 @@ proc s3w3F1After(p: S3F1Node, n: int, poisonOn: bool) =
 
 proc s3w3F3Before(p: S3F3Point, b, n: int, poisonOn: bool) =
   withPoisonedArm(paBefore, poisonOn):
-    let q = S3F3DiscRef(k: true, a: p.x)
-    {.cast(uncheckedAssign).}:
-      q.k = false
+    var st = @[(p.x, 2), (3, 4)]
+    for (a, b) in mitems(st): s3Sink = a + b
   do:
     let r = s3w3Helper(n)
     if r == 6:
@@ -436,9 +434,8 @@ proc s3w3F3Before(p: S3F3Point, b, n: int, poisonOn: bool) =
 
 proc s3w3F3After(p: S3F3Point, b, n: int, poisonOn: bool) =
   withPoisonedArm(paAfter, poisonOn):
-    let q = S3F3DiscRef(k: true, a: p.x)
-    {.cast(uncheckedAssign).}:
-      q.k = false
+    var st = @[(p.x, 2), (3, 4)]
+    for (a, b) in mitems(st): s3Sink = a + b
   do:
     let r = s3w3Helper(n)
     if r == 6:
@@ -503,11 +500,17 @@ proc s3ClassifyF2(x: int64) =
     symexTarget("s3_classify_f2")
 
 proc s3ClassifyF3(p: S3F3Point, b: int) =
+  var st = @[(p.x, 2), (3, 4)]
+  for (a, b) in mitems(st): s3Sink = a + b
+  if b == 42:
+    symexTarget("s3_classify_f3")
+
+proc s3ClassifyF3Disc(p: S3F3Point, b: int) =
   let q = S3F3DiscRef(k: true, a: p.x)
   {.cast(uncheckedAssign).}:
     q.k = false
   if b == 42:
-    symexTarget("s3_classify_f3")
+    symexTarget("s3_classify_f3_disc")
 
 proc s3ClassifyF4(p: ref S3F4Obj, y: int) =
   if p != nil:
@@ -544,6 +547,14 @@ suite "RFC-0005 S3 -- family 2a: a witness reachable ONLY through a tainted path
     check r.status == sxUnknown
     check r.status != sxSat
     check r.errors.hasKind(feUnsupportedStmtKind)
+
+  test "F3 (the former uncheckedAssign poison): modelled since RFC-0016 PRC-53 -> sxSat, no decline":
+    let r = pinFind(s3ClassifyF3Disc, tLabel("s3_classify_f3_disc"))
+    checkpoint($kindNames(r.errors))
+    check r.status == sxSat
+    check not r.errors.hasKind(feUnsupportedStmtKind)
+    if r.status == sxSat:
+      check r.witness[1] == 42
 
   test "F4: the multi-variant read before the target is modelled since RFC-0005 S8l -> sxSat (was sxUnknown)":
     let r = pinFind(s3ClassifyF4, tLabel("s3_classify_f4"))

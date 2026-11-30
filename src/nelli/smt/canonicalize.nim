@@ -2584,7 +2584,8 @@ const renderAsChoicesVersion* = "12"
 ##   `Positive`, a suffix of the digits or a fresh pad in `0*`/`F*`) lower. The strOp gains `:<s|u><width>` and `*` for a symbolic len, so key bytes change for every
 ##   radix call. Verdicts change: those shapes, `sxUnknown` `seUnsupportedStringOp` before.
 ## - RFC-0016 HRV-85b (647->648, renumbered from 671 at landing): a `seq[Table[K, V]]` (a plain, backed `Table` element) is held leaf-split as a seq of seqs is (`isTreeSeqElemTy`): its zero is the empty seq, so a `new` field of one is no longer `heNewFieldZeroUnsupported`, and `len`, `add`, an indexed read, an indexed Table store, `pop`, `setLen`, `newSeq` and `for` decide. A seq-of-Table parameter keeps its decline (no witness reader). Key bytes change for such a seq type.
-const symexWalkerVersion* = "648"
+## - RFC-0016 HRV-85b-fix (648->673): a `seq[Table[K, V]]` has a witness reader (`seqWitnessReader` is `swrTree` for it; `readSeqAs` reads a `Table` element as a cell), so a parameter of one, or an object holding one, renders and decides; the parameter declined (`feUnsupportedWitnessType`) and an object holding one demoted whole. Key bytes change for such a seq type.
+const symexWalkerVersion* = "673"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

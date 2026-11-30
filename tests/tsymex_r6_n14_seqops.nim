@@ -442,7 +442,7 @@ type
     case kind: MKind
     of mkA: a: int
     of mkB:
-      opts: seq[Table[int, int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
+      opts: seq[OrderedTable[int, int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
 
 proc mkPlaceholderRec(v: var MRec) =
   ## RFC-0005 S8f (walker 154): a branch-changing discriminator assignment
@@ -456,7 +456,7 @@ proc mutIndexAssignOnPlaceholder(v: var MRec, i: int) =
   mkPlaceholderRec(v)
   if v.kind == mkB:
     var o = v.opts
-    o[i] = initTable[int, int]()   # a table stand-in element
+    o[i] = initOrderedTable[int, int]()   # a table stand-in element
     symexTarget("mut_indexassign_placeholder")
 
 proc mutPopOnPlaceholder(v: var MRec) =
@@ -512,7 +512,7 @@ suite "N14 — mutation on a placeholder-ized seq (item 1 audit pin, round-6 fix
 # =============================================================================
 
 proc emptyNestedPop(k: int) =
-  var o: seq[Table[int, int]] = @[]
+  var o: seq[OrderedTable[int, int]] = @[]
   try:
     discard o.pop()
     symexTarget("enp_in")
@@ -520,7 +520,7 @@ proc emptyNestedPop(k: int) =
     if k == 3: symexTarget("enp_oob")
 
 proc emptyNestedDel(k: int) =
-  var o: seq[Table[int, int]] = @[]
+  var o: seq[OrderedTable[int, int]] = @[]
   try:
     o.del(k)
     symexTarget("end_in")
@@ -528,15 +528,15 @@ proc emptyNestedDel(k: int) =
     if k == 3: symexTarget("end_oob")
 
 proc emptyNestedAssign(k: int) =
-  var o: seq[Table[int, int]] = @[]
+  var o: seq[OrderedTable[int, int]] = @[]
   try:
-    o[k] = initTable[int, int]()
+    o[k] = initOrderedTable[int, int]()
     symexTarget("ena_in")
   except IndexDefect:
     if k == 3: symexTarget("ena_oob")
 
 proc emptyNestedRead(k: int) =
-  var o: seq[Table[int, int]] = @[]
+  var o: seq[OrderedTable[int, int]] = @[]
   try:
     let x = o[k]
     if x.len == 0: symexTarget("enr_in")

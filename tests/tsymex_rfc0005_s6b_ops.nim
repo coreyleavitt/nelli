@@ -731,8 +731,15 @@ suite "RFC-0005 S6b (d) -- structural: the audited emission sites":
     ## type may name more than `termWalkMaxDepth` positions reads a fresh
     ## value of the element type (`arrayAccessTooWide`), a superset of the
     ## element Nim reads; the IndexDefect fork comes first, as before.
+    ## RFC-0005 S8cl (walker 605, 64026e90) added one, fresh, without
+    ## updating this audit; re-audited 2026-11-30: `isSetLen`'s `slUninit`
+    ## arm for `newStringUninit(n)` allocates a fresh string leaf of exactly
+    ## `n` bytes (`freshDegradeName("__newStrUninit")`), a superset of the
+    ## unspecified bytes Nim leaves; the length and its `Natural` guard are
+    ## exact and nothing else is dropped, so the class is fresh (sxUnsat
+    ## stays licensed over the fresh leaf).
     checkpoint($sites)
-    check sites.len == 15
+    check sites.len == 16
 
   test "feUnsupportedOpAborted is emitted only at the runSymex boundary":
     var sites: seq[string]

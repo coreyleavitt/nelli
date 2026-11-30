@@ -854,19 +854,19 @@ slice = "W4-z"
 source = "S8cu"
 evidence = "red at 10f8317a: float64 `mod` and the `var` `frexp` `sxUnknown` by their facet cells; green after on c and cpp in `tests/tsymex_0016_prc41_libm.nim`, every verdict held natively (`pinExact` over the table's domain, `pinFind`)"
 cells = ["stdlib:math.mod", "stdlib:math.frexp/exponent"]
-pins = ["tsymex_0016_prc41_libm", "tsymex_0016_prc_libm1"]
+pins = ["tsymex_0016_prc41_libm", "tsymex_0016_prc41_libm_tab", "tsymex_0016_prc_libm1"]
 
 [[row]]
 id = "PRC-41b"
 table = "5.2b"
 title = "The transcendental functions of `math` have no exact model and decline by name; a `fmod` whose operands are both free on the loop path is the solver's search (split from PRC-41, which closed on `fmod` and the `var` `frexp`)"
 state = "open"
-note = "open: the libm functions (`sin`, `exp`, `ln`, `pow`, `hypot`, ... and the reciprocal compositions `log`, `cot`, ...) decline `feUnsupportedOpAborted` naming their cell. Decision (PRC-41 part 2, recorded): an exact IEEE model needs the C library's implementation, which differs by platform and is not correctly rounded; an uninterpreted function with the sound axioms (range, parity, monotonicity) answers only queries that never read the value and would hand every other one a witness the native build does not hit, so they stay declined by name. Also here: a float64 `mod` with both operands free on the loop path (`a > 1e20 and a mod 7.0 == 1.0`; `a > 0 and b > 0 and a mod b >= b` as an unsat proof) makes all 2047 steps of the circuit live and the solver did not decide it in 300 s (probed); the verdict is then `sxUnknown` by the query clock, not a wrong one. A log-depth encoding (modular exponentiation of 2 by squaring, 11 multiplier and remainder stages) is the candidate if these shapes are wanted."
+note = "open: symbolic `fmod` shapes (`tests/tsymex_0016_prc41_libm_sym.nim`, 60 s solver clock): `x > 1e20 and x mod 7.0 == 1.0` sat in 3.6 s and `a > 0 and a < 7 -> a mod 7.0 == a` unsat in 1.3 s are exact; `a > 0 and b > 0 and a mod b < b` (sat) and the sign of a non-zero remainder (unsat) are cut off by the clock (`sxUnknown`, untrusted, pinned so): the free-operand shapes are the solver's search over 2047 live steps. The libm functions (`sin`, `exp`, `ln`, `pow`, `hypot`, ... and the reciprocal compositions `log`, `cot`, ...) decline `feUnsupportedOpAborted` naming their cell. Decision (PRC-41 part 2, recorded): an exact IEEE model needs the C library's implementation, which differs by platform and is not correctly rounded; an uninterpreted function with the sound axioms (range, parity, monotonicity) answers only queries that never read the value and would hand every other one a witness the native build does not hit, so they stay declined by name. Also here: a float64 `mod` with both operands free on the loop path (`a > 1e20 and a mod 7.0 == 1.0`; `a > 0 and b > 0 and a mod b >= b` as an unsat proof) makes all 2047 steps of the circuit live and the solver did not decide it in 300 s (probed); the verdict is then `sxUnknown` by the query clock, not a wrong one. A log-depth encoding (modular exponentiation of 2 by squaring, 11 multiplier and remainder stages) is the candidate if these shapes are wanted."
 slice = "W4-z"
 source = "S8cu"
 evidence = "the `declined` `stdlib:math.*` rows of `stdlib_rows.nim`; the probe in the PRC-41 part 2 handoff entry"
 cells = ["stdlib:math.arccos", "stdlib:math.arccosh", "stdlib:math.arccot", "stdlib:math.arccoth", "stdlib:math.arccsc", "stdlib:math.arccsch", "stdlib:math.arcsec", "stdlib:math.arcsech", "stdlib:math.arcsin", "stdlib:math.arcsinh", "stdlib:math.arctan", "stdlib:math.arctan2", "stdlib:math.arctanh", "stdlib:math.cbrt", "stdlib:math.cos", "stdlib:math.cosh", "stdlib:math.cot", "stdlib:math.coth", "stdlib:math.csc", "stdlib:math.csch", "stdlib:math.erf", "stdlib:math.erfc", "stdlib:math.exp", "stdlib:math.gamma", "stdlib:math.hypot", "stdlib:math.lgamma", "stdlib:math.ln", "stdlib:math.log", "stdlib:math.log10", "stdlib:math.log2", "stdlib:math.pow", "stdlib:math.sec", "stdlib:math.sech", "stdlib:math.sin", "stdlib:math.sinh", "stdlib:math.tan", "stdlib:math.tanh"]
-pins = ["tsymex_0016_prc41_libm", "tsymex_0016_k4c_math_libm"]
+pins = ["tsymex_0016_prc41_libm", "tsymex_0016_prc41_libm_sym", "tsymex_0016_k4c_math_libm"]
 
 [[row]]
 id = "PRC-42"

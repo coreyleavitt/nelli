@@ -48,7 +48,7 @@ proc modTwin(a, b: float) =
   # the SAT shape with the wrong literal: `1e22 mod 7.0` is 4.0, not 3.0
   if same(a, 1e22) and same(b, 7.0) and same(a mod b, 3.0): symexTarget("hit")
 
-proc modTable(a, b: float) =
+proc modTable0(a, b: float) =
   if same(a, 5.5) and same(b, 2.0):
     if not same(a mod b, 1.5): symexTarget("hit")
   elif same(a, -6.5) and same(b, 2.5):
@@ -65,7 +65,9 @@ proc modTable(a, b: float) =
     if not same(a mod b, -0.0): symexTarget("hit")
   elif same(a, 9.0) and same(b, 4.5):
     if not same(a mod b, 0.0): symexTarget("hit")
-  elif same(a, 1e22) and same(b, 7.0):
+
+proc modTable1(a, b: float) =
+  if same(a, 1e22) and same(b, 7.0):
     if not same(a mod b, 4.0): symexTarget("hit")
   elif same(a, 5.5) and same(b, 5e-324):
     if not same(a mod b, 0.0): symexTarget("hit")
@@ -81,7 +83,9 @@ proc modTable(a, b: float) =
     if not same(a mod b, 3e-320): symexTarget("hit")
   elif same(a, 1.0) and same(b, 1e-300):
     if not same(a mod b, 8.963186528039712e-301): symexTarget("hit")
-  elif same(a, -1.5) and same(b, Inf):
+
+proc modTable2(a, b: float) =
+  if same(a, -1.5) and same(b, Inf):
     if not same(a mod b, -1.5): symexTarget("hit")
   elif same(a, Inf) and same(b, 2.0):
     if not same(a mod b, NaN): symexTarget("hit")
@@ -97,60 +101,11 @@ proc modTable(a, b: float) =
     if not same(a mod b, NaN): symexTarget("hit")
   elif same(a, 3.0) and same(b, -0.0):
     if not same(a mod b, NaN): symexTarget("hit")
-  elif same(a, 2.2250738585072014e-308) and same(b, 2.225073858507201e-308):
-    if not same(a mod b, 5e-324): symexTarget("hit")
-  elif same(a, 0.1) and same(b, 0.03):
-    if not same(a mod b, 0.010000000000000009): symexTarget("hit")
-  elif same(a, 1e300) and same(b, 1e-300):
-    if not same(a mod b, 4.891554850853602e-301): symexTarget("hit")
-  elif same(a, -1e308) and same(b, 0.7):
-    if not same(a mod b, -0.049661879885306126): symexTarget("hit")
-  elif same(a, 123456789.0) and same(b, 0.001):
-    if not same(a mod b, 0.0009999974300393183): symexTarget("hit")
-  elif same(a, 7.0) and same(b, 7.0):
-    if not same(a mod b, 0.0): symexTarget("hit")
-  elif same(a, 1.0) and same(b, 3.0):
-    if not same(a mod b, 1.0): symexTarget("hit")
-  elif same(a, -1.0) and same(b, -Inf):
-    if not same(a mod b, -1.0): symexTarget("hit")
-  elif same(a, 0.0) and same(b, -Inf):
-    if not same(a mod b, 0.0): symexTarget("hit")
-  elif same(a, -0.0) and same(b, 5e-324):
-    if not same(a mod b, -0.0): symexTarget("hit")
-  elif same(a, 1e22) and same(b, -7.0):
-    if not same(a mod b, 4.0): symexTarget("hit")
-  elif same(a, -1e22) and same(b, 7.0):
-    if not same(a mod b, -4.0): symexTarget("hit")
-  elif same(a, 2.5) and same(b, 2.2250738585072014e-308):
-    if not same(a mod b, 0.0): symexTarget("hit")
-  elif same(a, 1e308) and same(b, 1e-308):
-    if not same(a mod b, 3.498445546245627e-309): symexTarget("hit")
-  elif same(a, 5e-324) and same(b, 5e-324):
-    if not same(a mod b, 0.0): symexTarget("hit")
-  elif same(a, -1e-310) and same(b, 3e-320):
-    if not same(a mod b, -4.125e-321): symexTarget("hit")
-  elif same(a, 1.7976931348623157e308) and same(b, 1.7976931348623157e308):
-    if not same(a mod b, 0.0): symexTarget("hit")
-  elif same(a, 6.0) and same(b, 1.7976931348623157e308):
-    if not same(a mod b, 6.0): symexTarget("hit")
 
 proc modCall(a, b: float) =
   # the routine by name, not the operator
   if same(a, -1e22) and same(b, 7.0) and not same(math.mod(a, b), -4.0):
     symexTarget("hit")
-
-proc modBelow(a, b: float) =
-  # PRC-LIBM1's declined shape, now decided
-  if a > 0.0 and b > 0.0 and a mod b < b: symexTarget("hit")
-
-proc modSign(a, b: float) =
-  # a non-zero result has `a`'s sign
-  let r = a mod b
-  if r == r and r != 0.0 and signbit(r) != signbit(a): symexTarget("hit")
-
-proc modSmall(a: float) =
-  # `|x| < |y|` returns `x`: a symbolic `a` against a literal divisor
-  if a > 0.0 and a < 7.0 and a mod 7.0 != a: symexTarget("hit")
 
 suite "PRC-41: float64 math.mod is C fmod":
   let key = cellKey(axStdlibBody, "math.mod")
@@ -158,8 +113,14 @@ suite "PRC-41: float64 math.mod is C fmod":
     check pinExact(modHit, key, domain = fl).status == sxSat
   test "the refuting twin is unsat":
     check pinExact(modTwin, key, domain = fl).status == sxUnsat
-  test "every native result of the table is the model's":
-    check pinExact(modTable, key, domain = fl).status == sxUnsat
+  # split in tables of 8 arms: the walk budget is per walk, and 44 arms of
+  # 2 float64 circuits each exhausted it (beSolverUndef)
+  test "every native result of table 0 is the model's":
+    check pinExact(modTable0, key, domain = fl).status == sxUnsat
+  test "every native result of table 1 is the model's":
+    check pinExact(modTable1, key, domain = fl).status == sxUnsat
+  test "every native result of table 2 is the model's":
+    check pinExact(modTable2, key, domain = fl).status == sxUnsat
   test "the call form":
     check pinExact(modCall, key, domain = fl).status == sxUnsat
 
@@ -170,9 +131,12 @@ proc frvHit(a: float) =
   if same(a, 1e22) and same(f, 0.5293955920339377) and e == 74: symexTarget("hit")
 
 proc frvTwin(a: float) =
-  var e = 0
-  let f = frexp(a, e)
-  if same(a, 1e22) and same(f, 0.5293955920339377) and e == 73: symexTarget("hit")
+  # a literal guard first: a free `a` reaches `frexp` on its non-finite
+  # paths, which decline by name (the exponent there is unspecified by C)
+  if same(a, 1e22):
+    var e = 0
+    let f = frexp(a, e)
+    if same(f, 0.5293955920339377) and e == 73: symexTarget("hit")
 
 proc frvTable(a: float) =
   var e = -99
@@ -215,20 +179,22 @@ type Holder = object
 
 proc frvField(a: float) =
   # the exponent written through a field and a seq element
-  var h = Holder(e: 5)
-  var s = @[1, 2]
-  let f = frexp(a, h.e)
-  let g = frexp(a * 2.0, s[1])
-  if same(a, 0.75) and (f != 0.75 or h.e != 0 or g != 0.75 or s[1] != 1 or s[0] != 1):
-    symexTarget("hit")
+  if same(a, 0.75):
+    var h = Holder(e: 5)
+    var s = @[1, 2]
+    let f = frexp(a, h.e)
+    let g = frexp(a * 2.0, s[1])
+    if f != 0.75 or h.e != 0 or g != 0.75 or s[1] != 1 or s[0] != 1:
+      symexTarget("hit")
 
 proc frvAgree(a: float) =
-  # both overloads agree, whatever `a` is (a non-finite `a` declines before
-  # the compare, so the verdict is exact on the finite domain)
-  var e = 0
-  let f = frexp(a, e)
-  let (f2, e2) = frexp(a)
-  if not same(f, f2) or e != e2: symexTarget("hit")
+  # both overloads agree on every finite `a` (a non-finite `a` declines by
+  # name, so the finite test guards the call)
+  if a - a == 0.0:
+    var e = 0
+    let f = frexp(a, e)
+    let (f2, e2) = frexp(a)
+    if not same(f, f2) or e != e2: symexTarget("hit")
 
 proc frvNonFinite(a: float) =
   var e = 0
@@ -289,17 +255,3 @@ suite "PRC-41b: the transcendentals decline by name":
 # every one of the 2047 steps live, and the solver did not decide either in
 # 300 s (probed, Z3 5.1); the walker would answer `sxUnknown` at its query
 # clock (20 minutes a query). Recorded on PRC-41b.
-
-# ---- symbolic shapes, last: the first c run was killed at 900 s after "the
-# call form" passed, so one of these (most likely `modBelow`, a SAT search over
-# the circuit) runs to the query clock. Unverified; see the PRC-41 part 2
-# handoff entry's remaining steps.
-suite "PRC-41: symbolic fmod shapes (unverified)":
-  test "symbolic: a remainder below the divisor exists (PRC-LIBM1's declined shape)":
-    let r = pinFind(modBelow, tLabel("hit"))
-    check r.status == sxSat
-    check r.trusted
-  test "symbolic: a non-zero remainder carries the dividend's sign":
-    check pinFind(modSign, tLabel("hit")).status == sxUnsat
-  test "symbolic: a dividend below the divisor is returned unchanged":
-    check pinFind(modSmall, tLabel("hit")).status == sxUnsat

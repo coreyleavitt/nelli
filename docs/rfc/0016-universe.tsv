@@ -5,7 +5,7 @@
 # axis typeop: 34 cells
 # axis pragma: 195 cells
 # axis magic: 244 cells
-# axis stdlib: 128 cells
+# axis stdlib: 127 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
 # axis readonly: 33 cells
 # axis defined: 25 cells
@@ -807,7 +807,7 @@ stdlib:math.floor	modelled	-
 stdlib:math.floorDiv	modelled	-
 stdlib:math.floorMod	modelled	-
 stdlib:math.frexp	modelled	-
-stdlib:math.frexp/exponent	declined	-
+stdlib:math.frexp/exponent	modelled	-
 stdlib:math.gamma	declined	-
 stdlib:math.hypot	declined	-
 stdlib:math.isFinite	never	-
@@ -823,7 +823,6 @@ stdlib:math.log2	declined	-
 stdlib:math.max	modelled	-
 stdlib:math.min	modelled	-
 stdlib:math.mod	modelled	-
-stdlib:math.mod/float64	declined	-
 stdlib:math.nextPowerOfTwo	modelled	-
 stdlib:math.nextafter	never	-
 stdlib:math.pow	declined	-

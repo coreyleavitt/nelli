@@ -414,10 +414,12 @@ const explicitRows: seq[StdlibRow] = @[
     "`b`, `#`), and the width, alignment and precision of a string, a bool " &
     "or an enum, are exact (PRC-STRLIB-d, -e and -f)", nrTheory),
   neverFacet("strformat.alignString/nonAscii",
-    "`alignString` pads a string by its rune count, which is its byte " &
-    "length where every byte is ASCII; a byte above 0x7f makes the count " &
-    "UTF-8 grouping over an unknown byte stream (ADR-0017), so the path " &
-    "through one is tainted (a fresh count), never read",
+    "a string precision above 64 over a string with a byte above 0x7f: " &
+    "the bytes kept are `runeOffset` of the precision, which the model " &
+    "unrolls up to 64 runes; past it the path through such a byte is " &
+    "tainted (a fresh count), never read. `alignString`'s count " &
+    "(`runeLen` where `validateUtf8` holds, else the byte length) and a " &
+    "precision up to 64 are exact on every byte string (W-41g)",
     nrTheory, seZ3StringIncomplete),
   walked("strformat.alignString",
     "strformat.nim:339: `result = s` for a zero `minimumWidth` (the empty " &

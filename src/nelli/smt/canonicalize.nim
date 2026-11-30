@@ -2576,7 +2576,10 @@ const renderAsChoicesVersion* = "12"
 ##   value exits build different closures returns a guarded choice (`choiceClosure`), which the statement receiving it forks on, one closure per
 ##   arm under its exits' conditions (`settleClosureChoices`). Verdicts change: those shapes, `sxUnknown` `ceCaptureByRefUnmodelled` /
 ##   `ceUnsupportedHof` before. Key bytes change only where a closure call's `var` actual is a `var`-returning call.
-const symexWalkerVersion* = "645"
+## - RFC-0016 HRV-81e (645->646, renumbered from 667 at landing): a `HashSet` of a tuple or object of scalar leaves (int, bool, char, enum, float) is backed when a probe in the caller's scope shows its `==` and `hash` are the
+##   stdlib's (`recStdEq`, `symexSetEqProbe`): a member is held at the concatenation of its leaves' cells (`setRecordKey`), a float leaf's `-0.0` folded and any NaN leaf never found. Verdicts change:
+##   each was `sxUnknown` `seUnsupportedSetCharInterop`. Key bytes change only for a probed record element's type (`:stdeq`).
+const symexWalkerVersion* = "646"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8346,7 +8349,10 @@ proc canonicalize*(t: IRType): string =
       if t.inheritChain.len == 0 and t.ownedFieldNames.len == 0: ""
       else: ":inh=[" & t.inheritChain.join(",") & "];own=[" &
             t.ownedFieldNames.join(",") & "|" & t.ownedFieldIds.join(",") & "]"
-    "Ty<T:" & t.objectName & ":" & parts.join(";") & inh & ">"
+    # RFC-0016 HRV-81e: a record set element's probed structural `==`
+    # (`recStdEq`); absent when false, so every pre-existing key is unchanged.
+    let stdEq = if t.recStdEq: ":stdeq" else: ""
+    "Ty<T:" & t.objectName & ":" & parts.join(";") & inh & stdEq & ">"
   of itArray:
     # RFC-0005 S8am: `lo` renders too (same "cheap, forecloses future
     # doubt" default as `IRType.lo`'s own field doc) -- absent (the

@@ -816,6 +816,9 @@ proc emitIRType*(t: IRType): NimNode =
       var b = newTree(nnkBracket)
       for o in t.cFieldOffsets: b.add newLit(o)
       call.add newTree(nnkExprEqExpr, ident"cFieldOffsets", prefix(b, "@"))
+    # RFC-0016 HRV-81e: a probed record set element's structural `==`.
+    if t.recStdEq:
+      call.add newTree(nnkExprEqExpr, ident"recStdEq", newLit(true))
     call
   of itArray:
     newCall(bindSym"tArray", emitIRType(t.elemTy), newLit(t.size))

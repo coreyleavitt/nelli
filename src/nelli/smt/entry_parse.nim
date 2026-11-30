@@ -129,6 +129,8 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
   if pre != nil:
     result.again = newTree(nnkStmtListExpr, pre, again)
     return
+  setEqUnprobed.setLen(0)   ## RFC-0016 HRV-81e: this parse's record elements
+  setEqScope = fn.lineInfo   ## RFC-0016 HRV-81e: verdicts are per call site
   result.parsed =
     if warn: parseEntryImplWarned(fn, apiName, settings)
     else: parseEntryImpl(fn, apiName, settings.budget.maxInstantiationsPerProc)
@@ -137,6 +139,12 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
   let dupProbes = dupHookProbes(result.parsed)
   if dupProbes != nil:
     result.again = newTree(nnkStmtListExpr, dupProbes, again)
+    return
+  # RFC-0016 HRV-81e: a record `HashSet` element is backed only once its
+  # `==` and `hash` are probed in the caller's scope; then the macro again.
+  let eqProbes = setEqProbes()
+  if eqProbes != nil:
+    result.again = newTree(nnkStmtListExpr, eqProbes, again)
     return
   var p = result.parsed  # a copy: a `let` of an object field aliases in the VM (S8x)
   let paramsExpr = p.paramsNimNode

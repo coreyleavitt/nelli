@@ -1826,7 +1826,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## (a first raising index, a recursive `none`). No key bytes change.
     ## RFC-0016 HRV-79e (644->645, renumbered from 666 at landing): a closure callee keeps a `var` actual held in a capture's env cell in that cell; exits building different
     ## closures return a guarded choice the receiving statement forks on. Key bytes change only where a closure call's `var` actual is a `var`-returning call.
-    check symexWalkerVersion == "645"
+    ## RFC-0016 HRV-81e (645->646, renumbered from 667 at landing): a `HashSet` of a tuple or object of scalar leaves whose `==`/`hash` a caller-scope probe shows are the stdlib's is backed, keyed by its leaves'
+    ## concatenated cells. Key bytes change only for such a record element's type (`:stdeq`).
+    check symexWalkerVersion == "646"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

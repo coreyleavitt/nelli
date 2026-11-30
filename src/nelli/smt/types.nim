@@ -395,6 +395,18 @@ type
                                  ## for a recursion placeholder too (names
                                  ## only, no field types), so a field read
                                  ## through a placeholder keys alike.
+      recStdEq*: bool            ## RFC-0016 HRV-81e. The record's `==` and
+                                 ## `hash`, where the caller's scope resolves
+                                 ## them, are the stdlib's structural ones
+                                 ## (system's `==` on a tuple or object over
+                                 ## its fields' system `==`, hashes.nim's
+                                 ## `hash`), proved by a probe semchecked in
+                                 ## that scope (`symexSetEqProbe`). Set only
+                                 ## on a `HashSet` element (the typebridge's
+                                 ## `HashSet` arm), read only by the set
+                                 ## element predicates (`isSetRecordElemTy`).
+                                 ## Not part of `IRType.==`; rendered by
+                                 ## `canonicalize` when true.
       cFieldOffsets*: seq[int]   ## RFC-0016 INT-90. The C byte offset of
                                  ## each field (`fields` order) as the
                                  ## compiler lays the object out for the
@@ -3329,7 +3341,8 @@ proc tTuple*(fields: seq[IRType], fieldNames: seq[string] = @[],
              inheritChain: seq[string] = @[],
              ownedFieldNames: seq[string] = @[],
              ownedFieldIds: seq[string] = @[],
-             cFieldOffsets: seq[int] = @[]): IRType =
+             cFieldOffsets: seq[int] = @[],
+             recStdEq: bool = false): IRType =
   ## `fieldNames.len` must equal `fields.len` or be empty (positional).
   ## RFC-0005 S8bh: `inheritChain`/`ownedFieldNames`/`ownedFieldIds` -- see
   ## the `IRType` field docs; empty for a type declared without `of`.
@@ -3346,7 +3359,7 @@ proc tTuple*(fields: seq[IRType], fieldNames: seq[string] = @[],
          nominalId: nominalId, isPlaceholder: isPlaceholder,
          nameIsRefAlias: nameIsRefAlias, inheritChain: inheritChain,
          ownedFieldNames: ownedFieldNames, ownedFieldIds: ownedFieldIds,
-         cFieldOffsets: cFieldOffsets)
+         cFieldOffsets: cFieldOffsets, recStdEq: recStdEq)
 
 proc inheritTagCode*(nominalId: string): int64 =
   ## RFC-0005 S8bh (item 3). The run-type tag a hierarchy object stores for
@@ -3951,6 +3964,54 @@ func isBackedTableTy*(keyTy, valTy: IRType): bool =
   ## decline (`seUnsupportedTableKeyType` / `seUnsupportedTableValType`).
   isTableKeyTy(keyTy) and isTableValTy(valTy)
 
+func isSetRecordLeafTy*(t: IRType): bool =
+  ## RFC-0016 HRV-81e. A leaf of a record `HashSet` element: a scalar one
+  ## 64-bit cell holds (`isContainerIntLeaf`, or a float's `floatKeyCell`).
+  ## A holey enum (declared ordinals with gaps) is not one: a fresh member
+  ## the witness fills could name a gap.
+  if t != nil and t.kind == itInt and t.enumOrds.len > 0 and t.hasRange and
+     int64(t.enumOrds.len) != t.rangeHi - t.rangeLo + 1:
+    return false
+  isContainerIntLeaf(t) or (t != nil and t.kind in {itFloat32, itFloat64})
+
+func isSetRecordShapeTy*(t: IRType): bool =
+  ## RFC-0016 HRV-81e. A tuple or plain object of scalar leaves: no
+  ## inheritance (no hidden tag field), not a recursion placeholder, at
+  ## least one field. Its `HashSet` member is one key, the concatenation of
+  ## its leaves' cells (`setRecordKey`).
+  if t == nil or t.kind != itTuple or t.isPlaceholder or t.fields.len == 0 or
+     t.inheritChain.len > 0:
+    return false
+  for i, f in t.fields:
+    if isHiddenField(t.fieldNames[i]) or not isSetRecordLeafTy(f): return false
+  true
+
+func isSetRecordElemTy*(t: IRType): bool =
+  ## RFC-0016 HRV-81e. A record `HashSet` element the model backs: its shape
+  ## (`isSetRecordShapeTy`) and a structural `==`/`hash` (`recStdEq`). A
+  ## record whose `==` or `hash` is a user's, or was not probed, declines
+  ## (`seUnsupportedSetCharInterop`).
+  isSetRecordShapeTy(t) and t.recStdEq
+
+func setElemDeclineWhy*(elemTy: IRType): string =
+  ## RFC-0016 HRV-81e. Why a `HashSet` element type is not backed, for the
+  ## `seUnsupportedSetCharInterop` decline's message.
+  if isSetRecordShapeTy(elemTy):
+    "its `==` or `hash` is not shown to be the stdlib's structural one " &
+      "(a user's `==`/`hash` on the type or a field's type, or no probe " &
+      "in the caller's scope reached it)"
+  elif elemTy != nil and elemTy.kind == itTuple:
+    "a tuple or object element is backed only when every field is an " &
+      "integer, bool, char, enum or float"
+  else:
+    "only an integer, bool, char, enum, float or string element, or a " &
+      "tuple or object of the scalar ones, is backed"
+
+func setKeyWidth*(elemTy: IRType): int =
+  ## RFC-0016 HRV-81e. The bit width of a set member's key: 64 per leaf of a
+  ## record element, 64 for a scalar's cell.
+  if elemTy != nil and elemTy.kind == itTuple: 64 * elemTy.fields.len else: 64
+
 func isBackedSetElemTy*(elemTy: IRType): bool =
   ## RFC-0005 S8z. The `HashSet[T]` element types `allocateSym` backs.
   ## RFC-0016 PRC-12: and a `string`, held as a string-keyed table holds its
@@ -3958,8 +4019,12 @@ func isBackedSetElemTy*(elemTy: IRType): bool =
   ## RFC-0016 HRV-81d: and a `float32` / `float64`, held in a float `Table`
   ## key's cell (`floatKeyCell`: `-0.0` folded onto `0.0`, as `hash(x + 0.0)`
   ## and `==` make them one member; a NaN is never found, `tabKeyNaN`).
+  ## RFC-0016 HRV-81e: and a tuple or object of scalar leaves whose `==` and
+  ## `hash` are the stdlib's (`isSetRecordElemTy`), held at the
+  ## concatenation of its leaves' cells.
   isContainerIntLeaf(elemTy) or
-    (elemTy != nil and elemTy.kind in {itString, itFloat32, itFloat64})
+    (elemTy != nil and elemTy.kind in {itString, itFloat32, itFloat64}) or
+    isSetRecordElemTy(elemTy)
 
 # ---------------------------------------------------------------------------
 # RFC-0005 S8ar / S8ap / S8at: the heap's cell model, moved here from
@@ -4162,9 +4227,11 @@ proc isRenderableSetElemTy*(elemTy: IRType): bool =
   ## unsigned exclusion is gone. RFC-0016 PRC-12: a `string` element is
   ## modelled but not yet rendered (a witness holding one declines).
   ## RFC-0016 HRV-81d: a float element renders from its cell's IEEE bits
-  ## (`witnessIntAs`).
+  ## (`witnessIntAs`). RFC-0016 HRV-81e: a backed record element renders
+  ## from its leaves' cells (`readSetRecAs`).
   isContainerIntLeaf(elemTy) or
-    (elemTy != nil and elemTy.kind in {itFloat32, itFloat64})
+    (elemTy != nil and elemTy.kind in {itFloat32, itFloat64}) or
+    isSetRecordElemTy(elemTy)
 
 proc isRecursionPlaceholder*(ty: IRType): bool =
   ## Cluster H Step C (ADR-0022 Round-2). True iff `ty` is a
@@ -4761,9 +4828,8 @@ proc unallocatableFieldIssue*(t: IRType): Option[FieldAllocIssue] =
     if not isBackedSetElemTy(t.setElemTy):
       result = some(FieldAllocIssue(kind: seUnsupportedSetCharInterop,
         msg: "HashSet element type not modeled: " & $t.setElemTy &
-             " — only HashSet[T] with T a fixed-width integer, char, " &
-             "enum, range, float or string is supported " &
-             "(seUnsupportedSetCharInterop)"))
+             ": " & setElemDeclineWhy(t.setElemTy) &   # RFC-0016 HRV-81e
+             " (seUnsupportedSetCharInterop)"))
   of itDistinct:
     result = unallocatableFieldIssue(t.distinctBase)
   of itTuple:

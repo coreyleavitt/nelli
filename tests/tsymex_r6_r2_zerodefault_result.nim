@@ -300,7 +300,7 @@ type
     of r2A: c: int
     of r2B: d: int
   R2MVE = object
-    ## A multi-variant with a `HashSet[(int, int)]` arm field: a string-element
+    ## A multi-variant with a `HashSet[seq[int]]` arm field: a string-element
     ## set has no backed cell sort, so there is no modelled zero. (Its
     ## ordinal 0 in an `else` arm was this pin's shape until RFC-0005 S8s
     ## modelled that; a `HashSet[int]` arm field until S8u gave the empty
@@ -308,7 +308,7 @@ type
     ## Nim's zero memory, ordinal 0, for it.)
     case k: R2VK
     of r2B: b: int
-    else: a: HashSet[(int, int)]
+    else: a: HashSet[seq[int]]
     case j: R2VK
     of r2A: c: int
     of r2B: d: int
@@ -375,7 +375,7 @@ suite "symex round-6 R2 — honest decline: a return type defaultZero cannot bac
                       tLabel("multivariant_zero_nonzero"))
     check z.status == sxUnsat
 
-  test "T5h-4: a result type with no modelled zero (a multi-variant with a `HashSet[(int, int)]` field) still declines, never a bound wrong value":
+  test "T5h-4: a result type with no modelled zero (a multi-variant with a `HashSet[seq[int]]` field) still declines, never a bound wrong value":
     let r = pinFind(sutMultiVariantZeroDeclines,
                       tLabel("multivariant_zero_declines"))
     # RFC-0005 S8z: the reachable target was a replay-confirmed sxSat over

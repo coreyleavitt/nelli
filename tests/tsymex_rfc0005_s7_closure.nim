@@ -124,7 +124,7 @@ type
   S7FreshResult = object
     case k: S7FreshKind
     of s7fkB: b: int
-    else: a: HashSet[(int, int)]
+    else: a: HashSet[seq[int]]
     case j: S7FreshKind
     of s7fkA: c: int
     of s7fkB: d: int

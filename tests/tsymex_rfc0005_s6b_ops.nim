@@ -151,13 +151,13 @@ type
     ## single-case variant its zero value, S8p the multi-variant with an
     ## explicit ordinal-0 arm on every axis and S8s one whose ordinal 0
     ## falls in an `else` arm, so this site needs a type that still has
-    ## none: a `HashSet[(int, int)]` arm field, whose element has no backed
+    ## none: a `HashSet[seq[int]]` arm field, whose element has no backed
     ## cell sort (a `HashSet[int]` field until RFC-0005 S8u gave the empty
     ## set as its zero; an enum field with no ordinal 0 until S8z modelled
     ## its zero memory, ordinal 0).
     case k: S6bVK
     of s6bB: b: int
-    else: a: HashSet[(int, int)]
+    else: a: HashSet[seq[int]]
     case j: S6bVK
     of s6bA: c: int
     of s6bB: d: int
@@ -488,7 +488,7 @@ suite "RFC-0005 S6b (b) -- fresh-symbol sites license sxUnsat":
     ## own and lacks a modelled zero any more (S8z gave an enum with no
     ## ordinal 0 its zero, this pin's previous field; a `range` excluding
     ## 0 cannot be a result's untouched field in Nim). The remaining
-    ## no-zero field, an unbacked `HashSet[(int, int)]`, allocates with its
+    ## no-zero field, an unbacked `HashSet[seq[int]]`, allocates with its
     ## `seUnsupportedSetCharInterop` (dcNoAnswer), so the run is honestly
     ## sxUnknown: never the unsound sxUnsat, and no longer taint-only.
     let r = pinFind(s6bFloatZeroDead, tLabel("s6b_float_zero_dead"))
@@ -565,7 +565,7 @@ suite "RFC-0005 S6b (c) -- guards":
     ## own and lacks a modelled zero any more (S8z gave an enum with no
     ## ordinal 0 its zero, this pin's previous field; a `range` excluding
     ## 0 cannot be a result's untouched field in Nim). The remaining
-    ## no-zero field, an unbacked `HashSet[(int, int)]`, allocates with its
+    ## no-zero field, an unbacked `HashSet[seq[int]]`, allocates with its
     ## `seUnsupportedSetCharInterop` (dcNoAnswer), so the replay is not
     ## reached: an honest sxUnknown, never sxUnsat.
     let r = pinFind(s6bMaybeVariantFresh, tLabel("s6b_seq_fresh"))

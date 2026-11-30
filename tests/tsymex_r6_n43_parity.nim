@@ -231,14 +231,14 @@ when defined(cpp):
       good:        int
       tableKeyBad: Table[(int, int), string]  ## RFC-0005 S8at: was `float`, now backed
       tableValBad: Table[string, S8bzDistinctTup]  ## RFC-0005 S8z: was `int32`; S8at: was `seq[int]`; S8bz: was a tuple
-      setBad:      HashSet[(int, int)]    ## RFC-0005 S8z: was `int32`; HRV-81d: was `float`, now backed
+      setBad:      HashSet[seq[int]]    ## RFC-0005 S8z: was `int32`; HRV-81d: was `float`; HRV-81e: was `(int, int)`, now backed
 
 else:
   type N43BadHeap = object
       good:        int
       tableKeyBad: Table[(int, int), string]  ## RFC-0005 S8at: was `float`, now backed
       tableValBad: Table[string, S8bzDistinctTup]  ## RFC-0005 S8z: was `int32`; S8at: was `seq[int]`; S8bz: was a tuple
-      setBad:      HashSet[(int, int)]    ## RFC-0005 S8z: was `int32`; HRV-81d: was `float`, now backed
+      setBad:      HashSet[seq[int]]    ## RFC-0005 S8z: was `int32`; HRV-81d: was `float`; HRV-81e: was `(int, int)`, now backed
       ownBad:      Atomic[bool]
         ## The REAL `std/atomics.Atomic[T]` (`__ownership:Atomic`). RFC-0005
         ## S8d: formerly a local `WeakRef[T] = distinct T` stand-in matched by

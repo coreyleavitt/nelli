@@ -299,11 +299,35 @@ func cellDomainSize*(ty: IRType): int64 =
     let span = cast[uint64](d.hi) - cast[uint64](d.lo)
     if span >= uint64(high(int64)): high(int64) else: int64(span) + 1
 
+func setRecordDomainSize*(elemTy: IRType): int64 =
+  ## RFC-0016 HRV-81e. The number of keys a record element can take: the
+  ## product of its leaves' cell domains, capped at `high(int64)`.
+  result = 1
+  for f in elemTy.fields:
+    let d = cellDomainSize(f)
+    if d == high(int64) or result > high(int64) div d: return high(int64)
+    result = result * d
+
 func setSizeCeiling(elemTy: IRType): int64 =
   ## RFC-0016 PRC-12. The input bound of a set's size: its element domain, and
   ## 1024 as for a seq (a string has no finite domain).
   if elemTy.kind == itString: 1024'i64
+  elif elemTy.kind == itTuple: min(1024'i64, setRecordDomainSize(elemTy))
   else: min(1024'i64, cellDomainSize(elemTy))
+
+proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst =
+  ## RFC-0016 HRV-81e. A record set's member array, `(Array (_ BitVec W)
+  ## Bool)` with `W = setKeyWidth`: a free one named `name`, or (`name`
+  ## empty) the constant `false` one.
+  let ctx = requireCurrentContext()
+  let ks = ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(setKeyWidth(elemTy)))
+  if name.len == 0:
+    return wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw, ks,
+                                mkBool(false).raw))
+  let srt = ctx.checkErr Z3_mk_array_sort(ctx.raw, ks,
+                                          ctx.checkErr Z3_mk_bool_sort(ctx.raw))
+  let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, name.cstring)
+  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, srt))
 
 type ContainerCardRegistry* = object
   ## RFC-0005 S8f. What ties a `Table`'s / `HashSet`'s `len` to its content.
@@ -345,6 +369,10 @@ type ContainerCardRegistry* = object
     ## RFC-0005 S8z: `elemTy` bounds the cells a member can occupy
     ## (`cellDomain`) for a narrower element type.
   setKeys*:  seq[Z3BitVec[64]]
+  setAggKeys*: seq[Z3AnyAst]
+    ## RFC-0016 HRV-81e. The key terms of record sets of more than one leaf
+    ## (`setRecordKey`), each a bit-vector of 64 bits a leaf; a set counts
+    ## those of its own width.
   tabTreeBases*: seq[SymVal]
     ## RFC-0005 S8at. Every INPUT table whose value is a container
     ## (`tvTree`): the facts a free value of its value type has
@@ -4748,7 +4776,10 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
     # held in the 64-bit cell (`cellOf`); a narrower one also bounds the
     # size by its domain.
     if isBackedSetElemTy(ty.setElemTy):
-      let memAst = tabPresentVar(baseName & ".members", ty.setElemTy)
+      let memAst =
+        if ty.setElemTy.kind == itTuple:   # RFC-0016 HRV-81e
+          setMembersEmptyOrVar(ty.setElemTy, baseName & ".members")
+        else: tabPresentVar(baseName & ".members", ty.setElemTy)
       let sizeSym = mkIntVar(baseName & ".len")
       pcOut.add (sizeSym >= mkInt(0))
       pcOut.add (sizeSym <= mkInt(setSizeCeiling(ty.setElemTy)))
@@ -4762,9 +4793,9 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
       # Inert placeholder, same "forced-empty, arbitrary sort, never
       # legitimately selected from" contract as the itTable arms above.
       allocDegrade(seUnsupportedSetCharInterop,
-        "HashSet element type not modeled: " & $ty.setElemTy &
-        " — only HashSet[T] with T a fixed-width integer, char, enum or " &
-        "range is supported (seUnsupportedSetCharInterop)")
+        "HashSet element type not modeled: " & $ty.setElemTy & " — " &
+        setElemDeclineWhy(ty.setElemTy) &   # RFC-0016 HRV-81e
+        " (seUnsupportedSetCharInterop)")
       let sizeSym = mkIntVar(baseName & ".len")
       pcOut.add (sizeSym == mkInt(0))
       let memAst = toAnyAst(
@@ -4914,6 +4945,10 @@ proc cellOf*(v: SymVal; ty: IRType): Option[Z3BitVec[64]] =
     return (if v.kind == svBool:
               some(ite(v.bo, mkBitVec[64](1'i64), mkBitVec[64](0'i64)))
             else: none(Z3BitVec[64]))
+  # RFC-0016 HRV-81e: a type with no width (a `distinct` element of an
+  # unbacked `HashSet[D]`) has no cell; it read `ty.width` and faulted
+  # (`weInternalWalkerFault`, FieldDefect).
+  if ty.kind != itInt: return none(Z3BitVec[64])
   case v.kind
   of svBV8:  (if ty.width == 8:  some(lowerConvIntWidth(v, 64, v.signed).bv64)
               else: none(Z3BitVec[64]))
@@ -5298,6 +5333,8 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
       let members =
         if t.setElemTy.kind == itString:
           toAnyAst(mkConstArray[Z3String, Z3Bool](mkBool(false)))
+        elif t.setElemTy.kind == itTuple:   # RFC-0016 HRV-81e
+          setMembersEmptyOrVar(t.setElemTy, "")
         else:
           toAnyAst(mkConstArray[Z3BitVec[64], Z3Bool](mkBool(false)))
       return SymVal(kind: svSet, setMembersRaw: members,

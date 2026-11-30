@@ -699,6 +699,65 @@ proc bitSetModelMembers*(m: Z3Model; sv: SymVal): seq[int64] =
         result.add dom.lo + int64(lo + i)
     lo += 64
 
+proc recordFill(ety: IRType; k: int64): Option[seq[int64]] =
+  ## RFC-0016 HRV-81e. The `k`-th fresh record member, as its leaves' cells:
+  ## `k` in mixed radix over the bounded leaves' domains (from each one's low
+  ## end), the rest in the first unbounded leaf; `none` past the last
+  ## member of an all-bounded record.
+  var rest = k
+  var unb = -1
+  for i, f in ety.fields:
+    if not cellDomain(f).bounded:
+      unb = i
+      break
+  var r = newSeq[int64](ety.fields.len)
+  for i, f in ety.fields:
+    if i == unb: continue
+    let d = cellDomain(f)
+    let size = cellDomainSize(f)
+    r[i] = d.lo +% (rest mod size)
+    rest = rest div size
+  if unb >= 0: r[unb] = rest
+  elif rest > 0: return none(seq[int64])
+  some(r)
+
+proc extractRecordSetMembers(m: Z3Model, w: var RawWitness, path: string,
+                             sv: SymVal) =
+  ## RFC-0016 HRV-81e. `extractSetMembers` for a record element: the
+  ## present key terms of its width with every leaf in domain, then fresh
+  ## members (`recordFill`) no term names, until there are `len`. A member
+  ## is written as its leaves' cells, in field order, one after another
+  ## (`readSetRecAs` reads them back in chunks of the field count).
+  let ety = sv.setElemTy
+  let ctx = sv.setMembersRaw.ctx
+  var flat: seq[int64]
+  var count = 0
+  var named: HashSet[seq[int64]]
+  for t in recordSetKeyTerms(ctx, ety):
+    var leaves: seq[int64]
+    for i in 0 ..< ety.fields.len:
+      leaves.add int64(m.evalInt(recordKeyLeaf(ctx, t.raw, ety, i)))
+    if leaves in named: continue
+    named.incl leaves
+    var inDom = true
+    for i, f in ety.fields:
+      if not cellInDomain(leaves[i], f): inDom = false
+    if inDom and m.evalBool(wrap[Z3Bool](ctx,
+         checkedSelect(ctx, sv.setMembersRaw.raw, t.raw))):
+      flat.add leaves
+      inc count
+  let n = renderedSize(m, sv.setSize)
+  var k = 0'i64
+  while count < n:
+    let cand = recordFill(ety, k)
+    if cand.isNone: break   # unreachable: the size bound
+    if cand.get notin named:
+      named.incl cand.get
+      flat.add cand.get
+      inc count
+    inc k
+  w.setMembers[path] = flat
+
 proc extractSetMembers*(m: Z3Model, w: var RawWitness, path: string,
                        sv: SymVal) =
   ## RFC-0005 S8f (was: literal candidates, a harvest of the model array's
@@ -715,6 +774,9 @@ proc extractSetMembers*(m: Z3Model, w: var RawWitness, path: string,
   # holding one declines at `isRenderableWitnessTy`); nothing to read here.
   if sv.setElemTy.kind == itString: return
   doAssert isBackedSetElemTy(sv.setElemTy)
+  if sv.setElemTy.kind == itTuple:   # RFC-0016 HRV-81e
+    extractRecordSetMembers(m, w, path, sv)
+    return
   let ety = sv.setElemTy
   let typed = wrap[Z3Array[Z3BitVec[64], Z3Bool]](
     sv.setMembersRaw.ctx, sv.setMembersRaw.raw)

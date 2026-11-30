@@ -4396,3 +4396,106 @@ cpp.
   - The pending list is a threadvar truncated by statement mark. A statement that never reaches `leaveStmt` (an exception escape) leaves its entries, which the next settle of an enclosing statement takes; such a path holds no choice value, so it is kept unforked.
   - The probe runner used `symexFind`, not `pinFind`. Every verdict cited here is from the `pinFind` suites.
 - HRV-79e mutation check (9977534b, c, hrv79e_closure 16/16 unmutated): A (no `cellVars` binding) fails the five var-formal checks; B (no closure choice, back to `ceUnsupportedHof`) fails the seven choice checks; C (proc-valued params allocate a sort again) fails seven, including the closure-taking-a-closure check. All three caught.
+
+## 2026-11-30 -- HRV-81e: a HashSet of a tuple or object of scalar leaves is backed
+
+Walker 645 -> 646 (renumbered from 667 at landing). Branch `wip/w5-hrv81e`.
+
+- Native (Nim 2.2.10, probed on c and cpp): a lookup compares the hash, then
+  `key == key`. System's `==` on a tuple or object is the fields' `==`
+  conjoined; hashes.nim's `hash` mixes the fields', and `hash(float)` hashes
+  `x + 0.0`. So `incl((1, NaN))` twice gives `len == 2`, the NaN tuple is
+  never found and `excl` removes nothing; `(1, -0.0)` is the member
+  `(1, 0.0)`; an object with a float field is the same. A user `==`/`hash`
+  on `U` that compares only `a` gives one member for `U(a: 1, b: 2)` and
+  `U(a: 1, b: 3)`. `hash(ref T)` is not defined (a `HashSet[ref T]` does not
+  compile without a user `hash`). A set holding a NaN tuple is not `==` to
+  itself.
+- Design, Option B (leaf-split key), not Option A (a Z3 datatype key). A
+  member's key is the concatenation of its leaves' 64-bit cells, leaf 0 high
+  (`setRecordKey`; `cellOf`, `floatKeyCell` per float leaf so `-0.0` folds
+  per leaf, a literal leaf narrowed by `normSlot`). The member array is
+  `(Array (_ BitVec 64n) Bool)` (`setMembersEmptyOrVar`). The NaN split is
+  `tabKeyNaN` on an `itTuple`: any float leaf's NaN. Cardinality: a one-leaf
+  record shares the BV64 key pool; wider keys go to
+  `containerCard.setAggKeys`, and `recordSetCardConds` counts present and
+  absent fresh in-domain keys of the set's width, with `size + absent <=
+  domain` when every leaf is bounded (domain = product of the leaves').
+  Witness: `extractRecordSetMembers` (named present keys, then a mixed-radix
+  fill of distinct in-domain keys), flattened leaf cells in field order, read
+  back by `recordsFromCells` via `fields` (`readSetRecAs` for a parameter or
+  `Table` value reader, `readCellSet` for a heap field). Why B: one
+  bit-vector term per member keeps the member-array, key-pool, card and
+  extractor machinery of the scalar sets unchanged in shape; a datatype key
+  needs a second card counter over its sort and accessor-based extraction
+  through model evaluation.
+- Soundness gate for `==`/`hash`. A record element is backed only when its
+  `IRType.recStdEq` is set (canonical form gains `:stdeq`, so the cache key
+  moves with it). The typebridge notes every record element without a
+  verdict (`setEqUnprobed`); `entryParse` re-expands through
+  `symexSetEqProbe(key, probes)`, whose probe body declares `v: T` and
+  resolves `v == v` and `hash(v)` (`bindSym(..., brOpen)`, each under `when
+  compiles`) in the caller's scope; `stdEqClosure` walks the resolved bodies
+  (depth 8) and every `==`/`hash` reached must be declared in system.nim,
+  comparisons.nim or hashes.nim. A first cut probed `default(T)`: for a tuple
+  type, `default((int, int))` reads its argument as a tuple of types, never
+  compiles, and every verdict was false (all shapes still declined); the
+  variable fixes it. The verdict is keyed by the entry call's site
+  (`setEqScope`, the `fn` argument's line info, set in `entryParse`) plus
+  the type's spelling and declaration: an anonymous tuple has no
+  declaration, so a type-only key let one call site's verdict answer another
+  that sees a different `==` (pinned: `sc1` exact at module scope, declined
+  from a block that declares a closer `==`).
+- Before/after (c): every tuple and object shape `sxUnknown`
+  (`seUnsupportedSetCharInterop` for a local, `feUnsupportedWitnessType` for
+  a parameter) -> exact, each with a refuting twin. `HashSet[D]` (`D`
+  distinct) was a `weInternalWalkerFault` (FieldDefect: `ty.width` on an
+  `itDistinct` in `cellOf`) -> `seUnsupportedSetCharInterop`.
+- Pins (`tests/tsymex_0016_hrv81e_aggset.nim`, `pinFind`, sat + unsat
+  twins): `incl`/`len`, `contains` with a symbolic member, `excl`, a free
+  `HashSet[(int, int)]` parameter (witness replay), bool/char and bool/bool
+  leaves, an enum leaf, an object, a named `int8`/`char` tuple, NaN growth,
+  NaN never found, NaN `excl`, `-0.0` (local object, free parameter), a set
+  field behind two refs. Declines by name: user `==`/`hash` on the type, a
+  user `==` on a field's enum, a user `hash` alone, distinct, seq, nested
+  tuple (`seUnsupportedSetCharInterop`); a `Table` value that is a record set
+  (`feUnsupportedWitnessType`); `toHashSet` (`feUnadmitted`), set `==`
+  (`feUnsupportedOp`), iteration (`feUnsupportedStmtKind`), each also for a
+  `HashSet[int]` so the decline is the scalar set's, not this row's.
+- Fixtures: the nine suites that used `HashSet[(int, int)]` as the unbacked
+  example use `HashSet[seq[int]]` (`k9c_kinds_b`, `r6_n39`, `r6_n43`,
+  `r6_r2_zerodefault_result`, `s6b_ops`, `s7_closure`, `s8i_models`,
+  `s8l_exits`, `s8z_remainder_c`; `setStr` now `@[1, 1]`). `r6_n43`'s
+  `tSet(tTuple(...))` predicate rows stay unbacked: a hand-built `tTuple`
+  has `recStdEq = false`.
+- Mutation (c): (A) the record NaN OR dropped from `tabKeyNaN` plus the
+  call-site prefix dropped from `setEqKey`: both NaN groups and the
+  call-site pin failed; (B) every probe verdict forced true: the user
+  `==`/`hash` declines and the call-site pin failed. Restored; green.
+- Ran, c: the new file, `k9c_kinds_b`, `r6_n39`, `r6_n43`, `r6_r2`,
+  `s6b_ops`, `s7_closure`, `s8i_models`, `s8l_exits`, `CR2_cachekey`,
+  `d4_errorkind`, `hrv81d_floatset`, `hrv81_shapes`, `inv1_declines`,
+  `k3a_typeaxes`, `k4c_cells`, `universe` (red until `check-worklist.sh
+  write` regenerated the RFC tables, then green), `CR2b_paramtype_catchall`,
+  `CR2c_witnessreader_catchall`, `h_containers`, `inv_structured_kinds`,
+  `s4_alloc`, `s8am_remainder`, `s8z_remainder_c`: all green. All but the
+  new file and `universe` ran before the last source change (the call-site
+  prefix on the verdict key, which only renames compile-time table keys);
+  the new file and `universe` re-ran after it. cpp (final source): the new file, `r6_n43`,
+  `h_containers`, `CR2_cachekey`, `s8z_remainder_c`, `hrv81d_floatset`,
+  `hrv81_shapes`, `CR2c_witnessreader_catchall`: all green. Not run on cpp:
+  the other fixture suites (`k9c_kinds_b`, `r6_n39`, `r6_r2`, `s6b_ops`,
+  `s7_closure`, `s8i_models`, `s8l_exits`; a one-line element-type swap in
+  each) and the error-kind/catalog suites.
+- Remainder: HRV-81f (seq/string-bearing, ref, distinct and nested-record
+  elements; a record set as a `Table` value; `toHashSet`, set `==`,
+  iteration), with the measured reason per shape in the row.
+- Traps. The probe resolves `==`/`hash` in the scope of the `symexFind`
+  call site: a SUT in another module that sees a different overload set is
+  judged by the caller's overloads (a user `==` visible only inside the SUT's
+  module would be missed; the probe is not at the SUT's definition). A
+  module-level global's type is cached across entries (`globalTyCache`,
+  dsl_parser.nim) with the `recStdEq` of the first entry that classified it. `default(T)` in a macro-built probe with a tuple
+  type argument does not compile (above). A distinct element reached
+  `cellOf` through `setElemTerm`: `setElemTerm` now returns `none` for any
+  unbacked element first.

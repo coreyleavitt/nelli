@@ -2439,6 +2439,16 @@ macro pinFind*(fn: typed; target: untyped;
           when typeof(`a`) is ptr:
             when typeof(addr `g`) is typeof(`a`):
               if ptrAimsAt(cast[pointer](`a`), `nm`): `a` = addr `g`
+  # RFC-0016 PRC-15f. A `ref`/`ptr` argument that is the witness cell of a
+  # `let` global the entry applies (`entryApply.alias`) is handed that
+  # global's own pointer, as the replay's splat does.
+  for i in 0 ..< types.len:
+    let a = wcall[i + 1]
+    wbody.add quote do:
+      when typeof(`a`) is ref or typeof(`a`) is ptr:
+        if `res`.entryApply.alias != nil:
+          let q = `res`.entryApply.alias(cast[pointer](`a`))
+          if q != nil: `a` = cast[typeof(`a`)](q)
   # A SUT with a result: the native run discards it.
   let rty = fn.getTypeInst[0][0]
   let returns = rty.kind != nnkEmpty and not rty.eqIdent("void")

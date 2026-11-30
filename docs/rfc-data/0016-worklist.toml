@@ -1031,12 +1031,23 @@ pins = ["tsymex_0016_prc15e_letnew", "tsymex_0016_prc15d_globalinit", "tsymex_00
 id = "PRC-15f"
 table = "5.2c"
 title = "A parameter that must be the cell a `let` allocation global holds is an untrusted candidate (the replay gives the parameter its own cell)"
-state = "open"
-note = "open: split from PRC-15e (walker 601). `p == g` for a `let g = new(P)` is reachable natively (pass `g`), and the walker finds it, but the witness renders the parameter's cell and the global's fields as one cell while the replay writes the global's fields into the global's own cell and passes the parameter a separate one, so the replay refutes it: `al1` is `sxUnknown` (`feGlobalHavoc`, `feReplayRefuted`), never trusted. A fix makes the witness parameter, when the witness names the global's cell, the global itself (a ref to the existing cell), and a cyclic cell reachable from the binding the same way."
+state = "closed"
+note = "closed on `wip/w5-prc15f` (walker 606). A `ref`/`ptr` argument the model holds at the witness cell of a `let` allocation global (`entryGlobals` `fixed`) is handed that global's own pointer: the replay does it in `emitWitnessSplat` (`fixedEntry`), the native judge through `entryApply.alias`. So `p == g` is realised natively. Before (601, c, `pinFind`): `al1` (`p == g and not p.isNil`) `sxUnknown` (`feGlobalHavoc`, `feReplayRefuted`), never trusted. After: `al1`, a field the cell must hold, a write through `p` seen through `g` and the reverse, two parameters on one cell, and the `ptr` twin are trusted `sxSat`; `p == g and p.a != g.a` `sxUnsat`; a parameter on a cell of its own (`p != g`) stays on it. Not done: a cell reachable from the binding that points back at it (PRC-15g)."
 source = "PRC-15e"
-evidence = "`tests/tsymex_0016_prc15e_letnew.nim` `al1` (`notTrusted`)"
+evidence = "`tests/tsymex_0016_prc15f_paramglobal.nim` (c, cpp): sat/unsat twins and a never-unsat oracle over the compiled program; `al1` in `tests/tsymex_0016_prc15e_letnew.nim` moved from `notTrusted` to a trusted `sxSat`"
 cells = []
-pins = ["tsymex_0016_prc15e_letnew"]
+pins = ["tsymex_0016_prc15f_paramglobal", "tsymex_0016_prc15e_letnew"]
+
+[[row]]
+id = "PRC-15g"
+table = "5.2c"
+title = "A cell reachable from a `let` allocation global that points back at it is an untrusted candidate"
+state = "open"
+note = "open: split from PRC-15f (walker 606). `gC.next == gC` for a `let gC = Nd(v: 1)` is reachable natively (assign `gC.next = gC`) and the walker finds it, but the replay writes the witness cell's fields through `gC`, so `next` becomes the witness cell and not `gC`: `cy1` is not unsat and never a trusted `sxSat`. A fix makes a field the witness holds at the global's own cell point at the global's pointer, as the argument is in PRC-15f."
+source = "PRC-15f"
+evidence = "`tests/tsymex_0016_prc15f_paramglobal.nim` `cy1` (`notTrusted`)"
+cells = []
+pins = ["tsymex_0016_prc15f_paramglobal"]
 
 [[row]]
 id = "PRC-16"

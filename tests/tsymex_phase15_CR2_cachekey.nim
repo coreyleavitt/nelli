@@ -1728,7 +1728,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## statement (a composite result through it binds), a `bool` symbolic
     ## discriminator constructs, and the else-covered ordinals join a symbolic
     ## discriminator's tag set (a false `sxUnsat` before). No key bytes change.
-    check symexWalkerVersion == "605"
+    ## RFC-0016 PRC-15f (605->606): a parameter that is a `let` allocation
+    ## global's own cell is handed the global's pointer by the replay. No
+    ## key bytes change.
+    check symexWalkerVersion == "606"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

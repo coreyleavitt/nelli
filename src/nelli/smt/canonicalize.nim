@@ -2452,7 +2452,10 @@ const renderAsChoicesVersion* = "12"
 ##   (`isVariantConstructSym`, was `weInternalWalkerFault`); the ordinals only an `else` arm covers join a symbolic discriminator's tag set
 ##   (a target on one was a false `sxUnsat`), bounded by `maxVariantConstructorForks`, a range-alias discriminator declines. Verdicts change:
 ##   those. No key bytes change.
-const symexWalkerVersion* = "605"
+## - RFC-0016 PRC-15f (605->606, renumbered from 616 at landing): a `ref`/`ptr` argument the model holds at the witness cell of a `let` allocation global is handed that global's own
+##   pointer by the replay (`emitWitnessSplat` `fixedEntry`) and the native judge (`entryApply.alias`), so `p == g` is realised and a trusted
+##   `sxSat` where it was an untrusted `feReplayRefuted` candidate. No key bytes change.
+const symexWalkerVersion* = "606"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -405,6 +405,8 @@ const typeClassSnippets = @[
   sn("string", "N_f($t)", top = "proc N_f(s: string): int = s.len"),
   sn("tuple", "N_f((t, u))", top = "proc N_f(x: (int, int)): int = x[0] * x[1]"),
   sn("var", "V_x", "var V_x = t\n  N_f(V_x)", top = "proc N_f(x: var int) = x = x + 3"),
+  sn("varargs", "N_f(t, u, 1)",
+     top = "proc N_f(xs: varargs[int]): int = xs[0] + xs.len"),
   # the row is the by-value formal site only (a cstring parameter of the
   # SUT, a `len` of one or a conversion to one declines): the shape
   # tsymex_0016_k2c_typeclass_c pins, a global built from literals and handed

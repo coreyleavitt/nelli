@@ -104,6 +104,16 @@ proc incRanged(k: int) =
   inc a[0]
   if k == 1: symexTarget("inc_ranged")
 
+proc incRangedUnsigned(k: int) =
+  var a: array[2, range[0'u8 .. 5'u8]]
+  inc a[0]
+  if k == 1: symexTarget("inc_ranged")
+
+proc incRangedTop(k: int) =
+  var a: array[2, range[0 .. 5]]
+  inc a[0], k
+  if a[0] == 5: symexTarget("inc_ranged")
+
 proc augAbsent(k: int) =
   var t = initTable[int, int]()
   t[1] = 1
@@ -179,8 +189,22 @@ suite "S8bc (7): mgetOrPut":
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
 
-  test "inc on a ranged element declines, never the silent no-op":
+  test "inc on a ranged element is bounds-checked (RFC-0016 HRV-86, walker 617)":
+    # It declined before: the element's range is read now, as the bare
+    # variable's was.
     let r = symexFind(incRanged, tLabel("inc_ranged"))
+    checkpoint $r.status & " " & show(r.errors)
+    check r.status == sxSat
+    # 0 + k leaves 0 .. 5 for k > 5: native raises OverflowDefect.
+    let t = symexFind(incRangedTop, tRaisedExn("OverflowDefect"))
+    checkpoint $t.status & " " & show(t.errors)
+    check t.status == sxRaised
+    let u = symexFind(incRangedTop, tLabel("inc_ranged"))
+    checkpoint $u.status & " " & show(u.errors)
+    check u.status == sxSat
+
+  test "inc on an unsigned-range element declines, never the silent no-op":
+    let r = symexFind(incRangedUnsigned, tLabel("inc_ranged"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxUnknown
     check r.errors.anyIt(it.kind == feUnsupportedOp and "`inc`" in it.msg)

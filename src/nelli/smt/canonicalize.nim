@@ -2495,7 +2495,10 @@ const renderAsChoicesVersion* = "12"
 ##   (`r.x += 2`, `s[i].x -= 1`, `r.s[i] += 1`, `r.f *= 2.0`, `r.st &= "x"`) is the read, operate and write-back of the simple variable's arm, where it declined `feUnsupportedStmtKind`; a range-typed
 ##   target keeps its decline. `{.bycopy.}` on an object type is read (`pragma:type/bycopy`, `feUnsupportedOp` before): the type is passed by value at any size, so `typeCopiedByValue` does not cap
 ##   its weight. Verdicts change: those shapes, declined before. No key bytes change.
-const symexWalkerVersion* = "616"
+## - RFC-0016 HRV-86 (616->617, renumbered from 632 at landing): `inc`/`dec` of an enum, `char` or ranged ordinal that is a field, a seq element or another lvalue (not a bare variable) is checked against its own
+##   type's bounds as the bare-variable arm is, `OverflowDefect` outside them (`ordStepBounds`, `checkedOrdinalStep`); it declined `feUnsupportedOp` before. A range whose bounds are
+##   not read still declines. Verdicts change: those receivers, `sxUnknown` before. No key bytes change.
+const symexWalkerVersion* = "617"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

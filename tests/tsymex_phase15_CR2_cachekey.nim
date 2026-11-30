@@ -1761,7 +1761,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-64 (615->616): an augmented assignment through a ref, a
     ## ptr or a seq element is exact; `{.bycopy.}` on a type is read. No key
     ## bytes change.
-    check symexWalkerVersion == "616"
+    ## RFC-0016 HRV-86 (616->617): `inc`/`dec` of an enum, `char` or ranged
+    ## field or seq element is bounds-checked (`OverflowDefect`). No key bytes
+    ## change.
+    check symexWalkerVersion == "617"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

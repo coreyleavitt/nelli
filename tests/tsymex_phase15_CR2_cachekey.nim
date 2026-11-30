@@ -1835,7 +1835,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-41h (649->650, renumbered from 672 at landing): `fmt` of a float with type `f`/`F` is lowered (`$fscaled`); key bytes change only for a `fmt` of a float with a specifier.
     ## RFC-0016 HRV-79f (650->651, renumbered from 674 at landing): `neverCaptured` locals are not met by a proc value's reach (`l:` touch tag); tuple exits holding different closures are a guarded choice per slot. Key bytes change for a closure call with such an actual and for a closure-returning closure with tuple exits.
     ## RFC-0016 HRV-85b-fix (651->652, renumbered from 673 at landing): a `seq[Table[K, V]]` has a witness reader; key bytes change for such a seq type.
-    check symexWalkerVersion == "652"
+    ## RFC-0016 HRV-85c (652->676): a `seq[HashSet[T]]` is held leaf-split and has a witness reader; key bytes change for such a seq type.
+    check symexWalkerVersion == "676"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -3804,7 +3804,11 @@ func isTreeSeqElemTy*(elemTy: IRType): bool =
     (cell != nil and cell.kind == itSeq and seqBackedTy(cell)) or
     # RFC-0016 HRV-85b: a plain backed `Table` element, held as its leaves
     # (`heapLeafSuffixes`: data, present, len and a container value's more).
-    (cell != nil and cell.kind == itTable and heapCompoundTy(cell))
+    (cell != nil and cell.kind == itTable and heapCompoundTy(cell)) or
+    # RFC-0016 HRV-85c: and a backed `HashSet` element (data and len). An
+    # `OrderedTable` element stays unbacked: its insertion order (the stamp
+    # array) is no leaf of the cell, so a leaf-split copy would drop it.
+    (cell != nil and cell.kind == itSet and heapCompoundTy(cell))
 
 func isBackedSeqElemTy*(elemTy: IRType): bool =
   ## Mirrors EXACTLY the element kinds `allocateSeqDataRaw` (`runtime.nim`)

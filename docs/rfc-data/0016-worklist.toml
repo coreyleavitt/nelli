@@ -3603,12 +3603,24 @@ cells = ["errorkind:beSolverUndef", "errorkind:feTableIterOrder"]
 id = "HRV-85c"
 table = "5.9"
 title = "Seq elements still unbacked after HRV-85b: `seq[OrderedTable]` and `seq[HashSet]` (the seq-of-Table witness reader landed in HRV-85b-fix)"
-state = "open"
-note = "split from HRV-85b (walker 648). UPDATE (HRV-85b-fix, walker 652): the witness reader below is done (`seqWitnessReader` is `swrTree` for a Table element, `readSeqAs` reads it); a seq-of-Table parameter and an object parameter holding one are exact, pinned with twins in `tsymex_0016_hrv85b_seqtab`. Remaining: the unbacked `seq[OrderedTable]` / `seq[HashSet]` elements. Original measure on c: `proc p(s: seq[Table[int, int]])` is `sxUnknown` by `feUnsupportedWitnessType` (the witness reader has no Table element arm, `seqWitnessReader` is `swrNone` for it, so a witness cannot be rendered); an object parameter with such a field is the same. A ref parameter's field is exact (the heap snapshot renders it, pinned natively). `seq[OrderedTable[int, int]]` and `seq[HashSet[int]]` are unbacked elements: a read or `len` is `seNestedSeqUnsupported` (`isTreeSeqElemTy` takes a plain `Table` only; an `OrderedTable` is not `heapCompoundTy`, and a `HashSet` element has no leaf-split seq arm). The budgets (`maxSeqLen`, `seqQueryRLimit`, `maxModelledInitialSize`) and the native-undefined `unsafeNew` under the pointee's size are not part of this row."
-evidence = "`tests/tsymex_0016_hrv85b_seqtab.nim` `ordTab`, `setElem`, each `pinDecline`"
+state = "closed"
+note = "closed at walker 676 on `wip/w5-hrv85c` (the half that was clean). `seq[HashSet[T]]` (a backed element) is held leaf-split as a seq of Tables is (`isTreeSeqElemTy` takes an `itSet` whose `heapCompoundTy` holds): its zero is the empty seq (a `new` ref field is no longer `heNewFieldZeroUnsupported`), and `len`, `add`, an indexed read, `incl` through an index, copy-on-add, `newSeq`, `setLen`, `pop`, `for`, an out-of-bounds raise, a string-element set, an object field, a `new` ref field, a seq-of-HashSet parameter and an object parameter holding one (the witness is read by `readSeqAs` through `readCellSet`) decide, each `pinFind` natively on c and cpp with an `sxUnsat` twin (`tsymex_0016_hrv85c_seqtabs`). A latent fault the first such read hit: the unbounded set arm of `svCellWf` gave `mkInt` a domain of `high(int64)` for an int element (`RangeDefect`, `weInternalWalkerFault`); a domain past `cint` is now no bound. DECLINED by name, opened as HRV-85d: `seq[OrderedTable]` (`seNestedSeqUnsupported`; a `new` ref field is `heNewFieldZeroUnsupported`). An OrderedTable's insertion order (`tabOrdStamp`, PRC-42h) is no leaf of the cell (`heapCompoundTy` is a plain `Table` only), so a leaf-split copy would drop it and a witness could not carry it. No decline carrier moved: no suite used `seq[HashSet]` as a carrier, and the 14 `seq[OrderedTable[int, int]]` pins stand."
+evidence = "`tests/tsymex_0016_hrv85c_seqtabs.nim` (sat and unsat pairs; declines `ordTab`, `ordBox`); `tests/tsymex_0016_hrv85b_seqtab.nim` `setElem` removed (now exact)"
 source = "HRV-85b"
 moves = "a witness reader for a seq of Tables; a seq of `OrderedTable` / `HashSet` elements"
-pins = ["tsymex_0016_hrv85b_seqtab"]
+pins = ["tsymex_0016_hrv85b_seqtab", "tsymex_0016_hrv85c_seqtabs"]
+cells = []
+
+[[row]]
+id = "HRV-85d"
+table = "5.9"
+title = "`seq[OrderedTable[K, V]]` is still unbacked: an element's insertion order has no cell leaf"
+state = "open"
+note = "split from HRV-85c (walker 676). Measured on c: `var s: seq[OrderedTable[int, int]]; s.len` is `sxUnknown` `seNestedSeqUnsupported`, and a `new` ref with such a field is `heNewFieldZeroUnsupported` (`ordTab`, `ordBox` in `tsymex_0016_hrv85c_seqtabs`, `pinDecline`). `isTreeSeqElemTy` takes a `heapCompoundTy` Table, which is `tfPlain` only. An OrderedTable value's order is `tabOrdStamp` / `tabOrdNext` beside the map (PRC-42h), not a leaf of the cell; a leaf-split element would silently drop it (a read gives an unknown order, replay-gated) and a parameter witness cannot carry it. To close: a stamp leaf per element (`heapLeafSuffixes`, `svWithLeaves`, `svLeafAsts`, `readCellTable` for a `tfOrdered` Table), or accept the unknown-order read and pin it. The 14 suites that use `seq[OrderedTable[int, int]]` as the unbacked decline carrier stay valid until then."
+evidence = "`tests/tsymex_0016_hrv85c_seqtabs.nim` `ordTab`, `ordBox`, each `pinDecline`"
+source = "HRV-85c"
+moves = "a seq of `OrderedTable` elements"
+pins = ["tsymex_0016_hrv85c_seqtabs"]
 cells = []
 
 [[row]]

@@ -1803,7 +1803,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## the rune offset exactly past a byte above 0x7f. No key bytes change.
     ## RFC-0016 W-41h (632->633, renumbered from 656 at landing): an uncapped string query runs under `seqQueryRLimit`, and a string
     ## pinned to a literal is read as it where `catLitCmp` reads the comparison. No key bytes change.
-    check symexWalkerVersion == "633"
+    ## RFC-0016 W-36e (633->634, renumbered from 657 at landing): a string `cmp` read as a value is exact where the shorter string is a
+    ## prefix; a sort comparator's string `cmp` is its sign; a slice-assignment bound param is an Int. No key bytes change.
+    check symexWalkerVersion == "634"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

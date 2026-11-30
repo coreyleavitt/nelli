@@ -208,7 +208,9 @@ const explicitRows: seq[StdlibRow] = @[
     "length (a `memcmp`), then `x.len - y.len`; the magnitude of a `memcmp` " &
     "result is the C library's (the doc says so), so only its sign is " &
     "specified: a result compared with 0 is exact (the comparison is " &
-    "`<`/`<=`/`==` on the strings, PRC-STRLIB) and any other use declines", nrPlatform),
+    "`<`/`<=`/`==` on the strings, PRC-STRLIB), as is the value where the " &
+    "shorter string is a prefix of the longer (`x.len - y.len`, W-36e); " &
+    "any other use past a differing byte declines", nrPlatform),
   walked("algorithm.sorted",
     "algorithm.nim:431: `result = newSeq`, a copy of `a`, then `sort(result, " &
     "cmp, order)`: exact for a seq of concrete length; the comparator is " &

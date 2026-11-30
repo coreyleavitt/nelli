@@ -1818,6 +1818,13 @@ type
                                    ## `resultValueDead`, the fields of
                                    ## `result` the caller reads
                                    ## (`resultSlotDead`).
+    signCmpNodes*: seq[NimNode]
+                                   ## RFC-0016 W-36e. The `cmp(a, b)`
+                                   ## (strings) that are the whole result of
+                                   ## a comparator lambda handed straight to
+                                   ## `algorithm.sort`/`sorted`/`isSorted`,
+                                   ## which read it only for its sign
+                                   ## (`noteSortComparators`): -1, 0 or 1.
     signCmpLocals*: seq[NimNode]
                                    ## RFC-0016 W-36d. The `let c = cmp(a, b)`
                                    ## (strings) locals every later use of
@@ -16514,6 +16521,43 @@ proc cmpStringSign(n: NimNode): tuple[ok: bool, a, b: NimNode, op: string] =
     if op == "==" and k == 0: return (true, x, y, "==")
   (false, nil, nil, "")
 
+proc stringCmpValue(n: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx; signOnly: bool): IRExpr =
+  ## RFC-0016 W-36e. `cmp(a, b)` over two strings read as a value.
+  ## strmantle.nim:13 `cmpStrings`: `memcmp` over the shorter length, and
+  ## `a.len - b.len` when that is 0 (or the shorter is empty). `memcmp` is 0
+  ## exactly when the shorter string is a prefix of the longer, so on that
+  ## path the value is `a.len - b.len`, exact on every platform. Elsewhere it
+  ## is `memcmp`'s, whose magnitude is the C library's: that path alone
+  ## declines by the facet (`system.cmp/string`), halting.
+  ## `signOnly` (a comparator whose every reader takes only the sign,
+  ## `signCmpNodes`): -1, 0 or 1 by the strings' own `<` and `==`.
+  let sTy = classifyType(n[1]).ty
+  let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)
+  let ta = freshSynth(ctx, "cmpa")
+  let tb = freshSynth(ctx, "cmpb")
+  let tc = freshSynth(ctx, "cmpv")
+  preamble.add mkLet(ta, sTy, l)
+  preamble.add mkLet(tb, sTy, r)
+  let (a, b) = (mkVar(ta), mkVar(tb))
+  if signOnly:
+    preamble.add mkIf(@[mkBranch(mkBinop(bLt, a, b),
+                                 mkLet(tc, tInt(), mkIntLit(-1))),
+                        mkBranch(mkBinop(bEq, a, b),
+                                 mkLet(tc, tInt(), mkIntLit(0)))],
+                      mkLet(tc, tInt(), mkIntLit(1)))
+  else:
+    let prefix = mkBinop(bOr,
+      mkStrOp(iekStrStartsWith, "startsWith", @[a, b]),
+      mkStrOp(iekStrStartsWith, "startsWith", @[b, a]))
+    preamble.add mkIf(@[mkBranch(prefix, mkLet(tc, tInt(), mkBinop(bSub,
+        mkStrOp(iekStrLen, "len", @[a]), mkStrOp(iekStrLen, "len", @[b]))))],
+      ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, facetNote("system.cmp/string") & " (feUnsupportedOp)"),
+        "string cmp used as a value past a common prefix (feUnsupportedOp)",
+        halt = true))
+  mkVar(tc)
+
 proc literalCharSet(n: NimNode; chars: var string): bool =
   ## A literal `set[char]` argument (`{'a', 'x' .. 'z'}`, through the typed
   ## AST's conversions): its members, in order, in `chars`. Shared by
@@ -20063,8 +20107,18 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         # comparison with 0 (that form is the strings' own comparison, see
         # the `nnkInfix` arm) has the C library's `memcmp` magnitude, which
         # no portable model reproduces: it declines by its facet.
+        # RFC-0016 W-36e: exact where the shorter string is a prefix of the
+        # longer (`a.len - b.len`), and the sign alone for a comparator only
+        # `sort` reads (`stringCmpValue`).
+        # The prefix rule is `memcmp`'s overload's alone: the generic
+        # `cmp[T]` at `string` is -1, 0 or 1, and keeps the decline.
         if isBuiltinNamed(calleeSym, ["cmp"]) and n.len == 3 and
            n[2].typeKind == ntyString:
+          if n in ctx.signCmpNodes:
+            return stringCmpValue(n, preamble, ctx, signOnly = true)
+          let cri = resolveRoutineImpl(calleeSym)
+          if cri != nil and stdlibRoutineKey(cri) == "system.cmp/string":
+            return stringCmpValue(n, preamble, ctx, signOnly = false)
           preamble.add ctx.declineAtSite(
             feUnsupportedOp,
             siteMsg(n, facetNote("system.cmp/string") &
@@ -23682,6 +23736,42 @@ proc collectScanOffsetParams(procDef: NimNode): HashSet[string] =
   result = collectIntOffsetParamsImpl(procDef, visiting, scanOffsetIndex)
   scanOffsetMemo.memoKeep(key, procDef, result)
 
+proc collectSliceBoundParams(procDef: NimNode): HashSet[string] =
+  ## RFC-0016 W-36e. The entry proc's `int` params named in a bound of a
+  ## slice assignment `s[a .. b] = t` (`parseStrSliceAssign`): its window is
+  ## a substring / sub-seq query, which takes Int-sorted bounds only
+  ## (ADR-0027, a bit-vector bound declined). `runSymexImpl` allocates such a
+  ## param as `isScanOffset`'s are, a Z3 Int stamped with its Nim width and
+  ## bounded by its type's range (the bit-vector's value set, every overflow
+  ## obligation kept): ADR-0027's recorded lift for this one shape.
+  var params: HashSet[string]
+  let fp = procDef[3]
+  for i in 1 ..< fp.len:
+    let id = fp[i]
+    if id.kind == nnkIdentDefs:
+      for j in 0 ..< id.len - 2:
+        if id[j].kind == nnkSym and id[j].typeKind == ntyInt:
+          params.incl id[j].strVal
+  proc names(n: NimNode; into: var HashSet[string]) =
+    if n.kind == nnkSym:
+      if n.symKind == nskParam and n.strVal in params: into.incl n.strVal
+    else:
+      for c in n: names(c, into)
+  proc walk(n: NimNode; into: var HashSet[string]) =
+    if n.kind in CallNodes and n.len == 4 and n[0].kind == nnkSym and
+       n[0].strVal == "[]=":
+      var idx = n[2]
+      while idx.kind in {nnkHiddenDeref, nnkHiddenAddr, nnkHiddenStdConv,
+                         nnkStmtListExpr} and idx.len >= 1:
+        idx = idx[idx.len - 1]
+      if idx.kind == nnkInfix and idx.len == 3 and idx[0].kind == nnkSym and
+         idx[0].strVal in ["..", "..<"]:
+        names(idx[1], into)
+        names(idx[2], into)
+    for c in n:
+      if c.kind notin RoutineNodes: walk(c, into)
+  if procDef.len > 6: walk(procDef[6], result)
+
 proc collectIntOffsetLiteralLocals(procDef: NimNode): seq[NimNode] =
   ## Round-6 B7r2 (walker v88). A COMPANION to `collectIntOffsetParams` for
   ## the case that collector cannot cover: a scan/pair-loop counter seeded
@@ -25846,6 +25936,41 @@ proc noteSignCmp(ctx: ParseCtx; def: NimNode; rest: NimNode) =
      countSymUses(rest, def[0]) > 0 and signOnlyUses(rest, def[0]):
     ctx.signCmpLocals.add def[0]
 
+proc comparatorResultCmp(lam: NimNode): NimNode =
+  ## RFC-0016 W-36e. The string `cmp(a, b)` that is the whole result of the
+  ## comparator lambda `lam` (`= cmp(..)`, `result = cmp(..)`, `return
+  ## cmp(..)`, as the body's one statement), or nil.
+  if lam.kind != nnkLambda or lam.len < 7: return nil
+  var b = lam[6]
+  while b.kind == nnkStmtList and b.len == 1: b = b[0]
+  if b.kind == nnkReturnStmt and b.len == 1: b = b[0]
+  if b.kind in {nnkAsgn, nnkFastAsgn} and b.len == 2 and
+     b[0].kind == nnkSym and b[0].symKind == nskResult:
+    b = b[1]
+  b = unwrapHidden(b)
+  if isStringCmpCall(b): b else: nil
+
+proc noteSortComparators(ctx: ParseCtx; n: NimNode) =
+  ## RFC-0016 W-36e. A comparator lambda handed straight to `algorithm.sort`,
+  ## `sorted` or `isSorted` is called by them alone, and every call reads its
+  ## result only for its sign (algorithm.nim: `cmp(..) * order <= 0` in
+  ## `sort`'s `mergeAlt`, `> 0` in `isSorted`; `x * order` is `(x xor y) - y`
+  ## with `y` 0 or -1, the same sign or the opposite one, never 0 from a
+  ## non-0, as `x` here is no `low(int)`): a string `cmp` that is its whole
+  ## result is the sign (`signCmpNodes`).
+  if n.kind in CallNodes and n.len >= 3 and n[0].kind == nnkSym and
+     n[0].strVal in ["sort", "sorted", "isSorted"]:
+    let ri = resolveRoutineImpl(n[0])
+    if ri != nil and stdlibRoutineKey(ri) in
+       ["algorithm.sort", "algorithm.sorted", "algorithm.isSorted"]:
+      var lam = n[2]
+      while lam.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            lam.len >= 1:
+        lam = lam[lam.len - 1]
+      let c = comparatorResultCmp(lam)
+      if c != nil: ctx.signCmpNodes.add c
+  for c in n: ctx.noteSortComparators(c)
+
 proc noteDeadLocal(ctx: ParseCtx; def: NimNode; rest: NimNode) =
   ## RFC-0016 INT-86. `def`, the one `nnkIdentDefs` of a let/var section,
   ## declares a local that `rest` (the statements after it in its list, its
@@ -25892,6 +26017,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
       ctx.noteDeadLocal(c[0], rest)
       if c.kind == nnkLetSection and c[0][0].kind == nnkSym:
         ctx.noteSignCmp(c[0], rest)
+    ctx.noteSortComparators(c)   # RFC-0016 W-36e
     if c.kind == nnkDefer:
       let fin = parseStmt(c[c.len - 1], ctx)   # lexically first
       stmts.add mkTry(parseDeferList(items, k + 1, ctx), @[], fin)
@@ -33378,6 +33504,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   # top-level param-allocation loop chooses BV vs svInt.
   let intOffsetParams = collectIntOffsetParams(procDef)
   let scanOffsetParams = collectScanOffsetParams(procDef)   ## RFC-0005 S8q/S8t
+  let sliceBoundParams = collectSliceBoundParams(procDef)   ## RFC-0016 W-36e
   # Round-6 B7r2 (walker v88): companion pre-pass for the literal-seeded
   # case `collectIntOffsetParams` cannot cover (see its own doc comment)
   # — same timing discipline (must exist before the `nnkVarSection`/
@@ -33408,7 +33535,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
       let name = id[j].strVal
       var p = entryParam(id, j)
       p.isStringBacked = containsSym(ctx.procScoped.stringBackedParams, id[j])
-      p.isIntOffset = name in intOffsetParams
+      p.isIntOffset = name in intOffsetParams or name in sliceBoundParams
       p.isScanOffset = name in scanOffsetParams
       params.add p
       paramsNimSeq.add emitParam(p)

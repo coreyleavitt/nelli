@@ -150,11 +150,15 @@ suite "W-36d: cmp let, sorted with a closure, sort, formatFloat":
     check pinFind(l7d, tLabel("hit")).status == sxUnsat
 
   test "a let of cmp on strings read past its sign declines by name":
+    # W-36e: the prefix path is exact (`a.len - b.len`); a hit only a
+    # differing byte reaches, or a proof that needs that path, declines
     let c = cellKey(axStdlibBody, "system.cmp/string")
-    pinDecline(m1, c, feUnsupportedOp, needle = render(c))
     pinDecline(m2, c, feUnsupportedOp, needle = render(c))
     pinDecline(m3c, c, feUnsupportedOp, needle = render(c))
-    pinDecline(m4, c, feUnsupportedOp, needle = render(c))
+
+  test "W-36e: a let of cmp read past its sign, met on the prefix path, is exact":
+    check pinFind(m1, tLabel("hit")).status == sxSat
+    check pinFind(m4, tLabel("hit")).status == sxSat
 
   test "algorithm.sorted and sort with a closure comparator, concrete length":
     check pinFind(sc1, tLabel("hit")).status == sxSat
@@ -166,12 +170,10 @@ suite "W-36d: cmp let, sorted with a closure, sort, formatFloat":
     check pinFind(sc5, tLabel("hit")).status == sxSat
     check pinFind(sc5d, tLabel("hit")).status == sxUnsat
 
-  test "a string comparator whose cmp is read by sort's product declines by name":
-    # `sort` multiplies the comparator's result by the order, a read of its
-    # magnitude, which is `memcmp`'s
-    let c = cellKey(axStdlibBody, "system.cmp/string")
-    pinDecline(sc4, c, feUnsupportedOp, needle = render(c))
-    pinDecline(sc4d, c, feUnsupportedOp, needle = render(c))
+  test "W-36e: a string comparator read by sort's product is its sign":
+    # `x * order` keeps or flips the sign alone (algorithm.nim:55)
+    check pinFind(sc4, tLabel("hit")).status == sxSat
+    check pinFind(sc4d, tLabel("hit")).status == sxUnsat
 
   test "algorithm.sort over a symbolic length declines at the loop unwind":
     # a witness (`ys2`) is no more reachable than a proof (`ys1`): the
@@ -188,8 +190,5 @@ suite "W-36d: cmp let, sorted with a closure, sort, formatFloat":
     let b = cellKey(axStdlibBody, "strutils.formatBiggestFloat")
     pinDecline(ff3, b, feOpaqueCallUnmodelled, needle = render(b))
 
-  test "a slice assignment with a symbolic position stays a bit-vector decline":
-    let r = symexFind(sl1, tLabel("hit"))
-    check not r.trusted
-    check r.status == sxUnknown
-    check not r.errors.named(weInternalWalkerFault)
+  test "W-36e: a slice assignment with a symbolic param position is exact":
+    check pinFind(sl1, tLabel("hit")).status == sxUnsat

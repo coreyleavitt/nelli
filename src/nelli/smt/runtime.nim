@@ -5703,7 +5703,12 @@ proc replaceChoice(v: SymVal; id: int; clo: SymVal; hit: var bool): SymVal =
   of svClosure:
     if v.closureChoice == id:
       hit = true
-      return clo
+      if v.closureComp == 0: return clo
+      # RFC-0016 HRV-79f: a slot of a tuple the arm holds (a probe that
+      # passes the value itself finds the choice and changes nothing).
+      if clo.kind == svTuple and v.closureComp <= clo.fields.len:
+        return clo.fields[v.closureComp - 1]
+      return v
     if v.closureEnv == nil: return v
     var h = false
     let e2 = replaceChoice(v.closureEnv[], id, clo, h)
@@ -6852,6 +6857,13 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
       var touch: seq[string]
       for t in e.ccTouch:
         var celled = false
+        # RFC-0016 HRV-79f: a local no closure can hold (`l:` tag from the
+        # parser's `neverCaptured`), which the body does not name, is
+        # reached by no proc value: its environment holds captures only.
+        if t.startsWith("l:"): continue
+        if t.startsWith("n:") and ("l:" & t[2 .. ^1]) in e.ccTouch and
+           t notin cb.outer:
+          continue
         for cv in cellVars:
           if t == "n:" & cv.name and t notin cb.outer: celled = true
         if not celled: touch.add t
@@ -7945,6 +7957,79 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       pendingClosureChoices.add ClosureChoice(id: closureChoiceSerial,
                                               arms: arms)
       return choiceClosure(closureChoiceSerial)
+    # RFC-0016 HRV-79f: exits returning tuples that hold closures. Each
+    # closure slot that differs between the exits is a component of one
+    # guarded choice (the arms hold the closures of the differing slots);
+    # a slot every exit builds alike is that closure; every other leaf is
+    # the exits' values merged by their conditions.
+    var allTup = cloVals.len > 1 and not cloUnbuilt and not uncertainDrop
+    for v in cloVals:
+      if v.kind != svTuple: allTup = false
+    if allTup:
+      var guards: seq[Z3Bool]
+      for i in 0 ..< cloVals.len:
+        var g = mkBool(true)
+        if cloPcs[i].len > 0:
+          g = cloPcs[i][0]
+          for k in 1 ..< cloPcs[i].len: g = g and cloPcs[i][k]
+        guards.add g
+      var slots: seq[seq[SymVal]]   ## per exit, its closure leaves in order
+      var shapeOk = true
+      proc leavesOf(v: SymVal; into: var seq[SymVal]; ok: var bool) =
+        if v.kind == svClosure:
+          if isNilClosure(v) or isChoiceClosure(v): ok = false
+          else: into.add v
+        elif v.kind == svTuple:
+          for f in v.fields: leavesOf(f, into, ok)
+      for v in cloVals:
+        var ls: seq[SymVal]
+        leavesOf(v, ls, shapeOk)
+        slots.add ls
+      for ls in slots:
+        if ls.len != slots[0].len: shapeOk = false
+      if shapeOk:
+        var diff: seq[int]
+        for k in 0 ..< slots[0].len:
+          for i in 1 ..< slots.len:
+            if not sameClosureCells(slots[i][k], slots[0][k]):
+              if k notin diff: diff.add k
+        let id = closureChoiceSerial + 1
+        var slotNo = 0
+        proc skeleton(vs: seq[SymVal]; w0: seq[SymVal]): SymVal =
+          if vs[0].kind == svClosure:
+            let k = slotNo
+            inc slotNo
+            let d = diff.find(k)
+            return (if d < 0: vs[0] else: choiceClosure(id, d + 1))
+          if vs[0].kind == svTuple:
+            var fs: seq[SymVal]
+            for j in 0 ..< vs[0].fields.len:
+              var col: seq[SymVal]
+              for v in vs: col.add v.fields[j]
+              fs.add skeleton(col, w0)
+            return SymVal(kind: svTuple, fields: fs,
+                          fieldNames: vs[0].fieldNames)
+          var r = vs[^1]
+          for i in countdown(vs.len - 2, 0): r = iteSV(guards[i], vs[i], r)
+          r
+        let merged = skeleton(cloVals, @[])
+        if diff.len == 0: return merged
+        var arms: seq[tuple[guard: Z3Bool; clo: SymVal]]
+        for i in 0 ..< cloVals.len:
+          var fs: seq[SymVal]
+          for k in diff: fs.add slots[i][k]
+          let v = SymVal(kind: svTuple, fields: fs)
+          var found = false
+          for a in arms.mitems:
+            if sameClosureCells(a.clo, v):
+              a.guard = a.guard or guards[i]
+              found = true
+              break
+          if not found: arms.add (guard: guards[i], clo: v)
+        inc closureChoiceSerial
+        pendingClosureChoices.add ClosureChoice(id: closureChoiceSerial,
+                                                arms: arms)
+        return merged
     if cloVals.len > 0 or cloUnbuilt:
       closureDegrade(ceUnsupportedHof,
         "closure call through " & label & " returns a closure, and its " &

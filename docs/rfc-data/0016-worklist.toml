@@ -3437,12 +3437,24 @@ pins = ["tsymex_0016_hrv79e_closure", "tsymex_0016_hrv79c_capture", "tsymex_rfc0
 [[row]]
 id = "HRV-79f"
 table = "5.9"
-title = "A closure callee that also captures its `var` actual by name, a closure choice used within the statement that made it, a tuple holding different closures, and a closure callee calling a proc value over an uncaptured `var` actual, still decline"
+title = "A closure callee over an uncaptured local with a proc value in its body, and a closure-returning closure whose exits return tuples of different closures, decline"
+state = "closed"
+note = "closed at walker 651 (renumbered from 674 at landing). Two of the four HRV-79f shapes. (4) `h(m, g)` with `h` a closure that calls a proc value and `m` a `var` local: the S8bh touch counted any called proc value as reaching every actual (`*` in the body's reach). A proc value's targets are closures, whose environments hold only what they capture, so it cannot reach a local that no routine or lambda nested in its routine names and whose address nothing takes (`neverCaptured`, parser; the `l:` touch tag, which `lowerClosureCall` drops when the body does not name the variable). A captured local keeps its env cell (HRV-79e) and an address-taken or later-captured one keeps the decline (pinned). (3) exits returning tuples: each closure slot that differs between the exits is a component (`closureComp`) of one guarded choice, the slots every exit builds alike are that closure, and the other leaves merge by the exits' conditions (`iteSV`). The rest, shapes 1 and 2, moves to HRV-79g."
+home = "W5"
+source = "HRV-79e"
+evidence = "`tests/tsymex_0016_hrv79f_closure.nim` (c and cpp): `pinFind` against the compiled run, each shape with an `sxUnsat` twin: k a formal, k a capture of h, k writing its own capture; a captured m (env cell); a closure slot and a scalar, two closure slots, one closure on both exits with different scalars. Declined by name: m address-taken, m captured by a closure built later. Moved to exact: `tsymex_0016_hrv79e_closure` e3 (twin e3d)."
+moves = "uncaptured local vs proc value reach, tuple closure choice"
+pins = ["tsymex_0016_hrv79f_closure", "tsymex_0016_hrv79e_closure"]
+
+[[row]]
+id = "HRV-79g"
+table = "5.9"
+title = "A closure callee that also captures its `var` actual by name, and a closure choice used within the statement that made it, still decline"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-79e"
-evidence = "`tests/tsymex_0016_hrv79e_closure.nim` (declined suite), measured at walker 645 on c and cpp: `h(f())` with `h` capturing `l` by name as well declines `ceCaptureByRefUnmodelled` (`can also be reached`: the callee's frame would keep two names in one cell, which the per-statement cell reconcile keys by cell); `h(o())` with `o()` a choice declines `ceUnsupportedHof` (`chosen among`: the choice settles only at the end of the statement that received it); a closure-returning closure whose exits return tuples holding different closures declines `ceUnsupportedHof` (`different closures`: the choice is made for a bare closure only). Measured with a throwaway runner, not pinned: `h(m, g)` with `h` a closure calling the proc value `k`, `m` a local no closure captures, declines `ceCaptureByRefUnmodelled` (`can also be reached`: the S8bh touch treats any proc value the body calls as reaching every actual)."
+source = "HRV-79f"
+evidence = "`tests/tsymex_0016_hrv79e_closure.nim` e1 and e2 (declined suite), measured at walker 651 on c and cpp: `h(f())` with `h` capturing `l` by name as well declines `ceCaptureByRefUnmodelled` (`can also be reached`: the callee's frame would keep two names in one cell, which the per-statement cell reconcile keys by cell); `h(o())` with `o()` a choice declines `ceUnsupportedHof` (`chosen among`: the choice settles only at the end of the statement that received it). Design notes: a closure call is lowered inside `lower`, which returns one value on one path, so a choice cannot fork at its use there; the parser's closure-call hoist (`closureCallIR`: `let <synth> = <call>` in the preamble) is the place to bind a proc-typed closure-call actual to a temporary so its statement settles the choice before the use, provided no earlier operand of the statement runs."
 cells = ["errorkind:ceCaptureByRefUnmodelled", "errorkind:ceUnsupportedHof"]
 pins = ["tsymex_0016_hrv79e_closure"]
 

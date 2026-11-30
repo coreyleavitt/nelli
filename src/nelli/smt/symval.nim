@@ -441,6 +441,11 @@ type
                                  ## body shares its builder's cell for a capture
                                  ## the builder captured (Nim's env chain), not
                                  ## a cell of the body's frame.
+      closureComp*: int
+                                 ## RFC-0016 HRV-79f: under `closureChoice`,
+                                 ## 0 for a bare closure; else 1 + the index
+                                 ## of the closure slot of a tuple the arms
+                                 ## hold (`ClosureChoice.arms`).
       closureChoice*: int
                                  ## RFC-0016 HRV-79e: 0 for a closure. Else the
                                  ## id of a guarded choice among the closures a
@@ -527,11 +532,11 @@ const choiceClosureSite* = (siteHash: 0'i64, declOrder: -2)
   ## RFC-0016 HRV-79e. The site of a guarded choice (`closureChoice`): no
   ## lambda has it, so no body is found for it.
 
-proc choiceClosure*(id: int): SymVal =
+proc choiceClosure*(id: int; comp = 0): SymVal =
   ## RFC-0016 HRV-79e. The value standing for the guarded choice `id` until
   ## the statement that received it forks on it.
   SymVal(kind: svClosure, closureSite: choiceClosureSite, closureEnv: nil,
-         closureFrame: -1, closureChoice: id)
+         closureFrame: -1, closureChoice: id, closureComp: comp)
 
 func isChoiceClosure*(v: SymVal): bool =
   v.kind == svClosure and v.closureChoice != 0
@@ -908,6 +913,7 @@ proc sameSymVal*(a, b: SymVal): bool =
   of svUninterpRef: same(a.uninterpAst, b.uninterpAst)
   of svClosure:
     a.closureSite == b.closureSite and a.closureChoice == b.closureChoice and
+      a.closureComp == b.closureComp and
       a.closureEnv != nil and
       b.closureEnv != nil and sameSymVal(a.closureEnv[], b.closureEnv[])
   of svVariant:

@@ -252,6 +252,14 @@ proc e3(a: int) =       # exits returning tuples holding different closures
     else: result = (proc (): int = n + 1, 2)
   let t = o()
   if t[0]() == a + 1: symexTarget("hit")
+proc e3d(a: int) =
+  if a > 100 or a < -100: return
+  var n = a
+  let o = proc (): (proc (): int, int) =
+    if n > 0: result = (proc (): int = n, 1)
+    else: result = (proc (): int = n + 1, 2)
+  let t = o()
+  if t[0]() == a + 1 and a > 0: symexTarget("hit")
 
 let declKey = cellKey(faGeneric, "hrv79e")
 
@@ -296,5 +304,5 @@ suite "HRV-79e: what stays declined, by name":
                needle = "can also be reached")
   test "a choice passed on within the statement that made it":
     pinDecline(e2, declKey, ceUnsupportedHof, needle = "chosen among")
-  test "exits returning tuples holding different closures":
-    pinDecline(e3, declKey, ceUnsupportedHof, needle = "different closures")
+  test "exits returning tuples holding different closures (exact since HRV-79f)":
+    sat(e3); unsat(e3d)

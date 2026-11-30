@@ -15043,6 +15043,35 @@ proc simpleRefExpr(e: NimNode): bool =
     e.len >= 1 and simpleRefExpr(e[^1])
   else: false  # k2: fail-closed: false: no by-ref heap form or ref-equality guard
 
+proc neverCaptured(m: NimNode): bool =
+  ## RFC-0016 HRV-79f. `m` is a `var` local of its routine that no routine
+  ## or lambda nested in that routine names, and whose address nothing
+  ## takes: no closure environment can hold it, so a proc value (whose
+  ## targets are closures) cannot reach it. Anything unexpected is false.
+  if m.kind != nnkSym or symKind(m) != nskVar or isModuleGlobal(m): return false
+  let o = owner(m)
+  if o.kind != nnkSym: return false
+  let impl = getImpl(o)
+  if impl == nil or impl.kind notin routineShapedForClosureDetect: return false
+  proc ok(n: NimNode; nested: bool): bool =
+    if n == nil: return true
+    if n.kind == nnkSym:
+      return not (containsSym(@[m], n) and nested)
+    if n.kind == nnkAddr:
+      var hit = false
+      proc has(x: NimNode) =
+        if x.kind == nnkSym and containsSym(@[m], x): hit = true
+        for c in x: has(c)
+      has(n)
+      if hit: return false
+    let nn = nested or n.kind in {nnkLambda, nnkProcDef, nnkFuncDef,
+                                  nnkIteratorDef, nnkMethodDef,
+                                  nnkConverterDef}
+    for c in n:
+      if not ok(c, nn): return false
+    true
+  ok(body(impl), false)
+
 proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
                    preamble: var seq[IRStmt]; ctx: ParseCtx;
                    ordered = false):
@@ -15363,6 +15392,10 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
       classifyType(tail.deref[0]).ty.kind in {itRef, itPtr} and
       not objectInherits(tail.deref.getTypeInst)
     if not byRefHeap: addTouch(lv, heapSteps)
+    # RFC-0016 HRV-79f: a local no closure can hold (`neverCaptured`).
+    if lv.kind == nnkSym and heapSteps.len == 0 and not viaAddr and
+       neverCaptured(lv) and ("l:" & lv.strVal) notin touch:
+      touch.add "l:" & lv.strVal
     var skip = peers[i]
     for j in 1 ..< n.len:
       if j != i and same[j] == same[i]: skip.add j

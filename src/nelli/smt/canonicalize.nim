@@ -2589,7 +2589,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 W-41h (649->650, renumbered from 672 at landing): `fmt` of a float with type `f` or `F` and a precision up to 12 (`{x:.2f}`, `{x:f}`, `{x:08.3F}`) is exact for a magnitude below `2^k` (`k = 62 - bits(10^p)`): the digits are `N = round_half_even(|x| * 10^p)`
 ##   computed in bit-vector arithmetic from the IEEE fields, split `Q = N div 10^p`, `R = N mod 10^p` (`strOp` `$fscaled:<p>:q|r`), with the specials, the sign of a negative value that rounds to zero, the `#` point at `p = 0`, the
 ##   zero pad's sign column and `alignString` as strformat lays them. Verdicts change: those shapes declined by `strformat.formatValue/specifier`. Key bytes change only for a `fmt` of a float with a specifier.
-const symexWalkerVersion* = "650"
+## - RFC-0016 HRV-79f (650->651, renumbered from 674 at landing): a local no closure names and nothing takes the address of (`neverCaptured`) is not reached by a proc value the body calls, so `h(m, g)` with `h` calling a proc value is exact (`l:` touch tag); a closure-returning closure whose exits return tuples holding closures is a guarded choice per differing closure slot (`closureComp`) with the other leaves merged by the exits' conditions. Verdicts change: those shapes, `sxUnknown` before, are decided.
+const symexWalkerVersion* = "651"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

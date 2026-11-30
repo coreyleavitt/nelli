@@ -254,14 +254,14 @@ proc s3w1F1After(p: S3F1Node, x: int, poisonOn: bool) =
 
 proc s3w1F2Before(x: int, y: int64, poisonOn: bool) =
   withPoisonedArm(paBefore, poisonOn):
-    discard toOct(y, 3)
+    discard toOct(y, 22)
   do:
     if x == 42:
       symexTarget("s3_w1_f2_before")
 
 proc s3w1F2After(x: int, y: int64, poisonOn: bool) =
   withPoisonedArm(paAfter, poisonOn):
-    discard toOct(y, 3)
+    discard toOct(y, 22)
   do:
     if x == 42:
       symexTarget("s3_w1_f2_after")
@@ -498,7 +498,7 @@ proc s3ClassifyF1(p: S3F1Node, x: int) =
       symexTarget("s3_classify_f1")
 
 proc s3ClassifyF2(x: int64) =
-  discard toOct(x, 3)
+  discard toOct(x, 22)
   if x == 42:
     symexTarget("s3_classify_f2")
 
@@ -576,7 +576,7 @@ proc s3OverTaintF1(p: S3F1Node, n: int) =
     symexTarget("s3_overtaint_f1")
 
 proc s3OverTaintF2(x: int64, n: int) =
-  discard toOct(x, 3)
+  discard toOct(x, 22)
   if n == 5 and n == 6:
     symexTarget("s3_overtaint_f2")
 

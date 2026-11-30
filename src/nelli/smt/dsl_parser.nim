@@ -19231,21 +19231,30 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # uint8/16/32/64 — all map to Z3 BVs under ADR-0001) are supported.
     # `strOp` encodes `"<name>:<base>:<numDigits>"` so distinct combinations
     # content-address distinctly in the cache key.
-    # DEGRADE → iekStrUnsupported for: toOct, symbolic len, non-int operand.
-    if calleeSym.strVal == "toOct" and n.len >= 2:
-      return mkStrOp(iekStrUnsupported, "toOct", @[])
-    if calleeSym.strVal in ["toHex", "toBin"] and n.len in [2, 3]:
+    # HRV-73: `toOct(x, len)` is the same fixed-width slice at three bits a
+    # digit (`toOct` takes a `len` always; Nim has no full-width form).
+    # DEGRADE → iekStrUnsupported for: symbolic len, non-int operand, a
+    # signed operand whose digits reach past its width (the native call
+    # takes a BiggestInt, so the bits beyond the width are sign copies).
+    if calleeSym.strVal in ["toHex", "toBin", "toOct"] and n.len in [2, 3]:
       let operandTy = classifyType(n[1]).ty
       if operandTy.kind == itInt:
         let bvWidth     = operandTy.width   ## 8, 16, 32, or 64
-        let base        = if calleeSym.strVal == "toHex": 16 else: 2
-        let bitsPerDigit = if base == 16: 4 else: 1
+        let base        = case calleeSym.strVal
+                          of "toHex": 16
+                          of "toOct": 8
+                          else: 2
+        let bitsPerDigit = case base
+                           of 16: 4
+                           of 8: 3
+                           else: 1
         var numDigits: int
         if n.len == 2:
           # Full-width form: numDigits = total bits / bits-per-digit.
           # `toBin` without a len is ambiguous (Nim requires len) → degrade.
           if calleeSym.strVal != "toHex":
-            return mkStrOp(iekStrUnsupported, "toBin_no_len", @[])
+            return mkStrOp(iekStrUnsupported,
+                           calleeSym.strVal & "_no_len", @[])
           numDigits = bvWidth div bitsPerDigit
         else:
           # Has a len arg — must be a compile-time integer literal.
@@ -19263,6 +19272,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             return mkStrOp(iekStrUnsupported,
                            calleeSym.strVal & "_dynamic_len", @[])
           numDigits = int(lenNode.intVal)
+          if numDigits > 64 or
+             (operandTy.signed and numDigits * bitsPerDigit > bvWidth):
+            return mkStrOp(iekStrUnsupported,
+                           calleeSym.strVal & "_signed_wide", @[])
         let operandIR = parseExpr(n[1], preamble, ctx)
         # Encode base+numDigits in strOp so distinct configurations get distinct
         # cache keys (canonicalize already folds strOp in for StrOpKinds).
@@ -19356,6 +19369,13 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           # the `=~` template's expansion) fell through to the uniform
           # argument parse and aborted the compile ("node has no type").
           if calleeSym.strVal notin regexEntryNames:
+            break regexCall
+          # RFC-0016 HRV-73: only `std/re`'s entries. `nre`'s `find`/`match`/
+          # `contains` take its own `Regex` (`isRegexTyped` holds) but return
+          # an `Option[RegexMatch]` and take `endpos`, so this arm's int-valued
+          # reading of them was a false `sxRaised(RangeDefect)`. They are
+          # walked as ordinary routines instead, which decline by name.
+          if calleeSym.owner.kind == nnkSym and calleeSym.owner.strVal == "nre":
             break regexCall
           var reIdx = -1
           for i in 2 ..< n.len:

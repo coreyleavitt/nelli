@@ -43,9 +43,10 @@ proc binLow(x: int64) =
     symexTarget("bin8")
 
 # ---- SUT 4a: toOct → sxUnknown (no Z3 oct primitive, sound degrade) ---------
-# toOct takes BiggestInt (= int64). Use int64 to avoid implicit coercion confusion.
+# toOct takes BiggestInt (= int64). 22 digits read 66 bits of a signed operand:
+# HRV-73 models `toOct(x, len)` but declines that read (`toOct_signed_wide`).
 proc octDegrade(x: int64) =
-  if toOct(x, 3) == "377":
+  if toOct(x, 22) == "377":
     symexTarget("oct")
 
 # ---- SUT 4b: toHex with symbolic (non-literal) len → sxUnknown --------------
@@ -81,7 +82,7 @@ suite "symex Phase 16 A8 — toHex/toBin BV-nibble radix formatting":
     check r.witness[0] == 10
 
   test "toOct → sxUnknown (no Z3 oct primitive, Invariant 3 sound degrade)":
-    ## toOct is not modeled (iekStrUnsupported → seUnsupportedStringOp).
+    ## A signed toOct past its width is declined (iekStrUnsupported → seUnsupportedStringOp).
     ## Must never crash or produce a silent UNSAT.
     let r = pinFind(octDegrade, tLabel("oct"))
     check r.status == sxUnknown

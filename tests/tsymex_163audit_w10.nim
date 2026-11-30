@@ -69,7 +69,7 @@ proc strOrderGate(x: int) =
   ## until then); `toOct` (no Z3 octal primitive) still degrades there.
   ## RFC-0016 PRC-35 modelled `$float` on this gate's values, so the gate
   ## degrades through `toOct` instead.
-  let s = toOct(int64(x), 3)
+  let s = toOct(int64(x), 22)
   if s.len >= 0:                ## degrades via loweringDegradeErrors
     if x > 5:
       symexTarget("hi")

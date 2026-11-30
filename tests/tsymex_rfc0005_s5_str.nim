@@ -214,7 +214,7 @@ proc s5LiveSplit(s: string) =
 # ---- (e) must-NOT-promote: the funnels' ⊤ kinds -----------------------------
 
 proc s5ToOctDead(x: int, n: int) =
-  let t = toOct(x, 3)
+  let t = toOct(x, 22)
   discard t
   if n == 5 and n == 6:
     symexTarget("s5_tooct_dead")

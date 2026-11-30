@@ -1799,7 +1799,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## them, classifies as the object. No key bytes change.
     ## RFC-0016 HRV-24b (630->631, renumbered from 653 at landing): the wrap scan carries local, parse and
     ## length intervals and traces non-int params, elements and calls. No key bytes change.
-    check symexWalkerVersion == "631"
+    ## RFC-0016 W-41g (631->632, renumbered from 654 at landing): `fmt`'s string alignment and precision read the rune count and
+    ## the rune offset exactly past a byte above 0x7f. No key bytes change.
+    check symexWalkerVersion == "632"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -752,6 +752,20 @@ proc isSubstrApp(ctx: Z3Context; t: RawZ3Ast): bool =
                                                      Z3_to_app(ctx.raw, probe.raw)))
   Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app)) == pk
 
+proc isStringConst(ctx: Z3Context; t: RawZ3Ast): bool =
+  ## RFC-0016 W-41g. `t` is an uninterpreted constant (a string parameter or
+  ## a fresh string leaf): an application of no arguments whose declaration
+  ## is uninterpreted. A literal is an interpreted application.
+  if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST: return false
+  let app = Z3_to_app(ctx.raw, t)
+  if Z3_get_app_num_args(ctx.raw, app) != 0: return false
+  # the uninterpreted kind's ordinal is read off a constant built here, as
+  # `isConcatApp` reads the concatenation's
+  let probe = mkStringVar(ctx, "__w41g_const")
+  let pk = Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw,
+                                                     Z3_to_app(ctx.raw, probe.raw)))
+  Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app)) == pk
+
 proc smallNumeral*(ctx: Z3Context; t: RawZ3Ast): Option[int] =
   ## RFC-0016 INT-74. `t`'s value when it folds to an integer numeral in
   ## `-2^31 .. 2^31`.
@@ -1098,6 +1112,16 @@ proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
     if key in memo: return memo[key]
     let h = items[0]
     let rest = items[1 .. ^1]
+    proc opaque(): Z3Bool =
+      ## RFC-0016 W-41g. A part read as a whole string (a parameter, a
+      ## string-valued `substr` of one, `fmt`'s cut of one): it equals one
+      ## slice of the literal from `off`, any of them, as a string equality
+      ## with that slice. Exact; it does not make the comparison a value
+      ## comparison (`sawValue`) on its own.
+      result = fl
+      for l in 0 .. L.len - off:
+        result = result or
+          ((h == mkString(ctx, L[off ..< off + l])) and match(rest, off + l))
     if isConcatApp(ctx, h.raw):
       let (_, parts) = unpackApp(h)
       var next: seq[Z3String]
@@ -1139,8 +1163,9 @@ proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
                else: literalStringBytes(u)
       let i = smallNumeral(ctx, args[1].raw)
       if not ub.ok or i.isNone or i.get < 0:
-        bail = true
-        return fl
+        result = opaque()
+        memo[key] = result
+        return
       let n = wrap[Z3Int](ctx, args[2].raw)
       let tail = if i.get >= ub.s.len: "" else: ub.s[i.get .. ^1]
       sawValue = true
@@ -1154,6 +1179,8 @@ proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
           elif l < tail.len: n == mkInt(ctx, l)
           else: n >= mkInt(ctx, l)
         result = result or (cond and match(rest, off + l))
+    elif isStringConst(ctx, h.raw):
+      result = opaque()
     else:
       bail = true
       return fl

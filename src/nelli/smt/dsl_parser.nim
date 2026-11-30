@@ -11174,24 +11174,26 @@ proc parseFormatValue(n: NimNode; recvName: string;
       # RFC-0016 PRC-STRLIB-f (W-41f). strformat.nim:606: a precision below
       # the rune count cuts the value to that many RUNES (`setLen` at
       # `runeOffset`); where every byte is ASCII a rune is a byte, so the
-      # cut is `substr(value, 0, precision - 1)` under the same rune count
-      # the alignment reads (strOp "runeLen": a byte above 0x7f taints the
-      # path, so the cut there is never a definite verdict).
+      # cut is `substr(value, 0, precision - 1)`. RFC-0016 W-41g: past a
+      # byte above 0x7f the kept count is `runeOffset(value, p)` when rune
+      # `p` exists, read exactly up to a precision of 64 (strOp
+      # "runeCut:<p>", `runeOffsets`); a wider one keeps the tainted count.
       let cut = freshSynth(ctx, "fmtCut")
       let kept = mkStrOp(iekStrLen, "runeCut:" & $spec.precision, @[mkVar(sv)])
       preamble.add mkLet(cut, strTy,
-        mkStrOp(iekStrSubstr, "substr",
+        mkStrOp(iekStrSubstr, "runePrefix",
                 @[mkVar(sv), mkIntLit(0), mkBinop(bSub, kept, mkIntLit(1))]))
       sv = cut
     if w == 0:
       return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
                                         @[mkVar(recvName), mkVar(sv)]))
-    # `alignString` pads by RUNES; the byte length is the rune count where
-    # every byte is ASCII, and a path where one is not is tainted
-    # (`iekStrLen` of strOp "runeLen", RFC-0016 PRC-STRLIB-d). A fill count
-    # of 0 or less leaves the value (every pad is "" then).
+    # `alignString` pads by RUNES where `validateUtf8` finds the value
+    # valid, else by its bytes (strformat.nim:346); RFC-0016 W-41g reads
+    # that count exactly, capped at `w` (`iekStrLen` of strOp
+    # "alignLen:<w>"). A fill count of 0 or less leaves the value (every
+    # pad is "" then).
     let toFill = mkBinop(bSub, mkIntLit(w),
-                         mkStrOp(iekStrLen, "runeLen", @[mkVar(sv)]))
+                         mkStrOp(iekStrLen, "alignLen:" & $w, @[mkVar(sv)]))
     let res = freshSynth(ctx, "fmtAligned")
     preamble.add mkLet(res, strTy,
       fmtPadded(mkVar(sv), toFill, w, spec.align, spec.fill, false, preamble))

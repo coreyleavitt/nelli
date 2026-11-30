@@ -35,7 +35,7 @@ proc spBool(b: bool) =
 proc spBoolDead(b: bool) =
   if fmt"{b:.1}" == "t" and not b: symexTarget("hit")
 # a byte above 0x7f: the rune count is not the byte count; natively
-# `fmt"{u:.1}"` of "\xc3\xa9b" is "\xc3\xa9". The path is tainted.
+# `fmt"{u:.1}"` of "\xc3\xa9b" is "\xc3\xa9".
 proc spHigh(s: string) =
   if fmt"{s:.1}" == "\xc3\xa9" and s.len == 3: symexTarget("hit")
 
@@ -49,13 +49,13 @@ suite "PRC-STRLIB-f: fmt of a string with a precision":
     check pinFind(spAligned, tLabel("hit")).status == sxSat
     check pinFind(spBool, tLabel("hit")).status == sxSat
     check pinFind(spBoolDead, tLabel("hit")).status == sxUnsat
-  test "a cut text aligned is never a SAT, its refutation is W-41g":
-    # the value is not a text over `{s:>5.2}`'s two bytes; the refutation
-    # crosses the cut count and the alignment's rune count (both fresh on a
-    # path with a byte above 0x7f) and ends `sxUnknown` at the bound
-    check symexFind(spAlignedDead, tLabel("hit")).status in {sxUnsat, sxUnknown}
-  test "a byte above 0x7f taints the path: never an UNSAT":
-    check symexFind(spHigh, tLabel("hit")).status != sxUnsat
+  test "a cut text aligned is refuted (W-41g)":
+    # the cut count and the alignment's rune count are read exactly past a
+    # byte above 0x7f (walker 654); before, both were fresh and this ended
+    # `sxUnknown` at the bound
+    check pinFind(spAlignedDead, tLabel("hit")).status == sxUnsat
+  test "a byte above 0x7f is cut by runes (W-41g)":
+    check pinFind(spHigh, tLabel("hit")).status == sxSat
 
 # ---- still declined by the facet: a float, a width above 64 --------------------
 proc dfFloat(x: float) =
@@ -64,6 +64,6 @@ proc dfWide(x: int) =
   if fmt"{x:65}".len == 65: symexTarget("hit")
 
 suite "PRC-STRLIB-f: a float and a width above 64 decline by the facet":
-  test "declines (W-41g)":
+  test "declines (W-41h)":
     pinDecline(dfFloat, specCell, feUnsupportedOp, needle = render(specCell))
     pinDecline(dfWide, specCell, feUnsupportedOp, needle = render(specCell))

@@ -1117,6 +1117,75 @@ proc strSetAtValue*(s: Z3String; i: Z3Int; cv: SymVal): SymVal =
          str: concat(concat(substr(s, mkInt(0), i), c),
                      substr(s, i + mkInt(1), len(s) - i - mkInt(1))))
 
+const runeWalkCap* = 64
+  ## RFC-0016 W-41g. The most rune steps `runeOffsets` unrolls: `fmt`'s
+  ## widest width (`fmtWidthCap`) and its widest exact precision.
+
+proc runeOffsets(s: Z3String; n: int): seq[Z3Int] =
+  ## RFC-0016 W-41g. `unicode.runeLen`'s byte offsets over `s`, `n + 1` of
+  ## them: `o[0] = 0` and `o[k + 1] = o[k] + runeLenAt(s, o[k])` while
+  ## `o[k] < len(s)` (unicode.nim:54, the step 1 for a byte up to 0x7f, 2 for
+  ## 0b110xxxxx, 3, 4, 5, 6 for the longer lead patterns and 1 for any other
+  ## byte), else `o[k]`. Rune `k` (from 0) exists iff `o[k] < len(s)`, so the
+  ## rune count capped at `n` is the number of those, and `runeOffset(s, p)`
+  ## below the count is `o[p]`. A byte is a character up to 0xFF (the
+  ## byte-faithful model), so the step reads every byte Nim reads.
+  let byteLen = len(s)
+  result = @[mkInt(0)]
+  for k in 0 ..< n:
+    let o = result[^1]
+    let c = toCode(at(s, o))
+    let step = ite(c < mkInt(0x80), mkInt(1),
+               ite(c < mkInt(0xC0), mkInt(1),
+               ite(c < mkInt(0xE0), mkInt(2),
+               ite(c < mkInt(0xF0), mkInt(3),
+               ite(c < mkInt(0xF8), mkInt(4),
+               ite(c < mkInt(0xFC), mkInt(5),
+               ite(c < mkInt(0xFE), mkInt(6), mkInt(1))))))))
+    result.add ite(o < byteLen, o + step, o)
+
+proc alignRuneCount(s: Z3String; w: int): Z3Int =
+  ## RFC-0016 W-41g. The count `strformat.alignString` pads a width `w` by
+  ## (strformat.nim:346), capped at `w` (a count of `w` or more pads nothing,
+  ## so `w - count <= 0` either way): `runeLen` where `validateUtf8`
+  ## (unicode.nim:176) finds the string valid, else its byte length. Read at
+  ## fixed byte indices, so no offset depends on another:
+  ## - a valid rune is at most 4 bytes, so a string longer than `4 (w - 1)`
+  ##   has `w` runes or more if valid, and `w` bytes or more if not: `w`;
+  ## - otherwise validity is local: a byte up to 0x7f; a lead `C2-DF`,
+  ##   `E0-EF` or `F0-F7` followed inside the string by 1, 2 or 3
+  ##   continuation bytes (`80-BF`); a continuation byte 1, 2 or 3 bytes
+  ##   after a lead that long with continuation bytes between; nothing else
+  ##   (`C0`, `C1`, `F8-FF`). A lead checks its continuations forward and a
+  ##   continuation its lead backward, so the runs are exactly `validateUtf8`'s.
+  ##   A valid string's rune count (`runeLen`'s walk takes the same steps
+  ##   there) is its bytes that are not continuation bytes.
+  let byteLen = strLenOf(s)
+  let n = 4 * (w - 1)
+  proc inR(c: Z3Int; lo, hi: int): Z3Bool = c >= mkInt(lo) and c <= mkInt(hi)
+  var code: seq[Z3Int]
+  for i in 0 ..< n + 3:
+    code.add toCode(at(s, mkInt(i)))     # -1 past the end
+  proc cont(i: int): Z3Bool = inR(code[i], 0x80, 0xBF)
+  proc lead2(i: int): Z3Bool = inR(code[i], 0xC2, 0xDF)
+  proc lead3(i: int): Z3Bool = inR(code[i], 0xE0, 0xEF)
+  proc lead4(i: int): Z3Bool = inR(code[i], 0xF0, 0xF7)
+  var valid = mkBool(true)
+  var runes = mkInt(0)
+  for i in 0 ..< n:
+    var ok = inR(code[i], 0x00, 0x7F) or (lead2(i) and cont(i + 1)) or
+             (lead3(i) and cont(i + 1) and cont(i + 2)) or
+             (lead4(i) and cont(i + 1) and cont(i + 2) and cont(i + 3))
+    var back = mkBool(false)
+    if i >= 1: back = back or lead2(i - 1) or lead3(i - 1) or lead4(i - 1)
+    if i >= 2: back = back or (cont(i - 1) and (lead3(i - 2) or lead4(i - 2)))
+    if i >= 3: back = back or (cont(i - 1) and cont(i - 2) and lead4(i - 3))
+    ok = ok or (cont(i) and back)
+    let inside = mkInt(i) < byteLen
+    valid = valid and (not inside or ok)
+    runes = runes + ite(inside and not cont(i), mkInt(1), mkInt(0))
+  ite(byteLen > mkInt(n), mkInt(w), ite(valid, runes, byteLen))
+
 proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
   ## Stage 7 (CR-7) Cluster S extraction. Called from `lower`'s case arm for
   ## `iekStrLit` and `StrOpKinds`. Params: `env` and `e` are the same as
@@ -1141,40 +1210,46 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # equals the Nim byte length, so this is exact.
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrLen")
-    if e.strOp == "runeLen" or e.strOp.startsWith("runeCut:"):
-      # RFC-0016 PRC-STRLIB-d (W-41d). The rune count `strformat.alignString`
-      # pads by (`validateUtf8 == -1`: `runeLen`, else `len`): the byte
-      # length where every byte is ASCII. A string with a byte above 0x7f is
-      # the deposit `nonAscii`: `drainUninitReads` forks the continuation,
-      # clean where it does not hold (this value, exact) and tainted where it
-      # does (a fresh count in [0, len], so an UNSAT is withheld and a SAT
-      # replay-gated on those paths only).
+    if e.strOp.startsWith("alignLen:"):
+      # RFC-0016 W-41g. `alignString`'s count, capped at the width
+      # (`alignRuneCount`). Exact on every byte string.
+      let w = parseInt(e.strOp["alignLen:".len .. ^1])
+      return SymVal(kind: svInt, zi: alignRuneCount(recv.str, w))
+    if e.strOp.startsWith("runeCut:") and
+       parseInt(e.strOp["runeCut:".len .. ^1]) <= runeWalkCap:
+      # RFC-0016 W-41g. `formatValue` of a string with a precision `p`
+      # (strformat.nim:624): below the rune count it keeps the bytes before
+      # rune `p` (`runeOffset`), else all of them. Rune `p` exists iff its
+      # offset is inside the string, and is then that offset. Exact on every
+      # byte string (no `validateUtf8` here: `runeLen` and `runeOffset` step
+      # the same way over invalid bytes).
+      let p = parseInt(e.strOp["runeCut:".len .. ^1])
+      let byteLen = strLenOf(recv.str)
+      let op = runeOffsets(recv.str, p)[p]
+      return SymVal(kind: svInt, zi: ite(op < byteLen, op, byteLen))
+    if e.strOp.startsWith("runeCut:"):
+      # RFC-0016 PRC-STRLIB-f (W-41f). A precision `p` above `runeWalkCap`
+      # (the exact form is above): `formatValue` keeps the first `p` RUNES
+      # (`runeOffset`) when `p` is below the rune count, `min(p, len)` bytes
+      # where every byte is ASCII. A string with a byte above 0x7f is the
+      # deposit `nonAscii`: `drainUninitReads` forks the continuation, clean
+      # where it does not hold (exact) and tainted where it does, the count
+      # there a fresh one in [min(p, len), len] (a rune is at least one byte),
+      # so an UNSAT is withheld and a SAT replay-gated on those paths only.
       let byteLen = strLenOf(recv.str)
       let nonAscii = not matches(recv.str,
                                  star(range(mkString("\x00"), mkString("\x7f"))))
       syncUninitReadCond(nonAscii, seZ3StringIncomplete,
-        "a string with a byte above 0x7f has a rune count the model does " &
-        "not read (`unicode.runeLen` of a symbolic string): the aligned " &
+        "a precision above " & $runeWalkCap & " over a string with a byte " &
+        "above 0x7f keeps a byte count the model does not read: the cut " &
         "text past it is a fresh count (" &
         facetNote("strformat.alignString/nonAscii") & ")")
       let fresh = mkIntVar(freshDegradeName("__fmtRuneLen"))
-      stripDecompConds.add fresh >= mkInt(0)
+      let p = parseInt(e.strOp["runeCut:".len .. ^1])
+      let kept = ite(mkInt(p) < byteLen, mkInt(p), byteLen)
+      stripDecompConds.add fresh >= kept
       stripDecompConds.add fresh <= byteLen
-      if e.strOp.startsWith("runeCut:"):
-        # RFC-0016 PRC-STRLIB-f (W-41f). `formatValue` of a string with a
-        # precision `p` keeps the first `p` RUNES (`runeOffset`) when `p` is
-        # below the rune count: the BYTE count it keeps, `min(p, len)` where
-        # every byte is ASCII. Where a byte is above 0x7f the count is the
-        # fresh one in [min(p, len), len] (a prefix, or all of it), so the
-        # tainted path holds every text the real cut can give and the taint is not lost to
-        # an equality the byte cut would have refuted.
-        let p = parseInt(e.strOp["runeCut:".len .. ^1])
-        let kept = ite(mkInt(p) < byteLen, mkInt(p), byteLen)
-        # a rune is at least one byte (`runeOffset` steps over at least one
-        # per rune), so `p` runes are at least `min(p, len)` bytes
-        stripDecompConds.add fresh >= kept
-        return SymVal(kind: svInt, zi: ite(nonAscii, fresh, kept))
-      return SymVal(kind: svInt, zi: ite(nonAscii, fresh, byteLen))
+      return SymVal(kind: svInt, zi: ite(nonAscii, fresh, kept))
     SymVal(kind: svInt, zi: strLenOf(recv.str))   # RFC-0016 INT-57
   of iekStrAt:
     # Phase 15 S3 / RFC-chapulin-hardening SND-4 (ADR-0024). `s[i]` (read) → a
@@ -1215,6 +1290,19 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # IndexDefect / RangeDefect, and `substr` clamps (below).
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrSubstr")
+    if e.strOp == "runePrefix":
+      # RFC-0016 W-41g. `fmt`'s precision cut, `substr(s, 0, kept - 1)` with
+      # `0 <= kept <= len(s)` (strOp "runeCut:<p>"): a fresh string `pre`
+      # with `s = pre & post` and `len(pre) = kept`, the same value. A
+      # constant, so a comparison with a literal reads it as one slice
+      # (`catLitCmp`) and the alignment's byte reads are of it, not of a
+      # slice at a computed length.
+      let kept = toZ3Int(lowerStrOperand(env, e.strArgs[2])) + mkInt(1)
+      let pre = mkStringVar(freshDegradeName("__fmtCutPre"))
+      let post = mkStringVar(freshDegradeName("__fmtCutPost"))
+      stripDecompConds.add recv.str == concat(pre, post)
+      stripDecompConds.add len(pre) == kept
+      return SymVal(kind: svString, str: pre, strBuf: sbOwned)
     # v66 (round-4 Slice A, CR-17 class): a slice BOUND that lowered as a
     # BITVECTOR (a free int param — BV64-allocated) would bridge via bv2int
     # into a String+Int+BV mixed query — EMPIRICALLY a Z3 non-terminator on

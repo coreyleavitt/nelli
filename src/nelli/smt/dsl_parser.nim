@@ -2592,7 +2592,7 @@ proc excBodyMsgOnly(n, sym, up1, up2: NimNode): bool =
                up2[0].strVal in ["==", "!=", "<", "<=", ">", ">=", "&"]
       of nnkIdentDefs: return up2[up2.len - 1] == up1
       of nnkAsgn, nnkFastAsgn: return up2[1] == up1
-      else: return false
+      else: return false  # k2: fail-closed: false: `e.msg` is then not modelled (the free unheld message)
     return false
   if n.kind in {nnkHiddenDeref, nnkDerefExpr}:
     # the implicit deref of `e.msg` is transparent: `e` is its operand

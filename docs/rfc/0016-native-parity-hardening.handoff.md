@@ -4547,3 +4547,4 @@ Walker 645 -> 646 (renumbered from 667 at landing). Branch `wip/w5-hrv81e`.
   repinned suites on both backends, `universe` and `s8cpr_shapes` after the
   change, and the mutation check (disable the `itTable` disjunct in
   `isTreeSeqElemTy`; the seqtab pins should go red).
+- HRV-73b mutation check (fa0b62ec, c, hrv73b_radix 7/7 unmutated): A (signed operand zero-extended) fails the past-width check; B (negative `toHex` long pad 0 not F) fails the more-than-64-digits check; C (pad length/content facts dropped) fails both symbolic-len checks; D (no `RangeDefect` for len below 1) fails the raise check. All four caught.

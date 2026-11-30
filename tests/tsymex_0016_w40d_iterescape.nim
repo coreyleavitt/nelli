@@ -275,9 +275,9 @@ proc pRaisePassed(k: int) =
   if k == 0: symexTarget("hit")
 
 suite "W-40d: declined by name (W-40e)":
-  test "stored in a field":
-    pinDecline(pField, cv, feGlobalReadUnmodelled, needle = "cnt3")
-  test "an iterator with arguments, passed":
-    pinDecline(pArgsPassed, cv, feUnsupportedStmtKind, needle = "takes arguments")
+  test "stored in a field (exact since W-40e)":
+    discard pinExact(pField, cv, domain = small)
+  test "an iterator with arguments, passed (exact since W-40e)":
+    discard pinExact(pArgsPassed, cv, domain = small)
   test "a call after a callee's raise":
     pinDecline(pRaisePassed, cv, feUnsupportedStmtKind, needle = "after a call that raised")

@@ -1779,7 +1779,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-13 (622->623, renumbered from 642 at landing): a literal-foldable `newException` message is
     ## carried (HRV-12); a `symexTarget` inside a declined statement is
     ## auto-discovered (HRV-22). Key bytes change only for a hidden target.
-    check symexWalkerVersion == "623"
+    ## RFC-0016 W-40e (623->624, renumbered from 643 at landing): a closure iterator value in a field of a
+    ## local object, with arguments, or bound inside a callee that cannot
+    ## recurse is exact. Key bytes change only for a program holding one.
+    check symexWalkerVersion == "624"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

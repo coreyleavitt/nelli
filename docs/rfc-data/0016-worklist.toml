@@ -2965,13 +2965,25 @@ evidence = "red: `tests/tsymex_0016_w40b_iterval.nim` on 599 pinned `pPassed` (`
 [[row]]
 id = "W-40e"
 table = "5.9"
-title = "a closure iterator value stored in a field (a state machine object), captured, bound inside a callee, passed with arguments; an impure iterator (a global write, a capture, a `try`)"
-state = "open"
-note = "split from W-40d (walker 600). Declined by name, sound, pinned: `Mach(it: cnt3)` then `m.it()` (`feGlobalReadUnmodelled`: the iterator value has no binding; the field would need a heap object holding the state cells, passed by reference), an iterator that takes arguments passed to a proc (the first call's arguments are the iterator's; a callee's `c(x)` is a text the caller's cannot be compared with), a value bound inside a callee (its cells are locals: a recursive routine would share a global cell), and the impure iterator (its locals kept across calls instead of replayed). Needs the heap model (ADR-0022) for the field and a resumable body for the impure one"
+title = "a closure iterator value stored in a field of a local object, passed with arguments, or bound inside a callee that cannot recurse (a capture, an escaping object, a recursive binder and an impure iterator moved to W-40f)"
+state = "closed"
+note = "W-40e (2026-11-30, walker 624, renumbered from 643 at landing). `var m = Mach(it: cnt3)` then `m.it()` and `finished(m.it)` (with a plain field beside it written and read, a call on a symbolic branch, a value `c` built into the field so the two share one state, two iterator fields, two objects, a fresh object per loop trip, the object in a callee), a closure iterator that takes arguments (the same values by other texts, a local as the first argument, passed to a proc whose `c(2)` supplies them, a fresh `drain(it)`), and a value bound inside a callee and passed on (`let c = it; pullTwo(c)`, entered twice, a fresh value passed on inside a callee): declined (`feGlobalReadUnmodelled`, `takes arguments`, `a value bound inside a callee`) -> exact, pinned on c and cpp in `tests/tsymex_0016_w40e_iterstate.nim`, each with a reachable and an unreachable twin. Model: no heap object. A field's state is the W-40d cells of the value it was built from, keyed `m.it`; the object holds a placeholder nil there; and every use of `m` in its routine is checked lexically (`iterFieldUses`) to be a field access or a call or `finished` of an iterator field, so no copy, argument, alias, reassignment or capture of the object or the field can see the placeholder or a second state. Arguments: native rebinds a closure iterator's formals on every call while its locals persist (probed: `tw(5)`, `tw(7)`, `tw(9)` yield 5, 7, 9), so a replay is exact only when every call passes the first call's values: the first call's are stored in cells and the replay reads them, and a later call whose values may differ declines by name (`different arguments`; a branch the path condition can exclude). The first call's arguments no longer have to be literals (any plain scalar variable, evaluated on every call so it cannot raise). A callee's value gets `__gl:`-named cells too when the callee cannot be re-entered (`routineMayRecurse`: it reaches itself through the routines it names, or calls through a value or a method); otherwise its cells stay locals and a pass-on declines. Declined by name, pinned: the object passed, copied, its field aliased or reassigned, a captured value, a recursive binder, an impure iterator. Open remainder: W-40f"
 home = "Wave 5 PRC-ITER remainder"
 source = "W-40d"
+cells = []
+pins = ["tsymex_0016_w40e_iterstate", "tsymex_0016_w40d_iterescape", "tsymex_0016_w40b_iterval"]
+evidence = "red: every shape of `tests/tsymex_0016_w40e_iterstate.nim` was a decline on 621 (`feGlobalReadUnmodelled` for the field, `takes arguments`, `a value bound inside a callee`). Green: the same file on c and cpp"
+
+[[row]]
+id = "W-40f"
+table = "5.9"
+title = "a closure iterator value captured by a closure, held by an object that escapes or is copied, bound inside a routine that can recurse; an impure iterator (a global write, a capture, a `try`)"
+state = "open"
+note = "split from W-40e (walker 624). Declined by name, sound, pinned in `tests/tsymex_0016_w40e_iterstate.nim`: the object holding an iterator field passed to a proc, copied, or its field aliased (`let d = m.it`) or reassigned (one state per static field is no longer one state; a heap object holding the cells, passed by reference, would model them: ADR-0022), a value captured by a nested proc (`proc inner(): int = c()`: the capture has no binding), a value bound inside a routine that can re-enter itself and passed on (its cells would be shared by the frames), a call with arguments that may differ from the first call's (native rebinds the formals while the locals persist: a replay recomputes the locals), and the impure iterator (its locals kept across calls instead of replayed). Needs a resumable body (the iterator's locals as state cells) for the last two and a heap object for the first"
+home = "Wave 5 PRC-ITER remainder"
+source = "W-40e"
 cells = ["construct:for/closureIter/valueCall"]
-pins = ["tsymex_0016_w40d_iterescape", "tsymex_0016_w40b_iterval"]
+pins = ["tsymex_0016_w40e_iterstate"]
 
 [[row]]
 id = "W-40c"

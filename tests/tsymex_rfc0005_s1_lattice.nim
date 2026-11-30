@@ -87,7 +87,10 @@ suite "RFC-0005 S1 (a) -- the channel algebra":
                         # `{.cast(uncheckedAssign).}`, its bytes unknown.
                         feUncheckedDiscBytes,
                         # RFC-0016 W1-b: a local pragma outside the allowlist.
-                        feLocalPragma}
+                        feLocalPragma,
+                        # RFC-0016 HRV-13b: an exception message the walk does
+                        # not hold, a free string (`dcFreshSymbol`).
+                        feExnMsgUnheld}
   # RFC-0016 W1-d1a: the undefined-behaviour kinds (`dcOmitted`).
   const ubKinds = {ubUnsignedDivZero .. ubInactiveVariantField}
 

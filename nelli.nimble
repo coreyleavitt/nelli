@@ -2240,6 +2240,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_strlib_f_prec",
             "tsymex_0016_w41g_strlib",   # RFC-0016 W-41g: a byte above 0x7f in an aligned or cut fmt string. Walker 654
             "tsymex_0016_w41h_render",   # RFC-0016 W-41h: a render against a string pinned to a literal ends within its budget. Walker 656
+            "tsymex_0016_w41h_floatfmt",   # RFC-0016 W-41h: fmt of a float with type f/F is exact (round half even on the binary value). Walker 672
             # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).
             "tsymex_0016_prc_libm1",
             "tsymex_0016_prc41_libm",

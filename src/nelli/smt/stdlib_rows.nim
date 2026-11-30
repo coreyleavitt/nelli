@@ -409,12 +409,16 @@ const explicitRows: seq[StdlibRow] = @[
   # from `$n`, `substr` and `&`, not walked from `formatInt`.
   neverFacet("strformat.formatValue/specifier",
     "a format specifier the `fmt`/`&` lowering does not read: a width above " &
-    "64 (the pad is a prefix of a literal that wide), a float or any value " &
-    "that is not an integer, a string, a bool or an enum (`formatFloat` is " &
-    "`formatBiggestFloat`'s `sprintf` digits, not walked). An integer's " &
-    "width, alignment, fill, sign, zero pad and radix (`d`, `x`, `X`, `o`, " &
-    "`b`, `#`), and the width, alignment and precision of a string, a bool " &
-    "or an enum, are exact (PRC-STRLIB-d, -e and -f)", nrTheory),
+    "64 (the pad is a prefix of a literal that wide), a float of type `e`, " &
+    "`g` or none (they need the decimal exponent floor(log10 |x|)), of a " &
+    "precision above 12 or of a magnitude of 2^k or more (`k = 62 - " &
+    "bits(10^p)`: the scaled digits are one unsigned 64-bit value), or any " &
+    "value that is not an integer, a float, a string, a bool or an enum. An " &
+    "integer's width, alignment, fill, sign, zero pad and radix (`d`, `x`, " &
+    "`X`, `o`, `b`, `#`), the width, alignment and precision of a string, a " &
+    "bool or an enum, and a float of type `f`/`F` inside those bounds " &
+    "(`formatFloat`'s `%#.<p>f`: the exact value rounded half to even, W-41h) " &
+    "are exact (PRC-STRLIB-d, -e and -f)", nrTheory),
   neverFacet("strformat.alignString/nonAscii",
     "a string precision above 64 over a string with a byte above 0x7f: " &
     "the bytes kept are `runeOffset` of the precision, which the model " &
@@ -616,6 +620,31 @@ func floatCallKey*(op: string; nargs: int): string =
   elif op == "frexp" and nargs == 2: "math.frexp/exponent"
   elif op in ["frexpFrac", "frexpExp"]: "math.frexp"
   else: "math." & op
+
+const fmtFloatPrecCap* = 12
+  ## RFC-0016 W-41h. The widest precision `{x:.<p>f}` is modelled at: the
+  ## scaled significand `m * 10^p` is below `2^(53 + 40)` (`10^12 < 2^40`),
+  ## inside the 96-bit working width of `fmtScaledRound`.
+
+func fmtPow10*(p: int): uint64 =
+  ## `10^p`, `p <= 19`.
+  result = 1
+  for _ in 0 ..< p: result *= 10
+
+func fmtMagnitudeBits*(p: int): int =
+  ## The smallest `b` with `10^p <= 2^b`.
+  var v = fmtPow10(p)
+  var b = 0
+  var t = 1'u64
+  while t < v:
+    t = t shl 1
+    inc b
+  b
+
+func fmtMagnitudeLimitLog2*(p: int): int =
+  ## `{x:.<p>f}` is exact for `|x| < 2^k`, `k` this: `|x| * 10^p < 2^62`, so
+  ## the rounded integer is an unsigned 64-bit value and `Q`, `R` below fit.
+  62 - fmtMagnitudeBits(p)
 
 proc admitFloatCall*(op: string; nargs: int): Admit[StdlibBody] =
   ## ADM-IR. The stdlib-body axis at `ssFloatCall` for `op`: the proof

@@ -356,8 +356,9 @@ suite "K10c: the table against C (UBSan)":
       defer: dispose(p)
       for r in rows:
         pinUbsanCell(r.cellOf, p, r.casesFor(dpUnchecked))
+      # qualified: abstraction.buildProvenance (a proc) is also in scope here
       pinNever(cellKey(axBuild, "cflags/sanitize"),
-               cfSanitize in buildProvenance.assumedAbsent,
+               cfSanitize in buildprofile.buildProvenance.assumedAbsent,
                "nelli assumes -fsanitize absent; all " & $rows.len &
                " arithmetic rows agree with C under -fsanitize=undefined")
 
@@ -384,7 +385,7 @@ suite "K10c: the table against C (UBSan)":
 suite "K10c: the C flags nelli assumes absent are rendered":
   test "the note names every flag assumed absent":
     let n = assumedAbsentNote()
-    for f in buildProvenance.assumedAbsent: check $f in n
+    for f in buildprofile.buildProvenance.assumedAbsent: check $f in n
 
   test "docs/symex/README.md names every flag the provenance knows":
     let readme = readFile(currentSourcePath().parentDir.parentDir / "docs" /

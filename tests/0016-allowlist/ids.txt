@@ -6,14 +6,11 @@ PRC-39	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precisi
 PRC-38	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 UPS-02	S8cj	no cell or pin names it yet; section 11 names the id in this slice only
 INT-05	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
-INT-06	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 INT-07	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
-INT-27	W1-c2	no cell or pin names it yet; section 11 names the id in this slice only
 INT-42	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 INT-43	W4-z	no cell or pin names it yet; no slice owns it, so the Wave 4 precision rows and W4-z (allowlists emptied) do
 W-27	K2a	no cell or pin names it yet; the row's home names this slice
 W-62	K5b	no cell or pin names it yet; the row's home names this slice
-HRV-13	W4-z	no cell or pin names it yet: a harvested gap with no decline kind to name (W-48 closed on naming it); it closes on a probe or a slice of the Wave 4 precision rows, or W4-z
 PRC-02b	W4-z	follow-up toolchain slice; the decline it would lift is pinned in tsymex_0016_prc02_reexec, no cell names it yet
 INT-48	W4-z	upstream Nim issue candidate; nelli has no cell for it
 INT-50	W4-z	intake #173-#175 ceiling regressions (F-0009): a CI-D time ratchet, no cell can name it; closes when rfc-0016-w4perf and rfc-0016-w4perfb land and a nightly ceiling step is clean

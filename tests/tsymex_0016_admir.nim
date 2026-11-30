@@ -250,8 +250,10 @@ suite "ADM-IR: expression-form magic reads (whenMagic)":
     check ran == 2
   test "a magic the table declines does not run its body":
     var ran = false
+    # ProcCall was a declined row until PRC-21 modelled it; GetTypeInfo is a
+    # row that stays declined (stubBody magic decline).
     expect AssertionDefect:
-      whenMagic("ProcCall", "ProcCall"): ran = true
+      whenMagic("GetTypeInfo", "GetTypeInfo"): ran = true
     check not ran
   test "declinedMagic runs only under a declined proof":
     var ran = false

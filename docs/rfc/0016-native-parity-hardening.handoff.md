@@ -4164,3 +4164,10 @@ W-36c is closed in the walker; (1) `formatFloat` and (2) `sort` over a symbolic 
 - Mutation-tested: the hook's `sendReplayHit` disabled turned the three Defect pins red (label pin and twins green); restored. The RED run (gate in place) failed six of eight tests.
 - Ran: `tsymex_0016_int27_panics` c and cpp, `tsymex_0016_int27_panics_reexec` c, `tsymex_0016_wa_runtime_panics` c, `tsymex_0016_panics` c, `tsymex_0016_int32_settle` c, `tsymex_phase15_CR2_cachekey` c (exact pin 651 with lineage). Not run: the wider suite, census, n36, universe, a real Windows host (the re-exec path ran on Linux only), cpp of the regression files.
 - Open (INT-27b): a SUT that writes `unhandledExceptionHook` while it runs displaces the replay's, so its Defect claim stays `rsUnconfirmed` (pinned).
+
+## 2026-11-30 -- four red suites on the integration branch fixed (stale bookkeeping, one stale test magic, one threadvar, one test-side name clash); no walker change
+
+- `tsymex_0016_universe`: the HRV-13, INT-06 and INT-27 entries in `tests/0016-allowlist/ids.txt` was stale (row closed); removed it and lowered the `ids.txt` ceiling 17 to 14 (INT-06 and INT-27 had closed since the verification run). The K1a-ids RED self-tests failed as collateral of the same stale entry.
+- `tsymex_0016_admir`: the "declined magic does not run its body" test used `ProcCall`, which PRC-21 (`06a34259`) made a modelled row. It now uses `GetTypeInfo`, a row that stays declined; the intent is unchanged.
+- `tsymex_0016_d3_include_census`: CRH-10 (`0b366c72`) added the `bvIntFormKinds` threadvar to `walk_solve.nim`. It is a linked-Z3 decl-kind probe cache, probed once per thread like `bvExtDeclKinds`, so it is named in `slvNotPerRun` rather than reset per run; it was missing from `releaseThreadState`, which is the real gap, now added. Pinned count 39 to 40.
+- `tsymex_0016_k10c_ubsan`: `abstraction.buildProvenance` (a proc, exported through `nelli/symex`) shadowed `buildprofile.buildProvenance` (the const), giving "undeclared field: assumedAbsent". The test now qualifies the name.

@@ -7152,7 +7152,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     intDivDeclKinds, int2bvDeclKind, eqDeclKind, ctxPruneLog,
     symexIfArmsPruned, symexIfArmsChecked, symexLoopIterations,
     ownSolverMeta, fpIntervalDeclKinds, stallDeadline, walkStalled,
-    bvExtDeclKinds, witnessBigLens)
+    bvExtDeclKinds, witnessBigLens, bvIntFormKinds)
   when defined(symexQueryStats):
     releaseToDefault(
       symexQueryStats, symexQueryStatsPaused, symexFactsFirstOff,

@@ -2478,7 +2478,11 @@ const renderAsChoicesVersion* = "12"
 ##   (`VariantAxisSym.active`, nil: the discriminator's own arm; `multiAxisActiveTracked`): a tag-only write leaves it where it was, a field write makes the field's arm the
 ##   active one, and a read through another member is `ubInactiveVariantField` (the single `case` model of PRC-53b), the other part untouched. A value whose member is not its
 ##   discriminator's that goes to a ref cell, a part set apart from the value or a callee's result declines (`feUncheckedDiscBytes`, `divergedActive`). No key bytes change.
-const symexWalkerVersion* = "611"
+## - RFC-0016 PRC-05q (611->612, renumbered from 624 at landing): a `lent` loop (`items` over a seq, a Table's `values` and `keys`) whose variable is last read before the first
+##   statement that may write the container is the element as the iteration began, whatever reaches the container (a callee by name, a pointer, a `var` formal, a resize, a
+##   whole assignment, a key added or removed); a size change is the iterator's own `AssertionDefect`, and a store that keeps the size is read afresh by the next step. A body that
+##   names the variable from the first write on keeps its decline. Verdicts change: those shapes, declined before.
+const symexWalkerVersion* = "612"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

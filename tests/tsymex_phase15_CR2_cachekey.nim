@@ -1749,7 +1749,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-53d (610->611): the unchecked discriminator write of a
     ## multi-variant on cpp carries the member written (`active`). No key
     ## bytes change.
-    check symexWalkerVersion == "611"
+    ## RFC-0016 PRC-05q (611->612): a `lent` loop variable read only before
+    ## the first write to its container is the element as the iteration began.
+    ## No key bytes change.
+    check symexWalkerVersion == "612"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

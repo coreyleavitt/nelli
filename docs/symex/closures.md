@@ -86,8 +86,10 @@ scope-stack diff: the lambda body's `nnkSym` references whose `symKind ∈
 {nskParam, nskLet, nskVar, nskForVar}` (runtime VALUE bindings — top-level
 procs/types/consts are excluded by `symKind`), minus the lambda's own params
 and body-local definitions. Captured locals must have symex-representable
-types. A `var T` capture (by-reference mutation through the closure) emits
-`ceUnsupportedCapture` (sevError) and degrades the path to `sxUnknown` rather
+types. A captured local written by the closure that cannot be carried back
+(applied outside the frame that built it, or its value reaches heap cells)
+emits `ceCaptureByRefUnmodelled` (sevError; `ceUnsupportedCapture` was deleted
+at K10d-1; a `var T` formal cannot be captured natively, HRV-79) and degrades the path to `sxUnknown` rather
 than silently mis-modelling aliased mutation (Invariant 3). Because the
 environment is snapshotted **by value** at construction, symex models a closure
 as capturing the *values* present when the lambda expression is evaluated.
@@ -101,7 +103,7 @@ other leaf, and CALLING the closure derefs the captured ref through `path.heaps`
 exactly as any other `svRef` deref does (the heap threads in via R1b's
 call-frame mechanism). So a closure that captures a `ref int` local and, when
 called, observes a heap write committed before the closure was constructed is
-modelled soundly. R13 lifts the prior `ceUnsupportedCapture` restriction for
+modelled soundly. R13 lifted the prior restriction (then named `ceUnsupportedCapture`, since deleted) for
 ref/ptr captures (in practice the classification was only ever *declared* — the
 construction path always snapshotted whatever SymVal was in the env, and the R9
 `svRef`/`svPtr` arms on `rawAnyAstOf`/`flattenLeafAsts`/`sortOfTuple` already
@@ -273,9 +275,11 @@ runtime behaviour for closures:
   `funcSym` is left **opaque** in the symbolic-length HOF `map` axiom path
   (C4) — a sound over-approximation.
 - **By-value capture.** The environment is snapshotted by value at
-  construction; a `var T` capture (by-reference local mutation through the
-  closure) is classified `ceUnsupportedCapture` rather than modelled (Invariant
-  3). A `ref T` / `ptr T` capture, however, IS modelled since R13: the captured
+  construction; a captured local the closure writes but that cannot be carried
+  back (applied outside the frame that built it, or its value reaches heap
+  cells) is classified `ceCaptureByRefUnmodelled` rather than modelled
+  (Invariant 3). A `var T` formal cannot be captured at all (native Nim rejects
+  it, HRV-79). A `ref T` / `ptr T` capture, however, IS modelled since R13: the captured
   ref's address const is snapshotted by value, but the heap CELL it points at is
   shared mutable state — a write through the captured ref (or through any alias)
   is observed on subsequent derefs via the logical heap.

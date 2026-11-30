@@ -244,13 +244,15 @@ else:
       neverUnsat(sTwoWriteSat)
       neverUnsat(sTwoMixSat)
 
-suite "RFC-0016 PRC-53d: a packed variant stays declined (PRC-53e)":
-  test "the K3c type-pragma wall, at the local":
-    pinDecline(sPacked, uk, feUnsupportedOp, needle = "packed")
-  test "and at a formal: the wall is not the overlay's alone":
+suite "RFC-0016 PRC-53d: a packed variant of one `case` part (PRC-53e)":
+  test "the local: the K3c wall is lifted (c exact, cpp decides the read undefined)":
+    when defined(cpp):
+      ubOnly(sPacked)
+    else:
+      discard pinExact(sPacked, uk, domain = sampled([0xAABBCCDD'u32, 0, 1, 0xDD, 9]))
+  test "a formal is admitted too":
     let r = symexFind(sPackedParam, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedOp)
+    check r.status == sxSat
 
 suite "RFC-0016 PRC-53d: the walker version":
   test "a version floor":

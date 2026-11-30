@@ -2253,6 +2253,7 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
           let outcomes = discWriteOutcomes(stmt.vrsMode, oldAxis.armFields,
                                            oldAxis.disc[], tag, stmt.vrsBranches,
                                            symEq(oldAxis.disc[], newDiscInner),
+                                           variantTy = stmt.vrsVariantTy,
                                            image = oldSV.mvImage,
                                            axisOfMulti = true,
                                            axisActive = axisTracked)
@@ -2302,7 +2303,8 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
             # moved to another branch holds Nim's unspecified bytes.
             var newAxes = axes0
             if o.resetKids and not o.decline and stmt.vrsMode != dwmChecked:
-              newAxes = resetKidAxes(newAxes, axisIx, stmt.vrsMode == dwmZeroing,
+              newAxes = resetKidAxes(newAxes, axisIx,
+                                     effectiveDiscMode(stmt.vrsMode, stmt.vrsVariantTy) == dwmZeroing,
                                      o.decline)
             # RFC-0016 PRC-07: an outcome that records a decline or a havoc is not
             # recorded for a side the guard rules out (`x.k = ka` of a `ka`).

@@ -2167,6 +2167,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc53b_overlay",
             "tsymex_0016_prc53c_overlay",
             "tsymex_0016_prc53d_overlay",
+            "tsymex_0016_prc53e_overlay",
             # RFC-0016 HRV-21: raise of a var local and of a handler binding; HRV-74 and HRV-87 pinned exact.
             "tsymex_0016_hrv21_engine",
             # RFC-0016 HRV-64: augmented assignment through a ref, ptr or element; {.bycopy.} on a type is read; the by-value shapes pinned.

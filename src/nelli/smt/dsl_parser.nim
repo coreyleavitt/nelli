@@ -25594,8 +25594,26 @@ proc typePragmaHit(ty: NimNode; seen: var seq[string]; depth = 0):
       except CatchableError: newEmptyNode()
     if d.kind == nnkTypeDef and d.len > 0 and d[0].kind == nnkPragmaExpr and
        d[0].len > 1:
+      # RFC-0016 PRC-53e. `{.packed.}` on an object of one `case` part, the
+      # only pragma on it: the layout `variant_layout` derives is the packed
+      # one (no padding), the `uncheckedAssign` overlay reads whole fields,
+      # and every other layout read takes the compiler's own offsets
+      # (`cFieldOffsets`), so the object model's value verdicts are native's.
+      # A plain packed object, or one with a second `case` part, stays the
+      # K3c row's decline.
+      var onlyPacked = d.len > 2 and d[2].kind == nnkObjectTy and
+                       d[0][1].len == 1 and pragmaName(d[0][1][0]) == "packed"
+      if onlyPacked:
+        var cases = 0
+        proc countCases(n: NimNode) =
+          if n.kind == nnkRecCase: inc cases
+          if n.kind in {nnkRecList, nnkRecCase, nnkOfBranch, nnkElse}:
+            for c in n: countCases(c)
+        if d[2].len > 2: countCases(d[2][2])
+        onlyPacked = cases == 1
       for p in d[0][1]:
         let pn = pragmaName(p)
+        if onlyPacked and pn == "packed": continue
         let a = admitPragma(ppType, pn, psTypeDecl)
         # Only a row the table declines: a type pragma with no row (a name
         # a macro or a template reads, `RootObj`'s `compilerproc`) changes

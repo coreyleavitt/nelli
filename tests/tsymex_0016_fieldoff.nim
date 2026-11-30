@@ -124,6 +124,10 @@ proc sutPackedRead(v: int64) =
   let o = Wk(k: kwa, pre: 1, x: v)
   if o.b == 0x11223344'i32: symexTarget("hit")
 
+proc sutPackedNever(v: int64) =
+  let o = Wk(k: kwa, pre: 1, x: v)
+  if o.b == 0x11223344'i32 and v == 0: symexTarget("hit")
+
 const fk = cellKey(axBuild, "fieldChecks=off")
 const uk = cellKey(axDefinedness, "field/inactiveBranch")
 const bk = cellKey(axDefinedness, "field/inactiveBytes")
@@ -767,17 +771,12 @@ when not defined(cpp):
       check r.trusted
       check int32(r.witness[0]) == 0x00070042
 
-    test "a packed variant is declined whole by its type-pragma row, never exact-and-wrong":
-      # The layout is derived (pinned above), but the walker declines every
-      # `{.packed.}` type at its construction (`pragma:type/packed`: layout
-      # AND passing); lifting that row is not this slice's. Until then the
-      # wrong layout can never be claimed.
-      let r = symexFind(sutPackedRead, tLabel("hit"))
-      checkpoint show(r.errors)
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-      check "pragma:type/packed" in show(r.errors)
-      check not r.errors.named(feCheckOption)
+    test "a packed variant of one `case` part is the derived layout (PRC-53e)":
+      # `b` is bytes 3..7 of the object, bytes 1..5 of `x`: a hit is replayed
+      # natively and its refuting twin is exactly unsat
+      let dom = sampled([0x1122334400'i64, 0x11223344FF'i64, 0, 1, -1, 0x44])
+      discard pinExact(sutPackedRead, fk, domain = dom)
+      discard pinExact(sutPackedNever, fk, domain = dom)
 
     test "bytes no field of the active arm owns are indeterminate":
       # `pb` is bytes 8..12, no field of arm A owns them and the constructor

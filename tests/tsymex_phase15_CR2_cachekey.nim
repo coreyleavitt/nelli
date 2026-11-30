@@ -1785,7 +1785,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-06 (624->625, renumbered from 646 at landing): an array access
     ## whose path confines an index its type leaves wide is exact over the
     ## positions the path proves, not declined.
-    check symexWalkerVersion == "625"
+    ## RFC-0016 PRC-53e (625->626, renumbered from 640 at landing): the unchecked discriminator write on cpp
+    ## for an `else` part, a nested part and a hooked multi-variant; a packed
+    ## object of one `case` part admitted. No key bytes change.
+    check symexWalkerVersion == "626"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

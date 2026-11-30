@@ -1389,13 +1389,25 @@ cells = []
 [[row]]
 id = "PRC-53e"
 table = "5.2c"
-title = "`uncheckedAssign` byte overlay still declined: a packed variant, a multi-variant with an `else` arm or a nested part on cpp, an active member in a ref cell or a callee's result"
-state = "open"
-note = "split from PRC-53d (walker 611). (1) Packed: the K3c `pragma:type/packed` row (`pragmaaxes.nim`, `typePragmaReason`) declines the pragma at every local, formal, result, global and field, with one universe cell per pragma; the derived layout (`b` at 0, `c` at 1) is not the wall. (2) cpp, a part with an `else` arm (`TwoPlain` of `tsymex_rfc0005_s8cp_unchecked`, `multiAxis` `diff`), a nested part (`tsymex_0016_prc_nestvar_c`, `pMoveZWrong`) or a hooked multi-variant: `multiAxisActiveTracked` is false, so the write stays a fresh value of the new arm (`feUncheckedDiscBytes`). (3) cpp, a multi-variant whose active member is not its discriminator's, stored to a `ref` cell, set apart by `svPartsOf` or returned by a callee: declined (`divergedActive`), where a cell could hold the member in a heap per axis as `variantCellStore` does for a value variant (`<id>__@act`, `__@acton`)."
-evidence = "`tests/tsymex_0016_prc53d_overlay.nim`: `sPacked`, `sPackedParam` `feUnsupportedOp`; `sRet`, `sCell` `feUncheckedDiscBytes` (cpp). `tests/tsymex_rfc0005_s8cp_unchecked.nim`: `multiAxis` `diff` `sxUnknown` (cpp). `tests/tsymex_0016_prc_nestvar_c.nim` cpp `pMoveZWrong`."
+title = "`uncheckedAssign` byte overlay: a part with an `else` arm and a hooked multi-variant on cpp, a packed variant of one `case` part (a nested part, a cell and a callee's result moved to PRC-53f)"
+state = "closed"
+note = "closed at walker 626 (renumbered from 640 at landing). (1) cpp, a part with an `else` arm: `multiAxisActiveTracked` no longer excludes it, and `multiFieldStore` gives the `else` member a representative discriminator value (a value no explicit tag names; only `variantDiscEq` reads it back); the member written, the move back to it, a move from the `else` arm, a read through another member (`ubInactiveVariantField`) and the other part untouched are exact on cpp, `pinExact` against the compiled run with sat twins. `multiAxis` `diff` of `tsymex_rfc0005_s8cp_unchecked` moved from `sxUnknown` (`feUncheckedDiscBytes`) to a read decided undefined (`tUndefined` `sxSat`; the label, the field defect and `dead` are `sxUnknown` there, the path ends at the read). (2) A hooked multi-variant of scalar fields in top-level parts with no `else` arm: `effectiveDiscMode` takes `dwmZeroing` for `itMultiVariant` (`scalarOnlyMulti`) and the multi path of `walkVariantReassignSymbolicArm` now passes `variantTy`, so the write zeroes the part written and leaves the other; exact on c and on cpp (`hZero`, `hOther`, `hJ` with sat twins, `pinExact`). Before: `sxUnknown` `feUncheckedDiscBytes`. (3) Packed: `typePragmaHit` (`dsl_parser.nim`) skips `packed` when it is the only pragma on an object with exactly one `case` part; c is exact against the compiled run (`pkB`, `pkBSat`), cpp decides the read through the inactive member undefined (`ubInactiveVariantField`), a packed formal is admitted. A plain packed object and a two-part one keep the K3c decline. The rest stays declined and is PRC-53f: a nested part under a moved parent was tried and its twin did not refute (native replay of the write to the parent's arm hit nothing where the model said sat), so it is untracked again (`multiAxisActiveTracked` false for any object with a nested axis)."
+evidence = "`tests/tsymex_0016_prc53e_overlay.nim` (c and cpp): `eWrite`, `eBack`, `eFromElse`, `pOther` with sat twins `pinExact`; `eRead`, `eReadAx`, `pRead` undefined; `hZero`, `hZeroSat`, `hOther`, `hOtherSat`, `hJ`, `hJSat` `pinExact` (c and cpp); `joinLoop`, `joinLoopSat` `pinExact`; `joinA`, `joinB`, `joinASat`, `joinBSat` sound, not exact; `pkB`, `pkBSat` (c `pinExact`, cpp undefined), `pkParam`. `tests/tsymex_0016_prc53d_overlay.nim`: `sPacked`, `sPackedParam` moved from `feUnsupportedOp`. `tests/tsymex_rfc0005_s8cp_unchecked.nim`: `multiAxis` cpp."
 source = "PRC-53d"
-moves = "the exact byte overlay for a packed variant, and the cpp active member for an `else` arm, a nested part and a cell"
-pins = ["tsymex_0016_prc53d_overlay", "tsymex_rfc0005_s8cp_unchecked", "tsymex_0016_prc_nestvar_c"]
+moves = "the cpp active member for a part with an `else` arm, the zeroing write of a hooked multi-variant, and the packed variant of one `case` part"
+pins = ["tsymex_0016_prc53e_overlay", "tsymex_0016_prc53d_overlay", "tsymex_rfc0005_s8cp_unchecked"]
+cells = []
+
+[[row]]
+id = "PRC-53f"
+table = "5.2c"
+title = "`uncheckedAssign` byte overlay still declined: a nested part under a moved parent, an active member in a ref cell or a callee's result, a part set apart, a plain or two-part packed object"
+state = "open"
+note = "split from PRC-53e (walker 626). (1) cpp, a multi-variant with a nested part (`tsymex_0016_prc_nestvar_c`, `pMoveZWrong`): untracked, so the write stays a fresh value of the new arm (`feUncheckedDiscBytes`); a tracked attempt read the nested part through the parent's moved member and a sat twin did not replay natively. (2) cpp, a multi-variant whose active member is not its discriminator's, stored to a `ref` cell (`r[] = o` of a multi-variant is `seUnsupportedCompoundSortLeaf` first, on c and cpp, a gap of its own), set apart by `svPartsOf` or returned by a callee (a per-path ghost active in `retSym`): declined (`divergedActive`, `feUncheckedDiscBytes`). (3) A plain packed object and a packed object of two `case` parts keep the K3c `pragma:type/packed` decline (`feUnsupportedOp`)."
+evidence = "`tests/tsymex_0016_prc53e_overlay.nim`: `sRet`, `sCell` (cpp, declined). `tests/tsymex_0016_prc_nestvar_c.nim` cpp `pMoveZWrong`; the packed declines `pkPlain`, the two-part packed object. `tests/tsymex_0016_prc53d_overlay.nim`: `sCell` `feUncheckedDiscBytes`."
+source = "PRC-53e"
+moves = "the exact byte overlay for a nested part, a cell, a callee's result and a plain or two-part packed object"
+pins = ["tsymex_0016_prc53e_overlay", "tsymex_0016_prc_nestvar_c", "tsymex_0016_prc53d_overlay"]
 cells = []
 
 [[row]]

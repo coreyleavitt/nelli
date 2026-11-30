@@ -169,6 +169,12 @@ proc sHooked(v: int) =
     o.k = kC
   if o.y != v: symexTarget("hit")
 
+proc sPackedNever(v: int64) =
+  var o = Pk(pre: 1, k: kA, x: v)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  if o.b == 0x11223344'i32 and v == 0: symexTarget("hit")
+
 # --- packed --------------------------------------------------------------------
 proc sPacked(v: int64) =
   var o = Pk(pre: 1, k: kA, x: v)
@@ -210,8 +216,10 @@ when not defined(cpp):
       discard pinExact(sBool, uk, domain = sampled([0'u8, 1, 2, 255]))
     test "a type with a hook resets: the new arm is zero (PRC-53b, exact)":
       discard pinExact(sHooked, uk)
-    test "a packed object is declined where its local is declared":
-      pinDecline(sPacked, uk, feUnsupportedOp, needle = "packed")
+    test "a packed object of one `case` part is the derived layout (PRC-53e)":
+      let dom = sampled([0x1122334400'i64, 0x11223344FF'i64, 0, 1, -1, 0x44])
+      discard pinExact(sPacked, uk, domain = dom)
+      discard pinExact(sPackedNever, uk, domain = dom)
 else:
   suite "RFC-0016 PRC-37: the other arm's bytes after an unchecked discriminator write (cpp)":
     test "cpp: a read through the new arm is undefined, a hooked type zeroes it (PRC-53b)":

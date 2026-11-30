@@ -17,7 +17,6 @@ import ./symval
 import ./walk_state
 import ./definedness
 import ./heap_model   ## R2-4: `iteSV`, the SymVal merge
-import ./stdlib_rows  ## PRC-41: `facetNote`, the float64 `mod` facet
 
 proc mkFloatLitSym(v: float64, width: int): SymVal =
   ## Phase 15 F2: lower a float literal to a Z3 FP numeral, honoring
@@ -74,22 +73,74 @@ proc toBv64ForFp(sv: SymVal): Z3BitVec[64] =
     raise newException(ValueError,  # [raise-audited: category-c: float() takes only integer operands (Nim sem), and an integer-typed expression lowers to svBV8/16/32/64 or svInt, all handled above]
       "float(): operand is not an integer — got " & $sv.kind)
 
-proc fmodFp*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
-  ## RFC-0016 PRC-41. C `fmod` (`math.mod` on floats): the remainder of the
-  ## TRUNCATED quotient, sign of `x`, always exact. SMT-LIB's `fp.rem` is the
-  ## IEEE remainder (the quotient rounds to nearest even), `r` in
-  ## `[-|y|/2, |y|/2]`; it is `fmod` when `r` is zero or has `x`'s sign, and
-  ## otherwise one `|y|` short of it, `r +- |y|` toward `x`'s side. That sum is
-  ## the exact fmod, representable, so the rounding add returns it unrounded.
-  ## NaN, an infinite `x` and a zero `y` are NaN on both sides; `y` infinite
-  ## leaves a finite `x` unchanged on both. Used at float32 only: the float64
-  ## circuit does not terminate for a large exponent difference.
-  let r = rem(x, y)
-  let signDiffers = (isNegative(r) and not isNegative(x)) or
-                    (not isNegative(r) and isNegative(x))
-  let fix = (not isZero(r)) and signDiffers
-  let yAbs = abs(y)
-  ite(fix, ite(isNegative(x), r - yAbs, r + yAbs), r)
+proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41. C `fmod` (`math.mod` on floats, math.nim:788-789): the
+  ## remainder of the TRUNCATED quotient, `x - trunc(x/y) * y`, with `x`'s
+  ## sign, exact in IEEE 754 (the result is a multiple of `y`'s ulp below
+  ## `|y|`, so it is representable). A bit-level model, both widths:
+  ##
+  ## * `|x| = mx * 2^ex`, `|y| = my * 2^ey` from the bit fields: `m` is the
+  ##   significand with its hidden bit (`S` bits; a subnormal's is its fraction),
+  ##   `e` the ulp exponent (`field - bias - (S-1)`; a subnormal's is the
+  ##   minimum). On the loop path (`|x| >= |y|`, both finite, `y` nonzero)
+  ##   `d = ex - ey >= 0`: a normal `y`'s `my >= 2^(S-1)` puts `ex < ey`
+  ##   below `|y|`, and a subnormal `y` has the minimum `ey`.
+  ## * `R = (mx * 2^d) mod my`, `R < my < 2^S`, by restoring division: the
+  ##   state `r < my` steps `r -> (2r) mod my`, one compare-and-subtract of
+  ##   `S + 2` bits, applied `d` times. The steps are grouped by the bits of
+  ##   `d`: block `i` applies `2^i` steps and is taken when bit `i` of `d` is
+  ##   set, so `2^E - 1` steps are built (2047 at float64, 255 at float32)
+  ##   with `E` selects, rather than a select a step. `fmod` is `R * 2^ey`:
+  ##   the exact float of `R` (`to_fp` of a `< 2^S` integer rounds nothing)
+  ##   with `ey` added to its exponent field while the sum stays normal,
+  ##   else the subnormal pattern `R << (ey - emin)`; zero when `R` is.
+  ## * NaN, an infinite `x` and a zero `y` are NaN; an infinite `y` and
+  ##   `|x| < |y|` (a zero `x` among them, its sign kept) return `x`.
+  ##
+  ## Z3's own `fp.rem` (the IEEE remainder) stood here for float32 in part 1,
+  ## corrected by one `|y|`; at float64 its circuit over the 11-bit exponent
+  ## did not terminate (`1e22 mod 7.0`, `5.5 mod 5e-324` ran past 100 s). A
+  ## wide `bvurem` of `(mx << d)` by `my` (about 2100 bits) bit-blasts to the
+  ## full `n^2` restoring divider, ten times this circuit; the step loop is
+  ## the divider with only the `S + 2` live columns.
+  const W = E + S
+  const F = S - 1
+  const bias = (1 shl (E - 1)) - 1
+  let bx = toIeeeBv(x)
+  let by = toIeeeBv(y)
+  proc unpack(b: Z3BitVec[W]): (Z3BitVec[S], Z3BitVec[W]) =
+    let e = extract(b, W - 2, F)
+    let f = extract(b, F - 1, 0)
+    let sub = e == mkBitVec[E](0'u)
+    let m = ite(sub, concat(mkBitVec[1](0'u), f), concat(mkBitVec[1](1'u), f))
+    let ex = ite(sub, mkBitVec[W](int64(1 - bias - F)),
+                 zeroExtend(e, W - E) - mkBitVec[W](int64(bias + F)))
+    (m, ex)
+  let (mx, ex) = unpack(bx)
+  let (my, ey) = unpack(by)
+  let d = ex - ey
+  var r = bvurem(mx, my)
+  for i in 0 ..< E:
+    var rb = r
+    for k in 0 ..< (1 shl i):
+      let s = concat(rb, mkBitVec[1](0'u))            # 2r, S+1 bits
+      let t = zeroExtend(s, 1) - zeroExtend(my, 2)    # 2r - my, S+2 bits
+      let borrow = extract(t, S + 1, S + 1) == mkBitVec[1](1'u)
+      rb = ite(borrow, extract(s, S - 1, 0), extract(t, S - 1, 0))
+    let dbit = (lshr(d, mkBitVec[W](uint(i))) and mkBitVec[W](1'u)) ==
+               mkBitVec[W](1'u)
+    r = ite(dbit, rb, r)
+  let rw = zeroExtend(r, W - S)
+  let fRb = toIeeeBv(toFpFromUnsigned(rw, Z3Fp[E, S]))
+  let eR = zeroExtend(extract(fRb, W - 2, F), W - E)
+  let normalBits = fRb + (ey shl mkBitVec[W](uint(F)))
+  let subBits = rw shl (ey + mkBitVec[W](int64(bias + F - 1)))
+  let mag = ite(r == mkBitVec[S](0'u), mkBitVec[W](0'u),
+                ite(bvsge(eR + ey, mkBitVec[W](1'u)), normalBits, subBits))
+  let sgn = extract(bx, W - 1, W - 1)
+  let res = bvToFpBits(concat(sgn, extract(mag, W - 2, 0)), Z3Fp[E, S])
+  ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
+      ite(isInf(y) or (abs(x) < abs(y)), x, res))
 
 proc frexpFrac*[E, S: static int](x: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. The mantissa of C `frexp` for a finite `x`: `x` with its
@@ -248,17 +299,12 @@ proc lowerMathCall(env: Env, e: IRExpr): SymVal =
     else:
       return f64(ite(isNegative(b.fp64), -abs(a.fp64), abs(a.fp64)))
   of "mod":
-    # RFC-0016 PRC-41: `math.mod`, C `fmod`, for float32. float64 is its own
-    # declined facet (`math.mod/float64`): `fp.rem`'s circuit over the
-    # 11-bit exponent does not terminate for a large exponent difference
-    # (`5.5 mod 5e-324`, `1e22 mod 7.0`), so it is never built for float64.
+    # RFC-0016 PRC-41: `math.mod`, C `fmod`, both widths (`fmodBits`).
     doAssert e.mathArgs.len == 2, "math.mod expects two args"
     let b = lowerHooks.lower(env, e.mathArgs[1], none(SymVal))
-    if a.kind != svFloat32 or b.kind != svFloat32:
-      raise (ref SymexUnsupportedOpError)(op: "math.mod",  # [raise-audited: boundary-abort -- caught by runSymexCaught -> sxUnknown + feUnsupportedOpAborted; the parser declines float64 `mod` by its facet before the node exists, so a defensive decline]
-        msg: "math.mod on float64 is not modeled by the symex engine -- " &
-             facetNote("math.mod/float64"))
-    return f32(fmodFp(a.fp32, b.fp32))
+    doAssert b.kind == a.kind, "math.mod: float-width mismatch"
+    return (if a.kind == svFloat32: f32(fmodBits(a.fp32, b.fp32))
+            else: f64(fmodBits(a.fp64, b.fp64)))
   of "degToRad", "radToDeg":
     # RFC-0016 PRC-41: math.nim:1090 `d * T(RadPerDeg)`, :1100 `d / T(RadPerDeg)`,
     # `RadPerDeg = PI / 180.0` (a float64 constant, narrowed RNE for float32).

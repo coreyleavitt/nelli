@@ -531,21 +531,18 @@ const mathRows: seq[StdlibRow] = block:
       "float64, `pow` resolving to its float64 overload, and narrows); a " &
       "`places` outside that declines at the call (`feUnsupportedOp`), " &
       "`pow`'s result there being the C library's", elsewhere = some(feUnsupportedOp))),
-    ("math.frexp/exponent", refused[StdlibSite, StdlibBody](
-      some(feUnsupportedOpAborted),
-      "`frexp(x, exponent)` (math.nim:1018) writes its `var int` out " &
-      "parameter, a store through a float-first call the lowering does not " &
-      "model; the tuple form `frexp(x)` is modelled")),
-    floatModelled("mod", "math.nim:789: C `fmod` on float32, the " &
-      "truncated-quotient remainder with `x`'s sign: `fp.rem` corrected by " &
-      "one `|y|` when its sign differs from `x`'s, exact"),
-    ("math.mod/float64", refused[StdlibSite, StdlibBody](
-      some(feUnsupportedOp),
-      "`fmod` on float64 is the same composition over `fp.rem`, but Z3's " &
-      "`fp.rem` circuit over the 11-bit exponent does not terminate for a " &
-      "large exponent difference (`5.5 mod 5e-324`, `1e22 mod 7.0` run past " &
-      "100 s; probed), so it is not built; PRC-41b needs a bounded-quotient " &
-      "model over bit-vectors")),
+    ("math.frexp/exponent", modelled[StdlibSite, StdlibBody](StdlibBody(),
+      {ssFloatCall},
+      "math.nim:1018: `frexp(x, exponent)` is the tuple form's two halves, " &
+      "the exponent written back through the `var` actual's lvalue " &
+      "(`parseFrexpVar`), exact; an actual outside the write-back's lvalue " &
+      "shapes, or a non-finite `x`, declines at the call (`feUnsupportedOp`)",
+      elsewhere = some(feUnsupportedOp))),
+    floatModelled("mod", "math.nim:788-789: C `fmod`, float32 and float64, " &
+      "the truncated-quotient remainder with `x`'s sign: a bit-level " &
+      "restoring division of the aligned significands (`fmodBits`: `2^E - 1` " &
+      "compare-and-subtract steps grouped by the bits of the exponent " &
+      "difference), exact for every finite and non-finite operand"),
     floatModelled("degToRad", "math.nim:1090: `d * T(RadPerDeg)`, " &
       "`PI / 180.0` narrowed round-to-nearest for float32, exact"),
     floatModelled("radToDeg", "math.nim:1100: `d / T(RadPerDeg)`, exact"),

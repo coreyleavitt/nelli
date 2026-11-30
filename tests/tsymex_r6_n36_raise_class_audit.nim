@@ -347,7 +347,7 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
       checkpoint(report)
     check violations.len == 0
 
-  test "pattern (A) site inventory: 40 marked lines across the runtime family (6 runtime.nim + 20 runtime_strings.nim + 6 runtime_heap.nim + 5 runtime_exceptions/floats when pinned)":
+  test "pattern (A) site inventory: 39 marked lines across the runtime family (6 runtime.nim + 20 runtime_strings.nim + 6 runtime_heap.nim + 5 runtime_exceptions/floats when pinned)":
     ## A count drift means a site was added, removed, or silently
     ## duplicated/split since this audit was written -- re-examine by hand
     ## (bump this count deliberately, in the same commit as the review).
@@ -417,7 +417,13 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ##     `converted-at-chokepoint`. Both string sites are reached only from
     ##     `lowerStrArm`, through plain proc frames, so `degradeStrArm` at
     ##     `lower()`'s call site catches them, as for every sibling.
-    check total == 40
+    ## 40 -> 39 (RFC-0016 PRC-41 part 2, walker 644). One `boundary-abort`
+    ## site is gone: float64 `mod` lowers through `fmodBits` now, so
+    ## `runtime_floats.nim`'s `math.mod` float64 raise (the defensive decline
+    ## of part 1) was deleted. `lower_expr.nim`'s float64 `bMod` raise, the
+    ## second such raise, is outside this family's marked files (unmarked,
+    ## never counted). No site was added.
+    check total == 39
 
   test "pattern (B) site inventory: 90 marked lines across the runtime family (80 runtime.nim + 0 runtime_strings.nim + 3 runtime_heap.nim + 6 runtime_exceptions/floats/closures when pinned)":
     ## N46-followup-3: runtime.nim 78 -> 75 (rawAnyAstOf/iekField/

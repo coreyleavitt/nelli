@@ -35,8 +35,9 @@ const
   fl = sampled([5.5, 2.0])
 
 # ---- mod (C fmod), float32 --------------------------------------------------
-# float64 is a declined facet: Z3's fp.rem circuit does not terminate for a
-# large exponent difference (probed: `1e22 mod 7.0`, `5.5 mod 5e-324`).
+# float64, and the bit-level model both widths now share (`fmodBits`), are
+# pinned in `tsymex_0016_prc41_libm` (PRC-41 part 2); part 1's `fp.rem`
+# composition stood here for float32 only.
 proc modHit(a, b: float32) =
   if same(a, 5.5'f32) and same(b, 2.0'f32) and same(a mod b, 1.5'f32):
     symexTarget("hit")
@@ -80,9 +81,6 @@ proc modCall(a, b: float32) =
   if same(a, -6.5'f32) and same(b, 2.5'f32) and not same(math.mod(a, b), -1.5'f32):
     symexTarget("hit")
 
-proc modF64(a, b: float) =
-  if a > 0.0 and b > 0.0 and a mod b < b: symexTarget("hit")
-
 suite "PRC-LIBM1: math.mod is C fmod":
   let key = cellKey(axStdlibBody, "math.mod")
   test "a SAT witness hits natively":
@@ -91,9 +89,6 @@ suite "PRC-LIBM1: math.mod is C fmod":
     check pinExact(modTable32, key, domain = fl32).status == sxUnsat
   test "the call form":
     check pinExact(modCall, key, domain = fl32).status == sxUnsat
-  test "float64 is its own declined facet (fp.rem does not terminate)":
-    pinDecline(modF64, cellKey(axStdlibBody, "math.mod/float64"),
-               feUnsupportedOpAborted, needle = "math.mod")
 
 # ---- degToRad / radToDeg ----------------------------------------------------
 proc degHit(a: float) =
@@ -218,11 +213,6 @@ proc frNonFinite(a: float) =
   let (f, e) = frexp(a)
   if e == 0 and f > 1.0: symexTarget("hit")
 
-proc frVarExp(a: float) =
-  var e = 0
-  let f = frexp(a, e)
-  if f == 0.5 and e == 1 and a == 1.0: symexTarget("hit")
-
 suite "PRC-LIBM1: frexp":
   let key = cellKey(axStdlibBody, "math.frexp")
   const dom = sampled([0.0, -0.0, 1.0, -8.0, 0.1, 5e-324,
@@ -239,9 +229,8 @@ suite "PRC-LIBM1: frexp":
   test "a non-finite operand declines (C leaves its exponent unspecified)":
     pinDecline(frNonFinite, key, feUnsupportedOp,
                needle = "stdlib:math.frexp")
-  test "the `var` exponent overload is its own declined facet":
-    let c = cellKey(axStdlibBody, "math.frexp/exponent")
-    pinDecline(frVarExp, c, feUnsupportedOpAborted, needle = render(c))
+  # the `var` exponent overload (`math.frexp/exponent`) is exact since part 2:
+  # `tsymex_0016_prc41_libm`
 
 # ---- splitDecimal (walked) --------------------------------------------------
 proc spHit(a: float) =

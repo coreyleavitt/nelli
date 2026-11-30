@@ -2522,7 +2522,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-53e (625->626, renumbered from 640 at landing): the unchecked discriminator write on cpp reaches a part with an `else` arm (its member is a value no explicit tag names; a nested part stays untracked and declined). A
 ##   hooked multi-variant of scalar fields with no `else` or nested part zeroes the written part (`effectiveDiscMode`); a `{.packed.}` object of one `case` part is no longer declined at the
 ##   K3c type row (a plain packed object and a two-part one still are). Verdicts change: those shapes, `sxUnknown` before. No key bytes change.
-const symexWalkerVersion* = "626"
+## - RFC-0016 PRC-41 part 2 (626->627, renumbered from 644 at landing): float64 `mod` (C `fmod`) is exact by a bit-level restoring division of the aligned significands (`fmodBits`, the model float32 now takes too; `fp.rem`,
+##   which did not terminate over the 11-bit exponent, is gone), and `frexp(x, exponent)` writes its `var` actual through the write-back arms and returns the fraction. The
+##   `math.mod/float64` facet cell is gone (one row, both widths); `math.frexp/exponent` is a modelled row. The transcendentals stay declined by name (PRC-41b). Verdicts
+##   change: float64 `mod` and the `var` `frexp`, `sxUnknown` before. No key bytes change.
+const symexWalkerVersion* = "627"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -1057,12 +1057,12 @@ pins = ["tsymex_0016_prc15f_paramglobal", "tsymex_0016_prc15e_letnew"]
 id = "PRC-15g"
 table = "5.2c"
 title = "A cell reachable from a `let` allocation global that points back at it is an untrusted candidate"
-state = "open"
-note = "open: split from PRC-15f (walker 606). `gC.next == gC` for a `let gC = Nd(v: 1)` is reachable natively (assign `gC.next = gC`) and the walker finds it, but the replay writes the witness cell's fields through `gC`, so `next` becomes the witness cell and not `gC`: `cy1` is not unsat and never a trusted `sxSat`. A fix makes a field the witness holds at the global's own cell point at the global's pointer, as the argument is in PRC-15f."
+state = "closed"
+note = "closed on `wip/w5-prc15g` (walker 609). A pointer to the witness cell of a `let` allocation global, held in a field of a global's cell or of a parameter's cell, is that global's own pointer: the replay does it in `emitWitnessSplat` (`cellFix` over each fixed global's cell and each argument), the native judge in `entryApply.apply`. Before (607, c, `pinFind`): `gC.next == gC` (`cy1`) `sxUnknown` (`feReplayRefuted`), never trusted. After: the self-cycle (a value, a write and a hop read through it), a cycle through two globals, a parameter's cell whose field is the global, and the global and the parameter's cell pointing at each other are trusted `sxSat`; the refuting twins (`next.v != v`, a round trip that is not the start) `sxUnsat`; the never-unsat oracle over the compiled program agrees on each. Not done: none found."
 source = "PRC-15f"
-evidence = "`tests/tsymex_0016_prc15f_paramglobal.nim` `cy1` (`notTrusted`)"
+evidence = "`tests/tsymex_0016_prc15g_cycle.nim` (c, cpp); `cy1` in `tests/tsymex_0016_prc15f_paramglobal.nim` moved from `notTrusted` to a trusted `sxSat`"
 cells = []
-pins = ["tsymex_0016_prc15f_paramglobal"]
+pins = ["tsymex_0016_prc15g_cycle", "tsymex_0016_prc15f_paramglobal"]
 
 [[row]]
 id = "PRC-16"

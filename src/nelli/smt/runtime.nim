@@ -10652,6 +10652,35 @@ proc ptrAimInto*[T; U](x: var T; path: seq[string]; i: int): ptr U =
     nil
 {.pop.}
 
+{.push fieldChecks: off.}   # as `ptrAimInto`: a case object's fields
+proc cellRewriteTo*[T, G](x: var T; w: pointer; g: G;
+                          seen: var HashSet[pointer]) =
+  ## RFC-0016 PRC-15g. Every `ref`/`ptr` of type `G` reachable from `x` that
+  ## points at the witness cell `w` is made `g` (a `let` allocation global's own
+  ## pointer), so a cell that points back at the global does. A cell that is
+  ## not `w` is walked once (`seen`); `g` itself is not walked through.
+  when T is ref or T is ptr:
+    if x != nil:
+      let k = cast[pointer](x)
+      when T is G:
+        if k == w:
+          x = g
+          return
+      if not seen.containsOrIncl(k):
+        cellRewriteTo(x[], w, g, seen)
+  elif T is tuple or T is object:
+    for _, f in fieldPairs(x):
+      cellRewriteTo(f, w, g, seen)
+  elif T is array or T is seq:
+    for e in x.mitems:
+      cellRewriteTo(e, w, g, seen)
+{.pop.}
+
+proc cellFix*[R, G](root: var R; w: pointer; g: G) =
+  ## RFC-0016 PRC-15g. `cellRewriteTo` from `root`, a fresh walk.
+  var seen = initHashSet[pointer]()
+  cellRewriteTo(root, w, g, seen)
+
 proc storeOrdinal[F](f: var F; v: int64) =
   ## RFC-0005 S8cl (item 5; factored out of S8s's `validDefault`). `f = F(v)`,
   ## range-checked, written through its bytes: `F` can be an imported type whose

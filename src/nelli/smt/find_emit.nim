@@ -90,6 +90,32 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
             if `extId`[`pos`][0]: `g` = `extId`[`pos`][1]
         restores.add quote do:
           `g` = `old`
+    # RFC-0016 PRC-15g: after every fixed global holds its witness cell's
+    # fields, a pointer to a witness cell of a fixed global, in a global's
+    # cell or a parameter's, is that global's own pointer.
+    var fixSets = newStmtList()
+    for ei, e in egs:
+      if not e.fixed: continue
+      let g = e.g
+      let pos = newLit(parsed.params.len + ei)
+      var fixes = newStmtList()
+      for e2 in egs:
+        if not e2.fixed: continue
+        let g2 = e2.g
+        fixes.add quote do:
+          cellFix(`g2`[], cast[pointer](`extId`[`pos`][1]), `g`)
+      for i in 0 ..< parsed.params.len:
+        let c = ident("nelliCellRoot" & $i)   # INT-22: not a genSym
+        let pi = newLit(i)
+        fixes.add quote do:
+          block:
+            var `c` = `extId`[`pi`]
+            cellFix(`c`, cast[pointer](`extId`[`pos`][1]), `g`)
+      fixSets.add quote do:
+        when typeof(`extId`[`pos`][1]) is typeof(`g`):
+          if `extId`[`pos`][0] and not `extId`[`pos`][1].isNil:
+            `fixes`
+    sets.add fixSets
     let applyId = genSym(nskLet, "entryApplyP")
     let restoreId = genSym(nskLet, "entryRestoreP")
     let aliasId = genSym(nskLet, "entryAliasP")

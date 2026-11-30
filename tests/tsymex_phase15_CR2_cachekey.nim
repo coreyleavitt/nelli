@@ -1740,7 +1740,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05a, PRC-05d (607->608): a `lent` loop that writes its
     ## container binds the element's location; `pairs` over an element that
     ## holds memory is a copy. No key bytes change.
-    check symexWalkerVersion == "608"
+    ## RFC-0016 PRC-15g (608->609): a field a cell holds at the witness cell
+    ## of a `let` allocation global is the global's own pointer at replay
+    ## (`gC.next == gC`). No key bytes change.
+    check symexWalkerVersion == "609"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

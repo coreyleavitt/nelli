@@ -2157,6 +2157,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc15d_globalinit",
             # RFC-0016 PRC-15e: a `let` ref/ptr global bound to an allocation.
             "tsymex_0016_prc15e_letnew",
+            "tsymex_0016_prc15f_paramglobal",
             # RFC-0016 PRC-03: a witness ptr aimed at a global (S8cr's three holes).
             "tsymex_0016_prc03_ptrglobal",
             # RFC-0016 PRC-HEAPB (W-42, W-44, W-45, W-46): Table of ref values, `of` on a value object, sets by value.

@@ -1715,7 +1715,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-15e (600->601): a `let` ref/ptr global bound to an
     ## allocation is never nil. Key bytes change (`gl=` carries `!nn`) only
     ## for a program with one.
-    check symexWalkerVersion == "601"
+    ## RFC-0016 PRC-15f (601->616): a parameter that is a `let` allocation
+    ## global's own cell is handed the global's pointer by the replay. No
+    ## key bytes change.
+    check symexWalkerVersion == "616"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

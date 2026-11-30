@@ -57,6 +57,8 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
     var olds = newStmtList()
     var sets = newStmtList()
     var restores = newStmtList()
+    var aliases = newStmtList()   # RFC-0016 PRC-15f
+    let aliasP = ident"aliasArgP"
     for i, e in egs:
       let g = e.g
       let pos = newLit(parsed.params.len + i)
@@ -73,6 +75,12 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
               `g`[] = `extId`[`pos`][1][]
         restores.add quote do:
           `g`[] = `old`
+        # RFC-0016 PRC-15f: the cell the witness holds at this position is
+        # the one `g` is (see `emitWitnessSplat`'s `fixedEntry`).
+        aliases.add quote do:
+          when typeof(`extId`[`pos`][1]) is typeof(`g`):
+            if `extId`[`pos`][0] and not `extId`[`pos`][1].isNil and
+               `aliasP` == cast[pointer](`extId`[`pos`][1]): return cast[pointer](`g`)
       else:
         olds.add newVarStmt(old, newCall(ident"default",
           newCall(ident"typeof", g)))
@@ -84,12 +92,17 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
           `g` = `old`
     let applyId = genSym(nskLet, "entryApplyP")
     let restoreId = genSym(nskLet, "entryRestoreP")
+    let aliasId = genSym(nskLet, "entryAliasP")
     entryApplyExpr = quote do:
-      (apply: `applyId`, restore: `restoreId`)
+      (apply: `applyId`, restore: `restoreId`, alias: `aliasId`)
     entryDecl = quote do:
       `olds`
       let `applyId`: proc () {.closure.} = proc () = `sets`
       let `restoreId`: proc () {.closure.} = proc () = `restores`
+      let `aliasId`: proc (p: pointer): pointer {.closure.} =
+        proc (`aliasP`: pointer): pointer =
+          `aliases`
+          nil
     extBind = newStmtList(newLetStmt(extId, extTup), entryDecl)
   # ADR-0012 D2: a SEPARATE gensym for the per-diagnostic RawWitness
   # binding inside the diagnostics loop. Using a distinct name avoids any

@@ -195,7 +195,8 @@ proc emitWitnessSplat*(callee: NimNode; nParams: int; witId: NimNode;
                       paramTys: seq[NimNode] = @[];
                       afterBind: NimNode = nil;
                       params: seq[IRParam] = @[];
-                      globals: seq[NimNode] = @[]): NimNode =
+                      globals: seq[NimNode] = @[];
+                      fixedEntry: seq[tuple[g: NimNode; idx: int]] = @[]): NimNode =
   ## `callee(wit[0], wit[1], …)` with each argument first bound to a fresh
   ## `var` local, so `var T` parameters receive an addressable lvalue (Phase
   ## 14 A7b). Zero-cost for non-var params. Shared by `assertCoveredBy` and
@@ -236,6 +237,22 @@ proc emitWitnessSplat*(callee: NimNode; nParams: int; witId: NimNode;
     preamble.add newTree(nnkVarSection,
       newIdentDefs(pvar, newEmptyNode(), init))
     call.add pvar
+  # RFC-0016 PRC-15f. A `ref`/`ptr` argument that is the witness cell a
+  # `fixedEntry` global was given (one cell the model holds at both
+  # positions) is handed the global's own pointer: a `let` binding cannot be
+  # assigned the witness cell, so the cell the property meets is the one the
+  # binding holds (its fields were written through it). Pointer identity of
+  # the witness cells is the model's cell equality; two cells never alias.
+  for (g, idx) in fixedEntry:
+    let pos = newLit(idx)
+    for i in 0 ..< nParams:
+      let pv = pvars[i]
+      preamble.add quote do:
+        when typeof(`pv`) is ref or typeof(`pv`) is ptr:
+          when typeof(`witId`[`pos`][1]) is typeof(`g`):
+            if `witId`[`pos`][0] and not `witId`[`pos`][1].isNil and
+               cast[pointer](`pv`) == cast[pointer](`witId`[`pos`][1]):
+              `pv` = `g`
   for j in 0 ..< min(nParams, params.len):
     if params[j].ty == nil or params[j].ty.kind != itPtr: continue
     let pj = pvars[j]

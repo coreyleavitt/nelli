@@ -151,10 +151,13 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
   # the child's half on whichever side declares it. §4.2 "Capture reentrancy":
   # a nested frame, so an enclosing user capture (`assertCoveredBy`) keeps its
   # hits and does not see ours.
+  var fixedEntry: seq[tuple[g: NimNode; idx: int]]
+  for e in entry:
+    if e.fixed: fixedEntry.add (g: e.g, idx: e.idx)
   proc runBody(childWitId, childTgtId: NimNode): NimNode =
     let splat = emitWitnessSplat(call, params.len, childWitId, paramTys,
                                  newAssignment(boundId, newLit(true)),
-                                 params, globals)
+                                 params, globals, fixedEntry)
     var setEntry = newStmtList()
     for (g, k, fixed) in entry:
       let pos = newLit(k)

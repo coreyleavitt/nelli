@@ -101,12 +101,6 @@ template unsat(fn: untyped) =
   checkpoint $r.status & " " & show(r.errors)
   check r.status == sxUnsat
 
-template notTrusted(fn: untyped) =
-  let r = symexFind(fn, tLabel("hit"), pinSettingsConst)
-  checkpoint $r.status & " " & show(r.errors)
-  check r.status != sxUnsat
-  check not (r.status == sxSat and r.trusted)
-
 suite "PRC-15e: a let ref/ptr global bound to an allocation":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 601
@@ -140,11 +134,9 @@ suite "PRC-15e: a let ref/ptr global bound to an allocation":
   test "a parameter holding the global cell":
     ## one cell, so a write through either is seen through both (unsat)
     unsat(al2)
-    ## the hit that needs the parameter to BE the global's cell is real, but
-    ## the replay hands the parameter its own cell and writes the global's
-    ## fields through the global's pointer, so the two are not one cell
-    ## natively: never trusted (PRC-15f)
-    notTrusted(al1)
+    ## the hit that needs the parameter to BE the global's cell: the replay
+    ## hands the parameter the global's own pointer (PRC-15f)
+    sat(al1)
   test "neighbours unchanged":
     unsat(nl1)
     sat(vv1)

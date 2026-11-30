@@ -2489,7 +2489,8 @@ type
     site*:    string   ## the op's anchor, as the halt names it
     witness*: T
 
-  EntryApply* = tuple[apply, restore: proc () {.closure.}]
+  EntryApply* = tuple[apply, restore: proc () {.closure.},
+                      alias: proc (p: pointer): pointer {.closure.}]
     ## RFC-0016 PRC-15c. See `SymexResult.entryApply`: `apply` sets the
     ## globals (remembering what they held), `restore` puts them back.
 

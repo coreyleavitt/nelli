@@ -217,8 +217,9 @@ suite "RFC-0016 HRV-85: exact at head":
     sat tabIter
     unsat tabIterNo
     sat ordFirst
-    # an order-dependent refutation is not decided: the model's order is free
-    check symexFind(ordFirstNo, tLabel("hit")).status == sxUnknown
+    # a local OrderedTable's order is its insertion order (PRC-42h): the first
+    # key is 1, so the refutation is exact
+    unsat ordFirstNo
   test "newSeq under 2^20 and unsafeNew at the pointee's size":
     sat seqSmall
     unsat seqSmallNo

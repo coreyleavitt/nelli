@@ -1737,6 +1737,11 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
     var posArr = none(Z3AnyAst)
     let intHold = mkZ3IntLit(0)
     var keyed = true
+    # RFC-0016 PRC-42h. An `OrderedTable` whose insertion order is known
+    # (`tabOrderKnown`): the keys visited are in increasing stamp order, so
+    # the free enumeration below is pinned to the one real order.
+    let ordered = tabOrderKnown(tsv)
+    var prevStamp = none(Z3Int)
     for j in 0 ..< w.settings.budget.maxLoopUnwind:
       let kj = seqElemAt(ks, mkZ3IntLit(int64(j)))
       facts.add seqStrElemConds(kj)
@@ -1758,6 +1763,12 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
         checkedSelect(ctx, posArr.get.raw, term.get.raw))
       let jz = mkZ3IntLit(int64(j))
       facts.add ((not (jz < tsv.tabSize)) or (present and pos == jz))
+      if ordered:
+        let st = wrap[Z3Int](ctx,
+          checkedSelect(ctx, tsv.tabOrdStamp.raw, term.get.raw))
+        if prevStamp.isSome:
+          facts.add ((not (jz < tsv.tabSize)) or (prevStamp.get < st))
+        prevStamp = some(st)
       # RFC-0005 batch 4: a table the SUT built from the empty one is
       # present only at the keys it stored (`constFalseStoreKeys`), so
       # `ks[j]` is one of them: the same fact as `present` in a form Z3
@@ -1782,6 +1793,10 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
       continue
     var env2 = p.env
     env2[stmt.tkRetName] = ks
+    if ordered:
+      # The order is the table's own: nothing is replay-gated.
+      survivors.add forkPath(p, p.pc & facts, env2)
+      continue
     let atMostOne = tsv.tabSize <= mkZ3IntLit(1)
     let lit = foldedBoolValue(atMostOne)
     if lit != Z3_L_FALSE:

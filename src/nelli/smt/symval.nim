@@ -327,6 +327,21 @@ type
                                   ## array.
       tabKeyTy*:      IRType
       tabValTy*:      IRType
+      tabOrdKnown*:   bool
+        ## RFC-0016 PRC-42h. An `OrderedTable`'s insertion order is known:
+        ## `tabOrdStamp` maps each key to the counter value it was last
+        ## inserted at, `tabOrdNext` is the next counter value, and the
+        ## stamps of the present keys are distinct and increase in insertion
+        ## order. FAILS CLOSED: `false`, the default, is "not known", so a
+        ## construction site that does not write these fields (a parameter
+        ## witness, a leaf rebuild, a call's result) costs precision, never
+        ## soundness; and the order is believed only while `tabOrdFor` is
+        ## the very presence array the value holds (`tabOrderKnown`), so a
+        ## copy that changes the presence without carrying the order
+        ## drops it.
+      tabOrdStamp*:   Z3AnyAst    ## key -> Int; meaningful iff known
+      tabOrdNext*:    Z3Int
+      tabOrdFor*:     Z3AnyAst    ## the presence array the order describes
     of svSet:
       setMembersRaw*: Z3AnyAst
       setSize*:       Z3Int       ## #144: same as tabSize, for HashSet
@@ -791,6 +806,12 @@ proc mkSeqSV*(len: Z3Int; arrs: seq[Z3AnyAst]; elemTy: IRType): SymVal =
   SymVal(kind: svSeq, seqLen: len, seqDataRaw: arrs[0],
          seqDataMore: arrs[1 .. ^1], seqElemTy: seqCellTy(elemTy))
 
+proc tabOrderKnown*(sv: SymVal): bool =
+  ## RFC-0016 PRC-42h. Whether an `svTable`'s insertion order is known: the
+  ## flag is set and the order was written for THIS presence array.
+  sv.kind == svTable and sv.tabOrdKnown and
+    cast[pointer](sv.tabOrdFor.raw) == cast[pointer](sv.tabPresentRaw.raw)
+
 proc sameSymVal*(a, b: SymVal): bool =
   ## RFC-0005 S9. Representation IDENTITY of two SymVals: the same kind and,
   ## leaf by leaf, the same Z3 AST handle (Z3 hash-conses, so structurally
@@ -842,7 +863,10 @@ proc sameSymVal*(a, b: SymVal): bool =
         for i in 0 ..< a.tabDataMore.len:
           if not same(a.tabDataMore[i], b.tabDataMore[i]): r = false
         r) and
-      same(a.tabPresentRaw, b.tabPresentRaw) and same(a.tabSize, b.tabSize)
+      same(a.tabPresentRaw, b.tabPresentRaw) and same(a.tabSize, b.tabSize) and
+      tabOrderKnown(a) == tabOrderKnown(b) and   ## RFC-0016 PRC-42h
+      (not tabOrderKnown(a) or
+       (same(a.tabOrdStamp, b.tabOrdStamp) and same(a.tabOrdNext, b.tabOrdNext)))
   of svSet:
     same(a.setMembersRaw, b.setMembersRaw) and same(a.setSize, b.setSize)
   of svDistinct:

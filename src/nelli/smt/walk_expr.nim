@@ -2851,6 +2851,10 @@ proc sameSV*(a, b: SymVal): bool =
         same) and
       a.tabPresentRaw.raw == b.tabPresentRaw.raw and
       a.tabSize.raw == b.tabSize.raw and
+      tabOrderKnown(a) == tabOrderKnown(b) and   ## RFC-0016 PRC-42h
+      (not tabOrderKnown(a) or
+       (a.tabOrdStamp.raw == b.tabOrdStamp.raw and
+        a.tabOrdNext.raw == b.tabOrdNext.raw)) and
       a.tabKeyTy == b.tabKeyTy and a.tabValTy == b.tabValTy
   of svSet:
     a.setMembersRaw.raw == b.setMembersRaw.raw and
@@ -3049,10 +3053,23 @@ proc joinSV*(sel: Z3Bool, t, e: SymVal): Option[SymVal] =
     for i in 0 ..< t.tabDataMore.len:
       more.add wrap[Z3AnyAst](ctx, checkedIte(ctx, sel.raw,
                               t.tabDataMore[i].raw, e.tabDataMore[i].raw))
-    some(SymVal(kind: svTable, tabDataRaw: data, tabDataMore: more,
+    var joined = SymVal(kind: svTable, tabDataRaw: data, tabDataMore: more,
                 tabPresentRaw: present,
                 tabSize: ite(sel, t.tabSize, e.tabSize),
-                tabKeyTy: t.tabKeyTy, tabValTy: t.tabValTy))
+                tabKeyTy: t.tabKeyTy, tabValTy: t.tabValTy)
+    # RFC-0016 PRC-42h. The insertion order survives a join only when both
+    # sides hold the SAME order (one stamp array and one counter; the
+    # presence differing, as after a guarded `del`, keeps every present
+    # key's stamp the same on both). Orders that differ are not merged: the
+    # join is unknown-order, which is today's replay-gated iteration.
+    if tabOrderKnown(t) and tabOrderKnown(e) and
+       t.tabOrdStamp.raw == e.tabOrdStamp.raw and
+       t.tabOrdNext.raw == e.tabOrdNext.raw:
+      joined.tabOrdKnown = true
+      joined.tabOrdStamp = t.tabOrdStamp
+      joined.tabOrdNext = t.tabOrdNext
+      joined.tabOrdFor = present
+    some(joined)
   of svSet:
     # RFC-0005 S8ac. A set IS its membership array and its counter.
     if t.setElemTy != e.setElemTy: return none(SymVal)

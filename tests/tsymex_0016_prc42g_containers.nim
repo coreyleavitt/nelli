@@ -6,10 +6,7 @@
 ## that changed by the end of an iteration is Nim's `assert`).
 ##
 ## Re-verified at walker 617 and kept declined by name, each pinned
-## `sxUnknown` and never trusted (PRC-42h): OrderedTable insertion order (a
-## key sequence beside the map touches every table site: the stores, `del`,
-## the path join, the parameter witness; `feTableIterOrder` stays, replay
-## gated), CountTable `sort` (a sorted table's slots are rearranged and
+## `sxUnknown` and never trusted (PRC-42h): CountTable `sort` (a sorted table's slots are rearranged and
 ## `hasKey` no longer finds a key), `Option[proc]`, a refuting verdict over a
 ## PARAMETER table walked by `==` (the key loop meets the unwind bound),
 ## `largest`/`smallest` with a tie or a negative count and `$` of two entries
@@ -166,7 +163,7 @@ proc x8(n: int) =
   o[1] = 2
   var s = 0
   for k in o.keys: s = s * 10 + k
-  if s == 13: symexTarget("hit")                  # insertion order, replay-gated
+  if s == 13: symexTarget("hit")                  # insertion order (PRC-42h: exact)
 proc x8s(n: int) =
   var o = initOrderedTable[int, int]()
   o[3] = 1
@@ -215,16 +212,16 @@ suite "PRC-42g: what stays declined (PRC-42h)":
       check not r.trusted
     undecided(h1); undecided(x1); undecided(x2); undecided(x3)
     undecided(x4); undecided(x5); undecided(x6); undecided(x7)
-    undecided(x8); undecided(x9)
+    undecided(x9)
   test "a Deque hash names its decline":
     let f = symexFind(h1, tLabel("hit"))
     check "hash" in show(f.errors)
   test "sort names its decline":
     let f = symexFind(x4, tLabel("hit"))
     check "sort" in show(f.errors)
-  test "insertion order stays replay-gated":
-    let f = symexFind(x8, tLabel("hit"))
-    check "feTableIterOrder" in show(f.errors)
-    # the order the model happens to pick is replay-confirmed, never believed
-    # over the native order: `s == 31` is natively false, so it is not sat
-    check symexFind(x8s, tLabel("hit")).status == sxSat
+  test "insertion order is exact (PRC-42h item 1)":
+    # a local OrderedTable's keys are visited as inserted: 3 then 1 reads 31
+    unsat(x8); sat(x8s)
+    let r = symexFind(x8, tLabel("hit"))
+    check r.status == sxUnsat
+    check "feTableIterOrder" notin show(r.errors)

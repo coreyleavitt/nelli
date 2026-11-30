@@ -5915,12 +5915,26 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         tabSize: ite(nan or not wasPresent, recv.tabSize + mkInt(1),
                      recv.tabSize),
         tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
-    SymVal(kind: svTable,
+    var ordered = SymVal(kind: svTable,
       tabDataRaw: newData,
       tabDataMore: newMore,
       tabPresentRaw: newPresent,
       tabSize: ite(wasPresent, recv.tabSize, recv.tabSize + mkInt(1)),
       tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
+    if tabOrderKnown(recv):
+      # RFC-0016 PRC-42h. A new key is appended (its stamp is the counter,
+      # the counter advances); a present key keeps its position (stamp and
+      # counter unchanged), as Nim's `[]=` overwrites the value in place.
+      let oldStamp = wrap[Z3Int](ctx,
+        checkedSelect(ctx, recv.tabOrdStamp.raw, k.raw))
+      ordered.tabOrdKnown = true
+      ordered.tabOrdStamp = wrap[Z3AnyAst](ctx, checkedStore(ctx,
+        recv.tabOrdStamp.raw, k.raw,
+        ite(wasPresent, oldStamp, recv.tabOrdNext).raw))
+      ordered.tabOrdNext = ite(wasPresent, recv.tabOrdNext,
+                              recv.tabOrdNext + mkInt(1))
+      ordered.tabOrdFor = newPresent
+    ordered
   of iekTableDel:
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svTable, "`t.del(k)`"): return recv
@@ -5950,12 +5964,21 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         tabSize: ite(wasPresent and not nan, recv.tabSize - mkInt(1),
                      recv.tabSize),
         tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
-    SymVal(kind: svTable,
+    var ordered = SymVal(kind: svTable,
       tabDataRaw: recv.tabDataRaw,
       tabDataMore: recv.tabDataMore,   ## RFC-0005 S8at
       tabPresentRaw: newPresent,
       tabSize: ite(wasPresent, recv.tabSize - mkInt(1), recv.tabSize),
       tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
+    if tabOrderKnown(recv):
+      # RFC-0016 PRC-42h. The key leaves the order; a later insert of it is
+      # a new key and goes to the end (a stale stamp is never read: it is
+      # not present, and an insert overwrites it with the counter).
+      ordered.tabOrdKnown = true
+      ordered.tabOrdStamp = recv.tabOrdStamp
+      ordered.tabOrdNext = recv.tabOrdNext
+      ordered.tabOrdFor = newPresent
+    ordered
   of iekSetIncl:
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svSet, "`s.incl(x)`"): return recv

@@ -2507,7 +2507,11 @@ const renderAsChoicesVersion* = "12"
 ##   guarded by `index < len` (the closure's raises and exit facts hold only there); a length past the bound is the tainted fork `beBudgetExhaustedUnmodelled`, pruned where the path's
 ##   query shows no such length. `foldl` over a parameter seq no longer declines `lent/unlisted` (`nnkPragmaExpr`, the `a {.inject.}` of its body, is a listed node kind). Verdicts
 ##   change: those shapes, `sxUnknown` (`ceUnsupportedHof`, `feUnsupportedOp`) before. No key bytes change.
-const symexWalkerVersion* = "620"
+## - RFC-0016 PRC-42h (620->621, renumbered from 637 at landing): a local `OrderedTable`'s insertion order is modelled (item 1). An `svTable` of that flavor carries a stamp array (key -> the counter it was last inserted at) and the next counter
+##   (`tabOrdKnown`/`tabOrdStamp`/`tabOrdNext`/`tabOrdFor`; `emptyTable`, `[]=`, `del`, and a join of equal orders carry it, every other site leaves it unknown and the order is believed only while it was written for the
+##   value's own presence array, `tabOrderKnown`), and a `for` over such a table visits the keys in stamp order, exact, with no `feTableIterOrder`. A parameter table, a leaf rebuild, a call result and a join of two
+##   different orders keep the free, replay-gated order. Verdicts change: an order-dependent verdict over a local OrderedTable, `sxUnknown` or replay-only before. No key bytes change.
+const symexWalkerVersion* = "621"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

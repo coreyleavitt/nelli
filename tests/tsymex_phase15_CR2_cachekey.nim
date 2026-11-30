@@ -1816,7 +1816,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-52g (638->639, renumbered from 662 at landing): a capturing lambda passed for a `var`-returning proc formal specialises the callee, which reaches the captures by the caller's names.
     ## RFC-0016 INT-27b (639->640, renumbered from 663 at landing): a panics replay child also classifies a Defect from `onUnhandledException`'s report, so a SUT that
     ## displaces `unhandledExceptionHook` can be `rsConfirmed`. No key bytes change.
-    check symexWalkerVersion == "640"
+    ## RFC-0016 HRV-13b (640->641, renumbered from 645 at landing): a raised message the walk does not hold is a
+    ## free string (`feExnMsgUnheld`), not `""`; `e.msg` of a handler's `as e`
+    ## is the in-flight message. Key bytes unchanged.
+    check symexWalkerVersion == "641"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

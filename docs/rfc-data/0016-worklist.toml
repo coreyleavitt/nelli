@@ -3597,13 +3597,25 @@ aliases = ["HRV-12", "HRV-22", "HRV-28", "HRV-60", "HRV-84", "HRV-103", "HRV-104
 id = "HRV-13b"
 table = "5.9"
 title = "Concolic G1b symbolicates only `ckInteger` and `ckBoolean` draws and binds only scalar top-level params (`ckFloat`, `ckBytes`, `ckString` draws, and a compound param, concretize); a symbolic `newException` message is not rendered; a handler reading a message the walk does not hold reads `\"\"`"
-state = "open"
-note = ""
+state = "closed"
+note = "closed at walker 641 (renumbered from 645 at landing), parts 7 and 8; parts 1 to 6 moved to HRV-13c. Part 7: an unheld exception message read by `getCurrentExceptionMsg()` is a free string (`feExnMsgUnheld`, replay-gated), no longer `\"\"` (it was a trusted false sat for `== \"\"` and a trusted false unsat for `!= \"\"`). Part 8: `e.msg` of a handler `as e` reads the same message when `e` is used only to read `msg` in a body with no nested try or routine. Parts 1 to 6 are open (HRV-13c): concolic float/string/bytes draws, compound params, flip models, and a symbolic `newException` message rendered at solve time."
 source = "HRV-13"
 home = "W5"
 evidence = "`runConcolicCollectImpl` (`runtime.nim`, Step 2: the `ckFloat, ckBytes, ckString` arm counts `unsupportedDrawKinds`; the bind step concretizes any param whose draw is not an int or a bool). `walk_state.nim` `currentInFlightMsg`, read as `.get(\"\")` by `getCurrentExceptionMsg` (`runtime_exceptions.nim:33`). Named parts: (1) `ckFloat` draw: a Z3 FP var constrained by the node's min, max and NaN/inf flags, bound to a float param; (2) `ckString` draw: a Z3 string var over the node's alphabet and length bounds (byte range, ADR-0006); (3) `ckBytes` draw: a `seq[byte]` var, length bounded; (4) a compound top-level param (tuple, object, seq) bound from several draws; (5) each kind's flip model back into a `ChoiceNode` (`runConcolicFlip`'s clamp), without which a symbolicated draw cannot be flipped; (6) a symbolic message: carry the `Z3String` on the `ExnRecord` through `escaped`, `pendingRaise` and `caught`, and render it from the model at `solveTargetHit`; (7) an unknown in-flight message must be a fresh string (or a decline), not `\"\"`, which a handler comparing it to `\"\"` reads as true; (8) `e.msg` on a handler's bound exception is `sxUnknown`, only `getCurrentExceptionMsg()` is modelled."
 cells = []
-pins = ["tsymex_0016_hrv13_api"]
+pins = ["tsymex_0016_hrv13_api", "tsymex_0016_hrv13b_excmsg"]
+
+[[row]]
+id = "HRV-13c"
+table = "5.9"
+title = "Concolic G1b symbolicates only `ckInteger` and `ckBoolean` draws and binds only scalar top-level params (`ckFloat`, `ckBytes`, `ckString` draws, and a compound param, concretize); a symbolic `newException` message is not rendered"
+state = "open"
+note = "split from HRV-13b (walker 641). Parts 1 to 5 (HRV-84) and part 6 are not started: (1) `ckFloat` draw as a Z3 FP var; (2) `ckString` draw as a Z3 string var; (3) `ckBytes` draw as a `seq[byte]` var; (4) a compound top-level param bound from several draws; (5) each kind's flip model back into a `ChoiceNode`; (6) a symbolic `newException` message carried as a `Z3String` on the `ExnRecord` and rendered from the model at `solveTargetHit`. Until part 6 a symbolic message is a free string at the handler (`feExnMsgUnheld`, replay-gated), pinned in `tsymex_0016_hrv13b_excmsg`."
+source = "HRV-13b"
+home = "W5"
+evidence = "`runConcolicCollectImpl` (`runtime.nim`, Step 2: the `ckFloat, ckBytes, ckString` arm counts `unsupportedDrawKinds`); `foldRaiseMsg` (`lower_expr.nim`) and `lowerExnArm` (`runtime_exceptions.nim`)."
+cells = []
+pins = ["tsymex_0016_hrv13b_excmsg"]
 
 [[row]]
 id = "HRV-24"

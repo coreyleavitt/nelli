@@ -687,6 +687,17 @@ type
                           ## `classOf` is `dcFreshSymbol`: the candidate is
                           ## replayed (S10), and a refuted one is `sxUnknown`
                           ## -- the order-dependent program declines. sevError.
+    feExnMsgUnheld        ## RFC-0016 HRV-13b. `getCurrentExceptionMsg()` (or
+                          ## `e.msg` of a handler's `as e`) read where the
+                          ## walk does not hold the raised message (a global,
+                          ## a symbolic or computed string, a defect): the
+                          ## read is a FREE string, one per in-flight
+                          ## exception, never `""`. Every real message is one
+                          ## of the models, so an `sxUnsat` holds natively;
+                          ## no witness leaf drives it, so a candidate that
+                          ## depends on it is replayed (S10) and a refuted
+                          ## one is `sxUnknown`. `classOf` is `dcFreshSymbol`.
+                          ## sevError.
     seRecursiveValueDepth ## RFC-0005 S8bc (item 3). A value object that
                           ## recurs through a seq (`type T = object; kids:
                           ## seq[T]`) is unrolled to a bounded depth
@@ -1210,6 +1221,8 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # A free enumeration of the present keys: every real iteration order is
     # a model, nothing is forked away or dropped, and a candidate is
     # replay-gated (see the enum member).
+    feExnMsgUnheld: (class: dcFreshSymbol, severity: sevError),
+    # A free string for an unheld message: replay-gated (see the enum member).
     seRecursiveValueDepth: (class: dcNoAnswer, severity: sevError),
     # A scoped decline, as `seNestedSeqUnsupported` (the read of a seq
     # past the depth bound is not modelled; see the enum member).

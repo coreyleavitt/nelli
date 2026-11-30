@@ -79,6 +79,7 @@ const expected: seq[(SymexErrorKind, DegradeClass, SymexErrorSeverity)] = @[
     (feLocalPragma, dcSubstituted, sevError),
     (feEvalOrderUnmodelled, dcNoAnswer, sevError),
     (feTableIterOrder, dcFreshSymbol, sevError),
+    (feExnMsgUnheld, dcFreshSymbol, sevError),
     (seRecursiveValueDepth, dcNoAnswer, sevError),
     (feGlobalRouteUnproved, dcSubstituted, sevError),
     (feCheckOption, dcSubstituted, sevError),

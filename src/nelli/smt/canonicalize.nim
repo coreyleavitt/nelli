@@ -2552,7 +2552,10 @@ const renderAsChoicesVersion* = "12"
 ##   index of the returned path reads is bound at the call (`closureIndexCaptures`). Verdicts change: those shapes, `sxUnknown` `feUnsupportedOp` /
 ##   `ceCaptureByRefUnmodelled` before. Key bytes change only for the callees now specialised (their `#procarg:` key and `cap=[...]`).
 ## - RFC-0016 INT-27b (639->640, renumbered from 663 at landing): under `--panics:on` a replay child also observes a Defect through `onUnhandledException` (`replayPanicReport`), which Nim calls after `unhandledExceptionHook` on the panic path, so a SUT that writes `unhandledExceptionHook` while it runs no longer displaces the replay's classification: its Defect claim is classified by the name the report ends with (`unhandledReportName`, `replayReachedByName`) and can be `rsConfirmed`. Replay status changes on panics builds only (a stored claim from 638 would keep `rsUnconfirmed`); no key bytes change.
-const symexWalkerVersion* = "640"
+## - RFC-0016 HRV-13b (640->641, renumbered from 645 at landing): `getCurrentExceptionMsg()` where the walk does not hold the raised
+##   message reads a free string (`feExnMsgUnheld`, `dcFreshSymbol`), no longer `""`; `e.msg` of a
+##   handler's `as e` reads the same message. No key bytes change.
+const symexWalkerVersion* = "641"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

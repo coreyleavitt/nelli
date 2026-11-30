@@ -1264,6 +1264,13 @@ type
                                    ## `finally` never runs: the flag is set
                                    ## while the for-body runs, and the
                                    ## `finally` is `if not flag`.
+    handlerBinds*: seq[NimNode]
+                                   ## RFC-0016 HRV-21. LEXICAL stack, one entry
+                                   ## per `except` handler whose body is being
+                                   ## parsed (innermost last): the symbol its
+                                   ## `as e` binds, nil for a handler with none.
+                                   ## `raise e` of the innermost one is the bare
+                                   ## re-raise of the exception it caught.
     caseNarrow*: seq[tuple[subjectRepr: string, tags: seq[int]]]
                                    ## Round-6 A3 (ADR-0029). LEXICAL stack of
                                    ## `case`-branch tag-set narrowings, pushed
@@ -2505,6 +2512,49 @@ proc canonicalExnTypeSym(typeNode: NimNode): NimNode =
     hopped = true
   if hopped: cur else: typeNode
 
+proc assignedAfterInit(n, sym: NimNode): bool =
+  ## RFC-0016 HRV-21. `sym` is written after its definition somewhere in `n`,
+  ## or may be: assigned, handed to a call (a `var` argument is a plain symbol
+  ## in the typed AST of a routine's body, with no `HiddenAddr` before the
+  ## transform, so any call handed the symbol may rewrite it: `swap(e, f)`),
+  ## taken by address or cast. A write through the ref (`e.msg = ...`) is not
+  ## one: it leaves the dynamic type where it was.
+  proc isSym(x: NimNode): bool =
+    var u = x
+    while u.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar} and
+          u.len > 0:
+      u = u[u.len - 1]
+    u.kind == nnkSym and u == sym
+  if n.kind in {nnkAsgn, nnkFastAsgn}:
+    if isSym(n[0]): return true
+  elif n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
+                  nnkHiddenCallConv}:
+    for i in 1 ..< n.len:
+      if isSym(n[i]): return true
+  elif n.kind in {nnkAddr, nnkHiddenAddr, nnkCast}:
+    for c in n:
+      if isSym(c): return true
+  for c in n:
+    if assignedAfterInit(c, sym): return true
+
+proc neverReassignedLocal(sym: NimNode): bool =
+  ## RFC-0016 HRV-21. A `var` local of a routine whose body never writes it
+  ## again (and passes to no call), so its initializer's type is its dynamic
+  ## type throughout. A `let` (an `except ... as e` binding too) is one.
+  if sym.symKind == nskLet: return true     # an immutable binding
+  try:
+    let o = sym.owner
+    if o.kind != nnkSym or
+       o.symKind notin {nskProc, nskFunc, nskMethod, nskIterator, nskConverter}:
+      return false
+    let body = o.getImpl
+    if body.kind notin {nnkProcDef, nnkFuncDef, nnkMethodDef, nnkIteratorDef,
+                        nnkConverterDef} or body.len < 7:
+      return false
+    return not assignedAfterInit(body[6], sym)
+  except CatchableError:
+    return false
+
 proc collectUserExnAncestors(typeSym: NimNode, ctx: ParseCtx) =
   ## Phase 15 E4a. Walk `typeSym`'s inheritance chain via `getImpl`, recording
   ## each `child -> direct-parent` link into `ctx.userExnHierarchy`, until the
@@ -2634,8 +2684,10 @@ proc typeIdOf*(sym: NimNode; ctx: ParseCtx = nil): Option[string] =
         if ctx != nil: collectUserExnAncestors(canon, ctx)
         return some(canon.strVal)
       if canon.kind == nnkSym and not viaValue and
-         canon.symKind == nskLet:
-        # A value: exact only for `let e = newException(T, ...)`.
+         (canon.symKind == nskLet or
+          canon.symKind == nskVar and neverReassignedLocal(canon)):
+        # A value: exact only for `let e = newException(T, ...)`, or a `var`
+        # local of a routine that never writes it again (HRV-21).
         viaValue = true
         let impl =
           try: canon.getImpl
@@ -30544,7 +30596,15 @@ proc parseStmtInner(n: NimNode,
       var oc = n[0]
       while oc.kind in {nnkStmtListExpr, nnkStmtList} and oc.len > 0:
         oc = oc[oc.len - 1]
-      if oc.kind == nnkObjConstr:
+      var bareEq = oc
+      while bareEq.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar} and
+            bareEq.len > 0:
+        bareEq = bareEq[bareEq.len - 1]
+      if bareEq.kind == nnkSym and ctx.procScoped.handlerBinds.len > 0 and
+         ctx.procScoped.handlerBinds[^1] != nil and
+         bareEq == ctx.procScoped.handlerBinds[^1]:
+        mkReraise()
+      elif oc.kind == nnkObjConstr:
         var tn = oc[0]
         while tn.kind in {nnkPar, nnkRefTy, nnkPtrTy} and tn.len > 0:
           tn = tn[0]
@@ -30582,7 +30642,17 @@ proc parseStmtInner(n: NimNode,
           let hid = typeIdOf(arm[j], ctx)
           if hid.isNone: unnamedHandler = true
           else: typeIds.add hid.get
+        # RFC-0016 HRV-21: `raise e` of this handler's own `as e` is the bare
+        # re-raise of what it caught (`handlerBinds`).
+        var bound: NimNode = nil
+        if arm.len == 2 and arm[0].kind == nnkInfix and arm[0].len == 3 and
+           arm[0][2].kind == nnkSym and
+           arm[0][2].symKind in {nskLet, nskVar} and
+           neverReassignedLocal(arm[0][2]):
+          bound = arm[0][2]
+        ctx.procScoped.handlerBinds.add bound
         var hbody = parseStmt(arm[arm.len - 1], ctx)
+        discard ctx.procScoped.handlerBinds.pop()
         # RFC-0016 SND-18: a closure iterator is not on the stack while the
         # for-body runs, so a for-body raise never reaches its `except`
         # around a `yield`: with the flag up the handler re-raises instead.

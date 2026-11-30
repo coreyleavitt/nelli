@@ -2478,7 +2478,10 @@ const renderAsChoicesVersion* = "12"
 ##   (`VariantAxisSym.active`, nil: the discriminator's own arm; `multiAxisActiveTracked`): a tag-only write leaves it where it was, a field write makes the field's arm the
 ##   active one, and a read through another member is `ubInactiveVariantField` (the single `case` model of PRC-53b), the other part untouched. A value whose member is not its
 ##   discriminator's that goes to a ref cell, a part set apart from the value or a callee's result declines (`feUncheckedDiscBytes`, `divergedActive`). No key bytes change.
-const symexWalkerVersion* = "611"
+## - RFC-0016 HRV-21 (611->627): `raise e` is exact for a `var` local initialised by `newException(T, ..)` and never written again in its routine (raises `T`), and for the `as e`
+##   binding of the innermost enclosing `except` handler (the bare re-raise of what it caught, so its dynamic type). A reassigned `var`, one taken by address and a binding of an
+##   outer handler raised from a nested one stay `eeUnknownExnType`. No key bytes change.
+const symexWalkerVersion* = "627"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

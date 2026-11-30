@@ -38,12 +38,9 @@ template hits(call: untyped): untyped =
     symexCaptureEnd()
 
 template declined(fn: typed; lbl: static string) =
-  block decl:
+  block:
     let r = symexFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
-    if r.status != sxUnknown:
-      echo "DECIDED ", astToStr(fn), " ", lbl, " ", r.status
-      break decl
     check r.status == sxUnknown
     check r.errors.named(feUnsupportedOp)
     check "memory" in show(r.errors)
@@ -112,7 +109,7 @@ proc wp() = gp[][0] = 99
 proc wt() = gt["a"] = 99
 proc wtv(t: var Table[string, int]) = t["a"] = 99
 
-# ---- Non-scalar elements: declined wherever the body may write -----------------
+# ---- Non-scalar elements through `pairs`: a copy (PRC-05d) -----------------
 
 proc oPairs(n: int) =
   guardN()
@@ -203,8 +200,11 @@ proc tmDirect(t0: Table[string, int]) =
 suite "S8cn: what Nim copies on every setting stays decided":
   test "a Table's pairs":
     decidedT(tpDirect, "tp_live", sxSat); decidedT(tpDirect, "tp_dead", sxUnsat)
-  test "non-scalar elements decline":
-    declined(oPairs, "op_new"); declined(oPairs, "op_old")
+  test "non-scalar elements through `pairs` are a copy":
+    # RFC-0016 PRC-05d (walker 620): only the body's own names reach `s`, so
+    # the copy `pairs` makes under orc and arc (the verified builds) is the
+    # walk's: the body's write is not seen through `x`.
+    decided(oPairs, "op_new", sxUnsat); decided(oPairs, "op_old", sxSat)
 
 suite "S8cn: mitems and mpairs":
   test "the write is seen":

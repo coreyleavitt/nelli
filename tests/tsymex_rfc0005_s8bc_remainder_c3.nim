@@ -115,12 +115,13 @@ suite "S8bc (6): Table iteration":
     # modelled (an `AssertionDefect`), where S8bc declined the path. The
     # label is reached only without a length change, at `a == 0`.
     # RFC-0005 S8cn: a `keys` variable holds the slot's memory while the body
-    # writes the Table, so the loop declines first (`lentLoopDecline`).
+    # writes the Table, so the loop declined (`lentLoopDecline`).
+    # RFC-0016 PRC-05a (walker 620): a `keys` loop whose body stores into a
+    # Table variable is the slot's location again, so `ti_grow` is back to
+    # S8bl's `sxSat` (PRC-06): reached at `a == 0`, the compiled run.
     let r = symexFind(tiGrow, tLabel("ti_grow"))
     checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == feUnsupportedOp and
-                         "the memory the body may write" in it.msg)
+    check r.status == sxSat
     check reproduces(tiGrow(0), "ti_grow")
 
   test "a float key declines":

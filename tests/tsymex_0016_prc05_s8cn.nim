@@ -278,15 +278,20 @@ suite "PRC-05: S8cn's declines":
     check pinFind(otherKey, tLabel("nl2_same_live")).status == sxSat
 
   test "PRC-05a: a lent loop with a possible write":
-    pinDecline(lentItems, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(lentTabValues, declKey, feUnsupportedOp, needle = "memory")
+    # Moved at walker 620 (PRC-05a): the loop variable is the element's
+    # location, so the write is seen through it (`tsymex_0016_prc05a_lent`
+    # has the rest). The write is read natively: sat.
+    check pinFind(lentItems, tLabel("hit")).status == sxSat
+    check pinFind(lentTabValues, tLabel("hit")).status == sxSat
 
   test "PRC-05b: a let cursor":
     pinDecline(letCursor, declKey, feUnsupportedOp, needle = "memory")
 
   test "PRC-05d: non-scalar pairs and array items":
-    pinDecline(nsPairs, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(nsArrItems, declKey, feUnsupportedOp, needle = "memory")
+    # Moved at walker 620 (PRC-05d): the loop variable is a copy, so the
+    # body's write is not seen through it: unsat.
+    check pinFind(nsPairs, tLabel("hit")).status == sxUnsat
+    check pinFind(nsArrItems, tLabel("hit")).status == sxUnsat
 
   test "PRC-05e: a let over a formal with a ptr write":
     pinDecline(letFormalCall, declKey, feUnsupportedOp)

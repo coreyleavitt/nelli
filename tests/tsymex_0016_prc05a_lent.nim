@@ -325,7 +325,7 @@ proc dPairsCallee(n: int) =
 
 suite "PRC-05a, PRC-05d: a lent loop that writes its container":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 596
+    check parseInt(symexWalkerVersion) >= 620
 
   test "items over a seq: a stored element is read through the variable":
     check pinFind(lDirect, tLabel("hit")).status == sxSat
@@ -381,10 +381,12 @@ suite "PRC-05a, PRC-05d: a lent loop that writes its container":
     pinDecline(dTabDel, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dTabAdd, declKey, feUnsupportedOp, needle = "rehashed")
 
-  test "a local pointer to the seq or an element keeps its decline":
-    # No guard proves the pointer targets the loop's container nor that the
-    # variable is read only after the write: PRC-05a-b.
-    pinDecline(dPtrLocal, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(dElemPtr, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(dPtrLocalOld, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(dElemPtrOld, declKey, feUnsupportedOp, needle = "memory")
+  test "a local pointer to the seq or an element: the write is read through":
+    # `addr s` / `addr s[0]` of a local the routine holds is a modelled
+    # address (S8ch), so the pointer's write lands on the element the loop
+    # variable is. Probed at walker 620: each verdict matches the compiled run
+    # (new value sat, old value unsat).
+    check pinFind(dPtrLocal, tLabel("hit")).status == sxSat
+    check pinFind(dPtrLocalOld, tLabel("hit")).status == sxUnsat
+    check pinFind(dElemPtr, tLabel("hit")).status == sxSat
+    check pinFind(dElemPtrOld, tLabel("hit")).status == sxUnsat

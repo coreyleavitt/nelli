@@ -24579,7 +24579,7 @@ proc tabElementWritesOnly(n, root: NimNode): bool =
     of mayScanLeafKinds, mayScanNoCodeKinds: return true
     of mayScanStructuralKinds - {nnkPragma, nnkCall, nnkCommand, nnkInfix,
                                  nnkPrefix, nnkPostfix} - RoutineNodes: discard
-    else: return false
+    else: return false  # k2: fail-closed: false: the loop declines, a body of an unlisted kind may write the Table
     for c in x:
       if not ok(c): return false
     true

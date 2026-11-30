@@ -575,12 +575,13 @@ pins = ["tsymex_0016_prc05_s8cn"]
 id = "PRC-05a"
 table = "5.2b"
 title = "A `lent` loop (`items` over a seq or openArray, a Table's `values` and `keys`) whose body may write the container: exact model"
-state = "open"
-note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`, `mayWriteRoot`), at head, pinned `lentItems` and `lentTabValues` in `tsymex_0016_prc05_s8cn` and by `tsymex_rfc0005_s8cn_lent*` (each also run natively). Natively the loop variable is the slot's memory on every setting, so a write in the body (by name, a `var` actual, a callee, a pointer, a global alias) is read through it. Recommended design: bind the loop variable to the element's location (the substitution `mitems` already uses, read-only) instead of a copy, so the write is seen through it; keep the decline for a pointer or a global alias until those cells are modelled."
+state = "closed"
+note = "closed on `wip/w5-prc05a` (walker 620) for a loop over a bare local or global `var` whose body stores only ELEMENTS of the container (`s[k] = v`, a field or element of one, a `var` actual a callee stores elements through): `items` over a seq binds the loop variable to the element location (`c[k]`, what `mitems` does); a Table's `values` is read again after each statement that may write the Table, and `keys` is unchanged by a value store. Native probe (refc, orc, arc): the slot's memory, so the write is read through the variable. A local `addr s` / `addr s[0]` write is a modelled address and agrees with the compiled run. The rest of the shape stays declined, owned by PRC-05q."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "red (walker 604): `lentItems`, `lentTabValues` `feUnsupportedOp` \"memory\"; green (620), each definite verdict `pinFind`ed on c and cpp (`tests/tsymex_0016_prc05a_lent.nim`): `lentItems` and `lentTabValues` `sxSat`; the `tsymex_rfc0005_s8cn_lent*` declines of `iDirect`, `iVarCallee`, `iGlobalName`, `iPtrLocal`, `iElemPtr`, `tvDirect`, `tkDirect` now `sxSat` / `sxUnsat` as the compiled run reads them."
+moves = "a `lent` loop over a local or global seq or Table whose body stores into the container: declined before, decided"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05a_lent"]
 
 [[row]]
 id = "PRC-05b"
@@ -619,12 +620,13 @@ pins = ["tsymex_0016_prc05_cg"]
 id = "PRC-05d"
 table = "5.2b"
 title = "`pairs` over a seq of non-scalars and an array's `items` over non-scalars with a write in the body: exact model"
-state = "open"
-note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`), at head, pinned `nsPairs` and `nsArrItems`. A scalar through `pairs`, an array's `items` and a Table's `pairs` copy on every setting and stay decided. Recommended design: as PRC-05a, the loop variable is the element's location."
+state = "closed"
+note = "closed on `wip/w5-prc05a` (walker 620) for `pairs` (and an array's `items`) over an element that holds memory (a seq, a string) when only the body's own names reach the container: the variable is a copy (deep under orc and arc, the verified builds; D-0016-7 refuses refc, where the payload is shared), so the body's write is not read through it. A scalar or flat record was already decided. A callee reaching the container by name keeps its decline (PRC-05q)."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "red (walker 604): `nsPairs`, `nsArrItems`, `oPairs` `feUnsupportedOp` \"memory\"; green (620), `sxUnsat` for the write seen through the copy and `sxSat` for the old value, on c and cpp (`tests/tsymex_0016_prc05a_lent.nim`, `tsymex_0016_prc05_s8cn`, `tsymex_rfc0005_s8cn_lent_c`)."
+moves = "`pairs` and an array's `items` over a non-scalar element with a write in the body: declined before, decided"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05a_lent"]
 
 [[row]]
 id = "PRC-05e"
@@ -774,14 +776,27 @@ aliases = ["HRV-88"]
 
 
 [[row]]
+id = "PRC-05q"
+table = "5.2b"
+title = "A `lent` loop whose body reaches the container by a global, a formal, a global pointer or a resize: still declined (the remainder of PRC-05a and PRC-05d)"
+state = "open"
+note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`) for: a callee that reaches the seq by name (`dGlobalCallee`, `iGlobalCallee`, `dPairsCallee`), a global pointer (`dGlobalPtr`, `iPtrGlobal`), a `var` formal or openArray the caller may alias (`dFormalCall`, `iFormalCall`, `iOpenArray`), a resize or a whole assignment (`dWhole`, `dGrowCallee`, `dTabWhole`: the variable stays on the old storage), a Table `values` loop whose body removes or adds a key (`dTabDel`, `dTabAdd`: a rehash) and `tvGlobal`, `tvVar`, `tvPtr`. Natively each is read through the variable. Recommended design: model the caller's alias (a formal's actual) and the old storage after a resize, and decline only the rehash."
+source = "PRC-05a, PRC-05d (split 2026-11-29)"
+evidence = "pinned `pinDecline` in `tests/tsymex_0016_prc05a_lent.nim` and `declined` in `tests/tsymex_rfc0005_s8cn_lent*.nim`, c and cpp, at walker 620"
+cells = []
+pins = ["tsymex_0016_prc05a_lent"]
+
+[[row]]
 id = "PRC-06"
 table = "5.2b"
 title = "The `ti_grow` Table `keys` loop that writes the Table, even with no key added: `ti_grow` at `a == 0` is now `sxUnknown`, moved from S8bl's `sxSat`"
-state = "open"
+state = "closed"
 note = ""
 source = "S8cn"
-evidence = "repin accepted at batch 11 intake"
+evidence = "red (walker 604): `feUnsupportedOp` \"the memory the body may write\"; green (620, c and cpp): `sxSat`, S8bl's verdict, with `reproduces(tiGrow(0))` (`tests/tsymex_rfc0005_s8bc_remainder_c3.nim`)"
+moves = "`ti_grow`, a `keys` loop that stores into its Table: `sxUnknown` to `sxSat`, S8bl's verdict restored by PRC-05a"
 cells = []
+pins = ["tsymex_rfc0005_s8bc_remainder_c3"]
 
 [[row]]
 id = "PRC-07"

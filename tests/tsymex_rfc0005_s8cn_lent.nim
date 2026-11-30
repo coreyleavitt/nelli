@@ -8,7 +8,9 @@
 ## when cursor inference proves it, which turns on the whole routine:
 ## `tsymex_rfc0005_s8cn_lentnative` pins that, on each memory manager. Both are
 ## declined when the body (a callee, a pointer, a global alias included) may
-## write; the exact model is for RFC-0016. The forms Nim copies on every setting
+## write, except where RFC-0016 PRC-05a models the loop variable as the
+## element's location (a body that stores only elements of a local or global
+## seq, a pointer to a local included). The forms Nim copies on every setting
 ## stay decided: scalar elements through `pairs`, an array's `items`, a Table's
 ## `pairs`. Every label runs natively.
 ##
@@ -38,12 +40,9 @@ template hits(call: untyped): untyped =
     symexCaptureEnd()
 
 template declined(fn: typed; lbl: static string, kinds: set[SymexErrorKind]) =
-  block decl:
+  block:
     let r = symexFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
-    if r.status != sxUnknown:
-      echo "DECIDED ", astToStr(fn), " ", lbl, " ", r.status
-      break decl
     check r.status == sxUnknown
     for k in kinds: check r.errors.named(k)
     check "memory" in show(r.errors)
@@ -163,17 +162,24 @@ suite "S8cn: seq `items` with a write in the body":
     nativeSees(iElemPtr, "ie_new", "ie_old")
     nativeSees(iFormalCall, "if_new", "if_old")
     nativeSees(iOpenArray, "oa_new", "oa_old")
+  test "decided: the loop variable is the element's location":
+    # RFC-0016 PRC-05a (walker 620): a write by the body's own names, a `var`
+    # actual a callee stores through, or a pointer to a local, is read through
+    # the variable. Each verdict is the compiled run's (`nativeSees` above).
+    template decided(fn: typed; live, dead: static string) =
+      check symexFind(fn, tLabel(live)).status == sxSat
+      check symexFind(fn, tLabel(dead)).status == sxUnsat
+    decided(iDirect, "id_new", "id_old")
+    decided(iVarCallee, "iv_new", "iv_old")
+    decided(iGlobalName, "in_new", "in_old")
+    decided(iPtrLocal, "ip_new", "ip_old")
+    decided(iElemPtr, "ie_new", "ie_old")
   test "declines":
-    declined(iDirect, "id_new", {feUnsupportedOp}); declined(iDirect, "id_old", {feUnsupportedOp})
-    declined(iVarCallee, "iv_new", {feUnsupportedOp}); declined(iVarCallee, "iv_old", {feUnsupportedOp})
-    declined(iGlobalName, "in_new", {feUnsupportedOp}); declined(iGlobalName, "in_old", {feUnsupportedOp})
     declined(iGlobalCallee, "ig_new", {feUnsupportedOp}); declined(iGlobalCallee, "ig_old", {feUnsupportedOp})
-    declined(iPtrLocal, "ip_new", {feUnsupportedOp}); declined(iPtrLocal, "ip_old", {feUnsupportedOp})
     # RFC-0016 S8ch: `addr gs` is modelled (`gs`'s address cell), so only the
     # `for` decline is left; natively `ipg_new` is reached and `ipg_old` not
     # (`nativeSees` above).
     declined(iPtrGlobal, "ipg_new", {feUnsupportedOp}); declined(iPtrGlobal, "ipg_old", {feUnsupportedOp})
-    declined(iElemPtr, "ie_new", {feUnsupportedOp}); declined(iElemPtr, "ie_old", {feUnsupportedOp})
     declined(iFormalCall, "if_new", {feUnsupportedOp}); declined(iFormalCall, "if_old", {feUnsupportedOp})
     declined(iOpenArray, "oa_new", {feUnsupportedOp}); declined(iOpenArray, "oa_old", {feUnsupportedOp})
   test "a target in the body of a declined call declines":

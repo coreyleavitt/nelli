@@ -752,7 +752,7 @@ proc isSubstrApp(ctx: Z3Context; t: RawZ3Ast): bool =
                                                      Z3_to_app(ctx.raw, probe.raw)))
   Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app)) == pk
 
-proc isStringConst(ctx: Z3Context; t: RawZ3Ast): bool =
+proc isStringConst*(ctx: Z3Context; t: RawZ3Ast): bool =
   ## RFC-0016 W-41g. `t` is an uninterpreted constant (a string parameter or
   ## a fresh string leaf): an application of no arguments whose declaration
   ## is uninterpreted. A literal is an interpreted application.

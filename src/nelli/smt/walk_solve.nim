@@ -4270,6 +4270,12 @@ when defined(symexQueryStats):
     ## and were searched on without Z3's cheap equality search
     ## (`ownContextCheck`). Never reset by the engine.
 
+proc plainSeqBounded*(ctx: Z3Context; roots: openArray[Z3Bool]): bool =
+  ## RFC-0016 W-41h. Whether `checkExact`'s uncapped (`plain`) check runs
+  ## under `seqQueryRLimit`: the query mentions a sequence sort
+  ## (`queryShape`).
+  queryShape(ctx, roots).seqMention
+
 proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
                       rlimit: uint; seqTheory = true): Z3Solver =
   ## RFC-0005 S8bm. `querySolver`'s solver for `roots`, in a fresh Z3
@@ -5546,6 +5552,78 @@ proc probeAssignments*(lens: seq[seq[int]]; alphabet: seq[char]):
         if next.len < probeCandidates: next.add a & w
     result = next
 
+proc foldLiteralStrings*(ctx: Z3Context; roots: seq[Z3Bool]): seq[Z3Bool] =
+  ## RFC-0016 W-41h. `roots` with each string constant a root pins to a
+  ## literal (`s == "..."`, at the top or under an `and`) read as that
+  ## literal in the other roots, where that turns a string equality into a
+  ## concatenation of renderings against a literal that `catLitCmp` reads
+  ## as a formula over the values: `fmt"{x}:{y}" == s and s == "12:-5"`
+  ## asks what `fmt"{x}:{y}" == "12:-5"` does. The walker compares `s`
+  ## before the path pins it, so the lowering saw two symbolic strings.
+  ## Exact: the pins are roots, so substituting them changes no model, and
+  ## each is asserted again as it was (the model still binds `s`). Only a
+  ## comparison `catLitCmp` reads is rewritten; with none, `roots` is
+  ## returned as it came, so no other query is perturbed.
+  ensureByteDomainKinds()
+  let bk = byteDomainKinds
+  var froms, tos: seq[RawZ3Ast]
+  var pins: seq[Z3Bool]
+  var pinned: HashSet[int]
+  var stack: seq[Z3AnyAst]
+  for r in roots: stack.add toAnyAst(r)
+  while stack.len > 0:
+    let t = stack.pop()
+    if getAstKind(t) != akApp: continue
+    let (decl, args) = unpackApp(t)
+    let dk = ord(Z3_get_decl_kind(ctx.raw, decl))
+    if dk == bk.andK:
+      for a in args: stack.add a
+    elif dk == bk.eq and args.len == 2:
+      for (c, l) in [(args[0], args[1]), (args[1], args[0])]:
+        if Z3_is_string(ctx.raw, l.raw) and isStringConst(ctx, c.raw) and
+           astId(ctx, c.raw) notin pinned:
+          pinned.incl astId(ctx, c.raw)
+          froms.add c.raw
+          tos.add l.raw
+          pins.add wrap[Z3Bool](ctx, t.raw)
+          break
+  if froms.len == 0: return roots
+  # `held` owns each substituted root (CRH-07: a `Z3_substitute` result has
+  # no reference until it is wrapped).
+  var held = newSeq[Z3Bool](roots.len)
+  for i, r in roots:
+    held[i] = wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw, r.raw,
+      cuint(froms.len), cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+  var eqFroms, eqTos: seq[RawZ3Ast]
+  var formulas: seq[Z3Bool]
+  var seen: HashSet[int]
+  for h in held: stack.add toAnyAst(h)
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t.raw)
+    if id in seen: continue
+    seen.incl id
+    chargeWalkerTerms(1)
+    if getAstKind(t) != akApp: continue
+    let (decl, args) = unpackApp(t)
+    if ord(Z3_get_decl_kind(ctx.raw, decl)) == bk.eq and args.len == 2 and
+       (Z3_is_string(ctx.raw, args[0].raw) or Z3_is_string(ctx.raw, args[1].raw)):
+      let f = catLitCmp(wrap[Z3String](ctx, args[0].raw),
+                        wrap[Z3String](ctx, args[1].raw), bEq)
+      if f.isSome:
+        formulas.add f.get
+        eqFroms.add t.raw
+        eqTos.add f.get.raw
+        continue
+    for a in args: stack.add a
+  if eqFroms.len == 0: return roots
+  for h in held:
+    result.add wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw, h.raw,
+      cuint(eqFroms.len), cast[ptr UncheckedArray[RawZ3Ast]](eqFroms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](eqTos[0].addr)))
+  result.add pins
+
 proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
                 settings: SymexSettings; rlimit: uint):
                 tuple[status: Z3Status, s: Z3Solver, m: Z3Model,
@@ -5693,8 +5771,11 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
   # (`seqLenBoundFacts`), theorems too.
   # RFC-0016 INT-59: a query a float interval refutes (`fpIntervalRefutes`)
   # is asked as `false`: the same UNSAT, with no bit-blast.
+  # RFC-0016 W-41h: and with each string a root pins to a literal read as
+  # that literal where `catLitCmp` then reads a comparison
+  # (`foldLiteralStrings`; the same models).
   let query = if fpIntervalRefutes(ctx, query): @[mkBool(ctx, false)]
-              else: @query
+              else: foldLiteralStrings(ctx, @query)
   var rootsIn = mergeMemberships(ctx, @query & divRangeFacts(ctx, query) &
     bvOffsetLinks(ctx, query) & bvIntInverseFacts(ctx, query) &
     bitSetCardFacts(ctx, query) & seqLenBoundFacts(ctx, query))
@@ -5803,8 +5884,12 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
           let sPin = ownContextSolver(ctx, rootsIn & pins, pre)
           if counted("bvIntFormPinned", ownContextCheck(sPin)) == zsSat:
             return (zsSat, sPin, translate(sPin.model(), ctx), "")
-  template plain(): untyped =
-    let s = ownContextSolver(ctx, rootsIn, rlimit)
+  template plain(seqBound: bool): untyped =
+    # RFC-0016 W-41h: `seqBound` runs it under `seqQueryRLimit` too, when
+    # that is the smaller bound (`plainSeqBounded`).
+    let sqP = settings.budget.seqQueryRLimit
+    let bySeq = seqBound and sqP != 0 and (rlimit == 0 or sqP < rlimit)
+    let s = ownContextSolver(ctx, rootsIn, (if bySeq: sqP else: rlimit))
     let r = counted("plain", ownContextCheck(s))
     when defined(symexTestInjectWalkerFault):
       injectShapeFault("solver")   # RFC-0005 S8ce: the solver live
@@ -5813,12 +5898,22 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
                undefReason(s, qto) &
                  (if cardBounded: " (the query counts a builtin set's " &
                     "members, so it ran under seqQueryRLimit = " &
-                    $settings.budget.seqQueryRLimit & ")" else: "")
+                    $settings.budget.seqQueryRLimit & ")"
+                  elif bySeq: " (the query mentions a string / seq, so it " &
+                    "ran under seqQueryRLimit = " & $sqP & ")"
+                  else: "")
              else: ""))
   let cap = settings.budget.maxSeqLen
-  if cap <= 0: plain()
+  if cap <= 0: plain(false)
   let (caps, lastIndex, byteEqs, lens) = seqLenCaps(ctx, rootsIn, cap)
-  if caps.len == 0: plain()
+  # RFC-0016 W-41h (LIVENESS). A query that mentions a string / seq but has
+  # no leaf to cap (each one equated to a literal, S8cd, or none at all:
+  # `fmt"{x}:{y}" == fmt"{y}:{x}"`) is searched by the sequence solver as
+  # any other, at its 40-55k units/s, so it runs under `seqQueryRLimit` as
+  # the capped steps do. Under `queryRLimit` alone (250M, lowered to the
+  # walk's 1G over `seqSearchUnitWeight`: 62.5M) one such check outran the
+  # 900 s bound: `fmt"{x}:{y}" == s and s == "1234567890:-5"`.
+  if caps.len == 0: plain(plainSeqBounded(ctx, rootsIn))
   # Every step below decides the query with each byte equality in its
   # character form (`seqLenCaps`): the same predicate, so the same models.
   var roots = newSeq[Z3Bool](rootsIn.len)

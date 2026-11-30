@@ -753,6 +753,19 @@ proc tabKeyNaN*(k: SymVal; keyTy: IRType): Option[Z3Bool] =
   ## found, `t[NaN] = v` adds an entry no lookup reaches (the size grows,
   ## nothing is stored), and `t.del(NaN)` removes nothing. `none` for every
   ## other key type.
+  ## RFC-0016 HRV-81e: a record `HashSet` element is a NaN when any float
+  ## leaf is: system's `==` on a tuple or object is the conjunction of its
+  ## fields' `==`, false for a NaN field, so such a member is never found
+  ## either (native: `incl((1, NaN))` twice gives `len == 2`).
+  if keyTy.kind == itTuple:
+    if k.kind != svTuple or k.fields.len != keyTy.fields.len:
+      return none(Z3Bool)
+    var acc = none(Z3Bool)
+    for i, f in keyTy.fields:
+      let leaf = tabKeyNaN(k.fields[i], f)
+      if leaf.isSome:
+        acc = some(if acc.isSome: acc.get or leaf.get else: leaf.get)
+    return acc
   case keyTy.kind
   of itFloat64: (if k.kind == svFloat64: some(isNaN(k.fp64)) else: none(Z3Bool))
   of itFloat32: (if k.kind == svFloat32: some(isNaN(k.fp32)) else: none(Z3Bool))
@@ -778,10 +791,50 @@ proc tabKeyTerm*(k: SymVal; keyTy: IRType): Option[Z3AnyAst] =
   noteSetKey(c.get)
   some(toAnyAst(c.get))
 
+proc setLeafCell*(v: SymVal; ty: IRType): Option[Z3BitVec[64]] =
+  ## RFC-0016 HRV-81e. The 64-bit cell of one leaf of a record `HashSet`
+  ## element: a float's `floatKeyCell` (`-0.0` folded onto `0.0`, as
+  ## `hash(x + 0.0)` and `==` make them one), an int's `cellOf`. A literal
+  ## field lowered at 64 bits (no prototype reaches a tuple constructor's
+  ## fields) is narrowed to the leaf's width first.
+  if ty.kind in {itFloat32, itFloat64}: return floatKeyCell(v, ty)
+  result = cellOf(v, ty)
+  if result.isSome or ty.kind != itInt: return
+  let w = if v.kind == svInt: svIntToBV(v, svBV64) else: v
+  if w.kind in {svBV8, svBV16, svBV32, svBV64}:
+    result = cellOf(normSlot(w, ty), ty)
+
+proc setRecordKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
+  ## RFC-0016 HRV-81e. The key a record `HashSet` element is held at: its
+  ## leaves' cells concatenated, leaf 0 in the high bits (`setKeyWidth`
+  ## bits). Two elements have one key iff every leaf's cell is equal, which
+  ## is system's structural `==` with each float leaf's `-0.0` fold; a NaN
+  ## leaf is never found (`tabKeyNaN`). Recorded among the run's key terms
+  ## (`noteSetKey` for a one-leaf record, `noteSetAggKey` otherwise).
+  if v.kind != svTuple or v.fields.len != elemTy.fields.len:
+    return none(Z3AnyAst)
+  let ctx = requireCurrentContext()
+  var acc: Z3AnyAst
+  for i, f in elemTy.fields:
+    let c = setLeafCell(v.fields[i], f)
+    if c.isNone: return none(Z3AnyAst)
+    acc = if i == 0: toAnyAst(c.get)
+          else: wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_concat(ctx.raw,
+                  acc.raw, c.get.raw))
+  if elemTy.fields.len == 1:
+    noteSetKey(wrap[Z3BitVec[64]](ctx, acc.raw))
+  else:
+    noteSetAggKey(acc)
+  some(acc)
+
 proc setElemTerm*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## RFC-0016 PRC-12. The term a backed `HashSet` holds element `v` at: a
   ## key term as a table's (`tabKeyTerm`: the string itself, or the 64-bit
   ## cell, recorded among the run's key terms).
+  ## RFC-0016 HRV-81e: a record element's concatenated leaves
+  ## (`setRecordKey`).
+  if not isBackedSetElemTy(elemTy): return none(Z3AnyAst)
+  if elemTy.kind == itTuple: return setRecordKey(v, elemTy)
   tabKeyTerm(v, elemTy)
 
 proc tabValTerms*(v: SymVal; valTy: IRType): Option[seq[Z3AnyAst]] =
@@ -6299,8 +6352,8 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       if not isBackedSetElemTy(recv.setElemTy):   # RFC-0005 S8z
         queueDegrade(seUnsupportedSetCharInterop,
           "HashSet membership not modeled — element type " &
-               $recv.setElemTy & " is not an integer, bool, float or string " &
-               "(seUnsupportedSetCharInterop)")   # RFC-0005 S8z: read `.width` of any kind
+               $recv.setElemTy & ": " & setElemDeclineWhy(recv.setElemTy) &
+               " (seUnsupportedSetCharInterop)")   # RFC-0016 HRV-81e   # RFC-0005 S8z: read `.width` of any kind
         var fresh: seq[Z3Bool]
         return allocateSym(tBool(), freshDegradeName("__setContainsDegrade"), fresh)
       # RFC-0005 S8z: the key at the element type's width, into its 64-bit

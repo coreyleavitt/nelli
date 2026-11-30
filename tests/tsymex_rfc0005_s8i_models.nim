@@ -446,7 +446,7 @@ suite "S8i (3c) an array index stays an IndexDefect":
 #
 # Nim (2.2.10): `S8iV(kind: t)` with a runtime `t` sets no arm field, so
 # `a` is zero memory; the walker has no modelled default for a
-# `HashSet[(int, int)]` arm field (no backed cell sort) and declines the
+# `HashSet[seq[int]]` arm field (no backed cell sort) and declines the
 # construction (RFC-0005 S8f). The object is then unmodelled; a later
 # `v.kind = u` must degrade on that decline, not assert inside the walker.
 # (The arm field was a `ref int` until RFC-0005 S8u gave a `ref` its `nil`
@@ -457,7 +457,7 @@ type
   S8iK = enum kA, kB
   S8iV = object
     case kind: S8iK
-    of kA: a: HashSet[(int, int)]
+    of kA: a: HashSet[seq[int]]
     of kB: b: int
   S8iRV = object
     case kind: S8iK

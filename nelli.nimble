@@ -2125,6 +2125,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv81b_rest",
             "tsymex_0016_hrv81c",
             "tsymex_0016_hrv81d_floatset",
+            "tsymex_0016_hrv81e_aggset",
             "tsymex_0016_hrv79_varcapture",
             "tsymex_0016_hrv79b_envcell",
             "tsymex_0016_hrv79c_capture",

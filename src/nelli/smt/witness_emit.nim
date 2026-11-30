@@ -115,6 +115,7 @@ proc stdName(name: string): NimNode =
   of "OrderedTable": bindSym"OrderedTable"               # RFC-0016 PRC-42d
   of "CountTable": bindSym"CountTable"                   # RFC-0016 PRC-42e
   of "readSetIntAs": bindSym"readSetIntAs"             # RFC-0005 S8z
+  of "readSetRecAs": bindSym"readSetRecAs"             # RFC-0016 HRV-81e
   of "readSeqAs": bindSym"readSeqAs"                   # RFC-0005 S8bc
   of "set": bindSym"set"                               # RFC-0005 S8bq
   of "readBitSetAs": bindSym"readBitSetAs"             # RFC-0005 S8bq
@@ -755,6 +756,12 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
        ty.setElemTy.width == 64 and ty.setElemTy.enumName.len == 0:
       let setTy = newTree(nnkBracketExpr, stdName("HashSet"), stdName("int"))
       (setTy, newCall(stdName("readSetInt"), witId, newLit(path)))
+    elif isSetRecordElemTy(ty.setElemTy):   # RFC-0016 HRV-81e
+      let (elemTyNode, _) = emitTyAndReader(ty.setElemTy, path, witId)
+      let setTy = newTree(nnkBracketExpr, stdName("HashSet"), elemTyNode)
+      (setTy, newCall(newTree(nnkBracketExpr, stdName("readSetRecAs"),
+                              copyNimTree(elemTyNode)),
+                      witId, newLit(path)))
     elif isRenderableSetElemTy(ty.setElemTy):   # RFC-0005 S8z
       let (elemTyNode, _) = emitTyAndReader(ty.setElemTy, path, witId)
       let setTy = newTree(nnkBracketExpr, stdName("HashSet"), elemTyNode)

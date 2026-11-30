@@ -31,6 +31,7 @@ import std/algorithm   ## RFC-0016 INT-84: `sort` of a holey enum's ordinals
 import std/tables     ## RFC-0005 S8e: the witness type-symbol registry
 import std/compilesettings   ## RFC-0005 S8c: `libPath` for `isStdlibDecl`
 import std/macrocache   ## RFC-0016 W3-z R10 follow-up: `stdlibFileMemo`
+import std/hashes   ## RFC-0016 HRV-81e: `hash`, bound open in `setEqProbes`
 import ./types
 import ./check_options   ## RFC-0016 K4c: `moduleStemOf`
 import ./stdlib_rows     ## RFC-0016 K4c: the stdlib-body axis
@@ -94,6 +95,108 @@ proc isStdlibDecl*(sym: NimNode): bool =
   let impl = sym.getImpl
   if impl.kind == nnkNilLit: return false
   underNimLib(impl.lineInfoObj.filename)
+
+# ---------------------------------------------------------------------------
+# RFC-0016 HRV-81e. A record `HashSet` element's `==` and `hash`.
+#
+# `HashSet[T]` compares members with the `==` and `hash` that `T` resolves
+# to where the set's routines are instantiated (`rawGet`'s `mixin`): for a
+# tuple or object, system's generic `==` over its fields' own `==`, and
+# hashes.nim's generic `hash` over its fields' -- unless a `==` or `hash`
+# for `T` (or a field's type) is declared, which the set then uses. The
+# model holds a member as its leaves (structural equality), so it is exact
+# only for the stdlib's. A macro sees no overloads; a probe, semchecked in
+# the caller's scope, does: `v == v` and `hash(v)` for a `var v: T`, as
+# open symbols, resolve to the routines the set's
+# instantiation reaches, and `symexSetEqProbe` reads what they resolved to,
+# and every `==` and `hash` they call in turn (a tuple's `==` unrolls to its
+# fields'). The entry macro probes each record element type its parse met
+# and parses again (`entry_parse`), as it does for a type's hooks (PRC-44).
+# ---------------------------------------------------------------------------
+
+var setEqVerdicts* {.compileTime.}: Table[string, bool]
+  ## Per record element type (`setEqKey`): the probe found its `==` and
+  ## `hash` to be the stdlib's (true), or not (false).
+var setEqUnprobed* {.compileTime.}: seq[NimNode]
+  ## The record element types this parse met with no verdict yet.
+var setEqScope* {.compileTime.}: string
+  ## The entry call whose parse is running (`entryParse`): a verdict is
+  ## that caller scope's, since which `==`/`hash` a type resolves to depends
+  ## on the overloads visible there (an anonymous tuple has no declaration
+  ## to tell two scopes apart).
+
+proc setEqKey*(t: NimNode): string =
+  ## A record element type's key: its spelling and its declaration.
+  let head = if t.kind == nnkBracketExpr and t.len > 0: t[0] else: t
+  let decl =
+    if head.kind == nnkSym and symKind(head) == nskType: head.getImpl.lineInfo
+    else: ""
+  setEqScope & "|" & t.repr & "@" & decl
+
+proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
+                  found: var tuple[eq, hash: bool]; top: bool): bool =
+  ## Every `==` and `hash` call in `n`, and in the bodies of the routines
+  ## they resolve to, names a stdlib routine (`isStdlibDecl`). `found`
+  ## records a top-level `==` and `hash` (the probe's own two calls).
+  if n.kind in CallNodes and n.len > 0:
+    let h = n[0]
+    let name = if h.kind in {nnkSym, nnkIdent, nnkOpenSymChoice,
+                             nnkClosedSymChoice}:
+                 (if h.kind in {nnkSym, nnkIdent}: h.strVal
+                  elif h.len > 0: h[0].strVal else: "")
+               else: ""
+    if name in ["==", "hash"]:
+      if h.kind != nnkSym or not isStdlibDecl(h): return false
+      if top:
+        if name == "==": found.eq = true else: found.hash = true
+      if depth > 8: return false
+      if h notin seen:
+        seen.add h
+        let impl = h.getImpl
+        if impl.kind in RoutineNodes and impl.len > 6:
+          var sub: tuple[eq, hash: bool]
+          if not stdEqClosure(impl[6], depth + 1, seen, sub, false):
+            return false
+  for c in n:
+    if not stdEqClosure(c, depth, seen, found, top): return false
+  true
+
+macro symexSetEqProbe*(key: static string; probes: typed): untyped =
+  ## RFC-0016 HRV-81e. Records `setEqVerdicts[key]`: the probe's `==` and
+  ## `hash` (`setEqProbes`) both compiled and every routine they reach for
+  ## equality and hashing is the stdlib's.
+  var seen: seq[NimNode]
+  var found: tuple[eq, hash: bool]
+  let ok = stdEqClosure(probes, 0, seen, found, true)
+  setEqVerdicts[key] = ok and found.eq and found.hash
+  newEmptyNode()
+
+proc setEqProbes*(): NimNode =
+  ## RFC-0016 HRV-81e. nil when every record element type the parse met has
+  ## a verdict; otherwise a probe of each, semchecked in the caller's scope
+  ## before the entry macro expands again. A probe that does not compile
+  ## (no `hash` for `T` in scope) finds nothing and the verdict is false.
+  var probes = newStmtList()
+  var keys: seq[string]
+  for t in setEqUnprobed:
+    let k = setEqKey(t)
+    if k in setEqVerdicts or k in keys: continue
+    keys.add k
+    # a variable of the type (a type node in a type position: `default`'s
+    # argument, an expression position, reads `(int, int)` as a tuple of
+    # types and the probe never compiles)
+    let v = genSym(nskVar, "setEqProbe")
+    let eqCall = newCall(bindSym("==", brOpen), v, v)
+    let hashCall = newCall(bindSym("hash", brOpen), v)
+    var body = newStmtList(nnkVarSection.newTree(
+      newIdentDefs(v, copyNimTree(t), newEmptyNode())))
+    for c in [eqCall, hashCall]:
+      body.add nnkWhenStmt.newTree(nnkElifBranch.newTree(
+        newCall(bindSym"compiles", copyNimTree(c)),
+        nnkDiscardStmt.newTree(c)))
+    probes.add newCall(bindSym"symexSetEqProbe", newLit(k), body)
+  setEqUnprobed.setLen(0)
+  if probes.len == 0: nil else: probes
 
 const userRoutineSymKinds* = {nskProc, nskFunc, nskMethod, nskConverter,
                              nskIterator}
@@ -2314,6 +2417,22 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
       if resolved.len != 2:
         error("symex (Phase 5): HashSet type must be `HashSet[T]`", resolved)
       let ety = classifyType(resolved[1]).ty
+      # RFC-0016 HRV-81e: a record element is backed only once a probe in
+      # the caller's scope has shown its `==` and `hash` are the stdlib's
+      # (`symexSetEqProbe`); until then it is noted for one (`setEqProbes`)
+      # and declines.
+      if isSetRecordShapeTy(ety):
+        let k = setEqKey(resolved[1])
+        if setEqVerdicts.getOrDefault(k, false):
+          let e = IRType()
+          e[] = ety[]
+          e.recStdEq = true
+          return unranged(tSet(e))
+        if k notin setEqVerdicts:
+          var known = false
+          for u in setEqUnprobed:
+            if setEqKey(u) == k: known = true
+          if not known: setEqUnprobed.add resolved[1]
       return unranged(tSet(ety))
     of "Atomic":
       # Phase 15 Cluster R (R1a, ADR-0010, Breadth-LOW-L4). `Atomic[T]`
@@ -2553,3 +2672,4 @@ proc classifyFieldType*(ty: NimNode): ClassifiedType =
       return if resolved.kind == nnkRefTy: unranged(tRef(placeholder))
              else: unranged(tPtr(placeholder))
   classifyType(ty)
+

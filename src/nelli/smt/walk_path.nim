@@ -415,6 +415,13 @@ proc noteTableKey*(k: Z3String) =
   if firstSighting(cast[pointer](k.raw)):
     containerCard.tabKeys.add k
 
+proc noteSetAggKey*(k: Z3AnyAst) =
+  ## RFC-0016 HRV-81e. A record set's key term wider than one cell (a
+  ## concatenation of leaf cells, `setRecordKey`); counted against the
+  ## record sets of its width (`containerCardConds`).
+  if firstSighting(cast[pointer](k.raw)):
+    containerCard.setAggKeys.add k
+
 proc noteSetKey*(k: Z3BitVec[64]) =
   ## RFC-0005 S8f. A key term some set array is selected or stored at.
   if firstSighting(cast[pointer](k.raw)):
@@ -439,6 +446,57 @@ proc distinctPresentCount*[K](arr: Z3Array[K, Z3Bool]; keys: seq[K]): Z3Int =
     for j in 0 ..< i:
       counts = counts and (keys[i] != keys[j])
     result = result + ite(counts, mkInt(1), mkInt(0))
+
+proc recordKeyLeaf*(ctx: Z3Context; key: RawZ3Ast; elemTy: IRType;
+                    i: int): Z3BitVec[64] =
+  ## RFC-0016 HRV-81e. Leaf `i`'s cell in a record set key (`setRecordKey`:
+  ## leaf 0 in the high bits).
+  if elemTy.fields.len == 1: return wrap[Z3BitVec[64]](ctx, key)
+  let w = setKeyWidth(elemTy)
+  wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_mk_extract(ctx.raw,
+    cuint(w - 1 - 64 * i), cuint(w - 64 * (i + 1)), key))
+
+proc recordSetKeyTerms*(ctx: Z3Context; elemTy: IRType): seq[Z3AnyAst] =
+  ## RFC-0016 HRV-81e. The run's key terms of a record set's key width: the
+  ## cell keys for a one-leaf record, else the wider keys of that width.
+  if elemTy.fields.len == 1:
+    for k in containerCard.setKeys: result.add toAnyAst(k)
+    return
+  let w = cuint(setKeyWidth(elemTy))
+  for k in containerCard.setAggKeys:
+    let srt = ctx.checkErr Z3_get_sort(ctx.raw, k.raw)
+    if ctx.checkErr(Z3_get_bv_sort_size(ctx.raw, srt)) == w: result.add k
+
+proc recordKeyInDomain*(ctx: Z3Context; key: RawZ3Ast;
+                        elemTy: IRType): Z3Bool =
+  ## RFC-0016 HRV-81e. Every leaf of `key` is a cell of its leaf's type.
+  result = mkBool(true)
+  for i, f in elemTy.fields:
+    let d = inCellDomain(recordKeyLeaf(ctx, key, elemTy, i), f)
+    if d.isSome: result = result and d.get
+
+proc recordSetCardConds(members: Z3AnyAst; size: Z3Int;
+                        elemTy: IRType): seq[Z3Bool] =
+  ## RFC-0016 HRV-81e. `containerCardConds` for a record set: as a narrower
+  ## scalar's (S8z), over the record's key terms, a term counting only when
+  ## every leaf is in its leaf's domain, the domain's size the product of
+  ## the leaves' (`setRecordDomainSize`).
+  let ctx = members.ctx
+  let keys = recordSetKeyTerms(ctx, elemTy)
+  var present = mkInt(0)
+  var absent = mkInt(0)
+  for i in 0 ..< keys.len:
+    var fresh = recordKeyInDomain(ctx, keys[i].raw, elemTy)
+    for j in 0 ..< i:
+      fresh = fresh and not wrap[Z3Bool](ctx,
+        checkedEq(ctx, keys[i].raw, keys[j].raw))
+    let isIn = wrap[Z3Bool](ctx, checkedSelect(ctx, members.raw, keys[i].raw))
+    present = present + ite(fresh and isIn, mkInt(1), mkInt(0))
+    absent = absent + ite(fresh and not isIn, mkInt(1), mkInt(0))
+  result.add (size >= present)
+  let dsize = setRecordDomainSize(elemTy)
+  if dsize < high(int64):
+    result.add (size + absent <= mkZ3IntLit(dsize))
 
 proc containerCardConds*(): seq[Z3Bool] =
   ## RFC-0005 S8f. `size >= distinctPresentCount(array, keyTerms)` for every
@@ -489,6 +547,9 @@ proc containerCardConds*(): seq[Z3Bool] =
     let present = wrap[Z3Array[Z3String, Z3Bool]](b.present.ctx, b.present.raw)
     result.add (b.size >= distinctPresentCount(present, containerCard.tabKeys))
   for b in containerCard.setBases:
+    if b.elemTy.kind == itTuple:   # RFC-0016 HRV-81e
+      result.add recordSetCardConds(b.members, b.size, b.elemTy)
+      continue
     let members = wrap[Z3Array[Z3BitVec[64], Z3Bool]](
       b.members.ctx, b.members.raw)
     if not cellDomain(b.elemTy).bounded:

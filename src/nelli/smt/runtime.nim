@@ -11572,6 +11572,26 @@ proc readCellCountTable[K](c: RefWitness; path: string;
   f = initCountTable[K]()
   for k, v in pairs(tb): f.inc(k, v)
 
+proc witnessIntAs*[T](v: int64): T   # fwd decl, defined by `readSetInt`
+
+proc recordsFromCells*[T](cells: seq[int64]): HashSet[T] =
+  ## RFC-0016 HRV-81e. The record members of a set from their leaves' cells,
+  ## field order, one member after another (`extractRecordSetMembers`).
+  result = initHashSet[T]()
+  var probe: T
+  var n = 0
+  for _ in fields(probe): inc n
+  if n == 0: return
+  var i = 0
+  while i + n <= cells.len:
+    var v: T
+    var j = 0
+    for f in fields(v):
+      f = witnessIntAs[typeof(f)](cells[i + j])
+      inc j
+    result.incl v
+    i += n
+
 proc readCellSet[E](c: RefWitness; path: string; f: var HashSet[E]) =
   ## RFC-0005 S8ap. A `HashSet[E]` cell field: `setMembers[path]`, whose
   ## members are integers. Only an integer-like `E` is backed
@@ -11583,6 +11603,9 @@ proc readCellSet[E](c: RefWitness; path: string; f: var HashSet[E]) =
   elif E is SomeFloat:
     # RFC-0016 HRV-81d: a float member from its cell's IEEE bits.
     for v in cellSetMembers(c, path): f.incl witnessIntAs[E](v)
+  elif E is tuple or E is object:
+    # RFC-0016 HRV-81e: a record member from its leaves' cells.
+    f = recordsFromCells[E](cellSetMembers(c, path))
 
 proc readCellField[F](c: RefWitness; path: string; f: var F) =
   ## RFC-0005 S8h. One field of a cell (or a scalar pointee). The kinds the
@@ -11896,6 +11919,15 @@ proc readSetIntAs*[T](w: RawWitness, name: string): HashSet[T] =
   for v in w.setMembers[name]:
     result.incl witnessIntAs[T](v)
 
+proc readSetRecAs*[T](w: RawWitness, name: string): HashSet[T] =
+  ## RFC-0016 HRV-81e. A `HashSet` of a tuple or object of scalar leaves:
+  ## each member is its fields' cells in field order (`extractRecordSetMembers`),
+  ## each read as its field's type (`witnessIntAs`).
+  privateAccess(RawWitness)  # instantiated in callers' modules (see walk_types)
+  result = initHashSet[T]()
+  if not w.setMembers.hasKey(name): return
+  result = recordsFromCells[T](w.setMembers[name])
+
 proc readSeqAs*[T](c: RefWitness, name: string): seq[T] =
   ## RFC-0005 S8bl (item 4). A witness `seq[T]` of a tree element holding a
   ## ref part, read through the witness tuple's ONE `RefWitness` (its
@@ -11957,7 +11989,10 @@ proc witnessTabVal*[V](w: RawWitness; p: string; v: var V): bool =
     v = readSeqAs[typeof(items(default(V)))](w, p)
     return true
   elif V is HashSet:
-    v = readSetIntAs[typeof(items(default(V)))](w, p)
+    when typeof(items(default(V))) is tuple | object:   # RFC-0016 HRV-81e
+      v = readSetRecAs[typeof(items(default(V)))](w, p)
+    else:
+      v = readSetIntAs[typeof(items(default(V)))](w, p)
     return true
   elif V is Table:
     v = readTableAs[typeof(keys(default(V))), typeof(values(default(V)))](w, p)

@@ -1824,7 +1824,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## recursive count (`filter`); a captured closure value contributes no funcSym domain sort. No key bytes change.
     ## RFC-0016 HRV-09d (643->644, renumbered from 668 at landing): a closure descent restores the caller-path threadvars; a raising `map`/`filter` body is exact past the bound
     ## (a first raising index, a recursive `none`). No key bytes change.
-    check symexWalkerVersion == "644"
+    ## RFC-0016 HRV-79e (644->645, renumbered from 666 at landing): a closure callee keeps a `var` actual held in a capture's env cell in that cell; exits building different
+    ## closures return a guarded choice the receiving statement forks on. Key bytes change only where a closure call's `var` actual is a `var`-returning call.
+    check symexWalkerVersion == "645"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

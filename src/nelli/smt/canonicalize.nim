@@ -2570,7 +2570,13 @@ const renderAsChoicesVersion* = "12"
 ##   dead only under the caller's bound (`x mod 10 + c`) refutes. A `map`/`filter` body that raises (and writes nothing) is exact past the bound: each
 ##   raise forks at a fresh first raising index `k` (`none(k)`, a recursive "no application below `k` raises"), the continuation holds `none(len)`.
 ##   Verdicts change: those shapes, `sxUnknown` `beBudgetExhaustedUnmodelled` before (and a target in a second closure body). No key bytes change.
-const symexWalkerVersion* = "644"
+## - RFC-0016 HRV-79e (644->645, renumbered from 666 at landing): a `var`-returning call as a closure call's `var` actual (`h(f(), g)`, `h` a closure) is the location it names
+##   (`closureCallIR`, as `resolveVarActuals`); a `var` actual the calling frame keeps in a capture's env cell is that cell in the closure's body
+##   (`capCellVarActuals`, `cellLocalOf`), so the closures the body applies and its formal are one location. A closure-returning closure whose
+##   value exits build different closures returns a guarded choice (`choiceClosure`), which the statement receiving it forks on, one closure per
+##   arm under its exits' conditions (`settleClosureChoices`). Verdicts change: those shapes, `sxUnknown` `ceCaptureByRefUnmodelled` /
+##   `ceUnsupportedHof` before. Key bytes change only where a closure call's `var` actual is a `var`-returning call.
+const symexWalkerVersion* = "645"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

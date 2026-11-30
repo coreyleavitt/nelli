@@ -14972,6 +14972,47 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
       for j in 0 ..< id.len - 2:
         varTys.add(if isVar: classifyType(id[^2]).ty else: nil)
         if isVar: anyVar = true
+  # RFC-0016 HRV-79e: a `var` formal's actual that is a `var`-returning call
+  # (`h(f(), g)`, `f` returning a captured local) is the location it names,
+  # as a direct call's is (`resolveVarActuals`): Nim evaluates the actuals
+  # left to right, and `f()` yields the address of that location, so an
+  # earlier actual that runs is declined by name (its effect would land
+  # before the location is resolved here).
+  if anyVar:
+    for i in 1 ..< n.len:
+      let k = i - 1
+      if k >= varTys.len or varTys[k] == nil: continue
+      var call = n[i]
+      if call.kind == nnkHiddenAddr and call.len == 1 and
+         call[0].kind in {nnkHiddenDeref, nnkDerefExpr} and call[0].len == 1:
+        call = call[0][0]
+      if not (isUserVarCall(call) or isVarProcValueCall(call)): continue
+      var early = false
+      for j in 1 ..< i:
+        if not plainActual(n[j]): early = true
+      if early:
+        preamble.add ctx.declineAtSite(feEvalOrderUnmodelled,
+          siteMsg(n, "call through `" & calleeName & "`: the `var` argument `" &
+                  call.repr & "` names its location after an earlier " &
+                  "argument that runs: Nim evaluates the arguments in order " &
+                  "(feEvalOrderUnmodelled)"),
+          "var-returning actual after an argument with an effect")
+        continue
+      var why = ""
+      let lv = resolveVarCall(call, preamble, ctx, why)
+      if lv.isNil:
+        preamble.add ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, "call through `" & calleeName & "`: the `var` " &
+                  "argument `" & call.repr & "` is a call whose callee " &
+                  "returns `var` through " & why & " (feUnsupportedOp)"),
+          "var-returning actual outside the modelled shape (feUnsupportedOp)")
+        continue
+      let prev = n
+      n = copyNimNode(prev)
+      for c in prev: n.add c
+      let b = newNimNode(nnkHiddenAddr)
+      b.add lv
+      n[i] = b
   var anyAddr = false
   for i in 1 ..< n.len:
     if addrActualLvalue(n[i]) != nil: anyAddr = true

@@ -5680,6 +5680,94 @@ proc reconcileCells(src: CellProducer; outs0: seq[Path]; depth: int;
     result = syncAddrCells(src, result, depth, w)   # RFC-0005 S8ax
     result = linkCapAddrCells(result, w)             # RFC-0005 S8ca
 
+type
+  ClosureChoice = object
+    ## RFC-0016 HRV-79e. A closure-returning closure's value whose value
+    ## exits built different closures: each closure under the disjunction of
+    ## the branch conditions of the exits that built it. The arms partition
+    ## the executions that left the body through a value exit (exit
+    ## coverage confines the caller to those).
+    id: int
+    arms: seq[tuple[guard: Z3Bool; clo: SymVal]]
+
+var pendingClosureChoices {.threadvar.}: seq[ClosureChoice]
+  ## RFC-0016 HRV-79e. The choices made since the innermost open statement
+  ## began (`StmtBracket.choiceMark`), for it to fork on as it ends.
+var closureChoiceSerial {.threadvar.}: int
+
+proc replaceChoice(v: SymVal; id: int; clo: SymVal; hit: var bool): SymVal =
+  ## RFC-0016 HRV-79e. `v` with the guarded choice `id` replaced by `clo`,
+  ## in a tuple's elements and a closure's by-value env too. A choice held
+  ## anywhere else is left: it declines where it is used.
+  case v.kind
+  of svClosure:
+    if v.closureChoice == id:
+      hit = true
+      return clo
+    if v.closureEnv == nil: return v
+    var h = false
+    let e2 = replaceChoice(v.closureEnv[], id, clo, h)
+    if not h: return v
+    hit = true
+    var boxed = new(SymVal)
+    boxed[] = e2
+    result = v
+    result.closureEnv = boxed
+  of svTuple:
+    result = v
+    for i in 0 ..< v.fields.len:
+      var h = false
+      let f2 = replaceChoice(v.fields[i], id, clo, h)
+      if h:
+        result.fields[i] = f2
+        hit = true
+  else: result = v
+
+proc resolveClosureChoices(paths: seq[Path]; choices: seq[ClosureChoice];
+                           w: var WalkCtx): seq[Path] =
+  ## RFC-0016 HRV-79e. Each of `paths` forked once per arm of each choice it
+  ## holds: the arm's guard joins the path condition, and the choice is the
+  ## arm's closure wherever the path holds it. A path that holds none of
+  ## them is kept as it is (the value was consumed, or dropped). A follow
+  ## walk keeps only the arms the concrete run can be on (an exhausted
+  ## bound keeps the arm).
+  result = paths
+  for c in choices:
+    var next: seq[Path]
+    for p in result:
+      var any = false
+      for _, v in p.env:
+        var h = false
+        discard replaceChoice(v, c.id, v, h)
+        if h:
+          any = true
+          break
+      if not any:
+        next.add p
+        continue
+      for arm in c.arms:
+        var env2 = p.env
+        for k, v in p.env:
+          var h = false
+          let v2 = replaceChoice(v, c.id, arm.clo, h)
+          if h: env2[k] = v2
+        let q = forkPath(p, p.pc & @[arm.guard], env2)
+        if w.mode == wmFollowConcrete and c.arms.len > 1 and
+           concretelyInfeasible(w.z3, w.concreteEq,
+                                q.pc & q.defectSurvivorPc, w.settings):
+          continue
+        next.add q
+    result = next
+
+proc settleClosureChoices(paths: seq[Path]; mark: int;
+                          w: var WalkCtx): seq[Path] =
+  ## RFC-0016 HRV-79e. Fork `paths` on the choices made since `mark`, and
+  ## drop them from the pending list.
+  if pendingClosureChoices.len <= mark: return paths
+  let mine = pendingClosureChoices[mark .. ^1]
+  pendingClosureChoices.setLen(mark)
+  resolveClosureChoices(paths, mine, w)
+
 template evalReconciled(p: Path; w: var WalkCtx; producer: CellProducer;
                         q, lowering: untyped): seq[Path] =
   ## RFC-0016 review R8-2. The skeleton both evaluation points share (a guard,
@@ -5735,13 +5823,16 @@ proc evalReturnSynced(p: Path; value: IRExpr; proto: Option[SymVal];
   ## `var` write-back read the frame after the closure call the value applied
   ## (a bare `return c()`, by value, stays inline in the value).
   evalReconciled(p, w, CellProducer(assigned: "result"), q):
+    let choiceMark = pendingClosureChoices.len   ## RFC-0016 HRV-79e
     let (retVal, pr) = lowerInExpr(q, value, w, proto)
     var bound: seq[Path]
     for cp in drainScalarRaiseForks(pr, w):
       var newEnv = cp.env
       newEnv["result"] = retVal
       bound.add forkPath(cp, cp.pc, newEnv)
-    bound
+    # RFC-0016 HRV-79e: the path parks on `return` before its statement
+    # ends, so a returned choice is settled here.
+    settleClosureChoices(bound, choiceMark, w)
 
 proc exitGroupFieldPaths*(): seq[string] =
   ## RFC-0016 INT-35 (R6-03). The exit-group fields of `WalkCtx` and the
@@ -5846,6 +5937,8 @@ type
     ins: seq[Path]
       ## The paths the statement walks: the entry paths with the set-aside
       ## queue joined, and snapshotted (`ssLeaf`).
+    choiceMark: int
+      ## RFC-0016 HRV-79e: `pendingClosureChoices.len` as it began.
 
 proc enterStmt(stmt: IRStmt; paths: seq[Path]; w: var WalkCtx): StmtBracket =
   ## RFC-0016 INT-34. The opening half of `walk`'s statement bracket, in
@@ -5860,6 +5953,7 @@ proc enterStmt(stmt: IRStmt; paths: seq[Path]; w: var WalkCtx): StmtBracket =
   w.stmtStrayTaint = {}
   w.stmtStrayUb = {}
   result.since = w.stmtMark
+  result.choiceMark = pendingClosureChoices.len   ## RFC-0016 HRV-79e
   result.ins =
     if result.outerPending.taint == {}: paths
     else: taintAll(paths, result.outerPending.taint, result.outerPending.ub)
@@ -5889,6 +5983,9 @@ proc leaveStmt(stmt: IRStmt; b: StmtBracket; outs: seq[Path];
   of ssLeaf:
     dec w.capSyncDepth
     result = reconcileCells(producerOf(stmt), outs, b.depth, w)
+  # RFC-0016 HRV-79e: a closure chosen among a closure-returning closure's
+  # exits, received by this statement, is one closure per continuation.
+  result = settleClosureChoices(result, b.choiceMark, w)
   let left = takePending()
   let stray = w.stmtStrayTaint + left.taint
   let strayUb = w.stmtStrayUb + left.ub
@@ -6512,6 +6609,7 @@ func sameClosureCells(a, b: SymVal): bool =
     return true
   if a.kind != svClosure or b.kind != svClosure: return sameSymVal(a, b)
   if a.closureSite != b.closureSite or a.closureFrame != b.closureFrame or
+     a.closureChoice != b.closureChoice or a.closureChoice != 0 or
      a.closureCells != b.closureCells or
      a.closureMutCaptures != b.closureMutCaptures or
      a.closureEnv == nil or b.closureEnv == nil:
@@ -6552,7 +6650,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         varOuts: seq[tuple[name: string, param: int]] = @[];
                         ptrArgs: seq[IRExpr] = @[]; ptrCodes: seq[int] = @[];
                         locs: seq[VarLoc] = @[];
-                        argNames: seq[string] = @[]):
+                        argNames: seq[string] = @[];
+                        cellVars: seq[tuple[name, cell: string]] = @[]):
                         SymVal   ## Phase 15 C4 fwd-decl.
 
 proc havocUnknownClosureEffects(e: IRExpr; env: Env) =
@@ -6628,6 +6727,38 @@ proc touchMeetsOuter(touch, outer: seq[string]): string =
   if sharedTouch in touch and outer.len > 0: return sharedTouch
   ""
 
+proc capCellVarActuals(e: IRExpr; env: Env;
+                        clo: SymVal): seq[tuple[name, cell: string]] =
+  ## RFC-0016 HRV-79e. The `var` actuals of the closure call `e` that the
+  ## calling frame keeps in a by-reference capture's env cell
+  ## (`CallFrameCtx.capCells`), each with its cell: a variable passed to one
+  ## `var` formal only (no `addr`, no second actual naming it), whose cell
+  ## the closure does not itself hold for a capture of its own
+  ## (`closureCells`): its frame would keep two names in one cell.
+  if currentWalkCtxPtr == nil: return
+  let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
+  for k, t in e.ccVarTys:
+    if t.isNil or k >= e.ccArgs.len or e.ccArgs[k].kind != iekVar: continue
+    if k in e.ccAddrArgs: continue
+    let nm = e.ccArgs[k].vname
+    var uses = 0
+    for j, a in e.ccArgs:
+      if a.kind == iekVar and a.vname == nm: inc uses
+      if j < e.ccAlias.len and e.ccAlias[j] == k and j != k: inc uses
+    if uses != 1: continue
+    for (cl, cell) in wp[].frame.capCells:
+      if cl != nm: continue
+      if not env.hasKey(cell): break
+      var own = false
+      for i, c in clo.closureMutCaptures:
+        let cc =
+          if i < clo.closureCells.len and clo.closureCells[i].len > 0:
+            clo.closureCells[i]
+          else: capCellName(clo.closureFrame, c)
+        if cc == cell: own = true
+      if not own: result.add (name: nm, cell: cell)
+      break
+
 proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 C2b (ADR-0009 D6). Closure APPLICATION. Resolve `e.ccCallee` to an
   ## `svClosure`, descend the lambda body ONCE collecting its return sub-paths
@@ -6645,8 +6776,10 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
   let ctx = requireCurrentContext()
   # ---- 1. Resolve the callee to an svClosure (Invariant 3 on failure). ----
   let nilCallee = env.hasKey(e.ccCallee) and isNilClosure(env[e.ccCallee])
+  let choiceCallee = env.hasKey(e.ccCallee) and
+                     isChoiceClosure(env[e.ccCallee])   ## RFC-0016 HRV-79e
   if not env.hasKey(e.ccCallee) or env[e.ccCallee].kind != svClosure or
-     nilCallee:
+     nilCallee or choiceCallee:
     # RFC-0005 S7: `dcSubstituted` -- a stand-in returned before the call's
     # arguments are lowered (their raises are dropped). `closureDegrade` puts
     # ⊤ on the consuming path, not only in the closure sink.
@@ -6656,6 +6789,14 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
       closureDegrade(ceUnsupportedHof,
         "a call through the nil proc value `" & e.ccCallee & "` (natively " &
           "a SIGSEGV) is not modelled (ceUnsupportedHof)")
+    elif choiceCallee:
+      # RFC-0016 HRV-79e: applied within the statement that received it,
+      # before that statement forked on it (`settleClosureChoices`).
+      closureDegrade(ceUnsupportedHof,
+        "closure call through `" & e.ccCallee & "`, a closure chosen among " &
+          "the different closures a closure-returning closure's exits " &
+          "built, within the statement that received it: one closure per " &
+          "exit is taken only once that statement ends (ceUnsupportedHof)")
     else:
       closureDegrade(ceClosureUnknownCallee,
         "closure call through `" & e.ccCallee &
@@ -6691,6 +6832,7 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
   # cannot outlive the call (`ptrLocal`); otherwise the call declines.
   var bodyOverride: IRStmt = nil
   var outs: seq[tuple[name: string, param: int]]
+  var cellVars: seq[tuple[name, cell: string]]   ## RFC-0016 HRV-79e
   # RFC-0005 batch 9: and a by-value seq, table, set or array (`byValueTouch`).
   if e.ccVarTys.len > 0 or e.ccAddrArgs.len > 0 or e.ccTouch.len > 0:
     let siteKey = (clo.closureSite.siteHash, clo.closureSite.declOrder)
@@ -6700,7 +6842,25 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
       else: currentClosureBodies
     if bodies.hasKey(siteKey):
       let cb = bodies[siteKey]
-      let met = touchMeetsOuter(e.ccTouch, cb.outer)
+      # RFC-0016 HRV-79e: a `var` actual the calling frame keeps in a
+      # capture's env cell is that cell for the call (`cellVars`): the body
+      # meets it through its formal and through the closures it applies,
+      # which read and write the cell, so the two are one location in the
+      # walk. Not when the body names the variable itself (its own capture
+      # of it, `outer`), or keeps the cell under a capture of its own.
+      cellVars = capCellVarActuals(e, env, clo)
+      var touch: seq[string]
+      for t in e.ccTouch:
+        var celled = false
+        for cv in cellVars:
+          if t == "n:" & cv.name and t notin cb.outer: celled = true
+        if not celled: touch.add t
+      for cv in cellVars:
+        if "n:" & cv.name in cb.outer:
+          cellVars = @[]
+          touch = e.ccTouch
+          break
+      let met = touchMeetsOuter(touch, cb.outer)
       if met.len > 0:
         let what = if met.startsWith("n:"): "`" & displayName(met[2 .. ^1]) & "`"
                    elif met == "*": "a location"
@@ -6766,7 +6926,7 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
   for a in e.ccArgs: argNames.add(if a.kind == iekVar: a.vname else: "")
   result = applyClosureGround(clo, argSyms, "`" & e.ccCallee & "`", env,
                               bodyOverride, outs, e.ccArgs, e.ccVarPtrSafe,
-                              e.ccVarLocs, argNames)
+                              e.ccVarLocs, argNames, cellVars)
   var clash: seq[string]
   for i in nWrites ..< closureEnvWrites.len:
     let nm = closureEnvWrites[i][0]
@@ -6784,7 +6944,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         varOuts: seq[tuple[name: string, param: int]] = @[];
                         ptrArgs: seq[IRExpr] = @[]; ptrCodes: seq[int] = @[];
                         locs: seq[VarLoc] = @[];
-                        argNames: seq[string] = @[]):
+                        argNames: seq[string] = @[];
+                        cellVars: seq[tuple[name, cell: string]] = @[]):
                         SymVal =
   ## Phase 15 C4 (factored from C2b `lowerClosureCall`). Apply an `svClosure`
   ## to a vector of already-lowered argument SymVals at the GROUND occurrence:
@@ -6797,6 +6958,15 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   ## seq element). `label` is a human-readable site tag for error messages.
   let ctx = requireCurrentContext()
   doAssert clo.kind == svClosure, "applyClosureGround: not an svClosure"
+  if isChoiceClosure(clo):
+    # RFC-0016 HRV-79e: every caller screens a choice out first; kept as a
+    # classified decline rather than a body lookup that cannot find one.
+    closureDegrade(ceUnsupportedHof,
+      "closure call through " & label & ": a closure chosen among a " &
+        "closure-returning closure's exits, not yet one closure " &
+        "(ceUnsupportedHof)")
+    var fresh: seq[Z3Bool]
+    return allocateSym(tInt(64, true), "__closureChoice", fresh)
   # RFC-0016 HRV-09c: this descent is counted, and collects its value exits
   # only when `lowerHofSymbolic` asked for them; a descent nested in it
   # (a closure value the body calls) collects nothing.
@@ -7153,6 +7323,31 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                        elemShares, @[], @[])
     w.frame.addrCells = entryCells
     anchorViews(descentBase, entryCells, w.frame.frameId)   ## RFC-0005 S8ca
+  # RFC-0016 HRV-79e: a `var` actual the calling frame keeps in a capture's
+  # env cell (`cellVars`, `capCellVarActuals`). Nim's formal IS the env cell,
+  # which the closures the body applies read and write: the body keeps the
+  # formal in that cell statement by statement (`capCells`), as a direct
+  # callee does (`walkCallArm`, HRV-79c), starting from the cell as it
+  # stands (an earlier closure call of the expression may have written it).
+  # The cell carries the write back, and the caller's own name for it takes
+  # the same value (`cellLocalOf`), so the calling frame sees one write.
+  var cellLocalOf = initTable[string, string]()
+  for cv in cellVars:
+    if cv.name in boundOuts or not descentBase.env.hasKey(cv.cell): continue
+    for o in varOuts:
+      if o.name != cv.name: continue
+      let formal = cb.params[o.param].name
+      var taken = false
+      for c in w.frame.addrCells:
+        if c.local == formal: taken = true
+      for (cl, c) in w.frame.capCells:
+        if cl == formal or c == cv.cell: taken = true
+      if taken: break
+      w.frame.capCells.add (local: formal, cell: cv.cell)
+      descentBase.env[formal] = descentBase.env[cv.cell]
+      boundOuts.add cv.name
+      cellLocalOf[cv.cell] = cv.name
+      break
   # RFC-0005 S8ca: a by-reference capture whose variable's address is taken
   # (its pointer threaded beside its env cell, `capAddrName`) is bound to
   # the address cell, as a named callee's capture is (`inheritAddrCells`):
@@ -7290,7 +7485,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
           declined.add displayName(nm) & " (an env cell the body made " &
                        "on some exits only)"
           continue
-      let heapOk = newborn or
+      let heapOk = newborn or cellLocalOf.hasKey(nm) or
                    (nm in clo.closureMutCaptures and cellOf.hasKey(nm))
       if ty == nil or (not irTypeRefFree(ty) and not heapOk) or
          (not byRefEntry.hasKey(nm) and not newborn and
@@ -7332,6 +7527,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if inFrame or cellDst.len == 0: carried.add (nm, wv)
       if cellDst.len > 0: carried.add (cellDst, wv)
       if callerLocal.len > 0: carried.add (callerLocal, wv)
+      let formalOwner = cellLocalOf.getOrDefault(nm, "")   ## HRV-79e
+      if formalOwner.len > 0: carried.add (formalOwner, wv)
       for ri, er in escapedRaises:
         if newborn and not er.path.env.hasKey(nm): continue
         if inFrame or cellDst.len == 0:
@@ -7340,6 +7537,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
           raiseWrites[ri].add (cellDst, exitVal(er.path.env))
         if callerLocal.len > 0:
           raiseWrites[ri].add (callerLocal, exitVal(er.path.env))
+        if formalOwner.len > 0:   ## HRV-79e
+          raiseWrites[ri].add (formalOwner, exitVal(er.path.env))
     if declined.len > 0:
       closureDegrade(ceCaptureByRefUnmodelled,
         "closure call through " & label & ": the body writes the " &
@@ -7435,6 +7634,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # RFC-0016 HRV-79c: a closure-returning body's value exits, each carrying
   # the closure it built on `result` (no retEq conjunct on the pc).
   var cloVals: seq[SymVal]
+  var cloPcs: seq[seq[Z3Bool]]   ## RFC-0016 HRV-79e: each one's exit pc
   var cloUnbuilt = false
   if cloRet:
     for cp in frame.exits.returnedPaths.contents & fallThrough:
@@ -7442,8 +7642,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if cp.taint != {}:
         uncertainDrop = true
       elif cp.env.hasKey("result") and
-           closureValueBuilt(cp.env["result"], cb.retTy):
+           closureValueBuilt(cp.env["result"], cb.retTy) and
+           not isChoiceClosure(cp.env["result"]):
         cloVals.add cp.env["result"]
+        cloPcs.add cp.pc & cp.defectSurvivorPc
       else:
         cloUnbuilt = true
   for cp in frame.exits.returnedPaths:                       # (a) explicit return
@@ -7716,6 +7918,33 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if not sameClosureCells(v, cloVals[0]):
         same = false
     if same: return cloVals[0]
+    # RFC-0016 HRV-79e: exits that built different closures (each one a
+    # closure, every exit clean and built): the value is the guarded choice
+    # among them, each closure under the disjunction of the branch
+    # conditions of the exits that built it. Exit coverage confines the
+    # caller to those exits, and the exits' conditions are disjoint, so the
+    # statement receiving it forks once per closure (`settleClosureChoices`).
+    var allClo = cloVals.len > 1 and not cloUnbuilt and not uncertainDrop
+    for v in cloVals:
+      if v.kind != svClosure or isNilClosure(v): allClo = false
+    if allClo:
+      var arms: seq[tuple[guard: Z3Bool; clo: SymVal]]
+      for i, v in cloVals:
+        var g = mkBool(true)
+        if cloPcs[i].len > 0:
+          g = cloPcs[i][0]
+          for k in 1 ..< cloPcs[i].len: g = g and cloPcs[i][k]
+        var found = false
+        for a in arms.mitems:
+          if sameClosureCells(a.clo, v):
+            a.guard = a.guard or g
+            found = true
+            break
+        if not found: arms.add (guard: g, clo: v)
+      inc closureChoiceSerial
+      pendingClosureChoices.add ClosureChoice(id: closureChoiceSerial,
+                                              arms: arms)
+      return choiceClosure(closureChoiceSerial)
     if cloVals.len > 0 or cloUnbuilt:
       closureDegrade(ceUnsupportedHof,
         "closure call through " & label & " returns a closure, and its " &
@@ -8213,6 +8442,16 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   # Build the closure value (svClosure) from the lambda arg (C2a construction:
   # snapshots captures, stashes the body, declares the per-site funcSym).
   let cloSV = lower(env, e.hofClosure)
+  if isChoiceClosure(cloSV):
+    # RFC-0016 HRV-79e: a closure chosen among a closure-returning closure's
+    # exits, passed on within the statement that received it. Its effects
+    # are havocked as an unresolved callee's are.
+    havocUnknownClosureEffects(IRExpr(kind: iekClosureCall), env)
+    return degradeAlloc(hofResTy, ceUnsupportedHof,
+      "higher-order call (." & e.hofOp & "): its proc argument is a " &
+        "closure chosen among the different closures a closure-returning " &
+        "closure's exits built, within the statement that received it " &
+        "(ceUnsupportedHof)", "__hofClosureChoiceDegrade")
   if cloSV.kind != svClosure or isNilClosure(cloSV):   # RFC-0016 INT-65: nil
     # RFC-0005 S8bw (item 1): as the receiver above (a proc-typed global
     # read before any write); was a `doAssert`.

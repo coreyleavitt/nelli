@@ -2695,6 +2695,16 @@ proc closureMixedCmpDecline*(a, b: SymVal, op: IRBinop): SymVal =
       " operand the walk does not hold as a proc value (ceUnsupportedHof)",
     "__closureMixedCmpDegrade")
 
+proc closureChoiceCmpDecline*(op: IRBinop): SymVal =
+  ## RFC-0016 HRV-79e. A proc value that is still a guarded choice among the
+  ## closures a closure-returning closure's exits built (`closureChoice`),
+  ## compared before the statement that received it forked on it.
+  degradeAlloc(tBool(), ceUnsupportedHof,
+    "a proc value " & $op & " a closure chosen among the closures a " &
+      "closure-returning closure's exits built, compared within the " &
+      "statement that received it (ceUnsupportedHof)",
+    "__closureChoiceCmpDegrade")
+
 proc refEq*(a, b: SymVal, op: IRBinop): SymVal =
   ## Phase 15 R2 (ADR-0010). `==`/`!=` over two ref/ptr SymVals — a GROUND
   ## equality of the two `Ref_T`-sorted address consts (`Z3_mk_eq`, negated for
@@ -6491,6 +6501,8 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         # Phase 15 C5: closure ==/!= (nominal-for-site + structural-for-env,
         # ADR-0009 D7). ejectBase passes svClosure through unchanged.
         # MUST return before lowerCmp (short-circuit; lowerCmp has no closure branch).
+        if isChoiceClosure(l) or isChoiceClosure(r):
+          return closureChoiceCmpDecline(e.bop)   ## RFC-0016 HRV-79e
         if l.kind == svClosure and r.kind == svClosure:
           return closureEq(l, r, e.bop)
         if l.kind == svClosure or r.kind == svClosure:
@@ -6510,6 +6522,8 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         let r = ejectBase(lower(env, e.rhs, some(l)))
         # Phase 15 C5: closure ==/!= (ADR-0009 D7); probe-miss branch.
         # MUST return before lowerCmp (short-circuit).
+        if isChoiceClosure(l) or isChoiceClosure(r):
+          return closureChoiceCmpDecline(e.bop)   ## RFC-0016 HRV-79e
         if l.kind == svClosure and r.kind == svClosure:
           return closureEq(l, r, e.bop)
         if l.kind == svClosure or r.kind == svClosure:

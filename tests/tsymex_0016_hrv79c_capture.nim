@@ -17,8 +17,8 @@
 ## statement, as the building frame keeps the local.
 ##
 ## Every definite verdict is `pinFind`: the compiled run replays each sat;
-## each shape has a refuting twin that must be exact `sxUnsat`. What is not
-## modelled stays declined by name (HRV-79e, last suite).
+## each shape has a refuting twin that must be exact `sxUnsat`. The last
+## suite's shapes declined until HRV-79e.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -242,7 +242,7 @@ proc b5d(a: int) =
   let g = proc (): int = l
   if bumpRead(l, g) == a: symexTarget("hit")
 
-# --- still declined (HRV-79e); e2 exact since HRV-79d ---------------------
+# --- exact since HRV-79d (e2) and HRV-79e (e1, e3) --------------------------
 proc e1(a: int) =       # value exits returning different closures
   if a > 100 or a < -100: return
   var n = a
@@ -251,6 +251,14 @@ proc e1(a: int) =       # value exits returning different closures
     else: result = proc (): int = n + 1
   let i = o()
   if i() == a + 1: symexTarget("hit")
+proc e1d(a: int) =
+  if a > 100 or a < -100: return
+  var n = a
+  let o = proc (): proc (): int =
+    if n > 0: result = proc (): int = n
+    else: result = proc (): int = n + 1
+  let i = o()
+  if i() == a + 1 and a > 0: symexTarget("hit")
 proc addRead(x: var int; g: proc (): int) =
   x += g()
 proc e2(a: int) =       # formal and closure both write in one statement
@@ -275,8 +283,14 @@ proc e3(a: int) =       # the callee is itself a closure
   let g = proc (): int = l
   let h = proc (x: var int; k: proc (): int): int = (inc x; k())
   if h(f(), g) == a + 1: symexTarget("hit")
+proc e3d(a: int) =
+  if a > 100 or a < -100: return
+  var l = a
+  let f = proc (): var int = l
+  let g = proc (): int = l
+  let h = proc (x: var int; k: proc (): int): int = (inc x; k())
+  if h(f(), g) == a: symexTarget("hit")
 
-let declKey = cellKey(faGeneric, "hrv79c")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -321,9 +335,8 @@ suite "HRV-79d: the formal and the closure both write in one statement":
   test "the operand runs before the receiver is read (HRV-79d)":
     sat(e2); unsat(e2d)
 
-suite "HRV-79e: what stays declined, by name":
+suite "HRV-79e: exact since HRV-79e (tsymex_0016_hrv79e_closure)":
   test "value exits returning different closures":
-    pinDecline(e1, declKey, ceUnsupportedHof, needle = "different closures")
+    sat(e1); unsat(e1d)
   test "the callee is itself a closure":
-    pinDecline(e3, declKey, ceCaptureByRefUnmodelled,
-               needle = "can also be reached")
+    sat(e3); unsat(e3d)

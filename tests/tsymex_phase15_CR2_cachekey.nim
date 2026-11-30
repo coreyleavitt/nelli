@@ -1831,7 +1831,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-73b (646->647, renumbered from 669 at landing): a radix format reads the native 64-bit operand (sign extended), any literal `len` and a symbolic one lower; the strOp
     ## gains the operand's signedness and width, so the key bytes of every radix call change.
     ## RFC-0016 HRV-85b (647->648, renumbered from 671 at landing): a `seq[Table[K, V]]` is held leaf-split (`isTreeSeqElemTy`); key bytes change for such a seq type.
-    check symexWalkerVersion == "648"
+    ## RFC-0016 W-41h (648->672): `fmt` of a float with type `f`/`F` is lowered (`$fscaled`); key bytes change only for a `fmt` of a float with a specifier.
+    check symexWalkerVersion == "672"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -16,6 +16,7 @@ import ./types
 import ./symval
 import ./walk_state
 import ./definedness
+import ./stdlib_rows  ## RFC-0016 W-41h: `fmtPow10`, `fmtFloatPrecCap`
 import ./heap_model   ## R2-4: `iteSV`, the SymVal merge
 
 proc mkFloatLitSym(v: float64, width: int): SymVal =
@@ -141,6 +142,46 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   let res = bvToFpBits(concat(sgn, extract(mag, W - 2, 0)), Z3Fp[E, S])
   ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
       ite(isInf(y) or (abs(x) < abs(y)), x, res))
+
+proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
+  ## RFC-0016 W-41h. `N = round_half_even(|x| * 10^p)` of a FINITE float `x`
+  ## (float32 widens to float64 first, exact), the integer behind C's
+  ## `printf("%.<p>f", x)`: glibc and the MSVC UCRT print the exact binary
+  ## value correctly rounded, ties to even on the exact value. With `|x| =
+  ## m * 2^e` from the IEEE fields (`m` 53 bits with its hidden bit, `e =
+  ## field - 1075`, a subnormal's field read as 1) and `T = m * 10^p` (below
+  ## `2^93`), `N = T << e` for `e >= 0`, else `q = T >> s`, `r = T mod 2^s`
+  ## (`s = -e`) and `N = q + 1` when `r > 2^(s-1)` or `r == 2^(s-1)` and `q`
+  ## is odd; `s > 95` leaves `T < 2^(s-1)`, so `N = 0`. Pure bit-vector
+  ## arithmetic, no reals. The value is the true `N` only for `|x| <
+  ## 2^fmtMagnitudeLimitLog2(p)` (the caller guards that); NaN and the
+  ## infinities are the caller's arms too.
+  const WW = 96
+  doAssert p >= 0 and p <= fmtFloatPrecCap
+  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
+             else: a.fp64)
+  let bits = toIeeeBv(x64)
+  let fld = extract(bits, 62, 52)
+  let frac = extract(bits, 51, 0)
+  let sub = fld == mkBitVec[11](0'u)
+  let m = ite(sub, concat(mkBitVec[1](0'u), frac),
+              concat(mkBitVec[1](1'u), frac))
+  let eff = ite(sub, mkBitVec[11](1'u), fld)
+  let t = zeroExtend(m, WW - 53) * mkBitVec[WW](fmtPow10(p))
+  let effW = zeroExtend(eff, WW - 11)
+  let bias = mkBitVec[WW](1075'u)
+  let upward = bvuge(effW, bias)
+  let nUp = t shl (effW - bias)
+  let s = bias - effW
+  let tooSmall = bvugt(s, mkBitVec[WW](95'u))
+  let q = lshr(t, s)
+  let rem = t - (q shl s)
+  let half = mkBitVec[WW](1'u) shl (s - mkBitVec[WW](1'u))
+  let odd = (q and mkBitVec[WW](1'u)) == mkBitVec[WW](1'u)
+  let roundUp = bvugt(rem, half) or ((rem == half) and odd)
+  let nDown = ite(roundUp, q + mkBitVec[WW](1'u), q)
+  let n = ite(upward, nUp, ite(tooSmall, mkBitVec[WW](0'u), nDown))
+  extract(n, 63, 0)
 
 proc frexpFrac*[E, S: static int](x: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. The mantissa of C `frexp` for a finite `x`: `x` with its

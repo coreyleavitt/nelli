@@ -11202,6 +11202,117 @@ proc fmtPadded(body: IRExpr; toFill: IRExpr; w: int; align, fill: char;
   else:
     mkStrOp(iekStrConcat, "&", @[fmtRepeat(fill, w, toFill), body])
 
+proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifier;
+                      p: int; cls: IRType; opnd: NimNode;
+                      preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-41h. `formatValue(result, x, "<spec>")` of a float with type
+  ## `f` or `F` (strformat.nim:522 `formatFloat`): `formatBiggestFloat(x,
+  ## ffDecimal, precision)` is C's `snprintf("%#.<p>f")` (`%f` with no
+  ## precision: the same text at `p = 6`), the exact binary value correctly
+  ## rounded to `p` places, ties to even on the exact value; then the sign
+  ## insertion, the zero pad and `alignString`. The digits are `N =
+  ## round_half_even(|x| * 10^p)` split `Q = N div 10^p`, `R = N mod 10^p`
+  ## (`$fscaled`, `fmtScaledRound`): `[sign] Q "." zeros(p - len(R)) R`, and
+  ## `Q "."` for `p = 0` (the `#` flag prints the point). NaN is `nan`, the
+  ## infinities `inf` and `-inf`; a negative value that rounds to zero keeps
+  ## its `-` (`-0.00`), as does `-0.0`. `F` upper-cases the whole text, the
+  ## fill included. Exact for `|x| < 2^k` (`fmtMagnitudeLimitLog2`, so that
+  ## `N < 2^62`); a larger magnitude declines at the call.
+  ##
+  ## The sign column (strformat.nim:525): `sign` is true for a negative value
+  ## or NaN, and for any value when the specifier's sign is not `-`; only
+  ## then does the zero pad go after the first character (`-0.0` with the
+  ## default sign pads BEFORE its `-`: `000-0.00`, and NaN pads inside
+  ## itself: `n00000an`, both probed).
+  let strTy = IRType(kind: itString)
+  let w = spec.minimumWidth
+  let up = spec.typ == 'F'
+  let w32 = cls.kind == itFloat32
+  let lit = proc (v: float64): IRExpr =
+    if w32: mkFloat32Lit(float32(v)) else: mkFloatLit(v)
+  let cs = proc (t: string): string = (if up: toUpperAscii(t) else: t)
+  let fill = (if up: toUpperAscii(spec.fill) else: spec.fill)
+  let signCh = if spec.sign != '-': $spec.sign else: ""
+  let signed = spec.sign != '-'
+  let xv = freshSynth(ctx, "fmtFlt")
+  preamble.add mkLet(xv, cls, parseExpr(opnd, preamble, ctx))
+  let x = mkVar(xv)
+  let f = freshSynth(ctx, "fmtFltText")
+  proc zeroPadded(first, rest: string; hasSign: bool): string =
+    ## a literal text laid by the zero pad (the sign column's character
+    ## first when `hasSign`)
+    let text = first & rest
+    let fillN = w - text.len
+    if fillN <= 0: return text
+    if hasSign: text[0 .. 0] & repeat('0', fillN) & text[1 .. ^1]
+    else: repeat('0', fillN) & text
+  proc lit1(first: string; hasSign: bool): IRStmt =
+    mkLet(f, strTy, mkStrLit(cs(
+      if spec.padWithZero: zeroPadded(first, "", hasSign) else: first)))
+  var arms: seq[IRBranch]
+  # NaN: `value >= 0.0` is false, so `sign` is true and the pad reads `n`
+  arms.add mkBranch(fpCall("isNaN", @[x]), lit1("nan", true))
+  arms.add mkBranch(mkBinop(bEq, x, lit(Inf)), lit1(signCh & "inf", signed))
+  arms.add mkBranch(mkBinop(bEq, x, lit(NegInf)), lit1("-inf", true))
+  # a finite value
+  let k = fmtMagnitudeLimitLog2(p)
+  let ax = freshSynth(ctx, "fmtFltAbs")
+  preamble.add mkLet(ax, cls, fpCall("abs", @[x]))
+  let sgn = bindBoolChoice(fpCall("signbit", @[x]), strTy, mkStrLit("-"),
+                           mkStrLit(signCh), preamble, ctx)
+  var fin: seq[IRStmt]
+  let qv = freshSynth(ctx, "fmtFltQ")
+  fin.add mkLet(qv, strTy, mkStrOp(iekIntToStr, "$fscaled:" & $p & ":q", @[x]))
+  var parts: seq[IRExpr] = @[mkVar(qv), mkStrLit(".")]
+  if p > 0:
+    let rv = freshSynth(ctx, "fmtFltR")
+    fin.add mkLet(rv, strTy,
+                  mkStrOp(iekIntToStr, "$fscaled:" & $p & ":r", @[x]))
+    parts.add fmtRepeat('0', p,
+      mkBinop(bSub, mkIntLit(p), mkStrOp(iekStrLen, "len", @[mkVar(rv)])))
+    parts.add mkVar(rv)
+  let body = freshSynth(ctx, "fmtFltBody")
+  fin.add mkLet(body, strTy, strCat(parts, fin, ctx))
+  let whole = freshSynth(ctx, "fmtFltWhole")
+  fin.add mkLet(whole, strTy,
+                mkStrOp(iekStrConcat, "&", @[sgn, mkVar(body)]))
+  if spec.padWithZero and w > 0:
+    let fillN = mkBinop(bSub, mkIntLit(w),
+                        mkStrOp(iekStrLen, "len", @[mkVar(whole)]))
+    let before = mkStrOp(iekStrConcat, "&",
+      @[fmtRepeat('0', w, fillN), mkVar(whole)])
+    let after = mkStrOp(iekStrConcat, "&",
+      @[mkStrOp(iekStrConcat, "&", @[sgn, fmtRepeat('0', w, fillN)]),
+        mkVar(body)])
+    if signed:
+      fin.add mkLet(f, strTy, after)
+    else:
+      fin.add mkIf(@[mkBranch(mkBinop(bLt, x, lit(0.0)),
+                              mkLet(f, strTy, after))],
+                   mkLet(f, strTy, before))
+  else:
+    fin.add mkLet(f, strTy, mkVar(whole))
+  let outside = mkBlock(@[
+    ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, facetNote("strformat.formatValue/specifier") & ": a float " &
+              "of magnitude 2^" & $k & " or above at precision " & $p &
+              " (feUnsupportedOp)"),
+      "formatValue float magnitude (feUnsupportedOp)"),
+    mkLet(f, strTy, mkStrLit(""))])
+  arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(float64(1'u64 shl k))),
+                    mkBlock(fin))
+  preamble.add mkIf(arms, outside)
+  var res: IRExpr = mkVar(f)
+  if w > 0 and not spec.padWithZero:
+    let toFill = mkBinop(bSub, mkIntLit(w),
+                         mkStrOp(iekStrLen, "len", @[mkVar(f)]))
+    let aligned = freshSynth(ctx, "fmtFltAligned")
+    let align = if spec.align == '\0': '>' else: spec.align
+    preamble.add mkLet(aligned, strTy,
+      fmtPadded(mkVar(f), toFill, w, align, fill, false, preamble))
+    res = mkVar(aligned)
+  mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), res]))
+
 proc parseFormatValue(n: NimNode; recvName: string;
                       preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
   ## RFC-0016 PRC-STRLIB-d (W-41d). `formatValue(result, v, "<spec>")`, what
@@ -11343,6 +11454,19 @@ proc parseFormatValue(n: NimNode; recvName: string;
       res = mkVar(aligned)
     return mkAssign(recvName, mkStrOp(iekStrConcat, "&",
                                       @[mkVar(recvName), res]))
+  if cls.kind in {itFloat32, itFloat64} and
+     tk in {ntyFloat, ntyFloat32, ntyFloat64}:
+    # RFC-0016 W-41h: `formatFloat`, type `f`/`F` with a precision up to the
+    # cap exact (`parseFormatFloat`); `e`, `g` and the bare width stay
+    # declined by name.
+    if spec.typ notin {'f', 'F'}:
+      return decline("type `" & (if spec.typ == '\0': "g (none)" else: $spec.typ) &
+        "` of a float: `%e` and `%g` need the decimal exponent " &
+        "floor(log10 |x|), which has no exact quantifier-free form here")
+    let p = if spec.precision == -1: 6 else: spec.precision
+    if p > fmtFloatPrecCap:
+      return decline("a float precision above " & $fmtFloatPrecCap)
+    return parseFormatFloat(n, recvName, spec, p, cls, opnd, preamble, ctx)
   decline("a value of type `" & opnd.getTypeInst.repr & "`")
 
 proc isPlainValueType(t: IRType): bool =

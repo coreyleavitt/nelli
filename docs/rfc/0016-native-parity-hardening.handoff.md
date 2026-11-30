@@ -4548,3 +4548,13 @@ Walker 645 -> 646 (renumbered from 667 at landing). Branch `wip/w5-hrv81e`.
   change, and the mutation check (disable the `itTable` disjunct in
   `isTreeSeqElemTy`; the seqtab pins should go red).
 - HRV-73b mutation check (fa0b62ec, c, hrv73b_radix 7/7 unmutated): A (signed operand zero-extended) fails the past-width check; B (negative `toHex` long pad 0 not F) fails the more-than-64-digits check; C (pad length/content facts dropped) fails both symbolic-len checks; D (no `RangeDefect` for len below 1) fails the raise check. All four caught.
+
+## 2026-11-30 -- W-41h: fmt of a float with `f`/`F`, ceilings confirmed (walker 648 -> 672)
+
+- Design. `parseFormatFloat` (dsl_parser.nim) lays `formatFloat` (strformat.nim:522): arms for NaN, +inf, -inf, then a finite value under `|x| < 2^k` (`k = 62 - bits(10^p)`), else a path-local decline by `strformat.formatValue/specifier`. Digits: strOp `$fscaled:<p>:q|r` over the float; `fmtScaledRound` (runtime_floats.nim) computes `N = round_half_even(|x| * 10^p)` in 96-bit BV from the IEEE fields (no reals, no fp.to_real), `Q = N div 10^p`, `R = N mod 10^p`, each rendered as a registered unsigned 64-bit `$mag`. Text `sign Q . zeros(p - len R) R`; `p = 0` keeps the point (`%#.0f`). Sign column and zero pad follow strformat (`000-0.00` for -0.0, `n00000an`). `F` upper-cases the fill.
+- Native probes (c and cpp identical): ties to even on the exact value (0.125 -> 0.12, 0.375 -> 0.38), 2.675 -> 2.67, `.0f` -> `0.`/`2.`/`2.`, -0.001 -> `-0.00`, specials `nan`/`inf`/`-inf`, 1e300 at `.2f` is 304 bytes, `%g` of 5e-324 is `4.94066e-324`.
+- Cost: pins solve in 0.07 to 1 s (`.12f` about 1 s; two floats in one text 0.4 s); the 53 s dyadic form was avoided.
+- Declined by name, pinned: `e`, `g`, bare width (decimal exponent), precision > 12, magnitude >= 2^k, width > 64 (item 3, a ceiling, not raised). An unconstrained float cannot be refuted (reachable decline): pins constrain the value first.
+- Item 4: `runeWalkCap` unchanged at 64. Probe at 128: no cheaper (q1 sxSat 12.7 s -> sxUnknown 17 s; 130-byte `.128` sxUnknown 9.7 s; others sxUnknown 25 to 28 s). Recorded in W-41h; remainder W-41i.
+- Mutation check: NOT run (context). Suggested: make `fmtScaledRound` ignore the tie (`roundUp = rem > half`); tieEven/tieUp pins should go red.
+- `tsymex_0016_prc_strlib_f_prec` `dfFloat` moved from `{x:.2f}` to `{x:e}` (still a decline).

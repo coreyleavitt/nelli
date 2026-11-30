@@ -29,6 +29,7 @@ import ./pcre_engine
 import ./pcre_syntax
 import ./errorkind
 import ./stdlib_rows
+import ./runtime_floats
 
 template requireStr(sv: SymVal, opName: string) =
   ## v65: classified totality guard for the string-op operand sites. A
@@ -991,6 +992,21 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
   ## `formatInt` digit loop: the digits of `|n|` in `radix` (2, 8, 10, 16),
   ## no sign, `typ` `X` upper-case; the rendering registered as the unsigned
   ## magnitude in that radix.
+  if strOp.startsWith("$fscaled:"):
+    # RFC-0016 W-41h. `{x:.<p>f}` of a finite float: `N = round_half_even(
+    # |x| * 10^p)` (`fmtScaledRound`), split `N = Q * 10^p + R`; `$fscaled:
+    # <p>:q` is the digits of `Q` (the integer part) and `:r` those of `R`
+    # (the fraction, to be zero-padded to `p` digits), each the rendering of
+    # an unsigned 64-bit magnitude (`$mag`), registered as one.
+    doAssert operand.kind in {svFloat32, svFloat64},
+      "$fscaled: operand is not a float: " & $operand.kind
+    let f = strOp.split(':')
+    let p = parseInt(f[1])
+    let n = fmtScaledRound(operand, p)
+    let ten = mkBitVec[64](fmtPow10(p))
+    let part = if f[2] == "q": bvudiv(n, ten) else: bvurem(n, ten)
+    return lowerIntToStr(SymVal(kind: svBV64, bv64: part, signed: false),
+                         "$mag:10:d")
   if strOp.startsWith("$mag:"):
     let f = strOp.split(':')
     let radix = parseInt(f[1])

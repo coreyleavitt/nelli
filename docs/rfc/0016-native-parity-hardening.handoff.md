@@ -4350,3 +4350,4 @@ unsupported and broke N43-H0) and N43-H4, the ownership cell, is c-only. The
 other heap rows run on both backends. Not a replay-emitter bug: the replay
 would need to copy an atomic witness, which has no C++ spelling. Green on c and
 cpp.
+- HRV-09c mutation check (01d7d70e, c, hofbig 11/11 unmutated): A (no `closureDescentSerial == serial0 + 1` purity conjunct) fails the captured-closure-value check; B (fresh map result length) fails four map checks; C (no `cnt <= len` axiom) fails the free-length filter check. All three caught.

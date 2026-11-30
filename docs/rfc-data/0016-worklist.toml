@@ -3537,13 +3537,26 @@ aliases = ["HRV-25", "HRV-29", "HRV-52", "HRV-54", "HRV-55", "HRV-70"]
 id = "HRV-24b"
 table = "5.9"
 title = "Interval promotion still kept declined by name after HRV-24: a local carries no interval (`let n = s.len; a - n` and `parseInt(s)` bans), an unprovable node over a field, element, call result or non-int param keeps the whole-program ban, `iekSeqLen` has no interval, an unprovable `s.len + a`"
+state = "closed"
+note = "closed at walker 653. Probed at head, `-d:danger`, c (`r.abstractions` counts promoted params). A local carries the hull of every value its `let` and assignments give it (`localIntervals`, a fixpoint: a local whose values read itself never gets one), for a local this body binds and nothing else writes (not a call argument, an `addr`, a statement result): `let n = s.len; a - n` 0 -> 1 promoted. `iekStrToInt` has the int64 window: `a + parseInt(s) * 0` 0 -> 1 (it was the hoisted local, not the interval, that kept it). `iekSeqLen` has `[0, high(int)]`: `q.len - a` 0 -> 1. `iekStrLen` is bounded by `2^62 - 1` (no 64-bit address space holds a longer string; on a 32-bit target the bound is wider than the window and refused as before): `s.len + a` 0 -> 1. The def-use trace (`buildDefUse`) takes a non-int param as a root, and reads an element, a dereference, a variant field and a call result through a heap pseudo-variable fed by every call's arguments, pointer store, `addr` and global write; an element store ties the seq to the stored value: an unprovable node over a field (`o.f * o.f`), an element (`q[0] * q[0]`) or a tuple component of a non-int param bans only what it reads, 0 -> 1, and a call result (`helper(c) * helper(c)`) stays 1. Twins that still decline (the wrap cannot be ruled out, or the trace reaches the param): `n = n * 3`, `a + parseInt(s)`, `q.len + a`, `s.len + a` with `a` up to 5e18, the field or element stored from the param, a call reading it, and any body with a lambda, a closure or higher-order call, a nested-routine call, a declined statement or an unsafe cast (the trace cannot see what those write: the whole-program ban, which HRV-24 did not apply). Each promotion has an exact `sxUnsat` twin. Soundness is unchanged in kind: a promoted param is width-stamped (int6-o), the scan only keeps a promoted Int from meeting a bit-vector an unprovable node computed. Mutation-tested (roots off, local intervals off, the string bound, the untraceable fallback, the element-store tie)."
+home = "W5"
+source = "HRV-24"
+evidence = "`tests/tsymex_0016_hrv24b_interval.nim` (localLen, parseOk, seqLenOk, lenPlus, fieldOk, elemOk, tupleOk, callOk, each with an `sxUnsat` twin, and the declining twins localLoop, parseWrap, seqLenPlus, lenPlusBig, fieldStore, fieldClosure, elemStore, callArg); `tests/tsymex_0016_hrv24_interval.nim`'s `fieldBan`, `lenUnsafe`, `parseKept` now promote."
+cells = []
+pins = ["tsymex_0016_hrv24b_interval", "tsymex_0016_hrv24_interval"]
+moves = "local, parse, seq-length and bounded string-length intervals in the wrap scan; non-int params, elements, dereferences and call results traced per node through a heap pseudo-variable"
+
+[[row]]
+id = "HRV-24c"
+table = "5.9"
+title = "Interval promotion kept declined by name after HRV-24b: a body with a lambda, closure or higher-order call, a nested-routine call, a declined statement or an unsafe cast keeps the whole-program ban (the def-use cannot see what captured code writes); a loop-carried local (`n = n + 1`) has no interval (no widening); a local passed to a call or address-taken has none; `q.len + a` over a seq (no element-size bound)"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-24"
-evidence = "`tests/tsymex_0016_hrv24_interval.nim`: `parseKept` (`a + parseInt(s) * 0`, interval tried, no promotion), `fieldBan` (`o.f * o.f` bans `safeP`), `lenUnsafe` (`s.len + a` can pass `high(int)`), `depBan`. Every one is a sound answer (the bit-vector); the cost is precision on checks-off builds only. A local-interval dataflow (the note of the old whole-program ban) would lift the first two."
+source = "HRV-24b"
+evidence = "`tests/tsymex_0016_hrv24b_interval.nim`: `fieldClosure` (0 promoted beside a lambda), `localLoop` (`n = n * 3`), `seqLenPlus`. Each is a sound answer (the bit-vector); the cost is precision on checks-off builds only. A capture-aware trace (the lambda's `lambdaMutCaptures`, a nested routine's captures carried into the IR) and a widening fixpoint would lift the first two."
 cells = []
-pins = ["tsymex_0016_hrv24_interval"]
+pins = ["tsymex_0016_hrv24b_interval"]
 
 [[row]]
 id = "HRV-98"

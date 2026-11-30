@@ -1795,7 +1795,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## word cancellation. No key bytes change.
     ## RFC-0016 INT-27 (628->629, renumbered from 651 at landing): under `--panics:on` replay runs, and a
     ## Defect is classified at its raise in the child. No key bytes change.
-    check symexWalkerVersion == "629"
+    ## RFC-0016 HRV-24b (629->653): the wrap scan carries local, parse and
+    ## length intervals and traces non-int params, elements and calls. No key bytes change.
+    check symexWalkerVersion == "653"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

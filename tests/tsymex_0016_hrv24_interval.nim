@@ -11,6 +11,10 @@
 ##   HRV-25  `iekStrLen` carries the interval `[0, high(int)]`, so `s.len - a`
 ##           is provably in the window and `a` promotes. `iekStrToInt` is kept
 ##           declined by name (HRV-24b).
+## Walker 653 (HRV-24b, `tsymex_0016_hrv24b_interval`) lifted three pins kept
+## here: `fieldBan` (a non-int param is a root of the trace), `lenUnsafe` (a
+## string length is below 2^62) and `parseKept` (a local carries an interval,
+## a parse result the int64 window) now promote.
 ## Verified exact at head, pinned (stale rows): HRV-55 (a byte-wise `xor`
 ## into a Sequence bound), HRV-29 / HRV-54 (narrowing and same-width
 ## reinterpret conversions), HRV-70 (a range conversion with the check off),
@@ -95,7 +99,7 @@ proc lenSafeTwin(s: string, a: range[0'i64..100'i64]) =
   if s.len - a == -101: symexTarget("hit")   ## len >= 0, a <= 100
 
 proc lenUnsafe(s: string, a: range[0'i64..100'i64]) =
-  if s.len + a == 5: symexTarget("hit")      ## high(int) + 100: unprovable
+  if s.len + a == 5: symexTarget("hit")      ## 2^62 + 100: provable (653)
 
 proc parseKept(s: string, a: range[0'i64..100'i64]) =
   if a + parseInt(s) * 0 == 5: symexTarget("hit")
@@ -195,9 +199,9 @@ suite "HRV-24: an unprovable node bans what it depends on":
     let r = sat(reassignBan)
     check r.abstractions.len == 0
 
-  test "a node the trace cannot follow keeps the whole-program ban":
+  test "a node over a field of a non-int param bans only what it reads (HRV-24b)":
     let r = sat(fieldBan)
-    check r.abstractions.len == 0
+    check r.abstractions.len == 1   ## walker 653: `o` is a root of the trace
     unsat(fieldBanTwin)
 
   test "an unprovable negation bans the whole program only if it cannot trace":
@@ -211,13 +215,14 @@ suite "HRV-25: string length and parse intervals":
     check r.abstractions.len == 1
     unsat(lenSafeTwin)
 
-  test "s.len + a can leave the window, a stays a bit-vector":
+  test "s.len + a is in the window too, a promotes (HRV-24b)":
     let r = sat(lenUnsafe)
-    check r.abstractions.len == 0
+    check r.abstractions.len == 1   ## walker 653: a length is below 2^62
 
-  test "HRV-24b, kept: a parse carries no interval, a stays a bit-vector":
-    let r = sat(parseKept)
-    check r.abstractions.len == 0
+  test "a parse result carries the int64 window through its local (HRV-24b)":
+    let r = pinFind(parseKept, tLabel("hit"))
+    check r.status == sxSat
+    check r.abstractions.len == 1   ## walker 653
 
 suite "HRV-55, 29, 54, 70, 52: exact at head":
   test "HRV-55: xor into a sequence or string bound":

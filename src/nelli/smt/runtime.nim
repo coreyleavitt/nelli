@@ -8764,6 +8764,9 @@ proc runSymexImpl(prog: SymexProgram,
   # RFC-0016 HRV-24: an unprovable node bans the int params it depends on.
   var banPol = BanPolicy(intVars: intParamNames, wrapScan: wrapScan,
                          perNode: true)
+  # RFC-0016 HRV-24b: a non-int param is an input the trace may stop at.
+  for p in prog.params:
+    if p.ty.kind != itInt: banPol.roots.incl p.name
   if wrapScan:
     # Narrowest int window among the params: a result must fit the tightest
     # type in play to be provably wrap-free for all of them.

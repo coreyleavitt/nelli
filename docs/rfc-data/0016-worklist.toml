@@ -3342,13 +3342,25 @@ cells = []
 [[row]]
 id = "HRV-09e"
 table = "5.9"
-title = "`map` and `filter` with a closure past `seqInlineThreshold`: a body raising an exception it builds, an epoch-havocking body, an inductive `filter` refutation over a free length, and a result the element arrays do not fit"
-state = "open"
-note = "split from HRV-09d (walker 644). (a) A body raising a `CatchableError` it builds (`raise newException(ValueError, ...)` from a named callee, `v1s`) stays the unroll's `beBudgetExhaustedUnmodelled` past the bound: measured `sxUnknown` (the purity check of `lowerHofSymbolic` rejects it; the likely cause, not instrumented, is the exception object's allocation moving a counter on the raise path, which `sameHeap` reads as a write). (b) Epoch havoc (`e1`, `ceUnsupportedHof` in `applyClosureGuarded`): an opaque call renames the caller's later input reads; declined by name, not guardable per element. (c) A `filter` refutation needing induction over a free length beyond `0 <= cnt(len) <= len` is `beSolverUndef` (not attempted in HRV-09d; candidate lemmas are definitional only, e.g. monotonicity of `cnt`). (d) A `map` whose result leaves the element arrays do not fit (`hofLeafTerms` none, a kind `iteSV` cannot merge) keeps the unroll (not attempted). Not measured: Windows."
+title = "`map` and `filter` with a closure past `seqInlineThreshold`: a body calling a named proc with a raise or a second return, an epoch-havocking body, an inductive `filter` refutation over a free length, and a result the element arrays do not fit"
+state = "closed"
+note = "closed at walker 670 (placeholder), c and cpp (see the handoff), each verdict `pinFind`ed with a sat and a refuting twin. (a) The premise was wrong: instrumented, the raise path's heap and allocation counters did not move (`sameHeap` held), so the exception object was not the cause. A call the walker does not inline binds its value to a fresh constant `<ret>_c<N>` and conjoins `c == value` to each returning path, so the exit-coverage fact and the arm's value of a body calling such a proc (a raise, or a second return: `two(x)`) mentioned a constant that is no function of the element, and the partition check failed on `x <= 1000 and c /= x`. Each such equation is now eliminated where it sits (`elimConj`/`elimTerm`: in a conjunction, an or of exits, and the antecedent of a guarded defect fact; only constants minted by the descent, `synth0 < N <= synth1`; a constant left over withdraws): `v1s` `sxUnknown` budget -> `sxSat`, a raise past the bound `sxRaised`, a caught `ex.msg` modelled, `br1`/`br2` exact. (b) `applyClosureGuarded` declined any moved epoch; an application whose guard folds to `true` (a concrete length past the bound) is not guarded, so it no longer declines (`e3`/`e4`: `feOpaqueEffectHavoc`, the straight-line opaque outcome). A free length (`e1`) stays `ceUnsupportedHof`: the epoch renames the caller's later input reads, which the per-element `ite(guard, exit, before)` cannot place. (c) Definitional lemmas of the kept count: for `j` in 1..4 and `len - 1`, `0 <= cnt(j) <= j`, `cnt(j) <= cnt(len) <= cnt(j) + (len - j)` under `0 <= j <= len`; and for `m` in 0..3, `cnt(len) > m` implies `nth(m, 0)` is in `[0, len)` and satisfies the predicate. Each is true of the recursive definitions, quantifier-free. `c1r`..`c5r`, `c7r` (a prefix refutation, `k[0] <= 0`, `k[2] <= 0`, a chained filter) `beSolverUndef` -> `sxUnsat` (the first was 85 s of the 250M rlimit). (d) Measured: the string, tuple, object, `seq` and `ref` results are the budget because the one descent mints a placeholder (`degradeSymCounter` moves; pure otherwise: no raise, no write, one exit arm); float, enum and `int8` results are exact already. Opened as HRV-09f."
 source = "HRV-09d"
-evidence = "`tests/tsymex_0016_hrv09d_hof.nim` `v1s` (`beBudgetExhaustedUnmodelled`), `tests/tsymex_0016_hrv09c_hofbig.nim` `e1` (`ceUnsupportedHof`)"
-moves = "a body raising a built exception exact past the bound; the epoch havoc modelled or declined more narrowly"
-pins = ["tsymex_0016_hrv09d_hof", "tsymex_0016_hrv09c_hofbig"]
+evidence = "`tests/tsymex_0016_hrv09e_hof.nim`: `v1s`/`v1r`/`v2`/`v3s`/`v3r`/`br1`/`br2` (a), `e3`/`e4` (b), `c1r`..`c8s` (c), `d1`/`d2`/`d5`/`d8` budget and `d3`/`d6`/`d7` exact (d); `tsymex_0016_hrv09d_hof` `v1s` moved to `sxSat`."
+moves = "a body calling a named proc with a raise or a second return exact past the bound; a filter prefix refutation over a free length decided; an epoch moved at a certain index not declined"
+pins = ["tsymex_0016_hrv09e_hof", "tsymex_0016_hrv09d_hof", "tsymex_0016_hrv09c_hofbig"]
+cells = []
+
+[[row]]
+id = "HRV-09f"
+table = "5.9"
+title = "`map` past `seqInlineThreshold` to a string, tuple, object, seq or ref; a free-length epoch-havocking body; a `filter` refutation deeper than the first indices"
+state = "open"
+note = "split from HRV-09e. (1) A `map` whose result is a string (`d1`, `d8`), a tuple (`d2`), an object (`d5`), a `seq` or a `ref` (`d4`, `d9`) keeps the unroll's budget: measured at the purity gate of `lowerHofSymbolic`, the one descent mints a placeholder (`degradeSymCounter` moved) with no raise, write or second exit arm in the way (`arms=1`, `raisesOk`, no degrade recorded); not traced to the minting site. (2) A free-length `map` with an opaque call in the body (`e1`, `ceUnsupportedHof`): the epoch renames the caller's later input reads; a model needs the epoch count as a function of the guard. (3) A `filter` refutation reading an element past the instantiated prefix (`k[m]` for `m` > 3, or an index of `xs` beyond 4 named only by the query) is not covered by the lemma instances. Not measured: Windows."
+source = "HRV-09e"
+evidence = "`tests/tsymex_0016_hrv09e_hof.nim` `d1`/`d2`/`d5`/`d8` (`beBudgetExhaustedUnmodelled`), `tests/tsymex_0016_hrv09c_hofbig.nim` `e1` (`ceUnsupportedHof`)"
+moves = "a map to a composite or string past the bound exact; the free-length epoch havoc modelled"
+pins = ["tsymex_0016_hrv09e_hof", "tsymex_0016_hrv09c_hofbig"]
 cells = ["errorkind:ceUnsupportedHof"]
 
 [[row]]

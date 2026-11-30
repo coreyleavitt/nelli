@@ -1828,7 +1828,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## closures return a guarded choice the receiving statement forks on. Key bytes change only where a closure call's `var` actual is a `var`-returning call.
     ## RFC-0016 HRV-81e (645->646, renumbered from 667 at landing): a `HashSet` of a tuple or object of scalar leaves whose `==`/`hash` a caller-scope probe shows are the stdlib's is backed, keyed by its leaves'
     ## concatenated cells. Key bytes change only for such a record element's type (`:stdeq`).
-    check symexWalkerVersion == "646"
+    ## RFC-0016 HRV-09e (646->670): a `map`/`filter` body calling a named proc past the bound is exact (the callee's result equation eliminated); a `filter`'s kept count carries definitional lemmas; an opaque call at a certain index does not decline. Key bytes change only for such a `map`/`filter`.
+    check symexWalkerVersion == "670"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

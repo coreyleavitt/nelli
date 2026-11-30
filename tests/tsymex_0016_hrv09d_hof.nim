@@ -152,8 +152,8 @@ proc o1r(a, c: int) =
     let xs = @[a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     try: discard xs.map(proc(x: int): int = 10 div x + c)
     except DivByZeroDefect: symexTarget("caught")
-# HRV-09e: a body raising a `CatchableError` it builds (`newException`)
-# keeps the unroll's budget past the bound.
+# HRV-09e (a): a body raising a `CatchableError` it builds (`newException`)
+# is exact past the bound (the callee's result equation is eliminated).
 proc big(x: int): int =
   if x > 1000: raise newException(ValueError, "big")
   x
@@ -195,7 +195,5 @@ suite "HRV-09d":
     check pinFind(o1r, tRaisedExn("OverflowDefect")).status == sxUnsat
     check pinFind(o1r, tLabel("caught")).status == sxSat
 
-  test "HRV-09e: a body raising an exception it builds keeps the budget":
-    let r = pinFind(v1s, tLabel("hit"))
-    check r.status == sxUnknown
-    check named(r.errors, beBudgetExhaustedUnmodelled)
+  test "HRV-09e (a): a body raising an exception it builds is exact":
+    sat(v1s)

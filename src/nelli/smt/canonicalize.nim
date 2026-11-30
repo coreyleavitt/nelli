@@ -2552,7 +2552,12 @@ const renderAsChoicesVersion* = "12"
 ##   index of the returned path reads is bound at the call (`closureIndexCaptures`). Verdicts change: those shapes, `sxUnknown` `feUnsupportedOp` /
 ##   `ceCaptureByRefUnmodelled` before. Key bytes change only for the callees now specialised (their `#procarg:` key and `cap=[...]`).
 ## - RFC-0016 INT-27b (639->640, renumbered from 663 at landing): under `--panics:on` a replay child also observes a Defect through `onUnhandledException` (`replayPanicReport`), which Nim calls after `unhandledExceptionHook` on the panic path, so a SUT that writes `unhandledExceptionHook` while it runs no longer displaces the replay's classification: its Defect claim is classified by the name the report ends with (`unhandledReportName`, `replayReachedByName`) and can be `rsConfirmed`. Replay status changes on panics builds only (a stored claim from 638 would keep `rsUnconfirmed`); no key bytes change.
-const symexWalkerVersion* = "640"
+## - RFC-0016 HRV-79d (640->665): a call through a proc value as the whole operand of `x op= y` is hoisted ahead of the read of `x` (`augRhsAppliesProcValue`),
+##   as Nim evaluates the operand first (probed, c and cpp); a nested routine called directly keeps a capture the calling frame holds in an env cell in that cell,
+##   and the calling frame adopts a cell the callee made for a closure over one of its captures, so the closure and the caller's variable are one location.
+##   Verdicts change: `x += g()` with `g` writing `x` (`sxUnknown` `ceCaptureByRefUnmodelled` before), and a closure built by a nested routine over an
+##   enclosing local (a false `sxSat`/`sxUnsat` before). Key bytes change only where an `op=` operand is a closure call (one more `let`).
+const symexWalkerVersion* = "665"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

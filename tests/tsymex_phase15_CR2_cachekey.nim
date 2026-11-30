@@ -1816,7 +1816,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-52g (638->639, renumbered from 662 at landing): a capturing lambda passed for a `var`-returning proc formal specialises the callee, which reaches the captures by the caller's names.
     ## RFC-0016 INT-27b (639->640, renumbered from 663 at landing): a panics replay child also classifies a Defect from `onUnhandledException`'s report, so a SUT that
     ## displaces `unhandledExceptionHook` can be `rsConfirmed`. No key bytes change.
-    check symexWalkerVersion == "640"
+    ## RFC-0016 HRV-79d (640->665): `x op= g()` runs a closure operand before reading the receiver; a nested routine's closure shares the caller's env cell. Key bytes change only where an `op=` operand is a closure call (one more `let`).
+    check symexWalkerVersion == "665"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

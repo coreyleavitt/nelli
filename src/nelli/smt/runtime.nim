@@ -3426,6 +3426,19 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
               w.frame.capCells.add (local: formal, cell: cell)
               capVarCells.add cell
               break
+        # RFC-0016 HRV-79d: a capture of a nested routine (called directly)
+        # that the calling frame keeps in an env cell is that cell in the
+        # callee too (Nim's nested routine reaches the caller's env): the
+        # callee keeps the name and the cell equal statement by statement,
+        # and a closure it builds over the name is built over that cell
+        # (`registerCapCell` reuses it).
+        for c in sig.captures:
+          if c in guarded or not calleePath.env.hasKey(c): continue
+          for (cl, cell) in w.frameStack[^1].capCells:
+            if cl == c and calleePath.env.hasKey(cell) and
+               cell notin capVarCells:
+              w.frame.capCells.add (local: c, cell: cell)
+              break
         w.frame.outerNames = sig.captures      ## RFC-0005 S8ax
         # RFC-0005 S8bx (item 3): an `mpairs` view passed with its table.
         let viewWhy = bindViewAliases(stmt, sig, p.env, w)
@@ -3578,7 +3591,20 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
         # Cluster R). The handler-body continuations join the call's survivors.
         let calleeEscaped = w.frame.exits.escaped.contents
         let calleeCells = w.frame.addrCells   ## RFC-0005 S8ax
+        let calleeCapCells = w.frame.capCells  ## RFC-0016 HRV-79d
         popFrame(w)
+        # RFC-0016 HRV-79d: a closure the callee built over one of its
+        # captures was built over a cell the callee made (`@cap<callee>`):
+        # that cell is the calling frame's variable (one location natively),
+        # so the calling frame keeps it from here on, as it keeps a cell of
+        # a closure it built itself (and an application of the closure
+        # writes the variable by name, `callerLocalOf`).
+        for (cl, cell) in calleeCapCells:
+          if cl notin sig.captures or cl in guarded: continue
+          var known = false
+          for (fl, fc) in w.frame.capCells:
+            if fl == cl or fc == cell: known = true
+          if not known: w.frame.capCells.add (local: cl, cell: cell)
         for er in calleeEscaped:
           var rEnv = p.env
           # RFC-0005 S8an: the callee's writes to globals and captures

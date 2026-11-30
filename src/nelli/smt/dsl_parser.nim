@@ -8259,6 +8259,22 @@ proc hoistAugOperand(n: NimNode; rhsIR: IRExpr; preamble: var seq[IRStmt];
   preamble.add mkLet(tmp, classifyType(n[2]).ty, rhsIR)
   mkVar(tmp)
 
+proc augRhsAppliesProcValue(n: NimNode): bool =
+  ## RFC-0016 HRV-79d. The operand `n` of `x op= y` is (after hidden
+  ## conversions) a call through a proc value, which the parser leaves in
+  ## place as the whole expression (`closureCallIR`) where an operand call
+  ## is hoisted. Natively the operand is evaluated before the receiver is
+  ## read (probed, c and cpp: `x += g()` with `g` writing `x` adds to the
+  ## written value, as `x = x + g()` does), so the call is hoisted to a
+  ## statement of its own ahead of the read (`hoistAugOperand`).
+  var a = n
+  while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and a.len > 0:
+    a = a[^1]
+  if a.kind notin {nnkCall, nnkCommand} or a.len == 0: return false
+  let h = a[0]
+  if h.kind != nnkSym: return procTypeOf(h) != nil
+  h.getImpl.kind notin routineShapedForClosureDetect and procTypeOf(h) != nil
+
 proc systemStoreScope(store: IRStmt): IRStmt =
   ## RFC-0016 int6. `store`, the conversion-checked store of system's `x op=
   ## y` (`x = T(x op y)`), walked as code of a system routine: a routine block
@@ -31375,7 +31391,11 @@ proc parseStmtInner(n: NimNode,
               &"(lhs kind={lhsCls.ty.kind}) not modeled; degrade to " &
               &"sxUnknown (sound, Invariant 3)")
         let bop      = binopForInfix(baseOpStr)
-        let rhsIR    = parseExpr(n[2], preamble, ctx)
+        var rhsIR    = parseExpr(n[2], preamble, ctx)
+        # RFC-0016 HRV-79d: a closure call as the whole operand runs before
+        # the receiver is read.
+        if augRhsAppliesProcValue(n[2]):
+          rhsIR = hoistAugOperand(n, rhsIR, preamble, ctx)
         let augCls = classifyType(lhs)
         let augTy = if augCls.ty.kind == itInt and augCls.ty.hasRange:
                       augCls.ty

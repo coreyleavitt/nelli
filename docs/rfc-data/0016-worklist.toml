@@ -3367,11 +3367,23 @@ pins = ["tsymex_0016_hrv79c_capture", "tsymex_0016_hrv79b_envcell", "tsymex_0016
 id = "HRV-79d"
 table = "5.9"
 title = "A formal and a closure writing one capture in one statement, a closure callee over a `var`-returned capture, and a closure-returning closure whose exits return different closures, still decline"
+state = "closed"
+note = "closed at walker 665 (placeholder, the control loop renumbers). Native first (Nim 2.2.10, c and cpp): the operand of `x op= y` is evaluated before the receiver is read, so `x += g()` with `g` writing `x` adds to the written value, exactly as `x = x + g()` does (`+=`, `-=`, `*=`, in a callee and in the building frame alike). (1) A call through a proc value as the whole operand of `x op= y` is hoisted to a `let` ahead of the read (`augRhsAppliesProcValue`, `hoistAugOperand`): exact, it declined `ceCaptureByRefUnmodelled` (within one statement). (2) PRC-52g's trap (a specialised callee writing a name in neither its frame nor its captures) was probed without mutation: pinned exact (`pinFind`, with twins): a proc-local `{.global.}`, a shadowing block local, a tuple-unpacked local, a nested-routine caller, a closure-body caller; probed only (`symexFind`, verdict against a native run): a for variable in an index, a template-built lambda in two frames (both agree), a lambda over another lambda's formal (declines `feUnsupportedOp`, a path step of kind nnkCall). None reached an unbound name, so no decline was added for it. (3) A callee taking `addr` of a formal kept in a capture's cell was already exact (pinned). (4) A soundness fix: a closure built by a nested routine called directly over an enclosing local was a false `sxSat`/`sxUnsat` (its cell `@cap<callee>` was not linked to the caller's variable); the callee now keeps a capture the calling frame holds in a cell in that cell, and the calling frame adopts a cell the callee made over one of its captures (`walkCallArm`). (5) Not done, moved to HRV-79e: `h(f(), g)` with `h` a closure, and a closure-returning closure whose exits build different lambdas."
+home = "W5"
+source = "HRV-79c"
+evidence = "`tests/tsymex_0016_hrv79d_capture.nim` (c and cpp): `pinFind` against the compiled run, each shape with an `sxUnsat` twin: `op=` with a closure operand (a formal in the cell, the building frame, the variable itself, `-=`, `*=`, an overwrite), `addr` of a formal in a capture's cell (four shapes), a closure built by a nested routine (five shapes, RED at 640: a false `sxUnsat` on each reachable shape and a false `sxSat` on each twin), the PRC-52g caller shapes (five). `tests/tsymex_0016_hrv79c_capture.nim` e2: decline to exact, twin e2d added. Mutation check not run by the slice (context budget); the integration verify or a follow-up runs it."
+moves = "augmented-assignment operand order, nested routine env cell"
+pins = ["tsymex_0016_hrv79d_capture", "tsymex_0016_hrv79c_capture"]
+
+[[row]]
+id = "HRV-79e"
+table = "5.9"
+title = "A closure callee over a `var`-returned capture (`h(f(), g)`, `h` a closure), and a closure-returning closure whose exits return different closures, still decline"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-79c"
-evidence = "`tests/tsymex_0016_hrv79c_capture.nim` (HRV-79d suite), measured at walker 637: `x += g()` with `x` bound to the cell `g` writes (`ceCaptureByRefUnmodelled`, the statement reconcile cannot order the formal's write and the closure's; natively Nim evaluates `g()` first, so it is deterministic); `h(f(), g)` with `h` itself a closure (`ceCaptureByRefUnmodelled` S8bh touch overlap plus `f()` not a write-back location); a closure-returning closure whose value exits build different lambdas (`ceUnsupportedHof`, no value merges two closures). A closure stored into a container and called through it, or passed to an unknown callee, has no value in the walk."
+source = "HRV-79d"
+evidence = "`tests/tsymex_0016_hrv79c_capture.nim` (HRV-79e suite), measured at walker 665: `h(f(), g)` with `h` itself a closure declines `ceCaptureByRefUnmodelled` (the S8bh touch overlap, `can also be reached`, plus `f()` not a write-back location); a closure-returning closure whose value exits build different lambdas declines `ceUnsupportedHof` (no value merges two closures). Not attempted in HRV-79d (context budget spent on the soundness fix). A closure stored into a container and called through it, or passed to an unknown callee, has no value in the walk."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
 pins = ["tsymex_0016_hrv79c_capture"]
 

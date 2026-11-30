@@ -8,7 +8,8 @@
 ## when cursor inference proves it, which turns on the whole routine:
 ## `tsymex_rfc0005_s8cn_lentnative` pins that, on each memory manager. Both are
 ## declined when the body (a callee, a pointer, a global alias included) may
-## write; the exact model is for RFC-0016. The forms Nim copies on every setting
+## write, except where RFC-0016 PRC-05a models the variable (a `values` or
+## `keys` loop over a Table variable the body stores into). The forms Nim copies on every setting
 ## stay decided: scalar elements through `pairs`, an array's `items`, a Table's
 ## `pairs`. Every label runs natively.
 ##
@@ -132,12 +133,15 @@ proc strItems(n: int) =
     if c == 'z': symexTarget("st_new")
 
 suite "S8cn: a Table's values and keys":
+  test "decided: values and keys of a Table variable the body stores into":
+    # RFC-0016 PRC-05a (walker 608): `values` is read again after each
+    # statement that may write the Table, `keys` is unchanged by a value store.
+    decidedT(tvDirect, "tv_new", sxSat); decidedT(tvDirect, "tv_old", sxUnsat)
+    decidedT(tkDirect, "tk_new", sxSat); decidedT(tkDirect, "tk_old", sxUnsat)
   test "declines":
-    declined(tvDirect, "tv_new"); declined(tvDirect, "tv_old")
     declined(tvGlobal, "tg_new"); declined(tvGlobal, "tg_old")
     declined(tvVar, "tc_new"); declined(tvVar, "tc_old")
     declined(tvPtr, "tq_new"); declined(tvPtr, "tq_old")
-    declined(tkDirect, "tk_new"); declined(tkDirect, "tk_old")
   test "no write: decided":
     decidedT(tvNoWrite, "tn_live", sxSat); decidedT(tvNoWrite, "tn_dead", sxUnsat)
   test "mvalues: seen, or declined":

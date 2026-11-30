@@ -2459,7 +2459,15 @@ const renderAsChoicesVersion* = "12"
 ##   the literal indices whose out-of-range arm raises `IndexDefect`; a multi-case object constructor with a symbolic discriminator forks per tag across
 ##   the cartesian product of its `case` parts (`mvSymbolicCtor`), within `maxVariantConstructorForks`, past it `beBudgetExhaustedUnmodelled`. Verdicts
 ##   change: those, `feUnsupportedOp` / `ceUnsupportedHof` / `feUnsupportedExprKind` before. No key bytes change.
-const symexWalkerVersion* = "607"
+## - RFC-0016 PRC-05a, PRC-05d (607->608, renumbered from 620 at landing): a `lent` loop (`items` over a seq, a Table's `values` and `keys`) whose
+##   body stores an element of the container binds its variable to the element's location (`items`: `c[k]`, as `mitems`
+##   does; `values`: read again after each statement that may write the Table; `keys`: declines where a key is added or
+##   removed), so the write is seen through it; and `pairs` / an array's `items` over an element that holds memory
+##   copies it when only the body's own names reach the container (orc and arc). A resize, a whole assignment, a
+##   pointer, an `addr`, a callee reaching the container by name and a proc value keep their decline. Verdicts change:
+##   those shapes declined before.
+
+const symexWalkerVersion* = "608"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

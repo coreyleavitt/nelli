@@ -24426,7 +24426,11 @@ proc mayRearm(n, o: NimNode): bool =
     if mayRearm(c, o): return true
   false
 
-proc mayResizeSeq(n, s: NimNode): bool =
+proc mayResizeSeq(n, s: NimNode; calleeDepth = -1): bool =
+  ## RFC-0016 PRC-05a. `calleeDepth >= 0` reads a call of a user routine that
+  ## is given `s` as a `var` actual by the callee's own body (its formal
+  ## stands for `s`; a formal passed on, or a depth of 3, resizes): a `var`
+  ## actual no longer resizes by being one. Off (-1) for every other caller.
   ## RFC-0005 S8ax. Statement `n` may move the storage of the seq variable
   ## `s`: `s` occurs anywhere but under an element access `s[i]` or as the
   ## argument of a read-only builtin (`len`, `high`, `low`, iteration,
@@ -24446,15 +24450,31 @@ proc mayResizeSeq(n, s: NimNode): bool =
     return false
   of nnkBracketExpr:
     if n.len == 2 and isRootOf(n[0], s):
-      return mayResizeSeq(n[1], s)
+      return mayResizeSeq(n[1], s, calleeDepth)
   of nnkCall, nnkCommand, nnkInfix, nnkPrefix:
     if n.len >= 2 and n[0].kind == nnkSym and not isUserCallee(n[0]) and
        macros.strVal(n[0]) in ["len", "high", "low", "items", "pairs",
                                "mitems", "mpairs", "contains", "find", "$",
                                "==", "!="]:
       for j in 1 ..< n.len:
-        if not isRootOf(n[j], s) and mayResizeSeq(n[j], s): return true
+        if not isRootOf(n[j], s) and mayResizeSeq(n[j], s, calleeDepth):
+          return true
       return false
+    if calleeDepth in 0 .. 2 and n.len >= 2 and n[0].kind == nnkSym and
+       isUserCallee(n[0]) and not isNestedRoutine(n[0]):
+      let impl = resolveRoutineImpl(n[0])
+      if impl != nil and impl.len >= 7 and impl[3].kind == nnkFormalParams:
+        for j in 1 ..< n.len:
+          var a = n[j]
+          if a.kind == nnkHiddenAddr and a.len == 1: a = a[0]
+          if isRootOf(a, s):
+            let fs = byRefFormalSym(impl, j - 1)
+            if not fs.ok or fs.isPtr: return true
+            let fb = formalInBody(impl, fs.f)
+            if fb.isNil or mayResizeSeq(impl[6], fb, calleeDepth + 1):
+              return true
+          elif mayResizeSeq(n[j], s, calleeDepth): return true
+        return false
   of RoutineNodes:
     return mentionsSym(n, s)
   of mayScanLeafKinds, mayScanNoCodeKinds: return false
@@ -24463,7 +24483,7 @@ proc mayResizeSeq(n, s: NimNode): bool =
     discard
   else: return true  # k2: fail-closed: K2F-1: true, may resize
   for c in n:
-    if mayResizeSeq(c, s): return true
+    if mayResizeSeq(c, s, calleeDepth): return true
   false
 
 proc addrRepoint(r, p: NimNode): NimNode =
@@ -24786,6 +24806,133 @@ proc lentLoopDecline(n, container, loopVar, bodyNode: NimNode; ctx: ParseCtx;
             "Nim reads the write through the variable, which is not modelled " &
             "(RFC-0016) (feUnsupportedOp)"),
     "a `for` variable holding the memory the body may write")
+
+proc callReaches(n, root: NimNode): bool =
+  ## RFC-0016 PRC-05a. `n` calls a user routine that reaches `root` by name,
+  ## or a proc value (a capture may).
+  if n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
+                nnkCallStrLit, nnkHiddenCallConv} and n.len > 0:
+    if n[0].kind != nnkSym or symKind(n[0]) in
+       {nskVar, nskLet, nskParam, nskForVar, nskTemp}: return true
+    if isUserRoutine(n[0]) and containsSym(calleeOuterSyms(n[0]), root):
+      return true
+  for c in n:
+    if callReaches(c, root): return true
+  false
+
+proc bodyDerefs(n, loopVar: NimNode): bool =
+  ## RFC-0016 PRC-05a. `n` dereferences anything but the loop variable itself
+  ## (`p[]`, `p[][0]`, a ref's field, a `var` formal). Where a pointer may
+  ## reach the container, a store through one is not proved to target it, nor
+  ## the loop variable to be read only after it, so the lent view declines
+  ## (PRC-05a-b).
+  if n == nil: return false
+  if n.kind in {nnkDerefExpr, nnkHiddenDeref} and n.len > 0:
+    if not (n[0].kind == nnkSym and sameSym(n[0], loopVar)): return true
+  for c in n:
+    if bodyDerefs(c, loopVar): return true
+  false
+
+proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
+                    ctx: ParseCtx): NimNode =
+  ## RFC-0016 PRC-05a. The root of a loop over a bare local or global `var`
+  ## (not a `var` formal, which a caller's name may alias) whose loop variable
+  ## the body uses, when nothing but the body's own names can write it: no
+  ## callee or proc value reaches it by name, and no pointer or ref may write
+  ## it (`rootReachedByPointer` and the read-only table). nil otherwise.
+  var steps: seq[NimNode]
+  let bare = unwrapHidden(container)
+  if bare.kind != nnkSym: return nil
+  let root = lvalueRoot(bare, steps)
+  if root == nil or root.kind != nnkSym or steps.len > 0 or
+     symKind(root) != nskVar: return nil
+  if countSymUses(bodyNode, loopVar) == 0: return nil
+  if callReaches(bodyNode, root): return nil
+  if rootReachedByPointer(root, steps, ctx.copiedIterFormals) and
+     (mayWriteWhy(bodyNode, rrLent).len > 0 or bodyDerefs(bodyNode, loopVar)):
+    return nil
+  root
+
+proc lentViewApplies(container, loopVar, bodyNode: NimNode;
+                     ctx: ParseCtx): bool =
+  ## RFC-0016 PRC-05a. The `lent` loop `lentLoopDecline` would decline is
+  ## exact as the element's location when the body writes only elements of
+  ## the seq (`s[i] = v`, a field or element of one, a `var` actual a callee
+  ## stores elements through): no resize, no whole assignment, which would
+  ## leave Nim's variable on the old storage.
+  let root = namedOnlyAlias(container, loopVar, bodyNode, ctx)
+  root != nil and not mayResizeSeq(bodyNode, root, 0)
+
+proc copyViewApplies(container, loopVar, bodyNode: NimNode;
+                     ctx: ParseCtx): bool =
+  ## RFC-0016 PRC-05d. A loop whose variable Nim copies (`pairs`, an array's
+  ## `items`) over an element that holds memory (a seq, a string): under orc
+  ## and arc, the verified builds (D-0016-7 refuses refc, where the copy
+  ## shares the payload), the copy is deep, unless cursor inference proves the
+  ## source unwritten. A write by the body's own names (`namedOnlyAlias`)
+  ## defeats it, so the walk's copy is Nim's.
+  namedOnlyAlias(container, loopVar, bodyNode, ctx) != nil
+
+proc lentFlatCopy(v: NimNode): bool =
+  ## RFC-0016 PRC-05d. The loop variable of `pairs` (and of an array's
+  ## `items`, which yield the element by value) is a copy on every setting
+  ## when its type is a small flat record or a scalar (`typeCopiedByValue`,
+  ## pinned on four memory managers) and holds no counted reference.
+  let t = v.getTypeInst
+  typeCopiedByValue(t) and not typeHoldsRef(t)
+
+proc tabElementWritesOnly(n, root: NimNode): bool =
+  ## RFC-0016 PRC-05a. Every use of the Table variable `root` in `n` is an
+  ## argument of a stdlib read or element store (`[]=`, `[]`, `hasKey`,
+  ## `contains`, `len`, `getOrDefault`, `mgetOrPut`, `==`, `$`): no whole
+  ## assignment, `del`, `clear`, `pop`, no user callee and no proc value is
+  ## given it. A key added or removed is read where the walk follows the
+  ## iteration (`reload`).
+  const allowed = ["[]=", "[]", "hasKey", "contains", "len", "getOrDefault",
+                   "mgetOrPut", "==", "!=", "$"]
+  proc ok(x: NimNode): bool =
+    case x.kind
+    of nnkSym: return not containsSym(@[root], x)
+    of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix:
+      if x.len >= 2 and x[0].kind == nnkSym and not isUserCallee(x[0]) and
+         isStdlibDecl(x[0]) and macros.strVal(x[0]) in allowed:
+        for j in 1 ..< x.len:
+          var a = x[j]
+          if a.kind == nnkHiddenAddr and a.len == 1: a = a[0]
+          if isRootOf(a, root): continue
+          if not ok(x[j]): return false
+        return true
+    of nnkPragma:
+      if foreignWriteNode(x): return false
+    of RoutineNodes: return not mentionsSym(x, root)
+    of mayScanLeafKinds, mayScanNoCodeKinds: return true
+    of mayScanStructuralKinds - {nnkPragma, nnkCall, nnkCommand, nnkInfix,
+                                 nnkPrefix, nnkPostfix} - RoutineNodes: discard
+    else: return false  # k2: fail-closed: false: the loop declines, a body of an unlisted kind may write the Table
+    for c in x:
+      if not ok(c): return false
+    true
+  ok(n)
+
+proc lentTabApplies(container, loopVar, bodyNode: NimNode;
+                    ctx: ParseCtx): bool =
+  ## RFC-0016 PRC-05a. The `values` / `keys` loop of a local or global
+  ## Table variable whose body stores elements of it is exact as the slot's
+  ## location (the walk reads it again after every statement that may write
+  ## the Table, as an `mvalues` view does): no whole assignment or removal
+  ## the loop variable would outlive (`tabElementWritesOnly`), no callee or
+  ## proc value reaching the Table by name, no address of the variable, and
+  ## no pointer or ref that may write it.
+  let bare = unwrapHidden(container)
+  if bare.kind != nnkSym or symKind(bare) != nskVar: return false
+  if countSymUses(bodyNode, loopVar) == 0 or addrTakenIn(bodyNode, loopVar):
+    return false
+  if not tabElementWritesOnly(bodyNode, bare) or callReaches(bodyNode, bare):
+    return false
+  var steps: seq[NimNode]
+  if rootReachedByPointer(bare, steps, ctx.copiedIterFormals) and
+     mayWriteWhy(bodyNode, rrLent).len > 0: return false
+  true
 
 type TypePragmaHit = object
   ## RFC-0016 K3c. A type pragma the axis does not admit: the pragma, the
@@ -26763,10 +26910,20 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   # RFC-0005 S8cn: `values` and `keys` yield the slot's memory; `pairs` copies a
   # scalar on every setting. `feTableIterOrder`'s replay does not stand in: a
   # table of one entry is clean, and an `sxUnsat` is believed at any size.
+  # RFC-0016 PRC-05a: `values` and `keys` over a Table variable the body
+  # stores elements of are exact (`lentTabApplies`).
+  var lentView = false
   if not mutView and (iterName != "pairs" or vars.len != 2 or
                       not alwaysCopied(valTy)):
-    let d = lentLoopDecline(n, container, vars[^1], n[^1], ctx, iterName)
-    if d != nil: return d
+    var rootSteps: seq[NimNode]
+    if iterName in ["values", "keys"] and
+       lentTabApplies(container, vars[^1], n[^1], ctx) and
+       mayWriteRoot(n[^1], lvalueRoot(bare, rootSteps), rootSteps,
+                    ctx.copiedIterFormals).len > 0:
+      lentView = true
+    else:
+      let d = lentLoopDecline(n, container, vars[^1], n[^1], ctx, iterName)
+      if d != nil: return d
   var body = parseLoopBody(n[^1], ctx).body   # a `continue` leaves the body
   var pre: seq[IRStmt]
   let snapIR = liftIndexContainer(parseExpr(container, pre, ctx), tabCls.ty,
@@ -26799,7 +26956,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     let vSynth = freshSynth(ctx, "tkv")
     loopStmts.add mkIndexStmt(vSynth, recvNow, mkVar(kSynth), valTy)
     vIR = mkVar(vSynth)
-  if mutView:
+  if mutView or lentView and iterName == "values":
+    # RFC-0016 PRC-05a: a `values` view the body stores elements of is read
+    # again after each statement that may write the Table (`reload`), and
+    # never written back: the value is `lent`.
     # RFC-0005 S8bl (item 4). `mpairs` / `mvalues` yield `var V`: the loop
     # variable IS the table's value at the key, so a write to it is a write
     # to `t[k]`. The variable is bound to the value, and every statement of
@@ -26809,8 +26969,9 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # `t` -- in the body, after a `break`, past a raise -- sees the write.
     # It was the inliner's decline.
     let vName = vars[^1].strVal
-    loopStmts.add mkLet(vName, valTy, vIR)
-    if vars.len == 2:
+    if mutView:
+      loopStmts.add mkLet(vName, valTy, vIR)
+    if mutView and vars.len == 2:
       loopStmts.add mkLet(vars[0].strVal, keyTy, mkVar(kSynth))
     # RFC-0005 S8cn (item 4): the slot's state past a removal. A one-entry
     # table's only entry is at its home slot (`delImplIdx` backshifts the
@@ -26826,6 +26987,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # there, adding a key declines where it is added (`reload`).
     let viewAddr = addrTakenIn(n[^1], vars[^1])
     proc writeBack(): IRStmt =
+      if lentView: return mkBlock(@[])
       var wbPre: seq[IRStmt]
       let st =
         if bare.kind == nnkSym:
@@ -26916,9 +27078,41 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                     "capacity, which is not modelled -- path degraded to " &
                     "sxUnknown"),
             "a key added under an `mpairs` view with a pointer to it"))])
+      elif lentView:
+        rlPre.add mkIf(@[mkBranch(
+          mkBinop(bGt, mkSeqLen(tabNow), mkVar(lenName)),
+          ctx.declineAtSite(feUnsupportedOp,
+            siteMsg(n, "a key was added to the Table while the loop variable " &
+                    "of this `values` loop views a slot: Nim may have " &
+                    "rehashed it, leaving the variable on the old slots, by " &
+                    "the capacity, which is not modelled -- path degraded to " &
+                    "sxUnknown"),
+            "a key added under a `values` view"))])
       mkBlock(rlPre)
     body = mutViewWriteBack(body, vName, irLocRoot(tabLoc), viewAddr, writeBack,
                             reload)
+  if lentView and iterName == "keys":
+    # RFC-0016 PRC-05a: the key variable views the slot's key. A value store
+    # leaves it; a key added (a rehash may leave it on the old slots) or
+    # removed (`del`'s backshift refills the slot) after the statement
+    # declines where it happens.
+    proc keyGuard(): IRStmt =
+      var gp: seq[IRStmt]
+      let tabNow = parseExpr(container, gp, ctx)
+      gp.add mkIf(@[mkBranch(
+        mkBinop(bOr, mkTabRemovedSince(tabNow, mkVar(snapIter)),
+                mkBinop(bGt, mkSeqLen(tabNow), mkVar(lenName))),
+        ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, "a key was added to or removed from the Table while the " &
+                  "variable of this `keys` loop views a slot: the slot's " &
+                  "state depends on the hashes and the capacity, which are " &
+                  "not modelled -- path degraded to sxUnknown"),
+          "a key added or removed under a `keys` view"))])
+      mkBlock(gp)
+    var scratch2: seq[IRStmt]
+    let tabLoc2 = parseExpr(container, scratch2, ctx)
+    body = mutViewWriteBack(body, "", irLocRoot(tabLoc2), false,
+                            proc(): IRStmt = mkBlock(@[]), keyGuard)
   case iterName
   of "mpairs", "mvalues": discard
   of "keys": loopStmts.add mkLet(vars[0].strVal, keyTy, mkVar(kSynth))
@@ -27960,7 +28154,23 @@ proc boundedWhile(cond: IRExpr; hiPre, inner: seq[IRStmt]): IRStmt =
   mkWhile(mkBoolLit(true), mkBlock(hiPre &
     @[mkIf(@[mkBranch(mkUnop(uNot, cond), mkBreak())])] & inner))
 
-proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx): IRStmt =
+proc substLentVar(n, f, elem: NimNode): NimNode =
+  ## RFC-0016 PRC-05a. `n` with each use of the `lent` loop variable `f`
+  ## spelled as the element's location `elem` (a read; `f` is immutable).
+  if n.kind in {nnkHiddenDeref, nnkDerefExpr} and n.len == 1 and
+     isSymOf(n[0], f):
+    return copyNimTree(elem)
+  if n.kind == nnkSym and containsSym(@[f], n): return copyNimTree(elem)
+  if n.len == 0: return n
+  result = copyNimNode(n)
+  for c in n: result.add substLentVar(c, f, elem)
+
+proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
+                  lent = false): IRStmt =
+  ## RFC-0016 PRC-05a. `lent`: the same walk for `for x in items(c)` over a
+  ## seq, where `x` is the element's memory too (`lent T`), read only: its
+  ## uses are the location `c[k]`, so a write the body makes to the element is
+  ## read through it (`lentViewApplies` says which bodies).
   ## RFC-0005 S8bu. `for x in mitems(c)` / `for i, x in mpairs(c)` over a
   ## seq or an array. Nim yields each element by address (`var T`), and its
   ## inline expansion makes the body's `x` that element: `x` is spelled
@@ -28021,7 +28231,8 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx): IRStmt =
   sub.addrNode = newNimNode(nnkHiddenAddr)
   sub.addrNode.add copyNimTree(elem)
   let xSym = n[n.len - 3]
-  let body0 = substByRefBody(bodyNode, xSym, sub)
+  let body0 = if lent: substLentVar(bodyNode, xSym, elem)
+              else: substByRefBody(bodyNode, xSym, sub)
   let k = strVal(mark)
   let kTy = classifyType(ybr[1]).ty
   var stmts = pre
@@ -28543,7 +28754,15 @@ proc parseStmtInner(n: NimNode,
               let d = lentLoopDecline(n, container, p, bodyNode, ctx,
                                       iterExpr[0].strVal)
               if d != nil: return d
-        elif recvCls.ty.kind == itSeq and not isPairs or not alwaysCopied(elemTy):
+        elif recvCls.ty.kind == itSeq and not isPairs and
+             lentViewApplies(container, iterVar, bodyNode, ctx):
+          # RFC-0016 PRC-05a: the variable is the element's location.
+          return parseMutIter(n, iterExpr, bodyNode, ctx, lent = true)
+        elif recvCls.ty.kind == itSeq and not isPairs or
+             not (alwaysCopied(elemTy) or
+                  lentFlatCopy(if isPairs: n[1] else: iterVar) or
+                  copyViewApplies(container, (if isPairs: n[1] else: iterVar),
+                                  bodyNode, ctx)):
           let d = lentLoopDecline(n, container, (if isPairs: n[1] else: iterVar),
                                   bodyNode, ctx, iterExpr[0].strVal)
           if d != nil: return d

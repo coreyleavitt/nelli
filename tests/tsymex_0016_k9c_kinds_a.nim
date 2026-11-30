@@ -7,7 +7,7 @@
 ## The kinds that no program reached (ceNotImplemented, eeUninterpRefExtraction,
 ## weBreakOutsideLoop, ekZ3MemoryError, ekZ3InternalError, ekZ3SolverError) were
 ## deleted by RFC-0016 K10d-1; `tsymex_0016_k10d1_kinds` holds them out.
-import std/unittest
+import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/types
 import ./s8cu_helpers
@@ -56,7 +56,24 @@ proc inlineDead(x: int) =
   discard g(x)
   if x == 5 and x == 6: symexTarget("hit")
 
-# ceClosureBodyUncertain: a closure body that drops an unmodelled mutation.
+# ceClosureBodyUncertain: a closure body that drops an unmodelled mutation, a
+# write through the destructured `var` view of a tuple component, `for (a, b)
+# in mitems(st)` (declined by name, `tsymex_0016_int75_fortuple.nim`). A stale
+# walk reads the element as `s` and would accept t == 10.0; natively the loop
+# wrote 3.0, so "hit" is unreachable.
+proc closureUncertain(t: float) =
+  let f = proc(s: float): int =
+    var st = @[(s, 2.0)]
+    for (a, b) in mitems(st):
+      a = 3.0
+    if st[0][0] == 10.0: return 1
+    return 0
+  if f(t) == 1: symexTarget("hit")
+
+# The former ceClosureBodyUncertain vehicle: a ref discriminator write under
+# `{.cast(uncheckedAssign).}`, then a read of the old arm. Modelled since
+# RFC-0016 PRC-53 through a ref (2672cc49, walker 609): the read is the native
+# FieldDefect for every t, an exact trusted sxRaised (pinned by pinFind).
 type
   Disc = object
     case k: bool
@@ -64,7 +81,7 @@ type
     of false: b: float
   DiscRef = ref Disc
 
-proc closureUncertain(t: float) =
+proc closureUncertainFormer(t: float) =
   let f = proc(s: float): int =
     let r = DiscRef(k: true, a: s)
     {.cast(uncheckedAssign).}:
@@ -126,6 +143,11 @@ suite "RFC-0016 K9c-a: be/ce/ee/we kinds":
     pinK(symexFind(inlineDead, tLabel("hit"), inlineOne), "ceInlineBudgetExceeded", tLabel("hit"), ceInlineBudgetExceeded)
   test "ceClosureBodyUncertain":
     pinK(symexFind(closureUncertain, tLabel("hit"), pinSettingsConst), "ceClosureBodyUncertain", tLabel("hit"), ceClosureBodyUncertain)
+  test "the former ceClosureBodyUncertain vehicle is exact: the native FieldDefect, trusted sxRaised":
+    let r = pinFind(closureUncertainFormer, tLabel("hit"))
+    check r.status == sxRaised
+    check r.trusted
+    check r.raisedTypeId.endsWith("FieldDefect")
   test "eeFinallyReturnOnRaise":
     pinK(symexFind(callsRetInRaisedFin, tLabel("raised"), pinSettingsConst), "eeFinallyReturnOnRaise", tLabel("raised"), eeFinallyReturnOnRaise)
   test "eeFinallyJumpOnRaise":

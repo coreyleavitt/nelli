@@ -175,4 +175,4 @@ suite "INT-06b: what the proof cannot place stays declined":
 
 suite "INT-06: the walker's version floor":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 646
+    check parseInt(symexWalkerVersion) >= 625

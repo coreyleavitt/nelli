@@ -47,7 +47,10 @@ proc setSh[F](f: F; a: int): int =          # the callee's own `x`
 proc setTwice[F](f, g: F; a: int) =         # two lambdas, two captures
   f() = a
   g() = a
-proc setW(f: RF; a: int) = f() = a          # a written closure type
+when not defined(cpp):
+  # a written `proc (): var T` type does not compile natively on cpp (INT-95):
+  # the program is not built there at all
+  proc setW(f: RF; a: int) = f() = a        # a written closure type
 proc setBr[F](f: F; a: int): int =
   var o = O()
   f(o) = a
@@ -139,14 +142,15 @@ proc g7d(a: int) =
   setG(proc (): var int = x, a)
   if rd() != a: symexTarget("hit")
 # --- a lambda over a module-level var, written closure type (no env) ---
-proc w1(a: int) =
-  gv = 0
-  setW(proc (): var int = gv, a)
-  if gv == 5: symexTarget("hit")
-proc w1d(a: int) =
-  gv = 0
-  setW(proc (): var int = gv, a)
-  if gv == 5 and a != 5: symexTarget("hit")
+when not defined(cpp):
+  proc w1(a: int) =
+    gv = 0
+    setW(proc (): var int = gv, a)
+    if gv == 5: symexTarget("hit")
+  proc w1d(a: int) =
+    gv = 0
+    setW(proc (): var int = gv, a)
+    if gv == 5 and a != 5: symexTarget("hit")
 # --- kept declined ---
 proc d1(a: int) =                           # a branching returned path (PRC-36)
   var k = 1
@@ -193,10 +197,7 @@ suite "PRC-52g":
   test "another closure of the frame sees the write":
     check pinFind(g7, tLabel("hit")).status == sxSat
     check pinFind(g7d, tLabel("hit")).status == sxUnsat
-  when defined(cpp):
-    test "cpp: a written proc type declines naming INT-95":
-      pinDecline(w1, varRetCell, feUnsupportedOp, needle = "INT-95")
-  else:
+  when not defined(cpp):
     test "a lambda over a module-level var, written closure type":
       check pinFind(w1, tLabel("hit")).status == sxSat
       check pinFind(w1d, tLabel("hit")).status == sxUnsat

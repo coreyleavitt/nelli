@@ -1339,13 +1339,25 @@ cells = []
 [[row]]
 id = "PRC-53d"
 table = "5.2c"
-title = "`uncheckedAssign` byte overlay still declined: a multi-variant of two `case` parts on cpp, a packed variant"
-state = "open"
-note = "split from PRC-53c (walker 599). cpp: a multi-variant carries no active member per axis, so the cpp model of PRC-53b (the old member stays active, a read through the new arm is `ubInactiveVariantField`) has no state to live in; it needs an `active` per `VariantAxisSym` set at every construction (literal, free parameter, default, ref cell load and store), kept by a field write, joined at a merge, and read at a field access, with a cell store that cannot say its active member declining. Packed: the K3c `pragma:type/packed` row (`pragmaaxes.nim`) is applied by `typePragmaReason` to every local, formal, result, global and field, and the universe holds one cell per pragma; the layout is derived (`b` at 0, `c` at 1) but the wall is not the overlay's."
-evidence = "`tests/tsymex_0016_prc53c_overlay.nim`: cpp `sTwoKLow`, `sTwoJLow` `pinDecline` `feUncheckedDiscBytes`; `sPacked` and `sPackedParam` `feUnsupportedOp`."
+title = "`uncheckedAssign` byte overlay: a multi-variant of two `case` parts on cpp (the active member per axis; packed moved to PRC-53e)"
+state = "closed"
+note = "closed on `wip/w5-prc53d` (walker 625) for the cpp backend. The cheapest sound model, chosen over the row's per-construction `active`: `VariantAxisSym.active` (nil: the discriminator's own arm), so a construction, a free parameter, a default and a cell load need no site of their own. Only what moves the member writes it: a tag-only write (`dwmHavoc`, `discWriteOutcomes(axisActive)`) sets it to the old member (the old `active`, else the old discriminator) and takes no havoc; a field write (`multiFieldStore`) makes the field's arm the member, and under `--fieldChecks:off` a write to any arm is defined once the axis has one (`cppWrite`); a read through another member than the active one is `ubInactiveVariantField` (the single `case` model of PRC-53b, `actRef` in `walkVariantFieldArm`, checked and unchecked reads). `multiAxisActiveTracked`: cpp, every part top-level, no `else` arm on the part, no hook. A join of two multi-variants was already declined (`joinSV`), so no merge state. Where a value whose member is not its discriminator's goes to a place that keeps none it declines `feUncheckedDiscBytes` (`divergedActive`): a ref cell store, a part set apart (`svPartsOf`), a callee result (`completeReturn`, the fall-through of `isCall`). Verdicts, cpp, before to after: `k = kB` then a read of `b` (`o.b != low(v)`, `o.b == 0xDD`) and `j = kB` then `q`: `sxUnknown` (`feUncheckedDiscBytes`) to `ubInactiveVariantField` (`tUndefined` `sxSat`, the label not reached); the second part untouched, a write to the new arm, a move back to the member written, each part with its own member (`o.k = kB; o.j = kB; o.b = 5; o.q = 6`), the tag written on one path only: exact, each with a sat twin, `pinExact` against the compiled run. Packed: kept declined. The K3c `pragma:type/packed` row declines the pragma for any object at every local, formal, result, global and field (`typePragmaReason`), and the layout of a packed variant is not the only thing it stands for (a field address, a cast, a pointer into it), so a carve-out is not a layout change in `multiVariantLayout`/`multiTopsImage`; PRC-53e."
+evidence = "`tests/tsymex_0016_prc53d_overlay.nim` (cpp): `sTwoK`, `sTwoKLow`, `sTwoJ`, `sTwoJLow`, `sTwoMixRead` undefined (`ubInactiveVariantField`); `sTwoKOther`, `sTwoWrite`, `sTwoBack`, `sTwoMix`, `sTwoBranch` `pinExact` with their sat twins; `tsymex_0016_prc53b_overlay`, `tsymex_0016_prc53c_overlay` (cpp pins moved from decline to undefined)."
 source = "PRC-53c"
-moves = "the exact byte overlay for a multi-variant of two `case` parts on cpp and a packed variant"
-pins = ["tsymex_0016_prc53c_overlay"]
+moves = "the exact byte overlay for a multi-variant of two `case` parts on cpp (the active member per axis)"
+pins = ["tsymex_0016_prc53d_overlay", "tsymex_0016_prc53c_overlay", "tsymex_0016_prc53b_overlay"]
+cells = []
+
+[[row]]
+id = "PRC-53e"
+table = "5.2c"
+title = "`uncheckedAssign` byte overlay still declined: a packed variant, a multi-variant with an `else` arm or a nested part on cpp, an active member in a ref cell or a callee's result"
+state = "open"
+note = "split from PRC-53d (walker 625). (1) Packed: the K3c `pragma:type/packed` row (`pragmaaxes.nim`, `typePragmaReason`) declines the pragma at every local, formal, result, global and field, with one universe cell per pragma; the derived layout (`b` at 0, `c` at 1) is not the wall. (2) cpp, a part with an `else` arm (`TwoPlain` of `tsymex_rfc0005_s8cp_unchecked`, `multiAxis` `diff`), a nested part (`tsymex_0016_prc_nestvar_c`, `pMoveZWrong`) or a hooked multi-variant: `multiAxisActiveTracked` is false, so the write stays a fresh value of the new arm (`feUncheckedDiscBytes`). (3) cpp, a multi-variant whose active member is not its discriminator's, stored to a `ref` cell, set apart by `svPartsOf` or returned by a callee: declined (`divergedActive`), where a cell could hold the member in a heap per axis as `variantCellStore` does for a value variant (`<id>__@act`, `__@acton`)."
+evidence = "`tests/tsymex_0016_prc53d_overlay.nim`: `sPacked`, `sPackedParam` `feUnsupportedOp`; `sRet`, `sCell` `feUncheckedDiscBytes` (cpp). `tests/tsymex_rfc0005_s8cp_unchecked.nim`: `multiAxis` `diff` `sxUnknown` (cpp). `tests/tsymex_0016_prc_nestvar_c.nim` cpp `pMoveZWrong`."
+source = "PRC-53d"
+moves = "the exact byte overlay for a packed variant, and the cpp active member for an `else` arm, a nested part and a cell"
+pins = ["tsymex_0016_prc53d_overlay", "tsymex_rfc0005_s8cp_unchecked", "tsymex_0016_prc_nestvar_c"]
 cells = []
 
 [[row]]

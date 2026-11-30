@@ -450,6 +450,11 @@ type
     armFields*:     OrderedTable[int, seq[SymVal]]
     armFieldNames*: OrderedTable[int, seq[string]]
     parentAxis*:    int
+    active*:        ref SymVal
+      ## RFC-0016 PRC-53d (cpp, `activeMemberTracked`'s multi-variant twin):
+      ## the member of this axis's union last written, which an unchecked
+      ## discriminator write leaves where it was. nil: the discriminator's own
+      ## arm (a construction, a free parameter, a default, a cell load).
     parentTags*:    seq[int]
       ## RFC-0016 PRC-NESTVAR. `VariantAxis.parentAxis`/`parentTags` of the
       ## axis this value's axis was built from: the axis is readable only
@@ -457,6 +462,19 @@ type
       ## (`axisGate`). Empty `parentTags`: a top-level axis.
 
   Env* = OrderedTable[string, SymVal]
+
+func divergedActive*(sv: SymVal): bool =
+  ## RFC-0016 PRC-53d. A multi-variant with an axis whose active member
+  ## (cpp) may not be its discriminator's arm: a place that cannot hold it
+  ## declines.
+  if sv.kind != svMultiVariant: return false
+  for ax in sv.mvAxes:
+    if ax.active != nil: return true
+
+const divergedActiveMsg* =
+  "a multi-variant whose union member last written is not its discriminator's " &
+  "(an unchecked discriminator write, cpp) goes where no active member is " &
+  "kept: a hit through it is replayed (feUncheckedDiscBytes)"
 
 
 const nilClosureSite* = (siteHash: 0'i64, declOrder: -1)
@@ -856,6 +874,11 @@ proc sameSymVal*(a, b: SymVal): bool =
       if a.mvAxes[xi].disc == nil or b.mvAxes[xi].disc == nil or
          not sameSymVal(a.mvAxes[xi].disc[], b.mvAxes[xi].disc[]) or
          a.mvAxes[xi].armFields.len != b.mvAxes[xi].armFields.len:
+        return false
+      # RFC-0016 PRC-53d: the active member is part of the value
+      if (a.mvAxes[xi].active == nil) != (b.mvAxes[xi].active == nil) or
+         (a.mvAxes[xi].active != nil and
+          not sameSymVal(a.mvAxes[xi].active[], b.mvAxes[xi].active[])):
         return false
       for tag, fs in a.mvAxes[xi].armFields.pairs:
         if not b.mvAxes[xi].armFields.hasKey(tag) or

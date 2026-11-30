@@ -2433,7 +2433,8 @@ proc discWriteOutcomes*(modeIn: DiscWriteMode;
                        sameValue: Z3Bool;
                        variantTy: IRType = nil;
                        image: seq[Z3BitVec[64]] = @[];
-                       axisOfMulti = false): seq[DiscOutcome] =
+                       axisOfMulti = false;
+                       axisActive = false): seq[DiscOutcome] =
   ## RFC-0005 S8cp (item 2). What an assignment of the tag `newTag` to a
   ## discriminator leaves in the arm fields (`DiscWriteMode`). Under
   ## `{.cast(uncheckedAssign).}` nothing raises, and the same value changes
@@ -2520,6 +2521,13 @@ proc discWriteOutcomes*(modeIn: DiscWriteMode;
     if not elseArm:
       result.add DiscOutcome(cond: movedCond, arms: armFields)
       return
+  # RFC-0016 PRC-53d (cpp). The same for an axis of a multi-variant of
+  # top-level `case` parts (`multiAxisActiveTracked`): the old member stays
+  # active (`VariantAxisSym.active`, set by the caller), the new arm holds no
+  # value to carry.
+  if mode == dwmHavoc and axisOfMulti and axisActive and image.len == 0:
+    result.add DiscOutcome(cond: movedCond, arms: armFields)
+    return
   var changed = DiscOutcome(cond: movedCond, arms: armFields,
                             havoc: mode == dwmHavoc, resetKids: axisOfMulti)
   if key in armFields:
@@ -2701,6 +2709,11 @@ proc completeReturn*(p: Path, w: var WalkCtx) =
       w.callStack[frameIx].exits.returnedPaths.park(
         forkPathTainted(p, p.pc, p.env, nd.get))
       return
+  if retVal.divergedActive:
+    # RFC-0016 PRC-53d: the caller's `retSym` carries no active member.
+    let d = w.degrade(feUncheckedDiscBytes, divergedActiveMsg)
+    w.callStack[frameIx].exits.returnedPaths.park(forkPathTainted(p, p.pc, p.env, d))
+    return
   if not noteUninitReturn(retSym, retVal, p.pc) and svMentionsUninit(retVal):
     # RFC-0005 S8bq: a seq result is bound with its alias recorded
     # (`noteUninitReturn`). One nested in a composite is not: bound by

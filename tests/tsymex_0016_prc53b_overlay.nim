@@ -202,12 +202,14 @@ suite "RFC-0016 PRC-53b: the shapes still declined by name":
   test "a variant of two `case` parts: no layout of two top axes":
     # a hit is replayed natively, so the sat side is confirmed; the unsat side
     # (natively never a hit) is the declined one
-    # (c: exact since PRC-53c, `tsymex_0016_prc53c_overlay`; cpp still declined)
-    let r = symexFind(sTwoK, tLabel("hit"))
-    check r.status == sxSat
+    # (c: exact since PRC-53c, `tsymex_0016_prc53c_overlay`; cpp: below)
+    when not defined(cpp):
+      check symexFind(sTwoK, tLabel("hit")).status == sxSat
+    # (cpp: PRC-53d, the active member of each part: the read through the new
+    # arm is `ubInactiveVariantField`)
     when defined(cpp):
-      pinDecline(sTwoKLow, uk, feUncheckedDiscBytes)
-      pinDecline(sTwoJLow, uk, feUncheckedDiscBytes)
+      ubOnly(sTwoKLow)
+      ubOnly(sTwoJLow)
 
 suite "RFC-0016 PRC-53b: the walker version":
   test "a version floor":

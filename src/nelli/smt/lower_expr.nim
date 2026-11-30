@@ -4156,6 +4156,7 @@ proc svAsts*(sv: SymVal; acc: var seq[RawZ3Ast]) =
   of svMultiVariant:
     for ax in sv.mvAxes:
       svAsts(ax.disc[], acc)
+      if ax.active != nil: svAsts(ax.active[], acc)   # RFC-0016 PRC-53d
       for fs in ax.armFields.values:
         for f in fs: svAsts(f, acc)
     for f in sv.mvPlainFields: svAsts(f, acc)
@@ -4881,6 +4882,22 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
       if ix < 0: continue
       found = true
       result.mvAxes[ai].armFields[tag][ix] = newVal
+    # RFC-0016 PRC-53d (cpp): the member written is now the active one of an
+    # axis an unchecked write left with another (nil: the discriminator's own
+    # arm, which an in-arm write keeps).
+    if ax.active != nil and found and vty != nil and
+       multiAxisActiveTracked(vty, ai):
+      var wrote: seq[int]
+      for tag in tags:
+        if ax.armFieldNames.hasKey(tag) and
+           ax.armFieldNames[tag].find(field) >= 0: wrote.add tag
+      if wrote.len > 0:
+        let dty = vty.mvAxes[ai].discTy
+        var act = discConst(dty, int64(wrote[0]))
+        for k in 1 ..< wrote.len:
+          let t = int64(wrote[k])
+          act = iteSV(variantDiscEq(ax.disc[], t), discConst(dty, t), act)
+        result.mvAxes[ai].active = activeOf(act)
     if found:
       # RFC-0016 PRC-NESTVAR-f (W-71f): an in-arm write is into the top
       # union's bytes. No other field of the active chain overlaps it (the

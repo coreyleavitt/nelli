@@ -3179,11 +3179,24 @@ pins = ["tsymex_0016_hrv07b_procarr", "tsymex_0016_hrv07_values"]
 id = "HRV-09"
 table = "5.9"
 title = "Symbolic-length `filter`, `map` with captures and `fold` decline `ceUnsupportedHof` (no Z3 seq filter; PRC-13 is a different shape of the same kind)"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-hrv09` (walker 620). Re-verified at head (c): `filter` over a parameter seq and `map` with a captured parameter or local declined `ceUnsupportedHof`; a capture-free `int -> int` `map` was a `mapArray` over an unconstrained function symbol (also `ceUnsupportedHof`, S7); `mapIt`, `filterIt`, `anyIt`, `allIt`, `countIt` and `foldr` were exact (their loops, `beBudgetExhausted` past `maxLoopUnwind` as for any index loop); `foldl` over a parameter seq declined `feUnsupportedOp` (`readonly:lent/unlisted`: `nnkPragmaExpr`, the `a {.inject.}` of its body, was not a listed node kind in `mayWrite`); every shape over a concrete-length seq was exact. `fold` as a closure HOF has no sequtils spelling (`foldl`/`foldr` are templates), so it is never built. Now: `map` and `filter` over a symbolic length unroll to `seqInlineThreshold` elements (`lowerHofCall`, `symUnroll`), each application guarded by `index < len` (`applyClosureGuarded`: the body's raises and exit facts are conjoined with the guard, so an element the seq does not hold forks no raise; a by-reference capture write declines `ceCaptureByRefUnmodelled`). A length past the bound is the deposit `beBudgetExhaustedUnmodelled` (the `boundedSplit` idiom): tainted, an UNSAT withheld and a SAT replay-gated there only; where the path's query shows no such length the tainted side is pruned (`prune`), so a bounded refuting twin is `sxUnsat`. `foldl` is exact since `nnkPragmaExpr` is listed. A body that can reach the heap (`t:`, `*` in `lambdaOuter`) and a concrete length past the bound keep the old axiom path: HRV-09b."
 source = "E-reconcile.md HRV-09"
-home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-09."
+evidence = "`tests/tsymex_0016_hrv09_hof.nim`: `m1s`..`m3r` (`map`, capture-free, a parameter, a local), `f1s`..`f2r` (`filter`), `r1`/`r2` (a body's raise only for a held element), `b1`/`b2` (past the bound, `beBudgetExhaustedUnmodelled`), `t1s`..`t7r` (`anyIt`, `allIt`, `countIt`, `mapIt`, `filterIt`, `foldl`, `foldr`), each `pinFind` on c and cpp with a sat and a refuting twin"
+moves = "symbolic-length `map` and `filter`, a capturing `map`, and `foldl` over a parameter seq exact under the unroll bound; past it declines by name"
+pins = ["tsymex_0016_hrv09_hof"]
+cells = []
+
+[[row]]
+id = "HRV-09b"
+table = "5.9"
+title = "`map` and `filter` with a closure keep `ceUnsupportedHof` where the bounded unroll does not apply: a concrete length past `seqInlineThreshold`, a body that reaches the heap or calls a proc value"
+state = "open"
+note = "split from HRV-09 (walker 620). (1) A concrete length above `seqInlineThreshold` (8) takes the old axiom path: `filter` declines, a capturing or non-`int` `map` declines, a capture-free `int -> int` `map` maps an unconstrained function symbol. Raising the bound is not allowed; a longer unroll is a budget. (2) A closure whose `lambdaOuter` holds `*` or a `t:` entry (it reads or writes the heap, or calls a proc value) is not unrolled: its heap effects are merged unconditionally per application, which a guard per element cannot express. (3) The closure HOF `fold` has no sequtils spelling."
+source = "HRV-09"
+evidence = "`tests/tsymex_0016_hrv09_hof.nim` `c1` (a ten-element concrete `filter`, `ceUnsupportedHof`)"
+moves = "a per-element guard for exit heaps and by-reference writes; nothing for the bound"
+pins = ["tsymex_0016_hrv09_hof"]
 cells = ["errorkind:ceUnsupportedHof"]
 
 [[row]]

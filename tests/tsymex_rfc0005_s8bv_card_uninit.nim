@@ -203,11 +203,13 @@ suite "S8bv (4): newSeqUninit taints only an unwritten element's read":
     check "bv_un_heap_written" in nativeHits(unHeapWritten(3))
     check unsure(verdict(unHeapWritten, "bv_un_heap_unwritten"))
   test "a mapped array carries its base's written-ness":
-    # The axiom-path map is `ceUnsupportedHof` either way; the written
-    # element's read is no longer an unwritten one.
+    # RFC-0016 HRV-09 (walker 636): the map is unrolled (it was the axiom
+    # path, `ceUnsupportedHof`), so it reads the unwritten element 1 too; the
+    # hit is a witness, found, and its path carries that read's taint (the
+    # replay confirms it).
     let r = verdict(unMappedWritten, "bv_un_mapped_written")
-    check r.errors.hasKind(ceUnsupportedHof)
-    check not r.errors.hasMsg(feUnsupportedOpHavoc, uninitReadText)
+    check r.status == sxSat
+    check not r.errors.hasKind(ceUnsupportedHof)
     check "bv_un_mapped_written" in nativeHits(unMappedWritten(2, 3))
     let u = verdict(unMappedUnwritten, "bv_un_mapped_unwritten")
     check u.status == sxUnknown

@@ -239,14 +239,11 @@ suite "symex N27 — declared-field placeholder receiver (companion, unaffected 
 
 suite "symex N27 — backed-elem HOF companions (regression: unaffected by the guard)":
 
-  test "N27-companion-filter: symbolic-length seq[int] filter still emits ceUnsupportedHof (sevError), sxUnknown -- identical to C4-2, guard never triggers":
+  test "N27-companion-filter: symbolic-length seq[int] filter is unrolled (RFC-0016 HRV-09), sxSat, no ceUnsupportedHof -- the guard never triggers":
     let r = pinFind(sutFilterBackedSymbolic, tLabel("filter_backed_symbolic"))
-    check r.status == sxUnknown
-    var sawHof = false
+    check r.status == sxSat
     for e in r.errors:
-      if e.kind == ceUnsupportedHof and e.severity == sevError:
-        sawHof = true
-    check sawHof
+      check e.kind != ceUnsupportedHof
 
   test "N27-companion-map: symbolic-length seq[int] map still terminates (sxSat or sxUnknown, never a hang/crash) -- identical to C4-3, guard never triggers":
     let r = pinFind(sutMapBackedSymbolic, tLabel("map_backed_symbolic"))

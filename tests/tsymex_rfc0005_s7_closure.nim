@@ -70,23 +70,29 @@ const inlineOne = block:
 
 # ---- HOF declines -------------------------------------------------------------
 
-proc s7Filter(xs: seq[int]) =
-  ## Symbolic-length filter: `__hofFilterUnsupported`, a fresh seq that is
-  ## NOT the filtered one (the predicate is never applied). Reality never
-  ## keeps a negative element; the walk's stand-in can.
+proc s7Filter(a: int) =
+  ## A filter past `seqInlineThreshold`: `__hofFilterUnsupported`, a fresh seq
+  ## that is NOT the filtered one (the predicate is never applied). Reality
+  ## never keeps a negative element; the walk's stand-in can. RFC-0016 HRV-09:
+  ## a symbolic length is unrolled now, so the SUT's seq has ten elements.
+  let xs = @[a, 1, 2, 3, 4, 5, 6, 7, 8, 9]
   let kept = xs.filter(proc(x: int): bool = x > 0)
   if kept.len > 0 and kept[0] < 0:
     symexTarget("s7_filter")
 
-proc s7MapCapture(xs: seq[int]; k: int) =
-  ## Capturing symbolic-length map: `__hofMapUnsupported`.
+proc s7MapCapture(a: int; k: int) =
+  ## Capturing map past `seqInlineThreshold`: `__hofMapUnsupported`
+  ## (RFC-0016 HRV-09: ten concrete elements; a symbolic length is unrolled).
+  let xs = @[a, 1, 2, 3, 4, 5, 6, 7, 8, 9]
   let ys = xs.map(proc(x: int): int = x + k)
   if ys.len > 0 and ys[0] != xs[0] + k:
     symexTarget("s7_map_capture")
 
-proc s7MapArray(xs: seq[int]) =
-  ## Capture-free symbolic-length map: the `mapArray` axiom path, whose
-  ## function symbol no axiom ever constrains. Reality: ys[0] is even.
+proc s7MapArray(a: int) =
+  ## Capture-free map past `seqInlineThreshold`: the `mapArray` axiom path,
+  ## whose function symbol no axiom ever constrains. Reality: ys[0] is even.
+  ## (RFC-0016 HRV-09: ten concrete elements; a symbolic length is unrolled.)
+  let xs = @[a, 1, 2, 3, 4, 5, 6, 7, 8, 9]
   let ys = xs.map(proc(x: int): int = x * 2)
   if ys.len > 0 and ys[0] == 3:
     symexTarget("s7_map_array")
@@ -570,7 +576,8 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## descent cannot bind to such a cell (`bindVarLocs`). RFC-0016 INT-65
     ## splits the unresolved-callee site: a call through the nil proc value
     ## declines `ceUnsupportedHof` on its own site (natively a SIGSEGV).
-    check degradeSites == 21
+    ## RFC-0016 HRV-09 adds `applyClosureGuarded`'s by-reference write site.
+    check degradeSites == 22
 
   test "every closure-sink site's kind is a classified S7 kind, never a ⊤ default":
     for f in runtimeFiles():

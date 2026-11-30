@@ -2503,7 +2503,11 @@ const renderAsChoicesVersion* = "12"
 ##   `sxUnknown` before. No key bytes change.
 ## - RFC-0016 HRV-79b (618->619, renumbered from 638 at landing): the write-back of a by-reference capture whose value reaches heap cells (a `ref`, a seq of them) is carried (`applyClosureGround`, `heapOk`), the cells it
 ##   reaches threading through the heap as a call result's do; it declined `ceCaptureByRefUnmodelled` before. Verdicts change: those closure calls, `sxUnknown` before. No key bytes change.
-const symexWalkerVersion* = "619"
+## - RFC-0016 HRV-09 (619->620, renumbered from 636 at landing): `map` and `filter` over a seq of symbolic length with a closure (also a capturing `map`) unroll to `seqInlineThreshold` elements, each application
+##   guarded by `index < len` (the closure's raises and exit facts hold only there); a length past the bound is the tainted fork `beBudgetExhaustedUnmodelled`, pruned where the path's
+##   query shows no such length. `foldl` over a parameter seq no longer declines `lent/unlisted` (`nnkPragmaExpr`, the `a {.inject.}` of its body, is a listed node kind). Verdicts
+##   change: those shapes, `sxUnknown` (`ceUnsupportedHof`, `feUnsupportedOp`) before. No key bytes change.
+const symexWalkerVersion* = "620"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

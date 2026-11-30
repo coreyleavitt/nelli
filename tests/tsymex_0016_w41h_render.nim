@@ -20,7 +20,7 @@ import ./s8cu_helpers
 
 suite "W-41h: walker version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 656
+    check parseInt(symexWalkerVersion) >= 633
 
 proc secondsSince(t0: MonoTime): float =
   float(getMonoTime().ticks - t0.ticks) / 1e9

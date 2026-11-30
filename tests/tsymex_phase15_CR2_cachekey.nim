@@ -1801,9 +1801,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## length intervals and traces non-int params, elements and calls. No key bytes change.
     ## RFC-0016 W-41g (631->632, renumbered from 654 at landing): `fmt`'s string alignment and precision read the rune count and
     ## the rune offset exactly past a byte above 0x7f. No key bytes change.
-    ## RFC-0016 W-41h (632->656): an uncapped string query runs under `seqQueryRLimit`, and a string
+    ## RFC-0016 W-41h (632->633, renumbered from 656 at landing): an uncapped string query runs under `seqQueryRLimit`, and a string
     ## pinned to a literal is read as it where `catLitCmp` reads the comparison. No key bytes change.
-    check symexWalkerVersion == "656"
+    check symexWalkerVersion == "633"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

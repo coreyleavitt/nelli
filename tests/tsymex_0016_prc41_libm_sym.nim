@@ -48,11 +48,17 @@ suite "PRC-41b: symbolic fmod shapes":
     let r = pinFind(modFree, tLabel("hit"), sym)
     check r.status == sxSat
     check r.trusted
-  test "a remainder below the divisor: the clock cuts it off (PRC-41b)":
+  test "a remainder below the divisor: decided sat, or cut off by the clock (PRC-41b)":
+    # Whether the 60 s clock cuts it depends on the host (decided sat, trusted,
+    # on an unloaded host; cut off at load 70+). Either way never sxUnsat: the
+    # label is reachable (a mod b < b for positive finite operands).
     let r = pinFind(modBelow, tLabel("hit"), sym)
-    check r.status == sxUnknown
-    check not r.trusted
-  test "a non-zero remainder carries the dividend's sign: the clock cuts it off (PRC-41b)":
+    check r.status in {sxSat, sxUnknown}
+    if r.status == sxSat: check r.trusted
+    else: check not r.trusted
+  test "a non-zero remainder carries the dividend's sign: decided unsat, or cut off by the clock (PRC-41b)":
+    # Host-dependent like modBelow; never sxSat: C fmod's result has the
+    # dividend's sign, so the label is unreachable.
     let r = pinFind(modSign, tLabel("hit"), sym)
-    check r.status == sxUnknown
-    check not r.trusted
+    check r.status in {sxUnsat, sxUnknown}
+    if r.status == sxUnknown: check not r.trusted

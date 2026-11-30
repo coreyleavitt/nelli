@@ -1837,7 +1837,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-85b-fix (651->652, renumbered from 673 at landing): a `seq[Table[K, V]]` has a witness reader; key bytes change for such a seq type.
     ## RFC-0016 INT-144 (652->653, renumbered from 675 at landing): the `$` of an 8- or 16-bit value, or of an extension of one, is a term of that value (radix-10 `bitRadixDigits`, `narrowRenderKind`); key bytes change for every such `$`.
     ## RFC-0016 HRV-85c (653->654, renumbered from 676 at landing): a `seq[HashSet[T]]` is held leaf-split and has a witness reader; key bytes change for such a seq type.
-    check symexWalkerVersion == "654"
+    ## RFC-0016 W-41i (654->679): `fmt` of a float with type `e` / `E` is exact in a magnitude window (`fmtSciRound`).
+    check symexWalkerVersion == "679"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -11226,7 +11226,7 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
   ## itself: `n00000an`, both probed).
   let strTy = IRType(kind: itString)
   let w = spec.minimumWidth
-  let up = spec.typ == 'F'
+  let up = spec.typ in {'F', 'E'}
   let w32 = cls.kind == itFloat32
   let lit = proc (v: float64): IRExpr =
     if w32: mkFloat32Lit(float32(v)) else: mkFloatLit(v)
@@ -11255,52 +11255,91 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
   arms.add mkBranch(mkBinop(bEq, x, lit(Inf)), lit1(signCh & "inf", signed))
   arms.add mkBranch(mkBinop(bEq, x, lit(NegInf)), lit1("-inf", true))
   # a finite value
+  let sci = spec.typ in {'e', 'E'}
   let k = fmtMagnitudeLimitLog2(p)
   let ax = freshSynth(ctx, "fmtFltAbs")
   preamble.add mkLet(ax, cls, fpCall("abs", @[x]))
   let sgn = bindBoolChoice(fpCall("signbit", @[x]), strTy, mkStrLit("-"),
                            mkStrLit(signCh), preamble, ctx)
-  var fin: seq[IRStmt]
-  let qv = freshSynth(ctx, "fmtFltQ")
-  fin.add mkLet(qv, strTy, mkStrOp(iekIntToStr, "$fscaled:" & $p & ":q", @[x]))
-  var parts: seq[IRExpr] = @[mkVar(qv), mkStrLit(".")]
-  if p > 0:
-    let rv = freshSynth(ctx, "fmtFltR")
-    fin.add mkLet(rv, strTy,
-                  mkStrOp(iekIntToStr, "$fscaled:" & $p & ":r", @[x]))
-    parts.add fmtRepeat('0', p,
-      mkBinop(bSub, mkIntLit(p), mkStrOp(iekStrLen, "len", @[mkVar(rv)])))
-    parts.add mkVar(rv)
-  let body = freshSynth(ctx, "fmtFltBody")
-  fin.add mkLet(body, strTy, strCat(parts, fin, ctx))
-  let whole = freshSynth(ctx, "fmtFltWhole")
-  fin.add mkLet(whole, strTy,
-                mkStrOp(iekStrConcat, "&", @[sgn, mkVar(body)]))
-  if spec.padWithZero and w > 0:
-    let fillN = mkBinop(bSub, mkIntLit(w),
-                        mkStrOp(iekStrLen, "len", @[mkVar(whole)]))
-    let before = mkStrOp(iekStrConcat, "&",
-      @[fmtRepeat('0', w, fillN), mkVar(whole)])
-    let after = mkStrOp(iekStrConcat, "&",
-      @[mkStrOp(iekStrConcat, "&", @[sgn, fmtRepeat('0', w, fillN)]),
-        mkVar(body)])
-    if signed:
-      fin.add mkLet(f, strTy, after)
+  proc finish(fin: var seq[IRStmt]; bodyE: IRExpr) =
+    ## the sign, the zero pad and `f`, after the unsigned text `bodyE`
+    let body = freshSynth(ctx, "fmtFltBody")
+    fin.add mkLet(body, strTy, bodyE)
+    let whole = freshSynth(ctx, "fmtFltWhole")
+    fin.add mkLet(whole, strTy,
+                  mkStrOp(iekStrConcat, "&", @[sgn, mkVar(body)]))
+    if spec.padWithZero and w > 0:
+      let fillN = mkBinop(bSub, mkIntLit(w),
+                          mkStrOp(iekStrLen, "len", @[mkVar(whole)]))
+      let before = mkStrOp(iekStrConcat, "&",
+        @[fmtRepeat('0', w, fillN), mkVar(whole)])
+      let after = mkStrOp(iekStrConcat, "&",
+        @[mkStrOp(iekStrConcat, "&", @[sgn, fmtRepeat('0', w, fillN)]),
+          mkVar(body)])
+      if signed:
+        fin.add mkLet(f, strTy, after)
+      else:
+        fin.add mkIf(@[mkBranch(mkBinop(bLt, x, lit(0.0)),
+                                mkLet(f, strTy, after))],
+                     mkLet(f, strTy, before))
     else:
-      fin.add mkIf(@[mkBranch(mkBinop(bLt, x, lit(0.0)),
-                              mkLet(f, strTy, after))],
-                   mkLet(f, strTy, before))
+      fin.add mkLet(f, strTy, mkVar(whole))
+  proc digits(fin: var seq[IRStmt]; op: string; nd: int): seq[IRExpr] =
+    ## `Q "." zeros(nd - len R) R` of the strOp family `op` (`R` omitted at
+    ## `nd = 0`: the `#` flag keeps the point)
+    let qv = freshSynth(ctx, "fmtFltQ")
+    fin.add mkLet(qv, strTy, mkStrOp(iekIntToStr, op & ":q", @[x]))
+    result = @[mkVar(qv), mkStrLit(".")]
+    if nd > 0:
+      let rv = freshSynth(ctx, "fmtFltR")
+      fin.add mkLet(rv, strTy, mkStrOp(iekIntToStr, op & ":r", @[x]))
+      result.add fmtRepeat('0', nd,
+        mkBinop(bSub, mkIntLit(nd), mkStrOp(iekStrLen, "len", @[mkVar(rv)])))
+      result.add mkVar(rv)
+  var fin: seq[IRStmt]
+  var outside: IRStmt
+  if sci:
+    # RFC-0016 W-41i: `%#.<p>e`, `d "." <p digits> "e" sign <at least two
+    # exponent digits>`; zero is `0.000000e+00` (its sign kept)
+    var zfin: seq[IRStmt]
+    finish(zfin, mkStrLit("0." & repeat('0', p) & "e+00"))
+    arms.add mkBranch(mkBinop(bEq, x, lit(0.0)), mkBlock(zfin))
+    let op = "$fsci:" & $p
+    var parts = digits(fin, op, p)
+    let sv = freshSynth(ctx, "fmtFltExpSign")
+    fin.add mkLet(sv, strTy, mkStrOp(iekIntToStr, op & ":s", @[x]))
+    let ev = freshSynth(ctx, "fmtFltExp")
+    fin.add mkLet(ev, strTy, mkStrOp(iekIntToStr, op & ":x", @[x]))
+    parts.add mkStrLit(cs("e"))   # `E` upper-cases the computed text too
+    parts.add mkVar(sv)
+    parts.add fmtRepeat('0', 2,
+      mkBinop(bSub, mkIntLit(2), mkStrOp(iekStrLen, "len", @[mkVar(ev)])))
+    parts.add mkVar(ev)
+    finish(fin, strCat(parts, fin, ctx))
+    outside = mkBlock(@[
+      ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, facetNote("strformat.formatValue/specifier") & ": a " &
+                "nonzero float of magnitude below 2^-" & $fmtSciLowLog2 &
+                " or from 2^" & $fmtSciHighLog2 & " at type e " &
+                "(feUnsupportedOp)"),
+        "formatValue float e magnitude (feUnsupportedOp)"),
+      mkLet(f, strTy, mkStrLit(""))])
+    arms.add mkBranch(
+      mkBinop(bAnd,
+        mkBinop(bGe, mkVar(ax), lit(fmtPow2F(-fmtSciLowLog2))),
+        mkBinop(bLt, mkVar(ax), lit(fmtPow2F(fmtSciHighLog2)))),
+      mkBlock(fin))
   else:
-    fin.add mkLet(f, strTy, mkVar(whole))
-  let outside = mkBlock(@[
-    ctx.declineAtSite(feUnsupportedOp,
-      siteMsg(n, facetNote("strformat.formatValue/specifier") & ": a float " &
-              "of magnitude 2^" & $k & " or above at precision " & $p &
-              " (feUnsupportedOp)"),
-      "formatValue float magnitude (feUnsupportedOp)"),
-    mkLet(f, strTy, mkStrLit(""))])
-  arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(float64(1'u64 shl k))),
-                    mkBlock(fin))
+    finish(fin, strCat(digits(fin, "$fscaled:" & $p, p), fin, ctx))
+    outside = mkBlock(@[
+      ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, facetNote("strformat.formatValue/specifier") & ": a float " &
+                "of magnitude 2^" & $k & " or above at precision " & $p &
+                " (feUnsupportedOp)"),
+        "formatValue float magnitude (feUnsupportedOp)"),
+      mkLet(f, strTy, mkStrLit(""))])
+    arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(float64(1'u64 shl k))),
+                      mkBlock(fin))
   preamble.add mkIf(arms, outside)
   var res: IRExpr = mkVar(f)
   if w > 0 and not spec.padWithZero:
@@ -11459,7 +11498,7 @@ proc parseFormatValue(n: NimNode; recvName: string;
     # RFC-0016 W-41h: `formatFloat`, type `f`/`F` with a precision up to the
     # cap exact (`parseFormatFloat`); `e`, `g` and the bare width stay
     # declined by name.
-    if spec.typ notin {'f', 'F'}:
+    if spec.typ notin {'f', 'F', 'e', 'E'}:
       return decline("type `" & (if spec.typ == '\0': "g (none)" else: $spec.typ) &
         "` of a float: `%e` and `%g` need the decimal exponent " &
         "floor(log10 |x|), which has no exact quantifier-free form here")

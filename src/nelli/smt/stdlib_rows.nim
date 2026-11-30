@@ -646,6 +646,37 @@ func fmtMagnitudeLimitLog2*(p: int): int =
   ## the rounded integer is an unsigned 64-bit value and `Q`, `R` below fit.
   62 - fmtMagnitudeBits(p)
 
+const
+  fmtSciLowLog2* = 100
+    ## RFC-0016 W-41i. `{x:e}` and `{x:g}` are exact for `x == 0` and for
+    ## `2^-fmtSciLowLog2 <= |x| < 2^fmtSciHighLog2`: below it the scale
+    ## `5^(p - E)` of `fmtSciRound` outgrows its working width, above it the
+    ## integer part of `|x|` is not an unsigned 64-bit value.
+  fmtSciHighLog2* = 63
+
+func fmtPow2F*(k: int): float64 =
+  ## `2^k` as a float64, exact (`-1022 <= k <= 1023`).
+  result = 1.0
+  if k >= 0:
+    for _ in 0 ..< k: result *= 2.0
+  else:
+    for _ in 0 ..< -k: result *= 0.5
+
+func fmtPow5Dec*(j: int): string =
+  ## `5^j` in decimal (any `j >= 0`): a schoolbook multiply on the digits,
+  ## for `mkBigBitVec`, since `5^j` passes `uint64` at `j = 28`.
+  var d = @[1]                       # little-endian decimal digits
+  for _ in 0 ..< j:
+    var carry = 0
+    for i in 0 ..< d.len:
+      let v = d[i] * 5 + carry
+      d[i] = v mod 10
+      carry = v div 10
+    while carry > 0:
+      d.add carry mod 10
+      carry = carry div 10
+  for i in countdown(d.high, 0): result.add char(ord('0') + d[i])
+
 proc admitFloatCall*(op: string; nargs: int): Admit[StdlibBody] =
   ## ADM-IR. The stdlib-body axis at `ssFloatCall` for `op`: the proof
   ## `mkMathCall` takes. A name with no row is a decline of the kind a

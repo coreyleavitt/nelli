@@ -115,8 +115,8 @@ suite "symex N29 -- three sequential .add calls off an empty literal":
 # =============================================================================
 
 proc sutUnbackedLitAdd(a: string, b: string) =
-  var pairs: seq[Table[int, int]] = @[]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
-  pairs.add initTable[int, int]()  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  var pairs: seq[OrderedTable[int, int]] = @[]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  pairs.add initOrderedTable[int, int]()  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   if pairs.len > 0:
     symexTarget("unbacked_add")
 

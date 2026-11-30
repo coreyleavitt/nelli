@@ -56,7 +56,7 @@ type
     of rkA: a: int
     of rkB:
       count: int
-      opts: seq[Table[int, int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
+      opts: seq[OrderedTable[int, int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
 
 proc reassignToB(v: var Rec) =
   v.kind = rkB

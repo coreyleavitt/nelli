@@ -1834,7 +1834,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-09e (648->649, renumbered from 670 at landing): a `map`/`filter` body calling a named proc past the bound is exact (the callee's result equation eliminated); a `filter`'s kept count carries definitional lemmas; an opaque call at a certain index does not decline. Key bytes change only for such a `map`/`filter`.
     ## RFC-0016 W-41h (649->650, renumbered from 672 at landing): `fmt` of a float with type `f`/`F` is lowered (`$fscaled`); key bytes change only for a `fmt` of a float with a specifier.
     ## RFC-0016 HRV-79f (650->651, renumbered from 674 at landing): `neverCaptured` locals are not met by a proc value's reach (`l:` touch tag); tuple exits holding different closures are a guarded choice per slot. Key bytes change for a closure call with such an actual and for a closure-returning closure with tuple exits.
-    check symexWalkerVersion == "651"
+    ## RFC-0016 HRV-85b-fix (651->652, renumbered from 673 at landing): a `seq[Table[K, V]]` has a witness reader; key bytes change for such a seq type.
+    check symexWalkerVersion == "652"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

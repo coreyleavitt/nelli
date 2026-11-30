@@ -137,18 +137,18 @@ import ./s8cu_helpers
 # against; call-return avoids it.)
 # =============================================================================
 
-proc makePairsN27(n: int): seq[Table[int, int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+proc makePairsN27(n: int): seq[OrderedTable[int, int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   discard
 
 proc sutMapPlaceholder(n: int) =
   let ps = makePairsN27(n)
-  let mapped = ps.map(proc(p: Table[int, int]): bool = true)  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  let mapped = ps.map(proc(p: OrderedTable[int, int]): bool = true)  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   if mapped.len > 0:
     symexTarget("map_placeholder")
 
 proc sutFilterPlaceholder(n: int) =
   let ps = makePairsN27(n)
-  let kept = ps.filter(proc(p: Table[int, int]): bool = true)  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  let kept = ps.filter(proc(p: OrderedTable[int, int]): bool = true)  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   if kept.len > 0:
     symexTarget("filter_placeholder")
 
@@ -162,12 +162,12 @@ type
   RecN27 = object
     tag: int
     case kind: bool
-    of true: options: seq[Table[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    of true: options: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
     of false: plain: int
 
 proc sutFieldMapPlaceholder(p: RecN27) =
   if p.kind:
-    let mapped = p.options.map(proc(x: Table[int, int]): bool = true)  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    let mapped = p.options.map(proc(x: OrderedTable[int, int]): bool = true)  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
     if mapped.len > 0:
       symexTarget("field_map_placeholder")
 

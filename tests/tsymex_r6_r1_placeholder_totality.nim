@@ -65,10 +65,10 @@ import ./s8cu_helpers
 # unbacked-element seq allocates a FRESH placeholder-flagged `retSym`
 # (`allocateSym`'s `itSeq` arm, via `freshRetSym`) regardless of what this
 # body itself does — the B7r2-1c call-boundary mechanism.
-proc makePairs(n: int): seq[Table[int, int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+proc makePairs(n: int): seq[OrderedTable[int, int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   discard
 
-proc readsLen(ps: seq[Table[int, int]]): int =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+proc readsLen(ps: seq[OrderedTable[int, int]]): int =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   ## Callee for the pass-to-callee form below. Its OWN formal binding is a
   ## direct value-copy of the caller's already-lowered actual (`isCall`'s
   ## `calleeEnv[formal.name] = argVals[i]`, runtime.nim ~7269) — the
@@ -83,7 +83,7 @@ type
   Rec = object
     tag: int
     case kind: RKind
-    of rkOpts: options: seq[Table[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    of rkOpts: options: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
     of rkPlain: plain: int
 
 # =============================================================================
@@ -170,7 +170,7 @@ proc sutFieldIndexRead(p: Rec) =
 
 proc sutBareMutation(n: int) =
   var ps = makePairs(n)
-  ps.add(initTable[int, int]())  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  ps.add(initOrderedTable[int, int]())  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   if n == 5:
     symexTarget("bare_mutation")
 
@@ -214,6 +214,56 @@ proc sutUntouchedUnsat(n: range[0 .. 1000]) =
   discard dummy
   if n == 7 and n == 8:
     symexTarget("untouched_unsat")
+
+# =============================================================================
+# HRV-85b-fix: a seq of plain Tables is BACKED since walker 648, so a
+# call-return of one is no placeholder: its `.len` is the callee's, decided.
+# `makePairs`'s body is `discard`, so natively the result is `@[]` and
+# `.len > 0` is unreachable (exact `sxUnsat`); `makeTabs` adds one table, so
+# the same read is reachable (`sxSat`). The decline pins above stay on the
+# still-unbacked `seq[OrderedTable]`.
+# =============================================================================
+
+proc makeEmptyTabs(n: int): seq[Table[int, int]] =
+  discard
+
+proc makeTabs(n: int): seq[Table[int, int]] =
+  result.add initTable[int, int]()
+
+proc sutTabLenEmpty(n: int) =
+  let ps = makeEmptyTabs(n)
+  if ps.len > 0:
+    symexTarget("tab_len_empty")
+
+proc sutTabLenEmptyZero(n: int) =
+  let ps = makeEmptyTabs(n)
+  if ps.len == 0 and n == 3:
+    symexTarget("tab_len_empty_zero")
+
+proc sutTabLenFull(n: int) =
+  let ps = makeTabs(n)
+  if ps.len > 0:
+    symexTarget("tab_len_full")
+
+proc sutTabLenFullNo(n: int) =
+  let ps = makeTabs(n)
+  if ps.len != 1:
+    symexTarget("tab_len_full_no")
+
+suite "symex R1 -- a seq of Tables (backed) is exact where a seq of OrderedTables declines":
+
+  test "R1-S1a-tab: `.len > 0` on a call-return that natively returns @[] is unreachable, exact sxUnsat (twin sxSat)":
+    # native: `makeEmptyTabs` returns an empty seq, so `.len > 0` never holds
+    var ps = makeEmptyTabs(1)
+    check ps.len == 0
+    check pinFind(sutTabLenEmpty, tLabel("tab_len_empty")).status == sxUnsat
+    check pinFind(sutTabLenEmptyZero, tLabel("tab_len_empty_zero")).status == sxSat
+
+  test "R1-S1a-tab: a callee that adds one table makes `.len > 0` reachable (sxSat), `.len != 1` unreachable (sxUnsat)":
+    var ps = makeTabs(1)
+    check ps.len == 1
+    check pinFind(sutTabLenFull, tLabel("tab_len_full")).status == sxSat
+    check pinFind(sutTabLenFullNo, tLabel("tab_len_full_no")).status == sxUnsat
 
 # =============================================================================
 # Tests

@@ -5,8 +5,7 @@
 ## `len`, `add`, an indexed read, an indexed Table store, `pop`, `setLen`,
 ## `newSeq`, `for` and a Table copied into the seq (a value, not an alias)
 ## decide. Each exact shape is a `pinFind` (native run on c and cpp) with an
-## `sxSat` and an `sxUnsat` twin. Kept declined by name: a seq-of-Table
-## parameter (no witness reader), and an `OrderedTable` / `HashSet` element.
+## `sxSat` and an `sxUnsat` twin. Kept declined by name: an `OrderedTable` / `HashSet` element.
 ## Recorded, not changed: the budgets (`maxSeqLen`, `seqQueryRLimit`,
 ## `maxModelledInitialSize`), `unsafeNew` under the pointee's size, and a
 ## parameter `Table`'s iteration order (`feTableIterOrder`).
@@ -293,8 +292,21 @@ proc parLenNo(b: SBox) =
 # declines kept by name
 proc parSeq(s: seq[Table[int, int]]) =
   if s.len == 2: symexTarget("hit")
+proc parSeqNo(s: seq[Table[int, int]]) =
+  if s.len == 2 and s.len == 3: symexTarget("hit")
+proc parSeqC(s: seq[Table[int, int]]) =
+  if s.len == 2 and s[0].len == 0 and s[1].hasKey(3) and s[1][3] == 7:
+    symexTarget("hit")
+proc parSeqCNo(s: seq[Table[int, int]]) =
+  if s.len == 2 and s[1].hasKey(3) and s[1][3] == 7 and s[1][3] == 8:
+    symexTarget("hit")
 proc objPar(o: SO) =
   if o.ys.len == 2: symexTarget("hit")
+proc objParNo(o: SO) =
+  if o.ys.len == 2 and o.ys.len == 3: symexTarget("hit")
+proc objParC(o: SO) =
+  if o.ys.len == 1 and o.ys[0].hasKey(4) and o.ys[0][4] == 9 and o.a == 2:
+    symexTarget("hit")
 proc ordTab(n: int) =
   var s: seq[OrderedTable[int, int]]
   if s.len == 0 and n == 1: symexTarget("hit")
@@ -373,12 +385,18 @@ suite "RFC-0016 HRV-85b: other value kinds":
   test "a ref parameter":
     sat parLen
     unsat parLenNo
+  # HRV-85b-fix: a plain Table element reads as a tree element (`readSeqAs`)
+  test "a seq-of-Table parameter, its tables rendered":
+    sat parSeq
+    unsat parSeqNo
+    sat parSeqC
+    unsat parSeqCNo
+  test "an object parameter holding one":
+    sat objPar
+    unsat objParNo
+    sat objParC
 
 suite "RFC-0016 HRV-85b: declines kept by name":
-  test "a seq-of-Table parameter has no witness reader":
-    pinDecline(parSeq, key, feUnsupportedWitnessType)
-  test "an object parameter holding one":
-    pinDecline(objPar, key, feUnsupportedWitnessType)
   test "an OrderedTable element is unbacked":
     pinDecline(ordTab, key, seNestedSeqUnsupported)
   test "a HashSet element is unbacked":
@@ -386,4 +404,4 @@ suite "RFC-0016 HRV-85b: declines kept by name":
 
 suite "RFC-0016 HRV-85b: the walker version":
   test "a version floor":
-    check parseInt(symexWalkerVersion) >= 648
+    check parseInt(symexWalkerVersion) >= 652

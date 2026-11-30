@@ -3903,8 +3903,10 @@ proc seqWitnessReader*(ty: IRType): SeqWitnessReader =
     # as a tree element is (`extractTreeValue`'s `itSeq` arm: each inner
     # length is the model's, read through `seqElemAt`'s clamp at 0) and read
     # back by `readSeqAs`'s seq arm (`readCellSeq`).
-    # HRV-85b: a `Table` element has no witness reader; it stays declined.
-    if isTreeSeqElemTy(e) and seqCellTy(e).kind != itTable: swrTree
+    # HRV-85b-fix: a plain backed `Table` element reads as a tree element does
+    # (`readSeqAs`' `Table` arm, the heap's cell layout through
+    # `readCellTable`); the parameter, or the field of one, renders.
+    if isTreeSeqElemTy(e): swrTree
     else: swrNone
 
 func isContainerIntLeaf*(t: IRType): bool =

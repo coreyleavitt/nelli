@@ -56,7 +56,7 @@ template clean(fn: typed, lbl: string, want: SymexStatusKind,
 # ---- (1) a compiler temporary is not a global ---------------------------------
 
 type Pair = (int, string)
-type Unbacked = Table[int, int]
+type Unbacked = OrderedTable[int, int]
   ## RFC-0016 S8cp-r: the shared unbacked seq element (`seq[Table[int,
   ## int]]`); a seq of `Pair` was this suite's unbacked carrier until the
   ## tuple element was backed.

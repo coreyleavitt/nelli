@@ -2485,7 +2485,9 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-21 (612->613, renumbered from 627 at landing): `raise e` is exact for a `var` local initialised by `newException(T, ..)` and never written again in its routine (raises `T`), and for the `as e`
 ##   binding of the innermost enclosing `except` handler (the bare re-raise of what it caught, so its dynamic type). A reassigned `var`, one taken by address and a binding of an
 ##   outer handler raised from a nested one stay `eeUnknownExnType`. No key bytes change.
-const symexWalkerVersion* = "613"
+## - RFC-0016 PRC-05a regression (613->614, renumbered from 628 at landing): `for x in d` over a Deque stays on the by-value `items` path; the lent-view binding (PRC-05a) took it and `parseMutIter` declined it
+##   (`deques.items` is not a `yield c[k]` loop), so `d7`/`d7d` of prc42c read `sxUnknown`. Verdicts change: that loop is decided again.
+const symexWalkerVersion* = "614"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

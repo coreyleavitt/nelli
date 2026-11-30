@@ -2470,7 +2470,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-15g (608->609, renumbered from 623 at landing): a field a cell holds at the witness cell of a `let` allocation global is that global's own pointer in the replay
 ##   (`emitWitnessSplat` `cellFix`) and the native judge (`entryApply.apply`), so `gC.next == gC`, a cycle through two globals and a field of a parameter's
 ##   cell that is the global are realised and a trusted `sxSat` where they were an untrusted `feReplayRefuted` candidate. No key bytes change.
-const symexWalkerVersion* = "609"
+## - RFC-0016 PRC-05q (609->624, the control loop renumbers): a `lent` loop (`items` over a seq, a Table's `values` and `keys`) whose variable is last read before the first
+##   statement that may write the container is the element as the iteration began, whatever reaches the container (a callee by name, a pointer, a `var` formal, a resize, a
+##   whole assignment, a key added or removed); a size change is the iterator's own `AssertionDefect`, and a store that keeps the size is read afresh by the next step. A body that
+##   names the variable from the first write on keeps its decline. Verdicts change: those shapes, declined before.
+const symexWalkerVersion* = "624"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

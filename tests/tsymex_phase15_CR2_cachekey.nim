@@ -1743,7 +1743,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-15g (608->609): a field a cell holds at the witness cell
     ## of a `let` allocation global is the global's own pointer at replay
     ## (`gC.next == gC`). No key bytes change.
-    check symexWalkerVersion == "609"
+    ## RFC-0016 PRC-05q (609->624): a `lent` loop variable read only before
+    ## the first write to its container is the element as the iteration began.
+    ## No key bytes change.
+    check symexWalkerVersion == "624"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

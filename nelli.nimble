@@ -2123,6 +2123,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc05_s8cn",
             "tsymex_0016_prc05k_clearpop",
             "tsymex_0016_prc05a_lent",
+            "tsymex_0016_prc05q_lent",
             "tsymex_0016_prc05_cg",
             "tsymex_0016_prc05_g",
             # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.

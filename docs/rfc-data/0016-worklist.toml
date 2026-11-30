@@ -778,13 +778,25 @@ aliases = ["HRV-88"]
 [[row]]
 id = "PRC-05q"
 table = "5.2b"
-title = "A `lent` loop whose body reaches the container by a global, a formal, a global pointer or a resize: still declined (the remainder of PRC-05a and PRC-05d)"
-state = "open"
-note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`) for: a callee that reaches the seq by name (`dGlobalCallee`, `iGlobalCallee`, `dPairsCallee`), a global pointer (`dGlobalPtr`, `iPtrGlobal`), a `var` formal or openArray the caller may alias (`dFormalCall`, `iFormalCall`, `iOpenArray`), a resize or a whole assignment (`dWhole`, `dGrowCallee`, `dTabWhole`: the variable stays on the old storage), a Table `values` loop whose body removes or adds a key (`dTabDel`, `dTabAdd`: a rehash) and `tvGlobal`, `tvVar`, `tvPtr`. Natively each is read through the variable. Recommended design: model the caller's alias (a formal's actual) and the old storage after a resize, and decline only the rehash."
+title = "A `lent` loop whose variable is read only before the body writes the container by a global, a formal, a global pointer or a resize: decided"
+state = "closed"
+note = "closed on `wip/w5-prc05q` (walker 624) for a `lent` loop (`items` over a seq, a Table's `values` and `keys`) whose variable is last read BEFORE the first top-level statement of the body that may write the container (`readsEndBeforeWrite`, `lentReadsEnd`), whatever reaches the container: a callee by name, a global pointer, a `var` formal or openArray, a resize, a whole assignment, a key added or removed. Native probe (default, orc, refc; c): a size change is the iterator's own `AssertionDefect` after the body (`the length of the seq changed while iterating over it`, the Table's likewise), a store that keeps the size is read afresh by the next step (`x=20, x=30` after `s = @[10, 20, 30]`), so the variable read before the write is the element as the iteration began and the walk's binding is exact. The seq path with an element store before the read (`lentViewApplies`) takes a resize after the last read. What the variable reads AFTER such a write is the old storage (`after x=1`, freed memory under orc): PRC-05r."
 source = "PRC-05a, PRC-05d (split 2026-11-29)"
-evidence = "pinned `pinDecline` in `tests/tsymex_0016_prc05a_lent.nim` and `declined` in `tests/tsymex_rfc0005_s8cn_lent*.nim`, c and cpp, at walker 608"
+evidence = "red (walker 609): `rAdd`, `rWholeSame`, `rWholeGrow`, `rVarCallee`, `rFormalCall`, `rGlobalGrow`, `rGlobalStore`, `rGlobalPtr`, `rLentGrow`, `tAdd`, `tDel`, `tWhole`, `kAdd` `feUnsupportedOp` \"memory\" or `sxUnknown`; green (624), each definite verdict `pinFind`ed on c and cpp (`tests/tsymex_0016_prc05q_lent.nim`), each with a sat twin and a refuting twin."
+moves = "a `lent` loop whose variable is read only before a write by a callee, a pointer, a formal, a resize or a whole assignment: declined before, decided"
 cells = []
-pins = ["tsymex_0016_prc05a_lent"]
+pins = ["tsymex_0016_prc05q_lent", "tsymex_0016_prc05a_lent"]
+
+[[row]]
+id = "PRC-05r"
+table = "5.2b"
+title = "A `lent` loop whose variable is read AFTER the body writes the container by a callee, a pointer, a formal, a resize or a whole assignment: still declined"
+state = "open"
+note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`) when the variable is named from the first statement that may write the container on: `dGrowAfter`, `dWholeAfter`, `dGlobalAfter` (`dGlobalCallee`), `dGlobalPtr`, `dFormalCall`, `dPairsCallee`, `dTabAfter` (a key added or removed under a `values` view is declined where it happens), `dBranchWrite` (a write under an `if` the read follows). Natively the variable reads the OLD storage after a resize or a whole assignment (`after x=1`, freed memory under orc), and the slot after a rehash. Recommended design: a callee or pointer that stores elements only is the PRC-05a read-again path (the seq's location is by name); model the old storage only if the build keeps it live (refc), and decline the rest by name."
+source = "PRC-05q (split 2026-11-29)"
+evidence = "pinned `pinDecline` in `tests/tsymex_0016_prc05q_lent.nim` and `tests/tsymex_0016_prc05a_lent.nim`, c and cpp, at walker 624"
+cells = []
+pins = ["tsymex_0016_prc05q_lent", "tsymex_0016_prc05a_lent"]
 
 [[row]]
 id = "PRC-06"

@@ -24788,6 +24788,46 @@ func alwaysCopied(t: IRType): bool =
   ## RFC-0005 S8cn. A scalar: a loop variable or `let` of it is its own memory.
   t != nil and t.kind in {itInt, itBool, itFloat32, itFloat64}
 
+proc readsEndBeforeWrite(bodyNode, loopVar: NimNode;
+                         writes: proc (st: NimNode): bool): bool =
+  ## RFC-0016 PRC-05q. The loop variable of a `lent` loop is last read before
+  ## the first top-level statement of `bodyNode` that `writes`: no statement
+  ## from that one on names it (so no read of the memory the write may have
+  ## moved or freed), and no routine or lambda in the body captures it (a
+  ## call after the write would read it). Everything before the write sees
+  ## the container as the iteration began.
+  proc captured(x: NimNode): bool =
+    if x.kind in RoutineNodes and mentionsSym(x, loopVar): return true
+    for c in x:
+      if captured(c): return true
+    false
+  if captured(bodyNode): return false
+  var stmts: seq[NimNode]
+  if bodyNode.kind == nnkStmtList:
+    for c in bodyNode: stmts.add c
+  else: stmts.add bodyNode
+  var first = -1
+  for i, st in stmts:
+    if writes(st):
+      first = i
+      break
+  if first < 0: return false
+  for i in first ..< stmts.len:
+    if countSymUses(stmts[i], loopVar) > 0: return false
+  true
+
+proc lentReadsEnd(container, loopVar, bodyNode: NimNode;
+                  ctx: ParseCtx): bool =
+  ## RFC-0016 PRC-05q. The loop variable over `container` is last read before
+  ## the first statement of the body that may write the container's root
+  ## (`mayWriteRoot`): it is the element as the iteration began.
+  var steps: seq[NimNode]
+  let root = lvalueRoot(unwrapHidden(container), steps)
+  if root == nil or root.kind != nnkSym: return false
+  let copied = ctx.copiedIterFormals
+  readsEndBeforeWrite(bodyNode, loopVar, proc (st: NimNode): bool =
+    mayWriteRoot(st, root, steps, copied).len > 0)
+
 proc lentLoopDecline(n, container, loopVar, bodyNode: NimNode; ctx: ParseCtx;
                      what: string): IRStmt =
   ## RFC-0005 S8cn. The decline of a `for` over `container` whose variable
@@ -24800,6 +24840,12 @@ proc lentLoopDecline(n, container, loopVar, bodyNode: NimNode; ctx: ParseCtx;
   if countSymUses(bodyNode, loopVar) == 0: return nil
   let why = mayWriteRoot(bodyNode, root, steps, ctx.copiedIterFormals)
   if why.len == 0: return nil
+  # RFC-0016 PRC-05q: the variable is read only before the first statement
+  # that may write the container, whatever reaches it (a callee by name, a
+  # pointer, a `var` formal, a resize or a whole assignment): it is the
+  # element as the iteration began, which is the value the walk binds. A
+  # length change is the iterator's own `assert` after the body.
+  if lentReadsEnd(container, loopVar, bodyNode, ctx): return nil
   ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "the variable of this `for` over `" & what & "` holds the " &
             "container's memory, and the body may write it (" & why & "): " &
@@ -24861,7 +24907,13 @@ proc lentViewApplies(container, loopVar, bodyNode: NimNode;
   ## stores elements through): no resize, no whole assignment, which would
   ## leave Nim's variable on the old storage.
   let root = namedOnlyAlias(container, loopVar, bodyNode, ctx)
-  root != nil and not mayResizeSeq(bodyNode, root, 0)
+  if root == nil: return false
+  if not mayResizeSeq(bodyNode, root, 0): return true
+  # RFC-0016 PRC-05q: a resize or whole assignment after the variable's last
+  # read leaves it on no storage it is read from; the iterator's `assert`
+  # raises when the length changed, and the next step reads the seq afresh.
+  readsEndBeforeWrite(bodyNode, loopVar, proc (st: NimNode): bool =
+    mayResizeSeq(st, root, 0))
 
 proc copyViewApplies(container, loopVar, bodyNode: NimNode;
                      ctx: ParseCtx): bool =
@@ -26917,6 +26969,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                       not alwaysCopied(valTy)):
     var rootSteps: seq[NimNode]
     if iterName in ["values", "keys"] and
+       not lentReadsEnd(container, vars[^1], n[^1], ctx) and
        lentTabApplies(container, vars[^1], n[^1], ctx) and
        mayWriteRoot(n[^1], lvalueRoot(bare, rootSteps), rootSteps,
                     ctx.copiedIterFormals).len > 0:

@@ -2584,7 +2584,9 @@ const renderAsChoicesVersion* = "12"
 ##   `Positive`, a suffix of the digits or a fresh pad in `0*`/`F*`) lower. The strOp gains `:<s|u><width>` and `*` for a symbolic len, so key bytes change for every
 ##   radix call. Verdicts change: those shapes, `sxUnknown` `seUnsupportedStringOp` before.
 ## - RFC-0016 HRV-85b (647->648, renumbered from 671 at landing): a `seq[Table[K, V]]` (a plain, backed `Table` element) is held leaf-split as a seq of seqs is (`isTreeSeqElemTy`): its zero is the empty seq, so a `new` field of one is no longer `heNewFieldZeroUnsupported`, and `len`, `add`, an indexed read, an indexed Table store, `pop`, `setLen`, `newSeq` and `for` decide. A seq-of-Table parameter keeps its decline (no witness reader). Key bytes change for such a seq type.
-const symexWalkerVersion* = "648"
+## - RFC-0016 HRV-09e (648->649, renumbered from 670 at landing): a `map`/`filter` body that calls a named proc past `seqInlineThreshold` (a raise, a second return) is exact: the callee's result constant `<ret>_c<N>` and its `c == value` equation are eliminated from the arms and exit facts. A `filter` over a free length carries definitional lemmas of its kept count (prefix refutations decide). An opaque call in a body applied at a certain index (a concrete length past the bound) no longer declines `ceUnsupportedHof`. Verdicts change: those shapes, `sxUnknown` before, are decided.
+##   Key bytes change only for a program holding such a `map`/`filter` (the axiom set of a `filter` grows).
+const symexWalkerVersion* = "649"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

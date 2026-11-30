@@ -8025,7 +8025,11 @@ proc applyClosureGuarded(clo: SymVal, argSyms: seq[SymVal], label: string;
     for k, c in wp[].closureExitAllocCounters:
       if k.startsWith(heapEpochPrefix) and c > beforeAlloc.getOrDefault(k, 0):
         epochMoved = true
-    if epochMoved:
+    # RFC-0016 HRV-09e (b): only an application that may not happen has an
+    # epoch that cannot be placed. One that certainly does (the guard folds
+    # to `true`: a concrete length past the unroll bound) moves the epoch
+    # exactly as an unguarded call does.
+    if epochMoved and foldedBoolValue(guard) != Z3_L_TRUE:
       closureDegrade(ceUnsupportedHof,
         "closure call through " & label & " over a seq of unknown length " &
           "havocs a heap (an opaque call in its body), which cannot be " &
@@ -8139,6 +8143,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   let nDegrade = degradeCount()
   let serial0 = closureDescentSerial
   let sym0 = degradeSymCounter
+  let synth0 = wp[].synthZ3
   # ---- the one descent ----
   hofArmCollect = true
   hofArms = @[]
@@ -8148,6 +8153,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   hofArmCollect = false
   let arms = hofArms
   hofArms = @[]
+  let synth1 = wp[].synthZ3
   proc withdraw() =
     ## The descent's residue: all of it is about the one application at the
     ## free index, which the lambda (or the unroll) replaces.
@@ -8192,6 +8198,128 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     var g = pc[0]
     for j in 1 ..< pc.len: g = g and pc[j]
     foldedBoolValue(g) == Z3_L_FALSE or refutes(@[g])
+  # RFC-0016 HRV-09e (a): a named callee's result. A call the walker does
+  # not inline binds its value to a fresh constant `<ret>_c<N>` and conjoins
+  # `c == value` to each returning path (`retBindEq`), so the arms and exit
+  # facts of a body that calls one (`big(x)`, with a raise or a second
+  # return) mention a constant that is no function of the element. Each such
+  # equation is eliminated where it sits: in a conjunction `c == t` and the
+  # rest, `c` is `t` (the constant occurs nowhere else: it was minted by this
+  # descent, `synth0 < N <= synth1`), so the rest is rewritten with `t` and
+  # the equation dropped; an `or` of exits and the antecedent of a guarded
+  # defect fact are rewritten disjunct by disjunct. A constant left over
+  # after that withdraws the descent.
+  proc opName(a: RawZ3Ast): string =
+    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return ""
+    $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw,
+      Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, a))))
+  proc appArgs(a: RawZ3Ast): seq[RawZ3Ast] =
+    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return
+    let app = Z3_to_app(ctx.raw, a)
+    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+      result.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+  proc isFreshRet(a: RawZ3Ast): bool =
+    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST or
+       Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, a)) != 0: return false
+    let n = opName(a)
+    let p = n.rfind("_c")
+    if p <= 0 or p + 2 >= n.len: return false
+    var num = 0
+    for ch in n[p + 2 .. ^1]:
+      if ch notin {'0' .. '9'} or num > 100_000_000: return false
+      num = num * 10 + (ord(ch) - ord('0'))
+    num > synth0 and num <= synth1
+  proc mentionsAst(t, c: RawZ3Ast): bool =
+    var seen: HashSet[int]
+    var work = @[t]
+    while work.len > 0:
+      let x = work.pop()
+      if x == c: return true
+      let id = astId(ctx, x)
+      if id in seen: continue
+      seen.incl id
+      for a in appArgs(x): work.add a
+  proc hasFreshRet(t: RawZ3Ast): bool =
+    var seen: HashSet[int]
+    var work = @[t]
+    while work.len > 0:
+      let x = work.pop()
+      let id = astId(ctx, x)
+      if id in seen: continue
+      seen.incl id
+      if isFreshRet(x): return true
+      for a in appArgs(x): work.add a
+  proc substAst(r: RawZ3Ast; froms, tos: seq[Z3AnyAst]): Z3AnyAst =
+    ## Owned at once (CRH-07).
+    if froms.len == 0: return wrap[Z3AnyAst](ctx, r)
+    var f, t: seq[RawZ3Ast]
+    for x in froms: f.add x.raw
+    for x in tos: t.add x.raw
+    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_substitute(ctx.raw, r, cuint(f.len),
+      cast[ptr UncheckedArray[RawZ3Ast]](f[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](t[0].addr)))
+  proc flattenAnd(t: RawZ3Ast; acc: var seq[RawZ3Ast]) =
+    if opName(t) == "and":
+      for a in appArgs(t): flattenAnd(a, acc)
+    else: acc.add t
+  proc elimConj(conjs: seq[RawZ3Ast]):
+      tuple[rest: seq[Z3Bool]; froms, tos: seq[Z3AnyAst]] =
+    var items: seq[Z3AnyAst]
+    for c in conjs: items.add wrap[Z3AnyAst](ctx, c)
+    while true:
+      var hit = -1
+      var cst, val: RawZ3Ast
+      for k, it in items:
+        if opName(it.raw) != "=": continue
+        let a = appArgs(it.raw)
+        if a.len != 2: continue
+        if isFreshRet(a[0]) and not mentionsAst(a[1], a[0]):
+          hit = k; cst = a[0]; val = a[1]; break
+        if isFreshRet(a[1]) and not mentionsAst(a[0], a[1]):
+          hit = k; cst = a[1]; val = a[0]; break
+      if hit < 0: break
+      let fr = @[wrap[Z3AnyAst](ctx, cst)]
+      let to = @[wrap[Z3AnyAst](ctx, val)]
+      items.delete hit
+      for k in 0 ..< items.len: items[k] = substAst(items[k].raw, fr, to)
+      for k in 0 ..< result.tos.len:
+        result.tos[k] = substAst(result.tos[k].raw, fr, to)
+      result.froms.add fr[0]; result.tos.add to[0]
+    for it in items: result.rest.add wrap[Z3Bool](ctx, it.raw)
+  proc elimTerm(t: Z3Bool): Z3Bool =
+    let op = opName(t.raw)
+    if op == "and":
+      var flat: seq[RawZ3Ast]
+      flattenAnd(t.raw, flat)
+      let e = elimConj(flat)
+      result = mkBool(true)
+      for it in e.rest: result = result and elimTerm(it)
+    elif op == "or":
+      result = mkBool(false)
+      for a in appArgs(t.raw): result = result or elimTerm(wrap[Z3Bool](ctx, a))
+    elif op == "=>" and appArgs(t.raw).len == 2:
+      let a = appArgs(t.raw)
+      var flat: seq[RawZ3Ast]
+      flattenAnd(a[0], flat)
+      let e = elimConj(flat)
+      var ante = mkBool(true)
+      for it in e.rest: ante = ante and elimTerm(it)
+      let d = wrap[Z3Bool](ctx, substAst(a[1], e.froms, e.tos).raw)
+      result = ante.implies(d)
+    else: result = t
+  # The arms, each with its equations eliminated.
+  var armGuard: seq[Z3Bool]
+  var armFrom, armTo: seq[seq[Z3AnyAst]]
+  var anyElim = false
+  for a in arms:
+    var flat: seq[RawZ3Ast]
+    for b in a.bc: flattenAnd(b.raw, flat)
+    let e = elimConj(flat)
+    var g = mkBool(true)
+    for it in e.rest: g = g and elimTerm(it)
+    armGuard.add g
+    armFrom.add e.froms; armTo.add e.tos
+    if e.froms.len > 0: anyElim = true
   # RFC-0016 HRV-09d (1): a raise that can happen is modelled when it
   # leaves nothing behind but itself (no write rides it, its heap is the
   # one descended from): see the raise encoding below.
@@ -8233,14 +8361,16 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     for f in fs: result = result and f
   # `ok(i)`: the application at `i` left through a value exit (every new
   # exit fact: the guarded defect survivors and the exit coverage).
-  let okI = conj(currentClosureExitPc[savedExitPc.len ..< currentClosureExitPc.len])
+  var exitFacts: seq[Z3Bool]
+  for k in savedExitPc.len ..< currentClosureExitPc.len:
+    exitFacts.add elimTerm(currentClosureExitPc[k])
+  let okI = conj(exitFacts)
   var raiseConds: seq[Z3Bool]
   for k in live:
     let rp = wp[].closureRaises[k].raised.path
-    raiseConds.add(conj(rp.pc) and conj(rp.defectSurvivorPc))
+    raiseConds.add elimTerm(conj(rp.pc) and conj(rp.defectSurvivorPc))
   if pure and live.len == 0:
-    for k in savedExitPc.len ..< currentClosureExitPc.len:
-      let c = currentClosureExitPc[k]
+    for c in exitFacts:
       if foldedBoolValue(c) != Z3_L_TRUE and not refutes(@[not c]):
         pure = false
         break
@@ -8258,6 +8388,12 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       var q = @[not okI]
       for rc in raiseConds: q.add(not rc)
       if not refutes(q): pure = false
+  if pure and anyElim:
+    if hasFreshRet(okI.raw): pure = false
+    for g in armGuard:
+      if hasFreshRet(g.raw): pure = false
+    for rc in raiseConds:
+      if hasFreshRet(rc.raw): pure = false
   if not pure:
     withdraw()
     return none(SymVal)
@@ -8266,15 +8402,43 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     for k in live: rs.add wp[].closureRaises[k]
     rs
   # ---- R(i): the arms as one term ----
+  var elimLeaves: seq[seq[Z3AnyAst]]   # HRV-09e (a): per arm, per leaf
+  var merged: seq[Z3AnyAst]
+  var elimFail = false
+  if anyElim:
+    # The equations are gone from the guards, so the arms fold leaf by leaf
+    # (each arm's leaves rewritten with its own constants' values).
+    for k in 0 ..< arms.len:
+      var ls: seq[Z3AnyAst]
+      if e.hofOp == "map":
+        let l = hofLeafTerms(arms[k].v, outTy)
+        if l.isNone: elimFail = true; break
+        ls = l.get
+      else:
+        if arms[k].v.kind != svBool: elimFail = true; break
+        ls = @[wrap[Z3AnyAst](ctx, arms[k].v.bo.raw)]
+      for j in 0 ..< ls.len:
+        ls[j] = substAst(ls[j].raw, armFrom[k], armTo[k])
+        if hasFreshRet(ls[j].raw): elimFail = true
+      if elimLeaves.len > 0 and ls.len != elimLeaves[0].len: elimFail = true
+      elimLeaves.add ls
+    if not elimFail:
+      merged = elimLeaves[^1]
+      for k in countdown(arms.len - 2, 0):
+        for j in 0 ..< merged.len:
+          merged[j] = wrap[Z3AnyAst](ctx, checkedIte(ctx, armGuard[k].raw,
+            elimLeaves[k][j].raw, merged[j].raw))
   var r = arms[^1].v
-  for k in countdown(arms.len - 2, 0):
-    if arms[k].bc.len == 0:
-      r = arms[k].v
-    else:
-      var g = arms[k].bc[0]
-      for j in 1 ..< arms[k].bc.len: g = g and arms[k].bc[j]
-      r = iteSV(g, arms[k].v, r)
+  if not anyElim:
+    for k in countdown(arms.len - 2, 0):
+      if arms[k].bc.len == 0:
+        r = arms[k].v
+      else:
+        var g = arms[k].bc[0]
+        for j in 1 ..< arms[k].bc.len: g = g and arms[k].bc[j]
+        r = iteSV(g, arms[k].v, r)
   withdraw()
+  if elimFail: return none(SymVal)
   if degradeSymCounter != sym0:   # `iteSV` minted a placeholder: no one term
     return none(SymVal)
   let lenZ = seqSV.seqLen # [placeholder-audited]
@@ -8320,7 +8484,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     currentClosureExitPc.add noneBefore.apply(lenZ)
     wp[].sinks.raiseOrder.add rskClosureExit
   if e.hofOp == "map":
-    let leaves = hofLeafTerms(r, outTy)
+    let leaves = if anyElim: some(merged) else: hofLeafTerms(r, outTy)
     if leaves.isNone: return none(SymVal)
     let proto = allocateSeqArrs(outTy, "__hofsym.proto")
     if leaves.get.len != proto.len: return none(SymVal)
@@ -8334,8 +8498,8 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     emitRaises()
     return some(mkSeqSV(seqSV.seqLen, arrs, outTy)) # [placeholder-audited]
   # filter
-  if r.kind != svBool: return none(SymVal)
-  let p = r.bo
+  if not anyElim and r.kind != svBool: return none(SymVal)
+  let p = if anyElim: wrap[Z3Bool](ctx, merged[0].raw) else: r.bo
   proc pAt(j: Z3Int): Z3Bool =
     ## `P(j)`: the predicate's term at index `j`.
     substI(p, j)
@@ -8353,6 +8517,31 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   for f in [keptLen >= mkInt(0), keptLen <= lenZ]:
     currentClosureCallAxioms.add f
     currentClosureCallAxiomStrs.add $f
+  # RFC-0016 HRV-09e (c): definitional lemmas of the count, at the indices
+  # a refutation reads a prefix by (the first few, and the last): for `j` in
+  # `[0, len]`, `0 <= cnt(j) <= j` and `cnt(j) <= cnt(len) <= cnt(j) + (len
+  # - j)`. Each is true of every count (the function counts the kept
+  # indices below its argument), so each is quantifier-free and sound; they
+  # give the prefix facts an induction over the free length would.
+  proc cntLemmaAt(j: Z3Int) =
+    let cj = cnt.apply(j)
+    let inRange = (j >= mkInt(0)) and (j <= lenZ)
+    for f in [inRange.implies(cj >= mkInt(0)), inRange.implies(cj <= j),
+              inRange.implies(cj <= keptLen),
+              inRange.implies(keptLen - cj <= lenZ - j)]:
+      currentClosureCallAxioms.add f
+      currentClosureCallAxiomStrs.add $f
+  for j in 1 .. 4: cntLemmaAt(mkInt(j))
+  cntLemmaAt(lenZ - mkInt(1))
+  # The first kept elements: if `m + 1` indices are kept, the `m`-th kept
+  # index lies in `[0, len)` and satisfies the predicate (the definition of
+  # `nth`: the index of the m-th kept element, `len` once exhausted).
+  for m in 0 .. 3:
+    let nm = nth.apply(mkInt(m), mkInt(0))
+    for f in [(keptLen > mkInt(m)).implies(nm >= mkInt(0) and nm < lenZ),
+              (keptLen > mkInt(m)).implies(pAt(nm))]:
+      currentClosureCallAxioms.add f
+      currentClosureCallAxiomStrs.add $f
   let kVar = mkIntVar(ctx, freshDegradeName("__hofsym.k"))
   let src = nth.apply(kVar, mkInt(0))
   var arrs: seq[Z3AnyAst]

@@ -5643,8 +5643,14 @@ proc reconcileCells(src: CellProducer; outs0: seq[Path]; depth: int;
       let snap = capSnapName(depth, cell)
       if not env2.hasKey(cell) or not env2.hasKey(snap): continue
       var win = ""
+      var last = false   # RFC-0016 HRV-79h: a name the statement stores last
       for (local, c) in w.frame.capCells:
-        if c != cell or not env2.hasKey(local): continue
+        if c == cell and env2.hasKey(local) and lastWriteTo(src, local) and
+           not src.assignsChar:
+          win = local
+          last = true
+      for (local, c) in w.frame.capCells:
+        if last or c != cell or not env2.hasKey(local): continue
         if sameSymVal(env2[local], env2[snap]): continue
         if win.len == 0: win = local
         elif not sameSymVal(env2[local], env2[win]) and
@@ -5652,7 +5658,7 @@ proc reconcileCells(src: CellProducer; outs0: seq[Path]; depth: int;
           clash.add displayName(local)
       let cCh = not sameSymVal(env2[cell], env2[snap])
       if win.len > 0:
-        if cCh and not sameSymVal(env2[cell], env2[win]) and
+        if cCh and not last and not sameSymVal(env2[cell], env2[win]) and
            displayName(win) notin clash:
           clash.add displayName(win)
         env2[cell] = env2[win]
@@ -5678,10 +5684,17 @@ proc reconcileCells(src: CellProducer; outs0: seq[Path]; depth: int;
       # Both written to one value is a closure applied here carrying its
       # write to both (`applyClosureGround`).
       let agree = sameSymVal(env2[local], env2[cell])
-      if lCh and cCh and not agree or
-         cCh and not lCh and not src.isCall:
+      # RFC-0016 HRV-79h: a statement whose last effect is the store of the
+      # local by name (`n = h(g)`, an assignment or declaration) stores it
+      # after everything its value ran, a closure's write to the cell
+      # included (Nim evaluates the right-hand side, then stores): the
+      # local wins, no clash. A one-character store (`s[i] = c`) is a step
+      # on the variable's value, not a whole store: it keeps the clash.
+      let last = lastWriteTo(src, local) and not src.assignsChar
+      if not last and (lCh and cCh and not agree or
+                       cCh and not lCh and not src.isCall):
         if displayName(local) notin clash: clash.add displayName(local)
-      if lCh:
+      if lCh or last:
         env2[cell] = env2[local]
       elif cCh:
         env2[local] = env2[cell]
@@ -7505,6 +7518,17 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # reaches heap cells (`irTypeRefFree`).
   var carried: seq[(string, SymVal)]
   var raiseWrites = newSeq[seq[(string, SymVal)]](escapedRaises.len)
+  # RFC-0016 HRV-79h: an env cell the body wrote (a closure it applied
+  # writes its capture, `g` applied in `h`'s body) that the calling frame
+  # keeps under names of its own (`capCells`): natively those names ARE the
+  # cell, so the write lands on them at the call, in Nim's order, as it
+  # lands on the local when the closure is applied in its own frame
+  # (`callerLocal` below). The frame's statement reconcile then sees one
+  # write to both sides, not a cell written behind the frame's back.
+  proc frameNamesOf(cell: string): seq[string] =
+    if not isGlobalEnvName(cell) or cell in clo.closureMutCaptures: return
+    for (cl, c) in w.frame.capCells:
+      if c == cell and cl != cell and cl notin result: result.add cl
   block writeBack:
     var declined: seq[string]
     for nm in written:
@@ -7588,6 +7612,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if callerLocal.len > 0: carried.add (callerLocal, wv)
       let formalOwner = cellLocalOf.getOrDefault(nm, "")   ## HRV-79e
       if formalOwner.len > 0: carried.add (formalOwner, wv)
+      let frameNames = frameNamesOf(nm)                    ## HRV-79h
+      for fl in frameNames: carried.add (fl, wv)
       for ri, er in escapedRaises:
         if newborn and not er.path.env.hasKey(nm): continue
         if inFrame or cellDst.len == 0:
@@ -7598,6 +7624,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
           raiseWrites[ri].add (callerLocal, exitVal(er.path.env))
         if formalOwner.len > 0:   ## HRV-79e
           raiseWrites[ri].add (formalOwner, exitVal(er.path.env))
+        for fl in frameNames:     ## HRV-79h
+          raiseWrites[ri].add (fl, exitVal(er.path.env))
     if declined.len > 0:
       closureDegrade(ceCaptureByRefUnmodelled,
         "closure call through " & label & ": the body writes the " &

@@ -182,7 +182,7 @@ proc b5d(a: int) =
     else: result = proc (): int = n - 7
   let h = proc (k: proc (): int): int = k() + k()
   if h(o()) == 6 * a and a <= 0: symexTarget("hit")
-proc b5w(a: int) =      # the chosen closure writes its capture: declined
+proc b5w(a: int) =      # the chosen closure writes its capture (exact since HRV-79h)
   if a > 100 or a < -100: return
   var n = a
   let o = proc (): proc (): int =
@@ -190,8 +190,15 @@ proc b5w(a: int) =      # the chosen closure writes its capture: declined
     else: result = proc (): int = (n -= 1; n * 2)
   let h = proc (k: proc (): int): int = k() + k()
   if h(o()) == 4 * a - 6 and n == a - 2: symexTarget("hit")
+proc b5wd(a: int) =
+  if a > 100 or a < -100: return
+  var n = a
+  let o = proc (): proc (): int =
+    if n > 0: result = proc (): int = (inc n; n)
+    else: result = proc (): int = (n -= 1; n * 2)
+  let h = proc (k: proc (): int): int = k() + k()
+  if h(o()) == 4 * a - 6 and n == a - 1: symexTarget("hit")
 
-let declKey = cellKey(faGeneric, "hrv79g")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -223,6 +230,5 @@ suite "HRV-79g: a closure choice passed on within its statement":
     sat(b4); unsat(b4d)
   test "the chosen closure reads its capture, applied twice":
     sat(b5); unsat(b5d)
-  test "the chosen closure writes its capture stays declined":
-    pinDecline(b5w, declKey, ceCaptureByRefUnmodelled,
-               needle = "written through the closure's env")
+  test "the chosen closure writes its capture (HRV-79h)":
+    sat(b5w); unsat(b5wd)

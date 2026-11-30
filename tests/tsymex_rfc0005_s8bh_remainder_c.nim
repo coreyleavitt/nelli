@@ -59,13 +59,15 @@ proc setBoth(a, b: var int) =
 
 proc sutCapAlias(k: int) =
   ## The actual is also the lambda's capture: one location in Nim (`a = 1`
-  ## writes `c`, so `c + a` is 2); the walk keeps a copy of each.
+  ## writes `c`, so `c + a` is 2). Declined until HRV-79g; since then the
+  ## formal and the capture are one env cell and the verdict is exact.
   var c = k
   let f = proc (a: var int) =
     a = 1
     a = c + a
   f(c)
   if c != 2: symexTarget("ca_dead")
+  if c == 2: symexTarget("ca_live")
 
 proc sutUnknown(f: proc (a, b: var int) {.nimcall.}; k: int) =
   ## A proc parameter of the code under test: no target to walk.
@@ -138,8 +140,10 @@ proc sutMethod(k: int) =
   if x != 6: symexTarget("m_dead")
 
 suite "S8bh (1): var writes through an indirect call":
-  test "an actual that is also the closure's capture declines":
-    pinDecline(sutCapAlias, declKey, ceCaptureByRefUnmodelled, tLabel("ca_dead"), "`c`")
+  test "an actual that is also the closure's capture is one cell (HRV-79g)":
+    # Natively probed: c is 2. Declined before HRV-79g; now exact, with a twin.
+    discard clean(sutCapAlias, "ca_dead", sxUnsat)
+    discard clean(sutCapAlias, "ca_live", sxSat)
 
   test "an unknown target declines, and its effects are havocked":
     pinDecline(sutUnknown, declKey, ceClosureUnknownCallee, tLabel("uk"), "`f`")

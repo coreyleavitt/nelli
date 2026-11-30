@@ -2,7 +2,7 @@
 ## re-verified at head (walker 603). Each exact shape is pinned `pinFind`
 ## (native replay on c and cpp), a reachable twin `sxSat` and a refuting twin
 ## `sxUnsat`; each shape that stays declined is pinned by its named kind
-## (HRV-81b).
+## (HRV-81b, then HRV-81c, now HRV-81d).
 import std/[unittest, strutils, sets, sequtils]
 import nelli
 import nelli/symex
@@ -151,7 +151,7 @@ proc hsf(p: ref FOuter) =
 
 suite "HRV-81: exact at head":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 604
+    check parseInt(symexWalkerVersion) >= 636
 
   test "s[i] in set[char] and a char in a set (no seUnsupportedSetCharInterop)":
     sat(a1); unsat(a1d); sat(a2); sat(a3); sat(a4); sat(a5); sat(a6)
@@ -179,16 +179,20 @@ suite "HRV-81: exact at head":
     # (`lowerFindSet`), with its twins in `tsymex_0016_hrv81b_rest`
     sat(h3); sat(h6); sat(i2)
 
-suite "HRV-81b: what stays declined, by name":
+suite "HRV-81c: exact since walker 636":
   test "for c in s over a free string":
-    declines(e1, seByteIterUnsupported)
-    declines(e3, seByteIterUnsupported)
-    # the index loop over the same string is the exact form
+    # declined `seByteIterUnsupported` to walker 634; the string iterator is
+    # the index loop since 636, with its twins in `tsymex_0016_hrv81c`
+    check pinFind(e1, tLabel("hit")).status == sxSat
+    check pinFind(e3, tLabel("hit")).status == sxSat
     check pinFind(e4, tLabel("hit")).status == sxSat
 
   test "a varargs parameter and a varargs call":
-    declines(g1, feUnsupportedParamType)
-    declines(g3, feUnsupportedStmtKind)
+    # `feUnsupportedParamType` / `feUnsupportedStmtKind` to walker 634
+    check pinFind(g1, tLabel("hit")).status == sxSat
+    check pinFind(g3, tLabel("hit")).status == sxSat
+
+suite "HRV-81d: what stays declined, by name":
 
   test "a HashSet of an element type with no backed cell":
     declines(hsf, seUnsupportedSetCharInterop)

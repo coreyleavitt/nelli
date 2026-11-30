@@ -385,7 +385,7 @@ suite "RFC-0005 S6b -- oracles":
 const freshKinds = [feUnsupportedOpHavoc, heNewFieldZeroUnsupported]
 # RFC-0005 S8c: `hePtrArith` left `substKinds` -- retired, its only producer
 # keyed on a user-only `inc(ptr)` overload.
-const substKinds = [feUnsupportedOp, seByteIterUnsupported, eeUnknownExnType,
+const substKinds = [feUnsupportedOp, eeUnknownExnType,
                     geInstantiationCapped, geDistinctBarrier,
                     feOpaqueCallUnmodelled,
                     feGlobalReadUnmodelled, feUnsupportedStmtKind,

@@ -2265,13 +2265,21 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
   if resolved.kind == nnkBracketExpr and
      isBuiltinTypeHead(resolved[0],
                        ["seq", "Table", "OrderedTable", "CountTable",
-                        "HashSet", "Atomic", "openArray", "Deque"]):
+                        "HashSet", "Atomic", "openArray", "Deque",
+                        "varargs"]):
     let head = resolved[0].strVal
     case head
-    of "seq", "openArray":
+    of "seq", "openArray", "varargs":
       # RFC-0005 S8bu: an `openArray[T]` is a view of a seq, an array or a
       # `toOpenArray` slice; the walk holds it as the `seq[T]` the view
       # reads (the call site builds it, `openArrayView` in the parser).
+      # RFC-0016 HRV-81c: a `varargs[T]` is passed as an `openArray[T]`
+      # (the call builds the array of its arguments, or passes a seq or
+      # an array whole). `varargs[T, conv]`'s conversion is applied at the
+      # call site by sem (each element is `conv(arg)` in the typed tree), so
+      # the formal holds `T`s: the head's third operand is not read.
+      if head == "varargs" and resolved.len == 3:
+        return unranged(tSeq(classifyType(resolved[1]).ty))
       if resolved.len != 2:
         error("symex (Phase 5): seq type must be `seq[T]`", resolved)
       let elem = classifyType(resolved[1]).ty

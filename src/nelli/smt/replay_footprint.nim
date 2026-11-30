@@ -209,8 +209,10 @@ proc formalParamTypes*(fn: NimNode): seq[NimNode] =
     # RFC-0016 K2c: `openArray[T]`/`varargs[T]` are not types a local can have
     # (`var p: openArray[int]` stops the compile), and the witness renders them
     # as the `seq[T]` they are modelled as, which converts to either at the call.
-    if t.kind == nnkBracketExpr and t.len == 2 and t[0].kind in {nnkSym, nnkIdent} and
-       t[0].strVal in ["openArray", "varargs"]:
+    # RFC-0016 HRV-81c: `varargs[T, conv]` too (its formal holds `T`s).
+    if t.kind == nnkBracketExpr and t.len in 2 .. 3 and
+       t[0].kind in {nnkSym, nnkIdent} and
+       (t[0].strVal == "varargs" or t.len == 2 and t[0].strVal == "openArray"):
       t = nnkBracketExpr.newTree(bindSym"seq", t[1])
     for _ in 0 ..< d.len - 2: result.add t
 

@@ -1807,7 +1807,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## prefix; a sort comparator's string `cmp` is its sign; a slice-assignment bound param is an Int. No key bytes change.
     ## RFC-0016 HRV-09b (634->635, renumbered from 658 at landing): a heap-reaching `map`/`filter` closure is unrolled with its exit heap guarded per element;
     ## a concrete length past `seqInlineThreshold` is the budget deposit. No key bytes change.
-    check symexWalkerVersion == "635"
+    ## RFC-0016 HRV-81c (635->636, renumbered from 659 at landing): `for c in s` over a string is the index loop with the length assert; a `varargs[T]` formal is a
+    ## `seq[T]` and a call's argument array its actual; `seByteIterUnsupported` leaves the enum.
+    check symexWalkerVersion == "636"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

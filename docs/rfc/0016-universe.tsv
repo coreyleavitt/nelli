@@ -10,7 +10,7 @@
 # axis readonly: 33 cells
 # axis defined: 25 cells
 # build rows: 5
-# error kinds: 81
+# error kinds: 80
 # cap kinds: 10
 cell	state	detail
 build:8.37 2015-04-28|interp	modelled	-
@@ -264,7 +264,6 @@ errorkind:heUnresolvedRef	kind	dcNoAnswer
 errorkind:heUnsafeCast	kind	dcOmitted
 errorkind:heUnsupportedOwnership	kind	dcNoAnswer
 errorkind:heUnsupportedPointeeRead	kind	dcFreshSymbol
-errorkind:seByteIterUnsupported	kind	dcSubstituted
 errorkind:seNestedSeqUnsupported	kind	dcNoAnswer
 errorkind:seParseIntLaxSyntax	kind	dcFreshSymbol
 errorkind:seRecursiveValueDepth	kind	dcNoAnswer
@@ -954,7 +953,7 @@ typeclass:unused2	never	-
 typeclass:userTypeClass	never	-
 typeclass:userTypeClassInst	never	-
 typeclass:var	modelled	-
-typeclass:varargs	declined	-
+typeclass:varargs	modelled	-
 typeclass:variant/omittedField/HashSet	declined	-
 typeclass:variant/omittedField/Table	declined	-
 typeclass:variant/omittedField/array	modelled	-

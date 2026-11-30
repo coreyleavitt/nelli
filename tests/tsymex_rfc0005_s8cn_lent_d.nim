@@ -151,8 +151,14 @@ suite "S8cn: a Table's values and keys":
     check b.status != sxUnsat
 
 suite "S8cn: a string":
-  test "declines":
+  test "decided: the step reads the byte before the body's write":
+    # RFC-0016 HRV-81c: was `seByteIterUnsupported`. `items(string)` yields
+    # `a[i]` by value: step 0 reads `st[0]` before the body writes it, step 1
+    # reads `st[1]`, so `c == 'z'` never holds.
     block:
-      let k9r = symexFind(strItems, tLabel("st_new"))
-      check k9r.status == sxUnknown
-      check k9r.errors.named(seByteIterUnsupported)
+      let r = symexFind(strItems, tLabel("st_new"))
+      check r.status == sxUnsat
+      for n in [0, 1, 2]:
+        symexCaptureBegin()
+        strItems(n)
+        check "st_new" notin symexCaptureEnd()

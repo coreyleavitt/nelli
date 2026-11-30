@@ -45,7 +45,8 @@ type
     seUnsupportedStringOp, seUnsupportedRegex, seZ3StringIncomplete,
     seZ3VersionMissing,   ## Phase 15 S5: op requires a newer Z3 (e.g.
                           ## `Z3_mk_seq_replace_all`, absent < 4.15.5).
-    seByteIterUnsupported,
+    # `seByteIterUnsupported` stood here until RFC-0016 HRV-81c: `for c in s`
+    # over a string is modelled (the index loop), its only producer.
     seUnsupportedTableValType, seUnsupportedSetCharInterop,
     seNestedSeqUnsupported,
     eeRaiseOutsideHandler, ## Phase 15 E2b: a bare `raise` (re-raise) reached
@@ -980,10 +981,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # `replace` without the Z3 >= 4.15.5 gates --
     # operands lowered (and the pattern parsed) first, then a fresh per-read
     # `degradeStrArm` symbol. The op is total in Nim, so nothing is dropped.
-    seByteIterUnsupported: (class: dcSubstituted, severity: sevError),
-    # S6b: the one site is a parse-time decline of `for c in s` over a
-    # symbolic string -- the loop statement is DROPPED (`mkUnsupported`,
-    # its body's effects never happen): a stale env.
     seUnsupportedTableValType: (class: dcNoAnswer, severity: sevError),
     # S4 audited: `allocateSym`'s placeholder FORCES `tabSize == 0`
     # (dcSubstituted); the param boundary aborts (dcNoAnswer). ⊤.

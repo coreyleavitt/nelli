@@ -42,7 +42,7 @@ suite "RFC-0005 S1 (a) -- the channel algebra":
                         # RFC-0005 S6b: feUnsupportedOp's split, the heap/halt
                         # sites, eeUnknownExnType and the defaulted remainder.
                         feUnsupportedOp, feUnsupportedOpHavoc,
-                        seByteIterUnsupported, eeRaiseOutsideHandler,
+                        eeRaiseOutsideHandler,
                         eeUnknownExnType, geInstantiationCapped,
                         geDistinctBarrier, heDepthExhausted, heUnsafeCast,
                         heNewFieldZeroUnsupported,

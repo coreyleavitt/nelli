@@ -21,7 +21,7 @@
 ## so that each part compiles and runs in under 60 s on the Windows legs (the
 ## whole file took 89 s).
 import std/[unittest, strutils, os, osproc, streams, strtabs, exitprocs,
-            typedthreads, monotimes, times, volatile]
+            typedthreads, monotimes, times, volatile, sets]
 import nelli
 import nelli/symex
 import nelli/smt/types
@@ -51,6 +51,9 @@ proc show(errs: seq[SymexErrorInfo]): string =
 
 var gG: int
 var gN: ptr int
+let gNilP: ptr int = nil
+  ## RFC-0016 (B18 repin). A `let` initialised by `nil` holds nil whatever runs
+  ## first (PRC-15d: its entry value is exact), so no witness can set it.
 var gV: proc (k: int) {.nimcall.}
 
 proc bye(c: int) = quit(c)
@@ -97,8 +100,22 @@ proc quitWithExitProc(k: int) =
     quit(7)
   symexTarget("t")
 
-# B18, B19.
+# B18, B19. The nil dereference is through `gNilP`, which no witness can set:
+# the walk's `gG == 0` path is its nil-dereference edge (never replayed), so
+# the only candidate is `gG != 0`, whose replay meets the real `gG == 0` and
+# dies by SIGSEGV.
 proc nilDeref(k: int) =
+  if gG == 0:
+    let q = gNilP   # a `let` nil global is a C const: write through a copy
+    q[] = 1
+  symexTarget("t")
+
+# B18b. The shape B18 had until PRC-15c (walker 596): a `var` ptr global. Its
+# entry value is the witness's to choose (`SymexResult.entryApply`), so the
+# label is really reachable with `gG == 0` and `gN` on a cell: a trusted
+# `sxSat` the replay confirms, or (a model taking `gG != 0`) a crash. Never a
+# confirmed claim the witness's own assignment does not reproduce.
+proc nilDerefVarPtr(k: int) =
   if gG == 0:
     gN[] = 1
   symexTarget("t")
@@ -207,6 +224,7 @@ proc nativeMain(row: string; k: int) =
     of "labelThenQuit": labelThenQuit(k)
     of "quitWithExitProc": quitWithExitProc(k)
     of "nilDeref": nilDeref(k)
+    of "nilDerefVarPtr": nilDerefVarPtr(k)
     of "unboundedRecursion": unboundedRecursion(k)
     of "rawExit": rawExit(k)
     of "quitByProcValue": quitByProcValue(k)
@@ -332,5 +350,34 @@ suite "S8ct: a replay cannot end the host":
     when replayForks:
       check "signal" in msgOf(r.errors, feReplayCrashed)
     let n = nativeRun("nilDeref", 0)
+    check n.rc != 0
+    check not n.hit
+
+  test "B18b: a var ptr global the witness sets: confirmed on its assignment, or a crash":
+    let r = symexFind(nilDerefVarPtr, tLabel("t"))
+    checkpoint(show(r.errors))
+    check r.status in {sxSat, sxUnknown}
+    if r.status == sxSat:
+      check r.soundness.replay == rsConfirmed
+      # The witness sets `gN` (PRC-15c); under that assignment, natively, the
+      # label is hit with `gG` as the process really holds it (0).
+      check r.entryApply.apply != nil
+      if r.entryApply.apply != nil:
+        check gG == 0
+        r.entryApply.apply()
+        let hit = not gN.isNil
+        check hit
+        var hits: HashSet[string]
+        if hit:
+          symexCaptureBegin()
+          nilDerefVarPtr(r.witness[0])
+          hits = symexCaptureEnd()
+        r.entryApply.restore()
+        check "t" in hits
+        check gN.isNil
+    else:
+      check hasKind(r.errors, feReplayCrashed)
+    # Without the witness's assignment the process's own `gN` is nil.
+    let n = nativeRun("nilDerefVarPtr", 0)
     check n.rc != 0
     check not n.hit

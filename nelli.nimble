@@ -2191,6 +2191,8 @@ task test, "Run the test suite":
             "tsymex_0016_hrv64_byvalue",
             # RFC-0016 HRV-85: the 0.9.0 known-gap list re-verified (exact pins, HRV-85b declines).
             "tsymex_0016_hrv85_knowngaps",
+            # RFC-0016 HRV-85b: a seq of Tables held leaf-split; a `new` field of one is zeroed (exact pins, declines by name).
+            "tsymex_0016_hrv85b_seqtab",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

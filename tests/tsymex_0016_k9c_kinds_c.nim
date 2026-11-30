@@ -122,7 +122,7 @@ proc nonzeroCast(k: int) =
 # heUnsupportedPointeeRead: a tuple field of a heap object holding a seq of tables.
 type
   PCase = object
-    ys: seq[Table[int, int]]
+    ys: seq[OrderedTable[int, int]]
   PHeap = object
     tp: (int, PCase)
     n: int
@@ -159,7 +159,7 @@ proc lossyCrash(v: R2Stub) =
 # heNewFieldZeroUnsupported: `new` of a ref whose field holds a seq of tables.
 type
   ZDist = object
-    ys: seq[Table[int, int]]
+    ys: seq[OrderedTable[int, int]]
     x: int
   ZBox = ref object
     items: ZDist

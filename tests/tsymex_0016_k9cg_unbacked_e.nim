@@ -1,5 +1,5 @@
 ## RFC-0016 K9c-g. Every path that reaches a seq element of a type the model
-## does not back (`seq[seq[int]]`, `seq[Table[int,int]]`) must be exact or
+## does not back (`seq[seq[int]]`, `seq[OrderedTable[int, int]]`) must be exact or
 ## decline `seNestedSeqUnsupported`. None may record `weInternalWalkerFault`,
 ## which is the label for a walker bug, not for a known modelling gap.
 ##
@@ -7,7 +7,7 @@
 ## leaf-split, `isTreeSeqElemTy`), so its probes below are a totality check
 ## over that backed path (each must still be exact or classified, never
 ## `weInternalWalkerFault`), and the decline pin that needs an element the
-## model does not back uses `seq[Table[int, int]]`, the shared unbacked
+## model does not back uses `seq[OrderedTable[int, int]]`, the shared unbacked
 ## carrier of the suites that pinned a seq of seqs as unbacked.
 ##
 ## The probes live in `k9cg_probes.nim`. The `seq[seq[int]]` probes run one
@@ -15,7 +15,7 @@
 ## `tsymex_0016_k9cg_unbacked_l.nim` a non-empty literal (L),
 ## `tsymex_0016_k9cg_unbacked_n.nim` `newSeq` (N) and
 ## `tsymex_0016_k9cg_unbacked_p_{a,b,c,d}.nim` a parameter (P);
-## `tsymex_0016_k9cg_unbacked_table.nim` runs the `seq[Table[int,int]]`
+## `tsymex_0016_k9cg_unbacked_table.nim` runs the `seq[OrderedTable[int, int]]`
 ## probes. The 184 walks in one file took about 240 s (152 s of it
 ## compiling), past `scripts/dt-bounded.sh`'s default 180 s cap; two sources
 ## per file still ran over the CI ceiling's 150 s on msvc (RFC-0016 INT-51),
@@ -30,9 +30,9 @@ import ./s8cu_helpers
 # module-level expansion the scan does not read declines without the
 # compiler's check options (RFC-0016 W4, SND-13).
 proc tabInsertE(k: int) =
-  ## The `sInsertE` probe over the unbacked carrier (`seq[Table[int, int]]`).
-  var o: seq[Table[int, int]] = @[]
-  o.insert(initTable[int, int](), 0)
+  ## The `sInsertE` probe over the unbacked carrier (`seq[OrderedTable[int, int]]`).
+  var o: seq[OrderedTable[int, int]] = @[]
+  o.insert(initOrderedTable[int, int](), 0)
   symexTarget("t")
 
 genProbes("s", "b", "seq[int]", "@[1]", "@[2]", seqNames, "E")

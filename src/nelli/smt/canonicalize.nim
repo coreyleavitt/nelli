@@ -2579,7 +2579,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-81e (645->646, renumbered from 667 at landing): a `HashSet` of a tuple or object of scalar leaves (int, bool, char, enum, float) is backed when a probe in the caller's scope shows its `==` and `hash` are the
 ##   stdlib's (`recStdEq`, `symexSetEqProbe`): a member is held at the concatenation of its leaves' cells (`setRecordKey`), a float leaf's `-0.0` folded and any NaN leaf never found. Verdicts change:
 ##   each was `sxUnknown` `seUnsupportedSetCharInterop`. Key bytes change only for a probed record element's type (`:stdeq`).
-const symexWalkerVersion* = "646"
+## - RFC-0016 HRV-85b (646->671): a `seq[Table[K, V]]` (a plain, backed `Table` element) is held leaf-split as a seq of seqs is (`isTreeSeqElemTy`): its zero is the empty seq, so a `new` field of one is no longer `heNewFieldZeroUnsupported`, and `len`, `add`, an indexed read, an indexed Table store, `pop`, `setLen`, `newSeq` and `for` decide. A seq-of-Table parameter keeps its decline (no witness reader). Key bytes change for such a seq type.
+const symexWalkerVersion* = "671"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

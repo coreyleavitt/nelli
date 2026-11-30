@@ -327,13 +327,8 @@ suite "HRV-07: exact at head":
     sat(w1); unsat(w1d); sat(w2); sat(w3); unsat(w3d)
 
 suite "HRV-07b: what stays declined, by name":
-  test "an array of proc values indexed symbolically":
-    declines(a3, feUnsupportedOp)
-    declines(a3d, feUnsupportedOp)
-    declines(a4, ceUnsupportedHof)
-
-  test "a multi-case object constructor with a symbolic discriminator":
-    declines(m2, feUnsupportedExprKind)
-
+  # the array of proc values indexed symbolically (a3, a3d, a4) and the
+  # multi-case constructor (m2) are exact since HRV-07b, pinned in
+  # `tsymex_0016_hrv07b_procarr`
   test "a symbolic discriminator over the fork budget":
     declines(v7, beBudgetExhaustedUnmodelled)

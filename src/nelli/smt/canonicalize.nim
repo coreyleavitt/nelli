@@ -2452,7 +2452,11 @@ const renderAsChoicesVersion* = "12"
 ##   (`isVariantConstructSym`, was `weInternalWalkerFault`); the ordinals only an `else` arm covers join a symbolic discriminator's tag set
 ##   (a target on one was a false `sxUnsat`), bounded by `maxVariantConstructorForks`, a range-alias discriminator declines. Verdicts change:
 ##   those. No key bytes change.
-const symexWalkerVersion* = "605"
+## - RFC-0016 HRV-07b (605->621): a symbolic index into a literal `let` array or seq of top-level routines (`fs[i](n)`, `procArrayCallIR`) is an `if` over
+##   the literal indices whose out-of-range arm raises `IndexDefect`; a multi-case object constructor with a symbolic discriminator forks per tag across
+##   the cartesian product of its `case` parts (`mvSymbolicCtor`), within `maxVariantConstructorForks`, past it `beBudgetExhaustedUnmodelled`. Verdicts
+##   change: those, `feUnsupportedOp` / `ceUnsupportedHof` / `feUnsupportedExprKind` before. No key bytes change.
+const symexWalkerVersion* = "621"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

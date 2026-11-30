@@ -131,7 +131,9 @@ proc faCap(x, a, b: int) =
 
 proc faClosure(xs: seq[int]; x: int) =
   ## §6 item 2's closure companion: `filter` over a symbolic-length seq
-  ## declines `ceUnsupportedHof`, on the `x == 7` path only.
+  ## declines, on the `x == 7` path only. RFC-0016 HRV-09 (walker 636): the
+  ## decline is the unroll's `beBudgetExhaustedUnmodelled` (a length past
+  ## `seqInlineThreshold`), it was `ceUnsupportedHof`.
   if x == 7:
     let kept = xs.filter(proc(v: int): bool = v > 0)
     discard kept
@@ -228,7 +230,7 @@ suite "RFC-0005 S8cr (b) -- symexForAll's veto companions":
     check f.get.status == sfSat
     check f.get.soundness.pathTaint == {}
     check f.get.soundness.replay == rsNotNeeded
-    check f.get.gaps.anyIt(it.kind == ceUnsupportedHof)
+    check f.get.gaps.anyIt(it.kind == beBudgetExhaustedUnmodelled)
 
 suite "RFC-0005 S8cr (pins): walker version":
   test "symexWalkerVersion >= 245 (no walker change: this slice adds pins)":

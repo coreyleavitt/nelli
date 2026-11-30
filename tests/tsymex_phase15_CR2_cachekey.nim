@@ -1764,7 +1764,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-86 (616->617): `inc`/`dec` of an enum, `char` or ranged
     ## field or seq element is bounds-checked (`OverflowDefect`). No key bytes
     ## change.
-    check symexWalkerVersion == "617"
+    ## RFC-0016 HRV-09 (617->636): `map` and `filter` over a seq of symbolic
+    ## length unroll under `seqInlineThreshold`; `foldl` over a parameter seq
+    ## is no longer declined. No key bytes change.
+    check symexWalkerVersion == "636"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

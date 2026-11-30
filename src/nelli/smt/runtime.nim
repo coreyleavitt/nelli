@@ -7484,6 +7484,36 @@ proc hofElemAt(seqSV: SymVal; i: int): SymVal =
     syncUninitReadCond(u.get, uninitReadKind, uninitReadMsg)
   seqElemAt(seqSV, mkInt(i))
 
+proc applyClosureGuarded(clo: SymVal, argSyms: seq[SymVal], label: string;
+                         env: Env; guard: Z3Bool): SymVal =
+  ## RFC-0016 HRV-09. `applyClosureGround` at an element that may lie past the
+  ## seq's length: the application is `guard` (the element's index is below
+  ## the length) or it is not a real call. The result and its axioms are
+  ## definitional and stay; what the body does that is not -- a raise, and
+  ## the exit facts that confine the caller to the body's value-bearing exits
+  ## -- holds only where `guard` does, so each is conjoined with it. Without
+  ## that, an element past the length that the body would raise on (`10 div
+  ## x` over a zero the seq does not hold) forks a raise no execution has.
+  ## A by-reference capture the body writes is carried back unconditionally,
+  ## so it declines (the caller routes a body that can reach the heap to the
+  ## old path before applying anything).
+  var wp: ptr WalkCtx = nil
+  if currentWalkCtxPtr != nil: wp = cast[ptr WalkCtx](currentWalkCtxPtr)
+  let nRaise = if wp != nil: wp[].closureRaises.len else: 0
+  let nExit = currentClosureExitPc.len
+  let nWrites = closureEnvWrites.len
+  result = applyClosureGround(clo, argSyms, label, env)
+  if wp != nil:
+    for k in nRaise ..< wp[].closureRaises.len:
+      wp[].closureRaises[k].raised.path.pc.add guard
+  for k in nExit ..< currentClosureExitPc.len:
+    currentClosureExitPc[k] = guard.implies(currentClosureExitPc[k])
+  if closureEnvWrites.len > nWrites:
+    closureDegrade(ceCaptureByRefUnmodelled,
+      "closure call through " & label & " over a seq of unknown length " &
+        "writes a by-reference capture, which would be carried back for " &
+        "an element the seq may not hold (ceCaptureByRefUnmodelled)")
+
 proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 C4 (ADR-0009). DSL higher-order call `filter`/`map`/`fold` over a
   ## `seq[T]` with a closure arg. INLINE path (concrete length ≤
@@ -7586,6 +7616,68 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
     (policy == ipAlwaysInline or
      (policy == ipHybrid and lenOpt.get <= threshold))
 
+  # RFC-0016 HRV-09. A symbolic length is unrolled to `seqInlineThreshold`
+  # elements, each application guarded by `index < len`, the seq index loop's
+  # own model. The one execution it cannot read, a length past the bound, is
+  # the deposit `overflow` (`drainUninitReads`, as `boundedSplit`): the
+  # continuation is clean where the length is within the bound and tainted
+  # `beBudgetExhaustedUnmodelled` where it is not, so an UNSAT is withheld
+  # and a SAT replay-gated on those paths only. A body that can reach the
+  # heap keeps the old path (a heap write is not guardable per element).
+  var symUnroll = false
+  if lenOpt.isNone and threshold > 0 and policy != ipAlwaysAxiomatize and
+     e.hofOp in ["map", "filter"]:
+    let hofBodiesU =
+      if currentLowerSinks != nil: currentLowerSinks[].closureBodies
+      else: currentClosureBodies
+    let hofKeyU = (cloSV.closureSite.siteHash, cloSV.closureSite.declOrder)
+    if hofBodiesU.hasKey(hofKeyU):
+      symUnroll = true
+      for o in hofBodiesU[hofKeyU].outer:
+        if o == "*" or o.startsWith("t:"): symUnroll = false
+  if symUnroll:
+    let lenZ = seqSV.seqLen # [placeholder-audited]
+    let overflow = lenZ > mkInt(threshold)
+    syncUninitReadCond(overflow, beBudgetExhaustedUnmodelled,
+      "`" & e.hofOp & "` over a seq of unknown length is unrolled to " &
+        $threshold & " elements (seqInlineThreshold); a longer seq is not " &
+        "modelled, its result is only the first " & $threshold &
+        " elements (beBudgetExhaustedUnmodelled)", prune = true)
+    let outTy = if e.hofOp == "map": e.hofRetElemTy
+                else: seqCellTy(e.hofRetElemTy)
+    if not isBackedSeqElemTy(outTy):
+      queueDegrade(seNestedSeqUnsupported,
+        "seq[seq[T]] / seq[complex] not modeled — element kind " &
+             plainEnglishTypeKind(outTy.kind) &
+             " (nested seq element type is not supported)")
+      var fresh: seq[Z3Bool]
+      return allocateSym(tSeq(outTy), "__hofSymUnsupported", fresh)
+    var arrs = allocateSeqArrs(outTy, "__hofsym." & e.hofOp & ".data")
+    var keptLen: Z3Int = mkInt(0)
+    for i in 0 ..< threshold:
+      let inRange = lenZ > mkInt(i)
+      let elemSV = hofElemAt(seqSV, i)
+      if e.hofOp == "map":
+        let mapped = applyClosureGuarded(cloSV, @[elemSV], "map@" & $i, env,
+                                         inRange)
+        if not seqElemFits(mapped, outTy):
+          return seqStoreDecline("map", outTy, mapped)
+        let stored = seqStoreArrs(mkSeqSV(mkInt(i), arrs, outTy), mkInt(i),
+                                  mapped)
+        if stored.isNone: return seqStoreDecline("map", outTy, mapped)
+        arrs = stored.get
+      else:
+        let predSV = applyClosureGuarded(cloSV, @[elemSV], "filter@" & $i,
+                                         env, inRange)
+        doAssert predSV.kind == svBool, "filter predicate did not return Bool"
+        let stored = seqStoreArrs(mkSeqSV(keptLen, arrs, outTy), keptLen,
+                                  elemSV)
+        if stored.isNone: return seqStoreDecline("filter", outTy, elemSV)
+        arrs = stored.get
+        keptLen = keptLen + ite(inRange and predSV.bo, mkInt(1), mkInt(0))
+    if e.hofOp == "map":
+      return mkSeqSV(lenZ, arrs, outTy)
+    return mkSeqSV(simplify(keptLen), arrs, outTy)
   if canInline:
     let n = lenOpt.get
     case e.hofOp

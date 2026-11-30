@@ -6,6 +6,7 @@
 ## C4 left implicit: a symbolic-length `map` whose closure CAPTURES a SUT
 ## parameter cannot use the unary-FuncDecl `mapArray` path and must degrade to
 ## `ceUnsupportedHof` → `sxUnknown` (Invariant 3 — classified, never a hang).
+## RFC-0016 HRV-09 superseded this: the bounded guarded unroll models it.
 ##
 ## The probe behind ADR-0016 proved the alternative — a `seqFoldlBody`-based
 ## symbolic filter — HANGS (rc=137, both backends, SAT and UNSAT); refusing to
@@ -50,20 +51,17 @@ suite "symex Phase 16 A6 — symbolic-length filter/map scope (ADR-0016)":
     # Decidable array-map path: verdict may be sat or unknown, never a crash.
     check r.status in {sxSat, sxUnknown}
 
-  test "A6-2: capturing symbolic-length map degrades to ceUnsupportedHof, sxUnknown":
+  test "A6-2: capturing symbolic-length map is unrolled (RFC-0016 HRV-09), no longer ceUnsupportedHof":
+    # HRV-09 (walker 636): `map` and `filter` over a symbolic length unroll to
+    # `seqInlineThreshold` guarded elements, so a witness is found (sxSat);
+    # a length past the bound is the tainted `beBudgetExhaustedUnmodelled`.
     let r = pinFind(sutMapCapturing, tLabel("a6mapcap"))
-    check r.status == sxUnknown
-    var sawHof = false
+    check r.status == sxSat
     for e in r.errors:
-      if e.kind == ceUnsupportedHof and e.severity == sevError:
-        sawHof = true
-    check sawHof
+      check e.kind != ceUnsupportedHof
 
-  test "A6-3: symbolic-length filter degrades to ceUnsupportedHof, sxUnknown (no seqFoldl hang)":
+  test "A6-3: symbolic-length filter is unrolled (RFC-0016 HRV-09), no longer ceUnsupportedHof":
     let r = pinFind(sutFilterSymbolic, tLabel("a6filter"))
-    check r.status == sxUnknown
-    var sawHof = false
+    check r.status == sxSat
     for e in r.errors:
-      if e.kind == ceUnsupportedHof and e.severity == sevError:
-        sawHof = true
-    check sawHof
+      check e.kind != ceUnsupportedHof

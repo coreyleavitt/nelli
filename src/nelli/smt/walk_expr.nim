@@ -1210,6 +1210,13 @@ proc drainUninitReads*(p: Path, w: var WalkCtx): seq[Path] =
   let surv = forkPath(p, p.pc, p.env)
   surv.defectSurvivorPc.add(not anyRead)
   result = @[surv]
+  # RFC-0016 HRV-09: where every deposit asks, the tainted side is kept only
+  # if some execution reaches it (the path's query with the condition).
+  var allPrune = true
+  for c in conds:
+    if not c.prune: allPrune = false
+  if allPrune and loopArmInfeasible(w.z3, p, anyRead, w.settings):
+    return result
   let tok = w.degrade(conds[0].kind, conds[0].msg)
   let alt = forkPathTainted(p, p.pc, p.env, tok)
   alt.defectSurvivorPc.add anyRead

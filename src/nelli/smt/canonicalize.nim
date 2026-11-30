@@ -2498,7 +2498,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-86 (616->617, renumbered from 632 at landing): `inc`/`dec` of an enum, `char` or ranged ordinal that is a field, a seq element or another lvalue (not a bare variable) is checked against its own
 ##   type's bounds as the bare-variable arm is, `OverflowDefect` outside them (`ordStepBounds`, `checkedOrdinalStep`); it declined `feUnsupportedOp` before. A range whose bounds are
 ##   not read still declines. Verdicts change: those receivers, `sxUnknown` before. No key bytes change.
-const symexWalkerVersion* = "617"
+## - RFC-0016 HRV-09 (617->636): `map` and `filter` over a seq of symbolic length with a closure (also a capturing `map`) unroll to `seqInlineThreshold` elements, each application
+##   guarded by `index < len` (the closure's raises and exit facts hold only there); a length past the bound is the tainted fork `beBudgetExhaustedUnmodelled`, pruned where the path's
+##   query shows no such length. `foldl` over a parameter seq no longer declines `lent/unlisted` (`nnkPragmaExpr`, the `a {.inject.}` of its body, is a listed node kind). Verdicts
+##   change: those shapes, `sxUnknown` (`ceUnsupportedHof`, `feUnsupportedOp`) before. No key bytes change.
+const symexWalkerVersion* = "636"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

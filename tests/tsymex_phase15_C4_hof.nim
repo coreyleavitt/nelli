@@ -103,14 +103,13 @@ suite "symex Phase 15 C4 — DSL HOFs filter/map/fold over seq[T]":
     check r.status == sxSat
     check r.witness[0] == 9    ## a+1 == 10 ⇒ a == 9
 
-  test "C4-2: symbolic-length filter emits ceUnsupportedHof (sevError), sxUnknown":
+  test "C4-2: symbolic-length filter is unrolled under seqInlineThreshold (RFC-0016 HRV-09), no ceUnsupportedHof":
+    # Walker 636 replaced the `ceUnsupportedHof` decline: the unroll finds a
+    # witness; a length past the bound is the tainted `beBudgetExhaustedUnmodelled`.
     let r = pinFind(sutFilterSymbolic, tLabel("symfilter"))
-    check r.status == sxUnknown
-    var sawHof = false
+    check r.status == sxSat
     for e in r.errors:
-      if e.kind == ceUnsupportedHof and e.severity == sevError:
-        sawHof = true
-    check sawHof
+      check e.kind != ceUnsupportedHof
 
   test "C4-3: symbolic-length map axiom path TERMINATES (no Z3Error / hang)":
     let r = pinFind(sutMapSymbolic, tLabel("symmap"))

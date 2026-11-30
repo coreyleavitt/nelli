@@ -24980,7 +24980,7 @@ proc routineMayWrite(sym: NimNode; st: var MayWriteState;
     st.clean.add sym
     if not top: result = st.decide(wsWalkedPure)
 
-const mayWriteReadOnlyKinds = {nnkCharLit .. nnkNilLit, nnkIdent,
+const mayWriteReadOnlyKinds = {nnkCharLit .. nnkNilLit, nnkIdent, nnkPragmaExpr,
   nnkStmtListExpr, nnkBlockStmt,
   nnkIfStmt, nnkIfExpr, nnkElifBranch, nnkElifExpr, nnkElse, nnkElseExpr,
   nnkWhenStmt, nnkCaseStmt, nnkOfBranch, nnkWhileStmt, nnkForStmt,

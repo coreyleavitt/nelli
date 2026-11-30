@@ -277,13 +277,13 @@ suite "RFC-0005 S0 pin 3 -- closure-veto companion (flipped sxSat at S9)":
     check r.status == sxSat
     check r.witness[1] == 42
 
-  test "the drained sevError kind set is EXACTLY {ceUnsupportedHof}, from a branch disjoint from the witness":
+  test "the drained sevError kind set is EXACTLY {beBudgetExhaustedUnmodelled} (RFC-0016 HRV-09: was ceUnsupportedHof), from a branch disjoint from the witness":
     let r = pinFind(s0ClosureVetoCompanion, tLabel("s0_closure_veto_companion"))
     var sevErrorKinds: seq[SymexErrorKind]
     for e in r.errors:
       if e.severity == sevError:
         sevErrorKinds.add e.kind
-    check sevErrorKinds == @[ceUnsupportedHof]
+    check sevErrorKinds == @[beBudgetExhaustedUnmodelled]
 
 suite "RFC-0005 S0 -- walker version pin":
 

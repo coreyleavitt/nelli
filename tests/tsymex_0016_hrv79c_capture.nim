@@ -18,7 +18,7 @@
 ##
 ## Every definite verdict is `pinFind`: the compiled run replays each sat;
 ## each shape has a refuting twin that must be exact `sxUnsat`. What is not
-## modelled stays declined by name (HRV-79d, last suite).
+## modelled stays declined by name (HRV-79e, last suite).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -242,7 +242,7 @@ proc b5d(a: int) =
   let g = proc (): int = l
   if bumpRead(l, g) == a: symexTarget("hit")
 
-# --- still declined (HRV-79d) -------------------------------------------------
+# --- still declined (HRV-79e); e2 exact since HRV-79d ---------------------
 proc e1(a: int) =       # value exits returning different closures
   if a > 100 or a < -100: return
   var n = a
@@ -260,6 +260,13 @@ proc e2(a: int) =       # formal and closure both write in one statement
   let g = proc (): int = (l += 1; l)
   addRead(f(), g)
   if l == 2 * a + 2: symexTarget("hit")
+proc e2d(a: int) =
+  if a > 100 or a < -100: return
+  var l = a
+  let f = proc (): var int = l
+  let g = proc (): int = (l += 1; l)
+  addRead(f(), g)
+  if l == 2 * a + 1: symexTarget("hit")
 
 proc e3(a: int) =       # the callee is itself a closure
   if a > 100 or a < -100: return
@@ -310,12 +317,13 @@ suite "HRV-79c: a callee runs a closure over a var-returned capture":
   test "the variable itself as the actual":
     sat(b5); unsat(b5d)
 
-suite "HRV-79d: what stays declined, by name":
+suite "HRV-79d: the formal and the closure both write in one statement":
+  test "the operand runs before the receiver is read (HRV-79d)":
+    sat(e2); unsat(e2d)
+
+suite "HRV-79e: what stays declined, by name":
   test "value exits returning different closures":
     pinDecline(e1, declKey, ceUnsupportedHof, needle = "different closures")
-  test "the formal and the closure both write in one statement":
-    pinDecline(e2, declKey, ceCaptureByRefUnmodelled,
-               needle = "within one statement")
   test "the callee is itself a closure":
     pinDecline(e3, declKey, ceCaptureByRefUnmodelled,
                needle = "can also be reached")

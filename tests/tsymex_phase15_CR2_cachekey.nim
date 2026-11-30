@@ -1819,7 +1819,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-13b (640->641, renumbered from 645 at landing): a raised message the walk does not hold is a
     ## free string (`feExnMsgUnheld`), not `""`; `e.msg` of a handler's `as e`
     ## is the in-flight message. Key bytes unchanged.
-    check symexWalkerVersion == "641"
+    ## RFC-0016 HRV-79d (641->642, renumbered from 665 at landing): `x op= g()` runs a closure operand before reading the receiver; a nested routine's closure shares the caller's env cell. Key bytes change only where an `op=` operand is a closure call (one more `let`).
+    check symexWalkerVersion == "642"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

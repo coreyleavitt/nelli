@@ -2555,7 +2555,12 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-13b (640->641, renumbered from 645 at landing): `getCurrentExceptionMsg()` where the walk does not hold the raised
 ##   message reads a free string (`feExnMsgUnheld`, `dcFreshSymbol`), no longer `""`; `e.msg` of a
 ##   handler's `as e` reads the same message. No key bytes change.
-const symexWalkerVersion* = "641"
+## - RFC-0016 HRV-79d (641->642, renumbered from 665 at landing): a call through a proc value as the whole operand of `x op= y` is hoisted ahead of the read of `x` (`augRhsAppliesProcValue`),
+##   as Nim evaluates the operand first (probed, c and cpp); a nested routine called directly keeps a capture the calling frame holds in an env cell in that cell,
+##   and the calling frame adopts a cell the callee made for a closure over one of its captures, so the closure and the caller's variable are one location.
+##   Verdicts change: `x += g()` with `g` writing `x` (`sxUnknown` `ceCaptureByRefUnmodelled` before), and a closure built by a nested routine over an
+##   enclosing local (a false `sxSat`/`sxUnsat` before). Key bytes change only where an `op=` operand is a closure call (one more `let`).
+const symexWalkerVersion* = "642"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

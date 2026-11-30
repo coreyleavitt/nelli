@@ -2128,6 +2128,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv79_varcapture",
             "tsymex_0016_hrv79b_envcell",
             "tsymex_0016_hrv79c_capture",
+            "tsymex_0016_hrv79d_capture",
             "tsymex_0016_prc52g_capvar",
             "tsymex_0016_hrv07_values",
             "tsymex_0016_hrv07b_procarr",

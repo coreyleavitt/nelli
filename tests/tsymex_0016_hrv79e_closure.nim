@@ -10,7 +10,7 @@
 ## `resolveVarActuals`) and keeps the closure's formal in the calling
 ## frame's env cell for the call, as a direct callee keeps it (HRV-79c).
 ## A callee that ALSO captures the variable by name has two names for one
-## cell in its own frame, which the walk does not keep: that stays declined.
+## cell in its own frame, which the walk keeps since HRV-79g (e1).
 ## Underneath all of it: a closure taking a closure as a parameter declined
 ## `ceUnsupportedHof` at its construction (its funcSym domain allocated a
 ## sort for the proc-valued parameter, which has none); it now takes none.
@@ -20,8 +20,9 @@
 ## under that exit's branch conditions. The statement that receives it
 ## forks once per closure, the path taking the exit's guard, so every later
 ## application meets one closure with its own env. A choice used before
-## that statement ends (passed on as an argument in it) and a tuple holding
-## different closures stay declined by name.
+## that statement ends (passed on as an argument in it, e2) is bound to a
+## temporary first since HRV-79g; a tuple holding different closures is a
+## choice per slot since HRV-79f (e3).
 ##
 ## Every definite verdict is `pinFind`: the compiled run replays each sat;
 ## each shape has a refuting twin that must be exact `sxUnsat`. What is not
@@ -244,6 +245,20 @@ proc e2(a: int) =       # a choice passed on in the statement that made it
     else: result = proc (): int = n + 1
   let h = proc (k: proc (): int): int = k()
   if h(o()) == a + 1: symexTarget("hit")
+proc e1d(a: int) =
+  if a > 100 or a < -100: return
+  var l = a
+  let f = proc (): var int = l
+  let h = proc (x: var int): int = (inc x; l)
+  if h(f()) == a: symexTarget("hit")
+proc e2d(a: int) =
+  if a > 100 or a < -100: return
+  var n = a
+  let o = proc (): proc (): int =
+    if n > 0: result = proc (): int = n
+    else: result = proc (): int = n + 1
+  let h = proc (k: proc (): int): int = k()
+  if h(o()) == a + 1 and a > 0: symexTarget("hit")
 proc e3(a: int) =       # exits returning tuples holding different closures
   if a > 100 or a < -100: return
   var n = a
@@ -260,8 +275,6 @@ proc e3d(a: int) =
     else: result = (proc (): int = n + 1, 2)
   let t = o()
   if t[0]() == a + 1 and a > 0: symexTarget("hit")
-
-let declKey = cellKey(faGeneric, "hrv79e")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -298,11 +311,10 @@ suite "HRV-79e: exits building different closures":
   test "applied in the expression that received it":
     sat(d6); unsat(d6d)
 
-suite "HRV-79e: what stays declined, by name":
-  test "the callee captures the variable by name as well":
-    pinDecline(e1, declKey, ceCaptureByRefUnmodelled,
-               needle = "can also be reached")
-  test "a choice passed on within the statement that made it":
-    pinDecline(e2, declKey, ceUnsupportedHof, needle = "chosen among")
+suite "HRV-79e: the shapes once declined":
+  test "the callee captures the variable by name as well (exact since HRV-79g)":
+    sat(e1); unsat(e1d)
+  test "a choice passed on within the statement that made it (exact since HRV-79g)":
+    sat(e2); unsat(e2d)
   test "exits returning tuples holding different closures (exact since HRV-79f)":
     sat(e3); unsat(e3d)

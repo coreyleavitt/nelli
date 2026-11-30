@@ -2501,7 +2501,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-42g (617->618, renumbered from 635 at landing): `for x in mitems(d)` over a `Deque` is walked as the seq's `mitems` is (`parseMutIter`: the element is the location `d[k]`, a write
 ##   through it is a write to the deque, a length changed by the end of an iteration is Nim's `assert`); it declined `feUnsupportedStmtKind` before. Verdicts change: those loops,
 ##   `sxUnknown` before. No key bytes change.
-const symexWalkerVersion* = "618"
+## - RFC-0016 PRC-42h (618->637): a local `OrderedTable`'s insertion order is modelled (item 1). An `svTable` of that flavor carries a stamp array (key -> the counter it was last inserted at) and the next counter
+##   (`tabOrdKnown`/`tabOrdStamp`/`tabOrdNext`/`tabOrdFor`; `emptyTable`, `[]=`, `del`, and a join of equal orders carry it, every other site leaves it unknown and the order is believed only while it was written for the
+##   value's own presence array, `tabOrderKnown`), and a `for` over such a table visits the keys in stamp order, exact, with no `feTableIterOrder`. A parameter table, a leaf rebuild, a call result and a join of two
+##   different orders keep the free, replay-gated order. Verdicts change: an order-dependent verdict over a local OrderedTable, `sxUnknown` or replay-only before. No key bytes change.
+const symexWalkerVersion* = "637"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

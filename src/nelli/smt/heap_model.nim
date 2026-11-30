@@ -1357,6 +1357,7 @@ proc svWithLeaves*(ctx: Z3Context; proto: SymVal; leaves: seq[Z3AnyAst];
     result.seqStrOwned = false   ## RFC-0016 SND-STRLIT-C: a read-back is not known
     result.seqOwn = @[]
   of svTable:
+    result.tabOrdKnown = false   ## RFC-0016 PRC-42h: a leaf rebuild drops the order
     result.tabDataRaw = leaves[0]
     result.tabPresentRaw = leaves[1]
     result.tabSize = wrap[Z3Int](ctx, leaves[2].raw)
@@ -3979,7 +3980,7 @@ proc tabDataZeroOf[K](valTy: IRType): Z3AnyAst =
   of tvF32:  toAnyAst(mkConstArray[K, Z3Float32](mkFloat32(0'f32)))
   of tvF64:  toAnyAst(mkConstArray[K, Z3Float64](mkFloat64(0.0)))
 
-proc emptyTable(keyTy, valTy: IRType): SymVal =
+proc emptyTable(keyTy, valTy: IRType; flavor = tfPlain): SymVal =
   ## RFC-0005 S8u (was inline in `defaultZero`); S8ar: of every backed
   ## shape. No key present (a constant `false` array), size 0; the data
   ## array is a constant too, read only at a present key.
@@ -3993,9 +3994,20 @@ proc emptyTable(keyTy, valTy: IRType): SymVal =
   # RFC-0005 S8at: a container value's further leaves, constant too.
   let more = if tabValLeaf(valTy) == tvTree: tabTreeDataZero(keyTy, valTy)[1 .. ^1]
              else: @[]
-  SymVal(kind: svTable, tabDataRaw: data, tabDataMore: more,
+  result = SymVal(kind: svTable, tabDataRaw: data, tabDataMore: more,
          tabPresentRaw: present,
          tabSize: mkInt(0), tabKeyTy: keyTy, tabValTy: valTy)
+  if flavor == tfOrdered:
+    # RFC-0016 PRC-42h. The empty `OrderedTable`: insertion order known (no
+    # key), every stamp 0 and read only at a present key, the counter 0.
+    result.tabOrdKnown = true
+    result.tabOrdStamp =
+      if keyTy.kind == itString:
+        toAnyAst(mkConstArray[Z3String, Z3Int](mkInt(0)))
+      else:
+        toAnyAst(mkConstArray[Z3BitVec[64], Z3Int](mkInt(0)))
+    result.tabOrdNext = mkInt(0)
+    result.tabOrdFor = present
 
 proc iteFolded*[T: Z3Term](cond: Z3Bool; t, e: T): T =
   ## `ite(cond, t, e)`, or the arm `cond` picks when it is a Boolean literal.
@@ -5278,7 +5290,7 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
     # `defaultZeroTotal` caller never reaches it).
     if containerZeroBacked(t):
       if t.kind == itTable:
-        return emptyTable(t.tabKeyTy, t.tabValTy)   # RFC-0005 S8ar
+        return emptyTable(t.tabKeyTy, t.tabValTy, t.tabFlavor)   # RFC-0005 S8ar
       let members =
         if t.setElemTy.kind == itString:
           toAnyAst(mkConstArray[Z3String, Z3Bool](mkBool(false)))

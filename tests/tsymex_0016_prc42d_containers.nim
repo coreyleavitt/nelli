@@ -269,10 +269,13 @@ suite "PRC-42d: OrderedTable parameters":
     check pinFind(p3d, tLabel("hit")).status == sxUnsat
 
 suite "PRC-42d: what stays declined":
-  test "OrderedTable iteration over two entries is replay-gated, not exact":
+  test "OrderedTable iteration of a local is exact since PRC-42h":
+    # keys 3 then 1 read 31: the insertion order, no replay gate
     let f = symexFind(x7, tLabel("hit"))
     checkpoint show(f.errors)
-    check "feTableIterOrder" in show(f.errors)
+    check f.status == sxSat
+    check "feTableIterOrder" notin show(f.errors)
+    check pinFind(x7, tLabel("hit")).status == sxSat
   test "named, not decided":
     for f in [symexFind(x3, tLabel("hit")), symexFind(x5, tLabel("hit")),
               symexFind(x6, tLabel("hit"))]:

@@ -8,7 +8,7 @@
 ## OrderedTable nested in an object field; `get` of a `var` Option of a ref.
 ## Each definite verdict is pinned against the compiled program's own run
 ## (`pinFind`), with a sat twin and a refuting twin. Still declined, by name:
-## OrderedTable insertion order, `sort`, `Option[proc]`, a tie or a negative
+## `sort`, `Option[proc]`, a tie or a negative
 ## count at `largest`/`smallest`, a CountTable `$` of two entries (PRC-42g).
 import std/[unittest, strutils, options, tables, deques]
 import nelli
@@ -403,7 +403,7 @@ proc x8(n: int) =
   o[1] = 2
   var s = 0
   for k in o.keys: s = s * 10 + k
-  if s == 13: symexTarget("hit")                  # insertion order, replay-gated
+  if s == 13: symexTarget("hit")                  # insertion order (PRC-42h: exact)
 
 template sat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
@@ -504,10 +504,9 @@ suite "PRC-42f: what stays declined":
     checkpoint show(f.errors)
     check f.status == sxUnknown
     check not f.trusted
-  test "insertion order stays replay-gated":
-    let f = symexFind(x8, tLabel("hit"))
-    checkpoint show(f.errors)
-    check "feTableIterOrder" in show(f.errors)
+  test "insertion order of a local is exact since PRC-42h":
+    # keys 3 then 1 never read 13
+    unsat(x8)
 
 suite "PRC-42f: the row's cells are exact":
   test "the cells":

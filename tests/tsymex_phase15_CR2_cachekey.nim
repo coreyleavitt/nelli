@@ -1766,7 +1766,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## change.
     ## RFC-0016 PRC-42g (617->618): `for x in mitems(d)` over a Deque is
     ## walked as the seq's `mitems` is. No key bytes change.
-    check symexWalkerVersion == "618"
+    ## RFC-0016 PRC-42h (618->637): a local OrderedTable's insertion order is
+    ## modelled; a `for` over it is exact. No key bytes change.
+    check symexWalkerVersion == "637"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

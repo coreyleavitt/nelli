@@ -3299,6 +3299,7 @@ proc ptrGuardedArrs(ctx: Z3Context; guard: Z3Bool; a, b: SymVal): SymVal =
     wrap[Z3AnyAst](ctx, checkedIte(ctx, guard.raw, x.raw, y.raw))
   result = b
   if a.kind == svTable:
+    result.tabOrdKnown = false   ## RFC-0016 PRC-42h: a guarded pick drops the order
     result.tabDataRaw = pick(a.tabDataRaw, b.tabDataRaw)
     for i in 0 ..< a.tabDataMore.len:
       result.tabDataMore[i] = pick(a.tabDataMore[i], b.tabDataMore[i])

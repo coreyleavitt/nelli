@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers except show
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -119,7 +120,7 @@ suite "S8bc (6): Table iteration":
     # RFC-0016 PRC-05a (walker 608): a `keys` loop whose body stores into a
     # Table variable is the slot's location again, so `ti_grow` is back to
     # S8bl's `sxSat` (PRC-06): reached at `a == 0`, the compiled run.
-    let r = symexFind(tiGrow, tLabel("ti_grow"))
+    let r = pinFind(tiGrow, tLabel("ti_grow"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check reproduces(tiGrow(0), "ti_grow")

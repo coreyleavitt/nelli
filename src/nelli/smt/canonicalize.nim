@@ -2526,7 +2526,8 @@ const renderAsChoicesVersion* = "12"
 ##   which did not terminate over the 11-bit exponent, is gone), and `frexp(x, exponent)` writes its `var` actual through the write-back arms and returns the fraction. The
 ##   `math.mod/float64` facet cell is gone (one row, both widths); `math.frexp/exponent` is a modelled row. The transcendentals stay declined by name (PRC-41b). Verdicts
 ##   change: float64 `mod` and the `var` `frexp`, `sxUnknown` before. No key bytes change.
-const symexWalkerVersion* = "627"
+## - RFC-0016 AUD-05 (627->628, renumbered from 647 at landing): step 1c's equality classes close under word cancellation: a stated word equality with a common term at one end of both sides (`y ++ "x" = z ++ "x"`) emits `implies(A = B, y = z)` and joins `y`, `z`, so a needle link guarded by `y = z` fires theory-free. Verdicts change: a query step 1c now refutes that a cancelled step 1 and an exhausted uncapped step left `sxUnknown`. No key bytes change.
+const symexWalkerVersion* = "628"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

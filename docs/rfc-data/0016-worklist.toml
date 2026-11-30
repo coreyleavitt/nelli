@@ -2562,10 +2562,22 @@ id = "AUD-05"
 table = "5.8d"
 title = "Step 1c's equality classes are syntactic over the roots: an equality the query implies without stating it is not seen. Shown, not closed (`tsymex_rfc0005_s8aq_remainder` (4)); the uncapped steps still decide these queries"
 class = "precision"
-state = "open"
-note = ""
+state = "closed"
+note = ": closed for a word equation with a common term at one end of both sides, 2026-11-30 (walker 628, renumbered from 647 at landing). `seqRangeFacts` now emits `implies(A = B, y = z)` for `y ++ \"x\" = z ++ \"x\"` (cancel the common prefix and suffix terms, one term left each side) and joins `y`, `z`, so the links guarded by `y = z` fire theory-free; step 1c refutes `tsymex_rfc0005_s8aq_remainder` (4), flipped. Design: a union-find closed under derivable word equalities, each with a valid guarded fact, not a solver check per pair (step 1c is theory-free, so the check would need the sequence theory it exists to avoid, and costs an rlimit per pair). Invariant: every link is `implies(guard, fact)` with the guard the terms' equality, so a class only picks which valid facts are emitted and a join the query does not imply is vacuous, never a dropped fact; the cancellation fact is guarded by the equality it cancels. What stays open is AUD-05b. Pins: `tests/tsymex_0016_aud05_eqclass.nim`"
 source = "S8ai; S8aq item 4"
 cells = []
+pins = ["tsymex_0016_aud05_eqclass"]
+
+[[row]]
+id = "AUD-05b"
+table = "5.8d"
+title = "Step 1c's equality classes close under word cancellation only (AUD-05): an equality implied through re-chunked literals (pinned open) or through the walker's own find route under a tight `seqQueryRLimit` (`sxUnknown` before and after AUD-05) (`y ++ \"x\" ++ \"a\" = z ++ \"xa\"`), a length or arithmetic argument, or a conjunct's normal form is still not seen; the uncapped steps decide these"
+class = "precision"
+state = "open"
+note = ""
+source = "AUD-05"
+cells = []
+pins = ["tsymex_0016_aud05_eqclass"]
 
 [[row]]
 id = "AUD-06"

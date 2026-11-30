@@ -1791,7 +1791,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-41 part 2 (626->627, renumbered from 644 at landing): float64 `mod` is exact by a bit-level
     ## restoring division (`fmodBits`, both widths); `frexp(x, exponent)` writes
     ## its `var` actual. No key bytes change.
-    check symexWalkerVersion == "627"
+    ## RFC-0016 AUD-05 (627->628, renumbered from 647 at landing): step 1c's equality classes close under
+    ## word cancellation. No key bytes change.
+    check symexWalkerVersion == "628"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

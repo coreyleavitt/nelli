@@ -382,7 +382,7 @@ must not be.
 | `{.closure.}` vs `{.nimcall.}` calling-convention surfaces | Cluster C assumes `{.closure.}`; nimcall proc values go through the C3 unit-env path |
 | `func` purity / effect-tracking | Phase 16; symex treats `func` identically to `proc` within this cluster |
 | Symbolic `filter` over `seq[T]` (axiomatize branch) | Phase 16; C4 emits `ceUnsupportedHof` (no Z3 `seqFilter` HOF in nim-z3 today) |
-| `var T` capture | C2a emits `ceUnsupportedCapture` |
+| `var T` capture | C2a emitted `ceUnsupportedCapture` (a kind K10d-1 deleted). Native Nim rejects capturing a `var T` formal in any closure at compile time, so no compilable program reaches it; the closure decline that remains is `ceCaptureByRefUnmodelled`, produced for a captured local written by a closure applied outside its building frame or whose value reaches heap cells (HRV-79) |
 
 ## Validation
 

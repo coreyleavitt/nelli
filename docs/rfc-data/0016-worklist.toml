@@ -3165,12 +3165,25 @@ cells = ["errorkind:ceUnsupportedHof"]
 id = "HRV-79"
 table = "5.9"
 title = "A `var T` capture declines `ceCaptureByRefUnmodelled`; ADR-0009 and `closures.md` still name `ceUnsupportedCapture`, a kind K10d-1 deleted"
+state = "closed"
+note = "closed on `wip/w5-hrv79` (no walker change): the premise does not hold. Native Nim rejects capturing a `var T` formal in every closure shape (an anonymous proc, a nested proc, an inline iterator: \"cannot be captured as it would violate memory safety\"), so a `var T` capture is unreachable on a compilable program; `ceCaptureByRefUnmodelled` is produced for a captured LOCAL the closure writes but that cannot be carried back (applied outside the frame that built it, or its value reaches heap cells), which HRV-79b keeps. ADR-0009 and `closures.md` now name the current kind. The natively compilable neighbours are exact and pinned: a `{.inline.}` template writing a `var` formal, a captured `ptr T` (a formal's `addr` or a local's), a closure over a by-value copy written back by hand, and a closure writing a captured local."
+home = "W5"
+source = "E-reconcile.md HRV-79"
+evidence = "`tests/tsymex_0016_hrv79_varcapture.nim` (c and cpp): `pinFind` against the compiled run, each shape with a reachable and a refuting twin. The compile rejections were probed in the dev image (nim 2.2.10), `-d:nimNoLentIterators` not set."
+moves = "var T capture"
+pins = ["tsymex_0016_hrv79_varcapture"]
+
+[[row]]
+id = "HRV-79b"
+table = "5.9"
+title = "A captured local written by a closure applied outside the frame that built it, or whose value reaches heap cells, declines `ceCaptureByRefUnmodelled`"
 state = "open"
 note = ""
-source = "E-reconcile.md HRV-79"
-home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-79."
+home = "W5"
+source = "HRV-79"
+evidence = "`tests/tsymex_0016_hrv79_varcapture.nim`: the decline pin `ceCaptureByRefUnmodelled` for a callee that runs the closure over a captured local (also `tsymex_0016_prc_call8` c5). These two producers in `runtime.nim` (writeBack, `uncelled`) are what is left of the kind."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
+pins = ["tsymex_0016_hrv79_varcapture"]
 
 [[row]]
 id = "HRV-81"

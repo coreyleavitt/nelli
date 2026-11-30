@@ -2546,7 +2546,12 @@ const renderAsChoicesVersion* = "12"
 ##   (`floatKeyCell`: `-0.0` folded onto `0.0`, as `hash(x + 0.0)` and `==` make them one member). A NaN is never `==` to a member: `incl` of a NaN adds an entry
 ##   no lookup reaches (the size grows, the member array is unchanged), and `contains`/`excl` of a NaN find nothing (`tabKeyNaN`). A free one renders from its
 ##   cells' IEEE bits (`witnessIntAs`); a `Table` value of one is backed too. Verdicts change: each was `sxUnknown` `seUnsupportedSetCharInterop`. No key bytes change.
-const symexWalkerVersion* = "638"
+## - RFC-0016 PRC-52g (638->639, renumbered from 662 at landing): a lambda that captures, passed for a proc-typed formal returning `var T`, specialises the callee to it (`procActualBinds`, key
+##   `#procarg:<formal>=lambda@<site>`; a generic callee's formal of a type parameter too, on c and cpp, its body substituted once monomorphised): the callee reaches
+##   the lambda's captures by the caller's names, as a nested routine does (`ProcSig.captures`), and the closure is not built at the call. A captured variable an
+##   index of the returned path reads is bound at the call (`closureIndexCaptures`). Verdicts change: those shapes, `sxUnknown` `feUnsupportedOp` /
+##   `ceCaptureByRefUnmodelled` before. Key bytes change only for the callees now specialised (their `#procarg:` key and `cap=[...]`).
+const symexWalkerVersion* = "639"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -1813,7 +1813,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## closure its body built, and a callee's `var` formal over a capture's env cell is kept in that cell. No key bytes change.
     ## RFC-0016 HRV-81d (637->638, renumbered from 661 at landing): a `HashSet[float]` / `HashSet[float32]` is backed in the float key cell, a NaN `incl` adding an entry no
     ## lookup finds. No key bytes change.
-    check symexWalkerVersion == "638"
+    ## RFC-0016 PRC-52g (638->639, renumbered from 662 at landing): a capturing lambda passed for a `var`-returning proc formal specialises the callee, which reaches the captures by the caller's names.
+    check symexWalkerVersion == "639"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

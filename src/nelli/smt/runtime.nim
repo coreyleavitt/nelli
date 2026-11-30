@@ -12572,7 +12572,8 @@ proc readSeqAs*[T](w: RawWitness, name: string): seq[T] =
       if w.uintVals.hasKey(p): result[i] = T(w.uintVals[p])
       elif w.intVals.hasKey(p): result[i] = T(w.intVals[p])
     elif T is object or T is tuple or T is array or T is distinct or T is seq or
-         T is Table:
+         T is Table or T is HashSet:
+      # RFC-0016 HRV-85c: and a `HashSet` element, read by `readCellSet`.
       # RFC-0016 HRV-85b-fix: and a `Table` element, read by `readCellTable`.
       # RFC-0005 S8bc (item 3): a tree element, written in the heap's cell
       # layout (`extractTreeValue`), read as a by-value cell field is.

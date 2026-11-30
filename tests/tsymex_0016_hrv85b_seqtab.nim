@@ -5,7 +5,7 @@
 ## `len`, `add`, an indexed read, an indexed Table store, `pop`, `setLen`,
 ## `newSeq`, `for` and a Table copied into the seq (a value, not an alias)
 ## decide. Each exact shape is a `pinFind` (native run on c and cpp) with an
-## `sxSat` and an `sxUnsat` twin. Kept declined by name: an `OrderedTable` / `HashSet` element.
+## `sxSat` and an `sxUnsat` twin. Kept declined by name: an `OrderedTable` element (a `HashSet` one is HRV-85c).
 ## Recorded, not changed: the budgets (`maxSeqLen`, `seqQueryRLimit`,
 ## `maxModelledInitialSize`), `unsafeNew` under the pointee's size, and a
 ## parameter `Table`'s iteration order (`feTableIterOrder`).
@@ -310,9 +310,6 @@ proc objParC(o: SO) =
 proc ordTab(n: int) =
   var s: seq[OrderedTable[int, int]]
   if s.len == 0 and n == 1: symexTarget("hit")
-proc setElem(n: int) =
-  var s: seq[HashSet[int]]
-  if s.len == 0 and n == 1: symexTarget("hit")
 
 template sat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
@@ -399,8 +396,7 @@ suite "RFC-0016 HRV-85b: other value kinds":
 suite "RFC-0016 HRV-85b: declines kept by name":
   test "an OrderedTable element is unbacked":
     pinDecline(ordTab, key, seNestedSeqUnsupported)
-  test "a HashSet element is unbacked":
-    pinDecline(setElem, key, seNestedSeqUnsupported)
+  # HRV-85c: a `seq[HashSet]` is backed now (`tsymex_0016_hrv85c_seqtabs`).
 
 suite "RFC-0016 HRV-85b: the walker version":
   test "a version floor":

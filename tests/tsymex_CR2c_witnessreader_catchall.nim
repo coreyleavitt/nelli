@@ -101,12 +101,14 @@ proc sutSeqObject(ws: seq[Widget], y: int) =
   if y == 42:
     symexTarget("seq_object_target")
 
-# SUT 2: seq[Table[int, int]] — a container element is not in the backed
+# SUT 2: seq[OrderedTable[int, int]] — a container element is not in the backed
 # element set either. RFC-0016 S8cp-r (walker 400): this was `seq[seq[int]]`,
 # which has a witness reader now (`swrTree`, pinned in
 # `tsymex_0016_s8cpr_shapes`); a seq of tables is the shared unbacked
-# carrier of the suites that pinned a seq of seqs as unbacked.
-proc sutSeqSeqInt(ws: seq[Table[int, int]], y: int) =
+# carrier of the suites that pinned a seq of seqs as unbacked. RFC-0016
+# HRV-85b/-fix backed `seq[Table]` (a witness reader), so the carrier is a seq
+# of OrderedTables (HRV-85d keeps it unbacked).
+proc sutSeqSeqInt(ws: seq[OrderedTable[int, int]], y: int) =
   if y == 42:
     symexTarget("seq_seq_int_target")
 
@@ -215,7 +217,7 @@ suite "symex RFC-chapulin-hardening CR-2c — witness-reader catch-all degrade":
         sawKind = true
     check sawKind
 
-  test "CR-2c-2: seq[Table[int, int]] compiles and degrades to whole-run sxUnknown + feUnsupportedWitnessType":
+  test "CR-2c-2: seq[OrderedTable[int, int]] compiles and degrades to whole-run sxUnknown + feUnsupportedWitnessType":
     let r = pinFind(sutSeqSeqInt, tLabel("seq_seq_int_target"))
     check r.status == sxUnknown
     check r.status != sxSat

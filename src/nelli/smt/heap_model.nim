@@ -1971,8 +1971,17 @@ proc svCellWf*(sv: SymVal; ty: IRType; nested: bool; bounded = true): seq[Z3Bool
       @[sv.setSize >= mkInt(0),
         sv.setSize <= mkInt(setSizeCeiling(ty.setElemTy))]
     else:
+      # RFC-0016 HRV-85c: the element domain bounds the size only where it
+      # fits `mkInt`'s `cint` (a 64-bit element's domain saturates at
+      # `high(int64)`, which raised a `RangeDefect` here: a seq element's set
+      # was the first unbounded read of one). A larger domain is no bound.
       if ty.setElemTy.kind == itString: @[sv.setSize >= mkInt(0)]
-      else: @[sv.setSize >= mkInt(0), sv.setSize <= mkInt(cellDomainSize(ty.setElemTy))]
+      else:
+        let dom = if ty.setElemTy.kind == itTuple:
+                    setRecordDomainSize(ty.setElemTy)
+                  else: cellDomainSize(ty.setElemTy)
+        if dom > int64(high(int32)): @[sv.setSize >= mkInt(0)]
+        else: @[sv.setSize >= mkInt(0), sv.setSize <= mkInt(int(dom))]
   of svTuple:
     var r: seq[Z3Bool]
     for i, f in sv.fields: r.add svCellWf(f, ty.fields[i], true, bounded)

@@ -13,7 +13,7 @@ skipsites.txt	99
 defined.txt	0
 errorkind.txt	1
 declines.txt	0
-ids.txt	20
+ids.txt	19
 linux-host-known-red.txt	0
 magic.txt	0
 nightly-cpp-known-red.txt	1

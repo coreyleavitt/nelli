@@ -6023,6 +6023,17 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     let newMembers = wrap[Z3AnyAst](sctx,
       checkedStore(sctx, recv.setMembersRaw.raw, elem.raw, mkBool(true).raw))
     let newSize = ite(wasMember, recv.setSize, recv.setSize + mkInt(1))
+    # RFC-0016 HRV-81d: a NaN is never `==` to a member (setimpl.nim
+    # `inclImpl` + hashcommon.nim `rawGetKnownHCImpl`), so `incl` inserts a
+    # new entry every time: the size grows, and no lookup reaches it.
+    let nanOpt = tabKeyNaN(elemSV, recv.setElemTy)
+    if nanOpt.isSome:
+      let nan = nanOpt.get
+      return SymVal(kind: svSet,
+        setMembersRaw: wrap[Z3AnyAst](sctx, checkedIte(sctx, nan.raw,
+          recv.setMembersRaw.raw, newMembers.raw)),
+        setSize: ite(nan, recv.setSize + mkInt(1), newSize),
+        setElemTy: recv.setElemTy)
     SymVal(kind: svSet,
       setMembersRaw: newMembers,
       setSize: newSize, setElemTy: recv.setElemTy)
@@ -6039,10 +6050,19 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       return recv
     let elem = elemOpt.get
     let sctx = recv.setMembersRaw.ctx
-    let wasMember = wrap[Z3Bool](sctx,
+    # RFC-0016 HRV-81d: `excl` of a NaN finds nothing and removes nothing.
+    let nanOpt = tabKeyNaN(elemSV, recv.setElemTy)
+    let selected = wrap[Z3Bool](sctx,
       checkedSelect(sctx, recv.setMembersRaw.raw, elem.raw))
-    let newMembers = wrap[Z3AnyAst](sctx,
+    let wasMember =
+      if nanOpt.isSome: selected and not nanOpt.get else: selected
+    let stored = wrap[Z3AnyAst](sctx,
       checkedStore(sctx, recv.setMembersRaw.raw, elem.raw, mkBool(false).raw))
+    let newMembers =
+      if nanOpt.isSome:
+        wrap[Z3AnyAst](sctx, checkedIte(sctx, nanOpt.get.raw,
+          recv.setMembersRaw.raw, stored.raw))
+      else: stored
     let newSize = ite(wasMember, recv.setSize - mkInt(1), recv.setSize)
     SymVal(kind: svSet,
       setMembersRaw: newMembers,
@@ -6279,7 +6299,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       if not isBackedSetElemTy(recv.setElemTy):   # RFC-0005 S8z
         queueDegrade(seUnsupportedSetCharInterop,
           "HashSet membership not modeled — element type " &
-               $recv.setElemTy & " is not an integer or bool " &
+               $recv.setElemTy & " is not an integer, bool, float or string " &
                "(seUnsupportedSetCharInterop)")   # RFC-0005 S8z: read `.width` of any kind
         var fresh: seq[Z3Bool]
         return allocateSym(tBool(), freshDegradeName("__setContainsDegrade"), fresh)
@@ -6305,8 +6325,11 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # membership can be satisfied by a const-true model array, leaving
       # nothing else to enumerate the witness from.
       let sctx = recv.setMembersRaw.ctx
-      ofBool(wrap[Z3Bool](sctx,
-        checkedSelect(sctx, recv.setMembersRaw.raw, keyCell.get.raw)))
+      let found = wrap[Z3Bool](sctx,
+        checkedSelect(sctx, recv.setMembersRaw.raw, keyCell.get.raw))
+      # RFC-0016 HRV-81d: a NaN is never found (`key == key` is false).
+      let nanOpt = tabKeyNaN(keySV, recv.setElemTy)
+      ofBool(if nanOpt.isSome: found and not nanOpt.get else: found)
     else:
       # N46 (round-6 re-review, ADR-0023/SND-3 class widening): was a raw
       # `raise newException`. `x in mySeq`/`x in myArray`/`x in myString`

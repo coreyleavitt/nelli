@@ -3920,7 +3920,8 @@ func isTableContainerValTy*(valTy: IRType): bool =
   valTy != nil and (
     (valTy.kind == itSeq and valTy.seqUnsupportedFieldReason.len == 0 and
      isBackedSeqElemTy(valTy.seqElemTy)) or
-    (valTy.kind == itSet and isContainerIntLeaf(valTy.setElemTy)) or
+    (valTy.kind == itSet and (isContainerIntLeaf(valTy.setElemTy) or
+       valTy.setElemTy.kind in {itFloat32, itFloat64})) or   ## HRV-81d
     (valTy.kind == itTable and valTy.tabFlavor == tfPlain and
      isBackedTableTy(valTy.tabKeyTy, valTy.tabValTy)) or
     # RFC-0005 S8bz (item 2): a by-value tuple, object, array or case object,
@@ -3954,7 +3955,11 @@ func isBackedSetElemTy*(elemTy: IRType): bool =
   ## RFC-0005 S8z. The `HashSet[T]` element types `allocateSym` backs.
   ## RFC-0016 PRC-12: and a `string`, held as a string-keyed table holds its
   ## present array (`Array String Bool`, `registerSetBase`).
-  isContainerIntLeaf(elemTy) or (elemTy != nil and elemTy.kind == itString)
+  ## RFC-0016 HRV-81d: and a `float32` / `float64`, held in a float `Table`
+  ## key's cell (`floatKeyCell`: `-0.0` folded onto `0.0`, as `hash(x + 0.0)`
+  ## and `==` make them one member; a NaN is never found, `tabKeyNaN`).
+  isContainerIntLeaf(elemTy) or
+    (elemTy != nil and elemTy.kind in {itString, itFloat32, itFloat64})
 
 # ---------------------------------------------------------------------------
 # RFC-0005 S8ar / S8ap / S8at: the heap's cell model, moved here from
@@ -4156,7 +4161,10 @@ proc isRenderableSetElemTy*(elemTy: IRType): bool =
   ## RFC-0005 S8am: see `isRenderableTableTy`'s own note -- the 8-bit
   ## unsigned exclusion is gone. RFC-0016 PRC-12: a `string` element is
   ## modelled but not yet rendered (a witness holding one declines).
-  isContainerIntLeaf(elemTy)
+  ## RFC-0016 HRV-81d: a float element renders from its cell's IEEE bits
+  ## (`witnessIntAs`).
+  isContainerIntLeaf(elemTy) or
+    (elemTy != nil and elemTy.kind in {itFloat32, itFloat64})
 
 proc isRecursionPlaceholder*(ty: IRType): bool =
   ## Cluster H Step C (ADR-0022 Round-2). True iff `ty` is a
@@ -4754,7 +4762,8 @@ proc unallocatableFieldIssue*(t: IRType): Option[FieldAllocIssue] =
       result = some(FieldAllocIssue(kind: seUnsupportedSetCharInterop,
         msg: "HashSet element type not modeled: " & $t.setElemTy &
              " — only HashSet[T] with T a fixed-width integer, char, " &
-             "enum or range is supported (seUnsupportedSetCharInterop)"))
+             "enum, range, float or string is supported " &
+             "(seUnsupportedSetCharInterop)"))
   of itDistinct:
     result = unallocatableFieldIssue(t.distinctBase)
   of itTuple:

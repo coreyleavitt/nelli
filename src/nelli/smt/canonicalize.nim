@@ -2542,7 +2542,11 @@ const renderAsChoicesVersion* = "12"
 ##   value exit builds (exits returning different closures decline `ceUnsupportedHof`). A callee's `var` formal whose actual is a whole by-reference capture is kept in the
 ##   capture's env cell (`capCells`, `capVarBound`), so a closure the callee runs reads and writes the formal. Verdicts change: those shapes, `sxUnknown`
 ##   `ceCaptureByRefUnmodelled` / `ceUnsupportedHof` before. No key bytes change.
-const symexWalkerVersion* = "637"
+## - RFC-0016 HRV-81d (637->638, renumbered from 661 at landing): a `HashSet[float]` / `HashSet[float32]` is backed (`isBackedSetElemTy`), its members held in the float `Table` key's cell
+##   (`floatKeyCell`: `-0.0` folded onto `0.0`, as `hash(x + 0.0)` and `==` make them one member). A NaN is never `==` to a member: `incl` of a NaN adds an entry
+##   no lookup reaches (the size grows, the member array is unchanged), and `contains`/`excl` of a NaN find nothing (`tabKeyNaN`). A free one renders from its
+##   cells' IEEE bits (`witnessIntAs`); a `Table` value of one is backed too. Verdicts change: each was `sxUnknown` `seUnsupportedSetCharInterop`. No key bytes change.
+const symexWalkerVersion* = "638"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

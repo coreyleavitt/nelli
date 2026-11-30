@@ -2536,7 +2536,12 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-09b (634->635, renumbered from 658 at landing): a `map`/`filter` closure that reaches the heap (`t:`) or calls a proc value (`*`) is unrolled over a seq of unknown length as a pure one is, its exit heap
 ##   guarded per element (`ite(index < len, exit, before)`, `applyClosureGuarded`); a body that havocs a heap epoch declines `ceUnsupportedHof`. A concrete length past `seqInlineThreshold` takes the
 ##   same unroll with an always-true overflow (the budget deposit `beBudgetExhaustedUnmodelled`, SAT replay-gated) instead of the axiom path. Verdicts change: those shapes, `sxUnknown` `ceUnsupportedHof` before. No key bytes change.
-const symexWalkerVersion* = "635"
+## - RFC-0016 HRV-79c (635->660): a closure built inside a closure's body is built over its builder's env cell for a capture the builder captured (`closureCells`, `registerCapCell`
+##   reuses the frame's cell), an env cell the body makes for one of its own locals is carried back to the caller, and a closure-returning closure's value is the closure every
+##   value exit builds (exits returning different closures decline `ceUnsupportedHof`). A callee's `var` formal whose actual is a whole by-reference capture is kept in the
+##   capture's env cell (`capCells`, `capVarBound`), so a closure the callee runs reads and writes the formal. Verdicts change: those shapes, `sxUnknown`
+##   `ceCaptureByRefUnmodelled` / `ceUnsupportedHof` before. No key bytes change.
+const symexWalkerVersion* = "660"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

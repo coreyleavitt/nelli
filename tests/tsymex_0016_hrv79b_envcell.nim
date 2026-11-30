@@ -10,7 +10,8 @@
 ## now bound as any call result is, the cells it reaches threading through
 ## the heap. Every definite verdict is `pinFind`: the compiled run replays
 ## each sat; each shape has a refuting twin that must be exact `sxUnsat`.
-## What is not modelled stays declined by name (HRV-79c, last suite).
+## The last suite's two shapes, declined here, are exact since HRV-79c
+## (`tsymex_0016_hrv79c_capture`).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -213,7 +214,7 @@ proc h8d(a: int) =
   f()
   if r.v == a + 1: symexTarget("hit")
 
-# -- still declined (HRV-79c)
+# -- exact since HRV-79c (declined at 619)
 proc mkn(a: int): proc (): proc (): int =   # a closure built by a closure
   var n = a
   result = proc (): proc (): int =
@@ -224,6 +225,11 @@ proc d1(a: int) =
   let o = mkn(a)
   let i = o()
   if i() == a + 2: symexTarget("hit")
+proc d1d(a: int) =
+  if a > 100 or a < -100: return
+  let o = mkn(a)
+  let i = o()
+  if i() == a + 1: symexTarget("hit")
 proc bumpRead(x: var int; g: proc (): int): int =
   inc x
   g()
@@ -233,8 +239,13 @@ proc d2(a: int) =       # a callee runs a closure over a `var`-returned capture
   let f = proc (): var int = l
   let g = proc (): int = l
   if bumpRead(f(), g) == a + 1: symexTarget("hit")
+proc d2d(a: int) =
+  if a > 100 or a < -100: return
+  var l = a
+  let f = proc (): var int = l
+  let g = proc (): int = l
+  if bumpRead(f(), g) == a: symexTarget("hit")
 
-let declKey = cellKey(faGeneric, "hrv79b")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -275,8 +286,8 @@ suite "HRV-79b: a captured local whose value reaches heap cells":
   test "the variable and a cell it reaches":
     sat(h8); unsat(h8d)
 
-suite "HRV-79c: what stays declined, by name":
+suite "HRV-79c: exact since walker 660":
   test "a closure built by a closure":
-    pinDecline(d1, declKey, ceCaptureByRefUnmodelled, needle = "closure")
+    sat(d1); unsat(d1d)
   test "a callee runs a closure over a var-returned capture":
-    pinDecline(d2, declKey, ceCaptureByRefUnmodelled, needle = "capture")
+    sat(d2); unsat(d2d)

@@ -586,7 +586,9 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## declines `ceUnsupportedHof` on its own site (natively a SIGSEGV).
     ## RFC-0016 HRV-09 adds `applyClosureGuarded`'s by-reference write site;
     ## HRV-09b its heap-epoch havoc site (not guardable per element).
-    check degradeSites == 23
+    ## RFC-0016 HRV-79c adds the closure-returning closure whose value exits
+    ## return different closures (`ceUnsupportedHof`).
+    check degradeSites == 24
 
   test "every closure-sink site's kind is a classified S7 kind, never a ⊤ default":
     for f in runtimeFiles():

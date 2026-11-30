@@ -553,18 +553,31 @@ proc currentFrameId*(): int =
   if currentWalkCtxPtr == nil: -1
   else: cast[ptr WalkCtx](currentWalkCtxPtr)[].frame.frameId
 
-proc registerCapCell*(local: string; v: SymVal) =
+proc registerCapCell*(local: string; v: SymVal): string =
   ## RFC-0005 S8ax (a `lowerHooks` field, read by `runtime_closures.nim`). A closure built
   ## in the current frame captures the local `local` by reference: from now
   ## on the frame keeps it in its env cell too (`capCellName`, bound to `v`,
   ## the local's value, through `closureEnvWrites`). Outside a walk (a
   ## probe) nothing is kept, and an application elsewhere declines.
-  if currentWalkCtxPtr == nil: return
+  ## Returns the cell ("" outside a walk).
+  ##
+  ## RFC-0016 HRV-79c: a name the frame already keeps in a cell keeps that
+  ## one. In a closure's body a capture of the closure is kept in the
+  ## builder's cell (`applyClosureGround`), and a closure the body builds
+  ## over it shares that cell, as Nim's inner env points at the outer one;
+  ## a `var` formal bound to a capture's cell likewise (`walkCallArm`).
+  if currentWalkCtxPtr == nil: return ""
   let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
-  let cell = capCellName(wp[].frame.frameId, local)
-  if (local: local, cell: cell) notin wp[].frame.capCells:
+  var cell = ""
+  for (cl, c) in wp[].frame.capCells:
+    if cl == local:
+      cell = c
+      break
+  if cell.len == 0:
+    cell = capCellName(wp[].frame.frameId, local)
     wp[].frame.capCells.add (local: local, cell: cell)
   closureEnvWrites.add (cell, v)
+  cell
 
 proc varFormalPtrRisk*(w: WalkCtx; formals: seq[IRParam]; args: seq[IRExpr];
                       codes: seq[int]):

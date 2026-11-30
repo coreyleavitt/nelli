@@ -21,6 +21,16 @@ import ./symval
 import ./walk_state
 import ./heap_model   ## RFC-0016 review D3c-6: `sortOfTuple`, read directly
 
+func holdsClosureTy(t: IRType): bool =
+  ## RFC-0016 HRV-79c. A proc-valued type (`classifyType`'s `__closure`), or
+  ## a tuple with one in some element (`lower_expr.retCarriesClosure`).
+  if t == nil: return false
+  if t.kind == itUninterp: return t.uninterpName == "__closure"
+  if t.kind == itTuple:
+    for f in t.fields:
+      if holdsClosureTy(f): return true
+  false
+
 func closureRetStructured*(t: IRType): bool =
   ## RFC-0005 S8n. A closure return type whose per-occurrence result is a
   ## fresh structured value (`allocateSym`) rather than a fresh constant of
@@ -124,7 +134,11 @@ proc buildClosure(env: Env, e: IRExpr): SymVal =
     # read: a Bool placeholder keeps the decl well-formed. Deriving it
     # declined the call (`seUnsupportedCompoundSortLeaf`), since a variant
     # has no single-leaf sort.
-    let structuredRet = closureRetStructured(e.lambdaRetTy)
+    # RFC-0016 HRV-79c: a closure-returning closure's result is the
+    # `svClosure` its body builds (`applyClosureGround`), never an
+    # application of this decl, so its range is the same placeholder.
+    let structuredRet = closureRetStructured(e.lambdaRetTy) or
+                        holdsClosureTy(e.lambdaRetTy)
     let rangeSorts =
       if structuredRet: @[mkBoolSort(ctx).raw]
       else:
@@ -204,12 +218,15 @@ proc buildClosure(env: Env, e: IRExpr): SymVal =
     if name in capNames: mutCaps.add name
   # RFC-0005 S8ax: each lives in an env cell from here on, which a call of
   # the closure away from this frame reads and writes (`registerCapCell`).
-  for name in mutCaps: lowerHooks.registerCapCell(name, env[name])
+  # RFC-0016 HRV-79c: the cell each one lives in (`closureCells`).
+  var cells: seq[string]
+  for name in mutCaps: cells.add lowerHooks.registerCapCell(name, env[name])
   SymVal(kind: svClosure,
          closureSite: e.lambdaSite,
          closureEnv: boxedEnv,
          closureRawFD: fd,
          closureMutCaptures: mutCaps,
+         closureCells: cells,
          closureFrame: lowerHooks.currentFrameId())
 
 proc refreshByRefCaptures*(v: SymVal; env: Env): SymVal =

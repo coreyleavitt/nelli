@@ -150,7 +150,6 @@ proc viaParam(f: OFn; a: int) =
   if o.y == 5: symexTarget("hit")
 proc viaParamRoot(a: int) = viaParam(fy, a)
 
-let declKey = cellKey(faGeneric, "prc_call8")
 let varRetCell = cellKey(faCallShape, "varReturnActual")
 
 suite "PRC-52d":
@@ -178,8 +177,8 @@ suite "PRC-52d":
     check pinFind(c4, tLabel("hit")).status == sxSat
     check pinFind(c6, tLabel("hit")).status == sxSat
 
-  test "a callee that runs the closure still declines by name":
-    pinDecline(c5, declKey, ceCaptureByRefUnmodelled, needle = "capture")
+  test "a callee that runs the closure: exact since HRV-79c (walker 660)":
+    check pinFind(c5, tLabel("hit")).status == sxSat
 
   test "a written proc type":
     when defined(cpp):

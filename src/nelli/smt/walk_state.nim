@@ -637,7 +637,7 @@ type LowerHooks* = object
   currentFrameId*: proc(): int {.nimcall.}
     ## The live walk's `CallFrameCtx.frameId`, or -1 outside a walk. It reads
     ## `WalkCtx`, which `runtime.nim` defines.
-  registerCapCell*: proc(local: string; v: SymVal) {.nimcall.}
+  registerCapCell*: proc(local: string; v: SymVal): string {.nimcall.}
     ## Keeps a by-reference capture in the frame's env cell (RFC-0005 S8ax);
     ## it writes the frame of `WalkCtx`.
   depositStrIndexOob*: proc(oob: Z3Bool) {.nimcall.}

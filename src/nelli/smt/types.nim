@@ -5473,6 +5473,13 @@ func capBoundName*(cell: string): string =
   ## (`syncAddrCells`).
   cell & "#bound"
 
+func capVarBound*(cell: string): string =
+  ## RFC-0016 HRV-79c. Set on a call's survivors when the callee kept a
+  ## `var` formal in the env cell `cell` of the calling frame's capture
+  ## (`walkCallArm`); spent by the next reconcile (`reconcileCells`). Not a
+  ## `__gl:` name, so no call threads it.
+  "__capvar#" & cell
+
 func isModuleGlobalEnvName*(name: string): bool =
   ## RFC-0016 S8ch. A module-level variable's IR name (`isGlobalEnvName`),
   ## not a capture's env cell (`capCellName`, `__gl:@cap`) nor a name derived

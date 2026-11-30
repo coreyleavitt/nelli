@@ -19,7 +19,6 @@ import nelli/smt/canonicalize
 import ./s8cu_helpers
 from ./s8cu_helpers import pinDecline, cellKey, faGeneric
 
-const declKey = cellKey(faGeneric, "s8ax_remainder_e")
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -171,8 +170,10 @@ suite "RFC-0005 S8ax (6): a closure applied away from its frame":
     clean(sutCloRaise, "bad", sxUnsat)
     clean(sutCloBranch, "ok", sxSat)
     clean(sutCloBranch, "bad", sxUnsat)
-  test "a capture passed by address while the closure runs declines":
-    pinDecline(sutCloByAddr, declKey, ceCaptureByRefUnmodelled, tLabel("ok"), "passed by address")
+  test "a capture passed by address while the closure runs (exact since RFC-0016 HRV-79c)":
+    # The callee's `var` formal is kept in the capture's env cell, which the
+    # closure writes (walker 660); it declined `ceCaptureByRefUnmodelled`.
+    clean(sutCloByAddr, "ok", sxSat)
 
 type S8axPair = object
   a, b: int

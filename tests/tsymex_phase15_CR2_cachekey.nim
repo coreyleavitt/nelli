@@ -1807,7 +1807,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## prefix; a sort comparator's string `cmp` is its sign; a slice-assignment bound param is an Int. No key bytes change.
     ## RFC-0016 HRV-09b (634->635, renumbered from 658 at landing): a heap-reaching `map`/`filter` closure is unrolled with its exit heap guarded per element;
     ## a concrete length past `seqInlineThreshold` is the budget deposit. No key bytes change.
-    check symexWalkerVersion == "635"
+    ## RFC-0016 HRV-79c (635->660): a closure built by a closure shares its builder's env cells, a closure-returning closure's value is the
+    ## closure its body built, and a callee's `var` formal over a capture's env cell is kept in that cell. No key bytes change.
+    check symexWalkerVersion == "660"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

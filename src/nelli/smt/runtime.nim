@@ -3406,6 +3406,26 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
         let calleeFrameId = w.frame.frameId
         w.frame.addrCells = entryCells    ## RFC-0005 S8ax; S8bs
         anchorViews(calleePath, entryCells, calleeFrameId)   ## RFC-0005 S8ca
+        # RFC-0016 HRV-79c: a `var` actual that is a whole by-reference
+        # capture of the calling frame. Nim lifted the variable into the
+        # closure env, so the formal IS the env cell, which a closure the
+        # callee runs reads and writes: the callee keeps the formal in that
+        # cell (`capCells`), statement by statement, as the building frame
+        # keeps the local. The calling frame's reconcile then sees the
+        # write-back and the cell agree (`capVarBound`), where it declined
+        # the root passed by address while a closure may run.
+        var capVarCells: seq[string]
+        for (formal, callerName) in varArgs:
+          var addrBound = false
+          for c in entryCells:
+            if c.local == formal: addrBound = true
+          if addrBound: continue
+          for (cl, cell) in w.frameStack[^1].capCells:
+            if cl == callerName and calleePath.env.hasKey(cell) and
+               cell notin capVarCells:
+              w.frame.capCells.add (local: formal, cell: cell)
+              capVarCells.add cell
+              break
         w.frame.outerNames = sig.captures      ## RFC-0005 S8ax
         # RFC-0005 S8bx (item 3): an `mpairs` view passed with its table.
         let viewWhy = bindViewAliases(stmt, sig, p.env, w)
@@ -3658,6 +3678,8 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
             w.callCache[key].add entry
         for cp in frame.exits.returnedPaths.contents & fallThrough:
           var newEnv = p.env
+          for cell in capVarCells:   ## RFC-0016 HRV-79c
+            newEnv[capVarBound(cell)] = SymVal(kind: svBool, bo: mkBool(true))
           if stmt.retName.len > 0:
             newEnv[stmt.retName] = ownedRetOf(cp.env,
               if closureRet and cp.env.hasKey("result") and
@@ -5568,14 +5590,20 @@ proc reconcileCells(src: CellProducer; outs0: seq[Path]; depth: int;
   let outs = syncElemCells(src, outs0, depth, w)   # RFC-0005 S8be
   if w.frame.capCells.len == 0:
     return syncAddrCells(src, outs, depth, w)
-  var byAddr: seq[string]
-  if src.isCall:
-    for (local, _) in w.frame.capCells:
-      if local in src.cGuardRoots: byAddr.add displayName(local)
   for p in outs:
     var env2 = p.env
     var touched = false
-    var clash = byAddr
+    var clash: seq[string]
+    # RFC-0016 HRV-79c: a root the callee kept in its cell (`capVarBound`)
+    # is not a by-address clash; the mark is spent here.
+    if src.isCall:
+      for (local, cell) in w.frame.capCells:
+        let mark = capVarBound(cell)
+        if env2.hasKey(mark):
+          env2.del mark
+          touched = true
+        elif local in src.cGuardRoots and displayName(local) notin clash:
+          clash.add displayName(local)
     for (local, cell) in w.frame.capCells:
       let snap = capSnapName(depth, cell)
       if not env2.hasKey(local) or not env2.hasKey(cell): continue
@@ -6442,6 +6470,38 @@ proc symValFromRawAst(raw: RawZ3Ast, ty: IRType): SymVal =
     raise newException(ValueError,  # [raise-audited: category-c: caught immediately at its sole call site (see above)]
       "symValFromRawAst: unsupported closure return type kind " & $ty.kind)
 
+func sameClosureCells(a, b: SymVal): bool =
+  ## RFC-0016 HRV-79c. One closure value, as a closure-returning closure's
+  ## exits hand it back: the same site, frame and by-reference captures in
+  ## the same cells (`closureCells`), and the same by-value captures. A
+  ## by-reference capture's snapshot is not compared: the frame that built
+  ## the closure (a closure's body) is gone, so every application reads the
+  ## cell. A tuple compares element by element.
+  if a.kind == svTuple and b.kind == svTuple:
+    if a.fields.len != b.fields.len: return false
+    for i in 0 ..< a.fields.len:
+      if not sameClosureCells(a.fields[i], b.fields[i]): return false
+    return true
+  if a.kind != svClosure or b.kind != svClosure: return sameSymVal(a, b)
+  if a.closureSite != b.closureSite or a.closureFrame != b.closureFrame or
+     a.closureCells != b.closureCells or
+     a.closureMutCaptures != b.closureMutCaptures or
+     a.closureEnv == nil or b.closureEnv == nil:
+    return false
+  let ea = a.closureEnv[]
+  let eb = b.closureEnv[]
+  if ea.kind != svTuple or eb.kind != svTuple:
+    return sameSymVal(ea, eb)
+  if ea.fieldNames != eb.fieldNames or ea.fields.len != eb.fields.len:
+    return false
+  for i, nm in ea.fieldNames:
+    let celled = nm in a.closureMutCaptures and
+                 a.closureMutCaptures.find(nm) < a.closureCells.len and
+                 a.closureCells[a.closureMutCaptures.find(nm)].len > 0
+    if not celled and not sameSymVal(ea.fields[i], eb.fields[i]):
+      return false
+  true
+
 proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         label: string; callerEnv: Env;
                         bodyOverride: IRStmt = nil;
@@ -6723,8 +6783,15 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # (`bc_i ⇒ r == v_i`): definitional, so the global pool never prunes a
   # model of another symbol. The funcSym stays declared (`buildClosure`): the
   # sort is read from it.
+  # RFC-0016 HRV-79c: a closure-returning closure's result is the
+  # `svClosure` the body builds (as a direct callee's is, S8z), handed back
+  # below when every value exit returns the same one; the frame's `retSym`
+  # is a placeholder no exit binds (`completeReturn`'s closure arm).
+  let cloRet = retCarriesClosure(cb.retTy)
   let funcApp =
-    if closureRetStructured(cb.retTy):
+    if cloRet:
+      SymVal(kind: svBool, bo: mkBool(true))   ## placeholder, never read
+    elif closureRetStructured(cb.retTy):
       # RFC-0005 S8n: a variant result is a fresh variant (fresh leaves per
       # occurrence, as the scalar constant below); S8p: likewise a
       # multi-variant, tuple, string or seq result. Its allocation facts
@@ -6829,9 +6896,27 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # body reads that, wherever it is applied. Only a capture with no cell
   # (built where no walk kept one) still declines.
   var cellOf = initTable[string, string]()
-  for nm in clo.closureMutCaptures:
-    let cell = capCellName(clo.closureFrame, nm)
+  for i, nm in clo.closureMutCaptures:
+    # RFC-0016 HRV-79c: the cell the closure was built over
+    # (`closureCells`), which a closure built in a closure's body shares
+    # with its builder.
+    let cell =
+      if i < clo.closureCells.len and clo.closureCells[i].len > 0:
+        clo.closureCells[i]
+      else: capCellName(clo.closureFrame, nm)
     if callerEnv.hasKey(cell): cellOf[nm] = cell
+  # RFC-0016 HRV-79c: applied away from the frame that built it, a capture
+  # whose cell the calling frame keeps under a name of its own (the
+  # builder's capture in a closure's body, a `var` formal bound to the
+  # cell): the body's write lands on that name too, as it lands on the
+  # local in the building frame, so the frame's statement reconcile sees
+  # one write to both.
+  var callerLocalOf = initTable[string, string]()
+  for nm, cell in cellOf:
+    for (cl, c) in w.frame.capCells:
+      if c == cell:
+        callerLocalOf[nm] = cl
+        break
   var uncelled: seq[string]
   for nm in clo.closureMutCaptures:
     if not cellOf.hasKey(nm): uncelled.add nm
@@ -7124,9 +7209,27 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       # it); a value reaching further heap cells is bound as any call
       # result is, the cells it reaches threading through the heap. Only
       # a module-level variable keeps the ref-free requirement.
-      let heapOk = nm in clo.closureMutCaptures and cellOf.hasKey(nm)
+      # RFC-0016 HRV-79c: an env cell the body made (a closure it built
+      # captures one of its own locals, `registerCapCell`) is a heap cell
+      # the body allocated: it outlives the call, carried back as any
+      # celled capture's write is, when every value exit made it.
+      let newborn = not byRefEntry.hasKey(nm) and
+                    nm.startsWith(globalEnvPrefix & "@cap") and '#' notin nm
+      if newborn:
+        var allMade = true
+        for cp in frame.exits.returnedPaths:
+          if cp.taint == {} and not cp.env.hasKey(nm): allMade = false
+        for cp in fallThrough:
+          if cp.taint == {} and not cp.env.hasKey(nm): allMade = false
+        if not allMade:
+          declined.add displayName(nm) & " (an env cell the body made " &
+                       "on some exits only)"
+          continue
+      let heapOk = newborn or
+                   (nm in clo.closureMutCaptures and cellOf.hasKey(nm))
       if ty == nil or (not irTypeRefFree(ty) and not heapOk) or
-         (not byRefEntry.hasKey(nm) and programGlobal(nm).isNone):
+         (not byRefEntry.hasKey(nm) and not newborn and
+          programGlobal(nm).isNone):
         declined.add displayName(nm) & " (its value reaches heap cells)"
         continue
       var facts: seq[Z3Bool]
@@ -7159,13 +7262,19 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       # building frame in the local too (the frame's `walk` sees both
       # written to one value).
       let cellDst = cellOf.getOrDefault(nm, "")
+      let callerLocal =
+        if inFrame: "" else: callerLocalOf.getOrDefault(nm, "")
       if inFrame or cellDst.len == 0: carried.add (nm, wv)
       if cellDst.len > 0: carried.add (cellDst, wv)
+      if callerLocal.len > 0: carried.add (callerLocal, wv)
       for ri, er in escapedRaises:
+        if newborn and not er.path.env.hasKey(nm): continue
         if inFrame or cellDst.len == 0:
           raiseWrites[ri].add (nm, exitVal(er.path.env))
         if cellDst.len > 0:
           raiseWrites[ri].add (cellDst, exitVal(er.path.env))
+        if callerLocal.len > 0:
+          raiseWrites[ri].add (callerLocal, exitVal(er.path.env))
     if declined.len > 0:
       closureDegrade(ceCaptureByRefUnmodelled,
         "closure call through " & label & ": the body writes the " &
@@ -7197,7 +7306,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     var exits: seq[tuple[bc: seq[Z3Bool], env: Env]]
     for cp in fallThrough: exits.add (bc: cp.pc, env: cp.env)
     for cp in frame.exits.returnedPaths:
-      exits.add (bc: (if cp.pc.len > 0: cp.pc[0 ..< cp.pc.high] else: cp.pc),
+      exits.add (bc: (if cp.pc.len > 0 and not cloRet: cp.pc[0 ..< cp.pc.high]
+                      else: cp.pc),
                  env: cp.env)
     for ex in exits:
       if not ex.env.hasKey(pn): continue
@@ -7257,7 +7367,22 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # `closureForcedUnknown` that read it went in RFC-0005 S9) instead of
   # asserting a possibly-wrong value as a permanent ground fact.
   var uncertainDrop = false
+  # RFC-0016 HRV-79c: a closure-returning body's value exits, each carrying
+  # the closure it built on `result` (no retEq conjunct on the pc).
+  var cloVals: seq[SymVal]
+  var cloUnbuilt = false
+  if cloRet:
+    for cp in frame.exits.returnedPaths.contents & fallThrough:
+      sawValue = true
+      if cp.taint != {}:
+        uncertainDrop = true
+      elif cp.env.hasKey("result") and
+           closureValueBuilt(cp.env["result"], cb.retTy):
+        cloVals.add cp.env["result"]
+      else:
+        cloUnbuilt = true
   for cp in frame.exits.returnedPaths:                       # (a) explicit return
+    if cloRet: break
     # RFC-0005 S8m: the taint check comes first. `completeReturn`'s havoc
     # arm (a bare `return` whose composite result has no zero value) hands
     # back a tainted path with NO binding, and a straight-line body leaves
@@ -7275,6 +7400,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     # retEq value binding; cp.pc[0..<high] are the branch selectors.
     assertArm(cp.pc[0 ..< cp.pc.high], cp.pc[^1])
   for cp in fallThrough:                                # (b) implicit result
+    if cloRet: break
     if cp.env.hasKey("result"):
       sawValue = true
       if cp.taint != {} or svMentionsUninit(cp.env["result"]):
@@ -7346,7 +7472,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       for k in 1 ..< branchConds.len: guard = guard and branchConds[k]
       for d in dnegs: mergedDefectPc.add guard.implies(d)
   for cp in frame.exits.returnedPaths:                       # explicit: exclude retEq
-    let bc = if cp.pc.len > 0: cp.pc[0 ..< cp.pc.high] else: cp.pc
+    let bc = if cp.pc.len > 0 and not cloRet: cp.pc[0 ..< cp.pc.high]
+             else: cp.pc
     addGuardedDefects(bc, cp.defectSurvivorPc)
   for cp in fallThrough:                                # implicit/void: all pc
     addGuardedDefects(cp.pc, cp.defectSurvivorPc)
@@ -7368,6 +7495,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       result = bc[0]
       for k in 1 ..< bc.len: result = result and bc[k]
     for cp in frame.exits.returnedPaths:
+      if cloRet:   # RFC-0016 HRV-79c: no retEq conjunct
+        if cp.pc.len == 0: break exitCoverage
+        arms.add armOf(cp.pc)
+        continue
       if cp.pc.len <= 1: break exitCoverage
       arms.add armOf(cp.pc[0 ..< cp.pc.high])
     for cp in fallThrough:
@@ -7495,6 +7626,26 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     w.closureExitHeaps = mergedHeaps                   # CR-9 Stage 6 Group-4
     w.closureExitAllocCounters = mergedAlloc           # CR-9 Stage 6 Group-4
     w.closureExitLiveRefs = mergedLiveRefs             # CR-9 Stage 6 Group-4
+  if cloRet:
+    # RFC-0016 HRV-79c: the closure every value exit returns. Exit coverage
+    # confines the caller to those exits, so one closure (one site, one env,
+    # one set of cells) is the call's value on all of them. Exits returning
+    # different closures, or one the walker did not build, decline.
+    var same = cloVals.len > 0 and not cloUnbuilt
+    for v in cloVals:
+      if not same: break
+      if not sameClosureCells(v, cloVals[0]):
+        same = false
+    if same: return cloVals[0]
+    if cloVals.len > 0 or cloUnbuilt:
+      closureDegrade(ceUnsupportedHof,
+        "closure call through " & label & " returns a closure, and its " &
+             "value exits return " &
+             (if cloUnbuilt: "one the walker did not build"
+              else: "different closures") &
+             " (ceUnsupportedHof)")
+    if cloVals.len > 0: return cloVals[0]
+    return nilClosure()
   funcApp
 
 # ---- Phase 15 C4: DSL higher-order functions over seq[T] --------------------

@@ -433,6 +433,14 @@ type
                                  ## frame that built the closure (-1 outside a
                                  ## walk). Only there do the capture NAMES in
                                  ## the env denote the captured variables.
+      closureCells*: seq[string]
+                                 ## RFC-0016 HRV-79c: the env cell of each
+                                 ## `closureMutCaptures` entry, in its order
+                                 ## ("" or absent: `capCellName(closureFrame,
+                                 ## name)`). A closure built inside a closure's
+                                 ## body shares its builder's cell for a capture
+                                 ## the builder captured (Nim's env chain), not
+                                 ## a cell of the body's frame.
     of svRef:
       ## Phase 15 Cluster R (R1, ADR-0010). A `Ref_T`-sorted symbolic ref
       ## constant. `refAst` is the uninterpreted-sort const (the abstract

@@ -19,6 +19,7 @@
 import std/options
 import std/sets
 import std/tables
+from std/strutils import endsWith
 import ./types
 
 type
@@ -150,6 +151,10 @@ proc neg*(a: Interval): Option[Interval] =
 
 # ---- IR-expr interval propagation ------------------------------------------
 
+const MaxStrLen* = high(int64) div 2
+  ## RFC-0016 HRV-24b. The largest length `tryEvalInterval` gives a string:
+  ## 2^62 - 1 bytes, more than any 64-bit address space holds.
+
 proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
   ## Return `some(ivl)` if `e` can be shown to evaluate within `ivl`
   ## under the given variable ranges, using only sound interval
@@ -170,7 +175,7 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
   of iekFloatLit, iekConvIntToFloat, iekConvFloatToInt, iekConvIntWidth,
      iekConvIntReinterpret, iekConvFloatRange,
      iekMathCall,
-     iekField, iekIndex, iekArrayLit, iekSeqLen, iekStrLit, iekContains,
+     iekField, iekIndex, iekArrayLit, iekStrLit, iekContains,
      iekTabRemovedSince,
      iekSeqAdd, iekSeqDel, iekSeqInsert, iekSeqPop,
      iekTableSet, iekTableDel, iekSetIncl, iekSetExcl,
@@ -180,7 +185,7 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
      iekStrCaptureRe,
      iekStrInOptionRegion,                     ## Round-6 B6: svBool result, not int.
      iekStrConcat,
-     iekIntToStr, iekStrToInt, iekRadixFmt, iekStrUnsupported,
+     iekIntToStr, iekRadixFmt, iekStrUnsupported,
      iekStrToLower, iekStrToUpper, iekRuneToStr, ## Phase 16 A9/A7-S2: svString result, not int.
      iekStrStrip,                             ## ADR-0026: svString result, not int.
      iekStrSetAt, iekStrChars, iekStrFromChars, ## RFC-0005 S8ca: not int.
@@ -210,14 +215,26 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
      iekBitSet:                               ## RFC-0005 S8bq: a builtin set,
                                               ## or a bool / card of sets
     # Phase 15 Cluster S: string ops are not integer-interval shaped.
-    # `iekStrToInt` does produce a Z3Int; an interval for it (the int64
-    # window) was tried and promoted nothing in `a + parseInt(s) * 0`, so it
-    # stays unknown (RFC-0016 HRV-24b).
     none(Interval)
+  of iekStrToInt:
+    # RFC-0016 HRV-24b. A parse result is an `int`: the whole int64 window,
+    # so only arithmetic that cannot leave it whatever the value (`p * 0`,
+    # a comparison) is provable over it. It promoted nothing in HRV-24 only
+    # because the parser hoists the call into a local, and a local carried
+    # no interval (`localIntervals`, below).
+    some(interval(low(int64), high(int64)))
   of iekStrLen:
-    # RFC-0016 HRV-25. A string's length is a non-negative `int`: no string
-    # holds more than `high(int)` bytes, so the interval is sound at every
-    # width the walk gives it.
+    # RFC-0016 HRV-25, HRV-24b. A string's length is a non-negative `int`
+    # bounded by the bytes it holds: on a 64-bit target no string reaches
+    # 2^62 bytes (no address space holds 4 EiB), and on a 32-bit target the
+    # bound is wider than the int window, which `wrapProvable` then refuses
+    # as before. So `s.len + k` for a small `k` is provably in the window
+    # (HRV-52's argument, made a fact the scan can use).
+    some(interval(0, MaxStrLen))
+  of iekSeqLen:
+    # RFC-0016 HRV-24b. A seq's length is a non-negative `int`. Not the
+    # string bound: an element may be one byte or (an empty object) nothing
+    # the bound could rest on, so only the type's own window is claimed.
     some(interval(0, high(int64)))
   of iekUnop:
     case e.uop
@@ -263,118 +280,131 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
 
 const BitTwiddlingOps* = {bShl, bShr, bAnd, bOr, bXor}
 
-proc collectVarRefs*(e: IRExpr, into: var HashSet[string]) =
-  ## RFC-0005 S8be: exported (the walker's `freshCallRet`).
-  ## RFC-0005 S8bl: and for the parser's `writesName`.
+proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
+                        closure: var bool) =
   if e == nil: return
   case e.kind
   of iekVar:
     into.incl e.vname
   of iekBinop:
-    collectVarRefs(e.lhs, into)
-    collectVarRefs(e.rhs, into)
+    collectVarRefsImpl(e.lhs, into, closure)
+    collectVarRefsImpl(e.rhs, into, closure)
   of iekUnop:
-    collectVarRefs(e.operand, into)
+    collectVarRefsImpl(e.operand, into, closure)
   of iekField:
-    collectVarRefs(e.obj, into)
+    collectVarRefsImpl(e.obj, into, closure)
   of iekIndex:
-    collectVarRefs(e.arr, into)
-    collectVarRefs(e.idx, into)
+    collectVarRefsImpl(e.arr, into, closure)
+    collectVarRefsImpl(e.idx, into, closure)
   of iekArrayLit:
     for c in e.lelems:
-      collectVarRefs(c, into)
+      collectVarRefsImpl(c, into, closure)
   of iekSeqLen:
-    collectVarRefs(e.lenObj, into)
+    collectVarRefsImpl(e.lenObj, into, closure)
   of iekSeqSlice:
-    collectVarRefs(e.ssBase, into)
-    collectVarRefs(e.ssLo, into)
-    collectVarRefs(e.ssHi, into)
+    collectVarRefsImpl(e.ssBase, into, closure)
+    collectVarRefsImpl(e.ssLo, into, closure)
+    collectVarRefsImpl(e.ssHi, into, closure)
   of iekSeqSplice:   ## RFC-0005 S8bu
-    collectVarRefs(e.spBase, into)
-    collectVarRefs(e.spAt, into)
-    collectVarRefs(e.spPart, into)
+    collectVarRefsImpl(e.spBase, into, closure)
+    collectVarRefsImpl(e.spAt, into, closure)
+    collectVarRefsImpl(e.spPart, into, closure)
   of iekSeqConcat:   ## RFC-0016 INT-80
-    collectVarRefs(e.scLeft, into)
-    collectVarRefs(e.scRight, into)
+    collectVarRefsImpl(e.scLeft, into, closure)
+    collectVarRefsImpl(e.scRight, into, closure)
   of iekStrLit:
     discard
   of iekContains:
-    collectVarRefs(e.container, into)
-    collectVarRefs(e.key, into)
+    collectVarRefsImpl(e.container, into, closure)
+    collectVarRefsImpl(e.key, into, closure)
   of iekTabRemovedSince:   # RFC-0005 S8bx (item 4)
-    collectVarRefs(e.trCur, into)
-    collectVarRefs(e.trBase, into)
+    collectVarRefsImpl(e.trCur, into, closure)
+    collectVarRefsImpl(e.trBase, into, closure)
   of iekSeqAdd, iekSetIncl, iekSetExcl, iekTableDel:
-    collectVarRefs(e.mutRecv, into)
-    collectVarRefs(e.mutArg, into)
+    collectVarRefsImpl(e.mutRecv, into, closure)
+    collectVarRefsImpl(e.mutArg, into, closure)
   of iekSeqDel:
-    collectVarRefs(e.delSeq, into); collectVarRefs(e.delIdx, into)
+    collectVarRefsImpl(e.delSeq, into, closure); collectVarRefsImpl(e.delIdx, into, closure)
   of iekSeqInsert:
-    collectVarRefs(e.insSeq, into); collectVarRefs(e.insVal, into)
-    collectVarRefs(e.insIdx, into)
+    collectVarRefsImpl(e.insSeq, into, closure); collectVarRefsImpl(e.insVal, into, closure)
+    collectVarRefsImpl(e.insIdx, into, closure)
   of iekSeqPop:
-    collectVarRefs(e.popSeq, into)
+    collectVarRefsImpl(e.popSeq, into, closure)
   of iekTableSet:
-    collectVarRefs(e.tabRecv, into); collectVarRefs(e.tabKey, into)
-    collectVarRefs(e.tabVal, into)
+    collectVarRefsImpl(e.tabRecv, into, closure); collectVarRefsImpl(e.tabKey, into, closure)
+    collectVarRefsImpl(e.tabVal, into, closure)
   of iekIntLit, iekBoolLit, iekFloatLit:
     discard
   of iekConvIntToFloat, iekConvFloatToInt:
-    collectVarRefs(e.convOperand, into)
+    collectVarRefsImpl(e.convOperand, into, closure)
   of iekConvIntWidth:      ## Round-6 B2: recurse into the widened operand.
-    collectVarRefs(e.ciwOperand, into)
+    collectVarRefsImpl(e.ciwOperand, into, closure)
   of iekConvIntReinterpret:  ## A1 adjudication: recurse into the operand.
-    collectVarRefs(e.cirOperand, into)
+    collectVarRefsImpl(e.cirOperand, into, closure)
   of iekConvFloatRange:      ## RFC-0016 int6
-    collectVarRefs(e.cfrOperand, into)
+    collectVarRefsImpl(e.cfrOperand, into, closure)
   of iekMathCall:
-    for a in e.mathArgs: collectVarRefs(a, into)
+    for a in e.mathArgs: collectVarRefsImpl(a, into, closure)
   of StrOpKinds:
-    for a in e.strArgs: collectVarRefs(a, into)
+    for a in e.strArgs: collectVarRefsImpl(a, into, closure)
   of iekGetCurrentExn, iekGetCurrentExnMsg:
     discard  ## Phase 15 E8: no-arg intrinsics reference no variables.
   of iekBorrowOp:   ## Phase 15 G5: recurse into both borrow operands.
-    collectVarRefs(e.borrowLhs, into); collectVarRefs(e.borrowRhs, into)
+    collectVarRefsImpl(e.borrowLhs, into, closure); collectVarRefsImpl(e.borrowRhs, into, closure)
   of iekClosureCall:   ## Phase 15 C1: the call args reference enclosing vars.
-    for a in e.ccArgs: collectVarRefs(a, into)
+    closure = true
+    for a in e.ccArgs: collectVarRefsImpl(a, into, closure)
   of iekLambda:        ## Phase 15 C1: the lambda body is a SEPARATE scope (its
                        ## own params + locals) and is walker-stubbed in C1; its
                        ## free-var references belong to the closure env, not the
                        ## enclosing bit-twiddle def-use chain. No vars surfaced.
-    discard
+    closure = true
   of iekSeqLit:        ## Phase 15 C4: the literal elements reference vars.
-    for c in e.seqLitElems: collectVarRefs(c, into)
+    for c in e.seqLitElems: collectVarRefsImpl(c, into, closure)
   of iekTupleLit:      ## RFC-chapulin-hardening P1: the literal elements
                        ## reference vars.
-    for c in e.telems: collectVarRefs(c, into)
+    for c in e.telems: collectVarRefsImpl(c, into, closure)
   of iekVariantLit:    ## Round-6 A1: the active-arm + plain field
                        ## elements reference vars.
-    for c in e.vlArmFields: collectVarRefs(c, into)
-    for c in e.vlPlainFields: collectVarRefs(c, into)
+    for c in e.vlArmFields: collectVarRefsImpl(c, into, closure)
+    for c in e.vlPlainFields: collectVarRefsImpl(c, into, closure)
   of iekMultiVariantLit: ## RFC-0005 S8p: every axis's active-arm fields
                        ## and the plain fields reference vars.
     for fs in e.mvlAxisFields:
-      for c in fs: collectVarRefs(c, into)
-    for c in e.mvlPlainFields: collectVarRefs(c, into)
+      for c in fs: collectVarRefsImpl(c, into, closure)
+    for c in e.mvlPlainFields: collectVarRefsImpl(c, into, closure)
   of iekVariantFieldSet: ## RFC-0005 S8s: the receiver and the new value
                        ## reference vars.
-    collectVarRefs(e.vfsRecv, into)
-    collectVarRefs(e.vfsVal, into)
+    collectVarRefsImpl(e.vfsRecv, into, closure)
+    collectVarRefsImpl(e.vfsVal, into, closure)
   of iekHofCall:       ## Phase 15 C4: the receiver seq + fold init reference
                        ## vars; the closure body is a separate scope (like
                        ## iekLambda) and surfaces no enclosing def-use vars.
-    collectVarRefs(e.hofSeq, into)
-    if e.hofInit != nil: collectVarRefs(e.hofInit, into)
+    closure = true
+    collectVarRefsImpl(e.hofSeq, into, closure)
+    if e.hofInit != nil: collectVarRefsImpl(e.hofInit, into, closure)
   of iekNil:           ## Phase 15 R5: a nil literal references no variables.
     discard
   of iekZeroValue:     ## RFC-0005 S8u: nor does a zero value.
     discard
   of iekSeqNew:        ## RFC-0005 S8bc, S8bi: the length references vars.
-    collectVarRefs(e.snArg, into)
+    collectVarRefsImpl(e.snArg, into, closure)
   of iekBitSet:        ## RFC-0005 S8bq: so do the operands.
-    for a in e.bsArgs: collectVarRefs(a, into)
+    for a in e.bsArgs: collectVarRefsImpl(a, into, closure)
   of iekPtrCast:       ## RFC-0016 INT-83: the address cast.
-    collectVarRefs(e.pcArg, into)
+    collectVarRefsImpl(e.pcArg, into, closure)
+
+proc collectVarRefs*(e: IRExpr, into: var HashSet[string]) =
+  ## RFC-0005 S8be: exported (the walker's `freshCallRet`).
+  ## RFC-0005 S8bl: and for the parser's `writesName`.
+  var closure = false
+  collectVarRefsImpl(e, into, closure)
+
+proc collectVarRefs(e: IRExpr, into: var HashSet[string]; closure: var bool) =
+  ## RFC-0016 HRV-24b. And whether `e` holds a lambda, a closure call or a
+  ## higher-order call: code that reads and writes the variables it captures,
+  ## which no def-use over this body sees.
+  collectVarRefsImpl(e, into, closure)
 
 type
   BanPolicy* = object
@@ -396,7 +426,12 @@ type
       ## on (`prov`), not every int param. Off: the whole-program ban.
     prov*: Table[string, HashSet[string]]
       ## The names each local's value is built from (flow-insensitive: the
-      ## union over every `let` and assignment), from `buildProvenance`.
+      ## union over every `let` and assignment), from `buildDefUse`.
+    roots*: HashSet[string]
+      ## RFC-0016 HRV-24b. The non-int params: inputs the trace may stop at.
+    untraceable*: bool
+      ## RFC-0016 HRV-24b. The body holds code the def-use cannot see into
+      ## (`DefUse.untraceable`): every unprovable node bans every int param.
 
 proc wrapProvable(e: IRExpr, pol: BanPolicy): bool =
   ## Issue #161 slice 3. Under UNCHECKED arithmetic semantics (`acOverflow`
@@ -424,52 +459,203 @@ proc provLeafOk(e: IRExpr): bool =
   of iekStrLen: true
   else: false
 
+const HeapName = "\0heap"
+  ## RFC-0016 HRV-24b. The pseudo-variable for every location the body's own
+  ## bindings do not name: the heap behind a ref or ptr, an address-taken
+  ## local's cell, a global, whatever a callee keeps. Whatever is stored into
+  ## one of those flows into it, and whatever is read from one depends on it.
+
+type
+  DefUse = object
+    ## RFC-0016 HRV-24b. What `defUse` reads off a body, flow-insensitively.
+    prov: Table[string, HashSet[string]]
+      ## The names each binding's value is built from.
+    defs: Table[string, seq[IRExpr]]
+      ## Every value a `let` or an assignment gives a name.
+    declared: HashSet[string]
+      ## The names this body binds: a `let` or a statement's fresh result.
+    assigned: HashSet[string]
+      ## The names an assignment writes.
+    otherWrites: HashSet[string]
+      ## Names written other than by a `let` or an assignment (a statement's
+      ## result, a call argument a callee may write, an address-taken local,
+      ## an element store): `defs` is not every value such a name holds.
+    untraceable: bool
+      ## The body holds code that reads and writes variables no statement
+      ## here names: a lambda, a closure call, a higher-order call, a call to
+      ## a nested routine (its captures), a declined statement or an unsafe
+      ## cast.
+
 proc addProv(prov: var Table[string, HashSet[string]], name: string,
              refs: HashSet[string]) =
   if name.len == 0: return
   if not prov.hasKey(name): prov[name] = initHashSet[string]()
   for r in refs: prov[name].incl r
 
-proc buildProvenance*(s: IRStmt, prov: var Table[string, HashSet[string]]) =
-  ## RFC-0016 HRV-24. Flow-insensitive def-use over the scalar bindings:
-  ## each `let` and assignment adds the names its value reads; a call
-  ## ties every name its arguments read together (a callee may write a `var`
-  ## argument from any other) and gives its result all of them. A name some
-  ## other statement defines has no entry, which `banUnprovable` reads as
+proc refsOf(du: var DefUse; e: IRExpr): HashSet[string] =
+  var closure = false
+  collectVarRefs(e, result, closure)
+  if closure: du.untraceable = true
+
+proc tie(du: var DefUse; name: string; refs: HashSet[string]) =
+  addProv(du.prov, name, refs)
+
+proc bindFresh(du: var DefUse; name: string; refs: HashSet[string]) =
+  ## A statement's fresh result: declared here, written only here.
+  if name.len == 0: return
+  du.tie(name, refs)
+  du.declared.incl name
+  du.otherWrites.incl name
+
+proc defUse(s: IRStmt; du: var DefUse) =
+  ## RFC-0016 HRV-24, HRV-24b. Flow-insensitive def-use over the body: each
+  ## `let` and assignment adds the names its value reads; a call ties every
+  ## name its arguments read together and to the heap (a callee may write a
+  ## `var` argument from any other, or keep one), and gives its result all of
+  ## them and the heap; an element, a dereference or a field read through a
+  ## statement depends on its operands and the heap; a store through a
+  ## pointer, an `addr` and a call's arguments flow into the heap. A name no
+  ## statement here binds has no entry, which `banUnprovable` reads as
   ## "unknown" and answers with the whole-program ban.
   if s == nil: return
+  let heap = toHashSet([HeapName])
   case s.kind
   of isBlock:
-    for c in s.stmts: buildProvenance(c, prov)
+    for c in s.stmts: defUse(c, du)
   of isIf:
-    for br in s.branches: buildProvenance(br.body, prov)
-    buildProvenance(s.elseBody, prov)
+    for br in s.branches:
+      discard du.refsOf(br.cond)
+      defUse(br.body, du)
+    defUse(s.elseBody, du)
   of isLet:
-    var r: HashSet[string]
-    collectVarRefs(s.lvalue, r)
-    addProv(prov, s.lname, r)
+    du.tie(s.lname, du.refsOf(s.lvalue))
+    du.declared.incl s.lname
+    du.defs.mgetOrPut(s.lname, @[]).add s.lvalue
   of isAssign:
-    var r: HashSet[string]
-    collectVarRefs(s.avalue, r)
-    addProv(prov, s.aname, r)
-  of isWhile: buildProvenance(s.wbody, prov)
+    du.tie(s.aname, du.refsOf(s.avalue))
+    du.assigned.incl s.aname
+    du.defs.mgetOrPut(s.aname, @[]).add s.avalue
+  of isWhile:
+    discard du.refsOf(s.wcond)
+    defUse(s.wbody, du)
   of isTry:
-    buildProvenance(s.tryBody, prov)
-    for h in s.tryHandlers: buildProvenance(h.body, prov)
-    buildProvenance(s.tryFinally, prov)
+    defUse(s.tryBody, du)
+    for h in s.tryHandlers: defUse(h.body, du)
+    defUse(s.tryFinally, du)
   of isCall:
+    if s.callee.endsWith("#nested"): du.untraceable = true
     var r: HashSet[string]
-    for a in s.cargs: collectVarRefs(a, r)
-    for v in r: addProv(prov, v, r)
-    addProv(prov, s.retName, r)
-  else: discard
+    for a in s.cargs: r.incl du.refsOf(a)
+    if s.opaque and s.opaqueInert:
+      discard   ## #163 slice 4: proven to touch no symbolic state
+    else:
+      for v in r:
+        du.tie(v, r)
+        du.tie(v, heap)
+        du.otherWrites.incl v
+      du.tie(HeapName, r)
+      for h in s.opaqueHavoc:
+        du.tie(h, r)
+        du.tie(h, heap)
+        du.otherWrites.incl h
+    du.bindFresh(s.retName, r + heap)
+  of isIndex:
+    du.bindFresh(s.ixRetName, du.refsOf(s.ixArr) + du.refsOf(s.ixIdx) + heap)
+  of isIndexAssign:
+    du.tie(s.iaRecvName, du.refsOf(s.iaIdx) + du.refsOf(s.iaVal))
+    du.otherWrites.incl s.iaRecvName
+  of isSeqPop:
+    du.bindFresh(s.spRetName, toHashSet([s.spRecvName]))
+    du.otherWrites.incl s.spRecvName
+  of isVariantField:
+    du.bindFresh(s.vfRetName, du.refsOf(s.vfRecv) + heap)
+  of isVariantReassign:
+    du.otherWrites.incl s.vrObjName
+  of isVariantReassignSymbolic:
+    du.tie(s.vrsObjName, du.refsOf(s.vrsRhs))
+    du.otherWrites.incl s.vrsObjName
+  of isVariantConstructSym:
+    var r = du.refsOf(s.vcsDiscExpr)
+    for fe in s.vcsPlainFields: r.incl du.refsOf(fe)
+    du.bindFresh(s.vcsResultVar, r)
+  of isDeref:
+    du.bindFresh(s.dRetName, du.refsOf(s.dPtr) + heap)
+  of isNew:
+    if s.nAddrOf.len > 0:
+      # `addr x`: the cell is `x`, and a store through it writes `x`.
+      du.bindFresh(s.nRetName, toHashSet([s.nAddrOf]))
+      du.tie(s.nAddrOf, heap)
+      du.tie(HeapName, toHashSet([s.nAddrOf]))
+      du.otherWrites.incl s.nAddrOf
+    else:
+      du.bindFresh(s.nRetName, initHashSet[string]())
+  of isDerefWrite:
+    du.tie(HeapName, du.refsOf(s.dwPtr) + du.refsOf(s.dwValue))
+  of isTabKeys:
+    du.bindFresh(s.tkRetName, du.refsOf(s.tkRecv))
+  of isSetLen:
+    du.bindFresh(s.slRetName, du.refsOf(s.slBase) + du.refsOf(s.slLen))
+  of isAssert, isAssume:
+    discard du.refsOf(s.acond)
+  of isReturn:
+    discard du.refsOf(s.retExpr)
+  of isRaise:
+    discard du.refsOf(s.raiseMsg)
+  of isUnsupported, isUnsafeCast:
+    du.untraceable = true
+  of isBreak, isContinue, isTargetLabel, isUndefined:
+    discard
+
+proc buildDefUse(s: IRStmt; params: HashSet[string]): DefUse =
+  ## `defUse` over the body, then the names it writes but never binds (a
+  ## global, a capture): a callee may write those too, so they read and feed
+  ## the heap.
+  result.prov[HeapName] = initHashSet[string]()
+  defUse(s, result)
+  for n in result.assigned:
+    if n notin result.declared and n notin params:
+      result.prov[HeapName].incl result.prov.getOrDefault(n)
+      addProv(result.prov, n, toHashSet([HeapName]))
+      result.otherWrites.incl n
+
+proc localIntervals(du: DefUse; pol: var BanPolicy) =
+  ## RFC-0016 HRV-24b. A local's interval is the hull of every value a `let`
+  ## or an assignment gives it, each evaluated over the intervals already
+  ## known (a fixpoint: a local whose values read itself, directly or through
+  ## another, never gets one). Only for a local this body binds and nothing
+  ## else writes (`otherWrites`): flow-insensitive, so the hull holds at
+  ## every point it is read. An int param that is assigned loses its
+  ## declared range (it is no longer what the declaration says).
+  for n in du.assigned:
+    if n in pol.intVars: pol.ranges.del n
+  var changed = true
+  while changed:
+    changed = false
+    for n, vals in du.defs:
+      if n in pol.ranges or n in pol.intVars or n in pol.roots or
+         n notin du.declared or n in du.otherWrites:
+        continue
+      var hull = none(Interval)
+      for v in vals:
+        let iv = tryEvalInterval(v, pol.ranges)
+        if iv.isNone:
+          hull = none(Interval)
+          break
+        hull = (if hull.isNone: iv
+                else: some(interval(min(hull.get.lo, iv.get.lo),
+                                    max(hull.get.hi, iv.get.hi))))
+      if hull.isSome:
+        pol.ranges[n] = hull.get
+        changed = true
 
 proc banUnprovable(e: IRExpr, pol: BanPolicy, banned: var HashSet[string]) =
   ## RFC-0016 HRV-24. `e` is arithmetic the interval proof cannot bound under
   ## unchecked semantics. Whole-program ban (every int param) unless the
-  ## policy is per-node and every dependency of `e` is traced to a param:
-  ## then only the int params it depends on are banned.
-  if not pol.perNode or not provLeafOk(e):
+  ## policy is per-node, the body is traceable and every dependency of `e`
+  ## is traced to a param: then only the int params it depends on are
+  ## banned. A non-int param (HRV-24b) is a root: its value on entry is an
+  ## input no int param's value is in, and every write to it is traced.
+  if not pol.perNode or pol.untraceable or not provLeafOk(e):
     banned.incl pol.intVars
     return
   var refs: HashSet[string]
@@ -484,10 +670,9 @@ proc banUnprovable(e: IRExpr, pol: BanPolicy, banned: var HashSet[string]) =
     if v in pol.intVars: banned.incl v
     if pol.prov.hasKey(v):
       for d in pol.prov[v]: work.add d
-    elif v notin pol.intVars:
-      # A name nothing here defines (a non-int param, whose fields a store
-      # may hold an int param's value in, a global, a result another
-      # statement binds): unknown.
+    elif v notin pol.intVars and v notin pol.roots:
+      # A name nothing here defines (a global, a result a statement the
+      # trace does not model binds): unknown.
       banned.incl pol.intVars
       return
 
@@ -678,7 +863,10 @@ proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
   ## The public entry: the per-node policy's provenance is built here, once.
   var pol = pol
   if pol.wrapScan and pol.perNode:
-    buildProvenance(s, pol.prov)
+    let du = buildDefUse(s, pol.intVars + pol.roots)
+    pol.prov = du.prov
+    pol.untraceable = du.untraceable
+    if not du.untraceable: localIntervals(du, pol)
   collectBanImpl(s, pol)
 
 proc collectBan*(s: IRStmt,

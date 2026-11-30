@@ -2127,6 +2127,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv07b_procarr",
             "tsymex_0016_hrv11_witness",
             "tsymex_0016_hrv24_interval",
+            "tsymex_0016_hrv24b_interval",
             "tsymex_0016_prc_call1",
             "tsymex_0016_prc_call3",
             "tsymex_0016_hrv09_hof",

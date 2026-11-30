@@ -1805,7 +1805,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## pinned to a literal is read as it where `catLitCmp` reads the comparison. No key bytes change.
     ## RFC-0016 W-36e (633->634, renumbered from 657 at landing): a string `cmp` read as a value is exact where the shorter string is a
     ## prefix; a sort comparator's string `cmp` is its sign; a slice-assignment bound param is an Int. No key bytes change.
-    check symexWalkerVersion == "634"
+    ## RFC-0016 HRV-09b (634->635, renumbered from 658 at landing): a heap-reaching `map`/`filter` closure is unrolled with its exit heap guarded per element;
+    ## a concrete length past `seqInlineThreshold` is the budget deposit. No key bytes change.
+    check symexWalkerVersion == "635"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

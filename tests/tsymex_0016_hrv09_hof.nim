@@ -83,7 +83,7 @@ proc b1(xs: seq[int]) =
 proc b2(xs: seq[int]) =
   let k = xs.map(proc(x: int): int = x mod 10)
   if xs.len == 9 and k[8] == 3: symexTarget("hit")
-# --- HRV-09b: a concrete length past the bound keeps the old decline -------
+# --- HRV-09b: a concrete length past the bound is the budget deposit -------
 proc c1(a: int) =
   let xs = @[1, 2, 3, 4, 5, 6, 7, 8, 9, a]
   let k = xs.filter(proc(x: int): bool = x > 3)
@@ -151,10 +151,11 @@ suite "HRV-09":
       check f.status == sxUnknown
       check named(f.errors, beBudgetExhaustedUnmodelled)
 
-  test "HRV-09b: a concrete length past seqInlineThreshold keeps ceUnsupportedHof":
+  test "HRV-09b: a concrete length past seqInlineThreshold is the named budget":
     let r = pinFind(c1, tLabel("hit"))
     check r.status == sxUnknown
-    check named(r.errors, ceUnsupportedHof)
+    check named(r.errors, beBudgetExhaustedUnmodelled)
+    check not named(r.errors, ceUnsupportedHof)
 
   test "the sequtils templates over a seq of unknown length":
     sat(t1s); unsat(t1r)

@@ -64,6 +64,14 @@ const inlineOne = block:
   s.budget.maxClosureInlineCount = 1
   s
 
+const axiomOnly = block:
+  ## RFC-0016 HRV-09b: a concrete length past `seqInlineThreshold` is
+  ## unrolled under the default policy (the budget deposit); the axiom path
+  ## these SUTs pin is reached only where the policy asks for it.
+  var s = defaultSymexSettings()
+  s.inlinePolicy = ipAlwaysAxiomatize
+  s
+
 # =============================================================================
 # SUTs
 # =============================================================================
@@ -241,21 +249,21 @@ suite "RFC-0005 S7 (a) -- the closure/HOF kinds leave the ⊤ default":
 suite "RFC-0005 S7 (b) -- value-substituting declines taint the path":
 
   test "RED (§5): a witness through __hofFilterUnsupported is a spurious candidate, never a clean hit":
-    let r = runSymex(progOf(s7Filter), tLabel("s7_filter"))
+    let r = runSymex(progOf(s7Filter), tLabel("s7_filter"), axiomOnly)
     checkpoint(show(r))
     check r.errors.hasKind(ceUnsupportedHof)
     check r.status != sxSat
     check r.spuriousCandidate
 
   test "a witness through __hofMapUnsupported is a spurious candidate":
-    let r = runSymex(progOf(s7MapCapture), tLabel("s7_map_capture"))
+    let r = runSymex(progOf(s7MapCapture), tLabel("s7_map_capture"), axiomOnly)
     checkpoint(show(r))
     check r.errors.hasKind(ceUnsupportedHof)
     check r.status != sxSat
     check r.spuriousCandidate
 
   test "the mapArray path records its decline and taints (was a clean false sxSat)":
-    let r = runSymex(progOf(s7MapArray), tLabel("s7_map_array"))
+    let r = runSymex(progOf(s7MapArray), tLabel("s7_map_array"), axiomOnly)
     checkpoint(show(r))
     check r.errors.hasKind(ceUnsupportedHof)
     check r.status != sxSat
@@ -378,19 +386,19 @@ suite "RFC-0005 S7 (d) -- S9 precondition: without the vetoes, no S7 SUT is a cl
   ## suite, and the run's own status is now the same thing.
 
   test "filter decline (__hofFilterUnsupported)":
-    let r = runSymex(progOf(s7Filter), tLabel("s7_filter"))
+    let r = runSymex(progOf(s7Filter), tLabel("s7_filter"), axiomOnly)
     checkpoint(show(r) & " raw=" & $rfc0005RawStatus)
     check r.status == sxUnknown
     check r.errors.named(ceUnsupportedHof)
     check rfc0005RawStatus != sxSat
 
   test "capturing map decline (__hofMapUnsupported)":
-    let r = runSymex(progOf(s7MapCapture), tLabel("s7_map_capture"))
+    let r = runSymex(progOf(s7MapCapture), tLabel("s7_map_capture"), axiomOnly)
     checkpoint(show(r) & " raw=" & $rfc0005RawStatus)
     check rfc0005RawStatus != sxSat
 
   test "mapArray decline":
-    let r = runSymex(progOf(s7MapArray), tLabel("s7_map_array"))
+    let r = runSymex(progOf(s7MapArray), tLabel("s7_map_array"), axiomOnly)
     checkpoint(show(r) & " raw=" & $rfc0005RawStatus)
     check rfc0005RawStatus != sxSat
 
@@ -576,8 +584,9 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## descent cannot bind to such a cell (`bindVarLocs`). RFC-0016 INT-65
     ## splits the unresolved-callee site: a call through the nil proc value
     ## declines `ceUnsupportedHof` on its own site (natively a SIGSEGV).
-    ## RFC-0016 HRV-09 adds `applyClosureGuarded`'s by-reference write site.
-    check degradeSites == 22
+    ## RFC-0016 HRV-09 adds `applyClosureGuarded`'s by-reference write site;
+    ## HRV-09b its heap-epoch havoc site (not guardable per element).
+    check degradeSites == 23
 
   test "every closure-sink site's kind is a classified S7 kind, never a ⊤ default":
     for f in runtimeFiles():

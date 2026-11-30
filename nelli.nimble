@@ -2131,6 +2131,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc_call1",
             "tsymex_0016_prc_call3",
             "tsymex_0016_hrv09_hof",
+            "tsymex_0016_hrv09b_hof",
             "tsymex_0016_prc_call4",
             "tsymex_0016_prc_call5",
             "tsymex_0016_prc_call6",

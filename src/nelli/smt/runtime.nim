@@ -7533,14 +7533,63 @@ proc applyClosureGuarded(clo: SymVal, argSyms: seq[SymVal], label: string;
   ## that, an element past the length that the body would raise on (`10 div
   ## x` over a zero the seq does not hold) forks a raise no execution has.
   ## A by-reference capture the body writes is carried back unconditionally,
-  ## so it declines (the caller routes a body that can reach the heap to the
-  ## old path before applying anything).
+  ## so it declines.
+  ##
+  ## RFC-0016 HRV-09b: the body's heap effects are guarded too. The heap the
+  ## next application (or the calling statement) meets is, per heap key,
+  ## `ite(guard, exit, before)`, where `before` is the heap this application
+  ## descended from (an earlier application's exit, else the caller's); a key
+  ## the caller had not touched is its input constant (`heapInputName`, the
+  ## name the body's own first read used). Allocation counters max-merge and
+  ## live refs union, as every closure exit: a ref minted only where `guard`
+  ## fails is distinct from later ones, which no execution can observe. A
+  ## body that havocs a heap epoch (an opaque call) cannot be guarded per
+  ## element: the epoch names the caller's later input reads. It declines.
   var wp: ptr WalkCtx = nil
   if currentWalkCtxPtr != nil: wp = cast[ptr WalkCtx](currentWalkCtxPtr)
   let nRaise = if wp != nil: wp[].closureRaises.len else: 0
   let nExit = currentClosureExitPc.len
   let nWrites = closureEnvWrites.len
+  var beforeHeaps: Table[string, Z3AnyAst]
+  var beforeAlloc: Table[string, int]
+  if wp != nil:
+    if wp[].closureDidMutateHeap:
+      beforeHeaps = wp[].closureExitHeaps
+      beforeAlloc = wp[].closureExitAllocCounters
+    else:
+      beforeHeaps = wp[].callerHeaps
+      beforeAlloc = wp[].callerAllocCounters
   result = applyClosureGround(clo, argSyms, label, env)
+  if wp != nil and wp[].closureDidMutateHeap:
+    let ctx = requireCurrentContext()
+    var epochMoved = false
+    for k, c in wp[].closureExitAllocCounters:
+      if k.startsWith(heapEpochPrefix) and c > beforeAlloc.getOrDefault(k, 0):
+        epochMoved = true
+    if epochMoved:
+      closureDegrade(ceUnsupportedHof,
+        "closure call through " & label & " over a seq of unknown length " &
+          "havocs a heap (an opaque call in its body), which cannot be " &
+          "guarded per element (ceUnsupportedHof)")
+    else:
+      let beforePath = Path(allocCounters: beforeAlloc)
+      var keys: seq[string]
+      for k in wp[].closureExitHeaps.keys: keys.add k
+      sort(keys)
+      var guarded = wp[].closureExitHeaps
+      for k in keys:
+        let exitH = wp[].closureExitHeaps[k]
+        let prevRaw =
+          if beforeHeaps.hasKey(k): beforeHeaps[k].raw
+          else:
+            let srt = ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw)
+            let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw,
+              heapInputName(beforePath, k).cstring)
+            ctx.checkErr Z3_mk_const(ctx.raw, sym, srt)
+        if prevRaw != exitH.raw:
+          guarded[k] = wrap[Z3AnyAst](ctx,
+            checkedIte(ctx, guard.raw, exitH.raw, prevRaw))
+      wp[].closureExitHeaps = guarded; currentClosureExitHeaps = guarded
   if wp != nil:
     for k in nRaise ..< wp[].closureRaises.len:
       wp[].closureRaises[k].raised.path.pc.add guard
@@ -7556,10 +7605,13 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 C4 (ADR-0009). DSL higher-order call `filter`/`map`/`fold` over a
   ## `seq[T]` with a closure arg. INLINE path (concrete length ≤
   ## seqInlineThreshold under a permitting `inlinePolicy`): unroll the closure
-  ## per element (quantifier-free). AXIOM path (symbolic length): `map` →
-  ## `mapArray` (decidable array-map, NO universal-∀); `fold` → raw `Z3_mk_app`;
-  ## `filter` → `ceUnsupportedHof` (Phase-16 deferred). Bounded by
-  ## seqInlineThreshold (≤ 8) — no combinatorial fan-out.
+  ## per element (quantifier-free). Otherwise `map`/`filter` take the bounded
+  ## unroll (RFC-0016 HRV-09, HRV-09b: a symbolic length, or a concrete one
+  ## past the bound, guarded per element, the rest the budget deposit). AXIOM
+  ## path (`ipAlwaysAxiomatize`, and `fold`): `map` → `mapArray` (decidable
+  ## array-map, NO universal-∀); `fold` → raw `Z3_mk_app`; `filter` →
+  ## `ceUnsupportedHof`. Bounded by seqInlineThreshold (≤ 8) — no
+  ## combinatorial fan-out.
   let ctx = requireCurrentContext()
   let seqSV = lower(env, e.hofSeq)
   let hofResTy = if e.hofOp == "fold": e.hofRetElemTy else: tSeq(e.hofRetElemTy)
@@ -7660,19 +7712,20 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   # the deposit `overflow` (`drainUninitReads`, as `boundedSplit`): the
   # continuation is clean where the length is within the bound and tainted
   # `beBudgetExhaustedUnmodelled` where it is not, so an UNSAT is withheld
-  # and a SAT replay-gated on those paths only. A body that can reach the
-  # heap keeps the old path (a heap write is not guardable per element).
+  # and a SAT replay-gated on those paths only.
+  # RFC-0016 HRV-09b: a body that can reach the heap (`t:`, or `*`: it calls
+  # a proc value) is unrolled too, its heap effects guarded per element
+  # (`applyClosureGuarded`). A concrete length past the bound takes the same
+  # unroll: its overflow condition is `true`, so the whole continuation is
+  # the budget deposit (the bound is not raised).
   var symUnroll = false
-  if lenOpt.isNone and threshold > 0 and policy != ipAlwaysAxiomatize and
+  if not canInline and threshold > 0 and policy != ipAlwaysAxiomatize and
      e.hofOp in ["map", "filter"]:
     let hofBodiesU =
       if currentLowerSinks != nil: currentLowerSinks[].closureBodies
       else: currentClosureBodies
     let hofKeyU = (cloSV.closureSite.siteHash, cloSV.closureSite.declOrder)
-    if hofBodiesU.hasKey(hofKeyU):
-      symUnroll = true
-      for o in hofBodiesU[hofKeyU].outer:
-        if o == "*" or o.startsWith("t:"): symUnroll = false
+    symUnroll = hofBodiesU.hasKey(hofKeyU)
   if symUnroll:
     let lenZ = seqSV.seqLen # [placeholder-audited]
     let overflow = lenZ > mkInt(threshold)
@@ -7803,7 +7856,7 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
     else:
       raise newException(ValueError, "lowerHofCall: unknown HOF op " & e.hofOp)  # [raise-audited: category-c: parser-controlled op-string invariant (e.hofOp is restricted to map/filter/fold by the parser)]
   else:
-    # ---- AXIOM path (symbolic length, or concrete length above threshold). ----
+    # ---- AXIOM path (`ipAlwaysAxiomatize`, or `fold` past the inline path). ----
     case e.hofOp
     of "filter":
       # DEFERRED to Phase 16 — no Z3 seqFilter HOF; a quantified filter

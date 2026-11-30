@@ -3284,12 +3284,24 @@ cells = []
 id = "HRV-09b"
 table = "5.9"
 title = "`map` and `filter` with a closure keep `ceUnsupportedHof` where the bounded unroll does not apply: a concrete length past `seqInlineThreshold`, a body that reaches the heap or calls a proc value"
-state = "open"
-note = "split from HRV-09 (walker 620). (1) A concrete length above `seqInlineThreshold` (8) takes the old axiom path: `filter` declines, a capturing or non-`int` `map` declines, a capture-free `int -> int` `map` maps an unconstrained function symbol. Raising the bound is not allowed; a longer unroll is a budget. (2) A closure whose `lambdaOuter` holds `*` or a `t:` entry (it reads or writes the heap, or calls a proc value) is not unrolled: its heap effects are merged unconditionally per application, which a guard per element cannot express. (3) The closure HOF `fold` has no sequtils spelling."
+state = "closed"
+note = "closed at walker 658 on `wip/w5-hrv09b`. Before (c, `pinFind`, base ff5da021): a `map` or `filter` closure over a seq of unknown length that writes a captured ref (`b.v = b.v + 1`), writes it under a branch, or reads it (`x mod 10 + b.v`) was `sxUnknown` `ceUnsupportedHof` (its `lambdaOuter` holds `t:`, so it took the old axiom path); a closure calling a captured closure value (`*`) likewise; a concrete ten-element `filter`, capturing `map` or capture-free `map` was `ceUnsupportedHof`. Now: (2) every closure is unrolled as the HRV-09 pure ones are, and its heap effects are guarded per element in `applyClosureGuarded`: the heap after application `i` is, per key, `ite(i < len, exit, before)`, `before` the heap the application descended from (an earlier exit, else the caller heap; a key the caller had not touched is its input constant, `heapInputName`); allocation counters max-merge and live refs union, as every closure exit. A body that havocs a heap epoch (an opaque call) declines `ceUnsupportedHof` (an epoch names the later input reads, not guardable per element). The heap-writing, branch-writing and heap-reading shapes are exact (sat twin replayed, refuting twin `sxUnsat`); a concrete length within the bound was already exact (the inline path chains the exit heaps). (1) A concrete length past `seqInlineThreshold` takes the same unroll with an overflow that is `true`: `sxUnknown` by the budget name `beBudgetExhaustedUnmodelled` instead of `ceUnsupportedHof`; the bound is not raised. The axiom path stays only under `ipAlwaysAxiomatize` (the S7 suite now pins it there). (3) `fold` has no sequtils spelling; `foldl`/`foldr` are templates and exact since HRV-09. Remainder: HRV-09c."
 source = "HRV-09"
-evidence = "`tests/tsymex_0016_hrv09_hof.nim` `c1` (a ten-element concrete `filter`, `ceUnsupportedHof`)"
-moves = "a per-element guard for exit heaps and by-reference writes; nothing for the bound"
-pins = ["tsymex_0016_hrv09_hof"]
+evidence = "`tests/tsymex_0016_hrv09b_hof.nim`: `h1s`/`h1r` (a heap write per element), `h2s`/`h2r` (a heap write under the filter branch), `h3s`/`h3r` (a heap read), `h5s`/`h5r` (concrete length in bound), each `pinFind` on c and cpp with a sat and a refuting twin; `h4s`/`h4r` and `c1`..`c3` pin the HRV-09c remainder by name; `tsymex_0016_hrv09_hof` `c1` moved to `beBudgetExhaustedUnmodelled`. Mutation: the guard `ite` replaced by the bare exit heap made `h1s` `sxUnknown` and `h1r` a false `sxSat` that `pinFind` caught natively (`PinFailure`)."
+moves = "a `map`/`filter` closure that reaches the heap exact over a seq of unknown length; a concrete length past the bound named as the budget"
+pins = ["tsymex_0016_hrv09b_hof", "tsymex_0016_hrv09_hof"]
+cells = []
+
+[[row]]
+id = "HRV-09c"
+table = "5.9"
+title = "`map` and `filter` with a closure: no exact model past `seqInlineThreshold`; a body capturing a closure value or havocking a heap epoch declines"
+state = "open"
+note = "split from HRV-09b (walker 658). (1) A concrete length above `seqInlineThreshold` (8) is the budget deposit `beBudgetExhaustedUnmodelled` (overflow `true`), so a sat twin is `sxUnknown` too (measured: `c1`..`c3`; the tainted SAT is not promoted). An exact model needs a non-unrolled encoding: a `map` as a Z3 lambda of the body over one symbolic argument (one descent, its return sub-paths as an `ite`; a raise needs a disjunction over every element or a quantifier), a `filter` as a prefix count (a recursive function or an index map). Raising the bound is not allowed. (2) A body that calls a captured closure value (`let g = proc ...; xs.map(proc(x: int): int = g(x) + 1)`) is unrolled since HRV-09b, but its capture of a closure value is `seUnsupportedCompoundSortLeaf` (the funcSym env has no sort for a closure leaf), so `sxUnknown`. (3) A body that havocs a heap epoch (an opaque call) declines `ceUnsupportedHof` in `applyClosureGuarded`; not pinned (no SUT built)."
+source = "HRV-09b"
+evidence = "`tests/tsymex_0016_hrv09b_hof.nim` `c1`..`c3` (`beBudgetExhaustedUnmodelled`), `h4s`/`h4r` (`seUnsupportedCompoundSortLeaf`)"
+moves = "an exact `map`/`filter` past the bound without a longer unroll; a closure value as a closure capture"
+pins = ["tsymex_0016_hrv09b_hof"]
 cells = ["errorkind:ceUnsupportedHof"]
 
 [[row]]

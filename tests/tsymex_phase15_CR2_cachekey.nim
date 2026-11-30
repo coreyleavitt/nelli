@@ -1803,7 +1803,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## the rune offset exactly past a byte above 0x7f. No key bytes change.
     ## RFC-0016 W-41h (632->633, renumbered from 656 at landing): an uncapped string query runs under `seqQueryRLimit`, and a string
     ## pinned to a literal is read as it where `catLitCmp` reads the comparison. No key bytes change.
-    check symexWalkerVersion == "633"
+    ## RFC-0016 HRV-09b (633->658): a heap-reaching `map`/`filter` closure is unrolled with its exit heap guarded per element;
+    ## a concrete length past `seqInlineThreshold` is the budget deposit. No key bytes change.
+    check symexWalkerVersion == "658"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

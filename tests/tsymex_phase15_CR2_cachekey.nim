@@ -1771,7 +1771,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-09 (619->620): `map` and `filter` over a seq of symbolic
     ## length unroll under `seqInlineThreshold`; `foldl` over a parameter seq
     ## is no longer declined. No key bytes change.
-    check symexWalkerVersion == "620"
+    ## RFC-0016 HRV-24 (620->641): an unprovable node bans the int params it
+    ## depends on under unchecked arithmetic; a string length has an interval.
+    ## No key bytes change.
+    check symexWalkerVersion == "641"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

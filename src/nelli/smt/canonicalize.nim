@@ -2507,7 +2507,10 @@ const renderAsChoicesVersion* = "12"
 ##   guarded by `index < len` (the closure's raises and exit facts hold only there); a length past the bound is the tainted fork `beBudgetExhaustedUnmodelled`, pruned where the path's
 ##   query shows no such length. `foldl` over a parameter seq no longer declines `lent/unlisted` (`nnkPragmaExpr`, the `a {.inject.}` of its body, is a listed node kind). Verdicts
 ##   change: those shapes, `sxUnknown` (`ceUnsupportedHof`, `feUnsupportedOp`) before. No key bytes change.
-const symexWalkerVersion* = "620"
+## - RFC-0016 HRV-24 (620->641): under unchecked arithmetic an unprovable add/sub/mul/neg bans the int params it depends on (traced through the locals it reads), not every int param, so a provably safe sibling
+##   promotes; a node the trace cannot follow keeps the whole-program ban. A string length carries the interval `[0, high(int)]`, so `s.len - a` is provable. Verdicts change: promotion (`r.abstractions`) in
+##   `-d:danger` and `--overflowChecks:off` builds; the bit-vector and the Int answer the same. No key bytes change.
+const symexWalkerVersion* = "641"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -103,15 +103,14 @@ func replayInScope*(target: SymexTarget): bool =
   ##   * `stkNilAccess` -- never: a raw-`ptr` nil deref is a SIGSEGV, not a
   ##     catchable Defect, and a `ref` nil deref is catchable only under
   ##     nil-checking builds. Executing could kill the caller's process.
-  ##   * EVERY target under `--panics:on` (`nimPanics`), where a Defect is
-  ##     not catchable and aborts the process. S2 declined only the Defect
-  ##     TARGETS there; RFC-0005 S10 widens it to all targets, because S10
-  ##     runs replay implicitly inside `symexFind`/`symexFindAllWitnesses`
-  ##     on a CANDIDATE -- a witness from a path whose model diverges from
-  ##     reality by construction (`scSpurious`), so the real `fn` may hit a
-  ##     Defect the model never forked (an `IndexDefect` before a label, a
-  ##     user `Defect` subtype the `endsWith("Defect")` convention misses)
-  ##     even when the target itself is a label.
+  ##   * RFC-0016 INT-27: `--panics:on` declines nothing more. RFC-0005 S10
+  ##     declined every target there, because the replay ran in the host and
+  ##     a Defect the model never forked (a `scSpurious` path) would have
+  ##     ended it. Since S8ct every replay runs in a child (`replayproc.nim`),
+  ##     whose ending is its own: a label is reported as it is hit, and a
+  ##     Defect is classified at its raise, where Nim calls the child's
+  ##     `unhandledExceptionHook` before it ends the process
+  ##     (`armReplayPanic`). A child that ends before either is `roCrashed`.
   ##   * `stkRaisedExn` for `NilAccessDefect` -- never, for `stkNilAccess`'s
   ##     reason (RFC-0005 S8k). S10 replays an `sxRaised` candidate against
   ##     `tRaisedExn(<its type>)`, and the walker's only producer of that
@@ -122,8 +121,6 @@ func replayInScope*(target: SymexTarget): bool =
   ##   * otherwise every kind (`stkLabel`, the Defect targets, any other
   ##     `stkRaisedExn`): an escaping exception, Defects included, is caught
   ##     by the replay frame and classified.
-  const panics = buildSemantics.panics
-  if panics: return false
   case target.kind
   of stkLabel, stkAssertionViolation, stkIndexError, stkFieldDefect: true
   of stkRaisedExn: target.typeFilter != "NilAccessDefect"
@@ -153,6 +150,49 @@ func replayReached*(target: SymexTarget; hits: HashSet[string];
       (target.typeFilter.len == 0 or $escaped.name == target.typeFilter)
   of stkNilAccess:          false   ## out of scope; never executed
   of stkUndefined:          false   ## RFC-0016 K10a-target: never executed
+
+var panicTarget: SymexTarget
+var panicArmed = false
+var panicHostHook: proc (e: ref Exception) {.nimcall, tags: [], gcsafe,
+                                             raises: [].}
+
+proc replayPanicHook(e: ref Exception) {.nimcall, tags: [], gcsafe,
+                                         raises: [].} =
+  ## RFC-0016 INT-27. The child's `unhandledExceptionHook` under
+  ## `--panics:on`, where Nim calls it at the raise of every Defect, before it
+  ## ends the process (`raiseExceptionAux`): no `except` and no `finally` runs
+  ## first, so the Defect escapes `fn` exactly as the walker models it (W1-c2,
+  ## the S8cu crash channel). One that reaches the target is reported as
+  ## reached (`sendReplayHit`), as a label is when it is hit. A hook the
+  ## program installed runs after it, as it would natively.
+  {.cast(gcsafe).}:
+    if panicArmed:
+      panicArmed = false
+      var reached = false
+      try: reached = replayReached(panicTarget, initHashSet[string](), e)
+      except Exception: discard
+      if reached: sendReplayHit()
+    if panicHostHook != nil: panicHostHook(e)
+
+proc armReplayPanic*(target: SymexTarget) =
+  ## RFC-0016 INT-27. Called by the replay body inside the child once `fn`'s
+  ## arguments are bound, so a Defect a conversion of the witness raises is
+  ## not the SUT's. Under `--panics:on` a Defect cannot reach the replay frame
+  ## (the process ends at its raise), so the frame's classification is done
+  ## by `replayPanicHook` instead. Elsewhere it does nothing: the frame
+  ## catches the Defect.
+  when buildSemantics.panics:
+    panicTarget = target
+    panicArmed = true
+    if unhandledExceptionHook != replayPanicHook:
+      panicHostHook = unhandledExceptionHook
+      unhandledExceptionHook = replayPanicHook
+
+proc disarmReplayPanic*() =
+  ## RFC-0016 INT-27. `fn` has returned or raised into the frame: a Defect
+  ## after this point is not the SUT's.
+  when buildSemantics.panics:
+    panicArmed = false
 
 proc formalParamTypes*(fn: NimNode): seq[NimNode] =
   ## RFC-0005 S10. The declared parameter types of the typed proc `fn`, one

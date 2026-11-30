@@ -155,8 +155,12 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
   for e in entry:
     if e.fixed: fixedEntry.add (g: e.g, idx: e.idx)
   proc runBody(childWitId, childTgtId: NimNode): NimNode =
+    # RFC-0016 INT-27: once the arguments are bound, a Defect that ends the
+    # child under `--panics:on` is the SUT's, classified at its raise.
+    let afterBind = newStmtList(newAssignment(boundId, newLit(true)),
+                                newCall(bindSym"armReplayPanic", childTgtId))
     let splat = emitWitnessSplat(call, params.len, childWitId, paramTys,
-                                 newAssignment(boundId, newLit(true)),
+                                 afterBind,
                                  params, globals, fixedEntry)
     var setEntry = newStmtList()
     for (g, k, fixed) in entry:
@@ -171,6 +175,7 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
         setEntry.add quote do:
           when typeof(`childWitId`[`pos`][1]) is typeof(`g`):
             if `childWitId`[`pos`][0]: `g` = `childWitId`[`pos`][1]
+    let disarmPanic = bindSym"disarmReplayPanic"
     result = quote do:
       var `escId`: ref Exception = nil
       var `boundId` = false
@@ -181,6 +186,7 @@ proc emitStartReplay*(fn: NimNode; params: seq[IRParam];
         `splat`
       except Exception as e:
         `escId` = e
+      `disarmPanic`()
       let `hitsId` = symexCaptureEnd()
       ReplayReport(reached: replayReached(`childTgtId`, `hitsId`, `escId`),
                    bound: `boundId`)

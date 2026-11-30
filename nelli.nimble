@@ -2496,6 +2496,8 @@ task test, "Run the test suite":
             # limits and start-up, and the wire reader's bounds.
             "tsymex_0016_int28_child",
             "tsymex_0016_int28_child_reexec",
+            "tsymex_0016_int27_panics",
+            "tsymex_0016_int27_panics_reexec",
             "tsymex_0016_int30_wire",
             "tsymex_0016_int31_keyholes",
             "tsymex_0016_int32_settle",

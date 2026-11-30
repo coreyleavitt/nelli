@@ -2292,11 +2292,26 @@ id = "INT-27"
 table = "5.8b"
 title = "Under `--panics:on` `replayInScope` declines every target (`replayInScope`, `replay_footprint.nim:100`; the `nimPanics` gate `:125-126`), so every lossy clean winner is `rsUnconfirmed` (`settleWinner`, `replay_settle.nim:242`) and none is `trusted()`. In W1-c2's scope (the panics profile, §11)."
 class = "precision"
-state = "open"
-note = ""
+state = "closed"
+note = "closed at walker 651 (placeholder, renumbered at landing), 2026-11-30. The gate was RFC-0005 S10's, when the replay ran in the host and a Defect the model never forked would have ended it; since S8ct every replay runs in a child, so the gate only cost precision. Gone: the child installs `unhandledExceptionHook` once `fn`'s arguments are bound (`armReplayPanic`), which Nim calls at the raise of every Defect under `--panics:on` before it ends the process (no `except` or `finally` runs first, as the walker models it, W1-c2); a Defect that reaches the target writes the hit (`sendReplayHit`), as a label does when it is hit. A child that ends without one is `roCrashed` (unconfirmed). Before: every lossy clean winner `rsUnconfirmed`, an `scSpurious` crash candidate `sxUnknown`. After: a lossy label winner `rsConfirmed` and `trusted()`; a lossy Defect claim `rsConfirmed`, still `witnessUnsafe`; the candidate `sxRaised`, `rsConfirmed`, `witnessUnsafe`. A nil dereference stays out of scope (`rsUnconfirmed`). What stays open is INT-27b"
 source = "0.9.1 wiring audit"
 cells = []
 aliases = ["HRV-100"]
+pins = ["tsymex_0016_int27_panics", "tsymex_0016_int27_panics_reexec"]
+evidence = "pinned: `tests/tsymex_0016_int27_panics.nim` (fork) and `tests/tsymex_0016_int27_panics_reexec.nim` (re-exec), c and cpp; `tsymex_0016_wa_runtime_panics` candidate pin moved from declined to confirmed"
+
+[[row]]
+id = "INT-27b"
+table = "5.8b"
+title = "Under `--panics:on` a SUT that replaces `unhandledExceptionHook` while its replay runs displaces the replay's (`armReplayPanic`): its Defect ends the child with no hit written, so the claim stays `rsUnconfirmed` (sound, imprecise)"
+class = "precision"
+state = "open"
+note = "INT-27b (2026-11-30). Nim's panic path offers no other hook before it ends the process (`raiseExceptionAux` tests `nimPanics` before the raise hooks). A fix would re-arm the hook after each write the SUT makes to it, or read the escaping Defect from a patched toolchain's exit path"
+home = "Wave 5 precision"
+source = "INT-27"
+cells = []
+pins = ["tsymex_0016_int27_panics"]
+evidence = "pinned: `INT-27b` suite of `tests/tsymex_0016_int27_panics.nim`"
 
 [[row]]
 id = "INT-28"

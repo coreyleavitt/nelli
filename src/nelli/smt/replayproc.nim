@@ -491,6 +491,18 @@ proc armReplayHit*(label: string) =
     hitDepth = symexCapture.enclosing.len
     symexHitSink = hitSink
 
+proc sendReplayHit*() {.gcsafe, raises: [], tags: [].} =
+  ## RFC-0016 INT-27. Reports the target reached from a point where the child
+  ## cannot return to its replay frame: under `--panics:on` a Defect ends the
+  ## process from its raise (`armReplayPanic`). Written once, as a label's hit
+  ## is (`hitSink`), and a no-op outside a child.
+  {.cast(gcsafe).}:
+    {.cast(tags: []).}:
+      if not hitSent and hitOut != nil:
+        hitSent = true
+        try: hitOut('H')
+        except Exception: discard
+
 proc flagsChar(r: ReplayReport): char =
   char(ord('0') + ord(r.reached) + 2 * ord(r.bound))
 

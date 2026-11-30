@@ -53,7 +53,8 @@ import ./replayresult
 #     `dcFabricated` (k-unroll survivor) witness, and by `replayTimeoutMs`: the
 #     replay's child is killed past it (`roTimedOut`).
 #   * Defects -- caught by the replay frame and classified; under
-#     `--panics:on` nothing is replayed (`replayInScope`); a raw-`ptr`
+#     `--panics:on` (where a Defect ends the child at its raise) classified
+#     at the raise (`armReplayPanic`, RFC-0016 INT-27); a raw-`ptr`
 #     witness is never executed (`witnessFidelity`); a candidate whose path
 #     went through the walker's nil-dereference edge, escaping or caught,
 #     is never executed (RFC-0005 S8k: `nilDerefOnPath`, and a

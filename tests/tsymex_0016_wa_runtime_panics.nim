@@ -4,7 +4,7 @@
 ## (`replayNotRun`, `endsChild` false) and used to overwrite the claim's own
 ## `witnessUnsafe`: `hostRunnable` was true and `assertCoveredBy` ran it in the
 ## host, which killed the process.
-from ./s8cu_helpers import named, crashForms, crashForm, pinCrashSelf,
+from ./s8cu_helpers import crashForms, crashForm, pinCrashSelf,
   cellKey, faGeneric, ceDefect
 import std/[unittest, strutils]
 import nelli
@@ -82,25 +82,23 @@ suite "WA-B S4: the cached crash claim":
     pinCrashSelf(cellKey(faGeneric, "k9d/tsymex_0016_wa_runtime_panics/lossyAssert/tAssertionViolation()"),
                  "lossyAssert", ceDefect)
 
-suite "WA-B S4: a crash candidate is never settled into a claim":
+suite "WA-B S4: a crash candidate settles into an unsafe claim":
   ## `settleCandidate` ORs the claim's own `witnessUnsafe` into the replay's
-  ## `endsChild`, but only after a CONFIRMING replay, and no crash claim can
-  ## be confirmed: `replayInScope` is false for every target under
-  ## `--panics:on` (the only build where a Defect is a crash claim), and for
-  ## `NilAccessDefect` anywhere. So a crash claim on a replay-eligible
-  ## (`scSpurious`) path stays `sxUnknown`: it is never reported, and its
-  ## flag has nothing to clear. This pins that. If a change makes such a
-  ## candidate replayable, this fails, and that change has to carry the
-  ## claim's `witnessUnsafe` through `settleCandidate` (a confirmed crash
-  ## claim would otherwise be `hostRunnable`).
-  test "an scSpurious crash claim is declined, not settled":
+  ## `endsChild` after a confirming replay. RFC-0016 INT-27 made such a
+  ## candidate replayable under `--panics:on` (the only build where a Defect
+  ## is a crash claim): the child classifies the Defect at its raise. So a
+  ## crash claim on a replay-eligible (`scSpurious`) path is confirmed and
+  ## reported, and it is never `hostRunnable`. (Before INT-27 it stayed
+  ## `sxUnknown`, `rsNotNeeded`.)
+  test "an scSpurious crash claim is confirmed, and unsafe":
     check defined(nimPanics)
     let r = symexFind(candidateOverflow, tRaisedExn("OverflowDefect"))
     checkpoint $r.status & " " & $r.soundness
-    check r.status == sxUnknown
-    check r.errors.named(feGlobalHavoc)
-    check scSpurious in r.soundness.runTaint
-    check r.soundness.replay == rsNotNeeded
-    # The candidate is real natively: the decline is not a refutation.
+    check r.status == sxRaised
+    check scSpurious in r.soundness.pathTaint
+    check r.soundness.replay == rsConfirmed
+    check r.soundness.witnessUnsafe
+    check not hostRunnable(r.soundness)
+    # The claim is real natively.
     pinCrashSelf(cellKey(faGeneric, "k9d/tsymex_0016_wa_runtime_panics/candidateOverflow/tRaisedExn(\"OverflowDefect\")"),
                  "candidateOverflow", ceDefect)

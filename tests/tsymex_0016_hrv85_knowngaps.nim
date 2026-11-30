@@ -15,7 +15,7 @@
 ##  * `newSeq` at a length under 2^20, `unsafeNew` at the pointee's size;
 ##  * `{.push checks: off.}` inside a routine body.
 ## Named declines kept (HRV-85b; the `seq[Table]` field of a `new` ref is exact
-## since walker 671, `tsymex_0016_hrv85b_seqtab`): `beSolverUndef` past `maxSeqLen` (a budget), a seq
+## since walker 648, `tsymex_0016_hrv85b_seqtab`): `beSolverUndef` past `maxSeqLen` (a budget), a seq
 ## constructor past 2^20 and an `unsafeNew` under the pointee's size
 ## (`feUnsupportedOp`, ceilings never go up). Recorded, not changed:
 ## `maxRecursiveValueDepth = 2` is a const by design; the setjmp nil

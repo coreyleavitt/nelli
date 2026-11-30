@@ -2120,6 +2120,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13b_excmsg",
             "tsymex_0016_hrv81_shapes",
             "tsymex_0016_hrv73_strops",
+            "tsymex_0016_hrv73b_radix",
             "tsymex_0016_hrv86_knowngaps",
             "tsymex_0016_hrv86_knowngaps_reexec",
             "tsymex_0016_hrv81b_rest",

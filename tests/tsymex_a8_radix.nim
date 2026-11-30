@@ -10,9 +10,9 @@
 ##   toHex(x: uint16)        → 4-char hex (same)
 ##   toBin(x: uint8, 8)      → 8-char binary with literal-len arg
 ##
-## Degraded → sxUnknown (Invariant 3 — never a crash/silent UNSAT):
-##   toOct(...)              → iekStrUnsupported (no Z3 oct primitive)
-##   toHex(x, n)             → iekStrUnsupported when n is symbolic
+## RFC-0016 HRV-73b (walker 669): `toOct` with a signed operand past its
+## width and `toHex(x, n)` with a symbolic `n` lower too (the native 64-bit
+## digit loop); `tsymex_0016_hrv73b_radix` pins the rest.
 ##
 ## Walker version pin: "35" (A7-S1 Rune codepoint model bumped 34→35; A8 landed at 33).
 
@@ -42,18 +42,27 @@ proc binLow(x: int64) =
   if toBin(x, 8) == "00001010":
     symexTarget("bin8")
 
-# ---- SUT 4a: toOct → sxUnknown (no Z3 oct primitive, sound degrade) ---------
-# toOct takes BiggestInt (= int64). 22 digits read 66 bits of a signed operand:
-# HRV-73 models `toOct(x, len)` but declines that read (`toOct_signed_wide`).
+# ---- SUT 4a: toOct past the operand's 64 bits -------------------------------
+# toOct takes BiggestInt (= int64). 22 digits read 66 bits: the 22nd digit is
+# bit 63 alone (native mask), so "377" (3 chars) never matches 22 digits and
+# the 22-digit image of -1 does.
 proc octDegrade(x: int64) =
   if toOct(x, 22) == "377":
     symexTarget("oct")
+proc octWide(x: int64) =
+  if toOct(x, 22) == "1777777777777777777777":
+    symexTarget("oct")
 
-# ---- SUT 4b: toHex with symbolic (non-literal) len → sxUnknown --------------
-# Passes `n` as a runtime param so the parser sees a non-literal len and degrades.
+# ---- SUT 4b: toHex with symbolic (non-literal) len --------------------------
+# `n` is a runtime param: HRV-73b lowers it (a suffix of the 16 digits, or a
+# pad over them); `1 <= n <= 100` keeps the `Positive` conversion's raise
+# and the allocation bound (a native run past it fails to allocate) off the path.
 # toHex is generic (SomeInteger), so uint8 works here.
 proc hexDynLen(x: uint8, n: int) =
-  if toHex(x, n) == "FF":
+  if n >= 1 and n <= 100 and toHex(x, n) == "FF":
+    symexTarget("hexDyn")
+proc hexDynLenD(x: uint8, n: int) =
+  if n >= 1 and n <= 100 and toHex(x, n) == "FF" and x != 255:
     symexTarget("hexDyn")
 
 suite "symex Phase 16 A8 — toHex/toBin BV-nibble radix formatting":
@@ -81,22 +90,18 @@ suite "symex Phase 16 A8 — toHex/toBin BV-nibble radix formatting":
     check r.status == sxSat
     check r.witness[0] == 10
 
-  test "toOct → sxUnknown (no Z3 oct primitive, Invariant 3 sound degrade)":
-    ## A signed toOct past its width is declined (iekStrUnsupported → seUnsupportedStringOp).
-    ## Must never crash or produce a silent UNSAT.
-    let r = pinFind(octDegrade, tLabel("oct"))
-    check r.status == sxUnknown
-    check r.errors.len >= 1
-    check r.errors[0].kind == seUnsupportedStringOp
+  test "toOct past the operand's 64 bits (HRV-73b)":
+    ## A signed toOct past its width lowers: 22 digits never equal "377".
+    check pinFind(octDegrade, tLabel("oct")).status == sxUnsat
+    check pinFind(octWide, tLabel("oct")).status == sxSat
 
-  test "toHex with symbolic (dynamic) len → sxUnknown (non-literal len degrades)":
-    ## toHex(x, n) where n is a runtime parameter is not encodable (the digit
-    ## chain length would be symbolic → unbounded). Parser routes to
-    ## iekStrUnsupported; boundary maps to seUnsupportedStringOp → sxUnknown.
+  test "toHex with a symbolic len (HRV-73b)":
+    ## The digits of a symbolic len are a suffix of the 16 digits of the
+    ## operand's 64-bit value (n <= 16), or a pad over them.
     let r = pinFind(hexDynLen, tLabel("hexDyn"))
-    check r.status == sxUnknown
-    check r.errors.len >= 1
-    check r.errors[0].kind == seUnsupportedStringOp
+    check r.status == sxSat
+    check r.witness[0] == 255
+    check pinFind(hexDynLenD, tLabel("hexDyn")).status == sxUnsat
 
 suite "symex Phase 16 A8 — walker version pin":
 

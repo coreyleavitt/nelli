@@ -221,7 +221,7 @@ proc s5LiveReplaceRe(s: string) =
 # ---- (e) must-NOT-promote: the funnels' ⊤ kinds -----------------------------
 
 proc s5ToOctDead(x: int, n: int) =
-  let t = toOct(x, 22)
+  let t = parseFloat($x)
   discard t
   if n == 5 and n == 6:
     symexTarget("s5_tooct_dead")
@@ -533,7 +533,7 @@ suite "RFC-0005 S5 (d) -- a caught operand raise is never dropped with the op":
 
 suite "RFC-0005 S5 (e) -- the funnels' substituting kinds stay ⊤":
 
-  test "seUnsupportedStringOp (toOct, the S3 F2 shape) keeps an unreachable target sxUnknown":
+  test "seUnsupportedStringOp (parseFloat, the S3 F2 shape) keeps an unreachable target sxUnknown":
     let r = pinFind(s5ToOctDead, tLabel("s5_tooct_dead"))
     checkpoint($kindNames(r.errors))
     check r.status == sxUnknown

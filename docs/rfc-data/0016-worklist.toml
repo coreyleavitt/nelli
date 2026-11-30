@@ -3492,14 +3492,27 @@ pins = ["tsymex_0016_hrv73_strops"]
 id = "HRV-73b"
 table = "5.9"
 title = "the remainder of HRV-73: a radix format (`toHex`/`toBin`/`toOct`) with a symbolic `len`, a non-int operand, a signed operand read past its width or more than 64 digits, `nre` find/contains/match, a refuting twin Z3 cancels at the query limit, and the other `seUnsupportedStringOp` producers (`parseFloat`)"
-state = "open"
-note = "open: split from HRV-73, kept declined by name. A symbolic `len` makes the digit chain unbounded; a signed operand read past its width needs the native sign extension of a BiggestInt (the bits above the width are copies of the sign), not modelled; `parseFloat` has no string-to-float model. `nre` has no model (its `Option[RegexMatch]` result and `matchBounds` have no row; `match` meets a `decodeRegexSpec` assertion, declined as `weInternalWalkerFault`). A refuting twin over `find(re, start) == 3` or `find(a|b) == 2` with a pinned byte answers `beSolverUndef` (the query limit), not `sxUnsat`."
+state = "closed"
+note = "closed on `wip/w5-hrv73b` (walker 669). Native probed on c and cpp (strutils 2.2.10): the digit loop reads a 64-bit `u`, the operand sign extended when signed (`toBin`/`toOct` take a BiggestInt; `toHex` casts `BiggestInt(x)`), zero extended when not; digit k is `(u shr (bits*k)) and mask` (`toOct`'s 22nd digit is bit 63 alone), and past the 64 bits a `toBin`/`toOct` digit is '0' (the mask shifts out; NOT a sign copy) while a `toHex` digit is 'F' for a negative signed operand (`toHexImpl` refills `n` with ones). `iekRadixFmt` now widens the operand to BV64 by its classified signedness and width (strOp `<name>:<base>:<N|*>:<s|u><width>`; a lowered width other than the classified one declines). Exact now: a signed operand past its width, more than 64 digits (a constant pad, an `ite` on the sign for a signed `toHex`), and a symbolic `int` len: bound in a `let` after the operand, `RangeDefect` below 1 when it was converted to `Positive`, a path decline (`feUnsupportedOp`) above `maxModelledInitialSize` (a native run there fails to allocate), and the value `ite(L <= full, substr(digits, full - L, L), pad ++ digits)` with a fresh `pad` of length `max(L - full, 0)` in `0*` (or `F*`/`0*` on the sign). A literal len above `maxModelledInitialSize` declines by name (`<name>_len_above_bound`). Still declined, now HRV-73c: `toHex(s: string)` (`toHex_non_int`), a symbolic len of other than `int` or in a guard condition (`<name>_dynamic_len`), `parseFloat`, `nre`, and the `beSolverUndef` regex twins. The three suites that used `toOct(x, 22)` as their `seUnsupportedStringOp` producer use `parseFloat($x)` now."
 home = "W5"
 source = "HRV-73"
-evidence = "`tests/tsymex_a8_radix.nim` (`toHex` with a symbolic len, `toOct(x, 22)` over an int64), `tests/tsymex_0016_hrv73_strops.nim` (the `nre` declines) and the S3/S5 suites that use that `toOct` as the decline producer, each `sxUnknown` with `seUnsupportedStringOp`."
-moves = "radix format with a symbolic len, a signed operand past its width, parseFloat"
+evidence = "`tests/tsymex_0016_hrv73b_radix.nim` (w1-w5, c1-c5, s1-s6, r1, each `pinFind` with a refuting twin; d1-d3 declined by name) and `tests/tsymex_a8_radix.nim` (`octDegrade` `sxUnsat`, `octWide` and `hexDynLen` `sxSat`, `hexDynLenD` `sxUnsat`): `sxUnknown` `seUnsupportedStringOp` before (walker 644), definite after (669)."
+moves = "radix format with a signed operand past its width, more than 64 digits and a symbolic int len: decline to exact"
+cells = []
+pins = ["tsymex_0016_hrv73b_radix", "tsymex_a8_radix"]
+
+[[row]]
+id = "HRV-73c"
+table = "5.9"
+title = "the remainder of HRV-73b: `toHex(s: string)`, a radix format with a symbolic len of other than `int` or in a guard condition, `parseFloat`, `nre` find/contains/match, refuting twins answered `sxUnknown`/`beSolverUndef`"
+state = "open"
+note = "open: split from HRV-73b, kept declined by name. `toHex(s: string)` (two hex digits a byte) needs a per-byte map of a symbolic string to a string twice its length (`toHex_non_int`). A symbolic len typed other than `int` (an `int32` argument) or inside a guard condition declines `<name>_dynamic_len`. `parseFloat` has no string-to-float model. `nre` has no model (`Option[RegexMatch]`, `matchBounds`; `match` meets a `decodeRegexSpec` assertion). Measured at walker 669, c: the refuting twin `toBin(x, n)[5] == '1'` under `n == 70` (a pad byte of the symbolic-len pad) answers `sxUnknown`, not `sxUnsat` (the reachable twin `s[6] == '1'` is `sxSat`); the HRV-73 regex twins `find(re\"a|b\") == 2 and s[0] == 'a'` and `find(re\"a\", 1) == 3 and s[1] == 'a'` answer `beSolverUndef` (not re-measured here). A radix len past `maxModelledInitialSize` declines (allocation is host-dependent) and a string past `maxSeqLen` (128) is a budget decline, as elsewhere."
+home = "W5"
+source = "HRV-73b"
+evidence = "`tests/tsymex_0016_hrv73b_radix.nim` (d1 `toHex(s)`, d2 `parseFloat`, d3 an `int32` len, each `seUnsupportedStringOp`; `s6d` pinned `sxUnknown`), `tests/tsymex_0016_hrv73_strops.nim` (the `nre` declines), and the S3/S5/W10 suites that use `parseFloat($x)` as the decline producer."
+moves = "toHex of a string, a non-int symbolic len, parseFloat, nre, the sxUnknown refuting twins"
 cells = ["errorkind:seUnsupportedStringOp"]
-pins = ["tsymex_a8_radix", "tsymex_0016_hrv73_strops"]
+pins = ["tsymex_0016_hrv73b_radix", "tsymex_0016_hrv73_strops"]
 
 [[row]]
 id = "HRV-85"

@@ -73,7 +73,7 @@ proc two2(p, q: ref P) = # a parameter on the cell, one not
     p.a = 9
     if q.a == 9: symexTarget("hit")
 
-proc cy1(p: Nd) =        # PRC-15g: a cell reachable from the binding that points back at it
+proc cy1(p: Nd) =        # PRC-15g (closed): a cell reachable from the binding that points back at it
   if p == gC and not p.isNil and gC.next == gC: symexTarget("hit")
 
 proc show(errs: seq[SymexErrorInfo]): string =
@@ -145,8 +145,6 @@ suite "PRC-15f: a parameter that is a global's own cell":
     check hits[5] == true
     check hits[6] == false
 
-suite "PRC-15g (open): a cell that points back at the global":
-  test "not trusted, never unsat":
-    ## natively real (`gC.next = gC`), but the replay writes the witness cell's
-    ## fields through `gC`, so `next` is the witness cell, not `gC`
-    notTrusted(cy1)
+suite "PRC-15g: a cell that points back at the global (see tsymex_0016_prc15g_cycle)":
+  test "cy1 is trusted":
+    sat(cy1)

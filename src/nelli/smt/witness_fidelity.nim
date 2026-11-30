@@ -253,6 +253,25 @@ proc emitWitnessSplat*(callee: NimNode; nParams: int; witId: NimNode;
             if `witId`[`pos`][0] and not `witId`[`pos`][1].isNil and
                cast[pointer](`pv`) == cast[pointer](`witId`[`pos`][1]):
               `pv` = `g`
+  # RFC-0016 PRC-15g. A field of a cell the argument or a fixed global holds
+  # that the model sets at a `fixedEntry` global's witness cell is the global's
+  # own pointer: `gC.next == gC`, a cycle through two globals, a field of a
+  # parameter's cell that is the global. The globals' fields were written from
+  # the witness cells by the caller, so they hold the witness cell.
+  for (g, idx) in fixedEntry:
+    let pos = newLit(idx)
+    var fixes = newStmtList()
+    for (g2, _) in fixedEntry:
+      fixes.add quote do:
+        cellFix(`g2`[], cast[pointer](`witId`[`pos`][1]), `g`)
+    for i in 0 ..< nParams:
+      let pv = pvars[i]
+      fixes.add quote do:
+        cellFix(`pv`, cast[pointer](`witId`[`pos`][1]), `g`)
+    preamble.add quote do:
+      when typeof(`witId`[`pos`][1]) is typeof(`g`):
+        if `witId`[`pos`][0] and not `witId`[`pos`][1].isNil:
+          `fixes`
   for j in 0 ..< min(nParams, params.len):
     if params[j].ty == nil or params[j].ty.kind != itPtr: continue
     let pj = pvars[j]

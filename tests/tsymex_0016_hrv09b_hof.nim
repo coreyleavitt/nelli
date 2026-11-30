@@ -135,9 +135,6 @@ suite "HRV-09b":
       check r.status == sxSat
       check not named(r.errors, beBudgetExhaustedUnmodelled)
     exact(c1); exact(c3)
-    # HRV-09d (0): `c2`'s `x mod 10 + c` reads a capture in a checked addition;
-    # its overflow fork is not refuted by the purity check, so the unroll's
-    # budget stands.
-    let r2 = pinFind(c2, tLabel("hit"))
-    check r2.status == sxUnknown
-    check named(r2.errors, beBudgetExhaustedUnmodelled)
+    # HRV-09d (0): `c2`'s `x mod 10 + c` reads a capture in a checked
+    # addition; its overflow is refuted under the caller's bound on `c`.
+    exact(c2)

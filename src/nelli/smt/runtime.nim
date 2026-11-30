@@ -7182,9 +7182,23 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # RFC-0005 S8bh: the body specialised to the call's shared locations.
   let outerBodyPc = closureBodyCallerPc
   closureBodyCallerPc = outerBodyPc & currentCallerPc
+  # RFC-0016 HRV-09d: the body's own statements reseed the caller-path
+  # threadvars (`seedCallerHeapThreadvars`) with the BODY's path, and
+  # `restorePendingLowerEffects` puts back only the caller's heap. So after
+  # the descent "the calling path" read the body's: a second closure call
+  # in the same expression descended with the first body's pc as its
+  # caller pc (a target in it solved without the caller's branch
+  # conditions), and `lowerHofSymbolic` refuted a raise under the body's pc
+  # (`x mod 10 + c`'s overflow, dead only under the caller's bound on `c`).
+  let savedCallerPc = currentCallerPc
+  let savedCallerTaint = currentCallerTaint
+  let savedCallerUb = currentCallerUb
   let fallThrough = walk((if bodyOverride != nil: bodyOverride else: cb.body),
                          @[bodyEntry], w)
   closureBodyCallerPc = outerBodyPc
+  currentCallerPc = savedCallerPc
+  currentCallerTaint = savedCallerTaint
+  currentCallerUb = savedCallerUb
   let frame = w.callStack[frameIx]
   # RFC-0005 S7: capture the raises that escaped the body's own handlers
   # BEFORE `popFrame` discards the closure frame (as the `isCall` arm does);
@@ -7949,41 +7963,79 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     var g = pc[0]
     for j in 1 ..< pc.len: g = g and pc[j]
     foldedBoolValue(g) == Z3_L_FALSE or refutes(@[g])
-  var raisesDead = true
+  # RFC-0016 HRV-09d (1): a raise that can happen is modelled when it
+  # leaves nothing behind but itself (no write rides it, its heap is the
+  # one descended from): see the raise encoding below.
+  var live: seq[int]
   for k in nRaise ..< wp[].closureRaises.len:
-    if not raiseDead(wp[].closureRaises[k]):
-      raisesDead = false
+    if not raiseDead(wp[].closureRaises[k]): live.add k
+  proc sameHeap(h: Table[string, Z3AnyAst]; alloc: Table[string, int]): bool =
+    ## `h` is the heap the descent started from, key by key, and no
+    ## allocation counter moved (an untouched key is its input constant).
+    for k, c in alloc:
+      if c != beforeAlloc.getOrDefault(k, 0): return false
+    let beforePath = Path(allocCounters: beforeAlloc)
+    for k, exitH in h:
+      let prevRaw =
+        if beforeHeaps.hasKey(k): beforeHeaps[k].raw
+        else:
+          let srt = ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw)
+          let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw,
+            heapInputName(beforePath, k).cstring)
+          ctx.checkErr Z3_mk_const(ctx.raw, sym, srt)
+      if prevRaw != exitH.raw: return false
+    true
+  var raisesOk = true
+  for k in live:
+    let cr = wp[].closureRaises[k]
+    if cr.writes.len > 0 or cr.varOuts.len > 0 or cr.raised.crash or
+       not sameHeap(cr.raised.path.heaps, cr.raised.path.allocCounters):
+      raisesOk = false
       break
-  var pure = closureDescentSerial == serial0 + 1 and raisesDead and
+  var pure = closureDescentSerial == serial0 + 1 and raisesOk and
              closureEnvWrites.len == savedEnvWrites.len and
              wp[].closureVarOuts.len == savedVarOuts.len and
              degradeCount() == nDegrade and degradeSymCounter == sym0 and
              arms.len > 0 and not hofArmsFailed
   if pure and wp[].closureDidMutateHeap:
-    for k, c in wp[].closureExitAllocCounters:
-      if c != beforeAlloc.getOrDefault(k, 0): pure = false
-    if pure:
-      let beforePath = Path(allocCounters: beforeAlloc)
-      for k, exitH in wp[].closureExitHeaps:
-        let prevRaw =
-          if beforeHeaps.hasKey(k): beforeHeaps[k].raw
-          else:
-            let srt = ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw)
-            let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw,
-              heapInputName(beforePath, k).cstring)
-            ctx.checkErr Z3_mk_const(ctx.raw, sym, srt)
-        if prevRaw != exitH.raw:
-          pure = false
-          break
-  if pure:
+    pure = sameHeap(wp[].closureExitHeaps, wp[].closureExitAllocCounters)
+  proc conj(fs: openArray[Z3Bool]): Z3Bool =
+    result = mkBool(true)
+    for f in fs: result = result and f
+  # `ok(i)`: the application at `i` left through a value exit (every new
+  # exit fact: the guarded defect survivors and the exit coverage).
+  let okI = conj(currentClosureExitPc[savedExitPc.len ..< currentClosureExitPc.len])
+  var raiseConds: seq[Z3Bool]
+  for k in live:
+    let rp = wp[].closureRaises[k].raised.path
+    raiseConds.add(conj(rp.pc) and conj(rp.defectSurvivorPc))
+  if pure and live.len == 0:
     for k in savedExitPc.len ..< currentClosureExitPc.len:
       let c = currentClosureExitPc[k]
       if foldedBoolValue(c) != Z3_L_TRUE and not refutes(@[not c]):
         pure = false
         break
+  elif pure:
+    # The application's executions at `i` partition into the value exits
+    # (`ok(i)`) and the live raises, one each: checked, not assumed (the
+    # raise is then exactly `not ok(i)`, and which one by its own
+    # condition). Disjoint pairwise and with `ok`, and exhaustive.
+    for a in 0 ..< raiseConds.len:
+      if not pure: break
+      if not refutes(@[raiseConds[a], okI]): pure = false
+      for b in a + 1 ..< raiseConds.len:
+        if pure and not refutes(@[raiseConds[a], raiseConds[b]]): pure = false
+    if pure:
+      var q = @[not okI]
+      for rc in raiseConds: q.add(not rc)
+      if not refutes(q): pure = false
   if not pure:
     withdraw()
     return none(SymVal)
+  let liveRaises = block:
+    var rs: seq[ClosureRaise]
+    for k in live: rs.add wp[].closureRaises[k]
+    rs
   # ---- R(i): the arms as one term ----
   var r = arms[^1].v
   for k in countdown(arms.len - 2, 0):
@@ -7996,6 +8048,48 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   withdraw()
   if degradeSymCounter != sym0:   # `iteSV` minted a placeholder: no one term
     return none(SymVal)
+  let lenZ = seqSV.seqLen # [placeholder-audited]
+  proc substI(t: Z3Bool; j: Z3Int): Z3Bool =
+    ## `t` with the free index `i` replaced by `j`. Wrapped at once (CRH-07:
+    ## a `Z3_substitute` result has no reference until it is).
+    var froms = [iVar.raw]
+    var tos = [j.raw]
+    wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw, t.raw, 1,
+      cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+  proc emitRaises() =
+    # RFC-0016 HRV-09d (1). Called only once the model is built (a `none`
+    # return after it would leave these for the unroll to duplicate).
+    if liveRaises.len == 0: return
+    # The body raises at some element: `map`/`filter`
+    # apply it in index order, so the call raises iff some `i < len` does
+    # not leave through a value exit, at the FIRST such `i`, and continues
+    # iff none does. Both without a quantifier: `none(n)` (no application
+    # below `n` raises) is the recursive function `none(n) = n <= 0 or
+    # (none(n-1) and ok(n-1))` (`Z3_add_rec_def`, as `filter`'s count);
+    # each raise `r` forks at a fresh index `k` with `0 <= k < len`,
+    # `none(k)` and `r`'s own condition at `k` (the first raising index is
+    # unique, and which raise it is, by the partition checked above); the
+    # continuation holds `none(len)`. A `forall i < len. ok(i)` instead is
+    # MBQI-incomplete (HRV-09c's measurement).
+    let noneBefore = defineRecFun[Z3Int, Z3Bool](ctx,
+      freshDegradeName("__hofnone"),
+      proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
+        ite(n <= mkInt(0), mkBool(true),
+            self.apply(n - mkInt(1)) and substI(okI, n - mkInt(1))))
+    for cr in liveRaises:
+      var er = cr.raised
+      let kV = mkIntVar(ctx, freshDegradeName("__hofsym.raiseAt"))
+      var pc = @[kV >= mkInt(0), kV < lenZ, noneBefore.apply(kV)]
+      for f in er.path.pc: pc.add substI(f, kV)
+      var surv: seq[Z3Bool]
+      for f in er.path.defectSurvivorPc: surv.add substI(f, kV)
+      er.path = forkPath(er.path, pc, er.path.env)
+      er.path.defectSurvivorPc = surv
+      wp[].closureRaises.add ClosureRaise(raised: er)
+      wp[].sinks.raiseOrder.add rskClosure
+    currentClosureExitPc.add noneBefore.apply(lenZ)
+    wp[].sinks.raiseOrder.add rskClosureExit
   if e.hofOp == "map":
     let leaves = hofLeafTerms(r, outTy)
     if leaves.isNone: return none(SymVal)
@@ -8008,19 +8102,14 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
          ctx.checkErr(Z3_get_sort(ctx.raw, leaves.get[k].raw)):
         return none(SymVal)
       arrs.add lambdaOver(ctx, iVar, leaves.get[k])
+    emitRaises()
     return some(mkSeqSV(seqSV.seqLen, arrs, outTy)) # [placeholder-audited]
   # filter
   if r.kind != svBool: return none(SymVal)
   let p = r.bo
-  let lenZ = seqSV.seqLen # [placeholder-audited]
   proc pAt(j: Z3Int): Z3Bool =
-    ## `P(j)`: the predicate's term at index `j`. Wrapped at once (CRH-07: a
-    ## `Z3_substitute` result has no reference until it is).
-    var froms = [iVar.raw]
-    var tos = [j.raw]
-    wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw, p.raw, 1,
-      cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
-      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+    ## `P(j)`: the predicate's term at index `j`.
+    substI(p, j)
   let cnt = defineRecFun[Z3Int, Z3Int](ctx, freshDegradeName("__hofcnt"),
     proc(self: Z3FuncDecl[(Z3Int,), Z3Int]; n: Z3Int): Z3Int =
       ite(n <= mkInt(0), mkInt(0),
@@ -8041,6 +8130,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   for a in seqArrs(seqSV):
     arrs.add lambdaOver(ctx, kVar,
                         wrap[Z3AnyAst](ctx, checkedSelect(ctx, a.raw, src.raw)))
+  emitRaises()
   some(mkSeqSV(keptLen, arrs, outTy))
 
 proc lowerHofCall(env: Env, e: IRExpr): SymVal =

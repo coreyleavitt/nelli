@@ -9,11 +9,10 @@
 ## and a concrete length past the bound (the former budget deposit
 ## `beBudgetExhaustedUnmodelled`, `c1` and `c3` of HRV-09b). A body whose
 ## checked addition reads a capture (`x mod 10 + c`: `m5`, `m6`, `c2`) is
-## still the budget past the bound, pinned as HRV-09d's first remainder: its
-## `OverflowDefect` fork is dead only under the caller's bound on `c`, and
-## the purity check does not refute it. The bound is not
-## raised: a body a lambda cannot carry (a raise, a heap write) keeps the
-## bounded unroll and its named budget past it.
+## exact since HRV-09d (its `OverflowDefect` fork refutes under the caller's
+## bound on `c`), as is a body that raises (`u1`, HRV-09d (1)). The bound is
+## not raised: a body a lambda cannot carry (a heap write) keeps the bounded
+## unroll and its named budget past it.
 ## (2) A body calling a captured closure value: the capture contributed no
 ## funcSym domain sort (`seUnsupportedCompoundSortLeaf`); it contributes
 ## none now, and the call is a closure call like any other.
@@ -204,18 +203,13 @@ suite "HRV-09c":
     sat(m3s); unsat(m3r)
     sat(m4s); unsat(m4r)
 
-  test "HRV-09d (0): a capture in a checked addition, `x mod 10 + c`, is the budget":
+  test "HRV-09d (0): a capture in a checked addition, `x mod 10 + c`, is exact":
     # The body's `+ c` forks an `OverflowDefect` dead only under the caller's
-    # bound on `c`; the purity check does not refute it (probe: the fork's
-    # condition is the bit-vector overflow of `bvsrem(x, 10) + c`), so past
-    # the bound the unroll runs and deposits its budget. Pinned as it is.
-    template budget(f: untyped) =
-      let r = pinFind(f, tLabel("hit"))
-      check r.status == sxUnknown
-      check named(r.errors, beBudgetExhaustedUnmodelled)
-    budget(m5s); budget(m5r)
-    budget(m6s); budget(m6r)
-    budget(c2s); budget(c2r)
+    # bound on `c`, refuted under the caller's pc since HRV-09d (the body's
+    # descent no longer leaves its own pc as the caller's).
+    sat(m5s); unsat(m5r)
+    sat(m6s); unsat(m6r)
+    sat(c2s); unsat(c2r)
 
   test "map to another element type":
     sat(m7s); unsat(m7r)
@@ -232,10 +226,8 @@ suite "HRV-09c":
   test "filter over a free length":
     sat(f4s); unsat(f4r)
 
-  test "the bound is not raised: a body with a raise keeps the unroll":
-    let r = pinFind(u1, tLabel("hit"))
-    check r.status == sxUnknown
-    check named(r.errors, beBudgetExhaustedUnmodelled)
+  test "HRV-09d (1): a body with a raise past the bound is exact":
+    sat(u1)
     check pinFind(u2, tRaisedExn("DivByZeroDefect")).status == sxRaised
 
   test "(2) a body calling a captured closure value is exact":

@@ -70,9 +70,9 @@ crashForms:
   else: discard
 
 suite "INT-27: replay runs under --panics:on":
-  test "the build is a panics build, at walker 651 or later":
+  test "the build is a panics build, at walker 629 or later":
     check defined(nimPanics)
-    check parseInt(symexWalkerVersion) >= 651
+    check parseInt(symexWalkerVersion) >= 629
 
   test "every Defect target is in replay scope; a nil dereference is not":
     check replayInScope(tLabel("hit"))

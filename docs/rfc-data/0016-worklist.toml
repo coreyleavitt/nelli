@@ -911,15 +911,28 @@ pins = ["tsymex_0016_prc42e_counttable"]
 [[row]]
 id = "PRC-42f"
 table = "5.2b"
-title = "the remainder of PRC-42e: OrderedTable insertion order, CountTable extremes, `merge`/`toCountTable`, a CountTable in a field, `get` of a `var` Option of a ref, an `Option` of a proc, a Deque parameter"
-state = "open"
-note = "open: split from PRC-42e. (1) OrderedTable insertion order (a key sequence beside the map; `feTableIterOrder` today). (2) CountTable `largest`/`smallest` (no key list in the model; a tie breaks by hash slot), `sort`, `merge` and `toCountTable` (`feUnadmitted`), `$`, `==`, `[]=` of a negative count. (3) A CountTable or flavored table nested in an object field (`inc` on `b.t` is `feUnsupportedOp`; `readCellField` has no such arm). (4) A char Deque `$`. (5) `get(o)` of a `var` Option of a ref (`byValueWritten`). (6) `Option[proc]`/closure (cell `options.Option/pointerT`). (7) A Deque PARAMETER, `hash`, `mitems`."
+title = "the remainder of PRC-42e: CountTable `[]=` of a negative count, `==`, `$`, `merge`, `toCountTable`, a unique `largest`/`smallest`, a table in an object field, a Deque parameter, a char Deque `$`"
+state = "closed"
+note = "closed on `wip/w5-prc42f` (walker 610). Built: a char Deque `$` (`addQuotedText` of a char; an escaped byte declines at the element, a symbolic char's unsat side is `sxUnknown`); a top-level Deque PARAMETER (the witness is the seq's, `toDeque`); a CountTable `[]=` of a negative count is the `AssertionDefect` raise (assertions on and not maybe-off, as `seqIterLenChanged`; else it declines as before); `==` (same length, every key of `s` at its count in `t`; insertion order does not matter), `$` for zero or one entry (`{:}`, `{k: v}`; two or more print in slot order and decline), `merge` (`inc(key, value)` of each key of `t`, order-independent; `merge(t, t)` declines), `toCountTable` of an array literal or a seq variable, `largest`/`smallest` of a UNIQUE extreme (a tie, a negative count at `largest`, and no positive count at `smallest` decline: `largest` scans the empty slots at count 0; the empty table is `assert t.len > 0`); a CountTable local in an object field (`inc`, `[]=` through `dottedFieldMutate`) and a CountTable or OrderedTable field in a parameter (`isRenderableWitnessTy`, `readCellOrderedTable`, `readCellCountTable`)). Declined by name and opened as PRC-42g: `get(o)` of a `var` Option of a ref (`isNone`'s `var` formal; the `byValueWritten` exemption was tried and did not reach it, so it was backed out), a refuting verdict over `toCountTable` of a symbolic seq (the loop meets the unwind bound), OrderedTable insertion order (`feTableIterOrder`, the key sequence beside the map touches every table site), CountTable `sort` (a sorted table breaks `hasKey`), `Option[proc]`, a refuting verdict over a PARAMETER table walked by `==` (the key loop meets the unwind bound), `largest`/`merge` over a parameter table (not pinned: the free-size loop is slow), `hash`, `mitems`."
 home = "W5"
 source = "PRC-42e"
-evidence = "probed at walker 603: `tsymex_0016_prc42e_counttable` pins the shapes that stay declined (`x1` a CountTable field, `x2` `merge`, `x3` `toCountTable`, `x4` a Deque `$` of a string it escapes, `x5` `largest`); `tsymex_0016_prc42d_containers` pins `x3` to `x10` (symbolic `shrink`, Deque parameter, `hash`, float `in`, ordered iteration)"
-moves = "ordered iteration, CountTable extremes, `merge`, a table field, `get` of a var Option, Option of a proc"
+evidence = "red at 606: a char Deque `$`, a Deque parameter (`feUnsupportedWitnessType`), `t[1] = -3` (`feUnsupportedOp`), `t == u`, `$t`, `merge`, `toCountTable`, `largest`/`smallest` (`feUnadmitted`), `inc` on `b.t` (`feUnsupportedOp`), a `Box` or `OBox` parameter (`feUnsupportedWitnessType`) were `sxUnknown`; green after on c and cpp in `tests/tsymex_0016_prc42f_containers.nim`, each verdict `pinFind` against the compiled run, each with a sat twin and a refuting twin"
+moves = "CountTable `==`/`$`/`merge`/`toCountTable`/unique extremes, a table in a field, a Deque parameter, char Deque `$`"
+cells = ["stdlib:tables.CountTable", "stdlib:deques.Deque"]
+pins = ["tsymex_0016_prc42f_containers"]
+
+[[row]]
+id = "PRC-42g"
+table = "5.2b"
+title = "the remainder of PRC-42f: `get(o)` of a `var` Option of a ref, OrderedTable insertion order, CountTable `sort`, `Option[proc]`, parameter-table walks, `hash`, `mitems`"
+state = "open"
+note = "open: split from PRC-42f. (1) OrderedTable insertion order (a key sequence beside the map; `feTableIterOrder` today, replay-gated). (2) CountTable `sort` (`feUnadmitted`: a sorted table's slots are rearranged and `hasKey` no longer finds a key). (3) `Option[proc]`/closure (cell `options.Option/pointerT`). (4) A refuting verdict over a PARAMETER table walked by `==`, `largest`, `smallest` or `merge` (the key loop meets the unwind bound; `largest` and `merge` over a parameter are not pinned, the free-size loop is slow). (5) `largest`/`smallest` with a tie or a negative count, `$` of a CountTable of two or more entries (slot order). (6) A Deque `hash`, `mitems`."
+home = "W5"
+source = "PRC-42f"
+evidence = "probed at walker 610: `tsymex_0016_prc42f_containers` pins `x1` (a tie), `x2`/`x3` (a negative count at `largest`, no positive at `smallest`), `x4` (`sort`), `x5` (`Option[proc]`), `x6` (`$` of two entries), `x7` (`merge(t, t)`), `x8` (insertion order, replay-gated) and `e4d` (`==` of parameter tables, refuting side) as `sxUnknown` or replay-gated; `tsymex_0016_prc42d_containers` pins `hash`"
+moves = "ordered iteration, CountTable sort, Option of a proc, parameter-table walks"
 cells = ["stdlib:options.Option/pointerT"]
-pins = ["tsymex_0016_prc42e_counttable", "tsymex_0016_prc42d_containers"]
+pins = ["tsymex_0016_prc42f_containers", "tsymex_0016_prc42d_containers"]
 
 [[row]]
 id = "PRC-10"

@@ -10895,6 +10895,24 @@ proc readCellTable[K, V](c: RefWitness; path: string; f: var Table[K, V]) =
         when V is object or V is tuple or V is array:
           cellRecordParts(c, "&" & path & "." & k, f[witnessTabKey[K](k)])
 
+proc readCellOrderedTable[K, V](c: RefWitness; path: string;
+                                f: var OrderedTable[K, V]) =
+  ## RFC-0016 PRC-42f. An `OrderedTable` cell field: the entries of the
+  ## `Table` cell (insertion order is not modelled, so any order stands).
+  var tb: Table[K, V]
+  readCellTable(c, path, tb)
+  f = initOrderedTable[K, V]()
+  for k, v in pairs(tb): f[k] = v
+
+proc readCellCountTable[K](c: RefWitness; path: string;
+                           f: var CountTable[K]) =
+  ## RFC-0016 PRC-42f. A `CountTable` cell field: the entries of the `Table`
+  ## cell, each count stored by `inc` (a count of 0 is no entry).
+  var tb: Table[K, int]
+  readCellTable(c, path, tb)
+  f = initCountTable[K]()
+  for k, v in pairs(tb): f.inc(k, v)
+
 proc readCellSet[E](c: RefWitness; path: string; f: var HashSet[E]) =
   ## RFC-0005 S8ap. A `HashSet[E]` cell field: `setMembers[path]`, whose
   ## members are integers. Only an integer-like `E` is backed
@@ -10955,6 +10973,12 @@ proc readCellField[F](c: RefWitness; path: string; f: var F) =
     readCellSeq(c, path, f)
   elif F is Table:
     when compiles(readCellTable(c, path, f)): readCellTable(c, path, f)
+  elif F is OrderedTable:
+    when compiles(readCellOrderedTable(c, path, f)):
+      readCellOrderedTable(c, path, f)
+  elif F is CountTable:
+    when compiles(readCellCountTable(c, path, f)):
+      readCellCountTable(c, path, f)
   elif F is HashSet:
     readCellSet(c, path, f)
   elif F is object or F is tuple:

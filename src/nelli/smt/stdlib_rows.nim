@@ -301,23 +301,27 @@ const explicitRows: seq[StdlibRow] = @[
     {ssType},
     "`CountTable[K]` is `Table[K, int]` (flavor `tfCount`) holding only " &
     "non-zero counts: `t[k]` of an absent key is 0, `inc` and `t[k] = v` " &
-    "store, or remove at 0; `largest`, `smallest` (slot-order tie-break), " &
-    "`sort`, `merge`, `$` and `==` are not modelled",
+    "store, or remove at 0; (PRC-42f) `t[k] = v` of a negative count raises, " &
+    "`==`, `$` (up to one entry), `merge`, `toCountTable` (an array " &
+    "literal or a seq variable), and `largest`/`smallest` of a unique " &
+    "extreme are exact; a tie (the slot order), `sort` and a `$` of two or " &
+    "more entries are not modelled",
     elsewhere = some(feUnsupportedParamType))),
   # RFC-0016 PRC-42c. A `Deque[T]` is the seq of its elements front to back
   # (`seqDeque`): `addLast` is an add, `addFirst` an insert at 0, `popFirst`
   # reads index 0 and removes it, `popLast` is a pop; an empty one raises
   # `IndexDefect`. Its ring buffer (`head`, `tail`, the power-of-two
   # capacity) is not observable from the API, so it is not modelled; a
-  # Deque PARAMETER declines (its witness is not rendered).
+  # Deque PARAMETER is its seq witness (PRC-42f).
   (key: "deques.Deque", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
     {ssType},
     "`Deque[T]` is the seq of its elements front to back: `addFirst`, " &
     "`addLast`, `popFirst`, `popLast`, `peekFirst`, `peekLast`, `[]`, " &
     "`[]=`, `len`, `==`, `clear` and a `for` are exact, and (PRC-42d) `in` " &
-    "(int, bool, string elements), `$` (int, bool elements), `toDeque` of an " &
-    "array literal and `shrink` of literal counts; `hash`, `mitems` and a " &
-    "parameter are not modelled",
+    "(int, bool, string elements), `$` (int, bool, string, char elements), " &
+    "`toDeque` of an array literal or a seq variable, `shrink` of literal " &
+    "counts and (PRC-42f) a top-level parameter; `hash` and `mitems` are not " &
+    "modelled",
     elsewhere = some(feUnsupportedParamType))),
 
   # W3-z P3b / P15 / P17. The system counting iterators are keyed

@@ -6,7 +6,7 @@
 ## re-exported by `symex.nim`; the `{.compileTime.}` ref-witness context lives
 ## here and nowhere else.
 
-import std/[macros, sets, tables, algorithm, strutils]
+import std/[macros, sets, tables, algorithm, strutils, deques]
 import ./dsl
 
 # ---- Macro helpers (at module scope so they can recurse cleanly) ----------
@@ -110,6 +110,8 @@ proc stdName(name: string): NimNode =
   of "readTableAs": bindSym"readTableAs"   # RFC-0005 S8ar
   of "readOrderedTableAs": bindSym"readOrderedTableAs"   # RFC-0016 PRC-42d
   of "readCountTableAs": bindSym"readCountTableAs"       # RFC-0016 PRC-42e
+  of "Deque": bindSym"Deque"                             # RFC-0016 PRC-42f
+  of "toDeque": bindSym"toDeque"                         # RFC-0016 PRC-42f
   of "OrderedTable": bindSym"OrderedTable"               # RFC-0016 PRC-42d
   of "CountTable": bindSym"CountTable"                   # RFC-0016 PRC-42e
   of "readSetIntAs": bindSym"readSetIntAs"             # RFC-0005 S8z
@@ -300,6 +302,13 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
     # (`readCString`), passed as the `cstring` it is.
     return (stdName("cstring"), newCall(stdName("readCString"), witId,
                                         newLit(path)))
+  if ty.kind == itSeq and ty.seqDeque:
+    # RFC-0016 PRC-42f: a parameter `Deque[T]` (top level only, judged by
+    # `isRenderableFlavoredParamTy`) is the deque of its seq witness.
+    let (seqTyNode, seqReader) = emitTyAndReader(tSeq(ty.seqElemTy), path, witId)
+    return (newTree(nnkBracketExpr, stdName("Deque"),
+                    copyNimTree(seqTyNode[1])),
+            newCall(stdName("toDeque"), seqReader))
   case ty.kind
   of itUninterp:
     if ty.uninterpName == "__closure":

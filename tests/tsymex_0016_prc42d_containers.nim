@@ -274,12 +274,16 @@ suite "PRC-42d: what stays declined":
     checkpoint show(f.errors)
     check "feTableIterOrder" in show(f.errors)
   test "named, not decided":
-    for f in [symexFind(x3, tLabel("hit")), symexFind(x4, tLabel("hit")),
-              symexFind(x5, tLabel("hit")), symexFind(x6, tLabel("hit")),
-              symexFind(x10, tLabel("hit"))]:
+    for f in [symexFind(x3, tLabel("hit")), symexFind(x5, tLabel("hit")),
+              symexFind(x6, tLabel("hit"))]:
       checkpoint show(f.errors)
       check f.status == sxUnknown
       check not f.trusted
+  test "decided since PRC-42f: a Deque parameter, a unique CountTable extreme":
+    # x4: the parameter's witness is its seq (`toDeque`); x10: `largest` of a
+    # unique extreme (a tie or a negative count still declines)
+    check pinFind(x4, tLabel("hit")).status == sxSat
+    check pinFind(x10, tLabel("hit")).status == sxSat
 
 suite "PRC-42d: the row's cell is exact":
   test "the cell":

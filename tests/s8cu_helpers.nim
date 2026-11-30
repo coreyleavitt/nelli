@@ -1,7 +1,7 @@
 ## RFC-0005 S8cu. What the suites share: the native check and the decline check.
 import std/compilesettings
 import std/[sets, tables, strutils, os, osproc, json, locks, times, macros, algorithm,
-            options, streams, tempfiles, typetraits, sequtils]
+            options, streams, tempfiles, typetraits, sequtils, deques]
 import nelli/symex
 from nelli/engine/markers import symexAssumeGateOpen, symexAssumeGateClose
 import nelli/db
@@ -224,6 +224,10 @@ func showArg*[T](v: T): string =
     var parts: seq[string]
     for i in low(v) .. high(v): domPut(parts, showArg(v[i]))
     (when T is seq: "@" else: "") & "[" & parts.join(", ") & "]"
+  elif T is Deque:
+    var parts: seq[string]
+    for x in deques.items(v): domPut(parts, showArg(x))
+    "toDeque([" & parts.join(", ") & "])"
   elif T is Table:
     var parts: seq[string]
     for k, x in tables.pairs(v): domPut(parts, showArg(k) & ": " & showArg(x))
@@ -1752,6 +1756,12 @@ proc seqDomain[E](t: typedesc[seq[E]]): Domain[seq[E]] =
     for i, ix in row: s[i] = cv[ix]
     domPut(result.values, s)
 
+proc dequeDomain[E](t: typedesc[Deque[E]]): Domain[Deque[E]] =
+  ## PRC-42f: a Deque is the seq shapes' `toDeque`.
+  let sd = seqDomain(seq[E])
+  for s in sd.values:
+    domPut(result.values, toDeque(s))
+
 proc arrayDomain[I, E](t: typedesc[array[I, E]]): Domain[array[I, E]] =
   let ed = boundaryOf(E)
   var spread = 0
@@ -2152,6 +2162,8 @@ proc boundaryOf*[T](t: typedesc[T]): Domain[T] =
     cstringDomain(stringHintsCur)
   elif T is seq:
     seqDomain(T)
+  elif T is Deque:
+    dequeDomain(T)
   elif T is array:
     arrayDomain(T)
   elif T is set:
@@ -2266,6 +2278,10 @@ proc holeOf*[T](x: T): string =
       if h.len > 0: return h
   elif T is set:
     for e in system.items(x):
+      let h = holeOf(e)
+      if h.len > 0: return h
+  elif T is Deque:
+    for e in deques.items(x):
       let h = holeOf(e)
       if h.len > 0: return h
   elif T is Table:

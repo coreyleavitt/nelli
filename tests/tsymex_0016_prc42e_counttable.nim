@@ -288,12 +288,15 @@ suite "PRC-42e: Deque":
 
 suite "PRC-42e: what stays declined":
   test "named, not decided":
-    for f in [symexFind(x1, tLabel("hit")), symexFind(x2, tLabel("hit")),
-              symexFind(x3, tLabel("hit")), symexFind(x4, tLabel("hit")),
-              symexFind(x5, tLabel("hit"))]:
+    for f in [symexFind(x4, tLabel("hit"))]:
       checkpoint show(f.errors)
       check f.status == sxUnknown
       check not f.trusted
+  test "decided since PRC-42f: a field, merge, toCountTable, largest":
+    check pinFind(x1, tLabel("hit")).status == sxSat
+    check pinFind(x2, tLabel("hit")).status == sxSat
+    check pinFind(x3, tLabel("hit")).status == sxSat
+    check pinFind(x5, tLabel("hit")).status == sxSat
 
   test "an escape-capable symbolic string: the unsat side is not decided":
     let f = symexFind(e2d, tLabel("hit"))

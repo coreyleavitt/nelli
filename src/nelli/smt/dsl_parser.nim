@@ -14004,9 +14004,13 @@ proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
         body.add mkIf(@[mkBranch(mkBinop(bGt, mkVar(iv), mkIntLit(0)),
           mkAssign(res, mkStrOp(iekStrConcat, "&",
                                 @[mkVar(res), mkStrLit(", ")])))])
+        # PRC-42f: a char is an int in the model; the Nim type tells them apart
+        var dqRepr = n[1].getTypeInst.repr
+        if dqRepr.startsWith("var "): dqRepr = dqRepr[4 .. ^1]
+        let charElem = dqRepr.replace(" ", "").endsWith("Deque[char]")
         let shown =
-          if rcls.ty.seqElemTy.kind == itString:
-            mkVar(addQuotedText(n, mkVar(ev), rcls.ty.seqElemTy, false,
+          if rcls.ty.seqElemTy.kind == itString or charElem:
+            mkVar(addQuotedText(n, mkVar(ev), rcls.ty.seqElemTy, charElem,
                                 body, ctx))
           elif rcls.ty.seqElemTy.kind == itInt:
             mkStrOp(iekIntToStr, "$", @[mkVar(ev)])
@@ -14193,15 +14197,13 @@ proc countTableValue(recvIR, keyIR: IRExpr; tabTy: IRType;
     mkLet(synth, valTy, mkIntLit(0)))
   mkVar(synth)
 
-proc countTableInc(n: NimNode; recvName: string; tabTy: IRType;
-                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
-  ## RFC-0016 PRC-42b. `inc(t, key, val)` of a `CountTable`: the count at
-  ## `key` becomes `old + val` (a checked add: `OverflowDefect`), stored when
-  ## non-zero and removed when 0 -- an absent key with `val == 0` is a
-  ## no-op, as the stdlib's (`if val != 0: insertImpl()`).
+proc countTableIncIR(recvName: string; keyIR, valIR: IRExpr; tabTy: IRType;
+                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42b. The count at `keyIR` becomes `old + val` (a checked
+  ## add: `OverflowDefect`), stored when non-zero and removed when 0 -- an
+  ## absent key with `val == 0` is a no-op, as the stdlib's (`if val != 0:
+  ## insertImpl()`). Both operands are atomic.
   let recvIR = mkVar(recvName)
-  let keyIR = parseAtomicOperand(n[2], preamble, ctx)
-  let valIR = parseAtomicOperand(n[3], preamble, ctx)
   let cur = countTableValue(recvIR, keyIR, tabTy, preamble, ctx)
   let sum = freshSynth(ctx, "tsum")
   preamble.add mkLet(sum, tabTy.tabValTy, mkBinop(bAdd, cur, valIR))
@@ -14209,24 +14211,309 @@ proc countTableInc(n: NimNode; recvName: string; tabTy: IRType;
                   mkAssign(recvName, mkTableDel(recvIR, keyIR)))],
        mkAssign(recvName, mkTableSet(recvIR, keyIR, mkVar(sum))))
 
+proc countTableInc(n: NimNode; recvName: string; tabTy: IRType;
+                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42b. `inc(t, key, val)` of a `CountTable`.
+  let keyIR = parseAtomicOperand(n[2], preamble, ctx)
+  let valIR = parseAtomicOperand(n[3], preamble, ctx)
+  countTableIncIR(recvName, keyIR, valIR, tabTy, preamble, ctx)
+
+proc countTableNegArm(ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42f. `t[k] = v` of a CountTable with `v < 0` is `assert val
+  ## >= 0`: with assertions on (and not maybe-off, as `seqIterLenChanged`)
+  ## the raise; else declined.
+  if coAssert in buildSemantics.checks and not ctx.assertsMayBeOff:
+    mkRaise("AssertionDefect", nil)
+  else:
+    ctx.declineAtSite(feUnsupportedOp,
+      "`CountTable[]=` of a negative count is `assert val " &
+      ">= 0`, an AssertionDefect that `--assertions:off` " &
+      "compiles out -- path degraded to sxUnknown",
+      "CountTable []=: negative count")
+
 proc countTableSet(n: NimNode; recvName: string; tabTy: IRType;
                    preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
   ## RFC-0016 PRC-42b. `t[key] = val` of a `CountTable`: 0 removes the key,
   ## a positive count stores it, a negative one is `assert val >= 0` (an
-  ## `AssertionDefect`, compiled out under `--assertions:off`): that path
-  ## declines.
+  ## `AssertionDefect`, compiled out under `--assertions:off`): modelled as
+  ## the raise when assertions are on (PRC-42f), declined otherwise.
   let recvIR = mkVar(recvName)
   let keyIR = parseAtomicOperand(n[2], preamble, ctx)
   let valIR = parseAtomicOperand(n[3], preamble, ctx)
-  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)),
-                  ctx.declineAtSite(feUnsupportedOp,
-                    "`CountTable[]=` of a negative count is `assert val " &
-                    ">= 0`, an AssertionDefect that `--assertions:off` " &
-                    "compiles out -- path degraded to sxUnknown",
-                    "CountTable []=: negative count")),
+  let negCount = countTableNegArm(ctx)
+  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)), negCount),
         mkBranch(mkBinop(bEq, valIR, mkIntLit(0)),
                  mkAssign(recvName, mkTableDel(recvIR, keyIR)))],
        mkAssign(recvName, mkTableSet(recvIR, keyIR, valIR)))
+
+proc countTableKeyOk(n: NimNode; keyTy: IRType; what: string;
+                     preamble: var seq[IRStmt]; ctx: ParseCtx): bool =
+  ## RFC-0016 PRC-42f. A CountTable routine that walks the keys: a float key
+  ## declines (a NaN entry counts in the size but is never present).
+  if keyTy.kind in {itString, itInt, itBool}: return true
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`" & what & "` of a CountTable keyed by " & $keyTy &
+            " is not modelled -- path degraded to sxUnknown"),
+    "CountTable " & what & ": key type")
+  false
+
+proc countTableKeysOf(n: NimNode; tabIR: IRExpr; tabTy: IRType;
+                      preamble: var seq[IRStmt]; ctx: ParseCtx
+                     ): tuple[snap, ks, len, iv: string] =
+  ## RFC-0016 PRC-42f. The table bound once, its present keys (a free order)
+  ## and the loop counter: `snap`, `ks`, `L`, `i`.
+  let snap = freshSynth(ctx, "ctsnap")
+  preamble.add mkLet(snap, tabTy, tabIR)
+  let ks = freshSynth(ctx, "ctks")
+  preamble.add mkTabKeysStmt(ks, mkVar(snap), tabTy.tabKeyTy, siteLoc(n))
+  let ln = freshSynth(ctx, "ctkn")
+  preamble.add mkLet(ln, tInt(), mkSeqLen(mkVar(ks)))
+  let iv = freshSynth(ctx, "ctiv")
+  preamble.add mkLet(iv, tInt(), mkIntLit(0))
+  (snap, ks, ln, iv)
+
+proc parseCountTableMerge(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                          ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42f. `merge(s, t)` of two CountTables: `for key, value in
+  ## t: s.inc(key, value)`. The result does not depend on the order `t` is
+  ## visited in (each key's count is `s[k] + t[k]`; an overflow raises at
+  ## whichever key meets it). `s` and `t` the same variable: the iterator's
+  ## length check would fire, declined. `nil` for any other call.
+  if calleeSym.kind != nnkSym or calleeSym.strVal != "merge" or n.len != 3 or
+     not isStdlibDecl(calleeSym):
+    return nil
+  let sRecv = varSymOperand(n[1])
+  if sRecv == nil: return nil
+  let cls = classifyType(sRecv)
+  if cls.ty.kind != itTable or cls.ty.tabFlavor != tfCount: return nil
+  let tabTy = cls.ty
+  if not countTableKeyOk(n, tabTy.tabKeyTy, "merge", preamble, ctx):
+    return mkBlock(@[])
+  let tNode = unwrapHidden(n[2])
+  if tNode.kind == nnkSym and tNode.strVal == sRecv.strVal:
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`merge` of a CountTable into itself is not modelled"),
+      "CountTable merge: same table")
+    return mkBlock(@[])
+  let tIR = liftIndexContainer(parseExpr(n[2], preamble, ctx), tabTy,
+                               preamble, ctx)
+  let (snap, ks, ln, iv) = countTableKeysOf(n, tIR, tabTy, preamble, ctx)
+  var body: seq[IRStmt]
+  let kv = freshSynth(ctx, "ctk")
+  body.add mkIndexStmt(kv, mkVar(ks), mkVar(iv), tabTy.tabKeyTy, siteLoc(n))
+  let vv = freshSynth(ctx, "ctv")
+  body.add mkIndexStmt(vv, mkVar(snap), mkVar(kv), tabTy.tabValTy, siteLoc(n))
+  body.add countTableIncIR(sRecv.strVal, mkVar(kv), mkVar(vv), tabTy, body, ctx)
+  body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+  preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
+  mkBlock(@[])
+
+proc parseToCountTable(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                       ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42f. `toCountTable(keys)` of an array literal or a seq
+  ## variable: `inc(key)` of each element in order. `nil` for any other call.
+  if calleeSym.kind != nnkSym or calleeSym.strVal != "toCountTable" or
+     n.len != 2 or not isStdlibDecl(calleeSym):
+    return nil
+  let tabTy = classifyType(n).ty
+  if tabTy.kind != itTable or tabTy.tabFlavor != tfCount: return nil
+  var lit = n[1]
+  while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
+    lit = lit[lit.len - 1]
+  let res = freshSynth(ctx, "ctnew")
+  if lit.kind == nnkBracket and lit.len <= 64:
+    preamble.add mkLet(res, tabTy, zeroValueForType(tabTy))
+    for e in lit:
+      let kv = freshSynth(ctx, "ctk")
+      preamble.add mkLet(kv, tabTy.tabKeyTy, parseExpr(e, preamble, ctx))
+      preamble.add countTableIncIR(res, mkVar(kv), mkIntLit(1), tabTy,
+                                   preamble, ctx)
+    return mkVar(res)
+  if lit.kind == nnkSym:
+    let acls = classifyType(lit)
+    if acls.ty.kind == itSeq and acls.ty.seqElemTy == tabTy.tabKeyTy:
+      preamble.add mkLet(res, tabTy, zeroValueForType(tabTy))
+      let src = freshSynth(ctx, "ctsrc")
+      preamble.add mkLet(src, acls.ty, parseExpr(lit, preamble, ctx))
+      let ln = freshSynth(ctx, "ctkn")
+      preamble.add mkLet(ln, tInt(), mkSeqLen(mkVar(src)))
+      let iv = freshSynth(ctx, "ctiv")
+      preamble.add mkLet(iv, tInt(), mkIntLit(0))
+      var body: seq[IRStmt]
+      let kv = freshSynth(ctx, "ctk")
+      ctx.seqIndexRets.incl kv
+      body.add mkIndexStmt(kv, mkVar(src), mkVar(iv), tabTy.tabKeyTy,
+                           siteLoc(n))
+      body.add countTableIncIR(res, mkVar(kv), mkIntLit(1), tabTy, body, ctx)
+      body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+      preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
+      return mkVar(res)
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`toCountTable` of other than an array literal or a seq " &
+            "variable is not modelled -- path degraded to sxUnknown"),
+    "toCountTable: argument shape")
+  zeroValueForType(tabTy)
+
+proc parseCountTableExtreme(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                            ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42f. `largest(t)` / `smallest(t)` of a CountTable: a scan of
+  ## the slots (`tables.nim`), on a table whose slot order the model does not
+  ## have. Decided only where the answer does not depend on it: a UNIQUE
+  ## extreme. A tie breaks by the slot order (the first slot with the extreme
+  ## count wins), so it declines. `largest` scans the empty slots too, whose
+  ## count is 0: with a negative count in the table the winner can be an empty
+  ## slot, so a negative count declines. `smallest` only takes counts above 0,
+  ## and with none (all negative) indexes slot -1: that declines. The empty
+  ## table is `assert t.len > 0`. `nil` for any other call.
+  if calleeSym.kind != nnkSym or calleeSym.strVal notin ["largest", "smallest"] or
+     n.len != 2 or not isStdlibDecl(calleeSym):
+    return nil
+  let rcls = classifyType(n[1])
+  let resTy = classifyType(n).ty
+  if rcls.ty.kind != itTable or rcls.ty.tabFlavor != tfCount or
+     resTy.kind != itTuple or resTy.fields.len != 2:
+    return nil
+  let tabTy = rcls.ty
+  let isLargest = calleeSym.strVal == "largest"
+  if not countTableKeyOk(n, tabTy.tabKeyTy, calleeSym.strVal, preamble, ctx):
+    return zeroValueForType(resTy)
+  let tIR = liftIndexContainer(parseExpr(n[1], preamble, ctx), tabTy,
+                               preamble, ctx)
+  let (snap, ks, ln, iv) = countTableKeysOf(n, tIR, tabTy, preamble, ctx)
+  let emptyArm =
+    if coAssert in buildSemantics.checks and not ctx.assertsMayBeOff:
+      mkRaise("AssertionDefect", nil)
+    else:
+      ctx.declineAtSite(feCheckOption,
+        siteMsg(n, "`" & calleeSym.strVal & "` of an empty CountTable is " &
+                "`assert t.len > 0`, which this module may compile out"),
+        "CountTable " & calleeSym.strVal & ": empty, assert maybe off")
+  preamble.add mkIf(@[mkBranch(mkBinop(bEq, mkSeqLen(mkVar(snap)),
+                                       mkIntLit(0)), emptyArm)])
+  let keyTy = tabTy.tabKeyTy
+  let valTy = tabTy.tabValTy
+  let bestK = freshSynth(ctx, "ctbk")
+  preamble.add mkLet(bestK, keyTy, zeroValueForType(keyTy))
+  let bestV = freshSynth(ctx, "ctbv")
+  preamble.add mkLet(bestV, valTy, mkIntLit(0))
+  let found = freshSynth(ctx, "ctfound")
+  preamble.add mkLet(found, tBool(), mkBoolLit(false))
+  let tie = freshSynth(ctx, "cttie")
+  preamble.add mkLet(tie, tBool(), mkBoolLit(false))
+  let neg = freshSynth(ctx, "ctneg")
+  preamble.add mkLet(neg, tBool(), mkBoolLit(false))
+  var body: seq[IRStmt]
+  let kv = freshSynth(ctx, "ctk")
+  body.add mkIndexStmt(kv, mkVar(ks), mkVar(iv), keyTy, siteLoc(n))
+  let vv = freshSynth(ctx, "ctv")
+  body.add mkIndexStmt(vv, mkVar(snap), mkVar(kv), valTy, siteLoc(n))
+  body.add mkIf(@[mkBranch(mkBinop(bLt, mkVar(vv), mkIntLit(0)),
+                           mkAssign(neg, mkBoolLit(true)))])
+  let better = if isLargest: mkBinop(bGt, mkVar(vv), mkVar(bestV))
+               else: mkBinop(bLt, mkVar(vv), mkVar(bestV))
+  let pick = mkIf(@[
+    mkBranch(mkBinop(bOr, mkUnop(uNot, mkVar(found)), better),
+             mkBlock(@[mkAssign(bestK, mkVar(kv)), mkAssign(bestV, mkVar(vv)),
+                       mkAssign(found, mkBoolLit(true)),
+                       mkAssign(tie, mkBoolLit(false))])),
+    mkBranch(mkBinop(bEq, mkVar(vv), mkVar(bestV)),
+             mkAssign(tie, mkBoolLit(true)))])
+  body.add (if isLargest: pick
+            else: mkIf(@[mkBranch(mkBinop(bGt, mkVar(vv), mkIntLit(0)), pick)]))
+  body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+  preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
+  let why = "`" & calleeSym.strVal & "` of a CountTable whose extreme count " &
+            "is shared (the slot order breaks the tie), or with a negative " &
+            "count the slot scan reads (`largest`: an empty slot), is not " &
+            "modelled -- path degraded to sxUnknown"
+  preamble.add mkIf(@[mkBranch(mkVar(tie), ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, why), "CountTable " & calleeSym.strVal & ": tie"))])
+  if isLargest:
+    preamble.add mkIf(@[mkBranch(mkVar(neg), ctx.declineAtSite(
+      feUnsupportedOp, siteMsg(n, why),
+      "CountTable largest: negative count"))])
+  else:
+    preamble.add mkIf(@[mkBranch(mkUnop(uNot, mkVar(found)),
+      ctx.declineAtSite(feUnsupportedOp, siteMsg(n, why),
+        "CountTable smallest: no positive count"))])
+  mkTupleLit(@[mkVar(bestK), mkVar(bestV)], resTy)
+
+proc parseCountTableEq(n: NimNode; preamble: var seq[IRStmt];
+                       ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42f. `s == t` of two CountTables (`equalsImpl`): the same
+  ## length, and every key of `s` at the same count in `t`. Insertion order
+  ## does not matter. `nil` unless both are CountTables.
+  if n.len != 3: return nil
+  let lc = classifyType(n[1])
+  let rc = classifyType(n[2])
+  if lc.ty.kind != itTable or lc.ty.tabFlavor != tfCount or
+     rc.ty.kind != itTable or rc.ty.tabFlavor != tfCount: return nil
+  let tabTy = lc.ty
+  if not countTableKeyOk(n, tabTy.tabKeyTy, "==", preamble, ctx):
+    return mkBoolLit(false)
+  let sIR = liftIndexContainer(parseExpr(n[1], preamble, ctx), tabTy,
+                               preamble, ctx)
+  let tSnap = freshSynth(ctx, "cteq")
+  preamble.add mkLet(tSnap, tabTy, liftIndexContainer(
+    parseExpr(n[2], preamble, ctx), tabTy, preamble, ctx))
+  let (snap, ks, ln, iv) = countTableKeysOf(n, sIR, tabTy, preamble, ctx)
+  let res = freshSynth(ctx, "cteqr")
+  preamble.add mkLet(res, tBool(),
+    mkBinop(bEq, mkSeqLen(mkVar(snap)), mkSeqLen(mkVar(tSnap))))
+  var body: seq[IRStmt]
+  let kv = freshSynth(ctx, "ctk")
+  body.add mkIndexStmt(kv, mkVar(ks), mkVar(iv), tabTy.tabKeyTy, siteLoc(n))
+  let sv = freshSynth(ctx, "ctv")
+  body.add mkIndexStmt(sv, mkVar(snap), mkVar(kv), tabTy.tabValTy, siteLoc(n))
+  let tv = countTableValue(mkVar(tSnap), mkVar(kv), tabTy, body, ctx)
+  body.add mkIf(@[mkBranch(mkBinop(bNe, mkVar(sv), tv),
+                           mkAssign(res, mkBoolLit(false)))])
+  body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+  preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
+  mkVar(res)
+
+proc parseCountTableDollar(n: NimNode; preamble: var seq[IRStmt];
+                           ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42f. `$t` of a CountTable (`dollarImpl`): `{:}` when empty,
+  ## `{k: v}` for one entry. Two or more entries print in slot order, which
+  ## the model does not have: declined. Int and string keys. `nil` unless a
+  ## CountTable.
+  if n.len != 2: return nil
+  let cls = classifyType(n[1])
+  if cls.ty.kind != itTable or cls.ty.tabFlavor != tfCount: return nil
+  let tabTy = cls.ty
+  let keyTy = tabTy.tabKeyTy
+  if not ((keyTy.kind == itInt and not keyTy.isChar) or keyTy.kind == itString):
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`$` of a CountTable keyed by " & $keyTy & " is not " &
+              "modelled -- path degraded to sxUnknown"),
+      "CountTable $: key type")
+    return mkStrLit("")
+  let tIR = liftIndexContainer(parseExpr(n[1], preamble, ctx), tabTy,
+                               preamble, ctx)
+  let (snap, ks, _, _) = countTableKeysOf(n, tIR, tabTy, preamble, ctx)
+  let res = freshSynth(ctx, "ctstr")
+  preamble.add mkLet(res, tString(), mkStrLit("{:}"))
+  var one: seq[IRStmt]
+  let kv = freshSynth(ctx, "ctk")
+  one.add mkIndexStmt(kv, mkVar(ks), mkIntLit(0), keyTy, siteLoc(n))
+  let vv = freshSynth(ctx, "ctv")
+  one.add mkIndexStmt(vv, mkVar(snap), mkVar(kv), tabTy.tabValTy, siteLoc(n))
+  let keyText =
+    if keyTy.kind == itString:
+      mkVar(addQuotedText(n, mkVar(kv), keyTy, false, one, ctx))
+    else: mkStrOp(iekIntToStr, "$", @[mkVar(kv)])
+  one.add mkAssign(res, strCat(@[
+    mkStrLit("{"), keyText, mkStrLit(": "),
+    mkStrOp(iekIntToStr, "$", @[mkVar(vv)]), mkStrLit("}")], one, ctx))
+  let many = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`$` of a CountTable of two or more entries prints them in " &
+            "slot order, which the model does not have -- path degraded to " &
+            "sxUnknown"), "CountTable $: two or more entries")
+  preamble.add mkIf(@[
+    mkBranch(mkBinop(bEq, mkSeqLen(mkVar(snap)), mkIntLit(1)), mkBlock(one)),
+    mkBranch(mkBinop(bGt, mkSeqLen(mkVar(snap)), mkIntLit(1)), many)])
+  mkVar(res)
 
 proc varSymOperand(n: NimNode): NimNode =
   ## RFC-0016 PRC-05k. The symbol a `var` actual names: the argument with the
@@ -17630,6 +17917,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     if isDequeCall(n):   # RFC-0016 PRC-42c: `==` of two Deques
       let dqIR = parseDequeExpr(n, n[0], preamble, ctx)
       if dqIR != nil: return dqIR
+    if n.len == 3 and n[0].kind == nnkSym and n[0].strVal == "==" and
+       isStdlibDecl(n[0]) and moduleStemOf(n[0]) == "tables":
+      let ceIR = parseCountTableEq(n, preamble, ctx)   # RFC-0016 PRC-42f
+      if ceIR != nil: return ceIR
     # RFC-0005 S8c: an operator whose head resolved to a USER routine (`+` on
     # a `distinct int`, `==` on an object, `<` with custom semantics, ...) is
     # a routine call, not the builtin `binopForInfix` models by the operator's
@@ -18035,6 +18326,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     if isDequeCall(n):   # RFC-0016 PRC-42c: `$` of a Deque
       let dqIR = parseDequeExpr(n, n[0], preamble, ctx)
       if dqIR != nil: return dqIR
+    if n.len == 2 and n[0].kind == nnkSym and n[0].strVal == "$" and
+       isStdlibDecl(n[0]) and moduleStemOf(n[0]) == "tables":
+      let cdIR = parseCountTableDollar(n, preamble, ctx)   # RFC-0016 PRC-42f
+      if cdIR != nil: return cdIR
     # RFC-0005 S8c: a user prefix operator (`-`/`not`/`$`/`@` on a user type)
     # is a routine call, not the builtin its spelling names.
     if isUserCallee(n[0]):
@@ -19638,6 +19933,12 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     block:
       let popIR = parseTablePop(n, calleeSym, preamble, ctx)   # PRC-05k
       if popIR != nil: return popIR
+    block:
+      # RFC-0016 PRC-42f: `largest`, `smallest`, `toCountTable`.
+      let ctIR = parseCountTableExtreme(n, calleeSym, preamble, ctx)
+      if ctIR != nil: return ctIR
+      let tcIR = parseToCountTable(n, calleeSym, preamble, ctx)
+      if tcIR != nil: return tcIR
     block:
       # RFC-0005 S8bl (item 1): `move(x)`.
       let mvIR = parseMoveExpr(n, calleeSym, preamble, ctx)
@@ -27415,6 +27716,36 @@ proc dottedFieldMutate(fieldNode: NimNode, op: DottedOp, args: seq[IRExpr],
                            preamble, ctx)
   fw.toStmt
 
+proc countTableIncField(n, fieldNode: NimNode; tabTy: IRType;
+                        preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42f. `inc(b.t, key, val)` of a CountTable FIELD: the count
+  ## read from the field, then the field rewritten (`dottedFieldMutate`),
+  ## deleted at 0 as `countTableIncIR` does.
+  let keyIR = parseAtomicOperand(n[2], preamble, ctx)
+  let valIR = parseAtomicOperand(n[3], preamble, ctx)
+  let cur = countTableValue(parseExpr(fieldNode, preamble, ctx), keyIR,
+                            tabTy, preamble, ctx)
+  let sum = freshSynth(ctx, "tsum")
+  preamble.add mkLet(sum, tabTy.tabValTy, mkBinop(bAdd, cur, valIR))
+  var delPre, setPre: seq[IRStmt]
+  let del = dottedFieldMutate(fieldNode, doTabDel, @[keyIR], delPre, ctx)
+  let setS = dottedFieldMutate(fieldNode, doTabSet, @[keyIR, mkVar(sum)],
+                               setPre, ctx)
+  mkIf(@[mkBranch(mkBinop(bEq, mkVar(sum), mkIntLit(0)),
+                  mkBlock(delPre & @[del]))],
+       mkBlock(setPre & @[setS]))
+
+proc countTableSetField(n, fieldNode: NimNode; keyIR, valIR: IRExpr;
+                        preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-42f. `b.t[key] = val` of a CountTable FIELD (`countTableSet`).
+  var delPre, setPre: seq[IRStmt]
+  let del = dottedFieldMutate(fieldNode, doTabDel, @[keyIR], delPre, ctx)
+  let setS = dottedFieldMutate(fieldNode, doTabSet, @[keyIR, valIR], setPre,
+                               ctx)
+  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)), countTableNegArm(ctx)),
+         mkBranch(mkBinop(bEq, valIR, mkIntLit(0)), mkBlock(delPre & @[del]))],
+       mkBlock(setPre & @[setS]))
+
 proc dottedFieldIndexAssign(n, fieldNode, idxNode: NimNode, rhs: IRExpr,
                             rhsNode: NimNode,
                             preamble: var seq[IRStmt], ctx: ParseCtx): IRStmt =
@@ -27781,6 +28112,18 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
       if fk == itSeq:
         return dottedFieldIndexAssign(n, recv, lhs[1], rhsOverride, n[1],
                                       preamble, ctx)
+      if fk == itTable and classifyType(recv).ty.tabFlavor == tfCount:
+        # RFC-0016 PRC-42f: `b.t[k] = v` of a CountTable field.
+        block:
+          let d = lvalueCallDecline(recv, lhs, ctx)
+          if d != nil: return d
+        let keyN = freshSynth(ctx, "ctsk")
+        preamble.add mkLet(keyN, classifyType(recv).ty.tabKeyTy,
+                           parseExpr(lhs[1], preamble, ctx))
+        let valN = freshSynth(ctx, "ctsv")
+        preamble.add mkLet(valN, classifyType(recv).ty.tabValTy, asgnRhs())
+        return countTableSetField(n, recv, mkVar(keyN), mkVar(valN),
+                                  preamble, ctx)
       if fk in {itTable, itString} and
          classifyType(recv).ty.tabFlavorOrPlain != tfCount:
         block:   # RFC-0005 S8cq: the index below is lowered before the path
@@ -29664,6 +30007,36 @@ proc parseStmtInner(n: NimNode,
          classifyType(unwrapHidden(n[1])).ty.kind == itBitSet:
       # RFC-0005 S8bq (item 2). `incl` / `excl` on a builtin set.
       parseBitSetInclExcl(n, preamble, ctx)
+    elif n.len == 4 and n[0].kind == nnkSym and n[0].strVal == "inc" and
+         isStdlibDecl(n[0]) and unwrapHidden(n[1]).kind != nnkSym and
+         unwrapHidden(n[1]).typeKind != ntyNone and
+         dottedFieldShape(unwrapHidden(n[1])) and
+         classifyType(unwrapHidden(n[1])).ty.tabFlavorOrPlain == tfCount and
+         lvalueCallDecline(unwrapHidden(n[1]), n, ctx) == nil:
+      # RFC-0016 PRC-42f: `inc(b.t, key, val)` of a CountTable field.
+      countTableIncField(n, unwrapHidden(n[1]),
+                         classifyType(unwrapHidden(n[1])).ty, preamble, ctx)
+    elif n.len == 4 and n[0].kind == nnkSym and n[0].strVal == "[]=" and
+         isStdlibDecl(n[0]) and unwrapHidden(n[1]).kind != nnkSym and
+         unwrapHidden(n[1]).typeKind != ntyNone and
+         dottedFieldShape(unwrapHidden(n[1])) and
+         classifyType(unwrapHidden(n[1])).ty.tabFlavorOrPlain == tfCount and
+         lvalueCallDecline(unwrapHidden(n[1]), n, ctx) == nil:
+      # RFC-0016 PRC-42f: `b.t[key] = val` of a CountTable field, as the
+      # call the typed AST holds (the nnkAsgn arm never sees it).
+      let fld = unwrapHidden(n[1])
+      let fty = classifyType(fld).ty
+      let keyN = freshSynth(ctx, "ctsk")
+      preamble.add mkLet(keyN, fty.tabKeyTy, parseExpr(n[2], preamble, ctx))
+      let valN = freshSynth(ctx, "ctsv")
+      preamble.add mkLet(valN, fty.tabValTy, parseExpr(n[3], preamble, ctx))
+      countTableSetField(n, fld, mkVar(keyN), mkVar(valN), preamble, ctx)
+    elif n.len == 3 and n[0].kind == nnkSym and n[0].strVal == "merge" and
+         isStdlibDecl(n[0]) and varSymOperand(n[1]) != nil and
+         unwrapHidden(n[1]).typeKind != ntyNone and
+         classifyType(varSymOperand(n[1])).ty.tabFlavorOrPlain == tfCount:
+      # RFC-0016 PRC-42f: `merge(s, t)` of two CountTables.
+      parseCountTableMerge(n, n[0], preamble, ctx)
     elif n.len == 4 and n[0].kind == nnkSym and n[0].strVal == "inc" and
          isStdlibDecl(n[0]) and unwrapHidden(n[1]).kind == nnkSym and
          unwrapHidden(n[1]).typeKind != ntyNone and

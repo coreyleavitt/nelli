@@ -4129,6 +4129,11 @@ proc isRenderableFlavoredParamTy*(ty: IRType): bool =
   ## nested position (a table inside an object's field is read by
   ## `readCellField`, which has no such arm). RFC-0016 PRC-42e: a `CountTable`
   ## too (`readCountTableAs`).
+  if ty.kind == itSeq and ty.seqDeque:
+    # RFC-0016 PRC-42f: a `Deque[T]` of a scalar element is the deque of its
+    # seq witness (`toDeque`); top level only.
+    return ty.seqElemTy.kind in {itInt, itFloat32, itFloat64, itBool, itString} and
+      isRenderableWitnessTy(tSeq(ty.seqElemTy))
   ty.kind == itTable and ty.tabFlavor in {tfOrdered, tfCount} and
     isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)
 
@@ -4289,7 +4294,10 @@ proc isRenderableWitnessTy*(ty: IRType): bool =
         not treeRefPartInContainer(ty.seqElemTy)
     of swrNone: false
   of itTable:
-    ty.tabFlavor == tfPlain and
+    # RFC-0016 PRC-42f: an OrderedTable / CountTable too (nested in a field:
+    # `readOrderedTableAs`, `readCountTableAs`, and the cell arms of
+    # `readCellField`).
+    ty.tabFlavor in {tfPlain, tfOrdered, tfCount} and
       isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)   ## leaf-only (no recursion)
   of itSet:
     isRenderableSetElemTy(ty.setElemTy)             ## leaf-only (no recursion)

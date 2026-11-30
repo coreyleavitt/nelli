@@ -101,10 +101,14 @@ proc corpusLowHighNonIntFamily(flag: bool, y: int) =
 # constructor stays a classified decline after A1 SPLITS the former
 # combined `of itVariant, itMultiVariant:` P2b arm. RFC-0005 S8p constructs
 # one whose every discriminator is a literal naming an explicit arm
-# (`iekMultiVariantLit`); a SYMBOLIC discriminator (Nim-legal only with no
-# field of that axis's arms set) still declines, which this row pins. Must
-# decline cleanly, never crash and never fall through to the single-case
-# `itVariant` construction path.
+# (`iekMultiVariantLit`). RFC-0016 HRV-07b (cbba3a18, walker 607) forks a
+# SYMBOLIC discriminator per tag (`mvSymbolicCtor`), so the former row
+# (`corpusMultiVariantConstr`, two flat `case` parts) is exact and pinned
+# with its refuting twin in the A1 suite below the corpus. The row now
+# carries the shape HRV-07b keeps declined (HRV-07c item 3): a symbolic
+# discriminator on an object one of whose `case` parts nests another
+# `case`. Must decline cleanly, never crash and never fall through to the
+# single-case `itVariant` construction path.
 type
   Tot1AxisA = enum tot1aX, tot1aY
   Tot1AxisB = enum tot1bP, tot1bQ
@@ -115,11 +119,32 @@ type
     case axis2: Tot1AxisB
     of tot1bP: b1: int
     of tot1bQ: b2: int
+  Tot1NestedMultiVariant = object
+    case axis1: Tot1AxisA
+    of tot1aX: a1: int
+    of tot1aY: a2: int
+    case axis2: Tot1AxisB
+    of tot1bP:
+      case inner: Tot1AxisA
+      of tot1aX: c1: int
+      of tot1aY: c2: int
+    of tot1bQ: b2: int
 
 proc corpusMultiVariantConstr(k: Tot1AxisA, x: int) =
   let t = Tot1MultiVariant(axis1: k, axis2: tot1bP, b1: x)
   if t.b1 == 42:
     symexTarget("multivariant_constr")
+
+proc corpusMultiVariantConstrDead(k: Tot1AxisA, x: int) =
+  ## HRV-07b: the refuting twin. Natively `t.b1 == x` and `t.axis1 == k`.
+  let t = Tot1MultiVariant(axis1: k, axis2: tot1bP, b1: x)
+  if t.b1 == 42 and (x != 42 or t.axis1 != k):
+    symexTarget("multivariant_constr_dead")
+
+proc corpusNestedMultiVariantConstr(k: Tot1AxisA, x: int) =
+  let t = Tot1NestedMultiVariant(axis1: k, axis2: tot1bQ, b2: x)
+  if t.b2 == 42:
+    symexTarget("nested_multivariant_constr")
 
 # Round-6 A3 (ADR-0029): a symbolic-discriminant variant CONSTRUCTION whose
 # feasible tag set exceeds `maxVariantConstructorForks` (default 8) — here a
@@ -226,13 +251,22 @@ proc corpusNestedTupleWitness(x: tuple[a: seq[Widget], n: int], y: int) =
 
 # ---- Surface 3: internal-fault / uncertain-taint (SND-1 / SND-1b / CR-1c) -
 
-# A discriminator written through a ref under `{.cast(uncheckedAssign).}` is
-# a bare Class-B `mkUnsupported` statement (no accompanying `sevError`
-# parseError; PRC-37 owns modelling it) -- SND-1's `isUnsupported`
-# taint-and-continue must demote the downstream target to sxUnknown, never
-# let the walk falsely "solve" past the dropped write. RFC-0016 S8cp-r: a
-# nested seq element's `q[0][0] *= 2.0` was this exhibit until walker 400
-# stored through the inner seq.
+# A statement the walk drops without a classified parse-time record must
+# taint the path: SND-1's `isUnsupported` taint-and-continue demotes the
+# downstream target to sxUnknown, never letting the walk falsely "solve"
+# past the dropped write. RFC-0016 S8cp-r: a nested seq element's
+# `q[0][0] *= 2.0` was this exhibit until walker 400 stored through the inner
+# seq. A discriminator written through a ref under
+# `{.cast(uncheckedAssign).}` was the exhibit after it, until RFC-0016
+# PRC-53b (895cbbdc, walker 597) modelled that write as the
+# `fieldChecks: off` store of the tag: `corpusDivAssignTaint` is exact now
+# and pinned with its refuting twin in the SND-1 suite below the corpus.
+# The row's vehicle is the one `tsymex_snd1_uncertain_taint.nim` moved to:
+# a write through the destructured `var` view of a tuple component
+# (`for (a, b) in mitems(st)`, `feUnsupportedStmtKind`, a marker with no
+# parse-time record). The stale walk would read the element as `acc` and
+# accept acc == 10.0; natively the loop wrote 3.0, so the target is
+# unreachable and a sxSat here is false.
 type
   Tot1Disc = object
     case k: bool
@@ -247,7 +281,24 @@ proc corpusDivAssignTaint(acc: var float) =
   if acc == 10.0:
     symexTarget("div_assign_taint")
 
-# A closure body that drops a mutation via the same still-unsupported statement.
+proc corpusDivAssignTaintDead(acc: var float) =
+  ## PRC-53b: the refuting twin; the unchecked write left `q.k` false.
+  let q = Tot1DiscRef(k: true, a: acc)
+  {.cast(uncheckedAssign).}:
+    q.k = false
+  if acc == 10.0 and q.k:
+    symexTarget("div_assign_taint_dead")
+
+proc corpusDroppedViewWrite(acc: float) =
+  var st = @[(acc, 2.0)]
+  for (a, b) in mitems(st):
+    a = 3.0
+  if st[0][0] == 10.0:
+    symexTarget("dropped_view_write")
+
+# A closure body that drops a mutation via an unchecked ref discriminator
+# write (the SND-1 row's vehicle until PRC-53b; inside a closure body the
+# path is still uncertain, which this row pins).
 # `applyClosureGround` must skip axiomatizing an uncertain sub-path (SND-1b)
 # rather than assert a possibly-wrong ground fact for the rest of the run.
 proc corpusClosureBodyTaint(t: var float) =
@@ -397,6 +448,8 @@ let
   rCast          = pinFind(corpusCastSubExpr,          tLabel("cast_subexpr"))
   rLowHighNonInt = pinFind(corpusLowHighNonIntFamily,  tLabel("low_high_non_int_family"))
   rMultiVariant  = pinFind(corpusMultiVariantConstr,   tLabel("multivariant_constr"))
+  rNestedMultiVariant = pinFind(corpusNestedMultiVariantConstr,
+                                   tLabel("nested_multivariant_constr"))
   rVariantConstructBudget = pinFind(corpusVariantConstructBudgetExceeded,
                                        tLabel("variant_construct_budget_exceeded"))
   rNarrowIntConv      = pinFind(corpusNarrowIntConv,      tLabel("narrow_int_conv"))
@@ -408,6 +461,7 @@ let
   rHashSetString = pinFind(corpusHashSetStringWitness, tLabel("hashset_string_witness"))
   rNestedTuple   = pinFind(corpusNestedTupleWitness,   tLabel("nested_tuple_witness"))
   rDivAssign     = pinFind(corpusDivAssignTaint,       tLabel("div_assign_taint"))
+  rDroppedView   = pinFind(corpusDroppedViewWrite,     tLabel("dropped_view_write"))
   rClosureBody   = pinFind(corpusClosureBodyTaint,     tLabel("closure_body_taint"))
   rClosureDepth  = pinFind(corpusClosureDepthBail,     tLabel("closure_depth_bail"))
   rInternalFault = pinFind(corpusInternalFaultInjector, tLabel("__inject_walker_fault__"))
@@ -431,12 +485,13 @@ let corpus = @[
              status: rLowHighNonInt.status, errors: rLowHighNonInt.errors,
              expectedKind: feUnsupportedExprKind, hasKindCheck: true),
 
-  CorpusItem(label: "A1: itMultiVariant (multi-case-object) constructor",
+  CorpusItem(label: "A1: itMultiVariant (multi-case-object) constructor, nested axis",
              surface: "1. parser catch-all",
              backstops: "Round-6 A1 (ADR-0029 — itVariant/itMultiVariant " &
                         "arm split; a symbolic-discriminator itMultiVariant " &
-                        "construction stays a classified decline, RFC-0005 S8p)",
-             status: rMultiVariant.status, errors: rMultiVariant.errors,
+                        "construction with a nested axis stays a classified " &
+                        "decline, RFC-0016 HRV-07c)",
+             status: rNestedMultiVariant.status, errors: rNestedMultiVariant.errors,
              expectedKind: feUnsupportedExprKind, hasKindCheck: true),
 
   CorpusItem(label: "A3: symbolic-disc variant construction past maxVariantConstructorForks",
@@ -473,10 +528,10 @@ let corpus = @[
              status: rNestedTuple.status, errors: rNestedTuple.errors,
              expectedKind: feUnsupportedWitnessType, hasKindCheck: true),
 
-  CorpusItem(label: "SND-1: unchecked ref discriminator write dropped-mutation taint",
+  CorpusItem(label: "SND-1: a write through a destructured mitems view dropped-mutation taint",
              surface: "3. internal-fault / uncertain-taint",
              backstops: "SND-1 (isUnsupported taints Path.uncertain)",
-             status: rDivAssign.status, errors: rDivAssign.errors,
+             status: rDroppedView.status, errors: rDroppedView.errors,
              expectedKind: feUnsupportedOp, hasKindCheck: false),
 
   CorpusItem(label: "SND-1b: closure body drops an unchecked ref discriminator write",
@@ -548,6 +603,35 @@ suite "symex TOT-1 — B2 same-width reinterpret: sxSat capability + soundness c
   test "B2/9019d90 SOUNDNESS: the tag-flip reinterpret never equates u == 42'u32 for any x other than 42":
     check rReinterpretIntConvSoundness.status == sxUnsat
     check rReinterpretIntConvSoundness.status != sxSat  ## would be a false witness
+
+# =============================================================================
+# Former §0 rows a later slice made exact. Each keeps its sxSat (replayed
+# natively by `pinFind`) and gains a refuting sxUnsat twin; the corpus row
+# moved to a shape that still declines.
+# =============================================================================
+
+suite "symex TOT-1 — former rows now exact (A1, SND-1)":
+
+  test "A1/RFC-0016 HRV-07b: a symbolic-discriminator multi-case constructor is sxSat (b1 == 42), never the pre-HRV-07b decline":
+    check rMultiVariant.status == sxSat
+    if rMultiVariant.status == sxSat:
+      check rMultiVariant.witness[1] == 42
+
+  test "A1/RFC-0016 HRV-07b SOUNDNESS: its refuting twin is sxUnsat":
+    let r = pinFind(corpusMultiVariantConstrDead,
+                    tLabel("multivariant_constr_dead"))
+    checkpoint($r.status & " " & $r.errors)
+    check r.status == sxUnsat
+
+  test "SND-1/RFC-0016 PRC-53b: an unchecked ref discriminator write is modelled, sxSat (acc == 10.0)":
+    check rDivAssign.status == sxSat
+    if rDivAssign.status == sxSat:
+      check rDivAssign.witness[0] == 10.0
+
+  test "SND-1/RFC-0016 PRC-53b SOUNDNESS: the written tag reads false, the refuting twin is sxUnsat":
+    let r = pinFind(corpusDivAssignTaintDead, tLabel("div_assign_taint_dead"))
+    checkpoint($r.status & " " & $r.errors)
+    check r.status == sxUnsat
 
 # =============================================================================
 # The §0 invariant, applied uniformly across every corpus row.

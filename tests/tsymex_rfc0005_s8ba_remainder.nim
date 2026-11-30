@@ -53,6 +53,27 @@ template clean(fn: typed, lbl: string, want: SymexStatusKind,
     check r.errors.len == 0
     r
 
+template cleanButDeadGuard(fn: typed, lbl: string,
+                           want: SymexStatusKind): untyped =
+  ## `clean`, except that the one entry allowed is the never-reached
+  ## `sevHint` of a `lent` loop's element guard. RFC-0016 PRC-05a (028ff54b,
+  ## walker 608) walks `for m in items(s)` over a seq as the element's
+  ## location (`parseMutIter`, `lent = true`) when the body cannot resize
+  ## `s`; each use of the element is still guarded by "the length moved"
+  ## (`miElemGuards`), a decline site the walk never reaches here, so it is
+  ## drained as a diagnostic only (RFC-0005 S9). The guard is kept as a
+  ## backstop to `mayResizeSeq`; the hint names that site accurately.
+  block:
+    let r = pinFind(fn, tLabel(lbl))
+    checkpoint lbl & " " & $r.status & " " & show(r.errors)
+    check r.status == want
+    for e in r.errors:
+      check e.kind == feUnsupportedOp
+      check e.severity == sevHint
+      check "never reached on a walked path" in e.msg
+      check "yielded by address is used after the body resized" in e.msg
+    r
+
 # ---- (1) a compiler temporary is not a global ---------------------------------
 
 type Pair = (int, string)
@@ -251,9 +272,10 @@ suite "S8ba (2): a seq of a distinct type is modelled":
     discard clean(dSeqPop, "sp_dead", sxUnsat)
 
   test "a loop over the seq":
-    let r = clean(dSeqLoop, "sl", sxSat)
+    # RFC-0016 PRC-05a: the loop's element guard is a never-reached hint.
+    let r = cleanButDeadGuard(dSeqLoop, "sl", sxSat)
     if r.status == sxSat: check r.witness[0] == 3
-    discard clean(dSeqLoop, "sl_dead", sxUnsat)
+    discard cleanButDeadGuard(dSeqLoop, "sl_dead", sxUnsat)
 
   test "`.add` stores every backed element kind (was int64 / bool only)":
     let r = clean(addRange, "ar", sxSat)

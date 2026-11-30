@@ -15,7 +15,8 @@
 ##   components. `union` overlays fields, `packed` and `size` / `align` fix
 ##   a layout the object model does not have, `byref` / `bycopy` fix how a
 ##   value is passed (and so whether a callee's write shows in the caller):
-##   `union`, `packed`, `byref` and `bycopy` decline until modelled.
+##   `union`, `packed` and `byref` decline until modelled; `bycopy` is read
+##   (RFC-0016 HRV-64: it is the by-value passing the walk models).
 ## * `field/<name>`: a pragma on one field of an object (W3-z P4), read where
 ##   the type is walked (`typePragmaHit`). `bitsize` and `align` change what a
 ##   store keeps, so they decline; a name with no row declines too (a field
@@ -214,7 +215,13 @@ func pragmaRows(): seq[PragmaKey] =
      "size", "align", "borrow", "dynlib", "extern", "nimbaseH"],
     "names a foreign type or fixes the size of a scalar; read where the " &
     "type is classified (`classifyType`, `getSize`), not here")
-  result.add declined(ppType, ["union", "packed", "byref", "bycopy"],
+  result.add read(ppType, ["bycopy"],
+    "passes an object of the type by value at any size, which is what the " &
+    "call model does: a callee's write to a global the actual names cannot " &
+    "show through the formal. Read where a by-value formal's type is judged " &
+    "copied (`typeCopiedByValue`: the size cap that declines a larger object " &
+    "does not apply to it; its fields are still judged one by one)")
+  result.add declined(ppType, ["union", "packed", "byref"],
     feUnsupportedOp,
     "changes the layout or the passing of the type, which the object model " &
     "(independent fields, passed by copy) does not represent")

@@ -2158,6 +2158,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc53d_overlay",
             # RFC-0016 HRV-21: raise of a var local and of a handler binding; HRV-74 and HRV-87 pinned exact.
             "tsymex_0016_hrv21_engine",
+            # RFC-0016 HRV-64: augmented assignment through a ref, ptr or element; {.bycopy.} on a type is read; the by-value shapes pinned.
+            "tsymex_0016_hrv64_byvalue",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

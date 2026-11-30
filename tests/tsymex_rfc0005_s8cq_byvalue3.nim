@@ -271,8 +271,8 @@ for x in [-3, 0, 3, 5, 7, 49, 51]:
 
 suite "tsymex_rfc0005_s8cq_byvalue3":
   test "verdicts against Nim":
-    pin(p_byc, "byc_r50", false, sxUnknown)
-    pin(p_byc, "byc_rx", true, sxUnknown)
+    pin(p_byc, "byc_r50", false, sxUnsat)
+    pin(p_byc, "byc_rx", true, sxSat)
     pin(p_t1, "t1_r50", false, sxUnsat)
     pin(p_t1, "t1_rx", true, sxSat)
     pin(p_t4, "t4_r50", true, sxUnknown)

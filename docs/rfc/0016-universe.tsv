@@ -687,7 +687,7 @@ pragma:type/acyclic	modelled	-
 pragma:type/align	modelled	-
 pragma:type/benign	modelled	-
 pragma:type/borrow	modelled	-
-pragma:type/bycopy	declined	-
+pragma:type/bycopy	modelled	-
 pragma:type/byref	declined	-
 pragma:type/cdecl	modelled	-
 pragma:type/closure	modelled	-

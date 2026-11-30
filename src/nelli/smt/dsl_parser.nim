@@ -11907,12 +11907,22 @@ proc typeCopiedByValue(ty: NimNode; depth = 0): bool =
       typeCopiedByValue(base[0], depth + 1)
   of ntyObject, ntyTuple, ntyGenericInst:
     var head = ty
+    var byCopyType = false
     if head.kind == nnkBracketExpr and head.len > 0: head = head[0]
     if head.kind == nnkSym:
       let d = head.getImpl
       if d.kind == nnkTypeDef and d.len > 0 and d[0].kind == nnkPragmaExpr:
-        return false
-    if getSize(ty) > 3 * sizeof(float) or getSize(ty) < 0: return false
+        # RFC-0016 HRV-64: `{.bycopy.}` alone is the pragma that passes the
+        # object by value at any size (the C struct by value, never a hidden
+        # pointer), so the copy is Nim's whatever it weighs.
+        if d[0].len < 2 or d[0][1].len == 0: return false
+        for p in d[0][1]:
+          if not (p.kind in {nnkIdent, nnkSym} and
+                  nimIdentNormalize(p.strVal) == "bycopy"):
+            return false
+        byCopyType = true
+    if getSize(ty) < 0 or
+       (not byCopyType and getSize(ty) > 3 * sizeof(float)): return false
     let impl = ty.getTypeImpl
     case impl.kind
     of nnkObjectTy:
@@ -31020,6 +31030,38 @@ proc parseStmtInner(n: NimNode,
                                                newEmptyNode()),
                                newVal, preamble, ctx)
             return (if sys: systemStoreScope(st) else: st)
+        # RFC-0016 HRV-64: `r.x += v`, `p.x -= v`, `s[i].x += v`, `r.s[i] += v`
+        # and `r.f *= v`: a numeric (or `&=` string) location reached through
+        # a ref, a ptr, a seq element or a chain of them, which no arm above
+        # takes (`valueFieldTy` and `arrayElemLvalue` read value chains only).
+        # The same read, operate and write-back as the simple variable's arm:
+        # the lvalue has no call (`lvalueHasCall`, above), so reading it and
+        # storing it through `parseAsgn` (the plain `x.f = v`) evaluates
+        # nothing twice, and each read and write keeps its own nil, bounds
+        # and range fork. A `*=` argument is a `HiddenAddr` of the location.
+        block hrv64Aug:
+          var tgt = lhs
+          if tgt.kind == nnkHiddenAddr and tgt.len == 1: tgt = unwrapHidden(tgt[0])
+          if tgt.kind notin {nnkDotExpr, nnkBracketExpr}: break hrv64Aug
+          let tTy = classifyType(tgt).ty
+          let tFits =
+            if baseOpStr == "&":
+              tTy.kind == itString and classifyType(n[2]).ty.kind == itString
+            else:
+              (tTy.kind == itInt and not tTy.hasRange) or
+                tTy.kind in {itFloat32, itFloat64}
+          if not tFits: break hrv64Aug
+          let oldV = parseExpr(tgt, preamble, ctx)
+          var rhsV = parseExpr(n[2], preamble, ctx)
+          let sysV = baseOpStr != "&" and augIsSystemStore(n, tTy)
+          if sysV: rhsV = hoistAugOperand(n, rhsV, preamble, ctx)
+          let newV =
+            if baseOpStr == "&": mkStrOp(iekStrConcat, "&", @[oldV, rhsV])
+            else: augFloatRangeStore(n, tTy,
+                    siteBinop(binopForInfix(baseOpStr), oldV, rhsV, n))
+          let stV = parseAsgn(nnkAsgn.newTree(tgt, newEmptyNode()), newV,
+                              preamble, ctx)
+          return (if sysV: systemStoreScope(stV) else: stV)
         return ctx.declineMarker(
           feUnsupportedStmtKind, &"augmented assign: LHS `{n[1].repr}` is not a simple variable " &
           &"(kind={n[1].kind}); degrade to sxUnknown (sound, Invariant 3)")

@@ -2491,7 +2491,11 @@ const renderAsChoicesVersion* = "12"
 ##   digit). A `toHex`/`toBin`/`toOct` of a signed operand whose digits reach past its width, or of more than 64 digits, declines by name (the native call sign-extends a
 ##   BiggestInt). `nre`'s `find`/`match`/`contains` no longer take the `std/re` arm (a false `sxRaised`; they decline). Verdicts change: `toOct`, declined
 ##   `seUnsupportedStringOp` before; `nre` calls, a false `sxRaised(RangeDefect)` before. No key bytes change.
-const symexWalkerVersion* = "615"
+## - RFC-0016 HRV-64 (615->616, renumbered from 630 at landing): an augmented assignment (`+=`, `-=`, `*=`, `&=`) whose target is a numeric or string location reached through a ref, a ptr, a seq element or a chain of them
+##   (`r.x += 2`, `s[i].x -= 1`, `r.s[i] += 1`, `r.f *= 2.0`, `r.st &= "x"`) is the read, operate and write-back of the simple variable's arm, where it declined `feUnsupportedStmtKind`; a range-typed
+##   target keeps its decline. `{.bycopy.}` on an object type is read (`pragma:type/bycopy`, `feUnsupportedOp` before): the type is passed by value at any size, so `typeCopiedByValue` does not cap
+##   its weight. Verdicts change: those shapes, declined before. No key bytes change.
+const symexWalkerVersion* = "616"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

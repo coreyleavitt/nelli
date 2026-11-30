@@ -2514,7 +2514,10 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-24 (621->622, renumbered from 641 at landing): under unchecked arithmetic an unprovable add/sub/mul/neg bans the int params it depends on (traced through the locals it reads), not every int param, so a provably safe sibling
 ##   promotes; a node the trace cannot follow keeps the whole-program ban. A string length carries the interval `[0, high(int)]`, so `s.len - a` is provable. Verdicts change: promotion (`r.abstractions`) in
 ##   `-d:danger` and `--overflowChecks:off` builds; the bit-vector and the Int answer the same. No key bytes change.
-const symexWalkerVersion* = "622"
+## - RFC-0016 HRV-13 (622->623, renumbered from 642 at landing): a `raise newException(T, msg)` whose message is a local the walk holds as a literal string, or a `&` of those and literals, carries that message (HRV-12; `foldRaiseMsg`, read from the raising path's own env, not the first path's). The
+##   message reaches `raisedMsg` of the finding and `getCurrentExceptionMsg()`/`e.msg` in a handler, which were unknown for it. A `symexTarget` inside a statement the parse declined is named on its `isUnsupported` marker (`unHidden`, part of
+##   the canonical form only when set) and auto-discovered as a target (HRV-22); its run says why it is not reached. Verdicts change: a handler reading `e.msg` of such a raise, `sxUnknown` or a degrade before. Key bytes change only for a program with a hidden target.
+const symexWalkerVersion* = "623"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8889,7 +8892,8 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     # `DegradeClass` (and so the verdict), so two nodes differing only in
     # kind must never share a cache entry.
     "St<Un:" & $s.unKind & ";" & s.reason.escape &
-      (if s.unHalt: ";halt" else: "") & ">"   # RFC-0016 INT-76
+      (if s.unHalt: ";halt" else: "") &   # RFC-0016 INT-76
+      (if s.unHidden.len > 0: ";hid=" & s.unHidden.join(",") else: "") & ">"   # HRV-22
   of isUndefined:
     "St<Ud:" & $s.udKind & ";" & s.udSite.escape & ">"
   of isUnsafeCast:

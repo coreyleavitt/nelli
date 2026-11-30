@@ -1776,7 +1776,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-24 (621->622, renumbered from 641 at landing): an unprovable node bans the int params it
     ## depends on under unchecked arithmetic; a string length has an interval.
     ## No key bytes change.
-    check symexWalkerVersion == "622"
+    ## RFC-0016 HRV-13 (622->623, renumbered from 642 at landing): a literal-foldable `newException` message is
+    ## carried (HRV-12); a `symexTarget` inside a declined statement is
+    ## auto-discovered (HRV-22). Key bytes change only for a hidden target.
+    check symexWalkerVersion == "623"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

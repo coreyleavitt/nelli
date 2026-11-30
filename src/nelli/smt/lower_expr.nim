@@ -6737,6 +6737,41 @@ proc lower*(env: Env, e: IRExpr, proto: Option[SymVal] = none(SymVal)): SymVal =
   if not asReceiver and e != nil and e.kind in {iekVar, iekField, iekIndex}:
     observeGlobalRead(e, result, simplified = e.kind == iekIndex)
 
+proc foldRaiseMsg*(env: Env, e: IRExpr): Option[string] =
+  ## RFC-0016 HRV-12. The message of a `raise newException(T, <e>)` when it
+  ## is a string the walk holds exactly: a literal, a local the walk bound to
+  ## a string that folds to a literal, or a `&` of those. `none` otherwise
+  ## (a symbolic string, a global, a numeric `$x`, any other expression), as
+  ## before: the message is only ever populated when provably exact. A pure
+  ## read of the env -- it never lowers, so it records no degrade and
+  ## allocates nothing, and a verdict can only change where an in-flight
+  ## message was `none` and is now the string Nim would carry.
+  if e == nil: return none(string)
+  case e.kind
+  of iekStrLit:
+    some(e.sval)
+  of iekStrConcat:
+    if e.strArgs.len != 2: return none(string)
+    let l = foldRaiseMsg(env, e.strArgs[0])
+    if l.isNone: return none(string)
+    let r = foldRaiseMsg(env, e.strArgs[1])
+    if r.isNone: return none(string)
+    some(l.get & r.get)
+  of iekVar:
+    if e.vCopy or isConcolicFollowWalk(): return none(string)
+    if e.vname notin env or pendingEnvWriteIx(e.vname) >= 0:
+      return none(string)
+    if isGlobalEnvName(e.vname) or e.vname in glVarGlobal or
+       globalHiddenRoute(routeAnyValue).len > 0 or
+       globalHiddenRoute(e.vname).len > 0:
+      return none(string)
+    let sv = env[e.vname]
+    if sv.kind != svString: return none(string)
+    let lit = literalStringBytes(sv.str)
+    if lit.ok: some(lit.s) else: none(string)
+  else:
+    none(string)
+
 proc lowerBool*(env: Env, e: IRExpr): Z3Bool =
   let sv = lower(env, e, some(ofBool(mkBool(true))))
   # v64 (sibling audit of the uNot arm's crash class, chapulin catalog #3):

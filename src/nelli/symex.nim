@@ -274,15 +274,12 @@ macro symexForAll*(s: typed, fn: typed,
         if sTypeInst[1].kind == nnkTupleConstr and sTypeInst[1].len == 0:
           newTree(nnkTupleTy)
         else: sTypeInst[1]
-      # Reject named-field tuples — `map(s1, s2)` produces an
-      # anonymous positional tuple (nnkTupleConstr). Named-field
-      # tuple strategies are deferred to a future cycle.
+      # HRV-28: a named-field tuple strategy (`map(x = s1, y = s2)`) splats
+      # by position exactly as the anonymous `map(s1, s2)` form does: a tuple
+      # indexes `t[i]` in declaration order whether or not its fields are
+      # named, and Nim checks field type against parameter type at the splat.
       # (A zero-parameter `fn` takes the strategy's element, ignores it, and
       # calls `fn()`; its element type may be the empty `tuple[]`.)
-      if nParams > 1 and elemTy.kind == nnkTupleTy:
-        error("symexForAll: named-field tuple strategies are not " &
-              "supported as `s` for multi-arg `fn`; use the " &
-              "anonymous `map(s1, s2, …)` form", s)
       let tId = genSym(nskParam, "t")
       var splat = newCall(fn)
       for i in 0 ..< nParams:
@@ -499,14 +496,14 @@ proc allRaiseFindings*[T](r: SymexResult[T]): seq[DefectFinding[T]] =
   ## the winning branch fields to `r.diagnostics`; otherwise returns
   ## `r.diagnostics` unchanged (which may be non-empty for sxSat results
   ## where incidental raises were discovered before the label was hit).
-  ## `isDefect` is derived from the type id suffix; `raisedMsg` is not
-  ## available at the public-type level and is always `none`.
+  ## `isDefect` is derived from the type id suffix; `raisedMsg` is the
+  ## result's (RFC-0016 HRV-12: `none` unless the walk held the message exactly).
   if r.status == sxRaised:
     let winning = DefectFinding[T](
       raisedTypeId: r.raisedTypeId,
       defectKind:   typeIdToDefectKind(r.raisedTypeId),
       isDefect:     r.raisedTypeId.endsWith("Defect"),
-      raisedMsg:    none(string),
+      raisedMsg:    r.raisedMsg,
       witness:      r.raisedWitness,
       heapSnapshot: r.heapSnapshot,
       witnessUndefined: r.soundness.witnessUndefined,   # W3-z R5 (U7)

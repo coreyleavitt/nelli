@@ -1180,7 +1180,14 @@ proc emitStmt*(s: IRStmt): NimNode =
   of isUnsupported:
     # RFC-0016 INT-76: the halt flag is emitted only when set, so a
     # tainting marker keeps its four-argument shape.
-    if s.unHalt:
+    if s.unHidden.len > 0:
+      # RFC-0016 HRV-22: the hidden labels, emitted only when there are some.
+      var hid = nnkBracket.newTree()
+      for h in s.unHidden: hid.add newLit(h)
+      newCall(bindSym"mkUnsupported", newLit(s.unKind), newLit(s.reason),
+              newLit(s.unMarker), newLit(s.unHalt),
+              nnkPrefix.newTree(ident"@", hid))
+    elif s.unHalt:
       newCall(bindSym"mkUnsupported", newLit(s.unKind), newLit(s.reason),
               newLit(s.unMarker), newLit(true))
     else:
@@ -31348,6 +31355,11 @@ proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
   # unchanged; markers are still ignored — but observability is up.
   if inner != nil and inner.kind == isUnsupported:
     for m in scanForHiddenMarkers(n):
+      # RFC-0016 HRV-22: a hidden `symexTarget` is named on the marker, so
+      # auto-discovery reports it (never reached, never silently dropped).
+      if m.kind == "symexTarget" and m.name.len > 0 and
+         m.name notin inner.unHidden:
+        inner.unHidden.add m.name
       let arg = if m.name.len > 0: "(\"" & m.name & "\")" else: "(...)"
       hint("symex: `" & m.kind & arg & "` is inside an unsupported " &
            "statement (" & inner.reason & ") and will NOT be " &
@@ -32891,7 +32903,7 @@ proc collectEmittedAnchors(n: NimNode; markers: var HashSet[int];
       keys.incl n.strVal
   of nnkCall:
     let nm = callNameOf(n)
-    if nm == "mkUnsupported" and n.len in {4, 5} and   # 5: INT-76's halt
+    if nm == "mkUnsupported" and n.len in {4, 5, 6} and   # 5: INT-76's halt, 6: HRV-22's hidden labels
        n[3].kind in nnkIntLit..nnkInt64Lit:
       markers.incl int(n[3].intVal)
     elif nm == "mkUnsafeCast" and n.len == 3 and n[2].kind in nnkIntLit..nnkInt64Lit:

@@ -134,11 +134,18 @@ proc recordEdge*(id: int) {.inline, symexTransparent.} =
   ## precisely: `recordEdge` is void, takes an `int` by value, and touches
   ## nothing the SUT can read back, so it has zero bearing on the property's
   ## symbolic path and the call is dropped rather than modelled as an unknown.
-  if coverageMode == cmOff: return
-  let slot = id and coverageEdgeMask
-  if coverageBitmap[slot] == 0:
-    coverageBitmap[slot] = 1
-    inc coverageHitsCached
+  ##
+  ## RFC-0016 HRV-104: the body reads and writes per-thread globals, so Nim
+  ## inferred `.sideEffect` and a `{.cover.}`'d `func` did not compile. The
+  ## write is observable only through `currentCoverage`/the bitmap, never to
+  ## the instrumented routine's own result, which is the claim `func` makes
+  ## about it; `cast(noSideEffect)` states exactly that.
+  {.cast(noSideEffect).}:
+    if coverageMode == cmOff: return
+    let slot = id and coverageEdgeMask
+    if coverageBitmap[slot] == 0:
+      coverageBitmap[slot] = 1
+      inc coverageHitsCached
 
 proc currentCoverage*(): int =
   ## Number of distinct edges hit since the last `resetCoverage`.
@@ -542,21 +549,24 @@ proc logCmp*[T: SomeInteger](lhs, rhs: T; op: string) {.symexTransparent.} =
   ## width; the value is widened to `uint64` (sign-extended for a signed
   ## `T`, zero-extended for an unsigned one) — see `CmpLogEntry.lhsInt`'s
   ## doc.
-  if not cmpLogMode: return
-  let lhsWide = when T is SomeUnsignedInt: uint64(lhs) else: cast[uint64](int64(lhs))
-  let rhsWide = when T is SomeUnsignedInt: uint64(rhs) else: cast[uint64](int64(rhs))
-  recordCmpEntry(CmpLogEntry(kind: clkInt, op: cmpOpFromStr(op), width: sizeof(T),
-                             lhsInt: lhsWide, rhsInt: rhsWide))
+  {.cast(noSideEffect).}:   # RFC-0016 HRV-104: see `recordEdge`
+    if not cmpLogMode: return
+    let lhsWide = when T is SomeUnsignedInt: uint64(lhs) else: cast[uint64](int64(lhs))
+    let rhsWide = when T is SomeUnsignedInt: uint64(rhs) else: cast[uint64](int64(rhs))
+    recordCmpEntry(CmpLogEntry(kind: clkInt, op: cmpOpFromStr(op), width: sizeof(T),
+                               lhsInt: lhsWide, rhsInt: rhsWide))
 
 proc logCmp*(lhs, rhs: string; op: string) {.symexTransparent.} =
   ## `ckString`-typed operand-pair hook.
-  if not cmpLogMode: return
-  recordCmpEntry(CmpLogEntry(kind: clkString, op: cmpOpFromStr(op), lhsStr: lhs, rhsStr: rhs))
+  {.cast(noSideEffect).}:   # RFC-0016 HRV-104: see `recordEdge`
+    if not cmpLogMode: return
+    recordCmpEntry(CmpLogEntry(kind: clkString, op: cmpOpFromStr(op), lhsStr: lhs, rhsStr: rhs))
 
 proc logCmp*(lhs, rhs: seq[byte]; op: string) {.symexTransparent.} =
   ## `ckBytes`-typed operand-pair hook.
-  if not cmpLogMode: return
-  recordCmpEntry(CmpLogEntry(kind: clkBytes, op: cmpOpFromStr(op), lhsBytes: lhs, rhsBytes: rhs))
+  {.cast(noSideEffect).}:   # RFC-0016 HRV-104: see `recordEdge`
+    if not cmpLogMode: return
+    recordCmpEntry(CmpLogEntry(kind: clkBytes, op: cmpOpFromStr(op), lhsBytes: lhs, rhsBytes: rhs))
 
 proc logCmp*[T](lhs, rhs: T; op: string) {.symexTransparent.} =
   ## Catch-all no-op for any comparison type outside the `SomeInteger`/

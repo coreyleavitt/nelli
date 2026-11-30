@@ -39,6 +39,32 @@ proc w1r(c: int) =
   if c > 5 and c < 1000:
     let k = f(1) + g(c)
     if k == 1000: echo k
+# A NESTED second call: `g(f(c), c)` descends into `g` while lowering `f`'s
+# value, with no reseed between the two, so `g`'s caller pc is whatever the
+# descent into `f` left. `f`'s last-walked body path is its fall-through
+# (`y >= 1000`), which contradicts the caller's `c < 1000`: unrestored, the
+# target in `g` was solved under that pc instead of the caller's (`n1s`
+# refuted, `n1r` solved).
+proc n1s(c: int) =
+  let f = proc(y: int): int =
+    if y < 1000: return y
+    y
+  let g = proc(y, z: int): int =
+    if z == 500: symexTarget("hit")
+    y
+  if c > 5 and c < 1000:
+    let k = g(f(c), c)
+    if k == 1000: echo k
+proc n1r(c: int) =
+  let f = proc(y: int): int =
+    if y < 1000: return y
+    y
+  let g = proc(y, z: int): int =
+    if z > 1000: symexTarget("hit")
+    y
+  if c > 5 and c < 1000:
+    let k = g(f(c), c)
+    if k == 1000: echo k
 # --- (0b) a capture in a checked addition, past the bound -------------------
 proc m5s(xs: seq[int], c: int) =
   if c > -100 and c < 100:
@@ -145,6 +171,7 @@ suite "HRV-09d":
 
   test "(0a) a second closure call is solved under the caller's pc":
     sat(w1s); unsat(w1r)
+    sat(n1s); unsat(n1r)
 
   test "(0b) a capture in a checked addition past the bound is exact":
     sat(m5s); unsat(m5r)

@@ -297,7 +297,7 @@ type
   Tot1Packet = object
     tag: int
     case kind: Tot1PKind
-    of tot1pRrq: options: seq[Table[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    of tot1pRrq: options: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
     of tot1pData: blockNum: int
 
 proc corpusUnsupportedFieldRead(p: Tot1Packet) =
@@ -320,7 +320,7 @@ proc corpusUnsupportedFieldRead(p: Tot1Packet) =
 ## interception) — R1 landed `placeholderReadDeclineMsg`/
 ## `declinePlaceholderInLower` (`runtime.nim`, just above `freshRetSym`) as
 ## the shared chokepoint every `svSeq`-consuming `lower()` arm now calls.
-proc corpusMakeUnsupportedPairs(n: int): seq[Table[int, int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+proc corpusMakeUnsupportedPairs(n: int): seq[OrderedTable[int, int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   discard
 
 proc corpusBareLenRead(n: int) =

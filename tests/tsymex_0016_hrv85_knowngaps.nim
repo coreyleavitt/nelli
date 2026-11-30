@@ -14,8 +14,8 @@
 ##    a verdict that is replayed against the real order (PRC-42f);
 ##  * `newSeq` at a length under 2^20, `unsafeNew` at the pointee's size;
 ##  * `{.push checks: off.}` inside a routine body.
-## Named declines kept (HRV-85b): `heNewFieldZeroUnsupported` for a field of
-## `seq[Table]` type, `beSolverUndef` past `maxSeqLen` (a budget), a seq
+## Named declines kept (HRV-85b; the `seq[Table]` field of a `new` ref is exact
+## since walker 671, `tsymex_0016_hrv85b_seqtab`): `beSolverUndef` past `maxSeqLen` (a budget), a seq
 ## constructor past 2^20 and an `unsafeNew` under the pointee's size
 ## (`feUnsupportedOp`, ceilings never go up). Recorded, not changed:
 ## `maxRecursiveValueDepth = 2` is a const by design; the setjmp nil
@@ -230,8 +230,8 @@ suite "RFC-0016 HRV-85: exact at head":
     unsat pushBodyNo
 
 suite "RFC-0016 HRV-85: named declines kept (HRV-85b)":
-  test "a field of seq[Table] type in a new ref":
-    pinDecline(newZeroSeqTab, key, heNewFieldZeroUnsupported)
+  test "a field of seq[Table] type in a new ref (exact since HRV-85b)":
+    unsat newZeroSeqTab
   test "a string past maxSeqLen is a budget":
     pinDecline(strLong, key, beSolverUndef, needle = "maxSeqLen")
   test "a seq constructor past 2^20":

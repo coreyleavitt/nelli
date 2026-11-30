@@ -3801,7 +3801,10 @@ func isTreeSeqElemTy*(elemTy: IRType): bool =
   ## arrays, and a copy of the outer seq does not see a later store).
   let cell = seqCellTy(elemTy)
   (heapTreeTy(cell) and heapCompoundTy(cell)) or
-    (cell != nil and cell.kind == itSeq and seqBackedTy(cell))
+    (cell != nil and cell.kind == itSeq and seqBackedTy(cell)) or
+    # RFC-0016 HRV-85b: a plain backed `Table` element, held as its leaves
+    # (`heapLeafSuffixes`: data, present, len and a container value's more).
+    (cell != nil and cell.kind == itTable and heapCompoundTy(cell))
 
 func isBackedSeqElemTy*(elemTy: IRType): bool =
   ## Mirrors EXACTLY the element kinds `allocateSeqDataRaw` (`runtime.nim`)
@@ -3900,7 +3903,9 @@ proc seqWitnessReader*(ty: IRType): SeqWitnessReader =
     # as a tree element is (`extractTreeValue`'s `itSeq` arm: each inner
     # length is the model's, read through `seqElemAt`'s clamp at 0) and read
     # back by `readSeqAs`'s seq arm (`readCellSeq`).
-    if isTreeSeqElemTy(e): swrTree else: swrNone
+    # HRV-85b: a `Table` element has no witness reader; it stays declined.
+    if isTreeSeqElemTy(e) and seqCellTy(e).kind != itTable: swrTree
+    else: swrNone
 
 func isContainerIntLeaf*(t: IRType): bool =
   ## RFC-0005 S8z. A `Table` value / `HashSet` element type the container

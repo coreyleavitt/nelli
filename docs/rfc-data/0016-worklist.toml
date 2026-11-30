@@ -3556,13 +3556,25 @@ aliases = ["HRV-76"]
 id = "HRV-85b"
 table = "5.9"
 title = "Declines kept by name after HRV-85: a `seq[Table]` field of a `new` ref (`heNewFieldZeroUnsupported`), a string or seq witness past `maxSeqLen` and a string query past `seqQueryRLimit` (`beSolverUndef`, budgets), a seq constructor past 2^20 and `unsafeNew` under the pointee's size (`feUnsupportedOp`)"
-state = "open"
-note = "split from HRV-85 (walker 614). (1) `new` of a ref holding an object with a `seq[Table[..]]` field: no clean zero encoding (`seNestedSeqUnsupported` on the read), so `heNewFieldZeroUnsupported`; modelling needs nested seq-of-Table values. (2) `maxSeqLen` (128) and `seqQueryRLimit` are budgets: a longer string is not searched, and ceilings never go up. (3) A seq constructor or `unsafeNew` above 2^20 (`maxModelledInitialSize`): whether it raises `OutOfMemDefect` depends on the host; a budget. (4) `unsafeNew` under the pointee's size has no native-defined result. (5) A refutation that depends on the iteration order of a `Table` is `sxUnknown`: the model's order is free and only a replayed sat is trusted (`feTableIterOrder`). An `OrderedTable` local's order is its insertion order and exact since walker 621 (PRC-42h: `ordFirstNo` is `sxUnsat`); a parameter table's is not."
-evidence = "`tests/tsymex_0016_hrv85_knowngaps.nim` `pinDecline`: `newZeroSeqTab`, `strLong`, `seqBig`, `unsafeSmall`; `ordFirstNo` `sxUnsat` (PRC-42h)"
+state = "closed"
+note = "closed on `wip/w5-hrv85b` (walker 648, renumbered from 671 at landing). (1) FIXED: a `seq[Table[K, V]]` (a plain, backed `Table` element: `heapCompoundTy`) is a tree seq element (`isTreeSeqElemTy`), held leaf-split as a seq of seqs is (one `Int -> leaf` array per leaf of the Table: data, present, len, and a container value's more). Its zero is the empty seq, so a `new` ref (and a by-value object) with such a field is no longer `heNewFieldZeroUnsupported`, and the reads that were `seNestedSeqUnsupported` decide. Exact, each `pinFind` natively on c and cpp with a refuting twin (`tsymex_0016_hrv85b_seqtab`): `len` of an empty local, `add` and an indexed read, a Table added is a copy (a later write to the source is not seen), `newSeq`, an out-of-bounds index raises `IndexDefect`, an indexed Table store `s[i][k] = v`, two adds, `hasKey` on an element, `for` over the seq, `pop`, `setLen`, a string-keyed element, a Table of a seq or string value, a tuple element holding a Table, a by-value object field, a `new` ref field (`ZBox` with a nested object, `SBox`, `new(b)`, `add`, an indexed read) and a ref parameter's seq-of-Table field. (2) Budgets, unchanged and re-confirmed (`strLong` `beSolverUndef` by `maxSeqLen`, `seqBig` past 2^20): `maxSeqLen`, `seqQueryRLimit` and `maxModelledInitialSize` are ceilings that never go up. (3) `unsafeNew` under the pointee's size has no native-defined result: stays `feUnsupportedOp` (`unsafeSmall`). (4) Parameter `Table` iteration order, probed natively on c and cpp: the order is a deterministic function of the key set and the insertion sequence for a given build (`@[1,2,3]` iterates 3,2,1 twice; `@[10,1,5,64,2]` and `@[2,5,10,64,1]` both 5,64,2,10,1; with deletes and reinserts `@[5,102,105,3,103,104,1,101]`), but it is the hash-slot layout (capacity growth, probing, tombstones), and a parameter table's key set and insertion history are free, so no exact model of it is clean: `feTableIterOrder` stays on the replay-gated verdict (a sat is replayed against the real order; a refutation that depends on the order is `sxUnknown`); an `OrderedTable` local's order stays exact (PRC-42h). Soundness not weakened. Kept declined by name (pinned): a seq-of-Table parameter and an object parameter holding one (`feUnsupportedWitnessType`: no witness reader for a Table element), `seq[OrderedTable]` and `seq[HashSet]` (`seNestedSeqUnsupported`, unbacked): HRV-85c."
 source = "HRV-85"
-moves = "a nested seq-of-Table zero encoding; nothing for the budgets"
-pins = ["tsymex_0016_hrv85_knowngaps"]
-cells = ["errorkind:heNewFieldZeroUnsupported", "errorkind:beSolverUndef", "errorkind:feTableIterOrder"]
+evidence = "`tests/tsymex_0016_hrv85b_seqtab.nim` (exact pins with refuting twins, declines `parSeq`, `objPar`, `ordTab`, `setElem`); `tests/tsymex_0016_hrv85_knowngaps.nim` `newZeroSeqTab` now `sxUnsat`, `strLong`, `seqBig`, `unsafeSmall` still `pinDecline`"
+moves = "a seq-of-Table element; the budgets and the native-undefined `unsafeNew` stay"
+pins = ["tsymex_0016_hrv85_knowngaps", "tsymex_0016_hrv85b_seqtab"]
+cells = ["errorkind:beSolverUndef", "errorkind:feTableIterOrder"]
+
+[[row]]
+id = "HRV-85c"
+table = "5.9"
+title = "Seq elements still unbacked or unreadable after HRV-85b: a seq-of-Table parameter and an object parameter holding one (no witness reader), `seq[OrderedTable]` and `seq[HashSet]`"
+state = "open"
+note = "split from HRV-85b (walker 648). Measured on c: `proc p(s: seq[Table[int, int]])` is `sxUnknown` by `feUnsupportedWitnessType` (the witness reader has no Table element arm, `seqWitnessReader` is `swrNone` for it, so a witness cannot be rendered); an object parameter with such a field is the same. A ref parameter's field is exact (the heap snapshot renders it, pinned natively). `seq[OrderedTable[int, int]]` and `seq[HashSet[int]]` are unbacked elements: a read or `len` is `seNestedSeqUnsupported` (`isTreeSeqElemTy` takes a plain `Table` only; an `OrderedTable` is not `heapCompoundTy`, and a `HashSet` element has no leaf-split seq arm). The budgets (`maxSeqLen`, `seqQueryRLimit`, `maxModelledInitialSize`) and the native-undefined `unsafeNew` under the pointee's size are not part of this row."
+evidence = "`tests/tsymex_0016_hrv85b_seqtab.nim` `parSeq`, `objPar`, `ordTab`, `setElem`, each `pinDecline`"
+source = "HRV-85b"
+moves = "a witness reader for a seq of Tables; a seq of `OrderedTable` / `HashSet` elements"
+pins = ["tsymex_0016_hrv85b_seqtab"]
+cells = []
 
 [[row]]
 id = "HRV-86"

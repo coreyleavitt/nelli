@@ -5631,8 +5631,41 @@ proc reconcileCells(src: CellProducer; outs0: seq[Path]; depth: int;
           touched = true
         elif local in src.cGuardRoots and displayName(local) notin clash:
           clash.add displayName(local)
+    # RFC-0016 HRV-79g: a cell the frame keeps under several names (a
+    # closure body's `var` formal and its own capture of the cell): the
+    # name the statement wrote wins for the cell and every other name of
+    # it; two names written to different values is a clash.
+    var shared: seq[string]
+    for i, (_, ci) in w.frame.capCells:
+      for j in 0 ..< i:
+        if w.frame.capCells[j].cell == ci and ci notin shared: shared.add ci
+    for cell in shared:
+      let snap = capSnapName(depth, cell)
+      if not env2.hasKey(cell) or not env2.hasKey(snap): continue
+      var win = ""
+      for (local, c) in w.frame.capCells:
+        if c != cell or not env2.hasKey(local): continue
+        if sameSymVal(env2[local], env2[snap]): continue
+        if win.len == 0: win = local
+        elif not sameSymVal(env2[local], env2[win]) and
+             displayName(local) notin clash:
+          clash.add displayName(local)
+      let cCh = not sameSymVal(env2[cell], env2[snap])
+      if win.len > 0:
+        if cCh and not sameSymVal(env2[cell], env2[win]) and
+           displayName(win) notin clash:
+          clash.add displayName(win)
+        env2[cell] = env2[win]
+      elif cCh and not src.isCall and displayName(cell) notin clash:
+        clash.add displayName(cell)
+      for (local, c) in w.frame.capCells:
+        if c == cell and env2.hasKey(local) and
+           not sameSymVal(env2[local], env2[cell]):
+          env2[local] = env2[cell]
+          touched = true
     for (local, cell) in w.frame.capCells:
       let snap = capSnapName(depth, cell)
+      if cell in shared and env2.hasKey(snap): continue
       if not env2.hasKey(local) or not env2.hasKey(cell): continue
       if not env2.hasKey(snap):
         # Registered by this statement: `registerCapCell` bound both.
@@ -6737,9 +6770,9 @@ proc capCellVarActuals(e: IRExpr; env: Env;
   ## RFC-0016 HRV-79e. The `var` actuals of the closure call `e` that the
   ## calling frame keeps in a by-reference capture's env cell
   ## (`CallFrameCtx.capCells`), each with its cell: a variable passed to one
-  ## `var` formal only (no `addr`, no second actual naming it), whose cell
-  ## the closure does not itself hold for a capture of its own
-  ## (`closureCells`): its frame would keep two names in one cell.
+  ## `var` formal only (no `addr`, no second actual naming it). RFC-0016
+  ## HRV-79g: a cell the closure also holds for a capture of its own
+  ## (`closureHoldsCell`) is included: its frame keeps both names in it.
   if currentWalkCtxPtr == nil: return
   let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
   for k, t in e.ccVarTys:
@@ -6753,16 +6786,19 @@ proc capCellVarActuals(e: IRExpr; env: Env;
     if uses != 1: continue
     for (cl, cell) in wp[].frame.capCells:
       if cl != nm: continue
-      if not env.hasKey(cell): break
-      var own = false
-      for i, c in clo.closureMutCaptures:
-        let cc =
-          if i < clo.closureCells.len and clo.closureCells[i].len > 0:
-            clo.closureCells[i]
-          else: capCellName(clo.closureFrame, c)
-        if cc == cell: own = true
-      if not own: result.add (name: nm, cell: cell)
+      if env.hasKey(cell): result.add (name: nm, cell: cell)
       break
+
+proc closureHoldsCell(clo: SymVal; cell: string): bool =
+  ## RFC-0016 HRV-79g. The closure keeps `cell` for a by-reference capture
+  ## of its own (`closureCells`, else the building frame's `capCellName`).
+  for i, c in clo.closureMutCaptures:
+    let cc =
+      if i < clo.closureCells.len and clo.closureCells[i].len > 0:
+        clo.closureCells[i]
+      else: capCellName(clo.closureFrame, c)
+    if cc == cell: return true
+  false
 
 proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 C2b (ADR-0009 D6). Closure APPLICATION. Resolve `e.ccCallee` to an
@@ -6864,11 +6900,16 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
         if t.startsWith("n:") and ("l:" & t[2 .. ^1]) in e.ccTouch and
            t notin cb.outer:
           continue
+        # RFC-0016 HRV-79g: or the body names it through its own capture
+        # of that cell: the formal and the capture are one cell, which the
+        # body's frame keeps under both names (`reconcileCells`).
         for cv in cellVars:
-          if t == "n:" & cv.name and t notin cb.outer: celled = true
+          if t == "n:" & cv.name and
+             (t notin cb.outer or closureHoldsCell(clo, cv.cell)):
+            celled = true
         if not celled: touch.add t
       for cv in cellVars:
-        if "n:" & cv.name in cb.outer:
+        if "n:" & cv.name in cb.outer and not closureHoldsCell(clo, cv.cell):
           cellVars = @[]
           touch = e.ccTouch
           break
@@ -7352,11 +7393,17 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       var taken = false
       for c in w.frame.addrCells:
         if c.local == formal: taken = true
+      # RFC-0016 HRV-79g: the body's own capture of the cell (`cellOf`) is
+      # not taken: the formal joins it, two names of one cell.
       for (cl, c) in w.frame.capCells:
-        if cl == formal or c == cv.cell: taken = true
+        if cl == formal or
+           c == cv.cell and cellOf.getOrDefault(cl, "") != cv.cell:
+          taken = true
       if taken: break
       w.frame.capCells.add (local: formal, cell: cv.cell)
       descentBase.env[formal] = descentBase.env[cv.cell]
+      for nm, cell in cellOf:
+        if cell == cv.cell: descentBase.env[nm] = descentBase.env[cv.cell]
       boundOuts.add cv.name
       cellLocalOf[cv.cell] = cv.name
       break

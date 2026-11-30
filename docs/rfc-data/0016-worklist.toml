@@ -3450,13 +3450,25 @@ pins = ["tsymex_0016_hrv79f_closure", "tsymex_0016_hrv79e_closure"]
 id = "HRV-79g"
 table = "5.9"
 title = "A closure callee that also captures its `var` actual by name, and a closure choice used within the statement that made it, still decline"
-state = "open"
-note = ""
+state = "closed"
+note = "closed at walker 655 (renumbered from 677 at landing). Shape 1, `h(f())` with `h` also capturing the `var` actual `l`: one env cell under two names (`capCellVarActuals`, `closureHoldsCell`, `applyClosureGround`, `reconcileCells` with a cell shared by several names). Shape 2, `h(o())`: a parser hoist, `bindProcCalls` on `parseOrderedArgs` from the by-value branch of `closureCallIR`, binding `let cloArg = o()` in the argument's own statements so they fork through `settleClosureChoices`. A hoist rather than a statement-level fork because `lower` returns one value on one path, and the hoist reuses the `orderOperands` placement (after an earlier operand that runs, only on the evaluated side of a short-circuit). The remainder moves to HRV-79h."
 home = "W5"
 source = "HRV-79f"
 evidence = "`tests/tsymex_0016_hrv79e_closure.nim` e1 and e2 (declined suite), measured at walker 651 on c and cpp: `h(f())` with `h` capturing `l` by name as well declines `ceCaptureByRefUnmodelled` (`can also be reached`: the callee's frame would keep two names in one cell, which the per-statement cell reconcile keys by cell); `h(o())` with `o()` a choice declines `ceUnsupportedHof` (`chosen among`: the choice settles only at the end of the statement that received it). Design notes: a closure call is lowered inside `lower`, which returns one value on one path, so a choice cannot fork at its use there; the parser's closure-call hoist (`closureCallIR`: `let <synth> = <call>` in the preamble) is the place to bind a proc-typed closure-call actual to a temporary so its statement settles the choice before the use, provided no earlier operand of the statement runs."
 cells = ["errorkind:ceCaptureByRefUnmodelled", "errorkind:ceUnsupportedHof"]
-pins = ["tsymex_0016_hrv79e_closure"]
+pins = ["tsymex_0016_hrv79g_closure", "tsymex_0016_hrv79e_closure"]
+
+[[row]]
+id = "HRV-79h"
+table = "5.9"
+title = "A closure that writes its capture, applied inside another closure's body, and a proc-typed call actual passed to a closure that also has var formals, still decline"
+state = "open"
+note = ""
+home = "W5"
+source = "HRV-79g"
+evidence = "`tests/tsymex_0016_hrv79g_closure.nim` b5w, measured at walker 655 on c: `h(g)` with `g` writing `n`, applied inside the closure `h`, declines `ceCaptureByRefUnmodelled` (`written through the closure's env and in the frame within one statement`); base declines identically, the choice is not the cause. Also a single application of a writing closure in an `if`. Separately, `bindProcCalls` is reached only from the by-value branch of `closureCallIR`: a proc-typed call actual passed to a closure that also has `var` formals is not hoisted."
+cells = ["errorkind:ceCaptureByRefUnmodelled"]
+pins = ["tsymex_0016_hrv79g_closure"]
 
 [[row]]
 id = "HRV-81"

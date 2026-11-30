@@ -7972,12 +7972,29 @@ proc nimArgTemps(call: NimNode): seq[ArgTemp] =
       laterSink = true
     laterAny = true
 
+proc procCallActual(a: NimNode): bool =
+  ## RFC-0016 HRV-79g. `a` is a call whose value is a proc value (`o()`,
+  ## `o` a closure-returning closure), under any hidden conversion.
+  var e = a
+  while e.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and e.len == 2:
+    e = e[1]
+  e.kind in {nnkCall, nnkCommand} and a.typeKind == ntyProc and
+    not isMarkerCall(e)
+
 proc parseOrderedArgs(n: NimNode; first: int; preamble: var seq[IRStmt];
-                      ctx: ParseCtx; mode = omOperands): seq[IRExpr] =
+                      ctx: ParseCtx; mode = omOperands;
+                      bindProcCalls = false): seq[IRExpr] =
   ## RFC-0005 S8ax. `parseExpr` of `n[first ..< n.len]` (a call's arguments,
   ## or with `omElements` a constructor's elements), each read where Nim
   ## reads it (`orderOperands`). A by-address argument (`var`) is left as
   ## it is.
+  ##
+  ## RFC-0016 HRV-79g: `bindProcCalls` binds an argument that is a call
+  ## returning a proc value (`procCallActual`) to a temporary at the end of
+  ## its own statements (`let <synth> = o()`), so that statement settles a
+  ## closure choice the call makes (`settleClosureChoices`) before the
+  ## callee applies it. It is one of the argument's statements, so
+  ## `orderOperands` places it where Nim evaluates the argument.
   var marks: seq[int]
   var tys: seq[IRType]
   var fixed: seq[bool]
@@ -7987,6 +8004,10 @@ proc parseOrderedArgs(n: NimNode; first: int; preamble: var seq[IRStmt];
     tys.add(if c.typeKind != ntyNone: classifyType(c).ty else: nil)
     fixed.add c.kind == nnkHiddenAddr
     result.add parseExpr(c, preamble, ctx)
+    if bindProcCalls and procCallActual(c) and tys[^1] != nil:
+      let tmp = freshSynth(ctx, "cloArg")
+      preamble.add mkLet(tmp, tys[^1], result[^1])
+      result[^1] = mkVar(tmp)
   # RFC-0005 S8cq: a call's arguments where the C backend reads them.
   let temps =
     if mode == omOperands and first == 1 and n.kind in CallNodes:
@@ -15184,8 +15205,14 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
     var needOrder = ordered
     for t in nimArgTemps(n):
       if t != atNone: needOrder = true
-    if needOrder:
-      argIRs = parseOrderedArgs(n, 1, preamble, ctx)
+    # RFC-0016 HRV-79g: a proc value an argument's call returns is bound
+    # to a temporary (`parseOrderedArgs`' `bindProcCalls`): a guarded
+    # choice among a closure-returning closure's closures settles there.
+    var procArg = false
+    for i in 1 ..< n.len:
+      if procCallActual(n[i]): procArg = true
+    if needOrder or procArg:
+      argIRs = parseOrderedArgs(n, 1, preamble, ctx, bindProcCalls = procArg)
     else:
       for i in 1 ..< n.len:
         argIRs.add parseExpr(n[i], preamble, ctx)

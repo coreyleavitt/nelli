@@ -2487,7 +2487,11 @@ const renderAsChoicesVersion* = "12"
 ##   outer handler raised from a nested one stay `eeUnknownExnType`. No key bytes change.
 ## - RFC-0016 PRC-05a regression (613->614, renumbered from 628 at landing): `for x in d` over a Deque stays on the by-value `items` path; the lent-view binding (PRC-05a) took it and `parseMutIter` declined it
 ##   (`deques.items` is not a `yield c[k]` loop), so `d7`/`d7d` of prc42c read `sxUnknown`. Verdicts change: that loop is decided again.
-const symexWalkerVersion* = "614"
+## - RFC-0016 HRV-73 (614->615, renumbered from 629 at landing): `strutils.toOct(x, len)` with a literal `len` on a fixed-width int lowers as `toHex`/`toBin` do (`iekRadixFmt`, base 8, three bits a
+##   digit). A `toHex`/`toBin`/`toOct` of a signed operand whose digits reach past its width, or of more than 64 digits, declines by name (the native call sign-extends a
+##   BiggestInt). `nre`'s `find`/`match`/`contains` no longer take the `std/re` arm (a false `sxRaised`; they decline). Verdicts change: `toOct`, declined
+##   `seUnsupportedStringOp` before; `nre` calls, a false `sxRaised(RangeDefect)` before. No key bytes change.
+const symexWalkerVersion* = "615"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

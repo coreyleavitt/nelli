@@ -1863,7 +1863,10 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     let colonPos2 = e.strOp.rfind(':')
     let base         = parseInt(e.strOp[colonPos1 + 1 ..< colonPos2])
     let numDigits    = parseInt(e.strOp[colonPos2 + 1 ..< e.strOp.len])
-    let bitsPerDigit = if base == 16: 4 else: 1
+    let bitsPerDigit = case base
+                       of 16: 4
+                       of 8: 3
+                       else: 1
     let operand = lowerStrOperand(env, e.strArgs[0])
     if operand.kind notin {svBV8, svBV16, svBV32, svBV64}:
       raise (ref SymexUnsupportedStringOpError)(op: e.strOp,  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
@@ -1873,7 +1876,10 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     var accInit = false
     for i in 0 ..< numDigits:
       let shift   = (numDigits - 1 - i) * bitsPerDigit
-      let maskVal = if base == 16: 0xF else: 1
+      let maskVal = case base
+                    of 16: 0xF
+                    of 8: 7
+                    else: 1
       # Extract the i-th radix slice and widen to BV18 (Z3 Unicode char width).
       # lshr shifts the target slice to the LSB; `and mask` zeroes higher bits.
       let nibble18 = case operand.kind
@@ -1892,8 +1898,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
         else: mkBitVec[18](0)            # unreachable (guard above)
       # ASCII codepoint as BV18.
       let ascii18 =
-        if base == 2:
-          # Binary: nibble ∈ {0,1} → '0'/'1' — no branch needed.
+        if base in [2, 8]:
+          # Binary / octal: digit ∈ [0..7] → '0'..'7' — no branch needed.
           nibble18 + 48
         else:
           # Hex: nibble ∈ [0..15] → '0'..'9' or 'A'..'F'.

@@ -3239,13 +3239,27 @@ pins = ["tsymex_0016_hrv81_shapes"]
 id = "HRV-73"
 table = "5.9"
 title = "Strings and regex ops that stay `sxUnknown` by `seUnsupportedStringOp`: `toOct`, `findRe` (no Z3 indexOf on a regex)"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-hrv73` (walker 615): re-verified at head (612), c. `findRe` was already modelled: `find`, `contains`, `match` and `find(re, start)` of an `std/re` pattern are exact (the PCRE parser and `lowerRegexEntry`, RFC-0005 S8ay; the index is a fresh `i` over the decomposition, as `lowerFindSet`), and a backreference or a lookahead declines by name (`seZ3StringIncomplete`); the row's premise (no indexOf on a regex) was void after the PCRE move. `toOct(x, len)` with a literal `len` lowers as `toHex`/`toBin` do (`iekRadixFmt`, base 8, three bits a digit, `lowerStrArm`): `sxUnknown` (`seUnsupportedStringOp`) before, `sxSat`/`sxUnsat` after, each with a refuting twin. `nre` calls (`find`, `contains`, `match` of `std/nre`) took the `std/re` arm, which read them as int-valued, and answered a false `sxRaised(RangeDefect)` (`pinFind` caught it); they skip that arm now and decline by name (`seUnsupportedStringOp`, one `weInternalWalkerFault` on `match`). New decline, by name: a signed operand whose digits reach past its width or a radix of more than 64 digits (`toHex`/`toBin`/`toOct`; the native call sign-extends a BiggestInt), which also covers `toOct_signed_wide`. The four suites that used `toOct(x, 3)` as their `seUnsupportedStringOp` producer now use `toOct(x, 22)` over an int64."
+home = "W5"
 source = "E-reconcile.md HRV-73"
-home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-73, 78; closure unverified after the PCRE move."
-cells = ["errorkind:seUnsupportedStringOp"]
+evidence = "`tests/tsymex_0016_hrv73_strops.nim` (c and cpp): `pinFind` against the compiled run, each shape with a reachable and a refuting twin; the decline pins name `seZ3StringIncomplete`. Harvested at walker 272 and re-probed at 612."
+moves = "toOct, findRe"
 aliases = ["HRV-78"]
+pins = ["tsymex_0016_hrv73_strops"]
+
+[[row]]
+id = "HRV-73b"
+table = "5.9"
+title = "the remainder of HRV-73: a radix format (`toHex`/`toBin`/`toOct`) with a symbolic `len`, a non-int operand, a signed operand read past its width or more than 64 digits, `nre` find/contains/match, a refuting twin Z3 cancels at the query limit, and the other `seUnsupportedStringOp` producers (`parseFloat`)"
+state = "open"
+note = "open: split from HRV-73, kept declined by name. A symbolic `len` makes the digit chain unbounded; a signed operand read past its width needs the native sign extension of a BiggestInt (the bits above the width are copies of the sign), not modelled; `parseFloat` has no string-to-float model. `nre` has no model (its `Option[RegexMatch]` result and `matchBounds` have no row; `match` meets a `decodeRegexSpec` assertion, declined as `weInternalWalkerFault`). A refuting twin over `find(re, start) == 3` or `find(a|b) == 2` with a pinned byte answers `beSolverUndef` (the query limit), not `sxUnsat`."
+home = "W5"
+source = "HRV-73"
+evidence = "`tests/tsymex_a8_radix.nim` (`toHex` with a symbolic len, `toOct(x, 22)` over an int64), `tests/tsymex_0016_hrv73_strops.nim` (the `nre` declines) and the S3/S5 suites that use that `toOct` as the decline producer, each `sxUnknown` with `seUnsupportedStringOp`."
+moves = "radix format with a symbolic len, a signed operand past its width, parseFloat"
+cells = ["errorkind:seUnsupportedStringOp"]
+pins = ["tsymex_a8_radix", "tsymex_0016_hrv73_strops"]
 
 [[row]]
 id = "HRV-85"

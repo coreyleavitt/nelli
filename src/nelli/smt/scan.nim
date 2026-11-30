@@ -68,8 +68,12 @@ proc scanStmt(s: IRStmt, procs: Table[string, ProcSig],
       scanStmt(h.body, procs, visited, found, labels)
     if s.tryFinally != nil:
       scanStmt(s.tryFinally, procs, visited, found, labels)
+  of isUnsupported:
+    # RFC-0016 HRV-22: a `symexTarget` inside a statement the parse declined
+    # is still a target of the entry; its run says the statement was not entered.
+    for l in s.unHidden: labels.add l
   of isBreak, isContinue, isReturn, isLet, isAssign,
-     isTargetLabel, isRaise, isUnsupported, isVariantReassign,
+     isTargetLabel, isRaise, isVariantReassign,
      isVariantReassignSymbolic, isVariantConstructSym,
      isDeref, isNew, isDerefWrite, isUnsafeCast, isUndefined,
      isTabKeys,   # RFC-0005 S8bc: binds a key seq; no raise, no target

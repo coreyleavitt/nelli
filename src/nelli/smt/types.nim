@@ -1963,6 +1963,12 @@ type
                                  ## path that reaches it (`walkUnsupported`
                                  ## halts) instead of tainting it through: the
                                  ## site binds no value a later read could use.
+      unHidden*: seq[string]     ## RFC-0016 HRV-22: the `symexTarget` labels
+                                 ## written inside the statement this marker
+                                 ## stands for (the parse never entered it).
+                                 ## Auto-discovery names each as a target, so
+                                 ## its finding says why it is not reachable
+                                 ## instead of the label vanishing.
     of isTabKeys:
       tkRetName*: string         ## RFC-0005 S8bc: the fresh let-name bound to
                                  ## the key sequence.
@@ -2562,6 +2568,13 @@ type
                                ## condition). Distinct name from the `sxSat`
                                ## `witness` field (Nim forbids a repeated field
                                ## name across variant branches).
+      raisedMsg*: Option[string]
+                               ## RFC-0016 HRV-12. The message the raise carries
+                               ## when the walk holds it exactly (a literal, or a
+                               ## local it folded to one, or a `&` of those);
+                               ## `none` for a symbolic or otherwise unevaluated
+                               ## message, never a guess. Before HRV-12 the
+                               ## winning raise dropped it at this boundary.
 
   IntegerSemantics* = enum
     isExact      ## BV[W] always. Phase 1 default.
@@ -5119,7 +5132,8 @@ proc mkFieldDerefWrite*(p: IRExpr, value: IRExpr, fieldTy: IRType,
          dwInPlace: inPlace)
 
 proc mkUnsupported*(kind: SymexErrorKind; reason: string;
-                    marker: int; halt = false): IRStmt =
+                    marker: int; halt = false;
+                    hidden: seq[string] = @[]): IRStmt =
   ## RFC-0005 S1b. An `isUnsupported` node now carries the classified `kind`
   ## the walker records when a path reaches it (§2.2). Reuse the kind the
   ## site already classifies under -- a Class-A site passes its parse-time
@@ -5130,8 +5144,10 @@ proc mkUnsupported*(kind: SymexErrorKind; reason: string;
   ## never calls this directly -- `declineAtSite`/`declineMarker`
   ## (`dsl_parser.nim`) mint the id; hand-built IR passes its own.
   ## RFC-0016 INT-76: `halt` ends the reaching path (`unHalt`).
+  ## RFC-0016 HRV-22: `hidden` names the `symexTarget` labels inside the
+  ## statement the marker replaces (`unHidden`).
   IRStmt(kind: isUnsupported, unKind: kind, reason: reason, unMarker: marker,
-         unHalt: halt)
+         unHalt: halt, unHidden: hidden)
 
 # ---- RFC-0005 S1b: unregistered-callee keys (§2.5 point 3) ------------------
 # The parser declines three kinds of callee by NOT registering a `ProcSig`

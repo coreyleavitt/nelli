@@ -4326,7 +4326,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     # with no in-flight exn and an empty handler stack it is an
     # `eeRaiseOutsideHandler` classified error (nothing to re-raise).
     var raiseTypeId = stmt.raiseTypeId
-    var raiseMsg = evalRaiseMsg(paths[0].env, stmt.raiseMsg)
+    var raiseMsg = none(string)   # RFC-0016 HRV-12: per path, below
     if stmt.raiseIsReraise:
       if w.frame.inFlightExn.isSome:
         # Re-raise the in-flight exception (propagate its ExnRecord).
@@ -4372,7 +4372,11 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     var survivors: seq[Path]
     for p in paths:
       if w.shouldStop: return exact(survivors)
-      survivors.add routeRaise(p, raiseTypeId, raiseMsg, w)
+      # RFC-0016 HRV-12: the message is read from THIS path's env (a re-raise
+      # carries the in-flight one), not the first path's.
+      let pathMsg = if stmt.raiseIsReraise: raiseMsg
+                    else: evalRaiseMsg(p.env, stmt.raiseMsg)
+      survivors.add routeRaise(p, raiseTypeId, pathMsg, w)
     exact(survivors)
   of isTry:
     case w.mode  ## RFC-fuzzer-nextgen G1a seam — inert until G1b/G2.

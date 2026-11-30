@@ -228,6 +228,7 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
         `extBind`
         SymexResult[`tupleTy`](status: sxRaised,
                                raisedTypeId: raw.raisedTypeId,
+                               raisedMsg: raw.raisedMsg,   # RFC-0016 HRV-12
                                raisedWitness: `witnessExpr`,
                                entryApply: `entryApplyExpr`,
                                abstractions: raw.abstractions,

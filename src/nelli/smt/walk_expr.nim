@@ -255,19 +255,16 @@ proc toPublic*(iv: InternalVerdict): RawResult =
     RawResult(status: sxUnknown)
 
 proc evalRaiseMsg*(env: Env, msg: IRExpr): Option[string] =
-  ## Phase 15 E2b. Evaluate a `raise newException(T, <msg>)` message expression
-  ## to a concrete `Option[string]`. A nil/absent message → `none`. A string
-  ## literal (`iekStrLit`) yields its constant value — the common
-  ## `newException(T, "literal")` form. Any non-literal message expression has no
-  ## single concrete value without a Z3 model on a string sort (deferred to a
-  ## later cycle); it conservatively yields `none` so `raisedMsg` is only ever
-  ## populated when it is provably exact (Invariant 3 — never a guessed value).
-  if msg == nil:
-    none(string)
-  elif msg.kind == iekStrLit:
-    some(msg.sval)
-  else:
-    none(string)
+  ## Phase 15 E2b; RFC-0016 HRV-12. Evaluate a `raise newException(T, <msg>)`
+  ## message expression to a concrete `Option[string]`. A nil/absent message
+  ## -> `none`. A string literal yields its constant value; since HRV-12 so
+  ## does a local the walk holds as a literal string, and a `&` of those
+  ## (`foldRaiseMsg`). Any other message has no single concrete value without
+  ## a model (a symbolic string), and conservatively yields `none`, so
+  ## `raisedMsg` is only ever populated when it is provably exact (Invariant 3
+  ## -- never a guessed value). Read from the RAISING PATH's own env: sibling
+  ## paths of one frontier hold different locals.
+  foldRaiseMsg(env, msg)
 
 proc effectiveHeapDepthLimit*(settings: SymexSettings): int =
   ## Phase 15 R9 (ADR-0010, Des-LOW-D1 / M9). Resolve the EFFECTIVE heap-depth

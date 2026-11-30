@@ -121,13 +121,24 @@ suite "S8ct: S8bl's alias step":
       pinDecline(sutChain, sk, feCheckOption, target = tLabel("t"),
                  needle = "follows")
 
-  test "two aliases to an object build, and decline as main does":
+  test "two aliases to an object build, and are the object (INT-05)":
+    # RFC-0016 INT-05: this declined `feUnsupportedParamType` as `main` did;
+    # the alias chain is now followed to the object. The exact verdict on
+    # this and the sibling positions is `tsymex_0016_int05_alias`'s: here,
+    # without `macros.getCheckOptions`, the routine follows `aliasChain(40)`
+    # and declines by the scan (SND-13), as `sutChain` does.
     let r = symexFind(sutTwoAliases, tLabel("t"))
-    check r.status == sxUnknown
-    var unsupported = false
     for e in r.errors:
-      if e.kind == feUnsupportedParamType: unsupported = true
-    check unsupported
+      checkpoint $e.kind & ": " & e.msg
+      check e.kind != feUnsupportedParamType
+    when compilerCheckOptions:
+      check r.status == sxSat
+      if r.status == sxSat:
+        check r.witness[0].x == 7
+        check reproduces(sutTwoAliases(r.witness[0]), "t")
+    else:
+      pinDecline(sutTwoAliases, sk, feCheckOption, target = tLabel("t"),
+                 needle = "follows")
 
   test "an opaque routine naming a `Lock` global builds":
     when compilerCheckOptions:

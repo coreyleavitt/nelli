@@ -17354,8 +17354,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           var enumBody: NimNode = nil
           let tyInst = if subEnum != nil: subEnum else: n.getTypeInst
           if tyInst.kind == nnkSym:
-            let implInst = tyInst.getImpl
-            if implInst.kind == nnkTypeDef and implInst.len >= 3 and
+            # RFC-0016 INT-05: an alias of the enum (`E2 = E1; E1 = E`) is
+            # the enum; the chain is followed to its definition.
+            let implInst = typeDefThroughAliases(tyInst)
+            if implInst != nil and implInst.len >= 3 and
                implInst[2].kind == nnkEnumTy:
               enumBody = implInst[2]
           if enumBody != nil:

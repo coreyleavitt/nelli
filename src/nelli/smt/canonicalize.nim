@@ -2528,7 +2528,8 @@ const renderAsChoicesVersion* = "12"
 ##   change: float64 `mod` and the `var` `frexp`, `sxUnknown` before. No key bytes change.
 ## - RFC-0016 AUD-05 (627->628, renumbered from 647 at landing): step 1c's equality classes close under word cancellation: a stated word equality with a common term at one end of both sides (`y ++ "x" = z ++ "x"`) emits `implies(A = B, y = z)` and joins `y`, `z`, so a needle link guarded by `y = z` fires theory-free. Verdicts change: a query step 1c now refutes that a cancelled step 1 and an exhausted uncapped step left `sxUnknown`. No key bytes change.
 ## - RFC-0016 INT-27 (628->629, renumbered from 651 at landing): under `--panics:on` replay is no longer declined for every target (`replayInScope`); the child classifies a Defect at its raise through `unhandledExceptionHook` (`armReplayPanic`), so a lossy clean winner can be `rsConfirmed` and `trusted()`, and an `scSpurious` crash candidate settles into a `witnessUnsafe` claim instead of `sxUnknown`. Verdicts change on panics builds only; no key bytes change.
-const symexWalkerVersion* = "629"
+## - RFC-0016 INT-05 (629->630, renumbered from 650 at landing): an alias of an object type, and a chain of aliases (`O2 = O1; O1 = O`), classifies as the object: the alias arm of `classifyType` follows the symbol on an alias's right by its definition (`classifyResolvedType`) when its `getTypeInst` resolves back to the alias. Verdicts change: a parameter, field, seq element, tuple member, ref pointee or local of such a type was `feUnsupportedParamType` (sxUnknown) and is now decided. No key bytes change.
+const symexWalkerVersion* = "630"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

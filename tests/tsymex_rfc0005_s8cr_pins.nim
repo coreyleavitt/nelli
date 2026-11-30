@@ -133,10 +133,16 @@ proc faClosure(xs: seq[int]; x: int) =
   ## §6 item 2's closure companion: `filter` over a symbolic-length seq
   ## declines, on the `x == 7` path only. RFC-0016 HRV-09 (walker 636): the
   ## decline is the unroll's `beBudgetExhaustedUnmodelled` (a length past
-  ## `seqInlineThreshold`), it was `ceUnsupportedHof`.
+  ## `seqInlineThreshold`), it was `ceUnsupportedHof`. HRV-09c (a40e3366,
+  ## walker 643) made a `filter` with a pure closure body exact for any
+  ## length, so that branch drained no decline; the companion keeps its point
+  ## on the shape HRV-09e keeps on the budget (`tsymex_0016_hrv09e_hof` `d1`,
+  ## as `tsymex_rfc0005_s0_exhibit` pin 3): a `map` past `seqInlineThreshold`
+  ## to a `string`, its result read.
   if x == 7:
-    let kept = xs.filter(proc(v: int): bool = v > 0)
-    discard kept
+    let ys = @[x, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    let kept = ys.map(proc(v: int): string = (if v > 0: "p" else: "n"))
+    if kept[0] == "n": symexTarget("s8cr_fa_closure_disjoint")
   if x == 42:
     symexTarget("s8cr_fa_closure")
 

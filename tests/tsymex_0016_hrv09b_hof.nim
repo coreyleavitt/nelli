@@ -120,19 +120,24 @@ suite "HRV-09b":
   test "a heap-reading body over a seq of unknown length":
     sat(h3s); unsat(h3r)
 
-  test "HRV-09c: a body calling a captured closure value is unrolled, its capture declines":
-    for f in [pinFind(h4s, tLabel("hit")), pinFind(h4r, tLabel("hit"))]:
-      check f.status == sxUnknown
-      check named(f.errors, seUnsupportedCompoundSortLeaf)
-      check not named(f.errors, ceUnsupportedHof)
+  test "HRV-09c: a body calling a captured closure value is exact (the capture contributes no sort)":
+    let f = pinFind(h4s, tLabel("hit"))
+    check f.status == sxSat
+    check not named(f.errors, seUnsupportedCompoundSortLeaf)
+    unsat(h4r)
 
   test "a heap-writing body over a concrete length within the bound":
     sat(h5s); unsat(h5r)
 
-  test "HRV-09c: a concrete length above the bound is the named budget":
-    template budget(f: untyped) =
+  test "HRV-09c: a concrete length above the bound is exact (a lambda, a recursive count)":
+    template exact(f: untyped) =
       let r = pinFind(f, tLabel("hit"))
-      check r.status == sxUnknown
-      check named(r.errors, beBudgetExhaustedUnmodelled)
-      check not named(r.errors, ceUnsupportedHof)
-    budget(c1); budget(c2); budget(c3)
+      check r.status == sxSat
+      check not named(r.errors, beBudgetExhaustedUnmodelled)
+    exact(c1); exact(c3)
+    # HRV-09d (0): `c2`'s `x mod 10 + c` reads a capture in a checked addition;
+    # its overflow fork is not refuted by the purity check, so the unroll's
+    # budget stands.
+    let r2 = pinFind(c2, tLabel("hit"))
+    check r2.status == sxUnknown
+    check named(r2.errors, beBudgetExhaustedUnmodelled)

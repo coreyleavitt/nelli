@@ -6502,6 +6502,22 @@ func sameClosureCells(a, b: SymVal): bool =
       return false
   true
 
+var closureDescentSerial {.threadvar.}: int
+  ## RFC-0016 HRV-09c. Counts every `applyClosureGround` descent on this
+  ## thread. `lowerHofSymbolic` descends a body once over a symbolic element
+  ## and reads the body's value as a term of the index; a descent inside that
+  ## descent (a closure value the body calls) binds its own result by ground
+  ## axioms at the one free index, a constant no lambda may close over, so
+  ## the symbolic model is taken only when exactly one descent ran.
+var hofArmCollect {.threadvar.}: bool
+  ## RFC-0016 HRV-09c. Set by `lowerHofSymbolic` around its one descent:
+  ## `applyClosureGround` then records each value exit's branch conditions
+  ## and value in `hofArms` (cleared for any descent nested in it).
+var hofArms {.threadvar.}: seq[tuple[bc: seq[Z3Bool], v: SymVal]]
+var hofArmsFailed {.threadvar.}: bool
+  ## RFC-0016 HRV-09c. A value exit whose value could not be read (a bare
+  ## `return` of a type with no zero value): the symbolic model is not taken.
+
 proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         label: string; callerEnv: Env;
                         bodyOverride: IRStmt = nil;
@@ -6753,6 +6769,13 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   ## seq element). `label` is a human-readable site tag for error messages.
   let ctx = requireCurrentContext()
   doAssert clo.kind == svClosure, "applyClosureGround: not an svClosure"
+  # RFC-0016 HRV-09c: this descent is counted, and collects its value exits
+  # only when `lowerHofSymbolic` asked for them; a descent nested in it
+  # (a closure value the body calls) collects nothing.
+  inc closureDescentSerial
+  let collectArms = hofArmCollect
+  hofArmCollect = false
+  defer: hofArmCollect = collectArms
   let siteKey = (clo.closureSite.siteHash, clo.closureSite.declOrder)
   # CR-9 Stage 4: read closureBodies from live WalkerStatics when in a walk,
   # else fall back to threadvar (applyClosureGround is always in a walk in
@@ -7399,6 +7422,17 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     # is clean — this is the fix for the C3 unsound witness. cp.pc[^1] is the
     # retEq value binding; cp.pc[0..<high] are the branch selectors.
     assertArm(cp.pc[0 ..< cp.pc.high], cp.pc[^1])
+    if collectArms:
+      # RFC-0016 HRV-09c: the value `completeReturn` bound (`result` on the
+      # path, else the return type's zero value).
+      if cp.env.hasKey("result"):
+        hofArms.add (bc: cp.pc[0 ..< cp.pc.high], v: cp.env["result"])
+      else:
+        try:
+          hofArms.add (bc: cp.pc[0 ..< cp.pc.high],
+                       v: defaultZero(cb.retTy, "__closureRet.zerodefault"))
+        except ValueError:
+          hofArmsFailed = true
   for cp in fallThrough:                                # (b) implicit result
     if cloRet: break
     if cp.env.hasKey("result"):
@@ -7409,6 +7443,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         uncertainDrop = true
         continue
       assertArm(cp.pc, retBindEq(funcApp, cp.env["result"]))
+      if collectArms: hofArms.add (bc: cp.pc, v: cp.env["result"])   # HRV-09c
     else:
       # N16 (walker v96): a fallthrough path that never touched `result` at
       # all -- legal Nim, and DISTINCT from the `cp.env.hasKey("result")`
@@ -7435,7 +7470,9 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       try:
         let zeroVal = defaultZero(cb.retTy, "__closureRet.zerodefault")
         assertArm(cp.pc, retBindEq(funcApp, zeroVal))
+        if collectArms: hofArms.add (bc: cp.pc, v: zeroVal)   # HRV-09c
       except ValueError:
+        if collectArms: hofArmsFailed = true   # HRV-09c
         # RFC-0005 S7: `feUnsupportedOpHavoc` -- the per-occurrence result is
         # left free on this arm and nothing else is dropped (S6b's composite
         # call-result binding shape); the path carries `{scSpurious}`.
@@ -7752,6 +7789,232 @@ proc applyClosureGuarded(clo: SymVal, argSyms: seq[SymVal], label: string;
         "writes a by-reference capture, which would be carried back for " &
         "an element the seq may not hold (ceCaptureByRefUnmodelled)")
 
+proc hofLeafTerms(val: SymVal; elemTy: IRType): Option[seq[Z3AnyAst]] =
+  ## RFC-0016 HRV-09c. The leaves `seqStoreArrs` would store for `val` as an
+  ## element of a seq of `elemTy`, as owning handles: one for a scalar (held
+  ## as `storeSeqElem` holds it, an Int-promoted integer at the width), one
+  ## per leaf of a tree element. none when the value does not fit.
+  let elemTy = seqCellTy(elemTy)
+  if not isBackedSeqElemTy(elemTy): return none(seq[Z3AnyAst])
+  if not isTreeSeqElemTy(elemTy):
+    if not seqElemFits(val, elemTy): return none(seq[Z3AnyAst])
+    return some(@[heapLeafTerm(ejectBase(val), elemTy, seqCell = true)])
+  let c = conformSV(ejectBase(val), elemTy)
+  if c.isNone or not svFitsHeapTy(c.get, elemTy): return none(seq[Z3AnyAst])
+  some(svLeafTerms(c.get, elemTy, seqCell = true))
+
+proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal] =
+  ## RFC-0016 HRV-09c. `map` / `filter` with a PURE closure body over a seq
+  ## of any length (symbolic, or concrete past `seqInlineThreshold`), exact
+  ## without an unroll. The body is descended ONCE over the element at a
+  ## free index `i` (`xs[i]`, `applyClosureGround`), and its value exits are
+  ## read back as `(branch conditions, value)` arms (`hofArms`), which fold
+  ## to one term `R(i)` (an `ite` over the arms; the arms partition the
+  ## body's executions, see below). Then
+  ##   * `map`: each result data array is the Z3 lambda `lambda i. leaf(R(i))`
+  ##     (`lambdaOver`, as a slice's view is built), the length the seq's.
+  ##     A read `ys[j]` beta-reduces to `R(j)`: no quantifier, no unfolding.
+  ##   * `filter`: the kept count is the recursive function `cnt(n) =
+  ##     ite(n <= 0, 0, cnt(n-1) + ite(P(n-1), 1, 0))` (`Z3_add_rec_def`,
+  ##     unfolded by Z3 on demand), the length `cnt(len)`; element `k` is
+  ##     `xs[nth(k, 0)]` with `nth(k, j)` the index of the k-th kept element
+  ##     at or after `j`. `0 <= cnt(len) <= len` is asserted (true of every
+  ##     count; it lets a refutation over a free length close without
+  ##     induction). An unfolding Z3 does not finish is `beSolverUndef`
+  ##     (`sxUnknown`), never a wrong answer.
+  ## The body is pure when the one descent (a nested descent binds its own
+  ## result at the free index, a constant no lambda may close over:
+  ## `closureDescentSerial`) raised nothing that can happen (a drain's fork
+  ## under a literal-false predicate, `x mod 10`'s `10 == 0`, is dead: its
+  ## path condition folds to `false` or refutes), wrote no capture, `var` formal
+  ## or heap (its exit heap is the one it descended from, key by key, and no
+  ## allocation counter moved), recorded no degrade and minted no
+  ## placeholder, and every value exit's value was read. Its executions then
+  ## partition into the value exits alone, so the arms are exhaustive and
+  ## their exit-coverage fact is a tautology (checked: it folds to `true`, or
+  ## its negation refutes). Anything else withdraws the descent's residue
+  ## (its raises, exit facts, capture writes, heap, axioms) and returns none:
+  ## the caller takes HRV-09's bounded unroll, whose per-element guards model
+  ## what a lambda cannot (a raise, a write). A seq that may hold an
+  ## unwritten `newSeqUninit` element at `i` is left to the unroll too.
+  if currentWalkCtxPtr == nil: return none(SymVal)
+  let ctx = requireCurrentContext()
+  let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
+  let outTy = if e.hofOp == "map": e.hofRetElemTy
+              else: seqCellTy(e.hofRetElemTy)
+  if not isBackedSeqElemTy(outTy) or not isBackedSeqElemTy(seqSV.seqElemTy):
+    return none(SymVal)
+  let iVar = mkIntVar(ctx, freshDegradeName("__hofsym.i"))
+  if uninitReadCond(seqSV, iVar).isSome: return none(SymVal)
+  # ---- the state the descent may touch, taken before it ----
+  let nRaise = wp[].closureRaises.len
+  let savedExitPc = currentClosureExitPc
+  let savedEnvWrites = closureEnvWrites
+  let savedVarOuts = wp[].closureVarOuts
+  let savedRaiseOrder = wp[].sinks.raiseOrder
+  let nAx = currentClosureCallAxioms.len
+  let nAxStr = currentClosureCallAxiomStrs.len
+  let savedDidMutate = wp[].closureDidMutateHeap
+  let savedExitHeaps = wp[].closureExitHeaps
+  let savedExitAlloc = wp[].closureExitAllocCounters
+  let savedExitLive = wp[].closureExitLiveRefs
+  let beforeHeaps = if savedDidMutate: savedExitHeaps else: wp[].callerHeaps
+  let beforeAlloc = if savedDidMutate: savedExitAlloc
+                    else: wp[].callerAllocCounters
+  proc degradeCount(): int =
+    loweringDegradeErrors.len + currentClosureCallErrors.len +
+      wp[].walkDegradeErrors.len + wp[].heapDepthErrors.len +
+      wp[].newFieldZeroErrors.len + wp[].unknownExnWarnings.len
+  let nDegrade = degradeCount()
+  let serial0 = closureDescentSerial
+  let sym0 = degradeSymCounter
+  # ---- the one descent ----
+  hofArmCollect = true
+  hofArms = @[]
+  hofArmsFailed = false
+  let elemSV = seqElemAt(seqSV, iVar)
+  discard applyClosureGround(cloSV, @[elemSV], e.hofOp & "@sym", env)
+  hofArmCollect = false
+  let arms = hofArms
+  hofArms = @[]
+  proc withdraw() =
+    ## The descent's residue: all of it is about the one application at the
+    ## free index, which the lambda (or the unroll) replaces.
+    wp[].closureRaises.setLen(nRaise)
+    currentClosureExitPc = savedExitPc
+    closureEnvWrites = savedEnvWrites
+    wp[].closureVarOuts = savedVarOuts
+    wp[].sinks.raiseOrder = savedRaiseOrder
+    currentClosureCallAxioms.setLen(nAx)
+    currentClosureCallAxiomStrs.setLen(nAxStr)
+    wp[].closureDidMutateHeap = savedDidMutate
+    currentClosureDidMutateHeap = savedDidMutate
+    wp[].closureExitHeaps = savedExitHeaps; currentClosureExitHeaps = savedExitHeaps
+    wp[].closureExitAllocCounters = savedExitAlloc
+    currentClosureExitAllocCounters = savedExitAlloc
+    wp[].closureExitLiveRefs = savedExitLive
+    currentClosureExitLiveRefs = savedExitLive
+  # ---- purity ----
+  proc refutes(q: seq[Z3Bool]): bool =
+    ## `q` cannot hold on the calling path: refuted under its facts
+    ## (`closureBodyCallerPc`, `currentCallerPc`, as a body's own solve is:
+    ## the `OverflowDefect` of `x mod 10 + c` is dead only where the caller
+    ## bounded `c`) and under the seq query's own budget, not the
+    ## loop-prune one: the elements are bit-vectors where the body's
+    ## arithmetic is (`bvsrem` by a constant and an addition's overflow do
+    ## not bit-blast in 250k units), and the query mentions the seq.
+    let bq = wp[].settings.budget
+    let rl = if bq.queryRLimit != 0 and bq.queryRLimit < bq.seqQueryRLimit:
+               bq.queryRLimit
+             else: bq.seqQueryRLimit
+    refuteStatus(ctx, closureBodyCallerPc & currentCallerPc & q,
+                 wp[].settings, rl) == zsUnsat
+  proc raiseDead(r: ClosureRaise): bool =
+    ## A raise the drains fork under a path condition that cannot hold (`x
+    ## mod 10` forks `DivByZeroDefect` under `10 == 0`, `OverflowDefect`
+    ## under `10 == -1`: `genRaiseForkDrain` forks every predicate, literal
+    ## or not) never happens, so it is no effect of the body. Checked as the
+    ## exit facts are: the raise path's condition folds to `false`, or
+    ## refutes on the calling path.
+    let pc = r.raised.path.pc
+    if pc.len == 0: return false
+    var g = pc[0]
+    for j in 1 ..< pc.len: g = g and pc[j]
+    foldedBoolValue(g) == Z3_L_FALSE or refutes(@[g])
+  var raisesDead = true
+  for k in nRaise ..< wp[].closureRaises.len:
+    if not raiseDead(wp[].closureRaises[k]):
+      raisesDead = false
+      break
+  var pure = closureDescentSerial == serial0 + 1 and raisesDead and
+             closureEnvWrites.len == savedEnvWrites.len and
+             wp[].closureVarOuts.len == savedVarOuts.len and
+             degradeCount() == nDegrade and degradeSymCounter == sym0 and
+             arms.len > 0 and not hofArmsFailed
+  if pure and wp[].closureDidMutateHeap:
+    for k, c in wp[].closureExitAllocCounters:
+      if c != beforeAlloc.getOrDefault(k, 0): pure = false
+    if pure:
+      let beforePath = Path(allocCounters: beforeAlloc)
+      for k, exitH in wp[].closureExitHeaps:
+        let prevRaw =
+          if beforeHeaps.hasKey(k): beforeHeaps[k].raw
+          else:
+            let srt = ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw)
+            let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw,
+              heapInputName(beforePath, k).cstring)
+            ctx.checkErr Z3_mk_const(ctx.raw, sym, srt)
+        if prevRaw != exitH.raw:
+          pure = false
+          break
+  if pure:
+    for k in savedExitPc.len ..< currentClosureExitPc.len:
+      let c = currentClosureExitPc[k]
+      if foldedBoolValue(c) != Z3_L_TRUE and not refutes(@[not c]):
+        pure = false
+        break
+  if not pure:
+    withdraw()
+    return none(SymVal)
+  # ---- R(i): the arms as one term ----
+  var r = arms[^1].v
+  for k in countdown(arms.len - 2, 0):
+    if arms[k].bc.len == 0:
+      r = arms[k].v
+    else:
+      var g = arms[k].bc[0]
+      for j in 1 ..< arms[k].bc.len: g = g and arms[k].bc[j]
+      r = iteSV(g, arms[k].v, r)
+  withdraw()
+  if degradeSymCounter != sym0:   # `iteSV` minted a placeholder: no one term
+    return none(SymVal)
+  if e.hofOp == "map":
+    let leaves = hofLeafTerms(r, outTy)
+    if leaves.isNone: return none(SymVal)
+    let proto = allocateSeqArrs(outTy, "__hofsym.proto")
+    if leaves.get.len != proto.len: return none(SymVal)
+    var arrs: seq[Z3AnyAst]
+    for k in 0 ..< proto.len:
+      let arrSort = ctx.checkErr Z3_get_sort(ctx.raw, proto[k].raw)
+      if ctx.checkErr(Z3_get_array_sort_range(ctx.raw, arrSort)) !=
+         ctx.checkErr(Z3_get_sort(ctx.raw, leaves.get[k].raw)):
+        return none(SymVal)
+      arrs.add lambdaOver(ctx, iVar, leaves.get[k])
+    return some(mkSeqSV(seqSV.seqLen, arrs, outTy)) # [placeholder-audited]
+  # filter
+  if r.kind != svBool: return none(SymVal)
+  let p = r.bo
+  let lenZ = seqSV.seqLen # [placeholder-audited]
+  proc pAt(j: Z3Int): Z3Bool =
+    ## `P(j)`: the predicate's term at index `j`. Wrapped at once (CRH-07: a
+    ## `Z3_substitute` result has no reference until it is).
+    var froms = [iVar.raw]
+    var tos = [j.raw]
+    wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw, p.raw, 1,
+      cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+  let cnt = defineRecFun[Z3Int, Z3Int](ctx, freshDegradeName("__hofcnt"),
+    proc(self: Z3FuncDecl[(Z3Int,), Z3Int]; n: Z3Int): Z3Int =
+      ite(n <= mkInt(0), mkInt(0),
+          self.apply(n - mkInt(1)) + ite(pAt(n - mkInt(1)), mkInt(1), mkInt(0))))
+  let nth = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, freshDegradeName("__hofnth"),
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; k, j: Z3Int): Z3Int =
+      ite(j >= lenZ, lenZ,
+          ite(pAt(j),
+              ite(k <= mkInt(0), j, self.apply(k - mkInt(1), j + mkInt(1))),
+              self.apply(k, j + mkInt(1)))))
+  let keptLen = cnt.apply(lenZ)
+  for f in [keptLen >= mkInt(0), keptLen <= lenZ]:
+    currentClosureCallAxioms.add f
+    currentClosureCallAxiomStrs.add $f
+  let kVar = mkIntVar(ctx, freshDegradeName("__hofsym.k"))
+  let src = nth.apply(kVar, mkInt(0))
+  var arrs: seq[Z3AnyAst]
+  for a in seqArrs(seqSV):
+    arrs.add lambdaOver(ctx, kVar,
+                        wrap[Z3AnyAst](ctx, checkedSelect(ctx, a.raw, src.raw)))
+  some(mkSeqSV(keptLen, arrs, outTy))
+
 proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 C4 (ADR-0009). DSL higher-order call `filter`/`map`/`fold` over a
   ## `seq[T]` with a closure arg. INLINE path (concrete length ≤
@@ -7878,6 +8141,12 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
     let hofKeyU = (cloSV.closureSite.siteHash, cloSV.closureSite.declOrder)
     symUnroll = hofBodiesU.hasKey(hofKeyU)
   if symUnroll:
+    # RFC-0016 HRV-09c: a pure body is modelled for every length at once
+    # (`lowerHofSymbolic`: a lambda for `map`, a recursive count for
+    # `filter`); only a body a lambda cannot carry (a raise, a write, a
+    # nested closure descent) takes the unroll below.
+    let symModel = lowerHofSymbolic(env, e, seqSV, cloSV)
+    if symModel.isSome: return symModel.get
     let lenZ = seqSV.seqLen # [placeholder-audited]
     let overflow = lenZ > mkInt(threshold)
     syncUninitReadCond(overflow, beBudgetExhaustedUnmodelled,

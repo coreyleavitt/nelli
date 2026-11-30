@@ -2552,7 +2552,12 @@ const renderAsChoicesVersion* = "12"
 ##   index of the returned path reads is bound at the call (`closureIndexCaptures`). Verdicts change: those shapes, `sxUnknown` `feUnsupportedOp` /
 ##   `ceCaptureByRefUnmodelled` before. Key bytes change only for the callees now specialised (their `#procarg:` key and `cap=[...]`).
 ## - RFC-0016 INT-27b (639->640, renumbered from 663 at landing): under `--panics:on` a replay child also observes a Defect through `onUnhandledException` (`replayPanicReport`), which Nim calls after `unhandledExceptionHook` on the panic path, so a SUT that writes `unhandledExceptionHook` while it runs no longer displaces the replay's classification: its Defect claim is classified by the name the report ends with (`unhandledReportName`, `replayReachedByName`) and can be `rsConfirmed`. Replay status changes on panics builds only (a stored claim from 638 would keep `rsUnconfirmed`); no key bytes change.
-const symexWalkerVersion* = "640"
+## - RFC-0016 HRV-09c (640->664): `map` / `filter` with a pure closure body over a seq of any length (symbolic, or concrete past `seqInlineThreshold`) is modelled
+##   without an unroll (`lowerHofSymbolic`): the body is descended once over `xs[i]` at a free index and its value exits fold to one term; a `map` result array is
+##   the lambda `lambda i. body(xs[i])`, a `filter` the recursive count `cnt(n)` with element `k` at `nth(k, 0)` (`Z3_add_rec_def`). A body that raises, writes a
+##   capture or the heap, or descends a closure keeps the bounded unroll. A captured closure value contributes no funcSym domain sort (`buildClosure`), so a body
+##   calling it is exact. Verdicts change: those shapes, `sxUnknown` `beBudgetExhaustedUnmodelled` / `seUnsupportedCompoundSortLeaf` before. No key bytes change.
+const symexWalkerVersion* = "664"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

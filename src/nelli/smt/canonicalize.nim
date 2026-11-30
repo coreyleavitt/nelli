@@ -2511,7 +2511,8 @@ const renderAsChoicesVersion* = "12"
 ##   (`tabOrdKnown`/`tabOrdStamp`/`tabOrdNext`/`tabOrdFor`; `emptyTable`, `[]=`, `del`, and a join of equal orders carry it, every other site leaves it unknown and the order is believed only while it was written for the
 ##   value's own presence array, `tabOrderKnown`), and a `for` over such a table visits the keys in stamp order, exact, with no `feTableIterOrder`. A parameter table, a leaf rebuild, a call result and a join of two
 ##   different orders keep the free, replay-gated order. Verdicts change: an order-dependent verdict over a local OrderedTable, `sxUnknown` or replay-only before. No key bytes change.
-const symexWalkerVersion* = "621"
+## - RFC-0016 W-40e (621->643): a closure iterator value in a field of a local object (`var m = Mach(it: cnt3)`, `m.it()`, `finished(m.it)`), one that takes arguments (the first call's are kept in cells, read by every replay, so a later call or a callee may pass others or none that matter), and one bound inside a callee that cannot recurse (its cells are `__gl:`-named, as the entry routine's are) are exact. A field's state is the cells of the value it was built from, keyed `m.it`; the object holds a placeholder nil there, and every use of `m` is checked lexically to be a field access or a call of an iterator field. An object that escapes, a capture, a recursive binder and an impure iterator stay declined by name. Verdicts change: those shapes, declined before, are decided. Key bytes change only for a program holding an iterator value.
+const symexWalkerVersion* = "643"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

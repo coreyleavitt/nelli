@@ -274,14 +274,14 @@ suite "W-40b: declined by name (W-40c; the pass and the alias are W-40d)":
   test "a raise caught, unreachable": discard pinExact(pRaiseCaughtNeg, cv, domain = small)
   test "passed to a proc (exact since W-40d)":
     discard pinExact(pPassed, cv, domain = small)
-  test "stored in a field":
-    pinDecline(pField, cv, feGlobalReadUnmodelled, needle = "cnt3")
+  test "stored in a field (exact since W-40e)":
+    discard pinExact(pField, cv, domain = small)
   test "aliased (exact since W-40d)":
     discard pinExact(pAlias, cv, domain = small)
   test "called with other arguments":
     pinDecline(pOtherArgs, cv, feUnsupportedStmtKind, needle = "different arguments")
-  test "called with a local":
-    pinDecline(pLocalArg, cv, feUnsupportedStmtKind, needle = "not a literal")
+  test "called with a local (exact since W-40e)":
+    discard pinExact(pLocalArg, cv, domain = small)
   test "an iterator that writes a global":
     pinDecline(pImpure, cv, feUnsupportedStmtKind, needle = "gHits")
   test "an iterator with a finally":

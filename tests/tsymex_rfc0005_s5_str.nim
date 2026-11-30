@@ -211,6 +211,13 @@ proc s5LiveSplit(s: string) =
   if s.split(",").len == 2:
     symexTarget("s5_live_split")
 
+## The regex replace whose pattern still declines to a fresh value (the
+## `(a)\1*` pattern of `s5DeadReplaceRe`): the target is reachable only
+## through that value.
+proc s5LiveReplaceRe(s: string) =
+  if s.replace(re"(a)\1*", "b") == "zzz":
+    symexTarget("s5_live_replace_re")
+
 # ---- (e) must-NOT-promote: the funnels' ⊤ kinds -----------------------------
 
 proc s5ToOctDead(x: int, n: int) =
@@ -380,9 +387,19 @@ suite "RFC-0005 S5 (b) -- over-taint-only UNSAT, one SUT per classified kind":
   test "guard: a target reachable ONLY through the fresh value is a candidate -- sxUnknown, never sxUnsat":
     for (name, r) in [
         ("replace", pinFind(s5LiveReplaceAll, tLabel("s5_live_replace_all")).status),
-        ("split", pinFind(s5LiveSplit, tLabel("s5_live_split")).status)]:
+        ("replace_re", pinFind(s5LiveReplaceRe, tLabel("s5_live_replace_re")).status)]:
       checkpoint(name & " -> " & $r)
       check r == sxUnknown
+
+  test "guard: a general split's target is a candidate the replay confirms -- sxSat (was sxUnknown), never sxUnsat":
+    # The candidate's witness ("a,b" shape) is natively a hit, so the replay
+    # confirms it: sxSat is true, and the candidate rule still never gives
+    # sxUnsat. Once sxUnknown, before the replay confirmed a split's witness.
+    let r = pinFind(s5LiveSplit, tLabel("s5_live_split"))
+    checkpoint($r.status & " " & $kindNames(r.errors))
+    check r.status == sxSat
+    check r.status != sxUnsat
+    check "a,b".split(",").len == 2
 
 # =============================================================================
 # (c) §2.1's introduction invariant for every dcFreshSymbol kind

@@ -1773,7 +1773,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## is no longer declined. No key bytes change.
     ## RFC-0016 PRC-42h (620->621, renumbered from 637 at landing): a local OrderedTable's insertion order is
     ## modelled; a `for` over it is exact. No key bytes change.
-    check symexWalkerVersion == "621"
+    ## RFC-0016 HRV-24 (621->622, renumbered from 641 at landing): an unprovable node bans the int params it
+    ## depends on under unchecked arithmetic; a string length has an interval.
+    ## No key bytes change.
+    check symexWalkerVersion == "622"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

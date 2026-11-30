@@ -2511,7 +2511,10 @@ const renderAsChoicesVersion* = "12"
 ##   (`tabOrdKnown`/`tabOrdStamp`/`tabOrdNext`/`tabOrdFor`; `emptyTable`, `[]=`, `del`, and a join of equal orders carry it, every other site leaves it unknown and the order is believed only while it was written for the
 ##   value's own presence array, `tabOrderKnown`), and a `for` over such a table visits the keys in stamp order, exact, with no `feTableIterOrder`. A parameter table, a leaf rebuild, a call result and a join of two
 ##   different orders keep the free, replay-gated order. Verdicts change: an order-dependent verdict over a local OrderedTable, `sxUnknown` or replay-only before. No key bytes change.
-const symexWalkerVersion* = "621"
+## - RFC-0016 HRV-24 (621->622, renumbered from 641 at landing): under unchecked arithmetic an unprovable add/sub/mul/neg bans the int params it depends on (traced through the locals it reads), not every int param, so a provably safe sibling
+##   promotes; a node the trace cannot follow keeps the whole-program ban. A string length carries the interval `[0, high(int)]`, so `s.len - a` is provable. Verdicts change: promotion (`r.abstractions`) in
+##   `-d:danger` and `--overflowChecks:off` builds; the bit-vector and the Int answer the same. No key bytes change.
+const symexWalkerVersion* = "622"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

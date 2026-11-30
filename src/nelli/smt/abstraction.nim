@@ -174,7 +174,7 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
      iekTabRemovedSince,
      iekSeqAdd, iekSeqDel, iekSeqInsert, iekSeqPop,
      iekTableSet, iekTableDel, iekSetIncl, iekSetExcl,
-     iekStrLen, iekStrAt, iekStrSubstr, iekStrFind, iekStrRfind, iekStrCount, iekStrContains,
+     iekStrAt, iekStrSubstr, iekStrFind, iekStrRfind, iekStrCount, iekStrContains,
      iekStrStartsWith, iekStrEndsWith, iekStrReplaceAll,
      iekStrSplit, iekStrJoin, iekStrMatch, iekStrFindRe, iekStrReplaceRe,
      iekStrCaptureRe,
@@ -209,10 +209,16 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
      iekPtrCast,                              ## RFC-0016 INT-83: an address
      iekBitSet:                               ## RFC-0005 S8bq: a builtin set,
                                               ## or a bool / card of sets
-    # Phase 15 Cluster S: string ops are not integer-interval shaped. (iekStrLen
-    # / iekStrToInt do produce a Z3Int, but S1 does not yet model them; their
-    # interval is unknown → none, keeping the var in BV.)
+    # Phase 15 Cluster S: string ops are not integer-interval shaped.
+    # `iekStrToInt` does produce a Z3Int; an interval for it (the int64
+    # window) was tried and promoted nothing in `a + parseInt(s) * 0`, so it
+    # stays unknown (RFC-0016 HRV-24b).
     none(Interval)
+  of iekStrLen:
+    # RFC-0016 HRV-25. A string's length is a non-negative `int`: no string
+    # holds more than `high(int)` bytes, so the interval is sound at every
+    # width the walk gives it.
+    some(interval(0, high(int64)))
   of iekUnop:
     case e.uop
     of uNeg:
@@ -385,6 +391,12 @@ type
     window*: Interval
       ## The narrowest int window among the params — what a result
       ## interval must fit inside to be provably wrap-free.
+    perNode*: bool
+      ## RFC-0016 HRV-24. An unprovable node bans the int params it depends
+      ## on (`prov`), not every int param. Off: the whole-program ban.
+    prov*: Table[string, HashSet[string]]
+      ## The names each local's value is built from (flow-insensitive: the
+      ## union over every `let` and assignment), from `buildProvenance`.
 
 proc wrapProvable(e: IRExpr, pol: BanPolicy): bool =
   ## Issue #161 slice 3. Under UNCHECKED arithmetic semantics (`acOverflow`
@@ -397,6 +409,87 @@ proc wrapProvable(e: IRExpr, pol: BanPolicy): bool =
   let ivl = tryEvalInterval(e, pol.ranges)
   if ivl.isNone: return false
   ivl.get.lo >= pol.window.lo and ivl.get.hi <= pol.window.hi
+
+proc provLeafOk(e: IRExpr): bool =
+  ## RFC-0016 HRV-24. Whether every leaf of `e` is one whose dependencies are
+  ## the variables `collectVarRefs` names: a variable, a literal, arithmetic
+  ## over those, a string length. A field, an element, a call or a
+  ## conversion may read a value some other statement stored, which the
+  ## provenance does not follow, so a node holding one keeps the whole ban.
+  if e == nil: return true
+  case e.kind
+  of iekVar, iekIntLit: true
+  of iekBinop: provLeafOk(e.lhs) and provLeafOk(e.rhs)
+  of iekUnop: provLeafOk(e.operand)
+  of iekStrLen: true
+  else: false
+
+proc addProv(prov: var Table[string, HashSet[string]], name: string,
+             refs: HashSet[string]) =
+  if name.len == 0: return
+  if not prov.hasKey(name): prov[name] = initHashSet[string]()
+  for r in refs: prov[name].incl r
+
+proc buildProvenance*(s: IRStmt, prov: var Table[string, HashSet[string]]) =
+  ## RFC-0016 HRV-24. Flow-insensitive def-use over the scalar bindings:
+  ## each `let` and assignment adds the names its value reads; a call
+  ## ties every name its arguments read together (a callee may write a `var`
+  ## argument from any other) and gives its result all of them. A name some
+  ## other statement defines has no entry, which `banUnprovable` reads as
+  ## "unknown" and answers with the whole-program ban.
+  if s == nil: return
+  case s.kind
+  of isBlock:
+    for c in s.stmts: buildProvenance(c, prov)
+  of isIf:
+    for br in s.branches: buildProvenance(br.body, prov)
+    buildProvenance(s.elseBody, prov)
+  of isLet:
+    var r: HashSet[string]
+    collectVarRefs(s.lvalue, r)
+    addProv(prov, s.lname, r)
+  of isAssign:
+    var r: HashSet[string]
+    collectVarRefs(s.avalue, r)
+    addProv(prov, s.aname, r)
+  of isWhile: buildProvenance(s.wbody, prov)
+  of isTry:
+    buildProvenance(s.tryBody, prov)
+    for h in s.tryHandlers: buildProvenance(h.body, prov)
+    buildProvenance(s.tryFinally, prov)
+  of isCall:
+    var r: HashSet[string]
+    for a in s.cargs: collectVarRefs(a, r)
+    for v in r: addProv(prov, v, r)
+    addProv(prov, s.retName, r)
+  else: discard
+
+proc banUnprovable(e: IRExpr, pol: BanPolicy, banned: var HashSet[string]) =
+  ## RFC-0016 HRV-24. `e` is arithmetic the interval proof cannot bound under
+  ## unchecked semantics. Whole-program ban (every int param) unless the
+  ## policy is per-node and every dependency of `e` is traced to a param:
+  ## then only the int params it depends on are banned.
+  if not pol.perNode or not provLeafOk(e):
+    banned.incl pol.intVars
+    return
+  var refs: HashSet[string]
+  collectVarRefs(e, refs)
+  var seen: HashSet[string]
+  var work: seq[string]
+  for r in refs: work.add r
+  while work.len > 0:
+    let v = work.pop
+    if v in seen: continue
+    seen.incl v
+    if v in pol.intVars: banned.incl v
+    if pol.prov.hasKey(v):
+      for d in pol.prov[v]: work.add d
+    elif v notin pol.intVars:
+      # A name nothing here defines (a non-int param, whose fields a store
+      # may hold an int param's value in, a global, a result another
+      # statement binds): unknown.
+      banned.incl pol.intVars
+      return
 
 proc collectBanFromExpr(e: IRExpr,
                         pol: BanPolicy,
@@ -413,28 +506,20 @@ proc collectBanFromExpr(e: IRExpr,
           banned.incl v
     elif pol.wrapScan and e.bop in {bAdd, bSub, bMul} and
          not wrapProvable(e, pol):
-      # Whole-program bail, deliberately: ban EVERY int param, not just
-      # the ones this node mentions. A partial ban would leave one param
-      # BV-sorted and another Int-sorted, and `reconcileInt` bridges those
-      # by converting the BV side UP to an unbounded Int — reintroducing
-      # exactly the non-wrapping arithmetic the ban exists to prevent.
-      # Under unchecked semantics the two representations cannot be mixed
-      # safely, so it is all or nothing.
-      #
-      # The cost is precision: an unprovable node anywhere disables
-      # promotion everywhere for that run, and locals carry no interval
-      # here, so `let s = a + b` makes every later use of `s` unprovable.
-      # That degrades `isOptimised` towards `isExact` on unchecked builds,
-      # which is sound and is the honest answer for whole-program analysis
-      # of wrapping arithmetic. Recovering precision (per-param bans over a
-      # provenance dataflow, or encoding the wrap explicitly as a Z3 Int
-      # `mod 2^W` constraint and keeping the promotion) is a follow-up.
-      banned.incl pol.intVars
+      # Under unchecked semantics a promoted Int and a bit-vector must not
+      # mix on an unprovable node, so the node bans what it depends on
+      # (`banUnprovable`): the params it reads, through the locals it reads.
+      # RFC-0016 HRV-24: this was the whole program (every int param), so
+      # one unprovable node anywhere disabled promotion everywhere. A node
+      # it cannot trace (a field, an element, a call result, a name nothing
+      # defines) still bans every int param, and a policy that is not
+      # `perNode` keeps the old answer.
+      banUnprovable(e, pol, banned)
     collectBanFromExpr(e.lhs, pol, banned)
     collectBanFromExpr(e.rhs, pol, banned)
   of iekUnop:
     if pol.wrapScan and e.uop == uNeg and not wrapProvable(e, pol):
-      banned.incl pol.intVars   ## `-low(T)` overflows; same argument
+      banUnprovable(e, pol, banned)   ## `-low(T)` overflows; same argument
     collectBanFromExpr(e.operand, pol, banned)
   else:
     discard
@@ -505,7 +590,7 @@ proc collectAssertRanges*(s: IRStmt,
     discard
   else: discard
 
-proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
+proc collectBanImpl(s: IRStmt, pol: BanPolicy): HashSet[string] =
   ## Walk `s` and return the set of int-typed variable names that must NOT
   ## be promoted to `Z3Int`. Two rules, per `BanPolicy`:
   ##
@@ -520,13 +605,13 @@ proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
   case s.kind
   of isBlock:
     for c in s.stmts:
-      result.incl collectBan(c, pol)
+      result.incl collectBanImpl(c, pol)
   of isIf:
     for br in s.branches:
       collectBanFromExpr(br.cond, pol, result)
-      result.incl collectBan(br.body, pol)
+      result.incl collectBanImpl(br.body, pol)
     if s.elseBody != nil:
-      result.incl collectBan(s.elseBody, pol)
+      result.incl collectBanImpl(s.elseBody, pol)
   of isLet:
     collectBanFromExpr(s.lvalue, pol, result)
   of isAssign:
@@ -568,16 +653,16 @@ proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
       collectBanFromExpr(s.retExpr, pol, result)
   of isWhile:
     collectBanFromExpr(s.wcond, pol, result)
-    result.incl collectBan(s.wbody, pol)
+    result.incl collectBanImpl(s.wbody, pol)
   of isRaise:
     if s.raiseMsg != nil:
       collectBanFromExpr(s.raiseMsg, pol, result)
   of isTry:
-    result.incl collectBan(s.tryBody, pol)
+    result.incl collectBanImpl(s.tryBody, pol)
     for h in s.tryHandlers:
-      result.incl collectBan(h.body, pol)
+      result.incl collectBanImpl(h.body, pol)
     if s.tryFinally != nil:
-      result.incl collectBan(s.tryFinally, pol)
+      result.incl collectBanImpl(s.tryFinally, pol)
   of isDeref:   ## Phase 15 R1a: the dereffed ptr expr may carry an int var.
     collectBanFromExpr(s.dPtr, pol, result)
   of isNew:     ## Phase 15 R1a: allocation has no operand expr.
@@ -588,6 +673,13 @@ proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
   of isBreak, isContinue, isTargetLabel, isUnsupported, isUnsafeCast,
      isUndefined:
     discard
+
+proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
+  ## The public entry: the per-node policy's provenance is built here, once.
+  var pol = pol
+  if pol.wrapScan and pol.perNode:
+    buildProvenance(s, pol.prov)
+  collectBanImpl(s, pol)
 
 proc collectBan*(s: IRStmt,
                  intVars: HashSet[string]): HashSet[string] =

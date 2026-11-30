@@ -8744,7 +8744,9 @@ proc runSymexImpl(prog: SymexProgram,
   # `wrapIntToWidth` where `wrapDefined`), so an unchecked region computes
   # what the bit-vector would and hands its caller an in-window value.
   let wrapScan = settings.integerSemantics == isOptimised and programMayWrap()
-  var banPol = BanPolicy(intVars: intParamNames, wrapScan: wrapScan)
+  # RFC-0016 HRV-24: an unprovable node bans the int params it depends on.
+  var banPol = BanPolicy(intVars: intParamNames, wrapScan: wrapScan,
+                         perNode: true)
   if wrapScan:
     # Narrowest int window among the params: a result must fit the tightest
     # type in play to be provably wrap-free for all of them.

@@ -1764,7 +1764,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-86 (616->617): `inc`/`dec` of an enum, `char` or ranged
     ## field or seq element is bounds-checked (`OverflowDefect`). No key bytes
     ## change.
-    check symexWalkerVersion == "617"
+    ## RFC-0016 PRC-42g (617->635): `for x in mitems(d)` over a Deque is
+    ## walked as the seq's `mitems` is. No key bytes change.
+    check symexWalkerVersion == "635"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

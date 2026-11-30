@@ -2498,7 +2498,10 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-86 (616->617, renumbered from 632 at landing): `inc`/`dec` of an enum, `char` or ranged ordinal that is a field, a seq element or another lvalue (not a bare variable) is checked against its own
 ##   type's bounds as the bare-variable arm is, `OverflowDefect` outside them (`ordStepBounds`, `checkedOrdinalStep`); it declined `feUnsupportedOp` before. A range whose bounds are
 ##   not read still declines. Verdicts change: those receivers, `sxUnknown` before. No key bytes change.
-const symexWalkerVersion* = "617"
+## - RFC-0016 PRC-42g (617->635, renumbered at landing): `for x in mitems(d)` over a `Deque` is walked as the seq's `mitems` is (`parseMutIter`: the element is the location `d[k]`, a write
+##   through it is a write to the deque, a length changed by the end of an iteration is Nim's `assert`); it declined `feUnsupportedStmtKind` before. Verdicts change: those loops,
+##   `sxUnknown` before. No key bytes change.
+const symexWalkerVersion* = "635"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

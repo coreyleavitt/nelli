@@ -320,8 +320,8 @@ const explicitRows: seq[StdlibRow] = @[
     "`[]=`, `len`, `==`, `clear` and a `for` are exact, and (PRC-42d) `in` " &
     "(int, bool, string elements), `$` (int, bool, string, char elements), " &
     "`toDeque` of an array literal or a seq variable, `shrink` of literal " &
-    "counts and (PRC-42f) a top-level parameter; `hash` and `mitems` are not " &
-    "modelled",
+    "counts and (PRC-42f) a top-level parameter, and (PRC-42g) `mitems`; " &
+    "`hash` is not modelled",
     elsewhere = some(feUnsupportedParamType))),
 
   # W3-z P3b / P15 / P17. The system counting iterators are keyed

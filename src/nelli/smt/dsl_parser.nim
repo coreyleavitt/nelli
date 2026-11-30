@@ -13936,7 +13936,7 @@ proc dequeDeclineExpr(n: NimNode; what: string; preamble: var seq[IRStmt];
   ## never walked (the ring buffer's private fields are not the model's).
   preamble.add ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "`" & what & "` of a Deque is not modelled (the deque is the " &
-            "seq of its elements; `hash` and `mitems` are not, nor are a " &
+            "seq of its elements; `hash` is not, nor are a " &
             "non-literal `shrink` count, a non-literal `toDeque` argument " &
             "or a `$`/`in` of other than int, bool and string elements) -- path degraded to sxUnknown"),
     "Deque " & what & " is not modelled")
@@ -14212,7 +14212,7 @@ proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   else: discard
   preamble.add ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "`" & name & "` of a Deque is not modelled (the deque is the " &
-            "seq of its elements; `hash` and `mitems` are not, nor are a " &
+            "seq of its elements; `hash` is not, nor are a " &
             "non-literal `shrink` count, a non-literal `toDeque` argument " &
             "or a `$`/`in` of other than int, bool and string elements) -- path degraded to sxUnknown"),
     "Deque " & name & " is not modelled")
@@ -28443,6 +28443,30 @@ proc yieldedElement(n: NimNode): NimNode =
     if r != nil: return r
   nil
 
+proc dequeYieldedElement(n: NimNode): NimNode =
+  ## RFC-0016 PRC-42g. The element `deq.data[(deq.head + c.uint) and
+  ## deq.mask]` the instantiated `deques.mitems` yields by address, as a
+  ## `data[c]` node: the bracket expression's own kind and type, the ring
+  ## buffer replaced by the loop counter `c` of `for c in 0 ..< L` (a Deque is
+  ## the seq of its elements front to back, so position `c` is element `c`).
+  ## nil when the body has another shape.
+  var ycar: NimNode = nil
+  var elemNode: NimNode = nil
+  proc scan(m: NimNode) =
+    if m.kind == nnkForStmt and ycar == nil and m.len == 3 and
+       m[0].kind == nnkSym:
+      ycar = m[0]
+    if m.kind == nnkYieldStmt and m.len == 1 and elemNode == nil:
+      var e = m[0]
+      if e.kind == nnkHiddenAddr and e.len == 1: e = e[0]
+      if e.kind == nnkBracketExpr and e.len == 2: elemNode = e
+    for c in m: scan(c)
+  scan(n)
+  if ycar == nil or elemNode == nil: return nil
+  result = copyNimNode(elemNode)
+  result.add elemNode[0]
+  result.add ycar
+
 proc seqIterLenChanged(ctx: ParseCtx; n, c: NimNode; iter: string): IRStmt =
   ## RFC-0005 S8ca. What a stdlib seq iterator does at the end of an iteration
   ## in which the seq's length changed: its `assert(len(a) == L)` raises
@@ -28713,8 +28737,13 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
   var impl: NimNode = nil
   if iterExpr[0].kind == nnkSym:
     impl = iterExpr[0].getImpl
-  let ybr = if impl != nil and impl.kind == nnkIteratorDef: yieldedElement(body(impl))
+  var ybr = if impl != nil and impl.kind == nnkIteratorDef: yieldedElement(body(impl))
             else: nil
+  # RFC-0016 PRC-42g: `deques.mitems` of a Deque (the seq of its elements).
+  if ybr == nil and cls.kind == itSeq and cls.seqDeque and not isPairs and
+     impl != nil and impl.kind == nnkIteratorDef and
+     moduleStemOf(iterExpr[0]) == "deques":
+    ybr = dequeYieldedElement(body(impl))
   var hasIx = false
   if cls.kind notin {itSeq, itArray} or ybr == nil or
      not iterArgPath(c, hasIx):

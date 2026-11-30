@@ -1809,7 +1809,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## a concrete length past `seqInlineThreshold` is the budget deposit. No key bytes change.
     ## RFC-0016 HRV-81c (635->636, renumbered from 659 at landing): `for c in s` over a string is the index loop with the length assert; a `varargs[T]` formal is a
     ## `seq[T]` and a call's argument array its actual; `seByteIterUnsupported` leaves the enum.
-    check symexWalkerVersion == "636"
+    ## RFC-0016 HRV-79c (636->637, renumbered from 660 at landing): a closure built by a closure shares its builder's env cells, a closure-returning closure's value is the
+    ## closure its body built, and a callee's `var` formal over a capture's env cell is kept in that cell. No key bytes change.
+    check symexWalkerVersion == "637"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

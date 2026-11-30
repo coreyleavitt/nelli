@@ -97,7 +97,6 @@ proc c5(a: int) =       # the callee runs the closure over a captured local
   let g = proc (): int = l
   if bumpRead(f(), g) == a + 1: symexTarget("hit")
 
-let declKey = cellKey(faGeneric, "hrv79")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -118,6 +117,6 @@ suite "HRV-79: the natively compilable neighbours of a var capture":
   test "closure writing a captured local":
     sat(t5); unsat(t5d)
 
-suite "HRV-79b: what stays declined, by name":
+suite "HRV-79c: exact since walker 637 (declined through 635)":
   test "a callee that runs a closure over a captured local":
-    pinDecline(c5, declKey, ceCaptureByRefUnmodelled, needle = "capture")
+    sat(c5)

@@ -3342,13 +3342,25 @@ pins = ["tsymex_0016_hrv79b_envcell"]
 id = "HRV-79c"
 table = "5.9"
 title = "A closure built by a closure, and a callee that runs a closure over a `var`-returned capture, decline `ceCaptureByRefUnmodelled`"
+state = "closed"
+note = "closed at walker 637 (renumbered from 660 at landing). (a) A closure built inside a closure's body is built over its builder's env cell for a capture the builder captured (`closureCells`; `registerCapCell` reuses the cell the frame already keeps), as Nim's inner env points at the outer one; an env cell the body makes for one of its own locals is carried back to the caller (one env per application); a closure-returning closure's value is the closure every value exit builds (`applyClosureGround`, a placeholder range in `buildClosure`), by-reference snapshots not compared. (b) A callee's `var` formal whose actual is a whole by-reference capture (`bumpRead(f(), g)`, `f` returning `var` of the capture, or the variable itself) is kept in the capture's env cell (`capCells`), so a closure the callee runs reads and writes the formal; a closure applied away from its frame writes the frame's name for the cell too (`callerLocalOf`), and the caller's reconcile takes the bound root as no by-address clash (`capVarBound`). Exact (c and cpp, `pinFind`, each with an `sxUnsat` twin): the inner closure sharing the outer's capture, the builder's other closure seeing the inner's write, one env per application, built and applied in the frame, an outer-body local, the inner writing the frame's local, three levels, two applications' inner closures sharing the capture, a branch in the outer body returning one lambda; the callee writing and the closure reading, the closure writing and the formal reading, both writing in order, the formal passed on to a second callee, the variable itself as the actual. The remainder is HRV-79d."
+home = "W5"
+source = "HRV-79b"
+evidence = "`tests/tsymex_0016_hrv79c_capture.nim` (c and cpp): `pinFind` against the compiled run, each shape with a refuting twin; moved from decline pins to exact: `tsymex_0016_hrv79b_envcell` d1/d2 (with twins), `tsymex_0016_hrv79_varcapture` c5, `tsymex_0016_prc_call8` c5. Mutation check not run (stopped at the context bound)."
+moves = "closure env chain"
+pins = ["tsymex_0016_hrv79c_capture", "tsymex_0016_hrv79b_envcell", "tsymex_0016_hrv79_varcapture", "tsymex_0016_prc_call8", "tsymex_rfc0005_s8ax_remainder_e"]
+
+[[row]]
+id = "HRV-79d"
+table = "5.9"
+title = "A formal and a closure writing one capture in one statement, a closure callee over a `var`-returned capture, and a closure-returning closure whose exits return different closures, still decline"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-79b"
-evidence = "`tests/tsymex_0016_hrv79b_envcell.nim` (HRV-79c suite): a closure result of a closure (`ceUnsupportedHof`, the env of the inner one is not a value the walk builds) and `tsymex_0016_hrv79_varcapture` c5 (also `prc_call8`). A closure stored into a container and called through it, or passed to an unknown callee, is not modelled either: the walk has no value for it."
+source = "HRV-79c"
+evidence = "`tests/tsymex_0016_hrv79c_capture.nim` (HRV-79d suite), measured at walker 637: `x += g()` with `x` bound to the cell `g` writes (`ceCaptureByRefUnmodelled`, the statement reconcile cannot order the formal's write and the closure's; natively Nim evaluates `g()` first, so it is deterministic); `h(f(), g)` with `h` itself a closure (`ceCaptureByRefUnmodelled` S8bh touch overlap plus `f()` not a write-back location); a closure-returning closure whose value exits build different lambdas (`ceUnsupportedHof`, no value merges two closures). A closure stored into a container and called through it, or passed to an unknown callee, has no value in the walk."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
-pins = ["tsymex_0016_hrv79b_envcell", "tsymex_0016_hrv79_varcapture"]
+pins = ["tsymex_0016_hrv79c_capture"]
 
 [[row]]
 id = "HRV-81"

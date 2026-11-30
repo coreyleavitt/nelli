@@ -2537,7 +2537,12 @@ const renderAsChoicesVersion* = "12"
 ##   guarded per element (`ite(index < len, exit, before)`, `applyClosureGuarded`); a body that havocs a heap epoch declines `ceUnsupportedHof`. A concrete length past `seqInlineThreshold` takes the
 ##   same unroll with an always-true overflow (the budget deposit `beBudgetExhaustedUnmodelled`, SAT replay-gated) instead of the axiom path. Verdicts change: those shapes, `sxUnknown` `ceUnsupportedHof` before. No key bytes change.
 ## - RFC-0016 HRV-81c (635->636, renumbered from 659 at landing): `for c in s` / `for i, c in s` over a string is system's byte iterator, the index loop over the length read once with the seq iterator's length assert (`AssertionDefect` when the body changes the length), under the loop budget; a `varargs[T]` (and `varargs[T, conv]`) formal is the `seq[T]` an `openArray[T]` is held as, and a call's argument array, a seq or an array passed whole, or `[]`, is its actual. `seByteIterUnsupported` lost its only producer and leaves `SymexErrorKind` (ordinals after it shift). Verdicts change: each was `sxUnknown` (`seByteIterUnsupported`, `feUnsupportedParamType`, `feUnsupportedStmtKind`) and is exact or a budget `sxUnknown`; `f()` of a varargs routine was a compile error and is exact.
-const symexWalkerVersion* = "636"
+## - RFC-0016 HRV-79c (636->637, renumbered from 660 at landing): a closure built inside a closure's body is built over its builder's env cell for a capture the builder captured (`closureCells`, `registerCapCell`
+##   reuses the frame's cell), an env cell the body makes for one of its own locals is carried back to the caller, and a closure-returning closure's value is the closure every
+##   value exit builds (exits returning different closures decline `ceUnsupportedHof`). A callee's `var` formal whose actual is a whole by-reference capture is kept in the
+##   capture's env cell (`capCells`, `capVarBound`), so a closure the callee runs reads and writes the formal. Verdicts change: those shapes, `sxUnknown`
+##   `ceCaptureByRefUnmodelled` / `ceUnsupportedHof` before. No key bytes change.
+const symexWalkerVersion* = "637"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

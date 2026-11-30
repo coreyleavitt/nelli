@@ -1926,81 +1926,101 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     syncParseIntRaiseCond(parseIntRaise)              # CR-9 Stage 6 Group-2
     SymVal(kind: svInt, zi: resultInt)
   of iekRadixFmt:
-    # Phase 16 A8. `toHex(x)` / `toBin(x, len)` for fixed-width BV int operands.
-    # The strOp field is "<name>:<base>:<numDigits>", e.g. "toHex:16:2" (uint8
-    # full-width hex) or "toBin:2:8" (8-bit binary). MS digit first. Raw
-    # two's-complement bits (toHex(-1'i8) == "FF" — no sign handling, unsigned BV
-    # interpretation). Invariant 3: non-BV operands degrade soundly.
+    # Phase 16 A8 / RFC-0016 HRV-73b. `toHex`/`toBin`/`toOct`. The strOp is
+    # "<name>:<base>:<numDigits|*>:<s|u><width>" (`*`: the digit count is
+    # `strArgs[1]`, a symbolic `len`). MS digit first.
     #
-    # ENCODING: per digit position, extract a radix-slice via lshr+and, widen
-    # to BV18 (Z3's Unicode char width = UnicodeCharWidth = 18), compute the
-    # ASCII codepoint via a SINGLE 2-way ITE, wrap as a Z3Char, then produce a
-    # length-1 Z3String via mkSeqUnit. Concat all positions.
+    # NATIVE (strutils, probed on c and cpp): the digit loop reads a 64-bit
+    # `u`, the operand sign extended when it is signed and zero extended when
+    # not. Digit k (0 the least significant) is `(u shr (bits*k)) and mask`
+    # for `bits*k < 64` (`toOct`'s 22nd digit is bit 63 alone: its mask has
+    # shifted out the rest). Past the 64 bits a `toBin`/`toOct` digit is '0'
+    # (the mask is 0) and a `toHex` digit is '0', or 'F' for a negative
+    # signed operand (`toHexImpl` refills `n` with ones once it reaches 0).
     #
-    #   hex: ite(bvult(nibble18, 10), nibble18+48, nibble18+55)
-    #         48 = ord('0'), 55 = ord('A')-10 → maps 10..15 → 'A'..'F'
-    #   bin: nibble18 + 48  (no ITE; nibble ∈ {0,1} so only '0' or '1')
-    #
-    # Advantage over a 16-way ITE table: only 1 ITE per digit (4 for uint16 hex
-    # vs 64 in the previous design). Z3 trivially decomposes
-    #   concat(unit(c0), unit(c1), …) == "00FF"
-    # into cI == char_literal_I, then cI == mkChar(BV18_I), then BV18_I == ascii,
-    # then BV nibble constraint — all decidable in BV theory with no String-theory
-    # search over ITE branches.
-    let colonPos1 = e.strOp.find(':')
-    let colonPos2 = e.strOp.rfind(':')
-    let base         = parseInt(e.strOp[colonPos1 + 1 ..< colonPos2])
-    let numDigits    = parseInt(e.strOp[colonPos2 + 1 ..< e.strOp.len])
+    # ENCODING: per digit, the slice `lshr(u, bits*k) and mask` widened to
+    # BV18 (Z3's char width), its codepoint `nibble + 48` (one `ite` for hex
+    # letters), a unit string; the `full` (16/22/64) digits of `u` concat.
+    # A literal `len` past `full` prefixes a constant pad (an `ite` on the
+    # sign for a signed `toHex`). A symbolic `len` L is
+    #   ite(L <= full, substr(digits, full - L, L), pad ++ digits)
+    # with `pad` a fresh string, `len(pad) == max(L - full, 0)` and every
+    # byte of it the pad byte (a regex star): definitional, so the facts are
+    # sound in the global sink. L < 1 raised before this (the parser's
+    # `Positive` check).
+    let f = e.strOp.split(':')
+    let base         = parseInt(f[1])
+    let signed       = f.len > 3 and f[3][0] == 's'
+    let width        = if f.len > 3: parseInt(f[3][1 .. ^1]) else: 0
     let bitsPerDigit = case base
                        of 16: 4
                        of 8: 3
                        else: 1
+    let maskVal = (1 shl bitsPerDigit) - 1
+    let full = (64 + bitsPerDigit - 1) div bitsPerDigit
     let operand = lowerStrOperand(env, e.strArgs[0])
-    if operand.kind notin {svBV8, svBV16, svBV32, svBV64}:
+    let lowWidth = case operand.kind
+                   of svBV8: 8
+                   of svBV16: 16
+                   of svBV32: 32
+                   of svBV64: 64
+                   else: 0
+    if lowWidth == 0 or lowWidth != width:
       raise (ref SymexUnsupportedStringOpError)(op: e.strOp,  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
-        msg: "iekRadixFmt: operand must lower to a fixed-width BV; " &
-             "got kind=" & plainEnglishSymValKind(operand.kind) & " (→ sxUnknown, Invariant 3)")
-    var acc: Z3String
-    var accInit = false
-    for i in 0 ..< numDigits:
-      let shift   = (numDigits - 1 - i) * bitsPerDigit
-      let maskVal = case base
-                    of 16: 0xF
-                    of 8: 7
-                    else: 1
-      # Extract the i-th radix slice and widen to BV18 (Z3 Unicode char width).
-      # lshr shifts the target slice to the LSB; `and mask` zeroes higher bits.
-      let nibble18 = case operand.kind
-        of svBV8:
-          let n = lshr(operand.bv8,  mkBitVec[8](shift))  and mkBitVec[8](maskVal)
-          zeroExtend(n, 10)              # BV8  + 10 zero bits = BV18
-        of svBV16:
-          let n = lshr(operand.bv16, mkBitVec[16](shift)) and mkBitVec[16](maskVal)
-          zeroExtend(n, 2)               # BV16 + 2  zero bits = BV18
-        of svBV32:
-          let n = lshr(operand.bv32, mkBitVec[32](shift)) and mkBitVec[32](maskVal)
-          extract(n, 17, 0)              # take low 18 bits of BV32 = BV18
-        of svBV64:
-          let n = lshr(operand.bv64, mkBitVec[64](shift)) and mkBitVec[64](maskVal)
-          extract(n, 17, 0)              # take low 18 bits of BV64 = BV18
-        else: mkBitVec[18](0)            # unreachable (guard above)
-      # ASCII codepoint as BV18.
-      let ascii18 =
-        if base in [2, 8]:
-          # Binary / octal: digit ∈ [0..7] → '0'..'7' — no branch needed.
-          nibble18 + 48
-        else:
-          # Hex: nibble ∈ [0..15] → '0'..'9' or 'A'..'F'.
-          ite(bvult(nibble18, mkBitVec[18](10)),
-              nibble18 + 48,             # '0'..'9': 48+0..48+9
-              nibble18 + 55)             # 'A'..'F': 55+10=65..55+15=70
-      let charStr = mkSeqUnit(mkChar(ascii18))
-      if not accInit:
-        acc = charStr
-        accInit = true
+        msg: "iekRadixFmt: operand must lower to a BV of its own " & $width &
+             "-bit width; got kind=" & plainEnglishSymValKind(operand.kind) &
+             " (→ sxUnknown, Invariant 3)")
+    let u: Z3BitVec[64] = case operand.kind
+      of svBV8:
+        if signed: signExtend(operand.bv8, 56) else: zeroExtend(operand.bv8, 56)
+      of svBV16:
+        if signed: signExtend(operand.bv16, 48) else: zeroExtend(operand.bv16, 48)
+      of svBV32:
+        if signed: signExtend(operand.bv32, 32) else: zeroExtend(operand.bv32, 32)
+      else: operand.bv64
+    let negHex = base == 16 and signed
+    let neg = extract(u, 63, 63) == mkBitVec[1](1)
+    proc digitsOf(nd: int): Z3String =
+      ## the low `nd` (1 .. full) digits of `u`, most significant first
+      var acc: Z3String
+      for i in 0 ..< nd:
+        let shift = (nd - 1 - i) * bitsPerDigit
+        let n = lshr(u, mkBitVec[64](shift)) and mkBitVec[64](maskVal)
+        let nibble18 = extract(n, 17, 0)
+        let ascii18 =
+          if base in [2, 8]: nibble18 + 48
+          else:
+            ite(bvult(nibble18, mkBitVec[18](10)), nibble18 + 48, nibble18 + 55)
+        let charStr = mkSeqUnit(mkChar(ascii18))
+        acc = if i == 0: charStr else: concat(acc, charStr)
+      acc
+    proc padOf(k: int): Z3String =
+      if negHex: ite(neg, mkString(repeat('F', k)), mkString(repeat('0', k)))
+      else: mkString(repeat('0', k))
+    const literalPadCap = 4096
+    let numDigits = if f[2] == "*": -1 else: parseInt(f[2])
+    if numDigits >= 1 and numDigits <= full:
+      SymVal(kind: svString, str: digitsOf(numDigits))
+    elif numDigits > full and numDigits - full <= literalPadCap:
+      SymVal(kind: svString, str: concat(padOf(numDigits - full), digitsOf(full)))
+    else:
+      let lenL =
+        if numDigits >= 1: mkInt(numDigits)
+        else: toZ3Int(lowerStrOperand(env, e.strArgs[1]))
+      let core = digitsOf(full)
+      let pad = mkStringVar(freshDegradeName("__radixPad"))
+      let zeroRe = star(range(mkString("0"), mkString("0")))
+      stripDecompConds.add strLenOf(pad) ==
+        ite(lenL > mkInt(full), lenL - mkInt(full), mkInt(0))
+      if negHex:
+        let fRe = star(range(mkString("F"), mkString("F")))
+        stripDecompConds.add ite(neg, matches(pad, fRe), matches(pad, zeroRe))
       else:
-        acc = concat(acc, charStr)
-    SymVal(kind: svString, str: acc)
+        stripDecompConds.add matches(pad, zeroRe)
+      SymVal(kind: svString,
+             str: ite(lenL <= mkInt(full),
+                      substr(core, mkInt(full) - lenL, lenL),
+                      concat(pad, core)))
   of iekStrToLower, iekStrToUpper:
     # Phase 16 A9. `toLowerAscii(s)` / `toUpperAscii(s)` via a direct-body
     # seqMap over the Z3Seq[Z3Char] (ADR-0015). Each char element x is bridged

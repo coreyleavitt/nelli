@@ -19717,16 +19717,25 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       # single source of truth for the degrade placeholder's kind.
       return mkStrOp(iekStrUnsupported, "parseFloat", @[], retTy = classifyType(n).ty)
     # Phase 16 A8: radix formatting — toHex, toBin, toOct.
-    # `toHex(x)` full-width and `toHex(x, len)` / `toBin(x, len)` with a
-    # COMPILE-TIME LITERAL len. Only fixed-width int operands (int8/16/32/64,
-    # uint8/16/32/64 — all map to Z3 BVs under ADR-0001) are supported.
-    # `strOp` encodes `"<name>:<base>:<numDigits>"` so distinct combinations
-    # content-address distinctly in the cache key.
-    # HRV-73: `toOct(x, len)` is the same fixed-width slice at three bits a
-    # digit (`toOct` takes a `len` always; Nim has no full-width form).
-    # DEGRADE → iekStrUnsupported for: symbolic len, non-int operand, a
-    # signed operand whose digits reach past its width (the native call
-    # takes a BiggestInt, so the bits beyond the width are sign copies).
+    # `toHex(x)` full-width and `toHex(x, len)` / `toBin(x, len)` /
+    # `toOct(x, len)` on a fixed-width int operand (int8/16/32/64,
+    # uint8/16/32/64 — all map to Z3 BVs under ADR-0001).
+    # `strOp` encodes `"<name>:<base>:<numDigits|*>:<s|u><width>"` so distinct
+    # combinations content-address distinctly in the cache key.
+    # RFC-0016 HRV-73b: the native digit loop reads the operand as a 64-bit
+    # value (`toBin`/`toOct` take a BiggestInt, so a signed operand is sign
+    # extended by the call's conversion; `toHex` casts `BiggestInt(x)` for a
+    # signed `T`, `BiggestUInt(x)` for an unsigned one). Digit k is
+    # `(u shr (bits*k)) and mask` over that 64-bit `u`; past the 64 bits a
+    # `toBin`/`toOct` digit is '0' (its mask shifts out) and a `toHex` digit
+    # of a negative signed operand is 'F' (`toHexImpl` refills `n` with ones).
+    # A `len` up to `maxModelledInitialSize` lowers (past it the native
+    # allocation is host-dependent, declined by name or on its path); a
+    # symbolic `len` is bound, checked (`Positive`: `RangeDefect` below 1,
+    # after the operand is read) and lowered as a suffix of the 64-bit
+    # digits or a pad over them.
+    # DEGRADE → iekStrUnsupported for: a non-int operand (`toHex(s: string)`),
+    # a symbolic len whose type is not `int` or that sits in a guard condition.
     if calleeSym.strVal in ["toHex", "toBin", "toOct"] and n.len in [2, 3]:
       let operandTy = classifyType(n[1]).ty
       if operandTy.kind == itInt:
@@ -19739,41 +19748,73 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                            of 16: 4
                            of 8: 3
                            else: 1
-        var numDigits: int
+        let sig = (if operandTy.signed: "s" else: "u") & $bvWidth
+        var digitsKey: string
         if n.len == 2:
           # Full-width form: numDigits = total bits / bits-per-digit.
           # `toBin` without a len is ambiguous (Nim requires len) → degrade.
           if calleeSym.strVal != "toHex":
             return mkStrOp(iekStrUnsupported,
                            calleeSym.strVal & "_no_len", @[])
-          numDigits = bvWidth div bitsPerDigit
+          digitsKey = $(bvWidth div bitsPerDigit)
         else:
-          # Has a len arg — must be a compile-time integer literal.
           # Unwrap any hidden conversion inserted by Nim's semantic analysis
           # when the formal type differs from int (e.g. toBin's len is Positive,
           # so `toBin(x, 8)` may have n[2] = nnkHiddenStdConv(Positive, 8)).
           var lenNode = n[2]
-          if lenNode.kind in {nnkConv, nnkHiddenStdConv, nnkHiddenSubConv}:
+          let lenConverted =
+            lenNode.kind in {nnkConv, nnkHiddenStdConv, nnkHiddenSubConv}
+          if lenConverted:
             lenNode = lenNode[^1]
-          if lenNode.kind notin {nnkIntLit, nnkInt8Lit, nnkInt16Lit,
-                                  nnkInt32Lit, nnkInt64Lit,
-                                  nnkUIntLit, nnkUInt8Lit, nnkUInt16Lit,
-                                  nnkUInt32Lit, nnkUInt64Lit}:
-            # Symbolic/non-literal len → sound degrade (Invariant 3).
-            return mkStrOp(iekStrUnsupported,
-                           calleeSym.strVal & "_dynamic_len", @[])
-          numDigits = int(lenNode.intVal)
-          if numDigits > 64 or
-             (operandTy.signed and numDigits * bitsPerDigit > bvWidth):
-            return mkStrOp(iekStrUnsupported,
-                           calleeSym.strVal & "_signed_wide", @[])
+          if lenNode.kind in {nnkIntLit, nnkInt8Lit, nnkInt16Lit,
+                              nnkInt32Lit, nnkInt64Lit,
+                              nnkUIntLit, nnkUInt8Lit, nnkUInt16Lit,
+                              nnkUInt32Lit, nnkUInt64Lit}:
+            if lenNode.intVal < 1:
+              # A literal under `Positive` does not compile; never reached.
+              return mkStrOp(iekStrUnsupported,
+                             calleeSym.strVal & "_dynamic_len", @[])
+            if lenNode.intVal > maxModelledInitialSize:
+              # `newString(len)` past the modelled bound (`parseNewSeqLen`):
+              # the allocation raises `OutOfMemDefect` or not by the host.
+              return mkStrOp(iekStrUnsupported,
+                             calleeSym.strVal & "_len_above_bound", @[])
+            digitsKey = $lenNode.intVal
+          else:
+            let lenTy = classifyType(lenNode).ty
+            if ctx.inGuardCond or lenTy.kind != itInt or lenTy.width != 64 or
+               not lenTy.signed:
+              return mkStrOp(iekStrUnsupported,
+                             calleeSym.strVal & "_dynamic_len", @[])
+            # The operand is read before the `len` argument's conversion:
+            # hoist it, then bind `len` and raise where `Positive` refuses it.
+            let operandIR = parseAtomicOperand(n[1], preamble, ctx)
+            let lenName = freshSynth(ctx, "radixlen")
+            preamble.add mkLet(lenName, tInt(64, signed = true),
+                               parseExpr(lenNode, preamble, ctx))
+            # `newString(len)` in the body allocates `len` bytes: past
+            # `maxModelledInitialSize` that raises `OutOfMemDefect` or not
+            # by the host, so that path declines (as `parseNewSeqLen`).
+            var guards: seq[IRBranch]
+            if lenConverted:
+              guards.add mkBranch(mkBinop(bLt, mkVar(lenName), mkIntLit(1)),
+                                  mkRaise("RangeDefect", nil))
+            guards.add mkBranch(
+              mkBinop(bGt, mkVar(lenName), mkIntLit(maxModelledInitialSize)),
+              ctx.declineAtSite(feUnsupportedOp,
+                "`" & calleeSym.strVal & "` with a len above " &
+                $maxModelledInitialSize & " is not modelled: allocating it " &
+                "raises OutOfMemDefect or not, depending on the host -- " &
+                "path degraded to sxUnknown",
+                calleeSym.strVal & ": len above " & $maxModelledInitialSize))
+            preamble.add mkIf(guards)
+            let opStr = calleeSym.strVal & ":" & $base & ":*:" & sig
+            return mkStrOp(iekRadixFmt, opStr, @[operandIR, mkVar(lenName)])
         let operandIR = parseExpr(n[1], preamble, ctx)
-        # Encode base+numDigits in strOp so distinct configurations get distinct
-        # cache keys (canonicalize already folds strOp in for StrOpKinds).
-        let opStr = calleeSym.strVal & ":" & $base & ":" & $numDigits
+        let opStr = calleeSym.strVal & ":" & $base & ":" & digitsKey & ":" & sig
         return mkStrOp(iekRadixFmt, opStr, @[operandIR])
       else:
-        # Non-int operand (float, bool, …) → sound degrade.
+        # Non-int operand (`toHex(s: string)`) → sound degrade.
         return mkStrOp(iekStrUnsupported, calleeSym.strVal & "_non_int", @[])
     # RFC-0016 INT-72: `toUTF8(r)` is the encoder `$r` calls (unicode.nim:
     # 290), so it is `$r`'s `iekRuneToStr`; `size(r)` is its byte count

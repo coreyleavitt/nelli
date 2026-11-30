@@ -2579,7 +2579,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-81e (645->646, renumbered from 667 at landing): a `HashSet` of a tuple or object of scalar leaves (int, bool, char, enum, float) is backed when a probe in the caller's scope shows its `==` and `hash` are the
 ##   stdlib's (`recStdEq`, `symexSetEqProbe`): a member is held at the concatenation of its leaves' cells (`setRecordKey`), a float leaf's `-0.0` folded and any NaN leaf never found. Verdicts change:
 ##   each was `sxUnknown` `seUnsupportedSetCharInterop`. Key bytes change only for a probed record element's type (`:stdeq`).
-const symexWalkerVersion* = "646"
+## - RFC-0016 HRV-73b (646->647, renumbered from 669 at landing): `toHex`/`toBin`/`toOct` read the operand as the native 64-bit value (sign extended when signed): a signed operand past its width, more than 64
+##   digits (a constant pad past the 64 bits: '0', or 'F' for a negative signed `toHex`) and a symbolic `len` (bound, `RangeDefect` below 1 when converted to
+##   `Positive`, a suffix of the digits or a fresh pad in `0*`/`F*`) lower. The strOp gains `:<s|u><width>` and `*` for a symbolic len, so key bytes change for every
+##   radix call. Verdicts change: those shapes, `sxUnknown` `seUnsupportedStringOp` before.
+const symexWalkerVersion* = "647"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

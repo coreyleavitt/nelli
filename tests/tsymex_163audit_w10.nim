@@ -66,10 +66,11 @@ proc coveredGate(x: int) {.cover.} =
 
 proc strOrderGate(x: int) =
   ## RFC-0005 S8cb modelled string ordering (`cmpString`'s degrade, this gate's
-  ## until then); `toOct` (no Z3 octal primitive) still degrades there.
+  ## until then); `toOct` (no Z3 octal primitive) modelled since HRV-73b.
   ## RFC-0016 PRC-35 modelled `$float` on this gate's values, so the gate
-  ## degrades through `toOct` instead.
-  let s = toOct(int64(x), 22)
+  ## degrades through `toOct` instead; RFC-0016 HRV-73b modelled `toOct`,
+  ## so it degrades through `parseFloat` (no string-to-float model).
+  let s = $parseFloat($x)
   if s.len >= 0:                ## degrades via loweringDegradeErrors
     if x > 5:
       symexTarget("hi")

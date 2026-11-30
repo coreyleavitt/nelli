@@ -48,8 +48,9 @@
 ##         the exact S0-pin-1 shape) -- classified at **S4**: the site split
 ##         off as `heUnsupportedPointeeRead` (`dcFreshSymbol`); F1 now fires
 ##         that kind, not `heUnresolvedRef`
-##   F2 -- `degradeStrArm`/`seUnsupportedStringOp` (`toOct`, no Z3 oct
-##         primitive; the `tsymex_a8_radix` precedent) -- AUDITED at **S5**
+##   F2 -- `degradeStrArm`/`seUnsupportedStringOp` (`parseFloat`, no
+##         string-to-float model; `toOct` until RFC-0016 HRV-73b modelled
+##         it) -- AUDITED at **S5**
 ##         and NOT reclassified: `toOct`'s own decline is a fresh symbol, but
 ##         the kind's other sites drop behaviour (`requireStr` failures ahead
 ##         of an `IndexDefect`/`ValueError` fork, a catch-all carrying
@@ -168,9 +169,9 @@ var s3Sink: int
   ## (`discard p.s`, or `let s = p.s` only discarded, walks nothing), so the
   ## F1 read stores a part of the value here to stay a live dereference.
 
-# ---- F2: degradeStrArm / seUnsupportedStringOp (toOct, no Z3 oct prim) -----
-# Identical trigger to `tsymex_a8_radix.nim`'s `octDegrade`: unconditional,
-# no guard needed -- `toOct` is simply not modeled.
+# ---- F2: degradeStrArm / seUnsupportedStringOp (parseFloat, no float model) -
+# Unconditional, no guard needed: `parseFloat` has no string-to-float model.
+# (`toOct(x, 22)` was the trigger until RFC-0016 HRV-73b modelled it.)
 
 # ---- F3: mkUnsupported statement / feUnsupportedStmtKind -------------------
 # Was `tsymex_rfc0005_s1c_verdict.nim`'s `s1cTaintedCaught` shape (a field
@@ -255,14 +256,14 @@ proc s3w1F1After(p: S3F1Node, x: int, poisonOn: bool) =
 
 proc s3w1F2Before(x: int, y: int64, poisonOn: bool) =
   withPoisonedArm(paBefore, poisonOn):
-    discard toOct(y, 22)
+    discard parseFloat($y)
   do:
     if x == 42:
       symexTarget("s3_w1_f2_before")
 
 proc s3w1F2After(x: int, y: int64, poisonOn: bool) =
   withPoisonedArm(paAfter, poisonOn):
-    discard toOct(y, 22)
+    discard parseFloat($y)
   do:
     if x == 42:
       symexTarget("s3_w1_f2_after")
@@ -495,7 +496,7 @@ proc s3ClassifyF1(p: S3F1Node, x: int) =
       symexTarget("s3_classify_f1")
 
 proc s3ClassifyF2(x: int64) =
-  discard toOct(x, 22)
+  discard parseFloat($x)
   if x == 42:
     symexTarget("s3_classify_f2")
 
@@ -587,7 +588,7 @@ proc s3OverTaintF1(p: S3F1Node, n: int) =
     symexTarget("s3_overtaint_f1")
 
 proc s3OverTaintF2(x: int64, n: int) =
-  discard toOct(x, 22)
+  discard parseFloat($x)
   if n == 5 and n == 6:
     symexTarget("s3_overtaint_f2")
 

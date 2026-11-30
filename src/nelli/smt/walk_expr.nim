@@ -2419,6 +2419,23 @@ proc scalarOnlyVariant(ty: IRType): bool =
       if not scalar(f): return false
   true
 
+proc scalarOnlyMulti(ty: IRType): bool =
+  ## RFC-0016 PRC-53e. As `scalarOnlyVariant` for a multi-variant of top-level
+  ## `case` parts, none with an `else` arm.
+  proc scalar(t: IRType): bool =
+    t != nil and t.kind in {itInt, itBool, itFloat32, itFloat64}
+  if ty == nil or ty.kind != itMultiVariant or ty.mvLayoutPragma.len > 0:
+    return false
+  for f in ty.mvPlainFieldTypes:
+    if not scalar(f): return false
+  for ax in ty.mvAxes:
+    if ax.parentTags.len > 0: return false
+    for arm in ax.arms:
+      if arm.isElse: return false
+      for f in arm.fieldTypes:
+        if not scalar(f): return false
+  true
+
 proc effectiveDiscMode*(mode: DiscWriteMode; ty: IRType): DiscWriteMode =
   ## RFC-0016 PRC-53b. The parse names `dwmHavoc` for an object whose hooks a
   ## macro cannot read; the walk reads `vNoCopyMem` (the compiler's
@@ -2426,8 +2443,10 @@ proc effectiveDiscMode*(mode: DiscWriteMode; ty: IRType): DiscWriteMode =
   ## as `{.error.}`, `=sink`, `=wasMoved`; a user `=destroy` is a compile error
   ## under a discriminator write) gets a destructor, and the write zeroes the
   ## case (ARC/ORC; probed natively, c and cpp, tsymex_0016_prc53b_overlay).
-  if mode != dwmHavoc or ty == nil or not ty.vNoCopyMem or
-     not scalarOnlyVariant(ty): return mode
+  if mode != dwmHavoc or ty == nil: return mode
+  if ty.kind == itMultiVariant:
+    if not ty.mvNoCopyMem or not scalarOnlyMulti(ty): return mode
+  elif not ty.vNoCopyMem or not scalarOnlyVariant(ty): return mode
   when defined(gcOrc) or defined(gcArc) or defined(gcAtomicArc):
     dwmZeroing
   else:

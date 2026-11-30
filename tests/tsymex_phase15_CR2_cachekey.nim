@@ -1771,7 +1771,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-09 (619->620): `map` and `filter` over a seq of symbolic
     ## length unroll under `seqInlineThreshold`; `foldl` over a parameter seq
     ## is no longer declined. No key bytes change.
-    check symexWalkerVersion == "620"
+    ## RFC-0016 PRC-53e (620->640): the unchecked discriminator write on cpp
+    ## for an `else` part, a nested part and a hooked multi-variant; a packed
+    ## object of one `case` part admitted. No key bytes change.
+    check symexWalkerVersion == "640"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

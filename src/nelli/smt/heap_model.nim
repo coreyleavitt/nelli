@@ -4979,14 +4979,13 @@ proc multiAxisActiveTracked*(ty: IRType; axisIx: int): bool =
   ## carries the member last written (`VariantAxisSym.active`). Not a part
   ## with an `else` arm (no one tag names its member), a nested part, or an
   ## object with a hook.
+  ## PRC-53e: a part with an `else` arm (its member is a value no explicit tag
+  ## names) and a nested part are tracked; an object with a hook is not (its
+  ## write zeroes the case, `effectiveDiscMode`).
   if ty == nil or ty.kind != itMultiVariant or not unionImageAt() or
      buildSemantics.backend != beCpp or ty.mvNoCopyMem or
      axisIx < 0 or axisIx >= ty.mvAxes.len:
     return false
-  for ax in ty.mvAxes:
-    if ax.parentTags.len > 0: return false
-  for arm in ty.mvAxes[axisIx].arms:
-    if arm.isElse: return false
   true
 
 proc unionCellCount*(lay: vl.VariantLayout): int =

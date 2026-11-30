@@ -2507,7 +2507,11 @@ const renderAsChoicesVersion* = "12"
 ##   guarded by `index < len` (the closure's raises and exit facts hold only there); a length past the bound is the tainted fork `beBudgetExhaustedUnmodelled`, pruned where the path's
 ##   query shows no such length. `foldl` over a parameter seq no longer declines `lent/unlisted` (`nnkPragmaExpr`, the `a {.inject.}` of its body, is a listed node kind). Verdicts
 ##   change: those shapes, `sxUnknown` (`ceUnsupportedHof`, `feUnsupportedOp`) before. No key bytes change.
-const symexWalkerVersion* = "620"
+## - RFC-0016 PRC-53e (620->640): the unchecked discriminator write on cpp reaches a part with an `else` arm (its member is a value no explicit tag names) and a nested part (a nested arm field
+##   whose parent's member is not its discriminator's declines `feUncheckedDiscBytes`, `ancestorDiverged`); a
+##   hooked multi-variant of scalar fields with no `else` or nested part zeroes the written part (`effectiveDiscMode`); a `{.packed.}` object of one `case` part is no longer declined at the
+##   K3c type row (a plain packed object and a two-part one still are). Verdicts change: those shapes, `sxUnknown` before. No key bytes change.
+const symexWalkerVersion* = "640"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

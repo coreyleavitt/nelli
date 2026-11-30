@@ -4893,10 +4893,23 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
            ax.armFieldNames[tag].find(field) >= 0: wrote.add tag
       if wrote.len > 0:
         let dty = vty.mvAxes[ai].discTy
-        var act = discConst(dty, int64(wrote[0]))
+        # RFC-0016 PRC-53e: the `else` arm (key -1) has no tag of its own; its
+        # member is any value no explicit tag names (only `variantDiscEq`
+        # reads it back).
+        proc repr(t: int): int64 =
+          if t >= 0: return int64(t)
+          var r = 0'i64
+          while int(r) in ax.armFieldNames: inc r
+          r
+        var act = discConst(dty, repr(wrote[0]))
         for k in 1 ..< wrote.len:
-          let t = int64(wrote[k])
-          act = iteSV(variantDiscEq(ax.disc[], t), discConst(dty, t), act)
+          let t = repr(wrote[k])
+          var isT = variantDiscEq(ax.disc[], int64(wrote[k]))
+          if wrote[k] < 0:
+            isT = mkBool(true)
+            for ot in ax.armFieldNames.keys:
+              if ot >= 0: isT = isT and not variantDiscEq(ax.disc[], int64(ot))
+          act = iteSV(isT, discConst(dty, t), act)
         result.mvAxes[ai].active = activeOf(act)
     if found:
       # RFC-0016 PRC-NESTVAR-f (W-71f): an in-arm write is into the top

@@ -2308,13 +2308,26 @@ id = "INT-27b"
 table = "5.8b"
 title = "Under `--panics:on` a SUT that replaces `unhandledExceptionHook` while its replay runs displaces the replay's (`armReplayPanic`): its Defect ends the child with no hit written, so the claim stays `rsUnconfirmed` (sound, imprecise)"
 class = "precision"
-state = "open"
-note = "INT-27b (2026-11-30). Nim's panic path offers no other hook before it ends the process (`raiseExceptionAux` tests `nimPanics` before the raise hooks). A fix would re-arm the hook after each write the SUT makes to it, or read the escaping Defect from a patched toolchain's exit path"
+state = "closed"
+note = "closed at walker 640 (renumbered from 663 at landing), 2026-11-30. Native source read (Nim 2.2.10, excpt.nim): under `--panics:on` `raiseExceptionAux` calls `reportUnhandledError(e)` and then `rawQuit(1)`; `reportUnhandledError` calls `unhandledExceptionHook(e)` and then, whatever that hook was, `reportUnhandledErrorAux`, which hands `onUnhandledException` the report, which ends with `e.name` in brackets and a newline. The child now installs both (`armReplayPanic`): `replayPanicHook` classifies by the exception as before; `replayPanicReport` classifies by the report's last bracket (`unhandledReportName`, `replayReachedByName`) when the first was displaced, then runs the program's handler or Nim's default. Whichever classifies first disarms, so one Defect is judged once. A name reaches `tRaisedExn` exactly as `replayReached` does (by name) and the builtin Defect kinds only by their own name, not a subtype's (unconfirmed, the sound side). Rejected: an exit proc (`addExitProc`/`atexit` run on `rawQuit`, which is C `exit`, but they cannot tell a Defect from the SUT's own `quit(1)` or name it); `errorMessageWriter` (also a public var, and reached only when `onUnhandledException` is nil); writing first (the hit of a Defect target is the Defect; a label is already written as it is hit); re-arming after each SUT write (no hook observes the write). What stays open is INT-27c"
 home = "Wave 5 precision"
 source = "INT-27"
 cells = []
-pins = ["tsymex_0016_int27_panics"]
-evidence = "pinned: `INT-27b` suite of `tests/tsymex_0016_int27_panics.nim`"
+pins = ["tsymex_0016_int27b_hookswap", "tsymex_0016_int27_panics"]
+evidence = "`tests/tsymex_0016_int27b_hookswap.nim` (`--panics:on`, c and cpp): the hook cleared or replaced by the SUT's own, then the target `OverflowDefect`; an `AssertionDefect` target after the hook is cleared: each `rsUnconfirmed` -> `rsConfirmed` and `witnessUnsafe` (RED at 638: 3 of 3 failed), `pinCrashSelf` natively. Twins: a lossy witness that natively raises an `IndexDefect` whose message names `[OverflowDefect]` before the target stays unconfirmed; both observers displaced stays unconfirmed (INT-27c). `tsymex_0016_int27_panics` `lossyOwnHook` moved to `rsConfirmed`. The RED run at 638 is the unfixed baseline; a mutation run on the fixed tree was not done."
+
+[[row]]
+id = "INT-27c"
+table = "5.8b"
+title = "Under `--panics:on` a SUT that displaces both `unhandledExceptionHook` and `onUnhandledException` while its replay runs leaves no observer of its Defect before `rawQuit(1)`: the claim stays `rsUnconfirmed` (sound, imprecise)"
+class = "precision"
+state = "open"
+note = "INT-27c (2026-11-30), the remainder of INT-27b. Every observer on Nim 2.2.10's panic path is a public `var` a SUT can write (`unhandledExceptionHook`, `onUnhandledException`, `errorMessageWriter`), and `addExitProc`/`atexit` run on `rawQuit` but cannot tell a Defect from a `quit(1)`. A complete fix needs the patched toolchain: a panic observer the panic branch of `raiseExceptionAux` calls before `reportUnhandledError`, not reachable by name from user code"
+home = "Wave 5 precision"
+source = "INT-27b"
+cells = []
+pins = ["tsymex_0016_int27b_hookswap"]
+evidence = "pinned: `both observers displaced` in `tests/tsymex_0016_int27b_hookswap.nim` (`rsUnconfirmed`, walker 640)"
 
 [[row]]
 id = "INT-28"

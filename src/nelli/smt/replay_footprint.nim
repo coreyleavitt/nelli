@@ -110,7 +110,9 @@ func replayInScope*(target: SymexTarget): bool =
   ##     whose ending is its own: a label is reported as it is hit, and a
   ##     Defect is classified at its raise, where Nim calls the child's
   ##     `unhandledExceptionHook` before it ends the process
-  ##     (`armReplayPanic`). A child that ends before either is `roCrashed`.
+  ##     (`armReplayPanic`), or by the report Nim then hands
+  ##     `onUnhandledException` when the SUT displaced that hook (INT-27b). A
+  ##     child that ends before either is `roCrashed`.
   ##   * `stkRaisedExn` for `NilAccessDefect` -- never, for `stkNilAccess`'s
   ##     reason (RFC-0005 S8k). S10 replays an `sxRaised` candidate against
   ##     `tRaisedExn(<its type>)`, and the walker's only producer of that
@@ -151,10 +153,37 @@ func replayReached*(target: SymexTarget; hits: HashSet[string];
   of stkNilAccess:          false   ## out of scope; never executed
   of stkUndefined:          false   ## RFC-0016 K10a-target: never executed
 
+func unhandledReportName*(report: string): string =
+  ## RFC-0016 INT-27b. The exception's name in the report Nim hands
+  ## `onUnhandledException` (`reportUnhandledErrorAux`, excpt.nim 2.2.10),
+  ## which ends `" [" & e.name & "]\n"`; "" for one that does not (the
+  ## no-stack-trace buffer truncates a long message, dropping the tail). The
+  ## name is the last bracket: a type name holds no `" ["`, a message may.
+  if not report.endsWith("]\n"): return ""
+  let open = report.rfind(" [")
+  if open < 0: return ""
+  result = report[open + 2 ..< report.len - 2]
+
+func replayReachedByName*(target: SymexTarget; name: string): bool =
+  ## RFC-0016 INT-27b. `replayReached` for an escaping exception known only by
+  ## its name (`e.name`, the raise's type name). `stkRaisedExn` is matched by
+  ## that name already; the builtin Defect kinds, which `replayReached` tests
+  ## by subtype, are reached only by the Defect's own name, never a subtype's
+  ## (it cannot be told from the name), which leaves those unconfirmed.
+  if name.len == 0: return false
+  case target.kind
+  of stkAssertionViolation: name == "AssertionDefect"
+  of stkIndexError:         name == "IndexDefect"
+  of stkFieldDefect:        name == "FieldDefect"
+  of stkRaisedExn:
+    target.typeFilter.len == 0 or name == target.typeFilter
+  of stkLabel, stkNilAccess, stkUndefined: false
+
 var panicTarget: SymexTarget
 var panicArmed = false
 var panicHostHook: proc (e: ref Exception) {.nimcall, tags: [], gcsafe,
                                              raises: [].}
+var panicHostReport: proc (errorMsg: string) {.nimcall, gcsafe.}
 
 proc replayPanicHook(e: ref Exception) {.nimcall, tags: [], gcsafe,
                                          raises: [].} =
@@ -164,7 +193,8 @@ proc replayPanicHook(e: ref Exception) {.nimcall, tags: [], gcsafe,
   ## first, so the Defect escapes `fn` exactly as the walker models it (W1-c2,
   ## the S8cu crash channel). One that reaches the target is reported as
   ## reached (`sendReplayHit`), as a label is when it is hit. A hook the
-  ## program installed runs after it, as it would natively.
+  ## program installed runs after it, as it would natively. Classifying
+  ## disarms, so `replayPanicReport` does not classify the same Defect again.
   {.cast(gcsafe).}:
     if panicArmed:
       panicArmed = false
@@ -174,12 +204,37 @@ proc replayPanicHook(e: ref Exception) {.nimcall, tags: [], gcsafe,
       if reached: sendReplayHit()
     if panicHostHook != nil: panicHostHook(e)
 
+proc replayPanicReport(errorMsg: string) {.nimcall, gcsafe.} =
+  ## RFC-0016 INT-27b. The child's `onUnhandledException`. Nim's panic path
+  ## (`reportUnhandledError`) calls `unhandledExceptionHook` and then, whatever
+  ## that hook is, `onUnhandledException` with the report, before
+  ## `rawQuit(1)`. A SUT that wrote `unhandledExceptionHook` while it ran
+  ## displaced `replayPanicHook`, which then never classified the Defect (still
+  ## armed): it is classified here, by the name the report ends with. Then the
+  ## program's own handler runs, or Nim's default (`showErrorMessage`: the
+  ## `errorMessageWriter`, else stderr).
+  {.cast(gcsafe).}:
+    if panicArmed:
+      panicArmed = false
+      if replayReachedByName(panicTarget, unhandledReportName(errorMsg)):
+        sendReplayHit()
+    if panicHostReport != nil:
+      panicHostReport(errorMsg)
+    elif errorMessageWriter != nil:
+      errorMessageWriter(errorMsg)
+    else:
+      try:
+        stderr.write(errorMsg)
+        stderr.flushFile()
+      except Exception: discard
+
 proc armReplayPanic*(target: SymexTarget) =
   ## RFC-0016 INT-27. Called by the replay body inside the child once `fn`'s
   ## arguments are bound, so a Defect a conversion of the witness raises is
   ## not the SUT's. Under `--panics:on` a Defect cannot reach the replay frame
   ## (the process ends at its raise), so the frame's classification is done
-  ## by `replayPanicHook` instead. Elsewhere it does nothing: the frame
+  ## by `replayPanicHook` instead, or by `replayPanicReport` when the SUT
+  ## displaced that hook (INT-27b). Elsewhere it does nothing: the frame
   ## catches the Defect.
   when buildSemantics.panics:
     panicTarget = target
@@ -187,6 +242,9 @@ proc armReplayPanic*(target: SymexTarget) =
     if unhandledExceptionHook != replayPanicHook:
       panicHostHook = unhandledExceptionHook
       unhandledExceptionHook = replayPanicHook
+    if onUnhandledException != replayPanicReport:
+      panicHostReport = onUnhandledException
+      onUnhandledException = replayPanicReport
 
 proc disarmReplayPanic*() =
   ## RFC-0016 INT-27. `fn` has returned or raised into the frame: a Defect

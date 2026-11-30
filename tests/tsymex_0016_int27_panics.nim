@@ -47,7 +47,7 @@ proc lossyNil(p: ref I27Box): int =
 
 proc lossyOwnHook(p: ref I27Box) =
   ## INT-27b: the SUT replaces `unhandledExceptionHook` while it runs, so the
-  ## replay's is gone when the Defect is raised.
+  ## replay's is gone when the Defect is raised; the report still reaches it.
   if p != nil and p.n == high(int):
     unhandledExceptionHook = nil
     discard p.n + 1
@@ -158,13 +158,14 @@ suite "INT-27 twins: a replay that cannot observe the target stays unconfirmed":
     check reached.outcome == roConfirmed
     check reached.endsChild
 
-suite "INT-27b (open): a SUT that replaces the hook while it runs":
-  test "its Defect claim is not confirmed, and not trusted":
-    # The replay's hook is gone at the raise, so the child ends with no hit
-    # written (`roCrashed`): unconfirmed, the sound side.
+suite "INT-27b: a SUT that replaces the hook while it runs":
+  test "its Defect claim is confirmed from the report, and stays unsafe":
+    # The replay's `unhandledExceptionHook` is gone at the raise; Nim then
+    # hands the report to `onUnhandledException` (`replayPanicReport`), which
+    # classifies the Defect by its name (`tsymex_0016_int27b_hookswap`).
     let r = symexFind(lossyOwnHook, tRaisedExn("OverflowDefect"))
     checkpoint $r.status & " " & $r.soundness
     check r.status == sxRaised
-    check r.soundness.replay == rsUnconfirmed
+    check r.soundness.replay == rsConfirmed
     check r.soundness.witnessUnsafe
-    check not r.trusted()
+    check r.trusted()

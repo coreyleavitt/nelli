@@ -2508,6 +2508,7 @@ task test, "Run the test suite":
             "tsymex_0016_int28_child_reexec",
             "tsymex_0016_int27_panics",
             "tsymex_0016_int27_panics_reexec",
+            "tsymex_0016_int27b_hookswap",
             "tsymex_0016_int30_wire",
             "tsymex_0016_int31_keyholes",
             "tsymex_0016_int32_settle",

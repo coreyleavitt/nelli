@@ -3251,13 +3251,26 @@ aliases = ["HRV-78"]
 id = "HRV-85"
 table = "5.9"
 title = "The 0.9.0 known-gap list with no row: generic callees decline and generic ref objects (`Box[int]`) stay `sxUnknown`; `heNewFieldZeroUnsupported`; reassigning a declined construction; `maxSeqLen` and `seqQueryRLimit` `beSolverUndef`; `maxRecursiveValueDepth = 2` is a const; `feTableIterOrder`; a seq constructor past 2^20; the `unsafeNew` cases; `push` in a body; the setjmp nil dereference"
-state = "open"
-note = ""
+state = "closed"
+note = "closed on `wip/w5-hrv85` (walker 614, no walker change). Re-verified at head, c, one `symexFind` probe per item. Exact (the 0.9.0 declines are gone): a generic callee (inferred and explicit) and a generic ref object `Box[int]` (local and parameter), both `sxSat`/`sxUnsat`; `new` of a ref with a `HashSet` field and of an int-only ref; reassigning an object construction (a proc-field object, one holding a `seq[Table]`); a seq of 200 elements (a seq is not under `maxSeqLen`) and a string of 100; `for` over a `Table` (`feTableIterOrder` is a hint on a replay-gated trusted verdict, PRC-42f) and over an `OrderedTable`; `newSeq` under 2^20; `unsafeNew` at the pointee's size (S8cl); `{.push checks: off.}` in a routine body (`sxSat`, no `feUnsupportedStmtKind`). Kept declined by name, now HRV-85b: a `seq[Table]` field of a `new` ref, a string past `maxSeqLen` (budget), a seq constructor past 2^20, `unsafeNew` under the pointee's size. Recorded, no change: `maxRecursiveValueDepth = 2` is a const by design (pinned `== 2`); the setjmp nil dereference is `heNilDerefMayBeCaught`, scoped to a setjmp build and pinned in `tsymex_rfc0005_s8cu_nil_setjmp`."
 source = "E-reconcile.md HRV-85"
-home = "Wave 4 (W-48 harvest)"
-evidence = "Harvested by the research round (`docs/rfc/0016-research/E-reconcile.md`, 2.1 and 3.3); its line cites date from walker 272 and are re-verified when the row is worked, not here. HRV-85, 76."
-cells = ["errorkind:feTableIterOrder", "errorkind:heNewFieldZeroUnsupported", "errorkind:beSolverUndef"]
+evidence = "`tests/tsymex_0016_hrv85_knowngaps.nim`: `gen`, `genExp`, `boxLoc`, `newSet`, `newInt`, `reassignP`, `reassignS`, `seqLen`, `strOk`, `tabIter`, `ordFirst`, `seqSmall`, `unsafeOk`, `pushBody`, each `pinFind` natively on c and cpp with a refuting twin"
+moves = "the 0.9.0 known-gap items recorded exact; the budget and unmodelled-shape declines to HRV-85b"
+pins = ["tsymex_0016_hrv85_knowngaps"]
+cells = []
 aliases = ["HRV-76"]
+
+[[row]]
+id = "HRV-85b"
+table = "5.9"
+title = "Declines kept by name after HRV-85: a `seq[Table]` field of a `new` ref (`heNewFieldZeroUnsupported`), a string or seq witness past `maxSeqLen` and a string query past `seqQueryRLimit` (`beSolverUndef`, budgets), a seq constructor past 2^20 and `unsafeNew` under the pointee's size (`feUnsupportedOp`)"
+state = "open"
+note = "split from HRV-85 (walker 614). (1) `new` of a ref holding an object with a `seq[Table[..]]` field: no clean zero encoding (`seNestedSeqUnsupported` on the read), so `heNewFieldZeroUnsupported`; modelling needs nested seq-of-Table values. (2) `maxSeqLen` (128) and `seqQueryRLimit` are budgets: a longer string is not searched, and ceilings never go up. (3) A seq constructor or `unsafeNew` above 2^20 (`maxModelledInitialSize`): whether it raises `OutOfMemDefect` depends on the host; a budget. (4) `unsafeNew` under the pointee's size has no native-defined result. (5) A refutation that depends on the iteration order of a `Table` or `OrderedTable` (`ordFirstNo`: the first key of an `OrderedTable` is not 2) is `sxUnknown`: the model's order is free and only a replayed sat is trusted (`feTableIterOrder`)."
+evidence = "`tests/tsymex_0016_hrv85_knowngaps.nim` `pinDecline`: `newZeroSeqTab`, `strLong`, `seqBig`, `unsafeSmall`; `ordFirstNo` `sxUnknown`"
+source = "HRV-85"
+moves = "a nested seq-of-Table zero encoding; nothing for the budgets"
+pins = ["tsymex_0016_hrv85_knowngaps"]
+cells = ["errorkind:heNewFieldZeroUnsupported", "errorkind:beSolverUndef", "errorkind:feTableIterOrder"]
 
 [[row]]
 id = "HRV-86"

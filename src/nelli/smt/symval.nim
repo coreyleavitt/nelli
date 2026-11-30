@@ -441,6 +441,14 @@ type
                                  ## body shares its builder's cell for a capture
                                  ## the builder captured (Nim's env chain), not
                                  ## a cell of the body's frame.
+      closureChoice*: int
+                                 ## RFC-0016 HRV-79e: 0 for a closure. Else the
+                                 ## id of a guarded choice among the closures a
+                                 ## closure-returning closure's exits built
+                                 ## (`choiceClosure`): no site of its own; the
+                                 ## statement that received it forks once per
+                                 ## closure (`resolveClosureChoices`), and one
+                                 ## left unresolved declines where it is used.
     of svRef:
       ## Phase 15 Cluster R (R1, ADR-0010). A `Ref_T`-sorted symbolic ref
       ## constant. `refAst` is the uninterpreted-sort const (the abstract
@@ -514,6 +522,19 @@ proc nilClosure*(): SymVal =
 
 func isNilClosure*(v: SymVal): bool =
   v.kind == svClosure and v.closureSite == nilClosureSite
+
+const choiceClosureSite* = (siteHash: 0'i64, declOrder: -2)
+  ## RFC-0016 HRV-79e. The site of a guarded choice (`closureChoice`): no
+  ## lambda has it, so no body is found for it.
+
+proc choiceClosure*(id: int): SymVal =
+  ## RFC-0016 HRV-79e. The value standing for the guarded choice `id` until
+  ## the statement that received it forks on it.
+  SymVal(kind: svClosure, closureSite: choiceClosureSite, closureEnv: nil,
+         closureFrame: -1, closureChoice: id)
+
+func isChoiceClosure*(v: SymVal): bool =
+  v.kind == svClosure and v.closureChoice != 0
 
 proc plainEnglishSymValKind*(k: SVKind): string =
   ## Round-6 N12 follow-up. The runtime-layer sibling of
@@ -886,7 +907,8 @@ proc sameSymVal*(a, b: SymVal): bool =
   of svBitSet:      same(a.bsRaw, b.bsRaw)   ## RFC-0005 S8bq
   of svUninterpRef: same(a.uninterpAst, b.uninterpAst)
   of svClosure:
-    a.closureSite == b.closureSite and a.closureEnv != nil and
+    a.closureSite == b.closureSite and a.closureChoice == b.closureChoice and
+      a.closureEnv != nil and
       b.closureEnv != nil and sameSymVal(a.closureEnv[], b.closureEnv[])
   of svVariant:
     if a.vDisc == nil or b.vDisc == nil or

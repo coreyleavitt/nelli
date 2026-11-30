@@ -4350,3 +4350,35 @@ unsupported and broke N43-H0) and N43-H4, the ownership cell, is c-only. The
 other heap rows run on both backends. Not a replay-emitter bug: the replay
 would need to copy an atomic witness, which has no C++ spelling. Green on c and
 cpp.
+
+## 2026-11-30 -- HRV-79e: a closure callee over a `var`-returned capture, and a guarded choice among the closures a closure-returning closure's exits build (walker 643 to 666, placeholder); row HRV-79e closed, HRV-79f opened -- `wip/w5-hrv79e` (base 01d7d70e, walker 643)
+
+- Native first (Nim 2.2.10, c and cpp identical, throwaway probe, a in {-3, 0, 2, 7}). Take `h(f(), g)` with `h` a closure, `f` returning the captured `l`, and `g` a closure over `l`: `h` = `(inc x; k())` gives (a+1, a+1); `g` writing `l += 10` with `h` returning `x` gives a+10; `g` = `l = l*2` then `x += 1` gives 2a+1; `h` also capturing `l` by name gives a+1; `f` with a side effect (`inc l`) gives a+2. A closure-returning closure whose exits build different lambdas yields the one its taken exit built, `o()()` included; with a per-application local, each application gets its own env.
+- Before (643, c): every (a) shape is `sxUnknown`. Two causes: the S8bh touch overlap (`ceCaptureByRefUnmodelled`, "can also be reached"), and, underneath it, any closure taking a closure as a parameter, which declined `ceUnsupportedHof` ("no lambda the walker built") at construction because `paramSorts` allocated a Z3 sort for the proc-valued parameter. Every (b) shape is `ceUnsupportedHof` ("different closures").
+- Design (a):
+  - `closureCallIR` (dsl_parser): a `var` formal's actual that is a `var`-returning call (`isUserVarCall`/`isVarProcValueCall`) is resolved to the location it names (`resolveVarCall`), as `resolveVarActuals` does for a direct call. If an earlier actual runs, the call declines `feEvalOrderUnmodelled`.
+  - `capCellVarActuals` + `applyClosureGround(cellVars)` (runtime): a `var` actual that the calling frame keeps in a capture's env cell, used once, and not held by the closure itself, binds the closure's formal to that cell for the descent (`w.frame.capCells`). It skips the by-name write-back (`boundOuts`), carries written cells back through `cellLocalOf`, and drops the actual from the S8bh touch unless the lambda's `outer` names it.
+  - `paramSorts` (runtime_closures): a proc-valued parameter contributes no domain sort. The decl is applied to nothing; only its range is read, as HRV-09c found for captured closures.
+- Design (b):
+  - A closure-returning closure whose value exits built more than one distinct closure, all built and certain, returns `choiceClosure(id)` (`svClosure.closureChoice`, symval). Its arms are pending in `pendingClosureChoices`: one per distinct closure (`sameClosureCells`), guarded by the OR over its exits of `pc & defectSurvivorPc`.
+  - The receiving statement forks once per arm at its end: `leaveStmt`, and `evalReturnSynced` for a `return`, call `settleClosureChoices`, which replaces the choice in the env (also inside closure envs and tuples). A follow walk drops arms that are `concretelyInfeasible`.
+  - A choice used before the statement ends declines `ceUnsupportedHof` and havocs effects as an unknown callee does. That covers a closure call through it (new `closureDegrade` site), a HOF over it (`degradeAlloc`), `==`/`!=` (`closureChoiceCmpDecline`), and `applyClosureGround` meeting one (defensive site).
+- After (666, `pinFind`, each shape with an `sxUnsat` twin): `tests/tsymex_0016_hrv79e_closure.nim`, 16 tests.
+  - c1 to c6: formal writes and the closure reads; the closure writes and the formal reads; both write in order; the variable itself; a branch in the callee; a closure taking a closure.
+  - d1 to d6: two lambdas; lambdas writing the shared cell; an outer-body local per arm; three exits; two applications; `o()()`.
+  - Declined by name: e1 (callee also captures by name, `ceCaptureByRefUnmodelled`), e2 (`h(o())`, `ceUnsupportedHof` "chosen among"), e3 (tuple exits, `ceUnsupportedHof` "different closures").
+  - `tsymex_0016_hrv79c_capture` e1 and e3 moved from decline pins to exact (twins e1d, e3d).
+  - `tsymex_rfc0005_s7_closure` `degradeSites` goes from 24 to 26 (the two new `closureDegrade` sites).
+  - Walker 666: floor pin in the new file, CR2 exact pin updated, registered in `nelli.nimble`.
+- Remainder, HRV-79f: e1, e2 and e3 above. Also measured but not pinned: `h(m, g)` with `h` a closure calling the proc value `k` and `m` an uncaptured local declines `ceCaptureByRefUnmodelled`; the S8bh touch counts any called proc value as reaching every actual.
+- Mutation check: not run (the slice stopped at its context line). Suggested:
+  - Drop the `cellVars` binding in `applyClosureGround`: expect c1 to c5 to fail or decline.
+  - Return `cloVals[0]`'s decline instead of `choiceClosure` in the cloRet collection: expect d1 to d6 to decline.
+  - Restore `paramSorts` allocating closure params: expect c1 to c6 to decline.
+- Tests run, green, c: `tsymex_0016_hrv79e_closure` 16/16, `tsymex_0016_hrv79c_capture` 18/18, `tsymex_rfc0005_s7_closure` 37/37, `tsymex_phase15_CR2_cachekey` 12/12, `tsymex_0016_hrv79d_capture` 19/19, `tsymex_0016_hrv79b_envcell` 17/17, `tsymex_0016_hrv79_varcapture` 7/7, `tsymex_0016_prc_call7` 5/5, `tsymex_0016_prc_call8` 7/7, `tsymex_0016_prc52g_capvar` 9/9, `tsymex_rfc0005_s8bh_remainder_c` 5/5, `tsymex_rfc0005_s8ax_remainder_e` 4/4, `tsymex_0016_d4_errorkind` 4/4, `tsymex_0016_universe` 113/113 (after the render), `tsymex_0016_r2b_blocksync` 26/26, `tsymex_rfc0005_s9_vetoes` 21/21, `tsymex_0016_hrv09_hof` 7/7, `tsymex_0016_hrv09b_hof` 6/6, `tsymex_0016_hrv09c_hofbig` 11/11, `tsymex_phase15_C4_hof` 5/5, `tsymex_rfc0005_s8an_remainder_b` 6/6, `tsymex_rfc0005_s8an_remainder_d` 6/6.
+- Tests run, green, cpp: `tsymex_0016_hrv79e_closure` 16/16, `tsymex_0016_hrv79c_capture` 18/18, `tsymex_rfc0005_s7_closure` 37/37, `tsymex_phase15_CR2_cachekey` 12/12, `tsymex_0016_hrv79d_capture` 19/19, `tsymex_0016_hrv79b_envcell` 17/17, `tsymex_0016_hrv79_varcapture` 7/7, `tsymex_0016_prc_call7` 1/1 (its proc-value suites are c only).
+- Not run, c (the list stopped at the context line): `tsymex_rfc0005_s8as_remainder_b`, `s8cn_lent_b`, `s1_lattice`, `b9_integration_b`, `s8z_remainder_b`, `s8be_remainder_b`, `tsymex_0016_hrv07b_procarr`, `tsymex_r6_n27_hof_placeholder`. Not run, cpp: everything above past `prc_call7` except the four listed; `prc52g_capvar` does not compile natively on cpp (known).
+- Traps:
+  - `closureChoice != 0` makes `sameClosureCells` false, so two choices never merge.
+  - The pending list is a threadvar truncated by statement mark. A statement that never reaches `leaveStmt` (an exception escape) leaves its entries, which the next settle of an enclosing statement takes; such a path holds no choice value, so it is kept unforked.
+  - The probe runner used `symexFind`, not `pinFind`. Every verdict cited here is from the `pinFind` suites.

@@ -3391,13 +3391,25 @@ pins = ["tsymex_0016_hrv79d_capture", "tsymex_0016_hrv79c_capture"]
 id = "HRV-79e"
 table = "5.9"
 title = "A closure callee over a `var`-returned capture (`h(f(), g)`, `h` a closure), and a closure-returning closure whose exits return different closures, still decline"
+state = "closed"
+note = "closed at walker 666 (placeholder; renumber at landing). Native first (Nim 2.2.10, c and cpp, identical): `h(f(), g)` with `h` a closure, `f` returning the captured `l`, `g` a closure over `l`: the formal IS the cell (`h` incrementing it is seen by `g`, `g` writing is seen through it, both writes land in order); a closure-returning closure whose exits build different lambdas yields the one its taken exit built (`o()()` too). (a) A `var` formal's actual that is a `var`-returning call through a proc value names its location (`closureCallIR`, as `resolveVarActuals` for a direct call; an earlier actual that runs declines `feEvalOrderUnmodelled`); a `var` actual the calling frame keeps in a capture's env cell binds the closure's formal to that cell for the descent (`capCellVarActuals`, `applyClosureGround` `cellVars`), so the S8bh touch overlap no longer fires for it and the write-back flows through the cell. Underneath it: a closure taking a closure as a parameter declined `ceUnsupportedHof` at construction (its funcSym domain allocated a sort for the proc-valued parameter); such a parameter now contributes no domain sort (`paramSorts`). (b) A closure-returning closure whose value exits build different closures returns a guarded choice (`svClosure.closureChoice`): one arm per distinct closure, each guarded by the disjunction of its exits' path conditions (and defect-survivor facts). The statement that receives it forks once per arm at its end (`leaveStmt`, `evalReturnSynced`: `settleClosureChoices`), a follow walk keeping only the arms the concrete run can be on. A choice used before that (called, passed to a HOF, compared) declines `ceUnsupportedHof` with its effects havocked."
+home = "W5"
+source = "HRV-79d"
+evidence = "`tests/tsymex_0016_hrv79e_closure.nim` (c and cpp): `pinFind` against the compiled run, each shape with an `sxUnsat` twin: the closure callee writing the formal, the closure writing, both in order, the variable itself, a branch in the callee, a closure taking a closure; two lambdas over one capture, lambdas writing the shared cell, an outer-body local per arm, three exits, two applications, `o()()`. Moved from decline pins to exact: `tsymex_0016_hrv79c_capture` e1 and e3 (with twins). Remainder in HRV-79f."
+moves = "closure-valued parameters, var-returning actual through a proc value, guarded closure choice"
+pins = ["tsymex_0016_hrv79e_closure", "tsymex_0016_hrv79c_capture", "tsymex_rfc0005_s7_closure"]
+
+[[row]]
+id = "HRV-79f"
+table = "5.9"
+title = "A closure callee that also captures its `var` actual by name, a closure choice used within the statement that made it, a tuple holding different closures, and a closure callee calling a proc value over an uncaptured `var` actual, still decline"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-79d"
-evidence = "`tests/tsymex_0016_hrv79c_capture.nim` (HRV-79e suite), measured at walker 642: `h(f(), g)` with `h` itself a closure declines `ceCaptureByRefUnmodelled` (the S8bh touch overlap, `can also be reached`, plus `f()` not a write-back location); a closure-returning closure whose value exits build different lambdas declines `ceUnsupportedHof` (no value merges two closures). Not attempted in HRV-79d (context budget spent on the soundness fix). A closure stored into a container and called through it, or passed to an unknown callee, has no value in the walk."
-cells = ["errorkind:ceCaptureByRefUnmodelled"]
-pins = ["tsymex_0016_hrv79c_capture"]
+source = "HRV-79e"
+evidence = "`tests/tsymex_0016_hrv79e_closure.nim` (declined suite), measured at walker 666 on c and cpp: `h(f())` with `h` capturing `l` by name as well declines `ceCaptureByRefUnmodelled` (`can also be reached`: the callee's frame would keep two names in one cell, which the per-statement cell reconcile keys by cell); `h(o())` with `o()` a choice declines `ceUnsupportedHof` (`chosen among`: the choice settles only at the end of the statement that received it); a closure-returning closure whose exits return tuples holding different closures declines `ceUnsupportedHof` (`different closures`: the choice is made for a bare closure only). Measured with a throwaway runner, not pinned: `h(m, g)` with `h` a closure calling the proc value `k`, `m` a local no closure captures, declines `ceCaptureByRefUnmodelled` (`can also be reached`: the S8bh touch treats any proc value the body calls as reaching every actual)."
+cells = ["errorkind:ceCaptureByRefUnmodelled", "errorkind:ceUnsupportedHof"]
+pins = ["tsymex_0016_hrv79e_closure"]
 
 [[row]]
 id = "HRV-81"

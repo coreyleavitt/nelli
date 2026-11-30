@@ -65,7 +65,14 @@ proc paramSorts(params: seq[IRParam]; reps: var seq[SymVal]): seq[RawZ3Sort] =
   ## sorts of a Table placeholder, say) is freed with the representative, so
   ## each one is appended to `reps`, which the caller keeps until the
   ## `Z3_mk_func_decl` built over the sorts holds them.
+  ##
+  ## RFC-0016 HRV-79e: a proc-valued parameter has no Z3 sort (a Nim-side
+  ## record, as a captured closure value has none, HRV-09c), and the decl is
+  ## applied to nothing (its range sort alone is read), so it contributes no
+  ## domain sort. Allocating one declined `ceUnsupportedHof` at every
+  ## closure that takes a closure, before the body was ever reached.
   for p in params:
+    if holdsClosureTy(p.ty): continue
     var scratchPC: seq[Z3Bool]
     reps.add allocateSym(p.ty, "__closureParamSort." & p.name, scratchPC,
                                       false, @[])

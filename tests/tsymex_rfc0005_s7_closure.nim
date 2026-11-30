@@ -587,8 +587,11 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## RFC-0016 HRV-09 adds `applyClosureGuarded`'s by-reference write site;
     ## HRV-09b its heap-epoch havoc site (not guardable per element).
     ## RFC-0016 HRV-79c adds the closure-returning closure whose value exits
-    ## return different closures (`ceUnsupportedHof`).
-    check degradeSites == 24
+    ## return different closures (`ceUnsupportedHof`). RFC-0016 HRV-79e
+    ## makes that value a guarded choice and adds its two sites: a call
+    ## through a choice before the receiving statement forked on it, and
+    ## `applyClosureGround` met by one (both `ceUnsupportedHof`).
+    check degradeSites == 26
 
   test "every closure-sink site's kind is a classified S7 kind, never a ⊤ default":
     for f in runtimeFiles():

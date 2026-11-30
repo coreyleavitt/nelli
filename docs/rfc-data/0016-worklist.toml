@@ -937,14 +937,27 @@ pins = ["tsymex_0016_prc42f_containers"]
 id = "PRC-42g"
 table = "5.2b"
 title = "the remainder of PRC-42f: `get(o)` of a `var` Option of a ref, OrderedTable insertion order, CountTable `sort`, `Option[proc]`, parameter-table walks, `hash`, `mitems`"
-state = "open"
-note = "open: split from PRC-42f. (1) OrderedTable insertion order (a key sequence beside the map; `feTableIterOrder` today, replay-gated). (2) CountTable `sort` (`feUnadmitted`: a sorted table's slots are rearranged and `hasKey` no longer finds a key). (3) `Option[proc]`/closure (cell `options.Option/pointerT`). (4) A refuting verdict over a PARAMETER table walked by `==`, `largest`, `smallest` or `merge` (the key loop meets the unwind bound; `largest` and `merge` over a parameter are not pinned, the free-size loop is slow). (5) `largest`/`smallest` with a tie or a negative count, `$` of a CountTable of two or more entries (slot order). (6) A Deque `hash`, `mitems`."
+state = "closed"
+note = "closed on `wip/w5-prc42g` (walker 618). Re-verified at 617 with one `symexFind` probe per item on c: (1) OrderedTable insertion order `sxUnknown`/replay-gated (`feTableIterOrder`); (2) CountTable `sort` `sxUnknown` (`feUnadmitted`); (3) `Option[proc]` `sxUnknown` (`feUnsupportedExprKind`); (4) `==` over parameter tables `sxUnknown` (`feTableIterOrder` with the key loop at the unwind bound), `largest` and `merge` over a parameter `sxSat` replay-confirmed with no refuting side; (5) a tie or a negative count at `largest`, `$` of two entries `sxUnknown`; (6) Deque `hash` `sxUnknown`, Deque `mitems` `sxUnknown` (`feUnsupportedStmtKind`, `parseMutIter`: `deques.mitems` yields `deq.data[...]`, not a `yield c[k]`). Built: Deque `mitems` (`dequeYieldedElement`: the yielded ring-buffer slot is read as position `c` of the seq the Deque is, and the loop is `parseMutIter`'s: the element is the location, a write through it is a write to the deque, a length changed by the end of an iteration is the `assert`). Kept declined by name and opened as PRC-42h, each pinned `sxUnknown` and never trusted: OrderedTable insertion order (a key sequence beside the map touches `tabDataRaw`, `tabPresentRaw` and `tabSize` at every construction site: the stores, `del`, the path join, the snapshot, the parameter witness; not a bounded slice), `sort`, `Option[proc]`, a refuting verdict over parameter tables (a closed form needs a quantifier over the keys, and a deleted CountTable key leaves stale data, so array equality is not the table's), a tie or a negative count and a `$` of two or more entries (the slot order is the hash order), `hash` (a hash value), `get` of a `var` Option of a ref."
 home = "W5"
 source = "PRC-42f"
-evidence = "probed at walker 610: `tsymex_0016_prc42f_containers` pins `x1` (a tie), `x2`/`x3` (a negative count at `largest`, no positive at `smallest`), `x4` (`sort`), `x5` (`Option[proc]`), `x6` (`$` of two entries), `x7` (`merge(t, t)`), `x8` (insertion order, replay-gated) and `e4d` (`==` of parameter tables, refuting side) as `sxUnknown` or replay-gated; `tsymex_0016_prc42d_containers` pins `hash`"
+evidence = "probed at walker 617: `tsymex_0016_prc42g_containers` pins `m1`..`m8` (Deque `mitems`, each with a refuting twin, a wrapped ring, a parameter copy, string elements, the length-change assert) `sxUnknown` at 617 and exact at 635, and `x1`..`x9`, `h1` as `sxUnknown` or replay-gated"
+moves = "Deque mitems"
+cells = ["stdlib:deques.Deque"]
+pins = ["tsymex_0016_prc42g_containers"]
+
+[[row]]
+id = "PRC-42h"
+table = "5.2b"
+title = "the remainder of PRC-42g: OrderedTable insertion order, CountTable `sort`, `Option[proc]`, a refuting verdict over parameter tables walked by `==`, `largest`/`smallest` with a tie or a negative count, `$` of a CountTable of two or more entries, a Deque `hash`, `get` of a `var` Option of a ref"
+state = "open"
+note = "open: split from PRC-42g. Each is declined by name and pinned `sxUnknown` in `tsymex_0016_prc42g_containers` (and `get` in `tsymex_0016_prc42f_containers`). (1) OrderedTable insertion order: a key sequence or per-key stamp beside the map, at every `svTable` construction site (`tabDataRaw`/`tabPresentRaw`/`tabSize`: `[]=`, `del`, join, snapshot, parameter witness, equality); `del` removes from the order and a re-insert of a present key keeps its place. (2) CountTable `sort` (a sorted table's slots are rearranged, `hasKey` no longer finds a key). (3) `Option[proc]` / closure (cell `options.Option/pointerT`). (4) `==` over PARAMETER tables, refuting side. (5) `largest`/`smallest` tie or negative count, `$` of two or more entries: the slot order is the hash order. (6) Deque `hash`."
+home = "W5"
+source = "PRC-42g"
+evidence = "probed at walker 617 and 618: `tsymex_0016_prc42g_containers` pins `x1` (a tie), `x2`/`x3` (a negative count at `largest`, no positive at `smallest`), `x4` (`sort`), `x5` (`Option[proc]`), `x6` (`$` of two entries), `x7` (`merge(t, t)`), `x8` (insertion order, replay-gated), `x9` (`==` of parameter tables, refuting side) and `h1` (Deque `hash`) as `sxUnknown` or replay-gated"
 moves = "ordered iteration, CountTable sort, Option of a proc, parameter-table walks"
 cells = ["stdlib:options.Option/pointerT"]
-pins = ["tsymex_0016_prc42f_containers", "tsymex_0016_prc42d_containers"]
+pins = ["tsymex_0016_prc42g_containers", "tsymex_0016_prc42f_containers", "tsymex_0016_prc42d_containers"]
 
 [[row]]
 id = "PRC-10"

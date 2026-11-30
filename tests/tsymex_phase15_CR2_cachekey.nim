@@ -1776,7 +1776,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-24 (621->622, renumbered from 641 at landing): an unprovable node bans the int params it
     ## depends on under unchecked arithmetic; a string length has an interval.
     ## No key bytes change.
-    check symexWalkerVersion == "622"
+    ## RFC-0016 PRC-41 part 2 (622->644): float64 `mod` is exact by a bit-level
+    ## restoring division (`fmodBits`, both widths); `frexp(x, exponent)` writes
+    ## its `var` actual. No key bytes change.
+    check symexWalkerVersion == "644"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

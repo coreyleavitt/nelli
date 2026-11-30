@@ -2514,7 +2514,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-24 (621->622, renumbered from 641 at landing): under unchecked arithmetic an unprovable add/sub/mul/neg bans the int params it depends on (traced through the locals it reads), not every int param, so a provably safe sibling
 ##   promotes; a node the trace cannot follow keeps the whole-program ban. A string length carries the interval `[0, high(int)]`, so `s.len - a` is provable. Verdicts change: promotion (`r.abstractions`) in
 ##   `-d:danger` and `--overflowChecks:off` builds; the bit-vector and the Int answer the same. No key bytes change.
-const symexWalkerVersion* = "622"
+## - RFC-0016 PRC-41 part 2 (622->644): float64 `mod` (C `fmod`) is exact by a bit-level restoring division of the aligned significands (`fmodBits`, the model float32 now takes too; `fp.rem`,
+##   which did not terminate over the 11-bit exponent, is gone), and `frexp(x, exponent)` writes its `var` actual through the write-back arms and returns the fraction. The
+##   `math.mod/float64` facet cell is gone (one row, both widths); `math.frexp/exponent` is a modelled row. The transcendentals stay declined by name (PRC-41b). Verdicts
+##   change: float64 `mod` and the `var` `frexp`, `sxUnknown` before. No key bytes change.
+const symexWalkerVersion* = "644"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

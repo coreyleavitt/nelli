@@ -10655,14 +10655,13 @@ proc parseDivmod(n: NimNode; proof: Admit[StdlibBody];
     let r = withSite(mkBinop(bMod, x, y), srcSite(n))
     result = mkTupleLit(@[q, r], tupTy)
 
-proc parseFrexp(n: NimNode; proof: Admit[StdlibBody];
-                preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
-  ## RFC-0016 PRC-41. `frexp(x)` (math.nim:977), C `frexp`, as the tuple
-  ## `(frac, exp)`: the two halves are the lowering's `frexpFrac` and
-  ## `frexpExp` of one binding of `x`. C leaves the exponent of an infinity
-  ## or a NaN unspecified (glibc, musl and the UCRT give 0), so a non-finite
-  ## `x` is declined path-locally (`x - x == 0.0` is the finite test).
-  let tupTy = classifyType(n).ty
+proc frexpParts(n: NimNode; proof: Admit[StdlibBody];
+                preamble: var seq[IRStmt]; ctx: ParseCtx): (IRExpr, IRExpr) =
+  ## RFC-0016 PRC-41. C `frexp` of `n[1]` as its two halves, the lowering's
+  ## `frexpFrac` and `frexpExp` of one binding of `x`. C leaves the exponent
+  ## of an infinity or a NaN unspecified (glibc, musl and the UCRT give 0),
+  ## so a non-finite `x` is declined path-locally (`x - x == 0.0` is the
+  ## finite test).
   let xty = classifyType(n[1]).ty
   let xn = freshSynth(ctx, "frexpX")
   preamble.add mkLet(xn, xty, parseExpr(n[1], preamble, ctx))
@@ -10675,8 +10674,17 @@ proc parseFrexp(n: NimNode; proof: Admit[StdlibBody];
       siteMsg(n, cell & ": the exponent of an infinity or a NaN is " &
               "unspecified by C (feUnsupportedOp)"),
       cell & ": a non-finite operand (feUnsupportedOp)"))])
-  mkTupleLit(@[mkMathCall(proof, "frexpFrac", @[x]),
-               mkMathCall(proof, "frexpExp", @[x])], tupTy)
+  (mkMathCall(proof, "frexpFrac", @[x]), mkMathCall(proof, "frexpExp", @[x]))
+
+proc parseFrexp(n: NimNode; proof: Admit[StdlibBody];
+                preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-41. `frexp(x)` (math.nim:977) as the tuple `(frac, exp)`.
+  let (frac, exp) = frexpParts(n, proof, preamble, ctx)
+  mkTupleLit(@[frac, exp], classifyType(n).ty)
+
+proc parseFrexpVar(n: NimNode; proof: Admit[StdlibBody];
+                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr
+  ## RFC-0016 PRC-41 part 2 fwd decl: defined after `writeBack`.
 
 proc parseRoundPlaces(n: NimNode; proof: Admit[StdlibBody];
                       preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
@@ -20110,20 +20118,17 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           if cn in ["toInt", "toBiggestInt"] and n.len == 2 and
              isStdlibDecl(calleeSym) and admitFloatCall(cn, 1).admitted:
             return parseToIntCall(n, calleeSym, preamble, ctx)
-          # RFC-0016 PRC-41: the two compositions whose call is a tuple or
-          # carries a range guard are built from their parts, behind the row.
-          if cn == "mod" and n.len == 3 and isStdMathProc(calleeSym) and
-             firstCls.ty.kind == itFloat64:
-            let why = facetNote("math.mod/float64")
-            preamble.add ctx.declineAtSite(feUnsupportedOp,
-              "math.mod is not modeled by the symex engine -- " & why, why)
-            let dummy = zeroValueForType(classifyType(n).ty)
-            return (if dummy != nil: dummy else: mkIntLit(0))
+          # RFC-0016 PRC-41: the compositions whose call is a tuple, writes a
+          # `var` actual or carries a range guard are built from their parts,
+          # behind the row.
           if isStdMathProc(calleeSym) and
-             ((cn == "frexp" and n.len == 2) or (cn == "round" and n.len == 3)):
+             ((cn == "frexp" and n.len in [2, 3]) or
+              (cn == "round" and n.len == 3)):
             let adm = admitFloatCall(cn, n.len - 1)
             if adm.admitted:
-              return (if cn == "frexp": parseFrexp(n, adm, preamble, ctx)
+              return (if cn == "frexp" and n.len == 2:
+                        parseFrexp(n, adm, preamble, ctx)
+                      elif cn == "frexp": parseFrexpVar(n, adm, preamble, ctx)
                       else: parseRoundPlaces(n, adm, preamble, ctx))
           if cn in mathFpModeledOps or cn in mathFpDeferredOps or
              isStdMathProc(calleeSym):
@@ -26667,6 +26672,30 @@ proc hoistedLvalue(lv: NimNode; preamble: var seq[IRStmt];
   ## the address once. The read and the write-back then reach the element
   ## through the one bound value. `lv` itself when no index calls.
   hoistIndexOf(resolvedLvalue(lv, preamble, ctx), preamble, ctx)
+
+proc parseFrexpVar(n: NimNode; proof: Admit[StdlibBody];
+                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-41 part 2. `frexp(x, exponent)` (math.nim:1018), whose
+  ## body is `(result, exponent) = frexp(x)`: the tuple form's halves
+  ## (`frexpParts`, under the `math.frexp` row), the exponent written back
+  ## through the `var` actual's lvalue as `swap`'s operands are (a call in
+  ## an index evaluated once, a `var`-returning call resolved), the fraction
+  ## returned. An actual outside the write-back's lvalue shapes declines by
+  ## name. `proof` is the facet row, `math.frexp/exponent`.
+  doAssert proof.admitted and proof.cell.key == "math.frexp/exponent"
+  let cell = "stdlib:math.frexp/exponent"
+  let lv = resolvedLvalue(n[2], preamble, ctx)
+  let target = pureLvalueTarget(hoistIndexOf(lv, preamble, ctx))
+  let tupleRow = admitFloatCall("frexp", 1)
+  if target == nil or not tupleRow.admitted:
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, cell & ": `" & n[2].repr & "` is not a location the " &
+              "write-back models (feUnsupportedOp)"),
+      cell & ": the exponent actual is not a modelled lvalue (feUnsupportedOp)")
+    return mkFloatLit(0.0, if classifyType(n).ty.kind == itFloat32: 32 else: 64)
+  let (frac, exp) = frexpParts(n, tupleRow, preamble, ctx)
+  preamble.add writeBack(target, exp, preamble, ctx)
+  frac
 
 proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
                        ctx: ParseCtx): IRStmt =

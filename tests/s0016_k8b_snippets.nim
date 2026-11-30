@@ -249,6 +249,8 @@ const stdlibSnippets = @[
   sn("math.floorDiv", "floorDiv(t, 3)"),
   sn("math.floorMod", "floorMod(t, 3)"),
   sn("math.frexp", "frexp(float(t)).exp"),
+  sn("math.frexp/exponent", "int(frexp(float(t), V_e) * 4.0) + V_e",
+     "var V_e = 0"),
   sn("math.isNaN", "ord(isNaN(float(t)))"),
   sn("math.isPowerOfTwo", "ord(isPowerOfTwo(t))"),
   sn("math.max", "int(max(float(t), float(u)))"),

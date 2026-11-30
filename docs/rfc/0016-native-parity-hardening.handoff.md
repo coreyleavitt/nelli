@@ -4333,3 +4333,20 @@ W-36c is closed in the walker; (1) `formatFloat` and (2) `sort` over a symbolic 
 - Ran (c only): `tsymex_0016_hrv09_hof` 7/7 after the pin moves (the two moved suites were the only reds, both `sxSat` where `sxUnknown` was pinned); `tsymex_0016_hrv09c_hofbig` and `tsymex_0016_hrv09b_hof` green at the commit's source (the last run of each is `scratchpad/hrv09c-b17-hofbig-c.log`/`hrv09c-b16-hrv09b-c.log` of the session's scratchpad; the run before it was green except the three `+ c` shapes, which the pins now state).
 - Not run (the slice stopped at the context line): cpp of every suite; `tsymex_phase15_CR2_cachekey`, `tsymex_0016_universe`, `tsymex_rfc0005_s7_closure`, `tsymex_a6_symlen_hof`, `tsymex_phase15_C4_hof`; the mutation check (the guards to break: the `closureDescentSerial == serial0 + 1` conjunct -- `g1s` then reads a nested result at the free index; the length equality `mkSeqSV(seqSV.seqLen, ...)`; the `cnt <= len` axiom -- `f4r` goes `beSolverUndef`); `scripts/check-worklist.sh write` (the TOML rows were edited by hand; run it first).
 - Traps. A refuting twin over a FREE length with `filter` needs the `cnt <= len` axiom or a path bound: an inductive property beyond it is `sxUnknown` `beSolverUndef`, not `sxUnsat`. A sat twin over a free length (`xs.len > 20`) replays a 21-element witness: keep it under `maxSeqLen` (128). `defineRecFun` names must be fresh per occurrence (`freshDegradeName`): a second `Z3_add_rec_def` on one decl is a Z3 error. A `Z3_substitute` result and a lambda are wrapped at once (CRH-07). The symbolic descent runs BEFORE the unroll on every unrolled shape, so an impure body costs one extra descent (budget counters move by one).
+
+## 2026-11-30 -- r6_n43_parity cpp: Atomic[bool] heap field cannot be a native witness on cpp
+
+`tests/tsymex_r6_n43_parity.nim` did not compile on cpp: `N43BadHeap.ownBad:
+Atomic[bool]` is a `std::atomic`, which C++ neither copies nor assigns, and
+`pinFind`'s generated domain for the heap object (`boundaryOf` -> `objectDomain`
+-> `domPut`, plus the SUT's own `n43OwnSink = p.next.ownBad`) copies it. The
+field predates HRV-81d (7da83820 only swapped `setBad`'s element type), and
+`tests/s8cu_helpers.nim` was not changed; whether the row ever built on cpp
+before was not bisected. A helper-side `Atomic` branch was tried and fails
+further out (the containing object and every domain copy are deleted too), so
+the fix is in the test: on cpp `N43BadHeap` has no `ownBad` (a type-level
+`when`, since a `when` inside the object made the walker see the type as
+unsupported and broke N43-H0) and N43-H4, the ownership cell, is c-only. The
+other heap rows run on both backends. Not a replay-emitter bug: the replay
+would need to copy an atomic witness, which has no C++ spelling. Green on c and
+cpp.

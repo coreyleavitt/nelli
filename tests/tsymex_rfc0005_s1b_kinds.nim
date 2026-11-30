@@ -68,10 +68,13 @@ proc s1bSolverUndefRaise(a, b, c, d: int) =
 # it), an array element's (S8u, S8z), a single-level seq element's (S8am)
 # and a nested seq element's (`qq[0][b and 1] += b`), which RFC-0016 S8cp-r
 # (walker 400) models: that run is a native-confirmed sxSat with no decline.
-# It is now a discriminator written through a ref under
-# `{.cast(uncheckedAssign).}` (`parseAsgn`'s marker; PRC-37 owns modelling
-# it), the Class-B exhibit `tsymex_rfc0005_s8_scope.nim` and
-# `tsymex_rfc0005_s3_monotonicity.nim` use.
+# It was a discriminator written through a ref under
+# `{.cast(uncheckedAssign).}`, which RFC-0016 PRC-53 (walker 592; 2672cc49,
+# walker 609, through a ref) models: native-true, no decline (pinned below,
+# `s1bFormerFieldAug`). It is now a destructured `var` view of a tuple
+# component, `for (a, b) in mitems(st)` (declined by name,
+# `tsymex_0016_int75_fortuple.nim`), the exhibit `tsymex_rfc0005_s8_scope.nim`
+# and `tsymex_rfc0005_s3_monotonicity.nim` use.
 type S1bPoint = object
   x, y: int
 type
@@ -81,12 +84,20 @@ type
     of false: b: int
   S1bDiscRef = ref S1bDisc
 
+var s1bSink: int
+
 proc s1bFieldAug(p: S1bPoint, b: int) =
-  let q = S1bDiscRef(k: true, a: p.x)
-  {.cast(uncheckedAssign).}:
-    q.k = false    # a discriminator written through a ref -- always declines
+  var st = @[(p.x, 2), (3, 4)]
+  for (a, c) in mitems(st): s1bSink = a + c   # a tuple-component var view -- declines
   if b > 0:
     symexTarget("s1b_fieldaug")
+
+proc s1bFormerFieldAug(p: S1bPoint, b: int) =
+  let q = S1bDiscRef(k: true, a: p.x)
+  {.cast(uncheckedAssign).}:
+    q.k = false    # modelled since PRC-53: a tag write that reads no arm
+  if b > 0:
+    symexTarget("s1b_former_fieldaug")
 
 # Class-A `isUnsupported` (paired with a parse-time `feUnsupportedExprKind`):
 # `low(bool)` is outside A0's int-family fold (`tsymex_r6_a0_lowhigh.nim`).
@@ -173,6 +184,12 @@ suite "RFC-0005 S1b (a) -- every degrade records its kind (behavioural correspon
     check r.status == sxUnknown
     check r.errors.hasKind(feUnsupportedStmtKind)
     check not r.errors.hasKind(weInternalWalkerFault)
+
+  test "the former Class-B exhibit (a discriminator written through a ref) is modelled since PRC-53: sxSat, no decline":
+    let r = pinFind(s1bFormerFieldAug, tLabel("s1b_former_fieldaug"))
+    checkpoint($kindNames(r.errors))
+    check r.status == sxSat
+    check not r.errors.hasKind(feUnsupportedStmtKind)
 
   test "a Class-A isUnsupported carries the SAME kind as its parse-time error, recorded again at the walk site":
     let r = pinFind(s1bLowBool, tLabel("s1b_lowbool"))

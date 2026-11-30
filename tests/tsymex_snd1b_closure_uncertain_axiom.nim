@@ -73,12 +73,10 @@ proc closureDivMutate(t: var float) =
 
 # RFC-0016 S8cp-r (walker 400) stores through the inner seq, so the nested
 # element `*=` above decides (a positive pin below) and the dropped-mutation
-# vehicle inside the closure body is the shared Class-B exhibit
-# (`tsymex_rfc0005_s8_scope.nim`): a discriminator written through a ref
-# under `{.cast(uncheckedAssign).}` (`parseAsgn`'s marker; PRC-37 owns
-# modelling it). Natively the read of `a` after the write raises
-# `FieldDefect`, so `f` never returns 1; ground axioms asserted from the
-# STALE discriminator would read `a == s` and falsely accept t == 10.0.
+# vehicle inside the closure body was a discriminator written through a ref
+# under `{.cast(uncheckedAssign).}` (modelled since PRC-53, see
+# `closureDiscMutateFormer`); it is now the shared Class-B exhibit of
+# `tsymex_rfc0005_s8_scope.nim`.
 type
   Snd1bDisc = object
     case k: bool
@@ -86,12 +84,31 @@ type
     of false: b: float
   Snd1bDiscRef = ref Snd1bDisc
 
-proc closureDiscMutate(t: float) =
+## Modelled since RFC-0016 PRC-53 (walker 592; 2672cc49, walker 609, through
+## a ref): the read after the write is the native `FieldDefect`, so the
+## former vehicle is an exact trusted `sxRaised`.
+proc closureDiscMutateFormer(t: float) =
   let f = proc(s: float): int =
     let r = Snd1bDiscRef(k: true, a: s)
     {.cast(uncheckedAssign).}:
       r.k = false
     if r.a == 10.0:
+      return 1
+    return 0
+  if f(t) == 1:
+    symexTarget("closure_disc_former")
+
+## The dropped-mutation vehicle inside the closure body is now a write
+## through the destructured `var` view of a tuple component, `for (a, b) in
+## mitems(st)` (declined by name, `tsymex_0016_int75_fortuple.nim`): the stale
+## walk reads the element as `s` and falsely accepts t == 10.0; natively the
+## loop wrote 3.0.
+proc closureDiscMutate(t: float) =
+  let f = proc(s: float): int =
+    var st = @[(s, 2.0)]
+    for (a, b) in mitems(st):
+      a = 3.0
+    if st[0][0] == 10.0:
       return 1
     return 0
   if f(t) == 1:
@@ -158,6 +175,13 @@ suite "symex SND-1b — closure ground-axiom path drops uncertain sub-paths (wal
     for e in r.errors:
       if e.kind == ceClosureBodyUncertain: sawBodyUncertain = true
     check sawBodyUncertain
+
+  test "the former vehicle (a ref discriminator write, then a read, in a closure body) is modelled since PRC-53: the native FieldDefect, trusted sxRaised":
+    let r = pinFind(closureDiscMutateFormer, tLabel("closure_disc_former"))
+    check r.status == sxRaised
+    check r.trusted
+    for e in r.errors:
+      check e.kind != feUnsupportedStmtKind
 
   test "SND-1b: closure body's internal call bails on maxCallDepth degrades to sxUnknown":
     let r = pinFind(closureDepthBail, tLabel("closure_depth"))

@@ -72,12 +72,10 @@ proc divMutate(acc: var float) =
 
 # RFC-0016 S8cp-r (walker 400) stores through the inner seq, so the nested
 # element `*=` above decides (a positive pin below) and the dropped-mutation
-# vehicle is the shared Class-B exhibit (`tsymex_rfc0005_s8_scope.nim`): a
-# discriminator written through a ref under `{.cast(uncheckedAssign).}`
-# (`parseAsgn`'s marker; PRC-37 owns modelling it). Natively the read of `a`
-# after the write raises `FieldDefect` (`a` is not the active branch), so the
-# target is never reached; a walk continued with the STALE discriminator
-# would read `a == acc` and falsely accept acc == 10.0.
+# vehicle was a discriminator written through a ref under
+# `{.cast(uncheckedAssign).}` (natively the read of `a` after the write
+# raises `FieldDefect`; modelled since PRC-53, see `discMutateFormer`). It is
+# now the shared Class-B exhibit of `tsymex_rfc0005_s8_scope.nim`.
 type
   Snd1Disc = object
     case k: bool
@@ -85,11 +83,25 @@ type
     of false: b: float
   Snd1DiscRef = ref Snd1Disc
 
-proc discMutate(acc: float) =
+## RFC-0016 PRC-53 (walker 592; 2672cc49, walker 609, through a ref) models
+## that write, and the read after it is the native `FieldDefect`: the
+## former vehicle is now an exact trusted `sxRaised` (`discMutateFormer`).
+proc discMutateFormer(acc: float) =
   let q = Snd1DiscRef(k: true, a: acc)
   {.cast(uncheckedAssign).}:
     q.k = false
   if q.a == 10.0:
+    symexTarget("disc_former")
+
+## The dropped-mutation vehicle is now a write through the destructured
+## `var` view of a tuple component, `for (a, b) in mitems(st)` (declined by
+## name, `tsymex_0016_int75_fortuple.nim`): the stale walk would read the
+## element as `acc` and falsely accept acc == 10.0; natively the loop wrote 3.0.
+proc discMutate(acc: float) =
+  var st = @[(acc, 2.0)]
+  for (a, b) in mitems(st):
+    a = 3.0
+  if st[0][0] == 10.0:
     symexTarget("disc")
 
 # RFC-0016 PRC-07 models float `/=` (`x = x / y`), so the original vehicle
@@ -143,6 +155,12 @@ suite "symex SND-1 — isUnsupported taints Path.uncertain (walker v38)":
     check r.status == sxUnknown
     check not r.trusted
     check r.errors.named(feUnsupportedStmtKind)
+
+  test "the former vehicle (a ref discriminator write then a read) is modelled since PRC-53: the native FieldDefect, trusted sxRaised":
+    let r = pinFind(discMutateFormer, tLabel("disc_former"))
+    check r.status == sxRaised
+    check r.trusted
+    check not r.errors.named(feUnsupportedStmtKind)
 
   test "S8cp-r: a nested-seq element `*=` then a compare is modelled: exact sxSat, witness 5.0":
     let r = pinFind(divMutate, tLabel("div"))

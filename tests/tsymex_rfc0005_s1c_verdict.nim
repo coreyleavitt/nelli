@@ -80,10 +80,11 @@ proc s1cTaintedRareRaise(a, b, c, d: int) =
 # `isUnsupported` -- recorded only where a path actually reaches it, so its
 # kind appears iff the handler is walked. The handler's statement was a
 # nested seq element's augmented assignment (`qq[0][b and 1] += b`), which
-# RFC-0016 S8cp-r (walker 400) models; it is now a discriminator written
-# through a ref under `{.cast(uncheckedAssign).}` (`parseAsgn`'s marker;
-# PRC-37 owns modelling it), the Class-B exhibit
-# `tsymex_rfc0005_s8_scope.nim` uses.
+# RFC-0016 S8cp-r (walker 400) models; then a discriminator written through
+# a ref under `{.cast(uncheckedAssign).}`, which RFC-0016 PRC-53 (walker 592;
+# 2672cc49, walker 609) models. It is now `for (a, c) in mitems(st)` over a
+# `seq[(int, int)]` (declined by name, `tsymex_0016_int75_fortuple.nim`),
+# the Class-B exhibit `tsymex_rfc0005_s8_scope.nim` uses.
 type S1cPoint = object
   x, y: int
 type
@@ -93,16 +94,16 @@ type
     of false: b: int
   S1cDiscRef = ref S1cDisc
 
+var s1cSink: int
+
 proc s1cTaintedCaught(p: S1cPoint, b: int) =
   let s = s1cSensor()
   try:
     if b + s > 0:
       raise newException(ValueError, "s1c tainted raise")
   except ValueError:
-    let q = S1cDiscRef(k: true, a: p.x)
-    {.cast(uncheckedAssign).}:
-      q.k = false  # a discriminator written through a ref: always declines
-                   # (feUnsupportedStmtKind)
+    var st = @[(p.x, 2), (3, 4)]
+    for (a, c) in mitems(st): s1cSink = a + c  # declines (feUnsupportedStmtKind)
   symexTarget("s1c_after_catch")
 
 # (c) witness monotonicity, tainted arm FIRST: the `if` arm is walked before

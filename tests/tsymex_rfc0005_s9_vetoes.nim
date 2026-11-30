@@ -195,18 +195,41 @@ type
     of false: b: int
   S9DiscRef = ref S9Disc
 
+var s9Sink: int
+
 proc s9TwinClassB(x: int) =
-  ## Two Class-B declines with one message, both reached: a discriminator
-  ## written through a ref under `{.cast(uncheckedAssign).}` (`parseAsgn`'s
-  ## marker; PRC-37 owns modelling it). It was a nested seq element's
-  ## augmented assignment, which RFC-0016 S8cp-r (walker 400) models.
+  ## Two Class-B declines with one message, both reached: a destructured
+  ## `var` view of a tuple component, `for (a, b) in mitems(st)` (declined
+  ## by name, `tsymex_0016_int75_fortuple.nim`), twice. A discriminator
+  ## written through a ref under `{.cast(uncheckedAssign).}` was this
+  ## poison until RFC-0016 PRC-53 (8f95445f, walker 592; 2672cc49, walker
+  ## 609, through a ref) modelled it; a nested seq element's augmented
+  ## assignment before that (S8cp-r, walker 400).
+  var st = @[(x, 2), (3, 4)]
+  for (a, b) in mitems(st): s9Sink = a + b
+  for (a, b) in mitems(st): s9Sink = a - b
+  if x > 1:
+    symexTarget("s9_twin_b")
+
+proc s9FormerClassB(x: int) =
+  ## The former Class-B poison, kept as an exact pin: a discriminator
+  ## written through a ref under `{.cast(uncheckedAssign).}`. It writes a
+  ## tag and reads no arm, so native reaches the label for x > 1.
+  let q = S9DiscRef(k: true, a: x)
+  {.cast(uncheckedAssign).}:
+    q.k = false
+  if x > 1:
+    symexTarget("s9_former_b")
+
+proc s9FormerClassBRewrite(x: int) =
+  ## The same, the tag written back (false then true): native reaches too.
   let q = S9DiscRef(k: true, a: x)
   {.cast(uncheckedAssign).}:
     q.k = false
   {.cast(uncheckedAssign).}:
     q.k = true
   if x > 1:
-    symexTarget("s9_twin_b")
+    symexTarget("s9_former_b2")
 
 proc s9Clean(x: int) =
   if x == 9:
@@ -372,6 +395,21 @@ suite "RFC-0005 S9 (d) -- twin declines keep one walk record each":
          e.scope.kind == dskSiteAnchored and e.scope.markerId notin markers:
         markers.add e.scope.markerId
     check markers.len == 2
+
+  test "the former uncheckedAssign poison is not a Class-B decline since PRC-53: replay-confirmed sxSat":
+    ## The walk still answers sxUnknown (`feUnsupportedOp`, a branch-changing
+    ## discriminator write through a ref under `fieldChecks` off); the
+    ## candidate witness replays natively to the label, so `pinFind` is sxSat.
+    let r = pinFind(s9FormerClassB, tLabel("s9_former_b"))
+    checkpoint($r.status & " " & show(r.errors))
+    check r.status == sxSat
+    check not r.errors.hasKind(feUnsupportedStmtKind)
+
+  test "the former poison with the tag written back: replay-confirmed sxSat, no Class-B decline":
+    let r = pinFind(s9FormerClassBRewrite, tLabel("s9_former_b2"))
+    checkpoint($r.status & " " & show(r.errors))
+    check r.status == sxSat
+    check not r.errors.hasKind(feUnsupportedStmtKind)
 
 # =============================================================================
 # (e) an unplaced decline still blocks both directions (§2.5 point 4)

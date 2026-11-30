@@ -65,7 +65,7 @@
 ## Verdict-affecting for N15/N30/N41 (a previously-crashing shape now reports
 ## its correct classified decline kind instead of the generic internal-fault
 ## one); N12 is message-rendering only. symexWalkerVersion 107->108.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, tables, sets]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -227,13 +227,41 @@ proc n41ClosureValidTableParamBlock(n: int) =
       symexTarget("n41_closure_validtable_param_block")
 
 proc n41ClosureProcParam(n: int) =
-  ## RFC-0005 S8ca: a closure parameter of a proc type still has no
-  ## single-leaf sort (a seq, table, set or array has its leaves', and a
-  ## case object is held otherwise).
+  ## RFC-0005 S8ca: a closure parameter of a proc type had no single-leaf
+  ## sort. RFC-0016 HRV-79e (b28d55e0, walker 645; `paramSorts`): a
+  ## proc-valued parameter contributes no domain sort, so the closure is
+  ## built and the target, reached unconditionally, is sxSat (Nim reaches
+  ## it for every `n`).
   for i in 0 ..< 1:
     block:
       let f = proc(g: proc(x: int): int {.nimcall.}): int = n
       symexTarget("n41_closure_proc_param")
+
+proc n41Inc(x: int): int {.nimcall.} = x + 1
+
+proc n41ClosureProcParamCall(n: int) =
+  ## HRV-79e: the closure taking a proc value, applied. Natively `f(g) == n`.
+  let f = proc(g: proc(x: int): int {.nimcall.}): int = n
+  if f(n41Inc) == n and n == 5:
+    symexTarget("n41_closure_proc_param_call")
+
+proc n41ClosureProcParamDead(n: int) =
+  ## The refuting twin: `f` returns `n` whatever proc it is given.
+  let f = proc(g: proc(x: int): int {.nimcall.}): int = n
+  if f(n41Inc) != n:
+    symexTarget("n41_closure_proc_param_dead")
+
+proc n41ChoicePassedOn(a: int) =
+  ## A shape that still declines `ceUnsupportedHof` (RFC-0016 HRV-79e e2,
+  ## open as HRV-79g): a closure choice passed on to a closure taking a
+  ## proc-typed parameter in the statement that made the choice.
+  if a > 100 or a < -100: return
+  var m = a
+  let o = proc (): proc (): int =
+    if m > 0: result = proc (): int = m
+    else: result = proc (): int = m + 1
+  let h = proc (k: proc (): int): int = k()
+  if h(o()) == a + 1: symexTarget("n41_choice_passed_on")
 
 var n41Sink: int
   ## RFC-0016 INT-86: `discard p.tp` is not loaded (walker 447 walks
@@ -279,11 +307,13 @@ suite "symex round-6 N41 -- compound-value sort derivation: classified decline, 
   test "N41-6: the compound-sort-leaf message renders plain language, not a bare SymValKind identifier (N12 SymValKind follow-up, plainEnglishSymValKind)":
     # RFC-0005 S8ca: a closure's table parameter is modelled (N41-1), and
     # no walked shape is known to reach `seUnsupportedCompoundSortLeaf` any
-    # more (a proc-typed parameter declines another way, N41-4); the
-    # message's kind goes through `plainEnglishSymValKind`, pinned here.
+    # more; the message's kind goes through `plainEnglishSymValKind`, pinned
+    # here. RFC-0016 HRV-79e (walker 645) made the proc-typed parameter
+    # exact too (N41-4), so the plain-language check rides a closure decline
+    # that remains: a closure choice passed on in its own statement.
     check plainEnglishSymValKind(svTable) == "table value"
     check plainEnglishSymValKind(svClosure) == "closure value"
-    let r = symexFind(n41ClosureProcParam, tLabel("n41_closure_proc_param"))
+    let r = pinFind(n41ChoicePassedOn, tLabel("n41_choice_passed_on"))
     check r.status == sxUnknown
     check r.errors.named(ceUnsupportedHof)
     for e in r.errors:
@@ -300,14 +330,22 @@ suite "symex round-6 N41 -- SOUNDNESS: unmasking the compound family never lets 
     check r.errors.named(feOpaqueCallUnmodelled)
     check r.errors.named(heUnsupportedPointeeRead)
 
-  test "N41-4 SOUNDNESS: a compound VALID Table param whose sort is not derived, target reached UNCONDITIONALLY, is NEVER sxSat":
-    # RFC-0005 S8ca: the closure's table parameter is modelled now (N41-1,
-    # sxSat, which Nim reaches); a proc-typed parameter is the shape that
-    # still has no single-leaf sort.
-    let r = symexFind(n41ClosureProcParam, tLabel("n41_closure_proc_param"))
-    check r.status != sxSat
-    check r.status == sxUnknown
-    check r.errors.named(ceUnsupportedHof)
+  test "N41-4 SOUNDNESS: a closure with a proc-typed parameter, target reached UNCONDITIONALLY, is a natively replayed sxSat (RFC-0016 HRV-79e), and its refuting twin is sxUnsat":
+    # RFC-0005 S8ca: the closure's table parameter is modelled (N41-1); a
+    # proc-typed parameter was the shape that still declined
+    # `ceUnsupportedHof`. RFC-0016 HRV-79e (b28d55e0, walker 645) gives a
+    # proc-valued parameter no domain sort (`paramSorts`), so it is exact:
+    # Nim reaches the target for every `n`, and `pinFind` replays it.
+    let r = pinFind(n41ClosureProcParam, tLabel("n41_closure_proc_param"))
+    for e in r.errors: checkpoint $e.kind & ": " & e.msg
+    check r.status == sxSat
+    check not r.errors.named(ceUnsupportedHof)
+    let c = pinFind(n41ClosureProcParamCall, tLabel("n41_closure_proc_param_call"))
+    check c.status == sxSat
+    if c.status == sxSat: check c.witness[0] == 5
+    let d = pinFind(n41ClosureProcParamDead, tLabel("n41_closure_proc_param_dead"))
+    for e in d.errors: checkpoint $e.kind & ": " & e.msg
+    check d.status == sxUnsat
 
 suite "symex round-6 N41 -- companion: the N40 family this finding builds on stays green (no regression)":
 

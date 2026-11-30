@@ -189,11 +189,21 @@ proc s0CapVetoCompanion(x: int, deadGuard: bool) =
 ## the `x == 42` path is clean.
 ##
 ## The ONLY `sevError` kind this run ever drains is `ceUnsupportedHof`.
+##
+## RFC-0016 HRV-09 moved that kind to `beBudgetExhaustedUnmodelled`, and
+## HRV-09c (a40e3366, walker 643) made a `filter` with a pure closure body
+## exact for any length, so `xs.filter(proc(v: int): bool = v > 0)` drains
+## no `sevError` at all now (the disjoint branch is modelled, not declined).
+## The pin keeps its point -- a `sevError` drained from a branch disjoint from
+## the clean witness -- on the HOF shape HRV-09e keeps on the budget
+## (`tsymex_0016_hrv09e_hof` `d1`): a `map` past `seqInlineThreshold` whose
+## result is a `string`, which the one symbolic descent cannot bind.
 
 proc s0ClosureVetoCompanion(xs: seq[int], x: int) =
   if x == 7:
-    let kept = xs.filter(proc(v: int): bool = v > 0)
-    discard kept
+    let ys = @[x, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    let kept = ys.map(proc(v: int): string = (if v > 0: "p" else: "n"))
+    if kept[0] == "n": symexTarget("s0_closure_veto_disjoint")
   if x == 42:
     symexTarget("s0_closure_veto_companion")
 
@@ -277,7 +287,7 @@ suite "RFC-0005 S0 pin 3 -- closure-veto companion (flipped sxSat at S9)":
     check r.status == sxSat
     check r.witness[1] == 42
 
-  test "the drained sevError kind set is EXACTLY {beBudgetExhaustedUnmodelled} (RFC-0016 HRV-09: was ceUnsupportedHof), from a branch disjoint from the witness":
+  test "the drained sevError kind set is EXACTLY {beBudgetExhaustedUnmodelled} (RFC-0016 HRV-09: was ceUnsupportedHof; HRV-09c: a string-valued map past the bound), from a branch disjoint from the witness":
     let r = pinFind(s0ClosureVetoCompanion, tLabel("s0_closure_veto_companion"))
     var sevErrorKinds: seq[SymexErrorKind]
     for e in r.errors:

@@ -10,7 +10,7 @@
 # axis readonly: 33 cells
 # axis defined: 25 cells
 # build rows: 5
-# error kinds: 80
+# error kinds: 81
 # cap kinds: 10
 cell	state	detail
 build:8.37 2015-04-28|interp	modelled	-
@@ -229,6 +229,7 @@ errorkind:ekZ3Error	kind	dcNoAnswer
 errorkind:feCheckOption	kind	dcSubstituted
 errorkind:feDefectExcluded	kind	dcOmitted
 errorkind:feEvalOrderUnmodelled	kind	dcNoAnswer
+errorkind:feExnMsgUnheld	kind	dcFreshSymbol
 errorkind:feExtractionFailed	kind	dcNoAnswer
 errorkind:feGlobalHavoc	kind	dcFreshSymbol
 errorkind:feGlobalReadUnmodelled	kind	dcSubstituted

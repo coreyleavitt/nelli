@@ -1271,6 +1271,13 @@ type
                                    ## `finally` never runs: the flag is set
                                    ## while the for-body runs, and the
                                    ## `finally` is `if not flag`.
+    handlerMsgOk*: seq[bool]
+                                   ## RFC-0016 HRV-13b. Parallel to `handlerBinds`:
+                                   ## true when the handler's `as e` is used in
+                                   ## its body only as a read of `e.msg` (or
+                                   ## `raise e`), with no nested `try` or
+                                   ## routine, so `e.msg` is the in-flight
+                                   ## message (`getCurrentExceptionMsg()`).
     handlerBinds*: seq[NimNode]
                                    ## RFC-0016 HRV-21. LEXICAL stack, one entry
                                    ## per `except` handler whose body is being
@@ -2543,6 +2550,40 @@ proc assignedAfterInit(n, sym: NimNode): bool =
       if isSym(c): return true
   for c in n:
     if assignedAfterInit(c, sym): return true
+
+proc excBodyMsgOnly(n, sym, up1, up2: NimNode): bool =
+  ## RFC-0016 HRV-13b. Every use of the handler's bound exception `sym` in
+  ## `n` is a read of its `msg` (compared, concatenated, copied into a
+  ## `let`/`var`/assignment source) or `raise e`, and `n` holds no nested
+  ## `try` (whose own handler or `finally` changes the in-flight exception)
+  ## and no routine (which runs later). Anything else is `false`: `e.msg` is
+  ## then not modelled, as before.
+  if n.kind in {nnkTryStmt, nnkLambda, nnkProcDef, nnkFuncDef, nnkMethodDef,
+                nnkIteratorDef, nnkConverterDef, nnkTemplateDef, nnkMacroDef}:
+    return false
+  if n.kind == nnkSym:
+    if n != sym: return true
+    if up1 == nil: return false
+    if up1.kind == nnkRaiseStmt: return true
+    if up1.kind == nnkDotExpr and up1.len == 2 and up1[1].kind == nnkSym and
+       up1[1].strVal == "msg":
+      if up2 == nil: return false
+      case up2.kind
+      of nnkInfix:
+        return up2[0].kind == nnkSym and
+               up2[0].strVal in ["==", "!=", "<", "<=", ">", ">=", "&"]
+      of nnkIdentDefs: return up2[up2.len - 1] == up1
+      of nnkAsgn, nnkFastAsgn: return up2[1] == up1
+      else: return false
+    return false
+  if n.kind in {nnkHiddenDeref, nnkDerefExpr}:
+    # the implicit deref of `e.msg` is transparent: `e` is its operand
+    for c in n:
+      if not excBodyMsgOnly(c, sym, up1, up2): return false
+    return true
+  for c in n:
+    if not excBodyMsgOnly(c, sym, n, up1): return false
+  true
 
 proc neverReassignedLocal(sym: NimNode): bool =
   ## RFC-0016 HRV-21. A `var` local of a routine whose body never writes it
@@ -16994,6 +17035,18 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
   mkCall(key, retName, argIRs, retTy)
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
+  # RFC-0016 HRV-13b part 8: `e.msg` of the innermost handler's `as e` is the
+  # in-flight message, the same string `getCurrentExceptionMsg()` reads.
+  if n.kind == nnkDotExpr and n.len == 2 and n[1].kind == nnkSym and
+     n[1].strVal == "msg" and ctx.procScoped.handlerBinds.len > 0 and
+     ctx.procScoped.handlerMsgOk.len == ctx.procScoped.handlerBinds.len and
+     ctx.procScoped.handlerMsgOk[^1]:
+    var b = n[0]
+    while b.kind in {nnkHiddenDeref, nnkDerefExpr, nnkHiddenStdConv,
+                     nnkHiddenSubConv} and b.len > 0:
+      b = b[b.len - 1]
+    if b.kind == nnkSym and b == ctx.procScoped.handlerBinds[^1]:
+      return mkGetCurrentExnMsg()
   # RFC-0016 W-40b: an iterator value's `c()`, `finished(c)` or bare use.
   if ctx.iterVals.len > 0:
     let iv = parseIterValueExpr(n, preamble, ctx)
@@ -30800,8 +30853,11 @@ proc parseStmtInner(n: NimNode,
            neverReassignedLocal(arm[0][2]):
           bound = arm[0][2]
         ctx.procScoped.handlerBinds.add bound
+        ctx.procScoped.handlerMsgOk.add(bound != nil and
+          excBodyMsgOnly(arm[arm.len - 1], bound, nil, nil))
         var hbody = parseStmt(arm[arm.len - 1], ctx)
         discard ctx.procScoped.handlerBinds.pop()
+        discard ctx.procScoped.handlerMsgOk.pop()
         # RFC-0016 SND-18: a closure iterator is not on the stack while the
         # for-body runs, so a for-body raise never reaches its `except`
         # around a `yield`: with the flag up the handler re-raises instead.

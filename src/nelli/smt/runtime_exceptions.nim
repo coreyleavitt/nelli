@@ -30,7 +30,18 @@ proc lowerExnArm*(env: Env, e: IRExpr): SymVal =
     if currentInFlightTypeId.isNone:
       raise (ref SymexNotInHandlerError)(  # [raise-audited: boundary-abort -- caught by runSymexCaught -> sxUnknown + eeNotInHandler, never a silent UNSAT; reached outside a handler from nested frames by tsymex_phase15_E8 (D3-fix-c)]
         msg: "getCurrentExceptionMsg")
-    SymVal(kind: svString, str: mkString(currentInFlightMsg.get("")))
+    # RFC-0016 HRV-13b: a message the walk does not hold is a FREE string
+    # (one per in-flight record), never `""`: natively it is some string, and
+    # a `""` read as true for `== ""` and false for `!= ""` on a path that
+    # holds neither.
+    if currentInFlightMsg.isSome:
+      SymVal(kind: svString, str: mkString(currentInFlightMsg.get))
+    else:
+      queueDegrade(feExnMsgUnheld,
+        "getCurrentExceptionMsg()/e.msg read where the raised message is not " &
+        "held: a free string, a candidate is replayed (feExnMsgUnheld)")
+      SymVal(kind: svString,
+             str: mkStringVar("__exnMsg#" & $currentInFlightMsgId))
   of iekGetCurrentExn:
     # Phase 15 E8. `getCurrentException()`. Returns an opaque `svUninterpRef`
     # keyed by the in-flight type: a FRESH uninterpreted-sort constant whose

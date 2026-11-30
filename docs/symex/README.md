@@ -555,6 +555,7 @@ every real behaviour and an `sxSat` is replayed before it is reported.
 | `feOpaqueEffectHavoc` | An inert opaque call's other effects: heap cells it reaches take fresh contents, and a raise of each type it declares is forked. |
 | `feUncheckedDiscBytes` | A discriminator written under `{.cast(uncheckedAssign).}` to a different value takes the old bytes or zero. |
 | `feTableIterOrder` | A `for` over a `Table` with two or more entries on the path: the walker visits the keys in a free order, which covers the real hash order. |
+| `feExnMsgUnheld` | `getCurrentExceptionMsg()` or `e.msg` read where the walk does not hold the raised message: a free string, one per in-flight exception, never `""`; a candidate that depends on it is replayed. |
 
 ### Replay hints
 

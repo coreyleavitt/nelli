@@ -286,6 +286,14 @@ var currentInFlightMsg* {.threadvar.}: Option[string]
   ## `none` if the raise carried no message (zero-arg object construction);
   ## `getCurrentExceptionMsg()` returns `currentInFlightMsg.get("")`.
 
+var currentInFlightMsgId* {.threadvar.}: int
+  ## RFC-0016 HRV-13b. `ExnRecord.msgId` of the in-flight exception: the name
+  ## of the free string `getCurrentExceptionMsg()` reads when the message is
+  ## not held (`currentInFlightMsg.isNone`), so two reads in one handler agree.
+
+var exnMsgCounter* {.threadvar.}: int
+  ## RFC-0016 HRV-13b. Monotonic per run; each in-flight record gets one.
+
 var currentExnRefCounter* {.threadvar.}: int
   ## Phase 15 E8. Monotonic counter for fresh `getCurrentException()` constant
   ## names, so distinct call sites get distinct uninterpreted constants. Reset
@@ -677,6 +685,8 @@ proc resetWalkState*(maxSplitParts: int) =
   currentInFlightTypeId = none(string)
   currentInFlightMsg = none(string)
   currentExnRefCounter = 0
+  currentInFlightMsgId = 0
+  exnMsgCounter = 0
   lastGetCurrentExnRef = (sortName: "", typeTag: "")
 
 # RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
@@ -691,6 +701,6 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentMaxSplitParts, regexRecDefConds, regexRecFactConds, regexPointSites,
     regexLimitSites, stripDecompConds, stripSynthCounter,
     currentInFlightTypeId, currentInFlightMsg, currentExnRefCounter,
-    lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter)
+    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter)
 
 registerThreadStateRelease(releaseThreadState)

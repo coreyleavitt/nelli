@@ -4484,7 +4484,8 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       for rc in raisedConts:
         if w.shouldStop: return exact(survivors)
         let savedInFlight = w.frame.inFlightExn
-        w.frame.inFlightExn = some(ExnRecord(typeId: rc.typeId, msg: rc.msg))
+        w.frame.inFlightExn = some(ExnRecord(typeId: rc.typeId, msg: rc.msg,
+                                                  msgId: (inc exnMsgCounter; exnMsgCounter)))
         setInFlightThreadvars(w.frame.inFlightExn)   ## Phase 15 E8
         # RFC-0005 S8l: a `return` here declines; S8m: so does a jump that
         # leaves this finally.
@@ -6216,7 +6217,8 @@ proc routeRaise(p: Path, typeId: string, msg: Option[string],
         let loopCut = min(hf.loopLen, w.loopStack.len)
         let savedLoops = w.loopStack[loopCut .. ^1]
         w.loopStack.setLen(loopCut)
-        w.frame.inFlightExn = some(ExnRecord(typeId: typeId, msg: msg))
+        w.frame.inFlightExn = some(ExnRecord(typeId: typeId, msg: msg,
+                                                  msgId: (inc exnMsgCounter; exnMsgCounter)))
         setInFlightThreadvars(w.frame.inFlightExn)   ## Phase 15 E8: mirror into
                                                      ## the lower-time threadvars
                                                      ## so getCurrent* see this exn

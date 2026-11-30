@@ -689,6 +689,8 @@ type
     ## Set by the raise-flow walker (E2b+); unset/`none` until then.
     typeId*: string
     msg*:    Option[string]
+    msgId*:  int  ## RFC-0016 HRV-13b: names the free string standing for
+                  ## an unheld (`msg.isNone`) message, one per in-flight record
 
   WalkerStatics* = object ## Phase 15 Z4: per-walker state, immutable after parse;
                          ## E1 fills exnTable/userExnHierarchy (empty until E4a),

@@ -338,7 +338,7 @@ proc qYZ(ctx: Z3Context; src: string): seq[Z3Bool] =
 
 suite "S8aq (4): a missed implied (non-stated) equality costs completeness only":
 
-  test "step 1c misses a needle equal only through an implied (non-stated) equality":
+  test "step 1c sees a needle equal through an implied (non-stated) equality (AUD-05; was a miss)":
     # `y` and `z` are EQUAL in every model: concatenation is injective in
     # its right-hand argument, so `y ++ "x" == z ++ "x"` implies `y == z`
     # (a basic word equation, decided fast by any sequence theory) -- but
@@ -357,7 +357,10 @@ suite "S8aq (4): a missed implied (non-stated) equality costs completeness only"
       (assert (= (str.++ y "x") (str.++ z "x")))
       (assert (> (str.indexof s y 0) 200))
       (assert (not (str.contains s z)))""")
-    check stepOneC(ctx, roots) != zsUnsat
+    # RFC-0016 AUD-05 closed this: the classes close under word
+    # cancellation, so step 1c now decides it (was `!= zsUnsat`). Other
+    # implied equalities stay open (AUD-05b).
+    check stepOneC(ctx, roots) == zsUnsat
 
   test "the full (uncapped) sequence theory still decides it: soundness is unaffected":
     # The SAME query, decided by the REAL sequence theory (no caps, no

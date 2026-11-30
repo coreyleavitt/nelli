@@ -1946,6 +1946,9 @@ task test, "Run the test suite":
             "tsymex_0016_w40b_iterval",
             "tsymex_0016_w40d_iterescape",
             "tsymex_0016_w40e_iterstate",
+            # RFC-0016 AUD-05: step 1c's equality classes close under word
+            # cancellation (`y ++ "x" = z ++ "x"` implies `y = z`). Walker 647.
+            "tsymex_0016_aud05_eqclass",
             "tsymex_0016_danger",
             "tsymex_0016_boundoff",
             "tsymex_0016_objoff",

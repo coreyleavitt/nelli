@@ -3338,6 +3338,33 @@ proc seqRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
       result.add implies(wrap[Z3Bool](ctx, t.raw),
                          lenOf(ctx, args[0]) == lenOf(ctx, args[1]))
       join(args[0], args[1])
+      # RFC-0016 AUD-05: cancellation. `A = B` over words, with the same
+      # term at one end of both sides (`y ++ "x" = z ++ "x"`), implies the
+      # rest of the two sides equal; with one term left on each side, that
+      # is `y = z`. The fact is valid in the theory (cancel the common
+      # prefix and suffix from both words), so it is emitted guarded by the
+      # equality itself and the pair joins: the links' guard `y = z` then
+      # follows theory-free, by modus ponens from the stated equality.
+      # The join only picks which links are emitted; every link is
+      # guarded by its own equality, so a join of a pair the query does not
+      # imply leaves a valid, vacuous fact (never a dropped one).
+      if getAstKind(args[0]) == akApp and getAstKind(args[1]) == akApp:
+        var pa, pb: seq[Z3AnyAst]
+        flatten(args[0], pa)
+        flatten(args[1], pb)
+        var lo = 0
+        while lo < pa.len and lo < pb.len and
+              astId(ctx, pa[lo].raw) == astId(ctx, pb[lo].raw): inc lo
+        var ha = pa.len
+        var hb = pb.len
+        while ha > lo and hb > lo and
+              astId(ctx, pa[ha - 1].raw) == astId(ctx, pb[hb - 1].raw):
+          dec ha
+          dec hb
+        if ha - lo == 1 and hb - lo == 1 and (pa.len > 1 or pb.len > 1) and
+           astId(ctx, pa[lo].raw) != astId(ctx, pb[lo].raw):
+          result.add implies(wrap[Z3Bool](ctx, t.raw), eqOf(ctx, pa[lo], pb[lo]))
+          join(pa[lo], pb[lo])
     for a in args: stack.add a
   # RFC-0005 S8ae: facts that link two of the theory's functions over one
   # haystack and needle, each valid in the theory. Only terms already in

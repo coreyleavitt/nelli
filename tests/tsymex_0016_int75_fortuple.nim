@@ -146,5 +146,7 @@ suite "INT-75":
       pinDecline(eM3, tCell, feUnsupportedStmtKind, needle = "destructuring")
   test "the element is read at each step":
     exact(eW1, eW1Never)
-  test "`pairs` over a string, destructured: declined as the flat form":
-    pinDecline(eS1, tCell, seByteIterUnsupported)
+  test "`pairs` over a string, destructured: exact as the flat form":
+    # RFC-0016 HRV-81c: was `seByteIterUnsupported`; the string iterator is
+    # the index loop now.
+    exact(eS1, eS1Never)

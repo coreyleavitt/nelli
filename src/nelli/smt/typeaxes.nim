@@ -81,8 +81,10 @@ const
   ## by-value allowlist but classifies to the `__closure` placeholder.
   ## `pointer` is an address of its own sort (RFC-0016 INT-83); `cstring` is
   ## held by value, nil or its bytes (RFC-0016 INT-87, `tCString`).
+  ## `varargs[T]` is the `seq[T]` an `openArray[T]` is held as (RFC-0016
+  ## HRV-81c).
   classified = {ntyBool, ntyChar, ntyEnum, ntyRange, ntyRef, ntyPtr,
-                ntyPointer, ntyCString} +
+                ntyPointer, ntyCString, ntyVarargs} +
                {ntyInt .. ntyInt64} + {ntyUInt .. ntyUInt64} +
                {ntyFloat, ntyFloat32, ntyFloat64} +
                {ntyString, ntySequence, ntyOpenArray, ntyArray, ntySet,

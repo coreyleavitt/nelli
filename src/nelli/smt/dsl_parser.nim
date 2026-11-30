@@ -10540,6 +10540,10 @@ proc openArrayView(n: NimNode; preamble: var seq[IRStmt];
   ## array's elements, or a `toOpenArray` slice of either. RFC-0005 S8ca:
   ## a string's chars (`openArray[char]`), which S8bu declined.
   let x = openArraySource(n)
+  if x.kind == nnkBracket and x.len == 0:
+    # RFC-0016 HRV-81c: `f()` of a `varargs[T]` formal passes `[]`, whose
+    # element type is the formal's (`[]` alone has none to infer).
+    return mkSeqLit(@[], classifyType(n).ty.seqElemTy)
   if isToOpenArray(x):
     var lo: IRExpr
     return toOpenArraySlice(x, preamble, ctx, lo)
@@ -17285,9 +17289,11 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     preamble.add ctx.declineLongDouble(n, "a `c_longdouble` value")
     return mkFloatLit(0.0)
   # RFC-0005 S8bu: an `openArray` actual is the seq it views.
+  # RFC-0016 HRV-81c: and a `varargs` one (the argument array, or a seq or
+  # an array passed whole), as `isOpenArrayActual` reads it.
   if isToOpenArray(n) or
      (n.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and n.len == 2 and
-      n.typeKind == ntyOpenArray):
+      n.typeKind in {ntyOpenArray, ntyVarargs}):
     return openArrayView(n, preamble, ctx)
   # RFC-0005 S8bc (item 2): a non-operator `{.borrow.}` routine call is its
   # base routine's call on the unwrapped arguments (`borrowRoutineRewrite`).
@@ -29623,28 +29629,6 @@ proc parseStmtInner(n: NimNode,
           let fname = if k < elemTy.fieldNames.len: elemTy.fieldNames[k] else: ""
           result.add mkLet(p.strVal, elemTy.fields[k],
                            mkField(mkVar(valName), k, fname))
-      if recvCls.ty.kind == itString:
-        # Phase 15 S3 (ADR-0006): `for c in s` over a *symbolic* string is
-        # unsupported — NOT for a byte/codepoint reason (byte-faithful makes
-        # iteration positional and well-defined), but because the iteration
-        # count is the string's unknown symbolic length: there is no sound
-        # bounded encoding of an unbounded-length positional walk. We classify
-        # it here (BEFORE parsing the body — the body may itself reference the
-        # loop var in ways that only typecheck inside the loop) so the walker
-        # marks the path uncertain (sxUnknown), never a silent UNSAT
-        # (Invariant 3).
-        # Phase 16 INV: wire to structured seByteIterUnsupported — the parse-time
-        # error is added to ctx.parseErrors (drained into prog.parseErrors →
-        # r.errors at runtime), then mkUnsupported yields w.sawUnknown = true in
-        # the walker, together producing sxUnknown + classified kind (Invariant 3).
-        return ctx.declineAtSite(
-          seByteIterUnsupported,
-          "Phase 15 S3: `for c in s` over a symbolic string — unbounded " &
-                 "iteration length has no sound bounded encoding (ADR-0006, " &
-                 "seByteIterUnsupported)",
-          "symex Phase 15 S3: `for c in s` over a symbolic " &
-            "string is unsupported (unbounded symbolic iteration length, " &
-            "not a byte/codepoint mismatch — ADR-0006)")
       # RFC-0005 S8cn: `items` over a seq is the element's memory; `pairs`, and
       # `items` over an array, copy a scalar on every setting, but share anything
       # else. Only a seq or an array has element memory the variable can hold:
@@ -29778,6 +29762,43 @@ proc parseStmtInner(n: NimNode,
         allStmts.add lenInit
         allStmts.add whileSt
         mkBlock(allStmts)
+      of itString:
+        # RFC-0016 HRV-81c. `system.items(a: string)` / `pairs` is the seq
+        # iterator's body over bytes (lib/system/iterators.nim, 2.2.10):
+        #   var i = 0; let L = len(a)
+        #   while i < L: yield a[i]; inc(i); assert(len(a) == L)
+        # so `for c in s` is the index loop `for i in 0 ..< L: let c = s[i]`
+        # with the seq arm's length assert. It declined `seByteIterUnsupported`
+        # (Phase 15 S3, ADR-0006) for a symbolic length; the index loop was
+        # already exact under the loop budget (`maxLoopUnwind`), so this
+        # inherits that budget: past it the walk is `beBudgetExhausted`.
+        var preamble3: seq[IRStmt]
+        var strIR = parseExpr(container, preamble3, ctx)
+        if irHasCall(strIR) or not isPureContainer(strIR):
+          # a computed string is evaluated once, into the iterator's copy
+          let strTmp = freshSynth(ctx, "fstr")
+          preamble3.add mkLet(strTmp, recvCls.ty, strIR)
+          strIR = mkVar(strTmp)
+        let ivName = freshSynth(ctx, "iv")
+        let lenName = freshSynth(ctx, "itLen")
+        let cond = mkBinop(bLt, mkVar(ivName), mkVar(lenName))
+        let charTy = classifyType(if isPairs: n[1] else: iterVar).ty
+        var loopStmts: seq[IRStmt]
+        if isPairs:   # `i` is the position
+          loopStmts.add mkLet(iterName, intTy, mkVar(ivName))
+        loopStmts.add mkLet(valName, charTy,
+                            mkStrOp(iekStrAt, "[]", @[strIR, mkVar(ivName)]))
+        loopStmts.add body
+        loopStmts.add mkAssign(ivName,
+          mkBinop(bAdd, mkVar(ivName), mkIntLit(1)))
+        loopStmts.add mkIf(@[mkBranch(
+          mkBinop(bNe, mkStrOp(iekStrLen, "len", @[strIR]), mkVar(lenName)),
+          seqIterLenChanged(ctx, n, container, iterExpr[0].strVal))])
+        var allStmts = preamble3
+        allStmts.add mkLet(ivName, intTy, mkIntLit(0))
+        allStmts.add mkLet(lenName, intTy, mkStrOp(iekStrLen, "len", @[strIR]))
+        allStmts.add mkWhile(cond, mkBlock(loopStmts))
+        mkBlock(allStmts)
       of itTuple:
         # RFC-0016 PRC-STRLIB-b (W-41b). `system.items(s: Slice[T])` is
         #   var i = s.a; while i <= s.b: yield i; inc i
@@ -29844,7 +29865,6 @@ proc parseStmtInner(n: NimNode,
         else: stmts.add iters
         mkBlock(stmts)
       else:
-        # itString is handled by the early return above (before body parse).
         # RFC-0016 K4c (STY-02): a HashSet's iteration order is the hash
         # order, a `never` cell of the stdlib-body axis; it names the cell.
         let cellNote =

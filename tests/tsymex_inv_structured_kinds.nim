@@ -8,10 +8,8 @@
 ## == KIND DISPOSITION ==
 ##
 ## WIRED — emission site found and connected (runtime tests below):
-##   seByteIterUnsupported:
-##     Site: dsl_parser.nim `for c in s` over a symbolic string (mkUnsupported path).
-##     Wired via ctx.parseErrors.add before returning mkUnsupported — the parse-time
-##     error flows through prog.parseErrors → r.errors.
+##   seByteIterUnsupported: left the enum at RFC-0016 HRV-81c, which models
+##     `for c in s` (the index loop); the test below pins the modelled verdict.
 ##
 ## WIRED IN ENGINE (defensive crash-prevention), but NOT directly testable via
 ## symexFind (symexFind's emitTyAndReader fires a compile-time error for these
@@ -57,26 +55,17 @@
 import std/unittest
 import nelli/symex
 
-# --- seByteIterUnsupported: `for c in s` over a symbolic string ---
-# The for-loop over a symbolic string returns mkUnsupported (parse-time),
-# recording seByteIterUnsupported in ctx.parseErrors. The symexTarget after
-# the loop IS in the IR (it's a separate statement in the proc body, not inside
-# the for-body which is not parsed). The walker hits isUnsupported → sawUnknown,
-# continues to the target label. prog.parseErrors → r.errors[0].
+# --- `for c in s` over a symbolic string (was seByteIterUnsupported) ---
+# RFC-0016 HRV-81c: the loop is the index loop over the length read once; the
+# empty string reaches the target after it.
 proc iterStr(s: string) =
   for c in s:
-    discard c        ## for-body not lowered: for c in symbolic s → mkUnsupported
-  symexTarget("itstr")   ## this statement IS in the IR (after the for-loop)
+    discard c
+  symexTarget("itstr")
 
 suite "symex Phase 16 INV — structured SymexErrorKind wiring":
 
-  test "seByteIterUnsupported: `for c in s` yields sxUnknown + classified kind":
-    ## The `for c in s` over a symbolic string cannot be soundly bounded
-    ## (unbounded symbolic iteration length — ADR-0006). The walker
-    ## classifies it seByteIterUnsupported (sevError) → sxUnknown
-    ## (Invariant 3 — never silent UNSAT, never a crash).
+  test "`for c in s` over a symbolic string is modelled (RFC-0016 HRV-81c)":
     let r = symexFind(iterStr, tLabel("itstr"))
-    check r.status == sxUnknown
-    check r.errors.len >= 1
-    check r.errors[0].kind == seByteIterUnsupported
+    check r.status == sxSat
 

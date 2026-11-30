@@ -3367,13 +3367,26 @@ pins = ["tsymex_0016_hrv81b_rest", "tsymex_0016_hrv81_shapes"]
 id = "HRV-81c"
 table = "5.9"
 title = "the remainder of HRV-81b: `for c in s` over a free string (`seByteIterUnsupported`), a `varargs` parameter or call, a `HashSet` of an unbacked element type (`HashSet[float]`)"
-state = "open"
-note = "open: split from HRV-81b, kept declined by name. (1) `for c in s` over a symbolic-length string needs an unbounded unroll (ADR-0006); the index loop `for i in 0 ..< s.len` is exact. (2) `varargs[T]` has no IR: a parameter is `feUnsupportedParamType`, a call to a routine taking one is `feUnsupportedStmtKind` (`itUninterp` container). (3) `HashSet[float]` and other unbacked element types keep `seUnsupportedSetCharInterop`. Not cheap: none has a bounded model."
+state = "closed"
+note = "closed at walker 659 on `wip/w5-hrv81c`: (1) `for c in s` and `for i, c in s` over a string are system's `items`/`pairs(string)` (iterators.nim 2.2.10: `let L = len(a)`, `yield a[i]`, `assert(len(a) == L)`), the seq iterator's body over bytes, so the `itString` arm of the `for` parser is that index loop: the length read once, `a[i]` re-read at each step (a write in the body to a later byte is seen), a computed string bound once, and a body that changes the length raises `AssertionDefect` (`seqIterLenChanged`). The walk is bounded by the loop budget, as the exact index loop `for i in 0 ..< s.len` is: a refutation over every length of a free string is `beBudgetExhausted`, never a false `sxUnsat`. `seByteIterUnsupported` lost its only producer and leaves `SymexErrorKind` (W-64 precedent, migration note 0.12.0; its universe cell goes with it). (2) a `varargs[T]` formal, and `varargs[T, conv]` (sem applies `conv` at the call), is the `seq[T]` an `openArray[T]` is held as (`dsl_typebridge`), and a `varargs` actual is read as an `openArray` one (`openArrayView`): the argument array, a seq or an array passed whole, or `[]` for `f()` (that call was a compile error, `cannot infer element type of empty []`); the replay renders the formal as `seq[T]` (`replay_footprint`). (3) `HashSet[float]` is not done: it stays `seUnsupportedSetCharInterop`, moved to HRV-81d with the measured reason."
 home = "W5"
 source = "HRV-81b"
-evidence = "`tests/tsymex_0016_hrv81_shapes.nim` pins `e1`/`e3` (`seByteIterUnsupported`), `g1`/`g3` (`feUnsupportedParamType`, `feUnsupportedStmtKind`) and a `HashSet[float]` field (`seUnsupportedSetCharInterop`), each `sxUnknown` with the named kind (c and cpp)."
-moves = "for-in over a free string, varargs, a HashSet of an unbacked element type"
-cells = ["errorkind:seUnsupportedSetCharInterop", "errorkind:seByteIterUnsupported"]
+evidence = "`tests/tsymex_0016_hrv81c.nim` (c and cpp): `pinFind` against the compiled run, each shape with a reachable and a refuting twin: items, explicit `items`, `pairs`, a body write read by a later step, a computed string, the length assert (`AssertionDefect`, `sxRaised`), the unbounded refutation and a 9-byte string past `maxLoopUnwind` (`beBudgetExhausted`); a varargs formal, a call with an argument list, a seq, none and one argument, `varargs[string, $]`, and the unbounded `vsum` twin whose overflow is the reachable raise (`sxRaised`). Walker 634 (RED): every one `sxUnknown` and `vsum()` a compile error. `tsymex_0016_hrv81_shapes` `e1`/`e3`/`g1`/`g3` are `sxSat` (floor 659); `tsymex_0016_int75_fortuple` `eS1` is exact; `tsymex_phase15_S3_strindex`, `tsymex_phase15_S7a_bytes`, `tsymex_rfc0005_s8cn_lent_d`, `tsymex_inv_structured_kinds` pin the modelled verdicts."
+moves = "for-in over a free string, varargs"
+cells = []
+pins = ["tsymex_0016_hrv81c", "tsymex_0016_hrv81_shapes"]
+
+[[row]]
+id = "HRV-81d"
+table = "5.9"
+title = "the remainder of HRV-81c: a `HashSet` of an unbacked element type (`HashSet[float]`)"
+state = "open"
+note = "open: split from HRV-81c, kept declined by name (`seUnsupportedSetCharInterop`, `hsf` in `tsymex_0016_hrv81_shapes`). Measured, not cheap: the float key cell `floatKeyCell` (one cell for -0.0 and 0.0, as `hash(x + 0.0)` and `==` make them one member) exists for `Table`, but a set needs more. `incl(s, NaN)` inserts a NEW entry every time (setimpl.nim `inclImpl`: `rawGet` compares `hcode` then `key == key`, false for a NaN), so `len` grows with no member a `contains` finds, and `excl`/`contains` of a NaN do nothing: the `iekSetIncl`/`iekSetExcl`/`iekContains` arms update the member array and size by `wasMember` and need the `tabKeyNaN` split the table arms have. The witness side is the larger part: `extractSetMembers` renders cells as ints and fills the size with unnamed cells, so a free `HashSet[float]` needs a float rendering of each cell and a fill of distinct non-NaN floats (or NaNs, each its own entry), plus the reader in `isRenderableWitnessTy`."
+home = "W5"
+source = "HRV-81c"
+evidence = "`tests/tsymex_0016_hrv81_shapes.nim` pins a `HashSet[float]` field behind a ref param (`hsf`) `sxUnknown` with `seUnsupportedSetCharInterop` (c and cpp, walker 659)."
+moves = "a HashSet of an unbacked element type"
+cells = ["errorkind:seUnsupportedSetCharInterop"]
 pins = ["tsymex_0016_hrv81_shapes"]
 
 [[row]]

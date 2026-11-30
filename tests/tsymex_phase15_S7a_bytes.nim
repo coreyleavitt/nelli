@@ -9,9 +9,9 @@
 ## and the `maxBytesEncodingLen` budget that capped it. This file now pins:
 ##
 ##   * a user `bytes` helper is WALKED as an ordinary user call. Its body
-##     iterates a string (`for c in s`), which the walker declines at parse
-##     time with a recorded `seByteIterUnsupported` -- so every SUT through it
-##     is `sxUnknown`, never a verdict borrowed from the deleted model;
+##     iterates a string (`for c in s`), which declined `seByteIterUnsupported`
+##     until RFC-0016 HRV-81c and is the index loop since: a verdict comes
+##     from the walked body, replayed natively, never from the deleted model;
 ##   * the byte-faithful facts the model asserted (ADR-0006: a Z3 string
 ##     character IS one Nim byte; `"é"` is its raw 2 bytes `[0xC3, 0xA9]`)
 ##     still hold through real code: `s[i]` / `ord(s[i])` / `s.len`.
@@ -46,20 +46,14 @@ proc eacuteIsNotOneChar(s: string) =
   if s == "é" and s.len == 1:
     symexTarget("hit")
 
-proc hasKind(errs: seq[SymexErrorInfo], k: SymexErrorKind): bool =
-  for e in errs:
-    if e.kind == k: return true
-
 suite "symex Phase 15 S7a — byte view (RFC-0005 S8c: no name-matched bytes model)":
-  test "a user `bytes` helper over a literal is walked: sxUnknown, seByteIterUnsupported":
+  test "a user `bytes` helper over a literal is walked: exact":
     let r = pinFind(bytesAIs65, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.hasKind(seByteIterUnsupported)
+    check r.status == sxSat
 
-  test "a user `bytes` helper over a parameter is walked: sxUnknown, seByteIterUnsupported":
+  test "a user `bytes` helper over a parameter is walked: exact":
     let r = pinFind(bytesSymbolicLen, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.hasKind(seByteIterUnsupported)
+    check r.status == sxSat
 
   test "\"é\" is the raw 2 bytes [0xC3, 0xA9] through s[i] (byte-faithful, sat)":
     let r = pinFind(eacuteIsTwoRawBytes, tLabel("hit"))

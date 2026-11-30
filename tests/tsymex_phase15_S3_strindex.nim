@@ -111,9 +111,9 @@ suite "symex Phase 15 S3 — string len/index/slice (byte-faithful)":
     # byte-faithful soundness: exactly one Nim byte, no multi-byte blowup.
     check r.witness[0].len == 1
 
-  test "for c in s is honestly classified unsupported (unbounded iteration)":
+  test "for c in s is the index loop (RFC-0016 HRV-81c)":
+    # Was `seByteIterUnsupported` (ADR-0006: unbounded iteration). system's
+    # `items(string)` is the index loop over the length read once, which the
+    # walk bounds by the loop budget like `for i in 0 ..< s.len`.
     let r = pinFind(forCInS, tLabel("hit"))
-    # NOT a byte/codepoint objection — symbolic unbounded iteration. sxUnknown
-    # with a classified error, never a silent UNSAT (Invariant 3).
-    check r.status == sxUnknown
-    check r.errors.named(seByteIterUnsupported)
+    check r.status == sxSat

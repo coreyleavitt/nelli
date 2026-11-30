@@ -66,10 +66,11 @@ proc gen2[T](x: T) =
 proc pgen2(x: seq[int]) = gen2(x)
 
 suite "RFC-0016 K2c: the pointer and view kinds":
-  test "ptr, pointer, openArray and var are classified, varargs and UncheckedArray are not":
-    for k in [ntyPtr, ntyPointer, ntyOpenArray, ntyVar]:
+  test "ptr, pointer, openArray, varargs and var are classified, UncheckedArray is not":
+    # RFC-0016 HRV-81c: varargs is classified (the seq an openArray is held as)
+    for k in [ntyPtr, ntyPointer, ntyOpenArray, ntyVarargs, ntyVar]:
       check admitTypeClass(k, tcClassify).admitted
-    for k in [ntyVarargs, ntyUncheckedArray]:
+    for k in [ntyUncheckedArray]:
       check not admitTypeClass(k, tcClassify).admitted
 
   test "ptr, openArray and var parameters are modelled":
@@ -92,8 +93,11 @@ suite "RFC-0016 K2c: the pointer and view kinds":
     check r.status == sxSat
     check r.trusted
 
-  test "varargs and UncheckedArray parameters decline with their row's kind":
-    pinDecline(pvarargs, cellKey(axTypeClass, "varargs"), feUnsupportedParamType)
+  test "a varargs parameter is modelled (RFC-0016 HRV-81c)":
+    discard pinExact(pvarargs, cellKey(axTypeClass, "varargs"),
+                     domain = sampled([@[1, 2], @[], @[1]]))
+
+  test "an UncheckedArray parameter declines with its row's kind":
     pinDecline(punchecked, cellKey(axTypeClass, "uncheckedArray"), feUnsupportedParamType)
 
   test "a ptr to an UncheckedArray is still a modelled ptr (the demotion is for a value)":

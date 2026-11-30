@@ -92,7 +92,8 @@ suite "symex Phase 15 S10b — parseInt raises-path + $float/parseFloat":
 # is true and the call falls through to the ORDINARY user-proc-inlining path
 # (line ~3501's `discard ## user proc — fall through`) BEFORE ever reaching
 # the generic fallback — confirmed empirically: `count(s, 'a')` reaches
-# `seByteIterUnsupported` (`for c in s` inside `count`'s own real body), not
+# `seByteIterUnsupported` (`for c in s` inside `count`'s own real body; that kind
+# left the enum at RFC-0016 HRV-81c, the loop is modelled), not
 # `iekStrUnsupported`, both before and after this fix (mirrors N0 cycle 2's
 # own finding, `tsymex_phase15_N0_kindgate_widen.nim`, that this exact
 # G8-widened `resolveRoutineImpl` check already reclassifies most apparent

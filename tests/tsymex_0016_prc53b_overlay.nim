@@ -197,8 +197,11 @@ else:
       discard pinExact(sPlBack, uk, domain = sampled([9'u32, 0, 1, 5]))
 
 suite "RFC-0016 PRC-53b: the shapes still declined by name":
-  test "a packed variant: the K3c type-pragma wall":
-    pinDecline(sPacked, uk, feUnsupportedOp)
+  test "a packed variant of one `case` part: the wall is lifted (PRC-53e; c exact, cpp undefined)":
+    when defined(cpp):
+      ubOnly(sPacked)
+    else:
+      discard pinExact(sPacked, uk, domain = sampled([0xAABBCCDD'u32, 0, 1, 0xDD, 9]))
   test "a variant of two `case` parts: no layout of two top axes":
     # a hit is replayed natively, so the sat side is confirmed; the unsat side
     # (natively never a hit) is the declined one

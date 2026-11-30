@@ -471,23 +471,6 @@ func divergedActive*(sv: SymVal): bool =
   for ax in sv.mvAxes:
     if ax.active != nil: return true
 
-func ancestorDiverged*(sv: SymVal; axisIx: int): bool =
-  ## RFC-0016 PRC-53e. A nested axis of a multi-variant whose parent chain has
-  ## an axis with a member other than its discriminator's arm (cpp): the
-  ## nested part lives in the parent's member, not the discriminator's.
-  if sv.kind != svMultiVariant or axisIx < 0 or axisIx >= sv.mvAxes.len:
-    return false
-  var ix = axisIx
-  while sv.mvAxes[ix].parentTags.len > 0:
-    ix = sv.mvAxes[ix].parentAxis
-    if sv.mvAxes[ix].active != nil: return true
-
-const nestedDivergedMsg* =
-  "a nested `case` part under a parent whose union member last written is not " &
-  "its discriminator's arm (an unchecked discriminator write, cpp): the part " &
-  "is in the old member, which the model does not read through " &
-  "(feUncheckedDiscBytes)"
-
 const divergedActiveMsg* =
   "a multi-variant whose union member last written is not its discriminator's " &
   "(an unchecked discriminator write, cpp) goes where no active member is " &

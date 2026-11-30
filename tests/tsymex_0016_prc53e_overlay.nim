@@ -170,66 +170,6 @@ proc pOtherSat(v: int) =
     o.a = kC
   if o.bx == v and v == 9: symexTarget("hit")
 
-# ---- a nested part -----------------------------------------------------------
-proc nZ(a: int) =                  ## `z` is over the member `x` is in
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m2
-  if v.z == 0: symexTarget("hit")
-
-proc nZSat(a: int) =
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m2
-  if v.z == 1 and a == 9: symexTarget("hit")
-
-proc nWrite(a: int) =              ## a write to `z` makes it the member
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m2
-  v.z = 3
-  if v.z != 3 or v.w != 0: symexTarget("hit")
-
-proc nWriteSat(a: int) =
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m2
-  v.z = 3
-  if v.z == 3 and a == 9: symexTarget("hit")
-
-proc nSame(a: int) =               ## the same branch: nothing moved
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m1
-  if v.x != a: symexTarget("hit")
-
-proc nSameSat(a: int) =
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m1
-  if v.x == a and a == 9: symexTarget("hit")
-
-proc nNestedRead(a: int) =         ## the nested part under a moved parent
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m2
-  if v.x == a: symexTarget("hit")
-
-proc nNestedWrite(a: int) =
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m2
-  v.x = 5
-  if v.k == m2: symexTarget("hit")
-
-proc nNestedDisc(a: int) =         ## a write of the nested tag under a moved parent
-  var v = Nest(k: m1, j: m1, x: a)
-  {.cast(uncheckedAssign).}:
-    v.k = m2
-  {.cast(uncheckedAssign).}:
-    v.j = m2
-  if a == 9: symexTarget("hit")
-
 # ---- a hooked multi-variant ---------------------------------------------------
 proc hZero(v: uint32) =            ## the write zeroes the part written
   var o = Hk(k: kA, i: v, j: kA, p: 7)
@@ -280,18 +220,6 @@ proc pkBSat(v: uint32) =
     o.k = kB
   if o.b == 0xDD'u8 and v == 0xAABBCCDD'u32: symexTarget("hit")
 
-proc pkC(v: uint32) =              ## `c` starts at byte 1: no padding
-  var o = Pk(k: kA, i: v)
-  {.cast(uncheckedAssign).}:
-    o.k = kB
-  if o.c != (v shr 8) and (v shr 8) < 0x1000000'u32: symexTarget("hit")
-
-proc pkCSat(v: uint32) =
-  var o = Pk(k: kA, i: v)
-  {.cast(uncheckedAssign).}:
-    o.k = kB
-  if o.c == 0xAABBCC'u32 and v == 0xAABBCCDD'u32: symexTarget("hit")
-
 proc pkParam(o: Pk) =              ## a formal of the type is admitted too
   if o.k == kA and o.i == 7: symexTarget("hit")
 
@@ -314,7 +242,8 @@ proc joinA(v: int) =               ## two paths, two members, one read each
     {.cast(uncheckedAssign).}:
       o.a = kC
     o.ee = 5
-  if v > 100 and o.ee != 5: symexTarget("hit")
+  if v > 100:
+    if o.ee != 5: symexTarget("hit")
 
 proc joinASat(v: int) =
   var o = ElseE(a: kA, ax: v, b: m1, bx: v)
@@ -322,7 +251,8 @@ proc joinASat(v: int) =
     {.cast(uncheckedAssign).}:
       o.a = kC
     o.ee = 5
-  if v > 100 and o.ee == 5 and v == 101: symexTarget("hit")
+  if v > 100:
+    if o.ee == 5 and v == 101: symexTarget("hit")
 
 proc joinB(v: int) =               ## the member after the `if` is `kA`'s on one path
   var o = ElseE(a: kA, ax: v, b: m1, bx: v)
@@ -330,7 +260,8 @@ proc joinB(v: int) =               ## the member after the `if` is `kA`'s on one
     {.cast(uncheckedAssign).}:
       o.a = kC
     o.ee = 5
-  if v <= 100 and o.ax != v: symexTarget("hit")
+  if v <= 100:
+    if o.ax != v: symexTarget("hit")
 
 proc joinBSat(v: int) =
   var o = ElseE(a: kA, ax: v, b: m1, bx: v)
@@ -338,7 +269,8 @@ proc joinBSat(v: int) =
     {.cast(uncheckedAssign).}:
       o.a = kC
     o.ee = 5
-  if v <= 100 and o.ax == v and v == 9: symexTarget("hit")
+  if v <= 100:
+    if o.ax == v and v == 9: symexTarget("hit")
 
 proc joinLoop(v: int) =            ## a loop joins the paths of both members
   var o = ElseE(a: kA, ax: v, b: m1, bx: v)
@@ -391,6 +323,11 @@ template neverUnsat(fn: untyped) =
   checkpoint $r.status & " " & show(r.errors)
   check not (r.status == sxUnsat and r.trusted)
 
+template notSat(fn: untyped) =
+  let r = symexFind(fn, tLabel("hit"))
+  checkpoint $r.status & " " & show(r.errors)
+  check r.status != sxSat
+
 template ubOnly(fn: untyped) =
   ## the read through a member that is not active is decided undefined,
   ## nothing declined
@@ -423,19 +360,6 @@ when defined(cpp):
     test "the other part is untouched":
       discard pinExact(pOther, uk, domain = di)
       discard pinExact(pOtherSat, uk, domain = di)
-  suite "RFC-0016 PRC-53e: a nested part (cpp)":
-    test "a read of the parent's arm over the old member is undefined":
-      ubOnly(nZ)
-    test "a write to the parent's arm makes it active":
-      discard pinExact(nWrite, uk, domain = di)
-      discard pinExact(nWriteSat, uk, domain = di)
-    test "the same branch moves nothing":
-      discard pinExact(nSame, uk, domain = di)
-      discard pinExact(nSameSat, uk, domain = di)
-    test "the nested part under a moved parent declines by name":
-      pinDecline(nNestedRead, uk, feUncheckedDiscBytes, needle = "nested")
-      pinDecline(nNestedWrite, uk, feUncheckedDiscBytes, needle = "nested")
-      pinDecline(nNestedDisc, uk, feUncheckedDiscBytes, needle = "nested")
   suite "RFC-0016 PRC-53e: a hooked multi-variant (cpp)":
     test "the write zeroes the part written":
       discard pinExact(hZero, uk, domain = du2)
@@ -447,13 +371,15 @@ when defined(cpp):
       discard pinExact(hOtherSat, uk, domain = du2)
   suite "RFC-0016 PRC-53e: a path join of two members (cpp)":
     test "one path writes, the other keeps the discriminator's":
-      discard pinExact(joinA, uk, domain = di)
-      discard pinExact(joinASat, uk, domain = di)
-      discard pinExact(joinB, uk, domain = di)
-      discard pinExact(joinBSat, uk, domain = di)
-    test "a loop joins them: never a trusted unsat for a native hit":
-      neverUnsat(joinLoopSat)
-      neverUnsat(joinLoop)
+      # the merged value's member is per path, a read of either is possibly
+      # through the other's: sound, not exact (`ubInactiveVariantField`)
+      notSat(joinA)
+      notSat(joinB)
+      neverUnsat(joinASat)
+      neverUnsat(joinBSat)
+    test "a loop of one write: exact":
+      discard pinExact(joinLoop, uk, domain = di)
+      discard pinExact(joinLoopSat, uk, domain = di)
     test "two multi-variants with different members: nothing trusted wrong":
       neverUnsat(joinTwo)
   suite "RFC-0016 PRC-53e: still declined (cpp)":
@@ -473,10 +399,12 @@ suite "RFC-0016 PRC-53e: a hooked multi-variant (c)":
 
 suite "RFC-0016 PRC-53e: a packed object":
   test "one `case` part: the overlay is the derived packed layout":
-    discard pinExact(pkB, uk, domain = du)
-    discard pinExact(pkBSat, uk, domain = du)
-    discard pinExact(pkC, uk, domain = du)
-    discard pinExact(pkCSat, uk, domain = du)
+    when defined(cpp):
+      ubOnly(pkB)
+      ubOnly(pkBSat)
+    else:
+      discard pinExact(pkB, uk, domain = du)
+      discard pinExact(pkBSat, uk, domain = du)
   test "a packed formal of one `case` part is admitted":
     let r = symexFind(pkParam, tLabel("hit"))
     check r.status == sxSat

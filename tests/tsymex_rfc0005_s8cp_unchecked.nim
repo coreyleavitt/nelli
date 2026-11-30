@@ -266,15 +266,25 @@ suite "RFC-0005 S8cp (2): a plain object":
   test "a field of another arm still raises":
     verdict(armCheckStays, tFieldDefect(), sxRaised)
   test "one axis of two":
-    verdict(multiAxis, tFieldDefect(), sxUnsat)
     verdict(multiAxis, tLabel("live"), sxSat)
-    verdict(multiAxis, tLabel("dead"), sxUnsat)
     # PRC-53c: on c each case part is its own union, so `ay` reads `ax`'s
-    # bytes and `diff` is unreachable; cpp keeps the decline: the part has an `else` arm,
-    # which `multiAxisActiveTracked` leaves untracked (PRC-53e).
+    # bytes and `diff` is unreachable. PRC-53e: on cpp the part with an `else`
+    # arm is tracked too (`multiAxisActiveTracked`), the write leaves the
+    # member `ax` active and the read of `ay` is `ubInactiveVariantField`, the
+    # path ends there: nothing after it (`diff`, a field defect) is decided,
+    # and nothing is declined.
     when defined(cpp):
+      # `dead` is unknown too: the path that ends at the `ay` read is a path the
+      # query cannot rule out.
+      verdict(multiAxis, tLabel("dead"), sxUnknown)
+      verdict(multiAxis, tFieldDefect(), sxUnknown)
       verdict(multiAxis, tLabel("diff"), sxUnknown)
+      let ub = symexFind(multiAxis, tUndefined({UbKind(ubInactiveVariantField)}))
+      check ub.status == sxSat
+      check not hasKind(ub.errors, feUncheckedDiscBytes)
     else:
+      verdict(multiAxis, tLabel("dead"), sxUnsat)
+      verdict(multiAxis, tFieldDefect(), sxUnsat)
       verdict(multiAxis, tLabel("diff"), sxUnsat)
   test "a global":
     verdict(onGlobal, tFieldDefect(), sxUnsat)

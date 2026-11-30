@@ -2188,14 +2188,6 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
           "isVariantReassignSymbolic on svMultiVariant: no axis named " &
           stmt.vrsDiscName
         let oldAxis = oldSV.mvAxes[axisIx]
-        # RFC-0016 PRC-53e (cpp): a nested part is reached through its
-        # parent's member, which an unchecked write left on another branch;
-        # the model gates a nested axis on the parent's discriminator, so the
-        # access declines rather than read the wrong storage.
-        if ancestorDiverged(oldSV, axisIx):
-          out2.add forkPathTainted(cp, cp.pc, cp.env,
-            w.degrade(feUncheckedDiscBytes, nestedDivergedMsg))
-          continue
         var candidateTags, explicitTags: seq[int]
         for tag in oldAxis.armFields.keys:
           candidateTags.add tag
@@ -2235,6 +2227,7 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
           let outcomes = discWriteOutcomes(stmt.vrsMode, oldAxis.armFields,
                                            oldAxis.disc[], tag, stmt.vrsBranches,
                                            symEq(oldAxis.disc[], newDiscInner),
+                                           variantTy = stmt.vrsVariantTy,
                                            image = oldSV.mvImage,
                                            axisOfMulti = true,
                                            axisActive = axisTracked)
@@ -2610,17 +2603,6 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       doAssert owningIx >= 0,
         "isVariantField on svMultiVariant: no axis owns field " &
         stmt.vfFieldName
-      # RFC-0016 PRC-53e (cpp): see `ancestorDiverged`. A nested part's arm
-      # field (not its discriminator, which a parent arm holds) whose parent
-      # member is not the discriminator's declines.
-      if nestedDisc.isNone and ancestorDiverged(recv, owningIx):
-        var denv = p.env
-        var scratch: seq[Z3Bool]
-        denv[stmt.vfRetName] = allocateSym(stmt.vfFieldTy,
-          freshDegradeName("__declinedFieldRead"), scratch)
-        survivors.add forkPathTainted(p, p.pc, denv,
-          w.degrade(feUncheckedDiscBytes, nestedDivergedMsg))
-        continue
       owningAxis       = owningIx
       disc             = recv.mvAxes[owningIx].disc[]
       armFieldsTbl     = recv.mvAxes[owningIx].armFields

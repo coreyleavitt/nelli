@@ -2546,7 +2546,8 @@ const renderAsChoicesVersion* = "12"
 ##   (`floatKeyCell`: `-0.0` folded onto `0.0`, as `hash(x + 0.0)` and `==` make them one member). A NaN is never `==` to a member: `incl` of a NaN adds an entry
 ##   no lookup reaches (the size grows, the member array is unchanged), and `contains`/`excl` of a NaN find nothing (`tabKeyNaN`). A free one renders from its
 ##   cells' IEEE bits (`witnessIntAs`); a `Table` value of one is backed too. Verdicts change: each was `sxUnknown` `seUnsupportedSetCharInterop`. No key bytes change.
-const symexWalkerVersion* = "638"
+## - RFC-0016 INT-27b (638->663): under `--panics:on` a replay child also observes a Defect through `onUnhandledException` (`replayPanicReport`), which Nim calls after `unhandledExceptionHook` on the panic path, so a SUT that writes `unhandledExceptionHook` while it runs no longer displaces the replay's classification: its Defect claim is classified by the name the report ends with (`unhandledReportName`, `replayReachedByName`) and can be `rsConfirmed`. Replay status changes on panics builds only (a stored claim from 638 would keep `rsUnconfirmed`); no key bytes change.
+const symexWalkerVersion* = "663"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

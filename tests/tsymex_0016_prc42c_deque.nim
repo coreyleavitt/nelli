@@ -324,11 +324,8 @@ suite "PRC-42c: what stays declined":
     check f.status == sxUnknown
     check not f.trusted
 
-  test "a parameter is not decided (`$`, `in`, `toDeque` and `shrink` are PRC-42d's)":
-    for f in [symexFind(x5, tLabel("hit"))]:
-      checkpoint show(f.errors)
-      check f.status == sxUnknown
-      check not f.trusted
+  test "a parameter is decided since PRC-42f (its seq witness)":
+    check pinFind(x5, tLabel("hit")).status == sxSat
 
 suite "PRC-42c: the row's cell is exact":
   test "the cell":

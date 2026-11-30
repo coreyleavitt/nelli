@@ -54,11 +54,11 @@ suite "K4c W-47: stdlib generic objects are rows":
   # PRC-42b: `tables.OrderedTable` and `tables.CountTable` are modelled rows
   # (`tests/tsymex_0016_prc42b_ctr.nim`).
   # PRC-42c: `deques.Deque` is a modelled row too (`tests/tsymex_0016_prc42c_deque.nim`);
-  # a Deque PARAMETER is still not decided (its witness is not rendered).
-  test "a Deque parameter is not decided":
+  # a Deque PARAMETER is decided since PRC-42f (its seq witness).
+  test "a Deque parameter is decided (PRC-42f)":
     let f = symexFind(sDq, tLabel("hit"))
-    check f.status == sxUnknown
-    check not f.trusted
+    check f.status == sxSat
+    check f.trusted
 
   test "a declined row names a kind and is open work (iModel)":
     for c in stdlibAxis.cells:

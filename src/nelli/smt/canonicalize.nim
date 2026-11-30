@@ -2455,7 +2455,11 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-15f (605->606, renumbered from 616 at landing): a `ref`/`ptr` argument the model holds at the witness cell of a `let` allocation global is handed that global's own
 ##   pointer by the replay (`emitWitnessSplat` `fixedEntry`) and the native judge (`entryApply.alias`), so `p == g` is realised and a trusted
 ##   `sxSat` where it was an untrusted `feReplayRefuted` candidate. No key bytes change.
-const symexWalkerVersion* = "606"
+## - RFC-0016 PRC-42f (606->622): a CountTable's `[]=` of a negative count is the `AssertionDefect` raise (assertions on), `==` and `$` (up to one entry), `merge`,
+##   `toCountTable` of an array literal or a seq variable, and `largest`/`smallest` of a UNIQUE extreme (a tie, a negative count at `largest` and no positive count at
+##   `smallest` decline) are modelled; a CountTable or OrderedTable in an object field (`inc`, `[]=`, the witness); a Deque parameter (the seq witness, `toDeque`); a char
+##   Deque's `$`; `isNone`/`isSome` of a `var` Option of a pointer (`get` of a `var` Option of a ref). Verdicts change: those, declined before. No key bytes change.
+const symexWalkerVersion* = "622"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

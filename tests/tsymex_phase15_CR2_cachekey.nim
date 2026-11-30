@@ -1731,7 +1731,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-15f (605->606): a parameter that is a `let` allocation
     ## global's own cell is handed the global's pointer by the replay. No
     ## key bytes change.
-    check symexWalkerVersion == "606"
+    ## RFC-0016 PRC-42f (606->622): CountTable `==`, `$`, `merge`,
+    ## `toCountTable`, `largest`/`smallest` of a unique extreme, a table in an
+    ## object field, a Deque parameter. No key bytes change.
+    check symexWalkerVersion == "622"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

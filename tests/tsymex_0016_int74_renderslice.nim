@@ -514,3 +514,5 @@ suite "INT-74: the row, pinned exact in bounded units":
 suite "INT-74: walker version":
   test "symexWalkerVersion >= 431":
     check parseInt(symexWalkerVersion) >= 431
+  test "symexWalkerVersion >= 675 (INT-144: an 8/16-bit `$` is a term of the value)":
+    check parseInt(symexWalkerVersion) >= 675

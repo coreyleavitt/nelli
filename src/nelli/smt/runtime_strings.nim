@@ -872,8 +872,8 @@ proc replaceAtPointsPlain(sp: RegexSpec; pr: PcreParse;
 
 proc radixDigits(v: Z3Int; negative: bool; maxDigits, radix: int;
                  upper: bool): Z3String =
-  ## RFC-0016 PRC-STRLIB-f (W-41f). `decimalDigits` in any radix of 2, 8, 10
-  ## or 16: digits in [0, radix - 1] with `m = sum d_j radix^j`, the digit
+  ## RFC-0016 PRC-STRLIB-f (W-41f). The digits of `v` in any radix of 2, 8,
+  ## 10 or 16: digits in [0, radix - 1] with `m = sum d_j radix^j`, the digit
   ## above 9 the letter `mkDigit` writes (`a`-`f`, or `A`-`F` when `upper`).
   ## Measured on Z3 alone (rlimit 20M): a 64-bit hex render against a literal
   ## 2.7M (sat) to 3.9M (unsat), its negative refutation over 20M; against a
@@ -906,18 +906,6 @@ proc radixDigits(v: Z3Int; negative: bool; maxDigits, radix: int;
   if negative: concat(ite(v < mkInt(0), mkString("-"), mkString("")), body)
   else: body
 
-proc decimalDigits(v: Z3Int; negative: bool; maxDigits: int): Z3String =
-  ## RFC-0016 PRC-STRLIB-e (W-41e). The decimal text of `v`: `-` when `v` is
-  ## below 0 (`negative`: it may be) and the digits of its magnitude `m`, for
-  ## a `v` of at most `maxDigits` digits. The digits are fresh integers in
-  ## [0, 9] with `m = sum d_j 10^j` (a fact of the path, as `strip`'s parts),
-  ## and `m` below `10^k` picks the k-digit text, a concatenation of
-  ## `str.from_code (48 + d_j)`: no `str.from_int`, whose pair in one
-  ## equality outran `seqQueryRLimit` (two int8 fields: `sxUnknown` after 120
-  ## s; two int8 fields now decide in 5 s). Exact for every `v` with `|v|`
-  ## below `10^maxDigits`.
-  radixDigits(v, negative, maxDigits, 10, false)
-
 proc magnitudeDigits(width: int; signed: bool; radix = 10): int =
   ## The digits, in `radix`, of the largest magnitude of a `width`-bit value.
   var mx = if signed: 1'u64 shl (width - 1)
@@ -937,16 +925,34 @@ proc bitRadixDigits(m: Z3AnyAst; width, radix: int; upper: bool): Z3String =
   ## ran out `seqQueryRLimit` on the facts alone, though a comparison with a
   ## literal never reads the term, `catLitCmp`).
   let ctx = m.ctx
+  ## RFC-0016 INT-144: radix 10 too, each digit a `bvudiv`/`bvurem` of `m`
+  ## by constants (the `$` of an 8- or 16-bit value).
   let bits = case radix
     of 2: 1
     of 8: 3
     else: 4
   let nd = magnitudeDigits(width, false, radix)
+  let bvSort = ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(width))
   var texts: seq[Z3String]
+  var pw = 1'u64
   for j in 0 ..< nd:
-    let hi = min(bits * j + bits - 1, width - 1)
-    let ex = ctx.checkErr Z3_mk_extract(ctx.raw, cuint(hi), cuint(bits * j),
-                                        m.raw)
+    let ex =
+      if radix == 10:
+        # RFC-0016 INT-144: decimal digit `j` is `(m div 10^j) mod 10`, a
+        # term of `m` alone (`bvudiv`/`bvurem` by constants)
+        # (each step held by a wrapper: a bare intermediate is unreferenced)
+        let pwN = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw,
+          cstring($pw), bvSort))
+        let tenN = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw,
+          "10", bvSort))
+        let q = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bvudiv(ctx.raw, m.raw,
+                                                              pwN.raw))
+        wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bvurem(ctx.raw, q.raw,
+                                                      tenN.raw)).raw
+      else:
+        let hi = min(bits * j + bits - 1, width - 1)
+        ctx.checkErr Z3_mk_extract(ctx.raw, cuint(hi), cuint(bits * j), m.raw)
+    if j < nd - 1: pw = pw * 10'u64
     let d = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, ex, false))
     let ch =
       if radix <= 10: fromCode(mkInt(48) + d)
@@ -956,7 +962,6 @@ proc bitRadixDigits(m: Z3AnyAst; width, radix: int; upper: bool): Z3String =
   # All `nd` digits (leading zeros), cut to the magnitude's own count: a flat
   # term, not an `ite` chain over the suffixes (two of those in one text
   # outran `walkRLimit` in the rewriter alone).
-  let bvSort = ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(width))
   var bound = 1'u64
   for _ in 0 ..< nd - 1: bound = bound * uint64(radix)
   var count = mkInt(nd)
@@ -1062,16 +1067,44 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
   if bv.kind == svInt:
     let back = bvOfInt(bv)
     if back.isSome: bv = back.get
+  if bv.kind in {svBV32, svBV64}:
+    # RFC-0016 INT-144: an extension of an 8- or 16-bit value (`$int(a)` for
+    # an `int8` `a`) renders as that value (`narrowRenderKind`, the kind
+    # `registerIntRender` records): the same integer, so the same text, and
+    # the same term as the narrow kind's own rendering.
+    let n = narrowRenderKind(wrap[Z3AnyAst](v.ctx, rawAnyAstOf(bv)),
+                             bvKindWidth(bv.kind), bv.signed)
+    if n.width == 8:
+      bv = SymVal(kind: svBV8, bv8: wrap[Z3BitVec[8]](v.ctx, n.v.raw),
+                  signed: n.signed)
+    elif n.width == 16:
+      bv = SymVal(kind: svBV16, bv16: wrap[Z3BitVec[16]](v.ctx, n.v.raw),
+                  signed: n.signed)
   let rendered =
     if bv.kind in {svBV8, svBV16}:
       # RFC-0016 PRC-STRLIB-e (W-41e): the digits of a value of at most five
-      # digits, from fresh digit variables (`decimalDigits`), not
-      # `str.from_int`: two `str.from_int` renders in one equality were
+      # digits, not `str.from_int`: two `str.from_int` renders in one equality were
       # `sxUnknown`. A 32- or 64-bit value keeps `str.from_int` (W-41f:
       # two such renders in one query are still `sxUnknown`).
+      #
+      # RFC-0016 INT-144: the digits are a term of the value alone
+      # (`bitRadixDigits` in radix 10, a `bvudiv`/`bvurem` per digit), not
+      # fresh digit variables tied by a path fact: the fact-bound digits
+      # left the walker's term undetermined by the value (a byte of `$x`
+      # with `x` substituted did not evaluate, the
+      # `tsymex_0016_int74_renderslice` evaluation pin), and put a digit sum
+      # on every path that renders.
       let width = if bv.kind == svBV8: 8 else: 16
-      decimalDigits(v, mayBeNegative and bv.signed,
-                    magnitudeDigits(width, bv.signed))
+      let m = bvMagnitude(bv)
+      let body = bitRadixDigits(wrap[Z3AnyAst](v.ctx, rawAnyAstOf(m)),
+                                width, 10, false)
+      if mayBeNegative and bv.signed:
+        let neg = case bv.kind
+          of svBV8: bvslt(bv.bv8, mkBitVec[8](0))
+          else: bvslt(bv.bv16, mkBitVec[16](0))
+        concat(ite(neg, mkString("-"), mkString("")), body)
+      else:
+        body
     elif mayBeNegative:
       ite(v < mkInt(0), concat(mkString("-"), toStr(mkInt(0) - v)), toStr(v))
     else:

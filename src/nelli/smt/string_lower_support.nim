@@ -456,22 +456,13 @@ var intRenders {.threadvar.}: Table[uint, IntRender]
   ## the rendering term's address (the entry holds the term, so the address
   ## is not reused while it is listed, as `intOfBV`'s are).
 
-proc registerIntRender*(term: Z3String; v: Z3AnyAst; width: int;
-                        signed: bool; radix = 10; upper = false) =
-  ## RFC-0016 INT-57. `term` is `$v`, `v` a `width`-bit bit-vector. RFC-0016
-  ## INT-74: a `v` that is a narrower kind's value extended (`int(a)` for an
-  ## `int8` `a` is `sign_extend(56, a)`) is recorded as that kind: the same
-  ## integer, so the same rendering, and its narrower bands are the ones
-  ## `tsymex_0016_int74_renderslice` proves (a sign extension of a signed
-  ## value, a zero extension of any, read as unsigned).
-  ## RFC-0016 PRC-STRLIB-f (W-41f): `radix` 2, 8 or 16 registers the digits
-  ## of `v` in that radix (`fmt"{x:x}"`'s digits, Nim's `mkDigit`: `0`-`9`,
-  ## then `a`-`f`, or `A`-`F` when `upper`); its length and its equality
-  ## with a literal are decided here (`renderLen`, `catLitCmp`); a byte of it
-  ## or its order against another keeps the string lowering.
-  if width notin [8, 16, 32, 64]: return
-  if radix notin [2, 8, 10, 16]: return
-  let ctx = term.ctx
+proc narrowRenderKind*(v: Z3AnyAst; width: int; signed: bool):
+    tuple[v: Z3AnyAst, width: int, signed: bool] =
+  ## RFC-0016 INT-74 / INT-144. The narrowest kind a `width`-bit `v` renders
+  ## as: a sign extension under a signed rendering, or a zero extension under
+  ## either (read unsigned), of an 8-, 16- or 32-bit value is that value,
+  ## through nested extensions (the same integer, so the same rendering).
+  let ctx = v.ctx
   var (v, width, signed) = (v, width, signed)
   let probe = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw,
     Z3_mk_string_symbol(ctx.raw, "__int74_ext"),
@@ -492,6 +483,24 @@ proc registerIntRender*(term: Z3String; v: Z3AnyAst; width: int;
     else: break
     v = wrap[Z3AnyAst](ctx, inner)
     width = iw
+  (v, width, signed)
+
+proc registerIntRender*(term: Z3String; v: Z3AnyAst; width: int;
+                        signed: bool; radix = 10; upper = false) =
+  ## RFC-0016 INT-57. `term` is `$v`, `v` a `width`-bit bit-vector. RFC-0016
+  ## INT-74: a `v` that is a narrower kind's value extended (`int(a)` for an
+  ## `int8` `a` is `sign_extend(56, a)`) is recorded as that kind: the same
+  ## integer, so the same rendering, and its narrower bands are the ones
+  ## `tsymex_0016_int74_renderslice` proves (a sign extension of a signed
+  ## value, a zero extension of any, read as unsigned).
+  ## RFC-0016 PRC-STRLIB-f (W-41f): `radix` 2, 8 or 16 registers the digits
+  ## of `v` in that radix (`fmt"{x:x}"`'s digits, Nim's `mkDigit`: `0`-`9`,
+  ## then `a`-`f`, or `A`-`F` when `upper`); its length and its equality
+  ## with a literal are decided here (`renderLen`, `catLitCmp`); a byte of it
+  ## or its order against another keeps the string lowering.
+  if width notin [8, 16, 32, 64]: return
+  if radix notin [2, 8, 10, 16]: return
+  let (v, width, signed) = narrowRenderKind(v, width, signed)
   intRenders[cast[uint](cast[pointer](term.raw))] =
     IntRender(term: term, v: v, width: width, signed: signed, radix: radix,
               upper: upper)

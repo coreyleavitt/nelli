@@ -4,7 +4,8 @@
 ## IndexDefect for a write outside the seq, a named decline for a splice
 ## outside it); `cmp(a, b)` on strings read only for its sign (`< 1`,
 ## `<= -1`, `> -1`, `>= 1`, beside the `0` forms), and a named decline for
-## every read of its magnitude; `sorted` with the default comparator over a
+## a read of its magnitude past a differing byte (exact on the prefix path
+## since W-36e, as a param slice bound is); `sorted` with the default comparator over a
 ## concrete-length seq (one wrapper level past the depth budget before).
 ## `formatFloat` stays declined by name here, and `sort` over a symbolic
 ## length by `tsymex_0016_prc_stdrows_b` (both W-36d). Every definite verdict is pinned against the compiled run.
@@ -125,6 +126,11 @@ proc cm4(a, b: string) =
   if cmp(a, b) + 1 > 0 and a == "b" and b == "b": symexTarget("hit")
 proc cm5(a, b: string) =
   if cmp(a, b) > 1: symexTarget("hit")
+proc cm1d(a, b: string) =
+  # the strings fixed before the `cmp`: the prefix path alone (W-36e)
+  if a == "ab" and b == "abc" and cmp(a, b) != -1: symexTarget("hit")
+proc cm3d(a, b: string) =
+  if a == "" and b == "x" and cmp(a, b) < -1: symexTarget("hit")
 
 proc sd1(n: int) =
   let t = sorted(@[3, 1, 2])
@@ -176,13 +182,18 @@ suite "W-36c: seq slice assignment, string cmp sign, sorted":
     check pinFind(ss6, tLabel("hit")).status == sxSat
     check pinFind(ss6d, tLabel("hit")).status == sxUnsat
 
-  test "a symbolic position is a bit-vector bound the slice declines (ADR-0027)":
-    # in range or not, never a definite verdict: the position is a
-    # bit-vector, which `iekSeqSlice` does not take as a bound
-    for r in [symexFind(ss8, tLabel("hit")), symexFind(ss8d, tLabel("hit"))]:
-      check not r.trusted
-      check r.status == sxUnknown
-      check not r.errors.named(weInternalWalkerFault)
+  test "a symbolic param position is an Int bound, exact (W-36e)":
+    # W-36e (`collectSliceBoundParams`) allocates an `int` param named in a
+    # slice-assignment bound as a range-bounded Int (ADR-0027's lift for
+    # that shape): it declined as a bit-vector bound before. Natively a
+    # one-element splice of two zeros at any `a` in 0 .. 3 leaves length 5
+    # and `s[a] == 0`, so `ss8d`'s target is unreachable:
+    for a in 0 .. 3:
+      var s = @[1, 2, 3, 4]
+      s[a .. a] = @[0, 0]
+      check s.len == 5 and s[a] == 0
+    check pinFind(ss8, tLabel("hit")).status == sxSat
+    check pinFind(ss8d, tLabel("hit")).status == sxUnsat
     # outside the seq the native splice raises or never gets there: no `sxSat`
     check symexFind(ss8o, tLabel("hit")).status != sxSat
 
@@ -218,13 +229,25 @@ suite "W-36c: seq slice assignment, string cmp sign, sorted":
     check pinFind(cs9, tLabel("hit")).status == sxSat
     check pinFind(cs9d, tLabel("hit")).status == sxUnsat
 
-  test "system.cmp on strings, its magnitude read, declines":
+  test "system.cmp on strings, its magnitude read past a differing byte, declines":
+    # the magnitude there is `memcmp`'s, the C library's
     let c = cellKey(axStdlibBody, "system.cmp/string")
-    pinDecline(cm1, c, feUnsupportedOp, needle = render(c))
     pinDecline(cm2, c, feUnsupportedOp, needle = render(c))
-    pinDecline(cm3, c, feUnsupportedOp, needle = render(c))
-    pinDecline(cm4, c, feUnsupportedOp, needle = render(c))
-    pinDecline(cm5, c, feUnsupportedOp, needle = render(c))
+
+  test "system.cmp on strings, its magnitude read on the prefix path, is exact (W-36e)":
+    # W-36e: where the shorter string is a prefix of the longer, `memcmp`
+    # over the shorter length is 0 and the value is `a.len - b.len`
+    # (strmantle.nim `cmpStrings`), platform-independent; each witness
+    # below is on that path and replays natively. The twins fix the
+    # strings first, so only the prefix path is reached:
+    check cmp("ab", "abc") == -1
+    check cmp("", "x") == -1
+    check pinFind(cm1, tLabel("hit")).status == sxSat
+    check pinFind(cm1d, tLabel("hit")).status == sxUnsat
+    check pinFind(cm3, tLabel("hit")).status == sxSat
+    check pinFind(cm3d, tLabel("hit")).status == sxUnsat
+    check pinFind(cm4, tLabel("hit")).status == sxSat
+    check pinFind(cm5, tLabel("hit")).status == sxSat
 
   test "algorithm.sorted, the default comparator, concrete length":
     check pinFind(sd1, tLabel("hit")).status == sxSat

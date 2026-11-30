@@ -40,6 +40,12 @@ proc cmpF(a: float) =
   if cmp(a, 1.0) == 0: symexTarget("hit")
 proc cmpS(a, b: string) =
   if cmp(a, b) == -1: symexTarget("hit")
+proc cmpSd(a, b: string) =
+  # the strings fixed first: the prefix path alone (W-36e)
+  if a == "ab" and b == "abc" and cmp(a, b) != -1: symexTarget("hit")
+proc cmpSx(a, b: string) =
+  # past a differing byte: `memcmp`'s magnitude
+  if cmp(a, b) == -1 and a == "a" and b == "b": symexTarget("hit")
 proc appG[T](a, b: T; c: proc (x, y: T): int): bool = c(a, b) > 0
 proc myCmp[T](x, y: T): int =
   if x < y: -1 elif x == y: 0 else: 1
@@ -133,9 +139,18 @@ suite "PRC-STDROWS b: parseHex, cmp, sort, sorted, align, alignLeft":
     let c = cellKey(axStdlibBody, "system.cmp")
     check pinExact(valI, c, domain = idom).status == sxSat
 
-  test "system.cmp on strings, its value used, declines: the magnitude is memcmp's":
+  test "system.cmp on strings, its value used past a differing byte, declines: the magnitude is memcmp's":
     let c = cellKey(axStdlibBody, "system.cmp/string")
-    pinDecline(cmpS, c, feUnsupportedOp, needle = render(c))
+    pinDecline(cmpSx, c, feUnsupportedOp, needle = render(c))
+
+  test "system.cmp on strings, its value used on the prefix path, is exact (W-36e)":
+    # W-36e: `memcmp` over the shorter length is 0 exactly where the shorter
+    # string is a prefix of the longer, and the value there is
+    # `a.len - b.len` (strmantle.nim `cmpStrings`); the witness is on that
+    # path and replays natively, and the twin reaches no other path
+    check cmp("ab", "abc") == -1
+    check pinFind(cmpS, tLabel("hit")).status == sxSat
+    check pinFind(cmpSd, tLabel("hit")).status == sxUnsat
 
   test "a string argument to a closure call is exact (W-36c)":
     # RFC-0005 S8bh declined it; the declined shape decides now, and is

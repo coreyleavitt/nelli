@@ -83,6 +83,9 @@ proc sSortDesc(n: int) =
 proc sSortedAsc(n: int) =
   let s = sorted(@[3, 1, 2])
   if s[0] == 1 and n == 1: symexTarget("hit")
+proc sSortedAscD(n: int) =
+  let s = sorted(@[3, 1, 2])
+  if s[0] != 1 and n == 1: symexTarget("hit")
 proc sSortedDesc(n: int) =
   let s = sorted(@[3, 1, 2], system.cmp[int], Descending)
   if s[0] == 3 and n == 1: symexTarget("hit")
@@ -164,7 +167,11 @@ suite "PRC-DEF: the named stdlib calls (W-36b, PRC-STDROWS)":
     check pinExact(sSortDesc, c, domain = dom).status == sxSat
   test "algorithm.sorted":
     let c = cellKey(axStdlibBody, "algorithm.sorted")
-    # the default comparator reaches `mergeAlt` by value and past the call
-    # depth: a named decline (W-36c)
-    pinDecline(sSortedAsc, c, feUnsupportedOp, needle = "by-value argument")
+    # the default comparator declined here (`mergeAlt` by value, past the
+    # call depth) until W-36c's `sorted` row made it exact
+    # (`tsymex_0016_w36c_stdrows` sd1/sd1d pin the same shape); the sort
+    # is deterministic, so the twin's target is unreachable natively:
+    check sorted(@[3, 1, 2])[0] == 1
+    check pinExact(sSortedAsc, c, domain = dom).status == sxSat
+    check pinFind(sSortedAscD, tLabel("hit")).status == sxUnsat
     check pinExact(sSortedDesc, c, domain = dom).status == sxSat

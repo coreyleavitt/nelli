@@ -154,7 +154,7 @@ const frontierOne = block:
 suite "RFC-0016 K7a (c) -- a cut run is never trusted":
   ## Each test also writes a pin record naming the cap (`pinCap`), so K1a's
   ## `capkind:` join sees it. The caps with no test here (`ckHeapDepth`,
-  ## `ckLoopUnwindFollow`, `ckVariantForks`, `ckVariantFieldAllocs`) stay
+  ## `ckLoopUnwindFollow`, `ckVariantFieldAllocs`; `ckVariantForks` retired by HRV-07c) stay
   ## allowlisted in `tests/0016-allowlist/capkind.txt` until K7c.
 
   test "k-unroll cut (ckLoopUnwind)":

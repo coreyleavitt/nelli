@@ -1079,6 +1079,12 @@ type
       mvlZeroFilled*: bool         ## RFC-0016 PRC-NESTVAR-f (W-71f slice D):
                                    ## the constructor omits a field of the
                                    ## active chain, so Nim zeroes the object
+      mvlAxisDiscs*: seq[IRExpr]   ## RFC-0016 HRV-07c: per axis, nil for a
+                                   ## literal tag (`mvlAxisTags`), else the
+                                   ## symbolic discriminator; such an axis's
+                                   ## `mvlAxisFields` entry is EVERY arm's
+                                   ## fields, in `arms` order (any arm may be
+                                   ## the active one). Empty: all literal.
     of iekVariantFieldSet:
       vfsRecv*:      IRExpr       ## the variant value written into
       vfsFieldName*: string       ## the field replaced (never a discriminator)
@@ -3086,7 +3092,8 @@ proc mkVariantLit*(ty: IRType, tagOrd: int, tagName: string,
 proc mkMultiVariantLit*(ty: IRType, axisTags: seq[int],
                         axisFields: seq[seq[IRExpr]],
                         plainFields: seq[IRExpr];
-                        zeroFilled = false): IRExpr =
+                        zeroFilled = false;
+                        axisDiscs: seq[IRExpr] = @[]): IRExpr =
   ## RFC-0005 S8p. `ty` is the full `itMultiVariant` IRType; `axisTags[i]`
   ## is the literal discriminator of `ty.mvAxes[i]` and `axisFields[i]` the
   ## field exprs of the arm it selects, in its `fieldNames` order. RFC-0005
@@ -3099,7 +3106,7 @@ proc mkMultiVariantLit*(ty: IRType, axisTags: seq[int],
     "mkMultiVariantLit: plain-field arity mismatch"
   IRExpr(kind: iekMultiVariantLit, mvlTy: ty, mvlAxisTags: axisTags,
          mvlAxisFields: axisFields, mvlPlainFields: plainFields,
-         mvlZeroFilled: zeroFilled)
+         mvlZeroFilled: zeroFilled, mvlAxisDiscs: axisDiscs)
 
 proc mkVariantFieldSet*(recv: IRExpr, fieldName: string, tags: seq[int],
                          val: IRExpr; variantTy: IRType = nil): IRExpr =
@@ -5695,7 +5702,10 @@ proc render*(e: IRExpr): string =
     var inner = ""
     for ai, t in e.mvlAxisTags:
       if ai > 0: inner.add ";"
-      inner.add "@" & $t
+      if ai < e.mvlAxisDiscs.len and e.mvlAxisDiscs[ai] != nil:
+        inner.add "@?" & render(e.mvlAxisDiscs[ai])
+      else:
+        inner.add "@" & $t
       for c in e.mvlAxisFields[ai]: inner.add "," & render(c)
     for c in e.mvlPlainFields: inner.add "," & render(c)
     "MVr(" & inner & ")"

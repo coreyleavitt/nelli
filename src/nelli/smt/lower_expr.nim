@@ -4935,12 +4935,43 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
   for fe in e.mvlPlainFields:
     plainFields.add lower(env, fe)
   var axes: seq[VariantAxisSym]
+  var anySymbolic = false
   for ai, ax in ty.mvAxes:
     let discBoxed = new(SymVal)
-    discBoxed[] = discConst(ax.discTy, int64(e.mvlAxisTags[ai]))
-    let (armFields, armNames) = variantLitArms(env, ax.arms, e.mvlAxisTags[ai],
-                                               e.mvlAxisFields[ai],
-                                               ty.mvObjectName & "." & ax.discName)
+    var armFields: OrderedTable[int, seq[SymVal]]
+    var armNames: OrderedTable[int, seq[string]]
+    if ai < e.mvlAxisDiscs.len and e.mvlAxisDiscs[ai] != nil:
+      # RFC-0016 HRV-07c: a symbolic discriminator. The value is the one the
+      # constructor builds for whichever tag the discriminator holds: every
+      # arm carries the fields it would have as the active one (a read of an
+      # arm the discriminator does not select is `FieldDefect`, so the others
+      # are never observed), the discriminator the symbolic one.
+      anySymbolic = true
+      let d = lower(env, e.mvlAxisDiscs[ai])
+      let proto = discConst(ax.discTy, 0)
+      if d.kind != proto.kind:
+        queueDegrade(feUnsupportedOp,
+          "a multi-case constructor's symbolic discriminator `" & ax.discName &
+            "` lowers to " & $d.kind & ", not " & $proto.kind)
+        var scratch: seq[Z3Bool]
+        discBoxed[] = allocateSym(ax.discTy, "__mvSymDisc." & ax.discName, scratch)
+      else:
+        discBoxed[] = d
+      armFields = initOrderedTable[int, seq[SymVal]]()
+      armNames = initOrderedTable[int, seq[string]]()
+      var k = 0
+      for arm in ax.arms:
+        armNames[arm.tagOrdinal] = arm.fieldNames
+        var fs: seq[SymVal]
+        for j in 0 ..< arm.fieldNames.len:
+          fs.add lower(env, e.mvlAxisFields[ai][k])
+          inc k
+        armFields[arm.tagOrdinal] = fs
+    else:
+      discBoxed[] = discConst(ax.discTy, int64(e.mvlAxisTags[ai]))
+      (armFields, armNames) = variantLitArms(env, ax.arms, e.mvlAxisTags[ai],
+                                             e.mvlAxisFields[ai],
+                                             ty.mvObjectName & "." & ax.discName)
     axes.add VariantAxisSym(discName: ax.discName, disc: discBoxed,
                             armFields: armFields, armFieldNames: armNames,
                             parentAxis: ax.parentAxis, parentTags: ax.parentTags)
@@ -4950,8 +4981,10 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
   # RFC-0016 PRC-NESTVAR-f (W-71f): the top union's bytes are the active
   # chain's fields and nested discriminators over bytes no write reached
   # (indeterminate: the constructor does not zero what it names whole).
+  # RFC-0016 HRV-07c: no image under a symbolic discriminator (which arm's
+  # bytes are laid down depends on it); a later unchecked read declines.
   let gate = multiImageGate(ty)
-  if gate.isSome:
+  if gate.isSome and not anySymbolic:
     let img = multiTopsImage(gate.get, ty, axes,
                              (if e.mvlZeroFilled: multiZeroImage(gate.get)
                               else: multiUnwrittenImage(gate.get)))

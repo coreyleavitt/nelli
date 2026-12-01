@@ -2373,29 +2373,17 @@ proc walkVariantConstructSymArm(stmt: IRStmt, paths: seq[Path],
   # PARSE-TIME-captured file:line:col + `n.repr`) is glued in VERBATIM.
   var out2: seq[Path]
   let vcsTy = stmt.vcsVariantTy
+  # RFC-0016 HRV-07c: past `maxVariantConstructorForks` the construction is
+  # not forked per tag but built ONCE with the discriminator symbolic and the
+  # path held to the tag set (`disc in vcsTagSet`, one disjunction): every
+  # arm field is its `default(T)` in every fork, and so is the union's byte
+  # image, so the forks differ in the discriminator alone and the one value
+  # is exactly their union. Within the budget the per-tag fork stays (each
+  # path's discriminator a literal). Before HRV-07c past the budget declined
+  # `beBudgetExhaustedUnmodelled`.
   let vcsBudget = w.settings.budget.maxVariantConstructorForks
-  if vcsBudget > 0 and stmt.vcsTagSet.len > vcsBudget:
-    # RFC-0005 S6a: `beBudgetExhaustedUnmodelled` (`dcSubstituted`), not
-    # the k-unroll's `beBudgetExhausted` — the construction is skipped,
-    # the destination bound to a fresh value (RFC-0005 S8ba; it was left
-    # unbound) and `vcsDiscExpr`/`vcsPlainFields` are
-    # never lowered, so their raise forks are dropped: a stale env.
-    let d = w.degrade(beBudgetExhaustedUnmodelled,
-      stmt.vcsLoc & ": variant constructor fork budget exhausted " &
-           "(maxVariantConstructorForks=" & $vcsBudget & ", feasible " &
-           "tags=" & $stmt.vcsTagSet.len & ") — construction unmodeled " &
-           "(beBudgetExhaustedUnmodelled)", cap = ckVariantForks)
-    for p in paths:
-      # RFC-0005 S8ba: `stmt.vcsResultVar` is bound to a fresh value of
-      # the variant type on the tainted path (`declinedVariantEnv`). It
-      # was left UNBOUND, and the parser's A-normalised `let p = <temp>`
-      # then read it at once and declined a second time as an unmodelled
-      # global (`feGlobalReadUnmodelled`, RFC-0005 S6a's pin). SND-1's
-      # per-path taint is forced via `forkPathTainted` so the verdict
-      # never rides a bare `w.sawUnknown` alone. RFC-0005 S1: one token
-      # `d`, forked onto every path.
-      out2.add forkPathTainted(p, p.pc, declinedVariantEnv(p.env, stmt), d)
-    return selfTainted(out2)
+  let merged = vcsBudget > 0 and stmt.vcsTagSet.len > vcsBudget
+  let vcsForks = if merged: 1 else: stmt.vcsTagSet.len
   # N9 (round-6 review remediation), made RECURSIVE by D2 (round-6 review
   # remediation). `maxVariantConstructorForks` above only bounds the OUTER
   # fork count (`vcsTagSet.len`); the per-fork field-allocation loop below
@@ -2415,14 +2403,14 @@ proc walkVariantConstructSymArm(stmt: IRStmt, paths: seq[Path],
   for arm in vcsTy.vArms:
     for ft in arm.fieldTypes:
       vcsArmFieldCost = satAdd64(vcsArmFieldCost, allocCostOf(ft))
-  let vcsFieldAllocs = satMul64(int64(stmt.vcsTagSet.len), vcsArmFieldCost)
+  let vcsFieldAllocs = satMul64(int64(vcsForks), vcsArmFieldCost)
   let vcsFieldBudget = w.settings.budget.maxVariantConstructorFieldAllocs
   if vcsFieldBudget > 0 and vcsFieldAllocs > int64(vcsFieldBudget):
     # RFC-0005 S6a: same substitution as the fork-count budget above.
     let d = w.degrade(beBudgetExhaustedUnmodelled,
       stmt.vcsLoc & ": variant constructor field-allocation budget " &
            "exhausted (maxVariantConstructorFieldAllocs=" &
-           $vcsFieldBudget & ", forks=" & $stmt.vcsTagSet.len &
+           $vcsFieldBudget & ", forks=" & $vcsForks &
            " x leaf-allocs-per-fork=" & $vcsArmFieldCost & " = " &
            $vcsFieldAllocs & ") — construction unmodeled " &
            "(beBudgetExhaustedUnmodelled)", cap = ckVariantFieldAllocs)
@@ -2521,6 +2509,47 @@ proc walkVariantConstructSymArm(stmt: IRStmt, paths: seq[Path],
         cur = nxt
       fieldPaths.add cur
     for (cp, plainFields) in fieldPaths:
+      if merged:
+        # RFC-0016 HRV-07c: one value, the discriminator symbolic
+        var inSet = mkBool(false)
+        for tag in stmt.vcsTagSet: inSet = inSet or vcsDiscEq(int64(tag))
+        let proto = discConst(vcsTy.vDiscTy, 0)
+        var disc: SymVal
+        if discSV.kind == proto.kind:
+          disc = discSV
+        else:
+          # the discriminator's own representation, equal to it on `inSet`
+          disc = discConst(vcsTy.vDiscTy, int64(stmt.vcsTagSet[^1]))
+          for k in countdown(stmt.vcsTagSet.len - 2, 0):
+            let t = stmt.vcsTagSet[k]
+            disc = iteSV(vcsDiscEq(int64(t)), discConst(vcsTy.vDiscTy, int64(t)),
+                         disc)
+        var armFields = initOrderedTable[int, seq[SymVal]]()
+        var armNames  = initOrderedTable[int, seq[string]]()
+        for arm in vcsTy.vArms:
+          armNames[arm.tagOrdinal] = arm.fieldNames
+          var fields: seq[SymVal]
+          for j, ft in arm.fieldTypes:
+            inc variantConstructSymFreshCounter
+            fields.add defaultZero(ft, "__variantConstructSym." &
+              vcsTy.vObjectName & ".@" & arm.tagName & "." &
+              arm.fieldNames[j] & ".merged." & $variantConstructSymFreshCounter)
+          armFields[arm.tagOrdinal] = fields
+        let discBoxed = new(SymVal)
+        discBoxed[] = disc
+        var newSV = SymVal(kind: svVariant, vDisc: discBoxed,
+                           vDiscName: vcsTy.vDiscName,
+                           vObjectName: vcsTy.vObjectName,
+                           vArmFields: armFields, vArmFieldNames: armNames,
+                           vPlainFields: plainFields,
+                           vPlainFieldNames: vcsTy.vPlainFieldNames)
+        let gate = unionImageGate(vcsTy)
+        if gate.isSome: newSV.vImage = zeroImage(gate.get)
+        if activeMemberTracked(vcsTy): newSV.vActive = activeOf(discBoxed[])
+        var newEnv = cp.env
+        newEnv[stmt.vcsResultVar] = newSV
+        out2.add forkPath(cp, cp.pc & @[inSet], newEnv)
+        continue
       for tag in stmt.vcsTagSet:
         var armFields = initOrderedTable[int, seq[SymVal]]()
         var armNames  = initOrderedTable[int, seq[string]]()

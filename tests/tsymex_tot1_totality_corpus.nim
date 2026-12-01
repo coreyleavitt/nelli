@@ -142,9 +142,34 @@ proc corpusMultiVariantConstrDead(k: Tot1AxisA, x: int) =
     symexTarget("multivariant_constr_dead")
 
 proc corpusNestedMultiVariantConstr(k: Tot1AxisA, x: int) =
+  ## RFC-0016 HRV-07c: exact (one value, `mvMergedCtor`); pinned below the
+  ## corpus with its refuting twin.
   let t = Tot1NestedMultiVariant(axis1: k, axis2: tot1bQ, b2: x)
   if t.b2 == 42:
     symexTarget("nested_multivariant_constr")
+
+proc corpusNestedMultiVariantConstrDead(k: Tot1AxisA, x: int) =
+  let t = Tot1NestedMultiVariant(axis1: k, axis2: tot1bQ, b2: x)
+  if t.b2 == 42 and (x != 42 or t.axis1 != k):
+    symexTarget("nested_multivariant_constr_dead")
+
+# RFC-0016 HRV-07c moved the A1 row here: a SINGLE-case constructor with a
+# symbolic discriminator that names an arm field (Nim admits it under a
+# `case` that proves the branch). The fork-per-tag construction sets no arm
+# field, so it stays a classified `feUnsupportedExprKind` decline.
+type
+  Tot1ArmVariant = object
+    case kind: Tot1AxisA
+    of tot1aX: ax: int
+    of tot1aY: ay: int
+
+proc corpusArmFieldSymDiscConstr(k: Tot1AxisA, x: int) =
+  case k
+  of tot1aX:
+    let t = Tot1ArmVariant(kind: k, ax: x)
+    if t.ax == 42:
+      symexTarget("armfield_symdisc_constr")
+  of tot1aY: discard
 
 # Round-6 A3 (ADR-0029): a symbolic-discriminant variant CONSTRUCTION whose
 # feasible tag set exceeds `maxVariantConstructorForks` (default 8) — here a
@@ -172,10 +197,36 @@ type
     of tot1w9: f9: int
 
 proc corpusVariantConstructBudgetExceeded(b: byte, x: int) =
+  ## RFC-0016 HRV-07c: exact (one value past the fork budget); pinned below
+  ## the corpus. The A3 row moved to `corpusVariantFieldAllocsExceeded`.
   let op = if b == 1'u8: tot1w0 else: tot1w1
   let v = Tot1WideVariant(kind: op, tag: x)
   if v.tag == 42:
     symexTarget("variant_construct_budget_exceeded")
+
+# RFC-0016 HRV-07c: the A3 row's walk-time budget carrier. Eight tags (within
+# the fork budget, so forked per tag) of two fields each: 8 forks x 16 leaf
+# allocations = 128 > `maxVariantConstructorFieldAllocs` (64).
+type
+  Tot1FieldTag = enum
+    tot1f0, tot1f1, tot1f2, tot1f3, tot1f4, tot1f5, tot1f6, tot1f7
+  Tot1FieldsVariant = object
+    tag: int
+    case kind: Tot1FieldTag
+    of tot1f0: g00, g01: int
+    of tot1f1: g10, g11: int
+    of tot1f2: g20, g21: int
+    of tot1f3: g30, g31: int
+    of tot1f4: g40, g41: int
+    of tot1f5: g50, g51: int
+    of tot1f6: g60, g61: int
+    of tot1f7: g70, g71: int
+
+proc corpusVariantFieldAllocsExceeded(b: byte, x: int) =
+  let op = if b == 1'u8: tot1f0 else: tot1f1
+  let v = Tot1FieldsVariant(kind: op, tag: x)
+  if v.tag == 42:
+    symexTarget("variant_field_allocs_exceeded")
 
 # Round-6 B2 recorded a NARROWING int conversion (`uint8(x)` truncating an
 # `int32`) as a classified decline (no truncate primitive). RFC-0005 S8j
@@ -448,10 +499,10 @@ let
   rCast          = pinFind(corpusCastSubExpr,          tLabel("cast_subexpr"))
   rLowHighNonInt = pinFind(corpusLowHighNonIntFamily,  tLabel("low_high_non_int_family"))
   rMultiVariant  = pinFind(corpusMultiVariantConstr,   tLabel("multivariant_constr"))
-  rNestedMultiVariant = pinFind(corpusNestedMultiVariantConstr,
-                                   tLabel("nested_multivariant_constr"))
-  rVariantConstructBudget = pinFind(corpusVariantConstructBudgetExceeded,
-                                       tLabel("variant_construct_budget_exceeded"))
+  rNestedMultiVariant = pinFind(corpusArmFieldSymDiscConstr,
+                                   tLabel("armfield_symdisc_constr"))
+  rVariantConstructBudget = pinFind(corpusVariantFieldAllocsExceeded,
+                                       tLabel("variant_field_allocs_exceeded"))
   rNarrowIntConv      = pinFind(corpusNarrowIntConv,      tLabel("narrow_int_conv"))
   rReinterpretIntConv = pinFind(corpusReinterpretIntConv, tLabel("reinterpret_int_conv"))
   rReinterpretIntConvSoundness = pinFind(corpusReinterpretIntConvSoundness,
@@ -485,19 +536,21 @@ let corpus = @[
              status: rLowHighNonInt.status, errors: rLowHighNonInt.errors,
              expectedKind: feUnsupportedExprKind, hasKindCheck: true),
 
-  CorpusItem(label: "A1: itMultiVariant (multi-case-object) constructor, nested axis",
+  CorpusItem(label: "A1: symbolic-disc single-case constructor naming an arm field",
              surface: "1. parser catch-all",
-             backstops: "Round-6 A1 (ADR-0029 — itVariant/itMultiVariant " &
-                        "arm split; a symbolic-discriminator itMultiVariant " &
-                        "construction with a nested axis stays a classified " &
-                        "decline, RFC-0016 HRV-07c)",
+             backstops: "Round-6 A1/A3 (ADR-0029 — a symbolic-discriminator " &
+                        "itVariant construction that names an arm field " &
+                        "stays a classified decline; the nested-axis " &
+                        "multi-case carrier is exact since RFC-0016 HRV-07c)",
              status: rNestedMultiVariant.status, errors: rNestedMultiVariant.errors,
              expectedKind: feUnsupportedExprKind, hasKindCheck: true),
 
-  CorpusItem(label: "A3: symbolic-disc variant construction past maxVariantConstructorForks",
+  CorpusItem(label: "A3: symbolic-disc variant construction past maxVariantConstructorFieldAllocs",
              surface: "4. walk-time resource-budget decline",
-             backstops: "Round-6 A3 (ADR-0029 — isVariantConstructSym's " &
-                        "maxVariantConstructorForks structural budget, " &
+             backstops: "Round-6 A3 / N9 (ADR-0029 — isVariantConstructSym's " &
+                        "maxVariantConstructorFieldAllocs structural budget; " &
+                        "past maxVariantConstructorForks is exact since " &
+                        "RFC-0016 HRV-07c, " &
                         "reusing the beBudgetExhausted kind the " &
                         "maxLoopUnwind/maxFrontierSize precedents use)",
              status: rVariantConstructBudget.status, errors: rVariantConstructBudget.errors,
@@ -622,6 +675,26 @@ suite "symex TOT-1 — former rows now exact (A1, SND-1)":
                     tLabel("multivariant_constr_dead"))
     checkpoint($r.status & " " & $r.errors)
     check r.status == sxUnsat
+
+  test "A1/RFC-0016 HRV-07c: a nested-axis multi-case constructor with a symbolic discriminator is sxSat (b2 == 42)":
+    let r = pinFind(corpusNestedMultiVariantConstr,
+                    tLabel("nested_multivariant_constr"))
+    check r.status == sxSat
+    if r.status == sxSat:
+      check r.witness[1] == 42
+
+  test "A1/RFC-0016 HRV-07c SOUNDNESS: its refuting twin is sxUnsat":
+    let r = pinFind(corpusNestedMultiVariantConstrDead,
+                    tLabel("nested_multivariant_constr_dead"))
+    checkpoint($r.status & " " & $r.errors)
+    check r.status == sxUnsat
+
+  test "A3/RFC-0016 HRV-07c: a 10-tag construction past the fork budget is sxSat (tag == 42)":
+    let r = pinFind(corpusVariantConstructBudgetExceeded,
+                    tLabel("variant_construct_budget_exceeded"))
+    check r.status == sxSat
+    if r.status == sxSat:
+      check r.witness[1] == 42
 
   test "SND-1/RFC-0016 PRC-53b: an unchecked ref discriminator write is modelled, sxSat (acc == 10.0)":
     check rDivAssign.status == sxSat

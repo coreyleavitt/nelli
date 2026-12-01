@@ -207,7 +207,7 @@ proc m5d(j: K) =
   var v = ME(k: kC, j: j)
   if v.k == kC and v.j == kC and j == kA: symexTarget("hit")
 proc m8(k, j: K) =
-  ## 3 x 3 tags: over the budget, declined by name
+  ## 3 x 3 tags: over the budget, one value since HRV-07c
   var v = M3(k: k, j: j)
   if v.k == kB and v.j == kA: symexTarget("hit")
 proc m6(k: K) =
@@ -215,7 +215,7 @@ proc m6(k: K) =
   var v = M3(k: k, j: kC)
   if v.k == kA and v.a == 0: symexTarget("hit")
 proc m7(k: Big) =
-  ## 30 tags on one axis: over the fork budget, declined by name
+  ## 30 tags on one axis: over the fork budget, one value since HRV-07c
   var v = MBig(k: k, j: kC)
   if v.k == b20: symexTarget("hit")
 
@@ -268,6 +268,6 @@ suite "HRV-07b: a multi-case constructor with a symbolic discriminator":
   test "an else-covered axis":
     sat(m5); unsat(m5d)
 
-  test "past the fork budget stays declined by name":
-    declines(m7, beBudgetExhaustedUnmodelled)
-    declines(m8, beBudgetExhaustedUnmodelled)
+  test "past the fork budget is one value (HRV-07c; twins in hrv07c_variant)":
+    sat(m7)
+    sat(m8)

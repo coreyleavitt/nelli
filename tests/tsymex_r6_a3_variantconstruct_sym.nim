@@ -179,6 +179,13 @@ proc sutBudgetExceeded(b: byte, n: int) =
   if p.tag == 5:
     symexTarget("budget_exceeded_reached")
 
+proc sutBudgetExceededDead(b: byte, n: int) =
+  ## RFC-0016 HRV-07c: natively `p.kind` is `wt0` or `wt1`
+  let op = if b == 1'u8: wt0 else: wt1
+  let p = WideObj(kind: op, tag: n)
+  if p.tag == 5 and p.kind == wt9:
+    symexTarget("budget_exceeded_reached")
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -236,25 +243,17 @@ suite "symex round-6 A3 — parse-time case-branch tag-set narrowing":
     check res.status == sxSat
     check res.witness[1] == 6
 
-suite "symex round-6 A3 — maxVariantConstructorForks budget-exceeded decline":
+suite "symex round-6 A3 — past maxVariantConstructorForks (RFC-0016 HRV-07c)":
 
-  test "A3-6: the SAME 10-tag enum, UNNARROWED (top-level construction) -> classified sxUnknown, never sxSat/crash":
+  # Was a classified `beBudgetExhaustedUnmodelled` decline. Since HRV-07c the
+  # construction past the budget is ONE value, the discriminator symbolic and
+  # held to the tag set, so the run is exact.
+  test "A3-6: the SAME 10-tag enum, UNNARROWED (top-level construction) -> exact":
     let res = symexFind(sutBudgetExceeded, tLabel("budget_exceeded_reached"))
-    check res.status == sxUnknown
-    check res.status != sxSat
-    var hasClassified = false
-    var msg = ""
-    for e in res.errors:
-      # RFC-0005 S6a: the variant-ctor budget is `beBudgetExhaustedUnmodelled`.
-      if e.kind == beBudgetExhaustedUnmodelled and e.severity == sevError:
-        hasClassified = true
-        msg = e.msg
-    check hasClassified
-    # Walk-time loc discipline: file:line:col + n.repr, carried verbatim
-    # from the parse-time `vcsLoc` field (no NimNode exists at walk time).
-    check "tsymex_r6_a3_variantconstruct_sym.nim" in msg
-    check "WideObj" in msg
-    check "maxVariantConstructorForks" in msg
+    check res.status == sxSat
+    check res.witness[1] == 5
+    check symexFind(sutBudgetExceededDead,
+                    tLabel("budget_exceeded_reached")).status == sxUnsat
 
 suite "symex round-6 A3 — cache-key wiring":
 

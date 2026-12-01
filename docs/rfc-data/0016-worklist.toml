@@ -3304,14 +3304,26 @@ pins = ["tsymex_0016_hrv07b_procarr", "tsymex_0016_hrv07_values"]
 id = "HRV-07c"
 table = "5.9"
 title = "the remainder of HRV-07b: a variant constructor whose symbolic discriminator exceeds the fork budget, and the routine-array shapes the unroll does not take"
-state = "open"
-note = "open: split from HRV-07b. (1) a symbolic discriminator whose tag set (or, for a multi-case constructor, the product of the `case` parts' tag sets) exceeds `maxVariantConstructorForks` (8; an else-covered enum of 30 values, a 3 x 3 constructor) declines `beBudgetExhaustedUnmodelled`; the budget is not raised and the construction is not modelled past it. (2) a call through an array or seq of proc values the unroll does not take stays declined by name: a `var` seq (`ceUnsupportedHof`), an element that is a lambda or a capturing routine, an array not indexed from 0, a non-`int` index, more than 16 elements. (3) a multi-case constructor with a nested axis and a symbolic discriminator (`feUnsupportedExprKind`). The cell stays here because `errorkind:feUnsupportedOp` has many other producers."
+state = "closed"
+note = "closed on `wip/w5-hrv07c` (walker 683), c and cpp, each verdict `pinFind`ed against the compiled run with a sat and a refuting twin. (1) Past `maxVariantConstructorForks` a symbolic-discriminator constructor is built ONCE, not declined: the discriminator stays symbolic and every arm carries the fields it would have as the active one (an unselected arm's read is `FieldDefect`, so no other slot is observed). Single case (`walkVariantConstructSymArm`): every arm field is `default(T)` in every fork and so is the byte image, so the forks differ in the discriminator alone and one value with the path held to the tag set (one disjunction) is exactly their union. Multi case (`mvMergedCtor`, `iekMultiVariantLit.mvlAxisDiscs`): each named field is evaluated once into a temp every arm naming it reads; no byte image is laid under a symbolic axis (a later unchecked out-of-arm read declines). Within the budget the per-tag fork stays (each path's discriminator a literal, which the c byte image of a multi-case object needs). `ckVariantForks` is retired: nothing cuts there. (3) The same one-value build takes a nested `case` part (named, symbolic or unnamed nested discriminator) and an `else` arm over a range discriminator; the tot1 A1 row moved to a single-case symbolic-discriminator constructor naming an arm field (`feUnsupportedExprKind`), the A3 row to the field-allocation budget. (2) `fs[i](n)` over an array indexed from a literal other than 0, by an enum (no explicit ordinals) or a range, with any integer, enum or range index type, is dispatched (`procArrayShape`); one arm per distinct routine over every index holding it (`i == 1 or i == 3`), at most 16 distinct routines over at most 256 elements. Remainder: HRV-07d."
 home = "W5"
 source = "HRV-07b"
-evidence = "pinned at 607, c and cpp: `tsymex_0016_hrv07_values` `v7` and `tsymex_0016_hrv07b_procarr` `m7`/`m8` (`beBudgetExhaustedUnmodelled`), `q3` (`ceUnsupportedHof`)."
-moves = "a variant constructor past the fork budget, a call through a resized or non-literal array of proc values"
+evidence = "pinned at 683, c and cpp, `tests/tsymex_0016_hrv07c_variant.nim`: `v1`/`v2`/`v3` (30 tags, else arm, FieldDefect), `m7`/`m8`/`m8f`/`m9` (30 x 1, 3 x 3, an arm field under a narrowing `case`), `n1`..`n4` (nested part), `p1`..`p5` (from 2, out of range below, enum index, int8 index, 20 elements over two routines) `sxSat`/`sxRaised`-arm sat, each twin `sxUnsat`; `p6` (`feUnsupportedOp`) and `q3` (`ceUnsupportedHof`) declined by name. Flipped pins: `tsymex_0016_hrv07_values` `v7`, `tsymex_0016_hrv07b_procarr` `m7`/`m8`, `tsymex_0016_k7c_caps` (the ckVariantForks cut, now sat with an unsat twin), `tsymex_r6_a3_variantconstruct_sym` A3-6, `tsymex_0016_w4h1b_caseexpr_narrow`, `tsymex_tot1_totality_corpus` A1/A3."
+moves = "a variant constructor past the fork budget (sxUnknown to exact), a multi-case constructor with a nested part and a symbolic discriminator (sxUnknown to exact), a call through an array of routines indexed from a non-zero literal, by an enum or range, or of more than 16 elements over at most 16 routines (sxUnknown to exact)"
+pins = ["tsymex_0016_hrv07c_variant", "tsymex_0016_hrv07b_procarr", "tsymex_0016_hrv07_values"]
+
+[[row]]
+id = "HRV-07d"
+table = "5.9"
+title = "the remainder of HRV-07c: a lambda, capturing or `var`-seq element in an array of routines, and a single-case symbolic-discriminator constructor that names an arm field"
+state = "open"
+note = "open: split from HRV-07c. (1) a call through an array of routines whose element is a lambda or a capturing routine (`feUnsupportedOp`): the dispatch arm is a direct call of a top-level routine; a closure element needs the closure machinery's site key per arm. (2) a `var` seq of routines written before the call (`ceUnsupportedHof`, `seNestedSeqUnsupported`): needs a heap model of the proc cells, not sound yet. (3) more than 16 distinct routines, or more than 256 elements. (4) a single-case constructor with a symbolic discriminator that names an arm field under a `case` proving its branch (`V(kind: k, ax: x)` inside `case k of aX:`, `feUnsupportedExprKind`): the walker construction sets no arm field; the multi-case build (`mvMergedCtor`) already does this. (5) not measured: a c-backend unchecked out-of-arm read of a multi-case value built with a symbolic discriminator, which has no byte image (expected to decline). The cell stays here because `errorkind:feUnsupportedOp` has many other producers."
+home = "W5"
+source = "HRV-07c"
+evidence = "pinned at 683, c and cpp: `tsymex_0016_hrv07c_variant` `p6` (`feUnsupportedOp`, `ceClosureBodyUncertain`), `q3` (`ceUnsupportedHof`); `tsymex_tot1_totality_corpus` A1 (`corpusArmFieldSymDiscConstr`, `feUnsupportedExprKind`)."
+moves = "a call through an array of closures, a single-case constructor naming an arm field with a symbolic discriminator"
 cells = ["errorkind:feUnsupportedOp"]
-pins = ["tsymex_0016_hrv07b_procarr", "tsymex_0016_hrv07_values"]
+pins = ["tsymex_0016_hrv07c_variant", "tsymex_tot1_totality_corpus"]
 
 [[row]]
 id = "HRV-09"

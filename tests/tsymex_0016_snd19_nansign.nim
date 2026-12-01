@@ -1,0 +1,171 @@
+## RFC-0016 SND-19: the sign of a NaN.
+##
+## The SMT IEEE theory has one NaN and no sign, so `signbit` lowered to
+## `isNegative`, which is false on NaN. Natively on x86-64 the default NaN
+## (`0.0 / 0.0`, `inf - inf`, `0.0 * inf`, `sqrt(-1)`, a float32 conversion of
+## one) has its sign bit SET, and a NaN made by `-x`, `abs`, `copySign`, a
+## `NaN` constant or `parseFloat` has either sign (probed on c and cpp, Nim
+## 2.2.10, x86-64; the table is in the handoff). So `if signbit(x / y)` with
+## `x = y = 0.0` was a false `sxUnsat`, and `copySign(1.0, x / y)` read a
+## positive sign natively negative.
+##
+## The sign bit of a NaN is a fresh boolean choice (`feUnsupportedOpHavoc`):
+## a refutation holds for both signs, a candidate that needs one is replayed
+## natively. The sign of every other value stays exact (`isNegative`).
+import std/[unittest, strutils, math]
+import nelli/symex
+import nelli/smt/canonicalize
+import ./s8cu_helpers
+
+suite "SND-19: walker version":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 691
+
+# ---- signbit of a computed NaN: 0.0 / 0.0 is negative natively ---------------
+proc sbDiv(x, y: float) =
+  if x == 0.0 and y == 0.0 and signbit(x / y): symexTarget("hit")
+proc sbDivPos(x, y: float) =
+  if x == 0.0 and y == 0.0 and not signbit(x / y): symexTarget("hit")
+# negating a NaN flips its sign: -(0.0 / 0.0) is positive
+proc sbNeg(x, y: float) =
+  if x == 0.0 and y == 0.0 and signbit(-(x / y)): symexTarget("hit")
+proc sbNegPos(x, y: float) =
+  if x == 0.0 and y == 0.0 and not signbit(-(x / y)): symexTarget("hit")
+# `inf - inf`, `0 * inf`, `sqrt(-1)`: each negative natively
+proc sbInfSub(x: float) =
+  if x == Inf and signbit(x - x): symexTarget("hit")
+proc sbZeroInf(x, y: float) =
+  if x == 0.0 and y == Inf and signbit(x * y): symexTarget("hit")
+proc sbSqrt(x: float) =
+  if x == -1.0 and signbit(sqrt(x)): symexTarget("hit")
+# the sign of a NaN that is not a NaN's is still decided (no NaN reachable)
+proc sbDivOne(x, y: float) =
+  if x == 1.0 and y == 1.0 and signbit(x / y): symexTarget("hit")
+proc sbDivNegOne(x, y: float) =
+  if x == 1.0 and y == -1.0 and signbit(x / y): symexTarget("hit")
+# float32
+proc sbDiv32(x, y: float32) =
+  if x == 0.0'f32 and y == 0.0'f32 and signbit(x / y): symexTarget("hit")
+proc sbDiv32One(x, y: float32) =
+  if x == 1.0'f32 and y == 1.0'f32 and signbit(x / y): symexTarget("hit")
+
+suite "SND-19: signbit of a NaN is a choice":
+  test "0.0 / 0.0 reaches signbit natively, the walker does not refute it":
+    check pinFind(sbDiv, tLabel("hit")).status == sxSat
+  test "a NaN's sign choice does not refute the other sign either":
+    check pinFind(sbNeg, tLabel("hit")).status in {sxSat, sxUnknown}
+  test "inf - inf, 0 * inf, sqrt(-1)":
+    check pinFind(sbInfSub, tLabel("hit")).status == sxSat
+    check pinFind(sbZeroInf, tLabel("hit")).status == sxSat
+    check pinFind(sbSqrt, tLabel("hit")).status == sxSat
+  test "a finite quotient's sign stays exact, both ways":
+    check pinFind(sbDivOne, tLabel("hit")).status == sxUnsat
+    check pinFind(sbDivNegOne, tLabel("hit")).status == sxSat
+  test "float32":
+    check pinFind(sbDiv32, tLabel("hit")).status == sxSat
+    check pinFind(sbDiv32One, tLabel("hit")).status == sxUnsat
+
+# ---- the sign of a value that is not a NaN: exact ----------------------------
+proc negZero(x: float) =
+  if x == 0.0 and signbit(x): symexTarget("hit")
+proc posZero(x: float) =
+  if x == 0.0 and not signbit(x): symexTarget("hit")
+proc negOne(x: float) =
+  if x == -1.0 and signbit(x): symexTarget("hit")
+proc negOneDead(x: float) =
+  if x == -1.0 and not signbit(x): symexTarget("hit")
+proc posOne(x: float) =
+  if x == 1.0 and not signbit(x): symexTarget("hit")
+proc posOneDead(x: float) =
+  if x == 1.0 and signbit(x): symexTarget("hit")
+proc infSigns(x: float) =
+  if x == -Inf and signbit(x): symexTarget("hit")
+proc infSignsDead(x: float) =
+  if x == Inf and signbit(x): symexTarget("hit")
+proc negOne32(x: float32) =
+  if x == -1.0'f32 and signbit(x): symexTarget("hit")
+proc negOne32Dead(x: float32) =
+  if x == -1.0'f32 and not signbit(x): symexTarget("hit")
+proc nonNanSign(x: float) =
+  # not a NaN: the sign is `x < 0` or a negative zero
+  if x == x and signbit(x) and x > 0.0: symexTarget("hit")
+
+suite "SND-19: every non-NaN sign is exact":
+  test "zeros":
+    check pinFind(negZero, tLabel("hit")).status == sxSat
+    check pinFind(posZero, tLabel("hit")).status == sxSat
+  test "finite":
+    check pinFind(negOne, tLabel("hit")).status == sxSat
+    check pinFind(negOneDead, tLabel("hit")).status == sxUnsat
+    check pinFind(posOne, tLabel("hit")).status == sxSat
+    check pinFind(posOneDead, tLabel("hit")).status == sxUnsat
+  test "infinities":
+    check pinFind(infSigns, tLabel("hit")).status == sxSat
+    check pinFind(infSignsDead, tLabel("hit")).status == sxUnsat
+  test "float32":
+    check pinFind(negOne32, tLabel("hit")).status == sxSat
+    check pinFind(negOne32Dead, tLabel("hit")).status == sxUnsat
+  test "a positive non-NaN is never negative":
+    check pinFind(nonNanSign, tLabel("hit")).status == sxUnsat
+
+# ---- copySign reads the sign of its second argument, a NaN's included --------
+proc csNan(x, y: float) =
+  if x == 0.0 and y == 0.0 and copySign(1.0, x / y) < 0.0: symexTarget("hit")
+proc csNanPos(x, y: float) =
+  if x == 0.0 and y == 0.0 and copySign(1.0, -(x / y)) > 0.0:
+    symexTarget("hit")
+proc csDead(x, y: float) =
+  if x == 1.0 and y == 1.0 and copySign(1.0, x / y) < 0.0: symexTarget("hit")
+proc csFinite(x: float) =
+  if x == -2.0 and copySign(1.0, x) < 0.0: symexTarget("hit")
+proc csFiniteDead(x: float) =
+  if x == -2.0 and copySign(1.0, x) > 0.0: symexTarget("hit")
+proc csNan32(x, y: float32) =
+  if x == 0.0'f32 and y == 0.0'f32 and copySign(1.0'f32, x / y) < 0.0'f32:
+    symexTarget("hit")
+# the sign of the result of copySign(NaN, y) is y's
+proc csResult(x, y: float) =
+  if x == 0.0 and y == -1.0 and signbit(copySign(x / x, y)):
+    symexTarget("hit")
+proc csResultDead(x, y: float) =
+  if x == 0.0 and y == 1.0 and signbit(copySign(x / x, y)):
+    symexTarget("hit")
+
+suite "SND-19: copySign of a NaN sign":
+  test "copySign(1.0, 0.0 / 0.0) is -1.0":
+    check pinFind(csNan, tLabel("hit")).status == sxSat
+    check pinFind(csNan32, tLabel("hit")).status == sxSat
+  test "a finite sign stays exact":
+    check pinFind(csDead, tLabel("hit")).status == sxUnsat
+    check pinFind(csFinite, tLabel("hit")).status == sxSat
+    check pinFind(csFiniteDead, tLabel("hit")).status == sxUnsat
+
+# ---- classify of a NaN is fcNaN whatever its sign ----------------------------
+proc clNan(x, y: float) =
+  if x == 0.0 and y == 0.0 and classify(x / y) == fcNan: symexTarget("hit")
+proc clNanNeg(x, y: float) =
+  if x == 0.0 and y == 0.0 and classify(-(x / y)) == fcNan: symexTarget("hit")
+proc clNanDead(x, y: float) =
+  if x == 0.0 and y == 0.0 and classify(x / y) != fcNan: symexTarget("hit")
+proc clNegInfDead(x, y: float) =
+  if x == 0.0 and y == 0.0 and classify(x / y) == fcNegInf: symexTarget("hit")
+
+suite "SND-19: classify and isNaN are sign-independent":
+  test "classify":
+    check pinFind(clNan, tLabel("hit")).status == sxSat
+    check pinFind(clNanNeg, tLabel("hit")).status == sxSat
+    check pinFind(clNanDead, tLabel("hit")).status == sxUnsat
+    check pinFind(clNegInfDead, tLabel("hit")).status == sxUnsat
+
+suite "SND-19: the other sign of a NaN":
+  test "a sign the native run has is found, one it lacks is never refuted":
+    # natively 0.0 / 0.0 is negative: `not signbit` is not reached, and the
+    # walker's other choice is a candidate the replay does not confirm
+    check pinFind(sbDivPos, tLabel("hit")).status == sxUnknown
+    # natively -(0.0 / 0.0) is positive
+    check pinFind(sbNegPos, tLabel("hit")).status == sxSat
+    check pinFind(csNanPos, tLabel("hit")).status == sxSat
+  test "the sign of copySign(NaN, y) is y's":
+    check pinFind(csResult, tLabel("hit")).status == sxSat
+    # natively positive: an unconfirmed candidate, not a refutation
+    check pinFind(csResultDead, tLabel("hit")).status == sxUnknown

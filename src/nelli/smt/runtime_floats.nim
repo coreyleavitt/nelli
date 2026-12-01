@@ -313,6 +313,25 @@ proc frexpExp*[E, S: static int](x: Z3Fp[E, S]): Z3BitVec[64] =
           ite(sub, mkBitVec[64](int64(S)), mkBitVec[64](0'i64))
   ite(isZero(x) or isInf(x) or isNaN(x), mkBitVec[64](0'i64), e)
 
+proc floatSignBit*(a: SymVal): Z3Bool =
+  ## RFC-0016 SND-19. The sign bit of a float: `isNegative` for every value
+  ## but a NaN, whose sign the IEEE theory does not hold (one NaN, and
+  ## `isNegative` is false on it). Natively on x86-64 the NaN of `0.0 / 0.0`,
+  ## `inf - inf`, `0 * inf` and `sqrt(-1)` is negative, `-nan`, `abs`,
+  ## `copySign` and a `NaN` constant make either sign, and the sign through
+  ## `x * -1.0` or a commuted `nan + nan` is the C compiler's (probed on c and
+  ## cpp). So a NaN's sign is a fresh choice (`feUnsupportedOpHavoc`): a
+  ## refutation holds for both signs and a candidate that needs one is
+  ## replayed natively. Two reads of one NaN are two choices (an
+  ## over-approximation; a spurious candidate is not confirmed).
+  let isNan = if a.kind == svFloat32: isNaN(a.fp32) else: isNaN(a.fp64)
+  let neg = if a.kind == svFloat32: isNegative(a.fp32) else: isNegative(a.fp64)
+  queueDegrade(feUnsupportedOpHavoc,
+    "the sign bit of a NaN, which the IEEE theory does not hold; a fresh " &
+    "choice, a candidate is replayed (feUnsupportedOpHavoc)")
+  let choice = mkBoolVar(freshDegradeName("__nanSign"))
+  (isNan and choice) or ((not isNan) and neg)
+
 proc lowerMathCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 F6. Lower a std/math float op or FP predicate to its
   ## Z3-FP-native ast. Symmetric over svFloat32 / svFloat64. Deferred and
@@ -342,7 +361,7 @@ proc lowerMathCall(env: Env, e: IRExpr): SymVal =
   template pred(call: untyped): SymVal =
     if a.kind == svFloat32: ofBool(call(a.fp32)) else: ofBool(call(a.fp64))
   case op
-  of "signbit": return pred(isNegative)
+  of "signbit": return ofBool(floatSignBit(a))
   of "isNaN":   return pred(isNaN)
   else: discard
 
@@ -436,9 +455,9 @@ proc lowerMathCall(env: Env, e: IRExpr): SymVal =
     let b = lowerHooks.lower(env, e.mathArgs[1], none(SymVal))
     doAssert b.kind == a.kind, "math.copySign: float-width mismatch"
     if a.kind == svFloat32:
-      return f32(ite(isNegative(b.fp32), -abs(a.fp32), abs(a.fp32)))
+      return f32(ite(floatSignBit(b), -abs(a.fp32), abs(a.fp32)))
     else:
-      return f64(ite(isNegative(b.fp64), -abs(a.fp64), abs(a.fp64)))
+      return f64(ite(floatSignBit(b), -abs(a.fp64), abs(a.fp64)))
   of "mod":
     # RFC-0016 PRC-41: `math.mod`, C `fmod`, both widths (`fmodBits`).
     doAssert e.mathArgs.len == 2, "math.mod expects two args"

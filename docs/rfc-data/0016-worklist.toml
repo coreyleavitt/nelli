@@ -3315,15 +3315,28 @@ pins = ["tsymex_0016_hrv07c_variant", "tsymex_0016_hrv07b_procarr", "tsymex_0016
 [[row]]
 id = "HRV-07d"
 table = "5.9"
-title = "the remainder of HRV-07c: a lambda, capturing or `var`-seq element in an array of routines, and a single-case symbolic-discriminator constructor that names an arm field"
-state = "open"
-note = "open: split from HRV-07c. (1) a call through an array of routines whose element is a lambda or a capturing routine (`feUnsupportedOp`): the dispatch arm is a direct call of a top-level routine; a closure element needs the closure machinery's site key per arm. (2) a `var` seq of routines written before the call (`ceUnsupportedHof`, `seNestedSeqUnsupported`): needs a heap model of the proc cells, not sound yet. (3) more than 16 distinct routines, or more than 256 elements. (4) a single-case constructor with a symbolic discriminator that names an arm field under a `case` proving its branch (`V(kind: k, ax: x)` inside `case k of aX:`, `feUnsupportedExprKind`): the walker construction sets no arm field; the multi-case build (`mvMergedCtor`) already does this. (5) not measured: a c-backend unchecked out-of-arm read of a multi-case value built with a symbolic discriminator, which has no byte image (expected to decline). The cell stays here because `errorkind:feUnsupportedOp` has many other producers."
+title = "the remainder of HRV-07c: a closure element in an array of routines, a single-case symbolic-discriminator constructor that names an arm field, the routine-array bounds, the unchecked out-of-arm read of a merged multi-case value"
+state = "closed"
+note = "closed on `wip/w5-hrv07d` (walker 690, placeholder), c and cpp, each verdict `pinFind`ed against the compiled run with a sat and a refuting twin. (4) A single-case constructor with a symbolic discriminator that names an arm field (`V(kind: k, ax: x)` inside `case k of aX:`, was `feUnsupportedExprKind`): under a `case` that narrows the discriminator (`caseNarrow`), it forks per tag of the narrowed set into the literal `iekVariantLit` the static-tag path builds (`symDiscArmCtor`, the shape `mvSymbolicCtor` uses), so the named field sits on the active arm and the c byte image is laid per literal tag. Declined, kept `feUnsupportedExprKind`: a narrowed set past `maxVariantConstructorForks`, or a named field that is not a field of the active arm of every tag in it. (1) A call through an array of routines whose element is a local closure (a `let` lambda, capturing or not, or a routine nested in the owning routine) is dispatched (`procArrayClosureElem`): the arm is the call of that name, so the closure machinery supplies the site key; it requires that `arr` is a local `let` of a routine and that no lambda, `do` block or nested routine names it (the name is bound only in the owning frame). (3) `maxProcArrayDesugar` 16 to 32 distinct routines: measured 16 routines 0.7 s, 32 routines 1.3 s to 2.4 s, 256 elements over 16 routines 1.6 s to 3.5 s (sat plus unsat twin, c and cpp), linear; the 256-element bound is kept. (5) Measured: an unchecked (`--fieldChecks:off`) out-of-arm read of a merged multi-case value declines, c `feUnsupportedOp` (no byte image under a symbolic discriminator), cpp `ubInactiveVariantField`; pinned. (2) A `var` seq of routines is NOT modelled (no sound heap model of the proc cells); `q3` stays `ceUnsupportedHof`. Remainder: HRV-07e."
 home = "W5"
 source = "HRV-07c"
-evidence = "pinned at 659, c and cpp: `tsymex_0016_hrv07c_variant` `p6` (`feUnsupportedOp`, `ceClosureBodyUncertain`), `q3` (`ceUnsupportedHof`); `tsymex_tot1_totality_corpus` A1 (`corpusArmFieldSymDiscConstr`, `feUnsupportedExprKind`)."
-moves = "a call through an array of closures, a single-case constructor naming an arm field with a symbolic discriminator"
+evidence = "pinned at 690, c and cpp: `tsymex_0016_hrv07d_ctor` (`g1`..`g5` the constructor, `c1`..`c4` closure elements, `w16`/`w32`/`e256` the bounds, `d1`/`d2`/`w33` declined by name), `tsymex_0016_hrv07d_unchecked` (`u1` declined, `u2` exact); moved: `tsymex_0016_hrv07c_variant` `p6` now `sxSat` with twin `p6d`, `tsymex_tot1_totality_corpus` A1 carrier is one arm over 10 tags (`feUnsupportedExprKind`)."
+moves = "a call through an array holding a closure (sxUnknown to exact), a single-case constructor naming an arm field with a symbolic discriminator under a narrowing case (sxUnknown to exact), an array of 17 to 32 distinct routines (sxUnknown to exact)"
+cells = []
+pins = ["tsymex_0016_hrv07d_ctor", "tsymex_0016_hrv07d_unchecked", "tsymex_0016_hrv07c_variant", "tsymex_tot1_totality_corpus"]
+
+[[row]]
+id = "HRV-07e"
+table = "5.9"
+title = "the remainder of HRV-07d: a var seq of routines, an inline-lambda element, an array named inside a closure, a narrowed arm-field constructor past the fork budget"
+state = "open"
+note = "open: split from HRV-07d. (1) a `var` seq of routines written before the call (`q3`: `var fs = @[f0, f1]; fs.add f2`, `ceUnsupportedHof`): needs a heap model of the proc cells (a seq of proc values has no value model, `seNestedSeqUnsupported`); not sound yet, nothing built. (2) an inline lambda element (`[proc (x: int): int = x + n, f1]`, `d1`: `feUnsupportedOp`, `ceClosureBodyUncertain`): the element has no name to call; it would need the closure value bound to a temporary at the array. (3) the array named inside a closure (`d2`: `seUnsupportedCompoundSortLeaf`, `feUnsupportedOp`): the element names are bound only in the owning frame. (4) a single-case symbolic-discriminator constructor naming an arm field whose narrowed tag set exceeds `maxVariantConstructorForks` (`corpusArmFieldSymDiscConstr`, one arm over 10 tags, `feUnsupportedExprKind`): the merged build would set the field on every arm but the c byte image of a merged value has none. (5) more than 32 distinct routines, or 256 elements: the cost is linear and small (see HRV-07d), the bounds are a policy, not a measured limit. The cell stays because `errorkind:feUnsupportedOp` has many other producers."
+home = "W5"
+source = "HRV-07d"
+evidence = "pinned at 690, c and cpp: `tsymex_0016_hrv07c_variant` `q3` (`ceUnsupportedHof`), `tsymex_0016_hrv07d_ctor` `d1`, `d2`, `w33` (33 distinct routines, `feUnsupportedOp`), `tsymex_tot1_totality_corpus` A1."
+moves = "a var seq of routines, an inline-lambda element, a narrowed arm-field constructor over more than 8 tags"
 cells = ["errorkind:feUnsupportedOp"]
-pins = ["tsymex_0016_hrv07c_variant", "tsymex_tot1_totality_corpus"]
+pins = ["tsymex_0016_hrv07c_variant", "tsymex_0016_hrv07d_ctor", "tsymex_tot1_totality_corpus"]
 
 [[row]]
 id = "HRV-09"

@@ -3525,15 +3525,27 @@ pins = ["tsymex_0016_hrv81e_aggset", "tsymex_rfc0005_s8z_remainder_c"]
 [[row]]
 id = "HRV-81f"
 table = "5.9"
-title = "the remainder of HRV-81e: a `HashSet` of a seq, ref, distinct or nested-record element; a record set as a `Table` value; `toHashSet`, set `==` and iteration"
-state = "open"
-note = "open: split from HRV-81e, each declined by name. Measured, not cheap: (1) a seq element (`HashSet[seq[int]]`, the fixtures' unbacked example since walker 646) has no fixed-width key: the member is a sequence term of free length, so the key pool, `containerCardConds` (counting distinct keys over a sequence sort) and the extractor (a member of each length) are all new; a tuple with a string or seq field is the same problem. (2) A ref element: `hash(ref T)` is not defined in Nim 2.2.10 (`HashSet[ref T]` does not compile without a user `hash`), so every compiling ref set has a user `hash` and the probe declines it by construction; backing one needs the user `hash` to be shown address-only. (3) A distinct element (`seUnsupportedSetCharInterop`; was a `weInternalWalkerFault` before HRV-81e): a borrowed `==`/`hash` makes it its base, but the typebridge classifies it `itDistinct` and the probe gate only runs for record shapes. (4) A nested tuple (`HashSet[(int, (int, int))]`): the leaves flatten, but `isSetRecordShapeTy` takes scalar leaves only and the reader assigns one cell per field. (5) `Table[string, HashSet[(int, int)]]`: a container value is held leaf-split with a 64-bit member array (`isTableContainerValTy`), not the record key's width; the parameter declines `feUnsupportedWitnessType`. (6) As for every scalar set: `toHashSet` has no stdlib row (`feUnadmitted`), `==` of two sets is PRC-STR-a2 (`feUnsupportedOp`), iteration is `sets.HashSet/iterationOrder` (`feUnsupportedStmtKind`). Trap for any widening: the `==`/`hash` probe resolves in the scope of the `symexFind` call site, so a SUT in another module that sees a different overload set may be judged by the caller's overloads; and a module-level global's type is cached across entries (`globalTyCache`) with its first entry's `recStdEq`."
+title = "a `HashSet` of a distinct or nested-record element"
+state = "closed"
+note = "closed on `wip/w5-hrv81f` (walker 680): a `HashSet` of a `distinct` over a builtin scalar (integer, bool, char, float) whose `==` and `hash` are `{.borrow.}`, of a nested tuple or object, and of a record holding either, is backed at the HRV-81e leaf-split key (`setLeafTys` flattens a nested record and ejects a distinct, `setLeafVals` does the same to a value; the witness reader `fillRecordCells` rebuilds a nested record and a distinct). The probe (`symexSetEqProbe`) accepts a borrowed routine only through `isScalarBorrow` (first parameter a distinct directly over a builtin scalar); a user `==`/`hash` on the distinct, a borrow from an enum or from a distinct base, a seq element and a ref element still decline by name (`seUnsupportedSetCharInterop`). Float leaves keep the NaN-never-found and -0.0 folds at any depth. Remainder: HRV-81g."
 home = "W5"
 source = "HRV-81e"
-evidence = "`tests/tsymex_0016_hrv81e_aggset.nim` (c and cpp, walker 646) pins each by name: `sq` (`HashSet[seq[int]]`), `d1` (distinct), `nt` (nested tuple) `seUnsupportedSetCharInterop`; `tv1`/`tv1d` `feUnsupportedWitnessType`; `t1`/`si1` `feUnadmitted`; `q1`/`sq1` `feUnsupportedOp`; `it1`/`sit1` `feUnsupportedStmtKind`. `tests/tsymex_rfc0005_s8z_remainder_c.nim` pins `setStr` (a local `HashSet[seq[int]]`) `seUnsupportedSetCharInterop`."
-moves = "a HashSet of a seq, ref, distinct or nested element"
+evidence = "`tests/tsymex_0016_hrv81f_aggset.nim` (c and cpp, walker 680): `pinFind` against the compiled run, a reachable and a refuting twin per shape; the decline pins name `seUnsupportedSetCharInterop`."
+moves = "a HashSet of a distinct or nested-record element"
+pins = ["tsymex_0016_hrv81f_aggset"]
+
+[[row]]
+id = "HRV-81g"
+table = "5.9"
+title = "the remainder of HRV-81f: a `HashSet` of a seq or ref element, a record set as a `Table` value; `toHashSet`, set `==` and iteration"
+state = "open"
+note = "open: split from HRV-81f. (1) A seq element (`HashSet[seq[int]]`, `HashSet[(int, seq[int])]`) has no fixed-width key: the member is a sequence term of free length, so the key pool, `containerCardConds` and the extractor are all new; declines `seUnsupportedSetCharInterop`. (2) A ref element: `hash(ref T)` is not defined in Nim 2.2.10, so every compiling ref set has a user `hash`, which the probe declines by construction; backing one needs the user `hash` to be shown address-only. (3) A distinct over an enum, a range, a tuple or another distinct with a borrowed `==`/`hash` declines (the borrow could reach a user `==` of the base; `isScalarBorrow`). (4) `Table[string, HashSet[(int, int)]]`: a container value is held leaf-split with a 64-bit member array (`isTableContainerValTy`), not the record key's width; the parameter declines `feUnsupportedWitnessType`. (5) As for every scalar set: `toHashSet` has no stdlib row (`feUnadmitted`), `==` of two sets is PRC-STR-a2 (`feUnsupportedOp`), iteration is `sets.HashSet/iterationOrder` (`feUnsupportedStmtKind`). Traps: the `==`/`hash` probe resolves in the scope of the `symexFind` call site; a user `==(int, int)` at module scope would be reached by a borrow without being seen."
+home = "W5"
+source = "HRV-81f"
+evidence = "`tests/tsymex_0016_hrv81f_aggset.nim` pins `sq`, `sq2`, `rf`, `u4`, `u5` `seUnsupportedSetCharInterop`; `tests/tsymex_0016_hrv81e_aggset.nim` pins `tv1`/`tv1d` `feUnsupportedWitnessType`, `t1`/`si1` `feUnadmitted`, `q1`/`sq1` `feUnsupportedOp`, `it1`/`sit1` `feUnsupportedStmtKind`; `tests/tsymex_rfc0005_s8z_remainder_c.nim` pins `setStr`."
+moves = "a HashSet of a seq or ref element, a record-set Table value, toHashSet, set ==, iteration"
 cells = ["errorkind:seUnsupportedSetCharInterop"]
-pins = ["tsymex_0016_hrv81e_aggset", "tsymex_rfc0005_s8z_remainder_c"]
+pins = ["tsymex_0016_hrv81f_aggset", "tsymex_rfc0005_s8z_remainder_c"]
 
 [[row]]
 id = "HRV-73"

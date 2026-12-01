@@ -748,6 +748,22 @@ proc floatKeyCell*(k: SymVal; keyTy: IRType): Option[Z3BitVec[64]] =
     some(ite(isNaN(k.fp32), mkBitVec[64](0x7FC0_0000'i64), bits))
   else: none(Z3BitVec[64])
 
+proc setLeafVals*(v: SymVal; ty: IRType;
+                  acc: var seq[tuple[v: SymVal, ty: IRType]]): bool =
+  ## RFC-0016 HRV-81f. The scalar leaves of a record `HashSet` element value
+  ## in key order, each with its (ground) leaf type: a `distinct` ejected, a
+  ## nested tuple or object flattened. False for a value that is not of the
+  ## element's shape.
+  let g = distinctGround(ty)
+  let ev = ejectBase(v)
+  if g.kind == itTuple:
+    if ev.kind != svTuple or ev.fields.len != g.fields.len: return false
+    for i, f in g.fields:
+      if not setLeafVals(ev.fields[i], f, acc): return false
+    return true
+  acc.add (v: ev, ty: g)
+  true
+
 proc tabKeyNaN*(k: SymVal; keyTy: IRType): Option[Z3Bool] =
   ## RFC-0005 S8at. For a float key, whether it is a NaN: a NaN key is never
   ## found, `t[NaN] = v` adds an entry no lookup reaches (the size grows,
@@ -757,12 +773,12 @@ proc tabKeyNaN*(k: SymVal; keyTy: IRType): Option[Z3Bool] =
   ## leaf is: system's `==` on a tuple or object is the conjunction of its
   ## fields' `==`, false for a NaN field, so such a member is never found
   ## either (native: `incl((1, NaN))` twice gives `len == 2`).
-  if keyTy.kind == itTuple:
-    if k.kind != svTuple or k.fields.len != keyTy.fields.len:
-      return none(Z3Bool)
+  if isSetAggKind(keyTy):
+    var lv: seq[tuple[v: SymVal, ty: IRType]]
+    if not setLeafVals(k, keyTy, lv): return none(Z3Bool)
     var acc = none(Z3Bool)
-    for i, f in keyTy.fields:
-      let leaf = tabKeyNaN(k.fields[i], f)
+    for l in lv:
+      let leaf = tabKeyNaN(l.v, l.ty)
       if leaf.isSome:
         acc = some(if acc.isSome: acc.get or leaf.get else: leaf.get)
     return acc
@@ -811,17 +827,17 @@ proc setRecordKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## is system's structural `==` with each float leaf's `-0.0` fold; a NaN
   ## leaf is never found (`tabKeyNaN`). Recorded among the run's key terms
   ## (`noteSetKey` for a one-leaf record, `noteSetAggKey` otherwise).
-  if v.kind != svTuple or v.fields.len != elemTy.fields.len:
-    return none(Z3AnyAst)
+  var lv: seq[tuple[v: SymVal, ty: IRType]]
+  if not setLeafVals(v, elemTy, lv): return none(Z3AnyAst)
   let ctx = requireCurrentContext()
   var acc: Z3AnyAst
-  for i, f in elemTy.fields:
-    let c = setLeafCell(v.fields[i], f)
+  for i, l in lv:
+    let c = setLeafCell(l.v, l.ty)
     if c.isNone: return none(Z3AnyAst)
     acc = if i == 0: toAnyAst(c.get)
           else: wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_concat(ctx.raw,
                   acc.raw, c.get.raw))
-  if elemTy.fields.len == 1:
+  if lv.len == 1:
     noteSetKey(wrap[Z3BitVec[64]](ctx, acc.raw))
   else:
     noteSetAggKey(acc)
@@ -834,7 +850,7 @@ proc setElemTerm*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## RFC-0016 HRV-81e: a record element's concatenated leaves
   ## (`setRecordKey`).
   if not isBackedSetElemTy(elemTy): return none(Z3AnyAst)
-  if elemTy.kind == itTuple: return setRecordKey(v, elemTy)
+  if isSetAggKind(elemTy): return setRecordKey(v, elemTy)
   tabKeyTerm(v, elemTy)
 
 proc tabValTerms*(v: SymVal; valTy: IRType): Option[seq[Z3AnyAst]] =

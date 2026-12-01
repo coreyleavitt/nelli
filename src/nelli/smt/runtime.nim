@@ -12177,23 +12177,43 @@ proc readCellCountTable[K](c: RefWitness; path: string;
 
 proc witnessIntAs*[T](v: int64): T   # fwd decl, defined by `readSetInt`
 
+proc fillRecordCells[T](v: var T; cells: seq[int64]; i: var int) =
+  ## RFC-0016 HRV-81f. Reads `v` from its leaves' cells starting at `i`, in
+  ## key order: a tuple or object field by field (nested to any depth), a
+  ## `distinct` through its base, a scalar leaf as `witnessIntAs`.
+  when T is distinct:
+    var b: typetraits.distinctBase(T)
+    fillRecordCells(b, cells, i)
+    v = T(b)
+  elif T is tuple or T is object:
+    for f in fields(v): fillRecordCells(f, cells, i)
+  else:
+    v = witnessIntAs[T](cells[i])
+    inc i
+
+proc countRecordCells[T](v: T; n: var int) =
+  ## RFC-0016 HRV-81f. The scalar leaves of a record element (a count by
+  ## type: no value is converted).
+  when T is distinct:
+    countRecordCells(default(typetraits.distinctBase(T)), n)
+  elif T is tuple or T is object:
+    for f in fields(v): countRecordCells(f, n)
+  else:
+    inc n
+
 proc recordsFromCells*[T](cells: seq[int64]): HashSet[T] =
   ## RFC-0016 HRV-81e. The record members of a set from their leaves' cells,
-  ## field order, one member after another (`extractRecordSetMembers`).
+  ## key order, one member after another (`extractRecordSetMembers`).
   result = initHashSet[T]()
   var probe: T
   var n = 0
-  for _ in fields(probe): inc n
+  countRecordCells(probe, n)
   if n == 0: return
   var i = 0
   while i + n <= cells.len:
     var v: T
-    var j = 0
-    for f in fields(v):
-      f = witnessIntAs[typeof(f)](cells[i + j])
-      inc j
+    fillRecordCells(v, cells, i)
     result.incl v
-    i += n
 
 proc readCellSet[E](c: RefWitness; path: string; f: var HashSet[E]) =
   ## RFC-0005 S8ap. A `HashSet[E]` cell field: `setMembers[path]`, whose
@@ -12206,8 +12226,8 @@ proc readCellSet[E](c: RefWitness; path: string; f: var HashSet[E]) =
   elif E is SomeFloat:
     # RFC-0016 HRV-81d: a float member from its cell's IEEE bits.
     for v in cellSetMembers(c, path): f.incl witnessIntAs[E](v)
-  elif E is tuple or E is object:
-    # RFC-0016 HRV-81e: a record member from its leaves' cells.
+  elif E is tuple or E is object or E is distinct:
+    # RFC-0016 HRV-81e/81f: a record member from its leaves' cells.
     f = recordsFromCells[E](cellSetMembers(c, path))
 
 proc readCellField[F](c: RefWitness; path: string; f: var F) =

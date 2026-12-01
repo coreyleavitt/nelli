@@ -2593,7 +2593,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-85b-fix (651->652, renumbered from 673 at landing): a `seq[Table[K, V]]` has a witness reader (`seqWitnessReader` is `swrTree` for it; `readSeqAs` reads a `Table` element as a cell), so a parameter of one, or an object holding one, renders and decides; the parameter declined (`feUnsupportedWitnessType`) and an object holding one demoted whole. Key bytes change for such a seq type.
 ## - RFC-0016 INT-144 (652->653, renumbered from 675 at landing): the `$` of an 8- or 16-bit value renders its decimal digits as a term of the value alone (`bitRadixDigits` in radix 10, a `bvudiv`/`bvurem` per digit), not fresh digit variables tied by a path fact (W-41e), so the walker's term is determined by the value; a 32/64-bit extension of an 8- or 16-bit value (`$int(a)`, `a: int8`) renders as that value (`narrowRenderKind`, the kind `registerIntRender` records), the same term. Verdicts do not change by design; key bytes change for every `$` of an 8- or 16-bit value or an extension of one.
 ## - RFC-0016 HRV-85c (653->654, renumbered from 676 at landing): a `seq[HashSet[T]]` (a backed `HashSet` element) is held leaf-split as a seq of Tables is (`isTreeSeqElemTy`): its zero is the empty seq, so a `new` field of one is no longer `heNewFieldZeroUnsupported`, and `len`, `add`, an indexed read, `incl` through an index, `pop`, `setLen`, `newSeq` and `for` decide; a parameter of one, or an object holding one, has a witness reader (`readSeqAs`, `readCellSet`). An unbounded set's size fact no longer asks `mkInt` for a domain past `cint` (a `RangeDefect` internal fault at the first such read). Key bytes change for such a seq type. `seq[OrderedTable]` stays unbacked (its insertion order is no cell leaf).
-const symexWalkerVersion* = "654"
+## - RFC-0016 HRV-81f (654->680): a `HashSet` of a `distinct` over a builtin scalar whose `==`/`hash` are borrowed (the probe accepts a `{.borrow.}` routine whose first parameter is such a distinct), and of a nested tuple or object (the leaves flattened, a `distinct` ejected, at any depth), is backed (`setLeafTys`, `setLeafVals`), at the leaf-split key of HRV-81e. A user `==`/`hash` on the distinct, a borrow from an enum or a distinct base, a seq and a ref still decline by name. Key bytes change for such a set (`:stdeq` on the distinct).
+const symexWalkerVersion* = "680"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8341,7 +8342,10 @@ proc canonicalize*(t: IRType): string =
   of itDistinct:
     # Phase 15 G4: nominal distinct-name + recursive base encoding. The
     # name is the type wall identity; the base recurses (nested chains).
-    "Ty<D:" & t.distinctName & ":" & canonicalize(t.distinctBase) & ">"
+    # RFC-0016 HRV-81f: a set element's probed borrowed `==`/`hash`; absent
+    # when false, so every pre-existing key is unchanged.
+    "Ty<D:" & t.distinctName & ":" & canonicalize(t.distinctBase) &
+      (if t.distinctStdEq: ":stdeq" else: "") & ">"
   of itRef:   ## Phase 15 R1a: ref + recursive pointee. Distinct tag from ptr.
     "Ty<Rf:" & canonicalize(t.refPointeeTy) & ">"
   of itPtr:   ## Phase 15 R1a: ptr + recursive pointee.

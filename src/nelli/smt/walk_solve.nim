@@ -706,12 +706,13 @@ proc recordFill(ety: IRType; k: int64): Option[seq[int64]] =
   ## member of an all-bounded record.
   var rest = k
   var unb = -1
-  for i, f in ety.fields:
+  let lvs = setLeafTys(ety)
+  for i, f in lvs:
     if not cellDomain(f).bounded:
       unb = i
       break
-  var r = newSeq[int64](ety.fields.len)
-  for i, f in ety.fields:
+  var r = newSeq[int64](lvs.len)
+  for i, f in lvs:
     if i == unb: continue
     let d = cellDomain(f)
     let size = cellDomainSize(f)
@@ -729,18 +730,19 @@ proc extractRecordSetMembers(m: Z3Model, w: var RawWitness, path: string,
   ## is written as its leaves' cells, in field order, one after another
   ## (`readSetRecAs` reads them back in chunks of the field count).
   let ety = sv.setElemTy
+  let lvs = setLeafTys(ety)
   let ctx = sv.setMembersRaw.ctx
   var flat: seq[int64]
   var count = 0
   var named: HashSet[seq[int64]]
   for t in recordSetKeyTerms(ctx, ety):
     var leaves: seq[int64]
-    for i in 0 ..< ety.fields.len:
+    for i in 0 ..< lvs.len:
       leaves.add int64(m.evalInt(recordKeyLeaf(ctx, t.raw, ety, i)))
     if leaves in named: continue
     named.incl leaves
     var inDom = true
-    for i, f in ety.fields:
+    for i, f in lvs:
       if not cellInDomain(leaves[i], f): inDom = false
     if inDom and m.evalBool(wrap[Z3Bool](ctx,
          checkedSelect(ctx, sv.setMembersRaw.raw, t.raw))):
@@ -774,7 +776,7 @@ proc extractSetMembers*(m: Z3Model, w: var RawWitness, path: string,
   # holding one declines at `isRenderableWitnessTy`); nothing to read here.
   if sv.setElemTy.kind == itString: return
   doAssert isBackedSetElemTy(sv.setElemTy)
-  if sv.setElemTy.kind == itTuple:   # RFC-0016 HRV-81e
+  if isSetAggKind(sv.setElemTy):   # RFC-0016 HRV-81e
     extractRecordSetMembers(m, w, path, sv)
     return
   let ety = sv.setElemTy

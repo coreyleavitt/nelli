@@ -451,7 +451,7 @@ proc recordKeyLeaf*(ctx: Z3Context; key: RawZ3Ast; elemTy: IRType;
                     i: int): Z3BitVec[64] =
   ## RFC-0016 HRV-81e. Leaf `i`'s cell in a record set key (`setRecordKey`:
   ## leaf 0 in the high bits).
-  if elemTy.fields.len == 1: return wrap[Z3BitVec[64]](ctx, key)
+  if setLeafTys(elemTy).len == 1: return wrap[Z3BitVec[64]](ctx, key)
   let w = setKeyWidth(elemTy)
   wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_mk_extract(ctx.raw,
     cuint(w - 1 - 64 * i), cuint(w - 64 * (i + 1)), key))
@@ -459,7 +459,7 @@ proc recordKeyLeaf*(ctx: Z3Context; key: RawZ3Ast; elemTy: IRType;
 proc recordSetKeyTerms*(ctx: Z3Context; elemTy: IRType): seq[Z3AnyAst] =
   ## RFC-0016 HRV-81e. The run's key terms of a record set's key width: the
   ## cell keys for a one-leaf record, else the wider keys of that width.
-  if elemTy.fields.len == 1:
+  if setLeafTys(elemTy).len == 1:
     for k in containerCard.setKeys: result.add toAnyAst(k)
     return
   let w = cuint(setKeyWidth(elemTy))
@@ -471,7 +471,7 @@ proc recordKeyInDomain*(ctx: Z3Context; key: RawZ3Ast;
                         elemTy: IRType): Z3Bool =
   ## RFC-0016 HRV-81e. Every leaf of `key` is a cell of its leaf's type.
   result = mkBool(true)
-  for i, f in elemTy.fields:
+  for i, f in setLeafTys(elemTy):
     let d = inCellDomain(recordKeyLeaf(ctx, key, elemTy, i), f)
     if d.isSome: result = result and d.get
 
@@ -547,7 +547,7 @@ proc containerCardConds*(): seq[Z3Bool] =
     let present = wrap[Z3Array[Z3String, Z3Bool]](b.present.ctx, b.present.raw)
     result.add (b.size >= distinctPresentCount(present, containerCard.tabKeys))
   for b in containerCard.setBases:
-    if b.elemTy.kind == itTuple:   # RFC-0016 HRV-81e
+    if isSetAggKind(b.elemTy):   # RFC-0016 HRV-81e
       result.add recordSetCardConds(b.members, b.size, b.elemTy)
       continue
     let members = wrap[Z3Array[Z3BitVec[64], Z3Bool]](

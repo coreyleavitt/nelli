@@ -507,6 +507,28 @@ cells = ["construct:for/inlineIter/exceptYield", "construct:for/closureIter/exce
 pins = ["tsymex_0016_iter_exc"]
 
 [[row]]
+id = "SND-19"
+table = "5.9"
+title = "`signbit` and `copySign` read a NaN as non-negative; natively `0.0 / 0.0`, `inf - inf`, `0 * inf` and `sqrt(-1)` are negative NaNs"
+source = "W-36f (recorded as W-36g item 6)"
+evidence = "native (c and cpp, identical, Nim 2.2.10, x86-64; `signbit` and the raw bits): `0.0 / 0.0`, `inf - inf`, `0 * inf`, `inf / inf`, `sqrt(-1)`, `ln(-1)`, a runtime `x mod 0.0`, a float32 conversion of one and float32 `0/0`, `inf - inf`, `0 * inf`, `sqrt(-1)` are NEGATIVE (0xFFF8..., 0xFFC00000); `-nan`, `abs(-nan)`, `copySign(nan, +-1)`, `NaN`, `-NaN`, `parseFloat(\"nan\")` / `\"-nan\"` and `arccos(2)` (libm) are positive or negative by their own rule, so the sign is not one function of the operation; `nan * -1.0` is positive because the C compiler rewrites it to `-nan`, and `(-nan) + nan` is negative because it commutes the operands, so the sign of a binary NaN op is the C compiler's, not the language's (no exact model). `copySign(1.0, 0.0 / 0.0)` is -1.0 natively. Before (walker 661): `if x == 0.0 and y == 0.0 and signbit(x / y)` false `sxUnsat` (pinFind judged it against the native run, which hits), float32 too, `copySign(1.0, x / y) < 0.0` false `sxUnsat`. After (691): each `sxSat`, replayed; a sign the native run lacks (`not signbit(x / y)` at 0/0) is `sxUnknown` (an unconfirmed candidate), never `sxUnsat`; every non-NaN sign (+-0, +-1, +-Inf, float32) is unchanged and pinned with sat and unsat twins; `classify` and `isNaN` do not read the sign (pinned)"
+state = "closed"
+note = "walker 691: `floatSignBit` (runtime_floats.nim) is `ite(isNaN(x), b, isNegative(x))` with `b` a fresh boolean (`__nanSign`, `feUnsupportedOpHavoc`, queued the way W-36f's `$fnan` is), read by `math.signbit` and by `copySign` for its second argument; two reads of one NaN are two choices (an over-approximation, replay confirms). `$` of a NaN is `nan` for both signs natively (probed), so the walker's `nan` is exact. `strutils.formatFloat` and `fmt` of a NaN (`-nan` for a negative one) is W-36f's fresh `nan`/`-nan` choice, unmerged at this base, so `fmt\"{x:.2f}\" == \"-nan\"` is still a false `sxUnsat` here until W-36f lands. The `walk_path.nim` signbit/isNaN proto is only the bool result type (no sign read). Pinned in `tests/tsymex_0016_snd19_nansign.nim`"
+cells = []
+pins = ["tsymex_0016_snd19_nansign"]
+
+[[row]]
+id = "SND-19b"
+table = "5.9"
+title = "A NaN's sign through `abs`, unary minus and `copySign` is a fresh choice, so a native-impossible sign is an unconfirmed `sxUnknown` where it could be refuted"
+state = "open"
+note = "precision only, no wrong verdict. Natively `abs` clears and `copySign(nan, y)` sets the sign (deterministic), unary `-` flips it, so `signbit(abs(x / y))` is false and `signbit(copySign(x / x, 1.0))` is false; the walker takes a fresh choice for the NaN's sign at the read, so those reach `sxUnknown` (pinned: `csResultDead`, `sbDivPos`) instead of `sxUnsat`. Tracking a sign symbolically through `abs`/`neg`/`copySign` would decide them; the default-NaN and binary-op signs stay a choice (compiler-dependent, SND-19)"
+source = "SND-19"
+evidence = "measured at walker 691 (c): `pinFind` of `x == 0.0 and y == 0.0 and not signbit(x / y)` is `sxUnknown`, `signbit(copySign(x / x, 1.0))` at x = 0, y = 1.0 is `sxUnknown`"
+cells = []
+pins = ["tsymex_0016_snd19_nansign"]
+
+[[row]]
 id = "PRC-01"
 table = "5.2a"
 title = "**First precision item.** Windows re-exec replay: marshal case-object and `ptr`/`ref` witnesses instead of declining. Windows is a consumer's main platform, so a decline there is a decline in daily use Includes INT-01 and INT-14: batch 11 (`7b2ab1e5`) widened the footprint to type symbols, result types and routine signatures, so more SUTs decline on Windows."

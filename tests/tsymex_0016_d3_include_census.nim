@@ -829,7 +829,10 @@ const
                 "./z3check", "./heap_model", "./string_lower_support",
                 "./regex_parser", "./pcre_select", "./pcre_engine",
                 "./pcre_syntax", "./errorkind", "./stdlib_rows",
-                "../thread_state"]  ## S8ck-r: the Z3-free per-thread release leaf
+                "../thread_state", "./runtime_floats"]  # S8ck-r: thread_state, the Z3-free per-thread release leaf
+  # RFC-0016 W-41h: `./runtime_floats` (the float-text model) is a leaf: it
+  # imports types, symval, walk_state, definedness, stdlib_rows and
+  # heap_model, and no runtime.nim.
   d3c7Moved = ["literalStringBytes", "IndexSplit", "indexSplits",
                "indexSplitOf", "indexSplitCounter", "splitNeedle",
                "literalLen", "NotInForm", "notInForm", "NotIn",

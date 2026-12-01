@@ -936,6 +936,9 @@ proc bitRadixDigits(m: Z3AnyAst; width, radix: int; upper: bool): Z3String =
   var texts: seq[Z3String]
   var pw = 1'u64
   for j in 0 ..< nd:
+    # CRH-07: `ex` owns its digit term on both arms. The radix-10 arm once
+    # kept the `.raw` of a wrapper destroyed at the end of this statement
+    # (a released node).
     let ex =
       if radix == 10:
         # RFC-0016 INT-144: decimal digit `j` is `(m div 10^j) mod 10`, a
@@ -948,12 +951,13 @@ proc bitRadixDigits(m: Z3AnyAst; width, radix: int; upper: bool): Z3String =
         let q = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bvudiv(ctx.raw, m.raw,
                                                               pwN.raw))
         wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bvurem(ctx.raw, q.raw,
-                                                      tenN.raw)).raw
+                                                      tenN.raw))
       else:
         let hi = min(bits * j + bits - 1, width - 1)
-        ctx.checkErr Z3_mk_extract(ctx.raw, cuint(hi), cuint(bits * j), m.raw)
+        wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_extract(ctx.raw, cuint(hi),
+                                                       cuint(bits * j), m.raw))
     if j < nd - 1: pw = pw * 10'u64
-    let d = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, ex, false))
+    let d = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, ex.raw, false))
     let ch =
       if radix <= 10: fromCode(mkInt(48) + d)
       else: fromCode(ite(d < mkInt(10), mkInt(48) + d,

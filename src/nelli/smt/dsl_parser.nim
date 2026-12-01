@@ -20189,39 +20189,46 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
               # A literal under `Positive` does not compile; never reached.
               return mkStrOp(iekStrUnsupported,
                              calleeSym.strVal & "_dynamic_len", @[])
-            if lenNode.intVal > maxModelledInitialSize:
-              # `newString(len)` past the modelled bound (`parseNewSeqLen`):
-              # the allocation raises `OutOfMemDefect` or not by the host.
+            if lenNode.intVal > maxRadixLen:
+              # Past the modelled pad (`maxRadixLen`; and `newString(len)`
+              # past `maxModelledInitialSize` raises `OutOfMemDefect` or not
+              # by the host).
               return mkStrOp(iekStrUnsupported,
                              calleeSym.strVal & "_len_above_bound", @[])
             digitsKey = $lenNode.intVal
           else:
             let lenTy = classifyType(lenNode).ty
-            if ctx.inGuardCond or lenTy.kind != itInt or lenTy.width != 64 or
-               not lenTy.signed:
+            if ctx.inGuardCond or lenTy.kind != itInt or
+               not ((lenTy.signed and lenTy.width <= 64) or
+                    (not lenTy.signed and lenTy.width <= 32)):
               return mkStrOp(iekStrUnsupported,
                              calleeSym.strVal & "_dynamic_len", @[])
             # The operand is read before the `len` argument's conversion:
             # hoist it, then bind `len` and raise where `Positive` refuses it.
             let operandIR = parseAtomicOperand(n[1], preamble, ctx)
             let lenName = freshSynth(ctx, "radixlen")
-            preamble.add mkLet(lenName, tInt(64, signed = true),
-                               parseExpr(lenNode, preamble, ctx))
-            # `newString(len)` in the body allocates `len` bytes: past
-            # `maxModelledInitialSize` that raises `OutOfMemDefect` or not
-            # by the host, so that path declines (as `parseNewSeqLen`).
+            # A narrower `len` (int8..int32, uint8..uint32) is widened to
+            # `int` first, as the native argument is before its `Positive`
+            # range check, so the checks below compare 64-bit values.
+            let lenRaw = parseExpr(lenNode, preamble, ctx)
+            let lenIR =
+              if lenTy.width == 64: lenRaw
+              else: mkConvIntWidth(lenRaw, lenTy.width, lenTy.signed, 64, true)
+            preamble.add mkLet(lenName, tInt(64, signed = true), lenIR)
+            # Past `maxRadixSymLen` the pad (a bounded constant run) does not
+            # reach, so that path declines (far below the host-dependent
+            # `newString(len)` allocation past `maxModelledInitialSize`).
             var guards: seq[IRBranch]
             if lenConverted:
               guards.add mkBranch(mkBinop(bLt, mkVar(lenName), mkIntLit(1)),
                                   mkRaise("RangeDefect", nil))
             guards.add mkBranch(
-              mkBinop(bGt, mkVar(lenName), mkIntLit(maxModelledInitialSize)),
+              mkBinop(bGt, mkVar(lenName), mkIntLit(maxRadixSymLen)),
               ctx.declineAtSite(feUnsupportedOp,
-                "`" & calleeSym.strVal & "` with a len above " &
-                $maxModelledInitialSize & " is not modelled: allocating it " &
-                "raises OutOfMemDefect or not, depending on the host -- " &
-                "path degraded to sxUnknown",
-                calleeSym.strVal & ": len above " & $maxModelledInitialSize))
+                "`" & calleeSym.strVal & "` with a symbolic len above " &
+                $maxRadixSymLen & " is not modelled (the pad is a " &
+                "bounded constant run) -- path degraded to sxUnknown",
+                calleeSym.strVal & ": len above " & $maxRadixSymLen))
             preamble.add mkIf(guards)
             let opStr = calleeSym.strVal & ":" & $base & ":*:" & sig
             return mkStrOp(iekRadixFmt, opStr, @[operandIR, mkVar(lenName)])
@@ -20229,7 +20236,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         let opStr = calleeSym.strVal & ":" & $base & ":" & digitsKey & ":" & sig
         return mkStrOp(iekRadixFmt, opStr, @[operandIR])
       else:
-        # Non-int operand (`toHex(s: string)`) → sound degrade.
+        # Non-int operand (`toHex(s: string)`) → sound degrade. HRV-73c built
+        # an unrolled per-byte pure term: sat verdicts were exact but every
+        # refuting twin (even 16 bytes) was `sxUnknown` after minutes, so it
+        # stays declined by name (HRV-73d).
         return mkStrOp(iekStrUnsupported, calleeSym.strVal & "_non_int", @[])
     # RFC-0016 INT-72: `toUTF8(r)` is the encoder `$r` calls (unicode.nim:
     # 290), so it is `$r`'s `iekRuneToStr`; `size(r)` is its byte count

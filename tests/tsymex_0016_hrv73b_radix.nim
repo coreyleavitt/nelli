@@ -8,7 +8,8 @@
 ## 1 raises `RangeDefect` at its `Positive` conversion.
 ## Each definite verdict is `pinFind` (native replay on c and cpp) with a
 ## reachable twin and a refuting twin. Kept declined by name (HRV-73c):
-## `toHex(s: string)`, `parseFloat`, a symbolic `len` of other than `int`.
+## `toHex(s: string)`, `parseFloat`. HRV-73c made a symbolic `len` of
+## another width exact (`d3`) and a pad byte refutable (`s6d`).
 import std/[unittest, strutils, sequtils]
 import nelli
 import nelli/symex
@@ -139,14 +140,13 @@ suite "HRV-73b: radix formats past the operand's width and length":
   test "a symbolic len: the length, and zeros past 64 bits":
     sat(s5); unsat(s5d); sat(s6)
     # HRV-73c: the refuting twin over a pad byte (`s[5]` of a symbolic
-    # `n == 70`) is measured `sxUnknown` (never `sxSat`), not `sxUnsat`.
-    let r = pinFind(s6d, tLabel("hit"))
-    checkpoint($r.errors.mapIt($it.kind))
-    check r.status == sxUnknown
+    # `n == 70`) was `sxUnknown` at walker 647; the pad is a pure term now.
+    unsat(s6d)
   test "a symbolic len below 1 raises at its Positive conversion":
     check pinFind(r1, tRaisedExn("RangeDefect")).status == sxRaised
     check pinFind(r1d, tRaisedExn("RangeDefect")).status == sxUnsat
   test "declined by name":
     declined(d1, seUnsupportedStringOp)
     declined(d2, seUnsupportedStringOp)
-    declined(d3, seUnsupportedStringOp)
+    # HRV-73c: an `int32` len lowers like an `int` one.
+    sat(d3)

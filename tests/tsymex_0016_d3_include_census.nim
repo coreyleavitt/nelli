@@ -1268,7 +1268,7 @@ suite "RFC-0016 INT-34 B5: the walk_solve leaf":
     for l in ws.splitLines:
       if l.startsWith("var ") and "{.threadvar.}" in l:
         tvs.add leadIdent(l[4 .. ^1])
-    check tvs.len == 40   # 4 from R0, 33 from R2, 1 from W4 perf, 1 HANG-1 raw units, 1 CRH-10 bvIntFormKinds (a decl-kind probe cache, so slvNotPerRun) (the query stats sit in `when`s)
+    check tvs.len == 41   # 4 from R0, 33 from R2, 1 from W4 perf, 1 HANG-1 raw units, 1 CRH-10 bvIntFormKinds (a decl-kind probe cache, so slvNotPerRun), 1 HRV-09f hofFilterInsts (per run) (the query stats sit in `when`s)
     for n in tvs:
       checkpoint n
       if n in slvNotPerRun:
@@ -1288,7 +1288,7 @@ suite "RFC-0016 INT-34 B5: the walk_solve leaf":
         checkpoint name
         check body.contains(name)
         inc n
-    check n == 40 + slvQueryStats.len
+    check n == 41 + slvQueryStats.len
     let qs = body.find("when defined(symexQueryStats):")
     check qs >= 0
     for name in slvQueryStats:

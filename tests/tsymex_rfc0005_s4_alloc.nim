@@ -301,8 +301,9 @@ suite "RFC-0005 S4 (c) -- introduction invariant: the fresh symbol carries no co
     # RFC-0005 S8bc: a seq of tuples is backed (leaf-split) now; a seq of
     # seqs is the stand-in. RFC-0016 S8cp-r: walker 400 backs a seq of
     # seqs too; a seq of tables (the shared unbacked carrier) is the
-    # stand-in.
-    let partTy = tSeq(tTable(tInt(), tInt(), tfOrdered))
+    # stand-in. RFC-0016 HRV-85d backs a seq of ordered tables, so the
+    # carrier is a seq of count tables, the shared unbacked carrier.
+    let partTy = tSeq(tTable(tInt(), tInt(), tfCount))
     let dTy = tTuple(@[tInt(), partTy], @["n", "c"], objectName = "S4IrBox")
     let pRef = tRef(dTy)
     let params = @[IRParam(name: "p", ty: pRef)]

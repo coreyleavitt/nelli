@@ -2773,10 +2773,23 @@ pins = ["tsymex_0016_k20_probes"]
 id = "W-27"
 table = "5.9"
 title = "macro `error()` sites reachable from SUTs"
-state = "open"
-note = ""
+state = "closed"
+note = "closed (W-27, 2026-11-30): 70 code sites of `error(` in `src/nelli` censused (11 derive, 7 dsl, 4 fuzzmacro, 1 parallel, 2 strategy, 2 symex: API misuse, a compile error is right; the rest internal invariants); four SUT shapes reached one and failed the user's build, now named declines: a `{.borrow.}` of `+%`/`<%` on a `distinct int` and a prefix `..` slice value (`feUnsupportedOp`), a variant object whose discriminator is a `char` (the object is `__unsupported`, `feUnsupportedParamType`). Pinned, with exact twins, in `tests/tsymex_0016_w27_error_sites.nim`, which also counts the sites by class so a new one must be classified. No walker change (the parser declines where it failed the compile). Precision is W-27b."
 slice = "K2a"
 home = "K2a"
+cells = []
+pins = ["tsymex_0016_w27_error_sites"]
+
+[[row]]
+id = "W-27b"
+table = "5.9"
+title = "a borrowed unsigned operator, a prefix `..` value and a `char`-discriminated variant are declined, not modelled"
+state = "open"
+note = "split from W-27. The three SUT shapes that used to stop the compile now decline by name; none is modelled. (1) `proc `+%`(a, b: Meters): Meters {.borrow.}` (and `-%`, `*%`, `/%`, `%%`, `<%`, `<=%`): the unsigned operator's own model is `parseUnsignedOp`, the borrow path (`mkBorrowOp`) has no unsigned base. (2) a prefix `..k` HSlice value held in a `let`. (3) `case k: char` with `of 'a'` / `of 'b' .. 'z'`: `tagOrdOf` reads int literals and enum symbols only; the witness emitter would have to print char labels, and `tests/s8cu_helpers.nim` `pinFind` cannot draw such a parameter (`unsupported variant branch condition nnkCharLit`), so the shape has no native pin yet."
+source = "W-27"
+evidence = "`tests/tsymex_0016_w27_error_sites.nim` (`feUnsupportedOp` x2, `feUnsupportedParamType`)"
+moves = "the three shapes exact, with native pins"
+pins = ["tsymex_0016_w27_error_sites"]
 cells = []
 
 [[row]]

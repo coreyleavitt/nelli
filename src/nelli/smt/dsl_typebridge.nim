@@ -1054,6 +1054,8 @@ proc scopedDeclineFieldTy(rawFty: IRType, fieldNameNode: NimNode,
   else:
     rawFty
 
+const unresolvedTag = low(int)  ## `tagOrdOf`'s "no ordinal" answer (W-27)
+
 proc tagOrdOf(tagNode: NimNode;
               enumOrdinals: seq[tuple[name: string, ordinal: int]]):
               tuple[name: string, ord: int] =
@@ -1067,7 +1069,7 @@ proc tagOrdOf(tagNode: NimNode;
     case tagNode.kind
     of nnkSym, nnkIdent: tagNode.strVal
     of nnkIntLit..nnkInt64Lit: ""  # unusual but legal
-    else: ""  # k2: fail-closed: "": the literal's ordinal, else a compile error
+    else: ""  # k2: fail-closed: "": the literal's ordinal, else `unresolvedTag`
   # Resolve ordinal from enumOrdinals or, if missing, from the literal.
   var tagOrd = -1
   for eo in enumOrdinals:
@@ -1075,8 +1077,10 @@ proc tagOrdOf(tagNode: NimNode;
   if tagOrd < 0 and tagNode.kind in nnkIntLit..nnkInt64Lit:
     tagOrd = int(tagNode.intVal)
   if tagOrd < 0:
-    error("symex Phase 11: could not resolve ordinal " &
-          "for tag `" & tagName & "`", tagNode)
+    # RFC-0016 W-27: a tag the walk cannot read (a `char` or unsigned
+    # literal: `case k: char of 'a':`) is not a compile error: the caller
+    # leaves the whole object unsupported (a named decline at run time).
+    tagOrd = unresolvedTag
   (tagName, tagOrd)
 
 proc unsupportedRefKey(nameSym: NimNode): string =
@@ -1153,6 +1157,7 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
     var axes: seq[VariantAxis]
     var plainFieldNames: seq[string]
     var plainFieldTypes: seq[IRType]
+    var unresolvedTags = false   ## RFC-0016 W-27: a tag `tagOrdOf` cannot read
     # RFC-0016 PRC-NESTVAR. A `case` part declared inside a branch of
     # another (`of ka: case j: J ...`) is an axis of its own whose guard is
     # the parent axis selecting that branch (`VariantAxis.parentTags`); the
@@ -1274,13 +1279,18 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
             if bounds.len == 2:
               let lo = tagOrdOf(bounds[0], enumOrdinals).ord
               let hi = tagOrdOf(bounds[1], enumOrdinals).ord
-              for o in lo .. hi:
-                var nm = ""
-                for eo in enumOrdinals:
-                  if eo.ordinal == o: nm = eo.name; break
-                if enumOrdinals.len == 0 or nm.len > 0: tags.add (nm, o)
+              if lo == unresolvedTag or hi == unresolvedTag:
+                unresolvedTags = true
+              else:
+                for o in lo .. hi:
+                  var nm = ""
+                  for eo in enumOrdinals:
+                    if eo.ordinal == o: nm = eo.name; break
+                  if enumOrdinals.len == 0 or nm.len > 0: tags.add (nm, o)
             else:
-              tags.add tagOrdOf(tagNode, enumOrdinals)
+              let one = tagOrdOf(tagNode, enumOrdinals)
+              if one.ord == unresolvedTag: unresolvedTags = true
+              else: tags.add one
           for (tagName, tagOrd) in tags:
             arms.add VariantArm(
               tagOrdinal: tagOrd, tagName: tagName,
@@ -1318,6 +1328,10 @@ proc classifyObjectRecordFields*(nameSym: NimNode, recList: NimNode,
       else:
         error("symex Phase 11: unsupported object member shape " &
               $member.kind, member)
+    # RFC-0016 W-27: a tag label the walk cannot read leaves the object
+    # unsupported (declined by name where it is used), as a `when` member does.
+    if unresolvedTags:
+      return tUninterp("__unsupported:" & s, unsupportedRefKey(nameSym))
     # Plain fields stay separate from arm-specific ones — the
     # walker allocates them once (shared across all arms) so
     # they survive discriminator reassignment, matching Nim's

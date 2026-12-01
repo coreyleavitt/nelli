@@ -4396,6 +4396,39 @@ proc procArrayIndexLow(arr: NimNode; n: int): tuple[ok: bool, lo: int] =
       continue
     return
 
+proc procArrayUsedInNested(n, arr: NimNode; inNested: bool): bool =
+  ## RFC-0016 HRV-07d. `arr` is named inside a routine, lambda or `do` block
+  ## nested in `n`.
+  if n.kind == nnkSym: return inNested and n == arr
+  let nest = inNested or n.kind in {nnkLambda, nnkDo, nnkProcDef, nnkFuncDef,
+                                    nnkMethodDef, nnkIteratorDef,
+                                    nnkConverterDef}
+  for c in n:
+    if procArrayUsedInNested(c, arr, nest): return true
+
+proc procArrayClosureElem(e, arr: NimNode): bool =
+  ## RFC-0016 HRV-07d. `e`, an element of the `let` array `arr`, is a local
+  ## closure the dispatch arm can call by name: a `let` proc value, or a
+  ## routine nested in the routine that owns `arr`. Its arm is the call of
+  ## that name (the closure machinery's own site key), so the call must be
+  ## made in the frame that binds the name: `arr` is a local of a routine
+  ## and no routine, lambda or `do` block nested in that routine names it.
+  ## An element that is not such a name (an inline lambda, a parameter, a
+  ## `var`, a field) keeps its decline.
+  if e.kind != nnkSym: return false
+  let own = owner(arr)
+  if own.kind != nnkSym or not namesRoutineDef(own): return false
+  if owner(e) != own: return false
+  case symKind(e)
+  of nskLet:
+    if e.typeKind != ntyProc: return false
+  of nskProc, nskFunc:
+    if not isNestedRoutine(e): return false
+  else: return false
+  let impl = own.getImpl
+  if impl.kind notin RoutineNodes or impl.len < 7: return false
+  not procArrayUsedInNested(impl[6], arr, false)
+
 proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
   ## RFC-0016 HRV-07b. `callee` is `fs[i]` with a symbolic `i` and `fs` a
   ## `let` array (`[f0, f1]`) or seq (`@[f0, f1]`) literal whose every
@@ -4443,8 +4476,12 @@ proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
   var elems: seq[NimNode]
   var uniq: seq[NimNode]
   for e in init:
-    let t = procLetTarget(strip(e))
-    if t == nil: return
+    var t = procLetTarget(strip(e))
+    if t == nil:
+      # RFC-0016 HRV-07d: a closure element, called by its own name
+      let ce = strip(e)
+      if not procArrayClosureElem(ce, arr): return
+      t = ce
     elems.add t
     var seen = false
     for d in uniq:

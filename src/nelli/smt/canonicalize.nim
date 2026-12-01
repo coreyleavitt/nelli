@@ -2595,7 +2595,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-85c (653->654, renumbered from 676 at landing): a `seq[HashSet[T]]` (a backed `HashSet` element) is held leaf-split as a seq of Tables is (`isTreeSeqElemTy`): its zero is the empty seq, so a `new` field of one is no longer `heNewFieldZeroUnsupported`, and `len`, `add`, an indexed read, `incl` through an index, `pop`, `setLen`, `newSeq` and `for` decide; a parameter of one, or an object holding one, has a witness reader (`readSeqAs`, `readCellSet`). An unbounded set's size fact no longer asks `mkInt` for a domain past `cint` (a `RangeDefect` internal fault at the first such read). Key bytes change for such a seq type. `seq[OrderedTable]` stays unbacked (its insertion order is no cell leaf).
 ## - RFC-0016 HRV-79g (654->655, renumbered from 677 at landing): a closure callee that also captures its `var` actual by name keeps the formal and the capture as two names of one env cell (`closureHoldsCell`; `reconcileCells` makes every name of a shared cell take the side that wrote), so `h(f())` with `h` capturing `l` is exact; a proc-typed call actual of a closure call is bound to a temporary in the argument's own statements (`parseOrderedArgs` `bindProcCalls`), so a guarded closure choice settles before the callee applies it. Verdicts change: those shapes, `sxUnknown` (`ceCaptureByRefUnmodelled`, `ceUnsupportedHof`) before, are decided.
 ## - RFC-0016 W-41i (655->656, renumbered from 679 at landing): `fmt` of a float with type `e` / `E`, `g` / `G` or none (a bare width) is exact for zero and for `2^-100 <= |x| < 2^63` (`fmtSciRound`: the decimal exponent from the binade, `N = round_half_even(|x| * 10^(p - E))` in bit-vector arithmetic, strOps `$fsci:<p>:q|r|x|s` and `$fgen:<P>:<strip>:<letter>`, glibc's `1.e+03` carry modelled); a nonzero value outside that window declines by name, and a precision above 32 raises `RangeDefect`. Verdicts change: `fmt"{x:e}"`, `fmt"{x:g}"` and `fmt"{x:8}"` were declines and decide; `{x:E}` prints an upper-case exponent letter. No key bytes change for any other construct.
-const symexWalkerVersion* = "656"
+## - RFC-0016 HRV-81f (656->657, renumbered from 680 at landing): a `HashSet` of a `distinct` over a builtin scalar whose `==`/`hash` are borrowed (the probe accepts a `{.borrow.}` routine whose first parameter is such a distinct), and of a nested tuple or object (the leaves flattened, a `distinct` ejected, at any depth), is backed (`setLeafTys`, `setLeafVals`), at the leaf-split key of HRV-81e. A user `==`/`hash` on the distinct, a borrow from an enum or a distinct base, a seq and a ref still decline by name. Key bytes change for such a set (`:stdeq` on the distinct).
+const symexWalkerVersion* = "657"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8343,7 +8344,10 @@ proc canonicalize*(t: IRType): string =
   of itDistinct:
     # Phase 15 G4: nominal distinct-name + recursive base encoding. The
     # name is the type wall identity; the base recurses (nested chains).
-    "Ty<D:" & t.distinctName & ":" & canonicalize(t.distinctBase) & ">"
+    # RFC-0016 HRV-81f: a set element's probed borrowed `==`/`hash`; absent
+    # when false, so every pre-existing key is unchanged.
+    "Ty<D:" & t.distinctName & ":" & canonicalize(t.distinctBase) &
+      (if t.distinctStdEq: ":stdeq" else: "") & ">"
   of itRef:   ## Phase 15 R1a: ref + recursive pointee. Distinct tag from ptr.
     "Ty<Rf:" & canonicalize(t.refPointeeTy) & ">"
   of itPtr:   ## Phase 15 R1a: ptr + recursive pointee.

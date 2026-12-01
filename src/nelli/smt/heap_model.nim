@@ -303,7 +303,7 @@ func setRecordDomainSize*(elemTy: IRType): int64 =
   ## RFC-0016 HRV-81e. The number of keys a record element can take: the
   ## product of its leaves' cell domains, capped at `high(int64)`.
   result = 1
-  for f in elemTy.fields:
+  for f in setLeafTys(elemTy):
     let d = cellDomainSize(f)
     if d == high(int64) or result > high(int64) div d: return high(int64)
     result = result * d
@@ -312,7 +312,7 @@ func setSizeCeiling(elemTy: IRType): int64 =
   ## RFC-0016 PRC-12. The input bound of a set's size: its element domain, and
   ## 1024 as for a seq (a string has no finite domain).
   if elemTy.kind == itString: 1024'i64
-  elif elemTy.kind == itTuple: min(1024'i64, setRecordDomainSize(elemTy))
+  elif isSetAggKind(elemTy): min(1024'i64, setRecordDomainSize(elemTy))
   else: min(1024'i64, cellDomainSize(elemTy))
 
 proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst =
@@ -1977,7 +1977,7 @@ proc svCellWf*(sv: SymVal; ty: IRType; nested: bool; bounded = true): seq[Z3Bool
       # was the first unbounded read of one). A larger domain is no bound.
       if ty.setElemTy.kind == itString: @[sv.setSize >= mkInt(0)]
       else:
-        let dom = if ty.setElemTy.kind == itTuple:
+        let dom = if isSetAggKind(ty.setElemTy):
                     setRecordDomainSize(ty.setElemTy)
                   else: cellDomainSize(ty.setElemTy)
         if dom > int64(high(int32)): @[sv.setSize >= mkInt(0)]
@@ -4786,7 +4786,7 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
     # size by its domain.
     if isBackedSetElemTy(ty.setElemTy):
       let memAst =
-        if ty.setElemTy.kind == itTuple:   # RFC-0016 HRV-81e
+        if isSetAggKind(ty.setElemTy):   # RFC-0016 HRV-81e
           setMembersEmptyOrVar(ty.setElemTy, baseName & ".members")
         else: tabPresentVar(baseName & ".members", ty.setElemTy)
       let sizeSym = mkIntVar(baseName & ".len")
@@ -5342,7 +5342,7 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
       let members =
         if t.setElemTy.kind == itString:
           toAnyAst(mkConstArray[Z3String, Z3Bool](mkBool(false)))
-        elif t.setElemTy.kind == itTuple:   # RFC-0016 HRV-81e
+        elif isSetAggKind(t.setElemTy):   # RFC-0016 HRV-81e
           setMembersEmptyOrVar(t.setElemTy, "")
         else:
           toAnyAst(mkConstArray[Z3BitVec[64], Z3Bool](mkBool(false)))

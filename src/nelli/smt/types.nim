@@ -588,6 +588,11 @@ type
                               ## Z3 uninterpreted-sort name (e.g. "Meters").
       distinctBase*: IRType   ## the base type (`float64` for `distinct float64`;
                               ## may itself be `itDistinct` for nested chains).
+      distinctStdEq*: bool    ## RFC-0016 HRV-81f. As `recStdEq` on a record: a
+                              ## `HashSet` element whose `==` and `hash`,
+                              ## where the caller's scope resolves them, are
+                              ## borrowed from a builtin scalar base (the
+                              ## probe, `symexSetEqProbe`).
     of itRef:
       refPointeeTy*: IRType   ## Phase 15 R1a (ADR-0010): the `ref T` pointee
                               ## type `T`. Drives the per-type `Ref_T` sort and
@@ -3502,10 +3507,14 @@ proc tUninterp*(name: string; refKey = ""): IRType =
 proc tFloat32*(): IRType = IRType(kind: itFloat32)   ## Phase 15 F1
 proc tFloat64*(): IRType = IRType(kind: itFloat64)   ## Phase 15 F1
 
-proc tDistinct*(name: string, base: IRType): IRType =
+proc tDistinct*(name: string, base: IRType,
+                stdEq: bool = false): IRType =
   ## Phase 15 G4 (ADR-0008 D4): a `distinct T` type modelled as a fresh
   ## uninterpreted Z3 sort named `name`, carrying its base `IRType`.
-  IRType(kind: itDistinct, distinctName: name, distinctBase: base)
+  ## `stdEq` (RFC-0016 HRV-81f): the probed borrowed `==`/`hash` of a set
+  ## element (`distinctStdEq`).
+  IRType(kind: itDistinct, distinctName: name, distinctBase: base,
+         distinctStdEq: stdEq)
 
 proc tRef*(pointeeTy: IRType): IRType =
   ## Phase 15 R1a (ADR-0010): a `ref T` type carrying its pointee `T`.
@@ -3975,6 +3984,11 @@ func isBackedTableTy*(keyTy, valTy: IRType): bool =
   ## decline (`seUnsupportedTableKeyType` / `seUnsupportedTableValType`).
   isTableKeyTy(keyTy) and isTableValTy(valTy)
 
+func distinctGround*(ty: IRType): IRType =
+  ## RFC-0005 S8ar. The base a `distinct` (chain) ejects to.
+  result = ty
+  while result != nil and result.kind == itDistinct: result = result.distinctBase
+
 func isSetRecordLeafTy*(t: IRType): bool =
   ## RFC-0016 HRV-81e. A leaf of a record `HashSet` element: a scalar one
   ## 64-bit cell holds (`isContainerIntLeaf`, or a float's `floatKeyCell`).
@@ -3985,24 +3999,51 @@ func isSetRecordLeafTy*(t: IRType): bool =
     return false
   isContainerIntLeaf(t) or (t != nil and t.kind in {itFloat32, itFloat64})
 
-func isSetRecordShapeTy*(t: IRType): bool =
-  ## RFC-0016 HRV-81e. A tuple or plain object of scalar leaves: no
-  ## inheritance (no hidden tag field), not a recursion placeholder, at
-  ## least one field. Its `HashSet` member is one key, the concatenation of
-  ## its leaves' cells (`setRecordKey`).
-  if t == nil or t.kind != itTuple or t.isPlaceholder or t.fields.len == 0 or
-     t.inheritChain.len > 0:
+func isSetShapeRec(t: IRType): bool =
+  ## RFC-0016 HRV-81f. `t`, a `distinct` chain ejected, is a scalar leaf or
+  ## a tuple or plain object of such: no inheritance (no hidden tag field),
+  ## no recursion placeholder, at least one field, nested to any depth.
+  let g = distinctGround(t)
+  if g == nil: return false
+  if g.kind != itTuple: return isSetRecordLeafTy(g)
+  if g.isPlaceholder or g.fields.len == 0 or g.inheritChain.len > 0:
     return false
-  for i, f in t.fields:
-    if isHiddenField(t.fieldNames[i]) or not isSetRecordLeafTy(f): return false
+  for i, f in g.fields:
+    if isHiddenField(g.fieldNames[i]) or not isSetShapeRec(f): return false
   true
+
+func isSetAggKind*(t: IRType): bool =
+  ## RFC-0016 HRV-81f. A `HashSet` element held at a leaf-split key
+  ## (`setRecordKey`): a tuple, an object or a `distinct`.
+  t != nil and t.kind in {itTuple, itDistinct}
+
+func isSetRecordShapeTy*(t: IRType): bool =
+  ## RFC-0016 HRV-81e. A tuple or plain object of scalar leaves, or (HRV-81f)
+  ## of such records, or a `distinct` over a leaf or a record. Its `HashSet`
+  ## member is one key, the concatenation of its leaves' cells
+  ## (`setRecordKey`, `setLeafTys`).
+  isSetAggKind(t) and isSetShapeRec(t)
+
+func setLeafTys*(t: IRType): seq[IRType] =
+  ## RFC-0016 HRV-81f. The scalar leaves of a record element in key order
+  ## (a `distinct` ejected, a nested record flattened).
+  let g = distinctGround(t)
+  if g != nil and g.kind == itTuple:
+    for f in g.fields: result.add setLeafTys(f)
+  else:
+    result.add g
+
+func setElemStdEq*(t: IRType): bool =
+  ## RFC-0016 HRV-81e/81f. The probed structural `==`/`hash` flag.
+  t != nil and ((t.kind == itTuple and t.recStdEq) or
+                (t.kind == itDistinct and t.distinctStdEq))
 
 func isSetRecordElemTy*(t: IRType): bool =
   ## RFC-0016 HRV-81e. A record `HashSet` element the model backs: its shape
-  ## (`isSetRecordShapeTy`) and a structural `==`/`hash` (`recStdEq`). A
+  ## (`isSetRecordShapeTy`) and a structural `==`/`hash` (`setElemStdEq`). A
   ## record whose `==` or `hash` is a user's, or was not probed, declines
   ## (`seUnsupportedSetCharInterop`).
-  isSetRecordShapeTy(t) and t.recStdEq
+  isSetRecordShapeTy(t) and setElemStdEq(t)
 
 func setElemDeclineWhy*(elemTy: IRType): string =
   ## RFC-0016 HRV-81e. Why a `HashSet` element type is not backed, for the
@@ -4011,8 +4052,8 @@ func setElemDeclineWhy*(elemTy: IRType): string =
     "its `==` or `hash` is not shown to be the stdlib's structural one " &
       "(a user's `==`/`hash` on the type or a field's type, or no probe " &
       "in the caller's scope reached it)"
-  elif elemTy != nil and elemTy.kind == itTuple:
-    "a tuple or object element is backed only when every field is an " &
+  elif elemTy != nil and elemTy.kind in {itTuple, itDistinct}:
+    "a tuple, object or distinct element is backed only when every leaf is an " &
       "integer, bool, char, enum or float"
   else:
     "only an integer, bool, char, enum, float or string element, or a " &
@@ -4021,7 +4062,7 @@ func setElemDeclineWhy*(elemTy: IRType): string =
 func setKeyWidth*(elemTy: IRType): int =
   ## RFC-0016 HRV-81e. The bit width of a set member's key: 64 per leaf of a
   ## record element, 64 for a scalar's cell.
-  if elemTy != nil and elemTy.kind == itTuple: 64 * elemTy.fields.len else: 64
+  if isSetAggKind(elemTy): 64 * setLeafTys(elemTy).len else: 64
 
 func isBackedSetElemTy*(elemTy: IRType): bool =
   ## RFC-0005 S8z. The `HashSet[T]` element types `allocateSym` backs.
@@ -4041,11 +4082,6 @@ func isBackedSetElemTy*(elemTy: IRType): bool =
 # RFC-0005 S8ar / S8ap / S8at: the heap's cell model, moved here from
 # `runtime_heap.nim` by RFC-0005 S8bc so `isBackedSeqElemTy` (a tree seq
 # element) and the heap share one predicate. Pure functions of the IRType.
-
-func distinctGround*(ty: IRType): IRType =
-  ## RFC-0005 S8ar. The base a `distinct` (chain) ejects to.
-  result = ty
-  while result != nil and result.kind == itDistinct: result = result.distinctBase
 
 func heapUnitTy*(ty: IRType): bool =
   ## RFC-0005 S8ar. A value a heap cell can hold: a scalar one Z3 term

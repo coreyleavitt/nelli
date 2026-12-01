@@ -133,6 +133,30 @@ proc setEqKey*(t: NimNode): string =
     else: ""
   setEqScope & "|" & t.repr & "@" & decl
 
+proc isScalarBorrow(h: NimNode): bool =
+  ## RFC-0016 HRV-81f. `h` is a `{.borrow.}` routine whose first parameter
+  ## is a `distinct` directly over a builtin scalar (an integer, `bool`,
+  ## `char` or float): the borrowed `==`/`hash` is that scalar's, which has
+  ## no user `==` to resolve to (an enum or a `range` could, and a `distinct`
+  ## of a `distinct` borrows from one that might be a user's).
+  let impl = h.getImpl
+  if impl.kind notin RoutineNodes or impl.len < 5: return false
+  var borrowed = false
+  if impl[4].kind == nnkPragma:
+    for p in impl[4]:
+      let nm = if p.kind == nnkExprColonExpr and p.len > 0: p[0] else: p
+      if nm.kind in {nnkIdent, nnkSym} and nm.strVal == "borrow":
+        borrowed = true
+  if not borrowed: return false
+  let fp = impl[3]
+  if fp.kind != nnkFormalParams or fp.len < 2 or fp[1].kind != nnkIdentDefs:
+    return false
+  let ti = fp[1][1].getTypeImpl
+  if ti.kind != nnkDistinctTy or ti.len < 1: return false
+  ti[0].typeKind in {ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64, ntyUInt,
+                     ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyBool,
+                     ntyChar, ntyFloat, ntyFloat32, ntyFloat64}
+
 proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
                   found: var tuple[eq, hash: bool]; top: bool): bool =
   ## Every `==` and `hash` call in `n`, and in the bodies of the routines
@@ -146,7 +170,16 @@ proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
                   elif h.len > 0: h[0].strVal else: "")
                else: ""
     if name in ["==", "hash"]:
-      if h.kind != nnkSym or not isStdlibDecl(h): return false
+      if h.kind != nnkSym: return false
+      if not isStdlibDecl(h):
+        # RFC-0016 HRV-81f: a `distinct`'s borrowed `==`/`hash` of a scalar
+        # base is that base's (checked, no body to walk)
+        if not isScalarBorrow(h): return false
+        if top:
+          if name == "==": found.eq = true else: found.hash = true
+        for c in n:
+          if not stdEqClosure(c, depth, seen, found, top): return false
+        return true
       if top:
         if name == "==": found.eq = true else: found.hash = true
       if depth > 8: return false
@@ -2426,7 +2459,8 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
         if setEqVerdicts.getOrDefault(k, false):
           let e = IRType()
           e[] = ety[]
-          e.recStdEq = true
+          if e.kind == itDistinct: e.distinctStdEq = true   # HRV-81f
+          else: e.recStdEq = true
           return unranged(tSet(e))
         if k notin setEqVerdicts:
           var known = false

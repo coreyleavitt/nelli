@@ -717,7 +717,11 @@ proc emitIRType*(t: IRType): NimNode =
     else:
       base
   of itDistinct:   ## Phase 15 G4: name + recursive base.
-    newCall(bindSym"tDistinct", newLit(t.distinctName), emitIRType(t.distinctBase))
+    var dcall = newCall(bindSym"tDistinct", newLit(t.distinctName),
+                        emitIRType(t.distinctBase))
+    if t.distinctStdEq:   # RFC-0016 HRV-81f
+      dcall.add newTree(nnkExprEqExpr, ident"stdEq", newLit(true))
+    dcall
   of itRef:        ## Phase 15 R1a: ref + recursive pointee.
     newCall(bindSym"tRef", emitIRType(t.refPointeeTy))
   of itPtr:        ## Phase 15 R1a: ptr + recursive pointee.

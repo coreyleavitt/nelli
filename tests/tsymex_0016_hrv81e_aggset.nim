@@ -26,12 +26,9 @@ type
   U = object
     a: int
     b: int
-  D = distinct int
 
 proc `==`(x, y: U): bool = x.a == y.a
 proc hash(x: U): Hash = hash(x.a)
-proc `==`(x, y: D): bool {.borrow.}
-proc hash(x: D): Hash {.borrow.}
 
 # local tuple set
 proc a1(x: int) =
@@ -142,10 +139,6 @@ proc u1(x: int) =
   var s: HashSet[U]
   s.incl U(a: 1, b: 2); s.incl U(a: 1, b: x)
   if s.len == 1: symexTarget("hit")
-proc d1(x: int) =
-  var s: HashSet[D]
-  s.incl D(1); s.incl D(x)
-  if s.len == 1: symexTarget("hit")
 proc sq(x: int) =
   var s: HashSet[seq[int]]
   s.incl @[x]
@@ -211,11 +204,6 @@ proc u3(x: int) =
   var s: HashSet[HO]
   s.incl HO(a: 1, b: 2); s.incl HO(a: 1, b: x)
   if s.len == 1: symexTarget("hit")
-# a nested tuple
-proc nt(x: int) =
-  var s: HashSet[(int, (int, int))]
-  s.incl((x, (1, 2)))
-  if s.len == 1: symexTarget("hit")
 # the probe's verdict is the call site's
 proc sc1(x: int8) =
   var s: HashSet[(int8, int16)]
@@ -280,10 +268,8 @@ suite "HRV-81e: HashSet of a tuple or object":
       # verdict of the call above was the stdlib's
       proc `==`(a, b: (int8, int16)): bool = a[0] == b[0]
       declines(sc1, seUnsupportedSetCharInterop)
-  test "declined by name: distinct, seq, nested tuple elements (HRV-81f)":
-    declines(d1, seUnsupportedSetCharInterop)
+  test "declined by name: a seq element (HRV-81g); distinct and nested are backed by HRV-81f":
     declines(sq, seUnsupportedSetCharInterop)
-    declines(nt, seUnsupportedSetCharInterop)
   test "declined by name, as for a scalar set (HRV-81f): toHashSet, ==, iteration":
     declines(t1, feUnadmitted); declines(t1d, feUnadmitted)
     declines(si1, feUnadmitted)

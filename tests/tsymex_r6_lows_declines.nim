@@ -251,17 +251,18 @@ proc n41ClosureProcParamDead(n: int) =
   if f(n41Inc) != n:
     symexTarget("n41_closure_proc_param_dead")
 
-proc n41ChoicePassedOn(a: int) =
-  ## A shape that still declines `ceUnsupportedHof` (RFC-0016 HRV-79e e2,
-  ## open as HRV-79g): a closure choice passed on to a closure taking a
-  ## proc-typed parameter in the statement that made the choice.
-  if a > 100 or a < -100: return
-  var m = a
-  let o = proc (): proc (): int =
-    if m > 0: result = proc (): int = m
-    else: result = proc (): int = m + 1
-  let h = proc (k: proc (): int): int = k()
-  if h(o()) == a + 1: symexTarget("n41_choice_passed_on")
+proc n41F0(x: int): int = x
+proc n41F1(x: int): int = x + 1
+proc n41F2(x: int): int = x + 2
+
+proc n41ResizedProcSeq(i: int) =
+  ## A shape that still declines `ceUnsupportedHof` (RFC-0016 HRV-07c q3,
+  ## open as HRV-07d): a call through a seq of routines resized by `add`.
+  ## The earlier carrier, a closure choice passed on in its own statement
+  ## (HRV-79e e2), became exact at RFC-0016 HRV-79h (walker 658).
+  var fs = @[n41F0, n41F1]
+  fs.add n41F2
+  if i >= 0 and i < 3 and fs[i](1) == 2: symexTarget("n41_resized_proc_seq")
 
 var n41Sink: int
   ## RFC-0016 INT-86: `discard p.tp` is not loaded (walker 447 walks
@@ -309,11 +310,13 @@ suite "symex round-6 N41 -- compound-value sort derivation: classified decline, 
     # no walked shape is known to reach `seUnsupportedCompoundSortLeaf` any
     # more; the message's kind goes through `plainEnglishSymValKind`, pinned
     # here. RFC-0016 HRV-79e (walker 645) made the proc-typed parameter
-    # exact too (N41-4), so the plain-language check rides a closure decline
-    # that remains: a closure choice passed on in its own statement.
+    # exact too (N41-4), and HRV-79h (walker 658) made the closure choice
+    # passed on in its own statement exact, so the plain-language check rides
+    # a higher-order decline that remains: a call through a resized seq of
+    # routines (HRV-07d).
     check plainEnglishSymValKind(svTable) == "table value"
     check plainEnglishSymValKind(svClosure) == "closure value"
-    let r = pinFind(n41ChoicePassedOn, tLabel("n41_choice_passed_on"))
+    let r = pinFind(n41ResizedProcSeq, tLabel("n41_resized_proc_seq"))
     check r.status == sxUnknown
     check r.errors.named(ceUnsupportedHof)
     for e in r.errors:

@@ -63,12 +63,10 @@ proc sAlignPad(n: int) =
   if align("ab", 4, '0') == "00ab" and n == 1: symexTarget("hit")
 proc sAlignLeft(n: int) =
   if alignLeft("ab", 4) == "ab  " and n == 1: symexTarget("hit")
-proc sFormatFloat(n: int): bool =
+proc sFormatFloat(n: int) =
   if formatFloat(1.5, ffDecimal, 2) == "1.50" and n == 1: symexTarget("hit")
-  result = true
-proc sFormatFloatDef(n: int): bool =
+proc sFormatFloatDef(n: int) =
   if formatFloat(1.5).len > 0 and n == 1: symexTarget("hit")
-  result = true
 proc sParseHex(n: int) =
   var v: int
   if parseHex("ff", v) == 2 and v == 255 and n == 1: symexTarget("hit")

@@ -409,16 +409,19 @@ const explicitRows: seq[StdlibRow] = @[
   # from `$n`, `substr` and `&`, not walked from `formatInt`.
   neverFacet("strformat.formatValue/specifier",
     "a format specifier the `fmt`/`&` lowering does not read: a width above " &
-    "64 (the pad is a prefix of a literal that wide), a float of type `e`, " &
-    "`g` or none (they need the decimal exponent floor(log10 |x|)), of a " &
-    "precision above 12 or of a magnitude of 2^k or more (`k = 62 - " &
-    "bits(10^p)`: the scaled digits are one unsigned 64-bit value), or any " &
-    "value that is not an integer, a float, a string, a bool or an enum. An " &
-    "integer's width, alignment, fill, sign, zero pad and radix (`d`, `x`, " &
-    "`X`, `o`, `b`, `#`), the width, alignment and precision of a string, a " &
-    "bool or an enum, and a float of type `f`/`F` inside those bounds " &
-    "(`formatFloat`'s `%#.<p>f`: the exact value rounded half to even, W-41h) " &
-    "are exact (PRC-STRLIB-d, -e and -f)", nrTheory),
+    "64 (the pad is a prefix of a literal that wide), a float of a " &
+    "precision 13 to 32, a float of type `f`/`F` of a magnitude of 2^k or " &
+    "more (`k = 62 - bits(10^p)`: the scaled digits are one unsigned 64-bit " &
+    "value), a nonzero float of type `e`/`E`, `g`/`G` or none below 2^-100 " &
+    "or from 2^63 in magnitude, or any value that is not an integer, a " &
+    "float, a string, a bool or an enum. An integer's width, alignment, " &
+    "fill, sign, zero pad and radix (`d`, `x`, `X`, `o`, `b`, `#`), the " &
+    "width, alignment and precision of a string, a bool or an enum, a float " &
+    "of type `f`/`F` inside those bounds (`formatFloat`'s `%#.<p>f`: the " &
+    "exact value rounded half to even, W-41h), of type `e`/`E` and `g`/`G` " &
+    "or none inside them (`%#.<p>e`, `%g`, `%#.<P>g`, W-41i), and a float " &
+    "precision above 32 (a `RangeDefect`) are exact (PRC-STRLIB-d, -e and " &
+    "-f)", nrTheory),
   neverFacet("strformat.alignString/nonAscii",
     "a string precision above 64 over a string with a byte above 0x7f: " &
     "the bytes kept are `runeOffset` of the precision, which the model " &
@@ -645,6 +648,37 @@ func fmtMagnitudeLimitLog2*(p: int): int =
   ## `{x:.<p>f}` is exact for `|x| < 2^k`, `k` this: `|x| * 10^p < 2^62`, so
   ## the rounded integer is an unsigned 64-bit value and `Q`, `R` below fit.
   62 - fmtMagnitudeBits(p)
+
+const
+  fmtSciLowLog2* = 100
+    ## RFC-0016 W-41i. `{x:e}` and `{x:g}` are exact for `x == 0` and for
+    ## `2^-fmtSciLowLog2 <= |x| < 2^fmtSciHighLog2`: below it the scale
+    ## `5^(p - E)` of `fmtSciRound` outgrows its working width, above it the
+    ## integer part of `|x|` is not an unsigned 64-bit value.
+  fmtSciHighLog2* = 63
+
+func fmtPow2F*(k: int): float64 =
+  ## `2^k` as a float64, exact (`-1022 <= k <= 1023`).
+  result = 1.0
+  if k >= 0:
+    for _ in 0 ..< k: result *= 2.0
+  else:
+    for _ in 0 ..< -k: result *= 0.5
+
+func fmtPow5Dec*(j: int): string =
+  ## `5^j` in decimal (any `j >= 0`): a schoolbook multiply on the digits,
+  ## for `mkBigBitVec`, since `5^j` passes `uint64` at `j = 28`.
+  var d = @[1]                       # little-endian decimal digits
+  for _ in 0 ..< j:
+    var carry = 0
+    for i in 0 ..< d.len:
+      let v = d[i] * 5 + carry
+      d[i] = v mod 10
+      carry = v div 10
+    while carry > 0:
+      d.add carry mod 10
+      carry = carry div 10
+  for i in countdown(d.high, 0): result.add char(ord('0') + d[i])
 
 proc admitFloatCall*(op: string; nargs: int): Admit[StdlibBody] =
   ## ADM-IR. The stdlib-body axis at `ssFloatCall` for `op`: the proof

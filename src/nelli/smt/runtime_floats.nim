@@ -183,6 +183,106 @@ proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
   let n = ite(upward, nUp, ite(tooSmall, mkBitVec[WW](0'u), nDown))
   extract(n, 63, 0)
 
+proc fmtSciRound*(a: SymVal; p: int):
+    tuple[n, e: Z3BitVec[64]; carried: Z3Bool] =
+  ## RFC-0016 W-41i. The digits and the decimal exponent behind C's
+  ## `printf("%.<p>e", x)` of a finite NONZERO `x` (float32 widens first,
+  ## exact): `E = floor(log10 |x|)` and `N = round_half_even(|x| * 10^(p -
+  ## E))`, `10^p <= N <= 10^(p+1)`; `N = 10^(p+1)` (the rounding carried)
+  ## is `N = 10^p` at `E + 1`. `n` is `N`, `e` is the final exponent as a
+  ## signed 64-bit value, `carried` whether the rounding carried (the
+  ## exponent before it is `e - 1`). The value is the true one only for
+  ## `2^-fmtSciLowLog2 <= |x| < 2^fmtSciHighLog2` (the caller guards that,
+  ## and the zero, NaN and infinite arms).
+  ##
+  ## With `|x| = m * 2^e` (`m` 53 bits with its hidden bit, all normal in the
+  ## window), `|x|` lies in the binade `[2^(f-1023), 2^(f-1022))` (`f` the
+  ## exponent field), so `E` is `E0 = floor((f - 1023) * log10 2)` or `E0 +
+  ## 1` (`2^(f-1022) <= 2 * 10^(E0+1) < 10^(E0+2)`); `E0` is `((f - 1023) *
+  ## 78913) >> 18` (arithmetic), exact over the window (probed natively). The
+  ## walker computes `F = floor(z)` of `z = |x| * 10^j`, `j = p - E0`, with
+  ## the rounding bits of its fraction: `h` (fraction >= 1/2) and `st` (the
+  ## fraction is neither 0 nor 1/2 once `h` is taken off). `j >= 0`: `z = m *
+  ## 5^j * 2^(e+j)` in 160 bits (`5^j` a table, `j <= p + 31`). `j < 0` (`k
+  ## = -j`): `I = floor(|x|)`, an unsigned 64-bit value, and `F = I div
+  ## 10^k`, `R = I mod 10^k`, the fraction of `|x|` as a sticky bit. Then
+  ## `E = E0 + 1` exactly when `F >= 10^(p+1)` (`|x| >= 10^(E0+1)`), and `N`
+  ## rounds `z` or `z / 10` half to even. Pure bit-vector arithmetic.
+  const WS = 160
+  doAssert p >= 0 and p <= fmtFloatPrecCap
+  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
+             else: a.fp64)
+  let bits = toIeeeBv(x64)
+  let fld = extract(bits, 62, 52)
+  let frac = extract(bits, 51, 0)
+  let m = concat(mkBitVec[1](1'u), frac)
+  # E0, signed 64-bit
+  let bexp = zeroExtend(fld, 64 - 11) - mkBitVec[64](1023'u)
+  let e0 = ashr(bexp * mkBitVec[64](78913'u), mkBitVec[64](18'u))
+  let pB = mkBitVec[64](uint64(p))
+  let jS = pB - e0                      # j, signed
+  let small = bvsge(jS, mkBitVec[64](0'u))
+  # e = f - 1075, signed 64-bit
+  let eB = zeroExtend(fld, 64 - 11) - mkBitVec[64](1075'u)
+  # ---- j >= 0: z = m * 5^j * 2^(e+j) in WS bits
+  let jMax = p + int(ceil(float(fmtSciLowLog2) * log10(2.0)))
+  var p5 = mkBitVec[WS](1'u)
+  for j in countdown(jMax, 1):
+    p5 = ite(jS == mkBitVec[64](uint64(j)), mkBigBitVec[WS](fmtPow5Dec(j)), p5)
+  let aSc = zeroExtend(m, WS - 53) * p5
+  let bS = eB + jS                      # binary exponent of z, signed
+  let up = bvsge(bS, mkBitVec[64](0'u))
+  let sh = zeroExtend(ite(up, bS, mkBitVec[64](0'u) - bS), WS - 64)
+  let fUp = aSc shl sh
+  let fDn = lshr(aSc, sh)
+  let oneW = mkBitVec[WS](1'u)
+  let hDn = (lshr(aSc, sh - oneW) and oneW) == oneW
+  let lowMask = (oneW shl (sh - oneW)) - oneW
+  let stDn = (aSc and lowMask) != mkBitVec[WS](0'u)
+  let fS = extract(ite(up, fUp, fDn), 63, 0)
+  let hS = ite(up, mkBool(false), hDn)
+  let stS = ite(up, mkBool(false), stDn)
+  # ---- j < 0: I = floor(|x|) (unsigned 64-bit), k = -j
+  let up64 = bvsge(eB, mkBitVec[64](0'u))
+  let m64 = zeroExtend(m, 64 - 53)
+  let s2 = mkBitVec[64](0'u) - eB
+  let iL = ite(up64, m64 shl eB, lshr(m64, s2))
+  let fy = ite(up64, mkBool(false),
+               (m64 and ((mkBitVec[64](1'u) shl s2) - mkBitVec[64](1'u))) !=
+                 mkBitVec[64](0'u))
+  let kS = mkBitVec[64](0'u) - jS
+  var p10 = mkBitVec[64](10'u)
+  for k in countdown(19, 2):
+    p10 = ite(kS == mkBitVec[64](uint64(k)), mkBitVec[64](fmtPow10(k)), p10)
+  let fL = bvudiv(iL, p10)
+  let rL = bvurem(iL, p10)
+  let halfL = lshr(p10, mkBitVec[64](1'u))
+  let hL = bvuge(rL, halfL)
+  let stL = (rL != ite(hL, halfL, mkBitVec[64](0'u))) or fy
+  # ---- the rounding
+  let f = ite(small, fS, fL)
+  let h = ite(small, hS, hL)
+  let st = ite(small, stS, stL)
+  let one = mkBitVec[64](1'u)
+  let zero = mkBitVec[64](0'u)
+  let top = mkBitVec[64](fmtPow10(p + 1))
+  let big = bvuge(f, top)
+  let odd = (f and one) == one
+  let n0 = f + ite(h and (st or odd), one, zero)
+  let ten = mkBitVec[64](10'u)
+  let q = bvudiv(f, ten)
+  let r = bvurem(f, ten)
+  let five = mkBitVec[64](5'u)
+  let up1 = bvugt(r, five) or ((r == five) and (h or st or
+            ((q and one) == one)))
+  let n1 = q + ite(up1, one, zero)
+  let nPre = ite(big, n1, n0)
+  let ePre = ite(big, e0 + one, e0)
+  let carry = nPre == top
+  result.carried = carry
+  result.n = ite(carry, mkBitVec[64](fmtPow10(p)), nPre)
+  result.e = ite(carry, ePre + one, ePre)
+
 proc frexpFrac*[E, S: static int](x: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. The mantissa of C `frexp` for a finite `x`: `x` with its
   ## exponent set so the magnitude lies in `[0.5, 1)`, sign kept; `x` itself

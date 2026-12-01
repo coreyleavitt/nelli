@@ -368,6 +368,15 @@ proc dfG(x: float) =
   if fmt"{x:g}" == "1.5": symexTarget("hit")
 proc dfBare(x: float) =
   if fmt"{x:8}" == "     1.5": symexTarget("hit")
+# W-41i: a witness is found and replayed (1.5), but a refutation over an
+# unconstrained value is withheld: the decline outside [2^-100, 2^63) is
+# reachable
+proc dfEDead(x: float) =
+  if fmt"{x:e}" == "1.5e+00": symexTarget("hit")
+proc dfGDead(x: float) =
+  if fmt"{x:g}" == "1.50": symexTarget("hit")
+proc dfBareDead(x: float) =
+  if fmt"{x:8}" == "    1.50": symexTarget("hit")
 proc dfPrec(x: float) =
   if x == 0.5 and fmt"{x:.13f}" == "0.5000000000000": symexTarget("hit")
 proc dfHuge(x: float) =
@@ -380,10 +389,13 @@ proc dfBig(x: float) =
   if x == 1e300 and fmt"{x:.2f}".len == 304: symexTarget("hit")
 
 suite "W-41h float fmt: what stays declined":
-  test "e, g and a bare width: the decimal exponent":
-    pinDecline(dfE, specCell, feUnsupportedOp, needle = "floor(log10")
-    pinDecline(dfG, specCell, feUnsupportedOp, needle = "floor(log10")
-    pinDecline(dfBare, specCell, feUnsupportedOp, needle = "floor(log10")
+  test "e, g and a bare width over an unconstrained value (W-41i: exact in their window)":
+    check pinFind(dfE, tLabel("hit")).status == sxSat
+    check pinFind(dfG, tLabel("hit")).status == sxSat
+    check pinFind(dfBare, tLabel("hit")).status == sxSat
+    pinDecline(dfEDead, specCell, feUnsupportedOp, needle = "at type e")
+    pinDecline(dfGDead, specCell, feUnsupportedOp, needle = "at type g")
+    pinDecline(dfBareDead, specCell, feUnsupportedOp, needle = "at type g")
   test "a precision above 12":
     pinDecline(dfPrec, specCell, feUnsupportedOp,
                needle = "a float precision above 12")

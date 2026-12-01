@@ -57,9 +57,9 @@ suite "PRC-STRLIB-f: fmt of a string with a precision":
   test "a byte above 0x7f is cut by runes (W-41g)":
     check pinFind(spHigh, tLabel("hit")).status == sxSat
 
-# ---- still declined by the facet: a float of type e (W-41h: `f` is exact), a width above 64 --------------------
+# ---- still declined by the facet: a refutation over an unconstrained float of type e (W-41i: exact in [2^-100, 2^63), the decline outside is reachable), a width above 64 --------------------
 proc dfFloat(x: float) =
-  if fmt"{x:e}" == "1.500000e+00": symexTarget("hit")
+  if fmt"{x:e}" == "1.5e+00": symexTarget("hit")
 proc dfWide(x: int) =
   if fmt"{x:65}".len == 65: symexTarget("hit")
 

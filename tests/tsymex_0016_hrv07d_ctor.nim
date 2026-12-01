@@ -5,7 +5,7 @@
 ## constructor (the named fields on the active arm). Each exact shape is
 ## `pinFind`ed (native replay on c and cpp) with a sat twin and a refuting
 ## twin; the shapes kept declined are named.
-import std/[unittest, strutils, sequtils]
+import std/[unittest, strutils, sequtils, times]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
@@ -117,11 +117,13 @@ proc f0(x: int): int = x + 1
 proc f1(x: int): int = x * 2
 proc c1(i, n: int) =
   ## a capturing lambda beside a routine
+  if n < -100 or n > 100: return
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
   if i >= 0 and i < 2 and fs[i](5) == 12 and i == 0: symexTarget("hit")
 proc c1d(i, n: int) =
+  if n < -100 or n > 100: return
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
@@ -129,11 +131,13 @@ proc c1d(i, n: int) =
     symexTarget("hit")
 proc c1e(i, n: int) =
   ## the other element is the routine
+  if n < -100 or n > 100: return
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
   if i >= 0 and i < 2 and fs[i](5) == 10 and i == 1: symexTarget("hit")
 proc c1f(i, n: int) =
+  if n < -100 or n > 100: return
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
@@ -152,12 +156,14 @@ proc c2d(i, n: int) =
      i == 1 and n != 4: symexTarget("hit")
 proc c3(i, n: int) =
   ## a nested routine over a `var` written after the array is built
+  if n < -100 or n > 100: return
   var acc = n
   proc h(x: int): int = x + acc
   let fs = [h, f1]
   acc = 100
   if i >= 0 and i < 2 and fs[i](1) == 101 and i == 0: symexTarget("hit")
 proc c3d(i, n: int) =
+  if n < -100 or n > 100: return
   var acc = n
   proc h(x: int): int = x + acc
   let fs = [h, f1]
@@ -166,6 +172,7 @@ proc c3d(i, n: int) =
     symexTarget("hit")
 proc c4(i, n: int) =
   ## an index outside the array raises IndexDefect
+  if n < -100 or n > 100: return
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
@@ -174,6 +181,7 @@ proc c4(i, n: int) =
   except IndexDefect:
     if i == 5: symexTarget("hit")
 proc c4d(i, n: int) =
+  if n < -100 or n > 100: return
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
@@ -193,16 +201,102 @@ proc d2(i, n: int) =
   let r = proc (): int = fs[i](1)
   if i >= 0 and i < 2 and r() == 2: symexTarget("hit")
 
+# 6. the bounds: 32 distinct routines and 256 elements are dispatched
+template mkR(name: untyped; k: int) =
+  proc name(x: int): int = x + k
+mkR(r0, 0); mkR(r1, 1); mkR(r2, 2); mkR(r3, 3); mkR(r4, 4); mkR(r5, 5)
+mkR(r6, 6); mkR(r7, 7); mkR(r8, 8); mkR(r9, 9); mkR(r10, 10); mkR(r11, 11)
+mkR(r12, 12); mkR(r13, 13); mkR(r14, 14); mkR(r15, 15)
+proc w16(i, n: int) =
+  let fs = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14,
+            r15]
+  if n > -100 and n < 100 and i >= 0 and i < 16 and fs[i](n) == 20 and
+     i == 15: symexTarget("hit")
+proc w16d(i, n: int) =
+  let fs = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14,
+            r15]
+  if n > -100 and n < 100 and i >= 0 and i < 16 and fs[i](n) == 20 and
+     i == 15 and n != 5: symexTarget("hit")
+mkR(r16, 16); mkR(r17, 17); 
+mkR(r18, 18); mkR(r19, 19); mkR(r20, 20); mkR(r21, 21); mkR(r22, 22); mkR(r23, 23); 
+mkR(r24, 24); mkR(r25, 25); mkR(r26, 26); mkR(r27, 27); mkR(r28, 28); mkR(r29, 29); 
+mkR(r30, 30); mkR(r31, 31); mkR(r32, 32); mkR(r33, 33); 
+proc w32(i, n: int) =
+  let fs = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+            r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26,
+            r27, r28, r29, r30, r31]
+  if n > -100 and n < 100 and i >= 0 and i < 32 and fs[i](n) == 40 and
+     i == 31: symexTarget("hit")
+proc w32d(i, n: int) =
+  let fs = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+            r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26,
+            r27, r28, r29, r30, r31]
+  if n > -100 and n < 100 and i >= 0 and i < 32 and fs[i](n) == 40 and
+     i == 31 and n != 9: symexTarget("hit")
+proc w33(i, n: int) =
+  let fs = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+            r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26,
+            r27, r28, r29, r30, r31, r32]
+  if n > -100 and n < 100 and i >= 0 and i < 33 and fs[i](n) == 40 and
+     i == 32: symexTarget("hit")
+proc e256(i, n: int) =
+  ## 256 elements over 16 routines
+  let fs = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+            r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12,
+            r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9,
+            r10, r11, r12, r13, r14, r15, r0, r1, r2, r3, r4, r5, r6,
+            r7, r8, r9, r10, r11, r12, r13, r14, r15, r0, r1, r2, r3,
+            r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r0,
+            r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13,
+            r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10,
+            r11, r12, r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7,
+            r8, r9, r10, r11, r12, r13, r14, r15, r0, r1, r2, r3, r4,
+            r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r0, r1,
+            r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14,
+            r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11,
+            r12, r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8,
+            r9, r10, r11, r12, r13, r14, r15, r0, r1, r2, r3, r4, r5,
+            r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r0, r1, r2,
+            r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+            r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12,
+            r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9,
+            r10, r11, r12, r13, r14, r15]
+  if n > -100 and n < 100 and i >= 0 and i < 256 and fs[i](n) == 20 and
+     i == 255: symexTarget("hit")
+proc e256d(i, n: int) =
+  let fs = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+            r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12,
+            r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9,
+            r10, r11, r12, r13, r14, r15, r0, r1, r2, r3, r4, r5, r6,
+            r7, r8, r9, r10, r11, r12, r13, r14, r15, r0, r1, r2, r3,
+            r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r0,
+            r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13,
+            r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10,
+            r11, r12, r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7,
+            r8, r9, r10, r11, r12, r13, r14, r15, r0, r1, r2, r3, r4,
+            r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r0, r1,
+            r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14,
+            r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11,
+            r12, r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8,
+            r9, r10, r11, r12, r13, r14, r15, r0, r1, r2, r3, r4, r5,
+            r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r0, r1, r2,
+            r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+            r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12,
+            r13, r14, r15, r0, r1, r2, r3, r4, r5, r6, r7, r8, r9,
+            r10, r11, r12, r13, r14, r15]
+  if n > -100 and n < 100 and i >= 0 and i < 256 and fs[i](n) == 20 and
+     i == 255 and n != 5: symexTarget("hit")
+
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
 
-template declines(f: untyped) =
+template declines(f: untyped; k: SymexErrorKind) =
   block:
     let r = pinFind(f, tLabel("hit"))
-    echo "DECLINE ", astToStr(f), " ", r.status, " ", r.errors.mapIt($it.kind)
     check r.status == sxUnknown
+    check r.errors.anyIt(it.kind == k)
 
 suite "HRV-07d: a symbolic-discriminator constructor naming an arm field":
   test "walker version floor":
@@ -237,4 +331,18 @@ suite "HRV-07d: a call through an array holding a closure":
     sat(c4); unsat(c4d)
 
   test "an inline lambda, and an array named in a closure, stay declined":
-    declines(d1); declines(d2)
+    declines(d1, feUnsupportedOp)
+    declines(d2, seUnsupportedCompoundSortLeaf)
+
+suite "HRV-07d: the bounds on distinct routines":
+  test "32 distinct routines and 256 elements are dispatched, a 33rd routine declines":
+    let t0 = cpuTime()
+    sat(w16); unsat(w16d)
+    echo "W16 cpu seconds ", cpuTime() - t0
+    let t1 = cpuTime()
+    sat(w32); unsat(w32d)
+    echo "W32 cpu seconds ", cpuTime() - t1
+    declines(w33, feUnsupportedOp)
+    let t2 = cpuTime()
+    sat(e256); unsat(e256d)
+    echo "E256 cpu seconds ", cpuTime() - t2

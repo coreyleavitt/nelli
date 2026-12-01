@@ -33,3 +33,4 @@ suite "HRV-07d: an unchecked out-of-arm read of a merged multi-case value":
     echo "U1 ", r1.status, " ", r1.errors.mapIt($it.kind)
     let r2 = pinFind(u2, tLabel("hit"))
     echo "U2 ", r2.status, " ", r2.errors.mapIt($it.kind)
+    check parseInt(symexWalkerVersion) >= 690

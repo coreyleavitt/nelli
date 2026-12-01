@@ -4354,7 +4354,7 @@ proc dropDeadProcLets(n, root: NimNode): bool =
   for c in n:
     if dropDeadProcLets(c, root): result = true
 
-const maxProcArrayDesugar = 16
+const maxProcArrayDesugar = 32
   ## RFC-0016 HRV-07b. The most distinct routines a symbolic index is
   ## dispatched over (one `if` arm each). HRV-07c: the arms are per distinct
   ## routine, each over every index holding it, so a longer array of few

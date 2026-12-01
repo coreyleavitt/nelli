@@ -84,7 +84,7 @@ type
     of n15rkA: a: int
     of n15rkB:
       count: int
-      opts: seq[OrderedTable[int, int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
+      opts: seq[CountTable[int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
 
 proc n15ReassignToB(v: var N15Rec) =
   ## RFC-0005 S8f (walker 154): a branch-changing discriminator assignment
@@ -204,7 +204,7 @@ type
     ## pointee kind with no leaf representation (S8ar's stated decline).
     ## RFC-0005 S8at: a case object is a heap cell value now; a seq of
     ## tuples (backed nowhere) is the part that keeps the tuple a stand-in.
-    ys: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    ys: seq[CountTable[int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   N41Heap = object
     t: Table[string, int]   ## a VALID Table shape -- the gap is independent
                              ## of key/value-type support (N40 already covers
@@ -370,7 +370,7 @@ type
     of n12rkA: a: int
     of n12rkB:
       count: int
-      opts: seq[OrderedTable[int, int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
+      opts: seq[CountTable[int]]   ## unbacked elem (a table; RFC-0016 S8cp-r: a seq of seqs is backed since walker 400) -> placeholder
 
 proc n12ReassignToB(v: var N12Rec) =
   ## RFC-0005 S8f (walker 154): a branch-changing discriminator assignment

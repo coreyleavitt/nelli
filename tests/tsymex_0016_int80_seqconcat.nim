@@ -296,13 +296,13 @@ template exact(hitP, neverP: untyped) =
 # openArray / `&=` builds `iekSeqConcat` with no such guard, so the lowering's
 # own decline is what answers.
 proc u1(k: int) =
-  var a: seq[OrderedTable[int, int]] = @[]
-  let b: seq[OrderedTable[int, int]] = @[]
+  var a: seq[CountTable[int]] = @[]
+  let b: seq[CountTable[int]] = @[]
   a &= b
   if k >= 0: symexTarget("hit")
 proc u2(k: int) =
-  let a: seq[OrderedTable[int, int]] = @[]
-  let b: seq[OrderedTable[int, int]] = @[]
+  let a: seq[CountTable[int]] = @[]
+  let b: seq[CountTable[int]] = @[]
   let h = a & b
   if k >= 0 and h.len == 0: symexTarget("hit")
 

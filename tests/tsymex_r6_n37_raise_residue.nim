@@ -362,7 +362,7 @@ suite "symex N37 -- isRaise bare-reraise decline (walk-level generalization)":
 # =============================================================================
 
 proc n37SeqLitTupleElem(a: string, b: string) =
-  let pairs: seq[OrderedTable[int, int]] = @[initOrderedTable[int, int]()]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  let pairs: seq[CountTable[int]] = @[initCountTable[int]()]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   if pairs.len > 0:
     symexTarget("n37_seqlit_tuple")
 
@@ -486,7 +486,7 @@ suite "symex N37 -- UNSAT companion: no over-degrade":
 proc n37HofMapTupleElem(a: int) =
   var xs: seq[int] = @[]
   xs.add a
-  let ys = xs.map(proc(x: int): OrderedTable[int, int] = initOrderedTable[int, int]())  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  let ys = xs.map(proc(x: int): CountTable[int] = initCountTable[int]())  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   if ys.len > 0:
     symexTarget("n37_hof_map_tuple")
 

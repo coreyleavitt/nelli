@@ -468,6 +468,23 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
         emitFresh(w, $fill, kc.raw)
       if d.bounded and fill == d.hi: break
       inc fill
+  if tabOrderKnown(sv) and
+     (not sv.tabOrdGated or m.evalInt(sv.tabOrdNext) >= 0):
+    # RFC-0016 HRV-85d. An `OrderedTable` whose order the path believes (a
+    # seq element read back with a counter >= 0, an input's included): its
+    # keys in stamp order, the order the reader inserts them in
+    # (`readCellOrderedTable`), so the real table iterates as the model.
+    var stamped: seq[(int64, int, string)]
+    for i, k in keyList:
+      let kt =
+        if kty.kind == itString: toAnyAst(mkString(k))
+        else: toAnyAst(mkBitVec[64](parseBiggestInt(k)))
+      let st = m.evalInt(wrap[Z3Int](ctx,
+        checkedSelect(ctx, sv.tabOrdStamp.raw, kt.raw)))
+      stamped.add (st, i, k)
+    stamped.sort()
+    keyList.setLen(0)
+    for e in stamped: keyList.add e[2]
   w.tabKeys[path] = keyList
 
 proc extractSeqElements*(m: Z3Model, w: var RawWitness, path: string,

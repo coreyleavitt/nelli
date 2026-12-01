@@ -3662,12 +3662,24 @@ cells = []
 id = "HRV-85d"
 table = "5.9"
 title = "`seq[OrderedTable[K, V]]` is still unbacked: an element's insertion order has no cell leaf"
-state = "open"
-note = "split from HRV-85c (walker 654). Measured on c: `var s: seq[OrderedTable[int, int]]; s.len` is `sxUnknown` `seNestedSeqUnsupported`, and a `new` ref with such a field is `heNewFieldZeroUnsupported` (`ordTab`, `ordBox` in `tsymex_0016_hrv85c_seqtabs`, `pinDecline`). `isTreeSeqElemTy` takes a `heapCompoundTy` Table, which is `tfPlain` only. An OrderedTable value's order is `tabOrdStamp` / `tabOrdNext` beside the map (PRC-42h), not a leaf of the cell; a leaf-split element would silently drop it (a read gives an unknown order, replay-gated) and a parameter witness cannot carry it. To close: a stamp leaf per element (`heapLeafSuffixes`, `svWithLeaves`, `svLeafAsts`, `readCellTable` for a `tfOrdered` Table), or accept the unknown-order read and pin it. The 14 suites that use `seq[OrderedTable[int, int]]` as the unbacked decline carrier stay valid until then."
-evidence = "`tests/tsymex_0016_hrv85c_seqtabs.nim` `ordTab`, `ordBox`, each `pinDecline`"
+state = "closed"
+note = "closed on `wip/w5-hrv85d` (walker 684). A backed `OrderedTable` element (`ordTabSeqCellTy`) is held leaf-split as a seq of Tables is, with two more leaves per element: the stamp array and the counter (`heapLeafSuffixes` `__@ostamp`, `__@onext`; `svLeafAsts` writes a known order, or a zero stamp array and the counter -1 for an unknown one). A read back (`svWithLeaves`) carries the order gated on the counter (`tabOrdGated`, carried by `[]=`, `del` and a join; `[]=` keeps -1 at -1): a `for` forks, counter >= 0 the stamp-ordered exact iteration (each visited stamp also below the counter, so a later insert is last whatever the input stamps), counter -1 the free, replay-gated one. A free seq's elements (`allocateSeqArrs`) have free stamps and a large constant counter; the witness writes an order-known table's keys in model stamp order (`extractTableEntries`) and `readCellOrderedTable` inserts them in that order, so a parameter's element carries its order. Exact on c (`pinFind`, sat and unsat twins): len, lookup, add as a copy, iteration order of one and of two elements, an insert / overwrite / del-and-reinsert through an index, insertion after a seq copy, a symbolic key, `newSeq`, `setLen`, `for`, `pop`, an object field, a `new` ref field (zero and order), a parameter (len, lookups, its witness order, an insert into its element going last) and an object parameter. Declined by name, moved to HRV-85e: an element stored from a call's result (`feTableIterOrder`: a call's result has no known order, PRC-42h) and an insert into an element through a ref field (`b.ys[0][k] = v`, `feUnsupportedExprKind`; a plain `seq[Table]` field has the same gap). The shared unbacked carrier of 20 suites moved from `seq[OrderedTable[int, int]]` to `seq[CountTable[int]]`."
+evidence = "`tests/tsymex_0016_hrv85d_seqord.nim` (sat and unsat pairs, `pinDecline` for `callRes`, `boxIdx`); `tests/tsymex_0016_hrv85c_seqtabs.nim` `ordTab`, `ordBox` now exact with twins; `tests/tsymex_0016_hrv85b_seqtab.nim` keeps a `seq[CountTable]` decline"
 source = "HRV-85c"
 moves = "a seq of `OrderedTable` elements"
-pins = ["tsymex_0016_hrv85c_seqtabs"]
+pins = ["tsymex_0016_hrv85c_seqtabs", "tsymex_0016_hrv85d_seqord", "tsymex_0016_hrv85b_seqtab"]
+cells = []
+
+[[row]]
+id = "HRV-85e"
+table = "5.9"
+title = "Remainder of HRV-85d: a `seq[OrderedTable]` element stored from a call's result has no known order; an insert into a seq-of-Table element through a ref field is not lowered"
+state = "open"
+note = "split from HRV-85d (walker 684). Measured on c. (1) `s.add t31()` where `t31` returns an OrderedTable: the element is stored with the counter -1 (a call's result is a fresh value with no known order, PRC-42h), so a `for` over `s[0]` is `sxUnknown` `feTableIterOrder` (`callRes`, `pinDecline`); closing it means carrying the order through a call's result, a PRC-42h item. (2) `b.ys[0][7] = 0` with `b` a ref and `ys` a `seq[OrderedTable[int, int]]` or `seq[Table[int, int]]`: the parser does not lower the indexed table store through the field, the stdlib `[]=` body is walked and declines (`feUnsupportedExprKind` `.` on unsupported type, `boxIdx`, `pinDecline`; the plain Table shape probed the same); a local `s[0][k] = v` is exact."
+evidence = "`tests/tsymex_0016_hrv85d_seqord.nim` `callRes`, `boxIdx` (`pinDecline`)"
+source = "HRV-85d"
+moves = "an OrderedTable call result's order; an indexed table store through a ref field's seq"
+pins = ["tsymex_0016_hrv85d_seqord"]
 cells = []
 
 [[row]]

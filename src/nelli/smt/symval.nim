@@ -342,6 +342,12 @@ type
       tabOrdStamp*:   Z3AnyAst    ## key -> Int; meaningful iff known
       tabOrdNext*:    Z3Int
       tabOrdFor*:     Z3AnyAst    ## the presence array the order describes
+      tabOrdGated*:   bool
+        ## RFC-0016 HRV-85d. The order was read back out of a seq element's
+        ## leaves (`svWithLeaves`), where a counter of -1 marks an element
+        ## stored with an unknown order: the order is believed only where
+        ## `tabOrdNext >= 0` (a `for` forks on it), and `[]=` keeps a -1
+        ## counter at -1. `[]=`, `del` and a join carry it.
     of svSet:
       setMembersRaw*: Z3AnyAst
       setSize*:       Z3Int       ## #144: same as tabSize, for HashSet

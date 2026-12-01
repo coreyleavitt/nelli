@@ -3785,6 +3785,19 @@ func seqBackedTy*(ty: IRType): bool =
   ty.kind == itSeq and ty.seqUnsupportedFieldReason.len == 0 and
     isBackedSeqElemTy(ty.seqElemTy)
 
+func isBackedTableTy*(keyTy, valTy: IRType): bool
+  ## RFC-0016 HRV-85d fwd-decl.
+
+func ordTabSeqCellTy*(ty: IRType): bool =
+  ## RFC-0016 HRV-85d. A backed `OrderedTable` held as a seq element: a
+  ## plain Table's leaves (data, present, len and a container value's more)
+  ## and two more, the insertion-order stamp array and the counter (PRC-42h's
+  ## `tabOrdStamp` / `tabOrdNext`, `heapLeafSuffixes`). A counter of -1 is
+  ## an element stored with an unknown order. Only a seq element: anywhere
+  ## else an `OrderedTable` is no cell value (`heapCompoundTy` is `tfPlain`).
+  ty != nil and ty.kind == itTable and ty.tabFlavor == tfOrdered and
+    isBackedTableTy(ty.tabKeyTy, ty.tabValTy)
+
 func isTreeSeqElemTy*(elemTy: IRType): bool =
   ## RFC-0005 S8bc (item 3). A seq element held LEAF-SPLIT: a by-value
   ## tuple, object, array or `distinct` whose parts are all cell values
@@ -3814,10 +3827,11 @@ func isTreeSeqElemTy*(elemTy: IRType): bool =
     # RFC-0016 HRV-85b: a plain backed `Table` element, held as its leaves
     # (`heapLeafSuffixes`: data, present, len and a container value's more).
     (cell != nil and cell.kind == itTable and heapCompoundTy(cell)) or
-    # RFC-0016 HRV-85c: and a backed `HashSet` element (data and len). An
-    # `OrderedTable` element stays unbacked: its insertion order (the stamp
-    # array) is no leaf of the cell, so a leaf-split copy would drop it.
-    (cell != nil and cell.kind == itSet and heapCompoundTy(cell))
+    # RFC-0016 HRV-85c: and a backed `HashSet` element (data and len).
+    (cell != nil and cell.kind == itSet and heapCompoundTy(cell)) or
+    # RFC-0016 HRV-85d: and a backed `OrderedTable` element, whose insertion
+    # order rides two more leaves (`ordTabSeqCellTy`).
+    ordTabSeqCellTy(cell)
 
 func isBackedSeqElemTy*(elemTy: IRType): bool =
   ## Mirrors EXACTLY the element kinds `allocateSeqDataRaw` (`runtime.nim`)
@@ -3940,8 +3954,6 @@ func isTableKeyTy*(keyTy: IRType): bool =
   ## (`floatKeyCell` / `tabKeyNaN`, runtime.nim).
   keyTy != nil and (keyTy.kind in {itString, itFloat32, itFloat64} or
                     isContainerIntLeaf(keyTy))
-
-func isBackedTableTy*(keyTy, valTy: IRType): bool
 
 func isTableContainerValTy*(valTy: IRType): bool =
   ## RFC-0005 S8at. A `Table` value that is itself a container the model

@@ -6,7 +6,7 @@
 ## RFC-0016 S8cp-r (walker 400): a `seq[seq[int]]` is backed now, so these
 ## probes are a totality check over the backed path, and `sFilterItN` decides.
 ## The termination pin keeps its subject, the costliest unbacked probe, over
-## `seq[OrderedTable[int, int]]` (the shared unbacked carrier): `tabFilterItN`.
+## `seq[CountTable[int]]` (the shared unbacked carrier): `tabFilterItN`.
 ##
 ## The termination pin. The costliest probe of the set was `sFilterItN`: a
 ## `filterIt` over a `newSeq` whose element reads decline, unrolled to
@@ -22,9 +22,9 @@ import ./k9cg_probes
 # module-level expansion the scan does not read declines without the
 # compiler's check options (RFC-0016 W4, SND-13).
 proc tabFilterItN(k: int) =
-  ## `sFilterItN` over the unbacked carrier (`seq[OrderedTable[int, int]]`).
+  ## `sFilterItN` over the unbacked carrier (`seq[CountTable[int]]`).
   symexAssume(k >= 0 and k <= 3)
-  var o = newSeq[OrderedTable[int, int]](k)
+  var o = newSeq[CountTable[int]](k)
   let m = o.filterIt(it.len > 0)
   if m.len >= 0: symexTarget("t")
 

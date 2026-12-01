@@ -71,7 +71,7 @@ type
     ## seq of seqs, so the part is a `seq[Table[int, int]]` (the shared
     ## unbacked carrier).
     x: string
-    ys: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    ys: seq[CountTable[int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   S4Node = ref object
     ## RFC-0005 S8ap: `s` was a `string`, which the logical heap now models
     ## (a string field read is the heap select itself). A `distinct string`

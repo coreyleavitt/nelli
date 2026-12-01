@@ -16219,6 +16219,79 @@ proc procArrayCallIR(n: NimNode; elems: seq[NimNode];
   preamble.add mkIf(branches, mkRaise("IndexDefect", nil))
   if isVoid: mkBoolLit(true) else: mkVar(tmp)
 
+proc symDiscArmCtor(n: NimNode; objTy: IRType;
+                    byName: Table[string, NimNode]; tagIR: IRExpr;
+                    tagSet: seq[int]; armKeys: seq[string];
+                    preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-07d. A single-case constructor with a symbolic
+  ## discriminator that NAMES an arm field (`V(kind: k, ax: x)` inside
+  ## `case k of aX:`; Nim accepts it only where a `case` proves the branch).
+  ## The discriminator is bound once, then the constructor forks per tag of
+  ## the narrowed set, each fork the literal `iekVariantLit` the static-tag
+  ## path builds (the named fields set on the active arm, the c byte image
+  ## laid per literal tag): `if k == a: <lit> elif ...`. Nil, the caller's
+  ## decline kept, when the construction is not exactly that: the tag set
+  ## was not narrowed by an enclosing `case` (the caller passes only a
+  ## narrowed set), it is past `maxVariantConstructorForks`, or a named arm
+  ## field is not a field of the active arm of every tag in it (a fork the
+  ## program cannot take, which a weaker narrowing here would make feasible).
+  if tagSet.len == 0: return nil
+  let budget = ResourceBudget().maxVariantConstructorForks
+  if budget > 0 and tagSet.len > budget: return nil
+  var arms: seq[VariantArm]
+  var names: seq[string]
+  for tag in tagSet:
+    var act: VariantArm
+    var found = false
+    var tagName = ""
+    for arm in objTy.vArms:
+      if not arm.isElse and arm.tagOrdinal == tag:
+        act = arm; found = true; tagName = arm.tagName; break
+    if not found:
+      for arm in objTy.vArms:
+        if arm.isElse:
+          act = arm; found = true
+          for t in objTy.vDiscTags:
+            if t.ord == tag: tagName = t.name; break
+          break
+    if not found: return nil
+    for key in armKeys:
+      if key notin act.fieldNames: return nil
+    arms.add act
+    names.add tagName
+  let dv = freshSynth(ctx, "a3Disc")
+  preamble.add mkLet(dv, objTy.vDiscTy, tagIR)
+  let tmp = freshSynth(ctx, "a3Ctor")
+  var branches: seq[IRBranch]
+  for i, tag in tagSet:
+    var pre: seq[IRStmt]
+    var armExprs: seq[IRExpr]
+    for j, fieldName in arms[i].fieldNames:
+      armExprs.add parseVariantCtorField(fieldName, arms[i].fieldTypes[j],
+                                         byName, n, pre, ctx)
+    var plainExprs: seq[IRExpr]
+    for j, fieldName in objTy.vPlainFieldNames:
+      plainExprs.add parseVariantCtorField(fieldName, objTy.vPlainFieldTypes[j],
+                                           byName, n, pre, ctx)
+    var zeroFilled = false
+    for fieldName in arms[i].fieldNames & objTy.vPlainFieldNames:
+      if not byName.hasKey(fieldName) or
+         ctorFilledDefault(byName[fieldName], n):
+        zeroFilled = true
+    pre.add mkLet(tmp, objTy, mkVariantLit(objTy, tag, names[i], armExprs,
+                                           plainExprs, zeroFilled))
+    let body = if pre.len == 1: pre[0] else: mkBlock(pre)
+    let cond = mkBinop(bEq, mkVar(dv),
+                       (if objTy.vDiscTy.kind == itBool: mkBoolLit(tag != 0)
+                        else: mkIntLit(int64(tag))))
+    branches.add mkBranch(cond, body)
+  # the narrowed tag set is the discriminator's whole domain here (an
+  # enclosing `case` proved it), so the last tag is the `else`
+  let lastBody = branches[^1].body
+  branches.setLen branches.len - 1
+  preamble.add(if branches.len == 0: lastBody else: mkIf(branches, lastBody))
+  mkVar(tmp)
+
 proc mvMergedCtor(n: NimNode; objTy: IRType;
                   byName: Table[string, NimNode]; tagIRs: seq[IRExpr];
                   preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
@@ -21444,10 +21517,16 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         # here is a shape Nim's own compiler already forbids, but we decline
         # defensively rather than guess which arm it was meant for.
         var badField = ""
+        var armKeys: seq[string]
         for k in byNameDisc.keys:
           if k != objTyFull.vDiscName and k notin objTyFull.vPlainFieldNames:
-            badField = k
-            break
+            # RFC-0016 HRV-07d: a field of some arm is taken below, under
+            # a narrowed tag set; any other key stays declined
+            var isArmField = false
+            for arm in objTyFull.vArms:
+              if k in arm.fieldNames: isArmField = true
+            if isArmField: armKeys.add k
+            elif badField.len == 0: badField = k
         if badField.len > 0:
           preamble.add ctx.declineAtSite(
             feUnsupportedExprKind,
@@ -21511,6 +21590,27 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             "A3: symbolic-discriminant constructor over an else-covered " &
                                         "range discriminator unmodeled " &
                                         "(feUnsupportedExprKind)")
+          return unsupportedFieldPlaceholder(objTyFull)
+        if armKeys.len > 0:
+          # RFC-0016 HRV-07d: an arm field named under a `case` proving its
+          # branch (`narrowed`), one literal construction per tag of it
+          var r: IRExpr = nil
+          if narrowed:
+            var symPre: seq[IRStmt]
+            r = symDiscArmCtor(n, objTyFull, byNameDisc, tagIR, tagSet,
+                               armKeys, symPre, ctx)
+            if r != nil:
+              for st in symPre: preamble.add st
+          if r != nil: return r
+          preamble.add ctx.declineAtSite(
+            feUnsupportedExprKind,
+            siteMsg(n, "A3: symbolic-discriminant variant constructor " &
+                              "sets the arm field `" & armKeys[0] & "` " &
+                              "outside a `case` that narrows the " &
+                              "discriminator to arms holding it"),
+            "A3: symbolic-discriminant " &
+                                        "constructor with an arm-specific " &
+                                        "field unmodeled (feUnsupportedExprKind)")
           return unsupportedFieldPlaceholder(objTyFull)
         var plainFieldExprsSym: seq[IRExpr]
         for i, fieldName in objTyFull.vPlainFieldNames:

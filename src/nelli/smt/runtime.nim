@@ -12944,6 +12944,8 @@ walkExprHooks = WalkExprHooks(routeRaise: routeRaise)
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(cstringWitnessBufs,   # RFC-0016 INT-87
     z3ApiErrorCount, z3ApiFirstError,
-    currentClosureCallAxiomStrs, paramBoundaryAbort, ptrAims)
+    currentClosureCallAxiomStrs, paramBoundaryAbort, ptrAims,
+    pendingClosureChoices, closureChoiceSerial, closureDescentSerial,
+    hofArmCollect, hofArms, hofArmsFailed, hofRetMinted)   # RFC-0016 HRV-09f
 
 registerThreadStateRelease(releaseThreadState)

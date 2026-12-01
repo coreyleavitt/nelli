@@ -510,6 +510,11 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## entry state. True of every real execution (the entry state predates
     ## the walk), so it prunes no real input.
     ##
+    ## RFC-0016 HRV-09f adds `hofFilterRoots`, last: each symbolic
+    ## `filter`'s definitional lemmas of its count and kept index, at the
+    ## terms the query names. Each is true of the recursive definitions at
+    ## every argument, so it prunes no real input.
+    ##
     ## RFC-0016 INT-34 B5: the four routines moved, whole, to `walk_solve.nim`.
     let solveSrc = smtDir / "walk_solve.nim"
     var drained: seq[string]
@@ -522,7 +527,8 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
                        "stripDecompConds", "regexRecDefConds",
                        "regexRecFactConds", "cardConds",
                        "indexSplitRoots(currentContext(), reach)",
-                       "refProvenanceRoots(currentContext(), reach)"]
+                       "refProvenanceRoots(currentContext(), reach)",
+                       "hofFilterRoots(currentContext(), reach)"]
     check "roots.add globalRoots(roots)" in
       routineBody(solveSrc, "pathRoots")
     for caller in ["trySolve", "loopArmInfeasible"]:

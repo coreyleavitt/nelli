@@ -253,7 +253,6 @@ type
     ckCallDepth           ## `maxCallDepth`/`maxRecursionDepth`: the `isCall` bail
     ckLoopUnwind          ## `maxLoopUnwind`: the `isWhile` k-unroll
     ckLoopUnwindFollow    ## `maxLoopUnwind`: the concrete-follow loop
-    ckVariantForks        ## `maxVariantConstructorForks`
     ckVariantFieldAllocs  ## `maxVariantConstructorFieldAllocs`
     ckTermWalkRead        ## `termWalkMaxDepth`: a too-wide array read
     ckTermWalkWrite       ## `termWalkMaxDepth`: a too-wide array write
@@ -488,7 +487,6 @@ func capSetting*(c: CapKind): string =
   of ckCallDepth:          "maxCallDepth/maxRecursionDepth"
   of ckLoopUnwind,
      ckLoopUnwindFollow:   "maxLoopUnwind"
-  of ckVariantForks:       "maxVariantConstructorForks"
   of ckVariantFieldAllocs: "maxVariantConstructorFieldAllocs"
   of ckTermWalkRead,
      ckTermWalkWrite:      "termWalkMaxDepth"

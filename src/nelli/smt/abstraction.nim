@@ -373,6 +373,8 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
     for fs in e.mvlAxisFields:
       for c in fs: collectVarRefsImpl(c, into, closure)
     for c in e.mvlPlainFields: collectVarRefsImpl(c, into, closure)
+    for c in e.mvlAxisDiscs:   ## RFC-0016 HRV-07c: a symbolic discriminator
+      if c != nil: collectVarRefsImpl(c, into, closure)
   of iekVariantFieldSet: ## RFC-0005 S8s: the receiver and the new value
                        ## reference vars.
     collectVarRefsImpl(e.vfsRecv, into, closure)

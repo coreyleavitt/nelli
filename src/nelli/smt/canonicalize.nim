@@ -2597,7 +2597,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 W-41i (655->656, renumbered from 679 at landing): `fmt` of a float with type `e` / `E`, `g` / `G` or none (a bare width) is exact for zero and for `2^-100 <= |x| < 2^63` (`fmtSciRound`: the decimal exponent from the binade, `N = round_half_even(|x| * 10^(p - E))` in bit-vector arithmetic, strOps `$fsci:<p>:q|r|x|s` and `$fgen:<P>:<strip>:<letter>`, glibc's `1.e+03` carry modelled); a nonzero value outside that window declines by name, and a precision above 32 raises `RangeDefect`. Verdicts change: `fmt"{x:e}"`, `fmt"{x:g}"` and `fmt"{x:8}"` were declines and decide; `{x:E}` prints an upper-case exponent letter. No key bytes change for any other construct.
 ## - RFC-0016 HRV-81f (656->657, renumbered from 680 at landing): a `HashSet` of a `distinct` over a builtin scalar whose `==`/`hash` are borrowed (the probe accepts a `{.borrow.}` routine whose first parameter is such a distinct), and of a nested tuple or object (the leaves flattened, a `distinct` ejected, at any depth), is backed (`setLeafTys`, `setLeafVals`), at the leaf-split key of HRV-81e. A user `==`/`hash` on the distinct, a borrow from an enum or a distinct base, a seq and a ref still decline by name. Key bytes change for such a set (`:stdeq` on the distinct).
 ## - RFC-0016 HRV-79h (657->658, renumbered from 681 at landing): a closure applied away from the frame that built it carries its write to an env cell the calling frame keeps under names of its own to those names (`applyClosureGround`, `frameNamesOf`), so `h(g)` with `g` writing its capture is exact; a statement whose last effect is the store of a captured local keeps the stored value over a cell write its right-hand side made (`reconcileCells`, `lastWriteTo`), so `n = h(g)` and `n = g()` are exact; a proc-typed call actual of a closure call with `var` formals is bound to a temporary (`closureCallIR`). Verdicts change: those shapes, `sxUnknown` (`ceCaptureByRefUnmodelled`, `ceUnsupportedHof`) before, are decided.
-const symexWalkerVersion* = "658"
+## - RFC-0016 HRV-07c (658->659, renumbered from 683 at landing): a symbolic-discriminator variant constructor past `maxVariantConstructorForks` is built ONCE, the discriminator symbolic and every arm carrying the fields it would have as the active one, rather than declined (`beBudgetExhaustedUnmodelled`): the single-case walker arm holds the path to the tag set (one disjunction, `walkVariantConstructSymArm`), the multi-case one (`mvMergedCtor`, `iekMultiVariantLit.mvlAxisDiscs`) also takes a nested `case` part and an `else` arm over a range discriminator (was `feUnsupportedExprKind`); `ckVariantForks` is retired (nothing cuts there). Verdicts change: each was `sxUnknown` and is exact. Key bytes change for a multi-case constructor with a symbolic discriminator (`?` axis keys).
+const symexWalkerVersion* = "659"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8622,7 +8623,11 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
     for ai, t in e.mvlAxisTags:
       var fs: seq[string]
       for x in e.mvlAxisFields[ai]: fs.add canonicalize(x, env)
-      axisParts.add $t & ":[" & fs.join(",") & "]"
+      # RFC-0016 HRV-07c: a symbolic discriminator is keyed by its expr
+      let tk = if ai < e.mvlAxisDiscs.len and e.mvlAxisDiscs[ai] != nil:
+                 "?" & canonicalize(e.mvlAxisDiscs[ai], env)
+               else: $t
+      axisParts.add tk & ":[" & fs.join(",") & "]"
     var plainParts: seq[string]
     for x in e.mvlPlainFields: plainParts.add canonicalize(x, env)
     "Ex<MVL:" & canonicalize(e.mvlTy) & ";[" & axisParts.join(";") & "];[" &

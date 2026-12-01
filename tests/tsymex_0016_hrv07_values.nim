@@ -330,5 +330,7 @@ suite "HRV-07b: what stays declined, by name":
   # the array of proc values indexed symbolically (a3, a3d, a4) and the
   # multi-case constructor (m2) are exact since HRV-07b, pinned in
   # `tsymex_0016_hrv07b_procarr`
-  test "a symbolic discriminator over the fork budget":
-    declines(v7, beBudgetExhaustedUnmodelled)
+  # HRV-07c: a symbolic discriminator over the fork budget is one value
+  # (twins in `tsymex_0016_hrv07c_variant`)
+  test "a symbolic discriminator over the fork budget (exact since HRV-07c)":
+    check pinFind(v7, tLabel("hit")).status == sxSat

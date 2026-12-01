@@ -53,14 +53,24 @@ proc sutExprPlainField(b: byte, n: int) =
   if r == 7:
     symexTarget("expr_plain_7")
 
-# The unnarrowed shape stays a budget decline: a `case` expression whose
-# label set does not narrow (the constructor sits in the else arm).
+# The unnarrowed shape: a `case` expression whose label set does not narrow
+# (the constructor sits in the else arm). It was a budget decline; since
+# RFC-0016 HRV-07c a constructor past the fork budget is one value.
 proc sutExprElseUnnarrowed(b: byte, n: int) =
   let op = if b == 1'u8: wt0 else: wt1
   let r = case b
     of 3'u8: 0
     else: WideObj(kind: op, tag: n).tag
   if r == 7:
+    symexTarget("expr_else_7")
+
+proc sutExprElseUnnarrowedDead(b: byte, n: int) =
+  ## natively `r == n` whenever `b != 3`
+  let op = if b == 1'u8: wt0 else: wt1
+  let r = case b
+    of 3'u8: 0
+    else: WideObj(kind: op, tag: n).tag
+  if r == 7 and n != 7:
     symexTarget("expr_else_7")
 
 suite "RFC-0016 H1b HRV-32 - case-expression tag narrowing":
@@ -82,7 +92,8 @@ suite "RFC-0016 H1b HRV-32 - case-expression tag narrowing":
     check res.status == sxSat
     check res.witness[1] == 7
 
-  test "no narrowing set from the labels: the budget decline is unchanged":
+  test "no narrowing set from the labels: one value past the budget (HRV-07c)":
     let res = pinFind(sutExprElseUnnarrowed, tLabel("expr_else_7"))
-    check res.status == sxUnknown
-    check res.errors.named(beBudgetExhaustedUnmodelled)
+    check res.status == sxSat
+    check res.witness[1] == 7
+    check pinFind(sutExprElseUnnarrowedDead, tLabel("expr_else_7")).status == sxUnsat

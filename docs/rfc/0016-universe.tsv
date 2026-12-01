@@ -11,7 +11,7 @@
 # axis defined: 25 cells
 # build rows: 5
 # error kinds: 81
-# cap kinds: 10
+# cap kinds: 9
 cell	state	detail
 build:8.37 2015-04-28|interp	modelled	-
 build:8.37 2015-04-28|jit	modelled	-
@@ -60,7 +60,6 @@ capkind:ckLoopUnwindFollow	cap	-
 capkind:ckTermWalkRead	cap	-
 capkind:ckTermWalkWrite	cap	-
 capkind:ckVariantFieldAllocs	cap	-
-capkind:ckVariantForks	cap	-
 capkind:ckWalkWork	cap	-
 construct:block/break/forLoopLabel	modelled	-
 construct:block/break/nested	modelled	-

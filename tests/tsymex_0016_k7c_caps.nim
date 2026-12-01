@@ -9,14 +9,18 @@
 ##
 ## No verdict moves (no walker bump): these runs were `sxUnknown` before the
 ## conversion too; the pins make the cap sites evidenced in the universe
-## (`capkind:ckVariantForks`, `capkind:ckVariantFieldAllocs`,
+## (`capkind:ckVariantFieldAllocs`,
 ## `capkind:ckHeapDepth`), where they were allowlisted as unpinned.
+##
+## RFC-0016 HRV-07c retired `ckVariantForks`: past the fork budget the
+## construction is one value with a symbolic discriminator, not a cut, so the
+## former cap SUT is exact (sat, with a refuting twin).
 import std/unittest
 import nelli/symex
 import nelli/smt/types
 import ./s8cu_helpers
 
-# ---- ckVariantForks: 10 feasible tags, budget 8 ------------------------------
+# ---- formerly ckVariantForks: 10 feasible tags, budget 8 (exact since HRV-07c)
 
 type
   K7cWideTag = enum kw0, kw1, kw2, kw3, kw4, kw5, kw6, kw7, kw8, kw9
@@ -38,6 +42,13 @@ proc k7cForks(b: byte, n: int) =
   let op = if b == 1'u8: kw0 else: kw1
   let p = K7cWideObj(kind: op, tag: n)
   if p.tag == 5:
+    symexTarget("k7c_forks")
+
+proc k7cForksDead(b: byte, n: int) =
+  ## natively `p.kind` is `kw0` or `kw1` and `p.tag == n`
+  let op = if b == 1'u8: kw0 else: kw1
+  let p = K7cWideObj(kind: op, tag: n)
+  if p.tag == 5 and (p.kind == kw7 or n != 5):
     symexTarget("k7c_forks")
 
 # ---- ckVariantFieldAllocs: 8 tags x 64 fields > 64 ---------------------------
@@ -96,12 +107,9 @@ const depthTwo = withSymexSettings() do (s: var SymexSettings):
 
 suite "RFC-0016 K7c -- a converted cap halt is a cut, not a clean unsat":
 
-  test "variant constructor fork budget (ckVariantForks)":
-    let r = symexFind(k7cForks, tLabel("k7c_forks"))
-    check r.status == sxUnknown
-    check r.errors.named(beBudgetExhaustedUnmodelled)
-    check not r.trusted()
-    pinCap(k7cForks, "ckVariantForks", tLabel("k7c_forks"))
+  test "past the variant fork budget is exact (HRV-07c, was ckVariantForks)":
+    check pinFind(k7cForks, tLabel("k7c_forks")).status == sxSat
+    check pinFind(k7cForksDead, tLabel("k7c_forks")).status == sxUnsat
 
   test "variant constructor field-allocation budget (ckVariantFieldAllocs)":
     let r = symexFind(k7cFieldAllocs, tLabel("k7c_fields"))
@@ -121,8 +129,6 @@ suite "RFC-0016 K7c -- a converted cap halt is a cut, not a clean unsat":
     check symexFind(k7cHeap, tLabel("k7c_heap")).status == sxSat
 
   test "RED: pinCap fails on a run that these caps did not cut":
-    expect PinFailure:
-      pinCap(k7cInBudget, "ckVariantForks", tLabel("k7c_small"))
     expect PinFailure:
       pinCap(k7cInBudget, "ckVariantFieldAllocs", tLabel("k7c_small"))
     expect PinFailure:

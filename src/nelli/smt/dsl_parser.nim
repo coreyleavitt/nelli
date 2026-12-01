@@ -530,9 +530,17 @@ proc emitExpr*(e: IRExpr): NimNode =
     for c in e.mvlPlainFields: plainLit.add emitExpr(c)
     let tagsLit = newTree(nnkBracket)
     for t in e.mvlAxisTags: tagsLit.add newLit(t)
+    # RFC-0016 HRV-07c: a symbolic discriminator per axis (nil: literal)
+    var discsLit = newTree(nnkBracket)
+    for d in e.mvlAxisDiscs:
+      discsLit.add(if d == nil: newCall(bindSym"IRExpr", newNilLit())
+                   else: emitExpr(d))
     newCall(bindSym"mkMultiVariantLit", emitIRType(e.mvlTy),
             prefix(tagsLit, "@"), prefix(axesLit, "@"), prefix(plainLit, "@"),
-            newLit(e.mvlZeroFilled))
+            newLit(e.mvlZeroFilled),
+            (if e.mvlAxisDiscs.len == 0:
+               newCall(newTree(nnkBracketExpr, bindSym"newSeq", bindSym"IRExpr"))
+             else: prefix(discsLit, "@")))
   of iekVariantFieldSet:   ## RFC-0005 S8s
     let tagsLit = newTree(nnkBracket)
     for t in e.vfsTags: tagsLit.add newLit(t)
@@ -3060,6 +3068,8 @@ proc rhsHasInlineDefectFork(e: IRExpr): bool =
         if rhsHasInlineDefectFork(a): return true
     for a in e.mvlPlainFields:
       if rhsHasInlineDefectFork(a): return true
+    for a in e.mvlAxisDiscs:
+      if a != nil and rhsHasInlineDefectFork(a): return true
   of iekVariantFieldSet:   ## RFC-0005 S8s
     result = rhsHasInlineDefectFork(e.vfsRecv) or
              rhsHasInlineDefectFork(e.vfsVal)
@@ -3211,6 +3221,8 @@ proc irKids*(e: IRExpr): seq[IRExpr] =
   of iekMultiVariantLit:
     var r: seq[IRExpr]
     for fs in e.mvlAxisFields: r.add fs
+    for d in e.mvlAxisDiscs:
+      if d != nil: r.add d
     r & e.mvlPlainFields
   of iekVariantFieldSet: @[e.vfsRecv, e.vfsVal]
   of iekSeqLen: @[e.lenObj]
@@ -4343,28 +4355,72 @@ proc dropDeadProcLets(n, root: NimNode): bool =
     if dropDeadProcLets(c, root): result = true
 
 const maxProcArrayDesugar = 16
-  ## RFC-0016 HRV-07b. The longest array of routines a symbolic index is
-  ## unrolled over (one `if` arm each).
+  ## RFC-0016 HRV-07b. The most distinct routines a symbolic index is
+  ## dispatched over (one `if` arm each). HRV-07c: the arms are per distinct
+  ## routine, each over every index holding it, so a longer array of few
+  ## routines is taken too, up to `maxProcArrayElems` elements.
+const maxProcArrayElems = 256
+  ## RFC-0016 HRV-07c. The longest array or seq of routines dispatched over.
 
-proc procArrayCallElems(callee: NimNode): seq[NimNode] =
-  ## RFC-0016 HRV-07b. `callee` is `fs[i]` with a symbolic int `i` and `fs` a
-  ## `let` array (`[f0, f1]`, from 0) or seq (`@[f0, f1]`) literal whose every
+proc procArrayIndexLow(arr: NimNode; n: int): tuple[ok: bool, lo: int] =
+  ## RFC-0016 HRV-07c. The first index of the array `arr` of `n` elements:
+  ## an index range of literals (`array[2..4, T]`, a `range` alias of one)
+  ## whose length is `n`, or an enum of `n` values with no explicit ordinal
+  ## (first index 0). Not ok for any other index type.
+  let ti = arr.getTypeInst
+  if ti.kind != nnkBracketExpr or ti.len != 3: return
+  var ix = ti[1]
+  for _ in 0 ..< 4:
+    if ix.kind == nnkInfix and ix.len == 3 and
+       ix[1].kind in {nnkIntLit .. nnkInt64Lit} and
+       ix[2].kind in {nnkIntLit .. nnkInt64Lit}:
+      if ix[2].intVal - ix[1].intVal + 1 == n:
+        return (true, int(ix[1].intVal))
+      return
+    if ix.kind == nnkBracketExpr and ix.len == 2 and ix[0].kind == nnkSym and
+       ix[0].strVal == "range":
+      ix = ix[1]
+      continue
+    if ix.kind == nnkSym:
+      let impl = ix.getImpl
+      if impl.kind != nnkTypeDef or impl.len < 3: return
+      let body = impl[2]
+      if body.kind == nnkEnumTy:
+        var cnt = 0
+        for k in 1 ..< body.len:
+          if body[k].kind notin {nnkSym, nnkIdent}: return
+          inc cnt
+        if cnt == n: return (true, 0)
+        return
+      ix = body
+      continue
+    return
+
+proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
+  ## RFC-0016 HRV-07b. `callee` is `fs[i]` with a symbolic `i` and `fs` a
+  ## `let` array (`[f0, f1]`) or seq (`@[f0, f1]`) literal whose every
   ## element is a top-level routine (`procLetTarget`): those routines in
-  ## index order. A `let` is never resized or written, so its length and its
-  ## elements are what the literal says. Empty for any other shape, which keeps
-  ## its decline.
+  ## index order, and the array's first index. A `let` is never resized or
+  ## written, so its length and its elements are what the literal says.
+  ## Empty for any other shape, which keeps its decline. HRV-07c: an array
+  ## indexed from a literal other than 0, by an enum or by a range, with an
+  ## index of any integer, enum or range type.
   if callee.kind != nnkBracketExpr or callee.len != 2: return
   let arr = callee[0]
   if arr.kind != nnkSym or symKind(arr) != nskLet: return
   var idx = callee[1]
   while idx.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and idx.len > 0:
     idx = idx[^1]
-  if idx.typeKind != ntyInt: return
   # an array indexed by a literal, or by an if-expression of literals, is
   # exact already (the element is read at a known index); a seq of routines
   # has no value model, so every index of it is unrolled
   if arr.typeKind == ntyArray and idx.kind in {nnkCharLit .. nnkUInt64Lit, nnkIfExpr}:
     return
+  if arr.typeKind == ntyArray:
+    if idx.typeKind notin {ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
+                           ntyUInt8, ntyUInt16, ntyUInt32, ntyEnum, ntyRange}:
+      return
+  elif idx.typeKind != ntyInt: return
   let impl = arr.getImpl
   if impl.kind != nnkIdentDefs or impl.len != 3: return
   proc strip(x: NimNode): NimNode =
@@ -4377,18 +4433,29 @@ proc procArrayCallElems(callee: NimNode): seq[NimNode] =
      init[0].kind == nnkSym and init[0].strVal == "@":
     init = strip(init[1])
   if init.kind != nnkBracket or init.len == 0 or
-     init.len > maxProcArrayDesugar: return
+     init.len > maxProcArrayElems: return
+  var lo = 0
   if arr.typeKind == ntyArray:
-    let ti = arr.getTypeInst
-    if ti.kind != nnkBracketExpr or ti.len != 3 or ti[1].kind != nnkInfix or
-       ti[1].len != 3 or ti[1][1].kind != nnkIntLit or
-       ti[1][2].kind != nnkIntLit or ti[1][1].intVal != 0 or
-       ti[1][2].intVal != init.len - 1: return
+    let (ok, l) = procArrayIndexLow(arr, init.len)
+    if not ok: return
+    lo = l
   elif arr.typeKind != ntySequence: return
+  var elems: seq[NimNode]
+  var uniq: seq[NimNode]
   for e in init:
     let t = procLetTarget(strip(e))
-    if t == nil: return @[]
-    result.add t
+    if t == nil: return
+    elems.add t
+    var seen = false
+    for d in uniq:
+      if d == t: seen = true
+    if not seen: uniq.add t
+  if uniq.len > maxProcArrayDesugar: return
+  (elems, lo)
+
+proc procArrayCallElems(callee: NimNode): seq[NimNode] =
+  ## RFC-0016 HRV-07b. The routines `procArrayShape` dispatches over.
+  procArrayShape(callee).elems
 
 proc countProcArrayUses(n, sym: NimNode; other: var int) =
   ## RFC-0016 HRV-07b. The uses of `sym` in `n` that are not the callee base
@@ -16123,8 +16190,22 @@ proc procArrayCallIR(n: NimNode; elems: seq[NimNode];
   preamble.add mkLet(itmp, idxTy, idxIR)
   let resultTy = if isVoid: nil else: classifyType(n).ty
   let tmp = freshSynth(ctx, "pcall")
+  # RFC-0016 HRV-07c: the array's first index (`array[2..4, T]`), and one arm
+  # per distinct routine over every index holding it
+  let lo = procArrayShape(n[0]).lo
   var branches: seq[IRBranch]
+  var done: seq[NimNode]
   for k, e in elems:
+    var seen = false
+    for d in done:
+      if d == e: seen = true
+    if seen: continue
+    done.add e
+    var cond: IRExpr = nil
+    for k2 in k ..< elems.len:
+      if elems[k2] == e:
+        let c = mkBinop(bEq, mkVar(itmp), mkIntLit(int64(lo + k2)))
+        cond = if cond == nil: c else: mkBinop(bOr, cond, c)
     let call = copyNimTree(n)
     call[0] = e
     let body =
@@ -16134,9 +16215,83 @@ proc procArrayCallIR(n: NimNode; elems: seq[NimNode];
         let bodyIR = parseExpr(call, bodyPre, ctx)
         bodyPre.add mkLet(tmp, resultTy, bodyIR)
         (if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre))
-    branches.add mkBranch(mkBinop(bEq, mkVar(itmp), mkIntLit(int64(k))), body)
+    branches.add mkBranch(cond, body)
   preamble.add mkIf(branches, mkRaise("IndexDefect", nil))
   if isVoid: mkBoolLit(true) else: mkVar(tmp)
+
+proc mvMergedCtor(n: NimNode; objTy: IRType;
+                  byName: Table[string, NimNode]; tagIRs: seq[IRExpr];
+                  preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-07c. A multi-case constructor with a symbolic discriminator
+  ## built as ONE value, not a fork per tag: each symbolic axis keeps its
+  ## discriminator symbolic and every one of its arms carries the fields it
+  ## would have as the active arm (a read of an arm the discriminator does
+  ## not select is `FieldDefect`, so no other arm's slot is ever observed).
+  ## It is the union of the forks `mvSymbolicCtor` builds, with no tag
+  ## enumerated, so it takes what forking cannot: a product of tag sets past
+  ## `maxVariantConstructorForks`, a nested axis, an `else` arm over a range
+  ## discriminator. A field the constructor names is evaluated once, in
+  ## source order, into a temp every arm naming it reads.
+  var fieldTy = initTable[string, IRType]()
+  for ax in objTy.mvAxes:
+    for arm in ax.arms:
+      for j, f in arm.fieldNames: fieldTy[f] = arm.fieldTypes[j]
+  for j, f in objTy.mvPlainFieldNames: fieldTy[f] = objTy.mvPlainFieldTypes[j]
+  var bound = initTable[string, IRExpr]()
+  var zero = false
+  for k in 1 ..< n.len:
+    if n[k].kind != nnkExprColonExpr: continue
+    let f = n[k][0].strVal
+    if not fieldTy.hasKey(f) or bound.hasKey(f): continue
+    let ir = parseVariantCtorField(f, fieldTy[f], byName, n, preamble, ctx)
+    let t = freshSynth(ctx, "mvField")
+    preamble.add mkLet(t, fieldTy[f], ir)
+    bound[f] = mkVar(t)
+    if ctorFilledDefault(n[k][1], n): zero = true
+  proc fieldIR(f: string; ty: IRType; zero: var bool;
+               preamble: var seq[IRStmt]): IRExpr =
+    if bound.hasKey(f): return bound[f]
+    zero = true
+    parseVariantCtorField(f, ty, byName, n, preamble, ctx)
+  var tags: seq[int]
+  var fields: seq[seq[IRExpr]]
+  var discs: seq[IRExpr]
+  for i, ax in objTy.mvAxes:
+    var fs: seq[IRExpr]
+    if tagIRs[i].kind == iekIntLit:
+      let tag = int(tagIRs[i].ival)
+      var namesExplicit = false
+      for arm in ax.arms:
+        if not arm.isElse and arm.tagOrdinal == tag: namesExplicit = true
+      var found = false
+      for arm in ax.arms:
+        if (if namesExplicit: not arm.isElse and arm.tagOrdinal == tag
+            else: arm.isElse):
+          for j, f in arm.fieldNames:
+            fs.add fieldIR(f, arm.fieldTypes[j], zero, preamble)
+          found = true
+          break
+      if not found:
+        preamble.add ctx.declineAtSite(
+          feUnsupportedExprKind,
+          siteMsg(n, "HRV-07c: a multi-case constructor tag no arm covers"),
+          "a multi-case constructor tag no arm covers (feUnsupportedExprKind)")
+        return unsupportedFieldPlaceholder(objTy)
+      tags.add tag
+      discs.add IRExpr(nil)
+    else:
+      let dv = freshSynth(ctx, "mvDisc")
+      preamble.add mkLet(dv, ax.discTy, tagIRs[i])
+      for arm in ax.arms:
+        for j, f in arm.fieldNames:
+          fs.add fieldIR(f, arm.fieldTypes[j], zero, preamble)
+      tags.add 0
+      discs.add mkVar(dv)
+    fields.add fs
+  var plain: seq[IRExpr]
+  for j, f in objTy.mvPlainFieldNames:
+    plain.add fieldIR(f, objTy.mvPlainFieldTypes[j], zero, preamble)
+  mkMultiVariantLit(objTy, tags, fields, plain, zero, discs)
 
 proc mvSymbolicCtor(n: NimNode; objTy: IRType;
                     byName: Table[string, NimNode]; tagIRs: seq[IRExpr];
@@ -16152,11 +16307,13 @@ proc mvSymbolicCtor(n: NimNode; objTy: IRType;
   ## `beBudgetExhaustedUnmodelled`, as the single-case form does. Nil for a
   ## shape it does not take (a nested axis, a missing discriminator); that
   ## keeps the caller's decline.
-  for ax in objTy.mvAxes:
-    if ax.parentTags.len > 0: return nil
   if tagIRs.len != objTy.mvAxes.len: return nil
   for t in tagIRs:
     if t == nil: return nil
+  # RFC-0016 HRV-07c: a nested axis is built as one value (`mvMergedCtor`)
+  for ax in objTy.mvAxes:
+    if ax.parentTags.len > 0:
+      return mvMergedCtor(n, objTy, byName, tagIRs, preamble, ctx)
   var cands: seq[seq[int]]
   var symAxis: seq[bool]
   var discVars: seq[string]
@@ -16175,14 +16332,8 @@ proc mvSymbolicCtor(n: NimNode; objTy: IRType;
     var ords = explicitOrds
     if hasElse:
       if ax.discTags.len == 0:
-        preamble.add ctx.declineAtSite(
-          feUnsupportedExprKind,
-          siteMsg(n, "HRV-07b: symbolic-discriminant multi-case constructor " &
-                     "over an `else` arm whose discriminator has no " &
-                     "enumerable domain (a range alias)"),
-          "a multi-case constructor over an else-covered range " &
-            "discriminator unmodeled (feUnsupportedExprKind)")
-        return unsupportedFieldPlaceholder(objTy)
+        # RFC-0016 HRV-07c: no enumerable domain, nothing to fork over
+        return mvMergedCtor(n, objTy, byName, tagIRs, preamble, ctx)
       for dt in ax.discTags:
         if dt.ord notin ords: ords.add dt.ord
     if ords.len == 0: return nil
@@ -16190,17 +16341,11 @@ proc mvSymbolicCtor(n: NimNode; objTy: IRType;
     symAxis.add true
     discVars.add freshSynth(ctx, "mvDisc")
     product *= ords.len
+  # RFC-0016 HRV-07c: past the fork budget the construction is one value
+  # (`mvMergedCtor`), the union of the forks, rather than a decline
   let budget = ResourceBudget().maxVariantConstructorForks
   if budget > 0 and product > budget:
-    preamble.add ctx.declineAtSite(
-      beBudgetExhaustedUnmodelled,
-      siteMsg(n, "HRV-07b: multi-case constructor fork budget exhausted " &
-                 "(maxVariantConstructorForks=" & $budget & ", feasible " &
-                 "tags=" & $product & ") -- construction unmodeled " &
-                 "(beBudgetExhaustedUnmodelled)"),
-      "a multi-case constructor past the fork budget " &
-        "(beBudgetExhaustedUnmodelled)")
-    return unsupportedFieldPlaceholder(objTy)
+    return mvMergedCtor(n, objTy, byName, tagIRs, preamble, ctx)
   for i, ax in objTy.mvAxes:
     if symAxis[i]:
       preamble.add mkLet(discVars[i], ax.discTy, tagIRs[i])
@@ -21447,6 +21592,11 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         var anySym = false
         for ax in objTyFull.mvAxes:
           if not byNameMV.hasKey(ax.discName):
+            # RFC-0016 HRV-07c: an unnamed nested discriminator is its zero,
+            # as on the static-tag path below
+            if ax.isNested:
+              discIRs.add mkIntLit(0)
+              continue
             break mvSymbolic
           let t = discTagLit(parseExpr(byNameMV[ax.discName], discPre, ctx))
           if t.kind != iekIntLit: anySym = true

@@ -3564,6 +3564,22 @@ const boundsCheckSynthWord* = "ixck"
   ## not an element read (`newSeqUninit`'s unwritten-element taint skips
   ## it). Its name is `"__sym_" & boundsCheckSynthWord & "_" & n`.
 
+const maxRadixLen* = 4112
+  ## RFC-0016 HRV-73c. The largest literal `len` of `toHex`/`toBin`/`toOct`
+  ## modelled: the pad past the operand's digits (`len - full`, `full` >= 16)
+  ## is a constant string of at most `maxRadixLen - 16` bytes. A longer
+  ## literal `len` declines by name (`<name>_len_above_bound`).
+
+const maxRadixSymLen* = 272
+  ## RFC-0016 HRV-73c. The largest symbolic `len` of a radix format modelled:
+  ## its pad is `substr(run, 0, max(len - full, 0))` over a constant run of
+  ## `maxRadixSymLen - 16` bytes, a pure term of `len` (no fresh string tied
+  ## by path facts, INT-144). Measured (c): a 4096-byte run made `n1d` and
+  ## `p2` of `tsymex_0016_hrv73c_radix` run past 900 s, a fresh pad with
+  ## length and regex facts stalled `p2` too, and a 256-byte run decides
+  ## every pin in seconds. A symbolic `len` above this declines on its path
+  ## (`feUnsupportedOp`).
+
 const maxModelledInitialSize* = 1'i64 shl 20
   ## RFC-0005 S8at. The largest `initialSize` an `initTable`/`initHashSet`
   ## call is modelled at (`dsl_parser.parseInitContainer`). RFC-0005 S8bc /

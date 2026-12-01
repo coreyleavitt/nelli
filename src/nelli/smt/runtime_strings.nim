@@ -2092,10 +2092,11 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # A literal `len` past `full` prefixes a constant pad (an `ite` on the
     # sign for a signed `toHex`). A symbolic `len` L is
     #   ite(L <= full, substr(digits, full - L, L), pad ++ digits)
-    # with `pad` a fresh string, `len(pad) == max(L - full, 0)` and every
-    # byte of it the pad byte (a regex star): definitional, so the facts are
-    # sound in the global sink. L < 1 raised before this (the parser's
-    # `Positive` check).
+    # with `pad = substr(run, 0, max(L - full, 0))`, `run` a constant string
+    # of the pad byte (HRV-73c: a pure term, not a fresh string tied by path
+    # facts, INT-144). L < 1 raised before this (the parser's `Positive`
+    # check) and L above `maxRadixSymLen` declined there; a literal len
+    # above `maxRadixLen` declined by name.
     let f = e.strOp.split(':')
     let base         = parseInt(f[1])
     let signed       = f.len > 3 and f[3][0] == 's'
@@ -2145,26 +2146,32 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     proc padOf(k: int): Z3String =
       if negHex: ite(neg, mkString(repeat('F', k)), mkString(repeat('0', k)))
       else: mkString(repeat('0', k))
-    const literalPadCap = 4096
+    const padRun = int(maxRadixLen) - 16
     let numDigits = if f[2] == "*": -1 else: parseInt(f[2])
     if numDigits >= 1 and numDigits <= full:
       SymVal(kind: svString, str: digitsOf(numDigits))
-    elif numDigits > full and numDigits - full <= literalPadCap:
+    elif numDigits > full and numDigits - full <= padRun:
       SymVal(kind: svString, str: concat(padOf(numDigits - full), digitsOf(full)))
+    elif numDigits >= 1:
+      raise (ref SymexUnsupportedStringOpError)(op: e.strOp,  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
+        msg: "iekRadixFmt: a len above " & $maxRadixLen &
+             " is not modelled (→ sxUnknown, Invariant 3)")
     else:
-      let lenL =
-        if numDigits >= 1: mkInt(numDigits)
-        else: toZ3Int(lowerStrOperand(env, e.strArgs[1]))
+      # The pad is a pure term: `substr` of a constant run of the pad byte,
+      # `max(L - full, 0)` long.
+      let lenL = toZ3Int(lowerStrOperand(env, e.strArgs[1]))
       let core = digitsOf(full)
-      let pad = mkStringVar(freshDegradeName("__radixPad"))
-      let zeroRe = star(range(mkString("0"), mkString("0")))
-      stripDecompConds.add strLenOf(pad) ==
-        ite(lenL > mkInt(full), lenL - mkInt(full), mkInt(0))
-      if negHex:
-        let fRe = star(range(mkString("F"), mkString("F")))
-        stripDecompConds.add ite(neg, matches(pad, fRe), matches(pad, zeroRe))
-      else:
-        stripDecompConds.add matches(pad, zeroRe)
+      let padLen = ite(lenL > mkInt(full), lenL - mkInt(full), mkInt(0))
+      # The run is `maxRadixSymLen - 16` bytes (the parser declined L above
+      # `maxRadixSymLen`): measured, a 4096-byte run made a refuting twin run
+      # past 900 s and a fresh pad tied by facts was no faster (HRV-73c).
+      const symRun = int(maxRadixSymLen) - 16
+      let zeroPad = substr(mkString(repeat('0', symRun)), mkInt(0), padLen)
+      let pad =
+        if negHex:
+          ite(neg, substr(mkString(repeat('F', symRun)), mkInt(0), padLen),
+              zeroPad)
+        else: zeroPad
       SymVal(kind: svString,
              str: ite(lenL <= mkInt(full),
                       substr(core, mkInt(full) - lenL, lenL),

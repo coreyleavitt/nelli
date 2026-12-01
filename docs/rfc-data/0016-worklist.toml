@@ -3588,14 +3588,27 @@ pins = ["tsymex_0016_hrv73b_radix", "tsymex_a8_radix"]
 id = "HRV-73c"
 table = "5.9"
 title = "the remainder of HRV-73b: `toHex(s: string)`, a radix format with a symbolic len of other than `int` or in a guard condition, `parseFloat`, `nre` find/contains/match, refuting twins answered `sxUnknown`/`beSolverUndef`"
-state = "open"
-note = "open: split from HRV-73b, kept declined by name. `toHex(s: string)` (two hex digits a byte) needs a per-byte map of a symbolic string to a string twice its length (`toHex_non_int`). A symbolic len typed other than `int` (an `int32` argument) or inside a guard condition declines `<name>_dynamic_len`. `parseFloat` has no string-to-float model. `nre` has no model (`Option[RegexMatch]`, `matchBounds`; `match` meets a `decodeRegexSpec` assertion). Measured at walker 647, c: the refuting twin `toBin(x, n)[5] == '1'` under `n == 70` (a pad byte of the symbolic-len pad) answers `sxUnknown`, not `sxUnsat` (the reachable twin `s[6] == '1'` is `sxSat`); the HRV-73 regex twins `find(re\"a|b\") == 2 and s[0] == 'a'` and `find(re\"a\", 1) == 3 and s[1] == 'a'` answer `beSolverUndef` (not re-measured here). A radix len past `maxModelledInitialSize` declines (allocation is host-dependent) and a string past `maxSeqLen` (128) is a budget decline, as elsewhere."
+state = "closed"
+note = "closed on `wip/w5-hrv73c` (walker 682, placeholder). (1) A symbolic radix `len` typed int8/16/32 or uint8/16/32 is widened to `int` (`mkConvIntWidth`, as the native argument is before its `Positive` check) and lowers like an `int` one, `RangeDefect` below 1 included; a `uint64`/`uint` len still declines `<name>_dynamic_len`. (2) The pad of a symbolic `len` is a pure term, `substr(run, 0, max(L - full, 0))` over a constant run of 256 bytes of the pad byte (`ite` on the sign for a signed `toHex`), replacing the fresh pad string tied by length and regex facts (INT-144), so a pad byte refutes: `toBin(x, n)[5] == '1'` under `n == 70` was `sxUnknown`, it is `sxUnsat`. Root cause of the WIP hang (measured, c, one pin per probe with timings): the WIP run was 4096 bytes; `n1` (sat) took 64 s and `n1d` and `p2` ran past 900 s. With a 64-byte run `n1d` took 4 s, with 256 bytes every pin decided in at most 31 s on a host at load 104 on 6 cores, with 1024 bytes `n1d` stalled again; the facts pad stalled `p2` (a signed `toHex` sign `ite`) past 800 s. So `maxRadixSymLen = 272` (16 + 256): a symbolic `len` above it declines on its path (`feUnsupportedOp`, pinned `d6`). A literal `len` keeps its constant pad up to `maxRadixLen = 4112` and declines by name above it (`<name>_len_above_bound`; HRV-73b took a literal up to 2^20 through the facts pad). Precision traded, soundness not: a literal len 4113 to 2^20 and a symbolic len 273 to 2^20 were sat-exact through the facts pad (its refuting twins over pad bytes were `sxUnknown`) and decline now. Repinned in `tsymex_0016_hrv73b_radix`: `s6d` `sxUnknown` -> `sxUnsat`, `d3` (an `int32` len) `seUnsupportedStringOp` -> `sxSat`. Kept declined, now HRV-73d: `toHex(s: string)`, `parseFloat`, `nre`, a symbolic len in a short-circuit guard, a len above the bounds."
 home = "W5"
 source = "HRV-73b"
-evidence = "`tests/tsymex_0016_hrv73b_radix.nim` (d1 `toHex(s)`, d2 `parseFloat`, d3 an `int32` len, each `seUnsupportedStringOp`; `s6d` pinned `sxUnknown`), `tests/tsymex_0016_hrv73_strops.nim` (the `nre` declines), and the S3/S5/W10 suites that use `parseFloat($x)` as the decline producer."
-moves = "toHex of a string, a non-int symbolic len, parseFloat, nre, the sxUnknown refuting twins"
+evidence = "`tests/tsymex_0016_hrv73c_radix.nim` (n1-n4 sat with refuting twins n1d-n4r, r1/r2 `sxRaised(RangeDefect)` and r1d `sxUnsat`, p1-p4 pad bytes with twins, each `pinFind`; h1, d2, d4, d5, d6 declined by name) and `tests/tsymex_0016_hrv73b_radix.nim` (`s6d` `sxUnsat`, `d3` `sxSat`)"
+moves = "a symbolic radix len of another width and a pad byte of a symbolic len: decline / sxUnknown to exact; a len above 272 (symbolic) or 4112 (literal): exact-sat to decline"
 cells = ["errorkind:seUnsupportedStringOp"]
-pins = ["tsymex_0016_hrv73b_radix", "tsymex_0016_hrv73_strops"]
+pins = ["tsymex_0016_hrv73c_radix", "tsymex_0016_hrv73b_radix", "tsymex_0016_hrv73_strops"]
+
+[[row]]
+id = "HRV-73d"
+table = "5.9"
+title = "the remainder of HRV-73c: `toHex(s: string)`, `parseFloat`, `nre` find/contains/match, a symbolic radix len in a short-circuit guard, a radix len above `maxRadixSymLen`/`maxRadixLen`"
+state = "open"
+note = "open: split from HRV-73c, each declined by name. (1) `toHex(s: string)` (`toHex_non_int`): measured in HRV-73c, an unrolled per-byte pure term (`ite(len(s) > i, hi ++ lo ++ rest, \"\")`, digits by `substr` of the hex alphabet or by `fromCode`) decides the reachable twins `sxSat` (K = 16 and 128 bytes), but the refuting twin `toHex(s) == \"41\" and s != \"A\"` is `sxUnknown` at K = 16 (9 to 12 minutes a probe) and the 128-byte form hit the 900 s kill; a bounded-length or a different encoding is needed. (2) `parseFloat` has no string-to-float model. (3) `nre` has no model (`Option[RegexMatch]`, `matchBounds`; `match` meets a `decodeRegexSpec` assertion). (4) A symbolic len inside a short-circuit guard condition (`while i < 3 and toHex(x, n) == ...`) declines `<name>_dynamic_len` (its `Positive` raise has no statement to hoist to). (5) A symbolic len above 272 declines on its path (`feUnsupportedOp`) and a literal above 4112 by name: a longer constant run measured too slow (4096 bytes: past 900 s; 1024: `n1d` stalled). The HRV-73 regex twins answering `beSolverUndef` are not re-measured."
+home = "W5"
+source = "HRV-73c"
+evidence = "`tests/tsymex_0016_hrv73c_radix.nim` (h1 `toHex(s)`, d2 `parseFloat`, d4 a literal len 5000, d5 a len in a guard, d6 a symbolic len in 301..399), `tests/tsymex_0016_hrv73_strops.nim` (the `nre` declines)"
+moves = "toHex of a string, parseFloat, nre, a guard-condition radix len, a radix len past the pad bound"
+cells = ["errorkind:seUnsupportedStringOp"]
+pins = ["tsymex_0016_hrv73c_radix", "tsymex_0016_hrv73_strops"]
 
 [[row]]
 id = "HRV-85"

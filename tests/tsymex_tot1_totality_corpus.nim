@@ -155,21 +155,26 @@ proc corpusNestedMultiVariantConstrDead(k: Tot1AxisA, x: int) =
 
 # RFC-0016 HRV-07c moved the A1 row here: a SINGLE-case constructor with a
 # symbolic discriminator that names an arm field (Nim admits it under a
-# `case` that proves the branch). The fork-per-tag construction sets no arm
-# field, so it stays a classified `feUnsupportedExprKind` decline.
+# `case` that proves the branch). HRV-07d forks it per tag of the narrowed
+# set, exact (pinned in `tsymex_0016_hrv07d_ctor`); what stays a classified
+# `feUnsupportedExprKind` decline is a narrowed set past
+# `maxVariantConstructorForks` (here one arm over 10 tags).
 type
+  Tot1WideTag10 = enum
+    tot1v0, tot1v1, tot1v2, tot1v3, tot1v4,
+    tot1v5, tot1v6, tot1v7, tot1v8, tot1v9
   Tot1ArmVariant = object
-    case kind: Tot1AxisA
-    of tot1aX: ax: int
-    of tot1aY: ay: int
+    case kind: Tot1WideTag10
+    of tot1v0, tot1v1, tot1v2, tot1v3, tot1v4,
+       tot1v5, tot1v6, tot1v7, tot1v8, tot1v9: ax: int
 
-proc corpusArmFieldSymDiscConstr(k: Tot1AxisA, x: int) =
+proc corpusArmFieldSymDiscConstr(k: Tot1WideTag10, x: int) =
   case k
-  of tot1aX:
+  of tot1v0, tot1v1, tot1v2, tot1v3, tot1v4,
+     tot1v5, tot1v6, tot1v7, tot1v8, tot1v9:
     let t = Tot1ArmVariant(kind: k, ax: x)
     if t.ax == 42:
       symexTarget("armfield_symdisc_constr")
-  of tot1aY: discard
 
 # Round-6 A3 (ADR-0029): a symbolic-discriminant variant CONSTRUCTION whose
 # feasible tag set exceeds `maxVariantConstructorForks` (default 8) — here a
@@ -540,8 +545,10 @@ let corpus = @[
              surface: "1. parser catch-all",
              backstops: "Round-6 A1/A3 (ADR-0029 — a symbolic-discriminator " &
                         "itVariant construction that names an arm field " &
-                        "stays a classified decline; the nested-axis " &
-                        "multi-case carrier is exact since RFC-0016 HRV-07c)",
+                        "past the fork budget stays a classified decline; " &
+                        "within it, and the nested-axis multi-case " &
+                        "carrier, it is exact since RFC-0016 " &
+                        "HRV-07d/HRV-07c)",
              status: rNestedMultiVariant.status, errors: rNestedMultiVariant.errors,
              expectedKind: feUnsupportedExprKind, hasKindCheck: true),
 

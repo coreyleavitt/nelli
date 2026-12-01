@@ -204,11 +204,17 @@ proc p5d(i, n: int) =
   if n > -100 and n < 50 and i >= 0 and i < 20 and fs[i](n) == 100 and
      i mod 2 == 0: symexTarget("hit")
 proc p6(i, n: int) =
-  ## a capturing element stays declined
+  ## a capturing element (exact since HRV-07d)
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
   if i >= 0 and i < 2 and fs[i](1) == 2: symexTarget("hit")
+proc p6d(i, n: int) =
+  if n < -100 or n > 100: return
+  let c = n
+  let g = proc (x: int): int = x + c
+  let fs = [g, f1]
+  if i == 0 and fs[i](1) == 2 and n != 1: symexTarget("hit")
 proc q3(i: int) =
   ## a resized seq stays declined
   var fs = @[f0, f1]
@@ -270,6 +276,6 @@ suite "HRV-07c: a call through an array of routines":
   test "20 elements over two routines: one arm per routine":
     sat(p5); unsat(p5d)
 
-  test "a capturing element and a resized seq stay declined":
-    declines(p6, feUnsupportedOp)
+  test "a capturing element is exact (HRV-07d), a resized seq stays declined":
+    sat(p6); unsat(p6d)
     declines(q3, ceUnsupportedHof)

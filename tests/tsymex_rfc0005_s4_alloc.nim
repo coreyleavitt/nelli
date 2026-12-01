@@ -71,7 +71,7 @@ type
     ## seq of seqs, so the part is a `seq[Table[int, int]]` (the shared
     ## unbacked carrier).
     x: string
-    ys: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    ys: seq[CountTable[int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   S4Node = ref object
     ## RFC-0005 S8ap: `s` was a `string`, which the logical heap now models
     ## (a string field read is the heap select itself). A `distinct string`
@@ -301,8 +301,9 @@ suite "RFC-0005 S4 (c) -- introduction invariant: the fresh symbol carries no co
     # RFC-0005 S8bc: a seq of tuples is backed (leaf-split) now; a seq of
     # seqs is the stand-in. RFC-0016 S8cp-r: walker 400 backs a seq of
     # seqs too; a seq of tables (the shared unbacked carrier) is the
-    # stand-in.
-    let partTy = tSeq(tTable(tInt(), tInt(), tfOrdered))
+    # stand-in. RFC-0016 HRV-85d backs a seq of ordered tables, so the
+    # carrier is a seq of count tables, the shared unbacked carrier.
+    let partTy = tSeq(tTable(tInt(), tInt(), tfCount))
     let dTy = tTuple(@[tInt(), partTy], @["n", "c"], objectName = "S4IrBox")
     let pRef = tRef(dTy)
     let params = @[IRParam(name: "p", ty: pRef)]

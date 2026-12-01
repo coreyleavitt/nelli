@@ -1752,6 +1752,13 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
     # (`tabOrderKnown`): the keys visited are in increasing stamp order, so
     # the free enumeration below is pinned to the one real order.
     let ordered = tabOrderKnown(tsv)
+    # RFC-0016 HRV-85d. An order read back out of a seq element's leaves
+    # (`tabOrdGated`) is believed only where its counter is not -1 (an
+    # element stored with an unknown order); each visited key's stamp is
+    # also below the counter, so a key inserted after the read is last
+    # whatever the element's input stamps are.
+    let gated = ordered and tsv.tabOrdGated
+    var ordFacts: seq[Z3Bool]
     var prevStamp = none(Z3Int)
     for j in 0 ..< w.settings.budget.maxLoopUnwind:
       let kj = seqElemAt(ks, mkZ3IntLit(int64(j)))
@@ -1778,7 +1785,9 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
         let st = wrap[Z3Int](ctx,
           checkedSelect(ctx, tsv.tabOrdStamp.raw, term.get.raw))
         if prevStamp.isSome:
-          facts.add ((not (jz < tsv.tabSize)) or (prevStamp.get < st))
+          ordFacts.add ((not (jz < tsv.tabSize)) or (prevStamp.get < st))
+        if gated:
+          ordFacts.add ((not (jz < tsv.tabSize)) or (st < tsv.tabOrdNext))
         prevStamp = some(st)
       # RFC-0005 batch 4: a table the SUT built from the empty one is
       # present only at the keys it stored (`constFalseStoreKeys`), so
@@ -1804,10 +1813,20 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
       continue
     var env2 = p.env
     env2[stmt.tkRetName] = ks
-    if ordered:
+    if ordered and not gated:
       # The order is the table's own: nothing is replay-gated.
-      survivors.add forkPath(p, p.pc & facts, env2)
+      survivors.add forkPath(p, p.pc & facts & ordFacts, env2)
       continue
+    if gated:
+      # RFC-0016 HRV-85d. A counter >= 0: the stamp order, exact (a witness
+      # renders the element's keys in stamp order, `extractTableEntries`).
+      # A counter of -1: the free, replay-gated order below.
+      let known = tsv.tabOrdNext >= mkInt(0)
+      let kl = foldedBoolValue(known)
+      if kl != Z3_L_FALSE:
+        survivors.add forkPath(p, p.pc & facts & ordFacts & @[known], env2)
+      if kl == Z3_L_TRUE: continue
+      facts.add (not known)
     let atMostOne = tsv.tabSize <= mkZ3IntLit(1)
     let lit = foldedBoolValue(atMostOne)
     if lit != Z3_L_FALSE:
@@ -12334,11 +12353,17 @@ proc readCellTable[K, V](c: RefWitness; path: string; f: var Table[K, V]) =
 proc readCellOrderedTable[K, V](c: RefWitness; path: string;
                                 f: var OrderedTable[K, V]) =
   ## RFC-0016 PRC-42f. An `OrderedTable` cell field: the entries of the
-  ## `Table` cell (insertion order is not modelled, so any order stands).
+  ## `Table` cell. RFC-0016 HRV-85d: inserted in the rendered key order
+  ## (`cellTabKeys`), which is the stamp order of a table whose order the
+  ## path believes (`extractTableEntries`); any order stands otherwise.
   var tb: Table[K, V]
   readCellTable(c, path, tb)
   f = initOrderedTable[K, V]()
-  for k, v in pairs(tb): f[k] = v
+  if not cellHasTab(c, path): return
+  for k in cellTabKeys(c, path):
+    when compiles(witnessTabKey[K](k)):
+      let kk = witnessTabKey[K](k)
+      if tb.hasKey(kk): f[kk] = tb[kk]
 
 proc readCellCountTable[K](c: RefWitness; path: string;
                            f: var CountTable[K]) =
@@ -12766,7 +12791,9 @@ proc readSeqAs*[T](w: RawWitness, name: string): seq[T] =
       if w.uintVals.hasKey(p): result[i] = T(w.uintVals[p])
       elif w.intVals.hasKey(p): result[i] = T(w.intVals[p])
     elif T is object or T is tuple or T is array or T is distinct or T is seq or
-         T is Table or T is HashSet:
+         T is Table or T is HashSet or T is OrderedTable:
+      # RFC-0016 HRV-85d: and an `OrderedTable` element, read by
+      # `readCellOrderedTable` in its rendered key order.
       # RFC-0016 HRV-85c: and a `HashSet` element, read by `readCellSet`.
       # RFC-0016 HRV-85b-fix: and a `Table` element, read by `readCellTable`.
       # RFC-0005 S8bc (item 3): a tree element, written in the heap's cell

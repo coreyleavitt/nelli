@@ -65,10 +65,10 @@ import ./s8cu_helpers
 # unbacked-element seq allocates a FRESH placeholder-flagged `retSym`
 # (`allocateSym`'s `itSeq` arm, via `freshRetSym`) regardless of what this
 # body itself does — the B7r2-1c call-boundary mechanism.
-proc makePairs(n: int): seq[OrderedTable[int, int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+proc makePairs(n: int): seq[CountTable[int]] =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   discard
 
-proc readsLen(ps: seq[OrderedTable[int, int]]): int =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+proc readsLen(ps: seq[CountTable[int]]): int =  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   ## Callee for the pass-to-callee form below. Its OWN formal binding is a
   ## direct value-copy of the caller's already-lowered actual (`isCall`'s
   ## `calleeEnv[formal.name] = argVals[i]`, runtime.nim ~7269) — the
@@ -83,7 +83,7 @@ type
   Rec = object
     tag: int
     case kind: RKind
-    of rkOpts: options: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+    of rkOpts: options: seq[CountTable[int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
     of rkPlain: plain: int
 
 # =============================================================================
@@ -170,7 +170,7 @@ proc sutFieldIndexRead(p: Rec) =
 
 proc sutBareMutation(n: int) =
   var ps = makePairs(n)
-  ps.add(initOrderedTable[int, int]())  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  ps.add(initCountTable[int]())  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
   if n == 5:
     symexTarget("bare_mutation")
 
@@ -221,7 +221,7 @@ proc sutUntouchedUnsat(n: range[0 .. 1000]) =
 # `makePairs`'s body is `discard`, so natively the result is `@[]` and
 # `.len > 0` is unreachable (exact `sxUnsat`); `makeTabs` adds one table, so
 # the same read is reachable (`sxSat`). The decline pins above stay on the
-# still-unbacked `seq[OrderedTable]`.
+# still-unbacked `seq[CountTable]` (an OrderedTable element is backed since HRV-85d).
 # =============================================================================
 
 proc makeEmptyTabs(n: int): seq[Table[int, int]] =
@@ -250,7 +250,7 @@ proc sutTabLenFullNo(n: int) =
   if ps.len != 1:
     symexTarget("tab_len_full_no")
 
-suite "symex R1 -- a seq of Tables (backed) is exact where a seq of OrderedTables declines":
+suite "symex R1 -- a seq of Tables (backed) is exact where a seq of CountTables declines":
 
   test "R1-S1a-tab: `.len > 0` on a call-return that natively returns @[] is unreachable, exact sxUnsat (twin sxSat)":
     # native: `makeEmptyTabs` returns an empty seq, so `.len > 0` never holds

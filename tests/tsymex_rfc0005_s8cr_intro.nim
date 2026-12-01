@@ -61,7 +61,7 @@ template pinFree(sut: untyped; label: string; kind: SymexErrorKind) =
 type
   IntroDist = object
     x: int
-    ys: seq[OrderedTable[int, int]]    # no construction-time zero (`zeroIRExprForType`)
+    ys: seq[CountTable[int]]    # no construction-time zero (`zeroIRExprForType`)
   IntroBox = ref object
     items: IntroDist
     v: int

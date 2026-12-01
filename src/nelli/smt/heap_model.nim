@@ -1129,7 +1129,7 @@ proc heapLeafSuffixes*(ty: IRType): seq[string] =
   ## `__@.x` followed by the part's own suffixes, at every depth -- so no
   ## two paths share a key (`o.inner.x` is `__@.inner__@.x`, `o.x` is
   ## `__@.x`). A `distinct` has its (scalar) base's one leaf.
-  if not heapCompoundTy(ty): return @[""]
+  if not heapCompoundTy(ty) and not ordTabSeqCellTy(ty): return @[""]
   case ty.kind
   of itSeq:
     # RFC-0005 S8bc: a tree element's further leaves (`seqDataMore`), one
@@ -1143,6 +1143,9 @@ proc heapLeafSuffixes*(ty: IRType): seq[string] =
     var r = @["", "__@present", "__@len"]
     if isTableContainerValTy(ty.tabValTy):
       for i in 1 ..< heapLeafSuffixes(ty.tabValTy).len: r.add "__@v" & $i
+    # RFC-0016 HRV-85d: an `OrderedTable` seq element's insertion order, the
+    # stamp array and the counter (`ordTabSeqCellTy`), last.
+    if ordTabSeqCellTy(ty): r.add @["__@ostamp", "__@onext"]
     r
   of itSet:   @["", "__@len"]
   of itDistinct: heapLeafSuffixes(distinctGround(ty))   ## RFC-0005 S8at
@@ -1206,6 +1209,21 @@ proc svLeafAsts*(sv: SymVal; ty: IRType = nil): seq[RawZ3Ast] =
   of svTable:
     var r = @[sv.tabDataRaw.raw, sv.tabPresentRaw.raw, sv.tabSize.raw]
     for m in sv.tabDataMore: r.add m.raw   ## RFC-0005 S8at
+    if ordTabSeqCellTy(ty):
+      # RFC-0016 HRV-85d. The order leaves: the value's own stamp array and
+      # counter when its order is known; else a zero stamp array and the
+      # counter -1, which a read back takes as "order not known".
+      if tabOrderKnown(sv):
+        r.add sv.tabOrdStamp.raw
+        r.add sv.tabOrdNext.raw
+      else:
+        let ctx = requireCurrentContext()
+        let zero = mkInt(0)
+        let presentSort = ctx.checkErr Z3_get_sort(ctx.raw, sv.tabPresentRaw.raw)
+        let keySort = ctx.checkErr Z3_get_array_sort_domain(ctx.raw, presentSort)
+        r.add keepRaw(wrap[Z3AnyAst](ctx,
+          ctx.checkErr Z3_mk_const_array(ctx.raw, keySort, zero.raw)))
+        r.add keepRaw(mkInt(-1))
     r
   of svSet:   @[sv.setMembersRaw.raw, sv.setSize.raw]
   else:       @[rawAnyAstOf(sv)]
@@ -1386,10 +1404,22 @@ proc svWithLeaves*(ctx: Z3Context; proto: SymVal; leaves: seq[Z3AnyAst];
     result.seqOwn = @[]
   of svTable:
     result.tabOrdKnown = false   ## RFC-0016 PRC-42h: a leaf rebuild drops the order
+    result.tabOrdGated = false
     result.tabDataRaw = leaves[0]
     result.tabPresentRaw = leaves[1]
     result.tabSize = wrap[Z3Int](ctx, leaves[2].raw)
-    result.tabDataMore = leaves[3 .. ^1]   ## RFC-0005 S8at
+    if ordTabSeqCellTy(ty) and leaves.len >= 5:
+      # RFC-0016 HRV-85d. An `OrderedTable` seq element: its order leaves are
+      # the last two. The order is believed where the counter is not -1
+      # (`tabOrdGated`: a `for` forks on it).
+      result.tabDataMore = leaves[3 .. ^3]
+      result.tabOrdKnown = true
+      result.tabOrdGated = true
+      result.tabOrdStamp = leaves[^2]
+      result.tabOrdNext = wrap[Z3Int](ctx, leaves[^1].raw)
+      result.tabOrdFor = leaves[1]
+    else:
+      result.tabDataMore = leaves[3 .. ^1]   ## RFC-0005 S8at
   of svSet:
     result.setMembersRaw = leaves[0]
     result.setSize = wrap[Z3Int](ctx, leaves[1].raw)
@@ -4115,6 +4145,16 @@ proc allocateSeqArrs*(elemTy: IRType; name: string): seq[Z3AnyAst] =
   let idxSort = ctx.checkErr Z3_get_sort(ctx.raw, idxHold.raw)
   let leaves = svLeafTerms(proto, elemTy, seqCell = true)   # RFC-0016 INT-78
   for i, leaf in leaves:
+    if i == leaves.len - 1 and ordTabSeqCellTy(elemTy):
+      # RFC-0016 HRV-85d. A free seq's `OrderedTable` elements: the stamp
+      # array is free and IS the order (a witness inserts the keys in model
+      # stamp order, `extractTableEntries`); the counter is one constant
+      # above any stamp an element needs (a `for` asserts each visited stamp
+      # below it), never -1, so the order is believed.
+      let big = mkZ3IntLit(1'i64 shl 62)
+      result.add wrap[Z3AnyAst](ctx,
+        ctx.checkErr Z3_mk_const_array(ctx.raw, idxSort, big.raw))
+      continue
     let valSort = ctx.checkErr Z3_get_sort(ctx.raw, leaf.raw)
     let arrSort = ctx.checkErr Z3_mk_array_sort(ctx.raw, idxSort, valSort)
     let nm = if i == 0: name else: name & ".@d" & $i

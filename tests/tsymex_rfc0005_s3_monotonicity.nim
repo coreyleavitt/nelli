@@ -161,7 +161,7 @@ type S3F1Dist = object
   ## seq of seqs, so the part is a `seq[Table[int, int]]` (the shared
   ## unbacked carrier).
   x: int
-  ys: seq[OrderedTable[int, int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
+  ys: seq[CountTable[int]]  # RFC-0016 S8cp-r: a seq of tables, the shared unbacked carrier (a seq of seqs is backed since walker 400)
 type S3F1Node = ref object
   s: S3F1Dist
 var s3Sink: int

@@ -6071,6 +6071,12 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         ite(wasPresent, oldStamp, recv.tabOrdNext).raw))
       ordered.tabOrdNext = ite(wasPresent, recv.tabOrdNext,
                               recv.tabOrdNext + mkInt(1))
+      if recv.tabOrdGated:
+        # RFC-0016 HRV-85d. An element read back with the counter -1 (its
+        # order not known) stays not known.
+        ordered.tabOrdGated = true
+        ordered.tabOrdNext = ite(recv.tabOrdNext < mkInt(0), recv.tabOrdNext,
+                                 ordered.tabOrdNext)
       ordered.tabOrdFor = newPresent
     ordered
   of iekTableDel:
@@ -6115,6 +6121,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       ordered.tabOrdKnown = true
       ordered.tabOrdStamp = recv.tabOrdStamp
       ordered.tabOrdNext = recv.tabOrdNext
+      ordered.tabOrdGated = recv.tabOrdGated   ## RFC-0016 HRV-85d
       ordered.tabOrdFor = newPresent
     ordered
   of iekSetIncl:

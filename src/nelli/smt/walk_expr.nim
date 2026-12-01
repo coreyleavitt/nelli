@@ -3084,6 +3084,7 @@ proc joinSV*(sel: Z3Bool, t, e: SymVal): Option[SymVal] =
       joined.tabOrdKnown = true
       joined.tabOrdStamp = t.tabOrdStamp
       joined.tabOrdNext = t.tabOrdNext
+      joined.tabOrdGated = t.tabOrdGated or e.tabOrdGated   ## RFC-0016 HRV-85d
       joined.tabOrdFor = present
     some(joined)
   of svSet:

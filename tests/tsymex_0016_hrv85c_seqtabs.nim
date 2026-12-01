@@ -3,10 +3,10 @@
 ## read by `readSeqAs` (`readCellSet`). Its zero is the empty seq, so a `new`
 ## ref with such a field is no longer `heNewFieldZeroUnsupported`. Each exact
 ## shape is a `pinFind` (a native run on c and cpp) with an `sxSat` and an
-## `sxUnsat` twin. Kept declined by name: a `seq[OrderedTable]` element (its
-## insertion order is a stamp array that is no leaf of the cell, so a
-## leaf-split copy or a witness would drop it), and a `seq` of a type the
-## walker has no zero for (`UnZ`, a `Deque`-free carrier: an `OrderedTable`).
+## `sxUnsat` twin. A `seq[OrderedTable]` element was declined here; since
+## HRV-85d it is backed with its insertion order (two order leaves per
+## element, `tsymex_0016_hrv85d_seqord`), and `ordTab` / `ordBox` are exact
+## pins with refuting twins.
 import std/[unittest, strutils, tables, sets]
 import nelli/symex
 import nelli/smt/dsl_typebridge
@@ -233,13 +233,19 @@ proc objParNo(o: SO) =
   if o.ys.len == 2 and o.ys.len == 3: symexTarget("hit")
 proc objParC(o: SO) =
   if o.ys.len == 1 and 4 in o.ys[0] and o.a == 2: symexTarget("hit")
-# declines kept by name
+# RFC-0016 HRV-85d: an OrderedTable element, exact since (was declined)
 proc ordTab(n: int) =
   var s: seq[OrderedTable[int, int]]
   if s.len == 0 and n == 1: symexTarget("hit")
+proc ordTabNo(n: int) =
+  var s: seq[OrderedTable[int, int]]
+  if s.len != 0 and n == 1: symexTarget("hit")
 proc ordBox(n: int) =
   let b = OBox(v: n)
   if b.ys.len == 0 and n == 1: symexTarget("hit")
+proc ordBoxNo(n: int) =
+  let b = OBox(v: n)
+  if b.ys.len != 0 and n == 1: symexTarget("hit")
 
 template sat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
@@ -302,11 +308,13 @@ suite "RFC-0016 HRV-85c: seq[HashSet] exact":
     unsat objParNo
     sat objParC
 
-suite "RFC-0016 HRV-85c: declines kept by name":
-  test "an OrderedTable element is unbacked":
-    pinDecline(ordTab, key, seNestedSeqUnsupported)
-  test "a new ref field of OrderedTables is not zeroed":
-    pinDecline(ordBox, key, heNewFieldZeroUnsupported)
+suite "RFC-0016 HRV-85c: OrderedTable elements, exact since HRV-85d":
+  test "an OrderedTable element is backed":
+    sat ordTab
+    unsat ordTabNo
+  test "a new ref field of OrderedTables is zeroed":
+    sat ordBox
+    unsat ordBoxNo
 
 suite "RFC-0016 HRV-85c: the walker version":
   test "a version floor":

@@ -1385,6 +1385,68 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
         survivors.add forkPath(cpM, cpM.pc & @[inLoCond, inHiCond], newEnv)
   exact(survivors)
 
+const z3OpStore = 0x300
+  ## `Z3_OP_STORE` in `z3_api.h`'s `Z3_decl_kind` (see `z3OpIte`).
+
+proc isStoreChainOver(ctx: Z3Context; t, base: RawZ3Ast): bool =
+  ## RFC-0016 HRV-79i. `t` is `base` itself or `base` under nested array
+  ## `store`s (element writes, by declaration kind): nothing but elements
+  ## differ. No term is made here; the handles are only compared.
+  var cur = t
+  for _ in 0 ..< 4096:
+    if cast[pointer](cur) == cast[pointer](base): return true
+    if Z3_get_ast_kind(ctx.raw, cur) != Z3_APP_AST: return false
+    let app = Z3_to_app(ctx.raw, cur)
+    if Z3_get_app_num_args(ctx.raw, app) != 3 or
+       ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) !=
+         z3OpStore: return false
+    cur = Z3_get_app_arg(ctx.raw, app, 0)
+  false
+
+var elemOnlyWrites {.threadvar.}: seq[tuple[key: pointer; wv, base: SymVal]]
+  ## RFC-0016 HRV-79i. The write-backs `applyClosureGround` made while an
+  ## element store (`walkIndexAssignArm`) lowers its value, whose every value
+  ## exit left the captured seq as `base` with elements stored (`wv` is the
+  ## fresh value bound to those exits, `key` its length term's handle).
+var elemOnlyArmDepth {.threadvar.}: int
+  ## RFC-0016 HRV-79i. Open element stores; a write-back is recorded in
+  ## `elemOnlyWrites` only under one.
+
+proc seqIsStoresOver(after, before: SymVal): bool =
+  ## RFC-0016 HRV-79i. `after` is `before` with elements stored: the same
+  ## length term and element type, every backing array `before`'s under
+  ## `store`s.
+  if before.kind != svSeq or after.kind != svSeq: return false
+  if before.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
+     after.isUnsupportedFieldPlaceholder: return false   # [placeholder-audited]
+  if cast[pointer](before.seqLen.raw) != cast[pointer](after.seqLen.raw):   # [placeholder-audited]
+    return false
+  if before.seqElemTy != after.seqElemTy: return false   # [placeholder-audited]
+  let ba = seqArrs(before)
+  let aa = seqArrs(after)
+  if ba.len != aa.len: return false
+  let ctx = requireCurrentContext()
+  for i in 0 ..< ba.len:
+    if not isStoreChainOver(ctx, aa[i].raw, ba[i].raw): return false
+  true
+
+proc elementsOnlyWritten(before, after: SymVal; mark: int;
+                         hi: int = high(int)): bool =
+  ## RFC-0016 HRV-79i. `after` is `before` with elements stored: directly
+  ## (`seqIsStoresOver`), or a write-back recorded since `mark` whose every
+  ## exit stored elements into a value that is itself so over `before`.
+  if seqIsStoresOver(after, before): return true
+  if after.kind != svSeq or after.isUnsupportedFieldPlaceholder: return false   # [placeholder-audited]
+  let key = cast[pointer](after.seqLen.raw)   # [placeholder-audited]
+  var i = min(hi, elemOnlyWrites.len) - 1
+  while i >= mark:
+    let e = elemOnlyWrites[i]
+    if e.key == key:
+      return seqIsStoresOver(after, e.wv) and
+             elementsOnlyWritten(before, e.base, mark, i)
+    dec i
+  false
+
 proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =
   ## RFC-0005 batch 6. `walkStmt`'s `isIndexAssign` arm, in a proc of its
@@ -1510,8 +1572,42 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
       # receiver already declined above) guarantees `recvSV.seqElemTy` is
       # one of `storeSeqElem`'s own covered kinds.
       let valProto = seqElemLitProto(recvSV.seqElemTy)
+      if elemOnlyArmDepth == 0: elemOnlyWrites.setLen(0)   # RFC-0016 HRV-79i
+      let wMark = elemOnlyWrites.len
+      inc elemOnlyArmDepth
       let (valSV, valP) = lowerInExpr(cp, stmt.iaVal, w, valProto)
-      for vp in drainScalarRaiseForks(valP, w):
+      dec elemOnlyArmDepth
+      for vp0 in drainScalarRaiseForks(valP, w):
+        # RFC-0016 HRV-79i: a closure applied in the value wrote the seq
+        # this statement stores into, through its capture's env cell.
+        # Natively (probed, c and cpp, debug and release) the bounds check
+        # reads the length before the call and the store lands after it, so
+        # when the closure wrote ELEMENTS only (the length unchanged, the
+        # backing arrays under `store`s) the store goes on the seq the call
+        # left. A closure that changed the length, grew it (a store past a
+        # reallocation: c keeps it, cpp loses it) or replaced it declines.
+        var vp = vp0
+        var recvNow = recvSV
+        var capDecline = false
+        for (cl, cell) in w.frame.capCells:
+          if cl != stmt.iaRecvName or not p.env.hasKey(cell) or
+             not vp0.env.hasKey(cell): continue
+          if sameSymVal(p.env[cell], vp0.env[cell]): continue
+          if elementsOnlyWritten(recvSV, vp0.env[cell], wMark):
+            recvNow = vp0.env[cell]
+          else:
+            capDecline = true
+        if capDecline:
+          let d = w.degrade(ceCaptureByRefUnmodelled,
+            "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
+            "whose value applies a closure that changed the length of the " &
+            "captured seq or replaced it: natively the bounds check reads " &
+            "the length before the call and the store address may be taken " &
+            "before a reallocation (c and cpp disagree), so the result is " &
+            "not modelled (ceCaptureByRefUnmodelled)")
+          survivors.add forkPathTainted(vp0, vp0.pc & @[inLoCond, inHiCond],
+                                        vp0.env, d)
+          continue
         if not isBackedSeqElemTy(recvSV.seqElemTy):
           # RFC-0016 K9c follow-up: no array to store into (`storeSeqElem`
           # raised). The value is lowered first, so its raises are kept; on
@@ -1528,7 +1624,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           continue
         # RFC-0005 S8bc: every leaf of a tree element (`seqStoreArrs`); a
         # value that does not fit declines on this path.
-        let storedOpt = seqStoreArrs(recvSV, idxZi, valSV)
+        let storedOpt = seqStoreArrs(recvNow, idxZi, valSV)
         if storedOpt.isNone:
           let kind = seqStoreDeclineKind(recvSV.seqElemTy)
           let locPrefix = if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: ""
@@ -1552,13 +1648,23 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         # branch) and is never reassigned before this point — the
         # `.seqLen` read below is reached only on the non-placeholder path.
         var newEnv = vp.env
-        newEnv[stmt.iaRecvName] = mkSeqSV(recvSV.seqLen, storedOpt.get, # [placeholder-audited]
+        newEnv[stmt.iaRecvName] = mkSeqSV(recvNow.seqLen, storedOpt.get, # [placeholder-audited]
           recvSV.seqElemTy)
         block:   ## RFC-0016 SND-STRLIT-C, D
-          let own = seqOwnStore(recvSV, toZ3Int(idxSV), valSV)
+          let own = seqOwnStore(recvNow, toZ3Int(idxSV), valSV)
           newEnv[stmt.iaRecvName].seqStrOwned = own.seqStrOwned
           newEnv[stmt.iaRecvName].seqOwn = own.seqOwn
+        if not sameSymVal(recvNow, recvSV):
+          # HRV-79i: the store is on the cell's value, so the cell and the
+          # name hold it both (the reconcile sees one write, not two).
+          let stored = newEnv[stmt.iaRecvName]
+          for (cl, cell) in w.frame.capCells:
+            if cl != stmt.iaRecvName: continue
+            if newEnv.hasKey(cell): newEnv[cell] = stored
+            for (l2, c2) in w.frame.capCells:
+              if c2 == cell and newEnv.hasKey(l2): newEnv[l2] = stored
         survivors.add forkPath(vp, vp.pc & @[inLoCond, inHiCond], newEnv)
+      if elemOnlyWrites.len > wMark: elemOnlyWrites.setLen(wMark)
   exact(survivors)
 
 proc walkSeqPopArm(stmt: IRStmt, paths: seq[Path],
@@ -7629,6 +7735,17 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       for f in facts:
         currentClosureCallAxioms.add f
         currentClosureCallAxiomStrs.add $f
+      # RFC-0016 HRV-79i: under an element store's value, a write-back whose
+      # every exit left the seq as the entry value with elements stored
+      # (`wv` has its length, the bounds check read it before the call).
+      if elemOnlyArmDepth > 0 and wv.kind == svSeq and byRefEntry.hasKey(nm):
+        var onlyElems = exits.len > 0
+        for (_, ev) in exits:
+          if not elementsOnlyWritten(byRefEntry[nm], ev, 0):
+            onlyElems = false
+        if onlyElems:
+          elemOnlyWrites.add (key: cast[pointer](wv.seqLen.raw), wv: wv,   # [placeholder-audited]
+                              base: byRefEntry[nm])
       for (pc, ev) in exits:
         let eq = retBindEq(wv, ev)
         var ax = eq
@@ -12947,6 +13064,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     z3ApiErrorCount, z3ApiFirstError,
     currentClosureCallAxiomStrs, paramBoundaryAbort, ptrAims,
     pendingClosureChoices, closureChoiceSerial, closureDescentSerial,
-    hofArmCollect, hofArms, hofArmsFailed, hofRetMinted)   # RFC-0016 HRV-09f
+    hofArmCollect, hofArms, hofArmsFailed, hofRetMinted,   # RFC-0016 HRV-09f
+    elemOnlyWrites, elemOnlyArmDepth)   # RFC-0016 HRV-79i
 
 registerThreadStateRelease(releaseThreadState)

@@ -162,6 +162,22 @@ const nestedRoutineScanBoundary* = RoutineNodes - {nnkDo}
   ## even though the two consts answer different questions and are kept
   ## separate for that reason.
 
+proc namesRoutineDef(sym: NimNode): bool =
+  ## RFC-0005 S8an (moved up by the static audit gates A repair, so the
+  ## earliest routine gates can use it). True when `sym`'s impl is a routine DEFINITION, decided
+  ## by the impl's node kind (`routineShapedForClosureDetect`), never by a
+  ## symbol-kind gate (RFC-parser-normalization Cluster N).
+  if sym.kind != nnkSym: return false
+  let impl = getImpl(sym)
+  impl != nil and impl.kind in routineShapedForClosureDetect
+
+const userRoutineDefKinds = routineShapedForClosureDetect -
+                            {nnkTemplateDef, nnkMacroDef}
+  ## The routine DEFINITION kinds whose body a walk may read: a proc, func,
+  ## method, iterator or converter (`routineShapedForClosureDetect` less the
+  ## untyped-body template and macro). Membership of a `getImpl` result, never
+  ## a symbol-kind gate (RFC-parser-normalization Cluster N).
+
 const routineImplMinArity = 7
   ## RFC-parser-normalization C1 totality clause. The fixed `RoutineNodes`
   ## layout (name, pattern, genericParams, formalParams, pragmas, reserved,
@@ -2591,8 +2607,7 @@ proc excBodyMsgOnly(n, sym, up1, up2: NimNode): bool =
   ## `try` (whose own handler or `finally` changes the in-flight exception)
   ## and no routine (which runs later). Anything else is `false`: `e.msg` is
   ## then not modelled, as before.
-  if n.kind in {nnkTryStmt, nnkLambda, nnkProcDef, nnkFuncDef, nnkMethodDef,
-                nnkIteratorDef, nnkConverterDef, nnkTemplateDef, nnkMacroDef}:
+  if n.kind == nnkTryStmt or n.kind in nestedRoutineScanBoundary:
     return false
   if n.kind == nnkSym:
     if n != sym: return true
@@ -2625,12 +2640,9 @@ proc neverReassignedLocal(sym: NimNode): bool =
   if sym.symKind == nskLet: return true     # an immutable binding
   try:
     let o = sym.owner
-    if o.kind != nnkSym or
-       o.symKind notin {nskProc, nskFunc, nskMethod, nskIterator, nskConverter}:
-      return false
+    if o.kind != nnkSym: return false
     let body = o.getImpl
-    if body.kind notin {nnkProcDef, nnkFuncDef, nnkMethodDef, nnkIteratorDef,
-                        nnkConverterDef} or body.len < 7:
+    if body.kind notin userRoutineDefKinds or body.len < 7:
       return false
     return not assignedAfterInit(body[6], sym)
   except CatchableError:
@@ -4272,14 +4284,6 @@ proc collectFreeVarRefs(n: NimNode, bound: HashSet[string],
   for c in n: collectFreeVarRefs(c, bound, order, seen, mutable)
 
 # ---- RFC-0005 S8an: a routine declared inside another -----------------------
-
-proc namesRoutineDef(sym: NimNode): bool =
-  ## RFC-0005 S8an. True when `sym`'s impl is a routine DEFINITION, decided
-  ## by the impl's node kind (`routineShapedForClosureDetect`), never by a
-  ## symbol-kind gate (RFC-parser-normalization Cluster N).
-  if sym.kind != nnkSym: return false
-  let impl = getImpl(sym)
-  impl != nil and impl.kind in routineShapedForClosureDetect
 
 proc isNestedRoutine(sym: NimNode): bool =
   ## RFC-0005 S8an. True when `sym` names a routine declared inside another
@@ -11796,7 +11800,7 @@ proc charFormalReadOnly(callee: NimNode; idx: int; ptrFormal: bool;
   ## only too (transitive; a recursion back into a pair under analysis adds
   ## no use, so it holds). `seen` holds the (routine, formal) pairs under
   ## analysis.
-  if callee.kind != nnkSym or symKind(callee) != nskProc: return false
+  if callee.kind != nnkSym: return false
   let key = callee.lineInfo & ":" & macros.strVal(callee) & "#" & $idx
   if key in seen: return true
   let impl = resolveRoutineImpl(callee)
@@ -11846,16 +11850,14 @@ proc charFormalReadOnly(callee: NimNode; idx: int; ptrFormal: bool;
       let pk = parent.kind
       if pk in {nnkAsgn, nnkFastAsgn}:
         if slot == 0: return false
-      elif pk in {nnkHiddenAddr, nnkAddr, nnkDotExpr, nnkBracketExpr,
-                  nnkLambda, nnkProcDef, nnkFuncDef, nnkIteratorDef,
-                  nnkMethodDef, nnkConverterDef}:
+      elif pk in {nnkHiddenAddr, nnkAddr, nnkDotExpr, nnkBracketExpr} or
+           pk in nestedRoutineScanBoundary:
         return false
       elif pk in {nnkCall, nnkCommand} and parent[0].kind == nnkSym and
            macros.strVal(parent[0]) in ["addr", "unsafeAddr"]:
         return false
       return true
-    if n.kind in {nnkLambda, nnkProcDef, nnkFuncDef, nnkIteratorDef,
-                  nnkMethodDef, nnkConverterDef} and mentionsSym(n, fsym):
+    if n.kind in nestedRoutineScanBoundary and mentionsSym(n, fsym):
       return false
     for k in 0 ..< n.len:
       if not ok(n[k], n, k, seen): return false
@@ -12710,6 +12712,9 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
                      depth: int) =
   ## RFC-0016 PRC-05c. `pk` is `n`'s position in `parent`.
   if sc.bad: return
+  if n.kind in RoutineNodes:
+    sc.bad = true
+    return
   case n.kind
   of nnkSym:
     if containsSym(@[g], n):
@@ -12728,10 +12733,6 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
       # address. The index is scanned as any expression.
       for i in 1 ..< n.len: scanGlobalAlias(n[i], g, n, i, sc, depth)
       return
-  of nnkLambda, nnkDo, nnkProcDef, nnkFuncDef, nnkMethodDef, nnkIteratorDef,
-     nnkTemplateDef, nnkMacroDef, nnkConverterDef:
-    sc.bad = true
-    return
   of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix, nnkHiddenCallConv:
     if n.len > 0:
       let h = n[0]
@@ -15255,9 +15256,7 @@ proc neverCaptured(m: NimNode): bool =
         for c in x: has(c)
       has(n)
       if hit: return false
-    let nn = nested or n.kind in {nnkLambda, nnkProcDef, nnkFuncDef,
-                                  nnkIteratorDef, nnkMethodDef,
-                                  nnkConverterDef}
+    let nn = nested or n.kind in nestedRoutineScanBoundary
     for c in n:
       if not ok(c, nn): return false
     true
@@ -17396,9 +17395,8 @@ proc replayRoot(n: NimNode): NimNode =
 proc replayScan(n: NimNode; itName: string): string =
   ## "" when `n` (an iterator body) touches only the iterator's own locals,
   ## else why not. A kind not listed here is descended into.
-  if n.kind in {nnkTryStmt, nnkRaiseStmt, nnkDefer, nnkPragmaBlock, nnkCast,
-                nnkLambda, nnkDo, nnkProcDef, nnkFuncDef, nnkIteratorDef,
-                nnkMethodDef, nnkConverterDef, nnkTemplateDef, nnkMacroDef,
+  if n.kind in RoutineNodes or
+     n.kind in {nnkTryStmt, nnkRaiseStmt, nnkDefer, nnkPragmaBlock, nnkCast,
                 nnkAsmStmt, nnkDerefExpr, nnkAddr}:
     return "a `" & $n.kind & "` in its body"
   if n.kind == nnkSym:
@@ -17416,8 +17414,7 @@ proc replayScan(n: NimNode; itName: string): string =
     return ""
   if n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix}:
     let h = n[0]
-    if h.kind != nnkSym or symKind(h) notin {nskProc, nskFunc, nskIterator,
-                                             nskConverter} or
+    if h.kind != nnkSym or not namesRoutineDef(h) or
        h.strVal notin replaySafeCallees:
       return "it calls `" & h.repr & "`, whose effects are not known"
     let o = h.owner
@@ -17476,12 +17473,12 @@ proc routineMayRecurse(root: NimNode): bool =
     if n.kind == nnkSym:
       let sk = symKind(n)
       if sk == nskMethod: return true
-      if sk in {nskProc, nskFunc, nskIterator, nskConverter}:
+      if sk notin procValueHeadKinds + {nskConst, nskEnumField, nskType,
+                                        nskLabel, nskGenericParam}:
         var impl: NimNode = nil
         try: impl = n.getImpl
         except CatchableError: discard
-        if impl == nil or impl.kind notin {nnkProcDef, nnkFuncDef,
-                                           nnkIteratorDef, nnkConverterDef}:
+        if impl == nil or impl.kind notin userRoutineDefKinds:
           return false
         let key = n.strVal & "@" & impl.lineInfo
         if key == rootKey: return true
@@ -17592,15 +17589,12 @@ proc iterFieldUses(m: NimNode; fields: seq[string]): string =
   ## `finished(m.f)`; else why not. A bare `m` (copied, passed, assigned,
   ## captured) or a bare `m.f` (aliased, reassigned) has no one static state.
   let o = m.owner
-  if o.kind != nnkSym or symKind(o) notin {nskProc, nskFunc, nskIterator,
-                                           nskMethod, nskConverter}:
-    return "its variable is not a local of a routine"
+  if o.kind != nnkSym: return "its variable is not a local of a routine"
   var impl: NimNode = nil
   try: impl = o.getImpl
   except CatchableError: discard
-  if impl == nil or impl.kind notin {nnkProcDef, nnkFuncDef, nnkIteratorDef,
-                                     nnkMethodDef, nnkConverterDef}:
-    return "its routine's body cannot be read"
+  if impl == nil or impl.kind notin userRoutineDefKinds:
+    return "its variable is not a local of a routine"
   proc isM(x: NimNode): bool = x.kind == nnkSym and x == m
   proc isF(x: NimNode): bool =
     x.kind == nnkDotExpr and x.len == 2 and isM(x[0]) and
@@ -17791,8 +17785,8 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
       "iterator value passed to `" & calleeSym.strVal & "`: " & why &
       " (W-40e)")
   let impl = resolveRoutineImpl(calleeSym)
-  if impl == nil or impl.kind notin {nnkProcDef, nnkFuncDef} or
-     hasGenericParams(impl) or impl[3].kind != nnkFormalParams:
+  if impl == nil or hasGenericParams(impl) or
+     impl[3].kind != nnkFormalParams:
     return decl("a callee that is not a plain top-level routine")
   var names: seq[string]
   var tys: seq[NimNode]
@@ -27923,7 +27917,7 @@ proc finalizerEffects(fin: NimNode; ctx: ParseCtx): string =
   var f = fin
   while f.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv,
                    nnkHiddenCallConv} and f.len > 0: f = f[^1]
-  if f.kind != nnkSym or symKind(f) notin {nskProc, nskFunc} or
+  if f.kind != nnkSym or resolveRoutineImpl(f) == nil or
      not isUserRoutine(f):
     return "the finalizer is not a named routine"
   let eff = opaqueWriteSummary(f)
@@ -32986,9 +32980,7 @@ proc lambdaCaptureNames(lam: NimNode; names: var seq[string]): bool =
     if not ok: return
     if n.kind == nnkSym:
       if symKind(n) == nskTemp and not containsSym(own, n): ok = false
-      elif symKind(n) in {nskProc, nskFunc, nskIterator, nskMethod,
-                          nskConverter, nskTemplate, nskMacro} and
-           isNestedRoutine(n): ok = false
+      elif isNestedRoutine(n): ok = false
       return
     for c in n: scan(c)
   scan(lam[6])
@@ -34207,7 +34199,8 @@ proc gateValueOf(entry: NimNode) =
       inc steps
       let n = stack.pop()
       if n.kind == nnkSym:
-        if n.symKind in {nskProc, nskFunc, nskMethod, nskConverter} and
+        if n.symKind notin procValueHeadKinds and
+           n.getImpl.kind in userRoutineDefKinds and
            not isStdlibDecl(n):
           let key = macros.strVal(n) & "@" & $n.lineInfoObj
           if key in seen: continue

@@ -11772,7 +11772,7 @@ proc varLocOf(lv: NimNode; temp, mode: string;
         # RFC-0016 SND-STRLIT-E: an unnamed tuple's field is its position
         # (`#<n>`): every name of one is "", which `locGet` would read as
         # the first.
-        let fnm = classifyType(st[0]).ty.fieldNames[int(st[1].intVal)]
+        var fnm = classifyType(st[0]).ty.fieldNames[int(st[1].intVal)]   # a copy: a VM `let` of this location aliases it (S8ab)
         path.add(if fnm.len > 0: fnm else: "#" & $int(st[1].intVal))
       else:
         let ix = freshSynth(ctx, "varLocIx")
@@ -17702,7 +17702,7 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
     preamble.add ctx.declineMarker(feUnsupportedStmtKind,
       "iterator value `" & key & "` called with " & decl)
     return mkIntLit(0)
-  let iv = ctx.iterVals[key]
+  var iv = ctx.iterVals[key]   # a copy: a VM `let` of this location aliases it (S8ab)
   let rp = IterReplay(active: true, n: iv.n, seen: freshSynth(ctx, "itseen"),
                       hit: freshSynth(ctx, "ithit"),
                       res: freshSynth(ctx, "itres"), args: iv.args)
@@ -17806,7 +17806,7 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
     let a = n0[i]
     if a.kind == nnkSym and a.strVal in ctx.iterVals and
        symKind(a) in {nskLet, nskTemp, nskParam}:
-      let iv = ctx.iterVals[a.strVal]
+      var iv = ctx.iterVals[a.strVal]   # a copy: a VM `let` of this location aliases it (S8ab)
       spec.add IterBind(formal: names[i - 1], iv: iv)
     elif a.kind == nnkSym and symKind(a) == nskIterator:
       var pre: seq[IRStmt]
@@ -19621,7 +19621,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         # its parent selects the branch it is declared in, so its read is
         # gated like an arm field of the parent (`isVariantField` over the
         # parent's tags; the walker binds the nested discriminator).
-        let ax = lhsCls.ty.mvAxes[nestedAxis]
+        var ax = lhsCls.ty.mvAxes[nestedAxis]   # a copy: a VM `let` of this location aliases it (S8ab)
         let synth = freshSynth(ctx, "vf")
         let recvIR = liftIndexContainer(objIR, lhsCls.ty, preamble, ctx)
         preamble.add mkVariantFieldStmt(
@@ -25098,7 +25098,7 @@ proc parseForBody(forBodyNode: NimNode; ctx: ParseCtx): IRStmt =
   # whole expansion, its `continue` this yield site. The loops of the
   # iterator body between the expansion and here are not its jump targets.
   # PRC-ITER-b: the for-body is parsed where its `for` stands.
-  let savedGuards = ctx.procScoped.abandonGuards
+  var savedGuards = ctx.procScoped.abandonGuards   # a copy: a VM `let` of this location aliases it (S8ab)
   ctx.procScoped.abandonGuards = handler.guards
   defer: ctx.procScoped.abandonGuards = savedGuards
   var keep = ctx.procScoped.jumpTargets[handler.expansion + 1 .. ^1]   # a copy (S8x)
@@ -25156,7 +25156,7 @@ proc parseYieldArm(n: NimNode, iterVarBindings: seq[(string, IRType)],
   # call is due (the `n`-th) hands its value out and leaves the expansion;
   # an earlier one only counts.
   if ctx.yieldHandlers.len > 0 and ctx.yieldHandlers[^1].replay.active:
-    let rp = ctx.yieldHandlers[^1].replay
+    var rp = ctx.yieldHandlers[^1].replay   # a copy: a VM `let` of this location aliases it (S8ab)
     let exp = ctx.yieldHandlers[^1].expansion
     var yp: seq[IRStmt]
     let yieldIR = parseExpr(n[0], yp, ctx)
@@ -26169,7 +26169,7 @@ proc lentReadsEnd(container, loopVar, bodyNode: NimNode;
   var steps: seq[NimNode]
   let root = lvalueRoot(unwrapHidden(container), steps)
   if root == nil or root.kind != nnkSym: return false
-  let copied = ctx.copiedIterFormals
+  var copied = ctx.copiedIterFormals   # a copy: a VM `let` of this location aliases it (S8ab)
   readsEndBeforeWrite(bodyNode, loopVar, proc (st: NimNode): bool =
     mayWriteRoot(st, root, steps, copied).len > 0)
 
@@ -30789,9 +30789,9 @@ proc parseStmtInner(n: NimNode,
         # of its body at a `yield` is keyed by it (`parseIterBodyStmt`).
         # RFC-0016 PRC-ITER-b. A closure iterator with a `finally`: the flag
         # that says the for-body is running (`parseForBody`, the `try` arm).
-        let guardsAtFor = ctx.procScoped.abandonGuards
+        var guardsAtFor = ctx.procScoped.abandonGuards   # a copy: a VM `let` of this location aliases it (S8ab)
         # RFC-0016 W-40b: this expansion is one `c()` call's replay.
-        let replayHere = ctx.pendingReplay
+        var replayHere = ctx.pendingReplay   # a copy: a VM `let` of this location aliases it (S8ab)
         ctx.pendingReplay = IterReplay()
         var abandonFlag = ""
         # SND-18: the same flag guards an `except` around a `yield`.
@@ -33099,7 +33099,7 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     error("symex Phase 3: callee position is not a symbol — got " &
           $calleeSym.kind & " in `" & calleeSym.repr & "`", calleeSym)
   let name = calleeSym.strVal
-  let iterSpecHere = ctx.iterSpec   ## RFC-0016 W-40d
+  var iterSpecHere = ctx.iterSpec   ## RFC-0016 W-40d; a copy (VM let-aliasing, S8ab)
   ctx.iterSpec = @[]
   var impl = resolveRoutineImpl(calleeSym)  ## RFC-parser-normalization N2
   if impl == nil:

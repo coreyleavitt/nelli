@@ -301,7 +301,7 @@ suite "symex R11 — permanent range-invariant regression audit":
       checkpoint(report)
     check violations.len == 0
 
-  test "pinned inventory: bvRangeConds 8 calls (rangeCondsIfNeeded helper-internal 2; 2 concolic-trace-interval, 2 range-defect-check, 1 index-defect-check and 1 container-cell-domain, marker-exempt)":
+  test "pinned inventory: bvRangeConds 9 calls (rangeCondsIfNeeded helper-internal 2; 2 concolic-trace-interval, 2 range-defect-check, 1 index-defect-check, 1 container-cell-domain and 1 value-tag-pin, marker-exempt)":
     ## A count drift means a site was added, removed, or silently
     ## duplicated/split since this audit was written -- re-examine by hand
     ## (bump this count deliberately, in the same commit as the review).
@@ -347,10 +347,21 @@ suite "symex R11 — permanent range-invariant regression audit":
     ## The totals are the invariant; which file holds a site is not (the
     ## helper moved to `heap_model.nim` in D3c-6). 7 + 1 = 8 sites, in six
     ## procs, `rangeCondsIfNeeded` holding two.
+    ## 8 -> 9 (RFC-0016 PRC-HEAPC / W-45b, commit a2e6123d; found red at
+    ## integration head 6db0cf7e). `allocateSym` pins a free value object's
+    ## hidden run-type tag (`@lvl<j>`) at every level up to its own depth to
+    ## the static type's code, `bvRangeConds(f, code, code, true)`. Reviewed:
+    ## the bounds are one constant on a SYNTHETIC field, not a declared
+    ## `range[lo..hi]`, so `rangeCondsIfNeeded` (a type's range, plus the
+    ## witness-clamp half) is not the applicable helper, and routing it
+    ## through a hand-built ranged copy of the type would only mimic the
+    ## equality. The signedness (`true`) matches the tag field's `int` type
+    ## and the `bvsge` bound beside it. Marker-exempt (`value-tag-pin`); 7
+    ## procs now.
     var total = 0
     for (label, n) in byFile: total += n
-    check total == 8
-    check byProc.len == 6
+    check total == 9
+    check byProc.len == 7
     var helperCount = -1
     for (name, n) in byProc:
       if name == "rangeCondsIfNeeded": helperCount = n

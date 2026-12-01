@@ -168,6 +168,7 @@ suite "SND-STRLIT-C readonly":
   test "q6":
     pinDecline(q6, strCell, feUnsupportedOp, needle = why)
   test "a read-only func callee is exact, a writing one declines":
+    check parseInt(symexWalkerVersion) >= 693
     check pinFind(g1, tLabel("hit")).status == sxSat
     check pinFind(g1d, tLabel("hit")).status == sxUnsat
     pinDecline(g2, strCell, feUnsupportedOp, needle = why)

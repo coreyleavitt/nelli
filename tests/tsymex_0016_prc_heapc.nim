@@ -165,5 +165,6 @@ suite "PRC-HEAPC":
   test "W-45b: a program without the test is unchanged":
     check pinFind(n1, tLabel("hit")).status == sxSat
   test "an `of` test inside an iterator the entry runs gates its hierarchy":
+    check parseInt(symexWalkerVersion) >= 693
     check pinFind(i1, tLabel("hit")).status == sxSat
     check pinFind(i1d, tLabel("hit")).status == sxUnsat

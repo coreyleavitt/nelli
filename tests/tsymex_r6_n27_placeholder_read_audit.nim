@@ -156,11 +156,7 @@ const
   ## RFC-0016 INT-34 B6b: region R4 (`sameSV`, `joinSV`, the drains) moved
   ## into `walk_expr.nim` with its 5 marked lines: runtime.nim 37 -> 32,
   ## walk_expr.nim 0 -> 5. The family total is unchanged.
-  ## RFC-0016 HRV-79i: the element store beside a closure's element write
-  ## reads `seqLen` and the placeholder flag in `seqIsStoresOver`,
-  ## `elementsOnlyWritten`, the write-back record and the store itself:
-  ## runtime.nim 32 -> 38, the family total 158 -> 164.
-  markerPins = [("runtime.nim", 38), ("runtime_strings.nim", 4),
+  markerPins = [("runtime.nim", 32), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
                 ("symval.nim", 2), ("lower_expr.nim", 56),
                 ("walk_solve.nim", 24), ("walk_ctx.nim", 1),
@@ -416,7 +412,7 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## `seqEqMasked` (runtime.nim 109 -> 115) and `seqElemAt`'s inner-length
     ## clamp (heap_model.nim 21 -> 23): 145 + 6 + 2 = 153.
     ## RFC-0016 INT-80: `iekSeqConcat` (runtime.nim 115 -> 120): 153 + 5 = 158.
-    check pinnedTotal == 164
+    check pinnedTotal == 158
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

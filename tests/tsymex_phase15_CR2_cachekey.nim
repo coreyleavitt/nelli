@@ -1843,7 +1843,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79h (657->658, renumbered from 681 at landing): a closure's write to an env cell reaches the calling frame's names of the cell; a store of a captured local wins over its right-hand side's cell write; a proc-typed call actual beside a `var` formal is bound to a temporary. Key bytes change for closure calls of those shapes.
     ## RFC-0016 HRV-07c (658->659, renumbered from 683 at landing): a variant constructor past the fork budget, or a multi-case one over a nested part, with a symbolic discriminator is one value; key bytes change for a multi-case constructor with a symbolic discriminator.
     ## RFC-0016 HRV-73c (659->660, renumbered from 682 at landing): an other-width symbolic radix len lowers; the symbolic-len pad is a pure `substr` of a 256-byte run (a symbolic len above 272 declines); key bytes change for those radix calls.
-    check symexWalkerVersion == "660"
+    ## RFC-0016 HRV-09f (660->661, renumbered from 685 at landing): a `map` past `seqInlineThreshold` to a string, tuple, object or seq takes the symbolic model (no IR change; walker semantics only).
+    check symexWalkerVersion == "661"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

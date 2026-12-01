@@ -3389,12 +3389,24 @@ cells = []
 id = "HRV-09f"
 table = "5.9"
 title = "`map` past `seqInlineThreshold` to a string, tuple, object, seq or ref; a free-length epoch-havocking body; a `filter` refutation deeper than the first indices"
-state = "open"
-note = "split from HRV-09e. (1) A `map` whose result is a string (`d1`, `d8`), a tuple (`d2`), an object (`d5`), a `seq` or a `ref` (`d4`, `d9`) keeps the unroll's budget: measured at the purity gate of `lowerHofSymbolic`, the one descent mints a placeholder (`degradeSymCounter` moved) with no raise, write or second exit arm in the way (`arms=1`, `raisesOk`, no degrade recorded); not traced to the minting site. (2) A free-length `map` with an opaque call in the body (`e1`, `ceUnsupportedHof`): the epoch renames the caller's later input reads; a model needs the epoch count as a function of the guard. (3) A `filter` refutation reading an element past the instantiated prefix (`k[m]` for `m` > 3, or an index of `xs` beyond 4 named only by the query) is not covered by the lemma instances. Not measured: Windows."
+state = "closed"
+note = "closed at walker 661 (renumbered from 685 at landing), c and cpp (see the handoff), each verdict `pinFind`ed with a sat and a refuting twin, every refutation also run natively over a range of inputs. (1) Traced by a trace in `freshDegradeName` around `lowerHofSymbolic`'s descent (removed): the one name minted was `__closureRet.structured#<N>` at `applyClosureGround`'s funcApp (`closureRetStructured`: string, tuple, object, array, seq results), the call's own fresh result, not a placeholder; the purity gate read any moved `degradeSymCounter` as one. It is now exempt by name (`hofRetMinted`) and checked to reach no exit fact, arm guard, raise condition or result leaf (`mentionsRet`); the result leaves are the per-leaf data arrays (`allocateSeqArrs`, as a seq of that element is held), each a lambda. String (past the bound and over a free length), tuple, object and seq results `sxUnknown` budget -> exact. A `ref` result is not this gap: a closure returning a `ref` has no result binding (`symValFromRawAst`, `feUnsupportedOp` at every application, the unroll included); moved to HRV-09g. (2) `e1` (a free-length `map` with an opaque call) stays `ceUnsupportedHof`, by name: modelled, its best outcome is the opaque havoc's `sxUnknown` (`feOpaqueEffectHavoc`, what `e3`/`e4` give at a concrete length), so no verdict moves; a sound model needs one heap per application (an array of heaps over the index) and the caller's later input reads named by a symbolic epoch count, where `heapInputName` keys an epoch by a concrete count. HRV-09g. (3) `hofFilterRoots` (walk_solve): each symbolic `filter` registers its count and index functions, its result's and receiver's data arrays and a lemma builder; each query instantiates the definitional lemmas at the terms it names (a read of the receiver at `t`: the count's at `t` and `t + 1`; a read of the result or `nth` at `t`: the `t`-th kept index in `[0, len)` and kept, under `t >= 0`), one round, cached per term. `f1r` (`xs[5]`, `xs[6]` kept, `k.len < 2`), `f2r` (`k[5] <= 0`), `f3r` (`k[m] <= 0`, `m` symbolic) -> `sxUnsat`; sat twins exact."
 source = "HRV-09e"
-evidence = "`tests/tsymex_0016_hrv09e_hof.nim` `d1`/`d2`/`d5`/`d8` (`beBudgetExhaustedUnmodelled`), `tests/tsymex_0016_hrv09c_hofbig.nim` `e1` (`ceUnsupportedHof`)"
-moves = "a map to a composite or string past the bound exact; the free-length epoch havoc modelled"
-pins = ["tsymex_0016_hrv09e_hof", "tsymex_0016_hrv09c_hofbig"]
+evidence = "`tests/tsymex_0016_hrv09f_hof.nim`: `s1`..`s3r`, `t1`..`t2r`, `o1`/`o1r`, `q1`/`q1r` (1), `f1`..`f3r` (3), `r1` (a ref result, pinned decline), `w1` (a heap-writing body keeps the budget); `tsymex_0016_hrv09e_hof` `d1`/`d2`/`d5`/`d8` moved to `sxSat`; `tsymex_rfc0005_s0_exhibit` pin 3 and `tsymex_rfc0005_s8cr_pins` `faClosure` moved to the `w1` carrier."
+moves = "a map to a string, tuple, object or seq past the bound exact; a filter refutation at any index the query names decided"
+pins = ["tsymex_0016_hrv09f_hof", "tsymex_0016_hrv09e_hof", "tsymex_rfc0005_s0_exhibit", "tsymex_rfc0005_s8cr_pins"]
+cells = []
+
+[[row]]
+id = "HRV-09g"
+table = "5.9"
+title = "a closure returning a `ref` (any `map` past the bound to a `ref`); a free-length `map` whose body has an opaque call"
+state = "open"
+note = "split from HRV-09f. (1) A closure whose return type is a `ref` has no result binding: `symValFromRawAst` does not wrap a `ref`, so every application declines `feUnsupportedOp` (and `ceClosureBodyUncertain`), the bounded unroll included; measured at walker 661 (685 pre-landing), `tsymex_0016_hrv09f_hof` `r1` (`xs.map(proc(x: int): Box = Box(v: x))`). Past that, a `ref` result per element allocates (the allocation counter moves, so the symbolic descent is not pure) and would need a fresh address per index. (2) `e1` (a free-length `map` with an opaque call in its body) stays `ceUnsupportedHof`: no verdict would move (the opaque havoc is `sxUnknown` at a concrete length too), and a model needs a heap per application and a symbolic epoch count for the caller's later input reads. (3) `hofFilterRoots` instantiates one round: terms the instances name (`xs[nth(t, 0)]`) are not instantiated again, so a refutation that needs a chain of instances may stay `beSolverUndef`. Not measured: Windows."
+source = "HRV-09f"
+evidence = "`tests/tsymex_0016_hrv09f_hof.nim` `r1` (`feUnsupportedOp`), `tests/tsymex_0016_hrv09c_hofbig.nim` `e1` (`ceUnsupportedHof`)"
+moves = "a map to a ref exact; the free-length epoch havoc modelled"
+pins = ["tsymex_0016_hrv09f_hof", "tsymex_0016_hrv09c_hofbig"]
 cells = ["errorkind:ceUnsupportedHof"]
 
 [[row]]

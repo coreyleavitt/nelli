@@ -6897,6 +6897,73 @@ proc refuteStatus*(ctx: Z3Context; query: openArray[Z3Bool];
   if r.status == zsSat: keepSatModel(ctx, r.m, query)
   r.status
 
+type HofFilterInst* = object
+  ## RFC-0016 HRV-09f (3). One symbolic `filter` (`lowerHofSymbolic`): the
+  ## names of its count and index functions, the ids of its result's data
+  ## arrays and of its receiver's, and the builder of its definitional
+  ## lemmas at one argument term (`kind` 0: the count at `t` and at `t + 1`;
+  ## 1: the `t`-th kept index). The lemmas are instantiated at the terms a
+  ## query names (`hofFilterRoots`), an E-matching round by hand.
+  ctx*: Z3Context
+  cntName*, nthName*: string
+  readIds*, srcIds*: HashSet[int]
+  inst*: proc(kind: int; t: Z3AnyAst): seq[Z3Bool]
+  done*: Table[(int, int), seq[Z3Bool]]
+
+var hofFilterInsts* {.threadvar.}: seq[HofFilterInst]
+
+proc hofFilterRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
+  ## RFC-0016 HRV-09f (3). The lemmas of each symbolic `filter` at the terms
+  ## `base` names: a count `cnt(t)` or a read of the receiver at `t` gives
+  ## the count's lemmas at `t` (and `t + 1`); an index `nth(t, 0)` or a read
+  ## of the result at `t` gives the `t`-th kept index's. Each lemma is true
+  ## of the definitions at every argument (`lowerHofSymbolic`'s filter arm),
+  ## so asserting it prunes no model. One round: the terms the instances
+  ## themselves name are not instantiated again.
+  if hofFilterInsts.len == 0: return
+  var seen: HashSet[int]
+  var stack: seq[RawZ3Ast]
+  var apps: seq[RawZ3Ast]
+  for r in base: stack.add r.raw
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t)
+    if id in seen: continue
+    seen.incl id
+    if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST: continue
+    let app = Z3_to_app(ctx.raw, t)
+    let n = int(Z3_get_app_num_args(ctx.raw, app))
+    if n in 1 .. 2: apps.add t
+    for i in 0 ..< n: stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+  for fi in 0 ..< hofFilterInsts.len:
+    if hofFilterInsts[fi].ctx != ctx: continue
+    var keys: seq[(int, RawZ3Ast)]
+    for t in apps:
+      let app = Z3_to_app(ctx.raw, t)
+      let n = int(Z3_get_app_num_args(ctx.raw, app))
+      let a0 = Z3_get_app_arg(ctx.raw, app, 0)
+      let nm = $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw,
+        Z3_get_app_decl(ctx.raw, app)))
+      if Z3_get_sort_kind(ctx.raw, ctx.checkErr Z3_get_sort(ctx.raw,
+           Z3_get_app_arg(ctx.raw, app, cuint(n - 1)))) != Z3_INT_SORT and
+         nm != hofFilterInsts[fi].nthName:
+        continue
+      if n == 1 and nm == hofFilterInsts[fi].cntName:
+        keys.add (0, a0)
+      elif n == 2 and nm == hofFilterInsts[fi].nthName:
+        keys.add (1, a0)
+      elif n == 2 and nm == "select":
+        let a1 = Z3_get_app_arg(ctx.raw, app, 1)
+        let arrId = astId(ctx, a0)
+        if arrId in hofFilterInsts[fi].readIds: keys.add (1, a1)
+        elif arrId in hofFilterInsts[fi].srcIds: keys.add (0, a1)
+    for (kind, t) in keys:
+      let key = (kind, astId(ctx, t))
+      if key notin hofFilterInsts[fi].done:
+        hofFilterInsts[fi].done[key] =
+          hofFilterInsts[fi].inst(kind, wrap[Z3AnyAst](ctx, t))
+      for f in hofFilterInsts[fi].done[key]: result.add f
+
 proc globalRoots*(base: openArray[Z3Bool]): seq[Z3Bool] =
   ## The run-wide pools every walker query asserts beside its path's own
   ## facts. Each is definitional or true of every real input, so asserting
@@ -6966,6 +7033,10 @@ proc globalRoots*(base: openArray[Z3Bool]): seq[Z3Bool] =
   # real input (`refProvenanceRoots`).
   reach.add roots
   for c in refProvenanceRoots(currentContext(), reach):
+    roots.add c
+  # RFC-0016 HRV-09f (3): each symbolic `filter`'s lemmas at the terms the
+  # query names.
+  for c in hofFilterRoots(currentContext(), reach):
     roots.add c
   roots
 
@@ -7285,6 +7356,7 @@ proc resetWalkSolveState*(settings: SymexSettings) =
   extractionErrors = @[]   ## Phase 15 F7: reset per-run float-extraction error sink
   unknownExnWarnings = @[]        ## Phase 15 E4: reset unknown-exn-type warning sink
   currentClosureCallAxioms = @[]         ## Phase 15 C2b: reset ground-axiom sink
+  hofFilterInsts = @[]                   ## RFC-0016 HRV-09f (3)
   ctxPruneLog = @[]                              ## RFC-0005 S8ax
   currentVariantHeaps = initTable[string, Z3AnyAst]() ## ADR-0013 D5 (Slice 2)
   witnessBigLens = (on: false, terms: @[])          ## RFC-0016 W4 perf
@@ -7301,7 +7373,7 @@ import ../thread_state
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(
     currentVariantHeaps, currentWinningGlobals,
-    heapWitnessNominalRegistry, currentClosureCallAxioms,
+    heapWitnessNominalRegistry, currentClosureCallAxioms, hofFilterInsts,
     extractionErrors, unknownExnWarnings, ptrLeafAims,
     symexTargetSolveStats, ownContextUnits, ownContextRawUnits, symexZ3CallCount, satModels,
     seqCapDeclKinds, byteDomainKinds, deepTermsLeftAlone,

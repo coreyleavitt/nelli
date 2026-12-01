@@ -6720,6 +6720,12 @@ var hofArmCollect {.threadvar.}: bool
   ## `applyClosureGround` then records each value exit's branch conditions
   ## and value in `hofArms` (cleared for any descent nested in it).
 var hofArms {.threadvar.}: seq[tuple[bc: seq[Z3Bool], v: SymVal]]
+var hofRetMinted {.threadvar.}: string
+  ## RFC-0016 HRV-09f. The name `applyClosureGround` gave the structured
+  ## result of the descent `lowerHofSymbolic` collects arms from (a string,
+  ## tuple, object, array or seq result is a fresh `allocateSym` value per
+  ## occurrence, `__closureRet.structured#<N>`, the one name the descent
+  ## mints that is no placeholder). Empty when it minted none.
 var hofArmsFailed {.threadvar.}: bool
   ## RFC-0016 HRV-09c. A value exit whose value could not be read (a bare
   ## `return` of a type with no zero value): the symbolic model is not taken.
@@ -7118,8 +7124,9 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       # (`seUnsupportedCompoundSortLeaf` + `feUnsupportedOp`): the funcSym
       # has no variant sort.
       var allocFacts: seq[Z3Bool]
-      let fresh = allocateSym(cb.retTy, freshDegradeName("__closureRet.structured"),
-                              allocFacts)
+      let retName = freshDegradeName("__closureRet.structured")
+      if collectArms: hofRetMinted = retName   # RFC-0016 HRV-09f
+      let fresh = allocateSym(cb.retTy, retName, allocFacts)
       for f in allocFacts:
         currentClosureCallAxioms.add f
         currentClosureCallAxiomStrs.add $f
@@ -8337,12 +8344,23 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   hofArmCollect = true
   hofArms = @[]
   hofArmsFailed = false
+  hofRetMinted = ""
   let elemSV = seqElemAt(seqSV, iVar)
   discard applyClosureGround(cloSV, @[elemSV], e.hofOp & "@sym", env)
   hofArmCollect = false
   let arms = hofArms
   hofArms = @[]
   let synth1 = wp[].synthZ3
+  # RFC-0016 HRV-09f: the descent's own structured result
+  # (`__closureRet.structured#<N>`, a string, tuple, object or seq result)
+  # is the one name it may mint that is no placeholder. It is the call's
+  # value, bound to each arm's value by axioms the withdrawal drops; the
+  # arms carry the values themselves. Checked below to reach no term the
+  # model keeps (`mentionsRet`).
+  let retMinted = hofRetMinted
+  hofRetMinted = ""
+  let symD = degradeSymCounter
+  let ownMints = if retMinted.len > 0: 1 else: 0
   proc withdraw() =
     ## The descent's residue: all of it is about the one application at the
     ## free index, which the lambda (or the unroll) replaces.
@@ -8541,7 +8559,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   var pure = closureDescentSerial == serial0 + 1 and raisesOk and
              closureEnvWrites.len == savedEnvWrites.len and
              wp[].closureVarOuts.len == savedVarOuts.len and
-             degradeCount() == nDegrade and degradeSymCounter == sym0 and
+             degradeCount() == nDegrade and symD == sym0 + ownMints and
              arms.len > 0 and not hofArmsFailed
   if pure and wp[].closureDidMutateHeap:
     pure = sameHeap(wp[].closureExitHeaps, wp[].closureExitAllocCounters)
@@ -8577,6 +8595,28 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       var q = @[not okI]
       for rc in raiseConds: q.add(not rc)
       if not refutes(q): pure = false
+  proc mentionsRet(t: RawZ3Ast): bool =
+    ## RFC-0016 HRV-09f: `t` names a leaf of the descent's structured result
+    ## (a constant whose name starts with `retMinted`).
+    if retMinted.len == 0: return false
+    var seen: HashSet[int]
+    var work = @[t]
+    while work.len > 0:
+      let x = work.pop()
+      let id = astId(ctx, x)
+      if id in seen: continue
+      seen.incl id
+      if Z3_get_ast_kind(ctx.raw, x) == Z3_APP_AST and
+         Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, x)) == 0 and
+         opName(x).startsWith(retMinted):
+        return true
+      for a in appArgs(x): work.add a
+  if pure and retMinted.len > 0:
+    if mentionsRet(okI.raw): pure = false
+    for g in armGuard:
+      if mentionsRet(g.raw): pure = false
+    for rc in raiseConds:
+      if mentionsRet(rc.raw): pure = false
   if pure and anyElim:
     if hasFreshRet(okI.raw): pure = false
     for g in armGuard:
@@ -8628,7 +8668,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
         r = iteSV(g, arms[k].v, r)
   withdraw()
   if elimFail: return none(SymVal)
-  if degradeSymCounter != sym0:   # `iteSV` minted a placeholder: no one term
+  if degradeSymCounter != symD:   # `iteSV` minted a placeholder: no one term
     return none(SymVal)
   let lenZ = seqSV.seqLen # [placeholder-audited]
   proc substI(t: Z3Bool; j: Z3Int): Z3Bool =
@@ -8677,6 +8717,8 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     if leaves.isNone: return none(SymVal)
     let proto = allocateSeqArrs(outTy, "__hofsym.proto")
     if leaves.get.len != proto.len: return none(SymVal)
+    for l in leaves.get:   # RFC-0016 HRV-09f: no leaf is the call's own result
+      if mentionsRet(l.raw): return none(SymVal)
     var arrs: seq[Z3AnyAst]
     for k in 0 ..< proto.len:
       let arrSort = ctx.checkErr Z3_get_sort(ctx.raw, proto[k].raw)
@@ -8692,11 +8734,13 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   proc pAt(j: Z3Int): Z3Bool =
     ## `P(j)`: the predicate's term at index `j`.
     substI(p, j)
-  let cnt = defineRecFun[Z3Int, Z3Int](ctx, freshDegradeName("__hofcnt"),
+  let cntName = freshDegradeName("__hofcnt")
+  let nthName = freshDegradeName("__hofnth")
+  let cnt = defineRecFun[Z3Int, Z3Int](ctx, cntName,
     proc(self: Z3FuncDecl[(Z3Int,), Z3Int]; n: Z3Int): Z3Int =
       ite(n <= mkInt(0), mkInt(0),
           self.apply(n - mkInt(1)) + ite(pAt(n - mkInt(1)), mkInt(1), mkInt(0))))
-  let nth = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, freshDegradeName("__hofnth"),
+  let nth = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, nthName,
     proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; k, j: Z3Int): Z3Int =
       ite(j >= lenZ, lenZ,
           ite(pAt(j),
@@ -8737,6 +8781,31 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   for a in seqArrs(seqSV):
     arrs.add lambdaOver(ctx, kVar,
                         wrap[Z3AnyAst](ctx, checkedSelect(ctx, a.raw, src.raw)))
+  # RFC-0016 HRV-09f (3): the same lemmas at the terms a query names
+  # (`hofFilterRoots`): a read of the receiver at `t` gives the count's at
+  # `t` and `t + 1`, a read of the result (or `nth`) at `t` the `t`-th kept
+  # index's, guarded by `t >= 0` (`nth` at a negative `k` is the first kept
+  # index, which a count of zero does not have).
+  var fiReads, fiSrcs: HashSet[int]
+  for a in arrs: fiReads.incl astId(ctx, a.raw)
+  for a in seqArrs(seqSV): fiSrcs.incl astId(ctx, a.raw)
+  proc cntLemmas(j: Z3Int): seq[Z3Bool] =
+    let cj = cnt.apply(j)
+    let inRange = (j >= mkInt(0)) and (j <= lenZ)
+    @[inRange.implies(cj >= mkInt(0)), inRange.implies(cj <= j),
+      inRange.implies(cj <= keptLen),
+      inRange.implies(keptLen - cj <= lenZ - j)]
+  proc fiInst(kind: int; t: Z3AnyAst): seq[Z3Bool] =
+    let j = wrap[Z3Int](ctx, t.raw)
+    if kind == 0:
+      result = cntLemmas(j) & cntLemmas(j + mkInt(1))
+    else:
+      let nm = nth.apply(j, mkInt(0))
+      let ante = (j >= mkInt(0)) and (keptLen > j)
+      result = @[ante.implies(nm >= mkInt(0) and nm < lenZ),
+                 ante.implies(pAt(nm))]
+  hofFilterInsts.add HofFilterInst(ctx: ctx, cntName: cntName,
+    nthName: nthName, readIds: fiReads, srcIds: fiSrcs, inst: fiInst)
   emitRaises()
   some(mkSeqSV(keptLen, arrs, outTy))
 

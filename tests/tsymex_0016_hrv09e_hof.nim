@@ -17,8 +17,9 @@
 ## (c) Definitional lemmas of the kept count, instantiated at the first few
 ## indices and at `len - 1`, close the prefix refutations over a free length.
 ## (d) A `map` whose result is a string, a tuple, an object, a seq or a ref
-## keeps the unroll: the one descent mints a placeholder
-## (`degradeSymCounter` moves), measured below.
+## kept the unroll: the one descent minted a name (`degradeSymCounter`
+## moved). HRV-09f traced it to the descent's own structured result
+## (`__closureRet.structured#<N>`) and made those results exact.
 ## Every definite verdict is pinned against the compiled program's own run
 ## (`pinFind`), a sat twin and a refuting twin each.
 import std/[unittest, strutils, sequtils]
@@ -182,5 +183,7 @@ suite "HRV-09e":
   test "(d) a scalar-leaved result is exact":
     sat(d3); sat(d6); sat(d7)
 
-  test "(d) a result the one descent cannot bind keeps the budget":
-    budget(d1); budget(d2); budget(d5); budget(d8)
+  test "(d) a string, tuple or object result is exact (HRV-09f; was the budget)":
+    # RFC-0016 HRV-09f: the one descent's own structured result is no
+    # placeholder; refuting twins in `tsymex_0016_hrv09f_hof`.
+    sat(d1); sat(d2); sat(d5); sat(d8)

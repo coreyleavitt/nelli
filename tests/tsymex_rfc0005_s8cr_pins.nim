@@ -129,6 +129,9 @@ proc faCap(x, a, b: int) =
   if x == 42:
     symexTarget("s8cr_fa_cap")
 
+type S8crHofCell = ref object
+  v: int
+
 proc faClosure(xs: seq[int]; x: int) =
   ## §6 item 2's closure companion: `filter` over a symbolic-length seq
   ## declines, on the `x == 7` path only. RFC-0016 HRV-09 (walker 636): the
@@ -138,11 +141,17 @@ proc faClosure(xs: seq[int]; x: int) =
   ## length, so that branch drained no decline; the companion keeps its point
   ## on the shape HRV-09e keeps on the budget (`tsymex_0016_hrv09e_hof` `d1`,
   ## as `tsymex_rfc0005_s0_exhibit` pin 3): a `map` past `seqInlineThreshold`
-  ## to a `string`, its result read.
+  ## to a `string`, its result read. RFC-0016 HRV-09f (walker 685) made that
+  ## shape exact; the carrier is now a `map` past the bound whose body writes
+  ## a captured ref's field (`tsymex_0016_hrv09f_hof` `w1`), which keeps the
+  ## unroll and its budget.
   if x == 7:
     let ys = @[x, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    let kept = ys.map(proc(v: int): string = (if v > 0: "p" else: "n"))
-    if kept[0] == "n": symexTarget("s8cr_fa_closure_disjoint")
+    let c = S8crHofCell(v: 0)
+    let kept = ys.map(proc(v: int): int =
+      c.v = v
+      v)
+    if kept[0] == 3: symexTarget("s8cr_fa_closure_disjoint")
   if x == 42:
     symexTarget("s8cr_fa_closure")
 

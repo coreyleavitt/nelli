@@ -198,12 +198,22 @@ proc s0CapVetoCompanion(x: int, deadGuard: bool) =
 ## the clean witness -- on the HOF shape HRV-09e keeps on the budget
 ## (`tsymex_0016_hrv09e_hof` `d1`): a `map` past `seqInlineThreshold` whose
 ## result is a `string`, which the one symbolic descent cannot bind.
+## RFC-0016 HRV-09f (walker 685) made that shape exact; the carrier is now a
+## `map` past the bound whose body writes the heap (a captured ref's field),
+## which a lambda cannot carry, so it keeps the bounded unroll and its budget
+## (`tsymex_0016_hrv09f_hof` `w1`).
+
+type S0HofCell = ref object
+  v: int
 
 proc s0ClosureVetoCompanion(xs: seq[int], x: int) =
   if x == 7:
     let ys = @[x, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    let kept = ys.map(proc(v: int): string = (if v > 0: "p" else: "n"))
-    if kept[0] == "n": symexTarget("s0_closure_veto_disjoint")
+    let c = S0HofCell(v: 0)
+    let kept = ys.map(proc(v: int): int =
+      c.v = v
+      v)
+    if kept[0] == 3: symexTarget("s0_closure_veto_disjoint")
   if x == 42:
     symexTarget("s0_closure_veto_companion")
 

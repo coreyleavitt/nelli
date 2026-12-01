@@ -3462,13 +3462,25 @@ pins = ["tsymex_0016_hrv79g_closure", "tsymex_0016_hrv79e_closure"]
 id = "HRV-79h"
 table = "5.9"
 title = "A closure that writes its capture, applied inside another closure's body, and a proc-typed call actual passed to a closure that also has var formals, still decline"
-state = "open"
-note = ""
+state = "closed"
+note = "closed at walker 681 (placeholder, renumber at landing). Gap 1: a closure applied away from the frame that built it (`g` applied in `h`'s body) wrote only its capture's env cell, and the calling frame's statement (a `let` of the hoisted call, not a call statement) saw the cell written behind its local. `applyClosureGround` now carries a write to an env cell the calling frame keeps under names of its own to those names (`frameNamesOf`), as an in-frame application writes the local; and `reconcileCells` lets a statement whose last effect is the store of the captured local by name (`n = h(g)`, also the in-frame `n = g()`, both declined at the base) keep the stored value (`lastWriteTo`, not for a one-character store). Gap 2: `closureCallIR`'s `var` branch binds a proc-typed by-value call actual to a temporary in its own statements, as the by-value branch's `bindProcCalls` does, so `orderOperands` places it and the choice settles before the callee applies it (`h(o(), l)`; `h(l, o())` was already exact). `tests/tsymex_0016_hrv79h_closure.nim` (17 tests); HRV-79g b5w is exact with twin b5wd. The remainder (an element store into the captured seq the applied closure writes) moves to HRV-79i."
 home = "W5"
 source = "HRV-79g"
 evidence = "`tests/tsymex_0016_hrv79g_closure.nim` b5w, measured at walker 655 on c: `h(g)` with `g` writing `n`, applied inside the closure `h`, declines `ceCaptureByRefUnmodelled` (`written through the closure's env and in the frame within one statement`); base declines identically, the choice is not the cause. Also a single application of a writing closure in an `if`. Separately, `bindProcCalls` is reached only from the by-value branch of `closureCallIR`: a proc-typed call actual passed to a closure that also has `var` formals is not hoisted."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
 pins = ["tsymex_0016_hrv79g_closure"]
+
+[[row]]
+id = "HRV-79i"
+table = "5.9"
+title = "An element store into a captured seq that the closure applied in the same statement also writes still declines"
+state = "open"
+note = ""
+home = "W5"
+source = "HRV-79h"
+evidence = "`tests/tsymex_0016_hrv79h_closure.nim` b2, measured at walker 681 on c: `s[0] = h(g)` with `g` writing `s[1]` through its capture and `h` applying `g` declines `ceCaptureByRefUnmodelled` (`written through the closure's env and in the frame within one statement`). The element store is an in-place step on the variable (`indexesInto`), not a store of it by name, so the HRV-79h rule that a by-name store wins does not apply; the native result (expected `s == @[5, 9]`, the call before the store) is not yet probed; whether the store's address is taken before the call (a reallocating write in `g`) needs a native probe on c and cpp before modelling. One-character string stores (`assignsChar`) keep the clash for the same reason."
+cells = ["errorkind:ceCaptureByRefUnmodelled"]
+pins = ["tsymex_0016_hrv79h_closure"]
 
 [[row]]
 id = "HRV-81"

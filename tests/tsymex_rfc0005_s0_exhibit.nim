@@ -198,7 +198,7 @@ proc s0CapVetoCompanion(x: int, deadGuard: bool) =
 ## the clean witness -- on the HOF shape HRV-09e keeps on the budget
 ## (`tsymex_0016_hrv09e_hof` `d1`): a `map` past `seqInlineThreshold` whose
 ## result is a `string`, which the one symbolic descent cannot bind.
-## RFC-0016 HRV-09f (walker 685) made that shape exact; the carrier is now a
+## RFC-0016 HRV-09f (walker 661) made that shape exact; the carrier is now a
 ## `map` past the bound whose body writes the heap (a captured ref's field),
 ## which a lambda cannot carry, so it keeps the bounded unroll and its budget
 ## (`tsymex_0016_hrv09f_hof` `w1`).

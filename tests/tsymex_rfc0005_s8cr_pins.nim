@@ -141,7 +141,7 @@ proc faClosure(xs: seq[int]; x: int) =
   ## length, so that branch drained no decline; the companion keeps its point
   ## on the shape HRV-09e keeps on the budget (`tsymex_0016_hrv09e_hof` `d1`,
   ## as `tsymex_rfc0005_s0_exhibit` pin 3): a `map` past `seqInlineThreshold`
-  ## to a `string`, its result read. RFC-0016 HRV-09f (walker 685) made that
+  ## to a `string`, its result read. RFC-0016 HRV-09f (walker 661) made that
   ## shape exact; the carrier is now a `map` past the bound whose body writes
   ## a captured ref's field (`tsymex_0016_hrv09f_hof` `w1`), which keeps the
   ## unroll and its budget.

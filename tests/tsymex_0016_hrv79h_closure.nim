@@ -279,7 +279,6 @@ proc c3d(a: int) =
   h(l, g(), o())
   if l == 1 - 2 * a and a < 0: symexTarget("hit")
 
-let declKey = cellKey(faGeneric, "hrv79h")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat

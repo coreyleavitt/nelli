@@ -1385,25 +1385,20 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
         survivors.add forkPath(cpM, cpM.pc & @[inLoCond, inHiCond], newEnv)
   exact(survivors)
 
-const z3OpStore = 0x300
-  ## `Z3_OP_STORE` in `z3_api.h`'s `Z3_decl_kind` (see `z3OpIte`).
-
-proc isStoreChainOver(ctx: Z3Context; t, base: RawZ3Ast): bool =
+proc isStoreChainOver(ctx: Z3Context; t, base: Z3AnyAst): bool =
   ## RFC-0016 HRV-79i. `t` is `base` itself or `base` under nested array
-  ## `store`s (element writes, by declaration kind): nothing but elements
-  ## differ. No term is made here; the handles are only compared.
+  ## `store`s (element writes, by the declaration's name). No term is made
+  ## here; terms are compared by their ids.
   var cur = t
+  let baseId = astId(ctx, base.raw)
   for _ in 0 ..< 4096:
-    if cast[pointer](cur) == cast[pointer](base): return true
-    if Z3_get_ast_kind(ctx.raw, cur) != Z3_APP_AST: return false
-    let app = Z3_to_app(ctx.raw, cur)
-    if Z3_get_app_num_args(ctx.raw, app) != 3 or
-       ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) !=
-         z3OpStore: return false
-    cur = Z3_get_app_arg(ctx.raw, app, 0)
+    if astId(ctx, cur.raw) == baseId: return true
+    if getAstKind(cur) != akApp or getAppNumArgs(cur) != 3 or
+       declName(ctx, getAppDecl(cur)) != "store": return false
+    cur = getAppArg(cur, 0)
   false
 
-var elemOnlyWrites {.threadvar.}: seq[tuple[key: pointer; wv, base: SymVal]]
+var elemOnlyWrites {.threadvar.}: seq[tuple[key: int; wv, base: SymVal]]
   ## RFC-0016 HRV-79i. The write-backs `applyClosureGround` made while an
   ## element store (`walkIndexAssignArm`) lowers its value, whose every value
   ## exit left the captured seq as `base` with elements stored (`wv` is the
@@ -1419,15 +1414,15 @@ proc seqIsStoresOver(after, before: SymVal): bool =
   if before.kind != svSeq or after.kind != svSeq: return false
   if before.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
      after.isUnsupportedFieldPlaceholder: return false   # [placeholder-audited]
-  if cast[pointer](before.seqLen.raw) != cast[pointer](after.seqLen.raw):   # [placeholder-audited]
+  let ctx0 = requireCurrentContext()
+  if astId(ctx0, before.seqLen.raw) != astId(ctx0, after.seqLen.raw):   # [placeholder-audited]
     return false
-  if before.seqElemTy != after.seqElemTy: return false   # [placeholder-audited]
+  if before.seqElemTy != after.seqElemTy: return false
   let ba = seqArrs(before)
   let aa = seqArrs(after)
   if ba.len != aa.len: return false
-  let ctx = requireCurrentContext()
   for i in 0 ..< ba.len:
-    if not isStoreChainOver(ctx, aa[i].raw, ba[i].raw): return false
+    if not isStoreChainOver(ctx0, aa[i], ba[i]): return false
   true
 
 proc elementsOnlyWritten(before, after: SymVal; mark: int;
@@ -1437,7 +1432,7 @@ proc elementsOnlyWritten(before, after: SymVal; mark: int;
   ## exit stored elements into a value that is itself so over `before`.
   if seqIsStoresOver(after, before): return true
   if after.kind != svSeq or after.isUnsupportedFieldPlaceholder: return false   # [placeholder-audited]
-  let key = cast[pointer](after.seqLen.raw)   # [placeholder-audited]
+  let key = astId(requireCurrentContext(), after.seqLen.raw)   # [placeholder-audited]
   var i = min(hi, elemOnlyWrites.len) - 1
   while i >= mark:
     let e = elemOnlyWrites[i]
@@ -7744,7 +7739,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
           if not elementsOnlyWritten(byRefEntry[nm], ev, 0):
             onlyElems = false
         if onlyElems:
-          elemOnlyWrites.add (key: cast[pointer](wv.seqLen.raw), wv: wv,   # [placeholder-audited]
+          elemOnlyWrites.add (key: astId(requireCurrentContext(), wv.seqLen.raw),   # [placeholder-audited]
+                              wv: wv,
                               base: byRefEntry[nm])
       for (pc, ev) in exits:
         let eq = retBindEq(wv, ev)

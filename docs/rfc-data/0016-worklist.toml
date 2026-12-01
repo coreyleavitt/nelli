@@ -3509,13 +3509,25 @@ pins = ["tsymex_0016_hrv79g_closure"]
 id = "HRV-79i"
 table = "5.9"
 title = "An element store into a captured seq that the closure applied in the same statement also writes still declines"
-state = "open"
-note = ""
+state = "closed"
+note = "closed at walker 692 (placeholder; renumbered at landing). Native order, probed on c and cpp, --mm:orc, debug and -d:release (all four runs identical except where marked): `s[i] = f()` runs the call, then stores; the bounds check reads the length BEFORE the call. | variant | result | | g writes s[0], s[0] = h(g) | @[5,2] (the store wins) | | g writes s[1], s[i] = g(), i = 0,1,2 | @[5,9,3], @[1,5,3], @[1,9,5] | | g appends 41 (realloc) | c: s[0]==5; cpp: s[0]==1 (store lost) | | g adds 2 to a len-1 seq, i = 0 / i >= 1 | stored @[5,8,9] / IndexDefect (pre-call len) | | g setLen(1) of len 3, s[1] = g() | no IndexDefect, s == @[1] | | g setLen(0), s[0] | no IndexDefect, s == @[] | | g pops/shrinks, direct g() | the same, no check on the new length | | s[s.len-1] = g() with g appending | index taken before the call: @[1,2,5,4] | | g reassigns a longer seq | store lands in the new buffer: @[5,8,9,10]. Exact: a closure that wrote ELEMENTS only (length term unchanged, every backing array the entry value's under stores, tracked through `applyClosureGround`'s write-back, `elemOnlyWrites`, also across `h(g)`) -> the store goes on the seq the call left (walkIndexAssignArm), the cell and its names hold it. Declined by name (`ceCaptureByRefUnmodelled`, `changed the length of the captured seq or replaced it`): a closure that appends, shrinks, pops or replaces the seq; the growth case is backend-divergent (c keeps the store, cpp loses it), the others store past the live length. `tests/tsymex_0016_hrv79i_elemstore.nim` (10 tests); HRV-79h b2 moved to exact. Remainder HRV-79j."
 home = "W5"
 source = "HRV-79h"
 evidence = "`tests/tsymex_0016_hrv79h_closure.nim` b2, measured at walker 658 (681 pre-landing) on c: `s[0] = h(g)` with `g` writing `s[1]` through its capture and `h` applying `g` declines `ceCaptureByRefUnmodelled` (`written through the closure's env and in the frame within one statement`). The element store is an in-place step on the variable (`indexesInto`), not a store of it by name, so the HRV-79h rule that a by-name store wins does not apply; the native result (expected `s == @[5, 9]`, the call before the store) is not yet probed; whether the store's address is taken before the call (a reallocating write in `g`) needs a native probe on c and cpp before modelling. One-character string stores (`assignsChar`) keep the clash for the same reason."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
-pins = ["tsymex_0016_hrv79h_closure"]
+pins = ["tsymex_0016_hrv79h_closure", "tsymex_0016_hrv79i_elemstore"]
+
+[[row]]
+id = "HRV-79j"
+table = "5.9"
+title = "An element store whose value applies a closure that shrinks or replaces the captured seq (setLen, pop, whole assignment) still declines"
+state = "open"
+note = ""
+home = "W5"
+source = "HRV-79i"
+evidence = "`tests/tsymex_0016_hrv79i_elemstore.nim` d1 to d4, measured at walker 692 on c: a closure that changes the length or replaces the captured seq declines `ceCaptureByRefUnmodelled` (`changed the length of the captured seq`). Native probe (c and cpp, debug and release identical): shrink (`setLen(1)`, `setLen(0)`, pop) lets `s[1] = g()` store with no IndexDefect (the bounds check read the pre-call length) and leaves s at the shrunk length; a whole reassign lands the store in the new buffer; the bounds check never re-reads the length. Those are deterministic on both backends and could be modelled (a bounds check on the entry length, the store beyond the live length dropped or kept for a later regrow, which is unprobed). Growth past capacity is NOT: cpp loses the store (`s[0] == 1`), c keeps it (`s[0] == 5`), so it must stay declined by name."
+cells = ["errorkind:ceCaptureByRefUnmodelled"]
+pins = ["tsymex_0016_hrv79i_elemstore"]
 
 [[row]]
 id = "HRV-81"

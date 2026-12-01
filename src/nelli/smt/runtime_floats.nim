@@ -15,6 +15,7 @@ import z3
 import ./types
 import ./symval
 import ./walk_state
+import ./z3check       # `foldedBoolValue`
 import ./definedness
 import ./stdlib_rows  ## RFC-0016 W-41h: `fmtPow10`, `fmtFloatPrecCap`
 import ./heap_model   ## R2-4: `iteSV`, the SymVal merge
@@ -326,9 +327,20 @@ proc floatSignBit*(a: SymVal): Z3Bool =
   ## over-approximation; a spurious candidate is not confirmed).
   let isNan = if a.kind == svFloat32: isNaN(a.fp32) else: isNaN(a.fp64)
   let neg = if a.kind == svFloat32: isNegative(a.fp32) else: isNegative(a.fp64)
-  queueDegrade(feUnsupportedOpHavoc,
-    "the sign bit of a NaN, which the IEEE theory does not hold; a fresh " &
-    "choice, a candidate is replayed (feUnsupportedOpHavoc)")
+  # The taint is per path and only a NaN read needs it: the condition goes to
+  # the W-41c taint sink (`drainUninitReads`), which forks the continuation
+  # clean where the operand is not a NaN (exact, an `sxUnsat` and an `sxSat`
+  # alike) and tainted where it is (a candidate, replayed natively). Dropped
+  # outright for an operand that cannot be a NaN. Outside a walk (no sink) the
+  # whole read is tainted, as before.
+  let nanMsg = "the sign bit of a NaN, which the IEEE theory does not hold; " &
+    "a fresh choice, a candidate is replayed (feUnsupportedOpHavoc)"
+  if foldedBoolValue(isNan) == Z3_L_FALSE:
+    return neg
+  if currentLowerSinks != nil:
+    syncUninitReadCond(isNan, feUnsupportedOpHavoc, nanMsg, prune = true)
+  else:
+    queueDegrade(feUnsupportedOpHavoc, nanMsg)
   let choice = mkBoolVar(freshDegradeName("__nanSign"))
   (isNan and choice) or ((not isNan) and neg)
 

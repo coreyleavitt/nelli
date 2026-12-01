@@ -11294,9 +11294,11 @@ proc fmtPadded(body: IRExpr; toFill: IRExpr; w: int; align, fill: char;
   else:
     mkStrOp(iekStrConcat, "&", @[fmtRepeat(fill, w, toFill), body])
 
-proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifier;
-                      p: int; cls: IRType; opnd: NimNode;
-                      preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
+                     p: int; cls: IRType; opnd: NimNode;
+                     preamble: var seq[IRStmt]; ctx: ParseCtx;
+                     sep = '.'; facet = "strformat.formatValue/specifier";
+                     modeWord = ""): IRExpr =
   ## RFC-0016 W-41h. `formatValue(result, x, "<spec>")` of a float with type
   ## `f` or `F` (strformat.nim:522 `formatFloat`): `formatBiggestFloat(x,
   ## ffDecimal, precision)` is C's `snprintf("%#.<p>f")` (`%f` with no
@@ -11316,7 +11318,20 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
   ## then does the zero pad go after the first character (`-0.0` with the
   ## default sign pads BEFORE its `-`: `000-0.00`, and NaN pads inside
   ## itself: `n00000an`, both probed).
+  ##
+  ## RFC-0016 W-36f. The text alone (the caller appends it), shared with
+  ## `strutils.formatFloat`/`formatBiggestFloat` (`parseFormatFloatCall`):
+  ## `sep` is their `decimalSep` (it replaces the one `.` C prints), `facet`
+  ## the cell a decline names, `modeWord` the format a decline names (`type
+  ## e` when empty). A NaN prints `nan` or `-nan` by its sign bit, which the
+  ## IEEE theory does not hold: the text is a fresh choice of the two
+  ## (`$fnan`, `feUnsupportedOpHavoc`), so a refutation holds for both and a
+  ## hit is replayed.
   let strTy = IRType(kind: itString)
+  let sepS = $sep
+  proc sepd(t: string): string = t.replace(".", sepS)
+  proc word(t: char): string =
+    if modeWord.len > 0: modeWord else: "type " & $t
   let w = spec.minimumWidth
   let up = spec.typ in {'F', 'E', 'G'}
   let w32 = cls.kind == itFloat32
@@ -11343,7 +11358,12 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
       if spec.padWithZero: zeroPadded(first, "", hasSign) else: first)))
   var arms: seq[IRBranch]
   # NaN: `value >= 0.0` is false, so `sign` is true and the pad reads `n`
-  arms.add mkBranch(fpCall("isNaN", @[x]), lit1("nan", true))
+  # (`-nan` pads after its `-`: `-0000nan`, probed)
+  let nanT = freshSynth(ctx, "fmtFltNan")
+  arms.add mkBranch(fpCall("isNaN", @[x]), mkBlock(@[
+    mkLet(nanT, strTy, mkStrOp(iekIntToStr, "$fnan", @[x])),
+    mkIf(@[mkBranch(mkBinop(bEq, mkVar(nanT), mkStrLit("-nan")),
+                    lit1("-nan", true))], lit1("nan", true))]))
   arms.add mkBranch(mkBinop(bEq, x, lit(Inf)), lit1(signCh & "inf", signed))
   arms.add mkBranch(mkBinop(bEq, x, lit(NegInf)), lit1("-inf", true))
   # a finite value
@@ -11382,7 +11402,7 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
     ## `nd = 0`: the `#` flag keeps the point)
     let qv = freshSynth(ctx, "fmtFltQ")
     fin.add mkLet(qv, strTy, mkStrOp(iekIntToStr, op & ":q", @[x]))
-    result = @[mkVar(qv), mkStrLit(".")]
+    result = @[mkVar(qv), mkStrLit(sepS)]
     if nd > 0:
       let rv = freshSynth(ctx, "fmtFltR")
       fin.add mkLet(rv, strTy, mkStrOp(iekIntToStr, op & ":r", @[x]))
@@ -11395,7 +11415,7 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
     # RFC-0016 W-41i: `%#.<p>e`, `d "." <p digits> "e" sign <at least two
     # exponent digits>`; zero is `0.000000e+00` (its sign kept)
     var zfin: seq[IRStmt]
-    finish(zfin, mkStrLit("0." & repeat('0', p) & "e+00"))
+    finish(zfin, mkStrLit(sepd("0." & repeat('0', p) & "e+00")))
     arms.add mkBranch(mkBinop(bEq, x, lit(0.0)), mkBlock(zfin))
     let op = "$fsci:" & $p
     var parts = digits(fin, op, p)
@@ -11411,10 +11431,10 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
     finish(fin, strCat(parts, fin, ctx))
     outside = mkBlock(@[
       ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, facetNote("strformat.formatValue/specifier") & ": a " &
+        siteMsg(n, facetNote(facet) & ": a " &
                 "nonzero float of magnitude below 2^-" & $fmtSciLowLog2 &
-                " or from 2^" & $fmtSciHighLog2 & " at type e " &
-                "(feUnsupportedOp)"),
+                " or from 2^" & $fmtSciHighLog2 & " at " & word('e') &
+                " (feUnsupportedOp)"),
         "formatValue float e magnitude (feUnsupportedOp)"),
       mkLet(f, strTy, mkStrLit(""))])
     arms.add mkBranch(
@@ -11430,19 +11450,20 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
     let strip = spec.precision == -1
     let pP = max(p, 1)
     var zfin: seq[IRStmt]
-    finish(zfin, mkStrLit(if strip: "0" else: "0." & repeat('0', pP - 1)))
+    finish(zfin, mkStrLit(if strip: "0" else: sepd("0." & repeat('0', pP - 1))))
     arms.add mkBranch(mkBinop(bEq, x, lit(0.0)), mkBlock(zfin))
     let gv = freshSynth(ctx, "fmtFltGen")
     # the exponent letter rides in the op: `E` upper-cases computed text too
     fin.add mkLet(gv, strTy, mkStrOp(iekIntToStr, "$fgen:" & $pP & ":" &
-      (if strip: "1" else: "0") & ":" & cs("e"), @[x]))
+      (if strip: "1" else: "0") & ":" & cs("e") &
+      (if sep == '.': "" else: ":" & $ord(sep)), @[x]))
     finish(fin, mkVar(gv))
     outside = mkBlock(@[
       ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, facetNote("strformat.formatValue/specifier") & ": a " &
+        siteMsg(n, facetNote(facet) & ": a " &
                 "nonzero float of magnitude below 2^-" & $fmtSciLowLog2 &
-                " or from 2^" & $fmtSciHighLog2 & " at type g " &
-                "(feUnsupportedOp)"),
+                " or from 2^" & $fmtSciHighLog2 & " at " & word('g') &
+                " (feUnsupportedOp)"),
         "formatValue float g magnitude (feUnsupportedOp)"),
       mkLet(f, strTy, mkStrLit(""))])
     arms.add mkBranch(
@@ -11454,8 +11475,9 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
     finish(fin, strCat(digits(fin, "$fscaled:" & $p, p), fin, ctx))
     outside = mkBlock(@[
       ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, facetNote("strformat.formatValue/specifier") & ": a float " &
+        siteMsg(n, facetNote(facet) & ": a float " &
                 "of magnitude 2^" & $k & " or above at precision " & $p &
+                (if modeWord.len > 0: " at " & modeWord else: "") &
                 " (feUnsupportedOp)"),
         "formatValue float magnitude (feUnsupportedOp)"),
       mkLet(f, strTy, mkStrLit(""))])
@@ -11471,7 +11493,89 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
     preamble.add mkLet(aligned, strTy,
       fmtPadded(mkVar(f), toFill, w, align, fill, false, preamble))
     res = mkVar(aligned)
+  res
+
+proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifier;
+                      p: int; cls: IRType; opnd: NimNode;
+                      preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-41h. `formatValue(result, x, "<spec>")` of a float: `result`
+  ## with `formatFloatText` appended.
+  let res = formatFloatText(n, spec, p, cls, opnd, preamble, ctx)
   mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), res]))
+
+proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
+                          ctx: ParseCtx): IRExpr =
+  ## RFC-0016 W-36f. `formatFloat(x, format, precision, decimalSep)` and
+  ## `formatBiggestFloat` (strutils.nim:2506): C's `snprintf` with
+  ## `%#.*<c>` at a precision of 0 or more and `%<c>` at -1, `<c>` `g`, `f`,
+  ## `e` for `ffDefault`, `ffDecimal`, `ffScientific`, then every `.` of
+  ## the buffer replaced by `decimalSep` (C prints exactly one, or none).
+  ## That is `fmt`'s text at the same type and precision with no sign, fill
+  ## or width (strformat.nim:522 calls the same routine), so the text is
+  ## `formatFloatText`'s: exact for the specials, for zero and inside the
+  ## magnitude window of each format (`%f` below `2^fmtMagnitudeLimitLog2`,
+  ## `%e`/`%g` from `2^-100` to below `2^63`), a precision up to
+  ## `fmtFloatPrecCap` (16, the default). Elsewhere, and for a format, a
+  ## precision or a separator that is not a literal, the call declines by
+  ## `strutils.formatFloat/window`. The default precision 16 is `%#.16g`:
+  ## sixteen significant digits, zeros kept (`1.500000000000000`). The
+  ## Windows post-pass that drops a third exponent digit led by `0` never
+  ## fires inside the window (two exponent digits at most).
+  const facet = "strutils.formatFloat/window"
+  let strTy = IRType(kind: itString)
+  template declined(why: string): IRExpr =
+    let t = freshSynth(ctx, "fmtFloatCall")
+    preamble.add mkBlock(@[
+      ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, facetNote(facet) & ": " & why & " (feUnsupportedOp)"),
+        "formatFloat argument (feUnsupportedOp)"),
+      mkLet(t, strTy, mkStrLit(""))])
+    mkVar(t)
+  proc bare(a: NimNode): NimNode =
+    result = a
+    while result.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          result.len >= 1:
+      result = result[result.len - 1]
+  var mode = 'g'
+  var prec = 16
+  var sep = '.'
+  if n.len >= 3:
+    let m = bare(n[2])
+    let name =
+      if m.kind == nnkSym: m.strVal
+      elif m.kind in {nnkIntLit .. nnkUInt64Lit} and m.intVal in 0'i64 .. 2'i64:
+        ["ffDefault", "ffDecimal", "ffScientific"][int(m.intVal)]
+      else: ""
+    case name
+    of "ffDefault": mode = 'g'
+    of "ffDecimal": mode = 'f'
+    of "ffScientific": mode = 'e'
+    else: return declined("a format that is not a literal")
+  if n.len >= 4:
+    let q = bare(n[3])
+    if q.kind notin {nnkIntLit .. nnkInt64Lit}:
+      return declined("a precision that is not a literal")
+    prec = int(q.intVal)
+  if n.len >= 5:
+    let c = bare(n[4])
+    if c.kind != nnkCharLit:
+      return declined("a decimalSep that is not a literal")
+    sep = chr(c.intVal)
+  if prec > fmtFloatPrecCap:
+    return declined("a precision above " & $fmtFloatPrecCap)
+  let modeWord = case mode
+                 of 'f': "ffDecimal"
+                 of 'e': "ffScientific"
+                 else: "ffDefault"
+  var spec: StandardFormatSpecifier
+  spec.fill = ' '
+  spec.sign = '-'
+  spec.precision = prec
+  spec.typ = mode
+  let p = if prec == -1: 6 else: prec
+  let opnd = n[1]
+  formatFloatText(n, spec, p, classifyType(opnd).ty, opnd, preamble, ctx,
+                  sep, facet, modeWord)
 
 proc parseFormatValue(n: NimNode; recvName: string;
                       preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
@@ -20151,6 +20255,13 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # digits or a pad over them.
     # DEGRADE → iekStrUnsupported for: a non-int operand (`toHex(s: string)`),
     # a symbolic len whose type is not `int` or that sits in a guard condition.
+    # RFC-0016 W-36f: `formatFloat` / `formatBiggestFloat` of a float
+    # (`parseFormatFloatCall`)
+    if calleeSym.strVal in ["formatFloat", "formatBiggestFloat"] and
+       n.len in 2 .. 5 and not isUserCallee(calleeSym) and
+       isStdlibDecl(calleeSym) and
+       classifyType(n[1]).ty.kind in {itFloat32, itFloat64}:
+      return parseFormatFloatCall(n, preamble, ctx)
     if calleeSym.strVal in ["toHex", "toBin", "toOct"] and n.len in [2, 3]:
       let operandTy = classifyType(n[1]).ty
       if operandTy.kind == itInt:

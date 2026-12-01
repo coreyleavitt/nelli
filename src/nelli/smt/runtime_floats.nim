@@ -143,7 +143,7 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
       ite(isInf(y) or (abs(x) < abs(y)), x, res))
 
-proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
+proc fmtScaledRoundW[WW: static int](a: SymVal; p: int): Z3BitVec[64] =
   ## RFC-0016 W-41h. `N = round_half_even(|x| * 10^p)` of a FINITE float `x`
   ## (float32 widens to float64 first, exact), the integer behind C's
   ## `printf("%.<p>f", x)`: glibc and the MSVC UCRT print the exact binary
@@ -155,8 +155,10 @@ proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
   ## is odd; `s > 95` leaves `T < 2^(s-1)`, so `N = 0`. Pure bit-vector
   ## arithmetic, no reals. The value is the true `N` only for `|x| <
   ## 2^fmtMagnitudeLimitLog2(p)` (the caller guards that); NaN and the
-  ## infinities are the caller's arms too.
-  const WW = 96
+  ## infinities are the caller's arms too. RFC-0016 W-36f: `WW` is the
+  ## working width, 96 bits up to a precision of 12 (`T < 2^93`) and 128 up
+  ## to `fmtFloatPrecCap` (16: `T < 2^107`); `s > WW - 1` leaves `T <
+  ## 2^(s-1)` either way.
   doAssert p >= 0 and p <= fmtFloatPrecCap
   let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
              else: a.fp64)
@@ -173,7 +175,7 @@ proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
   let upward = bvuge(effW, bias)
   let nUp = t shl (effW - bias)
   let s = bias - effW
-  let tooSmall = bvugt(s, mkBitVec[WW](95'u))
+  let tooSmall = bvugt(s, mkBitVec[WW](uint64(WW - 1)))
   let q = lshr(t, s)
   let rem = t - (q shl s)
   let half = mkBitVec[WW](1'u) shl (s - mkBitVec[WW](1'u))
@@ -183,7 +185,11 @@ proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
   let n = ite(upward, nUp, ite(tooSmall, mkBitVec[WW](0'u), nDown))
   extract(n, 63, 0)
 
-proc fmtSciRound*(a: SymVal; p: int):
+proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
+  ## `fmtScaledRoundW` at the narrowest working width that holds `m * 10^p`.
+  if p <= 12: fmtScaledRoundW[96](a, p) else: fmtScaledRoundW[128](a, p)
+
+proc fmtSciRoundW[WS: static int](a: SymVal; p: int):
     tuple[n, e: Z3BitVec[64]; carried: Z3Bool] =
   ## RFC-0016 W-41i. The digits and the decimal exponent behind C's
   ## `printf("%.<p>e", x)` of a finite NONZERO `x` (float32 widens first,
@@ -208,7 +214,9 @@ proc fmtSciRound*(a: SymVal; p: int):
   ## 10^k`, `R = I mod 10^k`, the fraction of `|x|` as a sticky bit. Then
   ## `E = E0 + 1` exactly when `F >= 10^(p+1)` (`|x| >= 10^(E0+1)`), and `N`
   ## rounds `z` or `z / 10` half to even. Pure bit-vector arithmetic.
-  const WS = 160
+  ## RFC-0016 W-36f: `WS` is the working width, 160 bits up to a precision
+  ## of 12 (`m * 5^43 < 2^154`) and 192 up to `fmtFloatPrecCap` (16: `m *
+  ## 5^47 < 2^163`); `F < 2 * 10^(p+1)` stays an unsigned 64-bit value.
   doAssert p >= 0 and p <= fmtFloatPrecCap
   let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
              else: a.fp64)
@@ -282,6 +290,11 @@ proc fmtSciRound*(a: SymVal; p: int):
   result.carried = carry
   result.n = ite(carry, mkBitVec[64](fmtPow10(p)), nPre)
   result.e = ite(carry, ePre + one, ePre)
+
+proc fmtSciRound*(a: SymVal; p: int):
+    tuple[n, e: Z3BitVec[64]; carried: Z3Bool] =
+  ## `fmtSciRoundW` at the narrowest working width that holds `m * 5^j`.
+  if p <= 12: fmtSciRoundW[160](a, p) else: fmtSciRoundW[192](a, p)
 
 proc frexpFrac*[E, S: static int](x: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. The mantissa of C `frexp` for a finite `x`: `x` with its

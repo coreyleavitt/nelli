@@ -133,10 +133,10 @@ suite "W-36e: cmp past its sign, string comparators, symbolic slice bounds":
     check pinFind(sc7, tLabel("hit")).status == sxSat
     check pinFind(sc7d, tLabel("hit")).status == sxUnsat
 
-  test "isSorted has no stdlib row and declines by name":
-    let c = cellKey(axStdlibBody, "algorithm.isSorted")
-    pinDecline(sc8, c, feUnadmitted, needle = "algorithm.isSorted")
-    pinDecline(sc8d, c, feUnadmitted, needle = "algorithm.isSorted")
+  test "W-36f: isSorted has a walked row; a string comparator is its sign":
+    # it declined `feUnadmitted` (no row) until W-36f
+    check pinFind(sc8, tLabel("hit")).status == sxSat
+    check pinFind(sc8d, tLabel("hit")).status == sxUnsat
 
   test "a slice assignment with a symbolic param bound is exact":
     check pinFind(sl1, tLabel("hit")).status == sxSat

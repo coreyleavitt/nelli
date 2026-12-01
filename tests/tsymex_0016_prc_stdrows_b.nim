@@ -2,7 +2,8 @@
 ## `system.cmp[T]` (called, and as a proc value), `algorithm.sort` and
 ## `sorted` (exact at a concrete length, a named decline at a symbolic one),
 ## `strutils.align` and `alignLeft` are walked by their compiler bodies;
-## `system.cmp` on strings and `strutils.formatFloat` decline by name.
+## `system.cmp` on strings declines by name; `strutils.formatFloat` is exact
+## since W-36f (it declined at `snprintf`).
 ## Every definite verdict is pinned against the compiled program's own run.
 import std/[unittest, strutils, algorithm, parseutils]
 import nelli
@@ -192,6 +193,5 @@ suite "PRC-STDROWS b: parseHex, cmp, sort, sorted, align, alignLeft":
     check pinFind(al6, tLabel("hit")).status == sxSat
     check pinFind(al5, tLabel("hit")).status == sxUnsat
 
-  test "strutils.formatFloat declines at the C library's snprintf":
-    let c = cellKey(axStdlibBody, "strutils.formatFloat")
-    pinDecline(ff1, c, feOpaqueCallUnmodelled, needle = render(c))
+  test "strutils.formatFloat (W-36f: lowered by name, exact)":
+    check pinFind(ff1, tLabel("hit")).status == sxSat

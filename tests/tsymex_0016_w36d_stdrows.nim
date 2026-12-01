@@ -4,8 +4,8 @@
 ## read answers as the library's magnitude does; a `let` read for more than
 ## its sign still declines by `system.cmp/string`. `sorted` and `sort` with a
 ## closure comparator over a concrete length (the library's `mergeAlt` frame
-## is not a level of the user's call chain). `formatFloat` /
-## `formatBiggestFloat` (C `snprintf`) and `sort` over a symbolic length stay
+## is not a level of the user's call chain). `formatFloat` / `formatBiggestFloat`
+## are exact since W-36f; `sort` over a symbolic length stays
 ## declined by name, as does a slice assignment with a symbolic bound
 ## (ADR-0027). Every definite verdict is pinned against the compiled run.
 import std/[unittest, strutils, algorithm]
@@ -119,6 +119,8 @@ proc ff1(n: int) =
   if formatFloat(1.5, ffDecimal, 2) == "1.50" and n == 1: symexTarget("hit")
 proc ff2(x: float) =
   if formatFloat(x, ffDecimal, 1) == "2.5": symexTarget("hit")
+proc ff1d(n: int) =
+  if formatFloat(1.5, ffDecimal, 2) == "1.5" and n == 1: symexTarget("hit")
 proc ff3(n: int) =
   if formatBiggestFloat(1.5, ffDecimal, 2) == "1.50" and n == 1:
     symexTarget("hit")
@@ -183,12 +185,12 @@ suite "W-36d: cmp let, sorted with a closure, sort, formatFloat":
       check f.status == sxUnknown
       check f.errors.named(beBudgetExhausted)
 
-  test "strutils.formatFloat and formatBiggestFloat decline at snprintf":
-    let c = cellKey(axStdlibBody, "strutils.formatFloat")
-    pinDecline(ff1, c, feOpaqueCallUnmodelled, needle = render(c))
-    pinDecline(ff2, c, feOpaqueCallUnmodelled, needle = render(c))
-    let b = cellKey(axStdlibBody, "strutils.formatBiggestFloat")
-    pinDecline(ff3, b, feOpaqueCallUnmodelled, needle = render(b))
+  test "W-36f: strutils.formatFloat and formatBiggestFloat are exact":
+    # they declined at `snprintf` (feOpaqueCallUnmodelled) until W-36f
+    check pinFind(ff1, tLabel("hit")).status == sxSat
+    check pinFind(ff1d, tLabel("hit")).status == sxUnsat
+    check pinFind(ff2, tLabel("hit")).status == sxSat
+    check pinFind(ff3, tLabel("hit")).status == sxSat
 
   test "W-36e: a slice assignment with a symbolic param position is exact":
     check pinFind(sl1, tLabel("hit")).status == sxUnsat

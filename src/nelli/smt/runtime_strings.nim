@@ -1036,6 +1036,18 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
       else: ite(neg, mkBitVec[64](0'u) - e, e)
     return lowerIntToStr(SymVal(kind: svBV64, bv64: part, signed: false),
                          "$mag:10:d")
+  if strOp == "$fnan":
+    # RFC-0016 W-36f. C prints a NaN as `nan` or `-nan` by its sign bit
+    # (glibc, probed: `0.0 / 0.0` is `-nan` on x86-64), and the IEEE theory
+    # has one NaN with no sign: the text is a fresh choice of the two, so a
+    # refutation holds for every NaN and a hit is replayed natively.
+    queueDegrade(feUnsupportedOpHavoc,
+      "a NaN formatted by C's `snprintf`: `nan` or `-nan` by its sign bit, " &
+      "which the IEEE theory does not hold; a fresh choice, a candidate is " &
+      "replayed (feUnsupportedOpHavoc)")
+    let neg = mkBoolVar(freshDegradeName("__fmtNanSign"))
+    return SymVal(kind: svString, strBuf: sbOwned,
+                  str: ite(neg, mkString("-nan"), mkString("nan")))
   if strOp.startsWith("$fgen:"):
     # RFC-0016 W-41i. `{x:g}` of a finite nonzero float, unsigned: C's
     # `%#.<P>g` (`$fgen:<P>:0:<L>`, a precision given) or `%g`
@@ -1055,6 +1067,9 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     let pP = parseInt(f[1])
     let strip = f[2] == "1"
     let letter = f[3]
+    # RFC-0016 W-36f: `:<ord>` names `formatFloat`'s `decimalSep` (`.` when
+    # absent), the byte C's one `.` is replaced by
+    let point = if f.len > 4: $chr(parseInt(f[4])) else: "."
     let (n, x, carried) = fmtSciRound(operand, pP - 1)
     let b64 = proc (v: int): Z3BitVec[64] = mkBitVec[64](uint64(v))
     let render = proc (v: Z3BitVec[64]): Z3String =
@@ -1108,7 +1123,7 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
                     render(ax))))
     let frac = ite(hasPt and (dd != b64(0)), concat(zeros, render(rr)),
                    mkString(""))
-    let body = concat(concat(render(q), ite(hasPt, mkString("."), mkString(""))),
+    let body = concat(concat(render(q), ite(hasPt, mkString(point), mkString(""))),
                       concat(frac, tail))
     return SymVal(kind: svString, str: body, strBuf: sbOwned)
   if strOp.startsWith("$mag:"):

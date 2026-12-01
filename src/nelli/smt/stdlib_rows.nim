@@ -220,6 +220,14 @@ const explicitRows: seq[StdlibRow] = @[
     "`while s < n` / `while m >= 0` loops: exact where the length is " &
     "concrete, so the loops close; a symbolic length meets the loop unwind " &
     "bound (`algorithm.sort/symbolicLength`)", ovf),
+  # RFC-0016 W-36f: `isSorted` had no row (`feUnadmitted`).
+  walked("algorithm.isSorted",
+    "algorithm.nim:507: `result = true`, then `cmp(a[i], a[i+1]) * order > " &
+    "0` over the adjacent pairs, `return false` at the first: exact where " &
+    "the length is concrete (the loop unrolls, a string comparator read by " &
+    "its sign, W-36e); a symbolic length meets the loop unwind bound; the " &
+    "`isSorted(a, order)` overload (algorithm.nim:534) passes `system.cmp[T]`",
+    ovf),
   walked("algorithm.*",
     "algorithm.nim:55: `x * order` is `(x xor y) - y` with `y = ord(order) - " &
     "1`, the sign flip of a comparator's result: `-low(int)` overflows", ovf),
@@ -235,17 +243,19 @@ const explicitRows: seq[StdlibRow] = @[
     "strutils.nim:1409: `newString(count)`, the slice assignment `result[0 " &
     ".. s.len - 1] = s` (modelled, `parseStrSliceAssign`) and `result[i] = " &
     "padding` for the rest", ovf),
-  (key: "strutils.formatFloat", row: refused[StdlibSite, StdlibBody](
-    some(feOpaqueCallUnmodelled),
-    "strutils.nim:2582: `formatBiggestFloat`, which formats with the C " &
-    "library's `snprintf` (`%.*f`, `%.*e`, `%.*g`) into a buffer: a foreign " &
-    "call whose output is the C library's, not modelled (`$` of a float " &
-    "is: `system.$/float`)")),
-  (key: "strutils.formatBiggestFloat", row: refused[StdlibSite, StdlibBody](
-    some(feOpaqueCallUnmodelled),
-    "strutils.nim:2506: formats with the C library's `snprintf` (`%.*f`, " &
-    "`%.*e`, `%.*g`) into a buffer: a foreign call whose output is the C " &
-    "library's, not modelled")),
+  # RFC-0016 W-36f: lowered by name (`parseFormatFloatCall`), exact in the
+  # window of `strutils.formatFloat/window`.
+  loweredByName("strutils.formatFloat",
+    "strutils.nim:2582: `formatBiggestFloat(f, format, precision, " &
+    "decimalSep)`; lowered by name as that routine is"),
+  loweredByName("strutils.formatBiggestFloat",
+    "strutils.nim:2506: C's `snprintf` with `%#.*g`, `%#.*f`, `%#.*e` " &
+    "(`ffDefault`, `ffDecimal`, `ffScientific`) at a precision of 0 or " &
+    "more, `%g`, `%f`, `%e` at -1, then each `.` replaced by `decimalSep`: " &
+    "the digits are the exact binary value rounded half to even (W-41h/" &
+    "W-41i's `fmtScaledRound` and `fmtSciRound`, glibc's `1.e+03` carry " &
+    "kept), a NaN `nan` or `-nan` by its sign bit (a fresh choice, " &
+    "replayed); exact inside `strutils.formatFloat/window`"),
 
   # PRC-GEN (PRC-42). `std/options.Option` for a value type is the object
   # `(val: T, has: bool)`; its routines are walked by their bodies. The ledger
@@ -410,7 +420,7 @@ const explicitRows: seq[StdlibRow] = @[
   neverFacet("strformat.formatValue/specifier",
     "a format specifier the `fmt`/`&` lowering does not read: a width above " &
     "64 (the pad is a prefix of a literal that wide), a float of a " &
-    "precision 13 to 32, a float of type `f`/`F` of a magnitude of 2^k or " &
+    "precision 17 to 32, a float of type `f`/`F` of a magnitude of 2^k or " &
     "more (`k = 62 - bits(10^p)`: the scaled digits are one unsigned 64-bit " &
     "value), a nonzero float of type `e`/`E`, `g`/`G` or none below 2^-100 " &
     "or from 2^63 in magnitude, or any value that is not an integer, a " &
@@ -455,6 +465,15 @@ const explicitRows: seq[StdlibRow] = @[
     "sequence theory cannot state without a multiset; `algorithm.sort` and " &
     "`sorted` are walked by body, exact at a concrete length, and a " &
     "symbolic length declines at the walker's loop unwind (`maxLoopUnwind`)",
+    nrTheory),
+  neverFacet("strutils.formatFloat/window",
+    "`formatFloat`/`formatBiggestFloat` outside the window their digits are " &
+    "computed in (RFC-0016 W-36f): a nonzero value below 2^-100 or from " &
+    "2^63 in magnitude at `ffDefault` or `ffScientific`, one of 2^k or " &
+    "more at `ffDecimal` (`k = 62 - bits(10^p)`: the scaled digits are one " &
+    "unsigned 64-bit value), a precision 17 to 32, and a format, precision " &
+    "or `decimalSep` that is not a literal; the C library's float-to-" &
+    "decimal conversion has no closed form in the FP theory past them",
     nrTheory),
   neverFacet("typedthreads.createThread/concurrency",
     "concurrency inside the SUT: a second thread's interleaving is not a " &
@@ -624,10 +643,13 @@ func floatCallKey*(op: string; nargs: int): string =
   elif op in ["frexpFrac", "frexpExp"]: "math.frexp"
   else: "math." & op
 
-const fmtFloatPrecCap* = 12
+const fmtFloatPrecCap* = 16
   ## RFC-0016 W-41h. The widest precision `{x:.<p>f}` is modelled at: the
-  ## scaled significand `m * 10^p` is below `2^(53 + 40)` (`10^12 < 2^40`),
-  ## inside the 96-bit working width of `fmtScaledRound`.
+  ## scaled significand `m * 10^p` is below `2^(53 + 54)` (`10^16 < 2^54`),
+  ## inside the 128-bit working width of `fmtScaledRound` (96 bits up to a
+  ## precision of 12). RFC-0016 W-36f raised it from 12 to 16, the default
+  ## precision of `formatFloat`: `%#.16g` rounds to 16 significant digits,
+  ## `N < 10^17`, still one unsigned 64-bit value.
 
 func fmtPow10*(p: int): uint64 =
   ## `10^p`, `p <= 19`.

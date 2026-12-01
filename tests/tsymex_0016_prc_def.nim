@@ -145,7 +145,8 @@ suite "PRC-DEF: formals typed by a default":
 
 suite "PRC-DEF: the named stdlib calls (W-36b, PRC-STDROWS)":
   # Each declined for a reason that was not the formal (`feUnadmitted`, no
-  # stdlib-axis row). PRC-STDROWS gives them rows: exact, but `formatFloat`.
+  # stdlib-axis row). PRC-STDROWS gives them rows: exact, and `formatFloat`
+  # since W-36f.
   let dom = sampled([0, 1, 2])
   test "strutils.align":
     let c = cellKey(axStdlibBody, "strutils.align")
@@ -154,10 +155,10 @@ suite "PRC-DEF: the named stdlib calls (W-36b, PRC-STDROWS)":
   test "strutils.alignLeft":
     let c = cellKey(axStdlibBody, "strutils.alignLeft")
     check pinExact(sAlignLeft, c, domain = dom).status == sxSat
-  test "strutils.formatFloat declines at the C library's snprintf":
+  test "strutils.formatFloat (W-36f: lowered by name, exact)":
     let c = cellKey(axStdlibBody, "strutils.formatFloat")
-    pinDecline(sFormatFloat, c, feOpaqueCallUnmodelled, needle = render(c))
-    pinDecline(sFormatFloatDef, c, feOpaqueCallUnmodelled, needle = render(c))
+    check pinExact(sFormatFloat, c, domain = dom).status == sxSat
+    check pinExact(sFormatFloatDef, c, domain = dom).status == sxSat
   test "parseutils.parseHex":
     let c = cellKey(axStdlibBody, "parseutils.parseHex")
     check pinExact(sParseHex, c, domain = dom).status == sxSat

@@ -467,7 +467,11 @@ suite "RFC-0005 S6a (d) -- structural: the audited emission sites":
                    # found), as for ckFrontier. The next test pins that it is a
                    # `halted` site.
                    (beBudgetExhaustedPrune, 2),
-                   (beBudgetExhaustedUnmodelled, 3),   # maxCallDepth + 2 vcs
+                   # maxCallDepth + the variant-ctor field-allocation budget.
+                   # RFC-0016 HRV-07c (walker 659) removed the third site, the
+                   # variant-ctor fork-count budget: a constructor past that
+                   # budget is now one merged value, exact, so no degrade.
+                   (beBudgetExhaustedUnmodelled, 2),
                    # budget guard + no-walk guard (both `closureDegrade`
                    # since RFC-0005 S7; the no-walk guard was a hand-written
                    # sink add before) + S1 probe

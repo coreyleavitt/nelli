@@ -2406,7 +2406,8 @@ proc walkVariantConstructSymArm(stmt: IRStmt, paths: seq[Path],
   let vcsFieldAllocs = satMul64(int64(vcsForks), vcsArmFieldCost)
   let vcsFieldBudget = w.settings.budget.maxVariantConstructorFieldAllocs
   if vcsFieldBudget > 0 and vcsFieldAllocs > int64(vcsFieldBudget):
-    # RFC-0005 S6a: same substitution as the fork-count budget above.
+    # RFC-0005 S6a: `beBudgetExhaustedUnmodelled` (`dcSubstituted`). The
+    # fork-count budget that once sat above was removed by RFC-0016 HRV-07c.
     let d = w.degrade(beBudgetExhaustedUnmodelled,
       stmt.vcsLoc & ": variant constructor field-allocation budget " &
            "exhausted (maxVariantConstructorFieldAllocs=" &

@@ -2135,6 +2135,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv79e_closure",
             "tsymex_0016_hrv79f_closure",
             "tsymex_0016_hrv79g_closure",
+            "tsymex_0016_hrv79h_closure",
             "tsymex_0016_prc52g_capvar",
             "tsymex_0016_hrv07_values",
             "tsymex_0016_hrv07b_procarr",

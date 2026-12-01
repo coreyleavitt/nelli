@@ -1840,7 +1840,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79g (654->655, renumbered from 677 at landing): a closure callee's `var` formal and its own capture share one env cell; a proc-typed call actual of a closure call is bound to a temporary. Key bytes change for closure calls of those shapes.
     ## RFC-0016 W-41i (655->656, renumbered from 679 at landing): `fmt` of a float with type `e` / `E`, `g` / `G` or a bare width is exact in a magnitude window (`fmtSciRound`); key bytes change only for a `fmt` of a float with such a specifier.
     ## RFC-0016 HRV-81f (656->657, renumbered from 680 at landing): a `HashSet` of a borrowed-`==`/`hash` scalar distinct or of a nested record is backed; key bytes change for such a set.
-    check symexWalkerVersion == "657"
+    ## RFC-0016 HRV-79h (657->658, renumbered from 681 at landing): a closure's write to an env cell reaches the calling frame's names of the cell; a store of a captured local wins over its right-hand side's cell write; a proc-typed call actual beside a `var` formal is bound to a temporary. Key bytes change for closure calls of those shapes.
+    check symexWalkerVersion == "658"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

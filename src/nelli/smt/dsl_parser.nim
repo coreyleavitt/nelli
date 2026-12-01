@@ -15450,6 +15450,15 @@ proc closureCallIR(n0, calleeSym: NimNode; calleeName: string;
         declines.add declineHere("`var` argument `" & n[i].repr &
           "` is not a location the walk can write back to")
       argIRs.add parseExpr(n[i], preamble, ctx)
+      # RFC-0016 HRV-79h: a proc value a by-value argument's call returns
+      # is bound to a temporary at the end of its own statements, as on
+      # the by-value branch (`parseOrderedArgs`' `bindProcCalls`): a guarded
+      # choice settles there, and `orderOperands` below places it where Nim
+      # evaluates the argument.
+      if not isVarFormal(k) and procCallActual(n[i]) and argTys[^1] != nil:
+        let tmp = freshSynth(ctx, "cloArg")
+        preamble.add mkLet(tmp, argTys[^1], argIRs[^1])
+        argIRs[^1] = mkVar(tmp)
       byValueLoc(n[i], k, preamble, ctx, locs)   ## RFC-0005 S8bu
       byValueTouch(n[i], touch)                  ## RFC-0005 batch 9
       # RFC-0005 S8cq: beside a `var` or `addr` actual the body writes through a

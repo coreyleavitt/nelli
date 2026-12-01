@@ -4943,6 +4943,32 @@ proc binopForInfix(op: string): IRBinop =
   else:
     error("symex: unsupported infix operator `" & op & "`")
 
+const modelledInfixOps = ["+", "-", "*", "div", "/", "mod", "==", "!=",
+                          "<", "<=", ">", ">=", "and", "or", "xor",
+                          "shl", "shr"]
+  ## The spellings `binopForInfix` maps: every call site checks one of these
+  ## first (`infixOpModelled`), so its `error()` arm is an internal invariant
+  ## (RFC-0016 W-27).
+
+proc infixOpModelled(op: string): bool = op in modelledInfixOps
+
+proc declineUnmodelledOp(n: NimNode; what: string; preamble: var seq[IRStmt];
+                         ctx: ParseCtx): IRExpr =
+  ## RFC-0016 W-27: an infix or prefix operator (`what`) the DSL does not
+  ## model is a classified `feUnsupportedOp` decline at the site and a typed
+  ## zero dummy, never a macro-time `error()` (a SUT shape: a `{.borrow.}` of
+  ## the unsigned `+%`/`<%` on a `distinct int`, or a prefix `..` slice value,
+  ## reached it and failed the user's whole build).
+  let dummyTy = classifyType(n).ty
+  preamble.add ctx.declineAtSite(
+    feUnsupportedOp,
+    "unsupported " & what & " operator `" & n[0].strVal & "` in `" &
+           n.repr & "` — degraded to sxUnknown (feUnsupportedOp)",
+    "unsupported " & what & " operator `" &
+                               n[0].strVal & "` (feUnsupportedOp)")
+  let dummy = zeroValueForType(dummyTy)
+  if dummy != nil: dummy else: mkIntLit(0)
+
 proc hasSymexPragma(calleeSym: NimNode, pragmaName: string): bool =
   ## True when `calleeSym`'s routine impl carries a pragma spelled
   ## `pragmaName`. Matched purely BY NAME — which module DECLARED the pragma
@@ -19057,6 +19083,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       if n[0].kind == nnkSym:
         let bi = borrowInfoFor(n[0])
         if bi.isBorrow:
+          # RFC-0016 W-27: a borrow of an operator `binopForInfix` does not
+          # map (`+%`, `<%`) declines at the site, as the unborrowed one does.
+          if not infixOpModelled(n[0].strVal):
+            return declineUnmodelledOp(n, "infix", preamble, ctx)
           let bop = binopForInfix(n[0].strVal)
           let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)  ## A2a chokepoint (borrow intercept); RFC-0005 S8ax order
           let bw = mkBorrowOp(bop, l, r, bi.returnsDistinct, bi.distinctTy)
@@ -19113,18 +19143,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         of "+%", "-%", "*%", "/%", "%%", "<%", "<=%":
           return parseUnsignedOp(n, n[1], n[2], uop, preamble, ctx)
         else: discard
-    if n[0].strVal notin ["+", "-", "*", "div", "/", "mod", "==", "!=",
-                          "<", "<=", ">", ">=", "and", "or", "xor",
-                          "shl", "shr"]:
-      let dummyTy = classifyType(n).ty
-      preamble.add ctx.declineAtSite(
-        feUnsupportedOp,
-        "unsupported infix operator `" & n[0].strVal & "` in `" &
-               n.repr & "` — degraded to sxUnknown (feUnsupportedOp)",
-        "unsupported infix operator `" &
-                                   n[0].strVal & "` (feUnsupportedOp)")
-      let dummy = zeroValueForType(dummyTy)
-      return (if dummy != nil: dummy else: mkIntLit(0))
+    if not infixOpModelled(n[0].strVal):
+      return declineUnmodelledOp(n, "infix", preamble, ctx)
     let op = binopForInfix(n[0].strVal)
     # Phase 16 D1c: model `and`/`or` short-circuit evaluation.
     # The LHS is always evaluated (hoisted into the outer preamble as usual).
@@ -19297,7 +19317,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                    else: classifyType(n[1][0]).ty
       mkSeqLit(elems, elemTy)
     else:
-      error("symex: unsupported prefix operator `" & op & "`", n)
+      # RFC-0016 W-27: any other prefix (`..k`, an HSlice value) declines at
+      # the site; it was a macro-time `error()` that failed the user's build.
+      declineUnmodelledOp(n, "prefix", preamble, ctx)
   of nnkBracket:
     # Static array literal `[a, b, c]`. The element type comes from
     # the first element; uniform homogeneity is enforced by Nim.

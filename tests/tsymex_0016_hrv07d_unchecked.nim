@@ -27,10 +27,25 @@ proc u2(k, j: K) =
   var v = M3(k: k, j: j)
   if k == kB and v.b == 0: symexTarget("hit")
 
+import nelli/smt/errorkind
+proc u2d(k, j: K) =
+  var v = M3(k: k, j: j)
+  if k == kB and v.b != 0: symexTarget("hit")
+
 suite "HRV-07d: an unchecked out-of-arm read of a merged multi-case value":
-  test "measure":
-    let r1 = pinFind(u1, tLabel("hit"))
-    echo "U1 ", r1.status, " ", r1.errors.mapIt($it.kind)
-    let r2 = pinFind(u2, tLabel("hit"))
-    echo "U2 ", r2.status, " ", r2.errors.mapIt($it.kind)
+  test "walker version floor":
     check parseInt(symexWalkerVersion) >= 690
+
+  test "the out-of-arm read declines, the in-arm read is exact":
+    # Measured (not a new decline): the merged value carries no byte image,
+    # so c has no value for the read (`fieldChecksOffLayout`,
+    # `feUnsupportedOp`, path-local); cpp reads an inactive union member,
+    # which is undefined (`ubInactiveVariantField`).
+    let r1 = pinFind(u1, tLabel("hit"))
+    check r1.status == sxUnknown
+    when defined(cpp):
+      check r1.errors.anyIt(it.kind == ubInactiveVariantField)
+    else:
+      check r1.errors.anyIt(it.kind == feUnsupportedOp)
+    check pinFind(u2, tLabel("hit")).status == sxSat
+    check pinFind(u2d, tLabel("hit")).status == sxUnsat

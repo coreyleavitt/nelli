@@ -1418,6 +1418,14 @@ var shrinkRecs {.threadvar.}: seq[SymVal]
   ## element store lowers its value. Only such a value is the captured
   ## buffer shrunk in place: `var t = s; t.setLen(1); s = t` has the same
   ## value but natively `t` is a copy, so `s` is another buffer.
+var shiftRecs {.threadvar.}: seq[tuple[res, src: SymVal]]
+  ## RFC-0016 HRV-79k. The seqs an order-keeping `delete(s, i)` of a
+  ## CAPTURED name left, with the value each was taken from. The elements
+  ## after `i` move down one inside the same buffer (`movingCopy`, then
+  ## `setLen(len - 1)`), so the result is the entry buffer shrunk; but its
+  ## arrays are a `lambda` over the source's, not `store`s over them, which
+  ## `seqInPlaceOver` cannot see. Cleared by a plain assignment to a
+  ## captured name, as `shrinkRecs`.
 var pendingShrink {.threadvar.}: seq[SymVal]
   ## RFC-0016 HRV-79j. `setLen` lowers to `old := x; new := setLen(old, n);
   ## x := new`: the seq `setLen` just made, until the write-back (the next
@@ -1463,7 +1471,8 @@ proc seqInPlaceOver(after, before: SymVal): bool =
   true
 
 proc classifyCapture(before, after: SymVal; mark: int;
-                     hi: int = high(int)): CaptureMode =
+                     hi: int = high(int);
+                     sh: int = high(int)): CaptureMode =
   ## RFC-0016 HRV-79i/79j. How `after` derives from `before`: in place
   ## (`seqInPlaceOver`, directly or through a recorded write-back or
   ## shrinking `setLen` since `mark`), or a recorded write-back none of
@@ -1478,6 +1487,18 @@ proc classifyCapture(before, after: SymVal; mark: int;
          seqInPlaceOver(r, before): return cmShrunk
     replacedLens = @[after.seqLen]   # [placeholder-audited]
     return cmReplaced
+  # RFC-0016 HRV-79k: an order-keeping `delete` of the captured name, then
+  # (the buffer kept, `after` the shifted arrays), from a source that is
+  # itself the entry buffer.
+  var j = min(sh, shiftRecs.len) - 1
+  while j >= 0:
+    let r = shiftRecs[j]
+    # Only the shift's own result: a store or a shrink on it is not reached
+    # (HRV-79l).
+    if sameSymVal(after, r.res):
+      let m = classifyCapture(before, r.src, mark, hi, j)
+      if m in {cmElems, cmShrunk}: return cmShrunk
+    dec j
   var i = min(hi, elemOnlyWrites.len) - 1
   while i >= mark:
     let e = elemOnlyWrites[i]
@@ -1620,6 +1641,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
       if elemOnlyArmDepth == 0:
         elemOnlyWrites.setLen(0)   # RFC-0016 HRV-79i
         shrinkRecs.setLen(0)
+        shiftRecs.setLen(0)
         capAssigned = false
       let wMark = elemOnlyWrites.len
       inc elemOnlyArmDepth
@@ -4260,13 +4282,21 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
             pendTaken = true
           elif not capAssigned and stmt.avalue.kind == iekSeqDel and
                stmt.avalue.delSeq.kind == iekVar and
-               stmt.avalue.delSeq.vname == stmt.aname:
-            # `s.delete(i)` / `s.del(i)`: `s = del(s, i)`, in place.
-            pend = @[av]
-            pendTaken = true
+               stmt.avalue.delSeq.vname == stmt.aname and
+               (not stmt.avalue.delShift or p.env.hasKey(stmt.aname)):
+            # `s.delete(i)` / `s.del(i)`: `s = del(s, i)`, in place. `del`
+            # (swap with the last) stores over the source's arrays: a
+            # shrink. `delete` (order-keeping) shifts them through a
+            # lambda: a shift record, with the value it shifted.
+            if stmt.avalue.delShift:
+              shiftRecs.add (res: av, src: p.env[stmt.aname])   # RFC-0016 HRV-79k
+            else:
+              pend = @[av]
+              pendTaken = true
           else:
             capAssigned = true
             shrinkRecs.setLen(0)
+            shiftRecs.setLen(0)
     if pendTaken and not capAssigned: shrinkRecs.add pend[0]
     exact(out2)
   of isWhile:
@@ -13231,6 +13261,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     pendingClosureChoices, closureChoiceSerial, closureDescentSerial,
     hofArmCollect, hofArms, hofArmsFailed, hofRetMinted,   # RFC-0016 HRV-09f
     elemOnlyWrites, elemOnlyArmDepth,   # RFC-0016 HRV-79i
-    replacedLens, shrinkRecs, pendingShrink, capAssigned)   # RFC-0016 HRV-79j
+    replacedLens, shrinkRecs, pendingShrink, capAssigned,   # RFC-0016 HRV-79j
+    shiftRecs)   # RFC-0016 HRV-79k
 
 registerThreadStateRelease(releaseThreadState)

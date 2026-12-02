@@ -284,11 +284,8 @@ suite "HRV-79j: a closure that shrinks the seq beside an element store":
     sat(j5); unsat(j5d); sat(j5b); unsat(j5bd)
   test "the entry length decides the bounds check":
     sat(j6); unsat(j6d)
-  test "delete (the shifted arrays are not stores over the entry's): declined, HRV-79k":
-    # classified as a replacement (the shifted arrays), so the store at the
-    # old last index is past the new length.
-    pinDecline(j10, declKey, ceCaptureByRefUnmodelled,
-               needle = "past the new length")
+  test "delete (the shifted arrays are recorded as a shrink, HRV-79k)":
+    sat(j10); unsat(j10d)
   test "a shrink alone, then an element read (a lambda view hung it)":
     sat(k2); unsat(k2d)
 

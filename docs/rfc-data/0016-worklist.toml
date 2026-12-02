@@ -3616,13 +3616,24 @@ pins = ["tsymex_0016_hrv79i_elemstore", "tsymex_0016_hrv79j_elemshrink"]
 id = "HRV-79k"
 table = "5.9"
 title = "An element store beside a closure that calls `delete` on the captured seq at an index of the old last slot still declines"
-state = "open"
-note = "HRV-79j left `s.delete(i)` as a replacement: the order-keeping shift builds arrays that are not `store`s over the entry's, so `seqInPlaceOver` fails and the store at an index at or past the new length (`s[3] = g()` after `delete(0)` on a 4-seq) declines `past the new length`, a sound decline. To make it exact, record the `iekSeqDel` shift as an in-place shrink (the write-back path already records it in `shrinkRecs`, but `classifyCapture` needs `seqInPlaceOver` to accept the shifted arrays, e.g. by recording the result against the entry directly)."
+state = "closed"
+note = "closed at walker 701 (placeholder, renumbered at landing) on `wip/w5-h79k`. Native probe (c and cpp, in the handoff; every row identical but the copy shapes): `s[i] = g()` with a `delete(k)` in `g` stores into the retained buffer after the shift at every index the entry length admitted (the slot past the new length is unread, a regrow zeroes it). Exact: `delete` alone, twice in a row, `del` (swap, already a shrink) and a delete then an `add` back to the entry length (the HRV-79j replaced path, pinned). `delete` lowers to `s = delete(s, i)` whose arrays are a `lambda` over the source's, not `store`s over them, so `seqInPlaceOver` failed and the store at the old last index declined `past the new length`. `shiftRecs` records the shifted value with the value it shifted (only when the receiver is the captured name, cleared by a plain assignment to it as `shrinkRecs` is); `classifyCapture` takes a value that IS a recorded shift result, over a source that is itself the entry buffer, as the entry buffer shrunk. Declined by name: see HRV-79l. `tests/tsymex_0016_hrv79k_delete.nim`."
 home = "W5"
 source = "HRV-79j"
-evidence = "`tests/tsymex_0016_hrv79j_elemshrink.nim` `delete` test (pinDecline, c and cpp, eos labels h79j-f1c and h79j-f1p), measured at walker 695."
+evidence = "`tests/tsymex_0016_hrv79k_delete.nim` (sat and a refuting twin per shape), measured at walker 701; RED at base on cpp (eos h79k-red): m1, m4, m5, m6 and `tsymex_0016_hrv79j_elemshrink` j10 `sxUnknown`."
+pins = ["tsymex_0016_hrv79j_elemshrink", "tsymex_0016_hrv79k_delete"]
+
+[[row]]
+id = "HRV-79l"
+table = "5.9"
+title = "An element store beside a closure that shifts the captured seq with `delete` and then shrinks it, stores into it, or copies it still declines"
+state = "open"
+note = "HRV-79k's remainder, each sound declines (`ceCaptureByRefUnmodelled`). (1) `delete` then `setLen` down or `pop` (`m7`, `m8`): native c and cpp store into the retained buffer (probed, identical), the first acceptance (a shrink record over a shift record) hung the 900 s eos run (h79k-g1, cpp: killed after 'two deletes' passed; `m7` alone is `sxSat` locally, so the non-terminating query is `m7d`'s refutation or a later test, not isolated): the shrunk value is the shift's `lambda` arrays at a shorter length and the equality a closure write-back binds over them reads like HRV-79j's setLen view; accepting it needs the shrink to be a store-chain over a materialised copy or the refuting query bounded. (2) `delete` then the closure's own element store (`s[0] = 9`): native stores in the buffer (probed); the pin crashed the test binary at base (cpp, h79k-red, after 'delete, then pop', no message) and was not re-run with a fix: diagnose before accepting. (3) a copy shifted and assigned back (`var t = s; t.delete(0); s = t`): c keeps the store at every index inside the new length, cpp LOSES it at index 0 and c segfaults on `var t = s; s = t` after a delete at index 3 (a write outside the buffer); backend-divergent, stays declined. The same divergence may hold for HRV-79j's j11 shape (not re-probed). (4) a grow past the entry length is HRV-79i's `add` decline; a grow back TO the entry length after a delete is already exact (the replaced path of HRV-79j, native c and cpp identical: no reallocation, pin `m13`). The m9 crash persists with the fix (c, eos h79k-g2: `m9` is `sxUnknown`, then the test binary dies with no message in the `m9d` refutation), so it is a walker or solver crash on `delete` followed by an element store inside the closure, not caused by the shift record."
+home = "W5"
+source = "HRV-79k"
+evidence = "`tests/tsymex_0016_hrv79k_delete.nim` m7, m8, x1 to x4 decline pins; native probe rows in the handoff (eos h79k-pc, h79k-pp, h79k-pc2)."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
-pins = ["tsymex_0016_hrv79j_elemshrink"]
+pins = ["tsymex_0016_hrv79k_delete"]
 
 [[row]]
 id = "HRV-81"

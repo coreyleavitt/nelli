@@ -1852,7 +1852,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-86b (666->667, renumbered from 687 at landing): a bool step, a range-over-char succ / pred, an unsigned-range inc / dec and a literal ranged store are exact; key bytes change for those shapes.
     ## RFC-0016 W-19d (667->668, renumbered from 694 at landing): a program-wide assertions-off module makes a shared iterator instance's length assert unknown (decline, no key bytes).
     ## RFC-0016 HRV-79j (668->669, renumbered from 695 at landing): an element store beside a closure that shrinks or replaces the captured seq is exact (shrink in place, replacement no longer than the entry); growth declines by name; no key bytes change.
-    check symexWalkerVersion == "669"
+    ## RFC-0016 W-40f (669->670, renumbered from 696 at landing): a closure iterator value with a resumable body (locals as cells, each call resumes at the last yield; arguments rebound per call; impure bodies exact); key bytes change for every closure iterator value call.
+    check symexWalkerVersion == "670"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

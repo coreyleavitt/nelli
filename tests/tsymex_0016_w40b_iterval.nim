@@ -8,8 +8,9 @@
 ## of one iterator are independent. The model is a state (the yields handed
 ## out, `done`) and each call a replay of the iterator's expansion. An
 ## iterator passed to a proc and aliased are exact since W-40d (tsymex_0016_w40d_iterescape);
-## stored in a field, impure, or called with other arguments declines by name. Every verdict is pinned against the
-## compiled run.
+## stored in a field is exact since W-40e, called with other arguments since W-40f
+## (tsymex_0016_w40f_resumable); impure declines by name (W-40g). Every verdict is pinned
+## against the compiled run.
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -278,12 +279,12 @@ suite "W-40b: declined by name (W-40c; the pass and the alias are W-40d)":
     discard pinExact(pField, cv, domain = small)
   test "aliased (exact since W-40d)":
     discard pinExact(pAlias, cv, domain = small)
-  test "called with other arguments":
-    pinDecline(pOtherArgs, cv, feUnsupportedStmtKind, needle = "different arguments")
+  test "called with other arguments (exact since W-40f)":
+    discard pinExact(pOtherArgs, cv, domain = small)
   test "called with a local (exact since W-40e)":
     discard pinExact(pLocalArg, cv, domain = small)
-  test "an iterator that writes a global":
-    pinDecline(pImpure, cv, feUnsupportedStmtKind, needle = "gHits")
+  test "an iterator that writes a global (W-40f resumes it; the global read declines, W-40g)":
+    pinDecline(pImpure, cv, feGlobalRouteUnproved, needle = "gHits")
   test "an iterator with a finally":
     pinDecline(pFin, cv, feUnsupportedStmtKind, needle = "TryStmt")
   test "a var binding":

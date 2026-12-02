@@ -299,6 +299,9 @@ suite "HRV-07d: a symbolic-discriminator constructor naming an arm field":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 663
 
+  test "walker version floor: the nested-use scan is nestedRoutineScanBoundary (671)":
+    check parseInt(symexWalkerVersion) >= 671
+
   test "one tag narrowed by a case (was feUnsupportedExprKind)":
     sat(g1); unsat(g1d)
 

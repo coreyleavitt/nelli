@@ -24953,7 +24953,7 @@ proc collectSliceBoundParams(procDef: NimNode): HashSet[string] =
     of nnkInfix, nnkCall:
       e.len == 3 and e[0].kind == nnkSym and e[0].strVal in ["+", "-", "*"] and
         e.typeKind == ntyInt and arithOver(e[1]) and arithOver(e[2])
-    else: false
+    else: false  # k2: fail-closed: false: the `let` is not followed, its bound declines as before
   proc collectLets(n: NimNode) =
     if n.kind == nnkLetSection:
       for d in n:

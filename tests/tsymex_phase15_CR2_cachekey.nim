@@ -1860,7 +1860,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-41j (674->675, renumbered from 699 at landing): `fmt` of a float of type `f` is exact at every magnitude and a precision to 32.
     ## RFC-0016 W-36g (675->676, renumbered from 702 at landing): a sort comparator in a one-statement body is read by its sign; a slice bound that is a `let` over entry params is an Int. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-79k (676->677, renumbered from 701 at landing): an element store beside a closure that calls `delete` on the captured seq is exact.
-    check symexWalkerVersion == "677"
+    ## RFC-0016 PRC-NESTVAR-f (W-71f items 5, 7, 8; 677->705, placeholder): an out-of-arm write over an active nested discriminator is exact; a move taints no path that reads no unwritten byte; a minted Int constant enters the image as a stamped bit-vector; an out-of-arm write keeps the image.
+    check symexWalkerVersion == "705"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -179,10 +179,10 @@ suite "PRC-NESTVAR-e: the image of a nested case layout, writes and discriminato
       check pinExact(owP, objCell, domain = boundaryOf(Wd)).status == sxUnsat
       check pinExact(owPOk, objCell, domain = boundaryOf(Wd)).status == sxSat
 
-  test "an out-of-arm write over an active nested discriminator stays declined":
+  test "an out-of-arm write over an active nested discriminator is its bytes":
+    # W-71f item 5 (tsymex_0016_prc_nestvar_i): `j` is the written byte, 1
     when not defined(cpp):
-      let r = symexFind(owZ, tLabel("hit"), pinSettingsConst)
-      check not r.trusted
+      check pinFind(owZ, tLabel("hit")).status == sxSat
 
   test "a nested discriminator read outside its branch is its bytes":
     when defined(cpp):

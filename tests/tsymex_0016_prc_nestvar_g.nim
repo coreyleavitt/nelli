@@ -109,11 +109,14 @@ suite "PRC-NESTVAR-g: writes through a ref to a nested case":
     want(wOutP, sxSat)
     want(wOutPNot, sxUnsat)
     want(wOutKeep, sxSat)
-  test "a store over an active nested discriminator is not decided":
-    # the bytes of `z` are `j`'s: `j` is `jb` natively (the ordered remainder)
-    when not defined(cpp):
-      check pinFind(wDiscJb, tLabel("hit")).status != sxUnsat
-      check pinFind(wDiscJa, tLabel("hit")).status != sxSat
+  test "a store over an active nested discriminator is its bytes":
+    # the bytes of `z` are `j`'s: `j` is `jb` natively (W-71f item 5,
+    # tsymex_0016_prc_nestvar_i)
+    want(wDiscJb, sxSat)
+    want(wDiscJa, sxUnsat)
+    when defined(cpp):
+      # W-71g: no image; declined (it was sxUnsat, a wrong side)
+      pinDecline(wDiscJb, objCell, feUnsupportedOp, needle = "member tracking")
   test "a branch-changing discriminator write through a ref":
     want(axK, sxSat)
     want(axKNot, sxUnsat)

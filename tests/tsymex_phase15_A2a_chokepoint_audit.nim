@@ -88,6 +88,9 @@
 ## parse inside `mkShortCircuitWhile` (constraint 4) remains the other
 ## documented exclusion, unaffected by A2b.
 ##
+## HRV-86b addendum: the `bool` arm of `pred`/`succ` adds 2 pred/succ sites
+## (base, step) beside the int arm. New total: 17 across the same 9 families.
+##
 ## Behavior: hoisted and inline forms produce identical verdicts/witnesses
 ## (A1 corpus, unchanged); the canonical form changes for any program with a
 ## previously-compound atomized-family operand (A2a) or a previously-compound
@@ -126,12 +129,15 @@ const
     ("A2a chokepoint (general infix)", 2),
     ("A2a chokepoint (unary not)", 1),
     ("A2a chokepoint (unary minus)", 1),
-    ("A2a chokepoint (pred/succ)", 2),
+    ("A2a chokepoint (pred/succ)", 4),
+    # 4 = 2 (int arm) + 2 (bool arm, RFC-0016 HRV-86b f819a819). The bool
+    # arm is a genuine second pred/succ operand parse (base, step), routed
+    # through parseAtomicOperand like the int arm: a deliberate addition.
     ("A2a chokepoint (rune-compare)", 2),
     ("A2b chokepoint (bitwise and/or)", 2),
   ]
     ## The 9 atomized families and their exact expected per-family call-site
-    ## count (15 total) — see the header's site inventory. A count drift in
+    ## count (17 total) — see the header's site inventory. A count drift in
     ## EITHER direction (a site silently removed, or a family silently
     ## duplicated/split) fails loudly rather than passing on ">= 1".
 

@@ -292,6 +292,10 @@ suite "S8x: no let binds a value location of ctx.procScoped":
       let rhs = t[eq + 1 .. ^1].strip().split('#')[0].strip()
       if not rhs.startsWith("ctx.procScoped"): continue
       if rhs.endsWith(".len") or rhs.endsWith(".high"): continue
+      # `uncheckedAssign` is an `int` counter (PRC-53b, 2672cc49): a scalar is
+      # copied into a register in the VM, so `let keep = ...uncheckedAssign`
+      # cannot alias (S8x header: scalars are unaffected).
+      if rhs == "ctx.procScoped.uncheckedAssign": continue
       hits.add $lineNo & ": " & t
     check hits.len == 0
     if hits.len > 0: echo hits.join("\n")

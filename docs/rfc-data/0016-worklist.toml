@@ -3560,13 +3560,22 @@ pins = ["tsymex_0016_hrv79h_closure", "tsymex_0016_hrv79i_elemstore"]
 id = "HRV-79j"
 table = "5.9"
 title = "An element store whose value applies a closure that shrinks or replaces the captured seq (setLen, pop, whole assignment) still declines"
-state = "open"
-note = "IMPLEMENTED, NOT VERIFIED (walker 695, branch wip/w5-hrv79j): shrink (setLen down, pop, delete) stores into the retained buffer, a reassignment no longer than the entry stores into the new buffer inside its length; growth, a longer reassignment, a replaced seq stored past its length and a shrunk non-scalar seq decline by name. Native probe in the handoff entry (c and cpp, debug and release identical). `tests/tsymex_0016_hrv79j_elemshrink.nim` has never completed a run: close the row only after it is green on c and cpp. A shrinking setLen now keeps the old arrays (the lambda view made a later element read non-terminating)."
-home = "W5"
-source = "HRV-79i"
-evidence = "`tests/tsymex_0016_hrv79i_elemstore.nim` d1 to d4, measured at walker 692 (landed as 664) on c: a closure that changes the length or replaces the captured seq declines `ceCaptureByRefUnmodelled` (`changed the length of the captured seq`). Native probe (c and cpp, debug and release identical): shrink (`setLen(1)`, `setLen(0)`, pop) lets `s[1] = g()` store with no IndexDefect (the bounds check read the pre-call length) and leaves s at the shrunk length; a whole reassign lands the store in the new buffer; the bounds check never re-reads the length. Those are deterministic on both backends and could be modelled (a bounds check on the entry length, the store beyond the live length dropped or kept for a later regrow, which is unprobed). Growth past capacity is NOT: cpp loses the store (`s[0] == 1`), c keeps it (`s[0] == 5`), so it must stay declined by name."
+state = "closed"
+note = "closed at walker 695 on `wip/w5-hrv79j`. Native probe (c and cpp, debug and release identical, in the handoff): `s[i] = g()` checks the ENTRY length. Exact: a closure that shrinks the captured seq with its OWN `setLen` down, `pop` or `del` (recorded only when the write-back lands in the captured name, `shrinkRecs`; the store goes into the retained buffer at any index the entry length admitted, scalar elements only), and a reassignment to a seq no longer than the entry (the store lands in the new buffer; an index not provably inside every exit's length forks a declined survivor `past the new length`). SOUNDNESS: `var t = s; t.setLen(1); s = t` has the shrunk value but natively `t` is a copy, so `s` is another buffer: not recorded, classified as a replacement, a store past the new length declines (pinned d7, d8; the inside-index twin j11 exact). Any plain assignment to a captured name under the open store drops the records. A shrinking `setLen` keeps the old arrays (a closure write-back equated the whole lambda array and a later read never terminated). Declined by name (`ceCaptureByRefUnmodelled`): growth (c and cpp disagree), a longer reassignment, a symbolic-length `setLen`, a shrunk non-scalar seq, `delete` (its shifted arrays are not stores over the entry, so it is a replacement and the old last index declines; remainder HRV-79k). `tests/tsymex_0016_hrv79j_elemshrink.nim`."
 cells = ["errorkind:ceCaptureByRefUnmodelled"]
 pins = ["tsymex_0016_hrv79i_elemstore", "tsymex_0016_hrv79j_elemshrink"]
+
+[[row]]
+id = "HRV-79k"
+table = "5.9"
+title = "An element store beside a closure that calls `delete` on the captured seq at an index of the old last slot still declines"
+state = "open"
+note = "HRV-79j left `s.delete(i)` as a replacement: the order-keeping shift builds arrays that are not `store`s over the entry's, so `seqInPlaceOver` fails and the store at an index at or past the new length (`s[3] = g()` after `delete(0)` on a 4-seq) declines `past the new length`, a sound decline. To make it exact, record the `iekSeqDel` shift as an in-place shrink (the write-back path already records it in `shrinkRecs`, but `classifyCapture` needs `seqInPlaceOver` to accept the shifted arrays, e.g. by recording the result against the entry directly)."
+home = "W5"
+source = "HRV-79j"
+evidence = "`tests/tsymex_0016_hrv79j_elemshrink.nim` `delete` test (pinDecline, c and cpp, eos labels h79j-f1c and h79j-f1p), measured at walker 695."
+cells = ["errorkind:ceCaptureByRefUnmodelled"]
+pins = ["tsymex_0016_hrv79j_elemshrink"]
 
 [[row]]
 id = "HRV-81"

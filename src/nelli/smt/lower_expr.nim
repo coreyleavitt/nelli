@@ -5699,11 +5699,10 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # `int`s, almost always bit-vectors; they take the signed Int bridge,
     # which S8bu's inverse facts (`bvIntInverseFacts`) let Z3 decide and
     # the query bounds (`queryRLimit`, `queryTimeoutMs`) end either way.
-    # A slice's keep ADR-0027's decline.
-    let bridged = e.ssView and
-      loSV.kind in {svInt, svBV8, svBV16, svBV32, svBV64} and
-      hiSV.kind in {svInt, svBV8, svBV16, svBV32, svBV64}
-    if not bridged and (loSV.kind != svInt or hiSV.kind != svInt):
+    # RFC-0016 W-36h: a slice's bit-vector bound (a `var` local, a field, a
+    # call result) takes the same bridge (`isIntBridgeableBound`).
+    let bridged = isIntBridgeableBound(loSV) and isIntBridgeableBound(hiSV)
+    if not bridged:
       # Round-6 N37: was a raw `raise (ref SymexClassifiedDegradeError)` --
       # reached from inside nested `walkBlock` frames via the SAME two-hop
       # literal-seeded-local trick N36 section 1 demonstrated for
@@ -5725,8 +5724,8 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
              "(→ sxUnknown, Invariant 3)")
       var fresh: seq[Z3Bool]
       return allocateSym(tSeq(tInt()), freshDegradeName("__seqSliceBoundDegrade"), fresh)
-    let lo = if bridged: toZ3Int(loSV) else: loSV.zi
-    let hi = if bridged: toZ3Int(hiSV) else: hiSV.zi
+    let lo = toZ3Int(loSV)
+    let hi = toZ3Int(hiSV)
     # A real Nim slice raises IndexDefect outside `lo >= 0 ∧ hi < len ∧
     # lo <= hi + 1` (the last conjunct admits the empty slice). Deposit the
     # OOB predicate into the SND-4 sink — `drainStrIndexRaises` routes an

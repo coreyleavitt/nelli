@@ -117,14 +117,8 @@ proc sd2(a: int) =
     s[k .. k] = "xy"
     if s == "abxyd": symexTarget("hit")
 
-suite "W-36g: declines by name":
-  test "a var local and a call result as a slice bound":
-    # a run-tainting seUnsupportedStringOp (k9c census names the kind)
-    for f in [symexFind(sd1, tLabel("hit")), symexFind(sd2, tLabel("hit"))]:
-      check not f.trusted
-      check f.status == sxUnknown
-      var found = false
-      for e in f.errors:
-        if e.kind == seUnsupportedStringOp and taintsRun(e) and
-           "slice bound lowered" in e.msg: found = true
-      check found
+suite "W-36g: a var local and a call result as a slice bound":
+  test "exact since W-36h (each declined seUnsupportedStringOp until then)":
+    # a bit-vector bound is its signed Int view (W-36h, `isIntBridgeableBound`)
+    check pinFind(sd1, tLabel("hit")).status == sxSat
+    check pinFind(sd2, tLabel("hit")).status == sxSat

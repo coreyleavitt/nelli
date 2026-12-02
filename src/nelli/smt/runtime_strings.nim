@@ -1564,7 +1564,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # `last`; it is `high(s)`.
     let hiSV = if e.strArgs.len >= 3: lowerStrOperand(env, e.strArgs[2], intProto)
                else: SymVal(kind: svInt, zi: len(recv.str) - mkInt(1))
-    if loSV.kind != svInt or hiSV.kind != svInt:
+    if not isIntBridgeableBound(loSV) or not isIntBridgeableBound(hiSV):
       queueDegrade(seUnsupportedStringOp,
         "iekStrSubstr: slice bound lowered as " & plainEnglishSymValKind(loSV.kind) & "/" &
              plainEnglishSymValKind(hiSV.kind) & " — a bitvector-represented bound would bv2int-" &
@@ -1573,8 +1573,10 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
              "(→ sxUnknown, Invariant 3)")
       var fresh: seq[Z3Bool]
       return allocateSym(tString(), "__strSubstrBoundDegrade", fresh, false, @[])
-    let lo = loSV.zi
-    let hi = hiSV.zi
+    # RFC-0016 W-36h: a bound that is a bit-vector (a `var` local, a field,
+    # a call result) is its signed Int view (`isIntBridgeableBound`).
+    let lo = toZ3Int(loSV)
+    let hi = toZ3Int(hiSV)
     let lenS = strLenOf(recv.str)          # RFC-0016 INT-74
     if e.strOp == "substr":
       # RFC-0005 S8g: `substr` CLAMPS (system.nim: `first = max(first, 0)`,

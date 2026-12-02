@@ -964,6 +964,23 @@ proc toZ3Int*(sv: SymVal): Z3Int =
     raise newException(ValueError,  # [raise-audited: category-c: int-family-only reachability (every call site pre-guards to svInt/BV kinds)]
       "toZ3Int: not an int-typed SymVal — got " & $sv.kind)
 
+proc isIntBridgeableBound*(sv: SymVal): bool =
+  ## RFC-0016 W-36h. A slice bound `toZ3Int` reads as the very `int` value
+  ## Nim indexes with: an Int, a signed bit-vector of any width (its signed
+  ## view `sbv2int` is the two's-complement value), or an unsigned one
+  ## narrower than 64 bits (every value fits an `int`, so Nim's conversion
+  ## to `int` is the unsigned view). A `uint`/`uint64` bound is not: Nim's
+  ## conversion of one past `high(int)` raises, which no Int view says.
+  ## RFC-0005 S8bu's inverse facts (`bvIntInverseFacts`) and the query
+  ## bounds make the bridged query decide or end; a slice bound that is a
+  ## `var` local, a field or a call result is a bit-vector (ADR-0027 lifts
+  ## only entry params and `let` locals over them to Int) and declined.
+  case sv.kind
+  of svInt: true
+  of svBV8, svBV16, svBV32: true
+  of svBV64: sv.signed
+  else: false
+
 var intOfBV* {.threadvar.}: Table[uint, tuple[zi: Z3Int, bv: SymVal]]
   ## RFC-0005 S8ax. Each Int a bit-vector was converted to at a sort
   ## boundary (`toSvIntPreserving`), keyed by the Int term's address, with

@@ -17773,10 +17773,17 @@ proc rbHasYield(n: NimNode): bool =
     if rbHasYield(c): return true
   false
 
+proc rbUnlistedDecline(n: NimNode): string =
+  ## The reason a body with a `yield` under the statement `n`, a kind `rbStmt`
+  ## has no arm for, is not resumable (`iterValueOf` then replays it when it
+  ## is pure, else declines by name).
+  "a `yield` under a `" & $n.kind & "`"
+
 proc rbShape(n: NimNode): string =
   ## "" when every `yield` of the body `n` sits under statement lists,
   ## `while`s, `if`s and `block`s alone (the statements `rbStmt` resumes
   ## into); else the kind that holds one.
+  if not rbHasYield(n): return ""   # nothing to resume into
   case n.kind
   of nnkYieldStmt: ""
   of nnkStmtList, nnkStmtListExpr, nnkBlockStmt, nnkWhileStmt, nnkIfStmt,
@@ -17786,7 +17793,7 @@ proc rbShape(n: NimNode): string =
       if r.len > 0: return r
     ""
   else:
-    if rbHasYield(n): "a `yield` under a `" & $n.kind & "`" else: ""
+    rbUnlistedDecline(n)
 
 proc rbLocals(impl: NimNode; locals: var seq[IterLocal]): string =
   ## Every name a `var` or `let` of the iterator body declares, with its

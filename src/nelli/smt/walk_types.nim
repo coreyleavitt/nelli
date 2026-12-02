@@ -97,6 +97,14 @@ type
     ## element written by name): the array's term before and after it.
 
   Path* = ref object
+    nanReads*: seq[Z3Bool]
+      ## RFC-0016 SND-19. The `isNaN` facts of the NaN-sign reads this path
+      ## made (`LowerSinks.nanSignReads`), in order: each read is exact where
+      ## its fact is false and a fresh choice where it is true. Not a
+      ## constraint: a hit's model decides them (`trySolve`), an UNSAT needs
+      ## none. Inherited by every fork; a short-circuit join guards a side's
+      ## reads by its condition (`mergeJoinPaths`); a return merge unions the
+      ## two sides' (`forkPathMerged`).
     ptrStores*: seq[PtrStore]
       ## RFC-0005 S8bz. Every store through a pointer on this path, in order.
     pc*:        seq[Z3Bool]

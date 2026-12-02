@@ -130,7 +130,8 @@ template forkPathTaintPrimitive*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env
        loopIters: parent.loopIters,                      ## RFC-0005 S8y
        viewMarks: parent.viewMarks,                      ## RFC-0005 S8ca
        inPlaceSteps: parent.inPlaceSteps,                ## RFC-0005 S8ca
-       strOwn: parent.strOwn)                            ## RFC-0016 SND-STRLIT-D
+       strOwn: parent.strOwn,                            ## RFC-0016 SND-STRLIT-D
+       nanReads: parent.nanReads)                        ## RFC-0016 SND-19
 
 template forkPath*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env): Path =
   ## R3 hardening: the ONLY spelling ordinary fork sites use to derive a
@@ -187,6 +188,19 @@ template forkPathMerged*(callee: Path; pcExpr: seq[Z3Bool]; envExpr: Env;
                                         (caller.undefined -
                                          caller.undefinedViaOnly))
     merged.nilDeref = callee.nilDeref or caller.nilDeref
+    # RFC-0016 SND-19: the NaN-sign reads of both sides. A named callee's
+    # path is a fork of the caller's (its reads extend the caller's); a
+    # closure body's descent starts from a fresh root, so its reads join
+    # the caller's.
+    block:
+      var extends = callee.nanReads.len >= caller.nanReads.len
+      if extends:
+        for i in 0 ..< caller.nanReads.len:
+          if callee.nanReads[i].raw != caller.nanReads[i].raw:
+            extends = false
+            break
+      if not extends:
+        merged.nanReads = caller.nanReads & callee.nanReads
     # RFC-0005 S8y: a closure body's descent starts from a fresh root, so
     # the caller's loop depths are joined back in (the deeper of the two).
     for (loop, n) in caller.loopIters:

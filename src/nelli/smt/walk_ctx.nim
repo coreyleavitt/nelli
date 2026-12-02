@@ -815,7 +815,8 @@ func atLeastAsDeep*(p: Path; depth: openArray[tuple[loop: int, iters: int]]):
 
 proc solveTargetHit*(w: var WalkCtx; p: Path):
     tuple[status: SymexStatusKind, witness: RawWitness,
-          candidateErrs: seq[SymexErrorInfo], undefWhy: string] =
+          candidateErrs: seq[SymexErrorInfo], undefWhy: string,
+          hitTaint: Taint] =
   ## RFC-0005 S1c (§2.3). THE solve for a path that reached the search target
   ## -- `isTargetLabel`'s label hit and `routeRaise`'s SUT-boundary raise --
   ## run on EVERY such path, tainted or not. Before S1c both sites refused to
@@ -861,7 +862,6 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
   ## the pair loop's exit hits find models instead of running out, so the
   ## costly hits are SATs, and the budget-out bound alone no longer
   ## stopped a walk solving every deeper one.
-  let isCandidate = scSpurious in p.taint
   let exStart = extractionErrors.len
   let exLiveStart = w.sinks.extractionErrors.len
   var solveSettings = w.settings
@@ -878,14 +878,24 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
                   " loop iterations and ran out of its solver budget (or, " &
                   "RFC-0005 S8ag, found a model only after half of it), " &
                   "and this tainted path is at least as deep in each of " &
-                  "those loops")
+                  "those loops", hitTaint: p.taint)
   # RFC-0005 S8y: what the solve spent. RFC-0005 S8bp: every search it
   # runs is in a context of its own (`checkCapped`), so that is what
   # `ownContextUnits` grew by (S8y read the walk context's counter, and
   # S8bm added step 1's own context to it).
   let spentBefore = ownContextUnits
-  let (st, wit, why) = trySolve(w.z3, p, w.params, solveSettings, w.initialEnv)
+  let (st, wit, why, nanSign) = trySolve(w.z3, p, w.params, solveSettings,
+                                         w.initialEnv)
   let spent = ownContextUnits - spentBefore
+  # RFC-0016 SND-19. The hit's taint is the path's, plus the NaN-sign
+  # degrade when its witness reads the sign of a NaN and no witness that
+  # does not exists (`trySolve.nanSign`): then it is a candidate replayed
+  # natively, never a winner. The path itself stays as it was: a later hit
+  # on it may have an exact witness.
+  var hitTaint = p.taint
+  if nanSign:
+    hitTaint = hitTaint + w.degrade(feUnsupportedOpHavoc, nanSignMsg).path
+  let isCandidate = scSpurious in hitTaint
   symexTargetSolveStats.units += spent
   case classifyTargetSolve(st, spent, budgetOutFloor(solveSettings))
   of tscBudgetOut:
@@ -921,7 +931,8 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
     for i in exLiveStart ..< w.sinks.extractionErrors.len:
       if w.sinks.extractionErrors[i].kind == feExtractionFailed:
         w.hitExtraction.add w.sinks.extractionErrors[i]
-  (status: st, witness: wit, candidateErrs: errs, undefWhy: why)
+  (status: st, witness: wit, candidateErrs: errs, undefWhy: why,
+   hitTaint: hitTaint)
 
 proc admitSolvedHit*(w: var WalkCtx; r: RawResult) =
   ## RFC-0005 S1c (§2.3 "Candidate lifecycle"). Files a SOLVED finding by the

@@ -701,14 +701,14 @@ proc crashRaise*(p: Path, typeId: string, w: var WalkCtx) =
   if typeIdToDefectKind(typeId) in w.settings.defectExclusions:
     haltExcludedDefect(p, typeId, w)   ## RFC-0016 K7b (W-16)
     return
-  let (st, wit, candErrs, why) = solveTargetHit(w, p)
+  let (st, wit, candErrs, why, hitTaint) = solveTargetHit(w, p)
   case st
   of sxSat:
     let iv = InternalVerdict(kind: ivRaised, raisedTypeId: typeId,
                              raisedMsg: none(string), raisedWitness: wit,
                              raisedIsDefect: true)
     var r = toPublic(iv)
-    r.soundness.pathTaint = p.taint
+    r.soundness.pathTaint = hitTaint
     r.soundness.witnessUndefined = ubOrdinals(p.undefined)
     r.undefinedViaOnly = ubOrdinals(p.undefinedViaOnly)   # W3-z R7
     r.nilDerefOnPath = p.nilDeref
@@ -758,11 +758,12 @@ proc noteUbAtFork*(parentTaint: Taint; child: Path; newUb: set[UbKind]) =
     return
   let solveOn = if closureBodyCallerPc.len == 0: child
                 else: forkPath(child, closureBodyCallerPc & child.pc, child.env)
-  let (st, wit, candErrs, why) = solveTargetHit(wp[], solveOn)
+  let (st, wit, candErrs, why, hitTaint) = solveTargetHit(wp[], solveOn)
   case st
   of sxSat:
+    # RFC-0016 SND-19: plus the NaN-sign taint of the hit itself, if any.
     wp[].admitSolvedHit(RawResult(status: sxSat, witness: wit,
-      soundness: Soundness(pathTaint: parentTaint,
+      soundness: Soundness(pathTaint: parentTaint + (hitTaint - solveOn.taint),
                            witnessUndefined: ubOrdinals(child.undefined)),
       nilDerefOnPath: child.nilDeref, errors: candErrs))
   of sxUnknown:
@@ -805,12 +806,12 @@ proc haltUndefined*(p: Path, kind: UbKind, cond: Z3Bool, site: string,
     let atOp = forkPath(p, p.pc & @[cond], p.env)
     let solveOn = if closureBodyCallerPc.len == 0: atOp
                   else: forkPath(atOp, closureBodyCallerPc & atOp.pc, atOp.env)
-    let (st, wit, candErrs, why) = solveTargetHit(w, solveOn)
+    let (st, wit, candErrs, why, hitTaint) = solveTargetHit(w, solveOn)
     case st
     of sxSat:
       if isHit:
         w.admitSolvedHit(RawResult(status: sxSat, witness: wit,
-          soundness: Soundness(pathTaint: p.taint,
+          soundness: Soundness(pathTaint: hitTaint,
                                witnessUndefined: ubOrdinals(p.undefined + {kind})),
           nilDerefOnPath: p.nilDeref, errors: candErrs))
       else:
@@ -1219,6 +1220,20 @@ proc drainUninitReads*(p: Path, w: var WalkCtx): seq[Path] =
   alt.defectSurvivorPc.add anyRead
   result.add alt
 
+proc drainNanSignReads*(p: Path, w: var WalkCtx): seq[Path] =
+  ## RFC-0016 SND-19. Append the `isNaN` facts of the expression's NaN-sign
+  ## reads (the `nanSignReads` sink) to the continuation's `Path.nanReads`.
+  ## No fork and no query: the facts are not constraints, a hit's model
+  ## decides them (`trySolve`, `solveTargetHit`). A fork, so a sibling's list
+  ## is never aliased.
+  let conds = w.sinks.nanSignReads
+  w.sinks.nanSignReads = @[]
+  if conds.len == 0:
+    return @[p]
+  let q = forkPath(p, p.pc, p.env)
+  q.nanReads.add conds
+  @[q]
+
 proc drainArithTraps*(p: Path, w: var WalkCtx): seq[Path] =
   ## RFC-0005 S8i. Drain the arithmetic-trap sink (see the `arithTrapConds`
   ## threadvar): the continuation `p` gains each trap predicate's negation
@@ -1378,6 +1393,7 @@ proc drainScalarRaiseForks*(p: Path, w: var WalkCtx): seq[Path] =
   let rangeSnap = w.sinks.rangeDefectConds
   let trapSnap = w.sinks.arithTrapConds
   let uninitSnap = w.sinks.uninitReadConds
+  let nanSnap = w.sinks.nanSignReads   # RFC-0016 SND-19
   let regexSnap = w.sinks.regexRaiseMsgs
   let order = w.sinks.raiseOrder
   w.sinks.raiseOrder = @[]
@@ -1410,6 +1426,7 @@ proc drainScalarRaiseForks*(p: Path, w: var WalkCtx): seq[Path] =
   w.sinks.rangeDefectConds = @[]
   w.sinks.arithTrapConds = @[]
   w.sinks.uninitReadConds = @[]   # RFC-0005 S8bv
+  w.sinks.nanSignReads = @[]      # RFC-0016 SND-19
   w.sinks.regexRaiseMsgs = @[]
   var total: array[RaiseSinkKind, int]
   total[rskClosure] = closureSnap.len
@@ -1423,6 +1440,7 @@ proc drainScalarRaiseForks*(p: Path, w: var WalkCtx): seq[Path] =
   total[rskRange] = rangeSnap.len
   total[rskRegex] = regexSnap.len
   total[rskUninitRead] = uninitSnap.len
+  total[rskNanSign] = nanSnap.len
   total[rskClosureExit] = (if exitFactsPlaced: exitSnap.len else: 0)
   var used: array[RaiseSinkKind, int]
   var runs: seq[tuple[k: RaiseSinkKind, lo, hi: int]]
@@ -1494,6 +1512,8 @@ proc drainScalarRaiseForks*(p: Path, w: var WalkCtx): seq[Path] =
     of rskUninitRead:
       cur = stage(cur, uninitReadConds, uninitSnap, lo, hi,
                   drainUninitReads)
+    of rskNanSign:
+      cur = stage(cur, nanSignReads, nanSnap, lo, hi, drainNanSignReads)
   cur
 
 proc drainClosureExitHeap*(p: Path): Path =
@@ -3322,6 +3342,18 @@ proc mergeJoinPaths*(base: Path, cond: Z3Bool, armOut: seq[Path],
     for i in 1 ..< n: anyG = anyG or gs[i].get
     facts = some(anyG)
   let merged = forkPath(skip, pc, env)
+  # RFC-0016 SND-19: a NaN-sign read a side made is a read of the joined
+  # path under that side's condition. Guarded so a hit's model on the other
+  # side never reads it as a NaN read (precision only: the facts are decided
+  # from the model, never asserted).
+  merged.nanReads = base.nanReads
+  if skip.nanReads.len > base.nanReads.len:
+    for i in base.nanReads.len ..< skip.nanReads.len:
+      merged.nanReads.add((not cond) and skip.nanReads[i])
+  for a in armOut:
+    if a.nanReads.len > base.nanReads.len:
+      for i in base.nanReads.len ..< a.nanReads.len:
+        merged.nanReads.add(cond and a.nanReads[i])
   merged.heaps = joined
   joinHeapMeta(merged, armOut)
   for a in armOut: merged.heapDepth = max(merged.heapDepth, a.heapDepth)

@@ -306,8 +306,8 @@ const explicitRows: seq[StdlibRow] = @[
   (key: "tables.OrderedTable", row: modelled[StdlibSite, StdlibBody](StdlibBody(),
     {ssType},
     "`OrderedTable[K, V]` is the `Table` map (`itTable`, flavor " &
-    "`tfOrdered`); a local's insertion order is modelled (PRC-42h: iteration is " &
-    "exact; `$` and `==` are not); a " &
+    "`tfOrdered`); a local's insertion order is modelled (PRC-42h: iteration, " &
+    "`$` and `==` of int or string entries are exact); a " &
     "top-level parameter's witness is rendered (PRC-42d)",
     elsewhere = some(feUnsupportedParamType))),
   (key: "tables.CountTable", row: modelled[StdlibSite, StdlibBody](StdlibBody(),

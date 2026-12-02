@@ -15293,6 +15293,96 @@ proc parseCountTableDollar(n: NimNode; preamble: var seq[IRStmt];
     mkBranch(mkBinop(bGt, mkSeqLen(mkVar(snap)), mkIntLit(1)), many)])
   mkVar(res)
 
+proc orderedTableSimple(ty: IRType; forText: bool): bool =
+  ## RFC-0016 PRC-42h. An OrderedTable `$` / `==` models: an int or string
+  ## key and an int or string value (a char prints quoted, a float and an
+  ## aggregate through routines this walk does not carry).
+  proc ok(t: IRType): bool =
+    (t.kind == itInt and not t.isChar) or t.kind == itString or
+      (not forText and t.kind in {itBool})
+  ty.kind == itTable and ty.tabFlavor == tfOrdered and
+    ok(ty.tabKeyTy) and ok(ty.tabValTy)
+
+proc parseOrderedTableDollar(n: NimNode; preamble: var seq[IRStmt];
+                             ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42h. `$t` of an OrderedTable (`dollarImpl`): `{:}` when
+  ## empty, else `{k: v, k: v}` with the pairs in the table's own order,
+  ## which `mkTabKeysStmt` enumerates in stamp order for a local (exact) and
+  ## in a free, replay-gated order for an unknown-order table
+  ## (`feTableIterOrder`). `nil` unless an OrderedTable of int or string
+  ## keys and values.
+  if n.len != 2: return nil
+  let cls = classifyType(n[1])
+  if not orderedTableSimple(cls.ty, true): return nil
+  let tabTy = cls.ty
+  let tIR = liftIndexContainer(parseExpr(n[1], preamble, ctx), tabTy,
+                               preamble, ctx)
+  let (snap, ks, ln, iv) = countTableKeysOf(n, tIR, tabTy, preamble, ctx)
+  let res = freshSynth(ctx, "otstr")
+  preamble.add mkLet(res, tString(), mkStrLit("{:}"))
+  var inner: seq[IRStmt]
+  inner.add mkAssign(res, mkStrLit("{"))
+  var body: seq[IRStmt]
+  let kv = freshSynth(ctx, "otk")
+  body.add mkIndexStmt(kv, mkVar(ks), mkVar(iv), tabTy.tabKeyTy, siteLoc(n))
+  let vv = freshSynth(ctx, "otv")
+  body.add mkIndexStmt(vv, mkVar(snap), mkVar(kv), tabTy.tabValTy, siteLoc(n))
+  proc text(e: string; ty: IRType; into: var seq[IRStmt]): IRExpr =
+    if ty.kind == itString: mkVar(addQuotedText(n, mkVar(e), ty, false, into, ctx))
+    else: mkStrOp(iekIntToStr, "$", @[mkVar(e)])
+  let sep = freshSynth(ctx, "otsep")
+  body.add mkLet(sep, tString(), mkStrLit(""))
+  body.add mkIf(@[mkBranch(mkBinop(bGt, mkVar(iv), mkIntLit(0)),
+                           mkAssign(sep, mkStrLit(", ")))])
+  let kt = text(kv, tabTy.tabKeyTy, body)
+  let vt = text(vv, tabTy.tabValTy, body)
+  body.add mkAssign(res, strCat(@[mkVar(res), mkVar(sep), kt, mkStrLit(": "),
+                                  vt], body, ctx))
+  body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+  inner.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
+  inner.add mkAssign(res, strCat(@[mkVar(res), mkStrLit("}")], inner, ctx))
+  preamble.add mkIf(@[mkBranch(mkBinop(bGt, mkVar(ln), mkIntLit(0)),
+                               mkBlock(inner))])
+  mkVar(res)
+
+proc parseOrderedTableEq(n: NimNode; preamble: var seq[IRStmt];
+                         ctx: ParseCtx): IRExpr =
+  ## RFC-0016 PRC-42h. `s == t` of two OrderedTables: the same length, then
+  ## both orders walked in step, the keys and the values equal pairwise
+  ## (tables.nim `==`: insertion order is part of equality). `nil` unless
+  ## both are OrderedTables of int or string keys and values.
+  if n.len != 3: return nil
+  let lc = classifyType(n[1])
+  let rc = classifyType(n[2])
+  if not orderedTableSimple(lc.ty, false) or
+     not orderedTableSimple(rc.ty, false): return nil
+  let tabTy = lc.ty
+  let sIR = liftIndexContainer(parseExpr(n[1], preamble, ctx), tabTy,
+                               preamble, ctx)
+  let tIR = liftIndexContainer(parseExpr(n[2], preamble, ctx), tabTy,
+                               preamble, ctx)
+  let (snap, ks, ln, iv) = countTableKeysOf(n, sIR, tabTy, preamble, ctx)
+  let (tsnap, tks, tln, _) = countTableKeysOf(n, tIR, tabTy, preamble, ctx)
+  let res = freshSynth(ctx, "oteqr")
+  preamble.add mkLet(res, tBool(), mkBinop(bEq, mkVar(ln), mkVar(tln)))
+  var step: seq[IRStmt]
+  let ka = freshSynth(ctx, "otka")
+  step.add mkIndexStmt(ka, mkVar(ks), mkVar(iv), tabTy.tabKeyTy, siteLoc(n))
+  let kb = freshSynth(ctx, "otkb")
+  step.add mkIndexStmt(kb, mkVar(tks), mkVar(iv), tabTy.tabKeyTy, siteLoc(n))
+  let va = freshSynth(ctx, "otva")
+  step.add mkIndexStmt(va, mkVar(snap), mkVar(ka), tabTy.tabValTy, siteLoc(n))
+  let vb = freshSynth(ctx, "otvb")
+  step.add mkIndexStmt(vb, mkVar(tsnap), mkVar(kb), tabTy.tabValTy, siteLoc(n))
+  step.add mkIf(@[mkBranch(mkBinop(bOr, mkBinop(bNe, mkVar(ka), mkVar(kb)),
+                                   mkBinop(bNe, mkVar(va), mkVar(vb))),
+                           mkAssign(res, mkBoolLit(false)))])
+  var body: seq[IRStmt]
+  body.add mkIf(@[mkBranch(mkVar(res), mkBlock(step))])
+  body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+  preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
+  mkVar(res)
+
 proc varSymOperand(n: NimNode): NimNode =
   ## RFC-0016 PRC-05k. The symbol a `var` actual names: the argument with the
   ## compiler's `HiddenAddr` peeled, `nil` for anything but a bare symbol (a
@@ -19314,6 +19404,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
        isStdlibDecl(n[0]) and moduleStemOf(n[0]) == "tables":
       let ceIR = parseCountTableEq(n, preamble, ctx)   # RFC-0016 PRC-42f
       if ceIR != nil: return ceIR
+      let oeIR = parseOrderedTableEq(n, preamble, ctx)   # RFC-0016 PRC-42h
+      if oeIR != nil: return oeIR
     # RFC-0005 S8c: an operator whose head resolved to a USER routine (`+` on
     # a `distinct int`, `==` on an object, `<` with custom semantics, ...) is
     # a routine call, not the builtin `binopForInfix` models by the operator's
@@ -19717,6 +19809,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
        isStdlibDecl(n[0]) and moduleStemOf(n[0]) == "tables":
       let cdIR = parseCountTableDollar(n, preamble, ctx)   # RFC-0016 PRC-42f
       if cdIR != nil: return cdIR
+      let odIR = parseOrderedTableDollar(n, preamble, ctx)   # RFC-0016 PRC-42h
+      if odIR != nil: return odIR
     # RFC-0005 S8c: a user prefix operator (`-`/`not`/`$`/`@` on a user type)
     # is a routine call, not the builtin its spelling names.
     if isUserCallee(n[0]):

@@ -5,7 +5,7 @@
 ## is the location, a write through it is a write to the deque, and a length
 ## that changed by the end of an iteration is Nim's `assert`).
 ##
-## Re-verified at walker 617 and kept declined by name, each pinned
+## Re-verified at walker 617 and kept declined by name (PRC-42i), each pinned
 ## `sxUnknown` and never trusted (PRC-42h): CountTable `sort` (a sorted table's slots are rearranged and
 ## `hasKey` no longer finds a key), `Option[proc]`, a refuting verdict over a
 ## PARAMETER table walked by `==` (the key loop meets the unwind bound),

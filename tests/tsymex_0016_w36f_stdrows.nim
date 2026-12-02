@@ -301,8 +301,10 @@ suite "W-36f formatFloat: declines by name":
   test "a precision above 16":
     pinDecline(o4, winCell, feUnsupportedOp, needle = "a precision above 16")
   test "a precision or a format that is not a literal":
-    pinDecline(o5, winCell, feUnsupportedOp, needle = "not a literal")
-    pinDecline(o6, winCell, feUnsupportedOp, needle = "not a literal")
+    # W-36h: the case split over the variable's literal values is exact
+    # (both declined `not a literal` until then)
+    check pinFind(o5, tLabel("hit")).status == sxSat
+    check pinFind(o6, tLabel("hit")).status == sxSat
 
 # ---- algorithm.isSorted ------------------------------------------------------------
 # natively: `isSorted(@[1, 2, 2])` true, `isSorted(@[2, 1])` false,

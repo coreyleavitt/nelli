@@ -1862,7 +1862,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79k (676->677, renumbered from 701 at landing): an element store beside a closure that calls `delete` on the captured seq is exact.
     ## RFC-0016 HRV-81g (677->678, renumbered from 703 at landing): `toHashSet` of an array or a seq is the `incl` fold; a `distinct` set element over a non-scalar base is backed behind a base probe; walker semantics only.
     ## RFC-0016 HRV-79l (678->679, renumbered from 704 at landing): the element-store capture records are reset at every run start; a process death after a declined element store is a named `sxUnknown`. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "679"
+    ## RFC-0016 W-40h (679->709, placeholder): a closure iterator value held by an object that is copied, passed or aliased shares its state; a dominating reassignment is a fresh state; a captured value reaches its binder's state; an iterator declared in its binding routine and a computed `for` bound resume. Verdicts change; key bytes change for a nested routine capturing an iterator value and a resumable body with a computed bound.
+    check symexWalkerVersion == "709"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

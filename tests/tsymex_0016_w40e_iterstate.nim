@@ -5,9 +5,9 @@
 ## (`pinExact`: a witness replayed natively, or an `sxUnsat` run over the
 ## generated domain), each with a reachable and an unreachable twin. A value
 ## captured, an object that escapes and a recursive binder stay declined by
-## name (W-40f, W-40g); a call with other arguments is exact since W-40f
-## (`tsymex_0016_w40f_resumable`), and an impure iterator's global read
-## declines by the route proof (`feGlobalRouteUnproved`, W-40g).
+## name (W-40f, W-40h); a call with other arguments is exact since W-40f
+## (`tsymex_0016_w40f_resumable`), and an impure iterator's global read since
+## W-40g (the route proof routes a closure iterator type).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -374,8 +374,16 @@ proc recBinder(k: int, d: int): int =
 proc dRecursive(k: int) =
   if recBinder(k, 1) == 3 and k == 0: symexTarget("hit")
 proc dImpure(k: int) =
+  ## the caller seeds the global: a read of its entry value taints the path
+  gHits = 100
   let c = impure
-  if c() == 1 and k == 0: symexTarget("hit")
+  let a = c()
+  if a == 101 and gHits == 101 and k == 0: symexTarget("hit")
+proc dImpureNeg(k: int) =
+  gHits = 100
+  let c = impure
+  let a = c()
+  if a == 102 and k == 0: symexTarget("hit")
 
 suite "W-40e: declined by name (W-40f)":
   test "the object passed on":
@@ -390,8 +398,10 @@ suite "W-40e: declined by name (W-40f)":
     pinDecline(dCapture, cv, feUnsupportedOp)
   test "bound in a routine that can recurse":
     pinDecline(dRecursive, cv, feUnsupportedStmtKind, needle = "can recurse")
-  test "an impure iterator (W-40f resumes it; the global read declines, W-40g)":
-    pinDecline(dImpure, cv, feGlobalRouteUnproved, needle = "gHits")
+  test "an impure iterator (exact since W-40g)":
+    discard pinExact(dImpure, cv, domain = small)
+  test "an impure iterator, unreachable":
+    discard pinExact(dImpureNeg, cv, domain = small)
 
 suite "W-40e: the walker version":
   test "floor":

@@ -5,11 +5,12 @@
 ## persist) and an iterator whose locals persist across calls are exact.
 ## Every definite verdict is pinned against the compiled run on c and cpp
 ## (`pinExact`), each with a reachable and an unreachable twin. An iterator
-## that reads a global still declines by name: the body resumes, but the
-## route proof (RFC-0005 S8cs) opens every global for a value of a closure
-## iterator type (`feGlobalRouteUnproved`); a value captured by a closure,
-## an object that escapes, a recursive binder, a `try` around a yield and an
-## iterator declared inside a routine stay declined by name (W-40g).
+## that reads a global is exact since W-40g (the route proof, RFC-0005 S8cs,
+## routes a closure iterator type as it routes a closure proc type); a value
+## captured by a closure,
+## an object that escapes, a recursive binder and an iterator declared inside
+## a routine stay declined by name (W-40h); a `case`, a nested `for` and a
+## `try` around a yield are W-40g's (`tsymex_0016_w40g_shapes`).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -211,20 +212,46 @@ suite "W-40f (d): arguments that differ between calls":
 
 # ---- (e) the locals persist across calls; an impure iterator (a global) declines by name
 proc eImpure(k: int) =
-  gHits = 0
+  ## the global is written once: `impure` yields the incremented value, then
+  ## one more. The caller seeds it (a read of its entry value taints the path
+  ## `feGlobalHavoc`, so an unreachable twin would not stand), at 100, not at
+  ## the value an earlier call left.
+  gHits = 100
   let c = impure
   let a = c()
   let b = c()
-  if a == 1 and b == 2 and gHits == 1 and k == 0: symexTarget("hit")
+  if a == 101 and b == 102 and gHits == 101 and k == 0: symexTarget("hit")
+proc eImpureNeg(k: int) =
+  gHits = 100
+  let c = impure
+  let a = c()
+  let b = c()
+  if a == 101 and b == 103 and k == 0: symexTarget("hit")
+proc eImpureNeg2(k: int) =
+  ## a replay would run the increment again: the global would be 102
+  gHits = 100
+  let c = impure
+  let a = c()
+  let b = c()
+  if a == 101 and gHits == 102 and k == 0: symexTarget("hit")
 proc eTwo(k: int) =
   ## two values of one impure iterator interleaved
-  gHits = 0
+  gHits = 100
   let c = impure
   let d = impure
   let a = c()
   let b = d()
   let e = c()
-  if a == 1 and b == 2 and e == 3 and gHits == 2 and k == 0: symexTarget("hit")
+  if a == 101 and b == 102 and e == 103 and gHits == 102 and k == 0:
+    symexTarget("hit")
+proc eTwoNeg(k: int) =
+  gHits = 100
+  let c = impure
+  let d = impure
+  let a = c()
+  let b = d()
+  let e = c()
+  if a == 101 and b == 102 and e == 102 and k == 0: symexTarget("hit")
 proc eLocals(k: int) =
   let c = twoLocals
   let a = c(3)
@@ -245,33 +272,53 @@ proc eCallerWrites(k: int) =
   gHits = 10
   let b = c()
   if a == 1 and b == 11 and k == 0: symexTarget("hit")
+proc eCallerWritesNeg(k: int) =
+  gHits = 1
+  let c = accum
+  let a = c()
+  gHits = 10
+  let b = c()
+  if a == 1 and b == 12 and k == 0: symexTarget("hit")
 proc eField(k: int) =
-  gHits = 0
+  gHits = 100
   var m = Mach(it: impure)
   let a = m.it()
   let b = m.it()
-  if a == 1 and b == 2 and k == 0: symexTarget("hit")
+  if a == 101 and b == 102 and gHits == 101 and k == 0: symexTarget("hit")
+proc eFieldNeg(k: int) =
+  gHits = 100
+  var m = Mach(it: impure)
+  let a = m.it()
+  let b = m.it()
+  if a == 101 and b == 103 and k == 0: symexTarget("hit")
 proc pullOne(c: iterator(): int): int = c()
 proc ePassed(k: int) =
-  gHits = 0
+  gHits = 100
   let c = impure
   let a = pullOne(c)
   let b = c()
-  if a == 1 and b == 2 and k == 0: symexTarget("hit")
+  if a == 101 and b == 102 and gHits == 101 and k == 0: symexTarget("hit")
+proc ePassedNeg(k: int) =
+  gHits = 100
+  let c = impure
+  let a = pullOne(c)
+  let b = c()
+  if a == 101 and b == 103 and k == 0: symexTarget("hit")
 
-suite "W-40f (e): the locals persist; a global read declines by name":
+suite "W-40f (e): the locals persist; a global read is exact (W-40g)":
   test "two locals persist": discard pinExact(eLocals, cv, domain = small)
   test "two locals persist, unreachable": discard pinExact(eLocalsNeg, cv, domain = small)
-  test "a global written once (W-40g)":
-    pinDecline(eImpure, cv, feGlobalRouteUnproved, needle = "gHits")
-  test "two values interleaved (W-40g)":
-    pinDecline(eTwo, cv, feGlobalRouteUnproved, needle = "gHits")
-  test "the caller writes the global between calls (W-40g)":
-    pinDecline(eCallerWrites, cv, feGlobalRouteUnproved, needle = "gHits")
-  test "impure in a field (W-40g)":
-    pinDecline(eField, cv, feGlobalRouteUnproved, needle = "gHits")
-  test "impure passed on (W-40g)":
-    pinDecline(ePassed, cv, feGlobalRouteUnproved, needle = "gHits")
+  test "a global written once": discard pinExact(eImpure, cv, domain = small)
+  test "a global written once, unreachable": discard pinExact(eImpureNeg, cv, domain = small)
+  test "the increment does not run again": discard pinExact(eImpureNeg2, cv, domain = small)
+  test "two values interleaved": discard pinExact(eTwo, cv, domain = small)
+  test "two values interleaved, unreachable": discard pinExact(eTwoNeg, cv, domain = small)
+  test "the caller writes the global between calls": discard pinExact(eCallerWrites, cv, domain = small)
+  test "the caller writes, unreachable": discard pinExact(eCallerWritesNeg, cv, domain = small)
+  test "impure in a field": discard pinExact(eField, cv, domain = small)
+  test "impure in a field, unreachable": discard pinExact(eFieldNeg, cv, domain = small)
+  test "impure passed on": discard pinExact(ePassed, cv, domain = small)
+  test "impure passed on, unreachable": discard pinExact(ePassedNeg, cv, domain = small)
 
 # ---- declined by name (W-40g)
 proc takeMach(m: Mach): int = 0
@@ -292,8 +339,12 @@ proc recBinder(k: int, d: int): int =
 proc gRecursive(k: int) =
   if recBinder(k, 1) == 3 and k == 0: symexTarget("hit")
 proc gTry(k: int) =
+  ## a `try` around a yield, exact since W-40g
   let c = withFinally
   if c() == 1 and k == 0: symexTarget("hit")
+proc gTryNeg(k: int) =
+  let c = withFinally
+  if c() == 2 and k == 0: symexTarget("hit")
 proc gNested(k: int) =
   let c = mk(k)
   if c() == 4 and k == 4: symexTarget("hit")
@@ -305,8 +356,10 @@ suite "W-40f: declined by name (W-40g)":
     pinDecline(gCapture, cv, feUnsupportedOp)
   test "bound in a routine that can recurse":
     pinDecline(gRecursive, cv, feUnsupportedStmtKind, needle = "can recurse")
-  test "a try around a yield":
-    pinDecline(gTry, cv, feUnsupportedStmtKind, needle = "TryStmt")
+  test "a try around a yield (exact since W-40g)":
+    discard pinExact(gTry, cv, domain = small)
+  test "a try around a yield, unreachable":
+    discard pinExact(gTryNeg, cv, domain = small)
   test "an iterator declared inside a routine":
     pinDecline(gNested, cv, feUnsupportedOp)
 

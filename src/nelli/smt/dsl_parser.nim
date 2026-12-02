@@ -17773,7 +17773,7 @@ proc rbHasYield(n: NimNode): bool =
     if rbHasYield(c): return true
   false
 
-proc rbUnlistedDecline(n: NimNode): string =
+proc declineRbKind(n: NimNode): string =
   ## The reason a body with a `yield` under the statement `n`, a kind `rbStmt`
   ## has no arm for, is not resumable (`iterValueOf` then replays it when it
   ## is pure, else declines by name).
@@ -17793,7 +17793,7 @@ proc rbShape(n: NimNode): string =
       if r.len > 0: return r
     ""
   else:
-    rbUnlistedDecline(n)
+    declineRbKind(n)
 
 proc rbLocals(impl: NimNode; locals: var seq[IterLocal]): string =
   ## Every name a `var` or `let` of the iterator body declares, with its

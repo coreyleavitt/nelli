@@ -157,7 +157,7 @@ proc q3(i: int) =
 proc q3d(i: int) =
   var fs = @[f0, f1]
   fs.add f2
-  if i >= 0 and i < 3 and fs[i](1) == 2 and i != 1: symexTarget("hit")
+  if i >= 0 and i < 3 and fs[i](1) == 2 and i == 2: symexTarget("hit")
 proc q4(i: int) =
   ## a seq resized by `setLen` stays declined (HRV-07f)
   var fs = @[f0, f1]

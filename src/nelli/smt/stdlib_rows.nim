@@ -471,8 +471,9 @@ const explicitRows: seq[StdlibRow] = @[
     "computed in (RFC-0016 W-36f): a nonzero value below 2^-100 or from " &
     "2^63 in magnitude at `ffDefault` or `ffScientific`, one of 2^k or " &
     "more at `ffDecimal` (`k = 62 - bits(10^p)`: the scaled digits are one " &
-    "unsigned 64-bit value), a precision 17 to 32, and a format, precision " &
-    "or `decimalSep` that is not a literal; the C library's float-to-" &
+    "unsigned 64-bit value), a precision 17 to 32, and a `decimalSep` that " &
+    "is not a literal (a variable format or precision is the case split " &
+    "over its literal values, W-36h); the C library's float-to-" &
     "decimal conversion has no closed form in the FP theory past them",
     nrTheory),
   neverFacet("typedthreads.createThread/concurrency",

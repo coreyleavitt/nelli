@@ -1861,7 +1861,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-36g (675->676, renumbered from 702 at landing): a sort comparator in a one-statement body is read by its sign; a slice bound that is a `let` over entry params is an Int. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-79k (676->677, renumbered from 701 at landing): an element store beside a closure that calls `delete` on the captured seq is exact.
     ## RFC-0016 HRV-81g (677->678, renumbered from 703 at landing): `toHashSet` of an array or a seq is the `incl` fold; a `distinct` set element over a non-scalar base is backed behind a base probe; walker semantics only.
-    check symexWalkerVersion == "678"
+    ## RFC-0016 W-36h (678->706, placeholder): a slice bound that is a bit-vector (a `var` local, a field, a call result) is its signed Int view; `formatFloat` with a variable format or precision is the case split over its literal values. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "706"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

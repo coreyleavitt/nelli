@@ -11714,6 +11714,58 @@ proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
     while result.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
           result.len >= 1:
       result = result[result.len - 1]
+  # RFC-0016 W-36h. A format or a precision that is a variable (a param or a
+  # local) is the case split over its literal values: the call is the
+  # literal call's text on the branch where the variable is that value
+  # (each exact, or declined by the window on that branch alone). A format
+  # has three values and a precision is a `range[-1..32]` (ffDecimal's
+  # window is the widest), so the branches cover every value the parameter
+  # holds: an `int` outside raises RangeDefect at the conversion, before the
+  # call. A variable is read once, into a temporary every branch condition
+  # compares.
+  proc isVarSym(a: NimNode): bool =
+    a.kind == nnkSym and a.symKind in {nskParam, nskVar, nskLet, nskForVar}
+  var precLits: seq[int]
+  for v in -1 .. fmtFloatPrecCapF: precLits.add v
+  for (argIx, lits) in [(2, @[0, 1, 2]), (3, precLits)]:
+    if n.len <= argIx or not isVarSym(bare(n[argIx])): continue
+    let scrutTy = classifyType(n[argIx]).ty
+    let scrut = freshSynth(ctx, "fmtFloatArg")
+    preamble.add mkLet(scrut, scrutTy, parseExpr(n[argIx], preamble, ctx))
+    let litIRs =
+      if argIx == 2:
+        # the enum's own fields, in ordinal order, as the parser reads them
+        var fs: seq[IRExpr]
+        var enumTy = getTypeImpl(bare(n[argIx]))
+        for f in enumTy:
+          if f.kind == nnkSym:
+            var fpre: seq[IRStmt]
+            fs.add parseExpr(f, fpre, ctx)
+        fs
+      else:
+        var ls: seq[IRExpr]
+        for v in lits: ls.add mkIntLit(int64(v))
+        ls
+    if litIRs.len != lits.len: break
+    let t = freshSynth(ctx, "fmtFloatSplit")
+    preamble.add mkLet(t, strTy, mkStrLit(""))
+    var branches: seq[IRBranch]
+    for i, v in lits:
+      var lit = copyNimTree(n)
+      lit[argIx] = newIntLitNode(v)
+      var bpre: seq[IRStmt]
+      let txt = parseFormatFloatCall(lit, bpre, ctx)
+      bpre.add mkAssign(t, txt)
+      branches.add IRBranch(cond: mkBinop(bEq, mkVar(scrut), litIRs[i]),
+                            body: mkBlock(bpre))
+    let what = if argIx == 2: "a format" else: "a precision"
+    # k2: fail-closed: the branches cover the parameter's type, so no path
+    # reaches here; one that did (a value the type check missed) declines.
+    preamble.add mkIf(branches, mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, facetNote(facet) & ": " & what & " outside " &
+              $lits[0] & " .. " & $lits[^1] & " (feUnsupportedOp)"),
+      "formatFloat argument (feUnsupportedOp)")]))
+    return mkVar(t)
   var mode = 'g'
   var prec = 16
   var sep = '.'

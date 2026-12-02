@@ -256,25 +256,23 @@ proc n37SeqSliceBoundBlockAfter(data: seq[byte]) =
 
 suite "symex N37 -- iekSeqSlice CR-17 bound decline (two-hop seeded local)":
 
-  test "N37-2-noblock: same shape without the block -- honest sxUnknown, unaffected by this slice's fix":
+  test "N37-2-noblock: same shape without the block -- exact (sxSat) since W-36h":
+    ## RFC-0016 W-36h: the bit-vector bound is its signed Int view
+    ## (`isIntBridgeableBound`), so the target past the slice is reached
+    ## (natively, by any non-empty `data`); it declined (`bv2int-bridge`).
     let r = pinFind(n37SeqSliceBoundNoBlock, tLabel("n37_seqslice_bound_noblock"))
-    var saw = false
     for e in r.errors:
       checkpoint($e.kind & ": " & e.msg)
-      if e.kind == feUnsupportedOp and "iekSeqSlice" in e.msg and "bv2int-bridge" in e.msg:
-        saw = true
-    check r.status == sxUnknown
-    check saw
+    check r.status == sxSat
 
-  test "N37-2: post-block target reachable honestly (sxUnknown), never a false sxUnsat":
+  test "N37-2: post-block target reachable (sxSat) since W-36h, never a false sxUnsat":
+    ## RFC-0016 W-36h: the bit-vector bound is its signed Int view
+    ## (`isIntBridgeableBound`), so the target past the slice is reached
+    ## (natively, by any non-empty `data`); it declined (`bv2int-bridge`).
     let r = pinFind(n37SeqSliceBoundBlockAfter, tLabel("n37_seqslice_bound_block_after"))
-    var saw = false
     for e in r.errors:
       checkpoint($e.kind & ": " & e.msg)
-      if e.kind == feUnsupportedOp and "iekSeqSlice" in e.msg and "bv2int-bridge" in e.msg:
-        saw = true
-    check r.status == sxUnknown
-    check saw
+    check r.status == sxSat
 
 # =============================================================================
 # 3. isRaise bare-reraise decline -- WALK-level (not lowering-level) site.

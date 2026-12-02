@@ -589,6 +589,37 @@ proc mkPinnedUnaryDecl*(ctx: Z3Context; name: string;
     cast[ptr UncheckedArray[RawZ3Sort]](addr domain[0]), rng)
   incRefFD(ctx, result)
 
+type OwnedUnaryDecl* = Z3FuncDecl[tuple[], Z3AnyAst]
+  ## RFC-0016 HRV-09g. A unary func-decl the run owns (a phantom-typed
+  ## `Z3FuncDecl`: the argument and result sorts are whatever
+  ## `mkOwnedUnaryDecl` was given terms of).
+
+proc mkOwnedUnaryDecl*[D, R](ctx: Z3Context; name: string; dom: D;
+                             rng: R): OwnedUnaryDecl =
+  ## RFC-0016 HRV-09g. `name : sortof(dom) -> sortof(rng)`, owned: the
+  ## sorts are read off two terms of them, so no raw sort is held by the
+  ## caller. Made by `mkPinnedUnaryDecl` (referenced before any other Z3
+  ## call) and wrapped, so the decl outlives every term built over it.
+  wrapFuncDecl[tuple[], Z3AnyAst](ctx, mkPinnedUnaryDecl(ctx, name,
+    ctx.checkErr Z3_get_sort(ctx.raw, dom.raw),
+    ctx.checkErr Z3_get_sort(ctx.raw, rng.raw)))
+
+proc rawApp1(ctx: Z3Context, fd: RawZ3FuncDecl, arg: Z3AnyAst): Z3AnyAst =
+  ## Apply a unary func-decl to one argument. Both the argument and the result
+  ## are wrapped `Z3AnyAst`s (ref-counted): intermediate application results MUST
+  ## be inc-ref'd, or Z3 may garbage-collect them between the nested apply calls.
+  ## The args array is a HEAP-allocated seq (NOT a stack array): Z3 4.15 SIGSEGVs
+  ## on stack-passed `Z3_mk_app` args (same hazard funcdecl.nim documents for
+  ## rec_func_decl). `wrap` does the inc_ref.
+  var args = @[arg.raw]
+  let raw = ctx.checkErr Z3_mk_app(ctx.raw, fd, 1,
+    cast[ptr UncheckedArray[RawZ3Ast]](addr args[0]))
+  wrap[Z3AnyAst](ctx, raw)
+
+proc applyDecl*[T](ctx: Z3Context; fd: OwnedUnaryDecl; arg: T): Z3AnyAst =
+  ## RFC-0016 HRV-09g. `fd(arg)`, owned (`rawApp1`).
+  rawApp1(ctx, fd.raw, wrap[Z3AnyAst](ctx, arg.raw))
+
 proc ensureDistinctSort*(ty: IRType): DistinctSortEntry =
   ## Phase 15 G4 (ADR-0008 D4), factored out of `allocDistinctSym` by
   ## RFC-0005 S8ad. The "DistinctName" uninterpreted sort, its inject/eject
@@ -2399,24 +2430,14 @@ proc noteAllocation*(ctx: Z3Context; newRef: Z3AnyAst) =
   ## RFC-0016 INT-82. Record the address a `new` minted.
   allocatedNames.incl declName(ctx, getAppDecl(newRef))
 
-proc refPreOf(ctx: Z3Context; typeId: string; t: RawZ3Ast): Z3Bool =
-  ## RFC-0016 INT-82. `@pre_<typeId>(t)`: `t` is an object of the entry
-  ## state (the decl made once per run context).
-  if preDecls.ctx != cast[pointer](ctx.raw):
-    preDecls = (ctx: cast[pointer](ctx.raw),
-                decls: initTable[string, RawZ3FuncDecl]())
-  if not preDecls.decls.hasKey(typeId):
-    preDecls.decls[typeId] = mkPinnedUnaryDecl(ctx, "@pre_" & typeId,
-      currentRefSorts[typeId], ctx.checkErr Z3_mk_bool_sort(ctx.raw))
-  var args = @[t]     # a HEAP seq (`rawApp1`'s Z3 4.15 hazard)
-  wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_app(ctx.raw, preDecls.decls[typeId], 1,
-    cast[ptr UncheckedArray[RawZ3Ast]](addr args[0])))
-
 proc notEntryObject*(ctx: Z3Context; typeId: string; t: Z3AnyAst): Z3Bool =
   ## RFC-0016 HRV-09g. `t` is an allocation, no object of the entry state:
   ## the fact `refProvenanceRoots` gives a `new`'s constant, for an address
-  ## that is a term (a `map`'s per-index allocation, `A(t)`).
-  not refPreOf(ctx, typeId, t.raw)
+  ## that is a term (a `map`'s per-index allocation, `A(t)`). The decl is
+  ## `@pre_<typeId>` of `refProvenanceRoots`: Z3 identifies a decl by name
+  ## and sorts, so making it again here is the same function.
+  let pre = mkOwnedUnaryDecl(ctx, "@pre_" & typeId, t, mkBool(true))
+  not wrap[Z3Bool](ctx, applyDecl(ctx, pre, t).raw)
 
 proc refProvenanceRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
   ## RFC-0016 INT-82. The provenance facts of every `Ref` term `base`
@@ -2425,11 +2446,20 @@ proc refProvenanceRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
   if allocatedNames.len == 0: return
   ensureProvKinds()
   let kinds = provKinds
+  if preDecls.ctx != cast[pointer](ctx.raw):
+    preDecls = (ctx: cast[pointer](ctx.raw),
+                decls: initTable[string, RawZ3FuncDecl]())
   var refSortOf: Table[int, string]          # sort id -> typeId
   for typeId, s in currentRefSorts: refSortOf[sortId(ctx, s)] = typeId
   proc refTypeOf(t: RawZ3Ast): string =
     refSortOf.getOrDefault(sortId(ctx, sortOfRaw(ctx, t)), "")
-  proc pre(typeId: string; t: RawZ3Ast): Z3Bool = refPreOf(ctx, typeId, t)
+  proc pre(typeId: string; t: RawZ3Ast): Z3Bool =
+    if not preDecls.decls.hasKey(typeId):
+      preDecls.decls[typeId] = mkPinnedUnaryDecl(ctx, "@pre_" & typeId,
+        currentRefSorts[typeId], ctx.checkErr Z3_mk_bool_sort(ctx.raw))
+    var args = @[t]     # a HEAP seq (`rawApp1`'s Z3 4.15 hazard)
+    wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_app(ctx.raw, preDecls.decls[typeId], 1,
+      cast[ptr UncheckedArray[RawZ3Ast]](addr args[0])))
   proc entryConst(name: string): bool =
     name in preExistingNames and name notin allocatedNames
   # An entry-state array reached by a term: the array term over entry
@@ -4170,18 +4200,6 @@ proc allocateSeqArrs*(elemTy: IRType; name: string): seq[Z3AnyAst] =
     let nm = if i == 0: name else: name & ".@d" & $i
     let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, nm.cstring)
     result.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, arrSort))
-
-proc rawApp1(ctx: Z3Context, fd: RawZ3FuncDecl, arg: Z3AnyAst): Z3AnyAst =
-  ## Apply a unary func-decl to one argument. Both the argument and the result
-  ## are wrapped `Z3AnyAst`s (ref-counted): intermediate application results MUST
-  ## be inc-ref'd, or Z3 may garbage-collect them between the nested apply calls.
-  ## The args array is a HEAP-allocated seq (NOT a stack array): Z3 4.15 SIGSEGVs
-  ## on stack-passed `Z3_mk_app` args (same hazard funcdecl.nim documents for
-  ## rec_func_decl). `wrap` does the inc_ref.
-  var args = @[arg.raw]
-  let raw = ctx.checkErr Z3_mk_app(ctx.raw, fd, 1,
-    cast[ptr UncheckedArray[RawZ3Ast]](addr args[0]))
-  wrap[Z3AnyAst](ctx, raw)
 
 proc allocDistinctSym(ty: IRType, baseName: string,
                       pcOut: var seq[Z3Bool]): SymVal =

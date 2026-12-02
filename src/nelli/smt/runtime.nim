@@ -8934,7 +8934,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   # RFC-0016 HRV-09g: an allocating body's exit heap differs from the one
   # it descended from only at the cells it allocated: checked per key, at a
   # fresh address `q` none of the constants is (`liftHeap`).
-  var liftHeap: seq[tuple[k: string; exitH, prev: Z3AnyAst]]
+  var liftHeap: seq[tuple[k, tid: string; exitH, prev: Z3AnyAst]]
   if pure and wp[].closureDidMutateHeap and liftMinted.len > 0:
     let beforePath = Path(allocCounters: beforeAlloc)
     var keys: seq[string]
@@ -8960,9 +8960,11 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
         "__hofalloc.q." & $serial0 & "." & k))
       var qf: seq[Z3Bool]
       var anyOfSort = false
+      var heapTid = ""   # the ref sort the heap is indexed by
       for m in liftMinted:
         if sortId(ctx, sortOfRaw(ctx, m.c.raw)) == sortId(ctx, dom):
           anyOfSort = true
+          heapTid = m.tid
           qf.add not wrap[Z3Bool](ctx, checkedEq(ctx, q.raw, m.c.raw))
       let differs = not wrap[Z3Bool](ctx, checkedEq(ctx,
         wrap[Z3AnyAst](ctx, checkedSelect(ctx, exitH.raw, q.raw)).raw,
@@ -8971,7 +8973,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       if not anyOfSort or not refutes(qf):
         pure = false
         break
-      liftHeap.add (k: k, exitH: exitH, prev: prev)
+      liftHeap.add (k: k, tid: heapTid, exitH: exitH, prev: prev)
   elif pure and wp[].closureDidMutateHeap:
     pure = sameHeap(wp[].closureExitHeaps, wp[].closureExitAllocCounters)
   proc conj(fs: openArray[Z3Bool]): Z3Bool =
@@ -9049,25 +9051,23 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   # family injective and the families disjoint, and `isNew_T(p)` (`0 <=
   # inv(p) < len`, and `p` is `A_tag(p)(inv(p))`) names its range. Every
   # value the descent read off a constant is read off `A_j(i)` (`sigma`).
-  var famA: seq[RawZ3FuncDecl]
-  var famInv, famTag: Table[string, RawZ3FuncDecl]
+  var famA: seq[OwnedUnaryDecl]
+  var famInv, famTag: Table[string, OwnedUnaryDecl]
   var sigFrom, sigTo: seq[Z3AnyAst]
-  let intSort = ctx.checkErr Z3_mk_int_sort(ctx.raw)
-  proc app1(fd: RawZ3FuncDecl; a: RawZ3Ast): Z3AnyAst =
-    var args = @[a]     # a HEAP seq (`rawApp1`'s Z3 4.15 hazard)
-    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_app(ctx.raw, fd, 1,
-      cast[ptr UncheckedArray[RawZ3Ast]](addr args[0])))
+  proc app1[T](fd: OwnedUnaryDecl; a: T): Z3AnyAst = applyDecl(ctx, fd, a)
   for j, m in liftMinted:
-    let srt = currentRefSorts[m.tid]
+    # the family's decls are over sorts read off a Ref term and an Int
+    let rep = wrap[Z3AnyAst](ctx, rawConstOf(ctx, currentRefSorts[m.tid],
+      "__hofalloc.rep." & $serial0 & "." & m.tid))
     if not famInv.hasKey(m.tid):
-      famInv[m.tid] = mkPinnedUnaryDecl(ctx, "__hofalloc.inv." & $serial0 &
-        "." & m.tid, srt, intSort)
-      famTag[m.tid] = mkPinnedUnaryDecl(ctx, "__hofalloc.tag." & $serial0 &
-        "." & m.tid, srt, intSort)
-    famA.add mkPinnedUnaryDecl(ctx, "__hofalloc.A." & $serial0 & "." & $j,
-      intSort, srt)
+      famInv[m.tid] = mkOwnedUnaryDecl(ctx, "__hofalloc.inv." & $serial0 &
+        "." & m.tid, rep, mkInt(0))
+      famTag[m.tid] = mkOwnedUnaryDecl(ctx, "__hofalloc.tag." & $serial0 &
+        "." & m.tid, rep, mkInt(0))
+    famA.add mkOwnedUnaryDecl(ctx, "__hofalloc.A." & $serial0 & "." & $j,
+      mkInt(0), rep)
     sigFrom.add m.c
-    sigTo.add app1(famA[j], iVar.raw)
+    sigTo.add app1(famA[j], iVar)
   if liftMinted.len > 0:
     anyElim = true
     for k in 0 ..< armGuard.len:
@@ -9170,23 +9170,23 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     for m in liftMinted:
       if m.tid notin tids: tids.add m.tid
     proc isNewIn(tid: string; p: Z3AnyAst): Z3Bool =
-      let ix = wrap[Z3Int](ctx, app1(famInv[tid], p.raw).raw)
+      let ix = wrap[Z3Int](ctx, app1(famInv[tid], p).raw)
       var anyFam = mkBool(false)
       for j, m in liftMinted:
         if m.tid != tid: continue
-        let tg = wrap[Z3Int](ctx, app1(famTag[tid], p.raw).raw)
+        let tg = wrap[Z3Int](ctx, app1(famTag[tid], p).raw)
         anyFam = anyFam or ((tg == mkInt(j)) and wrap[Z3Bool](ctx,
-          checkedEq(ctx, app1(famA[j], ix.raw).raw, p.raw)))
+          checkedEq(ctx, app1(famA[j], ix).raw, p.raw)))
       (ix >= mkInt(0)) and (ix < lenZ) and anyFam
-    proc mkInst(aD, invD, tagD: RawZ3FuncDecl; tid: string;
+    proc mkInst(aD, invD, tagD: OwnedUnaryDecl; tid: string;
                 olds: seq[Z3AnyAst]; code: int):
                 proc (kind: int; t: Z3AnyAst): seq[Z3Bool] =
       ## One family's lemmas at `t` (a factory: each closure its own decls).
       result = proc (kind: int; t: Z3AnyAst): seq[Z3Bool] =
-        let at = app1(aD, t.raw)
-        result.add wrap[Z3Bool](ctx, checkedEq(ctx, app1(invD, at.raw).raw,
+        let at = app1(aD, t)
+        result.add wrap[Z3Bool](ctx, checkedEq(ctx, app1(invD, at).raw,
                                                t.raw))
-        result.add wrap[Z3Int](ctx, app1(tagD, at.raw).raw) == mkInt(code)
+        result.add wrap[Z3Int](ctx, app1(tagD, at).raw) == mkInt(code)
         result.add notEntryObject(ctx, tid, at)
         for fam in olds:
           result.add not wrap[Z3Bool](ctx, checkedSelect(ctx, fam.raw, at.raw))
@@ -9194,24 +9194,25 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       var pApp = ctx.checkErr Z3_to_app(ctx.raw, p.raw)
       wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw, 1'u32,
         cast[ptr UncheckedArray[RawZ3App]](addr pApp), body.raw))
+    # the counters travel with the heaps (`heapPutIn` may mark the path
+    # desynced in them)
+    var alloc = beforeAlloc
+    for m in liftMinted:
+      alloc[m.tid] = max(alloc.getOrDefault(m.tid, 0),
+                         savedLiftAlloc.getOrDefault(m.tid, 0))
     var heaps = beforeHeaps
-    for (k, exitH, prev) in liftHeap:
-      let dom = ctx.checkErr Z3_get_array_sort_domain(ctx.raw,
-        ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw))
-      var tid = ""
-      for t in tids:
-        if sortId(ctx, currentRefSorts[t]) == sortId(ctx, dom): tid = t
-      let p = wrap[Z3AnyAst](ctx, rawConstOf(ctx, dom,
+    for (k, tid, exitH, prev) in liftHeap:
+      let p = wrap[Z3AnyAst](ctx, rawConstOf(ctx, currentRefSorts[tid],
         "__hofalloc.p." & $serial0 & "." & k))
-      let ix = app1(famInv[tid], p.raw)
+      let ix = app1(famInv[tid], p)
       var tos = @[ix]
-      for j in 0 ..< liftMinted.len: tos.add app1(famA[j], ix.raw)
+      for j in 0 ..< liftMinted.len: tos.add app1(famA[j], ix)
       let atP = substAst(exitH.raw, @[wrap[Z3AnyAst](ctx, iVar.raw)] & sigFrom,
                          tos)
       let body = wrap[Z3AnyAst](ctx, checkedIte(ctx, isNewIn(tid, p).raw,
         wrap[Z3AnyAst](ctx, checkedSelect(ctx, atP.raw, p.raw)).raw,
         wrap[Z3AnyAst](ctx, checkedSelect(ctx, prev.raw, p.raw)).raw))
-      heaps[k] = lambdaRef(p, body)
+      heapPutIn(heaps, alloc, k, lambdaRef(p, body), hwStore)
     var live = beforeLive
     for tid in tids:
       let p = wrap[Z3AnyAst](ctx, rawConstOf(ctx, currentRefSorts[tid],
@@ -9238,10 +9239,6 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
                      beforeLive.getOrDefault(hofAllocKey(m.tid), @[]), j))
     wp[].closureDidMutateHeap = true; currentClosureDidMutateHeap = true
     wp[].closureExitHeaps = heaps; currentClosureExitHeaps = heaps
-    var alloc = beforeAlloc
-    for m in liftMinted:
-      alloc[m.tid] = max(alloc.getOrDefault(m.tid, 0),
-                         savedLiftAlloc.getOrDefault(m.tid, 0))
     wp[].closureExitAllocCounters = alloc
     currentClosureExitAllocCounters = alloc
     wp[].closureExitLiveRefs = live; currentClosureExitLiveRefs = live

@@ -133,13 +133,11 @@ suite "W-36e: cmp past its sign, string comparators, symbolic slice bounds":
     check pinFind(sc7, tLabel("hit")).status == sxSat
     check pinFind(sc7d, tLabel("hit")).status == sxUnsat
 
-  test "W-36f: isSorted is walked; a string comparator in it still declines":
-    # it declined `feUnadmitted` (no row) until W-36f; the walked body reads
-    # the comparator's string `cmp` past its sign (`* order`) and is not yet
-    # met as a sign-only comparator (W-36g)
-    let c = cellKey(axStdlibBody, "system.cmp/string")
-    pinDecline(sc8, c, feUnsupportedOp, needle = render(c))
-    pinDecline(sc8d, c, feUnsupportedOp, needle = render(c))
+  test "W-36g: isSorted with a string comparator is its sign (exact)":
+    # declined `system.cmp/string` through W-36f: a one-statement body was
+    # never searched for the comparator (W-36g)
+    check pinFind(sc8, tLabel("hit")).status == sxSat
+    check pinFind(sc8d, tLabel("hit")).status == sxUnsat
 
   test "a slice assignment with a symbolic param bound is exact":
     check pinFind(sl1, tLabel("hit")).status == sxSat

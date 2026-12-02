@@ -3028,15 +3028,28 @@ cells = []
 [[row]]
 id = "W-36g"
 table = "5.9"
-title = "the remainder of W-36f: `sort`/`sorted` and `isSorted` over an unbounded symbolic length, a string `cmp` value past a differing byte, a slice bound that is a local or a call, `formatFloat` outside its window, a NaN's sign bit"
-state = "open"
-note = "open: split from W-36f, each a decline by name, never a wrong verdict. (1) `sort`/`sorted` over a symbolic length: `beBudgetExhausted` at the unwind bound (`algorithm.sort/symbolicLength`); the quantified permutation-witness encoding was measured in W-36f (local twins under 1 s, a multiset refutation at a symbolic index `unknown` at 60 s on Z3 5.1.0); a recursive-function form with instantiated lemmas, as `filter`'s count (HRV-09e), is the next thing to try. (2) `isSorted` over an unbounded symbolic length: walked, meets the unwind bound; an exact model is a recursive `sorted(n)` with adjacent-pair lemmas at chosen indices. Also: a string `cmp` comparator lambda passed to the walked `isSorted` still declines by `system.cmp/string` (`noteSortComparators` lists `isSorted`, but the comparator's `cmp` is read past its sign through `* order` in the walked body; pinned w36e sc8/sc8d). (3) a string `cmp` read past a differing byte: `memcmp`'s magnitude is the C library's (`system.cmp/string`, nrPlatform), unchanged. (4) a slice-assignment bound that is a local, a field or a call result stays a bit-vector and declines (ADR-0027); a local whose initialiser is arithmetic over entry `int` params could be promoted by following its definition in `collectSliceBoundParams`. (5) `formatFloat` outside `strutils.formatFloat/window` (magnitude, precision 17 to 32, non-literal arguments). (6) NOT a decline, a gap found here: the walker's `signbit` of a NaN is false (the IEEE theory has one NaN), while natively `signbit(0.0 / 0.0)` is true on x86-64 (probed), so `signbit` over a computed NaN can be a wrong verdict; needs its own row and a probe-pinned decision."
+title = "the part of W-36f's remainder that fits: a string `cmp` comparator in `isSorted` in a one-statement body, a slice bound that is a `let` over entry params"
+state = "closed"
+note = "closed on `wip/w5-w36g` (walker 676, renumbered from 702 at landing). (a) A comparator lambda handed to `sort`/`sorted`/`isSorted` is noted sign-only by `noteSortComparators`, which ran only over statement-list items; a typed one-statement routine body is the statement itself, so `if isSorted(a, proc (p, q: string): int = cmp(p, q)) and ..` (every pin of W-36e's sc8) kept the `system.cmp/string` decline that `let t = sorted(a, lam)` did not. `parseProc` now notes a non-list body (the cause was found by instrumenting: `parseDeferList` ran twice, over other bodies, never over the entry's). (b) `collectSliceBoundParams` follows a `let` local whose initialiser is `+`, `-` or `*` over int literals, entry params and such locals (compared by `sameSym`, the binding): the params are allocated as width-stamped Int. Item 6 of W-36f's note (a NaN's sign) was already closed by SND-19 (walker 672). Declined, moved to W-36h: `sort`/`sorted` and `isSorted` over an unbounded symbolic length, a `cmp` value past a differing byte, a slice bound that is a `var`, a field or a call, `formatFloat` outside its window."
 home = "W5"
 source = "W-36f"
-evidence = "`tests/tsymex_0016_w36f_stdrows.nim` (declines o1-o6), `tests/tsymex_0016_w36d_stdrows.nim` (ys1/ys2), `tests/tsymex_0016_w36e_stdrows.nim` (q1, m2, m3c), the W-36f handoff entry (permutation measurement)"
-moves = "sort and isSorted over an unbounded symbolic length, a cmp value past a differing byte, a local slice bound, formatFloat outside its window, NaN signbit"
+evidence = "`tests/tsymex_0016_w36g_stdrows.nim` (c, local: version floor, is1..is3d, sb1..sb3d exact, sd1/sd2 decline pinned by kind). RED at base (673): is1, is1d, is2, is2d, is3, is3d (each `sxUnknown`, `system.cmp/string`) and sb1..sb3d (each `sxUnknown`, `seUnsupportedStringOp` slice bound) failed; green after"
+moves = "isSorted string comparator and the let-local slice bound close; the rest moves to W-36h"
 cells = []
-pins = ["tsymex_0016_w36f_stdrows", "tsymex_0016_w36d_stdrows", "tsymex_0016_w36e_stdrows"]
+pins = ["tsymex_0016_w36g_stdrows", "tsymex_0016_w36e_stdrows"]
+
+[[row]]
+id = "W-36h"
+table = "5.9"
+title = "the remainder of W-36g: `sort`/`sorted` and `isSorted` over an unbounded symbolic length, a string `cmp` past a differing byte, a slice bound that is a `var`/field/call, `formatFloat` outside its window"
+state = "open"
+note = "open, each a decline by name, never a wrong verdict. (1) `isSorted` over an unbounded symbolic length meets the unwind bound (`beBudgetExhausted`). Design read, not built: HRV-09c's `lowerHofSymbolic` takes only `map`/`filter` with an `iekLambda` closure (`hofDispatch` in `dsl_parser.nim` intercepts sequtils only), so isSorted needs a new hof op `isSorted` whose closure may be a proc symbol (the default `cmp[T]`), applied once at free index `i` to `s[i], s[i+1]`, and a recursive function `ok(n) = n <= 1 or (ok(n-1) and not bad(n-2))` as `filter`'s `cnt`, with the `x * order` overflow obligation for Descending; a concrete length keeps the walked body. A new `IRExprKind` or hof op touches N2 kindgate, A2a/H1 and abstraction audits, so it is a slice of its own. (2) `sort`/`sorted` over a symbolic length: the permutation-witness measurement of W-36f stands (a multiset refutation at a symbolic index is `unknown` at 60 s); a recursive-function form with instantiated lemmas is untried. (3) a string `cmp` read past a differing byte (the C library's `memcmp` magnitude, nrPlatform). (4) a slice bound that is a `var` (even one never reassigned), a field or a call result stays a bit-vector and declines (`seUnsupportedStringOp`, `iekStrSubstr: slice bound lowered ...`, pinned by `sd1`/`sd2` in `tsymex_0016_w36g_stdrows`). (5) `formatFloat` outside `strutils.formatFloat/window` (magnitude, precision 17 to 32, non-literal arguments)."
+home = "W5"
+source = "W-36g"
+evidence = "`tests/tsymex_0016_w36g_stdrows.nim` (sd1, sd2), `tests/tsymex_0016_w36f_stdrows.nim` (o1-o6), `tests/tsymex_0016_w36d_stdrows.nim` (ys1/ys2)"
+moves = "isSorted and sort over an unbounded symbolic length, a cmp value past a differing byte, a var/field/call slice bound, formatFloat outside its window"
+cells = []
+pins = ["tsymex_0016_w36g_stdrows", "tsymex_0016_w36f_stdrows", "tsymex_0016_w36d_stdrows"]
 
 [[row]]
 id = "W-37"

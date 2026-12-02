@@ -1858,7 +1858,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-40g (672->673, renumbered from 698 at landing): the route proof routes a closure iterator type; impure closure iterator values are exact.
     ## RFC-0016 PRC-42h rest (673->674, renumbered from 700 at landing): `$` and `==` of an OrderedTable are the ordered key walk; walker semantics only.
     ## RFC-0016 W-41j (674->675, renumbered from 699 at landing): `fmt` of a float of type `f` is exact at every magnitude and a precision to 32.
-    check symexWalkerVersion == "675"
+    ## RFC-0016 W-36g (675->676, renumbered from 702 at landing): a sort comparator in a one-statement body is read by its sign; a slice bound that is a `let` over entry params is an Int. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "676"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

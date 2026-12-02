@@ -94,6 +94,10 @@ proc sForIn(n: int) =
   guardN()
   gseq = @[n]
   if forIn(gseq) == 5: symexTarget("hit")
+proc sForInNot(n: int) =
+  guardN()
+  gseq = @[n]
+  if forIn(gseq) == n: symexTarget("hit")
 proc sPassOn(n: int) =
   guardN()
   gseq = @[n]
@@ -143,6 +147,7 @@ suite "SND-12: a #galias callee's formal held past the global's write":
     nativeAll(sPassCur, true)
     nativeAll(sElemCur, true)
     nativeAll(sForIn, true)
+    nativeAll(sForInNot, false)
 
   test "a formal held past the write keeps the decline, never sxUnsat":
     pinDecline(sCur, declKey, feUnsupportedOp, needle = "reaches by name")
@@ -150,7 +155,14 @@ suite "SND-12: a #galias callee's formal held past the global's write":
     pinDecline(sPassCur, declKey, feUnsupportedOp, needle = "reaches by name")
     pinDecline(sElemCur, declKey, feUnsupportedOp, needle = "reaches by name")
     pinDecline(sClos, declKey, feUnsupportedOp)
-    pinDecline(sForIn, declKey, feUnsupportedOp)
+
+  test "a for over the formal is a view and exact":
+    # Moved from a decline pin once the lent-loop rows (PRC-05a/05d) bound the
+    # loop variable to the element location: `x` reads the global's write, so
+    # `forIn(gseq) == 5` holds for every n (natively, c and cpp, `nativeAll`
+    # above). Both verdicts are pinFind-ed against the compiled run.
+    check pinFind(sForIn, tLabel("hit")).status == sxSat
+    check pinFind(sForInNot, tLabel("hit")).status == sxUnsat
 
   test "a formal read in place is exact":
     check pinFind(sPassOn, tLabel("hit")).status == sxSat

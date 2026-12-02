@@ -930,6 +930,31 @@ const selfScopeLetAllowlist = [
   "types.nim:==: let barm : VariantArm (ntyObject) <- bx.arms[k]",
 ]
 
+# Every `param` hit this 14-file scope produces today: six `string` value
+# parameters of `dsl_parser.nim` helpers, flagged since W-40b (aa525011)
+# gave `ParseCtx` a field (`pendingReplay: IterReplay`) whose `string` fields
+# (`n`, `seen`, `hit`, `res`) are written in place by the iterator arms, so
+# any `ctx`-mutating routine with a `string` parameter matches "a sibling ref
+# param, mutated in this body, reaches the same field type" (the procs date
+# from S8; the field graph is what changed). Each is safe by construction:
+# the hazard is a parameter aliasing a `ctx` string that something then
+# writes in place (S8x), and each routine now takes a `var` copy of the
+# parameter on entry (RFC-0016 gates A), before any `ctx` write or call, and
+# reads only the copy; a `var` copy detaches from the argument. For the five
+# small helpers that is also visible directly: they only `add` to a `seq`,
+# `inc` an `int` counter or read. `iterEscapeCall` calls the walk, which can
+# write `IterReplay`'s strings, so its copy is what the proof rests on. The
+# guard is structural and cannot see the copy, hence the entries; a new hit
+# still fails closed.
+const selfScopeParamAllowlist = [
+  "dsl_parser.nim:declineAtSite: param msg : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
+  "dsl_parser.nim:declineUnsafeCast: param msg : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
+  "dsl_parser.nim:declineCallee: param msg : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
+  "dsl_parser.nim:annotationViolation: param callee : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
+  "dsl_parser.nim:freshSynth: param prefixWord : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
+  "dsl_parser.nim:iterEscapeCall: param retName : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
+]
+
 static:
   doAssert vmGuardWalkErrs.len == 0,
     "vm_alias_guard: getImpl/audit-machinery error in the 14-file self " &
@@ -941,9 +966,12 @@ static:
     "vm_alias_guard: unallowlisted compile-time VM let-aliasing hazard in " &
     "the 14-file self scope (RFC-0005 S8ab/S8x) -- either fix it or add a " &
     "reviewed allowlist entry with a justification:\n" & unexpectedLets.join("\n")
-  doAssert selfScopeParamHits.len == 0,
+  var unexpectedParams: seq[string]
+  for h in selfScopeParamHits:
+    if h notin selfScopeParamAllowlist: unexpectedParams.add h
+  doAssert unexpectedParams.len == 0,
     "vm_alias_guard: unallowlisted compile-time VM param-aliasing hazard " &
-    "in the 14-file self scope:\n" & selfScopeParamHits.join("\n")
+    "in the 14-file self scope:\n" & unexpectedParams.join("\n")
   var reachableGenerics: seq[string]
   for h in selfScopeReachHits:
     let genericKey = h.split(" -> ")[^1]

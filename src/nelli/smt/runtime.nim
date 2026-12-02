@@ -1398,26 +1398,42 @@ proc isStoreChainOver(ctx: Z3Context; t, base: Z3AnyAst): bool =
     cur = getAppArg(cur, 0)
   false
 
-var elemOnlyWrites {.threadvar.}: seq[tuple[key: int; wv, base: SymVal]]
-  ## RFC-0016 HRV-79i. The write-backs `applyClosureGround` made while an
-  ## element store (`walkIndexAssignArm`) lowers its value, whose every value
-  ## exit left the captured seq as `base` with elements stored (`wv` is the
-  ## fresh value bound to those exits, `key` its length term's handle).
+type InPlaceRec = tuple[res, base: SymVal; replaced: bool]
+var elemOnlyWrites {.threadvar.}: seq[InPlaceRec]
+  ## RFC-0016 HRV-79i, widened by HRV-79j. What the calls made while an
+  ## element store (`walkIndexAssignArm`) lowers its value left the captured
+  ## seq as: `res` is the value, `base` the seq it derives from. Recorded by
+  ## `applyClosureGround`'s write-back (`res` the fresh value bound to the
+  ## exits) and by a shrinking `setLen`. `replaced` is false when `res` is
+  ## `base` in place (elements stored, the length not grown: the same
+  ## buffer), true when some exit built another seq no longer than `base`.
 var elemOnlyArmDepth {.threadvar.}: int
   ## RFC-0016 HRV-79i. Open element stores; a write-back is recorded in
   ## `elemOnlyWrites` only under one.
 
-proc seqIsStoresOver(after, before: SymVal): bool =
-  ## RFC-0016 HRV-79i. `after` is `before` with elements stored: the same
-  ## length term and element type, every backing array `before`'s under
-  ## `store`s.
+type CaptureMode = enum
+  cmReject    ## not provably one of the deterministic shapes
+  cmElems     ## the same buffer, the same length term, elements stored
+  cmShrunk    ## the same buffer, no longer (`setLen` down, `pop`, `del`)
+  cmReplaced  ## another buffer, no longer than the entry
+
+proc sameLenTerm(a, b: SymVal): bool =
+  let ctx0 = requireCurrentContext()
+  astId(ctx0, a.seqLen.raw) == astId(ctx0, b.seqLen.raw)   # [placeholder-audited]
+
+proc seqInPlaceOver(after, before: SymVal): bool =
+  ## RFC-0016 HRV-79i/79j. `after` is `before` with elements stored and its
+  ## length no greater (the same term, or `after.len <= before.len` folds
+  ## to true): the element type the same, every backing array `before`'s
+  ## under `store`s.
   if before.kind != svSeq or after.kind != svSeq: return false
   if before.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
      after.isUnsupportedFieldPlaceholder: return false   # [placeholder-audited]
   let ctx0 = requireCurrentContext()
-  if astId(ctx0, before.seqLen.raw) != astId(ctx0, after.seqLen.raw):   # [placeholder-audited]
-    return false
   if before.seqElemTy != after.seqElemTy: return false
+  if not sameLenTerm(after, before) and
+     foldedBoolValue(after.seqLen <= before.seqLen) != Z3_L_TRUE:   # [placeholder-audited]
+    return false
   let ba = seqArrs(before)
   let aa = seqArrs(after)
   if ba.len != aa.len: return false
@@ -1425,22 +1441,24 @@ proc seqIsStoresOver(after, before: SymVal): bool =
     if not isStoreChainOver(ctx0, aa[i], ba[i]): return false
   true
 
-proc elementsOnlyWritten(before, after: SymVal; mark: int;
-                         hi: int = high(int)): bool =
-  ## RFC-0016 HRV-79i. `after` is `before` with elements stored: directly
-  ## (`seqIsStoresOver`), or a write-back recorded since `mark` whose every
-  ## exit stored elements into a value that is itself so over `before`.
-  if seqIsStoresOver(after, before): return true
-  if after.kind != svSeq or after.isUnsupportedFieldPlaceholder: return false   # [placeholder-audited]
-  let key = astId(requireCurrentContext(), after.seqLen.raw)   # [placeholder-audited]
+proc classifyCapture(before, after: SymVal; mark: int;
+                     hi: int = high(int)): CaptureMode =
+  ## RFC-0016 HRV-79i/79j. How `after` derives from `before`: in place
+  ## (`seqInPlaceOver`, directly or through a recorded write-back or
+  ## shrinking `setLen` since `mark`), or a recorded write-back none of
+  ## whose exits is longer than the seq it started from.
+  if seqInPlaceOver(after, before):
+    return (if sameLenTerm(after, before): cmElems else: cmShrunk)
   var i = min(hi, elemOnlyWrites.len) - 1
   while i >= mark:
     let e = elemOnlyWrites[i]
-    if e.key == key:
-      return seqIsStoresOver(after, e.wv) and
-             elementsOnlyWritten(before, e.base, mark, i)
+    if seqInPlaceOver(after, e.res):
+      let m = classifyCapture(before, e.base, mark, i)
+      if m in {cmElems, cmShrunk}:
+        if e.replaced: return cmReplaced
+        return (if sameLenTerm(after, before): cmElems else: cmShrunk)
     dec i
-  false
+  cmReject
 
 proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =
@@ -1584,14 +1602,28 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         var vp = vp0
         var recvNow = recvSV
         var capDecline = false
+        var replaced = false
         for (cl, cell) in w.frame.capCells:
           if cl != stmt.iaRecvName or not p.env.hasKey(cell) or
              not vp0.env.hasKey(cell): continue
           if sameSymVal(p.env[cell], vp0.env[cell]): continue
-          if elementsOnlyWritten(recvSV, vp0.env[cell], wMark):
-            recvNow = vp0.env[cell]
-          else:
+          # RFC-0016 HRV-79j: a shrink (`setLen` down, `pop`, `del`) keeps
+          # the buffer, so the store lands in it at any index the entry
+          # length admitted (probed, c and cpp, debug and release: no
+          # defect, the slot past the new length unread, a regrow zeroes
+          # it). Only a scalar element is modelled so (a destructor-bearing
+          # slot past `len` is not probed). A whole reassignment to a seq no
+          # longer than the entry lands the store in the NEW buffer; past
+          # its length the write is outside it, so that index declines.
+          # Growth (capacity decides, c and cpp disagree) is not provable
+          # and declines.
+          let m = classifyCapture(recvSV, vp0.env[cell], wMark)
+          let scalarElem = recvSV.seqElemTy.kind in {itInt, itBool}
+          if m == cmReject or (m == cmShrunk and not scalarElem):
             capDecline = true
+          else:
+            recvNow = vp0.env[cell]
+            if m == cmReplaced: replaced = true
         if capDecline:
           let d = w.degrade(ceCaptureByRefUnmodelled,
             "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
@@ -1603,6 +1635,22 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           survivors.add forkPathTainted(vp0, vp0.pc & @[inLoCond, inHiCond],
                                         vp0.env, d)
           continue
+        # RFC-0016 HRV-79j: after a whole reassignment the store lands in
+        # the new buffer only at an index inside it; an index past its
+        # length writes outside it (native memory outside the seq), which
+        # is not modelled.
+        var extraPc: seq[Z3Bool]
+        if replaced:
+          let inNew = toZ3Int(idxSV) < recvNow.seqLen   # [placeholder-audited]
+          let dPast = w.degrade(ceCaptureByRefUnmodelled,
+            "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
+            "whose value applies a closure that replaced the captured seq " &
+            "with a shorter one, at an index past the new length: natively " &
+            "the store lands outside the new buffer, so the result is not " &
+            "modelled (ceCaptureByRefUnmodelled)")
+          survivors.add forkPathTainted(vp0,
+            vp0.pc & @[inLoCond, inHiCond, not inNew], vp0.env, dPast)
+          extraPc.add inNew
         if not isBackedSeqElemTy(recvSV.seqElemTy):
           # RFC-0016 K9c follow-up: no array to store into (`storeSeqElem`
           # raised). The value is lowered first, so its raises are kept; on
@@ -1614,7 +1662,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             tUnsupportedFieldSeq(recvSV.seqElemTy, "an element stored into a " &
               "seq of an element type the model does not back"),
             freshDegradeName("__seqAssignUnbacked"), scratch)
-          survivors.add unbackedElemSurvivor(vp, vp.pc & @[inLoCond, inHiCond],
+          survivors.add unbackedElemSurvivor(vp, vp.pc & @[inLoCond, inHiCond] & extraPc,
             envD, recvSV, stmt.iaLoc, "an element store", w)
           continue
         # RFC-0005 S8bc: every leaf of a tree element (`seqStoreArrs`); a
@@ -1634,7 +1682,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
               "fit the element type", kind = kind),
             freshDegradeName("__seqAssignDecline"), scratch)
           survivors.add forkPathTainted(vp,
-            vp.pc & @[inLoCond, inHiCond], envD, d)
+            vp.pc & @[inLoCond, inHiCond] & extraPc, envD, d)
           continue
         # N27 audit (item 1, round-6 fix round 3): rebinding the receiver
         # after a successful store. `recvSV` was already declined above
@@ -1658,7 +1706,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             if newEnv.hasKey(cell): newEnv[cell] = stored
             for (l2, c2) in w.frame.capCells:
               if c2 == cell and newEnv.hasKey(l2): newEnv[l2] = stored
-        survivors.add forkPath(vp, vp.pc & @[inLoCond, inHiCond], newEnv)
+        survivors.add forkPath(vp, vp.pc & @[inLoCond, inHiCond] & extraPc, newEnv)
       if elemOnlyWrites.len > wMark: elemOnlyWrites.setLen(wMark)
   exact(survivors)
 
@@ -1983,6 +2031,18 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       let ctx = requireCurrentContext()
       let newLen = toZ3Int(lenSV0)
       let oldLen = baseSV.seqLen # [placeholder-audited]
+      # RFC-0016 HRV-79j: a `setLen` that folds to no growth is a shrink:
+      # the buffer stays and the length drops, so the arrays are the old
+      # ones (as `pop`'s). The view below agreed with them at every slot
+      # under the old length, and no read reaches a slot past the new one
+      # (a bounds check, a regrow's own view, an `add`'s store). A lambda
+      # bound by a closure's write-back (`retBindEq`, the whole array) made
+      # a later element read a non-terminating query.
+      if foldedBoolValue(newLen <= oldLen) == Z3_L_TRUE:
+        env2[stmt.slRetName] = mkSeqSV(newLen, seqArrs(baseSV),
+                                       baseSV.seqElemTy)
+        survivors.add forkPath(p, p.pc, env2)
+        continue
       # A grown slot is a `newSeq` element (batch 6: one zeroing with
       # `lowerSeqNew`).
       let zeroArrs = seqNewZeroArrs(baseSV.seqElemTy)
@@ -7749,18 +7809,31 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       for f in facts:
         currentClosureCallAxioms.add f
         currentClosureCallAxiomStrs.add $f
-      # RFC-0016 HRV-79i: under an element store's value, a write-back whose
-      # every exit left the seq as the entry value with elements stored
-      # (`wv` has its length, the bounds check read it before the call).
+      # RFC-0016 HRV-79i/79j: under an element store's value, a write-back
+      # whose every exit left the seq as the entry value in place (elements
+      # stored, no longer: `wv` has its length) or as a seq no longer than
+      # the entry (a reassignment). The bounds check read the entry length
+      # before the call. An exit that may be longer (an `add`: a
+      # reallocation, c and cpp disagree) is not recorded.
       if elemOnlyArmDepth > 0 and wv.kind == svSeq and byRefEntry.hasKey(nm):
-        var onlyElems = exits.len > 0
+        var recordable = exits.len > 0
+        var anyReplaced = false
+        let entrySV = byRefEntry[nm]
         for (_, ev) in exits:
-          if not elementsOnlyWritten(byRefEntry[nm], ev, 0):
-            onlyElems = false
-        if onlyElems:
-          elemOnlyWrites.add (key: astId(requireCurrentContext(), wv.seqLen.raw),   # [placeholder-audited]
-                              wv: wv,
-                              base: byRefEntry[nm])
+          let m = classifyCapture(entrySV, ev, 0)
+          if m == cmReject:
+            if ev.kind == svSeq and entrySV.kind == svSeq and
+               not ev.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
+               not entrySV.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
+               ev.seqElemTy == entrySV.seqElemTy and
+               foldedBoolValue(ev.seqLen <= entrySV.seqLen) == Z3_L_TRUE:   # [placeholder-audited]
+              anyReplaced = true
+            else:
+              recordable = false
+          elif m == cmReplaced:
+            anyReplaced = true
+        if recordable:
+          elemOnlyWrites.add (res: wv, base: entrySV, replaced: anyReplaced)
       for (pc, ev) in exits:
         let eq = retBindEq(wv, ev)
         var ax = eq

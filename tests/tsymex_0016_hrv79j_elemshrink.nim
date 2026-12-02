@@ -1,0 +1,293 @@
+## RFC-0016 HRV-79j: an element store whose value applies a closure that
+## shrinks or replaces the captured seq.
+##
+## Native (probed on Nim 2.2.10, c and cpp, `--mm:orc`, debug and
+## `-d:release`, all four runs identical): `s[i] = g()` checks `i` against
+## the length BEFORE the call.
+##   - `g` shrinks `s` (`setLen` down, `pop`, `delete`): no IndexDefect for
+##     any index the entry length admitted; the store goes into the retained
+##     buffer, and `s` is left at the shrunk length. A slot written past the
+##     new length is unread (`s[i]` raises), and a regrow (`setLen`, `add`)
+##     zeroes or overwrites it.
+##   - `g` reassigns `s` whole: the store lands in the NEW buffer.
+##   - `g` grows `s` past its capacity: c keeps the store, cpp loses it, so
+##     growth stays declined (`ceCaptureByRefUnmodelled`).
+## A reassignment to a shorter seq, stored at an index past its length,
+## writes outside the new buffer: declined by name too.
+import std/[unittest, strutils]
+import nelli
+import nelli/symex
+import ./s8cu_helpers
+
+proc j1(a: int) =       # setLen down, the store index is the new length
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[1] = g()
+  if s.len == 1 and s[0] == a: symexTarget("hit")
+proc j1d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[1] = g()
+  if s.len == 3: symexTarget("hit")
+proc j2(a: int) =       # setLen(0), applied in h; the store is past the length
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.setLen(0); 5)
+  let h = proc (k: proc (): int): int = k()
+  s[0] = h(g)
+  if s.len == 0 and a > 0: symexTarget("hit")
+proc j2d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.setLen(0); 5)
+  let h = proc (k: proc (): int): int = k()
+  s[0] = h(g)
+  if s.len == 1: symexTarget("hit")
+proc j3(a: int) =       # pop, the stored index still live
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (discard s.pop(); 5)
+  s[0] = g()
+  if s.len == 2 and s[0] == 5 and s[1] == 0: symexTarget("hit")
+proc j3d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (discard s.pop(); 5)
+  s[0] = g()
+  if s.len == 2 and s[0] == a and a != 5: symexTarget("hit")
+proc j3b(a: int) =      # pop, the stored index is the popped slot: no defect
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (discard s.pop(); 5)
+  s[2] = g()
+  if s.len == 2 and s[0] == a and s[1] == 0: symexTarget("hit")
+proc j3bd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (discard s.pop(); 5)
+  s[2] = g()
+  if s.len == 3: symexTarget("hit")
+proc j4(a: int) =       # a symbolic index, g shrinks to 2
+  if a > 3 or a < 0: return
+  var s = @[1, 2, 3, 4]
+  let g = proc (): int = (s.setLen(2); 5)
+  s[a] = g()
+  if a == 3 and s.len == 2 and s[1] == 2: symexTarget("hit")
+proc j4d(a: int) =
+  if a > 3 or a < 0: return
+  var s = @[1, 2, 3, 4]
+  let g = proc (): int = (s.setLen(2); 5)
+  s[a] = g()
+  if a == 3 and s.len == 4: symexTarget("hit")
+proc j4b(a: int) =
+  if a > 3 or a < 0: return
+  var s = @[1, 2, 3, 4]
+  let g = proc (): int = (s.setLen(2); 5)
+  s[a] = g()
+  if a == 1 and s[1] == 5 and s[0] == 1 and s.len == 2: symexTarget("hit")
+proc j4bd(a: int) =
+  if a > 3 or a < 0: return
+  var s = @[1, 2, 3, 4]
+  let g = proc (): int = (s.setLen(2); 5)
+  s[a] = g()
+  if a == 1 and s[1] == 2: symexTarget("hit")
+proc j5(a: int) =       # the slot past the new length is gone after a regrow
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[2] = g()
+  s.setLen(4)
+  if s[2] == 0 and s[1] == 0 and s[0] == a: symexTarget("hit")
+proc j5d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[2] = g()
+  s.setLen(4)
+  if s[2] == 5: symexTarget("hit")
+proc j5b(a: int) =      # ... and so is it after an add
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[2] = g()
+  s.add 9
+  s.add 8
+  if s.len == 3 and s[1] == 9 and s[2] == 8: symexTarget("hit")
+proc j5bd(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[2] = g()
+  s.add 9
+  s.add 8
+  if s.len == 3 and s[2] == 5: symexTarget("hit")
+proc j6(a: int) =       # the entry length still decides the bounds check
+  var s = @[10, 20, 30]
+  let g = proc (): int = (s.setLen(1); 5)
+  try:
+    s[a] = g()
+  except IndexDefect:
+    if a >= 3: symexTarget("hit")
+proc j6d(a: int) =
+  var s = @[10, 20, 30]
+  let g = proc (): int = (s.setLen(1); 5)
+  try:
+    s[a] = g()
+  except IndexDefect:
+    if a >= 0 and a < 3: symexTarget("hit")
+proc j7(a: int) =       # reassign (a seq of the same length)
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s = @[7, 8, 9]; 5)
+  s[0] = g()
+  if s[0] == 5 and s[1] == 8 and s[2] == 9: symexTarget("hit")
+proc j7d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s = @[7, 8, 9]; 5)
+  s[0] = g()
+  if s[1] == 0: symexTarget("hit")
+proc j8(a: int) =       # reassign shorter, the store inside it
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1, 2]
+  let g = proc (): int = (s = @[7, 8]; 5)
+  s[1] = g()
+  if s.len == 2 and s[0] == 7 and s[1] == 5: symexTarget("hit")
+proc j8d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1, 2]
+  let g = proc (): int = (s = @[7, 8]; 5)
+  s[1] = g()
+  if s[0] == a and a != 7: symexTarget("hit")
+proc j9(a: int) =       # reassign shorter, symbolic index: some indices decline
+  if a > 3 or a < 0: return
+  var s = @[1, 2, 3, 4]
+  let g = proc (): int = (s = @[7, 8]; 5)
+  s[a] = g()
+  if a == 1 and s[1] == 5 and s[0] == 7: symexTarget("hit")
+proc j9d(a: int) =
+  if a > 3 or a < 0: return
+  var s = @[1, 2, 3, 4]
+  let g = proc (): int = (s = @[7, 8]; 5)
+  s[a] = g()
+  if a == 1 and s[1] == 8: symexTarget("hit")
+proc j10(a: int) =      # delete (shifts, shrinks)
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.delete(0); 5)
+  s[3] = g()
+  if s.len == 3 and s[0] == 2 and s[2] == 4: symexTarget("hit")
+proc j10d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 2, 3, 4]
+  let g = proc (): int = (s.delete(0); 5)
+  s[3] = g()
+  if s.len == 3 and s[2] == 5: symexTarget("hit")
+
+proc k2(a: int) =       # a closure's setLen alone, then an element read
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s.setLen(1); 5)
+  discard g()
+  if s[0] == a and s.len == 1: symexTarget("hit")
+proc k2d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s.setLen(1); 5)
+  discard g()
+  if s[0] != a: symexTarget("hit")
+
+# Declined by name.
+proc d1(a: int) =       # g grows past capacity: c keeps the store, cpp loses it
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.setLen(40); 5)
+  s[0] = g()
+  if s[0] == 5: symexTarget("hit")
+proc d2(a: int) =       # a reassignment to a longer seq (not told from growth)
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s = @[7, 8, 9, 10]; 5)
+  s[0] = g()
+  if s[0] == 5: symexTarget("hit")
+proc d3(a: int) =       # a reassignment to a shorter seq, stored past it
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s = @[7]; 5)
+  s[2] = g()
+  if s.len == 1: symexTarget("hit")
+proc d4(a: int, n: int) =   # setLen to a symbolic length
+  if a > 100 or a < -100 or n < 0 or n > 50: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.setLen(n); 5)
+  s[0] = g()
+  if s[0] == 5: symexTarget("hit")
+proc d5(a: int) =       # a shrink of a string seq (not probed)
+  if a > 100 or a < -100: return
+  var s = @["x", "y", "z"]
+  let g = proc (): int = (s.setLen(1); 5)
+  s[2] = $g()
+  if s.len == 1: symexTarget("hit")
+proc d6(a: int) =       # a push (add) beside the store
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s.add 8; 5)
+  s[0] = g()
+  if s[0] == 5: symexTarget("hit")
+
+let declKey = cellKey(faGeneric, "hrv79j")
+
+template sat(f: untyped) =
+  check pinFind(f, tLabel("hit")).status == sxSat
+template unsat(f: untyped) =
+  check pinFind(f, tLabel("hit")).status == sxUnsat
+
+suite "HRV-79j: a closure that shrinks the seq beside an element store":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 695
+  test "setLen down, the index at the new length":
+    sat(j1); unsat(j1d)
+  test "setLen(0), applied in h":
+    sat(j2); unsat(j2d)
+  test "pop":
+    sat(j3); unsat(j3d); sat(j3b); unsat(j3bd)
+  test "a symbolic index":
+    sat(j4); unsat(j4d); sat(j4b); unsat(j4bd)
+  test "a regrow zeroes the slot past the length, an add overwrites it":
+    sat(j5); unsat(j5d); sat(j5b); unsat(j5bd)
+  test "the entry length decides the bounds check":
+    sat(j6); unsat(j6d)
+  test "delete":
+    sat(j10); unsat(j10d)
+  test "a shrink alone, then an element read (a lambda view hung it)":
+    sat(k2); unsat(k2d)
+
+suite "HRV-79j: a closure that replaces the seq beside an element store":
+  test "a seq of the same length":
+    sat(j7); unsat(j7d)
+  test "a shorter seq, the store inside it":
+    sat(j8); unsat(j8d)
+  test "a shorter seq, a symbolic index":
+    sat(j9); unsat(j9d)
+
+suite "HRV-79j: declined by name":
+  test "growth past capacity":
+    pinDecline(d1, declKey, ceCaptureByRefUnmodelled,
+               needle = "changed the length of the captured seq")
+  test "a reassignment to a longer seq":
+    pinDecline(d2, declKey, ceCaptureByRefUnmodelled,
+               needle = "changed the length of the captured seq")
+  test "a reassignment to a shorter seq, stored past it":
+    pinDecline(d3, declKey, ceCaptureByRefUnmodelled,
+               needle = "past the new length")
+  test "setLen to a symbolic length":
+    pinDecline(d4, declKey, ceCaptureByRefUnmodelled,
+               needle = "changed the length of the captured seq")
+  test "a shrunk string seq":
+    pinDecline(d5, declKey, ceCaptureByRefUnmodelled,
+               needle = "changed the length of the captured seq")
+  test "an add":
+    pinDecline(d6, declKey, ceCaptureByRefUnmodelled,
+               needle = "changed the length of the captured seq")

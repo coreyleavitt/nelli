@@ -5,7 +5,7 @@
 ## that base's, a user one is the user's. A nested tuple or object's `==` and
 ## `hash` are the fields' (the leaves'), so a nested NaN leaf is never found
 ## and a nested `-0.0` is `0.0`. A seq or a ref element has no fixed-width
-## key (HRV-81g) and declines by name.
+## key (HRV-81h) and declines by name.
 ## Each exact shape is `pinFind` (native replay) with a reachable and a
 ## refuting twin.
 import std/[unittest, strutils, sets, sequtils, hashes]
@@ -21,9 +21,6 @@ type
   DF = distinct float
   DU = distinct int         # a user `==`
   DH = distinct int         # borrowed `==`, user `hash`
-  Col = enum red, green, blue
-  DE = distinct Col         # an enum base
-  D2 = distinct D           # a distinct of a distinct
   Pt = object
     x: int
     y: int
@@ -44,10 +41,6 @@ proc `==`(x, y: DU): bool = int(x) mod 10 == int(y) mod 10
 proc hash(x: DU): Hash = hash(int(x) mod 10)
 proc `==`(x, y: DH): bool {.borrow.}
 proc hash(x: DH): Hash = hash(int(x) mod 10)
-proc `==`(x, y: DE): bool {.borrow.}
-proc hash(x: DE): Hash {.borrow.}
-proc `==`(x, y: D2): bool {.borrow.}
-proc hash(x: D2): Hash {.borrow.}
 
 # a distinct element, local
 proc d1(x: int) =
@@ -191,14 +184,6 @@ proc u2(x: int) =
   var s: HashSet[DH]
   s.incl DH(1); s.incl DH(x)
   if s.len == 1: symexTarget("hit")
-proc u4(x: int) =
-  var s: HashSet[DE]
-  s.incl DE(red); s.incl DE(green)
-  if s.len == 1: symexTarget("hit")
-proc u5(x: int) =
-  var s: HashSet[D2]
-  s.incl D2(1); s.incl D2(x)
-  if s.len == 1: symexTarget("hit")
 proc u6(x: int) =
   var s: HashSet[(DU, int)]
   s.incl((DU(1), 2)); s.incl((DU(x), 2))
@@ -253,10 +238,8 @@ suite "HRV-81f: HashSet of a distinct or nested record":
     pinDecline(u1, declKey, seUnsupportedSetCharInterop)
     pinDecline(u2, declKey, seUnsupportedSetCharInterop)
     pinDecline(u6, declKey, seUnsupportedSetCharInterop)
-  test "declined by name: a borrow from an enum or a distinct base":
-    pinDecline(u4, declKey, seUnsupportedSetCharInterop)
-    pinDecline(u5, declKey, seUnsupportedSetCharInterop)
-  test "declined by name: a seq or a ref element (HRV-81g)":
+  # a borrow from an enum or a distinct base is backed by HRV-81g (its suite)
+  test "declined by name: a seq or a ref element (HRV-81h)":
     pinDecline(sq, declKey, seUnsupportedSetCharInterop)
     pinDecline(sq2, declKey, seUnsupportedSetCharInterop)
     pinDecline(rf, declKey, seUnsupportedSetCharInterop)

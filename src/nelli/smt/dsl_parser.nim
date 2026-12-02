@@ -15154,6 +15154,70 @@ proc parseToCountTable(n, calleeSym: NimNode; preamble: var seq[IRStmt];
     "toCountTable: argument shape")
   zeroValueForType(tabTy)
 
+proc parseToHashSet(n, calleeSym: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-81g. `toHashSet(keys)` of an array literal, an array of at
+  ## most 64 elements, or a seq (any expression of either type): the empty
+  ## set with `incl(key)` of each element in order (`sets.nim`:
+  ## `result = initHashSet[A](keys.len); for key in items(keys): incl(...)`).
+  ## The initial size only sizes the store, and the set's own routines
+  ## (`len`, `contains`) do not see the slot layout, so the fold is exact;
+  ## iteration over the result stays declined (`iterationOrder`). The
+  ## element type is the key array's, so it is backed (or declined) exactly
+  ## as a `var s: HashSet[T]` is. `nil` for any other call.
+  if calleeSym.kind != nnkSym or calleeSym.strVal != "toHashSet" or
+     n.len != 2 or not isStdlibDecl(calleeSym):
+    return nil
+  let setTy = classifyType(n).ty
+  if setTy.kind != itSet: return nil
+  var lit = n[1]
+  while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
+    lit = lit[lit.len - 1]
+  let res = freshSynth(ctx, "hsnew")
+  let ety = setTy.setElemTy
+  proc inclOf(kv: string): IRStmt =
+    mkAssign(res, mkSetIncl(mkVar(res), mkVar(kv)))
+  if lit.kind == nnkBracket and lit.len <= 64:
+    preamble.add mkLet(res, setTy, zeroValueForType(setTy))
+    for e in lit:
+      let kv = freshSynth(ctx, "hsk")
+      preamble.add mkLet(kv, ety, parseExpr(e, preamble, ctx))
+      preamble.add inclOf(kv)
+    return mkVar(res)
+  let acls = classifyType(lit)
+  if acls.ty.kind == itArray and acls.ty.size <= 64 and
+     acls.ty.elemTy == ety:
+    preamble.add mkLet(res, setTy, zeroValueForType(setTy))
+    let src = liftIndexContainer(parseExpr(lit, preamble, ctx), acls.ty,
+                                 preamble, ctx)
+    for i in 0 ..< acls.ty.size:
+      let kv = freshSynth(ctx, "hsk")
+      preamble.add mkIndexStmt(kv, src, mkIntLit(acls.ty.lo + i), ety,
+                               siteLoc(n), lo = acls.ty.lo)
+      preamble.add inclOf(kv)
+    return mkVar(res)
+  if acls.ty.kind == itSeq and acls.ty.seqElemTy == ety:
+    preamble.add mkLet(res, setTy, zeroValueForType(setTy))
+    let src = freshSynth(ctx, "hssrc")
+    preamble.add mkLet(src, acls.ty, parseExpr(lit, preamble, ctx))
+    let ln = freshSynth(ctx, "hskn")
+    preamble.add mkLet(ln, tInt(), mkSeqLen(mkVar(src)))
+    let iv = freshSynth(ctx, "hsiv")
+    preamble.add mkLet(iv, tInt(), mkIntLit(0))
+    var body: seq[IRStmt]
+    let kv = freshSynth(ctx, "hsk")
+    ctx.seqIndexRets.incl kv
+    body.add mkIndexStmt(kv, mkVar(src), mkVar(iv), ety, siteLoc(n))
+    body.add inclOf(kv)
+    body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
+    preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
+    return mkVar(res)
+  preamble.add ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`toHashSet` of other than an array (at most 64 elements) " &
+            "or a seq is not modelled -- path degraded to sxUnknown"),
+    "toHashSet: argument shape")
+  zeroValueForType(setTy)
+
 proc parseCountTableExtreme(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                             ctx: ParseCtx): IRExpr =
   ## RFC-0016 PRC-42f. `largest(t)` / `smallest(t)` of a CountTable: a scan of
@@ -19496,6 +19560,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
        n[1].typeKind != ntyNone and n[2].typeKind != ntyNone and
        not inSystemComparisons(n) and
        seqAliasRisk(n[1].getTypeInst) and seqAliasRisk(n[2].getTypeInst) and
+       # RFC-0016 HRV-81g: `HashSet`'s `==` is `counter == counter and s <=
+       # t` (sets.nim), a probe of each member: no payload shortcut, so the
+       # risk `seqAliasRisk` reads through its `data` seq is not one
+       classifyType(n[1]).ty.kind != itSet and
        not (isFreshOperand(n[1]) or isFreshOperand(n[2])):
       preamble.add ctx.declineAtSite(feUnsupportedOp,
         siteMsg(n, "RFC-0016 PRC-STR-a2: `==` of `" & n[1].getTypeInst.repr &
@@ -21532,6 +21600,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       if ctIR != nil: return ctIR
       let tcIR = parseToCountTable(n, calleeSym, preamble, ctx)
       if tcIR != nil: return tcIR
+      let thIR = parseToHashSet(n, calleeSym, preamble, ctx)   # HRV-81g
+      if thIR != nil: return thIR
     block:
       # RFC-0005 S8bl (item 1): `move(x)`.
       let mvIR = parseMoveExpr(n, calleeSym, preamble, ctx)

@@ -26,9 +26,7 @@ import nelli
 import nelli/symex
 import nelli/smt/canonicalize
 import ./s8cu_helpers
-import ./w3_fix_assertoff
 
-const declKey = cellKey(faGeneric, "w3_seqiter")
 
 proc popAfter(v: int) =
   if v == 4:
@@ -184,11 +182,3 @@ suite "W3 WA-3: items and pairs over a seq whose length changes":
     decides(keepLen, sxSat)
     check native(putBack(4)) == "hit"
     decides(putBack, sxSat)
-
-  test "a module that may compile assert out declines (S8cu)":
-    let nat = native(itemsPopOff(4))
-    checkpoint "native " & nat
-    check nat in ["IndexDefect", "AssertionDefect"]
-    pinDecline(itemsPopOff, declKey, feCheckOption)
-    check native(itemsPopOutside(4)) == "AssertionDefect"
-    pinDecline(itemsPopOutside, declKey, feCheckOption)

@@ -1992,6 +1992,13 @@ task test, "Run the test suite":
             "tsymex_0016_w1e_floatwidth",
             # RFC-0016 W1-p: the three probe agreements, natively (SND-07, SND-12, INT-21).
             "tsymex_0016_w1p_probes",
+            "tsymex_0016_w19d_scanmiss",
+            "tsymex_0016_w19d_importers",
+            "tsymex_0016_w19d_importers_scan",
+            "tsymex_0016_w19d_importers_b",
+            "tsymex_0016_w19d_importers_b_scan",
+            "tsymex_0016_w19d_cfgimport",
+            "tsymex_0016_w19d_cfgimport_scan",
             "tsymex_0016_int57_strlenstall",
             "tsymex_0016_int57_backstop",
             # RFC-0016 INT-57 / INT-74: the rendering order proved per band; a
@@ -2516,6 +2523,7 @@ task test, "Run the test suite":
             # carries soundness, gaps and violations. Walker 264->265.
             "tsymex_rfc0005_w1_parity",
             "tsymex_rfc0005_w3_seqiter",
+            "tsymex_rfc0005_w3_seqiter_off",
             "tsymex_rfc0005_w3_opqchecks",
             "tsymex_rfc0005_w3_stmtargs",
             # RFC-0005 0.9.1 wiring slice W2 -- the replay settle and the

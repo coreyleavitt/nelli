@@ -285,8 +285,10 @@ suite "HRV-79j: a closure that shrinks the seq beside an element store":
   test "the entry length decides the bounds check":
     sat(j6); unsat(j6d)
   test "delete (the shifted arrays are not stores over the entry's): declined, HRV-79k":
+    # classified as a replacement (the shifted arrays), so the store at the
+    # old last index is past the new length.
     pinDecline(j10, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
+               needle = "past the new length")
   test "a shrink alone, then an element read (a lambda view hung it)":
     sat(k2); unsat(k2d)
 
@@ -299,7 +301,8 @@ suite "HRV-79j: a closure that replaces the seq beside an element store":
     sat(j9)
     # indices 2 and 3 decline (past the new length), so the run cannot
     # refute: sxUnknown is the sound answer, not sxUnsat.
-    check pinFind(j9d, tLabel("hit")).status == sxUnknown
+    pinDecline(j9d, declKey, ceCaptureByRefUnmodelled,
+               needle = "past the new length")
 
 suite "HRV-79j: declined by name":
   test "growth past capacity":

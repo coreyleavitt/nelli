@@ -142,7 +142,7 @@ proc borrowedDistinctBase(h: NimNode): NimNode =
   ## parameter is a `distinct` type: that type's base, else nil. The borrowed
   ## `==`/`hash` is the base's own, and which one that is (the stdlib's, or
   ## a user's overload for the base) is not visible from the borrow, so the
-  ## caller probes the base as well (`symexSetEqBaseProbe`): an element is
+  ## caller probes the base as well (`symexSetEqProbe`, `base`): an element is
   ## backed only when the base's `==` and `hash`, resolved in the call
   ## site's scope, are the stdlib's too. A user overload visible at the
   ## borrow is visible at the call site, so it is found there; one visible
@@ -218,46 +218,35 @@ proc eqProbeBody(t: NimNode): NimNode =
       nnkDiscardStmt.newTree(c)))
 
 proc baseProbeCalls(callee: NimNode; key: string): NimNode =
-  ## RFC-0016 HRV-81g. One `symexSetEqBaseProbe` per base the closure just
-  ## accepted a borrow from (each decides alone, so a base whose `==` or
-  ## `hash` is a user's cannot be hidden by a sibling's); nil for none.
+  ## RFC-0016 HRV-81g. One `symexSetEqProbe` (its `base` form) per base the
+  ## closure just accepted a borrow from: each decides alone, so a base whose
+  ## `==` or `hash` is a user's cannot be hidden by a sibling's; nil for none.
   var seen: seq[string]
   var calls = newStmtList()
   for b in setEqBorrowBases:
     let r = b.repr
     if r in seen: continue
     seen.add r
-    calls.add newCall(callee, newLit(key), eqProbeBody(b))
+    calls.add newCall(callee, newLit(key), eqProbeBody(b), newLit(true))
   setEqBorrowBases.setLen(0)
   if calls.len == 0: newEmptyNode() else: calls
 
-macro symexSetEqBaseProbe*(key: static string; probes: typed): untyped =
-  ## RFC-0016 HRV-81g. The probe of one borrowed routine's base type: ANDs
-  ## its verdict into `setEqVerdicts[key]` (the base's own borrows are
-  ## probed in turn, down a `distinct` chain).
+macro symexSetEqProbe*(key: static string; probes: typed;
+                       base: static bool = false): untyped =
+  ## RFC-0016 HRV-81e. Records `setEqVerdicts[key]`: the probe's `==` and
+  ## `hash` (`setEqProbes`) both compiled and every routine they reach for
+  ## equality and hashing is the stdlib's. HRV-81g: a `distinct`'s borrowed
+  ## routine is the base's own, so each borrow's base is probed in turn (the
+  ## same macro, `base` true: its verdict is ANDed into the key's, down a
+  ## `distinct` chain), which can only lower the verdict.
   var seen: seq[NimNode]
   var found: tuple[eq, hash: bool]
   setEqBorrowBases.setLen(0)
   let ok = stdEqClosure(probes, 0, seen, found, true)
   let verdict = ok and found.eq and found.hash
-  setEqVerdicts[key] = setEqVerdicts.getOrDefault(key, false) and verdict
-  if verdict: baseProbeCalls(bindSym"symexSetEqBaseProbe", key)
-  else:
-    setEqBorrowBases.setLen(0)
-    newEmptyNode()
-
-macro symexSetEqProbe*(key: static string; probes: typed): untyped =
-  ## RFC-0016 HRV-81e. Records `setEqVerdicts[key]`: the probe's `==` and
-  ## `hash` (`setEqProbes`) both compiled and every routine they reach for
-  ## equality and hashing is the stdlib's. HRV-81g: a borrowed routine's
-  ## base is then probed too (`symexSetEqBaseProbe`), which can only lower
-  ## the verdict.
-  var seen: seq[NimNode]
-  var found: tuple[eq, hash: bool]
-  setEqBorrowBases.setLen(0)
-  let ok = stdEqClosure(probes, 0, seen, found, true)
-  setEqVerdicts[key] = ok and found.eq and found.hash
-  if setEqVerdicts[key]: baseProbeCalls(bindSym"symexSetEqBaseProbe", key)
+  setEqVerdicts[key] =
+    if base: setEqVerdicts.getOrDefault(key, false) and verdict else: verdict
+  if verdict: baseProbeCalls(bindSym"symexSetEqProbe", key)
   else:
     setEqBorrowBases.setLen(0)
     newEmptyNode()

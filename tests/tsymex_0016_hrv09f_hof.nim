@@ -13,7 +13,8 @@
 ## the model keeps. The result's leaves are the per-leaf data arrays a seq of
 ## that element is held at (`allocateSeqArrs`), each the lambda of one leaf.
 ## A `ref` result is not this gap: a closure returning a `ref` has no result
-## binding at all (`feUnsupportedOp`, the unroll included), pinned below.
+## binding at all (`feUnsupportedOp`, the unroll included); HRV-09g made
+## it exact, pinned below.
 ## Every definite verdict is pinned against the compiled program's own run
 ## (`pinFind`), a sat twin and a refuting twin each; every refutation is
 ## backed by a native run of the same procedure over a range of inputs.
@@ -90,7 +91,7 @@ proc q1r(a: int) =
   let k = xs.map(proc(x: int): seq[int] = @[x, x and 7])
   if k[0].len != 2 or k[0][1] > 7 or k[0][1] < 0: symexTarget("hit")
 
-# --- a ref result: not a HOF gap, the closure result has no binding ----------
+# --- a ref result (HRV-09g: exact; was `feUnsupportedOp`) -------------------
 proc r1(a: int) =
   let xs = @[a, 1, 2, 3, 4, 5, 6, 7, 8, 9]
   let k = xs.map(proc(x: int): Box = Box(v: x))
@@ -183,10 +184,8 @@ suite "HRV-09f":
     check pinFind(f3, tLabel("hit")).status == sxSat
     check pinFind(f3r, tLabel("hit")).status == sxUnsat
 
-  test "a ref result: the closure result has no binding (pinned decline)":
-    let r = pinFind(r1, tLabel("hit"))
-    check r.status == sxUnknown
-    check named(r.errors, feUnsupportedOp)
+  test "a ref result is exact (HRV-09g: per-index allocation families)":
+    sat(r1)
 
   test "a heap-writing body keeps the unroll's budget (pinned decline)":
     let r = pinFind(w1, tLabel("hit"))

@@ -6921,6 +6921,9 @@ type HofFilterInst* = object
   ## lemmas at one argument term (`kind` 0: the count at `t` and at `t + 1`;
   ## 1: the `t`-th kept index). The lemmas are instantiated at the terms a
   ## query names (`hofFilterRoots`), an E-matching round by hand.
+  ## RFC-0016 HRV-09g: a `map` that allocates registers one per allocation
+  ## family the same way (`cntName` is the family `A_j`, `readIds` the
+  ## result's data arrays, `nthName` empty; `inst` ignores `kind`).
   ctx*: Z3Context
   cntName*, nthName*: string
   readIds*, srcIds*: HashSet[int]

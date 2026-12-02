@@ -6947,6 +6947,15 @@ proc symValFromRawAst(raw: RawZ3Ast, ty: IRType): SymVal =
     SymVal(kind: svFloat64, fp64: wrap[Z3Float64](ctx, raw))
   of itBitSet:   ## RFC-0005 S8bq: one bit-vector
     bitSetSV(wrap[Z3AnyAst](ctx, raw), ty.bsElemTy)
+  of itRef:
+    # RFC-0016 HRV-09g: one `Ref_T` address (the range `buildClosure`
+    # declared from `allocateSym(itRef)`'s representative). Each value exit
+    # binds it to the address the body returns (`retBindEq`'s `svRef` arm):
+    # a cell the body allocated (its `new` is fresh against every live ref
+    # the call descended with, and the exit's live refs carry it back), a
+    # captured one, or nil. Zero heap steps, as a callee's result.
+    SymVal(kind: svRef, refAst: wrap[Z3AnyAst](ctx, raw),
+           refPointee: ty.refPointeeTy)
   else:
     raise newException(ValueError,  # [raise-audited: category-c: caught immediately at its sole call site (see above)]
       "symValFromRawAst: unsupported closure return type kind " & $ty.kind)
@@ -8503,8 +8512,8 @@ proc applyClosureGuarded(clo: SymVal, argSyms: seq[SymVal], label: string;
   ## name the body's own first read used). Allocation counters max-merge and
   ## live refs union, as every closure exit: a ref minted only where `guard`
   ## fails is distinct from later ones, which no execution can observe. A
-  ## body that havocs a heap epoch (an opaque call) cannot be guarded per
-  ## element: the epoch names the caller's later input reads. It declines.
+  ## body that havocs a heap epoch (an opaque call) is guarded the same
+  ## way (RFC-0016 HRV-09g: the epoch count, below).
   var wp: ptr WalkCtx = nil
   if currentWalkCtxPtr != nil: wp = cast[ptr WalkCtx](currentWalkCtxPtr)
   let nRaise = if wp != nil: wp[].closureRaises.len else: 0
@@ -8522,20 +8531,17 @@ proc applyClosureGuarded(clo: SymVal, argSyms: seq[SymVal], label: string;
   result = applyClosureGround(clo, argSyms, label, env)
   if wp != nil and wp[].closureDidMutateHeap:
     let ctx = requireCurrentContext()
-    var epochMoved = false
-    for k, c in wp[].closureExitAllocCounters:
-      if k.startsWith(heapEpochPrefix) and c > beforeAlloc.getOrDefault(k, 0):
-        epochMoved = true
-    # RFC-0016 HRV-09e (b): only an application that may not happen has an
-    # epoch that cannot be placed. One that certainly does (the guard folds
-    # to `true`: a concrete length past the unroll bound) moves the epoch
-    # exactly as an unguarded call does.
-    if epochMoved and foldedBoolValue(guard) != Z3_L_TRUE:
-      closureDegrade(ceUnsupportedHof,
-        "closure call through " & label & " over a seq of unknown length " &
-          "havocs a heap (an opaque call in its body), which cannot be " &
-          "guarded per element (ceUnsupportedHof)")
-    else:
+    # RFC-0016 HRV-09g: a body that havocs a heap epoch (an opaque call) is
+    # guarded as any other: each key the exit heap holds is `ite(guard,
+    # exit, before)`. What the guard cannot place is the epoch count itself
+    # (max-merged, so it moves whether or not the application happened): a
+    # key no heap holds, read by the caller later, is named at the moved
+    # epoch (`heapInputName`), a constant that only guarded facts constrain.
+    # Where the application did not happen that read is free where it was
+    # the before-state's: a superset of the executions, never fewer, and
+    # the opaque call's own `feOpaqueEffectHavoc` gates a hit (HRV-09e (b)
+    # declined `ceUnsupportedHof` here for the free-length case).
+    block:
       let beforePath = Path(allocCounters: beforeAlloc)
       var keys: seq[string]
       for k in wp[].closureExitHeaps.keys: keys.add k
@@ -8666,6 +8672,65 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   hofRetMinted = ""
   let symD = degradeSymCounter
   let ownMints = if retMinted.len > 0: 1 else: 0
+  # ---- RFC-0016 HRV-09g: a `map` body that allocates ----
+  # Each application of a body that runs `new` (an object constructor of a
+  # `ref`) allocates its own cells: natively a fresh address per index and
+  # per allocation of the body. The one descent minted one constant per
+  # allocation (`ref_<T>_<n>`, `freshRef`); each is lifted to a function of
+  # the index, `A_j(i)`, injective and fresh by construction below
+  # (`liftAlloc`). Taken only when the descent's new live refs are exactly
+  # those constants, no epoch moved and nothing raised; the heap check
+  # (`liftHeap`) is below.
+  var liftMinted: seq[tuple[tid: string; c: Z3AnyAst]]
+  let savedLiftAlloc = wp[].closureExitAllocCounters   ## the descent's exit
+  var liftAsm: seq[Z3Bool]   ## what `new` asserted of each constant
+  let beforeLive = if savedDidMutate: savedExitLive else: wp[].callerLiveRefs
+  block liftCandidate:
+    if e.hofOp != "map" or not wp[].closureDidMutateHeap: break liftCandidate
+    if wp[].closureRaises.len != nRaise: break liftCandidate
+    var tids: seq[string]
+    for k in wp[].closureExitAllocCounters.keys: tids.add k
+    sort(tids)
+    var minted: seq[tuple[tid: string; c: Z3AnyAst]]
+    for tid in tids:
+      let c0 = beforeAlloc.getOrDefault(tid, 0)
+      let c1 = wp[].closureExitAllocCounters[tid]
+      if c1 == c0: continue
+      if tid.startsWith(heapEpochPrefix) or not currentRefSorts.hasKey(tid) or
+         c1 < c0:
+        break liftCandidate
+      for n in c0 + 1 .. c1:
+        minted.add (tid: tid, c: wrap[Z3AnyAst](ctx, rawConstOf(ctx,
+          currentRefSorts[tid], "ref_" & tid & "_" & $n)))
+    if minted.len == 0: break liftCandidate
+    for k, rs in wp[].closureExitLiveRefs:
+      let old = beforeLive.getOrDefault(k, @[])
+      for r in rs:
+        var known = false
+        for o in old:
+          if o.raw == r.raw: known = true
+        for m in minted:
+          if m.tid == k and m.c.raw == r.raw: known = true
+        if not known: break liftCandidate
+    for m in minted:
+      var seen = false
+      for r in wp[].closureExitLiveRefs.getOrDefault(m.tid, @[]):
+        if r.raw == m.c.raw: seen = true
+      if not seen: break liftCandidate   # the freshness cap: not lifted
+    liftMinted = minted
+    for j, m in minted:
+      template neq(a, b: Z3AnyAst): Z3Bool =
+        not wrap[Z3Bool](ctx, checkedEq(ctx, a.raw, b.raw))
+      if currentNilConsts.hasKey(m.tid):
+        liftAsm.add neq(m.c, currentNilConsts[m.tid])
+      for r in beforeLive.getOrDefault(m.tid, @[]) &
+               beforeLive.getOrDefault(ptrPreKey(m.tid), @[]):
+        liftAsm.add neq(m.c, r)
+      for fam in beforeLive.getOrDefault(hofAllocKey(m.tid), @[]):
+        liftAsm.add not wrap[Z3Bool](ctx, checkedSelect(ctx, fam.raw, m.c.raw))
+      liftAsm.add notEntryObject(ctx, m.tid, m.c)
+      for l in 0 ..< j:
+        if minted[l].tid == m.tid: liftAsm.add neq(m.c, minted[l].c)
   proc withdraw() =
     ## The descent's residue: all of it is about the one application at the
     ## free index, which the lambda (or the unroll) replaces.
@@ -8696,7 +8761,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     let rl = if bq.queryRLimit != 0 and bq.queryRLimit < bq.seqQueryRLimit:
                bq.queryRLimit
              else: bq.seqQueryRLimit
-    refuteStatus(ctx, closureBodyCallerPc & currentCallerPc & q,
+    refuteStatus(ctx, closureBodyCallerPc & currentCallerPc & liftAsm & q,
                  wp[].settings, rl) == zsUnsat
   proc raiseDead(r: ClosureRaise): bool =
     ## A raise the drains fork under a path condition that cannot hold (`x
@@ -8866,7 +8931,48 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
              wp[].closureVarOuts.len == savedVarOuts.len and
              degradeCount() == nDegrade and symD == sym0 + ownMints and
              arms.len > 0 and not hofArmsFailed
-  if pure and wp[].closureDidMutateHeap:
+  # RFC-0016 HRV-09g: an allocating body's exit heap differs from the one
+  # it descended from only at the cells it allocated: checked per key, at a
+  # fresh address `q` none of the constants is (`liftHeap`).
+  var liftHeap: seq[tuple[k: string; exitH, prev: Z3AnyAst]]
+  if pure and wp[].closureDidMutateHeap and liftMinted.len > 0:
+    let beforePath = Path(allocCounters: beforeAlloc)
+    var keys: seq[string]
+    for k in wp[].closureExitHeaps.keys: keys.add k
+    sort(keys)
+    for k in keys:
+      let exitH = wp[].closureExitHeaps[k]
+      let prev =
+        if beforeHeaps.hasKey(k): beforeHeaps[k]
+        else:
+          let srt = ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw)
+          let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw,
+            heapInputName(beforePath, k).cstring)
+          wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, srt))
+      if prev.raw == exitH.raw: continue
+      let hSort = ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw)
+      if getSortKind(ctx, hSort) != skArray:
+        pure = false
+        break
+      let dom = ctx.checkErr Z3_get_array_sort_domain(ctx.raw, hSort)
+      # a name no other term uses (`q` occurs in this query alone)
+      let q = wrap[Z3AnyAst](ctx, rawConstOf(ctx, dom,
+        "__hofalloc.q." & $serial0 & "." & k))
+      var qf: seq[Z3Bool]
+      var anyOfSort = false
+      for m in liftMinted:
+        if sortId(ctx, sortOfRaw(ctx, m.c.raw)) == sortId(ctx, dom):
+          anyOfSort = true
+          qf.add not wrap[Z3Bool](ctx, checkedEq(ctx, q.raw, m.c.raw))
+      let differs = not wrap[Z3Bool](ctx, checkedEq(ctx,
+        wrap[Z3AnyAst](ctx, checkedSelect(ctx, exitH.raw, q.raw)).raw,
+        wrap[Z3AnyAst](ctx, checkedSelect(ctx, prev.raw, q.raw)).raw))
+      qf.add differs
+      if not anyOfSort or not refutes(qf):
+        pure = false
+        break
+      liftHeap.add (k: k, exitH: exitH, prev: prev)
+  elif pure and wp[].closureDidMutateHeap:
     pure = sameHeap(wp[].closureExitHeaps, wp[].closureExitAllocCounters)
   proc conj(fs: openArray[Z3Bool]): Z3Bool =
     result = mkBool(true)
@@ -8935,6 +9041,38 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     var rs: seq[ClosureRaise]
     for k in live: rs.add wp[].closureRaises[k]
     rs
+  # ---- RFC-0016 HRV-09g: the allocation families ----
+  # `A_j : Int -> Ref_T`, one per constant the descent minted; `inv_T` and
+  # `tag_T : Ref_T -> Int` per ref sort. `A_j(i)` is element `i`'s `j`-th
+  # allocation; the lemmas `inv(A_j(t)) == t` and `tag(A_j(t)) == j`
+  # (instantiated at the terms a query names, `hofFilterRoots`) make the
+  # family injective and the families disjoint, and `isNew_T(p)` (`0 <=
+  # inv(p) < len`, and `p` is `A_tag(p)(inv(p))`) names its range. Every
+  # value the descent read off a constant is read off `A_j(i)` (`sigma`).
+  var famA: seq[RawZ3FuncDecl]
+  var famInv, famTag: Table[string, RawZ3FuncDecl]
+  var sigFrom, sigTo: seq[Z3AnyAst]
+  let intSort = ctx.checkErr Z3_mk_int_sort(ctx.raw)
+  proc app1(fd: RawZ3FuncDecl; a: RawZ3Ast): Z3AnyAst =
+    var args = @[a]     # a HEAP seq (`rawApp1`'s Z3 4.15 hazard)
+    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_app(ctx.raw, fd, 1,
+      cast[ptr UncheckedArray[RawZ3Ast]](addr args[0])))
+  for j, m in liftMinted:
+    let srt = currentRefSorts[m.tid]
+    if not famInv.hasKey(m.tid):
+      famInv[m.tid] = mkPinnedUnaryDecl(ctx, "__hofalloc.inv." & $serial0 &
+        "." & m.tid, srt, intSort)
+      famTag[m.tid] = mkPinnedUnaryDecl(ctx, "__hofalloc.tag." & $serial0 &
+        "." & m.tid, srt, intSort)
+    famA.add mkPinnedUnaryDecl(ctx, "__hofalloc.A." & $serial0 & "." & $j,
+      intSort, srt)
+    sigFrom.add m.c
+    sigTo.add app1(famA[j], iVar.raw)
+  if liftMinted.len > 0:
+    anyElim = true
+    for k in 0 ..< armGuard.len:
+      armGuard[k] = wrap[Z3Bool](ctx,
+        substAst(armGuard[k].raw, sigFrom, sigTo).raw)
   # ---- R(i): the arms as one term ----
   var elimLeaves: seq[seq[Z3AnyAst]]   # HRV-09e (a): per arm, per leaf
   var merged: seq[Z3AnyAst]
@@ -8953,6 +9091,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
         ls = @[wrap[Z3AnyAst](ctx, arms[k].v.bo.raw)]
       for j in 0 ..< ls.len:
         ls[j] = substAst(ls[j].raw, armFrom[k], armTo[k])
+        ls[j] = substAst(ls[j].raw, sigFrom, sigTo)   # HRV-09g
         if hasFreshRet(ls[j].raw): elimFail = true
       if elimLeaves.len > 0 and ls.len != elimLeaves[0].len: elimFail = true
       elimLeaves.add ls
@@ -9017,6 +9156,95 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       wp[].sinks.raiseOrder.add rskClosure
     currentClosureExitPc.add noneBefore.apply(lenZ)
     wp[].sinks.raiseOrder.add rskClosureExit
+  proc liftAlloc(arrs: seq[Z3AnyAst]) =
+    ## RFC-0016 HRV-09g. The applications' allocations, once the model is
+    ## built: each heap key the body wrote is, at an address `p` the family
+    ## allocated, the cell element `inv(p)`'s application wrote there
+    ## (`sigma` at `inv(p)`), and elsewhere the heap it descended from; the
+    ## counters stay moved (a later `new` mints past the constants, which no
+    ## term keeps), and each sort's `isNew` joins the live refs
+    ## (`hofAllocKey`: `assertFreshness` keeps a later allocation off it).
+    ## Facts: no `isNew` holds of nil or of a live ref of before; the
+    ## lemmas at each `A_j(t)` a query names.
+    var tids: seq[string]
+    for m in liftMinted:
+      if m.tid notin tids: tids.add m.tid
+    proc isNewIn(tid: string; p: Z3AnyAst): Z3Bool =
+      let ix = wrap[Z3Int](ctx, app1(famInv[tid], p.raw).raw)
+      var anyFam = mkBool(false)
+      for j, m in liftMinted:
+        if m.tid != tid: continue
+        let tg = wrap[Z3Int](ctx, app1(famTag[tid], p.raw).raw)
+        anyFam = anyFam or ((tg == mkInt(j)) and wrap[Z3Bool](ctx,
+          checkedEq(ctx, app1(famA[j], ix.raw).raw, p.raw)))
+      (ix >= mkInt(0)) and (ix < lenZ) and anyFam
+    proc mkInst(aD, invD, tagD: RawZ3FuncDecl; tid: string;
+                olds: seq[Z3AnyAst]; code: int):
+                proc (kind: int; t: Z3AnyAst): seq[Z3Bool] =
+      ## One family's lemmas at `t` (a factory: each closure its own decls).
+      result = proc (kind: int; t: Z3AnyAst): seq[Z3Bool] =
+        let at = app1(aD, t.raw)
+        result.add wrap[Z3Bool](ctx, checkedEq(ctx, app1(invD, at.raw).raw,
+                                               t.raw))
+        result.add wrap[Z3Int](ctx, app1(tagD, at.raw).raw) == mkInt(code)
+        result.add notEntryObject(ctx, tid, at)
+        for fam in olds:
+          result.add not wrap[Z3Bool](ctx, checkedSelect(ctx, fam.raw, at.raw))
+    proc lambdaRef(p: Z3AnyAst; body: Z3AnyAst): Z3AnyAst =
+      var pApp = ctx.checkErr Z3_to_app(ctx.raw, p.raw)
+      wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw, 1'u32,
+        cast[ptr UncheckedArray[RawZ3App]](addr pApp), body.raw))
+    var heaps = beforeHeaps
+    for (k, exitH, prev) in liftHeap:
+      let dom = ctx.checkErr Z3_get_array_sort_domain(ctx.raw,
+        ctx.checkErr Z3_get_sort(ctx.raw, exitH.raw))
+      var tid = ""
+      for t in tids:
+        if sortId(ctx, currentRefSorts[t]) == sortId(ctx, dom): tid = t
+      let p = wrap[Z3AnyAst](ctx, rawConstOf(ctx, dom,
+        "__hofalloc.p." & $serial0 & "." & k))
+      let ix = app1(famInv[tid], p.raw)
+      var tos = @[ix]
+      for j in 0 ..< liftMinted.len: tos.add app1(famA[j], ix.raw)
+      let atP = substAst(exitH.raw, @[wrap[Z3AnyAst](ctx, iVar.raw)] & sigFrom,
+                         tos)
+      let body = wrap[Z3AnyAst](ctx, checkedIte(ctx, isNewIn(tid, p).raw,
+        wrap[Z3AnyAst](ctx, checkedSelect(ctx, atP.raw, p.raw)).raw,
+        wrap[Z3AnyAst](ctx, checkedSelect(ctx, prev.raw, p.raw)).raw))
+      heaps[k] = lambdaRef(p, body)
+    var live = beforeLive
+    for tid in tids:
+      let p = wrap[Z3AnyAst](ctx, rawConstOf(ctx, currentRefSorts[tid],
+        "__hofalloc.p." & $serial0 & "." & tid))
+      let fam = lambdaRef(p, wrap[Z3AnyAst](ctx, isNewIn(tid, p).raw))
+      var facts: seq[Z3Bool]
+      if currentNilConsts.hasKey(tid):
+        facts.add not isNewIn(tid, currentNilConsts[tid])
+      for r in beforeLive.getOrDefault(tid, @[]) &
+               beforeLive.getOrDefault(ptrPreKey(tid), @[]):
+        facts.add not isNewIn(tid, r)
+      for f in facts:
+        currentClosureCallAxioms.add f
+        currentClosureCallAxiomStrs.add $f
+      live.mgetOrPut(hofAllocKey(tid), @[]).add fam
+    # Instantiated at each `A_j(t)` a query names, and at each read `k[t]`
+    # of the result (a select of its lambda, which Z3 beta-reduces).
+    var readIds: HashSet[int]
+    for a in arrs: readIds.incl astId(ctx, a.raw)
+    for j, m in liftMinted:
+      hofFilterInsts.add HofFilterInst(ctx: ctx, readIds: readIds,
+        cntName: "__hofalloc.A." & $serial0 & "." & $j, nthName: "",
+        inst: mkInst(famA[j], famInv[m.tid], famTag[m.tid], m.tid,
+                     beforeLive.getOrDefault(hofAllocKey(m.tid), @[]), j))
+    wp[].closureDidMutateHeap = true; currentClosureDidMutateHeap = true
+    wp[].closureExitHeaps = heaps; currentClosureExitHeaps = heaps
+    var alloc = beforeAlloc
+    for m in liftMinted:
+      alloc[m.tid] = max(alloc.getOrDefault(m.tid, 0),
+                         savedLiftAlloc.getOrDefault(m.tid, 0))
+    wp[].closureExitAllocCounters = alloc
+    currentClosureExitAllocCounters = alloc
+    wp[].closureExitLiveRefs = live; currentClosureExitLiveRefs = live
   if e.hofOp == "map":
     let leaves = if anyElim: some(merged) else: hofLeafTerms(r, outTy)
     if leaves.isNone: return none(SymVal)
@@ -9031,6 +9259,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
          ctx.checkErr(Z3_get_sort(ctx.raw, leaves.get[k].raw)):
         return none(SymVal)
       arrs.add lambdaOver(ctx, iVar, leaves.get[k])
+    if liftMinted.len > 0: liftAlloc(arrs)
     emitRaises()
     return some(mkSeqSV(seqSV.seqLen, arrs, outTy)) # [placeholder-audited]
   # filter

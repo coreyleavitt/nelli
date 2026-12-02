@@ -573,7 +573,7 @@ proc sortOfTuple*(sv: SymVal): seq[RawZ3Sort] =
   else:
     result.add ctx.checkErr Z3_get_sort(ctx.raw, rawAnyAstOf(sv))
 
-proc mkPinnedUnaryDecl(ctx: Z3Context; name: string;
+proc mkPinnedUnaryDecl*(ctx: Z3Context; name: string;
                        dom, rng: RawZ3Sort): RawZ3FuncDecl =
   ## A unary func-decl `name: dom -> rng`, inc-ref'd for the run's lifetime
   ## (never dec'd: the context is torn down at run end) BEFORE any other Z3
@@ -2399,6 +2399,25 @@ proc noteAllocation*(ctx: Z3Context; newRef: Z3AnyAst) =
   ## RFC-0016 INT-82. Record the address a `new` minted.
   allocatedNames.incl declName(ctx, getAppDecl(newRef))
 
+proc refPreOf(ctx: Z3Context; typeId: string; t: RawZ3Ast): Z3Bool =
+  ## RFC-0016 INT-82. `@pre_<typeId>(t)`: `t` is an object of the entry
+  ## state (the decl made once per run context).
+  if preDecls.ctx != cast[pointer](ctx.raw):
+    preDecls = (ctx: cast[pointer](ctx.raw),
+                decls: initTable[string, RawZ3FuncDecl]())
+  if not preDecls.decls.hasKey(typeId):
+    preDecls.decls[typeId] = mkPinnedUnaryDecl(ctx, "@pre_" & typeId,
+      currentRefSorts[typeId], ctx.checkErr Z3_mk_bool_sort(ctx.raw))
+  var args = @[t]     # a HEAP seq (`rawApp1`'s Z3 4.15 hazard)
+  wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_app(ctx.raw, preDecls.decls[typeId], 1,
+    cast[ptr UncheckedArray[RawZ3Ast]](addr args[0])))
+
+proc notEntryObject*(ctx: Z3Context; typeId: string; t: Z3AnyAst): Z3Bool =
+  ## RFC-0016 HRV-09g. `t` is an allocation, no object of the entry state:
+  ## the fact `refProvenanceRoots` gives a `new`'s constant, for an address
+  ## that is a term (a `map`'s per-index allocation, `A(t)`).
+  not refPreOf(ctx, typeId, t.raw)
+
 proc refProvenanceRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
   ## RFC-0016 INT-82. The provenance facts of every `Ref` term `base`
   ## reaches (the section comment above). Empty when the run allocated
@@ -2406,20 +2425,11 @@ proc refProvenanceRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
   if allocatedNames.len == 0: return
   ensureProvKinds()
   let kinds = provKinds
-  if preDecls.ctx != cast[pointer](ctx.raw):
-    preDecls = (ctx: cast[pointer](ctx.raw),
-                decls: initTable[string, RawZ3FuncDecl]())
   var refSortOf: Table[int, string]          # sort id -> typeId
   for typeId, s in currentRefSorts: refSortOf[sortId(ctx, s)] = typeId
   proc refTypeOf(t: RawZ3Ast): string =
     refSortOf.getOrDefault(sortId(ctx, sortOfRaw(ctx, t)), "")
-  proc pre(typeId: string; t: RawZ3Ast): Z3Bool =
-    if not preDecls.decls.hasKey(typeId):
-      preDecls.decls[typeId] = mkPinnedUnaryDecl(ctx, "@pre_" & typeId,
-        currentRefSorts[typeId], ctx.checkErr Z3_mk_bool_sort(ctx.raw))
-    var args = @[t]     # a HEAP seq (`rawApp1`'s Z3 4.15 hazard)
-    wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_app(ctx.raw, preDecls.decls[typeId], 1,
-      cast[ptr UncheckedArray[RawZ3Ast]](addr args[0])))
+  proc pre(typeId: string; t: RawZ3Ast): Z3Bool = refPreOf(ctx, typeId, t)
   proc entryConst(name: string): bool =
     name in preExistingNames and name notin allocatedNames
   # An entry-state array reached by a term: the array term over entry

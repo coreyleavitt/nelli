@@ -3524,13 +3524,25 @@ cells = []
 id = "HRV-09g"
 table = "5.9"
 title = "a closure returning a `ref` (any `map` past the bound to a `ref`); a free-length `map` whose body has an opaque call"
-state = "open"
-note = "split from HRV-09f. (1) A closure whose return type is a `ref` has no result binding: `symValFromRawAst` does not wrap a `ref`, so every application declines `feUnsupportedOp` (and `ceClosureBodyUncertain`), the bounded unroll included; measured at walker 661 (685 pre-landing), `tsymex_0016_hrv09f_hof` `r1` (`xs.map(proc(x: int): Box = Box(v: x))`). Past that, a `ref` result per element allocates (the allocation counter moves, so the symbolic descent is not pure) and would need a fresh address per index. (2) `e1` (a free-length `map` with an opaque call in its body) stays `ceUnsupportedHof`: no verdict would move (the opaque havoc is `sxUnknown` at a concrete length too), and a model needs a heap per application and a symbolic epoch count for the caller's later input reads. (3) `hofFilterRoots` instantiates one round: terms the instances name (`xs[nth(t, 0)]`) are not instantiated again, so a refutation that needs a chain of instances may stay `beSolverUndef`. Not measured: Windows."
+state = "closed"
+note = "closed at walker 707 (placeholder), c and cpp (see the handoff), every verdict `pinFind`ed with a sat and a refuting twin, every refutation also run natively over a range of inputs. (1) `symValFromRawAst` wraps an `itRef` result (one `Ref_T` address, the range `buildClosure` declares); each value exit binds it (`retBindEq`'s `svRef` arm), the body's `new` is fresh against the call's live refs and its exit live refs carry it back, so each call is its own cell: a direct call (`a1`..`a6r`: value, two calls distinct, a write through one leaves the other, a captured ref returned is that ref, a nil branch, distinct from allocations before and after) and the bounded unroll (`m1`/`m1r`) are exact. Past the bound and over a free length, `lowerHofSymbolic` lifts the body's allocations (`liftAlloc`): each constant the descent minted (`ref_<T>_<n>`) becomes `A_j(i)`, `A_j : Int -> Ref_T`; `inv_T`/`tag_T : Ref_T -> Int` with the lemmas `inv(A_j(t)) == t`, `tag(A_j(t)) == j`, not an entry object (`notEntryObject`), off every earlier family, instantiated at each `A_j(t)` and each read of the result a query names (registered as a `HofFilterInst`); `isNew_T(p)` (`0 <= inv(p) < len`, `p == A_tag(p)(inv(p))`) holds of no live ref of before nor nil, and joins the live refs (`hofAllocKey`), so `assertFreshness` keeps a later `new` off it. Each heap key the body wrote is checked to differ only at the minted addresses (a fresh `q`, refuted) and becomes `lambda p. ite(isNew(p), exit[i := inv(p), c_j := A_j(inv(p))][p], before[p])`. `r1`..`r4r` (ten elements) and `v1`..`v4r` (free length) exact. (2) `applyClosureGuarded` no longer declines a moved epoch (`ceUnsupportedHof`): the heap keys are guarded as any other, and the moved epoch count names later reads of untouched keys by a constant only guarded facts constrain (a superset of the executions). `e1` (hofbig) now reaches a real `OverflowDefect` (`sxRaised`, replayed); this row's `e1` is the opaque havoc. What does not move is HRV-09h."
 source = "HRV-09f"
-evidence = "`tests/tsymex_0016_hrv09f_hof.nim` `r1` (`feUnsupportedOp`), `tests/tsymex_0016_hrv09c_hofbig.nim` `e1` (`ceUnsupportedHof`)"
+evidence = "`tests/tsymex_0016_hrv09g_mapref.nim` (c and cpp): `a1`..`a6r`, `m1`/`m1r`, `r1`..`r4r`, `v1`..`v4r`, `e1`; `tsymex_0016_hrv09f_hof` `r1` now `sxSat`; `tsymex_0016_hrv09c_hofbig` `e1` now `sxRaised`."
 moves = "a map to a ref exact; the free-length epoch havoc modelled"
-pins = ["tsymex_0016_hrv09f_hof", "tsymex_0016_hrv09c_hofbig"]
-cells = ["errorkind:ceUnsupportedHof"]
+pins = ["tsymex_0016_hrv09g_mapref", "tsymex_0016_hrv09f_hof", "tsymex_0016_hrv09c_hofbig"]
+cells = []
+
+[[row]]
+id = "HRV-09h"
+table = "5.9"
+title = "a closure body tainted by an opaque call's havoc binds no value; an allocating `map` body that raises, moves an epoch or writes another cell; one-round `filter` instantiation"
+state = "open"
+note = "split from HRV-09g. (1) A `map` body that makes an opaque call: its exits carry the havoc's taint, so `applyClosureGround` drops their value arms (`ceClosureBodyUncertain`) and the result is free: no refutation of the result (`e1v`, `k[1] != xs[1]`) nor even of the length with the guarded unroll's free-length paths (`e1r`, `k.len != 2` under `xs.len == 2`, measured `sxUnknown`). Same at a concrete length (HRV-09e `e3`/`e4`). (2) `liftAlloc` is taken only when the allocating body raised nothing, moved no epoch, its new live refs are exactly the constants it minted (the freshness cap not hit) and every heap key it wrote differs only at those; anything else keeps the unroll (`beBudgetExhaustedUnmodelled` past the bound). Not measured. (3) `hofFilterRoots` instantiates one round: terms the instances name (`xs[nth(t, 0)]`) are not instantiated again, so a refutation that needs a chain of instances may stay `beSolverUndef`. Not attempted at HRV-09g. Not measured: Windows."
+source = "HRV-09g"
+evidence = "`tests/tsymex_0016_hrv09g_mapref.nim` `e1r`/`e1v` (`ceClosureBodyUncertain`)"
+moves = "a havoc-tainted closure body's value bound; allocating bodies beyond the lift's conditions"
+pins = ["tsymex_0016_hrv09g_mapref"]
+cells = ["errorkind:ceClosureBodyUncertain"]
 
 [[row]]
 id = "HRV-79"

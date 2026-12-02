@@ -16,8 +16,9 @@
 ## (2) A body calling a captured closure value: the capture contributed no
 ## funcSym domain sort (`seUnsupportedCompoundSortLeaf`); it contributes
 ## none now, and the call is a closure call like any other.
-## (3) A body that havocs a heap epoch (an opaque call) declines
-## `ceUnsupportedHof` in `applyClosureGuarded`, pinned.
+## (3) A body that havocs a heap epoch (an opaque call) declined
+## `ceUnsupportedHof`; since HRV-09g it is the opaque havoc, pinned (its
+## `x + b.v` reaches a real `OverflowDefect`).
 ## Every definite verdict is pinned against the compiled program's own run
 ## (`pinFind`), a sat twin and a refuting twin each.
 import std/[unittest, strutils, sequtils]
@@ -236,7 +237,9 @@ suite "HRV-09c":
       check not named(f.errors, seUnsupportedCompoundSortLeaf)
     unsat(g1r); unsat(g2r)
 
-  test "(3) a body that havocs a heap epoch declines by name":
+  test "(3) a body that havocs a heap epoch is the opaque havoc (HRV-09g)":
+    # `x + b.v` over a havocked `b.v` overflows at some element: a real
+    # `OverflowDefect` (`ext` leaves 7, `x` near `high(int)`), replayed.
     let r = pinFind(e1, tLabel("hit"))
-    check r.status == sxUnknown
-    check named(r.errors, ceUnsupportedHof)
+    check r.status == sxRaised
+    check not named(r.errors, ceUnsupportedHof)

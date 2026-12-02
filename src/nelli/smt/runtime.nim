@@ -9359,6 +9359,145 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
   emitRaises()
   some(mkSeqSV(keptLen, arrs, outTy))
 
+const ordPairTerms = 12
+  ## RFC-0016 W-36i. The most index terms an order instance pairs per query
+  ## (`lowerHofOrder`): 144 lemmas at most.
+
+proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
+  ## RFC-0016 W-36i. `algorithm.isSorted` and `sort`/`sorted` over a seq of
+  ## scalars (an integer kind or `bool`) by the default `cmp` (`hofDispatch`'s
+  ## `isSorted`/`sorted` arm and the `sort` statement arm, `dsl_parser.nim`,
+  ## admit only that comparator, the `cmp(x, y)`/`cmp(y, x)` lambda, and a
+  ## literal order), exact at ANY length, symbolic included, with no
+  ## quantifier and no unroll. `le(x, y)` is `x <= y` (`Descending`: `y <=
+  ## x`); `cmp` of a scalar is -1, 0 or 1, so `cmp(..) * order` cannot
+  ## overflow and `isSorted`'s `> 0` test is `not le`. `le` is a total order.
+  ##   * `isSorted(s)` is `ok(len)`, `ok(n) = n <= 1 or (ok(n - 1) and
+  ##     le(s[n-2], s[n-1]))`, the library's adjacent loop as a recursive
+  ##     function (`Z3_add_rec_def`, unfolded by Z3 on demand). Its negation
+  ##     names a fresh `k` with `0 <= k`, `k + 1 < len` and `not le(s[k],
+  ##     s[k+1])` (true of every unsorted seq: a skolem witness).
+  ##   * `sorted(s)` is the seq `r` of the same length with `r[i] =
+  ##     s[find(i, 0)]`, `rank(j, n)` the number of `k < n` that sort before
+  ##     `s[j]` (strictly before, or equal at a lower index: the stable
+  ##     position) and `find(i, j)` the first index at or after `j` whose
+  ##     rank is `i`. For a total order the rank is a bijection of `[0, len)`
+  ##     and `r` IS the stably sorted seq (for a scalar, equal elements are
+  ##     the same value, so every sort agrees).
+  ## Both definitions are exact, so a model is a real input. A refutation
+  ## over a free length needs facts an induction would give; they are
+  ## asserted at the index terms each query names (`hofFilterRoots`'s
+  ## `pairs`), each a theorem of the definitions at every argument, so none
+  ## prunes a model: sortedness `0 <= a <= c < len -> le(r[a], r[c])` over
+  ## every pair of named indices with 0 and `len - 1` (the array property
+  ## fragment's instantiation set, complete for it: Bradley, Manna, Sipma
+  ## 2006), and for `sorted` the bijection at each named index (`rank` of a
+  ## read of `s` lies in `[0, len)` and `find` takes it back; `find` of a
+  ## read of `r` likewise), whose `rank` terms join the pair set. Measured
+  ## (Z3 5.1.0, `scratchpad/w36iprobe`): every pin decides in under 0.2 s;
+  ## the quantified adjacent form `forall i. s[i] <= s[i+1]` is `unknown`
+  ## at 60 s on `s[0] > s[len-1]`, and W-36f's quantified permutation is
+  ## `unknown` at 60 s on a multiset refutation this form refutes in 0.01 s.
+  let ctx = requireCurrentContext()
+  let isSort = e.hofOp in ["sorted", "sortedDesc"]
+  let desc = e.hofOp in ["isSortedDesc", "sortedDesc"]
+  let resTy = if isSort: tSeq(e.hofRetElemTy) else: tBool()
+  let seqSV = lower(env, e.hofSeq)
+  if seqSV.kind != svSeq or seqSV.isUnsupportedFieldPlaceholder: # [placeholder-audited]
+    if seqSV.kind == svSeq:
+      declinePlaceholderInLower(seqSV, "", "algorithm." & e.hofOp)
+    return degradeAlloc(resTy, feUnsupportedExprKind,
+      "algorithm." & e.hofOp & ": receiver lowered to " &
+        plainEnglishSymValKind(seqSV.kind) & ", not a modelled seq -- " &
+        "degraded to sxUnknown (feUnsupportedExprKind)", "__hofOrdDegrade")
+  let lenZ = seqSV.seqLen # [placeholder-audited]
+  proc elemLe(x, y: SymVal): Z3Bool =
+    if desc: lowerCmp(y, x, bLe).bo else: lowerCmp(x, y, bLe).bo
+  proc elemLt(x, y: SymVal): Z3Bool =
+    if desc: lowerCmp(y, x, bLt).bo else: lowerCmp(x, y, bLt).bo
+  proc axiom(f: Z3Bool) =
+    currentClosureCallAxioms.add f
+    currentClosureCallAxiomStrs.add $f
+  var srcIds: HashSet[int]
+  for a in seqArrs(seqSV): srcIds.incl astId(ctx, a.raw)
+  let lastIx = lenZ - mkInt(1)
+  proc pairLemmas(sv: SymVal; guard: Z3Bool; ts: seq[Z3Int]): seq[Z3Bool] =
+    ## `elemLe(sv[a], sv[c])` for `0 <= a <= c < len`, over the distinct terms
+    ## of `ts` with 0 and `len - 1` (at most `ordPairTerms` of them: past it
+    ## a refutation may stay `sxUnknown`; no lemma is ever wrong).
+    var seen: HashSet[int]
+    var us: seq[Z3Int]
+    for t in @[mkInt(0), lastIx] & ts:
+      let id = astId(ctx, t.raw)
+      if id in seen or us.len >= ordPairTerms: continue
+      seen.incl id
+      us.add t
+    for a in us:
+      for c in us:
+        if astId(ctx, a.raw) == astId(ctx, c.raw): continue
+        let ante = guard and a >= mkInt(0) and a <= c and c < lenZ
+        result.add ante.implies(elemLe(seqElemAt(sv, a), seqElemAt(sv, c)))
+  if not isSort:
+    let okName = freshDegradeName("__srtok")
+    let ok = defineRecFun[Z3Int, Z3Bool](ctx, okName,
+      proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
+        ite(n <= mkInt(1), mkBool(true),
+            self.apply(n - mkInt(1)) and
+              elemLe(seqElemAt(seqSV, n - mkInt(2)), seqElemAt(seqSV, n - mkInt(1)))))
+    let b = ok.apply(lenZ)
+    let k = mkIntVar(ctx, freshDegradeName("__srt.k"))
+    axiom((not b).implies(k >= mkInt(0) and k + mkInt(1) < lenZ and
+      not elemLe(seqElemAt(seqSV, k), seqElemAt(seqSV, k + mkInt(1)))))
+    proc okPairs(ts: seq[(int, Z3AnyAst)]): seq[Z3Bool] =
+      var ixs: seq[Z3Int]
+      for (kind, t) in ts: ixs.add wrap[Z3Int](ctx, t.raw)
+      pairLemmas(seqSV, b, ixs)
+    hofFilterInsts.add HofFilterInst(ctx: ctx, cntName: okName & "#",
+      nthName: okName & "#", srcIds: srcIds, pairs: okPairs,
+      inst: proc(kind: int; t: Z3AnyAst): seq[Z3Bool] = @[])
+    return ofBool(b)
+  let rankName = freshDegradeName("__srtrank")
+  let findName = freshDegradeName("__srtfind")
+  let rank = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, rankName,
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; j, n: Z3Int): Z3Int =
+      let x = seqElemAt(seqSV, n - mkInt(1))
+      let y = seqElemAt(seqSV, j)
+      let before = elemLt(x, y) or (lowerCmp(x, y, bEq).bo and n - mkInt(1) < j)
+      ite(n <= mkInt(0), mkInt(0),
+          self.apply(j, n - mkInt(1)) + ite(before, mkInt(1), mkInt(0))))
+  let find = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, findName,
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; i, j: Z3Int): Z3Int =
+      ite(j >= lenZ, lenZ,
+          ite(rank.apply(j, lenZ) == i, j, self.apply(i, j + mkInt(1)))))
+  let iVar = mkIntVar(ctx, freshDegradeName("__srt.i"))
+  var arrs: seq[Z3AnyAst]
+  for a in seqArrs(seqSV):
+    arrs.add lambdaOver(ctx, iVar, wrap[Z3AnyAst](ctx,
+      checkedSelect(ctx, a.raw, find.apply(iVar, mkInt(0)).raw)))
+  let res = mkSeqSV(lenZ, arrs, e.hofRetElemTy)
+  var readIds: HashSet[int]
+  for a in arrs: readIds.incl astId(ctx, a.raw)
+  proc sortPairs(ts: seq[(int, Z3AnyAst)]): seq[Z3Bool] =
+    var ixs: seq[Z3Int]
+    for (kind, t) in ts:
+      let j = wrap[Z3Int](ctx, t.raw)
+      let inRange = j >= mkInt(0) and j < lenZ
+      if kind == 0:
+        let rj = rank.apply(j, lenZ)
+        result.add inRange.implies(rj >= mkInt(0) and rj < lenZ and
+                                   find.apply(rj, mkInt(0)) == j)
+        ixs.add rj
+      else:
+        let fj = find.apply(j, mkInt(0))
+        result.add inRange.implies(fj >= mkInt(0) and fj < lenZ and
+                                   rank.apply(fj, lenZ) == j)
+        ixs.add j
+    result.add pairLemmas(res, mkBool(true), ixs)
+  hofFilterInsts.add HofFilterInst(ctx: ctx, cntName: rankName & "#",
+    nthName: findName, readIds: readIds, srcIds: srcIds, pairs: sortPairs,
+    inst: proc(kind: int; t: Z3AnyAst): seq[Z3Bool] = @[])
+  res
+
 proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 C4 (ADR-0009). DSL higher-order call `filter`/`map`/`fold` over a
   ## `seq[T]` with a closure arg. INLINE path (concrete length ≤
@@ -9370,6 +9509,8 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## array-map, NO universal-∀); `fold` → raw `Z3_mk_app`; `filter` →
   ## `ceUnsupportedHof`. Bounded by seqInlineThreshold (≤ 8) — no
   ## combinatorial fan-out.
+  if e.hofOp in ["isSorted", "isSortedDesc", "sorted", "sortedDesc"]:
+    return lowerHofOrder(env, e)   # RFC-0016 W-36i
   let ctx = requireCurrentContext()
   let seqSV = lower(env, e.hofSeq)
   let hofResTy = if e.hofOp == "fold": e.hofRetElemTy else: tSeq(e.hofRetElemTy)

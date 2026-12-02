@@ -219,13 +219,15 @@ const explicitRows: seq[StdlibRow] = @[
     "algorithm.nim:376: a bottom-up merge sort (`mergeAlt`) over the " &
     "`while s < n` / `while m >= 0` loops: exact where the length is " &
     "concrete, so the loops close; a symbolic length meets the loop unwind " &
-    "bound (`algorithm.sort/symbolicLength`)", ovf),
+    "bound (`algorithm.sort/symbolicLength`), except over a scalar by " &
+    "`cmp`, modelled at any length (W-36i, `lowerHofOrder`)", ovf),
   # RFC-0016 W-36f: `isSorted` had no row (`feUnadmitted`).
   walked("algorithm.isSorted",
     "algorithm.nim:507: `result = true`, then `cmp(a[i], a[i+1]) * order > " &
     "0` over the adjacent pairs, `return false` at the first: exact where " &
     "the length is concrete (the loop unrolls, a string comparator read by " &
-    "its sign, W-36e); a symbolic length meets the loop unwind bound; the " &
+    "its sign, W-36e); a symbolic length meets the loop unwind bound, " &
+    "except over a scalar by `cmp`, modelled at any length (W-36i); the " &
     "`isSorted(a, order)` overload (algorithm.nim:534) passes `system.cmp[T]`",
     ovf),
   walked("algorithm.*",
@@ -460,11 +462,13 @@ const explicitRows: seq[StdlibRow] = @[
 
   # STY-06: what the walker cannot model of the stdlib, one `never` cell each.
   neverFacet("algorithm.sort/symbolicLength",
-    "sorting a symbolic-length sequence has no closed form in the theory " &
-    "(HRV-105): the output is a permutation of the input, which Z3's " &
-    "sequence theory cannot state without a multiset; `algorithm.sort` and " &
-    "`sorted` are walked by body, exact at a concrete length, and a " &
-    "symbolic length declines at the walker's loop unwind (`maxLoopUnwind`)",
+    "sorting a symbolic-length sequence by an arbitrary comparator has no " &
+    "closed form in the theory (HRV-105): the output is a permutation of " &
+    "the input ordered by a relation that need not be a total order; a seq " &
+    "of an integer kind or `bool` by `system.cmp` is modelled at any length " &
+    "(W-36i: the stable rank, `lowerHofOrder`), and any other `sort`, " &
+    "`sorted` or `isSorted` is walked by body, exact at a concrete length, " &
+    "a symbolic length declining at the walker's loop unwind (`maxLoopUnwind`)",
     nrTheory),
   neverFacet("strutils.formatFloat/window",
     "`formatFloat`/`formatBiggestFloat` outside the window their digits are " &

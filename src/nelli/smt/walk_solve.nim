@@ -6929,6 +6929,12 @@ type HofFilterInst* = object
   readIds*, srcIds*: HashSet[int]
   inst*: proc(kind: int; t: Z3AnyAst): seq[Z3Bool]
   done*: Table[(int, int), seq[Z3Bool]]
+  pairs*: proc(ts: seq[(int, Z3AnyAst)]): seq[Z3Bool]
+    ## RFC-0016 W-36i. An order instance (`isSorted`, `sort`/`sorted` over
+    ## any length, `lowerHofOrder`): its lemmas over every PAIR of the
+    ## index terms the query names (sortedness is a property of two
+    ## indices), built once per query from all of them (`kind` 0: a read
+    ## of the receiver, 1: of the result). Nil for a `filter`.
 
 var hofFilterInsts* {.threadvar.}: seq[HofFilterInst]
 
@@ -6977,12 +6983,18 @@ proc hofFilterRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
         let arrId = astId(ctx, a0)
         if arrId in hofFilterInsts[fi].readIds: keys.add (1, a1)
         elif arrId in hofFilterInsts[fi].srcIds: keys.add (0, a1)
+    var named: seq[(int, Z3AnyAst)]   # RFC-0016 W-36i: an order instance's
     for (kind, t) in keys:
+      if hofFilterInsts[fi].pairs != nil:
+        named.add (kind, wrap[Z3AnyAst](ctx, t))
+        continue
       let key = (kind, astId(ctx, t))
       if key notin hofFilterInsts[fi].done:
         hofFilterInsts[fi].done[key] =
           hofFilterInsts[fi].inst(kind, wrap[Z3AnyAst](ctx, t))
       for f in hofFilterInsts[fi].done[key]: result.add f
+    if hofFilterInsts[fi].pairs != nil and named.len > 0:
+      for f in hofFilterInsts[fi].pairs(named): result.add f
 
 proc globalRoots*(base: openArray[Z3Bool]): seq[Z3Bool] =
   ## The run-wide pools every walker query asserts beside its path's own

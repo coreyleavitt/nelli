@@ -153,8 +153,8 @@ suite "W-36h: formatFloat with a variable format or precision":
 proc fp3(x: float; p: int) =
   if x == 0.5 and p == 40 and formatFloat(x, ffDecimal, p).len == 42:
     symexTarget("hit")
-# `isSorted` and `sort` over an unbounded symbolic length: a refutation needs
-# every length, and the walked loop meets the unwind bound
+# `isSorted` and `sort` over an unbounded symbolic length: declined at the
+# walked loop's unwind bound until W-36i (`lowerHofOrder`), exact since
 proc us1(s: seq[int]) =
   if s.len >= 2 and isSorted(s) and s[0] > s[1]: symexTarget("hit")
 proc us2(s: seq[int]) =
@@ -162,11 +162,9 @@ proc us2(s: seq[int]) =
   t.sort()
   if t.len >= 2 and t[0] > t[1]: symexTarget("hit")
 
-suite "W-36h: a raise, and declines by name (W-36i)":
+suite "W-36h: a raise, and what W-36i made exact":
   test "a precision outside -1 .. 32 raises at the conversion":
     check pinFind(fp3, tLabel("hit")).status == sxRaised
-  test "isSorted and sort over an unbounded symbolic length":
-    for f in [symexFind(us1, tLabel("hit")), symexFind(us2, tLabel("hit"))]:
-      check not f.trusted
-      check f.status == sxUnknown
-      check f.errors.named(beBudgetExhausted)
+  test "isSorted and sort over an unbounded symbolic length (W-36i: exact)":
+    check pinFind(us1, tLabel("hit")).status == sxUnsat
+    check pinFind(us2, tLabel("hit")).status == sxUnsat

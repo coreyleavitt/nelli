@@ -673,8 +673,10 @@ proc emitExpr*(e: IRExpr): NimNode =
   of iekHofCall:          ## Phase 15 C4
     let initArg = if e.hofInit != nil: emitExpr(e.hofInit)
                   else: newNilLit()
+    let cloArg = if e.hofClosure != nil: emitExpr(e.hofClosure)  # W-36i
+                 else: newNilLit()
     newCall(bindSym"mkHofCall", newLit(e.hofOp), emitExpr(e.hofSeq),
-            emitExpr(e.hofClosure), emitIRType(e.hofRetElemTy), initArg)
+            cloArg, emitIRType(e.hofRetElemTy), initArg)
   of iekNil:              ## Phase 15 R5
     newCall(bindSym"mkNil", emitIRType(e.nilPointee))
   of iekZeroValue:        ## RFC-0005 S8u
@@ -18520,6 +18522,68 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
   ctx.iterSpec = @[]
   mkCall(key, retNameC, argIRs, retTy)
 
+proc orderModelOp(n: NimNode; first: string): string =
+  ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
+  ## `sorted` or `sort` call `n` (`n[1]` the receiver), or "" to walk the
+  ## library body as before. Admitted: a `seq` of an integer kind or `bool`
+  ## (a total order under `system.cmp`), and after the receiver only a
+  ## literal `SortOrder` and a comparator that is `system.cmp` itself or a
+  ## lambda whose whole result is `cmp(x, y)` or `cmp(y, x)` over its two
+  ## parameters (the second flips the order). Any other comparator may be no
+  ## total order, so the adjacent loop the library runs is not the pairwise
+  ## property the model uses: it is walked. `first` is the op's stem
+  ## (`isSorted` or `sorted`; `sort` is `sorted` assigned back).
+  if n.len < 2: return ""
+  let ri = resolveRoutineImpl(n[0])
+  if ri == nil or stdlibRoutineKey(ri) notin
+     ["algorithm.sort", "algorithm.sorted", "algorithm.isSorted"]:
+    return ""
+  let recv = unwrapHidden(n[1])
+  let rc = classifyType(recv)
+  if rc.ty.kind != itSeq or rc.ty.seqElemTy.kind notin {itInt, itBool}:
+    return ""
+  var asc = true
+  for i in 2 ..< n.len:
+    var a = n[i]
+    while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          a.len >= 1:
+      a = a[a.len - 1]
+    if a.kind == nnkSym and a.strVal in ["Ascending", "Descending"]:
+      if a.strVal == "Descending": asc = not asc
+    elif a.kind in {nnkIntLit .. nnkUInt64Lit} and
+         a.typeKind == ntyEnum and a.intVal in [0'i64, 1]:
+      if a.intVal == 0: asc = not asc   # `Descending` is 0
+    elif a.kind == nnkSym and a.strVal == "cmp" and
+         (let ci = resolveRoutineImpl(a); ci != nil and
+          stdlibRoutineKey(ci) == "system.cmp"):
+      discard
+    elif a.kind == nnkLambda and a.len >= 7 and a[3].kind == nnkFormalParams:
+      var ps: seq[NimNode]
+      for d in a[3][1 .. ^1]:
+        if d.kind == nnkIdentDefs:
+          for k in 0 ..< d.len - 2: ps.add d[k]
+      var b = a[6]
+      while b.kind == nnkStmtList and b.len == 1: b = b[0]
+      if b.kind == nnkReturnStmt and b.len == 1: b = b[0]
+      if b.kind in {nnkAsgn, nnkFastAsgn} and b.len == 2 and
+         b[0].kind == nnkSym and b[0].symKind == nskResult:
+        b = b[1]
+      b = unwrapHidden(b)
+      if ps.len != 2 or b.kind != nnkCall or b.len != 3 or
+         b[0].kind != nnkSym or b[0].strVal != "cmp":
+        return ""
+      let ci = resolveRoutineImpl(b[0])
+      if ci == nil or stdlibRoutineKey(ci) != "system.cmp": return ""
+      let x = unwrapHidden(b[1])
+      let y = unwrapHidden(b[2])
+      if x.kind != nnkSym or y.kind != nnkSym: return ""
+      if x == ps[0] and y == ps[1]: discard
+      elif x == ps[1] and y == ps[0]: asc = not asc
+      else: return ""
+    else:
+      return ""
+  if asc: first else: first & "Desc"
+
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 HRV-13b part 8: `e.msg` of the innermost handler's `as e` is the
   # in-flight message, the same string `getCurrentExceptionMsg()` reads.
@@ -20671,6 +20735,16 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                          else: nil
             return mkHofCall(calleeSym.strVal, seqIR, closureIR,
                              retElemTy, initIR)
+    # RFC-0016 W-36i: `algorithm.isSorted` / `sorted` over a seq of scalars
+    # by `cmp` (`orderModelOp`) is modelled at any length (`lowerHofOrder`),
+    # not walked: the walked loop met the unwind bound at a symbolic length.
+    if calleeSym.kind == nnkSym and
+       calleeSym.strVal in ["isSorted", "sorted"]:
+      let op = orderModelOp(n, calleeSym.strVal)
+      if op.len > 0:
+        let rty = classifyType(unwrapHidden(n[1])).ty
+        return mkHofCall(op, parseExpr(n[1], preamble, ctx), nil,
+                         rty.seqElemTy)
     # RFC-0016 INT-80: `sequtils.concat(seqs: varargs[seq[T]])` is a left
     # fold of `iekSeqConcat` over the varargs array's elements, each read
     # where Nim builds the array (`omElements`); no operands is the empty seq
@@ -32551,6 +32625,13 @@ proc parseStmtInner(n: NimNode,
               return mkAssign(recvName,
                 mkStrOp(iekStrUnsupported, "string add (non-string arg)",
                         @[mkVar(recvName), argIR]))
+          # RFC-0016 W-36i: `s.sort()` by `cmp` over scalars is `s :=
+          # sorted(s)` (`orderModelOp`, `lowerHofOrder`); any other is walked.
+          if calleeName == "sort" and recvCls.ty.kind == itSeq:
+            let op = orderModelOp(n, "sorted")
+            if op.len > 0:
+              return mkAssign(recvName, mkHofCall(op, mkVar(recvName), nil,
+                                                  recvCls.ty.seqElemTy))
           # `s.add(v)` on a seq
           if calleeName == "add" and recvCls.ty.kind == itSeq and n.len == 3:
             let val = parseExpr(n[2], preamble, ctx)

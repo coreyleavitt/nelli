@@ -13230,6 +13230,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentClosureCallAxiomStrs, paramBoundaryAbort, ptrAims,
     pendingClosureChoices, closureChoiceSerial, closureDescentSerial,
     hofArmCollect, hofArms, hofArmsFailed, hofRetMinted,   # RFC-0016 HRV-09f
-    elemOnlyWrites, elemOnlyArmDepth)   # RFC-0016 HRV-79i
+    elemOnlyWrites, elemOnlyArmDepth,   # RFC-0016 HRV-79i
+    replacedLens, shrinkRecs, pendingShrink, capAssigned)   # RFC-0016 HRV-79j
 
 registerThreadStateRelease(releaseThreadState)

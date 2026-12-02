@@ -614,9 +614,17 @@ proc isExemptedLine(fname, trimmed: string): bool =
   ## returns on before this peek.
   ##
   ## RFC-0016 INT-34 B6b: `bindsViewWholeShape` is `walk_expr.nim`'s now.
+  ##
+  ## RFC-0016 HRV-79j: the element-store write-back check reads an
+  ## assignment's own value (`s = del(s, i)`, an `isAssign` of `iekSeqDel`),
+  ## emitted by the parser directly as the assignment's (never through
+  ## `parseAtomicOperand`); a hoisted one would fall to the "other
+  ## assignment" arm (`capAssigned`, the store declines), never a wrong
+  ## verdict.
   (fname == "src/nelli/smt/runtime.nim" and
     (trimmed == "if formal.isVar and stmt.cargs[i].kind == iekVar:" or
-     trimmed == "assignsChar: stmt.avalue.kind == iekStrSetAt)")) or
+     trimmed == "assignsChar: stmt.avalue.kind == iekStrSetAt)" or
+     trimmed == "elif not capAssigned and stmt.avalue.kind == iekSeqDel and")) or
   (fname == "src/nelli/smt/walk_expr.nim" and
     trimmed == "if s.lvalue != nil and s.lvalue.kind == iekTupleLit:")
 

@@ -1209,6 +1209,13 @@ type
                                      ## TYPE, not just its name, so the
                                      ## re-box can allocate the distinct sort
                                      ## when no parameter of that type did.
+      borrowUnsigned*:     int       ## RFC-0016 W-27b. 0: `borrowOp` on the
+                                     ## base as it is. 8/16/32/64: a borrowed
+                                     ## unsigned operator (`+%` .. `<=%`): the
+                                     ## operands are read as unsigned at this
+                                     ## width and an arithmetic result back
+                                     ## as the signed base (system's own
+                                     ## definition, `arithmetics.nim`).
     of iekLambda:
       ## Phase 15 Cluster C (C1, ADR-0009). A lambda expression.
       lambdaSite*:     tuple[siteHash: int64, declOrder: int]
@@ -2958,11 +2965,14 @@ proc withFloatChecks*(e: IRExpr, on: set[CheckOption]): IRExpr =
   e
 
 proc mkBorrowOp*(op: IRBinop, lhs, rhs: IRExpr,
-                 returnsDistinct: bool, distinctTy: IRType): IRExpr =
+                 returnsDistinct: bool, distinctTy: IRType;
+                 unsignedWidth = 0): IRExpr =
   ## Phase 15 G5: a `{.borrow.}`-proc operator on a `distinct T`.
+  ## RFC-0016 W-27b: `unsignedWidth` > 0 for a borrowed unsigned operator
+  ## (`borrowUnsigned`).
   IRExpr(kind: iekBorrowOp, borrowOp: op, borrowLhs: lhs, borrowRhs: rhs,
          borrowReturnsDistinct: returnsDistinct,
-         borrowDistinctTy: distinctTy)
+         borrowDistinctTy: distinctTy, borrowUnsigned: unsignedWidth)
 
 proc mkLambda*(siteHash: int64, declOrder: int, params: seq[IRParam],
                body: IRStmt, captures: seq[string], retTy: IRType,
@@ -5694,7 +5704,8 @@ proc render*(e: IRExpr): string =
   of iekUnop:    "(" & $e.uop & " " & render(e.operand) & ")"
   of iekBorrowOp:  ## Phase 15 G5
     "(borrow:" & (if e.borrowDistinctTy == nil: ""
-                  else: e.borrowDistinctTy.distinctName) & " " & $e.borrowOp & " " &
+                  else: e.borrowDistinctTy.distinctName) & " " & $e.borrowOp &
+      (if e.borrowUnsigned > 0: "%u" & $e.borrowUnsigned else: "") & " " &
       render(e.borrowLhs) & " " & render(e.borrowRhs) & ")"
   of iekField:
     let suffix = if e.fieldName.len > 0: "." & e.fieldName else: "[" & $e.fieldIx & "]"

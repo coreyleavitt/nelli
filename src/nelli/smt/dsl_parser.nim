@@ -506,7 +506,8 @@ proc emitExpr*(e: IRExpr): NimNode =
   of iekBorrowOp:   ## Phase 15 G5
     let bw = newCall(bindSym"mkBorrowOp", emitBinop(e.borrowOp),
             emitExpr(e.borrowLhs), emitExpr(e.borrowRhs),
-            newLit(e.borrowReturnsDistinct), emitIRType(e.borrowDistinctTy))
+            newLit(e.borrowReturnsDistinct), emitIRType(e.borrowDistinctTy),
+            newLit(e.borrowUnsigned))
     if e.borrowSite.len > 0: newCall(bindSym"withSite", bw, newLit(e.borrowSite))
     else: bw
   of iekField:
@@ -4161,6 +4162,31 @@ proc liftIndexContainer(objIR: IRExpr, ty: IRType,
   preamble.add mkLet(synth, ty, objIR)
   mkVar(synth)
 
+proc isPrefixSlice(idxNode: NimNode): bool =
+  ## RFC-0016 W-27b. `idxNode` is system's prefix `..b` (deprecated), the
+  ## slice `0 .. b`.
+  idxNode.kind == nnkPrefix and idxNode.len == 2 and
+    idxNode[0].kind in {nnkSym, nnkIdent} and isBuiltinNamed(idxNode[0], [".."])
+
+proc hsliceIndexBounds(idxNode: NimNode; preamble: var seq[IRStmt];
+                       ctx: ParseCtx): tuple[ok: bool, lo, hi: IRExpr] =
+  ## RFC-0016 W-27b. An index that is an `HSlice[int, int]` VALUE (a `let`
+  ## holding `a .. b`, a prefix `..b`): system's `[]`(s, x: HSlice) is the
+  ## slice `x.a .. x.b`, as the infix index. The value is evaluated once
+  ## (bound to a fresh `let`) and its two fields are the bounds. Not ok for
+  ## any other index (a `BackwardsIndex` bound among them).
+  if idxNode.typeKind == ntyNone: return (false, nil, nil)
+  let hsTy = classifyType(idxNode).ty
+  if hsTy == nil or hsTy.kind != itTuple or hsTy.fields.len != 2 or
+     hsTy.fieldNames != @["a", "b"] or
+     hsTy.fields[0].kind != itInt or hsTy.fields[1].kind != itInt or
+     hsTy.fields[0].width != 64 or not hsTy.fields[0].signed or
+     hsTy.fields[1].width != 64 or not hsTy.fields[1].signed:
+    return (false, nil, nil)
+  let hs = freshSynth(ctx, "hsIdx")
+  preamble.add mkLet(hs, hsTy, parseExpr(idxNode, preamble, ctx))
+  (true, mkField(mkVar(hs), 0, "a"), mkField(mkVar(hs), 1, "b"))
+
 proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
                             rawIdxNode: NimNode, elemTy: IRType,
                             preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
@@ -4185,6 +4211,23 @@ proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
   while idxNode.kind in {nnkHiddenDeref, nnkHiddenAddr, nnkHiddenStdConv,
                          nnkStmtListExpr} and idxNode.len >= 1:
     idxNode = idxNode[idxNode.len - 1]
+  if isPrefixSlice(idxNode):
+    # RFC-0016 W-27b: system's prefix `..b` is `0 .. b`; a `^k` bound is
+    # `len - k`, as the infix slice's below.
+    var hiNode = idxNode[1]
+    while hiNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and
+          hiNode.len >= 1:
+      hiNode = hiNode[hiNode.len - 1]
+    let hiIR =
+      if hiNode.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and
+         hiNode.len == 2 and hiNode[0].kind in {nnkSym, nnkIdent} and
+         isBuiltinNamed(hiNode[0], ["BackwardsIndex", "^"]):
+        mkBinop(bSub, mkSeqLen(objIR), parseExpr(hiNode[1], preamble, ctx))
+      else:
+        parseExpr(idxNode[1], preamble, ctx)
+    if stringBacked:
+      return mkStrOp(iekStrSubstr, "[]", @[objIR, mkIntLit(0), hiIR])
+    return mkSeqSlice(objIR, mkIntLit(0), hiIR)
   if idxNode.kind == nnkInfix and idxNode.len == 3 and
      idxNode[0].kind in {nnkSym, nnkIdent} and
      isBuiltinNamed(idxNode[0], ["..", "..<"]):
@@ -4234,6 +4277,11 @@ proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
       ctx.seqIndexRets.incl synth   # RFC-0005 S8be
       return mkVar(synth)
   else:
+    let hsb = hsliceIndexBounds(idxNode, preamble, ctx)   # RFC-0016 W-27b
+    if hsb.ok:
+      if stringBacked:
+        return mkStrOp(iekStrSubstr, "[]", @[objIR, hsb.lo, hsb.hi])
+      return mkSeqSlice(objIR, hsb.lo, hsb.hi)
     preamble.add ctx.declineAtSite(
       feUnsupportedExprKind,
       "seq `[]` index is neither int-typed nor a recognizable " &
@@ -10880,6 +10928,37 @@ proc openArrayView(n: NimNode; preamble: var seq[IRStmt];
       "openArray view of an unmodelled storage (feUnsupportedOp)")
     mkSeqLit(@[], classifyType(n).ty.seqElemTy)
 
+const unsignedInfixOps = ["+%", "-%", "*%", "/%", "%%", "<%", "<=%"]
+  ## system's unsigned operators (`unsignedIntOps`), each the same operation
+  ## on `cast[uint]` of its operands
+
+proc unsignedOpBinop(op: string): IRBinop =
+  ## The operation an unsigned operator (`unsignedInfixOps`) applies to the
+  ## reinterpreted operands.
+  case op
+  of "+%": bAdd
+  of "-%": bSub
+  of "*%": bMul
+  of "/%": bDiv
+  of "%%": bMod
+  of "<%": bLt
+  else: bLe   # k2: fail-closed: "<=%", the last of `unsignedInfixOps`; callers check membership
+
+proc unsignedBorrowWidth(n: NimNode): int =
+  ## RFC-0016 W-27b. The width of the unsigned view of a `{.borrow.}` of an
+  ## unsigned operator (`n`, its infix): the operands' base, followed down
+  ## the `distinct` chain, must be a signed int of width 8 to 64 (system
+  ## defines the operators for `int` .. `int64` only). 0 when `n` is not
+  ## such a borrow, or the base is not that (the caller then declines).
+  if n.len != 3 or n[0].kind != nnkSym or
+     n[0].strVal notin unsignedInfixOps:
+    return 0
+  let g = distinctGround(classifyType(n[1]).ty)
+  if g == nil or g.kind != itInt or not g.signed or
+     g.width notin [8, 16, 32, 64]:
+    return 0
+  g.width
+
 proc parseUnsignedOp(n, a, b: NimNode; op: string;
                      preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8cb (item 5). `a +% b` and the rest of `unsignedIntOps`: system
@@ -10896,15 +10975,7 @@ proc parseUnsignedOp(n, a, b: NimNode; op: string;
   let (l, r) = parseOperandPair(a, b, preamble, ctx)
   let ul = mkConvIntReinterpret(l, ty.width, false)
   let ur = mkConvIntReinterpret(r, ty.width, false)
-  let bop =
-    case op
-    of "+%": bAdd
-    of "-%": bSub
-    of "*%": bMul
-    of "/%": bDiv
-    of "%%": bMod
-    of "<%": bLt
-    else: bLe
+  let bop = unsignedOpBinop(op)
   if bop in {bLt, bLe}: mkBinop(bop, ul, ur)
   else: mkConvIntReinterpret(mkBinop(bop, ul, ur), ty.width, true)
 
@@ -19778,8 +19849,21 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       if n[0].kind == nnkSym:
         let bi = borrowInfoFor(n[0])
         if bi.isBorrow:
+          # RFC-0016 W-27b: a borrowed unsigned operator (`+%` .. `<=%`) is
+          # system's operator on the base (`arithmetics.nim`,
+          # `comparisons.nim`: defined for `int` .. `int64` only): the
+          # operands read as unsigned at the base's width, an arithmetic
+          # result read back as the signed base, then re-boxed. W-27 declined
+          # it (`feUnsupportedOp`).
+          let uw = unsignedBorrowWidth(n)
+          if uw > 0:
+            let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)  ## A2a chokepoint (borrow intercept); RFC-0005 S8ax order
+            let bw = mkBorrowOp(unsignedOpBinop(n[0].strVal), l, r,
+                                bi.returnsDistinct, bi.distinctTy, uw)
+            if bw.borrowOp in {bDiv, bMod}: bw.borrowSite = srcSite(n)
+            return bw
           # RFC-0016 W-27: a borrow of an operator `binopForInfix` does not
-          # map (`+%`, `<%`) declines at the site, as the unborrowed one does.
+          # map declines at the site, as the unborrowed one does.
           if not infixOpModelled(n[0].strVal):
             return declineUnmodelledOp(n, "infix", preamble, ctx)
           let bop = binopForInfix(n[0].strVal)
@@ -20013,9 +20097,20 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       let elemTy = if seqCls.ty.kind == itSeq: seqCls.ty.seqElemTy
                    else: classifyType(n[1][0]).ty
       mkSeqLit(elems, elemTy)
+    of "..":
+      # RFC-0016 W-27b: system's prefix `..b` (deprecated) is
+      # `HSlice[int, T](a: 0, b: b)`, the infix `0 .. b` (W-41b's value
+      # arm). Another `T` than `int` (`.. ^1`, a BackwardsIndex) declines.
+      let hsTy = classifyType(n).ty
+      if isBuiltinNamed(n[0], [".."]) and n[1].typeKind == ntyInt and
+         hsTy.kind == itTuple and hsTy.fields.len == 2:
+        mkTupleLit(@[mkIntLit(0), parseAtomicOperand(n[1], preamble, ctx)],
+                   hsTy)
+      else:
+        declineUnmodelledOp(n, "prefix", preamble, ctx)
     else:
-      # RFC-0016 W-27: any other prefix (`..k`, an HSlice value) declines at
-      # the site; it was a macro-time `error()` that failed the user's build.
+      # RFC-0016 W-27: any other prefix declines at the site; it was a
+      # macro-time `error()` that failed the user's build.
       declineUnmodelledOp(n, "prefix", preamble, ctx)
   of nnkBracket:
     # Static array literal `[a, b, c]`. The element type comes from
@@ -21293,6 +21388,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             if idxNode[0].strVal == "..<":
               hiIR = mkBinop(bSub, hiIR, mkIntLit(1))
             return mkStrOp(iekStrSubstr, "[]", @[recvIR, loIR, hiIR])
+          elif isPrefixSlice(idxNode):
+            # RFC-0016 W-27b: system's prefix `..b` is `0 .. b`.
+            let hiIR = parseStrSliceBound(idxNode[1], recvIR, preamble, ctx)
+            return mkStrOp(iekStrSubstr, "[]", @[recvIR, mkIntLit(0), hiIR])
           elif idxNode.typeKind != ntyNone and
                classifyType(idxNode).ty.kind == itInt:
             # `s[i]` single-byte index read → char via at->toCode->BV8 bridge.
@@ -21301,9 +21400,13 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             let idxIR = parseExpr(idxNode, preamble, ctx)
             return mkStrOp(iekStrAt, "[]", @[recvIR, idxIR])
           else:
-            # Non-int, non-recognizable-range index (e.g. an HSlice VALUE
-            # bound to a name — bounds not statically extractable). CR-2a
-            # classified degrade; never a char mis-read (§0 clause (b)/(c)).
+            # RFC-0016 W-27b: an `HSlice[int, int]` value (a `let` holding a
+            # slice, a prefix `..b`) is the slice of its two fields.
+            let hsb = hsliceIndexBounds(idxNode, preamble, ctx)
+            if hsb.ok:
+              return mkStrOp(iekStrSubstr, "[]", @[recvIR, hsb.lo, hsb.hi])
+            # Non-int, non-recognizable-range index. CR-2a classified
+            # degrade; never a char mis-read (§0 clause (b)/(c)).
             preamble.add ctx.declineAtSite(
               feUnsupportedExprKind,
               "string `[]` index is neither int-typed nor a " &

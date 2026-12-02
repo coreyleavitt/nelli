@@ -10,10 +10,11 @@
 ##                                             guard rules the shape out)
 ## A new `error(` site fails until it is classified; a class `a` entry fails.
 ##
-## Part 2, the two shapes the census probe found reachable, each pinned as a
-## named decline with an exact twin: a `{.borrow.}` of the unsigned `+%`/`<%`
-## on a `distinct int` (`feUnsupportedOp`), and a variant object whose
-## discriminator is a `char` (`feUnsupportedParamType`).
+## Part 2, the shapes the census probe found reachable, each with an exact
+## twin: a `{.borrow.}` of the unsigned `+%`/`<%` on a `distinct int`, a prefix
+## `..` slice value, and a variant object whose discriminator is a `char`.
+## W-27 made them named declines; W-27b models them (pinned there in full,
+## `tests/tsymex_0016_w27b_shapes.nim`), so they are exact here.
 import std/[unittest, os, strutils, sequtils]
 import nelli
 import nelli/symex
@@ -150,16 +151,14 @@ proc rangeVarSut(r: RangeVar) =
 proc rangeVarNever(r: RangeVar) =
   if r.k == 4 and r.k == 3: symexTarget("hit")
 
-suite "RFC-0016 W-27: SUT shapes that stopped the build now decline by name":
-  test "a borrowed unsigned operator on a distinct int is a named decline":
+suite "RFC-0016 W-27: SUT shapes that stopped the build are exact (W-27b)":
+  test "a borrowed unsigned operator on a distinct int is exact":
     let a = pinFind(bUnsignedAdd, tLabel("hit"), pinSettingsConst)
     checkpoint show(a.errors)
-    check a.status == sxUnknown
-    check a.errors.named(feUnsupportedOp)
+    check a.status == sxSat and a.trusted
     let b = pinFind(bUnsignedLt, tLabel("hit"), pinSettingsConst)
     checkpoint show(b.errors)
-    check b.status == sxUnknown
-    check b.errors.named(feUnsupportedOp)
+    check b.status == sxSat and b.trusted
 
   test "the signed borrowed operator next to it stays exact (sat and unsat)":
     let s = pinFind(bSignedAdd, tLabel("hit"), pinSettingsConst)
@@ -170,11 +169,10 @@ suite "RFC-0016 W-27: SUT shapes that stopped the build now decline by name":
     checkpoint show(u.errors)
     check u.status == sxUnsat
 
-  test "a prefix `..` slice value is a named decline, its infix twin exact":
+  test "a prefix `..` slice value is exact, as its infix twin":
     let a = pinFind(prefixSlice, tLabel("hit"), pinSettingsConst)
     checkpoint show(a.errors)
-    check a.status == sxUnknown
-    check a.errors.named(feUnsupportedOp)
+    check a.status == sxSat and a.trusted
     let s = pinFind(prefixSliceTwin, tLabel("hit"), pinSettingsConst)
     checkpoint show(s.errors)
     check s.status == sxSat and s.trusted
@@ -182,13 +180,10 @@ suite "RFC-0016 W-27: SUT shapes that stopped the build now decline by name":
     checkpoint show(u.errors)
     check u.status == sxUnsat
 
-  test "a variant object with a char discriminator is a named decline":
-    # `symexFind`, not `pinFind`: the helper's native domain builder cannot
-    # draw a char-discriminated variant, and a decline has no verdict to pin.
-    let r = symexFind(charVarSut, tLabel("hit"), pinSettingsConst)
+  test "a variant object with a char discriminator is exact":
+    let r = pinFind(charVarSut, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedParamType)
+    check r.status == sxSat and r.trusted
 
   test "the range-discriminated variant next to it stays exact (sat and unsat)":
     let s = pinFind(rangeVarSut, tLabel("hit"), pinSettingsConst)

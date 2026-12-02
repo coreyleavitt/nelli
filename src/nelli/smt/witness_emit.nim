@@ -294,6 +294,20 @@ proc unrenderedReader(msg: string): NimNode =
   quote do:
     {.error: `m`.}
 
+proc discWindow(t: IRType): tuple[ok: bool, lo, hi: int64] =
+  ## The values of a non-enum discriminator type, when Nim can prove a
+  ## runtime discriminator over them (at most 2^16 values): a `range`'s
+  ## bounds, or (RFC-0016 W-27b) an unranged `char` or 8- or 16-bit int's
+  ## whole window.
+  if t == nil or t.kind != itInt: return (false, 0'i64, 0'i64)
+  if t.hasRange:
+    return (t.rangeHi - t.rangeLo < 65536, t.rangeLo, t.rangeHi)
+  if t.width notin [8, 16]: return (false, 0'i64, 0'i64)
+  if t.signed:
+    (true, -(1'i64 shl (t.width - 1)), (1'i64 shl (t.width - 1)) - 1)
+  else:
+    (true, 0'i64, (1'i64 shl t.width) - 1)
+
 proc emitTyAndReaderShared(ty: IRType, path: string,
                            witId: NimNode): (NimNode, NimNode) =
   ## Recursive: returns (Nim type AST, witness-construction expression). The
@@ -808,6 +822,16 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
     let (discTyId, discReaderExpr) =
       emitTyAndReader(ty.vDiscTy, discPath, witId)
     var caseStmt = newTree(nnkCaseStmt, discReaderExpr)
+    # RFC-0016 W-27b: a non-enum discriminator Nim can prove at run time
+    # (`discWindow`) is constructed from the case selector's `let` on every
+    # arm, not only the else arm's (S8f): Nim matches a LITERAL
+    # discriminator against the branch labels by node kind, and a label
+    # written `'a'` or `1'u8` is not the `char(97)`/int literal rendered
+    # here ("the field(s) are in conflict"); the proof over the enclosing
+    # `case` compares ordinals.
+    let win = discWindow(ty.vDiscTy)
+    let selMode = ty.vDiscTags.len == 0 and win.ok
+    let selId = genSym(nskLet, "discSel")
     # Identify the else arm (if any). Phase 14 cycle A2 (ADR-0003 D2):
     # the else arm cannot be rendered as a static-disc nnkObjConstr
     # because its discriminator is dynamic. Render it via
@@ -836,7 +860,8 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
       # hold the enum (it imported only the SUT), and may hold another
       # symbol of that spelling.
       let discValExpr =
-        if arm.tagName.len > 0: newCall(discTyId, newLit(arm.tagOrdinal))
+        if selMode: selId   # RFC-0016 W-27b
+        elif arm.tagName.len > 0: newCall(discTyId, newLit(arm.tagOrdinal))
         else: newLit(arm.tagOrdinal)
       ctor.add nnkExprColonExpr.newTree(
         ident(ty.vDiscName), discValExpr)
@@ -885,11 +910,10 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
       # when the enclosing `case` on that `let` proves its branch -- and
       # only for a discriminator type of at most 2^16 values, the limit
       # Nim puts on that proof (a wider range keeps the old fallback).
-      if ty.vDiscTags.len == 0 and ty.vDiscTy.hasRange and
-         ty.vDiscTy.rangeHi - ty.vDiscTy.rangeLo < 65536:
+      if selMode:   # RFC-0016 W-27b: also an unranged `char`, `uint8`, ..
         var ranges: seq[NimNode]
-        var lo = ty.vDiscTy.rangeLo
-        let hi = ty.vDiscTy.rangeHi
+        var lo = win.lo
+        let hi = win.hi
         var explicit: seq[int64]
         for o in nonElseOrds: explicit.add int64(o)
         explicit.sort()
@@ -904,7 +928,6 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
           lo = o + 1
         addRun(ranges, lo, hi)
         if ranges.len > 0:
-          let selId = genSym(nskLet, "discSel")
           var ctor = newTree(nnkObjConstr, objTyId)
           for i, fname in ty.vPlainFieldNames:
             let (_, fReader) = emitTyAndReader(
@@ -920,16 +943,16 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
           for r in ranges: ofBr.add r
           ofBr.add ctor
           caseStmt.add ofBr
-          caseStmt[0] = selId
-          caseStmt.add nnkElse.newTree(defaultValueOf(objTyId))
-          # The selector must have the FIELD's own type (the reader's
-          # `discTyId` is the range's base type).
-          let fieldTy = newCall(ident"typeof", newDotExpr(
-            defaultValueOf(objTyId), ident(ty.vDiscName)))
-          let blk = newStmtList(
-            newLetStmt(selId, newCall(fieldTy, discReaderExpr)), caseStmt)
-          return (objTyId, newBlockStmt(blk))
     caseStmt.add nnkElse.newTree(defaultValueOf(objTyId))
+    if selMode:
+      caseStmt[0] = selId
+      # The selector must have the FIELD's own type (the reader's
+      # `discTyId` is the range's base type).
+      let fieldTy = newCall(ident"typeof", newDotExpr(
+        defaultValueOf(objTyId), ident(ty.vDiscName)))
+      let blk = newStmtList(
+        newLetStmt(selId, newCall(fieldTy, discReaderExpr)), caseStmt)
+      return (objTyId, newBlockStmt(blk))
     (objTyId, caseStmt)
   of itMultiVariant:
     # Phase 14 cycle A1d per ADR-0003 D1. Emit nested case
@@ -985,6 +1008,12 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
       let (discTyId, discReaderExpr) =
         emitTyAndReader(ax.discTy, discPath, witId)
       var caseStmt = newTree(nnkCaseStmt, discReaderExpr)
+      # RFC-0016 W-27b: as the single-`case` emitter, a non-enum
+      # discriminator Nim can prove at run time is the selector's `let` on
+      # every arm (a literal is matched against the labels by node kind).
+      let win = discWindow(ax.discTy)
+      let selMode = ax.discTags.len == 0 and win.ok
+      let selId = genSym(nskLet, "discSel")
       # RFC-0005 S8s: an `else` arm renders one branch per enum ordinal it
       # covers (`discTags` minus the explicit arms), each with that static
       # discriminator, as the single-`case` emitter does. It used to render
@@ -1007,8 +1036,10 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
                           ".@" & $arm.tagOrdinal & "." & fn
             let (_, fr) = emitTyAndReader(arm.fieldTypes[j], armPath, witId)
             armReaders.add fr
+          let tagVal = if selMode: selId
+                       else: newCall(discTyId, newLit(tagOrd))
           let body = emitMVBranch(axisIdx + 1, chosen & @[
-            (discName: ax.discName, tagVal: newCall(discTyId, newLit(tagOrd)),
+            (discName: ax.discName, tagVal: tagVal,
              tagOrd: tagOrd, present: true,
              armFieldNames: arm.fieldNames, armFieldReaders: armReaders)])
           caseStmt.add nnkOfBranch.newTree(tagLit, body)
@@ -1024,12 +1055,11 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
       var elseArmIx = -1
       for i, arm in ax.arms:
         if arm.isElse: elseArmIx = i
-      if elseArmIx >= 0 and ax.discTags.len == 0 and ax.discTy.hasRange and
-         ax.discTy.rangeHi - ax.discTy.rangeLo < 65536:
+      if elseArmIx >= 0 and selMode:   # RFC-0016 W-27b: also `char`, `uint8`, ..
         let elseArm = ax.arms[elseArmIx]
         var ranges: seq[NimNode]
-        var lo = ax.discTy.rangeLo
-        let hi = ax.discTy.rangeHi
+        var lo = win.lo
+        let hi = win.hi
         var explicit: seq[int64]
         for o in nonElseOrds: explicit.add int64(o)
         explicit.sort()
@@ -1044,7 +1074,6 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
           lo = o + 1
         addRun(ranges, lo, hi)
         if ranges.len > 0:
-          let selId = genSym(nskLet, "discSel")
           var armReaders: seq[NimNode]
           for j, fn in elseArm.fieldNames:
             let armPath = path & "." & ax.discName &
@@ -1058,15 +1087,15 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
           for r in ranges: ofBr.add r
           ofBr.add body
           caseStmt.add ofBr
-          caseStmt[0] = selId
-          caseStmt.add nnkElse.newTree(defaultValueOf(objTyId))
-          let fieldTy = newCall(ident"typeof", newDotExpr(
-            defaultValueOf(objTyId), ident(ax.discName)))
-          return newBlockStmt(newStmtList(
-            newLetStmt(selId, newCall(fieldTy, discReaderExpr)), caseStmt))
       # Else covers any out-of-set disc value; same defensive
       # fallback as itVariant (line 599).
       caseStmt.add nnkElse.newTree(defaultValueOf(objTyId))
+      if selMode:
+        caseStmt[0] = selId
+        let fieldTy = newCall(ident"typeof", newDotExpr(
+          defaultValueOf(objTyId), ident(ax.discName)))
+        return newBlockStmt(newStmtList(
+          newLetStmt(selId, newCall(fieldTy, discReaderExpr)), caseStmt))
       caseStmt
     (objTyId, emitMVBranch(0, @[]))
   of itRef, itPtr:

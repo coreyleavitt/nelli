@@ -2819,13 +2819,26 @@ pins = ["tsymex_0016_w27_error_sites"]
 id = "W-27b"
 table = "5.9"
 title = "a borrowed unsigned operator, a prefix `..` value and a `char`-discriminated variant are declined, not modelled"
-state = "open"
-note = "split from W-27. The three SUT shapes that used to stop the compile now decline by name; none is modelled. (1) `proc `+%`(a, b: Meters): Meters {.borrow.}` (and `-%`, `*%`, `/%`, `%%`, `<%`, `<=%`): the unsigned operator's own model is `parseUnsignedOp`, the borrow path (`mkBorrowOp`) has no unsigned base. (2) a prefix `..k` HSlice value held in a `let`. (3) `case k: char` with `of 'a'` / `of 'b' .. 'z'`: `tagOrdOf` reads int literals and enum symbols only; the witness emitter would have to print char labels, and `tests/s8cu_helpers.nim` `pinFind` cannot draw such a parameter (`unsupported variant branch condition nnkCharLit`), so the shape has no native pin yet."
+state = "closed"
+note = "closed on `wip/w5-w27b` (walker 711, placeholder). (1) A `{.borrow.}` of `+%`, `-%`, `*%`, `/%`, `%%`, `<%`, `<=%` on a `distinct` of `int` .. `int64` is system's operator on the base (`cast[intN](cast[uintN](x) op cast[uintN](y))`): `iekBorrowOp.borrowUnsigned` carries the base's width, both operands are read unsigned at it and an arithmetic result back as the signed base before the re-box; it wraps with no `OverflowDefect`, and `/%`, `%%` by zero halt `ubUnsignedDivZero` (W1-d1b; not a `DivByZeroDefect`). The borrow key gains `u<width>;`. (2) A prefix `..b` over an `int` is the `HSlice` `(0, b)` (a tuple literal, W-41b); a prefix `..b` or `.. ^k` slice index of a seq or a string is `0 .. b` / `0 .. len - k`; an index that is an `HSlice[int, int]` value (a `let` holding a slice) is the slice of its two fields (`hsliceIndexBounds`; the infix-`let` index declined before W-27b too). (3) A `char` or unsigned-literal variant tag is its ordinal (`tagOrdOf`); an unranged 8- or 16-bit discriminator with an `else:` arm admits its whole window (`discDomainOf`: it admitted only the `of` literals, a false `sxUnsat` on an else-covered value, already wrong for a `uint8` discriminator labelled `of 1:` before W-27b); an unsigned non-enum discriminator promoted to Int is width-stamped, so `r.k + 1` wraps (a false `sxUnsat` at 255); a non-enum discriminator's witness binds the value once and selects every arm on that `let` (Nim matches a literal discriminator against the labels by node kind, so `char(97)` did not match `of 'a'`). `pinFind` draws char and unsigned labels (`s8cu_helpers.freshCond`). A signed discriminator is not a Nim shape (`low(k) must be 0`). Moved to W-27c: an `HSlice` value whose bound is a `BackwardsIndex`."
 source = "W-27"
-evidence = "`tests/tsymex_0016_w27_error_sites.nim` (`feUnsupportedOp` x2, `feUnsupportedParamType`)"
-moves = "the three shapes exact, with native pins"
-pins = ["tsymex_0016_w27_error_sites"]
+evidence = "`tests/tsymex_0016_w27b_shapes.nim` (c local; eos c and cpp: see the handoff): ua1..w8m (borrowed unsigned operators at 64, 32 and 8 bits, `/%` by zero halting), ps1..ps6d (prefix `..` held, indexed, `.. ^k`), cv1..cv5, mv1..mv2, uv1..iv3 (char, multi-axis and uint8 variants), each against the native run with a refuting twin. RED at base 1577f8f0 (local c, `w27b-red-c.log`): the 14 tests then written all failed (the multi-axis, else-window, wrap and `.. ^k` tests were added during the slice; the wrap test iv3 was red until the stamped promotion, g4 and g5). Repinned: `tsymex_0016_w27_error_sites` Part 2 (three declines to `sxSat`, trusted)"
+moves = "the three shapes exact, with native pins; an HSlice value with a BackwardsIndex bound moves to W-27c"
+pins = ["tsymex_0016_w27b_shapes", "tsymex_0016_w27_error_sites"]
 cells = []
+
+[[row]]
+id = "W-27c"
+table = "5.9"
+title = "the remainder of W-27b: an `HSlice` value whose bound is a `BackwardsIndex`"
+state = "open"
+note = "open, a decline by name, never a wrong verdict. An `HSlice` VALUE with a `BackwardsIndex` bound (`let r = .. ^2`, `let r = 1 .. ^2`, then `s[r]`) declines `feUnsupportedOp` at the `..` and `feUnsupportedExprKind` at the index. Its bound is `len - k` only once a receiver exists, and the value is built before it: a model would carry the `BackwardsIndex` as a tagged `int` field through the `let` and resolve it at the index (`hsliceIndexBounds`). The direct index `s[.. ^k]` and `s[a .. ^k]` are exact."
+home = "W5"
+source = "W-27b"
+evidence = "`tests/tsymex_0016_w27b_shapes.nim` (pd1, pd2: `feUnsupportedOp` and `feUnsupportedExprKind`, asserted by kind)"
+moves = "an HSlice value with a BackwardsIndex bound"
+cells = ["errorkind:feUnsupportedOp", "errorkind:feUnsupportedExprKind"]
+pins = ["tsymex_0016_w27b_shapes"]
 
 [[row]]
 id = "W-50"

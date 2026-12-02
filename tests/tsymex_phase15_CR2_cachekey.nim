@@ -1864,7 +1864,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79l (678->679, renumbered from 704 at landing): the element-store capture records are reset at every run start; a process death after a declined element store is a named `sxUnknown`. Verdicts change; no key bytes change.
     ## RFC-0016 W-36h (679->680, renumbered from 706 at landing): a slice bound that is a bit-vector (a `var` local, a field, a call result) is its signed Int view; `formatFloat` with a variable format or precision is the case split over its literal values. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-09g (680->681, renumbered from 707 at landing): a closure returning a `ref` and a `map` to a `ref` past the bound are exact (per-index allocation families); a free-length `map` with an opaque call is guarded per element; walker semantics only.
-    check symexWalkerVersion == "681"
+    ## RFC-0016 W-27b (681->711, placeholder): a borrowed unsigned operator is the base's, unsigned at its width; a prefix `..b` and an `HSlice` value index are exact; a `char` or unsigned-literal discriminator has ordinal tags, an unranged one with `else:` its whole window, an unsigned promoted one wraps. Verdicts change; an unsigned borrow's key gains its width.
+    check symexWalkerVersion == "711"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

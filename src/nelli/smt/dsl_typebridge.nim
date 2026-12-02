@@ -1110,12 +1110,15 @@ proc tagOrdOf(tagNode: NimNode;
   var tagOrd = -1
   for eo in enumOrdinals:
     if eo.name == tagName: tagOrd = eo.ordinal; break
-  if tagOrd < 0 and tagNode.kind in nnkIntLit..nnkInt64Lit:
+  # RFC-0016 W-27b: a `char` (`of 'a':`, ordinal 97) or unsigned-literal
+  # label is its ordinal, as an int one is; W-27 declined both.
+  if tagOrd < 0 and tagNode.kind in {nnkIntLit..nnkInt64Lit, nnkCharLit,
+                                     nnkUIntLit..nnkUInt64Lit}:
     tagOrd = int(tagNode.intVal)
   if tagOrd < 0:
-    # RFC-0016 W-27: a tag the walk cannot read (a `char` or unsigned
-    # literal: `case k: char of 'a':`) is not a compile error: the caller
-    # leaves the whole object unsupported (a named decline at run time).
+    # RFC-0016 W-27: a tag the walk cannot read is not a compile error: the
+    # caller leaves the whole object unsupported (a named decline at run
+    # time).
     tagOrd = unresolvedTag
   (tagName, tagOrd)
 

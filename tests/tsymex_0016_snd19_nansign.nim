@@ -15,6 +15,7 @@
 import std/[unittest, strutils, math]
 import nelli/symex
 import nelli/smt/canonicalize
+import nelli/smt/errorkind
 import ./s8cu_helpers
 
 suite "SND-19: walker version":
@@ -170,12 +171,17 @@ suite "SND-19: the other sign of a NaN":
     # natively positive: an unconfirmed candidate, not a refutation
     check pinFind(csResultDead, tLabel("hit")).status == sxUnknown
 
-# ---- a sign read of a value that can be a NaN, refuted by a later fact -------
-# `a mod b` is a NaN where `b` is zero, so the NaN fork of the sign read is
-# live when `signbit` is read. The fork differs from the clean one by a fresh
-# variable only: a hit on it is refuted under the caller's budget (SND-19c),
-# not the reduced budget of a degraded path, whose bit-level fmod query ran
-# out (`beSolverUndef`, the `prc41_libm` pins).
+# ---- a sign read of a value that can be a NaN, decided at the hit ------------
+# `a mod b` is a NaN where `b` is zero, so `isNaN(a mod b)` is live when
+# `signbit` is read. The read forks nothing and issues no query: its `isNaN`
+# fact rides the path (`Path.nanReads`) and the hit's model decides it. A
+# refutation holds for both signs (the choice is free), a hit whose witness is
+# not a NaN is exact, and only a hit with no non-NaN witness is a replayed
+# candidate (`feUnsupportedOpHavoc`). The first cut forked clean / NaN at every
+# read and solved the NaN side's feasibility with the bit-level fmod circuit in
+# the query, which doubled the heavy solves of the `prc41_libm` pins (over the
+# 900 s bound) and broke the short-circuit join, so the elif chain was walked
+# once per fork.
 proc sbModDead(a, b: float) =
   # 1e22 mod 7.0 is 4.0: never negative
   if a == 1e22 and b == 7.0 and signbit(a mod b): symexTarget("hit")
@@ -187,10 +193,44 @@ proc sbModSame(a, b: float) =
   let r = a mod b
   if a == 5.5 and b == 2.0 and r == 1.5 and signbit(r) != signbit(1.5):
     symexTarget("hit")
+# the read comes BEFORE the fact that rules a NaN out: the fact is live at the
+# read and false in the hit's model, so the hit is exact and nothing degrades
+proc sbBeforeFact(x: float) =
+  if signbit(x) and x == -1.0: symexTarget("hit")
+# no fact rules a NaN out at all: a NaN model is replaced by a non-NaN one
+proc sbFree(x: float) =
+  if signbit(x): symexTarget("hit")
+# an elif chain of sign reads over free operands, the libm pins' shape: every
+# arm reads the sign of `a` and `b` where each may be a NaN
+proc sbChain(a, b: float) =
+  if a == 1.0 and signbit(a) == signbit(1.0) and b == 2.0 and
+     signbit(b) == signbit(2.0):
+    if a + b != 3.0: symexTarget("hit")
+  elif a == -1.0 and signbit(a) == signbit(-1.0) and b == 2.0 and
+       signbit(b) == signbit(2.0):
+    if a + b != 1.0: symexTarget("hit")
+  elif a == 1.0 and signbit(a) == signbit(1.0) and b == -2.0 and
+       signbit(b) == signbit(-2.0):
+    if a + b != -1.0: symexTarget("hit")
+  elif a == -1.0 and signbit(a) == signbit(-1.0) and b == -2.0 and
+       signbit(b) == signbit(-2.0):
+    if a + b != -3.0: symexTarget("hit")
 
-suite "SND-19c: a fresh-only NaN fork is refuted under the caller's budget":
+suite "SND-19c: a NaN-sign read is decided at the hit, not forked at the read":
   test "the sign of a finite fmod result is exact, both ways":
     check pinFind(sbModDead, tLabel("hit")).status == sxUnsat
     check pinFind(sbModLive, tLabel("hit")).status == sxSat
   test "the sign read after the value is pinned":
     check pinFind(sbModSame, tLabel("hit")).status == sxUnsat
+  test "a read before the fact that rules a NaN out is exact at the hit":
+    let r = pinFind(sbBeforeFact, tLabel("hit"))
+    check r.status == sxSat
+    check not named(r.errors, feUnsupportedOpHavoc)
+  test "a non-NaN witness is preferred to a NaN one":
+    let r = pinFind(sbFree, tLabel("hit"))
+    check r.status == sxSat
+    check not named(r.errors, feUnsupportedOpHavoc)
+  test "a chain of sign reads over free operands is refuted exactly":
+    let r = pinFind(sbChain, tLabel("hit"))
+    check r.status == sxUnsat
+    check not named(r.errors, feUnsupportedOpHavoc)

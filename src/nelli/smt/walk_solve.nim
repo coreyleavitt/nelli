@@ -7095,23 +7095,58 @@ proc boundWitnessLens(ctx: Z3Context; roots: seq[Z3Bool];
   (result.pins, result.pinsComplete) = modelPins(best, env, params)
   discard keep
 
+proc nanReadInModel*(ctx: Z3Context; m: Z3Model; reads: seq[Z3Bool]): bool =
+  ## RFC-0016 SND-19. True when some fact of `reads` (a path's `nanReads`)
+  ## holds in `m`: the witness reads the sign of a NaN. A fact the model
+  ## leaves undecided counts as holding (never a false exact).
+  for c in reads:
+    let ev = m.eval(c)
+    if Z3_get_bool_value(ctx.raw, ev.raw) != Z3_L_FALSE:
+      return true
+  false
+
 proc trySolve*(ctx: Z3Context,
               path: Path,
               params: seq[IRParam],
               settings: SymexSettings = defaultSymexSettings(),
               initialEnv: Env = initOrderedTable[string, SymVal]()
               ): tuple[status: SymexStatusKind, witness: RawWitness,
-                       undefWhy: string] =
+                       undefWhy: string, nanSign: bool] =
   ## `undefWhy` (RFC-0005 S8k) says why an `sxUnknown` is one, for the
   ## caller's `beSolverUndef` message: the `maxSeqLen` cap, or Z3's own
   ## `reason_unknown` (an exhausted `queryRLimit`, an incomplete theory).
-  let roots = pathRoots(path)
+  ##
+  ## RFC-0016 SND-19. `nanSign` is true only for a SAT whose witness reads
+  ## the sign of a NaN: some fact of `path.nanReads` holds in the model and
+  ## the query with every such fact negated has no model (within the same
+  ## budget). The witness then depends on the sign choice, a candidate for
+  ## the caller to taint (`solveTargetHit`). A model with every fact false is
+  ## an exact witness and returned as is; one with a fact true is first
+  ## replaced by a model of the negated query when there is one, so the
+  ## exact witness is preferred and a NaN-sign candidate is reported only
+  ## where no execution reaches the target without reading a NaN's sign. An
+  ## UNSAT decides nothing: the sign choice is free in the query.
+  var roots = pathRoots(path)
   inc symexZ3CallCount
   when defined(symexQueryStats):
     let unitsBefore = ownContextUnits   # RFC-0005 S8bp
     let rawBefore = ownContextRawUnits
-  let (r, s, model, why) = checkCapped(ctx, roots, settings,
+  var (r, s, model, why) = checkCapped(ctx, roots, settings,
                                        settings.budget.queryRLimit)
+  var nanSign = false
+  if r == zsSat and path.nanReads.len > 0 and
+     nanReadInModel(ctx, model, path.nanReads):
+    var clean = roots
+    for c in path.nanReads: clean.add(not c)
+    inc symexZ3CallCount
+    let (r2, s2, m2, _) = checkCapped(ctx, clean, settings,
+                                      settings.budget.queryRLimit)
+    if r2 == zsSat:
+      roots = clean
+      s = s2
+      model = m2
+    else:
+      nanSign = true
   when defined(symexQueryStats):
     if not symexQueryStatsPaused:
       # Counted from the same sources `pathRoots` collects, so it tracks
@@ -7135,11 +7170,11 @@ proc trySolve*(ctx: Z3Context,
       if isGlobalEnvName(k): currentWinningGlobals.add k
     # RFC-0016 K10b: the pins are read from the model the witness is.
     let wit = boundWitnessLens(ctx, roots, settings, s, m, envForExtract, params)
-    (status: sxSat, witness: wit, undefWhy: "")
+    (status: sxSat, witness: wit, undefWhy: "", nanSign: nanSign)
   of zsUnsat:
-    (status: sxUnsat, witness: RawWitness(), undefWhy: "")
+    (status: sxUnsat, witness: RawWitness(), undefWhy: "", nanSign: false)
   of zsUnknown:
-    (status: sxUnknown, witness: RawWitness(), undefWhy: why)
+    (status: sxUnknown, witness: RawWitness(), undefWhy: why, nanSign: false)
 
 const defaultLoopPruneRLimit* = 250_000'u
   ## RFC-0005 S8k. The Z3 `rlimit` each loop-iteration feasibility check

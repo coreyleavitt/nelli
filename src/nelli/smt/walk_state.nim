@@ -43,6 +43,10 @@ type
     rskClosure, rskConvBound, rskParseInt, rskDivByZero, rskOverflow,
     rskArithTrap, rskStrIndex, rskSeqOob, rskRange, rskRegex,
     rskUninitRead,   ## RFC-0005 S8bv: not a raise, a taint fork
+    rskNanSign,
+      ## RFC-0016 SND-19. Not a raise and not a fork: the `isNaN` fact of a
+      ## NaN-sign read, appended to the path (`Path.nanReads`) and decided at
+      ## a hit from its model (`trySolve`).
     rskClosureExit
       ## RFC-0005 S8bi. Not a raise: one closure exit fact
       ## (`currentClosureExitPc`, one entry per fact), logged where the call
@@ -73,12 +77,6 @@ type TaintCond* = object
   cond*: Z3Bool
   kind*: SymexErrorKind
   msg*: string
-  freshOnly*: bool
-    ## RFC-0016 SND-19c. The tainted side differs from the clean one by a
-    ## fresh free variable only (the NaN sign choice): its pc holds no
-    ## degraded lowering's residue, so `drainUninitReads` marks the fork
-    ## `Path.freshOnly` and a hit on it is refuted under the caller's own
-    ## budget, not `taintedSolveRLimit`.
   prune*: bool
     ## RFC-0016 HRV-09. The tainted side is dropped when the path's query with
     ## the condition is UNSAT (`drainUninitReads`, only when every deposit of
@@ -432,6 +430,21 @@ type LowerSinks* = object
     ## continues past the trap, and there is no exception to route. Before S8i
     ## the continuation carried `low(T) mod -1 == 0`, a state Nim never
     ## reaches.
+  nanSignReads*: seq[Z3Bool]
+    ## RFC-0016 SND-19. One `isNaN(x)` per sign read (`floatSignBit`) of an
+    ## operand that may be a NaN: the read is exact wherever the fact is
+    ## false and a fresh choice where it is true. `drainNanSignReads` (a
+    ## stage of `drainScalarRaiseForks`) appends them to `Path.nanReads`;
+    ## nothing is forked and no query is issued at the read. A hit's model
+    ## decides them (`trySolve`): a model with every fact false is an exact
+    ## witness; one with some fact true is first re-searched with the facts
+    ## negated, and only when no such model exists is the hit a replayed
+    ## candidate (`feUnsupportedOpHavoc`, `solveTargetHit`). A refutation
+    ## needs no decision: the choice is free, so an UNSAT holds for every
+    ## sign. The first cut forked the path at every read (clean / NaN) and
+    ## solved the NaN side's feasibility there, which doubled the heavy
+    ## solves of the `prc41_libm` pins and broke the short-circuit join
+    ## (`mergeJoinPaths` declines survivors of unequal taint).
   raiseOrder*: seq[RaiseSinkKind]
     ## RFC-0005 S8bb. The evaluation-order log of the raise sinks above: every
     ## deposit appends the sink it went to, so `drainScalarRaiseForks` forks
@@ -583,15 +596,26 @@ proc syncRegexRaiseMsg*(msg: string) =
     currentLowerSinks[].raiseOrder.add rskRegex   # RFC-0005 S8bb
 
 proc syncUninitReadCond*(cond: Z3Bool; kind: SymexErrorKind; msg: string;
-                         prune = false; freshOnly = false) =
+                         prune = false) =
   ## RFC-0005 S8bv; RFC-0016 PRC-STRLIB-c. A per-path taint condition: an
   ## inline HOF's unwritten-element read (S8bv), or the part count a bounded
   ## `split` model does not cover (W-41c). See syncParseIntRaiseCond.
   if currentLowerSinks != nil:
     currentLowerSinks[].uninitReadConds.add TaintCond(cond: cond, kind: kind,
-                                                      msg: msg, prune: prune,
-                                                      freshOnly: freshOnly)
+                                                      msg: msg, prune: prune)
     currentLowerSinks[].raiseOrder.add rskUninitRead
+
+const nanSignMsg* = "the sign bit of a NaN, which the IEEE theory does not " &
+  "hold; a fresh choice, a candidate is replayed (feUnsupportedOpHavoc)"
+  ## RFC-0016 SND-19. The degrade message of a hit whose witness reads the
+  ## sign of a NaN (`solveTargetHit`), and of a sign read outside a walk.
+
+proc syncNanSignRead*(cond: Z3Bool) =
+  ## RFC-0016 SND-19. Deposit the `isNaN` fact of a NaN-sign read
+  ## (`nanSignReads`). See syncParseIntRaiseCond.
+  if currentLowerSinks != nil:
+    currentLowerSinks[].nanSignReads.add cond
+    currentLowerSinks[].raiseOrder.add rskNanSign
 
 proc syncArithTrapCond*(cond: ArithTrap) =
   ## RFC-0005 S8i. Survivor-only arithmetic-trap predicates. See

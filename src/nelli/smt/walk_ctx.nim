@@ -41,7 +41,6 @@
 ## re-exports by name only what it exported before the cut.
 
 import std/tables
-import std/sequtils
 import std/options
 import std/hashes
 import std/math
@@ -816,7 +815,8 @@ func atLeastAsDeep*(p: Path; depth: openArray[tuple[loop: int, iters: int]]):
 
 proc solveTargetHit*(w: var WalkCtx; p: Path):
     tuple[status: SymexStatusKind, witness: RawWitness,
-          candidateErrs: seq[SymexErrorInfo], undefWhy: string] =
+          candidateErrs: seq[SymexErrorInfo], undefWhy: string,
+          taint: Taint] =
   ## RFC-0005 S1c (§2.3). THE solve for a path that reached the search target
   ## -- `isTargetLabel`'s label hit and `routeRaise`'s SUT-boundary raise --
   ## run on EVERY such path, tainted or not. Before S1c both sites refused to
@@ -862,15 +862,11 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
   ## the pair loop's exit hits find models instead of running out, so the
   ## costly hits are SATs, and the budget-out bound alone no longer
   ## stopped a walk solving every deeper one.
-  let isCandidate = scSpurious in p.taint
   let exStart = extractionErrors.len
   let exLiveStart = w.sinks.extractionErrors.len
   var solveSettings = w.settings
   if p.taint != {}:
-    # RFC-0016 SND-19c: a fresh-only fork's query is as cheap as the clean
-    # one's (no degraded residue), so it keeps the caller's budget.
-    if not p.freshOnly:
-      solveSettings.budget.queryRLimit = taintedSolveRLimit(w.settings)
+    solveSettings.budget.queryRLimit = taintedSolveRLimit(w.settings)
     for depth in w.budgetOutDepths:
       if p.atLeastAsDeep(depth):
         inc symexTargetSolveStats.declined
@@ -882,49 +878,24 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
                   " loop iterations and ran out of its solver budget (or, " &
                   "RFC-0005 S8ag, found a model only after half of it), " &
                   "and this tainted path is at least as deep in each of " &
-                  "those loops")
+                  "those loops", taint: p.taint)
   # RFC-0005 S8y: what the solve spent. RFC-0005 S8bp: every search it
   # runs is in a context of its own (`checkCapped`), so that is what
   # `ownContextUnits` grew by (S8y read the walk context's counter, and
   # S8bm added step 1's own context to it).
-  # RFC-0016 SND-19c. The two forks of a NaN-sign read hold the same heavy
-  # circuits, so refuting both would cost two solves where one query decides
-  # them: the clean side first solves the union (its roots without the NaN
-  # fact), and an UNSAT there refutes the NaN side by the shared record. A
-  # union that is SAT or unknown costs one more solve on the clean side only.
-  if p.split != nil:
-    var key: seq[pointer]
-    var roots: seq[Z3Bool]
-    for c in p.pc: (roots.add c; key.add cast[pointer](c.raw))
-    for c in p.defectSurvivorPc:
-      let isCond = cast[pointer](c.raw) == cast[pointer](p.split.cond.raw) or
-                   cast[pointer](c.raw) ==
-                     cast[pointer](p.split.negCond.raw)
-      if not isCond:
-        roots.add c
-        key.add cast[pointer](c.raw)
-    if p.split.refuted.anyIt(it == key):
-      w.hitExtraction.setLen(0)
-      return (status: sxUnsat, witness: RawWitness(), candidateErrs: @[],
-              undefWhy: "")
-    if not p.splitNan:
-      let q = forkPath(p, p.pc, p.env)
-      q.defectSurvivorPc = @[]
-      for c in p.defectSurvivorPc:
-        let isCond = cast[pointer](c.raw) == cast[pointer](p.split.cond.raw) or
-                     cast[pointer](c.raw) ==
-                       cast[pointer](p.split.negCond.raw)
-        if not isCond: q.defectSurvivorPc.add c
-      let (ust, _, _) = trySolve(w.z3, q, w.params, solveSettings,
-                                 w.initialEnv)
-      if ust == sxUnsat:
-        p.split.refuted.add key
-        w.hitExtraction.setLen(0)
-        return (status: sxUnsat, witness: RawWitness(), candidateErrs: @[],
-                undefWhy: "")
   let spentBefore = ownContextUnits
-  let (st, wit, why) = trySolve(w.z3, p, w.params, solveSettings, w.initialEnv)
+  let (st, wit, why, nanSign) = trySolve(w.z3, p, w.params, solveSettings,
+                                         w.initialEnv)
   let spent = ownContextUnits - spentBefore
+  # RFC-0016 SND-19. The hit's taint is the path's, plus the NaN-sign
+  # degrade when its witness reads the sign of a NaN and no witness that
+  # does not exists (`trySolve.nanSign`): then it is a candidate replayed
+  # natively, never a winner. The path itself stays as it was: a later hit
+  # on it may have an exact witness.
+  var hitTaint = p.taint
+  if nanSign:
+    hitTaint = hitTaint + w.degrade(feUnsupportedOpHavoc, nanSignMsg).path
+  let isCandidate = scSpurious in hitTaint
   symexTargetSolveStats.units += spent
   case classifyTargetSolve(st, spent, budgetOutFloor(solveSettings))
   of tscBudgetOut:
@@ -960,7 +931,8 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
     for i in exLiveStart ..< w.sinks.extractionErrors.len:
       if w.sinks.extractionErrors[i].kind == feExtractionFailed:
         w.hitExtraction.add w.sinks.extractionErrors[i]
-  (status: st, witness: wit, candidateErrs: errs, undefWhy: why)
+  (status: st, witness: wit, candidateErrs: errs, undefWhy: why,
+   taint: hitTaint)
 
 proc admitSolvedHit*(w: var WalkCtx; r: RawResult) =
   ## RFC-0005 S1c (§2.3 "Candidate lifecycle"). Files a SOLVED finding by the

@@ -327,21 +327,19 @@ proc floatSignBit*(a: SymVal): Z3Bool =
   ## over-approximation; a spurious candidate is not confirmed).
   let isNan = if a.kind == svFloat32: isNaN(a.fp32) else: isNaN(a.fp64)
   let neg = if a.kind == svFloat32: isNegative(a.fp32) else: isNegative(a.fp64)
-  # The taint is per path and only a NaN read needs it: the condition goes to
-  # the W-41c taint sink (`drainUninitReads`), which forks the continuation
-  # clean where the operand is not a NaN (exact, an `sxUnsat` and an `sxSat`
-  # alike) and tainted where it is (a candidate, replayed natively). Dropped
-  # outright for an operand that cannot be a NaN. Outside a walk (no sink) the
-  # whole read is tainted, as before.
-  let nanMsg = "the sign bit of a NaN, which the IEEE theory does not hold; " &
-    "a fresh choice, a candidate is replayed (feUnsupportedOpHavoc)"
+  # The taint is per hit, not per path: the `isNaN` fact goes to the
+  # `nanSignReads` sink and rides the path (`Path.nanReads`); no fork and no
+  # query at the read. A hit's model decides it (`trySolve`): exact where
+  # the operand is not a NaN, a replayed candidate where it is and no
+  # non-NaN model exists; a refutation holds for both signs. Dropped
+  # outright for an operand that cannot be a NaN. Outside a walk (no sink)
+  # the whole read is tainted.
   if foldedBoolValue(isNan) == Z3_L_FALSE:
     return neg
   if currentLowerSinks != nil:
-    syncUninitReadCond(isNan, feUnsupportedOpHavoc, nanMsg, prune = true,
-                         freshOnly = true)
+    syncNanSignRead(isNan)
   else:
-    queueDegrade(feUnsupportedOpHavoc, nanMsg)
+    queueDegrade(feUnsupportedOpHavoc, nanSignMsg)
   let choice = mkBoolVar(freshDegradeName("__nanSign"))
   (isNan and choice) or ((not isNan) and neg)
 

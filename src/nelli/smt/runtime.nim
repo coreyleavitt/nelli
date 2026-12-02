@@ -4374,12 +4374,12 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         # false `sxSat` (a named callee keeps the pc).
         let solveOn = if closureBodyCallerPc.len == 0: p
                       else: forkPath(p, closureBodyCallerPc & p.pc, p.env)
-        let (st, wit, candErrs, why) = solveTargetHit(w, solveOn)
+        let (st, wit, candErrs, why, hitTaint) = solveTargetHit(w, solveOn)
         case st
         # RFC-0005 S1: `pathTaint` is PRODUCED here -- the hitting path's
         # taint, which `admitSolvedHit` routes on.
         of sxSat:    w.admitSolvedHit(RawResult(status: sxSat, witness: wit,
-                                                soundness: Soundness(pathTaint: p.taint,
+                                                soundness: Soundness(pathTaint: hitTaint,
                                                      witnessUndefined: ubOrdinals(p.undefined)),
                                                 undefinedViaOnly: ubOrdinals(p.undefinedViaOnly),   # W3-z R7
                                                 nilDerefOnPath: p.nilDeref,
@@ -6543,7 +6543,7 @@ proc routeRaise(p: Path, typeId: string, msg: Option[string],
       rp = forkPathTainted(rp, rp.pc, rp.env, unknownTok)
       unknownJoined = true
     # RFC-0005 S1c: solved on a tainted path too (`solveTargetHit`).
-    let (st, wit, candErrs, why) = solveTargetHit(w, rp)
+    let (st, wit, candErrs, why, hitTaint) = solveTargetHit(w, rp)
     case st
     of sxSat:
       let iv = InternalVerdict(kind: ivRaised,
@@ -6554,7 +6554,7 @@ proc routeRaise(p: Path, typeId: string, msg: Option[string],
       # RFC-0005 S1: `pathTaint` PRODUCED at the raised-finding hit; S1c
       # routes on it (clean -> `found`, spurious-tainted -> `candidates`).
       var r = toPublic(iv)
-      r.soundness.pathTaint = rp.taint
+      r.soundness.pathTaint = hitTaint
       r.soundness.witnessUndefined = ubOrdinals(rp.undefined)
       r.undefinedViaOnly = ubOrdinals(rp.undefinedViaOnly)   # W3-z R7
       r.nilDerefOnPath = rp.nilDeref   # RFC-0005 S8k
@@ -6602,12 +6602,12 @@ proc noteOpaqueUndefined(w: var WalkCtx; paths: seq[Path];
       if (isHit and not w.shouldStop) or listIt:
         let solveOn = if closureBodyCallerPc.len == 0: p
                       else: forkPath(p, closureBodyCallerPc & p.pc, p.env)
-        let (st, wit, candErrs, why) = solveTargetHit(w, solveOn)
+        let (st, wit, candErrs, why, hitTaint) = solveTargetHit(w, solveOn)
         case st
         of sxSat:
           if isHit:
             w.admitSolvedHit(RawResult(status: sxSat, witness: wit,
-              soundness: Soundness(pathTaint: p.taint,
+              soundness: Soundness(pathTaint: hitTaint,
                                    witnessUndefined: ubOrdinals(p.undefined + {k})),
               nilDerefOnPath: p.nilDeref, errors: candErrs))
           else:

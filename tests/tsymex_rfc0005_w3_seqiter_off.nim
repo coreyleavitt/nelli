@@ -14,15 +14,15 @@ const declKey = cellKey(faGeneric, "w3_seqiter")
 suite "W3 (WA-3): seq iterators in a module that may compile assert out":
   test "each loop is decided by its own instance (S8cu, W-19e)":
     # Walker 668 declined both (`feCheckOption`). Walker 712 reads the
-    # instance each loop names: `items[uint8]` first compiled under the push
-    # has no assert, so the third `yield a[2]` is past the popped seq; the
-    # `int8` instance keeps it.
-    check native(itemsPopOff(4)) == "IndexDefect"
+    # instance each loop names. `items[uint8]` is instantiated before the
+    # fixture's push (the native run raises AssertionDefect), so its assert is
+    # on even though this loop sits under the push; the `int8` instance too.
+    check native(itemsPopOff(4)) == "AssertionDefect"
     block:
       let r = pinFind(itemsPopOff, tLabel("hit"))
       checkpoint show(r.errors)
-      check r.status == sxRaised and "IndexDefect" in r.raisedTypeId
-      check "AssertionDefect" notin r.raisedTypeId
+      check r.status == sxRaised and "AssertionDefect" in r.raisedTypeId
+      check "IndexDefect" notin r.raisedTypeId
     check native(itemsPopOutside(4)) == "AssertionDefect"
     block:
       let r = pinFind(itemsPopOutside, tLabel("hit"))

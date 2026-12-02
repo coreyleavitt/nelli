@@ -1850,7 +1850,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-36f (664->665, renumbered from 686 at landing): `formatFloat`/`formatBiggestFloat` lowered on the float text, the precision cap 16, a NaN's text a fresh `nan`/`-nan` choice, `isSorted` walked; key bytes change for fmt of a float and those calls.
     ## RFC-0016 static audit gates A (665->666, renumbered from 693 at landing): a `func` callee of a read-only `var char`/`ptr char` analysis and an iterator body in the value-tag reachability walk are no longer skipped (routine-kind gates routed through `namesRoutineDef`/`userRoutineDefKinds`); key bytes change for those programs.
     ## RFC-0016 HRV-86b (666->667, renumbered from 687 at landing): a bool step, a range-over-char succ / pred, an unsigned-range inc / dec and a literal ranged store are exact; key bytes change for those shapes.
-    check symexWalkerVersion == "667"
+    ## RFC-0016 W-40f (667->696, the control loop renumbers): a closure iterator value with a resumable body (locals as cells, each call resumes at the last yield; arguments rebound per call; impure bodies exact); key bytes change for every closure iterator value call.
+    check symexWalkerVersion == "696"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

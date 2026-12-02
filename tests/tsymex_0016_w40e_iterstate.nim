@@ -4,8 +4,10 @@
 ## definite verdict is pinned against the compiled run on c and cpp
 ## (`pinExact`: a witness replayed natively, or an `sxUnsat` run over the
 ## generated domain), each with a reachable and an unreachable twin. A value
-## captured, an object that escapes, a recursive binder and an impure
-## iterator stay declined by name (W-40f).
+## captured, an object that escapes and a recursive binder stay declined by
+## name (W-40f, W-40g); a call with other arguments is exact since W-40f
+## (`tsymex_0016_w40f_resumable`), and an impure iterator's global read
+## declines by the route proof (`feGlobalRouteUnproved`, W-40g).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -290,8 +292,8 @@ proc aFreshNeg(k: int) =
 suite "W-40e: a closure iterator that takes arguments":
   test "the same values by other texts": discard pinExact(aSame, cv, domain = small)
   test "the same values, unreachable": discard pinExact(aSameNeg, cv, domain = small)
-  test "different values decline":
-    pinDecline(aDiff, cv, feUnsupportedStmtKind, needle = "different arguments")
+  test "different values (exact since W-40f: the body is resumable)":
+    discard pinExact(aDiff, cv, domain = small)
   test "values that differ on another path only": discard pinExact(aDiffSym, cv, domain = small)
   test "a local as the first argument": discard pinExact(aLocal, cv, domain = small)
   test "a local, unreachable": discard pinExact(aLocalNeg, cv, domain = small)
@@ -388,8 +390,8 @@ suite "W-40e: declined by name (W-40f)":
     pinDecline(dCapture, cv, feUnsupportedOp)
   test "bound in a routine that can recurse":
     pinDecline(dRecursive, cv, feUnsupportedStmtKind, needle = "can recurse")
-  test "an impure iterator":
-    pinDecline(dImpure, cv, feUnsupportedStmtKind, needle = "gHits")
+  test "an impure iterator (W-40f resumes it; the global read declines, W-40g)":
+    pinDecline(dImpure, cv, feGlobalRouteUnproved, needle = "gHits")
 
 suite "W-40e: the walker version":
   test "floor":

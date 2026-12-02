@@ -1555,22 +1555,43 @@ type
     args*: seq[string]
       ## RFC-0016 W-40e: the cells holding the first call's arguments; the
       ## expansion reads its formals from them, not from the call's text.
+    resumable*: bool
+      ## RFC-0016 W-40f: the expansion is one call of a RESUMABLE body
+      ## (`rbBody`), not a replay: `state` is the yield the last call left
+      ## at (0: none yet), `resuming` is set while the body skips to it, and
+      ## each of the iterator's `locals` (the expansion's own name in
+      ## `localNames`) is saved to its cell at the yield that hands out.
+    state*, resuming*: string
+    locals*: seq[IterLocal]
+    localNames*: seq[string]
+
+  IterLocal* = object
+    ## RFC-0016 W-40f. A local a resumable iterator body declares, and the
+    ## cell that keeps it between calls.
+    sym*: NimNode
+    cell*: string
+    ty*: IRType
 
   IterValue* = object
     ## RFC-0016 W-40b. The static binding of an iterator value: its iterator,
-    ## the state names, and the arguments of the first call (every later call
-    ## names the same ones: the iterator's arguments are those of its first).
+    ## the state names, and (a replay) the arguments of the first call.
     itSym*: NimNode
     n*, done*, poison*: string
     args*: seq[string]
-      ## RFC-0016 W-40e: one cell per formal, written by the first call
-      ## (`started`) and read by every replay: a native closure iterator
-      ## keeps the arguments of its first call, so the call text of a later
-      ## call (or a callee's) no longer has to equal the first.
+      ## RFC-0016 W-40e (a replay): one cell per formal, written by the first
+      ## call (`started`) and read by every replay, which is exact only for
+      ## the first call's arguments.
     started*: string
     isShared*: bool
       ## RFC-0016 W-40d: the state names are `__gl:`-named cells, threaded
       ## through every call, so an alias and a callee advance the one state.
+    resumable*: bool
+      ## RFC-0016 W-40f: the body is resumable (`rbShape`): `state` is the
+      ## yield the last call left at and `locals` are the body's locals as
+      ## cells, so the formals are rebound by every call (as native) and the
+      ## body's effects run once. `n`, `args` and `started` are unused.
+    state*: string
+    locals*: seq[IterLocal]
 
   IterBind* = object
     ## RFC-0016 W-40d. An iterator formal of a callee and the state its
@@ -17712,8 +17733,10 @@ proc replayScan(n: NimNode; itName: string): string =
     if r.len > 0: return r
   ""
 
-proc replayableIterator(itSym: NimNode): string =
-  ## "" when the closure iterator `itSym` may be held as a replayed state.
+proc iterValueShape(itSym: NimNode): string =
+  ## "" when the closure iterator `itSym` may be held as a value at all: it
+  ## is declared at module level (so it captures nothing), its body can be
+  ## read and its formals are by-value scalars.
   let o = itSym.owner
   if o.kind != nnkSym or symKind(o) != nskModule:
     return "it is declared inside a routine (it may capture)"
@@ -17730,7 +17753,62 @@ proc replayableIterator(itSym: NimNode): string =
       if pd[pj].typeKind notin {ntyInt .. ntyUInt64, ntyBool, ntyChar,
                                 ntyEnum}:
         return "its formal `" & pd[pj].strVal & "` is not a by-value scalar"
-  replayScan(body(impl), itSym.strVal)
+  ""
+
+# ---- RFC-0016 W-40f: a resumable body ---------------------------------------
+# A closure iterator whose yields sit only under statement lists, `while`s,
+# `if`s and `block`s is held as a RESUMABLE body, not a replay: its locals
+# are cells, and each `c()` runs the body from the yield the last call left
+# at (`state`), skipping the statements before it (`resuming`) and taking the
+# loop and the arm that hold it without evaluating their conditions, as
+# Nim's own state machine does (`rbBody`). Its formals are rebound by every
+# call and its effects run once, so an impure body and a call with other
+# arguments are exact. A body with a yield under any other statement (a
+# `for`, a `case`, a `try`) replays when it is pure (above), else declines.
+
+proc rbHasYield(n: NimNode): bool =
+  if n.kind == nnkYieldStmt: return true
+  if n.kind in RoutineNodes: return false
+  for c in n:
+    if rbHasYield(c): return true
+  false
+
+proc rbShape(n: NimNode): string =
+  ## "" when every `yield` of the body `n` sits under statement lists,
+  ## `while`s, `if`s and `block`s alone (the statements `rbStmt` resumes
+  ## into); else the kind that holds one.
+  case n.kind
+  of nnkYieldStmt: ""
+  of nnkStmtList, nnkStmtListExpr, nnkBlockStmt, nnkWhileStmt, nnkIfStmt,
+     nnkElifBranch, nnkElse:
+    for c in n:
+      let r = rbShape(c)
+      if r.len > 0: return r
+    ""
+  else:
+    if rbHasYield(n): "a `yield` under a `" & $n.kind & "`" else: ""
+
+proc rbLocals(impl: NimNode; locals: var seq[IterLocal]): string =
+  ## Every name a `var` or `let` of the iterator body declares, with its
+  ## cell type; "" or why one cannot be a cell (no zero value).
+  proc walk(n: NimNode; locals: var seq[IterLocal]): string =
+    if n.kind in RoutineNodes: return ""
+    if n.kind in {nnkVarSection, nnkLetSection}:
+      for d in n:
+        if d.kind notin {nnkIdentDefs, nnkVarTuple}: continue
+        for i in 0 ..< d.len - 2:
+          var s = d[i]
+          if s.kind == nnkPragmaExpr and s.len > 0: s = s[0]
+          if s.kind != nnkSym: return "a local that is not a symbol"
+          let ty = classifyType(s).ty
+          if ty == nil or zeroValueForType(ty) == nil:
+            return "its local `" & macros.strVal(s) & "` has no zero value"
+          locals.add IterLocal(sym: s, ty: ty)
+    for c in n:
+      let r = walk(c, locals)
+      if r.len > 0: return r
+    ""
+  walk(body(impl), locals)
 
 proc iterArgOk(a: NimNode): bool =
   ## An argument whose read repeats and cannot raise: a literal, a constant, or
@@ -17798,10 +17876,21 @@ proc iterStateNames(ctx: ParseCtx; shared: bool): IterValue =
 
 proc bindIterState(iv: IterValue; argTys: seq[IRType];
                    stmts: var seq[IRStmt]) =
-  var names = @[iv.n, iv.done, iv.poison]
-  var tys = @[tInt(64, signed = true), IRType(kind: itBool),
-              IRType(kind: itBool)]
-  var zero = @[mkIntLit(0), mkBoolLit(false), mkBoolLit(false)]
+  var names = @[iv.done, iv.poison]
+  var tys = @[IRType(kind: itBool), IRType(kind: itBool)]
+  var zero = @[mkBoolLit(false), mkBoolLit(false)]
+  if iv.resumable:
+    names.add iv.state
+    tys.add tInt(64, signed = true)
+    zero.add mkIntLit(0)
+    for l in iv.locals:
+      names.add l.cell
+      tys.add l.ty
+      zero.add zeroValueForType(l.ty)
+  else:
+    names.add iv.n
+    tys.add tInt(64, signed = true)
+    zero.add mkIntLit(0)
   if iv.started.len > 0:
     names.add iv.started
     tys.add IRType(kind: itBool)
@@ -17825,9 +17914,22 @@ proc iterValueOf(itSym: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt];
     impl[4].kind == nnkPragma and impl[4].findChild(
       it.kind in {nnkIdent, nnkSym} and it.strVal == "closure") != nil
   var why = ""
+  var locals: seq[IterLocal]
+  var resumable = false
   if tuplePat: why = "a tuple binding"
   elif not isClosure: why = "it is not a closure iterator"
-  else: why = replayableIterator(itSym)
+  else:
+    why = iterValueShape(itSym)
+    if why.len == 0:
+      # RFC-0016 W-40f: a resumable body first; a pure body of another
+      # shape replays; the rest declines, naming both.
+      var rbWhy = rbShape(body(impl))
+      if rbWhy.len == 0: rbWhy = rbLocals(impl, locals)
+      if rbWhy.len == 0: resumable = true
+      else:
+        why = replayScan(body(impl), itSym.strVal)
+        if why.len > 0:
+          why = "not resumable (" & rbWhy & ") and not replayable (" & why & ")"
   if why.len > 0:
     stmts.add ctx.declineMarker(feUnsupportedStmtKind,
       "iterator value binding `" & itSym.strVal & "` not supported: " & why)
@@ -17837,13 +17939,21 @@ proc iterValueOf(itSym: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt];
   iv.itSym = itSym
   var argTys: seq[IRType]
   let pre = if shared: "__gl:@w40d." else: ""
-  for fi in 1 ..< impl[3].len:
-    let pd = impl[3][fi]
-    if pd.kind != nnkIdentDefs: continue
-    for pj in 0 ..< pd.len - 2:
-      iv.args.add pre & freshSynth(ctx, "ita")
-      argTys.add classifyType(pd[pj]).ty
-  if iv.args.len > 0: iv.started = pre & freshSynth(ctx, "itst")
+  if resumable:
+    iv.resumable = true
+    iv.state = pre & freshSynth(ctx, "itpos")
+    for l in locals:
+      var cell = l
+      cell.cell = pre & freshSynth(ctx, "itl")
+      iv.locals.add cell
+  else:
+    for fi in 1 ..< impl[3].len:
+      let pd = impl[3][fi]
+      if pd.kind != nnkIdentDefs: continue
+      for pj in 0 ..< pd.len - 2:
+        iv.args.add pre & freshSynth(ctx, "ita")
+        argTys.add classifyType(pd[pj]).ty
+    if iv.args.len > 0: iv.started = pre & freshSynth(ctx, "itst")
   bindIterState(iv, argTys, stmts)
   (true, iv)
 
@@ -17968,13 +18078,17 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
   var nformals = 0
   for fi in 1 ..< formal.len:
     if formal[fi].kind == nnkIdentDefs: nformals += formal[fi].len - 2
+  var iv = ctx.iterVals[key]   # a copy: a VM `let` of this location aliases it (S8ab)
   var decl = ""
   if n.len - 1 != nformals: decl = "a call that passes other than every formal"
-  for i in 1 ..< n.len:
-    if not iterArgOk(n[i]):
-      decl = "an argument that is not a literal, a constant or a plain " &
-             "scalar variable (a later call's arguments are evaluated and " &
-             "dropped, so they must be safe to evaluate)"
+  if not iv.resumable:
+    # A replay evaluates and drops a later call's arguments (W-40e); a
+    # resumable body binds every call's (W-40f), as native does.
+    for i in 1 ..< n.len:
+      if not iterArgOk(n[i]):
+        decl = "an argument that is not a literal, a constant or a plain " &
+               "scalar variable (a later call's arguments are evaluated and " &
+               "dropped, so they must be safe to evaluate)"
   let elemTy = classifyType(formal[0]).ty
   let zero = zeroValueForType(elemTy)
   if decl.len == 0 and zero == nil:
@@ -17983,11 +18097,19 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
     preamble.add ctx.declineMarker(feUnsupportedStmtKind,
       "iterator value `" & key & "` called with " & decl)
     return mkIntLit(0)
-  var iv = ctx.iterVals[key]   # a copy: a VM `let` of this location aliases it (S8ab)
-  let rp = IterReplay(active: true, n: iv.n, seen: freshSynth(ctx, "itseen"),
-                      hit: freshSynth(ctx, "ithit"),
-                      res: freshSynth(ctx, "itres"), args: iv.args)
-  # The expansion `for w in it(args)`; its formals read the argument cells.
+  var rp = IterReplay(active: true, hit: freshSynth(ctx, "ithit"),
+                      res: freshSynth(ctx, "itres"))
+  if iv.resumable:
+    rp.resumable = true
+    rp.state = iv.state
+    rp.resuming = freshSynth(ctx, "itrsm")
+    rp.locals = iv.locals
+  else:
+    rp.n = iv.n
+    rp.seen = freshSynth(ctx, "itseen")
+    rp.args = iv.args
+  # The expansion `for w in it(args)`; a replay's formals read the argument
+  # cells, a resumable body's this call's arguments.
   let loopVar = genSym(nskForVar, "w40b")
   let call = newNimNode(nnkCall, n)
   call.add itSym
@@ -18000,7 +18122,8 @@ proc parseIterValueExpr(n: NimNode; preamble: var seq[IRStmt];
   let expansion = parseStmt(forNode, ctx)
   ctx.pendingReplay = IterReplay()
   preamble.add mkLet(rp.res, elemTy, zero)
-  preamble.add mkLet(rp.seen, tInt(64, signed = true), mkIntLit(0))
+  if not rp.resumable:
+    preamble.add mkLet(rp.seen, tInt(64, signed = true), mkIntLit(0))
   preamble.add mkLet(rp.hit, IRType(kind: itBool), mkBoolLit(false))
   # A raise out of a replay leaves the iterator half-run, which a replay
   # cannot resume: a call after it declines.
@@ -25490,6 +25613,12 @@ proc parseYieldArm(n: NimNode, iterVarBindings: seq[(string, IRType)],
                    forBodyNode: NimNode, ctx: ParseCtx): IRStmt =
   ## `parseIterBodyStmt`'s `yield`: its loop variables bound, then the
   ## for-body.
+  # RFC-0016 W-40f. A resumable body's yields are all reached by `rbStmt`
+  # (`rbShape`); one reached otherwise has no resume point.
+  if ctx.yieldHandlers.len > 0 and ctx.yieldHandlers[^1].replay.resumable:
+    return ctx.declineMarker(feUnsupportedStmtKind,
+      "resumable iterator `" & ctx.yieldHandlers[^1].name &
+      "`: a `yield` reached outside its resumable walk")
   # RFC-0016 W-40b. A `yield` in the replay of a `c()` call: the one the
   # call is due (the `n`-th) hands its value out and leaves the expansion;
   # an earlier one only counts.
@@ -25682,6 +25811,122 @@ proc parseIterBodyStmt(n: NimNode,
     # (nnkYieldStmt in an unrecognised context becomes mkUnsupported via
     # parseStmt's default arm — sound degradation, never a false positive.)
     parseStmt(n, ctx)
+
+# ---- RFC-0016 W-40f: the resumable expansion ---------------------------------
+
+proc rbStateIn(state: string; lo, hi: int): IRExpr =
+  ## `state` names one of the yields `lo .. hi` (numbered in body order, so
+  ## a statement's are one run).
+  if lo == hi: mkBinop(bEq, mkVar(state), mkIntLit(lo))
+  else: mkBinop(bAnd, mkBinop(bGe, mkVar(state), mkIntLit(lo)),
+                mkBinop(bLe, mkVar(state), mkIntLit(hi)))
+
+proc rbStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt =
+  ## One statement of a resumable iterator body that holds a `yield`
+  ## (`rbShape`): `k` counts the yields passed, in body order. While
+  ## `resuming` is set the walk skips to the yield `state` names: a run of
+  ## statements with no yield is skipped, a `while` is entered without its
+  ## guard, an `if` takes the arm that holds the yield without its
+  ## conditions (that arm is parsed a second time for the resume chain: a
+  ## distinct IR, the same yield numbers), and the yield itself clears
+  ## `resuming`. A yield reached otherwise hands its value out, records its
+  ## number and the locals, and leaves the expansion.
+  let h = ctx.yieldHandlers[^1]   # a copy (VM let-aliasing, S8ab)
+  var rp = h.replay
+  let resuming = mkVar(rp.resuming)
+  case n.kind
+  of nnkYieldStmt:
+    inc k
+    let me = k
+    var yp: seq[IRStmt]
+    let yieldIR = parseExpr(n[0], yp, ctx)
+    yp.add mkAssign(rp.res, yieldIR)
+    yp.add mkAssign(rp.hit, mkBoolLit(true))
+    yp.add mkAssign(rp.state, mkIntLit(me))
+    for i, l in rp.locals:
+      yp.add mkAssign(l.cell, mkVar(rp.localNames[i]))
+    yp.add breakVia(ctx, h.expansion)
+    mkIf(@[mkBranch(resuming,
+      mkIf(@[mkBranch(rbStateIn(rp.state, me, me),
+                      mkAssign(rp.resuming, mkBoolLit(false)))]))],
+      mkBlock(yp))
+  of nnkStmtList, nnkStmtListExpr:
+    var stmts: seq[IRStmt]
+    var plain: seq[IRStmt]
+    template flush() =
+      if plain.len > 0:
+        stmts.add mkIf(@[mkBranch(mkUnop(uNot, resuming), mkBlock(plain))])
+        plain = @[]
+    for c in n:
+      if rbHasYield(c):
+        flush()
+        stmts.add rbStmt(c, k, ctx)
+      else:
+        plain.add parseStmt(c, ctx)
+    flush()
+    mkBlock(stmts)
+  of nnkBlockStmt:
+    ctx.pushJumpTarget(isLoop = false,
+      blockSym = (if n[0].kind in {nnkSym, nnkIdent}: n[0] else: nil))
+    let blk = rbStmt(n[n.len - 1], k, ctx)
+    wrapJumpBlock(ctx.popJumpTarget().brkLabel, blk)
+  of nnkWhileStmt:
+    # `while true: (if not resuming: if not guard: break); body`: a resumed
+    # path enters without the guard (it held when the body yielded) and a
+    # `continue` re-evaluates it, as Nim does.
+    # A resumed path enters the loop only when the yield it resumes at is
+    # inside (else the loop would turn, every statement in it skipped).
+    ctx.pushJumpTarget(isLoop = true)
+    var cp: seq[IRStmt]
+    let condIR = parseExpr(n[0], cp, ctx)
+    cp.add mkIf(@[mkBranch(mkUnop(uNot, condIR), mkBreak())])
+    let guard = mkIf(@[mkBranch(mkUnop(uNot, resuming), mkBlock(cp))])
+    let k0 = k
+    let body = rbStmt(n[1], k, ctx)
+    discard ctx.popJumpTarget()
+    mkIf(@[mkBranch(mkBinop(bOr, mkUnop(uNot, resuming),
+                            rbStateIn(rp.state, k0 + 1, k)),
+                    mkWhile(mkBoolLit(true), mkBlock(@[guard, body])))])
+  of nnkIfStmt:
+    var resumeArms: seq[IRBranch]
+    var arms: seq[CondArm]
+    var elseBody: IRStmt = nil
+    var allPre: seq[IRStmt]
+    for arm in n:
+      if arm.kind notin {nnkElifBranch, nnkElse}: continue
+      let bodyNode = arm[arm.len - 1]
+      let k0 = k
+      let normal = if rbHasYield(bodyNode): rbStmt(bodyNode, k, ctx)
+                   else: parseStmt(bodyNode, ctx)
+      if arm.kind == nnkElifBranch:
+        var cp: seq[IRStmt]
+        let condIR = parseExpr(arm[0], cp, ctx)
+        arms.add (cp, mkBranch(condIR, normal))
+      else:
+        elseBody = normal
+      if k > k0:
+        var k1 = k0
+        let resumed = rbStmt(bodyNode, k1, ctx)
+        resumeArms.add mkBranch(rbStateIn(rp.state, k0 + 1, k), resumed)
+    let normalIf = lowerCondChain(arms, elseBody, allPre)
+    let normal = if allPre.len > 0: mkBlock(allPre & @[normalIf])
+                 else: normalIf
+    mkIf(@[mkBranch(resuming, mkIf(resumeArms))], normal)
+  else:
+    ctx.declineMarker(feUnsupportedStmtKind,
+      "resumable iterator `" & h.name & "`: a `yield` under a `" & $n.kind &
+      "` has no resume point")
+
+proc rbBody(body: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-40f. The expansion of a resumable closure iterator body for
+  ## one `c()` call (`parseIterValueExpr`; the top `yieldHandlers` entry
+  ## holds the call's replay record, the locals bound from their cells).
+  if rbHasYield(body):
+    var k = 0
+    rbStmt(body, k, ctx)
+  else:
+    mkIf(@[mkBranch(mkUnop(uNot, mkVar(ctx.yieldHandlers[^1].replay.resuming)),
+                    parseStmt(body, ctx))])
 
 proc zeroValueForType(ty: IRType): IRExpr =
   ## An uninitialized `var x: T` is zero-initialized by Nim. Return the IR for
@@ -31148,6 +31393,17 @@ proc parseStmtInner(n: NimNode,
         # RFC-0016 W-40b: this expansion is one `c()` call's replay.
         var replayHere = ctx.pendingReplay   # a copy: a VM `let` of this location aliases it (S8ab)
         ctx.pendingReplay = IterReplay()
+        # RFC-0016 W-40f: a resumable body. Every local of the body starts
+        # from its cell (so each is bound whichever statement declares it,
+        # and a resumed path reads what the last call left), and the body
+        # resumes at the yield that call left at (`rbBody`).
+        if replayHere.resumable:
+          for l in replayHere.locals:
+            replayHere.localNames.add strVal(l.sym)   # scoped (RFC-0005 S8e)
+            preambleStmts.add mkLet(replayHere.localNames[^1], l.ty,
+                                    mkVar(l.cell))
+          preambleStmts.add mkLet(replayHere.resuming, IRType(kind: itBool),
+            mkBinop(bNe, mkVar(replayHere.state), mkIntLit(0)))
         var abandonFlag = ""
         # SND-18: the same flag guards an `except` around a `yield`.
         if isClosureIter and (hasFinallyShallow(implBody) or
@@ -31165,7 +31421,9 @@ proc parseStmtInner(n: NimNode,
                                guards: guardsAtFor,
                                replay: replayHere)
         ctx.procScoped.abandonGuards.add abandonFlag
-        var bodyIR = parseIterBodyStmt(iterBody, iterVarBindings, bodyNode, ctx)
+        var bodyIR = if replayHere.resumable: rbBody(iterBody, ctx)
+                     else: parseIterBodyStmt(iterBody, iterVarBindings,
+                                             bodyNode, ctx)
         discard ctx.procScoped.abandonGuards.pop()
         discard ctx.yieldHandlers.pop()
         bodyIR = wrapJumpBlock(ctx.popJumpTarget().brkLabel, bodyIR)

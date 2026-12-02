@@ -162,14 +162,20 @@ suite "SND-19: the other sign of a NaN":
   test "a sign the native run has is found, one it lacks is never refuted":
     # natively 0.0 / 0.0 is negative: `not signbit` is not reached, and the
     # walker's other choice is a candidate the replay does not confirm
-    check pinFind(sbDivPos, tLabel("hit")).status == sxUnknown
+    block:
+      let r = pinFind(sbDivPos, tLabel("hit"))
+      check r.status == sxUnknown
+      check named(r.errors, feUnsupportedOpHavoc)   # the NaN-sign choice taints; the replay refutation is a hint
     # natively -(0.0 / 0.0) is positive
     check pinFind(sbNegPos, tLabel("hit")).status == sxSat
     check pinFind(csNanPos, tLabel("hit")).status == sxSat
   test "the sign of copySign(NaN, y) is y's":
     check pinFind(csResult, tLabel("hit")).status == sxSat
     # natively positive: an unconfirmed candidate, not a refutation
-    check pinFind(csResultDead, tLabel("hit")).status == sxUnknown
+    block:
+      let r = pinFind(csResultDead, tLabel("hit"))
+      check r.status == sxUnknown
+      check named(r.errors, feUnsupportedOpHavoc)   # the NaN-sign choice taints; the replay refutation is a hint
 
 # ---- a sign read of a value that can be a NaN, decided at the hit ------------
 # `a mod b` is a NaN where `b` is zero, so `isNaN(a mod b)` is live when

@@ -15,6 +15,8 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
+const declKey = cellKey(faGeneric, "hrv/hrv81e_aggset")
+
 type
   Pt = object
     x: int
@@ -218,13 +220,6 @@ template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
-template declines(f: untyped; k: SymexErrorKind) =
-  block:
-    let r = pinFind(f, tLabel("hit"))
-    checkpoint show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == k)
-    check not r.errors.anyIt(it.kind == weInternalWalkerFault)
 
 suite "HRV-81e: HashSet of a tuple or object":
   test "walker version floor":
@@ -254,12 +249,12 @@ suite "HRV-81e: HashSet of a tuple or object":
   test "a heap field":
     sat(h1); unsat(h1d)
   test "declined by name: a Table whose value is a record set (HRV-81f)":
-    declines(tv1, feUnsupportedWitnessType)
-    declines(tv1d, feUnsupportedWitnessType)
+    pinDecline(tv1, declKey, feUnsupportedWitnessType)
+    pinDecline(tv1d, declKey, feUnsupportedWitnessType)
   test "declined by name: a user `==`/`hash` on the type or a field's type":
-    declines(u1, seUnsupportedSetCharInterop)
-    declines(u2, seUnsupportedSetCharInterop)
-    declines(u3, seUnsupportedSetCharInterop)
+    pinDecline(u1, declKey, seUnsupportedSetCharInterop)
+    pinDecline(u2, declKey, seUnsupportedSetCharInterop)
+    pinDecline(u3, declKey, seUnsupportedSetCharInterop)
   test "the `==`/`hash` verdict is the call site's, not the type's":
     sat(sc1); unsat(sc1d)
     block:
@@ -267,11 +262,11 @@ suite "HRV-81e: HashSet of a tuple or object":
       # see it): the probe here finds a user `==` and declines, where the
       # verdict of the call above was the stdlib's
       proc `==`(a, b: (int8, int16)): bool = a[0] == b[0]
-      declines(sc1, seUnsupportedSetCharInterop)
+      pinDecline(sc1, declKey, seUnsupportedSetCharInterop)
   test "declined by name: a seq element (HRV-81g); distinct and nested are backed by HRV-81f":
-    declines(sq, seUnsupportedSetCharInterop)
+    pinDecline(sq, declKey, seUnsupportedSetCharInterop)
   test "declined by name, as for a scalar set (HRV-81f): toHashSet, ==, iteration":
-    declines(t1, feUnadmitted); declines(t1d, feUnadmitted)
-    declines(si1, feUnadmitted)
-    declines(q1, feUnsupportedOp); declines(sq1, feUnsupportedOp)
-    declines(it1, feUnsupportedStmtKind); declines(sit1, feUnsupportedStmtKind)
+    pinDecline(t1, declKey, feUnadmitted); pinDecline(t1d, declKey, feUnadmitted)
+    pinDecline(si1, declKey, feUnadmitted)
+    pinDecline(q1, declKey, feUnsupportedOp); pinDecline(sq1, declKey, feUnsupportedOp)
+    pinDecline(it1, declKey, feUnsupportedStmtKind); pinDecline(sit1, declKey, feUnsupportedStmtKind)

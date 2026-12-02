@@ -11,6 +11,8 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
+const declKey = cellKey(faGeneric, "hrv/hrv07c_variant")
+
 type
   K = enum kA, kB, kC
   Big = enum b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14,
@@ -225,11 +227,6 @@ template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
-template declines(f: untyped; k: SymexErrorKind) =
-  block:
-    let r = pinFind(f, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(k)
 
 suite "HRV-07c: a variant constructor past the fork budget is one value":
   test "walker version floor":
@@ -278,4 +275,4 @@ suite "HRV-07c: a call through an array of routines":
 
   test "a capturing element is exact (HRV-07d), a resized seq stays declined":
     sat(p6); unsat(p6d)
-    declines(q3, ceUnsupportedHof)
+    pinDecline(q3, declKey, ceUnsupportedHof)

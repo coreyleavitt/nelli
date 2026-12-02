@@ -16,7 +16,4 @@ proc viaCfg(v: int) =
 suite "W-19d: a `--import:` importer":
   test "the configured importer is seen: declines, never a trusted raise":
     check native(viaCfg(high(int))) == "hit"
-    let r = symexFind(viaCfg, tLabel("hit"))
-    checkpoint $r.status & " trusted=" & $r.trusted & " " & show(r.errors)
-    check r.status == sxUnknown
-    check not r.trusted
+    pinDecline(viaCfg, cellKey(faGeneric, "w19d_cfgimport"), feCheckOption)

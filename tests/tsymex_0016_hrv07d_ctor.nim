@@ -10,6 +10,8 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
+const declKey = cellKey(faGeneric, "hrv/hrv07d_ctor")
+
 type
   Ax = enum aX, aY
   Tri = enum tA, tB, tC
@@ -292,11 +294,6 @@ template sat(f: untyped) =
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
 
-template declines(f: untyped; k: SymexErrorKind) =
-  block:
-    let r = pinFind(f, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(k)
 
 suite "HRV-07d: a symbolic-discriminator constructor naming an arm field":
   test "walker version floor":
@@ -331,8 +328,8 @@ suite "HRV-07d: a call through an array holding a closure":
     sat(c4); unsat(c4d)
 
   test "an inline lambda, and an array named in a closure, stay declined":
-    declines(d1, feUnsupportedOp)
-    declines(d2, seUnsupportedCompoundSortLeaf)
+    pinDecline(d1, declKey, feUnsupportedOp)
+    pinDecline(d2, declKey, seUnsupportedCompoundSortLeaf)
 
 suite "HRV-07d: the bounds on distinct routines":
   test "32 distinct routines and 256 elements are dispatched, a 33rd routine declines":
@@ -342,7 +339,7 @@ suite "HRV-07d: the bounds on distinct routines":
     let t1 = cpuTime()
     sat(w32); unsat(w32d)
     echo "W32 cpu seconds ", cpuTime() - t1
-    declines(w33, feUnsupportedOp)
+    pinDecline(w33, declKey, feUnsupportedOp)
     let t2 = cpuTime()
     sat(e256); unsat(e256d)
     echo "E256 cpu seconds ", cpuTime() - t2

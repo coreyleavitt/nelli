@@ -159,6 +159,11 @@ suite "S8cu: a nil dereference crashes":
     check crashes("inCallee")
     crashFinding(inCallee)
 
-  test "a global ref declines (not modelled)":
+  test "a global ref declines (entry value havocked)":
     check crashes("global")
-    pinDecline(global, declKey, feGlobalReadUnmodelled)
+    # PRC-15b (d2ec05ac, walker 590) models a module-level ref global's entry
+    # value; a read taints the path `feGlobalHavoc` (an untrusted candidate, a
+    # SAT is trusted only on replay) where it was `feGlobalReadUnmodelled`.
+    # PRC-15b re-pinned tsymex_0016_prc_heapa1 e1/e2 the same way and missed
+    # this row.
+    pinDecline(global, declKey, feGlobalHavoc)

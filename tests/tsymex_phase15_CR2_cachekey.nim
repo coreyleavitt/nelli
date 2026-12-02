@@ -1867,7 +1867,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-36i (681->682, renumbered from 708 at landing): `isSorted` and `sort`/`sorted` over a seq of scalars by `cmp` are modelled at any length (`lowerHofOrder`), not walked. Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 PRC-NESTVAR-f (W-71f items 5, 7, 8; 682->683, renumbered from 705 at landing): an out-of-arm write over an active nested discriminator is exact; a move taints no path that reads no unwritten byte; a minted Int constant enters the image as a stamped bit-vector; an out-of-arm write keeps the image.
     ## RFC-0016 HRV-07e (683->684, renumbered from 710 at landing): an inline-lambda element of an array of routines is dispatched; an arm-field constructor narrowed past the fork budget is one literal over the symbolic discriminator. Verdicts change; key bytes change for a variant literal with a symbolic discriminator.
-    check symexWalkerVersion == "684"
+    ## RFC-0016 W-41k (684->714, placeholder): `fmt` of a float with type `e`/`g` (and `formatFloat` at `ffScientific`/`ffDefault`) is exact at a precision 17 to 32 (a 128-bit `N`, the rest rendered as two registered halves). Verdicts change; key bytes change for those formats only.
+    check symexWalkerVersion == "714"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

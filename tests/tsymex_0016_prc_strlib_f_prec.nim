@@ -65,5 +65,6 @@ proc dfWide(x: int) =
 
 suite "PRC-STRLIB-f: a float and a width above 64 decline by the facet":
   test "declines (W-41h)":
-    pinDecline(dfFloat, specCell, feUnsupportedOp, needle = render(specCell))
+    # W-41k: every finite magnitude of `e` is exact, the refutation decides
+    check pinFind(dfFloat, tLabel("hit")).status == sxUnsat
     pinDecline(dfWide, specCell, feUnsupportedOp, needle = render(specCell))

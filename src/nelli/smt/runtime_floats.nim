@@ -232,8 +232,36 @@ proc fmtBvDecimal*[W: static int](v: Z3BitVec[W]): Z3String =
   let i = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, v.raw, false))
   toStr(i)
 
-proc fmtSciRoundW[WS: static int](a: SymVal; p: int):
-    tuple[n, e: Z3BitVec[64]; carried: Z3Bool] =
+proc sciRoundTail[WN: static int](f: Z3BitVec[WN]; h, st: Z3Bool;
+                                  e0: Z3BitVec[64]; p: int):
+    tuple[n: Z3BitVec[WN]; e: Z3BitVec[64]; carried: Z3Bool] =
+  ## RFC-0016 W-41i (W-41k: shared). `N` and the final exponent from `F =
+  ## floor(|x| * 10^(p - E0))`, its half bit `h` and sticky bit `st`: `E =
+  ## E0 + 1` exactly when `F >= 10^(p+1)`, then `N` rounds `F` or `F / 10`
+  ## half to even, and a carry to `10^(p+1)` is `10^p` at `E + 1`.
+  let one = mkBitVec[WN](1'u)
+  let zero = mkBitVec[WN](0'u)
+  let top = mkBigBitVec[WN](fmtPow10Dec(p + 1))
+  let big = bvuge(f, top)
+  let odd = (f and one) == one
+  let n0 = f + ite(h and (st or odd), one, zero)
+  let ten = mkBitVec[WN](10'u)
+  let q = bvudiv(f, ten)
+  let r = bvurem(f, ten)
+  let five = mkBitVec[WN](5'u)
+  let up1 = bvugt(r, five) or ((r == five) and (h or st or
+            ((q and one) == one)))
+  let n1 = q + ite(up1, one, zero)
+  let nPre = ite(big, n1, n0)
+  let one64 = mkBitVec[64](1'u)
+  let ePre = ite(big, e0 + one64, e0)
+  let carry = nPre == top
+  result.carried = carry
+  result.n = ite(carry, mkBigBitVec[WN](fmtPow10Dec(p)), nPre)
+  result.e = ite(carry, ePre + one64, ePre)
+
+proc fmtSciRoundW[WS, WN: static int](a: SymVal; p: int):
+    tuple[n: Z3BitVec[WN]; e: Z3BitVec[64]; carried: Z3Bool] =
   ## RFC-0016 W-41i. The digits and the decimal exponent behind C's
   ## `printf("%.<p>e", x)` of a finite NONZERO `x` (float32 widens first,
   ## exact): `E = floor(log10 |x|)` and `N = round_half_even(|x| * 10^(p -
@@ -260,7 +288,11 @@ proc fmtSciRoundW[WS: static int](a: SymVal; p: int):
   ## RFC-0016 W-36f: `WS` is the working width, 160 bits up to a precision
   ## of 12 (`m * 5^43 < 2^154`) and 192 up to `fmtFloatPrecCap` (16: `m *
   ## 5^47 < 2^163`); `F < 2 * 10^(p+1)` stays an unsigned 64-bit value.
-  doAssert p >= 0 and p <= fmtFloatPrecCap
+  ## RFC-0016 W-41k: `WN` is the width of `F` and `N`, 64 up to precision 16
+  ## and 128 above it (`F < 2 * 10^33 < 2^111` at 32), with `WS = 224` (`m *
+  ## 5^63 < 2^200`). The `j < 0` arm reads `I < 2^63`, so `F` is still a
+  ## 64-bit quotient there, widened.
+  doAssert p >= 0 and p <= fmtFloatPrecCapF
   let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
              else: a.fp64)
   let bits = toIeeeBv(x64)
@@ -290,7 +322,7 @@ proc fmtSciRoundW[WS: static int](a: SymVal; p: int):
   let hDn = (lshr(aSc, sh - oneW) and oneW) == oneW
   let lowMask = (oneW shl (sh - oneW)) - oneW
   let stDn = (aSc and lowMask) != mkBitVec[WS](0'u)
-  let fS = extract(ite(up, fUp, fDn), 63, 0)
+  let fS = extract(ite(up, fUp, fDn), WN - 1, 0)
   let hS = ite(up, mkBool(false), hDn)
   let stS = ite(up, mkBool(false), stDn)
   # ---- j < 0: I = floor(|x|) (unsigned 64-bit), k = -j
@@ -311,33 +343,144 @@ proc fmtSciRoundW[WS: static int](a: SymVal; p: int):
   let hL = bvuge(rL, halfL)
   let stL = (rL != ite(hL, halfL, mkBitVec[64](0'u))) or fy
   # ---- the rounding
-  let f = ite(small, fS, fL)
-  let h = ite(small, hS, hL)
-  let st = ite(small, stS, stL)
-  let one = mkBitVec[64](1'u)
-  let zero = mkBitVec[64](0'u)
-  let top = mkBitVec[64](fmtPow10(p + 1))
-  let big = bvuge(f, top)
-  let odd = (f and one) == one
-  let n0 = f + ite(h and (st or odd), one, zero)
-  let ten = mkBitVec[64](10'u)
-  let q = bvudiv(f, ten)
-  let r = bvurem(f, ten)
-  let five = mkBitVec[64](5'u)
-  let up1 = bvugt(r, five) or ((r == five) and (h or st or
-            ((q and one) == one)))
-  let n1 = q + ite(up1, one, zero)
-  let nPre = ite(big, n1, n0)
-  let ePre = ite(big, e0 + one, e0)
-  let carry = nPre == top
-  result.carried = carry
-  result.n = ite(carry, mkBitVec[64](fmtPow10(p)), nPre)
-  result.e = ite(carry, ePre + one, ePre)
+  let fLW = when WN == 64: fL else: zeroExtend(fL, WN - 64)
+  sciRoundTail[WN](ite(small, fS, fLW), ite(small, hS, hL),
+                   ite(small, stS, stL), e0, p)
 
 proc fmtSciRound*(a: SymVal; p: int):
     tuple[n, e: Z3BitVec[64]; carried: Z3Bool] =
-  ## `fmtSciRoundW` at the narrowest working width that holds `m * 5^j`.
-  if p <= 12: fmtSciRoundW[160](a, p) else: fmtSciRoundW[192](a, p)
+  ## `fmtSciRoundW` at the narrowest working width that holds `m * 5^j`, up
+  ## to `fmtFloatPrecCap` (a 64-bit `N`).
+  doAssert p <= fmtFloatPrecCap
+  if p <= 12: fmtSciRoundW[160, 64](a, p) else: fmtSciRoundW[192, 64](a, p)
+
+proc fmtSciRoundWide*(a: SymVal; p: int):
+    tuple[n: Z3BitVec[128]; e: Z3BitVec[64]; carried: Z3Bool] =
+  ## RFC-0016 W-41k. `fmtSciRoundW` for a precision 16 to
+  ## `fmtFloatPrecCapF` (`e` above 16, `g` from `P = 17`, which reads
+  ## `10^(P + 3)` past 2^64): `N < 10^33` at 128 bits, `m * 5^63` at 224.
+  doAssert p >= fmtFloatPrecCap and p <= fmtFloatPrecCapF
+  fmtSciRoundW[224, 128](a, p)
+
+proc fmtSciRoundHugeW[WN: static int](a: SymVal; p: int):
+    tuple[n: Z3BitVec[WN]; e: Z3BitVec[64]; carried: Z3Bool] =
+  ## RFC-0016 W-41k. `fmtSciRoundW` above its window: a finite `|x| >=
+  ## 2^fmtSciHighLog2` (the caller guards it), an integer `I = m << e`
+  ## (`e = f - 1075 >= 11`). `E0` is the same binade estimate (exact to
+  ## `f - 1023 = 1023`). `j = p - E0 >= 0` (`E0 <= p`, so `|x| < 10^33`):
+  ## `F = (m * 5^j) << (e + j)`, no fraction. Else `k = E0 - p` (1 to 307):
+  ## `F = I div 10^k` and `R = I mod 10^k` over the 1024-bit `I`
+  ## (`fmtIntegerBits`, a barrel shift) by restoring division with only the
+  ## quotient's `WQ` columns (`F < 2 * 10^(p+1) < 2^WQ`): each column is
+  ## one 1024-bit compare-and-subtract of `10^k << i` (a column whose
+  ## shifted divisor passes 2^1024 is skipped by its overflow bit), so the
+  ## circuit is `WQ` subtractors, not a 1024-bit divider. `10^k` is a table
+  ## over `k`. The half bit is `R >= 10^k / 2`, the sticky bit `R` neither
+  ## 0 nor the half.
+  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
+             else: a.fp64)
+  let bits = toIeeeBv(x64)
+  let fld = extract(bits, 62, 52)
+  let m = concat(mkBitVec[1](1'u), extract(bits, 51, 0))
+  let bexp = zeroExtend(fld, 64 - 11) - mkBitVec[64](1023'u)
+  let e0 = ashr(bexp * mkBitVec[64](78913'u), mkBitVec[64](18'u))
+  let pB = mkBitVec[64](uint64(p))
+  let small = bvsge(pB, e0)
+  let eB = zeroExtend(fld, 64 - 11) - mkBitVec[64](1075'u)
+  # ---- j >= 0 (only from precision 18 up: `E0 >= 18` here)
+  var fS = mkBitVec[WN](0'u)
+  if p >= 18:
+    let jS = pB - e0
+    var p5 = mkBitVec[WN](1'u)
+    for j in countdown(p - 18, 1):
+      p5 = ite(jS == mkBitVec[64](uint64(j)), mkBigBitVec[WN](fmtPow5Dec(j)),
+               p5)
+    fS = (zeroExtend(m, WN - 53) * p5) shl zeroExtend(eB + jS, WN - 64)
+  # ---- j < 0: restoring division of I by 10^k
+  const W = 1024
+  let iBig = fmtIntegerBits(a)
+  let kS = e0 - pB
+  let kMax = 308 - p
+  var d = mkBitVec[W](10'u)
+  for k in countdown(kMax, 2):
+    d = ite(kS == mkBitVec[64](uint64(k)), mkBigBitVec[W](fmtPow10Dec(k)), d)
+  # columns: at least the bits of 2 * 10^(p+1) (one spare is harmless,
+  # its `ge` is false)
+  let wq = int(ceil(1.0 + float(p + 1) * log2(10.0))) + 1
+  doAssert wq <= WN
+  var rem = iBig
+  var qv = mkBitVec[WN](0'u)
+  let zeroW = mkBitVec[W](0'u)
+  for i in countdown(wq - 1, 0):
+    let t = d shl mkBitVec[W](uint64(i))
+    let ovf = if i == 0: mkBool(false)
+              else: lshr(d, mkBitVec[W](uint64(W - i))) != zeroW
+    let ge = (not ovf) and bvuge(rem, t)
+    rem = ite(ge, rem - t, rem)
+    qv = qv or (ite(ge, mkBitVec[WN](1'u), mkBitVec[WN](0'u)) shl
+                mkBitVec[WN](uint64(i)))
+  let half = lshr(d, mkBitVec[W](1'u))
+  let hL = bvuge(rem, half)
+  let stL = rem != ite(hL, half, zeroW)
+  sciRoundTail[WN](ite(small, fS, qv), ite(small, mkBool(false), hL),
+                   ite(small, mkBool(false), stL), e0, p)
+
+proc fmtSciRoundTinyW[WN: static int](a: SymVal; p: int):
+    tuple[n: Z3BitVec[WN]; e: Z3BitVec[64]; carried: Z3Bool] =
+  ## RFC-0016 W-41k. `fmtSciRoundW` below its window: a finite NONZERO `|x|
+  ## < 2^-fmtSciLowLog2` (the caller guards it), subnormals included. The
+  ## significand is normalised first (`m << lz`, `lz` its leading zeros in
+  ## 53 bits, 0 for a normal value), so the binade estimate `E0` holds for a
+  ## subnormal too (5e-324 is `4.94e-324`, binade -1074). `j = p - E0` is
+  ## `p + 31` to `p + 324`, and `z = m * 5^j * 2^(e + j)` always shifts
+  ## down (`e + j < 0`): `m * 5^j < 2^880` in 896 bits, by shift-and-add
+  ## over the 53 bits of `m` (no `bvmul`: its bit-blast is the square of
+  ## the width), `5^j` a table over `j`.
+  const W = 896
+  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
+             else: a.fp64)
+  let bits = toIeeeBv(x64)
+  let fld = extract(bits, 62, 52)
+  let frac = extract(bits, 51, 0)
+  let sub = fld == mkBitVec[11](0'u)
+  let m0 = ite(sub, concat(mkBitVec[1](0'u), frac),
+               concat(mkBitVec[1](1'u), frac))
+  let eff = ite(sub, mkBitVec[11](1'u), fld)
+  # leading zeros of m0 (nonzero) in 53 bits
+  var lz = mkBitVec[64](52'u)
+  for i in countdown(51, 0):
+    lz = ite(bvuge(m0, mkBitVec[53](1'u shl (52 - i))), mkBitVec[64](uint64(i)),
+             lz)
+  let m = m0 shl extract(lz, 52, 0)
+  let eB = zeroExtend(eff, 64 - 11) - mkBitVec[64](1075'u) - lz
+  let bexp = eB + mkBitVec[64](52'u)
+  let e0 = ashr(bexp * mkBitVec[64](78913'u), mkBitVec[64](18'u))
+  let jS = mkBitVec[64](uint64(p)) - e0
+  var p5 = mkBigBitVec[W](fmtPow5Dec(p + 31))
+  for j in countdown(p + 325, p + 32):
+    p5 = ite(jS == mkBitVec[64](uint64(j)), mkBigBitVec[W](fmtPow5Dec(j)), p5)
+  var aSc = mkBitVec[W](0'u)
+  let zeroW = mkBitVec[W](0'u)
+  for i in 0 ..< 53:
+    let bit = extract(m, i, i) == mkBitVec[1](1'u)
+    aSc = aSc + ite(bit, p5 shl mkBitVec[W](uint64(i)), zeroW)
+  let oneW = mkBitVec[W](1'u)
+  let sh = zeroExtend(mkBitVec[64](0'u) - (eB + jS), W - 64)
+  let fDn = lshr(aSc, sh)
+  let hDn = (lshr(aSc, sh - oneW) and oneW) == oneW
+  let lowMask = (oneW shl (sh - oneW)) - oneW
+  let stDn = (aSc and lowMask) != zeroW
+  sciRoundTail[WN](extract(fDn, WN - 1, 0), hDn, stDn, e0, p)
+
+proc fmtSciRoundTiny*(a: SymVal; p: int):
+    tuple[n: Z3BitVec[128]; e: Z3BitVec[64]; carried: Z3Bool] =
+  ## RFC-0016 W-41k. `fmtSciRoundTinyW` at a 128-bit `N`, any precision.
+  fmtSciRoundTinyW[128](a, p)
+
+proc fmtSciRoundHuge*(a: SymVal; p: int):
+    tuple[n: Z3BitVec[128]; e: Z3BitVec[64]; carried: Z3Bool] =
+  ## RFC-0016 W-41k. `fmtSciRoundHugeW` at a 128-bit `N`, any precision.
+  fmtSciRoundHugeW[128](a, p)
 
 proc frexpFrac*[E, S: static int](x: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. The mantissa of C `frexp` for a finite `x`: `x` with its

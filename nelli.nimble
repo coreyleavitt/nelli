@@ -2281,6 +2281,7 @@ task test, "Run the test suite":
             "tsymex_0016_w41i_floatfmt",   # RFC-0016 W-41i: fmt of a float with type e/E is exact in [2^-100, 2^63) and at zero; the f magnitude bound pinned. Walker 679
             "tsymex_0016_snd19_nansign",   # RFC-0016 SND-19: the sign bit of a NaN (signbit, the sign copySign reads) is a fresh choice, every non-NaN sign exact. Walker 672
             "tsymex_0016_w41j_floatfmt",   # RFC-0016 W-41j: fmt of a float with type f is exact at every finite magnitude, precision 0 to 32. Walker 675
+            "tsymex_0016_w41k_floatfmt",   # RFC-0016 W-41k: fmt of a float with type e/g is exact at a precision 17 to 32 (a 128-bit N, two registered halves). Walker 714 (placeholder)
             # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).
             "tsymex_0016_prc_libm1",
             "tsymex_0016_prc41_libm",

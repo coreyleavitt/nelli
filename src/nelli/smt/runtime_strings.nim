@@ -1049,7 +1049,8 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
       "$fint: operand is not a float: " & $operand.kind
     return SymVal(kind: svString, strBuf: sbOwned,
                   str: fmtBvDecimal(fmtIntegerBits(operand)))
-  if strOp.startsWith("$fsci:"):
+  if strOp.startsWith("$fsci:") or strOp.startsWith("$fsciH:") or
+     strOp.startsWith("$fsciT:"):
     # RFC-0016 W-41i. `{x:.<p>e}` of a finite nonzero float: `N` and the
     # decimal exponent `E` of `fmtSciRound`; `$fsci:<p>:q` is the lead digit
     # (`N div 10^p`), `:r` the rest (`N mod 10^p`, to be zero-padded to `p`
@@ -1058,19 +1059,36 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     # `+`.
     doAssert operand.kind in {svFloat32, svFloat64},
       "$fsci: operand is not a float: " & $operand.kind
+    # RFC-0016 W-41k: above precision 16 `N` is 128 bits
+    # (`fmtSciRoundWide`) and the rest `N mod 10^p` (below 10^32) is two
+    # 16-digit halves, `:rh` (`p - 16` digits) and `:rl` (16), each a
+    # registered 64-bit rendering the caller pads, as `$fscaledw`'s are.
     let f = strOp.split(':')
     let p = parseInt(f[1])
-    let (n, e, _) = fmtSciRound(operand, p)
-    let neg = bvslt(e, mkBitVec[64](0'u))
-    if f[2] == "s":
-      return SymVal(kind: svString, strBuf: sbOwned,
-                    str: ite(neg, mkString("-"), mkString("+")))
-    let ten = mkBitVec[64](fmtPow10(p))
+    template parts(sr: untyped; WN: static int): Z3BitVec[64] =
+      let (n, e, _) = sr
+      let neg = bvslt(e, mkBitVec[64](0'u))
+      if f[2] == "s":
+        return SymVal(kind: svString, strBuf: sbOwned,
+                      str: ite(neg, mkString("-"), mkString("+")))
+      let ten = mkBigBitVec[WN](fmtPow10Dec(p))
+      let half = mkBigBitVec[WN](fmtPow10Dec(16))
+      let wide =
+        case f[2]
+        of "q": bvudiv(n, ten)
+        of "r": bvurem(n, ten)
+        of "rh": bvudiv(bvurem(n, ten), half)
+        of "rl": bvurem(bvurem(n, ten), half)
+        else: mkBitVec[WN](0'u)
+      if f[2] == "x": ite(neg, mkBitVec[64](0'u) - e, e)
+      else: extract(wide, 63, 0)
+    # RFC-0016 W-41k: `$fsciH` is a value from 2^63 up (`fmtSciRoundHuge`),
+    # `$fsciT` a nonzero one below 2^-100 (`fmtSciRoundTiny`)
     let part =
-      case f[2]
-      of "q": bvudiv(n, ten)
-      of "r": bvurem(n, ten)
-      else: ite(neg, mkBitVec[64](0'u) - e, e)
+      if f[0] == "$fsciH": parts(fmtSciRoundHuge(operand, p), 128)
+      elif f[0] == "$fsciT": parts(fmtSciRoundTiny(operand, p), 128)
+      elif p <= fmtFloatPrecCap: parts(fmtSciRound(operand, p), 64)
+      else: parts(fmtSciRoundWide(operand, p), 128)
     return lowerIntToStr(SymVal(kind: svBV64, bv64: part, signed: false),
                          "$mag:10:d")
   if strOp == "$fnan":
@@ -1085,7 +1103,8 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     let neg = mkBoolVar(freshDegradeName("__fmtNanSign"))
     return SymVal(kind: svString, strBuf: sbOwned,
                   str: ite(neg, mkString("-nan"), mkString("nan")))
-  if strOp.startsWith("$fgen:"):
+  if strOp.startsWith("$fgen:") or strOp.startsWith("$fgenH:") or
+     strOp.startsWith("$fgenT:"):
     # RFC-0016 W-41i. `{x:g}` of a finite nonzero float, unsigned: C's
     # `%#.<P>g` (`$fgen:<P>:0:<L>`, a precision given) or `%g`
     # (`$fgen:6:1:<L>`, none: trailing fraction zeros stripped, and the point
@@ -1107,61 +1126,85 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     # RFC-0016 W-36f: `:<ord>` names `formatFloat`'s `decimalSep` (`.` when
     # absent), the byte C's one `.` is replaced by
     let point = if f.len > 4: $chr(parseInt(f[4])) else: "."
-    let (n, x, carried) = fmtSciRound(operand, pP - 1)
-    let b64 = proc (v: int): Z3BitVec[64] = mkBitVec[64](uint64(v))
-    let render = proc (v: Z3BitVec[64]): Z3String =
-      lowerIntToStr(SymVal(kind: svBV64, bv64: v, signed: false),
-                    "$mag:10:d").str
-    let xNeg = bvslt(x, b64(0))
-    let fStyle = bvsge(x, mkBitVec[64](0'u) - b64(4)) and bvslt(x, b64(pP))
-    let maxD = pP + 3
-    let d = ite(fStyle, b64(pP - 1) - x, b64(pP - 1))
-    var pw = b64(1)
-    for i in countdown(maxD, 1):
-      pw = ite(d == b64(i), mkBitVec[64](fmtPow10(i)), pw)
-    let q = bvudiv(n, pw)
-    let r = bvurem(n, pw)
-    var rr = r
-    var dd = d
-    var hasPt = mkBool(true)
-    if strip:
-      # the trailing zeros of `r > 0`: fewer than `d`
-      var t = b64(0)
-      for i in 1 .. maxD - 1:
-        t = ite(bvurem(r, mkBitVec[64](fmtPow10(i))) == b64(0), b64(i), t)
-      var pt = b64(1)
-      for i in countdown(maxD - 1, 1):
-        pt = ite(t == b64(i), mkBitVec[64](fmtPow10(i)), pt)
-      rr = bvudiv(r, pt)
-      dd = d - t
-      hasPt = r != b64(0)
-    # glibc (probed, Nim 2.2.10 on Linux): where the value before the
-    # rounding has `P` integer digits, so `f` style is chosen with no
-    # fraction digit, and the rounding carries to `10^P` (`.3g` of 999.5,
-    # `.6g` of 999999.5, `.2g` of 99.95), the text turns to `e` style but
-    # keeps the fraction digit count, 0: `1.e+03`, not C's `1.00e+03`.
-    # Stripped it is `1e+03` either way. A carry from any other exponent
-    # follows C (`.3g` of 9.996 is `10.0`, of 99999.95 `1.00e+05`, of
-    # 9.9996e-5 `0.000100`).
-    let quirk = carried and (x == b64(pP))
-    dd = ite(quirk, b64(0), dd)
-    # the digits of `rr` (one for zero), and the zeros before them
-    var nd = b64(1)
-    for i in 1 .. maxD:
-      nd = nd + ite(bvuge(rr, mkBitVec[64](fmtPow10(i))), b64(1), b64(0))
-    let c = dd - nd
-    var zeros = mkString("")
-    for i in countdown(maxD, 1):
-      zeros = ite(c == b64(i), mkString(repeat('0', i)), zeros)
-    let ax = ite(xNeg, b64(0) - x, x)
-    let tail = ite(fStyle, mkString(""),
-      concat(concat(mkString(letter), ite(xNeg, mkString("-"), mkString("+"))),
-             concat(ite(bvult(ax, b64(10)), mkString("0"), mkString("")),
-                    render(ax))))
-    let frac = ite(hasPt and (dd != b64(0)), concat(zeros, render(rr)),
-                   mkString(""))
-    let body = concat(concat(render(q), ite(hasPt, mkString(point), mkString(""))),
-                      concat(frac, tail))
+    # RFC-0016 W-41k: from `P = 17` up `N`, `Q`, `R` and the powers `10^d`
+    # (`d` up to `P + 3`, past 2^64 at 20) are 128-bit values, `N`, `Q` and
+    # `R` below 10^32, each rendered as two registered 16-digit halves
+    # (`render`); up to 16 all of it is 64-bit, as W-41i built it.
+    template gen(sr: untyped; WN: static int): Z3String =
+      let (n, x, carried) = sr
+      let b64 = proc (v: int): Z3BitVec[64] = mkBitVec[64](uint64(v))
+      let bw = proc (v: int): Z3BitVec[WN] = mkBitVec[WN](uint64(v))
+      let pow = proc (i: int): Z3BitVec[WN] = mkBigBitVec[WN](fmtPow10Dec(i))
+      let render64 = proc (v: Z3BitVec[64]): Z3String =
+        lowerIntToStr(SymVal(kind: svBV64, bv64: v, signed: false),
+                      "$mag:10:d").str
+      let render = proc (v: Z3BitVec[WN]): Z3String =
+        when WN == 64: render64(v)
+        else:
+          let hiW = bvudiv(v, pow(16))
+          let lo = extract(bvurem(v, pow(16)), 63, 0)
+          var lz = mkString(repeat('0', 15))
+          for i in countdown(15, 1):
+            # the zeros before `lo`: 16 less its digit count
+            lz = ite(bvuge(lo, mkBitVec[64](fmtPow10(16 - i))),
+                     mkString(repeat('0', i - 1)), lz)
+          ite(hiW == bw(0), render64(lo),
+              concat(render64(extract(hiW, 63, 0)), concat(lz, render64(lo))))
+      let xNeg = bvslt(x, b64(0))
+      let fStyle = bvsge(x, mkBitVec[64](0'u) - b64(4)) and bvslt(x, b64(pP))
+      let maxD = pP + 3
+      let d = ite(fStyle, b64(pP - 1) - x, b64(pP - 1))
+      var pw = bw(1)
+      for i in countdown(maxD, 1):
+        pw = ite(d == b64(i), pow(i), pw)
+      let q = bvudiv(n, pw)
+      let r = bvurem(n, pw)
+      var rr = r
+      var dd = d
+      var hasPt = mkBool(true)
+      if strip:
+        # the trailing zeros of `r > 0`: fewer than `d`
+        var t = b64(0)
+        for i in 1 .. maxD - 1:
+          t = ite(bvurem(r, pow(i)) == bw(0), b64(i), t)
+        var pt = bw(1)
+        for i in countdown(maxD - 1, 1):
+          pt = ite(t == b64(i), pow(i), pt)
+        rr = bvudiv(r, pt)
+        dd = d - t
+        hasPt = r != bw(0)
+      # glibc (probed, Nim 2.2.10 on Linux): where the value before the
+      # rounding has `P` integer digits, so `f` style is chosen with no
+      # fraction digit, and the rounding carries to `10^P` (`.3g` of 999.5,
+      # `.6g` of 999999.5, `.2g` of 99.95), the text turns to `e` style but
+      # keeps the fraction digit count, 0: `1.e+03`, not C's `1.00e+03`.
+      # Stripped it is `1e+03` either way. A carry from any other exponent
+      # follows C (`.3g` of 9.996 is `10.0`, of 99999.95 `1.00e+05`, of
+      # 9.9996e-5 `0.000100`).
+      let quirk = carried and (x == b64(pP))
+      dd = ite(quirk, b64(0), dd)
+      # the digits of `rr` (one for zero), and the zeros before them
+      var nd = b64(1)
+      for i in 1 .. maxD:
+        nd = nd + ite(bvuge(rr, pow(i)), b64(1), b64(0))
+      let c = dd - nd
+      var zeros = mkString("")
+      for i in countdown(maxD, 1):
+        zeros = ite(c == b64(i), mkString(repeat('0', i)), zeros)
+      let ax = ite(xNeg, b64(0) - x, x)
+      let tail = ite(fStyle, mkString(""),
+        concat(concat(mkString(letter), ite(xNeg, mkString("-"), mkString("+"))),
+               concat(ite(bvult(ax, b64(10)), mkString("0"), mkString("")),
+                      render64(ax))))
+      let frac = ite(hasPt and (dd != b64(0)), concat(zeros, render(rr)),
+                     mkString(""))
+      concat(concat(render(q), ite(hasPt, mkString(point), mkString(""))),
+             concat(frac, tail))
+    let body =
+      if f[0] == "$fgenH": gen(fmtSciRoundHuge(operand, pP - 1), 128)
+      elif f[0] == "$fgenT": gen(fmtSciRoundTiny(operand, pP - 1), 128)
+      elif pP <= fmtFloatPrecCap: gen(fmtSciRound(operand, pP - 1), 64)
+      else: gen(fmtSciRoundWide(operand, pP - 1), 128)
     return SymVal(kind: svString, str: body, strBuf: sbOwned)
   if strOp.startsWith("$mag:"):
     let f = strOp.split(':')

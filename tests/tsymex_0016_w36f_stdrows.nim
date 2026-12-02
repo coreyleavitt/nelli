@@ -279,11 +279,20 @@ proc o1(x: float) =
 proc o2(x: float) =
   if x == 1e-200 and formatFloat(x) == "1.000000000000000e-200":
     symexTarget("hit")
+proc o1Dead(x: float) =
+  if x == 1e300 and formatFloat(x, ffScientific, 2) == "1.00e+301":
+    symexTarget("hit")
+proc o2Dead(x: float) =
+  if x == 1e-200 and formatFloat(x) == "1.000000000000001e-200":
+    symexTarget("hit")
 proc o3(x: float) =
   if x == 300.0 and formatFloat(x, ffDecimal, 16) == "300.0000000000000000":
     symexTarget("hit")
 proc o4(x: float) =
   if x == 0.5 and formatFloat(x, ffScientific, 17) == "5.00000000000000000e-01":
+    symexTarget("hit")
+proc o4Dead(x: float) =
+  if x == 0.5 and formatFloat(x, ffScientific, 17) == "5.00000000000000001e-01":
     symexTarget("hit")
 proc o5(x: float; p: range[-1..32]) =
   if x == 0.5 and p == 2 and formatFloat(x, ffDecimal, p) == "0.50":
@@ -294,12 +303,16 @@ proc o6(x: float; m: FloatFormatMode) =
 
 suite "W-36f formatFloat: declines by name":
   test "outside the window":
-    pinDecline(o1, winCell, feUnsupportedOp, needle = "at ffScientific")
-    pinDecline(o2, winCell, feUnsupportedOp, needle = "at ffDefault")
+    # W-41k: exact (both declined by name until then)
+    check pinFind(o1, tLabel("hit")).status == sxSat
+    check pinFind(o1Dead, tLabel("hit")).status == sxUnsat
+    check pinFind(o2, tLabel("hit")).status == sxSat
+    check pinFind(o2Dead, tLabel("hit")).status == sxUnsat
     # W-41j: ffDecimal is exact at every magnitude (o3, 300.0 at 16, was a decline)
     check pinFind(o3, tLabel("hit")).status == sxSat
-  test "a precision above 16":
-    pinDecline(o4, winCell, feUnsupportedOp, needle = "a precision above 16")
+  test "a precision above 16 (W-41k: exact, was a decline)":
+    check pinFind(o4, tLabel("hit")).status == sxSat
+    check pinFind(o4Dead, tLabel("hit")).status == sxUnsat
   test "a precision or a format that is not a literal":
     # W-36h: the case split over the variable's literal values is exact
     # (both declined `not a literal` until then)

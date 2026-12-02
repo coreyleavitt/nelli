@@ -245,8 +245,8 @@ const explicitRows: seq[StdlibRow] = @[
     "strutils.nim:1409: `newString(count)`, the slice assignment `result[0 " &
     ".. s.len - 1] = s` (modelled, `parseStrSliceAssign`) and `result[i] = " &
     "padding` for the rest", ovf),
-  # RFC-0016 W-36f: lowered by name (`parseFormatFloatCall`), exact in the
-  # window of `strutils.formatFloat/window`.
+  # RFC-0016 W-36f: lowered by name (`parseFormatFloatCall`), exact at
+  # every finite value (W-41k); `strutils.formatFloat/window` names the rest.
   loweredByName("strutils.formatFloat",
     "strutils.nim:2582: `formatBiggestFloat(f, format, precision, " &
     "decimalSep)`; lowered by name as that routine is"),
@@ -421,17 +421,18 @@ const explicitRows: seq[StdlibRow] = @[
   # from `$n`, `substr` and `&`, not walked from `formatInt`.
   neverFacet("strformat.formatValue/specifier",
     "a format specifier the `fmt`/`&` lowering does not read: a width above " &
-    "64 (the pad is a prefix of a literal that wide), a float of type " &
-    "`e`/`E`, `g`/`G` or none of a precision 17 to 32, a nonzero float of " &
-    "type `e`/`E`, `g`/`G` or none below 2^-100 " &
-    "or from 2^63 in magnitude, or any value that is not an integer, a " &
+    "64 (the pad is a prefix of a literal that wide), " &
+    "or any value that is not an integer, a " &
     "float, a string, a bool or an enum. An integer's width, alignment, " &
     "fill, sign, zero pad and radix (`d`, `x`, `X`, `o`, `b`, `#`), the " &
     "width, alignment and precision of a string, a bool or an enum, a float " &
     "of type `f`/`F` at every magnitude and a precision 0 to 32 " &
     "(`formatFloat`'s `%#.<p>f`: the exact value rounded half to even, " &
     "W-41h; W-41j: a wide `N` below 2^53, the integer `m << e` above), of type `e`/`E` and `g`/`G` " &
-    "or none inside them (`%#.<p>e`, `%g`, `%#.<P>g`, W-41i), and a float " &
+    "or none at every finite magnitude and a precision 0 to 32 (`%#.<p>e`, " &
+    "`%g`, `%#.<P>g`, W-41i; W-41k: a 128-bit `N` above precision 16, the " &
+    "integer `m << e` divided by `10^k` from 2^63, `m * 5^j` at 896 bits " &
+    "below 2^-100), and a float " &
     "precision above 32 (a `RangeDefect`) are exact (PRC-STRLIB-d, -e and " &
     "-f)", nrTheory),
   neverFacet("strformat.alignString/nonAscii",
@@ -472,13 +473,10 @@ const explicitRows: seq[StdlibRow] = @[
     nrTheory),
   neverFacet("strutils.formatFloat/window",
     "`formatFloat`/`formatBiggestFloat` outside the window their digits are " &
-    "computed in (RFC-0016 W-36f): a nonzero value below 2^-100 or from " &
-    "2^63 in magnitude at `ffDefault` or `ffScientific`, one of 2^k or " &
-    "more at `ffDecimal` (`k = 62 - bits(10^p)`: the scaled digits are one " &
-    "unsigned 64-bit value), a precision 17 to 32, and a `decimalSep` that " &
-    "is not a literal (a variable format or precision is the case split " &
-    "over its literal values, W-36h); the C library's float-to-" &
-    "decimal conversion has no closed form in the FP theory past them",
+    "computed in (RFC-0016 W-36f): since W-41j/W-41k every finite value " &
+    "and a precision up to 32 is exact in every mode, so what is left is " &
+    "a `decimalSep` that is not a literal (a variable format or precision " &
+    "is the case split over its literal values, W-36h)",
     nrTheory),
   neverFacet("typedthreads.createThread/concurrency",
     "concurrency inside the SUT: a second thread's interleaving is not a " &
@@ -660,7 +658,7 @@ const fmtFloatPrecCapF* = 32
   ## RFC-0016 W-41j. The widest precision of type `f` (and `ffDecimal`): the
   ## wide `N` of `fmtScaledRoundBig` holds `m * 10^p < 2^160` in 192 bits,
   ## and `formatBiggestFloat` takes `range[-1..32]` (a larger one raises).
-  ## `e` and `g` keep `fmtFloatPrecCap`: their `10^(p+1)` is a 64-bit `N`.
+  ## RFC-0016 W-41k: `e` and `g` too (`fmtSciRoundWide`, a 128-bit `N`).
 
 func fmtPow10Dec*(p: int): string =
   ## `10^p` in decimal (any `p >= 0`), for `mkBigBitVec`: `10^p` passes
@@ -693,7 +691,9 @@ const
     ## RFC-0016 W-41i. `{x:e}` and `{x:g}` are exact for `x == 0` and for
     ## `2^-fmtSciLowLog2 <= |x| < 2^fmtSciHighLog2`: below it the scale
     ## `5^(p - E)` of `fmtSciRound` outgrows its working width, above it the
-    ## integer part of `|x|` is not an unsigned 64-bit value.
+    ## integer part of `|x|` is not an unsigned 64-bit value. RFC-0016
+    ## W-41k: the window of the narrow route only; below it is
+    ## `fmtSciRoundTiny` and from its top `fmtSciRoundHuge`.
   fmtSciHighLog2* = 63
 
 func fmtPow2F*(k: int): float64 =

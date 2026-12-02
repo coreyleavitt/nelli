@@ -2533,7 +2533,7 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
           # discriminator is in its enum's range. The side where one is not,
           # or a place the bytes are no value of, is the fresh outcome.
           type Cand = tuple[o: DiscOutcome, axes: seq[VariantAxisSym],
-                            img: seq[Z3BitVec[64]], leaf: string]
+                            img: seq[Z3BitVec[64]]]
           var cands: seq[Cand]
           let imgOk = oldSV.mvImage.len > 0 and stmt.vrsMode == dwmHavoc and
                       stmt.vrsVariantTy != nil and
@@ -2553,18 +2553,18 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
                   if mv.get.inRange.isSome:
                     ex.cond = o.cond and mv.get.inRange.get
                     fresh.cond = o.cond and not mv.get.inRange.get
-                  cands.add (ex, mv.get.axes, mv.get.image, mv.get.unwritten)
-                  if mv.get.inRange.isSome: cands.add (fresh, oldSV.mvAxes, @[], "")
+                  cands.add (ex, mv.get.axes, mv.get.image)
+                  if mv.get.inRange.isSome: cands.add (fresh, oldSV.mvAxes, @[])
                   continue
-                cands.add (o, oldSV.mvAxes, @[], "")
+                cands.add (o, oldSV.mvAxes, @[])
               else:
                 let img = if o.keepImage: oldSV.mvImage
                           else: multiAxisWriteBytes(stmt.vrsVariantTy, axisIx,
                                                     newDiscInner, oldSV.mvImage)
-                cands.add (o, oldSV.mvAxes, img, "")
+                cands.add (o, oldSV.mvAxes, img)
             else:
-              cands.add (o, oldSV.mvAxes, @[], "")
-          for (o1, axes0, img0, leaf0) in cands:
+              cands.add (o, oldSV.mvAxes, @[])
+          for (o1, axes0, img0) in cands:
             var o = o1
             # RFC-0016 PRC-NESTVAR-c (W-71d): a nested part under an axis that
             # moved to another branch holds Nim's unspecified bytes.
@@ -2580,11 +2580,9 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
             if o.decline:
               out2.add child
               continue
-            if leaf0.len > 0:
-              # a field or discriminator read from bytes no write reached
-              taintInPlace(child, w.degrade(unwrittenKind(leaf0),
-                                            unwrittenMsg(leaf0),
-                                            ub = unwrittenUb(leaf0)))
+            # W-71f item 7: a field or discriminator read from bytes no write
+            # reached carries its unwritten leaf; the read of it taints its own
+            # path (`observed`), a move taints none
             newAxes[axisIx] = VariantAxisSym(
               discName: oldAxis.discName, disc: newDiscBoxed,
               armFields: o.arms,
@@ -3073,10 +3071,11 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
               else:
                 # a write is exact where every field the written bytes cover in
                 # the active chain takes a value of them (`writeExactArm`'s
-                # test over each axis's arms), and no active nested
-                # discriminator is covered (its new value depends on the
-                # written one, no condition of this statement). The rest is
-                # declined (`fieldChecksOffLayout`, path-local).
+                # test over each axis's arms). The rest is declined
+                # (`fieldChecksOffLayout`, path-local). W-71f item 5: an active
+                # nested discriminator the bytes cover is the write's own split
+                # (`multiFieldStore`: its new value is its bytes, a condition
+                # on the written value, which this statement does not hold).
                 var bad = mkBool(false)
                 for bi in 0 ..< lay.arms.len:
                   for btag, places in lay.arms[bi]:
@@ -3093,11 +3092,6 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
                       let sel = armMembership(recv.mvAxes[bi].disc[],
                                               recv.mvAxes[bi].armFields, @[btag])
                       bad = bad or (if g.isSome: g.get and sel else: sel)
-                  # a nested discriminator the write covers, where its axis exists
-                  if recv.mvAxes[bi].parentTags.len > 0 and
-                     overlaps(lay.discs[bi], tp.get):
-                    let g = axisGate(recv, bi)
-                    bad = bad or (if g.isSome: g.get else: mkBool(true))
                 exactCond = some(outOfArmCond and not bad)
                 exactVal = denv[stmt.vfRetName]   # the pre-write read is unused
                 declinedCond = outOfArmCond and bad

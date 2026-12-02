@@ -4815,8 +4815,10 @@ type AxisMove* = object
   image*: seq[Z3BitVec[64]]    ## the image with the new discriminator's bytes
   inRange*: Option[Z3Bool]     ## every derived nested discriminator is in its
                                ## enum's range (none: trivially)
-  unwritten*: string           ## an unwritten part a derived value mentions
-                               ## (bytes no write reached), or ""
+  # W-71f item 7: no `unwritten` part. A value derived from bytes no write
+  # reached carries its unwritten leaf; the read that observes it taints its
+  # own path (`isVariantField`'s `observed`, the ref read's view arm), so a
+  # move taints nothing.
 
 proc discFromImage*(lay: vl.MultiLayout; ty: IRType; nj: int;
                     img: seq[Z3BitVec[64]]): Option[tuple[d: SymVal, inR: Z3Bool]] =
@@ -4859,8 +4861,7 @@ const allArmsTag = low(int)
 
 proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym];
                    ax: int; only: int; img: seq[Z3BitVec[64]];
-                   conds: var seq[Z3Bool]; leaf: var string;
-                   live = true): bool =
+                   conds: var seq[Z3Bool]): bool =
   ## The fields of axis `ax` (every arm's, or the arm `only` when >= 0) and,
   ## recursively, of each axis nested under an arm read from `img`: an axis
   ## under it takes its discriminator from the bytes too. False when a place
@@ -4874,18 +4875,11 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
       return false
     let places = lay.arms[ax][tag]
     if places.len != axes[ax].armFields[tag].len: return false
-    # W-71f slice C: an arm the axis's discriminator is literally not (and so
-    # nothing under it) is read by no access until a write moves it, which
-    # reads it again from the bytes: it observes no unwritten byte.
-    let tagLive = live and (only != allArmsTag or
-      guardLiteral(armMembership(axes[ax].disc[], axes[ax].armFields,
-                                 @[tag])) != glFalse)
     for j, p in places:
       let v = bitsPlace(imgReadDef(img, p.off - lay.unionOff, p.size), p,
                         none((vl.Place, SymVal)))
       if v.isNone: return false
       axes[ax].armFields[tag][j] = v.get
-      if tagLive and leaf.len == 0: leaf = unwrittenIn(v.get)
     for nj in 0 ..< ty.mvAxes.len:
       if nj == ax or ty.mvAxes[nj].parentTags.len == 0 or
          ty.mvAxes[nj].parentAxis != ax or tag notin ty.mvAxes[nj].parentTags:
@@ -4894,7 +4888,6 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
       if dd.isNone: return false
       let d = dd.get.d
       let inR = dd.get.inR
-      if tagLive and leaf.len == 0: leaf = unwrittenIn(d)
       let boxed = new(SymVal)
       boxed[] = d
       axes[nj].disc = boxed
@@ -4907,8 +4900,7 @@ proc axisFromImage(lay: vl.MultiLayout; ty: IRType; axes: var seq[VariantAxisSym
       conds.add (if only != allArmsTag: inR
                  else: (not armMembership(axes[ax].disc[], axes[ax].armFields,
                                           @[tag])) or inR)
-      if not axisFromImage(lay, ty, axes, nj, allArmsTag, img, conds, leaf,
-                           tagLive):
+      if not axisFromImage(lay, ty, axes, nj, allArmsTag, img, conds):
         return false
   true
 
@@ -4933,9 +4925,8 @@ proc multiAxisMove*(ty: IRType; axes: seq[VariantAxisSym]; ax, newTag: int;
     img = imgWrite(img, dp.off - lay.unionOff, dp.size, b.get)
   var res = axes
   var conds: seq[Z3Bool]
-  var leaf = ""
-  if not axisFromImage(lay, ty, res, ax, newTag, img, conds, leaf): return
-  var mv = AxisMove(axes: res, image: img, unwritten: leaf)
+  if not axisFromImage(lay, ty, res, ax, newTag, img, conds): return
+  var mv = AxisMove(axes: res, image: img)
   for c in conds:
     mv.inRange = some(if mv.inRange.isSome: mv.inRange.get and c else: c)
   some(mv)
@@ -5020,27 +5011,46 @@ proc lowerMultiVariantLit*(env: Env, e: IRExpr): SymVal =
                               else: multiUnwrittenImage(gate.get)))
     if img.isSome: result.mvImage = img.get
 
+proc nestedUnder(ty: IRType; m, nj: int): bool =
+  ## Whether the axis `m` is `nj` or declared, at any depth, under one of its
+  ## arms.
+  var a = m
+  while true:
+    if a == nj: return true
+    if ty.mvAxes[a].parentTags.len == 0: return false
+    a = ty.mvAxes[a].parentAxis
+
 proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
                       tags: seq[int]; newVal: SymVal;
-                      found: var bool): SymVal =
+                      found: var bool; declined: var Option[Z3Bool]): SymVal =
   ## RFC-0005 S8s, RFC-0016 PRC-NESTVAR-f (W-71f). `recv` (a multi-variant)
   ## with the arm field `field` of the arms `tags` replaced by `newVal`, and
   ## the byte image written (`lowerVariantFieldSet`'s multi-variant body,
   ## which a write through a ref's cell value shares). `found` is whether
-  ## some arm slot names the field.
+  ## some arm slot names the field. `declined` (none: never) is where the
+  ## write has no exact outcome: its bytes cover an active nested
+  ## discriminator and are no value of it, or a place its new arm reads is no
+  ## value of its bytes (W-71f item 5); the caller declines that side on its
+  ## own path.
   result = recv
   found = false
+  declined = none(Z3Bool)
   for ai, ax in recv.mvAxes:
+    # W-71f: whether THIS axis declares the field. `found` stays set for the
+    # axes after it, whose image step found no place for the field and
+    # dropped the image (a later out-of-arm read then declined)
+    var here = false
     for tag in tags:
       if not ax.armFieldNames.hasKey(tag): continue
       let ix = ax.armFieldNames[tag].find(field)
       if ix < 0: continue
       found = true
+      here = true
       result.mvAxes[ai].armFields[tag][ix] = newVal
     # RFC-0016 PRC-53d (cpp): the member written is now the active one of an
     # axis an unchecked write left with another (nil: the discriminator's own
     # arm, which an in-arm write keeps).
-    if ax.active != nil and found and vty != nil and
+    if ax.active != nil and here and vty != nil and
        multiAxisActiveTracked(vty, ai):
       var wrote: seq[int]
       for tag in tags:
@@ -5066,7 +5076,7 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
               if ot >= 0: isT = isT and not variantDiscEq(ax.disc[], int64(ot))
           act = iteSV(isT, discConst(dty, t), act)
         result.mvAxes[ai].active = activeOf(act)
-    if found:
+    if here:
       # RFC-0016 PRC-NESTVAR-f (W-71f): an in-arm write is into the top
       # union's bytes. No other field of the active chain overlaps it (the
       # arms of one chain are disjoint), and the other arms' slots are
@@ -5110,24 +5120,60 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
                 result.mvAxes[bi].armFields[btag][j] =
                   iteSV(active.get, nv.get,
                         normSlot(result.mvAxes[bi].armFields[btag][j], f.ty))
+          # W-71f item 5: an active nested discriminator the bytes cover is
+          # now those bytes, and the arm they select is another one: the axis
+          # (every arm, and every axis under it) is read from the image, as a
+          # move of it reads it (`axisFromImage`). Only the outermost covered
+          # axis: one under it is read with it. The axis is replaced whole:
+          # where its gate does not hold it does not exist, and nothing reads
+          # its slots until a move into its branch reads them again from the
+          # bytes (`multiAxisMove`); an access outside the branch reads the
+          # image. The side where the bytes are no value of a discriminator
+          # (or a place under it no value of its bytes) is `declined`.
+          var covered: seq[int]
+          for nj in 0 ..< vty.mvAxes.len:
+            if vty.mvAxes[nj].parentTags.len > 0 and nj < lay.discs.len and
+               overlaps(lay.discs[nj], tp.get):
+              covered.add nj
+          for nj in covered:
+            var outer = true
+            for oj in covered:
+              if oj != nj and nestedUnder(vty, nj, oj): outer = false
+            if not outer: continue
+            # the axis's gate (its parent chain); none: it always exists
+            let g = axisGate(recv, nj).get(mkBool(true))
+            var fresh = result.mvAxes
+            var ok: Option[Z3Bool]
+            let dd = discFromImage(lay, vty, nj, result.mvImage)
+            if dd.isSome:
+              let boxed = new(SymVal)
+              boxed[] = dd.get.d
+              fresh[nj].disc = boxed
+              var conds: seq[Z3Bool]
+              if axisFromImage(lay, vty, fresh, nj, allArmsTag,
+                               result.mvImage, conds):
+                var c = dd.get.inR
+                for k in conds: c = c and k
+                ok = some(c)
+            let bad = if ok.isSome: g and not ok.get else: g
+            declined = some(if declined.isSome: declined.get or bad else: bad)
+            if ok.isNone: continue
+            for m in 0 ..< vty.mvAxes.len:
+              if nestedUnder(vty, m, nj): result.mvAxes[m] = fresh[m]
 
 proc multiFieldStoreDeclined*(vty: IRType; ai: int; field: string;
                               tags: seq[int]; newVal: SymVal): string =
   ## The reason a write of `newVal` to the arm field `field` of axis `ai`
   ## (outside its arm) has no exact image outcome, or "": the field's place
-  ## or bytes are not derived, a field the bytes cover is no value of them (a
-  ## bool, a restricted place), or the bytes cover a nested discriminator
-  ## (its new value depends on the written one: the ordered remainder).
+  ## or bytes are not derived, or a field the bytes cover is no value of them
+  ## (a bool, a restricted place). Bytes over an active nested discriminator
+  ## are `multiFieldStore`'s own split (W-71f item 5).
   if vty == nil or vty.kind != itMultiVariant: return "no layout"
   let lay = vl.multiVariantLayout(vty)
   if not lay.ok: return "no layout"
   let tp = vl.multiAccessPlace(lay, ai, tags, field)
   if tp.isNone: return "the field has no derived place"
   if placeBits(newVal, tp.get).isNone: return "the value has no bytes"
-  for nj in 0 ..< vty.mvAxes.len:
-    if vty.mvAxes[nj].parentTags.len > 0 and nj < lay.discs.len and
-       overlaps(lay.discs[nj], tp.get):
-      return "the bytes cover a nested discriminator"
   for bi in 0 ..< lay.arms.len:
     for btag, places in lay.arms[bi]:
       for f in places:
@@ -5222,8 +5268,20 @@ proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =
           break findSlot
     if proto.isSome:
       var found = false
+      var declined: Option[Z3Bool]
       result = multiFieldStore(recv, e.vfsVariantTy, e.vfsFieldName, e.vfsTags,
-                               replaced(proto.get), found)
+                               replaced(proto.get), found, declined)
+      # W-71f item 5: the side whose bytes are no value of an active nested
+      # discriminator is declined on its own path (`isVariantField` forked
+      # the write's in-arm side apart; there the condition is refuted and the
+      # side pruned)
+      if declined.isSome and guardLiteral(declined.get) != glFalse:
+        syncUninitReadCond(declined.get, feUnsupportedOp,
+          "an out-of-branch field write whose bytes cover an active nested " &
+          "discriminator and are no value of it (no tag of its enum, a bool " &
+          "byte other than 0 and 1), or of a place of the arm they select " &
+          "(fieldChecksOffLayout) -- path degraded to sxUnknown",
+          prune = true)
       if found: return
   else:
     discard

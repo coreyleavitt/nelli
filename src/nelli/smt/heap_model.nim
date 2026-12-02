@@ -1023,6 +1023,13 @@ var intOfBV* {.threadvar.}: Table[uint, tuple[zi: Z3Int, bv: SymVal]]
   ## Int-sorted (`intHeapCell`), so a bit-vector `int` stored and read back
   ## crosses the boundary twice. Cleared by `resetSymexRunState`.
 
+proc recordIntOfBV(zi: Z3Int; bv: SymVal) =
+  ## Record `zi` as the conversion of the bit-vector `bv`. The one writer of
+  ## `intOfBV`: the key is the address of `zi`'s term and the entry holds
+  ## `zi`, so the address is not reused while the entry is listed.
+  intOfBV[cast[uint](cast[pointer](zi.raw))] = (zi: zi, bv: bv)
+
+
 proc bitSetSV*(raw: Z3AnyAst; elemTy: IRType): SymVal =
   SymVal(kind: svBitSet, bsRaw: raw, bsElemTy: elemTy)
 
@@ -1051,7 +1058,7 @@ proc toSvIntPreserving*(sv: SymVal): SymVal =
     sv
   else:
     let zi = toZ3Int(sv)
-    intOfBV[cast[uint](cast[pointer](zi.raw))] = (zi: zi, bv: sv)   # RFC-0005 S8ax
+    recordIntOfBV(zi, sv)   # RFC-0005 S8ax
     SymVal(kind: svInt, zi: zi,
            ziWidth: bvKindWidth(sv.kind), ziSigned: sv.signed)
 
@@ -3330,8 +3337,48 @@ proc freeCellBits*(sv: SymVal; width: int): Option[SymVal] =
      Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, arr)) != 0:
     return none(SymVal)
   let b = liftBV(mkBitVecVar[64](ctx, "__cellbits!" & $astId(ctx, t)), true)
-  intOfBV[cast[uint](cast[pointer](t))] = (zi: sv.zi, bv: b)
+  recordIntOfBV(sv.zi, b)
   globalEntryFacts.add(sv.zi == bvToZ3Int(b))
+  some(b)
+
+proc computedIntBits*(sv: SymVal; width: int; signed: bool): Option[SymVal] =
+  ## RFC-0016 W-71f item 8 (the remainder). The bit-vector of an Int-sorted
+  ## constant the walk minted (a `find` result: neither the conversion of a
+  ## bit-vector, `convertedBits`, nor a free cell, `freeCellBits`), minted
+  ## where the byte image first needs its bytes: a fresh bit-vector `b` of
+  ## the field's width, recorded as the
+  ## term's conversion (`intOfBV`), with the fact `lo <= t <= hi -> t ==
+  ## bv2int(b)` among the run's entry facts (`lo .. hi` the signed range of
+  ## the width). The fact is definitional: for every value of `t` some `b`
+  ## satisfies it, so it prunes no execution; inside the range (every value a
+  ## Nim `int` field holds) `b` is exactly `t`'s bytes, and outside it `b` is
+  ## free, a superset of the wrapped bytes `int2bv` would give. Measured: `x:
+  ## s.find('x')` moved through a value's image to `w`, then `w < -1`, was a
+  ## solver `unknown` at the query rlimit (21.8 s) with `int2bv(t)` in the
+  ## image; the same query without the image is `unsat` in 0.2 s. Only a
+  ## constant: a compound term (`s.len`, `s.len * 2 + 1`) stays `int2bv`,
+  ## which Z3 decides (`s.len * 2 + 1 == 4` through the image was `unsat`
+  ## with `int2bv` and `unknown` in 0.05 s against a stamped bit-vector: the
+  ## implication leaves `b` free where the term's range is not implied).
+  ## `none` for an unsigned field (its range is no 64-bit literal), any other
+  ## width, or a term that is not an uninterpreted constant.
+  if sv.kind != svInt or not signed or width notin [8, 16, 32, 64]:
+    return none(SymVal)
+  let ctx = sv.zi.ctx
+  if Z3_get_ast_kind(ctx.raw, sv.zi.raw) != Z3_APP_AST or
+     Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, sv.zi.raw)) != 0:
+    return none(SymVal)
+  let name = "__intbits" & $width & "!" & $astId(ctx, sv.zi.raw)
+  let b = case width
+          of 8: liftBV(mkBitVecVar[8](ctx, name), true)
+          of 16: liftBV(mkBitVecVar[16](ctx, name), true)
+          of 32: liftBV(mkBitVecVar[32](ctx, name), true)
+          else: liftBV(mkBitVecVar[64](ctx, name), true)
+  recordIntOfBV(sv.zi, b)
+  let lo = if width == 64: low(int64) else: -(1'i64 shl (width - 1))
+  let hi = if width == 64: high(int64) else: (1'i64 shl (width - 1)) - 1
+  let inRange = (sv.zi >= mkZ3IntLit(lo)) and (sv.zi <= mkZ3IntLit(hi))
+  globalEntryFacts.add(inRange.implies(sv.zi == bvToZ3Int(b)))
   some(b)
 
 proc reconcileInt*(a, b: SymVal): (SymVal, SymVal) =
@@ -5086,6 +5133,9 @@ proc normSlot*(v: SymVal; ty: IRType): SymVal =
   # W-71f item 8: a cell no write reached has no bit-vector it came from;
   # it gets its own, once (`freeCellBits`)
   if back.isNone and ty.signed: back = freeCellBits(v, ty.width)
+  # W-71f item 8 (the remainder): an Int constant the walk minted (a `find`
+  # result) has none either; it gets its own too (`computedIntBits`)
+  if back.isNone: back = computedIntBits(v, ty.width, ty.signed)
   if back.isSome:
     result = back.get
     result.signed = ty.signed

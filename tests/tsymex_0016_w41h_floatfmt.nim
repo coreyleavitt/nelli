@@ -379,7 +379,7 @@ proc dfBareDead(x: float) =
   if fmt"{x:8}" == "    1.50": symexTarget("hit")
 proc dfPrec(x: float) =
   # W-36f: the cap is 16 (was 12)
-  if x == 0.5 and fmt"{x:.17f}" == "0.50000000000000000": symexTarget("hit")
+  if x == 0.5 and fmt"{x:.17e}" == "5.00000000000000000e-01": symexTarget("hit")
 proc dfHuge(x: float) =
   if fmt"{x:.2f}" == "0.1": symexTarget("hit")
 proc dfWide(x: int) =
@@ -400,11 +400,11 @@ suite "W-41h float fmt: what stays declined":
   test "a precision above 16 (W-36f: was 12)":
     pinDecline(dfPrec, specCell, feUnsupportedOp,
                needle = "a float precision above 16")
-  test "a magnitude above 2^k and an unconstrained value":
-    pinDecline(dfBig, specCell, feUnsupportedOp,
-               needle = "a float of magnitude 2^55")
-    pinDecline(dfHuge, specCell, feUnsupportedOp,
-               needle = "a float of magnitude 2^55")
+  test "a magnitude above 2^k and an unconstrained value (W-41j: exact)":
+    # a length-only witness over the integer text is sxUnknown (W-41k (4));
+    # the full text of 1e300 is pinned exact in w41j (c1e300)
+    check pinFind(dfBig, tLabel("hit")).status in {sxSat, sxUnknown}
+    check pinFind(dfHuge, tLabel("hit")).status == sxUnsat
   test "a width above 64 stays a ceiling (W-41h item 3)":
     pinDecline(dfWide, specCell, feUnsupportedOp,
                needle = "a width above 64")

@@ -1857,7 +1857,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 SND-19 (671->672, renumbered from 691 at landing): the sign bit of a NaN (`signbit`, the sign `copySign` reads) is a fresh choice; walker semantics only.
     ## RFC-0016 W-40g (672->673, renumbered from 698 at landing): the route proof routes a closure iterator type; impure closure iterator values are exact.
     ## RFC-0016 PRC-42h rest (673->674, renumbered from 700 at landing): `$` and `==` of an OrderedTable are the ordered key walk; walker semantics only.
-    check symexWalkerVersion == "674"
+    ## RFC-0016 W-41j (674->675, renumbered from 699 at landing): `fmt` of a float of type `f` is exact at every magnitude and a precision to 32.
+    check symexWalkerVersion == "675"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

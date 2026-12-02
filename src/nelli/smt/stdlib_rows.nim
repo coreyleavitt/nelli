@@ -419,16 +419,16 @@ const explicitRows: seq[StdlibRow] = @[
   # from `$n`, `substr` and `&`, not walked from `formatInt`.
   neverFacet("strformat.formatValue/specifier",
     "a format specifier the `fmt`/`&` lowering does not read: a width above " &
-    "64 (the pad is a prefix of a literal that wide), a float of a " &
-    "precision 17 to 32, a float of type `f`/`F` of a magnitude of 2^k or " &
-    "more (`k = 62 - bits(10^p)`: the scaled digits are one unsigned 64-bit " &
-    "value), a nonzero float of type `e`/`E`, `g`/`G` or none below 2^-100 " &
+    "64 (the pad is a prefix of a literal that wide), a float of type " &
+    "`e`/`E`, `g`/`G` or none of a precision 17 to 32, a nonzero float of " &
+    "type `e`/`E`, `g`/`G` or none below 2^-100 " &
     "or from 2^63 in magnitude, or any value that is not an integer, a " &
     "float, a string, a bool or an enum. An integer's width, alignment, " &
     "fill, sign, zero pad and radix (`d`, `x`, `X`, `o`, `b`, `#`), the " &
     "width, alignment and precision of a string, a bool or an enum, a float " &
-    "of type `f`/`F` inside those bounds (`formatFloat`'s `%#.<p>f`: the " &
-    "exact value rounded half to even, W-41h), of type `e`/`E` and `g`/`G` " &
+    "of type `f`/`F` at every magnitude and a precision 0 to 32 " &
+    "(`formatFloat`'s `%#.<p>f`: the exact value rounded half to even, " &
+    "W-41h; W-41j: a wide `N` below 2^53, the integer `m << e` above), of type `e`/`E` and `g`/`G` " &
     "or none inside them (`%#.<p>e`, `%g`, `%#.<P>g`, W-41i), and a float " &
     "precision above 32 (a `RangeDefect`) are exact (PRC-STRLIB-d, -e and " &
     "-f)", nrTheory),
@@ -650,6 +650,18 @@ const fmtFloatPrecCap* = 16
   ## precision of 12). RFC-0016 W-36f raised it from 12 to 16, the default
   ## precision of `formatFloat`: `%#.16g` rounds to 16 significant digits,
   ## `N < 10^17`, still one unsigned 64-bit value.
+
+const fmtFloatPrecCapF* = 32
+  ## RFC-0016 W-41j. The widest precision of type `f` (and `ffDecimal`): the
+  ## wide `N` of `fmtScaledRoundBig` holds `m * 10^p < 2^160` in 192 bits,
+  ## and `formatBiggestFloat` takes `range[-1..32]` (a larger one raises).
+  ## `e` and `g` keep `fmtFloatPrecCap`: their `10^(p+1)` is a 64-bit `N`.
+
+func fmtPow10Dec*(p: int): string =
+  ## `10^p` in decimal (any `p >= 0`), for `mkBigBitVec`: `10^p` passes
+  ## `uint64` at `p = 20`.
+  result = "1"
+  for _ in 0 ..< p: result.add '0'
 
 func fmtPow10*(p: int): uint64 =
   ## `10^p`, `p <= 19`.

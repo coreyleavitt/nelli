@@ -11529,7 +11529,8 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
   # a finite value
   let sci = spec.typ in {'e', 'E'}
   let gen = spec.typ in {'g', 'G', '\0'}
-  let k = fmtMagnitudeLimitLog2(p)
+  # (`10^p` is a `uint64` up to 19; the 64-bit arm is cut at 16 anyway)
+  let k = if p <= fmtFloatPrecCap: fmtMagnitudeLimitLog2(p) else: 0
   let ax = freshSynth(ctx, "fmtFltAbs")
   preamble.add mkLet(ax, cls, fpCall("abs", @[x]))
   let sgn = bindBoolChoice(fpCall("signbit", @[x]), strTy, mkStrLit("-"),
@@ -11563,12 +11564,21 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     let qv = freshSynth(ctx, "fmtFltQ")
     fin.add mkLet(qv, strTy, mkStrOp(iekIntToStr, op & ":q", @[x]))
     result = @[mkVar(qv), mkStrLit(sepS)]
-    if nd > 0:
+    template piece(tag: string; width: int) =
+      ## `zeros(width - len R) R` of the half `tag` of the op
       let rv = freshSynth(ctx, "fmtFltR")
-      fin.add mkLet(rv, strTy, mkStrOp(iekIntToStr, op & ":r", @[x]))
-      result.add fmtRepeat('0', nd,
-        mkBinop(bSub, mkIntLit(nd), mkStrOp(iekStrLen, "len", @[mkVar(rv)])))
+      fin.add mkLet(rv, strTy, mkStrOp(iekIntToStr, op & ":" & tag, @[x]))
+      result.add fmtRepeat('0', width,
+        mkBinop(bSub, mkIntLit(width),
+                mkStrOp(iekStrLen, "len", @[mkVar(rv)])))
       result.add mkVar(rv)
+    if nd > 16 and op.startsWith("$fscaledw:"):
+      # W-41j: `R` of a precision above 16 is two halves, `p - 16` and 16
+      # digits (`$fscaledw:<p>:rh|rl`)
+      piece("rh", nd - 16)
+      piece("rl", 16)
+    elif nd > 0:
+      piece("r", nd)
   var fin: seq[IRStmt]
   var outside: IRStmt
   if sci:
@@ -11632,17 +11642,25 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
         mkBinop(bLt, mkVar(ax), lit(fmtPow2F(fmtSciHighLog2)))),
       mkBlock(fin))
   else:
-    finish(fin, strCat(digits(fin, "$fscaled:" & $p, p), fin, ctx))
-    outside = mkBlock(@[
-      ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, facetNote(facet) & ": a float " &
-                "of magnitude 2^" & $k & " or above at precision " & $p &
-                (if modeWord.len > 0: " at " & modeWord else: "") &
-                " (feUnsupportedOp)"),
-        "formatValue float magnitude (feUnsupportedOp)"),
-      mkLet(f, strTy, mkStrLit(""))])
-    arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(float64(1'u64 shl k))),
-                      mkBlock(fin))
+    # RFC-0016 W-41j: three exact ranges, every finite value. `|x| < 2^k`
+    # (`fmtMagnitudeLimitLog2`, precision up to 16): a 64-bit `N`
+    # (`$fscaled`). Below 2^53: the wide `N` (`$fscaledw`, up to precision
+    # 32). 2^53 and above: an integer, the digits of `m << e` (`$fint`), a
+    # point and `p` zeros.
+    var wfin: seq[IRStmt]
+    finish(wfin, strCat(digits(wfin, "$fscaledw:" & $p, p), wfin, ctx))
+    var ifin: seq[IRStmt]
+    let iq = freshSynth(ctx, "fmtFltI")
+    ifin.add mkLet(iq, strTy, mkStrOp(iekIntToStr, "$fint", @[x]))
+    finish(ifin, strCat(@[mkVar(iq), mkStrLit(sepS & repeat('0', p))],
+                        ifin, ctx))
+    if p <= fmtFloatPrecCap:
+      finish(fin, strCat(digits(fin, "$fscaled:" & $p, p), fin, ctx))
+      arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(float64(1'u64 shl k))),
+                        mkBlock(fin))
+    arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(fmtPow2F(53))),
+                      mkBlock(wfin))
+    outside = mkBlock(ifin)
   preamble.add mkIf(arms, outside)
   var res: IRExpr = mkVar(f)
   if w > 0 and not spec.padWithZero:
@@ -11721,8 +11739,10 @@ proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
     if c.kind != nnkCharLit:
       return declined("a decimalSep that is not a literal")
     sep = chr(c.intVal)
-  if prec > fmtFloatPrecCap:
-    return declined("a precision above " & $fmtFloatPrecCap)
+  # RFC-0016 W-41j: `ffDecimal` is exact up to 32, the other two to 16
+  let precCap = if mode == 'f': fmtFloatPrecCapF else: fmtFloatPrecCap
+  if prec > precCap:
+    return declined("a precision above " & $precCap)
   let modeWord = case mode
                  of 'f': "ffDecimal"
                  of 'e': "ffScientific"
@@ -11893,8 +11913,10 @@ proc parseFormatValue(n: NimNode; recvName: string;
       preamble.add mkRaise("RangeDefect", nil)
       return mkAssign(recvName, mkVar(recvName))
     let p = if spec.precision == -1: 6 else: spec.precision
-    if p > fmtFloatPrecCap:
-      return decline("a float precision above " & $fmtFloatPrecCap)
+    let precCap = if spec.typ in {'f', 'F'}: fmtFloatPrecCapF
+                  else: fmtFloatPrecCap
+    if p > precCap:
+      return decline("a float precision above " & $precCap)
     return parseFormatFloat(n, recvName, spec, p, cls, opnd, preamble, ctx)
   decline("a value of type `" & opnd.getTypeInst.repr & "`")
 

@@ -144,7 +144,7 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
       ite(isInf(y) or (abs(x) < abs(y)), x, res))
 
-proc fmtScaledRoundW[WW: static int](a: SymVal; p: int): Z3BitVec[64] =
+proc fmtScaledRoundWide*[WW: static int](a: SymVal; p: int): Z3BitVec[WW] =
   ## RFC-0016 W-41h. `N = round_half_even(|x| * 10^p)` of a FINITE float `x`
   ## (float32 widens to float64 first, exact), the integer behind C's
   ## `printf("%.<p>f", x)`: glibc and the MSVC UCRT print the exact binary
@@ -160,7 +160,12 @@ proc fmtScaledRoundW[WW: static int](a: SymVal; p: int): Z3BitVec[64] =
   ## working width, 96 bits up to a precision of 12 (`T < 2^93`) and 128 up
   ## to `fmtFloatPrecCap` (16: `T < 2^107`); `s > WW - 1` leaves `T <
   ## 2^(s-1)` either way.
-  doAssert p >= 0 and p <= fmtFloatPrecCap
+  ##
+  ## RFC-0016 W-41j: the result is the whole `WW`-bit `N` (`fmtScaledRoundW`
+  ## takes its low 64 bits), and `WW = 192` reaches precision 32 (`T < 2^53
+  ## * 10^32 < 2^160`), for `|x| < 2^53` (`e <= 0`: the `nUp` shift is then
+  ## zero). A value of 2^53 and above is an integer, `fmtIntegerDigits`.
+  doAssert p >= 0 and p <= fmtFloatPrecCapF
   let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
              else: a.fp64)
   let bits = toIeeeBv(x64)
@@ -170,7 +175,7 @@ proc fmtScaledRoundW[WW: static int](a: SymVal; p: int): Z3BitVec[64] =
   let m = ite(sub, concat(mkBitVec[1](0'u), frac),
               concat(mkBitVec[1](1'u), frac))
   let eff = ite(sub, mkBitVec[11](1'u), fld)
-  let t = zeroExtend(m, WW - 53) * mkBitVec[WW](fmtPow10(p))
+  let t = zeroExtend(m, WW - 53) * mkBigBitVec[WW](fmtPow10Dec(p))
   let effW = zeroExtend(eff, WW - 11)
   let bias = mkBitVec[WW](1075'u)
   let upward = bvuge(effW, bias)
@@ -183,12 +188,49 @@ proc fmtScaledRoundW[WW: static int](a: SymVal; p: int): Z3BitVec[64] =
   let odd = (q and mkBitVec[WW](1'u)) == mkBitVec[WW](1'u)
   let roundUp = bvugt(rem, half) or ((rem == half) and odd)
   let nDown = ite(roundUp, q + mkBitVec[WW](1'u), q)
-  let n = ite(upward, nUp, ite(tooSmall, mkBitVec[WW](0'u), nDown))
-  extract(n, 63, 0)
+  ite(upward, nUp, ite(tooSmall, mkBitVec[WW](0'u), nDown))
 
 proc fmtScaledRound*(a: SymVal; p: int): Z3BitVec[64] =
-  ## `fmtScaledRoundW` at the narrowest working width that holds `m * 10^p`.
-  if p <= 12: fmtScaledRoundW[96](a, p) else: fmtScaledRoundW[128](a, p)
+  ## The low 64 bits of `fmtScaledRoundWide` at the narrowest working width
+  ## that holds `m * 10^p`: `N` itself below `2^fmtMagnitudeLimitLog2(p)`.
+  if p <= 12: extract(fmtScaledRoundWide[96](a, p), 63, 0)
+  else: extract(fmtScaledRoundWide[128](a, p), 63, 0)
+
+proc fmtScaledRoundBig*[WW: static int](a: SymVal; p: int):
+    tuple[q, r: Z3BitVec[WW]] =
+  ## RFC-0016 W-41j. `N = round_half_even(|x| * 10^p)` of a finite `|x| <
+  ## 2^53` split `Q = N div 10^p`, `R = N mod 10^p`, each at the full width
+  ## `WW` (128 up to precision 16, else 192): `Q < 2^53` and `R < 10^p`
+  ## (below 10^32), which the 64-bit `fmtScaledRound` cannot always hold
+  ## (`N` itself passes it); the caller narrows each piece.
+  let n = fmtScaledRoundWide[WW](a, p)
+  let ten = mkBigBitVec[WW](fmtPow10Dec(p))
+  (bvudiv(n, ten), bvurem(n, ten))
+
+proc fmtIntegerBits*(a: SymVal): Z3BitVec[1024] =
+  ## RFC-0016 W-41j. The value of a finite `|x| >= 2^53` as an unsigned
+  ## 1024-bit integer: every such double is `m * 2^e` with `m` the 53-bit
+  ## significand with its hidden bit and `e = field - 1075 >= 1` (at most
+  ## 971, `m * 2^e < 2^1024`), so `|x|` is an integer with no fraction and
+  ## its text needs no rounding, `m << e`. A barrel shift (about ten
+  ## stages of 1024 muxes), no multiplication, no division. The caller
+  ## guards `|x| >= 2^53` (below it the shift amount wraps); NaN and the
+  ## infinities are its arms too.
+  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
+             else: a.fp64)
+  let bits = toIeeeBv(x64)
+  let fld = extract(bits, 62, 52)
+  let m = concat(mkBitVec[1](1'u), extract(bits, 51, 0))
+  let e = zeroExtend(fld, 1024 - 11) - mkBitVec[1024](1075'u)
+  zeroExtend(m, 1024 - 53) shl e
+
+proc fmtBvDecimal*[W: static int](v: Z3BitVec[W]): Z3String =
+  ## RFC-0016 W-41j. The decimal digits of an unsigned bit-vector of any
+  ## width, no leading zero (`0` for zero): `str.from_int` of its `bv2int`,
+  ## exact at 1024 bits where the 64-bit `$mag` machinery stops.
+  let ctx = v.ctx
+  let i = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, v.raw, false))
+  toStr(i)
 
 proc fmtSciRoundW[WS: static int](a: SymVal; p: int):
     tuple[n, e: Z3BitVec[64]; carried: Z3Bool] =

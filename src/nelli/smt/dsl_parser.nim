@@ -20942,7 +20942,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # symbolic `len` is bound, checked (`Positive`: `RangeDefect` below 1,
     # after the operand is read) and lowered as a suffix of the 64-bit
     # digits or a pad over them.
-    # DEGRADE → iekStrUnsupported for: a non-int operand (`toHex(s: string)`),
+    # DEGRADE → iekStrUnsupported for: a non-int operand other than
+    # `toHex(s: string)` (RFC-0016 HRV-73d models that one),
     # a symbolic len whose type is not `int` or that sits in a guard condition.
     # RFC-0016 W-36f: `formatFloat` / `formatBiggestFloat` of a float
     # (`parseFormatFloatCall`)
@@ -21035,11 +21036,16 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         let operandIR = parseExpr(n[1], preamble, ctx)
         let opStr = calleeSym.strVal & ":" & $base & ":" & digitsKey & ":" & sig
         return mkStrOp(iekRadixFmt, opStr, @[operandIR])
+      elif calleeSym.strVal == "toHex" and n.len == 2 and
+           operandTy.kind == itString and not isUserCallee(calleeSym) and
+           isStdlibDecl(calleeSym):
+        # RFC-0016 HRV-73d: `toHex(s: string)` (strutils), a byte string's
+        # hex digits: a fold over `s` registered as its hex rendering
+        # (runtime_strings, `toHexBytesOp`).
+        return mkStrOp(iekRadixFmt, toHexBytesOp,
+                       @[parseExpr(n[1], preamble, ctx)])
       else:
-        # Non-int operand (`toHex(s: string)`) → sound degrade. HRV-73c built
-        # an unrolled per-byte pure term: sat verdicts were exact but every
-        # refuting twin (even 16 bytes) was `sxUnknown` after minutes, so it
-        # stays declined by name (HRV-73d).
+        # Any other non-int operand → sound degrade, by name.
         return mkStrOp(iekStrUnsupported, calleeSym.strVal & "_non_int", @[])
     # RFC-0016 INT-72: `toUTF8(r)` is the encoder `$r` calls (unicode.nim:
     # 290), so it is `$r`'s `iekRuneToStr`; `size(r)` is its byte count

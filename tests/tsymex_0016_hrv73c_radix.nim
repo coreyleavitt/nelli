@@ -1,5 +1,6 @@
 ## RFC-0016 HRV-73c: the remainder of HRV-73b.
-##  (a) `toHex(s: string)` stays declined (HRV-73d, `seUnsupportedStringOp`).
+##  (a) `toHex(s: string)` stayed declined here; HRV-73d models it (`h1`
+##      is `sxSat` now, `tsymex_0016_hrv73d_tohex` has the twins).
 ##      Measured: an unrolled per-byte pure term (`ite(i < len(s), hi ++ lo,
 ##      "")`, 16 or 128 bytes, digits by `substr` of the hex alphabet or by
 ##      `fromCode`) decides the reachable twins `sxSat`, but every refuting
@@ -22,8 +23,8 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
-# (a) toHex(s) stays declined (HRV-73d): an unrolled per-byte pure term
-# decides the reachable twins but every refuting twin is sxUnknown
+# (a) toHex(s): declined at HRV-73c (an unrolled per-byte pure term
+# decided the sat twins only); modelled by HRV-73d
 proc h1(s: string) =
   if toHex(s) == "41": symexTarget("hit")
 
@@ -119,10 +120,13 @@ suite "HRV-73c: toHex of a string, other-width radix lens, a pure pad":
     check pinFind(r1, tRaisedExn("RangeDefect")).status == sxRaised
     check pinFind(r2, tRaisedExn("RangeDefect")).status == sxRaised
     check pinFind(r1d, tRaisedExn("RangeDefect")).status == sxUnsat
+  test "toHex(s) decides (HRV-73d)":
+    # HRV-73d: a fold registered as the source's hex rendering
+    # (`tsymex_0016_hrv73d_tohex`); declined `seUnsupportedStringOp` before.
+    check pinFind(h1, tLabel("hit")).status == sxSat
   test "a pad byte is refuted":
     unsat(p1); sat(p2); unsat(p2d); sat(p3); unsat(p3d); sat(p4); unsat(p4d)
   test "declined by name":
-    declined(h1, seUnsupportedStringOp)
     declined(d2, seUnsupportedStringOp)
     declined(d4, seUnsupportedStringOp)
     declined(d5, seUnsupportedStringOp)

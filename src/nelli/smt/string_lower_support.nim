@@ -785,6 +785,40 @@ proc smallNumeral*(ctx: Z3Context; t: RawZ3Ast): Option[int] =
   if v < -(1'i64 shl 31) or v > (1'i64 shl 31): return
   some(int(v))
 
+# ---- RFC-0016 HRV-73d: `toHex(s: string)`, a byte string's hex digits --------
+#
+# `toHex(s)` (strutils) writes byte `i` of `s` as two upper-case hex digits at
+# `2i` (the high nibble) and `2i + 1`. Its term is a `seq.foldl` over `s`
+# (runtime_strings, `iekRadixFmt` "toHex:bytes"), exact but opaque to the
+# sequence solver past a few bytes, so a registered rendering's length, byte
+# and equality are restated here from its source `s`: `len = 2 * len(s)`,
+# byte `i` is the digit of a nibble of `s[i div 2]` (`hexByteAt`), and a
+# literal is equal when it decodes to `s` (`hexLitCmp`). Each restatement is
+# the definition read at one point, so exact for every `s` (ADR-0006: every
+# string byte is at most 0xFF).
+
+type HexRender = object
+  term: Z3String     ## the rendering (held, so its AST id stays its own)
+  src: Z3String      ## the byte string it renders
+
+var hexRenders {.threadvar.}: Table[int, HexRender]
+  ## RFC-0016 HRV-73d. Every `toHex(s)` of a string lowered this run, keyed
+  ## by the term's Z3 AST id. The entry holds the term, so no other live
+  ## node takes the id; a query term with the id is the term (Z3
+  ## hash-conses, so an equal fold built again is the same node).
+
+proc registerHexRender*(term, src: Z3String) =
+  ## RFC-0016 HRV-73d. `term` is `toHex(src)`.
+  hexRenders[astId(term.ctx, term.raw)] = HexRender(term: term, src: src)
+
+proc hexSrcOf*(t: Z3String): Option[Z3String] =
+  ## RFC-0016 HRV-73d. The byte string `t` is the registered hex rendering
+  ## of, if any.
+  if hexRenders.len == 0: return
+  let k = astId(t.ctx, t.raw)
+  if k in hexRenders and hexRenders[k].term.ctx == t.ctx:
+    return some(hexRenders[k].src)
+
 proc substrLen*(lenU, i, n: Z3Int): Z3Int =
   ## RFC-0016 INT-74. `len(str.substr(u, i, n))` given `len(u)`: SMT-LIB's
   ## definition, `min(n, len(u) - i)`, and `0` when `i < 0`, `n <= 0` or
@@ -811,6 +845,12 @@ proc strLenOpt(t: Z3String): Option[Z3Int] =
                           wrap[Z3Int](ctx, args[2].raw)))
   let r = renderOf(t)
   if r.isSome: return some(renderLen(ctx, r.get))
+  let hx = hexSrcOf(t)
+  if hx.isSome:
+    # RFC-0016 HRV-73d: two digits a byte
+    let o = strLenOpt(hx.get)
+    let l = if o.isSome: o.get else: len(hx.get)
+    return some(l + l)
   let lit = literalLen(t)
   if lit >= 0: return some(mkInt(ctx, lit))
   if isConcatApp(ctx, t.raw):
@@ -839,6 +879,35 @@ proc strLenOf*(t: Z3String): Z3Int =
   ## literals (`strLenOpt`), else `str.len(t)`. Exact either way.
   let o = strLenOpt(t)
   if o.isSome: o.get else: len(t)
+
+proc hexLenRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
+  ## RFC-0016 HRV-73d. `len(t) == 2 * len(s)` for each registered
+  ## `t = toHex(s)` that `base` reaches. The fold's length is true of its
+  ## definition at every `s`, but the sequence solver reads it only by
+  ## unfolding; asserted in every query it put the fold into queries that
+  ## never named it (the restatements had removed it), and a sat search
+  ## over a free length stalled (`s.len >= 3 and toHex(s)[5] == 'C'` was
+  ## `beSolverUndef`). Reached terms only, as `indexSplitRoots`.
+  if hexRenders.len == 0: return
+  # Owned terms on the worklist: each subterm is wrapped as it is read.
+  var seen: HashSet[int]
+  var stack: seq[Z3AnyAst]
+  for r in base: stack.add wrap[Z3AnyAst](ctx, r.raw)
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t.raw)
+    if id in seen: continue
+    seen.incl id
+    if Z3_get_ast_kind(ctx.raw, t.raw) != Z3_APP_AST: continue
+    let n = int(Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, t.raw)))
+    for i in 0 ..< n:
+      stack.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_get_app_arg(ctx.raw,
+        Z3_to_app(ctx.raw, t.raw), cuint(i)))
+  for k, h in hexRenders:
+    if h.term.ctx != ctx or k notin seen: continue
+    let o = strLenOpt(h.src)
+    let l = if o.isSome: o.get else: len(h.src)
+    result.add len(h.term) == l + l
 
 # RFC-0016 INT-74. A byte of a rendering, and of a slice or a concatenation
 # over one, at a fixed index, as a bit-vector formula: `$v`'s byte `k` is `-`
@@ -903,6 +972,28 @@ proc renderByte(ctx: Z3Context; r: IntRender; k: int): Z3AnyAst =
   wrap[Z3AnyAst](ctx, checkedIte(ctx, isNeg(ctx, r).raw,
                                              negB.raw, pos.raw))
 
+proc strByteAt*(s: Z3String; i: Z3Int): Z3BitVec[8]
+
+proc hexByteAt(src: Z3String; i: Z3Int): Z3BitVec[8] =
+  ## RFC-0016 HRV-73d. Byte `i` of `toHex(src)` as the walker reads it
+  ## (`0xFF` out of bounds): the digit of `src[i div 2]`'s high nibble at an
+  ## even `i`, of its low nibble at an odd one (`HexChars[n]`, `0`-`9` then
+  ## `A`-`F`), for any `i`.
+  let ctx = src.ctx
+  let k = smallNumeral(ctx, i.raw)
+  let half = if k.isSome: mkInt(ctx, k.get div 2) else: i div 2
+  let b = strByteAt(src, half)
+  proc digit(n: Z3BitVec[8]): Z3BitVec[8] =
+    ite(bvult(n, mkBitVec[8](10)), n + 48, n + 55)
+  let hi = digit(lshr(b, mkBitVec[8](4)))
+  let lo = digit(b and mkBitVec[8](15))
+  let d =
+    if k.isSome: (if k.get mod 2 == 0: hi else: lo)
+    else: ite((i mod 2) == mkInt(ctx, 0), hi, lo)
+  let o = strLenOpt(src)
+  let l = if o.isSome: o.get else: len(src)
+  ite((i >= mkInt(ctx, 0)) and (i < l + l), d, mkBitVec[8](0xFF))
+
 proc byteAtOpt(t: Z3String; k: int; hit: var bool): Z3AnyAst =
   ## Byte `k` of `t` (`0xFF` past the end). A rendering, a literal, a
   ## concatenation, a `str.substr` with numeral bounds and an `ite` are
@@ -920,6 +1011,11 @@ proc byteAtOpt(t: Z3String; k: int; hit: var bool): Z3AnyAst =
     if r.get.radix != 10: return walkerRead()
     hit = true
     return renderByte(ctx, r.get, k)
+  let hx = hexSrcOf(t)
+  if hx.isSome:
+    # RFC-0016 HRV-73d
+    hit = true
+    return wrap[Z3AnyAst](ctx, hexByteAt(hx.get, mkInt(ctx, k)).raw)
   if literalLen(t) >= 0:
     let bytes = literalStringBytes(t)
     if not bytes.ok: return walkerRead()
@@ -983,12 +1079,52 @@ proc strByteAt*(s: Z3String; i: Z3Int): Z3BitVec[8] =
   ## as a bit-vector formula when `i` is a numeral in `0 .. 32` and `s`'s
   ## byte there comes from a rendering (`byteAtOpt`); else that term.
   let ctx = s.ctx
+  # RFC-0016 HRV-73d: a byte of `toHex(src)`, at any index
+  let hx = hexSrcOf(s)
+  if hx.isSome: return hexByteAt(hx.get, i)
   let k = smallNumeral(ctx, i.raw)
   if k.isSome and k.get in 0 .. byteAtMaxIndex:
     var hit = false
     let b = byteAtOpt(s, k.get, hit)
     if hit: return wrap[Z3BitVec[8]](ctx, b.raw)
   intToBv[8](toCode(at(s, i)), Z3BitVec[8])
+
+proc hexLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
+  ## RFC-0016 HRV-73d. `toHex(s) == lit` is `s == d` when `lit` decodes to
+  ## the bytes `d` (an even length, every byte in `0-9A-F`: `toHex` writes
+  ## no other), else false; `toHex(s) == toHex(t)` is `s == t` (`toHex` is
+  ## one-to-one: two bytes a digit pair, a pair a byte). `!=` the negation;
+  ## `none` for any other operands or operator.
+  if op notin {bEq, bNe}: return
+  let ha = hexSrcOf(a)
+  let hb = hexSrcOf(b)
+  var eq: Z3Bool
+  if ha.isSome and hb.isSome:
+    eq = ha.get == hb.get
+  elif ha.isSome or hb.isSome:
+    let src = if ha.isSome: ha.get else: hb.get
+    let lit = literalStringBytes(if ha.isSome: b else: a)
+    if not lit.ok: return
+    proc nib(c: char): int =
+      case c
+      of '0' .. '9': ord(c) - ord('0')
+      of 'A' .. 'F': ord(c) - ord('A') + 10
+      else: -1
+    var ok = lit.s.len mod 2 == 0
+    var decoded = ""
+    if ok:
+      for j in countup(0, lit.s.len - 2, 2):
+        let h = nib(lit.s[j])
+        let l = nib(lit.s[j + 1])
+        if h < 0 or l < 0:
+          ok = false
+          break
+        decoded.add char(h * 16 + l)
+    eq = if ok: src == mkString(src.ctx, decoded)
+         else: mkBool(src.ctx, false)
+  else:
+    return
+  some(if op == bEq: eq else: not eq)
 
 proc litCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
   ## RFC-0016 INT-57. `a op b` by cases when each of `a` and `b` takes one
@@ -1206,6 +1342,7 @@ proc resetStringSupport*() =
   indexSplitOf = (ctx: Z3Context(nil), ids: initTable[int, int]())  ## RFC-0005 S8ag
   indexSplitCounter = 0                  ## RFC-0005 S8ag: reset split fresh-name counter
   intRenders = initTable[uint, IntRender]()  ## RFC-0016 INT-57: the run's renderings
+  hexRenders = initTable[int, HexRender]()  ## RFC-0016 HRV-73d: the run's `toHex(s)`
 
 # RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
 # default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
@@ -1215,6 +1352,6 @@ import ../thread_state
 
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(indexSplits, indexSplitOf, indexSplitCounter,
-    notInFormOverride, linkedNotInForm, intRenders)
+    notInFormOverride, linkedNotInForm, intRenders, hexRenders)
 
 registerThreadStateRelease(releaseThreadState)

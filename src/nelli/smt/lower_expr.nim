@@ -3025,6 +3025,9 @@ proc cmpString*(a, b: SymVal, op: IRBinop): SymVal =
   if byValue.isSome: return ofBool(byValue.get)
   let byCases = litCmp(a.str, b.str, op)
   if byCases.isSome: return ofBool(byCases.get)
+  # RFC-0016 HRV-73d: `toHex(s)` against a literal or another `toHex`
+  let byHex = hexLitCmp(a.str, b.str, op)
+  if byHex.isSome: return ofBool(byHex.get)
   # RFC-0016 PRC-STRLIB-f (W-41f): a concatenation of renderings, fills and
   # literals against a literal (`$x & ":" & $y == "12:-5"`, a `fmt` text)
   # is a formula over the values, split by part (`catLitCmp`).

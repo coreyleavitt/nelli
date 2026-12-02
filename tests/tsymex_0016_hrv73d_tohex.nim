@@ -85,7 +85,7 @@ proc t1(a, b: string) =
   if toHex(a) == toHex(b) and a.len == 2: symexTarget("hit")
 proc t1d(a, b: string) =
   if toHex(a) == toHex(b) and a != b: symexTarget("hit")
-# in a concatenation and a search (the fold, with the length fact)
+# in a concatenation and a search (the fold, its length asserted where reached)
 proc c1(s: string) =
   if "0x" & toHex(s) == "0x7F80": symexTarget("hit")
 proc c1d(s: string) =

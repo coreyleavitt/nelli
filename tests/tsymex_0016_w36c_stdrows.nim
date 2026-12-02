@@ -7,7 +7,7 @@
 ## a read of its magnitude past a differing byte (exact on the prefix path
 ## since W-36e, as a param slice bound is); `sorted` with the default comparator over a
 ## concrete-length seq (one wrapper level past the depth budget before).
-## `formatFloat` stays declined by name here, and `sort` over a symbolic
+## `formatFloat` is exact since W-36f (it declined by name), and `sort` over a symbolic
 ## length by `tsymex_0016_prc_stdrows_b` (both W-36d). Every definite verdict is pinned against the compiled run.
 import std/[unittest, strutils, algorithm]
 import nelli
@@ -260,6 +260,5 @@ suite "W-36c: seq slice assignment, string cmp sign, sorted":
     # it declined `beBudgetExhaustedUnmodelled` at the call depth here
     check pinFind(sd6, tLabel("hit")).status == sxSat
 
-  test "strutils.formatFloat declines at the C library's snprintf":
-    let c = cellKey(axStdlibBody, "strutils.formatFloat")
-    pinDecline(ff1, c, feOpaqueCallUnmodelled, needle = render(c))
+  test "strutils.formatFloat (W-36f: lowered by name, exact)":
+    check pinFind(ff1, tLabel("hit")).status == sxSat

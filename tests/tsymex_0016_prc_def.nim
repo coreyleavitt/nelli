@@ -63,12 +63,10 @@ proc sAlignPad(n: int) =
   if align("ab", 4, '0') == "00ab" and n == 1: symexTarget("hit")
 proc sAlignLeft(n: int) =
   if alignLeft("ab", 4) == "ab  " and n == 1: symexTarget("hit")
-proc sFormatFloat(n: int): bool =
+proc sFormatFloat(n: int) =
   if formatFloat(1.5, ffDecimal, 2) == "1.50" and n == 1: symexTarget("hit")
-  result = true
-proc sFormatFloatDef(n: int): bool =
+proc sFormatFloatDef(n: int) =
   if formatFloat(1.5).len > 0 and n == 1: symexTarget("hit")
-  result = true
 proc sParseHex(n: int) =
   var v: int
   if parseHex("ff", v) == 2 and v == 255 and n == 1: symexTarget("hit")
@@ -145,7 +143,8 @@ suite "PRC-DEF: formals typed by a default":
 
 suite "PRC-DEF: the named stdlib calls (W-36b, PRC-STDROWS)":
   # Each declined for a reason that was not the formal (`feUnadmitted`, no
-  # stdlib-axis row). PRC-STDROWS gives them rows: exact, but `formatFloat`.
+  # stdlib-axis row). PRC-STDROWS gives them rows: exact, and `formatFloat`
+  # since W-36f.
   let dom = sampled([0, 1, 2])
   test "strutils.align":
     let c = cellKey(axStdlibBody, "strutils.align")
@@ -154,10 +153,10 @@ suite "PRC-DEF: the named stdlib calls (W-36b, PRC-STDROWS)":
   test "strutils.alignLeft":
     let c = cellKey(axStdlibBody, "strutils.alignLeft")
     check pinExact(sAlignLeft, c, domain = dom).status == sxSat
-  test "strutils.formatFloat declines at the C library's snprintf":
+  test "strutils.formatFloat (W-36f: lowered by name, exact)":
     let c = cellKey(axStdlibBody, "strutils.formatFloat")
-    pinDecline(sFormatFloat, c, feOpaqueCallUnmodelled, needle = render(c))
-    pinDecline(sFormatFloatDef, c, feOpaqueCallUnmodelled, needle = render(c))
+    check pinExact(sFormatFloat, c, domain = dom).status == sxSat
+    check pinExact(sFormatFloatDef, c, domain = dom).status == sxSat
   test "parseutils.parseHex":
     let c = cellKey(axStdlibBody, "parseutils.parseHex")
     check pinExact(sParseHex, c, domain = dom).status == sxSat

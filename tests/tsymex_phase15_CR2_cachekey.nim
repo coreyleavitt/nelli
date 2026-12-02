@@ -1847,7 +1847,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-85d (661->662, renumbered from 684 at landing): a `seq[OrderedTable]` is held leaf-split with its insertion order (two order leaves per element); key bytes change for such a seq type.
     ## RFC-0016 HRV-07d (662->663, renumbered from 690 at landing): a symbolic-discriminator constructor naming an arm field under a narrowing `case` forks per tag into the literal constructor; no key bytes change for a shape that built before.
     ## RFC-0016 HRV-79i (663->664, renumbered from 692 at landing): an element store beside a closure's element write stores into the seq the call left; a length change declines by name.
-    check symexWalkerVersion == "664"
+    ## RFC-0016 W-36f (664->665, renumbered from 686 at landing): `formatFloat`/`formatBiggestFloat` lowered on the float text, the precision cap 16, a NaN's text a fresh `nan`/`-nan` choice, `isSorted` walked; key bytes change for fmt of a float and those calls.
+    check symexWalkerVersion == "665"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

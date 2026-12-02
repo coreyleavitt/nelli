@@ -378,7 +378,8 @@ proc dfGDead(x: float) =
 proc dfBareDead(x: float) =
   if fmt"{x:8}" == "    1.50": symexTarget("hit")
 proc dfPrec(x: float) =
-  if x == 0.5 and fmt"{x:.13f}" == "0.5000000000000": symexTarget("hit")
+  # W-36f: the cap is 16 (was 12)
+  if x == 0.5 and fmt"{x:.17f}" == "0.50000000000000000": symexTarget("hit")
 proc dfHuge(x: float) =
   if fmt"{x:.2f}" == "0.1": symexTarget("hit")
 proc dfWide(x: int) =
@@ -396,9 +397,9 @@ suite "W-41h float fmt: what stays declined":
     pinDecline(dfEDead, specCell, feUnsupportedOp, needle = "at type e")
     pinDecline(dfGDead, specCell, feUnsupportedOp, needle = "at type g")
     pinDecline(dfBareDead, specCell, feUnsupportedOp, needle = "at type g")
-  test "a precision above 12":
+  test "a precision above 16 (W-36f: was 12)":
     pinDecline(dfPrec, specCell, feUnsupportedOp,
-               needle = "a float precision above 12")
+               needle = "a float precision above 16")
   test "a magnitude above 2^k and an unconstrained value":
     pinDecline(dfBig, specCell, feUnsupportedOp,
                needle = "a float of magnitude 2^55")

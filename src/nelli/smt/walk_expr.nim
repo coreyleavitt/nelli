@@ -41,6 +41,7 @@
 ## re-exports by name only what it exported before the cut.
 
 import std/tables
+import std/sequtils
 import std/options
 import std/sets
 import std/hashes
@@ -1205,8 +1206,13 @@ proc drainUninitReads*(p: Path, w: var WalkCtx): seq[Path] =
   var anyRead = conds[0].cond
   for i in 1 ..< conds.len: anyRead = anyRead or conds[i].cond
   let surv = forkPath(p, p.pc, p.env)
-  surv.defectSurvivorPc.add(not anyRead)
+  let negRead = not anyRead
+  surv.defectSurvivorPc.add(negRead)
   result = @[surv]
+  let split = NanSplit(cond: anyRead, negCond: negRead)   # RFC-0016 SND-19c, used if it forks
+  if conds.allIt(it.freshOnly):
+    surv.split = split
+    surv.splitNan = false
   # RFC-0016 HRV-09: where every deposit asks, the tainted side is kept only
   # if some execution reaches it (the path's query with the condition).
   var allPrune = true
@@ -1221,6 +1227,9 @@ proc drainUninitReads*(p: Path, w: var WalkCtx): seq[Path] =
   let alt = forkPathTainted(p, p.pc, p.env, tok)
   # RFC-0016 SND-19c: the NaN-sign fork adds a fresh variable only.
   alt.freshOnly = allFresh and (p.taint == {} or p.freshOnly)
+  if allFresh:
+    alt.split = split
+    alt.splitNan = true
   alt.defectSurvivorPc.add anyRead
   result.add alt
 

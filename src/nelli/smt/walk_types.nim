@@ -96,7 +96,22 @@ type
     ## seq's element in its memory (`dwInPlace`, or a `view`'s sync of an
     ## element written by name): the array's term before and after it.
 
+  NanSplit* = ref object
+    ## RFC-0016 SND-19c. The two forks one NaN-sign read made (`drainUninitReads`
+    ## with a `freshOnly` deposit) share this record. `cond` is the read's
+    ## `isNaN` fact, a conjunct of each fork's `defectSurvivorPc` (negated on
+    ## the clean fork). `refuted` holds the root sets (`pc` and survivor facts
+    ## without `cond`, as term identities) of a solve that found their union
+    ## UNSAT: the NaN fork's query contains such a set, so it is refuted
+    ## without a second solve of the same circuit.
+    cond*, negCond*: Z3Bool
+    refuted*: seq[seq[pointer]]
+
   Path* = ref object
+    split*: NanSplit
+      ## RFC-0016 SND-19c. The latest NaN-sign split this path is a side of
+      ## (inherited by every fork), and `splitNan` which side.
+    splitNan*: bool
     ptrStores*: seq[PtrStore]
       ## RFC-0005 S8bz. Every store through a pointer on this path, in order.
     pc*:        seq[Z3Bool]

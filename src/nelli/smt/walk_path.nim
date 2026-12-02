@@ -131,7 +131,8 @@ template forkPathTaintPrimitive*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env
        viewMarks: parent.viewMarks,                      ## RFC-0005 S8ca
        inPlaceSteps: parent.inPlaceSteps,                ## RFC-0005 S8ca
        strOwn: parent.strOwn,                            ## RFC-0016 SND-STRLIT-D
-       freshOnly: parent.freshOnly)                      ## RFC-0016 SND-19c
+       freshOnly: parent.freshOnly,
+       split: parent.split, splitNan: parent.splitNan)                      ## RFC-0016 SND-19c
 
 template forkPath*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env): Path =
   ## R3 hardening: the ONLY spelling ordinary fork sites use to derive a

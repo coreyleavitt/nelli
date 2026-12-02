@@ -199,10 +199,9 @@ proc b1d(a: int) =
   let g = proc (): int = (inc n; n)
   bump(n, g)
   if n == 2 * a + 1: symexTarget("hit")
-# The remainder (HRV-79i): an element store into the captured seq the
-# applied closure also writes, `s[0] = h(g)`. The store is an in-place step
-# on the variable, not a store of it by name, so the reconcile still sees
-# two writes and declines.
+# An element store into the captured seq the applied closure also writes,
+# `s[0] = h(g)`: exact since HRV-79i (the call, then the store; a closure
+# that changes the length still declines, pinned in `hrv79i_elemstore`).
 proc b2(a: int) =
   if a > 100 or a < -100: return
   var s = @[a, 0]
@@ -210,6 +209,13 @@ proc b2(a: int) =
   let h = proc (k: proc (): int): int = k()
   s[0] = h(g)
   if s[0] == 5 and s[1] == 9 and a > 0: symexTarget("hit")
+proc b2d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0]
+  let g = proc (): int = (s[1] = 9; 5)
+  let h = proc (k: proc (): int): int = k()
+  s[0] = h(g)
+  if s[0] == 5 and s[1] == 0 and a > 0: symexTarget("hit")
 
 # --- (c) a proc-typed call actual beside a `var` formal --------------------
 proc c1(a: int) =       # the proc actual before the var actual
@@ -273,7 +279,6 @@ proc c3d(a: int) =
   h(l, g(), o())
   if l == 1 - 2 * a and a < 0: symexTarget("hit")
 
-let declKey = cellKey(faGeneric, "hrv79h")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -309,9 +314,8 @@ suite "HRV-79h: a writing closure applied inside another closure's body":
 suite "HRV-79h: beside a store the frame makes":
   test "n passed by var to a direct call applying the closure":
     sat(b1); unsat(b1d)
-  test "an element store into the captured seq stays declined":
-    pinDecline(b2, declKey, ceCaptureByRefUnmodelled,
-               needle = "written through the closure's env")
+  test "an element store into the captured seq (HRV-79i)":
+    sat(b2); unsat(b2d)
 
 suite "HRV-79h: a proc-typed call actual beside a var formal":
   test "the proc actual before the var actual":

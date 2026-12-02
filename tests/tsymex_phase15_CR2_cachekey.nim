@@ -1846,7 +1846,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-09f (660->661, renumbered from 685 at landing): a `map` past `seqInlineThreshold` to a string, tuple, object or seq takes the symbolic model (no IR change; walker semantics only).
     ## RFC-0016 HRV-85d (661->662, renumbered from 684 at landing): a `seq[OrderedTable]` is held leaf-split with its insertion order (two order leaves per element); key bytes change for such a seq type.
     ## RFC-0016 HRV-07d (662->663, renumbered from 690 at landing): a symbolic-discriminator constructor naming an arm field under a narrowing `case` forks per tag into the literal constructor; no key bytes change for a shape that built before.
-    check symexWalkerVersion == "663"
+    ## RFC-0016 HRV-79i (663->664, renumbered from 692 at landing): an element store beside a closure's element write stores into the seq the call left; a length change declines by name.
+    check symexWalkerVersion == "664"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

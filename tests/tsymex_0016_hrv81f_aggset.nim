@@ -13,6 +13,8 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
+const declKey = cellKey(faGeneric, "hrv/hrv81f_aggset")
+
 type
   D = distinct int
   DB = distinct int8
@@ -221,13 +223,6 @@ template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
-template declines(f: untyped; k: SymexErrorKind) =
-  block:
-    let r = pinFind(f, tLabel("hit"))
-    checkpoint show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == k)
-    check not r.errors.anyIt(it.kind == weInternalWalkerFault)
 
 suite "HRV-81f: HashSet of a distinct or nested record":
   test "walker version floor":
@@ -255,13 +250,13 @@ suite "HRV-81f: HashSet of a distinct or nested record":
   test "a heap field":
     sat(h1); unsat(h1d); sat(h2); unsat(h2d)
   test "declined by name: a user `==`/`hash` on the distinct":
-    declines(u1, seUnsupportedSetCharInterop)
-    declines(u2, seUnsupportedSetCharInterop)
-    declines(u6, seUnsupportedSetCharInterop)
+    pinDecline(u1, declKey, seUnsupportedSetCharInterop)
+    pinDecline(u2, declKey, seUnsupportedSetCharInterop)
+    pinDecline(u6, declKey, seUnsupportedSetCharInterop)
   test "declined by name: a borrow from an enum or a distinct base":
-    declines(u4, seUnsupportedSetCharInterop)
-    declines(u5, seUnsupportedSetCharInterop)
+    pinDecline(u4, declKey, seUnsupportedSetCharInterop)
+    pinDecline(u5, declKey, seUnsupportedSetCharInterop)
   test "declined by name: a seq or a ref element (HRV-81g)":
-    declines(sq, seUnsupportedSetCharInterop)
-    declines(sq2, seUnsupportedSetCharInterop)
-    declines(rf, seUnsupportedSetCharInterop)
+    pinDecline(sq, declKey, seUnsupportedSetCharInterop)
+    pinDecline(sq2, declKey, seUnsupportedSetCharInterop)
+    pinDecline(rf, declKey, seUnsupportedSetCharInterop)

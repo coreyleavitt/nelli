@@ -11,6 +11,8 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
+const declKey = cellKey(faGeneric, "hrv/hrv07b_procarr")
+
 type
   K = enum kA, kB, kC
   E2 = enum e0, e1
@@ -225,11 +227,6 @@ template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
 template raised(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxRaised
-template declines(f: untyped; k: SymexErrorKind) =
-  block:
-    let r = pinFind(f, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(k)
 
 suite "HRV-07b: a symbolic index into an array of routines":
   test "walker version floor":
@@ -247,7 +244,7 @@ suite "HRV-07b: a symbolic index into an array of routines":
     sat(q1); unsat(q1d); sat(q2); unsat(q2d)
 
   test "a resized seq stays declined":
-    declines(q3, ceUnsupportedHof)
+    pinDecline(q3, declKey, ceUnsupportedHof)
 
   test "a void call through the array":
     sat(t1); unsat(t1d)

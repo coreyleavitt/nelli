@@ -129,11 +129,6 @@ template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
-template declines(f: untyped; k: SymexErrorKind) =
-  block:
-    let r = pinFind(f, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(k)
 
 type
   FHeap = object

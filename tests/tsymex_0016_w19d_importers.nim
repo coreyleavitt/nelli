@@ -18,7 +18,7 @@ include ./w19d_inc4
 from ./w19d_z7 import plusOne7
 import "w19d_z8"
 import ./w19d_dir/[w19d_z9]
-when defined(linux) or defined(windows):
+when not defined(nelliW19dImportOff):  # an import under `when defined` (a user flag, never set; no platform arm)
   import ./w19d_z10
 
 template shape(n: int; viaShape, call: untyped) =

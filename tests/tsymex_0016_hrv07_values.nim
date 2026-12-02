@@ -278,11 +278,6 @@ template unsat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxUnsat
 template raised(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxRaised
-template declines(f: untyped; k: SymexErrorKind) =
-  block:
-    let r = pinFind(f, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(k)
 
 suite "HRV-07: exact at head":
   test "walker version floor":

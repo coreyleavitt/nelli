@@ -732,9 +732,20 @@ suite "S8ab: type-aware guard for the compile-time VM let-aliasing hazard":
     check stale.len == 0
     if stale.len > 0: echo "STALE ALLOWLIST ENTRY:\n" & stale.join("\n")
 
-  test "GREEN: no param hit in the real scope (none allowlisted)":
-    check realScopeParamHits.len == 0
-    if realScopeParamHits.len > 0: echo realScopeParamHits.join("\n")
+  test "GREEN: every param hit in the real scope is on the reviewed allowlist":
+    # `selfScopeParamAllowlist` (vm_alias_guard.nim) carries the written
+    # proof for each entry; the guard's own compile-time gate and this test
+    # read the one list. A new hit fails, and so does a stale entry.
+    var unexpected: seq[string]
+    for h in realScopeParamHits:
+      if h notin selfScopeParamAllowlist: unexpected.add h
+    check unexpected.len == 0
+    if unexpected.len > 0: echo "UNALLOWLISTED:\n" & unexpected.join("\n")
+    var stale: seq[string]
+    for a in selfScopeParamAllowlist:
+      if a notin realScopeParamHits: stale.add a
+    check stale.len == 0
+    if stale.len > 0: echo "STALE PARAM ALLOWLIST ENTRY:\n" & stale.join("\n")
 
 suite "S8ah: field-graph depth (unbounded, visited-set-guarded)":
 
@@ -784,7 +795,7 @@ suite "S8ah: macro-by-macro reachability of the 37 generics":
     check stale.len == 0
     if stale.len > 0: echo "STALE FORCED-GENERIC ENTRY:\n" & stale.join("\n")
 
-  test "GREEN: the real scope has 28 unique macro names, not the fence's stale 17":
+  test "GREEN: the real scope has 29 unique macro names, not the fence's stale 17":
     # See `realScopeMacroNames`'s own doc comment for the reconciliation.
     # RFC-0005 S8bn: 22 -> 24, `dsl_parser`'s `symexRegisterMethods` and
     # `symexRegisterNoMethods` (the method registry the entry macros emit).
@@ -792,7 +803,10 @@ suite "S8ah: macro-by-macro reachability of the 37 generics":
     # `symexHookProbe` and `symexRouteResume` (the staged route analysis).
     # RFC-0016 W3-z R11 (778b9b6a; used by R12): 27 -> 28, `dsl_parser`'s `symexEnvHooksFree`
     # (the closure-environment hook probe the entry macros emit).
-    check realScopeMacroNames.len == 28
+    # RFC-0016 HRV-81e (682108e4): 28 -> 29, `dsl_typebridge`'s
+    # `symexSetEqProbe` (the set-element equality probe). The mechanical
+    # walk covers it with every other macro name; it adds no let or param hit.
+    check realScopeMacroNames.len == 29
 
   test "GREEN: exactly 1 of the 37 registered generics is VM-reachable from any macro in scope" &
        " (the other 36 are proven unreachable by the SAME mechanical walk, not left unclassified)":

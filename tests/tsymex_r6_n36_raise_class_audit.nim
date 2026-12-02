@@ -347,7 +347,7 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
       checkpoint(report)
     check violations.len == 0
 
-  test "pattern (A) site inventory: 39 marked lines across the runtime family (6 runtime.nim + 20 runtime_strings.nim + 6 runtime_heap.nim + 5 runtime_exceptions/floats when pinned)":
+  test "pattern (A) site inventory: 40 marked lines across the runtime family (6 runtime.nim + 20 runtime_strings.nim + 6 runtime_heap.nim + 5 runtime_exceptions/floats when pinned)":
     ## A count drift means a site was added, removed, or silently
     ## duplicated/split since this audit was written -- re-examine by hand
     ## (bump this count deliberately, in the same commit as the review).
@@ -423,7 +423,17 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## of part 1) was deleted. `lower_expr.nim`'s float64 `bMod` raise, the
     ## second such raise, is outside this family's marked files (unmarked,
     ## never counted). No site was added.
-    check total == 39
+    ## 39 -> 40 (RFC-0016 HRV-73c, commit 1342358d, merged at 2814f487; found
+    ## red at integration head 6db0cf7e). One new marked site, adjudicated by
+    ## reading its call path, not converted: `runtime_strings.nim`'s
+    ## `iekRadixFmt` literal-`len` raise (`SymexUnsupportedStringOpError`, a
+    ## `len` above `maxRadixLen`): `converted-at-chokepoint`. It is raised
+    ## inside `lowerStrArm` itself, whose one call site (`lower`'s dispatch in
+    ## `lower_expr.nim`) is wrapped by `degradeStrArm`, as every sibling in
+    ## that file; the parser already declines a literal `len` above
+    ## `maxRadixLen` by name (dsl_parser.nim), so this is the defensive
+    ## second line. No site was removed.
+    check total == 40
 
   test "pattern (B) site inventory: 90 marked lines across the runtime family (80 runtime.nim + 0 runtime_strings.nim + 3 runtime_heap.nim + 6 runtime_exceptions/floats/closures when pinned)":
     ## N46-followup-3: runtime.nim 78 -> 75 (rawAnyAstOf/iekField/

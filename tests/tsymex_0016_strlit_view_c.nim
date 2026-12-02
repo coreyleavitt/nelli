@@ -129,6 +129,15 @@ proc q6(k: int) = (var s = "abc"; pRd(addr s[0], k); fW(s[1]); hitZ())
 proc q7(k: int) = (var a = ["abc", "def"]; pR(addr a[0][0], k))
 proc q8(k: int) = (var b = (name: "abc", n: 1); pR(addr b.name[0], k))
 
+# a `func` callee is a routine like a `proc` (static audit gates A: the
+# read-only analysis once gated on a proc-only symbol kind)
+func gRd(c: var char): bool = c == 'a'
+func gRdz(c: var char): bool = c == 'z'
+func gWr(c: var char): bool = (c = 'z'; true)
+proc g1(k: int) = (var s = "abc"; if gRd(s[0]) and k == 3: symexTarget("hit"))
+proc g1d(k: int) = (var s = "abc"; if gRdz(s[0]) and k == 3: symexTarget("hit"))
+proc g2(k: int) = (var s = "abc"; discard gWr(s[0]); hitZ())
+
 suite "SND-STRLIT-C readonly":
   test "a read-only callee that hands the formal on is exact":
     check pinFind(t1, tLabel("hit")).status == sxSat
@@ -158,3 +167,8 @@ suite "SND-STRLIT-C readonly":
     pinDecline(q5, strCell, heUnsafeCast)
   test "q6":
     pinDecline(q6, strCell, feUnsupportedOp, needle = why)
+  test "a read-only func callee is exact, a writing one declines":
+    check parseInt(symexWalkerVersion) >= 666
+    check pinFind(g1, tLabel("hit")).status == sxSat
+    check pinFind(g1d, tLabel("hit")).status == sxUnsat
+    pinDecline(g2, strCell, feUnsupportedOp, needle = why)

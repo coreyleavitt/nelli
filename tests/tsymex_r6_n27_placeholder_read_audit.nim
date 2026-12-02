@@ -156,7 +156,27 @@ const
   ## RFC-0016 INT-34 B6b: region R4 (`sameSV`, `joinSV`, the drains) moved
   ## into `walk_expr.nim` with its 5 marked lines: runtime.nim 37 -> 32,
   ## walk_expr.nim 0 -> 5. The family total is unchanged.
-  markerPins = [("runtime.nim", 32), ("runtime_strings.nim", 4),
+  ## RFC-0016 HRV-09 (walker 636/664, found red at integration head
+  ## 6db0cf7e): runtime.nim 32 -> 35, three marked reads of `seqSV.seqLen`,
+  ## all category (a) -- reached only after `lowerHofCall`'s early
+  ## `isUnsupportedFieldPlaceholder` decline of the receiver (the single
+  ## guard its own comment says covers every read in the proc), and
+  ## `lowerHofSymbolic`'s one caller (`lowerHofCall`, past that guard):
+  ##   - `lowerHofSymbolic`'s `let lenZ = seqSV.seqLen` (06fa5ac3, HRV-09d;
+  ##     the symbolic map/filter's index bound for the per-raise forks);
+  ##   - `lowerHofSymbolic`'s map result `mkSeqSV(seqSV.seqLen, arrs, outTy)`
+  ##     (365eae00, HRV-09c; the result has the receiver's length);
+  ##   - `lowerHofCall`'s unroll arm `let lenZ = seqSV.seqLen` after a
+  ##     declined `lowerHofSymbolic` (6dbe7a28, HRV-09).
+  ## RFC-0016 HRV-79i (walker 664, reconciled when static audit gates A
+  ## landed as 666): runtime.nim 35 -> 41, six marked lines in the
+  ## captured-seq element-store check (`elemOnlyStore` and the closure
+  ## write-back in `applyClosureGround`). Each reads `seqLen` only after
+  ## the same line or the one above returns on
+  ## `isUnsupportedFieldPlaceholder` of both values, or reads the length
+  ## of a write-back value the closure itself built (never a placeholder);
+  ## category (a).
+  markerPins = [("runtime.nim", 41), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
                 ("symval.nim", 2), ("lower_expr.nim", 56),
                 ("walk_solve.nim", 24), ("walk_ctx.nim", 1),
@@ -412,7 +432,9 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## `seqEqMasked` (runtime.nim 109 -> 115) and `seqElemAt`'s inner-length
     ## clamp (heap_model.nim 21 -> 23): 145 + 6 + 2 = 153.
     ## RFC-0016 INT-80: `iekSeqConcat` (runtime.nim 115 -> 120): 153 + 5 = 158.
-    check pinnedTotal == 158
+    ## RFC-0016 HRV-09: `lowerHofSymbolic`/`lowerHofCall` (runtime.nim 32 ->
+    ## 35, `markerPins`): 158 + 3 = 161.
+    check pinnedTotal == 167
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

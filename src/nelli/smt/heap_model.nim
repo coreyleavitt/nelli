@@ -4622,7 +4622,13 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
           if lv == 0 or fields[i].kind != svBV64: continue
           if lv < ty.inheritChain.len:
             let code = valueTagCode(ty, lv)
-            for c in bvRangeConds(fields[i], code, code, true): pcOut.add c
+            # [range-invariant: value-tag-pin -- the bounds are one constant:
+            # a free value's tag at a level up to its own depth IS its static
+            # type's code. A pin on a synthetic hidden field, not a declared
+            # `range[lo..hi]`, so `rangeCondsIfNeeded` (which reads a type's
+            # range and carries the witness-clamp half) does not apply.]
+            for c in bvRangeConds(fields[i], code, code, true):  # [range-invariant: value-tag-pin]
+              pcOut.add c
           else:
             pcOut.add bvsge(fields[i].bv64, 0'i64)
             if lv > ty.inheritChain.len and havePrev:

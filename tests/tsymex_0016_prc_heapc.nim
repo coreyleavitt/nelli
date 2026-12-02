@@ -116,6 +116,19 @@ proc m1(r: R; k: int) =
 proc m2(r: R; k: int) =
   if r of D and r != nil: symexTarget("hit")
 
+# the `of` test lives in an iterator the entry runs (static audit gates A: the
+# reachability walk once skipped iterator symbols)
+iterator itOf(b: B): int =
+  if b of D: yield 1 else: yield 0
+proc i1(k: int) =
+  let d = D(x: k, y: 7)
+  for v in itOf(d):
+    if v == 1 and k == 3: symexTarget("hit")
+proc i1d(k: int) =
+  let b = B(x: k)
+  for v in itOf(b):
+    if v == 1 and k == 3: symexTarget("hit")
+
 suite "PRC-HEAPC":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 548
@@ -151,3 +164,7 @@ suite "PRC-HEAPC":
     check pinFind(m2, tLabel("hit")).status == sxSat
   test "W-45b: a program without the test is unchanged":
     check pinFind(n1, tLabel("hit")).status == sxSat
+  test "an `of` test inside an iterator the entry runs gates its hierarchy":
+    check parseInt(symexWalkerVersion) >= 666
+    check pinFind(i1, tLabel("hit")).status == sxSat
+    check pinFind(i1d, tLabel("hit")).status == sxUnsat

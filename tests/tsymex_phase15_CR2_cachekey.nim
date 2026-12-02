@@ -1848,7 +1848,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-07d (662->663, renumbered from 690 at landing): a symbolic-discriminator constructor naming an arm field under a narrowing `case` forks per tag into the literal constructor; no key bytes change for a shape that built before.
     ## RFC-0016 HRV-79i (663->664, renumbered from 692 at landing): an element store beside a closure's element write stores into the seq the call left; a length change declines by name.
     ## RFC-0016 W-36f (664->665, renumbered from 686 at landing): `formatFloat`/`formatBiggestFloat` lowered on the float text, the precision cap 16, a NaN's text a fresh `nan`/`-nan` choice, `isSorted` walked; key bytes change for fmt of a float and those calls.
-    check symexWalkerVersion == "665"
+    ## RFC-0016 static audit gates A (665->666, renumbered from 693 at landing): a `func` callee of a read-only `var char`/`ptr char` analysis and an iterator body in the value-tag reachability walk are no longer skipped (routine-kind gates routed through `namesRoutineDef`/`userRoutineDefKinds`); key bytes change for those programs.
+    check symexWalkerVersion == "666"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

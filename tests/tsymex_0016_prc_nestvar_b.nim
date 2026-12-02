@@ -205,4 +205,11 @@ suite "PRC-NESTVAR-b: writes of a nested case object":
     # W-71d (PRC-NESTVAR-c): the parent's write is modelled, a fresh new arm
     # (read since W-71f slice B from the bytes: `z` is 8 bytes at the offset of
     # `j`, whose padding no write reached, so the read is untrusted)
-    pinDecline(uncheckedK, objCell, feGlobalHavoc)
+    # c: `feGlobalHavoc` (W-71f slice E, 6fb9053f, moved it from the dwmHavoc
+    # `feUncheckedDiscBytes`). cpp keeps no byte image, so `z` is never read
+    # from `j`'s padding there: the new arm stays the dwmHavoc fresh value
+    # (`feUncheckedDiscBytes`), still an untrusted decline on that backend.
+    when defined(cpp):
+      pinDecline(uncheckedK, objCell, feUncheckedDiscBytes)
+    else:
+      pinDecline(uncheckedK, objCell, feGlobalHavoc)

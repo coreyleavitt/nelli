@@ -24930,9 +24930,44 @@ proc collectSliceBoundParams(procDef: NimNode): HashSet[string] =
       for j in 0 ..< id.len - 2:
         if id[j].kind == nnkSym and id[j].typeKind == ntyInt:
           params.incl id[j].strVal
+  # RFC-0016 W-36g: a `let` local whose initialiser is `+`, `-` or `*` over
+  # `int` literals, entry params and other such locals is followed to its
+  # params (its definition is its value: `let k = a + 1`). Any other
+  # initialiser (a call, a conversion, a `var`) is not followed and the
+  # bound stays a bit-vector, declined.
+  var letSyms, letInits: seq[NimNode]   # compared by `sameSym`, the binding
+  proc letIndex(n: NimNode): int =
+    for i, l in letSyms:
+      if sameSym(l, n): return i
+    -1
+  proc arithOver(n: NimNode): bool =
+    var e = n
+    while e.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar} and
+          e.len >= 1:
+      e = e[e.len - 1]
+    case e.kind
+    of nnkIntLit .. nnkInt64Lit: true
+    of nnkSym:
+      (e.symKind == nskParam and e.strVal in params) or
+        (e.symKind == nskLet and letIndex(e) >= 0)
+    of nnkInfix, nnkCall:
+      e.len == 3 and e[0].kind == nnkSym and e[0].strVal in ["+", "-", "*"] and
+        e.typeKind == ntyInt and arithOver(e[1]) and arithOver(e[2])
+    else: false
+  proc collectLets(n: NimNode) =
+    if n.kind == nnkLetSection:
+      for d in n:
+        if d.kind == nnkIdentDefs and d.len == 3 and d[0].kind == nnkSym and
+           d[0].typeKind == ntyInt and arithOver(d[2]):
+          letSyms.add d[0]; letInits.add d[2]
+    for c in n:
+      if c.kind notin RoutineNodes: collectLets(c)
+  if procDef.len > 6: collectLets(procDef[6])
   proc names(n: NimNode; into: var HashSet[string]) =
     if n.kind == nnkSym:
       if n.symKind == nskParam and n.strVal in params: into.incl n.strVal
+      elif n.symKind == nskLet and letIndex(n) >= 0:
+        names(letInits[letIndex(n)], into)
     else:
       for c in n: names(c, into)
   proc walk(n: NimNode; into: var HashSet[string]) =
@@ -35064,7 +35099,13 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
                  else: nil
   let noinitPro = noinitResultPrologue(procDef, sutRetTy, sutRetTy == nil, ctx)
   if noinitPro != nil: ctx.noinitNames.incl "result"
-  var parsed = parseStmt(devirtProcLets(procDef[6]), ctx)   # RFC-0005 S8cn
+  let procBody = devirtProcLets(procDef[6])   # RFC-0005 S8cn
+  # RFC-0016 W-36g: the typed body of a one-statement routine is that
+  # statement, not a list, so `parseDeferList` (which notes the comparators
+  # of each list item) never ran over it: a lone `if isSorted(a, lam)` kept
+  # the `system.cmp/string` decline that `let t = sorted(a, lam)` did not.
+  if procBody.kind != nnkStmtList: ctx.noteSortComparators(procBody)
+  var parsed = parseStmt(procBody, ctx)
   ctx.noinitNames.excl "result"
   if noinitPro != nil: parsed = mkBlock(@[noinitPro, parsed])
   # A routine pragma the axis declines by row (`nodestroy`, `codegenDecl`

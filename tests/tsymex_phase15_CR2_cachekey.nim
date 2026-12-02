@@ -1856,7 +1856,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 integration audit fixes (670->671): HRV-07d's nested-use scan takes `nestedRoutineScanBoundary` (a nested template or macro naming a procedure array declines).
     ## RFC-0016 SND-19 (671->672, renumbered from 691 at landing): the sign bit of a NaN (`signbit`, the sign `copySign` reads) is a fresh choice; walker semantics only.
     ## RFC-0016 W-40g (672->673, renumbered from 698 at landing): the route proof routes a closure iterator type; impure closure iterator values are exact.
-    check symexWalkerVersion == "673"
+    ## RFC-0016 W-36g (673->702, placeholder renumbered at merge): a sort comparator in a one-statement body is read by its sign; a slice bound that is a `let` over entry params is an Int. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "702"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

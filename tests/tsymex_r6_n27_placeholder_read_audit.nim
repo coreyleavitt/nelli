@@ -176,7 +176,7 @@ const
   ## `isUnsupportedFieldPlaceholder` of both values, or reads the length
   ## of a write-back value the closure itself built (never a placeholder);
   ## category (a).
-  markerPins = [("runtime.nim", 46), ("runtime_strings.nim", 4),
+  markerPins = [("runtime.nim", 48), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
                 ("symval.nim", 2), ("lower_expr.nim", 56),
                 ("walk_solve.nim", 24), ("walk_ctx.nim", 1),
@@ -444,7 +444,11 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## lines, each under an explicit `not isUnsupportedFieldPlaceholder` on
     ## the same condition). The old `elementsOnlyWritten` key and
     ## `seqIsStoresOver` marker lines are gone (-4, +9). 167 + 5 = 172.
-    check pinnedTotal == 172
+    ## RFC-0016 W-36i (+2, runtime.nim 46 -> 48): `lowerHofOrder` reads the
+    ## receiver's flag in its own kind gate (kind (d): the check that
+    ## declines the placeholder branch) and then `seqSV.seqLen` after that
+    ## gate has returned on it (kind (a)). 172 + 2 = 174.
+    check pinnedTotal == 174
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

@@ -816,7 +816,7 @@ func atLeastAsDeep*(p: Path; depth: openArray[tuple[loop: int, iters: int]]):
 proc solveTargetHit*(w: var WalkCtx; p: Path):
     tuple[status: SymexStatusKind, witness: RawWitness,
           candidateErrs: seq[SymexErrorInfo], undefWhy: string,
-          taint: Taint] =
+          hitTaint: Taint] =
   ## RFC-0005 S1c (§2.3). THE solve for a path that reached the search target
   ## -- `isTargetLabel`'s label hit and `routeRaise`'s SUT-boundary raise --
   ## run on EVERY such path, tainted or not. Before S1c both sites refused to
@@ -878,7 +878,7 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
                   " loop iterations and ran out of its solver budget (or, " &
                   "RFC-0005 S8ag, found a model only after half of it), " &
                   "and this tainted path is at least as deep in each of " &
-                  "those loops", taint: p.taint)
+                  "those loops", hitTaint: p.taint)
   # RFC-0005 S8y: what the solve spent. RFC-0005 S8bp: every search it
   # runs is in a context of its own (`checkCapped`), so that is what
   # `ownContextUnits` grew by (S8y read the walk context's counter, and
@@ -932,7 +932,7 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
       if w.sinks.extractionErrors[i].kind == feExtractionFailed:
         w.hitExtraction.add w.sinks.extractionErrors[i]
   (status: st, witness: wit, candidateErrs: errs, undefWhy: why,
-   taint: hitTaint)
+   hitTaint: hitTaint)
 
 proc admitSolvedHit*(w: var WalkCtx; r: RawResult) =
   ## RFC-0005 S1c (§2.3 "Candidate lifecycle"). Files a SOLVED finding by the

@@ -67,9 +67,15 @@ suite "S8cu: assertions":
     check native(mitemsOutside(4)) == "AssertionDefect"
     pinDecline(mitemsOutside, declKey, feCheckOption)
 
-  test "a module with no assertions push keeps the model (control)":
+  test "a clean module whose program imports a pushing module declines (W-19d)":
+    # Natively `uint16` is instantiated nowhere under the push, so the assert
+    # is on. Walker 694: any user module of the program that may compile
+    # `assert` out (here the fixture) makes a shared instance's assert
+    # unknown, as the scan cannot tell which instances its text shares. The
+    # exact control, a program with no such module, is
+    # `tsymex_rfc0005_s8ca_resize`.
     check native(mitemsClean(4)) == "AssertionDefect"
-    decides(mitemsClean, sxRaised)
+    pinDecline(mitemsClean, declKey, feCheckOption)
 
 suite "S8cu: a global's initialiser under a push":
 

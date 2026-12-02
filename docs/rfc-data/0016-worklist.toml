@@ -2886,11 +2886,12 @@ aliases = ["HRV-38", "HRV-39", "HRV-71", "HRV-82"]
 id = "W-19d"
 table = "5.9"
 title = "S8cu scan misses with no pin: `mitems` instantiated under a push elsewhere (INT-21 pins the in-module form only), and an importer outside the graph (no SUT shape found yet). Split out of W-19b"
-state = "open"
-note = ""
+state = "closed"
+note = "W5 (2026-12-02), walker 694. Item 1 (`mitems` under a push elsewhere) was a soundness bug: a helper module that instantiates `mitems[int16]` (or `mpairs`, a Table iterator) under `{.push assertions: off.}` is compiled before the SUT module, so the SUT's loop shares that instance with no assert; natively the length change does not raise, the walker said a trusted `sxRaised` (AssertionDefect) because the scan read only the SUT module's own text. Fixed: `scanSide` also reads every user module of the import graph (`graphAssertsMaybeOff`), so the length assert of a shared instance is unknown and the path declines (`feCheckOption`); an element type no helper instantiates declines too (conservative; `tsymex_rfc0005_s8cu_assert` mitemsClean repinned to a decline). Item 2 (importer outside the graph): ten import shapes (`as`, `except`, `when`, `include`, `from`, string path, bracketed subdirectory, `when defined`, template-built, macro-built) are all seen (`feOverflowCheckOption`, or `feCheckOption` for the two built imports the scan cannot expand), but `--import:` in a `.nim.cfg` was a real miss: the forced module pushes around its own import of the SUT's module, is in no module graph, and both the scan and the toolchain's `getCheckOptions` read the SUT routine as checked (native wraps): trusted `sxRaised` (OverflowDefect). Fixed: a configured `--import`/`--include` makes every user routine decline in `routineChecks`. Pins: `tests/tsymex_0016_w19d_scanmiss.nim`, `tests/tsymex_0016_w19d_importers.nim` (+ `_scan`, `_b`, `_b_scan`), `tests/tsymex_0016_w19d_cfgimport.nim` (+ `_scan`)."
 slice = "K2-0"
 home = "K2-0 (probe each, then a pin or a `never` record)"
 cells = []
+pins = ["tsymex_0016_w19d_scanmiss", "tsymex_0016_w19d_importers", "tsymex_0016_w19d_importers_b", "tsymex_0016_w19d_cfgimport"]
 
 [[row]]
 id = "W-19c"

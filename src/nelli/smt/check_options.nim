@@ -2772,6 +2772,16 @@ type ScanPosition* = object
   assertsMaybeOff*: bool    ## `RoutineChecks.assertsMaybeOff`
   scan*: ModuleScan         ## the module's scan, for the text reads that remain
 
+proc graphAssertsMaybeOff(): bool =
+  ## RFC-0016 W-19d. Whether any user module of the program (`enterGraph`'s
+  ## `runSeen`: the project file's import graph and the routine's module's)
+  ## may compile an `assert` out anywhere in its text, as read from the
+  ## command line's state (`scan.everything`, which holds the state a pushing
+  ## importer hands on).
+  for key in runSeen:
+    let m = scanOf(key, key)
+    if m.unknown.len > 0 or coAssert in m.everything.maybeOff: return true
+
 proc scanSide(impl: NimNode; file, root, rootRaw: string): ScanPosition =
   ## What the text scan holds of the module of `impl` (file `file`, module
   ## `root`, `rootRaw` as the compiler spelt it), after `scanOf(root,
@@ -2830,6 +2840,12 @@ proc scanSide(impl: NimNode; file, root, rootRaw: string): ScanPosition =
     if runUnknown.len > 0:
       return ScanPosition(why: runUnknown, assertsMaybeOff: true, scan: scan)
   result.assertsMaybeOff = coAssert in scan.everything.maybeOff
+  # RFC-0016 W-19d: the instance is first compiled by whichever module of the
+  # program reaches it first, not necessarily this one. A helper this module
+  # imports (or the project imports before it) may instantiate `mitems[T]`
+  # under `assertions: off`; the module's own text does not show that.
+  if not result.assertsMaybeOff and not isStdlibFile(root):
+    result.assertsMaybeOff = graphAssertsMaybeOff()
 
 proc scannedPosition*(impl: NimNode; file, root, rootRaw: string): ScanPosition =
   ## The text scan's reading of the position of `impl`, whose file is `file`
@@ -2937,6 +2953,19 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
   let pos =
     when compilerCheckOptions: compilerPosition(impl, file, root, rootRaw)
     else: scannedPosition(impl, file, root, rootRaw)
+  # RFC-0016 W-19d: a module `--import:`/`--include:` forces into the compile
+  # is read by neither the text scan nor the compiler's per-symbol answer in
+  # a way that shows what it pushes before the imports it makes
+  # (`tests/tsymex_0016_w19d_cfgimport.nim`: `compileOption` says off in the
+  # imported module, `getCheckOptions` says on, native wraps). The program's
+  # user routines decline.
+  if pos.why.len == 0 and not isStdlibFile(root):
+    let cfgImport = configuredImport()
+    if cfgImport.len > 0:
+      return RoutineChecks(checks: allChecks, assertsMaybeOff: true,
+        why: cfgImport & ": a module so imported is compiled ahead of the " &
+             "program's own imports, and what it pushes around the imports " &
+             "it makes is not read")
   if pos.why.len > 0:
     return RoutineChecks(checks: allChecks, assertsMaybeOff: true, why: pos.why)
   let st = pos.st

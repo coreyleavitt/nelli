@@ -89,7 +89,9 @@ proc sortedDescD(a, b, c: int) =
   let s = sorted(@[a, b, c], system.cmp[int], Descending)
   if s[0] < s[2]: symexTarget("hit")
 proc sortedLen(s: seq[int]) =
-  let t = sorted(s)
+  # W-36i: `sorted(s)` by `cmp` is modelled at any length; a comparator
+  # other than `cmp` is walked and meets the unwind bound
+  let t = sorted(s, proc (x, y: int): int = cmp(x mod 10, y mod 10))
   if t.len > 1 and t[0] > t[1]: symexTarget("hit")
 
 proc al1(n: int) =

@@ -2618,7 +2618,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-79k (676->677, renumbered from 701 at landing): an element store `s[i] = g()` beside a closure that calls `delete` (the order-keeping removal) on the captured seq is exact: the shifted arrays are recorded (`shiftRecs`) against the value they shifted and classified as the entry buffer shrunk, so the store at an index at or past the new length lands in the retained buffer instead of declining `past the new length` (`ceCaptureByRefUnmodelled`). Verdicts change: those shapes, `sxUnknown` -> exact.
 ## - RFC-0016 HRV-81g (677->678, renumbered from 703 at landing): `toHashSet` of an array literal, an array of at most 64 elements or a seq is the fold of `incl` over its elements (`parseToHashSet`); a `HashSet` of a `distinct` borrowing `==`/`hash` from an enum, range, tuple or distinct base is backed when the probe also finds the base's own `==`/`hash` to be the stdlib's. Verdicts change: those shapes, declined, are decided. Key bytes do not change.
 ## - RFC-0016 W-36h (678->706, placeholder): a slice bound (`s[a .. b]` read or assigned, string or seq) that lowers as a bit-vector (a `var` local, a field, a call result: ADR-0027 lifts only entry params and `let` locals over them to Int) is its signed Int view `sbv2int` (an unsigned one below 64 bits its unsigned view; a `uint`/`uint64` bound keeps the decline), the bridge a `toOpenArray` view's bound already took (RFC-0005 S8bu, `bvIntInverseFacts`, `isIntBridgeableBound`); it declined (`iekStrSubstr`/`iekSeqSlice: slice bound lowered ...`). `formatFloat`/`formatBiggestFloat` whose format or precision is a variable is the case split over the variable's literal values (three formats; precisions -1 to 32, any other value declining `strutils.formatFloat/window` on its own branch), each branch the literal call's text; it declined (`not a literal`). Verdicts change: each was `sxUnknown` and is exact. No key bytes change.
-const symexWalkerVersion* = "706"
+## - RFC-0016 W-36i (706->708, placeholder): `algorithm.isSorted` and `sort`/`sorted` over a seq of an integer kind or `bool` by `system.cmp` (a literal order, or a lambda whose whole result is `cmp(x, y)`/`cmp(y, x)`) are modelled at any length (`lowerHofOrder`, IR `iekHofCall` with the ops `isSorted`, `sorted` and their `Desc` forms, no closure), not walked: `isSorted(s)` is the recursive `ok(len)` over the adjacent pairs with a skolem witness for its negation, `sorted(s)` is `r[i] = s[find(i, 0)]` over the stable rank; sortedness and the rank bijection are asserted at the index terms each query names (`HofFilterInst.pairs`). A symbolic length met the loop unwind bound (`beBudgetExhausted`) on both a proof and a witness. Verdicts change: those were `sxUnknown` and are exact. Key bytes change for programs calling them (the IR is the op, not the walked call).
+const symexWalkerVersion* = "708"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8741,7 +8742,8 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
   of iekHofCall:                         ## Phase 15 C4
     let initKey = if e.hofInit != nil: canonicalize(e.hofInit, env) else: "_"
     "Ex<Hof:" & e.hofOp & ":" & canonicalize(e.hofSeq, env) & ":" &
-      canonicalize(e.hofClosure, env) & ":" & initKey & ":" &
+      (if e.hofClosure != nil: canonicalize(e.hofClosure, env) else: "_") &
+      ":" & initKey & ":" &
       canonicalize(e.hofRetElemTy) & ">"
   of iekNil:                             ## Phase 15 R5
     "Ex<Nil:" & canonicalize(e.nilPointee) & ">"

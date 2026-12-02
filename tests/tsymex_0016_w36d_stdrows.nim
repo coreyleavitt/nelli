@@ -177,13 +177,10 @@ suite "W-36d: cmp let, sorted with a closure, sort, formatFloat":
     check pinFind(sc4, tLabel("hit")).status == sxSat
     check pinFind(sc4d, tLabel("hit")).status == sxUnsat
 
-  test "algorithm.sort over a symbolic length declines at the loop unwind":
-    # a witness (`ys2`) is no more reachable than a proof (`ys1`): the
-    # unwind bound ends the walk before the merge passes close
-    for f in [symexFind(ys1, tLabel("hit")), symexFind(ys2, tLabel("hit"))]:
-      check not f.trusted
-      check f.status == sxUnknown
-      check f.errors.named(beBudgetExhausted)
+  test "algorithm.sort over a symbolic length (W-36i: exact)":
+    # both met the loop unwind bound until W-36i (`lowerHofOrder`)
+    check pinFind(ys1, tLabel("hit")).status == sxUnsat
+    check pinFind(ys2, tLabel("hit")).status == sxSat
 
   test "W-36f: strutils.formatFloat and formatBiggestFloat are exact":
     # they declined at `snprintf` (feOpaqueCallUnmodelled) until W-36f

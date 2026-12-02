@@ -1290,7 +1290,10 @@ type
     of iekHofCall:                   ## Phase 15 C4: filter/map/fold HOF
       hofOp*:      string            ## "filter" | "map" | "fold"
       hofSeq*:     IRExpr            ## the receiver seq expression
-      hofClosure*: IRExpr            ## the closure arg (an iekLambda)
+      hofClosure*: IRExpr            ## the closure arg (an iekLambda);
+                                     ## nil for the RFC-0016 W-36i order
+                                     ## ops (`isSorted`, `sorted`, and
+                                     ## their `Desc` forms: by `cmp`)
       hofInit*:    IRExpr            ## fold initial accumulator (nil otherwise)
       hofRetElemTy*: IRType          ## element type of the result seq
                                      ## (map: mapper return; filter: input elem)
@@ -5790,7 +5793,8 @@ proc render*(e: IRExpr): string =
     "@[" & es.join(",") & "]"
   of iekHofCall:          ## Phase 15 C4
     let initPart = if e.hofInit != nil: "," & render(e.hofInit) else: ""
-    render(e.hofSeq) & "." & e.hofOp & "(" & render(e.hofClosure) &
+    render(e.hofSeq) & "." & e.hofOp & "(" &
+      (if e.hofClosure != nil: render(e.hofClosure) else: "") &
       initPart & ")"
   of iekNil:              ## Phase 15 R5
     "nil"

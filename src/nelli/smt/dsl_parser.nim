@@ -18250,11 +18250,12 @@ proc iterFieldUses(m: NimNode; fields: seq[string]): string =
     x.kind == nnkDotExpr and x.len == 2 and isM(x[0]) and
       x[1].kind == nnkSym and x[1].strVal in fields
   proc userCallee(h: NimNode): bool =
-    if h.kind != nnkSym or symKind(h) notin {nskProc, nskFunc}: return false
-    var hi: NimNode = nil
-    try: hi = h.getImpl
-    except CatchableError: discard
-    hi != nil and hi.kind in userRoutineDefKinds and not isStdlibNode(hi)
+    # The shared nil-core resolves a proc or func (and a converter or a
+    # dispatched method, which are not callees a formal is handed to here).
+    if h.kind != nnkSym or symKind(h) in {nskConverter, nskMethod}:
+      return false
+    let hi = resolveRoutineImpl(h)
+    hi != nil and not isStdlibNode(hi)
   proc walk(n: NimNode): string =
     if n.kind in {nnkCall, nnkCommand}:
       if n.len >= 1 and isF(n[0]):

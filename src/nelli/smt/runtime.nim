@@ -1438,6 +1438,25 @@ var elemOnlyArmDepth {.threadvar.}: int
   ## RFC-0016 HRV-79i. Open element stores; a write-back is recorded in
   ## `elemOnlyWrites` only under one.
 
+proc resetElemStoreState() =
+  ## RFC-0016 HRV-79l. The element-store capture records above hold Z3
+  ## values (`replacedLens` a `Z3Int`, the others `SymVal`s) of the run that
+  ## wrote them. `runSymexImpl` builds a new context per run and resets every
+  ## other run-scoped threadvar, but these were released only when the
+  ## THREAD exited (`releaseThreadState`), so a run that declined a store
+  ## through `classifyCapture`'s `cmReplaced` left a `Z3Int` of its own
+  ## context in `replacedLens`, and the NEXT run in the process died inside
+  ## Z3 (`Z3_mk_lt` recursing `mk_app` -> `coerce_to` -> `mk_app` until the
+  ## stack ended: a silent SIGSEGV). `elemOnlyArmDepth` is reset too: an
+  ## exception between its `inc` and `dec` would leave it open.
+  elemOnlyWrites.setLen(0)
+  shrinkRecs.setLen(0)
+  pendingShrink.setLen(0)
+  replacedLens.setLen(0)
+  shiftRecs.setLen(0)   # RFC-0016 HRV-79k's record, the same class
+  capAssigned = false
+  elemOnlyArmDepth = 0
+
 func capCellOf(w: WalkCtx; local: string): string
 
 type CaptureMode = enum
@@ -10043,6 +10062,7 @@ proc resetSymexRunState(settings: SymexSettings): Z3Context =
   resetStringSupport()                   ## RFC-0016 D3c-7: the index-split registry
   resetStringLowering()                  ## RFC-0016 D3c-7: strCharsCounter
   currentClosureCallAxiomStrs = @[]      ## Phase 15 C2b: reset axiom-string hook
+  resetElemStoreState()   ## RFC-0016 HRV-79l: the element-store capture records of the previous run
   resetHeapModel()                      ## RFC-0016 D3c-6: heap_model's threadvars (the heap-key shapes, container registry, distinct-sort sinks, int bridge)
   ctx
 

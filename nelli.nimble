@@ -2154,6 +2154,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv79i_elemstore",
             "tsymex_0016_hrv79j_elemshrink",
             "tsymex_0016_hrv79k_delete",
+            "tsymex_0016_hrv79l_crash",
             "tsymex_0016_prc52g_capvar",
             "tsymex_0016_hrv07_values",
             "tsymex_0016_hrv07b_procarr",

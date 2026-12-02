@@ -3673,6 +3673,15 @@ cells = ["errorkind:ceCaptureByRefUnmodelled"]
 pins = ["tsymex_0016_hrv79k_delete"]
 
 [[row]]
+id = "HRV-79m"
+table = "5.9"
+title = "A run after a declined element store (`delete` then the closure's own store) killed the test process silently"
+state = "closed"
+note = "closed at walker 679 (renumbered from 704 at landing) on `wip/w5-m9crash`. `s[3] = g()` with `g = proc (): int = (s.delete(0); s[0] = 9; 5)`: the sat query declined `ceCaptureByRefUnmodelled`, and the NEXT run in the process (the refuting twin, or the same query again) died with SIGSEGV (rc 139; rc 137 with an unlimited stack) and no verdict, at base and before HRV-79k. Cause, by an in-process SIGSEGV backtrace, a bisect and a repair: `replacedLens`, a threadvar set by `classifyCapture`'s `cmReplaced`, holds a `Z3Int` of the run's own context and was released only when the THREAD exited (`releaseThreadState`), while `runSymexImpl` builds a context per run and resets every other run-scoped threadvar; a second run in the process then recursed inside Z3 (`Z3_mk_lt` -> `mk_app` -> `mk_app_core` -> `coerce_to` -> `mk_app`, 7000 levels, until the stack ended). Resetting `replacedLens` alone at run start removes it; the five sibling records (`elemOnlyWrites`, `shrinkRecs`, `pendingShrink`, `capAssigned`, `elemOnlyArmDepth`) are reset with it (`resetElemStoreState`, called by `resetSymexRunState`). Any two runs in one process, the first through that decline, reproduced it: HRV-79j's `d7`/`d8` shapes included. The shapes stay declined by name (`ceCaptureByRefUnmodelled`, `past the new length`): HRV-79k owns making `delete` exact. `tests/tsymex_0016_hrv79l_crash.nim`."
+cells = ["errorkind:ceCaptureByRefUnmodelled"]
+pins = ["tsymex_0016_hrv79l_crash"]
+
+[[row]]
 id = "HRV-81"
 table = "5.9"
 title = "Slice assignment `s[a..b] = v`, `countup/countdown(step)`, `set[T]` union and intersection, `case s: string`, `for c in s` over a free string, `varargs`, and `s[i] in set[char]` (`seUnsupportedSetCharInterop`, 9 sites); the `nnkCurly` set literal in strutils routing"

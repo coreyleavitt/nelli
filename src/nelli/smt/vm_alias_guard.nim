@@ -946,7 +946,7 @@ const selfScopeLetAllowlist = [
 # write `IterReplay`'s strings, so its copy is what the proof rests on. The
 # guard is structural and cannot see the copy, hence the entries; a new hit
 # still fails closed.
-const selfScopeParamAllowlist = [
+const selfScopeParamAllowlist* = [
   "dsl_parser.nim:declineAtSite: param msg : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
   "dsl_parser.nim:declineUnsafeCast: param msg : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
   "dsl_parser.nim:declineCallee: param msg : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",

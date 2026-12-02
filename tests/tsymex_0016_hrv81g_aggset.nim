@@ -83,6 +83,93 @@ proc thu(x: int) =
   let s = toHashSet("ab")
   if 'a' in s and x > 0: symexTarget("hit")
 
+
+# ---- a distinct over a non-scalar base, borrowed `==`/`hash` --------------
+type
+  Col = enum red, green, blue
+  Rg = range[0 .. 9]
+  Pt = tuple[a: int, b: int]
+  DE = distinct Col
+  DR = distinct Rg
+  DT = distinct Pt
+  D = distinct int
+  D2 = distinct D
+  Col2 = enum c2a, c2b, c2c
+  DE2 = distinct Col2
+  DI = distinct int          # int base, a module-scope user `==(int, int)`
+
+proc `==`(x, y: DE): bool {.borrow.}
+proc hash(x: DE): Hash {.borrow.}
+proc `==`(x, y: DR): bool {.borrow.}
+proc hash(x: DR): Hash {.borrow.}
+proc `==`(x, y: DT): bool {.borrow.}
+proc hash(x: DT): Hash {.borrow.}
+proc `==`(x, y: D): bool {.borrow.}
+proc hash(x: D): Hash {.borrow.}
+proc `==`(x, y: D2): bool {.borrow.}
+proc hash(x: D2): Hash {.borrow.}
+proc `==`(x, y: Col2): bool = false          # a user `==` on the base
+proc `==`(x, y: DE2): bool {.borrow.}        # ... reached by this borrow
+proc hash(x: DE2): Hash {.borrow.}
+
+proc de1(x: int) =
+  var s: HashSet[DE]
+  s.incl DE(red); s.incl DE(if x > 0: green else: red)
+  if s.len == 1: symexTarget("hit")
+proc de1d(x: int) =
+  var s: HashSet[DE]
+  s.incl DE(red); s.incl DE(if x > 0: green else: red)
+  if s.len == 1 and x > 0: symexTarget("hit")
+proc de2(s: HashSet[DE]) =
+  if s.len == 2 and DE(red) in s and DE(blue) notin s: symexTarget("hit")
+proc de2d(s: HashSet[DE]) =
+  if s.len == 0 and DE(red) in s: symexTarget("hit")
+proc dr1(x: int) =
+  var s: HashSet[DR]
+  s.incl DR(3); s.incl DR(x mod 10)
+  if s.len == 1: symexTarget("hit")
+proc dr1d(x: int) =
+  var s: HashSet[DR]
+  s.incl DR(3); s.incl DR(x mod 10)
+  if s.len == 1 and x mod 10 != 3: symexTarget("hit")
+proc dt1(x: int) =
+  var s: HashSet[DT]
+  s.incl DT((1, 2)); s.incl DT((x, 2))
+  if s.len == 1: symexTarget("hit")
+proc dt1d(x: int) =
+  var s: HashSet[DT]
+  s.incl DT((1, 2)); s.incl DT((x, 2))
+  if s.len == 1 and x != 1: symexTarget("hit")
+proc dt2(s: HashSet[DT]) =
+  if s.len == 2 and DT((1, 2)) in s and DT((2, 1)) notin s: symexTarget("hit")
+proc dt2d(s: HashSet[DT]) =
+  if s.len == 0 and DT((1, 2)) in s: symexTarget("hit")
+proc dd1(x: int) =
+  var s: HashSet[D2]
+  s.incl D2(1); s.incl D2(x)
+  if s.len == 1: symexTarget("hit")
+proc dd1d(x: int) =
+  var s: HashSet[D2]
+  s.incl D2(1); s.incl D2(x)
+  if s.len == 1 and x != 1: symexTarget("hit")
+proc dd2(s: HashSet[D2]) =
+  if s.len == 2 and D2(5) in s and D2(6) notin s: symexTarget("hit")
+proc dd2d(s: HashSet[D2]) =
+  if s.len == 0 and D2(5) in s: symexTarget("hit")
+proc dl1(x: int) =                          # a tuple leaf
+  var s: HashSet[(DE, int)]
+  s.incl((DE(red), 2)); s.incl((DE(if x > 0: green else: red), 2))
+  if s.len == 1: symexTarget("hit")
+proc dl1d(x: int) =
+  var s: HashSet[(DE, int)]
+  s.incl((DE(red), 2)); s.incl((DE(if x > 0: green else: red), 2))
+  if s.len == 1 and x > 0: symexTarget("hit")
+# the base's own `==` is a user's: declined
+proc ub1(x: int) =
+  var s: HashSet[DE2]
+  s.incl DE2(c2a); s.incl DE2(c2b)
+  if s.len == 1: symexTarget("hit")
+
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
@@ -105,3 +192,15 @@ suite "HRV-81g: toHashSet, distinct bases, set ==":
     sat(th9); unsat(th9d)
   test "toHashSet of a string declines by name":
     pinDecline(thu, declKey, feUnsupportedOp)
+  test "distinct over an enum, local and free":
+    sat(de1); unsat(de1d); sat(de2); unsat(de2d)
+  test "distinct over a range":
+    sat(dr1); unsat(dr1d)
+  test "distinct over a tuple, local and free":
+    sat(dt1); unsat(dt1d); sat(dt2); unsat(dt2d)
+  test "distinct of a distinct, local and free":
+    sat(dd1); unsat(dd1d); sat(dd2); unsat(dd2d)
+  test "a borrowed distinct as a tuple leaf":
+    sat(dl1); unsat(dl1d)
+  test "a user `==` on the base is still declined by name":
+    pinDecline(ub1, declKey, seUnsupportedSetCharInterop)

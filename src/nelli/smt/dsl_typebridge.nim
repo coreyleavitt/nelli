@@ -133,29 +133,35 @@ proc setEqKey*(t: NimNode): string =
     else: ""
   setEqScope & "|" & t.repr & "@" & decl
 
-proc isScalarBorrow(h: NimNode): bool =
-  ## RFC-0016 HRV-81f. `h` is a `{.borrow.}` routine whose first parameter
-  ## is a `distinct` directly over a builtin scalar (an integer, `bool`,
-  ## `char` or float): the borrowed `==`/`hash` is that scalar's, which has
-  ## no user `==` to resolve to (an enum or a `range` could, and a `distinct`
-  ## of a `distinct` borrows from one that might be a user's).
+var setEqBorrowBases {.compileTime.}: seq[NimNode]
+  ## RFC-0016 HRV-81g. The base types of the `{.borrow.}` routines the
+  ## closure in progress accepted: each is probed in turn (`baseProbeCalls`).
+
+proc borrowedDistinctBase(h: NimNode): NimNode =
+  ## RFC-0016 HRV-81f/81g. `h` is a `{.borrow.}` routine whose first
+  ## parameter is a `distinct` type: that type's base, else nil. The borrowed
+  ## `==`/`hash` is the base's own, and which one that is (the stdlib's, or
+  ## a user's overload for the base) is not visible from the borrow, so the
+  ## caller probes the base as well (`symexSetEqBaseProbe`): an element is
+  ## backed only when the base's `==` and `hash`, resolved in the call
+  ## site's scope, are the stdlib's too. A user overload visible at the
+  ## borrow is visible at the call site, so it is found there; one visible
+  ## only at the call site is found too, and declines (conservative).
   let impl = h.getImpl
-  if impl.kind notin RoutineNodes or impl.len < 5: return false
+  if impl.kind notin RoutineNodes or impl.len < 5: return nil
   var borrowed = false
   if impl[4].kind == nnkPragma:
     for p in impl[4]:
       let nm = if p.kind == nnkExprColonExpr and p.len > 0: p[0] else: p
       if nm.kind in {nnkIdent, nnkSym} and nm.strVal == "borrow":
         borrowed = true
-  if not borrowed: return false
+  if not borrowed: return nil
   let fp = impl[3]
   if fp.kind != nnkFormalParams or fp.len < 2 or fp[1].kind != nnkIdentDefs:
-    return false
+    return nil
   let ti = fp[1][1].getTypeImpl
-  if ti.kind != nnkDistinctTy or ti.len < 1: return false
-  ti[0].typeKind in {ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64, ntyUInt,
-                     ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyBool,
-                     ntyChar, ntyFloat, ntyFloat32, ntyFloat64}
+  if ti.kind != nnkDistinctTy or ti.len < 1: return nil
+  ti[0]
 
 proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
                   found: var tuple[eq, hash: bool]; top: bool): bool =
@@ -172,9 +178,11 @@ proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
     if name in ["==", "hash"]:
       if h.kind != nnkSym: return false
       if not isStdlibDecl(h):
-        # RFC-0016 HRV-81f: a `distinct`'s borrowed `==`/`hash` of a scalar
-        # base is that base's (checked, no body to walk)
-        if not isScalarBorrow(h): return false
+        # RFC-0016 HRV-81f/81g: a `distinct`'s borrowed `==`/`hash` is its
+        # base's (no body to walk); the base is probed in its own right
+        let base = borrowedDistinctBase(h)
+        if base == nil: return false
+        setEqBorrowBases.add base
         if top:
           if name == "==": found.eq = true else: found.hash = true
         for c in n:
@@ -194,15 +202,65 @@ proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
     if not stdEqClosure(c, depth, seen, found, top): return false
   true
 
+proc eqProbeBody(t: NimNode): NimNode =
+  ## RFC-0016 HRV-81e. The probe of type `t`: a variable of it (a type node
+  ## in a type position, `default`'s argument, an expression position, reads
+  ## `(int, int)` as a tuple of types and the probe never compiles) and its
+  ## `==` and `hash`, each guarded so that a missing one finds nothing.
+  let v = genSym(nskVar, "setEqProbe")
+  let eqCall = newCall(bindSym("==", brOpen), v, v)
+  let hashCall = newCall(bindSym("hash", brOpen), v)
+  result = newStmtList(nnkVarSection.newTree(
+    newIdentDefs(v, copyNimTree(t), newEmptyNode())))
+  for c in [eqCall, hashCall]:
+    result.add nnkWhenStmt.newTree(nnkElifBranch.newTree(
+      newCall(bindSym"compiles", copyNimTree(c)),
+      nnkDiscardStmt.newTree(c)))
+
+proc baseProbeCalls(callee: NimNode; key: string): NimNode =
+  ## RFC-0016 HRV-81g. One `symexSetEqBaseProbe` per base the closure just
+  ## accepted a borrow from (each decides alone, so a base whose `==` or
+  ## `hash` is a user's cannot be hidden by a sibling's); nil for none.
+  var seen: seq[string]
+  var calls = newStmtList()
+  for b in setEqBorrowBases:
+    let r = b.repr
+    if r in seen: continue
+    seen.add r
+    calls.add newCall(callee, newLit(key), eqProbeBody(b))
+  setEqBorrowBases.setLen(0)
+  if calls.len == 0: newEmptyNode() else: calls
+
+macro symexSetEqBaseProbe*(key: static string; probes: typed): untyped =
+  ## RFC-0016 HRV-81g. The probe of one borrowed routine's base type: ANDs
+  ## its verdict into `setEqVerdicts[key]` (the base's own borrows are
+  ## probed in turn, down a `distinct` chain).
+  var seen: seq[NimNode]
+  var found: tuple[eq, hash: bool]
+  setEqBorrowBases.setLen(0)
+  let ok = stdEqClosure(probes, 0, seen, found, true)
+  let verdict = ok and found.eq and found.hash
+  setEqVerdicts[key] = setEqVerdicts.getOrDefault(key, false) and verdict
+  if verdict: baseProbeCalls(bindSym"symexSetEqBaseProbe", key)
+  else:
+    setEqBorrowBases.setLen(0)
+    newEmptyNode()
+
 macro symexSetEqProbe*(key: static string; probes: typed): untyped =
   ## RFC-0016 HRV-81e. Records `setEqVerdicts[key]`: the probe's `==` and
   ## `hash` (`setEqProbes`) both compiled and every routine they reach for
-  ## equality and hashing is the stdlib's.
+  ## equality and hashing is the stdlib's. HRV-81g: a borrowed routine's
+  ## base is then probed too (`symexSetEqBaseProbe`), which can only lower
+  ## the verdict.
   var seen: seq[NimNode]
   var found: tuple[eq, hash: bool]
+  setEqBorrowBases.setLen(0)
   let ok = stdEqClosure(probes, 0, seen, found, true)
   setEqVerdicts[key] = ok and found.eq and found.hash
-  newEmptyNode()
+  if setEqVerdicts[key]: baseProbeCalls(bindSym"symexSetEqBaseProbe", key)
+  else:
+    setEqBorrowBases.setLen(0)
+    newEmptyNode()
 
 proc setEqProbes*(): NimNode =
   ## RFC-0016 HRV-81e. nil when every record element type the parse met has
@@ -215,18 +273,7 @@ proc setEqProbes*(): NimNode =
     let k = setEqKey(t)
     if k in setEqVerdicts or k in keys: continue
     keys.add k
-    # a variable of the type (a type node in a type position: `default`'s
-    # argument, an expression position, reads `(int, int)` as a tuple of
-    # types and the probe never compiles)
-    let v = genSym(nskVar, "setEqProbe")
-    let eqCall = newCall(bindSym("==", brOpen), v, v)
-    let hashCall = newCall(bindSym("hash", brOpen), v)
-    var body = newStmtList(nnkVarSection.newTree(
-      newIdentDefs(v, copyNimTree(t), newEmptyNode())))
-    for c in [eqCall, hashCall]:
-      body.add nnkWhenStmt.newTree(nnkElifBranch.newTree(
-        newCall(bindSym"compiles", copyNimTree(c)),
-        nnkDiscardStmt.newTree(c)))
+    let body = eqProbeBody(t)
     probes.add newCall(bindSym"symexSetEqProbe", newLit(k), body)
   setEqUnprobed.setLen(0)
   if probes.len == 0: nil else: probes

@@ -4829,3 +4829,14 @@ source = "PRC-52d part 0"
 evidence = "probes in the PRC-52d session: r1, r4, e4-e6, g2, g3, g5, g7, g8 fail to compile on cpp; g4 (nimcall, a parameter) and the nimcall local compile and lose the write; g1, g6, e3 (unannotated) are right on both."
 cells = []
 pins = ["tsymex_0016_prc_call8"]
+
+[[row]]
+id = "SND-19c"
+table = "5.9"
+title = "The NaN-sign fork of a `signbit` read doubles the heavy solves of a program that reads a sign of an fmod result, so `prc41_libm` and `prc41_libm_tab` exceed their 900 s limit"
+state = "open"
+note = "BLOCKS merging SND-19. A sign read forks the path (clean, NaN) at the statement that holds it, and `same(r, w)` in the libm pins reads `signbit(r)`, `signbit(a)`, `signbit(b)` in every guard. Each fork holds the bit-level fmod circuits, so the refutations cost about two solves where the base paid one, and the NaN family also walks dead arms (a NaN `a` cannot equal 5.5, but that is found only by a circuit solve). Done on the branch: a fresh-only fork is refuted under the caller's rlimit, not `taintedSolveRLimit` (fixed the refuting twin), and the two forks share one union solve (`NanSplit`). Not enough for table 0 (c). Next: (1) make a deposit made while lowering the right operand of `and` / `or` / an `ite` carry the left operand (or its negation) as a guard, which is sound because Nim short-circuits and the guard `r == w` contradicts `isNaN(r)`; (2) fork per distinct `isNaN` atom and skip an atom the path already decides (a later read of the same term forks again today, leaving a dead clean sibling per arm)"
+source = "SND-19"
+evidence = "eos, same load: base 5fb8a4d3 prc41_libm and prc41_libm_tab rc=0 on c and cpp (about 9 and 8 minutes); head ff4ab032 c: refuting twin green, table 0 sxUnknown (feUnsupportedOpHavoc, beSolverUndef), rc=137; head 411a370d c: table 0 still sxUnknown, libm and libm_tab rc=137"
+cells = []
+pins = ["tsymex_0016_prc41_libm", "tsymex_0016_prc41_libm_tab", "tsymex_0016_snd19_nansign"]

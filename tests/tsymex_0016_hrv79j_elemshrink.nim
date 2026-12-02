@@ -237,6 +237,31 @@ proc d6(a: int) =       # a push (add) beside the store
   s[0] = g()
   if s[0] == 5: symexTarget("hit")
 
+proc d7(a: int) =       # `t` is a copy: `s = t` is another, shorter buffer
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (var t = s; t.setLen(1); s = t; 5)
+  s[2] = g()
+  if s.len == 1: symexTarget("hit")
+proc d8(a: int) =       # a shrink of s, then s becomes a copy of itself
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (s.setLen(1); var t = s; s = t; 5)
+  s[2] = g()
+  if s.len == 1: symexTarget("hit")
+proc j11(a: int) =      # the copy shape, the index inside the new buffer
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (var t = s; t.setLen(1); s = t; 5)
+  s[0] = g()
+  if s.len == 1 and s[0] == 5: symexTarget("hit")
+proc j11d(a: int) =
+  if a > 100 or a < -100: return
+  var s = @[a, 0, 1]
+  let g = proc (): int = (var t = s; t.setLen(1); s = t; 5)
+  s[0] = g()
+  if s.len == 1 and s[0] != 5: symexTarget("hit")
+
 let declKey = cellKey(faGeneric, "hrv79j")
 
 template sat(f: untyped) =
@@ -259,8 +284,9 @@ suite "HRV-79j: a closure that shrinks the seq beside an element store":
     sat(j5); unsat(j5d); sat(j5b); unsat(j5bd)
   test "the entry length decides the bounds check":
     sat(j6); unsat(j6d)
-  test "delete":
-    sat(j10); unsat(j10d)
+  test "delete (the shifted arrays are not stores over the entry's): declined, HRV-79k":
+    pinDecline(j10, declKey, ceCaptureByRefUnmodelled,
+               needle = "changed the length of the captured seq")
   test "a shrink alone, then an element read (a lambda view hung it)":
     sat(k2); unsat(k2d)
 
@@ -270,7 +296,10 @@ suite "HRV-79j: a closure that replaces the seq beside an element store":
   test "a shorter seq, the store inside it":
     sat(j8); unsat(j8d)
   test "a shorter seq, a symbolic index":
-    sat(j9); unsat(j9d)
+    sat(j9)
+    # indices 2 and 3 decline (past the new length), so the run cannot
+    # refute: sxUnknown is the sound answer, not sxUnsat.
+    check pinFind(j9d, tLabel("hit")).status == sxUnknown
 
 suite "HRV-79j: declined by name":
   test "growth past capacity":
@@ -288,6 +317,14 @@ suite "HRV-79j: declined by name":
   test "a shrunk string seq":
     pinDecline(d5, declKey, ceCaptureByRefUnmodelled,
                needle = "changed the length of the captured seq")
+  test "a copy shrunk then assigned back, stored past its length":
+    pinDecline(d7, declKey, ceCaptureByRefUnmodelled,
+               needle = "past the new length")
+  test "a shrink then a copy assigned back, stored past its length":
+    pinDecline(d8, declKey, ceCaptureByRefUnmodelled,
+               needle = "past the new length")
+  test "a copy shrunk then assigned back, stored inside it":
+    sat(j11); unsat(j11d)
   test "an add":
     pinDecline(d6, declKey, ceCaptureByRefUnmodelled,
                needle = "changed the length of the captured seq")

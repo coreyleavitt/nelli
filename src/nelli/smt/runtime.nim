@@ -1398,7 +1398,9 @@ proc isStoreChainOver(ctx: Z3Context; t, base: Z3AnyAst): bool =
     cur = getAppArg(cur, 0)
   false
 
-type InPlaceRec = tuple[res, base: SymVal; replaced: bool]
+type InPlaceRec = tuple[res, base: SymVal; replaced: bool; lens: seq[Z3Int]]
+  ## `lens`: the length term of every exit's value (what a `replaced` store
+  ## must fit inside).
 var elemOnlyWrites {.threadvar.}: seq[InPlaceRec]
   ## RFC-0016 HRV-79i, widened by HRV-79j. What the calls made while an
   ## element store (`walkIndexAssignArm`) lowers its value left the captured
@@ -1407,9 +1409,28 @@ var elemOnlyWrites {.threadvar.}: seq[InPlaceRec]
   ## exits) and by a shrinking `setLen`. `replaced` is false when `res` is
   ## `base` in place (elements stored, the length not grown: the same
   ## buffer), true when some exit built another seq no longer than `base`.
+var replacedLens {.threadvar.}: seq[Z3Int]
+  ## RFC-0016 HRV-79j. Set by `classifyCapture` when it answers `cmReplaced`:
+  ## the lengths the replacing seq can have.
+var shrinkRecs {.threadvar.}: seq[SymVal]
+  ## RFC-0016 HRV-79j. The seqs a `setLen` or `pop` left in a CAPTURED
+  ## name (the receiver has an env cell in its frame's `capCells`) while an
+  ## element store lowers its value. Only such a value is the captured
+  ## buffer shrunk in place: `var t = s; t.setLen(1); s = t` has the same
+  ## value but natively `t` is a copy, so `s` is another buffer.
+var pendingShrink {.threadvar.}: seq[SymVal]
+  ## RFC-0016 HRV-79j. `setLen` lowers to `old := x; new := setLen(old, n);
+  ## x := new`: the seq `setLen` just made, until the write-back (the next
+  ## `isAssign`) says which name took it. Held in a seq of 0 or 1.
+var capAssigned {.threadvar.}: bool
+  ## RFC-0016 HRV-79j. A plain assignment to a captured name ran under the
+  ## open element store: from then on the name may hold another buffer, so
+  ## no later shrink is the entry buffer shrunk (`shrinkRecs` stays empty).
 var elemOnlyArmDepth {.threadvar.}: int
   ## RFC-0016 HRV-79i. Open element stores; a write-back is recorded in
   ## `elemOnlyWrites` only under one.
+
+func capCellOf(w: WalkCtx; local: string): string
 
 type CaptureMode = enum
   cmReject    ## not provably one of the deterministic shapes
@@ -1448,14 +1469,25 @@ proc classifyCapture(before, after: SymVal; mark: int;
   ## shrinking `setLen` since `mark`), or a recorded write-back none of
   ## whose exits is longer than the seq it started from.
   if seqInPlaceOver(after, before):
-    return (if sameLenTerm(after, before): cmElems else: cmShrunk)
+    if sameLenTerm(after, before): return cmElems
+    # A shorter value over the entry's arrays is the entry buffer shrunk
+    # only when a `setLen`/`pop` on the captured name made it; otherwise it
+    # may be a copy (another buffer, no longer than the entry).
+    for r in shrinkRecs:
+      if seqInPlaceOver(after, r) and sameLenTerm(after, r) and
+         seqInPlaceOver(r, before): return cmShrunk
+    replacedLens = @[after.seqLen]   # [placeholder-audited]
+    return cmReplaced
   var i = min(hi, elemOnlyWrites.len) - 1
   while i >= mark:
     let e = elemOnlyWrites[i]
     if seqInPlaceOver(after, e.res):
       let m = classifyCapture(before, e.base, mark, i)
-      if m in {cmElems, cmShrunk}:
-        if e.replaced: return cmReplaced
+      if m != cmReject:
+        if e.replaced:
+          replacedLens = e.lens
+          return cmReplaced
+        if m == cmReplaced: return cmReplaced
         return (if sameLenTerm(after, before): cmElems else: cmShrunk)
     dec i
   cmReject
@@ -1585,7 +1617,10 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
       # receiver already declined above) guarantees `recvSV.seqElemTy` is
       # one of `storeSeqElem`'s own covered kinds.
       let valProto = seqElemLitProto(recvSV.seqElemTy)
-      if elemOnlyArmDepth == 0: elemOnlyWrites.setLen(0)   # RFC-0016 HRV-79i
+      if elemOnlyArmDepth == 0:
+        elemOnlyWrites.setLen(0)   # RFC-0016 HRV-79i
+        shrinkRecs.setLen(0)
+        capAssigned = false
       let wMark = elemOnlyWrites.len
       inc elemOnlyArmDepth
       let (valSV, valP) = lowerInExpr(cp, stmt.iaVal, w, valProto)
@@ -1617,6 +1652,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           # its length the write is outside it, so that index declines.
           # Growth (capacity decides, c and cpp disagree) is not provable
           # and declines.
+          replacedLens.setLen(0)
           let m = classifyCapture(recvSV, vp0.env[cell], wMark)
           let scalarElem = recvSV.seqElemTy.kind in {itInt, itBool}
           if m == cmReject or (m == cmShrunk and not scalarElem):
@@ -1640,8 +1676,12 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
         # length writes outside it (native memory outside the seq), which
         # is not modelled.
         var extraPc: seq[Z3Bool]
-        if replaced:
-          let inNew = toZ3Int(idxSV) < recvNow.seqLen   # [placeholder-audited]
+        let inNew = toZ3Int(idxSV) < recvNow.seqLen   # [placeholder-audited]
+        var fitsEveryExit = replacedLens.len > 0
+        for l in replacedLens:
+          if foldedBoolValue(toZ3Int(idxSV) < l) != Z3_L_TRUE:
+            fitsEveryExit = false
+        if replaced and not fitsEveryExit:
           let dPast = w.degrade(ceCaptureByRefUnmodelled,
             "an element store `" & displayName(stmt.iaRecvName) & "[i] = v` " &
             "whose value applies a closure that replaced the captured seq " &
@@ -1790,6 +1830,9 @@ proc walkSeqPopArm(stmt: IRStmt, paths: seq[Path],
     # RFC-0005 S8bc: every data array of a tree element, unchanged.
     newEnv[stmt.spRecvName] = mkSeqSV(newLenZi, seqArrs(recvSV), # [placeholder-audited]
       recvSV.seqElemTy)
+    if elemOnlyArmDepth > 0 and not capAssigned and
+       capCellOf(w, stmt.spRecvName).len > 0:
+      shrinkRecs.add newEnv[stmt.spRecvName]   # RFC-0016 HRV-79j
     newEnv[stmt.spRetName] = reboxSeqCell(stmt.spElemTy, popped)   # RFC-0005 S8ba
     let unwritten = uninitReadCond(recvSV, newLenZi)
     if unwritten.isSome:
@@ -2039,8 +2082,11 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
       # bound by a closure's write-back (`retBindEq`, the whole array) made
       # a later element read a non-terminating query.
       if foldedBoolValue(newLen <= oldLen) == Z3_L_TRUE:
-        env2[stmt.slRetName] = mkSeqSV(newLen, seqArrs(baseSV),
-                                       baseSV.seqElemTy)
+        let shrunk = mkSeqSV(newLen, seqArrs(baseSV), baseSV.seqElemTy)
+        env2[stmt.slRetName] = shrunk
+        if elemOnlyArmDepth > 0:
+          pendingShrink.setLen(0)
+          pendingShrink.add shrunk
         survivors.add forkPath(p, p.pc, env2)
         continue
       # A grown slot is a `newSeq` element (batch 6: one zeroing with
@@ -4190,6 +4236,9 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     of wmExplore: discard
     of wmFollowConcrete: discard
     var out2: seq[Path]
+    var pend = pendingShrink
+    pendingShrink.setLen(0)
+    var pendTaken = false
     for p in paths:
       ## CR-9 Stage 2: encapsulate seed→reset→lower→drain via wrapper.
       ## drainParseIntRaises is a FORK — NOT inside the wrapper; called on pb.
@@ -4203,6 +4252,22 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         var newEnv = cp0.env
         newEnv[stmt.aname] = av
         out2.add forkPath(cp0, cp0.pc, newEnv)
+        # RFC-0016 HRV-79j: under an element store's value, the write-back of
+        # a `setLen` shrink to a CAPTURED name is that buffer shrunk; any
+        # other assignment to a captured name may leave another buffer.
+        if elemOnlyArmDepth > 0 and capCellOf(w, stmt.aname).len > 0:
+          if pend.len == 1 and not capAssigned and sameSymVal(av, pend[0]):
+            pendTaken = true
+          elif not capAssigned and stmt.avalue.kind == iekSeqDel and
+               stmt.avalue.delSeq.kind == iekVar and
+               stmt.avalue.delSeq.vname == stmt.aname:
+            # `s.delete(i)` / `s.del(i)`: `s = del(s, i)`, in place.
+            pend = @[av]
+            pendTaken = true
+          else:
+            capAssigned = true
+            shrinkRecs.setLen(0)
+    if pendTaken and not capAssigned: shrinkRecs.add pend[0]
     exact(out2)
   of isWhile:
     case w.mode
@@ -7818,9 +7883,12 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if elemOnlyArmDepth > 0 and wv.kind == svSeq and byRefEntry.hasKey(nm):
         var recordable = exits.len > 0
         var anyReplaced = false
+        var exitLens: seq[Z3Int]
         let entrySV = byRefEntry[nm]
         for (_, ev) in exits:
           let m = classifyCapture(entrySV, ev, 0)
+          if ev.kind == svSeq and not ev.isUnsupportedFieldPlaceholder:   # [placeholder-audited]
+            exitLens.add ev.seqLen   # [placeholder-audited]
           if m == cmReject:
             if ev.kind == svSeq and entrySV.kind == svSeq and
                not ev.isUnsupportedFieldPlaceholder and   # [placeholder-audited]
@@ -7833,7 +7901,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
           elif m == cmReplaced:
             anyReplaced = true
         if recordable:
-          elemOnlyWrites.add (res: wv, base: entrySV, replaced: anyReplaced)
+          elemOnlyWrites.add (res: wv, base: entrySV, replaced: anyReplaced,
+                              lens: exitLens)
       for (pc, ev) in exits:
         let eq = retBindEq(wv, ev)
         var ax = eq

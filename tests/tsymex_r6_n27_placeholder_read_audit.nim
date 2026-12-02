@@ -176,7 +176,7 @@ const
   ## `isUnsupportedFieldPlaceholder` of both values, or reads the length
   ## of a write-back value the closure itself built (never a placeholder);
   ## category (a).
-  markerPins = [("runtime.nim", 41), ("runtime_strings.nim", 4),
+  markerPins = [("runtime.nim", 46), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
                 ("symval.nim", 2), ("lower_expr.nim", 56),
                 ("walk_solve.nim", 24), ("walk_ctx.nim", 1),
@@ -434,7 +434,17 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## RFC-0016 INT-80: `iekSeqConcat` (runtime.nim 115 -> 120): 153 + 5 = 158.
     ## RFC-0016 HRV-09: `lowerHofSymbolic`/`lowerHofCall` (runtime.nim 32 ->
     ## 35, `markerPins`): 158 + 3 = 161.
-    check pinnedTotal == 167
+    ## RFC-0016 HRV-79j (runtime.nim 41 -> 46): the element-store capture
+    ## classifier reads `seqLen`, each read behind the placeholder guard of
+    ## the same proc or its caller: `sameLenTerm` and the length fold in
+    ## `seqInPlaceOver` (both after its two guards), `replacedLens` in
+    ## `classifyCapture` (after `seqInPlaceOver` held, so neither value is a
+    ## placeholder), the `inNew` bound in `walkIndexAssignArm` (the value was
+    ## so classified), and `applyClosureGround`'s exit-length records (three
+    ## lines, each under an explicit `not isUnsupportedFieldPlaceholder` on
+    ## the same condition). The old `elementsOnlyWritten` key and
+    ## `seqIsStoresOver` marker lines are gone (-4, +9). 167 + 5 = 172.
+    check pinnedTotal == 172
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

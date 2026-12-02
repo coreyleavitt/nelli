@@ -117,24 +117,8 @@ proc d1(a: int) =       # g appends (a realloc: c keeps the store, cpp loses it)
   let h = proc (k: proc (): int): int = k()
   s[0] = h(g)
   if s[0] == 5: symexTarget("hit")
-proc d2(a: int) =       # g shrinks: the slot is stored beyond len
-  if a > 100 or a < -100: return
-  var s = @[a, 0, 1]
-  let g = proc (): int = (s.setLen(1); 5)
-  s[1] = g()
-  if s.len == 1: symexTarget("hit")
-proc d3(a: int) =       # g replaces the seq
-  if a > 100 or a < -100: return
-  var s = @[a, 0, 1]
-  let g = proc (): int = (s = @[7, 8, 9]; 5)
-  s[0] = g()
-  if s[0] == 5: symexTarget("hit")
-proc d4(a: int) =       # g pops
-  if a > 100 or a < -100: return
-  var s = @[a, 0, 1]
-  let g = proc (): int = (discard s.pop(); 5)
-  s[0] = g()
-  if s.len == 2: symexTarget("hit")
+# d2 (shrink), d3 (replace) and d4 (pop) are exact since HRV-79j; see
+# tsymex_0016_hrv79j_elemshrink.
 
 let declKey = cellKey(faGeneric, "hrv79i")
 
@@ -157,16 +141,7 @@ suite "HRV-79i: an element store beside a closure's element write":
   test "the closure reads what the frame wrote":
     sat(e5); unsat(e5d)
 
-suite "HRV-79i: a closure that changes the length or replaces the seq":
+suite "HRV-79i: a closure that grows the seq":
   test "appends":
     pinDecline(d1, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
-  test "shrinks":
-    pinDecline(d2, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
-  test "replaces it":
-    pinDecline(d3, declKey, ceCaptureByRefUnmodelled,
-               needle = "changed the length of the captured seq")
-  test "pops":
-    pinDecline(d4, declKey, ceCaptureByRefUnmodelled,
                needle = "changed the length of the captured seq")

@@ -1851,7 +1851,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 static audit gates A (665->666, renumbered from 693 at landing): a `func` callee of a read-only `var char`/`ptr char` analysis and an iterator body in the value-tag reachability walk are no longer skipped (routine-kind gates routed through `namesRoutineDef`/`userRoutineDefKinds`); key bytes change for those programs.
     ## RFC-0016 HRV-86b (666->667, renumbered from 687 at landing): a bool step, a range-over-char succ / pred, an unsigned-range inc / dec and a literal ranged store are exact; key bytes change for those shapes.
     ## RFC-0016 W-19d (667->668, renumbered from 694 at landing): a program-wide assertions-off module makes a shared iterator instance's length assert unknown (decline, no key bytes).
-    check symexWalkerVersion == "668"
+    ## RFC-0016 HRV-79j (668->669, renumbered from 695 at landing): an element store beside a closure that shrinks or replaces the captured seq is exact (shrink in place, replacement no longer than the entry); growth declines by name; no key bytes change.
+    check symexWalkerVersion == "669"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

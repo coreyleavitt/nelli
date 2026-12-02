@@ -87,11 +87,12 @@ suite "symex round-4 Slice A — bound string slices lower as substrings":
     let p = ws.find(':')
     check p >= 4 and ws[0 ..< p].endsWith(".md5")
 
-  test "free-int-param bound declines classified (the bv2int non-termination shape)":
+  test "free-int-param bound is exact (RFC-0016 W-36h: was the classified bv2int decline)":
+    # the bit-vector bound is its signed Int view (`isIntBridgeableBound`,
+    # with S8bu's inverse facts); the query decides, and the verdict is
+    # judged against the native run
     let r = pinFind(bvBoundDeclined, tLabel("bv-bound"))
-    check r.status == sxUnknown
-    check r.errors.named(seUnsupportedStringOp)
-    check r.errors.len > 0
+    check r.status == sxSat
 
 suite "symex round-4 Slice A — walker version pin":
 

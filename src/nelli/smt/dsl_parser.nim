@@ -25843,7 +25843,7 @@ proc rbStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt =
   ## distinct IR, the same yield numbers), and the yield itself clears
   ## `resuming`. A yield reached otherwise hands its value out, records its
   ## number and the locals, and leaves the expansion.
-  let h = ctx.yieldHandlers[^1]   # a copy (VM let-aliasing, S8ab)
+  var h = ctx.yieldHandlers[^1]   # a copy: a VM `let` of this location aliases it (S8ab)
   var rp = h.replay
   let resuming = mkVar(rp.resuming)
   case n.kind

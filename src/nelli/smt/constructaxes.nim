@@ -134,6 +134,11 @@ func constructRows(): seq[ConstructKey] =
     "a `for` bound read through an address the body may move (a seq it may " &
     "resize, an index it writes beside the container) is not modelled " &
     "(CR3 H4)")
+  result.add declines(some(feUnsupportedOp), ["for/table/lenChangedAssertOff"],
+    "a Table iterator whose instance has its length `assert` compiled out, " &
+    "over a table whose length changed: Nim walks on over the table's slots, " &
+    "whose order is the keys' hashes and the capacity, which are not " &
+    "modelled (RFC-0016 W-19f)")
   result.add decided(
     ["for/counter/unsigned", "for/counter/narrowSigned"],
     "a loop counter of `..`, `..<`, `countup` or `countdown` is held in its " &

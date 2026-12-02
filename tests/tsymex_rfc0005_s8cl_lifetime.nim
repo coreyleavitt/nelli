@@ -101,11 +101,14 @@ proc sutNewFinalizer(k: int) =
   if b.v == 3: symexTarget("nf")
   if b == nil: symexTarget("nf_dead")
 
+type FinalizedObs = ref object
+  v: int
+  ## a distinct type: `new(p, f)` binds `=destroy` to the type, once.
 var finRuns = 0
-proc finObserved(x: Finalized) {.nimcall.} = inc finRuns
+proc finObserved(x: FinalizedObs) {.nimcall.} = inc finRuns
 proc sutNewFinalizerObserved(k: int) =
   ## A finalizer that writes a global may be observed: declined by name.
-  var b: Finalized
+  var b: FinalizedObs
   new(b, finObserved)
   b.v = k
   if b.v == 3: symexTarget("nfo")

@@ -19856,20 +19856,18 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           # result read back as the signed base, then re-boxed. W-27 declined
           # it (`feUnsupportedOp`).
           let uw = unsignedBorrowWidth(n)
-          if uw > 0:
-            let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)  ## A2a chokepoint (borrow intercept); RFC-0005 S8ax order
-            let bw = mkBorrowOp(unsignedOpBinop(n[0].strVal), l, r,
-                                bi.returnsDistinct, bi.distinctTy, uw)
-            if bw.borrowOp in {bDiv, bMod}: bw.borrowSite = srcSite(n)
-            return bw
           # RFC-0016 W-27: a borrow of an operator `binopForInfix` does not
           # map declines at the site, as the unborrowed one does.
-          if not infixOpModelled(n[0].strVal):
+          if uw == 0 and not infixOpModelled(n[0].strVal):
             return declineUnmodelledOp(n, "infix", preamble, ctx)
-          let bop = binopForInfix(n[0].strVal)
+          let bop = if uw > 0: unsignedOpBinop(n[0].strVal)
+                    else: binopForInfix(n[0].strVal)
           let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)  ## A2a chokepoint (borrow intercept); RFC-0005 S8ax order
-          let bw = mkBorrowOp(bop, l, r, bi.returnsDistinct, bi.distinctTy)
-          if bop in {bAdd, bSub, bMul, bDiv, bMod}: bw.borrowSite = srcSite(n)
+          let bw = mkBorrowOp(bop, l, r, bi.returnsDistinct, bi.distinctTy, uw)
+          # A signed operator's overflow and division sites; an unsigned one
+          # wraps, so only its division by zero is a site.
+          let sited = if uw > 0: {bDiv, bMod} else: {bAdd, bSub, bMul, bDiv, bMod}
+          if bop in sited: bw.borrowSite = srcSite(n)
           return bw
     # Phase 15 R5 (Cluster R). A `nil` ref/ptr comparison `p == nil` / `nil == p`
     # (`==`/`!=`). One operand is an `nnkNilLit`; the OTHER is the ref/ptr whose

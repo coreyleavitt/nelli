@@ -368,6 +368,8 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
                        ## elements reference vars.
     for c in e.vlArmFields: collectVarRefsImpl(c, into, closure)
     for c in e.vlPlainFields: collectVarRefsImpl(c, into, closure)
+    if e.vlDiscExpr != nil:   ## RFC-0016 HRV-07e: a symbolic discriminator
+      collectVarRefsImpl(e.vlDiscExpr, into, closure)
   of iekMultiVariantLit: ## RFC-0005 S8p: every axis's active-arm fields
                        ## and the plain fields reference vars.
     for fs in e.mvlAxisFields:

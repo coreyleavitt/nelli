@@ -1068,6 +1068,14 @@ type
                                    ## field, so Nim zeroes the object before
                                    ## it writes the named ones; else its
                                    ## unwritten bytes are indeterminate
+      vlDiscExpr*:    IRExpr      ## RFC-0016 HRV-07e: a SYMBOLIC
+                                   ## discriminator (nil: `vlTagOrd` is it).
+                                   ## Its value is one of `vlTagSet`, every
+                                   ## tag of which selects the one branch
+                                   ## `vlArmFields` fills (an enclosing
+                                   ## `case` proved it); `vlTagOrd` is a
+                                   ## member, naming the branch.
+      vlTagSet*:      seq[int]    ## RFC-0016 HRV-07e: with `vlDiscExpr`
     of iekMultiVariantLit:
       mvlTy*:         IRType      ## the full itMultiVariant IRType
       mvlAxisTags*:   seq[int]    ## per axis (`mvlTy.mvAxes` order): the
@@ -3071,7 +3079,8 @@ proc mkTupleLit*(elems: seq[IRExpr], tupleTy: IRType): IRExpr =
 proc mkVariantLit*(ty: IRType, tagOrd: int, tagName: string,
                     armFields: seq[IRExpr],
                     plainFields: seq[IRExpr],
-                    zeroFilled = false): IRExpr =
+                    zeroFilled = false; discExpr: IRExpr = nil;
+                    tagSet: seq[int] = @[]): IRExpr =
   ## Round-6 A1 (ADR-0029). `ty` must be the full `itVariant` IRType (as
   ## returned by `classifyType` on the object-constructor node). `tagOrd`
   ## is the literal discriminant's ordinal — the caller has already matched
@@ -3087,7 +3096,8 @@ proc mkVariantLit*(ty: IRType, tagOrd: int, tagName: string,
     $ty.vPlainFieldNames.len & " plain fields, got " & $plainFields.len
   IRExpr(kind: iekVariantLit, vlVariantTy: ty, vlTagOrd: tagOrd,
          vlTagName: tagName, vlArmFields: armFields,
-         vlPlainFields: plainFields, vlZeroFilled: zeroFilled)
+         vlPlainFields: plainFields, vlZeroFilled: zeroFilled,
+         vlDiscExpr: discExpr, vlTagSet: tagSet)
 
 proc mkMultiVariantLit*(ty: IRType, axisTags: seq[int],
                         axisFields: seq[seq[IRExpr]],
@@ -5721,6 +5731,8 @@ proc render*(e: IRExpr): string =
     "(" & inner & ")"
   of iekVariantLit:
     var inner = "@" & e.vlTagName
+    if e.vlDiscExpr != nil:   # RFC-0016 HRV-07e
+      inner.add "?" & render(e.vlDiscExpr) & "{" & e.vlTagSet.join(",") & "}"
     for c in e.vlArmFields:
       inner.add "," & render(c)
     for c in e.vlPlainFields:

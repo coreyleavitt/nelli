@@ -192,9 +192,13 @@ proc c4d(i, n: int) =
   except IndexDefect:
     if i == 1: symexTarget("hit")
 proc d1(i, n: int) =
-  ## an inline lambda element stays declined
+  ## an inline lambda element (exact since HRV-07e)
   let fs = [proc (x: int): int = x + n, f1]
   if i >= 0 and i < 2 and fs[i](1) == 2: symexTarget("hit")
+proc d1d(i, n: int) =
+  if n < -100 or n > 100: return
+  let fs = [proc (x: int): int = x + n, f1]
+  if i == 0 and fs[i](1) == 2 and n != 1: symexTarget("hit")
 proc d2(i, n: int) =
   ## the array named inside a closure stays declined
   let c = n
@@ -330,8 +334,8 @@ suite "HRV-07d: a call through an array holding a closure":
   test "an index outside the array raises IndexDefect":
     sat(c4); unsat(c4d)
 
-  test "an inline lambda, and an array named in a closure, stay declined":
-    pinDecline(d1, declKey, feUnsupportedOp)
+  test "an inline lambda is exact (HRV-07e); an array named in a closure stays declined":
+    sat(d1); unsat(d1d)
     pinDecline(d2, declKey, seUnsupportedCompoundSortLeaf)
 
 suite "HRV-07d: the bounds on distinct routines":

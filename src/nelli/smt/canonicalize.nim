@@ -2618,7 +2618,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-79k (676->677, renumbered from 701 at landing): an element store `s[i] = g()` beside a closure that calls `delete` (the order-keeping removal) on the captured seq is exact: the shifted arrays are recorded (`shiftRecs`) against the value they shifted and classified as the entry buffer shrunk, so the store at an index at or past the new length lands in the retained buffer instead of declining `past the new length` (`ceCaptureByRefUnmodelled`). Verdicts change: those shapes, `sxUnknown` -> exact.
 ## - RFC-0016 HRV-81g (677->678, renumbered from 703 at landing): `toHashSet` of an array literal, an array of at most 64 elements or a seq is the fold of `incl` over its elements (`parseToHashSet`); a `HashSet` of a `distinct` borrowing `==`/`hash` from an enum, range, tuple or distinct base is backed when the probe also finds the base's own `==`/`hash` to be the stdlib's. Verdicts change: those shapes, declined, are decided. Key bytes do not change.
 ## - RFC-0016 HRV-79l (678->679, renumbered from 704 at landing; `shiftRecs` of HRV-79k joins the reset): the element-store capture records (`replacedLens`, `elemOnlyWrites`, `shrinkRecs`, `pendingShrink`, `capAssigned`, `elemOnlyArmDepth`) are reset at the start of every run (`resetElemStoreState`), not only at thread exit. A run that declined an element store through `classifyCapture`'s `cmReplaced` left a `Z3Int` of its own context in `replacedLens`, and the next run in the process died inside Z3 (SIGSEGV, no verdict); it returns the same decline now. Verdicts change: a process death is a named `sxUnknown` (`ceCaptureByRefUnmodelled`). No key bytes change.
-const symexWalkerVersion* = "679"
+## - RFC-0016 HRV-07e (679->710, placeholder): a call through an array of routines one element of which is an inline lambda is dispatched (`procArrayLambdaElem`: the arm calls the lambda as written, under `procArrayClosureElem`'s frame conditions); a single-case constructor with a symbolic discriminator naming an arm field, under a `case` narrowing it to more tags than `maxVariantConstructorForks`, is one `iekVariantLit` over the symbolic discriminator (`vlDiscExpr`, `vlTagSet`: every tag's slots the one field values, the c byte image laid per tag) instead of a decline. Verdicts change: each was `sxUnknown` (`feUnsupportedOp`, `feUnsupportedExprKind`) and is exact. Key bytes change for a variant literal with a symbolic discriminator (`;?<disc>{<tags>}`).
+const symexWalkerVersion* = "710"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8634,8 +8635,13 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
     for x in e.vlArmFields: armParts.add canonicalize(x, env)
     var plainParts: seq[string]
     for x in e.vlPlainFields: plainParts.add canonicalize(x, env)
-    "Ex<VL:" & canonicalize(e.vlVariantTy) & ";" & $e.vlTagOrd & ";[" &
-      armParts.join(",") & "];[" & plainParts.join(",") & "]" &
+    # RFC-0016 HRV-07e: a symbolic discriminator and its tag set
+    let symDisc =
+      if e.vlDiscExpr == nil: ""
+      else: ";?" & canonicalize(e.vlDiscExpr, env) & "{" &
+            e.vlTagSet.join(",") & "}"
+    "Ex<VL:" & canonicalize(e.vlVariantTy) & ";" & $e.vlTagOrd & symDisc &
+      ";[" & armParts.join(",") & "];[" & plainParts.join(",") & "]" &
       (if e.vlZeroFilled: "Z" else: "") & ">"
   of iekMultiVariantLit:
     # RFC-0005 S8p. Distinct `MVL:` prefix; every axis's tag is in the key.

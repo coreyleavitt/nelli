@@ -975,6 +975,13 @@ var intOfBV* {.threadvar.}: Table[uint, tuple[zi: Z3Int, bv: SymVal]]
   ## Int-sorted (`intHeapCell`), so a bit-vector `int` stored and read back
   ## crosses the boundary twice. Cleared by `resetSymexRunState`.
 
+proc recordIntOfBV(zi: Z3Int; bv: SymVal) =
+  ## Record `zi` as the conversion of the bit-vector `bv`. The one writer of
+  ## `intOfBV`: the key is the address of `zi`'s term and the entry holds
+  ## `zi`, so the address is not reused while the entry is listed.
+  intOfBV[cast[uint](cast[pointer](zi.raw))] = (zi: zi, bv: bv)
+
+
 proc bitSetSV*(raw: Z3AnyAst; elemTy: IRType): SymVal =
   SymVal(kind: svBitSet, bsRaw: raw, bsElemTy: elemTy)
 
@@ -1003,7 +1010,7 @@ proc toSvIntPreserving*(sv: SymVal): SymVal =
     sv
   else:
     let zi = toZ3Int(sv)
-    intOfBV[cast[uint](cast[pointer](zi.raw))] = (zi: zi, bv: sv)   # RFC-0005 S8ax
+    recordIntOfBV(zi, sv)   # RFC-0005 S8ax
     SymVal(kind: svInt, zi: zi,
            ziWidth: bvKindWidth(sv.kind), ziSigned: sv.signed)
 
@@ -3273,7 +3280,7 @@ proc freeCellBits*(sv: SymVal; width: int): Option[SymVal] =
      Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, arr)) != 0:
     return none(SymVal)
   let b = liftBV(mkBitVecVar[64](ctx, "__cellbits!" & $astId(ctx, t)), true)
-  intOfBV[cast[uint](cast[pointer](t))] = (zi: sv.zi, bv: b)
+  recordIntOfBV(sv.zi, b)
   globalEntryFacts.add(sv.zi == bvToZ3Int(b))
   some(b)
 
@@ -3310,7 +3317,7 @@ proc computedIntBits*(sv: SymVal; width: int; signed: bool): Option[SymVal] =
           of 16: liftBV(mkBitVecVar[16](ctx, name), true)
           of 32: liftBV(mkBitVecVar[32](ctx, name), true)
           else: liftBV(mkBitVecVar[64](ctx, name), true)
-  intOfBV[cast[uint](cast[pointer](sv.zi.raw))] = (zi: sv.zi, bv: b)
+  recordIntOfBV(sv.zi, b)
   let lo = if width == 64: low(int64) else: -(1'i64 shl (width - 1))
   let hi = if width == 64: high(int64) else: (1'i64 shl (width - 1)) - 1
   let inRange = (sv.zi >= mkZ3IntLit(lo)) and (sv.zi <= mkZ3IntLit(hi))

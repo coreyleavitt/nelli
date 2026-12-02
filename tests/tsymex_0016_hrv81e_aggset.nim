@@ -263,10 +263,9 @@ suite "HRV-81e: HashSet of a tuple or object":
       # verdict of the call above was the stdlib's
       proc `==`(a, b: (int8, int16)): bool = a[0] == b[0]
       pinDecline(sc1, declKey, seUnsupportedSetCharInterop)
-  test "declined by name: a seq element (HRV-81g); distinct and nested are backed by HRV-81f":
+  test "declined by name: a seq element (HRV-81h); distinct and nested are backed by HRV-81f":
     pinDecline(sq, declKey, seUnsupportedSetCharInterop)
-  test "declined by name, as for a scalar set (HRV-81f): toHashSet, ==, iteration":
-    pinDecline(t1, declKey, feUnadmitted); pinDecline(t1d, declKey, feUnadmitted)
-    pinDecline(si1, declKey, feUnadmitted)
-    pinDecline(q1, declKey, feUnsupportedOp); pinDecline(sq1, declKey, feUnsupportedOp)
+  test "toHashSet and `==` are exact since HRV-81g; iteration stays declined":
+    sat(t1); unsat(t1d); sat(si1)
+    sat(q1); sat(sq1)
     pinDecline(it1, declKey, feUnsupportedStmtKind); pinDecline(sit1, declKey, feUnsupportedStmtKind)

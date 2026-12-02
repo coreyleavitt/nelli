@@ -170,6 +170,90 @@ proc ub1(x: int) =
   s.incl DE2(c2a); s.incl DE2(c2b)
   if s.len == 1: symexTarget("hit")
 
+
+# ---- set `==` ---------------------------------------------------------------
+proc eq1(x: int) =
+  var a, b: HashSet[int]
+  a.incl 1; b.incl x
+  if a == b: symexTarget("hit")
+proc eq1d(x: int) =
+  var a, b: HashSet[int]
+  a.incl 1; b.incl x
+  if a == b and x != 1: symexTarget("hit")
+proc eq2(x: int) =
+  var a, b: HashSet[(int, int)]
+  a.incl((1, 2)); a.incl((3, 4))
+  b.incl((3, 4)); b.incl((x, 2))
+  if a == b and x > 0: symexTarget("hit")
+proc eq2d(x: int) =
+  var a, b: HashSet[(int, int)]
+  a.incl((1, 2)); a.incl((3, 4))
+  b.incl((3, 4)); b.incl((x, 2))
+  if a == b and x != 1: symexTarget("hit")
+proc eq3(x: int) =
+  var a, b: HashSet[int]
+  a.incl 1
+  b.incl 1; b.incl x
+  if a == b: symexTarget("hit")
+proc eq3d(x: int) =
+  var a, b: HashSet[int]
+  a.incl 1
+  b.incl 1; b.incl x
+  if a == b and x != 1: symexTarget("hit")
+proc ne1(x: int) =
+  var a, b: HashSet[int]
+  a.incl 1; b.incl x
+  if a != b: symexTarget("hit")
+proc ne1d(x: int) =
+  var a, b: HashSet[int]
+  a.incl 1; b.incl x
+  if a != b and x == 1: symexTarget("hit")
+proc eq4(x: int) =
+  let a = toHashSet([1, 2])
+  let b = toHashSet([2, x])
+  if a == b: symexTarget("hit")
+proc eq4d(x: int) =
+  let a = toHashSet([1, 2])
+  let b = toHashSet([2, x])
+  if a == b and x != 1: symexTarget("hit")
+proc eq5(s: HashSet[int]) =
+  var b: HashSet[int]
+  b.incl 1; b.incl 2
+  if s == b and 2 in s: symexTarget("hit")
+proc eq5d(s: HashSet[int]) =
+  var b: HashSet[int]
+  b.incl 1; b.incl 2
+  if s == b and 5 in s: symexTarget("hit")
+proc eq6(x: int) =
+  var a, b: HashSet[string]
+  a.incl "p"; b.incl (if x > 0: "p" else: "q")
+  if a == b: symexTarget("hit")
+proc eq6d(x: int) =
+  var a, b: HashSet[string]
+  a.incl "p"; b.incl (if x > 0: "p" else: "q")
+  if a == b and x <= 0: symexTarget("hit")
+proc eq7(x: int8) =
+  var a, b: HashSet[int8]
+  a.incl 1; b.incl x
+  if a == b and x == 1: symexTarget("hit")
+proc eq7d(x: int8) =
+  var a, b: HashSet[int8]
+  a.incl 1; b.incl x
+  if a == b and x != 1: symexTarget("hit")
+# a float element: a NaN member is never found, so `==` is not the array's
+proc eqf(x: float) =
+  var a, b: HashSet[float]
+  a.incl 1.0; b.incl x
+  if a == b: symexTarget("hit")
+
+# two free sets: the unnamed members are the extractor's to place
+proc fe1(a, b: HashSet[int]) =
+  if a == b and a.len == 2 and 5 in a and 6 notin a: symexTarget("hit")
+proc fe1d(a, b: HashSet[int]) =
+  if a == b and a.len == 2 and b.len == 3: symexTarget("hit")
+proc fe2(a, b: HashSet[int]) =
+  if a == b and a.len == 2 and 5 in a and 6 in a: symexTarget("hit")
+
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
@@ -204,3 +288,17 @@ suite "HRV-81g: toHashSet, distinct bases, set ==":
     sat(dl1); unsat(dl1d)
   test "a user `==` on the base is still declined by name":
     pinDecline(ub1, declKey, seUnsupportedSetCharInterop)
+  test "set `==` of local sets":
+    sat(eq1); unsat(eq1d); sat(eq2); unsat(eq2d); sat(eq3); unsat(eq3d)
+  test "set `!=`":
+    sat(ne1); unsat(ne1d)
+  test "set `==` over toHashSet and a free parameter":
+    sat(eq4); unsat(eq4d); sat(eq5); unsat(eq5d)
+  test "set `==` over a string and a narrow element":
+    sat(eq6); unsat(eq6d); sat(eq7); unsat(eq7d)
+  test "set `==` of a float element declines by name":
+    pinDecline(eqf, declKey, feUnsupportedOp)
+  test "set `==` of two free sets":
+    unsat(fe1d)
+    check pinFind(fe1, tLabel("hit")).status == sxSat
+    check pinFind(fe2, tLabel("hit")).status == sxSat

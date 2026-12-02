@@ -19538,6 +19538,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
        n[1].typeKind != ntyNone and n[2].typeKind != ntyNone and
        not inSystemComparisons(n) and
        seqAliasRisk(n[1].getTypeInst) and seqAliasRisk(n[2].getTypeInst) and
+       # RFC-0016 HRV-81g: `HashSet`'s `==` is `counter == counter and s <=
+       # t` (sets.nim), a probe of each member: no payload shortcut, so the
+       # risk `seqAliasRisk` reads through its `data` seq is not one
+       classifyType(n[1]).ty.kind != itSet and
        not (isFreshOperand(n[1]) or isFreshOperand(n[2])):
       preamble.add ctx.declineAtSite(feUnsupportedOp,
         siteMsg(n, "RFC-0016 PRC-STR-a2: `==` of `" & n[1].getTypeInst.repr &

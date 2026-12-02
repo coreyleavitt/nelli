@@ -3993,6 +3993,29 @@ proc seqEqZ3*(a, b: SymVal): Option[Z3Bool] =
       svLeafEq(seqElemAt(a, mkInt(i)), seqElemAt(b, mkInt(i))))
   some(acc)
 
+proc setEqZ3*(a, b: SymVal): Option[Z3Bool] =
+  ## RFC-0016 HRV-81g. `s == t` of two `HashSet`s (`sets.nim`: equal `len`,
+  ## and every member of `s` found in `t`). A member is held at one cell, so
+  ## with no NaN member (a NaN is never found, and each is its own entry)
+  ## the sets are equal exactly when their sizes are and their membership
+  ## arrays are (the size counts the members, so `s` inside `t` at equal
+  ## sizes is equality). Quantifier free: array extensionality. A float
+  ## element (a leaf of a record element too) declines, as does an element
+  ## type the model does not back: the caller keeps `eqBV`'s decline. A
+  ## free set's unnamed members are the extractor's to place, so an `sxUnsat`
+  ## is exact and a witness is replay-checked as any other.
+  if a.setElemTy == nil or b.setElemTy == nil or
+     a.setElemTy != b.setElemTy or not isBackedSetElemTy(a.setElemTy):
+    return none(Z3Bool)
+  if a.setElemTy.kind in {itFloat32, itFloat64}: return none(Z3Bool)
+  if isSetAggKind(a.setElemTy):
+    for l in setLeafTys(a.setElemTy):
+      if l.kind in {itFloat32, itFloat64}: return none(Z3Bool)
+  let ctx = a.setSize.ctx
+  some((a.setSize == b.setSize) and
+       wrap[Z3Bool](ctx, checkedEq(ctx, a.setMembersRaw.raw,
+                                   b.setMembersRaw.raw)))
+
 proc lowerCmp*(a, b: SymVal, op: IRBinop): SymVal =
   ## CR-9(c) Stage C. Centralised comparison dispatch: exact copy of the
   ## inner dispatch body (after closureEq/refEq short-circuits) shared by the
@@ -4033,6 +4056,13 @@ proc lowerCmp*(a, b: SymVal, op: IRBinop): SymVal =
     # RFC-0016 PRC-34: whole-seq `==` (`seqEqZ3`); a seq it has no exact
     # form for keeps `eqBV`'s / `neBV`'s decline.
     let eq = seqEqZ3(a, b)
+    if eq.isSome: ofBool(if op == bEq: eq.get else: not eq.get)
+    elif op == bEq: eqBV(a, b)
+    else: neBV(a, b)
+  elif a.kind == svSet and b.kind == svSet and op in {bEq, bNe}:
+    # RFC-0016 HRV-81g: whole-set `==` (`setEqZ3`); a set it has no exact
+    # form for keeps `eqBV`'s / `neBV`'s decline.
+    let eq = setEqZ3(a, b)
     if eq.isSome: ofBool(if op == bEq: eq.get else: not eq.get)
     elif op == bEq: eqBV(a, b)
     else: neBV(a, b)

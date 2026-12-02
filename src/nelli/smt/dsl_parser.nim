@@ -17784,19 +17784,51 @@ proc declineRbKind(n: NimNode): string =
   ## is pure, else declines by name).
   "a `yield` under a `" & $n.kind & "`"
 
+proc rbForRange(n: NimNode): string =
+  ## "" when the `for` statement `n` is a counting loop `rbStmt` resumes
+  ## into: `for i in a .. b` / `a ..< b` over an `int`, whose bound is a
+  ## literal or a name. Such a bound is read before every test (the inlined
+  ## `..` substitutes the symbol), so a rebound formal or a local the body
+  ## moves is read as native reads it; a computed bound is copied once, into
+  ## a cell this walk has no model of.
+  if n.len != 3 or n[0].kind != nnkSym or
+     n[0].typeKind notin {ntyInt, ntyInt64}:
+    return "a `for` that is not over one `int` loop variable"
+  let r = n[1]
+  if r.kind != nnkInfix or r.len != 3 or r[0].kind != nnkSym or
+     not isBuiltinNamed(r[0], ["..", "..<"]):
+    return "a `for` that is not `a .. b` or `a ..< b`"
+  var hi = r[2]
+  while hi.kind == nnkHiddenStdConv and hi.len >= 1: hi = hi[hi.len - 1]
+  if hi.kind notin {nnkIntLit .. nnkInt64Lit} and
+     not (hi.kind == nnkSym and symKind(hi) in {nskConst, nskLet, nskVar,
+                                                  nskParam, nskForVar}):
+    return "a `for` whose bound is computed (only a literal or a name is " &
+           "read before every test)"
+  ""
+
 proc rbShape(n: NimNode): string =
   ## "" when every `yield` of the body `n` sits under statement lists,
-  ## `while`s, `if`s and `block`s alone (the statements `rbStmt` resumes
-  ## into); else the kind that holds one.
+  ## `while`s, `if`s, `case`s, `block`s, counting `for`s (`rbForRange`) and
+  ## the body of a `try` alone (the statements `rbStmt` resumes into); else
+  ## the kind that holds one.
   if not rbHasYield(n): return ""   # nothing to resume into
   case n.kind
   of nnkYieldStmt: ""
   of nnkStmtList, nnkStmtListExpr, nnkBlockStmt, nnkWhileStmt, nnkIfStmt,
-     nnkElifBranch, nnkElse:
+     nnkElifBranch, nnkElse, nnkCaseStmt, nnkOfBranch:
     for c in n:
       let r = rbShape(c)
       if r.len > 0: return r
     ""
+  of nnkForStmt:
+    let r = rbForRange(n)
+    if r.len > 0: r else: rbShape(n[2])
+  of nnkTryStmt:
+    # a handler or a `finally` holding a `yield` has no resume point
+    for i in 1 ..< n.len:
+      if rbHasYield(n[i]): return declineRbKind(n[i])
+    rbShape(n[0])
   else:
     declineRbKind(n)
 
@@ -17805,6 +17837,13 @@ proc rbLocals(impl: NimNode; locals: var seq[IterLocal]): string =
   ## cell type; "" or why one cannot be a cell (no zero value).
   proc walk(n: NimNode; locals: var seq[IterLocal]): string =
     if n.kind in RoutineNodes: return ""
+    if n.kind == nnkForStmt and rbHasYield(n) and n[0].kind == nnkSym:
+      # the counter of a counting `for` a yield sits in: kept between calls
+      # (`rbForRange`: its loop variable is the counter)
+      let ty = classifyType(n[0]).ty
+      if ty == nil or zeroValueForType(ty) == nil:
+        return "its loop variable `" & macros.strVal(n[0]) & "` has no zero value"
+      locals.add IterLocal(sym: n[0], ty: ty)
     if n.kind in {nnkVarSection, nnkLetSection}:
       for d in n:
         if d.kind notin {nnkIdentDefs, nnkVarTuple}: continue
@@ -25824,6 +25863,70 @@ proc parseIterBodyStmt(n: NimNode,
     # parseStmt's default arm — sound degradation, never a false positive.)
     parseStmt(n, ctx)
 
+proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
+  ## Phase 15 E1. `try: body  (except [T,…]: h)*  [finally: f]`, the body
+  ## already parsed as `tBody` (RFC-0016 W-40g: a resumable iterator body's
+  ## `try` parses its own body, `rbStmt`). Typed-AST shape: TryStmt[ <body>,
+  ## ExceptBranch[<Type>* , <handlerBody>]*, [Finally[<finallyBody>]] ]. A
+  ## bare `except:` ExceptBranch has no leading Type nodes (typeIds empty =
+  ## catch-all).
+  var handlers: seq[ExceptHandler]
+  var finallyBody: IRStmt = nil
+  var unnamedHandler = false
+  for k in 1 ..< n.len:
+    let arm = n[k]
+    case arm.kind
+    of nnkExceptBranch:
+      var typeIds: seq[string]
+      for j in 0 ..< arm.len - 1:
+        # RFC-0016 W1-a: the handler id is the raise site's function, so
+        # `except T as e` matches (it was `repr`: "T as e"). `typeIdOf`
+        # records the handler type's chain (E4a). A handler type that
+        # cannot be named fails closed: the whole `try` is declined below.
+        let hid = typeIdOf(arm[j], ctx)
+        if hid.isNone: unnamedHandler = true
+        else: typeIds.add hid.get
+      # RFC-0016 HRV-21: `raise e` of this handler's own `as e` is the bare
+      # re-raise of what it caught (`handlerBinds`).
+      var bound: NimNode = nil
+      if arm.len == 2 and arm[0].kind == nnkInfix and arm[0].len == 3 and
+         arm[0][2].kind == nnkSym and
+         arm[0][2].symKind in {nskLet, nskVar} and
+         neverReassignedLocal(arm[0][2]):
+        bound = arm[0][2]
+      ctx.procScoped.handlerBinds.add bound
+      ctx.procScoped.handlerMsgOk.add(bound != nil and
+        excBodyMsgOnly(arm[arm.len - 1], bound, nil, nil))
+      var hbody = parseStmt(arm[arm.len - 1], ctx)
+      discard ctx.procScoped.handlerBinds.pop()
+      discard ctx.procScoped.handlerMsgOk.pop()
+      # RFC-0016 SND-18: a closure iterator is not on the stack while the
+      # for-body runs, so a for-body raise never reaches its `except`
+      # around a `yield`: with the flag up the handler re-raises instead.
+      if ctx.procScoped.abandonGuards.len > 0 and
+         ctx.procScoped.abandonGuards[^1].len > 0 and hasYieldShallow(n[0]):
+        hbody = mkBlock(@[mkIf(@[mkBranch(
+          mkVar(ctx.procScoped.abandonGuards[^1]), mkReraise())]), hbody])
+      handlers.add ExceptHandler(typeIds: typeIds, body: hbody)
+    of nnkFinally:
+      finallyBody = parseStmt(arm[0], ctx)
+      # RFC-0016 PRC-ITER-b: a closure iterator's `finally` runs unless the
+      # for-body abandoned the iterator (`abandonGuards`).
+      if ctx.procScoped.abandonGuards.len > 0 and
+         ctx.procScoped.abandonGuards[^1].len > 0:
+        finallyBody = mkIf(@[mkBranch(
+          mkUnop(uNot, mkVar(ctx.procScoped.abandonGuards[^1])),
+          finallyBody)])
+    else:
+      discard
+  if unnamedHandler:
+    # RFC-0016 W1-a: matching nothing would let a raise escape that Nim
+    # catches (fail open); decline the construct instead.
+    return ctx.declineMarker(eeUnknownExnType,
+      "an `except` type that cannot be named statically -- path degraded " &
+      "to sxUnknown")
+  mkTry(tBody, handlers, finallyBody)
+
 # ---- RFC-0016 W-40f: the resumable expansion ---------------------------------
 
 proc rbStateIn(state: string; lo, hi: int): IRExpr =
@@ -25857,6 +25960,11 @@ proc rbStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt =
     yp.add mkAssign(rp.state, mkIntLit(me))
     for i, l in rp.locals:
       yp.add mkAssign(l.cell, mkVar(rp.localNames[i]))
+    # RFC-0016 W-40g. A yield leaves the expansion, which is no end of the
+    # iterator: a `finally` the break passes through must not run (the flag
+    # `parseTryParts` guards it with; native runs it only at the body's end).
+    if h.abandonFlag.len > 0:
+      yp.add mkAssign(h.abandonFlag, mkBoolLit(true))
     yp.add breakVia(ctx, h.expansion)
     mkIf(@[mkBranch(resuming,
       mkIf(@[mkBranch(rbStateIn(rp.state, me, me),
@@ -25924,6 +26032,86 @@ proc rbStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt =
     let normal = if allPre.len > 0: mkBlock(allPre & @[normalIf])
                  else: normalIf
     mkIf(@[mkBranch(resuming, mkIf(resumeArms))], normal)
+  of nnkCaseStmt:
+    # The `if` chain of `case`, as `parseStmt` lowers it: a resumed path takes
+    # the arm that holds the yield without reading the selector (Nim's state
+    # machine jumps into the arm), the normal path reads it once.
+    var pre: seq[IRStmt]
+    let scrutinee = bindCaseScrutinee(n[0], parseExpr(n[0], pre, ctx), pre, ctx)
+    var arms: seq[CondArm]
+    var elseBody: IRStmt = nil
+    var resumeArms: seq[IRBranch]
+    for i in 1 ..< n.len:
+      let arm = n[i]
+      let bodyNode = arm[arm.len - 1]
+      let k0 = k
+      var tags: seq[int]
+      var cond: IRExpr = nil
+      var condPre: seq[IRStmt]
+      case arm.kind
+      of nnkOfBranch:
+        (cond, tags) = lowerOfBranchLabels(arm, scrutinee, pre, ctx)
+      of nnkElifBranch, nnkElifExpr:
+        cond = parseExpr(arm[0], condPre, ctx)
+      of nnkElse, nnkElseExpr: discard
+      else:
+        return ctx.declineMarker(feUnsupportedStmtKind,
+          "resumable iterator `" & h.name & "`: a `case` arm of kind " &
+          $arm.kind & " is a decline: no resume point")
+      let normal = withCaseNarrow(ctx, n[0], tags):
+        if rbHasYield(bodyNode): rbStmt(bodyNode, k, ctx)
+        else: parseStmt(bodyNode, ctx)
+      if cond == nil: elseBody = normal
+      else: arms.add (condPre, mkBranch(cond, normal))
+      if k > k0:
+        var k1 = k0
+        let resumed = withCaseNarrow(ctx, n[0], tags): rbStmt(bodyNode, k1, ctx)
+        resumeArms.add mkBranch(rbStateIn(rp.state, k0 + 1, k), resumed)
+    let normalIf =
+      if arms.len == 0: mkIf(newSeq[IRBranch](), elseBody)
+      else: lowerCondChain(arms, elseBody, pre)
+    let normal = if pre.len > 0: mkBlock(pre & @[normalIf]) else: normalIf
+    mkIf(@[mkBranch(resuming, mkIf(resumeArms))], normal)
+  of nnkForStmt:
+    # `for i in a .. b` (`rbForRange`): the loop variable is the counter and
+    # lives in a cell, the start is read once on the way in (not on a resume:
+    # the yield it resumes at is inside), the bound before every test, and
+    # the step after the body, which `continue` leaves by its block.
+    let why = rbForRange(n)
+    if why.len > 0:
+      return ctx.declineMarker(feUnsupportedStmtKind,
+        "resumable iterator `" & h.name & "`: " & why & " is a decline: no " &
+        "resume point")
+    let ivName = macros.strVal(n[0])
+    let inclusive = n[1][0].strVal == ".."
+    ctx.pushJumpTarget(isLoop = true, contViaBlock = true)
+    var pre: seq[IRStmt]
+    let loIR = parseExpr(n[1][1], pre, ctx)
+    var hiPre: seq[IRStmt]
+    let hiIR = parseExpr(n[1][2], hiPre, ctx)
+    let k0 = k
+    let body = rbStmt(n[2], k, ctx)
+    let jt = ctx.popJumpTarget()
+    let cond = mkBinop(if inclusive: bLe else: bLt, mkVar(ivName), hiIR)
+    let init = mkIf(@[mkBranch(mkUnop(uNot, resuming),
+      mkBlock(pre & @[mkAssign(ivName, loIR)]))])
+    let guard = mkIf(@[mkBranch(mkUnop(uNot, resuming),
+      mkBlock(hiPre & @[mkIf(@[mkBranch(mkUnop(uNot, cond), mkBreak())])]))])
+    let step = mkAssign(ivName, mkBinop(bAdd, mkVar(ivName), mkIntLit(1)))
+    let loop = mkWhile(mkBoolLit(true), mkBlock(@[guard,
+      wrapJumpBlock(jt.contLabel, body), step]))
+    mkBlock(@[init, mkIf(@[mkBranch(mkBinop(bOr, mkUnop(uNot, resuming),
+      rbStateIn(rp.state, k0 + 1, k)), loop)])])
+  of nnkTryStmt:
+    # The body is resumed into like any statement list; a path that is not
+    # resuming into it skips the `try` whole. The handlers and the `finally`
+    # are `parseStmt`'s (`parseTryParts`): the `finally` is guarded by the
+    # abandon flag a yield raises (above).
+    let k0 = k
+    let tBody = rbStmt(n[0], k, ctx)
+    mkIf(@[mkBranch(mkBinop(bOr, mkUnop(uNot, resuming),
+                            rbStateIn(rp.state, k0 + 1, k)),
+                    parseTryParts(n, tBody, ctx))])
   else:
     ctx.declineMarker(feUnsupportedStmtKind,
       "resumable iterator `" & h.name & "`: a `yield` under a `" & $n.kind &
@@ -32461,66 +32649,7 @@ proc parseStmtInner(n: NimNode,
         mkRaise(typeIdOf(oc, ctx).get(unknownExnTypeId), nil)
   of nnkTryStmt:
     # Phase 15 E1. `try: body  (except [T,…]: h)*  [finally: f]`.
-    # Typed-AST shape: TryStmt[ <body>, ExceptBranch[<Type>* , <handlerBody>]*,
-    #                  [Finally[<finallyBody>]] ]. A bare `except:` ExceptBranch
-    # has no leading Type nodes (typeIds empty = catch-all).
-    let tBody = parseStmt(n[0], ctx)
-    var handlers: seq[ExceptHandler]
-    var finallyBody: IRStmt = nil
-    var unnamedHandler = false
-    for k in 1 ..< n.len:
-      let arm = n[k]
-      case arm.kind
-      of nnkExceptBranch:
-        var typeIds: seq[string]
-        for j in 0 ..< arm.len - 1:
-          # RFC-0016 W1-a: the handler id is the raise site's function, so
-          # `except T as e` matches (it was `repr`: "T as e"). `typeIdOf`
-          # records the handler type's chain (E4a). A handler type that
-          # cannot be named fails closed: the whole `try` is declined below.
-          let hid = typeIdOf(arm[j], ctx)
-          if hid.isNone: unnamedHandler = true
-          else: typeIds.add hid.get
-        # RFC-0016 HRV-21: `raise e` of this handler's own `as e` is the bare
-        # re-raise of what it caught (`handlerBinds`).
-        var bound: NimNode = nil
-        if arm.len == 2 and arm[0].kind == nnkInfix and arm[0].len == 3 and
-           arm[0][2].kind == nnkSym and
-           arm[0][2].symKind in {nskLet, nskVar} and
-           neverReassignedLocal(arm[0][2]):
-          bound = arm[0][2]
-        ctx.procScoped.handlerBinds.add bound
-        ctx.procScoped.handlerMsgOk.add(bound != nil and
-          excBodyMsgOnly(arm[arm.len - 1], bound, nil, nil))
-        var hbody = parseStmt(arm[arm.len - 1], ctx)
-        discard ctx.procScoped.handlerBinds.pop()
-        discard ctx.procScoped.handlerMsgOk.pop()
-        # RFC-0016 SND-18: a closure iterator is not on the stack while the
-        # for-body runs, so a for-body raise never reaches its `except`
-        # around a `yield`: with the flag up the handler re-raises instead.
-        if ctx.procScoped.abandonGuards.len > 0 and
-           ctx.procScoped.abandonGuards[^1].len > 0 and hasYieldShallow(n[0]):
-          hbody = mkBlock(@[mkIf(@[mkBranch(
-            mkVar(ctx.procScoped.abandonGuards[^1]), mkReraise())]), hbody])
-        handlers.add ExceptHandler(typeIds: typeIds, body: hbody)
-      of nnkFinally:
-        finallyBody = parseStmt(arm[0], ctx)
-        # RFC-0016 PRC-ITER-b: a closure iterator's `finally` runs unless the
-        # for-body abandoned the iterator (`abandonGuards`).
-        if ctx.procScoped.abandonGuards.len > 0 and
-           ctx.procScoped.abandonGuards[^1].len > 0:
-          finallyBody = mkIf(@[mkBranch(
-            mkUnop(uNot, mkVar(ctx.procScoped.abandonGuards[^1])),
-            finallyBody)])
-      else:
-        discard
-    if unnamedHandler:
-      # RFC-0016 W1-a: matching nothing would let a raise escape that Nim
-      # catches (fail open); decline the construct instead.
-      return ctx.declineMarker(eeUnknownExnType,
-        "an `except` type that cannot be named statically -- path degraded " &
-        "to sxUnknown")
-    mkTry(tBody, handlers, finallyBody)
+    parseTryParts(n, parseStmt(n[0], ctx), ctx)
   of nnkInfix:
     # RFC-0005 S8c: a statement-position operator whose head resolved to a
     # USER routine (a user `+=`, a void user operator) is a routine call, not
@@ -35236,7 +35365,7 @@ proc routeType(run: var RouteRun; t: NimNode; storage: bool) =
   if t.kind in {nnkEnumTy, nnkRange}: return    # holds nothing
   if t.kind notin {nnkSym, nnkBracketExpr, nnkRefTy, nnkPtrTy, nnkTupleTy,
                    nnkTupleConstr, nnkObjectTy, nnkVarTy, nnkOutTy, nnkDistinctTy,
-                   nnkProcTy}:
+                   nnkProcTy, nnkIteratorTy}:
     unlisted(t.repr)
     return
   if routeUninstantiated(t): return
@@ -35309,7 +35438,19 @@ proc routeType(run: var RouteRun; t: NimNode; storage: bool) =
     if storage and isClosureProcTy(impl):
       addRoute(run, routeOpenAll, "the closure stored in `" & t.repr &
                "` may hold an environment whose hooks cannot be listed")
-  of nnkEnumTy, nnkRange, nnkIteratorTy:
+  of nnkIteratorTy:
+    # RFC-0016 W-40g. A closure iterator value holds an environment whose
+    # contents are the locals of the iterator it was made from. A value the
+    # code `fn` may run builds or names that iterator (a symbol `routeScan`
+    # reads as a callee, its body and every local's type routed with it, a
+    # nested iterator's among the text of its routine), so a value held in a
+    # local, a parameter or a field of one is routed by what that scan reads.
+    # A value reached through a global or a `ref` may have been stored by code
+    # no scan read, as a closure proc's is: opened.
+    if storage and isClosureProcTy(impl):
+      addRoute(run, routeOpenAll, "the closure iterator stored in `" & t.repr &
+               "` may hold an environment whose hooks cannot be listed")
+  of nnkEnumTy, nnkRange:
     discard
   else:
     unlisted(t.repr)

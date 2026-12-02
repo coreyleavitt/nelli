@@ -9,7 +9,7 @@
 ## out, `done`) and each call a replay of the iterator's expansion. An
 ## iterator passed to a proc and aliased are exact since W-40d (tsymex_0016_w40d_iterescape);
 ## stored in a field is exact since W-40e, called with other arguments since W-40f
-## (tsymex_0016_w40f_resumable); impure declines by name (W-40g). Every verdict is pinned
+## (tsymex_0016_w40f_resumable); impure and a `try` around a yield are exact since W-40g. Every verdict is pinned
 ## against the compiled run.
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
@@ -259,11 +259,25 @@ proc pLocalArg(k: int) =
   let c = cntN
   if c(j) == 0 and k == 0: symexTarget("hit")
 proc pImpure(k: int) =
+  ## the caller seeds the global: a read of its entry value taints the path
+  gHits = 100
   let c = dirty
-  if c() == 1 and k == 0: symexTarget("hit")
+  let a = c()
+  if a == 101 and gHits == 101 and k == 0: symexTarget("hit")
+proc pImpureNeg(k: int) =
+  gHits = 100
+  let c = dirty
+  let a = c()
+  if a == 102 and k == 0: symexTarget("hit")
+
 proc pFin(k: int) =
+  gHits = 100
   let c = withFin
   if c() == 1 and k == 0: symexTarget("hit")
+proc pFinNeg(k: int) =
+  gHits = 100
+  let c = withFin
+  if c() == 2 and k == 0: symexTarget("hit")
 proc pVar(k: int) =
   var c = cnt3
   if c() == 1 and k == 0: symexTarget("hit")
@@ -283,9 +297,13 @@ suite "W-40b: declined by name (W-40c; the pass and the alias are W-40d)":
     discard pinExact(pOtherArgs, cv, domain = small)
   test "called with a local (exact since W-40e)":
     discard pinExact(pLocalArg, cv, domain = small)
-  test "an iterator that writes a global (W-40f resumes it; the global read declines, W-40g)":
-    pinDecline(pImpure, cv, feGlobalRouteUnproved, needle = "gHits")
-  test "an iterator with a finally":
-    pinDecline(pFin, cv, feUnsupportedStmtKind, needle = "TryStmt")
+  test "an iterator that writes a global (exact since W-40g)":
+    discard pinExact(pImpure, cv, domain = small)
+  test "an iterator that writes a global, unreachable":
+    discard pinExact(pImpureNeg, cv, domain = small)
+  test "an iterator with a finally (exact since W-40g)":
+    discard pinExact(pFin, cv, domain = small)
+  test "an iterator with a finally, unreachable":
+    discard pinExact(pFinNeg, cv, domain = small)
   test "a var binding":
     pinDecline(pVar, cv, feUnsupportedStmtKind, needle = "can be reassigned")

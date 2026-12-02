@@ -4449,9 +4449,12 @@ proc procArrayUsedInNested(n, arr: NimNode; inNested: bool): bool =
   ## RFC-0016 HRV-07d. `arr` is named inside a routine, lambda or `do` block
   ## nested in `n`.
   if n.kind == nnkSym: return inNested and n == arr
-  let nest = inNested or n.kind in {nnkLambda, nnkDo, nnkProcDef, nnkFuncDef,
-                                    nnkMethodDef, nnkIteratorDef,
-                                    nnkConverterDef}
+  # N2/N3 audit: the named scan boundary, not an inline list. It differs from
+  # the former literal only on nnkDo (rewritten to nnkLambda before any typed
+  # AST exists, so never seen here) and nnkTemplateDef/nnkMacroDef (a nested
+  # template or macro definition now also counts as a nested scope: the
+  # conservative direction, a decline, and only if it names `arr`).
+  let nest = inNested or n.kind in nestedRoutineScanBoundary
   for c in n:
     if procArrayUsedInNested(c, arr, nest): return true
 
@@ -4468,12 +4471,14 @@ proc procArrayClosureElem(e, arr: NimNode): bool =
   let own = owner(arr)
   if own.kind != nnkSym or not namesRoutineDef(own): return false
   if owner(e) != own: return false
-  case symKind(e)
-  of nskLet:
+  # N2: a routine element is recognised by what `getImpl` resolves to
+  # (`resolveRoutineImpl`, proc or func), not by its symbol kind. Every other
+  # symbol kind (param, var, field, method, iterator, converter) resolves to
+  # nil there, which is the former `else: return false`.
+  if symKind(e) == nskLet:
     if e.typeKind != ntyProc: return false
-  of nskProc, nskFunc:
-    if not isNestedRoutine(e): return false
-  else: return false
+  elif resolveRoutineImpl(e) == nil or not isNestedRoutine(e):
+    return false
   let impl = own.getImpl
   if impl.kind notin RoutineNodes or impl.len < 7: return false
   not procArrayUsedInNested(impl[6], arr, false)

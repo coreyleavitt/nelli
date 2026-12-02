@@ -92,11 +92,26 @@ type Finalized = ref object
   v: int
 proc fin(x: Finalized) {.nimcall.} = discard
 proc sutNewFinalizer(k: int) =
-  ## The finalizer runs when the cell is collected: not modelled, so declined.
+  ## RFC-0016 PRC-19 (06a34259): `new(p, finalizer)` is `new(p)`'s cell when the
+  ## finalizer has nothing to observe, as `fin` here (it discards). Before
+  ## PRC-19 this declined as magic "NewFinalize"; the pin followed the model.
   var b: Finalized
   new(b, fin)
   b.v = k
   if b.v == 3: symexTarget("nf")
+  if b == nil: symexTarget("nf_dead")
+
+type FinalizedObs = ref object
+  v: int
+  ## a distinct type: `new(p, f)` binds `=destroy` to the type, once.
+var finRuns = 0
+proc finObserved(x: FinalizedObs) {.nimcall.} = inc finRuns
+proc sutNewFinalizerObserved(k: int) =
+  ## A finalizer that writes a global may be observed: declined by name.
+  var b: FinalizedObs
+  new(b, finObserved)
+  b.v = k
+  if b.v == 3: symexTarget("nfo")
 
 type ObjRef = ref object of RootObj
   v: int
@@ -163,7 +178,9 @@ suite "S8cl (1c): the audit of the lifetime magics":
     clean(sutNew, "nw_dead", sxUnsat)
     clean(sutNewExpr, "ne", sxSat)
     clean(sutNewExpr, "ne_dead", sxUnsat)
-    declines(sutNewFinalizer, "nf", "magic \"NewFinalize\""):
+    clean(sutNewFinalizer, "nf", sxSat)
+    clean(sutNewFinalizer, "nf_dead", sxUnsat)
+    declines(sutNewFinalizerObserved, "nfo", "new(p, finalizer)"):
       check r.status == sxUnknown
       check r.errors.named(feUnsupportedOp)
 

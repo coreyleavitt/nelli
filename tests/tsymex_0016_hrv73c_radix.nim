@@ -102,7 +102,7 @@ template declined(f: untyped; k: SymexErrorKind) =
   block:
     let r = pinFind(f, tLabel("hit"))
     check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == k)
+    check r.errors.named(k)
 
 suite "HRV-73c: toHex of a string, other-width radix lens, a pure pad":
   test "walker version floor":

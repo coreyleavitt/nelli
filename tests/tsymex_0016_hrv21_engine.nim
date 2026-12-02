@@ -144,7 +144,10 @@ suite "RFC-0016 HRV-21: raise of a var local":
       sxUnknown
 
   test "a var passed to a `var` parameter stays declined":
-    check symexFind(hvVarSwapped, tRaisedExn("ValueError")).status == sxUnknown
+    block:
+      let r = symexFind(hvVarSwapped, tRaisedExn("ValueError"))
+      check r.status == sxUnknown
+      check r.errors.named(eeUnknownExnType)
 
 suite "RFC-0016 HRV-21: raise of the handler's binding":
   test "the re-raise escapes with the dynamic type (sat)":

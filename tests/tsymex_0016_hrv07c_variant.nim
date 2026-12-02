@@ -229,7 +229,7 @@ template declines(f: untyped; k: SymexErrorKind) =
   block:
     let r = pinFind(f, tLabel("hit"))
     check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == k)
+    check r.errors.named(k)
 
 suite "HRV-07c: a variant constructor past the fork budget is one value":
   test "walker version floor":

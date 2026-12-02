@@ -325,6 +325,7 @@ suite "PRC-42c: what stays declined":
     let f = symexFind(g7, tLabel("hit"))
     checkpoint show(f.errors)
     check f.status == sxUnknown
+    check f.errors.named(feUnsupportedOp)
     check not f.trusted
 
   test "a parameter is decided since PRC-42f (its seq witness)":

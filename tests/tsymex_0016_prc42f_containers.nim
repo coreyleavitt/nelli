@@ -423,11 +423,13 @@ suite "PRC-42f: a char Deque's $":
     let f = symexFind(c2d, tLabel("hit"))
     checkpoint show(f.errors)
     check f.status == sxUnknown
+    check f.errors.named(feUnsupportedOp)
     check not f.trusted
   test "a char the text escapes declines":
     let f = symexFind(c3, tLabel("hit"))
     checkpoint show(f.errors)
     check f.status == sxUnknown
+    check f.errors.named(feUnsupportedOp)
     check not f.trusted
 
 suite "PRC-42f: a Deque parameter":
@@ -484,25 +486,35 @@ suite "PRC-42f: get of a var Option of a ref":
   test "stays declined (PRC-42g): `get`'s `isNone(self)` of a `var` formal":
     let f1 = symexFind(g1, tLabel("hit"))
     check f1.status == sxUnknown
+    check f1.errors.named(feUnsupportedOp)
     check not f1.trusted
     let f2 = symexFind(g2, tLabel("hit"))
     check f2.status == sxUnknown
+    check f2.errors.named(feUnsupportedOp)
     check not f2.trusted
 
 suite "PRC-42f: what stays declined":
   test "named, not decided":
-    for f in [symexFind(x1, tLabel("hit")), symexFind(x2, tLabel("hit")),
-              symexFind(x3, tLabel("hit")), symexFind(x4, tLabel("hit")),
-              symexFind(x5, tLabel("hit")), symexFind(x6, tLabel("hit")),
-              symexFind(x7, tLabel("hit"))]:
+    for (f, k) in [(symexFind(x1, tLabel("hit")), feTableIterOrder),
+                   (symexFind(x2, tLabel("hit")), feUnsupportedOp),
+                   (symexFind(x3, tLabel("hit")), feUnsupportedOp),
+                   (symexFind(x4, tLabel("hit")), feUnadmitted),
+                   (symexFind(x5, tLabel("hit")), feUnsupportedExprKind),
+                   (symexFind(x6, tLabel("hit")), feTableIterOrder),
+                   (symexFind(x7, tLabel("hit")), feUnsupportedOp)]:
       checkpoint show(f.errors)
       check f.status == sxUnknown
+      check f.errors.named(k)
       check not f.trusted
   test "a refuting verdict over parameter tables or a seq-built table is not decided":
     let f = symexFind(e4d, tLabel("hit"))
-    check symexFind(k3d, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(k3d, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(beBudgetExhausted)
     checkpoint show(f.errors)
     check f.status == sxUnknown
+    check f.errors.named(feTableIterOrder)
     check not f.trusted
   test "insertion order of a local is exact since PRC-42h":
     # keys 3 then 1 never read 13

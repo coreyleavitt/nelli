@@ -281,6 +281,7 @@ suite "PRC-42d: what stays declined":
               symexFind(x6, tLabel("hit"))]:
       checkpoint show(f.errors)
       check f.status == sxUnknown
+      check f.errors.named(feUnsupportedOp)
       check not f.trusted
   test "decided since PRC-42f: a Deque parameter, a unique CountTable extreme":
     # x4: the parameter's witness is its seq (`toDeque`); x10: `largest` of a

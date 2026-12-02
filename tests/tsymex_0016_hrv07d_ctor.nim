@@ -296,7 +296,7 @@ template declines(f: untyped; k: SymexErrorKind) =
   block:
     let r = pinFind(f, tLabel("hit"))
     check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == k)
+    check r.errors.named(k)
 
 suite "HRV-07d: a symbolic-discriminator constructor naming an arm field":
   test "walker version floor":

@@ -376,7 +376,9 @@ suite "RFC-0016 HRV-64: augmented assignment through a ref, ptr or element":
   test "a masked index does not raise (refuted)":
     check pinFind(aIndexNo, tRaisedExn("IndexDefect")).status == sxUnsat
   test "a range-typed ref field stays declined (no range fork)":
-    check symexFind(aRange, tLabel("hit")).status == sxUnknown
+    let r = symexFind(aRange, tLabel("hit"))
+    check r.status == sxUnknown
+    check r.errors.named(feUnsupportedStmtKind)
 
 suite "RFC-0016 HRV-64: {.bycopy.}":
   test "a bycopy object passed by value is a copy (sat)":
@@ -424,15 +426,30 @@ suite "RFC-0016 HRV-64: exact before this row, pinned":
 
 suite "RFC-0016 HRV-64: kept declined by name (HRV-64b)":
   test "`<` over pointers":
-    check symexFind(ptrLt, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(ptrLt, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(feUnsupportedOp)
   test "`finished` of a lambda iterator":
-    check symexFind(finLambda, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(finLambda, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(feUnsupportedOp)
   test "`finished` of a `var` iterator value":
-    check symexFind(finVar, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(finVar, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(feUnsupportedStmtKind)
   test "`cstring(s)` of a held string":
-    check symexFind(cstrHeld, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(cstrHeld, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(feUnsupportedOp)
   test "a user `=destroy` that writes a global":
-    check symexFind(destroyHook, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(destroyHook, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(feGlobalRouteUnproved)
 
 suite "RFC-0016 HRV-64: the walker version":
   test "a version floor":

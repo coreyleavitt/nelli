@@ -156,7 +156,10 @@ suite "HRV-13b 7: an unheld message is a free string":
     unsat(hHeldEmpty)
     sat(hHeldNe)
   test "a finally's normal exit reads outside a handler: a named decline":
-    check symexFind(hFinNe, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(hFinNe, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(eeNotInHandler)
 
 suite "HRV-13b 8: e.msg is the in-flight message":
   test "held":
@@ -166,7 +169,13 @@ suite "HRV-13b 8: e.msg is the in-flight message":
   test "a let of e.msg":
     sat(eLet); unsat(eLetNo)
   test "a write to e.msg is not modelled":
-    check symexFind(eWritten, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(eWritten, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(feGlobalReadUnmodelled)
   test "a nested handler is not modelled":
-    check symexFind(eNested, tLabel("hit")).status == sxUnknown
+    block:
+      let r = symexFind(eNested, tLabel("hit"))
+      check r.status == sxUnknown
+      check r.errors.named(feGlobalReadUnmodelled)
 

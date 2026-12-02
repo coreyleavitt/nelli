@@ -69,8 +69,11 @@ suite "INT-40: a routine's {.global.} advanced by earlier host calls":
       when childIsFresh:
         check one.status == sxSat        # initial 0: a fresh process hits
         check two.status == sxUnknown    # the host's 1 is not seen
+        # Not run on this host (a fresh child is Windows / re-exec only): the
+        # kind of this decline is read from the `else` arm, which this host runs.
       else:
         check one.status == sxUnknown    # inherited 1: no hit
+        check one.errors.named(feGlobalHavoc)
         check two.status == sxSat        # inherited 1 then inc: a hit
       # Advanced twice more: the fork child follows the host.
       sutThree(0)

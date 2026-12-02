@@ -291,6 +291,7 @@ suite "PRC-42e: what stays declined":
     for f in [symexFind(x4, tLabel("hit"))]:
       checkpoint show(f.errors)
       check f.status == sxUnknown
+      check f.errors.named(feUnsupportedOp)
       check not f.trusted
   test "decided since PRC-42f: a field, merge, toCountTable, largest":
     check pinFind(x1, tLabel("hit")).status == sxSat
@@ -302,6 +303,7 @@ suite "PRC-42e: what stays declined":
     let f = symexFind(e2d, tLabel("hit"))
     checkpoint show(f.errors)
     check f.status == sxUnknown
+    check f.errors.named(feUnsupportedOp)
     check not f.trusted
 
 suite "PRC-42e: the row's cells are exact":

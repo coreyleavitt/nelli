@@ -262,6 +262,7 @@ suite "PRC-HEAPB":
     let r = symexFind(tp, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxUnknown
+    check r.errors.named(feUnsupportedWitnessType)
   test "W-42: a char view beside its string is decided (PRC-STRVIEW)":
     check pinFind(w1, tLabel("hit")).status == sxSat
     check pinFind(w2, tLabel("hit")).status == sxSat

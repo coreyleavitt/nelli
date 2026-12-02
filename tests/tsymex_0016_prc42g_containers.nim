@@ -205,14 +205,17 @@ suite "PRC-42g: a Deque's mitems":
 
 suite "PRC-42g: what stays declined (PRC-42h)":
   test "named, not decided":
-    template undecided(f: untyped) =
+    template undecided(f: untyped; k: SymexErrorKind) =
       let r = symexFind(f, tLabel("hit"))
       checkpoint show(r.errors)
       check r.status == sxUnknown
+      check r.errors.named(k)
       check not r.trusted
-    undecided(h1); undecided(x1); undecided(x2); undecided(x3)
-    undecided(x4); undecided(x5); undecided(x6); undecided(x7)
-    undecided(x9)
+    undecided(h1, feUnsupportedOp); undecided(x1, feTableIterOrder)
+    undecided(x2, feUnsupportedOp); undecided(x3, feUnsupportedOp)
+    undecided(x4, feUnadmitted); undecided(x5, feUnsupportedExprKind)
+    undecided(x6, feTableIterOrder); undecided(x7, feUnsupportedOp)
+    undecided(x9, feTableIterOrder)
   test "a Deque hash names its decline":
     let f = symexFind(h1, tLabel("hit"))
     check "hash" in show(f.errors)

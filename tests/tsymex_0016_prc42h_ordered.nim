@@ -282,4 +282,5 @@ suite "PRC-42h: unknown order stays undecided":
     let r = symexFind(pOrd, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxUnknown
+    check r.errors.named(feTableIterOrder)
     check not r.trusted

@@ -54,6 +54,7 @@
 
 import std/unittest
 import nelli/symex
+import ./s8cu_helpers
 
 # --- `for c in s` over a symbolic string (was seByteIterUnsupported) ---
 # RFC-0016 HRV-81c: the loop is the index loop over the length read once; the
@@ -63,9 +64,37 @@ proc iterStr(s: string) =
     discard c
   symexTarget("itstr")
 
+proc iterNeg(s: string) =
+  var n = 0
+  for c in s:
+    inc n
+  if n < 0: symexTarget("hit")
+
+proc iterShortNeg(s: string) =
+  if s.len > 3: return
+  var n = 0
+  for c in s:
+    inc n
+  if n < 0: symexTarget("hit")
+
+proc iterShortLen(s: string) =
+  if s.len > 3: return
+  var n = 0
+  for c in s:
+    inc n
+  if n == 3: symexTarget("hit")
+
 suite "symex Phase 16 INV — structured SymexErrorKind wiring":
 
   test "`for c in s` over a symbolic string is modelled (RFC-0016 HRV-81c)":
-    let r = symexFind(iterStr, tLabel("itstr"))
+    let r = pinFind(iterStr, tLabel("itstr"))
     check r.status == sxSat
 
+  test "`for c in s` within the unroll bound never sees a negative length":
+    check pinFind(iterShortNeg, tLabel("hit")).status == sxUnsat
+    check pinFind(iterShortLen, tLabel("hit")).status == sxSat
+
+  test "`for c in s` past the unroll bound declines, never a refutation":
+    let r = symexFind(iterNeg, tLabel("hit"))
+    check r.status == sxUnknown
+    check r.errors.named(beBudgetExhausted)

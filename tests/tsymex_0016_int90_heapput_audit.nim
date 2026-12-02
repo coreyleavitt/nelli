@@ -150,6 +150,7 @@ suite "INT-90: one choke point for a path's heap writes":
           if k + 9 < l.len and isIdentChar(l[k + 9]): continue
           where.add s.name & " " & enclosingDecl(lines, i)
     checkpoint $where
+    where.sort()   # the scan's file order is the directory's
     check where == @["heap_model.nim type HeapWrite",
                      "runtime_heap.nim proc crossSortPropagate",
                      "runtime_heap.nim proc spliceCellStore"]

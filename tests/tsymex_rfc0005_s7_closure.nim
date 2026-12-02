@@ -597,7 +597,8 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## makes that value a guarded choice and adds its two sites: a call
     ## through a choice before the receiving statement forked on it, and
     ## `applyClosureGround` met by one (both `ceUnsupportedHof`).
-    check degradeSites == 26
+    ## RFC-0016 HRV-09g removes the moved-epoch site of `applyClosureGuarded` (guarded per element now): 26 -> 25.
+    check degradeSites == 25
 
   test "every closure-sink site's kind is a classified S7 kind, never a ⊤ default":
     for f in runtimeFiles():

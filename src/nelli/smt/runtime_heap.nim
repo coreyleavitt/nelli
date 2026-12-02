@@ -106,6 +106,13 @@ proc ptrPreKey*(typeId: string): string =
   ## pointer of unknown origin addresses: each predates every allocation.
   "@ptrpre:" & typeId
 
+proc hofAllocKey*(typeId: string): string =
+  ## RFC-0016 HRV-09g. The `liveRefs` key of the address families a `map`
+  ## past the bound allocated (`lowerHofSymbolic`): each entry is a
+  ## `Ref_T -> Bool` array, `isNew(p)`, true exactly of the addresses the
+  ## applications allocated, so a later allocation is not one of them.
+  "@hofnew:" & typeId
+
 proc assertFreshness*(ctx: Z3Context, path: Path, typeId: string,
                       newRef: Z3AnyAst, settings: SymexSettings) =
   ## Phase 15 R2 (ADR-0010). Constrain a freshly allocated `newRef` to be
@@ -143,6 +150,10 @@ proc assertFreshness*(ctx: Z3Context, path: Path, typeId: string,
   # capped: a ptr target's object is one per field family it reaches.
   for prior in path.liveRefs.getOrDefault(ptrPreKey(typeId), @[]):
     path.pc.add mkNeq(newRef, prior)
+  # RFC-0016 HRV-09g: and from every address a `map`'s applications
+  # allocated (one family per allocation site of the body, `isNew`).
+  for fam in path.liveRefs.getOrDefault(hofAllocKey(typeId), @[]):
+    path.pc.add not wrap[Z3Bool](ctx, checkedSelect(ctx, fam.raw, newRef.raw))
   if capHitThisAlloc:
     let capHint = SymexErrorInfo(
       kind: heFreshnessCapExceeded, severity: severity(heFreshnessCapExceeded),

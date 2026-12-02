@@ -1925,8 +1925,11 @@ proc declineAtSite(ctx: ParseCtx; kind: SymexErrorKind; msg, reason: string;
   ## place it in the IR at the point of substitution (the walker taints and
   ## records every path that reaches it). `halt` makes the marker end the path
   ## (RFC-0016 INT-76: nothing after it may meet a value of the wrong sort).
+  # RFC-0016 gates A: a `var` copy; in the compile-time VM a string parameter
+  # aliases a `ctx` field this body writes through (RFC-0005 S8x).
+  var msgC = msg
   let m = ctx.nextMarker()
-  ctx.parseErrors.add SymexErrorInfo(kind: kind, severity: declineSeverity, msg: msg,
+  ctx.parseErrors.add SymexErrorInfo(kind: kind, severity: declineSeverity, msg: msgC,
                                      scope: siteAnchored(m))
   mkUnsupported(kind, reason, m, halt)
 
@@ -1973,9 +1976,12 @@ proc declineLongDouble(ctx: ParseCtx; site: NimNode; what: string): IRStmt =
 proc declineUnsafeCast(ctx: ParseCtx; msg, reason: string): IRStmt =
   ## RFC-0005 S8. `heUnsafeCast`'s `declineAtSite`: the marker is the
   ## `isUnsafeCast` node the walker halts on.
+  # RFC-0016 gates A: a `var` copy; in the compile-time VM a string parameter
+  # aliases a `ctx` field this body writes through (RFC-0005 S8x).
+  var msgC = msg
   let m = ctx.nextMarker()
   ctx.parseErrors.add SymexErrorInfo(kind: heUnsafeCast, severity: declineSeverity,
-                                     msg: msg, scope: siteAnchored(m))
+                                     msg: msgC, scope: siteAnchored(m))
   mkUnsafeCast(reason, m)
 
 proc declineCallee(ctx: ParseCtx; kind: SymexErrorKind; msg,
@@ -1985,8 +1991,11 @@ proc declineCallee(ctx: ParseCtx; kind: SymexErrorKind; msg,
   ## that key (`unregisteredCalleeKey(kind, key)`), which the caller hands to
   ## `mkCall`; the walker's missing-callee arm records its reach under the
   ## same key.
+  # RFC-0016 gates A: a `var` copy; in the compile-time VM a string parameter
+  # aliases a `ctx` field this body writes through (RFC-0005 S8x).
+  var msgC = msg
   let k = unregisteredCalleeKey(kind, key)
-  ctx.parseErrors.add SymexErrorInfo(kind: kind, severity: declineSeverity, msg: msg,
+  ctx.parseErrors.add SymexErrorInfo(kind: kind, severity: declineSeverity, msg: msgC,
                                      scope: calleeKeyed(k))
   k
 
@@ -2534,10 +2543,14 @@ proc annotationViolation(ctx: ParseCtx; n: NimNode;
   ## RFC-0005 S8 (§13.3, i3). Records a false `{.symexTransparent.}` claim at
   ## call site `n`. Not a decline (see `AnnotationViolation`): the call's
   ## opaque fallback taints on its own at walk time.
+  # RFC-0016 gates A: a `var` copy; in the compile-time VM a string parameter
+  # aliases a `ctx` field this body writes through (RFC-0005 S8x).
+  var calleeC = callee
+  var msgC = msg
   let li = n.lineInfoObj
   ctx.annotationViolations.add AnnotationViolation(
-    pragma: saSymexTransparent, kind: kind, callee: callee,
-    site: li.filename & ":" & $li.line & ":" & $li.column, msg: msg)
+    pragma: saSymexTransparent, kind: kind, callee: calleeC,
+    site: li.filename & ":" & $li.line & ":" & $li.column, msg: msgC)
 
 proc canonicalExnTypeSym(typeNode: NimNode): NimNode =
   ## RFC-0005 S8b. Resolve a type ALIAS to the type it names --
@@ -2799,8 +2812,11 @@ proc typeIdOf*(sym: NimNode; ctx: ParseCtx = nil): Option[string] =
   none(string)
 
 proc freshSynth(ctx: ParseCtx, prefixWord: string): string =
+  # RFC-0016 gates A: a `var` copy; in the compile-time VM a string parameter
+  # aliases a `ctx` field this body writes through (RFC-0005 S8x).
+  var prefixC = prefixWord
   inc ctx.synthCounter
-  "__sym_" & prefixWord & "_" & $ctx.synthCounter
+  "__sym_" & prefixC & "_" & $ctx.synthCounter
 
 proc wholeObjectPointee(pointeeTy: IRType): bool =
   ## RFC-0005 S8ar. A `ref`/`ptr` pointee that is an object or named tuple
@@ -17765,6 +17781,9 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
   ## `c()` and `finished(c)` advance the one state the caller reads next; the
   ## callee is registered specialised to those cells (`ctx.iterSpec`, its
   ## iterator formal dropped). Nil for a call with no such argument.
+  # RFC-0016 gates A: a `var` copy (compile-time VM string-parameter
+  # aliasing, RFC-0005 S8x).
+  var retNameC = retName
   if calleeSym.kind != nnkSym: return nil
   var hasIter = false
   for i in 1 ..< n0.len:
@@ -17776,9 +17795,9 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
   if not hasIter: return nil
   template bindRet() =
     # The declined call's value is read by the caller's own code: a zero.
-    if retName.len > 0 and retTy != nil:
+    if retNameC.len > 0 and retTy != nil:
       let z = zeroValueForType(retTy)
-      if z != nil: preamble.add mkLet(retName, retTy, z)
+      if z != nil: preamble.add mkLet(retNameC, retTy, z)
   template decl(why: string): IRStmt =
     bindRet()
     ctx.declineMarker(feUnsupportedStmtKind,
@@ -17832,7 +17851,7 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
   let key = ensureProcRegistered(ctx, calleeSym, rest,
                                  varMagic = calleeVarMagic(calleeSym))
   ctx.iterSpec = @[]
-  mkCall(key, retName, argIRs, retTy)
+  mkCall(key, retNameC, argIRs, retTy)
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 HRV-13b part 8: `e.msg` of the innermost handler's `as e` is the

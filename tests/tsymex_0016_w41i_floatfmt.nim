@@ -33,9 +33,9 @@ proc nlBelow(x: float) =
 proc nlBelowDead(x: float) =
   if x == 36028797018963964.0 and fmt"{x:.2f}" == "36028797018963968.00":
     symexTarget("hit")
-# 2^62 is past the bound: natively `4611686018427387904.00`. Its `N = 2^62 *
-# 100` is `25 * 2^64`, so a bound widened past the 64-bit `N` would print
-# `0.00`; both stay declines.
+# 2^62 is past the 64-bit `N` bound: natively `4611686018427387904.00`. Its `N = 2^62 *
+# 100` is `25 * 2^64`, so a bound widened past the 64-bit `N` without a wider value
+# would print `0.00`. RFC-0016 W-41j: exact (the integer text), `0.00` refuted.
 proc nlAbove(x: float) =
   if x == 4611686018427387904.0 and fmt"{x:.2f}" == "4611686018427387904.00":
     symexTarget("hit")
@@ -47,11 +47,9 @@ suite "W-41i float fmt: the f magnitude bound":
   test "just below 2^k is exact":
     check pinFind(nlBelow, tLabel("hit")).status == sxSat
     check pinFind(nlBelowDead, tLabel("hit")).status == sxUnsat
-  test "above 2^k declines, whatever the text":
-    pinDecline(nlAbove, specCell, feUnsupportedOp,
-               needle = "a float of magnitude 2^55")
-    pinDecline(nlAboveWrapped, specCell, feUnsupportedOp,
-               needle = "a float of magnitude 2^55")
+  test "above 2^k is exact too (W-41j: was a decline)":
+    check pinFind(nlAbove, tLabel("hit")).status == sxSat
+    check pinFind(nlAboveWrapped, tLabel("hit")).status == sxUnsat
 
 # ---- `e`: the digits and the exponent -----------------------------------------
 proc eSix(x: float) =

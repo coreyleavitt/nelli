@@ -1854,7 +1854,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79j (668->669, renumbered from 695 at landing): an element store beside a closure that shrinks or replaces the captured seq is exact (shrink in place, replacement no longer than the entry); growth declines by name; no key bytes change.
     ## RFC-0016 W-40f (669->670, renumbered from 696 at landing): a closure iterator value with a resumable body (locals as cells, each call resumes at the last yield; arguments rebound per call; impure bodies exact); key bytes change for every closure iterator value call.
     ## RFC-0016 integration audit fixes (670->671): HRV-07d's nested-use scan takes `nestedRoutineScanBoundary` (a nested template or macro naming a procedure array declines).
-    check symexWalkerVersion == "671"
+    ## RFC-0016 W-41j (671->699): `fmt` of a float of type `f` is exact at every magnitude and a precision to 32.
+    check symexWalkerVersion == "699"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

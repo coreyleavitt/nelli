@@ -283,7 +283,7 @@ proc o3(x: float) =
   if x == 300.0 and formatFloat(x, ffDecimal, 16) == "300.0000000000000000":
     symexTarget("hit")
 proc o4(x: float) =
-  if x == 0.5 and formatFloat(x, ffDecimal, 17) == "0.50000000000000000":
+  if x == 0.5 and formatFloat(x, ffScientific, 17) == "5.00000000000000000e-01":
     symexTarget("hit")
 proc o5(x: float; p: range[-1..32]) =
   if x == 0.5 and p == 2 and formatFloat(x, ffDecimal, p) == "0.50":
@@ -296,7 +296,8 @@ suite "W-36f formatFloat: declines by name":
   test "outside the window":
     pinDecline(o1, winCell, feUnsupportedOp, needle = "at ffScientific")
     pinDecline(o2, winCell, feUnsupportedOp, needle = "at ffDefault")
-    pinDecline(o3, winCell, feUnsupportedOp, needle = "at ffDecimal")
+    # W-41j: ffDecimal is exact at every magnitude (o3, 300.0 at 16, was a decline)
+    check pinFind(o3, tLabel("hit")).status == sxSat
   test "a precision above 16":
     pinDecline(o4, winCell, feUnsupportedOp, needle = "a precision above 16")
   test "a precision or a format that is not a literal":

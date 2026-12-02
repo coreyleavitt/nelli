@@ -1016,6 +1016,39 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     let part = if f[2] == "q": bvudiv(n, ten) else: bvurem(n, ten)
     return lowerIntToStr(SymVal(kind: svBV64, bv64: part, signed: false),
                          "$mag:10:d")
+  if strOp.startsWith("$fscaledw:"):
+    # RFC-0016 W-41j. `{x:.<p>f}` of a finite float below 2^53 where the
+    # 64-bit `N` of `$fscaled` is too narrow (`|x| * 10^p >= 2^62`, or a
+    # precision above 16): `N` at 128 bits (192 above precision 16),
+    # `fmtScaledRoundBig`, split by a constant divisor. `Q < 2^53` is one
+    # unsigned 64-bit `$mag` rendering (registered, as `$fscaled`'s are: a
+    # rendering of a bit-vector the solver keeps at bit-vector level, where
+    # two bare `str.from_int` of one text ran out the budget), and so is
+    # the fraction `R < 10^p` up to precision 16 (`:r`); above it `R`
+    # (below 10^32) is two 16-digit halves, `:rh` (`R div 10^16`, `p - 16`
+    # digits) and `:rl` (`R mod 10^16`, 16), the caller padding each.
+    doAssert operand.kind in {svFloat32, svFloat64},
+      "$fscaledw: operand is not a float: " & $operand.kind
+    let f = strOp.split(':')
+    let p = parseInt(f[1])
+    template part(W: static int): Z3BitVec[64] =
+      let (q, r) = fmtScaledRoundBig[W](operand, p)
+      case f[2]
+      of "q": extract(q, 63, 0)
+      of "r": extract(r, 63, 0)
+      of "rh": extract(bvudiv(r, mkBigBitVec[W](fmtPow10Dec(16))), 63, 0)
+      else: extract(bvurem(r, mkBigBitVec[W](fmtPow10Dec(16))), 63, 0)
+    let v = if p <= fmtFloatPrecCap: part(128) else: part(192)
+    return lowerIntToStr(SymVal(kind: svBV64, bv64: v, signed: false),
+                         "$mag:10:d")
+  if strOp == "$fint":
+    # RFC-0016 W-41j. `{x:.<p>f}` of a finite float of 2^53 and above is an
+    # integer: the digits of `m << e` (`fmtIntegerBits`), the fraction `p`
+    # zeros the caller lays.
+    doAssert operand.kind in {svFloat32, svFloat64},
+      "$fint: operand is not a float: " & $operand.kind
+    return SymVal(kind: svString, strBuf: sbOwned,
+                  str: fmtBvDecimal(fmtIntegerBits(operand)))
   if strOp.startsWith("$fsci:"):
     # RFC-0016 W-41i. `{x:.<p>e}` of a finite nonzero float: `N` and the
     # decimal exponent `E` of `fmtSciRound`; `$fsci:<p>:q` is the lead digit

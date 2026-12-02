@@ -3301,17 +3301,16 @@ proc computedIntBits*(sv: SymVal; width: int; signed: bool): Option[SymVal] =
   if sv.kind != svInt or not signed or width notin [8, 16, 32, 64]:
     return none(SymVal)
   let ctx = sv.zi.ctx
-  let t = sv.zi.raw
-  if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST or
-     Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, t)) != 0:
+  if Z3_get_ast_kind(ctx.raw, sv.zi.raw) != Z3_APP_AST or
+     Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, sv.zi.raw)) != 0:
     return none(SymVal)
-  let name = "__intbits" & $width & "!" & $astId(ctx, t)
+  let name = "__intbits" & $width & "!" & $astId(ctx, sv.zi.raw)
   let b = case width
           of 8: liftBV(mkBitVecVar[8](ctx, name), true)
           of 16: liftBV(mkBitVecVar[16](ctx, name), true)
           of 32: liftBV(mkBitVecVar[32](ctx, name), true)
           else: liftBV(mkBitVecVar[64](ctx, name), true)
-  intOfBV[cast[uint](cast[pointer](t))] = (zi: sv.zi, bv: b)
+  intOfBV[cast[uint](cast[pointer](sv.zi.raw))] = (zi: sv.zi, bv: b)
   let lo = if width == 64: low(int64) else: -(1'i64 shl (width - 1))
   let hi = if width == 64: high(int64) else: (1'i64 shl (width - 1)) - 1
   let inRange = (sv.zi >= mkZ3IntLit(lo)) and (sv.zi <= mkZ3IntLit(hi))

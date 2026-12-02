@@ -218,10 +218,15 @@ proc p6d(i, n: int) =
   let fs = [g, f1]
   if i == 0 and fs[i](1) == 2 and n != 1: symexTarget("hit")
 proc q3(i: int) =
-  ## a resized seq stays declined
+  ## a resized seq (exact since HRV-07e)
   var fs = @[f0, f1]
   fs.add f2
   if i >= 0 and i < 3 and fs[i](1) == 2: symexTarget("hit")
+proc q3d(i: int) =
+  var fs = @[f0, f1]
+  fs.add f2
+  if i >= 0 and i < 3 and fs[i](1) == 2 and fs[i](3) != f1(3) and
+     fs[i](3) != f2(3) and fs[i](3) != f0(3): symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -275,4 +280,4 @@ suite "HRV-07c: a call through an array of routines":
 
   test "a capturing element is exact (HRV-07d), a resized seq stays declined":
     sat(p6); unsat(p6d)
-    pinDecline(q3, declKey, ceUnsupportedHof)
+    sat(q3); unsat(q3d)

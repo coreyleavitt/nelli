@@ -150,10 +150,19 @@ proc q2d(i, n: int) =
   except IndexDefect:
     if i == 1: symexTarget("hit")
 proc q3(i: int) =
-  ## a seq that is resized stays declined
+  ## a seq resized by `add` (exact since HRV-07e)
   var fs = @[f0, f1]
   fs.add f2
   if i >= 0 and i < 3 and fs[i](1) == 2: symexTarget("hit")
+proc q3d(i: int) =
+  var fs = @[f0, f1]
+  fs.add f2
+  if i >= 0 and i < 3 and fs[i](1) == 2 and i == 2: symexTarget("hit")
+proc q4(i: int) =
+  ## a seq resized by `setLen` stays declined (HRV-07f)
+  var fs = @[f0, f1]
+  fs.setLen(1)
+  if i >= 0 and i < 1 and fs[i](1) == 2: symexTarget("hit")
 
 # the statement form, through a global
 proc t1(i: int) =
@@ -243,8 +252,9 @@ suite "HRV-07b: a symbolic index into an array of routines":
   test "a seq literal, never resized (was ceUnsupportedHof)":
     sat(q1); unsat(q1d); sat(q2); unsat(q2d)
 
-  test "a resized seq stays declined":
-    pinDecline(q3, declKey, ceUnsupportedHof)
+  test "a seq resized by add is exact (HRV-07e); by setLen it stays declined":
+    sat(q3); unsat(q3d)
+    pinDecline(q4, declKey, ceUnsupportedHof)
 
   test "a void call through the array":
     sat(t1); unsat(t1d)

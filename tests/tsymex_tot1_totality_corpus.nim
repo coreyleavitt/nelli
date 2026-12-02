@@ -156,25 +156,22 @@ proc corpusNestedMultiVariantConstrDead(k: Tot1AxisA, x: int) =
 # RFC-0016 HRV-07c moved the A1 row here: a SINGLE-case constructor with a
 # symbolic discriminator that names an arm field (Nim admits it under a
 # `case` that proves the branch). HRV-07d forks it per tag of the narrowed
-# set, exact (pinned in `tsymex_0016_hrv07d_ctor`); what stays a classified
-# `feUnsupportedExprKind` decline is a narrowed set past
-# `maxVariantConstructorForks` (here one arm over 10 tags).
+# set and HRV-07e builds it as one literal past `maxVariantConstructorForks`,
+# exact (pinned in `tsymex_0016_hrv07d_ctor`, `tsymex_0016_hrv07e_routines`).
+# The row now rides the parser-catch-all decline of that constructor family
+# that remains: a symbolic discriminator of a range type whose `else` arm
+# covers values no enum domain enumerates (`feUnsupportedExprKind`).
 type
-  Tot1WideTag10 = enum
-    tot1v0, tot1v1, tot1v2, tot1v3, tot1v4,
-    tot1v5, tot1v6, tot1v7, tot1v8, tot1v9
-  Tot1ArmVariant = object
-    case kind: Tot1WideTag10
-    of tot1v0, tot1v1, tot1v2, tot1v3, tot1v4,
-       tot1v5, tot1v6, tot1v7, tot1v8, tot1v9: ax: int
+  Tot1Range = range[0 .. 20]
+  Tot1RangeElse = object
+    case kind: Tot1Range
+    of 0: z0: int
+    else: zr: int
 
-proc corpusArmFieldSymDiscConstr(k: Tot1WideTag10, x: int) =
-  case k
-  of tot1v0, tot1v1, tot1v2, tot1v3, tot1v4,
-     tot1v5, tot1v6, tot1v7, tot1v8, tot1v9:
-    let t = Tot1ArmVariant(kind: k, ax: x)
-    if t.ax == 42:
-      symexTarget("armfield_symdisc_constr")
+proc corpusArmFieldSymDiscConstr(k: Tot1Range, x: int) =
+  let t = Tot1RangeElse(kind: k)
+  if t.kind == 5 and x == 42:
+    symexTarget("armfield_symdisc_constr")
 
 # Round-6 A3 (ADR-0029): a symbolic-discriminant variant CONSTRUCTION whose
 # feasible tag set exceeds `maxVariantConstructorForks` (default 8) — here a
@@ -541,14 +538,15 @@ let corpus = @[
              status: rLowHighNonInt.status, errors: rLowHighNonInt.errors,
              expectedKind: feUnsupportedExprKind, hasKindCheck: true),
 
-  CorpusItem(label: "A1: symbolic-disc single-case constructor naming an arm field",
+  CorpusItem(label: "A1: symbolic-disc single-case constructor over a range discriminator's else arm",
              surface: "1. parser catch-all",
              backstops: "Round-6 A1/A3 (ADR-0029 — a symbolic-discriminator " &
-                        "itVariant construction that names an arm field " &
-                        "past the fork budget stays a classified decline; " &
-                        "within it, and the nested-axis multi-case " &
-                        "carrier, it is exact since RFC-0016 " &
-                        "HRV-07d/HRV-07c)",
+                        "itVariant construction over a range " &
+                        "discriminator's else arm stays a classified " &
+                        "decline; one naming an arm field under a " &
+                        "narrowing case, and the nested-axis multi-case " &
+                        "carrier, are exact since RFC-0016 " &
+                        "HRV-07e/HRV-07d/HRV-07c)",
              status: rNestedMultiVariant.status, errors: rNestedMultiVariant.errors,
              expectedKind: feUnsupportedExprKind, hasKindCheck: true),
 

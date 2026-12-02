@@ -530,7 +530,9 @@ proc emitExpr*(e: IRExpr): NimNode =
     newCall(bindSym"mkVariantLit", emitIRType(e.vlVariantTy),
             newLit(e.vlTagOrd), newLit(e.vlTagName),
             prefix(armLit, "@"), prefix(plainLit, "@"),
-            newLit(e.vlZeroFilled))
+            newLit(e.vlZeroFilled),
+            (if e.vlDiscExpr == nil: newNilLit() else: emitExpr(e.vlDiscExpr)),
+            newLit(e.vlTagSet))
   of iekMultiVariantLit:
     var axesLit = newTree(nnkBracket)
     for fs in e.mvlAxisFields:
@@ -3117,6 +3119,8 @@ proc rhsHasInlineDefectFork(e: IRExpr): bool =
     for a in e.telems:
       if rhsHasInlineDefectFork(a): return true
   of iekVariantLit:
+    if e.vlDiscExpr != nil and rhsHasInlineDefectFork(e.vlDiscExpr):
+      return true
     for a in e.vlArmFields:
       if rhsHasInlineDefectFork(a): return true
     for a in e.vlPlainFields:
@@ -3276,7 +3280,9 @@ proc irKids*(e: IRExpr): seq[IRExpr] =
   of iekIndex: @[e.arr, e.idx]
   of iekArrayLit: e.lelems
   of iekTupleLit: e.telems
-  of iekVariantLit: e.vlArmFields & e.vlPlainFields
+  of iekVariantLit:
+    (if e.vlDiscExpr != nil: @[e.vlDiscExpr] else: @[]) & e.vlArmFields &
+      e.vlPlainFields
   of iekMultiVariantLit:
     var r: seq[IRExpr]
     for fs in e.mvlAxisFields: r.add fs
@@ -4485,6 +4491,24 @@ proc procArrayClosureElem(e, arr: NimNode): bool =
   if impl.kind notin RoutineNodes or impl.len < 7: return false
   not procArrayUsedInNested(impl[6], arr, false)
 
+proc procArrayLambdaElem(e, arr: NimNode): bool =
+  ## RFC-0016 HRV-07e. `e`, an element of the `let` array `arr`, is an inline
+  ## lambda (`[proc (x: int): int = x + n, f1]`). Its arm is the call of the
+  ## lambda itself (`closureCallIR` binds it to a temporary and supplies its
+  ## site key). Building the closure at the call rather than at the array is
+  ## the same value: a lambda's construction has no effect, and it captures
+  ## its enclosing variables by reference, so what it reads is read at the
+  ## call either way (`l3`: a `var` written after the array). The variables
+  ## it names are bound in the owning frame only, so the frame conditions
+  ## are `procArrayClosureElem`'s: `arr` is a local of a routine and no
+  ## routine, lambda or `do` block nested in that routine names it.
+  if e.kind != nnkLambda: return false
+  let own = owner(arr)
+  if own.kind != nnkSym or not namesRoutineDef(own): return false
+  let impl = own.getImpl
+  if impl.kind notin RoutineNodes or impl.len < 7: return false
+  not procArrayUsedInNested(impl[6], arr, false)
+
 proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
   ## RFC-0016 HRV-07b. `callee` is `fs[i]` with a symbolic `i` and `fs` a
   ## `let` array (`[f0, f1]`) or seq (`@[f0, f1]`) literal whose every
@@ -4536,7 +4560,9 @@ proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
     if t == nil:
       # RFC-0016 HRV-07d: a closure element, called by its own name
       let ce = strip(e)
-      if not procArrayClosureElem(ce, arr): return
+      # RFC-0016 HRV-07e: an inline lambda, called as written
+      if not procArrayClosureElem(ce, arr) and
+         not procArrayLambdaElem(ce, arr): return
       t = ce
     elems.add t
     var seen = false
@@ -16708,6 +16734,161 @@ proc procArrayCallIR(n: NimNode; elems: seq[NimNode];
   preamble.add mkIf(branches, mkRaise("IndexDefect", nil))
   if isVoid: mkBoolLit(true) else: mkVar(tmp)
 
+# ---- RFC-0016 HRV-07e: a `var` seq of routines ------------------------------
+
+proc procSeqBase(n: NimNode): NimNode =
+  ## RFC-0016 HRV-07e. `n` without the hidden address or dereference a `var`
+  ## receiver is passed under, or the hidden conversion to `openArray` that
+  ## `high` takes it under.
+  result = n
+  while result.kind in {nnkHiddenAddr, nnkHiddenDeref, nnkHiddenStdConv} and
+        result.len > 0:
+    result = result[^1]
+
+proc procSeqRoutine(e, sq: NimNode): NimNode =
+  ## RFC-0016 HRV-07e. The routine the value `e` written into the seq `sq`
+  ## names: a top-level routine (`procLetTarget`) or a local closure of the
+  ## owning frame (`procArrayClosureElem`), nil for anything else.
+  var x = e
+  while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and x.len > 0:
+    x = x[^1]
+  result = procLetTarget(x)
+  if result == nil and procArrayClosureElem(x, sq): result = x
+
+proc isSystemMagic(f: NimNode; names: openArray[string]): bool =
+  ## RFC-0016 HRV-07e. `f` is the `system` routine of one of `names`.
+  f.kind == nnkSym and f.strVal in names and owner(f).kind == nnkSym and
+    owner(f).strVal == "system"
+
+proc procSeqInit(init: NimNode): NimNode =
+  ## RFC-0016 HRV-07e. The bracket of a `@[...]` initialiser, nil otherwise.
+  var x = init
+  while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and x.len > 0:
+    x = x[^1]
+  if x.kind in {nnkCall, nnkPrefix, nnkCommand} and x.len == 2 and
+     x[0].kind == nnkSym and x[0].strVal == "@":
+    x = x[1]
+    while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          x.len > 0:
+      x = x[^1]
+    if x.kind == nnkBracket: return x
+  nil
+
+proc procSeqShape(sq: NimNode): seq[NimNode] =
+  ## RFC-0016 HRV-07e. The routines a `var` seq of proc values `sq` can hold,
+  ## in the order its owner's body first writes them; empty when `sq` is not
+  ## such a seq. Every element of the seq is one of a finite set of known
+  ## routines, so it is modelled as a seq of their ids (an `int` index into
+  ## the set) and a call through it is a case split over the id read at a
+  ## symbolic index (`procSeqCallIR`), as a `let` array of routines is over
+  ## the index. Admitted only when EVERY use of `sq` in its routine is one
+  ## the model rewrites: its declaration from a `@[...]` of routines, `add`
+  ## of a routine, `sq[i] = r` of a routine, a call `sq[i](args)`, `len` and
+  ## `high`; and no nested routine, lambda or `do` block names it (a capture
+  ## would hold the proc values themselves). Any other use (passed on,
+  ## copied, iterated, `setLen`, `newSeq`, a nil) keeps the old decline.
+  if sq.kind != nnkSym or symKind(sq) != nskVar or isModuleGlobal(sq) or
+     sq.typeKind != ntySequence:
+    return
+  let own = owner(sq)
+  if own.kind != nnkSym or not namesRoutineDef(own): return
+  let impl = own.getImpl
+  if impl.kind notin RoutineNodes or impl.len < 7: return
+  if procArrayUsedInNested(impl[6], sq, false): return
+  var rs: seq[NimNode]
+  var ok = true
+  var declared = false
+  proc note(r: NimNode) =
+    if r == nil: ok = false; return
+    for d in rs:
+      if d == r: return
+    rs.add r
+  proc scan(n: NimNode) =
+    if not ok: return
+    if n.kind == nnkSym:
+      if n == sq: ok = false
+      return
+    if n.kind == nnkIdentDefs and n.len == 3 and n[0] == sq:
+      let br = procSeqInit(n[2])
+      if br == nil: ok = false; return
+      declared = true
+      for e in br: note(procSeqRoutine(e, sq))
+      return
+    if n.kind in {nnkCall, nnkCommand}:
+      if n.len == 3 and isSystemMagic(n[0], ["add"]) and
+         procSeqBase(n[1]) == sq:
+        note(procSeqRoutine(n[2], sq))
+        return
+      if n.len == 2 and isSystemMagic(n[0], ["len", "high"]) and
+         procSeqBase(n[1]) == sq:
+        return
+      if n.len >= 1 and n[0].kind == nnkBracketExpr and n[0].len == 2 and
+         procSeqBase(n[0][0]) == sq:
+        for i in 1 ..< n.len: scan(n[i])
+        scan(n[0][1])
+        return
+    if n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2 and
+       n[0].kind == nnkBracketExpr and n[0].len == 2 and
+       procSeqBase(n[0][0]) == sq:
+      note(procSeqRoutine(n[1], sq))
+      scan(n[0][1])
+      return
+    for c in n: scan(c)
+  scan(impl[6])
+  if not ok or not declared or rs.len == 0 or rs.len > maxProcArrayDesugar:
+    return
+  rs
+
+proc procSeqId(rs: seq[NimNode]; e, sq: NimNode): IRExpr =
+  ## RFC-0016 HRV-07e. The id of the routine `e` names in `rs`.
+  let r = procSeqRoutine(e, sq)
+  for k, d in rs:
+    if d == r: return mkIntLit(int64(k))
+  nil
+
+proc procSeqDeclIR(d: NimNode; rs: seq[NimNode]): IRStmt =
+  ## RFC-0016 HRV-07e. `var fs = @[r0, r1]` as the seq of their ids.
+  var ids: seq[IRExpr]
+  for e in procSeqInit(d[2]): ids.add procSeqId(rs, e, d[0])
+  mkLet(d[0].strVal, tSeq(tInt()), mkSeqLit(ids, tInt()))
+
+proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
+                   preamble: var seq[IRStmt]; ctx: ParseCtx;
+                   isVoid: bool): IRExpr =
+  ## RFC-0016 HRV-07e. `fs[i](args)` over a `var` seq of routines
+  ## (`procSeqShape`): the id at `i` is read with the seq's own index check
+  ## (`IndexDefect` past its length, before the arguments, as Nim evaluates
+  ## the callee first), then `if id == 0: r0(args) elif ...`, each arm the
+  ## direct call of that routine. The last routine is the rest: every id the
+  ## seq holds is one of the set's.
+  let sq = procSeqBase(n[0][0])
+  let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
+  let idv = freshSynth(ctx, "psid")
+  preamble.add mkIndexStmt(idv, mkVar(sq.strVal), idxIR, tInt(), siteLoc(n))
+  let resultTy = if isVoid: nil else: classifyType(n).ty
+  let tmp = freshSynth(ctx, "pcall")
+  var branches: seq[IRBranch]
+  for k, r in rs:
+    let call = copyNimTree(n)
+    call[0] = r
+    let body =
+      if isVoid: parseStmt(call, ctx)
+      else:
+        var bodyPre: seq[IRStmt]
+        let bodyIR = parseExpr(call, bodyPre, ctx)
+        bodyPre.add mkLet(tmp, resultTy, bodyIR)
+        (if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre))
+    branches.add mkBranch(mkBinop(bEq, mkVar(idv), mkIntLit(int64(k))), body)
+  let last = branches[^1].body
+  branches.setLen branches.len - 1
+  preamble.add(if branches.len == 0: last else: mkIf(branches, last))
+  if isVoid: mkBoolLit(true) else: mkVar(tmp)
+
+proc procSeqCallee(callee: NimNode): seq[NimNode] =
+  ## RFC-0016 HRV-07e. The routines of the `var` seq `callee` indexes.
+  if callee.kind == nnkBracketExpr and callee.len == 2:
+    result = procSeqShape(procSeqBase(callee[0]))
+
 proc symDiscArmCtor(n: NimNode; objTy: IRType;
                     byName: Table[string, NimNode]; tagIR: IRExpr;
                     tagSet: seq[int]; armKeys: seq[string];
@@ -16721,12 +16902,16 @@ proc symDiscArmCtor(n: NimNode; objTy: IRType;
   ## laid per literal tag): `if k == a: <lit> elif ...`. Nil, the caller's
   ## decline kept, when the construction is not exactly that: the tag set
   ## was not narrowed by an enclosing `case` (the caller passes only a
-  ## narrowed set), it is past `maxVariantConstructorForks`, or a named arm
+  ## narrowed set), or a named arm
   ## field is not a field of the active arm of every tag in it (a fork the
   ## program cannot take, which a weaker narrowing here would make feasible).
+  ## RFC-0016 HRV-07e: a set past `maxVariantConstructorForks` is one literal
+  ## over the symbolic discriminator instead of a fork per tag.
   if tagSet.len == 0: return nil
   let budget = ResourceBudget().maxVariantConstructorForks
-  if budget > 0 and tagSet.len > budget: return nil
+  # RFC-0016 HRV-07e: past the fork budget, one literal over a symbolic
+  # discriminator (`mkVariantLit`'s `discExpr`), below
+  let merged = budget > 0 and tagSet.len > budget
   var arms: seq[VariantArm]
   var names: seq[string]
   for tag in tagSet:
@@ -16750,6 +16935,33 @@ proc symDiscArmCtor(n: NimNode; objTy: IRType;
     names.add tagName
   let dv = freshSynth(ctx, "a3Disc")
   preamble.add mkLet(dv, objTy.vDiscTy, tagIR)
+  if merged:
+    # RFC-0016 HRV-07e. Every tag of the set selects the one branch that
+    # declares the named fields (a field name is the object's once, and the
+    # loop above refused a tag whose active arm lacks one), so the forks
+    # differ in the discriminator alone: their union is one literal whose
+    # discriminator is `dv`, every tag's slots holding the same field
+    # values, and whose c byte image is laid per tag (`lowerVariantLit`).
+    # It was `feUnsupportedExprKind`.
+    var armExprs: seq[IRExpr]
+    for j, fieldName in arms[0].fieldNames:
+      armExprs.add parseVariantCtorField(fieldName, arms[0].fieldTypes[j],
+                                         byName, n, preamble, ctx)
+    var plainExprs: seq[IRExpr]
+    for j, fieldName in objTy.vPlainFieldNames:
+      plainExprs.add parseVariantCtorField(fieldName, objTy.vPlainFieldTypes[j],
+                                           byName, n, preamble, ctx)
+    var zeroFilled = false
+    for fieldName in arms[0].fieldNames & objTy.vPlainFieldNames:
+      if not byName.hasKey(fieldName) or
+         ctorFilledDefault(byName[fieldName], n):
+        zeroFilled = true
+    let tmpM = freshSynth(ctx, "a3Ctor")
+    preamble.add mkLet(tmpM, objTy, mkVariantLit(objTy, tagSet[0], names[0],
+                                                 armExprs, plainExprs,
+                                                 zeroFilled, mkVar(dv),
+                                                 tagSet))
+    return mkVar(tmpM)
   let tmp = freshSynth(ctx, "a3Ctor")
   var branches: seq[IRBranch]
   for i, tag in tagSet:
@@ -20488,6 +20700,17 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       if pae.len > 0:
         return procArrayCallIR(n, pae, preamble, ctx,
                                n.typeKind in {ntyVoid, ntyNone})
+    block procSeqCall:   # RFC-0016 HRV-07e: a `var` seq of routines
+      let psr = procSeqCallee(calleeSym)
+      if psr.len > 0:
+        return procSeqCallIR(n, psr, preamble, ctx,
+                             n.typeKind in {ntyVoid, ntyNone})
+      if n.len == 2 and isSystemMagic(calleeSym, ["len", "high"]) and
+         procSeqBase(n[1]).kind == nnkSym and
+         procSeqShape(procSeqBase(n[1])).len > 0:
+        let ln = mkSeqLen(mkVar(procSeqBase(n[1]).strVal), siteLoc(n))
+        return (if calleeSym.strVal == "len": ln
+                else: mkBinop(bSub, ln, mkIntLit(1)))
     if calleeSym.kind != nnkSym and calleeSym.typeKind == ntyProc:
       # RFC-0005 S8be: a call through a proc-valued expression that is not
       # a variable (`t.f()`, a closure in a returned tuple): bind the
@@ -31143,6 +31366,15 @@ proc parseStmtInner(n: NimNode,
         error(&"symex: unexpected if-arm kind {arm.kind}", arm)
     lowerCondChain(arms, elseBody, preamble)
   of nnkAsgn:
+    # RFC-0016 HRV-07e: `fs[i] = r` on a `var` seq of routines stores its id
+    if n.len == 2 and n[0].kind == nnkBracketExpr and n[0].len == 2 and
+       procSeqBase(n[0][0]).kind == nnkSym:
+      let sq = procSeqBase(n[0][0])
+      let rs = procSeqShape(sq)
+      if rs.len > 0:
+        let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
+        return mkIndexAssignStmt(sq.strVal, idxIR, procSeqId(rs, n[1], sq),
+                                 siteLoc(n))
     return parseAsgn(n, nil, preamble, ctx)
   of nnkSinkAsgn:
     # RFC-0005 S8cb (item 5): semcheck's spelling of `=sink`(d, s) on a type
@@ -32029,6 +32261,11 @@ proc parseStmtInner(n: NimNode,
     else:
       mkReturnVal(parseExpr(inner, preamble, ctx))
   of nnkLetSection, nnkVarSection:
+    # RFC-0016 HRV-07e: a `var` seq of routines is the seq of their ids
+    if n.kind == nnkVarSection and n.len == 1 and
+       n[0].kind == nnkIdentDefs and n[0].len == 3 and n[0][0].kind == nnkSym:
+      let rs = procSeqShape(n[0][0])
+      if rs.len > 0: return procSeqDeclIR(n[0], rs)
     # RFC-0016 INT-86: a local no later statement names (`parseDeferList`)
     # binds its value to a dead C variable: a read through a `ref`/`ptr` into
     # it is loaded at `-O0` and dropped at `-O2`, so a nil there declines.
@@ -32324,6 +32561,14 @@ proc parseStmtInner(n: NimNode,
                           containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]))
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
+    # RFC-0016 HRV-07e: `fs.add r` on a `var` seq of routines adds its id
+    if n.len == 3 and isSystemMagic(n[0], ["add"]) and
+       procSeqBase(n[1]).kind == nnkSym:
+      let sq = procSeqBase(n[1])
+      let rs = procSeqShape(sq)
+      if rs.len > 0:
+        return mkAssign(sq.strVal, mkSeqAdd(mkVar(sq.strVal),
+                                            procSeqId(rs, n[2], sq)))
     var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`
     # nnkCommand is the command-syntax form of a call (e.g.
     # `echo "x"` vs `echo("x")`). Same shape, same dispatch.
@@ -32521,6 +32766,10 @@ proc parseStmtInner(n: NimNode,
         # RFC-0016 HRV-07b: a symbolic index into a literal array of routines.
         discard procArrayCallIR(n, procArrayCallElems(calleeSym), preamble,
                                 ctx, true)
+        mkBlock(@[])
+      elif procSeqCallee(calleeSym).len > 0:
+        # RFC-0016 HRV-07e: an index into a `var` seq of routines.
+        discard procSeqCallIR(n, procSeqCallee(calleeSym), preamble, ctx, true)
         mkBlock(@[])
       elif calleeSym.kind != nnkSym:
         ctx.declineMarker(feUnsupportedStmtKind, &"call to `{n[0].repr}` not in supported fragment")

@@ -4787,11 +4787,41 @@ proc lowerVariantLit*(env: Env, e: IRExpr): SymVal =
   let ty = e.vlVariantTy
   let discBoxed = new(SymVal)
   discBoxed[] = discConst(ty.vDiscTy, int64(e.vlTagOrd))
+  if e.vlDiscExpr != nil:
+    # RFC-0016 HRV-07e: a symbolic discriminator, one of `vlTagSet`, all of
+    # whose tags select the branch the arm fields fill (an enclosing `case`
+    # proved it, so the path already holds `disc in vlTagSet`). The value is
+    # the union of the per-tag literals: they differ in the discriminator
+    # alone, every tag's arm slots holding the one lowered field values.
+    # Carried in the discriminator's own representation (`discConst`'s
+    # kind), equal to the lowered value on the tag set.
+    let raw = lower(env, e.vlDiscExpr)
+    if raw.kind == discBoxed[].kind:
+      discBoxed[] = raw
+    else:
+      var d = discConst(ty.vDiscTy, int64(e.vlTagSet[^1]))
+      for k in countdown(e.vlTagSet.len - 2, 0):
+        let t = int64(e.vlTagSet[k])
+        d = iteSV(variantDiscEq(raw, t), discConst(ty.vDiscTy, t), d)
+      discBoxed[] = d
   var plainFields: seq[SymVal]
   for fe in e.vlPlainFields:
     plainFields.add lower(env, fe)
-  let (armFields, armNames) = variantLitArms(env, ty.vArms, e.vlTagOrd,
+  var (armFields, armNames) = variantLitArms(env, ty.vArms, e.vlTagOrd,
                                              e.vlArmFields, ty.vObjectName)
+  var symKeys: seq[int]
+  if e.vlDiscExpr != nil:
+    # every tag of the set takes the active key's slots (`-1`: the `else`
+    # arm, one key however many tags it covers)
+    proc keyOf(t: int): int =
+      for arm in ty.vArms:
+        if not arm.isElse and arm.tagOrdinal == t: return t
+      -1
+    let k0 = keyOf(e.vlTagOrd)
+    for t in e.vlTagSet:
+      let k = keyOf(t)
+      if k notin symKeys: symKeys.add k
+      if k != k0 and armFields.hasKey(k0): armFields[k] = armFields[k0]
   var sv = SymVal(kind: svVariant, vDisc: discBoxed, vDiscName: ty.vDiscName,
                   vObjectName: ty.vObjectName, vArmFields: armFields,
                   vArmFieldNames: armNames, vPlainFields: plainFields,
@@ -4800,7 +4830,26 @@ proc lowerVariantLit*(env: Env, e: IRExpr): SymVal =
   # the constructor started from: zero when it omits a field (Nim zeroes the
   # object first), else nothing (the bytes are indeterminate until written).
   let gate = unionImageGate(ty)
-  if gate.isSome and armFields.hasKey(e.vlTagOrd):
+  if e.vlDiscExpr != nil:
+    # RFC-0016 HRV-07e: the image the discriminator's tag lays, per tag
+    # (`ite` on the discriminator; the last tag is the rest, the path holding
+    # the set). An `else` key has no image of its own: none, so an unchecked
+    # out-of-arm read declines.
+    if gate.isSome and -1 notin symKeys:
+      let fill = if e.vlZeroFilled: zeroImage(gate.get)
+                 else: unwrittenImage(gate.get)
+      var img: seq[Z3BitVec[64]]
+      var ok = true
+      for k in countdown(symKeys.high, 0):
+        let t = symKeys[k]
+        let ai = armImage(gate.get, t, armFields[t], fill)
+        if ai.isNone: ok = false; break
+        if k == symKeys.high: img = ai.get
+        else:
+          let sel = variantDiscEq(discBoxed[], int64(t))
+          for i in 0 ..< img.len: img[i] = iteFolded(sel, ai.get[i], img[i])
+      if ok: sv.vImage = img
+  elif gate.isSome and armFields.hasKey(e.vlTagOrd):
     sv.vImage = armImage(gate.get, e.vlTagOrd, armFields[e.vlTagOrd],
                          (if e.vlZeroFilled: zeroImage(gate.get)
                           else: unwrittenImage(gate.get))).get(@[])

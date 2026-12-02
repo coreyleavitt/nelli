@@ -1864,10 +1864,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79l (678->679, renumbered from 704 at landing): the element-store capture records are reset at every run start; a process death after a declined element store is a named `sxUnknown`. Verdicts change; no key bytes change.
     ## RFC-0016 W-36h (679->680, renumbered from 706 at landing): a slice bound that is a bit-vector (a `var` local, a field, a call result) is its signed Int view; `formatFloat` with a variable format or precision is the case split over its literal values. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-09g (680->681, renumbered from 707 at landing): a closure returning a `ref` and a `map` to a `ref` past the bound are exact (per-index allocation families); a free-length `map` with an opaque call is guarded per element; walker semantics only.
-    ## RFC-0016 W-36h (678->706, placeholder): a slice bound that is a bit-vector (a `var` local, a field, a call result) is its signed Int view; `formatFloat` with a variable format or precision is the case split over its literal values. Verdicts change; no key bytes change.
     ## RFC-0016 W-36i (681->682, renumbered from 708 at landing): `isSorted` and `sort`/`sorted` over a seq of scalars by `cmp` are modelled at any length (`lowerHofOrder`), not walked. Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 PRC-NESTVAR-f (W-71f items 5, 7, 8; 682->683, renumbered from 705 at landing): an out-of-arm write over an active nested discriminator is exact; a move taints no path that reads no unwritten byte; a minted Int constant enters the image as a stamped bit-vector; an out-of-arm write keeps the image.
-    check symexWalkerVersion == "683"
+    ## RFC-0016 HRV-07e (683->684, renumbered from 710 at landing): an inline-lambda element of an array of routines is dispatched; an arm-field constructor narrowed past the fork budget is one literal over the symbolic discriminator. Verdicts change; key bytes change for a variant literal with a symbolic discriminator.
+    check symexWalkerVersion == "684"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -9166,9 +9166,9 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         plainEnglishSymValKind(seqSV.kind) & ", not a modelled seq -- " &
         "degraded to sxUnknown (feUnsupportedExprKind)", "__hofOrdDegrade")
   let lenZ = seqSV.seqLen # [placeholder-audited]
-  proc le(x, y: SymVal): Z3Bool =
+  proc elemLe(x, y: SymVal): Z3Bool =
     if desc: lowerCmp(y, x, bLe).bo else: lowerCmp(x, y, bLe).bo
-  proc lt(x, y: SymVal): Z3Bool =
+  proc elemLt(x, y: SymVal): Z3Bool =
     if desc: lowerCmp(y, x, bLt).bo else: lowerCmp(x, y, bLt).bo
   proc axiom(f: Z3Bool) =
     currentClosureCallAxioms.add f
@@ -9177,7 +9177,7 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
   for a in seqArrs(seqSV): srcIds.incl astId(ctx, a.raw)
   let lastIx = lenZ - mkInt(1)
   proc pairLemmas(sv: SymVal; guard: Z3Bool; ts: seq[Z3Int]): seq[Z3Bool] =
-    ## `le(sv[a], sv[c])` for `0 <= a <= c < len`, over the distinct terms
+    ## `elemLe(sv[a], sv[c])` for `0 <= a <= c < len`, over the distinct terms
     ## of `ts` with 0 and `len - 1` (at most `ordPairTerms` of them: past it
     ## a refutation may stay `sxUnknown`; no lemma is ever wrong).
     var seen: HashSet[int]
@@ -9191,18 +9191,18 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
       for c in us:
         if astId(ctx, a.raw) == astId(ctx, c.raw): continue
         let ante = guard and a >= mkInt(0) and a <= c and c < lenZ
-        result.add ante.implies(le(seqElemAt(sv, a), seqElemAt(sv, c)))
+        result.add ante.implies(elemLe(seqElemAt(sv, a), seqElemAt(sv, c)))
   if not isSort:
     let okName = freshDegradeName("__srtok")
     let ok = defineRecFun[Z3Int, Z3Bool](ctx, okName,
       proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
         ite(n <= mkInt(1), mkBool(true),
             self.apply(n - mkInt(1)) and
-              le(seqElemAt(seqSV, n - mkInt(2)), seqElemAt(seqSV, n - mkInt(1)))))
+              elemLe(seqElemAt(seqSV, n - mkInt(2)), seqElemAt(seqSV, n - mkInt(1)))))
     let b = ok.apply(lenZ)
     let k = mkIntVar(ctx, freshDegradeName("__srt.k"))
     axiom((not b).implies(k >= mkInt(0) and k + mkInt(1) < lenZ and
-      not le(seqElemAt(seqSV, k), seqElemAt(seqSV, k + mkInt(1)))))
+      not elemLe(seqElemAt(seqSV, k), seqElemAt(seqSV, k + mkInt(1)))))
     proc okPairs(ts: seq[(int, Z3AnyAst)]): seq[Z3Bool] =
       var ixs: seq[Z3Int]
       for (kind, t) in ts: ixs.add wrap[Z3Int](ctx, t.raw)
@@ -9217,7 +9217,7 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; j, n: Z3Int): Z3Int =
       let x = seqElemAt(seqSV, n - mkInt(1))
       let y = seqElemAt(seqSV, j)
-      let before = lt(x, y) or (lowerCmp(x, y, bEq).bo and n - mkInt(1) < j)
+      let before = elemLt(x, y) or (lowerCmp(x, y, bEq).bo and n - mkInt(1) < j)
       ite(n <= mkInt(0), mkInt(0),
           self.apply(j, n - mkInt(1)) + ite(before, mkInt(1), mkInt(0))))
   let find = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, findName,

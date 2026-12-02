@@ -205,6 +205,15 @@ type
     inPlaceSteps*: seq[InPlaceStep]
       ## RFC-0005 S8ca. The in-place element writes this path made while it
       ## had a `viewMarks` entry, in order. Inherited as `viewMarks` is.
+    freshOnly*: bool
+      ## RFC-0016 SND-19c. True only when every bit of `taint` came from a
+      ## fork that differs from the clean one by a fresh free variable (the
+      ## sign of a NaN, `TaintCond.freshOnly`): the pc carries no degraded
+      ## lowering's residue, so `solveTargetHit` refutes a hit on it under
+      ## the caller's budget (a SAT is still a replayed candidate). Cleared
+      ## by `forkPathTainted` and `taintInPlace` (any other degrade), kept
+      ## by `forkPath`, and `forkPathMerged` keeps it only when both sides
+      ## are clean or fresh-only. False is always sound.
     strOwn*: Table[string, tuple[val, own: Z3AnyAst]]
       ## RFC-0016 SND-STRLIT-D. Per string field heap (its key): the ref to
       ## Bool array saying which cells hold a string that owns its memory,

@@ -338,7 +338,8 @@ proc floatSignBit*(a: SymVal): Z3Bool =
   if foldedBoolValue(isNan) == Z3_L_FALSE:
     return neg
   if currentLowerSinks != nil:
-    syncUninitReadCond(isNan, feUnsupportedOpHavoc, nanMsg, prune = true)
+    syncUninitReadCond(isNan, feUnsupportedOpHavoc, nanMsg, prune = true,
+                         freshOnly = true)
   else:
     queueDegrade(feUnsupportedOpHavoc, nanMsg)
   let choice = mkBoolVar(freshDegradeName("__nanSign"))

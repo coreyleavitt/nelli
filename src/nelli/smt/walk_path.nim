@@ -130,7 +130,8 @@ template forkPathTaintPrimitive*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env
        loopIters: parent.loopIters,                      ## RFC-0005 S8y
        viewMarks: parent.viewMarks,                      ## RFC-0005 S8ca
        inPlaceSteps: parent.inPlaceSteps,                ## RFC-0005 S8ca
-       strOwn: parent.strOwn)                            ## RFC-0016 SND-STRLIT-D
+       strOwn: parent.strOwn,                            ## RFC-0016 SND-STRLIT-D
+       freshOnly: parent.freshOnly)                      ## RFC-0016 SND-19c
 
 template forkPath*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env): Path =
   ## R3 hardening: the ONLY spelling ordinary fork sites use to derive a
@@ -163,6 +164,7 @@ template forkPathTainted*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env;
     let newUb = tok.ub - parent.undefined
     if newUb != {}:
       pathHooks.noteUbAtFork(parent.taint, child, newUb)
+    child.freshOnly = false   # SND-19c: any other degrade; a site re-sets it
     child
 
 template forkPathMerged*(callee: Path; pcExpr: seq[Z3Bool]; envExpr: Env;
@@ -187,6 +189,9 @@ template forkPathMerged*(callee: Path; pcExpr: seq[Z3Bool]; envExpr: Env;
                                         (caller.undefined -
                                          caller.undefinedViaOnly))
     merged.nilDeref = callee.nilDeref or caller.nilDeref
+    # RFC-0016 SND-19c: fresh-only only if neither side holds other taint.
+    merged.freshOnly = (callee.taint == {} or callee.freshOnly) and
+                       (caller.taint == {} or caller.freshOnly)
     # RFC-0005 S8y: a closure body's descent starts from a fresh root, so
     # the caller's loop depths are joined back in (the deeper of the two).
     for (loop, n) in caller.loopIters:
@@ -246,6 +251,7 @@ proc taintInPlace*(p: Path; d: Degrade) =
   let priorTaint = p.taint
   let priorUb = p.undefined
   p.taint = p.taint + d.path
+  p.freshOnly = false                  ## RFC-0016 SND-19c
   p.undefined = p.undefined + d.ub     ## RFC-0016 W1-d3
   p.undefinedViaOnly = p.undefinedViaOnly - d.ub   ## RFC-0016 W3-z R7
   let newUb = d.ub - priorUb   ## INT-34 B1: inline empty test, as `forkPathTainted`

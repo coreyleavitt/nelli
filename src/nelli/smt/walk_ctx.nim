@@ -866,7 +866,10 @@ proc solveTargetHit*(w: var WalkCtx; p: Path):
   let exLiveStart = w.sinks.extractionErrors.len
   var solveSettings = w.settings
   if p.taint != {}:
-    solveSettings.budget.queryRLimit = taintedSolveRLimit(w.settings)
+    # RFC-0016 SND-19c: a fresh-only fork's query is as cheap as the clean
+    # one's (no degraded residue), so it keeps the caller's budget.
+    if not p.freshOnly:
+      solveSettings.budget.queryRLimit = taintedSolveRLimit(w.settings)
     for depth in w.budgetOutDepths:
       if p.atLeastAsDeep(depth):
         inc symexTargetSolveStats.declined

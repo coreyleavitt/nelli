@@ -73,6 +73,12 @@ type TaintCond* = object
   cond*: Z3Bool
   kind*: SymexErrorKind
   msg*: string
+  freshOnly*: bool
+    ## RFC-0016 SND-19c. The tainted side differs from the clean one by a
+    ## fresh free variable only (the NaN sign choice): its pc holds no
+    ## degraded lowering's residue, so `drainUninitReads` marks the fork
+    ## `Path.freshOnly` and a hit on it is refuted under the caller's own
+    ## budget, not `taintedSolveRLimit`.
   prune*: bool
     ## RFC-0016 HRV-09. The tainted side is dropped when the path's query with
     ## the condition is UNSAT (`drainUninitReads`, only when every deposit of
@@ -577,13 +583,14 @@ proc syncRegexRaiseMsg*(msg: string) =
     currentLowerSinks[].raiseOrder.add rskRegex   # RFC-0005 S8bb
 
 proc syncUninitReadCond*(cond: Z3Bool; kind: SymexErrorKind; msg: string;
-                         prune = false) =
+                         prune = false; freshOnly = false) =
   ## RFC-0005 S8bv; RFC-0016 PRC-STRLIB-c. A per-path taint condition: an
   ## inline HOF's unwritten-element read (S8bv), or the part count a bounded
   ## `split` model does not cover (W-41c). See syncParseIntRaiseCond.
   if currentLowerSinks != nil:
     currentLowerSinks[].uninitReadConds.add TaintCond(cond: cond, kind: kind,
-                                                      msg: msg, prune: prune)
+                                                      msg: msg, prune: prune,
+                                                      freshOnly: freshOnly)
     currentLowerSinks[].raiseOrder.add rskUninitRead
 
 proc syncArithTrapCond*(cond: ArithTrap) =

@@ -169,3 +169,28 @@ suite "SND-19: the other sign of a NaN":
     check pinFind(csResult, tLabel("hit")).status == sxSat
     # natively positive: an unconfirmed candidate, not a refutation
     check pinFind(csResultDead, tLabel("hit")).status == sxUnknown
+
+# ---- a sign read of a value that can be a NaN, refuted by a later fact -------
+# `a mod b` is a NaN where `b` is zero, so the NaN fork of the sign read is
+# live when `signbit` is read. The fork differs from the clean one by a fresh
+# variable only: a hit on it is refuted under the caller's budget (SND-19c),
+# not the reduced budget of a degraded path, whose bit-level fmod query ran
+# out (`beSolverUndef`, the `prc41_libm` pins).
+proc sbModDead(a, b: float) =
+  # 1e22 mod 7.0 is 4.0: never negative
+  if a == 1e22 and b == 7.0 and signbit(a mod b): symexTarget("hit")
+proc sbModLive(a, b: float) =
+  # -6.5 mod 2.5 is -1.5
+  if a == -6.5 and b == 2.5 and signbit(a mod b): symexTarget("hit")
+proc sbModSame(a, b: float) =
+  # the `same` shape of the libm pins: the sign is read after `r == w`
+  let r = a mod b
+  if a == 5.5 and b == 2.0 and r == 1.5 and signbit(r) != signbit(1.5):
+    symexTarget("hit")
+
+suite "SND-19c: a fresh-only NaN fork is refuted under the caller's budget":
+  test "the sign of a finite fmod result is exact, both ways":
+    check pinFind(sbModDead, tLabel("hit")).status == sxUnsat
+    check pinFind(sbModLive, tLabel("hit")).status == sxSat
+  test "the sign read after the value is pinned":
+    check pinFind(sbModSame, tLabel("hit")).status == sxUnsat

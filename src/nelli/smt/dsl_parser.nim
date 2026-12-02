@@ -1638,6 +1638,14 @@ type
                                    ## element (not an array's or a table's):
                                    ## `orderOperands` checks such an index
                                    ## where Nim does and reads it late.
+    unsignedRangeStore*: bool
+                                   ## RFC-0016 HRV-86b. Set for the one store
+                                   ## of an `inc` / `dec` over a range with an
+                                   ## unsigned base, whose value wraps modulo
+                                   ## 2^width and may leave the range
+                                   ## unchecked (native); `parseAsgn` takes it
+                                   ## where a ranged field or element store
+                                   ## otherwise needs the range check.
     indexConvPending*: bool
                                    ## RFC-0005 S8i. Set by the array-index
                                    ## parse for the one hidden conversion Nim
@@ -8631,6 +8639,9 @@ type OrdStepCheck = enum
   oscIntFamily    ## an integer type: the arithmetic's own overflow check
   oscBounds       ## the bounds `lo .. hi`
   oscUnknown      ## a type the walk does not read bounds from
+  oscUnsignedWrap ## a range over an unsigned base under `inc` / `dec`:
+                  ## unchecked, the sum wraps modulo 2^width (RFC-0016 HRV-86b)
+  oscBool         ## a `bool`: the ordinal 0 / 1, `OverflowDefect` outside it
 
 proc rangeBaseUnsigned(x: NimNode): bool =
   ## RFC-0016 K9e. Whether `x` is a `range` over an unsigned base
@@ -8660,8 +8671,10 @@ proc ordStepBounds(x: NimNode; ownRange: bool; lo, hi: var int64): OrdStepCheck 
   ##     checked against the whole enum; under `inc` / `dec` (`ownRange`) the
   ##     range itself, so `inc` of 3 in a `range[0..3]` variable raises;
   ##   * an integer type: none beyond the arithmetic's own overflow check;
-  ##   * a `range` over an unsigned base under `inc` / `dec`: none at all
-  ##     (`oscUnknown`, so the caller declines).
+  ##   * a `range` over an unsigned base under `inc` / `dec`: none at all,
+  ##     `oscUnsignedWrap` (RFC-0016 HRV-86b: the value wraps modulo 2^width
+  ##     and may leave the range, as probed natively);
+  ##   * a `bool`: `oscBool`, ordinals 0 and 1 (`OverflowDefect` past them).
   # `var` (and `lent`, which Nim types as `var`) wraps the value's type
   # without changing its ordinal semantics (a `var int` parameter is an
   # `int`): read the kind off the underlying type. `classifyType(x)` already
@@ -8677,6 +8690,10 @@ proc ordStepBounds(x: NimNode; ownRange: bool; lo, hi: var int64): OrdStepCheck 
     lo = 0
     hi = 255
     oscBounds
+  of ntyBool:
+    lo = 0
+    hi = 1
+    oscBool
   of ntyEnum:
     # The lifted enum carries its first and last ordinal as its range (the
     # typed `getTypeImpl` drops explicit `= N` ordinals, so it is not read).
@@ -8694,9 +8711,13 @@ proc ordStepBounds(x: NimNode; ownRange: bool; lo, hi: var int64): OrdStepCheck 
       return oscUnknown
     if not ownRange: return ordStepBounds(impl[1][1], false, lo, hi)
     # RFC-0016 K9e: over an unsigned base the step is unchecked (probed:
-    # `inc` of 10 in a `range[0'u8 .. 10'u8]` raises nothing), and the
-    # out-of-range value is not modelled.
-    if rangeBaseUnsigned(x): return oscUnknown
+    # `inc` of 10 in a `range[0'u8 .. 10'u8]` raises nothing). HRV-86b: the
+    # value is the unsigned sum modulo 2^width (probed: 11, 255 from `dec`
+    # of 0, 4 from `inc 250` of 10), stored as it is.
+    if rangeBaseUnsigned(x):
+      let ut = classifyType(x).ty
+      if ut.kind != itInt or ut.signed: return oscUnknown
+      return oscUnsignedWrap
     # The classified range's bounds (a `Natural`'s `high(int)` included).
     let t = classifyType(x).ty
     if t.kind != itInt or not t.hasRange: return oscUnknown
@@ -8708,6 +8729,22 @@ proc ordStepBounds(x: NimNode; ownRange: bool; lo, hi: var int64): OrdStepCheck 
     oscIntFamily
   else:
     oscUnknown
+
+proc rangeOverNarrowBase(x: NimNode; target: IRType): bool =
+  ## RFC-0016 HRV-86b. `x` is a `range` whose BASE type is a `char` or an
+  ## enum, and every ordinal of that base fits `target` (an integer type
+  ## narrower than the 64 bits the range is classified at): a narrowing
+  ## conversion of `x` to `target` loses no bit. Natively `succ` / `pred` of
+  ## such a range are checked against the base type, so the value can leave
+  ## the range's own bounds but never the base's.
+  if x.typeKind != ntyRange or target.kind != itInt or target.width >= 64:
+    return false
+  var lo, hi: int64
+  if ordStepBounds(x, ownRange = false, lo, hi) != oscBounds: return false
+  let wLo = if target.signed: -(1'i64 shl (target.width - 1)) else: 0'i64
+  let wHi = if target.signed: (1'i64 shl (target.width - 1)) - 1
+            else: (1'i64 shl target.width) - 1
+  lo >= wLo and hi <= wHi
 
 proc checkedOrdinalStep(base: IRExpr; baseTy: IRType; step: IRExpr;
                         stepTy: IRType; isAdd: bool; lo, hi: int64;
@@ -8746,6 +8783,20 @@ proc checkedOrdinalStep(base: IRExpr; baseTy: IRType; step: IRExpr;
   if baseTy.width == 64 and baseTy.signed: mkVar(v)
   else: mkConvIntWidth(mkVar(v), 64, true, baseTy.width, baseTy.signed,
                        hasRange = true, lo = lo, hi = hi)
+
+proc boolOrdinalStep(base, step: IRExpr; stepTy: IRType; isAdd: bool;
+                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-86b. `succ` / `pred` / `inc` / `dec` of a `bool`: the
+  ## ordinal 0 / 1 is read from the Z3 bool, stepped as `checkedOrdinalStep`
+  ## steps every ordinal (`OverflowDefect` outside 0 .. 1, probed natively:
+  ## `succ(true)`, `pred(false)`, `inc` of true), and read back as `ord != 0`.
+  ## `base` is evaluated once, in the condition of the lift.
+  let o = freshSynth(ctx, "boolOrd")
+  preamble.add mkLet(o, tInt(64, signed = true), mkIntLit(0))
+  preamble.add mkIf(@[mkBranch(base, mkAssign(o, mkIntLit(1)))])
+  let r = checkedOrdinalStep(mkVar(o), tInt(64, signed = true), step, stepTy,
+                             isAdd, 0, 1, preamble, ctx)
+  mkBinop(bNe, r, mkIntLit(0))
 
 proc armYieldsValue(body: NimNode): bool =
   ## RFC-0005 s1. Does this branch arm produce a VALUE, or does it leave the
@@ -18926,6 +18977,15 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             mkConvIntWidth(parseExpr(wrapped, preamble, ctx),
                            innerTy.width, innerTy.signed,
                            outerTy.width, outerTy.signed)
+          elif rangeOverNarrowBase(wrapped, outerTy):
+            # RFC-0016 HRV-86b: a value of a `range` over `char` (or an
+            # enum) is read as its base type, whose every ordinal fits the
+            # narrower target (`succ(x)` of a `range['a' .. 'c']` is `'d'`,
+            # checked against `char`'s bounds, not the range's): the
+            # conversion drops no bit.
+            mkConvIntWidth(parseExpr(wrapped, preamble, ctx),
+                           innerTy.width, innerTy.signed,
+                           outerTy.width, outerTy.signed)
           else:
             # An implicit NARROWING hidden conversion is not expected from
             # sound Nim typing (Nim widens implicitly; it does not implicitly
@@ -21384,6 +21444,17 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # match stays the fast path for shapes the compiler leaves unexpanded).
     # For an int-classified operand they are plain arithmetic: pred → `-`,
     # succ → `+`, with the default step 1 when the typed AST omits it.
+    # RFC-0016 HRV-86b: `succ` / `pred` of a `bool`.
+    if calleeSym.strVal in ["pred", "succ"] and n.len in [2, 3] and
+       n[1].typeKind == ntyBool and classifyType(n[1]).ty.kind == itBool:
+      let base = parseAtomicOperand(n[1], preamble, ctx)  ## A2a chokepoint (pred/succ)
+      let mark = preamble.len
+      let step = if n.len == 3: parseAtomicOperand(n[2], preamble, ctx)  ## A2a chokepoint (pred/succ)
+                 else: mkIntLit(1)
+      keepInlineRaiseOrder(base, n[1], mark, preamble, ctx)
+      let stepTy = if n.len == 3: classifyType(n[2]).ty else: nil
+      return boolOrdinalStep(base, step, stepTy, calleeSym.strVal == "succ",
+                             preamble, ctx)
     if calleeSym.strVal in ["pred", "succ"] and n.len in [2, 3] and
        n[1].typeKind != ntyNone and
        classifyType(n[1]).ty.kind == itInt:
@@ -21405,7 +21476,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         let checked = checkedOrdinalStep(base, classifyType(n[1]).ty, step,
           stepTy, calleeSym.strVal == "succ", lo, hi, preamble, ctx)
         if checked != nil: return checked
-      of oscUnknown: discard
+      of oscUnknown, oscUnsignedWrap, oscBool: discard
       preamble.add ctx.declineAtSite(feUnsupportedOp,
         siteMsg(n, "`" & calleeSym.strVal & "` on `" & n[1].repr &
                 "`: the bounds of its type are not modelled -- path " &
@@ -28006,8 +28077,9 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
     if lty.kind == itInt and (lty.hasRange or
          unwrapHidden(n[1]).typeKind in {ntyChar, ntyEnum}):
       ordStepBounds(unwrapHidden(n[1]), ownRange = true, oLo, oHi)
+    elif lty.kind == itBool: oscBool
     else: oscIntFamily
-  let intLike = lty.kind == itInt and osc != oscUnknown
+  let intLike = lty.kind in {itInt, itBool} and osc != oscUnknown
   # RFC-0016 PRC-28: a call in an index runs once, before the step.
   let recv =
     if not intLike: n[1]
@@ -28024,7 +28096,11 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
   preamble.add mkLet(oldTmp, lty, parseExpr(recv, preamble, ctx))
   let stepIR = if n.len >= 3: parseExpr(n[2], preamble, ctx) else: mkIntLit(1)
   var newVal = siteBinop(if isInc: bAdd else: bSub, mkVar(oldTmp), stepIR, n)
-  if osc == oscBounds:
+  if osc == oscBool:
+    # RFC-0016 HRV-86b: a `bool` field or element, the ordinal 0 / 1.
+    newVal = boolOrdinalStep(mkVar(oldTmp), stepIR,
+      (if n.len >= 3: classifyType(n[2]).ty else: nil), isInc, preamble, ctx)
+  elif osc == oscBounds:
     let stepTy = if n.len >= 3: classifyType(n[2]).ty else: nil
     let checked = checkedOrdinalStep(mkVar(oldTmp), lty, stepIR, stepTy,
                                      isInc, oLo, oHi, preamble, ctx)
@@ -28041,7 +28117,12 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
         mkConvIntWidth(checked, lty.width, lty.signed, lty.width, lty.signed,
                        hasRange = true, lo = oLo, hi = oHi)
       else: checked
-  parseAsgn(nnkAsgn.newTree(target, newEmptyNode()), newVal, preamble, ctx)
+  # RFC-0016 HRV-86b: the wrapped value of a range over an unsigned base is
+  # stored unchecked, as native stores it.
+  let keepUnsigned = ctx.unsignedRangeStore
+  ctx.unsignedRangeStore = osc == oscUnsignedWrap
+  result = parseAsgn(nnkAsgn.newTree(target, newEmptyNode()), newVal, preamble, ctx)
+  ctx.unsignedRangeStore = keepUnsigned
 
 proc smallCounterBind(iterVar: NimNode; iterName, ivName: string;
                       intTy: IRType): IRStmt =
@@ -29726,8 +29807,15 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
           preamble[ci].vfWrite = true
           break
     let val = asgnRhs()
+    # RFC-0016 HRV-86b: an integer literal inside the range needs no check
+    # (the compiler proved it), and the wrapped value of a `inc` / `dec` of
+    # a range over an unsigned base is stored unchecked, as native does.
+    let litInRange = val != nil and val.kind == iekIntLit and
+      fieldTy.kind == itInt and fieldTy.hasRange and
+      val.ival >= fieldTy.rangeLo and val.ival <= fieldTy.rangeHi
     if not (fieldTy.kind == itInt and fieldTy.hasRange and
-            not carriesRangeCheck(val, fieldTy)):
+            not carriesRangeCheck(val, fieldTy) and not litInRange and
+            not ctx.unsignedRangeStore):
       let fw = valueFieldWrite(lhs, val, preamble, ctx)
       return fw.toStmt
   ctx.declineMarker(feUnsupportedStmtKind, &"unsupported nnkAsgn shape: {n.repr}")
@@ -31572,7 +31660,8 @@ proc parseStmtInner(n: NimNode,
     elif n.len >= 2 and n[0].kind == nnkSym and isBuiltinNamed(n[0], ["inc", "dec"]) and
          (block:
             let recv = unwrapHidden(n[1])
-            recv.kind == nnkSym and classifyType(recv).ty.kind == itInt):
+            recv.kind == nnkSym and
+            classifyType(recv).ty.kind in {itInt, itBool}):
       # Phase 15 R8. `inc(i)`/`dec(i)` on an INT receiver — the normal ordinal
       # mutation. Lower to the equivalent env rebind `i = i ± y` (`y` defaults to
       # 1) so the int case symexes natively (the `{.magic.}` body is not walked).
@@ -31590,8 +31679,15 @@ proc parseStmtInner(n: NimNode,
       # `OverflowDefect`, not `RangeDefect`). An enum or a `char` wrapped.
       var lo, hi: int64
       case ordStepBounds(recv, ownRange = true, lo, hi)
-      of oscIntFamily:
+      of oscIntFamily, oscUnsignedWrap:
+        # RFC-0016 HRV-86b: a range over an unsigned base is the unsigned
+        # sum, wrapping modulo 2^width, unchecked (probed natively).
         return mkAssign(nm, siteBinop(bop, mkVar(nm), stepIR, n))
+      of oscBool:
+        # RFC-0016 HRV-86b: a `bool`, the ordinal 0 / 1.
+        let stepTy = if n.len >= 3: classifyType(n[2]).ty else: nil
+        return mkAssign(nm, boolOrdinalStep(mkVar(nm), stepIR, stepTy,
+                                            bop == bAdd, preamble, ctx))
       of oscBounds:
         let stepTy = if n.len >= 3: classifyType(n[2]).ty else: nil
         let checked = checkedOrdinalStep(mkVar(nm), incCls.ty, stepIR,
@@ -32259,10 +32355,15 @@ proc parseStmtInner(n: NimNode,
         # `inc` / `dec` do (probed), not the assignment's `RangeDefect`.
         if augTy != nil and baseOpStr in ["+", "-"]:
           var lo, hi: int64
-          if ordStepBounds(lhs, ownRange = true, lo, hi) == oscBounds:
+          let augOsc = ordStepBounds(lhs, ownRange = true, lo, hi)
+          if augOsc == oscBounds:
             let checked = checkedOrdinalStep(mkVar(nm), augTy, rhsIR,
               classifyType(n[2]).ty, baseOpStr == "+", lo, hi, preamble, ctx)
             if checked != nil: return mkAssign(nm, checked)
+          elif augOsc == oscUnsignedWrap:
+            # RFC-0016 HRV-86b: the `Inc` / `Dec` magic over an unsigned
+            # base is the unchecked unsigned sum, as `inc` / `dec`.
+            return mkAssign(nm, siteBinop(bop, mkVar(nm), rhsIR, n))
           return ctx.declineAtSite(feUnsupportedOp,
             siteMsg(n, "`" & augOp.strVal & "` on `" & lhs.repr &
                     "`: the bounds of its type are not modelled -- path " &

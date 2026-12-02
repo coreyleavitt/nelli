@@ -23,9 +23,10 @@
 ##    (walker 617) for an enum, `char` or ranged ordinal that is a field or a
 ##    seq element: it raises `OverflowDefect` outside its type's bounds, as
 ##    the bare-variable arm did since 0.9.1 (`00101ddb`). Declined by name
-##    still: `bool` (`succ`, `pred`, `inc`, `dec`), `succ` of a range over
-##    `char` (a hidden narrowing conversion), and a range over an unsigned
-##    base under `inc`/`dec` (the out-of-range value is not modelled).
+##    exact since HRV-86b (walker 687; `tsymex_0016_hrv86b_steps`): `bool`
+##    (`succ`, `pred`, `inc`, `dec`), `succ` / `pred` of a range over `char`,
+##    and `inc` / `dec` of a range over an unsigned base (the unchecked,
+##    wrapped value). Their decline pins moved there as exact pins with twins.
 ## 5. An accepted PCRE pattern past 65536: a BUDGET ceiling, never raised
 ##    (`pcreMaxLength`); a pattern whose compiled-size bound passes it
 ##    declines (`seUnsupportedRegex`), one within it is exact.
@@ -130,18 +131,6 @@ proc decNatField(x: Natural) =
 proc decNatFieldG(x: Natural) =
   var o = Obj(n: x)
   if x > 0: dec o.n
-proc succBool(x: bool) =
-  if succ(x): symexTarget("hit")
-proc incBool(x: bool) =
-  var b = x
-  inc b
-  if b: symexTarget("hit")
-proc succRangeChar(x: CR) =
-  if succ(x) == 'd': symexTarget("hit")
-proc incRangeUnsigned(x: RU8) =
-  var y = x
-  inc y
-  if y == 11: symexTarget("hit")
 
 # ---- 5. PCRE patterns past 65536 ---------------------------------------------
 proc rePast(s: string) =
@@ -223,15 +212,6 @@ suite "RFC-0016 HRV-86 item 4: succ / pred / inc / dec past a type's bounds":
     check pinFind(decNatField, tRaisedExn("OverflowDefect")).status == sxRaised
   test "dec of a Natural field above 0 (refuted)":
     check pinFind(decNatFieldG, tRaisedExn("OverflowDefect")).status == sxUnsat
-  test "succ of a bool declines by name":
-    pinDecline(succBool, ck("succ_bool"), feUnsupportedOp)
-  test "inc of a bool declines by name":
-    pinDecline(incBool, ck("inc_bool"), feUnsupportedOp)
-  test "succ of a range over char declines by name (a narrowing conversion)":
-    pinDecline(succRangeChar, ck("succ_range_char"), feUnsupportedExprKind)
-  test "inc of a range over an unsigned base declines by name":
-    pinDecline(incRangeUnsigned, ck("inc_range_unsigned"), feUnsupportedOp,
-               needle = "bounds of its type are not modelled")
 
 suite "RFC-0016 HRV-86 item 5: a PCRE pattern past the 65536 ceiling":
   test "a pattern whose size bound passes 65536 declines by name":

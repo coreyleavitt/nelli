@@ -109,6 +109,11 @@ proc incRangedUnsigned(k: int) =
   inc a[0]
   if k == 1: symexTarget("inc_ranged")
 
+proc incRangedUnsignedVal(k: int) =
+  var a: array[2, range[0'u8 .. 5'u8]]
+  inc a[0]
+  if k == 1 and a[0] == 2: symexTarget("inc_ranged")
+
 proc incRangedTop(k: int) =
   var a: array[2, range[0 .. 5]]
   inc a[0], k
@@ -203,11 +208,15 @@ suite "S8bc (7): mgetOrPut":
     checkpoint $u.status & " " & show(u.errors)
     check u.status == sxSat
 
-  test "inc on an unsigned-range element declines, never the silent no-op":
+  test "inc on an unsigned-range element is the unchecked sum (RFC-0016 HRV-86b, walker 687)":
+    # It declined before; native adds with no check and no raise.
     let r = symexFind(incRangedUnsigned, tLabel("inc_ranged"))
     checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.anyIt(it.kind == feUnsupportedOp and "`inc`" in it.msg)
+    check r.status == sxSat
+    # The twin: the element reads 1 after the step, never 2.
+    let u = symexFind(incRangedUnsignedVal, tLabel("inc_ranged"))
+    checkpoint $u.status & " " & show(u.errors)
+    check u.status == sxUnsat
 
   test "t[k] += v raises KeyError for an absent key":
     let a = symexFind(augAbsent, tLabel("aug_absent"))

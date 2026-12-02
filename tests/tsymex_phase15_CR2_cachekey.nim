@@ -1859,7 +1859,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-42h rest (673->674, renumbered from 700 at landing): `$` and `==` of an OrderedTable are the ordered key walk; walker semantics only.
     ## RFC-0016 W-41j (674->675, renumbered from 699 at landing): `fmt` of a float of type `f` is exact at every magnitude and a precision to 32.
     ## RFC-0016 W-36g (675->676, renumbered from 702 at landing): a sort comparator in a one-statement body is read by its sign; a slice bound that is a `let` over entry params is an Int. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "676"
+    ## RFC-0016 HRV-79l (676->704, placeholder): the element-store capture records are reset at every run start; a process death after a declined element store is a named `sxUnknown`. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "704"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

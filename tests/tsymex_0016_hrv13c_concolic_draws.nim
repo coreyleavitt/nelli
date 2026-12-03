@@ -9,6 +9,8 @@ import std/[unittest, tables]
 import nelli
 import nelli/concolic
 import nelli/choice
+import nelli/symex
+import ./s8cu_helpers
 
 proc floatGate(x: float) {.cover.} =
   if x == 1.5e300:
@@ -28,6 +30,22 @@ proc wideStrGate(s: string) {.cover.} =
   else:
     discard "miss"
 
+# The walker verdicts the flip model rests on, pinned natively (`pinFind`):
+# an IEEE binary64 equality, a signed zero, a byte-faithful string equality,
+# each with a refuting twin.
+proc pfFloat(x: float) =
+  if x == 1.5e300: symexTarget("hit")
+proc pfFloatNo(x: float) =
+  if x < 0.0 and x == 1.5e300: symexTarget("hit")
+proc pfNegZero(x: float) =
+  if x == 0.0 and 1.0 / x < 0.0: symexTarget("hit")
+proc pfNegZeroNo(x: float) =
+  if x == 0.0 and 1.0 / x < 0.0 and x > 0.0: symexTarget("hit")
+proc pfStr(s: string) =
+  if s == "kq7Z": symexTarget("hit")
+proc pfStrNo(s: string) =
+  if s.len == 3 and s == "kq7Z": symexTarget("hit")
+
 proc pairGate(p: (int, int)) {.cover.} =
   if p[0] == 77777 and p[1] == 33333:
     discard "gate"
@@ -40,6 +58,16 @@ template run(strat, prop: untyped): FuzzReport =
     var frontier = newCoverageFrontier()
     fuzz(strat, inProcessTarget(prop), frontier,
          FuzzSettings(seed: 42'u64, maxIterations: 60), assist = assist)
+
+suite "RFC-0016 HRV-13c: the walker verdicts under the flip model":
+
+  test "float equality, signed zero and string equality, each with a refuting twin":
+    check pinFind(pfFloat, tLabel("hit")).status == sxSat
+    check pinFind(pfFloatNo, tLabel("hit")).status == sxUnsat
+    check pinFind(pfNegZero, tLabel("hit")).status == sxSat
+    check pinFind(pfNegZeroNo, tLabel("hit")).status == sxUnsat
+    check pinFind(pfStr, tLabel("hit")).status == sxSat
+    check pinFind(pfStrNo, tLabel("hit")).status == sxUnsat
 
 suite "RFC-0016 HRV-13c parts 1 and 5: a float draw is symbolic and flips":
 

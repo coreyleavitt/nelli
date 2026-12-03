@@ -1294,6 +1294,13 @@ type
       ## caller's (path facts, defect-survivor facts, the arm). Each was
       ## UNSAT with the caller's facts; the summary is replayed only where
       ## each still is (`pruneFactsHold`).
+    exitRets*: seq[SymVal]
+      ## RFC-0016 HRV-85f. Per exit (in `exits`' order), the value a hit
+      ## binds on that exit's path: `retSym` carrying the insertion order
+      ## the exit's `OrderedTable` result was built in (`orderedLike`). The
+      ## exit's delta re-asserts `retSym == result`, so each order holds on
+      ## its own replayed path; one `retSym` order over several exits would
+      ## not. Empty: every exit binds `retSym`.
 
 type
   Rfc0005S1CarrierProbe* = object

@@ -1880,7 +1880,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-09h (694->695, renumbered from 721 at landing): a `{scSpurious}`-only closure exit binds the call's value (an opaque call's havoc no longer drops the body's value arms). Verdicts change; no key bytes change.
     ## RFC-0016 HRV-79l (695->696, renumbered from 723 at landing): a shift (`delete`) of a captured seq then a store into it or an in-place shrink, beside an element store, is the entry buffer shrunk; verdicts change, no key bytes change.
     ## RFC-0016 W-36j (696->697, renumbered from 722 at landing): isSorted over floats and isSorted/sort/sorted by an int mod/div key comparator are modelled at any length. Verdicts change; key bytes change for those calls.
-    check symexWalkerVersion == "697"
+    ## RFC-0016 HRV-85f (697->727, placeholder): an `OrderedTable` closure result and a several-exit cache hit carry their order; a positional tuple element is mutated in place. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "727"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

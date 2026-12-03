@@ -3572,7 +3572,10 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
           var newEnv = p.env
           if stmt.retName.len > 0:
             newEnv[stmt.retName] = entry.retSym
-          for ex in entry.exits:
+          for i, ex in entry.exits:
+            # RFC-0016 HRV-85f: the exit's own ordered value (`exitRets`).
+            if stmt.retName.len > 0 and i < entry.exitRets.len:
+              newEnv[stmt.retName] = entry.exitRets[i]
             survivors.add forkPath(p, p.pc & ex, newEnv)
           continue
         # Build callee env
@@ -3998,15 +4001,20 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
                       cp.env["result"].strBuf == sbOwned):
                 allOwned = false
             if allOwned: cachedRet.strBuf = sbOwned
-          # RFC-0016 HRV-85e: a single exit's known `OrderedTable` order
-          # rides in the entry (its delta re-asserts `retSym == result`);
-          # with several exits no one order holds, and the hit keeps the
-          # free order.
-          if exitPaths.len == 1 and exitPaths[0].env.hasKey("result"):
-            cachedRet = orderedLike(cachedRet, exitPaths[0].env["result"])
+          # RFC-0016 HRV-85e/HRV-85f: each exit's known `OrderedTable`
+          # order rides in the entry beside that exit's delta (which
+          # re-asserts `retSym == result`), so a hit replaying several exits
+          # binds each path to its own order (`exitRets`), not one order
+          # over all of them.
+          var exitRets: seq[SymVal]
+          for cp in exitPaths:
+            exitRets.add(if cp.env.hasKey("result"):
+                           orderedLike(cachedRet, cp.env["result"])
+                         else: cachedRet)
           let entry = CallCacheEntry(retSym: cachedRet, exits: exits,
                                      args: argVals, outer: outerIn,
-                                     pruneFacts: pruneFacts)
+                                     pruneFacts: pruneFacts,
+                                     exitRets: exitRets)
           # A bucket holds one entry per distinct context it was walked
           # in, up to `callCacheBucketMax`; past it the call is walked.
           if not w.callCache.hasKey(key): w.callCache[key] = @[]
@@ -7420,6 +7428,59 @@ proc lowerClosureCall(env: Env, e: IRExpr): SymVal =
            ", which the same expression reads; the order of that read and " &
            "the write is not modelled (ceCaptureByRefUnmodelled)")
 
+proc closureOrderedResult(sym: SymVal;
+                          arms: seq[tuple[bc: seq[Z3Bool], v: SymVal]]): SymVal =
+  ## RFC-0016 HRV-85f. A closure call's result `sym` (its `funcApp`) carrying
+  ## the `OrderedTable` insertion order of the value its exit bound, through
+  ## tuple fields and array elements. Each arm is a clean value exit: its
+  ## guard (branch conditions and defect-survivor facts) and the value the
+  ## ground axiom `guard => sym == v` binds. Exit coverage confines the
+  ## caller to the disjunction of the guards, and the walk's paths are
+  ## disjoint, so on any continuation exactly one guard holds and `sym`'s
+  ## presence is that exit's: the order is the `ite` over the guards of each
+  ## exit's stamps, counter and gate (`orderedLike` for one exit). An exit
+  ## whose order is not known leaves `sym` unchanged: the free order (fails
+  ## closed).
+  result = sym
+  if arms.len == 0: return
+  for a in arms:
+    if a.v.kind != sym.kind: return
+  if arms.len == 1:
+    return orderedLike(sym, arms[0].v)
+  if sym.kind == svTable:
+    for a in arms:
+      if not tabOrderKnown(a.v): return
+    let ctx = sym.tabPresentRaw.ctx
+    var stamp = arms[^1].v.tabOrdStamp
+    var next = arms[^1].v.tabOrdNext
+    var gated = arms[^1].v.tabOrdGated
+    for i in countdown(arms.len - 2, 0):
+      var g = mkBool(true)
+      for c in arms[i].bc: g = g and c
+      stamp = wrap[Z3AnyAst](ctx, checkedIte(ctx, g.raw,
+                             arms[i].v.tabOrdStamp.raw, stamp.raw))
+      next = ite(g, arms[i].v.tabOrdNext, next)
+      gated = gated or arms[i].v.tabOrdGated
+    result.tabOrdKnown = true
+    result.tabOrdStamp = stamp
+    result.tabOrdNext = next
+    result.tabOrdGated = gated
+    result.tabOrdFor = sym.tabPresentRaw
+  elif sym.kind == svTuple:
+    for a in arms:
+      if a.v.fields.len != sym.fields.len: return
+    for i in 0 ..< sym.fields.len:
+      var sub: seq[tuple[bc: seq[Z3Bool], v: SymVal]]
+      for a in arms: sub.add (bc: a.bc, v: a.v.fields[i])
+      result.fields[i] = closureOrderedResult(sym.fields[i], sub)
+  elif sym.kind == svArray:
+    for a in arms:
+      if a.v.arrElems.len != sym.arrElems.len: return
+    for i in 0 ..< sym.arrElems.len:
+      var sub: seq[tuple[bc: seq[Z3Bool], v: SymVal]]
+      for a in arms: sub.add (bc: a.bc, v: a.v.arrElems[i])
+      result.arrElems[i] = closureOrderedResult(sym.arrElems[i], sub)
+
 proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         label: string; callerEnv: Env;
                         bodyOverride: IRStmt = nil;
@@ -8188,6 +8249,11 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # would share them across every index, so it does not take such a body
   # (`hofArmsFailed`).
   var uncertainDrop = false
+  # RFC-0016 HRV-85f: each clean value exit's guard and the value it binds
+  # `funcApp` to, for the `OrderedTable` order the result carries
+  # (`closureOrderedResult`); `ordAll` false when some exit is not one.
+  var ordArms: seq[tuple[bc: seq[Z3Bool], v: SymVal]]
+  var ordAll = true
   # RFC-0016 HRV-79c: a closure-returning body's value exits, each carrying
   # the closure it built on `result` (no retEq conjunct on the pc).
   var cloVals: seq[SymVal]
@@ -8226,7 +8292,9 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         uncertainDrop = true
         continue
       if collectArms: hofArmsFailed = true
-    if cp.pc.len == 0: continue
+    if cp.pc.len == 0:
+      ordAll = false   ## RFC-0016 HRV-85f: an unbound exit
+      continue
     sawValue = true
     # ADR-0012: cp.pc holds ONLY genuine branch conditions now (defect-survivor
     # negations were split into cp.defectSurvivorPc by the drains), so the guard
@@ -8235,6 +8303,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     # HRV-09h: the survivors join the guard too (`assertArm`), which is sound
     # because they also reach the calling continuation's own pc.
     assertArm(cp.pc[0 ..< cp.pc.high], cp.defectSurvivorPc, cp.pc[^1])
+    if cp.taint == {} and cp.env.hasKey("result"):   ## RFC-0016 HRV-85f
+      ordArms.add (bc: cp.pc[0 ..< cp.pc.high] & cp.defectSurvivorPc,
+                   v: cp.env["result"])
+    else: ordAll = false
     if collectArms:
       # RFC-0016 HRV-09c: the value `completeReturn` bound (`result` on the
       # path, else the return type's zero value).
@@ -8259,6 +8331,9 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if cp.taint != {} and collectArms: hofArmsFailed = true
       assertArm(cp.pc, cp.defectSurvivorPc,
                 retBindEq(funcApp, cp.env["result"]))
+      if cp.taint == {}:   ## RFC-0016 HRV-85f
+        ordArms.add (bc: cp.pc & cp.defectSurvivorPc, v: cp.env["result"])
+      else: ordAll = false
       if collectArms: hofArms.add (bc: cp.pc, v: cp.env["result"])   # HRV-09c
     else:
       # N16 (walker v96): a fallthrough path that never touched `result` at
@@ -8287,6 +8362,9 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       try:
         let zeroVal = defaultZero(cb.retTy, "__closureRet.zerodefault")
         assertArm(cp.pc, cp.defectSurvivorPc, retBindEq(funcApp, zeroVal))
+        if cp.taint == {}:   ## RFC-0016 HRV-85f
+          ordArms.add (bc: cp.pc & cp.defectSurvivorPc, v: zeroVal)
+        else: ordAll = false
         if collectArms: hofArms.add (bc: cp.pc, v: zeroVal)   # HRV-09c
       except ValueError:
         if collectArms: hofArmsFailed = true   # HRV-09c
@@ -8600,6 +8678,12 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
              " (ceUnsupportedHof)")
     if cloVals.len > 0: return cloVals[0]
     return nilClosure()
+  # RFC-0016 HRV-85f: the result carries the insertion order its value
+  # exits built, when every exit was bound clean. Not for the symbolic
+  # `map`/`filter` descent (`collectArms`), whose result stands for every
+  # index.
+  if ordAll and not uncertainDrop and not collectArms:
+    return closureOrderedResult(funcApp, ordArms)
   funcApp
 
 # ---- Phase 15 C4: DSL higher-order functions over seq[T] --------------------

@@ -19,8 +19,9 @@
 ## element; `setLen`, `move` and `new` of a field or element; a constructor
 ## omitting a `seq[byte]` field.
 ## Kept declined by name (HRV-64b): `<` over pointers (STY-03), `finished` of a
-## lambda iterator or a `var` iterator value, `cstring(s)` of a held string,
-## a user `=destroy` that writes a global, a by-value array to a `lent`-result
+## lambda iterator, a user `=destroy` that writes a global (HRV-64b closed the
+## range-typed target and `cstring(s)` of a string formal, and found `finished`
+## of a `var` iterator value exact since W-40h: `tsymex_0016_hrv64b_byvalue`), a by-value array to a `lent`-result
 ## routine (its formal's address), `deepCopy` and `shallowCopy` (never: they
 ## do not compile under orc without `--deepcopy:on`, or at all).
 import std/[unittest, strutils]
@@ -307,15 +308,6 @@ proc finLambda(n: int) =
     yield 1
   discard it()
   if finished(it) and n == 3: symexTarget("hit")
-iterator gen(): int {.closure.} =
-  yield 1
-proc finVar(n: int) =
-  var c = gen
-  discard c()
-  if finished(c) and n == 3: symexTarget("hit")
-proc cstrHeld(s: string) =
-  let c = cstring(s)
-  if $c == "ab" and s.len == 2: symexTarget("hit")
 type Dh = object
   a: int
 var dcount = 0
@@ -375,10 +367,8 @@ suite "RFC-0016 HRV-64: augmented assignment through a ref, ptr or element":
     check pinFind(aIndex, tRaisedExn("IndexDefect")).status == sxRaised
   test "a masked index does not raise (refuted)":
     check pinFind(aIndexNo, tRaisedExn("IndexDefect")).status == sxUnsat
-  test "a range-typed ref field stays declined (no range fork)":
-    let r = symexFind(aRange, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedStmtKind)
+  test "a range-typed ref field (HRV-64b: exact, sat)":
+    check pinFind(aRange, tLabel("hit")).status == sxSat
 
 suite "RFC-0016 HRV-64: {.bycopy.}":
   test "a bycopy object passed by value is a copy (sat)":
@@ -433,16 +423,6 @@ suite "RFC-0016 HRV-64: kept declined by name (HRV-64b)":
   test "`finished` of a lambda iterator":
     block:
       let r = symexFind(finLambda, tLabel("hit"))
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedOp)
-  test "`finished` of a `var` iterator value":
-    block:
-      let r = symexFind(finVar, tLabel("hit"))
-      check r.status == sxUnknown
-      check r.errors.named(feUnsupportedStmtKind)
-  test "`cstring(s)` of a held string":
-    block:
-      let r = symexFind(cstrHeld, tLabel("hit"))
       check r.status == sxUnknown
       check r.errors.named(feUnsupportedOp)
   test "a user `=destroy` that writes a global":

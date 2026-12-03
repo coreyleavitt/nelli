@@ -88,6 +88,9 @@ proc addrOrder(a, b: cstring) =
 proc fromString(s: string) =
   let c = cstring(s)
   if c[0] == 'a': symexTarget("hit")
+proc fromStringRef(s: string) =
+  let c = cstring(s)
+  if c[0] == 'a' and s.len == 0: symexTarget("hit")
 
 proc aliasVar(c: cstring; s: var string) =
   if s.len > 0:
@@ -184,10 +187,11 @@ suite "INT-87: a cstring parameter is an input":
     checkpoint show(r.errors)
     check declinedByName(r, "address")
 
-  test "a cstring of a string the SUT holds declines by name":
+  test "a cstring of a string formal is its bytes (HRV-64b: sat, refuted)":
     let r = pinFind(fromString, tLabel("hit"))
     checkpoint show(r.errors)
-    check declinedByName(r, "cstring(")
+    check r.status == sxSat
+    check pinFind(fromStringRef, tLabel("hit")).status == sxUnsat
 
   test "a content read beside a writable parameter declines by name":
     let r = pinFind(aliasVar, tLabel("hit"))

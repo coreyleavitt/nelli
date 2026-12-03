@@ -1879,7 +1879,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-81h (693->694, renumbered from 720 at landing): a `HashSet` of a seq element the program builds is backed (`seqSetKey`); verdicts change, no key bytes change.
     ## RFC-0016 HRV-09h (694->695, renumbered from 721 at landing): a `{scSpurious}`-only closure exit binds the call's value (an opaque call's havoc no longer drops the body's value arms). Verdicts change; no key bytes change.
     ## RFC-0016 HRV-79l (695->696, renumbered from 723 at landing): a shift (`delete`) of a captured seq then a store into it or an in-place shrink, beside an element store, is the entry buffer shrunk; verdicts change, no key bytes change.
-    check symexWalkerVersion == "696"
+    ## RFC-0016 HRV-64b (696->725, placeholder): a range-typed augmented target through a ref, a ptr, a value field or a seq element steps or converts as the simple variable's range arm; `cstring(s)` of a by-value string formal is its bytes up to the first NUL. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "725"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

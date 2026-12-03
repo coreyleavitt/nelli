@@ -3123,7 +3123,7 @@ proc exnTagOf(src: NimNode; ix: int; ctx: ParseCtx): IRExpr =
     while tn.kind in {nnkPar, nnkRefTy, nnkPtrTy} and tn.len > 0: tn = tn[0]
   let t = typeIdOf(tn, ctx)
   if t.isNone: return nil
-  let k = ctx.procScoped.exnPlans[ix].types.find(t.get)
+  var k = ctx.procScoped.exnPlans[ix].types.find(t.get)
   if k < 0: nil else: mkIntLit(k)
 
 proc exnTagStmt(n: NimNode; ctx: ParseCtx): IRStmt =

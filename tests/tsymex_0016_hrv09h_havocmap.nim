@@ -241,6 +241,7 @@ suite "HRV-09h":
     let r = pinFind(h4o, tLabel("hit"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxUnknown
+    check named(r.errors, feOpaqueEffectHavoc)
 
   test "(1) a free length is the unroll's budget deposit (HRV-09i)":
     for r in [pinFind(v1r, tLabel("hit")), pinFind(v2r, tLabel("hit"))]:

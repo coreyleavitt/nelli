@@ -3600,13 +3600,25 @@ cells = []
 id = "HRV-09h"
 table = "5.9"
 title = "a closure body tainted by an opaque call's havoc binds no value; an allocating `map` body that raises, moves an epoch or writes another cell; one-round `filter` instantiation"
-state = "open"
-note = "split from HRV-09g. (1) A `map` body that makes an opaque call: its exits carry the havoc's taint, so `applyClosureGround` drops their value arms (`ceClosureBodyUncertain`) and the result is free: no refutation of the result (`e1v`, `k[1] != xs[1]`) nor even of the length with the guarded unroll's free-length paths (`e1r`, `k.len != 2` under `xs.len == 2`, measured `sxUnknown`). Same at a concrete length (HRV-09e `e3`/`e4`). (2) `liftAlloc` is taken only when the allocating body raised nothing, moved no epoch, its new live refs are exactly the constants it minted (the freshness cap not hit) and every heap key it wrote differs only at those; anything else keeps the unroll (`beBudgetExhaustedUnmodelled` past the bound). Not measured. (3) `hofFilterRoots` instantiates one round: terms the instances name (`xs[nth(t, 0)]`) are not instantiated again, so a refutation that needs a chain of instances may stay `beSolverUndef`. Not attempted at HRV-09g. Not measured: Windows."
+state = "closed"
+note = "closed at walker 721 (placeholder), c and cpp (see the handoff), every exact verdict `pinFind`ed with a sat and a refuting twin, every refutation also run natively. (1) `applyClosureGround` dropped every tainted value exit (`ceClosureBodyUncertain`), so an opaque call anywhere in a closure body left the call result free. Now an exit whose taint is `{scSpurious}` alone (only `dcFreshSymbol` degrades: an opaque call's havoc is a fresh value per cell it may write, per occurrence) binds like a clean one (`exitValueBinds`); an exit carrying `scIncomplete` (substituted, fabricated, unanswered) is still dropped. An explicit return binds only when its last pc conjunct mentions this occurrence's `funcApp` (the tainted returns `completeReturn` parks unbound end on a body condition). The calling path keeps the taint, so a hit is replayed. The symbolic `map`/`filter` model does not take such a body (`hofArmsFailed`: it would share the havoc across indices). A `map` with an opaque call at a concrete length within the unroll bound is exact: length, untainted values, explicit returns, a havocked value bounded by the body, and two elements' havocs not forced equal (`h1`..`h6r`). (2) measured: an allocating body past the bound that raises keeps the unroll's budget deposit (`d1`, `sxUnknown`). (3) measured: a filter refutation through an instance's own read (`k[k[0]]`) is already exact (`f1`/`f1r`); no shape needing a second round was found. Remainder in HRV-09i. A binding over an unbounded sum (`x + b.v`, a havocked `Int` cell, bound to a `BV` result) asserted the sum in range as a global axiom and refuted the body's reachable `OverflowDefect` (`hrv09c_hofbig` (3) went `sxUnknown`): every return axiom's guard now also holds its exit's defect survivors (`assertArm`), pinned by `o1`/`o2` `sxRaised` and `o1r` `sxUnsat`."
 source = "HRV-09g"
-evidence = "`tests/tsymex_0016_hrv09g_mapref.nim` `e1r`/`e1v` (`ceClosureBodyUncertain`)"
-moves = "a havoc-tainted closure body's value bound; allocating bodies beyond the lift's conditions"
-pins = ["tsymex_0016_hrv09g_mapref"]
-cells = ["errorkind:ceClosureBodyUncertain"]
+evidence = "`tests/tsymex_0016_hrv09h_havocmap.nim` (c and cpp): `h1`..`h6r`, `h4`, `f1`/`f1r`; declines `h4o`, `v1r`/`v2r`, `p1r`, `d1` pinned for HRV-09i; `tsymex_0016_hrv09g_mapref` `e1r`/`e1v` now name the budget deposit, not `ceClosureBodyUncertain`."
+moves = "a havoc-tainted closure body's value bound (within the unroll)"
+pins = ["tsymex_0016_hrv09h_havocmap", "tsymex_0016_hrv09g_mapref"]
+cells = []
+
+[[row]]
+id = "HRV-09i"
+table = "5.9"
+title = "a `map` with an opaque call over a free length or past the bound; an opaque call in the body that may raise; an allocating body past the bound that raises"
+state = "open"
+note = "split from HRV-09h. (a) Over a free length or a concrete length past `seqInlineThreshold`, a body with an opaque call takes the bounded unroll, whose overflow is the budget deposit (`beBudgetExhaustedUnmodelled`, run-tainting), so nothing is refuted, not even `k.len == xs.len` (`v1r`, `v2r`, `p1r`, `hrv09g` `e1r`/`e1v`, measured `sxUnknown`). The symbolic model (`lowerHofSymbolic`) refuses the body: the havoc is a degrade and moves an epoch. Direction: keep the length exact whatever the body does; lift the havoc's fresh contents per index (`H(i)`, as `liftAlloc` lifts allocations) where the body reads no cell an earlier element's havoc wrote before its own call. (b) Within the bound, an opaque call that may raise (`x * 3`, `OverflowDefect` forked by `feOpaqueEffectHavoc`) leaves a refutation of the returned values `sxUnknown` (`h4o`); the same body over a non-raising call is exact (`h4r`). Not diagnosed. (c) An allocating body past the bound that raises (`d1`) keeps the deposit; a raise at the first raising element with earlier effects committed is not modelled. (d) `ceClosureBodyUncertain` remains for an exit whose taint carries `scIncomplete` (a substituted, fabricated or unanswered degrade in the body): its value may be wrong and is not bound. Not measured: Windows."
+source = "HRV-09h"
+evidence = "`tests/tsymex_0016_hrv09h_havocmap.nim` `h4o`, `v1r`/`v2r`, `p1r`, `d1` (`sxUnknown`, `beBudgetExhaustedUnmodelled` named except `h4o`)"
+moves = "a havocked map past the bound; a raising opaque call in a map body; a raising allocating body past the bound"
+pins = ["tsymex_0016_hrv09h_havocmap"]
+cells = ["errorkind:beBudgetExhaustedUnmodelled", "errorkind:ceClosureBodyUncertain"]
 
 [[row]]
 id = "HRV-79"

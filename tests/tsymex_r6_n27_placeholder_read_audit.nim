@@ -178,7 +178,7 @@ const
   ## category (a).
   markerPins = [("runtime.nim", 48), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
-                ("symval.nim", 2), ("lower_expr.nim", 56),
+                ("symval.nim", 2), ("lower_expr.nim", 57),
                 ("walk_solve.nim", 24), ("walk_ctx.nim", 1),
                 ("walk_expr.nim", 5)]
 
@@ -448,7 +448,11 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## receiver's flag in its own kind gate (kind (d): the check that
     ## declines the placeholder branch) and then `seqSV.seqLen` after that
     ## gate has returned on it (kind (a)). 172 + 2 = 174.
-    check pinnedTotal == 174
+    ## RFC-0016 HRV-09h (+1, lower_expr.nim 56 -> 57): `svAstIds` reads
+    ## each term's id as `svAsts` collects it, the `seqLen` line included:
+    ## it lowers nothing, and a placeholder's pinned length is a term like
+    ## any other. 174 + 1 = 175.
+    check pinnedTotal == 175
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

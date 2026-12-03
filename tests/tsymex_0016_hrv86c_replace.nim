@@ -12,8 +12,9 @@
 ## (a written `by` is never reread), `"abc".replace("", "X")` is `"abc"`,
 ## `"abca".replace('a', 'b')` is `"bbcb"`.
 ##
-## The opt-in native op (`-d:z3WithSeqReplaceAll`) on a Z3 without it keeps
-## its decline by name: `tsymex_0016_hrv86c_z3gate`.
+## The opt-in native op (`-d:z3WithSeqReplaceAll`) on a Z3 without it takes
+## the same definition (`tsymex_0016_hrv86c_z3gate`), so `seZ3VersionMissing`
+## has no producer and leaves `SymexErrorKind`.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -116,6 +117,11 @@ suite "HRV-86c: replace with a needle that is a value":
     check pinFind(emptySub, tLabel("hit")).status == sxSat
   test "an empty needle returns the receiver (refuted)":
     check pinFind(emptySubRef, tLabel("hit")).status == sxUnsat
+
+suite "HRV-86c: seZ3VersionMissing left SymexErrorKind":
+  test "its last producer is gone":
+    check not declared(seZ3VersionMissing)
+    for k in SymexErrorKind: check $k != "seZ3VersionMissing"
 
 suite "HRV-86c: the walker version":
   test "a version floor":

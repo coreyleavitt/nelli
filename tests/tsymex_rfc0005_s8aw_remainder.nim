@@ -392,13 +392,11 @@ suite "S8aw (2): a regex replace over a concrete receiver is decided":
     let r = pinFind(litFirstOnly, tLabel("aw_lit_first_only"))
     checkpoint show(r.errors)
     check r.status == sxUnsat
-    check not hasKind(r.errors, seZ3VersionMissing)
 
   test "a literal: every occurrence replaced is sxSat":
     let r = pinFind(litAll, tLabel("aw_lit_all"))
     checkpoint show(r.errors)
     check r.status == sxSat
-    check not hasKind(r.errors, seZ3VersionMissing)
 
   test "a literal: occurrences are leftmost and non-overlapping":
     let r = pinFind(litOverlap, tLabel("aw_lit_overlap"))
@@ -512,7 +510,6 @@ suite "S8aw (2): other pattern shapes decline, scoped and named":
     checkpoint show(r.errors)
     check r.status == sxUnsat
     check not hasKind(r.errors, seZ3StringIncomplete)
-    check not hasKind(r.errors, seZ3VersionMissing)
 
   test "companion: the result PCRE gives is reachable (replay-confirmed)":
     let r = pinFind(alternationOrderHit, tLabel("aw_alternation_hit"))

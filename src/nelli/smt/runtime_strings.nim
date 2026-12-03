@@ -1437,8 +1437,8 @@ proc alignRuneCount(s: Z3String; w: int): Z3Int =
 
 proc replaceAllRec(s, sub, by: Z3String): SymVal =
   ## RFC-0016 HRV-86c. `strutils.replace(s, sub, by)` with no
-  ## `Z3_mk_seq_replace_all` (every build without `-d:z3WithSeqReplaceAll`;
-  ## Z3 below 4.15.5 has no such op). strutils' loop (2.2.10,
+  ## `Z3_mk_seq_replace_all` (every build without `-d:z3WithSeqReplaceAll`,
+  ## and that build on a loaded Z3 without the symbol, such as 4.13.4). strutils' loop (2.2.10,
   ## `lib/pure/strutils.nim`): an empty `sub` returns `s`; otherwise
   ## `j = s.find(sub, i)`, `s[i ..< j] & by`, `i = j + sub.len`, until no
   ## occurrence is left, then the rest of `s`: leftmost, non-overlapping,
@@ -1497,7 +1497,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
   ##   parseIntRaiseConds,
   ##   syncStrIndexOobCond, strIndexOobConds,
   ##   SymexUnsupportedStringOpError, SymexZ3StringIncompleteError,
-  ##   SymexZ3VersionMissingError, SymexUnsupportedRegexError, StrOpKinds
+  ##   SymexUnsupportedRegexError, StrOpKinds
   case e.kind
   of iekStrLit:
     SymVal(kind: svString, str: mkString(e.sval), strBuf: sbLiteral)
@@ -1862,9 +1862,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # sub/by is bridged to its 1-char string by `needleAsStr` (exact under
     # the byte-faithful domain), exactly as the `char` overload behaves.
     #
-    # Operands are lowered BEFORE the version gate on both builds (RFC-0005
-    # S5): `seZ3VersionMissing` is `dcFreshSymbol`, sound only if the decline
-    # drops no operand raise fork.
+    # Operands are lowered first (RFC-0005 S5), so an operand's raise fork is
+    # kept on every build.
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrReplaceAll")
     let old = needleAsStr(lowerStrOperand(env, e.strArgs[1]), "iekStrReplaceAll")
@@ -1876,14 +1875,18 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       # would PREPEND `by`.)
       recv
     else:
+      # RFC-0016 HRV-86c. Without the native op, strutils' loop itself as a
+      # recursive definition (it was a fresh string, `seZ3VersionMissing`).
       when defined(z3WithSeqReplaceAll):
-        # The opt-in native op. On a loaded Z3 without the symbol nim-z3
-        # raises `Z3FeatureUnavailableError`, which `lower`'s chokepoint
-        # records as `seZ3VersionMissing` (the opt-in asked for this op).
-        SymVal(kind: svString, str: replaceAll(recv.str, old, neu))
+        # The opt-in native op where the loaded Z3 exports it. A Z3 without
+        # `Z3_mk_seq_replace_all` (4.13.4) takes the same recursive
+        # definition: nim-z3's `replaceAll` would raise
+        # `Z3FeatureUnavailableError` there, so it is never called.
+        if Z3_mk_seq_replace_allAvailable():
+          SymVal(kind: svString, str: replaceAll(recv.str, old, neu))
+        else:
+          replaceAllRec(recv.str, old, neu)
       else:
-        # RFC-0016 HRV-86c. Every other build: strutils' loop itself, as a
-        # recursive definition (it was a `seZ3VersionMissing` fresh string).
         replaceAllRec(recv.str, old, neu)
   of iekStrJoin:
     # Phase 15 S5. `xs.join(sep)` → Z3 concat of `xs` with `sep` interleaved.

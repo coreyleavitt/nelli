@@ -4188,9 +4188,9 @@ proc degradeStrArm*(e: IRExpr, kind: SymexErrorKind, msg: string): SymVal =
   ## Round-6 N36 (walker v101, ADR-0023/SND-3 chokepoint). Shared in-band
   ## degrade converter for every classified raise `lowerStrArm`
   ## (`runtime_strings.nim`) can produce: `SymexUnsupportedStringOpError`,
-  ## `SymexZ3StringIncompleteError`, `SymexUnsupportedRegexError` (and
-  ## nim-z3's `Z3FeatureUnavailableError`, `seZ3VersionMissing`; RFC-0016
-  ## HRV-86c removed `SymexZ3VersionMissingError`). Called from the SINGLE
+  ## `SymexZ3StringIncompleteError`, `SymexUnsupportedRegexError` (RFC-0016
+  ## HRV-86c removed `SymexZ3VersionMissingError` and the
+  ## `Z3FeatureUnavailableError` arm with `seZ3VersionMissing`). Called from the SINGLE
   ## `lowerStrArm(env, e)` call site in `lower`'s dispatch (immediately
   ## below) rather than at each of `lowerStrArm`'s ~18 individual raw-raise
   ## sites (`requireStr`, `needleAsStr`, the join/split/regex/radix/
@@ -6174,18 +6174,11 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       degradeStrArm(e, seZ3StringIncomplete, ex.msg)
     except SymexUnsupportedRegexError as ex:
       degradeStrArm(e, seUnsupportedRegex, ex.msg)
-    except Z3FeatureUnavailableError as ex:
-      # RFC-0005 S8aq: nim-z3's OWN runtime guard (not one of nelli's
-      # classified carriers above) for a Z3-build-optional C constructor
-      # whose compile-time gate is on but the loaded Z3 lacks the symbol
-      # (`replaceAll`'s `Z3_mk_seq_replace_all`, absent below Z3 4.16, is
-      # the only such call this walker reaches -- `iekStrReplaceAll`,
-      # `runtime_strings.nim`, under this project's opt-in
-      # `-d:z3WithSeqReplaceAll`). Classified the SAME as the compile-time
-      # gate being off (`seZ3VersionMissing`, `dcFreshSymbol`): a Z3 build
-      # too old for the real op degrades exactly like a build the define
-      # never targeted, never an uncaught exception.
-      degradeStrArm(e, seZ3VersionMissing, ex.msg)
+    # RFC-0016 HRV-86c: no `Z3FeatureUnavailableError` arm. Its one producer
+    # (nim-z3's `replaceAll` on a Z3 without `Z3_mk_seq_replace_all`, under
+    # the opt-in `-d:z3WithSeqReplaceAll`) is never called there: the
+    # `iekStrReplaceAll` arm checks `Z3_mk_seq_replace_allAvailable()` and
+    # takes the recursive definition instead.
   of iekGetCurrentExnMsg, iekGetCurrentExn:
     # Stage 7 (CR-7) Cluster E: exception expression arms extracted into
     # `lowerExnArm` (defined above, before this proc body).

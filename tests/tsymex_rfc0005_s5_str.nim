@@ -321,7 +321,7 @@ suite "RFC-0005 S5 -- oracles":
 suite "RFC-0005 S5 (a) -- the degradeStrArm / R1 funnels' classOf rows":
 
   test "the fresh-per-read, effect-preserving kinds are dcFreshSymbol":
-    for k in [seZ3VersionMissing, seZ3StringIncomplete]:
+    for k in [seZ3StringIncomplete]:
       checkpoint($k)
       check classOf(k) == dcFreshSymbol
       check channels(k).path == {scSpurious}
@@ -419,7 +419,7 @@ suite "RFC-0005 S5 (c) -- introduction invariant: fresh per read, no constraint"
     let r = pinFind(s5TwoCellsReplaceAll, tLabel("s5_two_cells_replace_all"))
     checkpoint($kindNames(r.errors))
     check r.status == sxSat
-    check not r.errors.hasKind(seZ3VersionMissing)
+    for e in r.errors: check classOf(e.kind) != dcFreshSymbol
 
   test "seZ3StringIncomplete: two cells' declined regex-replace results are independent -- never sxUnsat":
     let r = pinFind(s5TwoCellsReplaceRe, tLabel("s5_two_cells_replace_re"))
@@ -487,8 +487,8 @@ suite "RFC-0005 S5 (c) -- introduction invariant: fresh per read, no constraint"
     ## lowered, and the decline is the priority run's (`runTable`).
     ## RFC-0005 S8bj: the first decline is the automaton's own (`n.why`).
     for (arm, raiseSite) in [
-        # RFC-0016 HRV-86c: the replace arm declines only under the opt-in
-        # native op (`Z3FeatureUnavailableError` from `replaceAll`).
+        # RFC-0016 HRV-86c: the replace arm never declines; the anchor is
+        # its opt-in native op (`replaceAll`), after the operands.
         ("of iekStrReplaceAll:", "replaceAll(recv.str, old, neu)"),
         ("of iekStrReplaceRe:", "regexDecline(sp, n.why)")]:
       let a = src.find(arm)

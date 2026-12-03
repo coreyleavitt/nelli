@@ -85,9 +85,8 @@ proc setElem(p: ref BadOuter) =
     intSink = p.next.setBad.len
     symexTarget("hit")
 
-# seZ3VersionMissing: pinned by `tsymex_0016_hrv86c_z3gate` (RFC-0016
-# HRV-86c), the only build that records it (`-d:z3WithSeqReplaceAll` on a Z3
-# without `Z3_mk_seq_replace_all`); every other build models `replace`.
+# seZ3VersionMissing: left the enum at RFC-0016 HRV-86c (`replace` is
+# modelled on every build and Z3).
 
 # seZ3StringIncomplete: a split the walker does not model.
 proc generalSplit(s: string, n: int) =

@@ -8,9 +8,9 @@
 ##    (a lambda, a proc parameter bound at the call) are exact (twins below).
 ## 2. `replace` without `str.replace_all`: EXACT since HRV-86c (walker 726;
 ##    `tsymex_0016_hrv86c_replace`): strutils' loop is a recursive definition
-##    on every build without `-d:z3WithSeqReplaceAll`. Only that opt-in, on a
-##    Z3 without `Z3_mk_seq_replace_all`, still declines `seZ3VersionMissing`
-##    by name (`tsymex_0016_hrv86c_z3gate`, an environment-bound decline).
+##    on every build without `-d:z3WithSeqReplaceAll`, and under that opt-in
+##    on a Z3 without `Z3_mk_seq_replace_all` (`tsymex_0016_hrv86c_z3gate`);
+##    `seZ3VersionMissing` left the enum.
 ## 3. A module variable of a type the wire cannot carry: PLATFORM bound,
 ##    and not a gap in the encoding (HRV-86c, probed natively on c and cpp):
 ##    a value variable of an inheriting type holds its dynamic type, so after

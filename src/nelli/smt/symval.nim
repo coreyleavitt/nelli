@@ -43,9 +43,8 @@ type
 
   # RFC-0016 HRV-86c: `SymexZ3VersionMissingError` (Phase 15 S5) is gone.
   # Its one raiser, `replace` on a build without `-d:z3WithSeqReplaceAll`,
-  # is modelled (`runtime_strings.replaceAllRec`); `seZ3VersionMissing` is
-  # now recorded only for nim-z3's `Z3FeatureUnavailableError` (the opt-in
-  # native op on a Z3 without it), caught at `lower`'s `lowerStrArm` site.
+  # is modelled (`runtime_strings.replaceAllRec`), as is the opt-in native
+  # op on a Z3 without the symbol; `seZ3VersionMissing` left the enum.
 
   SymexZ3StringIncompleteError* = object of CatchableError
     ## Phase 15 S5. Raised during `lower` for a string-theory decomposition the

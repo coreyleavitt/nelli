@@ -89,7 +89,7 @@ suite "symex Phase 15 S5 — string replace/split/join":
     check r.status == sxSat
     check rfc0005RawStatus == sxSat
     check r.witness[0] == "foofoo"
-    for e in r.errors: check e.kind != seZ3VersionMissing
+    check r.errors.len == 0
 
   test "split: split(\"a,b,c\",\",\") has len 3 (concrete-inline path)":
     let r = pinFind(splitConcreteLen, tLabel("hit"))

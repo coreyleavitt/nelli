@@ -6,9 +6,9 @@
 ## the length, so `s[i] = g()` (the bounds check reads the ENTRY length) lands
 ## in the retained buffer exactly as after a `setLen` down or a `pop`: an
 ## index at or past the new length is unread, a regrow zeroes it. Exact here:
-## the shift alone, twice, and `del`. Declined by name (HRV-79l): a shrink
-## after the shift (the refuting twin did not terminate), a copy shifted and
-## assigned back (c and cpp disagree), a grow PAST the entry length (capacity; HRV-79i's d6).
+## the shift alone, twice, and `del`; a shrink after the shift since HRV-79l.
+## Declined by name (HRV-79n): a copy shifted and assigned back (c and cpp
+## disagree), a grow PAST the entry length (capacity; HRV-79i's d6).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -216,6 +216,10 @@ suite "HRV-79k: a closure that deletes from the seq beside an element store":
     sat(m13); unsat(m13d)
   test "delete applied in h":
     sat(m12); unsat(m12d)
+  test "delete, then setLen down (exact since HRV-79l; twins in hrv79l_shiftshrink)":
+    sat(m7)
+  test "delete, then pop (exact since HRV-79l; twins in hrv79l_shiftshrink)":
+    sat(m8)
 
 suite "HRV-79k: declined by name":
   test "a copy shifted, then assigned back":
@@ -223,12 +227,6 @@ suite "HRV-79k: declined by name":
                needle = "past the new length")
   test "a shift, then a copy of the result assigned back":
     pinDecline(x2, declKey, ceCaptureByRefUnmodelled,
-               needle = "past the new length")
-  test "delete, then setLen down (HRV-79l)":
-    pinDecline(m7, declKey, ceCaptureByRefUnmodelled,
-               needle = "past the new length")
-  test "delete, then pop (HRV-79l)":
-    pinDecline(m8, declKey, ceCaptureByRefUnmodelled,
                needle = "past the new length")
   test "a shifted string seq":
     pinDecline(x4, declKey, ceCaptureByRefUnmodelled,

@@ -220,7 +220,8 @@ const explicitRows: seq[StdlibRow] = @[
     "`while s < n` / `while m >= 0` loops: exact where the length is " &
     "concrete, so the loops close; a symbolic length meets the loop unwind " &
     "bound (`algorithm.sort/symbolicLength`), except over a scalar by " &
-    "`cmp`, modelled at any length (W-36i, `lowerHofOrder`)", ovf),
+    "`cmp`, modelled at any length (W-36i, `lowerHofOrder`), and over an " &
+    "`int` by a `mod`/`div` key (W-36j)", ovf),
   # RFC-0016 W-36f: `isSorted` had no row (`feUnadmitted`).
   walked("algorithm.isSorted",
     "algorithm.nim:507: `result = true`, then `cmp(a[i], a[i+1]) * order > " &
@@ -467,7 +468,11 @@ const explicitRows: seq[StdlibRow] = @[
     "closed form in the theory (HRV-105): the output is a permutation of " &
     "the input ordered by a relation that need not be a total order; a seq " &
     "of an integer kind or `bool` by `system.cmp` is modelled at any length " &
-    "(W-36i: the stable rank, `lowerHofOrder`), and any other `sort`, " &
+    "(W-36i: the stable rank, `lowerHofOrder`), as is `isSorted` of a " &
+    "float and an `int` seq by a key comparator `cmp(f(x), f(y))`, `f` a " &
+    "`mod`/`div` by literals (W-36j); a `string` element, any other " &
+    "comparator or key, a float `sort`/`sorted` (a NaN's place is the " &
+    "merge's) and a compound element (W-36k), and any other `sort`, " &
     "`sorted` or `isSorted` is walked by body, exact at a concrete length, " &
     "a symbolic length declining at the walker's loop unwind (`maxLoopUnwind`)",
     nrTheory),

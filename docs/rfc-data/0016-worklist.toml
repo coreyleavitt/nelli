@@ -3081,14 +3081,27 @@ pins = ["tsymex_0016_w36i_sorted", "tsymex_0016_w36h_stdrows", "tsymex_0016_w36d
 id = "W-36j"
 table = "5.9"
 title = "the remainder of W-36i: a string `cmp` past a differing byte, `formatFloat` at `e`/`g` outside its window or past precision 16, `sort`/`isSorted` over a symbolic length by an order other than `cmp` over a scalar"
-state = "open"
-note = "open, each a decline by name, never a wrong verdict. (1) A string `cmp` read past a differing byte: the magnitude is the C library's `memcmp` result, unspecified by C and by Nim's doc, `nrPlatform` (`system.cmp/string`, pinned `q1` in w36e). (2) `formatFloat` at `ffDefault`/`ffScientific` below `2^-100` or from `2^63` in magnitude, or at a precision 17 to 32 (the correctly rounded significant digits of an arbitrary double need a wide decimal conversion not built), a `decimalSep` that is not a literal (pinned o1, o2, o4 in w36f). (3) `isSorted`/`sort`/`sorted` over a symbolic length by any other comparator, or over a float, string or compound element: the rank model needs a total order (a comparator need not be one, and a float `cmp` puts NaN equal to everything), so the library body is walked and meets the loop unwind bound (`algorithm.sort/symbolicLength`, pinned `sSort` in k4c and `sortedLen` in prc_stdrows_b). A string element by `cmp` is a total order (`str.<`) and the next value: the same model over `Int -> String` arrays."
+state = "closed"
+note = "closed on `wip/w5-w36j` (walker placeholder 722). `formatFloat` outside its window and past precision 16 had closed under W-41k (w36f o1, o2, o4 exact). Closed here: `isSorted` over a seq of a float at any length (`lowerHofOrder`, `runtime.nim`: `cmp`'s own `le`, `x == y or x < y`, Descending `x == y or not (x < y)`, the lemmas guarded by `len >= 2` Ascending and by the recursive no-NaN `nan(len)` Descending, since `[1, NaN, 2]` is sorted Descending), and `isSorted`/`sorted`/`sort` over `int` by a key comparator `cmp(f(x), f(y))` (or flipped), `f` the parameter under `mod`/`div` by literals other than 0 and -1 (`orderKeyChain`, `dsl_parser.nim`; the key rides on the op as `;m<lit>`/`;d<lit>`): a total preorder, which the stable rank sorts exactly. Everything else moves to W-36k."
 home = "W5"
 source = "W-36i"
-evidence = "`tests/tsymex_0016_w36f_stdrows.nim` (o1, o2, o4), `tests/tsymex_0016_w36e_stdrows.nim` (q1), `tests/tsymex_0016_k4c_cells.nim` (sSort), `tests/tsymex_0016_prc_stdrows_b.nim` (sortedLen)"
-moves = "a cmp value past a differing byte, formatFloat at e/g outside its window or past precision 16, a symbolic-length order other than cmp over a scalar"
+evidence = "`tests/tsymex_0016_w36j_order.nim`: fs1..fs3s (isSorted of a float, a NaN Descending witness), k1..k5s (a mod/div key, stability, truncated mod); RED at base eos `w36j-red` (strings and floats sxUnknown, killed at 900 s); GREEN local c and eos `w36j-g2-c`/`w36j-g2-cpp` (see the handoff)"
+moves = "isSorted of a float and an int mod/div key close; a string element, a string cmp magnitude, a variable decimalSep, a float sort, other comparators and compound elements move to W-36k"
+cells = []
+pins = ["tsymex_0016_w36j_order", "tsymex_0016_k4c_cells", "tsymex_0016_prc_stdrows_b"]
+
+[[row]]
+id = "W-36k"
+table = "5.9"
+title = "the remainder of W-36j: a string `cmp` past a differing byte, a seq of `string` by `cmp`, `formatFloat` with a `decimalSep` that is not a literal, a float `sort`/`sorted`, other comparators and compound elements over a symbolic length"
+state = "open"
+note = "open, each a decline by name, never a wrong verdict. (1) A string `cmp` read past a differing byte: the magnitude is the C library's `memcmp` result (glibc's byte difference, MSVC's -1/1, a compiler fold), unspecified by C and by Nim's doc, `nrPlatform` (`system.cmp/string`, pinned `q1` in w36e). (2) A seq of `string` by `cmp` at a symbolic length: the W-36i rank model over String arrays was built and measured (local c): the refutations `isSorted` at a pair and at the ends decided `sxUnsat`, but the witness `s.len >= 2 and isSorted(s) and s[0] < s[1]`, which the walked body finds (`sxSat` at base), went `sxUnknown`, as did the multiset refutation; withdrawn, still walked (pinned `ss1` by `algorithm.sort/symbolicLength`, `ss1s` sxSat, in w36j). (3) `formatFloat` with a `decimalSep` that is not a literal: the text at `.` under `replace` (`iekStrReplaceAll`) was built and measured: `0.5` at ffDecimal 2 with `c == ','` decided sxSat, its refuting twin and a free `c` went `sxUnknown` both ways; withdrawn, still `strutils.formatFloat/window` (pinned `d2` in w36j). (4) `sort`/`sorted` of a float: a NaN is no place in `cmp`'s order (`cmp` is 1 both ways; natively `sorted(@[1.0, NaN, 0.5])` is `@[0.5, nan, 1.0]`), so its place is the merge's; walked, `algorithm.sort/symbolicLength` (pinned `fs4` in w36j). (5) Any other comparator (one that may be no order, `cmp(x mod 10, y)`, k4c `sSort`) or key (`abs`, prc_stdrows_b `sortedLen`), and a compound element: walked, the loop unwind bound."
+home = "W5"
+source = "W-36j"
+evidence = "`tests/tsymex_0016_w36e_stdrows.nim` (q1), `tests/tsymex_0016_w36j_order.nim` (ss1, d2, fs4), `tests/tsymex_0016_k4c_cells.nim` (sSort), `tests/tsymex_0016_prc_stdrows_b.nim` (sortedLen)"
+moves = "a cmp value past a differing byte, a string element, a variable decimalSep, a float sort, other comparators and compound elements"
 cells = ["stdlib:strutils.formatFloat/window"]
-pins = ["tsymex_0016_w36f_stdrows", "tsymex_0016_w36e_stdrows", "tsymex_0016_k4c_cells", "tsymex_0016_prc_stdrows_b"]
+pins = ["tsymex_0016_w36e_stdrows", "tsymex_0016_w36j_order", "tsymex_0016_k4c_cells", "tsymex_0016_prc_stdrows_b"]
 
 [[row]]
 id = "W-37"

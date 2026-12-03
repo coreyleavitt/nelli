@@ -9436,9 +9436,23 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
   ## the quantified adjacent form `forall i. s[i] <= s[i+1]` is `unknown`
   ## at 60 s on `s[0] > s[len-1]`, and W-36f's quantified permutation is
   ## `unknown` at 60 s on a multiset refutation this form refutes in 0.01 s.
+  ##
+  ## RFC-0016 W-36j. The order is `system.cmp`'s own: `le(x, y)` is `x == y
+  ## or x < y` (`Descending`: `x == y or not (x < y)`), exactly what
+  ## `cmp(x, y) * order > 0` rejects, for every element kind: an integer
+  ## or `bool` (a total order), or a float (`isSorted` alone). A
+  ## float's `cmp` is no order where a NaN is held (`cmp` is 1 both ways), so
+  ## its lemmas (transitivity) are guarded by `not nan(len)`, `nan` the
+  ## recursive "some element is a NaN"; `ok(len)` itself is exact either way.
+  ## A key (`;m<lit>`/`;d<lit>` on the op, `orderKeyChain`) maps each `int`
+  ## element through `mod`/`div` by its literals before the order: a total
+  ## preorder, which the stable rank sorts exactly (equal keys keep their
+  ## input order, as the library's merge sort does).
   let ctx = requireCurrentContext()
-  let isSort = e.hofOp in ["sorted", "sortedDesc"]
-  let desc = e.hofOp in ["isSortedDesc", "sortedDesc"]
+  let opParts = e.hofOp.split(';')
+  let baseOp = opParts[0]
+  let isSort = baseOp in ["sorted", "sortedDesc"]
+  let desc = baseOp in ["isSortedDesc", "sortedDesc"]
   let resTy = if isSort: tSeq(e.hofRetElemTy) else: tBool()
   let seqSV = lower(env, e.hofSeq)
   if seqSV.kind != svSeq or seqSV.isUnsupportedFieldPlaceholder: # [placeholder-audited]
@@ -9449,10 +9463,29 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         plainEnglishSymValKind(seqSV.kind) & ", not a modelled seq -- " &
         "degraded to sxUnknown (feUnsupportedExprKind)", "__hofOrdDegrade")
   let lenZ = seqSV.seqLen # [placeholder-audited]
+  proc orderKey(v: SymVal): SymVal =
+    ## the `int` element through its key steps (none: itself); a literal
+    ## divisor is never 0 or -1, so no step has a trap or a raise to deposit
+    result = v
+    for k in opParts[1 .. ^1]:
+      let c = parseBiggestInt(k[1 .. ^1])
+      let bop = if k[0] == 'm': bMod else: bDiv
+      if result.kind == svInt:
+        let lit = SymVal(kind: svInt, zi: mkInt(c), ziWidth: result.ziWidth,
+                         ziSigned: result.ziSigned)
+        result = arithInt(result, lit, bop)
+      else:
+        let lit = SymVal(kind: svBV64, bv64: mkBitVec[64](cast[uint64](c)),
+                         signed: true)
+        result = if bop == bMod: modBV(result, lit) else: divBV(result, lit)
+  proc keyEq(x, y: SymVal): Z3Bool = lowerCmp(orderKey(x), orderKey(y), bEq).bo
+  proc keyLt(x, y: SymVal): Z3Bool = lowerCmp(orderKey(x), orderKey(y), bLt).bo
   proc elemLe(x, y: SymVal): Z3Bool =
-    if desc: lowerCmp(y, x, bLe).bo else: lowerCmp(x, y, bLe).bo
+    ## `cmp(x, y) * order <= 0`
+    if desc: keyEq(x, y) or not keyLt(x, y) else: keyEq(x, y) or keyLt(x, y)
   proc elemLt(x, y: SymVal): Z3Bool =
-    if desc: lowerCmp(y, x, bLt).bo else: lowerCmp(x, y, bLt).bo
+    if desc: keyLt(y, x) else: keyLt(x, y)
+  let isFloat = e.hofRetElemTy.kind in {itFloat32, itFloat64}
   proc axiom(f: Z3Bool) =
     currentClosureCallAxioms.add f
     currentClosureCallAxiomStrs.add $f
@@ -9486,10 +9519,28 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     let k = mkIntVar(ctx, freshDegradeName("__srt.k"))
     axiom((not b).implies(k >= mkInt(0) and k + mkInt(1) < lenZ and
       not elemLe(seqElemAt(seqSV, k), seqElemAt(seqSV, k + mkInt(1)))))
+    # W-36j: a float's lemmas (transitivity) hold where no element is a NaN.
+    # Ascending, a NaN fails every adjacent pair it is in (`cmp` is 1 both
+    # ways), so a sorted seq of length 2 or more holds none: the guard is
+    # `len >= 2` (length 1 may hold a NaN, which is not `le` itself).
+    # Descending, a NaN passes every pair (`[1, NaN, 2]` is sorted), so the
+    # guard is that no element is a NaN, `nan` the recursive "some is".
+    var lemmaGuard = b
+    if isFloat and not desc:
+      lemmaGuard = b and lenZ >= mkInt(2)
+    elif isFloat:
+      let nanName = freshDegradeName("__srtnan")
+      let nan = defineRecFun[Z3Int, Z3Bool](ctx, nanName,
+        proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
+          let v = seqElemAt(seqSV, n - mkInt(1))
+          ite(n <= mkInt(0), mkBool(false),
+              self.apply(n - mkInt(1)) or
+                (if v.kind == svFloat32: isNaN(v.fp32) else: isNaN(v.fp64))))
+      lemmaGuard = b and not nan.apply(lenZ)
     proc okPairs(ts: seq[(int, Z3AnyAst)]): seq[Z3Bool] =
       var ixs: seq[Z3Int]
       for (kind, t) in ts: ixs.add wrap[Z3Int](ctx, t.raw)
-      pairLemmas(seqSV, b, ixs)
+      pairLemmas(seqSV, lemmaGuard, ixs)
     hofFilterInsts.add HofFilterInst(ctx: ctx, cntName: okName & "#",
       nthName: okName & "#", srcIds: srcIds, pairs: okPairs,
       inst: proc(kind: int; t: Z3AnyAst): seq[Z3Bool] = @[])
@@ -9500,7 +9551,7 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; j, n: Z3Int): Z3Int =
       let x = seqElemAt(seqSV, n - mkInt(1))
       let y = seqElemAt(seqSV, j)
-      let before = elemLt(x, y) or (lowerCmp(x, y, bEq).bo and n - mkInt(1) < j)
+      let before = elemLt(x, y) or (keyEq(x, y) and n - mkInt(1) < j)
       ite(n <= mkInt(0), mkInt(0),
           self.apply(j, n - mkInt(1)) + ite(before, mkInt(1), mkInt(0))))
   let find = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, findName,
@@ -9547,8 +9598,9 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## array-map, NO universal-∀); `fold` → raw `Z3_mk_app`; `filter` →
   ## `ceUnsupportedHof`. Bounded by seqInlineThreshold (≤ 8) — no
   ## combinatorial fan-out.
-  if e.hofOp in ["isSorted", "isSortedDesc", "sorted", "sortedDesc"]:
-    return lowerHofOrder(env, e)   # RFC-0016 W-36i
+  if e.hofOp.split(';')[0] in ["isSorted", "isSortedDesc", "sorted",
+                                "sortedDesc"]:
+    return lowerHofOrder(env, e)   # RFC-0016 W-36i, W-36j (a key)
   let ctx = requireCurrentContext()
   let seqSV = lower(env, e.hofSeq)
   let hofResTy = if e.hofOp == "fold": e.hofRetElemTy else: tSeq(e.hofRetElemTy)

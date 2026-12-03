@@ -38,9 +38,10 @@ proc sTbl(a: int) =
   if first == 3 and a == 3: symexTarget("hit")
 proc sSort(s: seq[int]) =
   # W-36i: a comparator other than `cmp` is walked (it may be no total
-  # order); a seq of scalars by `cmp` is modelled at any length
+  # order); a seq of scalars by `cmp` is modelled at any length (W-36j: a
+  # key `cmp(x mod 10, y mod 10)` too); this one is no order at all
   var t = s
-  t.sort(proc (x, y: int): int = cmp(x mod 10, y mod 10))
+  t.sort(proc (x, y: int): int = cmp(x mod 10, y))
   if t.len > 1 and t[0] == 3: symexTarget("hit")
 proc sRfind(a: int) =
   let s = if a > 3: "abab" else: "ab"

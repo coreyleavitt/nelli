@@ -2831,14 +2831,14 @@ cells = []
 id = "W-27c"
 table = "5.9"
 title = "the remainder of W-27b: an `HSlice` value whose bound is a `BackwardsIndex`"
-state = "open"
-note = "open, a decline by name, never a wrong verdict. An `HSlice` VALUE with a `BackwardsIndex` bound (`let r = .. ^2`, `let r = 1 .. ^2`, then `s[r]`) declines `feUnsupportedOp` at the `..` and `feUnsupportedExprKind` at the index. Its bound is `len - k` only once a receiver exists, and the value is built before it: a model would carry the `BackwardsIndex` as a tagged `int` field through the `let` and resolve it at the index (`hsliceIndexBounds`). The direct index `s[.. ^k]` and `s[a .. ^k]` are exact."
+state = "closed"
+note = "closed on `wip/w5-w27c` (walker 718, placeholder). An `HSlice` VALUE with a `BackwardsIndex` bound (`let r = .. ^2`, `1 .. ^2`, `^3 .. ^1`, `1 ..< ^k`) is built at the `..` as the two-field object it is, the `BackwardsIndex` carried as itself (`isHSliceBound`, both the infix and the prefix value arms; it declined `feUnsupportedOp`), and resolved only at an index against that receiver, system's `s ^^ x` = `s.len - int(x)` (`hsliceIndexShape` / `hsliceIndexBounds`: seq, string-backed seq and string `[]`, and the seq and string slice assignment `s[r] = t`, `parseStrSliceAssign`; it declined `feUnsupportedExprKind`). Read by field (`int(r.b)` is `k`, never resolved early) and passed to a routine. Every slice bound is now resolved by its TYPE (`sliceBoundIR`, one helper for the five bound sites): a `let b = ^k` read back as a bound and the folded `succ(^1)` literal the `..<` template writes were read as the index `k`, a wrong window before W-27c (`s[1 ..< ^1]` of a five-element seq was `s[1 .. 2]`: a false `sxSat` and a false `sxUnsat`, pinned tb1d, tb2d). `succ` / `pred` of a `BackwardsIndex` is its `int`'s checked step (`ordStepBounds`; it declined, so `1 ..< ^k` with a symbolic `k` did). No remainder."
 home = "W5"
 source = "W-27b"
-evidence = "`tests/tsymex_0016_w27b_shapes.nim` (pd1, pd2: `feUnsupportedOp` and `feUnsupportedExprKind`, asserted by kind)"
-moves = "an HSlice value with a BackwardsIndex bound"
-cells = ["errorkind:feUnsupportedOp", "errorkind:feUnsupportedExprKind"]
-pins = ["tsymex_0016_w27b_shapes"]
+evidence = "`tests/tsymex_0016_w27c_backwards_hslice.nim` against native Nim 2.2.10 (c and cpp identical): hv1..hv6d (prefix, infix, both bounds backwards, seq and string, two receivers for one value, an empty window), fv1/fv1d (field read), rv1/rv1d (routine), av1..av2d (seq and string splice), lv1/lv1d (`..<`), tb1..tb4d (bound by type), xr1..xr5d (IndexDefect past the end, RangeDefect on a negative length, OverflowDefect in `len - k` and in `succ`), each against the native run with a refuting twin. Repinned `tsymex_0016_w27b_shapes` pd1, pd2 (two declines to `sxSat`)."
+moves = "an HSlice value with a BackwardsIndex bound exact; slice bounds resolved by type"
+cells = []
+pins = ["tsymex_0016_w27c_backwards_hslice", "tsymex_0016_w27b_shapes"]
 
 [[row]]
 id = "W-50"

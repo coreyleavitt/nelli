@@ -2330,6 +2330,7 @@ task test, "Run the test suite":
             "tsymex_0016_w27_error_sites",
             # RFC-0016 W-27b: the W-27 shapes exact (a borrowed unsigned operator, a prefix `..` value and an HSlice index, a char- or unsigned-discriminated variant).
             "tsymex_0016_w27b_shapes",
+            # RFC-0016 W-27c: an HSlice value with a BackwardsIndex bound, resolved at its index; every slice bound resolved by its type.
             "tsymex_0016_w27c_backwards_hslice",
             # RFC-0016 INV-1: the decline inventory (every site that names a SymexErrorKind, mapped to a row, a cell or declines.txt), the HRV harvest (W-48) and the cites of open rows (W-49).
             "tsymex_0016_inv1_declines",

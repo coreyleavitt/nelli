@@ -102,11 +102,16 @@ suite "HRV-86c: replace with a literal needle of several bytes":
     check pinFind(shrinksRef, tLabel("hit")).status == sxUnsat
 
 suite "HRV-86c: replace with a needle that is a value":
-  test "a char value reaching the label: Z3 leaves it undecided, by name":
-    # Measured (c): `sxUnknown`, `beSolverUndef` (the string query's
-    # resource limit, `seqQueryRLimit`): a char needle is `str.from_code` of
-    # the char, whose length the facts do not fix. Remainder of HRV-86c.
-    pinDecline(symChar, ck("replace_char_value_sat"), beSolverUndef)
+  test "a char value reaching the label: exact where the Z3 decides it, else declined by name":
+    # Measured (c): on Z3 5.1.0 `sxUnknown`, `beSolverUndef` (the string
+    # query's resource limit, `seqQueryRLimit`): a char needle is
+    # `str.from_code` of the char, whose length the facts do not fix.
+    # Remainder of HRV-86c. On Z3 4.13.4 (`nelli-dev:z3-4.13.4`, c) the same
+    # query is `sxSat` and replays natively, so there the pin is exact.
+    if z3FullVersion().startsWith("5."):
+      pinDecline(symChar, ck("replace_char_value_sat"), beSolverUndef)
+    else:
+      check pinFind(symChar, tLabel("hit")).status == sxSat
   test "a char value keeps the length (refuted)":
     check pinFind(symCharRef, tLabel("hit")).status == sxUnsat
   test "a string value (sat)":

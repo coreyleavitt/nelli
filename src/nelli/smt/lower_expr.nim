@@ -4317,6 +4317,53 @@ proc svAsts*(sv: SymVal; acc: var seq[RawZ3Ast]) =
   of svClosure:
     if sv.closureEnv != nil: svAsts(sv.closureEnv[], acc)
 
+proc svAstIds*(ctx: Z3Context; sv: SymVal): HashSet[int] =
+  ## RFC-0016 HRV-09h. The id of every Z3 term a value holds (`svAsts`' terms,
+  ## read from the owning value, no raw handle held). Both cases are
+  ## exhaustive over `SymValKind`, so a new kind fails to compile until each
+  ## names its terms.
+  template leaf(t: untyped) = result.incl astId(ctx, t)
+  case sv.kind
+  of svBV8, svBV16, svBV32, svBV64, svInt, svBool, svFloat32, svFloat64,
+     svString, svRef, svPtr, svBitSet:
+    leaf(rawAnyAstOf(sv))
+  of svTuple:
+    for f in sv.fields: result.incl svAstIds(ctx, f)
+  of svArray:
+    for f in sv.arrElems: result.incl svAstIds(ctx, f)
+  of svSeq:
+    for a in seqArrs(sv): leaf(a.raw)
+    leaf(sv.seqLen.raw) # [placeholder-audited]
+  of svTable:
+    leaf(sv.tabDataRaw.raw)
+    for m in sv.tabDataMore: leaf(m.raw)
+    leaf(sv.tabPresentRaw.raw)
+    leaf(sv.tabSize.raw)
+  of svSet:
+    leaf(sv.setMembersRaw.raw)
+    leaf(sv.setSize.raw)
+  of svVariant:
+    result.incl svAstIds(ctx, sv.vDisc[])
+    for fs in sv.vArmFields.values:
+      for f in fs: result.incl svAstIds(ctx, f)
+    for f in sv.vPlainFields: result.incl svAstIds(ctx, f)
+    for c in sv.vImage: leaf(c.raw)
+    if sv.vActive != nil: result.incl svAstIds(ctx, sv.vActive[])
+  of svMultiVariant:
+    for ax in sv.mvAxes:
+      result.incl svAstIds(ctx, ax.disc[])
+      if ax.active != nil: result.incl svAstIds(ctx, ax.active[])
+      for fs in ax.armFields.values:
+        for f in fs: result.incl svAstIds(ctx, f)
+    for f in sv.mvPlainFields: result.incl svAstIds(ctx, f)
+  of svDistinct:
+    leaf(sv.distinctAst.raw)
+    if sv.distinctBaseSym != nil: result.incl svAstIds(ctx, sv.distinctBaseSym[])
+  of svUninterpRef:
+    leaf(sv.uninterpAst.raw)
+  of svClosure:
+    if sv.closureEnv != nil: result.incl svAstIds(ctx, sv.closureEnv[])
+
 proc registerUnwritten*(ctx: Z3Context; sv: SymVal; part: string;
                         havoc: bool) =
   ## Record each leaf of the initial value `sv` of `part` as unwritten.

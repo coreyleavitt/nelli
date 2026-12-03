@@ -7062,26 +7062,21 @@ var hofArmsFailed {.threadvar.}: bool
   ## RFC-0016 HRV-09c. A value exit whose value could not be read (a bare
   ## `return` of a type with no zero value): the symbolic model is not taken.
 
-proc rawAppArgs(ctx: Z3Context; a: RawZ3Ast): seq[RawZ3Ast] =
-  ## The arguments of an application term (none for any other ast kind).
-  if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return
-  let app = Z3_to_app(ctx.raw, a)
-  for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
-    result.add Z3_get_app_arg(ctx.raw, app, cuint(i))
-
-proc rawMentionsAny(ctx: Z3Context; t: RawZ3Ast;
-                    cs: openArray[RawZ3Ast]): bool =
-  ## Whether the term `t` has any of `cs` as a subterm (a DAG walk).
+proc termMentionsIds(ctx: Z3Context; t: Z3Bool; ids: HashSet[int]): bool =
+  ## RFC-0016 HRV-09h. Whether the term `t` has a subterm whose id is in
+  ## `ids` (a DAG walk over owning handles).
   var seen: HashSet[int]
-  var work = @[t]
+  var work = @[wrap[Z3AnyAst](ctx, t.raw)]
   while work.len > 0:
     let x = work.pop()
-    for c in cs:
-      if x == c: return true
-    let id = astId(ctx, x)
+    let id = astId(ctx, x.raw)
+    if id in ids: return true
     if id in seen: continue
     seen.incl id
-    for a in rawAppArgs(ctx, x): work.add a
+    if Z3_get_ast_kind(ctx.raw, x.raw) != Z3_APP_AST: continue
+    let app = Z3_to_app(ctx.raw, x.raw)
+    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+      work.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
 
 func exitValueBinds(t: Taint): bool =
   ## RFC-0016 HRV-09h. Whether a closure body's value exit tainted `t` may be
@@ -7544,10 +7539,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         var freshRawWrapPc: seq[Z3Bool]
         allocateSym(cb.retTy, freshDegradeName("__closureRet.rawwrapfail"),
                     freshRawWrapPc)
-  # RFC-0016 HRV-09h: every term of this occurrence's result, which a
+  # RFC-0016 HRV-09h: the id of every term of this occurrence's result, which a
   # return's binding (the last pc conjunct of a returned path) mentions.
-  var funcAppAsts: seq[RawZ3Ast]
-  if not cloRet: svAsts(funcApp, funcAppAsts)
+  let funcAppIds =
+    if cloRet: initHashSet[int]() else: svAstIds(ctx, funcApp)
   # ---- 3. Inline-budget guard (CallFrameCtx.closureInlineCount). ----
   # `currentWalkCtxPtr` is nil only outside an active walk (the C2a probes never
   # reach here). If absent, fall back to the funcApp alone (no descent, no
@@ -8191,7 +8186,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     if cp.taint != {}:
       sawValue = true
       if not exitValueBinds(cp.taint) or cp.pc.len == 0 or
-         not rawMentionsAny(ctx, cp.pc[^1].raw, funcAppAsts):
+         not termMentionsIds(ctx, cp.pc[^1], funcAppIds):
         uncertainDrop = true
         continue
       if collectArms: hofArmsFailed = true
@@ -8892,7 +8887,11 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return ""
     $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw,
       Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, a))))
-  proc appArgs(a: RawZ3Ast): seq[RawZ3Ast] = rawAppArgs(ctx, a)
+  proc appArgs(a: RawZ3Ast): seq[RawZ3Ast] =
+    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return
+    let app = Z3_to_app(ctx.raw, a)
+    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+      result.add Z3_get_app_arg(ctx.raw, app, cuint(i))
   proc isFreshRet(a: RawZ3Ast): bool =
     if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST or
        Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, a)) != 0: return false
@@ -8904,7 +8903,16 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       if ch notin {'0' .. '9'} or num > 100_000_000: return false
       num = num * 10 + (ord(ch) - ord('0'))
     num > synth0 and num <= synth1
-  proc mentionsAst(t, c: RawZ3Ast): bool = rawMentionsAny(ctx, t, [c])
+  proc mentionsAst(t, c: RawZ3Ast): bool =
+    var seen: HashSet[int]
+    var work = @[t]
+    while work.len > 0:
+      let x = work.pop()
+      if x == c: return true
+      let id = astId(ctx, x)
+      if id in seen: continue
+      seen.incl id
+      for a in appArgs(x): work.add a
   proc hasFreshRet(t: RawZ3Ast): bool =
     var seen: HashSet[int]
     var work = @[t]

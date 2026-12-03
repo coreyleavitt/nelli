@@ -2236,6 +2236,8 @@ task test, "Run the test suite":
             "tsymex_0016_hrv21b_engine",
             # RFC-0016 HRV-21c: an address alias, a cast read, a read-only var argument; a nested symexFind declines; a nested except arm on C++ declines.
             "tsymex_0016_hrv21c_engine",
+            # RFC-0016 HRV-21d: an exception object written whole declines by name (a header copy natively); a var argument its callee copies is exact.
+            "tsymex_0016_hrv21d_engine",
             # RFC-0016 HRV-64: augmented assignment through a ref, ptr or element; {.bycopy.} on a type is read; the by-value shapes pinned.
             "tsymex_0016_hrv64_byvalue",
             "tsymex_0016_hrv64b_byvalue",

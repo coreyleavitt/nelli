@@ -3072,9 +3072,6 @@ type ExnScan = object
   partners: seq[NimNode]
   aliases: seq[NimNode]
     ## RFC-0016 HRV-21c: the `let p = addr e` locals; `p[]` is `e`.
-  copied: bool
-    ## RFC-0016 HRV-21c: the local is the source of another declaration or
-    ## write, an alias the scan does not follow (`exnReadOnlyFormal`).
 
 proc exnSource(src: NimNode; r: var ExnScan; ctx: ParseCtx) =
   ## A write's new value: a constructor, or a value whose type `typeIdOf`
@@ -3134,10 +3131,11 @@ proc exnReadOnlyFormal(call: NimNode; ci: int; ctx: ParseCtx): bool =
   inc exnFormalDepth
   exnScanUses(impl[6], formal, path, r, ctx)
   dec exnFormalDepth
-  # No copy either: natively a whole-object write through any alias of the
-  # object (`f[] = h[]`) copies `h`'s type header into it.
-  r.ok and r.writes.len == 0 and r.partners.len == 0 and
-    r.aliases.len == 0 and not r.copied
+  # A copy of the formal (`let f = x`) is admitted since HRV-21d: a
+  # whole-object write through it (`f[] = h[]`, which natively copies `h`'s
+  # type header) ends the path at its own statement (`exnHeaderWriteDecline`),
+  # and rebinding the copy leaves the actual alone.
+  r.ok and r.writes.len == 0 and r.partners.len == 0 and r.aliases.len == 0
 
 proc exnUseAt(path: seq[tuple[n: NimNode; i: int]]; r: var ExnScan;
               ctx: ParseCtx) =
@@ -3158,14 +3156,14 @@ proc exnUseAt(path: seq[tuple[n: NimNode; i: int]]; r: var ExnScan;
   # Any use not admitted below leaves the type unnamed (fail closed).
   if p.kind == nnkIdentDefs:
     if ci == p.len - 1 and ci > 0:
-      r.copied = true               # the source of another declaration
+      discard   # the source of another declaration (HRV-21d: a copy)
     elif ci == 0 and p.len == 3 and up.kind == nnkVarSection and
          up.len == 1 and k >= 2 and path[k - 2].n.kind in exnStmtParents:
       r.writes.add exnWriteKey(up)
       exnSource(p[2], r, ctx)
     else: r.ok = false
   elif p.kind in {nnkAsgn, nnkFastAsgn}:
-    if ci == 1: r.copied = true     # the source of another write
+    if ci == 1: discard             # the source of another write (a copy)
     elif ci == 0 and direct and up.kind in exnStmtParents:
       r.writes.add exnWriteKey(p)
       exnSource(p[1], r, ctx)
@@ -3180,7 +3178,19 @@ proc exnUseAt(path: seq[tuple[n: NimNode; i: int]]; r: var ExnScan;
     while j >= 1 and path[j].n.kind == nnkHiddenDeref and path[j].i == 0 and
           j == k - 1:
       dec j
-    if not (direct and ci == 0 and j >= 1 and path[j].n.kind == nnkDotExpr and
+    # HRV-21d: a `var` formal of a ref read whole (`x[]`, the ref) as the
+    # source of another declaration or write: a copy, as for the local.
+    var m = k - 1
+    while m >= 1 and path[m].n.kind in exnValueWrappers and
+          path[m].i == path[m].n.len - 1:
+      dec m
+    let cp = path[m].n
+    let refCopy = direct and ci == 0 and p.typeKind == ntyRef and
+      (cp.kind == nnkIdentDefs and path[m].i == cp.len - 1 and
+       path[m].i > 0 or
+       cp.kind in {nnkAsgn, nnkFastAsgn} and path[m].i == 1)
+    if not refCopy and
+       not (direct and ci == 0 and j >= 1 and path[j].n.kind == nnkDotExpr and
             path[j].i == 0):
       r.ok = false
   elif p.kind in {nnkCall, nnkCommand} and isSwapCall(p) and direct and
@@ -3390,6 +3400,103 @@ proc settleExnTags(ctx: ParseCtx) =
     if missed:
       for r in ctx.procScoped.exnPlans[i].raises:
         r[] = mkRaise(unknownExnTypeId, nil)[]
+
+# ---- RFC-0016 HRV-21d: a whole-object write of an exception object ----------
+#
+# Native (Nim 2.2.10, c and cpp): `x[] = h[]` copies `h`'s type header into
+# the object `x` points to, so a later `raise` of any ref to that object
+# raises `h`'s dynamic type. Measured through every alias: the local itself,
+# a `let` or `var` copy, a ref field, a seq element, a callee's by-value
+# `ref` formal, an `except ... as e` binding, `getCurrentException()`, and a
+# bare `raise` after it. The raise ids are static (`typeIdOf`, the tag of
+# `exnTagStmt`), so before HRV-21d each of those was a false verdict (the
+# heap store's own decline is scoped to the store, so the raise stood). Now
+# any statement that names an exception object whole (a deref that is not
+# the base of a field access), or casts a ref to one into an address of
+# another type, ends the path, declined by name. The paths that never reach
+# such a statement are exact.
+
+proc exnObjectTyNode(t: NimNode): bool =
+  ## `t` (a type symbol, an `nnkObjectTy`, a generic instance) is an object
+  ## type that is `Exception` or inherits from it.
+  var cur = t
+  var guard = 0
+  while guard < 64 and cur != nil:
+    inc guard
+    if cur.kind == nnkObjectTy:
+      if cur.len < 2 or cur[1].kind != nnkOfInherit or cur[1].len == 0:
+        return false
+      cur = cur[1][0]
+    elif cur.kind in {nnkSym, nnkBracketExpr}:
+      if cur.kind == nnkSym and cur.strVal == "Exception" and
+         isStdlibDecl(cur):
+        return true
+      let impl = try: cur.getTypeImpl except CatchableError: return false
+      if impl.kind != nnkObjectTy: return false
+      cur = impl
+    else: return false
+  false
+
+proc exnObjectDeref(n: NimNode): bool =
+  ## `n` dereferences a ref or pointer to an exception object.
+  if n.kind notin {nnkDerefExpr, nnkHiddenDeref} or n.len != 1: return false
+  let t = try: n.getTypeInst except CatchableError: return false
+  exnObjectTyNode(t)
+
+proc exnPointee(t: NimNode): bool =
+  ## `t` is a ref or pointer type to an exception object.
+  let impl = try: t.getTypeImpl except CatchableError: return false
+  impl.kind in {nnkRefTy, nnkPtrTy} and impl.len == 1 and
+    exnObjectTyNode(impl[0])
+
+proc exnRefCastAway(n: NimNode): bool =
+  ## `n` is a cast of a ref or pointer to an exception object into any type
+  ## that is not itself a ref or pointer to one (an address the model loses).
+  if n.kind != nnkCast or n.len != 2: return false
+  let src = try: n[1].getTypeInst except CatchableError: return false
+  let dst = try: n.getTypeInst except CatchableError: return false
+  exnPointee(src) and not exnPointee(dst)
+
+proc exnBodyChild(n: NimNode; i: int): bool =
+  ## Child `i` of `n` is a statement body `parseStmt` parses on its own
+  ## (and so checks there), not part of `n`'s own expressions.
+  if n.kind == nnkStmtList: true
+  elif n.kind in {nnkElifBranch, nnkOfBranch, nnkExceptBranch, nnkForStmt}:
+    i == n.len - 1
+  elif n.kind in {nnkElse, nnkFinally, nnkTryStmt}: i == 0
+  elif n.kind in {nnkWhileStmt, nnkBlockStmt}: i == 1
+  else: false
+
+proc exnHeaderWriteSite(n: NimNode; fieldBase = false): NimNode =
+  ## The node of statement `n` (its own expressions, not its bodies or a
+  ## nested routine) that names an exception object whole or casts its
+  ## address away (`exnObjectDeref`, `exnRefCastAway`); nil when none.
+  if n.kind in nestedRoutineScanBoundary: return nil
+  if not fieldBase and exnObjectDeref(n): return n
+  if exnRefCastAway(n): return n
+  for i in 0 ..< n.len:
+    if exnBodyChild(n, i): continue
+    let r = exnHeaderWriteSite(n[i],
+      fieldBase = n.kind in {nnkDotExpr, nnkCheckedFieldExpr} and i == 0)
+    if r != nil: return r
+  nil
+
+proc exnHeaderWriteDecline(n: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-21d. The path ends at a statement that may write an
+  ## exception object's type header (`exnHeaderWriteSite`), declined by
+  ## name; nil for any other statement.
+  let s = exnHeaderWriteSite(n)
+  if s == nil: return nil
+  let what = if s.kind == nnkCast:
+               "a cast of an exception reference to another kind of address"
+             else: "an exception object used whole (not one of its fields)"
+  ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(s, what & ": a write of the whole object copies another " &
+            "object's dynamic type into it, which a later raise of any " &
+            "reference to it would raise, and that type is not tracked " &
+            "(feUnsupportedOp)"),
+    "an exception object written whole or its address cast away " &
+    "(feUnsupportedOp)", halt = true)
 
 proc wholeObjectPointee(pointeeTy: IRType): bool =
   ## RFC-0005 S8ar. A `ref`/`ptr` pointee that is an object or named tuple
@@ -35115,6 +35222,9 @@ proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
 
 proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt =
   var preamble: seq[IRStmt]
+  block:   ## RFC-0016 HRV-21d: an exception object written whole declines by name
+    let w = exnHeaderWriteDecline(n, ctx)
+    if w != nil: return w
   block:   ## RFC-0016 PRC-52f: a local proc value passed for a var-returning proc formal
     let sp = splitProcActualStmt(n, ctx)
     if sp != nil: return sp

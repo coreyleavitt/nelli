@@ -174,14 +174,19 @@ suite "RFC-0016 HRV-21c: raise of a rewritten var local":
     check pinFind(rcAddrRead, tRaisedExn("IOError")).status == sxUnsat
 
   test "a cast stays declined by name":
+    # HRV-21d: the cast of the reference to another kind of address ends
+    # the path at its own statement (`feUnsupportedOp`).
     let r = symexFind(rcCastRead, tRaisedExn("HCErr"))
     check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+    check r.errors.named(feUnsupportedOp)
 
-  test "a var argument the callee copies stays declined by name":
+  test "a var argument the callee copies, after the rewrite: unknown":
+    # HRV-21d admits the copy (exact: `tsymex_0016_hrv21d_engine`
+    # `hdVarCopied`); here the callee reads `msg` once two exception types
+    # reach the local, a walker sort fault (HRV-21e), so never trusted.
     let r = symexFind(rcVarCopied, tRaisedExn("HCErr"))
     check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+    check r.errors.named(weInternalWalkerFault)
 
   test "a var argument only read (sat)":
     check pinFind(rcVarRead, tRaisedExn("HCErr")).status == sxRaised

@@ -1883,7 +1883,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-07f (697->698, renumbered from 724 at landing): a void call through an inline-lambda element, a `var` seq of routines resized by `setLen`/`newSeq` (nil id 0, a nil call declines on its path), a dispatch past the routine bounds declines by the budget name. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-64b (698->699, renumbered from 725 at landing): a range-typed augmented target through a ref, a ptr, a value field or a seq element steps or converts as the simple variable's range arm; `cstring(s)` of a by-value string formal is its bytes up to the first NUL. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-21c (699->729, placeholder): a rewritten exception local is followed through a `let` address alias, a pointer or integer cast read and a `var` argument its routine only reads; a `symexFind` inside the searched routine declines at the call (it did not compile); on C++ each exit of an `except` arm nested in another declines (a native crash), and the outer binding is held again. Verdicts change; key bytes change for a nested arm on C++ and for a raise of a rewritten local those shapes now track.
-    check symexWalkerVersion == "729"
+    ## RFC-0016 HRV-21d (729->730, placeholder): a statement naming an exception object whole or casting its address away ends its path declined by name (a whole-object write copies the type header natively, a false `sxUnsat` before); a `var` argument its callee copies is exact. Verdicts change; key bytes change for a routine holding such a statement.
+    check symexWalkerVersion == "730"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

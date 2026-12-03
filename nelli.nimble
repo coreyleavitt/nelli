@@ -2235,6 +2235,8 @@ task test, "Run the test suite":
             "tsymex_0016_hrv85c_seqtabs",
             # RFC-0016 HRV-85d: a seq of OrderedTables held leaf-split with its insertion order (exact pins, parameter order declines by name).
             "tsymex_0016_hrv85d_seqord",
+            # RFC-0016 HRV-85e: a call's OrderedTable result carries its order; an indexed Table store through a field is lowered.
+            "tsymex_0016_hrv85e_seqord",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

@@ -30,7 +30,7 @@ proc t31(): OrderedTable[int, int] =
 
 template add31(s: untyped) =
   ## A local table, keys 3 then 1, added: its order is known (a call's
-  ## result is not, `callRes`).
+  ## result's too, since HRV-85e: `tsymex_0016_hrv85e_seqord`).
   block:
     var t = initOrderedTable[int, int]()
     t[3] = 1
@@ -325,13 +325,6 @@ proc boxOrdNo(n: int) =
   var x = 0
   for k in b.ys[1].keys: x = x * 10 + k
   if x == 27: symexTarget("hit")
-# declined by name: an insert into an element through the ref's field
-# (`b.ys[0][k] = v`) is not lowered (the stdlib body is walked)
-proc boxIdx(n: int) =
-  let b = OBox(v: n)
-  add31(b.ys)
-  b.ys[0][7] = 0
-  if b.ys[0].len == 3: symexTarget("hit")
 # parameters: len and lookups are exact, the witness renders the entries
 proc parLen(s: seq[OrderedTable[int, int]]) =
   if s.len == 2: symexTarget("hit")
@@ -387,14 +380,6 @@ proc parInsNo(s: seq[OrderedTable[int, int]]) =
     first = k
     break
   if first == 5: symexTarget("hit")
-# declined by name: a call's result has no known order (PRC-42h), so the
-# element it is stored as iterates in the free, replay-gated order
-proc callRes(n: int) =
-  var s: seq[OrderedTable[int, int]]
-  s.add t31()
-  var x = 0
-  for k in s[0].keys: x = x * 10 + k
-  if x == 13: symexTarget("hit")
 
 const key = cellKey(faGeneric, "hrv85d_seqord")
 
@@ -478,11 +463,8 @@ suite "RFC-0016 HRV-85d: parameters":
     sat parIns
     unsat parInsNo
 
-suite "RFC-0016 HRV-85d: declines kept by name":
-  test "an element stored from a call's result has no known order":
-    pinDecline(callRes, key, feTableIterOrder)
-  test "an insert through a ref field's element is not lowered":
-    pinDecline(boxIdx, key, feUnsupportedExprKind)
+# HRV-85e made both former declines (`callRes`, a call's result stored as
+# an element; `boxIdx`, `b.ys[0][k] = v`) exact: `tsymex_0016_hrv85e_seqord`.
 
 suite "RFC-0016 HRV-85d: the walker version":
   test "a version floor":

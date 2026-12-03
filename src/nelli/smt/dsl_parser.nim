@@ -29385,6 +29385,32 @@ proc pureLvalueTarget(n: NimNode): NimNode =
   ## once, is for RFC-0016.
   if lvalueHasCall(n): nil else: pureLvalueShape(n)
 
+proc fieldSeqElemTarget(recv, call: NimNode): NimNode =
+  ## RFC-0016 HRV-85e (item 2). The lvalue a mutation of a seq element
+  ## reached through a field (`b.ys[0][k] = v`, `o.ys[i].add x`, `b` a ref or
+  ## a value) writes back through, or nil. `pureLvalueShape` takes a seq
+  ## element only on a bare variable; here the seq is a field path
+  ## `dottedFieldShape` accepts, the index is pure (`pureIndexNode`) and the
+  ## element is a field-chain step (`valueFieldTy`: `fieldStep`'s seq arm),
+  ## so the write-back is the plain field-chain assignment. Nim takes the
+  ## element's address before it evaluates the arguments, so neither the
+  ## lvalue nor any argument may call a routine (`lvalueHasCall`): a call
+  ## writing the element through an alias would otherwise be overwritten by
+  ## the read-then-write-back. Only the statement-call mutation arm asks.
+  let lhs = unwrapHidden(recv)
+  if lhs.kind != nnkBracketExpr or lhs.len != 2: return nil
+  let base = unwrapHidden(lhs[0])
+  let baseField = if base.kind == nnkCheckedFieldExpr and base.len >= 1: base[0]
+                  else: base
+  if baseField.kind != nnkDotExpr or not dottedFieldShape(baseField):
+    return nil
+  if classifyType(base).ty.kind != itSeq or not pureIndexNode(lhs[1]):
+    return nil
+  if valueFieldTy(lhs) == nil or lvalueHasCall(recv): return nil
+  for i in 2 ..< call.len:
+    if lvalueHasCall(call[i]): return nil
+  lhs
+
 proc writeBack(target: NimNode; val: IRExpr; preamble: var seq[IRStmt];
                ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8bl. `target = val` through the plain assignment's lvalue arm.
@@ -33514,7 +33540,9 @@ proc parseStmtInner(n: NimNode,
             cur = readThrough()
           mkDerefWrite(mkVar(pt), dottedOpExpr(op, mkVar(cur), args),
                        pointeeTy, isPtr)
-        elif recv1 != nil and pureLvalueTarget(recv1) != nil and
+        elif recv1 != nil and
+             (pureLvalueTarget(recv1) != nil or
+              fieldSeqElemTarget(recv1, n) != nil) and
              isKnownMutatingReceiverCall(calleeName, recv1, n.len):
           # RFC-0005 S8at: a mutation of an ARRAY ELEMENT (`a[1].add x`,
           # `p.a[i].del j`, a Table/HashSet element likewise), or of a
@@ -33536,6 +33564,12 @@ proc parseStmtInner(n: NimNode,
           # and the value after the arguments). Those reached the generic
           # call, where the system `add` magic was registered with an empty
           # body -- the append was dropped, a false sxSat.
+          # RFC-0016 HRV-85e (item 2): or of a seq element through a field
+          # (`b.ys[0][k] = v`, `fieldSeqElemTarget`). One target serves the
+          # read's write-backs.
+          let elemTgt = block:
+            let p = pureLvalueTarget(recv1)
+            if p != nil: p else: fieldSeqElemTarget(recv1, n)
           let oldTmp = freshSynth(ctx, "aelt")
           let eltTy = classifyType(recv1).ty
           preamble.add mkLet(oldTmp, eltTy, parseExpr(recv1, preamble, ctx))
@@ -33557,13 +33591,13 @@ proc parseStmtInner(n: NimNode,
             preamble.add mkLet(grownTmp, eltTy,
               dottedOpExpr(doSeqInsertGrow, mkVar(oldTmp), args))
             preamble.add parseAsgn(
-              nnkAsgn.newTree(pureLvalueTarget(recv1), newEmptyNode()),
+              nnkAsgn.newTree(elemTgt, newEmptyNode()),
               mkVar(grownTmp), preamble, ctx)
             placeFrom = freshSynth(ctx, "aeltPlace")
             preamble.add mkLet(placeFrom, eltTy, parseExpr(recv1, preamble, ctx))
           let newTmp = freshSynth(ctx, "aeltNew")
           preamble.add mkLet(newTmp, eltTy, dottedOpExpr(op, mkVar(placeFrom), args))
-          parseAsgn(nnkAsgn.newTree(pureLvalueTarget(recv1), newEmptyNode()),
+          parseAsgn(nnkAsgn.newTree(elemTgt, newEmptyNode()),
                     mkVar(newTmp), preamble, ctx)
         else:
           userOrMethodCallStmt(n, calleeSym, preamble, ctx)   ## RFC-0005 S8bn

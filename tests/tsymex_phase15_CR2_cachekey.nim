@@ -1870,7 +1870,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-40h (684->685, renumbered from 709 at landing): a closure iterator value held by an object that is copied, passed or aliased shares its state; a dominating reassignment is a fresh state; a captured value reaches its binder's state; an iterator declared in its binding routine and a computed `for` bound resume. Verdicts change; key bytes change for a nested routine capturing an iterator value and a resumable body with a computed bound.
     ## RFC-0016 W-27b (685->686, renumbered from 711 at landing): a borrowed unsigned operator is the base's, unsigned at its width; a prefix `..b` and an `HSlice` value index are exact; a `char` or unsigned-literal discriminator has ordinal tags, an unranged one with `else:` its whole window, an unsigned promoted one wraps. Verdicts change; an unsigned borrow's key gains its width.
     ## RFC-0016 W-19e (686->687, renumbered from 712 at landing): a stdlib iterator's length assert (and a CountTable `[]=` / `largest` / `smallest` assert) is read off the instance the call names, not the program; an instance without it walks on to the old length. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "687"
+    ## RFC-0016 HRV-85e (687->688, renumbered from 716 at landing): an `OrderedTable` call result carries its exit's insertion order; a mutation of a seq element through a field is the read, the op and the field-chain write-back. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "688"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

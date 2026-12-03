@@ -3963,13 +3963,25 @@ cells = []
 id = "HRV-85e"
 table = "5.9"
 title = "Remainder of HRV-85d: a `seq[OrderedTable]` element stored from a call's result has no known order; an insert into a seq-of-Table element through a ref field is not lowered"
-state = "open"
-note = "split from HRV-85d (walker 662, renumbered from 684). Measured on c. (1) `s.add t31()` where `t31` returns an OrderedTable: the element is stored with the counter -1 (a call's result is a fresh value with no known order, PRC-42h), so a `for` over `s[0]` is `sxUnknown` `feTableIterOrder` (`callRes`, `pinDecline`); closing it means carrying the order through a call's result, a PRC-42h item. (2) `b.ys[0][7] = 0` with `b` a ref and `ys` a `seq[OrderedTable[int, int]]` or `seq[Table[int, int]]`: the parser does not lower the indexed table store through the field, the stdlib `[]=` body is walked and declines (`feUnsupportedExprKind` `.` on unsupported type, `boxIdx`, `pinDecline`; the plain Table shape probed the same); a local `s[0][k] = v` is exact."
-evidence = "`tests/tsymex_0016_hrv85d_seqord.nim` `callRes`, `boxIdx` (`pinDecline`)"
+state = "closed"
+note = "closed on `wip/w5-h85e` (walker 688, renumbered from 716 at landing). (1) A call result carries its exit's OrderedTable insertion order: `orderedLike` (`walk_ctx.nim`) copies the exit value's stamps, counter and gate onto `retSym` (now describing `retSym`'s own presence array, which `retBindEq` equates with the exit's), through tuple fields and array elements, on `walkCallArm`'s untainted exit binding; a single-exit callee's cache entry stores it too. Exact on c (`pinFind`, sat and unsat twins): `s.add t31()`, `let t = t31()`, an insert after the call, a symbolic key the callee inserted first, two return paths with two orders, a callee returning its local-ordered argument, a seq literal `@[t31()]`, an object field `o.ys.add t31()`; a callee returning its parameter keeps the free order. (2) A mutation of a seq element reached through a field (`b.ys[0][k] = v`, `b.ys[0].del k`; a ref or value root, a field of a field behind a ref, `seq[Table]` and `seq[OrderedTable]`) takes the statement-call mutation arm (`fieldSeqElemTarget`, `dsl_parser.nim`): read, the bare arm's IR, the field-chain write-back; not when the lvalue or an argument calls a routine (Nim takes the address first). Exact: insert, order, overwrite in place, del then re-insert, a symbolic index (its IndexDefect forked). Remainder moved to HRV-85f."
+evidence = "`tests/tsymex_0016_hrv85e_seqord.nim` (c and cpp, `pinFind` twins); the former `callRes`/`boxIdx` declines of `tests/tsymex_0016_hrv85d_seqord.nim` removed, `tsymex_0016_prc42h_orddollar` `d7d` repinned unsat"
 source = "HRV-85d"
 moves = "an OrderedTable call result's order; an indexed table store through a ref field's seq"
-pins = ["tsymex_0016_hrv85d_seqord"]
+pins = ["tsymex_0016_hrv85e_seqord", "tsymex_0016_hrv85d_seqord", "tsymex_0016_prc42h_orddollar"]
 cells = []
+
+[[row]]
+id = "HRV-85f"
+table = "5.9"
+title = "Remainder of HRV-85e: an OrderedTable result's order through a closure call, a multi-exit cache hit and a tuple-held table"
+state = "open"
+note = "split from HRV-85e (walker 688). Measured on c by one `pinFind` probe each (refuting twins). (1) A closure returning an OrderedTable (`let f = proc (): OrderedTable[int, int] = ...; let t = f()`, with or without a capture): `sxUnknown` by `feTableIterOrder` (and `feCheckOption` for the anonymous routine declared in the proc): the closure exit (`__closureRet`) binds the result without `orderedLike`. (2) A second call of a callee with two exits (`tBr(n)` twice, the orders differing by branch): the call-cache hit hands back the plain `retSym` (no one order holds over both exits), so iterating the second result is `sxUnknown` `feTableIterOrder`; a single-exit callee called twice is exact. (3) A tuple-held OrderedTable written through its field in the callee (`result[0][3] = 1`): the stdlib `[]=` body is walked (`feUnsupportedExprKind` on `t.data`, `feUnsupportedOp` on `len`/`newSeq`), a parser gap before any order question."
+evidence = "`tests/tsymex_0016_hrv85e_seqord.nim` declines kept by name (c and cpp): `closRes`, `brTwice` (`feTableIterOrder`), `tupHeld` (`feUnsupportedExprKind`); probed first on `wip/w5-h85e` (c), where a captured closure (`closCap`) declined alike and a single-exit callee called twice was exact"
+source = "HRV-85e"
+moves = "an OrderedTable result's order through a closure, a multi-exit cache hit, a tuple-held table"
+pins = ["tsymex_0016_hrv85e_seqord"]
+cells = ["errorkind:feTableIterOrder", "errorkind:feUnsupportedExprKind"]
 
 [[row]]
 id = "HRV-86"

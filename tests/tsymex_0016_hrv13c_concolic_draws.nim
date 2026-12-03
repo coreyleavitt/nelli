@@ -28,6 +28,12 @@ proc wideStrGate(s: string) {.cover.} =
   else:
     discard "miss"
 
+proc pairGate(p: (int, int)) {.cover.} =
+  if p[0] == 77777 and p[1] == 33333:
+    discard "gate"
+  else:
+    discard "miss"
+
 template run(strat, prop: untyped): FuzzReport =
   block:
     let assist = concolicAssist(strat, prop)
@@ -69,4 +75,12 @@ suite "RFC-0016 HRV-13c parts 2 and 5: an ASCII string draw is symbolic and flip
                 wideStrGate)
     check r.coverageHits == 1
     check r.stats.concolicYield.unsupportedDrawKinds > 0
+    check r.stats.concolicYield.intendedCovered == 0
+
+suite "RFC-0016 HRV-13d (open, pinned by name): a compound param is not bound from its draws":
+
+  test "a tuple param concretizes and no flip over it is claimed":
+    let r = run(map(integers(0, 100000), integers(0, 100000)), pairGate)
+    check r.coverageHits == 1
+    check r.stats.concolicYield.paramsConcretized > 0
     check r.stats.concolicYield.intendedCovered == 0

@@ -11981,6 +11981,16 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if lv.isSome:
         env[p.name] = lv.get
         continue
+    # RFC-0016 HRV-13c: a compound param (a tuple, an array, a seq) or a
+    # `float32` is not one draw (HRV-13d part 4 binds it from several), so
+    # the int literal the fallbacks below build would mis-sort it (a tuple
+    # param crashed `concolicScalarLiteral`, reached from `fuzz` with
+    # `concolicAssist`). It is a free value: a decision over it is
+    # ambiguous, a flip cannot move it, and nothing over it is claimed.
+    if p.ty.kind in {itTuple, itArray, itSeq, itFloat32}:
+      inc counters.paramsConcretized
+      env[p.name] = allocateSym(p.ty, p.name, initialPC, p.isStringBacked)
+      continue
     case b.kind
     of cbDrawLinked:
       let transparentAndInBounds =

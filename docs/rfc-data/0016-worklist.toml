@@ -4127,13 +4127,26 @@ pins = ["tsymex_0016_hrv13_api", "tsymex_0016_hrv13b_excmsg"]
 id = "HRV-13c"
 table = "5.9"
 title = "Concolic G1b symbolicates only `ckInteger` and `ckBoolean` draws and binds only scalar top-level params (`ckFloat`, `ckBytes`, `ckString` draws, and a compound param, concretize); a symbolic `newException` message is not rendered"
-state = "open"
-note = "split from HRV-13b (walker 641). Parts 1 to 5 (HRV-84) and part 6 are not started: (1) `ckFloat` draw as a Z3 FP var; (2) `ckString` draw as a Z3 string var; (3) `ckBytes` draw as a `seq[byte]` var; (4) a compound top-level param bound from several draws; (5) each kind's flip model back into a `ChoiceNode`; (6) a symbolic `newException` message carried as a `Z3String` on the `ExnRecord` and rendered from the model at `solveTargetHit`. Until part 6 a symbolic message is a free string at the handler (`feExnMsgUnheld`, replay-gated), pinned in `tsymex_0016_hrv13b_excmsg`."
+state = "closed"
+note = "closed (concolic only, walker unchanged at 689), parts 1, 2, 3 and 5; parts 4 and 6 moved to HRV-13d. Part 1: a `ckFloat` draw is one Z3 binary64 variable (the walker's float model) over the node's domain (`concolicFloatDomain`: `[min, max]` under IEEE comparison, NaN only if allowed, the smallest-nonzero bound), pinned bit for bit (`concolicFloatPin`: the IEEE bit pattern, so `-0.0` and `0.0` pin apart; `isNaN` for a NaN, the model's one NaN). Part 2: a `ckString` draw over an ASCII-only interval set is one Z3 string (one byte per codepoint, ADR-0006) over the intervals and length bounds; a wider set concretizes (`unsupportedDrawKinds`). A float or string param linked to its draw (`cbDrawLinked`, or the identity `cbTransformLinked` `concolicAssist` emits) binds that variable. Part 5: `materializeConcolicModel` turns the solved value back into a `floatChoice` / `stringChoice` (kept only when the node's `permits` holds). Part 3: no strategy draws a `ckBytes` node (`drawBytes` has no caller; `bytes()` is a list of integer draws, a compound value, HRV-13d), so there is nothing to symbolicate; it still counts as unsupported. Found on the way: a tuple param under `concolicAssist` crashed the fuzz campaign (`concolicScalarLiteral` built an int for it); a tuple, array, seq or `float32` param now binds a free value (no claim over it). End to end through `fuzz` with `concolicAssist`: `x == 1.5e300` and `s == \"kq7Z\"` reached (`pvConcolic`, `intendedCovered`), their infeasible twins and a non-ASCII alphabet claim nothing. Mutation: the flip model off fails both reach tests (`coverageHits` 1, `intendedCovered` 0)."
 source = "HRV-13b"
 home = "W5"
-evidence = "`runConcolicCollectImpl` (`runtime.nim`, Step 2: the `ckFloat, ckBytes, ckString` arm counts `unsupportedDrawKinds`); `foldRaiseMsg` (`lower_expr.nim`) and `lowerExnArm` (`runtime_exceptions.nim`)."
+evidence = "`runConcolicCollectImpl` Step 2 and the param loop, `materializeConcolicModel` (`runtime.nim`); `tests/tsymex_0016_hrv13c_concolic_draws.nim`."
+moves = "concolic float and ASCII string draws symbolicated and flipped; a compound param binds free instead of crashing"
 cells = []
-pins = ["tsymex_0016_hrv13b_excmsg"]
+pins = ["tsymex_0016_hrv13c_concolic_draws"]
+
+[[row]]
+id = "HRV-13d"
+table = "5.9"
+title = "Concolic G1b binds a compound top-level param (tuple, array, seq, and `bytes()`) as a free value, not from its draws; a symbolic `newException` message is not rendered"
+state = "open"
+note = "split from HRV-13c (walker 689), in order: (4) a compound param bound from several draws. Measured: `map(integers(0, 100000), integers(0, 100000))` into `proc(p: (int, int))` reaches `concolicAssist` already expanded (a typed macro argument), so `classifyStrategyExpr` sees no `map(sa, sb)` call to classify and binds draw 0; the param is a free value (`paramsConcretized`), no flip is claimed (pinned in `tsymex_0016_hrv13c_concolic_draws`). Needs a per-field draw layout (a new binding kind over field draw indices) recognised before expansion or from the expansion, and `bytes()` (`lists(integers(0, 255))`, continuation booleans between the element draws) as its seq case. (6) a symbolic `newException` message carried as a `Z3String` on `ExnRecord` (today `typeId` and `msg: Option[string]`, `walk_types.nim`) through `escaped`, `pendingRaise` and `caught`, rendered from the model at `solveTargetHit`; a walker change. Until then a symbolic message is a free string at the handler (`feExnMsgUnheld`, replay-gated), pinned in `tsymex_0016_hrv13b_excmsg`. Also open: a `ckBytes` draw once a strategy produces one."
+source = "HRV-13c"
+home = "W5"
+evidence = "`classifyStrategyExpr` and `concolicAssistImpl` (`concolic.nim`); the compound-param bind in `runConcolicCollectImpl` (`runtime.nim`); `foldRaiseMsg` (`lower_expr.nim`) and `lowerExnArm` (`runtime_exceptions.nim`)."
+cells = []
+pins = ["tsymex_0016_hrv13c_concolic_draws", "tsymex_0016_hrv13b_excmsg"]
 
 [[row]]
 id = "HRV-24"

@@ -779,6 +779,32 @@ proc groundedLike*(sym, val: SymVal): SymVal =
       result.fields[i] = groundedLike(sym.fields[i], val.fields[i])
   else: discard
 
+proc orderedLike*(sym, val: SymVal): SymVal =
+  ## RFC-0016 HRV-85e (item 1). `sym` carrying `val`'s known `OrderedTable`
+  ## insertion order (`tabOrderKnown`): its stamps, counter and gate, now
+  ## describing `sym`'s own presence array, through tuple fields and array
+  ## elements. Sound wherever the path asserts `sym == val` (a call's
+  ## `retBindEq` equates the presence and data arrays), so the stamps of
+  ## `val`'s present keys are the stamps of `sym`'s. Anything else, or an
+  ## order not known, is `sym` unchanged: the free order (fails closed).
+  result = sym
+  if sym.kind != val.kind: return
+  if sym.kind == svTable:
+    if tabOrderKnown(val):
+      result.tabOrdKnown = true
+      result.tabOrdStamp = val.tabOrdStamp
+      result.tabOrdNext = val.tabOrdNext
+      result.tabOrdGated = val.tabOrdGated
+      result.tabOrdFor = sym.tabPresentRaw
+  elif sym.kind == svTuple:
+    if sym.fields.len == val.fields.len:
+      for i in 0 ..< sym.fields.len:
+        result.fields[i] = orderedLike(sym.fields[i], val.fields[i])
+  elif sym.kind == svArray:
+    if sym.arrElems.len == val.arrElems.len:
+      for i in 0 ..< sym.arrElems.len:
+        result.arrElems[i] = orderedLike(sym.arrElems[i], val.arrElems[i])
+
 func assumedStringPin*(e: IRExpr): tuple[name, lit: string] =
   ## RFC-0005 S8bl (item 2). `(s, lit)` for an assumed `s == lit` (or
   ## `lit == s`) of a variable and a string literal; `("", "")` otherwise.

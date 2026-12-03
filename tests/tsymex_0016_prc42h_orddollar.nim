@@ -86,7 +86,7 @@ proc d6d(n: int) =
   o[2] = 3
   if $o == "{2: 3, 5: 6}": symexTarget("hit")
 proc d7(n: int) =
-  # a call result is unknown-order: replay-gated
+  # a call result carries the order its callee built (HRV-85e)
   var o = mk()
   if $o == "{3: 1, 1: 2}": symexTarget("hit")
 proc d7d(n: int) =
@@ -243,13 +243,11 @@ suite "PRC-42h dollar: `$` of a local OrderedTable":
     sat(d5); unsat(d5d)
   test "a symbolic key and value":
     sat(d6); unsat(d6d)
+  test "a call result carries its callee's order":
+    # RFC-0016 HRV-85e: was undecided by name (feTableIterOrder)
+    sat(d7); unsat(d7d)
   test "unknown order stays undecided":
-    # a call result and a parameter have no known order
-    sat(d7)
-    let r = symexFind(d7d, tLabel("hit"))
-    check r.status == sxUnknown
-    check r.errors.named(feTableIterOrder)
-    check not r.trusted
+    # a parameter has no known order
     sat(d8s)
     let q = symexFind(d8, tLabel("hit"))
     check q.status == sxUnknown

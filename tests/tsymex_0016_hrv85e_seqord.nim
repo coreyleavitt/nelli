@@ -235,10 +235,13 @@ proc boxSymIx(i: int) =
   b.ys[i][7] = 0
   if b.ys[0].len == 3: symexTarget("hit")
 proc boxSymIxNo(i: int) =
+  ## In range only: an out-of-range `i` raises (`sxRaised` outranks an
+  ## unreached label), so the refutation guards it, the index still symbolic.
   let b = OBox(v: 1)
   add31(b.ys)
-  b.ys[i][7] = 0
-  if b.ys[0].len != 3: symexTarget("hit")
+  if i >= 0 and i < b.ys.len:
+    b.ys[i][7] = 0
+    if b.ys[0].len != 3: symexTarget("hit")
 proc boxSymIxRaise(i: int) =
   let b = OBox(v: 1)
   add31(b.ys)

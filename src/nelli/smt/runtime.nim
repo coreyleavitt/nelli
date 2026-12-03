@@ -3985,6 +3985,12 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
                       cp.env["result"].strBuf == sbOwned):
                 allOwned = false
             if allOwned: cachedRet.strBuf = sbOwned
+          # RFC-0016 HRV-85e: a single exit's known `OrderedTable` order
+          # rides in the entry (its delta re-asserts `retSym == result`);
+          # with several exits no one order holds, and the hit keeps the
+          # free order.
+          if exitPaths.len == 1 and exitPaths[0].env.hasKey("result"):
+            cachedRet = orderedLike(cachedRet, exitPaths[0].env["result"])
           let entry = CallCacheEntry(retSym: cachedRet, exits: exits,
                                      args: argVals, outer: outerIn,
                                      pruneFacts: pruneFacts)
@@ -4010,7 +4016,11 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
                 # string otherwise re-entered the S8ag split with a fresh
                 # start symbol each iteration, and Z3 spent its whole
                 # `seqQueryRLimit` refuting each infeasible loop exit.
-                groundedLike(retSym, cp.env["result"])
+                # RFC-0016 HRV-85e (item 1): and an `OrderedTable` result
+                # carries the insertion order the exit built (`orderedLike`;
+                # the same `retSym == result` makes its stamps the caller's).
+                orderedLike(groundedLike(retSym, cp.env["result"]),
+                            cp.env["result"])
               else: retSym)
           # RFC-0005 S8an: the callee's globals and captures, as it left
           # them (before the `var` write-back, which is the later store).

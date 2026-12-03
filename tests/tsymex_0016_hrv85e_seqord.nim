@@ -288,6 +288,34 @@ proc outerIdxNo(n: int) =
   b.inner.ys[0][7] = n
   if b.inner.ys[0].len != 3 or b.inner.ys[0][7] != n: symexTarget("hit")
 
+# ---- declined by name (HRV-85f) ----
+# a closure's result: `__closureRet` binds it without its order
+proc closRes(n: int) =
+  let f = proc (): OrderedTable[int, int] =
+    result[3] = 1
+    result[1] = 2
+  let t = f()
+  var x = 0
+  for k in t.keys: x = x * 10 + k
+  if x == 13: symexTarget("hit")
+# a second call of a two-exit callee is a cache hit: no one order holds
+proc brTwice(n: int) =
+  let t = tBranch(n)
+  let u = tBranch(n)
+  var x = 0
+  for k in u.keys: x = x * 10 + k
+  if (x == 13 and n > 0) or (x == 31 and n <= 0): symexTarget("hit")
+# a tuple-held table written in the callee: the stdlib `[]=` is walked
+proc tupRes(): (OrderedTable[int, int], int) =
+  result[0][3] = 1
+  result[0][1] = 2
+  result[1] = 7
+proc tupHeld(n: int) =
+  let p = tupRes()
+  var x = 0
+  for k in p[0].keys: x = x * 10 + k
+  if x == 13: symexTarget("hit")
+
 const key = cellKey(faGeneric, "hrv85e_seqord")
 
 template sat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxSat
@@ -389,6 +417,14 @@ suite "RFC-0016 HRV-85e: an indexed Table store through a field":
   test "a field of a field behind a ref":
     sat outerIdx
     unsat outerIdxNo
+
+suite "RFC-0016 HRV-85e: declines kept by name (HRV-85f)":
+  test "a closure's OrderedTable result has no known order":
+    pinDecline(closRes, key, feTableIterOrder)
+  test "a two-exit callee's cached result has no known order":
+    pinDecline(brTwice, key, feTableIterOrder)
+  test "a tuple-held table written in the callee is not lowered":
+    pinDecline(tupHeld, key, feUnsupportedExprKind)
 
 suite "RFC-0016 HRV-85e: the walker version":
   test "a version floor":

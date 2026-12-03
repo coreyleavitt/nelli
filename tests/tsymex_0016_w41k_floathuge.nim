@@ -78,3 +78,22 @@ suite "W-41k float fmt: a symbolic value from 2^63 up":
   test "a witness is replayed and a text no value prints is refuted":
     check pinFind(hSym, tLabel("hit")).status == sxSat
     check pinFind(hSymDead, tLabel("hit")).status == sxUnsat
+
+# `g` from 2^63 up has no `f` style up to `P = 18` (`X >= 18`), which the text
+# builder folds (`eOnly`); from `P = 19` a value below 10^19 prints in `f`
+# style and the fold is off: the boundary both ways (C's `%#.19g` and `%#.18g`)
+proc hG19(x: float) =
+  if x == 9.3e18 and fmt"{x:.19g}" == "9300000000000000000.": symexTarget("hit")
+proc hG19Dead(x: float) =
+  if x == 9.3e18 and fmt"{x:.19g}" == "9.300000000000000000e+18": symexTarget("hit")
+proc hG18(x: float) =
+  if x == 9.3e18 and fmt"{x:.18g}" == "9.30000000000000000e+18": symexTarget("hit")
+proc hG18Dead(x: float) =
+  if x == 9.3e18 and fmt"{x:.18g}" == "930000000000000000.0": symexTarget("hit")
+
+suite "W-41k float fmt: the f style of g from 2^63 up":
+  test "precision 19 prints f style below 10^19, precision 18 never":
+    check pinFind(hG19, tLabel("hit")).status == sxSat
+    check pinFind(hG19Dead, tLabel("hit")).status == sxUnsat
+    check pinFind(hG18, tLabel("hit")).status == sxSat
+    check pinFind(hG18Dead, tLabel("hit")).status == sxUnsat

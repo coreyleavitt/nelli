@@ -53,6 +53,7 @@ import ./z3check
 import ./heap_model
 import ./string_lower_support
 import ./runtime_strings
+import ./runtime_floats   ## RFC-0016 W-41k: `FloatTextFacts`
 from std/importutils import privateAccess
 privateAccess(RawWitness)     ## its fields stay private to walk_types (see its header)
 
@@ -7280,6 +7281,65 @@ var symexIfArmsPruned* {.threadvar.}: int
 var symexIfArmsChecked* {.threadvar.}: int
   ## RFC-0005 S8ax. Counts the `if` arms (and else paths) `ifArmInfeasible`
   ## sent to the solver. Always on; tests reset it and read it.
+
+proc provenFloatTextFacts*(ctx: Z3Context; path: Path; bits: Z3BitVec[64];
+                           settings: SymexSettings): FloatTextFacts =
+  ## RFC-0016 W-41k. What `path` PROVES of the float whose IEEE pattern is
+  ## `bits`, for the text circuits outside `fmtSciRound`'s window
+  ## (`fmtSciRoundHuge`/`Tiny`, `fmtIntegerBits`), which were built over
+  ## the whole double at every magnitude: a 1024-bit restoring division or
+  ## an 896-bit shift-and-add, each with a table of some 300 wide
+  ## constants, where the path mostly fixed the value (`x == 1e300`: 53 s
+  ## a pin) or confined it to a few binades (`x in [1e20, 1e21)`).
+  ##
+  ## One model of the path (`checkCapped`, bounded) names a candidate
+  ## pattern; the path plus "the pattern is another" asked of
+  ## `loopArmInfeasible` proves it the only one (`fixed`, the circuit is
+  ## then ground). Else the least and greatest exponent fields the path
+  ## allows are found by bisection from the model's field, each step one
+  ## bounded UNSAT query (at most 22). Every narrowing is an UNSAT within
+  ## the rlimit, logged as a prune fact (`logPrune`, so a cached call
+  ## summary stays keyed on it); an undecided query keeps the full window
+  ## (0 .. 2047), which is the circuit as it was. Sound: the circuit over
+  ## the window agrees with the full one on every value the path allows.
+  result = FloatTextFacts(on: true, bitsId: astId(ctx, bits.raw),
+                          fldLo: 0, fldHi: 2047)
+  let roots = pathRoots(path)
+  let r = checkCapped(ctx, roots, settings, loopPruneRLimit(settings))
+  if r.status != zsSat or r.m == nil: return
+  keepSatModel(ctx, r.m, roots)
+  let c = cast[uint64](evalInt(r.m, bits))
+  if loopArmInfeasible(ctx, path, bits != mkBitVec[64](c), settings):
+    result.fixed = true
+    result.bits = c
+    let f = int((c shr 52) and 0x7FF'u64)
+    result.fldLo = f
+    result.fldHi = f
+    return
+  let fld = extract(bits, 62, 52)
+  let f0 = int((c shr 52) and 0x7FF'u64)
+  # the least field the path allows: `fld < b` is infeasible for every
+  # `b` up to it, and feasible past it
+  var lo = 0
+  var hi = f0
+  while lo < hi:
+    let mid = (lo + hi + 1) div 2
+    if loopArmInfeasible(ctx, path, bvult(fld, mkBitVec[11](uint64(mid))),
+                         settings):
+      lo = mid
+    else:
+      hi = mid - 1
+  result.fldLo = lo
+  lo = f0
+  hi = 2047
+  while lo < hi:
+    let mid = (lo + hi) div 2
+    if loopArmInfeasible(ctx, path, bvugt(fld, mkBitVec[11](uint64(mid))),
+                         settings):
+      hi = mid
+    else:
+      lo = mid + 1
+  result.fldHi = hi
 
 proc provenIndexWindow*(ctx: Z3Context; path: Path; idx: SymVal; lo: int64;
                        n: int; inBounds: openArray[Z3Bool];

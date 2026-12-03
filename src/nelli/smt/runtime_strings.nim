@@ -1130,7 +1130,7 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     # (`d` up to `P + 3`, past 2^64 at 20) are 128-bit values, `N`, `Q` and
     # `R` below 10^32, each rendered as two registered 16-digit halves
     # (`render`); up to 16 all of it is 64-bit, as W-41i built it.
-    template gen(sr: untyped; WN: static int): Z3String =
+    template gen(sr: untyped; WN: static int; eOnly: bool): Z3String =
       let (n, x, carried) = sr
       let b64 = proc (v: int): Z3BitVec[64] = mkBitVec[64](uint64(v))
       let bw = proc (v: int): Z3BitVec[WN] = mkBitVec[WN](uint64(v))
@@ -1151,7 +1151,15 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
           ite(hiW == bw(0), render64(lo),
               concat(render64(extract(hiW, 63, 0)), concat(lz, render64(lo))))
       let xNeg = bvslt(x, b64(0))
-      let fStyle = bvsge(x, mkBitVec[64](0'u) - b64(4)) and bvslt(x, b64(pP))
+      # RFC-0016 W-41k: `eOnly`, the caller's range has no `f` style: below
+      # 2^-100 `X <= -30`, from 2^63 `X >= 18` (`E0` at the field 1086 is
+      # 18 and the carry only raises it), so from there `X < P` is false up
+      # to `P = 18`. The `e` tail is then the text's own, a literal `e` the
+      # string solver reads without the circuit: a refutation by a text
+      # with no exponent (`g` == "1.50") is no longer a search through it.
+      let fStyle = if eOnly: mkBool(false)
+                   else: bvsge(x, mkBitVec[64](0'u) - b64(4)) and
+                         bvslt(x, b64(pP))
       let maxD = pP + 3
       let d = ite(fStyle, b64(pP - 1) - x, b64(pP - 1))
       var pw = bw(1)
@@ -1201,10 +1209,11 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
       concat(concat(render(q), ite(hasPt, mkString(point), mkString(""))),
              concat(frac, tail))
     let body =
-      if f[0] == "$fgenH": gen(fmtSciRoundHuge(operand, pP - 1), 128)
-      elif f[0] == "$fgenT": gen(fmtSciRoundTiny(operand, pP - 1), 128)
-      elif pP <= fmtFloatPrecCap: gen(fmtSciRound(operand, pP - 1), 64)
-      else: gen(fmtSciRoundWide(operand, pP - 1), 128)
+      if f[0] == "$fgenH":
+        gen(fmtSciRoundHuge(operand, pP - 1), 128, pP <= 18)
+      elif f[0] == "$fgenT": gen(fmtSciRoundTiny(operand, pP - 1), 128, true)
+      elif pP <= fmtFloatPrecCap: gen(fmtSciRound(operand, pP - 1), 64, false)
+      else: gen(fmtSciRoundWide(operand, pP - 1), 128, false)
     return SymVal(kind: svString, str: body, strBuf: sbOwned)
   if strOp.startsWith("$mag:"):
     let f = strOp.split(':')

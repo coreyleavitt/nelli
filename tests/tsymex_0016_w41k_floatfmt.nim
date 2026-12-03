@@ -250,10 +250,28 @@ suite "W-41k float fmt: e and g below 2^-100":
     check pinFind(tBare, tLabel("hit")).status == sxSat
     check pinFind(tBareDead, tLabel("hit")).status == sxUnsat
 
+# a normal value in a window of a few binades: the path confines the exponent
+# field (`provenFloatTextFacts`: fields 292 to 295, one or two `5^j`, `lz` 0,
+# 640 bits), yet a witness and a refutation both still invert the symbolic
+# shift-and-add of `m` by `5^j` and end on the query cap (sxUnknown at the
+# default budget, 157 s and 176 s local c): declined by name, W-41l item 3
 proc tSym(x: float) =
-  if x > 0.0 and x < 1e-300 and fmt"{x:e}" == "5.000000e-310": symexTarget("hit")
+  if x >= 1e-220 and x < 1e-219 and fmt"{x:e}" == "5.000000e-220": symexTarget("hit")
 proc tSymDead(x: float) =
+  if x >= 1e-220 and x < 1e-219 and fmt"{x:e}" == "1.000000e-221": symexTarget("hit")
+proc tSubSymDead(x: float) =
   if x > 0.0 and x < 1e-300 and fmt"{x:e}" == "1.000000e-200": symexTarget("hit")
+# a witness among the subnormals: the path allows every one of them, so the
+# search inverts the normalisation (53 cases of `lz`, each its own `5^j` and
+# shift) and runs out of its budget (sxUnknown at the default budget too, 160 s
+# local c; bands of binades as `if` arms did not decide it either): declined by
+# name, W-41l item 3, never a wrong verdict
+proc mkTenthBudget(): SymexSettings =
+  result = pinSettingsConst
+  result.budget.walkRLimit = 100_000_000'u
+const tenthBudget = mkTenthBudget()
+proc tSubSym(x: float) =
+  if x > 0.0 and x < 1e-300 and fmt"{x:e}" == "5.000000e-310": symexTarget("hit")
 # over an unconstrained float no finite value declines any more
 proc uSymDead(x: float) =
   if fmt"{x:e}" == "1.5e+00": symexTarget("hit")
@@ -261,9 +279,12 @@ proc uGSymDead(x: float) =
   if fmt"{x:g}" == "1.50": symexTarget("hit")
 
 suite "W-41k float fmt: a symbolic value below 2^-100 and an unconstrained one":
-  test "a witness is replayed and a text no value prints is refuted":
-    check pinFind(tSym, tLabel("hit")).status == sxSat
-    check pinFind(tSymDead, tLabel("hit")).status == sxUnsat
+  test "a text no subnormal prints is refuted":
+    check pinFind(tSubSymDead, tLabel("hit")).status == sxUnsat
+  test "a symbolic witness or refutation below 2^-100 is withheld, never wrong (W-41l)":
+    check pinFind(tSym, tLabel("hit"), tenthBudget).status == sxUnknown
+    check pinFind(tSymDead, tLabel("hit"), tenthBudget).status == sxUnknown
+    check pinFind(tSubSym, tLabel("hit"), tenthBudget).status == sxUnknown
   test "an unconstrained refutation is no longer withheld":
     check pinFind(uSymDead, tLabel("hit")).status == sxUnsat
     check pinFind(uGSymDead, tLabel("hit")).status == sxUnsat

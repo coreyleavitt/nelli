@@ -139,6 +139,7 @@ export heap_model.distinctBijectivityHints, heap_model.distinctSortNames,
        heap_model.heapDerefDecline, heap_model.sortOfTuple
 import ./string_lower_support   ## RFC-0016 review D3c-7: index splits, `splitNeedle`, `literalStringBytes`
 import ./runtime_strings   ## RFC-0016 review D3c-7: Cluster S, `lowerStrArm`
+import ./runtime_floats   ## RFC-0016 W-41k: `floatTextFacts` around a float-text `let`
 import ./runtime_closures   ## RFC-0016 review D3c-5: Cluster C, `lowerClosureArm`
 import ../thread_state   ## RFC-0016 S8ck-r: the per-thread state release registry
 import ./exits   ## RFC-0005 review R4: the exit channels (`park`, `claimAt`)
@@ -4260,7 +4261,14 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
                        some(SymVal(kind: svInt, zi: mkInt(0),
                                    ziWidth: loWidth, ziSigned: loSigned))
                      else: intLitProto(stmt.lty)
-      let (lv, pb) = lowerInExpr(p, stmt.lvalue, w, letProto)
+      ## RFC-0016 W-41k: a `let` binding the text of a float from 2^63 up
+      ## or below 2^-100 lowers under what the path proves of the float
+      ## (`provenFloatTextLet`; `floatTextFacts` is the default otherwise
+      ## and is cleared after).
+      let (lv, pb) = block:
+        floatTextFacts = provenFloatTextLet(w, p, stmt.lvalue)
+        defer: floatTextFacts = FloatTextFacts()
+        lowerInExpr(p, stmt.lvalue, w, letProto)
       for cp in drainScalarRaiseForks(pb, w):   ## R16-3: parseInt + div/mod-by-zero raise forks
         var newEnv = cp.env
         newEnv[stmt.lname] = lv

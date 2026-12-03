@@ -207,22 +207,75 @@ proc fmtScaledRoundBig*[WW: static int](a: SymVal; p: int):
   let ten = mkBigBitVec[WW](fmtPow10Dec(p))
   (bvudiv(n, ten), bvurem(n, ten))
 
-proc fmtIntegerBits*(a: SymVal): Z3BitVec[1024] =
-  ## RFC-0016 W-41j. The value of a finite `|x| >= 2^53` as an unsigned
-  ## 1024-bit integer: every such double is `m * 2^e` with `m` the 53-bit
-  ## significand with its hidden bit and `e = field - 1075 >= 1` (at most
-  ## 971, `m * 2^e < 2^1024`), so `|x|` is an integer with no fraction and
-  ## its text needs no rounding, `m << e`. A barrel shift (about ten
-  ## stages of 1024 muxes), no multiplication, no division. The caller
-  ## guards `|x| >= 2^53` (below it the shift amount wraps); NaN and the
-  ## infinities are its arms too.
+type FloatTextFacts* = object
+  ## RFC-0016 W-41k. What the path PROVES of the float an outside text op
+  ## formats (`$fsciH`/`$fsciT`/`$fgenH`/`$fgenT`, `fmtSciRoundHuge`/`Tiny`,
+  ## and `$fint`, `fmtIntegerBits`). The walker sets `floatTextFacts` around
+  ## the lowering of the `let` that binds such a text (`provenFloatTextLet`,
+  ## from `provenFloatTextFacts`' bounded UNSAT queries, each logged as a
+  ## prune fact) and the circuits read it back through `fmtFloatTextBits`.
+  ## `bitsId` is the id of the 64-bit IEEE pattern the facts are about
+  ## (`fmtIeeeBits64`; any other operand reads no facts). `fixed`: the path
+  ## allows exactly one pattern, `bits`, and the circuit is built over that
+  ## constant, a ground term the solver folds (a concrete pin from 2^63 took
+  ## about 53 s over the symbolic 1024-bit division, below 2^-100 9 to 15 s
+  ## and two `g` pins returned sxUnknown). Else `fldLo .. fldHi` is the
+  ## window of exponent fields the path allows, which bounds the `10^k` and
+  ## `5^j` tables and selects the working width.
+  on*: bool
+  bitsId*: int
+  fixed*: bool
+  bits*: uint64
+  fldLo*, fldHi*: int
+
+var floatTextFacts* {.threadvar.}: FloatTextFacts
+
+proc fmtIeeeBits64*(a: SymVal): Z3BitVec[64] =
+  ## RFC-0016 W-41k. The IEEE pattern of a float operand as 64 bits (a
+  ## float32 widens first, exact).
   let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
              else: a.fp64)
-  let bits = toIeeeBv(x64)
+  toIeeeBv(x64)
+
+proc fmtFloatTextBits(a: SymVal): tuple[bits: Z3BitVec[64]; fldLo, fldHi: int] =
+  ## RFC-0016 W-41k. `fmtIeeeBits64(a)` under `floatTextFacts`: the fixed
+  ## pattern as a constant, and the exponent-field window (0 .. 2047 when
+  ## the facts are not about `a`).
+  let b = fmtIeeeBits64(a)
+  result = (b, 0, 2047)
+  if floatTextFacts.on and floatTextFacts.bitsId == astId(b.ctx, b.raw):
+    if floatTextFacts.fixed:
+      result.bits = mkBitVec[64](floatTextFacts.bits)
+      let f = int((floatTextFacts.bits shr 52) and 0x7FF'u64)
+      result.fldLo = f
+      result.fldHi = f
+    else:
+      result.fldLo = floatTextFacts.fldLo
+      result.fldHi = floatTextFacts.fldHi
+
+func fmtSciE0(bexp: int): int =
+  ## RFC-0016 W-41k. `floor(bexp * log10 2)`, the binade estimate `E0` of
+  ## `fmtSciRoundW` natively (`(bexp * 78913) >> 18`, arithmetic).
+  ashr(bexp * 78913, 18)
+
+proc fmtIntegerBitsW[W: static int](bits: Z3BitVec[64]): Z3BitVec[W] =
+  ## RFC-0016 W-41j (W-41k: at a width). The value of a finite `|x| >= 2^53`
+  ## as an unsigned `W`-bit integer: every such double is `m * 2^e` with `m`
+  ## the 53-bit significand with its hidden bit and `e = field - 1075 >= 1`
+  ## (at most 971, `m * 2^e < 2^1024`), so `|x|` is an integer with no
+  ## fraction and its text needs no rounding, `m << e`. A barrel shift
+  ## (about ten stages of `W` muxes), no multiplication, no division. The
+  ## caller guards `|x| >= 2^53` (below it the shift amount wraps) and
+  ## that the field window fits `W`; NaN and the infinities are its arms too.
   let fld = extract(bits, 62, 52)
   let m = concat(mkBitVec[1](1'u), extract(bits, 51, 0))
-  let e = zeroExtend(fld, 1024 - 11) - mkBitVec[1024](1075'u)
-  zeroExtend(m, 1024 - 53) shl e
+  let e = zeroExtend(fld, W - 11) - mkBitVec[W](1075'u)
+  zeroExtend(m, W - 53) shl e
+
+proc fmtIntegerBits*(a: SymVal): Z3BitVec[1024] =
+  ## RFC-0016 W-41j. `fmtIntegerBitsW` at 1024 bits (every finite double),
+  ## over the path's facts (`fmtFloatTextBits`: a fixed pattern folds).
+  fmtIntegerBitsW[1024](fmtFloatTextBits(a).bits)
 
 proc fmtBvDecimal*[W: static int](v: Z3BitVec[W]): Z3String =
   ## RFC-0016 W-41j. The decimal digits of an unsigned bit-vector of any
@@ -362,24 +415,37 @@ proc fmtSciRoundWide*(a: SymVal; p: int):
   doAssert p >= fmtFloatPrecCap and p <= fmtFloatPrecCapF
   fmtSciRoundW[224, 128](a, p)
 
-proc fmtSciRoundHugeW[WN: static int](a: SymVal; p: int):
+func fmtTinyScaleRange(fldLo, fldHi, p: int): tuple[lo, hi: int] =
+  ## RFC-0016 W-41k. The `j = p - E0` of `fmtSciRoundTinyW` the field
+  ## window allows, within `p + 31 .. p + 325`: `E0` is read at `eB + 52`
+  ## with `eB = eff - 1075 - lz`, `eff = max(field, 1)`, and `lz` 0 for a
+  ## normal field and up to 52 under field 0, and it falls as `eB` does.
+  let eBHi = max(fldHi, 1) - 1075
+  let eBLo = max(fldLo, 1) - 1075 - (if fldLo == 0: 52 else: 0)
+  result.lo = max(p - fmtSciE0(eBHi + 52), p + 31)
+  result.hi = min(p - fmtSciE0(eBLo + 52), p + 325)
+  if result.hi < result.lo: result.hi = result.lo
+
+proc fmtSciRoundHugeW[WN, W: static int](bits: Z3BitVec[64]; fldLo, fldHi, p: int):
     tuple[n: Z3BitVec[WN]; e: Z3BitVec[64]; carried: Z3Bool] =
   ## RFC-0016 W-41k. `fmtSciRoundW` above its window: a finite `|x| >=
   ## 2^fmtSciHighLog2` (the caller guards it), an integer `I = m << e`
   ## (`e = f - 1075 >= 11`). `E0` is the same binade estimate (exact to
   ## `f - 1023 = 1023`). `j = p - E0 >= 0` (`E0 <= p`, so `|x| < 10^33`):
   ## `F = (m * 5^j) << (e + j)`, no fraction. Else `k = E0 - p` (1 to 307):
-  ## `F = I div 10^k` and `R = I mod 10^k` over the 1024-bit `I`
-  ## (`fmtIntegerBits`, a barrel shift) by restoring division with only the
+  ## `F = I div 10^k` and `R = I mod 10^k` over the `W`-bit `I`
+  ## (`fmtIntegerBitsW`, a barrel shift) by restoring division with only the
   ## quotient's `WQ` columns (`F < 2 * 10^(p+1) < 2^WQ`): each column is
-  ## one 1024-bit compare-and-subtract of `10^k << i` (a column whose
-  ## shifted divisor passes 2^1024 is skipped by its overflow bit), so the
-  ## circuit is `WQ` subtractors, not a 1024-bit divider. `10^k` is a table
+  ## one `W`-bit compare-and-subtract of `10^k << i` (a column whose
+  ## shifted divisor passes 2^W is skipped by its overflow bit), so the
+  ## circuit is `WQ` subtractors, not a `W`-bit divider. `10^k` is a table
   ## over `k`. The half bit is `R >= 10^k / 2`, the sticky bit `R` neither
   ## 0 nor the half.
-  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
-             else: a.fp64)
-  let bits = toIeeeBv(x64)
+  ##
+  ## `bits` is the IEEE pattern (a constant when the path fixes it: the
+  ## whole circuit is then ground) and `fldLo .. fldHi` the exponent fields
+  ## the path allows, which bound the tables (`E0` is monotone in the
+  ## field) and, in the caller, `W` (`I < 2^(fldHi - 1022)`).
   let fld = extract(bits, 62, 52)
   let m = concat(mkBitVec[1](1'u), extract(bits, 51, 0))
   let bexp = zeroExtend(fld, 64 - 11) - mkBitVec[64](1023'u)
@@ -387,22 +453,25 @@ proc fmtSciRoundHugeW[WN: static int](a: SymVal; p: int):
   let pB = mkBitVec[64](uint64(p))
   let small = bvsge(pB, e0)
   let eB = zeroExtend(fld, 64 - 11) - mkBitVec[64](1075'u)
-  # ---- j >= 0 (only from precision 18 up: `E0 >= 18` here)
+  let e0Lo = fmtSciE0(fldLo - 1023)
+  let e0Hi = fmtSciE0(fldHi - 1023)
+  # ---- j >= 0 (only from precision 18 up: `E0 >= 18` here); `5^0` is the
+  # table's default
   var fS = mkBitVec[WN](0'u)
   if p >= 18:
     let jS = pB - e0
     var p5 = mkBitVec[WN](1'u)
-    for j in countdown(p - 18, 1):
+    for j in countdown(min(p - e0Lo, p - 18), max(p - e0Hi, 1)):
       p5 = ite(jS == mkBitVec[64](uint64(j)), mkBigBitVec[WN](fmtPow5Dec(j)),
                p5)
     fS = (zeroExtend(m, WN - 53) * p5) shl zeroExtend(eB + jS, WN - 64)
-  # ---- j < 0: restoring division of I by 10^k
-  const W = 1024
-  let iBig = fmtIntegerBits(a)
+  # ---- j < 0: restoring division of I by 10^k, `k` in the window's range
+  let iBig = fmtIntegerBitsW[W](bits)
   let kS = e0 - pB
-  let kMax = 308 - p
-  var d = mkBitVec[W](10'u)
-  for k in countdown(kMax, 2):
+  let kLo = max(e0Lo - p, 1)
+  let kHi = min(e0Hi - p, 308 - p)
+  var d = mkBigBitVec[W](fmtPow10Dec(if kHi >= kLo: kLo else: 1))
+  for k in countdown(kHi, kLo + 1):
     d = ite(kS == mkBitVec[64](uint64(k)), mkBigBitVec[W](fmtPow10Dec(k)), d)
   # columns: at least the bits of 2 * 10^(p+1) (one spare is harmless,
   # its `ge` is false)
@@ -425,7 +494,7 @@ proc fmtSciRoundHugeW[WN: static int](a: SymVal; p: int):
   sciRoundTail[WN](ite(small, fS, qv), ite(small, mkBool(false), hL),
                    ite(small, mkBool(false), stL), e0, p)
 
-proc fmtSciRoundTinyW[WN: static int](a: SymVal; p: int):
+proc fmtSciRoundTinyW[WN, W: static int](bits: Z3BitVec[64]; fldLo, fldHi, p: int):
     tuple[n: Z3BitVec[WN]; e: Z3BitVec[64]; carried: Z3Bool] =
   ## RFC-0016 W-41k. `fmtSciRoundW` below its window: a finite NONZERO `|x|
   ## < 2^-fmtSciLowLog2` (the caller guards it), subnormals included. The
@@ -433,13 +502,13 @@ proc fmtSciRoundTinyW[WN: static int](a: SymVal; p: int):
   ## 53 bits, 0 for a normal value), so the binade estimate `E0` holds for a
   ## subnormal too (5e-324 is `4.94e-324`, binade -1074). `j = p - E0` is
   ## `p + 31` to `p + 324`, and `z = m * 5^j * 2^(e + j)` always shifts
-  ## down (`e + j < 0`): `m * 5^j < 2^880` in 896 bits, by shift-and-add
-  ## over the 53 bits of `m` (no `bvmul`: its bit-blast is the square of
-  ## the width), `5^j` a table over `j`.
-  const W = 896
-  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
-             else: a.fp64)
-  let bits = toIeeeBv(x64)
+  ## down (`e + j < 0`): `m * 5^j < 2^880` in `W` bits (896 at most), by
+  ## shift-and-add over the 53 bits of `m` (no `bvmul`: its bit-blast is
+  ## the square of the width), `5^j` a table over `j`.
+  ##
+  ## `bits` and `fldLo .. fldHi` are as in `fmtSciRoundHugeW`: the table
+  ## covers the `j` the window allows (field 0 allows every `lz`), and the
+  ## caller picks `W` from the table's top.
   let fld = extract(bits, 62, 52)
   let frac = extract(bits, 51, 0)
   let sub = fld == mkBitVec[11](0'u)
@@ -456,8 +525,9 @@ proc fmtSciRoundTinyW[WN: static int](a: SymVal; p: int):
   let bexp = eB + mkBitVec[64](52'u)
   let e0 = ashr(bexp * mkBitVec[64](78913'u), mkBitVec[64](18'u))
   let jS = mkBitVec[64](uint64(p)) - e0
-  var p5 = mkBigBitVec[W](fmtPow5Dec(p + 31))
-  for j in countdown(p + 325, p + 32):
+  let (jLo, jHi) = fmtTinyScaleRange(fldLo, fldHi, p)
+  var p5 = mkBigBitVec[W](fmtPow5Dec(jLo))
+  for j in countdown(jHi, jLo + 1):
     p5 = ite(jS == mkBitVec[64](uint64(j)), mkBigBitVec[W](fmtPow5Dec(j)), p5)
   var aSc = mkBitVec[W](0'u)
   let zeroW = mkBitVec[W](0'u)
@@ -475,13 +545,34 @@ proc fmtSciRoundTinyW[WN: static int](a: SymVal; p: int):
 
 proc fmtSciRoundTiny*(a: SymVal; p: int):
     tuple[n: Z3BitVec[128]; e: Z3BitVec[64]; carried: Z3Bool] =
-  ## RFC-0016 W-41k. `fmtSciRoundTinyW` at a 128-bit `N`, any precision.
-  fmtSciRoundTinyW[128](a, p)
+  ## RFC-0016 W-41k. `fmtSciRoundTinyW` at a 128-bit `N`, any precision,
+  ## over the path's facts (`fmtFloatTextBits`): the field window is
+  ## clipped to the arm's (`|x| < 2^-fmtSciLowLog2`), and `W` is the least
+  ## of 384, 640 and 896 bits that holds `m * 5^j` at the window's top `j`
+  ## (`53 + j * log2 5` bits, under 880 at `j = p + 325`).
+  let (bits, lo, hi0) = fmtFloatTextBits(a)
+  let hi = min(hi0, 1023 - fmtSciLowLog2 - 1)
+  let need = 54 + int(ceil(float(fmtTinyScaleRange(lo, hi, p).hi) *
+                           log2(5.0)))
+  if need <= 384: fmtSciRoundTinyW[128, 384](bits, lo, hi, p)
+  elif need <= 640: fmtSciRoundTinyW[128, 640](bits, lo, hi, p)
+  else: fmtSciRoundTinyW[128, 896](bits, lo, hi, p)
 
 proc fmtSciRoundHuge*(a: SymVal; p: int):
     tuple[n: Z3BitVec[128]; e: Z3BitVec[64]; carried: Z3Bool] =
-  ## RFC-0016 W-41k. `fmtSciRoundHugeW` at a 128-bit `N`, any precision.
-  fmtSciRoundHugeW[128](a, p)
+  ## RFC-0016 W-41k. `fmtSciRoundHugeW` at a 128-bit `N`, any precision,
+  ## over the path's facts (`fmtFloatTextBits`): the field window is
+  ## clipped to the arm's (`|x| >= 2^fmtSciHighLog2`, finite), and `W` is
+  ## the least of 128, 256, 512 and 1024 bits that holds `I < 2^(fldHi -
+  ## 1022)`.
+  let (bits, lo0, hi0) = fmtFloatTextBits(a)
+  let lo = max(lo0, 1023 + fmtSciHighLog2)
+  let hi = max(min(hi0, 2046), lo)
+  let need = hi - 1022
+  if need <= 128: fmtSciRoundHugeW[128, 128](bits, lo, hi, p)
+  elif need <= 256: fmtSciRoundHugeW[128, 256](bits, lo, hi, p)
+  elif need <= 512: fmtSciRoundHugeW[128, 512](bits, lo, hi, p)
+  else: fmtSciRoundHugeW[128, 1024](bits, lo, hi, p)
 
 proc frexpFrac*[E, S: static int](x: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. The mantissa of C `frexp` for a finite `x`: `x` with its
@@ -860,3 +951,16 @@ proc lowerFloatArm*(env: Env, e: IRExpr): SymVal =
     raise newException(ValueError,  # [raise-audited: category-c: `lower` dispatches only iekFloatLit/iekConvIntToFloat/iekConvFloatToInt/iekConvFloatRange/iekMathCall to lowerFloatArm (runtime.nim, the single call site), all handled above]
       "lowerFloatArm: unexpected e.kind=" & $e.kind &
       " (not iekFloatLit/iekConvIntToFloat/iekConvFloatToInt/iekConvFloatRange/iekMathCall)")
+
+# RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
+# default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
+# a thread that exits leaks none of it. A threadvar added to this module
+# is named here, or tsymex_0016_s8ckr_threadstate_audit fails.
+# `floatTextFacts` is set and cleared around one `let` by the walker
+# (`provenFloatTextLet`); it holds no Z3 term.
+import ../thread_state
+
+proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
+  releaseToDefault(floatTextFacts)
+
+registerThreadStateRelease(releaseThreadState)

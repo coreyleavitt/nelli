@@ -2103,7 +2103,9 @@ proc instanceAssert(callee: NimNode; marker: string): InstAssert =
   if callee == nil or callee.kind != nnkSym or not isStdlibDecl(callee):
     return iaUnknown
   let impl = callee.getImpl
-  if impl.kind notin {nnkIteratorDef, nnkProcDef, nnkFuncDef} or
+  # an iterator, proc or func definition (a method or converter instance
+  # holds no length assert the walker models)
+  if impl.kind notin userRoutineDefKinds - {nnkMethodDef, nnkConverterDef} or
      impl.len <= 6 or impl[2].kind != nnkEmpty:
     return iaUnknown
   let line = defAssertLine(impl, marker)

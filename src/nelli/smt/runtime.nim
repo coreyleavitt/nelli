@@ -10995,6 +10995,8 @@ proc runSymexImpl(prog: SymexProgram,
       var shape = CallShape(captures: sig.captures)
       for fp in sig.params: shape.varFormals.add fp.isVar
       banPol.callShapes[key] = shape
+    # RFC-0016 HRV-24d: and what it stores through a pointer formal.
+    summarizePtrFormals(banPol.callShapes, prog.procs)
   if wrapScan:
     # Narrowest int window among the params: a result must fit the tightest
     # type in play to be provably wrap-free for all of them.

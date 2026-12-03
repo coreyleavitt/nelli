@@ -15650,11 +15650,15 @@ proc countTableNegArm(ctx: ParseCtx; callee: NimNode): IRStmt =
   ## >= 0`: with assertions on (and not maybe-off, as `seqIterLenChanged`)
   ## the raise; else declined. RFC-0016 W-19e: the `[]=` instance `callee`
   ## (the call's symbol; nil or another node reads nothing) answers first
-  ## where it holds the expanded check (`instanceAssert`).
+  ## where it holds the expanded check (`instanceAssert`). RFC-0016 W-19f:
+  ## nil where the instance has no assert (`iaOff`): the count is stored as
+  ## any non-zero one is (`if val == 0: del else: rawGet / insertImpl`).
   let ia = instanceAssert(callee, "val >= 0")
   if ia == iaOn or (ia == iaUnknown and coAssert in buildSemantics.checks and
                     not ctx.assertsMayBeOff):
     mkRaise("AssertionDefect", nil)
+  elif ia == iaOff:
+    nil
   else:
     ctx.declineAtSite(feUnsupportedOp,
       "`CountTable[]=` of a negative count is `assert val " &
@@ -15672,10 +15676,12 @@ proc countTableSet(n: NimNode; recvName: string; tabTy: IRType;
   let keyIR = parseAtomicOperand(n[2], preamble, ctx)
   let valIR = parseAtomicOperand(n[3], preamble, ctx)
   let negCount = countTableNegArm(ctx, n[0])
-  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)), negCount),
-        mkBranch(mkBinop(bEq, valIR, mkIntLit(0)),
-                 mkAssign(recvName, mkTableDel(recvIR, keyIR)))],
-       mkAssign(recvName, mkTableSet(recvIR, keyIR, valIR)))
+  let delArm = mkBranch(mkBinop(bEq, valIR, mkIntLit(0)),
+                        mkAssign(recvName, mkTableDel(recvIR, keyIR)))
+  let store = mkAssign(recvName, mkTableSet(recvIR, keyIR, valIR))
+  if negCount == nil:   # RFC-0016 W-19f: no assert, a negative count stored
+    return mkIf(@[delArm], store)
+  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)), negCount), delArm], store)
 
 proc countTableKeyOk(n: NimNode; keyTy: IRType; what: string;
                      preamble: var seq[IRStmt]; ctx: ParseCtx): bool =
@@ -15894,12 +15900,29 @@ proc parseCountTableExtreme(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                                preamble, ctx)
   let (snap, ks, ln, iv) = countTableKeysOf(n, tIR, tabTy, preamble, ctx)
   # RFC-0016 W-19e: the instance's own `assert` first (`instanceAssert`).
+  # RFC-0016 W-19f: without it (`iaOff`), `smallest` of an empty table finds
+  # no positive count, as below; `largest` reads `t.data[0]`, slot 0 of the
+  # table's storage: an IndexDefect where the table never allocated any,
+  # else whatever key that slot holds (none, or one since removed, where
+  # the keys' hashes and the deletions placed it). The storage is not
+  # modelled: declined by name.
   let ia = instanceAssert(calleeSym, "counttable is empty")
   let emptyArm =
     if ia == iaOn or (ia == iaUnknown and
                       coAssert in buildSemantics.checks and
                       not ctx.assertsMayBeOff):
       mkRaise("AssertionDefect", nil)
+    elif ia == iaOff and not isLargest:
+      mkBlock(@[])
+    elif ia == iaOff:
+      ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "`largest` of an empty CountTable whose `assert` is " &
+                "compiled out reads slot 0 of the table's storage: an " &
+                "IndexDefect if the table never allocated it, else the key " &
+                "left in that slot, which depends on the keys' hashes and " &
+                "the table's history and is not modelled -- path degraded " &
+                "to sxUnknown"),
+        "CountTable largest: empty, assert off")
     else:
       ctx.declineAtSite(feCheckOption,
         siteMsg(n, "`" & calleeSym.strVal & "` of an empty CountTable is " &
@@ -15950,9 +15973,13 @@ proc parseCountTableExtreme(n, calleeSym: NimNode; preamble: var seq[IRStmt];
       feUnsupportedOp, siteMsg(n, why),
       "CountTable largest: negative count"))])
   else:
+    # RFC-0016 W-19f: no positive count (an empty table without the assert,
+    # or every count negative) leaves `minIdx` at -1, and `t.data[-1]` is an
+    # IndexDefect whatever the capacity: the same out-of-range read here, of
+    # the keys (`ks`), under the walk's bound checks.
     preamble.add mkIf(@[mkBranch(mkUnop(uNot, mkVar(found)),
-      ctx.declineAtSite(feUnsupportedOp, siteMsg(n, why),
-        "CountTable smallest: no positive count"))])
+      mkIndexStmt(freshSynth(ctx, "ctnone"), mkVar(ks), mkIntLit(-1),
+                  keyTy, siteLoc(n)))])
   mkTupleLit(@[mkVar(bestK), mkVar(bestV)], resTy)
 
 proc parseCountTableEq(n: NimNode; preamble: var seq[IRStmt];
@@ -32322,11 +32349,14 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
   # (`iaOff`), a changed length ends nothing: each iteration's `yield a[i]`
   # checks the index against the length then (`miYield`), and the element is
   # that iteration's, so a use is guarded against the length at the yield
-  # (`miYLen`), not at the loop's start. A Deque's off instance indexes its
-  # ring buffer unchecked, which the seq of its elements does not model.
+  # (`miYLen`), not at the loop's start. RFC-0016 W-19f: a Deque's off
+  # instance yields `deq.data[(deq.head + c) and deq.mask]`, which below the
+  # deque's length at that yield is its element `c` (whatever was added in
+  # front or behind, whatever the capacity), and past it a slot the deque
+  # does not hold: declined there (`dequeTail`), never an IndexDefect.
   let ia = if cls.kind != itArray: instanceAssert(iterExpr[0], lenChangedMarker)
            else: iaUnknown
-  let walkOn = ia == iaOff and not cls.seqDeque
+  let walkOn = ia == iaOff
   let yieldLen = if walkOn: freshSynth(ctx, "miYLen") else: ""
   # RFC-0005 S8ca: each use of the element checks the length first
   # (`miElemGuards`, read in `parseExpr`).
@@ -32355,6 +32385,16 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
     var yp: seq[IRStmt]
     let seqNow = parseExpr(fixed, yp, ctx)
     loopStmts.add yp
+    if cls.seqDeque:
+      loopStmts.add mkIf(@[mkBranch(mkBinop(bGe, mkVar(iv), mkSeqLen(seqNow)),
+        ctx.declineAtSite(feUnsupportedOp,
+          siteMsg(n, "`" & iterExpr[0].strVal & "` over `" & c.repr &
+                  "`, whose `assert` is compiled out, went on past the " &
+                  "deque's last element (the deque shrank during the " &
+                  "loop): Nim reads a slot of its storage the deque no " &
+                  "longer holds, which is not modelled -- path degraded " &
+                  "to sxUnknown"),
+          iterExpr[0].strVal & " over a Deque past its last element"))])
     loopStmts.add mkIndexStmt(freshSynth(ctx, "miYield"), seqNow, mkVar(iv),
                               cls.seqElemTy, siteLoc(n))
     loopStmts.add mkLet(yieldLen, intTy, mkSeqLen(seqNow))
@@ -32368,16 +32408,7 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
   for st in lp: loopStmts.add st
   # RFC-0005 S8ca: Nim's `assert(len(a) == L)` at the end of the iteration
   # (`system.mitems`): an `AssertionDefect` (S8bu declined it).
-  let lenChanged =
-    if ia == iaOff and cls.seqDeque:
-      ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, "the length of `" & c.repr & "` changed during an " &
-                "iteration of `" & iterExpr[0].strVal & "`, whose instance " &
-                "has its `assert` compiled out: the iteration goes on over " &
-                "the Deque's ring buffer, which is not modelled " &
-                "(feUnsupportedOp)"),
-        iterExpr[0].strVal & " over a Deque whose length changed, assert off")
-    else: seqIterLenChanged(ctx, n, c, iterExpr[0].strVal, ia)
+  let lenChanged = seqIterLenChanged(ctx, n, c, iterExpr[0].strVal, ia)
   loopStmts.add mkIf(@[mkBranch(mkBinop(bNe, lenNow, mkVar(lenName)),
                                 lenChanged)])
   stmts.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(lenName)), mkBlock(loopStmts))
@@ -32940,15 +32971,30 @@ proc parseStmtInner(n: NimNode,
         let bindIter = bindVal(recvCls.ty.seqElemTy, mkVar(synth))
         let incIv = mkAssign(ivName,
           mkBinop(bAdd, mkVar(ivName), mkIntLit(1)))
-        var loopStmts = @[idxStmt]
+        let itIa = instanceAssert(iterExpr[0], lenChangedMarker)
+        var loopStmts: seq[IRStmt]
+        # RFC-0016 W-19f: a Deque's `items`/`pairs` without the assert yields
+        # its element `c` while `c` is below its length then; past it, a slot
+        # the deque does not hold (declined, never Nim's IndexDefect).
+        if recvCls.ty.seqDeque and itIa == iaOff:
+          loopStmts.add mkIf(@[mkBranch(
+            mkBinop(bGe, mkVar(ivName), mkSeqLen(seqIR)),
+            ctx.declineAtSite(feUnsupportedOp,
+              siteMsg(n, "`" & iterExpr[0].strVal & "` over `" &
+                      container.repr & "`, whose `assert` is compiled out, " &
+                      "went on past the deque's last element (the deque " &
+                      "shrank during the loop): Nim reads a slot of its " &
+                      "storage the deque no longer holds, which is not " &
+                      "modelled -- path degraded to sxUnknown"),
+              iterExpr[0].strVal & " over a Deque past its last element"))])
+        loopStmts.add idxStmt
         if isPairs:   # RFC-0005 S8z: `i` is the position
           loopStmts.add mkLet(iterName, intTy, mkVar(ivName))
         loopStmts.add bindIter
         loopStmts.add @[body, incIv]
         loopStmts.add mkIf(@[mkBranch(
           mkBinop(bNe, mkSeqLen(seqIR), mkVar(lenName)),
-          seqIterLenChanged(ctx, n, container, iterExpr[0].strVal,
-            instanceAssert(iterExpr[0], lenChangedMarker)))])
+          seqIterLenChanged(ctx, n, container, iterExpr[0].strVal, itIa))])
         let loopBody = mkBlock(loopStmts)
         let whileSt = mkWhile(cond, loopBody)
         var allStmts = preamble3

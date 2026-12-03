@@ -610,6 +610,29 @@ proc libTarget(env: SourceEnv; rel: string): string =
         if env.exists(cand): return "lib:" & normalPath(cand)
   "lib?:" & rel
 
+proc importTarget*(env: SourceEnv; dir, rel: string): string =
+  ## The compile-event target of the module `rel` an import in a file of the
+  ## directory `dir` names: `lib:<path>` (the stdlib or an installed
+  ## package, `lib?:rel` where a `std/` one is not found), the user module's
+  ## path, or `?rel` where none is found. Beside the importing file first,
+  ## then under each search path, as the compiler's `findModule` looks.
+  if rel.startsWith("std/") or rel.startsWith("system/"):
+    return libTarget(env, rel)
+  let name = if rel.endsWith(".nim"): rel else: rel & ".nim"
+  var found = ""
+  if env.exists(dir.joined(name)): found = dir.joined(name)
+  else:
+    for sp in env.searchPaths:
+      if env.exists(sp.joined(name)):
+        found = sp.joined(name)
+        break
+  # Kept as found if it cannot be anchored: reading it then fails closed.
+  if found.len > 0 and env.anchor(found).len > 0:
+    found = env.anchor(found)
+  if found.len == 0: "?" & rel
+  elif isLibraryFile(found, env.libDir): "lib:" & normalPath(found)
+  else: found
+
 proc recordImports(sc: var Scanner; n: NimNode): seq[string] =
   ## The user modules this file imports, for the import graph. Returns each
   ## module the statement names as a compile-event target (`CompileEvent`).
@@ -646,27 +669,11 @@ proc recordImports(sc: var Scanner; n: NimNode): seq[string] =
     if rel.len == 0:
       result.add "?"
       continue
-    if rel.startsWith("std/") or rel.startsWith("system/"):
-      result.add libTarget(sc.env, rel)
-      continue
-    let name = if rel.endsWith(".nim"): rel else: rel & ".nim"
-    var found = ""
-    if sc.env.exists(dir.joined(name)): found = dir.joined(name)
-    else:
-      for sp in sc.env.searchPaths:
-        if sc.env.exists(sp.joined(name)):
-          found = sp.joined(name)
-          break
-    # Kept as found if it cannot be anchored: reading it then fails closed.
-    if found.len > 0 and sc.env.anchor(found).len > 0:
-      found = sc.env.anchor(found)
-    if found.len == 0:
-      result.add "?" & rel
-    elif isLibraryFile(found, sc.env.libDir):
-      result.add "lib:" & normalPath(found)
-    else:
-      result.add found
-      if found notin sc.res.imports: sc.res.imports.add found
+    let t = importTarget(sc.env, dir, rel)
+    result.add t
+    if not t.startsWith("?") and not t.startsWith("lib:") and
+       not t.startsWith("lib?:") and t notin sc.res.imports:
+      sc.res.imports.add t
 
 proc spelledName*(n: NimNode): string =
   ## A name as written: an identifier, or a quoted one's parts joined

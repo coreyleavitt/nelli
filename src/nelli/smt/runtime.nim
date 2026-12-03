@@ -7072,6 +7072,33 @@ var hofArmsFailed {.threadvar.}: bool
   ## RFC-0016 HRV-09c. A value exit whose value could not be read (a bare
   ## `return` of a type with no zero value): the symbolic model is not taken.
 
+proc termMentionsIds(ctx: Z3Context; t: Z3Bool; ids: HashSet[int]): bool =
+  ## RFC-0016 HRV-09h. Whether the term `t` has a subterm whose id is in
+  ## `ids` (a DAG walk over owning handles).
+  var seen: HashSet[int]
+  var work = @[wrap[Z3AnyAst](ctx, t.raw)]
+  while work.len > 0:
+    let x = work.pop()
+    let id = astId(ctx, x.raw)
+    if id in ids: return true
+    if id in seen: continue
+    seen.incl id
+    if Z3_get_ast_kind(ctx.raw, x.raw) != Z3_APP_AST: continue
+    let app = Z3_to_app(ctx.raw, x.raw)
+    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+      work.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
+
+func exitValueBinds(t: Taint): bool =
+  ## RFC-0016 HRV-09h. Whether a closure body's value exit tainted `t` may be
+  ## bound as the call's value. A path tainted `{scSpurious}` alone carries
+  ## only `dcFreshSymbol` degrades (`pathTaint`): its values and conditions
+  ## over-approximate the real ones (an opaque call's havoc is a fresh value
+  ## for each cell it may write), so `guard -> funcApp == v` over it holds of
+  ## every real execution along it, and the calling path keeps the taint
+  ## (a hit is replayed). A path carrying `scIncomplete` (a substituted,
+  ## fabricated or unanswered degrade) may hold a wrong value: never bound.
+  scIncomplete notin t
+
 proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         label: string; callerEnv: Env;
                         bodyOverride: IRStmt = nil;
@@ -7522,6 +7549,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         var freshRawWrapPc: seq[Z3Bool]
         allocateSym(cb.retTy, freshDegradeName("__closureRet.rawwrapfail"),
                     freshRawWrapPc)
+  # RFC-0016 HRV-09h: the id of every term of this occurrence's result, which a
+  # return's binding (the last pc conjunct of a returned path) mentions.
+  let funcAppIds =
+    if cloRet: initHashSet[int]() else: svAstIds(ctx, funcApp)
   # ---- 3. Inline-budget guard (CallFrameCtx.closureInlineCount). ----
   # `currentWalkCtxPtr` is nil only outside an active walk (the C2a probes never
   # reach here). If absent, fall back to the funcApp alone (no descent, no
@@ -8105,12 +8136,26 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # Each axiom is GROUND (funcApp applied at THIS occurrence, equated to a value)
   # — NEVER `∀env,args` (the G4 hang). The base descent pc is empty, so a path's
   # full pc IS its branch conditions.
-  proc assertArm(branchConds: openArray[Z3Bool], eq: Z3Bool) =
-    let ax = if branchConds.len == 0:
+  #
+  # RFC-0016 HRV-09h: the guard also holds the exit's own defect-survivor
+  # facts (`survivors`, its `defectSurvivorPc`). A binding is about the
+  # execution that left the body through that exit, and that execution did
+  # not raise: unguarded by them, a binding whose value side is an unbounded
+  # integer term (`x + b.v` over a havocked `Int` heap cell, bound to a `BV`
+  # result through its signed reading) asserts that value in range, which
+  # is the in-body `OverflowDefect`'s negation, as a GLOBAL fact: every raise
+  # path of that occurrence went unsat (a refuted reachable raise). The C3
+  # witness (survivors demoted into the guard let the solver take the raise
+  # branch and leave the result free on the label path) does not return: the
+  # same facts reach the calling continuation through the exit-pc channel
+  # (`mergedDefectPc` below), so there the guard holds and the binding fires.
+  proc assertArm(branchConds, survivors: openArray[Z3Bool], eq: Z3Bool) =
+    let conds = @branchConds & @survivors
+    let ax = if conds.len == 0:
                eq                          # single, unconditional return
              else:
-               var guard = branchConds[0]
-               for k in 1 ..< branchConds.len: guard = guard and branchConds[k]
+               var guard = conds[0]
+               for k in 1 ..< conds.len: guard = guard and conds[k]
                guard.implies(eq)
     currentClosureCallAxioms.add ax
     currentClosureCallAxiomStrs.add $ax    # stringify while the ctx is live
@@ -8124,6 +8169,12 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # path taint reaches the caller through `closureDegrade`; the whole-run
   # `closureForcedUnknown` that read it went in RFC-0005 S9) instead of
   # asserting a possibly-wrong value as a permanent ground fact.
+  # RFC-0016 HRV-09h: only an exit that may hold a wrong value is dropped
+  # (`exitValueBinds`: its taint carries `scIncomplete`). A `{scSpurious}`
+  # exit (an opaque call's havoc) over-approximates its value with symbols
+  # fresh to this occurrence, so it binds; the symbolic `map`/`filter` model
+  # would share them across every index, so it does not take such a body
+  # (`hofArmsFailed`).
   var uncertainDrop = false
   # RFC-0016 HRV-79c: a closure-returning body's value exits, each carrying
   # the closure it built on `result` (no retEq conjunct on the pc).
@@ -8149,17 +8200,29 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     # back a tainted path with NO binding, and a straight-line body leaves
     # its pc empty: it was skipped here as if it had no value, and the call
     # result stayed free with no taint on the calling path.
+    #
+    # RFC-0016 HRV-09h: a path tainted `{scSpurious}` alone (an opaque call's
+    # havoc in the body) binds as a clean one when its last pc conjunct is
+    # the return's binding (it mentions this occurrence's `funcApp`, which
+    # nothing in the body can name): the tainted returns `completeReturn`
+    # parks unbound (a bare `return` with no zero value, an unwired composite
+    # binding) end on a body condition instead and stay dropped.
     if cp.taint != {}:
       sawValue = true
-      uncertainDrop = true
-      continue
+      if not exitValueBinds(cp.taint) or cp.pc.len == 0 or
+         not termMentionsIds(ctx, cp.pc[^1], funcAppIds):
+        uncertainDrop = true
+        continue
+      if collectArms: hofArmsFailed = true
     if cp.pc.len == 0: continue
     sawValue = true
     # ADR-0012: cp.pc holds ONLY genuine branch conditions now (defect-survivor
     # negations were split into cp.defectSurvivorPc by the drains), so the guard
     # is clean — this is the fix for the C3 unsound witness. cp.pc[^1] is the
-    # retEq value binding; cp.pc[0..<high] are the branch selectors.
-    assertArm(cp.pc[0 ..< cp.pc.high], cp.pc[^1])
+    # retEq value binding; cp.pc[0..<high] are the branch selectors. RFC-0016
+    # HRV-09h: the survivors join the guard too (`assertArm`), which is sound
+    # because they also reach the calling continuation's own pc.
+    assertArm(cp.pc[0 ..< cp.pc.high], cp.defectSurvivorPc, cp.pc[^1])
     if collectArms:
       # RFC-0016 HRV-09c: the value `completeReturn` bound (`result` on the
       # path, else the return type's zero value).
@@ -8175,12 +8238,15 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     if cloRet: break
     if cp.env.hasKey("result"):
       sawValue = true
-      if cp.taint != {} or svMentionsUninit(cp.env["result"]):
+      if not exitValueBinds(cp.taint) or svMentionsUninit(cp.env["result"]):
         # RFC-0005 S8bq: a result holding a `newSeqUninit` seq is not bound
         # (as `completeReturn` declines one): the closure veto taints.
+        # RFC-0016 HRV-09h: a `{scSpurious}` exit binds (`exitValueBinds`).
         uncertainDrop = true
         continue
-      assertArm(cp.pc, retBindEq(funcApp, cp.env["result"]))
+      if cp.taint != {} and collectArms: hofArmsFailed = true
+      assertArm(cp.pc, cp.defectSurvivorPc,
+                retBindEq(funcApp, cp.env["result"]))
       if collectArms: hofArms.add (bc: cp.pc, v: cp.env["result"])   # HRV-09c
     else:
       # N16 (walker v96): a fallthrough path that never touched `result` at
@@ -8202,12 +8268,13 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       # is wired for -- for those, classified-decline exactly like R2's own
       # twin does, never bind a value the walker cannot back soundly.
       sawValue = true
-      if cp.taint != {}:
+      if not exitValueBinds(cp.taint):   # RFC-0016 HRV-09h
         uncertainDrop = true
         continue
+      if cp.taint != {} and collectArms: hofArmsFailed = true
       try:
         let zeroVal = defaultZero(cb.retTy, "__closureRet.zerodefault")
-        assertArm(cp.pc, retBindEq(funcApp, zeroVal))
+        assertArm(cp.pc, cp.defectSurvivorPc, retBindEq(funcApp, zeroVal))
         if collectArms: hofArms.add (bc: cp.pc, v: zeroVal)   # HRV-09c
       except ValueError:
         if collectArms: hofArmsFailed = true   # HRV-09c

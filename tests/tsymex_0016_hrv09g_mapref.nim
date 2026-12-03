@@ -219,9 +219,13 @@ suite "HRV-09g":
     if r.status == sxUnknown: check named(r.errors, feOpaqueEffectHavoc)
     check not named(r.errors, ceUnsupportedHof)
 
-  test "(2) the havoc-tainted body refutes nothing (HRV-09h, pinned)":
+  test "(2) over a free length the havocked map is the unroll's deposit (HRV-09i, pinned)":
+    # RFC-0016 HRV-09h: the tainted body's value arms bind
+    # (`tsymex_0016_hrv09h_havocmap`); what keeps these `sxUnknown` is the
+    # free length's budget deposit.
     for r in [pinFind(e1r, tLabel("hit")), pinFind(e1v, tLabel("hit"))]:
       checkpoint $r.status & " " & show(r.errors)
       check r.status == sxUnknown
-      check named(r.errors, ceClosureBodyUncertain)
+      check named(r.errors, beBudgetExhaustedUnmodelled)
+      check not named(r.errors, ceClosureBodyUncertain)
       check not named(r.errors, ceUnsupportedHof)

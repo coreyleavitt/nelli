@@ -24,7 +24,7 @@
 ##   actual; `inc data[0]` and `data[0] += 1` are mutations it now reads.
 ##
 ## Walker version: 312 (from 311).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -65,6 +65,15 @@ template declined(fn: typed; lbl: static string; why: static string) =
     check r.status == sxUnknown
     check r.errors.named(feUnsupportedOp)
     check why in show(r.errors)
+
+template exact(fn: typed; live, dead: static string) =
+  block:
+    let s = pinFind(fn, tLabel(live))
+    checkpoint live & " " & $s.status & "\n" & show(s.errors)
+    check s.status == sxSat
+    let u = pinFind(fn, tLabel(dead))
+    checkpoint dead & " " & $u.status & "\n" & show(u.errors)
+    check u.status == sxUnsat
 
 # ---- mayWriteRoot: a writing magic in a `lent` loop body ---------------------
 proc lInc(n: int) =
@@ -157,11 +166,15 @@ suite "K2F-1: mayWriteRoot reads a writing magic":
     nativeSees(lPlusEq, "lpe_new", "lpe_old")
     nativeSees(lSwap, "lsw_new", "lsw_old")
     nativeSees(lObjInc, "loi_new", "loi_old")
-  test "RED was sxSat on the dead label and sxUnsat on the live one; now declined":
-    declined(lInc, "linc_new", "memory"); declined(lInc, "linc_old", "memory")
-    declined(lPlusEq, "lpe_new", "memory"); declined(lPlusEq, "lpe_old", "memory")
-    declined(lSwap, "lsw_new", "memory"); declined(lSwap, "lsw_old", "memory")
-    declined(lObjInc, "loi_new", "memory"); declined(lObjInc, "loi_old", "memory")
+  test "RED was sxSat on the dead label and sxUnsat on the live one; now exact":
+    # Since the walker models the loop variable as the element's memory,
+    # each live label is sxSat and each dead one sxUnsat, as the native run
+    # above sees them; both are `pinFind`ed (the witness replayed, the
+    # refutation run over native inputs).
+    exact(lInc, "linc_new", "linc_old")
+    exact(lPlusEq, "lpe_new", "lpe_old")
+    exact(lSwap, "lsw_new", "lsw_old")
+    exact(lObjInc, "loi_new", "loi_old")
   test "precision: a read-only body stays decided":
     check symexFind(lRead, tLabel("lr_old")).status == sxSat
 

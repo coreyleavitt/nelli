@@ -235,4 +235,4 @@ suite "HRV-81h: seq-element sets, float-set ==, toHashSet":
     check pinFind(ta1, tLabel("hit"), wide).status == sxSat
     check pinFind(ta1d, tLabel("hit"), wide).status == sxUnsat
     # at the default budget the loop is honestly cut (not a wrong verdict)
-    check pinFind(ta1, tLabel("hit")).status == sxUnknown
+    pinDecline(ta1, declKey, beBudgetExhausted, needle = "maxLoopUnwind")

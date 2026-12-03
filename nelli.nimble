@@ -2223,6 +2223,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc53e_overlay",
             # RFC-0016 HRV-21: raise of a var local and of a handler binding; HRV-74 and HRV-87 pinned exact.
             "tsymex_0016_hrv21_engine",
+            # RFC-0016 HRV-21b: a rewritten var local raises its last write's type; a handler binding is raised by value.
+            "tsymex_0016_hrv21b_engine",
             # RFC-0016 HRV-64: augmented assignment through a ref, ptr or element; {.bycopy.} on a type is read; the by-value shapes pinned.
             "tsymex_0016_hrv64_byvalue",
             # RFC-0016 HRV-85: the 0.9.0 known-gap list re-verified (exact pins, HRV-85b declines).

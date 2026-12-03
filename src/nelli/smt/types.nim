@@ -1514,6 +1514,11 @@ type
     ## of an `isTry`. `typeIds` empty ⇒ bare catch-all `except:`.
     typeIds*: seq[string]  ## qualified Nim exception type names
     body*:    IRStmt
+    bindSlot*: string      ## RFC-0016 HRV-21b. Non-empty when the arm's
+                           ## `as e` is raised in its body (`raise e`): the
+                           ## walker holds the caught exception under this
+                           ## name while the arm runs, and `raise e` raises
+                           ## that value (`raiseSlot`), not the in-flight one.
 
   VarLoc* = tuple[temp, root: string; path: seq[string]; mode: string;
                   tys: seq[IRType]]
@@ -1897,6 +1902,9 @@ type
       raiseTypeId*: string   ## qualified Nim type name, e.g. "ValueError"
       raiseMsg*:    IRExpr    ## nil for bare `raise` (re-raise)
       raiseIsReraise*: bool   ## true for no-argument `raise`
+      raiseSlot*: string      ## RFC-0016 HRV-21b. Non-empty: `raise e` of a
+                              ## handler's `as e`, the exception the arm
+                              ## holding `ExceptHandler.bindSlot` caught.
     of isTry:
       tryBody*:     IRStmt
       tryHandlers*: seq[ExceptHandler]
@@ -5240,6 +5248,13 @@ proc mkReraise*(): IRStmt =
   ## Phase 15 E1. Bare `raise` (re-raise the in-flight exception).
   IRStmt(kind: isRaise, raiseTypeId: "", raiseMsg: nil, raiseIsReraise: true)
 
+proc mkRaiseBound*(slot: string): IRStmt =
+  ## RFC-0016 HRV-21b. `raise e` of a handler's `as e`: the exception the arm
+  ## holding `slot` caught, by value (a nested handler's in-flight exception,
+  ## or a `finally`'s, is another one).
+  IRStmt(kind: isRaise, raiseTypeId: "", raiseMsg: nil, raiseIsReraise: false,
+         raiseSlot: slot)
+
 proc mkTry*(body: IRStmt, handlers: seq[ExceptHandler],
             finallyBlock: IRStmt = nil): IRStmt =
   ## Phase 15 E1. `try: body  except …: …  [finally: …]`. `finallyBlock` nil
@@ -5920,12 +5935,15 @@ proc render*(s: IRStmt): string =
   of isTargetLabel:  "target(" & s.tname & ")"
   of isRaise:
     if s.raiseIsReraise: "raise()"
+    elif s.raiseSlot.len > 0: "raise(@" & s.raiseSlot & ")"
     elif s.raiseMsg == nil: "raise(" & s.raiseTypeId & ")"
     else: "raise(" & s.raiseTypeId & "," & render(s.raiseMsg) & ")"
   of isTry:
     var hs = ""
     for h in s.tryHandlers:
-      hs.add "[" & h.typeIds.join("|") & "=>" & render(h.body) & "]"
+      hs.add "[" & h.typeIds.join("|") &
+        (if h.bindSlot.len > 0: " as @" & h.bindSlot else: "") & "=>" &
+        render(h.body) & "]"
     let fin = if s.tryFinally != nil:
                 "[finally=>" & render(s.tryFinally) & "]"
               else: ""

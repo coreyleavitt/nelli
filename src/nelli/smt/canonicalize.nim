@@ -2625,7 +2625,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-07e (683->684, renumbered from 710 at landing): a call through an array of routines one element of which is an inline lambda is dispatched (`procArrayLambdaElem`: the arm calls the lambda as written, under `procArrayClosureElem`'s frame conditions); a single-case constructor with a symbolic discriminator naming an arm field, under a `case` narrowing it to more tags than `maxVariantConstructorForks`, is one `iekVariantLit` over the symbolic discriminator (`vlDiscExpr`, `vlTagSet`: every tag's slots the one field values, the c byte image laid per tag) instead of a decline. Verdicts change: each was `sxUnknown` (`feUnsupportedOp`, `feUnsupportedExprKind`) and is exact. Key bytes change for a variant literal with a symbolic discriminator (`;?<disc>{<tags>}`).
 ## - RFC-0016 W-40h (684->685, renumbered from 709 at landing): a closure iterator value held by an object that is copied (`let m2 = m`, `m2 = m`), passed by value to a user routine (`iterEscapeCall`: each field's state keyed `<formal>.<field>`) or whose field is aliased (`let d = m.it`) shares the one state (a copied closure shares its environment); a field or a `var` given a fresh iterator is a fresh state and given a bound value is that value's, where the assignment is a statement of the list that declares the target (`iterRebind`, `iterRebindDominates`), else a named decline; a `var` binding is bound (was a decline); a value captured by a nested routine reaches its binder's shared state (`iterSpecHere` carries it); an iterator declared inside the routine that binds it is held as a value (its expansion reads the routine's locals); a yield under a counting `for` whose bound is computed resumes (the bound is a cell copied once, `rbBoundComputed`). Verdicts change: those shapes were declines and decide. Key bytes change for a nested routine that captures an iterator value (its `#iterarg:` specialisation) and for a resumable body with a computed bound (one more cell).
 ## - RFC-0016 W-27b (685->686, renumbered from 711 at landing): a `{.borrow.}` of an unsigned operator (`+%` .. `<=%`) on a `distinct` of `int` .. `int64` is system's operator on the base: `iekBorrowOp.borrowUnsigned` (the base's width) reads both operands as unsigned at that width and an arithmetic result back as the signed base before the re-box (wrapping, no `OverflowDefect`; `/%`, `%%` by zero halt `ubUnsignedDivZero`); W-27 declined it (`feUnsupportedOp`). A prefix `..b` over an `int` is the `HSlice` `(0, b)`, and an index that is an `HSlice[int, int]` value (a `let` holding a slice, a prefix `..b`) is the slice of its fields (`hsliceIndexBounds`), seq and string; both declined. A `char` or unsigned-literal variant tag is its ordinal (`tagOrdOf`; the object was `__unsupported`); an unranged 8- or 16-bit discriminator with an `else:` arm admits its whole window (`discDomainOf`; it admitted only the `of` literals, a false `sxUnsat` on an else-covered value of a `uint8` discriminator labelled `of 1:`); an unsigned non-enum discriminator promoted to Int is width-stamped, so arithmetic on it wraps (a false `sxUnsat` on `r.k + 1 == 0` at 255); a non-enum discriminator's witness is built from the case selector's `let` on every arm. Verdicts change; the borrow key gains `u<width>;` for an unsigned borrow only (no other key bytes change).
-const symexWalkerVersion* = "686"
+## - RFC-0016 HRV-21b (686->715, placeholder): `raise e` of a `var` local written after its declaration raises the type its last write on the path named: each modelled write (`e = newException(T, ..)`, `e = f`, `swap(e, f)`, a declaration) sets an integer tag local, and the raise is a choice over it (`ExnTagPlan`); an address, a call argument, a cast or a use in a nested routine still declines (`eeUnknownExnType`), as does a plan one of whose writes the parse reached without the statement hook (`settleExnTags`). `raise e` of an enclosing handler's `as e` raises the exception that handler caught, held by value in a slot (`ExceptHandler.bindSlot`, `isRaise.raiseSlot`, `WalkFrame.boundExns`): from a nested handler it was `eeUnknownExnType`, and from a `finally` inside the arm it re-raised the in-flight exception (a false verdict: Nim raises `e`). On the C++ backend an outer `as e` dangles once an inner `except` has caught (`raise e` is a SIGSEGV natively), so there a binding whose arm holds a `try` with an `except` declines (`cppCaughtSlot`), which also retires the old innermost re-raise's false verdict for `raise e` after such a `try`. Verdicts change; key bytes change for a handler whose binding is raised and for that raise.
+const symexWalkerVersion* = "715"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8967,12 +8968,18 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     "St<Tg:" & s.tname.escape & ">"
   of isRaise:
     # Phase 15 E1. Content-address by type + reraise flag + message.
+    # RFC-0016 HRV-21b: a raise of a handler's binding names its slot.
     "St<Rs:" & s.raiseTypeId.escape & ";rr=" & $s.raiseIsReraise & ";msg=" &
-      canonicalize(s.raiseMsg, env) & ">"
+      canonicalize(s.raiseMsg, env) &
+      (if s.raiseSlot.len > 0: ";as=" & lookupLocal(env, s.raiseSlot)
+       else: "") & ">"
   of isTry:
     var hs: seq[string]
     for h in s.tryHandlers:
-      hs.add "(" & h.typeIds.join("|").escape & "=>" &
+      # RFC-0016 HRV-21b: the slot a handler holds its exception in.
+      let slot = if h.bindSlot.len > 0: ";as=$" & $bindLocal(env, h.bindSlot)
+                 else: ""
+      hs.add "(" & h.typeIds.join("|").escape & slot & "=>" &
         canonicalize(h.body, env) & ")"
     "St<Ty:body=" & canonicalize(s.tryBody, env) & ";h=[" & hs.join(",") &
       "];fin=" & canonicalize(s.tryFinally, env) & ">"

@@ -1948,6 +1948,7 @@ task test, "Run the test suite":
             "tsymex_0016_w40e_iterstate",
             "tsymex_0016_w40f_resumable",   # RFC-0016 W-40f: a resumable body; arguments may differ, impure iterators exact. Walker 696
             "tsymex_0016_w40g_shapes",   # RFC-0016 W-40g: a case, a nested for and a try around a yield of a resumable body. Walker 698
+            "tsymex_0016_w40h_iterval",   # RFC-0016 W-40h: an iterator held by an object copied, passed or aliased, reassigned, captured, declared in its routine; a computed for bound. Walker 709
             "tsymex_0016_int05_alias",   # RFC-0016 INT-05: an alias (chain) of an object is the object. Walker 650
             "tsymex_0016_int06_confined",   # RFC-0016 INT-06: a confined index is exact; INT-06b stays declined
             # RFC-0016 AUD-05: step 1c's equality classes close under word

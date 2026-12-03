@@ -4,8 +4,9 @@
 ## definite verdict is pinned against the compiled run on c and cpp
 ## (`pinExact`: a witness replayed natively, or an `sxUnsat` run over the
 ## generated domain), each with a reachable and an unreachable twin. A value
-## captured, an object that escapes and a recursive binder stay declined by
-## name (W-40f, W-40h); a call with other arguments is exact since W-40f
+## captured and an object that escapes are exact since W-40h
+## (`tsymex_0016_w40h_iterval`); a recursive binder stays declined by name
+## (W-40i); a call with other arguments is exact since W-40f
 ## (`tsymex_0016_w40f_resumable`), and an impure iterator's global read since
 ## W-40g (the route proof routes a closure iterator type).
 import std/[unittest, strutils]
@@ -386,16 +387,16 @@ proc dImpureNeg(k: int) =
   if a == 102 and k == 0: symexTarget("hit")
 
 suite "W-40e: declined by name (W-40f)":
-  test "the object passed on":
-    pinDecline(dBare, cv, feUnsupportedStmtKind, needle = "copied, passed")
-  test "the object copied":
-    pinDecline(dCopy, cv, feUnsupportedStmtKind, needle = "copied, passed")
-  test "the field aliased":
-    pinDecline(dAlias, cv, feUnsupportedStmtKind, needle = "used other than called")
-  test "the field reassigned":
-    pinDecline(dReassign, cv, feUnsupportedStmtKind, needle = "used other than called")
-  test "captured":
-    pinDecline(dCapture, cv, feUnsupportedOp)
+  test "the object passed on (exact since W-40h)":
+    discard pinExact(dBare, cv, domain = small)
+  test "the object copied (exact since W-40h)":
+    discard pinExact(dCopy, cv, domain = small)
+  test "the field aliased (exact since W-40h)":
+    discard pinExact(dAlias, cv, domain = small)
+  test "the field reassigned (exact since W-40h)":
+    discard pinExact(dReassign, cv, domain = small)
+  test "captured (exact since W-40h)":
+    discard pinExact(dCapture, cv, domain = small)
   test "bound in a routine that can recurse":
     pinDecline(dRecursive, cv, feUnsupportedStmtKind, needle = "can recurse")
   test "an impure iterator (exact since W-40g)":

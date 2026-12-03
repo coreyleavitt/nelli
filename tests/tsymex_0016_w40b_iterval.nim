@@ -305,5 +305,5 @@ suite "W-40b: declined by name (W-40c; the pass and the alias are W-40d)":
     discard pinExact(pFin, cv, domain = small)
   test "an iterator with a finally, unreachable":
     discard pinExact(pFinNeg, cv, domain = small)
-  test "a var binding":
-    pinDecline(pVar, cv, feUnsupportedStmtKind, needle = "can be reassigned")
+  test "a var binding (exact since W-40h)":
+    discard pinExact(pVar, cv, domain = small)

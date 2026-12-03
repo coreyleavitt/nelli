@@ -7,9 +7,9 @@
 ## (`pinExact`), each with a reachable and an unreachable twin. An iterator
 ## that reads a global is exact since W-40g (the route proof, RFC-0005 S8cs,
 ## routes a closure iterator type as it routes a closure proc type); a value
-## captured by a closure,
-## an object that escapes, a recursive binder and an iterator declared inside
-## a routine stay declined by name (W-40h); a `case`, a nested `for` and a
+## captured by a closure and an object that escapes are exact since W-40h; a
+## recursive binder and an iterator returned by a factory routine stay
+## declined by name (W-40i); a `case`, a nested `for` and a
 ## `try` around a yield are W-40g's (`tsymex_0016_w40g_shapes`).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
@@ -350,10 +350,10 @@ proc gNested(k: int) =
   if c() == 4 and k == 4: symexTarget("hit")
 
 suite "W-40f: declined by name (W-40g)":
-  test "the object passed on":
-    pinDecline(gBare, cv, feUnsupportedStmtKind, needle = "copied, passed")
-  test "captured by a closure":
-    pinDecline(gCapture, cv, feUnsupportedOp)
+  test "the object passed on (exact since W-40h)":
+    discard pinExact(gBare, cv, domain = small)
+  test "captured by a closure (exact since W-40h)":
+    discard pinExact(gCapture, cv, domain = small)
   test "bound in a routine that can recurse":
     pinDecline(gRecursive, cv, feUnsupportedStmtKind, needle = "can recurse")
   test "a try around a yield (exact since W-40g)":

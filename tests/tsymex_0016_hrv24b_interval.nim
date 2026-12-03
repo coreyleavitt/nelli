@@ -17,6 +17,10 @@
 ## keeps the param a bit-vector (the wrap cannot be ruled out, or the trace
 ## reaches the param, or the body is untraceable). Every `sxSat` is replayed
 ## natively by `pinFind`.
+##
+## HRV-24c (walker 717) lifted `fieldClosure` (0 -> 1): a lambda no longer
+## makes the body untraceable, only its captures are traced through the heap.
+## `localLoop` (`n = n * 3`) stays 0: `3 * (2^62 - 1)` leaves int64.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -177,7 +181,7 @@ suite "HRV-24b: a node over a non-int param bans what it reads":
     promotes(fieldOk, 1)
     unsat(fieldOkTwin)
     promotes(fieldStore, 0)
-    promotes(fieldClosure, 0)
+    promotes(fieldClosure, 1)   ## HRV-24c: a lambda is traced, not a ban
 
   test "an element of a seq param":
     promotes(elemOk, 1)

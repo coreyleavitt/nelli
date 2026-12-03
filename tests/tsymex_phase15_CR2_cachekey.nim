@@ -1871,7 +1871,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-27b (685->686, renumbered from 711 at landing): a borrowed unsigned operator is the base's, unsigned at its width; a prefix `..b` and an `HSlice` value index are exact; a `char` or unsigned-literal discriminator has ordinal tags, an unranged one with `else:` its whole window, an unsigned promoted one wraps. Verdicts change; an unsigned borrow's key gains its width.
     ## RFC-0016 W-19e (686->687, renumbered from 712 at landing): a stdlib iterator's length assert (and a CountTable `[]=` / `largest` / `smallest` assert) is read off the instance the call names, not the program; an instance without it walks on to the old length. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-85e (687->688, renumbered from 716 at landing): an `OrderedTable` call result carries its exit's insertion order; a mutation of a seq element through a field is the read, the op and the field-chain write-back. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "688"
+    ## RFC-0016 HRV-24c (688->717, placeholder): the wrap scan's local intervals are flow-sensitive (widening, narrowing, branch refinement); closures and nested-routine calls are traced through the heap; a by-value call argument keeps its interval. Promotion counts change; no key bytes change.
+    check symexWalkerVersion == "717"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

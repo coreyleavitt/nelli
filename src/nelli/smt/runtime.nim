@@ -10740,6 +10740,12 @@ proc runSymexImpl(prog: SymexProgram,
   # RFC-0016 HRV-24b: a non-int param is an input the trace may stop at.
   for p in prog.params:
     if p.ty.kind != itInt: banPol.roots.incl p.name
+  # RFC-0016 HRV-24c: what a walked call can write in its caller.
+  if wrapScan:
+    for key, sig in prog.procs:
+      var shape = CallShape(captures: sig.captures)
+      for fp in sig.params: shape.varFormals.add fp.isVar
+      banPol.callShapes[key] = shape
   if wrapScan:
     # Narrowest int window among the params: a result must fit the tightest
     # type in play to be provably wrap-free for all of them.

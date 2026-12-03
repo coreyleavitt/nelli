@@ -280,8 +280,24 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
 
 const BitTwiddlingOps* = {bShl, bShr, bAnd, bOr, bXor}
 
+type
+  ClosureFacts = object
+    ## RFC-0016 HRV-24b, HRV-24c. What an expression's closures do that no
+    ## statement of the body names: a lambda (`seen`) and its captures, a
+    ## closure call or a higher-order call, and the names a closure call
+    ## passes to a `var` formal (it writes them).
+    seen: bool
+    captures: HashSet[string]
+      ## Every captured name: the closure's env holds its value.
+    mutCaptures: HashSet[string]
+      ## The captures held by reference (`lambdaMutCaptures`): whoever calls
+      ## the closure, wherever, may write them.
+    written: HashSet[string]
+      ## Names a closure call's `var` formals write (every argument's names
+      ## when the call does not say which formals are `var`).
+
 proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
-                        closure: var bool) =
+                        closure: var ClosureFacts) =
   if e == nil: return
   case e.kind
   of iekVar:
@@ -352,13 +368,25 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
   of iekBorrowOp:   ## Phase 15 G5: recurse into both borrow operands.
     collectVarRefsImpl(e.borrowLhs, into, closure); collectVarRefsImpl(e.borrowRhs, into, closure)
   of iekClosureCall:   ## Phase 15 C1: the call args reference enclosing vars.
-    closure = true
-    for a in e.ccArgs: collectVarRefsImpl(a, into, closure)
+    closure.seen = true
+    for i, a in e.ccArgs:
+      var sub: HashSet[string]
+      collectVarRefsImpl(a, sub, closure)
+      # RFC-0016 HRV-24c: a `var` formal's exit value is written to the
+      # actual after the call (`ccVarTys`); a by-value one is not.
+      if e.ccVarTys.len != e.ccArgs.len or e.ccVarTys[i] != nil:
+        closure.written.incl sub
+      into.incl sub
   of iekLambda:        ## Phase 15 C1: the lambda body is a SEPARATE scope (its
                        ## own params + locals) and is walker-stubbed in C1; its
                        ## free-var references belong to the closure env, not the
                        ## enclosing bit-twiddle def-use chain. No vars surfaced.
-    closure = true
+                       ## RFC-0016 HRV-24c: its captures are reported apart.
+    closure.seen = true
+    for c in e.lambdaCaptures: closure.captures.incl c
+    for c in e.lambdaMutCaptures:
+      closure.captures.incl c
+      closure.mutCaptures.incl c
   of iekSeqLit:        ## Phase 15 C4: the literal elements reference vars.
     for c in e.seqLitElems: collectVarRefsImpl(c, into, closure)
   of iekTupleLit:      ## RFC-chapulin-hardening P1: the literal elements
@@ -384,8 +412,10 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
   of iekHofCall:       ## Phase 15 C4: the receiver seq + fold init reference
                        ## vars; the closure body is a separate scope (like
                        ## iekLambda) and surfaces no enclosing def-use vars.
-    closure = true
+    closure.seen = true
     collectVarRefsImpl(e.hofSeq, into, closure)
+    # RFC-0016 HRV-24c: the lambda surfaces no variable, only its captures.
+    if e.hofClosure != nil: collectVarRefsImpl(e.hofClosure, into, closure)
     if e.hofInit != nil: collectVarRefsImpl(e.hofInit, into, closure)
   of iekNil:           ## Phase 15 R5: a nil literal references no variables.
     discard
@@ -401,16 +431,25 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
 proc collectVarRefs*(e: IRExpr, into: var HashSet[string]) =
   ## RFC-0005 S8be: exported (the walker's `freshCallRet`).
   ## RFC-0005 S8bl: and for the parser's `writesName`.
-  var closure = false
+  var closure: ClosureFacts
   collectVarRefsImpl(e, into, closure)
 
-proc collectVarRefs(e: IRExpr, into: var HashSet[string]; closure: var bool) =
-  ## RFC-0016 HRV-24b. And whether `e` holds a lambda, a closure call or a
-  ## higher-order call: code that reads and writes the variables it captures,
-  ## which no def-use over this body sees.
+proc collectVarRefs(e: IRExpr, into: var HashSet[string];
+                    closure: var ClosureFacts) =
+  ## RFC-0016 HRV-24b, HRV-24c. And what `e`'s lambdas, closure calls and
+  ## higher-order calls do: code that reads and writes the variables it
+  ## captures, which no statement of this body names (`ClosureFacts`).
   collectVarRefsImpl(e, into, closure)
 
 type
+  CallShape* = object
+    ## RFC-0016 HRV-24c. What a walked call can write in its caller: the
+    ## actuals of its `var` formals (written back after the call) and, for a
+    ## routine declared inside another, its captures (`ProcSig.captures`,
+    ## copied out on every exit). A by-value actual it cannot write.
+    varFormals*: seq[bool]
+    captures*: seq[string]
+
   BanPolicy* = object
     ## Issue #161 slice 3. What the pre-lowering scan is looking for.
     intVars*: HashSet[string]
@@ -436,6 +475,10 @@ type
     untraceable*: bool
       ## RFC-0016 HRV-24b. The body holds code the def-use cannot see into
       ## (`DefUse.untraceable`): every unprovable node bans every int param.
+    callShapes*: Table[string, CallShape]
+      ## RFC-0016 HRV-24c. Per walked callee key (`IRProgram.procs`), what a
+      ## call to it writes (`CallShape`). A callee not here writes every name
+      ## its arguments read, and a nested one keeps the body untraceable.
 
 proc wrapProvable(e: IRExpr, pol: BanPolicy): bool =
   ## Issue #161 slice 3. Under UNCHECKED arithmetic semantics (`acOverflow`
@@ -486,9 +529,17 @@ type
       ## an element store): `defs` is not every value such a name holds.
     untraceable: bool
       ## The body holds code that reads and writes variables no statement
-      ## here names: a lambda, a closure call, a higher-order call, a call to
-      ## a nested routine (its captures), a declined statement or an unsafe
-      ## cast.
+      ## here names: a declined statement, an unsafe cast, or a call to a
+      ## nested routine whose captures are not known (HRV-24c: a lambda, a
+      ## closure call, a higher-order call and a nested routine with a
+      ## `CallShape` are traced through the heap instead).
+    shapes: Table[string, CallShape]
+      ## RFC-0016 HRV-24c. `BanPolicy.callShapes`.
+    captured: HashSet[string]
+      ## RFC-0016 HRV-24c. Names a lambda captures: its env holds them, so
+      ## they flow into the heap.
+    letTys: Table[string, IRType]
+      ## RFC-0016 HRV-24c. Each `let`'s declared type (`flowIntervals`).
 
 proc addProv(prov: var Table[string, HashSet[string]], name: string,
              refs: HashSet[string]) =
@@ -497,9 +548,22 @@ proc addProv(prov: var Table[string, HashSet[string]], name: string,
   for r in refs: prov[name].incl r
 
 proc refsOf(du: var DefUse; e: IRExpr): HashSet[string] =
-  var closure = false
+  ## RFC-0016 HRV-24c. An expression holding a lambda, a closure call or a
+  ## higher-order call is traced through the heap: what it reads flows into
+  ## the heap (the closure may keep it, or a callee may), its value depends
+  ## on the heap, every capture flows into the heap (`buildDefUse`), and a
+  ## by-reference capture or a `var` actual of a closure call is written by
+  ## code no statement here names (`otherWrites`, tied to the heap). Before
+  ## (HRV-24b) the whole body was untraceable.
+  var closure: ClosureFacts
   collectVarRefs(e, result, closure)
-  if closure: du.untraceable = true
+  if closure.seen:
+    addProv(du.prov, HeapName, result)
+    du.captured.incl closure.captures
+    for v in closure.mutCaptures + closure.written:
+      addProv(du.prov, v, toHashSet([HeapName]))
+      du.otherWrites.incl v
+    result.incl HeapName
 
 proc tie(du: var DefUse; name: string; refs: HashSet[string]) =
   addProv(du.prov, name, refs)
@@ -534,6 +598,10 @@ proc defUse(s: IRStmt; du: var DefUse) =
   of isLet:
     du.tie(s.lname, du.refsOf(s.lvalue))
     du.declared.incl s.lname
+    if s.lname in du.letTys and du.letTys[s.lname] != s.lty:
+      du.letTys[s.lname] = nil   ## two declarations: no one type
+    else:
+      du.letTys[s.lname] = s.lty
     du.defs.mgetOrPut(s.lname, @[]).add s.lvalue
   of isAssign:
     du.tie(s.aname, du.refsOf(s.avalue))
@@ -547,16 +615,30 @@ proc defUse(s: IRStmt; du: var DefUse) =
     for h in s.tryHandlers: defUse(h.body, du)
     defUse(s.tryFinally, du)
   of isCall:
-    if s.callee.endsWith("#nested"): du.untraceable = true
     var r: HashSet[string]
-    for a in s.cargs: r.incl du.refsOf(a)
+    # RFC-0016 HRV-24c: the names the call may write. A walked callee with a
+    # `CallShape` writes its `var` actuals and its captures (they join the
+    # call's reads: the callee reads them too); any other writes every name
+    # its arguments read, as before.
+    var written: HashSet[string]
+    let shaped = not s.opaque and du.shapes.hasKey(s.callee) and
+                 du.shapes[s.callee].varFormals.len == s.cargs.len
+    if not shaped and s.callee.endsWith("#nested"): du.untraceable = true
+    for i, a in s.cargs:
+      let ar = du.refsOf(a)
+      r.incl ar
+      if not shaped or du.shapes[s.callee].varFormals[i]: written.incl ar
+    if shaped:
+      for c in du.shapes[s.callee].captures:
+        r.incl c
+        written.incl c
     if s.opaque and s.opaqueInert:
       discard   ## #163 slice 4: proven to touch no symbolic state
     else:
       for v in r:
         du.tie(v, r)
         du.tie(v, heap)
-        du.otherWrites.incl v
+      for v in written: du.otherWrites.incl v
       du.tie(HeapName, r)
       for h in s.opaqueHavoc:
         du.tie(h, r)
@@ -610,12 +692,17 @@ proc defUse(s: IRStmt; du: var DefUse) =
   of isBreak, isContinue, isTargetLabel, isUndefined:
     discard
 
-proc buildDefUse(s: IRStmt; params: HashSet[string]): DefUse =
+proc buildDefUse(s: IRStmt; params: HashSet[string];
+                 shapes: Table[string, CallShape]): DefUse =
   ## `defUse` over the body, then the names it writes but never binds (a
   ## global, a capture): a callee may write those too, so they read and feed
-  ## the heap.
+  ## the heap. RFC-0016 HRV-24c: and every name a lambda captures feeds the
+  ## heap (the closure's env holds it, whoever calls the closure reads it).
   result.prov[HeapName] = initHashSet[string]()
+  result.shapes = shapes
   defUse(s, result)
+  for c in result.captured:
+    result.prov[HeapName].incl c
   for n in result.assigned:
     if n notin result.declared and n notin params:
       result.prov[HeapName].incl result.prov.getOrDefault(n)
@@ -651,6 +738,313 @@ proc localIntervals(du: DefUse; pol: var BanPolicy) =
       if hull.isSome:
         pol.ranges[n] = hull.get
         changed = true
+
+# ---- RFC-0016 HRV-24c: flow-sensitive local intervals -----------------------
+#
+# `localIntervals` is flow-insensitive, so a local whose value reads itself
+# (`n = n + 1`, a loop counter) never gets an interval. `flowIntervals` is a
+# standard interval abstract interpreter over the body: an environment per
+# program point, a branch condition refines it (`x < e` on each branch), a
+# loop head is a fixpoint reached with widening (a bound still moving after
+# two rounds jumps to the end of the local's type) and then narrowed by two
+# descending rounds, and every value a `let` or an assignment gives a local
+# is joined into that local's summary. Arithmetic is checked: a value that
+# leaves int64 or the local's own type has no interval (natively it wrapped,
+# so it may be anything), and a local given one has no summary. A summary
+# over-approximates every value the local holds at any point, so the scan
+# reads it flow-insensitively, met with `localIntervals`' (both are sound).
+# Only a `flowCandidate` is tracked: a local this body binds, of a signed or
+# narrower-than-64-bit int type, that only a `let` or an assignment writes --
+# never one a closure captures, a call may write or whose address is taken
+# (those keep no interval: the full range of their type).
+
+const FlowVisitBudget = 200_000
+  ## Statement visits before `flowIntervals` gives up (a deep loop nest
+  ## re-runs its inner fixpoints per outer round); the old summaries stand.
+
+type
+  FlowEnv = object
+    live: bool                       ## false: no path reaches this point
+    iv: Table[string, Interval]      ## a tracked name absent: no bound known
+  FlowFrame = object
+    loop: bool                       ## an `isWhile` (else a labelled block)
+    label: string
+    exits: seq[FlowEnv]              ## the `break`s that leave it
+    conts: seq[FlowEnv]              ## a loop's `continue`s
+  Flow = object
+    tracked: HashSet[string]         ## names a condition may refine
+    cands: Table[string, Interval]   ## a candidate local -> its type window
+    fallback: RangeMap               ## the flow-insensitive summaries
+    frames: seq[FlowFrame]
+    record: bool                     ## a final pass: defs feed `summary`
+    summary: Table[string, Option[Interval]]
+    visits: int
+    failed: bool
+
+proc hull(a, b: Interval): Interval =
+  interval(min(a.lo, b.lo), max(a.hi, b.hi))
+
+proc joinEnv(a, b: FlowEnv): FlowEnv =
+  if not a.live: return b
+  if not b.live: return a
+  result.live = true
+  for k, v in a.iv:
+    if b.iv.hasKey(k): result.iv[k] = hull(v, b.iv[k])
+
+proc widenEnv(f: Flow; old, nxt: FlowEnv): FlowEnv =
+  ## A bound that moved since `old` jumps to the end of its name's window.
+  if not old.live: return nxt
+  result = nxt
+  for k, v in nxt.iv:
+    if not old.iv.hasKey(k): continue
+    let w = f.cands.getOrDefault(k, interval(low(int64), high(int64)))
+    let o = old.iv[k]
+    result.iv[k] = interval((if v.lo < o.lo: w.lo else: o.lo),
+                            (if v.hi > o.hi: w.hi else: o.hi))
+
+proc meetEnv(a, b: FlowEnv): FlowEnv =
+  ## Both over-approximate the same states, so their meet does too.
+  if not a.live or not b.live:
+    return FlowEnv(live: false)
+  result = a
+  for k, v in b.iv:
+    if result.iv.hasKey(k):
+      let c = result.iv[k]
+      let m = interval(max(c.lo, v.lo), min(c.hi, v.hi))
+      if m.isEmpty: return FlowEnv(live: false)
+      result.iv[k] = m
+    else:
+      result.iv[k] = v
+
+proc forget(f: Flow; env: var FlowEnv; name: string) =
+  ## `name` may now hold anything its flow-insensitive summary allows.
+  if f.fallback.hasKey(name): env.iv[name] = f.fallback[name]
+  else: env.iv.del name
+
+proc bound(f: Flow; env: FlowEnv; x: IRExpr; op: IRBinop; y: IRExpr): FlowEnv =
+  ## Refine `x` by `x op y` holding.
+  result = env
+  if x == nil or x.kind != iekVar or x.vname notin f.tracked: return
+  let yi = tryEvalInterval(y, env.iv)
+  if yi.isNone: return
+  let w = f.cands.getOrDefault(x.vname, interval(low(int64), high(int64)))
+  var c = env.iv.getOrDefault(x.vname, w)
+  let y = yi.get
+  if op == bLt:
+    if y.hi == low(int64): return FlowEnv(live: false)
+    c.hi = min(c.hi, y.hi - 1)
+  elif op == bLe:
+    c.hi = min(c.hi, y.hi)
+  elif op == bGt:
+    if y.lo == high(int64): return FlowEnv(live: false)
+    c.lo = max(c.lo, y.lo + 1)
+  elif op == bGe:
+    c.lo = max(c.lo, y.lo)
+  elif op == bEq:
+    c = interval(max(c.lo, y.lo), min(c.hi, y.hi))
+  elif op == bNe and y.lo == y.hi:
+    if c.lo == y.lo and c.lo < high(int64): c.lo = c.lo + 1
+    elif c.hi == y.lo and c.hi > low(int64): c.hi = c.hi - 1
+  if c.isEmpty: return FlowEnv(live: false)
+  result.iv[x.vname] = c
+
+proc negated(op: IRBinop): IRBinop =
+  if op == bLt: bGe
+  elif op == bLe: bGt
+  elif op == bGt: bLe
+  elif op == bGe: bLt
+  elif op == bEq: bNe
+  else: bEq   ## bNe
+
+proc mirrored(op: IRBinop): IRBinop =
+  if op == bLt: bGt
+  elif op == bLe: bGe
+  elif op == bGt: bLt
+  elif op == bGe: bLe
+  else: op    ## bEq, bNe
+
+proc refine(f: Flow; env: FlowEnv; c: IRExpr; pos: bool): FlowEnv =
+  ## The states of `env` in which `c` is `pos`. Another shape refines nothing.
+  if not env.live or c == nil: return env
+  if c.kind == iekUnop and c.uop == uNot:
+    return f.refine(env, c.operand, not pos)
+  if c.kind != iekBinop: return env
+  if c.bop == bAnd:
+    if pos: return f.refine(f.refine(env, c.lhs, true), c.rhs, true)
+    return joinEnv(f.refine(env, c.lhs, false),
+                   f.refine(f.refine(env, c.lhs, true), c.rhs, false))
+  if c.bop == bOr:
+    if pos:
+      return joinEnv(f.refine(env, c.lhs, true),
+                     f.refine(f.refine(env, c.lhs, false), c.rhs, true))
+    return f.refine(f.refine(env, c.lhs, false), c.rhs, false)
+  if c.bop notin {bLt, bLe, bGt, bGe, bEq, bNe}: return env
+  let op = if pos: c.bop else: negated(c.bop)
+  result = f.bound(env, c.lhs, op, c.rhs)
+  result = f.bound(result, c.rhs, mirrored(op), c.lhs)
+
+proc define(f: var Flow; env: var FlowEnv; name: string; value: IRExpr) =
+  ## A `let` or an assignment gives the candidate `name` the value `value`.
+  if not env.live or name notin f.cands: return
+  var v = tryEvalInterval(value, env.iv)
+  if v.isSome:
+    let w = f.cands[name]
+    if v.get.lo < w.lo or v.get.hi > w.hi: v = none(Interval)  ## it wraps
+  if f.record:
+    if name notin f.summary: f.summary[name] = v
+    elif v.isNone or f.summary[name].isNone: f.summary[name] = none(Interval)
+    else: f.summary[name] = some(hull(f.summary[name].get, v.get))
+  if v.isSome:
+    env.iv[name] = v.get
+    if f.fallback.hasKey(name):
+      let o = f.fallback[name]
+      let m = interval(max(o.lo, v.get.lo), min(o.hi, v.get.hi))
+      if m.isEmpty: env = FlowEnv(live: false)
+      else: env.iv[name] = m
+  else:
+    f.forget(env, name)
+
+proc assignedIn(s: IRStmt; into: var HashSet[string]) =
+  ## Every name a `let` or an assignment under `s` writes.
+  if s == nil: return
+  if s.kind == isLet: into.incl s.lname
+  elif s.kind == isAssign: into.incl s.aname
+  elif s.kind == isBlock:
+    for c in s.stmts: assignedIn(c, into)
+  elif s.kind == isIf:
+    for br in s.branches: assignedIn(br.body, into)
+    assignedIn(s.elseBody, into)
+  elif s.kind == isWhile: assignedIn(s.wbody, into)
+  elif s.kind == isTry:
+    assignedIn(s.tryBody, into)
+    for h in s.tryHandlers: assignedIn(h.body, into)
+    assignedIn(s.tryFinally, into)
+
+proc flowStmt(f: var Flow; s: IRStmt; env: FlowEnv): FlowEnv
+
+proc flowLoopBody(f: var Flow; s: IRStmt; head: FlowEnv):
+    tuple[back: FlowEnv, exits: seq[FlowEnv]] =
+  f.frames.add FlowFrame(loop: true)
+  var back = f.flowStmt(s.wbody, f.refine(head, s.wcond, true))
+  let fr = f.frames.pop
+  for c in fr.conts: back = joinEnv(back, c)
+  (back, fr.exits)
+
+proc flowWhile(f: var Flow; s: IRStmt; entry: FlowEnv): FlowEnv =
+  ## The loop head's invariant: ascend from `entry` (widening from the third
+  ## round on), then two narrowing rounds. A round of the decreasing sequence
+  ## from a post-fixpoint stays above the least fixpoint, so the final head
+  ## over-approximates every state reaching it; only then do the body's defs
+  ## feed the summary.
+  let rec = f.record
+  f.record = false
+  var head = entry
+  var round = 0
+  while not f.failed:
+    var nxt = joinEnv(head, joinEnv(entry, f.flowLoopBody(s, head).back))
+    if round >= 2: nxt = f.widenEnv(head, nxt)
+    if nxt == head: break
+    head = nxt
+    inc round
+    if round > 40: f.failed = true
+  for _ in 0 ..< 2:
+    if f.failed: break
+    head = meetEnv(head, joinEnv(entry, f.flowLoopBody(s, head).back))
+  f.record = rec
+  let exits = f.flowLoopBody(s, head).exits
+  result = f.refine(head, s.wcond, false)
+  for e in exits: result = joinEnv(result, e)
+
+proc flowStmt(f: var Flow; s: IRStmt; env: FlowEnv): FlowEnv =
+  result = env
+  if s == nil or not env.live or f.failed: return
+  inc f.visits
+  if f.visits > FlowVisitBudget:
+    f.failed = true
+    return
+  case s.kind
+  of isBlock:
+    if s.blkLabel.len > 0: f.frames.add FlowFrame(label: s.blkLabel)
+    for c in s.stmts: result = f.flowStmt(c, result)
+    if s.blkLabel.len > 0:
+      for e in f.frames.pop.exits: result = joinEnv(result, e)
+  of isIf:
+    var cur = env
+    var outs = FlowEnv(live: false)
+    for br in s.branches:
+      outs = joinEnv(outs, f.flowStmt(br.body, f.refine(cur, br.cond, true)))
+      cur = f.refine(cur, br.cond, false)
+    result = joinEnv(outs, f.flowStmt(s.elseBody, cur))
+  of isLet:
+    f.define(result, s.lname, s.lvalue)
+  of isAssign:
+    f.define(result, s.aname, s.avalue)
+  of isWhile:
+    result = f.flowWhile(s, env)
+  of isTry:
+    # A raise may leave the body anywhere, so a handler or the `finally`
+    # starts from any state the body passes through: every name the
+    # statement writes forgets its bound, and each part starts from that.
+    var ws: HashSet[string]
+    assignedIn(s, ws)
+    var k = env
+    for n in ws: f.forget(k, n)
+    discard f.flowStmt(s.tryBody, k)
+    for h in s.tryHandlers: discard f.flowStmt(h.body, k)
+    result = f.flowStmt(s.tryFinally, k)
+  of isBreak:
+    var i = f.frames.len - 1
+    while i >= 0 and (if s.brkLabel.len == 0: not f.frames[i].loop
+                      else: f.frames[i].label != s.brkLabel):
+      dec i
+    if i < 0: f.failed = true
+    else: f.frames[i].exits.add env
+    result = FlowEnv(live: false)
+  of isContinue:
+    var i = f.frames.len - 1
+    while i >= 0 and not f.frames[i].loop: dec i
+    if i < 0: f.failed = true
+    else: f.frames[i].conts.add env
+    result = FlowEnv(live: false)
+  of isReturn, isRaise:
+    result = FlowEnv(live: false)
+  of isAssert, isAssume, isCall, isIndex, isIndexAssign, isSeqPop, isTabKeys,
+     isSetLen, isVariantField, isVariantReassign, isVariantReassignSymbolic,
+     isVariantConstructSym, isDeref, isNew, isDerefWrite, isTargetLabel,
+     isUnsupported, isUnsafeCast, isUndefined:
+    discard   ## writes no tracked name (`flowCandidate`)
+
+proc flowCandidate(du: DefUse; pol: BanPolicy; n: string): bool =
+  n in du.declared and n notin du.otherWrites and n notin du.captured and
+    n notin pol.intVars and n notin pol.roots and
+    du.letTys.getOrDefault(n) != nil and du.letTys[n].kind == itInt and
+    (du.letTys[n].signed or du.letTys[n].width < 64)
+
+proc flowIntervals(s: IRStmt; du: DefUse; pol: var BanPolicy) =
+  ## RFC-0016 HRV-24c. See the section head. Runs after `localIntervals`,
+  ## whose summaries are the fallback and are met with these.
+  var f = Flow(record: true, fallback: pol.ranges)
+  for n in du.declared:
+    if flowCandidate(du, pol, n):
+      let t = du.letTys[n]
+      f.cands[n] = bvWindow(t.width, t.signed)
+      f.tracked.incl n
+  for n in pol.intVars:
+    if n in pol.ranges and n notin du.assigned and n notin du.otherWrites:
+      f.tracked.incl n
+  if f.cands.len == 0: return
+  var entry = FlowEnv(live: true, iv: pol.ranges)
+  for n in f.cands.keys: entry.iv.del n   ## not yet defined
+  discard f.flowStmt(s, entry)
+  if f.failed: return
+  for n, v in f.summary:
+    if v.isNone: continue
+    if pol.ranges.hasKey(n):
+      let o = pol.ranges[n]
+      let m = interval(max(o.lo, v.get.lo), min(o.hi, v.get.hi))
+      if not m.isEmpty: pol.ranges[n] = m
+    else:
+      pol.ranges[n] = v.get
 
 proc banUnprovable(e: IRExpr, pol: BanPolicy, banned: var HashSet[string]) =
   ## RFC-0016 HRV-24. `e` is arithmetic the interval proof cannot bound under
@@ -867,10 +1261,12 @@ proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
   ## The public entry: the per-node policy's provenance is built here, once.
   var pol = pol
   if pol.wrapScan and pol.perNode:
-    let du = buildDefUse(s, pol.intVars + pol.roots)
+    let du = buildDefUse(s, pol.intVars + pol.roots, pol.callShapes)
     pol.prov = du.prov
     pol.untraceable = du.untraceable
-    if not du.untraceable: localIntervals(du, pol)
+    if not du.untraceable:
+      localIntervals(du, pol)
+      flowIntervals(s, du, pol)   ## RFC-0016 HRV-24c
   collectBanImpl(s, pol)
 
 proc collectBan*(s: IRStmt,

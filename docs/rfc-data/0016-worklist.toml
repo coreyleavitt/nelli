@@ -4153,13 +4153,26 @@ moves = "local, parse, seq-length and bounded string-length intervals in the wra
 id = "HRV-24c"
 table = "5.9"
 title = "Interval promotion kept declined by name after HRV-24b: a body with a lambda, closure or higher-order call, a nested-routine call, a declined statement or an unsafe cast keeps the whole-program ban (the def-use cannot see what captured code writes); a loop-carried local (`n = n + 1`) has no interval (no widening); a local passed to a call or address-taken has none; `q.len + a` over a seq (no element-size bound)"
+state = "closed"
+note = "closed at walker 717 (placeholder). Probed at base 2b172188 (walker 688) and head, `-d:danger`, c (`r.abstractions` counts promoted params). (b) `flowIntervals` (`abstraction.nim`): a flow-sensitive interval abstract interpreter over the body (branch conditions refine, a loop head is reached by widening from the third round to the local's type window and narrowed by two descending rounds, `break`/`continue` and labelled blocks join where they land, a `try` forgets what it writes), each value checked against int64 and the local's own type (a value that leaves it wrapped natively: no interval); the summaries are met with `localIntervals`'. `n = s.len; n = n + 1; a - n` 0 -> 1; `while i < 3: i = i + 1` then `a + i` 0 -> 1; `while true: i = i + 2; if i >= 4: break` 0 -> 1. Stays 0 (sound): `n = n * 3` (3 * (2^62 - 1) leaves int64), an unguarded doubling loop. (c) A walked call writes only its `var` actuals and its captures (`CallShape` from `IRProgram.procs`, `BanPolicy.callShapes`); an opaque or unshaped call writes every argument name as before: `useN(n)` by value 0 -> 1; `setN(n)` (`var`) stays 0. `let p = addr n; p[] = v` is already an assignment in the IR (the hull holds, 1 at base and head); `setP(addr n)` stays 0 (the read-back has no interval). (a) A lambda, closure call or higher-order call is traced through the heap pseudo-variable: what the expression reads feeds the heap, its value depends on the heap, every capture feeds the heap, a by-reference capture or a closure call's `var` actual is written by it; a nested routine with a `CallShape` joins its captures to the call's reads and writes. `closureOther` 0 -> 1, `nestedOther` 0 -> 1, HRV-24b's `fieldClosure` 0 -> 1; `closureWrites`, `nestedWrites` (a capture written to -1000) and `closureReads` (a lambda capturing the param, its product) stay 0. A declined statement, an unsafe cast and an unshaped nested call keep the untraceable whole-program ban (HRV-24d). (d) measured: `q.len + a` stays 0; no sound element-size bound (HRV-24d). Each promotion has an exact `sxUnsat` twin. No key bytes change."
+home = "W5"
+source = "HRV-24b"
+evidence = "`tests/tsymex_0016_hrv24c_interval.nim` (selfAdd, loopCount, loopBreak, byValue, addrLocal, closureOther, fieldClosure, nestedOther, each with an `sxUnsat` twin; declining twins selfMul, loopWrap, byVar, closureWrites, closureReads, nestedWrites; kept addrCall, seqLenPlus); `tests/tsymex_0016_hrv24b_interval.nim`'s `fieldClosure` now promotes."
+cells = []
+pins = ["tsymex_0016_hrv24c_interval", "tsymex_0016_hrv24b_interval"]
+moves = "flow-sensitive local intervals with widening and narrowing in the wrap scan; closures and nested routines traced through the heap; a by-value call argument keeps its interval"
+
+[[row]]
+id = "HRV-24d"
+table = "5.9"
+title = "Interval promotion kept declined by name after HRV-24c: a body with a declined statement, an unsafe cast or a call to a nested routine with no `CallShape` keeps the whole-program ban; a local whose address escapes to a call has no interval; `q.len + a` over a seq has only the type's window"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-24b"
-evidence = "`tests/tsymex_0016_hrv24b_interval.nim`: `fieldClosure` (0 promoted beside a lambda), `localLoop` (`n = n * 3`), `seqLenPlus`. Each is a sound answer (the bit-vector); the cost is precision on checks-off builds only. A capture-aware trace (the lambda's `lambdaMutCaptures`, a nested routine's captures carried into the IR) and a widening fixpoint would lift the first two."
+source = "HRV-24c"
+evidence = "`tests/tsymex_0016_hrv24c_interval.nim`: `addrCall` (`setP(addr n)`: the cell's read-back carries no interval, 0 promoted) and `seqLenPlus` (0). A seq's length bound would have to rest on the allocation size, which under `-d:danger` the runtime computes without overflow checks, so no bound below `high(int)` is sound by construction; an escaped address needs a points-to summary of the callee (`ptrFormalStaysLocal`) to keep the hull. A declined statement or unsafe cast can write any location; the walk declines on paths through them."
 cells = []
-pins = ["tsymex_0016_hrv24b_interval"]
+pins = ["tsymex_0016_hrv24c_interval"]
 
 [[row]]
 id = "HRV-98"

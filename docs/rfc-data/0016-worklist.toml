@@ -4289,13 +4289,26 @@ moves = "flow-sensitive local intervals with widening and narrowing in the wrap 
 id = "HRV-24d"
 table = "5.9"
 title = "Interval promotion kept declined by name after HRV-24c: a body with a declined statement, an unsafe cast or a call to a nested routine with no `CallShape` keeps the whole-program ban; a local whose address escapes to a call has no interval; `q.len + a` over a seq has only the type's window"
+state = "closed"
+note = "closed at walker 728 (placeholder; base af180fed). Probed at base af180fed (walker 699) and head, `-d:danger`, c (`r.abstractions` counts promoted params). (1) A local whose address reaches a walked routine: `summarizePtrFormals` (`abstraction.nim`) gives each by-value formal of each walked callee a `PtrStores` summary, known when the callee body only dereferences the formal, stores through it (each value bounded over the callee's untouched int formals' type windows) and hands it bare to another summarized formal; `settleCells` keeps the local's interval when its address cell is only dereferenced, stored through and handed bare to summarized formals (a cell copied, stored, compared, returned, captured, rebound or handed to an opaque formal puts the local in `otherWrites` as before); the hull of its own values and the callee's stores is its interval, and an address-taken local is never a flow candidate. `setP(addr n)` then `a - n` 0 -> 1 (`addrCall`, HRV-24c's pin moved to 1), a conditional store 0 -> 1, a callee handing the pointer on 0 -> 1; a callee returning the pointer (`addrEscape`) and one that may store `high(int)` (`addrWide`) stay 0. (2) A declined statement and an unsafe cast no longer make the body untraceable: the walk halts the path at one or carries it on tainted (a taint demotes every later hit and keeps the run from `sxUnsat`), so only paths that never execute it decide a verdict. `r.s[^1] += 2` on a dead and on a live path 0 -> 1; `cast[ptr int](a)` on a dead and on a live path 0 -> 1. (3) An unregistered nested callee is the walk's missing-callee arm (taint or halt): no longer untraceable; a shape of another arity still names its captures. An opaque nested callee keeps the ban (HRV-24e). Each promotion has an `sxSat` replayed natively; the refuting twins are exactly `sxUnsat` except where the walk withholds the refutation by name at base too (`declLiveTwin` `feUnsupportedStmtKind`, `castDeadTwin` `heUnsafeCast`). No key bytes change."
+home = "W5"
+source = "HRV-24c"
+evidence = "`tests/tsymex_0016_hrv24d_interval.nim` (addrCall, addrCond, addrChain, declDead, declLive, castDead, castLive promote 1, with `sxUnsat` twins addrCallTwin, addrCondTwin, addrChainTwin, declDeadTwin; declining twins addrEscape, addrWide; named declines declLiveTwin, castDeadTwin, seqLenPlus); `tests/tsymex_0016_hrv24c_interval.nim`'s `addrCall` now promotes 1. Runs: local c green; eos `h24d-sib-c` (22 promotion-count suites, c), `h24d-fin-c` and `h24d-fin-cpp` (the new test, CR2, the universe, the audits and the promotion siblings at the final sha), mutation `h24d-mut1`."
+cells = []
+pins = ["tsymex_0016_hrv24d_interval", "tsymex_0016_hrv24c_interval"]
+moves = "pointer-formal store summaries for walked callees keep an address-taken local's interval; a declined statement, an unsafe cast and an unregistered nested callee no longer make the body untraceable"
+
+[[row]]
+id = "HRV-24e"
+table = "5.9"
+title = "Interval promotion kept declined by name after HRV-24d: `q.len + a` over a seq has only the type's window; a body calling an opaque nested routine keeps the whole-program ban; a local whose address reaches a callee that does more with the pointer than read and store through it has no interval"
 state = "open"
 note = ""
 home = "W5"
-source = "HRV-24c"
-evidence = "`tests/tsymex_0016_hrv24c_interval.nim`: `addrCall` (`setP(addr n)`: the cell's read-back carries no interval, 0 promoted) and `seqLenPlus` (0). A seq's length bound would have to rest on the allocation size, which under `-d:danger` the runtime computes without overflow checks, so no bound below `high(int)` is sound by construction; an escaped address needs a points-to summary of the callee (`ptrFormalStaysLocal`) to keep the hull. A declined statement or unsafe cast can write any location; the walk declines on paths through them."
+source = "HRV-24d"
+evidence = "`tests/tsymex_0016_hrv24d_interval.nim`, measured at walker 728 (placeholder) on c (local, and eos `h24d-fin-c`) and cpp (eos `h24d-fin-cpp`): `seqLenPlus` (`q.len + a`, a: [0, 100]) promotes 0 with an `sxSat` replayed natively. HRV-24c's premise for it (the allocation size wraps under `-d:danger`, so any length is reachable) does not hold as measured: a native probe (eos `h24d-seqp2-c`, c, `-d:danger --opt:none`) aborts in `newSeq[int](3 * 2^61 + 1)`, whose payload size would wrap to 16, before it returns (rc=1, no output past the first line; the earlier `newSeq[int](high(int))` probe, eos `h24d-seqp-c` and `h24d-seqp-cpp`, aborted likewise on c and cpp). A bound `len <= high(int) div sizeof(T)` may therefore be sound, but it needs every way a seq gets its length audited on both backends (`newSeq`, `newSeqUninit`, `setLen`, `add` growth, `newSeqOfCap`, a `cast`), and a zero-size element type (`sizeof` of an empty object is 1 here). An opaque nested routine keeps the whole-program ban (`defUse`'s `#nested` arm: its effect summary is all the walk knows); not constructed: a nested routine marked `{.symexOpaque.}` is not that arm (it promoted 1 with a native `sxSat`). A local whose address reaches a callee that does more with the pointer than read and store through it (returns, stores, compares or captures it, or hands it to an opaque or `var` formal) has no interval (`addrEscape`, 0); a points-to summary that follows the pointer out of the callee would lift it."
 cells = []
-pins = ["tsymex_0016_hrv24c_interval"]
+pins = ["tsymex_0016_hrv24d_interval"]
 
 [[row]]
 id = "HRV-98"

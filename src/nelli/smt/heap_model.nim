@@ -4964,8 +4964,13 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
         " (seUnsupportedSetCharInterop)")
       let sizeSym = mkIntVar(baseName & ".len")
       pcOut.add (sizeSym == mkInt(0))
-      let memAst = toAnyAst(
-        mkArrayVar[Z3BitVec[64], Z3Bool](baseName & ".members"))
+      # RFC-0016 HRV-81h: a free seq-element set still declines, but its
+      # placeholder takes the sort its zero has (`setMembersEmptyOrVar`), so
+      # a merge with that zero (an untouched call result) is well sorted.
+      let memAst =
+        if isSeqSetElemTy(ty.setElemTy):
+          setMembersEmptyOrVar(ty.setElemTy, baseName & ".members")
+        else: toAnyAst(mkArrayVar[Z3BitVec[64], Z3Bool](baseName & ".members"))
       SymVal(kind: svSet, setMembersRaw: memAst,
              setSize: sizeSym, setElemTy: ty.setElemTy)
 

@@ -113,6 +113,20 @@ proc sqt(x: int) =
   s.incl((1, @[x]))
   if s.len == 1: symexTarget("hit")
 
+# an untouched call result with a seq-element set field: its free retSym
+# allocates a free seq-element set, which declines (it was a sort-mismatch
+# `weInternalWalkerFault` once the zero took the sequence sort)
+type
+  SqvK = enum sqA, sqB
+  SQV = object
+    case k: SqvK
+    of sqB: b: int
+    else: a: HashSet[seq[int]]
+proc mkSqv(x: int): SQV = discard x
+proc sqv(x: int) =
+  let r = mkSqv(x)
+  if r.k == sqA and r.a.len == 0 and x > 0: symexTarget("hit")
+
 # ---- (4) set `==` of a float element -----------------------------------
 proc fq1(x: float) =
   var a, b: HashSet[float]
@@ -236,3 +250,5 @@ suite "HRV-81h: seq-element sets, float-set ==, toHashSet":
     check pinFind(ta1d, tLabel("hit"), wide).status == sxUnsat
     # at the default budget the loop is honestly cut (not a wrong verdict)
     pinDecline(ta1, declKey, beBudgetExhausted, needle = "maxLoopUnwind")
+  test "an untouched call result with a seq-element set field declines by name (no walker fault)":
+    pinDecline(sqv, declKey, seUnsupportedSetCharInterop)

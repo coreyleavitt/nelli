@@ -319,8 +319,16 @@ proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst =
   ## RFC-0016 HRV-81e. A record set's member array, `(Array (_ BitVec W)
   ## Bool)` with `W = setKeyWidth`: a free one named `name`, or (`name`
   ## empty) the constant `false` one.
+  ## RFC-0016 HRV-81h: a seq element's (`isSeqSetElemTy`) key sort is
+  ## `(Seq (_ BitVec 64))`, or `(Seq String)` for a string element
+  ## (`seqSetKey`).
   let ctx = requireCurrentContext()
-  let ks = ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(setKeyWidth(elemTy)))
+  let ks =
+    if isSeqSetElemTy(elemTy):
+      ctx.checkErr Z3_mk_seq_sort(ctx.raw,
+        if elemTy.seqElemTy.kind == itString: ctx.checkErr Z3_mk_string_sort(ctx.raw)
+        else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(64)))
+    else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(setKeyWidth(elemTy)))
   if name.len == 0:
     return wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw, ks,
                                 mkBool(false).raw))
@@ -4956,8 +4964,13 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
         " (seUnsupportedSetCharInterop)")
       let sizeSym = mkIntVar(baseName & ".len")
       pcOut.add (sizeSym == mkInt(0))
-      let memAst = toAnyAst(
-        mkArrayVar[Z3BitVec[64], Z3Bool](baseName & ".members"))
+      # RFC-0016 HRV-81h: a free seq-element set still declines, but its
+      # placeholder takes the sort its zero has (`setMembersEmptyOrVar`), so
+      # a merge with that zero (an untouched call result) is well sorted.
+      let memAst =
+        if isSeqSetElemTy(ty.setElemTy):
+          setMembersEmptyOrVar(ty.setElemTy, baseName & ".members")
+        else: toAnyAst(mkArrayVar[Z3BitVec[64], Z3Bool](baseName & ".members"))
       SymVal(kind: svSet, setMembersRaw: memAst,
              setSize: sizeSym, setElemTy: ty.setElemTy)
 
@@ -5494,8 +5507,8 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
       let members =
         if t.setElemTy.kind == itString:
           toAnyAst(mkConstArray[Z3String, Z3Bool](mkBool(false)))
-        elif isSetAggKind(t.setElemTy):   # RFC-0016 HRV-81e
-          setMembersEmptyOrVar(t.setElemTy, "")
+        elif isSetAggKind(t.setElemTy) or isSeqSetElemTy(t.setElemTy):
+          setMembersEmptyOrVar(t.setElemTy, "")   # RFC-0016 HRV-81e, HRV-81h
         else:
           toAnyAst(mkConstArray[Z3BitVec[64], Z3Bool](mkBool(false)))
       return SymVal(kind: svSet, setMembersRaw: members,
@@ -5633,7 +5646,7 @@ func containerZeroBacked(t: IRType): bool =
   ## `HashSet[int]`, 64-bit).
   case t.kind
   of itTable: isBackedTableTy(t.tabKeyTy, t.tabValTy)   # RFC-0005 S8z
-  of itSet:   isBackedSetElemTy(t.setElemTy)            # RFC-0005 S8z
+  of itSet:   isBuiltSetElemTy(t.setElemTy)    # RFC-0005 S8z, RFC-0016 HRV-81h
   else: false
 
 func discHoldsZero(t: IRType): bool =

@@ -188,10 +188,7 @@ proc u6(x: int) =
   var s: HashSet[(DU, int)]
   s.incl((DU(1), 2)); s.incl((DU(x), 2))
   if s.len == 1: symexTarget("hit")
-proc sq(x: int) =
-  var s: HashSet[seq[int]]
-  s.incl @[x]
-  if s.len == 1: symexTarget("hit")
+# `sq` (a seq element) is exact since HRV-81h: tsymex_0016_hrv81h_seqset `sq1`.
 proc sq2(x: int) =
   var s: HashSet[(int, seq[int])]
   s.incl((1, @[x]))
@@ -240,6 +237,5 @@ suite "HRV-81f: HashSet of a distinct or nested record":
     pinDecline(u6, declKey, seUnsupportedSetCharInterop)
   # a borrow from an enum or a distinct base is backed by HRV-81g (its suite)
   test "declined by name: a seq or a ref element (HRV-81h)":
-    pinDecline(sq, declKey, seUnsupportedSetCharInterop)
     pinDecline(sq2, declKey, seUnsupportedSetCharInterop)
     pinDecline(rf, declKey, seUnsupportedSetCharInterop)

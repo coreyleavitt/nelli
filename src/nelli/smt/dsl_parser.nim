@@ -15778,6 +15778,8 @@ proc parseToHashSet(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   ## iteration over the result stays declined (`iterationOrder`). The
   ## element type is the key array's, so it is backed (or declined) exactly
   ## as a `var s: HashSet[T]` is. `nil` for any other call.
+  ## RFC-0016 HRV-81h: an array of any size and a string (its chars) too;
+  ## past 64 elements the fold is a loop, as a seq's is.
   if calleeSym.kind != nnkSym or calleeSym.strVal != "toHashSet" or
      n.len != 2 or not isStdlibDecl(calleeSym):
     return nil
@@ -15809,25 +15811,41 @@ proc parseToHashSet(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                                siteLoc(n), lo = acls.ty.lo)
       preamble.add inclOf(kv)
     return mkVar(res)
-  if acls.ty.kind == itSeq and acls.ty.seqElemTy == ety:
+  # RFC-0016 HRV-81h: a longer array, a seq and a string are one loop over
+  # `0 ..< len`, `incl` of the element read at `lo + i` (a string's `items`
+  # yields its chars, so its set is a `HashSet[char]`).
+  let isArr = acls.ty.kind == itArray and acls.ty.elemTy == ety
+  let isSeq = acls.ty.kind == itSeq and acls.ty.seqElemTy == ety
+  let isStr = acls.ty.kind == itString and ety.kind == itInt and ety.isChar
+  if isArr or isSeq or isStr:
     preamble.add mkLet(res, setTy, zeroValueForType(setTy))
     let src = freshSynth(ctx, "hssrc")
     preamble.add mkLet(src, acls.ty, parseExpr(lit, preamble, ctx))
     let ln = freshSynth(ctx, "hskn")
-    preamble.add mkLet(ln, tInt(), mkSeqLen(mkVar(src)))
+    preamble.add mkLet(ln, tInt(),
+      if isArr: mkIntLit(acls.ty.size)
+      elif isStr: mkStrOp(iekStrLen, "len", @[mkVar(src)])
+      else: mkSeqLen(mkVar(src)))
     let iv = freshSynth(ctx, "hsiv")
     preamble.add mkLet(iv, tInt(), mkIntLit(0))
     var body: seq[IRStmt]
     let kv = freshSynth(ctx, "hsk")
-    ctx.seqIndexRets.incl kv
-    body.add mkIndexStmt(kv, mkVar(src), mkVar(iv), ety, siteLoc(n))
+    if isStr:
+      body.add mkLet(kv, ety, mkStrOp(iekStrAt, "[]", @[mkVar(src), mkVar(iv)]))
+    elif isArr:
+      body.add mkIndexStmt(kv, mkVar(src),
+        mkBinop(bAdd, mkIntLit(acls.ty.lo), mkVar(iv)), ety, siteLoc(n),
+        lo = acls.ty.lo)
+    else:
+      ctx.seqIndexRets.incl kv
+      body.add mkIndexStmt(kv, mkVar(src), mkVar(iv), ety, siteLoc(n))
     body.add inclOf(kv)
     body.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
     preamble.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(ln)), mkBlock(body))
     return mkVar(res)
   preamble.add ctx.declineAtSite(feUnsupportedOp,
-    siteMsg(n, "`toHashSet` of other than an array (at most 64 elements) " &
-            "or a seq is not modelled -- path degraded to sxUnknown"),
+    siteMsg(n, "`toHashSet` of other than an array, a seq or a string " &
+            "is not modelled -- path degraded to sxUnknown"),
     "toHashSet: argument shape")
   zeroValueForType(setTy)
 

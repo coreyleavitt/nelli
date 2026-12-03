@@ -145,6 +145,10 @@ proc sq(x: int) =
   var s: HashSet[seq[int]]
   s.incl @[x]
   if s.len == 1: symexTarget("hit")
+proc sqd(x: int) =
+  var s: HashSet[seq[int]]
+  s.incl @[x]
+  if s.len == 2: symexTarget("hit")
 
 
 # more NaN / signed zero
@@ -263,8 +267,8 @@ suite "HRV-81e: HashSet of a tuple or object":
       # verdict of the call above was the stdlib's
       proc `==`(a, b: (int8, int16)): bool = a[0] == b[0]
       pinDecline(sc1, declKey, seUnsupportedSetCharInterop)
-  test "declined by name: a seq element (HRV-81h); distinct and nested are backed by HRV-81f":
-    pinDecline(sq, declKey, seUnsupportedSetCharInterop)
+  test "a seq element is backed since HRV-81h; distinct and nested since HRV-81f":
+    sat(sq); unsat(sqd)
   test "toHashSet and `==` are exact since HRV-81g; iteration stays declined":
     sat(t1); unsat(t1d); sat(si1)
     sat(q1); sat(sq1)

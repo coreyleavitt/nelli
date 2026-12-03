@@ -867,12 +867,17 @@ proc setRecordKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
     noteSetAggKey(acc)
   some(acc)
 
+proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst]
+  ## RFC-0016 HRV-81h fwd-decl (defined beside `seqEqMasked`).
+
 proc setElemTerm*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## RFC-0016 PRC-12. The term a backed `HashSet` holds element `v` at: a
   ## key term as a table's (`tabKeyTerm`: the string itself, or the 64-bit
   ## cell, recorded among the run's key terms).
   ## RFC-0016 HRV-81e: a record element's concatenated leaves
   ## (`setRecordKey`).
+  ## RFC-0016 HRV-81h: a seq element's canonical array (`seqSetKey`).
+  if isSeqSetElemTy(elemTy): return seqSetKey(v, elemTy)
   if not isBackedSetElemTy(elemTy): return none(Z3AnyAst)
   if isSetAggKind(elemTy): return setRecordKey(v, elemTy)
   tabKeyTerm(v, elemTy)
@@ -3985,6 +3990,67 @@ proc seqEqMasked*(a, b: SymVal): Option[Z3Bool] =
   some((a.seqLen == b.seqLen) and # [placeholder-audited]
        wrap[Z3Bool](ctx, checkedEq(ctx, ma.raw, mb.raw)))
 
+proc seqKeyByLen[E](ctx: Z3Context; cells: seq[E]; len: Z3Int): Z3AnyAst =
+  ## RFC-0016 HRV-81h. `seqSetKey`'s term: the sequence of the first `len`
+  ## of `cells` (one `concat` of `unit`s per possible length, selected by
+  ## `len`; a length past `cells.len` is the whole), through nim-z3's owned
+  ## sequence API.
+  var units: seq[Z3Seq[E]]
+  for c in cells: units.add mkSeqUnit(ctx, c)
+  var key = (if units.len == 0: mkSeqEmpty[E](ctx) else: concat(units))
+  for n in countdown(units.len - 1, 0):
+    let p = (if n == 0: mkSeqEmpty[E](ctx) else: concat(units[0 ..< n]))
+    key = wrap[Z3Seq[E]](ctx, checkedIte(ctx, (len == mkInt(n)).raw,
+                                         p.raw, key.raw))
+  toAnyAst(key)
+
+proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
+  ## RFC-0016 HRV-81h. The term a `HashSet` of a seq (`isSeqSetElemTy`)
+  ## holds member `v` at: a Z3 sequence (`Seq (_ BitVec 64)`, or `Seq
+  ## String` for a string element) of its elements, each an integer
+  ## zero-extended to 64 bits or a `bool` as `0`/`1` (both injective). Nim's
+  ## `==` on two seqs is equal lengths and equal elements, and `hash` is
+  ## consistent with it, which is the sequence theory's equality, so two
+  ## keys are equal exactly when the seqs are `==`. Built for a length with
+  ## a structural bound of at most 64 (`seqLenUpperBound`): one `concat` of
+  ## `unit`s per possible length, selected by the length. A seq of no such
+  ## bound (an input's) has no key: `none`, and the caller declines.
+  ## Measured: a masked data ARRAY as the key (the `seqEqMasked` term) is
+  ## not decided as an array index by Z3: `@[1]` and `@[1, 1]` were one
+  ## member in a trusted `sxSat`.
+  if v.kind != svSeq or v.isUnsupportedFieldPlaceholder: return none(Z3AnyAst) # [placeholder-audited]
+  if v.seqElemTy == nil or v.seqElemTy.kind != elemTy.seqElemTy.kind:
+    return none(Z3AnyAst)
+  # the placeholder is declined above: the length and data are the seq's own
+  let ln = v.seqLen # [placeholder-audited]
+  let data = v.seqDataRaw # [placeholder-audited]
+  let ub = seqLenUpperBound(ln)
+  if ub.isNone or ub.get < 0 or ub.get > 64: return none(Z3AnyAst)
+  let ctx = ln.ctx
+  let isStr = elemTy.seqElemTy.kind == itString
+  let rngKind = Z3_get_sort_kind(ctx.raw, ctx.checkErr Z3_get_array_sort_range(
+    ctx.raw, sortOfRaw(ctx, data.raw)))
+  var bvCells: seq[Z3BitVec[64]]
+  var strCells: seq[Z3String]
+  for i in 0 ..< ub.get:
+    let x = wrap[Z3AnyAst](ctx, checkedSelect(ctx, data.raw, mkInt(i).raw))
+    if isStr:
+      if rngKind == Z3_BOOL_SORT or rngKind == Z3_BV_SORT: return none(Z3AnyAst)
+      strCells.add wrap[Z3String](ctx, x.raw)
+    elif rngKind == Z3_BOOL_SORT:
+      bvCells.add ite(wrap[Z3Bool](ctx, x.raw), mkBitVec[64](1'i64),
+                      mkBitVec[64](0'i64))
+    elif rngKind == Z3_BV_SORT:
+      let w = int(Z3_get_bv_sort_size(ctx.raw, sortOfRaw(ctx, x.raw)))
+      if w > 64: return none(Z3AnyAst)
+      bvCells.add(
+        if w == 64: wrap[Z3BitVec[64]](ctx, x.raw)
+        else: wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_mk_zero_ext(ctx.raw,
+                cuint(64 - w), x.raw)))
+    else: return none(Z3AnyAst)
+  some(if isStr: seqKeyByLen(ctx, strCells, ln)
+       else: seqKeyByLen(ctx, bvCells, ln))
+
 proc seqEqZ3*(a, b: SymVal): Option[Z3Bool] =
   ## RFC-0016 PRC-34. System's `==` on two seqs of a scalar element (the
   ## parser admits only an element type whose `==` is system's own): equal
@@ -4031,17 +4097,31 @@ proc setEqZ3*(a, b: SymVal): Option[Z3Bool] =
   ## type the model does not back: the caller keeps `eqBV`'s decline. A
   ## free set's unnamed members are the extractor's to place, so an `sxUnsat`
   ## is exact and a witness is replay-checked as any other.
+  ## RFC-0016 HRV-81h: a float element is backed. `sets.nim`'s `==` is
+  ## `s.counter == t.counter and s <= t`, and a NaN member is never found,
+  ## so a set holding a NaN is `==` to no set, itself included (measured, c
+  ## and cpp); `-0.0` and `0.0` are one member (one cell). An `incl` of a
+  ## NaN marks the canonical NaN cell (`floatKeyCell`), so the sets are
+  ## equal exactly when the sizes and arrays are and `s` does not mark it.
+  ## The cell is a key term (`noteSetKey`), so a free set's NaN member is
+  ## rendered. A float leaf of a record element still declines.
   if a.setElemTy == nil or b.setElemTy == nil or
-     a.setElemTy != b.setElemTy or not isBackedSetElemTy(a.setElemTy):
-    return none(Z3Bool)
-  if a.setElemTy.kind in {itFloat32, itFloat64}: return none(Z3Bool)
+     a.setElemTy != b.setElemTy or not isBuiltSetElemTy(a.setElemTy):
+    return none(Z3Bool)   # RFC-0016 HRV-81h: a seq element too
   if isSetAggKind(a.setElemTy):
     for l in setLeafTys(a.setElemTy):
       if l.kind in {itFloat32, itFloat64}: return none(Z3Bool)
   let ctx = a.setSize.ctx
-  some((a.setSize == b.setSize) and
-       wrap[Z3Bool](ctx, checkedEq(ctx, a.setMembersRaw.raw,
-                                   b.setMembersRaw.raw)))
+  let eq = (a.setSize == b.setSize) and
+           wrap[Z3Bool](ctx, checkedEq(ctx, a.setMembersRaw.raw,
+                                       b.setMembersRaw.raw))
+  if a.setElemTy.kind notin {itFloat32, itFloat64}: return some(eq)
+  let nanCell =
+    if a.setElemTy.kind == itFloat32: mkBitVec[64](0x7FC0_0000'i64)
+    else: mkBitVec[64](0x7FF8_0000_0000_0000'i64)
+  noteSetKey(nanCell)
+  some(eq and not wrap[Z3Bool](ctx, checkedSelect(ctx, a.setMembersRaw.raw,
+                                                  toAnyAst(nanCell).raw)))
 
 proc lowerCmp*(a, b: SymVal, op: IRBinop): SymVal =
   ## CR-9(c) Stage C. Centralised comparison dispatch: exact copy of the
@@ -6308,13 +6388,14 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # RFC-0016 HRV-81d: a NaN is never `==` to a member (setimpl.nim
     # `inclImpl` + hashcommon.nim `rawGetKnownHCImpl`), so `incl` inserts a
     # new entry every time: the size grows, and no lookup reaches it.
+    # RFC-0016 HRV-81h: the NaN still marks its canonical cell (`newMembers`
+    # stores at `floatKeyCell`'s quiet NaN): no lookup reads that cell (each
+    # short-circuits on `tabKeyNaN`), and `setEqZ3` reads it as "holds a
+    # NaN", which no `excl` clears (an `excl` of a NaN removes nothing).
     let nanOpt = tabKeyNaN(elemSV, recv.setElemTy)
     if nanOpt.isSome:
-      let nan = nanOpt.get
-      return SymVal(kind: svSet,
-        setMembersRaw: wrap[Z3AnyAst](sctx, checkedIte(sctx, nan.raw,
-          recv.setMembersRaw.raw, newMembers.raw)),
-        setSize: ite(nan, recv.setSize + mkInt(1), newSize),
+      return SymVal(kind: svSet, setMembersRaw: newMembers,
+        setSize: ite(nanOpt.get, recv.setSize + mkInt(1), newSize),
         setElemTy: recv.setElemTy)
     SymVal(kind: svSet,
       setMembersRaw: newMembers,
@@ -6578,7 +6659,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # arm is inside `lower`, reachable evaluating `x in mySet` inside a loop
       # guard, the same C-backend silent-loss hazard as the CR-17(a) site
       # above. See `loweringDidDegrade`'s doc comment for the full mechanism.
-      if not isBackedSetElemTy(recv.setElemTy):   # RFC-0005 S8z
+      if not isBuiltSetElemTy(recv.setElemTy):   # RFC-0005 S8z, RFC-0016 HRV-81h
         queueDegrade(seUnsupportedSetCharInterop,
           "HashSet membership not modeled — element type " &
                $recv.setElemTy & ": " & setElemDeclineWhy(recv.setElemTy) &
@@ -6595,6 +6676,12 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # svInt→BV64 via `svIntToBV` (CR-1a precedent, inside `cellOf`);
       # anything else degrades IN-BAND per SND-3 instead of asserting.
       let keyCell = setElemTerm(keySV, recv.setElemTy)
+      if keyCell.isNone and isSeqSetElemTy(recv.setElemTy):   # RFC-0016 HRV-81h
+        queueDegrade(seUnsupportedSetCharInterop,
+          "HashSet membership not modeled: a seq member whose length has no " &
+          "bound of at most 64 (an input's) has no key (seUnsupportedSetCharInterop)")
+        var fresh: seq[Z3Bool]
+        return allocateSym(tBool(), freshDegradeName("__setContainsDegrade"), fresh)
       if keyCell.isNone:
         queueDegrade(weInternalWalkerFault,
           "HashSet membership key lowered to " & plainEnglishSymValKind(keySV.kind) &

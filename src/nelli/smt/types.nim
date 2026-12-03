@@ -4149,6 +4149,23 @@ func isBackedSetElemTy*(elemTy: IRType): bool =
     (elemTy != nil and elemTy.kind in {itString, itFloat32, itFloat64}) or
     isSetRecordElemTy(elemTy)
 
+func isSeqSetElemTy*(elemTy: IRType): bool =
+  ## RFC-0016 HRV-81h. A `seq` `HashSet` element of an integer, `bool` or
+  ## `string` element: system's `==` on it is equal lengths and Z3 equality
+  ## of every element, so a member is held at one Z3 sequence term
+  ## (`seqSetKey`) and the member array is `(Array (Seq E) Bool)`. Backed
+  ## for a set the program builds (an empty one, `incl`, `excl`, `in`,
+  ## `len`, `==`) of members whose length has a structural bound; a free
+  ## set declines (no extractor renders a seq member), as does a member of
+  ## an input's unbounded length.
+  elemTy != nil and seqBackedTy(elemTy) and elemTy.seqElemTy != nil and
+    elemTy.seqElemTy.kind in {itInt, itBool, itString}
+
+func isBuiltSetElemTy*(elemTy: IRType): bool =
+  ## RFC-0016 HRV-81h. An element type of a set the program builds: a
+  ## backed one (`isBackedSetElemTy`) or a seq (`isSeqSetElemTy`).
+  isBackedSetElemTy(elemTy) or isSeqSetElemTy(elemTy)
+
 # ---------------------------------------------------------------------------
 # RFC-0005 S8ar / S8ap / S8at: the heap's cell model, moved here from
 # `runtime_heap.nim` by RFC-0005 S8bc so `isBackedSeqElemTy` (a tree seq

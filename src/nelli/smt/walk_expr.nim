@@ -64,7 +64,6 @@ import ./walk_types
 import ./walk_path
 import ./lower_expr
 import ./walk_solve
-import ./runtime_floats   ## RFC-0016 W-41k: `floatTextFacts`, `fmtIeeeBits64`
 import ./walk_ctx
 import ./regex_parser
 import ./exn_hierarchy

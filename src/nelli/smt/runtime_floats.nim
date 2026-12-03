@@ -207,36 +207,6 @@ proc fmtScaledRoundBig*[WW: static int](a: SymVal; p: int):
   let ten = mkBigBitVec[WW](fmtPow10Dec(p))
   (bvudiv(n, ten), bvurem(n, ten))
 
-type FloatTextFacts* = object
-  ## RFC-0016 W-41k. What the path PROVES of the float an outside text op
-  ## formats (`$fsciH`/`$fsciT`/`$fgenH`/`$fgenT`, `fmtSciRoundHuge`/`Tiny`,
-  ## and `$fint`, `fmtIntegerBits`). The walker sets `floatTextFacts` around
-  ## the lowering of the `let` that binds such a text (`provenFloatTextLet`,
-  ## from `provenFloatTextFacts`' bounded UNSAT queries, each logged as a
-  ## prune fact) and the circuits read it back through `fmtFloatTextBits`.
-  ## `bitsId` is the id of the 64-bit IEEE pattern the facts are about
-  ## (`fmtIeeeBits64`; any other operand reads no facts). `fixed`: the path
-  ## allows exactly one pattern, `bits`, and the circuit is built over that
-  ## constant, a ground term the solver folds (a concrete pin from 2^63 took
-  ## about 53 s over the symbolic 1024-bit division, below 2^-100 9 to 15 s
-  ## and two `g` pins returned sxUnknown). Else `fldLo .. fldHi` is the
-  ## window of exponent fields the path allows, which bounds the `10^k` and
-  ## `5^j` tables and selects the working width.
-  on*: bool
-  bitsId*: int
-  fixed*: bool
-  bits*: uint64
-  fldLo*, fldHi*: int
-
-var floatTextFacts* {.threadvar.}: FloatTextFacts
-
-proc fmtIeeeBits64*(a: SymVal): Z3BitVec[64] =
-  ## RFC-0016 W-41k. The IEEE pattern of a float operand as 64 bits (a
-  ## float32 widens first, exact).
-  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
-             else: a.fp64)
-  toIeeeBv(x64)
-
 proc fmtFloatTextBits(a: SymVal): tuple[bits: Z3BitVec[64]; fldLo, fldHi: int] =
   ## RFC-0016 W-41k. `fmtIeeeBits64(a)` under `floatTextFacts`: the fixed
   ## pattern as a constant, and the exponent-field window (0 .. 2047 when
@@ -951,16 +921,3 @@ proc lowerFloatArm*(env: Env, e: IRExpr): SymVal =
     raise newException(ValueError,  # [raise-audited: category-c: `lower` dispatches only iekFloatLit/iekConvIntToFloat/iekConvFloatToInt/iekConvFloatRange/iekMathCall to lowerFloatArm (runtime.nim, the single call site), all handled above]
       "lowerFloatArm: unexpected e.kind=" & $e.kind &
       " (not iekFloatLit/iekConvIntToFloat/iekConvFloatToInt/iekConvFloatRange/iekMathCall)")
-
-# RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
-# default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
-# a thread that exits leaks none of it. A threadvar added to this module
-# is named here, or tsymex_0016_s8ckr_threadstate_audit fails.
-# `floatTextFacts` is set and cleared around one `let` by the walker
-# (`provenFloatTextLet`); it holds no Z3 term.
-import ../thread_state
-
-proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
-  releaseToDefault(floatTextFacts)
-
-registerThreadStateRelease(releaseThreadState)

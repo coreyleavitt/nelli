@@ -53,7 +53,6 @@ import ./z3check
 import ./heap_model
 import ./string_lower_support
 import ./runtime_strings
-import ./runtime_floats   ## RFC-0016 W-41k: `FloatTextFacts`
 from std/importutils import privateAccess
 privateAccess(RawWitness)     ## its fields stay private to walk_types (see its header)
 

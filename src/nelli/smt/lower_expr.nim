@@ -591,6 +591,30 @@ proc intBounds*(width: int): (int64, int64)
   ## RFC-0005 S8i fwd-decl (`lowerConvIntRange`); defined beside
   ## `overflowCondInt`.
 
+proc unsignedBorrowOperand(env: Env; e: IRExpr; width: int): SymVal =
+  ## RFC-0016 W-27b. One operand of a borrowed unsigned operator
+  ## (`borrowUnsigned`), ejected to the base at the base's `width`: a literal
+  ## is built at that width (unprototyped it would lower at 64 bits); a value
+  ## held at another width cannot be reinterpreted bit for bit, and degrades
+  ## (`feUnsupportedOp`) rather than relabel the wrong bits.
+  if e.kind == iekIntLit: return bvConst(tInt(width, true), e.ival)
+  let v = ejectBase(lower(env, e))
+  let held =
+    case v.kind
+    of svBV8: 8
+    of svBV16: 16
+    of svBV32: 32
+    of svBV64: 64
+    of svInt: width   # an Int's reinterpret is by value (`wrapIntToWidth`)
+    else: 0           # k2: fail-closed: no int representation, degraded below
+  if held != width:
+    queueDegrade(feUnsupportedOp,
+      "a borrowed unsigned operator's operand is held as " & $v.kind &
+      ", not at the base's " & $width & " bits -- degraded to sxUnknown " &
+      "(feUnsupportedOp)")
+    return bvConst(tInt(width, true), 0)
+  v
+
 # ---- RFC-0016 PRC-07 slice B: the union byte image -----------------------------
 #
 # With `--fieldChecks:off` on the c backend a variant field is a plain union
@@ -6929,8 +6953,20 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # Z3 `inject_T(eject_T(a) op eject_T(b))` function-application chain, which
     # HANGS (uninterpreted-fn-over-BV / MBQI; the G4 finding). The eject-pin from
     # G4 ties each operand's dConst to its base, so the base op is sound.
-    let l = ejectBase(lower(env, e.borrowLhs))
-    let r = ejectBase(lower(env, e.borrowRhs))
+    # RFC-0016 W-27b: a borrowed unsigned operator (`borrowUnsigned`, the
+    # base's width) reads both base operands as unsigned at that width (a
+    # literal operand is built there: unprototyped it would lower at 64
+    # bits) and an arithmetic result back as the signed base, as system's
+    # `cast[intN](cast[uintN](x) op cast[uintN](y))`.
+    let uw = e.borrowUnsigned
+    let l =
+      if uw > 0: lowerConvIntReinterpret(unsignedBorrowOperand(env,
+                   e.borrowLhs, uw), uw, false)
+      else: ejectBase(lower(env, e.borrowLhs))
+    let r =
+      if uw > 0: lowerConvIntReinterpret(unsignedBorrowOperand(env,
+                   e.borrowRhs, uw), uw, false)
+      else: ejectBase(lower(env, e.borrowRhs))
     case e.borrowOp
     of bEq, bNe, bLt, bLe, bGt, bGe:
       # Comparison borrow → raw svBool from the base comparison.
@@ -6942,7 +6978,9 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # Arithmetic borrow → apply the base op, then re-box as the distinct type.
       # CR-9(c) D4: delegate to lowerArith; preserve ejectBase (above) +
       # reboxDistinct wrap (below).
-      let baseRes = lowerArith(l, r, e.borrowOp, e.borrowSite)
+      let raw = lowerArith(l, r, e.borrowOp, e.borrowSite)
+      let baseRes =
+        if uw > 0: lowerConvIntReinterpret(raw, uw, true) else: raw
       if e.borrowReturnsDistinct:
         reboxDistinct(e.borrowDistinctTy, baseRes)
       else:

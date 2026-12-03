@@ -799,6 +799,17 @@ proc discDomainOf*(arms: seq[VariantArm];
     hasElse and discTags.len == 0 and discTy.hasRange
   if rangeAliasElseDomain:
     return (discTy.rangeLo, discTy.rangeHi, newSeq[int]())
+  # RFC-0016 W-27b: an unranged non-enum discriminator (`char`, `uint8`,
+  # `int16`, ..: Nim admits at most 2^16 values) with an `else:` arm takes
+  # its type's whole window, as a range one takes its range; narrowed to the
+  # `of` literals, every else-covered value was unreachable (a false
+  # `sxUnsat` on `case k: char ... else:`).
+  if hasElse and discTags.len == 0 and discTy != nil and
+     discTy.kind == itInt and discTy.width in [8, 16]:
+    let w = discTy.width
+    return (if discTy.signed: (-(1'i64 shl (w - 1)), (1'i64 shl (w - 1)) - 1,
+                               newSeq[int]())
+            else: (0'i64, (1'i64 shl w) - 1, newSeq[int]()))
   var minOrd = high(int64)
   var maxOrd = low(int64)
   var ordSet: seq[int]

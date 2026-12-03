@@ -1410,7 +1410,9 @@ proc freshCond(c: NimNode): NimNode =
   ## a branch condition as an untyped literal (the typed one is of the
   ## discriminator's type; the generated case is over its ordinal)
   case c.kind
-  of nnkIntLit .. nnkInt64Lit: newIntLitNode(c.intVal)
+  # RFC-0016 W-27b: a `char` or unsigned discriminator's label is its ordinal
+  of nnkIntLit .. nnkInt64Lit, nnkCharLit, nnkUIntLit .. nnkUInt64Lit:
+    newIntLitNode(c.intVal)
   of nnkRange, nnkInfix:
     let r = newNimNode(nnkRange)
     for i in (if c.kind == nnkInfix: 1 else: 0) ..< c.len:

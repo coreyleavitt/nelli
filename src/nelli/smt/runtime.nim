@@ -10807,8 +10807,19 @@ proc runSymexImpl(prog: SymexProgram,
         # narrowing made every else-arm value unreachable). An empty
         # `ordSet` signals exactly that case.
         let (minOrd, maxOrd, ordSet) = discriminatorDomain(p.ty)
-        let promotedDisc = SymVal(kind: svInt,
+        var promotedDisc = SymVal(kind: svInt,
           zi: mkIntVar(p.name & "." & p.ty.vDiscName & ".zi"))
+        # RFC-0016 W-27b: an unsigned non-enum discriminator (`char`,
+        # `uint8`, `uint16`) is stamped with its width and signedness, so
+        # arithmetic on it wraps as Nim's does (`lowerArith`, RFC-0005 S8w).
+        # Unstamped, `r.k + 1` of a `uint8` 255 was 256, not 0 (a false
+        # `sxUnsat`). An enum or `range` discriminator stays as it was.
+        let dty = p.ty.vDiscTy
+        if dty.kind == itInt and not dty.signed and dty.enumName.len == 0 and
+           not dty.hasRange and dty.width in [8, 16]:
+          promotedDisc.ziWidth = dty.width
+          promotedDisc.ziSigned = false
+          promotedDisc.ziIvl = some(interval(minOrd, maxOrd))
         # Tight bound + per-ordinal disjunction on the Z3Int.
         initialPC.add (promotedDisc.zi >= mkZ3IntLit(minOrd))
         initialPC.add (promotedDisc.zi <= mkZ3IntLit(maxOrd))

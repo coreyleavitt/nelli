@@ -223,9 +223,9 @@ suite "W-41i float fmt: e over a symbolic float":
     check pinFind(eSymInSat, tLabel("hit")).status == sxSat
     check pinFind(eSymInDead, tLabel("hit")).status == sxUnsat
     check pinFind(eSymInShort, tLabel("hit")).status == sxUnsat
-  test "a domain that reaches below 2^-100 declines, never refutes":
-    pinDecline(eSymDead, specCell, feUnsupportedOp, needle = "at type e")
-    pinDecline(eSymShort, specCell, feUnsupportedOp, needle = "at type e")
+  test "a domain that reaches below 2^-100 (W-41k: exact, was a decline)":
+    check pinFind(eSymDead, tLabel("hit")).status == sxUnsat
+    check pinFind(eSymShort, tLabel("hit")).status == sxUnsat
 
 # ---- `e` outside the window declines by name ----------------------------------
 # natively 1e100 is `1.000000e+100`, 5e-324 `4.940656e-324`
@@ -233,11 +233,17 @@ proc eHuge(x: float) =
   if x == 1e100 and fmt"{x:e}" == "1.000000e+100": symexTarget("hit")
 proc eTiny(x: float) =
   if x == 5e-324 and fmt"{x:e}" == "4.940656e-324": symexTarget("hit")
+proc eHugeDead(x: float) =
+  if x == 1e100 and fmt"{x:e}" == "1.000000e+101": symexTarget("hit")
+proc eTinyDead(x: float) =
+  if x == 5e-324 and fmt"{x:e}" == "4.940656e-323": symexTarget("hit")
 
 suite "W-41i float fmt: e outside its window":
-  test "declined by name":
-    pinDecline(eHuge, specCell, feUnsupportedOp, needle = "at type e")
-    pinDecline(eTiny, specCell, feUnsupportedOp, needle = "at type e")
+  test "exact (W-41k, was declined by name)":
+    check pinFind(eHuge, tLabel("hit")).status == sxSat
+    check pinFind(eHugeDead, tLabel("hit")).status == sxUnsat
+    check pinFind(eTiny, tLabel("hit")).status == sxSat
+    check pinFind(eTinyDead, tLabel("hit")).status == sxUnsat
 
 # ---- `g`: C's `%g` (no precision: six digits, trailing zeros stripped) and
 # `%#.<P>g` (a precision: zeros and the point kept) ------------------------------
@@ -426,10 +432,13 @@ suite "W-41i float fmt: g over a symbolic float":
 
 proc gHuge(x: float) =
   if x == 1e100 and fmt"{x:g}" == "1e+100": symexTarget("hit")
+proc gHugeDead(x: float) =
+  if x == 1e100 and fmt"{x:g}" == "1e+101": symexTarget("hit")
 
 suite "W-41i float fmt: g outside its window":
-  test "declined by name":
-    pinDecline(gHuge, specCell, feUnsupportedOp, needle = "at type g")
+  test "exact (W-41k, was declined by name)":
+    check pinFind(gHuge, tLabel("hit")).status == sxSat
+    check pinFind(gHugeDead, tLabel("hit")).status == sxUnsat
 
 # ---- a precision above 32 raises, whatever the value -------------------------
 # natively `{x:.33f}`, `{x:.40e}`, `{x:.33g}` raise `RangeDefect`

@@ -394,12 +394,12 @@ suite "W-41h float fmt: what stays declined":
     check pinFind(dfE, tLabel("hit")).status == sxSat
     check pinFind(dfG, tLabel("hit")).status == sxSat
     check pinFind(dfBare, tLabel("hit")).status == sxSat
-    pinDecline(dfEDead, specCell, feUnsupportedOp, needle = "at type e")
-    pinDecline(dfGDead, specCell, feUnsupportedOp, needle = "at type g")
-    pinDecline(dfBareDead, specCell, feUnsupportedOp, needle = "at type g")
-  test "a precision above 16 (W-36f: was 12)":
-    pinDecline(dfPrec, specCell, feUnsupportedOp,
-               needle = "a float precision above 16")
+    # W-41k: every finite magnitude is exact, the refutation is no longer withheld
+    check pinFind(dfEDead, tLabel("hit")).status == sxUnsat
+    check pinFind(dfGDead, tLabel("hit")).status == sxUnsat
+    check pinFind(dfBareDead, tLabel("hit")).status == sxUnsat
+  test "a precision above 16 (W-36f: was 12; W-41k: exact)":
+    check pinFind(dfPrec, tLabel("hit")).status == sxSat
   test "a magnitude above 2^k and an unconstrained value (W-41j: exact)":
     # a length-only witness over the integer text is sxUnknown (W-41k (4));
     # the full text of 1e300 is pinned exact in w41j (c1e300)

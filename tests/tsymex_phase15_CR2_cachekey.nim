@@ -1875,7 +1875,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-24c (689->690, renumbered from 717 at landing): the wrap scan's local intervals are flow-sensitive (widening, narrowing, branch refinement); closures and nested-routine calls are traced through the heap; a by-value call argument keeps its interval. Promotion counts change; no key bytes change.
     ## RFC-0016 HRV-21b (690->691, renumbered from 715 at landing): a rewritten `var` local raises its last write's type (a per-path tag); a handler's binding is raised by value from its slot, from a nested handler or a `finally` too. Verdicts change; key bytes change for a raised handler binding.
     ## RFC-0016 W-27c (691->692, renumbered from 718 at landing): an `HSlice` value with a `BackwardsIndex` bound is built and resolved at its index against the receiver; every slice bound is resolved by its type; `succ` / `pred` of a `BackwardsIndex` steps its `int`. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "692"
+    ## RFC-0016 W-41k (692->693, renumbered from 714 at landing): `fmt` of a float with type `e`/`g` (and `formatFloat` at `ffScientific`/`ffDefault`) is exact at every finite magnitude and a precision 0 to 32 (a 128-bit `N`; from 2^63 a restoring division of `m << e`, below 2^-100 `m * 5^j` at 896 bits). Verdicts change; key bytes change for every `e`/`g` format of a float.
+    check symexWalkerVersion == "693"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

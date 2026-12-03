@@ -166,17 +166,15 @@ suite "W-41j float fmt: over an unconstrained float":
   test "the digit count of a binade":
     check pinFind(uc4Dead, tLabel("hit")).status == sxUnsat
 
-# ---- still declined, by name -------------------------------------------------
-# precision 17 to 32 for `e` and `g` (10^(p+1) passes the 64-bit N), and `e`/`g`
-# outside [2^-100, 2^63): carried to W-41k
+# ---- precision 17 to 32 for `e` and `g` -------------------------------------
+# declined here until W-41k (10^(p+1) passed the 64-bit N); exact now, the
+# twins and the rest are in tsymex_0016_w41k_floatfmt
 proc dE17(x: float) =
   if x == 0.5 and fmt"{x:.17e}" == "5.00000000000000000e-01": symexTarget("hit")
 proc dG20(x: float) =
   if x == 0.5 and fmt"{x:.20g}" == "0.50000000000000000000": symexTarget("hit")
 
-suite "W-41j float fmt: what stays declined":
-  test "a precision above 16 for e and g":
-    pinDecline(dE17, specCell, feUnsupportedOp,
-               needle = "a float precision above 16")
-    pinDecline(dG20, specCell, feUnsupportedOp,
-               needle = "a float precision above 16")
+suite "W-41j float fmt: e and g above precision 16 (W-41k)":
+  test "a precision above 16 for e and g is exact":
+    check pinFind(dE17, tLabel("hit")).status == sxSat
+    check pinFind(dG20, tLabel("hit")).status == sxSat

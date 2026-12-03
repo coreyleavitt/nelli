@@ -317,6 +317,53 @@ proc armHeavy*(body: IRStmt): bool =
   else: discard
   false
 
+const floatTextOutsideOps = ["$fsciH:", "$fsciT:", "$fgenH:", "$fgenT:"]
+  ## RFC-0016 W-41k. The str ops that format a float from 2^63 up or below
+  ## 2^-100 (`fmtSciRoundHuge`/`Tiny`).
+
+proc floatTextOutsideOp*(e: IRExpr): bool =
+  ## RFC-0016 W-41k. `e` is the text of a float from 2^63 up or below
+  ## 2^-100 (`floatTextOutsideOps`).
+  if e == nil or e.kind != iekIntToStr: return false
+  for pre in floatTextOutsideOps:
+    if e.strOp.startsWith(pre): return true
+  false
+
+proc armFloatTextOutside*(body: IRStmt): bool =
+  ## RFC-0016 W-41k. `body` binds the text of a float from 2^63 up or below
+  ## 2^-100 (`floatTextOutsideOp`: a wide restoring division or
+  ## shift-and-add). The arm is straight-line, so `armHeavy` let it through
+  ## unchecked, and a query of a path whose magnitude cannot reach it still
+  ## carried the circuit: three `g` refutations over `[1, 1e6)` took about
+  ## 4 min each and w41i's file passed 900 s. Such an arm is always checked
+  ## (`ifArmInfeasible`); the check is sound whatever it decides (an UNSAT
+  ## arm is dropped).
+  # A search: only a `let` and a block are read; any other statement binds
+  # no such text.
+  if body == nil: return false
+  if body.kind == isLet:
+    return floatTextOutsideOp(body.lvalue)
+  elif body.kind == isBlock:
+    for c in body.stmts:
+      if armFloatTextOutside(c): return true
+  false
+
+proc provenFloatTextLet*(w: WalkCtx; path: Path; e: IRExpr): FloatTextFacts =
+  ## RFC-0016 W-41k. The facts `path` proves of the float `e` formats
+  ## (`provenFloatTextFacts`), when `e` is an outside text op
+  ## (`floatTextOutsideOp`) or `$fint` over a bound float variable (the
+  ## shape `fmt`'s DSL emits, `dsl_parser.formatFloatText`); the default
+  ## (off) for any other `let`. The walker sets `floatTextFacts` to it
+  ## around the lowering of the `let`, so the circuits read it back.
+  if e == nil or e.kind != iekIntToStr: return
+  if not (floatTextOutsideOp(e) or e.strOp == "$fint"): return
+  if e.strArgs.len != 1 or e.strArgs[0].kind != iekVar: return
+  let name = e.strArgs[0].vname
+  if not path.env.hasKey(name): return
+  let a = path.env[name]
+  if a.kind notin {svFloat32, svFloat64}: return
+  provenFloatTextFacts(w.z3, path, fmtIeeeBits64(a), w.settings)
+
 proc armDeclines*(body: IRStmt): bool =
   ## RFC-0005 S8ax. `body` is a block of nothing but a decline marker
   ## (`isUnsupported`), the shape `orderOperands` guards with the condition
@@ -591,7 +638,8 @@ proc ifArmInfeasible*(w: var WalkCtx; armPath: Path; last: Z3Bool;
   ##
   ## An arm that only declines (`armDeclines`) is always checked: walked
   ## where no execution reaches it, it voids the verdict for nothing.
-  let recursive = inRecursiveFrame(w) or armDeclines(body)
+  let recursive = inRecursiveFrame(w) or armDeclines(body) or
+                  armFloatTextOutside(body)
   if not recursive:
     if not armHeavy(body): return false
     let st = w.ifSites.getOrDefault(site)

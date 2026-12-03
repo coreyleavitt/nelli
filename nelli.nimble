@@ -2141,6 +2141,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv73b_radix",
             "tsymex_0016_hrv73c_radix",
             "tsymex_0016_hrv73d_tohex",
+            "tsymex_0016_hrv73e_parity",
             "tsymex_0016_hrv86_knowngaps",
             "tsymex_0016_hrv86b_steps",
             "tsymex_0016_hrv86_knowngaps_reexec",

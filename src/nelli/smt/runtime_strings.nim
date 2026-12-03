@@ -698,6 +698,19 @@ proc regexLimitOfCall(sp: RegexSpec; pr: PcreParse; subject: Z3String;
   ## `find`, `matchLen` and `findBounds`' first return the code. `endsWith` is
   ## many calls, so either value.
   let capture = sp.entry.startsWith("capture")
+  if sp.flag == "nre":
+    # RFC-0016 HRV-73e. nre's `matchImpl` raises `RegexInternalError` where
+    # `pcre_exec` stops at a limit (std/re returns the code): no error value
+    # stands for it, so a path whose subject can reach a limit declines and
+    # one within the safe length keeps the exact value.
+    if foldedLiteral(r.b): return
+    let reach = regexReach(sp, pr)
+    if reach.never: return
+    syncUninitReadCond(len(subject) > mkInt(reach.safe), seUnsupportedRegex,
+      "nre's " & sp.entry & " on a subject longer than " & $reach.safe &
+      " bytes can stop at one of PCRE's own limits, where nre raises " &
+      "RegexInternalError; that raise is not modelled")
+    return
   case kind
   of svBool:
     case sp.entry

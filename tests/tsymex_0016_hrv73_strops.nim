@@ -127,8 +127,9 @@ suite "HRV-73: regex find / contains / match":
   test "a backreference and a lookahead decline by name":
     declined(d1, seZ3StringIncomplete)
     declined(d2, seZ3StringIncomplete)
-  test "nre declines by name (a false sxRaised before)":
-    declined(n1, seUnsupportedStringOp)
-    declined(n2, seUnsupportedStringOp)
-    check pinFind(n3, tLabel("hit")).status == sxUnknown
+  test "nre (a false sxRaised before; exact since HRV-73e)":
+    # RFC-0016 HRV-73e: `isSome(find)`, `contains` and `isSome(match)` read
+    # as std/re's; a `RegexMatch` value (`get.matchBounds`) is still walked
+    # as a routine and declines.
+    sat(n1); unsat(n1d); sat(n2); sat(n3)
     check pinFind(n4, tLabel("hit")).status == sxUnknown

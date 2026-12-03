@@ -12261,6 +12261,95 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
   let res = formatFloatText(n, spec, p, cls, opnd, preamble, ctx)
   mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), res]))
 
+proc nreMovesOptions(pattern: string): bool =
+  ## RFC-0016 HRV-73e. True when `nre.re` (lib/impure/nre.nim, Nim 2.2.10,
+  ## `extractOptions`) would take a leading `(*NAME)` out of `pattern` into
+  ## a compile flag or `NO_STUDY`, so the pattern PCRE compiles is not the
+  ## text: the same scan, reporting only whether it removed anything.
+  ## `(*NAME)` in `SkipOptions`, or with an `=`, stays in the pattern.
+  const skip = ["LIMIT_MATCH=", "LIMIT_RECURSION=", "NO_AUTO_POSSESS",
+                "NO_START_OPT", "UTF8", "UTF16", "UTF32", "UTF", "UCP", "CR",
+                "LF", "CRLF", "ANYCRLF", "ANY", "BSR_ANYCRLF", "BSR_UNICODE"]
+  const moved = ["NEVER_UTF", "ANCHORED", "DOLLAR_ENDONLY", "FIRSTLINE",
+                 "NO_AUTO_CAPTURE", "JAVASCRIPT_COMPAT", "U", "NO_STUDY"]
+  var optionStart = 0
+  var equals = false
+  for i, c in pattern:
+    if optionStart == i:
+      if c != '(': break
+    elif optionStart == i - 1:
+      if c != '*': break
+    elif c == ')':
+      let name = pattern[optionStart + 2 .. i - 1]
+      if equals or name in skip: discard
+      elif name in moved: return true
+      else: break
+      optionStart = i + 1
+      equals = false
+    elif not equals:
+      if c == '=':
+        equals = true
+        if pattern[optionStart + 2 .. i] notin skip: break
+      elif c notin {'A'..'Z', '0'..'9', '_'}:
+        break
+  false
+
+proc nreRegexCall(n: NimNode): bool =
+  ## RFC-0016 HRV-73e. `n` is a call of `nre`'s `find`, `match` or
+  ## `contains` (each `(str, pattern, start = 0, endpos = int.high)`).
+  n.kind in nnkCallKinds and n.len == 5 and n[0].kind == nnkSym and
+    n[0].strVal in ["find", "match", "contains"] and
+    n[0].owner.kind == nnkSym and n[0].owner.strVal == "nre" and
+    isStdlibDecl(n[0])
+
+proc parseNreCall(n: NimNode; negate: bool; preamble: var seq[IRStmt];
+                  ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-73e. `contains(s, re"p")`, `isSome`/`isNone` of
+  ## `find(s, re"p")` and of `match(s, re"p")` from `nre` (`n` the nre call,
+  ## `negate` for `isNone`). nre's `matchImpl` (Nim 2.2.10) is the same
+  ## `pcre_exec` as std/re's `contains`/`match` (unanchored, or with
+  ## `PCRE_ANCHORED` for `match`) on a pattern `re` compiles with no flags and
+  ## studies as std/re does, so a match or a miss reads as theirs
+  ## (`iekStrMatch`). It differs where PCRE stops at one of its own limits:
+  ## nre raises `RegexInternalError` where std/re returns a code, so the call
+  ## carries the flag `nre` and its limit world is a decline on the path, not
+  ## an error value (`regexLimitOfCall`). Declined by name: a pattern that is
+  ## not a literal, that PCRE rejects (nre raises `SyntaxError`), whose
+  ## leading `(*NAME)` nre moves into a compile flag, and a `start` or
+  ## `endpos` other than the defaults.
+  let entry = if n[0].strVal == "match": "match" else: "contains"
+  let (flag, pat) = regexLiteralOfCtx(n[2], ctx)
+  template decline(why: string): IRExpr =
+    mkStrOp(iekStrUnsupported, "nre_" & n[0].strVal & "_" & why, @[],
+            tBool())
+  if flag != "re": return decline("pattern")
+  if parsePcre(pat, false).status == psRejected:
+    return decline("rejected_pattern")
+  if nreMovesOptions(pat): return decline("option_verb")
+  proc constInt(a: NimNode): tuple[ok: bool, v: BiggestInt] =
+    # An int literal, or `high(int)` / `int.high` as the default reads.
+    var x = a
+    while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          x.len > 0:
+      x = x[^1]
+    if x.kind in {nnkIntLit, nnkInt8Lit, nnkInt16Lit, nnkInt32Lit,
+                  nnkInt64Lit}:
+      return (true, x.intVal)
+    if x.kind in {nnkCall, nnkDotExpr} and x.len == 2 and
+       x[0].kind in {nnkSym, nnkIdent} and x[1].kind in {nnkSym, nnkIdent}:
+      let (f, t) = if x.kind == nnkCall: (x[0], x[1]) else: (x[1], x[0])
+      if f.strVal == "high" and t.strVal == "int":
+        return (true, BiggestInt(high(int)))
+    (false, 0)
+  let st = constInt(n[3])
+  let ep = constInt(n[4])
+  if not st.ok or st.v != 0 or not ep.ok or ep.v != BiggestInt(high(int)):
+    return decline("start_endpos")
+  let recvIR = parseExpr(n[1], preamble, ctx)
+  let call = mkStrOp(iekStrMatch, encodeRegexSpec(entry, "nre", pat),
+                     @[recvIR, mkIntLit(0)])
+  if negate: mkUnop(uNot, call) else: call
+
 proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
                           ctx: ParseCtx): IRExpr =
   ## RFC-0016 W-36f. `formatFloat(x, format, precision, decimalSep)` and
@@ -22175,9 +22264,19 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # digits or a pad over them.
     # DEGRADE → iekStrUnsupported for: a non-int operand other than
     # `toHex(s: string)` (RFC-0016 HRV-73d models that one),
-    # a symbolic len whose type is not `int` or that sits in a guard condition.
+    # a symbolic len wider than an `int` (a `uint`/`uint64`). A symbolic len
+    # in a `while` guard lowers like any other (RFC-0016 HRV-73e).
     # RFC-0016 W-36f: `formatFloat` / `formatBiggestFloat` of a float
     # (`parseFormatFloatCall`)
+    # RFC-0016 HRV-73e: `nre`'s `isSome(find(..))`, `isNone(match(..))`, ...
+    if calleeSym.strVal in ["isSome", "isNone"] and n.len == 2 and
+       calleeSym.owner.kind == nnkSym and calleeSym.owner.strVal == "options":
+      var inner = n[1]
+      while inner.kind in {nnkHiddenStdConv, nnkHiddenSubConv,
+                           nnkHiddenDeref} and inner.len > 0:
+        inner = inner[^1]
+      if nreRegexCall(inner) and inner[0].strVal in ["find", "match"]:
+        return parseNreCall(inner, calleeSym.strVal == "isNone", preamble, ctx)
     if calleeSym.strVal in ["formatFloat", "formatBiggestFloat"] and
        n.len in 2 .. 5 and not isUserCallee(calleeSym) and
        isStdlibDecl(calleeSym) and
@@ -22230,14 +22329,24 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             digitsKey = $lenNode.intVal
           else:
             let lenTy = classifyType(lenNode).ty
-            if ctx.inGuardCond or lenTy.kind != itInt or
+            if lenTy.kind != itInt or
                not ((lenTy.signed and lenTy.width <= 64) or
                     (not lenTy.signed and lenTy.width <= 32)):
               return mkStrOp(iekStrUnsupported,
                              calleeSym.strVal & "_dynamic_len", @[])
             # The operand is read before the `len` argument's conversion:
             # hoist it, then bind `len` and raise where `Positive` refuses it.
-            let operandIR = parseAtomicOperand(n[1], preamble, ctx)
+            # RFC-0016 HRV-73e: in a `while` guard (`ctx.inGuardCond`) the
+            # statements below are this operand's own preamble, which
+            # `mkShortCircuitWhile` runs inside the guard of the operand
+            # before it (`lowerShortCircuitParts`) or in the rotation, as any
+            # raising guard operand's; `parseAtomicOperand` does not hoist
+            # there, so the operand is bound here to keep it read first.
+            var operandIR = parseAtomicOperand(n[1], preamble, ctx)
+            if ctx.inGuardCond and not isAtomicIR(operandIR):
+              let opTmp = freshSynth(ctx, "radixop")
+              preamble.add mkLet(opTmp, operandTy, operandIR)
+              operandIR = mkVar(opTmp)
             let lenName = freshSynth(ctx, "radixlen")
             # A narrower `len` (int8..int32, uint8..uint32) is widened to
             # `int` first, as the native argument is before its `Positive`
@@ -22370,6 +22479,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           # reading of them was a false `sxRaised(RangeDefect)`. They are
           # walked as ordinary routines instead, which decline by name.
           if calleeSym.owner.kind == nnkSym and calleeSym.owner.strVal == "nre":
+            # RFC-0016 HRV-73e: nre's `contains` is a bool, modelled.
+            if calleeSym.strVal == "contains" and nreRegexCall(n):
+              return parseNreCall(n, false, preamble, ctx)
             break regexCall
           var reIdx = -1
           for i in 2 ..< n.len:

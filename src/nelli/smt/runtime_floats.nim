@@ -462,7 +462,8 @@ proc fmtSciRoundTinyW[WN: static int](a: SymVal; p: int):
   var aSc = mkBitVec[W](0'u)
   let zeroW = mkBitVec[W](0'u)
   for i in 0 ..< 53:
-    let bit = extract(m, i, i) == mkBitVec[1](1'u)
+    let one53 = mkBitVec[53](1'u)
+    let bit = (lshr(m, mkBitVec[53](uint64(i))) and one53) == one53
     aSc = aSc + ite(bit, p5 shl mkBitVec[W](uint64(i)), zeroW)
   let oneW = mkBitVec[W](1'u)
   let sh = zeroExtend(mkBitVec[64](0'u) - (eB + jS), W - 64)

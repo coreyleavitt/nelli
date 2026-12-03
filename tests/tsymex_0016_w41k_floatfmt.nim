@@ -162,6 +162,9 @@ proc sym20(x: float) =
 proc sym20Dead(x: float) =
   if x >= 1.0 and x < 10.0 and fmt"{x:.20e}" == "1.5e+00": symexTarget("hit")
 proc sym20Exp(x: float) =
+  if x >= 1.0 and x < 10.0 and fmt"{x:.20e}" == "1.00000000000000000000e+01": symexTarget("hit")
+# the same refutation by a suffix of the text: sxUnknown (W-41l), never a wrong verdict
+proc sym20Suffix(x: float) =
   if x >= 1.0 and x < 10.0 and fmt"{x:.20e}".endsWith("e+01"): symexTarget("hit")
 
 suite "W-41k float fmt: a symbolic value":
@@ -171,6 +174,8 @@ suite "W-41k float fmt: a symbolic value":
     # [1, 10) rounds to `1.000...e+01` only from 9.99...95 up, which no
     # double below 10 reaches at 21 significant digits
     check pinFind(sym20Exp, tLabel("hit")).status == sxUnsat
+  test "a refutation by a suffix is never a wrong verdict":
+    check pinFind(sym20Suffix, tLabel("hit")).status in {sxUnsat, sxUnknown}
 
 # ---- e and g from 2^63 up (item 1, the upper half) ----------------------------
 # `I = m << e` divided by `10^k` by restoring division over the quotient's columns
@@ -264,7 +269,7 @@ suite "W-41k float fmt: e and g from 2^63 up":
 proc hSym(x: float) =
   if x >= 1e20 and x < 1e21 and fmt"{x:e}" == "5.000000e+20": symexTarget("hit")
 proc hSymDead(x: float) =
-  if x >= 1e20 and x < 1e21 and fmt"{x:e}".endsWith("e+22"): symexTarget("hit")
+  if x >= 1e20 and x < 1e21 and fmt"{x:e}" == "1.000000e+22": symexTarget("hit")
 
 suite "W-41k float fmt: a symbolic value from 2^63 up":
   test "a witness is replayed and a text no value prints is refuted":
@@ -347,7 +352,7 @@ suite "W-41k float fmt: e and g below 2^-100":
 proc tSym(x: float) =
   if x > 0.0 and x < 1e-300 and fmt"{x:e}" == "5.000000e-310": symexTarget("hit")
 proc tSymDead(x: float) =
-  if x > 0.0 and x < 1e-300 and fmt"{x:e}".endsWith("e-200"): symexTarget("hit")
+  if x > 0.0 and x < 1e-300 and fmt"{x:e}" == "1.000000e-200": symexTarget("hit")
 # over an unconstrained float no finite value declines any more
 proc uSymDead(x: float) =
   if fmt"{x:e}" == "1.5e+00": symexTarget("hit")

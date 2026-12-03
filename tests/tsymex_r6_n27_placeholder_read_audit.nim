@@ -178,7 +178,7 @@ const
   ## category (a).
   markerPins = [("runtime.nim", 48), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
-                ("symval.nim", 2), ("lower_expr.nim", 56),
+                ("symval.nim", 2), ("lower_expr.nim", 59),
                 ("walk_solve.nim", 24), ("walk_ctx.nim", 1),
                 ("walk_expr.nim", 5)]
 
@@ -448,7 +448,11 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## receiver's flag in its own kind gate (kind (d): the check that
     ## declines the placeholder branch) and then `seqSV.seqLen` after that
     ## gate has returned on it (kind (a)). 172 + 2 = 174.
-    check pinnedTotal == 174
+    ## RFC-0016 HRV-81h (+3, lower_expr.nim 56 -> 59): `seqSetKey` reads the
+    ## member's flag in its own kind gate (kind (d): it returns `none` and
+    ## the caller declines), then binds `seqLen` and `seqDataRaw` once after
+    ## that gate has returned on it (kind (a)). 174 + 3 = 177.
+    check pinnedTotal == 177
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

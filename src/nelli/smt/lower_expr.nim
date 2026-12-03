@@ -4018,20 +4018,22 @@ proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## Measured: a masked data ARRAY as the key (the `seqEqMasked` term) is
   ## not decided as an array index by Z3: `@[1]` and `@[1, 1]` were one
   ## member in a trusted `sxSat`.
-  if v.kind != svSeq or v.isUnsupportedFieldPlaceholder: return none(Z3AnyAst)
+  if v.kind != svSeq or v.isUnsupportedFieldPlaceholder: return none(Z3AnyAst) # [placeholder-audited]
   if v.seqElemTy == nil or v.seqElemTy.kind != elemTy.seqElemTy.kind:
     return none(Z3AnyAst)
-  let ub = seqLenUpperBound(v.seqLen) # [placeholder-audited]
+  # the placeholder is declined above: the length and data are the seq's own
+  let ln = v.seqLen # [placeholder-audited]
+  let data = v.seqDataRaw # [placeholder-audited]
+  let ub = seqLenUpperBound(ln)
   if ub.isNone or ub.get < 0 or ub.get > 64: return none(Z3AnyAst)
-  let ctx = v.seqLen.ctx # [placeholder-audited]
+  let ctx = ln.ctx
   let isStr = elemTy.seqElemTy.kind == itString
   let rngKind = Z3_get_sort_kind(ctx.raw, ctx.checkErr Z3_get_array_sort_range(
-    ctx.raw, sortOfRaw(ctx, v.seqDataRaw.raw))) # [placeholder-audited]
+    ctx.raw, sortOfRaw(ctx, data.raw)))
   var bvCells: seq[Z3BitVec[64]]
   var strCells: seq[Z3String]
   for i in 0 ..< ub.get:
-    let x = wrap[Z3AnyAst](ctx, checkedSelect(ctx, v.seqDataRaw.raw, # [placeholder-audited]
-                                              mkInt(i).raw))
+    let x = wrap[Z3AnyAst](ctx, checkedSelect(ctx, data.raw, mkInt(i).raw))
     if isStr:
       if rngKind == Z3_BOOL_SORT or rngKind == Z3_BV_SORT: return none(Z3AnyAst)
       strCells.add wrap[Z3String](ctx, x.raw)
@@ -4046,8 +4048,8 @@ proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
         else: wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_mk_zero_ext(ctx.raw,
                 cuint(64 - w), x.raw)))
     else: return none(Z3AnyAst)
-  some(if isStr: seqKeyByLen(ctx, strCells, v.seqLen) # [placeholder-audited]
-       else: seqKeyByLen(ctx, bvCells, v.seqLen)) # [placeholder-audited]
+  some(if isStr: seqKeyByLen(ctx, strCells, ln)
+       else: seqKeyByLen(ctx, bvCells, ln))
 
 proc seqEqZ3*(a, b: SymVal): Option[Z3Bool] =
   ## RFC-0016 PRC-34. System's `==` on two seqs of a scalar element (the

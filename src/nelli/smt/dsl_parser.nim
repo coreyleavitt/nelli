@@ -17521,7 +17521,7 @@ proc procSeqStmtIR(n: NimNode; preamble: var seq[IRStmt];
   if sq == nil or sq.kind != nnkSym: return nil
   let info = procSeqInfo(sq)
   if info.overBudget: return mkBlock(@[])
-  let rs = info.rs
+  var rs = info.rs   # S8ab/S8x: copy out, never a VM let alias
   if rs.len == 0: return nil
   if n.kind == nnkAsgn:
     let idxIR = ctx.parseIndexOperand(n[0][1], preamble)

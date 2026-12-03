@@ -19449,6 +19449,23 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
   ctx.iterSpec = @[]
   mkCall(key, retNameC, argIRs, retTy)
 
+proc orderKeyChain(e, p: NimNode; keys: var seq[string]): bool =
+  ## RFC-0016 W-36j. `e` is the parameter `p` under zero or more `mod`/`div`
+  ## by an integer literal other than 0 and -1 (no such step raises: no
+  ## zero divisor, no `low(int) div -1`); `keys` gets one `m<lit>`/`d<lit>`
+  ## per step, innermost first. Anything else is false.
+  let e = unwrapHidden(e)
+  if e.kind == nnkSym and e == p: return true
+  if e.kind in {nnkInfix, nnkCall} and e.len == 3 and e[0].kind == nnkSym and
+     e[0].strVal in ["mod", "div"] and e[0].owner.kind == nnkSym and
+     e[0].owner.strVal == "system":
+    let l = unwrapHidden(e[2])
+    if l.kind in {nnkIntLit .. nnkInt64Lit} and l.intVal notin [0'i64, -1] and
+       orderKeyChain(e[1], p, keys):
+      keys.add (if e[0].strVal == "mod": "m" else: "d") & $l.intVal
+      return true
+  false
+
 proc orderModelOp(n: NimNode; first: string): string =
   ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
   ## `sorted` or `sort` call `n` (`n[1]` the receiver), or "" to walk the
@@ -19460,6 +19477,14 @@ proc orderModelOp(n: NimNode; first: string): string =
   ## total order, so the adjacent loop the library runs is not the pairwise
   ## property the model uses: it is walked. `first` is the op's stem
   ## (`isSorted` or `sorted`; `sort` is `sorted` assigned back).
+  ##
+  ## RFC-0016 W-36j. Also admitted: a seq of a float for `isSorted` alone (its adjacent loop is exact for any
+  ## comparator; `sort`/`sorted` of a float is walked: a NaN is no place in
+  ## `cmp`'s order, so where it lands is the merge's), and over a seq of
+  ## `int` a key comparator `cmp(f(x), f(y))` (or flipped) whose `f` is the
+  ## parameter under `mod`/`div` by integer literals other than 0 and -1
+  ## (`orderKeyChain`): any key is a total preorder, those keys never raise.
+  ## The key rides on the op as `;m<lit>`/`;d<lit>`, innermost first.
   if n.len < 2: return ""
   let ri = resolveRoutineImpl(n[0])
   if ri == nil or stdlibRoutineKey(ri) notin
@@ -19467,9 +19492,15 @@ proc orderModelOp(n: NimNode; first: string): string =
     return ""
   let recv = unwrapHidden(n[1])
   let rc = classifyType(recv)
-  if rc.ty.kind != itSeq or rc.ty.seqElemTy.kind notin {itInt, itBool}:
+  if rc.ty.kind != itSeq: return ""
+  let ek = rc.ty.seqElemTy.kind
+  # W-36j: a seq of `string` by `cmp` stays walked (W-36k: the model left a
+  # witness the walked body finds, `isSorted` at length 2, `sxUnknown`)
+  if ek notin {itInt, itBool} and
+     not (ek in {itFloat32, itFloat64} and first == "isSorted"):
     return ""
   var asc = true
+  var keySuffix = ""
   for i in 2 ..< n.len:
     var a = n[i]
     while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
@@ -19501,15 +19532,21 @@ proc orderModelOp(n: NimNode; first: string): string =
         return ""
       let ci = resolveRoutineImpl(b[0])
       if ci == nil or stdlibRoutineKey(ci) != "system.cmp": return ""
-      let x = unwrapHidden(b[1])
-      let y = unwrapHidden(b[2])
-      if x.kind != nnkSym or y.kind != nnkSym: return ""
-      if x == ps[0] and y == ps[1]: discard
-      elif x == ps[1] and y == ps[0]: asc = not asc
+      var kx, ky: seq[string]
+      if orderKeyChain(b[1], ps[0], kx) and orderKeyChain(b[2], ps[1], ky) and
+         kx == ky:
+        discard
+      elif orderKeyChain(b[1], ps[1], kx) and
+           orderKeyChain(b[2], ps[0], ky) and kx == ky:
+        asc = not asc
       else: return ""
+      if kx.len > 0:
+        # a key over `int` alone (the literal is the element's own type)
+        if ek != itInt or ps[0].typeKind != ntyInt: return ""
+        for k in kx: keySuffix.add ";" & k
     else:
       return ""
-  if asc: first else: first & "Desc"
+  (if asc: first else: first & "Desc") & keySuffix
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 HRV-13b part 8: `e.msg` of the innermost handler's `as e` is the

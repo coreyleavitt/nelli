@@ -867,12 +867,17 @@ proc setRecordKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
     noteSetAggKey(acc)
   some(acc)
 
+proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst]
+  ## RFC-0016 HRV-81h fwd-decl (defined beside `seqEqMasked`).
+
 proc setElemTerm*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## RFC-0016 PRC-12. The term a backed `HashSet` holds element `v` at: a
   ## key term as a table's (`tabKeyTerm`: the string itself, or the 64-bit
   ## cell, recorded among the run's key terms).
   ## RFC-0016 HRV-81e: a record element's concatenated leaves
   ## (`setRecordKey`).
+  ## RFC-0016 HRV-81h: a seq element's canonical array (`seqSetKey`).
+  if isSeqSetElemTy(elemTy): return seqSetKey(v, elemTy)
   if not isBackedSetElemTy(elemTy): return none(Z3AnyAst)
   if isSetAggKind(elemTy): return setRecordKey(v, elemTy)
   tabKeyTerm(v, elemTy)
@@ -3985,6 +3990,66 @@ proc seqEqMasked*(a, b: SymVal): Option[Z3Bool] =
   some((a.seqLen == b.seqLen) and # [placeholder-audited]
        wrap[Z3Bool](ctx, checkedEq(ctx, ma.raw, mb.raw)))
 
+proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
+  ## RFC-0016 HRV-81h. The term a `HashSet` of a seq (`isSeqSetElemTy`)
+  ## holds member `v` at: a Z3 sequence (`Seq (_ BitVec 64)`, or `Seq
+  ## String` for a string element) of its elements, each an integer
+  ## zero-extended to 64 bits or a `bool` as `0`/`1` (both injective). Nim's
+  ## `==` on two seqs is equal lengths and equal elements, and `hash` is
+  ## consistent with it, which is the sequence theory's equality, so two
+  ## keys are equal exactly when the seqs are `==`. Built for a length with
+  ## a structural bound of at most 64 (`seqLenUpperBound`): one `concat` of
+  ## `unit`s per possible length, selected by the length. A seq of no such
+  ## bound (an input's) has no key: `none`, and the caller declines.
+  ## Measured: a masked data ARRAY as the key (the `seqEqMasked` term) is
+  ## not decided as an array index by Z3: `@[1]` and `@[1, 1]` were one
+  ## member in a trusted `sxSat`.
+  if v.kind != svSeq or v.isUnsupportedFieldPlaceholder: return none(Z3AnyAst)
+  if v.seqElemTy == nil or v.seqElemTy.kind != elemTy.seqElemTy.kind:
+    return none(Z3AnyAst)
+  let ub = seqLenUpperBound(v.seqLen) # [placeholder-audited]
+  if ub.isNone or ub.get < 0 or ub.get > 64: return none(Z3AnyAst)
+  let ctx = v.seqLen.ctx # [placeholder-audited]
+  let isStr = elemTy.seqElemTy.kind == itString
+  let rngKind = Z3_get_sort_kind(ctx.raw, ctx.checkErr Z3_get_array_sort_range(
+    ctx.raw, sortOfRaw(ctx, v.seqDataRaw.raw))) # [placeholder-audited]
+  var units: seq[Z3AnyAst]
+  for i in 0 ..< ub.get:
+    let x = wrap[Z3AnyAst](ctx, checkedSelect(ctx, v.seqDataRaw.raw, # [placeholder-audited]
+                                              mkInt(i).raw))
+    var cell: Z3AnyAst
+    if isStr:
+      if rngKind == Z3_BOOL_SORT or rngKind == Z3_BV_SORT: return none(Z3AnyAst)
+      cell = x
+    elif rngKind == Z3_BOOL_SORT:
+      cell = wrap[Z3AnyAst](ctx, checkedIte(ctx, x.raw,
+        toAnyAst(mkBitVec[64](1'i64)).raw, toAnyAst(mkBitVec[64](0'i64)).raw))
+    elif rngKind == Z3_BV_SORT:
+      let w = int(Z3_get_bv_sort_size(ctx.raw, sortOfRaw(ctx, x.raw)))
+      if w > 64: return none(Z3AnyAst)
+      cell = if w == 64: x
+             else: wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_zero_ext(ctx.raw,
+                     cuint(64 - w), x.raw))
+    else: return none(Z3AnyAst)
+    units.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_seq_unit(ctx.raw, cell.raw))
+  proc prefix(n: int): Z3AnyAst =
+    if n == 0:
+      let es = if isStr: ctx.checkErr Z3_mk_string_sort(ctx.raw)
+               else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(64))
+      return wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_seq_empty(ctx.raw,
+        ctx.checkErr Z3_mk_seq_sort(ctx.raw, es)))
+    if n == 1: return units[0]
+    var raws = newSeq[RawZ3Ast](n)
+    for k in 0 ..< n: raws[k] = units[k].raw
+    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_seq_concat(ctx.raw, cuint(n),
+      cast[ptr UncheckedArray[RawZ3Ast]](addr raws[0])))
+  var key = prefix(ub.get)
+  for n in countdown(ub.get - 1, 0):
+    let p = prefix(n)
+    key = wrap[Z3AnyAst](ctx, checkedIte(ctx, (v.seqLen == mkInt(n)).raw, # [placeholder-audited]
+                                         p.raw, key.raw))
+  some(key)
+
 proc seqEqZ3*(a, b: SymVal): Option[Z3Bool] =
   ## RFC-0016 PRC-34. System's `==` on two seqs of a scalar element (the
   ## parser admits only an element type whose `==` is system's own): equal
@@ -4032,8 +4097,8 @@ proc setEqZ3*(a, b: SymVal): Option[Z3Bool] =
   ## free set's unnamed members are the extractor's to place, so an `sxUnsat`
   ## is exact and a witness is replay-checked as any other.
   if a.setElemTy == nil or b.setElemTy == nil or
-     a.setElemTy != b.setElemTy or not isBackedSetElemTy(a.setElemTy):
-    return none(Z3Bool)
+     a.setElemTy != b.setElemTy or not isBuiltSetElemTy(a.setElemTy):
+    return none(Z3Bool)   # RFC-0016 HRV-81h: a seq element too
   if a.setElemTy.kind in {itFloat32, itFloat64}: return none(Z3Bool)
   if isSetAggKind(a.setElemTy):
     for l in setLeafTys(a.setElemTy):
@@ -6578,7 +6643,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # arm is inside `lower`, reachable evaluating `x in mySet` inside a loop
       # guard, the same C-backend silent-loss hazard as the CR-17(a) site
       # above. See `loweringDidDegrade`'s doc comment for the full mechanism.
-      if not isBackedSetElemTy(recv.setElemTy):   # RFC-0005 S8z
+      if not isBuiltSetElemTy(recv.setElemTy):   # RFC-0005 S8z, RFC-0016 HRV-81h
         queueDegrade(seUnsupportedSetCharInterop,
           "HashSet membership not modeled — element type " &
                $recv.setElemTy & ": " & setElemDeclineWhy(recv.setElemTy) &
@@ -6595,6 +6660,12 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # svInt→BV64 via `svIntToBV` (CR-1a precedent, inside `cellOf`);
       # anything else degrades IN-BAND per SND-3 instead of asserting.
       let keyCell = setElemTerm(keySV, recv.setElemTy)
+      if keyCell.isNone and isSeqSetElemTy(recv.setElemTy):   # RFC-0016 HRV-81h
+        queueDegrade(seUnsupportedSetCharInterop,
+          "HashSet membership not modeled: a seq member whose length has no " &
+          "bound of at most 64 (an input's) has no key (seUnsupportedSetCharInterop)")
+        var fresh: seq[Z3Bool]
+        return allocateSym(tBool(), freshDegradeName("__setContainsDegrade"), fresh)
       if keyCell.isNone:
         queueDegrade(weInternalWalkerFault,
           "HashSet membership key lowered to " & plainEnglishSymValKind(keySV.kind) &

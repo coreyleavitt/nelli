@@ -1883,7 +1883,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-07f (697->698, renumbered from 724 at landing): a void call through an inline-lambda element, a `var` seq of routines resized by `setLen`/`newSeq` (nil id 0, a nil call declines on its path), a dispatch past the routine bounds declines by the budget name. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-64b (698->699, renumbered from 725 at landing): a range-typed augmented target through a ref, a ptr, a value field or a seq element steps or converts as the simple variable's range arm; `cstring(s)` of a by-value string formal is its bytes up to the first NUL. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-85f (699->700, renumbered from 727 at landing): an `OrderedTable` closure result and a several-exit cache hit carry their order; a positional tuple element is mutated in place. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "700"
+    ## RFC-0016 W-36k (700->731, placeholder): `isSorted`/`sort`/`sorted` of a seq of `string` by `cmp` are modelled at any length; the adjacent-loop model holds no pair lemma at its skolem. Verdicts change; key bytes change for those calls.
+    check symexWalkerVersion == "731"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

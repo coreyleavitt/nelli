@@ -220,15 +220,16 @@ const explicitRows: seq[StdlibRow] = @[
     "`while s < n` / `while m >= 0` loops: exact where the length is " &
     "concrete, so the loops close; a symbolic length meets the loop unwind " &
     "bound (`algorithm.sort/symbolicLength`), except over a scalar by " &
-    "`cmp`, modelled at any length (W-36i, `lowerHofOrder`), and over an " &
-    "`int` by a `mod`/`div` key (W-36j)", ovf),
+    "`cmp`, modelled at any length (W-36i, `lowerHofOrder`), over an " &
+    "`int` by a `mod`/`div` key (W-36j) and over a `string` (W-36k)", ovf),
   # RFC-0016 W-36f: `isSorted` had no row (`feUnadmitted`).
   walked("algorithm.isSorted",
     "algorithm.nim:507: `result = true`, then `cmp(a[i], a[i+1]) * order > " &
     "0` over the adjacent pairs, `return false` at the first: exact where " &
     "the length is concrete (the loop unrolls, a string comparator read by " &
     "its sign, W-36e); a symbolic length meets the loop unwind bound, " &
-    "except over a scalar by `cmp`, modelled at any length (W-36i); the " &
+    "except over a scalar or a `string` by `cmp`, modelled at any length " &
+    "(W-36i, W-36k); the " &
     "`isSorted(a, order)` overload (algorithm.nim:534) passes `system.cmp[T]`",
     ovf),
   walked("algorithm.*",
@@ -470,9 +471,10 @@ const explicitRows: seq[StdlibRow] = @[
     "of an integer kind or `bool` by `system.cmp` is modelled at any length " &
     "(W-36i: the stable rank, `lowerHofOrder`), as is `isSorted` of a " &
     "float and an `int` seq by a key comparator `cmp(f(x), f(y))`, `f` a " &
-    "`mod`/`div` by literals (W-36j); a `string` element, any other " &
-    "comparator or key, a float `sort`/`sorted` (a NaN's place is the " &
-    "merge's) and a compound element (W-36k), and any other `sort`, " &
+    "`mod`/`div` by literals (W-36j), and a seq of `string` by `cmp` " &
+    "(W-36k); any other comparator or key, a float `sort`/`sorted` (a " &
+    "NaN's place is the merge's) and a compound element (W-36l), and any " &
+    "other `sort`, " &
     "`sorted` or `isSorted` is walked by body, exact at a concrete length, " &
     "a symbolic length declining at the walker's loop unwind (`maxLoopUnwind`)",
     nrTheory),

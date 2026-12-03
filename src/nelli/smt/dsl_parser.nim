@@ -19684,7 +19684,7 @@ proc orderModelOp(n: NimNode; first: string): string =
   ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
   ## `sorted` or `sort` call `n` (`n[1]` the receiver), or "" to walk the
   ## library body as before. Admitted: a `seq` of an integer kind or `bool`
-  ## (a total order under `system.cmp`), and after the receiver only a
+  ## (a total order under `system.cmp`; W-36k: a `string`), and after the receiver only a
   ## literal `SortOrder` and a comparator that is `system.cmp` itself or a
   ## lambda whose whole result is `cmp(x, y)` or `cmp(y, x)` over its two
   ## parameters (the second flips the order). Any other comparator may be no
@@ -19708,9 +19708,11 @@ proc orderModelOp(n: NimNode; first: string): string =
   let rc = classifyType(recv)
   if rc.ty.kind != itSeq: return ""
   let ek = rc.ty.seqElemTy.kind
-  # W-36j: a seq of `string` by `cmp` stays walked (W-36k: the model left a
-  # witness the walked body finds, `isSorted` at length 2, `sxUnknown`)
-  if ek notin {itInt, itBool} and
+  # W-36k: a seq of `string` by `cmp` (the byte order: `memcmp` of the
+  # common prefix, then the length; a total order). W-36j's witness at
+  # length 2 went `sxUnknown` past the string rlimit: `str.<=` for the
+  # order and no pair lemma at the skolem decide it (`lowerHofOrder`)
+  if ek notin {itInt, itBool, itString} and
      not (ek in {itFloat32, itFloat64} and first == "isSorted"):
     return ""
   var asc = true

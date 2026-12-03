@@ -741,8 +741,6 @@ type FloatTextFacts* = object
   bits*: uint64
   fldLo*, fldHi*: int
 
-var floatTextFacts* {.threadvar.}: FloatTextFacts
-
 proc fmtIeeeBits64*(a: SymVal): Z3BitVec[64] =
   ## RFC-0016 W-41k. The IEEE pattern of a float operand as 64 bits (a
   ## float32 widens first, exact).
@@ -762,7 +760,6 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentMaxSplitParts, regexRecDefConds, regexRecFactConds, regexPointSites,
     regexLimitSites, stripDecompConds, stripSynthCounter,
     currentInFlightTypeId, currentInFlightMsg, currentExnRefCounter,
-    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter,
-    floatTextFacts)   # W-41k: set and cleared around one `let`; no Z3 term
+    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter)
 
 registerThreadStateRelease(releaseThreadState)

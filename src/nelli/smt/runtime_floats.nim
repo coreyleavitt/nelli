@@ -207,6 +207,10 @@ proc fmtScaledRoundBig*[WW: static int](a: SymVal; p: int):
   let ten = mkBigBitVec[WW](fmtPow10Dec(p))
   (bvudiv(n, ten), bvurem(n, ten))
 
+var floatTextFacts* {.threadvar.}: FloatTextFacts
+  ## RFC-0016 W-41k. The facts of the float-text `let` being lowered (the
+  ## type lives in `walk_state`, which the walker files import).
+
 proc fmtFloatTextBits(a: SymVal): tuple[bits: Z3BitVec[64]; fldLo, fldHi: int] =
   ## RFC-0016 W-41k. `fmtIeeeBits64(a)` under `floatTextFacts`: the fixed
   ## pattern as a constant, and the exponent-field window (0 .. 2047 when
@@ -921,3 +925,16 @@ proc lowerFloatArm*(env: Env, e: IRExpr): SymVal =
     raise newException(ValueError,  # [raise-audited: category-c: `lower` dispatches only iekFloatLit/iekConvIntToFloat/iekConvFloatToInt/iekConvFloatRange/iekMathCall to lowerFloatArm (runtime.nim, the single call site), all handled above]
       "lowerFloatArm: unexpected e.kind=" & $e.kind &
       " (not iekFloatLit/iekConvIntToFloat/iekConvFloatToInt/iekConvFloatRange/iekMathCall)")
+
+# RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
+# default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
+# a thread that exits leaks none of it. A threadvar added to this module
+# is named here, or tsymex_0016_s8ckr_threadstate_audit fails.
+# `floatTextFacts` is set and cleared around one `let` by the walker
+# (`provenFloatTextLet`); it holds no Z3 term.
+import ../thread_state
+
+proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
+  releaseToDefault(floatTextFacts)
+
+registerThreadStateRelease(releaseThreadState)

@@ -282,9 +282,14 @@ suite "W-41k float fmt: a symbolic value below 2^-100 and an unconstrained one":
   test "a text no subnormal prints is refuted":
     check pinFind(tSubSymDead, tLabel("hit")).status == sxUnsat
   test "a symbolic witness or refutation below 2^-100 is withheld, never wrong (W-41l)":
-    check pinFind(tSym, tLabel("hit"), tenthBudget).status == sxUnknown
-    check pinFind(tSymDead, tLabel("hit"), tenthBudget).status == sxUnknown
-    check pinFind(tSubSym, tLabel("hit"), tenthBudget).status == sxUnknown
+    # Each query over the text circuit comes back unknown from the solver
+    # within the tenth budget (`beSolverUndef`).
+    let rs = [pinFind(tSym, tLabel("hit"), tenthBudget),
+              pinFind(tSymDead, tLabel("hit"), tenthBudget),
+              pinFind(tSubSym, tLabel("hit"), tenthBudget)]
+    for r in rs:
+      check r.status == sxUnknown
+      check r.errors.named(beSolverUndef)
   test "an unconstrained refutation is no longer withheld":
     check pinFind(uSymDead, tLabel("hit")).status == sxUnsat
     check pinFind(uGSymDead, tLabel("hit")).status == sxUnsat

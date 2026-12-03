@@ -4727,10 +4727,12 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           break
       if not found:
         # The parser emits it only inside the arm that binds the slot, so
-        # this is a walk that left the arm without unwinding it: decline.
-        return w.halted(eeUnknownExnType,
+        # this is a walk that left the arm without unwinding it: a walker
+        # invariant, not an unknown exception type (`eeUnknownExnType` is
+        # recorded through the degrade funnel only, S6b).
+        return w.halted(weInternalWalkerFault,
           "`raise e` of an `except ... as e` binding outside the arm that " &
-          "caught it (eeUnknownExnType)")
+          "caught it (weInternalWalkerFault)")
       held = true
     elif stmt.raiseIsReraise:
       if w.frame.inFlightExn.isSome:

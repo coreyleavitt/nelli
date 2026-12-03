@@ -3619,6 +3619,11 @@ const maxRadixSymLen* = 272
   ## every pin in seconds. A symbolic `len` above this declines on its path
   ## (`feUnsupportedOp`).
 
+const toHexBytesOp* = "toHex:bytes"
+  ## RFC-0016 HRV-73d. The `iekRadixFmt` strOp of `toHex(s: string)` (a byte
+  ## string's hex digits, one string operand), beside the radix formats'
+  ## `"<name>:<base>:<digits>:<sig>"`.
+
 const maxModelledInitialSize* = 1'i64 shl 20
   ## RFC-0005 S8at. The largest `initialSize` an `initTable`/`initHashSet`
   ## call is modelled at (`dsl_parser.parseInitContainer`). RFC-0005 S8bc /

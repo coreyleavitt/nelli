@@ -1304,10 +1304,7 @@ proc strSetAtValue*(s: Z3String; i: Z3Int; cv: SymVal): SymVal =
     let hit = jVar == i
     let body = wrap[Z3AnyAst](ctx, checkedIte(ctx, hit.raw, ch.raw,
                                                xVar.raw))
-    var apps = [ctx.checkErr Z3_to_app(ctx.raw, jVar.raw),
-                ctx.checkErr Z3_to_app(ctx.raw, xVar.raw)]
-    let lam = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw,
-      2'u32, cast[ptr UncheckedArray[RawZ3App]](addr apps[0]), body.raw))
+    let lam = lambdaOver2(ctx, jVar, xVar, body)
     let zero = mkInt(0)
     return SymVal(kind: svString, strBuf: sbOwned,
            str: wrap[Z3String](ctx, ctx.checkErr Z3_mk_seq_mapi(ctx.raw,
@@ -2151,6 +2148,34 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # facts, INT-144). L < 1 raised before this (the parser's `Positive`
     # check) and L above `maxRadixSymLen` declined there; a literal len
     # above `maxRadixLen` declined by name.
+    if e.strOp == toHexBytesOp:
+      # RFC-0016 HRV-73d. `toHex(s: string)`: byte `c` of `s` becomes
+      # `HexChars[c shr 4] & HexChars[c and 15]` (strutils). The term is the
+      # exact fold `seq.foldl(λ acc c. acc ++ hex(c shr 4) ++ hex(c and 15),
+      # "", s)` over the 18-bit char code (ADR-0006: at most 0xFF, so the
+      # high nibble is `c shr 4`); it is registered as `s`'s hex rendering
+      # (`registerHexRender`), whose length, bytes and literal equality are
+      # restated without the fold; its length `2 * len(s)` is asserted in a
+      # query that reaches the fold (`hexLenRoots`).
+      let recv = lowerStrOperand(env, e.strArgs[0])
+      requireStr(recv, "toHex")
+      let ctx = requireCurrentContext()
+      inc strCharsCounter
+      let accV = mkStringVar(ctx, "__tohex_acc" & $strCharsCounter)
+      let cV = mkCharVar("__tohex_c" & $strCharsCounter)
+      let code = cV.toBitVec
+      proc digit(n: Z3BitVec[UnicodeCharWidth]): Z3String =
+        mkSeqUnit(mkChar(ite(bvult(n, mkBitVec[UnicodeCharWidth](10)),
+                             n + 48, n + 55)))
+      let hiD = digit(lshr(code, mkBitVec[UnicodeCharWidth](4)))
+      let loD = digit(code and mkBitVec[UnicodeCharWidth](15))
+      let body = concat(concat(accV, hiD), loD)
+      let lam = lambdaOver2(ctx, accV, cV, body)
+      let empty = mkString(ctx, "")
+      let hexed = wrap[Z3String](ctx, ctx.checkErr Z3_mk_seq_foldl(ctx.raw,
+        lam.raw, empty.raw, recv.str.raw))
+      registerHexRender(hexed, recv.str)
+      return SymVal(kind: svString, str: hexed)
     let f = e.strOp.split(':')
     let base         = parseInt(f[1])
     let signed       = f.len > 3 and f[3][0] == 's'
@@ -2458,10 +2483,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       uint32(UnicodeCharWidth - 8), el.bv8.raw))
     let ch = wrap[Z3AnyAst](ctx,
       ctx.checkErr Z3_mk_char_from_bv(ctx.raw, wide.raw))
-    var apps = [ctx.checkErr Z3_to_app(ctx.raw, iVar.raw),
-                ctx.checkErr Z3_to_app(ctx.raw, xVar.raw)]
-    let lam = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw,
-      2'u32, cast[ptr UncheckedArray[RawZ3App]](addr apps[0]), ch.raw))
+    let lam = lambdaOver2(ctx, iVar, xVar, ch)
     let zero = mkInt(0)
     SymVal(kind: svString, strBuf: sbOwned,
            str: wrap[Z3String](ctx, ctx.checkErr Z3_mk_seq_mapi(ctx.raw,

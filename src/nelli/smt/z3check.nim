@@ -322,3 +322,13 @@ proc lambdaOver*(ctx: Z3Context; iVar: Z3Int; body: Z3AnyAst): Z3AnyAst =
   var iApp = ctx.checkErr Z3_to_app(ctx.raw, iVar.raw)
   wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw, 1'u32,
     cast[ptr UncheckedArray[RawZ3App]](addr iApp), body.raw))
+
+proc lambdaOver2*[A, B, C](ctx: Z3Context; a: A; b: B; body: C): Z3AnyAst =
+  ## RFC-0016 HRV-73d. `lambda a b. body` over two owned constants, the
+  ## binary function `seq.mapi` and `seq.foldl` take. Wrapped at once. The
+  ## one place nelli builds a two-variable lambda (`strSetAtValue`'s and
+  ## `iekStrFromChars`' `mapi`, `toHex(s)`'s fold).
+  var apps = [ctx.checkErr Z3_to_app(ctx.raw, a.raw),
+              ctx.checkErr Z3_to_app(ctx.raw, b.raw)]
+  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_lambda_const(ctx.raw, 2'u32,
+    cast[ptr UncheckedArray[RawZ3App]](addr apps[0]), body.raw))

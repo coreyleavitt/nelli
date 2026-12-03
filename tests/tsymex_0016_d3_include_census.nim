@@ -884,7 +884,9 @@ suite "RFC-0016 D3c-7: the strings module and string_lower_support leaf":
     # 5 -> 6, RFC-0016 INT-57: `intRenders`, the run's registered integer
     # renderings. It holds Z3 terms of the run's context, so it is one the
     # per-run reset must clear, and the loop below checks that it does.
-    check tvs.len == 6
+    # 6 -> 7, RFC-0016 HRV-73d: `hexRenders`, the run's `toHex(s)` hex
+    # renderings, Z3 terms of the run's context, reset per run likewise.
+    check tvs.len == 7
     for n in tvs:
       checkpoint n
       if n in ["notInFormOverride", "linkedNotInForm"]:

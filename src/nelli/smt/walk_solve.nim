@@ -7070,6 +7070,9 @@ proc globalRoots*(base: openArray[Z3Bool]): seq[Z3Bool] =
   # query names.
   for c in hofFilterRoots(currentContext(), reach):
     roots.add c
+  # RFC-0016 HRV-73d: the length of each `toHex(s)` fold the query reaches.
+  for c in hexLenRoots(currentContext(), reach):
+    roots.add c
   roots
 
 proc pathRoots*(path: Path; extra: openArray[Z3Bool] = []): seq[Z3Bool] =

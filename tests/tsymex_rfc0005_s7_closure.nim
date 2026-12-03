@@ -515,6 +515,10 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## terms the query names. Each is true of the recursive definitions at
     ## every argument, so it prunes no real input.
     ##
+    ## RFC-0016 HRV-73d adds `hexLenRoots`, last: `len(t) == 2 * len(s)`
+    ## for each `t = toHex(s)` fold the query reaches, true of the fold's
+    ## definition at every `s`, so it prunes no real input.
+    ##
     ## RFC-0016 INT-34 B5: the four routines moved, whole, to `walk_solve.nim`.
     let solveSrc = smtDir / "walk_solve.nim"
     var drained: seq[string]
@@ -528,7 +532,8 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
                        "regexRecFactConds", "cardConds",
                        "indexSplitRoots(currentContext(), reach)",
                        "refProvenanceRoots(currentContext(), reach)",
-                       "hofFilterRoots(currentContext(), reach)"]
+                       "hofFilterRoots(currentContext(), reach)",
+                       "hexLenRoots(currentContext(), reach)"]
     check "roots.add globalRoots(roots)" in
       routineBody(solveSrc, "pathRoots")
     for caller in ["trySolve", "loopArmInfeasible"]:

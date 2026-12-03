@@ -8,7 +8,7 @@
 ## 1 raises `RangeDefect` at its `Positive` conversion.
 ## Each definite verdict is `pinFind` (native replay on c and cpp) with a
 ## reachable twin and a refuting twin. Kept declined by name (HRV-73c):
-## `toHex(s: string)`, `parseFloat`. HRV-73c made a symbolic `len` of
+## `parseFloat`; HRV-73d modelled `toHex(s: string)` (`d1` decides). HRV-73c made a symbolic `len` of
 ## another width exact (`d3`) and a pad byte refutable (`s6d`).
 import std/[unittest, strutils, sequtils]
 import nelli
@@ -146,7 +146,8 @@ suite "HRV-73b: radix formats past the operand's width and length":
     check pinFind(r1, tRaisedExn("RangeDefect")).status == sxRaised
     check pinFind(r1d, tRaisedExn("RangeDefect")).status == sxUnsat
   test "declined by name":
-    declined(d1, seUnsupportedStringOp)
+    # HRV-73d: `toHex(s: string)` is modelled (`tsymex_0016_hrv73d_tohex`).
+    sat(d1)
     declined(d2, seUnsupportedStringOp)
     # HRV-73c: an `int32` len lowers like an `int` one.
     sat(d3)

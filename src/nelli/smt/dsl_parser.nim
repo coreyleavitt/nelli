@@ -27722,7 +27722,8 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
                    freshSynth(ctx, "exnslot")
                  else: ""
       # RFC-0016 HRV-21c: this arm is nested in another arm of the routine.
-      let inArm = ctx.procScoped.handlerBinds.len > 0
+      let nBinds = ctx.procScoped.handlerBinds.len   # S8x: a scalar read
+      let inArm = nBinds > 0
       ctx.procScoped.handlerBinds.add bound
       ctx.procScoped.handlerSlots.add slot
       ctx.procScoped.handlerMsgOk.add(bound != nil and

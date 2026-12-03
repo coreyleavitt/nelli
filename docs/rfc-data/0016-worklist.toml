@@ -3323,12 +3323,23 @@ cells = ["stdlib:strformat.formatValue/specifier", "stdlib:strformat.alignString
 id = "W-41k"
 table = "5.9"
 title = "the float fmt remainder W-41j left: e/g outside [2^-100, 2^63), a precision 17 to 32 for e/g, a precision above 64 over a non-ASCII string, a witness search over the integer text of f"
-state = "open"
+state = "closed"
 source = "W-41j"
-note = "Open, never a wrong verdict; none is a ceiling. (1) `e` and `g` of a nonzero |x| < 2^-100 or >= 2^63 decline by name (`at type e` / `at type g`): `fmtSciRound` scales by `5^(p - E)` in a 160/192-bit width (below) and takes the integer part as a 64-bit value (above). The exact route is W-41j's: for |x| >= 2^63 the digits of the 1024-bit `m << e` (`fmtIntegerBits`) with a decimal exponent from the digit count and a rounding to `p + 1` digits of a variable-length integer (a division by `10^(E-p)` at 1024 bits is the cost to measure: about 10 M gates by a variable divisor), below 2^-100 `m * 5^j` reaches about 815 bits (5e-324 is `4.940656e-324`). The same reachable decline withholds an sxUnsat over a domain reaching those ranges. (2) A precision 17 to 32 for `e` and `g` declines (`a float precision above 16`): `F < 2 * 10^(p+1)` passes the unsigned 64-bit `fmtSciRound` value; it needs a 128-bit `N` and two registered halves as W-41j did for `f` (`$fscaledw`). (3) A precision above 64 over a string with a byte above 0x7f needs a different encoding of `runeOffsets`, not a wider cap (W-41h measured 128: sxUnknown at 9 to 27 s). (4) Precision, not soundness: a witness search by the length or the digits of `f`'s integer text above 2^53 is sxUnknown (uc4/uc6 in `tsymex_0016_w41j_floatfmt`); registering a wide rendering with the INT-57 length and literal-compare machinery (today 8/16/32/64-bit only) is the route."
+note = "closed at walker 714 (placeholder). (2) CLOSED: `e`/`E`, `g`/`G` (and `formatFloat` at `ffScientific`/`ffDefault`) at a precision 17 to 32: `fmtSciRoundWide` carries `F` and `N` at 128 bits (the scale `m * 5^j` at 224), `$fsci:<p>:rh|rl` renders the rest as two registered 16-digit halves (W-41j's route for `f`), and `$fgen` renders `Q` and `R` from 128 bits by halves (from `P = 17`, where `10^(P+3)` passes 2^64). The `a float precision above 16` decline is gone. (1) CLOSED: every finite magnitude. From 2^63 (`$fsciH`/`$fgenH`, `fmtSciRoundHuge`) the 1024-bit `m << e` is divided by `10^k` (a table over `k`) by restoring division over only the quotient's columns (`F < 2 * 10^(p+1)`: 25 columns at `.6e`, 111 at `.32e`), not a 1024-bit divider; below 2^-100 (`$fsciT`/`$fgenT`, `fmtSciRoundTiny`) the significand is normalised (subnormals) and `m * 5^j` is built at 896 bits by shift-and-add. The window decline (`at type e`/`at type g`, `at ffScientific`/`at ffDefault`) is gone, so a refutation over an unconstrained float decides (`fmt\"{x:e}\" == \"1.5e+00\"` sxUnsat). Pinned natively (`pinFind`, sxSat and sxUnsat twins) in `tests/tsymex_0016_w41k_floatfmt.nim`; w41h dfPrec/dfEDead/dfGDead/dfBareDead, w41i eSymDead/eSymShort/eHuge/eTiny/gHuge, w41j dE17/dG20, w36f o1/o2/o4 and prc_strlib_f_prec dfFloat moved from declines to exact. (3) and (4) carried to W-41l, with a refutation by a suffix of the text (`endsWith`), which is sxUnknown."
 home = "Wave 5 (after W-41j)"
-pins = ["tsymex_0016_w41h_floatfmt", "tsymex_0016_w41i_floatfmt", "tsymex_0016_w41j_floatfmt"]
+pins = ["tsymex_0016_w41h_floatfmt", "tsymex_0016_w41i_floatfmt", "tsymex_0016_w41j_floatfmt", "tsymex_0016_w41k_floatfmt"]
 cells = ["stdlib:strformat.formatValue/specifier", "stdlib:strformat.alignString/nonAscii"]
+
+[[row]]
+id = "W-41l"
+table = "5.9"
+title = "the float fmt remainder W-41k left: a precision above 64 over a non-ASCII string, a witness search or refutation over a part of a float text (its length, a suffix, the integer text of f above 2^53)"
+state = "open"
+source = "W-41k"
+note = "Open, never a wrong verdict; none is a ceiling. (1) A string precision above 64 over a string with a byte above 0x7f needs a different encoding of `runeOffsets`, not a wider cap (W-41h measured 128: sxUnknown at 9 to 27 s); not attempted in W-41k. (2) Precision, not soundness: a query over a PART of a float's text rather than the whole text is sxUnknown where the part is a sequence-solver fact over a concatenation of registered renderings: `fmt\"{x:.20e}\".endsWith(\"e+01\")` over [1, 10) (`sym20Suffix` in `tsymex_0016_w41k_floatfmt`, measured sxUnknown at the default budget; the whole-text refutation `sym20Exp` is sxUnsat), and the length or the digits of `f`'s integer text above 2^53 (uc4/uc6 in `tsymex_0016_w41j_floatfmt`). The route is a length and suffix registration of the composed text with the INT-57 machinery (today 8/16/32/64-bit renderings only); not attempted in W-41k."
+home = "Wave 5 (after W-41k)"
+pins = ["tsymex_0016_w41g_strlib", "tsymex_0016_w41j_floatfmt", "tsymex_0016_w41k_floatfmt"]
+cells = ["stdlib:strformat.alignString/nonAscii"]
 
 [[row]]
 id = "W-42"

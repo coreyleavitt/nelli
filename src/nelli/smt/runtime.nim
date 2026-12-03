@@ -7062,6 +7062,38 @@ var hofArmsFailed {.threadvar.}: bool
   ## RFC-0016 HRV-09c. A value exit whose value could not be read (a bare
   ## `return` of a type with no zero value): the symbolic model is not taken.
 
+proc rawAppArgs(ctx: Z3Context; a: RawZ3Ast): seq[RawZ3Ast] =
+  ## The arguments of an application term (none for any other ast kind).
+  if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return
+  let app = Z3_to_app(ctx.raw, a)
+  for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+    result.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+
+proc rawMentionsAny(ctx: Z3Context; t: RawZ3Ast;
+                    cs: openArray[RawZ3Ast]): bool =
+  ## Whether the term `t` has any of `cs` as a subterm (a DAG walk).
+  var seen: HashSet[int]
+  var work = @[t]
+  while work.len > 0:
+    let x = work.pop()
+    for c in cs:
+      if x == c: return true
+    let id = astId(ctx, x)
+    if id in seen: continue
+    seen.incl id
+    for a in rawAppArgs(ctx, x): work.add a
+
+func exitValueBinds(t: Taint): bool =
+  ## RFC-0016 HRV-09h. Whether a closure body's value exit tainted `t` may be
+  ## bound as the call's value. A path tainted `{scSpurious}` alone carries
+  ## only `dcFreshSymbol` degrades (`pathTaint`): its values and conditions
+  ## over-approximate the real ones (an opaque call's havoc is a fresh value
+  ## for each cell it may write), so `guard -> funcApp == v` over it holds of
+  ## every real execution along it, and the calling path keeps the taint
+  ## (a hit is replayed). A path carrying `scIncomplete` (a substituted,
+  ## fabricated or unanswered degrade) may hold a wrong value: never bound.
+  scIncomplete notin t
+
 proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         label: string; callerEnv: Env;
                         bodyOverride: IRStmt = nil;
@@ -7512,6 +7544,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         var freshRawWrapPc: seq[Z3Bool]
         allocateSym(cb.retTy, freshDegradeName("__closureRet.rawwrapfail"),
                     freshRawWrapPc)
+  # RFC-0016 HRV-09h: every term of this occurrence's result, which a
+  # return's binding (the last pc conjunct of a returned path) mentions.
+  var funcAppAsts: seq[RawZ3Ast]
+  if not cloRet: svAsts(funcApp, funcAppAsts)
   # ---- 3. Inline-budget guard (CallFrameCtx.closureInlineCount). ----
   # `currentWalkCtxPtr` is nil only outside an active walk (the C2a probes never
   # reach here). If absent, fall back to the funcApp alone (no descent, no
@@ -8114,6 +8150,12 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # path taint reaches the caller through `closureDegrade`; the whole-run
   # `closureForcedUnknown` that read it went in RFC-0005 S9) instead of
   # asserting a possibly-wrong value as a permanent ground fact.
+  # RFC-0016 HRV-09h: only an exit that may hold a wrong value is dropped
+  # (`exitValueBinds`: its taint carries `scIncomplete`). A `{scSpurious}`
+  # exit (an opaque call's havoc) over-approximates its value with symbols
+  # fresh to this occurrence, so it binds; the symbolic `map`/`filter` model
+  # would share them across every index, so it does not take such a body
+  # (`hofArmsFailed`).
   var uncertainDrop = false
   # RFC-0016 HRV-79c: a closure-returning body's value exits, each carrying
   # the closure it built on `result` (no retEq conjunct on the pc).
@@ -8139,10 +8181,20 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     # back a tainted path with NO binding, and a straight-line body leaves
     # its pc empty: it was skipped here as if it had no value, and the call
     # result stayed free with no taint on the calling path.
+    #
+    # RFC-0016 HRV-09h: a path tainted `{scSpurious}` alone (an opaque call's
+    # havoc in the body) binds as a clean one when its last pc conjunct is
+    # the return's binding (it mentions this occurrence's `funcApp`, which
+    # nothing in the body can name): the tainted returns `completeReturn`
+    # parks unbound (a bare `return` with no zero value, an unwired composite
+    # binding) end on a body condition instead and stay dropped.
     if cp.taint != {}:
       sawValue = true
-      uncertainDrop = true
-      continue
+      if not exitValueBinds(cp.taint) or cp.pc.len == 0 or
+         not rawMentionsAny(ctx, cp.pc[^1].raw, funcAppAsts):
+        uncertainDrop = true
+        continue
+      if collectArms: hofArmsFailed = true
     if cp.pc.len == 0: continue
     sawValue = true
     # ADR-0012: cp.pc holds ONLY genuine branch conditions now (defect-survivor
@@ -8165,11 +8217,13 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     if cloRet: break
     if cp.env.hasKey("result"):
       sawValue = true
-      if cp.taint != {} or svMentionsUninit(cp.env["result"]):
+      if not exitValueBinds(cp.taint) or svMentionsUninit(cp.env["result"]):
         # RFC-0005 S8bq: a result holding a `newSeqUninit` seq is not bound
         # (as `completeReturn` declines one): the closure veto taints.
+        # RFC-0016 HRV-09h: a `{scSpurious}` exit binds (`exitValueBinds`).
         uncertainDrop = true
         continue
+      if cp.taint != {} and collectArms: hofArmsFailed = true
       assertArm(cp.pc, retBindEq(funcApp, cp.env["result"]))
       if collectArms: hofArms.add (bc: cp.pc, v: cp.env["result"])   # HRV-09c
     else:
@@ -8192,9 +8246,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       # is wired for -- for those, classified-decline exactly like R2's own
       # twin does, never bind a value the walker cannot back soundly.
       sawValue = true
-      if cp.taint != {}:
+      if not exitValueBinds(cp.taint):   # RFC-0016 HRV-09h
         uncertainDrop = true
         continue
+      if cp.taint != {} and collectArms: hofArmsFailed = true
       try:
         let zeroVal = defaultZero(cb.retTy, "__closureRet.zerodefault")
         assertArm(cp.pc, retBindEq(funcApp, zeroVal))
@@ -8837,11 +8892,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return ""
     $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw,
       Z3_get_app_decl(ctx.raw, Z3_to_app(ctx.raw, a))))
-  proc appArgs(a: RawZ3Ast): seq[RawZ3Ast] =
-    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return
-    let app = Z3_to_app(ctx.raw, a)
-    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
-      result.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+  proc appArgs(a: RawZ3Ast): seq[RawZ3Ast] = rawAppArgs(ctx, a)
   proc isFreshRet(a: RawZ3Ast): bool =
     if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST or
        Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, a)) != 0: return false
@@ -8853,16 +8904,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       if ch notin {'0' .. '9'} or num > 100_000_000: return false
       num = num * 10 + (ord(ch) - ord('0'))
     num > synth0 and num <= synth1
-  proc mentionsAst(t, c: RawZ3Ast): bool =
-    var seen: HashSet[int]
-    var work = @[t]
-    while work.len > 0:
-      let x = work.pop()
-      if x == c: return true
-      let id = astId(ctx, x)
-      if id in seen: continue
-      seen.incl id
-      for a in appArgs(x): work.add a
+  proc mentionsAst(t, c: RawZ3Ast): bool = rawMentionsAny(ctx, t, [c])
   proc hasFreshRet(t: RawZ3Ast): bool =
     var seen: HashSet[int]
     var work = @[t]

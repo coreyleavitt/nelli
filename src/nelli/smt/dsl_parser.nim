@@ -5010,7 +5010,8 @@ proc procArrayLambdaElem(e, arr: NimNode): bool =
   if impl.kind notin RoutineNodes or impl.len < 7: return false
   not procArrayUsedInNested(impl[6], arr, false)
 
-proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
+proc procArrayShape(callee: NimNode):
+    tuple[elems: seq[NimNode], lo: int, overBudget: bool] =
   ## RFC-0016 HRV-07b. `callee` is `fs[i]` with a symbolic `i` and `fs` a
   ## `let` array (`[f0, f1]`) or seq (`@[f0, f1]`) literal whose every
   ## element is a top-level routine (`procLetTarget`): those routines in
@@ -5019,6 +5020,10 @@ proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
   ## Empty for any other shape, which keeps its decline. HRV-07c: an array
   ## indexed from a literal other than 0, by an enum or by a range, with an
   ## index of any integer, enum or range type.
+  ## RFC-0016 HRV-07f: a shape that is one of these in every respect but has
+  ## more than `maxProcArrayDesugar` distinct routines or `maxProcArrayElems`
+  ## elements is `overBudget` (no elements): its call declines by the budget
+  ## name (`procArrayBudgetDecline`), the bounds being a policy.
   if callee.kind != nnkBracketExpr or callee.len != 2: return
   let arr = callee[0]
   if arr.kind != nnkSym or symKind(arr) != nskLet: return
@@ -5046,8 +5051,8 @@ proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
   if init.kind in {nnkCall, nnkPrefix, nnkCommand} and init.len == 2 and
      init[0].kind == nnkSym and init[0].strVal == "@":
     init = strip(init[1])
-  if init.kind != nnkBracket or init.len == 0 or
-     init.len > maxProcArrayElems: return
+  if init.kind != nnkBracket or init.len == 0: return
+  let tooLong = init.len > maxProcArrayElems
   var lo = 0
   if arr.typeKind == ntyArray:
     let (ok, l) = procArrayIndexLow(arr, init.len)
@@ -5070,12 +5075,20 @@ proc procArrayShape(callee: NimNode): tuple[elems: seq[NimNode], lo: int] =
     for d in uniq:
       if d == t: seen = true
     if not seen: uniq.add t
-  if uniq.len > maxProcArrayDesugar: return
-  (elems, lo)
+  if tooLong or uniq.len > maxProcArrayDesugar:
+    return (newSeq[NimNode](), lo, true)
+  (elems, lo, false)
 
 proc procArrayCallElems(callee: NimNode): seq[NimNode] =
   ## RFC-0016 HRV-07b. The routines `procArrayShape` dispatches over.
   procArrayShape(callee).elems
+
+proc procArrayDispatched(callee: NimNode): bool =
+  ## RFC-0016 HRV-07f. A call through `callee` is dispatched over its
+  ## routines, or declines by the budget name: either way nothing reads the
+  ## array as a value.
+  let sh = procArrayShape(callee)
+  sh.elems.len > 0 or sh.overBudget
 
 proc countProcArrayUses(n, sym: NimNode; other: var int) =
   ## RFC-0016 HRV-07b. The uses of `sym` in `n` that are not the callee base
@@ -5085,7 +5098,7 @@ proc countProcArrayUses(n, sym: NimNode; other: var int) =
     return
   if n.kind in {nnkCall, nnkCommand} and n.len > 0 and
      n[0].kind == nnkBracketExpr and n[0].len == 2 and n[0][0] == sym and
-     procArrayCallElems(n[0]).len > 0:
+     procArrayDispatched(n[0]):
     countProcArrayUses(n[0][1], sym, other)
     for i in 1 ..< n.len: countProcArrayUses(n[i], sym, other)
     return
@@ -5107,7 +5120,7 @@ proc dropDeadProcArrayLets(n, root: NimNode): bool =
         proc anyUse(x: NimNode) =
           if x.kind in {nnkCall, nnkCommand} and x.len > 0 and
              x[0].kind == nnkBracketExpr and x[0].len == 2 and
-             x[0][0] == d[0] and procArrayCallElems(x[0]).len > 0:
+             x[0][0] == d[0] and procArrayDispatched(x[0]):
             hasUse = true
           for c in x: anyUse(c)
         anyUse(root)
@@ -17279,7 +17292,16 @@ proc procArrayCallIR(n: NimNode; elems: seq[NimNode];
     let call = copyNimTree(n)
     call[0] = e
     let body =
-      if isVoid: parseStmt(call, ctx)
+      if isVoid and e.kind == nnkLambda:
+        # RFC-0016 HRV-07f: a void call through an inline lambda is the
+        # expression arm's call (`parseExpr`'s non-symbol callee binds the
+        # lambda and calls it through `closureCallIR`), its value sunk; the
+        # statement arm declines a non-symbol callee
+        var bodyPre: seq[IRStmt]
+        let bodyIR = parseExpr(call, bodyPre, ctx)
+        bodyPre.add mkLet(freshSynth(ctx, "closureCallSink"), tBool(), bodyIR)
+        mkBlock(bodyPre)
+      elif isVoid: parseStmt(call, ctx)
       else:
         var bodyPre: seq[IRStmt]
         let bodyIR = parseExpr(call, bodyPre, ctx)
@@ -17329,7 +17351,19 @@ proc procSeqInit(init: NimNode): NimNode =
     if x.kind == nnkBracket: return x
   nil
 
-proc procSeqShape(sq: NimNode): seq[NimNode] =
+proc procSeqNewLen(init: NimNode): NimNode =
+  ## RFC-0016 HRV-07f. The length argument of a `newSeq[T](n)` initialiser,
+  ## nil otherwise.
+  var x = init
+  while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and x.len > 0:
+    x = x[^1]
+  if x.kind in {nnkCall, nnkCommand} and x.len == 2 and
+     isBuiltinNamed(x[0], ["newSeq"]):
+    return x[1]
+  nil
+
+proc procSeqInfo(sq: NimNode):
+    tuple[rs: seq[NimNode], nilable, overBudget: bool] =
   ## RFC-0016 HRV-07e. The routines a `var` seq of proc values `sq` can hold,
   ## in the order its owner's body first writes them; empty when `sq` is not
   ## such a seq. Every element of the seq is one of a finite set of known
@@ -17341,7 +17375,16 @@ proc procSeqShape(sq: NimNode): seq[NimNode] =
   ## of a routine, `sq[i] = r` of a routine, a call `sq[i](args)`, `len` and
   ## `high`; and no nested routine, lambda or `do` block names it (a capture
   ## would hold the proc values themselves). Any other use (passed on,
-  ## copied, iterated, `setLen`, `newSeq`, a nil) keeps the old decline.
+  ## copied, iterated, compared, a nil written) keeps the old decline.
+  ##
+  ## RFC-0016 HRV-07f. Also admitted: a declaration with no initialiser (the
+  ## empty seq) or from `newSeq[T](n)`, `setLen(sq, n)` and the statement
+  ## `newSeq(sq, n)`. A slot these grow holds a nil proc value: id 0, the ids
+  ## of the routines being 1 .. `rs.len`, so Nim's zero of the id seq is the
+  ## nil a grown slot holds (`nilable`; a call through it declines on its
+  ## path, `procSeqCallIR`). More than `maxProcArrayDesugar` routines is
+  ## `overBudget` (no routines): the seq declines by the budget name at its
+  ## declaration (`procSeqBudgetDecline`).
   if sq.kind != nnkSym or symKind(sq) != nskVar or isModuleGlobal(sq) or
      sq.typeKind != ntySequence:
     return
@@ -17353,6 +17396,7 @@ proc procSeqShape(sq: NimNode): seq[NimNode] =
   var rs: seq[NimNode]
   var ok = true
   var declared = false
+  var nilable = false
   proc note(r: NimNode) =
     if r == nil: ok = false; return
     for d in rs:
@@ -17364,15 +17408,26 @@ proc procSeqShape(sq: NimNode): seq[NimNode] =
       if n == sq: ok = false
       return
     if n.kind == nnkIdentDefs and n.len == 3 and n[0] == sq:
+      declared = true
+      if n[2].kind == nnkEmpty: return
+      let nl = procSeqNewLen(n[2])
+      if nl != nil:
+        nilable = true
+        scan(nl)
+        return
       let br = procSeqInit(n[2])
       if br == nil: ok = false; return
-      declared = true
       for e in br: note(procSeqRoutine(e, sq))
       return
     if n.kind in {nnkCall, nnkCommand}:
       if n.len == 3 and isSystemMagic(n[0], ["add"]) and
          procSeqBase(n[1]) == sq:
         note(procSeqRoutine(n[2], sq))
+        return
+      if n.len == 3 and isBuiltinNamed(n[0], ["setLen", "newSeq"]) and
+         procSeqBase(n[1]) == sq:
+        nilable = true
+        scan(n[2])
         return
       if n.len == 2 and isSystemMagic(n[0], ["len", "high"]) and
          procSeqBase(n[1]) == sq:
@@ -17390,22 +17445,101 @@ proc procSeqShape(sq: NimNode): seq[NimNode] =
       return
     for c in n: scan(c)
   scan(impl[6])
-  if not ok or not declared or rs.len == 0 or rs.len > maxProcArrayDesugar:
-    return
-  rs
+  if not ok or not declared or rs.len == 0: return
+  if rs.len > maxProcArrayDesugar: return (newSeq[NimNode](), false, true)
+  (rs, nilable, false)
+
+proc procSeqShape(sq: NimNode): seq[NimNode] =
+  ## RFC-0016 HRV-07e. The routines of `procSeqInfo`, empty when `sq` is not
+  ## a modelled seq of routines (or is past the budget).
+  procSeqInfo(sq).rs
 
 proc procSeqId(rs: seq[NimNode]; e, sq: NimNode): IRExpr =
-  ## RFC-0016 HRV-07e. The id of the routine `e` names in `rs`.
+  ## RFC-0016 HRV-07e. The id of the routine `e` names in `rs`. HRV-07f: 1 ..
+  ## `rs.len`, 0 being the nil proc value.
   let r = procSeqRoutine(e, sq)
   for k, d in rs:
-    if d == r: return mkIntLit(int64(k))
+    if d == r: return mkIntLit(int64(k + 1))
   nil
 
-proc procSeqDeclIR(d: NimNode; rs: seq[NimNode]): IRStmt =
+proc procSeqDeclIR(d: NimNode; rs: seq[NimNode]; preamble: var seq[IRStmt];
+                   ctx: ParseCtx): IRStmt =
   ## RFC-0016 HRV-07e. `var fs = @[r0, r1]` as the seq of their ids.
-  var ids: seq[IRExpr]
-  for e in procSeqInit(d[2]): ids.add procSeqId(rs, e, d[0])
-  mkLet(d[0].strVal, tSeq(tInt()), mkSeqLit(ids, tInt()))
+  ## HRV-07f: no initialiser is the empty seq; `newSeq[T](n)` is `n` nil ids
+  ## (Nim's zero of the id seq), its length guarded as `newSeq`'s.
+  let ids =
+    if d[2].kind == nnkEmpty: mkSeqLit(@[], tInt())
+    elif procSeqNewLen(d[2]) != nil:
+      mkSeqNew(parseNewSeqLen(procSeqNewLen(d[2]), "newSeq", preamble, ctx),
+               tInt(), zeroed = true, ofCap = false)
+    else:
+      var lits: seq[IRExpr]
+      for e in procSeqInit(d[2]): lits.add procSeqId(rs, e, d[0])
+      mkSeqLit(lits, tInt())
+  mkLet(d[0].strVal, tSeq(tInt()), ids)
+
+proc procSeqBudgetDecline(sq: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-07f. A `var` seq of routines over more than
+  ## `maxProcArrayDesugar` distinct routines declines at its declaration by
+  ## the budget name, and the marker ends the path: every use of the seq is
+  ## after the declaration, so none is walked with the seq unbound.
+  ctx.declineAtSite(beBudgetExhaustedUnmodelled,
+    siteMsg(sq, "a call through the seq of routines `" & sq.strVal &
+            "` would be dispatched over more than " & $maxProcArrayDesugar &
+            " distinct routines (the dispatch budget) " &
+            "(beBudgetExhaustedUnmodelled)"),
+    "a seq of routines past the dispatch budget", halt = true)
+
+proc procArrayBudgetDecline(n: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-07f. A call through a `let` array or seq of routines past
+  ## `maxProcArrayDesugar` distinct routines or `maxProcArrayElems` elements
+  ## declines by the budget name; the marker ends the path (no value is
+  ## bound for the call).
+  ctx.declineAtSite(beBudgetExhaustedUnmodelled,
+    siteMsg(n, "the call `" & n.repr & "` would be dispatched over more " &
+            "than " & $maxProcArrayDesugar & " distinct routines or " &
+            $maxProcArrayElems & " elements (the dispatch budget) " &
+            "(beBudgetExhaustedUnmodelled)"),
+    "a call through an array of routines past the dispatch budget",
+    halt = true)
+
+proc procSeqStmtIR(n: NimNode; preamble: var seq[IRStmt];
+                   ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-07e/f. A statement writing a `var` seq of routines
+  ## (`procSeqInfo`), nil for any other: `fs.add r` adds its id, `fs[i] = r`
+  ## stores it, `setLen(fs, n)` resizes the id seq (a grown slot is id 0,
+  ## nil), `newSeq(fs, n)` is `n` nil ids. Over the budget each is empty:
+  ## the declaration's marker has ended the path.
+  var sq: NimNode = nil
+  if n.kind in {nnkCall, nnkCommand} and n.len == 3 and
+     (isSystemMagic(n[0], ["add"]) or
+      isBuiltinNamed(n[0], ["setLen", "newSeq"])):
+    sq = procSeqBase(n[1])
+  elif n.kind == nnkAsgn and n.len == 2 and n[0].kind == nnkBracketExpr and
+       n[0].len == 2:
+    sq = procSeqBase(n[0][0])
+  if sq == nil or sq.kind != nnkSym: return nil
+  let info = procSeqInfo(sq)
+  if info.overBudget: return mkBlock(@[])
+  let rs = info.rs
+  if rs.len == 0: return nil
+  if n.kind == nnkAsgn:
+    let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
+    return mkIndexAssignStmt(sq.strVal, idxIR, procSeqId(rs, n[1], sq),
+                             siteLoc(n))
+  if isSystemMagic(n[0], ["add"]):
+    return mkAssign(sq.strVal, mkSeqAdd(mkVar(sq.strVal),
+                                        procSeqId(rs, n[2], sq)))
+  let lenIR = parseNewSeqLen(n[2], n[0].strVal, preamble, ctx)
+  if n[0].strVal == "newSeq":
+    return mkAssign(sq.strVal, mkSeqNew(lenIR, tInt(), zeroed = true,
+                                        ofCap = false))
+  # `setLen`: the length first, then the seq it resizes (as `parseSetLen`
+  # reads a bare variable)
+  let newTmp = freshSynth(ctx, "setLenNew")
+  preamble.add mkSetLenStmt(newTmp, mkVar(sq.strVal), lenIR, tSeq(tInt()),
+                            siteLoc(n))
+  mkAssign(sq.strVal, mkVar(newTmp))
 
 proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
                    preamble: var seq[IRStmt]; ctx: ParseCtx;
@@ -17416,7 +17550,12 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
   ## the callee first), then `if id == 0: r0(args) elif ...`, each arm the
   ## direct call of that routine. The last routine is the rest: every id the
   ## seq holds is one of the set's.
+  ## RFC-0016 HRV-07f: ids are 1 .. `rs.len`. A seq that can hold a nil
+  ## (`nilable`: grown by `setLen`, built by `newSeq`) has an arm per routine
+  ## and the rest is the nil proc value, which natively ends the process: a
+  ## decline on that path only, whose marker ends it.
   let sq = procSeqBase(n[0][0])
+  let nilable = procSeqInfo(sq).nilable
   let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
   let idv = freshSynth(ctx, "psid")
   preamble.add mkIndexStmt(idv, mkVar(sq.strVal), idxIR, tInt(), siteLoc(n))
@@ -17433,10 +17572,18 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
         let bodyIR = parseExpr(call, bodyPre, ctx)
         bodyPre.add mkLet(tmp, resultTy, bodyIR)
         (if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre))
-    branches.add mkBranch(mkBinop(bEq, mkVar(idv), mkIntLit(int64(k))), body)
-  let last = branches[^1].body
-  branches.setLen branches.len - 1
-  preamble.add(if branches.len == 0: last else: mkIf(branches, last))
+    branches.add mkBranch(mkBinop(bEq, mkVar(idv), mkIntLit(int64(k + 1))),
+                          body)
+  if nilable:
+    preamble.add mkIf(branches, ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "the call `" & n.repr & "` may read a slot of `" &
+              sq.strVal & "` that `setLen` or `newSeq` left a nil proc " &
+              "value, which natively ends the process (feUnsupportedOp)"),
+      "a call through a nil proc value of a seq of routines", halt = true))
+  else:
+    let last = branches[^1].body
+    branches.setLen branches.len - 1
+    preamble.add(if branches.len == 0: last else: mkIf(branches, last))
   if isVoid: mkBoolLit(true) else: mkVar(tmp)
 
 proc procSeqCallee(callee: NimNode): seq[NimNode] =
@@ -21440,15 +21587,28 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       return procFieldCallIR(n, preamble, ctx).e   ## RFC-0005 S8bn
     let calleeSym = n[0]
     block procArrayCall:   # RFC-0016 HRV-07b
-      let pae = procArrayCallElems(calleeSym)
-      if pae.len > 0:
-        return procArrayCallIR(n, pae, preamble, ctx,
+      let pash = procArrayShape(calleeSym)
+      if pash.elems.len > 0:
+        return procArrayCallIR(n, pash.elems, preamble, ctx,
                                n.typeKind in {ntyVoid, ntyNone})
+      if pash.overBudget:   # RFC-0016 HRV-07f
+        preamble.add procArrayBudgetDecline(n, ctx)
+        let z = zeroValueForType(classifyType(n).ty)
+        return (if z != nil: z else: mkBoolLit(true))
     block procSeqCall:   # RFC-0016 HRV-07e: a `var` seq of routines
+      if calleeSym.kind == nnkBracketExpr and calleeSym.len == 2 and
+         procSeqInfo(procSeqBase(calleeSym[0])).overBudget:
+        # RFC-0016 HRV-07f: past the declaration's halt
+        let z = zeroValueForType(classifyType(n).ty)
+        return (if z != nil: z else: mkBoolLit(true))
       let psr = procSeqCallee(calleeSym)
       if psr.len > 0:
         return procSeqCallIR(n, psr, preamble, ctx,
                              n.typeKind in {ntyVoid, ntyNone})
+      if n.len == 2 and isSystemMagic(calleeSym, ["len", "high"]) and
+         procSeqBase(n[1]).kind == nnkSym and
+         procSeqInfo(procSeqBase(n[1])).overBudget:
+        return mkIntLit(0)   # RFC-0016 HRV-07f: past the declaration's halt
       if n.len == 2 and isSystemMagic(calleeSym, ["len", "high"]) and
          procSeqBase(n[1]).kind == nnkSym and
          procSeqShape(procSeqBase(n[1])).len > 0:
@@ -32143,6 +32303,9 @@ proc parseStmtInner(n: NimNode,
   ## stmt with the preamble before returning.
   # RFC-0005 S8bc (item 2): a statement-position borrowed routine call
   # (`inc(m)`, `d.add(3)`), as `parseExpr`'s.
+  block procSeqWrite:   # RFC-0016 HRV-07e/f: a write of a `var` seq of routines
+    let ps = procSeqStmtIR(n, preamble, ctx)
+    if ps != nil: return ps
   block borrowRoutine:
     let (rw, views) = borrowRoutineRewrite(n)
     if rw != nil: return parseBorrowViewedStmt(rw, views, preamble, ctx)
@@ -32228,15 +32391,6 @@ proc parseStmtInner(n: NimNode,
         error(&"symex: unexpected if-arm kind {arm.kind}", arm)
     lowerCondChain(arms, elseBody, preamble)
   of nnkAsgn:
-    # RFC-0016 HRV-07e: `fs[i] = r` on a `var` seq of routines stores its id
-    if n.len == 2 and n[0].kind == nnkBracketExpr and n[0].len == 2 and
-       procSeqBase(n[0][0]).kind == nnkSym:
-      let sq = procSeqBase(n[0][0])
-      let rs = procSeqShape(sq)
-      if rs.len > 0:
-        let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
-        return mkIndexAssignStmt(sq.strVal, idxIR, procSeqId(rs, n[1], sq),
-                                 siteLoc(n))
     return parseAsgn(n, nil, preamble, ctx)
   of nnkSinkAsgn:
     # RFC-0005 S8cb (item 5): semcheck's spelling of `=sink`(d, s) on a type
@@ -33129,8 +33283,9 @@ proc parseStmtInner(n: NimNode,
     # RFC-0016 HRV-07e: a `var` seq of routines is the seq of their ids
     if n.kind == nnkVarSection and n.len == 1 and
        n[0].kind == nnkIdentDefs and n[0].len == 3 and n[0][0].kind == nnkSym:
-      let rs = procSeqShape(n[0][0])
-      if rs.len > 0: return procSeqDeclIR(n[0], rs)
+      let info = procSeqInfo(n[0][0])
+      if info.rs.len > 0: return procSeqDeclIR(n[0], info.rs, preamble, ctx)
+      if info.overBudget: return procSeqBudgetDecline(n[0][0], ctx)
     # RFC-0016 INT-86: a local no later statement names (`parseDeferList`)
     # binds its value to a dead C variable: a read through a `ref`/`ptr` into
     # it is loaded at `-O0` and dropped at `-O2`, so a nil there declines.
@@ -33438,14 +33593,6 @@ proc parseStmtInner(n: NimNode,
                           containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]))
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
-    # RFC-0016 HRV-07e: `fs.add r` on a `var` seq of routines adds its id
-    if n.len == 3 and isSystemMagic(n[0], ["add"]) and
-       procSeqBase(n[1]).kind == nnkSym:
-      let sq = procSeqBase(n[1])
-      let rs = procSeqShape(sq)
-      if rs.len > 0:
-        return mkAssign(sq.strVal, mkSeqAdd(mkVar(sq.strVal),
-                                            procSeqId(rs, n[2], sq)))
     var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`
     # nnkCommand is the command-syntax form of a call (e.g.
     # `echo "x"` vs `echo("x")`). Same shape, same dispatch.
@@ -33644,6 +33791,11 @@ proc parseStmtInner(n: NimNode,
         discard procArrayCallIR(n, procArrayCallElems(calleeSym), preamble,
                                 ctx, true)
         mkBlock(@[])
+      elif procArrayShape(calleeSym).overBudget:
+        procArrayBudgetDecline(n, ctx)   # RFC-0016 HRV-07f
+      elif calleeSym.kind == nnkBracketExpr and calleeSym.len == 2 and
+           procSeqInfo(procSeqBase(calleeSym[0])).overBudget:
+        mkBlock(@[])   # RFC-0016 HRV-07f: past the declaration's halt
       elif procSeqCallee(calleeSym).len > 0:
         # RFC-0016 HRV-07e: an index into a `var` seq of routines.
         discard procSeqCallIR(n, procSeqCallee(calleeSym), preamble, ctx, true)

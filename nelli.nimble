@@ -2170,6 +2170,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv07d_ctor",
             "tsymex_0016_hrv07d_unchecked",
             "tsymex_0016_hrv07e_routines",
+            "tsymex_0016_hrv07f_routines",
             "tsymex_0016_hrv11_witness",
             "tsymex_0016_hrv24_interval",
             "tsymex_0016_hrv24b_interval",

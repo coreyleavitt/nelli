@@ -1878,7 +1878,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-41k (692->693, renumbered from 714 at landing): `fmt` of a float with type `e`/`g` (and `formatFloat` at `ffScientific`/`ffDefault`) is exact at every finite magnitude and a precision 0 to 32 (a 128-bit `N`; from 2^63 a restoring division of `m << e`, below 2^-100 `m * 5^j` at 896 bits). Verdicts change; key bytes change for every `e`/`g` format of a float.
     ## RFC-0016 HRV-81h (693->694, renumbered from 720 at landing): a `HashSet` of a seq element the program builds is backed (`seqSetKey`); verdicts change, no key bytes change.
     ## RFC-0016 HRV-09h (694->695, renumbered from 721 at landing): a `{scSpurious}`-only closure exit binds the call's value (an opaque call's havoc no longer drops the body's value arms). Verdicts change; no key bytes change.
-    check symexWalkerVersion == "695"
+    ## RFC-0016 HRV-07f (695->724, placeholder): a void call through an inline-lambda element, a `var` seq of routines resized by `setLen`/`newSeq` (nil id 0, a nil call declines on its path), a dispatch past the routine bounds declines by the budget name. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "724"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

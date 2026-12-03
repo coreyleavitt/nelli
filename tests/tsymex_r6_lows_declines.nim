@@ -256,16 +256,18 @@ proc n41F1(x: int): int = x + 1
 proc n41F2(x: int): int = x + 2
 
 proc n41ResizedProcSeq(i: int) =
-  ## A shape that still declines `ceUnsupportedHof`: a call through a seq of
-  ## routines resized by `setLen` (RFC-0016 HRV-07f; a growing `setLen` would
-  ## hold nil proc values). The earlier carriers, a closure choice passed on
-  ## in its own statement (HRV-79e e2) and the seq resized by `add` alone
-  ## (HRV-07c q3), became exact at RFC-0016 HRV-79h (walker 658) and HRV-07e
-  ## (walker 710).
-  var fs = @[n41F0, n41F1]
-  fs.add n41F2
-  fs.setLen(3)
-  if i >= 0 and i < 3 and fs[i](1) == 2: symexTarget("n41_resized_proc_seq")
+  ## A shape that still declines `seUnsupportedCompoundSortLeaf`: a closure
+  ## naming an array that holds a local closure (it would capture the array
+  ## of proc values, which has no sort; RFC-0016 HRV-07g). The earlier
+  ## carriers, a closure choice passed on in its own statement (HRV-79e e2)
+  ## and a seq of routines resized by `add` (HRV-07c q3) or by `setLen`,
+  ## became exact at RFC-0016 HRV-79h (walker 658), HRV-07e (walker 684) and
+  ## HRV-07f.
+  let c = i
+  let g = proc (x: int): int = x + c
+  let fs = [g, n41F1, n41F2]
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 3 and r() == 2: symexTarget("n41_resized_proc_seq")
 
 var n41Sink: int
   ## RFC-0016 INT-86: `discard p.tp` is not loaded (walker 447 walks
@@ -315,14 +317,14 @@ suite "symex round-6 N41 -- compound-value sort derivation: classified decline, 
     # here. RFC-0016 HRV-79e (walker 645) made the proc-typed parameter
     # exact too (N41-4), and HRV-79h (walker 658) made the closure choice
     # passed on in its own statement exact, so the plain-language check rides
-    # a higher-order decline that remains: a call through a seq of routines
-    # resized by `setLen` (HRV-07f; the `add`-only shape is exact since
-    # HRV-07e).
+    # a decline that remains: a closure naming an array of routines
+    # (HRV-07g; the seq resized by `add` or `setLen` is exact since HRV-07e
+    # and HRV-07f), which reaches this very kind.
     check plainEnglishSymValKind(svTable) == "table value"
     check plainEnglishSymValKind(svClosure) == "closure value"
     let r = pinFind(n41ResizedProcSeq, tLabel("n41_resized_proc_seq"))
     check r.status == sxUnknown
-    check r.errors.named(ceUnsupportedHof)
+    check r.errors.named(seUnsupportedCompoundSortLeaf)
     for e in r.errors:
       checkpoint $e.kind & ": " & e.msg
       check "svClosure" notin e.msg

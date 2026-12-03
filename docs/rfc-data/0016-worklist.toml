@@ -4061,13 +4061,27 @@ cells = []
 id = "HRV-85f"
 table = "5.9"
 title = "Remainder of HRV-85e: an OrderedTable result's order through a closure call, a multi-exit cache hit and a tuple-held table"
-state = "open"
-note = "split from HRV-85e (walker 688). Measured on c by one `pinFind` probe each (refuting twins). (1) A closure returning an OrderedTable (`let f = proc (): OrderedTable[int, int] = ...; let t = f()`, with or without a capture): `sxUnknown` by `feTableIterOrder` (and `feCheckOption` for the anonymous routine declared in the proc): the closure exit (`__closureRet`) binds the result without `orderedLike`. (2) A second call of a callee with two exits (`tBr(n)` twice, the orders differing by branch): the call-cache hit hands back the plain `retSym` (no one order holds over both exits), so iterating the second result is `sxUnknown` `feTableIterOrder`; a single-exit callee called twice is exact. (3) A tuple-held OrderedTable written through its field in the callee (`result[0][3] = 1`): the stdlib `[]=` body is walked (`feUnsupportedExprKind` on `t.data`, `feUnsupportedOp` on `len`/`newSeq`), a parser gap before any order question."
-evidence = "`tests/tsymex_0016_hrv85e_seqord.nim` declines kept by name (c and cpp): `closRes`, `brTwice` (`feTableIterOrder`), `tupHeld` (`feUnsupportedExprKind`); probed first on `wip/w5-h85e` (c), where a captured closure (`closCap`) declined alike and a single-exit callee called twice was exact"
+state = "closed"
+note = "closed at walker 700 (renumbered from 727 at landing). Native first (Nim 2.2.10, c and cpp, the ground-truth suite): a closure's or a callee's OrderedTable iterates in the order the exit that ran built; a second call of `tBranch` takes the same branch's order; `gp[0][bump()] = n`, `bump` inserting 7 into `gp[0]`, iterates 7 then 3 (Nim takes the element's address, then evaluates the key, then inserts in place). (1) A closure call's result carries its value exits' order (`closureOrderedResult`, `runtime.nim`): one clean exit its order (`orderedLike`), several the `ite` over the exit guards (branch conditions and defect-survivor facts) of their stamps and counters, through tuple fields and array elements; sound because exit coverage confines the caller to the disjunction of the guards and the walk's paths are disjoint, and each guard implies `funcApp == result_i`. Any exit tainted, unbound or of unknown order, or the symbolic `map` descent, keeps the free order. (2) A call-cache entry holds each exit's ordered value (`CallCacheEntry.exitRets`); a hit binds each replayed exit's path to its own (its delta re-asserts `retSym == result`). (3) A mutation of a positional tuple element (`result[0][k] = v`, `p[0].add x`, `o.q[0].del k`) takes the statement-call mutation arm (`tupleElemTarget`, `dsl_parser.nim`): the element is read AFTER the arguments, so an argument calling a routine is admitted when no step of the chain dereferences (`chainDerefFree`: the address is a fixed offset, and a call writing the element is seen, as natively). Moved to HRV-85g: the same through a ref/ptr step or a `var` formal with an argument calling a routine."
+evidence = "`tests/tsymex_0016_hrv85f_ordcall.nim` (c and cpp): `pinFind` with `sxSat` (trusted) and `sxUnsat` twins for `closRes`, `closCap`, `closArg`, `closBr`, `closRet`, `closTup`, `brTwice`, `brTwiceElse`, `threeTwice`, `tupHeld`, `tupLocal`, `tupSeq`, `tupDel`, `objTup`, `tupKeyCall`, `tupAddCall`, `tupAlias`; the HRV-85f declines of `tests/tsymex_0016_hrv85e_seqord.nim` (`closRes`, `brTwice`, `tupHeld`) removed"
 source = "HRV-85e"
-moves = "an OrderedTable result's order through a closure, a multi-exit cache hit, a tuple-held table"
-pins = ["tsymex_0016_hrv85e_seqord"]
-cells = ["errorkind:feTableIterOrder", "errorkind:feUnsupportedExprKind"]
+home = "W5"
+moves = "an OrderedTable closure result's order, a several-exit cache hit's order, a positional tuple element mutated in place"
+pins = ["tsymex_0016_hrv85f_ordcall", "tsymex_0016_hrv85e_seqord"]
+cells = []
+
+[[row]]
+id = "HRV-85g"
+table = "5.9"
+title = "Remainder of HRV-85f: a tuple element reached through a ref, ptr or `var` step, mutated with an argument that calls a routine"
+state = "open"
+note = "split from HRV-85f (walker 700). Measured on c and cpp: `b.q[0][gk()] = 1` (`b` a ref object, `q` a tuple field holding an OrderedTable) is `sxUnknown` by `feUnsupportedExprKind` (the generic call walks the stdlib `[]=` body). Nim reads the pointer, then evaluates the key, then inserts in place; a call that rebinds the ref would leave Nim writing the old object while a read-after-arguments model writes the new one, so `tupleElemTarget` admits an argument calling a routine only on a chain with no dereference. A sound model binds the pointer before the arguments and reads and writes the element through it (as the deref arm, `mkDerefWrite`, does for `p[].add`)."
+evidence = "`tests/tsymex_0016_hrv85f_ordcall.nim` `declines kept by name (HRV-85g)`: `boxKeyCall` (`feUnsupportedExprKind`), c and cpp"
+source = "HRV-85f"
+home = "W5"
+moves = "a ref-held tuple element mutated with a calling argument"
+pins = ["tsymex_0016_hrv85f_ordcall"]
+cells = ["errorkind:feUnsupportedExprKind"]
 
 [[row]]
 id = "HRV-86"

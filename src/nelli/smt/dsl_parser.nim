@@ -30080,6 +30080,40 @@ proc fieldSeqElemTarget(recv, call: NimNode): NimNode =
     if lvalueHasCall(call[i]): return nil
   lhs
 
+proc chainDerefFree(n: NimNode): bool =
+  ## RFC-0016 HRV-85f. No node of the lvalue `n` dereferences (a `ref`/`ptr`
+  ## step or a `var` formal's hidden deref).
+  if n.kind in {nnkHiddenDeref, nnkDerefExpr}: return false
+  for c in n:
+    if not chainDerefFree(c): return false
+  true
+
+proc tupleElemTarget(recv, call: NimNode): NimNode =
+  ## RFC-0016 HRV-85f (item 3). The lvalue a mutation of a positional tuple
+  ## element (`result[0][k] = v`, `p[1].add x`, `o.q[0].del k`) writes back
+  ## through, or nil. Such an element is a `nnkBracketExpr` over a tuple, so
+  ## neither `pureLvalueShape` (a seq element on a bare variable) nor the
+  ## dotted-field arm (a `nnkDotExpr`) took it, and the generic call walked
+  ## the stdlib body. It is a field-chain step (`valueFieldTy`: `fieldStep`'s
+  ## tuple arm, a literal position), so the write-back is the plain
+  ## field-chain assignment. The lvalue may not call a routine (Nim takes
+  ## the address once, first). An argument may, when no step of the chain
+  ## dereferences (`chainDerefFree`): the address is then a fixed offset
+  ## into a variable, which no call can move, so the arm reads the element
+  ## AFTER the arguments (`tupleElemTarget` callers) and a call writing it
+  ## is seen, as natively. Through a ref or ptr step a call could rebind the
+  ## pointer Nim already read, so an argument calling a routine declines.
+  let lhs = unwrapHidden(recv)
+  if lhs.kind != nnkBracketExpr or lhs.len != 2: return nil
+  let base = unwrapHidden(lhs[0])
+  if base.typeKind == ntyNone or classifyType(base).ty.kind != itTuple:
+    return nil
+  if valueFieldTy(lhs) == nil or lvalueHasCall(recv): return nil
+  if not chainDerefFree(recv):
+    for i in 2 ..< call.len:
+      if lvalueHasCall(call[i]): return nil
+  lhs
+
 proc writeBack(target: NimNode; val: IRExpr; preamble: var seq[IRStmt];
                ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8bl. `target = val` through the plain assignment's lvalue arm.
@@ -34204,7 +34238,8 @@ proc parseStmtInner(n: NimNode,
                        pointeeTy, isPtr)
         elif recv1 != nil and
              (pureLvalueTarget(recv1) != nil or
-              fieldSeqElemTarget(recv1, n) != nil) and
+              fieldSeqElemTarget(recv1, n) != nil or
+              tupleElemTarget(recv1, n) != nil) and
              isKnownMutatingReceiverCall(calleeName, recv1, n.len):
           # RFC-0005 S8at: a mutation of an ARRAY ELEMENT (`a[1].add x`,
           # `p.a[i].del j`, a Table/HashSet element likewise), or of a
@@ -34229,15 +34264,29 @@ proc parseStmtInner(n: NimNode,
           # RFC-0016 HRV-85e (item 2): or of a seq element through a field
           # (`b.ys[0][k] = v`, `fieldSeqElemTarget`). One target serves the
           # read's write-backs.
+          # RFC-0016 HRV-85f (item 3): or of a positional tuple element
+          # (`result[0][k] = v`, `tupleElemTarget`).
           let elemTgt = block:
             let p = pureLvalueTarget(recv1)
-            if p != nil: p else: fieldSeqElemTarget(recv1, n)
+            if p != nil: p
+            else:
+              let f = fieldSeqElemTarget(recv1, n)
+              if f != nil: f else: tupleElemTarget(recv1, n)
           let oldTmp = freshSynth(ctx, "aelt")
           let eltTy = classifyType(recv1).ty
-          preamble.add mkLet(oldTmp, eltTy, parseExpr(recv1, preamble, ctx))
+          # RFC-0016 HRV-85f: a tuple element is read after the arguments
+          # (`tupleElemTarget`: its address is fixed, so a call in an
+          # argument that writes it is seen); every other target is read
+          # first (its index check precedes the arguments).
+          let readLate = pureLvalueTarget(recv1) == nil and
+                         fieldSeqElemTarget(recv1, n) == nil
+          if not readLate:
+            preamble.add mkLet(oldTmp, eltTy, parseExpr(recv1, preamble, ctx))
           let op = mutationOp(calleeName, eltTy.kind, n)
           var args: seq[IRExpr]
           for i in 2 ..< n.len: args.add parseExpr(n[i], preamble, ctx)
+          if readLate:
+            preamble.add mkLet(oldTmp, eltTy, parseExpr(recv1, preamble, ctx))
           var placeFrom = oldTmp
           if op == doSeqInsert:
             # RFC-0005 S8bc (item 4): `a[i].insert(x, j)`, the bare arm's and

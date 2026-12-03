@@ -317,6 +317,28 @@ proc armHeavy*(body: IRStmt): bool =
   else: discard
   false
 
+proc armFloatTextOutside*(body: IRStmt): bool =
+  ## RFC-0016 W-41k. `body` binds the text of a float from 2^63 up or below
+  ## 2^-100 (`$fsciH`/`$fsciT`/`$fgenH`/`$fgenT`, `fmtSciRoundHuge`/`Tiny`:
+  ## a 1024-bit restoring division or an 896-bit shift-and-add). The arm is
+  ## straight-line, so `armHeavy` let it through unchecked, and a query of a
+  ## path whose magnitude cannot reach it still carried the circuit: three
+  ## `g` refutations over `[1, 1e6)` took about 4 min each and w41i's file
+  ## passed 900 s. Such an arm is always checked (`ifArmInfeasible`); the
+  ## check is sound whatever it decides (an UNSAT arm is dropped).
+  # A search: only a `let` and a block are read; any other statement binds
+  # no such text.
+  if body == nil: return false
+  if body.kind == isLet:
+    let v = body.lvalue
+    if v != nil and v.kind == iekIntToStr:
+      for pre in ["$fsciH:", "$fsciT:", "$fgenH:", "$fgenT:"]:
+        if v.strOp.startsWith(pre): return true
+  elif body.kind == isBlock:
+    for c in body.stmts:
+      if armFloatTextOutside(c): return true
+  false
+
 proc armDeclines*(body: IRStmt): bool =
   ## RFC-0005 S8ax. `body` is a block of nothing but a decline marker
   ## (`isUnsupported`), the shape `orderOperands` guards with the condition
@@ -591,7 +613,8 @@ proc ifArmInfeasible*(w: var WalkCtx; armPath: Path; last: Z3Bool;
   ##
   ## An arm that only declines (`armDeclines`) is always checked: walked
   ## where no execution reaches it, it voids the verdict for nothing.
-  let recursive = inRecursiveFrame(w) or armDeclines(body)
+  let recursive = inRecursiveFrame(w) or armDeclines(body) or
+                  armFloatTextOutside(body)
   if not recursive:
     if not armHeavy(body): return false
     let st = w.ifSites.getOrDefault(site)

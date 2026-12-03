@@ -3988,12 +3988,15 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
     # element type nor `isVariantField`'s arm-field types can BE a closure
     # in the first place -- this arm is unreachable from either fold today,
     # by construction of the type system, not by an added runtime check.
-    # It remains solely for `case t.kind`'s exhaustiveness and as a
-    # defensive fallback should Cluster C's C2a/C2b closure-merge work ever
-    # let a closure flow into a mergeable position; unchanged (`allocDegrade`
-    # + `t`) until that work defines what a sound closure merge even means.
+    # It remains for `case t.kind`'s exhaustiveness and as the fallback for
+    # a closure that does reach a mergeable position: RFC-0016 HRV-07f found
+    # one (a closure naming an array of routines whose element is a local
+    # closure, `tsymex_r6_lows_declines` N41-6), so the arm is reachable and
+    # declines; `allocDegrade` + `t` until a sound closure merge is defined.
+    # The message is plain language (N12, `plainEnglishSymValKind`).
     allocDegrade(feUnsupportedOp,
-      "iteSV: svClosure merge lands with Cluster C C2a/C2b")
+      "a merge of two " & plainEnglishSymValKind(svClosure) &
+      "s on different paths is not modelled")
     t
   of svRef, svPtr:
     # Cluster H H_containers (ADR-0022): a per-position `ite` over the two

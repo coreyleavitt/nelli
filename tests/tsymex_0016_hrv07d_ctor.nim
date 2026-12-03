@@ -339,14 +339,15 @@ suite "HRV-07d: a call through an array holding a closure":
     pinDecline(d2, declKey, seUnsupportedCompoundSortLeaf)
 
 suite "HRV-07d: the bounds on distinct routines":
-  test "32 distinct routines and 256 elements are dispatched, a 33rd routine declines":
+  test "32 distinct routines and 256 elements are dispatched, a 33rd routine declines by the budget name":
     let t0 = cpuTime()
     sat(w16); unsat(w16d)
     echo "W16 cpu seconds ", cpuTime() - t0
     let t1 = cpuTime()
     sat(w32); unsat(w32d)
     echo "W32 cpu seconds ", cpuTime() - t1
-    pinDecline(w33, declKey, feUnsupportedOp)
+    pinDecline(w33, declKey, beBudgetExhaustedUnmodelled,
+               excluding = {feUnsupportedOp})   # the budget name since HRV-07f
     let t2 = cpuTime()
     sat(e256); unsat(e256d)
     echo "E256 cpu seconds ", cpuTime() - t2

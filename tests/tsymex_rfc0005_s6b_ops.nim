@@ -738,8 +738,16 @@ suite "RFC-0005 S6b (d) -- structural: the audited emission sites":
     ## unspecified bytes Nim leaves; the length and its `Natural` guard are
     ## exact and nothing else is dropped, so the class is fresh (sxUnsat
     ## stays licensed over the fresh leaf).
+    ## RFC-0016 SND-19 and W-36f added three, fresh, without updating this
+    ## audit; re-audited 2026-12-03. SND-19: the sign bit of a NaN read by
+    ## `signbit`/`copySign` outside a walk (`runtime_floats`, a fresh
+    ## `__nanSign` bool) and a hit whose witness reads a NaN's sign
+    ## (`walk_ctx.solveTargetHit`, the hit only, replayed natively); W-36f: a
+    ## NaN formatted as `nan` or `-nan` (`runtime_strings`, a fresh
+    ## `__fmtNanSign` bool). Each is a superset of the one bit Nim reads and
+    ## drops nothing else, so the class is fresh.
     checkpoint($sites)
-    check sites.len == 16
+    check sites.len == 19
 
   test "feUnsupportedOpAborted is emitted only at the runSymex boundary":
     var sites: seq[string]

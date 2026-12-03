@@ -1850,6 +1850,11 @@ type
                                    ## that run the hook (`dupSiteKey`).
     dupUnprobed*: seq[NimNode]     ## RFC-0016 PRC-44: types whose hooks no
                                    ## probe has read (`dupHookProbes`).
+    cstrHeldParam*: bool           ## RFC-0016 HRV-64b: a `cstring(s)` of a
+                                   ## by-value string formal is modelled
+                                   ## (`cstringOfHeldParam`); `parseProc`
+                                   ## then checks the run as for a `cstring`
+                                   ## parameter (`cstrAliasHazard`).
     cstrContentRead*: bool         ## RFC-0016 INT-87: a `cstring`'s bytes
                                    ## were read (`len`, `[]`, `$`, `==`);
                                    ## `parseProc` then checks the run for a
@@ -18674,6 +18679,61 @@ proc cstringOperand(x: NimNode; preamble: var seq[IRStmt];
   preamble.add mkLet(v, tCString(), parseExpr(x, preamble, ctx))
   mkVar(v)
 
+proc cstringOfHeldParam(src: NimNode; preamble: var seq[IRStmt];
+                        ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-64b. `cstring(s)` of a by-value `string` parameter `s`:
+  ## the buffer the caller's string owns, so never nil (probed, c and cpp:
+  ## `cstring(s)` of an empty `s` is not nil) and, read through `$`, `len`
+  ## or `[]`, its bytes up to the first NUL (probed: `$cstring("a\0b")` is
+  ## "a"). The routine cannot write a by-value formal, and the caller's
+  ## string outlives the call, so the bytes stand while nothing else writes
+  ## memory the caller's buffer could be: the run declines where it may
+  ## (`cstrHeldParam`, read by `parseProc` with `cstrAliasHazard`). A
+  ## routine whose result holds a `cstring` declines: the caller's string
+  ## may be a temporary that dies at the call's statement. nil for any other
+  ## operand (a local, a `var` formal, an expression), which keeps the
+  ## INT-87 decline.
+  if src.kind != nnkSym or symKind(src) != nskParam or
+     src.typeKind != ntyString:
+    return nil
+  let owner = src.owner
+  if owner == nil or owner.kind != nnkSym: return nil
+  var impl: NimNode = nil
+  try: impl = owner.getImpl
+  except CatchableError: discard
+  if impl == nil or impl.kind notin RoutineNodes or impl.len < 4 or
+     impl[3].kind != nnkFormalParams:
+    return nil
+  let ret = impl[3][0]
+  if ret.kind != nnkEmpty and irHoldsCString(classifyType(ret).ty):
+    return nil
+  # Another formal of the same routine that is `var` or holds an address may
+  # be the caller's string itself (`g(x, x)`): a write through it moves the
+  # bytes. The routine is declined there, as `cstrAliasHazard` declines the
+  # target routine's.
+  let formals = impl[3]
+  for i in 1 ..< formals.len:
+    let id = formals[i]
+    if id.kind != nnkIdentDefs: continue
+    if id[id.len - 2].kind == nnkVarTy: return nil
+    for j in 0 ..< id.len - 2:
+      var acc: OpaqueEffects
+      var seen: seq[string]
+      reachPointees(id[j].getTypeInst, acc, seen)
+      if acc.heapAll or acc.heapTys.len > 0: return nil
+  ctx.cstrHeldParam = true
+  let s = freshSynth(ctx, "cheld")
+  preamble.add mkLet(s, tString(), parseExpr(src, preamble, ctx))
+  let k = freshSynth(ctx, "cheldNul")
+  preamble.add mkLet(k, tInt(), mkStrOp(iekStrFind, "find",
+                                        @[mkVar(s), mkStrLit("\0")]))
+  let b = freshSynth(ctx, "cheldBytes")
+  preamble.add mkLet(b, tString(), mkVar(s))
+  preamble.add mkIf(@[mkBranch(mkBinop(bGe, mkVar(k), mkIntLit(0)),
+    mkAssign(b, mkStrOp(iekStrSubstr, "[]",
+      @[mkVar(s), mkIntLit(0), mkBinop(bSub, mkVar(k), mkIntLit(1))])))])
+  mkTupleLit(@[mkBoolLit(true), mkVar(b)], tCString())
+
 proc cstrNonNil(c: IRExpr): IRExpr = mkField(c, 0, "nonNil")
 proc cstrBytes(c: IRExpr): IRExpr = mkField(c, 1, "bytes")
 
@@ -18707,6 +18767,9 @@ proc parseCStringExpr(n: NimNode; preamble: var seq[IRStmt];
         return cstringLitIR(lit.strVal)
       if lit.kind == nnkNilLit:
         return cstringNilIR()
+      if n.kind != nnkCast:
+        let held = cstringOfHeldParam(lit, preamble, ctx)
+        if held != nil: return held
       if n.kind == nnkCast:
         cstringDecline(n, "a cast to `cstring`", preamble, ctx)
       else:
@@ -18789,13 +18852,17 @@ proc cstringWriteDecline(n: NimNode; ctx: ParseCtx): IRStmt =
   cstringDecline(n, "a write through a `cstring`", pre, ctx)
   mkBlock(pre)
 
-proc cstrAliasHazard(procDef: NimNode; params: seq[IRParam]): string =
+proc cstrAliasHazard(procDef: NimNode; params: seq[IRParam];
+                     heldParam = false): string =
   ## RFC-0016 INT-87. Why a content read of a `cstring` parameter may not see
   ## the buffer's bytes as the walk holds them, or "". The caller can pass
   ## `cstring(s)` of memory the routine also reaches: a `var` parameter, one
   ## holding an address, or a global. A write there changes the bytes the
   ## `cstring` addresses, which the by-value model does not see.
-  var holds = false
+  ## RFC-0016 HRV-64b: `heldParam`, a `cstring(s)` of a by-value string
+  ## formal was modelled: the caller's string is the same buffer, so the run
+  ## is held to the same rule.
+  var holds = heldParam
   for p in params:
     if irHoldsCString(p.ty): holds = true
   if not holds: return ""
@@ -34636,7 +34703,53 @@ proc parseStmtInner(n: NimNode,
             else:
               (tTy.kind == itInt and not tTy.hasRange) or
                 tTy.kind in {itFloat32, itFloat64}
-          if not tFits: break hrv64Aug
+          if not tFits:
+            # RFC-0016 HRV-64b: a range-typed location (`r.r += v`, `o.r -= v`,
+            # `p.r *= v`, `s[i] += v` over `range[a .. b]`): the simple
+            # variable's range arm, read and written back through the
+            # location. Probed (c and cpp): `+=` / `-=` are the `Inc` / `Dec`
+            # magics, `OverflowDefect` past the range's own bounds; `*=` is
+            # system's `x = x * y`, `RangeDefect` at its conversion. The value
+            # stored is in range, so the write-back's own range is not reached.
+            if baseOpStr notin ["+", "-", "*"] or tTy.kind != itInt or
+               not tTy.hasRange:
+              break hrv64Aug
+            let oldR = parseExpr(tgt, preamble, ctx)
+            var rhsR = parseExpr(n[2], preamble, ctx)
+            var newR: IRExpr = nil
+            var sysR = false
+            if baseOpStr in ["+", "-"]:
+              if augRhsAppliesProcValue(n[2]):
+                rhsR = hoistAugOperand(n, rhsR, preamble, ctx)
+              var lo, hi: int64
+              let osc = ordStepBounds(tgt, ownRange = true, lo, hi)
+              if osc == oscBounds:
+                newR = checkedOrdinalStep(oldR, tTy, rhsR,
+                  classifyType(n[2]).ty, baseOpStr == "+", lo, hi,
+                  preamble, ctx)
+              elif osc == oscUnsignedWrap:
+                newR = siteBinop(binopForInfix(baseOpStr), oldR, rhsR, n)
+            else:
+              sysR = true
+              let y = hoistAugOperand(n, rhsR, preamble, ctx)
+              newR = mkConvIntWidth(siteBinop(bMul, oldR, y, n),
+                tTy.width, tTy.signed, tTy.width, tTy.signed, true,
+                tTy.rangeLo, tTy.rangeHi)
+            if newR == nil:
+              return ctx.declineAtSite(feUnsupportedOp,
+                siteMsg(n, "`" & augOp.strVal & "` on `" & tgt.repr &
+                        "`: the bounds of its type are not modelled -- " &
+                        "path degraded to sxUnknown"),
+                "`" & augOp.strVal & "` on this receiver is not modelled")
+            # A value tuple or object field is rebuilt root to leaf
+            # (`valueFieldWrite`), as the S8p arm above writes it.
+            let stR =
+              if valueFieldTy(tgt) != nil:
+                valueFieldWrite(tgt, newR, preamble, ctx).toStmt
+              else:
+                parseAsgn(nnkAsgn.newTree(tgt, newEmptyNode()), newR,
+                          preamble, ctx)
+            return (if sysR: systemStoreScope(stR) else: stR)
           let oldV = parseExpr(tgt, preamble, ctx)
           var rhsV = parseExpr(n[2], preamble, ctx)
           let sysV = baseOpStr != "&" and augIsSystemStore(n, tTy)
@@ -36844,10 +36957,11 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
           "the module-level variable `" & macros.strVal(g) & "`: " & why &
           " (feUnsupportedOp)"), parsed])
         break
-  if ctx.cstrContentRead:
+  if ctx.cstrContentRead or ctx.cstrHeldParam:
     # RFC-0016 INT-87: a content read of a `cstring` parameter where the
-    # routine may write memory the caller's buffer could be.
-    let why = cstrAliasHazard(procDef, params)
+    # routine may write memory the caller's buffer could be. HRV-64b: or a
+    # `cstring(s)` of a string formal (`cstringOfHeldParam`).
+    let why = cstrAliasHazard(procDef, params, ctx.cstrHeldParam)
     if why.len > 0:
       parsed = mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
         "RFC-0016 INT-87: the target routine reads a `cstring` " &

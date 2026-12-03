@@ -2236,6 +2236,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv21b_engine",
             # RFC-0016 HRV-64: augmented assignment through a ref, ptr or element; {.bycopy.} on a type is read; the by-value shapes pinned.
             "tsymex_0016_hrv64_byvalue",
+            "tsymex_0016_hrv64b_byvalue",
             # RFC-0016 HRV-85: the 0.9.0 known-gap list re-verified (exact pins, HRV-85b declines).
             "tsymex_0016_hrv85_knowngaps",
             # RFC-0016 HRV-85b: a seq of Tables held leaf-split; a `new` field of one is zeroed (exact pins, declines by name).

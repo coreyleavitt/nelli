@@ -216,7 +216,8 @@ proc ps6(k: int) =
 proc ps6d(k: int) =
   let t = "abcd"
   if t[.. ^2] == "ab" and k == 1: symexTarget("hit")
-# W-27c: an HSlice VALUE whose bound is a `BackwardsIndex` declines by name
+# W-27c: an HSlice VALUE whose bound is a `BackwardsIndex` (exact since W-27c;
+# its full pins, refuting twins included, are tsymex_0016_w27c_backwards_hslice)
 proc pd1(k: int) =
   let s = @[1, 2, 3, 4]
   let r = .. ^2
@@ -239,17 +240,9 @@ suite "W-27b: a prefix `..b` is `0 .. b`":
     check pinFind(ps3d, tLabel("hit")).status == sxUnsat
     check pinFind(ps4, tLabel("hit")).status == sxSat
     check pinFind(ps4d, tLabel("hit")).status == sxUnsat
-  test "W-27c: an HSlice value with a `BackwardsIndex` bound declines by name":
-    let a = symexFind(pd1, tLabel("hit"))
-    checkpoint show(a.errors)
-    check a.status == sxUnknown and not a.trusted
-    check a.errors.named(feUnsupportedOp)        # the `..` value
-    check a.errors.named(feUnsupportedExprKind)  # the index `s[r]`
-    let b = symexFind(pd2, tLabel("hit"))
-    checkpoint show(b.errors)
-    check b.status == sxUnknown and not b.trusted
-    check b.errors.named(feUnsupportedOp)
-    check b.errors.named(feUnsupportedExprKind)
+  test "W-27c: an HSlice value with a `BackwardsIndex` bound is exact":
+    check pinFind(pd1, tLabel("hit")).status == sxSat
+    check pinFind(pd2, tLabel("hit")).status == sxSat
   test "a prefix `.. ^k` slice index of a seq and a string":
     check pinFind(ps5, tLabel("hit")).status == sxSat
     check pinFind(ps5d, tLabel("hit")).status == sxUnsat

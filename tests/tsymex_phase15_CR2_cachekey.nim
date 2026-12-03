@@ -1872,7 +1872,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-19e (686->687, renumbered from 712 at landing): a stdlib iterator's length assert (and a CountTable `[]=` / `largest` / `smallest` assert) is read off the instance the call names, not the program; an instance without it walks on to the old length. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-85e (687->688, renumbered from 716 at landing): an `OrderedTable` call result carries its exit's insertion order; a mutation of a seq element through a field is the read, the op and the field-chain write-back. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-73d (688->689, renumbered from 713 at landing): `toHex(s: string)` is modelled (a fold registered as the source's hex rendering), not declined. Verdicts change; key bytes change for programs calling it.
-    check symexWalkerVersion == "689"
+    ## RFC-0016 W-27c (689->718, placeholder): an `HSlice` value with a `BackwardsIndex` bound is built and resolved at its index against the receiver; every slice bound is resolved by its type; `succ` / `pred` of a `BackwardsIndex` steps its `int`. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "718"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

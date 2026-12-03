@@ -2629,7 +2629,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-85e (687->688, renumbered from 716 at landing): an `OrderedTable` a call returns carries the insertion order its exit built (`orderedLike`, `walk_ctx.nim`: the exit's stamps, counter and gate onto `retSym`, through tuple fields and array elements, on the untainted exit binding; a single-exit cache entry stores it), so `let t = f()`, `s.add f()`, `@[f()]` and an insert after the call iterate exactly (they were the free, replay-gated order, `feTableIterOrder`); a callee returning its parameter's table keeps the free order. A mutation of a seq element reached through a field (`b.ys[0][k] = v`, `b.ys[0].del k`, `o.ys[i].add x`; a ref or value root) is the read, the bare arm's IR and the field-chain write-back (`fieldSeqElemTarget`, `dsl_parser.nim`), when neither the lvalue nor an argument calls a routine; it walked the stdlib body (`feUnsupportedExprKind`). Verdicts change; no key bytes change.
 ## - RFC-0016 HRV-73d (688->689, renumbered from 713 at landing): `toHex(s: string)` is modelled (was declined `toHex_non_int`): the term is the exact `seq.foldl` over `s` of each byte's two upper-case hex digits (`iekRadixFmt` "toHex:bytes"), registered as `s`'s hex rendering, so its length (`2 * len(s)`), a byte at any index (the digit of a nibble of `s[i div 2]`) and its equality with a literal (the literal decoded) or with another rendering (the sources) are restated without the fold, and `len = 2 * len(s)` is asserted in a query that reaches the fold (`hexLenRoots`). Verdicts change: those calls were declines and decide. Key bytes change for programs calling it.
 ## - RFC-0016 HRV-24c (689->690, renumbered from 717 at landing): the unchecked wrap scan's local intervals are flow-sensitive (`flowIntervals`, `abstraction.nim`: an interval abstract interpreter with branch refinement, widening at a loop head and two narrowing rounds, checked against the local's type), so a loop counter or a self-assigned local has an interval; a lambda, a closure call, a higher-order call and a call to a nested routine are traced through the heap (captures feed it, by-reference captures and `var` actuals are written by it) instead of banning every int param; a walked call writes only its `var` actuals and its captures (`CallShape`), so a local passed by value keeps its interval. Promotion counts change under unchecked builds; no key bytes change.
-const symexWalkerVersion* = "690"
+## - RFC-0016 HRV-21b (690->691, renumbered from 715 at landing): `raise e` of a `var` local written after its declaration raises the type its last write on the path named: each modelled write (`e = newException(T, ..)`, `e = f`, `swap(e, f)`, a declaration) sets an integer tag local, and the raise is a choice over it (`ExnTagPlan`); an address, a call argument, a cast or a use in a nested routine still declines (`eeUnknownExnType`), as does a plan one of whose writes the parse reached without the statement hook (`settleExnTags`). `raise e` of an enclosing handler's `as e` raises the exception that handler caught, held by value in a slot (`ExceptHandler.bindSlot`, `isRaise.raiseSlot`, `WalkFrame.boundExns`): from a nested handler it was `eeUnknownExnType`, and from a `finally` inside the arm it re-raised the in-flight exception (a false verdict: Nim raises `e`). On the C++ backend an outer `as e` dangles once an inner `except` has caught (`raise e` is a SIGSEGV natively), so there a binding whose arm holds a `try` with an `except` declines (`cppCaughtSlot`), which also retires the old innermost re-raise's false verdict for `raise e` after such a `try`. Verdicts change; key bytes change for a handler whose binding is raised and for that raise.
+const symexWalkerVersion* = "691"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8971,12 +8972,18 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     "St<Tg:" & s.tname.escape & ">"
   of isRaise:
     # Phase 15 E1. Content-address by type + reraise flag + message.
+    # RFC-0016 HRV-21b: a raise of a handler's binding names its slot.
     "St<Rs:" & s.raiseTypeId.escape & ";rr=" & $s.raiseIsReraise & ";msg=" &
-      canonicalize(s.raiseMsg, env) & ">"
+      canonicalize(s.raiseMsg, env) &
+      (if s.raiseSlot.len > 0: ";as=" & lookupLocal(env, s.raiseSlot)
+       else: "") & ">"
   of isTry:
     var hs: seq[string]
     for h in s.tryHandlers:
-      hs.add "(" & h.typeIds.join("|").escape & "=>" &
+      # RFC-0016 HRV-21b: the slot a handler holds its exception in.
+      let slot = if h.bindSlot.len > 0: ";as=$" & $bindLocal(env, h.bindSlot)
+                 else: ""
+      hs.add "(" & h.typeIds.join("|").escape & slot & "=>" &
         canonicalize(h.body, env) & ")"
     "St<Ty:body=" & canonicalize(s.tryBody, env) & ";h=[" & hs.join(",") &
       "];fin=" & canonicalize(s.tryFinally, env) & ">"

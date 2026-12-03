@@ -875,6 +875,13 @@ type
                                       ## captures; a closure body's
                                       ## captures and globals).
     inFlightExn*:  Option[ExnRecord]   ## Phase 15 E1: the exn being propagated.
+    boundExns*:    seq[tuple[slot: string, exn: ExnRecord]]
+                                      ## RFC-0016 HRV-21b: one entry per
+                                      ## `except ... as e` arm of this frame
+                                      ## being walked whose `e` is raised
+                                      ## (`ExceptHandler.bindSlot`), innermost
+                                      ## last: the exception it caught, which
+                                      ## `raise e` raises by value.
     exits*:        FrameExits          ## RFC-0005 review R5: this frame's raise
                                       ## and `finally` exit channels.
     raisedFinallyLoops*: seq[int]      ## RFC-0005 S8l/S8m: one entry per `finally` of

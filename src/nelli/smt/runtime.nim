@@ -4716,7 +4716,23 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     # `eeRaiseOutsideHandler` classified error (nothing to re-raise).
     var raiseTypeId = stmt.raiseTypeId
     var raiseMsg = none(string)   # RFC-0016 HRV-12: per path, below
-    if stmt.raiseIsReraise:
+    var held = false              # RFC-0016 HRV-21b: a handler binding's value
+    if stmt.raiseSlot.len > 0:
+      var found = false
+      for i in countdown(w.frame.boundExns.high, 0):
+        if w.frame.boundExns[i].slot == stmt.raiseSlot:
+          raiseTypeId = w.frame.boundExns[i].exn.typeId
+          raiseMsg = w.frame.boundExns[i].exn.msg
+          found = true
+          break
+      if not found:
+        # The parser emits it only inside the arm that binds the slot, so
+        # this is a walk that left the arm without unwinding it: decline.
+        return w.halted(eeUnknownExnType,
+          "`raise e` of an `except ... as e` binding outside the arm that " &
+          "caught it (eeUnknownExnType)")
+      held = true
+    elif stmt.raiseIsReraise:
       if w.frame.inFlightExn.isSome:
         # Re-raise the in-flight exception (propagate its ExnRecord).
         let exn = w.frame.inFlightExn.get
@@ -4763,7 +4779,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       if w.shouldStop: return exact(survivors)
       # RFC-0016 HRV-12: the message is read from THIS path's env (a re-raise
       # carries the in-flight one), not the first path's.
-      let pathMsg = if stmt.raiseIsReraise: raiseMsg
+      let pathMsg = if stmt.raiseIsReraise or held: raiseMsg
                     else: evalRaiseMsg(p.env, stmt.raiseMsg)
       survivors.add routeRaise(p, raiseTypeId, pathMsg, w)
     exact(survivors)
@@ -6766,7 +6782,15 @@ proc routeRaise(p: Path, typeId: string, msg: Option[string],
                                                      ## the lower-time threadvars
                                                      ## so getCurrent* see this exn
                                                      ## during the handler body.
+        # RFC-0016 HRV-21b: the arm's `as e`, when raised, is held by value
+        # for the arm's duration (a nested arm or a `finally` changes the
+        # in-flight exception, not `e`).
+        if h.bindSlot.len > 0:
+          w.frame.boundExns.add (slot: h.bindSlot,
+                                 exn: w.frame.inFlightExn.get)
         let handlerPaths = walk(h.body, @[rp], w)
+        if h.bindSlot.len > 0:
+          discard w.frame.boundExns.pop()
         w.loopStack.add savedLoops   # RFC-0005 S8m
         # Normal handler exit: clear the in-flight exn, restore the stack.
         w.frame.handlerStack = savedStack

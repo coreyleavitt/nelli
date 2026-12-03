@@ -1873,7 +1873,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-85e (687->688, renumbered from 716 at landing): an `OrderedTable` call result carries its exit's insertion order; a mutation of a seq element through a field is the read, the op and the field-chain write-back. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-73d (688->689, renumbered from 713 at landing): `toHex(s: string)` is modelled (a fold registered as the source's hex rendering), not declined. Verdicts change; key bytes change for programs calling it.
     ## RFC-0016 HRV-24c (689->690, renumbered from 717 at landing): the wrap scan's local intervals are flow-sensitive (widening, narrowing, branch refinement); closures and nested-routine calls are traced through the heap; a by-value call argument keeps its interval. Promotion counts change; no key bytes change.
-    check symexWalkerVersion == "690"
+    ## RFC-0016 HRV-21b (690->691, renumbered from 715 at landing): a rewritten `var` local raises its last write's type (a per-path tag); a handler's binding is raised by value from its slot, from a nested handler or a `finally` too. Verdicts change; key bytes change for a raised handler binding.
+    check symexWalkerVersion == "691"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

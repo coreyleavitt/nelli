@@ -12,9 +12,10 @@
 ## `except` type (HRV-74, `typeIdOf` resolves the `nnkType` branch to its
 ## symbol before `collectUserExnAncestors`), and a `!=` or compound `while`
 ## guard with `continue` over a concrete bound (HRV-87, #155, #157).
-## Kept declined by name (HRV-21b): a `var` reassigned after its
-## initialisation, a `raise e` of a handler binding from a nested handler, a
-## symbolic-bound `continue` loop (budget), a `symexFind` inside a replayed SUT.
+## HRV-21b (walker 715) made exact what this file kept declined: a `var`
+## reassigned after its initialisation or swapped (a per-path type tag), and a
+## `raise e` of a handler binding from a nested handler (held by value);
+## `tsymex_0016_hrv21b_engine` pins the rest of each.
 import std/[unittest, strutils]
 import nelli/symex
 import ./s8cu_helpers
@@ -139,15 +140,17 @@ suite "RFC-0016 HRV-21: raise of a var local":
   test "a ref subtype var raises only the subtype (refuted)":
     check pinFind(hvVarSub, tRaisedExn("ValueError")).status == sxUnsat
 
-  test "a var reassigned after its initialisation stays declined":
-    check symexFind(hvVarReassigned, tRaisedExn("ValueError")).status ==
-      sxUnknown
+  test "a var reassigned after its initialisation (sat, HRV-21b)":
+    check pinFind(hvVarReassigned, tRaisedExn("ValueError")).status == sxRaised
 
-  test "a var passed to a `var` parameter stays declined":
-    block:
-      let r = symexFind(hvVarSwapped, tRaisedExn("ValueError"))
-      check r.status == sxUnknown
-      check r.errors.named(eeUnknownExnType)
+  test "a var reassigned after its initialisation (refuted, HRV-21b)":
+    check pinFind(hvVarReassigned, tRaisedExn("HCErr")).status == sxUnsat
+
+  test "a var swapped with another (sat, HRV-21b)":
+    check pinFind(hvVarSwapped, tRaisedExn("HCErr")).status == sxRaised
+
+  test "a var swapped with another (refuted, HRV-21b)":
+    check pinFind(hvVarSwapped, tRaisedExn("ValueError")).status == sxUnsat
 
 suite "RFC-0016 HRV-21: raise of the handler's binding":
   test "the re-raise escapes with the dynamic type (sat)":
@@ -165,9 +168,20 @@ suite "RFC-0016 HRV-21: raise of the handler's binding":
   test "the re-raised exception is caught, so nothing escapes (refuted)":
     check pinFind(hvRethrowCaught, tRaisedExn("HBErr")).status == sxUnsat
 
-  test "a raise of an outer binding from a nested handler stays declined":
-    check symexFind(hvRethrowNested, tRaisedExn("ValueError")).status ==
-      sxUnknown
+  test "a raise of an outer binding from a nested handler (sat, HRV-21b)":
+    ## C++: the outer `e` dangles once the inner `except` caught (a SIGSEGV
+    ## natively), so there it declines by name.
+    when defined(cpp):
+      let r = symexFind(hvRethrowNested, tRaisedExn("ValueError"))
+      check r.status == sxUnknown
+      check r.errors.named(eeUnknownExnType)
+    else:
+      check pinFind(hvRethrowNested, tRaisedExn("ValueError")).status ==
+        sxRaised
+
+  test "a raise of an outer binding from a nested handler (refuted, HRV-21b)":
+    when not defined(cpp):
+      check pinFind(hvRethrowNested, tRaisedExn("IOError")).status == sxUnsat
 
 suite "RFC-0016 HRV-21: a hierarchy through an except type (HRV-74)":
   test "a subtype raise is caught by its parent's handler (sat)":

@@ -15,6 +15,9 @@
 ## guard operand + `continue` in body" MUST prove today via the Case-4 fast
 ## path. If it does NOT prove, that is a blocker-report per the task
 ## instructions, not a silent accept.
+## RFC-0016 HRV-21b: it proves. The pair it was first pinned with was not a
+## twin (the `continue` body counts odd `i` only, so its target needs six
+## iterations, past `maxLoopUnwind`); (b) now pins true twins.
 ##
 ## Cells (e)/(f) pin Ground truth item 4: the Q1 scan-idiom recognizer
 ## (`tryRecognizeScanIdiom`) matches the raw `nnkWhileStmt` NimNode BEFORE
@@ -90,6 +93,62 @@ proc loopGuardCompoundWithContinue(n: int) =
   if acc == 3:
     symexTarget("hit")
 
+# RFC-0016 HRV-21b. (b)'s two procs above are no twin: with `continue` only
+# odd `i` count, so `acc == 3` needs `n + 1 >= 6` (six iterations) where the
+# no-`continue` form needs three; past `maxLoopUnwind = 5` that is the
+# k-unroll budget, whatever the body. The twins below count the same thing
+# with and without `continue`.
+proc loopGuardContinueOdd(n: int; want: int) =
+  symexAssume(n >= 0 and n < 1_000)
+  var i = 0
+  var acc = 0
+  while i < n + 1:
+    if i mod 2 == 0:
+      inc i
+      continue
+    acc += 1
+    inc i
+  if acc == want:
+    symexTarget("hit")
+
+proc loopGuardNoContinueOdd(n: int; want: int) =
+  symexAssume(n >= 0 and n < 1_000)
+  var i = 0
+  var acc = 0
+  while i < n + 1:
+    if i mod 2 == 1:
+      acc += 1
+    inc i
+  if acc == want:
+    symexTarget("hit")
+
+proc loopGuardContinueOdd2(n: int) = loopGuardContinueOdd(n, 2)
+proc loopGuardNoContinueOdd2(n: int) = loopGuardNoContinueOdd(n, 2)
+proc loopGuardNoContinueOdd3(n: int) = loopGuardNoContinueOdd(n, 3)
+
+proc loopGuardContinueBounded(n: int; want: int) =
+  symexAssume(n >= 0 and n < 6)
+  var i = 0
+  var acc = 0
+  while i < n + 1:
+    if i mod 2 == 0:
+      inc i
+      continue
+    acc += 1
+    inc i
+  if acc == want:
+    symexTarget("hit")
+
+proc loopGuardContinueBounded3(n: int) = loopGuardContinueBounded(n, 3)
+proc loopGuardContinueBounded4(n: int) = loopGuardContinueBounded(n, 4)
+
+proc unwindSettings(k: int): SymexSettings =
+  result = defaultSymexSettings()
+  result.budget.queryTimeoutMs = 0
+  result.budget.maxLoopUnwind = k
+
+const unwind8 = unwindSettings(8)
+
 # ---------------------------------------------------------------------------
 # (c)/(d) — and-split guard with an in-guard fault (`s[i]`), with vs without
 # `continue` in the body. Per constraint 4's own rationale, `continue`
@@ -158,29 +217,34 @@ suite "symex A1 — loop-guard operand-shape characterization corpus":
     let r = pinFind(loopGuardCompoundNoContinue, tLabel("hit"))
     check r.status == sxSat
 
-  test "(b) DEMONSTRATIVE: SAME guard + continue in body — BLOCKER: does NOT match (a) today":
-    ## BLOCKER FINDING (verbatim, not a routine baseline record): the RFC
-    ## names this shape as the load-bearing pin for Mechanism constraint 4's
-    ## Case-4 fast path — "compound fault-free guard operand + continue in
-    ## body" is asserted to prove IDENTICALLY to the no-continue twin, since
-    ## the guard here (`i < n + 1`) deposits NO preamble/fork at all (pure
-    ## compound arithmetic, no defect potential), so R14's stale-preamble
-    ## hazard should never engage regardless of `continue`. Empirically, at
-    ## HEAD (walker v71), it does NOT: `loopGuardCompoundNoContinue` is
-    ## `sxSat` (acc==3 reachable) but `loopGuardCompoundWithContinue` — same
-    ## guard, `continue` added to an otherwise-equivalent body — degrades to
-    ## `sxUnknown`. This is pinned here as TODAY's actual (degraded)
-    ## behavior per the task's baseline-recording discipline, but per the
-    ## RFC text this is explicitly a blocker-class discovery, not a silent
-    ## accept: a future slice that makes this prove is a fix, not a
-    ## regression, and this test's expectation should flip forward with it.
-    let rNoContinue   = pinFind(loopGuardCompoundNoContinue, tLabel("hit"))
-    let rWithContinue = pinFind(loopGuardCompoundWithContinue, tLabel("hit"))
-    check rNoContinue.status == sxSat
+  test "(b) the same guard with continue proves as its continue-free twin":
+    ## RFC-0016 HRV-21b. The blocker this cell recorded (walker v71) was a
+    ## mis-paired twin, not `continue`: `loopGuardCompoundWithContinue`'s
+    ## `acc == 3` needs six iterations, past `maxLoopUnwind = 5`, where
+    ## `loopGuardCompoundNoContinue`'s needs three. Twins that count the same
+    ## thing decide the same, with `continue` and without: `acc == 2` (four
+    ## iterations) is `sxSat` both ways, and `acc == 3` declines both ways
+    ## with the k-unroll budget's kind.
+    check pinFind(loopGuardCompoundNoContinue, tLabel("hit")).status == sxSat
+    check pinFind(loopGuardContinueOdd2, tLabel("hit")).status == sxSat
+    check pinFind(loopGuardNoContinueOdd2, tLabel("hit")).status == sxSat
+    let rWithContinue = symexFind(loopGuardCompoundWithContinue, tLabel("hit"))
+    let rTwin = symexFind(loopGuardNoContinueOdd3, tLabel("hit"))
     check rWithContinue.status == sxUnknown
     check rWithContinue.errors.named(beBudgetExhaustedAssumedBound)
-    if rWithContinue.status == sxUnknown:
-      check rWithContinue.errors.len > 0
+    check rTwin.status == sxUnknown
+    check rTwin.errors.named(beBudgetExhaustedAssumedBound)
+
+  test "(b) past the default unroll: the budget, not continue (maxLoopUnwind 8)":
+    ## RFC-0016 HRV-21b. With room for six iterations the same `continue`
+    ## loop is exact: `acc == 3` is `sxSat`; under an assume that ends the
+    ## loop within the budget, `acc == 4` is refuted.
+    check pinFind(loopGuardCompoundWithContinue, tLabel("hit"),
+                  unwind8).status == sxSat
+    check pinFind(loopGuardContinueBounded3, tLabel("hit"),
+                  unwind8).status == sxSat
+    check pinFind(loopGuardContinueBounded4, tLabel("hit"),
+                  unwind8).status == sxUnsat
 
   test "(c) and-split guard fault, no continue: baseline recorded":
     let r = pinFind(loopGuardAndSplitFaultNoContinue, tLabel("hit"))

@@ -1156,6 +1156,8 @@ proc emitStmt*(s: IRStmt): NimNode =
   of isRaise:
     if s.raiseIsReraise:
       newCall(bindSym"mkReraise")
+    elif s.raiseSlot.len > 0:
+      newCall(bindSym"mkRaiseBound", newLit(s.raiseSlot))
     else:
       let msgNode = if s.raiseMsg == nil: newNilLit()
                     else: emitExpr(s.raiseMsg)
@@ -1169,7 +1171,8 @@ proc emitStmt*(s: IRStmt): NimNode =
       handlersLit.add nnkObjConstr.newTree(
         bindSym"ExceptHandler",
         nnkExprColonExpr.newTree(ident"typeIds", prefix(idsLit, "@")),
-        nnkExprColonExpr.newTree(ident"body", emitStmt(h.body)))
+        nnkExprColonExpr.newTree(ident"body", emitStmt(h.body)),
+        nnkExprColonExpr.newTree(ident"bindSlot", newLit(h.bindSlot)))
     newCall(bindSym"mkTry", emitStmt(s.tryBody),
             prefix(handlersLit, "@"), emitStmt(s.tryFinally))
   of isDeref:   ## Phase 15 R1a: ref/ptr deref (ptr-family picks the ctor).
@@ -1263,6 +1266,24 @@ type
       ## RFC-0016 PRC-ITER. The expansion of a closure iterator: its `return`
       ## leaves it (`resolveIterReturn`).
 
+  ExnTagPlan* = object
+    ## RFC-0016 HRV-21b. The exception-holding `var` locals of one routine
+    ## (`owner`) that `raise e` raises and that are written after their
+    ## declaration (`tracked`), each by a statement whose new dynamic type is
+    ## named: `e = newException(T, ..)`, `e = f`, `swap(e, f)`. Each carries
+    ## an integer tag local (`exnTagName`) that every such write sets, so the
+    ## type a path raises is the last write's on that path: `raise e` is a
+    ## choice over the tag (`types[tag]`). `writes` are the writes' keys, and
+    ## `seen` the ones a statement hook lowered: one the parse reached
+    ## another way never set the tag, so the plan's raises (`raises`) are
+    ## turned back into the unknown-type decline (`settleExnTags`).
+    owner*: NimNode
+    tracked*: seq[NimNode]
+    types*: seq[string]
+    writes*: seq[string]
+    seen*: seq[string]
+    raises*: seq[IRStmt]
+
   ProcScopedCollectors* = object
     ## D4 (design finding, accepted). Every field below is proc-scoped parse
     ## state: populated (via a pre-pass collector, or via ordinary push/pop
@@ -1314,6 +1335,20 @@ type
                                    ## `raise e`), with no nested `try` or
                                    ## routine, so `e.msg` is the in-flight
                                    ## message (`getCurrentExceptionMsg()`).
+    exnPlans*: seq[ExnTagPlan]
+                                   ## RFC-0016 HRV-21b. One per routine whose
+                                   ## `var` locals `raise e` raises after a
+                                   ## rewrite (`exnTagPlanFor`), checked when
+                                   ## the routine's parse ends
+                                   ## (`settleExnTags`).
+    handlerSlots*: seq[string]
+                                   ## RFC-0016 HRV-21b. Parallel to
+                                   ## `handlerBinds`: the slot the walker holds
+                                   ## the handler's caught exception in while
+                                   ## its arm runs (`ExceptHandler.bindSlot`),
+                                   ## "" when its `as e` is never raised.
+                                   ## `raise e` of any enclosing handler's
+                                   ## binding raises that slot's value.
     handlerBinds*: seq[NimNode]
                                    ## RFC-0016 HRV-21. LEXICAL stack, one entry
                                    ## per `except` handler whose body is being
@@ -2781,6 +2816,35 @@ proc excBodyMsgOnly(n, sym, up1, up2: NimNode): bool =
     if not excBodyMsgOnly(c, sym, n, up1): return false
   true
 
+proc raisesSym(n, sym: NimNode): bool =
+  ## RFC-0016 HRV-21b. `n` holds a `raise sym` outside any nested routine.
+  if n.kind in nestedRoutineScanBoundary: return false
+  if n.kind == nnkRaiseStmt and n.len > 0:
+    var u = n[0]
+    while u.kind in {nnkStmtListExpr, nnkStmtList, nnkHiddenStdConv,
+                     nnkHiddenSubConv, nnkPar} and u.len > 0:
+      u = u[u.len - 1]
+    if u.kind == nnkSym and u == sym: return true
+  for c in n:
+    if raisesSym(c, sym): return true
+
+const cppCaughtSlot = "!cpp"
+  ## RFC-0016 HRV-21b. The slot of a handler whose binding the C++ backend
+  ## does not keep: every `raise e` of it declines (`eeUnknownExnType`).
+
+proc hasNestedExcept(n: NimNode): bool =
+  ## RFC-0016 HRV-21b. `n` holds a `try` with an `except` branch outside any
+  ## nested routine. On the C++ backend an outer handler's `as e` is left
+  ## dangling once an inner `except` has caught: `raise e` after it is a
+  ## SIGSEGV natively (2.2.10, cpp; c raises `e`), so the binding is held only
+  ## where no inner handler can catch.
+  if n.kind in nestedRoutineScanBoundary: return false
+  if n.kind == nnkTryStmt:
+    for c in n:
+      if c.kind == nnkExceptBranch: return true
+  for c in n:
+    if hasNestedExcept(c): return true
+
 proc neverReassignedLocal(sym: NimNode): bool =
   ## RFC-0016 HRV-21. A `var` local of a routine whose body never writes it
   ## again (and passes to no call), so its initializer's type is its dynamic
@@ -2952,6 +3016,273 @@ proc freshSynth(ctx: ParseCtx, prefixWord: string): string =
   var prefixC = prefixWord
   inc ctx.synthCounter
   "__sym_" & prefixC & "_" & $ctx.synthCounter
+
+# ---- RFC-0016 HRV-21b: the per-path dynamic type of an exception local -------
+
+const exnValueWrappers = {nnkStmtListExpr, nnkHiddenStdConv, nnkHiddenSubConv,
+                          nnkPar}
+  ## What stands between an exception value and the node using it.
+
+const exnStmtParents = {nnkStmtList, nnkElifBranch, nnkElse, nnkOfBranch,
+                        nnkWhileStmt, nnkForStmt, nnkBlockStmt,
+                        nnkExceptBranch, nnkFinally, nnkTryStmt}
+  ## Where a write is a statement of its own, which `exnTagStmt` lowers.
+
+proc exnTagName(sym: NimNode): string =
+  ## The integer local holding the tag of `sym`'s dynamic type.
+  "__exnty_" & sym.strVal
+
+proc exnValue(n: NimNode): NimNode =
+  result = n
+  while result.kind in exnValueWrappers + {nnkStmtList} and result.len > 0:
+    result = result[result.len - 1]
+
+proc exnWriteKey(n: NimNode): string =
+  ## A write statement, by where it stands (a copy of the body keeps it).
+  let li = n.lineInfoObj
+  li.filename & ":" & $li.line & ":" & $li.column & ":" & $n.kind
+
+proc exnMentions(n, sym: NimNode): bool =
+  if n.kind == nnkSym and n == sym: return true
+  for c in n:
+    if exnMentions(c, sym): return true
+
+proc exnRaised(n: NimNode; into: var seq[NimNode]) =
+  ## The `var` symbols `n` raises (`raise e`), outside nested routines.
+  if n.kind in nestedRoutineScanBoundary: return
+  if n.kind == nnkRaiseStmt and n.len > 0:
+    let u = exnValue(n[0])
+    if u.kind == nnkSym and u.symKind == nskVar and u notin into:
+      into.add u
+  for c in n: exnRaised(c, into)
+
+type ExnScan = object
+  ok: bool
+  writes: seq[string]
+  types: seq[string]
+  partners: seq[NimNode]
+
+proc exnSource(src: NimNode; r: var ExnScan; ctx: ParseCtx) =
+  ## A write's new value: a constructor, or a value whose type `typeIdOf`
+  ## names (a literal tag), or another rewritten `var` (its tag: a partner,
+  ## itself tracked or the plan drops both).
+  let u = exnValue(src)
+  if u.kind == nnkSym and u.symKind == nskVar and not neverReassignedLocal(u):
+    if u notin r.partners: r.partners.add u
+    return
+  var t = none(string)
+  if u.kind == nnkObjConstr and u.len > 0:
+    var tn = u[0]
+    while tn.kind in {nnkPar, nnkRefTy, nnkPtrTy} and tn.len > 0: tn = tn[0]
+    t = typeIdOf(tn, ctx)
+  elif u.kind == nnkSym and u.symKind in {nskLet, nskVar}:
+    t = typeIdOf(u, ctx)
+  if t.isNone: r.ok = false
+  elif t.get notin r.types: r.types.add t.get
+
+proc isSwapCall(n: NimNode): bool =
+  n.kind in {nnkCall, nnkCommand} and n.len == 3 and n[0].kind == nnkSym and
+    n[0].strVal == "swap" and isStdlibDecl(n[0])
+
+proc exnScanUses(n, sym: NimNode; path: var seq[tuple[n: NimNode; i: int]];
+                 r: var ExnScan; ctx: ParseCtx) =
+  ## Every use of `sym` in `n` is one the tag models: its declaration, an
+  ## assignment to it or a `swap` of it with another `var` (each a statement
+  ## of its own, with a source `exnSource` names), or a read (`raise e`, a
+  ## field, the source of another write). Anything else (a call argument,
+  ## which may be a `var` one; an address; a cast; a deref; a use inside a
+  ## nested routine) clears `r.ok`. `path` holds each ancestor and the index
+  ## of the child taken.
+  if not r.ok: return
+  if n.kind in nestedRoutineScanBoundary:
+    if exnMentions(n, sym): r.ok = false
+    return
+  if n.kind == nnkSym:
+    if n != sym: return
+    var k = path.high
+    while k >= 0 and path[k].n.kind in exnValueWrappers and
+          path[k].i == path[k].n.len - 1:
+      dec k
+    if k < 1:
+      r.ok = false
+      return
+    let p = path[k].n
+    let ci = path[k].i
+    let direct = k == path.high
+    let up = path[k - 1].n
+    # Any use not admitted below leaves the type unnamed (fail closed).
+    if p.kind == nnkIdentDefs:
+      if ci == p.len - 1 and ci > 0:
+        discard                       # the source of another declaration
+      elif ci == 0 and p.len == 3 and up.kind == nnkVarSection and
+           up.len == 1 and k >= 2 and path[k - 2].n.kind in exnStmtParents:
+        r.writes.add exnWriteKey(up)
+        exnSource(p[2], r, ctx)
+      else: r.ok = false
+    elif p.kind in {nnkAsgn, nnkFastAsgn}:
+      if ci == 1: discard             # the source of another write
+      elif ci == 0 and direct and up.kind in exnStmtParents:
+        r.writes.add exnWriteKey(p)
+        exnSource(p[1], r, ctx)
+      else: r.ok = false
+    elif p.kind == nnkRaiseStmt: discard
+    elif p.kind == nnkDotExpr:
+      if ci != 0: r.ok = false        # a field read or write through the ref
+    elif p.kind == nnkHiddenDeref:
+      if not (direct and ci == 0 and k >= 2 and up.kind == nnkDotExpr and
+              path[k - 1].i == 0):
+        r.ok = false
+    elif p.kind in {nnkCall, nnkCommand} and isSwapCall(p) and direct and
+         ci in {1, 2} and up.kind in exnStmtParents and
+         p[3 - ci].kind == nnkSym and p[3 - ci].symKind == nskVar:
+      r.writes.add exnWriteKey(p)
+      if p[3 - ci] notin r.partners: r.partners.add p[3 - ci]
+    else:
+      r.ok = false
+    return
+  for i, c in n:
+    path.add (n: n, i: i)
+    exnScanUses(c, sym, path, r, ctx)
+    discard path.pop()
+
+proc exnPlanOf(owner: NimNode; ctx: ParseCtx): ExnTagPlan =
+  ## The tracked locals of `owner` (`ExnTagPlan`): every `var` it raises
+  ## that is rewritten, and the rewritten `var`s their writes read, as long
+  ## as each one's every use is modelled (`exnScanUses`) and each partner is
+  ## tracked too (the largest such set).
+  result.owner = owner
+  let impl = try: owner.getImpl except CatchableError: newEmptyNode()
+  if impl.kind notin userRoutineDefKinds or impl.len < 7: return
+  let body = impl[6]
+  var cands: seq[NimNode]
+  exnRaised(body, cands)
+  var scans: seq[ExnScan]
+  var at = 0
+  while at < cands.len:
+    let c = cands[at]
+    inc at
+    var r = ExnScan(ok: c.owner == owner and not neverReassignedLocal(c))
+    var path: seq[tuple[n: NimNode; i: int]]
+    if r.ok: exnScanUses(body, c, path, r, ctx)
+    for q in r.partners:
+      if q notin cands: cands.add q
+    scans.add r
+  var keep = newSeq[bool](cands.len)
+  for i in 0 ..< cands.len: keep[i] = scans[i].ok
+  var changed = true
+  while changed:
+    changed = false
+    for i in 0 ..< cands.len:
+      if not keep[i]: continue
+      for q in scans[i].partners:
+        let j = cands.find(q)
+        if j < 0 or not keep[j]:
+          keep[i] = false
+          changed = true
+          break
+  for i in 0 ..< cands.len:
+    if not keep[i]: continue
+    result.tracked.add cands[i]
+    for w in scans[i].writes:
+      if w notin result.writes: result.writes.add w
+    for t in scans[i].types:
+      if t notin result.types: result.types.add t
+
+proc exnTagPlanFor(sym: NimNode; ctx: ParseCtx): int =
+  ## The plan of `sym`'s routine (`ctx.procScoped.exnPlans`, built once), or
+  ## -1 when `sym` is no tracked local.
+  if sym.kind != nnkSym or sym.symKind != nskVar: return -1
+  let ty = try: sym.getTypeImpl except CatchableError: newEmptyNode()
+  if ty.kind != nnkRefTy: return -1
+  let owner = try: sym.owner except CatchableError: newEmptyNode()
+  if owner.kind != nnkSym: return -1
+  var ix = -1
+  for i in 0 ..< ctx.procScoped.exnPlans.len:
+    if ctx.procScoped.exnPlans[i].owner == owner:
+      ix = i
+      break
+  if ix < 0:
+    ctx.procScoped.exnPlans.add exnPlanOf(owner, ctx)
+    ix = ctx.procScoped.exnPlans.high
+  if sym in ctx.procScoped.exnPlans[ix].tracked: ix else: -1
+
+proc exnTagOf(src: NimNode; ix: int; ctx: ParseCtx): IRExpr =
+  ## The tag a write of `src` sets (`exnSource`'s two forms), nil when the
+  ## plan does not name it (the write then counts as not lowered).
+  let u = exnValue(src)
+  if u.kind == nnkSym and u in ctx.procScoped.exnPlans[ix].tracked:
+    return mkVar(exnTagName(u))
+  var tn = u
+  if u.kind == nnkObjConstr and u.len > 0:
+    tn = u[0]
+    while tn.kind in {nnkPar, nnkRefTy, nnkPtrTy} and tn.len > 0: tn = tn[0]
+  let t = typeIdOf(tn, ctx)
+  if t.isNone: return nil
+  var k = ctx.procScoped.exnPlans[ix].types.find(t.get)
+  if k < 0: nil else: mkIntLit(k)
+
+proc exnTagStmt(n: NimNode; ctx: ParseCtx): IRStmt =
+  ## The tag write of the statement `n` when it writes a tracked local (a
+  ## declaration, an assignment, a `swap`), nil otherwise. The statement's
+  ## own lowering is the caller's.
+  var sym, src, other: NimNode = nil
+  if n.kind == nnkVarSection and n.len == 1 and n[0].kind == nnkIdentDefs and
+     n[0].len == 3 and n[0][0].kind == nnkSym:
+    sym = n[0][0]
+    src = n[0][2]
+  elif n.kind in {nnkAsgn, nnkFastAsgn} and n[0].kind == nnkSym:
+    sym = n[0]
+    src = n[1]
+  elif isSwapCall(n) and n[1].kind == nnkSym and n[2].kind == nnkSym:
+    sym = n[1]
+    other = n[2]
+  else:
+    return nil
+  let ix = exnTagPlanFor(sym, ctx)
+  if ix < 0: return nil
+  if other != nil:
+    if other notin ctx.procScoped.exnPlans[ix].tracked: return nil
+    ctx.procScoped.exnPlans[ix].seen.add exnWriteKey(n)
+    let t = freshSynth(ctx, "exnswap")
+    return mkBlock(@[mkLet(t, tInt(), mkVar(exnTagName(sym))),
+                     mkAssign(exnTagName(sym), mkVar(exnTagName(other))),
+                     mkAssign(exnTagName(other), mkVar(t))])
+  let tag = exnTagOf(src, ix, ctx)
+  if tag == nil: return nil
+  ctx.procScoped.exnPlans[ix].seen.add exnWriteKey(n)
+  if n.kind == nnkVarSection: mkLet(exnTagName(sym), tInt(), tag)
+  else: mkAssign(exnTagName(sym), tag)
+
+proc exnTagRaise(sym: NimNode; ctx: ParseCtx): IRStmt =
+  ## `raise e` of a tracked local: the type its tag names on this path, nil
+  ## when `sym` is not tracked.
+  let ix = exnTagPlanFor(sym, ctx)
+  if ix < 0: return nil
+  var ts = ctx.procScoped.exnPlans[ix].types   # a copy (S8ab)
+  if ts.len == 0: return nil
+  var arms: seq[IRBranch]
+  for k in 0 ..< ts.len - 1:
+    arms.add mkBranch(mkBinop(bEq, mkVar(exnTagName(sym)), mkIntLit(k)),
+                      mkRaise(ts[k], nil))
+  let choice = if arms.len == 0: mkRaise(ts[^1], nil)
+               else: mkIf(arms, mkRaise(ts[^1], nil))
+  result = mkBlock(@[choice])
+  ctx.procScoped.exnPlans[ix].raises.add result
+
+proc settleExnTags(ctx: ParseCtx) =
+  ## RFC-0016 HRV-21b. At the end of a routine's parse: a plan one of whose
+  ## writes the statement hook never lowered (the parse reached it another
+  ## way, so it set no tag) turns its raises back into the unknown-type
+  ## decline, the verdict before HRV-21b.
+  for i in 0 ..< ctx.procScoped.exnPlans.len:
+    var missed = false
+    for w in ctx.procScoped.exnPlans[i].writes:
+      if w notin ctx.procScoped.exnPlans[i].seen:
+        missed = true
+        break
+    if missed:
+      for r in ctx.procScoped.exnPlans[i].raises:
+        r[] = mkRaise(unknownExnTypeId, nil)[]
 
 proc wholeObjectPointee(pointeeTy: IRType): bool =
   ## RFC-0005 S8ar. A `ref`/`ptr` pointee that is an object or named tuple
@@ -26832,19 +27163,29 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
         let hid = typeIdOf(arm[j], ctx)
         if hid.isNone: unnamedHandler = true
         else: typeIds.add hid.get
-      # RFC-0016 HRV-21: `raise e` of this handler's own `as e` is the bare
-      # re-raise of what it caught (`handlerBinds`).
+      # RFC-0016 HRV-21: `raise e` of this handler's own `as e` raises what
+      # it caught (`handlerBinds`). HRV-21b: held by value in a slot, so a
+      # `raise e` from a nested handler or a `finally` (where the in-flight
+      # exception is another one) still raises `e`.
       var bound: NimNode = nil
       if arm.len == 2 and arm[0].kind == nnkInfix and arm[0].len == 3 and
          arm[0][2].kind == nnkSym and
          arm[0][2].symKind in {nskLet, nskVar} and
          neverReassignedLocal(arm[0][2]):
         bound = arm[0][2]
+      var slot = if bound != nil and raisesSym(arm[arm.len - 1], bound):
+                   freshSynth(ctx, "exnslot")
+                 else: ""
+      when defined(cpp):
+        if slot.len > 0 and hasNestedExcept(arm[arm.len - 1]):
+          slot = cppCaughtSlot
       ctx.procScoped.handlerBinds.add bound
+      ctx.procScoped.handlerSlots.add slot
       ctx.procScoped.handlerMsgOk.add(bound != nil and
         excBodyMsgOnly(arm[arm.len - 1], bound, nil, nil))
       var hbody = parseStmt(arm[arm.len - 1], ctx)
       discard ctx.procScoped.handlerBinds.pop()
+      discard ctx.procScoped.handlerSlots.pop()
       discard ctx.procScoped.handlerMsgOk.pop()
       # RFC-0016 SND-18: a closure iterator is not on the stack while the
       # for-body runs, so a for-body raise never reaches its `except`
@@ -26853,7 +27194,8 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
          ctx.procScoped.abandonGuards[^1].len > 0 and hasYieldShallow(n[0]):
         hbody = mkBlock(@[mkIf(@[mkBranch(
           mkVar(ctx.procScoped.abandonGuards[^1]), mkReraise())]), hbody])
-      handlers.add ExceptHandler(typeIds: typeIds, body: hbody)
+      handlers.add ExceptHandler(typeIds: typeIds, body: hbody,
+        bindSlot: (if slot == cppCaughtSlot: "" else: slot))
     of nnkFinally:
       finallyBody = parseStmt(arm[0], ctx)
       # RFC-0016 PRC-ITER-b: a closure iterator's `finally` runs unless the
@@ -33717,10 +34059,19 @@ proc parseStmtInner(n: NimNode,
       while bareEq.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkPar} and
             bareEq.len > 0:
         bareEq = bareEq[bareEq.len - 1]
-      if bareEq.kind == nnkSym and ctx.procScoped.handlerBinds.len > 0 and
-         ctx.procScoped.handlerBinds[^1] != nil and
-         bareEq == ctx.procScoped.handlerBinds[^1]:
-        mkReraise()
+      # RFC-0016 HRV-21/21b: `raise e` of an enclosing handler's `as e`
+      # raises the exception that handler caught, held in its slot.
+      var boundSlot = ""
+      if bareEq.kind == nnkSym:
+        for k in countdown(ctx.procScoped.handlerBinds.high, 0):
+          if ctx.procScoped.handlerBinds[k] != nil and
+             bareEq == ctx.procScoped.handlerBinds[k]:
+            boundSlot = ctx.procScoped.handlerSlots[k]
+            break
+      if boundSlot == cppCaughtSlot:
+        mkRaise(unknownExnTypeId, nil)   # the C++ backend's dangling `e`
+      elif boundSlot.len > 0:
+        mkRaiseBound(boundSlot)
       elif oc.kind == nnkObjConstr:
         var tn = oc[0]
         while tn.kind in {nnkPar, nnkRefTy, nnkPtrTy} and tn.len > 0:
@@ -33736,7 +34087,12 @@ proc parseStmtInner(n: NimNode,
       else:
         # `raise <existing exception value>`: the value's static type.
         # RFC-0016 W1-a: `none` (static `Exception`) declines.
-        mkRaise(typeIdOf(oc, ctx).get(unknownExnTypeId), nil)
+        # RFC-0016 HRV-21b: a rewritten `var` raises the type its last write
+        # on this path named (`exnTagRaise`).
+        let tagged = if bareEq.kind == nnkSym: exnTagRaise(bareEq, ctx)
+                     else: nil
+        if tagged != nil: tagged
+        else: mkRaise(typeIdOf(oc, ctx).get(unknownExnTypeId), nil)
   of nnkTryStmt:
     # Phase 15 E1. `try: body  (except [T,…]: h)*  [finally: f]`.
     parseTryParts(n, parseStmt(n[0], ctx), ctx)
@@ -34257,7 +34613,16 @@ proc splitProcActualStmt(n: NimNode, ctx: ParseCtx): IRStmt =
     "a var-returning proc actual outside the routines it is assigned")
   mkIf(branches, miss)
 
+proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt
+
 proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-21b: a statement that writes a tracked exception local
+  ## also sets its type tag, after the write (`exnTagStmt`).
+  let tag = exnTagStmt(n, ctx)
+  let core = parseStmtBareCore(n, ctx)
+  if tag == nil: core else: mkBlock(@[core, tag])
+
+proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt =
   var preamble: seq[IRStmt]
   block:   ## RFC-0016 PRC-52f: a local proc value passed for a var-returning proc formal
     let sp = splitProcActualStmt(n, ctx)
@@ -35382,6 +35747,7 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   var sig = parseCalleeImpl(impl, ctx, typeSubst,
     if typeSubst.len > 0 and calleeSym.kind == nnkSym: calleeSym.getTypeInst
     else: nil, byRef, genProcSubst)
+  ctx.settleExnTags()   # RFC-0016 HRV-21b
   ctx.iterVals = savedIterVals
   ctx.curRoutine = savedCurRoutine
   ctx.deadResultCallNode = savedDeadResNode
@@ -36187,6 +36553,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   # the `system.cmp/string` decline that `let t = sorted(a, lam)` did not.
   if procBody.kind != nnkStmtList: ctx.noteSortComparators(procBody)
   var parsed = parseStmt(procBody, ctx)
+  ctx.settleExnTags()   # RFC-0016 HRV-21b
   ctx.noinitNames.excl "result"
   if noinitPro != nil: parsed = mkBlock(@[noinitPro, parsed])
   # A routine pragma the axis declines by row (`nodestroy`, `codegenDecl`

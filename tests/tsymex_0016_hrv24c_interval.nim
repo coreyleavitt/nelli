@@ -23,6 +23,9 @@
 ##
 ## Kept by name (HRV-24d): a local whose address escapes (`addrCall`), `q.len + a`
 ## over a seq (`seqLenPlus`), an unsafe cast keeps the whole-program ban.
+## HRV-24d (walker 728, placeholder) lifted `addrCall`: `setP` only stores
+## through its `ptr` formal, so `n` holds its values or -1000 (promotes 1;
+## `tsymex_0016_hrv24d_interval` pins its twins). `seqLenPlus` stays (HRV-24e).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -113,8 +116,8 @@ proc addrLocalTwin(s: string, a: range[0'i64..100'i64]) =
   p[] = -1000
   if a - n == 1101: symexTarget("hit")          ## n == -1000 here
 proc addrCall(s: string, a: range[0'i64..100'i64]) =
-  ## The address escapes to a callee: `n` is read back from its cell after
-  ## the call, a value with no interval, so `n` has none (its type's range).
+  ## The address reaches a callee that only stores -1000 through it
+  ## (HRV-24d: `CallShape.ptrStores`), so `n` keeps the hull [-1000, 2^62].
   var n = s.len
   setP(addr n)
   if a - n == 1005: symexTarget("hit")
@@ -237,8 +240,8 @@ suite "HRV-24c: only what a call or a closure can reach loses its interval":
     promotes(nestedWrites, 0)
 
 suite "HRV-24c: kept declined by name (HRV-24d)":
-  test "a local whose address escapes to a call has no interval":
-    promotes(addrCall, 0)
+  test "a local whose address reaches a storing call (lifted by HRV-24d)":
+    promotes(addrCall, 1)
 
   test "a seq length has only the type's window":
     promotes(seqLenPlus, 0)

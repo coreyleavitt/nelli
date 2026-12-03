@@ -3990,6 +3990,20 @@ proc seqEqMasked*(a, b: SymVal): Option[Z3Bool] =
   some((a.seqLen == b.seqLen) and # [placeholder-audited]
        wrap[Z3Bool](ctx, checkedEq(ctx, ma.raw, mb.raw)))
 
+proc seqKeyByLen[E](ctx: Z3Context; cells: seq[E]; len: Z3Int): Z3AnyAst =
+  ## RFC-0016 HRV-81h. `seqSetKey`'s term: the sequence of the first `len`
+  ## of `cells` (one `concat` of `unit`s per possible length, selected by
+  ## `len`; a length past `cells.len` is the whole), through nim-z3's owned
+  ## sequence API.
+  var units: seq[Z3Seq[E]]
+  for c in cells: units.add mkSeqUnit(ctx, c)
+  var key = (if units.len == 0: mkSeqEmpty[E](ctx) else: concat(units))
+  for n in countdown(units.len - 1, 0):
+    let p = (if n == 0: mkSeqEmpty[E](ctx) else: concat(units[0 ..< n]))
+    key = wrap[Z3Seq[E]](ctx, checkedIte(ctx, (len == mkInt(n)).raw,
+                                         p.raw, key.raw))
+  toAnyAst(key)
+
 proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## RFC-0016 HRV-81h. The term a `HashSet` of a seq (`isSeqSetElemTy`)
   ## holds member `v` at: a Z3 sequence (`Seq (_ BitVec 64)`, or `Seq
@@ -4013,42 +4027,27 @@ proc seqSetKey*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   let isStr = elemTy.seqElemTy.kind == itString
   let rngKind = Z3_get_sort_kind(ctx.raw, ctx.checkErr Z3_get_array_sort_range(
     ctx.raw, sortOfRaw(ctx, v.seqDataRaw.raw))) # [placeholder-audited]
-  var units: seq[Z3AnyAst]
+  var bvCells: seq[Z3BitVec[64]]
+  var strCells: seq[Z3String]
   for i in 0 ..< ub.get:
     let x = wrap[Z3AnyAst](ctx, checkedSelect(ctx, v.seqDataRaw.raw, # [placeholder-audited]
                                               mkInt(i).raw))
-    var cell: Z3AnyAst
     if isStr:
       if rngKind == Z3_BOOL_SORT or rngKind == Z3_BV_SORT: return none(Z3AnyAst)
-      cell = x
+      strCells.add wrap[Z3String](ctx, x.raw)
     elif rngKind == Z3_BOOL_SORT:
-      cell = wrap[Z3AnyAst](ctx, checkedIte(ctx, x.raw,
-        toAnyAst(mkBitVec[64](1'i64)).raw, toAnyAst(mkBitVec[64](0'i64)).raw))
+      bvCells.add ite(wrap[Z3Bool](ctx, x.raw), mkBitVec[64](1'i64),
+                      mkBitVec[64](0'i64))
     elif rngKind == Z3_BV_SORT:
       let w = int(Z3_get_bv_sort_size(ctx.raw, sortOfRaw(ctx, x.raw)))
       if w > 64: return none(Z3AnyAst)
-      cell = if w == 64: x
-             else: wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_zero_ext(ctx.raw,
-                     cuint(64 - w), x.raw))
+      bvCells.add(
+        if w == 64: wrap[Z3BitVec[64]](ctx, x.raw)
+        else: wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_mk_zero_ext(ctx.raw,
+                cuint(64 - w), x.raw)))
     else: return none(Z3AnyAst)
-    units.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_seq_unit(ctx.raw, cell.raw))
-  proc prefix(n: int): Z3AnyAst =
-    if n == 0:
-      let es = if isStr: ctx.checkErr Z3_mk_string_sort(ctx.raw)
-               else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(64))
-      return wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_seq_empty(ctx.raw,
-        ctx.checkErr Z3_mk_seq_sort(ctx.raw, es)))
-    if n == 1: return units[0]
-    var raws = newSeq[RawZ3Ast](n)
-    for k in 0 ..< n: raws[k] = units[k].raw
-    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_seq_concat(ctx.raw, cuint(n),
-      cast[ptr UncheckedArray[RawZ3Ast]](addr raws[0])))
-  var key = prefix(ub.get)
-  for n in countdown(ub.get - 1, 0):
-    let p = prefix(n)
-    key = wrap[Z3AnyAst](ctx, checkedIte(ctx, (v.seqLen == mkInt(n)).raw, # [placeholder-audited]
-                                         p.raw, key.raw))
-  some(key)
+  some(if isStr: seqKeyByLen(ctx, strCells, v.seqLen) # [placeholder-audited]
+       else: seqKeyByLen(ctx, bvCells, v.seqLen)) # [placeholder-audited]
 
 proc seqEqZ3*(a, b: SymVal): Option[Z3Bool] =
   ## RFC-0016 PRC-34. System's `==` on two seqs of a scalar element (the

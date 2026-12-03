@@ -2076,7 +2076,7 @@ proc defAssertLine(impl: NimNode; marker: string): int =
       let d = indentOf(lines[li.line - 1])
       var i = li.line
       while i < lines.len:
-        let ln = lines[i]
+        var ln = lines[i]   # S8ab: copy out of the seq, not a VM alias
         let ind = indentOf(ln)
         if ind < ln.len and ln[ind] != '#' and ind <= d: break
         if "assert" in ln and marker in ln:

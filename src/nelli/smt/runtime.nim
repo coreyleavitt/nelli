@@ -1513,9 +1513,21 @@ proc classifyCapture(before, after: SymVal; mark: int;
   var j = min(sh, shiftRecs.len) - 1
   while j >= 0:
     let r = shiftRecs[j]
-    # Only the shift's own result: a store or a shrink on it is not reached
-    # (HRV-79l).
-    if sameSymVal(after, r.res):
+    # The shift's own result, or (RFC-0016 HRV-79l) that buffer after the
+    # captured name stored into it (`s[0] = 9`: `store`s over the shifted
+    # arrays, the same length term) or shrank it in place (`setLen` down,
+    # `pop`: a `shrinkRecs` value over the shifted arrays, `after` that value
+    # under stores). A plain assignment to the captured name clears both
+    # records, so neither reaches a copy (native c and cpp identical, probed).
+    var onShift = sameSymVal(after, r.res) or
+      (seqInPlaceOver(after, r.res) and sameLenTerm(after, r.res))
+    if not onShift and seqInPlaceOver(after, r.res):
+      for sr in shrinkRecs:
+        if seqInPlaceOver(after, sr) and sameLenTerm(after, sr) and
+           seqInPlaceOver(sr, r.res):
+          onShift = true
+          break
+    if onShift:
       let m = classifyCapture(before, r.src, mark, hi, j)
       if m in {cmElems, cmShrunk}: return cmShrunk
     dec j

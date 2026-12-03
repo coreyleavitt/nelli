@@ -1874,7 +1874,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-73d (688->689, renumbered from 713 at landing): `toHex(s: string)` is modelled (a fold registered as the source's hex rendering), not declined. Verdicts change; key bytes change for programs calling it.
     ## RFC-0016 HRV-24c (689->690, renumbered from 717 at landing): the wrap scan's local intervals are flow-sensitive (widening, narrowing, branch refinement); closures and nested-routine calls are traced through the heap; a by-value call argument keeps its interval. Promotion counts change; no key bytes change.
     ## RFC-0016 HRV-21b (690->691, renumbered from 715 at landing): a rewritten `var` local raises its last write's type (a per-path tag); a handler's binding is raised by value from its slot, from a nested handler or a `finally` too. Verdicts change; key bytes change for a raised handler binding.
-    check symexWalkerVersion == "691"
+    ## RFC-0016 W-27c (691->692, renumbered from 718 at landing): an `HSlice` value with a `BackwardsIndex` bound is built and resolved at its index against the receiver; every slice bound is resolved by its type; `succ` / `pred` of a `BackwardsIndex` steps its `int`. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "692"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

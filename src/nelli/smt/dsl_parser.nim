@@ -4566,6 +4566,40 @@ proc scanDelimiterChar(litNodeRaw: NimNode, byteBacked: bool): Option[char] =
       none(char)
   else: none(char)  # k2: n/a: none: not the scan idiom; the loop is walked
 
+proc isBackwardsIndexTy(t: NimNode): bool =
+  ## RFC-0016 W-27c. `t` (a type node) is system's `BackwardsIndex`, the
+  ## `distinct int` that `^k` builds, by symbol (a user type of the name is
+  ## not it).
+  t.kind == nnkSym and t.strVal == "BackwardsIndex" and isStdlibDecl(t)
+
+proc isHSliceBound(x: NimNode): bool =
+  ## RFC-0016 W-27c. `x` is a bound an `HSlice` value is built from: an
+  ## `int`, or system's `BackwardsIndex` (carried as the value it is, a
+  ## `distinct int`, and resolved only at an index, `^^`).
+  x.typeKind == ntyInt or
+    (x.typeKind == ntyDistinct and isBackwardsIndexTy(x.getTypeInst))
+
+proc sliceBoundIR(boundNode: NimNode; lenIR: IRExpr;
+                  preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 W-27c. One bound of a slice of a receiver whose length is
+  ## `lenIR`: system's `s ^^ x`, `s.len - int(x)` for a `BackwardsIndex` `x`,
+  ## else `x`. Decided by the bound's TYPE: a `^k` spelled at the site, a
+  ## `let b = ^k` read back, and the `succ(^k)` the `..<` template writes (a
+  ## folded literal of type `BackwardsIndex` when `k` is constant) are each
+  ## `len - k`. By shape alone only the spelled `^k` was, so `s[1 .. b]` and
+  ## `s[1 ..< ^1]` read the bound as the index `k` (a wrong slice).
+  var b = boundNode
+  while b.kind in {nnkHiddenStdConv, nnkStmtListExpr} and b.len >= 1:
+    b = b[b.len - 1]
+  if b.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and b.len == 2 and
+     b[0].kind in {nnkSym, nnkIdent} and
+     isBuiltinNamed(b[0], ["BackwardsIndex", "^"]):
+    mkBinop(bSub, lenIR, parseExpr(b[1], preamble, ctx))
+  elif boundNode.typeKind == ntyDistinct and isHSliceBound(boundNode):
+    mkBinop(bSub, lenIR, parseExpr(boundNode, preamble, ctx))
+  else:
+    parseExpr(boundNode, preamble, ctx)
+
 proc parseStrSliceBound(boundNode: NimNode, recvIR: IRExpr,
                         preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   ## RFC-0005 S8g. One bound of a string slice `s[a .. b]`. A `^k` bound is
@@ -4573,16 +4607,8 @@ proc parseStrSliceBound(boundNode: NimNode, recvIR: IRExpr,
   ## plain expression it was `k` itself, so `s[1 .. ^1]` of "abc" was "b"
   ## (a false `sxUnsat` for `== "bc"`). The seq slice path already rewrote
   ## it (`parseSeqBracketAccess`); the two string slice paths did not.
-  var b = boundNode
-  while b.kind in {nnkHiddenStdConv, nnkStmtListExpr} and b.len >= 1:
-    b = b[b.len - 1]
-  if b.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and b.len == 2 and
-     b[0].kind in {nnkSym, nnkIdent} and
-     isBuiltinNamed(b[0], ["BackwardsIndex", "^"]):
-    mkBinop(bSub, mkStrOp(iekStrLen, "len", @[recvIR]),
-            parseExpr(b[1], preamble, ctx))
-  else:
-    parseExpr(boundNode, preamble, ctx)
+  ## RFC-0016 W-27c: by the bound's type (`sliceBoundIR`).
+  sliceBoundIR(boundNode, mkStrOp(iekStrLen, "len", @[recvIR]), preamble, ctx)
 
 func isPureContainer(e: IRExpr): bool =
   ## RFC-0005 S8p. The container shapes `isIndex` lowers without a
@@ -4608,24 +4634,48 @@ proc isPrefixSlice(idxNode: NimNode): bool =
   idxNode.kind == nnkPrefix and idxNode.len == 2 and
     idxNode[0].kind in {nnkSym, nnkIdent} and isBuiltinNamed(idxNode[0], [".."])
 
-proc hsliceIndexBounds(idxNode: NimNode; preamble: var seq[IRStmt];
+proc hsliceIndexShape(idxNode: NimNode):
+    tuple[ok: bool, ty: IRType, back: array[2, bool]] =
+  ## RFC-0016 W-27b, W-27c. `idxNode` is an `HSlice` VALUE whose bounds are
+  ## each an `int` or system's `BackwardsIndex` (`back[i]`): its type and
+  ## which bound is backwards. Reads the type only, adds nothing.
+  if idxNode.typeKind == ntyNone: return
+  let hsTy = classifyType(idxNode).ty
+  if hsTy == nil or hsTy.kind != itTuple or hsTy.fields.len != 2 or
+     hsTy.fieldNames != @["a", "b"]:
+    return
+  let ti = idxNode.getTypeInst
+  var back: array[2, bool]
+  for i in 0 .. 1:
+    var f = hsTy.fields[i]   # S8ab: a copy out of the seq
+    if f.kind == itInt and f.width == 64 and f.signed: continue
+    if f.kind == itDistinct and ti.kind == nnkBracketExpr and ti.len == 3 and
+       isStdlibHSlice(ti[0]) and isBackwardsIndexTy(ti[i + 1]):
+      back[i] = true
+      continue
+    return
+  (true, hsTy, back)
+
+proc hsliceIndexBounds(idxNode: NimNode; lenIR: IRExpr;
+                       preamble: var seq[IRStmt];
                        ctx: ParseCtx): tuple[ok: bool, lo, hi: IRExpr] =
   ## RFC-0016 W-27b. An index that is an `HSlice[int, int]` VALUE (a `let`
   ## holding `a .. b`, a prefix `..b`): system's `[]`(s, x: HSlice) is the
   ## slice `x.a .. x.b`, as the infix index. The value is evaluated once
-  ## (bound to a fresh `let`) and its two fields are the bounds. Not ok for
-  ## any other index (a `BackwardsIndex` bound among them).
-  if idxNode.typeKind == ntyNone: return (false, nil, nil)
-  let hsTy = classifyType(idxNode).ty
-  if hsTy == nil or hsTy.kind != itTuple or hsTy.fields.len != 2 or
-     hsTy.fieldNames != @["a", "b"] or
-     hsTy.fields[0].kind != itInt or hsTy.fields[1].kind != itInt or
-     hsTy.fields[0].width != 64 or not hsTy.fields[0].signed or
-     hsTy.fields[1].width != 64 or not hsTy.fields[1].signed:
-    return (false, nil, nil)
+  ## (bound to a fresh `let`) and its two fields are the bounds.
+  ## RFC-0016 W-27c: a bound of type `BackwardsIndex` (`let r = 1 .. ^2`) is
+  ## carried in the value as itself and resolved here, against this
+  ## receiver: system's `s ^^ x` is `s.len - int(x)` (`lenIR`, the receiver's
+  ## length). Not ok for any other index.
+  let shape = hsliceIndexShape(idxNode)
+  if not shape.ok: return (false, nil, nil)
   let hs = freshSynth(ctx, "hsIdx")
-  preamble.add mkLet(hs, hsTy, parseExpr(idxNode, preamble, ctx))
-  (true, mkField(mkVar(hs), 0, "a"), mkField(mkVar(hs), 1, "b"))
+  preamble.add mkLet(hs, shape.ty, parseExpr(idxNode, preamble, ctx))
+  var bounds: array[2, IRExpr]
+  for i in 0 .. 1:
+    let f = mkField(mkVar(hs), i, shape.ty.fieldNames[i])
+    bounds[i] = (if shape.back[i]: mkBinop(bSub, lenIR, f) else: f)
+  (true, bounds[0], bounds[1])
 
 proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
                             rawIdxNode: NimNode, elemTy: IRType,
@@ -4651,20 +4701,14 @@ proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
   while idxNode.kind in {nnkHiddenDeref, nnkHiddenAddr, nnkHiddenStdConv,
                          nnkStmtListExpr} and idxNode.len >= 1:
     idxNode = idxNode[idxNode.len - 1]
+  # RFC-0016 W-27c: each bound by its type (`sliceBoundIR`), against this
+  # receiver's length (a string-backed one's string length).
+  let lenIR =
+    if stringBacked: mkStrOp(iekStrLen, "len", @[objIR]) else: mkSeqLen(objIR)
   if isPrefixSlice(idxNode):
     # RFC-0016 W-27b: system's prefix `..b` is `0 .. b`; a `^k` bound is
     # `len - k`, as the infix slice's below.
-    var hiNode = idxNode[1]
-    while hiNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and
-          hiNode.len >= 1:
-      hiNode = hiNode[hiNode.len - 1]
-    let hiIR =
-      if hiNode.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and
-         hiNode.len == 2 and hiNode[0].kind in {nnkSym, nnkIdent} and
-         isBuiltinNamed(hiNode[0], ["BackwardsIndex", "^"]):
-        mkBinop(bSub, mkSeqLen(objIR), parseExpr(hiNode[1], preamble, ctx))
-      else:
-        parseExpr(idxNode[1], preamble, ctx)
+    let hiIR = sliceBoundIR(idxNode[1], lenIR, preamble, ctx)
     if stringBacked:
       return mkStrOp(iekStrSubstr, "[]", @[objIR, mkIntLit(0), hiIR])
     return mkSeqSlice(objIR, mkIntLit(0), hiIR)
@@ -4673,31 +4717,8 @@ proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
      isBuiltinNamed(idxNode[0], ["..", "..<"]):
     # RFC-0005 S8g: a `^k` LOW bound (`data[^3 .. ^1]`) is `len - k` too;
     # only the high bound was rewritten, so the low one read as `k`.
-    var loNode = idxNode[1]
-    while loNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and
-          loNode.len >= 1:
-      loNode = loNode[loNode.len - 1]
-    let loIR =
-      if loNode.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and
-         loNode.len == 2 and loNode[0].kind in {nnkSym, nnkIdent} and
-         isBuiltinNamed(loNode[0], ["BackwardsIndex", "^"]):
-        mkBinop(bSub, mkSeqLen(objIR), parseExpr(loNode[1], preamble, ctx))
-      else:
-        parseExpr(idxNode[1], preamble, ctx)
-    # `^k` stays a `BackwardsIndex(k)` conversion for seqs (a string-backed
-    # receiver's DECLARED type is still `seq[byte]`, so this pre-expansion
-    # never applies to it either) — rewrite to `len(base) - k`.
-    var hiNode = idxNode[2]
-    while hiNode.kind in {nnkHiddenStdConv, nnkStmtListExpr} and
-          hiNode.len >= 1:
-      hiNode = hiNode[hiNode.len - 1]
-    var hiIR: IRExpr
-    if hiNode.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and
-       hiNode.len == 2 and hiNode[0].kind in {nnkSym, nnkIdent} and
-       isBuiltinNamed(hiNode[0], ["BackwardsIndex", "^"]):
-      hiIR = mkBinop(bSub, mkSeqLen(objIR), parseExpr(hiNode[1], preamble, ctx))
-    else:
-      hiIR = parseExpr(idxNode[2], preamble, ctx)
+    let loIR = sliceBoundIR(idxNode[1], lenIR, preamble, ctx)
+    var hiIR = sliceBoundIR(idxNode[2], lenIR, preamble, ctx)
     if idxNode[0].strVal == "..<":
       hiIR = mkBinop(bSub, hiIR, mkIntLit(1))
     if stringBacked:
@@ -4717,7 +4738,7 @@ proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
       ctx.seqIndexRets.incl synth   # RFC-0005 S8be
       return mkVar(synth)
   else:
-    let hsb = hsliceIndexBounds(idxNode, preamble, ctx)   # RFC-0016 W-27b
+    let hsb = hsliceIndexBounds(idxNode, lenIR, preamble, ctx)   # W-27b, W-27c
     if hsb.ok:
       if stringBacked:
         return mkStrOp(iekStrSubstr, "[]", @[objIR, hsb.lo, hsb.hi])
@@ -9261,6 +9282,11 @@ proc ordStepBounds(x: NimNode; ownRange: bool; lo, hi: var int64): OrdStepCheck 
   of ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
      ntyUInt, ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64:
     oscIntFamily
+  of ntyDistinct:
+    # RFC-0016 W-27c: system's `BackwardsIndex` (`distinct int`) steps as
+    # its `int` (probed: `succ` of `BackwardsIndex(high(int))` raises
+    # `OverflowDefect`); the `..<` template writes `succ(^k)`.
+    if isHSliceBound(x): oscIntFamily else: oscUnknown
   else:
     oscUnknown
 
@@ -20503,9 +20529,15 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # system's `HSlice[int, int](a: a, b: b)` (`toSeq(a .. b)`); `a ..< b`
     # is `a .. pred(b)`. A `for` over the range never reaches here (the
     # loop's own arm reads it).
+    # RFC-0016 W-27c: a `BackwardsIndex` bound (`1 .. ^2`, `^3 .. ^1`) is
+    # carried in the value as itself (`HSlice[int, BackwardsIndex]`), never
+    # resolved here: there is no receiver yet. An index resolves it
+    # (`hsliceIndexBounds`).
     if n.len == 3 and n[0].kind == nnkSym and
-       isBuiltinNamed(n[0], ["..", "..<"]) and
-       n[1].typeKind == ntyInt and n[2].typeKind == ntyInt:
+       ((isBuiltinNamed(n[0], [".."]) and isHSliceBound(n[1]) and
+         isHSliceBound(n[2])) or
+        (isBuiltinNamed(n[0], ["..<"]) and n[1].typeKind == ntyInt and
+         n[2].typeKind == ntyInt)):
       let hsTy = classifyType(n).ty
       if hsTy.kind == itTuple and hsTy.fields.len == 2:
         let loE = parseAtomicOperand(n[1], preamble, ctx)
@@ -20974,9 +21006,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     of "..":
       # RFC-0016 W-27b: system's prefix `..b` (deprecated) is
       # `HSlice[int, T](a: 0, b: b)`, the infix `0 .. b` (W-41b's value
-      # arm). Another `T` than `int` (`.. ^1`, a BackwardsIndex) declines.
+      # arm). RFC-0016 W-27c: a `BackwardsIndex` `b` (`.. ^1`) is carried
+      # as itself, `HSlice[int, BackwardsIndex]`; another `T` declines.
       let hsTy = classifyType(n).ty
-      if isBuiltinNamed(n[0], [".."]) and n[1].typeKind == ntyInt and
+      if isBuiltinNamed(n[0], [".."]) and isHSliceBound(n[1]) and
          hsTy.kind == itTuple and hsTy.fields.len == 2:
         mkTupleLit(@[mkIntLit(0), parseAtomicOperand(n[1], preamble, ctx)],
                    hsTy)
@@ -22303,7 +22336,8 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           else:
             # RFC-0016 W-27b: an `HSlice[int, int]` value (a `let` holding a
             # slice, a prefix `..b`) is the slice of its two fields.
-            let hsb = hsliceIndexBounds(idxNode, preamble, ctx)
+            let hsb = hsliceIndexBounds(idxNode,
+              mkStrOp(iekStrLen, "len", @[recvIR]), preamble, ctx)
             if hsb.ok:
               return mkStrOp(iekStrSubstr, "[]", @[recvIR, hsb.lo, hsb.hi])
             # Non-int, non-recognizable-range index. CR-2a classified
@@ -22871,9 +22905,12 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       let stepTy = if n.len == 3: classifyType(n[2]).ty else: nil
       return boolOrdinalStep(base, step, stepTy, calleeSym.strVal == "succ",
                              preamble, ctx)
+    # RFC-0016 W-27c: of a `BackwardsIndex` too, its `int`'s step (the
+    # `..<` template's `succ(^k)`; `ordStepBounds`).
     if calleeSym.strVal in ["pred", "succ"] and n.len in [2, 3] and
        n[1].typeKind != ntyNone and
-       classifyType(n[1]).ty.kind == itInt:
+       (classifyType(n[1]).ty.kind == itInt or
+        (n[1].typeKind == ntyDistinct and isHSliceBound(n[1]))):
       let base = parseAtomicOperand(n[1], preamble, ctx)  ## A2a chokepoint (pred/succ)
       let mark = preamble.len
       let step = if n.len == 3: parseAtomicOperand(n[2], preamble, ctx)  ## A2a chokepoint (pred/succ)
@@ -30861,16 +30898,8 @@ proc strCharCheck(recvIR, idxIR: IRExpr; preamble: var seq[IRStmt];
 proc parseSeqSliceBound(boundNode: NimNode, recvIR: IRExpr,
                         preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   ## RFC-0016 W-36c. One bound of a seq slice assignment: `parseStrSliceBound`
-  ## over `iekSeqLen`.
-  var b = boundNode
-  while b.kind in {nnkHiddenStdConv, nnkStmtListExpr} and b.len >= 1:
-    b = b[b.len - 1]
-  if b.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and b.len == 2 and
-     b[0].kind in {nnkSym, nnkIdent} and
-     isBuiltinNamed(b[0], ["BackwardsIndex", "^"]):
-    mkBinop(bSub, mkSeqLen(recvIR), parseExpr(b[1], preamble, ctx))
-  else:
-    parseExpr(boundNode, preamble, ctx)
+  ## over `iekSeqLen` (W-27c: `sliceBoundIR`, by the bound's type).
+  sliceBoundIR(boundNode, mkSeqLen(recvIR), preamble, ctx)
 
 proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
                          ctx: ParseCtx): IRStmt =
@@ -30891,7 +30920,7 @@ proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
   ## shape and the same `spliceImpl`): the window is replaced over the seq
   ## theory, `s[0 .. a - 1] & t & s[a + L .. s.len - 1]`.
   ## Nil when `n` is not that shape (an unnamed receiver, a value of another
-  ## type, no literal `..` / `..<` slice).
+  ## type, neither a literal `..` / `..<` slice nor an `HSlice` value, W-27c).
   if n.len != 4 or n[0].kind != nnkSym or not isBuiltinNamed(n[0], ["[]="]):
     return nil
   let recv = unwrapHidden(n[1])
@@ -30908,8 +30937,11 @@ proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
   while idxNode.kind in {nnkHiddenDeref, nnkHiddenAddr, nnkHiddenStdConv,
                          nnkStmtListExpr} and idxNode.len >= 1:
     idxNode = idxNode[idxNode.len - 1]
-  if idxNode.kind != nnkInfix or idxNode.len != 3 or
-     not isBuiltinNamed(idxNode[0], ["..", "..<"]):
+  # RFC-0016 W-27c: an `HSlice` value index (`let r = 1 .. ^2; s[r] = t`)
+  # is the slice of its fields, a `BackwardsIndex` one `s.len - k`.
+  let isInfix = idxNode.kind == nnkInfix and idxNode.len == 3 and
+                isBuiltinNamed(idxNode[0], ["..", "..<"])
+  if not isInfix and not hsliceIndexShape(idxNode).ok:
     return nil
   # `s[a .. b] = s`: the value is the receiver itself, which `spliceImpl`
   # reads while it moves and resizes it (an enlarged `s.len` is read by the
@@ -30931,9 +30963,15 @@ proc parseStrSliceAssign(n: NimNode; preamble: var seq[IRStmt];
   # The bounds stay expressions, not `let`s: a bound bound to a variable is a
   # bit-vector, which `iekStrSubstr` declines (CR-17); a literal or `len`
   # arithmetic is Int-sorted. Their calls are already in `preamble`.
-  let aIR = boundOf(idxNode[1])
-  var hiIR = boundOf(idxNode[2])
-  if idxNode[0].strVal == "..<": hiIR = mkBinop(bSub, hiIR, mkIntLit(1))
+  var aIR, hiIR: IRExpr
+  if isInfix:
+    aIR = boundOf(idxNode[1])
+    hiIR = boundOf(idxNode[2])
+    if idxNode[0].strVal == "..<": hiIR = mkBinop(bSub, hiIR, mkIntLit(1))
+  else:
+    let hsb = hsliceIndexBounds(idxNode, lenOf(sIR), preamble, ctx)
+    aIR = hsb.lo
+    hiIR = hsb.hi
   let tName = freshSynth(ctx, "ssaT")
   var tVal = parseExpr(n[3], preamble, ctx)
   if isSeq and tVal.kind == iekSeqLit and tVal.seqLitElems.len == 0 and

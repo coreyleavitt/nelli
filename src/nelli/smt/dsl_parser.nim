@@ -2100,8 +2100,9 @@ proc instanceAssert(callee: NimNode; marker: string): InstAssert =
   let at = "(" & $line & ", "
   var on, unread = false
   proc scan(m: NimNode) =
-    case m.kind
-    of nnkCall, nnkCommand:
+    # A traversal: every node kind is descended into; only a call and an
+    # identifier are read.
+    if m.kind in {nnkCall, nnkCommand}:
       # a `runnableExamples` block is documentation, never compiled here
       if m.len >= 1 and m[0].kind in {nnkIdent, nnkSym} and
          m[0].strVal == "runnableExamples":
@@ -2116,10 +2117,9 @@ proc instanceAssert(callee: NimNode; marker: string): InstAssert =
         if hit:
           if isStdlibDecl(m[0]): on = true
           else: unread = true
-    of nnkIdent:
+    elif m.kind == nnkIdent:
       # an untyped `assert` would be a body not semchecked
       if m.strVal in ["assert", "assertImpl", "failedAssertImpl"]: unread = true
-    else: discard
     for c in m: scan(c)
   scan(impl[6])
   if unread: iaUnknown

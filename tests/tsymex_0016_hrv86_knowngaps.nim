@@ -6,11 +6,16 @@
 ##    parameter nobody bound), so no body exists to run; its effects are
 ##    havocked and the path is tainted. The proc values the walk can name
 ##    (a lambda, a proc parameter bound at the call) are exact (twins below).
-## 2. `replace` without `str.replace_all` (`seZ3VersionMissing`): ENVIRONMENT
-##    bound. The all-occurrence replace has an encoding only on a Z3 with
-##    `Z3_mk_seq_replace_all` (4.15.5 and `-d:z3WithSeqReplaceAll`); on every
-##    other build it declines, by name, the string and the `char` form.
-## 3. A module variable of a type the wire cannot carry: PLATFORM bound.
+## 2. `replace` without `str.replace_all`: EXACT since HRV-86c (walker 726;
+##    `tsymex_0016_hrv86c_replace`): strutils' loop is a recursive definition
+##    on every build without `-d:z3WithSeqReplaceAll`. Only that opt-in, on a
+##    Z3 without `Z3_mk_seq_replace_all`, still declines `seZ3VersionMissing`
+##    by name (`tsymex_0016_hrv86c_z3gate`, an environment-bound decline).
+## 3. A module variable of a type the wire cannot carry: PLATFORM bound,
+##    and not a gap in the encoding (HRV-86c, probed natively on c and cpp):
+##    a value variable of an inheriting type holds its dynamic type, so after
+##    `gInh = Der(...)` it is `of Der`; the wire writes the static type's
+##    fields, and the child would run on a different value. Stays declined.
 ##    Windows has no `fork`, so its replay re-executes the binary and every
 ##    global the code reads must cross a wire. A case object crosses since
 ##    RFC-0016 PRC-01 (the 0.9.0 migration note that lists it is stale); an
@@ -72,12 +77,6 @@ proc known(n: int) =
 proc knownRef(n: int) =
   let f = proc (x: int): int = x + 4
   if n > -100 and n < 100 and f(n) == 7 and n != 3: symexTarget("hit")
-
-# ---- 2. replace on a Z3 with no replace_all ----------------------------------
-proc replStr(s: string, n: int) =
-  if n == 5 and s.replace("a", "b") == "bb": symexTarget("hit")
-proc replChar(s: string, n: int) =
-  if n == 5 and s.replace('a', 'b') == "bb": symexTarget("hit")
 
 # ---- 4. succ / pred / inc / dec ----------------------------------------------
 proc incEnumField(x: C) =
@@ -168,14 +167,6 @@ suite "RFC-0016 HRV-86 item 1: a proc value with no target":
     check pinFind(known, tLabel("hit")).status == sxSat
   test "a lambda the walk built is exact (refuted)":
     check pinFind(knownRef, tLabel("hit")).status == sxUnsat
-
-suite "RFC-0016 HRV-86 item 2: replace on a Z3 without replace_all":
-  test "replace of a string declines on this Z3 build (environment)":
-    pinDecline(replStr, ck("replace_str"), seZ3VersionMissing,
-               needle = "requires Z3")
-  test "replace of a char declines on this Z3 build (environment)":
-    pinDecline(replChar, ck("replace_char"), seZ3VersionMissing,
-               needle = "requires Z3")
 
 suite "RFC-0016 HRV-86 item 4: succ / pred / inc / dec past a type's bounds":
   test "inc of an enum field past its last (sat)":

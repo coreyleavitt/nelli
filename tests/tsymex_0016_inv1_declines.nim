@@ -68,7 +68,6 @@ func errorTypeKind(t: string): string =
   of "SymexUnsupportedOpError": "feUnsupportedOp"
   of "SymexUnsupportedStringOpError": "seUnsupportedStringOp"
   of "SymexUnsupportedRegexError": "seUnsupportedRegex"
-  of "SymexZ3VersionMissingError": "seZ3VersionMissing"
   of "SymexZ3StringIncompleteError": "seZ3StringIncomplete"
   of "SymexNotInHandlerError": "eeNotInHandler"
   of "SymexOwnershipUnsupportedError": "heUnsupportedOwnership"

@@ -85,10 +85,9 @@ proc setElem(p: ref BadOuter) =
     intSink = p.next.setBad.len
     symexTarget("hit")
 
-# seZ3VersionMissing: the all-occurrence replace has no encoding on any build.
-proc replaceAll(s: string, n: int) =
-  let t = s.replace("a", "b")
-  if n == 5 and t.len != s.len: symexTarget("hit")
+# seZ3VersionMissing: pinned by `tsymex_0016_hrv86c_z3gate` (RFC-0016
+# HRV-86c), the only build that records it (`-d:z3WithSeqReplaceAll` on a Z3
+# without `Z3_mk_seq_replace_all`); every other build models `replace`.
 
 # seZ3StringIncomplete: a split the walker does not model.
 proc generalSplit(s: string, n: int) =
@@ -110,7 +109,5 @@ suite "RFC-0016 K9c-b: se kinds":
     pinK(symexFind(tableVal, tLabel("hit"), pinSettingsConst), "seUnsupportedTableValType", tLabel("hit"), seUnsupportedTableValType)
   test "seUnsupportedSetCharInterop":
     pinK(symexFind(setElem, tLabel("hit"), pinSettingsConst), "seUnsupportedSetCharInterop", tLabel("hit"), seUnsupportedSetCharInterop)
-  test "seZ3VersionMissing":
-    pinK(symexFind(replaceAll, tLabel("hit"), pinSettingsConst), "seZ3VersionMissing", tLabel("hit"), seZ3VersionMissing)
   test "seZ3StringIncomplete":
     pinK(symexFind(generalSplit, tLabel("hit"), pinSettingsConst), "seZ3StringIncomplete", tLabel("hit"), seZ3StringIncomplete)

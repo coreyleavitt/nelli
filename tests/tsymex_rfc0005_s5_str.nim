@@ -348,11 +348,13 @@ suite "RFC-0005 S5 (a) -- the degradeStrArm / R1 funnels' classOf rows":
 
 suite "RFC-0005 S5 (b) -- over-taint-only UNSAT, one SUT per classified kind":
 
-  test "seZ3VersionMissing (strutils.replace, all occurrences): -> sxUnsat":
+  test "strutils.replace, all occurrences: -> sxUnsat, no decline":
+    # RFC-0016 HRV-86c: was seZ3VersionMissing (a fresh string); strutils'
+    # loop is a recursive definition now, so nothing is declined.
     let r = pinFind(s5DeadReplaceAll, tLabel("s5_dead_replace_all"))
     checkpoint($kindNames(r.errors))
-    checkUnsatOverTaintOnly(r)
-    check sevErrorKinds(r.errors) == @[seZ3VersionMissing]
+    check r.status == sxUnsat
+    check sevErrorKinds(r.errors).len == 0
 
   test "seZ3StringIncomplete (regex replace that can match empty): -> sxUnsat":
     # RFC-0005 S8aw: was seZ3VersionMissing (the gated `str.replace_re`);
@@ -378,18 +380,22 @@ suite "RFC-0005 S5 (b) -- over-taint-only UNSAT, one SUT per classified kind":
     checkUnsatOverTaintOnly(r)
     check sevErrorKinds(r.errors) == @[seZ3StringIncomplete]
 
-  test "a contradiction THROUGH the fresh value is still sxUnsat (the symbol is free, not pinned)":
+  test "a contradiction THROUGH the replace value is sxUnsat":
+    # RFC-0016 HRV-86c: the value is modelled (it was a seZ3VersionMissing
+    # fresh symbol), so the run is untainted.
     let r = pinFind(s5DeadThroughValue, tLabel("s5_dead_through_value"))
     checkpoint($kindNames(r.errors))
-    checkUnsatOverTaintOnly(r)
-    check sevErrorKinds(r.errors) == @[seZ3VersionMissing]
+    check r.status == sxUnsat
+    check sevErrorKinds(r.errors).len == 0
 
   test "guard: a target reachable ONLY through the fresh value is a candidate -- sxUnknown, never sxUnsat":
-    for (name, r) in [
-        ("replace", pinFind(s5LiveReplaceAll, tLabel("s5_live_replace_all")).status),
-        ("replace_re", pinFind(s5LiveReplaceRe, tLabel("s5_live_replace_re")).status)]:
-      checkpoint(name & " -> " & $r)
-      check r == sxUnknown
+    # RFC-0016 HRV-86c: `replace` is modelled now: "zzz" is its own value
+    # (exact `sxSat`); the declined regex replace stays a candidate.
+    check pinFind(s5LiveReplaceAll, tLabel("s5_live_replace_all")).status ==
+      sxSat
+    let r = pinFind(s5LiveReplaceRe, tLabel("s5_live_replace_re")).status
+    checkpoint("replace_re -> " & $r)
+    check r == sxUnknown
 
   test "guard: a general split's target is a candidate the replay confirms -- sxSat (was sxUnknown), never sxUnsat":
     # The candidate's witness ("a,b" shape) is natively a hit, so the replay
@@ -407,11 +413,13 @@ suite "RFC-0005 S5 (b) -- over-taint-only UNSAT, one SUT per classified kind":
 
 suite "RFC-0005 S5 (c) -- introduction invariant: fresh per read, no constraint":
 
-  test "seZ3VersionMissing: two cells' replace results are independent -- never sxUnsat":
+  test "two cells' replace results differ when their receivers do -- sxSat":
+    # RFC-0016 HRV-86c: was a seZ3VersionMissing fresh value per read; the
+    # value is modelled now, exact.
     let r = pinFind(s5TwoCellsReplaceAll, tLabel("s5_two_cells_replace_all"))
     checkpoint($kindNames(r.errors))
-    check r.status != sxUnsat
-    check r.errors.hasKind(seZ3VersionMissing)
+    check r.status == sxSat
+    check not r.errors.hasKind(seZ3VersionMissing)
 
   test "seZ3StringIncomplete: two cells' declined regex-replace results are independent -- never sxUnsat":
     let r = pinFind(s5TwoCellsReplaceRe, tLabel("s5_two_cells_replace_re"))
@@ -479,7 +487,9 @@ suite "RFC-0005 S5 (c) -- introduction invariant: fresh per read, no constraint"
     ## lowered, and the decline is the priority run's (`runTable`).
     ## RFC-0005 S8bj: the first decline is the automaton's own (`n.why`).
     for (arm, raiseSite) in [
-        ("of iekStrReplaceAll:", "raise (ref SymexZ3VersionMissingError)"),
+        # RFC-0016 HRV-86c: the replace arm declines only under the opt-in
+        # native op (`Z3FeatureUnavailableError` from `replaceAll`).
+        ("of iekStrReplaceAll:", "replaceAll(recv.str, old, neu)"),
         ("of iekStrReplaceRe:", "regexDecline(sp, n.why)")]:
       let a = src.find(arm)
       check a >= 0

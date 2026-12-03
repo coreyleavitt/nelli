@@ -41,13 +41,11 @@ type
     ## UNSAT (Invariant 3).
     op*: string
 
-  SymexZ3VersionMissingError* = object of CatchableError
-    ## Phase 15 S5. Raised during `lower` when a string op needs a Z3 FFI
-    ## symbol the current build lacks (e.g. `replaceAll` →
-    ## `Z3_mk_seq_replace_all`, gated behind `-d:z3WithSeqReplaceAll`,
-    ## absent on Z3 < 4.15.5). Caught at the `runSymex` boundary → `sxUnknown`
-    ## carrying a `seZ3VersionMissing` (sevError) error — never a crash, never
-    ## a silent UNSAT (Invariant 3).
+  # RFC-0016 HRV-86c: `SymexZ3VersionMissingError` (Phase 15 S5) is gone.
+  # Its one raiser, `replace` on a build without `-d:z3WithSeqReplaceAll`,
+  # is modelled (`runtime_strings.replaceAllRec`); `seZ3VersionMissing` is
+  # now recorded only for nim-z3's `Z3FeatureUnavailableError` (the opt-in
+  # native op on a Z3 without it), caught at `lower`'s `lowerStrArm` site.
 
   SymexZ3StringIncompleteError* = object of CatchableError
     ## Phase 15 S5. Raised during `lower` for a string-theory decomposition the

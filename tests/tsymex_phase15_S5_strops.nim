@@ -6,9 +6,10 @@
 ##                               `strutils.replace` does (RFC-0005 S8c; S5 had
 ##                               modelled it first-occurrence, and a user
 ##                               `replaceAll` shim reached the all-occurrence
-##                               model by name). VERSION-GATED: on a build
-##                               without `-d:z3WithSeqReplaceAll` (this one) it
-##                               records seZ3VersionMissing (never a crash).
+##                               model by name). On a build without
+##                               `-d:z3WithSeqReplaceAll` (this one) it is
+##                               strutils' loop as a recursive definition
+##                               (RFC-0016 HRV-86c; it was seZ3VersionMissing).
 ##   * `s.split(sep)`          → symbolic `seq[string]`; tractable special cases:
 ##                               (a) empty-sep → single-byte parts; (b) concrete
 ##                               input + length-1 concrete sep → concrete inline parts.
@@ -74,21 +75,21 @@ suite "symex Phase 15 S5 — string replace/split/join":
     ## RFC-0005 S8c: this pin asserted the first-occurrence value `"barfoo"`
     ## as sxSat -- a false verdict (Nim's `replace` replaces every
     ## occurrence). The all-occurrence model makes it unreachable.
+    ## RFC-0016 HRV-86c: refuted exactly (it was a replay-refuted decline).
     let r = pinFind(replaceFirstOnly, tLabel("hit"))
-    check r.status != sxSat
+    check r.status == sxUnsat
 
-  test "replace: emits seZ3VersionMissing on this Z3 build (no crash)":
+  test "replace: exact on this Z3 build (no decline)":
     ## RFC-0005 S10: s == "foofoo" really replaces to "barbar", so the
-    ## label is reachable. The path's taint is
-    ## dcFreshSymbol only, so the candidate is REPLAYED (rule 3) and the real
-    ## fn confirms it -> sxSat; rules 1-2 alone still decide sxUnknown, and
-    ## the classified kind is still recorded.
+    ## label is reachable. It was a `seZ3VersionMissing` fresh string,
+    ## replay-confirmed; since RFC-0016 HRV-86c a build without
+    ## `-d:z3WithSeqReplaceAll` models strutils' loop (a recursive
+    ## definition), so the walk itself decides it, untainted.
     let r = pinFind(replaceFoo, tLabel("hit"))
     check r.status == sxSat
-    check rfc0005RawStatus == sxUnknown
+    check rfc0005RawStatus == sxSat
     check r.witness[0] == "foofoo"
-    check r.errors.len >= 1
-    check r.errors[0].kind == seZ3VersionMissing
+    for e in r.errors: check e.kind != seZ3VersionMissing
 
   test "split: split(\"a,b,c\",\",\") has len 3 (concrete-inline path)":
     let r = pinFind(splitConcreteLen, tLabel("hit"))

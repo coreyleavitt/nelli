@@ -1435,6 +1435,54 @@ proc alignRuneCount(s: Z3String; w: int): Z3Int =
     runes = runes + ite(inside and not cont(i), mkInt(1), mkInt(0))
   ite(byteLen > mkInt(n), mkInt(w), ite(valid, runes, byteLen))
 
+proc replaceAllRec(s, sub, by: Z3String): SymVal =
+  ## RFC-0016 HRV-86c. `strutils.replace(s, sub, by)` with no
+  ## `Z3_mk_seq_replace_all` (every build without `-d:z3WithSeqReplaceAll`;
+  ## Z3 below 4.15.5 has no such op). strutils' loop (2.2.10,
+  ## `lib/pure/strutils.nim`): an empty `sub` returns `s`; otherwise
+  ## `j = s.find(sub, i)`, `s[i ..< j] & by`, `i = j + sub.len`, until no
+  ## occurrence is left, then the rest of `s`: leftmost, non-overlapping,
+  ## and the scan never rereads a written `by` ("aabb" with "ab" -> "" is
+  ## "ab"). The same loop as a recursive definition over the unread suffix,
+  ## as `count`'s (S8cf): each step consumes at least one byte, so `len(s) +
+  ## 1` steps of fuel never run out and the fuel arm is never the value.
+  ## The value is a fresh `r` defined in `regexRecDefConds`, with the facts
+  ## of a `replace` value (`regex_parser.replaceLemmas`) in
+  ## `regexRecFactConds`: a literal needle of `n` bytes removes `n` bytes
+  ## per occurrence and starts at its first byte, and a one-byte needle
+  ## leaves none of that byte outside a copy of `by`.
+  let ctx = s.ctx
+  let f = defineRecFun[Z3String, Z3Int, Z3String](ctx,
+    regexFreshName("__strReplaceAll"),
+    proc (self: Z3FuncDecl[(Z3String, Z3Int), Z3String]; u: Z3String;
+          fuel: Z3Int): Z3String =
+      let at0 = indexOf(u, sub, mkInt(0))
+      let past = at0 + len(sub)
+      ite(fuel <= mkInt(0) or at0 < mkInt(0), u,
+          substr(u, mkInt(0), at0) & by &
+            self(substr(u, past, len(u) - past), fuel - mkInt(1))))
+  let term = ite(len(sub) == mkInt(0), s, f(s, len(s) + mkInt(1)))
+  var facts = ReplaceFacts(mn: 0, mx: -1, first: pcreAnyByte)
+  let subS = simplify(sub)
+  let subLen = simplify(len(sub))
+  if foldedLiteral(subS):
+    let codes = getStringContents(subS)
+    if codes.len >= 1 and codes[0] <= 0xFF:
+      facts.mn = codes.len
+      facts.mx = codes.len
+      facts.first = {char(codes[0])}
+      if codes.len == 1: facts.sure = {char(codes[0])}
+  elif getAstKind(subLen) == akNumeral:
+    let n = parseInt(getNumeralString(subLen))
+    if n >= 1:
+      facts.mn = n
+      facts.mx = n
+  let r = mkStringVar(regexFreshName("__strReplaceAllValue"))
+  regexRecDefConds.add r == term
+  for d in replaceLemmas(s, by, r, facts, regexFreshName):
+    regexRecFactConds.add d
+  SymVal(kind: svString, str: r)
+
 proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
   ## Stage 7 (CR-7) Cluster S extraction. Called from `lower`'s case arm for
   ## `iekStrLit` and `StrOpKinds`. Params: `env` and `e` are the same as
@@ -1829,15 +1877,14 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       recv
     else:
       when defined(z3WithSeqReplaceAll):
+        # The opt-in native op. On a loaded Z3 without the symbol nim-z3
+        # raises `Z3FeatureUnavailableError`, which `lower`'s chokepoint
+        # records as `seZ3VersionMissing` (the opt-in asked for this op).
         SymVal(kind: svString, str: replaceAll(recv.str, old, neu))
       else:
-        # The gate is absent (Z3 < 4.15.5 lacks `Z3_mk_seq_replace_all`):
-        # raise SymexZ3VersionMissingError -> degradeStrArm -> a fresh,
-        # per-read string + `seZ3VersionMissing` (Invariant 3 -- recorded,
-        # never a silent first-occurrence fallback, never a crash).
-        raise (ref SymexZ3VersionMissingError)(  # [raise-audited: converted-at-chokepoint -- caught by degradeStrArm at lower()'s lowerStrArm(env, e) call site (runtime.nim, N36)]
-          msg: "strutils.replace (all occurrences) requires Z3 >= 4.15.5 " &
-               "(Z3_mk_seq_replace_all absent without -d:z3WithSeqReplaceAll)")
+        # RFC-0016 HRV-86c. Every other build: strutils' loop itself, as a
+        # recursive definition (it was a `seZ3VersionMissing` fresh string).
+        replaceAllRec(recv.str, old, neu)
   of iekStrJoin:
     # Phase 15 S5. `xs.join(sep)` → Z3 concat of `xs` with `sep` interleaved.
     # strArgs = [recv(seq[string]), sep]. Tractable only over a CONCRETE-length

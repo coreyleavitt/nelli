@@ -6,8 +6,10 @@
 ## call site (`degradeStrArm`, N36), so `runSymexCaught` never saw them;
 ## `SymexRefUnresolvedError` has no raiser at all. The in-band behaviour the
 ## surviving catches provide is pinned by `tsymex_rfc0005_s5_str.nim`
-## (replace-all -> seZ3VersionMissing, regex -> seUnsupportedRegex, toOct ->
-## seUnsupportedStringOp) and `tsymex_r6_n36_*`.
+## (regex -> seUnsupportedRegex, toOct -> seUnsupportedStringOp) and
+## `tsymex_r6_n36_*`. RFC-0016 HRV-86c: `SymexZ3VersionMissingError` had
+## one raiser, `replace` without `-d:z3WithSeqReplaceAll`, which is modelled
+## now; the carrier and its catch are deleted, and it stays deleted below.
 import std/[unittest, os, strutils]
 
 const srcRoot = currentSourcePath().parentDir / ".." / "src" / "nelli"
@@ -24,7 +26,6 @@ proc allNimFiles(): seq[string] =
 
 const stringCarriers = ["SymexUnsupportedStringOpError",
                         "SymexUnsupportedRegexError",
-                        "SymexZ3VersionMissingError",
                         "SymexZ3StringIncompleteError"]
 
 suite "RFC-0016 H1b HRV-99 - dead boundary arms stay removed":
@@ -62,6 +63,11 @@ suite "RFC-0016 H1b HRV-99 - dead boundary arms stay removed":
       for l in rt:
         if l.strip.startsWith("except " & c): inc n
       check n == 1
+
+  test "SymexZ3VersionMissingError is gone (HRV-86c): nothing raises it":
+    for f in allNimFiles():
+      for l in codeLines(f):
+        check "SymexZ3VersionMissingError" notin l
 
   test "SymexRefUnresolvedError is gone: nothing raised or caught it":
     for f in allNimFiles():

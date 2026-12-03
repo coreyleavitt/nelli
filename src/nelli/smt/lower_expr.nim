@@ -4188,8 +4188,9 @@ proc degradeStrArm*(e: IRExpr, kind: SymexErrorKind, msg: string): SymVal =
   ## Round-6 N36 (walker v101, ADR-0023/SND-3 chokepoint). Shared in-band
   ## degrade converter for every classified raise `lowerStrArm`
   ## (`runtime_strings.nim`) can produce: `SymexUnsupportedStringOpError`,
-  ## `SymexZ3VersionMissingError`, `SymexZ3StringIncompleteError`,
-  ## `SymexUnsupportedRegexError`. Called from the SINGLE
+  ## `SymexZ3StringIncompleteError`, `SymexUnsupportedRegexError` (and
+  ## nim-z3's `Z3FeatureUnavailableError`, `seZ3VersionMissing`; RFC-0016
+  ## HRV-86c removed `SymexZ3VersionMissingError`). Called from the SINGLE
   ## `lowerStrArm(env, e)` call site in `lower`'s dispatch (immediately
   ## below) rather than at each of `lowerStrArm`'s ~18 individual raw-raise
   ## sites (`requireStr`, `needleAsStr`, the join/split/regex/radix/
@@ -6169,8 +6170,6 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       lowerStrArm(env, e)
     except SymexUnsupportedStringOpError as ex:
       degradeStrArm(e, seUnsupportedStringOp, ex.msg)
-    except SymexZ3VersionMissingError as ex:
-      degradeStrArm(e, seZ3VersionMissing, ex.msg)
     except SymexZ3StringIncompleteError as ex:
       degradeStrArm(e, seZ3StringIncomplete, ex.msg)
     except SymexUnsupportedRegexError as ex:

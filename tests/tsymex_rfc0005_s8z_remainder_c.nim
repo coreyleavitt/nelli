@@ -200,8 +200,8 @@ suite "S8z (7) container shapes":
     check seUnsupportedTableValType in errKinds(rv)
     let rs = symexFind(setStr, tLabel("s8z_ss"))
     checkpoint($rs.status & " " & show(rs.errors))
-    check rs.status == sxUnknown
-    check seUnsupportedSetCharInterop in errKinds(rs)
+    # RFC-0016 HRV-81h: a seq element the program builds is backed now.
+    check rs.status == sxSat
     for r in [rk, rv, rs]:
       for e in r.errors: check e.kind != weInternalWalkerFault
 

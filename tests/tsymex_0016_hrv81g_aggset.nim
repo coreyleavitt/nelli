@@ -78,10 +78,6 @@ proc th9d(x: int) =
   s.incl x
   s.excl 1
   if s.len == 3: symexTarget("hit")
-# a shape outside the model declines by name
-proc thu(x: int) =
-  let s = toHashSet("ab")
-  if 'a' in s and x > 0: symexTarget("hit")
 
 
 # ---- a distinct over a non-scalar base, borrowed `==`/`hash` --------------
@@ -240,11 +236,6 @@ proc eq7d(x: int8) =
   var a, b: HashSet[int8]
   a.incl 1; b.incl x
   if a == b and x != 1: symexTarget("hit")
-# a float element: a NaN member is never found, so `==` is not the array's
-proc eqf(x: float) =
-  var a, b: HashSet[float]
-  a.incl 1.0; b.incl x
-  if a == b: symexTarget("hit")
 
 # two free sets: the unnamed members are the extractor's to place
 proc fe1(a, b: HashSet[int]) =
@@ -274,8 +265,8 @@ suite "HRV-81g: toHashSet, distinct bases, set ==":
     sat(th6); unsat(th6d)
   test "toHashSet then incl and excl":
     sat(th9); unsat(th9d)
-  test "toHashSet of a string declines by name":
-    pinDecline(thu, declKey, feUnsupportedOp)
+  # RFC-0016 HRV-81h: `toHashSet` of a string (was `thu`, declined) and
+  # set `==` of a float element (was `eqf`) are decided: hrv81h_seqset.
   test "distinct over an enum, local and free":
     sat(de1); unsat(de1d); sat(de2); unsat(de2d)
   test "distinct over a range":
@@ -296,8 +287,6 @@ suite "HRV-81g: toHashSet, distinct bases, set ==":
     sat(eq4); unsat(eq4d); sat(eq5); unsat(eq5d)
   test "set `==` over a string and a narrow element":
     sat(eq6); unsat(eq6d); sat(eq7); unsat(eq7d)
-  test "set `==` of a float element declines by name":
-    pinDecline(eqf, declKey, feUnsupportedOp)
   test "set `==` of two free sets":
     unsat(fe1d)
     check pinFind(fe1, tLabel("hit")).status == sxSat

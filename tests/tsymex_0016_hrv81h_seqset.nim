@@ -113,6 +113,88 @@ proc sqt(x: int) =
   s.incl((1, @[x]))
   if s.len == 1: symexTarget("hit")
 
+# ---- (4) set `==` of a float element -----------------------------------
+proc fq1(x: float) =
+  var a, b: HashSet[float]
+  a.incl 1.0; b.incl x
+  if a == b: symexTarget("hit")
+proc fq1d(x: float) =
+  var a, b: HashSet[float]
+  a.incl 1.0; b.incl x
+  if a == b and x != 1.0: symexTarget("hit")
+# a set holding a NaN is `==` to no set, itself included
+proc fq2(x: float) =
+  var a: HashSet[float]
+  a.incl x
+  if a != a: symexTarget("hit")
+proc fq2d(x: float) =
+  var a: HashSet[float]
+  a.incl x
+  if a != a and x == x: symexTarget("hit")
+# `-0.0` and `0.0` are one member
+proc fq3(x: float) =
+  var a, b: HashSet[float]
+  a.incl x; b.incl 0.0
+  if a == b and 1.0 / x < 0.0: symexTarget("hit")
+proc fq3d(x: float) =
+  var a, b: HashSet[float]
+  a.incl x; b.incl 0.0
+  if a == b and x > 0.0: symexTarget("hit")
+# an `excl` of a NaN removes nothing
+proc fq4(x: float) =
+  var a = toHashSet([1.0])
+  a.incl x; a.excl x
+  if a != toHashSet([1.0]) and x != 1.0: symexTarget("hit")
+proc fq4d(x: float) =
+  var a = toHashSet([1.0])
+  a.incl x; a.excl x
+  if a != toHashSet([1.0]) and x != 1.0 and x == x: symexTarget("hit")
+proc fq5(x: float32) =
+  var a, b: HashSet[float32]
+  a.incl x; b.incl x
+  if a != b: symexTarget("hit")
+proc fq5d(x: float32) =
+  var a, b: HashSet[float32]
+  a.incl x; b.incl x
+  if a != b and x == x: symexTarget("hit")
+# a free set: its NaN member is rendered
+proc fq6(s: HashSet[float]) =
+  if s.len == 1 and s != s: symexTarget("hit")
+proc fq6d(s: HashSet[float]) =
+  if s.len == 1 and s != s and 0.0 in s: symexTarget("hit")
+
+# ---- (5) toHashSet of a string and of a long array ----------------------
+proc ts1(x: char) =
+  let s = toHashSet("abca")
+  if x in s and s.len == 3 and x > 'b': symexTarget("hit")
+proc ts1d(x: char) =
+  let s = toHashSet("abca")
+  if x in s and x > 'c': symexTarget("hit")
+proc ts2(t: string) =
+  if t.len != 3: return
+  let s = toHashSet(t)
+  if s.len == 1: symexTarget("hit")
+proc ts2d(t: string) =
+  if t.len != 2: return
+  let s = toHashSet(t)
+  if s.len == 3 or (s.len == 1 and t[0] != t[1]): symexTarget("hit")
+proc ta1(x: int) =
+  var a: array[70, int]
+  a[69] = x
+  let s = toHashSet(a)
+  if s.len == 2 and x in s: symexTarget("hit")
+proc ta1d(x: int) =
+  var a: array[70, int]
+  a[69] = x
+  let s = toHashSet(a)
+  if s.len == 2 and x == 0: symexTarget("hit")
+
+# a loop of 70 trips needs an unwind budget past the default 5
+proc wideUnwind(): SymexSettings =
+  result = pinSettingsConst
+  result.budget.maxLoopUnwind = 72
+const wide = wideUnwind()
+
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) =
@@ -141,3 +223,16 @@ suite "HRV-81h: seq-element sets, float-set ==, toHashSet":
     pinDecline(sqf, declKey, feUnsupportedWitnessType)
   test "a seq leaf of a tuple element declines by name":
     pinDecline(sqt, declKey, seUnsupportedSetCharInterop)
+  test "float set ==: equal members, -0.0 and 0.0, NaN never ==":
+    sat(fq1); unsat(fq1d); sat(fq2); unsat(fq2d); sat(fq3); unsat(fq3d)
+  test "float set ==: excl of a NaN, float32":
+    sat(fq4); unsat(fq4d); sat(fq5); unsat(fq5d)
+  test "float set ==: a free set holding a NaN":
+    sat(fq6); unsat(fq6d)
+  test "toHashSet of a string":
+    sat(ts1); unsat(ts1d); sat(ts2); unsat(ts2d)
+  test "toHashSet of an array past 64 elements":
+    check pinFind(ta1, tLabel("hit"), wide).status == sxSat
+    check pinFind(ta1d, tLabel("hit"), wide).status == sxUnsat
+    # at the default budget the loop is honestly cut (not a wrong verdict)
+    check pinFind(ta1, tLabel("hit")).status == sxUnknown

@@ -4096,17 +4096,31 @@ proc setEqZ3*(a, b: SymVal): Option[Z3Bool] =
   ## type the model does not back: the caller keeps `eqBV`'s decline. A
   ## free set's unnamed members are the extractor's to place, so an `sxUnsat`
   ## is exact and a witness is replay-checked as any other.
+  ## RFC-0016 HRV-81h: a float element is backed. `sets.nim`'s `==` is
+  ## `s.counter == t.counter and s <= t`, and a NaN member is never found,
+  ## so a set holding a NaN is `==` to no set, itself included (measured, c
+  ## and cpp); `-0.0` and `0.0` are one member (one cell). An `incl` of a
+  ## NaN marks the canonical NaN cell (`floatKeyCell`), so the sets are
+  ## equal exactly when the sizes and arrays are and `s` does not mark it.
+  ## The cell is a key term (`noteSetKey`), so a free set's NaN member is
+  ## rendered. A float leaf of a record element still declines.
   if a.setElemTy == nil or b.setElemTy == nil or
      a.setElemTy != b.setElemTy or not isBuiltSetElemTy(a.setElemTy):
     return none(Z3Bool)   # RFC-0016 HRV-81h: a seq element too
-  if a.setElemTy.kind in {itFloat32, itFloat64}: return none(Z3Bool)
   if isSetAggKind(a.setElemTy):
     for l in setLeafTys(a.setElemTy):
       if l.kind in {itFloat32, itFloat64}: return none(Z3Bool)
   let ctx = a.setSize.ctx
-  some((a.setSize == b.setSize) and
-       wrap[Z3Bool](ctx, checkedEq(ctx, a.setMembersRaw.raw,
-                                   b.setMembersRaw.raw)))
+  let eq = (a.setSize == b.setSize) and
+           wrap[Z3Bool](ctx, checkedEq(ctx, a.setMembersRaw.raw,
+                                       b.setMembersRaw.raw))
+  if a.setElemTy.kind notin {itFloat32, itFloat64}: return some(eq)
+  let nanCell =
+    if a.setElemTy.kind == itFloat32: mkBitVec[64](0x7FC0_0000'i64)
+    else: mkBitVec[64](0x7FF8_0000_0000_0000'i64)
+  noteSetKey(nanCell)
+  some(eq and not wrap[Z3Bool](ctx, checkedSelect(ctx, a.setMembersRaw.raw,
+                                                  toAnyAst(nanCell).raw)))
 
 proc lowerCmp*(a, b: SymVal, op: IRBinop): SymVal =
   ## CR-9(c) Stage C. Centralised comparison dispatch: exact copy of the
@@ -6373,13 +6387,14 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # RFC-0016 HRV-81d: a NaN is never `==` to a member (setimpl.nim
     # `inclImpl` + hashcommon.nim `rawGetKnownHCImpl`), so `incl` inserts a
     # new entry every time: the size grows, and no lookup reaches it.
+    # RFC-0016 HRV-81h: the NaN still marks its canonical cell (`newMembers`
+    # stores at `floatKeyCell`'s quiet NaN): no lookup reads that cell (each
+    # short-circuits on `tabKeyNaN`), and `setEqZ3` reads it as "holds a
+    # NaN", which no `excl` clears (an `excl` of a NaN removes nothing).
     let nanOpt = tabKeyNaN(elemSV, recv.setElemTy)
     if nanOpt.isSome:
-      let nan = nanOpt.get
-      return SymVal(kind: svSet,
-        setMembersRaw: wrap[Z3AnyAst](sctx, checkedIte(sctx, nan.raw,
-          recv.setMembersRaw.raw, newMembers.raw)),
-        setSize: ite(nan, recv.setSize + mkInt(1), newSize),
+      return SymVal(kind: svSet, setMembersRaw: newMembers,
+        setSize: ite(nanOpt.get, recv.setSize + mkInt(1), newSize),
         setElemTy: recv.setElemTy)
     SymVal(kind: svSet,
       setMembersRaw: newMembers,

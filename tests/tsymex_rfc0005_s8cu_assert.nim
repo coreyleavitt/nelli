@@ -3,11 +3,12 @@
 ## A routine's own `assert` is decided at its definition's semantic pass, so the
 ## typed AST the walker reads already has it or lacks it. The walker's own model
 ## of a stdlib iterator's `assert` (`mitems`, `pairs`: the length check) cannot be
-## read that way: the iterator's instance takes the options of its first
-## instantiation. In a module that may compile `assert` out it declines.
+## read off the routine: the iterator's instance takes the options of its first
+## instantiation. RFC-0016 W-19e (walker 712): it is read off the instance the
+## loop names, whose typed body holds the expanded check or not.
 ##
 ## Each row runs the routine natively on this build beside the walker's verdict.
-import std/[unittest, sets]
+import std/[unittest, sets, strutils]
 import nelli
 import nelli/symex
 import ./s8cu_fix_assert
@@ -56,26 +57,34 @@ suite "S8cu: assertions":
     checkpoint show(r.errors)
     check r.status == sxSat
 
-  test "an iterator's first instantiation under the push: no assert, declines":
-    # Was a false sxRaised: the walker modelled the length check.
+  test "an iterator's first instantiation under the push: no assert":
+    # Was a false sxRaised: the walker modelled the length check; then a
+    # decline (`feCheckOption`). W-19e: the instance has no assert, so the
+    # loop runs to the old length: exact.
     check native(mitemsFirstOff(4)) == "hit"
-    pinDecline(mitemsFirstOff, declKey, feCheckOption)
+    check pinFind(mitemsFirstOff, tLabel("hit")).status == sxSat
+    check pinFind(mitemsFirstOff, tRaisedExn("AssertionDefect")).status == sxUnsat
+    # A Table's slot walk with no assert is not modelled (RFC-0016 W-19f).
     check native(pairsFirstOff(4)) == "hit"
-    pinDecline(pairsFirstOff, declKey, feCheckOption)
+    pinDecline(pairsFirstOff, declKey, feUnsupportedOp)
 
-  test "outside the push, in the same module, it declines too":
+  test "outside the push, in the same module, the instance keeps its assert":
     check native(mitemsOutside(4)) == "AssertionDefect"
-    pinDecline(mitemsOutside, declKey, feCheckOption)
+    block:
+      let r = pinFind(mitemsOutside, tLabel("hit"))
+      checkpoint show(r.errors)
+      check r.status == sxRaised and "AssertionDefect" in r.raisedTypeId
 
-  test "a clean module whose program imports a pushing module declines (W-19d)":
+  test "a clean module whose program imports a pushing module (W-19d, W-19e)":
     # Natively `uint16` is instantiated nowhere under the push, so the assert
-    # is on. Walker 694: any user module of the program that may compile
-    # `assert` out (here the fixture) makes a shared instance's assert
-    # unknown, as the scan cannot tell which instances its text shares. The
-    # exact control, a program with no such module, is
-    # `tsymex_rfc0005_s8ca_resize`.
+    # is on. Walker 668 declined it (`feCheckOption`: any user module that may
+    # compile `assert` out made a shared instance's assert unknown); walker
+    # 712 reads the instance: exact.
     check native(mitemsClean(4)) == "AssertionDefect"
-    pinDecline(mitemsClean, declKey, feCheckOption)
+    block:
+      let r = pinFind(mitemsClean, tLabel("hit"))
+      checkpoint show(r.errors)
+      check r.status == sxRaised and "AssertionDefect" in r.raisedTypeId
 
 suite "S8cu: a global's initialiser under a push":
 

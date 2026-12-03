@@ -2044,6 +2044,99 @@ proc assertsMayBeOff(ctx: ParseCtx): bool =
   ## compiled out in the routine being parsed. The command line is read apart.
   ctx.assertsOff.len > 0 and ctx.assertsOff[^1]
 
+type InstAssert = enum
+  ## RFC-0016 W-19e. A stdlib routine instance's own `assert`, as compiled.
+  iaUnknown   ## not read: the program-wide reading (`assertsMayBeOff`) decides
+  iaOn        ## the instance's body holds the expanded check
+  iaOff       ## the definition writes it and the instance's body has none
+
+const lenChangedMarker = "changed while iterating over it"
+  ## The text of every stdlib seq, string and Table iterator's length assert
+  ## (`system/iterators.nim`, `tables.nim`, 2.2.10).
+
+var defAssertMemo {.compileTime.}: Table[string, int]
+  ## `defAssertLine`, by `file:line:marker`.
+
+proc defAssertLine(impl: NimNode; marker: string): int =
+  ## RFC-0016 W-19e. The line (1-based) of the source text of the routine
+  ## definition `impl` (a stdlib file) that writes an `assert` holding
+  ## `marker`, searched from its first line up to the next line, not blank or
+  ## a comment, indented no deeper than that first line (the next statement
+  ## beside the definition); 0 where there is none, or the file cannot be read
+  ## or does not hold the definition's line.
+  let li = impl.lineInfoObj
+  let key = li.filename & ":" & $li.line & ":" & marker
+  if key in defAssertMemo: return defAssertMemo[key]
+  result = 0
+  if li.filename.len > 0 and li.line > 0:
+    let lines = staticRead(li.filename).splitLines
+    if li.line <= lines.len:
+      proc indentOf(ln: string): int =
+        while result < ln.len and ln[result] == ' ': inc result
+      let d = indentOf(lines[li.line - 1])
+      var i = li.line
+      while i < lines.len:
+        let ln = lines[i]
+        let ind = indentOf(ln)
+        if ind < ln.len and ln[ind] != '#' and ind <= d: break
+        if "assert" in ln and marker in ln:
+          result = i + 1
+          break
+        inc i
+  defAssertMemo[key] = result
+
+proc instanceAssert(callee: NimNode; marker: string): InstAssert =
+  ## RFC-0016 W-19e. The `assert` the definition of the stdlib routine
+  ## instance `callee` (the symbol a typed call or `for` names) writes on the
+  ## line holding `marker` (`defAssertLine`), as the compiler compiled it. A
+  ## generic's `assert` expands where the instance is first semchecked, under
+  ## the options open there (the first instantiation, in whichever module of
+  ## the program, stdlib or user, reaches it first), and the instance is
+  ## shared by every later use of the same arguments: its typed body
+  ## (`getImpl`) holds `failedAssertImpl("<file>(<line>, <col>) ...")` for
+  ## that line, or nothing. Read per instance, so neither the module's text
+  ## nor the program's decides it (`tests/tsymex_0016_w19e_instassert.nim`).
+  ## `iaOn` needs that call to the stdlib's `failedAssertImpl` (a user's
+  ## `mixin` overload is `iaUnknown`); `iaOff` needs a typed instance body
+  ## with no such call, of a definition whose own text writes the assert (a
+  ## wrapper that calls the routine holding it writes none: `iaUnknown`).
+  if callee == nil or callee.kind != nnkSym or not isStdlibDecl(callee):
+    return iaUnknown
+  let impl = callee.getImpl
+  if impl.kind notin {nnkIteratorDef, nnkProcDef, nnkFuncDef} or
+     impl.len <= 6 or impl[2].kind != nnkEmpty:
+    return iaUnknown
+  let line = defAssertLine(impl, marker)
+  if line == 0: return iaUnknown
+  let at = "(" & $line & ", "
+  var on, unread = false
+  proc scan(m: NimNode) =
+    # A traversal: every node kind is descended into; only a call and an
+    # identifier are read.
+    if m.kind in {nnkCall, nnkCommand}:
+      # a `runnableExamples` block is documentation, never compiled here
+      if m.len >= 1 and m[0].kind in {nnkIdent, nnkSym} and
+         m[0].strVal == "runnableExamples":
+        return
+      if m.len >= 2 and m[0].kind == nnkSym and
+         m[0].strVal == "failedAssertImpl":
+        var hit = false
+        for i in 1 ..< m.len:
+          if m[i].kind in {nnkStrLit, nnkRStrLit, nnkTripleStrLit} and
+             at in m[i].strVal:
+            hit = true
+        if hit:
+          if isStdlibDecl(m[0]): on = true
+          else: unread = true
+    elif m.kind == nnkIdent:
+      # an untyped `assert` would be a body not semchecked
+      if m.strVal in ["assert", "assertImpl", "failedAssertImpl"]: unread = true
+    for c in m: scan(c)
+  scan(impl[6])
+  if unread: iaUnknown
+  elif on: iaOn
+  else: iaOff
+
 func arithFacts(c: RoutineChecks; inherit = false): RoutineArithFacts =
   ## `RoutineChecks` in `arith_regime`'s terms. `overflowOn` is copied as
   ## returned, never recomputed (D1 F-4).
@@ -15175,11 +15268,15 @@ proc countTableInc(n: NimNode; recvName: string; tabTy: IRType;
   let valIR = parseAtomicOperand(n[3], preamble, ctx)
   countTableIncIR(recvName, keyIR, valIR, tabTy, preamble, ctx)
 
-proc countTableNegArm(ctx: ParseCtx): IRStmt =
+proc countTableNegArm(ctx: ParseCtx; callee: NimNode): IRStmt =
   ## RFC-0016 PRC-42f. `t[k] = v` of a CountTable with `v < 0` is `assert val
   ## >= 0`: with assertions on (and not maybe-off, as `seqIterLenChanged`)
-  ## the raise; else declined.
-  if coAssert in buildSemantics.checks and not ctx.assertsMayBeOff:
+  ## the raise; else declined. RFC-0016 W-19e: the `[]=` instance `callee`
+  ## (the call's symbol; nil or another node reads nothing) answers first
+  ## where it holds the expanded check (`instanceAssert`).
+  let ia = instanceAssert(callee, "val >= 0")
+  if ia == iaOn or (ia == iaUnknown and coAssert in buildSemantics.checks and
+                    not ctx.assertsMayBeOff):
     mkRaise("AssertionDefect", nil)
   else:
     ctx.declineAtSite(feUnsupportedOp,
@@ -15197,7 +15294,7 @@ proc countTableSet(n: NimNode; recvName: string; tabTy: IRType;
   let recvIR = mkVar(recvName)
   let keyIR = parseAtomicOperand(n[2], preamble, ctx)
   let valIR = parseAtomicOperand(n[3], preamble, ctx)
-  let negCount = countTableNegArm(ctx)
+  let negCount = countTableNegArm(ctx, n[0])
   mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)), negCount),
         mkBranch(mkBinop(bEq, valIR, mkIntLit(0)),
                  mkAssign(recvName, mkTableDel(recvIR, keyIR)))],
@@ -15401,8 +15498,12 @@ proc parseCountTableExtreme(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   let tIR = liftIndexContainer(parseExpr(n[1], preamble, ctx), tabTy,
                                preamble, ctx)
   let (snap, ks, ln, iv) = countTableKeysOf(n, tIR, tabTy, preamble, ctx)
+  # RFC-0016 W-19e: the instance's own `assert` first (`instanceAssert`).
+  let ia = instanceAssert(calleeSym, "counttable is empty")
   let emptyArm =
-    if coAssert in buildSemantics.checks and not ctx.assertsMayBeOff:
+    if ia == iaOn or (ia == iaUnknown and
+                      coAssert in buildSemantics.checks and
+                      not ctx.assertsMayBeOff):
       mkRaise("AssertionDefect", nil)
     else:
       ctx.declineAtSite(feCheckOption,
@@ -30284,10 +30385,15 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # not model, and the path declines as S8bc's did.
     # RFC-0005 S8cu: the instance's options are its first instantiation's,
     # so a module that may compile `assert` out declines (`assertsMaybeOff`).
+    # RFC-0016 W-19e: read per instance (`instanceAssert`) where it can be:
+    # with the assert, the raise; without it, the slot walk below.
+    let ia = instanceAssert(iterExpr[0], lenChangedMarker)
     let lenChanged =
-      if coAssert in buildSemantics.checks and not ctx.assertsMayBeOff:
+      if ia == iaOn or (ia == iaUnknown and
+                        coAssert in buildSemantics.checks and
+                        not ctx.assertsMayBeOff):
         mkRaise("AssertionDefect", nil)
-      elif coAssert in buildSemantics.checks:
+      elif ia == iaUnknown and coAssert in buildSemantics.checks:
         ctx.declineAtSite(feCheckOption,
           siteMsg(n, "the Table's length changed while iterating over it, " &
                   "and this module may compile the iterator's `assert` out " &
@@ -30297,8 +30403,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       else:
         ctx.declineAtSite(feUnsupportedOp,
           siteMsg(n, "the Table's length changed while iterating over it " &
-                  "with assertions off: the iteration over the changed " &
-                  "table is not modelled -- path degraded to sxUnknown"),
+                  "with the iterator's `assert` compiled out (the build's " &
+                  "`--assertions:off`, or the push its instance was first " &
+                  "compiled under): the iteration over the changed table's " &
+                  "slots is not modelled -- path degraded to sxUnknown"),
           "the Table's length changed while iterating over it")
     loopStmts.add mkIf(@[mkBranch(mkBinop(bNe, lenNow, mkVar(lenName)),
                                   lenChanged)])
@@ -30588,7 +30696,7 @@ proc countTableSetField(n, fieldNode: NimNode; keyIR, valIR: IRExpr;
   let del = dottedFieldMutate(fieldNode, doTabDel, @[keyIR], delPre, ctx)
   let setS = dottedFieldMutate(fieldNode, doTabSet, @[keyIR, valIR], setPre,
                                ctx)
-  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)), countTableNegArm(ctx)),
+  mkIf(@[mkBranch(mkBinop(bLt, valIR, mkIntLit(0)), countTableNegArm(ctx, n[0])),
          mkBranch(mkBinop(bEq, valIR, mkIntLit(0)), mkBlock(delPre & @[del]))],
        mkBlock(setPre & @[setS]))
 
@@ -31161,7 +31269,8 @@ proc dequeYieldedElement(n: NimNode): NimNode =
   result.add elemNode[0]
   result.add ycar
 
-proc seqIterLenChanged(ctx: ParseCtx; n, c: NimNode; iter: string): IRStmt =
+proc seqIterLenChanged(ctx: ParseCtx; n, c: NimNode; iter: string;
+                       ia: InstAssert): IRStmt =
   ## RFC-0005 S8ca. What a stdlib seq iterator does at the end of an iteration
   ## in which the seq's length changed: its `assert(len(a) == L)` raises
   ## `AssertionDefect` (`system.items`, `pairs`, `mitems`, `mpairs`). Compiled
@@ -31169,7 +31278,15 @@ proc seqIterLenChanged(ctx: ParseCtx; n, c: NimNode; iter: string): IRStmt =
   ## `yield a[i]` checks the index: declined there. RFC-0005 S8cu: the
   ## iterator's options are its first instantiation's, so a module that may
   ## compile `assert` out declines (`assertsMaybeOff`).
-  if coAssert in buildSemantics.checks and not ctx.assertsMayBeOff:
+  ## RFC-0016 W-19e: `ia` is the instance's own assert (`instanceAssert`),
+  ## which decides it where read. `iaOff`: nothing happens here, and the loop
+  ## goes on to the old length; the caller checks the index at each `yield`
+  ## (the seq `items` arm's index read, `parseMutIter`'s `miYield`).
+  if ia == iaOn:
+    mkRaise("AssertionDefect", nil)
+  elif ia == iaOff:
+    mkBlock(@[])
+  elif coAssert in buildSemantics.checks and not ctx.assertsMayBeOff:
     mkRaise("AssertionDefect", nil)
   elif coAssert in buildSemantics.checks:
     ctx.declineAtSite(feCheckOption,
@@ -31471,10 +31588,21 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
     let seqIR = parseExpr(fixed, stmts, ctx)
     lenName = freshSynth(ctx, "miLen")
     stmts.add mkLet(lenName, intTy, mkSeqLen(seqIR))
+  # RFC-0016 W-19e: the instance's own length assert. Compiled out
+  # (`iaOff`), a changed length ends nothing: each iteration's `yield a[i]`
+  # checks the index against the length then (`miYield`), and the element is
+  # that iteration's, so a use is guarded against the length at the yield
+  # (`miYLen`), not at the loop's start. A Deque's off instance indexes its
+  # ring buffer unchecked, which the seq of its elements does not model.
+  let ia = if cls.kind != itArray: instanceAssert(iterExpr[0], lenChangedMarker)
+           else: iaUnknown
+  let walkOn = ia == iaOff and not cls.seqDeque
+  let yieldLen = if walkOn: freshSynth(ctx, "miYLen") else: ""
   # RFC-0005 S8ca: each use of the element checks the length first
   # (`miElemGuards`, read in `parseExpr`).
   if cls.kind != itArray:
-    miElemGuards.add (mark: k, loc: fixed, site: n, lenName: lenName,
+    miElemGuards.add (mark: k, loc: fixed, site: n,
+                      lenName: (if walkOn: yieldLen else: lenName),
                       iter: iterExpr[0].strVal)
   let (body, unrollBrk) = parseLoopBody(body0, ctx,
                                         unrolled = cls.kind == itArray)
@@ -31492,7 +31620,15 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
     return mkBlock(stmts)
   let iv = freshSynth(ctx, "miIv")
   stmts.add mkLet(iv, intTy, mkIntLit(0))
-  var loopStmts = @[mkLet(k, kTy, mkVar(iv))]
+  var loopStmts: seq[IRStmt]
+  if walkOn:
+    var yp: seq[IRStmt]
+    let seqNow = parseExpr(fixed, yp, ctx)
+    loopStmts.add yp
+    loopStmts.add mkIndexStmt(freshSynth(ctx, "miYield"), seqNow, mkVar(iv),
+                              cls.seqElemTy, siteLoc(n))
+    loopStmts.add mkLet(yieldLen, intTy, mkSeqLen(seqNow))
+  loopStmts.add mkLet(k, kTy, mkVar(iv))
   if isPairs:
     loopStmts.add mkLet(strVal(n[0]), classifyType(n[0]).ty, mkVar(iv))
   loopStmts.add body
@@ -31502,8 +31638,18 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
   for st in lp: loopStmts.add st
   # RFC-0005 S8ca: Nim's `assert(len(a) == L)` at the end of the iteration
   # (`system.mitems`): an `AssertionDefect` (S8bu declined it).
+  let lenChanged =
+    if ia == iaOff and cls.seqDeque:
+      ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "the length of `" & c.repr & "` changed during an " &
+                "iteration of `" & iterExpr[0].strVal & "`, whose instance " &
+                "has its `assert` compiled out: the iteration goes on over " &
+                "the Deque's ring buffer, which is not modelled " &
+                "(feUnsupportedOp)"),
+        iterExpr[0].strVal & " over a Deque whose length changed, assert off")
+    else: seqIterLenChanged(ctx, n, c, iterExpr[0].strVal, ia)
   loopStmts.add mkIf(@[mkBranch(mkBinop(bNe, lenNow, mkVar(lenName)),
-    seqIterLenChanged(ctx, n, c, iterExpr[0].strVal))])
+                                lenChanged)])
   stmts.add mkWhile(mkBinop(bLt, mkVar(iv), mkVar(lenName)), mkBlock(loopStmts))
   mkBlock(stmts)
 
@@ -32077,7 +32223,8 @@ proc parseStmtInner(n: NimNode,
         loopStmts.add @[body, incIv]
         loopStmts.add mkIf(@[mkBranch(
           mkBinop(bNe, mkSeqLen(seqIR), mkVar(lenName)),
-          seqIterLenChanged(ctx, n, container, iterExpr[0].strVal))])
+          seqIterLenChanged(ctx, n, container, iterExpr[0].strVal,
+            instanceAssert(iterExpr[0], lenChangedMarker)))])
         let loopBody = mkBlock(loopStmts)
         let whileSt = mkWhile(cond, loopBody)
         var allStmts = preamble3
@@ -32116,7 +32263,8 @@ proc parseStmtInner(n: NimNode,
           mkBinop(bAdd, mkVar(ivName), mkIntLit(1)))
         loopStmts.add mkIf(@[mkBranch(
           mkBinop(bNe, mkStrOp(iekStrLen, "len", @[strIR]), mkVar(lenName)),
-          seqIterLenChanged(ctx, n, container, iterExpr[0].strVal))])
+          seqIterLenChanged(ctx, n, container, iterExpr[0].strVal,
+            instanceAssert(iterExpr[0], lenChangedMarker)))])
         var allStmts = preamble3
         allStmts.add mkLet(ivName, intTy, mkIntLit(0))
         allStmts.add mkLet(lenName, intTy, mkStrOp(iekStrLen, "len", @[strIR]))

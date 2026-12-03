@@ -51,6 +51,9 @@ suite "S8cu: --assertions:off":
     check native(aChecksOn(4)) == "AssertionDefect"
     decides(aChecksOn, sxRaised)
 
-  test "an iterator's length check is gone, and the iteration on declines":
+  test "an iterator's length check is gone, and the iteration goes on (W-19e)":
+    # Declined (`feUnsupportedOp`, S8bu) before walker 712: the instance has
+    # no assert, the loop runs to the old length, each yield checks its index.
     check native(mitemsGrow(4)) == "hit"
-    pinDecline(mitemsGrow, declKey, feUnsupportedOp)
+    check pinFind(mitemsGrow, tLabel("hit")).status == sxSat
+    check pinFind(mitemsGrow, tRaisedExn("AssertionDefect")).status == sxUnsat

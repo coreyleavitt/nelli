@@ -153,15 +153,22 @@ suite "RFC-fuzzer-nextgen G1b — concolic draw-symbolication + collection":
     check r.counters.paramsConcretized == 1
     check r.pcSatByConcreteInputs
 
-  test "unsupported draw kind (float) degrades to concretization without crashing":
-    let trace = @[floatChoice(3.5, 0.0, 10.0, false, 0.0)]
-    # No itFloat-typed property param in this fixture; exercise the
-    # unsupported-kind counter directly via a param concretized past a
-    # draw index the symbolicator declined to turn into a Z3 var.
+  test "unsupported draw kind (non-ASCII string) degrades to concretization without crashing":
+    # RFC-0016 HRV-13c: a `ckFloat` draw is symbolicated now (an int param
+    # bound to it still concretizes: a kind mismatch), and a string draw
+    # over a non-ASCII interval set is the unsupported kind.
+    let ft = @[floatChoice(3.5, 0.0, 10.0, false, 0.0)]
+    let fb = @[ConcolicParamBinding(kind: cbDrawLinked, drawIndex: 0)]
+    let fr = concolicCollect(concolicIfGate, ft, fb)
+    check fr.counters.unsupportedDrawKinds == 0
+    check fr.counters.drawsSymbolicated == 1
+    check fr.counters.paramsConcretized == 1   ## itInt param, ckFloat draw
+    check fr.pcSatByConcreteInputs
+    let trace = @[stringChoice("\u00e9", intervals([(0xe0'i32, 0xff'i32)]), 1, 1)]
     let bindings = @[ConcolicParamBinding(kind: cbDrawLinked, drawIndex: 0)]
     let r = concolicCollect(concolicIfGate, trace, bindings)
     check r.counters.unsupportedDrawKinds == 1
-    check r.counters.paramsConcretized == 1   ## itInt param, ckFloat draw:
+    check r.counters.paramsConcretized == 1   ## itInt param, ckString draw:
                                                ## kind mismatch -> concretize
     check r.pcSatByConcreteInputs
 

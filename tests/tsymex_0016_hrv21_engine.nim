@@ -169,12 +169,12 @@ suite "RFC-0016 HRV-21: raise of the handler's binding":
     check pinFind(hvRethrowCaught, tRaisedExn("HBErr")).status == sxUnsat
 
   test "a raise of an outer binding from a nested handler (sat, HRV-21b)":
-    ## C++: the outer `e` dangles once the inner `except` caught (a SIGSEGV
-    ## natively), so there it declines by name.
+    ## C++: leaving the inner arm is a SIGSEGV natively once it caught, so
+    ## there it declines by name (HRV-21c).
     when defined(cpp):
       let r = symexFind(hvRethrowNested, tRaisedExn("ValueError"))
       check r.status == sxUnknown
-      check r.errors.named(eeUnknownExnType)
+      check r.errors.named(feUnsupportedOp)
     else:
       check pinFind(hvRethrowNested, tRaisedExn("ValueError")).status ==
         sxRaised

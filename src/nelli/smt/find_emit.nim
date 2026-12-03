@@ -241,6 +241,10 @@ proc symexFindImpl*(self: NimNode; fn: NimNode; target: SymexTarget; settings: S
                                bounds: raw.bounds,         ## RFC-0005 S11
                                diagnostics: diagResult,
                                undefined: undefResult)
+  # RFC-0016 HRV-21c: marked, so that a search of a routine holding this
+  # expansion declines at it (`dsl_parser.isEntryExpansion`).
+  result = newTree(nnkStmtListExpr,
+                   newCall(bindSym"symexEntryExpansion"), result)
 
 proc concolicCollectImpl*(self: NimNode; fn: NimNode; trace: NimNode; bindings: NimNode; settings: SymexSettings; maxDraws: int): NimNode =
   ## RFC-0016 D6: the body of the `concolicCollect` macro (`symex.nim`); `self` is the macro's symbol.

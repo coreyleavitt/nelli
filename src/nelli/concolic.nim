@@ -368,6 +368,127 @@ proc bindingExprFor(desc: TransparencyDescriptor, drawIndexLit: NimNode): NimNod
     quote do: ConcolicParamBinding(kind: cbDrawLinked, drawIndex: `drawIndexLit`)
 
 
+# --- RFC-0016 HRV-13d: the draw layout of a compound strategy ----------------
+#
+# A compound parameter (a tuple, an array, a seq) is not one draw, so the
+# scalar descriptor above cannot bind it. The strategy expression is typed by
+# the time `concolicAssist` sees it: the product `map(sa, sb, ..)` is a macro
+# and arrives EXPANDED, as `newStrategy(proc(src: var DataSource): auto =
+# (let v0 = sa.run(src); let v1 = sb.run(src); (v0, v1)))` (the named form
+# builds `(x: v0, y: v1)`), so it is recognised from that expansion; `lists`,
+# `arrays` and `bytes` are procs and arrive as calls. Each component must be
+# one of these again or a one-draw leaf (`integers`, `booleans`, `floats`,
+# `strings`, and a `map`/`filter` over one); anything else (a `let`-bound
+# strategy, the product's combining-function form, a `flatMap`, a user
+# combinator) has a draw count this cannot see, and the parameter keeps the
+# scalar binding (bound free at run time). Only nelli's own `strategy` module
+# symbols are recognised: a user proc named `lists` is not this one.
+
+proc isNelliStrategySym(n: NimNode, names: openArray[string]): bool =
+  if n.kind != nnkSym or n.strVal notin names: return false
+  var o = n.owner
+  for _ in 0 ..< 4:
+    if o.kind == nnkNilLit: return false
+    if o.symKind == nskModule: return o.strVal == "strategy"
+    o = o.owner
+  false
+
+proc leafLayoutOf(n: NimNode): NimNode =
+  ## The `ConcolicLayout` literal of a one-draw strategy, or nil.
+  let n = unwrapValueExpr(n)
+  if n.kind != nnkCall or n.len < 1: return nil
+  if isNelliStrategySym(n[0], ["integers", "booleans", "floats", "strings"]):
+    return quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
+  if n[0].kind == nnkSym and n[0].strVal in ["map", "filter"] and n.len == 3 and
+     leafLayoutOf(n[1]) != nil:
+    let desc = classifyStrategyExpr(n)
+    case desc.kind
+    of dkIdentity:
+      return quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
+    of dkAffine:
+      let aLit = newLit(desc.a)
+      let bLit = newLit(desc.b)
+      return quote do: ConcolicLayout(kind: clLeaf, lA: `aLit`, lB: `bLit`, lConjuncts: @[])
+    of dkPredicated:
+      # `bindingExprFor`'s flattening, with the conjuncts' draw index
+      # relative to the leaf (0 = the leaf's own draw).
+      let flat = bindingExprFor(desc, newLit(0))
+      let fSym = genSym(nskLet, "nelliLeaf")
+      return quote do:
+        block:
+          let `fSym` = `flat`
+          ConcolicLayout(kind: clLeaf, lA: `fSym`.tA, lB: `fSym`.tB,
+                         lConjuncts: `fSym`.tConjuncts)
+    of dkOpaque, dkBranching:
+      return quote do: ConcolicLayout(kind: clFree)
+  nil
+
+proc productComponents(n: NimNode): seq[NimNode] =
+  ## The component strategies of an expanded `map(sa, sb, ..)` product (its
+  ## tuple form, positional or named), in draw order; empty for any other
+  ## shape (the combining-function form included).
+  let n = unwrapValueExpr(n)
+  if n.kind != nnkCall or n.len != 2 or not isNelliStrategySym(n[0], ["newStrategy"]):
+    return @[]
+  let lam = unwrapValueExpr(n[1])
+  if lam.kind != nnkLambda or lam.len < 7: return @[]
+  var body = lam[6]
+  if body.kind == nnkAsgn and body.len == 2: body = body[1]
+  if body.kind notin {nnkStmtListExpr, nnkStmtList} or body.len < 2: return @[]
+  var comps: seq[NimNode]
+  var vars: seq[NimNode]
+  for k in 0 ..< body.len - 1:
+    let st = body[k]
+    if st.kind != nnkLetSection or st.len != 1 or st[0].len != 3: return @[]
+    let call = st[0][2]
+    if call.kind != nnkCall or call.len != 2 or call[0].kind != nnkDotExpr or
+       call[0].len != 2 or call[0][1].kind != nnkSym or call[0][1].strVal != "run":
+      return @[]
+    comps.add call[0][0]
+    vars.add st[0][0]
+  let tup = body[body.len - 1]
+  if tup.kind notin {nnkTupleConstr, nnkPar} or tup.len != vars.len: return @[]
+  for k in 0 ..< tup.len:
+    let e = if tup[k].kind == nnkExprColonExpr: tup[k][1] else: tup[k]
+    if e.kind != nnkSym or e != vars[k]: return @[]
+  comps
+
+proc layoutOf(n: NimNode): NimNode =
+  ## The `ConcolicLayout` literal of a compound or one-draw strategy, or nil.
+  let leaf = leafLayoutOf(n)
+  if leaf != nil: return leaf
+  let n = unwrapValueExpr(n)
+  var comps = productComponents(n)
+  if comps.len > 0:
+    var parts: seq[NimNode]
+    for c in comps:
+      let l = layoutOf(c)
+      if l == nil: return nil
+      parts.add l
+    let arr = newTree(nnkBracket, parts)
+    return quote do: ConcolicLayout(kind: clProduct, parts: @(`arr`))
+  if n.kind != nnkCall or n.len < 1: return nil
+  if isNelliStrategySym(n[0], ["lists", "arrays"]) and n.len >= 2:
+    let el = layoutOf(n[1])
+    if el == nil: return nil
+    if n[0].strVal == "lists":
+      return quote do: ConcolicLayout(kind: clList, parts: @[`el`])
+    return quote do: ConcolicLayout(kind: clRepeat, parts: @[`el`])
+  if isNelliStrategySym(n[0], ["bytes"]):
+    # `lists(integers(0, 255), ..)` mapped elementwise to `byte`: each
+    # element is its draw.
+    return quote do:
+      ConcolicLayout(kind: clList, parts: @[ConcolicLayout(kind: clLeaf, lA: 1'i64,
+                                                           lB: 0'i64, lConjuncts: @[])])
+  nil
+
+proc compoundLayoutOf(n: NimNode): NimNode =
+  ## A layout worth a `cbLayout` binding: a product, array or list (a
+  ## one-draw leaf keeps the scalar descriptor), or nil.
+  let n2 = unwrapValueExpr(n)
+  if leafLayoutOf(n2) != nil: return nil
+  layoutOf(n2)
+
 # --- missing-libz3 degradation (S1b2) ----------------------------------------
 
 proc guardSolverUnavailable*(inner: ConcolicBridgeEntry): ConcolicBridgeEntry =
@@ -454,7 +575,13 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
   if liftedDef.kind != nnkEmpty:
     stmts.add liftedDef
 
-  let bindingNode = bindingExprFor(classifyStrategyExpr(strat), newLit(0))
+  # RFC-0016 HRV-13d: a compound strategy binds from its draw layout.
+  let layoutNode = compoundLayoutOf(strat)
+  let bindingNode =
+    if layoutNode != nil:
+      quote do: ConcolicParamBinding(kind: cbLayout, layout: `layoutNode`)
+    else:
+      bindingExprFor(classifyStrategyExpr(strat), newLit(0))
   stmts.add quote do:
     block:
       let nelliConcolicBridge = proc (nelliTrace: seq[ChoiceNode];

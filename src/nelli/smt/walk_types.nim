@@ -115,9 +115,13 @@ type
       ## Kept SEPARATE from `pc` so `applyClosureGround` can use `pc` (genuine
       ## intra-body branch conditions only) as the closure return-axiom implication
       ## GUARD, while these feasibility facts are threaded onto the CALLER path
-      ## caller-locally (never demoted into the guard — that was the C3 soundness
-      ## bug — and never lifted into the global closure axioms, which would make
-      ## the in-body defect RAISE path UNSAT and mask the defect). `trySolve`
+      ## caller-locally (never demoted into the guard ALONE — that was the C3
+      ## soundness bug — and never lifted into the global closure axioms, which
+      ## would make the in-body defect RAISE path UNSAT and mask the defect).
+      ## RFC-0016 HRV-09h: a return axiom's guard holds them BESIDE the branch
+      ## conditions, which is sound because the caller's continuation carries
+      ## them too, and keeps a binding that implies a value in range off that
+      ## occurrence's raise paths. `trySolve`
       ## asserts pc ++ defectSurvivorPc together, so the effective path condition
       ## is unchanged for every non-closure path; `forkPath` inherits the field so
       ## the named-proc return-merge propagates it to the caller for free.

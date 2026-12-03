@@ -8126,12 +8126,26 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # Each axiom is GROUND (funcApp applied at THIS occurrence, equated to a value)
   # — NEVER `∀env,args` (the G4 hang). The base descent pc is empty, so a path's
   # full pc IS its branch conditions.
-  proc assertArm(branchConds: openArray[Z3Bool], eq: Z3Bool) =
-    let ax = if branchConds.len == 0:
+  #
+  # RFC-0016 HRV-09h: the guard also holds the exit's own defect-survivor
+  # facts (`survivors`, its `defectSurvivorPc`). A binding is about the
+  # execution that left the body through that exit, and that execution did
+  # not raise: unguarded by them, a binding whose value side is an unbounded
+  # integer term (`x + b.v` over a havocked `Int` heap cell, bound to a `BV`
+  # result through its signed reading) asserts that value in range, which
+  # is the in-body `OverflowDefect`'s negation, as a GLOBAL fact: every raise
+  # path of that occurrence went unsat (a refuted reachable raise). The C3
+  # witness (survivors demoted into the guard let the solver take the raise
+  # branch and leave the result free on the label path) does not return: the
+  # same facts reach the calling continuation through the exit-pc channel
+  # (`mergedDefectPc` below), so there the guard holds and the binding fires.
+  proc assertArm(branchConds, survivors: openArray[Z3Bool], eq: Z3Bool) =
+    let conds = @branchConds & @survivors
+    let ax = if conds.len == 0:
                eq                          # single, unconditional return
              else:
-               var guard = branchConds[0]
-               for k in 1 ..< branchConds.len: guard = guard and branchConds[k]
+               var guard = conds[0]
+               for k in 1 ..< conds.len: guard = guard and conds[k]
                guard.implies(eq)
     currentClosureCallAxioms.add ax
     currentClosureCallAxiomStrs.add $ax    # stringify while the ctx is live
@@ -8195,8 +8209,10 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     # ADR-0012: cp.pc holds ONLY genuine branch conditions now (defect-survivor
     # negations were split into cp.defectSurvivorPc by the drains), so the guard
     # is clean — this is the fix for the C3 unsound witness. cp.pc[^1] is the
-    # retEq value binding; cp.pc[0..<high] are the branch selectors.
-    assertArm(cp.pc[0 ..< cp.pc.high], cp.pc[^1])
+    # retEq value binding; cp.pc[0..<high] are the branch selectors. RFC-0016
+    # HRV-09h: the survivors join the guard too (`assertArm`), which is sound
+    # because they also reach the calling continuation's own pc.
+    assertArm(cp.pc[0 ..< cp.pc.high], cp.defectSurvivorPc, cp.pc[^1])
     if collectArms:
       # RFC-0016 HRV-09c: the value `completeReturn` bound (`result` on the
       # path, else the return type's zero value).
@@ -8219,7 +8235,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         uncertainDrop = true
         continue
       if cp.taint != {} and collectArms: hofArmsFailed = true
-      assertArm(cp.pc, retBindEq(funcApp, cp.env["result"]))
+      assertArm(cp.pc, cp.defectSurvivorPc,
+                retBindEq(funcApp, cp.env["result"]))
       if collectArms: hofArms.add (bc: cp.pc, v: cp.env["result"])   # HRV-09c
     else:
       # N16 (walker v96): a fallthrough path that never touched `result` at
@@ -8247,7 +8264,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if cp.taint != {} and collectArms: hofArmsFailed = true
       try:
         let zeroVal = defaultZero(cb.retTy, "__closureRet.zerodefault")
-        assertArm(cp.pc, retBindEq(funcApp, zeroVal))
+        assertArm(cp.pc, cp.defectSurvivorPc, retBindEq(funcApp, zeroVal))
         if collectArms: hofArms.add (bc: cp.pc, v: zeroVal)   # HRV-09c
       except ValueError:
         if collectArms: hofArmsFailed = true   # HRV-09c

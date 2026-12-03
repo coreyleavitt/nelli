@@ -165,6 +165,34 @@ proc f1r(xs: seq[int]) =
   if k.len > 2 and k[0] >= 0 and k[0] < k.len and k[k[0]] <= 0:
     symexTarget("hit")
 
+# --- (4) a havocked body whose arithmetic may overflow -----------------------
+# `x + b.v` over the havocked cell is an unbounded sum bound to the call's
+# result: the binding holds only where the body survived its own
+# `OverflowDefect`, so that raise stays reachable (`n` near `high(int)`).
+proc o1(n: int) =
+  let b = Box(v: 0)
+  let f = proc(x: int): int =
+    ext(b)
+    x + b.v
+  if f(n) == 9 and n == 2: symexTarget("hit")
+proc o2(a, c: int) =
+  let b = Box(v: 0)
+  let k = @[a, c].map(proc(x: int): int =
+    ext(b)
+    x + b.v)
+  if k[0] == 9 and a == 2: symexTarget("hit")
+# The refuting twin: a masked sum never overflows.
+proc o1r(n: int) =
+  let b = Box(v: 0)
+  let f = proc(x: int): int =
+    ext(b)
+    (x and 255) + (b.v and 255)
+  if f(n) == 9 and n == 2: symexTarget("hit")
+
+proc raisesOverflow(f: proc()): bool =
+  try: f()
+  except OverflowDefect: result = true
+
 template expect(f: untyped; want: SymexStatusKind) =
   block:
     let r = pinFind(f, tLabel("hit"))
@@ -235,3 +263,23 @@ suite "HRV-09h":
 
   test "(3) a filter refutation through an instance's own read":
     sat(f1); unsat(f1r)
+
+  test "(4) a havocked body's overflow stays reachable":
+    check raisesOverflow(proc() = o1(high(int)))
+    check raisesOverflow(proc() = o2(high(int), 0))
+    for n in [low(int), -1, 0, 2, high(int) - 7, high(int)]:
+      check not raisesOverflow(proc() = o1r(n))
+    for f in [proc() = o1(2), proc() = o2(2, 0), proc() = o1r(2)]:
+      symexCaptureBegin()
+      f()
+      check "hit" in symexCaptureEnd()
+    sat(o1); sat(o1r)
+    let r1 = pinFind(o1, tRaisedExn("OverflowDefect"))
+    checkpoint $r1.status & " " & show(r1.errors)
+    check r1.status == sxRaised
+    let r2 = pinFind(o2, tRaisedExn("OverflowDefect"))
+    checkpoint $r2.status & " " & show(r2.errors)
+    check r2.status == sxRaised
+    let u = pinFind(o1r, tRaisedExn("OverflowDefect"))
+    checkpoint $u.status & " " & show(u.errors)
+    check u.status == sxUnsat

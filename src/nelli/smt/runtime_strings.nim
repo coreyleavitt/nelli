@@ -1436,9 +1436,9 @@ proc alignRuneCount(s: Z3String; w: int): Z3Int =
   ite(byteLen > mkInt(n), mkInt(w), ite(valid, runes, byteLen))
 
 proc replaceAllRec(s, sub, by: Z3String): SymVal =
-  ## RFC-0016 HRV-86c. `strutils.replace(s, sub, by)` with no
-  ## `Z3_mk_seq_replace_all` (every build without `-d:z3WithSeqReplaceAll`,
-  ## and that build on a loaded Z3 without the symbol, such as 4.13.4). strutils' loop (2.2.10,
+  ## RFC-0016 HRV-86c. `strutils.replace(s, sub, by)` on every build (under
+  ## `-d:z3WithSeqReplaceAll` Z3's `str.replace_all` is only a fact of the
+  ## value, where the loaded Z3 has it). strutils' loop (2.2.10,
   ## `lib/pure/strutils.nim`): an empty `sub` returns `s`; otherwise
   ## `j = s.find(sub, i)`, `s[i ..< j] & by`, `i = j + sub.len`, until no
   ## occurrence is left, then the rest of `s`: leftmost, non-overlapping,
@@ -1875,19 +1875,22 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       # would PREPEND `by`.)
       recv
     else:
-      # RFC-0016 HRV-86c. Without the native op, strutils' loop itself as a
-      # recursive definition (it was a fresh string, `seZ3VersionMissing`).
+      # RFC-0016 HRV-86c. strutils' loop itself as a recursive definition,
+      # on every build (it was a fresh string, `seZ3VersionMissing`).
+      let v = replaceAllRec(recv.str, old, neu)
       when defined(z3WithSeqReplaceAll):
-        # The opt-in native op where the loaded Z3 exports it. A Z3 without
-        # `Z3_mk_seq_replace_all` (4.13.4) takes the same recursive
-        # definition: nim-z3's `replaceAll` would raise
-        # `Z3FeatureUnavailableError` there, so it is never called.
+        # The opt-in native op, where the loaded Z3 exports it, is one more
+        # fact of the value (`regexRecFactConds`: asserted only in the
+        # definition-free first step, whose UNSAT is the query's own), not
+        # its definition. As the definition it left `s.len == 6 and
+        # s.replace("foo", "bar") == "barbar"` `unknown` on Z3 5.1.0
+        # (incomplete theory seq), which the recursive term decides `sat`
+        # (`tsymex_0016_hrv86c_z3gate`). A Z3 without
+        # `Z3_mk_seq_replace_all` (4.13.4) gets no such fact: nim-z3's
+        # `replaceAll` would raise `Z3FeatureUnavailableError` there.
         if Z3_mk_seq_replace_allAvailable():
-          SymVal(kind: svString, str: replaceAll(recv.str, old, neu))
-        else:
-          replaceAllRec(recv.str, old, neu)
-      else:
-        replaceAllRec(recv.str, old, neu)
+          regexRecFactConds.add v.str == replaceAll(recv.str, old, neu)
+      v
   of iekStrJoin:
     # Phase 15 S5. `xs.join(sep)` → Z3 concat of `xs` with `sep` interleaved.
     # strArgs = [recv(seq[string]), sep]. Tractable only over a CONCRETE-length

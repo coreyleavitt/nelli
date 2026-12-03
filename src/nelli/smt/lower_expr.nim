@@ -6177,8 +6177,8 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # RFC-0016 HRV-86c: no `Z3FeatureUnavailableError` arm. Its one producer
     # (nim-z3's `replaceAll` on a Z3 without `Z3_mk_seq_replace_all`, under
     # the opt-in `-d:z3WithSeqReplaceAll`) is never called there: the
-    # `iekStrReplaceAll` arm checks `Z3_mk_seq_replace_allAvailable()` and
-    # takes the recursive definition instead.
+    # `iekStrReplaceAll` arm checks `Z3_mk_seq_replace_allAvailable()` first
+    # (the value is the recursive definition on every build).
   of iekGetCurrentExnMsg, iekGetCurrentExn:
     # Stage 7 (CR-7) Cluster E: exception expression arms extracted into
     # `lowerExnArm` (defined above, before this proc body).

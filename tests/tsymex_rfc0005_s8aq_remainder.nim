@@ -281,8 +281,9 @@ proc replaceGrowthAndRoundtrip(s: string) =
 suite "S8aq (3): str.replace_all is reachable (this suite's -d:z3WithSeqReplaceAll)":
   # This suite's `-d:z3WithSeqReplaceAll` turns ON the real
   # `Z3_mk_seq_replace_all` where the loaded Z3 exports it. Since RFC-0016
-  # HRV-86c a Z3 without it (4.13.4) takes the recursive definition of
-  # strutils' loop instead (it was a `seZ3VersionMissing` fresh stand-in),
+  # HRV-86c the value is the recursive definition of strutils' loop on
+  # every build and the real op is a fact of it where the loaded Z3 has it
+  # (a Z3 without it, 4.13.4, was a `seZ3VersionMissing` fresh stand-in),
   # so every verdict below is exact on both.
 
   test "end to end: every occurrence is replaced (the real op, not a free symbol)":

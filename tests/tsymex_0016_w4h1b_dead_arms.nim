@@ -44,8 +44,18 @@ suite "RFC-0016 H1b HRV-99 - dead boundary arms stay removed":
         if l.startsWith(kw):
           let head = l[kw.len .. ^1].split({'(', ':', '='})[0].strip
           if head.endsWith("*"): exported.add head
-    # The other two exports neither raise a carrier nor are callers' way in.
-    check exported == @["regexFreshName*", "lowerStrArm*", "resetStringLowering*"]
+    # The other exports are not callers' way in to a carrier.
+    # RFC-0016 HRV-86c (owning a red that RFC-0016 W-42, fbe51c58, left):
+    # `strSetAtValue*` is the term of `s[i] = c` without its bounds sink, and
+    # `runtime.nim`'s view write-back (`f(s[i], s)`, a `var char` formal held
+    # beside its string) needs that same term after the call, from SymVals
+    # it already holds, not from an IR node `lowerStrArm` could lower. Moving
+    # it out of this file would move its threadvar name counter and its
+    # `needleAsStr` bridge with it, so it stays here, exported. It is not a
+    # way in for a carrier: that caller passes the formal's char value (an
+    # integer kind), which `needleAsStr` bridges without raising.
+    check exported == @["regexFreshName*", "strSetAtValue*", "lowerStrArm*",
+                        "resetStringLowering*"]
     var callSites = 0
     for f in allNimFiles():
       if f.extractFilename == "runtime_strings.nim": continue

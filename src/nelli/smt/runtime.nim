@@ -11769,6 +11769,59 @@ proc concolicScalarLiteral(ty: IRType, useBV: bool, val: int64): SymVal =
   if useBV: bvConst(ty, val)
   else: SymVal(kind: svInt, zi: mkZ3IntLit(val), ziWidth: ty.width, ziSigned: ty.signed)
 
+proc concolicFloatDomain(v: Z3Float64, c: FloatConstraints): Z3Bool =
+  ## RFC-0016 HRV-13c part 1. The admissible set of a `ckFloat` draw, as
+  ## `FloatConstraints.permits` (`choice.nim`) states it, over the walker's
+  ## own float model (one Z3 binary64 variable, IEEE comparisons, so `-0.0`
+  ## and `0.0` both sit inside `[min, max]` exactly as Nim's `<` has it).
+  ## NaN is admissible only when the node allows it; a NaN payload is not
+  ## modelled (Z3 has one NaN, as the walker's float model does).
+  var inRange = @[not isNaN(v), v >= mkFloat64(c.min), v <= mkFloat64(c.max)]
+  if c.smallestNonzeroMagnitude > 0.0:
+    inRange.add(isZero(v) or abs(v) >= mkFloat64(c.smallestNonzeroMagnitude))
+  if c.allowNan: isNaN(v) or mkAnd(inRange) else: mkAnd(inRange)
+
+proc concolicFloatPin(v: Z3Float64, val: float64): Z3Bool =
+  ## RFC-0016 HRV-13c part 1. The recorded value, bit for bit: the IEEE
+  ## bit pattern for every non-NaN value (so `-0.0` and `0.0` pin apart),
+  ## and `isNaN` for a NaN (the model's one NaN stands for every payload).
+  if val != val: isNaN(v)
+  else: toIeeeBv(v) == mkBitVec[64](cast[int64](val))
+
+func concolicStringRepresentable(c: StringConstraints): bool =
+  ## RFC-0016 HRV-13c part 2. A `ckString` draw whose every admissible
+  ## codepoint is ASCII: one codepoint is one UTF-8 byte, so the walker's
+  ## byte-faithful string (ADR-0006, one Z3 char per Nim byte) holds the
+  ## drawn string exactly and its codepoint length is the byte length. A
+  ## wider interval set would need the UTF-8 encoding in the formula; it
+  ## concretizes (`unsupportedDrawKinds`).
+  if c.intervals.ranges.len == 0: return false
+  for r in c.intervals.ranges:
+    if r.lo < 0'i32 or r.hi > 0x7F'i32: return false
+  true
+
+proc concolicStringDomain(v: Z3String, c: StringConstraints): seq[Z3Bool] =
+  ## RFC-0016 HRV-13c part 2. `StringConstraints.permits` over an ASCII
+  ## interval set (`concolicStringRepresentable`): every char lies in one of
+  ## the intervals and the length is in `[minSize, maxSize]`.
+  var rs: seq[Z3Regex[Z3String]]
+  for r in c.intervals.ranges:
+    rs.add range(mkString($char(r.lo)), mkString($char(r.hi)))
+  let one = if rs.len == 1: rs[0] else: union(rs)
+  @[matches(v, star(one)), len(v) >= mkInt(c.minSize), len(v) <= mkInt(c.maxSize)]
+
+proc concolicLinkedNonInt(ty: IRType, node: ChoiceNode, dv: SymVal): Option[SymVal] =
+  ## RFC-0016 HRV-13c parts 1 and 2. A float or string param linked to the
+  ## draw that IS its value binds that draw's symbolic variable (Step 2),
+  ## so a flip over the param solves for the draw itself.
+  if ty.kind == itFloat64 and node.kind == ckFloat and dv.kind == svFloat64:
+    some(dv)
+  elif ty.kind == itString and node.kind == ckString and
+       concolicStringRepresentable(node.strC) and dv.kind == svString:
+    some(dv)
+  else:
+    none(SymVal)
+
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
                              settings: SymexSettings = defaultSymexSettings(),
@@ -11846,16 +11899,42 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       concreteEq.add(v == node.boolVal)
       drawVars[i] = SymVal(kind: svBool, bo: v)
       inc counters.drawsSymbolicated
-    of ckFloat, ckBytes, ckString:
-      # Walker-boundary concretization: G1b's fragment does not yet
-      # symbolicate these kinds. Any parameter bound to this draw index
-      # concretizes below (`paramsConcretized`) — no crash, no symbolic var.
+    of ckFloat:
+      # RFC-0016 HRV-13c part 1: one Z3 binary64 variable, the walker's own
+      # float model, over the node's declared domain, pinned bit for bit.
+      let v = mkFloat64Var("nelliConcolicDraw" & $i)
+      initialPC.add concolicFloatDomain(v, node.floatC)
+      concreteEq.add concolicFloatPin(v, node.floatVal)
+      drawVars[i] = SymVal(kind: svFloat64, fp64: v)
+      inc counters.drawsSymbolicated
+    of ckString:
+      # RFC-0016 HRV-13c part 2: an ASCII-only interval set is one byte per
+      # codepoint, the walker's byte-faithful string; anything wider
+      # concretizes below.
+      if concolicStringRepresentable(node.strC):
+        let v = mkStringVar("nelliConcolicDraw" & $i)
+        for c in concolicStringDomain(v, node.strC): initialPC.add c
+        concreteEq.add(v == mkString(node.strVal))
+        drawVars[i] = SymVal(kind: svString, str: v)
+        inc counters.drawsSymbolicated
+      else:
+        inc counters.unsupportedDrawKinds
+    of ckBytes:
+      # No public strategy draws a `ckBytes` node (`drawBytes` has no
+      # caller; `bytes()` is a list of integer draws), so a bound param
+      # concretizes below (`paramsConcretized`) — no symbolic var.
       inc counters.unsupportedDrawKinds
 
   # ---- Bind property parameters per `bindings` ---------------------------
   proc concretizeFromChoiceNode(ty: IRType, node: ChoiceNode, useBV: bool): SymVal =
     case ty.kind
     of itBool: SymVal(kind: svBool, bo: mkBool(node.kind == ckBoolean and node.boolVal))
+    of itFloat64:   ## RFC-0016 HRV-13c: a float literal, never an int one
+      SymVal(kind: svFloat64,
+             fp64: mkFloat64(if node.kind == ckFloat: node.floatVal else: 0.0))
+    of itString:    ## RFC-0016 HRV-13c: a string literal, never an int one
+      SymVal(kind: svString,
+             str: mkString(if node.kind == ckString: node.strVal else: ""))
     else:
       # R1: guard the narrowing — an int64-unrepresentable concrete value
       # (e.g. the upper half of a uint64 draw) falls back to the same
@@ -11888,6 +11967,20 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # this param below.
     let useBV = p.ty.kind == itInt and
                 not concolicScalarPromotesSoundly(p.ty, settings)
+    # RFC-0016 HRV-13c: a float or string param whose binding is the bare
+    # draw (a direct link, or the identity transform `concolicAssist`
+    # emits for an unmapped strategy) binds the draw's symbolic variable.
+    var linkIdx = -1
+    if b.kind == cbDrawLinked:
+      linkIdx = b.drawIndex
+    elif b.kind == cbTransformLinked and b.tA == 1 and b.tB == 0 and
+         b.tConjuncts.len == 0:
+      linkIdx = b.tDrawIndex
+    if linkIdx >= 0 and linkIdx < cappedLen and p.ty.kind in {itFloat64, itString}:
+      let lv = concolicLinkedNonInt(p.ty, trace[linkIdx], drawVars[linkIdx])
+      if lv.isSome:
+        env[p.name] = lv.get
+        continue
     case b.kind
     of cbDrawLinked:
       let transparentAndInBounds =
@@ -12343,7 +12436,25 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
     of ckBoolean:
       let solved = m.evalBool(drawVars[i].bo)
       result[i] = booleanChoice(solved, trace[i].boolC.p)
-    of ckFloat, ckBytes, ckString:
+    of ckFloat:
+      # RFC-0016 HRV-13c part 5 (float): the solved binary64, bit for bit
+      # (`-0.0` and the model's NaN included); a value outside the node's
+      # domain (unreachable: Step 2 asserts it) keeps the recorded node.
+      let c = trace[i].floatC
+      let solved = m.evalFloat64(drawVars[i].fp64)
+      if c.permits(solved):
+        result[i] = floatChoice(solved, c.min, c.max, c.allowNan,
+                                c.smallestNonzeroMagnitude, trace[i].wasForced)
+    of ckString:
+      # RFC-0016 HRV-13c part 5 (string): the solved bytes, one per ASCII
+      # codepoint; an unsymbolicated draw keeps the recorded node.
+      if concolicStringRepresentable(trace[i].strC):
+        let c = trace[i].strC
+        let solved = evalStrBytes(m, drawVars[i].str)
+        if c.permits(solved):
+          result[i] = stringChoice(solved, c.intervals, c.minSize, c.maxSize,
+                                   trace[i].wasForced)
+    of ckBytes:
       discard   ## not symbolicated by G1b; `result[i]` already holds the
                 ## original node from the `result = trace` copy above.
 

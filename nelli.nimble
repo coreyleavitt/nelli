@@ -2135,6 +2135,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc42h_orddollar",
             "tsymex_0016_hrv13_api",
             "tsymex_0016_hrv13b_excmsg",
+            "tsymex_0016_hrv13c_concolic_draws",
             "tsymex_0016_hrv81_shapes",
             "tsymex_0016_hrv73_strops",
             "tsymex_0016_hrv73b_radix",

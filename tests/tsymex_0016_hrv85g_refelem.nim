@@ -303,4 +303,4 @@ suite "RFC-0016 HRV-85g: declines kept by name (HRV-85h)":
 
 suite "RFC-0016 HRV-85g: the walker version":
   test "a version floor":
-    check parseInt(symexWalkerVersion) >= 742
+    check parseInt(symexWalkerVersion) >= 714

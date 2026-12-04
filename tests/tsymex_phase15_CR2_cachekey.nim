@@ -1905,7 +1905,7 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-36l (719->720, renumbered from 747 at landing): a string comparator calling the `memcmp` `cmp` (bare or a lambda) is the order model, not the walked sort. Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 W-19g (720->721, renumbered from 749 at landing): an OrderedTable `for` ends after its last entry, whatever the body did there (exact; it declined).
     ## RFC-0016 W-36m (721->753, placeholder): `sort`/`sorted` of a float is the rank model off the NaN path; on it the walked body where the length is one value, a decline by name elsewhere. Verdicts change; key bytes change for programs calling them.
-    ## RFC-0016 W-36n (753->755, placeholder): `sort`/`sorted`/`isSorted` of a tuple of `int`/`bool`/`string`/float fields by `cmp` is the rank model (lexicographic over the fields' `cmp`; a float field splits on "no NaN"); a tuple's own `<`/`<=` is the lexicographic field comparison. Verdicts change; key bytes change for programs calling them.
+    ## RFC-0016 W-36n (753->755, placeholder): `sort`/`sorted`/`isSorted` of a tuple of `int`/`bool`/`string`/float fields by `cmp` is the rank model (lexicographic over the fields' `cmp`; a float field splits on "no NaN"); a tuple's own `<`/`<=` is the lexicographic field comparison; a string field's order step is `str.<=` both ways (`orderChain`); a variable `decimalSep` is the float text's point piece (`fmtPointPiece`). Verdicts change; key bytes change for programs calling them.
     check symexWalkerVersion == "755"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

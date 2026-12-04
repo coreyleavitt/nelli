@@ -5028,33 +5028,22 @@ proc discFromImage*(lay: vl.MultiLayout; ty: IRType; nj: int;
                     img: seq[Z3BitVec[64]]): Option[tuple[d: SymVal, inR: Z3Bool]] =
   ## RFC-0016 PRC-NESTVAR-f (W-71f slice C). The nested axis `nj`'s
   ## discriminator as its bytes in `img` read, and the condition that those
-  ## bytes are a value of its type: one of its enum's tags, or, for a bool, a
-  ## byte of 0 or 1 (C `bool` holds nothing else; any other byte is no value
-  ## of it, the fresh side). `none` when the place is neither.
+  ## bytes are a value of its type. RFC-0016 W-71g: an enum's is every byte
+  ## (true). Natively a byte none of its tags has is still the
+  ## discriminator's value (`ord` is the byte, `==` no tag holds, `$` is "");
+  ## a field read under it is a plain load of its bytes, and a `case` with an
+  ## `else` takes the `else`. Only a `case` with no `else` (and `$` of the
+  ## object, whose generated dispatch is one) is undefined, and that `case`
+  ## declines on its own path (`dsl_parser.closeUnmatchedCases`). A bool
+  ## holds a byte of 0 or 1: C's `bool` has no other value, and a load of one
+  ## is undefined (the declined side). `none` when the place is neither.
   let dp = lay.discs[nj]
   let raw = imgReadDef(img, dp.off - lay.unionOff, dp.size)
   case dp.kind
   of vl.pkEnum:
     let d = bitsPlace(raw, dp, none((vl.Place, SymVal)))
     if d.isNone: return
-    # one of the enum's tags: an explicit arm's, or, with an `else` arm (its
-    # key -1 is no value), any other of the domain (W-71f slice F)
-    var inR: Z3Bool
-    var seeded = false
-    var hasElse = false
-    for arm in ty.mvAxes[nj].arms:
-      if arm.isElse: hasElse = true; continue
-      let c = variantDiscEq(d.get, int64(arm.tagOrdinal))
-      inR = (if seeded: inR or c else: c)
-      seeded = true
-    if hasElse:
-      if ty.mvAxes[nj].discTags.len == 0: return
-      for dt in ty.mvAxes[nj].discTags:
-        let c = variantDiscEq(d.get, int64(dt.ord))
-        inR = (if seeded: inR or c else: c)
-        seeded = true
-    if not seeded: return
-    some((d.get, inR))
+    some((d.get, mkBool(true)))
   of vl.pkBool:
     let one = raw == mkBitVec[64](1'i64)
     some((ofBool(one), one or (raw == mkBitVec[64](0'i64))))
@@ -5482,8 +5471,9 @@ proc lowerVariantFieldSet*(env: Env, e: IRExpr): SymVal =
       if declined.isSome and guardLiteral(declined.get) != glFalse:
         syncUninitReadCond(declined.get, feUnsupportedOp,
           "an out-of-branch field write whose bytes cover an active nested " &
-          "discriminator and are no value of it (no tag of its enum, a bool " &
-          "byte other than 0 and 1), or of a place of the arm they select " &
+          "bool discriminator with a byte other than 0 and 1 (a load of a C " &
+          "`bool` holding no value of it is undefined), or a place of the " &
+          "arm they select that is no value of its bytes " &
           "(fieldChecksOffLayout) -- path degraded to sxUnknown",
           prune = true)
       if found: return

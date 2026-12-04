@@ -102,9 +102,12 @@ proc rdBNot(a: int) =
   var v = Wd(k: kb, z: 0, w: a)
   if v.j == jb: symexTarget("hit")
 proc rdBad(a: int) =
-  # `z` is 5: no tag of `J`
+  # `z` is 5: no tag of `J`, and `j`'s value all the same (W-71g)
   var v = Wd(k: kb, z: 5, w: a)
   if v.j == ja: symexTarget("hit")
+proc rdBadT(a: int) =
+  var v = Wd(k: kb, z: 5, w: a)
+  if ord(v.j) == 5 and v.j != jb: symexTarget("hit")
 proc rdP(v: Wd) =
   if v.k == kb and v.z == 1 and v.j == jb: symexTarget("hit")
 proc rdPNot(v: Wd) =
@@ -194,8 +197,8 @@ suite "PRC-NESTVAR-e: the image of a nested case layout, writes and discriminato
       check pinFind(rdBNot, tLabel("hit")).status == sxUnsat
       check pinExact(rdP, objCell, domain = boundaryOf(Wd)).status == sxSat
       check pinExact(rdPNot, objCell, domain = boundaryOf(Wd)).status == sxUnsat
-      let r = symexFind(rdBad, tLabel("hit"), pinSettingsConst)
-      check not r.trusted
+      check pinFind(rdBad, tLabel("hit")).status == sxUnsat
+      check pinFind(rdBadT, tLabel("hit")).status == sxSat
 
   test "a bool nested discriminator in the discriminator write":
     when defined(cpp):

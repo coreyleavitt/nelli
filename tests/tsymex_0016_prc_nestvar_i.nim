@@ -5,9 +5,9 @@
 ##  - an out-of-arm WRITE whose bytes cover an ACTIVE nested discriminator: the
 ##    discriminator's new value is its bytes after the write, and the axis it
 ##    selects, with every axis under it, is read from those bytes (value and
-##    ref). Where the bytes are no value of a nested discriminator (no tag of
-##    its enum, a bool byte other than 0 and 1) the path is declined on its
-##    own (`feUnsupportedOp`), as the read and the move of one already are;
+##    ref). Where the bytes are a bool byte other than 0 and 1 the path is
+##    declined on its own (`feUnsupportedOp`); a byte no tag of an enum has
+##    is the discriminator's value (W-71g, `_j`);
 ##    and the image an out-of-arm write leaves is the one the next
 ##    out-of-arm access reads (it was dropped when a later axis declared no
 ##    such field);
@@ -126,10 +126,14 @@ proc wZsn(a: int; c: uint8) =
     v.z = c
     if (c == 0) == (v.j == jb): symexTarget("hit")
 proc wZbad(a: int) =
-  # byte 5 is no tag of `J2`
+  # byte 5 is no tag of `J2`: still `j`'s value (W-71g), and `w` its bytes
   var v = Nv(k: la, j: ja, x: a)
   v.z = 5
   if v.w == a: symexTarget("hit")
+proc wZbadN(a: int) =
+  var v = Nv(k: la, j: ja, x: a)
+  v.z = 5
+  if v.w != a or v.j == ja or v.j == jb: symexTarget("hit")
 proc wP(v0: Nv) =
   var v = v0
   if v.k == la and v.j == ja:
@@ -234,6 +238,10 @@ proc rZbad(a: int) =
   let r = NRef(k: la, j: ja, x: a)
   r.z = 5
   if r.w == a: symexTarget("hit")
+proc rZbadN(a: int) =
+  let r = NRef(k: la, j: ja, x: a)
+  r.z = 5
+  if r.w != a or r.j == ja or r.j == jb: symexTarget("hit")
 proc rP(r: NRef) =
   if r != nil and r.k == la and r.j == ja:
     r.z = 1
@@ -477,11 +485,15 @@ suite "PRC-NESTVAR-i: an out-of-arm write over an active nested discriminator":
     want(dWn, sxUnsat)
     want(dZ, sxSat)
     want(dZn, sxUnsat)
-  test "bytes that are no value of the discriminator are declined":
+  test "a byte no tag has is the enum discriminator; a bool's is declined":
+    # W-71g: an enum discriminator holding a byte none of its tags has is
+    # that byte (exact); a bool's other byte is undefined in C (W-71h)
+    want(wZbad, sxSat)
+    want(wZbadN, sxUnsat)
+    want(rZbad, sxSat)
+    want(rZbadN, sxUnsat)
     when not defined(cpp):
-      pinDecline(wZbad, objCell, feUnsupportedOp)
-      pinDecline(bBad, objCell, feUnsupportedOp)
-      pinDecline(rZbad, objCell, feUnsupportedOp)
+      pinDecline(bBad, objCell, feUnsupportedOp, needle = "C `bool`")
   test "through a ref":
     want(rZ, sxSat)
     want(rZn, sxUnsat)

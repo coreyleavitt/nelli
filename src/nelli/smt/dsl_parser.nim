@@ -1708,6 +1708,15 @@ type
                                    ## options turn on in a build with them
                                    ## off. Read through `checkedHere`.
                                    ## Opened only through `openCheckScope`.
+    unmatchedCases*: seq[IRStmt]
+                                   ## RFC-0016 W-71g. The `if` chain of each
+                                   ## `case` over an enum with no `else` (every
+                                   ## tag named): its fall-through is C's
+                                   ## `default: __builtin_unreachable()`. In a
+                                   ## program that carries the union image a
+                                   ## nested discriminator can hold a byte no
+                                   ## tag has, so `closeUnmatchedCases` gives
+                                   ## each chain a halting decline there.
     fieldsUncheckedSomewhere*: bool
                                    ## RFC-0016 int6-f. A region of the parse
                                    ## was opened without `fieldChecks`
@@ -3477,6 +3486,11 @@ proc exnHeaderWriteSite(n: NimNode; fieldBase = false): NimNode =
   ## nested routine) that names an exception object whole or casts its
   ## address away (`exnObjectDeref`, `exnRefCastAway`); nil when none.
   if n.kind in nestedRoutineScanBoundary: return nil
+  # RFC-0016 W-71g: a pragma names no value. `{.cast(uncheckedAssign).}` is
+  # an `nnkCast` whose operand is an untyped identifier, and reading its
+  # type was a hard compile error ("node has no type") for every routine
+  # holding such a block.
+  if n.kind == nnkPragma: return nil
   if not fieldBase and exnObjectDeref(n): return n
   if exnRefCastAway(n): return n
   for i in 0 ..< n.len:
@@ -33145,6 +33159,13 @@ proc parseStmtInner(n: NimNode,
     let ifNode =
       if arms.len == 0: mkIf(newSeq[IRBranch](), elseBody)
       else: lowerCondChain(arms, elseBody, preamble3)
+    # RFC-0016 W-71g: a `case` over an enum with no `else` names every tag;
+    # a value no tag has falls to C's `__builtin_unreachable()`.
+    if elseBody == nil and arms.len > 0 and n[0].typeKind == ntyEnum:
+      var onlyOf = true
+      for i in 1 ..< n.len:
+        if n[i].kind != nnkOfBranch: onlyOf = false
+      if onlyOf: ctx.unmatchedCases.add ifNode
     if preamble3.len == 0: ifNode
     else:
       var all = preamble3
@@ -37406,6 +37427,40 @@ proc gateValueOf(entry: NimNode) =
       if root.len > 0: valueOfRoots[root] = true
       for c in n: stack.add c
 
+proc closeUnmatchedCases(ctx: ParseCtx) =
+  ## RFC-0016 W-71g. Each `case` over an enum with no `else`
+  ## (`ParseCtx.unmatchedCases`) compiles to a C `switch` whose `default` is
+  ## `__builtin_unreachable()` (Nim 2.2.10, c and cpp, read from the generated
+  ## C): a value none of its tags has is undefined there. In a program that
+  ## carries the union image (`SymexProgram.fieldImage`) a nested
+  ## discriminator holds whatever byte an out-of-arm write or a move left in
+  ## it, so the chain's fall-through becomes a halting decline. The walker
+  ## drops every path that cannot reach it (`walkUnsupported`), so a value
+  ## that is one of the tags costs one refutation and keeps its verdict. Any
+  ## other program leaves the fall-through empty, as before. Run once the
+  ## whole program is parsed (an unchecked region parsed after a `case`
+  ## still counts), before any IR is emitted.
+  if not (coField notin buildSemantics.checks or ctx.fieldsUncheckedSomewhere):
+    return
+  var cases = ctx.unmatchedCases   # gates A: a `var` copy (S8x)
+  for top in cases:
+    # `lowerCondChain` nests a split chain as the `else` block whose last
+    # statement is the rest of the chain
+    var node = top
+    while node.elseBody != nil:
+      let b = node.elseBody
+      if b.kind != isBlock or b.stmts.len == 0 or b.stmts[^1].kind != isIf:
+        break
+      node = b.stmts[^1]
+    if node.elseBody != nil: continue
+    node.elseBody = mkUnsupported(feUnsupportedOp,
+      "a `case` over an enum value that is none of its tags, with no " &
+      "`else`: Nim compiles it to a C `switch` whose `default` is " &
+      "`__builtin_unreachable()`, which is undefined behaviour (the value " &
+      "is a byte a nested discriminator took from an out-of-branch write " &
+      "or a move under unchecked fields)", ctx.nextMarker(), halt = true)
+  ctx.unmatchedCases.setLen(0)
+
 proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   ## RFC-parser-normalization N2: `procDef` is always already resolved by
   ## its callers (`resolveEntryImpl`'s hard-error wrapper, or an internal
@@ -37567,6 +37622,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   else:
     result.retTyNimNode = newNilLit()
   result.params = params
+  closeUnmatchedCases(ctx)   ## RFC-0016 W-71g, before any IR is emitted
   result.bodyNimNode = emitStmt(bodyIR)
   result.paramsNimNode = prefix(paramsNimSeq, "@")
   result.procsNimNode = emitProcs(ctx.procs)

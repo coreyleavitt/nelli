@@ -2229,6 +2229,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc_nestvar_h",
             # RFC-0016 PRC-NESTVAR part i (W-71f items 5, 7, 8): an out-of-arm write over an active nested discriminator, the read-time taint of unwritten bytes, and a computed Int cell in the byte image.
             "tsymex_0016_prc_nestvar_i",
+            # RFC-0016 PRC-NESTVAR part j (W-71g): a nested enum discriminator holding a byte none of its tags has, and an enum `case` with no `else` over it.
+            "tsymex_0016_prc_nestvar_j",
             # RFC-0016 PRC-53: a bool or checked range field of the new arm of an unchecked discriminator write, over the old arm's bytes.
             "tsymex_0016_prc53_overlay",
             "tsymex_0016_prc53b_overlay",

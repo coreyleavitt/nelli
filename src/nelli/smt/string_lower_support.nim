@@ -848,21 +848,22 @@ type WideRender = object
   bits: int
   dLo, dHi: int      ## the digit counts the path allows
 
-var wideRenders {.threadvar.}: Table[uint, WideRender]
+var wideRenders {.threadvar.}: Table[int, WideRender]
   ## RFC-0016 W-41l. Every wide rendering lowered this run, keyed by the
-  ## term's address (the entry holds the term, as `intRenders` does).
+  ## term's Z3 AST id (the entry holds the term, so no other live node takes
+  ## the id, as `hexRenders`).
 
 proc registerWideRender*(term: Z3String; v: Z3AnyAst; bits, dLo, dHi: int) =
   ## RFC-0016 W-41l. `term` is the decimal text of the unsigned `bits`-bit
   ## `v`, whose digit count is in `dLo .. dHi` on the path that built it.
   if bits < 1 or dLo < 1 or dHi < dLo: return
-  wideRenders[cast[uint](cast[pointer](term.raw))] =
+  wideRenders[astId(term.ctx, term.raw)] =
     WideRender(term: term, v: v, bits: bits, dLo: dLo, dHi: dHi)
 
 proc wideOf(t: Z3String): Option[WideRender] =
-  let k = cast[uint](cast[pointer](t.raw))
-  if k in wideRenders and
-     cast[pointer](wideRenders[k].term.raw) == cast[pointer](t.raw):
+  if wideRenders.len == 0: return
+  let k = astId(t.ctx, t.raw)
+  if k in wideRenders and wideRenders[k].term.ctx == t.ctx:
     return some(wideRenders[k])
 
 proc wideV(r: WideRender): Z3AnyAst =
@@ -1478,7 +1479,7 @@ proc catSuffixLit*(a, b: Z3String): Option[Z3Bool] =
       return fl
     if items.len == 0: return fl
     var key = $rem
-    for t in items: key.add ":" & $cast[uint](t.raw)
+    for t in items: key.add ":" & $astId(ctx, t.raw)
     if key in memo: return memo[key]
     let h = items[^1]
     let init = items[0 ..< items.len - 1]
@@ -1568,7 +1569,7 @@ proc resetStringSupport*() =
   indexSplitCounter = 0                  ## RFC-0005 S8ag: reset split fresh-name counter
   intRenders = initTable[uint, IntRender]()  ## RFC-0016 INT-57: the run's renderings
   hexRenders = initTable[int, HexRender]()  ## RFC-0016 HRV-73d: the run's `toHex(s)`
-  wideRenders = initTable[uint, WideRender]()  ## RFC-0016 W-41l: the run's wide renderings
+  wideRenders = initTable[int, WideRender]()  ## RFC-0016 W-41l: the run's wide renderings
 
 # RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
 # default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so

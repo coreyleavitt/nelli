@@ -5216,6 +5216,43 @@ proc markCopyRead(ir: IRExpr; preamble: seq[IRStmt]; lo: int) =
 proc isNestedRoutine(sym: NimNode): bool  ## RFC-0005 S8an fwd decl
 proc nestedCaptureSyms(impl: NimNode): seq[NimNode]  ## RFC-0005 S8an fwd decl
 
+proc procArrayElemCaptures(arr: NimNode): seq[NimNode] =
+  ## RFC-0016 HRV-07i (7). When `arr` is a `let` array or seq literal of
+  ## proc values (`let fs = [g, f1]`), the enclosing variables its elements
+  ## reach: a `let` or `var` element itself, a nested routine's captures
+  ## and an inline lambda's (`nestedCaptureSyms`). A closure nested in the
+  ## array's owner that names `arr` dispatches a call through it over those
+  ## elements (`procArrayShape`), each arm naming the element where the
+  ## literal stands, so the closure reaches what the elements reach: they
+  ## join its captures. Empty for any other symbol (a top-level routine
+  ## element captures nothing).
+  if arr.kind != nnkSym or symKind(arr) != nskLet or
+     arr.typeKind notin {ntyArray, ntySequence}:
+    return
+  let impl = arr.getImpl
+  if impl.kind != nnkIdentDefs or impl.len != 3: return
+  proc strip(x: NimNode): NimNode =
+    result = x
+    while result.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          result.len > 0:
+      result = result[^1]
+  var init = strip(impl[2])
+  if init.kind in {nnkCall, nnkPrefix, nnkCommand} and init.len == 2 and
+     init[0].kind == nnkSym and init[0].strVal == "@":
+    init = strip(init[1])
+  if init.kind != nnkBracket: return
+  for e0 in init:
+    let e = strip(e0)
+    if e.typeKind != ntyProc: return
+    if e.kind == nnkSym:
+      if symKind(e) in {nskLet, nskVar}:
+        result.add e
+      elif isNestedRoutine(e):
+        let ni = resolveRoutineImpl(e)
+        if ni != nil: result.add nestedCaptureSyms(ni)
+    elif e.kind == nnkLambda:
+      result.add nestedCaptureSyms(e)
+
 proc collectFreeVarRefs(n: NimNode, bound: HashSet[string],
                         order: var seq[string], seen: var HashSet[string],
                         mutable: var seq[string]) =
@@ -5241,6 +5278,14 @@ proc collectFreeVarRefs(n: NimNode, bound: HashSet[string],
         seen.incl nm
         order.add nm
         if symKind(n) in {nskVar, nskForVar}: mutable.add nm
+        # RFC-0016 HRV-07i (7): an array of closures named here reaches
+        # what its elements reach (`procArrayElemCaptures`).
+        for s in procArrayElemCaptures(n):
+          let en = s.strVal
+          if en notin bound and en notin seen:
+            seen.incl en
+            order.add en
+            if symKind(s) in {nskVar, nskForVar}: mutable.add en
     elif isNestedRoutine(n):
       let ni = resolveRoutineImpl(n)
       if ni != nil:
@@ -5426,8 +5471,19 @@ proc procArrayClosureElem(e, arr: NimNode): bool =
   elif resolveRoutineImpl(e) == nil or not isNestedRoutine(e):
     return false
   let impl = own.getImpl
-  if impl.kind notin RoutineNodes or impl.len < 7: return false
-  not procArrayUsedInNested(impl[6], arr, false)
+  impl.kind in RoutineNodes and impl.len >= 7
+    # RFC-0016 HRV-07i (7): an array named inside a routine, lambda or `do`
+    # block nested in its owner is admitted too. The `let` array is never
+    # written, so a call through it inside the nested closure is the
+    # dispatch over its literal's routines; the arm names the element (a
+    # `let` closure, written once, or a nested routine), which the nested
+    # closure captures by reference from the frame that binds it, as the
+    # array's own slot holds that very value. The array is then named by
+    # dispatched calls only and dropped (`dropDeadProcArrayLets`), so no
+    # closure captures the array of proc values (which has no sort); an
+    # array read as a value there still does, and keeps
+    # `seUnsupportedCompoundSortLeaf`. A `var` element is not one of these
+    # (a later store to it is not the slot's value) and keeps it too.
 
 proc procArrayLambdaElem(e, arr: NimNode): bool =
   ## RFC-0016 HRV-07e. `e`, an element of the `let` array `arr`, is an inline
@@ -5440,12 +5496,14 @@ proc procArrayLambdaElem(e, arr: NimNode): bool =
   ## it names are bound in the owning frame only, so the frame conditions
   ## are `procArrayClosureElem`'s: `arr` is a local of a routine and no
   ## routine, lambda or `do` block nested in that routine names it.
+  ## RFC-0016 HRV-07i (7): the array may be named inside a closure nested
+  ## in its owner (`procArrayClosureElem`): the lambda built at the arm
+  ## captures the same variables by reference.
   if e.kind != nnkLambda: return false
   let own = owner(arr)
   if own.kind != nnkSym or not namesRoutineDef(own): return false
   let impl = own.getImpl
-  if impl.kind notin RoutineNodes or impl.len < 7: return false
-  not procArrayUsedInNested(impl[6], arr, false)
+  impl.kind in RoutineNodes and impl.len >= 7
 
 proc procArrayShape(callee: NimNode):
     tuple[elems: seq[NimNode], lo: int, overBudget: bool] =
@@ -5614,6 +5672,9 @@ proc collectOuterRefs(n: NimNode; refs, nested: var seq[NimNode]) =
   if n.kind == nnkSym:
     if symKind(n) in {nskVar, nskLet, nskParam, nskForVar}:
       if not isModuleGlobal(n) and not containsSym(refs, n): refs.add n
+      # RFC-0016 HRV-07i (7): and what an array of closures' elements reach
+      for s in procArrayElemCaptures(n):
+        if not isModuleGlobal(s) and not containsSym(refs, s): refs.add s
     elif isNestedRoutine(n) and not containsSym(nested, n):
       nested.add n
     return
@@ -14560,6 +14621,7 @@ proc substGlobalFormal(n, f, g: NimNode): NimNode =
   for c in n: result.add substGlobalFormal(c, f, g)
 
 proc procSeqShape(sq: NimNode): seq[NimNode]   ## RFC-0016 HRV-07i fwd
+proc procSeqBase(n: NimNode): NimNode   ## RFC-0016 HRV-07i (8) fwd
 proc procSeqPassFormal(n: NimNode; k: int;
                        sq: NimNode): tuple[formal: NimNode; isVar: bool]
   ## RFC-0016 HRV-07i fwd
@@ -15470,8 +15532,10 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       # routine names and no other routine is passed (`procSeqScan`); its
       # routines are top-level ones, so no call in the callee reaches it, and
       # the walk's copy is the formal Nim binds.
-      let seqArg = n[i].kind == nnkSym and procSeqShape(n[i]).len > 0 and
-                   procSeqPassFormal(n, i, n[i]).formal != nil
+      # HRV-07i (8): under its hidden conversion to an `openArray` formal.
+      let seqArg = procSeqBase(n[i]).kind == nnkSym and
+                   procSeqShape(procSeqBase(n[i])).len > 0 and
+                   procSeqPassFormal(n, i, procSeqBase(n[i])).formal != nil
       let why =
         if seqArg: ""
         else: byValueWritten(n, n[i], calleeSym, i - 1, outerOf(),
@@ -18878,14 +18942,25 @@ proc procSeqPassFormal(n: NimNode; k: int;
   var chain = procSeqPassChain   # a copy: a VM `let` of an element aliases it (S8ab)
   for r in chain:
     if r == callee: return
+  ## HRV-07i (8): also a by-value `openArray` formal (the seq under its
+  ## hidden conversion; read only: an `openArray` is never resized, and a
+  ## by-value one never written), a `var openArray` formal (its element
+  ## stores are the caller's, as a `var seq`'s are), and a generic callee
+  ## (registered per instantiation: its key names the type arguments,
+  ## `instKeyFor`, as well as the routine set).
   let impl = resolveRoutineImpl(callee)
   if impl == nil or impl.kind notin RoutineNodes or impl.len < 7 or
-     impl[2].kind != nnkEmpty or impl[6].kind == nnkEmpty or
-     impl[3].kind != nnkFormalParams:
+     impl[6].kind == nnkEmpty or impl[3].kind != nnkFormalParams:
     return
-  let a = n[k]
+  var a = n[k]
+  var conv = false
+  while a.kind == nnkHiddenStdConv and a.len > 0:
+    a = a[^1]
+    conv = true
   var isVar = false
-  if a.kind == nnkHiddenAddr and a.len == 1 and a[0] == sq: isVar = true
+  if a.kind == nnkHiddenAddr and a.len == 1 and procSeqBase(a[0]) == sq and
+     (a[0] == sq or a[0].kind == nnkHiddenStdConv):
+    isVar = true
   elif not (a.kind == nnkSym and a == sq): return
   var pos = 0
   for j in 1 ..< impl[3].len:
@@ -18897,7 +18972,10 @@ proc procSeqPassFormal(n: NimNode; k: int;
         let f = d[m]
         if f.kind != nnkSym: return
         if isVar != (d[^2].kind == nnkVarTy): return
-        if f.typeKind != (if isVar: ntyVar else: ntySequence): return
+        if isVar:
+          if f.typeKind != ntyVar: return
+        elif f.typeKind notin {ntySequence, ntyOpenArray}: return
+        if conv and not isVar and f.typeKind != ntyOpenArray: return
         return (f, isVar)
 
 proc procSeqScan(sq: NimNode): ProcSeqScan =
@@ -18914,7 +18992,7 @@ proc procSeqScan(sq: NimNode): ProcSeqScan =
   if sq.kind != nnkSym or isModuleGlobal(sq): return
   let isParam = symKind(sq) == nskParam
   if isParam:
-    if sq.typeKind notin {ntySequence, ntyVar}: return
+    if sq.typeKind notin {ntySequence, ntyVar, ntyOpenArray}: return
   elif symKind(sq) notin {nskVar, nskLet} or sq.typeKind != ntySequence:
     return
   let own = owner(sq)
@@ -19066,8 +19144,20 @@ proc procSeqInfo(sq: NimNode):
   ## callee calls each by name, where a local closure's frame is not).
   if sq.kind == nnkSym and symKind(sq) == nskParam:
     var sets = procSeqFormalSets   # a copy: a VM `let` of an element aliases it (S8ab)
+    # HRV-07i (8): the body of a generic callee's instance names the
+    # instance's formal, not the generic definition's: the same formal by
+    # its name and its routine's.
     for k in countdown(sets.high, 0):
-      if sets[k].f == sq: return (sets[k].rs, sets[k].nilable, false)
+      if sets[k].f == sq or
+         (sets[k].f.strVal == sq.strVal and
+          owner(sets[k].f).kind == nnkSym and owner(sq).kind == nnkSym and
+          owner(sets[k].f).strVal == owner(sq).strVal and
+          owner(sets[k].f) != owner(sq) and
+          resolveRoutineImpl(owner(sq)) != nil and
+          resolveRoutineImpl(owner(sets[k].f)) != nil and
+          resolveRoutineImpl(owner(sets[k].f)).lineInfo ==
+            resolveRoutineImpl(owner(sq)).lineInfo):
+        return (sets[k].rs, sets[k].nilable, false)
     return
   let sc = procSeqScan(sq)
   if not sc.ok or not sc.declared: return
@@ -38814,8 +38904,10 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   # RFC-0016 HRV-07i: a callee passed a seq of routines (its formal a `seq`
   # or `var seq`) is specialised to the caller's set, under a key naming
   # it: the formal is an id seq over that set (`procSeqFormalSets`).
+  # HRV-07i (8): a generic callee too, per instantiation (`key` names its
+  # type arguments already).
   var seqBinds: typeof(procSeqPassBinds(nil))
-  if callSite != nil and typeSubst.len == 0:
+  if callSite != nil:
     seqBinds = procSeqPassBinds(callSite)
   for b in seqBinds:
     key.add "#procseq:" & b.formal.strVal & "="

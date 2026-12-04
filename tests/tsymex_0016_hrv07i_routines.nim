@@ -17,6 +17,18 @@
 ##
 ## (4) `==` written as a call (`==(fs[i], f1)`) is the infix `==` once typed
 ## and gives its verdict.
+##
+## (7) An array of routines holding a local closure (`let fs = [g, f1]`, `g`
+## a `let` closure, a nested routine or an inline lambda), named inside a
+## closure nested in its owner: the `let` array is never written, so the
+## call is dispatched over its literal there and the closure captures what
+## the elements reach. A `var` closure element keeps
+## `seUnsupportedCompoundSortLeaf`.
+##
+## (8) A seq of routines passed to an `openArray` formal (by value, read
+## only; or `var`, its stores the caller's) or a generic callee (per
+## instantiation) is the caller's id seq. A module-level seq of routines
+## passed on (`r2`) stays declined until HRV-24g's `IRGlobal.readClosed`.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -277,6 +289,119 @@ proc r3(i: int) =
   var fs = @[f0, f1]
   if where(fs) == 1 and i == 1: symexTarget("hit")
 
+# 7. an array of routines holding a local closure, named inside a closure
+proc a1(i, n: int) =
+  ## hrv07d `d2`: a `let` closure element, the array named in a lambda
+  let c = n
+  let g = proc (x: int): int = x + c
+  let fs = [g, f1]
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 2 and r() == 2: symexTarget("hit")
+proc a1d(i, n: int) =
+  if n < -100 or n > 100: return
+  let c = n
+  let g = proc (x: int): int = x + c
+  let fs = [g, f1]
+  let r = proc (): int = fs[i](1)
+  if i == 0 and r() == 2 and n != 1: symexTarget("hit")
+proc a2(i, n: int) =
+  ## an inline lambda element over a `var` written after the array, the
+  ## array named in a nested proc
+  var c = 0
+  let fs = [proc (x: int): int = x + c, f2]
+  proc r(): int = fs[i](1)
+  c = n
+  if i >= 0 and i < 2 and r() == 7: symexTarget("hit")
+proc a2d(i, n: int) =
+  if n < -100 or n > 100: return
+  var c = 0
+  let fs = [proc (x: int): int = x + c, f2]
+  proc r(): int = fs[i](1)
+  c = n
+  if i >= 0 and i < 2 and r() == 7 and n != 6: symexTarget("hit")
+proc a3(i, n: int) =
+  ## r6_lows N41-6: three elements, the closure first
+  let c = i
+  let g = proc (x: int): int = x + c
+  let fs = [g, f1, f2]
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 3 and r() == 2: symexTarget("hit")
+proc a3d(i, n: int) =
+  let c = i
+  let g = proc (x: int): int = x + c
+  let fs = [g, f1, f2]
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 3 and r() == 2 and i != 1: symexTarget("hit")
+proc a4(i, n: int) =
+  ## a `var` closure element: the array holds the value `g` had at the
+  ## literal, which a later store to `g` does not change
+  var g = proc (x: int): int = x + n
+  let fs = [g, f1]
+  g = f2
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 2 and r() == 2: symexTarget("hit")
+
+# 8. passed on to an `openArray` formal, and to a generic callee
+proc pickO(fs: openArray[Fn]; i: int): int = fs[i](3)
+proc o1(i: int) =
+  ## an `openArray` formal, indexed in the callee
+  var fs = @[f0, f1]
+  fs.add f2
+  if i >= 0 and i < 3 and pickO(fs, i) == -2: symexTarget("hit")
+proc o1d(i: int) =
+  var fs = @[f0, f1]
+  fs.add f2
+  if i >= 0 and i < 3 and pickO(fs, i) == -2 and i != 2: symexTarget("hit")
+proc sumO(fs: openArray[Fn]; i: int): int =
+  for f in fs: result = result + f(i)
+  result = result * 10 + fs.len
+proc o2(i: int) =
+  ## an `openArray` formal, iterated in the callee, after a store
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  fs[0] = f2
+  if sumO(fs, i) == 42: symexTarget("hit")
+proc o2d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  fs[0] = f2
+  if sumO(fs, i) != 30 * i - 48: symexTarget("hit")
+proc setO(fs: var openArray[Fn]) = fs[0] = f2
+proc o3(i: int) =
+  ## a `var openArray` formal stored in the callee
+  var fs = @[f0, f1]
+  setO(fs)
+  if i >= 0 and i < 2 and fs[i](3) == -2: symexTarget("hit")
+proc o3d(i: int) =
+  var fs = @[f0, f1]
+  setO(fs)
+  if i >= 0 and i < 2 and fs[i](3) == 4: symexTarget("hit")
+proc pickG[T](fs: seq[Fn]; x: T): int = fs[0](int(x)) + fs.len
+proc g1(i: int) =
+  ## a generic callee, two instantiations over one routine set and one
+  ## instantiation over another
+  if i < -100 or i > 100: return
+  var fs = @[f1, f0]
+  var hs = @[f2]
+  if pickG(fs, i) == 10 and pickG(fs, 2'i8) == 6 and pickG(hs, i) == 0:
+    symexTarget("hit")
+proc g1d(i: int) =
+  if i < -100 or i > 100: return
+  var fs = @[f1, f0]
+  var hs = @[f2]
+  if pickG(fs, i) == 10 and pickG(fs, 2'i8) == 6 and pickG(hs, i) != 0:
+    symexTarget("hit")
+proc firstG[T](fs: seq[T]; i: int): int = fs[i](3)
+proc g2(i: int) =
+  ## a generic callee over `seq[T]`
+  var fs = @[f0, f1]
+  fs[1] = f2
+  if i >= 0 and i < 2 and firstG(fs, i) == -2: symexTarget("hit")
+proc g2d(i: int) =
+  var fs = @[f0, f1]
+  fs[1] = f2
+  if i >= 0 and i < 2 and firstG(fs, i) == -2 and i != 1: symexTarget("hit")
+
 template sat(f: untyped) =
   block:
     let r = pinFind(f, tLabel("hit"))
@@ -388,3 +513,63 @@ suite "HRV-07i: passed on to a routine":
     pinDecline(r2, declKey, seNestedSeqUnsupported)
   test "handed to a routine the model does not read: declined by name":
     pinDecline(r3, declKey, ceUnsupportedHof)
+
+suite "HRV-07i: an array of routines holding a local closure, named inside a closure":
+  test "the measured behaviour the model follows":
+    ## c and cpp; orc, arc, refc, -d:release, -d:danger: the closure reads
+    ## the element's routine at the call, a lambda element its variables
+    ## by reference, a `var` element the value it had at the literal
+    let c = 4
+    let g = proc (x: int): int = x + c
+    let fs = [g, f1]
+    let r = proc (i: int): int = fs[i](1)
+    check r(0) == 5 and r(1) == 2
+    var k = 0
+    let hs = [proc (x: int): int = x + k, f2]
+    proc q(i: int): int = hs[i](1)
+    k = 6
+    check q(0) == 7 and q(1) == -4
+    var v = proc (x: int): int = x + 10
+    let vs = [v, f1]
+    v = f2
+    let w = proc (i: int): int = vs[i](1)
+    check w(0) == 11 and v(1) == -4
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 764
+  test "a let closure element, named in a lambda (hrv07d d2; was seUnsupportedCompoundSortLeaf)":
+    sat(a1); unsat(a1d)
+  test "an inline lambda element over a var written later, named in a nested proc":
+    sat(a2); unsat(a2d)
+  test "three elements, the closure first (r6_lows N41-6)":
+    sat(a3); unsat(a3d)
+  test "a var closure element: declined by name":
+    pinDecline(a4, declKey, seUnsupportedCompoundSortLeaf)
+
+suite "HRV-07i: passed on to an openArray formal and a generic callee":
+  test "the measured behaviour the model follows":
+    ## c and cpp; orc, arc, refc, -d:release, -d:danger: an `openArray`
+    ## formal reads the caller's routines; a generic callee's instances
+    ## read the routines of the seq each is passed
+    var fs = @[f0, f1]
+    fs.add f2
+    check pickO(fs, 2) == -2 and pickO(fs, 0) == 4
+    var ks = @[f2, f1]
+    check sumO(ks, 3) == 42
+    var ws = @[f0, f1]
+    setO(ws)
+    check ws[0](3) == -2 and ws[1](3) == 6
+    var gs = @[f1, f0]
+    var hs = @[f2]
+    check pickG(gs, 4) == 10 and pickG(gs, 2'i8) == 6 and pickG(hs, 4) == 0
+    var js = @[f0, f2]
+    check firstG(js, 1) == -2 and firstG(js, 0) == 4
+  test "an openArray formal, indexed (was seNestedSeqUnsupported)":
+    sat(o1); unsat(o1d)
+  test "an openArray formal, iterated":
+    sat(o2); unsat(o2d)
+  test "a var openArray formal, stored":
+    sat(o3); unsat(o3d)
+  test "a generic callee, per instantiation":
+    sat(g1); unsat(g1d)
+  test "a generic callee over seq[T]":
+    sat(g2); unsat(g2d)

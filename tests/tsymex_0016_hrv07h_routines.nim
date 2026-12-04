@@ -49,8 +49,8 @@ proc tc(x: int): int = x + x
 {.pop.}
 proc tb(x: int): int {.stackTrace: off.} = x * 2
 
-# 1. copied (was ceUnsupportedHof: HRV-07g `h4`); the `let` copy `c1` stays
-# declined by the let-sharing guard (feUnsupportedOp, HRV-07i)
+# 1. copied (was ceUnsupportedHof: HRV-07g `h4`); the `let` copy `c1` is
+# exact since HRV-07i (was feUnsupportedOp by the let-sharing guard)
 proc c1(i: int) =
   ## copied to another seq, then called through
   var fs = @[f0, f1]
@@ -268,6 +268,9 @@ suite "HRV-07h: a var seq of routines copied, compared, written while iterated":
     check parseInt(symexWalkerVersion) >= 722
 
 
+  test "a `let` copy, unwritten while it is read (HRV-07i; was feUnsupportedOp)":
+    sat(c1); unsat(c1d)
+
   test "the copy is a value":
     sat(c2); unsat(c2d)
 
@@ -316,11 +319,6 @@ suite "HRV-07h: routine identity (identity/routine)":
     pinDecline(q3, idKey, feUnsupportedOp, needle = "defined:identity/routine")
 
 suite "HRV-07h: kept declined (HRV-07i)":
-  test "a `let` copy: the let-sharing guard (HRV-07i)":
-    ## `let gs = fs` may share the payload under cursor inference while a
-    ## call through a proc value may write it: the guard declines by name
-    pinDecline(c1, declKey, feUnsupportedOp)
-    pinDecline(c1d, declKey, feUnsupportedOp)
   test "a call through the loop variable after a store":
     pinDecline(k1, declKey, seNestedSeqUnsupported)
   test "passed on to a routine":

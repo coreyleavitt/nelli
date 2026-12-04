@@ -143,8 +143,8 @@ proc h1(i: int) =
     if fs.len < 3: fs.add f1
   if i == 1: symexTarget("hit")
 proc h4(i: int) =
-  ## copied to another seq by `let`, then called through: the let-sharing
-  ## guard declines (HRV-07h; the `let` copy is HRV-07i)
+  ## copied to another seq by `let`, then called through: exact since
+  ## HRV-07i (the source is not written while the copy is read)
   var fs = @[f0, f1]
   let gs = fs
   if i >= 0 and i < 2 and gs[i](3) == 6: symexTarget("hit")
@@ -225,5 +225,5 @@ suite "HRV-07g: the remainder (moved by HRV-07h)":
   test "an element compared (was ceUnsupportedHof)":
     sat(h3); unsat(h3d)
   test "copied to another seq by `let`":
-    ## the let-sharing guard (HRV-07i; was ceUnsupportedHof)
-    pinDecline(h4, declKey, feUnsupportedOp)
+    ## exact since HRV-07i (was feUnsupportedOp, before it ceUnsupportedHof)
+    sat(h4)

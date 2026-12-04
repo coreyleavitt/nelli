@@ -18671,11 +18671,18 @@ proc procSeqEqOther(x, sq: NimNode): bool =
     y = y[^1]
   procLetTarget(y) != nil
 
+proc procEqCallForm(n: NimNode): bool =
+  ## RFC-0016 HRV-07i. `n` is system's `==` of two proc values written as a
+  ## call (`==(a, b)`, `` `==`(a, b) ``), the infix `==` once typed.
+  n.kind in {nnkCall, nnkCommand} and n.len == 3 and
+    isSystemMagic(n[0], ["=="]) and n[1].typeKind == ntyProc
+
 proc procSeqEqOf(n: NimNode): NimNode =
   ## RFC-0016 HRV-07h. The seq of routines `sq` whose element system's `==`
   ## `n` compares (`sq[i] == r`, `r == sq[i]`, `sq[i] == nil`, `sq[i] ==
   ## sq[j]`), nil for any other node. `!=` is `not (a == b)` once typed.
-  if n.kind != nnkInfix or n.len != 3 or
+  ## HRV-07i: also written as a call (`procEqCallForm`).
+  if not (n.kind == nnkInfix or procEqCallForm(n)) or n.len != 3 or
      not isSystemMagic(n[0], ["=="]) or n[1].typeKind != ntyProc:
     return nil
   for (a, b) in [(n[1], n[2]), (n[2], n[1])]:
@@ -21379,6 +21386,13 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       "a search nested in the searched routine (feUnsupportedOp)",
       halt = true)
     return mkIntLit(0)
+  # RFC-0016 HRV-07i: system's `==` of two proc values written as a call
+  # (`==(a, b)`) is the infix `==` once typed: the same node with the infix
+  # kind, so it takes the infix arm's routing (`procSeqEqIR`, `closureEq`).
+  if procEqCallForm(n):
+    var inf = newNimNode(nnkInfix, n)
+    for c in n: inf.add c
+    return parseExpr(inf, preamble, ctx)
   # RFC-0016 HRV-13b part 8: `e.msg` of the innermost handler's `as e` is the
   # in-flight message, the same string `getCurrentExceptionMsg()` reads.
   if n.kind == nnkDotExpr and n.len == 2 and n[1].kind == nnkSym and
@@ -30696,6 +30710,17 @@ proc letCursorDecline(c: NimNode; rest: seq[NimNode]; ctx: ParseCtx): IRStmt =
   if root == nil or root.kind != nnkSym: return nil
   let tail = newTree(nnkStmtList, rest)
   if countSymUses(tail, c[0][0]) == 0: return nil
+  # RFC-0016 HRV-07i: a `let` copy of a seq of routines modelled as their id
+  # seq (`procSeqInfo`). Its source is a local no nested routine names and
+  # every use of it is one the model rewrites, so only those writes
+  # (`procSeqWrites`) reach it; a call through one of its routines cannot.
+  # Unwritten while the copy is read, the copy reads what the source held
+  # under every memory manager (measured: orc, arc, refc, c and cpp); written,
+  # refc shares the payload while orc and arc copy it, and the guard declines.
+  if steps.len == 0 and v.kind == nnkSym and v == root and
+     procSeqShape(root).len > 0 and procSeqShape(c[0][0]).len > 0 and
+     not procSeqWrites(tail, root):
+    return nil
   let why = mayWriteRoot(tail, root, steps, ctx.copiedIterFormals)
   if why.len == 0: return nil
   ctx.declineAtSite(feUnsupportedOp,

@@ -138,7 +138,8 @@ func constructRows(): seq[ConstructKey] =
     "a Table iterator whose instance has its length `assert` compiled out, " &
     "over a table whose length changed: Nim walks on over the table's slots, " &
     "whose order is the keys' hashes and the capacity, which are not " &
-    "modelled (RFC-0016 W-19f)")
+    "modelled (RFC-0016 W-19f). An OrderedTable's walk ends after its last " &
+    "entry, whatever the body did there: exact (W-19g)")
   result.add decided(
     ["for/counter/unsigned", "for/counter/narrowSigned"],
     "a loop counter of `..`, `..<`, `countup` or `countdown` is held in its " &

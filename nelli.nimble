@@ -2006,6 +2006,7 @@ task test, "Run the test suite":
             # RFC-0016 W-19e: a stdlib iterator's length assert, read per instance.
             "tsymex_0016_w19e_instassert",
             "tsymex_0016_w19f_slotwalk",
+            "tsymex_0016_w19g_ordlast",
             "tsymex_0016_int57_strlenstall",
             "tsymex_0016_int57_backstop",
             # RFC-0016 INT-57 / INT-74: the rendering order proved per band; a

@@ -19,7 +19,9 @@
 ## assert reads slot 0 of the table's storage (an `IndexDefect` when it was
 ## never allocated, else the key left there), and a Table or OrderedTable
 ## iterator without the assert over a table whose length changed walks the
-## slots, in the order of the keys' hashes and the capacity.
+## slots, in the order of the keys' hashes and the capacity. (W-19g: an
+## OrderedTable's walk ends after its last entry, whatever the body did
+## there: `ordKeysGrowOff` is exact.)
 import std/[unittest, deques, tables, strutils]
 import nelli
 import nelli/symex
@@ -28,7 +30,6 @@ import ./s8cu_helpers
 
 const dequeTail = cellKey(faGeneric, "w19f_dequeTail")
 const largestSlot0 = cellKey(faGeneric, "w19f_largestSlot0")
-const slotWalk = cellKey(axConstruct, "for/table/lenChangedAssertOff")
 
 # ---- Deque iterators, no assert (`Deque[int16]`, the fixture's) -----------
 
@@ -175,7 +176,7 @@ proc ctLargestDefaultOff(v: int) = # no storage at all: declined
     discard t.largest
     symexTarget("hit")
 
-# ---- an OrderedTable's walk, no assert: declined ---------------------------
+# ---- an OrderedTable's walk, no assert: its last entry ends it (W-19g) -----
 
 proc ordKeysGrowOff(v: int) =
   if v == 4:
@@ -186,6 +187,15 @@ proc ordKeysGrowOff(v: int) =
       if t.len == 1: t[2] = 2
       inc n
     if n == 1: symexTarget("hit")   # `next` is read before the yield
+proc ordKeysGrowOffT(v: int) =
+  if v == 4:
+    var t = initOrderedTable[int16, int16]()
+    t[1] = 1
+    var n = 0
+    for k in t.keys:
+      if t.len == 1: t[2] = 2
+      inc n
+    if n != 1: symexTarget("hit")
 
 template exactSat(f, fT: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -219,6 +229,7 @@ suite "W-19f: natively (the walker's ground truth)":
     check native(ctLargestEmptyOff(4)) == "hit"
     check native(ctLargestDefaultOff(4)) == "IndexDefect"
     check native(ordKeysGrowOff(4)) == "hit"
+    check native(ordKeysGrowOffT(4)) == "ran"
 
 suite "W-19f: a Deque iterator without the assert":
   test "below the length at the yield, position c is element c (was declined)":
@@ -251,10 +262,11 @@ suite "W-19f: a CountTable without the assert":
     pinDecline(ctLargestDefaultOff, largestSlot0, feUnsupportedOp,
                needle = "slot 0")
 
-suite "W-19f: a Table's slot walk without the assert stays declined (W-19g)":
-  test "OrderedTable keys over a grown table":
-    pinDecline(ordKeysGrowOff, slotWalk, feUnsupportedOp,
-               needle = "slots is not modelled")
+suite "W-19f: an OrderedTable's walk without the assert (exact since W-19g)":
+  test "OrderedTable keys grown at its last entry: the walk ends":
+    # W-19g: was declined `for/table/lenChangedAssertOff`; a change at an
+    # earlier entry still is (`tsymex_0016_w19g_ordlast`).
+    exactSat(ordKeysGrowOff, ordKeysGrowOffT)
 
 suite "W-19f: version":
   test "walker version floor":

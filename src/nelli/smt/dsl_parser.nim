@@ -31595,6 +31595,11 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
     s
   else: s
 
+proc ordWalkLast(ivName, lenName: string): IRExpr =
+  ## RFC-0016 W-19g. The `for` over an OrderedTable is at its last entry:
+  ## position `L - 1` of the entry enumeration (`parseTableForLoop`).
+  mkBinop(bEq, mkVar(ivName), mkBinop(bSub, mkVar(lenName), mkIntLit(1)))
+
 proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8bc (item 6). A `for` over a `Table`'s stdlib `pairs`, `keys`
   ## or `values` (`for k, v in t` is `pairs(t)` after semcheck; `for (k, v)
@@ -31909,6 +31914,13 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # RFC-0016 W-19e: read per instance (`instanceAssert`) where it can be:
     # with the assert, the raise; without it, the slot walk below.
     let ia = instanceAssert(iterExpr[0], lenChangedMarker)
+    # RFC-0016 W-19g: an OrderedTable's walk (`forAllOrderedPairs`) reads the
+    # entry's `next` before it yields, and at the last entry that is -1: the
+    # walk ends after this body whatever it did to the table (an insert,
+    # resized or not, a removal). Every earlier change of the length or
+    # removal declined, so the entry at position `L - 1` is the last.
+    let ordLenEnds = tabCls.ty.tabFlavor == tfOrdered
+    let ordKeptEnds = tabCls.ty.tabFlavor == tfOrdered
     let lenChanged =
       if ia == iaOn or (ia == iaUnknown and
                         coAssert in buildSemantics.checks and
@@ -31922,13 +31934,16 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                   "degraded to sxUnknown (RFC-0005 S8cu)"),
           "the Table's length changed while iterating over it")
       else:
-        ctx.declineAtSite(feUnsupportedOp,
+        let walkOn = ctx.declineAtSite(feUnsupportedOp,
           siteMsg(n, "the Table's length changed while iterating over it " &
                   "with the iterator's `assert` compiled out (the build's " &
                   "`--assertions:off`, or the push its instance was first " &
                   "compiled under): the iteration over the changed table's " &
                   "slots is not modelled -- path degraded to sxUnknown"),
           "the Table's length changed while iterating over it")
+        if ordLenEnds:
+          mkIf(@[mkBranch(ordWalkLast(ivName, lenName), mkBlock(@[]))], walkOn)
+        else: walkOn
     loopStmts.add mkIf(@[mkBranch(mkBinop(bNe, lenNow, mkVar(lenName)),
                                   lenChanged)])
     # RFC-0005 S8bx (item 4): a key removed in this iteration with the
@@ -31944,8 +31959,13 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     var inner3: seq[IRStmt]
     let tabNow = parseExpr(container, inner3, ctx)
     loopStmts.add inner3
-    let ownBack = mkBinop(bAnd, mkBinop(bEq, mkVar(lenName), mkIntLit(1)),
+    let ownOnly = mkBinop(bAnd, mkBinop(bEq, mkVar(lenName), mkIntLit(1)),
                           mkContains(tabNow, mkVar(kSynth)))
+    # RFC-0016 W-19g: at an OrderedTable's last entry the walk ends, the
+    # length kept or not (`ordWalkLast`).
+    let ownBack = if ordKeptEnds:
+                    mkBinop(bOr, ownOnly, ordWalkLast(ivName, lenName))
+                  else: ownOnly
     loopStmts.add mkIf(@[mkBranch(mkBinop(bAnd,
       mkTabRemovedSince(tabNow, mkVar(snapIter)), mkUnop(uNot, ownBack)),
       ctx.declineAtSite(feUnsupportedOp,

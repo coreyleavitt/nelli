@@ -16070,9 +16070,22 @@ proc dqUseBeforeMove(n, x, d: NimNode; moved: var bool): bool =
     if anyUse and (anyMove or moved): return false
     moved = moved or anyMove
     return true
-  else: discard  # k2: fail-closed: in order: every other node evaluates its children left to right
-  for c in n:
-    if not dqUseBeforeMove(c, x, d, moved): return false
+  of nnkStmtList, nnkStmtListExpr, nnkBlockStmt, nnkBlockExpr, nnkCall,
+     nnkCommand, nnkInfix, nnkPrefix, nnkPostfix, nnkDotExpr, nnkBracketExpr,
+     nnkBracket, nnkPar, nnkTupleConstr, nnkObjConstr, nnkExprColonExpr,
+     nnkExprEqExpr, nnkAsgn, nnkFastAsgn, nnkLetSection, nnkVarSection,
+     nnkIdentDefs, nnkVarTuple, nnkConv, nnkHiddenStdConv, nnkHiddenSubConv,
+     nnkHiddenCallConv, nnkHiddenDeref, nnkHiddenAddr, nnkAddr, nnkDerefExpr,
+     nnkCheckedFieldExpr, nnkCast, nnkChckRange, nnkChckRangeF,
+     nnkChckRange64, nnkStringToCString, nnkCStringToString, nnkObjDownConv,
+     nnkObjUpConv, nnkDiscardStmt, nnkReturnStmt, nnkBreakStmt, nnkRaiseStmt,
+     nnkTryStmt, nnkExceptBranch, nnkFinally, nnkEmpty, nnkSym, nnkIdent,
+     nnkCommentStmt, nnkTypeSection, nnkConstSection, nnkCharLit..nnkNilLit:
+    # in order: each evaluates its children left to right (a jump only
+    # removes paths; an `except` or `finally` runs after the body it follows)
+    for c in n:
+      if not dqUseBeforeMove(c, x, d, moved): return false
+  else: return false  # k2: fail-closed: false: an order not listed (a `defer` runs last, a routine body later): the shape declines unwalked
   if dqMovesTail(n, d): moved = true
   true
 

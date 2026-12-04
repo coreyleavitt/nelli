@@ -42,6 +42,12 @@
 ## pre-store interval would be a false sxUnsat; each is pinned never sxUnsat
 ## with no abstraction naming `n`. Why the three stay declined is recorded in
 ## the HRV-24g row of `docs/rfc-data/0016-worklist.toml`.
+##
+## RFC-0016 HRV-24g item (1) (walker 761, placeholder): a `ptr` global every
+## code that may read it is walked (`IRGlobal.readClosed`) keeps the cell it is
+## given exact: every store through it joins the cell's values
+## (`summarizePtrGlobals`). `escGlobalN` and `globP` promote; each hidden-read
+## cause and each use the join does not follow is pinned declined.
 import std/[unittest, strutils, sequtils, parseutils]
 import nelli
 import nelli/symex
@@ -179,6 +185,98 @@ proc escHeapN(s: string, a: range[0'i64..100'i64], b: bool) =
 proc escOpaqueN(s: string, a: range[0'i64..100'i64], b: bool) =
   var n = s.len
   if b: opqN(addr n)
+  if a - n == 1005 and b: symexTarget("hit")
+
+# ---- (3b) HRV-24g: a pointer global every read of which is walked -----------
+# `gq` is named only by routines the entry calls by name, so every store
+# through it is in the walked program (`summarizePtrGlobals`): the cell it is
+# given holds its own values or one of those stores. Each decline names one
+# way code outside the walk may read the global and store through it unseen.
+
+var gq: ptr int
+var gx {.exportc: "nelliHrv24gGx".}: ptr int
+var gpv: proc () {.nimcall.}
+
+proc keepQ(p: ptr int) = gq = p
+proc keepX(p: ptr int) = gx = p
+proc storeQ() = gq[] = -1000              ## called by name: walked
+proc opqQ() {.symexOpaque.} = gq[] = -1000
+proc cbQ(x: var int) = gq[] = -1000       ## only a stdlib callback calls it
+proc valQ() = gq[] = -1000                ## only a routine value calls it
+proc useQ(p: ptr int) = p[] = -1000
+gpv = valQ
+
+proc globP(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  if b: storeQ()
+  if a - n == 1005 and b: symexTarget("hit")
+proc globTwin(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  if b: storeQ()
+  if a - n == 1101: symexTarget("hit")          ## n is s.len or -1000
+proc globWide(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  if b: gq[] = high(int)
+  if a + n == 9 and not b: symexTarget("hit")
+proc globTwoCells(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var m = 0
+  keepQ(addr m)
+  keepQ(addr n)
+  if b: gq[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc globOpaque(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  if b: opqQ()
+  if a - n == 1005 and b: symexTarget("hit")
+proc globCallback(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  var xs = @[1]
+  if b: xs.apply(cbQ)
+  if a - n == 1005 and b: symexTarget("hit")
+proc globValue(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  let f = valQ
+  if b: f()
+  if a - n == 1005 and b: symexTarget("hit")
+proc globProcVar(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  if b: gpv()
+  if a - n == 1005 and b: symexTarget("hit")
+proc globExport(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepX(addr n)
+  if b: gx[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc globNested(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  proc k() = gq[] = -1000
+  if b: k()
+  if a - n == 1005 and b: symexTarget("hit")
+proc globLambda(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  let k = proc () = gq[] = -1000
+  if b: k()
+  if a - n == 1005 and b: symexTarget("hit")
+proc globCopy(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  let q = gq
+  if b: q[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc globArg(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepQ(addr n)
+  if b: useQ(gq)
   if a - n == 1005 and b: symexTarget("hit")
 
 # ---- (4) a routine value that is not called directly ---------------------
@@ -449,6 +547,52 @@ natShape(natLamVal):
   let k = proc () = c[] = high(int)
   callIt(k)
 
+template natG(name, body: untyped) =
+  proc name(s: string): int =
+    var n {.inject.} = s.len
+    body
+    n
+natG(natGlobP):
+  keepQ(addr n)
+  storeQ()
+natG(natGlobTwoCells):
+  var m = 0
+  keepQ(addr m)
+  keepQ(addr n)
+  gq[] = -1000
+natG(natGlobOpaque):
+  keepQ(addr n)
+  opqQ()
+natG(natGlobCallback):
+  keepQ(addr n)
+  var xs = @[1]
+  xs.apply(cbQ)
+natG(natGlobValue):
+  keepQ(addr n)
+  let f = valQ
+  f()
+natG(natGlobProcVar):
+  keepQ(addr n)
+  gpv()
+natG(natGlobExport):
+  keepX(addr n)
+  gx[] = -1000
+natG(natGlobNested):
+  keepQ(addr n)
+  proc k() = gq[] = -1000
+  k()
+natG(natGlobLambda):
+  keepQ(addr n)
+  let k = proc () = gq[] = -1000
+  k()
+natG(natGlobCopy):
+  keepQ(addr n)
+  let q = gq
+  q[] = -1000
+natG(natGlobArg):
+  keepQ(addr n)
+  useQ(gq)
+
 template sat(fn: untyped): untyped =
   let r = pinFind(fn, tLabel("hit"))
   check r.status == sxSat
@@ -541,6 +685,50 @@ suite "HRV-24g: the escapes stay declined: a narrow store is never refuted":
 
   test "an opaque routine: never sxUnsat, n never promoted":
     nShape(escOpaqueN)
+
+template gDecline(fn: untyped) =
+  # A hidden read or a use of the global the join does not follow: `n` has
+  # no interval, so `a - n` bans `a`. Never sxUnsat (the hit is real at
+  # a = 5), nothing promoted.
+  nShape(fn)
+  let rd = pinFind(fn, tLabel("hit"))
+  check rd.abstractions.len == 0
+
+suite "HRV-24g: a pointer global every read of which is walked":
+  test "version floor":
+    check parseInt(symexWalkerVersion) >= 761
+
+  test "natively each store through the global reaches n":
+    for r in [natGlobP(""), natGlobTwoCells(""), natGlobOpaque(""),
+              natGlobCallback(""), natGlobValue(""), natGlobProcVar(""),
+              natGlobExport(""), natGlobNested(""), natGlobLambda(""),
+              natGlobCopy(""), natGlobArg("")]:
+      check r == -1000
+    check natGlobP("abc") == -1000
+    check 5'i64 - natGlobP("") == 1005
+
+  test "the stores through the global join the cell's values":
+    promotes(globP, 1)
+    unsat(globTwin)
+    promotes(globWide, 0)
+    promotes(globTwoCells, 1)
+
+  test "the narrow twin of escGlobal is an exact trusted sxSat":
+    promotes(escGlobalN, 1)
+    promotes(escGlobal, 0)
+
+  test "a hidden read keeps the escape declined":
+    gDecline(globOpaque)      ## an opaque routine names the global
+    gDecline(globCallback)    ## a stdlib callback names it
+    gDecline(globValue)       ## a routine value names it
+    gDecline(globProcVar)     ## a routine-typed global: unknown target
+    gDecline(globExport)      ## `{.exportc.}`: foreign code may read it
+    gDecline(globNested)      ## a nested routine names it
+    gDecline(globLambda)      ## a lambda names it
+
+  test "a use of the global the join does not follow":
+    gDecline(globCopy)        ## copied into a local
+    gDecline(globArg)         ## handed to a routine
 
 suite "HRV-24f: a pointer captured by a routine value":
   test "natively each shape stores high(int) through the pointer":

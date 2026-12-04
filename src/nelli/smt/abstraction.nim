@@ -902,6 +902,17 @@ proc escapes(du: DefUse; m, root: string): bool =
   m in du.seen or m in du.addressed or
     (m != root and m != "result" and m notin du.declared)
 
+proc globalPtrKey*(name: string): string =
+  ## RFC-0016 HRV-24g. The `CallShape` key of a pointer global the scan
+  ## follows (`summarizePtrGlobals`): a shape with one capture, the global,
+  ## whose `capStores` is every store through it in the walked program. No
+  ## routine key starts with `!`.
+  "!global " & name
+
+proc followedGlobal(du: DefUse; m: string): bool =
+  ## RFC-0016 HRV-24g. `m` is a pointer global whose every store is known.
+  du.shapes.hasKey(globalPtrKey(m))
+
 proc joinStores(st: var PtrStores; sub: PtrStores) =
   ## RFC-0016 HRV-24f. `st` widened by every store `sub` may make.
   if sub.any:
@@ -937,6 +948,16 @@ proc settleCells(du: var DefUse) =
     var ivs: seq[Interval]
     var vals: seq[IRExpr]
     for m in cls:
+      if du.followedGlobal(m):
+        # RFC-0016 HRV-24g: the cell is kept in a global every store through
+        # which the walked program names (`summarizePtrGlobals`).
+        let gs = du.shapes[globalPtrKey(m)].capStores[0]
+        if gs.any:
+          if gs.hull.lo < win.lo or gs.hull.hi > win.hi:
+            ok = false
+            break
+          ivs.add gs.hull
+        continue
       if du.escapes(m, cell) or m in du.returnsBare or m == "result":
         ok = false
         break
@@ -1014,6 +1035,9 @@ proc summarizeRoot(du: DefUse; f: string; rebinds: bool; ranges: RangeMap;
   let cls = aliasClassOf(du, f,
     summarizeFormal(rc, ri, procs, shapes, memo, dus, busy).returned)
   for m in cls:
+    if du.followedGlobal(m):   ## RFC-0016 HRV-24g
+      st.joinStores(du.shapes[globalPtrKey(m)].capStores[0])
+      continue
     if du.escapes(m, f): return PtrStores()
     if m in du.returnsBare or m == "result": st.returned = true
     for v in du.ptrWrites.getOrDefault(m):
@@ -1151,6 +1175,70 @@ proc settledCaptureStores(du: DefUse; m: string): PtrStores =
   var dus: Table[string, DefUse]
   var busy: HashSet[(string, int)]
   captureStores(du, m, procs, du.shapes, memo, dus, busy)
+
+proc globalStoresIn(du: DefUse; g: string; names: HashSet[string];
+                    ranges: RangeMap; st: var PtrStores): bool =
+  ## RFC-0016 HRV-24g. Joins into `st` what this body stores through the
+  ## global `g` (each value bounded over `ranges`); false when it does
+  ## anything else with `g` but load through it, compare it or assign it: a
+  ## bare read, a copy, an argument, its address, a capture, a return, or a
+  ## local, formal or capture of the same name.
+  if g in names or g in du.declared or g in du.seen or g in du.addressed or
+     g in du.captured or g in du.callCaptured or g in du.returnsBare or
+     du.ptrArgs.hasKey(g) or du.copies.hasKey(g):
+    return false
+  for v in du.ptrWrites.getOrDefault(g):
+    let iv = tryEvalInterval(v, ranges)
+    if iv.isNone: return false
+    st.joinStores(PtrStores(known: true, any: true, hull: iv.get))
+  true
+
+proc summarizePtrGlobals*(shapes: var Table[string, CallShape];
+                          procs: Table[string, ProcSig]; body: IRStmt;
+                          params: seq[IRParam]; globals: seq[IRGlobal]) =
+  ## RFC-0016 HRV-24g. A `ptr` global no code outside the walk may read
+  ## (`IRGlobal.readClosed`, no hidden store to it) is followed when every
+  ## walked body (the entry's, each routine's, each lambda's and its aliases')
+  ## only stores through it, loads through it, compares it or assigns it
+  ## (`globalStoresIn`): its shape (`globalPtrKey`) holds every store through
+  ## it. A cell copied into it then holds its own values or one of those,
+  ## flow-insensitively: a store made while it addresses another cell, or
+  ## before or after the cell's lifetime, widens the join and nothing else
+  ## (sound for each cell it is given, so a second cell needs no decline).
+  var cands: seq[string]
+  for g in globals:
+    if g.isVar and g.readClosed and g.hiddenRoute.len == 0 and g.ty != nil and
+       g.ty.kind == itPtr:
+      cands.add g.name
+  if cands.len == 0: return
+  var sts = newSeq[PtrStores](cands.len)
+  var ok = newSeq[bool](cands.len)
+  for j in 0 ..< cands.len:
+    sts[j] = PtrStores(known: true)
+    ok[j] = true
+  var bodies: seq[tuple[body: IRStmt; ps: seq[IRParam]; caps: seq[string]]]
+  bodies.add (body: body, ps: params, caps: newSeq[string]())
+  for key, sig in procs:
+    bodies.add (body: sig.body, ps: sig.params, caps: sig.captures)
+  var i = 0
+  while i < bodies.len:
+    var cur = bodies[i]   # a copy: `bodies` grows below (S8ab)
+    inc i
+    var names: HashSet[string]
+    for p in cur.ps: names.incl p.name
+    for c in cur.caps: names.incl c
+    let du = buildDefUse(cur.body, names, shapes)
+    for lam in du.lambdas:
+      for lb in @[lam.lambdaBody] & lam.lambdaAliasBodies:
+        bodies.add (body: lb, ps: lam.lambdaParams, caps: lam.lambdaCaptures)
+    let ranges = formalWindows(cur.ps, du)
+    for j in 0 ..< cands.len:
+      if ok[j] and not globalStoresIn(du, cands[j], names, ranges, sts[j]):
+        ok[j] = false
+  for j in 0 ..< cands.len:
+    if ok[j]:
+      shapes[globalPtrKey(cands[j])] =
+        CallShape(captures: @[cands[j]], capStores: @[sts[j]])
 
 proc summarizePtrFormals*(shapes: var Table[string, CallShape];
                           procs: Table[string, ProcSig]) =

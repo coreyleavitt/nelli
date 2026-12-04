@@ -11448,6 +11448,9 @@ proc runSymexImpl(prog: SymexProgram,
       var shape = CallShape(captures: sig.captures)
       for fp in sig.params: shape.varFormals.add fp.isVar
       banPol.callShapes[key] = shape
+    # RFC-0016 HRV-24g: every store through a read-closed pointer global.
+    summarizePtrGlobals(banPol.callShapes, prog.procs, prog.body, prog.params,
+                        prog.globals)
     # RFC-0016 HRV-24d: and what it stores through a pointer formal.
     summarizePtrFormals(banPol.callShapes, prog.procs)
   if wrapScan:

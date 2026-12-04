@@ -465,6 +465,27 @@ proc globalVarTy(name: string): IRType =
     result = classifyType(sym).ty
   globalTyCache[name] = result
 
+var nativeRoutineSyms {.compileTime.}: Table[string, NimNode]
+  ## RFC-0016 HRV-07i (5): a routine marker (`nativeRoutineMarker`) to the
+  ## routine symbol the emitted code takes the address of.
+
+proc nativeAddrOf(marker: string): NimNode =
+  ## The emitted `cast[pointer](<routine>)` of `marker`, nil when unknown.
+  if marker notin nativeRoutineSyms: return nil
+  newTree(nnkCast, ident"pointer", nativeRoutineSyms[marker])
+
+proc emitFrameKey(key: string): NimNode =
+  ## RFC-0016 HRV-07i (5). A lambda's frame key as the emitted code builds
+  ## it: a `\x1e` marker becomes the routine's code offset in the running
+  ## binary (`nativeRoutineKey`); a marker the table does not hold leaves the
+  ## stack trace part alone (fail closed: no native evidence).
+  let i = key.find('\x1e')
+  if i < 0: return newLit(key)
+  let stackKey = key[0 ..< i]
+  let a = nativeAddrOf(key[i + 1 .. ^1])
+  if a == nil: return newLit(stackKey)
+  newCall(bindSym"nativeRoutineKey", newLit(stackKey), a)
+
 proc emitExpr*(e: IRExpr): NimNode =
   case e.kind
   of iekIntLit:
@@ -498,7 +519,15 @@ proc emitExpr*(e: IRExpr): NimNode =
             newCall(bindSym"admitFloatCall", newLit(e.mathOp), newLit(e.mathArgs.len)),
             newLit(e.mathOp), prefix(argLit, "@"))   # ADM-IR: the row, re-asked
   of iekBoolLit:
-    newCall(bindSym"mkBoolLit", newLit(e.bval))
+    # RFC-0016 HRV-07i (5): two routines' addresses, compared natively
+    let j = e.bvNative.find('\x1f')
+    let (a, b) = if j < 0: (NimNode(nil), NimNode(nil))
+                 else: (nativeAddrOf(e.bvNative[0 ..< j]),
+                        nativeAddrOf(e.bvNative[j + 1 .. ^1]))
+    if a != nil and b != nil:
+      newCall(bindSym"mkBoolLit", infix(a, "==", b))
+    else:
+      newCall(bindSym"mkBoolLit", newLit(e.bval))
   of iekVar:
     let gty = if e.vGlobalTy != nil: e.vGlobalTy else: globalVarTy(e.vname)
     if gty != nil:   # RFC-0005 S8bw
@@ -667,7 +696,7 @@ proc emitExpr*(e: IRExpr): NimNode =
     # RFC-0016 HRV-07h: the routine's frame key
     let keyed = if e.lambdaFrameKey.len > 0:
                   newCall(bindSym"withLambdaFrameKey", lam,
-                          newLit(e.lambdaFrameKey))
+                          emitFrameKey(e.lambdaFrameKey))
                 else: lam
     newCall(bindSym"withLambdaEffects", keyed,
             newCall(bindSym"@", pairsLit), newCall(bindSym"@", bodiesLit),
@@ -5235,6 +5264,27 @@ proc isNestedRoutine(sym: NimNode): bool =
     return false
   namesRoutineDef(sym) and namesRoutineDef(owner(sym))
 
+proc nativeRoutineMarker(sym: NimNode): string =
+  ## RFC-0016 HRV-07i (5). The frame key's native part at macro time for the
+  ## routine `sym` (`\x1e` and a marker the emit resolves through
+  ## `nativeRoutineSyms`), "" where the emitted code cannot take its address
+  ## as the program's (`check_options.nativeKeyEligible`; a nested routine).
+  if sym == nil or sym.kind != nnkSym or isNestedRoutine(sym): return ""
+  let impl = resolveRoutineImpl(sym)
+  if impl == nil or not nativeKeyEligible(impl): return ""
+  let m = sym.strVal & "#" & impl.lineInfo
+  nativeRoutineSyms[m] = sym
+  "\x1e" & m
+
+proc frameStackPart(key: string): string =
+  ## RFC-0016 HRV-07i (5). A macro-time frame key without its marker.
+  let i = key.find('\x1e')
+  if i < 0: key else: key[0 ..< i]
+
+proc frameMarkerPart(key: string): string =
+  let i = key.find('\x1e')
+  if i < 0: "" else: key[i + 1 .. ^1]
+
 proc procLetTarget(callee: NimNode): NimNode =
   ## RFC-0005 S8cn. The top-level routine a `let` proc value can only name
   ## (`let f = rab`, `let g = f`), nil otherwise. A `let` is written once,
@@ -5762,6 +5812,13 @@ proc parseProcAsValue(procSym, implIn: NimNode, ctx: ParseCtx): IRExpr =
   if nested: reserveScopedNames(nestedCaptureNames(procSym, impl))
   result = parseRoutineToLambda(impl, ctx, site, forceNoCaptures = not nested)
   leaveNameScope(savedNames)
+  # RFC-0016 HRV-07i (5): a module-level, non-generic routine's address in
+  # the running binary joins its frame key (`nativeRoutineKey`).
+  if result != nil and result.kind == iekLambda and not nested and
+     instKey.len == 0:
+    let m = nativeRoutineMarker(procSym)
+    if m.len > 0:
+      result = withLambdaFrameKey(result, result.lambdaFrameKey & m)
 
 # ---- Binop / unop helpers ----------------------------------------------------
 
@@ -19221,7 +19278,9 @@ proc procSeqFrameKey(r: NimNode): string =
     if cur.kind == nnkLambda: return routineFrameKey(cur)
     if cur.kind != nnkSym: return ""
     let impl = resolveRoutineImpl(cur)
-    if impl != nil: return routineFrameKey(impl)
+    if impl != nil:
+      # RFC-0016 HRV-07i (5): with its native marker where it has one
+      return routineFrameKey(impl) & nativeRoutineMarker(cur)
     if symKind(cur) != nskLet: return ""
     let d = cur.getImpl
     if d.kind != nnkIdentDefs or d.len != 3: return ""
@@ -19274,13 +19333,24 @@ proc procSeqEqIR(n, sq: NimNode; preamble: var seq[IRStmt];
   for a in cands[0]:
     for b in cands[1]:
       if a.r != nil and a.r == b.r: continue
-      if routineIdentityExact(procSeqFrameKey(a.r), procSeqFrameKey(b.r)):
+      let ka = procSeqFrameKey(a.r)
+      let kb = procSeqFrameKey(b.r)
+      if routineIdentityExact(frameStackPart(ka), frameStackPart(kb)):
         continue
-      let c =
+      # RFC-0016 HRV-07i (5): two routines the emitted code can name decline
+      # only where the running binary holds them at one address (the pair's
+      # native comparison, `bvNative`; `true` wherever it is not emitted).
+      let ma = frameMarkerPart(ka)
+      let mb = frameMarkerPart(kb)
+      var c =
         if a.cond == nil and b.cond == nil: nil
         elif a.cond == nil: b.cond
         elif b.cond == nil: a.cond
         else: mkBinop(bAnd, a.cond, b.cond)
+      if ma.len > 0 and mb.len > 0 and ma != mb:
+        var same = mkBoolLit(true)
+        same.bvNative = ma & "\x1f" & mb
+        c = if c == nil: same else: mkBinop(bAnd, c, same)
       if c == nil: always = true
       else: bad = if bad == nil: c else: mkBinop(bOr, bad, c)
   if always or bad != nil:

@@ -2190,6 +2190,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv07g_routines",
             "tsymex_0016_hrv07h_routines",
             "tsymex_0016_hrv07i_routines",
+            "tsymex_0016_hrv07k_nostack",
             "tsymex_0016_hrv11_witness",
             "tsymex_0016_hrv24_interval",
             "tsymex_0016_hrv24b_interval",

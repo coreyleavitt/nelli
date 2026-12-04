@@ -1913,7 +1913,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-36n (727->728, renumbered from 755 at landing): `sort`/`sorted`/`isSorted` of a tuple of `int`/`bool`/`string`/float fields by `cmp` is the rank model (lexicographic over the fields' `cmp`; a float field splits on "no NaN"); a tuple's own `<`/`<=` is the lexicographic field comparison; a string field's order step is `str.<=` both ways (`orderChain`); a variable `decimalSep` is the float text's point piece (`fmtPointPiece`). Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 HRV-07i (728->729, renumbered from 759 at landing): a `let` copy of a seq of routines unwritten while it is read is the source's id seq; `==(a, b)` of two proc values lowers as the infix `==`. Key bytes change for a program with a call-form proc value `==`.
     ## RFC-0016 HRV-07i (729->730, renumbered from 760 at landing): a call through the loop variable of a `for` over a seq of routines after an element store reads the slot again; a seq of routines passed to a routine specialises the callee to the routine set (`#procseq:` key part). Key bytes change for such a loop and call.
-    check symexWalkerVersion == "730"
+    ## RFC-0016 HRV-07i (730->763, placeholder): a module-level routine taken as a value carries its code offset in the running binary in its frame key (`nativeRoutineKey`); `==` of two such routines is exact unequal where the offsets differ, with stack traces off too. Verdicts change; key bytes change for every module-level routine value.
+    check symexWalkerVersion == "763"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

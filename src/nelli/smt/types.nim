@@ -1014,6 +1014,11 @@ type
       mathArgs*: seq[IRExpr]    ## Phase 15 F6: the call arguments (1 or 2)
     of iekBoolLit:
       bval*: bool
+      bvNative*: string  ## RFC-0016 HRV-07i (5): macro time only. Two
+                         ## routine markers (`nativeRoutineMarker`, joined by
+                         ## `\x1f`) whose native addresses the emit compares
+                         ## in place of `bval` (`true`, the conservative
+                         ## reading, wherever a pass rebuilds the literal).
     of iekVar:
       vname*: string
       vGlobalTy*: IRType  ## RFC-0005 S8bw: a module-level global's declared
@@ -1278,6 +1283,11 @@ type
                                      ## "" where its code may not carry one:
                                      ## `==` against another routine is then
                                      ## declined (`routineIdentityExact`).
+                                     ## HRV-07i (5): then `\x1f` and its
+                                     ## code offset in the binary
+                                     ## (`nativeRoutineKey`) for a routine
+                                     ## the emitted code can name; at macro
+                                     ## time a `\x1e` marker stands there.
     of iekClosureCall:               ## A-normalised like isCall (D6)
       ccCallee*:  string             ## name of the proc-valued variable
       ccArgs*:    seq[IRExpr]
@@ -3058,6 +3068,22 @@ proc mkClosureCall*(callee: string, args: seq[IRExpr];
          ccVarTys: varTys, ccAlias: alias, ccAddrArgs: addrArgs,
          ccTouch: touch, ccVarLocs: locs, ccVarPtrSafe: varPtrSafe,
          ccRetTy: retTy)
+
+proc nativeKeyAnchor() {.noinline, nimcall.} = discard
+  ## RFC-0016 HRV-07i (5): a fixed routine of this binary, the origin a
+  ## routine's code offset is read from.
+
+proc nativeRoutineKey*(stackKey: string; p: pointer): string =
+  ## RFC-0016 HRV-07i (5). A routine's frame key with its native part: the
+  ## stack trace key `stackKey` (may be ""), `\x1f`, and `code@` the offset
+  ## of the routine's code `p` from `nativeKeyAnchor` in the running binary.
+  ## The program under test is linked into the binary the walk runs in, so
+  ## two routines have one offset exactly where the linker gave them one
+  ## address (MSVC's `/OPT:ICF`, gold's and lld's `--icf=all`), which is what
+  ## `==` compares natively; the offset, unlike the address, is the same
+  ## from run to run of one binary (a position-independent load moves both).
+  stackKey & "\x1fcode@" &
+    $(cast[int](p) -% cast[int](cast[pointer](nativeKeyAnchor)))
 
 proc withLambdaFrameKey*(e: IRExpr; key: string): IRExpr =
   ## RFC-0016 HRV-07h. `e` (an `iekLambda`) with its frame key set.

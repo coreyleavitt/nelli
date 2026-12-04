@@ -487,8 +487,19 @@ func routineIdentityExact*(a, b: string): bool =
   ## is "" where one may not) and the two prologues name different routines
   ## or files, so their code differs and no linker folds them. A routine
   ## compared with itself, or anything compared with `nil`, never asks.
-  ## Otherwise the comparison declines (`routineIdentityDecline`).
-  a.len > 0 and b.len > 0 and a != b
+  ## RFC-0016 HRV-07i (5): or both carry their code offset in the running
+  ## binary (`types.nativeRoutineKey`, after `\x1f`) and the offsets differ:
+  ## the addresses `==` compares natively differ, whatever the stack trace
+  ## setting. Two offsets that agree (routines the linker folded) do not
+  ## answer. Otherwise the comparison declines (`routineIdentityDecline`).
+  let ia = a.find('\x1f')
+  let ib = b.find('\x1f')
+  let sa = if ia < 0: a else: a[0 ..< ia]
+  let sb = if ib < 0: b else: b[0 ..< ib]
+  let na = if ia < 0: "" else: a[ia + 1 .. ^1]
+  let nb = if ib < 0: "" else: b[ib + 1 .. ^1]
+  (sa.len > 0 and sb.len > 0 and sa != sb) or
+    (na.len > 0 and nb.len > 0 and na != nb)
 
 func routineIdentityDecline*(): tuple[kind: SymexErrorKind, why: string] =
   ## RFC-0016 HRV-07h. The decline of a `==` `routineIdentityExact` does not

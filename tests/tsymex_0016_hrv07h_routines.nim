@@ -174,6 +174,13 @@ proc i3(i: int) =
   ## a routine with its own `{.stackTrace: off.}`
   var fs = @[fa, tb]
   if i == 1 and fs[i] == fa: symexTarget("hit")
+proc i2s(i: int) =
+  ## HRV-07i (5): the sat twin of `i2` (their addresses decide)
+  var fs = @[ta, tc]
+  if i == 1 and fs[i] != ta: symexTarget("hit")
+proc i3s(i: int) =
+  var fs = @[fa, tb]
+  if i == 1 and fs[i] != fa: symexTarget("hit")
 proc i4(i: int) =
   ## a routine compared with itself: exact under any flags
   var fs = @[ta]
@@ -204,6 +211,15 @@ proc q3(i: int) =
   var p: Fn = fa
   var q: Fn = tb
   if i > 0 and p == q: symexTarget("hit")
+proc q2s(i: int) =
+  ## HRV-07i (5): the sat twin of `q2`
+  var p: Fn = ta
+  var q: Fn = tc
+  if i > 0 and p != q: symexTarget("hit")
+proc q3s(i: int) =
+  var p: Fn = fa
+  var q: Fn = tb
+  if i > 0 and p != q: symexTarget("hit")
 proc q4(i: int) =
   var p: Fn = ta
   var q: Fn = ta
@@ -311,26 +327,34 @@ suite "HRV-07h: a var seq of routines copied, compared, written while iterated":
     checkpoint show(r.errors)
     check r.status == sxSat
 
+const idKey = cellKey(axDefinedness, "identity/routine")
+template byAddress(a, b: Fn; fs, fd: untyped) =
+  ## HRV-07i (5): module-level routines compare by their addresses in the
+  ## binary the walk runs in; a pair the linker folded declines by name.
+  if cast[pointer](a) != cast[pointer](b):
+    sat(fs); unsat(fd)
+  else:
+    pinDecline(fd, idKey, feUnsupportedOp, needle = "defined:identity/routine")
+
 suite "HRV-07h: routine identity (identity/routine)":
-  const idKey = cellKey(axDefinedness, "identity/routine")
   test "two routines whose prologues name them: exact":
     sat(i1); unsat(i1d)
   test "a routine compared with itself: exact under any flags":
     sat(i4); unsat(i4d)
-  test "a pair under a push stackTrace: off region declines by name":
-    pinDecline(i2, idKey, feUnsupportedOp, needle = "defined:identity/routine")
-  test "a routine with its own stackTrace: off declines by name":
-    pinDecline(i3, idKey, feUnsupportedOp, needle = "defined:identity/routine")
+  test "a pair under a push stackTrace: off region: the binary's addresses (HRV-07i; was identity/routine)":
+    byAddress(ta, tc, i2s, i2)
+  test "a routine with its own stackTrace: off: the binary's addresses (HRV-07i; was identity/routine)":
+    byAddress(fa, tb, i3s, i3)
   test "only the paths that compare the pair decline":
     sat(i5)
   test "a plain proc value ==: exact under default flags":
     sat(q1); unsat(q1d)
   test "a plain proc value ==: itself, exact under any flags":
     sat(q4); unsat(q4d)
-  test "a plain proc value ==: a push stackTrace: off region declines":
-    pinDecline(q2, idKey, feUnsupportedOp, needle = "defined:identity/routine")
-  test "a plain proc value ==: its own stackTrace: off declines":
-    pinDecline(q3, idKey, feUnsupportedOp, needle = "defined:identity/routine")
+  test "a plain proc value ==: a push stackTrace: off region (HRV-07i; was identity/routine)":
+    byAddress(ta, tc, q2s, q2)
+  test "a plain proc value ==: its own stackTrace: off (HRV-07i; was identity/routine)":
+    byAddress(fa, tb, q3s, q3)
 
 suite "HRV-07h: moved by HRV-07i":
   test "a call through the loop variable after a store (was seNestedSeqUnsupported)":

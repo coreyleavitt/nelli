@@ -3176,6 +3176,39 @@ proc routineFrameKey*(impl: NimNode): string =
     result = nm & "@" & file.extractFilename
     frameKeyMemo[memo] = result
 
+const nkUnaddressable = ["inline", "closure", "compiletime", "borrow"]
+  ## RFC-0016 HRV-07i (5): a routine whose address the emitted code cannot
+  ## take as the program's (`inline`: a copy per C file), or that has none.
+
+proc nativeKeyEligible*(impl: NimNode): bool =
+  ## RFC-0016 HRV-07i (5). Whether the routine `impl` (a typed definition)
+  ## is one whose address the code the entry macro emits can take as the
+  ## program does (`types.nativeRoutineKey`): a module-level, non-generic
+  ## routine of the program's main module with a Nim body, no foreign
+  ## pragma (its code is not the body as written) and no pragma that leaves
+  ## it without one address. Not the stack trace setting: the address is the
+  ## build's own, whatever its prologue. The caller has ruled out a nested
+  ## routine (`isNestedRoutine`), which has no name at the emit's site.
+  if impl == nil or impl.kind notin {nnkProcDef, nnkFuncDef} or
+     impl.len < 7 or impl[0].kind != nnkSym or impl[2].kind != nnkEmpty or
+     impl[6].kind == nnkEmpty or foreignPragma(impl[4]):
+    return false
+  for it in impl[4]:
+    let k = if it.kind in {nnkExprColonExpr, nnkCall} and it.len > 0: it[0]
+            else: it
+    if stWord(k) in nkUnaddressable: return false
+  let li = impl.lineInfoObj
+  let fileRaw = anchored(li.filename)
+  let file = normalPath(if fileRaw.len > 0: fileRaw else: li.filename)
+  if file.len == 0 or isOwnRuntime(file) or isStdlibFile(file): return false
+  let rootAt = anchored(moduleFileOf(impl[0], li.filename))
+  let root = normalPath(if rootAt.len > 0: rootAt
+                        else: moduleFileOf(impl[0], li.filename))
+  let mainAt = anchored(querySetting(projectFull))
+  let main = normalPath(if mainAt.len > 0: mainAt
+                        else: querySetting(projectFull))
+  root == main
+
 when compilerCheckOptions:
   proc compilerPosition(impl: NimNode; file, root, rootRaw: string): ScanPosition =
     ## RFC-0016 W4: the compiler recorded the routine's options on its symbol,

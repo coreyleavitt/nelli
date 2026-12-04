@@ -235,8 +235,10 @@ suite "HRV-07f: a var seq of routines resized or built empty":
   test "a nil slot the path does not call":
     sat(n6); unsat(n6d)
 
-  test "a call through a nil slot declines on its path":
-    pinDecline(nNil, declKey, feUnsupportedOp, needle = "nil proc value")
+  test "a call through a nil slot is the nil-dereference crash (HRV-07g)":
+    # RFC-0016 HRV-07g: natively a SIGSEGV; it declined feUnsupportedOp
+    check pinFind(nNil, tNilAccess()).status == sxRaised
+    check pinFind(nNil, tLabel("hit")).status == sxRaised
 
 suite "HRV-07f: past the routine bounds":
   test "33 distinct routines decline by the budget name":

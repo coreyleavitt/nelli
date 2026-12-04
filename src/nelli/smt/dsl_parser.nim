@@ -1172,7 +1172,9 @@ proc emitStmt*(s: IRStmt): NimNode =
   of isTargetLabel:
     newCall(bindSym"mkTargetLabel", newLit(s.tname))
   of isRaise:
-    if s.raiseIsReraise:
+    if s.raiseCrash:
+      newCall(bindSym"mkCrash", newLit(s.raiseTypeId))   # RFC-0016 HRV-07g
+    elif s.raiseIsReraise:
       newCall(bindSym"mkReraise")
     elif s.raiseSlot.len > 0:
       newCall(bindSym"mkRaiseBound", newLit(s.raiseSlot))
@@ -17858,8 +17860,10 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
   ## seq holds is one of the set's.
   ## RFC-0016 HRV-07f: ids are 1 .. `rs.len`. A seq that can hold a nil
   ## (`nilable`: grown by `setLen`, built by `newSeq`) has an arm per routine
-  ## and the rest is the nil proc value, which natively ends the process: a
-  ## decline on that path only, whose marker ends it.
+  ## and the rest is the nil proc value, which natively ends the process.
+  ## RFC-0016 HRV-07g: that path is the nil-dereference crash (`mkCrash`):
+  ## natively a SIGSEGV (rc 139 on c and cpp, under every check flag), as a
+  ## nil dereference is, which no `except` or `finally` sees. It declined.
   let sq = procSeqBase(n[0][0])
   let nilable = procSeqInfo(sq).nilable
   let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
@@ -17881,11 +17885,7 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
     branches.add mkBranch(mkBinop(bEq, mkVar(idv), mkIntLit(int64(k + 1))),
                           body)
   if nilable:
-    preamble.add mkIf(branches, ctx.declineAtSite(feUnsupportedOp,
-      siteMsg(n, "the call `" & n.repr & "` may read a slot of `" &
-              sq.strVal & "` that `setLen` or `newSeq` left a nil proc " &
-              "value, which natively ends the process (feUnsupportedOp)"),
-      "a call through a nil proc value of a seq of routines", halt = true))
+    preamble.add mkIf(branches, mkCrash("NilAccessDefect"))
   else:
     let last = branches[^1].body
     branches.setLen branches.len - 1

@@ -221,7 +221,8 @@ const explicitRows: seq[StdlibRow] = @[
     "concrete, so the loops close; a symbolic length meets the loop unwind " &
     "bound (`algorithm.sort/symbolicLength`), except over a scalar by " &
     "`cmp`, modelled at any length (W-36i, `lowerHofOrder`), over an " &
-    "`int` by a `mod`/`div` key (W-36j) and over a `string` (W-36k)", ovf),
+    "`int` by a `mod`/`div` key (W-36j) and over a `string` (W-36k; a " &
+    "`cmp` lambda too, W-36l)", ovf),
   # RFC-0016 W-36f: `isSorted` had no row (`feUnadmitted`).
   walked("algorithm.isSorted",
     "algorithm.nim:507: `result = true`, then `cmp(a[i], a[i+1]) * order > " &

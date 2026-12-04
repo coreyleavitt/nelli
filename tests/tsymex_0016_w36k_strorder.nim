@@ -9,9 +9,9 @@
 ## model's skolem `k` (vacuous: `k` is read only where `isSorted` is false)
 ## ran the capped step out; both removed, the witness decides.
 ## (2) What stays declined, by name (W-36l): `formatFloat` with a
-## `decimalSep` that is not a literal, a `cmp(y, x)` lambda over strings
-## (walked, not yet admitted), and `sorted` of a float at a symbolic length
-## (a NaN's place is the merge's).
+## `decimalSep` that is not a literal and `sorted` of a float at a symbolic
+## length (a NaN's place is the merge's). A `cmp(y, x)` lambda over strings,
+## walked here, is exact since W-36l.
 ## Every verdict is pinned natively (`pinFind`) with a twin of the other
 ## polarity.
 import std/[unittest, strutils, algorithm]
@@ -100,11 +100,16 @@ suite "W-36k (1): a seq of strings by cmp":
 proc d2(x: float; c: char) =
   if x == 0.5 and formatFloat(x, ffDecimal, 2, c) == "0x50":
     symexTarget("hit")
-# a string comparator lambda is not admitted (W-36l): walked
+# a string comparator lambda: W-36l admits it (its `cmp` is the `memcmp`
+# overload, read for its sign alone), exact (`tsymex_0016_w36l_sortrest`)
 proc sl1(s: seq[string]) =
   var t = s
   t.sort(proc (x, y: string): int = cmp(y, x))
   if t.len >= 2 and t[0] < t[t.len - 1]: symexTarget("hit")
+proc sl1s(s: seq[string]) =
+  var t = s
+  t.sort(proc (x, y: string): int = cmp(y, x))
+  if t.len >= 2 and t[0] > t[t.len - 1]: symexTarget("hit")
 proc fs4(s: seq[float]) =
   let t = sorted(s)
   if t.len > 1 and t[0] > t[1]: symexTarget("hit")
@@ -113,9 +118,9 @@ suite "W-36k (2): declined by name (W-36l)":
   test "a decimalSep that is not a literal":
     let c = cellKey(axStdlibBody, "strutils.formatFloat/window")
     pinDecline(d2, c, feUnsupportedOp, needle = "decimalSep")
-  test "a string comparator lambda at a symbolic length":
-    let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(sl1, c, beBudgetExhausted, needle = "maxLoopUnwind")
+  test "a string comparator lambda at a symbolic length (W-36l: exact)":
+    check pinFind(sl1, tLabel("hit")).status == sxUnsat
+    check pinFind(sl1s, tLabel("hit")).status == sxSat
   test "sorted of a float at a symbolic length":
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
     pinDecline(fs4, c, beBudgetExhausted, needle = "maxLoopUnwind")

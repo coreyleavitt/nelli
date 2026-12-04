@@ -107,7 +107,8 @@ proc hdReraise(n: int) =
 
 # ---- (2) a copy read only through its fields: exact -------------------------
 # The reads come before the rewrite: a field read of the local once two
-# exception types reach it is a walker sort fault (HRV-21e, `hdMsgAfter`).
+# exception types reach it was a walker sort fault (exact since HRV-21e,
+# `hdMsgAfter`).
 proc hdCopyRead(n: int) =
   var e = newException(ValueError, "x")
   let f = e
@@ -197,13 +198,14 @@ suite "RFC-0016 HRV-21d: a copy read through its fields stays exact":
   test "a var argument the callee copies (refuted)":
     check pinFind(hdVarCopied, tRaisedExn("IOError")).status == sxUnsat
 
-suite "RFC-0016 HRV-21d: still declined (HRV-21e)":
-  test "a field read once two exception types reach the local":
-    # Natively n == 2 raises HCErr. The two ref sorts meet at the read: a
-    # walker fault, so the verdict is unknown (fail closed), never trusted.
-    let r = symexFind(hdMsgAfter, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(weInternalWalkerFault)
+suite "RFC-0016 HRV-21d: a field read once two exception types reach the local":
+  # Natively n == 2 raises HCErr. Was a walker fault (the two ref sorts met
+  # at the read, `sxUnknown`); exact since HRV-21e (one exception sort).
+  test "the rewritten type (sat)":
+    check pinFind(hdMsgAfter, tRaisedExn("HCErr")).status == sxRaised
+
+  test "the declared type (refuted)":
+    check pinFind(hdMsgAfter, tRaisedExn("ValueError")).status == sxUnsat
 
 suite "RFC-0016 HRV-21d: the walker version":
   test "a version floor":

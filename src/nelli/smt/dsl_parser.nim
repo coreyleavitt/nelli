@@ -38347,6 +38347,12 @@ proc routeTypedName(n: NimNode): bool =
 proc routeScan(n: NimNode; acc: var RouteBody) =
   ## One routine's text: the type of every value it names or builds, and every
   ## routine it names.
+  # RFC-0016 HRV-21e: not into a nested entry's expansion (`symexFind` in the
+  # routine searched). It names the whole engine, and walking it ran the
+  # compile-time VM out of iterations (a compiler SIGSEGV under `nim c`).
+  # Nothing it runs reaches a walked state: the parse ends every path at it
+  # (`isEntryExpansion`, `feUnsupportedOp`, halt).
+  if isEntryExpansion(n): return
   case n.kind
   of nnkIdentDefs:
     # RFC-0016 INT-71. The type slot is a type expression the compiler

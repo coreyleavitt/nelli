@@ -2248,6 +2248,8 @@ task test, "Run the test suite":
             "tsymex_0016_hrv21c_engine",
             # RFC-0016 HRV-21d: an exception object written whole declines by name (a header copy natively); a var argument its callee copies is exact.
             "tsymex_0016_hrv21d_engine",
+            # RFC-0016 HRV-21e: a search inside the searched routine compiles; the exception record is read (one sort, the message, no free string).
+            "tsymex_0016_hrv21e_engine",
             # RFC-0016 HRV-64: augmented assignment through a ref, ptr or element; {.bycopy.} on a type is read; the by-value shapes pinned.
             "tsymex_0016_hrv64_byvalue",
             "tsymex_0016_hrv64b_byvalue",

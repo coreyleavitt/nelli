@@ -604,6 +604,35 @@ proc nominalId*(n: NimNode): string =
     s
   else: n.repr
 
+proc exnRootResolvedBody*(sym, obj: NimNode): NimNode =
+  ## RFC-0016 HRV-21e. `system.Exception`'s field list holds a `when`
+  ## (`when defined(js): trace: string else: trace: seq[StackTraceEntry]`),
+  ## which ended its inheritance chain (`inheritInfo`) and made it an
+  ## uninterpreted record (`classifyObjectRecordFields`, S8bo). Its body is
+  ## read instead from the type as the compiler built it (`getTypeImpl`), in
+  ## which only the branch this build takes is left: every exception type
+  ## then holds `parent`, `name`, `msg`, `trace` and `up` and shares one
+  ## `Ref_` sort. Before, each exception type keyed its own sort (a
+  ## `ref ValueError` local holding a `ref HCErr` was an ill-sorted term,
+  ## `weInternalWalkerFault`), and `msg` was in no type's fields, so a read
+  ## of it was a free string (a false `sxSat`). Any other object keeps its
+  ## declared body (`obj`), `when` included. Nil-safe: `obj` unchanged when
+  ## the resolved body is not a plain object record.
+  result = obj
+  ## `StackTraceEntry` (the element of `trace`, whose `frameMsg`,
+  ## `procnameStr` and `filenameStr` sit under `when NimStackTraceMsgs`) is
+  ## read the same way, so a new exception's `trace` has its zero (empty).
+  if sym.kind != nnkSym or sym.strVal notin ["Exception", "StackTraceEntry"] or
+     not isStdlibDecl(sym):
+    return
+  if obj.kind != nnkObjectTy or obj.len < 3 or obj[2].kind != nnkRecList:
+    return
+  let t = sym.getTypeImpl
+  if t.kind != nnkObjectTy or t.len < 3 or t[2].kind != nnkRecList: return
+  for d in t[2]:
+    if d.kind != nnkIdentDefs: return
+  result = t
+
 proc inheritObjectBody(sym: NimNode): tuple[nomSym, obj: NimNode] =
   ## RFC-0005 S8bh (item 3). The `nnkObjectTy` body a type symbol names and
   ## the symbol `classifyType` keys its nominal id on: the symbol itself for
@@ -615,7 +644,7 @@ proc inheritObjectBody(sym: NimNode): tuple[nomSym, obj: NimNode] =
   if impl.kind != nnkTypeDef or impl.len < 3: return (nil, nil)
   if impl[1].kind == nnkGenericParams: return (nil, nil)
   let u = impl[2]
-  if u.kind == nnkObjectTy: return (sym, u)
+  if u.kind == nnkObjectTy: return (sym, exnRootResolvedBody(sym, u))
   if u.kind in {nnkRefTy, nnkPtrTy} and u.len == 1:
     if u[0].kind == nnkObjectTy: return (sym, u[0])
     if u[0].kind == nnkSym: return inheritObjectBody(u[0])
@@ -2433,7 +2462,7 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
             return objCls
     if impl.kind == nnkTypeDef and impl.len >= 3 and
        underObj != nil and underObj.kind == nnkObjectTy:
-      let recList = underObj[2]
+      let recList = exnRootResolvedBody(resolved, underObj)[2]  # RFC-0016 HRV-21e
       # RFC-0005 S8ar: a type met again while its own fields are classified.
       # A ref/ptr type is a heap reference to itself (the R9 placeholder,
       # sharing its `Ref_` sort through `nominalId`). A VALUE object can only

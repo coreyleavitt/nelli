@@ -34,7 +34,7 @@ proc rcAddrRead(n: int) =
   var e = newException(ValueError, "x")
   let p = addr e
   # The read comes before the rewrite: a field read of the local once two
-  # exception types reach it is a walker sort fault today (HRV-21d).
+  # exception types reach it was a walker sort fault (exact since HRV-21e).
   if p[].msg.len > 5: return
   if n == 2: e = newException(HCErr, "y")
   if n >= 1: raise e
@@ -180,13 +180,13 @@ suite "RFC-0016 HRV-21c: raise of a rewritten var local":
     check r.status == sxUnknown
     check r.errors.named(feUnsupportedOp)
 
-  test "a var argument the callee copies, after the rewrite: unknown":
-    # HRV-21d admits the copy (exact: `tsymex_0016_hrv21d_engine`
-    # `hdVarCopied`); here the callee reads `msg` once two exception types
-    # reach the local, a walker sort fault (HRV-21e), so never trusted.
-    let r = symexFind(rcVarCopied, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(weInternalWalkerFault)
+  test "a var argument the callee copies, after the rewrite (sat)":
+    # HRV-21d admits the copy; the callee reads `msg` once two exception
+    # types reach the local, a walker sort fault until HRV-21e.
+    check pinFind(rcVarCopied, tRaisedExn("HCErr")).status == sxRaised
+
+  test "a var argument the callee copies, after the rewrite (refuted)":
+    check pinFind(rcVarCopied, tRaisedExn("IOError")).status == sxUnsat
 
   test "a var argument only read (sat)":
     check pinFind(rcVarRead, tRaisedExn("HCErr")).status == sxRaised

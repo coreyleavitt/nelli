@@ -4336,14 +4336,27 @@ pins = ["tsymex_0016_hrv21d_engine", "tsymex_0016_hrv21c_engine"]
 id = "HRV-21e"
 table = "5.9"
 title = "the remainder of HRV-21d: `raise e` of a local written by a callee, a closure or through an address passed on; a field read once two exception types reach a local; a whole-object write of an exception object modelled rather than declined; a native replay of a routine holding a `symexFind`"
-state = "open"
-note = "open. (1) Declined `eeUnknownExnType` (c and cpp, pinned in `tsymex_0016_hrv21c_engine`): a `var` argument the callee writes (`rcVarWrite`), an address passed to a routine (`rcAddrPassed`), a write in a nested routine (`rcClosure`); native raises the written type. A model needs the tag passed by reference into the callee or the type held in the heap cell (ADR-0022). (2) Declined `feUnsupportedOp` at the statement (HRV-21d `exnHeaderWriteDecline`): a whole-object write of an exception object through any alias, and a cast of a reference to one into another kind of address (`rcCastRead`); exact only with the dynamic type held in the heap cell. (3) A field read of a rewritten local once two exception types reach it (`hdMsgAfter`, `rcVarCopied`): `weInternalWalkerFault`, a Z3 sort mismatch of the two ref sorts at the merge (measured c), so `sxUnknown`, never trusted. (4) A test whose searched routine calls `symexFind`: past the VM budget the compile crashes the compiler (SIGSEGV, local c, HRV-21c); not localised (next: a debug compiler, or bisect the HRV-21c scanner stops). (5) Under re-exec a nested replay declines by name and Windows nested Job Objects stay unverified (HRV-21b note)"
+state = "closed"
+note = "closed at walker 715 (renumbered from 739; base b96a2675). (a) The compiler crash: a search of a routine holding a `symexFind` ran the global-route scan (`routeScan`, `symexGlobalRoutes`) through the nested expansion, i.e. the whole engine: `nim check` reports the VM iteration limit (stack trace `symexGlobalRoutes` > `routeWalk` > `routeType`), `nim c` died with a SIGSEGV (unlimited stack too). `routeScan` now stops at the expansion (`isEntryExpansion`), as the parse does: what the routine reaches before it is `pinFind` exact (replayed natively), what follows declines by name (`feUnsupportedOp`). (b) The sort fault, and a FALSE `sxSat` found under it: `system.Exception`'s field list holds a `when`, so its record was uninterpreted and every exception type's inheritance chain ended: each exception type keyed its own `Ref_` sort (a `ref ValueError` local holding a `ref HCErr`, then read: `weInternalWalkerFault`), and `msg` was in no exception type's fields, so `newException(ValueError, \"x\").msg.len == 2` was sat (measured at the base, c). `dsl_typebridge.exnRootResolvedBody` reads `Exception` and `StackTraceEntry` from the type the compiler built (`getTypeImpl`, the build's branch of the `when`): one sort, the constructor's message, the run-type tags (`e of T` exact), no new taint. `hdMsgAfter` (hrv21d) and `rcVarCopied` (hrv21c) repinned exact with refuting twins. The callee, closure and address-passed writes and the header-write model stay declined: HRV-21f."
 home = "W5"
 source = "HRV-21d"
-evidence = "`tests/tsymex_0016_hrv21d_engine.nim` (`hdMsgAfter`: `weInternalWalkerFault`; the header-write shapes: `feUnsupportedOp`), `tests/tsymex_0016_hrv21c_engine.nim` (`rcVarWrite`, `rcAddrPassed`, `rcClosure`: `eeUnknownExnType`; `rcCastRead`: `feUnsupportedOp`; `rcVarCopied`: `weInternalWalkerFault`)"
-moves = "a callee, closure or address-passed write of an exception local; a header write modelled; a field read of a local two exception types reach; a replay of a routine holding a search"
+evidence = "`tests/tsymex_0016_hrv21e_engine.nim` (12 pins, c local green; RED at the base: the compile SIGSEGV, the false sat `two`, the sort fault), `tests/tsymex_0016_hrv21d_engine.nim` (`hdMsgAfter` exact), `tests/tsymex_0016_hrv21c_engine.nim` (`rcVarCopied` exact)"
+moves = "a nested `symexFind` compiles and its prefix is exact; the exception record is read (one sort, the message); a false sat on `e.msg` retired"
+cells = []
+pins = ["tsymex_0016_hrv21e_engine", "tsymex_0016_hrv21d_engine", "tsymex_0016_hrv21c_engine"]
+
+[[row]]
+id = "HRV-21f"
+table = "5.9"
+title = "the remainder of HRV-21e: `raise e` of a local written by a callee, a closure or through an address passed on; a whole-object write of an exception object modelled rather than declined"
+state = "open"
+note = "open. (1) Declined `eeUnknownExnType` (c, pinned in `tsymex_0016_hrv21c_engine`; cpp via the HRV-21e final gate): a `var` argument the callee writes (`rcVarWrite`), an address passed to a routine (`rcAddrPassed`), a write in a nested routine (`rcClosure`); native raises the written type. Since HRV-21e every exception cell carries its run-type tags in the heap (one `Ref_` sort for the hierarchy, `inheritTagKey`), so the model is `raise e` of an unnamed value reading those tags (a choice over the exception types whose chain extends the static one, else the unknown-type decline), replacing the per-local tag plan. (2) Declined `feUnsupportedOp` at the statement (`exnHeaderWriteDecline`, pinned in `tsymex_0016_hrv21d_engine` and `rcCastRead`): a whole-object write `x[] = h[]` of an exception object, and a cast of a reference to one into another kind of address; exact once the write copies the tag levels with the fields and (1) reads them. (3) Under re-exec a nested replay declines by name and Windows nested Job Objects stay unverified (HRV-21b note)."
+home = "W5"
+source = "HRV-21e"
+evidence = "`tests/tsymex_0016_hrv21c_engine.nim` (`rcVarWrite`, `rcAddrPassed`, `rcClosure`: `eeUnknownExnType`; `rcCastRead`: `feUnsupportedOp`), `tests/tsymex_0016_hrv21d_engine.nim` (the header-write shapes: `feUnsupportedOp`)"
+moves = "`raise e` reads the heap-held run-type tag; a header write copies the tags"
 cells = ["errorkind:eeUnknownExnType"]
-pins = ["tsymex_0016_hrv21d_engine", "tsymex_0016_hrv21c_engine"]
+pins = ["tsymex_0016_hrv21c_engine", "tsymex_0016_hrv21d_engine"]
 
 [[row]]
 id = "HRV-11"

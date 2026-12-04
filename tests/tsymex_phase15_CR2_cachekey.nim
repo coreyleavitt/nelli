@@ -1897,7 +1897,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-07g (711->712, renumbered from 740 at landing): a call through a nil proc value of a seq of routines is the nil-dereference crash (`mkCrash`, `crashRaise`), not a decline; a `var` seq of routines iterated by a body that only calls the element is exact (`procSeqForIR`). Verdicts change; key bytes change for a call through a nilable seq of routines and for such a loop.
     ## RFC-0016 HRV-64c (712->713, renumbered from 741 at landing): `s[^k]` on a seq or a string is read, stored and `op=`-updated at `len - int(k)` (it declined), and a `let` array to a routine whose only address of the formal is its `lent` result is passed as a `var` array is. Verdicts change; key bytes change for those shapes.
     ## RFC-0016 HRV-85g (713->714, renumbered from 742 at landing): a tuple element reached through a ref, ptr or `var` step, mutated with an argument that calls a routine, is read after the arguments through the chain as it then stands (Nim computes the address after them); it walked the stdlib body. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "714"
+    ## RFC-0016 HRV-21e (714->715, renumbered from 739 at landing): the exception record and the nested-search route scan.
+    check symexWalkerVersion == "715"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

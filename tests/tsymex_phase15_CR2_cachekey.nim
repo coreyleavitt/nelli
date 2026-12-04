@@ -1885,7 +1885,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-85f (699->700, renumbered from 727 at landing): an `OrderedTable` closure result and a several-exit cache hit carry their order; a positional tuple element is mutated in place. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-24d (700->701, renumbered from 728 at landing): a local whose address reaches a routine that only stores through its `ptr` formal keeps an interval in the wrap scan; a declined statement, an unsafe cast and an unregistered nested callee no longer ban every int param. More params promote; no key bytes change.
     ## RFC-0016 HRV-86c (701->702, renumbered from 726 at landing): `replace` without `-d:z3WithSeqReplaceAll` is a recursive definition of strutils' loop (it declined `seZ3VersionMissing`); verdicts change, no key bytes change.
-    check symexWalkerVersion == "702"
+    ## RFC-0016 HRV-21c (702->703, renumbered from 729 at landing): a rewritten exception local is followed through a `let` address alias, a pointer or integer cast read and a `var` argument its routine only reads; a `symexFind` inside the searched routine declines at the call (it did not compile); on C++ each exit of an `except` arm nested in another declines (a native crash), and the outer binding is held again. Verdicts change; key bytes change for a nested arm on C++ and for a raise of a rewritten local those shapes now track.
+    ## RFC-0016 HRV-21d (703->704, renumbered from 730 at landing): a statement naming an exception object whole or casting its address away ends its path declined by name (a whole-object write copies the type header natively, a false `sxUnsat` before); a `var` argument its callee copies is exact. Verdicts change; key bytes change for a routine holding such a statement.
+    check symexWalkerVersion == "704"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

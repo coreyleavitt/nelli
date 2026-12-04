@@ -226,6 +226,19 @@ macro symexRegisterNoMethods*(name: static string): untyped =
   methodNamesTried.incl name
   newEmptyNode()
 
+proc symexEntryExpansion*() {.inline.} =
+  ## RFC-0016 HRV-21c. The first statement of a `symexFind` expansion
+  ## (`find_emit.symexFindImpl`): a routine being searched that holds one is
+  ## declined at it (`nestedEntryDecline`), before the parse reads the engine
+  ## the expansion calls. A no-op at run time.
+  discard
+
+proc isEntryExpansion(n: NimNode): bool =
+  ## RFC-0016 HRV-21c. `n` is an entry macro's expansion (`symexEntryExpansion`).
+  n.kind == nnkStmtListExpr and n.len >= 2 and n[0].kind == nnkCall and
+    n[0].len == 1 and n[0][0].kind == nnkSym and
+    n[0][0] == bindSym"symexEntryExpansion"
+
 proc unregisteredMethodNames*(fn: NimNode): seq[string] =
   ## RFC-0005 S8bn (item 6). The names of the methods `fn` calls,
   ## transitively through the user routines it names and the overrides
@@ -245,6 +258,11 @@ proc unregisteredMethodNames*(fn: NimNode): seq[string] =
       elif isUserRoutine(n) and n.getImpl.kind != nnkNilLit:
         work.add n
       return
+    # RFC-0016 HRV-21c: not into a nested entry's expansion. A SUT that calls
+    # `symexFind` holds it, and it names the whole engine: reading that ran
+    # the compile-time VM out of iterations. The parse declines the nested
+    # entry at its site (`isEntryExpansion`), so nothing past it is reached.
+    if isEntryExpansion(n): return
     for c in n: scan(c, acc, work)
   while i < work.len:
     let r = work[i]
@@ -1283,6 +1301,9 @@ type
     writes*: seq[string]
     seen*: seq[string]
     raises*: seq[IRStmt]
+    aliases*: seq[tuple[p, e: NimNode]]
+      ## RFC-0016 HRV-21c: `let p = addr e` of a tracked `e`: a statement
+      ## `p[] = v` writes `e` (`exnTagStmt`).
 
   ProcScopedCollectors* = object
     ## D4 (design finding, accepted). Every field below is proc-scoped parse
@@ -2833,23 +2854,6 @@ proc raisesSym(n, sym: NimNode): bool =
   for c in n:
     if raisesSym(c, sym): return true
 
-const cppCaughtSlot = "!cpp"
-  ## RFC-0016 HRV-21b. The slot of a handler whose binding the C++ backend
-  ## does not keep: every `raise e` of it declines (`eeUnknownExnType`).
-
-proc hasNestedExcept(n: NimNode): bool =
-  ## RFC-0016 HRV-21b. `n` holds a `try` with an `except` branch outside any
-  ## nested routine. On the C++ backend an outer handler's `as e` is left
-  ## dangling once an inner `except` has caught: `raise e` after it is a
-  ## SIGSEGV natively (2.2.10, cpp; c raises `e`), so the binding is held only
-  ## where no inner handler can catch.
-  if n.kind in nestedRoutineScanBoundary: return false
-  if n.kind == nnkTryStmt:
-    for c in n:
-      if c.kind == nnkExceptBranch: return true
-  for c in n:
-    if hasNestedExcept(c): return true
-
 proc neverReassignedLocal(sym: NimNode): bool =
   ## RFC-0016 HRV-21. A `var` local of a routine whose body never writes it
   ## again (and passes to no call), so its initializer's type is its dynamic
@@ -3066,6 +3070,8 @@ type ExnScan = object
   writes: seq[string]
   types: seq[string]
   partners: seq[NimNode]
+  aliases: seq[NimNode]
+    ## RFC-0016 HRV-21c: the `let p = addr e` locals; `p[]` is `e`.
 
 proc exnSource(src: NimNode; r: var ExnScan; ctx: ParseCtx) =
   ## A write's new value: a constructor, or a value whose type `typeIdOf`
@@ -3090,60 +3096,155 @@ proc isSwapCall(n: NimNode): bool =
     n[0].strVal == "swap" and isStdlibDecl(n[0])
 
 proc exnScanUses(n, sym: NimNode; path: var seq[tuple[n: NimNode; i: int]];
+                 r: var ExnScan; ctx: ParseCtx)
+
+var exnFormalDepth {.compileTime.}: int
+  ## RFC-0016 HRV-21c: how many `exnReadOnlyFormal` reads are open, so a
+  ## cycle of routines passing the local on stops (and fails closed).
+
+proc exnReadOnlyFormal(call: NimNode; ci: int; ctx: ParseCtx): bool =
+  ## RFC-0016 HRV-21c. The `var` formal that argument `ci` of `call` binds
+  ## is one its routine only reads (`exnScanUses` admits every use and
+  ## records no write), so the call leaves the actual's dynamic type alone.
+  ## A stdlib routine (`reset`, `wasMoved`, ...), a routine with no body or
+  ## a formal list that does not line up with the arguments: false.
+  let callee = call[0]
+  if callee.kind != nnkSym or isStdlibDecl(callee): return false
+  let impl = resolveRoutineImpl(callee)
+  if impl == nil or impl.len < 7 or impl[3].kind != nnkFormalParams or
+     impl[6].kind == nnkEmpty: return false
+  var formal: NimNode = nil
+  var at = 0
+  for fi in 1 ..< impl[3].len:
+    let d = impl[3][fi]
+    if d.kind != nnkIdentDefs: return false
+    for j in 0 ..< d.len - 2:
+      inc at
+      if at == ci:
+        if d[d.len - 2].kind != nnkVarTy: return false
+        formal = d[j]
+  if at != call.len - 1 or formal == nil or formal.kind != nnkSym:
+    return false
+  if exnFormalDepth >= 4: return false
+  var r = ExnScan(ok: true)
+  var path: seq[tuple[n: NimNode; i: int]]
+  inc exnFormalDepth
+  exnScanUses(impl[6], formal, path, r, ctx)
+  dec exnFormalDepth
+  # A copy of the formal (`let f = x`) is admitted since HRV-21d: a
+  # whole-object write through it (`f[] = h[]`, which natively copies `h`'s
+  # type header) ends the path at its own statement (`exnHeaderWriteDecline`),
+  # and rebinding the copy leaves the actual alone.
+  r.ok and r.writes.len == 0 and r.partners.len == 0 and r.aliases.len == 0
+
+proc exnUseAt(path: seq[tuple[n: NimNode; i: int]]; r: var ExnScan;
+              ctx: ParseCtx) =
+  ## One use of the scanned local (or of `p[]` for an address alias `p` of
+  ## it), whose ancestors are `path`: admitted as `exnScanUses` lists, or
+  ## `r.ok` is cleared.
+  var k = path.high
+  while k >= 0 and path[k].n.kind in exnValueWrappers and
+        path[k].i == path[k].n.len - 1:
+    dec k
+  if k < 1:
+    r.ok = false
+    return
+  let p = path[k].n
+  let ci = path[k].i
+  let direct = k == path.high
+  let up = path[k - 1].n
+  # Any use not admitted below leaves the type unnamed (fail closed).
+  if p.kind == nnkIdentDefs:
+    if ci == p.len - 1 and ci > 0:
+      discard   # the source of another declaration (HRV-21d: a copy)
+    elif ci == 0 and p.len == 3 and up.kind == nnkVarSection and
+         up.len == 1 and k >= 2 and path[k - 2].n.kind in exnStmtParents:
+      r.writes.add exnWriteKey(up)
+      exnSource(p[2], r, ctx)
+    else: r.ok = false
+  elif p.kind in {nnkAsgn, nnkFastAsgn}:
+    if ci == 1: discard             # the source of another write (a copy)
+    elif ci == 0 and direct and up.kind in exnStmtParents:
+      r.writes.add exnWriteKey(p)
+      exnSource(p[1], r, ctx)
+    else: r.ok = false
+  elif p.kind == nnkRaiseStmt: discard
+  elif p.kind == nnkDotExpr:
+    if ci != 0: r.ok = false        # a field read or write through the ref
+  elif p.kind == nnkHiddenDeref:
+    # A field read: `e.f`. A `var` formal of a ref (`exnReadOnlyFormal`)
+    # carries one more hidden deref, `x[][].f`.
+    var j = k - 1
+    while j >= 1 and path[j].n.kind == nnkHiddenDeref and path[j].i == 0 and
+          j == k - 1:
+      dec j
+    # HRV-21d: a `var` formal of a ref read whole (`x[]`, the ref) as the
+    # source of another declaration or write: a copy, as for the local.
+    var m = k - 1
+    while m >= 1 and path[m].n.kind in exnValueWrappers and
+          path[m].i == path[m].n.len - 1:
+      dec m
+    let cp = path[m].n
+    let refCopy = direct and ci == 0 and p.typeKind == ntyRef and
+      (cp.kind == nnkIdentDefs and path[m].i == cp.len - 1 and
+       path[m].i > 0 or
+       cp.kind in {nnkAsgn, nnkFastAsgn} and path[m].i == 1)
+    if not refCopy and
+       not (direct and ci == 0 and j >= 1 and path[j].n.kind == nnkDotExpr and
+            path[j].i == 0):
+      r.ok = false
+  elif p.kind in {nnkCall, nnkCommand} and isSwapCall(p) and direct and
+       ci in {1, 2} and up.kind in exnStmtParents and
+       p[3 - ci].kind == nnkSym and p[3 - ci].symKind == nskVar:
+    r.writes.add exnWriteKey(p)
+    if p[3 - ci] notin r.partners: r.partners.add p[3 - ci]
+  elif p.kind == nnkAddr and direct and ci == 0 and up.kind == nnkIdentDefs and
+       up.len == 3 and path[k - 1].i == 2 and up[0].kind == nnkSym and
+       up[0].symKind == nskLet and k >= 3 and
+       path[k - 2].n.kind == nnkLetSection and path[k - 2].n.len == 1 and
+       path[k - 3].n.kind in exnStmtParents:
+    # HRV-21c: `let p = addr e`; each `p[]` is a use of `e` (`exnScanUses`).
+    r.aliases.add up[0]
+  elif p.kind == nnkHiddenAddr and direct and ci == 0 and
+       up.kind in {nnkCall, nnkCommand} and path[k - 1].i >= 1 and
+       exnReadOnlyFormal(up, path[k - 1].i, ctx):
+    discard   # HRV-21c: a `var` argument its routine only reads
+  else:
+    r.ok = false
+
+proc exnScanUses(n, sym: NimNode; path: var seq[tuple[n: NimNode; i: int]];
                  r: var ExnScan; ctx: ParseCtx) =
   ## Every use of `sym` in `n` is one the tag models: its declaration, an
   ## assignment to it or a `swap` of it with another `var` (each a statement
   ## of its own, with a source `exnSource` names), or a read (`raise e`, a
-  ## field, the source of another write). Anything else (a call argument,
-  ## which may be a `var` one; an address; a cast; a deref; a use inside a
-  ## nested routine) clears `r.ok`. `path` holds each ancestor and the index
-  ## of the child taken.
+  ## field, the source of another write). HRV-21c adds a `let p = addr e`
+  ## whose every other use is `p[]`, which is then a use of `e` by the same
+  ## rules (so `p[] = v` is a write); and a `var` argument whose routine
+  ## only reads it, never copying it (`exnReadOnlyFormal`). Anything else
+  ## (a call
+  ## argument, which may be a `var` one; an address passed on; a cast,
+  ## which natively can write the whole object through another alias; a
+  ## deref; a use inside a nested routine) clears `r.ok`. `path` holds each
+  ## ancestor and the index of the child taken.
   if not r.ok: return
   if n.kind in nestedRoutineScanBoundary:
     if exnMentions(n, sym): r.ok = false
+    for a in r.aliases:
+      if exnMentions(n, a): r.ok = false
+    return
+  if n.kind == nnkDerefExpr and n.len == 1 and n[0].kind == nnkSym and
+     n[0] in r.aliases:
+    exnUseAt(path, r, ctx)
     return
   if n.kind == nnkSym:
-    if n != sym: return
-    var k = path.high
-    while k >= 0 and path[k].n.kind in exnValueWrappers and
-          path[k].i == path[k].n.len - 1:
-      dec k
-    if k < 1:
-      r.ok = false
-      return
-    let p = path[k].n
-    let ci = path[k].i
-    let direct = k == path.high
-    let up = path[k - 1].n
-    # Any use not admitted below leaves the type unnamed (fail closed).
-    if p.kind == nnkIdentDefs:
-      if ci == p.len - 1 and ci > 0:
-        discard                       # the source of another declaration
-      elif ci == 0 and p.len == 3 and up.kind == nnkVarSection and
-           up.len == 1 and k >= 2 and path[k - 2].n.kind in exnStmtParents:
-        r.writes.add exnWriteKey(up)
-        exnSource(p[2], r, ctx)
-      else: r.ok = false
-    elif p.kind in {nnkAsgn, nnkFastAsgn}:
-      if ci == 1: discard             # the source of another write
-      elif ci == 0 and direct and up.kind in exnStmtParents:
-        r.writes.add exnWriteKey(p)
-        exnSource(p[1], r, ctx)
-      else: r.ok = false
-    elif p.kind == nnkRaiseStmt: discard
-    elif p.kind == nnkDotExpr:
-      if ci != 0: r.ok = false        # a field read or write through the ref
-    elif p.kind == nnkHiddenDeref:
-      if not (direct and ci == 0 and k >= 2 and up.kind == nnkDotExpr and
-              path[k - 1].i == 0):
+    if n == sym:
+      exnUseAt(path, r, ctx)
+    elif n in r.aliases:
+      # The alias's own declaration; any use but `p[]` (above) fails.
+      let k = path.high
+      if not (k >= 1 and path[k].n.kind == nnkIdentDefs and path[k].i == 0 and
+              path[k - 1].n.kind == nnkLetSection):
         r.ok = false
-    elif p.kind in {nnkCall, nnkCommand} and isSwapCall(p) and direct and
-         ci in {1, 2} and up.kind in exnStmtParents and
-         p[3 - ci].kind == nnkSym and p[3 - ci].symKind == nskVar:
-      r.writes.add exnWriteKey(p)
-      if p[3 - ci] notin r.partners: r.partners.add p[3 - ci]
-    else:
-      r.ok = false
     return
   for i, c in n:
     path.add (n: n, i: i)
@@ -3188,6 +3289,7 @@ proc exnPlanOf(owner: NimNode; ctx: ParseCtx): ExnTagPlan =
   for i in 0 ..< cands.len:
     if not keep[i]: continue
     result.tracked.add cands[i]
+    for a in scans[i].aliases: result.aliases.add (p: a, e: cands[i])
     for w in scans[i].writes:
       if w notin result.writes: result.writes.add w
     for t in scans[i].types:
@@ -3237,6 +3339,16 @@ proc exnTagStmt(n: NimNode; ctx: ParseCtx): IRStmt =
     src = n[0][2]
   elif n.kind in {nnkAsgn, nnkFastAsgn} and n[0].kind == nnkSym:
     sym = n[0]
+    src = n[1]
+  elif n.kind in {nnkAsgn, nnkFastAsgn} and n[0].kind == nnkDerefExpr and
+       n[0].len == 1 and n[0][0].kind == nnkSym and
+       n[0][0].symKind == nskLet:
+    # RFC-0016 HRV-21c: `p[] = v` through an address alias of a tracked local.
+    let ap = n[0][0]
+    for pl in ctx.procScoped.exnPlans:
+      for a in pl.aliases:
+        if a.p == ap: sym = a.e
+    if sym == nil: return nil
     src = n[1]
   elif isSwapCall(n) and n[1].kind == nnkSym and n[2].kind == nnkSym:
     sym = n[1]
@@ -3288,6 +3400,103 @@ proc settleExnTags(ctx: ParseCtx) =
     if missed:
       for r in ctx.procScoped.exnPlans[i].raises:
         r[] = mkRaise(unknownExnTypeId, nil)[]
+
+# ---- RFC-0016 HRV-21d: a whole-object write of an exception object ----------
+#
+# Native (Nim 2.2.10, c and cpp): `x[] = h[]` copies `h`'s type header into
+# the object `x` points to, so a later `raise` of any ref to that object
+# raises `h`'s dynamic type. Measured through every alias: the local itself,
+# a `let` or `var` copy, a ref field, a seq element, a callee's by-value
+# `ref` formal, an `except ... as e` binding, `getCurrentException()`, and a
+# bare `raise` after it. The raise ids are static (`typeIdOf`, the tag of
+# `exnTagStmt`), so before HRV-21d each of those was a false verdict (the
+# heap store's own decline is scoped to the store, so the raise stood). Now
+# any statement that names an exception object whole (a deref that is not
+# the base of a field access), or casts a ref to one into an address of
+# another type, ends the path, declined by name. The paths that never reach
+# such a statement are exact.
+
+proc exnObjectTyNode(t: NimNode): bool =
+  ## `t` (a type symbol, an `nnkObjectTy`, a generic instance) is an object
+  ## type that is `Exception` or inherits from it.
+  var cur = t
+  var guard = 0
+  while guard < 64 and cur != nil:
+    inc guard
+    if cur.kind == nnkObjectTy:
+      if cur.len < 2 or cur[1].kind != nnkOfInherit or cur[1].len == 0:
+        return false
+      cur = cur[1][0]
+    elif cur.kind in {nnkSym, nnkBracketExpr}:
+      if cur.kind == nnkSym and cur.strVal == "Exception" and
+         isStdlibDecl(cur):
+        return true
+      let impl = try: cur.getTypeImpl except CatchableError: return false
+      if impl.kind != nnkObjectTy: return false
+      cur = impl
+    else: return false
+  false
+
+proc exnObjectDeref(n: NimNode): bool =
+  ## `n` dereferences a ref or pointer to an exception object.
+  if n.kind notin {nnkDerefExpr, nnkHiddenDeref} or n.len != 1: return false
+  let t = try: n.getTypeInst except CatchableError: return false
+  exnObjectTyNode(t)
+
+proc exnPointee(t: NimNode): bool =
+  ## `t` is a ref or pointer type to an exception object.
+  let impl = try: t.getTypeImpl except CatchableError: return false
+  impl.kind in {nnkRefTy, nnkPtrTy} and impl.len == 1 and
+    exnObjectTyNode(impl[0])
+
+proc exnRefCastAway(n: NimNode): bool =
+  ## `n` is a cast of a ref or pointer to an exception object into any type
+  ## that is not itself a ref or pointer to one (an address the model loses).
+  if n.kind != nnkCast or n.len != 2: return false
+  let src = try: n[1].getTypeInst except CatchableError: return false
+  let dst = try: n.getTypeInst except CatchableError: return false
+  exnPointee(src) and not exnPointee(dst)
+
+proc exnBodyChild(n: NimNode; i: int): bool =
+  ## Child `i` of `n` is a statement body `parseStmt` parses on its own
+  ## (and so checks there), not part of `n`'s own expressions.
+  if n.kind == nnkStmtList: true
+  elif n.kind in {nnkElifBranch, nnkOfBranch, nnkExceptBranch, nnkForStmt}:
+    i == n.len - 1
+  elif n.kind in {nnkElse, nnkFinally, nnkTryStmt}: i == 0
+  elif n.kind in {nnkWhileStmt, nnkBlockStmt}: i == 1
+  else: false
+
+proc exnHeaderWriteSite(n: NimNode; fieldBase = false): NimNode =
+  ## The node of statement `n` (its own expressions, not its bodies or a
+  ## nested routine) that names an exception object whole or casts its
+  ## address away (`exnObjectDeref`, `exnRefCastAway`); nil when none.
+  if n.kind in nestedRoutineScanBoundary: return nil
+  if not fieldBase and exnObjectDeref(n): return n
+  if exnRefCastAway(n): return n
+  for i in 0 ..< n.len:
+    if exnBodyChild(n, i): continue
+    let r = exnHeaderWriteSite(n[i],
+      fieldBase = n.kind in {nnkDotExpr, nnkCheckedFieldExpr} and i == 0)
+    if r != nil: return r
+  nil
+
+proc exnHeaderWriteDecline(n: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-21d. The path ends at a statement that may write an
+  ## exception object's type header (`exnHeaderWriteSite`), declined by
+  ## name; nil for any other statement.
+  let s = exnHeaderWriteSite(n)
+  if s == nil: return nil
+  let what = if s.kind == nnkCast:
+               "a cast of an exception reference to another kind of address"
+             else: "an exception object used whole (not one of its fields)"
+  ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(s, what & ": a write of the whole object copies another " &
+            "object's dynamic type into it, which a later raise of any " &
+            "reference to it would raise, and that type is not tracked " &
+            "(feUnsupportedOp)"),
+    "an exception object written whole or its address cast away " &
+    "(feUnsupportedOp)", halt = true)
 
 proc wholeObjectPointee(pointeeTy: IRType): bool =
   ## RFC-0005 S8ar. A `ref`/`ptr` pointee that is an object or named tuple
@@ -10674,6 +10883,7 @@ proc calleeOuterSyms*(calleeSym: NimNode): seq[NimNode] =
       elif isUserRoutine(n):
         if not symHas(seenR, n): work.add n
       return
+    if isEntryExpansion(n): return   # RFC-0016 HRV-21c (`unregisteredMethodNames`)
     for c in n: scan(c, acc, work)
   var i = 0
   while i < work.len:
@@ -10926,6 +11136,7 @@ proc lambdaEffects(n: NimNode; ctx: ParseCtx; lam: IRExpr;
         elif isUserRoutine(m):
           work.add m
         return
+      if isEntryExpansion(m): return   # RFC-0016 HRV-21c
       for c in m: scan(c, os, work)
     scan(bodyNode, os, work)
     for r in work:
@@ -17116,6 +17327,7 @@ proc scanProcFieldAssigns*(fn: NimNode) =
   if fn.kind == nnkSym: work.add fn
   proc scan(n: NimNode; work: var seq[NimNode]) =
     if n == nil: return
+    if isEntryExpansion(n): return   # RFC-0016 HRV-21c (`unregisteredMethodNames`)
     case n.kind
     of nnkSym:
       if isUserRoutine(n) and n.getImpl.kind != nnkNilLit:
@@ -19763,6 +19975,17 @@ proc orderModelOp(n: NimNode; first: string): string =
   (if asc: first else: first & "Desc") & keySuffix
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
+  # RFC-0016 HRV-21c: a `symexFind` inside the routine being searched. The
+  # nested search is not modelled: the path ends at it, declined by name,
+  # and nothing of its expansion (the engine it calls) is read.
+  if isEntryExpansion(n):
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`symexFind` called inside the routine being searched: a " &
+              "search nested in a search is not modelled, so the paths " &
+              "through it are not explored (feUnsupportedOp)"),
+      "a search nested in the searched routine (feUnsupportedOp)",
+      halt = true)
+    return mkIntLit(0)
   # RFC-0016 HRV-13b part 8: `e.msg` of the innermost handler's `as e` is the
   # in-flight message, the same string `getCurrentExceptionMsg()` reads.
   if n.kind == nnkDotExpr and n.len == 2 and n[1].kind == nnkSym and
@@ -25978,6 +26201,9 @@ proc traceOneCallBoundary[T](procDef: NimNode,
   ## does not need to know about `visiting` at all.)
   proc walkCalls(n: NimNode) =
     if n == nil or n.kind == nnkEmpty: return
+    # RFC-0016 HRV-21c: the parse stops at a nested entry (`isEntryExpansion`),
+    # so the engine its expansion calls is not traced either.
+    if isEntryExpansion(n): return
     if n.kind in {nnkCall, nnkCommand} and n.len >= 1 and n[0].kind == nnkSym:
       let calleeImpl = resolveRoutineImpl(n[0])
       if calleeImpl != nil:
@@ -27492,12 +27718,12 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
          arm[0][2].symKind in {nskLet, nskVar} and
          neverReassignedLocal(arm[0][2]):
         bound = arm[0][2]
-      var slot = if bound != nil and raisesSym(arm[arm.len - 1], bound):
+      let slot = if bound != nil and raisesSym(arm[arm.len - 1], bound):
                    freshSynth(ctx, "exnslot")
                  else: ""
-      when defined(cpp):
-        if slot.len > 0 and hasNestedExcept(arm[arm.len - 1]):
-          slot = cppCaughtSlot
+      # RFC-0016 HRV-21c: this arm is nested in another arm of the routine.
+      let nBinds = ctx.procScoped.handlerBinds.len   # S8x: a scalar read
+      let inArm = nBinds > 0
       ctx.procScoped.handlerBinds.add bound
       ctx.procScoped.handlerSlots.add slot
       ctx.procScoped.handlerMsgOk.add(bound != nil and
@@ -27513,8 +27739,25 @@ proc parseTryParts(n: NimNode; tBody: IRStmt; ctx: ParseCtx): IRStmt =
          ctx.procScoped.abandonGuards[^1].len > 0 and hasYieldShallow(n[0]):
         hbody = mkBlock(@[mkIf(@[mkBranch(
           mkVar(ctx.procScoped.abandonGuards[^1]), mkReraise())]), hbody])
-      handlers.add ExceptHandler(typeIds: typeIds, body: hbody,
-        bindSlot: (if slot == cppCaughtSlot: "" else: slot))
+      # RFC-0016 HRV-21c. On the C++ backend (Nim 2.2.10) leaving an `except`
+      # arm nested in another `except` arm of the same routine is a SIGSEGV
+      # natively: the outer arm's exception is gone once the inner one
+      # caught (a normal exit, a new raise, `raise e` of the outer binding,
+      # a bare `raise`, with a binding or without; a callee's own handler
+      # does not do it). Every exit of the inner arm ends the path, declined
+      # by name; a path on which the inner `try` catches nothing is exact.
+      when defined(cpp):
+        if inArm:
+          hbody = mkTry(hbody, @[], ctx.declineAtSite(feUnsupportedOp,
+            siteMsg(arm, "an `except` arm inside another `except` arm: on " &
+                    "the C++ backend leaving it crashes natively, because " &
+                    "the outer arm's exception is lost once the inner one " &
+                    "is caught (feUnsupportedOp)"),
+            "leaving an except arm nested in another, a native crash on " &
+            "C++ (feUnsupportedOp)", halt = true))
+      else:
+        discard inArm
+      handlers.add ExceptHandler(typeIds: typeIds, body: hbody, bindSlot: slot)
     of nnkFinally:
       finallyBody = parseStmt(arm[0], ctx)
       # RFC-0016 PRC-ITER-b: a closure iterator's `finally` runs unless the
@@ -34429,9 +34672,7 @@ proc parseStmtInner(n: NimNode,
              bareEq == ctx.procScoped.handlerBinds[k]:
             boundSlot = ctx.procScoped.handlerSlots[k]
             break
-      if boundSlot == cppCaughtSlot:
-        mkRaise(unknownExnTypeId, nil)   # the C++ backend's dangling `e`
-      elif boundSlot.len > 0:
+      if boundSlot.len > 0:
         mkRaiseBound(boundSlot)
       elif oc.kind == nnkObjConstr:
         var tn = oc[0]
@@ -35031,6 +35272,9 @@ proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
 
 proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt =
   var preamble: seq[IRStmt]
+  block:   ## RFC-0016 HRV-21d: an exception object written whole declines by name
+    let w = exnHeaderWriteDecline(n, ctx)
+    if w != nil: return w
   block:   ## RFC-0016 PRC-52f: a local proc value passed for a var-returning proc formal
     let sp = splitProcActualStmt(n, ctx)
     if sp != nil: return sp

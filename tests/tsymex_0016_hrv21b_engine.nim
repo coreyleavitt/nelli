@@ -11,10 +11,10 @@
 ##    handler caught, held by value for its arm: from a nested handler (it
 ##    declined) and from a `finally` in the arm (it re-raised the in-flight
 ##    exception, which Nim does not).
-##  * On the C++ backend an outer `as e` dangles once an inner `except` has
-##    caught (`raise e` after it is a SIGSEGV natively, Nim 2.2.10), so there a
-##    binding whose arm holds a `try` with an `except` declines by name
-##    (`bindPin`); a `finally` keeps it on both backends.
+##  * On the C++ backend leaving an `except` arm nested in another is a
+##    SIGSEGV natively (Nim 2.2.10), so there each exit of the inner arm
+##    declines by name (`bindPin`, `feUnsupportedOp` since HRV-21c, which
+##    made the decline path by path); a `finally` keeps it on both backends.
 ## Every verdict is pinned natively (`pinFind`), with a refuting twin.
 import std/[unittest, strutils]
 import nelli/symex
@@ -168,12 +168,12 @@ proc hbCaughtOutside(n: int) =
     symexTarget("outer")
 
 template bindPin(fn: typed; target: untyped; want: SymexStatusKind) =
-  ## Exact against the native run on C; on C++ (where `e` dangles once an
-  ## inner `except` caught) a decline by name.
+  ## Exact against the native run on C; on C++ (where leaving an inner
+  ## `except` arm crashes natively, HRV-21c) a decline by name.
   when defined(cpp):
     let r = symexFind(fn, target)
     check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+    check r.errors.named(feUnsupportedOp)
   else:
     check pinFind(fn, target).status == want
 
@@ -234,10 +234,13 @@ suite "RFC-0016 HRV-21b: raise of a rewritten var local":
     check r.status == sxUnknown
     check r.errors.named(eeUnknownExnType)
 
-  test "an address taken stays declined by name":
-    let r = symexFind(rvAddr, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+  test "a write through an address alias (sat; HRV-21c, was declined)":
+    let r = pinFind(rvAddr, tRaisedExn("HCErr"))
+    if r.status != sxRaised: echo r.errors.show
+    check r.status == sxRaised
+
+  test "a write through an address alias (refuted; HRV-21c)":
+    check pinFind(rvAddr, tRaisedExn("ValueError")).status == sxUnsat
 
   test "a write in a nested routine stays declined by name":
     let r = symexFind(rvClosure, tRaisedExn("HCErr"))

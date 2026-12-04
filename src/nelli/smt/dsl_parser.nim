@@ -12373,10 +12373,25 @@ proc fmtPadded(body: IRExpr; toFill: IRExpr; w: int; align, fill: char;
   else:
     mkStrOp(iekStrConcat, "&", @[fmtRepeat(fill, w, toFill), body])
 
+proc fmtPointPiece(sepS: string; sepE: IRExpr): IRExpr =
+  ## RFC-0016 W-36n. The point of a float text: the literal separator, or
+  ## the variable `decimalSep`'s one-byte string `sepE` (`$fsepc`).
+  if sepE == nil: mkStrLit(sepS) else: sepE
+
+proc fmtSepdText(t, sepS: string; sepE: IRExpr): IRExpr =
+  ## RFC-0016 W-36n. A literal float text `t` (at most one `.`) with its
+  ## point the separator: the literal replaced, or `before & sepE & after`
+  ## (no `str.replace`).
+  let k = t.find('.')
+  if sepE == nil or k < 0: return mkStrLit(t.replace(".", sepS))
+  mkStrOp(iekStrConcat, "&", @[
+    mkStrOp(iekStrConcat, "&", @[mkStrLit(t[0 ..< k]), sepE]),
+    mkStrLit(t[k + 1 .. ^1])])
+
 proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
                      p: int; cls: IRType; opnd: NimNode;
                      preamble: var seq[IRStmt]; ctx: ParseCtx;
-                     sep = '.'): IRExpr =
+                     sep = '.'; sepE: IRExpr = nil): IRExpr =
   ## RFC-0016 W-41h. `formatValue(result, x, "<spec>")` of a float with type
   ## `f` or `F` (strformat.nim:522 `formatFloat`): `formatBiggestFloat(x,
   ## ffDecimal, precision)` is C's `snprintf("%#.<p>f")` (`%f` with no
@@ -12405,9 +12420,15 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
   ## IEEE theory does not hold: the text is a fresh choice of the two
   ## (`$fnan`, `feUnsupportedOpHavoc`), so a refutation holds for both and a
   ## hit is replayed.
+  ##
+  ## RFC-0016 W-36n. `sepE`: a `decimalSep` that is not a literal, its
+  ## one-byte string (`$fsepc`). C prints at most one `.` (measured over
+  ## every mode, precision and value class, `scratchpad/w36n-native-probe`),
+  ## and the renderer holds it apart: the point is its own piece of the
+  ## text (`fmtPointPiece`, `fmtSepdText`; `$fgen`'s point term, `:v`), so
+  ## the text is `prefix & sep & suffix`, never a `str.replace`.
   let strTy = IRType(kind: itString)
   let sepS = $sep
-  proc sepd(t: string): string = t.replace(".", sepS)
   let w = spec.minimumWidth
   let up = spec.typ in {'F', 'E', 'G'}
   let w32 = cls.kind == itFloat32
@@ -12479,7 +12500,7 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     ## `nd = 0`: the `#` flag keeps the point)
     let qv = freshSynth(ctx, "fmtFltQ")
     fin.add mkLet(qv, strTy, mkStrOp(iekIntToStr, op & ":q", @[x]))
-    result = @[mkVar(qv), mkStrLit(sepS)]
+    result = @[mkVar(qv), fmtPointPiece(sepS, sepE)]
     template piece(tag: string; width: int) =
       ## `zeros(width - len R) R` of the half `tag` of the op
       let rv = freshSynth(ctx, "fmtFltR")
@@ -12501,7 +12522,7 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     # RFC-0016 W-41i: `%#.<p>e`, `d "." <p digits> "e" sign <at least two
     # exponent digits>`; zero is `0.000000e+00` (its sign kept)
     var zfin: seq[IRStmt]
-    finish(zfin, mkStrLit(sepd("0." & repeat('0', p) & "e+00")))
+    finish(zfin, fmtSepdText("0." & repeat('0', p) & "e+00", sepS, sepE))
     arms.add mkBranch(mkBinop(bEq, x, lit(0.0)), mkBlock(zfin))
     proc sciText(fin: var seq[IRStmt]; op: string) =
       var parts = digits(fin, op, p)
@@ -12540,14 +12561,18 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     let strip = spec.precision == -1
     let pP = max(p, 1)
     var zfin: seq[IRStmt]
-    finish(zfin, mkStrLit(if strip: "0" else: sepd("0." & repeat('0', pP - 1))))
+    finish(zfin, if strip: mkStrLit("0")
+                 else: fmtSepdText("0." & repeat('0', pP - 1), sepS, sepE))
     arms.add mkBranch(mkBinop(bEq, x, lit(0.0)), mkBlock(zfin))
     proc genText(fin: var seq[IRStmt]; op: string) =
       let gv = freshSynth(ctx, "fmtFltGen")
       # the exponent letter rides in the op: `E` upper-cases computed text
+      # W-36n: `:v` and the second operand, a variable `decimalSep`
+      let gArgs = if sepE == nil: @[x] else: @[x, sepE]
       fin.add mkLet(gv, strTy, mkStrOp(iekIntToStr, op & $pP & ":" &
         (if strip: "1" else: "0") & ":" & cs("e") &
-        (if sep == '.': "" else: ":" & $ord(sep)), @[x]))
+        (if sepE != nil: ":v" elif sep == '.': "" else: ":" & $ord(sep)),
+        gArgs))
       finish(fin, mkVar(gv))
     genText(fin, "$fgen:")
     # RFC-0016 W-41k: from 2^63 up (`$fgenH`, `fmtSciRoundHuge`)
@@ -12576,8 +12601,8 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     var ifin: seq[IRStmt]
     let iq = freshSynth(ctx, "fmtFltI")
     ifin.add mkLet(iq, strTy, mkStrOp(iekIntToStr, "$fint", @[x]))
-    finish(ifin, strCat(@[mkVar(iq), mkStrLit(sepS & repeat('0', p))],
-                        ifin, ctx))
+    finish(ifin, strCat(@[mkVar(iq), fmtPointPiece(sepS, sepE),
+                          mkStrLit(repeat('0', p))], ifin, ctx))
     if p <= fmtFloatPrecCap:
       finish(fin, strCat(digits(fin, "$fscaled:" & $p, p), fin, ctx))
       arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(float64(1'u64 shl k))),
@@ -12979,11 +13004,19 @@ proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
     if q.kind notin {nnkIntLit .. nnkInt64Lit}:
       return declined("a precision that is not a literal")
     prec = int(q.intVal)
+  # RFC-0016 W-36n: a `decimalSep` that is a variable (a param or a local)
+  # is its one-byte string, the point piece of the text (`formatFloatText`'s
+  # `sepE`); a symbol is read once, with no side effect to order against
+  # the value's. Any other expression declines as before.
+  var sepVar: NimNode = nil
   if n.len >= 5:
     let c = bare(n[4])
-    if c.kind != nnkCharLit:
-      return declined("a decimalSep that is not a literal")
-    sep = chr(c.intVal)
+    if c.kind == nnkCharLit:
+      sep = chr(c.intVal)
+    elif isVarSym(c) and c.typeKind == ntyChar:
+      sepVar = c
+    else:
+      return declined("a decimalSep that is not a literal or a variable")
   # RFC-0016 W-41k: every mode is exact up to 32 (W-41j: `ffDecimal`
   # alone); the parameter is a `range[-1..32]`, so a literal above it does
   # not compile, and this stays fail-closed
@@ -12996,8 +13029,14 @@ proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
   spec.typ = mode
   let p = if prec == -1: 6 else: prec
   let opnd = n[1]
+  var sepE: IRExpr = nil
+  if sepVar != nil:
+    let sv = freshSynth(ctx, "fmtFloatSep")
+    preamble.add mkLet(sv, strTy, mkStrOp(iekIntToStr, "$fsepc",
+                                          @[parseExpr(sepVar, preamble, ctx)]))
+    sepE = mkVar(sv)
   formatFloatText(n, spec, p, classifyType(opnd).ty, opnd, preamble, ctx,
-                  sep)
+                  sep, sepE)
 
 proc parseFormatValue(n: NimNode; recvName: string;
                       preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =

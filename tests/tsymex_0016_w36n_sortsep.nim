@@ -60,7 +60,6 @@ proc tu5(a: int) =
 proc tu5s(a: int) =
   let t = sorted(@[(a, 2), (1, 5), (a, 1)])
   if a == 1 and t[0] == (1, 1) and t[2] == (1, 2): symexTarget("hit")
-
 # ---- (1b) a float field: W-36m's split ---------------------------------------
 # off the NaN path at a free length: a witness is the model's
 proc tf1(s: seq[(float, int)]) =
@@ -189,3 +188,67 @@ suite "W-36n (1c): a tuple's `<` and `<=`":
     check pinFind(tl2s, tLabel("hit")).status == sxSat
     check pinFind(tl3, tLabel("hit")).status == sxUnsat
     check pinFind(tl3s, tLabel("hit")).status == sxSat
+
+# ---- (2) formatFloat with a `decimalSep` that is a variable -----------------
+# the text is `prefix & sep & suffix`, the point its own piece
+# (`fmtPointPiece`, `$fgen`'s `:v`); natively C prints at most one `.`
+proc ds1(x: float; c: char) =
+  if x == 0.5 and c == ',' and formatFloat(x, ffDecimal, 2, c) == "0,50":
+    symexTarget("hit")
+proc ds1s(x: float; c: char) =
+  if x == 0.5 and c == ',' and formatFloat(x, ffDecimal, 2, c) == "0.50":
+    symexTarget("hit")
+# `%g` (the point term of `$fgen`)
+proc ds2(x: float; c: char) =
+  if x == 0.5 and formatFloat(x, ffDefault, 0, c) == "0;5": symexTarget("hit")
+proc ds2s(x: float; c: char) =
+  if x == 0.5 and c == ';' and formatFloat(x, ffDefault, 0, c) == "0.5":
+    symexTarget("hit")
+# `%e`, and its zero (a literal text split at its point)
+proc ds3(x: float; c: char) =
+  if x == 1.5 and formatFloat(x, ffScientific, 2, c) == "1_50e+00":
+    symexTarget("hit")
+proc ds3s(x: float; c: char) =
+  if x == 0.0 and formatFloat(x, ffScientific, 1, c) == "0.0e+00" and
+     c != '.':
+    symexTarget("hit")
+# precision 0 keeps the point (`#`); from 2^53 the integer digits
+proc ds4(x: float; c: char) =
+  if x == 3.0 and c == ',' and formatFloat(x, ffDecimal, 0, c) == "3,":
+    symexTarget("hit")
+proc ds4s(x: float; c: char) =
+  if x == 1e17 and formatFloat(x, ffDecimal, 1, c) == "100000000000000000.0" and
+     c != '.':
+    symexTarget("hit")
+# the separator is free: the solver names it
+proc ds5(x: float; c: char) =
+  if x == 2.5 and formatFloat(x, ffDecimal, 1, c) == "2x5": symexTarget("hit")
+proc ds5s(x: float; c: char) =
+  if x == 2.5 and formatFloat(x, ffDecimal, 1, c).len != 3: symexTarget("hit")
+# another expression still declines by name
+proc dd1(x: float; c: char) =
+  if formatFloat(x, ffDecimal, 2, succ(c)) == "0x50": symexTarget("hit")
+
+suite "W-36n (2): formatFloat with a variable decimalSep":
+  test "native":
+    check formatFloat(0.5, ffDecimal, 2, ',') == "0,50"
+    check formatFloat(0.5, ffDefault, 0, ';') == "0;5"
+    check formatFloat(1.5, ffScientific, 2, '_') == "1_50e+00"
+    check formatFloat(0.0, ffScientific, 1, ',') == "0,0e+00"
+    check formatFloat(3.0, ffDecimal, 0, ',') == "3,"
+    check formatFloat(1e17, ffDecimal, 1, ',') == "100000000000000000,0"
+    check formatFloat(2.5, ffDecimal, 1, 'x') == "2x5"
+  test "exact":
+    check pinFind(ds1, tLabel("hit")).status == sxSat
+    check pinFind(ds1s, tLabel("hit")).status == sxUnsat
+    check pinFind(ds2, tLabel("hit")).status == sxSat
+    check pinFind(ds2s, tLabel("hit")).status == sxUnsat
+    check pinFind(ds3, tLabel("hit")).status == sxSat
+    check pinFind(ds3s, tLabel("hit")).status == sxUnsat
+    check pinFind(ds4, tLabel("hit")).status == sxSat
+    check pinFind(ds4s, tLabel("hit")).status == sxUnsat
+    check pinFind(ds5, tLabel("hit")).status == sxSat
+    check pinFind(ds5s, tLabel("hit")).status == sxUnsat
+  test "another separator expression: declined by name":
+    let c = cellKey(axStdlibBody, "strutils.formatFloat/window")
+    pinDecline(dd1, c, feUnsupportedOp, needle = "decimalSep")

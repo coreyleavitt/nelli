@@ -479,8 +479,9 @@ const explicitRows: seq[StdlibRow] = @[
     "`mod`/`div` by literals (W-36j), and a seq of `string` by `cmp` " &
     "(W-36k), and a float `sort`/`sorted` off the NaN path (W-36m; a " &
     "NaN's place is the merge's, so a free-length NaN arm declines here " &
-    "by name, unwalked: feUnsupportedOp); any other comparator or key and " &
-    "a compound element (W-36n), and any other `sort`, " &
+    "by name, unwalked: feUnsupportedOp), and a tuple of `int`, `bool`, " &
+    "`string` or float fields by `cmp` (W-36n, lexicographic); any other " &
+    "comparator or key, any other compound element, and any other `sort`, " &
     "`sorted` or `isSorted` is walked by body, exact at a concrete length, " &
     "a symbolic length declining at the walker's loop unwind (`maxLoopUnwind`)",
     nrTheory),
@@ -488,7 +489,8 @@ const explicitRows: seq[StdlibRow] = @[
     "`formatFloat`/`formatBiggestFloat` outside the window their digits are " &
     "computed in (RFC-0016 W-36f): since W-41j/W-41k every finite value " &
     "and a precision up to 32 is exact in every mode, so what is left is " &
-    "a `decimalSep` that is not a literal (a variable format or precision " &
+    "a `decimalSep` that is neither a literal nor a variable (a variable " &
+    "is the text's point piece, W-36n; a variable format or precision " &
     "is the case split over its literal values, W-36h)",
     nrTheory),
   neverFacet("typedthreads.createThread/concurrency",

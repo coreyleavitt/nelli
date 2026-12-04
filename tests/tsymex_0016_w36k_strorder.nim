@@ -100,6 +100,9 @@ suite "W-36k (1): a seq of strings by cmp":
 proc d2(x: float; c: char) =
   if x == 0.5 and formatFloat(x, ffDecimal, 2, c) == "0x50":
     symexTarget("hit")
+proc d2s(x: float; c: char) =
+  if x == 0.5 and formatFloat(x, ffDecimal, 2, c) == "0x5":
+    symexTarget("hit")
 # a string comparator lambda: W-36l admits it (its `cmp` is the `memcmp`
 # overload, read for its sign alone), exact (`tsymex_0016_w36l_sortrest`)
 proc sl1(s: seq[string]) =
@@ -118,9 +121,11 @@ proc fs4s(s: seq[float]) =
   if t.len > 1 and t[0] < t[1]: symexTarget("hit")
 
 suite "W-36k (2): declined by name (W-36l)":
-  test "a decimalSep that is not a literal":
-    let c = cellKey(axStdlibBody, "strutils.formatFloat/window")
-    pinDecline(d2, c, feUnsupportedOp, needle = "decimalSep")
+  test "a decimalSep that is not a literal (W-36n: a variable is exact)":
+    # W-36n: the point is its own piece of the text, the separator's byte
+    # (`tsymex_0016_w36n_sortsep`); it declined by name here before
+    check pinFind(d2, tLabel("hit")).status == sxSat
+    check pinFind(d2s, tLabel("hit")).status == sxUnsat
   test "a string comparator lambda at a symbolic length (W-36l: exact)":
     check pinFind(sl1, tLabel("hit")).status == sxUnsat
     check pinFind(sl1s, tLabel("hit")).status == sxSat

@@ -111,12 +111,15 @@ suite "W-36j (3): a key comparator over int":
     check pinFind(k4, tLabel("hit")).status == sxUnsat
     check pinFind(k4s, tLabel("hit")).status == sxSat
 
-# ---- (4) formatFloat's decimalSep: still declined by name (W-36k) ---------
+# ---- (4) formatFloat's decimalSep: a variable is exact since W-36n --------
 proc d2(x: float; c: char) =
   if x == 0.5 and formatFloat(x, ffDecimal, 2, c) == "0x50":
     symexTarget("hit")
+proc d2s(x: float; c: char) =
+  if x == 0.5 and formatFloat(x, ffDecimal, 2, c) == "0x5":
+    symexTarget("hit")
 
 suite "W-36j (4): formatFloat with a decimalSep that is not a literal":
-  test "declines by name (W-36k)":
-    let c = cellKey(axStdlibBody, "strutils.formatFloat/window")
-    pinDecline(d2, c, feUnsupportedOp, needle = "decimalSep")
+  test "a variable: exact (W-36n; declined by name before)":
+    check pinFind(d2, tLabel("hit")).status == sxSat
+    check pinFind(d2s, tLabel("hit")).status == sxUnsat

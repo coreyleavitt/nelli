@@ -20584,8 +20584,7 @@ proc orderBodySystemOnly(body: NimNode; depth: int): bool =
                    nnkHiddenCallConv} and body.len > 0:
     let h = body[0]
     if h.kind in {nnkOpenSymChoice, nnkClosedSymChoice}: return false
-    if h.kind == nnkSym and h.symKind in {nskProc, nskFunc, nskMethod,
-        nskConverter, nskTemplate, nskMacro}:
+    if h.kind == nnkSym and h.symKind in envOwnerSymKinds + {nskTemplate, nskMacro}:
       let ri = resolveRoutineImpl(h)
       let rk = if ri == nil: "" else: stdlibRoutineKey(ri)
       if not rk.startsWith("system."):
@@ -20630,7 +20629,7 @@ proc orderImplicitCmp(ri: NimNode): NimNode =
   while stack.len > 0:
     let x = stack.pop()
     if x.kind == nnkSym:
-      if x.strVal == "cmp" and x.symKind in {nskProc, nskFunc}: return x
+      if x.strVal == "cmp" and x.symKind in procValueSymKinds: return x
       continue
     for i in countdown(x.len - 1, 0): stack.add x[i]
   nil

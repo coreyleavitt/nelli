@@ -20529,6 +20529,18 @@ proc orderKeyChain(e, p: NimNode; keys: var seq[string]): bool =
       return true
   false
 
+proc orderCmpAdmitted(ci: NimNode; ek: IRTypeKind): bool =
+  ## RFC-0016 W-36l. `ci`, the routine a comparator calls, is `system.cmp`:
+  ## the generic (`==` then `<`), or over strings the `memcmp` overload
+  ## (`system.cmp/string`, what `cmp(x, y)` of two strings binds). Its
+  ## magnitude is the C library's, but `sort`, `sorted` and `isSorted` read
+  ## a comparator only for its sign (`cmp(..) * order <= 0`, `> 0`), and
+  ## that sign is the byte order: the generic's order (W-36e's
+  ## `noteSortComparators`).
+  if ci == nil: return false
+  let k = stdlibRoutineKey(ci)
+  k == "system.cmp" or (k == "system.cmp/string" and ek == itString)
+
 proc orderModelOp(n: NimNode; first: string): string =
   ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
   ## `sorted` or `sort` call `n` (`n[1]` the receiver), or "" to walk the
@@ -20548,6 +20560,11 @@ proc orderModelOp(n: NimNode; first: string): string =
   ## parameter under `mod`/`div` by integer literals other than 0 and -1
   ## (`orderKeyChain`): any key is a total preorder, those keys never raise.
   ## The key rides on the op as `;m<lit>`/`;d<lit>`, innermost first.
+  ##
+  ## RFC-0016 W-36l. A comparator over strings may call the `memcmp`
+  ## overload, bare or as a lambda's whole result (`orderCmpAdmitted`): it
+  ## was walked (`beBudgetExhausted` at a symbolic length), the lambda arm
+  ## having admitted the generic `system.cmp` alone.
   if n.len < 2: return ""
   let ri = resolveRoutineImpl(n[0])
   if ri == nil or stdlibRoutineKey(ri) notin
@@ -20577,8 +20594,7 @@ proc orderModelOp(n: NimNode; first: string): string =
          a.typeKind == ntyEnum and a.intVal in [0'i64, 1]:
       if a.intVal == 0: asc = not asc   # `Descending` is 0
     elif a.kind == nnkSym and a.strVal == "cmp" and
-         (let ci = resolveRoutineImpl(a); ci != nil and
-          stdlibRoutineKey(ci) == "system.cmp"):
+         orderCmpAdmitted(resolveRoutineImpl(a), ek):
       discard
     elif a.kind == nnkLambda and a.len >= 7 and a[3].kind == nnkFormalParams:
       var ps: seq[NimNode]
@@ -20595,8 +20611,7 @@ proc orderModelOp(n: NimNode; first: string): string =
       if ps.len != 2 or b.kind != nnkCall or b.len != 3 or
          b[0].kind != nnkSym or b[0].strVal != "cmp":
         return ""
-      let ci = resolveRoutineImpl(b[0])
-      if ci == nil or stdlibRoutineKey(ci) != "system.cmp": return ""
+      if not orderCmpAdmitted(resolveRoutineImpl(b[0]), ek): return ""
       var kx, ky: seq[string]
       if orderKeyChain(b[1], ps[0], kx) and orderKeyChain(b[2], ps[1], ky) and
          kx == ky:

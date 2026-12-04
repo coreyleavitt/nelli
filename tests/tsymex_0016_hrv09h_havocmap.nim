@@ -84,7 +84,7 @@ proc h4r(a, c: int) =
     ext2(b, x)
     (b.v and 15) + 100)
   if k[0] < 100 or k[1] > 115: symexTarget("hit")
-# The same over an opaque call that may raise (`x * 3` overflows): HRV-09i.
+# The same over an opaque call that may raise (`x * 3` overflows): HRV-09j (straight-line too, `tsymex_0016_hrv09i_havocsym` `u2`).
 proc h4o(a, c: int) =
   let b = Box(v: 0)
   let k = @[a, c].map(proc(x: int): int =
@@ -122,7 +122,7 @@ proc h6r(a: int) =
     x + (b.v and 0))
   if k.len != 3 or k[2] != 2 or k[0] != a: symexTarget("hit")
 
-# --- (1) a free length: the unroll's budget deposit (HRV-09i) -----------------
+# --- (1) a free length: the symbolic model, the havoc lifted (HRV-09i) -------
 proc v1r(xs: seq[int]) =
   let b = Box(v: 0)
   let k = xs.map(proc(x: int): int =
@@ -136,7 +136,7 @@ proc v2r(xs: seq[int]) =
     x)
   if xs.len == 2 and k[1] != xs[1]: symexTarget("hit")
 
-# --- (1) past the bound: declined by name (HRV-09i) ---------------------------
+# --- (1) past the bound: the symbolic model too (HRV-09i) ---------------------
 proc p1r(a: int) =
   let b = Box(v: 0)
   let xs = @[a, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -237,26 +237,21 @@ suite "HRV-09h":
     checkpoint $r.status & " " & show(r.errors)
     check r.status in {sxSat, sxUnknown}
 
-  test "(1) an opaque call in the body that may raise refutes nothing (HRV-09i)":
+  test "(1) an opaque call in the body that may raise refutes nothing (HRV-09j)":
     let r = pinFind(h4o, tLabel("hit"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxUnknown
     check named(r.errors, feOpaqueEffectHavoc)
 
-  test "(1) a free length is the unroll's budget deposit (HRV-09i)":
-    for r in [pinFind(v1r, tLabel("hit")), pinFind(v2r, tLabel("hit"))]:
-      checkpoint $r.status & " " & show(r.errors)
-      check r.status == sxUnknown
-      check named(r.errors, beBudgetExhaustedUnmodelled)
-      check not named(r.errors, ceClosureBodyUncertain)
+  test "(1) a free length is exact (HRV-09i: the havoc lifted per index)":
+    # Was the unroll's budget deposit (`sxUnknown`); the sat twins are
+    # `tsymex_0016_hrv09i_havocsym` `v1`, `p1`.
+    unsat(v1r); unsat(v2r)
 
-  test "(1) past the bound the havocked map is the budget deposit (HRV-09i)":
-    let r = pinFind(p1r, tLabel("hit"))
-    checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxUnknown
-    check named(r.errors, beBudgetExhaustedUnmodelled)
+  test "(1) past the bound the havocked map is exact (HRV-09i)":
+    unsat(p1r)
 
-  test "(2) an allocating body past the bound that raises (HRV-09i)":
+  test "(2) an allocating body past the bound that raises (HRV-09j)":
     let r = pinFind(d1, tLabel("hit"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxUnknown

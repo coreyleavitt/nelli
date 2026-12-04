@@ -1884,7 +1884,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-64b (698->699, renumbered from 725 at landing): a range-typed augmented target through a ref, a ptr, a value field or a seq element steps or converts as the simple variable's range arm; `cstring(s)` of a by-value string formal is its bytes up to the first NUL. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-85f (699->700, renumbered from 727 at landing): an `OrderedTable` closure result and a several-exit cache hit carry their order; a positional tuple element is mutated in place. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-24d (700->701, renumbered from 728 at landing): a local whose address reaches a routine that only stores through its `ptr` formal keeps an interval in the wrap scan; a declined statement, an unsafe cast and an unregistered nested callee no longer ban every int param. More params promote; no key bytes change.
-    check symexWalkerVersion == "701"
+    ## RFC-0016 HRV-09i (701->738, placeholder): a `map` whose body's opaque call havocs the heap, over a free length or past the bound, is the symbolic model with the havoc lifted per index. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "738"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

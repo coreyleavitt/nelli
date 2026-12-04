@@ -20,8 +20,9 @@
 ## Each definite verdict is `pinFind` (native replay on c and cpp) with a
 ## reachable twin and a refuting twin.
 ##
-## Kept declined by name (HRV-73e): `parseFloat`, `nre`'s calls, a symbolic
-## radix `len` in a short-circuit guard, a radix `len` above the pad bounds.
+## Kept declined by name: `parseFloat`, a radix `len` above the pad bounds
+## (HRV-73f). `nre`'s calls and a symbolic radix `len` in a `while` guard
+## are exact since HRV-73e (`d2`-`d4`).
 import std/[unittest, strutils, options]
 import std/nre
 import nelli
@@ -144,8 +145,8 @@ suite "HRV-73d: toHex of a byte string":
     sat(c1); unsat(c1d); sat(c2)
   test "declined by name (HRV-73e)":
     declined(d1, seUnsupportedStringOp)
-    declined(d2, seUnsupportedStringOp)
-    declined(d3, seUnsupportedStringOp)
-    declined(d4, seUnsupportedStringOp)
+    # RFC-0016 HRV-73e: the `nre` calls and a guard radix len are exact
+    # (`tsymex_0016_hrv73e_parity`).
+    sat(d2); sat(d3); sat(d4)
     declined(d5, seUnsupportedStringOp)
     declined(d6, feUnsupportedOp)

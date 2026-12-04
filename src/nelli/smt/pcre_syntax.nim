@@ -1908,7 +1908,10 @@ proc parseSpec*(sp: RegexSpec): PcreParse =
   ## verified against (`pcre_engine.pcreLibs`) every pattern is
   ## `psUnknown`, its reason `unverifiedLibReason()`: whether that library
   ## accepts a pattern, and what it matches, are not known.
-  if sp.flag notin ["re", "rex"]:
+  # RFC-0016 HRV-73e: `nre` is an `nre.re"..."` literal, compiled with no
+  # flags as std/re's `re` (the parser declines one whose `(*NAME)` nre
+  # moves into a flag).
+  if sp.flag notin ["re", "rex", "nre"]:
     return PcreParse(status: psUnknown,
                      reason: "a Regex value that is not a `re\"...\"` / " &
                              "`rex\"...\"` literal")

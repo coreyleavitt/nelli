@@ -129,7 +129,6 @@ suite "HRV-73: regex find / contains / match":
     declined(d2, seZ3StringIncomplete)
   test "nre (a false sxRaised before; exact since HRV-73e)":
     # RFC-0016 HRV-73e: `isSome(find)`, `contains` and `isSome(match)` read
-    # as std/re's; a `RegexMatch` value (`get.matchBounds`) is still walked
-    # as a routine and declines.
-    sat(n1); unsat(n1d); sat(n2); sat(n3)
-    declined(n4, feUnsupportedOp)
+    # as std/re's; RFC-0016 HRV-73f: a `RegexMatch` value (`get.matchBounds`)
+    # is std/re's `findBounds` of the attempt (`tsymex_0016_hrv73f_parity`).
+    sat(n1); unsat(n1d); sat(n2); sat(n3); sat(n4)

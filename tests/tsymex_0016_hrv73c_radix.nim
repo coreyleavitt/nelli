@@ -138,6 +138,7 @@ suite "HRV-73c: toHex of a string, other-width radix lens, a pure pad":
     sat(d5); unsat(d5d)
   test "declined by name":
     declined(d2, seUnsupportedStringOp)
-    declined(d4, seUnsupportedStringOp)
+    # RFC-0016 HRV-73f: a literal len up to `maxRadixLen` (16400) is exact.
+    sat(d4)
     # a symbolic len above `maxRadixSymLen` (272) declines on its path
     declined(d6, feUnsupportedOp)

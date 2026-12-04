@@ -703,7 +703,13 @@ proc regexLimitOfCall(sp: RegexSpec; pr: PcreParse; subject: Z3String;
     # `pcre_exec` stops at a limit (std/re returns the code): no error value
     # stands for it, so a path whose subject can reach a limit declines and
     # one within the safe length keeps the exact value.
-    if foldedLiteral(r.b): return
+    # (the value of the call's own kind: `r.b` is nil for an int or string
+    # entry -- reading it crashed `getAstKind`, HRV-73f)
+    let folded = case kind
+                 of svBool: foldedLiteral(r.b)
+                 of svString: foldedLiteral(r.s)
+                 else: foldedLiteral(r.i)
+    if folded: return
     let reach = regexReach(sp, pr)
     if reach.never: return
     syncUninitReadCond(len(subject) > mkInt(reach.safe), seUnsupportedRegex,
@@ -768,6 +774,21 @@ proc lowerRegexCall(env: Env, e: IRExpr): SymVal =
       else: below or (start > mkInt(2147483647'i64))
     syncRangeDefectCond(outside)
   regexOutcomeGate(sp, pr)
+  if sp.flag == "nre" and pr.utf:
+    # RFC-0016 HRV-73f. In UTF mode `pcre_exec` reports a subject that is not
+    # valid UTF-8, or a start inside a character, by a code
+    # (PCRE_ERROR_BADUTF8, _BADUTF8_OFFSET): std/re reads a miss or the
+    # code, nre raises `InvalidUnicodeError`, which no value stands for, so
+    # that path declines (it read as the miss: a false verdict).
+    let lenS = len(recv.str)
+    let invalid = not matches(recv.str, utf8ValidRe())
+    let inside = (start > mkInt(0)) and (start < lenS) and
+                 matches(substr(recv.str, start, mkInt(1)),
+                         byteSetRe({'\x80'..'\xBF'}))
+    syncUninitReadCond(invalid or inside, seUnsupportedRegex,
+      "nre's " & sp.entry & " in UTF mode on a subject that is not valid " &
+      "UTF-8, or from a start inside a character, raises " &
+      "InvalidUnicodeError; that raise is not modelled")
   # RFC-0005 S8bb: a captures overload's group carries the length of its
   # `matches` argument and the element's value before the call.
   # (`findBounds`' bounds overload: an svInt field, `iekStrFindRe`.)

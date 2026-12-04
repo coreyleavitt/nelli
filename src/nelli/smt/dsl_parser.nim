@@ -12477,12 +12477,14 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
   let res = formatFloatText(n, spec, p, cls, opnd, preamble, ctx)
   mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), res]))
 
-proc nreMovesOptions(pattern: string): bool =
-  ## RFC-0016 HRV-73e. True when `nre.re` (lib/impure/nre.nim, Nim 2.2.10,
-  ## `extractOptions`) would take a leading `(*NAME)` out of `pattern` into
-  ## a compile flag or `NO_STUDY`, so the pattern PCRE compiles is not the
-  ## text: the same scan, reporting only whether it removed anything.
-  ## `(*NAME)` in `SkipOptions`, or with an `=`, stays in the pattern.
+proc nreExtractOptions(pattern: string): tuple[pat: string; moved: seq[string]] =
+  ## RFC-0016 HRV-73e, HRV-73f. `nre.re`'s `extractOptions` (lib/impure/nre.nim,
+  ## Nim 2.2.10): a leading run of `(*NAME)` verbs. One in `SkipOptions`, or
+  ## with an `=`, stays in the pattern PCRE compiles; one in nre's flag table
+  ## (`NEVER_UTF`, `ANCHORED`, `DOLLAR_ENDONLY`, `FIRSTLINE`,
+  ## `NO_AUTO_CAPTURE`, `JAVASCRIPT_COMPAT`, `U`) is taken out of it into a
+  ## compile flag, and `NO_STUDY` out of it to skip `pcre_study`. Returns the
+  ## pattern PCRE compiles and the names moved, in order.
   const skip = ["LIMIT_MATCH=", "LIMIT_RECURSION=", "NO_AUTO_POSSESS",
                 "NO_START_OPT", "UTF8", "UTF16", "UTF32", "UTF", "UCP", "CR",
                 "LF", "CRLF", "ANYCRLF", "ANY", "BSR_ANYCRLF", "BSR_UNICODE"]
@@ -12497,8 +12499,8 @@ proc nreMovesOptions(pattern: string): bool =
       if c != '*': break
     elif c == ')':
       let name = pattern[optionStart + 2 .. i - 1]
-      if equals or name in skip: discard
-      elif name in moved: return true
+      if equals or name in skip: result.pat.add pattern[optionStart .. i]
+      elif name in moved: result.moved.add name
       else: break
       optionStart = i + 1
       equals = false
@@ -12508,7 +12510,8 @@ proc nreMovesOptions(pattern: string): bool =
         if pattern[optionStart + 2 .. i] notin skip: break
       elif c notin {'A'..'Z', '0'..'9', '_'}:
         break
-  false
+  if optionStart <= pattern.high:
+    result.pat.add pattern[optionStart .. pattern.high]
 
 proc nreRegexCall(n: NimNode): bool =
   ## RFC-0016 HRV-73e. `n` is a call of `nre`'s `find`, `match` or
@@ -12518,30 +12521,60 @@ proc nreRegexCall(n: NimNode): bool =
     n[0].owner.kind == nnkSym and n[0].owner.strVal == "nre" and
     isStdlibDecl(n[0])
 
-proc parseNreCall(n: NimNode; negate: bool; preamble: var seq[IRStmt];
-                  ctx: ParseCtx): IRExpr =
-  ## RFC-0016 HRV-73e. `contains(s, re"p")`, `isSome`/`isNone` of
-  ## `find(s, re"p")` and of `match(s, re"p")` from `nre` (`n` the nre call,
-  ## `negate` for `isNone`). nre's `matchImpl` (Nim 2.2.10) is the same
-  ## `pcre_exec` as std/re's `contains`/`match` (unanchored, or with
-  ## `PCRE_ANCHORED` for `match`) on a pattern `re` compiles with no flags and
-  ## studies as std/re does, so a match or a miss reads as theirs
-  ## (`iekStrMatch`). It differs where PCRE stops at one of its own limits:
-  ## nre raises `RegexInternalError` where std/re returns a code, so the call
-  ## carries the flag `nre` and its limit world is a decline on the path, not
-  ## an error value (`regexLimitOfCall`). Declined by name: a pattern that is
-  ## not a literal, that PCRE rejects (nre raises `SyntaxError`), whose
-  ## leading `(*NAME)` nre moves into a compile flag, and a `start` or
-  ## `endpos` other than the defaults.
-  let entry = if n[0].strVal == "match": "match" else: "contains"
-  let (flag, pat) = regexLiteralOfCtx(n[2], ctx)
-  template decline(why: string): IRExpr =
-    mkStrOp(iekStrUnsupported, "nre_" & n[0].strVal & "_" & why, @[],
-            tBool())
-  if flag != "re": return decline("pattern")
-  if parsePcre(pat, false).status == psRejected:
-    return decline("rejected_pattern")
-  if nreMovesOptions(pat): return decline("option_verb")
+type NreCallParts = object
+  ## RFC-0016 HRV-73f. An nre call read for the walker (`nreCallParts`).
+  why: string        ## "" when modelled, else the decline's name
+  entry: string      ## std/re's `match` (anchored) or `contains`
+  pat: string        ## the pattern PCRE compiles, as the model reads it
+  anchored: bool
+  recv, subj, start: IRExpr   ## atoms: the string, the subject PCRE reads
+                              ## (`str[0 ..< strlen]`), the start offset
+
+proc nreCallParts(n: NimNode; preamble: var seq[IRStmt];
+                  ctx: ParseCtx): NreCallParts =
+  ## RFC-0016 HRV-73e, HRV-73f. `find` / `match` / `contains` of nre (`n` the
+  ## call): the pattern, and the subject and start `pcre_exec` is given.
+  ## nre's `matchImpl` (lib/impure/nre.nim, Nim 2.2.10, probed): `strlen` is
+  ## `str.len` for the default `endpos` (`int.high`), else `endpos + 1`;
+  ## `doAssert(strlen <= str.len)` (`AssertionDefect`); `cint(strlen)` and
+  ## `cint(start)` raise `RangeDefect` outside int32; `pcre_exec` on
+  ## `str[0 ..< strlen]` from `start` reports a negative length
+  ## (PCRE_ERROR_BADLENGTH) or a start outside `0 .. strlen`
+  ## (PCRE_ERROR_BADOFFSET) by a code nre raises as `RegexInternalError`;
+  ## otherwise the match is std/re's from `start` on that prefix. The
+  ## statements go to `preamble` in that order. The verbs `nre.re` moves into
+  ## compile flags (`nreExtractOptions`): `(*ANCHORED)` is `match`'s
+  ## anchoring (`PCRE_ANCHORED` at compile or at exec is the same attempt);
+  ## `(*NO_STUDY)` changes no verdict (the limit world is a path decline for
+  ## nre either way, `regexLimitOfCall`); `(*U)` is `UTF8 or UCP`, written as
+  ## those verbs; `(*DOLLAR_ENDONLY)` changes only `$`, `(*NO_AUTO_CAPTURE)`
+  ## only a group reference or a `(?` construct, `(*NEVER_UTF)` only a
+  ## `(*UTF` verb, so each is a no-op where the pattern has none of its
+  ## subject and declines by name otherwise, as `(*FIRSTLINE)` and
+  ## `(*JAVASCRIPT_COMPAT)` do. Declined by name too: a pattern that is not
+  ## a literal, or that PCRE rejects (nre raises `SyntaxError`).
+  template bail(w: string) =
+    result.why = w
+    return
+  let (flag, raw) = regexLiteralOfCtx(n[2], ctx)
+  if flag != "re": bail("pattern")
+  var (pat, moved) = nreExtractOptions(raw)
+  result.anchored = n[0].strVal == "match"
+  for name in moved:
+    case name
+    of "ANCHORED": result.anchored = true
+    of "NO_STUDY": discard
+    of "U": pat = "(*UTF8)(*UCP)" & pat
+    of "NEVER_UTF":
+      if "(*UTF" in pat or "U" in moved: bail("option_verb")
+    of "DOLLAR_ENDONLY":
+      if '$' in pat: bail("option_verb")
+    of "NO_AUTO_CAPTURE":
+      if '\\' in pat or "(?" in pat: bail("option_verb")
+    else: bail("option_verb")
+  if parsePcre(pat, false).status == psRejected: bail("rejected_pattern")
+  result.pat = pat
+  result.entry = if result.anchored: "match" else: "contains"
   proc constInt(a: NimNode): tuple[ok: bool, v: BiggestInt] =
     # An int literal, or `high(int)` / `int.high` as the default reads.
     var x = a
@@ -12559,12 +12592,131 @@ proc parseNreCall(n: NimNode; negate: bool; preamble: var seq[IRStmt];
     (false, 0)
   let st = constInt(n[3])
   let ep = constInt(n[4])
-  if not st.ok or st.v != 0 or not ep.ok or ep.v != BiggestInt(high(int)):
-    return decline("start_endpos")
-  let recvIR = parseExpr(n[1], preamble, ctx)
-  let call = mkStrOp(iekStrMatch, encodeRegexSpec(entry, "nre", pat),
-                     @[recvIR, mkIntLit(0)])
+  let stDefault = st.ok and st.v == 0
+  let epDefault = ep.ok and ep.v == BiggestInt(high(int))
+  # The string, then `start` and `endpos`, read in Nim's order; each bound
+  # once (the guards and the match read them again).
+  template atom(a: NimNode; tag: string; ty: IRType): IRExpr =
+    block:
+      var ir = parseAtomicOperand(a, preamble, ctx)
+      if not isAtomicIR(ir):
+        let t = freshSynth(ctx, tag)
+        preamble.add mkLet(t, ty, ir)
+        ir = mkVar(t)
+      ir
+  let intTy = tInt(64, signed = true)
+  let strTy = IRType(kind: itString)
+  result.recv = atom(n[1], "nreStr", strTy)
+  result.start = if stDefault: mkIntLit(0) else: atom(n[3], "nreStart", intTy)
+  result.subj = result.recv
+  if stDefault and epDefault: return
+  let lenIR = mkStrOp(iekStrLen, "len", @[result.recv])
+  var strlen: IRExpr = lenIR
+  if not epDefault:
+    let epIR = atom(n[4], "nreEndpos", intTy)
+    if ep.ok:
+      strlen = mkIntLit(int64(ep.v) + 1)
+    else:
+      let sl = freshSynth(ctx, "nreStrlen")
+      preamble.add mkLet(sl, intTy, lenIR)
+      preamble.add mkIf(@[mkBranch(
+        mkBinop(bNe, epIR, mkIntLit(high(int64))),
+        mkAssign(sl, mkBinop(bAdd, epIR, mkIntLit(1))))])
+      strlen = mkVar(sl)
+    # `doAssert(strlen <= str.len)`, then `cint(strlen)`
+    preamble.add mkIf(@[mkBranch(mkBinop(bGt, strlen, lenIR),
+                                 mkRaise("AssertionDefect", nil))])
+    preamble.add mkIf(@[mkBranch(
+      mkBinop(bLt, strlen, mkIntLit(-2147483648'i64)),
+      mkRaise("RangeDefect", nil))])
+    # the subject PCRE reads: `str[0 ..< strlen]`
+    let sj = freshSynth(ctx, "nreSubject")
+    if ep.ok:
+      preamble.add mkLet(sj, strTy,
+        mkStrOp(iekStrSubstr, "[]", @[result.recv, mkIntLit(0), epIR]))
+    else:
+      preamble.add mkLet(sj, strTy, result.recv)
+      preamble.add mkIf(@[mkBranch(
+        mkBinop(bNe, epIR, mkIntLit(high(int64))),
+        mkAssign(sj, mkStrOp(iekStrSubstr, "[]",
+                             @[result.recv, mkIntLit(0), epIR])))])
+    result.subj = mkVar(sj)
+  if not stDefault:
+    # `cint(start)` (the std/re lowering forks this one as well)
+    preamble.add mkIf(@[mkBranch(
+      mkBinop(bOr, mkBinop(bLt, result.start, mkIntLit(-2147483648'i64)),
+              mkBinop(bGt, result.start, mkIntLit(2147483647'i64))),
+      mkRaise("RangeDefect", nil))])
+  # `pcre_exec`'s own refusals: a negative length, a start outside
+  # `0 .. strlen` -- nre raises `RegexInternalError` for each code.
+  var bad = mkBinop(bLt, strlen, mkIntLit(0))
+  if not stDefault:
+    bad = mkBinop(bOr, bad,
+                  mkBinop(bOr, mkBinop(bLt, result.start, mkIntLit(0)),
+                          mkBinop(bGt, result.start, strlen)))
+  preamble.add mkIf(@[mkBranch(bad, mkRaise("RegexInternalError", nil))])
+
+proc parseNreCall(n: NimNode; negate: bool; preamble: var seq[IRStmt];
+                  ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-73e, HRV-73f. `contains(s, re"p", start, endpos)`,
+  ## `isSome`/`isNone` of `find(..)` and of `match(..)` from `nre` (`n` the
+  ## nre call, `negate` for `isNone`): one `pcre_exec`, std/re's `contains`
+  ## or (anchored) `match` on the subject and start `nreCallParts` reads
+  ## (`iekStrMatch`, flag `nre`). Where PCRE stops at one of its own limits
+  ## nre raises `RegexInternalError` where std/re returns a code, so the call
+  ## carries the flag `nre` and its limit world is a decline on the path, not
+  ## an error value (`regexLimitOfCall`), as is an invalid UTF-8 subject in
+  ## UTF mode (`InvalidUnicodeError`).
+  let parts = nreCallParts(n, preamble, ctx)
+  if parts.why != "":
+    return mkStrOp(iekStrUnsupported, "nre_" & n[0].strVal & "_" & parts.why,
+                   @[], tBool())
+  let call = mkStrOp(iekStrMatch, encodeRegexSpec(parts.entry, "nre", parts.pat),
+                     @[parts.subj, parts.start])
   if negate: mkUnop(uNot, call) else: call
+
+proc parseNreMatchValue(n, call: NimNode; wantStr: bool;
+                        preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr =
+  ## RFC-0016 HRV-73f. `matchBounds(get(find(..)))` (`n`; `call` the nre
+  ## `find`/`match`) and `match(get(..))`: the `RegexMatch` nre's `find` or
+  ## `match` returns, read whole. `get` of a miss raises `UnpackDefect`
+  ## (std/options); `matchBounds` is `pcreMatchBounds[0]` as `a .. b - 1`,
+  ## std/re's `findBounds` of the same attempt (an anchored one: the start
+  ## and `matchLen`), in the string's own offsets; `match` is
+  ## `str.substr(a, b)` of those bounds.
+  let parts = nreCallParts(call, preamble, ctx)
+  if parts.why != "":
+    return mkStrOp(iekStrUnsupported,
+                   "nre_" & call[0].strVal & "_" & parts.why, @[],
+                   classifyType(n).ty)
+  proc spec(what: string): string = encodeRegexSpec(what, "nre", parts.pat)
+  let intTy = tInt(64, signed = true)
+  let hit = freshSynth(ctx, "nreHit")
+  preamble.add mkLet(hit, tBool(),
+    mkStrOp(iekStrMatch, spec(parts.entry), @[parts.subj, parts.start]))
+  preamble.add mkIf(@[mkBranch(mkUnop(uNot, mkVar(hit)),
+                               mkRaise("UnpackDefect", nil))])
+  let first = freshSynth(ctx, "nreFirst")
+  let last = freshSynth(ctx, "nreLast")
+  if parts.anchored:
+    preamble.add mkLet(first, intTy, parts.start)
+    let ml = freshSynth(ctx, "nreMatchLen")
+    preamble.add mkLet(ml, intTy,
+      mkStrOp(iekStrFindRe, spec("matchLen"), @[parts.subj, parts.start],
+              intTy))
+    preamble.add mkLet(last, intTy,
+      mkBinop(bSub, mkBinop(bAdd, parts.start, mkVar(ml)), mkIntLit(1)))
+  else:
+    preamble.add mkLet(first, intTy,
+      mkStrOp(iekStrFindRe, spec("findBoundsFirst"),
+              @[parts.subj, parts.start], intTy))
+    preamble.add mkLet(last, intTy,
+      mkStrOp(iekStrFindRe, spec("findBoundsLast"),
+              @[parts.subj, parts.start], intTy))
+  if wantStr:
+    return mkStrOp(iekStrSubstr, "[]",
+                   @[parts.recv, mkVar(first), mkVar(last)])
+  mkTupleLit(@[mkVar(first), mkVar(last)], classifyType(n).ty)
 
 proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
                           ctx: ParseCtx): IRExpr =
@@ -22632,6 +22784,24 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         inner = inner[^1]
       if nreRegexCall(inner) and inner[0].strVal in ["find", "match"]:
         return parseNreCall(inner, calleeSym.strVal == "isNone", preamble, ctx)
+    # RFC-0016 HRV-73f: nre's `matchBounds` / `match` of `get(find(..))` or
+    # `get(match(..))`: the `RegexMatch` read whole (`parseNreMatchValue`).
+    if calleeSym.strVal in ["matchBounds", "match"] and n.len == 2 and
+       calleeSym.owner.kind == nnkSym and calleeSym.owner.strVal == "nre":
+      var inner = n[1]
+      while inner.kind in {nnkHiddenStdConv, nnkHiddenSubConv,
+                           nnkHiddenDeref} and inner.len > 0:
+        inner = inner[^1]
+      if inner.kind in nnkCallKinds and inner.len == 2 and
+         inner[0].kind == nnkSym and inner[0].strVal == "get" and
+         inner[0].owner.kind == nnkSym and inner[0].owner.strVal == "options":
+        var call = inner[1]
+        while call.kind in {nnkHiddenStdConv, nnkHiddenSubConv,
+                            nnkHiddenDeref} and call.len > 0:
+          call = call[^1]
+        if nreRegexCall(call) and call[0].strVal in ["find", "match"]:
+          return parseNreMatchValue(n, call, calleeSym.strVal == "match",
+                                    preamble, ctx)
     if calleeSym.strVal in ["formatFloat", "formatBiggestFloat"] and
        n.len in 2 .. 5 and not isUserCallee(calleeSym) and
        isStdlibDecl(calleeSym) and

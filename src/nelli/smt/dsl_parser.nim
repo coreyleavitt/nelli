@@ -1710,6 +1710,21 @@ type
                                    ## (`ctStoreDecl`), the IR bool that holds
                                    ## whether its storage exists, last
                                    ## declared last (`ctStoreOf`).
+    dqGhosts*: seq[tuple[sym: NimNode, cap, unheld: string]]
+                                   ## RFC-0016 W-19i (2). Per local Deque
+                                   ## whose every mention is read
+                                   ## (`dqGhostDecl`), the IR int that holds
+                                   ## its capacity (0: no storage) and the IR
+                                   ## seq of its unheld slots by offset from
+                                   ## the tail (absent entries clean), last
+                                   ## declared last (`dqGhostIdx`).
+    dqPastX*: seq[tuple[x: NimNode, unheld, off: string]]
+                                   ## RFC-0016 W-19i (2). Per `mitems` body
+                                   ## parsed for an iteration past a tracked
+                                   ## deque's last element, innermost last:
+                                   ## the loop variable (a plain local there),
+                                   ## the ghost it writes through and the
+                                   ## slot's offset (`dqPastWrite`).
     iterBodies*: seq[tuple[own: bool, caller: set[CheckOption]]]
                                    ## RFC-0016 W3-z P2. Per iterator being
                                    ## inlined, innermost last: `own` where it
@@ -15796,6 +15811,296 @@ proc dequeRecv(n: NimNode): NimNode =
   let r = unwrapHidden(n[1])
   if r.kind == nnkSym: r else: nil
 
+const dqGhostMutators = ["addLast", "addFirst", "popLast", "popFirst",
+                         "clear", "shrink"]
+  ## RFC-0016 W-19i (2). The `std/deques` routines that move a tracked
+  ## deque's head or tail; each updates its ghost where it is lowered
+  ## (`parseDequeStmt`, `parseDequeExpr`).
+const dqHeldOnly = ["[]=", "[]", "peekFirst", "peekLast", "mitems"]
+  ## RFC-0016 W-19i (2). The `std/deques` routines that take a deque by `var`
+  ## and write only a slot it holds (an index past the length raises), or
+  ## (`mitems`) the loop's own element, which `parseMutIter` follows.
+
+proc dqGhostIdx(ctx: ParseCtx; n: NimNode): int =
+  ## RFC-0016 W-19i (2). The index in `ctx.dqGhosts` of the tracked deque `n`
+  ## names (hidden wrappers peeled), -1 when it is not tracked.
+  result = -1
+  if ctx.dqGhosts.len == 0 or n == nil: return
+  let s = unwrapHidden(n)
+  if s.kind != nnkSym: return
+  for k in countdown(ctx.dqGhosts.high, 0):
+    if ctx.dqGhosts[k].sym == s: return k
+
+proc dqNextPow2(x: int64): int64 =
+  ## `math.nextPowerOfTwo` for a size `initImpl` takes (0 and below: 1).
+  result = 1
+  while result < x: result = result * 2
+
+proc dqGhostInit(ctx: ParseCtx; ini: NimNode;
+                 ty: IRType): tuple[cap, unheld: IRExpr] =
+  ## RFC-0016 W-19i (2). The ghost of a deque built by `ini` (`deques.nim`
+  ## 2.2.10): no storage for the default value; `nextPowerOfTwo` of the size
+  ## for `initDeque` (4 by default) and of the literal's length for
+  ## `toDeque` (`initImpl`: a fresh seq, every slot clean); a tracked
+  ## deque's own. (nil, nil) for any other initializer.
+  if ini.kind == nnkEmpty: return (mkIntLit(0), zeroValueForType(ty))
+  let x = unwrapHidden(ini)
+  if x.kind == nnkSym:
+    let k = ctx.dqGhostIdx(x)
+    if k >= 0:
+      return (mkVar(ctx.dqGhosts[k].cap), mkVar(ctx.dqGhosts[k].unheld))
+    return
+  if x.kind notin {nnkCall, nnkCommand} or not isDequeCall(x): return
+  var arg = if x.len == 2: x[1] else: nil
+  while arg != nil and arg.kind in {nnkHiddenStdConv, nnkConv} and
+        arg.len >= 1:
+    arg = arg[arg.len - 1]
+  case x[0].strVal
+  of "initDeque":
+    if x.len == 1:
+      return (mkIntLit(4), zeroValueForType(ty))
+    if arg != nil and arg.kind in nnkCharLit..nnkUInt64Lit and
+       arg.intVal >= 0 and arg.intVal <= maxModelledInitialSize:
+      return (mkIntLit(dqNextPow2(arg.intVal)), zeroValueForType(ty))
+  of "toDeque":
+    if arg != nil and arg.kind == nnkBracket:
+      return (mkIntLit(dqNextPow2(int64(arg.len))), zeroValueForType(ty))
+  else: discard  # k2: fail-closed: (nil, nil): the deque is not tracked
+
+proc dqUsesOk(n, sym: NimNode; ctx: ParseCtx; ty: IRType;
+              chain: var seq[NimNode]): bool =
+  ## RFC-0016 W-19i (2). Every mention of `sym` under `n` is one the deque
+  ## ghost follows: a by-value read, the deque of a `dqGhostMutators` or
+  ## `dqHeldOnly` routine, or the target of an assignment from a deque
+  ## `dqGhostInit` reads. Anything else (`addr`, a `var` argument of
+  ## another routine, a routine body that captures it) is not.
+  if n == sym:
+    let p = if chain.len > 0: chain[^1] else: nil
+    if p != nil and p.kind == nnkAsgn and p.len == 2 and p[0] == sym:
+      return ctx.dqGhostInit(p[1], ty).cap != nil
+    if p != nil and p.kind in {nnkAddr, nnkHiddenDeref}: return false
+    if p == nil or p.kind != nnkHiddenAddr: return true
+    if chain.len < 2: return false
+    let call = chain[^2]
+    return call.kind in {nnkCall, nnkCommand} and call.len >= 2 and
+      call[1] == p and isDequeCall(call) and
+      (call[0].strVal in dqGhostMutators or call[0].strVal in dqHeldOnly)
+  if n.kind in RoutineNodes: return not mentionsSym(n, sym)
+  if n.len == 0: return true
+  chain.add n
+  for c in n:
+    if not dqUsesOk(c, sym, ctx, ty, chain): return false
+  chain.setLen(chain.len - 1)
+  true
+
+proc dqGhostDecl(ctx: ParseCtx; defs, rest: NimNode): seq[IRStmt] =
+  ## RFC-0016 W-19i (2). The ghost of a local Deque of int or bool elements
+  ## declared by `defs` whose every later mention (`rest`, its scope) the
+  ## ghost follows (`dqUsesOk`): its capacity and its unheld slots, both
+  ## registered for `dqGhostIdx`. Empty otherwise: the deque is not tracked
+  ## and a read past its last element keeps the named decline.
+  let sym = defs[0]
+  if sym.kind != nnkSym or defs.len < 3: return
+  let ty = classifyType(sym).ty
+  if ty == nil or ty.kind != itSeq or not ty.seqDeque or
+     ty.seqElemTy == nil or ty.seqElemTy.kind notin {itInt, itBool}: return
+  let ini = ctx.dqGhostInit(defs[2], ty)
+  if ini.cap == nil: return
+  var chain: seq[NimNode]
+  if not dqUsesOk(rest, sym, ctx, ty, chain): return
+  let cap = freshSynth(ctx, "dqCap")
+  let unheld = freshSynth(ctx, "dqUnheld")
+  ctx.dqGhosts.add (sym: sym, cap: cap, unheld: unheld)
+  @[mkLet(cap, tInt(), ini.cap), mkLet(unheld, ty, ini.unheld)]
+
+proc dqCleanAtTail(ctx: ParseCtx; k: int; elemTy: IRType): IRStmt =
+  ## RFC-0016 W-19i (2). A clean slot becomes offset 0 (`popLast` moves the
+  ## tail back over the slot it resets): the tracked unheld slots shift up
+  ## by one. Nothing to do while none is tracked (absent entries are clean).
+  let u = ctx.dqGhosts[k].unheld
+  let tv = freshSynth(ctx, "dqcv")
+  let ti = freshSynth(ctx, "dqci")
+  mkIf(@[mkBranch(mkBinop(bGt, mkSeqLen(mkVar(u)), mkIntLit(0)), mkBlock(@[
+    mkLet(tv, elemTy, zeroValueForType(elemTy)),
+    mkLet(ti, tInt(), mkIntLit(0), isIntOffsetLocal = true),
+    mkAssign(u, mkSeqInsert(mkVar(u), mkVar(tv), mkVar(ti), grow = true)),
+    mkAssign(u, mkSeqInsert(mkVar(u), mkVar(tv), mkVar(ti)))]))])
+
+proc dqGhostAdd(ctx: ParseCtx; k: int; recv: string; ty: IRType;
+                first: bool): seq[IRStmt] =
+  ## RFC-0016 W-19i (2). Before `addLast`/`addFirst` of a tracked deque
+  ## (`expandIfNeeded`): no storage becomes 4 slots, then a full deque
+  ## doubles into a fresh seq (every unheld slot clean). Then `addLast`
+  ## takes the slot at offset 0 and `addFirst` the last unheld one.
+  let g = ctx.dqGhosts[k]
+  let u = g.unheld
+  result.add mkIf(@[mkBranch(mkBinop(bEq, mkVar(g.cap), mkIntLit(0)),
+                             mkAssign(g.cap, mkIntLit(4)))])
+  result.add mkIf(@[mkBranch(
+    mkBinop(bEq, mkSeqLen(mkVar(recv)), mkVar(g.cap)),
+    mkBlock(@[mkAssign(g.cap, mkBinop(bMul, mkVar(g.cap), mkIntLit(2))),
+              mkAssign(u, zeroValueForType(ty))]))])
+  if first:
+    result.add mkIf(@[mkBranch(
+      mkBinop(bEq, mkSeqLen(mkVar(u)),
+              mkBinop(bSub, mkVar(g.cap), mkSeqLen(mkVar(recv)))),
+      mkAssign(u, mkSeqDel(mkVar(u),
+                           mkBinop(bSub, mkSeqLen(mkVar(u)), mkIntLit(1)),
+                           shift = true)))])
+  else:
+    result.add mkIf(@[mkBranch(mkBinop(bGt, mkSeqLen(mkVar(u)), mkIntLit(0)),
+      mkAssign(u, mkSeqDel(mkVar(u), mkIntLit(0), shift = true)))])
+
+proc dqGhostClear(ctx: ParseCtx; k: int; recv: string;
+                  elemTy: IRType): IRStmt =
+  ## RFC-0016 W-19i (2). Before `clear` of a tracked deque: it resets every
+  ## held slot and moves the tail back to the head, as many `popLast`s.
+  let n = freshSynth(ctx, "dqcn")
+  mkIf(@[mkBranch(
+    mkBinop(bGt, mkSeqLen(mkVar(ctx.dqGhosts[k].unheld)), mkIntLit(0)),
+    mkBlock(@[mkLet(n, tInt(), mkSeqLen(mkVar(recv))),
+      mkWhile(mkBinop(bGt, mkVar(n), mkIntLit(0)), mkBlock(@[
+        ctx.dqCleanAtTail(k, elemTy),
+        mkAssign(n, mkBinop(bSub, mkVar(n), mkIntLit(1)))]))]))])
+
+proc dqGhostAssign(ctx: ParseCtx; n: NimNode): seq[IRStmt] =
+  ## RFC-0016 W-19i (2). After `d = e` to a tracked deque, `e`'s ghost (a
+  ## copy keeps every slot and the head, so the offsets from the tail too).
+  if ctx.dqGhosts.len == 0 or n.kind != nnkAsgn or n.len != 2: return
+  let k = ctx.dqGhostIdx(n[0])
+  if k < 0 or unwrapHidden(n[0]).kind != nnkSym: return
+  let ini = ctx.dqGhostInit(n[1], classifyType(ctx.dqGhosts[k].sym).ty)
+  if ini.cap == nil: return
+  let tc = freshSynth(ctx, "dqac")
+  let tu = freshSynth(ctx, "dqau")
+  @[mkLet(tc, tInt(), ini.cap),
+    mkLet(tu, classifyType(ctx.dqGhosts[k].sym).ty, ini.unheld),
+    mkAssign(ctx.dqGhosts[k].cap, mkVar(tc)),
+    mkAssign(ctx.dqGhosts[k].unheld, mkVar(tu))]
+
+proc dqPastRead(ctx: ParseCtx; k: int; recv: string; c: IRExpr;
+                elemTy: IRType; site: NimNode;
+                stmts: var seq[IRStmt]): string =
+  ## RFC-0016 W-19i (2). The slot `deq.data[(deq.head + c) and deq.mask]` an
+  ## iterator reads at a position `c` at or past the tracked deque's length:
+  ## an IndexDefect with no storage; below the capacity the unheld slot at
+  ## offset `c - len` from the tail; past it (only after `d = e` shrank the
+  ## capacity) the position `c mod cap`, held or not. The name bound to it.
+  let g = ctx.dqGhosts[k]
+  result = freshSynth(ctx, "dqPast")
+  let w = freshSynth(ctx, "dqW")
+  let held = freshSynth(ctx, "dqHeld")
+  let un = freshSynth(ctx, "dqUn")
+  let off = freshSynth(ctx, "dqOff")
+  stmts.add mkLet(result, elemTy, zeroValueForType(elemTy))
+  stmts.add mkIf(@[mkBranch(mkBinop(bEq, mkVar(g.cap), mkIntLit(0)),
+                            mkRaise("IndexDefect", nil))])
+  stmts.add mkLet(w, tInt(), c)
+  stmts.add mkIf(@[mkBranch(mkBinop(bGe, mkVar(w), mkVar(g.cap)),
+    mkAssign(w, mkBinop(bMod, mkVar(w), mkVar(g.cap))))])
+  stmts.add mkIf(@[mkBranch(mkBinop(bLt, mkVar(w), mkSeqLen(mkVar(recv))),
+    mkBlock(@[mkIndexStmt(held, mkVar(recv), mkVar(w), elemTy, siteLoc(site)),
+              mkAssign(result, mkVar(held))]))],
+    mkBlock(@[
+      mkLet(off, tInt(), mkBinop(bSub, mkVar(w), mkSeqLen(mkVar(recv)))),
+      mkIf(@[mkBranch(mkBinop(bLt, mkVar(off), mkSeqLen(mkVar(g.unheld))),
+        mkBlock(@[mkIndexStmt(un, mkVar(g.unheld), mkVar(off), elemTy,
+                              siteLoc(site)),
+                  mkAssign(result, mkVar(un))]))])]))
+
+proc dqMovesTail(n, d: NimNode): bool =
+  ## RFC-0016 W-19i (2). `n` itself changes deque `d`'s slots or its tail:
+  ## a `dqGhostMutators` call on it or an assignment to it.
+  if n.kind == nnkAsgn and n.len == 2: return unwrapHidden(n[0]) == d
+  n.kind in {nnkCall, nnkCommand} and n.len >= 2 and isDequeCall(n) and
+    n[0].strVal in dqGhostMutators and unwrapHidden(n[1]) == d
+
+proc dqPastShapeOk(n, x: NimNode): bool =
+  ## RFC-0016 W-19i (2). Every mention of the `mitems` variable `x` in `n` is
+  ## a read or the target of a plain assignment (`HiddenDeref(x)` not taken
+  ## by address), outside any routine body: the shapes `dqPastBody` binds to
+  ## a local.
+  if n == x: return false
+  if n.kind in RoutineNodes: return not mentionsSym(n, x)
+  for c in n:
+    if c.kind == nnkHiddenDeref and c.len == 1 and c[0] == x:
+      if n.kind in {nnkHiddenAddr, nnkAddr}: return false
+    elif not dqPastShapeOk(c, x): return false
+  true
+
+proc dqScanLoop(m, x, d: NimNode; anyUse, anyMove: var bool) =
+  ## RFC-0016 W-19i (2). Whether `m` uses `x` and whether it changes `d`'s
+  ## tail anywhere (`dqUseBeforeMove`'s loop arm).
+  if m.kind == nnkHiddenDeref and m.len == 1 and m[0] == x: anyUse = true
+  if dqMovesTail(m, d): anyMove = true
+  for c in m: dqScanLoop(c, x, d, anyUse, anyMove)
+
+proc dqUseBeforeMove(n, x, d: NimNode; moved: var bool): bool =
+  ## RFC-0016 W-19i (2). No use of `x` in `n` can follow a change of `d`'s
+  ## tail (`dqMovesTail`) on any path, `moved` holding whether one may
+  ## already have happened. Branches join by `or`; a loop holding both a use
+  ## and a change is refused.
+  if n.kind == nnkHiddenDeref and n.len == 1 and n[0] == x: return not moved
+  case n.kind
+  of nnkIfStmt, nnkIfExpr, nnkCaseStmt:
+    var conds = moved
+    var after = false
+    var hasElse = false
+    for i, br in n:
+      if n.kind == nnkCaseStmt and i == 0:
+        if not dqUseBeforeMove(br, x, d, conds): return false
+        continue
+      var m = conds
+      if br.kind in {nnkElse, nnkElseExpr}:
+        hasElse = true
+        if not dqUseBeforeMove(br[^1], x, d, m): return false
+      else:
+        for j in 0 ..< br.len - 1:
+          if not dqUseBeforeMove(br[j], x, d, conds): return false
+        m = conds
+        if not dqUseBeforeMove(br[^1], x, d, m): return false
+      after = after or m
+    moved = after or (if hasElse: false else: conds)
+    return true
+  of nnkWhileStmt, nnkForStmt:
+    var anyMove = false
+    var anyUse = false
+    dqScanLoop(n, x, d, anyUse, anyMove)
+    if anyUse and (anyMove or moved): return false
+    moved = moved or anyMove
+    return true
+  else: discard  # k2: fail-closed: in order: every other node evaluates its children left to right
+  for c in n:
+    if not dqUseBeforeMove(c, x, d, moved): return false
+  if dqMovesTail(n, d): moved = true
+  true
+
+proc dqStripDeref(n, x: NimNode): NimNode =
+  ## RFC-0016 W-19i (2). `n` with each `HiddenDeref(x)` spelled `x`: the
+  ## `mitems` variable as the plain local `dqPastBody` binds.
+  if n.kind == nnkHiddenDeref and n.len == 1 and n[0] == x: return n[0]
+  if n.len == 0: return n
+  result = copyNimNode(n)
+  for c in n: result.add dqStripDeref(c, x)
+
+proc dqPastIdx(ctx: ParseCtx; lhs: NimNode): int =
+  ## RFC-0016 W-19i (2). The index in `ctx.dqPastX` of the `mitems` variable
+  ## `lhs` is, -1 for any other node.
+  result = -1
+  if ctx.dqPastX.len == 0 or lhs.kind != nnkSym: return
+  for k in countdown(ctx.dqPastX.high, 0):
+    if ctx.dqPastX[k].x == lhs: return k
+
+proc dqPastWrite(ctx: ParseCtx; k: int; rhs: IRExpr): IRStmt =
+  ## RFC-0016 W-19i (2). `x = v` to the loop variable of an `mitems`
+  ## iteration past a tracked deque's last element (`dqPastBody`): the local,
+  ## then the unheld slot it is, at its offset from the tail (no tail move
+  ## precedes it, `dqUseBeforeMove`).
+  let p = ctx.dqPastX[k]
+  let name = strVal(p.x)
+  mkBlock(@[mkAssign(name, rhs),
+            mkIndexAssignStmt(p.unheld, mkVar(p.off), mkVar(name))])
+
 proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                     ctx: ParseCtx): IRExpr =
   ## RFC-0016 PRC-42c. A `std/deques` call in expression position. `len`,
@@ -15964,6 +16269,9 @@ proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
         if name == "popLast":
           preamble.add mkSeqPopStmt(recv.strVal, synth, siteLoc(n),
                                     rcls.ty.seqElemTy)
+          let gk = ctx.dqGhostIdx(recv)   # RFC-0016 W-19i (2)
+          if gk >= 0:
+            preamble.add ctx.dqCleanAtTail(gk, rcls.ty.seqElemTy)
         else:
           # The read is the empty check (IndexDefect); then the front goes.
           preamble.add mkIndexStmt(synth, mkVar(recv.strVal), mkIntLit(0),
@@ -15985,11 +16293,14 @@ proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   let recv = dequeRecv(n)
   let rty = if recv != nil: classifyType(recv).ty else: nil
   let isDq = rty != nil and rty.kind == itSeq and rty.seqDeque
+  let gk = if isDq: ctx.dqGhostIdx(recv) else: -1   # RFC-0016 W-19i (2)
   case name
   of "addLast":
     if isDq and n.len == 3:
-      return mkAssign(recv.strVal,
-        mkSeqAdd(mkVar(recv.strVal), parseExpr(n[2], preamble, ctx)))
+      let v = parseExpr(n[2], preamble, ctx)
+      if gk >= 0:
+        preamble.add ctx.dqGhostAdd(gk, recv.strVal, rty, first = false)
+      return mkAssign(recv.strVal, mkSeqAdd(mkVar(recv.strVal), v))
   of "addFirst":
     if isDq and n.len == 3:
       # The seq `insert(v, 0)`: the grow phase, then the place phase.
@@ -15997,12 +16308,16 @@ proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
       let ti = freshSynth(ctx, "insi")
       preamble.add mkLet(tv, rty.seqElemTy, parseExpr(n[2], preamble, ctx))
       preamble.add mkLet(ti, tInt(), mkIntLit(0), isIntOffsetLocal = true)
+      if gk >= 0:
+        preamble.add ctx.dqGhostAdd(gk, recv.strVal, rty, first = true)
       preamble.add mkAssign(recv.strVal,
         mkSeqInsert(mkVar(recv.strVal), mkVar(tv), mkVar(ti), grow = true))
       return mkAssign(recv.strVal,
         mkSeqInsert(mkVar(recv.strVal), mkVar(tv), mkVar(ti)))
   of "clear":
     if isDq and n.len == 2:
+      if gk >= 0:
+        preamble.add ctx.dqGhostClear(gk, recv.strVal, rty.seqElemTy)
       return mkAssign(recv.strVal, zeroValueForType(rty))
   of "[]=":
     if isDq and n.len == 4:
@@ -16033,6 +16348,18 @@ proc parseDequeStmt(n, calleeSym: NimNode; preamble: var seq[IRStmt];
       if a.kind in nnkCharLit..nnkUInt64Lit and
          b.kind in nnkCharLit..nnkUInt64Lit and
          abs(a.intVal) <= 64 and abs(b.intVal) <= 64:
+        if gk >= 0:
+          # RFC-0016 W-19i (2): `shrink` is `clear` past the length, else
+          # `fromFirst` head moves (none for the ghost) and `fromLast` tail
+          # moves back, each over a slot it resets.
+          var tailMoves: seq[IRStmt]
+          for _ in 0 ..< max(b.intVal, 0):
+            tailMoves.add ctx.dqCleanAtTail(gk, rty.seqElemTy)
+          preamble.add mkIf(@[mkBranch(
+            mkBinop(bGt, mkIntLit(a.intVal + b.intVal),
+                    mkSeqLen(mkVar(recv.strVal))),
+            ctx.dqGhostClear(gk, recv.strVal, rty.seqElemTy))],
+            mkBlock(tailMoves))
         var arms: seq[IRStmt]
         for _ in 0 ..< max(a.intVal, 0):
           arms.add mkAssign(recv.strVal,
@@ -30015,6 +30342,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
       for j in k + 1 ..< items.len: rest.add items[j]
       ctx.noteDeadLocal(c[0], rest)
       stmts.add ctx.ctStoreDecl(c[0], rest)   # RFC-0016 W-19i (3)
+      stmts.add ctx.dqGhostDecl(c[0], rest)   # RFC-0016 W-19i (2)
       if c.kind == nnkLetSection and c[0][0].kind == nnkSym:
         ctx.noteSignCmp(c[0], rest)
     ctx.noteSortComparators(c)   # RFC-0016 W-36e
@@ -32708,6 +33036,9 @@ proc parseAsgn(n: NimNode, rhsOverride: IRExpr,
   ## is).
   template asgnRhs(): IRExpr =
     (if rhsOverride != nil: rhsOverride else: parseExpr(n[1], preamble, ctx))
+  # RFC-0016 W-19i (2): the `mitems` variable past a deque's last element.
+  let dqp = ctx.dqPastIdx(n[0])
+  if dqp >= 0: return ctx.dqPastWrite(dqp, asgnRhs())
   # RFC-0016 W-40h: a closure iterator value reassigned (`iterRebind`).
   if rhsOverride == nil and ctx.iterVals.len > 0:
     let rb = iterRebind(n, ctx)
@@ -33458,6 +33789,40 @@ proc substLentVar(n, f, elem: NimNode): NimNode =
   result = copyNimNode(n)
   for c in n: result.add substLentVar(c, f, elem)
 
+proc dqPastBody(ctx: ParseCtx; k: int; n, iterExpr, c, xSym, bodyNode: NimNode;
+                iv, yieldLen: string; elemTy: IRType): IRStmt =
+  ## RFC-0016 W-19i (2). An `mitems` iteration at a position `iv` at or past
+  ## a tracked deque's length at the yield: an IndexDefect with no storage;
+  ## below the capacity the loop variable is the unheld slot at offset `iv -
+  ## yieldLen` from the tail, a local read from the ghost, which each `x =
+  ## v` writes through (`dqPastWrite`; no tail move precedes a use,
+  ## `dqUseBeforeMove`). Past the capacity (a `d = e` shrank it) the slot
+  ## may be a held one: declined by name.
+  let g = ctx.dqGhosts[k]
+  let off = freshSynth(ctx, "dqOff")
+  let tmp = freshSynth(ctx, "dqSlot")
+  var st: seq[IRStmt]
+  st.add mkIf(@[mkBranch(mkBinop(bEq, mkVar(g.cap), mkIntLit(0)),
+                         mkRaise("IndexDefect", nil))])
+  st.add mkIf(@[mkBranch(mkBinop(bGe, mkVar(iv), mkVar(g.cap)),
+    ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`" & iterExpr[0].strVal & "` over `" & c.repr & "`, " &
+              "whose `assert` is compiled out, went on past the deque's " &
+              "last element and its capacity (an assignment shrank it): " &
+              "the variable may be a slot the deque holds, which is not " &
+              "modelled -- path degraded to sxUnknown"),
+      iterExpr[0].strVal & " over a Deque past its last element"))])
+  st.add mkLet(off, tInt(), mkBinop(bSub, mkVar(iv), mkVar(yieldLen)))
+  st.add mkWhile(mkBinop(bLe, mkSeqLen(mkVar(g.unheld)), mkVar(off)),
+    mkAssign(g.unheld, mkSeqAdd(mkVar(g.unheld), zeroValueForType(elemTy))))
+  st.add mkIndexStmt(tmp, mkVar(g.unheld), mkVar(off), elemTy, siteLoc(n))
+  st.add mkLet(strVal(xSym), elemTy, mkVar(tmp))
+  ctx.dqPastX.add (x: xSym, unheld: g.unheld, off: off)
+  let (pastBody, _) = parseLoopBody(dqStripDeref(bodyNode, xSym), ctx)
+  ctx.dqPastX.setLen(ctx.dqPastX.len - 1)
+  st.add pastBody
+  mkBlock(st)
+
 proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
                   lent = false): IRStmt =
   ## RFC-0016 PRC-05a. `lent`: the same walk for `for x in items(c)` over a
@@ -33562,6 +33927,13 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
   let (body, unrollBrk) = parseLoopBody(body0, ctx,
                                         unrolled = cls.kind == itArray)
   if cls.kind != itArray: miElemGuards.setLen(miElemGuards.len - 1)
+  # RFC-0016 W-19i (2): past a tracked deque's last element the variable is
+  # the unheld slot (`dqPastBody`) where every use precedes a tail move.
+  let dqk = if walkOn and cls.seqDeque and not isPairs:
+              ctx.dqGhostIdx(fixed) else: -1
+  var dqMoved = false
+  let dqExact = dqk >= 0 and dqPastShapeOk(bodyNode, xSym) and
+                dqUseBeforeMove(bodyNode, xSym, unwrapHidden(fixed), dqMoved)
   if cls.kind == itArray:
     let lo = arrayIndexLow(c)
     var iters: seq[IRStmt]
@@ -33580,7 +33952,18 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
     var yp: seq[IRStmt]
     let seqNow = parseExpr(fixed, yp, ctx)
     loopStmts.add yp
-    if cls.seqDeque:
+    if dqExact:
+      loopStmts.add mkLet(yieldLen, intTy, mkSeqLen(seqNow))
+      var inStmts: seq[IRStmt]
+      inStmts.add mkIndexStmt(freshSynth(ctx, "miYield"), seqNow, mkVar(iv),
+                              cls.seqElemTy, siteLoc(n))
+      inStmts.add mkLet(k, kTy, mkVar(iv))
+      inStmts.add body
+      let past = ctx.dqPastBody(dqk, n, iterExpr, c, xSym, bodyNode, iv,
+                                yieldLen, cls.seqElemTy)
+      loopStmts.add mkIf(@[mkBranch(mkBinop(bLt, mkVar(iv), mkVar(yieldLen)),
+                                    mkBlock(inStmts))], past)
+    elif cls.seqDeque:
       loopStmts.add mkIf(@[mkBranch(mkBinop(bGe, mkVar(iv), mkSeqLen(seqNow)),
         ctx.declineAtSite(feUnsupportedOp,
           siteMsg(n, "`" & iterExpr[0].strVal & "` over `" & c.repr &
@@ -33590,13 +33973,15 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
                   "longer holds, which is not modelled -- path degraded " &
                   "to sxUnknown"),
           iterExpr[0].strVal & " over a Deque past its last element"))])
-    loopStmts.add mkIndexStmt(freshSynth(ctx, "miYield"), seqNow, mkVar(iv),
-                              cls.seqElemTy, siteLoc(n))
-    loopStmts.add mkLet(yieldLen, intTy, mkSeqLen(seqNow))
-  loopStmts.add mkLet(k, kTy, mkVar(iv))
-  if isPairs:
-    loopStmts.add mkLet(strVal(n[0]), classifyType(n[0]).ty, mkVar(iv))
-  loopStmts.add body
+    if not dqExact:
+      loopStmts.add mkIndexStmt(freshSynth(ctx, "miYield"), seqNow, mkVar(iv),
+                                cls.seqElemTy, siteLoc(n))
+      loopStmts.add mkLet(yieldLen, intTy, mkSeqLen(seqNow))
+  if not dqExact:
+    loopStmts.add mkLet(k, kTy, mkVar(iv))
+    if isPairs:
+      loopStmts.add mkLet(strVal(n[0]), classifyType(n[0]).ty, mkVar(iv))
+    loopStmts.add body
   loopStmts.add mkAssign(iv, mkBinop(bAdd, mkVar(iv), mkIntLit(1)))
   var lp: seq[IRStmt]
   let lenNow = mkSeqLen(parseExpr(fixed, lp, ctx))
@@ -34344,7 +34729,23 @@ proc parseStmtInner(n: NimNode,
         # RFC-0016 W-19f: a Deque's `items`/`pairs` without the assert yields
         # its element `c` while `c` is below its length then; past it, a slot
         # the deque does not hold (declined, never Nim's IndexDefect).
-        if recvCls.ty.seqDeque and itIa == iaOff:
+        # RFC-0016 W-19i (2): a tracked deque's slot is its ghost's
+        # (`dqPastRead`).
+        let dqk = if recvCls.ty.seqDeque and itIa == iaOff:
+                    ctx.dqGhostIdx(container) else: -1
+        if dqk >= 0:
+          let dqName = unwrapHidden(container).strVal
+          let elemTy = recvCls.ty.seqElemTy
+          var past: seq[IRStmt]
+          let pv = ctx.dqPastRead(dqk, dqName, mkVar(ivName), elemTy, n, past)
+          past.add mkAssign(synth, mkVar(pv))
+          let inTmp = freshSynth(ctx, "fs")
+          loopStmts.add mkLet(synth, elemTy, zeroValueForType(elemTy))
+          loopStmts.add mkIf(@[mkBranch(
+            mkBinop(bGe, mkVar(ivName), mkSeqLen(seqIR)), mkBlock(past))],
+            mkBlock(@[mkIndexStmt(inTmp, seqIR, mkVar(ivName), elemTy),
+                      mkAssign(synth, mkVar(inTmp))]))
+        elif recvCls.ty.seqDeque and itIa == iaOff:
           loopStmts.add mkIf(@[mkBranch(
             mkBinop(bGe, mkVar(ivName), mkSeqLen(seqIR)),
             ctx.declineAtSite(feUnsupportedOp,
@@ -34355,7 +34756,7 @@ proc parseStmtInner(n: NimNode,
                       "storage the deque no longer holds, which is not " &
                       "modelled -- path degraded to sxUnknown"),
               iterExpr[0].strVal & " over a Deque past its last element"))])
-        loopStmts.add idxStmt
+        if dqk < 0: loopStmts.add idxStmt
         if isPairs:   # RFC-0005 S8z: `i` is the position
           loopStmts.add mkLet(iterName, intTy, mkVar(ivName))
         loopStmts.add bindIter
@@ -36305,6 +36706,9 @@ proc parseStmt*(n: NimNode, ctx: ParseCtx): IRStmt =
   # RFC-0016 W-19i (3): a tracked CountTable's storage ghost follows it.
   let ctUpd = ctx.ctStoreUpdate(n)
   if ctUpd != nil: return mkBlock(@[parseStmtBare(n, ctx), ctUpd])
+  # RFC-0016 W-19i (2): and a tracked Deque's ghost an assignment to it.
+  let dqUpd = ctx.dqGhostAssign(n)
+  if dqUpd.len > 0: return mkBlock(@[parseStmtBare(n, ctx)] & dqUpd)
   parseStmtBare(n, ctx)
 
 proc findVarProcCall(a: NimNode): NimNode =

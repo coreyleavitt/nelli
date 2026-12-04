@@ -886,7 +886,10 @@ suite "RFC-0016 D3c-7: the strings module and string_lower_support leaf":
     # per-run reset must clear, and the loop below checks that it does.
     # 6 -> 7, RFC-0016 HRV-73d: `hexRenders`, the run's `toHex(s)` hex
     # renderings, Z3 terms of the run's context, reset per run likewise.
-    check tvs.len == 7
+    # 7 -> 8, RFC-0016 W-41l: `wideRenders`, the run's wide float-integer
+    # renderings (keyed by AST id), Z3 terms of the run's context, reset
+    # per run likewise; the loop below checks the reset line exists.
+    check tvs.len == 8
     for n in tvs:
       checkpoint n
       if n in ["notInFormOverride", "linkedNotInForm"]:

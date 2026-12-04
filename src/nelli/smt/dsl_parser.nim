@@ -12490,7 +12490,12 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
   let res = formatFloatText(n, spec, p, cls, opnd, preamble, ctx)
   mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), res]))
 
-proc registerRegexErrorParent(ctx: ParseCtx; parent: string): bool =
+type RegexErrorModule = enum
+  ## The module a `RegexError` raise or handler came from (HRV-73f).
+  remStdRe = "ValueError"   ## std/re: `object of ValueError`
+  remNre = "CatchableError" ## nre: `ref object of CatchableError`
+
+proc registerRegexErrorParent(ctx: ParseCtx; module: RegexErrorModule): bool =
   ## RFC-0016 HRV-73f. std/re's `RegexError` is `object of ValueError`, nre's
   ## (lib/impure/nre.nim, Nim 2.2.10) `ref object of CatchableError`: the
   ## one bare id names both. The first module's parent is recorded. Once a
@@ -12499,6 +12504,7 @@ proc registerRegexErrorParent(ctx: ParseCtx; parent: string): bool =
   ## type (`eeUnknownExnType`, a decline) instead of read as the wrong
   ## module's (`except ValueError` catching nre's raise). False then.
   const conflict = "<RegexError of both std/re and nre>"
+  let parent = $module
   if conflict notin ctx.userExnHierarchy:
     let cur = ctx.userExnHierarchy.getOrDefault("RegexError", "")
     if cur == "" or cur == parent:
@@ -12590,7 +12596,7 @@ proc nreCallParts(n: NimNode; preamble: var seq[IRStmt];
     return
   # nre's raises: `RegexInternalError` (and `SyntaxError`, `InvalidUnicodeError`
   # when modelled) are `ref object of RegexError`, nre's, of CatchableError.
-  if registerRegexErrorParent(ctx, "CatchableError"):
+  if registerRegexErrorParent(ctx, remNre):
     ctx.userExnHierarchy["RegexInternalError"] = "RegexError"
   let (flag, raw) = regexLiteralOfCtx(n[2], ctx)
   if flag != "re": bail("pattern")
@@ -17422,7 +17428,7 @@ proc parseRegexCtor(c: NimNode; preamble: var seq[IRStmt];
   ## (`nnkCallStrLit`) and the call form aborted the compile ("node has
   ## no type", from `ensureProcRegistered`'s walk of `re`).
   let (flag, pat) = regexLiteralOf(c)
-  discard registerRegexErrorParent(ctx, "ValueError")
+  discard registerRegexErrorParent(ctx, remStdRe)
   let status = if flag == "?": psUnknown
                else: parsePcre(pat, flag == "rex").status
   case status
@@ -23054,7 +23060,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           let (flag, rePat) = regexLiteralOfCtx(n[reIdx], ctx)
           # A rejected pattern raises `RegexError` (`object of ValueError`)
           # when `re` runs; an `except ValueError` handler must see it.
-          discard registerRegexErrorParent(ctx, "ValueError")
+          discard registerRegexErrorParent(ctx, remStdRe)
           let rejected = flag != "?" and
                          parsePcre(rePat, flag == "rex").status == psRejected
           # Arguments AFTER the pattern: `start` (an int), `by` (replace's

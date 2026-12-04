@@ -3540,14 +3540,27 @@ pins = ["tsymex_0016_hrv07f_routines", "tsymex_0016_hrv07d_ctor", "tsymex_0016_h
 id = "HRV-07g"
 table = "5.9"
 title = "the remainder of HRV-07f: an array of routines holding a local closure named inside a closure, a var seq of routines iterated, passed on, copied or compared, a call through a nil proc value"
-state = "open"
-note = "open: split from HRV-07f. (1) An array that holds a local closure, named inside a nested closure (`tsymex_0016_hrv07d_ctor` `d2`: `let r = proc (): int = fs[i](1)`, `seUnsupportedCompoundSortLeaf`; `tsymex_r6_lows_declines` N41-6): the nested closure would capture the array of proc values, which has no sort; dispatching inside it needs its capture list to name the elements (the closure `g`) instead of the array. (2) A `var` seq of routines iterated (`for f in fs`, `tsymex_0016_hrv07f_routines` `g1`, `feUnsupportedOp` with `seNestedSeqUnsupported`), passed on, copied or compared: the id seq would have to flow through the iterator, the callee's formal or the copy, each a value of proc type the walk does not hold as an id. (3) A call through a nil proc value of a seq of routines declines `feUnsupportedOp` on its path (`nNil`): natively the process ends (no catchable defect), which no verdict kind names; a halt verdict for it would close it. The cell stays because `errorkind:feUnsupportedOp` has many other producers."
+state = "closed"
+note = "closed at walker 740 (placeholder; base 91f95177). Before (c, `pinFind`, base): a call through a nil slot of a `var` seq of routines (a slot `setLen` or `newSeq` left nil) declined `feUnsupportedOp` (`nil proc value`) on its path; `for f in fs` over a `var` seq of routines declined `feUnsupportedOp` (`seNestedSeqUnsupported` beside it). Native (Nim 2.2.10, c and cpp): the nil call is a SIGSEGV, rc 139, by default and under `-d:nimPanics`, `--nilChecks:on`, `--panics:on` and `-d:danger`, seen by no `except` and no `finally`. Now: (1) the nil path is the nil-dereference crash (`mkCrash`, an `isRaise` with `raiseCrash`, `crashRaise` in runtime.nim, `Path.nilDeref` set, never replayed; the cache key gains `;crash`): `tNilAccess` finds it (`sxRaised`), a label behind it is `sxRaised`, a path that reads only written slots is exact. (2) `for f in fs` whose body uses `f` only as a callee (outside any nested routine) and writes `fs` nowhere (`procSeqLoopBodyOk`: no `add`, `setLen`, `newSeq` or element store) is admitted by `procSeqInfo` and lowered by `procSeqForIR`: the length read once (system's `items` for a seq, `let L = len(a)`; its length-changed assert cannot fire), `f` bound to the element's id each step, a call through `f` the routine case split (`procSeqCallIR` with `loopSq`; the `HiddenDeref` that `items`' `lent` yield puts around `f` stripped, `procSeqLoopVar`, which is why the first attempt never admitted it). `break` and `continue` are exact (`parseLoopBody`). Remainder: HRV-07h."
 home = "W5"
 source = "HRV-07f"
-evidence = "pinned at 698, c and cpp: `tsymex_0016_hrv07d_ctor` `d2` (`seUnsupportedCompoundSortLeaf`); `tsymex_0016_hrv07f_routines` `g1` (`feUnsupportedOp`), `nNil` (`feUnsupportedOp`, `nil proc value`); `tsymex_r6_lows_declines` N41-6 (`seUnsupportedCompoundSortLeaf`)."
-moves = "an array holding a local closure named inside a closure, a var seq of routines iterated or passed on, a nil proc call as a halt"
-cells = ["errorkind:feUnsupportedOp"]
-pins = ["tsymex_0016_hrv07d_ctor", "tsymex_0016_hrv07f_routines", "tsymex_r6_lows_declines"]
+evidence = "`tests/tsymex_0016_hrv07g_routines.nim` (c local 13/13; c and cpp on eos at the closing commit): `nNil`/`nNilD`, `nTry`, `nFin`, `nVoid`/`nVoidD` (the crash, `sxRaised` under `tNilAccess` and the label, refuting twins `sxUnsat`); `g1`/`g1d`, `g2`/`g2d` (`break`, `continue`), `g3`/`g3d` (void routines over a symbolic length), `g4` (a nil slot iterated: `sxRaised` under `tNilAccess`, the label `sxSat` at m = 1); `h1`..`h4` `pinDecline` by name (HRV-07h). Repinned: `tsymex_0016_hrv07f_routines` `nNil` `feUnsupportedOp` -> `sxRaised`, `g1` `feUnsupportedOp` -> `sat(g1); unsat(g1d)`; CR2 exact pin 740."
+moves = "a call through a nil proc value of a seq of routines is the nil-dereference crash; a var seq of routines iterated by a body that only calls the element is exact"
+cells = []
+pins = ["tsymex_0016_hrv07g_routines", "tsymex_0016_hrv07f_routines"]
+
+[[row]]
+id = "HRV-07h"
+table = "5.9"
+title = "the remainder of HRV-07g: an array of routines holding a local closure named inside a closure, a var seq of routines written while iterated, passed on, copied or compared"
+state = "open"
+note = "open: split from HRV-07g, measured at walker 740 (c local; cpp on eos at HRV-07g's closing commit). (1) An array that holds a local closure, named inside a nested closure (`tsymex_0016_hrv07d_ctor` `d2`, `tsymex_r6_lows_declines` N41-6): `seUnsupportedCompoundSortLeaf`; the nested closure would capture the array of proc values, which has no sort; dispatching inside it needs its capture list to name the elements instead of the array. (2) A `var` seq of routines written inside a `for` over it (`h1`, `fs.add` in the body): `seNestedSeqUnsupported` (the gate `procSeqLoopBodyOk` refuses it, so the seq is not an id seq; system's `items` asserts after each step that the length is unchanged, so a model needs that assert's verdict under each check flag (not probed)). (3) Passed on to a routine (`h2`), copied to another seq (`h4`, `let gs = fs`) or an element compared (`h3`, `fs[i] == f1`): `ceUnsupportedHof` (with `feUnsupportedOp` and `seNestedSeqUnsupported` beside it): each is a value of proc type flowing through a formal, a copy or `==` that the walk does not hold as an id; the id seq would have to flow with it (a formal's seq of ids with its routine set, a copy's, `==` of ids with the nil id 0)."
+home = "W5"
+source = "HRV-07g"
+evidence = "pinned at 740: `tsymex_0016_hrv07g_routines` `h1` (`seNestedSeqUnsupported`), `h2`, `h3`, `h4` (`ceUnsupportedHof`); `tsymex_0016_hrv07d_ctor` `d2` and `tsymex_r6_lows_declines` N41-6 (`seUnsupportedCompoundSortLeaf`)."
+moves = "an array holding a local closure named inside a closure, a var seq of routines written while iterated, passed on, copied or compared"
+cells = ["errorkind:ceUnsupportedHof"]
+pins = ["tsymex_0016_hrv07g_routines", "tsymex_0016_hrv07d_ctor", "tsymex_r6_lows_declines"]
 
 [[row]]
 id = "HRV-09"

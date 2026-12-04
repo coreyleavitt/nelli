@@ -197,6 +197,13 @@ proc g1(i: int) =
   var t = 0
   for f in fs: t = t + f(i)
   if t == 10: symexTarget("hit")
+proc g1d(i: int) =
+  ## the refuting twin (HRV-07g): `3*i + 1 == 11` has no integer solution
+  if i < -100 or i > 100: return
+  var fs = @[f0, f1]
+  var t = 0
+  for f in fs: t = t + f(i)
+  if t == 11: symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -253,6 +260,6 @@ suite "HRV-07f: past the routine bounds":
     pinDecline(b33s, declKey, beBudgetExhaustedUnmodelled,
                excluding = {ceUnsupportedHof})
 
-suite "HRV-07f: kept declined (HRV-07g)":
-  test "a var seq of routines iterated":
-    pinDecline(g1, declKey, feUnsupportedOp)
+suite "HRV-07f: a var seq of routines iterated (exact since HRV-07g)":
+  test "a var seq of routines iterated (was feUnsupportedOp)":
+    sat(g1); unsat(g1d)

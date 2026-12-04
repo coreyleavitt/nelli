@@ -1828,6 +1828,11 @@ type
                                    ## the for-body runs ("" when the iterator
                                    ## has no `finally` to guard); `guards` is
                                    ## `abandonGuards` where the `for` stands.
+    procSeqLoops*: seq[tuple[v, sq: NimNode]]
+                                   ## RFC-0016 HRV-07g. Per `for v in sq` over
+                                   ## a `var` seq of routines being parsed,
+                                   ## innermost last: `v` holds the id of the
+                                   ## element (`procSeqForIR`).
     copiedIterFormals*: seq[tuple[formal, body: NimNode]]
                                    ## RFC-0016 INT-79. The by-value formals of
                                    ## the inline iterators being expanded that
@@ -17670,6 +17675,54 @@ proc procSeqNewLen(init: NimNode): NimNode =
     return x[1]
   nil
 
+proc procSeqLoopIter(n: NimNode): NimNode =
+  ## RFC-0016 HRV-07g. The seq a `for v in sq` (`items(sq)`) iterates, nil
+  ## for any other `for`.
+  if n.kind != nnkForStmt or n.len != 3 or n[0].kind != nnkSym: return nil
+  let it = n[1]
+  if it.kind notin {nnkCall, nnkCommand} or it.len != 2 or
+     not isBuiltinNamed(it[0], ["items"]):
+    return nil
+  procSeqBase(it[1])
+
+proc procSeqLoopVar(x: NimNode): NimNode =
+  ## RFC-0016 HRV-07g. A callee with the `HiddenDeref` that system's `items`
+  ## (a `lent T` yield) puts around its loop variable stripped.
+  result = x
+  while result.kind == nnkHiddenDeref and result.len == 1: result = result[0]
+
+proc procSeqLoopBodyOk(n, v, sq: NimNode): bool =
+  ## RFC-0016 HRV-07g. The body `n` of `for v in sq` uses `v` only as the
+  ## callee of a call, outside any nested routine (a capture would hold the
+  ## proc value itself), and writes `sq` nowhere: no `add`, `setLen`,
+  ## `newSeq` or element store, so the length `items` reads once is the
+  ## length on every step and the element a step yields is the one read
+  ## at its call.
+  if n.kind == nnkSym: return n != v
+  if n.kind in RoutineNodes:
+    var hit = false
+    proc has(x: NimNode) =
+      if x == v or x == sq: hit = true
+      for c in x: has(c)
+    has(n)
+    return not hit
+  if n.kind in {nnkCall, nnkCommand}:
+    if n.len == 3 and procSeqBase(n[1]) == sq and
+       (isSystemMagic(n[0], ["add"]) or
+        isBuiltinNamed(n[0], ["setLen", "newSeq"])):
+      return false
+    if n.len >= 1 and procSeqLoopVar(n[0]) == v:
+      for i in 1 ..< n.len:
+        if not procSeqLoopBodyOk(n[i], v, sq): return false
+      return true
+  if n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2 and
+     n[0].kind == nnkBracketExpr and n[0].len == 2 and
+     procSeqBase(n[0][0]) == sq:
+    return false
+  for c in n:
+    if not procSeqLoopBodyOk(c, v, sq): return false
+  true
+
 proc procSeqInfo(sq: NimNode):
     tuple[rs: seq[NimNode], nilable, overBudget: bool] =
   ## RFC-0016 HRV-07e. The routines a `var` seq of proc values `sq` can hold,
@@ -17693,6 +17746,10 @@ proc procSeqInfo(sq: NimNode):
   ## path, `procSeqCallIR`). More than `maxProcArrayDesugar` routines is
   ## `overBudget` (no routines): the seq declines by the budget name at its
   ## declaration (`procSeqBudgetDecline`).
+  ##
+  ## RFC-0016 HRV-07g. Also admitted: `for v in sq` whose body calls `v`
+  ## and writes `sq` nowhere (`procSeqLoopBodyOk`); `v` is the element's id
+  ## (`procSeqForIR`), and a call through it is the same case split.
   if sq.kind != nnkSym or symKind(sq) != nskVar or isModuleGlobal(sq) or
      sq.typeKind != ntySequence:
     return
@@ -17714,6 +17771,10 @@ proc procSeqInfo(sq: NimNode):
     if not ok: return
     if n.kind == nnkSym:
       if n == sq: ok = false
+      return
+    if n.kind == nnkForStmt and procSeqLoopIter(n) == sq:
+      if not procSeqLoopBodyOk(n[2], n[0], sq): ok = false; return
+      scan(n[2])
       return
     if n.kind == nnkIdentDefs and n.len == 3 and n[0] == sq:
       declared = true
@@ -17851,7 +17912,7 @@ proc procSeqStmtIR(n: NimNode; preamble: var seq[IRStmt];
 
 proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
                    preamble: var seq[IRStmt]; ctx: ParseCtx;
-                   isVoid: bool): IRExpr =
+                   isVoid: bool; loopSq: NimNode = nil): IRExpr =
   ## RFC-0016 HRV-07e. `fs[i](args)` over a `var` seq of routines
   ## (`procSeqShape`): the id at `i` is read with the seq's own index check
   ## (`IndexDefect` past its length, before the arguments, as Nim evaluates
@@ -17864,11 +17925,17 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
   ## RFC-0016 HRV-07g: that path is the nil-dereference crash (`mkCrash`):
   ## natively a SIGSEGV (rc 139 on c and cpp, under every check flag), as a
   ## nil dereference is, which no `except` or `finally` sees. It declined.
-  let sq = procSeqBase(n[0][0])
+  ## RFC-0016 HRV-07g: with `loopSq`, the callee is the variable of a
+  ## `for v in loopSq`, which holds the id already (`procSeqForIR`).
+  let sq = if loopSq != nil: loopSq else: procSeqBase(n[0][0])
   let nilable = procSeqInfo(sq).nilable
-  let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
-  let idv = freshSynth(ctx, "psid")
-  preamble.add mkIndexStmt(idv, mkVar(sq.strVal), idxIR, tInt(), siteLoc(n))
+  var idv = ""
+  if loopSq != nil:
+    idv = procSeqLoopVar(n[0]).strVal
+  else:
+    let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
+    idv = freshSynth(ctx, "psid")
+    preamble.add mkIndexStmt(idv, mkVar(sq.strVal), idxIR, tInt(), siteLoc(n))
   let resultTy = if isVoid: nil else: classifyType(n).ty
   let tmp = freshSynth(ctx, "pcall")
   var branches: seq[IRBranch]
@@ -17891,6 +17958,16 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
     branches.setLen branches.len - 1
     preamble.add(if branches.len == 0: last else: mkIf(branches, last))
   if isVoid: mkBoolLit(true) else: mkVar(tmp)
+
+proc procSeqLoopOf(callee: NimNode; ctx: ParseCtx): NimNode =
+  ## RFC-0016 HRV-07g. The seq of routines whose `for` binds `callee`, nil
+  ## when `callee` is not such a loop variable.
+  let v = procSeqLoopVar(callee)
+  if v.kind != nnkSym: return nil
+  var loops = ctx.procSeqLoops   # S8ab/S8x: copy out, never a VM let alias
+  for k in countdown(loops.high, 0):
+    if loops[k].v == v: return loops[k].sq
+  nil
 
 proc procSeqCallee(callee: NimNode): seq[NimNode] =
   ## RFC-0016 HRV-07e. The routines of the `var` seq `callee` indexes.
@@ -22017,6 +22094,11 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         # RFC-0016 HRV-07f: past the declaration's halt
         let z = zeroValueForType(classifyType(n).ty)
         return (if z != nil: z else: mkBoolLit(true))
+      let lsq = procSeqLoopOf(calleeSym, ctx)   # RFC-0016 HRV-07g
+      if lsq != nil:
+        var lrs = procSeqShape(lsq)   # S8ab/S8x: copy out
+        return procSeqCallIR(n, lrs, preamble, ctx,
+                             n.typeKind in {ntyVoid, ntyNone}, lsq)
       let psr = procSeqCallee(calleeSym)
       if psr.len > 0:
         return procSeqCallIR(n, psr, preamble, ctx,
@@ -32788,6 +32870,36 @@ proc nimvmRuntimeBranch(n: NimNode): NimNode =
       continue
     result.add st
 
+proc procSeqForIR(n: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-07g. `for v in sq` over a `var` seq of routines admitted by
+  ## `procSeqInfo`: system's `items` for a seq reads the length once (`let L
+  ## = len(a)`), then yields `a[i]` while `i < L`; its length-changed assert
+  ## cannot fail, as the body writes `sq` nowhere (`procSeqLoopBodyOk`). `v`
+  ## is bound to the id of the element on each step and a call through it is
+  ## `procSeqCallIR`'s case split over that id (a nil slot the nil-
+  ## dereference crash). Nil for any other `for`.
+  let sq = procSeqLoopIter(n)
+  if sq == nil or sq.kind != nnkSym: return nil
+  let info = procSeqInfo(sq)
+  if info.overBudget: return mkBlock(@[])   # past the declaration's halt
+  if info.rs.len == 0: return nil
+  let lenName = freshSynth(ctx, "psL")
+  let ivName = freshSynth(ctx, "psiv")
+  var stmts = @[mkLet(lenName, tInt(), mkSeqLen(mkVar(sq.strVal), siteLoc(n))),
+                mkLet(ivName, tInt(), mkIntLit(0))]
+  ctx.procSeqLoops.add (v: n[0], sq: sq)
+  var body: IRStmt
+  try:
+    body = parseLoopBody(n[2], ctx).body
+  finally:
+    ctx.procSeqLoops.setLen(ctx.procSeqLoops.len - 1)
+  let bindV = mkIndexStmt(n[0].strVal, mkVar(sq.strVal), mkVar(ivName),
+                          tInt(), siteLoc(n))
+  let step = mkAssign(ivName, mkBinop(bAdd, mkVar(ivName), mkIntLit(1)))
+  stmts.add mkWhile(mkBinop(bLt, mkVar(ivName), mkVar(lenName)),
+                    mkBlock(@[bindV, body, step]))
+  mkBlock(stmts)
+
 proc parseStmtInner(n: NimNode,
                     preamble: var seq[IRStmt],
                     ctx: ParseCtx): IRStmt =
@@ -32979,6 +33091,9 @@ proc parseStmtInner(n: NimNode,
     #   * `for i in a..<b: body` → Infix(..<, a, b) — exclusive
     #   * `for x in arr: body`   → Sym arr — static-N array
     #   * `for x in s: body`     → Sym s — seq[T]
+    block procSeqFor:   # RFC-0016 HRV-07g: a `for` over a seq of routines
+      let pf = procSeqForIR(n, ctx)
+      if pf != nil: return pf
     # RFC-0005 S8bc (item 6): a Table's `pairs` / `keys` / `values`, ahead of
     # the loop-variable shape check below (its `for (k, v)` form is a
     # `nnkVarTuple`).
@@ -34292,6 +34407,12 @@ proc parseStmtInner(n: NimNode,
       elif procSeqCallee(calleeSym).len > 0:
         # RFC-0016 HRV-07e: an index into a `var` seq of routines.
         discard procSeqCallIR(n, procSeqCallee(calleeSym), preamble, ctx, true)
+        mkBlock(@[])
+      elif procSeqLoopOf(calleeSym, ctx) != nil:
+        # RFC-0016 HRV-07g: the variable of a `for` over a seq of routines.
+        let lsq = procSeqLoopOf(calleeSym, ctx)
+        var lrs = procSeqShape(lsq)   # S8ab/S8x: copy out
+        discard procSeqCallIR(n, lrs, preamble, ctx, true, lsq)
         mkBlock(@[])
       elif calleeSym.kind != nnkSym:
         ctx.declineMarker(feUnsupportedStmtKind, &"call to `{n[0].repr}` not in supported fragment")

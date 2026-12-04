@@ -169,6 +169,16 @@ proc ordKeysEarlier(v: int) =      # an insert at an earlier entry is visited
       if t.len == 2: t[3] = 3
       inc n
     if n == 3: symexTarget("hit")
+proc ordKeysEarlierT(v: int) =     # RFC-0016 W-19i: exact (1, 2, 3)
+  if v == 4:
+    var t = initOrderedTable[int16, int16]()
+    t[1] = 1
+    t[2] = 2
+    var n = 0
+    for k in t.keys:
+      if t.len == 2: t[3] = 3
+      inc n
+    if n != 3: symexTarget("hit")
 
 proc ordKeptEarlier(v: int) =      # a removal at an earlier entry, length kept:
   if v == 4:                       # `del` relays the slots out
@@ -193,6 +203,15 @@ proc tabKeysLast(v: int) =         # a plain Table: the walk goes on over the
       if t.len == 1: t[2] = 2
       inc n
     if n == 1: symexTarget("hit")
+proc tabKeysLastT(v: int) =        # RFC-0016 W-19i: exact (2 is before 1)
+  if v == 4:
+    var t = initTable[int16, int16]()
+    t[1] = 1
+    var n = 0
+    for k in t.keys:
+      if t.len == 1: t[2] = 2
+      inc n
+    if n != 1: symexTarget("hit")
 
 proc ctLargestEmptied(v: int) =    # emptied by removals: slot 0 is (0, 0),
   if v == 4:                       # `delImplIdx` resets the key it empties
@@ -237,6 +256,7 @@ suite "W-19g: natively (the walker's ground truth)":
     check native(ordGrowLastOn(4)) == "AssertionDefect"
   test "the declined shapes":
     check native(ordKeysEarlier(4)) == "hit"
+    check native(ordKeysEarlierT(4)) == "ran"
     # `ordKeptEarlier` is not run: `del` rebuilds the slots, the saved
     # `next` then indexes an empty slot of the new array, whose `next` is 0,
     # and slot 0 empty too: the walk never ends (observed, a hang).
@@ -244,6 +264,7 @@ suite "W-19g: natively (the walker's ground truth)":
     # which side it lands on is the hash and the capacity (W-19f measured 2
     # visits for `int` keys {1, 2}).
     check native(tabKeysLast(4)) == "hit"
+    check native(tabKeysLastT(4)) == "ran"
     check native(ctLargestEmptied(4)) == "hit"
     check native(dqDirtyTail(4)) == "hit"
 
@@ -260,15 +281,16 @@ suite "W-19g: an OrderedTable's last entry (was declined)":
     check r.status == sxRaised
     if r.status == sxRaised: check "AssertionDefect" in r.raisedTypeId
 
-suite "W-19g: still declined by name (W-19h)":
-  test "a change at an earlier OrderedTable entry":
-    pinDecline(ordKeysEarlier, slotWalk, feUnsupportedOp,
-               needle = "slots is not modelled")
+suite "W-19g: a change at an earlier entry (W-19i: the walk simulated)":
+  test "an insert at an earlier OrderedTable entry is visited: exact":
+    exactSat(ordKeysEarlier, ordKeysEarlierT)
+  test "a removal at an earlier entry whose walk never ends: declined":
     pinDecline(ordKeptEarlier, removedKept, feUnsupportedOp,
                needle = "removed from the Table")
-  test "a plain Table at its last slot":
-    pinDecline(tabKeysLast, slotWalk, feUnsupportedOp,
-               needle = "slots is not modelled")
+  test "a plain Table: the insert lands before the slot walked: exact":
+    exactSat(tabKeysLast, tabKeysLastT)
+
+suite "W-19g: still declined by name (W-19i)":
 
   test "CountTable `largest` of an empty table: storage or none":
     # Allocated, an empty table's slot 0 is always `(default(A), 0)`
@@ -283,4 +305,4 @@ suite "W-19g: still declined by name (W-19h)":
 
 suite "W-19g: version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 749
+    check parseInt(symexWalkerVersion) >= 752

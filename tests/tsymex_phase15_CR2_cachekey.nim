@@ -1902,7 +1902,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-24e (716->717, renumbered from 743 at landing): the wrap scan follows an address-taken local's cell through a copy, a comparison, a returned pointer formal and an unrebound `var` formal. Promotions change; no key bytes change.
     ## RFC-0016 W-19g (717->749, placeholder): an OrderedTable `for` ends after its last entry, whatever the body did there (exact; it declined).
     ## RFC-0016 W-19h (749->751, placeholder): a Table's slot count tags its presence array (`initTable(n)`, `clear`); a wholesale assignment of another count in a `for` declines (it was a false sxSat). Key bytes change for such a construction.
-    check symexWalkerVersion == "751"
+    ## RFC-0016 W-19i (751->752, placeholder): a Table `for` changed at an earlier entry follows the walk `tables.nim` takes, simulated at parse time for a local table of literal integer keys (`tableWalkSim`). Key bytes change for such a loop.
+    check symexWalkerVersion == "752"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

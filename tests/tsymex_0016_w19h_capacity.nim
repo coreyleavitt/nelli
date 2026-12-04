@@ -161,6 +161,17 @@ proc insResDel(v: int) =           # 8 slots, 5 keys: 20 enlarges to 16, its
         t[20] = 20
         t.del(20)
     if not saw6: symexTarget("hit")
+proc insResDelT(v: int) =          # RFC-0016 W-19i: exact
+  if v == 4:
+    var t = initOrderedTable[int16, int16](2)
+    for k in [1'i16, 2, 3, 6, 7]: t[k] = k
+    var saw6 = false
+    for k, x in t.pairs:
+      if k == 6: saw6 = true
+      if k == 3:
+        t[20] = 20
+        t.del(20)
+    if saw6: symexTarget("hit")
 
 proc insResOff(v: int) =           # an insert that resizes, no assert:
   if v == 4:                       # natively 1 .. 6, the new key visited
@@ -171,6 +182,15 @@ proc insResOff(v: int) =           # an insert that resizes, no assert:
       if k == 6: saw6 = true
       if k == 1 and t.len == 5: t[6] = 6
     if saw6: symexTarget("hit")
+proc insResOffT(v: int) =          # RFC-0016 W-19i: exact
+  if v == 4:
+    var t = initOrderedTable[int16, int16](2)
+    for k in [1'i16, 2, 3, 4, 5]: t[k] = k
+    var saw6 = false
+    for k, x in t.pairs:
+      if k == 6: saw6 = true
+      if k == 1 and t.len == 5: t[6] = 6
+    if not saw6: symexTarget("hit")
 
 proc insResOn(v: int) =            # with the assert: AssertionDefect
   if v == 4:
@@ -194,6 +214,13 @@ proc delReput(v: int) =            # 2 put back at the first entry: natively
         t[2] = 2
     if not saw3: symexTarget("hit")
 
+proc wideUnwind(): SymexSettings =
+  ## RFC-0016 W-19i: the five literal inserts and the walks run past the
+  ## default unwind (5).
+  result = pinSettingsConst
+  result.budget.maxLoopUnwind = 10
+const wide = wideUnwind()
+
 template exactSat(f, fT: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
   check pinFind(fT, tLabel("hit")).status == sxUnsat
@@ -211,7 +238,9 @@ suite "W-19h: natively (the walker's ground truth)":
     check native(capOrdDefaultT(7)) == "ran"
   test "a change at an earlier entry":
     check native(insResDel(4)) == "hit"
+    check native(insResDelT(4)) == "ran"
     check native(insResOff(4)) == "hit"
+    check native(insResOffT(4)) == "ran"
     check native(insResOn(4)) == "AssertionDefect"
     check native(delReput(4)) == "hit"
 
@@ -235,21 +264,21 @@ suite "W-19h: the same slot count stays exact":
   test "64 slots each (the default, and `initOrderedTable(32)`)":
     exactSat(capOrdDefault, capOrdDefaultT)
 
-suite "W-19h: a change at an earlier entry declines or raises, as Nim does":
-  test "an insert that resizes, then its delete (W-19g's flag): declines":
-    pinDecline(insResDel, removedKey, feUnsupportedOp,
-               needle = "removed from the Table")
-  test "an insert that resizes, no assert: declines":
-    pinDecline(insResOff, slotWalk, feUnsupportedOp,
-               needle = "slots is not modelled")
+suite "W-19h: a change at an earlier entry (W-19i: exact where simulated)":
+  test "an insert that resizes, then its delete (W-19g's flag): exact":
+    check pinFind(insResDel, tLabel("hit"), wide).status == sxSat
+    check pinFind(insResDelT, tLabel("hit"), wide).status == sxUnsat
+  test "an insert that resizes, no assert: exact":
+    check pinFind(insResOff, tLabel("hit"), wide).status == sxSat
+    check pinFind(insResOffT, tLabel("hit"), wide).status == sxUnsat
   test "an insert that resizes, with the assert: AssertionDefect":
-    let r = pinFind(insResOn, tLabel("hit"))
+    let r = pinFind(insResOn, tLabel("hit"), wide)
     check r.status == sxRaised
     if r.status == sxRaised: check "AssertionDefect" in r.raisedTypeId
-  test "an existing key deleted and put back: declines":
+  test "an existing key deleted and put back at a counted step: declines":
     pinDecline(delReput, removedKey, feUnsupportedOp,
                needle = "removed from the Table")
 
 suite "W-19h: version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 751
+    check parseInt(symexWalkerVersion) >= 752

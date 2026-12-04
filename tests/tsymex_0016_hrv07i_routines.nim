@@ -29,6 +29,10 @@
 ## only; or `var`, its stores the caller's) or a generic callee (per
 ## instantiation) is the caller's id seq. A module-level seq of routines
 ## passed on (`r2`) stays declined until HRV-24g's `IRGlobal.readClosed`.
+##
+## (9) A module-level seq of routines: a `let` of a literal read in the entry
+## is exact (`m1`). A `var` global's entry value is free (a walked store
+## survives into the next run, measured); its id-seq model is open.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -402,6 +406,16 @@ proc g2d(i: int) =
   fs[1] = f2
   if i >= 0 and i < 2 and firstG(fs, i) == -2 and i != 1: symexTarget("hit")
 
+# 9. a module-level seq of routines (the remainder of item 8)
+let gL9 = @[f0, f1]
+var gW9 = @[f0, f1]
+proc bump9() = gW9[0] = f2
+proc m1(i: int) =
+  ## a module-level `let` of a literal of routines, read in the entry
+  if i >= 0 and i < 2 and gL9[i](3) == 6: symexTarget("hit")
+proc m1d(i: int) =
+  if i >= 0 and i < 2 and gL9[i](3) == 6 and i != 1: symexTarget("hit")
+
 template sat(f: untyped) =
   block:
     let r = pinFind(f, tLabel("hit"))
@@ -573,3 +587,18 @@ suite "HRV-07i: passed on to an openArray formal and a generic callee":
     sat(g1); unsat(g1d)
   test "a generic callee over seq[T]":
     sat(g2); unsat(g2d)
+
+suite "HRV-07i: a module-level seq of routines":
+  test "the measured behaviour the model follows":
+    ## c (orc): a `var` global written by a walked routine is not at its
+    ## initialiser when the entry runs again: the second run reads the
+    ## first run's store (4, then -2), so its entry value is free (S8as),
+    ## never the module-level initialiser
+    let a1 = gW9[0](3)
+    bump9()
+    let a2 = gW9[0](3)
+    check a1 == 4 and a2 == -2
+    gW9 = @[f0, f1]
+    check gL9[1](3) == 6
+  test "a let of a literal, read in the entry":
+    sat(m1); unsat(m1d)

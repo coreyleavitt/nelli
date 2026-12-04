@@ -1939,8 +1939,15 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
   result.ar = AdmitResult(admitted: false, findingId: none(FindingId), provenance: pvConcolic)
   if o.concolicBridge == nil or o.policy.stallRounds <= 0: return
   if not stalled(o.frontier[], o.policy.stallRounds): return
+  var lastAttempt = false
   for branchIdx in 0 ..< o.policy.concolicMaxBranchAttempts:
+    # RFC-0016 FX-13d: the previous attempt reported no later decision on
+    # this trace, so every remaining index is `cfoUnmodelable`; each would
+    # still re-collect the whole trace (a campaign over a two-decision
+    # property spent three quarters of its collects there).
+    if lastAttempt: break
     let bridged = o.concolicBridge(trace, branchIdx)
+    lastAttempt = bridged.flip.noLaterDecision
     # RFC-fuzzer-nextgen S5b/R28: accumulate EVERY attempt's yield tally
     # here — the one site `tryConcolicBridge` already calls the bridge —
     # whether or not this attempt goes on to solve/admit, so

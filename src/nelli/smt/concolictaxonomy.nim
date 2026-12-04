@@ -309,6 +309,14 @@ type
       ## and in the target's condition defined; an input that instead drives
       ## one of them undefined is reported here, once per (kind, site) and
       ## at most `maxConcolicUndefined` of them.
+    noLaterDecision*: bool
+      ## RFC-0016 FX-13d. The trace records no decision a flip can target
+      ## past `targetBranchIndex` (the index is the last of its
+      ## `soundBranches`, or past them), so a flip of any later index on the
+      ## same trace is `cfoUnmodelable`. The fuzzer's bounded attempt loop
+      ## (`tryConcolicBridge`) stops on it instead of re-collecting the trace
+      ## once per remaining index. `false` when unknown (a hand-built
+      ## result).
 
   ConstructTally* = object
     ## Per-construct-kind slice of a campaign's yield taxonomy —

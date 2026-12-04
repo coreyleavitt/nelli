@@ -5687,11 +5687,19 @@ proc parseProcAsValue(procSym, implIn: NimNode, ctx: ParseCtx): IRExpr =
   # arrives with the GENERIC impl (formals typed `T`); it is read at the
   # instance's own types, and keyed by them, so `cmp[int]` and `cmp[string]`
   # are two closures.
+  # RFC-0016 HRV-07h: and a module-level routine's site is the routine
+  # itself -- its name and its declaration's position (file, line, column),
+  # never its body alone. `symBodyHash` does not hash the name: two routines
+  # of one module whose bodies read alike (`proc fa(x: int): int = x + 1`
+  # and `proc fb` the same) shared one site, so `closureEq` took its
+  # same-site path and `fa == fb` was exactly true (natively false).
   let (impl, instKey) = genericInstanceForValue(procSym, implIn)
+  let declAt = implIn.lineInfo
   let site = (siteHash: int64(hash(
                 if isNestedRoutine(procSym): nestedSiteKey(procSym, impl)
-                elif instKey.len > 0: instKey
-                else: bodyHashPart(procSym, impl))), declOrder: 0)
+                elif instKey.len > 0: instKey & "@" & declAt
+                else: procSym.strVal & "#" & bodyHashPart(procSym, impl) &
+                      "@" & declAt)), declOrder: 0)
   # RFC-0005 S8e: the proc's body runs in a unit-env closure of its own --
   # its own naming scope, as a callee's is.
   let savedNames = enterNameScope()

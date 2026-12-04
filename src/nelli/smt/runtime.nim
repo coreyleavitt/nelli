@@ -7091,6 +7091,11 @@ var hofRetMinted {.threadvar.}: string
 var hofArmsFailed {.threadvar.}: bool
   ## RFC-0016 HRV-09c. A value exit whose value could not be read (a bare
   ## `return` of a type with no zero value): the symbolic model is not taken.
+var hofArmsSpurious {.threadvar.}: bool
+  ## RFC-0016 HRV-09i. A value exit tainted `{scSpurious}` alone (an opaque
+  ## call's havoc in the body) was collected: the symbolic `map` model takes
+  ## it only when every symbol the descent minted is lifted to a function of
+  ## the index (`lowerHofSymbolic`'s havoc lift), else not at all.
 
 proc termMentionsIds(ctx: Z3Context; t: Z3Bool; ids: HashSet[int]): bool =
   ## RFC-0016 HRV-09h. Whether the term `t` has a subterm whose id is in
@@ -8291,7 +8296,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
          not termMentionsIds(ctx, cp.pc[^1], funcAppIds):
         uncertainDrop = true
         continue
-      if collectArms: hofArmsFailed = true
+      if collectArms: hofArmsSpurious = true   # RFC-0016 HRV-09i
     if cp.pc.len == 0:
       ordAll = false   ## RFC-0016 HRV-85f: an unbound exit
       continue
@@ -8328,7 +8333,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         # RFC-0016 HRV-09h: a `{scSpurious}` exit binds (`exitValueBinds`).
         uncertainDrop = true
         continue
-      if cp.taint != {} and collectArms: hofArmsFailed = true
+      if cp.taint != {} and collectArms: hofArmsSpurious = true   # HRV-09i
       assertArm(cp.pc, cp.defectSurvivorPc,
                 retBindEq(funcApp, cp.env["result"]))
       if cp.taint == {}:   ## RFC-0016 HRV-85f
@@ -8358,7 +8363,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       if not exitValueBinds(cp.taint):   # RFC-0016 HRV-09h
         uncertainDrop = true
         continue
-      if cp.taint != {} and collectArms: hofArmsFailed = true
+      if cp.taint != {} and collectArms: hofArmsSpurious = true   # HRV-09i
       try:
         let zeroVal = defaultZero(cb.retTy, "__closureRet.zerodefault")
         assertArm(cp.pc, cp.defectSurvivorPc, retBindEq(funcApp, zeroVal))
@@ -8805,7 +8810,8 @@ proc hofLeafTerms(val: SymVal; elemTy: IRType): Option[seq[Z3AnyAst]] =
   if c.isNone or not svFitsHeapTy(c.get, elemTy): return none(seq[Z3AnyAst])
   some(svLeafTerms(c.get, elemTy, seqCell = true))
 
-proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal] =
+proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
+                      havocStart: seq[string] = @[]): Option[SymVal] =
   ## RFC-0016 HRV-09c. `map` / `filter` with a PURE closure body over a seq
   ## of any length (symbolic, or concrete past `seqInlineThreshold`), exact
   ## without an unroll. The body is descended ONCE over the element at a
@@ -8868,17 +8874,53 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       wp[].walkDegradeErrors.len + wp[].heapDepthErrors.len +
       wp[].newFieldZeroErrors.len + wp[].unknownExnWarnings.len
   let nDegrade = degradeCount()
+  let nWalkDeg = wp[].walkDegradeErrors.len   ## RFC-0016 HRV-09i
   let serial0 = closureDescentSerial
   let sym0 = degradeSymCounter
   let synth0 = wp[].synthZ3
+  # ---- RFC-0016 HRV-09i: the heap an application starts from ----
+  # `havocStart` names the pointee ids a first descent found the body's
+  # opaque call havocs. Natively the application at index `i > 0` starts
+  # from what the previous one left there, any contents of those heaps: the
+  # descent starts from `ite(i == 0, h, G_k(i))` for each such key `k` the
+  # map started holding (`h`), so a read before the call is the map's
+  # starting heap at index 0 only. A key it did not hold is read from its
+  # input constant, which the lift below rewrites the same way.
+  let savedCallerHeaps = wp[].callerHeaps
+  let savedCallerAlloc = wp[].callerAllocCounters
+  if havocStart.len > 0:
+    var hs = beforeHeaps
+    var ac = beforeAlloc
+    var keys: seq[string]
+    for k in beforeHeaps.keys: keys.add k
+    sort(keys)
+    for j, k in keys:
+      var hit = false
+      for id in havocStart:
+        if id == "*" or heapKeyOfId(k, id): hit = true
+      if not hit: continue
+      let h = beforeHeaps[k]
+      let g = mkOwnedUnaryDecl(ctx, "__hofhavoc.G." & $closureDescentSerial &
+                               "." & $j, mkInt(0), h)
+      heapPutIn(hs, ac, k, wrap[Z3AnyAst](ctx, checkedIte(ctx,
+        (iVar == mkInt(0)).raw, h.raw, applyDecl(ctx, g, iVar).raw)), hwStore)
+    if savedDidMutate:
+      wp[].closureExitHeaps = hs; currentClosureExitHeaps = hs
+      wp[].closureExitAllocCounters = ac; currentClosureExitAllocCounters = ac
+    else:
+      wp[].callerHeaps = hs
+      wp[].callerAllocCounters = ac
   # ---- the one descent ----
   hofArmCollect = true
   hofArms = @[]
   hofArmsFailed = false
+  hofArmsSpurious = false
   hofRetMinted = ""
   let elemSV = seqElemAt(seqSV, iVar)
   discard applyClosureGround(cloSV, @[elemSV], e.hofOp & "@sym", env)
   hofArmCollect = false
+  wp[].callerHeaps = savedCallerHeaps             ## HRV-09i: as before the
+  wp[].callerAllocCounters = savedCallerAlloc     ## installed start
   let arms = hofArms
   hofArms = @[]
   let synth1 = wp[].synthZ3
@@ -9146,11 +9188,57 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
        not sameHeap(cr.raised.path.heaps, cr.raised.path.allocCounters):
       raisesOk = false
       break
+  # ---- RFC-0016 HRV-09i: a `map` body whose opaque call havocs the heap ----
+  # The descent's one degrade is the havoc (`feOpaqueEffectHavoc`): the
+  # heaps of the pointees the call may write took fresh contents (a constant
+  # `heap_<k>@hv<N>` per key the path held, a moved epoch `@hv:<id>` for the
+  # rest, read from `heap_<k>@ep<n>`), each minted once for the one
+  # application at the free index. Natively each application havocs anew, so
+  # every such constant is lifted to a function of the index (`F_c(i)`,
+  # below), and the heap an application starts from is the one the map
+  # started from at index 0 only: at a later index it is what the previous
+  # application left, any contents of the havocked keys (`G_k(i)`). Both
+  # over-approximate the native executions (the calling path carries the
+  # havoc's `feOpaqueEffectHavoc`, so a hit is replayed); the length and the
+  # values that do not flow from the havoc stay exact. Taken only when no
+  # other degrade was recorded, nothing raised that can happen, no capture
+  # or `var` formal was written, nothing was allocated, and every key the
+  # exit heap changed is a havocked one (`havocHeapOk`).
+  var havocIds: seq[string]
+  var havocLift = e.hofOp == "map" and liftMinted.len == 0 and
+                  wp[].closureDidMutateHeap and
+                  wp[].walkDegradeErrors.len > nWalkDeg and
+                  degradeCount() - nDegrade ==
+                    wp[].walkDegradeErrors.len - nWalkDeg
+  if havocLift:
+    for k in nWalkDeg ..< wp[].walkDegradeErrors.len:
+      if wp[].walkDegradeErrors[k].kind != feOpaqueEffectHavoc:
+        havocLift = false
+  if havocLift:
+    for k, c in wp[].closureExitAllocCounters:
+      let c0 = beforeAlloc.getOrDefault(k, 0)
+      if c == c0: continue
+      if not k.startsWith(heapEpochPrefix) or c < c0: havocLift = false
+      else: havocIds.add k[heapEpochPrefix.len .. ^1]
+    if havocIds.len == 0: havocLift = false
+  proc isHavocKey(k: string): bool =
+    for id in havocIds:
+      if id == "*" or heapKeyOfId(k, id): return true
+  proc startHeap(k: string; like: Z3AnyAst): Z3AnyAst =
+    ## RFC-0016 HRV-09i. The heap `k` held when the map started: its term,
+    ## or the input constant a path that never touched it reads (`like`
+    ## gives the sort).
+    if beforeHeaps.hasKey(k): return beforeHeaps[k]
+    wrap[Z3AnyAst](ctx, rawConstOf(ctx, sortOfRaw(ctx, like.raw),
+      heapInputName(Path(allocCounters: beforeAlloc), k)))
+  let descentExitHeaps = wp[].closureExitHeaps   ## HRV-09i: before `withdraw`
   var pure = closureDescentSerial == serial0 + 1 and raisesOk and
              closureEnvWrites.len == savedEnvWrites.len and
              wp[].closureVarOuts.len == savedVarOuts.len and
-             degradeCount() == nDegrade and symD == sym0 + ownMints and
-             arms.len > 0 and not hofArmsFailed
+             (degradeCount() == nDegrade or havocLift) and
+             symD == sym0 + ownMints and
+             arms.len > 0 and not hofArmsFailed and
+             (not hofArmsSpurious or havocLift)
   # RFC-0016 HRV-09g: an allocating body's exit heap differs from the one
   # it descended from only at the cells it allocated: checked per key, at a
   # fresh address `q` none of the constants is (`liftHeap`).
@@ -9194,8 +9282,30 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
         pure = false
         break
       liftHeap.add (k: k, tid: heapTid, exitH: exitH, prev: prev)
+  elif pure and havocLift:
+    # RFC-0016 HRV-09i: a key the havoc did not reach is the one descended
+    # from (the counters were checked above: only epochs moved).
+    for k, exitH in wp[].closureExitHeaps:
+      if isHavocKey(k): continue
+      if startHeap(k, exitH).raw != exitH.raw:
+        pure = false
+        break
   elif pure and wp[].closureDidMutateHeap:
     pure = sameHeap(wp[].closureExitHeaps, wp[].closureExitAllocCounters)
+  if pure and havocLift:
+    # RFC-0016 HRV-09i: a key the map started holding is havocked: descend
+    # again from the per-index start (`havocStart`). A read of it before the
+    # call may have folded against its stores, so no rewrite after the
+    # descent could reach it.
+    var held = false
+    for k in beforeHeaps.keys:
+      if isHavocKey(k): held = true
+    if havocStart.len == 0 and held:
+      withdraw()
+      wp[].walkDegradeErrors.setLen(nWalkDeg)
+      return lowerHofSymbolic(env, e, seqSV, cloSV, havocIds)
+    for id in havocIds:
+      if id notin havocStart and held: pure = false
   proc conj(fs: openArray[Z3Bool]): Z3Bool =
     result = mkBool(true)
     for f in fs: result = result and f
@@ -9288,7 +9398,88 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
       mkInt(0), rep)
     sigFrom.add m.c
     sigTo.add app1(famA[j], iVar)
-  if liftMinted.len > 0:
+  # ---- RFC-0016 HRV-09i: the havoc lifted per index ----
+  # Every constant the arms (and the values their equations were eliminated
+  # to) name is classified by its name: a havoc the descent minted (`@hv<N>`
+  # with `synth0 < N <= synth1`, or an epoch input `@ep<n>` of a havocked key
+  # past the count the map started at) becomes `F_c(i)`; the heap a
+  # havocked key held when the map started (its term, or its input
+  # constant) becomes `ite(i == 0, h, G_k(i))`.
+  var havocPrev: Table[string, Z3AnyAst]   ## a havocked key's starting heap
+  if havocLift:
+    let beforePath = Path(allocCounters: beforeAlloc)
+    proc epochOf(k: string): int =
+      for ck, c in beforeAlloc:
+        if ck.startsWith(heapEpochPrefix):
+          let id = ck[heapEpochPrefix.len .. ^1]
+          if id == "*" or heapKeyOfId(k, id): result += c
+    proc numAfter(n: string; at: int): int =
+      ## the decimal number `n[at ..]`, or -1
+      if at >= n.len: return -1
+      for ch in n[at .. ^1]:
+        if ch notin {'0' .. '9'} or result > 100_000_000: return -1
+        result = result * 10 + (ord(ch) - ord('0'))
+    var work: seq[Z3AnyAst]   ## owned: a DAG walk over owning handles
+    for g in armGuard: work.add wrap[Z3AnyAst](ctx, g.raw)
+    for k in 0 ..< arms.len:
+      for t in armTo[k]: work.add t
+      let l = hofLeafTerms(arms[k].v, outTy)
+      if l.isNone:
+        withdraw()
+        return none(SymVal)
+      for t in l.get: work.add t
+    var seen: HashSet[int]
+    var lifted: HashSet[int]
+    var nF, nG = 0
+    while work.len > 0:
+      let x = work.pop()
+      let id = astId(ctx, x.raw)
+      if id in seen: continue
+      seen.incl id
+      if Z3_get_ast_kind(ctx.raw, x.raw) != Z3_APP_AST: continue
+      let nArgs = int(Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, x.raw)))
+      if nArgs != 0:
+        for j in 0 ..< nArgs:
+          work.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw,
+            Z3_to_app(ctx.raw, x.raw), cuint(j)))
+        continue
+      let n = opName(x.raw)
+      if not n.startsWith("heap_") or id in lifted: continue
+      let hv = n.rfind("@hv")
+      let ep = n.rfind("@ep")
+      var minted = false
+      var key = ""
+      if hv > 5:
+        let num = numAfter(n, hv + 3)
+        minted = num > synth0 and num <= synth1
+      elif ep > 5:
+        key = n[5 ..< ep]
+        minted = isHavocKey(key) and numAfter(n, ep + 3) > epochOf(key)
+      else:
+        key = n[5 .. ^1]
+      let c = x
+      if minted:
+        sigFrom.add c
+        sigTo.add app1(mkOwnedUnaryDecl(ctx, "__hofhavoc.F." & $serial0 &
+          "." & $nF, mkInt(0), c), iVar)
+        inc nF
+        lifted.incl id
+      elif key.len > 0 and isHavocKey(key) and not beforeHeaps.hasKey(key) and
+           n == heapInputName(beforePath, key):
+        havocPrev[key] = c
+        lifted.incl id
+    var keys: seq[string]
+    for k in havocPrev.keys: keys.add k
+    sort(keys)
+    for k in keys:
+      let h = havocPrev[k]
+      let g = mkOwnedUnaryDecl(ctx, "__hofhavoc.G." & $serial0 & "." & $nG,
+                               mkInt(0), h)
+      inc nG
+      sigFrom.add h
+      sigTo.add wrap[Z3AnyAst](ctx, checkedIte(ctx, (iVar == mkInt(0)).raw,
+        h.raw, app1(g, iVar).raw))
+  if sigFrom.len > 0:
     anyElim = true
     for k in 0 ..< armGuard.len:
       armGuard[k] = wrap[Z3Bool](ctx,
@@ -9462,6 +9653,40 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
     wp[].closureExitAllocCounters = alloc
     currentClosureExitAllocCounters = alloc
     wp[].closureExitLiveRefs = live; currentClosureExitLiveRefs = live
+  proc liftHavoc() =
+    ## RFC-0016 HRV-09i. After the map, a havocked key holds what the last
+    ## application left (`len - 1`, its lifted havoc and its own writes over
+    ## it), or the heap the map started from when the seq is empty; an
+    ## untouched key reads the epoch the descent moved to. The calling path
+    ## carries the havoc (`feOpaqueEffectHavoc`): a hit is replayed.
+    var alloc = beforeAlloc
+    for id in havocIds:
+      let ck = heapEpochPrefix & id
+      alloc[ck] = max(alloc.getOrDefault(ck, 0),
+                      savedLiftAlloc.getOrDefault(ck, 0))
+    var heaps = beforeHeaps
+    var keys: seq[string]
+    for k in descentExitHeaps.keys: keys.add k
+    sort(keys)
+    let last = lenZ - mkInt(1)
+    for k in keys:
+      if not isHavocKey(k): continue
+      let exitH = descentExitHeaps[k]
+      let prev = startHeap(k, exitH)
+      let atLast = substAst(substAst(exitH.raw, sigFrom, sigTo).raw,
+        @[wrap[Z3AnyAst](ctx, iVar.raw)], @[wrap[Z3AnyAst](ctx, last.raw)])
+      heapPutIn(heaps, alloc, k, wrap[Z3AnyAst](ctx, checkedIte(ctx,
+        (lenZ > mkInt(0)).raw, atLast.raw, prev.raw)), hwStore)
+    wp[].closureDidMutateHeap = true; currentClosureDidMutateHeap = true
+    wp[].closureExitHeaps = heaps; currentClosureExitHeaps = heaps
+    wp[].closureExitAllocCounters = alloc
+    currentClosureExitAllocCounters = alloc
+    closureDegrade(feOpaqueEffectHavoc,
+      "`map` over a seq of unknown length, or past " &
+        "seqInlineThreshold: the body's opaque call may write the heap " &
+        "cells it reaches, so each element's havocked contents are fresh " &
+        "and the heap after the map is what the last call left; a hit " &
+        "through them is replayed (feOpaqueEffectHavoc)")
   if e.hofOp == "map":
     let leaves = if anyElim: some(merged) else: hofLeafTerms(r, outTy)
     if leaves.isNone: return none(SymVal)
@@ -9477,6 +9702,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal): Option[SymVal]
         return none(SymVal)
       arrs.add lambdaOver(ctx, iVar, leaves.get[k])
     if liftMinted.len > 0: liftAlloc(arrs)
+    if havocLift: liftHavoc()
     emitRaises()
     return some(mkSeqSV(seqSV.seqLen, arrs, outTy)) # [placeholder-audited]
   # filter
@@ -14055,6 +14281,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentClosureCallAxiomStrs, paramBoundaryAbort, ptrAims,
     pendingClosureChoices, closureChoiceSerial, closureDescentSerial,
     hofArmCollect, hofArms, hofArmsFailed, hofRetMinted,   # RFC-0016 HRV-09f
+    hofArmsSpurious,   # RFC-0016 HRV-09i
     elemOnlyWrites, elemOnlyArmDepth,   # RFC-0016 HRV-79i
     replacedLens, shrinkRecs, pendingShrink, capAssigned,   # RFC-0016 HRV-79j
     shiftRecs)   # RFC-0016 HRV-79k

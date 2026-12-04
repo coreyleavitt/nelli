@@ -1893,7 +1893,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-19f (707->708, renumbered from 734 at landing): a Deque iterator and CountTable `[]=`/`smallest` without their stdlib `assert` follow Nim's body; a configured `--import:` module is replayed first. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-81i (708->709, renumbered from 736 at landing): a ref set element with an address-only `hash` is held at its heap address; a record set is a `Table` container value. Verdicts change; key bytes change only for a ref set element (`:addrhash`).
     ## RFC-0016 W-41l (709->710, renumbered from 737 at landing): a suffix of a float text (`endsWith` over its parts) and the length and a suffix of `f`'s integer text from 2^53 decide. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "710"
+    ## RFC-0016 HRV-09i (710->711, renumbered from 738 at landing): a `map` whose body's opaque call havocs the heap, over a free length or past the bound, is the symbolic model with the havoc lifted per index. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "711"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

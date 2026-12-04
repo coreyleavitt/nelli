@@ -2193,6 +2193,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv09f_hof",
             "tsymex_0016_hrv09g_mapref",
             "tsymex_0016_hrv09h_havocmap",
+            "tsymex_0016_hrv09i_havocsym",
             "tsymex_0016_prc_call4",
             "tsymex_0016_prc_call5",
             "tsymex_0016_prc_call6",

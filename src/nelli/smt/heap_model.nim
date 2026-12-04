@@ -315,33 +315,9 @@ func setSizeCeiling(elemTy: IRType): int64 =
   elif isSetAggKind(elemTy): min(1024'i64, setRecordDomainSize(elemTy))
   else: min(1024'i64, cellDomainSize(elemTy))
 
-proc allocRefSort*(ctx: Z3Context, pointeeTy: IRType): RawZ3Sort
-  ## RFC-0016 HRV-81i fwd-decl (defined with the heap's ref sorts).
-
-proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst =
-  ## RFC-0016 HRV-81e. A record set's member array, `(Array (_ BitVec W)
-  ## Bool)` with `W = setKeyWidth`: a free one named `name`, or (`name`
-  ## empty) the constant `false` one.
-  ## RFC-0016 HRV-81h: a seq element's (`isSeqSetElemTy`) key sort is
-  ## `(Seq (_ BitVec 64))`, or `(Seq String)` for a string element
-  ## (`seqSetKey`).
-  ## RFC-0016 HRV-81i: a ref element's (`isRefSetElemTy`) is its pointee's
-  ## `Ref_T` sort (the member is its address).
-  let ctx = requireCurrentContext()
-  let ks =
-    if isRefSetElemTy(elemTy): allocRefSort(ctx, elemTy.refPointeeTy)
-    elif isSeqSetElemTy(elemTy):
-      ctx.checkErr Z3_mk_seq_sort(ctx.raw,
-        if elemTy.seqElemTy.kind == itString: ctx.checkErr Z3_mk_string_sort(ctx.raw)
-        else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(64)))
-    else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(setKeyWidth(elemTy)))
-  if name.len == 0:
-    return wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw, ks,
-                                mkBool(false).raw))
-  let srt = ctx.checkErr Z3_mk_array_sort(ctx.raw, ks,
-                                          ctx.checkErr Z3_mk_bool_sort(ctx.raw))
-  let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, name.cstring)
-  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, srt))
+proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst
+  ## RFC-0016 HRV-81i fwd-decl: defined after `allocRefSort`, whose ref
+  ## sort a ref element's member array is keyed by.
 
 type ContainerCardRegistry* = object
   ## RFC-0005 S8f. What ties a `Table`'s / `HashSet`'s `len` to its content.
@@ -1124,6 +1100,32 @@ proc allocRefSort*(ctx: Z3Context, pointeeTy: IRType): RawZ3Sort =
     # the walk and the post-walk mirror loop becomes redundant.
     syncRefSortEntry(typeId, sort.raw, nilConst)
   currentRefSorts[typeId]
+
+
+proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst =
+  ## RFC-0016 HRV-81e. A record set's member array, `(Array (_ BitVec W)
+  ## Bool)` with `W = setKeyWidth`: a free one named `name`, or (`name`
+  ## empty) the constant `false` one.
+  ## RFC-0016 HRV-81h: a seq element's (`isSeqSetElemTy`) key sort is
+  ## `(Seq (_ BitVec 64))`, or `(Seq String)` for a string element
+  ## (`seqSetKey`).
+  ## RFC-0016 HRV-81i: a ref element's (`isRefSetElemTy`) is its pointee's
+  ## `Ref_T` sort (the member is its address).
+  let ctx = requireCurrentContext()
+  let ks =
+    if isRefSetElemTy(elemTy): allocRefSort(ctx, elemTy.refPointeeTy)
+    elif isSeqSetElemTy(elemTy):
+      ctx.checkErr Z3_mk_seq_sort(ctx.raw,
+        if elemTy.seqElemTy.kind == itString: ctx.checkErr Z3_mk_string_sort(ctx.raw)
+        else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(64)))
+    else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(setKeyWidth(elemTy)))
+  if name.len == 0:
+    return wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw, ks,
+                                mkBool(false).raw))
+  let srt = ctx.checkErr Z3_mk_array_sort(ctx.raw, ks,
+                                          ctx.checkErr Z3_mk_bool_sort(ctx.raw))
+  let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, name.cstring)
+  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, srt))
 
 proc heapStandInTy*(ty: IRType): bool =
   ## RFC-0005 S8ar. A value no cell holds, by a stated, scoped decline: a

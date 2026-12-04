@@ -250,7 +250,7 @@ proc addrOnly(n, x: NimNode): bool =
     for c in n:
       if not addrOnly(c, x): return false
     true
-  else: false
+  else: false  # k2: fail-closed: any other node makes the hash not address-only, so the set keeps its decline
 
 proc refAddrHashOk(probes: NimNode): bool =
   ## RFC-0016 HRV-81i. The probe of a ref element type (`eqProbeBody`): its

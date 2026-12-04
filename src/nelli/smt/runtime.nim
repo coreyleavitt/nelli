@@ -4742,6 +4742,16 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     # `raise` (re-raise) with an in-flight exn re-raises THAT exn's type;
     # with no in-flight exn and an empty handler stack it is an
     # `eeRaiseOutsideHandler` classified error (nothing to re-raise).
+    if stmt.raiseCrash:
+      # RFC-0016 HRV-07g. A native process end (`mkCrash`): each path takes
+      # `nilDerefFork`'s nil edge, marked so replay never runs the SIGSEGV,
+      # and `crashRaise` routes it past every `except` and `finally`.
+      for p in paths:
+        if w.shouldStop: break
+        let cp = forkPath(p, p.pc, p.env)
+        cp.nilDeref = true
+        crashRaise(cp, stmt.raiseTypeId, w)
+      return exact(newSeq[Path]())
     var raiseTypeId = stmt.raiseTypeId
     var raiseMsg = none(string)   # RFC-0016 HRV-12: per path, below
     var held = false              # RFC-0016 HRV-21b: a handler binding's value

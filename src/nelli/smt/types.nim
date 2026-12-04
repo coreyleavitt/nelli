@@ -1912,6 +1912,10 @@ type
       raiseSlot*: string      ## RFC-0016 HRV-21b. Non-empty: `raise e` of a
                               ## handler's `as e`, the exception the arm
                               ## holding `ExceptHandler.bindSlot` caught.
+      raiseCrash*: bool       ## RFC-0016 HRV-07g. A native process end that
+                              ## no `except` or `finally` sees (`mkCrash`):
+                              ## walked as `nilDerefFork`'s nil edge is,
+                              ## through `crashRaise`, never replayed.
     of isTry:
       tryBody*:     IRStmt
       tryHandlers*: seq[ExceptHandler]
@@ -5305,6 +5309,15 @@ proc mkRaiseBound*(slot: string): IRStmt =
   IRStmt(kind: isRaise, raiseTypeId: "", raiseMsg: nil, raiseIsReraise: false,
          raiseSlot: slot)
 
+proc mkCrash*(typeId: string): IRStmt =
+  ## RFC-0016 HRV-07g. A SIGSEGV the program reaches here: a call through a
+  ## nil proc value ends the process natively (Nim 2.2.10, c and cpp, rc 139,
+  ## by default, under `--panics:on`, `--nilChecks:on` and `-d:danger`), as a
+  ## nil dereference does. The walk takes it as the nil-dereference crash
+  ## (`crashRaise`, a `NilAccessDefect` finding no handler catches).
+  IRStmt(kind: isRaise, raiseTypeId: typeId, raiseMsg: nil,
+         raiseIsReraise: false, raiseCrash: true)
+
 proc mkTry*(body: IRStmt, handlers: seq[ExceptHandler],
             finallyBlock: IRStmt = nil): IRStmt =
   ## Phase 15 E1. `try: body  except …: …  [finally: …]`. `finallyBlock` nil
@@ -5984,7 +5997,8 @@ proc render*(s: IRStmt): string =
       ")@[" & tags & "];plain=[" & plains & "])"
   of isTargetLabel:  "target(" & s.tname & ")"
   of isRaise:
-    if s.raiseIsReraise: "raise()"
+    if s.raiseCrash: "crash(" & s.raiseTypeId & ")"
+    elif s.raiseIsReraise: "raise()"
     elif s.raiseSlot.len > 0: "raise(@" & s.raiseSlot & ")"
     elif s.raiseMsg == nil: "raise(" & s.raiseTypeId & ")"
     else: "raise(" & s.raiseTypeId & "," & render(s.raiseMsg) & ")"

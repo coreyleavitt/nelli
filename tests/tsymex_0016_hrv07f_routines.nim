@@ -197,6 +197,13 @@ proc g1(i: int) =
   var t = 0
   for f in fs: t = t + f(i)
   if t == 10: symexTarget("hit")
+proc g1d(i: int) =
+  ## the refuting twin (HRV-07g): `3*i + 1 == 11` has no integer solution
+  if i < -100 or i > 100: return
+  var fs = @[f0, f1]
+  var t = 0
+  for f in fs: t = t + f(i)
+  if t == 11: symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -235,8 +242,10 @@ suite "HRV-07f: a var seq of routines resized or built empty":
   test "a nil slot the path does not call":
     sat(n6); unsat(n6d)
 
-  test "a call through a nil slot declines on its path":
-    pinDecline(nNil, declKey, feUnsupportedOp, needle = "nil proc value")
+  test "a call through a nil slot is the nil-dereference crash (HRV-07g)":
+    # RFC-0016 HRV-07g: natively a SIGSEGV; it declined feUnsupportedOp
+    check pinFind(nNil, tNilAccess()).status == sxRaised
+    check pinFind(nNil, tLabel("hit")).status == sxRaised
 
 suite "HRV-07f: past the routine bounds":
   test "33 distinct routines decline by the budget name":
@@ -251,6 +260,6 @@ suite "HRV-07f: past the routine bounds":
     pinDecline(b33s, declKey, beBudgetExhaustedUnmodelled,
                excluding = {ceUnsupportedHof})
 
-suite "HRV-07f: kept declined (HRV-07g)":
-  test "a var seq of routines iterated":
-    pinDecline(g1, declKey, feUnsupportedOp)
+suite "HRV-07f: a var seq of routines iterated (exact since HRV-07g)":
+  test "a var seq of routines iterated (was feUnsupportedOp)":
+    sat(g1); unsat(g1d)

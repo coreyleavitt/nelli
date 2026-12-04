@@ -278,6 +278,24 @@ proc heapCellArrays(ctx: Z3Context; p: Path; key: string; refSort: RawZ3Sort;
       result.add (k, mkHeapArrayVar(ctx, refSort, valTy, heapInputName(p, k),
                                     (if i == 0: variantTy else: nil), i))
 
+proc heapInputCellValue(ctx: Z3Context; p: Path; key: string;
+                        sortTy, valTy, variantTy: IRType;
+                        refAst: Z3AnyAst): SymVal =
+  ## RFC-0016 W-71g. The value the cell of `key` at `refAst` held on entry:
+  ## the `select` of its free input heaps (`heapCellArrays` with no write on
+  ## the path), whatever `p` stored since. A discriminator's declared domain
+  ## is a fact about what a caller passed, so a read site that may meet a
+  ## value the walk stored outside it (a nested discriminator holding the
+  ## byte an out-of-arm write left) asserts the domain here instead of on
+  ## the read value.
+  var inCell: HeapCell
+  for i, suffix in heapLeafSuffixes(valTy):
+    let k = key & suffix
+    inCell.add (k, mkHeapArrayVar(ctx, allocRefSort(ctx, sortTy), valTy,
+                                  heapInputName(p, k),
+                                  (if i == 0: variantTy else: nil), i))
+  heapCellSelect(ctx, inCell, refAst, valTy)
+
 proc heapCellZero(ty: IRType): SymVal =
   ## RFC-0005 S8ap. Nim's zero of a compound cell (`new`, an object
   ## constructor's omitted field): the empty seq / Table / HashSet,
@@ -728,7 +746,14 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
       let v = heapCellSelect(ctx, cell, refAst, sl.ty)
       if mgate.isSome:
         keepHeaps(p, cell)
-        for c in readRangeConds(v, sl.ty): p.pc.add c
+        # W-71g: a nested discriminator holds any byte an out-of-arm write
+        # or a move left in it (an enum's every byte is its value): the
+        # declared domain bounds what the cell held on entry, not `v`
+        let dv =
+          if sl.kind == 'd' and ty.mvAxes[xi].parentTags.len > 0:
+            heapInputCellValue(ctx, p, sl.key, ty, sl.ty, sl.variantTy, refAst)
+          else: v
+        for c in readRangeConds(dv, sl.ty): p.pc.add c
       case sl.kind
       of 'd':
         var d = new SymVal
@@ -4040,8 +4065,10 @@ proc multiRefImageWrite(stmt: IRStmt; mv: IRType; axIx: int;
           if not pathInfeasible(ctx, dp, w.settings):
             result.add degradeHeapArmForPath(dp, w.degrade(feUnsupportedOp,
               "an out-of-branch field store through a `ref` to a nested " &
-              "`case` whose bytes cover an active nested discriminator and " &
-              "are no value of it, or of a place of the arm they select " &
+              "`case` whose bytes cover an active nested bool discriminator " &
+              "with a byte other than 0 and 1 (a load of a C `bool` holding " &
+              "no value of it is undefined), or a place of the arm they " &
+              "select that is no value of its bytes " &
               "(fieldChecksOffLayout) -- path degraded to sxUnknown"))
           okPc = cpR.pc & @[not bad.get]
         var child = forkPath(cpR, okPc, cpR.env)
@@ -4869,8 +4896,18 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         # from picking an illegal ordinal. Build the child pc FIRST so forkPath
         # uses the constrained pc. Idempotent for a repeat read of one address.
         var childPc = cp2.pc
+        # RFC-0016 W-71g: an axis view of a nested `case` in a program that
+        # carries the byte image: its discriminator holds any byte an
+        # out-of-arm write or a move left (an enum's every byte is its
+        # value), so the arm domain bounds the cell's entry value, not the
+        # one read
+        let domSV =
+          if isDiscDeref and stmt.dObjTy.vIsAxisView and multiImageProgram():
+            heapInputCellValue(ctx, cp2, heapKey, sortTy, stmt.dElemTy,
+                               stmt.dObjTy, refAst)
+          else: valSV
         if isDiscDeref:
-          let rangeOpt = refVariantDiscRangeClause(stmt.dObjTy, valSV)
+          let rangeOpt = refVariantDiscRangeClause(stmt.dObjTy, domSV)
           if rangeOpt.isSome:
             childPc = childPc & @[rangeOpt.get]
         # Issue #163 wiring-audit W4: a range-typed FIELD (or bare pointee)
@@ -4887,7 +4924,7 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         # Review R11: routed through `rangeCondsIfNeeded` (defined in
         # runtime.nim, beside `bvRangeConds`; this file is `include`d there).
         # RFC-0016 INT-85: a cell `new` zeroed is not bounded.
-        childPc = childPc & readRangeConds(valSV, stmt.dElemTy)
+        childPc = childPc & readRangeConds(domSV, stmt.dElemTy)
         # RFC-0005 S8ap: the input cell of a compound / string value is one
         # Nim can hold (see `heapCellWfConds`).
         childPc = childPc & heapCellWfConds(ctx, heapKey, refSort, stmt.dElemTy,

@@ -5186,6 +5186,12 @@ proc unionImageAt(): bool =
   ## Whether the walk carries the off build's variant representation.
   coField notin buildSemantics.checks or unionImageProgram
 
+proc multiImageProgram*(): bool =
+  ## RFC-0016 W-71g. Whether a nested `case` carries its byte image in this
+  ## walk (`multiImageGate`'s program half): a c-backend program some region
+  ## of which reads fields unchecked.
+  unionImageAt() and buildSemantics.backend == beC
+
 proc unionImageGate*(ty: IRType): Option[vl.VariantLayout] =
   ## The layout a value variant of `ty` carries its byte image under: only a
   ## c-backend program some region of which reads fields unchecked

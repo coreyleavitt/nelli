@@ -279,11 +279,16 @@ proc wFromKbNot(a: int) =
     v.k = ka
   if v.y == 3 and a != 3: symexTarget("hit")
 proc wFromKbBad(a: int) =
-  # `z` is 5: no value of `J`, so the nested part holds a fresh value
+  # `z` is 5: no tag of `J`, and `j`'s value all the same (W-71g)
   var v = Wd(k: kb, z: 5, w: a)
   {.cast(uncheckedAssign).}:
     v.k = ka
   if v.j == ja: symexTarget("hit")
+proc wFromKbBadT(a: int) =
+  var v = Wd(k: kb, z: 5, w: a)
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if ord(v.j) == 5 and v.j != jb: symexTarget("hit")
 proc wSh(a: int) =
   # `Sh`'s nested part under two tags: moving between them leaves the bytes
   var v = Sh(k: j1, j: jb, y: a)
@@ -429,9 +434,10 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
     else:
       check pinFind(wFromKb, tLabel("hit")).status == sxSat
       check pinFind(wFromKbNot, tLabel("hit")).status == sxUnsat
-      # `z` is no value of the nested discriminator's enum: a fresh value,
-      # so the hit is a witness to replay and not decided here
-      pinDecline(wFromKbBad, objCell, feUncheckedDiscBytes)
+      # `z` is no tag of the nested discriminator's enum: its value all the
+      # same (W-71g)
+      check pinFind(wFromKbBad, tLabel("hit")).status == sxUnsat
+      check pinFind(wFromKbBadT, tLabel("hit")).status == sxSat
 
   test "two tags sharing the nested part, a move between them":
     when defined(cpp):

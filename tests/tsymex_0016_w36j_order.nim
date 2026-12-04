@@ -45,7 +45,7 @@ proc fs3s(s: seq[float]) =
   if s.len == 2 and not isSorted(s) and s[0] < 5.0 and s[1] < 5.0:
     symexTarget("hit")
 proc fs4(s: seq[float]) =
-  # walked: declined at the loop unwind (W-36k)
+  # free length: the NaN arm declines by name (W-36m; the loop unwind before)
   let t = sorted(s)
   if t.len > 1 and t[0] > t[1]: symexTarget("hit")
 
@@ -57,9 +57,9 @@ suite "W-36j (2): a seq of floats":
     check pinFind(fs2d, tLabel("hit")).status == sxUnsat
     check pinFind(fs3, tLabel("hit")).status == sxUnsat
     check pinFind(fs3s, tLabel("hit")).status == sxSat
-  test "sorted of a float at a symbolic length declines by name (W-36k)":
+  test "sorted of a float at a symbolic length declines by name (W-36k; W-36m: the NaN arm alone)":
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(fs4, c, beBudgetExhausted, needle = "maxLoopUnwind")
+    pinDecline(fs4, c, feUnsupportedOp, needle = "a NaN's place")
 
 # ---- (3) a key comparator --------------------------------------------------
 proc k1(s: seq[int]) =

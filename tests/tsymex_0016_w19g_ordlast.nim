@@ -30,8 +30,6 @@ import ./s8cu_helpers
 
 const slotWalk = cellKey(axConstruct, "for/table/lenChangedAssertOff")
 const removedKept = cellKey(faGeneric, "w19g_removedKept")
-const dequeTail = cellKey(faGeneric, "w19g_dequeTail")
-const largestSlot0 = cellKey(faGeneric, "w19g_largestSlot0")
 
 # ---- a length change at the last entry, no assert (`int16`, the fixture's) -
 
@@ -169,6 +167,16 @@ proc ordKeysEarlier(v: int) =      # an insert at an earlier entry is visited
       if t.len == 2: t[3] = 3
       inc n
     if n == 3: symexTarget("hit")
+proc ordKeysEarlierT(v: int) =     # RFC-0016 W-19i: exact (1, 2, 3)
+  if v == 4:
+    var t = initOrderedTable[int16, int16]()
+    t[1] = 1
+    t[2] = 2
+    var n = 0
+    for k in t.keys:
+      if t.len == 2: t[3] = 3
+      inc n
+    if n != 3: symexTarget("hit")
 
 proc ordKeptEarlier(v: int) =      # a removal at an earlier entry, length kept:
   if v == 4:                       # `del` relays the slots out
@@ -193,6 +201,15 @@ proc tabKeysLast(v: int) =         # a plain Table: the walk goes on over the
       if t.len == 1: t[2] = 2
       inc n
     if n == 1: symexTarget("hit")
+proc tabKeysLastT(v: int) =        # RFC-0016 W-19i: exact (2 is before 1)
+  if v == 4:
+    var t = initTable[int16, int16]()
+    t[1] = 1
+    var n = 0
+    for k in t.keys:
+      if t.len == 1: t[2] = 2
+      inc n
+    if n != 1: symexTarget("hit")
 
 proc ctLargestEmptied(v: int) =    # emptied by removals: slot 0 is (0, 0),
   if v == 4:                       # `delImplIdx` resets the key it empties
@@ -202,6 +219,14 @@ proc ctLargestEmptied(v: int) =    # emptied by removals: slot 0 is (0, 0),
     t.inc(5, -1)
     t.del(7)
     if t.len == 0 and t.largest == (0'i16, 0): symexTarget("hit")
+proc ctLargestEmptiedT(v: int) =   # W-19i: the refuting twin
+  if v == 4:
+    var t: CountTable[int16]
+    t.inc(5)
+    t.inc(7)
+    t.inc(5, -1)
+    t.del(7)
+    if t.len == 0 and t.largest != (0'i16, 0): symexTarget("hit")
 
 proc dqDirtyTail(v: int) =         # an `mitems` write past the tail lands in
   if v == 4:                       # a slot the deque does not hold, which a
@@ -217,6 +242,20 @@ proc dqDirtyTail(v: int) =         # an `mitems` write past the tail lands in
         x = 77
         d.addFirst 9
     if s == @[1'i16, 0, 77, 0]: symexTarget("hit")
+proc dqDirtyTailT(v: int) =
+  if v == 4:
+    var d = [1'i16, 2, 3, 4].toDeque
+    var s: seq[int16]
+    for x in d.mitems:
+      s.add x
+      if d.len == 4:
+        discard d.popLast
+        discard d.popLast
+        discard d.popLast
+      elif s.len == 2:
+        x = 77
+        d.addFirst 9
+    if s != @[1'i16, 0, 77, 0]: symexTarget("hit")
 
 template exactSat(f, fT: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -237,6 +276,7 @@ suite "W-19g: natively (the walker's ground truth)":
     check native(ordGrowLastOn(4)) == "AssertionDefect"
   test "the declined shapes":
     check native(ordKeysEarlier(4)) == "hit"
+    check native(ordKeysEarlierT(4)) == "ran"
     # `ordKeptEarlier` is not run: `del` rebuilds the slots, the saved
     # `next` then indexes an empty slot of the new array, whose `next` is 0,
     # and slot 0 empty too: the walk never ends (observed, a hang).
@@ -244,8 +284,11 @@ suite "W-19g: natively (the walker's ground truth)":
     # which side it lands on is the hash and the capacity (W-19f measured 2
     # visits for `int` keys {1, 2}).
     check native(tabKeysLast(4)) == "hit"
+    check native(tabKeysLastT(4)) == "ran"
     check native(ctLargestEmptied(4)) == "hit"
+    check native(ctLargestEmptiedT(4)) == "ran"
     check native(dqDirtyTail(4)) == "hit"
+    check native(dqDirtyTailT(4)) == "ran"
 
 suite "W-19g: an OrderedTable's last entry (was declined)":
   test "a length change there, no assert":
@@ -260,27 +303,27 @@ suite "W-19g: an OrderedTable's last entry (was declined)":
     check r.status == sxRaised
     if r.status == sxRaised: check "AssertionDefect" in r.raisedTypeId
 
-suite "W-19g: still declined by name (W-19h)":
-  test "a change at an earlier OrderedTable entry":
-    pinDecline(ordKeysEarlier, slotWalk, feUnsupportedOp,
-               needle = "slots is not modelled")
+suite "W-19g: a change at an earlier entry (W-19i: the walk simulated)":
+  test "an insert at an earlier OrderedTable entry is visited: exact":
+    exactSat(ordKeysEarlier, ordKeysEarlierT)
+  test "a removal at an earlier entry whose walk never ends: declined":
     pinDecline(ordKeptEarlier, removedKept, feUnsupportedOp,
                needle = "removed from the Table")
-  test "a plain Table at its last slot":
-    pinDecline(tabKeysLast, slotWalk, feUnsupportedOp,
-               needle = "slots is not modelled")
+  test "a plain Table: the insert lands before the slot walked: exact":
+    exactSat(tabKeysLast, tabKeysLastT)
 
-  test "CountTable `largest` of an empty table: storage or none":
+suite "W-19g: declined by name until W-19i, now exact":
+
+  test "CountTable `largest` of an empty table: storage or none (W-19i: exact)":
     # Allocated, an empty table's slot 0 is always `(default(A), 0)`
     # (`delImplIdx`, `clearImpl` and `enlarge` leave no key in an empty
-    # slot); unallocated, the read is an IndexDefect. Whether the table
-    # holds storage is not modelled.
-    pinDecline(ctLargestEmptied, largestSlot0, feUnsupportedOp,
-               needle = "slot 0")
+    # slot); unallocated, the read is an IndexDefect. W-19i: a local
+    # table's storage is tracked (`ctStoreDecl`).
+    exactSat(ctLargestEmptied, ctLargestEmptiedT)
   test "a Deque past its last element: a slot an `mitems` write can dirty":
-    pinDecline(dqDirtyTail, dequeTail, feUnsupportedOp,
-               needle = "past the deque's last element")
+    # W-19i (2): a local deque's unheld slots are tracked: exact.
+    exactSat(dqDirtyTail, dqDirtyTailT)
 
 suite "W-19g: version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 721
+    check parseInt(symexWalkerVersion) >= 725

@@ -1905,7 +1905,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-36l (719->720, renumbered from 747 at landing): a string comparator calling the `memcmp` `cmp` (bare or a lambda) is the order model, not the walked sort. Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 W-19g (720->721, renumbered from 749 at landing): an OrderedTable `for` ends after its last entry, whatever the body did there (exact; it declined).
     ## RFC-0016 HRV-07h (721->722, renumbered from 750 at landing): a `var` seq of routines copied, compared with `==` and written while iterated is exact (`procSeqScan`, `procSeqEqIR`, `procSeqForIR`'s length assert), and `==` of two different routines answers by their frame keys (`routineIdentityExact`, the `identity/routine` row: exact unequal only where each stack trace prologue names it and the two differ in name or file, else `feUnsupportedOp`), in `procSeqEqIR` and `closureEq` alike; a module-level routine value is sited by its name and declaration, not its body hash alone (two routines of one body shared a site). Verdicts change; key bytes change for those shapes, every lambda (`;frame=`) and every parser-written dispatch `==` (`@sd;`).
-    check symexWalkerVersion == "722"
+    ## RFC-0016 W-19h (722->723, renumbered from 751 at landing): a Table's slot count tags its presence array (`initTable(n)`, `clear`); a wholesale assignment of another count in a `for` declines (it was a false sxSat). Key bytes change for such a construction.
+    ## RFC-0016 W-19i (723->724, renumbered from 752 at landing): a Table `for` changed at an earlier entry follows the walk `tables.nim` takes, simulated at parse time for a local table of literal integer keys (`tableWalkSim`). Key bytes change for such a loop.
+    ## RFC-0016 W-19i (724->725, renumbered from 754 at landing): CountTable `largest` of an empty table without the assert reads a per-table storage ghost (`ctStoreDecl`). Key bytes change for a program with a tracked local CountTable.
+    check symexWalkerVersion == "725"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -64,9 +64,11 @@ suite "S8cu: assertions":
     check native(mitemsFirstOff(4)) == "hit"
     check pinFind(mitemsFirstOff, tLabel("hit")).status == sxSat
     check pinFind(mitemsFirstOff, tRaisedExn("AssertionDefect")).status == sxUnsat
-    # A Table's slot walk with no assert is not modelled (RFC-0016 W-19f).
+    # A Table's slot walk with no assert: declined (RFC-0016 W-19f) until
+    # W-19i simulated a local int-keyed table's slot layout; exact now
     check native(pairsFirstOff(4)) == "hit"
-    pinDecline(pairsFirstOff, declKey, feUnsupportedOp)
+    check pinFind(pairsFirstOff, tLabel("hit")).status == sxSat
+    check pinFind(pairsFirstOff, tRaisedExn("AssertionDefect")).status == sxUnsat
 
   test "outside the push, in the same module, the instance keeps its assert":
     check native(mitemsOutside(4)) == "AssertionDefect"

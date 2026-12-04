@@ -416,6 +416,44 @@ proc m1(i: int) =
 proc m1d(i: int) =
   if i >= 0 and i < 2 and gL9[i](3) == 6 and i != 1: symexTarget("hit")
 
+# 9, slice A: a read-closed module-level `var` seq of routines, its entry
+# value the last run's (an element outside the walked set unknown)
+var gA9 = @[f0, f1]
+proc w1(i: int) =
+  ## assigned a literal, then a store, then called through
+  gA9 = @[f0, f0]
+  gA9[0] = f2
+  gA9[1] = f1
+  if i >= 0 and i < 2 and gA9[i](3) == 6: symexTarget("hit")
+proc w1d(i: int) =
+  gA9 = @[f0, f0]
+  gA9[0] = f2
+  gA9[1] = f1
+  if i >= 0 and i < 2 and gA9[i](3) == 6 and i != 1: symexTarget("hit")
+var gB9 = @[f0]
+proc set9() =
+  gB9 = @[f1]
+  gB9.add f2
+proc w2(i: int) =
+  ## stored and appended by a by-name callee the walk enters
+  set9()
+  gB9.add f0
+  if i >= 0 and i < 3 and gB9[i](3) == -2: symexTarget("hit")
+proc w2d(i: int) =
+  set9()
+  gB9.add f0
+  if i >= 0 and i < 3 and gB9[i](3) == -2 and i != 1: symexTarget("hit")
+var gC9 = @[f0, f1]
+proc w3(i: int) =
+  ## read at its entry value: a call through an element the walk never
+  ## stored may reach a routine outside the walked set
+  if i >= 0 and i < gC9.len and gC9[i](3) == 100: symexTarget("hit")
+var gD9 = @[f0, f1]
+proc w4(i: int) =
+  ## outside the model: a copy of the global
+  var cp = gD9
+  if i >= 0 and i < 2 and cp[i](3) == 6: symexTarget("hit")
+
 template sat(f: untyped) =
   block:
     let r = pinFind(f, tLabel("hit"))
@@ -549,7 +587,7 @@ suite "HRV-07i: an array of routines holding a local closure, named inside a clo
     let w = proc (i: int): int = vs[i](1)
     check w(0) == 11 and v(1) == -4
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 734
+    check parseInt(symexWalkerVersion) >= 766
   test "a let closure element, named in a lambda (hrv07d d2; was seUnsupportedCompoundSortLeaf)":
     sat(a1); unsat(a1d)
   test "an inline lambda element over a var written later, named in a nested proc":
@@ -602,3 +640,27 @@ suite "HRV-07i: a module-level seq of routines":
     check gL9[1](3) == 6
   test "a let of a literal, read in the entry":
     sat(m1); unsat(m1d)
+  test "a var global assigned and stored, then called through":
+    sat(w1); unsat(w1d)
+  test "a var global written by a by-name callee the walk enters":
+    sat(w2); unsat(w2d)
+  test "an element at the entry value declines on its path, by one kind":
+    let r = pinFind(w3, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status notin {sxSat, sxUnsat}
+    check r.errors.len > 0
+    # the read of the entry value carries its taint (feGlobalHavoc); the
+    # one decline is the call's
+    var unknown = false
+    for e in r.errors:
+      check e.kind in {ceClosureUnknownCallee, feGlobalHavoc}
+      if e.kind == ceClosureUnknownCallee: unknown = true
+    check unknown
+  test "a shape outside the model (a copy of the global) declines":
+    let r = pinFind(w4, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status notin {sxSat, sxUnsat}
+    check r.errors.len > 0
+    # still several kinds at once (feGlobalReadUnmodelled,
+    # seNestedSeqUnsupported, ceUnsupportedHof, ceClosureUnknownCallee):
+    # the one named decline for a shape outside the model is open

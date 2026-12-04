@@ -2176,6 +2176,12 @@ type
                        ## RFC-0005 S8cs. Why a store the walk does not see may
                        ## reach this global (`symexGlobalRoutes`); "" when
                        ## every store is walked, havocked or proved absent.
+    routineIds*: bool
+                       ## RFC-0016 HRV-07i (9). A module-level `var` seq of
+                       ## routines modelled as the seq of their ids over the
+                       ## set its walked writes name (`procSeqGlobalScan`).
+                       ## Sound only where the global is read-closed: a read
+                       ## of one that is not declines (`lower`'s `iekVar`).
     readClosed*: bool
                        ## RFC-0016 HRV-24g. The S8cs route walk lists every
                        ## code that may read this `var` (`closedReadRoutes`):
@@ -5169,9 +5175,11 @@ proc entryGlobalParamName*(irName: string): string =
       result.add "0123456789abcdef"[ord(c) and 15]
 
 proc mkIRGlobal*(name: string, ty: IRType, isVar: bool,
-                 init: IRExpr, nonNil = false): IRGlobal =
+                 init: IRExpr, nonNil = false;
+                 routineIds = false): IRGlobal =
   ## RFC-0005 S8as. See `IRGlobal`.
-  IRGlobal(name: name, ty: ty, isVar: isVar, init: init, nonNil: nonNil)
+  IRGlobal(name: name, ty: ty, isVar: isVar, init: init, nonNil: nonNil,
+           routineIds: routineIds)
 
 const
   routeAnyStore* = "!routeAnyStore"

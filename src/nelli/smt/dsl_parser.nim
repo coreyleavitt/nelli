@@ -20536,6 +20536,27 @@ proc orderKeyChain(e, p: NimNode; keys: var seq[string]): bool =
       return true
   false
 
+proc orderBodySystemOnly(body: NimNode; depth: int): bool =
+  ## RFC-0016 W-36n. Every routine `body` calls is `system`'s (its
+  ## `stdlibRoutineKey` is `system.<name>`), read `depth` calls deep; a call
+  ## through a symbol choice (an open generic body) is false.
+  if body == nil: return true
+  if body.kind in {nnkCall, nnkInfix, nnkPrefix, nnkCommand,
+                   nnkHiddenCallConv} and body.len > 0:
+    let h = body[0]
+    if h.kind in {nnkOpenSymChoice, nnkClosedSymChoice}: return false
+    if h.kind == nnkSym and h.symKind in {nskProc, nskFunc, nskMethod,
+        nskConverter, nskTemplate, nskMacro}:
+      let ri = resolveRoutineImpl(h)
+      if ri == nil or not stdlibRoutineKey(ri).startsWith("system."):
+        return false
+      if depth > 0 and ri.len > 6 and
+         not orderBodySystemOnly(ri[6], depth - 1):
+        return false
+  for c in body:
+    if not orderBodySystemOnly(c, depth): return false
+  true
+
 proc orderCmpAdmitted(ci: NimNode; ek: IRTypeKind): bool =
   ## RFC-0016 W-36l. `ci`, the routine a comparator calls, is `system.cmp`:
   ## the generic (`==` then `<`), or over strings the `memcmp` overload
@@ -20544,9 +20565,32 @@ proc orderCmpAdmitted(ci: NimNode; ek: IRTypeKind): bool =
   ## a comparator only for its sign (`cmp(..) * order <= 0`, `> 0`), and
   ## that sign is the byte order: the generic's order (W-36e's
   ## `noteSortComparators`).
+  ##
+  ## RFC-0016 W-36n. Over a tuple (`isOrderTupleTy`) the generic alone, and
+  ## only where every routine its instance body reaches is `system`'s
+  ## (`orderBodySystemOnly`): `cmp[T]` binds `==` and `<` for the tuple, and
+  ## the tuple's `<` the fields' `cmp`, at instantiation, so a user overload
+  ## of any of them would be the comparator; that one is walked.
   if ci == nil: return false
   let k = stdlibRoutineKey(ci)
+  if ek == itTuple:
+    return k == "system.cmp" and ci.len > 6 and
+      orderBodySystemOnly(ci[6], 3)
   k == "system.cmp" or (k == "system.cmp/string" and ek == itString)
+
+proc orderImplicitCmp(ri: NimNode): NimNode =
+  ## RFC-0016 W-36n. The `cmp` a `sort`/`sorted`/`isSorted` overload with no
+  ## comparator parameter passes on (`sorted(a, order)` is `sorted(a,
+  ## system.cmp[T], order)`): the first `cmp` symbol of its body, or nil.
+  if ri == nil: return nil
+  var stack = @[ri]
+  while stack.len > 0:
+    let x = stack.pop()
+    if x.kind == nnkSym:
+      if x.strVal == "cmp" and x.symKind in {nskProc, nskFunc}: return x
+      continue
+    for i in countdown(x.len - 1, 0): stack.add x[i]
+  nil
 
 proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
   ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
@@ -20588,17 +20632,24 @@ proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
   let rc = classifyType(recv)
   if rc.ty.kind != itSeq: return ""
   let ek = rc.ty.seqElemTy.kind
+  # W-36n: a tuple of `int`, `bool`, `string` or float fields by `cmp`,
+  # lexicographic over the fields' `cmp` (measured; `lowerHofOrder`)
+  let isTup = isOrderTupleTy(rc.ty.seqElemTy)
   # W-36k: a seq of `string` by `cmp` (the byte order: `memcmp` of the
   # common prefix, then the length; a total order). W-36j's witness at
   # length 2 went `sxUnknown` past the string rlimit: `str.<=` for the
   # order and no pair lemma at the skolem decide it (`lowerHofOrder`)
-  if ek notin {itInt, itBool, itString, itFloat32, itFloat64}:
+  if ek notin {itInt, itBool, itString, itFloat32, itFloat64} and not isTup:
     return ""
-  if ek in {itFloat32, itFloat64} and first != "isSorted" and
+  if orderHasFloat(rc.ty.seqElemTy) and first != "isSorted" and
      recv.kind != nnkSym:
     return ""
   var asc = true
   var keySuffix = ""
+  # W-36n: a tuple's comparator is read and ruled out before it is admitted
+  # (`orderCmpAdmitted`); with no comparator argument it is the one the
+  # overload passes on (`orderImplicitCmp`)
+  var cmpRead = not isTup
   for i in 2 ..< n.len:
     var a = n[i]
     while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
@@ -20611,7 +20662,7 @@ proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
       if a.intVal == 0: asc = not asc   # `Descending` is 0
     elif a.kind == nnkSym and a.strVal == "cmp" and
          orderCmpAdmitted(resolveRoutineImpl(a), ek):
-      discard
+      cmpRead = true
     elif a.kind == nnkLambda and a.len >= 7 and a[3].kind == nnkFormalParams:
       var ps: seq[NimNode]
       for d in a[3][1 .. ^1]:
@@ -20628,6 +20679,7 @@ proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
          b[0].kind != nnkSym or b[0].strVal != "cmp":
         return ""
       if not orderCmpAdmitted(resolveRoutineImpl(b[0]), ek): return ""
+      cmpRead = true
       var kx, ky: seq[string]
       if orderKeyChain(b[1], ps[0], kx) and orderKeyChain(b[2], ps[1], ky) and
          kx == ky:
@@ -20641,6 +20693,10 @@ proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
         if ek != itInt or ps[0].typeKind != ntyInt: return ""
         for k in kx: keySuffix.add ";" & k
     else:
+      return ""
+  if not cmpRead:
+    let ic = orderImplicitCmp(ri)
+    if ic == nil or not orderCmpAdmitted(resolveRoutineImpl(ic), ek):
       return ""
   (if asc: first else: first & "Desc") & keySuffix
 
@@ -22913,8 +22969,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       let op = orderModelOp(n, calleeSym.strVal, ctx)
       if op.len > 0:
         let rty = classifyType(unwrapHidden(n[1])).ty
-        if calleeSym.strVal == "sorted" and
-           rty.seqElemTy.kind in {itFloat32, itFloat64}:
+        if calleeSym.strVal == "sorted" and orderHasFloat(rty.seqElemTy):
           # RFC-0016 W-36l, W-36m: the model's result off the NaN path,
           # the walked body's or a decline on it (`floatSortSplit`)
           let res = freshSynth(ctx, "srtRes")
@@ -35365,7 +35420,7 @@ proc parseStmtInner(n: NimNode,
             let op = orderModelOp(n, "sorted", ctx)
             if op.len > 0:
               let et = recvCls.ty.seqElemTy
-              if et.kind in {itFloat32, itFloat64}:
+              if orderHasFloat(et):
                 # RFC-0016 W-36l, W-36m: the model off the NaN path, the
                 # walked body or a decline on it (`floatSortSplit`)
                 let noNan = floatSortSplit(n, mkVar(recvName), preamble, ctx)

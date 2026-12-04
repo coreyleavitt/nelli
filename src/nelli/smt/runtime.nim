@@ -9863,6 +9863,42 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
   emitRaises()
   some(mkSeqSV(keptLen, arrs, outTy))
 
+proc orderNaN(v: SymVal): Z3Bool =
+  ## RFC-0016 W-36n. `v` is a NaN, or an order tuple holding one in a field
+  ## (false for any other kind).
+  if v.kind == svFloat32: return isNaN(v.fp32)
+  if v.kind == svFloat64: return isNaN(v.fp64)
+  result = mkBool(false)
+  if v.kind == svTuple:
+    for f in v.fields: result = result or orderNaN(f)
+
+proc orderEq(x, y: SymVal): Z3Bool =
+  ## RFC-0016 W-36n. `cmp(x, y) == 0`: the element's `==`, field by field
+  ## for an order tuple (`system.cmp[T]` is `==` first).
+  if x.kind == svTuple and y.kind == svTuple and
+     x.fields.len == y.fields.len:
+    result = mkBool(true)
+    for i in 0 ..< x.fields.len:
+      result = result and orderEq(x.fields[i], y.fields[i])
+  else:
+    result = lowerCmp(x, y, bEq).bo
+
+proc orderLt(x, y: SymVal): Z3Bool =
+  ## RFC-0016 W-36n. `cmp(x, y) < 0`. A tuple's `<` is lexicographic over
+  ## the fields' `cmp` (system/comparisons.nim; measured natively,
+  ## `scratchpad/w36n-native-probe.nim`): a field's `cmp` is -1 exactly
+  ## where `<` holds and 0 where `==` does, so the tuple is less where the
+  ## first field that is not `==` is `<`. A NaN field's `cmp` is 1 both
+  ## ways: it ends the comparison, false, and the later fields are unread.
+  if x.kind == svTuple and y.kind == svTuple and
+     x.fields.len == y.fields.len:
+    result = mkBool(false)
+    for i in countdown(x.fields.len - 1, 0):
+      result = orderLt(x.fields[i], y.fields[i]) or
+        (orderEq(x.fields[i], y.fields[i]) and result)
+  else:
+    result = lowerCmp(x, y, bLt).bo
+
 proc seqSomeNaN(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
                 isFloat: bool): Z3Bool =
   ## RFC-0016 W-36j, W-36l. "Some element of the float seq `seqSV` is a
@@ -9873,8 +9909,7 @@ proc seqSomeNaN(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
     proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
       let v = seqElemAt(seqSV, n - mkInt(1))
       ite(n <= mkInt(0), mkBool(false),
-          self.apply(n - mkInt(1)) or
-            (if v.kind == svFloat32: isNaN(v.fp32) else: isNaN(v.fp64))))
+          self.apply(n - mkInt(1)) or orderNaN(v)))
   nan.apply(lenZ)
 
 proc seqLenFixed(ctx: Z3Context; seqSV: SymVal): bool =
@@ -9996,8 +10031,9 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         let lit = SymVal(kind: svBV64, bv64: mkBitVec[64](cast[uint64](c)),
                          signed: true)
         result = if bop == bMod: modBV(result, lit) else: divBV(result, lit)
-  proc keyEq(x, y: SymVal): Z3Bool = lowerCmp(orderKey(x), orderKey(y), bEq).bo
-  proc keyLt(x, y: SymVal): Z3Bool = lowerCmp(orderKey(x), orderKey(y), bLt).bo
+  # W-36n: an order tuple's fields compose lexicographically (`orderLt`)
+  proc keyEq(x, y: SymVal): Z3Bool = orderEq(orderKey(x), orderKey(y))
+  proc keyLt(x, y: SymVal): Z3Bool = orderLt(orderKey(x), orderKey(y))
   let isStr = e.hofRetElemTy.kind == itString
   proc elemLe(x, y: SymVal): Z3Bool =
     ## `cmp(x, y) * order <= 0`
@@ -10012,7 +10048,8 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     else: keyEq(x, y) or keyLt(x, y)
   proc elemLt(x, y: SymVal): Z3Bool =
     if desc: keyLt(y, x) else: keyLt(x, y)
-  let isFloat = e.hofRetElemTy.kind in {itFloat32, itFloat64}
+  # W-36n: a tuple with a float field too (`orderHasFloat`)
+  let isFloat = orderHasFloat(e.hofRetElemTy)
   # RFC-0016 W-36l: `noNaN`, the split of a float `sort`/`sorted`
   # (`floatSortSplit`, `dsl_parser.nim`)
   if baseOp == "noNaN":
@@ -10060,8 +10097,10 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     # `len >= 2` (length 1 may hold a NaN, which is not `le` itself).
     # Descending, a NaN passes every pair (`[1, NaN, 2]` is sorted), so the
     # guard is that no element is a NaN, `nan` the recursive "some is".
+    # W-36n: a tuple's NaN fails a pair only in its first field (`(1.0,
+    # NaN)` precedes `(2.0, 0.0)`): its guard is "no NaN" either way
     var lemmaGuard = b
-    if isFloat and not desc:
+    if isFloat and not desc and e.hofRetElemTy.kind != itTuple:
       lemmaGuard = b and lenZ >= mkInt(2)
     elif isFloat:
       lemmaGuard = b and not seqSomeNaN(ctx, seqSV, lenZ, true)

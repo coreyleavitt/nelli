@@ -6118,3 +6118,28 @@ proc isPointerTy*(t: IRType): bool =
   t != nil and t.kind == itPtr and t.ptrPointeeTy != nil and
     t.ptrPointeeTy.kind == itUninterp and
     t.ptrPointeeTy.uninterpRefKey == pointerTypeId
+
+proc isOrderTupleTy*(t: IRType): bool =
+  ## RFC-0016 W-36n. `t` is a tuple (not an object) of one or more fields,
+  ## each an `int`, `bool`, `string` or float: the element a `sort`,
+  ## `sorted` or `isSorted` by `cmp` is modelled over (`orderModelOp`).
+  ## `system.cmp[T]` of it is lexicographic over the fields' `cmp`.
+  if t == nil or t.kind != itTuple or t.objectName.len > 0 or
+     t.fields.len == 0:
+    return false
+  for f in t.fields:
+    if f == nil or f.kind notin {itInt, itBool, itString, itFloat32,
+                                 itFloat64}:
+      return false
+  true
+
+proc orderHasFloat*(t: IRType): bool =
+  ## RFC-0016 W-36n. A sort's element whose `cmp` is no order where a NaN
+  ## is held: a float, or an order tuple (`isOrderTupleTy`) with a float
+  ## field. Such a sort is split on "no NaN" (W-36m, `floatSortSplit`).
+  if t == nil: return false
+  if t.kind in {itFloat32, itFloat64}: return true
+  if isOrderTupleTy(t):
+    for f in t.fields:
+      if f.kind in {itFloat32, itFloat64}: return true
+  false

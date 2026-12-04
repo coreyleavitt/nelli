@@ -12369,8 +12369,34 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         elems.add bindLayout(ty.seqElemTy, lay.parts[0],
                              name & ".data." & $elems.len, cur, false, false, ok)
         if not ok: return
-      var sv = allocateSym(ty, name, initialPC, stringBacked)
+      # A seq whose element type the model does not back is a placeholder
+      # (`allocateSym`): nothing is bound into it.
+      if ty.seqUnsupportedFieldReason.len > 0 or not isBackedSeqElemTy(ty.seqElemTy):
+        ok = false
+        return
+      var sv: SymVal
       var lenTerm: Z3Int
+      if stringBacked:
+        sv = allocateSym(ty, name, initialPC, stringBacked)
+      elif not isTreeSeqElemTy(ty.seqElemTy):
+        # A backed seq of scalars, built as `allocateSym`'s backed arm builds
+        # it (the same names, the same length facts), each recorded element
+        # stored through the element-store chokepoint (`seqStoreArrs`), as a
+        # seq literal's are (`lowerSeqLit`).
+        lenTerm = mkIntVar(name & ".len")
+        initialPC.add(lenTerm >= mkInt(0))
+        initialPC.add(lenTerm <= mkInt(1024))
+        var arrs = allocateSeqArrs(ty.seqElemTy, name & ".data")
+        for k, e in elems:
+          let stored = seqStoreArrs(mkSeqSV(lenTerm, arrs, ty.seqElemTy), mkInt(k), e)
+          if stored.isNone:
+            ok = false
+            return
+          arrs = stored.get
+        sv = mkSeqSV(lenTerm, arrs, ty.seqElemTy)
+      else:
+        ok = false
+        return
       if sv.kind == svString:
         # A `seq[byte]` the scan shape holds as a string (ADR-0028 Leg 1):
         # byte `k` is the codepoint of draw `k`'s own integer variable.
@@ -12387,14 +12413,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           initialPC.add implies(len(sv.str) > mkInt(k),
                                 substr(sv.str, mkInt(k), mkInt(1)) == fromCode(drawVars[di].zi))
         lenTerm = len(sv.str)
-      elif sv.kind == svSeq and not sv.isUnsupportedFieldPlaceholder and
-           sv.seqDataMore.len == 0:
-        var data = sv.seqDataRaw
-        for k, e in elems:
-          data = storeSeqElem(data, ty.seqElemTy, mkInt(k), e)
-        sv.seqDataRaw = data
-        lenTerm = sv.seqLen
-      else:
+      elif sv.kind != svSeq:
         ok = false
         return
       # The recorded value, for the follow walk's decisions: the length,

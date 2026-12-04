@@ -113,6 +113,9 @@ proc sl1s(s: seq[string]) =
 proc fs4(s: seq[float]) =
   let t = sorted(s)
   if t.len > 1 and t[0] > t[1]: symexTarget("hit")
+proc fs4s(s: seq[float]) =
+  let t = sorted(s)
+  if t.len > 1 and t[0] < t[1]: symexTarget("hit")
 
 suite "W-36k (2): declined by name (W-36l)":
   test "a decimalSep that is not a literal":
@@ -121,6 +124,10 @@ suite "W-36k (2): declined by name (W-36l)":
   test "a string comparator lambda at a symbolic length (W-36l: exact)":
     check pinFind(sl1, tLabel("hit")).status == sxUnsat
     check pinFind(sl1s, tLabel("hit")).status == sxSat
-  test "sorted of a float at a symbolic length":
+  test "sorted of a float at a symbolic length (W-36m: the NaN arm, unwalked)":
+    # W-36m: off the NaN path the rank model refutes it; the NaN arm at a
+    # free length declines by name without walking the merge (it was
+    # `beBudgetExhausted`, the walk's unwind bound); a witness is the model's
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(fs4, c, beBudgetExhausted, needle = "maxLoopUnwind")
+    pinDecline(fs4, c, feUnsupportedOp, needle = "a NaN's place")
+    check pinFind(fs4s, tLabel("hit")).status == sxSat

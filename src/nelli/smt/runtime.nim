@@ -9863,6 +9863,58 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
   emitRaises()
   some(mkSeqSV(keptLen, arrs, outTy))
 
+proc seqSomeNaN(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
+                isFloat: bool): Z3Bool =
+  ## RFC-0016 W-36j, W-36l. "Some element of the float seq `seqSV` is a
+  ## NaN", the recursive `nan(len)` (false for any other element kind).
+  if not isFloat: return mkBool(false)
+  let nanName = freshDegradeName("__srtnan")
+  let nan = defineRecFun[Z3Int, Z3Bool](ctx, nanName,
+    proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
+      let v = seqElemAt(seqSV, n - mkInt(1))
+      ite(n <= mkInt(0), mkBool(false),
+          self.apply(n - mkInt(1)) or
+            (if v.kind == svFloat32: isNaN(v.fp32) else: isNaN(v.fp64))))
+  nan.apply(lenZ)
+
+proc seqLenFixed(ctx: Z3Context; seqSV: SymVal): bool =
+  ## RFC-0016 W-36m. The length of `seqSV` is one value on the path being
+  ## lowered: it folds to a numeral (`concreteSeqLen`), or the path's
+  ## conditions (`currentCallerPc`, the path `lowerOnPath` seeds) hold
+  ## `len == <numeral>` as an atom or under an `and`. A structural scan, no
+  ## `check-sat`; a miss only declines (the NaN arm of a float sort,
+  ## `floatSortSplit`), so it is never a wrong verdict.
+  if concreteSeqLen(seqSV).isSome: return true
+  let lenS = toAnyAst(simplify(seqSV.seqLen)) # [placeholder-audited]
+  var stack: seq[Z3AnyAst]
+  for t in currentCallerPc: stack.add toAnyAst(t)
+  while stack.len > 0:
+    let t = stack.pop()
+    if getAstKind(t) != akApp: continue
+    let dn = declName(ctx, getAppDecl(t))
+    if dn == "and":
+      for i in 0 ..< getAppNumArgs(t): stack.add getAppArg(t, i)
+    elif dn == "=" and getAppNumArgs(t) == 2:
+      let a = simplify(getAppArg(t, 0))
+      let b = simplify(getAppArg(t, 1))
+      if (astEqual(a, lenS) and getAstKind(b) == akNumeral) or
+         (astEqual(b, lenS) and getAstKind(a) == akNumeral):
+        return true
+  false
+
+proc sortSplitGuard(env: Env; e: IRExpr; seqSV: SymVal; lenZ: Z3Int;
+                    isFloat: bool): Z3Bool =
+  ## RFC-0016 W-36l. Where the rank model's lemmas hold: everywhere for a
+  ## total order; for a float only where no element is a NaN (a NaN ranks 0
+  ## and nothing ranks it, so the rank is no bijection), stated as the
+  ## split's own local (`hofInit`, "no element is a NaN", the very term the
+  ## path is conditioned on, `floatSortSplit`), else as `not nan(len)`.
+  if not isFloat: return mkBool(true)
+  if e.hofInit != nil:
+    let g = lower(env, e.hofInit)
+    if g.kind == svBool: return g.bo
+  not seqSomeNaN(requireCurrentContext(), seqSV, lenZ, true)
+
 const ordPairTerms = 12
   ## RFC-0016 W-36i. The most index terms an order instance pairs per query
   ## (`lowerHofOrder`): 144 lemmas at most.
@@ -9961,6 +10013,14 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
   proc elemLt(x, y: SymVal): Z3Bool =
     if desc: keyLt(y, x) else: keyLt(x, y)
   let isFloat = e.hofRetElemTy.kind in {itFloat32, itFloat64}
+  # RFC-0016 W-36l: `noNaN`, the split of a float `sort`/`sorted`
+  # (`floatSortSplit`, `dsl_parser.nim`)
+  if baseOp == "noNaN":
+    return ofBool(not seqSomeNaN(ctx, seqSV, lenZ, isFloat))
+  # RFC-0016 W-36m: `lenFixed`, whether the NaN arm walks the merge
+  # (`floatSortSplit`): a concrete bool, no fork
+  if baseOp == "lenFixed":
+    return ofBool(mkBool(seqLenFixed(ctx, seqSV)))
   proc axiom(f: Z3Bool) =
     currentClosureCallAxioms.add f
     currentClosureCallAxiomStrs.add $f
@@ -10004,14 +10064,7 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     if isFloat and not desc:
       lemmaGuard = b and lenZ >= mkInt(2)
     elif isFloat:
-      let nanName = freshDegradeName("__srtnan")
-      let nan = defineRecFun[Z3Int, Z3Bool](ctx, nanName,
-        proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
-          let v = seqElemAt(seqSV, n - mkInt(1))
-          ite(n <= mkInt(0), mkBool(false),
-              self.apply(n - mkInt(1)) or
-                (if v.kind == svFloat32: isNaN(v.fp32) else: isNaN(v.fp64))))
-      lemmaGuard = b and not nan.apply(lenZ)
+      lemmaGuard = b and not seqSomeNaN(ctx, seqSV, lenZ, true)
     # W-36k: the skolem `k` and `k + 1` are no pair terms: the lemmas hold
     # under `b` and `k` is read only under `not b`, so a lemma at `k` prunes
     # nothing and only loads the search (measured: the string witness
@@ -10026,6 +10079,11 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
       nthName: okName & "#", srcIds: srcIds, pairs: okPairs,
       inst: proc(kind: int; t: Z3AnyAst): seq[Z3Bool] = @[])
     return ofBool(b)
+  # RFC-0016 W-36l: a float's rank is a bijection, and `r` sorted, only
+  # where no element is a NaN (a NaN ranks 0 and nothing ranks it): the
+  # lemmas are guarded by the split's own local (`hofInit`, the term the
+  # path is conditioned on), else by `not nan(len)`
+  let sortGuard = sortSplitGuard(env, e, seqSV, lenZ, isFloat)
   let rankName = freshDegradeName("__srtrank")
   let findName = freshDegradeName("__srtfind")
   let rank = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, rankName,
@@ -10054,15 +10112,15 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
       let inRange = j >= mkInt(0) and j < lenZ
       if kind == 0:
         let rj = rank.apply(j, lenZ)
-        result.add inRange.implies(rj >= mkInt(0) and rj < lenZ and
-                                   find.apply(rj, mkInt(0)) == j)
+        result.add (sortGuard and inRange).implies(rj >= mkInt(0) and
+          rj < lenZ and find.apply(rj, mkInt(0)) == j)
         ixs.add rj
       else:
         let fj = find.apply(j, mkInt(0))
-        result.add inRange.implies(fj >= mkInt(0) and fj < lenZ and
-                                   rank.apply(fj, lenZ) == j)
+        result.add (sortGuard and inRange).implies(fj >= mkInt(0) and
+          fj < lenZ and rank.apply(fj, lenZ) == j)
         ixs.add j
-    result.add pairLemmas(res, mkBool(true), ixs)
+    result.add pairLemmas(res, sortGuard, ixs)
   hofFilterInsts.add HofFilterInst(ctx: ctx, cntName: rankName & "#",
     nthName: findName, readIds: readIds, srcIds: srcIds, pairs: sortPairs,
     inst: proc(kind: int; t: Z3AnyAst): seq[Z3Bool] = @[])
@@ -10080,7 +10138,7 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## `ceUnsupportedHof`. Bounded by seqInlineThreshold (≤ 8) — no
   ## combinatorial fan-out.
   if e.hofOp.split(';')[0] in ["isSorted", "isSortedDesc", "sorted",
-                                "sortedDesc"]:
+                                "sortedDesc", "noNaN", "lenFixed"]:
     return lowerHofOrder(env, e)   # RFC-0016 W-36i, W-36j (a key)
   let ctx = requireCurrentContext()
   let seqSV = lower(env, e.hofSeq)

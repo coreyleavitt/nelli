@@ -1981,6 +1981,13 @@ type
                                    ## `resultValueDead`, the fields of
                                    ## `result` the caller reads
                                    ## (`resultSlotDead`).
+    orderWalkNode*: NimNode
+                                   ## RFC-0016 W-36l, W-36m. The `sort`/
+                                   ## `sorted` call being parsed as its
+                                   ## walked library body (the arm where
+                                   ## some element of a float seq is a NaN
+                                   ## and the length is one value):
+                                   ## `orderModelOp` models every other.
     signCmpNodes*: seq[NimNode]
                                    ## RFC-0016 W-36e. The `cmp(a, b)`
                                    ## (strings) that are the whole result of
@@ -20541,7 +20548,7 @@ proc orderCmpAdmitted(ci: NimNode; ek: IRTypeKind): bool =
   let k = stdlibRoutineKey(ci)
   k == "system.cmp" or (k == "system.cmp/string" and ek == itString)
 
-proc orderModelOp(n: NimNode; first: string): string =
+proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
   ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
   ## `sorted` or `sort` call `n` (`n[1]` the receiver), or "" to walk the
   ## library body as before. Admitted: a `seq` of an integer kind or `bool`
@@ -20565,7 +20572,14 @@ proc orderModelOp(n: NimNode; first: string): string =
   ## overload, bare or as a lambda's whole result (`orderCmpAdmitted`): it
   ## was walked (`beBudgetExhausted` at a symbolic length), the lambda arm
   ## having admitted the generic `system.cmp` alone.
-  if n.len < 2: return ""
+  ##
+  ## RFC-0016 W-36m. `sort`/`sorted` of a float is admitted too, its
+  ## receiver a symbol: the caller splits on "no element is a NaN"
+  ## (`floatSortSplit`), modelling that arm (`cmp` is a total preorder
+  ## there, `-0.0` tying `0.0`) and on the other walking this call
+  ## (`orderWalkNode`) where the length is one value, declining by name
+  ## where it is not (`floatNaNArm`).
+  if n.len < 2 or n == ctx.orderWalkNode: return ""
   let ri = resolveRoutineImpl(n[0])
   if ri == nil or stdlibRoutineKey(ri) notin
      ["algorithm.sort", "algorithm.sorted", "algorithm.isSorted"]:
@@ -20578,8 +20592,10 @@ proc orderModelOp(n: NimNode; first: string): string =
   # common prefix, then the length; a total order). W-36j's witness at
   # length 2 went `sxUnknown` past the string rlimit: `str.<=` for the
   # order and no pair lemma at the skolem decide it (`lowerHofOrder`)
-  if ek notin {itInt, itBool, itString} and
-     not (ek in {itFloat32, itFloat64} and first == "isSorted"):
+  if ek notin {itInt, itBool, itString, itFloat32, itFloat64}:
+    return ""
+  if ek in {itFloat32, itFloat64} and first != "isSorted" and
+     recv.kind != nnkSym:
     return ""
   var asc = true
   var keySuffix = ""
@@ -20627,6 +20643,47 @@ proc orderModelOp(n: NimNode; first: string): string =
     else:
       return ""
   (if asc: first else: first & "Desc") & keySuffix
+
+proc floatSortSplit(n: NimNode; recv: IRExpr; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): string =
+  ## RFC-0016 W-36l, W-36m. The split of `sort`/`sorted` of a float seq
+  ## `recv` (the call `n`): a local holding "no element is a NaN" (the
+  ## `noNaN` order op), its name returned, the arm the caller puts first.
+  ## Where it holds `cmp` is a total preorder (`-0.0 == 0.0`: a tie, kept
+  ## in input order by the stable merge) and the rank model is exact; the
+  ## model takes the local as its guard (its lemmas hold only there,
+  ## `lowerHofOrder`). Where it fails a NaN's place is the merge's
+  ## (`floatNaNArm`).
+  let et = classifyType(unwrapHidden(n[1])).ty.seqElemTy
+  result = freshSynth(ctx, "srtNoNaN")
+  preamble.add mkLet(result, tBool(), mkHofCall("noNaN", recv, nil, et))
+
+proc floatNaNArm(n: NimNode; recv: IRExpr; walked: seq[IRStmt];
+                 ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-36m. The arm of a float `sort`/`sorted` (the call `n`)
+  ## where some element is a NaN. `cmp(NaN, x)` and `cmp(x, NaN)` are both
+  ## 1 (measured), so the merge (`algorithm.merge`) moves every element of
+  ## the right run past a NaN at the left run's head, and the left run's
+  ## elements after it land after the whole right run whatever their
+  ## values: the output depends on the values, not only on where the NaNs
+  ## stand (measured over lengths 1..6, every NaN position and every order
+  ## of the rest: the NaNs' places vary with the values, and the other
+  ## elements need not come out sorted). No closed form, so where the
+  ## length is one value on the path (`lenFixed`, a concrete bool: a
+  ## numeral, or `len == <numeral>` among the path's conditions) the
+  ## library body is `walked`, exact as the loops close; elsewhere the arm
+  ## declines by name, `algorithm.sort/symbolicLength` (feUnsupportedOp),
+  ## without walking the merge (W-36l: that walk ran the unwind bound out
+  ## at a free length and past 9 minutes at `len == 5`).
+  const facet = "algorithm.sort/symbolicLength"
+  let et = classifyType(unwrapHidden(n[1])).ty.seqElemTy
+  let fixed = freshSynth(ctx, "srtLenFixed")
+  let decl = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, facetNote(facet) & ": a float sort with a NaN at a " &
+            "symbolic length, a NaN's place is the merge's (feUnsupportedOp)"),
+    "float sort NaN arm (feUnsupportedOp)", halt = true)
+  mkBlock(@[mkLet(fixed, tBool(), mkHofCall("lenFixed", recv, nil, et)),
+            mkIf(@[mkBranch(mkVar(fixed), mkBlock(walked))], mkBlock(@[decl]))])
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 HRV-21c: a `symexFind` inside the routine being searched. The
@@ -22853,9 +22910,31 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # not walked: the walked loop met the unwind bound at a symbolic length.
     if calleeSym.kind == nnkSym and
        calleeSym.strVal in ["isSorted", "sorted"]:
-      let op = orderModelOp(n, calleeSym.strVal)
+      let op = orderModelOp(n, calleeSym.strVal, ctx)
       if op.len > 0:
         let rty = classifyType(unwrapHidden(n[1])).ty
+        if calleeSym.strVal == "sorted" and
+           rty.seqElemTy.kind in {itFloat32, itFloat64}:
+          # RFC-0016 W-36l, W-36m: the model's result off the NaN path,
+          # the walked body's or a decline on it (`floatSortSplit`)
+          let res = freshSynth(ctx, "srtRes")
+          let noNan = floatSortSplit(n, parseExpr(n[1], preamble, ctx),
+                                     preamble, ctx)
+          preamble.add mkLet(res, classifyType(n).ty,
+            mkHofCall(op, parseExpr(n[1], preamble, ctx), nil,
+                      rty.seqElemTy, init = mkVar(noNan)))
+          var walked: seq[IRStmt]
+          let saved = ctx.orderWalkNode
+          ctx.orderWalkNode = n
+          let w = parseExpr(n, walked, ctx)
+          ctx.orderWalkNode = saved
+          walked.add mkAssign(res, w)
+          var rpre: seq[IRStmt]
+          let recv2 = parseExpr(n[1], rpre, ctx)
+          rpre.add floatNaNArm(n, recv2, walked, ctx)
+          preamble.add mkIf(@[mkBranch(mkVar(noNan), mkBlock(@[]))],
+                            mkBlock(rpre))
+          return mkVar(res)
         return mkHofCall(op, parseExpr(n[1], preamble, ctx), nil,
                          rty.seqElemTy)
     # RFC-0016 INT-80: `sequtils.concat(seqs: varargs[seq[T]])` is a left
@@ -35283,8 +35362,21 @@ proc parseStmtInner(n: NimNode,
           # RFC-0016 W-36i: `s.sort()` by `cmp` over scalars is `s :=
           # sorted(s)` (`orderModelOp`, `lowerHofOrder`); any other is walked.
           if calleeName == "sort" and recvCls.ty.kind == itSeq:
-            let op = orderModelOp(n, "sorted")
+            let op = orderModelOp(n, "sorted", ctx)
             if op.len > 0:
+              let et = recvCls.ty.seqElemTy
+              if et.kind in {itFloat32, itFloat64}:
+                # RFC-0016 W-36l, W-36m: the model off the NaN path, the
+                # walked body or a decline on it (`floatSortSplit`)
+                let noNan = floatSortSplit(n, mkVar(recvName), preamble, ctx)
+                let saved = ctx.orderWalkNode
+                ctx.orderWalkNode = n
+                let walked = parseStmt(n, ctx)
+                ctx.orderWalkNode = saved
+                return mkIf(@[mkBranch(mkVar(noNan), mkAssign(recvName,
+                  mkHofCall(op, mkVar(recvName), nil, et,
+                            init = mkVar(noNan))))],
+                  floatNaNArm(n, mkVar(recvName), @[walked], ctx))
               return mkAssign(recvName, mkHofCall(op, mkVar(recvName), nil,
                                                   recvCls.ty.seqElemTy))
           # `s.add(v)` on a seq

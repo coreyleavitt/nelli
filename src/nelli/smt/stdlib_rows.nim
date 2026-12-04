@@ -221,8 +221,12 @@ const explicitRows: seq[StdlibRow] = @[
     "concrete, so the loops close; a symbolic length meets the loop unwind " &
     "bound (`algorithm.sort/symbolicLength`), except over a scalar by " &
     "`cmp`, modelled at any length (W-36i, `lowerHofOrder`), over an " &
-    "`int` by a `mod`/`div` key (W-36j) and over a `string` (W-36k; a " &
-    "`cmp` lambda too, W-36l)", ovf),
+    "`int` by a `mod`/`div` key (W-36j), over a `string` (W-36k; a " &
+    "`cmp` lambda too, W-36l) and over a float (W-36m: modelled where no " &
+    "element is a NaN; where one is, its place is the merge's and depends " &
+    "on the values, so that arm is walked where the length is one value " &
+    "on the path and declines by `algorithm.sort/symbolicLength` where " &
+    "not)", ovf),
   # RFC-0016 W-36f: `isSorted` had no row (`feUnadmitted`).
   walked("algorithm.isSorted",
     "algorithm.nim:507: `result = true`, then `cmp(a[i], a[i+1]) * order > " &
@@ -473,9 +477,10 @@ const explicitRows: seq[StdlibRow] = @[
     "(W-36i: the stable rank, `lowerHofOrder`), as is `isSorted` of a " &
     "float and an `int` seq by a key comparator `cmp(f(x), f(y))`, `f` a " &
     "`mod`/`div` by literals (W-36j), and a seq of `string` by `cmp` " &
-    "(W-36k); any other comparator or key, a float `sort`/`sorted` (a " &
-    "NaN's place is the merge's) and a compound element (W-36l), and any " &
-    "other `sort`, " &
+    "(W-36k), and a float `sort`/`sorted` off the NaN path (W-36m; a " &
+    "NaN's place is the merge's, so a free-length NaN arm declines here " &
+    "by name, unwalked: feUnsupportedOp); any other comparator or key and " &
+    "a compound element (W-36n), and any other `sort`, " &
     "`sorted` or `isSorted` is walked by body, exact at a concrete length, " &
     "a symbolic length declining at the walker's loop unwind (`maxLoopUnwind`)",
     nrTheory),

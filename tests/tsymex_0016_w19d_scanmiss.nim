@@ -61,11 +61,12 @@ suite "W-19d: an iterator instance first compiled under a push in another module
     # The refuting twin: the raise the old verdict claimed is refuted.
     check pinFind(mitemsAfterHelper, tRaisedExn("AssertionDefect")).status == sxUnsat
     check pinFind(mpairsAfterHelper, tRaisedExn("AssertionDefect")).status == sxUnsat
-    # A Table's slot walk with no assert stays declined (RFC-0016 W-19f).
-    pinDecline(keysAfterHelper, declKey, feUnsupportedOp)
+    # A Table's slot walk with no assert: declined (RFC-0016 W-19f) until
+    # W-19i simulated a local int-keyed table's slot layout; exact now
+    check pinFind(keysAfterHelper, tLabel("hit")).status == sxSat
+    check pinFind(keysAfterHelper, tRaisedExn("AssertionDefect")).status == sxUnsat
     let r = symexFind(keysAfterHelper, tRaisedExn("AssertionDefect"), pinSettingsConst)
-    check r.status != sxRaised and r.status != sxSat
-    check not (r.status == sxUnsat and r.trusted)
+    check r.status == sxUnsat and r.trusted
     # An element type no helper instantiates keeps its assert: exact now.
     block:
       let r = pinFind(mitemsControl, tLabel("hit"))

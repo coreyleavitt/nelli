@@ -92,7 +92,7 @@ proc itemsShrinkOff(v: int) =      # `items`: the index read at the yield
       discard s.pop()
     symexTarget("hit")
 
-proc keysGrowOff(v: int) =         # a Table's slot walk: declined (W-19f)
+proc keysGrowOff(v: int) =         # a Table's slot walk: exact (W-19i)
   if v == 4:
     var t = initTable[int16, int16]()
     t[1] = 1
@@ -184,14 +184,15 @@ suite "W-19e: an instance first compiled under a push has no length assert":
     exactSat(mitemsUseAfterGrow)
     check pinFind(mitemsUseAfterGrowT, tLabel("hit")).status == sxUnsat
 
-  test "a Table's slot walk without the assert declines by name":
+  test "a Table's slot walk without the assert is exact (W-19i)":
     # Without the assert Nim walks the changed table's slots, whose order is
-    # the hashes' and the capacity's (RFC-0016 W-19f).
-    pinDecline(keysGrowOff, slotWalk, feUnsupportedOp,
-               needle = "slots is not modelled")
+    # the hashes' and the capacity's (RFC-0016 W-19f): declined until W-19i
+    # simulated a local int-keyed table's slot layout at build time
+    # (`tabslots.nim`); natively the call reaches the label and raises
+    # nothing, so the label is sat and the AssertionDefect unsat, both judged
+    check pinFind(keysGrowOff, tLabel("hit")).status == sxSat
     let r = symexFind(keysGrowOff, tRaisedExn("AssertionDefect"), pinSettingsConst)
-    check r.status != sxRaised and r.status != sxSat
-    check not (r.status == sxUnsat and r.trusted)
+    check r.status == sxUnsat and r.trusted
 
 suite "W-19e: an instance first compiled clean keeps its assert":
   test "natively":

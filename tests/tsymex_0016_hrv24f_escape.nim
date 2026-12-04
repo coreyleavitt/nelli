@@ -28,8 +28,8 @@
 ## then `fs[0]()`, `xs.apply(k)`, a proc in a global, nested routines calling
 ## each other, a lambda calling a nested routine) never promotes `n`: the
 ## `v*` shapes (store `high(int)`, the hit needs `not b`) are `sxSat` and
-## promote nothing; the `n*` twins (store -1000) are untrusted and promote
-## nothing. Pinned in the last suite so no change starts promoting.
+## promote nothing; the `n*` twins (store -1000, a real witness at a = 5) are never
+## sxUnsat and promote nothing; most are an exact trusted sxSat. Pinned in the last suite so no change starts promoting.
 ##
 ## Kept declined by name, one pin per escape kind (no name follows the
 ## pointer, so no store through it can be listed): stored in a global
@@ -429,9 +429,13 @@ template vShape(fn: untyped) =
   promotes(fn, 0)
 
 template nShape(fn: untyped) =
+  # The store of -1000 makes the hit reachable (a = 5): a promotion of `n`
+  # to its pre-store interval would refute it, a false sxUnsat. Sound is any
+  # verdict but sxUnsat with no abstraction of `n`; a trusted sxSat is exact.
   let r = pinFind(fn, tLabel("hit"))
-  checkpoint astToStr(fn)
-  check not r.trusted
+  checkpoint astToStr(fn) & ": " & $r.status & " trusted=" & $r.trusted
+  check r.status != sxUnsat
+  if r.status == sxSat: check r.trusted
   for e in r.abstractions:
     var id: string
     discard parseIdent(e.name, id)
@@ -500,7 +504,7 @@ suite "HRV-24f: a pointer captured by a routine value":
     vShape(vLamCallsNested)
     vShape(vLamVal)
 
-  test "store -1000: not trusted, n not promoted":
+  test "store -1000: never sxUnsat, n not promoted":
     nShape(nAlias)
     nShape(nLamAlias)
     nShape(nHigher)

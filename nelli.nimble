@@ -2256,6 +2256,7 @@ task test, "Run the test suite":
             # RFC-0016 HRV-85e: a call's OrderedTable result carries its order; an indexed Table store through a field is lowered.
             "tsymex_0016_hrv85e_seqord",
             "tsymex_0016_hrv85f_ordcall",
+            "tsymex_0016_hrv85g_refelem",
             # RFC-0016 PRC-HEAPA part 1 (PRC-15, PRC-17, PRC-18): create and alloc0 behind a cast are a zeroed cell.
             "tsymex_0016_prc_heapa1",
             "tsymex_0016_prc_views1",

@@ -4087,14 +4087,27 @@ cells = []
 id = "HRV-85g"
 table = "5.9"
 title = "Remainder of HRV-85f: a tuple element reached through a ref, ptr or `var` step, mutated with an argument that calls a routine"
-state = "open"
-note = "split from HRV-85f (walker 700). Measured on c and cpp: `b.q[0][gk()] = 1` (`b` a ref object, `q` a tuple field holding an OrderedTable) is `sxUnknown` by `feUnsupportedExprKind` (the generic call walks the stdlib `[]=` body). Nim reads the pointer, then evaluates the key, then inserts in place; a call that rebinds the ref would leave Nim writing the old object while a read-after-arguments model writes the new one, so `tupleElemTarget` admits an argument calling a routine only on a chain with no dereference. A sound model binds the pointer before the arguments and reads and writes the element through it (as the deref arm, `mkDerefWrite`, does for `p[].add`)."
-evidence = "`tests/tsymex_0016_hrv85f_ordcall.nim` `declines kept by name (HRV-85g)`: `boxKeyCall` (`feUnsupportedExprKind`), c and cpp"
+state = "closed"
+note = "closed at walker 742 (placeholder; base 91f95177). Native first (Nim 2.2.10, c and cpp, measured and read in the generated C and C++): an argument of the mutating call that calls a routine is hoisted into a temporary, then the whole address chain, dereferences included, is computed inline in the call (`X5BX5Deq(&(*gb).q.Field0, T6_, 1)` after `T6_ = rebind()`; the same for a `raises: []` and an `inline` callee, a closure, a `var` formal and a `ptr`). So a call that rebinds the ref or moves the pointer leaves Nim writing the NEW object, and a call that writes the element is seen. The HRV-85f premise (the pointer is read before the arguments) did not survive measurement. Fix (`tupleElemTarget`, `dsl_parser.nim`): the dereference-free restriction on a calling argument (`chainDerefFree`, deleted) is dropped; the arm already reads the element after the arguments and writes it back through the chain as it then stands, so the model is Nim's order on every chain (the lvalue itself still may not call a routine: it is evaluated for the read and the write-back with nothing between). Exact now, `pinFind` with an `sxSat` (trusted) and an `sxUnsat` twin, c: `boxSeqCall` (a local ref), `seqWrite` (the added value's call writes the element), `seqRebind` (it rebinds the ref; the new box is written), `seqDelGrow` (the deleted index's call grows the seq first), `seqOuterRebind` (two ref steps, the inner rebound), `varLocal` (a `var` formal over a local, an OrderedTable key calling a routine), `ptrAdd`, `ptrMove` (a global pointer written through and moved by the call), `ptrLocal`. Every one was `sxUnknown` at base (`feUnsupportedExprKind`, the stdlib body). Moved to HRV-85h, each declining with or without a calling argument: an OrderedTable in a heap-held tuple, the row's own `b.q[0][gk()] = 1` (`heUnsupportedPointeeRead`), a `var` formal aliasing a global the call writes (`feUnsupportedOp`), a pointer to a global the call writes by name (`feUnsupportedOp`)."
+evidence = "`tests/tsymex_0016_hrv85g_refelem.nim` (c and cpp): the native ground-truth suite, nine exact shapes each with `sxSat` and `sxUnsat` twins, four declines kept by name (HRV-85h); `tests/tsymex_0016_hrv85f_ordcall.nim` lost its HRV-85g decline (`boxKeyCall`; the parser gap is closed, the heap gap behind it is pinned in the new file)"
 source = "HRV-85f"
 home = "W5"
-moves = "a ref-held tuple element mutated with a calling argument"
-pins = ["tsymex_0016_hrv85f_ordcall"]
-cells = ["errorkind:feUnsupportedExprKind"]
+moves = "a tuple element through a ref, ptr or var step mutated with a calling argument"
+pins = ["tsymex_0016_hrv85g_refelem", "tsymex_0016_hrv85f_ordcall"]
+cells = []
+
+[[row]]
+id = "HRV-85h"
+table = "5.9"
+title = "Remainder of HRV-85g: an OrderedTable in a heap-held tuple; a `var` formal aliasing a global its argument's call writes; a pointer to a global that call writes by name"
+state = "open"
+note = "split from HRV-85g (walker 742, placeholder). Measured on c, each `sxUnknown`, each the same with no calling argument (so none is an evaluation-order gap): (1) `b.q[0][gk()] = 1` and `b.q[0][3] = 1`, `b` a ref object whose field `q` is `(OrderedTable[int, int], int)`: a tuple holding a Table is not a heap cell value (`heapStandInTy`; `heUnsupportedPointeeRead`, `heNewFieldZeroUnsupported`), so the read and the store havoc; the same through a `ptr` to such a tuple. A seq in the tuple is exact. (2) `viaVar(gv, n)` whose `x[0][bumpGv()] = n` writes `gv` inside the call: the walk passes a `var` argument by copy-in/copy-out and declines a callee that reaches the same variable directly (`feUnsupportedOp`; native writes in place, keys 7 then 3). (3) `p[][0][bumpGv()] = n`, `p = addr gv`, `bumpGv` writing `gv` by name: S8ax, the address-taken variable written by name and through a pointer in one statement (`feUnsupportedOp`). Native order for all three is pinned in `tsymex_0016_hrv85g_refelem`'s ground-truth suite."
+evidence = "`tests/tsymex_0016_hrv85g_refelem.nim` `declines kept by name (HRV-85h)`: `boxKeyCall`, `boxPlain` (`heUnsupportedPointeeRead`), `varAlias`, `ptrWrite` (`feUnsupportedOp`), c and cpp"
+source = "HRV-85g"
+home = "W5"
+moves = "an OrderedTable in a heap-held tuple; var-formal and pointer aliasing of a global written inside the call"
+pins = ["tsymex_0016_hrv85g_refelem"]
+cells = ["errorkind:heUnsupportedPointeeRead", "errorkind:feUnsupportedOp"]
 
 [[row]]
 id = "HRV-86"

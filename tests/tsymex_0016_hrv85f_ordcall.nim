@@ -16,8 +16,6 @@ type
   TupObj = object
     q: (OrderedTable[int, int], int)
     a: int
-  TupBox = ref object
-    q: (OrderedTable[int, int], int)
 
 var gp: (OrderedTable[int, int], int)
 
@@ -274,16 +272,6 @@ proc tupAliasNo(n: int) =
   gp[0][bump()] = n
   if keysOf(gp[0]) != 73 or gp[0][3] != n: symexTarget("hit")
 
-# ---- declined by name (HRV-85g) ----
-# through a ref step an argument's call could rebind the pointer Nim read
-proc boxKeyCall(n: int) =
-  let b = TupBox()
-  b.q[0][gk()] = 1
-  b.q[0][n] = 2
-  if keysOf(b.q[0]) == 38: symexTarget("hit")
-
-const key = cellKey(faGeneric, "hrv85f_ordcall")
-
 template sat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
 template satTrusted(f: untyped) =
@@ -384,10 +372,6 @@ suite "RFC-0016 HRV-85f: a positional tuple element mutated in place":
   test "a key's call writes the element first":
     satTrusted tupAlias
     unsat tupAliasNo
-
-suite "RFC-0016 HRV-85f: declines kept by name (HRV-85g)":
-  test "a ref-held tuple element with an argument calling a routine":
-    pinDecline(boxKeyCall, key, feUnsupportedExprKind)
 
 suite "RFC-0016 HRV-85f: the walker version":
   test "a version floor":

@@ -30866,15 +30866,7 @@ proc fieldSeqElemTarget(recv, call: NimNode): NimNode =
     if lvalueHasCall(call[i]): return nil
   lhs
 
-proc chainDerefFree(n: NimNode): bool =
-  ## RFC-0016 HRV-85f. No node of the lvalue `n` dereferences (a `ref`/`ptr`
-  ## step or a `var` formal's hidden deref).
-  if n.kind in {nnkHiddenDeref, nnkDerefExpr}: return false
-  for c in n:
-    if not chainDerefFree(c): return false
-  true
-
-proc tupleElemTarget(recv, call: NimNode): NimNode =
+proc tupleElemTarget(recv: NimNode): NimNode =
   ## RFC-0016 HRV-85f (item 3). The lvalue a mutation of a positional tuple
   ## element (`result[0][k] = v`, `p[1].add x`, `o.q[0].del k`) writes back
   ## through, or nil. Such an element is a `nnkBracketExpr` over a tuple, so
@@ -30882,22 +30874,22 @@ proc tupleElemTarget(recv, call: NimNode): NimNode =
   ## dotted-field arm (a `nnkDotExpr`) took it, and the generic call walked
   ## the stdlib body. It is a field-chain step (`valueFieldTy`: `fieldStep`'s
   ## tuple arm, a literal position), so the write-back is the plain
-  ## field-chain assignment. The lvalue may not call a routine (Nim takes
-  ## the address once, first). An argument may, when no step of the chain
-  ## dereferences (`chainDerefFree`): the address is then a fixed offset
-  ## into a variable, which no call can move, so the arm reads the element
-  ## AFTER the arguments (`tupleElemTarget` callers) and a call writing it
-  ## is seen, as natively. Through a ref or ptr step a call could rebind the
-  ## pointer Nim already read, so an argument calling a routine declines.
+  ## field-chain assignment. The lvalue may not call a routine (its chain
+  ## is evaluated twice, read and write-back, with nothing between). An
+  ## argument may: the arm reads the element AFTER the arguments
+  ## (`tupleElemTarget` callers), through the chain as it then stands.
+  ## RFC-0016 HRV-85g: that is Nim's order through a `ref`, a `ptr` or a
+  ## `var` formal too (measured on c and cpp and read in the generated code:
+  ## an argument calling a routine is hoisted into a temporary, then the
+  ## whole address, dereferences included, is computed inline in the call),
+  ## so a call that rebinds the pointer leaves Nim writing the new object,
+  ## and a call writing the element is seen.
   let lhs = unwrapHidden(recv)
   if lhs.kind != nnkBracketExpr or lhs.len != 2: return nil
   let base = unwrapHidden(lhs[0])
   if base.typeKind == ntyNone or classifyType(base).ty.kind != itTuple:
     return nil
   if valueFieldTy(lhs) == nil or lvalueHasCall(recv): return nil
-  if not chainDerefFree(recv):
-    for i in 2 ..< call.len:
-      if lvalueHasCall(call[i]): return nil
   lhs
 
 proc writeBack(target: NimNode; val: IRExpr; preamble: var seq[IRStmt];
@@ -35219,7 +35211,7 @@ proc parseStmtInner(n: NimNode,
         elif recv1 != nil and
              (pureLvalueTarget(recv1) != nil or
               fieldSeqElemTarget(recv1, n) != nil or
-              tupleElemTarget(recv1, n) != nil) and
+              tupleElemTarget(recv1) != nil) and
              isKnownMutatingReceiverCall(calleeName, recv1, n.len):
           # RFC-0005 S8at: a mutation of an ARRAY ELEMENT (`a[1].add x`,
           # `p.a[i].del j`, a Table/HashSet element likewise), or of a
@@ -35251,13 +35243,15 @@ proc parseStmtInner(n: NimNode,
             if p != nil: p
             else:
               let f = fieldSeqElemTarget(recv1, n)
-              if f != nil: f else: tupleElemTarget(recv1, n)
+              if f != nil: f else: tupleElemTarget(recv1)
           let oldTmp = freshSynth(ctx, "aelt")
           let eltTy = classifyType(recv1).ty
           # RFC-0016 HRV-85f: a tuple element is read after the arguments
-          # (`tupleElemTarget`: its address is fixed, so a call in an
-          # argument that writes it is seen); every other target is read
-          # first (its index check precedes the arguments).
+          # (`tupleElemTarget`: Nim computes its address, dereferences
+          # included, after them (HRV-85g), so a call in an argument that
+          # writes it or rebinds a pointer on its chain is seen); every
+          # other target is read first (its index check precedes the
+          # arguments).
           let readLate = pureLvalueTarget(recv1) == nil and
                          fieldSeqElemTarget(recv1, n) == nil
           if not readLate:

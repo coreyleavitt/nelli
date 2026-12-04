@@ -9877,7 +9877,7 @@ proc seqSomeNaN(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
             (if v.kind == svFloat32: isNaN(v.fp32) else: isNaN(v.fp64))))
   nan.apply(lenZ)
 
-proc seqLenFixed(ctx: Z3Context; seqSV: SymVal): bool =
+proc seqLenFixed(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int): bool =
   ## RFC-0016 W-36m. The length of `seqSV` is one value on the path being
   ## lowered: it folds to a numeral (`concreteSeqLen`), or the path's
   ## conditions (`currentCallerPc`, the path `lowerOnPath` seeds) hold
@@ -9885,7 +9885,7 @@ proc seqLenFixed(ctx: Z3Context; seqSV: SymVal): bool =
   ## `check-sat`; a miss only declines (the NaN arm of a float sort,
   ## `floatSortSplit`), so it is never a wrong verdict.
   if concreteSeqLen(seqSV).isSome: return true
-  let lenS = toAnyAst(simplify(seqSV.seqLen)) # [placeholder-audited]
+  let lenS = toAnyAst(simplify(lenZ))
   var stack: seq[Z3AnyAst]
   for t in currentCallerPc: stack.add toAnyAst(t)
   while stack.len > 0:
@@ -10020,7 +10020,7 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
   # RFC-0016 W-36m: `lenFixed`, whether the NaN arm walks the merge
   # (`floatSortSplit`): a concrete bool, no fork
   if baseOp == "lenFixed":
-    return ofBool(mkBool(seqLenFixed(ctx, seqSV)))
+    return ofBool(mkBool(seqLenFixed(ctx, seqSV, lenZ)))
   proc axiom(f: Z3Bool) =
     currentClosureCallAxioms.add f
     currentClosureCallAxiomStrs.add $f

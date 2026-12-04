@@ -14,6 +14,8 @@
 ##   `div`/`mod` zero-divisor and `low(T) by -1` rows (`definedness`);
 ## * `runtime.unwrittenUb`: the `read/uninitialised` row;
 ## * `runtime.refEqOrder`: `order/pointer` (STY-03, `never`);
+## * `lower_expr.closureEq` and `dsl_parser.procSeqEqIR`: `identity/routine`
+##   (HRV-07h, `never`), through `routineIdentityExact`;
 ## * the index sites (`walkIndexArm`, `walkIndexAssignArm`, the string and
 ##   `pop` arms and the two raise-fork drains): `index/unchecked` (PRC-07);
 ## * `runtime.drainConvFloatToIntFresh`: `convert/floatToInt` and `convert/floatToIntVia` (K10a-float);
@@ -42,6 +44,8 @@ type
     aoIndex                           ## an element access with no bound check
     aoConv                            ## a `ref` object down-conversion
     aoField                           ## a variant field access
+    aoIdentity                        ## RFC-0016 HRV-07h: `==` of two proc
+                                      ## values naming different routines
   OperandClass* = enum                ## what the operand is, for this op
     ocSignedWide                      ## signed, 32 or 64 bits
     ocSignedNarrow                    ## signed, 8 or 16 bits: C computes in `int`
@@ -77,6 +81,8 @@ type
                                       ## undefined
     ocInactiveBytes                   ## the same access where C defines it as
                                       ## the overlapping bytes (the c backend)
+    ocRoutine                         ## RFC-0016 HRV-07h: two different
+                                      ## routines whose code may be identical
   DefProfile* = enum                  ## the build's arithmetic
     dpChecked                         ## Nim's overflow and zero checks are on
     dpUnchecked                       ## checks off, the C operation as is
@@ -99,6 +105,7 @@ type
     dsIndex                           ## RFC-0016 PRC-07: the index sites
     dsConv                            ## RFC-0016 PRC-07: the object conversion
     dsField                           ## RFC-0016 PRC-07: the variant field sites
+    dsIdentity                        ## RFC-0016 HRV-07h: a proc value `==`
   DefKey = AxisRow[DefSite, DefRule]
 
 func defined(): Definedness = Definedness(kind: dkDefined)
@@ -120,6 +127,7 @@ func opKey(op: ArithOp): string =
   of aoIndex: "index"
   of aoConv: "conv"
   of aoField: "field"
+  of aoIdentity: "identity"
 
 func classKey(c: OperandClass): string =
   case c
@@ -140,6 +148,7 @@ func classKey(c: OperandClass): string =
   of ocObjDowncast: "objDowncast"
   of ocInactiveBranch: "inactiveBranch"
   of ocInactiveBytes: "inactiveBytes"
+  of ocRoutine: "routine"
 
 func defKey*(op: ArithOp; c: OperandClass): string =
   opKey(op) & "/" & classKey(c)
@@ -188,6 +197,15 @@ func defRows(): seq[DefKey] =
     refused[DefSite, DefRule](some(feUnsupportedOp),
       "STY-03: the order of two addresses is the allocator's, not a value " &
       "of the program; `<` over `ptr` is declined", iNever, nrUnobservable))
+  result.add (defKey(aoIdentity, ocRoutine),
+    refused[DefSite, DefRule](some(feUnsupportedOp),
+      "HRV-07h: whether two different routines are one address is the " &
+      "linker's: MSVC's /O2 implies /Gy and link.exe's /OPT:ICF then folds " &
+      "routines whose machine code is identical (`x * 2` and `x + x` under " &
+      "-d:danger are one `lea`), where gcc keeps them apart. Only a stack " &
+      "trace prologue (`nimfr_` with the routine's name and file) tells two " &
+      "differently named routines' code apart; `==` of two routines without " &
+      "it is declined", iNever, nrPlatform))
   result.add (defKey(aoGrow, ocElemAddr),
     refused[DefSite, DefRule](some(feUnsupportedOp),
       "STY-07: `addr s[i]` then a resize of `s`: Nim may move the elements " &
@@ -461,3 +479,21 @@ func replayScan*(defects: seq[string]; mask: int;
   ## `mask` is the fixed kinds (`fixedUndefinedKinds`), `via` the
   ## proc-valued variables (RFC-0016 W3-z R7).
   OpaqueScan(undef: ubSetOf(mask), defs: defects, via: via)
+
+func routineIdentityExact*(a, b: string): bool =
+  ## RFC-0016 HRV-07h. Whether `==` of two DIFFERENT non-nil routines whose
+  ## frame keys (`check_options.routineFrameKey`) are `a` and `b` is exactly
+  ## `false` on every platform: both compile a stack trace prologue (the key
+  ## is "" where one may not) and the two prologues name different routines
+  ## or files, so their code differs and no linker folds them. A routine
+  ## compared with itself, or anything compared with `nil`, never asks.
+  ## Otherwise the comparison declines (`routineIdentityDecline`).
+  a.len > 0 and b.len > 0 and a != b
+
+func routineIdentityDecline*(): tuple[kind: SymexErrorKind, why: string] =
+  ## RFC-0016 HRV-07h. The decline of a `==` `routineIdentityExact` does not
+  ## answer: the `identity/routine` row's kind and its cell-named reason.
+  let a = admitDefined(aoIdentity, ocRoutine, dsIdentity)
+  doAssert not a.admitted, "definedness: identity/routine is a refused row"
+  let (k, why) = a.decline
+  (kind: k.get(feUnsupportedOp), why: why)

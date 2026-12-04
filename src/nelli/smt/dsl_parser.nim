@@ -512,11 +512,14 @@ proc emitExpr*(e: IRExpr): NimNode =
                      emitExpr(e.rhs))
     let sited = if e.bsite.len > 0: newCall(bindSym"withSite", bn, newLit(e.bsite))
                 else: bn
+    # RFC-0016 HRV-07h: a parser-written dispatch by site
+    let disp = if e.bSiteDispatch: newCall(bindSym"asSiteDispatch", sited)
+               else: sited
     if e.bFloatChecks != {}:   # RFC-0016 PRC-07 (float half)
       var fc = newTree(nnkCurly)
       for co in e.bFloatChecks: fc.add newLit(co)
-      newCall(bindSym"withFloatChecks", sited, fc)
-    else: sited
+      newCall(bindSym"withFloatChecks", disp, fc)
+    else: disp
   of iekUnop:
     let un = newCall(bindSym"mkUnop", emitUnop(e.uop), emitExpr(e.operand))
     if e.usite.len > 0: newCall(bindSym"withSite", un, newLit(e.usite))
@@ -660,7 +663,12 @@ proc emitExpr*(e: IRExpr): NimNode =
     for b in e.lambdaPtrLocal: plLit.add newLit(b)
     var outerLit = newTree(nnkBracket)
     for o in e.lambdaOuter: outerLit.add newLit(o)
-    newCall(bindSym"withLambdaEffects", lam,
+    # RFC-0016 HRV-07h: the routine's frame key
+    let keyed = if e.lambdaFrameKey.len > 0:
+                  newCall(bindSym"withLambdaFrameKey", lam,
+                          newLit(e.lambdaFrameKey))
+                else: lam
+    newCall(bindSym"withLambdaEffects", keyed,
             newCall(bindSym"@", pairsLit), newCall(bindSym"@", bodiesLit),
             newCall(bindSym"@", plLit), newCall(bindSym"@", outerLit))
   of iekClosureCall:      ## Phase 15 C1
@@ -5640,9 +5648,11 @@ proc parseRoutineToLambda(n: NimNode, ctx: ParseCtx,
   let bodyIR = parseRoutineBody(ctx, n, checkOpts, bodyNode)
   # RFC-0005 S8bh: with the summary a call through it needs to apply its
   # `var`/`addr` effects (`lambdaEffects`).
+  # RFC-0016 HRV-07h: with its frame key, which `closureEq` compares
   lambdaEffects(n, ctx,
-    mkLambda(site.siteHash, site.declOrder, params, bodyIR, captures, retTy,
-             mutCaptures), checkOpts)
+    withLambdaFrameKey(
+      mkLambda(site.siteHash, site.declOrder, params, bodyIR, captures, retTy,
+               mutCaptures), routineFrameKey(n)), checkOpts)
 
 proc parseLambda(n: NimNode, ctx: ParseCtx): IRExpr =
   ## Phase 15 Cluster C (C1, ADR-0009). Parse an `nnkLambda` / expression-
@@ -17979,8 +17989,8 @@ proc procSeqEqOther(x, sq: NimNode): bool =
   ## RFC-0016 HRV-07h. `x` is a side of `==` with an element of `sq` that
   ## the id model compares: another element of `sq`, `nil`, or a top-level
   ## routine (whose id is its index in the set, or none when the seq never
-  ## holds it: unequal to every slot, as distinct routines are distinct
-  ## addresses natively).
+  ## holds it: unequal to every slot where `routineIdentityExact` answers,
+  ## see `procSeqEqIR`).
   if procSeqEqElem(x, sq) or procSeqNilLit(x): return true
   var y = x
   while y.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and y.len > 0:
@@ -18302,6 +18312,26 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
     preamble.add(if branches.len == 0: last else: mkIf(branches, last))
   if isVoid: mkBoolLit(true) else: mkVar(tmp)
 
+proc procSeqFrameKey(r: NimNode): string =
+  ## RFC-0016 HRV-07h. The frame key (`routineFrameKey`) of the routine `r`
+  ## of a seq of routines: a top-level or nested routine, or the lambda a
+  ## `let` proc value names; "" where it is not found.
+  var cur = r
+  for _ in 0 .. 16:
+    if cur == nil: return ""
+    while cur.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+          cur.len > 0:
+      cur = cur[^1]
+    if cur.kind == nnkLambda: return routineFrameKey(cur)
+    if cur.kind != nnkSym: return ""
+    let impl = resolveRoutineImpl(cur)
+    if impl != nil: return routineFrameKey(impl)
+    if symKind(cur) != nskLet: return ""
+    let d = cur.getImpl
+    if d.kind != nnkIdentDefs or d.len != 3: return ""
+    cur = d[2]
+  ""
+
 proc procSeqEqIR(n, sq: NimNode; preamble: var seq[IRStmt];
                  ctx: ParseCtx): IRExpr =
   ## RFC-0016 HRV-07h. System's `==` of an element of the seq of routines
@@ -18309,8 +18339,10 @@ proc procSeqEqIR(n, sq: NimNode; preamble: var seq[IRStmt];
   ## an element is its id read with the seq's index check (`IndexDefect`
   ## past the length, before the comparison), `nil` is id 0, a routine of
   ## the set its id and a routine the seq never holds -1, unequal to every
-  ## slot (natively distinct routines are distinct addresses, measured on c
-  ## and cpp).
+  ## slot. HRV-07h: two different routines are different addresses only
+  ## where their code differs (MSVC's /OPT:ICF folds identical code; gcc
+  ## keeps them apart): a pair `routineIdentityExact` does not answer
+  ## declines on the paths that compare it (`identity/routine`).
   var rs = procSeqShape(sq)   # S8ab/S8x: copy out, never a VM let alias
   var sides: seq[IRExpr]
   for i in 1 .. 2:
@@ -18329,6 +18361,40 @@ proc procSeqEqIR(n, sq: NimNode; preamble: var seq[IRStmt];
     else:
       let id = procSeqId(rs, n[i], sq)
       sides.add(if id != nil: id else: mkIntLit(-1))
+  # RFC-0016 HRV-07h: two different routines are unequal addresses only where
+  # their code differs (`routineIdentityExact`): the pairs of routines the
+  # two sides may hold that the rule does not answer decline, on the paths
+  # that hold them, after the index checks.
+  var cands: array[2, seq[tuple[cond: IRExpr, r: NimNode]]]
+  for i in 1 .. 2:
+    let s0 = sides[i - 1]
+    if s0.kind == iekVar:
+      for k, r in rs: cands[i - 1].add (cond: mkBinop(bEq, s0,
+                                          mkIntLit(int64(k + 1))), r: r)
+    elif not procSeqNilLit(n[i]):
+      cands[i - 1].add (cond: IRExpr(nil), r: procSeqRoutine(n[i], sq))
+  var bad: IRExpr = nil
+  var always = false
+  for a in cands[0]:
+    for b in cands[1]:
+      if a.r != nil and a.r == b.r: continue
+      if routineIdentityExact(procSeqFrameKey(a.r), procSeqFrameKey(b.r)):
+        continue
+      let c =
+        if a.cond == nil and b.cond == nil: nil
+        elif a.cond == nil: b.cond
+        elif b.cond == nil: a.cond
+        else: mkBinop(bAnd, a.cond, b.cond)
+      if c == nil: always = true
+      else: bad = if bad == nil: c else: mkBinop(bOr, bad, c)
+  if always or bad != nil:
+    let (idKind, idWhy) = routineIdentityDecline()
+    let d = ctx.declineAtSite(idKind,
+      siteMsg(n, "`" & n.repr & "` compares two different routines whose " &
+              "code may be identical (a stack trace prologue that names " &
+              "each is not known): " & idWhy),
+      "`==` of two routines whose code may be identical")
+    preamble.add(if always: d else: mkIf(@[mkBranch(bad, d)]))
   mkBinop(bEq, sides[0], sides[1])
 
 proc procSeqLoopOf(callee: NimNode; ctx: ParseCtx): NimNode =
@@ -36120,8 +36186,8 @@ proc splitVarProcStmt(n: NimNode, ctx: ParseCtx): IRStmt =
     if not seen:
       ctx.lamSites.add (node: lam, order: ctx.lambdaCounter, reuse: true)
       inc ctx.lambdaCounter
-    let cond = mkBinop(bEq, parseExpr(call[0], preamble, ctx),
-                       parseExpr(lam, preamble, ctx))
+    let cond = asSiteDispatch(mkBinop(bEq, parseExpr(call[0], preamble, ctx),
+                                      parseExpr(lam, preamble, ctx)))
     let savedSym = ctx.varProcArmSym
     let savedLam = ctx.varProcArmLam
     ctx.varProcArmSym = call[0]
@@ -36133,8 +36199,8 @@ proc splitVarProcStmt(n: NimNode, ctx: ParseCtx): IRStmt =
       body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))
   for r in tg.routines:
     var preamble: seq[IRStmt]
-    let cond = mkBinop(bEq, parseExpr(call[0], preamble, ctx),
-                       parseExpr(r, preamble, ctx))
+    let cond = asSiteDispatch(mkBinop(bEq, parseExpr(call[0], preamble, ctx),
+                                      parseExpr(r, preamble, ctx)))
     let direct = copyNimNode(call)
     direct.add r
     for i in 1 ..< call.len: direct.add call[i]
@@ -36190,8 +36256,8 @@ proc splitProcActualStmt(n: NimNode, ctx: ParseCtx): IRStmt =
   var branches: seq[IRBranch]
   for r in tg.routines:
     var preamble: seq[IRStmt]
-    let cond = mkBinop(bEq, parseExpr(act, preamble, ctx),
-                       parseExpr(r, preamble, ctx))
+    let cond = asSiteDispatch(mkBinop(bEq, parseExpr(act, preamble, ctx),
+                                      parseExpr(r, preamble, ctx)))
     let body = parseStmt(substCallNode(n, act, r), ctx)
     branches.add IRBranch(cond: cond,
       body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))

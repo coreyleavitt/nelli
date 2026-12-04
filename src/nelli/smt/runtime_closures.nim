@@ -243,6 +243,7 @@ proc buildClosure(env: Env, e: IRExpr): SymVal =
   for name in mutCaps: cells.add lowerHooks.registerCapCell(name, env[name])
   SymVal(kind: svClosure,
          closureSite: e.lambdaSite,
+         closureFrameKey: e.lambdaFrameKey,   ## RFC-0016 HRV-07h
          closureEnv: boxedEnv,
          closureRawFD: fd,
          closureMutCaptures: mutCaps,

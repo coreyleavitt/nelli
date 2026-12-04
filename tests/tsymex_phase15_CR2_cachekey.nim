@@ -1900,7 +1900,7 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-21e (714->715, renumbered from 739 at landing): the exception record and the nested-search route scan.
     ## RFC-0016 W-71g (715->716, renumbered from 744 at landing): a nested enum discriminator holding a byte no tag has is that byte (exact); an enum `case` with no `else` declines at its fall-through in an image program; a `{.cast(...).}` pragma block no longer fails the exception-header scan. Verdicts change; key bytes change for such a `case`.
     ## RFC-0016 HRV-24e (716->717, renumbered from 743 at landing): the wrap scan follows an address-taken local's cell through a copy, a comparison, a returned pointer formal and an unrebound `var` formal. Promotions change; no key bytes change.
-    ## RFC-0016 HRV-07h (717->750, placeholder): a `var` seq of routines copied, compared with `==` and written while iterated is exact (`procSeqScan`, `procSeqEqIR`, `procSeqForIR`'s length assert). Verdicts change; key bytes change only for those shapes.
+    ## RFC-0016 HRV-07h (717->750, placeholder): a `var` seq of routines copied, compared with `==` and written while iterated is exact (`procSeqScan`, `procSeqEqIR`, `procSeqForIR`'s length assert), and `==` of two different routines answers by their frame keys (`routineIdentityExact`, the `identity/routine` row: exact unequal only where each stack trace prologue names it and the two differ in name or file, else `feUnsupportedOp`), in `procSeqEqIR` and `closureEq` alike. Verdicts change; key bytes change for those shapes, every lambda (`;frame=`) and every parser-written dispatch `==` (`@sd;`).
     check symexWalkerVersion == "750"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

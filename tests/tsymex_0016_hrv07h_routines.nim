@@ -15,6 +15,18 @@
 ##   `--assertions:off` the loop goes on to the old length. An element store
 ##   in the body after the call through `f` is seen by the next step.
 ## Each exact shape is `pinFind`ed with a sat twin and a refuting twin.
+##
+## Routine identity (HRV-07h, the `identity/routine` definedness row): `==`
+## of two proc values compares code addresses. gcc keeps two routines apart;
+## MSVC's `/O2` implies `/Gy` and link.exe's `/OPT:ICF` folds routines whose
+## machine code is identical (`fa` and `fc` below compile to one `lea` under
+## `-d:danger`), so natively `fa == fc` may be true there. With stack traces
+## on (the default build), each prologue calls `nimfr_("<name>", "<file>")`
+## and two differently named routines' code differs. The model is exact for a
+## routine compared with itself, anything compared with `nil`, and two
+## routines that differ in name or file where each one's prologue is known;
+## otherwise it declines by name (`feUnsupportedOp`). The rule is shared by
+## the id seq's `==` and a plain proc value `==` (`closureEq`).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -28,6 +40,14 @@ type
 proc f0(x: int): int = x + 1
 proc f1(x: int): int = x * 2
 proc f2(x: int): int = x - 5
+proc fa(x: int): int = x * 2
+proc fc(x: int): int = x + x
+proc fb(x: int): int = x * 2
+{.push stackTrace: off.}
+proc ta(x: int): int = x * 2
+proc tc(x: int): int = x + x
+{.pop.}
+proc tb(x: int): int {.stackTrace: off.} = x * 2
 
 # 1. copied (was ceUnsupportedHof: HRV-07g `h4`); the `let` copy `c1` stays
 # declined by the let-sharing guard (feUnsupportedOp, HRV-07i)
@@ -138,7 +158,62 @@ proc w3(i: int) =
     if i == 0 and fs.len < 3: fs.add f1
   if i == 1: symexTarget("hit")
 
-# 4. kept declined (HRV-07i)
+# 4. routine identity (the `identity/routine` row)
+proc i1(i: int) =
+  ## two routines whose prologues name them: exact
+  var fs = @[fa, fc]
+  if i >= 0 and i < 2 and fs[i] != fa: symexTarget("hit")
+proc i1d(i: int) =
+  var fs = @[fa, fc]
+  if i >= 0 and i < 2 and fs[i] == fa and i == 1: symexTarget("hit")
+proc i2(i: int) =
+  ## the same pair under a `{.push stackTrace: off.}` region: may fold
+  var fs = @[ta, tc]
+  if i == 1 and fs[i] == ta: symexTarget("hit")
+proc i3(i: int) =
+  ## a routine with its own `{.stackTrace: off.}`
+  var fs = @[fa, tb]
+  if i == 1 and fs[i] == fa: symexTarget("hit")
+proc i4(i: int) =
+  ## a routine compared with itself: exact under any flags
+  var fs = @[ta]
+  if i == 0 and fs[i] == ta: symexTarget("hit")
+proc i4d(i: int) =
+  var fs = @[ta]
+  if i == 0 and fs[i] != ta: symexTarget("hit")
+proc i5(i: int) =
+  ## the decline is on the paths that compare the pair: slot 0 is `fa` itself
+  var fs = @[ta, tc]
+  if i == 0 and fs[i] == ta: symexTarget("hit")
+proc q1(i: int) =
+  ## a plain proc value `==` (`closureEq`), the same rule
+  var p: Fn = fa
+  var q: Fn = fc
+  if i > 0: q = fb
+  if p != q: symexTarget("hit")
+proc q1d(i: int) =
+  var p: Fn = fa
+  var q: Fn = fc
+  if i > 0: q = fb
+  if p == q: symexTarget("hit")
+proc q2(i: int) =
+  var p: Fn = ta
+  var q: Fn = tc
+  if i > 0 and p == q: symexTarget("hit")
+proc q3(i: int) =
+  var p: Fn = fa
+  var q: Fn = tb
+  if i > 0 and p == q: symexTarget("hit")
+proc q4(i: int) =
+  var p: Fn = ta
+  var q: Fn = ta
+  if i > 0 and p == q: symexTarget("hit")
+proc q4d(i: int) =
+  var p: Fn = ta
+  var q: Fn = ta
+  if i > 0 and p != q: symexTarget("hit")
+
+# 5. kept declined (HRV-07i)
 proc k1(i: int) =
   ## a call through `f` after a store: `f` is a view of the slot
   var fs = @[f0, f0]
@@ -183,6 +258,10 @@ suite "HRV-07h: native":
     except AssertionDefect:
       grew = true
     check grew == compileOption("assertions")
+    # distinct routines with stack trace prologues are distinct here (gcc,
+    # and MSVC too while the prologues differ)
+    var ids = @[fa, fc, fb]
+    check ids[0] != ids[1] and ids[0] != ids[2] and ids[0] == fa
 
 suite "HRV-07h: a var seq of routines copied, compared, written while iterated":
   test "walker version floor":
@@ -214,6 +293,27 @@ suite "HRV-07h: a var seq of routines copied, compared, written while iterated":
     let r = pinFind(w3, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
+
+suite "HRV-07h: routine identity (identity/routine)":
+  const idKey = cellKey(axDefinedness, "identity/routine")
+  test "two routines whose prologues name them: exact":
+    sat(i1); unsat(i1d)
+  test "a routine compared with itself: exact under any flags":
+    sat(i4); unsat(i4d)
+  test "a pair under a push stackTrace: off region declines by name":
+    pinDecline(i2, idKey, feUnsupportedOp, needle = "defined:identity/routine")
+  test "a routine with its own stackTrace: off declines by name":
+    pinDecline(i3, idKey, feUnsupportedOp, needle = "defined:identity/routine")
+  test "only the paths that compare the pair decline":
+    sat(i5)
+  test "a plain proc value ==: exact under default flags":
+    sat(q1); unsat(q1d)
+  test "a plain proc value ==: itself, exact under any flags":
+    sat(q4); unsat(q4d)
+  test "a plain proc value ==: a push stackTrace: off region declines":
+    pinDecline(q2, idKey, feUnsupportedOp, needle = "defined:identity/routine")
+  test "a plain proc value ==: its own stackTrace: off declines":
+    pinDecline(q3, idKey, feUnsupportedOp, needle = "defined:identity/routine")
 
 suite "HRV-07h: kept declined (HRV-07i)":
   test "a `let` copy: the let-sharing guard (HRV-07i)":

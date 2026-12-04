@@ -1037,6 +1037,11 @@ type
         ## are floats: the options at the routine's position for an infix
         ## operator, the build's for a compound assignment (system's generic
         ## `+=` takes the options of its definition). Empty: unchecked.
+      bSiteDispatch*: bool
+        ## RFC-0016 HRV-07h. A `==` of two proc values the parser writes to
+        ## ask which routine a proc value holds (`splitVarProcStmt`), not a
+        ## comparison of the program: answered by site, so two different
+        ## routines are unequal whatever their addresses (`closureEq`).
     of iekUnop:
       uop*: IRUnop
       operand*: IRExpr
@@ -1267,6 +1272,12 @@ type
                                      ## `t:<key>` per object type a ref/ptr
                                      ## those hold may address, `*` when that
                                      ## is not known (a proc value it calls).
+      lambdaFrameKey*: string        ## RFC-0016 HRV-07h: the routine as its
+                                     ## stack trace prologue names it
+                                     ## (`check_options.routineFrameKey`),
+                                     ## "" where its code may not carry one:
+                                     ## `==` against another routine is then
+                                     ## declined (`routineIdentityExact`).
     of iekClosureCall:               ## A-normalised like isCall (D6)
       ccCallee*:  string             ## name of the proc-valued variable
       ccArgs*:    seq[IRExpr]
@@ -2989,6 +3000,12 @@ proc withSite*(e: IRExpr, site: string): IRExpr =
 proc mkUnop*(op: IRUnop, operand: IRExpr): IRExpr =
   IRExpr(kind: iekUnop, uop: op, operand: operand)
 
+proc asSiteDispatch*(e: IRExpr): IRExpr =
+  ## RFC-0016 HRV-07h: stamp a parser-written proc value `==` as a dispatch
+  ## by site (`bSiteDispatch`).
+  if e.kind == iekBinop: e.bSiteDispatch = true
+  e
+
 proc withFloatChecks*(e: IRExpr, on: set[CheckOption]): IRExpr =
   ## RFC-0016 PRC-07: stamp a binop with the float checks it is compiled with.
   if e.kind == iekBinop: e.bFloatChecks = on
@@ -3034,6 +3051,11 @@ proc mkClosureCall*(callee: string, args: seq[IRExpr];
          ccVarTys: varTys, ccAlias: alias, ccAddrArgs: addrArgs,
          ccTouch: touch, ccVarLocs: locs, ccVarPtrSafe: varPtrSafe,
          ccRetTy: retTy)
+
+proc withLambdaFrameKey*(e: IRExpr; key: string): IRExpr =
+  ## RFC-0016 HRV-07h. `e` (an `iekLambda`) with its frame key set.
+  result = e
+  result.lambdaFrameKey = key
 
 proc withLambdaEffects*(e: IRExpr; aliasPairs: seq[tuple[keep, gone: int]];
                         aliasBodies: seq[IRStmt]; ptrLocal: seq[bool];

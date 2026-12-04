@@ -5559,3 +5559,11 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 - Not run: cpp (eos only), the audit suites.
 
 - Landed on the integration branch as walker 722 (renumbered from 750), merged over W-19g (721) and the S7 census fix (e2637a2a). Verified before merge: `h07h-gc`/`h07h-gp` (72 suites each, the static audits plus every closure, routine and proc-value suite) green apart from `tsymex_rfc0005_s7_closure`, which was red on the integration branch since HRV-09i (its closure-sink census missed HRV-09i's `feOpaqueEffectHavoc` site; fixed in e2637a2a, `s7fix-c` green). Mutation `h07h-mut` red (15 in hrv07h). Two soundness fixes reach main here: `closureEq` no longer answers distinct routines unequal where MSVC ICF may fold them, and a routine value is sited by name and declaration, not its body hash.
+
+## 2026-12-04 -- W-41n: the length of a radix rendering is decided again (walker 758, placeholder)
+
+- Defect: `tsymex_0016_prc_strlib_f_binoct` "the length of a radix render" (`fmt"{x:x}".len == 17`, rxLen) was `sxUnknown` at 71858207 on c and cpp; the pin was added at walker 577 (ef9d7a70) and was in no gate since. Native premise checked: `low(int)` renders `-8000000000000000` (17 characters), `-0x1000000000000000` likewise, `high(int)` 16.
+- Bisect (first parent, c): green at 98 (116d5138, W-41g), red at 99 (201e6243, W-41h item 1). Reason at head: `beSolverUndef ... Z3: canceled (the query mentions a string / seq, so it ran under seqQueryRLimit = 20000000)`. W-41h runs an uncapped string query under `seqQueryRLimit`; this one had been solved by the sequence solver under `queryRLimit`.
+- Mechanism: the query should not have needed the sequence solver. A radix rendering (`bitRadixDigits`) is a `str.substr` of its digit concatenation, and `strLenOpt` tried its substring arm (base not a rendering, so `none`) before `renderOf`, leaving `str.len` over the digits. Fix: `strLenOpt` reads a registered rendering first (`renderLen`, the digit-count formula); the query is now bit-vector only. W-41h's budget is unchanged.
+- Green on c and cpp: binoct, w41h_render (the breaking change's pins), CR2_cachekey (758), universe, int74_renderslice.
+- Mutation: `$S/binoct-mutate.py <worktree> [--dry-run]` (one substitution, the arm order; dry-run clean). Not run.

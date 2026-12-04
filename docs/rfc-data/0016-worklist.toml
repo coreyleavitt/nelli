@@ -3429,6 +3429,17 @@ pins = ["tsymex_0016_w41g_strlib", "tsymex_0016_w41k_floatfmt"]
 cells = ["stdlib:strformat.alignString/nonAscii", "stdlib:strformat.formatValue/specifier"]
 
 [[row]]
+id = "W-41n"
+table = "5.9"
+title = "the length of a radix rendering (`fmt\"{x:x}\".len`) regressed to sxUnknown under W-41h's seqQueryRLimit"
+state = "closed"
+source = "W-41f"
+note = "closed at walker 758 (placeholder; base 71858207). Broken by W-41h item 1 (201e6243, walker 656): an uncapped string query runs under `seqQueryRLimit`. `fmt\"{x:x}\".len == 17` (`tsymex_0016_prc_strlib_f_binoct` rxLen, natively sat: `low(int)` renders `-8000000000000000`) had been decided by the sequence solver under `queryRLimit` and was now `beSolverUndef` at 20M. Its length never needed the sequence solver: a radix rendering (`bitRadixDigits`) is a `str.substr` of its digit concatenation, and `strLenOpt` tried the substring arm (whose base is no rendering, so `none`) before `renderOf`. A registered rendering is now read first, so the length is `renderLen`'s digit-count formula over the bit-vector and the query names no string. Exact: the same length."
+home = "Wave 5 (after W-41m)"
+pins = ["tsymex_0016_prc_strlib_f_binoct", "tsymex_0016_w41h_render"]
+cells = ["stdlib:strformat.formatValue/specifier"]
+
+[[row]]
 id = "W-42"
 table = "5.9"
 title = "`string` element view beside the whole `vs(s[0], s)` (B-03)"

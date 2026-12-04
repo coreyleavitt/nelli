@@ -915,15 +915,20 @@ proc strLenOpt(t: Z3String): Option[Z3Int] =
   ## of such a `u` is `min(n, len(u) - i)`, `0` when `i < 0`, `n <= 0` or
   ## `i >= len(u)` (SMT-LIB's definition, for any `i` and `n`; INT-74);
   ## `none` otherwise.
+  ## RFC-0016 W-41n: a registered rendering is read first. A radix one
+  ## (`bitRadixDigits`) IS a `str.substr` of its digit concatenation, whose
+  ## base is no rendering, so the substring arm answered `none` and its
+  ## length stayed a `str.len` for the sequence solver (`seqQueryRLimit`
+  ## since W-41h): `fmt"{x:x}".len == 17` was `beSolverUndef`.
   let ctx = t.ctx
+  let r = renderOf(t)
+  if r.isSome: return some(renderLen(ctx, r.get))
   if isSubstrApp(ctx, t.raw):
     let (_, args) = unpackApp(t)
     let base = strLenOpt(wrap[Z3String](ctx, args[0].raw))
     if base.isNone: return
     return some(substrLen(base.get, wrap[Z3Int](ctx, args[1].raw),
                           wrap[Z3Int](ctx, args[2].raw)))
-  let r = renderOf(t)
-  if r.isSome: return some(renderLen(ctx, r.get))
   let wr = wideOf(t)   # RFC-0016 W-41l: `f`'s integer text from 2^53
   if wr.isSome: return some(wideLen(ctx, wr.get))
   let hx = hexSrcOf(t)

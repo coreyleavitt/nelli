@@ -10,7 +10,7 @@ import ./s8cu_helpers
 
 suite "PRC-STRLIB-f binoct: walker version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 577
+    check parseInt(symexWalkerVersion) >= 758
 
 proc rxBin(x: int8) =
   if fmt"{x:#b}" == "0b101": symexTarget("hit")

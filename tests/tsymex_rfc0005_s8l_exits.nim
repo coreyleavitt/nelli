@@ -198,15 +198,26 @@ proc callsBareVariant(x: int) =
 type
   BareMV = object
     ## Two `case` sections: a multi-variant with a `HashSet[seq[int]]` arm
-    ## field (no backed cell sort), which has no modelled zero value.
-    ## (RFC-0005 S8n gave single-case variants one, S8p multi-variants with
-    ## an explicit ordinal-0 arm on every axis, S8s those whose ordinal 0
-    ## falls in an `else` arm, S8u those with a `HashSet[int]` arm field,
-    ## and S8z those with an enum field that has no ordinal 0, this pin's
-    ## previous shape.)
+    ## field. It had no modelled zero value until RFC-0016 HRV-81h backed a
+    ## built set of a seq element (its zero is the empty set); a FREE one
+    ## still declines. (RFC-0005 S8n gave single-case variants a zero, S8p
+    ## multi-variants with an explicit ordinal-0 arm on every axis, S8s
+    ## those whose ordinal 0 falls in an `else` arm, S8u those with a
+    ## `HashSet[int]` arm field, and S8z those with an enum field that has
+    ## no ordinal 0.)
     case k: BareVK
     of bvB: b: int
     else: a: HashSet[seq[int]]
+    case j: BareVK
+    of bvA: c: int
+    of bvB: d: int
+  BareMVNoZero = object
+    ## As `BareMV`, with a `HashSet[(int, seq[int])]` arm field: a seq leaf
+    ## of a tuple element is unbacked, so this type has no modelled zero
+    ## (the shape RFC-0016 HRV-81h moved its sibling pins to).
+    case k: BareVK
+    of bvB: b: int
+    else: a: HashSet[(int, seq[int])]
     case j: BareVK
     of bvA: c: int
     of bvB: d: int
@@ -219,6 +230,15 @@ proc callsBareMultiVariant(x: int) =
   let v = bareMultiVariant(x)
   discard v
   if x == 5 and x == 6: symexTarget("s8l_bare_mv_dead")
+
+proc bareMultiVariantNoZero(x: int): BareMVNoZero =
+  ## Never assigned: the pin is about the bare return alone.
+  if x > 0: return
+
+proc callsBareMultiVariantNoZero(x: int) =
+  let v = bareMultiVariantNoZero(x)
+  discard v
+  if x == 5 and x == 6: symexTarget("s8l_bare_mvnz_dead")
 
 # Top level: the SUT itself returns through its own finally.
 proc topFin(x: int): int =
@@ -385,12 +405,39 @@ suite "S8l (1) finally runs on a return exit":
     ## own and lacks a modelled zero any more (S8z gave an enum with no
     ## ordinal 0 its zero, this pin's previous field; a `range` excluding
     ## 0 cannot be a result's untouched field in Nim). The remaining
-    ## no-zero field, an unbacked `HashSet[seq[int]]`, allocates with its
+    ## no-zero field, an unbacked set element, allocates with its
     ## `seUnsupportedSetCharInterop` (dcNoAnswer), so the run is honestly
     ## sxUnknown: never the unsound sxUnsat, and no longer taint-only.
-    let r = symexFind(callsBareMultiVariant, tLabel("s8l_bare_mv_dead"))
+    ## History: the field was `HashSet[seq[int]]` (`BareMV`) until RFC-0016
+    ## HRV-81h backed a built seq-element set, which gave that type a zero
+    ## (the pin below); it is now `HashSet[(int, seq[int])]`, still
+    ## unbacked. Natively the label is dead (`x == 5 and x == 6`).
+    let r = symexFind(callsBareMultiVariantNoZero, tLabel("s8l_bare_mvnz_dead"))
     checkpoint($r.status & " " & show(r.errors))
     check r.errors.anyIt(it.kind == feUnsupportedOpHavoc)
+    check r.errors.anyIt(it.kind == seUnsupportedSetCharInterop)
+    check r.status == sxUnknown
+
+  test "a bare return of a result whose seq-element set has a modelled zero binds it; the free call result still declines (re-pinned by RFC-0016 HRV-81h)":
+    ## This was the pin above, over `BareMV`, until RFC-0016 HRV-81h: a
+    ## built `HashSet[seq[int]]` is backed, so `defaultZeroTotal(BareMV)`
+    ## holds and the bare return binds Nim's zero (no
+    ## `feUnsupportedOpHavoc`). The call's result is still allocated free
+    ## first, and a FREE seq-element set declines
+    ## `seUnsupportedSetCharInterop` (dcNoAnswer, `allocateSym`'s `itSet`
+    ## decline arm), so the run stays sxUnknown though the label is dead
+    ## natively (`x == 5 and x == 6`). Never sxSat; sxUnsat is the exact
+    ## verdict once a call result with a total zero is not allocated free
+    ## first (re-pin then).
+    # Native: the bare return is Nim's zero, the empty set in the `else`
+    # arm; the label is dead for every input.
+    let z = bareMultiVariant(1)
+    check z.k == bvA and z.a.len == 0 and z.j == bvA and z.c == 0
+    for x in -8 .. 8:
+      check not reproduces(callsBareMultiVariant(x), "s8l_bare_mv_dead")
+    let r = symexFind(callsBareMultiVariant, tLabel("s8l_bare_mv_dead"))
+    checkpoint($r.status & " " & show(r.errors))
+    check not r.errors.anyIt(it.kind == feUnsupportedOpHavoc)
     check r.errors.anyIt(it.kind == seUnsupportedSetCharInterop)
     check r.status == sxUnknown
 

@@ -1908,7 +1908,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-19h (722->723, renumbered from 751 at landing): a Table's slot count tags its presence array (`initTable(n)`, `clear`); a wholesale assignment of another count in a `for` declines (it was a false sxSat). Key bytes change for such a construction.
     ## RFC-0016 W-19i (723->724, renumbered from 752 at landing): a Table `for` changed at an earlier entry follows the walk `tables.nim` takes, simulated at parse time for a local table of literal integer keys (`tableWalkSim`). Key bytes change for such a loop.
     ## RFC-0016 W-19i (724->725, renumbered from 754 at landing): CountTable `largest` of an empty table without the assert reads a per-table storage ghost (`ctStoreDecl`). Key bytes change for a program with a tracked local CountTable.
-    check symexWalkerVersion == "725"
+    ## RFC-0016 HRV-24f (725->726, renumbered from 756 at landing): an address-taken local keeps its interval when its pointer is captured by a lambda or a nested routine, or handed to a `var` formal the callee rebinds (promotions only; no key bytes change).
+    check symexWalkerVersion == "726"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

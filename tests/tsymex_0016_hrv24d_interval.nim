@@ -87,6 +87,15 @@ proc addrEscapeTwin(s: string, a: range[0'i64..100'i64]) =
   let q = retP(addr n)
   q[] = -1000
   if a - n == 1101: symexTarget("hit")
+proc addrEscapeWide(s: string, a: range[0'i64..100'i64], c: bool) =
+  ## RFC-0016 HRV-24f (0). Observes `n`'s interval, not `a`'s range: the
+  ## store through the returned pointer may be `high(int)`, so `a + n` may
+  ## leave int64 and nothing promotes. Were the returned-formal edge
+  ## missed, `n` would keep `s.len`'s hull and `a` would promote (1).
+  var n = s.len
+  let q = retP(addr n)
+  if c: q[] = high(int)
+  if a + n == 9 and not c: symexTarget("hit")
 proc addrWide(s: string, a: range[0'i64..100'i64], c: bool) =
   ## The callee may store `high(int)`: `a + n` may leave int64 (undefined
   ## natively), so `n`'s hull holds no proof and nothing promotes.
@@ -189,6 +198,7 @@ suite "HRV-24d: a local whose address reaches a call":
   test "the callee returns the pointer (HRV-24e), or stores what wraps":
     promotes(addrEscape, 1)
     unsat(addrEscapeTwin)
+    promotes(addrEscapeWide, 0)   ## RFC-0016 HRV-24f (0): sees `n`
     promotes(addrWide, 0)
 
 suite "HRV-24d: a declined statement or an unsafe cast bans nothing more":

@@ -301,6 +301,9 @@ type
       ## RFC-0016 HRV-24e. How often each name is read as a bare operand of
       ## `==` or `!=` whose other operand is a bare name or `nil`: an
       ## address compared that way is only read, never kept or stored.
+    lambdas: seq[IRExpr]
+      ## RFC-0016 HRV-24f. Every lambda of the expression: what its body
+      ## does with a captured pointer is summarized (`captureStores`).
 
 proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
                         closure: var ClosureFacts) =
@@ -396,6 +399,7 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
                        ## enclosing bit-twiddle def-use chain. No vars surfaced.
                        ## RFC-0016 HRV-24c: its captures are reported apart.
     closure.seen = true
+    closure.lambdas.add e   ## RFC-0016 HRV-24f
     for c in e.lambdaCaptures: closure.captures.incl c
     for c in e.lambdaMutCaptures:
       closure.captures.incl c
@@ -466,6 +470,10 @@ type
       ## RFC-0016 HRV-24d. Per formal, what the callee can store through it
       ## when it is a by-value pointer the callee only reads and stores
       ## through (`summarizePtrFormals`); `known` false for any other formal.
+    capStores*: seq[PtrStores]
+      ## RFC-0016 HRV-24f. Per capture (parallel to `captures`), what the
+      ## routine's body stores through it, as `ptrStores` per formal (the
+      ## capture may be rebound: Nim captures by reference).
 
   PtrStores* = object
     ## RFC-0016 HRV-24d. The values a routine stores through one of its
@@ -597,7 +605,14 @@ type
     callCaptured: HashSet[string]
       ## RFC-0016 HRV-24e. Every name a shaped nested routine called here
       ## captures (`CallShape.captures`): its body reads it where no edge
-      ## of this body follows.
+      ## of this body follows. RFC-0016 HRV-24f: unless the callee's
+      ## summary of that capture (`CallShape.capStores`) is known.
+    capCalls: Table[string, seq[string]]
+      ## RFC-0016 HRV-24f. Per name in `callCaptured`, the callees called
+      ## here that capture it.
+    lambdas: seq[IRExpr]
+      ## RFC-0016 HRV-24f. Every lambda of the body (`ClosureFacts.lambdas`):
+      ## a name in `captured` is held to what their bodies do with it.
 
 proc addProv(prov: var Table[string, HashSet[string]], name: string,
              refs: HashSet[string]) =
@@ -623,6 +638,7 @@ proc refsOf(du: var DefUse; e: IRExpr): HashSet[string] =
   if closure.seen:
     addProv(du.prov, HeapName, result)
     du.captured.incl closure.captures
+    du.lambdas.add closure.lambdas   ## RFC-0016 HRV-24f
     for v in closure.mutCaptures + closure.written:
       addProv(du.prov, v, toHashSet([HeapName]))
       du.otherWrites.incl v
@@ -727,6 +743,7 @@ proc defUse(s: IRStmt; du: var DefUse) =
         r.incl c
         written.incl c
         du.callCaptured.incl c   ## RFC-0016 HRV-24e
+        du.capCalls.mgetOrPut(c, @[]).add s.callee   ## RFC-0016 HRV-24f
     if s.opaque and s.opaqueInert:
       discard   ## #163 slice 4: its arguments are values it cannot write
     else:
@@ -874,15 +891,26 @@ proc escapes(du: DefUse; m, root: string): bool =
   ## RFC-0016 HRV-24e. A name holding an address does something with it the
   ## summaries do not follow: reads it anywhere but a dereference, a store's
   ## target, a bare call argument, a bare copy, a bare `return` or an address
-  ## comparison (`seen`); a closure or a nested routine keeps it
-  ## (`captured`, `callCaptured`); its own address is taken (`addressed`: a
+  ## comparison (`seen`); its own address is taken (`addressed`: a
   ## store through that rebinds it, a load through that copies it where no
   ## edge names); or, past the root, it is no local of this body (a copy
   ## into a global, a capture or a formal outlives the body; `result` is
   ## the routine's return, which the callers read as `returned`).
-  m in du.seen or m in du.captured or m in du.addressed or
-    m in du.callCaptured or
+  ## RFC-0016 HRV-24f: a closure or a nested routine keeping it (`captured`,
+  ## `callCaptured`) is no escape here: the capturing body is summarized for
+  ## it (`captureStores`), and an unknown summary is the escape.
+  m in du.seen or m in du.addressed or
     (m != root and m != "result" and m notin du.declared)
+
+proc joinStores(st: var PtrStores; sub: PtrStores) =
+  ## RFC-0016 HRV-24f. `st` widened by every store `sub` may make.
+  if sub.any:
+    st.hull = if not st.any: sub.hull
+              else: interval(min(st.hull.lo, sub.hull.lo),
+                             max(st.hull.hi, sub.hull.hi))
+    st.any = true
+
+proc settledCaptureStores(du: DefUse; m: string): PtrStores
 
 proc settleCells(du: var DefUse) =
   ## RFC-0016 HRV-24d. An address-taken scalar local `x` keeps its values
@@ -912,6 +940,13 @@ proc settleCells(du: var DefUse) =
       if du.escapes(m, cell) or m in du.returnsBare or m == "result":
         ok = false
         break
+      if m in du.captured or m in du.callCaptured:   ## RFC-0016 HRV-24f
+        let cs = du.settledCaptureStores(m)
+        if not cs.known or cs.returned or
+           (cs.any and (cs.hull.lo < win.lo or cs.hull.hi > win.hi)):
+          ok = false
+          break
+        if cs.any: ivs.add cs.hull
       for (callee, idx) in du.ptrArgs.getOrDefault(m):
         let sh = du.shapes.getOrDefault(callee)
         if idx >= sh.ptrStores.len or not sh.ptrStores[idx].known:
@@ -938,62 +973,184 @@ proc summarizeFormal(key: string; idx: int; procs: Table[string, ProcSig];
                      shapes: Table[string, CallShape];
                      memo: var Table[(string, int), PtrStores];
                      dus: var Table[string, DefUse];
-                     busy: var HashSet[(string, int)]): PtrStores =
-  ## RFC-0016 HRV-24d. `PtrStores` of `procs[key]`'s formal `idx`: known
-  ## when it is a formal the body never rebinds and only dereferences,
-  ## stores through (each stored value bounded over the callee's untouched
-  ## int params' type windows) and hands bare to another summarized formal.
-  ## RFC-0016 HRV-24e: or copies bare into a local, compares, or returns
-  ## bare (`returned`), each name of its alias class (`aliasClassOf`) held
-  ## to the same rule; and a `var` formal too (the call writes back the
-  ## value it was given: the body never rebinds it). A call cycle through
-  ## the formal is not summarized.
-  if memo.hasKey((key, idx)): return memo[(key, idx)]
-  if (key, idx) in busy or not procs.hasKey(key): return
-  let sig = procs[key]
-  if idx >= sig.params.len: return
-  busy.incl (key, idx)
+                     busy: var HashSet[(string, int)]): PtrStores
+
+proc captureStores(du: DefUse; m: string; procs: Table[string, ProcSig];
+                   shapes: Table[string, CallShape];
+                   memo: var Table[(string, int), PtrStores];
+                   dus: var Table[string, DefUse];
+                   busy: var HashSet[(string, int)]): PtrStores
+
+proc formalWindows(params: seq[IRParam]; du: DefUse): RangeMap =
+  ## Each untouched int formal over its type's window: in an unchecked
+  ## build a `range` formal may hold any value of its base type (the
+  ## conversion at the call is not checked), so its declared range is not.
+  for fp in params:
+    if fp.ty != nil and fp.ty.kind == itInt and fp.name notin du.assigned and
+       fp.name notin du.otherWrites:
+      result[fp.name] = bvWindow(fp.ty.width, fp.ty.signed)
+
+proc summarizeRoot(du: DefUse; f: string; rebinds: bool; ranges: RangeMap;
+                   procs: Table[string, ProcSig];
+                   shapes: Table[string, CallShape];
+                   memo: var Table[(string, int), PtrStores];
+                   dus: var Table[string, DefUse];
+                   busy: var HashSet[(string, int)]): PtrStores =
+  ## RFC-0016 HRV-24d, HRV-24e, HRV-24f. `PtrStores` of the pointer `f`
+  ## holds on entry to `du`'s body: known when every name of its alias
+  ## class (`aliasClassOf`) only dereferences it, stores through it (each
+  ## stored value bounded over `ranges`), hands it bare to a summarized
+  ## formal, copies it bare into a local, compares it, returns it bare
+  ## (`returned`), or is captured by a lambda or a nested routine whose body
+  ## does only that with it (`captureStores`). `rebinds`: `f` may be
+  ## rebound (a `var` formal, a capture), and every store through it after
+  ## is counted as one through the entry pointer, an over-approximation: the
+  ## new pointer reaches the entry cell only through a member of this class
+  ## or a name the caller's class already holds to the same rule.
+  if f in du.otherWrites or
+     (not rebinds and (f in du.bound or f in du.assigned)):
+    return
+  var st = PtrStores(known: true)
+  let cls = aliasClassOf(du, f,
+    summarizeFormal(rc, ri, procs, shapes, memo, dus, busy).returned)
+  for m in cls:
+    if du.escapes(m, f): return PtrStores()
+    if m in du.returnsBare or m == "result": st.returned = true
+    for v in du.ptrWrites.getOrDefault(m):
+      let iv = tryEvalInterval(v, ranges)
+      if iv.isNone: return PtrStores()
+      st.joinStores(PtrStores(known: true, any: true, hull: iv.get))
+    for (callee, j) in du.ptrArgs.getOrDefault(m):
+      let sub = summarizeFormal(callee, j, procs, shapes, memo, dus, busy)
+      if not sub.known: return PtrStores()
+      st.joinStores(sub)
+    if m in du.captured or m in du.callCaptured:
+      let sub = captureStores(du, m, procs, shapes, memo, dus, busy)
+      if not sub.known or sub.returned: return PtrStores()
+      st.joinStores(sub)
+  st
+
+proc duOf(dus: var Table[string, DefUse]; key: string; sig: ProcSig;
+          shapes: Table[string, CallShape]): DefUse =
+  ## A walked routine's def-use, built once. RFC-0016 HRV-24f: its captures
+  ## are inputs like its formals (an assignment to one is a rebinding, not a
+  ## write to a name this body does not bind).
   if not dus.hasKey(key):
     var ps: HashSet[string]
     for fp in sig.params: ps.incl fp.name
+    for c in sig.captures: ps.incl c
     dus[key] = buildDefUse(sig.body, ps, shapes)
-  let du = dus[key]
-  let f = sig.params[idx].name
-  block summarize:
-    if f in du.bound or f in du.assigned or f in du.otherWrites:
-      break summarize
-    # Each untouched int formal over its type's window: in an unchecked
-    # build a `range` formal may hold any value of its base type (the
-    # conversion at the call is not checked), so its declared range is not.
-    var ranges: RangeMap
-    for fp in sig.params:
-      if fp.ty != nil and fp.ty.kind == itInt and fp.name notin du.assigned and
-         fp.name notin du.otherWrites:
-        ranges[fp.name] = bvWindow(fp.ty.width, fp.ty.signed)
-    var st = PtrStores(known: true)
-    let cls = aliasClassOf(du, f,
-      summarizeFormal(rc, ri, procs, shapes, memo, dus, busy).returned)
-    for m in cls:
-      if du.escapes(m, f): break summarize
-      if m in du.returnsBare or m == "result": st.returned = true
-      for v in du.ptrWrites.getOrDefault(m):
-        let iv = tryEvalInterval(v, ranges)
-        if iv.isNone: break summarize
-        st.hull = if not st.any: iv.get
-                  else: interval(min(st.hull.lo, iv.get.lo),
-                                 max(st.hull.hi, iv.get.hi))
-        st.any = true
-      for (callee, j) in du.ptrArgs.getOrDefault(m):
-        let sub = summarizeFormal(callee, j, procs, shapes, memo, dus, busy)
-        if not sub.known: break summarize
-        if sub.any:
-          st.hull = if not st.any: sub.hull
-                  else: interval(min(st.hull.lo, sub.hull.lo),
-                                 max(st.hull.hi, sub.hull.hi))
-          st.any = true
-    result = st
+  dus[key]
+
+proc summarizeFormal(key: string; idx: int; procs: Table[string, ProcSig];
+                     shapes: Table[string, CallShape];
+                     memo: var Table[(string, int), PtrStores];
+                     dus: var Table[string, DefUse];
+                     busy: var HashSet[(string, int)]): PtrStores =
+  ## RFC-0016 HRV-24d. `PtrStores` of `procs[key]`'s formal `idx`
+  ## (`summarizeRoot`). RFC-0016 HRV-24e: a `var` formal too. RFC-0016
+  ## HRV-24f: one the callee rebinds too (`rebinds`). A call cycle through
+  ## the formal is not summarized. A key `procs` does not hold reads the
+  ## settled summary (`CallShape.ptrStores`): `settledCaptureStores`
+  ## summarizes a lambda body after `summarizePtrFormals` ran.
+  if memo.hasKey((key, idx)): return memo[(key, idx)]
+  if (key, idx) in busy: return
+  if not procs.hasKey(key):
+    let sh = shapes.getOrDefault(key)
+    if idx >= 0 and idx < sh.ptrStores.len: return sh.ptrStores[idx]
+    return
+  let sig = procs[key]
+  if idx >= sig.params.len: return
+  busy.incl (key, idx)
+  let du = dus.duOf(key, sig, shapes)
+  result = summarizeRoot(du, sig.params[idx].name, sig.params[idx].isVar,
+                         formalWindows(sig.params, du),
+                         procs, shapes, memo, dus, busy)
   busy.excl (key, idx)
   memo[(key, idx)] = result
+
+proc summarizeCapture(key, name: string; procs: Table[string, ProcSig];
+                      shapes: Table[string, CallShape];
+                      memo: var Table[(string, int), PtrStores];
+                      dus: var Table[string, DefUse];
+                      busy: var HashSet[(string, int)]): PtrStores =
+  ## RFC-0016 HRV-24f. `PtrStores` of the nested routine `key`'s capture
+  ## `name` (memoized as index `-(i + 1)` for `captures[i]`): what its body
+  ## stores through the pointer the enclosing variable holds.
+  let caps = if procs.hasKey(key): procs[key].captures
+             else: shapes.getOrDefault(key).captures
+  let i = caps.find(name)
+  if i < 0: return
+  let mk = (key, -(i + 1))
+  if memo.hasKey(mk): return memo[mk]
+  if mk in busy: return
+  if not procs.hasKey(key):
+    let sh = shapes.getOrDefault(key)
+    if i < sh.capStores.len: return sh.capStores[i]
+    return
+  busy.incl mk
+  let sig = procs[key]
+  let du = dus.duOf(key, sig, shapes)
+  result = summarizeRoot(du, name, true, formalWindows(sig.params, du),
+                         procs, shapes, memo, dus, busy)
+  busy.excl mk
+  memo[mk] = result
+
+proc summarizeLambda(lam: IRExpr; name: string;
+                     procs: Table[string, ProcSig];
+                     shapes: Table[string, CallShape];
+                     memo: var Table[(string, int), PtrStores];
+                     dus: var Table[string, DefUse];
+                     busy: var HashSet[(string, int)]): PtrStores =
+  ## RFC-0016 HRV-24f. `PtrStores` of `lam`'s capture `name`, over its body
+  ## and every aliased body the walk may run instead (`lambdaAliasBodies`).
+  var ps: HashSet[string]
+  for p in lam.lambdaParams: ps.incl p.name
+  for c in lam.lambdaCaptures: ps.incl c
+  result = PtrStores(known: true)
+  for body in @[lam.lambdaBody] & lam.lambdaAliasBodies:
+    let du = buildDefUse(body, ps, shapes)
+    let sub = summarizeRoot(du, name, true, formalWindows(lam.lambdaParams, du),
+                            procs, shapes, memo, dus, busy)
+    if not sub.known: return PtrStores()
+    result.returned = result.returned or sub.returned
+    result.joinStores(sub)
+
+proc captureStores(du: DefUse; m: string; procs: Table[string, ProcSig];
+                   shapes: Table[string, CallShape];
+                   memo: var Table[(string, int), PtrStores];
+                   dus: var Table[string, DefUse];
+                   busy: var HashSet[(string, int)]): PtrStores =
+  ## RFC-0016 HRV-24f. What the code capturing `m` stores through it: every
+  ## lambda of the body capturing it (`summarizeLambda`) and every nested
+  ## routine called here capturing it (`summarizeCapture`), joined. A
+  ## capture with no recorded capturer is unknown.
+  result = PtrStores(known: true)
+  var found = false
+  for lam in du.lambdas:
+    if m in lam.lambdaCaptures:
+      found = true
+      let sub = summarizeLambda(lam, m, procs, shapes, memo, dus, busy)
+      if not sub.known: return PtrStores()
+      result.returned = result.returned or sub.returned
+      result.joinStores(sub)
+  if m in du.captured and not found: return PtrStores()
+  if m in du.callCaptured and du.capCalls.getOrDefault(m).len == 0:
+    return PtrStores()
+  for callee in du.capCalls.getOrDefault(m):
+    let sub = summarizeCapture(callee, m, procs, shapes, memo, dus, busy)
+    if not sub.known: return PtrStores()
+    result.returned = result.returned or sub.returned
+    result.joinStores(sub)
+
+proc settledCaptureStores(du: DefUse; m: string): PtrStores =
+  ## RFC-0016 HRV-24f. `captureStores` once `summarizePtrFormals` has run:
+  ## every walked routine's summary is read from `du.shapes`.
+  var procs: Table[string, ProcSig]
+  var memo: Table[(string, int), PtrStores]
+  var dus: Table[string, DefUse]
+  var busy: HashSet[(string, int)]
+  captureStores(du, m, procs, du.shapes, memo, dus, busy)
 
 proc summarizePtrFormals*(shapes: var Table[string, CallShape];
                           procs: Table[string, ProcSig]) =
@@ -1001,14 +1158,19 @@ proc summarizePtrFormals*(shapes: var Table[string, CallShape];
   var memo: Table[(string, int), PtrStores]
   var dus: Table[string, DefUse]
   var busy: HashSet[(string, int)]
-  var sums: Table[string, seq[PtrStores]]
+  var sums, caps: Table[string, seq[PtrStores]]
   for key, sig in procs:
-    var row: seq[PtrStores]
+    var row, crow: seq[PtrStores]
     for i in 0 ..< sig.params.len:
       row.add summarizeFormal(key, i, procs, shapes, memo, dus, busy)
+    for c in sig.captures:   ## RFC-0016 HRV-24f
+      crow.add summarizeCapture(key, c, procs, shapes, memo, dus, busy)
     sums[key] = row
+    caps[key] = crow
   for key, row in sums:
-    if shapes.hasKey(key): shapes[key].ptrStores = row
+    if shapes.hasKey(key):
+      shapes[key].ptrStores = row
+      shapes[key].capStores = caps[key]
 
 proc localIntervals(du: DefUse; pol: var BanPolicy) =
   ## RFC-0016 HRV-24b. A local's interval is the hull of every value a `let`

@@ -4556,13 +4556,26 @@ moves = "the wrap scan follows an address-taken local's cell through copies, com
 id = "HRV-24f"
 table = "5.9"
 title = "Interval promotion kept declined by name after HRV-24e: an address-taken local whose pointer is stored where no name follows it (a global, a heap cell), captured by a closure or a nested routine, handed to an opaque routine or to a `var` formal the callee rebinds has no interval"
-state = "open"
-note = "(0) The hrv24d `addrEscape` pin counts one abstraction, which is `a`'s type-derived range, so it passes with HRV-24e's returned-formal edge disabled (mutation `h24e-mut`): make it observe `n`'s interval. "
+state = "closed"
+note = "closed at walker 726 (renumbered from 756; base 71858207). Made exact: an address-taken local keeps its interval when its pointer is captured by a lambda (`capLambda`) or a nested routine (`capNested`), or handed to a `var` formal the callee rebinds (`rebindVar`, `rebindSetVar`); each has an `sxUnsat` twin and a wide declining twin (`capLambdaWide`, `capNestedWide`, `rebindWide`). Pinned in `tests/tsymex_0016_hrv24f_escape.nim`: a routine value that is not called directly (`let f = k; f()`, lambda alias, `callIt`/`applyI`, `@[k]` then `fs[0]()`, `xs.apply(k)`, a proc in a global, nested routines calling each other, a lambda calling a nested one) never promotes `n`: the `v*` shapes (store `high(int)`) are `sxSat` trusted with nothing promoted, replayed natively; the `n*` twins (store -1000, natively reachable at a = 5) are never sxUnsat (most an exact trusted sxSat) and no abstraction record names `n`. No soundness hole; the pins stop a later change from starting to promote. hrv24e `addrRebind` repinned 0 -> 1. The global, heap-cell and opaque-callee declines stay pinned (`escGlobal`, `escHeap`, `escOpaque`), carried to HRV-24g."
 home = "W5"
 source = "HRV-24e"
 evidence = "`tests/tsymex_0016_hrv24e_interval.nim`, measured at walker 743 (placeholder) on c (local, and eos `h24e-fin-c`) and cpp (eos `h24e-fin-cpp`): `addrGlobal` (`keepP(addr n)` storing the pointer in a global), `addrCapture` (a lambda capturing the cell), `addrOpaque` (the cell handed to a `{.symexOpaque.}` routine), `addrRebind` (a `var ptr int` formal the callee rebinds) each promote 0 with an `sxSat` replayed natively. Lifting them needs a points-to model of the heap and of closure environments (which cell a global or an env slot may hold at each later store), not a per-formal summary; an opaque routine's body is out of the walk by its pragma."
 cells = []
-pins = ["tsymex_0016_hrv24e_interval"]
+pins = ["tsymex_0016_hrv24f_escape", "tsymex_0016_hrv24e_interval", "tsymex_0016_hrv24d_interval"]
+moves = "the wrap scan keeps an address-taken local's interval through a pointer captured by a lambda or a nested routine and a `var` formal the callee rebinds; routine-value call shapes are pinned as never promoting it"
+
+[[row]]
+id = "HRV-24g"
+table = "5.9"
+title = "Interval promotion kept declined by name after HRV-24f: an address-taken local whose pointer is stored in a global or a heap cell, or handed to an opaque routine, has no interval"
+state = "open"
+note = "Declined by name, no name follows the pointer: a global (`escGlobal`, `keepP(addr n)` then a store through `gp`), a heap cell (`escHeap`, `Box(p: addr n)`), an opaque routine (`escOpaque`, `{.symexOpaque.}`); each is `sxSat` promoting 0, held by the pins of the same names in `tests/tsymex_0016_hrv24f_escape.nim` (suite 'kept declined by name') and by hrv24e `addrGlobal`, `addrOpaque`. Natively `natGlobal` and `natHeap` store `high(int)` through the pointer."
+home = "W5"
+source = "HRV-24f"
+evidence = "`tests/tsymex_0016_hrv24f_escape.nim`, walker 756 (placeholder): `escGlobal`, `escHeap`, `escOpaque` promote 0 with an `sxSat` replayed natively. Lifting them needs a points-to model of the heap and of globals (which cell a global or heap slot may hold at each later store); an opaque routine's body is out of the walk by its pragma."
+cells = []
+pins = ["tsymex_0016_hrv24f_escape", "tsymex_0016_hrv24e_interval"]
 
 [[row]]
 id = "HRV-98"

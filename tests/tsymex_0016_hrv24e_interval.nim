@@ -30,8 +30,9 @@
 ##
 ## Kept by name (HRV-24f): the pointer stored where no name follows it (a
 ## global: `addrGlobal`), captured by a closure (`addrCapture`), handed to an
-## opaque routine (`addrOpaque`), a `var` formal the callee rebinds
-## (`addrRebind`). And `q.len + a` over a seq: the type's window is exact,
+## opaque routine (`addrOpaque`). `addrRebind` (a `var` formal the callee
+## rebinds) was kept here and promotes 1 since HRV-24f: the rebound formal's
+## later stores join `n`'s values. And `q.len + a` over a seq: the type's window is exact,
 ## not a gap: natively a `seq[int]` reaches `len == high(int)` under
 ## `-d:danger` (`setLenUninit`, `newSeqUninit`: the payload size wraps
 ## unchecked and nothing is written per element), pinned below.
@@ -243,7 +244,7 @@ suite "HRV-24e: kept declined by name (HRV-24f)":
     promotes(addrGlobal, 0)
     promotes(addrCapture, 0)
     promotes(addrOpaque, 0)
-    promotes(addrRebind, 0)
+    promotes(addrRebind, 1)                     ## HRV-24f: a rebinding `var` formal now promotes (hrv24f `rebindVar`)
 
   test "a seq length reaches high(int) natively: the type's window is exact":
     var q: seq[int]

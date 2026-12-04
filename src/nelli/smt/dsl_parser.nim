@@ -4824,6 +4824,72 @@ proc parseStrSliceBound(boundNode: NimNode, recvIR: IRExpr,
   ## RFC-0016 W-27c: by the bound's type (`sliceBoundIR`).
   sliceBoundIR(boundNode, mkStrOp(iekStrLen, "len", @[recvIR]), preamble, ctx)
 
+proc pureIndexExpr(n: NimNode): bool  ## fwd decl: RFC-0005 S8z
+
+proc isBackIndexNode(idx: NimNode): bool =
+  ## RFC-0016 HRV-64c. The index `idx` (hidden wrappers stripped) is of
+  ## system's `BackwardsIndex` type: `^k` (`BackwardsIndex(k)` in the typed
+  ## tree) or a value holding one (`let b = ^1`).
+  idx.typeKind == ntyDistinct and isBackwardsIndexTy(idx.getTypeInst)
+
+type BackIndexParts = object
+  ## RFC-0016 HRV-64c. The two operands system's `[]` / `[]=` over a
+  ## `BackwardsIndex` reads before its body: the receiver's length (`len`,
+  ## an `int` let) and `int(k)` (`k`). `ok` false: a decline was placed.
+  ok: bool
+  len, k: string
+
+proc backIndexParts(n, idx: NimNode; lenIR: IRExpr;
+                    preamble: var seq[IRStmt]; ctx: ParseCtx): BackIndexParts =
+  ## RFC-0016 HRV-64c. System's `s[^k]`, `s[^k] = v` and the `var` `s[^k]`
+  ## an `op=` writes through are routines (`indices.nim`): `s` is passed (an
+  ## `openArray` carries its length from here on), then `k`, then the body
+  ## computes `s.len - int(k)` and indexes with it. Probed natively (Nim
+  ## 2.2.10, c and cpp): `s[^1]` is the last element; `s[^0]`, `s[^3]` of a
+  ## two-element seq, a negative `k` and any `k` of an empty seq raise
+  ## `IndexDefect`; `s[^low(int)]` raises `OverflowDefect` (the subtraction
+  ## is checked in a build that checks). Binds the length first, then `k`;
+  ## the caller binds the position (`backIndexPos`) where the body runs.
+  ## The body is compiled under the build's options, so a routine whose
+  ## overflow or bound checks differ from the build's declines, as does a
+  ## `k` that calls a routine (the length was read before the call ran).
+  if ctx.arith.regime != buildRegime() or
+     ctx.checkedHere(coBound) != (coBound in buildSemantics.checks):
+    preamble.add ctx.declineAtSite(feCheckOption,
+      siteMsg(n, "`" & n.repr & "`: system's index by `^k` is checked as " &
+              "the build is, and this routine's overflow or bound checks " &
+              "differ from the build's -- path degraded to sxUnknown"),
+      "an index by `^k` in a routine whose checks differ from the build's")
+    return
+  var kNode = idx
+  if kNode.kind in {nnkCall, nnkConv, nnkCommand, nnkPrefix} and
+     kNode.len == 2 and kNode[0].kind in {nnkSym, nnkIdent} and
+     isBuiltinNamed(kNode[0], ["BackwardsIndex", "^"]):
+    kNode = kNode[1]
+  if not pureIndexExpr(kNode):
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`" & n.repr & "`: the `k` of `^k` calls a routine, which " &
+              "runs after the receiver's length is taken and may change the " &
+              "receiver -- path degraded to sxUnknown"),
+      "an index by `^k` whose `k` calls a routine")
+    return
+  let intTy = tInt(64, signed = true)
+  result.len = freshSynth(ctx, "bwLen")
+  preamble.add mkLet(result.len, intTy, lenIR)
+  result.k = freshSynth(ctx, "bwK")
+  preamble.add mkLet(result.k, intTy, parseExpr(kNode, preamble, ctx))
+  result.ok = true
+
+proc backIndexPos(p: BackIndexParts; preamble: var seq[IRStmt];
+                  ctx: ParseCtx; name = ""): string =
+  ## RFC-0016 HRV-64c. The position `len - int(k)` system's body computes,
+  ## bound to an `int` let (`name`, else a fresh one; its overflow fork,
+  ## `OverflowDefect`, is the let's checked subtraction). The access's own
+  ## index check follows.
+  result = if name.len > 0: name else: freshSynth(ctx, "bwIdx")
+  preamble.add mkLet(result, tInt(64, signed = true),
+                     mkBinop(bSub, mkVar(p.len), mkVar(p.k)))
+
 func isPureContainer(e: IRExpr): bool =
   ## RFC-0005 S8p. The container shapes `isIndex` lowers without a
   ## seed/drain (`lowerLeafInExpr`): a variable, or a field chain over one.
@@ -4951,6 +5017,26 @@ proc parseSeqBracketAccess(n, recvRawNode: NimNode, objIR: IRExpr,
       preamble.add mkIndexStmt(synth, recvIR, idxIR, elemTy, siteLoc(n))
       ctx.seqIndexRets.incl synth   # RFC-0005 S8be
       return mkVar(synth)
+  elif isBackIndexNode(idxNode):
+    # RFC-0016 HRV-64c: system's `[]` over a `BackwardsIndex` (`s[^k]`,
+    # `r.s[^k]`, a `let b = ^k` read back): the length, then `k`, then the
+    # element at `len - k` with its own `IndexDefect` fork (`backIndexParts`).
+    let recvIR =
+      if stringBacked: objIR
+      else: liftIndexContainer(objIR, classifyType(recvRawNode).ty, preamble, ctx)
+    let parts = backIndexParts(n, idxNode,
+      (if stringBacked: mkStrOp(iekStrLen, "len", @[recvIR])
+       else: mkSeqLen(recvIR)), preamble, ctx)
+    if not parts.ok:
+      let dummy = zeroValueForType(classifyType(n).ty)
+      return (if dummy != nil: dummy else: mkIntLit(0))
+    let idxIR = mkVar(backIndexPos(parts, preamble, ctx))
+    if stringBacked:
+      return mkStrOp(iekStrAt, "[]", @[recvIR, idxIR])
+    let synth = freshSynth(ctx, "idx")
+    preamble.add mkIndexStmt(synth, recvIR, idxIR, elemTy, siteLoc(n))
+    ctx.seqIndexRets.incl synth
+    return mkVar(synth)
   else:
     let hsb = hsliceIndexBounds(idxNode, lenIR, preamble, ctx)   # W-27b, W-27c
     if hsb.ok:
@@ -11466,8 +11552,6 @@ proc hoistIndexCalls(a: NimNode; inIndex: bool; preamble: var seq[IRStmt];
   result = copyNimNode(a)
   for c in kids: result.add c
 
-proc pureIndexExpr(n: NimNode): bool  ## fwd decl: RFC-0005 S8z
-
 proc unstableIndex(a: NimNode; k: int): bool =
   ## RFC-0016 SND-STRLIT-E. Child `k` of the lvalue step `a` is the index of
   ## a seq or an array that `stableIndex` does not vouch for (a computed
@@ -13789,6 +13873,39 @@ proc addrTakenArrayFormal(impl: NimNode; k: int): bool =
     false
   impl.len > 6 and walk(impl[6], f.sym.strVal)
 
+proc lentResultOnlyAddr(impl: NimNode; k: int): bool =
+  ## RFC-0016 HRV-64c. Every address `impl` takes of its `k`th formal (an
+  ## `addrTakenArrayFormal`) is the hidden address its `lent` result is
+  ## bound to (`result = HiddenAddr(a[0])`, the body of
+  ## `proc firstA(a: array[2, int]): lent int = a[0]`). A by-value formal
+  ## cannot be assigned, so with no other address the body writes nothing
+  ## through it, and a `lent` result cannot be written by the caller: the
+  ## formal's storage is only read.
+  let f = formalAt(impl, k)
+  if f.sym == nil or f.sym.kind != nnkSym or impl.len <= 6: return false
+  let ret = impl[3][0]
+  if not (ret.kind == nnkCommand and ret.len == 2 and
+          isBuiltinTypeHead(ret[0], ["lent"])):
+    return false
+  let name = f.sym.strVal
+  proc walk(n: NimNode): bool =
+    ## false when an address of the formal is taken outside a `result =`.
+    if n.kind == nnkAsgn and n.len == 2 and n[0].kind == nnkSym and
+       symKind(n[0]) == nskResult and n[1].kind == nnkHiddenAddr:
+      return walk(n[1][0])
+    if n.kind in {nnkAddr, nnkHiddenAddr} or
+       (n.kind in {nnkCall, nnkCommand} and n.len > 1 and
+        n[0].kind == nnkSym and n[0].strVal in ["addr", "unsafeAddr"]):
+      var steps: seq[NimNode]
+      let r = lvalueRoot(n[^1], steps)
+      if r != nil and r.kind == nnkSym and symKind(r) == nskParam and
+         r.strVal == name:
+        return false
+    for c in n:
+      if not walk(c): return false
+    true
+  walk(impl[6])
+
 proc addrTakenArrayFormalNames(impl: NimNode): seq[string] =
   ## RFC-0016 S8ch. The names of `impl`'s formals `addrTakenArrayFormal` reads.
   var k = 0
@@ -13820,22 +13937,35 @@ proc arrayFormalPath(n: NimNode; i: int): NimNode =
      symKind(root) == nskVar:
     return bare
 
-proc arrayFormalActualDecline(n: NimNode; i: int): string =
+proc arrayFormalActualDecline(n: NimNode; i: int; impl: NimNode): string =
   ## RFC-0016 S8ch. Why the `i`th actual of the call `n` cannot be passed to
   ## an `addrTakenArrayFormal` as the walk passes it, or "": a `var` variable
   ## or a part of one (`arrayFormalPath`) the call names nowhere else (the
   ## formal is its location: copy-in and copy-out), or a temporary (a copy
-  ## no one reads back).
+  ## no one reads back). RFC-0016 HRV-64c: or a `let` variable when the
+  ## callee's only address of the formal is its `lent` result
+  ## (`lentResultOnlyAddr`): nothing writes the constant data, and the
+  ## copy-out stores the values the `let` already holds.
   let bare = arrayFormalBare(n, i)
   if bare.kind == nnkSym:
     case symKind(bare)
+    of nskLet:
+      if lentResultOnlyAddr(impl, i - 1):
+        for j in 1 ..< n.len:
+          if j != i and mentionsSym(n[j], bare):
+            return "`" & bare.strVal & "` is also another actual of the " &
+              "call: the formal and that actual are one location natively"
+        return ""
+      return "`" & bare.strVal & "` may be constant data (a `const`, or a " &
+        "`let` Nim emits as `NIM_CONST`): the callee writes through the " &
+        "formal's address, which faults natively (SIGSEGV)"
     of nskVar:
       for j in 1 ..< n.len:
         if j != i and mentionsSym(n[j], bare):
           return "`" & bare.strVal & "` is also another actual of the call: " &
             "the formal and that actual are one location natively"
       return ""
-    of nskConst, nskLet:
+    of nskConst:
       return "`" & bare.strVal & "` may be constant data (a `const`, or a " &
         "`let` Nim emits as `NIM_CONST`): the callee writes through the " &
         "formal's address, which faults natively (SIGSEGV)"
@@ -14946,7 +15076,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       # RFC-0016 S8ch (PRC-30 item 2): an array formal whose address the
       # callee takes is passed as a `var` formal (`addrTakenArrayFormal`).
       if addrTakenArrayFormal(resolveRoutineImpl(calleeSym), i - 1):
-        let why = arrayFormalActualDecline(n, i)
+        let why = arrayFormalActualDecline(n, i,
+                                           resolveRoutineImpl(calleeSym))
         if why.len == 0: arrayLv = arrayFormalPath(n, i)
         if why.len > 0:
           preamble.add ctx.declineAtSite(feUnsupportedOp,
@@ -22950,6 +23081,16 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
             # char path UNREACHABLE for any slice-shaped index.
             let idxIR = parseExpr(idxNode, preamble, ctx)
             return mkStrOp(iekStrAt, "[]", @[recvIR, idxIR])
+          elif isBackIndexNode(idxNode):
+            # RFC-0016 HRV-64c: system's `s[^k]` on a string, `len - k`
+            # (`backIndexParts`), its byte read forking `IndexDefect`.
+            let parts = backIndexParts(n, idxNode,
+              mkStrOp(iekStrLen, "len", @[recvIR]), preamble, ctx)
+            if not parts.ok:
+              let dummy = zeroValueForType(classifyType(n).ty)
+              return (if dummy != nil: dummy else: mkIntLit(0))
+            return mkStrOp(iekStrAt, "[]",
+              @[recvIR, mkVar(backIndexPos(parts, preamble, ctx))])
           else:
             # RFC-0016 W-27b: an `HSlice[int, int]` value (a `let` holding a
             # slice, a prefix `..b`) is the slice of its two fields.
@@ -32788,6 +32929,139 @@ proc nimvmRuntimeBranch(n: NimNode): NimNode =
       continue
     result.add st
 
+proc backIndexCall(n: NimNode): NimNode =
+  ## RFC-0016 HRV-64c. `n` (hidden wrappers stripped) as system's `[]` or
+  ## `[]=` over a `BackwardsIndex` on a seq or a string (`s[^k]`,
+  ## `r.s[^k] = v`, the `var` `s[^k]` an `op=` writes through), or nil.
+  let c = unwrapHidden(n)
+  if c.kind notin {nnkCall, nnkCommand} or c.len notin 3 .. 4 or
+     c[0].kind != nnkSym or not isStdlibDecl(c[0]):
+    return nil
+  if not (c[0].strVal == "[]" and c.len == 3 or
+          c[0].strVal == "[]=" and c.len == 4):
+    return nil
+  var idx = c[2]
+  while idx.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and idx.len >= 1:
+    idx = idx[idx.len - 1]
+  if not isBackIndexNode(idx): return nil
+  if classifyType(unwrapHidden(c[1])).ty.kind notin {itSeq, itString}:
+    return nil
+  c
+
+proc backIndexTarget(c: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx;
+                     between: NimNode; betweenIR: var IRExpr): NimNode =
+  ## RFC-0016 HRV-64c. The element the backwards call `c` (`backIndexCall`)
+  ## names, as the plain lvalue `recv[<mark>]` the assignment arms store
+  ## through (`parseAsgn`): the receiver's length and `k` bound first
+  ## (`backIndexParts`), then `between` when not nil (`[]=`'s value, an
+  ## argument, so evaluated before the body; bound to a let, `betweenIR`),
+  ## then the position, bound to the mark's let. nil when a decline was
+  ## placed.
+  let recv = unwrapHidden(c[1])
+  # The receiver is read again by the store, and Nim passes it (its buffer
+  # and length) before the value runs: a receiver or a value that calls a
+  # routine could move it under the walk's later read.
+  if lvalueHasCall(recv) or (between != nil and lvalueHasCall(between)):
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(c, "`" & c.repr & "`: the receiver or the value calls a " &
+              "routine, which runs after Nim has taken the receiver's " &
+              "buffer -- path degraded to sxUnknown"),
+      "a store by `^k` whose receiver or value calls a routine")
+    return nil
+  let recvIR = parseExpr(recv, preamble, ctx)
+  let lenIR =
+    if classifyType(recv).ty.kind == itString:
+      mkStrOp(iekStrLen, "len", @[recvIR])
+    else: mkSeqLen(recvIR)
+  var idx = c[2]
+  while idx.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and idx.len >= 1:
+    idx = idx[idx.len - 1]
+  let parts = backIndexParts(c, idx, lenIR, preamble, ctx)
+  if not parts.ok: return nil
+  if between != nil:
+    let v = freshSynth(ctx, "bwVal")
+    preamble.add mkLet(v, classifyType(between).ty,
+                       parseExpr(between, preamble, ctx))
+    betweenIR = mkVar(v)
+  let mk = markByRef(bindSym"int")
+  if mk.isNil:
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(c, "`" & c.repr & "`: too many bound positions in one " &
+              "compilation -- path degraded to sxUnknown"),
+      "an index by `^k` past the walk's bound-position budget")
+    return nil
+  discard backIndexPos(parts, preamble, ctx, byRefName(mk))
+  nnkBracketExpr.newTree(recv, mk)
+
+proc backIndexStore(n: NimNode; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-64c. System's `s[^k] = v` (`indices.nim`'s `[]=`, a
+  ## routine): `s`, `k` and `v` are its arguments, evaluated in that order,
+  ## then the body stores at `len - int(k)`, with the element store's
+  ## `IndexDefect` check (probed natively, c and cpp, through a ref field, a
+  ## value field and a local; `IndexDefect` on an empty seq). It was the
+  ## stdlib body, declined (`feUnadmitted`).
+  var vIR: IRExpr
+  let tgt = backIndexTarget(n, preamble, ctx, n[3], vIR)
+  if tgt == nil: return mkBlock(@[])
+  parseAsgn(nnkAsgn.newTree(tgt, n[3]), vIR, preamble, ctx)
+
+proc backIndexAug(n: NimNode; preamble: var seq[IRStmt];
+                  ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-64c. `s[^k] op= y` (`+=`, `-=`, `*=`, `/=` on a number,
+  ## `&=` on a string element): the `var` `[]` call is the first argument,
+  ## so its position and its index check come before `y` (`backIndexTarget`,
+  ## then the element read, which forks `IndexDefect`), then the operation
+  ## and the store, as a plain element's `op=` (HRV-64's `hrv64Aug`).
+  ## Probed natively, c and cpp: `r.s[^1] += 2`, `r.s[^2] *= 5`,
+  ## `o.s[^1] -= 1`; `+=` past `high(int)` raises `OverflowDefect`. A
+  ## range-typed element declines by name.
+  let augOp = n[0]
+  let baseOpStr = augOp.strVal[0 .. ^2]
+  let tTy = classifyType(n[1]).ty
+  let seqRecv =
+    classifyType(unwrapHidden(backIndexCall(n[1])[1])).ty.kind == itSeq
+  let fits =
+    if not seqRecv: false
+    elif baseOpStr == "&":
+      tTy.kind == itString and classifyType(n[2]).ty.kind == itString
+    else:
+      (tTy.kind == itInt and not tTy.hasRange) or
+        tTy.kind in {itFloat32, itFloat64}
+  if not fits:
+    return ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`" & augOp.strVal & "` on `" & n[1].repr & "`: an " &
+              "element of this type, indexed by `^k`, is not modelled -- " &
+              "path degraded to sxUnknown"),
+      "`" & augOp.strVal & "` on an element indexed by `^k` of this type")
+  if lvalueHasCall(n[2]):
+    return ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, "`" & augOp.strVal & "` on `" & n[1].repr & "`: the " &
+              "operand calls a routine, which runs after Nim has taken the " &
+              "element's address -- path degraded to sxUnknown"),
+      "`" & augOp.strVal & "` by `^k` with an operand that calls a routine")
+  var unused: IRExpr
+  let tgt = backIndexTarget(backIndexCall(n[1]), preamble, ctx, nil, unused)
+  if tgt == nil: return mkBlock(@[])
+  # The element read (its `IndexDefect` fork) at the one bound position.
+  let recvTy = classifyType(tgt[0]).ty
+  let recvIR = liftIndexContainer(parseExpr(tgt[0], preamble, ctx), recvTy,
+                                  preamble, ctx)
+  let oldS = freshSynth(ctx, "idx")
+  preamble.add mkIndexStmt(oldS, recvIR, mkVar(byRefName(tgt[1])), tTy,
+                           siteLoc(n))
+  ctx.seqIndexRets.incl oldS
+  let oldV = mkVar(oldS)
+  var rhsV = parseExpr(n[2], preamble, ctx)
+  let sysV = baseOpStr != "&" and augIsSystemStore(n, tTy)
+  if sysV: rhsV = hoistAugOperand(n, rhsV, preamble, ctx)
+  let newV =
+    if baseOpStr == "&": mkStrOp(iekStrConcat, "&", @[oldV, rhsV])
+    else: augFloatRangeStore(n, tTy,
+            siteBinop(binopForInfix(baseOpStr), oldV, rhsV, n))
+  let st = parseAsgn(nnkAsgn.newTree(tgt, newEmptyNode()), newV, preamble, ctx)
+  if sysV: systemStoreScope(st) else: st
+
 proc parseStmtInner(n: NimNode,
                     preamble: var seq[IRStmt],
                     ctx: ParseCtx): IRStmt =
@@ -34087,6 +34361,9 @@ proc parseStmtInner(n: NimNode,
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
     var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`
+    # RFC-0016 HRV-64c: system's `s[^k] = v` (`backIndexStore`).
+    if n.len == 4 and backIndexCall(n) != nil:
+      return backIndexStore(n, preamble, ctx)
     # nnkCommand is the command-syntax form of a call (e.g.
     # `echo "x"` vs `echo("x")`). Same shape, same dispatch.
     if isMarkerCall(n, "symexTarget"):
@@ -34859,6 +35136,9 @@ proc parseStmtInner(n: NimNode,
        (augOp.strVal in ["+=", "-=", "*=", "&="] or
         augOp.strVal == "/=" and
           classifyType(n[1]).ty.kind in {itFloat32, itFloat64}):
+      # RFC-0016 HRV-64c: the target is system's `var` `s[^k]`.
+      if backIndexCall(n[1]) != nil:
+        return backIndexAug(n, preamble, ctx)
       # RFC-0016 CRH-11: a call in an index is evaluated once, here, and the
       # statement is lowered over the mark.
       let augT = unwrapHidden(n[1])

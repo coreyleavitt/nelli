@@ -21,6 +21,8 @@
 ## through `[]` / `[]=`), `cstring(s)` of a local or a `var` formal. `<` over
 ## pointers stays declined by design (STY-03: the order of two addresses is
 ## the allocator's).
+## Exact since HRV-64c (walker 741, `tsymex_0016_hrv64c_byvalue`): the `let`
+## array to a `lent`-result routine and `r.s[^1]` (read and `+=`).
 import std/[unittest, strutils]
 import nelli/symex
 import ./s8cu_helpers
@@ -30,8 +32,6 @@ type
     r: range[0 .. 9]
   ORng = object
     r: range[0 .. 9]
-  RS = ref object
-    s: seq[int]
   Dh = object
     a: int
 
@@ -174,18 +174,6 @@ proc destroyHook(n: int) =
   block:
     var d = Dh(a: n)
   if dcount == 1 and n == 3: symexTarget("hit")
-proc firstA(a: array[2, int]): lent int = a[0]
-proc lentArr(n: int) =
-  let a = [n, 2]
-  if firstA(a) == 4: symexTarget("hit")
-proc bwAug(n: int) =
-  if n < -100 or n > 100: return
-  var r = RS(s: @[1, n])
-  r.s[^1] += 2
-  if r.s[1] == 5: symexTarget("hit")
-proc bwRead(n: int) =
-  var r = RS(s: @[1, n])
-  if r.s[^1] == 5: symexTarget("hit")
 proc cLocal(n: int) =
   let s = "a" & '\0' & "b"
   let c = cstring(s)
@@ -261,12 +249,6 @@ suite "RFC-0016 HRV-64b: kept declined by name":
     declined(finLambda, feUnsupportedOp)
   test "a user `=destroy` that writes a global (HRV-64c)":
     declined(destroyHook, feGlobalRouteUnproved)
-  test "a `let` array to a `lent`-result routine (HRV-64c)":
-    declined(lentArr, feUnsupportedOp)
-  test "`r.s[^1] += v` (HRV-64c)":
-    declined(bwAug, feUnsupportedStmtKind)
-  test "`r.s[^1]` read (HRV-64c)":
-    declined(bwRead, feUnsupportedExprKind)
   test "`cstring(s)` of a local (HRV-64c)":
     declined(cLocal, feUnsupportedOp)
 

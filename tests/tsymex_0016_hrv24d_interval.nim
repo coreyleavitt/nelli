@@ -36,7 +36,9 @@ static:
   doAssert defined(danger), "tsymex_0016_hrv24d_interval builds with -d:danger"
 
 type RS = object
-  s: seq[int]
+  ## The declined statement is `r.a[^1] += 2`, an array element by `^k`
+  ## (HRV-64d). Until HRV-64c it was `r.s[^1] += 2`, a seq's, now exact.
+  a: array[2, int]
 
 proc setP(p: ptr int) = p[] = -1000
 proc setPIf(p: ptr int, c: bool) =
@@ -91,28 +93,28 @@ proc addrWide(s: string, a: range[0'i64..100'i64], c: bool) =
 proc declDead(s: string, a: range[0'i64..100'i64]) =
   let n = s.len
   if a > 100:                                   ## dead: `a` is at most 100
-    var r = RS(s: @[1, 2])
-    r.s[^1] += 2
+    var r = RS(a: [1, 2])
+    r.a[^1] += 2
   if a - n == 5: symexTarget("hit")
 proc declDeadTwin(s: string, a: range[0'i64..100'i64]) =
   let n = s.len
   if a > 100:
-    var r = RS(s: @[1, 2])
-    r.s[^1] += 2
+    var r = RS(a: [1, 2])
+    r.a[^1] += 2
   if a - n == 101: symexTarget("hit")
 proc declLive(s: string, a: range[0'i64..100'i64]) =
   let n = s.len
   if a > 50:
-    var r = RS(s: @[1, 2])
-    r.s[^1] += 2
+    var r = RS(a: [1, 2])
+    r.a[^1] += 2
   if a - n == 5: symexTarget("hit")
 proc declLiveTwin(s: string, a: range[0'i64..100'i64]) =
   ## The taint keeps the run from `sxUnsat`: the declined statement's path
   ## carries on tainted, so the refutation is withheld by name.
   let n = s.len
   if a > 50:
-    var r = RS(s: @[1, 2])
-    r.s[^1] += 2
+    var r = RS(a: [1, 2])
+    r.a[^1] += 2
   if a - n == 101: symexTarget("hit")
 proc castDead(s: string, a: range[0'i64..100'i64]) =
   let n = s.len

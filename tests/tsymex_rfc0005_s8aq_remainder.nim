@@ -32,11 +32,10 @@
 ##     the same per-test-file mechanism `symexQueryStats` and
 ##     `nelliVmAliasAudit` already use) -- nim-z3 needs no change, since the
 ##     FFI binding and its `Available()` runtime guard already exist there.
-##     The walker's chokepoint (`runtime.nim`'s `lowerStrArm` catch, below
-##     `degradeStrArm`'s doc comment) now also catches nim-z3's own
-##     `Z3FeatureUnavailableError`, so a Z3 that lacks the C symbol (Z3
-##     4.13.4, which this suite also runs under) still declines cleanly
-##     instead of raising past the chokepoint.
+##     On a Z3 that lacks the C symbol (Z3 4.13.4, which this suite also
+##     runs under) the arm checks `Z3_mk_seq_replace_allAvailable()` and
+##     takes the recursive definition of strutils' loop (RFC-0016 HRV-86c;
+##     it declined through nim-z3's `Z3FeatureUnavailableError` before).
 ## (4) The equality classes `seqRangeFacts` builds are a union-find over
 ##     the query's OWN stated equalities (and what `Z3_simplify` folds a
 ##     term to) -- not closed under what the query's assertions IMPLY
@@ -280,55 +279,28 @@ proc replaceGrowthAndRoundtrip(s: string) =
     symexTarget("s8aq_replace_no_occurrence_unreachable")
 
 suite "S8aq (3): str.replace_all is reachable (this suite's -d:z3WithSeqReplaceAll)":
-  # This suite's `-d:z3WithSeqReplaceAll` only turns ON the attempt to use
-  # the real `Z3_mk_seq_replace_all`; the symbol itself is still absent
-  # below Z3 4.16 (`scripts/dt-bounded.sh` vs `$S/s8o/dt413.sh`), where the
-  # new `Z3FeatureUnavailableError` catch (item 3's other half) degrades
-  # exactly like the compile-time-gated-off case: a fresh, unconstrained
-  # string stands in for the result, so a content claim the real op would
-  # forbid becomes trivially SAT instead. Both outcomes are honest (never a
-  # crash, never a false SAT/UNSAT against the REAL op) -- these tests
-  # accept either, keyed off whether `seZ3VersionMissing` actually fired.
+  # This suite's `-d:z3WithSeqReplaceAll` turns ON the real
+  # `Z3_mk_seq_replace_all` where the loaded Z3 exports it. Since RFC-0016
+  # HRV-86c the value is the recursive definition of strutils' loop on
+  # every build and the real op is a fact of it where the loaded Z3 has it
+  # (a Z3 without it, 4.13.4, was a `seZ3VersionMissing` fresh stand-in),
+  # so every verdict below is exact on both.
 
   test "end to end: every occurrence is replaced (the real op, not a free symbol)":
     let r = pinFind(replaceAllCorrect, tLabel("s8aq_replace_all_correct"))
     checkpoint show(r.errors)
-    if hasKind(r.errors, seZ3VersionMissing):
-      check r.status == sxSat  # declined: a free fresh symbol can equal "barbar" too
-    else:
-      check r.status == sxSat
-      for e in r.errors: check e.kind != seZ3VersionMissing
+    check r.status == sxSat
 
   test "end to end: the first-occurrence-only result is unreachable under the real op":
-    # On a Z3 build with the real op: GREEN because `str.replace_all`
-    # forbids it. On a Z3 build without it (even with the define on): the
-    # chokepoint's `Z3FeatureUnavailableError` catch degrades to a free
-    # fresh symbol, so the ABSTRACT query is SAT against "barfoo" -- but
-    # `dcFreshSymbol`'s `scSpurious` replay then runs the REAL
-    # `strutils.replace` on the witness concretely, finds it actually
-    # yields "barbar" (never "barfoo"), and refutes the candidate
-    # (`feReplayRefuted`): a confirmed model gap, `sxUnknown`, never a
-    # wrong `sxSat`.
     let r = pinFind(replaceFirstOnlyUnreachable, tLabel("s8aq_replace_first_only"))
     checkpoint show(r.errors)
-    if hasKind(r.errors, seZ3VersionMissing):
-      check r.status == sxUnknown
-      check hasKind(r.errors, feReplayRefuted)
-    else:
-      check r.status == sxUnsat
+    check r.status == sxUnsat
 
   test "end to end: no occurrence leaves a symbolic receiver unchanged":
-    # Degraded: same shape as above -- the real `strutils.replace` leaves
-    # a string with no ":" unchanged, so a fresh stand-in claiming
-    # inequality is replay-refuted (`sxUnknown`), never confirmed SAT.
     let r = pinFind(replaceGrowthAndRoundtrip,
                       tLabel("s8aq_replace_no_occurrence_unreachable"))
     checkpoint show(r.errors)
-    if hasKind(r.errors, seZ3VersionMissing):
-      check r.status == sxUnknown
-      check hasKind(r.errors, feReplayRefuted)
-    else:
-      check r.status == sxUnsat
+    check r.status == sxUnsat
 
 # ---- (4) a missed IMPLIED equality costs completeness, never soundness ----
 

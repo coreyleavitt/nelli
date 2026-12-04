@@ -4111,14 +4111,27 @@ pins = ["tsymex_0016_hrv86b_steps", "tsymex_0016_hrv86_knowngaps"]
 id = "HRV-86c"
 table = "5.9"
 title = "the remainder of HRV-86b: a proc value with no target (`ceClosureUnknownCallee`), `replace` on a Z3 without `str.replace_all` (`seZ3VersionMissing`), a wire-uncarriable module var on the Windows replay"
-state = "open"
-note = "open: split from HRV-86b, each kept declined by name and pinned in `tsymex_0016_hrv86_knowngaps` (and its `_reexec` twin). A proc value with no target (an input's proc field, `h.cb(n)`): the domain of its possible callees is OPEN, any proc of the signature from any module or closure, including procs the program never names (native probe: `Holder(cb: seven)` reaches the label though `noTarget` names no proc), so a havoc over the procs the program names would answer `sxUnsat` for a reachable label; the sound model is a fully unconstrained result (what the decline already is, `sxUnknown`, effects havocked), not a closed set. `replace` needs a Z3 with `Z3_mk_seq_replace_all` (4.15.5, `-d:z3WithSeqReplaceAll`): environment-bound, it lifts with the toolchain. A module var of an inheriting object or a C-imported struct has no wire encoding, so the re-executed (Windows) replay declines `replay not marshallable`: platform-bound. Also kept, not raised: the 65536-unit PCRE ceiling (a budget)."
+state = "closed"
+note = "closed on `wip/w5-h86c` (walker 696 -> 726, placeholder; landed as 702). Native first (Nim 2.2.10, c and cpp, identical): `\"foofoo\".replace(\"foo\", \"bar\")` is `\"barbar\"`, `\"aaa\".replace(\"aa\", \"b\")` is `\"ba\"`, `\"aabb\".replace(\"ab\", \"\")` is `\"ab\"` (a written `by` is not reread), an empty needle returns the receiver, `\"abca\".replace('a', 'b')` is `\"bbcb\"`. (2) `replace` FIXED: on every build without `-d:z3WithSeqReplaceAll` it is strutils' loop as a recursive definition (`runtime_strings.replaceAllRec`: leftmost occurrence, prefix, `by`, recurse on the unread suffix, fuel `len(s) + 1`; the value in `regexRecDefConds`, `replaceLemmas` facts in `regexRecFactConds`), string and `char` needle, literal or value; it was a `seZ3VersionMissing` fresh string on every such build, whatever the Z3. Under the opt-in define, a loaded Z3 without `Z3_mk_seq_replace_all` (4.13.4) takes the same definition (the arm checks `Z3_mk_seq_replace_allAvailable()`; nim-z3's `replaceAll` raised `Z3FeatureUnavailableError` there, which `lower` recorded as `seZ3VersionMissing`). `SymexZ3VersionMissingError`, the `Z3FeatureUnavailableError` arm of `lower`'s `lowerStrArm` chokepoint (no other nim-z3 call that raises it is reached) and `seZ3VersionMissing` itself (no producer left: its enum member, class row, universe cell; migration note 0.12.0) are deleted. (1) the proc value with no target and (3) the wire-uncarriable module var stay declined: HRV-86d"
 source = "HRV-86b"
 home = "W5"
-evidence = "`tests/tsymex_0016_hrv86_knowngaps.nim` (c and cpp), its `_reexec` twin (c), and `tests/tsymex_0016_hrv86b_steps.nim` (the no-target decline and the native probe of the open callee domain): each decline by `pinDecline` / `replayWitness`, kind named."
-moves = "none: environment- or platform-bound declines carried by name"
-cells = ["errorkind:ceClosureUnknownCallee", "errorkind:seZ3VersionMissing"]
-pins = ["tsymex_0016_hrv86_knowngaps", "tsymex_0016_hrv86_knowngaps_reexec", "tsymex_0016_hrv86b_steps"]
+evidence = "`tests/tsymex_0016_hrv86c_replace.nim` (c and cpp; every `sxSat` with an `sxUnsat` twin by `pinFind`; `seZ3VersionMissing` not declared), `tests/tsymex_0016_hrv86c_z3gate.nim` (`-d:z3WithSeqReplaceAll`: exact twins on Z3 5.1.0 and on the `z3-4.13.4` image); repinned exact: `tsymex_phase15_S5_strops`, `tsymex_rfc0005_s5_str`, `tsymex_rfc0005_s8aq_remainder`; `tsymex_0016_w4h1b_dead_arms` pins the carrier gone"
+moves = "`replace` (string or `char` needle, literal or value) on a build without `-d:z3WithSeqReplaceAll`, or with it on a Z3 without `Z3_mk_seq_replace_all`: `sxUnknown` (`seZ3VersionMissing`) to exact"
+cells = []
+pins = ["tsymex_0016_hrv86c_replace", "tsymex_0016_hrv86c_z3gate"]
+
+[[row]]
+id = "HRV-86d"
+table = "5.9"
+title = "the remainder of HRV-86c: a proc value with no target (`ceClosureUnknownCallee`), a wire-uncarriable module var on the Windows replay, `replace` with a symbolic `char` needle at the query limit (`beSolverUndef`), a PCRE pattern past 65536"
+state = "open"
+note = "open: split from HRV-86c, each declined by name. (1) a proc value with no target (an input's proc field): `ceClosureUnknownCallee`. A partial model (dispatch over the named procs plus an other-callee arm that declines its own path) gains only an `sxSat` through a named proc, every refutation stays `sxUnknown`, and that `sxSat` needs a witness holding a proc value: there is no proc-typed IRType (`itProc`/`itClosure` do not exist), a new witness carrier, not a model change. (3) an inheriting-object module var on the re-executed replay (`-d:nelliReplayReexec`, the Windows path): REQUIRED, not a gap. Native (Nim 2.2.10, c and cpp): `var g = Inh(x: 1); g = Der(x: 5, y: 7)` leaves `g of Der` true, so the wire, which writes the static type's fields, would run the child on a different value; a C-imported struct has no Nim layout. (4) `s.len == 2 and s.replace(c, 'x') == \"xx\" and s != \"xx\"` with `c` a symbolic `char` needle: the recursive definition answers `beSolverUndef` (`seqQueryRLimit`); its refuting twin is exact. (5) a PCRE pattern whose compiled-size bound passes 65536: `seUnsupportedRegex` (`pcreMaxLength`, a ceiling that never goes up)"
+home = "W5"
+source = "HRV-86c"
+evidence = "`tests/tsymex_0016_hrv86_knowngaps.nim` `closure_no_target` (`ceClosureUnknownCallee`) and `pcre_past_ceiling` (`seUnsupportedRegex`); `tests/tsymex_0016_hrv86_knowngaps_reexec.nim` (item 3 under `-d:nelliReplayReexec`); `tests/tsymex_0016_hrv86c_replace.nim` `replace_char_value_sat` (`beSolverUndef`); `tests/tsymex_0016_hrv86b_steps.nim`"
+moves = "a proc value with no target, a wire-uncarriable module var on the re-executed replay, a symbolic char needle at the query limit, a PCRE pattern past 65536"
+cells = ["errorkind:ceClosureUnknownCallee", "errorkind:beSolverUndef", "errorkind:seUnsupportedRegex"]
+pins = ["tsymex_0016_hrv86_knowngaps", "tsymex_0016_hrv86_knowngaps_reexec", "tsymex_0016_hrv86b_steps", "tsymex_0016_hrv86c_replace"]
 
 [[row]]
 id = "HRV-64"

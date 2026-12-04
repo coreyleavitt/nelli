@@ -101,4 +101,3 @@ suite "symex Phase 15 S6b — regex match walker integration":
     # `str.replace_re` was never built in).
     let r = pinFind(replaceRe, tLabel("hit"))
     check r.status == sxUnsat
-    for e in r.errors: check e.kind != seZ3VersionMissing

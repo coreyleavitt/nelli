@@ -23,7 +23,6 @@ const expected: seq[(SymexErrorKind, DegradeClass, SymexErrorSeverity)] = @[
     (seUnsupportedStringOp, dcNoAnswer, sevError),
     (seUnsupportedRegex, dcNoAnswer, sevError),
     (seZ3StringIncomplete, dcFreshSymbol, sevError),
-    (seZ3VersionMissing, dcFreshSymbol, sevError),
     (seUnsupportedTableValType, dcNoAnswer, sevError),
     (seUnsupportedSetCharInterop, dcNoAnswer, sevError),
     (seNestedSeqUnsupported, dcNoAnswer, sevError),

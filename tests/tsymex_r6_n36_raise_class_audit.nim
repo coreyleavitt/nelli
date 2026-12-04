@@ -347,7 +347,7 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
       checkpoint(report)
     check violations.len == 0
 
-  test "pattern (A) site inventory: 40 marked lines across the runtime family (6 runtime.nim + 20 runtime_strings.nim + 6 runtime_heap.nim + 5 runtime_exceptions/floats when pinned)":
+  test "pattern (A) site inventory: 39 marked lines across the runtime family (4 runtime.nim + 22 runtime_strings.nim + 6 runtime_heap.nim + 2 runtime_exceptions.nim + 3 runtime_floats.nim + 1 heap_model.nim + 1 lower_expr.nim)":
     ## A count drift means a site was added, removed, or silently
     ## duplicated/split since this audit was written -- re-examine by hand
     ## (bump this count deliberately, in the same commit as the review).
@@ -433,7 +433,15 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## that file; the parser already declines a literal `len` above
     ## `maxRadixLen` by name (dsl_parser.nim), so this is the defensive
     ## second line. No site was removed.
-    check total == 40
+    ## 40 -> 39 (RFC-0016 HRV-86c, walker 726). One `converted-at-chokepoint`
+    ## site is gone: `runtime_strings.nim`'s `iekStrReplaceAll`
+    ## `SymexZ3VersionMissingError` raise (a build without
+    ## `-d:z3WithSeqReplaceAll`) was deleted with its carrier type; `replace`
+    ## is strutils' loop as a recursive definition there. No site was added.
+    ## The per-file split at 39 (counted, the name above): runtime.nim 4,
+    ## runtime_strings.nim 22, runtime_heap.nim 6, runtime_exceptions.nim 2,
+    ## runtime_floats.nim 3, heap_model.nim 1, lower_expr.nim 1.
+    check total == 39
 
   test "pattern (B) site inventory: 90 marked lines across the runtime family (80 runtime.nim + 0 runtime_strings.nim + 3 runtime_heap.nim + 6 runtime_exceptions/floats/closures when pinned)":
     ## N46-followup-3: runtime.nim 78 -> 75 (rawAnyAstOf/iekField/

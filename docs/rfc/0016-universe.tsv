@@ -10,7 +10,7 @@
 # axis readonly: 33 cells
 # axis defined: 25 cells
 # build rows: 5
-# error kinds: 81
+# error kinds: 80
 # cap kinds: 9
 cell	state	detail
 build:8.37 2015-04-28|interp	modelled	-
@@ -276,7 +276,6 @@ errorkind:seUnsupportedStringOp	kind	dcNoAnswer
 errorkind:seUnsupportedTableKeyType	kind	dcNoAnswer
 errorkind:seUnsupportedTableValType	kind	dcNoAnswer
 errorkind:seZ3StringIncomplete	kind	dcFreshSymbol
-errorkind:seZ3VersionMissing	kind	dcFreshSymbol
 errorkind:ubArrayOutOfBounds	kind	dcOmitted
 errorkind:ubFloatToIntRange	kind	dcOmitted
 errorkind:ubInactiveVariantField	kind	dcOmitted

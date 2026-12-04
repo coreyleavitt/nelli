@@ -6,8 +6,10 @@
 ## call site (`degradeStrArm`, N36), so `runSymexCaught` never saw them;
 ## `SymexRefUnresolvedError` has no raiser at all. The in-band behaviour the
 ## surviving catches provide is pinned by `tsymex_rfc0005_s5_str.nim`
-## (replace-all -> seZ3VersionMissing, regex -> seUnsupportedRegex, toOct ->
-## seUnsupportedStringOp) and `tsymex_r6_n36_*`.
+## (regex -> seUnsupportedRegex, toOct -> seUnsupportedStringOp) and
+## `tsymex_r6_n36_*`. RFC-0016 HRV-86c: `SymexZ3VersionMissingError` had
+## one raiser, `replace` without `-d:z3WithSeqReplaceAll`, which is modelled
+## now; the carrier and its catch are deleted, and it stays deleted below.
 import std/[unittest, os, strutils]
 
 const srcRoot = currentSourcePath().parentDir / ".." / "src" / "nelli"
@@ -24,7 +26,6 @@ proc allNimFiles(): seq[string] =
 
 const stringCarriers = ["SymexUnsupportedStringOpError",
                         "SymexUnsupportedRegexError",
-                        "SymexZ3VersionMissingError",
                         "SymexZ3StringIncompleteError"]
 
 suite "RFC-0016 H1b HRV-99 - dead boundary arms stay removed":
@@ -43,8 +44,18 @@ suite "RFC-0016 H1b HRV-99 - dead boundary arms stay removed":
         if l.startsWith(kw):
           let head = l[kw.len .. ^1].split({'(', ':', '='})[0].strip
           if head.endsWith("*"): exported.add head
-    # The other two exports neither raise a carrier nor are callers' way in.
-    check exported == @["regexFreshName*", "lowerStrArm*", "resetStringLowering*"]
+    # The other exports are not callers' way in to a carrier.
+    # RFC-0016 HRV-86c (owning a red that RFC-0016 W-42, fbe51c58, left):
+    # `strSetAtValue*` is the term of `s[i] = c` without its bounds sink, and
+    # `runtime.nim`'s view write-back (`f(s[i], s)`, a `var char` formal held
+    # beside its string) needs that same term after the call, from SymVals
+    # it already holds, not from an IR node `lowerStrArm` could lower. Moving
+    # it out of this file would move its threadvar name counter and its
+    # `needleAsStr` bridge with it, so it stays here, exported. It is not a
+    # way in for a carrier: that caller passes the formal's char value (an
+    # integer kind), which `needleAsStr` bridges without raising.
+    check exported == @["regexFreshName*", "strSetAtValue*", "lowerStrArm*",
+                        "resetStringLowering*"]
     var callSites = 0
     for f in allNimFiles():
       if f.extractFilename == "runtime_strings.nim": continue
@@ -62,6 +73,11 @@ suite "RFC-0016 H1b HRV-99 - dead boundary arms stay removed":
       for l in rt:
         if l.strip.startsWith("except " & c): inc n
       check n == 1
+
+  test "SymexZ3VersionMissingError is gone (HRV-86c): nothing raises it":
+    for f in allNimFiles():
+      for l in codeLines(f):
+        check "SymexZ3VersionMissingError" notin l
 
   test "SymexRefUnresolvedError is gone: nothing raised or caught it":
     for f in allNimFiles():

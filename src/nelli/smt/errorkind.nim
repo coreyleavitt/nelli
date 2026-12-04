@@ -43,8 +43,9 @@ type
     ekZ3Error,
     feUnsupportedOp, feExtractionFailed,
     seUnsupportedStringOp, seUnsupportedRegex, seZ3StringIncomplete,
-    seZ3VersionMissing,   ## Phase 15 S5: op requires a newer Z3 (e.g.
-                          ## `Z3_mk_seq_replace_all`, absent < 4.15.5).
+    # `seZ3VersionMissing` stood here until RFC-0016 HRV-86c: `replace` with
+    # no `Z3_mk_seq_replace_all` is modelled (a recursive definition of
+    # strutils' loop), its only producer.
     # `seByteIterUnsupported` stood here until RFC-0016 HRV-81c: `for c in s`
     # over a string is modelled (the index loop), its only producer.
     seUnsupportedTableValType, seUnsupportedSetCharInterop,
@@ -987,11 +988,6 @@ const kindInfo*: array[SymexErrorKind, KindInfo] = [
     # to a fresh per-read symbol of the result sort, AFTER every operand has
     # been lowered (S5 moved the split receiver/separator lowering ahead of
     # the raise: a dropped operand raise fork was an under-approximation).
-    seZ3VersionMissing: (class: dcFreshSymbol, severity: sevError),
-    # S5: `strutils.replace` (all-occurrence, RFC-0005 S8c) / regex
-    # `replace` without the Z3 >= 4.15.5 gates --
-    # operands lowered (and the pattern parsed) first, then a fresh per-read
-    # `degradeStrArm` symbol. The op is total in Nim, so nothing is dropped.
     seUnsupportedTableValType: (class: dcNoAnswer, severity: sevError),
     # S4 audited: `allocateSym`'s placeholder FORCES `tabSize == 0`
     # (dcSubstituted); the param boundary aborts (dcNoAnswer). ⊤.

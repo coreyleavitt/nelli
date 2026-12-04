@@ -68,7 +68,6 @@ func errorTypeKind(t: string): string =
   of "SymexUnsupportedOpError": "feUnsupportedOp"
   of "SymexUnsupportedStringOpError": "seUnsupportedStringOp"
   of "SymexUnsupportedRegexError": "seUnsupportedRegex"
-  of "SymexZ3VersionMissingError": "seZ3VersionMissing"
   of "SymexZ3StringIncompleteError": "seZ3StringIncomplete"
   of "SymexNotInHandlerError": "eeNotInHandler"
   of "SymexOwnershipUnsupportedError": "heUnsupportedOwnership"
@@ -470,7 +469,10 @@ suite "RFC-0016 INV-1: the decline census (the tree)":
       let t = l.strip()
       if t.startsWith("Symex") and " = object of CatchableError" in t:
         types.add t.split('*')[0]
-    check types.len >= 11
+    # RFC-0016 HRV-86c: 11 -> 10, `SymexZ3VersionMissingError` deleted (its
+    # one raiser, `replace` without the native op, is modelled). Counts only
+    # go down.
+    check types.len >= 10
     for t in types:
       check t == carrier or errorTypeKind(t).len > 0
       if errorTypeKind(t).len > 0: check errorTypeKind(t) in kinds

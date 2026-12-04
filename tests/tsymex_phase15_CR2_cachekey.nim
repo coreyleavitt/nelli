@@ -1889,7 +1889,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-21d (703->704, renumbered from 730 at landing): a statement naming an exception object whole or casting its address away ends its path declined by name (a whole-object write copies the type header natively, a false `sxUnsat` before); a `var` argument its callee copies is exact. Verdicts change; key bytes change for a routine holding such a statement.
     ## RFC-0016 HRV-73e (704->705, renumbered from 733 at landing): a symbolic radix `len` in a `while` guard lowers (and raises `RangeDefect` below 1) in that guard operand's own preamble instead of declining `<name>_dynamic_len`; `nre`'s `contains` and `isSome`/`isNone` of `find`/`match` read as std/re's, a path that can reach a PCRE limit declining. Verdicts change; key bytes change for those shapes.
     ## RFC-0016 W-36k (705->706, renumbered from 731 at landing): `isSorted`/`sort`/`sorted` of a seq of `string` by `cmp` are modelled at any length; the adjacent-loop model holds no pair lemma at its skolem. Verdicts change; key bytes change for those calls.
-    check symexWalkerVersion == "706"
+    ## RFC-0016 W-40i (706->707, renumbered from 735 at landing): an object holding a closure iterator passed to a `var` formal; a `yield` under a `for` over a seq, a string or an array resumes. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "707"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

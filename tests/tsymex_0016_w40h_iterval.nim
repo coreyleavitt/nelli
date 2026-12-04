@@ -8,7 +8,7 @@
 ## that binds it reads the routine's own locals. Every definite verdict is
 ## pinned against the compiled run on c and cpp (`pinExact`), each with a
 ## reachable and an unreachable twin. What stays declined is named in row
-## W-40i and pinned at the end of this file by its kind.
+## W-40j (was W-40i) and pinned at the end of this file by its kind.
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -268,7 +268,7 @@ suite "W-40h: an iterator declared inside the routine":
   test "reads the routine's locals": discard pinExact(nLocal, cv, domain = small)
   test "reads the routine's locals, unreachable": discard pinExact(nLocalNeg, cv, domain = small)
 
-# ---- declined by name (W-40i)
+# ---- declined by name (W-40j; the var formal is exact since W-40i)
 proc rec(c: iterator(): int, d: int): int =
   if d == 0: c() else: rec(c, d - 1)
 proc recBinder(k: int, d: int): int =
@@ -305,7 +305,13 @@ proc pVarFormal(k: int) =
   var m = Mach(it: cnt3)
   if bump(m) == 1 and k == 0: symexTarget("hit")
 
-suite "W-40h: declined by name (W-40i)":
+suite "W-40h: an object passed to a var formal (exact since W-40i)":
+  test "the callee advances the caller's state":
+    ## the formal's `m` is passed by address (`nnkHiddenAddr`): the callee
+    ## holds the caller's object (`tsymex_0016_w40i_iterval` pins the twins)
+    discard pinExact(pVarFormal, cv, domain = small)
+
+suite "W-40h: declined by name (W-40j)":
   test "bound in a routine that can recurse":
     pinDecline(pRec, cv, feUnsupportedStmtKind, needle = "can recurse")
   test "reassigned on one path":
@@ -316,10 +322,6 @@ suite "W-40h: declined by name (W-40i)":
   test "declared inside a routine, passed on":
     pinDecline(pLocalPassed, cv, feUnsupportedStmtKind,
                needle = "declared inside a routine")
-  test "an object passed to a var formal":
-    ## the formal's `m` is passed by address (`nnkHiddenAddr`): no by-value copy
-    pinDecline(pVarFormal, cv, feUnsupportedStmtKind,
-               needle = "other than as a whole local, a by-value argument")
 
 suite "W-40h: the walker version":
   test "floor":

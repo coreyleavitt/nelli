@@ -163,9 +163,12 @@ proc sym20Dead(x: float) =
   if x >= 1.0 and x < 10.0 and fmt"{x:.20e}" == "1.5e+00": symexTarget("hit")
 proc sym20Exp(x: float) =
   if x >= 1.0 and x < 10.0 and fmt"{x:.20e}" == "1.00000000000000000000e+01": symexTarget("hit")
-# the same refutation by a suffix of the text: sxUnknown (W-41l), never a wrong verdict
+# the same refutation by a suffix of the text (W-41l: `endsWith` over the
+# text's parts, `catSuffixLit`), and a witness by a suffix
 proc sym20Suffix(x: float) =
   if x >= 1.0 and x < 10.0 and fmt"{x:.20e}".endsWith("e+01"): symexTarget("hit")
+proc sym20SuffixHit(x: float) =
+  if x >= 1.0 and x < 10.0 and fmt"{x:.20e}".endsWith("e+00"): symexTarget("hit")
 
 suite "W-41k float fmt: a symbolic value":
   test "a witness is found and replayed, a text no value prints is refuted":
@@ -174,8 +177,9 @@ suite "W-41k float fmt: a symbolic value":
     # [1, 10) rounds to `1.000...e+01` only from 9.99...95 up, which no
     # double below 10 reaches at 21 significant digits
     check pinFind(sym20Exp, tLabel("hit")).status == sxUnsat
-  test "a refutation by a suffix is never a wrong verdict":
-    check pinFind(sym20Suffix, tLabel("hit")).status in {sxUnsat, sxUnknown}
+  test "a refutation by a suffix decides (W-41l)":
+    check pinFind(sym20Suffix, tLabel("hit")).status == sxUnsat
+    check pinFind(sym20SuffixHit, tLabel("hit")).status == sxSat
 
 # ---- e and g below 2^-100 (item 1, the lower half), subnormals included -------
 # `m` normalised, then `m * 5^j` at 896 bits shifted down

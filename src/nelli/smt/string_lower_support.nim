@@ -828,6 +828,84 @@ proc substrLen*(lenU, i, n: Z3Int): Z3Int =
   let zero = mkInt(ctx, 0)
   ite((i < zero) or (n <= zero) or (rest <= zero), zero, ite(rest < n, rest, n))
 
+# ---- RFC-0016 W-41l: a wide unsigned rendering (`f`'s integer text) ---------
+#
+# `{x:.<p>f}` of a float from 2^53 renders the integer `m << e` (`$fint`) as
+# `str.from_int(bv2int(v))` over 1024 bits, which the 64-bit `IntRender`
+# cannot hold. Its length, its equality with a literal and a suffix of it are
+# functions of `v` alone and are restated here as bit-vector formulas, as
+# INT-57's are: the digit count is an `ite` chain over the thresholds `10^k`
+# for the digit counts the path allows (`dLo .. dHi`), a literal of canonical
+# digits is `v = c`, and a suffix of `s` digits of a longer text is
+# `v mod 10^s = c`. `v` is the value at the narrowest width the path's facts
+# allow (`bits`: `v < 2^bits` under the path, W-41k's `floatTextFacts`), and
+# every formula is computed 8 bits wider, where each threshold and literal of
+# at most `dHi` digits fits (`10^dHi <= 100 * 2^bits`).
+
+type WideRender = object
+  term: Z3String     ## the rendering (held: its address keys `wideRenders`)
+  v: Z3AnyAst        ## the unsigned value it renders, `bits` wide
+  bits: int
+  dLo, dHi: int      ## the digit counts the path allows
+
+var wideRenders {.threadvar.}: Table[uint, WideRender]
+  ## RFC-0016 W-41l. Every wide rendering lowered this run, keyed by the
+  ## term's address (the entry holds the term, as `intRenders` does).
+
+proc registerWideRender*(term: Z3String; v: Z3AnyAst; bits, dLo, dHi: int) =
+  ## RFC-0016 W-41l. `term` is the decimal text of the unsigned `bits`-bit
+  ## `v`, whose digit count is in `dLo .. dHi` on the path that built it.
+  if bits < 1 or dLo < 1 or dHi < dLo: return
+  wideRenders[cast[uint](cast[pointer](term.raw))] =
+    WideRender(term: term, v: v, bits: bits, dLo: dLo, dHi: dHi)
+
+proc wideOf(t: Z3String): Option[WideRender] =
+  let k = cast[uint](cast[pointer](t.raw))
+  if k in wideRenders and
+     cast[pointer](wideRenders[k].term.raw) == cast[pointer](t.raw):
+    return some(wideRenders[k])
+
+proc wideV(r: WideRender): Z3AnyAst =
+  ## `v` zero-extended by 8 bits (the width every formula is computed in).
+  wrap[Z3AnyAst](r.v.ctx, r.v.ctx.checkErr Z3_mk_zero_ext(r.v.ctx.raw, 8,
+                                                          r.v.raw))
+
+proc wideLen(ctx: Z3Context; r: WideRender): Z3Int =
+  ## `len` of the text: `dHi`, or the least `k` in `dLo .. dHi - 1` with
+  ## `v < 10^k`.
+  let v = wideV(r)
+  result = mkInt(ctx, r.dHi)
+  for k in countdown(r.dHi - 1, r.dLo):
+    let below = rbool(ctx, ctx.checkErr Z3_mk_bvult(ctx.raw, v.raw,
+                                  bvNumOwned(ctx, pow10Text(k), r.bits + 8).raw))
+    result = ite(below, mkInt(ctx, k), result)
+
+proc wideLitEq(ctx: Z3Context; r: WideRender; s: string): Z3Bool =
+  ## The text equals the literal `s`: `v = c` when `s` is canonical digits
+  ## (no leading zero but `0` itself) of a digit count the path allows.
+  let fl = mkBool(ctx, false)
+  if s.len == 0 or s.len < r.dLo or s.len > r.dHi: return fl
+  if s.len > 1 and s[0] == '0': return fl
+  for c in s:
+    if c notin {'0' .. '9'}: return fl
+  rbool(ctx, checkedEq(ctx, wideV(r).raw, bvNumOwned(ctx, s, r.bits + 8).raw))
+
+proc wideEndsWith(ctx: Z3Context; r: WideRender; s: string): Z3Bool =
+  ## The text ends with `s` and is longer than it: `len > |s|` and
+  ## `v mod 10^|s| = s` read as a number (a leading zero kept).
+  let fl = mkBool(ctx, false)
+  if s.len == 0: return mkBool(ctx, true)
+  if s.len >= r.dHi: return fl
+  for c in s:
+    if c notin {'0' .. '9'}: return fl
+  var digits = s
+  while digits.len > 1 and digits[0] == '0': digits = digits[1 .. ^1]
+  let w = r.bits + 8
+  let rem = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bvurem(ctx.raw, wideV(r).raw,
+                                          bvNumOwned(ctx, pow10Text(s.len), w).raw))
+  (wideLen(ctx, r) > mkInt(ctx, s.len)) and
+    rbool(ctx, checkedEq(ctx, rem.raw, bvNumOwned(ctx, digits, w).raw))
+
 proc strLenOpt(t: Z3String): Option[Z3Int] =
   ## `len(t)` without the string when `t` is a rendering (`renderLen`), a
   ## literal, or an `ite` tree over those; a concatenation with such a part
@@ -845,6 +923,8 @@ proc strLenOpt(t: Z3String): Option[Z3Int] =
                           wrap[Z3Int](ctx, args[2].raw)))
   let r = renderOf(t)
   if r.isSome: return some(renderLen(ctx, r.get))
+  let wr = wideOf(t)   # RFC-0016 W-41l: `f`'s integer text from 2^53
+  if wr.isSome: return some(wideLen(ctx, wr.get))
   let hx = hexSrcOf(t)
   if hx.isSome:
     # RFC-0016 HRV-73d: two digits a byte
@@ -1334,6 +1414,151 @@ proc catLitCmp*(a, b: Z3String; op: IRBinop): Option[Z3Bool] =
   if bail or not sawValue: return
   some(if op == bEq: eq else: not eq)
 
+proc renderEndsWith(ctx: Z3Context; r: IntRender; s: string): Z3Bool =
+  ## RFC-0016 W-41l. `r`'s rendering is longer than `s` and ends with it:
+  ## the last `|s|` bytes of a longer rendering are digits of the magnitude
+  ## (a `-` leads), so `|v| mod radix^|s|` is `s` read in the radix, a
+  ## leading zero kept, and `len > |s|`.
+  let fl = mkBool(ctx, false)
+  if s.len == 0: return mkBool(ctx, true)
+  let most = digitCount(maxMagnitude(r), r.radix)
+  # a longer rendering has at least `|s|` digits, more when unsigned
+  if s.len > most or (s.len == most and not r.signed): return fl
+  var m = 0'u64
+  var p = 1'u64
+  var pOver = false   # `radix^|s|` passes 2^64: the residue is `|v|` itself
+  for c in s:
+    var d = -1
+    if c in {'0' .. '9'}: d = ord(c) - ord('0')
+    elif r.radix == 16 and not r.upper and c in {'a' .. 'f'}: d = ord(c) - ord('a') + 10
+    elif r.radix == 16 and r.upper and c in {'A' .. 'F'}: d = ord(c) - ord('A') + 10
+    if d < 0 or d >= r.radix: return fl
+    if m > (high(uint64) - uint64(d)) div uint64(r.radix): return fl
+    m = m * uint64(r.radix) + uint64(d)
+    if pOver or p > high(uint64) div uint64(r.radix): pOver = true
+    else: p = p * uint64(r.radix)
+  let mag = magnitude(ctx, r, 64)
+  let rem = if pOver: mag
+            else: wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bvurem(ctx.raw,
+                    mag.raw, bvNumOwned(ctx, $p, 64).raw))
+  (renderLen(ctx, r) > mkInt(ctx, s.len)) and
+    rbool(ctx, checkedEq(ctx, rem.raw, bvNumOwned(ctx, $m, 64).raw))
+
+proc catSuffixLit*(a, b: Z3String): Option[Z3Bool] =
+  ## RFC-0016 W-41l. `a.endsWith(b)` for a literal `b` and an `a` that is a
+  ## concatenation (or one part) of literals, registered renderings (INT-57's
+  ## and the wide ones), `str.substr`s of a literal at a numeral start (the
+  ## zero fills of `fmt`), string constants and `ite`s over such
+  ## concatenations, as a formula over the parts' values; `none` otherwise,
+  ## and when no part is a value (the string lowering's own case).
+  ##
+  ## `catLitCmp` read left to right; a suffix is read right to left: `items
+  ## ends with L[0 ..< rem]` is, for its last part `h`, either `h` is at least
+  ## `rem` long and ends with all of it, or `h` is shorter and equals the
+  ## piece of `L` that ends at `rem`, the parts before it ending with the
+  ## rest. Exact for every value.
+  let ctx = a.ctx
+  if literalLen(b) < 0 or literalLen(a) >= 0: return
+  let lb = literalStringBytes(b)
+  if not lb.ok or lb.s.len > catLitMaxLen: return
+  let L = lb.s
+  let tr = mkBool(ctx, true)
+  let fl = mkBool(ctx, false)
+  var sawValue = false
+  var bail = false
+  var work = 0
+  var memo = initTable[string, Z3Bool]()
+  proc match(items: seq[Z3String]; rem: int): Z3Bool =
+    ## `items[0] ++ ... ++ items[^1]` ends with `L[0 ..< rem]`
+    if bail: return fl
+    if rem == 0: return tr
+    inc work
+    if work > catLitMaxWork:
+      bail = true
+      return fl
+    if items.len == 0: return fl
+    var key = $rem
+    for t in items: key.add ":" & $cast[uint](t.raw)
+    if key in memo: return memo[key]
+    let h = items[^1]
+    let init = items[0 ..< items.len - 1]
+    proc piece(s: string): Z3Bool =
+      ## the last part is the literal `s`
+      if s.len >= rem: (if s.endsWith(L[0 ..< rem]): tr else: fl)
+      elif L[rem - s.len ..< rem] == s: match(init, rem - s.len)
+      else: fl
+    if isConcatApp(ctx, h.raw):
+      let (_, parts) = unpackApp(h)
+      var next = init
+      for p in parts: next.add wrap[Z3String](ctx, p.raw)
+      result = match(next, rem)
+    elif literalLen(h) >= 0:
+      let bs = literalStringBytes(h)
+      if not bs.ok:
+        bail = true
+        return fl
+      result = piece(bs.s)
+    elif renderOf(h).isSome:
+      sawValue = true
+      let r = renderOf(h).get
+      let most = digitCount(maxMagnitude(r), r.radix) +
+                 (if r.signed: 1 else: 0)
+      result = renderEndsWith(ctx, r, L[0 ..< rem])
+      for l in 1 .. min(most, rem):
+        let eq = renderLitEq(ctx, r, L[rem - l ..< rem])
+        if eq.isNone: continue
+        result = result or (eq.get and match(init, rem - l))
+    elif wideOf(h).isSome:
+      sawValue = true
+      let r = wideOf(h).get
+      result = wideEndsWith(ctx, r, L[0 ..< rem])
+      for l in max(1, r.dLo) .. min(r.dHi, rem):
+        result = result or
+          (wideLitEq(ctx, r, L[rem - l ..< rem]) and match(init, rem - l))
+    elif isIteApp(ctx, h.raw):
+      sawValue = true
+      let (_, args) = unpackApp(h)
+      let c = asZ3Bool(args[0])
+      let th = match(init & @[wrap[Z3String](ctx, args[1].raw)], rem)
+      let el = match(init & @[wrap[Z3String](ctx, args[2].raw)], rem)
+      result = (c and th) or ((not c) and el)
+    elif isSubstrApp(ctx, h.raw):
+      # `str.substr(u, i, n)` of a literal `u` at a numeral `i >= 0`: the
+      # prefix of `u[i ..]` of `n` bytes, clamped to `[0, |u| - i]`
+      let (_, args) = unpackApp(h)
+      let u = wrap[Z3String](ctx, args[0].raw)
+      let ub = if literalLen(u) < 0: (ok: false, s: "")
+               else: literalStringBytes(u)
+      let i = smallNumeral(ctx, args[1].raw)
+      if not ub.ok or i.isNone or i.get < 0:
+        bail = true
+        return fl
+      let n = wrap[Z3Int](ctx, args[2].raw)
+      let tail = if i.get >= ub.s.len: "" else: ub.s[i.get .. ^1]
+      sawValue = true
+      result = fl
+      for l in 0 .. tail.len:
+        let cond =
+          if tail.len == 0: tr
+          elif l == 0: n <= mkInt(ctx, 0)
+          elif l < tail.len: n == mkInt(ctx, l)
+          else: n >= mkInt(ctx, l)
+        result = result or (cond and piece(tail[0 ..< l]))
+    elif isStringConst(ctx, h.raw):
+      # a whole string: at least `rem` long and ending with it, or one of
+      # the shorter pieces of `L` ending at `rem`
+      result = endsWith(h, mkString(ctx, L[0 ..< rem]))
+      for l in 0 ..< rem:
+        result = result or
+          ((h == mkString(ctx, L[rem - l ..< rem])) and match(init, rem - l))
+    else:
+      bail = true
+      return fl
+    memo[key] = result
+  let res = match(@[a], L.len)
+  if bail or not sawValue: return
+  some(res)
+
 proc resetStringSupport*() =
   ## The per-run reset of the split registry. `notInFormOverride` is a test
   ## hook and `linkedNotInForm` a probe of the linked Z3 (the same in every
@@ -1343,6 +1568,7 @@ proc resetStringSupport*() =
   indexSplitCounter = 0                  ## RFC-0005 S8ag: reset split fresh-name counter
   intRenders = initTable[uint, IntRender]()  ## RFC-0016 INT-57: the run's renderings
   hexRenders = initTable[int, HexRender]()  ## RFC-0016 HRV-73d: the run's `toHex(s)`
+  wideRenders = initTable[uint, WideRender]()  ## RFC-0016 W-41l: the run's wide renderings
 
 # RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
 # default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
@@ -1352,6 +1578,6 @@ import ../thread_state
 
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(indexSplits, indexSplitOf, indexSplitCounter,
-    notInFormOverride, linkedNotInForm, intRenders, hexRenders)
+    notInFormOverride, linkedNotInForm, intRenders, hexRenders, wideRenders)
 
 registerThreadStateRelease(releaseThreadState)

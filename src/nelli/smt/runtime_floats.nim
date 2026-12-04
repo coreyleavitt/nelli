@@ -251,6 +251,36 @@ proc fmtIntegerBits*(a: SymVal): Z3BitVec[1024] =
   ## over the path's facts (`fmtFloatTextBits`: a fixed pattern folds).
   fmtIntegerBitsW[1024](fmtFloatTextBits(a).bits)
 
+proc fmtIntegerNarrow*(a: SymVal): tuple[v: Z3AnyAst; bits, dLo, dHi: int] =
+  ## RFC-0016 W-41l. `fmtIntegerBits` (`m << e`, a finite `|x| >= 2^53`) at
+  ## the narrowest width the path's facts allow, for the wide rendering of
+  ## its text (`registerWideRender`): a field at most `hi` makes the value
+  ## below `2^(hi - 1022)` (`bits`), and at least `lo` at least
+  ## `2^(lo - 1023)`, so its digit count lies in `dLo .. dHi` (each bound
+  ## widened by one past `floor(k * log10 2) + 1`, the digits of `2^k`). The
+  ## shift is built at a power-of-two width that holds `bits` (a shift
+  ## amount below it, so none wraps on the path) and cut to `bits`.
+  let (b, lo0, hi0) = fmtFloatTextBits(a)
+  let lo = max(lo0, 1076)
+  let hi = min(max(hi0, lo), 2046)
+  let bits = hi - 1022
+  let ctx = b.ctx
+  result.bits = bits
+  result.dLo = max(1, int(floor(float(lo - 1023) * log10(2.0))))
+  result.dHi = int(floor(float(bits) * log10(2.0))) + 2
+  template at(W: static int): Z3AnyAst =
+    let x = fmtIntegerBitsW[W](b)
+    if bits < W:
+      wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_extract(ctx.raw, cuint(bits - 1),
+                                                     0, x.raw))
+    else: wrap[Z3AnyAst](ctx, x.raw)
+  result.v =
+    if bits <= 64: at(64)
+    elif bits <= 128: at(128)
+    elif bits <= 256: at(256)
+    elif bits <= 512: at(512)
+    else: at(1024)
+
 proc fmtBvDecimal*[W: static int](v: Z3BitVec[W]): Z3String =
   ## RFC-0016 W-41j. The decimal digits of an unsigned bit-vector of any
   ## width, no leading zero (`0` for zero): `str.from_int` of its `bv2int`,

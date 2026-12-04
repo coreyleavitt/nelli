@@ -159,10 +159,12 @@ suite "W-41j float fmt: over an unconstrained float":
     check pinFind(uc5, tLabel("hit")).status == sxUnsat
   test "a witness is found and replayed":
     check pinFind(uc3, tLabel("hit")).status == sxSat
-  test "a witness over the integer text is never refuted":
-    # sxUnknown today (carried to W-41k): the length of the 1024-bit
-    # rendering is the sequence solver's, not a bit-vector formula
-    check pinFind(uc4, tLabel("hit")).status in {sxSat, sxUnknown}
+  test "a witness over the integer text is found (W-41l)":
+    # the integer text is a registered wide rendering (W-41l): its length
+    # is a chain over the digit counts the path allows
+    check pinFind(uc4, tLabel("hit")).status == sxSat
+  test "a suffix of the integer text is refuted (W-41l)":
+    check pinFind(uc6, tLabel("hit")).status == sxUnsat
   test "the digit count of a binade":
     check pinFind(uc4Dead, tLabel("hit")).status == sxUnsat
 

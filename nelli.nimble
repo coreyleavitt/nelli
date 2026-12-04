@@ -2300,6 +2300,7 @@ task test, "Run the test suite":
             "tsymex_0016_w41j_floatfmt",   # RFC-0016 W-41j: fmt of a float with type f is exact at every finite magnitude, precision 0 to 32. Walker 675
             "tsymex_0016_w41k_floatfmt",   # RFC-0016 W-41k: fmt of a float with type e/g is exact at a precision 17 to 32 (a 128-bit N, two registered halves). Walker 714 (placeholder)
             "tsymex_0016_w41k_floathuge",   # RFC-0016 W-41k: fmt of a float with type e/g from 2^63 up (restoring division of m << e), split out for its solve time. Walker 714 (placeholder)
+            "tsymex_0016_w41l_floattext",   # RFC-0016 W-41l: a suffix of a float text (endsWith over the parts) and the length and suffix of f's integer text from 2^53. Walker 737 (placeholder)
             # RFC-0016 PRC-LIBM1 (PRC-41): the `math` composition routines (fmod, frexp, round places, divmod, ...).
             "tsymex_0016_prc_libm1",
             "tsymex_0016_prc41_libm",

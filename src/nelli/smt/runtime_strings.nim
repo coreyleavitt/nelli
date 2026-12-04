@@ -1047,8 +1047,13 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     # zeros the caller lays.
     doAssert operand.kind in {svFloat32, svFloat64},
       "$fint: operand is not a float: " & $operand.kind
-    return SymVal(kind: svString, strBuf: sbOwned,
-                  str: fmtBvDecimal(fmtIntegerBits(operand)))
+    # RFC-0016 W-41l: registered as a wide rendering of the same integer at
+    # the width the path allows, so its length and a suffix of it are
+    # formulas over the value (`registerWideRender`)
+    let text = fmtBvDecimal(fmtIntegerBits(operand))
+    let n = fmtIntegerNarrow(operand)
+    registerWideRender(text, n.v, n.bits, n.dLo, n.dHi)
+    return SymVal(kind: svString, strBuf: sbOwned, str: text)
   if strOp.startsWith("$fsci:") or strOp.startsWith("$fsciH:") or
      strOp.startsWith("$fsciT:"):
     # RFC-0016 W-41i. `{x:.<p>e}` of a finite nonzero float: `N` and the
@@ -1678,6 +1683,10 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     requireStr(recv, "iekStrEndsWith")
     # v65: char needle bridged via needleAsStr (strutils has a char overload).
     let suffix = needleAsStr(lowerStrOperand(env, e.strArgs[1]), "iekStrEndsWith")
+    # RFC-0016 W-41l: a literal suffix of a concatenation of renderings,
+    # literals and fills (a `fmt` text) is a formula over the parts' values
+    let byParts = catSuffixLit(recv.str, suffix)
+    if byParts.isSome: return SymVal(kind: svBool, bo: byParts.get)
     SymVal(kind: svBool, bo: endsWith(recv.str, suffix))
   of iekStrFind:
     # Phase 15 S4 (+ RFC-chapulin-hardening Q1, ADR-0025: optional 3rd `start`

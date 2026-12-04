@@ -3625,11 +3625,15 @@ const boundsCheckSynthWord* = "ixck"
   ## not an element read (`newSeqUninit`'s unwritten-element taint skips
   ## it). Its name is `"__sym_" & boundsCheckSynthWord & "_" & n`.
 
-const maxRadixLen* = 4112
+const maxRadixLen* = 16400
   ## RFC-0016 HRV-73c. The largest literal `len` of `toHex`/`toBin`/`toOct`
   ## modelled: the pad past the operand's digits (`len - full`, `full` >= 16)
   ## is a constant string of at most `maxRadixLen - 16` bytes. A longer
-  ## literal `len` declines by name (`<name>_len_above_bound`).
+  ## literal `len` declines by name (`<name>_len_above_bound`). RFC-0016
+  ## HRV-73f: 4112 -> 16400, measured in raw Z3 (5.1.0): a 16384-byte
+  ## constant pad decides a length, a byte, a pad-byte refutation and a
+  ## literal equality in 0.1 to 8 s; at 65536 bytes the refutations take
+  ## 16 to 17 s, past the budget.
 
 const maxRadixSymLen* = 272
   ## RFC-0016 HRV-73c. The largest symbolic `len` of a radix format modelled:

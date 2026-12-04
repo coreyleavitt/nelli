@@ -148,5 +148,8 @@ suite "HRV-73d: toHex of a byte string":
     # RFC-0016 HRV-73e: the `nre` calls and a guard radix len are exact
     # (`tsymex_0016_hrv73e_parity`).
     sat(d2); sat(d3); sat(d4)
-    declined(d5, seUnsupportedStringOp)
+    # RFC-0016 HRV-73f: a literal len up to `maxRadixLen` (16400) is exact
+    # (`tsymex_0016_hrv73f_parity`); a symbolic one above `maxRadixSymLen`
+    # still declines on its path.
+    sat(d5)
     declined(d6, feUnsupportedOp)

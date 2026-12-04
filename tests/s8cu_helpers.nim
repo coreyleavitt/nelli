@@ -506,7 +506,12 @@ template nativeRun*(call: untyped): NativeRun =
       nr.raised = ""
     nr
 
-func nameMatches(raised, typeId: string): bool =
+func nameMatches(raised0, typeId: string): bool =
+  # Nim names the object of a `ref object of E` exception (nre's
+  # `RegexInternalError`) `T:ObjectType`: the type is `T` (RFC-0016 HRV-73f)
+  let raised = (if raised0.endsWith(":ObjectType"):
+                  raised0[0 ..< raised0.len - ":ObjectType".len]
+                else: raised0)
   raised.len > 0 and (typeId.len == 0 or typeId == raised or
                       typeId.endsWith("." & raised) or typeId.endsWith(raised))
 

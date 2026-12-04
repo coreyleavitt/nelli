@@ -13,8 +13,9 @@
 ## pattern `re` compiles with no flags and studies as std/re does, so a
 ## match or a miss is std/re's `contains` / `match`; where PCRE stops at one
 ## of its own limits nre raises `RegexInternalError` (std/re returns the
-## code), so such a path declines. Declined by name: a `start`/`endpos`
-## argument, a leading `(*NAME)` nre moves into a compile flag.
+## code), so such a path declines. RFC-0016 HRV-73f: a `start`/`endpos`
+## argument and a leading `(*NAME)` nre moves into a compile flag are read
+## too (`tsymex_0016_hrv73f_parity`); `nd1` and `nd2` are exact.
 ##
 ## Each definite verdict is `pinFind` (native replay on c and cpp) with a
 ## reachable twin and a refuting twin.
@@ -142,8 +143,8 @@ suite "HRV-73e":
     sat(n1); unsat(n1d); sat(n2); unsat(n2d); sat(n3); unsat(n3d)
     sat(n4); unsat(n4d); unsat(n5d)
   test "nre declines by name":
-    declined(nd1, seUnsupportedStringOp)
-    declined(nd2, seUnsupportedStringOp)
+    # RFC-0016 HRV-73f: a `start` and a leading `(*ANCHORED)` are exact.
+    sat(nd1); sat(nd2)
     declined(nd3, seUnsupportedRegex)
   test "a guard len above the pad bound declines on its path":
     declined(g6, feUnsupportedOp)

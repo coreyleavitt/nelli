@@ -23,11 +23,19 @@
 ## `addrCapture`). Every `sxSat` and `sxUnsat` is judged natively by
 ## `pinFind`; each declining twin's hit path does not take the wide store.
 ##
+## A routine value that is not called directly (`let f = k; f()`, a lambda
+## alias, a nested routine or lambda handed to `callIt` / `applyI`, `@[k]`
+## then `fs[0]()`, `xs.apply(k)`, a proc in a global, nested routines calling
+## each other, a lambda calling a nested routine) never promotes `n`: the
+## `v*` shapes (store `high(int)`, the hit needs `not b`) are `sxSat` and
+## promote nothing; the `n*` twins (store -1000) are untrusted and promote
+## nothing. Pinned in the last suite so no change starts promoting.
+##
 ## Kept declined by name, one pin per escape kind (no name follows the
 ## pointer, so no store through it can be listed): stored in a global
 ## (`escGlobal`), in a heap cell (`escHeap`), handed to an opaque routine
 ## (`escOpaque`; its body is out of the walk by its pragma).
-import std/[unittest, strutils]
+import std/[unittest, strutils, sequtils, parseutils]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
@@ -146,6 +154,177 @@ proc escOpaque(s: string, a: range[0'i64..100'i64], b: bool) =
   if b: opq(addr n)
   if a + n == 9 and not b: symexTarget("hit")
 
+# ---- (4) a routine value that is not called directly ---------------------
+
+proc callIt(g: proc ()) = g()
+proc applyI(g: proc (x: var int)) =
+  var z = 0
+  g(z)
+
+var gf: proc ()
+
+###: the routine value stores high(int) through c when b; the hit path
+## is not b, so a sat witness exists; any promotion is too narrow.
+proc vAlias(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = high(int)
+  let f = k
+  if b: f()
+  if a + n == 9 and not b: symexTarget("hit")
+proc vLamAlias(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = high(int)
+  let f = k
+  if b: f()
+  if a + n == 9 and not b: symexTarget("hit")
+proc vHigher(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = high(int)
+  if b: callIt(k)
+  if a + n == 9 and not b: symexTarget("hit")
+proc vHigherLam(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  if b: callIt(proc () = c[] = high(int))
+  if a + n == 9 and not b: symexTarget("hit")
+proc vSeq(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = high(int)
+  let fs = @[k]
+  if b: fs[0]()
+  if a + n == 9 and not b: symexTarget("hit")
+proc vApply(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k(x: var int) = c[] = high(int)
+  var xs = @[1]
+  if b: xs.apply(k)
+  if a + n == 9 and not b: symexTarget("hit")
+proc vApplyI(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k(x: var int) = c[] = high(int)
+  if b: applyI(k)
+  if a + n == 9 and not b: symexTarget("hit")
+proc vGlobal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = high(int)
+  gf = k
+  if b: gf()
+  if a + n == 9 and not b: symexTarget("hit")
+proc vTrans(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k2() = c[] = high(int)
+  proc k1() = k2()
+  if b: k1()
+  if a + n == 9 and not b: symexTarget("hit")
+proc vTransVal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k2() = c[] = high(int)
+  proc k1() = callIt(k2)
+  if b: k1()
+  if a + n == 9 and not b: symexTarget("hit")
+proc vLamCallsNested(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k2() = c[] = high(int)
+  let k = proc () = k2()
+  if b: k()
+  if a + n == 9 and not b: symexTarget("hit")
+proc vLamVal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = high(int)
+  if b: callIt(k)
+  if a + n == 9 and not b: symexTarget("hit")
+
+proc nAlias(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = -1000
+  let f = k
+  if b: f()
+  if a - n == 1005 and b: symexTarget("hit")
+proc nLamAlias(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = -1000
+  let f = k
+  if b: f()
+  if a - n == 1005 and b: symexTarget("hit")
+proc nHigher(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = -1000
+  if b: callIt(k)
+  if a - n == 1005 and b: symexTarget("hit")
+proc nHigherLam(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  if b: callIt(proc () = c[] = -1000)
+  if a - n == 1005 and b: symexTarget("hit")
+proc nSeq(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = -1000
+  let fs = @[k]
+  if b: fs[0]()
+  if a - n == 1005 and b: symexTarget("hit")
+proc nApply(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k(x: var int) = c[] = -1000
+  var xs = @[1]
+  if b: xs.apply(k)
+  if a - n == 1005 and b: symexTarget("hit")
+proc nApplyI(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k(x: var int) = c[] = -1000
+  if b: applyI(k)
+  if a - n == 1005 and b: symexTarget("hit")
+proc nGlobal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = -1000
+  gf = k
+  if b: gf()
+  if a - n == 1005 and b: symexTarget("hit")
+proc nTrans(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k2() = c[] = -1000
+  proc k1() = k2()
+  if b: k1()
+  if a - n == 1005 and b: symexTarget("hit")
+proc nTransVal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k2() = c[] = -1000
+  proc k1() = callIt(k2)
+  if b: k1()
+  if a - n == 1005 and b: symexTarget("hit")
+proc nLamCallsNested(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k2() = c[] = -1000
+  let k = proc () = k2()
+  if b: k()
+  if a - n == 1005 and b: symexTarget("hit")
+proc nLamVal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = -1000
+  if b: callIt(k)
+  if a - n == 1005 and b: symexTarget("hit")
+
 # ---- native: what each shape writes ------------------------------------------
 
 proc natLambda(s: string): int =
@@ -179,6 +358,56 @@ proc natHeap(s: string): int =
   x.p[] = high(int)
   n
 
+template natShape(name, body: untyped) =
+  proc name(s: string): int =
+    var n {.inject.} = s.len
+    let c {.inject.} = addr n
+    body
+    n
+natShape(natAlias):
+  proc k() = c[] = high(int)
+  let f = k
+  f()
+natShape(natLamAlias):
+  let k = proc () = c[] = high(int)
+  let f = k
+  f()
+natShape(natHigher):
+  proc k() = c[] = high(int)
+  callIt(k)
+natShape(natHigherLam):
+  callIt(proc () = c[] = high(int))
+natShape(natSeq):
+  proc k() = c[] = high(int)
+  let fs = @[k]
+  fs[0]()
+natShape(natApply):
+  proc k(x: var int) = c[] = high(int)
+  var xs = @[1]
+  xs.apply(k)
+natShape(natApplyI):
+  proc k(x: var int) = c[] = high(int)
+  applyI(k)
+natShape(natGlobalFn):
+  proc k() = c[] = high(int)
+  gf = k
+  gf()
+natShape(natTrans):
+  proc k2() = c[] = high(int)
+  proc k1() = k2()
+  k1()
+natShape(natTransVal):
+  proc k2() = c[] = high(int)
+  proc k1() = callIt(k2)
+  k1()
+natShape(natLamCallsNested):
+  proc k2() = c[] = high(int)
+  let k = proc () = k2()
+  k()
+natShape(natLamVal):
+  let k = proc () = c[] = high(int)
+  callIt(k)
+
 template sat(fn: untyped): untyped =
   let r = pinFind(fn, tLabel("hit"))
   check r.status == sxSat
@@ -195,6 +424,18 @@ template promotes(fn: untyped; n: int) =
   checkpoint astToStr(fn)
   for e in r.abstractions: checkpoint e.name & ": " & e.derivation
   check r.abstractions.len == n
+
+template vShape(fn: untyped) =
+  promotes(fn, 0)
+
+template nShape(fn: untyped) =
+  let r = pinFind(fn, tLabel("hit"))
+  checkpoint astToStr(fn)
+  check not r.trusted
+  for e in r.abstractions:
+    var id: string
+    discard parseIdent(e.name, id)
+    check id != "n" and not id.startsWith("n_")
 
 suite "HRV-24f: the pointer is captured or rebound":
   test "version floor":
@@ -236,3 +477,39 @@ suite "HRV-24f: kept declined by name: no name follows the pointer":
 
   test "an opaque routine (escape kind: opaque callee)":
     promotes(escOpaque, 0)
+
+suite "HRV-24f: a pointer captured by a routine value":
+  test "natively each shape stores high(int) through the pointer":
+    for r in [natAlias("abc"), natLamAlias("abc"), natHigher("abc"),
+              natHigherLam("abc"), natSeq("abc"), natApply("abc"),
+              natApplyI("abc"), natGlobalFn("abc"), natTrans("abc"),
+              natTransVal("abc"), natLamCallsNested("abc"), natLamVal("abc")]:
+      check r == high(int)
+
+  test "store high(int): sxSat, trusted, nothing promoted":
+    vShape(vAlias)
+    vShape(vLamAlias)
+    vShape(vHigher)
+    vShape(vHigherLam)
+    vShape(vSeq)
+    vShape(vApply)
+    vShape(vApplyI)
+    vShape(vGlobal)
+    vShape(vTrans)
+    vShape(vTransVal)
+    vShape(vLamCallsNested)
+    vShape(vLamVal)
+
+  test "store -1000: not trusted, n not promoted":
+    nShape(nAlias)
+    nShape(nLamAlias)
+    nShape(nHigher)
+    nShape(nHigherLam)
+    nShape(nSeq)
+    nShape(nApply)
+    nShape(nApplyI)
+    nShape(nGlobal)
+    nShape(nTrans)
+    nShape(nTransVal)
+    nShape(nLamCallsNested)
+    nShape(nLamVal)

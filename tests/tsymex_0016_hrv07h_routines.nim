@@ -223,7 +223,9 @@ proc k1(i: int) =
     fs[1] = f1
     t = t + f(i)
   if t == 10: symexTarget("hit")
-proc k1d(i: int) =
+proc k1d(i: range[-1000..1000]) =
+  ## the twin: `2 * i + 2` (the stale f0, f0 reading) is never the sum once
+  ## the slot holds f1; `i` bounded so no `i + 1` overflow raises first
   var fs = @[f0, f0]
   var t = 0
   for f in fs:

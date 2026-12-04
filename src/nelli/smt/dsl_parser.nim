@@ -30334,6 +30334,17 @@ proc noteDeadLocal(ctx: ParseCtx; def: NimNode; rest: NimNode) =
       ctx.deadLocalsBound.add def[0]
   if not named: ctx.deadLocals.add def[0]
 
+proc parseForAtSite(c, prefix: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-19i. `parseStmt` of the `for` statement `c` with `prefix`, the
+  ## statements before it in its list (a StmtList), as the site `tableWalkSim`
+  ## reads; the previous site is restored after. Kept out of `parseDeferList`
+  ## so that routine never writes `ctx` beside its `seq[NimNode]` formal
+  ## (the S8ab parameter audit).
+  var savedSite = ctx.tabSimSite   # a copy: restored below, so never a VM alias (S8ab)
+  ctx.tabSimSite = (c, prefix)
+  result = parseStmt(c, ctx)
+  ctx.tabSimSite = savedSite
+
 proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8l. Parse the statements `items[start ..^ 1]` of one statement
   ## list, lowering `defer:` the way Nim does: a `defer: D` guards the REST of
@@ -30478,10 +30489,10 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
         if rest.len > 0: stmts.add parseDeferList(rest, 0, ctx)
         break
     # RFC-0016 W-19i: a Table `for` reads the statements before it.
-    var savedSite = ctx.tabSimSite   # a copy: restored below, so never a VM alias (S8ab)
-    if c.kind == nnkForStmt: ctx.tabSimSite = (c, newStmtList(items[0 ..< k]))
-    stmts.add parseStmt(c, ctx)
-    ctx.tabSimSite = savedSite
+    if c.kind == nnkForStmt:
+      stmts.add parseForAtSite(c, newStmtList(items[0 ..< k]), ctx)
+    else:
+      stmts.add parseStmt(c, ctx)
   if stmts.len == 1: stmts[0] else: mkBlock(stmts)
 
 proc isKnownMutatingReceiverCall(calleeName: string, recv: NimNode,

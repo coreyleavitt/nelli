@@ -132,4 +132,4 @@ suite "HRV-73: regex find / contains / match":
     # as std/re's; a `RegexMatch` value (`get.matchBounds`) is still walked
     # as a routine and declines.
     sat(n1); unsat(n1d); sat(n2); sat(n3)
-    check pinFind(n4, tLabel("hit")).status == sxUnknown
+    declined(n4, feUnsupportedOp)

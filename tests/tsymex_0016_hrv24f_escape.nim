@@ -35,6 +35,13 @@
 ## pointer, so no store through it can be listed): stored in a global
 ## (`escGlobal`), in a heap cell (`escHeap`), handed to an opaque routine
 ## (`escOpaque`; its body is out of the walk by its pragma).
+##
+## RFC-0016 HRV-24g (walker 728, no verdict change): each of the three has a
+## narrow twin (`escGlobalN`, `escHeapN`, `escOpaqueN`) whose store through the
+## escape is -1000, natively reachable at a = 5. A promotion of `n` to its
+## pre-store interval would be a false sxUnsat; each is pinned never sxUnsat
+## with no abstraction naming `n`. Why the three stay declined is recorded in
+## the HRV-24g row of `docs/rfc-data/0016-worklist.toml`.
 import std/[unittest, strutils, sequtils, parseutils]
 import nelli
 import nelli/symex
@@ -56,6 +63,7 @@ proc rebindSet(p: var ptr int) =
   p[] = -7
   p = gp
 proc opq(p: ptr int) {.symexOpaque.} = p[] = high(int)
+proc opqN(p: ptr int) {.symexOpaque.} = p[] = -1000
 
 # ---- (1) a closure or a nested routine captures the pointer ------------------
 
@@ -153,6 +161,25 @@ proc escOpaque(s: string, a: range[0'i64..100'i64], b: bool) =
   var n = s.len
   if b: opq(addr n)
   if a + n == 9 and not b: symexTarget("hit")
+
+# HRV-24g. The narrow twins: the store through the escape is -1000, so the hit
+# (`a - n == 1005 and b`) is natively reachable at a = 5. Promoting `n` to its
+# pre-store interval (`s.len`, never negative) would refute it: a false
+# sxUnsat. Each stays declined: never sxUnsat, nothing names `n`.
+proc escGlobalN(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepP(addr n)
+  if b: gp[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc escHeapN(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  if b: x.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc escOpaqueN(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  if b: opqN(addr n)
+  if a - n == 1005 and b: symexTarget("hit")
 
 # ---- (4) a routine value that is not called directly ---------------------
 
@@ -357,6 +384,20 @@ proc natHeap(s: string): int =
   let x = Box(p: addr n)
   x.p[] = high(int)
   n
+proc natGlobalN(s: string): int =
+  var n = s.len
+  keepP(addr n)
+  gp[] = -1000
+  n
+proc natHeapN(s: string): int =
+  var n = s.len
+  let x = Box(p: addr n)
+  x.p[] = -1000
+  n
+proc natOpaqueN(s: string): int =
+  var n = s.len
+  opqN(addr n)
+  n
 
 template natShape(name, body: untyped) =
   proc name(s: string): int =
@@ -481,6 +522,25 @@ suite "HRV-24f: kept declined by name: no name follows the pointer":
 
   test "an opaque routine (escape kind: opaque callee)":
     promotes(escOpaque, 0)
+
+suite "HRV-24g: the escapes stay declined: a narrow store is never refuted":
+  test "version floor":
+    check parseInt(symexWalkerVersion) >= 728
+
+  test "natively each narrow store reaches n (the hit at a = 5)":
+    check natGlobalN("") == -1000
+    check natHeapN("") == -1000
+    check natOpaqueN("") == -1000
+    check 5'i64 - natGlobalN("") == 1005
+
+  test "a global: never sxUnsat, n never promoted":
+    nShape(escGlobalN)
+
+  test "a heap cell: never sxUnsat, n never promoted":
+    nShape(escHeapN)
+
+  test "an opaque routine: never sxUnsat, n never promoted":
+    nShape(escOpaqueN)
 
 suite "HRV-24f: a pointer captured by a routine value":
   test "natively each shape stores high(int) through the pointer":

@@ -1699,7 +1699,7 @@ type
                                    ## arithmetic and the check scope its push
                                    ## opened: read when `withCheckDeclines`
                                    ## groups the region's statements.
-    tabSimSite*: tuple[forNode: NimNode, prefix: seq[NimNode]]
+    tabSimSite*: tuple[forNode: NimNode, prefix: NimNode]  # prefix: a StmtList (no seq[NimNode] field, S8ab)
                                    ## RFC-0016 W-19i. The `for` statement
                                    ## being parsed and the statements before
                                    ## it in its list (`parseDeferList`), read
@@ -30479,7 +30479,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
         break
     # RFC-0016 W-19i: a Table `for` reads the statements before it.
     var savedSite = ctx.tabSimSite   # a copy: restored below, so never a VM alias (S8ab)
-    if c.kind == nnkForStmt: ctx.tabSimSite = (c, items[0 ..< k])
+    if c.kind == nnkForStmt: ctx.tabSimSite = (c, newStmtList(items[0 ..< k]))
     stmts.add parseStmt(c, ctx)
     ctx.tabSimSite = savedSite
   if stmts.len == 1: stmts[0] else: mkBlock(stmts)
@@ -32254,14 +32254,14 @@ proc simTableStart(def, tab: NimNode; ordered: bool;
   t = initSlotTable(ordered, int(tableSlotsFor(n)))
   true
 
-proc simHistory(prefix: seq[NimNode]; tab: NimNode; ordered: bool;
+proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
                 t: var SlotTable): bool =
   ## RFC-0016 W-19i. The table `tab` as the statements before the loop leave
   ## it: its definition in the same list, then only statements that do not
   ## name it, `simTabOp`s on literal keys, and `for x in [literals]` loops
   ## whose body is `simBody` with `x` as the key (no exit, no `continue`).
   var start = -1
-  for i in countdown(prefix.high, 0):
+  for i in countdown((prefix.len - 1), 0):
     if prefix[i].kind == nnkVarSection and prefix[i].len >= 1 and
        prefix[i][0].kind == nnkIdentDefs and prefix[i][0].len >= 1 and
        simIsSym(prefix[i][0][0], tab):
@@ -32269,7 +32269,7 @@ proc simHistory(prefix: seq[NimNode]; tab: NimNode; ordered: bool;
       break
   if start < 0 or not simTableStart(prefix[start], tab, ordered, t):
     return false
-  for i in start + 1 .. prefix.high:
+  for i in start + 1 .. (prefix.len - 1):
     let s = prefix[i]
     if not mentionsSym(s, tab): continue
     let op = simTabOp(s, tab, nil)
@@ -33806,7 +33806,7 @@ proc substLentVar(n, f, elem: NimNode): NimNode =
   for c in n: result.add substLentVar(c, f, elem)
 
 proc dqPastBody(ctx: ParseCtx; k: int; n, iterExpr, c, xSym, bodyNode: NimNode;
-                iv, yieldLen: string; elemTy: IRType): IRStmt =
+                iv, yieldLen: IRExpr; elemTy: IRType): IRStmt =
   ## RFC-0016 W-19i (2). An `mitems` iteration at a position `iv` at or past
   ## a tracked deque's length at the yield: an IndexDefect with no storage;
   ## below the capacity the loop variable is the unheld slot at offset `iv -
@@ -33820,7 +33820,7 @@ proc dqPastBody(ctx: ParseCtx; k: int; n, iterExpr, c, xSym, bodyNode: NimNode;
   var st: seq[IRStmt]
   st.add mkIf(@[mkBranch(mkBinop(bEq, mkVar(g.cap), mkIntLit(0)),
                          mkRaise("IndexDefect", nil))])
-  st.add mkIf(@[mkBranch(mkBinop(bGe, mkVar(iv), mkVar(g.cap)),
+  st.add mkIf(@[mkBranch(mkBinop(bGe, iv, mkVar(g.cap)),
     ctx.declineAtSite(feUnsupportedOp,
       siteMsg(n, "`" & iterExpr[0].strVal & "` over `" & c.repr & "`, " &
               "whose `assert` is compiled out, went on past the deque's " &
@@ -33828,7 +33828,7 @@ proc dqPastBody(ctx: ParseCtx; k: int; n, iterExpr, c, xSym, bodyNode: NimNode;
               "the variable may be a slot the deque holds, which is not " &
               "modelled -- path degraded to sxUnknown"),
       iterExpr[0].strVal & " over a Deque past its last element"))])
-  st.add mkLet(off, tInt(), mkBinop(bSub, mkVar(iv), mkVar(yieldLen)))
+  st.add mkLet(off, tInt(), mkBinop(bSub, iv, yieldLen))
   st.add mkWhile(mkBinop(bLe, mkSeqLen(mkVar(g.unheld)), mkVar(off)),
     mkAssign(g.unheld, mkSeqAdd(mkVar(g.unheld), zeroValueForType(elemTy))))
   st.add mkIndexStmt(tmp, mkVar(g.unheld), mkVar(off), elemTy, siteLoc(n))
@@ -33975,8 +33975,8 @@ proc parseMutIter(n, iterExpr, bodyNode: NimNode; ctx: ParseCtx;
                               cls.seqElemTy, siteLoc(n))
       inStmts.add mkLet(k, kTy, mkVar(iv))
       inStmts.add body
-      let past = ctx.dqPastBody(dqk, n, iterExpr, c, xSym, bodyNode, iv,
-                                yieldLen, cls.seqElemTy)
+      let past = ctx.dqPastBody(dqk, n, iterExpr, c, xSym, bodyNode, mkVar(iv),
+                                mkVar(yieldLen), cls.seqElemTy)
       loopStmts.add mkIf(@[mkBranch(mkBinop(bLt, mkVar(iv), mkVar(yieldLen)),
                                     mkBlock(inStmts))], past)
     elif cls.seqDeque:

@@ -15918,7 +15918,7 @@ proc dqCleanAtTail(ctx: ParseCtx; k: int; elemTy: IRType): IRStmt =
   ## RFC-0016 W-19i (2). A clean slot becomes offset 0 (`popLast` moves the
   ## tail back over the slot it resets): the tracked unheld slots shift up
   ## by one. Nothing to do while none is tracked (absent entries are clean).
-  let u = ctx.dqGhosts[k].unheld
+  var u = ctx.dqGhosts[k].unheld   # a copy: a VM `let` of an element aliases it (S8ab)
   let tv = freshSynth(ctx, "dqcv")
   let ti = freshSynth(ctx, "dqci")
   mkIf(@[mkBranch(mkBinop(bGt, mkSeqLen(mkVar(u)), mkIntLit(0)), mkBlock(@[
@@ -15933,8 +15933,8 @@ proc dqGhostAdd(ctx: ParseCtx; k: int; recv: string; ty: IRType;
   ## (`expandIfNeeded`): no storage becomes 4 slots, then a full deque
   ## doubles into a fresh seq (every unheld slot clean). Then `addLast`
   ## takes the slot at offset 0 and `addFirst` the last unheld one.
-  let g = ctx.dqGhosts[k]
-  let u = g.unheld
+  var g = ctx.dqGhosts[k]   # a copy: a VM `let` of an element aliases it (S8ab)
+  var u = g.unheld   # a copy (S8ab)
   result.add mkIf(@[mkBranch(mkBinop(bEq, mkVar(g.cap), mkIntLit(0)),
                              mkAssign(g.cap, mkIntLit(4)))])
   result.add mkIf(@[mkBranch(
@@ -15987,7 +15987,7 @@ proc dqPastRead(ctx: ParseCtx; k: int; recv: string; c: IRExpr;
   ## an IndexDefect with no storage; below the capacity the unheld slot at
   ## offset `c - len` from the tail; past it (only after `d = e` shrank the
   ## capacity) the position `c mod cap`, held or not. The name bound to it.
-  let g = ctx.dqGhosts[k]
+  var g = ctx.dqGhosts[k]   # a copy: a VM `let` of an element aliases it (S8ab)
   result = freshSynth(ctx, "dqPast")
   let w = freshSynth(ctx, "dqW")
   let held = freshSynth(ctx, "dqHeld")
@@ -16110,7 +16110,7 @@ proc dqPastWrite(ctx: ParseCtx; k: int; rhs: IRExpr): IRStmt =
   ## iteration past a tracked deque's last element (`dqPastBody`): the local,
   ## then the unheld slot it is, at its offset from the tail (no tail move
   ## precedes it, `dqUseBeforeMove`).
-  let p = ctx.dqPastX[k]
+  var p = ctx.dqPastX[k]   # a copy: a VM `let` of an element aliases it (S8ab)
   let name = strVal(p.x)
   mkBlock(@[mkAssign(name, rhs),
             mkIndexAssignStmt(p.unheld, mkVar(p.off), mkVar(name))])
@@ -30478,7 +30478,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
         if rest.len > 0: stmts.add parseDeferList(rest, 0, ctx)
         break
     # RFC-0016 W-19i: a Table `for` reads the statements before it.
-    let savedSite = ctx.tabSimSite
+    var savedSite = ctx.tabSimSite   # a copy: restored below, so never a VM alias (S8ab)
     if c.kind == nnkForStmt: ctx.tabSimSite = (c, items[0 ..< k])
     stmts.add parseStmt(c, ctx)
     ctx.tabSimSite = savedSite
@@ -33814,7 +33814,7 @@ proc dqPastBody(ctx: ParseCtx; k: int; n, iterExpr, c, xSym, bodyNode: NimNode;
   ## v` writes through (`dqPastWrite`; no tail move precedes a use,
   ## `dqUseBeforeMove`). Past the capacity (a `d = e` shrank it) the slot
   ## may be a held one: declined by name.
-  let g = ctx.dqGhosts[k]
+  var g = ctx.dqGhosts[k]   # a copy: a VM `let` of an element aliases it (S8ab)
   let off = freshSynth(ctx, "dqOff")
   let tmp = freshSynth(ctx, "dqSlot")
   var st: seq[IRStmt]

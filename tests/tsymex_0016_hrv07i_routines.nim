@@ -118,6 +118,165 @@ proc e3d(i: int) =
   if i == 1: p = f1
   if `==`(p, f1) and i != 1: symexTarget("hit")
 
+
+# 3. a call through the loop variable after a store in the same step
+proc v1(i: int) =
+  ## hrv07h `k1`: the store to the next slot, then the call
+  if i < 0 or i > 100: return
+  var fs = @[f0, f0]
+  var t = 0
+  for f in fs:
+    fs[1] = f1
+    t = t + f(i)
+  if t == 10: symexTarget("hit")
+proc v1d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f0]
+  var t = 0
+  for f in fs:
+    fs[1] = f1
+    t = t + f(i)
+  if t != 3 * i + 1: symexTarget("hit")
+proc v2(i: int) =
+  ## the store to the current slot: `f` reads what was stored
+  if i < 0 or i > 100: return
+  var fs = @[f0, f0]
+  var t = 0
+  var j = 0
+  for f in fs:
+    fs[j] = f2
+    t = t + f(i)
+    inc j
+  if t == -4: symexTarget("hit")
+proc v2d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f0]
+  var t = 0
+  var j = 0
+  for f in fs:
+    fs[j] = f2
+    t = t + f(i)
+    inc j
+  if t != 2 * i - 10: symexTarget("hit")
+proc v3(i: int) =
+  ## a call before and after the store, in one step
+  if i < 0 or i > 100: return
+  var fs = @[f0, f0]
+  var t = 0
+  for f in fs:
+    t = t + f(i)
+    fs[0] = f1
+    t = t * 10 + f(i)
+  if t == 504: symexTarget("hit")
+proc v3d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f0]
+  var t = 0
+  for f in fs:
+    t = t + f(i)
+    fs[0] = f1
+    t = t * 10 + f(i)
+  if t != 131 * i + 111: symexTarget("hit")
+proc v4(i: int) =
+  ## a resize before the call: the view may read freed storage
+  var fs = @[f0, f0]
+  var t = 0
+  for f in fs:
+    fs.add f1
+    t = t + f(i)
+  if t == 10: symexTarget("hit")
+
+
+# 2. passed on to a routine
+proc pick(fs: seq[Fn]; i: int): int = fs[0](i)
+proc p1(i: int) =
+  ## hrv07h `k2`, hrv07g `h2`: by value, called through in the callee
+  var fs = @[f0, f1]
+  if pick(fs, i) == 4: symexTarget("hit")
+proc p1d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  if pick(fs, i) == 4 and i != 3: symexTarget("hit")
+proc sumAll(fs: seq[Fn]; i: int): int =
+  for f in fs: result = result + f(i)
+  result = result * 10 + fs.len
+proc p2(i: int) =
+  ## by value, iterated in the callee, after a store in the caller
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  fs[1] = f2
+  if sumAll(fs, i) == 2: symexTarget("hit")
+proc p2d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  fs[1] = f2
+  if sumAll(fs, i) != 20 * i - 38: symexTarget("hit")
+proc grow(fs: var seq[Fn]) =
+  fs[0] = f2
+  fs.add f1
+proc p3(i: int) =
+  ## by `var`: the callee stores and adds routines the caller never names
+  var fs = @[f0]
+  grow(fs)
+  if i >= 0 and i < 2 and fs[i](3) == -2 and fs.len == 2: symexTarget("hit")
+proc p3d(i: int) =
+  var fs = @[f0]
+  grow(fs)
+  if i >= 0 and i < 2 and fs[i](3) == 4: symexTarget("hit")
+proc relay(fs: seq[Fn]; i: int): int = pick(fs, i) + 1
+proc isF1(fs: seq[Fn]; i: int): bool = fs[i] == f1
+proc p4(i: int) =
+  ## passed on again by the callee, and an element compared there
+  var fs = @[f0, f1]
+  try:
+    if relay(fs, i) == 9 and isF1(fs, 1) and not isF1(fs, 0):
+      symexTarget("hit")
+  except IndexDefect:
+    discard
+proc p4d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  try:
+    if relay(fs, i) == 9 and isF1(fs, i) and i != 1: symexTarget("hit")
+  except IndexDefect:
+    discard
+proc growRaise(fs: var seq[Fn]) =
+  fs[0] = f2
+  raise newException(ValueError, "after the store")
+proc p5(i: int) =
+  ## by `var`: a store before the callee raises is the caller's
+  var fs = @[f0, f1]
+  try:
+    growRaise(fs)
+  except ValueError:
+    discard
+  if i >= 0 and i < 2 and fs[i](3) == -2 and fs.len == 2: symexTarget("hit")
+proc p5d(i: int) =
+  var fs = @[f0, f1]
+  try:
+    growRaise(fs)
+  except ValueError:
+    discard
+  if i >= 0 and i < 2 and fs[i](3) == 4: symexTarget("hit")
+proc rec(fs: seq[Fn]; n: int): int =
+  if n <= 0: fs[0](n) else: rec(fs, n - 1)
+proc r1(i: int) =
+  ## a recursive callee: declined by name
+  var fs = @[f0, f1]
+  if i >= 0 and i < 3 and rec(fs, i) == 1: symexTarget("hit")
+var gFs: seq[Fn]
+proc keep(fs: seq[Fn]) = gFs = fs
+proc r2(i: int) =
+  ## the routines escape to a global: declined by name
+  var fs = @[f0, f1]
+  keep(fs)
+  if gFs.len == 2 and i == 1: symexTarget("hit")
+proc where(fs: seq[Fn]): int = fs.find(f1)
+proc r3(i: int) =
+  ## the callee hands the seq to a routine the model does not read
+  var fs = @[f0, f1]
+  if where(fs) == 1 and i == 1: symexTarget("hit")
+
 template sat(f: untyped) =
   block:
     let r = pinFind(f, tLabel("hit"))
@@ -149,7 +308,7 @@ suite "HRV-07i: native":
 
 suite "HRV-07i: a let copy of a var seq of routines":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 759
+    check parseInt(symexWalkerVersion) >= 760
   test "called through the copy (was feUnsupportedOp)":
     sat(l1); unsat(l1d)
   test "written before the copy":
@@ -170,3 +329,62 @@ suite "HRV-07i: == written as a call":
     sat(e2); unsat(e2d)
   test "a plain proc value":
     sat(e3); unsat(e3d)
+
+suite "HRV-07i: a call through the loop variable after a store":
+  test "the measured behaviour the model follows":
+    ## `items` yields `lent T`: `f` is a view of the slot, so a call after a
+    ## store in the same step reads the stored routine (every build: c and
+    ## cpp; orc, arc, refc, -d:release, -d:danger, refc -d:danger,
+    ## --cursorInference:off)
+    var fs = @[f0, f0]
+    var t = 0
+    for f in fs:
+      fs[1] = f1
+      t = t + f(3)
+    check t == 10
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 760
+  test "the next slot stored, then called (was seNestedSeqUnsupported)":
+    sat(v1); unsat(v1d)
+  test "the current slot stored, then called":
+    sat(v2); unsat(v2d)
+  test "a call before and after the store":
+    sat(v3); unsat(v3d)
+  test "a resize before the call: declined by name":
+    pinDecline(v4, declKey, seNestedSeqUnsupported)
+
+suite "HRV-07i: passed on to a routine":
+  test "the measured behaviour the model follows":
+    ## c and cpp; orc, arc, refc, -d:release, -d:danger, refc -d:danger,
+    ## --cursorInference:off: a by-value formal reads the caller's routines,
+    ## a `var` formal's stores and adds are the caller's
+    var fs = @[f0, f1]
+    check pick(fs, 3) == 4 and sumAll(fs, 3) == 102 and relay(fs, 3) == 5
+    var gs = @[f0]
+    grow(gs)
+    check gs.len == 2 and gs[0](3) == -2 and gs[1](3) == 6
+    check isF1(fs, 1) and not isF1(fs, 0) and where(fs) == 1
+    var hs = @[f0, f1]
+    try:
+      growRaise(hs)
+    except ValueError:
+      discard
+    check hs[0](3) == -2
+  test "by value, called through in the callee (was ceUnsupportedHof)":
+    sat(p1); unsat(p1d)
+  test "by value, iterated in the callee":
+    sat(p2); unsat(p2d)
+  test "by var, the callee stores and adds":
+    sat(p3); unsat(p3d)
+  test "passed on again, and compared in the callee":
+    sat(p4); unsat(p4d)
+  test "by var, a store before the callee raises":
+    sat(p5); unsat(p5d)
+  test "a recursive callee: declined by name":
+    pinDecline(r1, declKey, ceUnsupportedHof)
+  test "escaping to a global: declined by name":
+    ## a module-level seq of proc values has no model (the formal's pass is
+    ## not admitted: `gFs = fs` names it whole)
+    pinDecline(r2, declKey, seNestedSeqUnsupported)
+  test "handed to a routine the model does not read: declined by name":
+    pinDecline(r3, declKey, ceUnsupportedHof)

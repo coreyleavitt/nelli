@@ -1880,11 +1880,14 @@ type
                                    ## the for-body runs ("" when the iterator
                                    ## has no `finally` to guard); `guards` is
                                    ## `abandonGuards` where the `for` stands.
-    procSeqLoops*: seq[tuple[v, sq: NimNode]]
+    procSeqLoops*: seq[tuple[v, sq: NimNode; iv: string]]
                                    ## RFC-0016 HRV-07g. Per `for v in sq` over
                                    ## a `var` seq of routines being parsed,
                                    ## innermost last: `v` holds the id of the
-                                   ## element (`procSeqForIR`).
+                                   ## element (`procSeqForIR`). HRV-07i: `iv`
+                                   ## names the step's index where the body
+                                   ## stores into `sq` ("" otherwise): a call
+                                   ## through `v` reads the slot again.
     copiedIterFormals*: seq[tuple[formal, body: NimNode]]
                                    ## RFC-0016 INT-79. The by-value formals of
                                    ## the inline iterators being expanded that
@@ -14453,6 +14456,11 @@ proc substGlobalFormal(n, f, g: NimNode): NimNode =
   result = copyNimNode(n)
   for c in n: result.add substGlobalFormal(c, f, g)
 
+proc procSeqShape(sq: NimNode): seq[NimNode]   ## RFC-0016 HRV-07i fwd
+proc procSeqPassFormal(n: NimNode; k: int;
+                       sq: NimNode): tuple[formal: NimNode; isVar: bool]
+  ## RFC-0016 HRV-07i fwd
+
 proc byValueWritten(n, a, calleeSym: NimNode; k: int;
                     outer: seq[NimNode]; addrOnly = false): string =
   ## RFC-0005 S8cq. Why the call `n` is not known to leave alone the memory its
@@ -15354,9 +15362,18 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                     "feUnsupportedOp)"),
             "array argument whose formal's address the callee takes " &
             "(feUnsupportedOp)")
-      let why = byValueWritten(n, n[i], calleeSym, i - 1, outerOf(),
-                               addrOnly = ctx.viewAddrCall != nil and
-                                          n0 == ctx.viewAddrCall)
+      # RFC-0016 HRV-07i: a seq of routines passed by value to a formal the
+      # callee is specialised to (`procSeqPassBinds`) is a local no nested
+      # routine names and no other routine is passed (`procSeqScan`); its
+      # routines are top-level ones, so no call in the callee reaches it, and
+      # the walk's copy is the formal Nim binds.
+      let seqArg = n[i].kind == nnkSym and procSeqShape(n[i]).len > 0 and
+                   procSeqPassFormal(n, i, n[i]).formal != nil
+      let why =
+        if seqArg: ""
+        else: byValueWritten(n, n[i], calleeSym, i - 1, outerOf(),
+                             addrOnly = ctx.viewAddrCall != nil and
+                                        n0 == ctx.viewAddrCall)
       if why.len > 0:
         # Before the call: a target in the body would otherwise be reached
         # on the copy, ahead of a marker placed after it.
@@ -18583,6 +18600,18 @@ proc readsEndBeforeWrite(bodyNode, loopVar: NimNode;
     if countSymUses(stmts[i], loopVar) > 0: return false
   true
 
+proc procSeqResizes(n, sq: NimNode): bool =
+  ## RFC-0016 HRV-07i. `n` resizes the seq of routines `sq`: `add`, `setLen`
+  ## or `newSeq` (each may move its storage).
+  if n.kind in {nnkCall, nnkCommand} and n.len == 3 and
+     procSeqBase(n[1]) == sq and
+     (isSystemMagic(n[0], ["add"]) or
+      isBuiltinNamed(n[0], ["setLen", "newSeq"])):
+    return true
+  for c in n:
+    if procSeqResizes(c, sq): return true
+  false
+
 proc procSeqWrites(n, sq: NimNode): bool =
   ## RFC-0016 HRV-07h. `n` writes the seq of routines `sq`: `add`, `setLen`,
   ## `newSeq` or an element store.
@@ -18629,9 +18658,27 @@ proc procSeqLoopWritesLate(body, v, sq: NimNode): bool =
   ## a call through `v` after a store or a resize would read the slot as
   ## written (or storage the resize freed), while the walk binds `v` to the
   ## id the step began with. A body that never writes `sq` is admitted.
+  ## RFC-0016 HRV-07i: an element store before a call through `v` is
+  ## admitted too: the call reads the slot as stored (`procSeqForIR` binds
+  ## the step's index, `procSeqCallIR` reads the slot again), as natively on
+  ## every build (c and cpp; orc, arc, refc, release, danger). A resize
+  ## (`procSeqResizes`) is admitted only after the last use of `v` (the view
+  ## may then name storage the resize moved), and a store inside the
+  ## arguments of a call through `v` is not (C leaves the order of the
+  ## callee's load and the arguments unspecified).
   if not procSeqWrites(body, sq): return true
+  proc argWrites(n: NimNode): bool =
+    if n.kind in {nnkCall, nnkCommand} and n.len >= 1 and
+       procSeqLoopVar(n[0]) == v:
+      for i in 1 ..< n.len:
+        if procSeqWrites(n[i], sq): return true
+    for c in n:
+      if argWrites(c): return true
+    false
+  if argWrites(body): return false
+  if not procSeqResizes(body, sq): return true
   readsEndBeforeWrite(body, v, proc (st: NimNode): bool =
-    procSeqWrites(st, sq))
+    procSeqResizes(st, sq))
 
 proc procSeqCopySrc(init: NimNode): NimNode =
   ## RFC-0016 HRV-07h. The local seq a declaration's initialiser copies
@@ -18696,7 +18743,59 @@ proc procSeqEqOf(n: NimNode): NimNode =
   nil
 
 type ProcSeqScan = tuple[rs: seq[NimNode], ok, declared, nilable: bool;
-                          src: NimNode]
+                          src: NimNode; passed: bool]
+
+var procSeqPassChain {.compileTime.}: seq[NimNode]
+  ## RFC-0016 HRV-07i. The routines whose `seq` formal `procSeqScan` is
+  ## reading, outermost first: a pass back to one of them is recursion,
+  ## which is not admitted (the specialisation would have no end).
+
+var procSeqFormalSets {.compileTime.}:
+    seq[tuple[f: NimNode; rs: seq[NimNode]; nilable: bool]]
+  ## RFC-0016 HRV-07i. The `seq` formals of the routines being parsed
+  ## specialised to a seq of routines (`procSeqPassBinds`), innermost last:
+  ## each formal is an id seq over `rs`, the caller's set.
+
+proc procSeqPassFormal(n: NimNode; k: int;
+                       sq: NimNode): tuple[formal: NimNode; isVar: bool] =
+  ## RFC-0016 HRV-07i. The formal that argument `k` of the call `n` binds
+  ## when it is the seq of routines `sq` itself (by value, or by `var`
+  ## under its hidden address), of a routine the parser reads whole: a
+  ## top-level, non-generic `proc` or `func` with a body, whose formal there
+  ## is a `seq` (by value) or a `var seq`, not on the chain of routines
+  ## being scanned (`procSeqPassChain`) and not the owner of `sq`
+  ## (recursion). Nil for any other call (an opaque or generic routine, an
+  ## `openArray` formal, a nested routine).
+  if n.kind notin {nnkCall, nnkCommand} or k < 1 or k >= n.len: return
+  let callee = n[0]
+  if callee.kind != nnkSym or symKind(callee) notin procValueSymKinds or
+     not namesRoutineDef(callee) or isNestedRoutine(callee) or
+     callee == owner(sq):
+    return
+  var chain = procSeqPassChain   # a copy: a VM `let` of an element aliases it (S8ab)
+  for r in chain:
+    if r == callee: return
+  let impl = resolveRoutineImpl(callee)
+  if impl == nil or impl.kind notin RoutineNodes or impl.len < 7 or
+     impl[2].kind != nnkEmpty or impl[6].kind == nnkEmpty or
+     impl[3].kind != nnkFormalParams:
+    return
+  let a = n[k]
+  var isVar = false
+  if a.kind == nnkHiddenAddr and a.len == 1 and a[0] == sq: isVar = true
+  elif not (a.kind == nnkSym and a == sq): return
+  var pos = 0
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return
+    for m in 0 ..< d.len - 2:
+      inc pos
+      if pos == k:
+        let f = d[m]
+        if f.kind != nnkSym: return
+        if isVar != (d[^2].kind == nnkVarTy): return
+        if f.typeKind != (if isVar: ntyVar else: ntySequence): return
+        return (f, isVar)
 
 proc procSeqScan(sq: NimNode): ProcSeqScan =
   ## RFC-0016 HRV-07h. The uses of the local seq of proc values `sq` in its
@@ -18704,8 +18803,16 @@ proc procSeqScan(sq: NimNode): ProcSeqScan =
   ## (in order), whether every use is admitted, whether it is declared,
   ## whether it can hold a nil, and the seq its declaration copies (`src`,
   ## nil unless `let gs = fs` / `var gs = fs`).
-  if sq.kind != nnkSym or symKind(sq) notin {nskVar, nskLet} or
-     isModuleGlobal(sq) or sq.typeKind != ntySequence:
+  ## RFC-0016 HRV-07i: also the `seq` formal of a routine a seq of routines
+  ## is passed to (`procSeqPassFormal`), declared by its formal list; the
+  ## routines it writes (a `var` formal) are top-level ones, as the caller
+  ## calls them by name. A use that passes `sq` on is admitted when the
+  ## callee's formal is (`passed`).
+  if sq.kind != nnkSym or isModuleGlobal(sq): return
+  let isParam = symKind(sq) == nskParam
+  if isParam:
+    if sq.typeKind notin {ntySequence, ntyVar}: return
+  elif symKind(sq) notin {nskVar, nskLet} or sq.typeKind != ntySequence:
     return
   let own = owner(sq)
   if own.kind != nnkSym or not namesRoutineDef(own): return
@@ -18714,11 +18821,13 @@ proc procSeqScan(sq: NimNode): ProcSeqScan =
   if procArrayUsedInNested(impl[6], sq, false): return
   var rs: seq[NimNode]
   var ok = true
-  var declared = false
+  var declared = isParam
   var nilable = false
+  var passed = false
   var src: NimNode = nil
   proc note(r: NimNode) =
     if r == nil: ok = false; return
+    if isParam and procLetTarget(r) != r: ok = false; return
     for d in rs:
       if d == r: return
     rs.add r
@@ -18783,6 +18892,26 @@ proc procSeqScan(sq: NimNode): ProcSeqScan =
         for i in 1 ..< n.len: scan(n[i])
         scan(n[0][1])
         return
+      # HRV-07i: `sq` passed on to a routine the parser reads whole, whose
+      # formal is itself admitted (its writes, a `var` formal's, join the
+      # set); `sq` named once in the call (no alias of a `var` formal).
+      var at = -1
+      for k in 1 ..< n.len:
+        if procSeqBase(n[k]) == sq: at = k
+      if at > 0:
+        if countSymUses(n, sq) != 1: ok = false; return
+        let pf = procSeqPassFormal(n, at, sq)
+        if pf.formal == nil: ok = false; return
+        procSeqPassChain.add n[0]
+        let fsc = procSeqScan(pf.formal)
+        procSeqPassChain.setLen(procSeqPassChain.len - 1)
+        if not fsc.ok: ok = false; return
+        passed = true
+        for r in fsc.rs: note(r)
+        if fsc.nilable: nilable = true
+        for k in 1 ..< n.len:
+          if k != at: scan(n[k])
+        return
     if n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2 and
        n[0].kind == nnkBracketExpr and n[0].len == 2 and
        procSeqBase(n[0][0]) == sq:
@@ -18791,7 +18920,7 @@ proc procSeqScan(sq: NimNode): ProcSeqScan =
       return
     for c in n: scan(c)
   scan(impl[6])
-  (rs, ok, declared, nilable, src)
+  (rs, ok, declared, nilable, src, passed)
 
 proc procSeqInfo(sq: NimNode):
     tuple[rs: seq[NimNode], nilable, overBudget: bool] =
@@ -18828,6 +18957,15 @@ proc procSeqInfo(sq: NimNode):
   ## a `for` body that writes the seq after its last call through the loop
   ## variable (`procSeqLoopWritesLate`). A `let` is a seq of routines only
   ## as a copy (a `let` of a literal is HRV-07b's array of routines).
+  ## RFC-0016 HRV-07i. Also a `seq` formal of a routine being parsed
+  ## specialised to the caller's set (`procSeqFormalSets`); a seq passed on
+  ## (`passed`) only when every routine of its set is a top-level one (the
+  ## callee calls each by name, where a local closure's frame is not).
+  if sq.kind == nnkSym and symKind(sq) == nskParam:
+    var sets = procSeqFormalSets   # a copy: a VM `let` of an element aliases it (S8ab)
+    for k in countdown(sets.high, 0):
+      if sets[k].f == sq: return (sets[k].rs, sets[k].nilable, false)
+    return
   let sc = procSeqScan(sq)
   if not sc.ok or not sc.declared: return
   if symKind(sq) == nskLet and sc.src == nil: return
@@ -18845,6 +18983,9 @@ proc procSeqInfo(sq: NimNode):
       if d == r: seen = true
     if not seen: rs.add r
   if rs.len == 0: return
+  if sc.passed:
+    for r in rs:
+      if procLetTarget(r) != r: return
   if rs.len > maxProcArrayDesugar: return (newSeq[NimNode](), false, true)
   (rs, nilable, false)
 
@@ -18852,6 +18993,24 @@ proc procSeqShape(sq: NimNode): seq[NimNode] =
   ## RFC-0016 HRV-07e. The routines of `procSeqInfo`, empty when `sq` is not
   ## a modelled seq of routines (or is past the budget).
   procSeqInfo(sq).rs
+
+proc procSeqPassBinds(callSite: NimNode): seq[tuple[formal: NimNode;
+    idx: int; rs: seq[NimNode]; nilable: bool]] =
+  ## RFC-0016 HRV-07i. The `seq` formals of the routine `callSite` calls
+  ## that it binds to a modelled seq of routines (`procSeqPassFormal`), each
+  ## with its flat position and the caller's set: the callee is registered
+  ## specialised to them (`ensureProcRegistered`), each formal an id seq
+  ## over that set, so an id names one routine in the caller and the callee.
+  if callSite.kind notin {nnkCall, nnkCommand}: return
+  for k in 1 ..< callSite.len:
+    let sq = procSeqBase(callSite[k])
+    if sq.kind != nnkSym: continue
+    let info = procSeqInfo(sq)
+    if info.rs.len == 0: continue
+    let pf = procSeqPassFormal(callSite, k, sq)
+    if pf.formal == nil: continue
+    result.add (formal: pf.formal, idx: k - 1, rs: info.rs,
+                nilable: info.nilable)
 
 proc procSeqId(rs: seq[NimNode]; e, sq: NimNode): IRExpr =
   ## RFC-0016 HRV-07e. The id of the routine `e` names in `rs`. HRV-07f: 1 ..
@@ -18966,6 +19125,16 @@ proc procSeqCallIR(n: NimNode; rs: seq[NimNode];
   var idv = ""
   if loopSq != nil:
     idv = procSeqLoopVar(n[0]).strVal
+    # RFC-0016 HRV-07i: where the body stores into the seq, `v` is a view
+    # of the slot: the call reads the slot as it is now.
+    var loops = ctx.procSeqLoops   # S8ab/S8x: copy out, never a VM let alias
+    for k in countdown(loops.high, 0):
+      if loops[k].v == procSeqLoopVar(n[0]):
+        if loops[k].iv.len > 0:
+          idv = freshSynth(ctx, "psid")
+          preamble.add mkIndexStmt(idv, mkVar(sq.strVal), mkVar(loops[k].iv),
+                                   tInt(), siteLoc(n))
+        break
   else:
     let idxIR = ctx.parseIndexOperand(n[0][1], preamble)
     idv = freshSynth(ctx, "psid")
@@ -34588,7 +34757,10 @@ proc procSeqForIR(n: NimNode; ctx: ParseCtx): IRStmt =
   let ivName = freshSynth(ctx, "psiv")
   var stmts = @[mkLet(lenName, tInt(), mkSeqLen(mkVar(sq.strVal), siteLoc(n))),
                 mkLet(ivName, tInt(), mkIntLit(0))]
-  ctx.procSeqLoops.add (v: n[0], sq: sq)
+  # RFC-0016 HRV-07i: a body that stores into `sq` reads the slot again at
+  # each call through `v` (`procSeqCallIR`).
+  ctx.procSeqLoops.add (v: n[0], sq: sq,
+                        iv: (if procSeqWrites(n[2], sq): ivName else: ""))
   var body: IRStmt
   try:
     body = parseLoopBody(n[2], ctx).body
@@ -38341,6 +38513,17 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
         if typeSubst.len == 0: impl = substProcFormals(impl, pbs)
         else:
           for b in pbs: genProcSubst.add (formal: b.formal, node: b.lambda)
+  # RFC-0016 HRV-07i: a callee passed a seq of routines (its formal a `seq`
+  # or `var seq`) is specialised to the caller's set, under a key naming
+  # it: the formal is an id seq over that set (`procSeqFormalSets`).
+  var seqBinds: typeof(procSeqPassBinds(nil))
+  if callSite != nil and typeSubst.len == 0:
+    seqBinds = procSeqPassBinds(callSite)
+  for b in seqBinds:
+    key.add "#procseq:" & b.formal.strVal & "="
+    for r in b.rs:
+      key.add r.strVal & "#" & bodyHashPart(r, resolveRoutineImpl(r)) & ","
+    if b.nilable: key.add "?"
   # RFC-0016 PRC-05c: a by-value module-level seq the callee writes elements
   # of by name is the callee's own location: specialised, under its own key.
   if callSite != nil and typeSubst.len == 0:
@@ -38528,9 +38711,16 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
   ctx.curRoutine = calleeSym
   ctx.iterVals = initTable[string, IterValue]()
   for b in iterSpecHere: ctx.iterVals[b.formal] = b.iv
+  let seqMark = procSeqFormalSets.len   # RFC-0016 HRV-07i
+  for b in seqBinds:
+    procSeqFormalSets.add (f: b.formal, rs: b.rs, nilable: b.nilable)
   var sig = parseCalleeImpl(impl, ctx, typeSubst,
     if typeSubst.len > 0 and calleeSym.kind == nnkSym: calleeSym.getTypeInst
     else: nil, byRef, genProcSubst)
+  procSeqFormalSets.setLen(seqMark)
+  # RFC-0016 HRV-07i: each formal bound to a seq of routines is its id seq.
+  for b in seqBinds:
+    if b.idx < sig.params.len: sig.params[b.idx].ty = tSeq(tInt())
   ctx.settleExnTags()   # RFC-0016 HRV-21b
   ctx.iterVals = savedIterVals
   ctx.curRoutine = savedCurRoutine

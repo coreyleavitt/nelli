@@ -213,20 +213,32 @@ proc q4d(i: int) =
   var q: Fn = ta
   if i > 0 and p != q: symexTarget("hit")
 
-# 5. kept declined (HRV-07i)
+# 5. moved by HRV-07i
 proc k1(i: int) =
-  ## a call through `f` after a store: `f` is a view of the slot
+  ## a call through `f` after a store: `f` is a view of the slot, so the
+  ## call reads the stored routine (exact since HRV-07i, every build)
   var fs = @[f0, f0]
   var t = 0
   for f in fs:
     fs[1] = f1
     t = t + f(i)
   if t == 10: symexTarget("hit")
+proc k1d(i: int) =
+  var fs = @[f0, f0]
+  var t = 0
+  for f in fs:
+    fs[1] = f1
+    t = t + f(i)
+  if t == 2 * i + 2 and i != 1: symexTarget("hit")
 proc pass(fs: seq[Fn]; i: int): int = fs[0](i)
 proc k2(i: int) =
-  ## HRV-07g's `h2`: passed on to a routine
+  ## HRV-07g's `h2`: passed on to a routine (exact since HRV-07i)
   var fs = @[f0, f1]
   if pass(fs, i) == 4: symexTarget("hit")
+proc k2d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  if pass(fs, i) == 4 and i != 3: symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -318,8 +330,8 @@ suite "HRV-07h: routine identity (identity/routine)":
   test "a plain proc value ==: its own stackTrace: off declines":
     pinDecline(q3, idKey, feUnsupportedOp, needle = "defined:identity/routine")
 
-suite "HRV-07h: kept declined (HRV-07i)":
-  test "a call through the loop variable after a store":
-    pinDecline(k1, declKey, seNestedSeqUnsupported)
-  test "passed on to a routine":
-    pinDecline(k2, declKey, ceUnsupportedHof)
+suite "HRV-07h: moved by HRV-07i":
+  test "a call through the loop variable after a store (was seNestedSeqUnsupported)":
+    sat(k1); unsat(k1d)
+  test "passed on to a routine (was ceUnsupportedHof)":
+    sat(k2); unsat(k2d)

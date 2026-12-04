@@ -1909,7 +1909,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-19i (723->724, renumbered from 752 at landing): a Table `for` changed at an earlier entry follows the walk `tables.nim` takes, simulated at parse time for a local table of literal integer keys (`tableWalkSim`). Key bytes change for such a loop.
     ## RFC-0016 W-19i (724->725, renumbered from 754 at landing): CountTable `largest` of an empty table without the assert reads a per-table storage ghost (`ctStoreDecl`). Key bytes change for a program with a tracked local CountTable.
     ## RFC-0016 HRV-07i (725->759, placeholder): a `let` copy of a seq of routines unwritten while it is read is the source's id seq; `==(a, b)` of two proc values lowers as the infix `==`. Key bytes change for a program with a call-form proc value `==`.
-    check symexWalkerVersion == "759"
+    ## RFC-0016 HRV-07i (759->760, placeholder): a call through the loop variable of a `for` over a seq of routines after an element store reads the slot again; a seq of routines passed to a routine specialises the callee to the routine set (`#procseq:` key part). Key bytes change for such a loop and call.
+    check symexWalkerVersion == "760"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

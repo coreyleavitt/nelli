@@ -252,9 +252,10 @@ suite "HRV-81e: HashSet of a tuple or object":
     sat(f2); unsat(f2d); sat(f5); unsat(f5d)
   test "a heap field":
     sat(h1); unsat(h1d)
-  test "declined by name: a Table whose value is a record set (HRV-81f)":
-    pinDecline(tv1, declKey, feUnsupportedWitnessType)
-    pinDecline(tv1d, declKey, feUnsupportedWitnessType)
+  # exact since HRV-81i (was `feUnsupportedWitnessType`): a record set is a
+  # Table container value (tsymex_0016_hrv81i_refset `tv*`, `tb*`)
+  test "a Table whose value is a record set":
+    sat(tv1); unsat(tv1d)
   test "declined by name: a user `==`/`hash` on the type or a field's type":
     pinDecline(u1, declKey, seUnsupportedSetCharInterop)
     pinDecline(u2, declKey, seUnsupportedSetCharInterop)

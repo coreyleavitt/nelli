@@ -597,6 +597,13 @@ type
       refPointeeTy*: IRType   ## Phase 15 R1a (ADR-0010): the `ref T` pointee
                               ## type `T`. Drives the per-type `Ref_T` sort and
                               ## the `Z3Array[Ref_T, T]` heap in R1+.
+      refAddrHash*: bool      ## RFC-0016 HRV-81i. A `HashSet` element whose `==`
+                              ## is system's (identity) and whose `hash`, where
+                              ## the caller's scope resolves it, reads the
+                              ## address alone (the probe, `symexSetEqProbe`,
+                              ## `refAddr`). Set only on a set element; not
+                              ## part of `IRType.==`; rendered by
+                              ## `canonicalize` when true.
     of itPtr:
       ptrPointeeTy*: IRType   ## Phase 15 R1a (ADR-0010): the `ptr T` pointee
                               ## type. Same heap model as `itRef`.
@@ -3554,9 +3561,12 @@ proc tDistinct*(name: string, base: IRType,
   IRType(kind: itDistinct, distinctName: name, distinctBase: base,
          distinctStdEq: stdEq)
 
-proc tRef*(pointeeTy: IRType): IRType =
+proc tRef*(pointeeTy: IRType; addrHash = false): IRType =
   ## Phase 15 R1a (ADR-0010): a `ref T` type carrying its pointee `T`.
-  IRType(kind: itRef, refPointeeTy: withoutValueTag(pointeeTy))
+  ## RFC-0016 HRV-81i: `addrHash`, a set element's probed identity
+  ## `==`/`hash` (`refAddrHash`).
+  IRType(kind: itRef, refPointeeTy: withoutValueTag(pointeeTy),
+         refAddrHash: addrHash)
 
 proc tPtr*(pointeeTy: IRType): IRType =
   ## Phase 15 R1a (ADR-0010): a `ptr T` type carrying its pointee `T`.
@@ -4014,6 +4024,9 @@ func isTableKeyTy*(keyTy: IRType): bool =
   keyTy != nil and (keyTy.kind in {itString, itFloat32, itFloat64} or
                     isContainerIntLeaf(keyTy))
 
+func isSetRecordElemTy*(t: IRType): bool
+  ## RFC-0016 HRV-81i fwd-decl (defined with the set predicates below).
+
 func isTableContainerValTy*(valTy: IRType): bool =
   ## RFC-0005 S8at. A `Table` value that is itself a container the model
   ## backs: a seq of a backed element type, a backed `HashSet`, a backed
@@ -4025,7 +4038,8 @@ func isTableContainerValTy*(valTy: IRType): bool =
     (valTy.kind == itSeq and valTy.seqUnsupportedFieldReason.len == 0 and
      isBackedSeqElemTy(valTy.seqElemTy)) or
     (valTy.kind == itSet and (isContainerIntLeaf(valTy.setElemTy) or
-       valTy.setElemTy.kind in {itFloat32, itFloat64})) or   ## HRV-81d
+       valTy.setElemTy.kind in {itFloat32, itFloat64} or   ## HRV-81d
+       isSetRecordElemTy(valTy.setElemTy))) or   ## HRV-81i
     (valTy.kind == itTable and valTy.tabFlavor == tfPlain and
      isBackedTableTy(valTy.tabKeyTy, valTy.tabValTy)) or
     # RFC-0005 S8bz (item 2): a by-value tuple, object, array or case object,
@@ -4126,6 +4140,10 @@ func setElemDeclineWhy*(elemTy: IRType): string =
   elif elemTy != nil and elemTy.kind in {itTuple, itDistinct}:
     "a tuple, object or distinct element is backed only when every leaf is an " &
       "integer, bool, char, enum or float"
+  elif elemTy != nil and elemTy.kind == itRef:   # RFC-0016 HRV-81i
+    "a ref element is backed only in a set the program builds, when its `==` " &
+      "is the built-in one (the same object) and its `hash` reads only the " &
+      "address"
   else:
     "only an integer, bool, char, enum, float or string element, or a " &
       "tuple or object of the scalar ones, is backed"
@@ -4161,10 +4179,20 @@ func isSeqSetElemTy*(elemTy: IRType): bool =
   elemTy != nil and seqBackedTy(elemTy) and elemTy.seqElemTy != nil and
     elemTy.seqElemTy.kind in {itInt, itBool, itString}
 
+func isRefSetElemTy*(elemTy: IRType): bool =
+  ## RFC-0016 HRV-81i. A `ref` `HashSet` element whose `==` is system's
+  ## (the address) and whose `hash` reads the address alone (`refAddrHash`,
+  ## shown by the probe): two members are one exactly when they are one
+  ## object, so a member is held at its heap address (the `Ref_T` term) and
+  ## the member array is `(Array Ref_T Bool)`. Backed for a set the program
+  ## builds; a free one declines (no extractor renders a set of objects).
+  elemTy != nil and elemTy.kind == itRef and elemTy.refAddrHash
+
 func isBuiltSetElemTy*(elemTy: IRType): bool =
   ## RFC-0016 HRV-81h. An element type of a set the program builds: a
   ## backed one (`isBackedSetElemTy`) or a seq (`isSeqSetElemTy`).
-  isBackedSetElemTy(elemTy) or isSeqSetElemTy(elemTy)
+  ## RFC-0016 HRV-81i: or a ref of an identity `hash` (`isRefSetElemTy`).
+  isBackedSetElemTy(elemTy) or isSeqSetElemTy(elemTy) or isRefSetElemTy(elemTy)
 
 # ---------------------------------------------------------------------------
 # RFC-0005 S8ar / S8ap / S8at: the heap's cell model, moved here from

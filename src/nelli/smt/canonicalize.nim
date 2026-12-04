@@ -2647,7 +2647,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 W-36k: `algorithm.isSorted` and `sort`/`sorted` over a seq of `string` by `system.cmp` (a literal order) are modelled at any length by W-36i's `lowerHofOrder` (the byte order, `str.<=`), not walked; and the adjacent-loop model asserts no pair lemma at its skolem `k`/`k + 1` (read only where `isSorted` is false, where every lemma is vacuous). A symbolic length met the loop unwind bound (`beBudgetExhausted`); verdicts change: those were `sxUnknown` and are exact. Key bytes change for programs calling them (705->706, renumbered from 731 at landing)
 ## - RFC-0016 W-40i (706->707, renumbered from 735 at landing; base ec472d34): an object holding a closure iterator passed to a `var` formal is held by address (the callee's `m.it()` advances the caller's state, its plain-field writes are written back); a `yield` under a `for` over a seq, a string or an array variable resumes (`system.items` / `pairs`: the position and the entry length are cells, the element is read live, a changed length raises `AssertionDefect` at the next step). Verdicts change; no key bytes change. (706->707, renumbered from 735 at landing)
 ## - RFC-0016 W-19f: with a stdlib instance's `assert` compiled out, a Deque iterator walks on, its position `c` the deque's element `c` below its length at the yield (past it declined, never an IndexDefect); CountTable `[]=` stores a negative count; `smallest` with no positive count is the IndexDefect of `t.data[-1]`; a configured `--import:` module is replayed first in the compile order (707->708, renumbered from 734 at landing)
-const symexWalkerVersion* = "708"
+## - RFC-0016 HRV-81i (708->709, renumbered from 736 at landing): a `HashSet` of a ref element whose `==` is system's (identity) and whose `hash`, probed in the caller's scope, reads the address alone (`hash(cast[int](x))`, `hash(addr x[])`) is backed for a set the program builds: a member is held at its heap address (`Ref_T`), so `incl`, `excl`, `in`, `len` and `==` are exact; a `hash` that reads a field or a global, and a user `==`, decline. A record `HashSet` (`isSetRecordElemTy`) is a `Table` container value, held leaf-split at the record key's width. Verdicts change (each was `sxUnknown`: `seUnsupportedSetCharInterop`, `feUnsupportedWitnessType`, `seUnsupportedTableValType`); key bytes change only for a ref set element (`:addrhash`). (708->709, renumbered from 736 at landing)
+const symexWalkerVersion* = "709"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8400,7 +8401,10 @@ proc canonicalize*(t: IRType): string =
     "Ty<D:" & t.distinctName & ":" & canonicalize(t.distinctBase) &
       (if t.distinctStdEq: ":stdeq" else: "") & ">"
   of itRef:   ## Phase 15 R1a: ref + recursive pointee. Distinct tag from ptr.
-    "Ty<Rf:" & canonicalize(t.refPointeeTy) & ">"
+    # RFC-0016 HRV-81i: a set element's probed identity `hash`; absent when
+    # false, so every pre-existing key is unchanged.
+    "Ty<Rf:" & canonicalize(t.refPointeeTy) &
+      (if t.refAddrHash: ":addrhash" else: "") & ">"
   of itPtr:   ## Phase 15 R1a: ptr + recursive pointee.
     "Ty<Pt:" & canonicalize(t.ptrPointeeTy) & ">"
   of itTuple:

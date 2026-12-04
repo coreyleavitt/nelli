@@ -877,7 +877,13 @@ proc setElemTerm*(v: SymVal; elemTy: IRType): Option[Z3AnyAst] =
   ## RFC-0016 HRV-81e: a record element's concatenated leaves
   ## (`setRecordKey`).
   ## RFC-0016 HRV-81h: a seq element's canonical array (`seqSetKey`).
+  ## RFC-0016 HRV-81i: a ref element's heap address (`isRefSetElemTy`):
+  ## system's `==` on a ref is identity, and the probed `hash` reads the
+  ## address alone, so two members are one exactly when one object.
   if isSeqSetElemTy(elemTy): return seqSetKey(v, elemTy)
+  if isRefSetElemTy(elemTy):
+    if v.kind != svRef: return none(Z3AnyAst)
+    return some(v.refAst)
   if not isBackedSetElemTy(elemTy): return none(Z3AnyAst)
   if isSetAggKind(elemTy): return setRecordKey(v, elemTy)
   tabKeyTerm(v, elemTy)

@@ -770,7 +770,10 @@ proc emitIRType*(t: IRType): NimNode =
       dcall.add newTree(nnkExprEqExpr, ident"stdEq", newLit(true))
     dcall
   of itRef:        ## Phase 15 R1a: ref + recursive pointee.
-    newCall(bindSym"tRef", emitIRType(t.refPointeeTy))
+    var rcall = newCall(bindSym"tRef", emitIRType(t.refPointeeTy))
+    if t.refAddrHash:   # RFC-0016 HRV-81i
+      rcall.add newTree(nnkExprEqExpr, ident"addrHash", newLit(true))
+    rcall
   of itPtr:        ## Phase 15 R1a: ptr + recursive pointee.
     newCall(bindSym"tPtr", emitIRType(t.ptrPointeeTy))
   of itInt:

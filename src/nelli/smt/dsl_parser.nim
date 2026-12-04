@@ -3001,7 +3001,20 @@ proc typeIdOf*(sym: NimNode; ctx: ParseCtx = nil): Option[string] =
           cur = impl[2][0]
           continue
         if ctx != nil: collectUserExnAncestors(canon, ctx)
-        return some(canon.strVal)
+        # RFC-0016 HRV-73f. An `except T` of a `type T = ref object of E`
+        # names T's object type, `T:ObjectType` (`getTypeInst`), where a
+        # raise names `T`: the id is `T`, its chain the object's. The two
+        # ids differed, so no named handler caught such a raise (nre's
+        # `except RegexError`: a false `sxRaised`).
+        const objSuffix = ":ObjectType"
+        let id = canon.strVal
+        if id.endsWith(objSuffix) and id.len > objSuffix.len:
+          let base = id[0 ..< id.len - objSuffix.len]
+          if ctx != nil and base notin ctx.userExnHierarchy and
+             id in ctx.userExnHierarchy:
+            ctx.userExnHierarchy[base] = ctx.userExnHierarchy[id]
+          return some(base)
+        return some(id)
       if canon.kind == nnkSym and not viaValue and
          (canon.symKind == nskLet or
           canon.symKind == nskVar and neverReassignedLocal(canon)):
@@ -12477,6 +12490,25 @@ proc parseFormatFloat(n: NimNode; recvName: string; spec: StandardFormatSpecifie
   let res = formatFloatText(n, spec, p, cls, opnd, preamble, ctx)
   mkAssign(recvName, mkStrOp(iekStrConcat, "&", @[mkVar(recvName), res]))
 
+proc registerRegexErrorParent(ctx: ParseCtx; parent: string): bool =
+  ## RFC-0016 HRV-73f. std/re's `RegexError` is `object of ValueError`, nre's
+  ## (lib/impure/nre.nim, Nim 2.2.10) `ref object of CatchableError`: the
+  ## one bare id names both. The first module's parent is recorded. Once a
+  ## routine raises both modules' errors, neither `RegexError` nor nre's
+  ## `RegexInternalError` is recorded at all, so each raise is of an unknown
+  ## type (`eeUnknownExnType`, a decline) instead of read as the wrong
+  ## module's (`except ValueError` catching nre's raise). False then.
+  const conflict = "<RegexError of both std/re and nre>"
+  if conflict notin ctx.userExnHierarchy:
+    let cur = ctx.userExnHierarchy.getOrDefault("RegexError", "")
+    if cur == "" or cur == parent:
+      ctx.userExnHierarchy["RegexError"] = parent
+      return true
+    ctx.userExnHierarchy[conflict] = conflict
+  ctx.userExnHierarchy.del("RegexError")
+  ctx.userExnHierarchy.del("RegexInternalError")
+  false
+
 proc nreExtractOptions(pattern: string): tuple[pat: string; moved: seq[string]] =
   ## RFC-0016 HRV-73e, HRV-73f. `nre.re`'s `extractOptions` (lib/impure/nre.nim,
   ## Nim 2.2.10): a leading run of `(*NAME)` verbs. One in `SkipOptions`, or
@@ -12556,6 +12588,10 @@ proc nreCallParts(n: NimNode; preamble: var seq[IRStmt];
   template bail(w: string) =
     result.why = w
     return
+  # nre's raises: `RegexInternalError` (and `SyntaxError`, `InvalidUnicodeError`
+  # when modelled) are `ref object of RegexError`, nre's, of CatchableError.
+  if registerRegexErrorParent(ctx, "CatchableError"):
+    ctx.userExnHierarchy["RegexInternalError"] = "RegexError"
   let (flag, raw) = regexLiteralOfCtx(n[2], ctx)
   if flag != "re": bail("pattern")
   var (pat, moved) = nreExtractOptions(raw)
@@ -12629,18 +12665,6 @@ proc nreCallParts(n: NimNode; preamble: var seq[IRStmt];
     preamble.add mkIf(@[mkBranch(
       mkBinop(bLt, strlen, mkIntLit(-2147483648'i64)),
       mkRaise("RangeDefect", nil))])
-    # the subject PCRE reads: `str[0 ..< strlen]`
-    let sj = freshSynth(ctx, "nreSubject")
-    if ep.ok:
-      preamble.add mkLet(sj, strTy,
-        mkStrOp(iekStrSubstr, "[]", @[result.recv, mkIntLit(0), epIR]))
-    else:
-      preamble.add mkLet(sj, strTy, result.recv)
-      preamble.add mkIf(@[mkBranch(
-        mkBinop(bNe, epIR, mkIntLit(high(int64))),
-        mkAssign(sj, mkStrOp(iekStrSubstr, "[]",
-                             @[result.recv, mkIntLit(0), epIR])))])
-    result.subj = mkVar(sj)
   if not stDefault:
     # `cint(start)` (the std/re lowering forks this one as well)
     preamble.add mkIf(@[mkBranch(
@@ -12655,6 +12679,15 @@ proc nreCallParts(n: NimNode; preamble: var seq[IRStmt];
                   mkBinop(bOr, mkBinop(bLt, result.start, mkIntLit(0)),
                           mkBinop(bGt, result.start, strlen)))
   preamble.add mkIf(@[mkBranch(bad, mkRaise("RegexInternalError", nil))])
+  if not epDefault:
+    # The subject PCRE reads: `str[0 ..< strlen]`, built past every raise
+    # above, so `0 <= strlen <= str.len` holds wherever it is read; the
+    # clamping `substr` (which raises nothing) is then that exact prefix.
+    let sj = freshSynth(ctx, "nreSubject")
+    preamble.add mkLet(sj, strTy,
+      mkStrOp(iekStrSubstr, "substr",
+              @[result.recv, mkIntLit(0), mkBinop(bSub, strlen, mkIntLit(1))]))
+    result.subj = mkVar(sj)
 
 proc parseNreCall(n: NimNode; negate: bool; preamble: var seq[IRStmt];
                   ctx: ParseCtx): IRExpr =
@@ -12691,6 +12724,8 @@ proc parseNreMatchValue(n, call: NimNode; wantStr: bool;
                    classifyType(n).ty)
   proc spec(what: string): string = encodeRegexSpec(what, "nre", parts.pat)
   let intTy = tInt(64, signed = true)
+  # `get` of a miss: std/options' `UnpackDefect` (`object of Defect`)
+  ctx.userExnHierarchy["UnpackDefect"] = "Defect"
   let hit = freshSynth(ctx, "nreHit")
   preamble.add mkLet(hit, tBool(),
     mkStrOp(iekStrMatch, spec(parts.entry), @[parts.subj, parts.start]))
@@ -17387,7 +17422,7 @@ proc parseRegexCtor(c: NimNode; preamble: var seq[IRStmt];
   ## (`nnkCallStrLit`) and the call form aborted the compile ("node has
   ## no type", from `ensureProcRegistered`'s walk of `re`).
   let (flag, pat) = regexLiteralOf(c)
-  ctx.userExnHierarchy["RegexError"] = "ValueError"
+  discard registerRegexErrorParent(ctx, "ValueError")
   let status = if flag == "?": psUnknown
                else: parsePcre(pat, flag == "rex").status
   case status
@@ -23019,7 +23054,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           let (flag, rePat) = regexLiteralOfCtx(n[reIdx], ctx)
           # A rejected pattern raises `RegexError` (`object of ValueError`)
           # when `re` runs; an `except ValueError` handler must see it.
-          ctx.userExnHierarchy["RegexError"] = "ValueError"
+          discard registerRegexErrorParent(ctx, "ValueError")
           let rejected = flag != "?" and
                          parsePcre(rePat, flag == "rex").status == psRejected
           # Arguments AFTER the pattern: `start` (an int), `by` (replace's

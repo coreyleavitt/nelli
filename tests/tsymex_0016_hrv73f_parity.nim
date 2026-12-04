@@ -58,6 +58,39 @@ proc s3(s: string, k: int) =
 proc s3d(s: string, k: int) =
   if k < 0 or k > s.len: return
   if s.len == 2: discard s.find(re"b", k).isSome
+# nre's `RegexInternalError` is `of RegexError`, nre's, `of CatchableError`:
+# not a `ValueError` (std/re's `RegexError` is one)
+proc x1(s: string, k: int) =
+  if k < 3 or k > 10: return
+  try:
+    if s.len == 2: discard s.find(re"b", k).isSome
+  except ValueError:
+    symexTarget("hit")
+proc x2(s: string, k: int) =
+  if k < 3 or k > 10: return
+  try:
+    if s.len == 2: discard s.find(re"b", k).isSome
+  except RegexError:
+    symexTarget("hit")
+# a user `ref object of` exception caught by its own name and its parent's
+type
+  H73fBase = ref object of CatchableError
+  H73fErr = ref object of H73fBase
+proc y1(k: int) =
+  try:
+    if k == 3: raise H73fErr(msg: "e")
+  except H73fErr:
+    symexTarget("hit")
+proc y2(k: int) =
+  try:
+    if k == 3: raise H73fErr(msg: "e")
+  except H73fBase:
+    if k == 3: symexTarget("hit")
+proc y2d(k: int) =
+  try:
+    if k == 3: raise H73fErr(msg: "e")
+  except H73fBase:
+    if k != 3: symexTarget("hit")
 proc e1(s: string) =
   if s.len == 3 and s.find(re"b", 0, 1).isSome and s[0] != 'b': symexTarget("hit")
 proc e1d(s: string) =
@@ -72,7 +105,9 @@ proc e2d(s: string) =
 proc e3(s: string, n: int) =
   if s.len == 2: discard s.find(re"b", 0, n).isSome
 proc e3d(s: string, n: int) =
-  if n >= s.len: return
+  # no raise at all: `strlen` in 0 .. 2 (below -1 is the RangeDefect or the
+  # PCRE error, which a raise target would report instead)
+  if n < -1 or n >= s.len: return
   if s.len == 2: discard s.find(re"b", 0, n).isSome
 proc e4(s: string, n: int) =
   if n >= s.len: return
@@ -130,8 +165,9 @@ proc v6(s: string) =
      s[0] == 'a':
     symexTarget("hit")
 proc v6d(s: string) =
-  if s.len == 3 and s.find(re"(*ANCHORED)b+", 1).get.matchBounds.b == 2 and
-     s[2] != 'b':
+  # a miss is `get`'s UnpackDefect natively: the twin starts from a hit
+  if s.len == 3 and s[1] == 'b' and
+     s.find(re"(*ANCHORED)b+", 1).get.matchBounds.b == 2 and s[2] != 'b':
     symexTarget("hit")
 proc vd1(s: string) =
   if s.len == 2 and s.contains(re"(*DOLLAR_ENDONLY)b$"): symexTarget("hit")
@@ -146,19 +182,22 @@ proc vd4(s: string) =
 proc b1(s: string) =
   if s.len == 3 and s.find(re"b+").get.matchBounds.a == 1: symexTarget("hit")
 proc b1d(s: string) =
-  if s.len == 3 and s.find(re"b+").get.matchBounds.a == 1 and s[1] != 'b':
+  if s.len == 3 and s.contains(re"b") and
+     s.find(re"b+").get.matchBounds.a == 1 and s[1] != 'b':
     symexTarget("hit")
 proc b2(s: string) =
   if s.len == 3 and s.find(re"b+").get.matchBounds.b == 2 and s[0] == 'a':
     symexTarget("hit")
 proc b2d(s: string) =
-  if s.len == 3 and s.find(re"b+").get.matchBounds.b == 2 and s[2] != 'b':
+  if s.len == 3 and s.contains(re"b") and
+     s.find(re"b+").get.matchBounds.b == 2 and s[2] != 'b':
     symexTarget("hit")
 proc b3(s: string) =
   if s.len == 3 and s.find(re"b+").get.match == "bb" and s[0] == 'b':
     symexTarget("hit")
 proc b3d(s: string) =
-  if s.len == 3 and s.find(re"b+").get.match == "bb" and s == "bbb":
+  if s.len == 3 and s.contains(re"b") and s.find(re"b+").get.match == "bb" and
+     s == "bbb":
     symexTarget("hit")
 proc b4(s: string) =
   if s.len == 2: discard s.find(re"x").get.matchBounds.a
@@ -168,12 +207,14 @@ proc b5(s: string) =
   let r = s.find(re"b", 1).get.matchBounds
   if s.len == 3 and r.a == 2: symexTarget("hit")
 proc b5d(s: string) =
-  let r = s.find(re"b", 1).get.matchBounds
-  if s.len == 3 and r.a == 2 and s[1] == 'b': symexTarget("hit")
+  if s.len == 3 and s.contains(re"b", 1):
+    let r = s.find(re"b", 1).get.matchBounds
+    if r.a == 2 and s[1] == 'b': symexTarget("hit")
 proc b6(s: string) =
   if s.len == 4 and s.match(re"a+").get.matchBounds.b == 2: symexTarget("hit")
 proc b6d(s: string) =
-  if s.len == 4 and s.match(re"a+").get.matchBounds.b == 2 and s[2] != 'a':
+  if s.len == 4 and s[0] == 'a' and s.match(re"a+").get.matchBounds.b == 2 and
+     s[2] != 'a':
     symexTarget("hit")
 proc b7(s: string) =
   if s.len == 2 and s.find(re"x*").get.matchBounds.b == -1: symexTarget("hit")
@@ -190,7 +231,8 @@ proc u1(s: string) =
 proc u2(s: string) =
   if s.len == 1 and s.contains(re"(*UTF8)a"): symexTarget("hit")
 proc u2d(s: string) =
-  if s.len == 1 and s.contains(re"(*UTF8)a") and s[0] in {'b'..'z'}:
+  # a valid subject first: no path holds an invalid one at the call
+  if s.len == 1 and s[0] in {'b'..'z'} and s.contains(re"(*UTF8)a"):
     symexTarget("hit")
 proc u3(s: string) =
   if s.len == 1 and s.contains(re"(*U)a") and s[0] == '\xff': symexTarget("hit")
@@ -277,6 +319,21 @@ suite "HRV-73f":
   test "a start outside 0 .. strlen raises RegexInternalError":
     check pinFind(s3, tRaisedExn("RegexInternalError")).status == sxRaised
     check pinFind(s3d, tRaisedExn("RegexInternalError")).status == sxUnsat
+  test "native: RegexInternalError is no ValueError":
+    expect RegexInternalError:
+      x1("ab", 3)
+    check native(x2("ab", 3)) == "hit"
+  test "RegexInternalError's ancestry":
+    # `except ValueError` does not catch it, `except RegexError` does
+    check pinFind(x1, tRaisedExn("RegexInternalError")).status == sxRaised
+    unsat(x1)
+    check pinFind(x2, tRaisedExn("RegexInternalError")).status == sxUnsat
+    sat(x2)
+  test "a ref-object exception is caught by its own name and its parent's":
+    check native(y1(3)) == "hit"
+    check native(y2(3)) == "hit"
+    sat(y1); sat(y2); unsat(y2d)
+    check pinFind(y1, tRaisedExn("H73fErr")).status == sxUnsat
   test "nre endpos":
     sat(e1); unsat(e1d); sat(e2); unsat(e2d); sat(e5); unsat(e5d)
   test "an endpos past the end is the doAssert, a negative strlen the PCRE error":

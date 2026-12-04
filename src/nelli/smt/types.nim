@@ -2166,6 +2166,15 @@ type
                        ## RFC-0005 S8cs. Why a store the walk does not see may
                        ## reach this global (`symexGlobalRoutes`); "" when
                        ## every store is walked, havocked or proved absent.
+    readClosed*: bool
+                       ## RFC-0016 HRV-24g. The S8cs route walk lists every
+                       ## code that may read this `var` (`closedReadRoutes`):
+                       ## the entry routine and the routines it calls by name
+                       ## through walked bodies, none foreign, and no routine
+                       ## value with an unknown target. false (a hidden read:
+                       ## an opaque routine, a callback, a routine value, a
+                       ## hook, a thread, an `exportc` symbol) by default and
+                       ## for whatever the walk could not classify.
 
   ProcSig* = object
     name*:    string
@@ -5143,6 +5152,9 @@ const
     ## RFC-0005 S8cs. A row of `SymexProgram.globals`, never a variable: some store
     ## the walk does not see exists. A pointer of unknown origin may address what
     ## it writes, a global the program does not name included.
+  routeReadClosed* = "+"
+    ## RFC-0016 HRV-24g. A route list entry's prefix: `+name|` says every code
+    ## that may read the global `name` is walked (`IRGlobal.readClosed`).
   routeAnyValue* = "!routeAnyValue"
     ## RFC-0005 S8cs. A row, as `routeAnyStore`: the store may reach what no
     ## global's row can stand for (a heap cell, a local whose address was taken,
@@ -5151,9 +5163,22 @@ const
 proc withGlobalRoutes*(gs: seq[IRGlobal]; routes: seq[string]): seq[IRGlobal] =
   ## RFC-0005 S8cs. `gs` with `symexGlobalRoutes`' list laid over it. Each entry
   ## is `name|why`; the name `*` is every writable global, the name `!` every
-  ## variable.
+  ## variable. RFC-0016 HRV-24g: an entry `+name|` (`routeReadClosed`) is a
+  ## read-closed global (`IRGlobal.readClosed`), not a route.
+  ## A run-time guard's `*` or `!` (code no scan listed may run) clears them all.
   result = gs
+  var stores, closed: seq[string]
+  var open = false
   for r in routes:
+    if r.len > 0 and r[0] == routeReadClosed[0]:
+      closed.add r[routeReadClosed.len ..< r.find('|')]
+    else:
+      stores.add r
+      if r.len > 1 and r[0] in {'*', '!'} and r[1] == '|': open = true
+  if not open:
+    for g in result.mitems:
+      if g.isVar and g.name in closed: g.readClosed = true
+  for r in stores:
     let bar = r.find('|')
     let name = r[0 ..< bar]
     let why = r[bar + 1 .. ^1]
@@ -5162,8 +5187,8 @@ proc withGlobalRoutes*(gs: seq[IRGlobal]; routes: seq[string]): seq[IRGlobal] =
         g.hiddenRoute = why
     if name == "!":
       result.add IRGlobal(name: routeAnyValue, ty: tInt(), hiddenRoute: why)
-  if routes.len > 0:
-    var r = routes[0]    # a copy: the VM aliases a let (S8ab)
+  if stores.len > 0:
+    var r = stores[0]    # a copy: the VM aliases a let (S8ab)
     result.add IRGlobal(name: routeAnyStore, ty: tInt(),
                         hiddenRoute: r[r.find('|') + 1 .. ^1])
 

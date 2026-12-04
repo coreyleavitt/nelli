@@ -39930,6 +39930,17 @@ type
     open: string       ## non-empty: why the code it may run cannot be listed
     closureGlobals: seq[NimNode]   ## W3-z R8: module-level closure variables it names
     nested: seq[NimNode]   ## W3-z R11: the routines declared in its body (`collectNestedRoutines`)
+    direct: seq[NimNode]
+      ## RFC-0016 HRV-24g: the routines it calls by name at a call's head (a
+      ## routine it names anywhere else is a value some other code may call)
+    globalsNamed: seq[tuple[name, why: string]]
+      ## RFC-0016 HRV-24g: each module-level variable it names (`globalIRName`)
+      ## and, non-empty, why that naming is code the walk may not read: inside
+      ## a nested routine or a lambda, or a symbol foreign code can reach
+    routineValue: string
+      ## RFC-0016 HRV-24g: non-empty when it names a routine-typed global or
+      ## formal, whose target no scan lists
+    nestDepth: int   ## RFC-0016 HRV-24g: how many routine bodies `routeScan` is inside
 
   RouteRun = object
     ## One entry macro's analysis.
@@ -40182,6 +40193,28 @@ proc routeType(run: var RouteRun; t: NimNode; storage: bool) =
   else:
     unlisted(t.repr)
 
+proc globalForeignWhy(n: NimNode): string =
+  ## RFC-0016 HRV-24g. Why the module-level variable `n` may be read by code no
+  ## scan reads: a pragma that hands the symbol to foreign code or gives each
+  ## thread its own; "" when its declaration names none. A declaration this
+  ## cannot read is a reason (fail-closed).
+  let impl = n.getImpl
+  if impl.kind != nnkIdentDefs or impl.len < 1:
+    return "its declaration cannot be read"
+  if impl[0].kind != nnkPragmaExpr: return ""
+  if impl[0].len < 2 or impl[0][1].kind != nnkPragma:
+    return "its pragmas cannot be read"
+  for p in impl[0][1]:
+    let h = if p.kind in {nnkExprColonExpr, nnkCall} and p.len > 0: p[0] else: p
+    if h.kind notin {nnkIdent, nnkSym}:
+      return "it carries a pragma this analysis cannot read"
+    case macros.strVal(h)
+    of "used", "global", "noinit", "requiresInit", "align", "cursor":
+      discard   # changes no code that may read it
+    else:
+      return "it carries `{." & macros.strVal(h) & ".}`"
+  ""
+
 const threadStartRoutines = ["createThread", "spawn", "spawnX", "pinnedSpawn"]
   ## The stdlib's ways to start a thread: a write it makes lands at no point of
   ## the walk.
@@ -40241,6 +40274,15 @@ proc routeScan(n: NimNode; acc: var RouteBody) =
       if n.typeKind != ntyNone:
         let global = isModuleGlobal(n)
         let ti = n.getTypeImpl
+        if global:
+          # RFC-0016 HRV-24g: who may read it (`closedReadRoutes`).
+          var why = globalForeignWhy(n)
+          if why.len == 0 and acc.nestDepth > 0:
+            why = "a nested routine or a lambda names it"
+          acc.globalsNamed.add (name: globalIRName(n), why: why)
+          if ti.kind in {nnkProcTy, nnkIteratorTy}:
+            acc.routineValue = "it names `" & macros.strVal(n) &
+                               "`, a routine-typed global"
         if global and ti.kind == nnkProcTy and isClosureProcTy(ti) and
            owner(n).kind == nnkSym and symKind(owner(n)) == nskModule:
           # RFC-0016 W3-z R8. A module-level closure variable: what it holds
@@ -40257,6 +40299,11 @@ proc routeScan(n: NimNode; acc: var RouteBody) =
     of nskParam, nskForVar, nskResult, nskConst, nskTemp:
       if n.typeKind != ntyNone:
         acc.types.add (n.getTypeInst, false)
+        # RFC-0016 HRV-24g: a routine value its caller hands it.
+        if symKind(n) == nskParam and
+           n.getTypeImpl.kind in {nnkProcTy, nnkIteratorTy}:
+          acc.routineValue = "it names `" & macros.strVal(n) &
+                             "`, a routine-typed formal"
     of nskType:
       # RFC-0016 INT-70. A type a template body declares (`template w() =
       # type O = object ...`, inside the routine) is a symbol the semchecker
@@ -40309,12 +40356,22 @@ proc routeScan(n: NimNode; acc: var RouteBody) =
       if pt.kind == nnkProcTy and pt.len > 0 and pt[0].kind == nnkFormalParams and
          pt[0].len > 0 and pt[0][0].kind != nnkEmpty:
         acc.types.add (pt[0][0], false)
+    # RFC-0016 HRV-24g: a call by name (`closedReadRoutes`).
+    if n.len > 0 and n[0].kind == nnkSym and
+       symKind(n[0]) in userRoutineSymKinds and isUserRoutine(n[0]):
+      acc.direct.add n[0]
     for c in n: routeScan(c, acc)
+  of RoutineNodes:
+    # RFC-0016 HRV-24g: a nested routine's or a lambda's text is read as its
+    # enclosing routine's, but its body may run where no call names it.
+    inc acc.nestDepth
+    for c in n: routeScan(c, acc)
+    dec acc.nestDepth
   of mayScanLeafKinds:
     discard
-  of mayScanNoCodeKinds + mayScanStructuralKinds + RoutineNodes + {nnkRecList,
+  of mayScanNoCodeKinds + mayScanStructuralKinds + {nnkRecList,
      nnkRecCase, nnkRecWhen, nnkOfInherit, nnkEnumFieldDef, nnkAsmStmt} -
-     {nnkIdentDefs, nnkBracketExpr, nnkCall, nnkCommand, nnkInfix, nnkPrefix,
+     RoutineNodes - {nnkIdentDefs, nnkBracketExpr, nnkCall, nnkCommand, nnkInfix, nnkPrefix,
       nnkPostfix, nnkCallStrLit, nnkHiddenCallConv}:
     # RFC-0016 K2F-3: no value or routine of its own; a type it names is a
     # symbol (above), read even where no value of it is built (over-
@@ -43459,6 +43516,46 @@ proc envBenignExpr*(r: NimNode): NimNode =
   result = newCall(bindSym"symexEnvHooksFree", probes)
   for t in nominal: result.add t
 
+proc closedReadRoutes(run: var RouteRun) =
+  ## RFC-0016 HRV-24g. A `+name|` entry (`routeReadClosed`) for each
+  ## module-level variable every code that may read it is walked: the entry
+  ## routine and the routines it calls by name, transitively, through bodies
+  ## the walk enters (no opaque or transparent routine), name it, outside any
+  ## nested routine or lambda, and nothing gives it to foreign code. A routine
+  ## reached otherwise (a value a callback, a routine variable or a dispatcher
+  ## calls, a lifetime hook, an opaque body) may read it unseen. No entry at
+  ## all when the code the run may run cannot be listed (`*`, `!`), or it
+  ## names a routine-typed global or formal (a target no scan lists).
+  if run.routines.len == 0: return
+  for r in run.routes:
+    if r.startsWith(routeOpenAll & "|") or r.startsWith(routeOpenValue & "|"):
+      return
+  var walked: HashSet[string]
+  var stack = @[run.routines[0]]
+  while stack.len > 0:
+    let r = stack.pop()
+    let key = routeRoutineKey(r)
+    if key in walked or hasSymexOpaquePragma(r) or
+       hasSymexTransparentPragma(r):
+      continue
+    walked.incl key
+    let b = routeBodyOf(r)
+    for d in b.direct: stack.add d
+  var named, hidden: HashSet[string]
+  var routines = run.routines   # a copy (S8ab)
+  for r in routines:
+    let b = routeBodyOf(r)
+    if b.routineValue.len > 0: return
+    let inWalk = routeRoutineKey(r) in walked
+    for (name, why) in b.globalsNamed:
+      if inWalk and why.len == 0: named.incl name
+      else: hidden.incl name
+  var keys: seq[string]
+  for name in named:
+    if name notin hidden: keys.add name
+  keys.sort()
+  for name in keys: run.routes.add routeReadClosed & name & "|"
+
 proc routeContinue(id: int; resume: NimNode): NimNode =
   ## The next stage: the literal, or the probes the run is waiting for.
   if routeRuns[id].waiting.len == 0:
@@ -43480,6 +43577,7 @@ proc routeContinue(id: int; resume: NimNode): NimNode =
           for g in globs:
             if g.key == key: addRoute(routeRuns[id], g.name, g.why)
           break
+    closedReadRoutes(routeRuns[id])   ## RFC-0016 HRV-24g
     var lit = newTree(nnkBracket)
     for r in routeRuns[id].routes: lit.add newLit(r)
     var routes =

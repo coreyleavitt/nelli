@@ -49,6 +49,16 @@ import ./s8cu_helpers
 
 # --- Sub-test 1: two DISTINCT lambda sites are ALWAYS unequal. ----------------
 #
+# RFC-0016 HRV-07h (the `identity/routine` definedness row): two lambda
+# sites are two routines, but not necessarily two ADDRESSES. Both lambdas
+# here are `:anonymous` in one file with one one-line body, so even with
+# stack traces on their C is byte for byte one function (`nimfr_(
+# ":anonymous", "<file>")`, no `nimln_`), and MSVC's `/OPT:ICF` (`/O2`
+# implies `/Gy`) folds them: natively `f == g` may be true there, while gcc
+# keeps them apart. The unequal verdict was unsound on MSVC; `==` of two
+# different routines whose code may be identical now declines by name
+# (`feUnsupportedOp`).
+#
 #   proc sut(x: int): bool =
 #     let f = proc(y: int): int = y + x   # site A
 #     let g = proc(y: int): int = y + x   # site B (different line:col → diff key)
@@ -135,15 +145,16 @@ proc sutLineInfoStable(x: int) =
 
 suite "symex Phase 15 C5 — closure equality (nominal-site + structural-env)":
 
-  test "C5-1: two distinct lambda sites are ALWAYS unequal (==) ⇒ sxUnsat":
-    # nominal-for-site integer-pair short-circuit: distinct (siteHash,declOrder)
-    # ⇒ `f == g` is false for every x ⇒ target unreachable.
-    let r = pinFind(sutDistinctSites, tLabel("distinct-sites-equal"))
-    check r.status == sxUnsat
+  test "C5-1: two distinct lambda sites that may fold: == declines (HRV-07h)":
+    # the two `:anonymous` one-line lambdas are one function's code (MSVC ICF)
+    pinDecline(sutDistinctSites, cellKey(axDefinedness, "identity/routine"),
+               feUnsupportedOp, target = tLabel("distinct-sites-equal"),
+               needle = "defined:identity/routine")
 
-  test "C5-1b: two distinct lambda sites ⇒ `f != g` is ALWAYS true ⇒ sxSat":
-    let r = pinFind(sutDistinctSitesNe, tLabel("distinct-sites-unequal"))
-    check r.status == sxSat
+  test "C5-1b: two distinct lambda sites that may fold: != declines (HRV-07h)":
+    pinDecline(sutDistinctSitesNe, cellKey(axDefinedness, "identity/routine"),
+               feUnsupportedOp, target = tLabel("distinct-sites-unequal"),
+               needle = "defined:identity/routine")
 
   test "C5-2: same site + same env → equal (structural-env svTupleEq branch) ⇒ sxSat":
     let r = pinFind(sutSameSiteEqual, tLabel("same-site-equal"))

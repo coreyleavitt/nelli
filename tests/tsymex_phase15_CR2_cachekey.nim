@@ -1904,7 +1904,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-79n (718->719, renumbered from 745 at landing): a closure's shifted-seq write-back is a defined term, not a lambda equation. Verdicts change; no key bytes change.
     ## RFC-0016 W-36l (719->720, renumbered from 747 at landing): a string comparator calling the `memcmp` `cmp` (bare or a lambda) is the order model, not the walked sort. Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 W-19g (720->721, renumbered from 749 at landing): an OrderedTable `for` ends after its last entry, whatever the body did there (exact; it declined).
-    check symexWalkerVersion == "721"
+    ## RFC-0016 HRV-07h (721->722, renumbered from 750 at landing): a `var` seq of routines copied, compared with `==` and written while iterated is exact (`procSeqScan`, `procSeqEqIR`, `procSeqForIR`'s length assert), and `==` of two different routines answers by their frame keys (`routineIdentityExact`, the `identity/routine` row: exact unequal only where each stack trace prologue names it and the two differ in name or file, else `feUnsupportedOp`), in `procSeqEqIR` and `closureEq` alike; a module-level routine value is sited by its name and declaration, not its body hash alone (two routines of one body shared a site). Verdicts change; key bytes change for those shapes, every lambda (`;frame=`) and every parser-written dispatch `==` (`@sd;`).
+    check symexWalkerVersion == "722"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

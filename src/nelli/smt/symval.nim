@@ -420,6 +420,10 @@ type
       ## applies `closureRawFD` over the flattened env leaves ++ call args (the
       ## ground per-call axiom, D6).
       closureSite*: tuple[siteHash: int64, declOrder: int]
+      closureFrameKey*: string   ## RFC-0016 HRV-07h: the lambda's
+                                 ## `lambdaFrameKey` (its routine as the
+                                 ## stack trace prologue names it, "" where
+                                 ## its code may not carry one)
       closureEnv*:  ref SymVal   ## the svTuple env (boxed; SymVal cannot
                                  ## directly self-recurse). The captured-locals
                                  ## snapshot (C2a); empty svTuple in the C1 stub.

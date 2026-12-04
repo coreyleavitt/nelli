@@ -3,7 +3,8 @@
 ## `smt/definedness.nim` is the table; the walker's undefined-behaviour
 ## decision sites read it. This file pins, through `symexFind`:
 ## * STY-03 (`<` over `ptr`), STY-07 (`addr s[i]` then a resize) and `noalias`
-##   as `never` / declined cells of the axis;
+##   as `never` / declined cells of the axis; HRV-07h's `identity/routine`
+##   (`==` of two routines whose code may be identical) as a `never` cell;
 ## * the `{.noinit.}` read, the one `ub*` kind that rides a witness instead of
 ##   halting, so its error-kind row is evidenced (`pinUndefined`);
 ## * that the arithmetic sites read the table (a profile x row sweep) and that
@@ -34,6 +35,17 @@ proc sutGrow(k: int) =
   s.add k
   p[] = 5
   if s[0] == 5 and k == 3: symexTarget("hit")
+
+# HRV-07h: two routines with no stack trace prologue may fold (MSVC ICF).
+type K10Fn = proc (x: int): int {.nimcall.}
+{.push stackTrace: off.}
+proc k10Twice(x: int): int = x * 2
+proc k10Double(x: int): int = x + x
+{.pop.}
+proc sutRoutineEq(k: int) =
+  var p: K10Fn = k10Twice
+  var q: K10Fn = k10Double
+  if k > 0 and p == q: symexTarget("hit")
 
 # `noalias` beside another pointer-like parameter.
 proc sutNoalias(a {.noalias.}: ptr int; b {.noalias.}: ptr int) =
@@ -84,7 +96,8 @@ suite "K10a-axis: the definedness axis":
   test "every refused row names the decline kind the site reports":
     for (op, c, s) in [(aoOrder, ocPointer, dsOrder),
                        (aoGrow, ocElemAddr, dsGrow),
-                       (aoCall, ocNoalias, dsRoutine)]:
+                       (aoCall, ocNoalias, dsRoutine),
+                       (aoIdentity, ocRoutine, dsIdentity)]:
       let a = admitDefined(op, c, s)
       check not a.admitted
       check a.decline[0] == some(feUnsupportedOp)
@@ -93,6 +106,10 @@ suite "K10a-axis: the definedness axis":
   test "STY-03: < over ptr is a named decline (a never cell)":
     pinDecline(sutPtrLt, cellKey(axDefinedness, "order/pointer"),
                feUnsupportedOp, needle = "defined:order/pointer")
+
+  test "HRV-07h: == of two routines that may fold is a named decline (a never cell)":
+    pinDecline(sutRoutineEq, cellKey(axDefinedness, "identity/routine"),
+               feUnsupportedOp, needle = "defined:identity/routine")
 
   test "STY-07: addr s[0] then growth is a named decline (a never cell)":
     pinDecline(sutGrow, cellKey(axDefinedness, "grow/elemAddr"),

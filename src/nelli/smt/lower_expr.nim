@@ -3193,7 +3193,7 @@ proc svTupleEq*(a, b: SymVal): Z3Bool =
     else:          acc = acc and feq
   if seeded: acc else: mkBool(true)   ## unit-env → vacuously equal
 
-proc closureEq*(c1, c2: SymVal, op: IRBinop): SymVal =
+proc closureEq*(c1, c2: SymVal, op: IRBinop; bySite = false): SymVal =
   ## Phase 15 C5 (ADR-0009 D7). `==`/`!=` on two `svClosure` operands under
   ## NOMINAL-for-site + STRUCTURAL-for-env semantics:
   ##   - DIFFERENT site `(siteHash, declOrder)` integer-pair → ALWAYS unequal:
@@ -3204,12 +3204,28 @@ proc closureEq*(c1, c2: SymVal, op: IRBinop): SymVal =
   ##     (a field-by-field Z3 conjunction; a unit-env is vacuously equal).
   ## Nim's own `==` on closures is undefined (proc/env pointer identity); the
   ## symex model is the DEFINED one (closures.md / determinism.md § divergences).
+  ## RFC-0016 HRV-07h: two different sites are two routines, whose ADDRESSES
+  ## differ on every platform only where `routineIdentityExact` says so (a
+  ## linker may fold identical code: MSVC's /OPT:ICF); elsewhere `==` of two
+  ## non-nil routines declines by the `identity/routine` row. `bySite`: a
+  ## parser-written dispatch (`bSiteDispatch`) asking which routine a value
+  ## holds, which the site answers.
   doAssert c1.kind == svClosure and c2.kind == svClosure
   doAssert op in {bEq, bNe},
     "closureEq: only ==/!= are defined on closure values, got " & $op
   let sameSite = c1.closureSite == c2.closureSite   ## (siteHash, declOrder) pair
   if not sameSite:
-    # Different syntactic sites → always unequal, regardless of environments.
+    # RFC-0016 HRV-07h: two non-nil routines are unequal addresses only where
+    # their code differs (`routineIdentityExact`); a choice placeholder never
+    # reaches here (`closureChoiceCmpDecline`).
+    if not bySite and not isNilClosure(c1) and not isNilClosure(c2) and
+       not routineIdentityExact(c1.closureFrameKey, c2.closureFrameKey):
+      let (idKind, idWhy) = routineIdentityDecline()
+      return degradeAlloc(tBool(), idKind,
+        "proc value " & $op & " of two different routines whose code may be " &
+        "identical (a stack trace prologue that names each is not known): " &
+        idWhy, "__closureIdentityDegrade")
+    # Different syntactic sites → unequal, regardless of environments.
     case op
     of bEq: ofBool(mkBool(false))
     else:   ofBool(mkBool(true))
@@ -6908,7 +6924,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         if isChoiceClosure(l) or isChoiceClosure(r):
           return closureChoiceCmpDecline(e.bop)   ## RFC-0016 HRV-79e
         if l.kind == svClosure and r.kind == svClosure:
-          return closureEq(l, r, e.bop)
+          return closureEq(l, r, e.bop, e.bSiteDispatch)   ## HRV-07h
         if l.kind == svClosure or r.kind == svClosure:
           return closureMixedCmpDecline(l, r, e.bop)   ## RFC-0016 INT-65
         # Phase 15 R2: ref/ptr ==/!= → ground address-const equality.
@@ -6929,7 +6945,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         if isChoiceClosure(l) or isChoiceClosure(r):
           return closureChoiceCmpDecline(e.bop)   ## RFC-0016 HRV-79e
         if l.kind == svClosure and r.kind == svClosure:
-          return closureEq(l, r, e.bop)
+          return closureEq(l, r, e.bop, e.bSiteDispatch)   ## HRV-07h
         if l.kind == svClosure or r.kind == svClosure:
           return closureMixedCmpDecline(l, r, e.bop)   ## RFC-0016 INT-65
         # Phase 15 R2: ref/ptr ==/!= → ground address-const equality.

@@ -102,6 +102,10 @@ proc c6MapInline(a: int, b: int) =
 #
 # Distinct lambda sites ⇒ `f == g` is false for every x (nominal-for-site
 # integer-pair short-circuit) ⇒ the target is unreachable ⇒ sxUnsat.
+# RFC-0016 HRV-07h: not on every platform. The two `:anonymous` one-line
+# lambdas compile to one function's code, which MSVC's /OPT:ICF folds, so
+# natively `f == g` may be true there: `==` declines by name
+# (`identity/routine`, feUnsupportedOp).
 proc c6DistinctSites(x: int) =
   let f = proc(y: int): int = y + x
   let g = proc(y: int): int = y + x
@@ -158,9 +162,10 @@ suite "symex Phase 15 C6 — Cluster-C regression smoke + walker version 9":
     check r.witness[0] == 9             ## a+1 == 10 ⇒ a == 9
 
   # ---- C5: closure equality — distinct sites unequal; same-site equal ----
-  test "C6: distinct lambda sites are ALWAYS unequal (==) ⇒ sxUnsat":
-    let r = pinFind(c6DistinctSites, tLabel("distinct-sites-equal"))
-    check r.status == sxUnsat
+  test "C6: distinct lambda sites that may fold: == declines (HRV-07h)":
+    pinDecline(c6DistinctSites, cellKey(axDefinedness, "identity/routine"),
+               feUnsupportedOp, target = tLabel("distinct-sites-equal"),
+               needle = "defined:identity/routine")
 
   test "C6: same-site alias + same env → equal (svTupleEq branch) ⇒ sxSat":
     let r = pinFind(c6SameSiteEqual, tLabel("same-site-equal"))

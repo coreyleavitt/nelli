@@ -8,7 +8,7 @@
 # axis stdlib: 129 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
 # axis readonly: 33 cells
-# axis defined: 25 cells
+# axis defined: 26 cells
 # build rows: 5
 # error kinds: 80
 # cap kinds: 9
@@ -197,6 +197,7 @@ defined:div/zeroDivisorUnsigned	modelled	-
 defined:field/inactiveBranch	modelled	-
 defined:field/inactiveBytes	declined	-
 defined:grow/elemAddr	never	-
+defined:identity/routine	never	-
 defined:index/unchecked	modelled	-
 defined:mod/lowByMinusOneNarrow	modelled	-
 defined:mod/lowByMinusOneWide	modelled	-

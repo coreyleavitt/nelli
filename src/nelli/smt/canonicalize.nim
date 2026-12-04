@@ -2660,7 +2660,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-79n: a closure's write-back of a captured seq whose exit value holds a `lambda` (`delete`'s shift) is carried as the defined term `lambda k. ite(pc_i, v_i[k], ..., w[k])` with only the lengths bound by axiom (`definedSeqWrite`), not as a fresh seq equated with the lambda: a sat query pinning a shifted element to an input no longer stalls in Z3 (`beSolverUndef` at the clock). Verdicts change: those shapes, `sxUnknown` -> exact. No key bytes change. (718->719, renumbered from 745 at landing)
 ## - RFC-0016 W-36l (719->720, renumbered from 747 at landing): a comparator over strings that calls the `memcmp` `cmp` (`system.cmp/string`: bare, or a lambda whose whole result is `cmp(x, y)`/`cmp(y, x)`), read by `sort`/`sorted`/`isSorted` only for its sign, is admitted by `orderModelOp` (`orderCmpAdmitted`) and modelled by `lowerHofOrder` at any length; it was walked (`beBudgetExhausted` at a symbolic length). Verdicts change; key bytes change for programs calling them.
 ## - RFC-0016 W-19g (720->721, renumbered from 749 at landing): a `for` over an OrderedTable ends after its last entry whatever the body did to the table there (`forAllOrderedPairs` reads `next` before the yield): a length change with the iterator's `assert` compiled out, and a removal with the length kept (assert or not), at position `L - 1` are exact (`ordWalkLast`); both declined. A change at an earlier entry, and a plain Table's or CountTable's slot walk, still decline. Verdicts change: each was `sxUnknown` and is exact. No key bytes change.
-const symexWalkerVersion* = "721"
+## - RFC-0016 HRV-07h (721->722, renumbered from 750 at landing): a `var` seq of routines (the seq of their ids) flows through a copy (`let gs = fs`, `var gs = fs`: the copy's routine set is the source's, then its own, so a copied id names the same routine), through system's `==` of an element with another element, `nil` (id 0) or a top-level routine (its id, or -1 for a routine the seq never holds; the index read with its check), and may be written inside a `for` over it after the body's last call through the loop variable: `items`'s length assert ends the step that resized it (`AssertionDefect`, or the old length run on where the instance compiles the assert out). It declined `ceUnsupportedHof` / `seNestedSeqUnsupported`. Two different routines compare by their frame keys (`routineIdentityExact`, `identity/routine` definedness row): exact unequal only where each one's stack trace prologue names it and the two differ in name or file; otherwise `==` declines `feUnsupportedOp` (MSVC's /OPT:ICF folds identical code). The rule is shared by `procSeqEqIR` and `closureEq`, whose different-site verdict was always unequal; a parser-written dispatch by site (`bSiteDispatch`) keeps it. A module-level routine taken as a value is sited by its name and declaration position (`parseProcAsValue`), no longer by `symBodyHash` alone, which does not hash the name: two routines with one body shared a site and `fa == fb` was exactly true (a false `sxSat`; natively false). Verdicts change; key bytes change for those shapes, for every lambda (`;frame=`), every dispatch binop (`@sd;`) and every module-level routine value's site.
+const symexWalkerVersion* = "722"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8642,6 +8643,7 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
     "Ex<Bn:" & binopTag(e.bop) & ";" &
       (if e.bsite.len > 0: e.bsite & ";" else: "") &
       (if e.bFloatChecks != {}: "@fc" & $e.bFloatChecks & ";" else: "") &
+      (if e.bSiteDispatch: "@sd;" else: "") &   ## RFC-0016 HRV-07h
       canonicalize(e.lhs, env) & ";" & canonicalize(e.rhs, env) & ">"
   of iekUnop:
     "Ex<Un:" & unopTag(e.uop) & ";" &
@@ -8768,7 +8770,8 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
       # RFC-0005 S8bh: the effect summary (the alias bodies derive from the
       # body; their pairs, the local-pointer flags and the reach do not).
       ";alias=" & $e.lambdaAliasPairs & ";ptrLocal=" & $e.lambdaPtrLocal &
-      ";outer=[" & e.lambdaOuter.join(",") & "]>"
+      ";outer=[" & e.lambdaOuter.join(",") & "]" &
+      ";frame=" & e.lambdaFrameKey & ">"   ## RFC-0016 HRV-07h
   of iekClosureCall:                     ## Phase 15 C1: distinct partition from
                                          ## an isCall to the same name (Cn:) so a
                                          ## proc-valued-variable call never

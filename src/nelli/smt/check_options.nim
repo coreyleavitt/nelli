@@ -3013,6 +3013,169 @@ proc scanOrderVerdict*(impl: NimNode; name: string): string =
   elif v.unbalanced: "a template whose expansion leaves the option stack changed"
   else: ""
 
+# ---------------------------------------------------------------------------
+# RFC-0016 HRV-07h. A routine's frame key: whether its machine code names it.
+#
+# `==` of two proc values compares code addresses. Two different routines are
+# two addresses on gcc, but MSVC's `/O2` implies `/Gy`, Nim's vcc config
+# passes no `/DEBUG`, and link.exe's `/OPT:ICF` then folds routines whose
+# machine code is identical; differently written bodies can compile alike
+# (`x * 2` and `x + x` under `-d:danger` are one `lea`), and two one-line
+# lambdas of one body are byte for byte one function even with stack traces
+# on (both prologues read `nimfr_(":anonymous", "<file>")`, no `nimln_`).
+# With stack traces on, a routine's prologue calls `nimfr_("<name>",
+# "<file>")`, so two routines that differ in name or file differ in code and
+# cannot fold. The key is that name and file, or "" where the prologue may be
+# missing: the build's stack traces off (`buildSemantics`, which the cache key
+# carries), the routine's own `stackTrace` pragma, a push region naming it,
+# or a position the scan cannot read whole (fail closed).
+# `definedness.routineIdentityExact` decides from two keys.
+
+const stForeignPragmas = ["importc", "importcpp", "importobjc", "importjs",
+                          "dynlib", "header", "nodecl", "asmnostackframe",
+                          "codegendecl"]
+  ## A routine whose code is not Nim's prologue and body as written.
+
+proc stWord(n: NimNode): string =
+  nameOf(n).toLowerAscii.replace("_", "")
+
+proc mentionsStackTrace(n: NimNode): bool =
+  ## An identifier under `n` reads `stackTrace` (any spelling).
+  if n.kind in {nnkIdent, nnkSym}: return stWord(n) == "stacktrace"
+  if n.kind == nnkAccQuoted:
+    return spelledName(n).toLowerAscii.replace("_", "") == "stacktrace"
+  for c in n:
+    if mentionsStackTrace(c): return true
+
+proc pragmaStackTrace(n: NimNode): bool =
+  ## A pragma statement under `n` (a typed body: a template's or a macro's
+  ## push is a pragma statement there) names `stackTrace`.
+  if n.kind == nnkPragma and mentionsStackTrace(n): return true
+  for c in n:
+    if pragmaStackTrace(c): return true
+
+proc foreignPragma(n: NimNode): bool =
+  for it in n:
+    let k = if it.kind in {nnkExprColonExpr, nnkCall} and it.len > 0: it[0]
+            else: it
+    if stWord(k) in stForeignPragmas: return true
+
+type StRegion = enum
+  srMissing  ## the definition is not in this part of the text
+  srOn       ## found, under no frame naming `stackTrace`
+  srOff      ## found where stack traces may be off, or where it cannot tell
+
+const stPlainKinds = {nnkStmtList, nnkStmtListExpr, nnkLetSection,
+                      nnkVarSection, nnkIdentDefs, nnkBlockStmt, nnkIfStmt,
+                      nnkElifBranch, nnkElse, nnkWhileStmt, nnkCaseStmt,
+                      nnkOfBranch, nnkTryStmt, nnkExceptBranch, nnkFinally,
+                      nnkAsgn}
+  ## What a routine may be written inside and still be placed by the text: no
+  ## call (a template's argument is expanded where the template puts it, a
+  ## push of its own around it possibly), no `for` (an iterator's body).
+
+proc stRegionAt(n: NimNode; line: int; lambda: bool; name: string;
+                frames: var seq[bool]; taint: var bool; plain: bool): StRegion =
+  ## The text `n`, in source order, up to the definition written at `line`
+  ## (`name`, or a lambda): `frames` the pushes open, each whether it names
+  ## `stackTrace`; `taint` set once the text loses count (a pop of a frame not
+  ## its own, a `stackTrace` set in statement form, a `when` whose branches
+  ## leave different frames).
+  if n.kind in hostKinds:
+    let here = n.lineInfoObj.line == line or
+               (n.len > 0 and n[0].lineInfoObj.line == line)
+    let isLam = n.kind in {nnkLambda, nnkDo}
+    if here and isLam == lambda and
+       (lambda or nimIdentNormalize(routineNameOf(n[0])) ==
+                  nimIdentNormalize(name)):
+      if n.len > 4 and mentionsStackTrace(n[4]): return srOff
+      if not plain or taint: return srOff
+      for f in frames:
+        if f: return srOff
+      return srOn
+    if n.len > 6:
+      return stRegionAt(n[6], line, lambda, name, frames, taint, plain)
+    return srMissing
+  if n.kind in {nnkTemplateDef, nnkMacroDef}: return srMissing
+  if n.kind == nnkPragma:
+    if isPushPragma(n): frames.add mentionsStackTrace(n)
+    elif isPopPragma(n):
+      if frames.len > 0: frames.setLen(frames.len - 1)
+      else: taint = true
+    elif mentionsStackTrace(n): taint = true
+    return srMissing
+  if n.kind == nnkWhenStmt:
+    let f0 = frames
+    for br in n:
+      var fb = f0
+      for c in br:
+        let r = stRegionAt(c, line, lambda, name, fb, taint, plain)
+        if r != srMissing: return r
+      if fb != f0: taint = true
+    frames = f0
+    return srMissing
+  let inner = plain and n.kind in stPlainKinds
+  for c in n:
+    let r = stRegionAt(c, line, lambda, name, frames, taint, inner)
+    if r != srMissing: return r
+  srMissing
+
+var frameKeyMemo {.compileTime.}: Table[string, string]
+
+proc routineFrameKey*(impl: NimNode): string =
+  ## RFC-0016 HRV-07h. The routine `impl` (a typed definition, a lambda's
+  ## among them) as its stack trace prologue names it, `<name>@<file>`, or ""
+  ## where its code may not carry that prologue (see above). A routine of
+  ## another module than the program's main one is "": a push open at its
+  ## import reaches it, which this reads nowhere.
+  when not buildSemantics.stackTrace:
+    return ""
+  else:
+    if impl == nil or impl.kind notin RoutineNodes or impl.len < 7 or
+       impl[0].kind != nnkSym:
+      return ""
+    let li = impl.lineInfoObj
+    let memo = li.filename & ":" & $li.line & ":" & $li.column & "|" &
+               impl[0].strVal
+    if memo in frameKeyMemo: return frameKeyMemo[memo]
+    frameKeyMemo[memo] = ""
+    if impl[6].kind == nnkEmpty or mentionsStackTrace(impl[4]) or
+       foreignPragma(impl[4]):
+      return ""
+    let fileRaw = anchored(li.filename)
+    let file = normalPath(if fileRaw.len > 0: fileRaw else: li.filename)
+    if file.len == 0 or isOwnRuntime(file) or isStdlibFile(file): return ""
+    let rootAt = anchored(moduleFileOf(impl[0], li.filename))
+    let root = normalPath(if rootAt.len > 0: rootAt
+                          else: moduleFileOf(impl[0], li.filename))
+    let mainAt = anchored(querySetting(projectFull))
+    let main = normalPath(if mainAt.len > 0: mainAt
+                          else: querySetting(projectFull))
+    if root != main: return ""
+    let sp = scannedPosition(impl)
+    if sp.why.len > 0 or sp.unreadable.len > 0: return ""
+    # The routines it is declared inside, typed: a template's or a macro's
+    # push is a pragma statement in their bodies.
+    var o = impl[0].owner
+    while o != nil and o.kind == nnkSym and o.symKind in typedHostKinds:
+      let h =
+        try: o.getImpl
+        except CatchableError: nil
+      if h == nil or h.kind notin RoutineNodes or h.len <= 6 or
+         mentionsStackTrace(h[4]) or pragmaStackTrace(h[6]):
+        return ""
+      o = o.owner
+    let ast = bodyAstOf(file)
+    if ast == nil: return ""
+    var frames: seq[bool]
+    var taint = false
+    let lambda = impl.kind in {nnkLambda, nnkDo}
+    let nm = impl[0].strVal
+    if stRegionAt(ast, li.line, lambda, nm, frames, taint, true) != srOn:
+      return ""
+    result = nm & "@" & file.extractFilename
+    frameKeyMemo[memo] = result
+
 when compilerCheckOptions:
   proc compilerPosition(impl: NimNode; file, root, rootRaw: string): ScanPosition =
     ## RFC-0016 W4: the compiler recorded the routine's options on its symbol,

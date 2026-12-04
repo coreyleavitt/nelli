@@ -295,6 +295,12 @@ type
     written: HashSet[string]
       ## Names a closure call's `var` formals write (every argument's names
       ## when the call does not say which formals are `var`).
+    uses: CountTable[string]
+      ## RFC-0016 HRV-24e. How often each name is read.
+    cmpUses: CountTable[string]
+      ## RFC-0016 HRV-24e. How often each name is read as a bare operand of
+      ## `==` or `!=` whose other operand is a bare name or `nil`: an
+      ## address compared that way is only read, never kept or stored.
 
 proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
                         closure: var ClosureFacts) =
@@ -302,7 +308,14 @@ proc collectVarRefsImpl(e: IRExpr, into: var HashSet[string];
   case e.kind
   of iekVar:
     into.incl e.vname
+    closure.uses.inc e.vname
   of iekBinop:
+    let l = e.lhs
+    let r = e.rhs
+    if e.bop in {bEq, bNe} and l != nil and r != nil and
+       l.kind in {iekVar, iekNil} and r.kind in {iekVar, iekNil}:
+      for side in [l, r]:
+        if side.kind == iekVar: closure.cmpUses.inc side.vname
     collectVarRefsImpl(e.lhs, into, closure)
     collectVarRefsImpl(e.rhs, into, closure)
   of iekUnop:
@@ -459,10 +472,12 @@ type
     ## pointer formals, over every path: `known` when its body does nothing
     ## else with the pointer than dereference it, store through it and hand
     ## it to another such formal; `any` when some store exists, whose values
-    ## all lie in `hull`.
+    ## all lie in `hull`. RFC-0016 HRV-24e: and copy it into a local, compare
+    ## it, or return it bare (`returned`: the call's result may be it).
     known*: bool
     any*: bool
     hull*: Interval
+    returned*: bool
 
   BanPolicy* = object
     ## Issue #161 slice 3. What the pre-lowering scan is looking for.
@@ -486,13 +501,10 @@ type
       ## union over every `let` and assignment), from `buildDefUse`.
     roots*: HashSet[string]
       ## RFC-0016 HRV-24b. The non-int params: inputs the trace may stop at.
-    untraceable*: bool
-      ## RFC-0016 HRV-24b. The body holds code the def-use cannot see into
-      ## (`DefUse.untraceable`): every unprovable node bans every int param.
     callShapes*: Table[string, CallShape]
       ## RFC-0016 HRV-24c. Per walked callee key (`IRProgram.procs`), what a
       ## call to it writes (`CallShape`). A callee not here writes every name
-      ## its arguments read, and a nested one keeps the body untraceable.
+      ## its arguments read.
 
 proc wrapProvable(e: IRExpr, pol: BanPolicy): bool =
   ## Issue #161 slice 3. Under UNCHECKED arithmetic semantics (`acOverflow`
@@ -541,12 +553,6 @@ type
       ## Names written other than by a `let` or an assignment (a statement's
       ## result, a call argument a callee may write, an address-taken local,
       ## an element store): `defs` is not every value such a name holds.
-    untraceable: bool
-      ## The body holds code that reads and writes variables no statement
-      ## here names: a declined statement, an unsafe cast, or a call to a
-      ## nested routine whose captures are not known (HRV-24c: a lambda, a
-      ## closure call, a higher-order call and a nested routine with a
-      ## `CallShape` are traced through the heap instead).
     shapes: Table[string, CallShape]
       ## RFC-0016 HRV-24c. `BanPolicy.callShapes`.
     captured: HashSet[string]
@@ -577,6 +583,21 @@ type
       ## RFC-0016 HRV-24d. For an address-taken local whose cell is only
       ## read, stored through and handed to summarized pointer formals: the
       ## hulls of what those callees store into it.
+    copies: Table[string, seq[string]]
+      ## RFC-0016 HRV-24e. Per name, the names a `let` or an assignment
+      ## gives its bare value (`let q = p`): they may hold the same address.
+    retArgs: seq[tuple[arg, callee: string, idx: int, ret: string]]
+      ## RFC-0016 HRV-24e. A bare name handed to a shaped call that binds a
+      ## result: when the callee may return that formal (`returned`), the
+      ## result may hold the name's address.
+    returnsBare: HashSet[string]
+      ## RFC-0016 HRV-24e. Names a `return` gives back bare.
+    addressed: HashSet[string]
+      ## RFC-0016 HRV-24e. Every name whose address is taken (`addr p`).
+    callCaptured: HashSet[string]
+      ## RFC-0016 HRV-24e. Every name a shaped nested routine called here
+      ## captures (`CallShape.captures`): its body reads it where no edge
+      ## of this body follows.
 
 proc addProv(prov: var Table[string, HashSet[string]], name: string,
              refs: HashSet[string]) =
@@ -594,7 +615,11 @@ proc refsOf(du: var DefUse; e: IRExpr): HashSet[string] =
   ## (HRV-24b) the whole body was untraceable.
   var closure: ClosureFacts
   collectVarRefs(e, result, closure)
-  du.seen.incl result   ## RFC-0016 HRV-24d
+  ## RFC-0016 HRV-24d; HRV-24e: a name read only in an address comparison
+  ## (`p == q`, `p != nil`) is not `seen`.
+  for n in result:
+    if closure.uses.getOrDefault(n) > closure.cmpUses.getOrDefault(n):
+      du.seen.incl n
   if closure.seen:
     addProv(du.prov, HeapName, result)
     du.captured.incl closure.captures
@@ -642,18 +667,28 @@ proc defUse(s: IRStmt; du: var DefUse) =
       defUse(br.body, du)
     defUse(s.elseBody, du)
   of isLet:
-    du.tie(s.lname, du.refsOf(s.lvalue))
+    # RFC-0016 HRV-24e: a bare name's value is a copy (`copies`), not a
+    # use that could keep an address.
+    if s.lvalue != nil and s.lvalue.kind == iekVar:
+      du.tie(s.lname, du.ptrRefs(s.lvalue))
+      du.copies.mgetOrPut(s.lvalue.vname, @[]).add s.lname
+    else:
+      du.tie(s.lname, du.refsOf(s.lvalue))
+      du.bound.incl s.lname
     du.declared.incl s.lname
-    du.bound.incl s.lname
     if s.lname in du.letTys and du.letTys[s.lname] != s.lty:
       du.letTys[s.lname] = nil   ## two declarations: no one type
     else:
       du.letTys[s.lname] = s.lty
     du.defs.mgetOrPut(s.lname, @[]).add s.lvalue
   of isAssign:
-    du.tie(s.aname, du.refsOf(s.avalue))
+    if s.avalue != nil and s.avalue.kind == iekVar:   ## RFC-0016 HRV-24e
+      du.tie(s.aname, du.ptrRefs(s.avalue))
+      du.copies.mgetOrPut(s.avalue.vname, @[]).add s.aname
+    else:
+      du.tie(s.aname, du.refsOf(s.avalue))
+      du.bound.incl s.aname
     du.assigned.incl s.aname
-    du.bound.incl s.aname
     du.defs.mgetOrPut(s.aname, @[]).add s.avalue
   of isWhile:
     discard du.refsOf(s.wcond)
@@ -671,38 +706,44 @@ proc defUse(s: IRStmt; du: var DefUse) =
     var written: HashSet[string]
     let shaped = not s.opaque and du.shapes.hasKey(s.callee) and
                  du.shapes[s.callee].varFormals.len == s.cargs.len
-    # RFC-0016 HRV-24d: a nested routine the walk has no shape for is
-    # either opaque (its effect summary, `opaqueHavoc`, names what it
-    # writes; the ban stays for that kind, below) or not registered, which
-    # the walk taints or halts, so no exact verdict rides past it. A shape
-    # of another arity still names the captures.
-    if not shaped and s.callee.endsWith("#nested") and s.opaque and
-       not s.opaqueInert:
-      du.untraceable = true
+    # RFC-0016 HRV-24d, HRV-24e: a nested routine the walk has no shape
+    # for is not registered (the walk taints or halts the path, so no exact
+    # verdict rides past it); an opaque call never carries a nested key (the
+    # parser names it by its bare symbol) and is the opaque arm below: its
+    # effect summary (`opaqueHavoc`) when inert, a tainted path otherwise.
     for i, a in s.cargs:
       # RFC-0016 HRV-24d: a bare pointer handed to a shaped call is read by
       # it (`ptrArgs`: whether it does more is the callee's summary).
       let ar = if shaped: du.ptrRefs(a) else: du.refsOf(a)
       if shaped and a != nil and a.kind == iekVar:
         du.ptrArgs.mgetOrPut(a.vname, @[]).add (callee: s.callee, idx: i)
+        if s.retName.len > 0:   ## RFC-0016 HRV-24e
+          du.retArgs.add (arg: a.vname, callee: s.callee, idx: i,
+                          ret: s.retName)
       r.incl ar
       if not shaped or du.shapes[s.callee].varFormals[i]: written.incl ar
     if du.shapes.hasKey(s.callee) and not s.opaque:
       for c in du.shapes[s.callee].captures:
         r.incl c
         written.incl c
+        du.callCaptured.incl c   ## RFC-0016 HRV-24e
     if s.opaque and s.opaqueInert:
-      discard   ## #163 slice 4: proven to touch no symbolic state
+      discard   ## #163 slice 4: its arguments are values it cannot write
     else:
       for v in r:
         du.tie(v, r)
         du.tie(v, heap)
       for v in written: du.otherWrites.incl v
       du.tie(HeapName, r)
-      for h in s.opaqueHavoc:
-        du.tie(h, r)
-        du.tie(h, heap)
-        du.otherWrites.incl h
+    # RFC-0016 HRV-24e: the names an opaque call's effect summary lists
+    # (`opaqueHavoc`, set only on an INERT call) hold a fresh value after
+    # it (`havocOpaqueWrites`). This sat under the non-inert arm, where the
+    # list is empty, so a local an inert opaque routine writes (a nested
+    # one's capture, a `var` actual) kept the interval of its own `let`s.
+    for h in s.opaqueHavoc:
+      du.tie(h, r)
+      du.tie(h, heap)
+      du.otherWrites.incl h
     du.bindFresh(s.retName, r + heap)
   of isIndex:
     du.bindFresh(s.ixRetName, du.refsOf(s.ixArr) + du.refsOf(s.ixIdx) + heap)
@@ -727,6 +768,7 @@ proc defUse(s: IRStmt; du: var DefUse) =
     du.bindFresh(s.dRetName, du.ptrRefs(s.dPtr) + heap)
   of isNew:
     if s.nAddrOf.len > 0:
+      du.addressed.incl s.nAddrOf   ## RFC-0016 HRV-24e
       # `addr x`: the cell is `x`, and a store through it writes `x`.
       # RFC-0016 HRV-24d: of a scalar local, which stores reach `x` is
       # settled once every use of the cell is known (`settleCells`).
@@ -757,7 +799,10 @@ proc defUse(s: IRStmt; du: var DefUse) =
   of isAssert, isAssume:
     discard du.refsOf(s.acond)
   of isReturn:
-    discard du.refsOf(s.retExpr)
+    if s.retExpr != nil and s.retExpr.kind == iekVar:   ## RFC-0016 HRV-24e
+      du.returnsBare.incl s.retExpr.vname
+    else:
+      discard du.refsOf(s.retExpr)
   of isRaise:
     discard du.refsOf(s.raiseMsg)
   of isUnsupported, isUnsafeCast, isBreak, isContinue, isTargetLabel,
@@ -790,6 +835,55 @@ proc buildDefUse(s: IRStmt; params: HashSet[string];
       result.otherWrites.incl n
   result.settleCells()
 
+template aliasClassOf(du: DefUse; root: string; retOk: untyped): seq[string] =
+  ## RFC-0016 HRV-24e. Every name that may hold the address `root` holds:
+  ## `root`, the names a bare copy gives it (`copies`), and the result of a
+  ## shaped call it is handed to bare whose formal may be returned (`retOk`,
+  ## over the injected `rc` callee and `ri` formal index). The closure of
+  ## those edges: any other way the address reaches a name is a use that
+  ## puts a member in `seen`, `captured` or `addressed`.
+  var cls = @[root]
+  var inCls = toHashSet([root])
+  var i = 0
+  while i < cls.len:
+    let m = cls[i]
+    inc i
+    for d in du.copies.getOrDefault(m):
+      if d notin inCls:
+        inCls.incl d
+        cls.add d
+    for ra in du.retArgs:
+      if ra.arg == m and ra.ret notin inCls:
+        let rc {.inject.} = ra.callee
+        let ri {.inject.} = ra.idx
+        if retOk:
+          inCls.incl ra.ret
+          cls.add ra.ret
+  cls
+
+proc returnsFormal(shapes: Table[string, CallShape]; callee: string;
+                   idx: int): bool =
+  ## RFC-0016 HRV-24e. Whether a call to `callee` may return its formal
+  ## `idx` (summarized: `PtrStores.returned`).
+  if not shapes.hasKey(callee): return false
+  let sh = shapes[callee]
+  idx < sh.ptrStores.len and sh.ptrStores[idx].known and
+    sh.ptrStores[idx].returned
+
+proc escapes(du: DefUse; m, root: string): bool =
+  ## RFC-0016 HRV-24e. A name holding an address does something with it the
+  ## summaries do not follow: reads it anywhere but a dereference, a store's
+  ## target, a bare call argument, a bare copy, a bare `return` or an address
+  ## comparison (`seen`); a closure or a nested routine keeps it
+  ## (`captured`, `callCaptured`); its own address is taken (`addressed`: a
+  ## store through that rebinds it, a load through that copies it where no
+  ## edge names); or, past the root, it is no local of this body (a copy
+  ## into a global, a capture or a formal outlives the body; `result` is
+  ## the routine's return, which the callers read as `returned`).
+  m in du.seen or m in du.captured or m in du.addressed or
+    m in du.callCaptured or
+    (m != root and m != "result" and m notin du.declared)
+
 proc settleCells(du: var DefUse) =
   ## RFC-0016 HRV-24d. An address-taken scalar local `x` keeps its values
   ## known when its cell is used only in pointer positions: dereferenced,
@@ -799,31 +893,42 @@ proc settleCells(du: var DefUse) =
   ## compared, returned, captured, rebound, or handed to an opaque or
   ## unsummarized formal) and `x` is written by code this body does not
   ## name (`otherWrites`), as before (HRV-24c: `addrCall` had no interval).
+  ## RFC-0016 HRV-24e: every name of the cell's alias class
+  ## (`aliasClassOf`: a bare copy, the result of a call returning the
+  ## formal it was handed) is held to the same rule, and an address
+  ## comparison is a read. Returning the cell from this body stays unknown.
   var bad: HashSet[string]   ## a local any of whose cells is not known
   for cell, x in du.cellOf:
     let ty = du.letTys.getOrDefault(x)
-    if cell in du.seen or cell in du.bound or cell in du.captured or
-       ty == nil or ty.kind != itInt:
+    if cell in du.bound or ty == nil or ty.kind != itInt:
       bad.incl x
       continue
     let win = bvWindow(ty.width, ty.signed)
+    let cls = aliasClassOf(du, cell, du.shapes.returnsFormal(rc, ri))
     var ok = true
     var ivs: seq[Interval]
-    for (callee, idx) in du.ptrArgs.getOrDefault(cell):
-      let sh = du.shapes.getOrDefault(callee)
-      if idx >= sh.ptrStores.len or not sh.ptrStores[idx].known:
+    var vals: seq[IRExpr]
+    for m in cls:
+      if du.escapes(m, cell) or m in du.returnsBare or m == "result":
         ok = false
         break
-      let st = sh.ptrStores[idx]
-      if st.any:
-        if st.hull.lo < win.lo or st.hull.hi > win.hi:
-          ok = false     ## natively the store wraps into the local's type
+      for (callee, idx) in du.ptrArgs.getOrDefault(m):
+        let sh = du.shapes.getOrDefault(callee)
+        if idx >= sh.ptrStores.len or not sh.ptrStores[idx].known:
+          ok = false
           break
-        ivs.add st.hull
+        let st = sh.ptrStores[idx]
+        if st.any:
+          if st.hull.lo < win.lo or st.hull.hi > win.hi:
+            ok = false     ## natively the store wraps into the local's type
+            break
+          ivs.add st.hull
+      if not ok: break
+      vals.add du.ptrWrites.getOrDefault(m)
     if not ok:
       bad.incl x
       continue
-    for v in du.ptrWrites.getOrDefault(cell):
+    for v in vals:
       du.defs.mgetOrPut(x, @[]).add v
     du.cellIvs.mgetOrPut(x, @[]).add ivs
   for x in du.addrTaken:
@@ -835,14 +940,18 @@ proc summarizeFormal(key: string; idx: int; procs: Table[string, ProcSig];
                      dus: var Table[string, DefUse];
                      busy: var HashSet[(string, int)]): PtrStores =
   ## RFC-0016 HRV-24d. `PtrStores` of `procs[key]`'s formal `idx`: known
-  ## when it is a by-value formal the body only dereferences, stores
-  ## through (each stored value bounded over the callee's untouched int
-  ## params' type windows) and hands bare to another summarized formal.
-  ## A call cycle through the formal is not summarized.
+  ## when it is a formal the body never rebinds and only dereferences,
+  ## stores through (each stored value bounded over the callee's untouched
+  ## int params' type windows) and hands bare to another summarized formal.
+  ## RFC-0016 HRV-24e: or copies bare into a local, compares, or returns
+  ## bare (`returned`), each name of its alias class (`aliasClassOf`) held
+  ## to the same rule; and a `var` formal too (the call writes back the
+  ## value it was given: the body never rebinds it). A call cycle through
+  ## the formal is not summarized.
   if memo.hasKey((key, idx)): return memo[(key, idx)]
   if (key, idx) in busy or not procs.hasKey(key): return
   let sig = procs[key]
-  if idx >= sig.params.len or sig.params[idx].isVar: return
+  if idx >= sig.params.len: return
   busy.incl (key, idx)
   if not dus.hasKey(key):
     var ps: HashSet[string]
@@ -851,8 +960,7 @@ proc summarizeFormal(key: string; idx: int; procs: Table[string, ProcSig];
   let du = dus[key]
   let f = sig.params[idx].name
   block summarize:
-    if f in du.seen or f in du.bound or f in du.captured or
-       f in du.assigned or f in du.otherWrites:
+    if f in du.bound or f in du.assigned or f in du.otherWrites:
       break summarize
     # Each untouched int formal over its type's window: in an unchecked
     # build a `range` formal may hold any value of its base type (the
@@ -863,21 +971,26 @@ proc summarizeFormal(key: string; idx: int; procs: Table[string, ProcSig];
          fp.name notin du.otherWrites:
         ranges[fp.name] = bvWindow(fp.ty.width, fp.ty.signed)
     var st = PtrStores(known: true)
-    for v in du.ptrWrites.getOrDefault(f):
-      let iv = tryEvalInterval(v, ranges)
-      if iv.isNone: break summarize
-      st.hull = if not st.any: iv.get
-                else: interval(min(st.hull.lo, iv.get.lo),
-                               max(st.hull.hi, iv.get.hi))
-      st.any = true
-    for (callee, j) in du.ptrArgs.getOrDefault(f):
-      let sub = summarizeFormal(callee, j, procs, shapes, memo, dus, busy)
-      if not sub.known: break summarize
-      if sub.any:
-        st.hull = if not st.any: sub.hull
-                else: interval(min(st.hull.lo, sub.hull.lo),
-                               max(st.hull.hi, sub.hull.hi))
+    let cls = aliasClassOf(du, f,
+      summarizeFormal(rc, ri, procs, shapes, memo, dus, busy).returned)
+    for m in cls:
+      if du.escapes(m, f): break summarize
+      if m in du.returnsBare or m == "result": st.returned = true
+      for v in du.ptrWrites.getOrDefault(m):
+        let iv = tryEvalInterval(v, ranges)
+        if iv.isNone: break summarize
+        st.hull = if not st.any: iv.get
+                  else: interval(min(st.hull.lo, iv.get.lo),
+                                 max(st.hull.hi, iv.get.hi))
         st.any = true
+      for (callee, j) in du.ptrArgs.getOrDefault(m):
+        let sub = summarizeFormal(callee, j, procs, shapes, memo, dus, busy)
+        if not sub.known: break summarize
+        if sub.any:
+          st.hull = if not st.any: sub.hull
+                  else: interval(min(st.hull.lo, sub.hull.lo),
+                                 max(st.hull.hi, sub.hull.hi))
+          st.any = true
     result = st
   busy.excl (key, idx)
   memo[(key, idx)] = result
@@ -1241,11 +1354,11 @@ proc flowIntervals(s: IRStmt; du: DefUse; pol: var BanPolicy) =
 proc banUnprovable(e: IRExpr, pol: BanPolicy, banned: var HashSet[string]) =
   ## RFC-0016 HRV-24. `e` is arithmetic the interval proof cannot bound under
   ## unchecked semantics. Whole-program ban (every int param) unless the
-  ## policy is per-node, the body is traceable and every dependency of `e`
+  ## policy is per-node, every leaf is traced (`provLeafOk`) and every dependency of `e`
   ## is traced to a param: then only the int params it depends on are
   ## banned. A non-int param (HRV-24b) is a root: its value on entry is an
   ## input no int param's value is in, and every write to it is traced.
-  if not pol.perNode or pol.untraceable or not provLeafOk(e):
+  if not pol.perNode or not provLeafOk(e):
     banned.incl pol.intVars
     return
   var refs: HashSet[string]
@@ -1455,10 +1568,8 @@ proc collectBan*(s: IRStmt, pol: BanPolicy): HashSet[string] =
   if pol.wrapScan and pol.perNode:
     let du = buildDefUse(s, pol.intVars + pol.roots, pol.callShapes)
     pol.prov = du.prov
-    pol.untraceable = du.untraceable
-    if not du.untraceable:
-      localIntervals(du, pol)
-      flowIntervals(s, du, pol)   ## RFC-0016 HRV-24c
+    localIntervals(du, pol)
+    flowIntervals(s, du, pol)   ## RFC-0016 HRV-24c
   collectBanImpl(s, pol)
 
 proc collectBan*(s: IRStmt,

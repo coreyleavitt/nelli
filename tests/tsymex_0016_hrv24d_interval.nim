@@ -23,10 +23,10 @@
 ## callee keeps the pointer (`addrEscape`), or stores a value that wraps
 ## natively (`addrWide`). Every `sxSat` is replayed natively by `pinFind`.
 ##
-## Kept by name (HRV-24e): `q.len + a` over a seq (`seqLenPlus`: under
-## `-d:danger` the runtime computes a seq's allocation size unchecked, so a
-## length up to `high(int) - 1` is reachable), a callee that does anything
-## else with its `ptr` formal than read and store through it.
+## Kept by name: `q.len + a` over a seq (`seqLenPlus`: under `-d:danger` a
+## `seq[int]` reaches `len == high(int)` natively, HRV-24e's probe pin). A
+## callee returning its `ptr` formal promotes since HRV-24e (`addrEscape`);
+## one storing it where no name follows it stays declined (HRV-24f).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -73,12 +73,18 @@ proc addrChainTwin(s: string, a: range[0'i64..100'i64]) =
   setPP(addr n)
   if a - n == 1101: symexTarget("hit")
 proc addrEscape(s: string, a: range[0'i64..100'i64]) =
-  ## The callee returns the pointer: a later store through it reaches `n`
-  ## from code the call does not name, so `n` has no interval.
+  ## The callee returns the pointer: a later store through it reaches `n`.
+  ## HRV-24e: the result is one more name for `n`'s cell (the callee
+  ## returns its formal bare), so its store is `n`'s value: promotes 1.
   var n = s.len
   let q = retP(addr n)
   q[] = -1000
   if a - n == 1005: symexTarget("hit")
+proc addrEscapeTwin(s: string, a: range[0'i64..100'i64]) =
+  var n = s.len
+  let q = retP(addr n)
+  q[] = -1000
+  if a - n == 1101: symexTarget("hit")
 proc addrWide(s: string, a: range[0'i64..100'i64], c: bool) =
   ## The callee may store `high(int)`: `a + n` may leave int64 (undefined
   ## natively), so `n`'s hull holds no proof and nothing promotes.
@@ -178,8 +184,9 @@ suite "HRV-24d: a local whose address reaches a call":
     promotes(addrChain, 1)
     unsat(addrChainTwin)
 
-  test "the callee keeps the pointer, or stores what wraps: no interval":
-    promotes(addrEscape, 0)
+  test "the callee returns the pointer (HRV-24e), or stores what wraps":
+    promotes(addrEscape, 1)
+    unsat(addrEscapeTwin)
     promotes(addrWide, 0)
 
 suite "HRV-24d: a declined statement or an unsafe cast bans nothing more":

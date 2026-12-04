@@ -453,6 +453,15 @@ proc w4(i: int) =
   ## outside the model: a copy of the global
   var cp = gD9
   if i >= 0 and i < 2 and cp[i](3) == 6: symexTarget("hit")
+var gE9 = @[f0, f1]
+proc peek9(): int {.symexOpaque.} =
+  ## a reader the walk never enters (opaque): `gE9` is not read-closed
+  gE9.len
+proc w5(i: int) =
+  ## admitted by the scan (a literal, `len`, a call through an element), but
+  ## a routine outside the walk reads it
+  gE9 = @[f0, f1]
+  if i >= 0 and i < 2 and peek9() == 2 and gE9[i](3) == 6: symexTarget("hit")
 
 template sat(f: untyped) =
   block:
@@ -656,11 +665,18 @@ suite "HRV-07i: a module-level seq of routines":
       check e.kind in {ceClosureUnknownCallee, feGlobalHavoc}
       if e.kind == ceClosureUnknownCallee: unknown = true
     check unknown
-  test "a shape outside the model (a copy of the global) declines":
+  test "a shape outside the model (a copy of the global) declines by one kind":
+    ## was four at once (feGlobalReadUnmodelled, seNestedSeqUnsupported,
+    ## ceUnsupportedHof, ceClosureUnknownCallee)
     let r = pinFind(w4, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status notin {sxSat, sxUnsat}
-    check r.errors.len > 0
-    # still several kinds at once (feGlobalReadUnmodelled,
-    # seNestedSeqUnsupported, ceUnsupportedHof, ceClosureUnknownCallee):
-    # the one named decline for a shape outside the model is open
+    var kinds: set[SymexErrorKind]
+    for e in r.errors:
+      if taintsRun(e): kinds.incl e.kind
+    check kinds == {seNestedSeqUnsupported}
+    pinDecline(w4, declKey, seNestedSeqUnsupported, needle = "`gD9`")
+  test "a global the scan admits but code outside the walk reads declines":
+    check native(w5(1)) == "hit"
+    pinDecline(w5, declKey, feGlobalRouteUnproved,
+               needle = "not read-closed")

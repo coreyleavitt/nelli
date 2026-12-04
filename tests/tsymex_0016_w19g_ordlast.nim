@@ -31,7 +31,6 @@ import ./s8cu_helpers
 const slotWalk = cellKey(axConstruct, "for/table/lenChangedAssertOff")
 const removedKept = cellKey(faGeneric, "w19g_removedKept")
 const dequeTail = cellKey(faGeneric, "w19g_dequeTail")
-const largestSlot0 = cellKey(faGeneric, "w19g_largestSlot0")
 
 # ---- a length change at the last entry, no assert (`int16`, the fixture's) -
 
@@ -221,6 +220,14 @@ proc ctLargestEmptied(v: int) =    # emptied by removals: slot 0 is (0, 0),
     t.inc(5, -1)
     t.del(7)
     if t.len == 0 and t.largest == (0'i16, 0): symexTarget("hit")
+proc ctLargestEmptiedT(v: int) =   # W-19i: the refuting twin
+  if v == 4:
+    var t: CountTable[int16]
+    t.inc(5)
+    t.inc(7)
+    t.inc(5, -1)
+    t.del(7)
+    if t.len == 0 and t.largest != (0'i16, 0): symexTarget("hit")
 
 proc dqDirtyTail(v: int) =         # an `mitems` write past the tail lands in
   if v == 4:                       # a slot the deque does not hold, which a
@@ -266,6 +273,7 @@ suite "W-19g: natively (the walker's ground truth)":
     check native(tabKeysLast(4)) == "hit"
     check native(tabKeysLastT(4)) == "ran"
     check native(ctLargestEmptied(4)) == "hit"
+    check native(ctLargestEmptiedT(4)) == "ran"
     check native(dqDirtyTail(4)) == "hit"
 
 suite "W-19g: an OrderedTable's last entry (was declined)":
@@ -292,17 +300,16 @@ suite "W-19g: a change at an earlier entry (W-19i: the walk simulated)":
 
 suite "W-19g: still declined by name (W-19i)":
 
-  test "CountTable `largest` of an empty table: storage or none":
+  test "CountTable `largest` of an empty table: storage or none (W-19i: exact)":
     # Allocated, an empty table's slot 0 is always `(default(A), 0)`
     # (`delImplIdx`, `clearImpl` and `enlarge` leave no key in an empty
-    # slot); unallocated, the read is an IndexDefect. Whether the table
-    # holds storage is not modelled.
-    pinDecline(ctLargestEmptied, largestSlot0, feUnsupportedOp,
-               needle = "slot 0")
+    # slot); unallocated, the read is an IndexDefect. W-19i: a local
+    # table's storage is tracked (`ctStoreDecl`).
+    exactSat(ctLargestEmptied, ctLargestEmptiedT)
   test "a Deque past its last element: a slot an `mitems` write can dirty":
     pinDecline(dqDirtyTail, dequeTail, feUnsupportedOp,
                needle = "past the deque's last element")
 
 suite "W-19g: version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 752
+    check parseInt(symexWalkerVersion) >= 754

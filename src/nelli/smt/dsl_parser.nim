@@ -1704,6 +1704,12 @@ type
                                    ## being parsed and the statements before
                                    ## it in its list (`parseDeferList`), read
                                    ## by `tableWalkSim`.
+    ctStores*: seq[tuple[sym: NimNode, ghost: string]]
+                                   ## RFC-0016 W-19i (3). Per local CountTable
+                                   ## whose every mention is read
+                                   ## (`ctStoreDecl`), the IR bool that holds
+                                   ## whether its storage exists, last
+                                   ## declared last (`ctStoreOf`).
     iterBodies*: seq[tuple[own: bool, caller: set[CheckOption]]]
                                    ## RFC-0016 W3-z P2. Per iterator being
                                    ## inlined, innermost last: `own` where it
@@ -16345,6 +16351,110 @@ proc parseToHashSet(n, calleeSym: NimNode; preamble: var seq[IRStmt];
     "toHashSet: argument shape")
   zeroValueForType(setTy)
 
+const ctStoreMutators = ["inc", "[]=", "del", "clear", "pop", "merge"]
+  ## RFC-0016 W-19i (3). The CountTable routines that take the table by `var`
+  ## and that `ctStoreDecl` follows; `ctStoreFills` of them can allocate.
+const ctStoreFills = ["inc", "[]=", "merge"]
+
+proc ctStoreOf(ctx: ParseCtx; n: NimNode): string =
+  ## RFC-0016 W-19i (3). The storage ghost of the tracked CountTable `n`
+  ## names (a symbol, its `HiddenAddr` peeled), "" when it is not tracked.
+  let s = varSymOperand(n)
+  if s == nil: return ""
+  for k in countdown(ctx.ctStores.high, 0):
+    if ctx.ctStores[k].sym == s: return ctx.ctStores[k].ghost
+  ""
+
+proc ctStoreInit(ctx: ParseCtx; ini: NimNode): IRExpr =
+  ## RFC-0016 W-19i (3). Whether a CountTable built by `ini` has storage:
+  ## none for the default value, some from `initCountTable`/`toCountTable`
+  ## (`initImpl`), a tracked table's own. nil for any other initializer.
+  if ini.kind == nnkEmpty: return mkBoolLit(false)
+  let x = unwrapHidden(ini)
+  if x.kind == nnkSym:
+    let g = ctx.ctStoreOf(x)
+    return (if g.len > 0: mkVar(g) else: nil)
+  if x.kind in {nnkCall, nnkCommand} and x.len >= 1:
+    var callee = x[0]
+    if callee.kind == nnkBracketExpr and callee.len >= 1: callee = callee[0]
+    if callee.kind == nnkSym and isStdlibDecl(callee) and
+       callee.strVal in ["initCountTable", "toCountTable"]:
+      return mkBoolLit(true)
+  nil
+
+proc ctStoreUsesOk(n, sym: NimNode; ctx: ParseCtx;
+                   chain: var seq[NimNode]): bool =
+  ## RFC-0016 W-19i (3). Every mention of `sym` under `n` is one the ghost
+  ## follows: a by-value read, the table of a `ctStoreMutators` call (one
+  ## that can allocate only as a statement), or the target of an assignment
+  ## from a table `ctStoreInit` reads. Anything else (`addr`, a `var`
+  ## argument of another routine, a routine body that captures it) is not.
+  if n == sym:
+    let p = if chain.len > 0: chain[^1] else: nil
+    if p != nil and p.kind == nnkAsgn and p.len == 2 and p[0] == sym:
+      return ctx.ctStoreInit(p[1]) != nil
+    if p != nil and p.kind in {nnkAddr, nnkHiddenDeref}: return false
+    if p == nil or p.kind != nnkHiddenAddr: return true
+    if chain.len < 2: return false
+    let call = chain[^2]
+    if call.kind notin {nnkCall, nnkCommand} or call.len < 2 or
+       call[1] != p or call[0].kind != nnkSym or
+       call[0].strVal notin ctStoreMutators or not isStdlibDecl(call[0]):
+      return false
+    if call[0].strVal in ctStoreFills:
+      let up = if chain.len >= 3: chain[^3] else: nil
+      return up != nil and up.kind == nnkStmtList
+    return true
+  if n.kind in RoutineNodes: return not mentionsSym(n, sym)
+  if n.len == 0: return true
+  chain.add n
+  for c in n:
+    if not ctStoreUsesOk(c, sym, ctx, chain): return false
+  chain.setLen(chain.len - 1)
+  true
+
+proc ctStoreDecl(ctx: ParseCtx; defs, rest: NimNode): seq[IRStmt] =
+  ## RFC-0016 W-19i (3). The storage ghost of a local CountTable declared by
+  ## `defs` whose every later mention (`rest`, its scope) the ghost follows:
+  ## `let g = <ctStoreInit>`, registered for `ctStoreOf`. Empty otherwise:
+  ## the table is not tracked and its `largest` keeps the named decline.
+  let sym = defs[0]
+  if sym.kind != nnkSym: return
+  let ty = classifyType(sym).ty
+  if ty == nil or ty.kind != itTable or ty.tabFlavor != tfCount: return
+  let ini = ctx.ctStoreInit(defs[2])
+  if ini == nil: return
+  var chain: seq[NimNode]
+  if not ctStoreUsesOk(rest, sym, ctx, chain): return
+  let g = freshSynth(ctx, "ctStore")
+  ctx.ctStores.add (sym: sym, ghost: g)
+  @[mkLet(g, tBool(), ini)]
+
+proc ctStoreUpdate(ctx: ParseCtx; n: NimNode): IRStmt =
+  ## RFC-0016 W-19i (3). After a statement that changes a tracked
+  ## CountTable, its storage ghost: a table holds storage once it has held a
+  ## key (`insertImpl` allocates only to insert, and nothing frees it), so
+  ## after a `ctStoreFills` call `g = g or t.len > 0`; after `t = u`, `u`'s.
+  ## nil for any other statement.
+  if ctx.ctStores.len == 0: return nil
+  if n.kind == nnkAsgn and n.len == 2:
+    let g = ctx.ctStoreOf(n[0])
+    if g.len == 0: return nil
+    let ini = ctx.ctStoreInit(n[1])
+    if ini == nil: return nil
+    return mkAssign(g, ini)
+  if n.kind in {nnkCall, nnkCommand} and n.len >= 2 and
+     n[0].kind == nnkSym and n[0].strVal in ctStoreFills and
+     isStdlibDecl(n[0]):
+    let g = ctx.ctStoreOf(n[1])
+    if g.len == 0: return nil
+    var pre: seq[IRStmt]
+    let tIR = parseExpr(varSymOperand(n[1]), pre, ctx)
+    pre.add mkAssign(g, mkBinop(bOr, mkVar(g),
+      mkBinop(bGt, mkSeqLen(tIR), mkIntLit(0))))
+    return mkBlock(pre)
+  nil
+
 proc parseCountTableExtreme(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                             ctx: ParseCtx): IRExpr =
   ## RFC-0016 PRC-42f. `largest(t)` / `smallest(t)` of a CountTable: a scan of
@@ -16386,6 +16496,14 @@ proc parseCountTableExtreme(n, calleeSym: NimNode; preamble: var seq[IRStmt];
       mkRaise("AssertionDefect", nil)
     elif ia == iaOff and not isLargest:
       mkBlock(@[])
+    elif ia == iaOff and ctx.ctStoreOf(n[1]).len > 0:
+      # RFC-0016 W-19i (3): a tracked table (`ctStoreDecl`). With storage
+      # every empty slot is `(default(A), 0)`, which the scan below gives an
+      # empty table; with none `t.data[0]` is an IndexDefect: the same
+      # out-of-range read here, of the (empty) keys.
+      mkIf(@[mkBranch(mkUnop(uNot, mkVar(ctx.ctStoreOf(n[1]))),
+        mkIndexStmt(freshSynth(ctx, "ctnostore"), mkVar(ks), mkIntLit(0),
+                    tabTy.tabKeyTy, siteLoc(n)))])
     elif ia == iaOff:
       ctx.declineAtSite(feUnsupportedOp,
         siteMsg(n, "`largest` of an empty CountTable whose `assert` is " &
@@ -29896,6 +30014,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
       var rest = newNimNode(nnkStmtList)
       for j in k + 1 ..< items.len: rest.add items[j]
       ctx.noteDeadLocal(c[0], rest)
+      stmts.add ctx.ctStoreDecl(c[0], rest)   # RFC-0016 W-19i (3)
       if c.kind == nnkLetSection and c[0][0].kind == nnkSym:
         ctx.noteSignCmp(c[0], rest)
     ctx.noteSortComparators(c)   # RFC-0016 W-36e
@@ -36183,6 +36302,9 @@ proc parseStmt*(n: NimNode, ctx: ParseCtx): IRStmt =
     let body = parseStmtBare(n, ctx)
     let jt = ctx.popJumpTarget()
     return wrapJumpBlock(jt.brkLabel, body)
+  # RFC-0016 W-19i (3): a tracked CountTable's storage ghost follows it.
+  let ctUpd = ctx.ctStoreUpdate(n)
+  if ctUpd != nil: return mkBlock(@[parseStmtBare(n, ctx), ctUpd])
   parseStmtBare(n, ctx)
 
 proc findVarProcCall(a: NimNode): NimNode =

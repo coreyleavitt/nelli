@@ -29,7 +29,6 @@ import ./w19f_fix_off
 import ./s8cu_helpers
 
 const dequeTail = cellKey(faGeneric, "w19f_dequeTail")
-const largestSlot0 = cellKey(faGeneric, "w19f_largestSlot0")
 
 # ---- Deque iterators, no assert (`Deque[int16]`, the fixture's) -----------
 
@@ -165,12 +164,16 @@ proc ctSmallestMixedOnT(v: int) =
     t.inc(5, 2)
     if t.smallest != (5'i32, 2): symexTarget("hit")
 
-proc ctLargestEmptyOff(v: int) =   # slot 0 of an allocated table: declined
-  if v == 4:
+proc ctLargestEmptyOff(v: int) =   # slot 0 of an allocated table: (0, 0)
+  if v == 4:                       # (W-19i: was declined)
     let t = initCountTable[int16]()
     discard t.largest
     symexTarget("hit")
-proc ctLargestDefaultOff(v: int) = # no storage at all: declined
+proc ctLargestEmptyOffT(v: int) =
+  if v == 4:
+    let t = initCountTable[int16]()
+    if t.largest != (0'i16, 0): symexTarget("hit")
+proc ctLargestDefaultOff(v: int) = # no storage at all: IndexDefect (W-19i)
   if v == 4:
     var t: CountTable[int16]
     discard t.largest
@@ -227,6 +230,7 @@ suite "W-19f: natively (the walker's ground truth)":
     check native(ctSmallestAllNegOn(-3)) == "IndexDefect"
     check native(ctSmallestMixedOn(-3)) == "hit"
     check native(ctLargestEmptyOff(4)) == "hit"
+    check native(ctLargestEmptyOffT(4)) == "ran"
     check native(ctLargestDefaultOff(4)) == "IndexDefect"
     check native(ordKeysGrowOff(4)) == "hit"
     check native(ordKeysGrowOffT(4)) == "ran"
@@ -256,11 +260,11 @@ suite "W-19f: a CountTable without the assert":
     exactRaise(ctSmallestAllNegOff, "IndexDefect", "AssertionDefect")
     exactRaise(ctSmallestAllNegOn, "IndexDefect", "AssertionDefect")
     exactSat(ctSmallestMixedOn, ctSmallestMixedOnT)
-  test "`largest` of an empty table reads slot 0 of its storage: declined":
-    pinDecline(ctLargestEmptyOff, largestSlot0, feUnsupportedOp,
-               needle = "slot 0")
-    pinDecline(ctLargestDefaultOff, largestSlot0, feUnsupportedOp,
-               needle = "slot 0")
+  test "`largest` of an empty table reads slot 0 of its storage (W-19i)":
+    # Was declined by name; a local table's storage is now tracked
+    # (`ctStoreDecl`, `tsymex_0016_w19i_ghosts`).
+    exactSat(ctLargestEmptyOff, ctLargestEmptyOffT)
+    exactRaise(ctLargestDefaultOff, "IndexDefect", "AssertionDefect")
 
 suite "W-19f: an OrderedTable's walk without the assert (exact since W-19g)":
   test "OrderedTable keys grown at its last entry: the walk ends":
@@ -270,4 +274,4 @@ suite "W-19f: an OrderedTable's walk without the assert (exact since W-19g)":
 
 suite "W-19f: version":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 708
+    check parseInt(symexWalkerVersion) >= 754

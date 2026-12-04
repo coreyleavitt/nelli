@@ -2010,6 +2010,7 @@ task test, "Run the test suite":
             "tsymex_0016_w19h_capacity",
             "tsymex_0016_w19i_slotlayout",
             "tsymex_0016_w19i_simwalk",
+            "tsymex_0016_w19i_ghosts",
             "tsymex_0016_int57_strlenstall",
             "tsymex_0016_int57_backstop",
             # RFC-0016 INT-57 / INT-74: the rendering order proved per band; a

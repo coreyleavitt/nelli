@@ -60,6 +60,15 @@ proc tu5(a: int) =
 proc tu5s(a: int) =
   let t = sorted(@[(a, 2), (1, 5), (a, 1)])
   if a == 1 and t[0] == (1, 1) and t[2] == (1, 2): symexTarget("hit")
+# a string field: the order step is `str.<=` both ways (`orderChain`), so
+# the refutation is exact at a free length
+proc tus1(s: seq[(string, int)]) =
+  let t = sorted(s)
+  if t.len >= 2 and t[0][0] > t[1][0]: symexTarget("hit")
+# its witness runs out of `seqQueryRLimit` (a budget, named; W-36o)
+proc tus1s(s: seq[(string, int)]) =
+  let t = sorted(s)
+  if t.len >= 2 and t[0][0] < t[1][0]: symexTarget("hit")
 # ---- (1b) a float field: W-36m's split ---------------------------------------
 # off the NaN path at a free length: a witness is the model's
 proc tf1(s: seq[(float, int)]) =
@@ -145,6 +154,10 @@ suite "W-36n (1): a tuple element by cmp":
     check pinFind(tu4s, tLabel("hit")).status == sxSat
     check pinFind(tu5, tLabel("hit")).status == sxSat
     check pinFind(tu5s, tLabel("hit")).status == sxUnsat
+  test "a string field at a free length: the refutation exact, the witness a named budget":
+    check pinFind(tus1, tLabel("hit")).status == sxUnsat
+    pinDecline(tus1s, cellKey(axBuild, "algorithm.sorted/stringTuple/witness"),
+               beSolverUndef, needle = "seqQueryRLimit")
   test "a float field off the NaN path: the model":
     check pinFind(tf1, tLabel("hit")).status == sxSat
     check pinFind(tf1u, tLabel("hit")).status == sxUnsat

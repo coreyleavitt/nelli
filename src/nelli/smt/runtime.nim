@@ -9899,6 +9899,30 @@ proc orderLt(x, y: SymVal): Z3Bool =
   else:
     result = lowerCmp(x, y, bLt).bo
 
+proc orderChain(x, y: SymVal; tail: Z3Bool): Z3Bool =
+  ## RFC-0016 W-36n. For an order tuple with no float field: `x` sorts
+  ## before `y` lexicographically, `tail` deciding where every field is
+  ## `==` (`false`: `orderLt`; `true`: `x <= y`; the index order: the stable
+  ## rank). A field is a total order, so its step `f(x) < f(y) or (f(x) ==
+  ## f(y) and rest)` is `f(x) <= f(y) and (not (f(y) <= f(x)) or rest)`; a
+  ## string field takes that form, `str.<=` alone (W-36k measured `str.<=`
+  ## ten times cheaper than `==` with `str.<`; the `(string, int)` rank at a
+  ## free length ran out of `seqQueryRLimit` with them). Any other field, or
+  ## any other value, is `orderLt` or `orderEq` and `tail`.
+  if x.kind == svTuple and y.kind == svTuple and
+     x.fields.len == y.fields.len:
+    result = tail
+    for i in countdown(x.fields.len - 1, 0):
+      let a = x.fields[i]
+      let b = y.fields[i]
+      if a.kind == svString and b.kind == svString:
+        result = lowerCmp(a, b, bLe).bo and
+          (not lowerCmp(b, a, bLe).bo or result)
+      else:
+        result = orderLt(a, b) or (orderEq(a, b) and result)
+  else:
+    result = orderLt(x, y) or (orderEq(x, y) and tail)
+
 proc seqSomeNaN(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
                 isFloat: bool): Z3Bool =
   ## RFC-0016 W-36j, W-36l. "Some element of the float seq `seqSV` is a
@@ -10035,9 +10059,16 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
   proc keyEq(x, y: SymVal): Z3Bool = orderEq(orderKey(x), orderKey(y))
   proc keyLt(x, y: SymVal): Z3Bool = orderLt(orderKey(x), orderKey(y))
   let isStr = e.hofRetElemTy.kind == itString
+  # W-36n: a tuple with no float field (a total order) and no key: the
+  # lexicographic chain with `str.<=` on a string field (`orderChain`)
+  let isTotTup = e.hofRetElemTy.kind == itTuple and opParts.len == 1 and
+    not orderHasFloat(e.hofRetElemTy)
   proc elemLe(x, y: SymVal): Z3Bool =
     ## `cmp(x, y) * order <= 0`
-    if isStr:
+    if isTotTup:
+      if desc: orderChain(y, x, mkBool(true))
+      else: orderChain(x, y, mkBool(true))
+    elif isStr:
       # W-36k: a string's `cmp` is the byte order (`memcmp` of the common
       # prefix, then the length; Z3's `str.<` on chars <= 0xFF, ADR-0006), a
       # total order, so this is `str.<=` either way round: measured
@@ -10047,7 +10078,10 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     elif desc: keyEq(x, y) or not keyLt(x, y)
     else: keyEq(x, y) or keyLt(x, y)
   proc elemLt(x, y: SymVal): Z3Bool =
-    if desc: keyLt(y, x) else: keyLt(x, y)
+    if isTotTup:
+      if desc: orderChain(y, x, mkBool(false))
+      else: orderChain(x, y, mkBool(false))
+    elif desc: keyLt(y, x) else: keyLt(x, y)
   # W-36n: a tuple with a float field too (`orderHasFloat`)
   let isFloat = orderHasFloat(e.hofRetElemTy)
   # RFC-0016 W-36l: `noNaN`, the split of a float `sort`/`sorted`
@@ -10129,7 +10163,11 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; j, n: Z3Int): Z3Int =
       let x = seqElemAt(seqSV, n - mkInt(1))
       let y = seqElemAt(seqSV, j)
-      let before = elemLt(x, y) or (keyEq(x, y) and n - mkInt(1) < j)
+      let earlier = n - mkInt(1) < j
+      let before =
+        if isTotTup:
+          if desc: orderChain(y, x, earlier) else: orderChain(x, y, earlier)
+        else: elemLt(x, y) or (keyEq(x, y) and earlier)
       ite(n <= mkInt(0), mkInt(0),
           self.apply(j, n - mkInt(1)) + ite(before, mkInt(1), mkInt(0))))
   let find = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, findName,

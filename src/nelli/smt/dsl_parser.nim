@@ -2016,6 +2016,13 @@ type
                                    ## `resultValueDead`, the fields of
                                    ## `result` the caller reads
                                    ## (`resultSlotDead`).
+    orderWalkNode*: NimNode
+                                   ## RFC-0016 W-36l, W-36m. The `sort`/
+                                   ## `sorted` call being parsed as its
+                                   ## walked library body (the arm where
+                                   ## some element of a float seq is a NaN
+                                   ## and the length is one value):
+                                   ## `orderModelOp` models every other.
     signCmpNodes*: seq[NimNode]
                                    ## RFC-0016 W-36e. The `cmp(a, b)`
                                    ## (strings) that are the whole result of
@@ -12411,10 +12418,25 @@ proc fmtPadded(body: IRExpr; toFill: IRExpr; w: int; align, fill: char;
   else:
     mkStrOp(iekStrConcat, "&", @[fmtRepeat(fill, w, toFill), body])
 
+proc fmtPointPiece(sepS: string; sepE: IRExpr): IRExpr =
+  ## RFC-0016 W-36n. The point of a float text: the literal separator, or
+  ## the variable `decimalSep`'s one-byte string `sepE` (`$fsepc`).
+  if sepE == nil: mkStrLit(sepS) else: sepE
+
+proc fmtSepdText(t, sepS: string; sepE: IRExpr): IRExpr =
+  ## RFC-0016 W-36n. A literal float text `t` (at most one `.`) with its
+  ## point the separator: the literal replaced, or `before & sepE & after`
+  ## (no `str.replace`).
+  let k = t.find('.')
+  if sepE == nil or k < 0: return mkStrLit(t.replace(".", sepS))
+  mkStrOp(iekStrConcat, "&", @[
+    mkStrOp(iekStrConcat, "&", @[mkStrLit(t[0 ..< k]), sepE]),
+    mkStrLit(t[k + 1 .. ^1])])
+
 proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
                      p: int; cls: IRType; opnd: NimNode;
                      preamble: var seq[IRStmt]; ctx: ParseCtx;
-                     sep = '.'): IRExpr =
+                     sep = '.'; sepE: IRExpr = nil): IRExpr =
   ## RFC-0016 W-41h. `formatValue(result, x, "<spec>")` of a float with type
   ## `f` or `F` (strformat.nim:522 `formatFloat`): `formatBiggestFloat(x,
   ## ffDecimal, precision)` is C's `snprintf("%#.<p>f")` (`%f` with no
@@ -12443,9 +12465,15 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
   ## IEEE theory does not hold: the text is a fresh choice of the two
   ## (`$fnan`, `feUnsupportedOpHavoc`), so a refutation holds for both and a
   ## hit is replayed.
+  ##
+  ## RFC-0016 W-36n. `sepE`: a `decimalSep` that is not a literal, its
+  ## one-byte string (`$fsepc`). C prints at most one `.` (measured over
+  ## every mode, precision and value class, `scratchpad/w36n-native-probe`),
+  ## and the renderer holds it apart: the point is its own piece of the
+  ## text (`fmtPointPiece`, `fmtSepdText`; `$fgen`'s point term, `:v`), so
+  ## the text is `prefix & sep & suffix`, never a `str.replace`.
   let strTy = IRType(kind: itString)
   let sepS = $sep
-  proc sepd(t: string): string = t.replace(".", sepS)
   let w = spec.minimumWidth
   let up = spec.typ in {'F', 'E', 'G'}
   let w32 = cls.kind == itFloat32
@@ -12517,7 +12545,7 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     ## `nd = 0`: the `#` flag keeps the point)
     let qv = freshSynth(ctx, "fmtFltQ")
     fin.add mkLet(qv, strTy, mkStrOp(iekIntToStr, op & ":q", @[x]))
-    result = @[mkVar(qv), mkStrLit(sepS)]
+    result = @[mkVar(qv), fmtPointPiece(sepS, sepE)]
     template piece(tag: string; width: int) =
       ## `zeros(width - len R) R` of the half `tag` of the op
       let rv = freshSynth(ctx, "fmtFltR")
@@ -12539,7 +12567,7 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     # RFC-0016 W-41i: `%#.<p>e`, `d "." <p digits> "e" sign <at least two
     # exponent digits>`; zero is `0.000000e+00` (its sign kept)
     var zfin: seq[IRStmt]
-    finish(zfin, mkStrLit(sepd("0." & repeat('0', p) & "e+00")))
+    finish(zfin, fmtSepdText("0." & repeat('0', p) & "e+00", sepS, sepE))
     arms.add mkBranch(mkBinop(bEq, x, lit(0.0)), mkBlock(zfin))
     proc sciText(fin: var seq[IRStmt]; op: string) =
       var parts = digits(fin, op, p)
@@ -12578,14 +12606,18 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     let strip = spec.precision == -1
     let pP = max(p, 1)
     var zfin: seq[IRStmt]
-    finish(zfin, mkStrLit(if strip: "0" else: sepd("0." & repeat('0', pP - 1))))
+    finish(zfin, if strip: mkStrLit("0")
+                 else: fmtSepdText("0." & repeat('0', pP - 1), sepS, sepE))
     arms.add mkBranch(mkBinop(bEq, x, lit(0.0)), mkBlock(zfin))
     proc genText(fin: var seq[IRStmt]; op: string) =
       let gv = freshSynth(ctx, "fmtFltGen")
       # the exponent letter rides in the op: `E` upper-cases computed text
+      # W-36n: `:v` and the second operand, a variable `decimalSep`
+      let gArgs = if sepE == nil: @[x] else: @[x, sepE]
       fin.add mkLet(gv, strTy, mkStrOp(iekIntToStr, op & $pP & ":" &
         (if strip: "1" else: "0") & ":" & cs("e") &
-        (if sep == '.': "" else: ":" & $ord(sep)), @[x]))
+        (if sepE != nil: ":v" elif sep == '.': "" else: ":" & $ord(sep)),
+        gArgs))
       finish(fin, mkVar(gv))
     genText(fin, "$fgen:")
     # RFC-0016 W-41k: from 2^63 up (`$fgenH`, `fmtSciRoundHuge`)
@@ -12614,8 +12646,8 @@ proc formatFloatText(n: NimNode; spec: StandardFormatSpecifier;
     var ifin: seq[IRStmt]
     let iq = freshSynth(ctx, "fmtFltI")
     ifin.add mkLet(iq, strTy, mkStrOp(iekIntToStr, "$fint", @[x]))
-    finish(ifin, strCat(@[mkVar(iq), mkStrLit(sepS & repeat('0', p))],
-                        ifin, ctx))
+    finish(ifin, strCat(@[mkVar(iq), fmtPointPiece(sepS, sepE),
+                          mkStrLit(repeat('0', p))], ifin, ctx))
     if p <= fmtFloatPrecCap:
       finish(fin, strCat(digits(fin, "$fscaled:" & $p, p), fin, ctx))
       arms.add mkBranch(mkBinop(bLt, mkVar(ax), lit(float64(1'u64 shl k))),
@@ -13017,11 +13049,19 @@ proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
     if q.kind notin {nnkIntLit .. nnkInt64Lit}:
       return declined("a precision that is not a literal")
     prec = int(q.intVal)
+  # RFC-0016 W-36n: a `decimalSep` that is a variable (a param or a local)
+  # is its one-byte string, the point piece of the text (`formatFloatText`'s
+  # `sepE`); a symbol is read once, with no side effect to order against
+  # the value's. Any other expression declines as before.
+  var sepVar: NimNode = nil
   if n.len >= 5:
     let c = bare(n[4])
-    if c.kind != nnkCharLit:
-      return declined("a decimalSep that is not a literal")
-    sep = chr(c.intVal)
+    if c.kind == nnkCharLit:
+      sep = chr(c.intVal)
+    elif isVarSym(c) and c.typeKind == ntyChar:
+      sepVar = c
+    else:
+      return declined("a decimalSep that is not a literal or a variable")
   # RFC-0016 W-41k: every mode is exact up to 32 (W-41j: `ffDecimal`
   # alone); the parameter is a `range[-1..32]`, so a literal above it does
   # not compile, and this stays fail-closed
@@ -13034,8 +13074,14 @@ proc parseFormatFloatCall(n: NimNode; preamble: var seq[IRStmt];
   spec.typ = mode
   let p = if prec == -1: 6 else: prec
   let opnd = n[1]
+  var sepE: IRExpr = nil
+  if sepVar != nil:
+    let sv = freshSynth(ctx, "fmtFloatSep")
+    preamble.add mkLet(sv, strTy, mkStrOp(iekIntToStr, "$fsepc",
+                                          @[parseExpr(sepVar, preamble, ctx)]))
+    sepE = mkVar(sv)
   formatFloatText(n, spec, p, classifyType(opnd).ty, opnd, preamble, ctx,
-                  sep)
+                  sep, sepE)
 
 proc parseFormatValue(n: NimNode; recvName: string;
                       preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
@@ -21268,6 +21314,30 @@ proc orderKeyChain(e, p: NimNode; keys: var seq[string]): bool =
       return true
   false
 
+proc orderBodySystemOnly(body: NimNode; depth: int): bool =
+  ## RFC-0016 W-36n. Every routine `body` calls is `system`'s (its
+  ## `stdlibRoutineKey` is `system.<name>`), read `depth` calls deep; a call
+  ## through a symbol choice (an open generic body) is false.
+  if body == nil: return true
+  if body.kind in {nnkCall, nnkInfix, nnkPrefix, nnkCommand,
+                   nnkHiddenCallConv} and body.len > 0:
+    let h = body[0]
+    if h.kind in {nnkOpenSymChoice, nnkClosedSymChoice}: return false
+    if h.kind == nnkSym and h.symKind in envOwnerSymKinds + {nskTemplate, nskMacro}:
+      let ri = resolveRoutineImpl(h)
+      let rk = if ri == nil: "" else: stdlibRoutineKey(ri)
+      if not rk.startsWith("system."):
+        return false
+      # the `memcmp` `cmp` of a string field is read for its sign alone,
+      # the byte order (W-36l, `orderCmpAdmitted`); its body is the C
+      # library's, not read
+      if depth > 0 and ri.len > 6 and rk != "system.cmp/string" and
+         not orderBodySystemOnly(ri[6], depth - 1):
+        return false
+  for c in body:
+    if not orderBodySystemOnly(c, depth): return false
+  true
+
 proc orderCmpAdmitted(ci: NimNode; ek: IRTypeKind): bool =
   ## RFC-0016 W-36l. `ci`, the routine a comparator calls, is `system.cmp`:
   ## the generic (`==` then `<`), or over strings the `memcmp` overload
@@ -21276,11 +21346,69 @@ proc orderCmpAdmitted(ci: NimNode; ek: IRTypeKind): bool =
   ## a comparator only for its sign (`cmp(..) * order <= 0`, `> 0`), and
   ## that sign is the byte order: the generic's order (W-36e's
   ## `noteSortComparators`).
+  ##
+  ## RFC-0016 W-36n. Over a tuple (`isOrderTupleTy`) the generic alone, and
+  ## only where every routine its instance body reaches is `system`'s
+  ## (`orderBodySystemOnly`): `cmp[T]` binds `==` and `<` for the tuple, and
+  ## the tuple's `<` the fields' `cmp`, at instantiation, so a user overload
+  ## of any of them would be the comparator; that one is walked.
   if ci == nil: return false
   let k = stdlibRoutineKey(ci)
+  if ek == itTuple:
+    return k == "system.cmp" and ci.len > 6 and
+      orderBodySystemOnly(ci[6], 3)
   k == "system.cmp" or (k == "system.cmp/string" and ek == itString)
 
-proc orderModelOp(n: NimNode; first: string): string =
+proc orderImplicitCmp(ri: NimNode): NimNode =
+  ## RFC-0016 W-36n. The `cmp` a `sort`/`sorted`/`isSorted` overload with no
+  ## comparator parameter passes on (`sorted(a, order)` is `sorted(a,
+  ## system.cmp[T], order)`): the first `cmp` symbol of its body, or nil.
+  if ri == nil: return nil
+  var stack = @[ri]
+  while stack.len > 0:
+    let x = stack.pop()
+    if x.kind == nnkSym:
+      if x.strVal == "cmp" and x.symKind in procValueSymKinds: return x
+      continue
+    for i in countdown(x.len - 1, 0): stack.add x[i]
+  nil
+
+proc parseOrderTupleCmp(n: NimNode; preamble: var seq[IRStmt];
+                        ctx: ParseCtx): IRExpr =
+  ## RFC-0016 W-36n. `x < y` / `x <= y` of two order tuples
+  ## (`isOrderTupleTy`) whose operator is `system`'s generic tuple one and
+  ## whose instance reaches `system` routines alone (`orderBodySystemOnly`),
+  ## or nil. That body (system/comparisons.nim) reads each field's `cmp`
+  ## in turn: below 0 is true, above 0 false, 0 the next field; past the
+  ## last, false for `<` and true for `<=`. A field's `cmp` is below 0
+  ## exactly where its `<` holds and 0 where its `==` does (a NaN's is 1
+  ## both ways: false, the later fields unread), so the result is
+  ## `f0 < g0 or (f0 == g0 and (...))`, the fields' own `<`/`==` (`orderLt`
+  ## in `runtime.nim` is the same composition). The walked `cmp[T]` of a
+  ## float tuple sort's NaN arm reaches it; the binop it was lowered to
+  ## before degraded (`cmpBV` has no tuple arm, feUnsupportedOp).
+  ## (`>`/`>=` are templates, `<`/`<=` with the operands swapped.)
+  if n.len != 3 or n[0].kind != nnkSym or n[0].strVal notin ["<", "<="]:
+    return nil
+  let ty = classifyType(n[1]).ty
+  if not isOrderTupleTy(ty): return nil
+  let ri = resolveRoutineImpl(n[0])
+  if ri == nil or stdlibRoutineKey(ri) != "system." & n[0].strVal or
+     ri.len <= 6 or not orderBodySystemOnly(ri[6], 2):
+    return nil
+  let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)
+  let lv = freshSynth(ctx, "tupCmpL")
+  let rv = freshSynth(ctx, "tupCmpR")
+  preamble.add mkLet(lv, ty, l)
+  preamble.add mkLet(rv, ty, r)
+  result = mkBoolLit(n[0].strVal == "<=")
+  for i in countdown(ty.fields.len - 1, 0):
+    let a = mkField(mkVar(lv), i)
+    let b = mkField(mkVar(rv), i)
+    result = mkBinop(bOr, mkBinop(bLt, a, b),
+                     mkBinop(bAnd, mkBinop(bEq, a, b), result))
+
+proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
   ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
   ## `sorted` or `sort` call `n` (`n[1]` the receiver), or "" to walk the
   ## library body as before. Admitted: a `seq` of an integer kind or `bool`
@@ -21304,7 +21432,14 @@ proc orderModelOp(n: NimNode; first: string): string =
   ## overload, bare or as a lambda's whole result (`orderCmpAdmitted`): it
   ## was walked (`beBudgetExhausted` at a symbolic length), the lambda arm
   ## having admitted the generic `system.cmp` alone.
-  if n.len < 2: return ""
+  ##
+  ## RFC-0016 W-36m. `sort`/`sorted` of a float is admitted too, its
+  ## receiver a symbol: the caller splits on "no element is a NaN"
+  ## (`floatSortSplit`), modelling that arm (`cmp` is a total preorder
+  ## there, `-0.0` tying `0.0`) and on the other walking this call
+  ## (`orderWalkNode`) where the length is one value, declining by name
+  ## where it is not (`floatNaNArm`).
+  if n.len < 2 or n == ctx.orderWalkNode: return ""
   let ri = resolveRoutineImpl(n[0])
   if ri == nil or stdlibRoutineKey(ri) notin
      ["algorithm.sort", "algorithm.sorted", "algorithm.isSorted"]:
@@ -21313,15 +21448,24 @@ proc orderModelOp(n: NimNode; first: string): string =
   let rc = classifyType(recv)
   if rc.ty.kind != itSeq: return ""
   let ek = rc.ty.seqElemTy.kind
+  # W-36n: a tuple of `int`, `bool`, `string` or float fields by `cmp`,
+  # lexicographic over the fields' `cmp` (measured; `lowerHofOrder`)
+  let isTup = isOrderTupleTy(rc.ty.seqElemTy)
   # W-36k: a seq of `string` by `cmp` (the byte order: `memcmp` of the
   # common prefix, then the length; a total order). W-36j's witness at
   # length 2 went `sxUnknown` past the string rlimit: `str.<=` for the
   # order and no pair lemma at the skolem decide it (`lowerHofOrder`)
-  if ek notin {itInt, itBool, itString} and
-     not (ek in {itFloat32, itFloat64} and first == "isSorted"):
+  if ek notin {itInt, itBool, itString, itFloat32, itFloat64} and not isTup:
+    return ""
+  if orderHasFloat(rc.ty.seqElemTy) and first != "isSorted" and
+     recv.kind != nnkSym:
     return ""
   var asc = true
   var keySuffix = ""
+  # W-36n: a tuple's comparator is read and ruled out before it is admitted
+  # (`orderCmpAdmitted`); with no comparator argument it is the one the
+  # overload passes on (`orderImplicitCmp`)
+  var cmpRead = not isTup
   for i in 2 ..< n.len:
     var a = n[i]
     while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
@@ -21334,7 +21478,7 @@ proc orderModelOp(n: NimNode; first: string): string =
       if a.intVal == 0: asc = not asc   # `Descending` is 0
     elif a.kind == nnkSym and a.strVal == "cmp" and
          orderCmpAdmitted(resolveRoutineImpl(a), ek):
-      discard
+      cmpRead = true
     elif a.kind == nnkLambda and a.len >= 7 and a[3].kind == nnkFormalParams:
       var ps: seq[NimNode]
       for d in a[3][1 .. ^1]:
@@ -21351,6 +21495,7 @@ proc orderModelOp(n: NimNode; first: string): string =
          b[0].kind != nnkSym or b[0].strVal != "cmp":
         return ""
       if not orderCmpAdmitted(resolveRoutineImpl(b[0]), ek): return ""
+      cmpRead = true
       var kx, ky: seq[string]
       if orderKeyChain(b[1], ps[0], kx) and orderKeyChain(b[2], ps[1], ky) and
          kx == ky:
@@ -21365,7 +21510,52 @@ proc orderModelOp(n: NimNode; first: string): string =
         for k in kx: keySuffix.add ";" & k
     else:
       return ""
+  if not cmpRead:
+    let ic = orderImplicitCmp(ri)
+    if ic == nil or not orderCmpAdmitted(resolveRoutineImpl(ic), ek):
+      return ""
   (if asc: first else: first & "Desc") & keySuffix
+
+proc floatSortSplit(n: NimNode; recv: IRExpr; preamble: var seq[IRStmt];
+                    ctx: ParseCtx): string =
+  ## RFC-0016 W-36l, W-36m. The split of `sort`/`sorted` of a float seq
+  ## `recv` (the call `n`): a local holding "no element is a NaN" (the
+  ## `noNaN` order op), its name returned, the arm the caller puts first.
+  ## Where it holds `cmp` is a total preorder (`-0.0 == 0.0`: a tie, kept
+  ## in input order by the stable merge) and the rank model is exact; the
+  ## model takes the local as its guard (its lemmas hold only there,
+  ## `lowerHofOrder`). Where it fails a NaN's place is the merge's
+  ## (`floatNaNArm`).
+  let et = classifyType(unwrapHidden(n[1])).ty.seqElemTy
+  result = freshSynth(ctx, "srtNoNaN")
+  preamble.add mkLet(result, tBool(), mkHofCall("noNaN", recv, nil, et))
+
+proc floatNaNArm(n: NimNode; recv: IRExpr; walked: seq[IRStmt];
+                 ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-36m. The arm of a float `sort`/`sorted` (the call `n`)
+  ## where some element is a NaN. `cmp(NaN, x)` and `cmp(x, NaN)` are both
+  ## 1 (measured), so the merge (`algorithm.merge`) moves every element of
+  ## the right run past a NaN at the left run's head, and the left run's
+  ## elements after it land after the whole right run whatever their
+  ## values: the output depends on the values, not only on where the NaNs
+  ## stand (measured over lengths 1..6, every NaN position and every order
+  ## of the rest: the NaNs' places vary with the values, and the other
+  ## elements need not come out sorted). No closed form, so where the
+  ## length is one value on the path (`lenFixed`, a concrete bool: a
+  ## numeral, or `len == <numeral>` among the path's conditions) the
+  ## library body is `walked`, exact as the loops close; elsewhere the arm
+  ## declines by name, `algorithm.sort/symbolicLength` (feUnsupportedOp),
+  ## without walking the merge (W-36l: that walk ran the unwind bound out
+  ## at a free length and past 9 minutes at `len == 5`).
+  const facet = "algorithm.sort/symbolicLength"
+  let et = classifyType(unwrapHidden(n[1])).ty.seqElemTy
+  let fixed = freshSynth(ctx, "srtLenFixed")
+  let decl = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, facetNote(facet) & ": a float sort with a NaN at a " &
+            "symbolic length, a NaN's place is the merge's (feUnsupportedOp)"),
+    "float sort NaN arm (feUnsupportedOp)", halt = true)
+  mkBlock(@[mkLet(fixed, tBool(), mkHofCall("lenFixed", recv, nil, et)),
+            mkIf(@[mkBranch(mkVar(fixed), mkBlock(walked))], mkBlock(@[decl]))])
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 HRV-21c: a `symexFind` inside the routine being searched. The
@@ -22722,6 +22912,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         else: discard
     if not infixOpModelled(n[0].strVal):
       return declineUnmodelledOp(n, "infix", preamble, ctx)
+    # RFC-0016 W-36n: system's tuple `<`/`<=` over order tuples
+    block:
+      let tc = parseOrderTupleCmp(n, preamble, ctx)
+      if tc != nil: return tc
     let op = binopForInfix(n[0].strVal)
     # Phase 16 D1c: model `and`/`or` short-circuit evaluation.
     # The LHS is always evaluated (hoisted into the outer preamble as usual).
@@ -23599,9 +23793,30 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # not walked: the walked loop met the unwind bound at a symbolic length.
     if calleeSym.kind == nnkSym and
        calleeSym.strVal in ["isSorted", "sorted"]:
-      let op = orderModelOp(n, calleeSym.strVal)
+      let op = orderModelOp(n, calleeSym.strVal, ctx)
       if op.len > 0:
         let rty = classifyType(unwrapHidden(n[1])).ty
+        if calleeSym.strVal == "sorted" and orderHasFloat(rty.seqElemTy):
+          # RFC-0016 W-36l, W-36m: the model's result off the NaN path,
+          # the walked body's or a decline on it (`floatSortSplit`)
+          let res = freshSynth(ctx, "srtRes")
+          let noNan = floatSortSplit(n, parseExpr(n[1], preamble, ctx),
+                                     preamble, ctx)
+          preamble.add mkLet(res, classifyType(n).ty,
+            mkHofCall(op, parseExpr(n[1], preamble, ctx), nil,
+                      rty.seqElemTy, init = mkVar(noNan)))
+          var walked: seq[IRStmt]
+          let saved = ctx.orderWalkNode
+          ctx.orderWalkNode = n
+          let w = parseExpr(n, walked, ctx)
+          ctx.orderWalkNode = saved
+          walked.add mkAssign(res, w)
+          var rpre: seq[IRStmt]
+          let recv2 = parseExpr(n[1], rpre, ctx)
+          rpre.add floatNaNArm(n, recv2, walked, ctx)
+          preamble.add mkIf(@[mkBranch(mkVar(noNan), mkBlock(@[]))],
+                            mkBlock(rpre))
+          return mkVar(res)
         return mkHofCall(op, parseExpr(n[1], preamble, ctx), nil,
                          rty.seqElemTy)
     # RFC-0016 INT-80: `sequtils.concat(seqs: varargs[seq[T]])` is a left
@@ -36382,8 +36597,21 @@ proc parseStmtInner(n: NimNode,
           # RFC-0016 W-36i: `s.sort()` by `cmp` over scalars is `s :=
           # sorted(s)` (`orderModelOp`, `lowerHofOrder`); any other is walked.
           if calleeName == "sort" and recvCls.ty.kind == itSeq:
-            let op = orderModelOp(n, "sorted")
+            let op = orderModelOp(n, "sorted", ctx)
             if op.len > 0:
+              let et = recvCls.ty.seqElemTy
+              if orderHasFloat(et):
+                # RFC-0016 W-36l, W-36m: the model off the NaN path, the
+                # walked body or a decline on it (`floatSortSplit`)
+                let noNan = floatSortSplit(n, mkVar(recvName), preamble, ctx)
+                let saved = ctx.orderWalkNode
+                ctx.orderWalkNode = n
+                let walked = parseStmt(n, ctx)
+                ctx.orderWalkNode = saved
+                return mkIf(@[mkBranch(mkVar(noNan), mkAssign(recvName,
+                  mkHofCall(op, mkVar(recvName), nil, et,
+                            init = mkVar(noNan))))],
+                  floatNaNArm(n, mkVar(recvName), @[walked], ctx))
               return mkAssign(recvName, mkHofCall(op, mkVar(recvName), nil,
                                                   recvCls.ty.seqElemTy))
           # `s.add(v)` on a seq

@@ -45,7 +45,7 @@ proc fs3s(s: seq[float]) =
   if s.len == 2 and not isSorted(s) and s[0] < 5.0 and s[1] < 5.0:
     symexTarget("hit")
 proc fs4(s: seq[float]) =
-  # walked: declined at the loop unwind (W-36k)
+  # free length: the NaN arm declines by name (W-36m; the loop unwind before)
   let t = sorted(s)
   if t.len > 1 and t[0] > t[1]: symexTarget("hit")
 
@@ -57,9 +57,9 @@ suite "W-36j (2): a seq of floats":
     check pinFind(fs2d, tLabel("hit")).status == sxUnsat
     check pinFind(fs3, tLabel("hit")).status == sxUnsat
     check pinFind(fs3s, tLabel("hit")).status == sxSat
-  test "sorted of a float at a symbolic length declines by name (W-36k)":
+  test "sorted of a float at a symbolic length declines by name (W-36k; W-36m: the NaN arm alone)":
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(fs4, c, beBudgetExhausted, needle = "maxLoopUnwind")
+    pinDecline(fs4, c, feUnsupportedOp, needle = "a NaN's place")
 
 # ---- (3) a key comparator --------------------------------------------------
 proc k1(s: seq[int]) =
@@ -111,12 +111,15 @@ suite "W-36j (3): a key comparator over int":
     check pinFind(k4, tLabel("hit")).status == sxUnsat
     check pinFind(k4s, tLabel("hit")).status == sxSat
 
-# ---- (4) formatFloat's decimalSep: still declined by name (W-36k) ---------
+# ---- (4) formatFloat's decimalSep: a variable is exact since W-36n --------
 proc d2(x: float; c: char) =
   if x == 0.5 and formatFloat(x, ffDecimal, 2, c) == "0x50":
     symexTarget("hit")
+proc d2s(x: float; c: char) =
+  if x == 0.5 and formatFloat(x, ffDecimal, 2, c) == "0x5":
+    symexTarget("hit")
 
 suite "W-36j (4): formatFloat with a decimalSep that is not a literal":
-  test "declines by name (W-36k)":
-    let c = cellKey(axStdlibBody, "strutils.formatFloat/window")
-    pinDecline(d2, c, feUnsupportedOp, needle = "decimalSep")
+  test "a variable: exact (W-36n; declined by name before)":
+    check pinFind(d2, tLabel("hit")).status == sxSat
+    check pinFind(d2s, tLabel("hit")).status == sxUnsat

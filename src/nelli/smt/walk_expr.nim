@@ -357,7 +357,8 @@ proc provenFloatTextLet*(w: WalkCtx; path: Path; e: IRExpr): FloatTextFacts =
   ## around the lowering of the `let`, so the circuits read it back.
   if e == nil or e.kind != iekIntToStr: return
   if not (floatTextOutsideOp(e) or e.strOp == "$fint"): return
-  if e.strArgs.len != 1 or e.strArgs[0].kind != iekVar: return
+  # W-36n: a second operand is `$fgen`'s variable `decimalSep`
+  if e.strArgs.len notin 1 .. 2 or e.strArgs[0].kind != iekVar: return
   let name = e.strArgs[0].vname
   if not path.env.hasKey(name): return
   let a = path.env[name]

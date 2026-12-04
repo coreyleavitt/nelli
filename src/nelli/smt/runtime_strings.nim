@@ -1028,7 +1028,19 @@ proc bvMagnitude(bv: SymVal): SymVal =
   of svBV64: SymVal(kind: svBV64, bv64: mag(bv64, 64), signed: false)
   else: bv
 
-proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
+proc fmtSepByteStr(sep: SymVal): Z3String =
+  ## RFC-0016 W-36n. `formatFloat`'s `decimalSep` that is not a literal, as
+  ## the one-byte string: a case term over its 256 byte values, each a
+  ## constant (no `str.from_code` of a converted bit-vector). Any other kind
+  ## is `needleAsStr`'s bridge (a char literal at another width).
+  if sep.kind != svBV8: return needleAsStr(sep, "formatFloat decimalSep")
+  result = simplify(fromCode(mkInt(255)))
+  for k in countdown(254, 0):
+    result = ite(sep.bv8 == mkBitVec[8](uint8(k)),
+                 simplify(fromCode(mkInt(k))), result)
+
+proc lowerIntToStr(operand: SymVal; strOp = "$";
+                   point = none(Z3String)): SymVal =
   ## `$n` of an int-typed `operand`: the walker's `iekIntToStr` term, and the
   ## rendering registered for `strLenOf`, `renderCmp` and `strByteAt`.
   ## Private (the module's one entry is `lowerStrArm`): the proofs
@@ -1037,7 +1049,13 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
   ## RFC-0016 PRC-STRLIB-f (W-41f): `strOp` `$mag:<radix>:<typ>` is `fmt`'s
   ## `formatInt` digit loop: the digits of `|n|` in `radix` (2, 8, 10, 16),
   ## no sign, `typ` `X` upper-case; the rendering registered as the unsigned
-  ## magnitude in that radix.
+  ## magnitude in that radix. RFC-0016 W-36n: `point`, `$fgen`'s point
+  ## where `formatFloat`'s `decimalSep` is not a literal (its op then ends
+  ## `:v`).
+  if strOp == "$fsepc":
+    # RFC-0016 W-36n: the variable `decimalSep` as its one-byte string
+    return SymVal(kind: svString, strBuf: sbOwned,
+                  str: fmtSepByteStr(operand))
   if strOp.startsWith("$fscaled:"):
     # RFC-0016 W-41h. `{x:.<p>f}` of a finite float: `N = round_half_even(
     # |x| * 10^p)` (`fmtScaledRound`), split `N = Q * 10^p + R`; `$fscaled:
@@ -1167,7 +1185,13 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
     let letter = f[3]
     # RFC-0016 W-36f: `:<ord>` names `formatFloat`'s `decimalSep` (`.` when
     # absent), the byte C's one `.` is replaced by
-    let point = if f.len > 4: $chr(parseInt(f[4])) else: "."
+    # RFC-0016 W-36n: `:v`, a variable `decimalSep`, the term `point`
+    doAssert point.isSome or f.len <= 4 or f[4] != "v",
+      "$fgen: a variable decimalSep with no point term"
+    let pointS =
+      if point.isSome: point.get
+      elif f.len > 4: mkString($chr(parseInt(f[4])))
+      else: mkString(".")
     # RFC-0016 W-41k: from `P = 17` up `N`, `Q`, `R` and the powers `10^d`
     # (`d` up to `P + 3`, past 2^64 at 20) are 128-bit values, `N`, `Q` and
     # `R` below 10^32, each rendered as two registered 16-digit halves
@@ -1248,7 +1272,7 @@ proc lowerIntToStr(operand: SymVal; strOp = "$"): SymVal =
                       render64(ax))))
       let frac = ite(hasPt and (dd != b64(0)), concat(zeros, render(rr)),
                      mkString(""))
-      concat(concat(render(q), ite(hasPt, mkString(point), mkString(""))),
+      concat(concat(render(q), ite(hasPt, pointS, mkString(""))),
              concat(frac, tail))
     let body =
       if f[0] == "$fgenH":
@@ -2211,7 +2235,13 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     SymVal(kind: svString, str: concat(lStr, needleAsStr(r, "iekStrConcat")),
            strBuf: sbOwned)
   of iekIntToStr:
-    lowerIntToStr(lowerStrOperand(env, e.strArgs[0]), e.strOp)
+    # RFC-0016 W-36n: a second operand is `$fgen`'s variable `decimalSep`
+    # (its one-byte string, `$fsepc`)
+    let point =
+      if e.strArgs.len == 2:
+        some(needleAsStr(lowerStrOperand(env, e.strArgs[1]), "$fgen point"))
+      else: none(Z3String)
+    lowerIntToStr(lowerStrOperand(env, e.strArgs[0]), e.strOp, point)
   of iekStrToInt:
     # Phase 15 S10a + S10b. `parseInt(s)` — both the DIGITS-PATH (S10a) and the
     # RAISES-PATH (S10b, now that E1–E6 shipped the exception walker).

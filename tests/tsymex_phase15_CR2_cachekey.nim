@@ -1909,7 +1909,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-19i (723->724, renumbered from 752 at landing): a Table `for` changed at an earlier entry follows the walk `tables.nim` takes, simulated at parse time for a local table of literal integer keys (`tableWalkSim`). Key bytes change for such a loop.
     ## RFC-0016 W-19i (724->725, renumbered from 754 at landing): CountTable `largest` of an empty table without the assert reads a per-table storage ghost (`ctStoreDecl`). Key bytes change for a program with a tracked local CountTable.
     ## RFC-0016 HRV-24f (725->726, renumbered from 756 at landing): an address-taken local keeps its interval when its pointer is captured by a lambda or a nested routine, or handed to a `var` formal the callee rebinds (promotions only; no key bytes change).
-    check symexWalkerVersion == "726"
+    ## RFC-0016 W-36m (726->727, renumbered from 753 at landing): `sort`/`sorted` of a float is the rank model off the NaN path; on it the walked body where the length is one value, a decline by name elsewhere. Verdicts change; key bytes change for programs calling them.
+    ## RFC-0016 W-36n (727->728, renumbered from 755 at landing): `sort`/`sorted`/`isSorted` of a tuple of `int`/`bool`/`string`/float fields by `cmp` is the rank model (lexicographic over the fields' `cmp`; a float field splits on "no NaN"); a tuple's own `<`/`<=` is the lexicographic field comparison; a string field's order step is `str.<=` both ways (`orderChain`); a variable `decimalSep` is the float text's point piece (`fmtPointPiece`). Verdicts change; key bytes change for programs calling them.
+    check symexWalkerVersion == "728"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -1896,7 +1896,14 @@ proc retBindKindsAgree*(retSym, retVal: SymVal): bool =
   let (ra, rb) = reconcileInt(a, b)
   ra.kind == rb.kind
 
-proc retBindEq*(retSym, retVal: SymVal): Z3Bool =
+proc retBindSeqSkips*(a, b: SymVal): bool =
+  ## Whether `retBindEq` skips a seq binding of `a` and `b`: either is a
+  ## per-field UNSUPPORTED PLACEHOLDER (its content is never modelled).
+  ## The one place that asks, so a caller that must decline the same pairs
+  ## (`definedSeqWrite`) shares the guard instead of reading the flag.
+  a.isUnsupportedFieldPlaceholder or b.isUnsupportedFieldPlaceholder # [placeholder-audited]
+
+proc retBindEq*(retSym, retVal: SymVal; lenOnly = false): Z3Bool =
   ## Phase 15 G3: the binding constraint linking a call's fresh `retSym`
   ## placeholder to the value the callee actually returns (used by the
   ## `isReturn` arm). This is a *binding*, not a user-facing `==`, so it
@@ -1941,7 +1948,7 @@ proc retBindEq*(retSym, retVal: SymVal): Z3Bool =
     # assigning `result = D(3)` met the `svDistinct` `retSym` here with a
     # base-kinded value: the kind-mismatch raise below, reported as
     # `weInternalWalkerFault`.
-    return retBindEq(ejectBase(retSym), ejectBase(retVal))
+    return retBindEq(ejectBase(retSym), ejectBase(retVal), lenOnly)
   let (retSym, retVal) = reconcileInt(retSym, retVal)
   if retSym.kind != retVal.kind:
     # N3: a classified decline (mirrors the `svSeq`/final-`else` arms below),
@@ -1987,7 +1994,7 @@ proc retBindEq*(retSym, retVal: SymVal): Z3Bool =
     ## of this field ever trusts its content anyway — the `nnkDotExpr`
     ## read-taint owns honesty). A GENUINE (non-placeholder) `svSeq` binds
     ## its length and data (RFC-0005 S8p, below).
-    if retSym.isUnsupportedFieldPlaceholder or retVal.isUnsupportedFieldPlaceholder: # [placeholder-audited]
+    if retBindSeqSkips(retSym, retVal):
       mkBool(true)
     else:
       # RFC-0005 S8p: a genuine seq binds its length and its data array.
@@ -2009,8 +2016,11 @@ proc retBindEq*(retSym, retVal: SymVal): Z3Bool =
       else:
         let va = seqArrs(rv.get)
         var acc = (retSym.seqLen == retVal.seqLen) # [placeholder-audited]
-        for i in 0 ..< ra.len:
-          acc = acc and wrap[Z3Bool](ctx, checkedEq(ctx, ra[i].raw, va[i].raw))
+        # `lenOnly` (RFC-0016 HRV-79n): the data arrays are a defined term
+        # already, only the length is left to bind.
+        if not lenOnly:
+          for i in 0 ..< ra.len:
+            acc = acc and wrap[Z3Bool](ctx, checkedEq(ctx, ra[i].raw, va[i].raw))
         acc
   of svTuple:
     ## v69 (sello #2): structural per-field binding for a tuple-returning

@@ -1433,12 +1433,12 @@ proc definedSeqWrite(wv: SymVal;
   var anyLambda = false
   let wa = seqArrs(wv)
   for (_, ev) in exits:
-    if ev.kind != svSeq or ev.isUnsupportedFieldPlaceholder or   # [placeholder-audited]
+    if ev.kind != svSeq or retBindSeqSkips(wv, ev) or
        ev.seqElemTy != wv.seqElemTy or seqArrs(ev).len != wa.len:
       return none(SymVal)
     if seqHoldsLambda(ev): anyLambda = true
   if not anyLambda: return none(SymVal)
-  let ctx = wv.seqLen.ctx   # [placeholder-audited]
+  let ctx = wa[0].ctx
   inc sliceViewCounter
   let k = mkIntVar("__closureWrite_k" & $sliceViewCounter)
   var arrs: seq[Z3AnyAst]
@@ -1455,7 +1455,7 @@ proc definedSeqWrite(wv: SymVal;
         for j in 1 ..< pc.len: guard = guard and pc[j]
         body = wrap[Z3AnyAst](ctx, checkedIte(ctx, guard.raw, here.raw, body.raw))
     arrs.add lambdaOver(ctx, k, body)
-  some(mkSeqSV(wv.seqLen, arrs, wv.seqElemTy))   # [placeholder-audited]
+  some(withSeqArrsOf(wv, arrs))
 
 type InPlaceRec = tuple[res, base: SymVal; replaced: bool; lens: seq[Z3Int]]
   ## `lens`: the length term of every exit's value (what a `replaced` store
@@ -8135,7 +8135,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       # RFC-0016 HRV-79n: an exit value holding a `lambda` (`delete`'s
       # shift) is carried as a defined term, its lengths alone by axiom.
       var lenOnly = false
-      if wv.kind == svSeq and not wv.isUnsupportedFieldPlaceholder:   # [placeholder-audited]
+      if wv.kind == svSeq:
         let defined = definedSeqWrite(wv, exits)
         if defined.isSome:
           wv = defined.get
@@ -8171,8 +8171,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                               lens: exitLens)
       for (pc, ev) in exits:
         let eq =
-          if lenOnly: wv.seqLen == ev.seqLen   # [placeholder-audited]
-          else: retBindEq(wv, ev)
+          retBindEq(wv, ev, lenOnly)
         var ax = eq
         if pc.len > 0:
           var guard = pc[0]

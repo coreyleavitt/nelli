@@ -603,7 +603,9 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
     ## through a choice before the receiving statement forked on it, and
     ## `applyClosureGround` met by one (both `ceUnsupportedHof`).
     ## RFC-0016 HRV-09g removes the moved-epoch site of `applyClosureGuarded` (guarded per element now): 26 -> 25.
-    check degradeSites == 25
+    ## RFC-0016 HRV-09i adds the havocked symbolic `map` site in `lowerHofSymbolic` (`feOpaqueEffectHavoc`: the
+    ## havoc is lifted per index and a hit through it is replayed): 25 -> 26.
+    check degradeSites == 26
 
   test "every closure-sink site's kind is a classified S7 kind, never a ⊤ default":
     for f in runtimeFiles():
@@ -614,7 +616,8 @@ suite "RFC-0005 S7 (e) -- structural: sinks, funnel, drain map":
           check k in ["ceClosureUnknownCallee", "feUnsupportedOp",
                       "ceInlineBudgetExceeded", "ceClosureBodyUncertain",
                       "feUnsupportedOpHavoc", "ceUnsupportedHof",
-                      "ceCaptureByRefUnmodelled"]   # RFC-0005 S9
+                      "ceCaptureByRefUnmodelled",   # RFC-0005 S9
+                      "feOpaqueEffectHavoc"]   # RFC-0016 HRV-09i (dcFreshSymbol, replayed)
 
   test "the closure result is a fresh constant per occurrence, not the funcSym application":
     let body = routineBody(smtDir / "runtime.nim", "applyClosureGround")

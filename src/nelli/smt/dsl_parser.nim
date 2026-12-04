@@ -703,9 +703,9 @@ proc emitExpr*(e: IRExpr): NimNode =
   of iekZeroValue:        ## RFC-0005 S8u
     ## ADM-IR: the node needs its proof; the emitted code asks the same verb
     ## for the same kind, so the round trip re-proves what the parse proved.
-    newCall(bindSym"mkZeroValue",
+    newCall(bindSym"withZeroCap", newCall(bindSym"mkZeroValue",
             newCall(bindSym"admitZeroValue", newLit(e.zvTy.kind)),
-            emitIRType(e.zvTy))
+            emitIRType(e.zvTy)), newLit(e.zvCap))   ## RFC-0016 W-19h
   of iekSeqNew:           ## RFC-0005 S8bi
     newCall(bindSym"mkSeqNew", emitExpr(e.snArg), emitIRType(e.snElemTy),
             newLit(e.snZeroed), newLit(e.snOfCap))
@@ -15717,12 +15717,17 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
     return nil
   let cls = classifyType(n)
   if cls.ty.kind notin {itTable, itSet}: return nil
+  # RFC-0016 W-19h: a Table's slot count, when it is not the default (`zvCap`).
+  var slots = 0'i64
   if n.len == 2:
     var lit = n[1]
     while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
       lit = lit[lit.len - 1]
     let literalOk = lit.kind in nnkCharLit..nnkUInt64Lit and
       lit.intVal >= 0 and lit.intVal <= maxModelledInitialSize
+    slots = if not literalOk: -1'i64
+            elif tableSlotsFor(lit.intVal) == 64: 0'i64
+            else: tableSlotsFor(lit.intVal)
     if not literalOk:
       let sizeIR = sizeOperandOnce(parseExpr(n[1], preamble, ctx), n[1],
                                    preamble, ctx)
@@ -15739,7 +15744,8 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                    "and the host -- path degraded to sxUnknown",
                    name & ": initial size above " &
                    $maxModelledInitialSize))])
-  zeroValueForType(cls.ty)
+  if cls.ty.kind == itTable: zeroValueForType(cls.ty).withZeroCap(slots)
+  else: zeroValueForType(cls.ty)
 
 proc varSymOperand(n: NimNode): NimNode  ## fwd decl (defined below)
 
@@ -35102,7 +35108,9 @@ proc parseStmtInner(n: NimNode,
                n.len == 2 and isStdlibDecl(calleeSym) and
                n[1].kind in {nnkSym, nnkHiddenAddr} and
                varSymOperand(n[1]) != nil:
-            mkAssign(recvName, zeroValueForType(recvCls.ty))
+            # RFC-0016 W-19h: `clear` keeps the receiver's slots, whose
+            # count is not known here (`zvCap`).
+            mkAssign(recvName, zeroValueForType(recvCls.ty).withZeroCap(-1))
           # `t.del(k)` on a Table
           elif calleeName == "del" and recvCls.ty.kind == itTable and n.len == 3:
             let key = parseExpr(n[2], preamble, ctx)

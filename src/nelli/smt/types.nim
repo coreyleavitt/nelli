@@ -1325,6 +1325,13 @@ type
                                      ## type when the other operand is `ptr T`)
     of iekZeroValue:                 ## RFC-0005 S8u
       zvTy*: IRType                  ## the type whose zero value this is
+      zvCap*: int64                  ## RFC-0016 W-19h: a table's slot count
+        ## when it is not the default 64: the count of `initTable(n)` and
+        ## its kin for a literal `n` (`slotsNeeded`), `-1` when it is not
+        ## known (a computed `n`, or `clear`, which keeps the receiver's).
+        ## 0 is the default. The walker tags the presence array with it
+        ## (`tagTableCapacity`), so two tables of one key history and
+        ## different slot counts are never the same term.
     of iekSeqNew:                    ## RFC-0005 S8bi
       snArg*:    IRExpr              ## the `Natural` argument (already guarded)
       snElemTy*: IRType              ## the element type
@@ -3080,6 +3087,22 @@ proc mkZeroValue*(zero: Admit[TypeOpModel]; ty: IRType): IRExpr =
     "mkZeroValue: needs an admitted typeop:fieldDefault row whose zero is " &
     "a zero-value node, got " & render(zero.cell)
   IRExpr(kind: iekZeroValue, zvTy: ty)
+
+proc withZeroCap*(e: IRExpr; cap: int64): IRExpr =
+  ## RFC-0016 W-19h. `e`, an `iekZeroValue`, with the slot count `cap`
+  ## (`zvCap`); any other node unchanged.
+  if e != nil and e.kind == iekZeroValue and cap != 0:
+    IRExpr(kind: iekZeroValue, zvTy: e.zvTy, zvCap: cap)
+  else: e
+
+func tableSlotsFor*(count: int64): int64 =
+  ## RFC-0016 W-19h. `tables.slotsNeeded(count)`: the slot count of
+  ## `initTable(count)` and its kin, `nextPowerOfTwo(count div 2 + count +
+  ## 4)` (`hashcommon.nim`, 2.2.10). The default (`defaultInitialSize`, 32)
+  ## is 64.
+  let want = count div 2 + count + 4
+  result = 1
+  while result < want: result = result shl 1
 
 proc mkSeqNew*(arg: IRExpr; elemTy: IRType; zeroed, ofCap: bool): IRExpr =
   ## RFC-0005 S8bc / S8bi. A seq of length `arg` (0 for `newSeqOfCap`,
@@ -5900,7 +5923,8 @@ proc render*(e: IRExpr): string =
   of iekNil:              ## Phase 15 R5
     "nil"
   of iekZeroValue:        ## RFC-0005 S8u
-    "default(" & $e.zvTy & ")"
+    "default(" & $e.zvTy & ")" &
+      (if e.zvCap != 0: "{slots " & $e.zvCap & "}" else: "")
   of iekSeqNew:           ## RFC-0005 S8bi
     (if e.snOfCap: "newSeqOfCap" elif e.snZeroed: "newSeq"
      else: "newSeqUninit") & "[" & $e.snElemTy & "](" & render(e.snArg) & ")"

@@ -2181,6 +2181,37 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   of Z3_L_FALSE: glFalse
   else: glOpen
 
+proc tagTableCapacity(sv: SymVal; slots: int64): SymVal =
+  ## RFC-0016 W-19h. The empty table `sv` of `slots` slots (`zvCap`): its
+  ## presence array under a store of `false`, which changes no key's
+  ## presence (every key of the empty table is absent) but makes the array a
+  ## term of its own. A table iterated by `for` walks its slots, whose layout
+  ## is the key history AND the slot count (`enlarge` doubles it at
+  ## `mustRehash`), so two tables of one history and different counts must
+  ## never be the same term: else a wholesale assignment `t = u` in the body
+  ## kept `t`'s presence term, `presenceRemoved` saw no change, and the loop
+  ## went on over the entries Nim's saved slot index no longer reads (a false
+  ## `sxSat`, natively a skipped key, a hang or an IndexDefect;
+  ## `tsymex_0016_w19h_capacity`). The default 64 slots (0) is untagged; a
+  ## known count stores at the count itself (two tables of one count share
+  ## the tag); an unknown count (-1) at a fresh constant (it equals no other).
+  if slots == 0 or sv.kind != svTable: return sv
+  result = sv
+  let ctx = sv.tabSize.ctx
+  let tagged =
+    if sv.tabKeyTy.kind == itString:
+      let key = if slots > 0: mkString(ctx, "<slots " & $slots & ">")
+                else: mkStringVar(ctx, freshDegradeName("__tabSlotsUnknown"))
+      wrap[Z3AnyAst](ctx, checkedStore(ctx, sv.tabPresentRaw.raw, key.raw,
+                                       mkBool(false).raw))
+    else:
+      let key = if slots > 0: mkBitVec[64](slots)
+                else: mkBitVecVar[64](ctx, freshDegradeName("__tabSlotsUnknown"))
+      wrap[Z3AnyAst](ctx, checkedStore(ctx, sv.tabPresentRaw.raw, key.raw,
+                                       mkBool(false).raw))
+  result.tabPresentRaw = tagged
+  if result.tabOrdKnown: result.tabOrdFor = tagged
+
 proc presenceRemoved*(cur, base: Z3AnyAst): Z3Bool =
   ## RFC-0005 S8bx (item 4). Whether a key present at `base` was taken out on
   ## the way to the presence array `cur`, through `ite` merges. RFC-0005 S8cn:
@@ -7180,7 +7211,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # has no zero value here: allocate it as `allocateSym` does, whose
     # classified in-band decline taints the path.
     if defaultZeroTotal(e.zvTy):
-      defaultZero(e.zvTy, "__zeroValue")
+      tagTableCapacity(defaultZero(e.zvTy, "__zeroValue"), e.zvCap)
     else:
       var scratch: seq[Z3Bool]
       let sv = allocateSym(e.zvTy, freshDegradeName("__zeroValueUnmodelled"),

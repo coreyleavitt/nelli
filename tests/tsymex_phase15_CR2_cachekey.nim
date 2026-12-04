@@ -1901,7 +1901,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-71g (715->716, renumbered from 744 at landing): a nested enum discriminator holding a byte no tag has is that byte (exact); an enum `case` with no `else` declines at its fall-through in an image program; a `{.cast(...).}` pragma block no longer fails the exception-header scan. Verdicts change; key bytes change for such a `case`.
     ## RFC-0016 HRV-24e (716->717, renumbered from 743 at landing): the wrap scan follows an address-taken local's cell through a copy, a comparison, a returned pointer formal and an unrebound `var` formal. Promotions change; no key bytes change.
     ## RFC-0016 W-19g (717->749, placeholder): an OrderedTable `for` ends after its last entry, whatever the body did there (exact; it declined).
-    check symexWalkerVersion == "749"
+    ## RFC-0016 W-19h (749->751, placeholder): a Table's slot count tags its presence array (`initTable(n)`, `clear`); a wholesale assignment of another count in a `for` declines (it was a false sxSat). Key bytes change for such a construction.
+    check symexWalkerVersion == "751"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

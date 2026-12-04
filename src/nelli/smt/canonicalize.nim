@@ -2657,7 +2657,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 W-71g (715->716, renumbered from 744 at landing): a nested enum discriminator under the c byte image (`--fieldChecks:off`, or an `uncheckedAssign` move) that holds a byte none of its tags has is that byte (`discFromImage`: every byte is a value of an enum; it was the declined side): `ord`, `==`, `$`, every field read and a `case` with an `else` are exact; a `case` over an enum with no `else` gets a halting decline at its fall-through (C's `__builtin_unreachable()`) in a program carrying the image (`closeUnmatchedCases`); a `{.cast(...).}` pragma block no longer hard-fails the exception-header scan (`exnHeaderWriteSite`, "node has no type"). A bool discriminator's other byte stays declined (undefined in C). Verdicts change; key bytes change for an enum `case` with no `else` in an image program. (715->716, renumbered from 744 at landing)
 ## - RFC-0016 HRV-24e (716->717, renumbered from 743 at landing): the unchecked wrap scan follows an address-taken local's cell through a bare copy, an address comparison, a callee returning its pointer formal bare and a `var` formal the callee never rebinds (`aliasClassOf`, `PtrStores.returned`); the dead nested-opaque whole-program ban (`DefUse.untraceable`) is gone. Promotions change; no key bytes change. (716->717, renumbered from 743 at landing)
 ## - RFC-0016 W-19g (717->749, placeholder; base 9d303b6b): a `for` over an OrderedTable ends after its last entry whatever the body did to the table there (`forAllOrderedPairs` reads `next` before the yield): a length change with the iterator's `assert` compiled out, and a removal with the length kept (assert or not), at position `L - 1` are exact (`ordWalkLast`); both declined. A change at an earlier entry, and a plain Table's or CountTable's slot walk, still decline. Verdicts change: each was `sxUnknown` and is exact. No key bytes change.
-const symexWalkerVersion* = "749"
+## - RFC-0016 W-19h (749->751, placeholder; base 1842abdf): a Table's slot count is part of its value: `initTable(n)` and its kin (a literal `n` whose `slotsNeeded` is not the default 64, or a computed `n`) and `clear` (which keeps the receiver's count, not known) build an empty table whose presence array is tagged with the count (`zvCap`, `tagTableCapacity`). A wholesale assignment `t = u` in a `for` over `t`, `u` of `t`'s key history and another slot count, kept `t`'s presence term, so the walk went on over the entries Nim's saved slot index no longer reads: a false `sxSat` (natively a skipped key, a hang or an IndexDefect); it now declines as a removal. Verdicts change; key bytes change for every such construction.
+const symexWalkerVersion* = "751"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8795,7 +8796,8 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
   of iekNil:                             ## Phase 15 R5
     "Ex<Nil:" & canonicalize(e.nilPointee) & ">"
   of iekZeroValue:                       ## RFC-0005 S8u
-    "Ex<Zero:" & canonicalize(e.zvTy) & ">"
+    "Ex<Zero:" & canonicalize(e.zvTy) &
+      (if e.zvCap != 0: ":slots:" & $e.zvCap else: "") & ">"   ## W-19h
   of iekSeqNew:                          ## RFC-0005 S8bc, S8bi
     "Ex<SeqNew:" & canonicalize(e.snElemTy) & ":" &
       (if e.snZeroed: "zero" else: "uninit") &

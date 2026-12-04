@@ -1915,7 +1915,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-07i (729->730, renumbered from 760 at landing): a call through the loop variable of a `for` over a seq of routines after an element store reads the slot again; a seq of routines passed to a routine specialises the callee to the routine set (`#procseq:` key part). Key bytes change for such a loop and call.
     ## RFC-0016 HRV-24g (730->731, renumbered from 761 at landing): a local whose address is kept in a `ptr` global every reader of which is walked (`IRGlobal.readClosed`) keeps an interval joining every store through the global (`summarizePtrGlobals`); a hidden read, copy, argument or address still declines. Verdicts change; key bytes change for programs with a read-closed global (`!rc`).
     ## RFC-0016 HRV-24g (731->732, renumbered from 762 at landing): a pointer kept in a field of a fresh local heap cell (`Box(p: addr n)`) or a `var` object literal that never escapes keeps the cell's interval: every store through the field joins it (`settleHeld`); the box or field passed, captured, stored, copied out, returned, rebound, rewritten or its address taken still declines. Verdicts change; key bytes unchanged.
-    check symexWalkerVersion == "732"
+    ## RFC-0016 HRV-07i (732->733, renumbered from 763 at landing): a module-level routine taken as a value carries its code offset in the running binary in its frame key (`nativeRoutineKey`); `==` of two such routines is exact unequal where the offsets differ, with stack traces off too. Verdicts change; key bytes change for every module-level routine value.
+    ## RFC-0016 HRV-07i (733->734, renumbered from 764 at landing): an array of routines holding a local closure, named inside a nested closure, is dispatched there; a seq of routines passed to an `openArray` formal or a generic callee is the caller's id seq. Verdicts change; no key bytes change for a shape walked before.
+    check symexWalkerVersion == "734"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

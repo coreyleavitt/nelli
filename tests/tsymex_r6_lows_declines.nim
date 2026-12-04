@@ -256,9 +256,10 @@ proc n41F1(x: int): int = x + 1
 proc n41F2(x: int): int = x + 2
 
 proc n41ResizedProcSeq(i: int) =
-  ## A shape that still declines `seUnsupportedCompoundSortLeaf`: a closure
-  ## naming an array that holds a local closure (it would capture the array
-  ## of proc values, which has no sort; RFC-0016 HRV-07g). The earlier
+  ## A closure naming an array that holds a local closure: it declined
+  ## `seUnsupportedCompoundSortLeaf` (it would capture the array of proc
+  ## values, which has no sort; RFC-0016 HRV-07g) until RFC-0016 HRV-07i (7)
+  ## dispatched the call over the elements there (walker 764). The earlier
   ## carriers, a closure choice passed on in its own statement (HRV-79e e2)
   ## and a seq of routines resized by `add` (HRV-07c q3) or by `setLen`,
   ## became exact at RFC-0016 HRV-79h (walker 658), HRV-07e (walker 684) and
@@ -268,6 +269,26 @@ proc n41ResizedProcSeq(i: int) =
   let fs = [g, n41F1, n41F2]
   let r = proc (): int = fs[i](1)
   if i >= 0 and i < 3 and r() == 2: symexTarget("n41_resized_proc_seq")
+
+proc n41ResizedProcSeqTwin(i: int) =
+  ## The refuting twin: only `i == 1` reaches 2.
+  let c = i
+  let g = proc (x: int): int = x + c
+  let fs = [g, n41F1, n41F2]
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 3 and r() == 2 and i != 1:
+    symexTarget("n41_resized_proc_seq")
+
+proc n41VarClosureArray(i: int) =
+  ## The shape that still declines `seUnsupportedCompoundSortLeaf`: the
+  ## array holds a `var` closure, which a later store does not change, so
+  ## the dispatch cannot name it; the closure would capture the array of
+  ## proc values, which has no sort.
+  var g = proc (x: int): int = x + i
+  let fs = [g, n41F1, n41F2]
+  g = n41F0
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 3 and r() == 2: symexTarget("n41_var_closure_array")
 
 var n41Sink: int
   ## RFC-0016 INT-86: `discard p.tp` is not loaded (walker 447 walks
@@ -317,12 +338,19 @@ suite "symex round-6 N41 -- compound-value sort derivation: classified decline, 
     # here. RFC-0016 HRV-79e (walker 645) made the proc-typed parameter
     # exact too (N41-4), and HRV-79h (walker 658) made the closure choice
     # passed on in its own statement exact, so the plain-language check rides
-    # a decline that remains: a closure naming an array of routines
-    # (HRV-07g; the seq resized by `add` or `setLen` is exact since HRV-07e
-    # and HRV-07f), which reaches this very kind.
+    # a decline that remains: a closure naming an array of routines that
+    # holds a `var` closure (HRV-07g; the seq resized by `add` or `setLen` is
+    # exact since HRV-07e and HRV-07f, and an array holding a `let` closure
+    # since HRV-07i (7), walker 764: sat with a refuting twin), which reaches
+    # this very kind.
+    check parseInt(symexWalkerVersion) >= 734
+    check pinFind(n41ResizedProcSeq,
+                  tLabel("n41_resized_proc_seq")).status == sxSat
+    check pinFind(n41ResizedProcSeqTwin,
+                  tLabel("n41_resized_proc_seq")).status == sxUnsat
     check plainEnglishSymValKind(svTable) == "table value"
     check plainEnglishSymValKind(svClosure) == "closure value"
-    let r = pinFind(n41ResizedProcSeq, tLabel("n41_resized_proc_seq"))
+    let r = pinFind(n41VarClosureArray, tLabel("n41_var_closure_array"))
     check r.status == sxUnknown
     check r.errors.named(seUnsupportedCompoundSortLeaf)
     for e in r.errors:

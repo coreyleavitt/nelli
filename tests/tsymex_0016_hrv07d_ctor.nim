@@ -200,12 +200,20 @@ proc d1d(i, n: int) =
   let fs = [proc (x: int): int = x + n, f1]
   if i == 0 and fs[i](1) == 2 and n != 1: symexTarget("hit")
 proc d2(i, n: int) =
-  ## the array named inside a closure stays declined
+  ## the array named inside a closure (exact since HRV-07i (7): the closure
+  ## dispatches over the elements and captures what they reach)
   let c = n
   let g = proc (x: int): int = x + c
   let fs = [g, f1]
   let r = proc (): int = fs[i](1)
   if i >= 0 and i < 2 and r() == 2: symexTarget("hit")
+proc d2d(i, n: int) =
+  if n < -100 or n > 100: return
+  let c = n
+  let g = proc (x: int): int = x + c
+  let fs = [g, f1]
+  let r = proc (): int = fs[i](1)
+  if i >= 0 and i < 2 and r() == 2 and i == 0 and n != 1: symexTarget("hit")
 
 # 6. the bounds: 32 distinct routines and 256 elements are dispatched
 template mkR(name: untyped; k: int) =
@@ -334,9 +342,10 @@ suite "HRV-07d: a call through an array holding a closure":
   test "an index outside the array raises IndexDefect":
     sat(c4); unsat(c4d)
 
-  test "an inline lambda is exact (HRV-07e); an array named in a closure stays declined":
+  test "an inline lambda is exact (HRV-07e); an array named in a closure is exact (HRV-07i)":
     sat(d1); unsat(d1d)
-    pinDecline(d2, declKey, seUnsupportedCompoundSortLeaf)
+    check parseInt(symexWalkerVersion) >= 734
+    sat(d2); unsat(d2d)
 
 suite "HRV-07d: the bounds on distinct routines":
   test "32 distinct routines and 256 elements are dispatched, a 33rd routine declines by the budget name":

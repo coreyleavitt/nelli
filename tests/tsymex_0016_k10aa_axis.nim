@@ -36,15 +36,14 @@ proc sutGrow(k: int) =
   p[] = 5
   if s[0] == 5 and k == 3: symexTarget("hit")
 
-# HRV-07h: two routines with no stack trace prologue may fold (MSVC ICF).
+# HRV-07h: two routines whose code may be one (MSVC ICF). HRV-07i (5): two
+# module-level routines compare by their addresses in the running binary, so
+# the never cell is pinned by two one-line lambdas of one body, whose frame
+# keys agree and which the emitted code cannot name.
 type K10Fn = proc (x: int): int {.nimcall.}
-{.push stackTrace: off.}
-proc k10Twice(x: int): int = x * 2
-proc k10Double(x: int): int = x + x
-{.pop.}
 proc sutRoutineEq(k: int) =
-  var p: K10Fn = k10Twice
-  var q: K10Fn = k10Double
+  var p: K10Fn = proc (x: int): int = x * 2
+  var q: K10Fn = proc (x: int): int = x * 2
   if k > 0 and p == q: symexTarget("hit")
 
 # `noalias` beside another pointer-like parameter.

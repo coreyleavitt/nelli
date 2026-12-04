@@ -1399,6 +1399,64 @@ proc isStoreChainOver(ctx: Z3Context; t, base: Z3AnyAst): bool =
     cur = getAppArg(cur, 0)
   false
 
+proc seqHoldsLambda(v: SymVal): bool =
+  ## RFC-0016 HRV-79n. Whether a data array of the seq `v` holds a `lambda`
+  ## (a quantifier node) anywhere in its term: `delete`'s shift, a slice's
+  ## view, a regrow. No term is made; subterms are visited once, by id.
+  var seen = initHashSet[int]()
+  var work = seqArrs(v)
+  while work.len > 0:
+    let a = work.pop()
+    if seen.containsOrIncl(astId(a.ctx, a.raw)): continue
+    let k = getAstKind(a)
+    if k == akQuantifier: return true
+    if k == akApp:
+      for i in 0 ..< getAppNumArgs(a): work.add getAppArg(a, i)
+  false
+
+proc definedSeqWrite(wv: SymVal;
+                     exits: seq[(seq[Z3Bool], SymVal)]): Option[SymVal] =
+  ## RFC-0016 HRV-79n. A closure's write-back of a captured seq as a DEFINED
+  ## term, when an exit's value holds a `lambda`: each data array is
+  ## `lambda k. ite(pc_1, v_1[k], ite(pc_2, v_2[k], ... w[k]))`, `w` the
+  ## fresh value (it stands for an exit whose arm was dropped, as before),
+  ## and only the lengths are left to `exitPc_i => w.len == v_i.len`. The
+  ## axiom `w.data == lambda ...` it replaces is an array equated with a
+  ## lambda: when the target pins a shifted element to an input, Z3
+  ## substitutes the input by `w.data[i]`, the equation becomes
+  ## `w.data == lambda j. f(w.data, j)`, and the array theory meets it as a
+  ## quantifier (no answer before the clock). Every read of the defined term
+  ## is a `select` Z3 beta-reduces, as it does inline. The exits' path
+  ## conditions are disjoint (one walked path each), so the `ite` order
+  ## does not matter. `none` (the axioms, unchanged) when no exit holds a
+  ## lambda or an exit's value is not a backed seq of `wv`'s layout.
+  var anyLambda = false
+  let wa = seqArrs(wv)
+  for (_, ev) in exits:
+    if ev.kind != svSeq or retBindSeqSkips(wv, ev) or
+       ev.seqElemTy != wv.seqElemTy or seqArrs(ev).len != wa.len:
+      return none(SymVal)
+    if seqHoldsLambda(ev): anyLambda = true
+  if not anyLambda: return none(SymVal)
+  let ctx = wa[0].ctx
+  inc sliceViewCounter
+  let k = mkIntVar("__closureWrite_k" & $sliceViewCounter)
+  var arrs: seq[Z3AnyAst]
+  for i in 0 ..< wa.len:
+    var body = wrap[Z3AnyAst](ctx, checkedSelect(ctx, wa[i].raw, k.raw))
+    for x in countdown(exits.high, 0):
+      let ea = seqArrs(exits[x][1])
+      let here = wrap[Z3AnyAst](ctx, checkedSelect(ctx, ea[i].raw, k.raw))
+      let pc = exits[x][0]
+      if pc.len == 0:
+        body = here
+      else:
+        var guard = pc[0]
+        for j in 1 ..< pc.len: guard = guard and pc[j]
+        body = wrap[Z3AnyAst](ctx, checkedIte(ctx, guard.raw, here.raw, body.raw))
+    arrs.add lambdaOver(ctx, k, body)
+  some(withSeqArrsOf(wv, arrs))
+
 type InPlaceRec = tuple[res, base: SymVal; replaced: bool; lens: seq[Z3Int]]
   ## `lens`: the length term of every exit's value (what a `replaced` store
   ## must fit inside).
@@ -8073,7 +8131,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         declined.add displayName(nm) & " (its value reaches heap cells)"
         continue
       var facts: seq[Z3Bool]
-      let wv = allocateSym(ty, freshDegradeName("__closureWrite_" &
+      var wv = allocateSym(ty, freshDegradeName("__closureWrite_" &
                                                 displayName(nm)), facts)
       var ok = wv.kind in retBindWiredKinds
       var exits: seq[(seq[Z3Bool], SymVal)]
@@ -8089,6 +8147,14 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       for f in facts:
         currentClosureCallAxioms.add f
         currentClosureCallAxiomStrs.add $f
+      # RFC-0016 HRV-79n: an exit value holding a `lambda` (`delete`'s
+      # shift) is carried as a defined term, its lengths alone by axiom.
+      var lenOnly = false
+      if wv.kind == svSeq:
+        let defined = definedSeqWrite(wv, exits)
+        if defined.isSome:
+          wv = defined.get
+          lenOnly = true
       # RFC-0016 HRV-79i/79j: under an element store's value, a write-back
       # whose every exit left the seq as the entry value in place (elements
       # stored, no longer: `wv` has its length) or as a seq no longer than
@@ -8119,7 +8185,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
           elemOnlyWrites.add (res: wv, base: entrySV, replaced: anyReplaced,
                               lens: exitLens)
       for (pc, ev) in exits:
-        let eq = retBindEq(wv, ev)
+        let eq =
+          retBindEq(wv, ev, lenOnly)
         var ax = eq
         if pc.len > 0:
           var guard = pc[0]

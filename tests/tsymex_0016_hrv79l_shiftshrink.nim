@@ -9,9 +9,10 @@
 ## retained buffer after the call: inside the new length it is read, past it
 ## the slot is unread and a regrow zeroes it. Declined by name (HRV-79n): a
 ## copy shifted and assigned back, a shifted string seq (HRV-79k's x1, x2, x4).
-## The element values here are literals: a sat query that reads a shifted
-## element equal to the symbolic input times out in Z3 (`delete`'s `lambda`,
-## the plain HRV-79k shape included; a sound `sxUnknown`, HRV-79n).
+## The element values here are literals. A sat query that reads a shifted
+## element equal to the symbolic input timed out in Z3 until HRV-79n (the
+## write-back equated a fresh seq with `delete`'s `lambda`); those shapes are
+## pinned in `tsymex_0016_hrv79n_shiftbind`.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex

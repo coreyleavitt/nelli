@@ -1901,7 +1901,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-71g (715->716, renumbered from 744 at landing): a nested enum discriminator holding a byte no tag has is that byte (exact); an enum `case` with no `else` declines at its fall-through in an image program; a `{.cast(...).}` pragma block no longer fails the exception-header scan. Verdicts change; key bytes change for such a `case`.
     ## RFC-0016 HRV-24e (716->717, renumbered from 743 at landing): the wrap scan follows an address-taken local's cell through a copy, a comparison, a returned pointer formal and an unrebound `var` formal. Promotions change; no key bytes change.
     ## RFC-0016 HRV-73f (717->718, renumbered from 746 at landing): nre's `start`/`endpos`, its moved option verbs and a `RegexMatch` value (`matchBounds`, `match`) are modelled; a UTF-mode nre pattern declines on an invalid subject; `maxRadixLen` 4112 -> 16400. Verdicts change for those calls.
-    check symexWalkerVersion == "718"
+    ## RFC-0016 HRV-79n (718->719, renumbered from 745 at landing): a closure's shifted-seq write-back is a defined term, not a lambda equation. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "719"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

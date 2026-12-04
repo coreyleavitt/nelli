@@ -168,6 +168,9 @@ proc cmpHighDead(a: string) =
   if cmp(a, "\x7f") < 0 and a == "\xe9": symexTarget("hit")
 proc cmpValue(a, b: string) =
   if cmp(a, b) == 5: symexTarget("hit")
+proc cmpValueByte(a, b: string) =
+  if cmp(a, b) == 5 and a.len > 0 and b.len > 0 and a[0] != b[0]:
+    symexTarget("hit")
 proc cmpLet(a, b: string) =
   let c = cmp(a, b)
   if c < 0: symexTarget("hit")
@@ -192,8 +195,13 @@ suite "PRC-STRLIB: cmp on strings":
     check pinFind(cmpPrefix, tLabel("hit")).status == sxSat
     check pinFind(cmpHigh, tLabel("hit")).status == sxSat
     check pinFind(cmpHighDead, tLabel("hit")).status == sxUnsat
-  test "the magnitude declines by the facet":
-    pinDecline(cmpValue, cmpCell, feUnsupportedOp, needle = render(cmpCell))
+  test "the magnitude past a differing byte declines by the facet":
+    # the C library's memcmp sets it, so it is the platform's (nrPlatform)
+    pinDecline(cmpValueByte, cmpCell, feUnsupportedOp, needle = render(cmpCell))
+  test "the magnitude of a prefix is the length difference (W-36e)":
+    # cmpStrings compares no bytes past the shorter string, so the value is
+    # a.len - b.len on every platform; the verdict is judged natively
+    check pinFind(cmpValue, tLabel("hit")).status == sxSat
   test "a result kept in a variable and read only for its sign is exact (W-36d)":
     # it declined by the facet before: `tsymex_0016_w36d_stdrows` pins the
     # sat and unsat twins; here the shape's verdict, judged natively

@@ -1,0 +1,238 @@
+## RFC-0016 HRV-24f: the address-taken locals HRV-24e kept declined by name
+## in the unchecked wrap scan (`abstraction.nim`), at walker 756
+## (placeholder). The file builds with `-d:danger` (its `.nim.cfg`,
+## `--opt:none`, as `tsymex_0016_hrv24e_interval`): every runtime check off,
+## signed overflow undefined, the wrap scan on.
+##
+## `r.abstractions.len` counts the params promoted to an unbounded Int. Before
+## (walker 722) each promotion pin below promoted nothing:
+##   capLambda     `let c = addr n` captured by a lambda that stores through
+##                 it: the lambda's body is summarized for `c` as a formal is
+##                 (`summarizeName`), and its stores are `n`'s values
+##   capNested     ... captured by a nested routine the walk inlines
+##                 (`CallShape.capStores`)
+##   rebindVar     the cell handed to a `var ptr int` formal the callee
+##                 rebinds: what the formal holds after the call is either the
+##                 cell or a pointer the callee reached some other way, so
+##                 every store through it or the actual afterwards joins `n`'s
+##                 values (an over-approximation: natively the later store
+##                 writes another local)
+## Each has a refuting twin that is exactly `sxUnsat` and a declining twin
+## whose store may be `high(int)`, so `a + n` may leave int64 and nothing may
+## promote (`capLambdaWide`, `capNestedWide`, `rebindWide`, and HRV-24e's
+## `addrCapture`). Every `sxSat` and `sxUnsat` is judged natively by
+## `pinFind`; each declining twin's hit path does not take the wide store.
+##
+## Kept declined by name, one pin per escape kind (no name follows the
+## pointer, so no store through it can be listed): stored in a global
+## (`escGlobal`), in a heap cell (`escHeap`), handed to an opaque routine
+## (`escOpaque`; its body is out of the walk by its pragma).
+import std/[unittest, strutils]
+import nelli
+import nelli/symex
+import ./s8cu_helpers
+
+static:
+  doAssert defined(danger), "tsymex_0016_hrv24f_escape builds with -d:danger"
+
+type Box = ref object
+  p: ptr int
+
+var gp: ptr int
+
+proc keepP(p: ptr int) = gp = p
+proc rebind(p: var ptr int) = p = gp
+proc rebindIf(p: var ptr int, b: bool) =
+  if b: p = gp
+proc rebindSet(p: var ptr int) =
+  p[] = -7
+  p = gp
+proc opq(p: ptr int) {.symexOpaque.} = p[] = high(int)
+
+# ---- (1) a closure or a nested routine captures the pointer ------------------
+
+proc capLambda(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = -1000
+  if b: k()
+  if a - n == 1005 and b: symexTarget("hit")
+proc capLambdaTwin(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = -1000
+  if b: k()
+  if a - n == 1101: symexTarget("hit")          ## n is s.len or -1000
+proc capLambdaWide(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = high(int)
+  if b: k()
+  if a + n == 9 and not b: symexTarget("hit")
+proc capNested(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = -1000
+  if b: k()
+  if a - n == 1005 and b: symexTarget("hit")
+proc capNestedTwin(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = -1000
+  if b: k()
+  if a - n == 1101: symexTarget("hit")
+proc capNestedWide(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = high(int)
+  if b: k()
+  if a + n == 9 and not b: symexTarget("hit")
+
+# ---- (2) a `var` formal the callee rebinds -----------------------------------
+
+proc rebindVar(s: string, a: range[0'i64..100'i64]) =
+  var n = s.len
+  var m = 0
+  gp = addr m
+  var c = addr n
+  rebind(c)
+  c[] = -1000                                   ## writes `m`, not `n`
+  if a - n == 5: symexTarget("hit")
+proc rebindVarTwin(s: string, a: range[0'i64..100'i64]) =
+  var n = s.len
+  var m = 0
+  gp = addr m
+  var c = addr n
+  rebind(c)
+  c[] = -1000
+  if a - n == 1101: symexTarget("hit")          ## n is s.len natively
+proc rebindSetVar(s: string, a: range[0'i64..100'i64]) =
+  var n = s.len
+  var m = 0
+  gp = addr m
+  var c = addr n
+  rebindSet(c)                                  ## n = -7, then c is gp
+  if a - n == 12: symexTarget("hit")
+proc rebindSetTwin(s: string, a: range[0'i64..100'i64]) =
+  var n = s.len
+  var m = 0
+  gp = addr m
+  var c = addr n
+  rebindSet(c)
+  if a - n == 108: symexTarget("hit")           ## n == -7: a == 101
+proc rebindWide(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var m = 0
+  gp = addr m
+  var c = addr n
+  rebindIf(c, b)
+  c[] = high(int)                               ## `n` unless b
+  if a + n == 9 and b: symexTarget("hit")
+
+# ---- (3) kept: no name follows the pointer -----------------------------------
+
+proc escGlobal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  keepP(addr n)
+  if b: gp[] = high(int)
+  if a + n == 9 and not b: symexTarget("hit")
+proc escHeap(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  if b: x.p[] = high(int)
+  if a + n == 9 and not b: symexTarget("hit")
+proc escOpaque(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  if b: opq(addr n)
+  if a + n == 9 and not b: symexTarget("hit")
+
+# ---- native: what each shape writes ------------------------------------------
+
+proc natLambda(s: string): int =
+  var n = s.len
+  let c = addr n
+  let k = proc () = c[] = -1000
+  k()
+  n
+proc natNested(s: string): int =
+  var n = s.len
+  let c = addr n
+  proc k() = c[] = -1000
+  k()
+  n
+proc natRebind(s: string): (int, int) =
+  var n = s.len
+  var m = 0
+  gp = addr m
+  var c = addr n
+  rebindSet(c)
+  c[] = -1000
+  (n, m)
+proc natGlobal(s: string): int =
+  var n = s.len
+  keepP(addr n)
+  gp[] = high(int)
+  n
+proc natHeap(s: string): int =
+  var n = s.len
+  let x = Box(p: addr n)
+  x.p[] = high(int)
+  n
+
+template sat(fn: untyped): untyped =
+  let r = pinFind(fn, tLabel("hit"))
+  check r.status == sxSat
+  check r.trusted
+  r
+
+template unsat(fn: untyped) =
+  let r = pinFind(fn, tLabel("hit"))
+  checkpoint astToStr(fn)
+  check r.status == sxUnsat
+
+template promotes(fn: untyped; n: int) =
+  let r = sat(fn)
+  checkpoint astToStr(fn)
+  for e in r.abstractions: checkpoint e.name & ": " & e.derivation
+  check r.abstractions.len == n
+
+suite "HRV-24f: the pointer is captured or rebound":
+  test "version floor":
+    check parseInt(symexWalkerVersion) >= 756
+
+  test "the build is unchecked, so the wrap scan runs":
+    check buildSemantics.danger
+
+  test "natively each shape writes through the pointer":
+    check natLambda("abc") == -1000
+    check natNested("abc") == -1000
+    check natRebind("abc") == (-7, -1000)       ## the later store is `m`'s
+    check natGlobal("abc") == high(int)
+    check natHeap("abc") == high(int)
+
+  test "a lambda captures the pointer":
+    promotes(capLambda, 1)
+    unsat(capLambdaTwin)
+    promotes(capLambdaWide, 0)
+
+  test "a nested routine captures the pointer":
+    promotes(capNested, 1)
+    unsat(capNestedTwin)
+    promotes(capNestedWide, 0)
+
+  test "a var formal the callee rebinds":
+    promotes(rebindVar, 1)
+    unsat(rebindVarTwin)
+    promotes(rebindSetVar, 1)
+    unsat(rebindSetTwin)
+    promotes(rebindWide, 0)
+
+suite "HRV-24f: kept declined by name: no name follows the pointer":
+  test "a global (escape kind: global store)":
+    promotes(escGlobal, 0)
+
+  test "a heap cell (escape kind: heap store)":
+    promotes(escHeap, 0)
+
+  test "an opaque routine (escape kind: opaque callee)":
+    promotes(escOpaque, 0)

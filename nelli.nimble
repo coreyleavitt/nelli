@@ -2191,6 +2191,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv24c_interval",
             "tsymex_0016_hrv24d_interval",
             "tsymex_0016_hrv24e_interval",
+            "tsymex_0016_hrv24f_escape",
             "tsymex_0016_prc_call1",
             "tsymex_0016_prc_call3",
             "tsymex_0016_hrv09_hof",

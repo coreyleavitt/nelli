@@ -11969,6 +11969,39 @@ type
       ## this module stays decoupled from the (macro-only) descriptor tree,
       ## seeing only int64/enum data, matching `fuzz.nim`'s own erased-
       ## mirror convention for the bridge result types.
+    cbLayout
+      ## RFC-0016 HRV-13d. A compound parameter (a tuple, an array, a seq)
+      ## whose strategy `concolicAssist` recognised as a product, a fixed
+      ## array or a list of one-draw leaves: the value is built from the
+      ## draws themselves, read in draw order through `layout`.
+
+  ConcolicLayoutKind* = enum
+    clLeaf
+      ## One draw, the value `lA * draw + lB` (an int; a bool, float or
+      ## string leaf is the identity), under `lConjuncts` (a filter), whose
+      ## `drawIndex` is relative to this leaf's own draw (0 = this draw).
+    clFree
+      ## One draw whose value passes through something the walker cannot
+      ## see (an opaque `map`): the leaf is a free value, nothing over it is
+      ## claimed, the draw still advances the layout.
+    clProduct
+      ## A tuple from `map(sa, sb, ..)` (positional or named): `parts` in
+      ## draw order, one per field.
+    clRepeat
+      ## `arrays[N, T](elem)`: `parts[0]` once per element, N from the
+      ## parameter's type.
+    clList
+      ## `lists(elem, ..)` or `bytes(..)`: a continue boolean before each
+      ## element and a final `false` (`parts[0]` is the element's layout).
+
+  ConcolicLayout* = object
+    case kind*: ConcolicLayoutKind
+    of clLeaf:
+      lA*, lB*: int64
+      lConjuncts*: seq[ConcolicConjunct]
+    of clFree: discard
+    of clProduct, clRepeat, clList:
+      parts*: seq[ConcolicLayout]
 
   ConcolicConjunctOp* = enum
     ccoEq, ccoNe, ccoLt, ccoLe, ccoGt, ccoGe
@@ -11995,6 +12028,8 @@ type
       tDrawIndex*: int
       tA*, tB*: int64
       tConjuncts*: seq[ConcolicConjunct]
+    of cbLayout:
+      layout*: ConcolicLayout
 
   # `ConcolicYieldCounters` moved to the leaf module `./concolictaxonomy`
   # (R28/R29b) — see that module's doc comment. Re-exported above, so this
@@ -12320,6 +12355,19 @@ proc concolicLinkedNonInt(ty: IRType, node: ChoiceNode, dv: SymVal): Option[SymV
   else:
     none(SymVal)
 
+proc traceIntervalConds(bv: SymVal, node: ChoiceNode, signed: bool): seq[Z3Bool] =
+  ## The bounds of a recorded integer draw's interval (`node.intC`) on the
+  ## bit-vector `bv` that stands for it. Every concolic binding of an integer
+  ## draw (a scalar param, a transformed draw, a leaf of a compound layout)
+  ## asserts exactly these bounds, so they are built in one place.
+  # [range-invariant: concolic-trace-interval -- bounds come from the TRACE
+  # node's recorded per-draw interval, not from the type's declared range, so
+  # `rangeCondsIfNeeded` (which reads `ty.rangeLo`/`ty.rangeHi`) is not the
+  # applicable helper. `bv` is a BV by construction (`bvVar` always yields a
+  # BV kind).]
+  bvRangeConds(bv, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
+               toInt64(node.intC.max), signed)
+
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
                              settings: SymexSettings = defaultSymexSettings(),
@@ -12448,6 +12496,183 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
               else: 0'i64
       concolicScalarLiteral(ty, useBV, v)
 
+  # ---- RFC-0016 HRV-13d: a compound param bound from its draws ----------
+  # `concolicAssist` recognises a product (`map(sa, sb, ..)`), a fixed array
+  # (`arrays`) and a list (`lists`, `bytes`) of one-draw leaves and emits a
+  # `cbLayout` binding; here the layout is read against the recorded draws,
+  # in draw order, and every leaf is the draw's own variable (an int leaf a
+  # fresh bit-vector pinned to the draw, as R24/R25 bind a scalar, with the
+  # draw's override so the flip model reads it back). Each draw the layout
+  # reads must be of the kind its leaf's type takes and the trace must hold
+  # every one; otherwise it was not the strategy that drew the trace and the
+  # param stays free.
+  proc conjunctTerm(c: ConcolicConjunct, cv: Z3Int): Z3Bool =
+    let lhs = mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b)
+    let rhsLit = mkZ3IntLit(c.lit)
+    case c.op
+    of ccoEq: lhs == rhsLit
+    of ccoNe: lhs != rhsLit
+    of ccoLt: lhs <  rhsLit
+    of ccoLe: lhs <= rhsLit
+    of ccoGt: lhs >  rhsLit
+    of ccoGe: lhs >= rhsLit
+
+  proc layoutIntLeaf(ty: IRType, i: int, lay: ConcolicLayout): SymVal =
+    let node = trace[i]
+    let bvDraw = bvVar(ty, "nelliConcolicLeafDraw" & $i)
+    concreteEq.add bvEqConst(bvDraw, toInt64(node.intVal))
+    for c in traceIntervalConds(bvDraw, node, ty.signed):
+      initialPC.add c
+    drawOverrides[i] = some(bvDraw)
+    for c in lay.lConjuncts:
+      let j = i + c.drawIndex
+      if j >= 0 and j < cappedLen and trace[j].kind == ckInteger and
+         concolicIntRepresentable(trace[j]):
+        initialPC.add conjunctTerm(c, drawVars[j].zi)
+    if lay.lA == 1 and lay.lB == 0: bvDraw
+    else: binBV(binBV(bvDraw, bvConst(ty, lay.lA), `*`), bvConst(ty, lay.lB), `+`)
+
+  proc bindLayout(ty: IRType, lay: ConcolicLayout, name: string, cur: var int,
+                  trailing, stringBacked: bool, ok: var bool): SymVal =
+    ## `ok` turns false when the layout does not explain the trace.
+    if not ok: return
+    case lay.kind
+    of clLeaf, clFree:
+      if cur >= cappedLen:
+        ok = false
+        return
+      let i = cur
+      inc cur
+      let node = trace[i]
+      let kindFits =
+        case ty.kind
+        of itInt: node.kind == ckInteger
+        of itBool: node.kind == ckBoolean
+        of itFloat64: node.kind == ckFloat
+        of itString: node.kind == ckString
+        else: false
+      if not kindFits:
+        ok = false
+        return
+      let identity = lay.kind == clLeaf and lay.lA == 1 and lay.lB == 0 and
+                     lay.lConjuncts.len == 0
+      if lay.kind == clLeaf and ty.kind == itInt and concolicIntRepresentable(node):
+        return layoutIntLeaf(ty, i, lay)
+      if identity and ty.kind == itBool:
+        return drawVars[i]
+      if identity and ty.kind in {itFloat64, itString}:
+        let lv = concolicLinkedNonInt(ty, node, drawVars[i])
+        if lv.isSome: return lv.get
+      # A value the walk cannot see (an opaque `map`, an unsymbolicated
+      # draw): a free leaf, nothing over it is claimed.
+      inc counters.paramsConcretized
+      allocateSym(ty, name, initialPC)
+    of clProduct:
+      if ty.kind != itTuple or isCStringTy(ty) or ty.hasValueTag or
+         ty.fields.len != lay.parts.len:
+        ok = false
+        return
+      var fields: seq[SymVal]
+      for k, ft in ty.fields:
+        let suffix = if ty.fieldNames[k].len > 0: "." & ty.fieldNames[k] else: "." & $k
+        fields.add bindLayout(ft, lay.parts[k], name & suffix, cur,
+                              trailing and k == ty.fields.high, false, ok)
+        if not ok: return
+      SymVal(kind: svTuple, fields: fields, fieldNames: ty.fieldNames)
+    of clRepeat:
+      if ty.kind != itArray or lay.parts.len != 1:
+        ok = false
+        return
+      var elems: seq[SymVal]
+      for k in 0 ..< ty.size:
+        elems.add bindLayout(ty.elemTy, lay.parts[0], name & "." & $k, cur,
+                             false, false, ok)
+        if not ok: return
+      SymVal(kind: svArray, arrElems: elems, arrElemTy: ty.elemTy)
+    of clList:
+      if ty.kind != itSeq or lay.parts.len != 1:
+        ok = false
+        return
+      # The recorded list: a continue boolean before each element, a final
+      # `false`. Its length is the count of leading `true`s; when the list
+      # is the layout's last segment that length is free below the recorded
+      # one (a shorter list leaves the trailing draws unread), else pinned.
+      var conts: seq[int]
+      var elemDraws: seq[int]
+      var elems: seq[SymVal]
+      while true:
+        if cur >= cappedLen or trace[cur].kind != ckBoolean:
+          ok = false
+          return
+        conts.add cur
+        let more = trace[cur].boolVal
+        inc cur
+        if not more: break
+        elemDraws.add cur
+        elems.add bindLayout(ty.seqElemTy, lay.parts[0],
+                             name & ".data." & $elems.len, cur, false, false, ok)
+        if not ok: return
+      # A seq whose element type the model does not back is a placeholder
+      # (`allocateSym`): nothing is bound into it.
+      if ty.seqUnsupportedFieldReason.len > 0 or not isBackedSeqElemTy(ty.seqElemTy):
+        ok = false
+        return
+      var sv: SymVal
+      var lenTerm: Z3Int
+      if stringBacked:
+        sv = allocateSym(ty, name, initialPC, stringBacked)
+      elif not isTreeSeqElemTy(ty.seqElemTy):
+        # A backed seq of scalars, built as `allocateSym`'s backed arm builds
+        # it (the same names, the same length facts), each recorded element
+        # stored through the element-store chokepoint (`seqStoreArrs`), as a
+        # seq literal's are (`lowerSeqLit`).
+        lenTerm = mkIntVar(name & ".len")
+        initialPC.add(lenTerm >= mkInt(0))
+        initialPC.add(lenTerm <= mkInt(1024))
+        var arrs = allocateSeqArrs(ty.seqElemTy, name & ".data")
+        for k, e in elems:
+          let stored = seqStoreArrs(mkSeqSV(lenTerm, arrs, ty.seqElemTy), mkInt(k), e)
+          if stored.isNone:
+            ok = false
+            return
+          arrs = stored.get
+        sv = mkSeqSV(lenTerm, arrs, ty.seqElemTy)
+      else:
+        ok = false
+        return
+      if sv.kind == svString:
+        # A `seq[byte]` the scan shape holds as a string (ADR-0028 Leg 1):
+        # byte `k` is the codepoint of draw `k`'s own integer variable.
+        let el = lay.parts[0]
+        if el.kind != clLeaf or el.lA != 1 or el.lB != 0:
+          ok = false
+          return
+        for k, di in elemDraws:
+          if not (trace[di].kind == ckInteger and concolicIntRepresentable(trace[di]) and
+                  toInt64(trace[di].intC.min) >= 0 and toInt64(trace[di].intC.max) <= 255):
+            ok = false
+            return
+          drawOverrides[di] = none(SymVal)
+          initialPC.add implies(len(sv.str) > mkInt(k),
+                                substr(sv.str, mkInt(k), mkInt(1)) == fromCode(drawVars[di].zi))
+        lenTerm = len(sv.str)
+      elif sv.kind != svSeq:
+        ok = false
+        return
+      # The recorded value, for the follow walk's decisions: the length,
+      # and a string-held seq's bytes (its elements are the draws' own pins).
+      concreteEq.add(lenTerm == mkInt(elems.len))
+      if sv.kind == svString:
+        var bytesRec = ""
+        for di in elemDraws: bytesRec.add char(toInt64(trace[di].intVal))
+        concreteEq.add(sv.str == mkString(bytesRec))
+      if trailing:
+        for k, ci in conts:
+          initialPC.add(drawVars[ci].bo == (lenTerm > mkInt(k)))
+      else:
+        initialPC.add(lenTerm == mkInt(elems.len))
+      sv
+
   var env: Env
   for i, p in prog.params:
     let b = bindings[i]
@@ -12485,6 +12710,28 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # param crashed `concolicScalarLiteral`, reached from `fuzz` with
     # `concolicAssist`). It is a free value: a decision over it is
     # ambiguous, a flip cannot move it, and nothing over it is claimed.
+    if b.kind == cbLayout and p.ty.kind in {itTuple, itArray, itSeq} and
+       cappedLen == trace.len:
+      # RFC-0016 HRV-13d: bound from its draws, when the layout reads every
+      # draw it names at the kind its leaf takes. The scratch state a refused
+      # layout wrote is rolled back.
+      let savedPC = initialPC.len
+      let savedEq = concreteEq.len
+      let savedOverrides = drawOverrides
+      let savedConcretized = counters.paramsConcretized
+      var cur = 0
+      var ok = true
+      let sv = bindLayout(p.ty, b.layout, p.name, cur, true, p.isStringBacked, ok)
+      # Draws past the layout's last are surplus a replay never reads (a
+      # flip that shortens a trailing list leaves them), as the engine has
+      # it (`lists`' draw-order protocol).
+      if ok and cur <= trace.len:
+        env[p.name] = sv
+        continue
+      initialPC.setLen(savedPC)
+      concreteEq.setLen(savedEq)
+      drawOverrides = savedOverrides
+      counters.paramsConcretized = savedConcretized
     if p.ty.kind in {itTuple, itArray, itSeq, itFloat32}:
       inc counters.paramsConcretized
       env[p.name] = allocateSym(p.ty, p.name, initialPC, p.isStringBacked)
@@ -12524,13 +12771,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           let bv = bvVar(p.ty, p.name)
           let node = trace[b.drawIndex]
           concreteEq.add bvEqConst(bv, toInt64(node.intVal))
-          # [range-invariant: concolic-trace-interval -- bounds come from the
-          # TRACE node's recorded per-draw interval (`node.intC`), not from the
-          # type's declared range, so `rangeCondsIfNeeded` (which reads
-          # `ty.rangeLo`/`ty.rangeHi`) is not the applicable helper. The value
-          # is a BV by construction (`bvVar` always yields a BV kind).]
-          for c in bvRangeConds(bv, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
-                                toInt64(node.intC.max), p.ty.signed):
+          for c in traceIntervalConds(bv, node, p.ty.signed):
             initialPC.add c
           drawOverrides[b.drawIndex] = some(bv)
           env[p.name] = bv
@@ -12561,6 +12802,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           env[p.name] = SymVal(kind: svBool, bo: mkBool(false))
         else:
           env[p.name] = concolicScalarLiteral(p.ty, useBV, 0'i64)
+    of cbLayout:
+      # A layout over a scalar param is a classifier bug, not a runtime
+      # shape: it binds free, as an unexplained compound does above.
+      inc counters.paramsConcretized
+      env[p.name] = allocateSym(p.ty, p.name, initialPC, p.isStringBacked)
     of cbConcretized:
       inc counters.paramsConcretized
       case p.ty.kind
@@ -12613,10 +12859,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           let node = trace[b.tDrawIndex]
           let bvDraw = bvVar(p.ty, "nelliConcolicTransformDraw" & $b.tDrawIndex)
           concreteEq.add bvEqConst(bvDraw, toInt64(node.intVal))
-          # [range-invariant: concolic-trace-interval -- as above: the trace
-          # node's recorded interval, not the type's declared range.]
-          for c in bvRangeConds(bvDraw, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
-                                toInt64(node.intC.max), p.ty.signed):
+          for c in traceIntervalConds(bvDraw, node, p.ty.signed):
             initialPC.add c
           drawOverrides[b.tDrawIndex] = some(bvDraw)
           let tABV = bvConst(p.ty, b.tA)

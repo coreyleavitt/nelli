@@ -301,7 +301,7 @@ suite "symex R11 — permanent range-invariant regression audit":
       checkpoint(report)
     check violations.len == 0
 
-  test "pinned inventory: bvRangeConds 9 calls (rangeCondsIfNeeded helper-internal 2; 2 concolic-trace-interval, 2 range-defect-check, 1 index-defect-check, 1 container-cell-domain and 1 value-tag-pin, marker-exempt)":
+  test "pinned inventory: bvRangeConds 8 calls (rangeCondsIfNeeded helper-internal 2; 1 concolic-trace-interval, 2 range-defect-check, 1 index-defect-check, 1 container-cell-domain and 1 value-tag-pin, marker-exempt)":
     ## A count drift means a site was added, removed, or silently
     ## duplicated/split since this audit was written -- re-examine by hand
     ## (bump this count deliberately, in the same commit as the review).
@@ -358,9 +358,15 @@ suite "symex R11 — permanent range-invariant regression audit":
     ## equality. The signedness (`true`) matches the tag field's `int` type
     ## and the `bvsge` bound beside it. Marker-exempt (`value-tag-pin`); 7
     ## procs now.
+    ## 9 -> 8 (RFC-0016 HRV-13d). A compound param's int leaf needed the same
+    ## trace-interval bounds as the two R24/R25 scalar bindings; rather than a
+    ## third copy, all three now call `traceIntervalConds` in runtime.nim,
+    ## which holds the one marker-exempt call (`concolic-trace-interval`).
+    ## `runConcolicCollectImpl` leaves the by-proc list and the helper joins
+    ## it, so 7 procs still.
     var total = 0
     for (label, n) in byFile: total += n
-    check total == 9
+    check total == 8
     check byProc.len == 7
     var helperCount = -1
     for (name, n) in byProc:

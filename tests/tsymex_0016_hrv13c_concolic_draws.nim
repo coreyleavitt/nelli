@@ -47,7 +47,7 @@ proc pfStrNo(s: string) =
   if s.len == 3 and s == "kq7Z": symexTarget("hit")
 
 proc pairGate(p: (int, int)) {.cover.} =
-  if p[0] == 77777 and p[1] == 33333:
+  if p[0] - p[1] == 44444:
     discard "gate"
   else:
     discard "miss"
@@ -105,10 +105,9 @@ suite "RFC-0016 HRV-13c parts 2 and 5: an ASCII string draw is symbolic and flip
     check r.stats.concolicYield.unsupportedDrawKinds > 0
     check r.stats.concolicYield.intendedCovered == 0
 
-suite "RFC-0016 HRV-13d (open, pinned by name): a compound param is not bound from its draws":
+suite "RFC-0016 HRV-13d (closed): a compound param is bound from its draws":
 
-  test "a tuple param concretizes and no flip over it is claimed":
+  test "a tuple param binds from its draws and its gate is reached":
     let r = run(map(integers(0, 100000), integers(0, 100000)), pairGate)
-    check r.coverageHits == 1
-    check r.stats.concolicYield.paramsConcretized > 0
-    check r.stats.concolicYield.intendedCovered == 0
+    check r.coverageHits == 2
+    check r.stats.concolicYield.intendedCovered > 0

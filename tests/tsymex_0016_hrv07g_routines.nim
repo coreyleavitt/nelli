@@ -133,15 +133,18 @@ proc g4(m: int) =
   for f in fs: t = t + f(1)
   if t == 2: symexTarget("hit")
 
-# 3. kept declined (HRV-07h)
+# 3. kept declined here, moved by HRV-07h
 proc h1(i: int) =
-  ## the seq written while it is iterated
+  ## the seq written while it is iterated: every path grows it on the first
+  ## step, so `items`'s length assert ends the loop (`AssertionDefect`) and
+  ## the label is never reached under the default build (HRV-07h)
   var fs = @[f0]
   for f in fs:
     if fs.len < 3: fs.add f1
   if i == 1: symexTarget("hit")
 proc h4(i: int) =
-  ## copied to another seq, then called through
+  ## copied to another seq by `let`, then called through: the let-sharing
+  ## guard declines (HRV-07h; the `let` copy is HRV-07i)
   var fs = @[f0, f1]
   let gs = fs
   if i >= 0 and i < 2 and gs[i](3) == 6: symexTarget("hit")
@@ -151,9 +154,12 @@ proc h2(i: int) =
   var fs = @[f0, f1]
   if pass(fs, i) == 4: symexTarget("hit")
 proc h3(i: int) =
-  ## an element compared
+  ## an element compared (exact since HRV-07h)
   var fs = @[f0, f1]
   if i >= 0 and i < 2 and fs[i] == f1: symexTarget("hit")
+proc h3d(i: int) =
+  var fs = @[f0, f1]
+  if i >= 0 and i < 2 and fs[i] == f1 and i == 0: symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -204,16 +210,20 @@ suite "HRV-07g: a var seq of routines iterated":
     checkpoint show(r.errors)
     check r.status == sxSat
 
-suite "HRV-07g: kept declined (HRV-07h)":
-  test "the seq written while it is iterated":
-    ## the walk holds no `seq` of proc values past `procSeqInfo`'s gate
-    pinDecline(h1, declKey, seNestedSeqUnsupported)
+suite "HRV-07g: the remainder (moved by HRV-07h)":
+  test "the seq written while it is iterated: the label is never reached":
+    ## was seNestedSeqUnsupported; natively the first step's `fs.add` makes
+    ## `items` raise AssertionDefect on every path (assertions on here)
+    check compileOption("assertions")
+    let r = pinFind(h1, tLabel("hit"))
+    checkpoint show(r.errors)
+    checkpoint $r.status
+    check r.status == sxRaised
   test "passed on to a routine":
-    ## the callee's formal is a seq of proc values, no id seq
+    ## the callee's formal is a seq of proc values, no id seq (HRV-07i)
     pinDecline(h2, declKey, ceUnsupportedHof)
-  test "an element compared":
-    ## `==` of a proc value read from the seq
-    pinDecline(h3, declKey, ceUnsupportedHof)
-  test "copied to another seq":
-    ## the copy is a seq of proc values the walk does not hold as ids
-    pinDecline(h4, declKey, ceUnsupportedHof)
+  test "an element compared (was ceUnsupportedHof)":
+    sat(h3); unsat(h3d)
+  test "copied to another seq by `let`":
+    ## the let-sharing guard (HRV-07i; was ceUnsupportedHof)
+    pinDecline(h4, declKey, feUnsupportedOp)

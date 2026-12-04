@@ -13303,6 +13303,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   let collected = runConcolicCollectImpl(prog, trace, bindings, settings, maxDraws)
   result.collectCounters = collected.counters
   result.annotationViolations = collected.annotationViolations   # RFC-0016 K8-0
+  # RFC-0016 FX-13d: no flip target follows this one on the trace.
+  result.noLaterDecision = targetBranchIndex + 1 >= collected.soundBranches
 
   template finish(o: ConcolicFlipOutcome, c: ConcolicCoverageOutcome) =
     result.outcome = o

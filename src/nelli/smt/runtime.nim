@@ -9643,9 +9643,18 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         result = if bop == bMod: modBV(result, lit) else: divBV(result, lit)
   proc keyEq(x, y: SymVal): Z3Bool = lowerCmp(orderKey(x), orderKey(y), bEq).bo
   proc keyLt(x, y: SymVal): Z3Bool = lowerCmp(orderKey(x), orderKey(y), bLt).bo
+  let isStr = e.hofRetElemTy.kind == itString
   proc elemLe(x, y: SymVal): Z3Bool =
     ## `cmp(x, y) * order <= 0`
-    if desc: keyEq(x, y) or not keyLt(x, y) else: keyEq(x, y) or keyLt(x, y)
+    if isStr:
+      # W-36k: a string's `cmp` is the byte order (`memcmp` of the common
+      # prefix, then the length; Z3's `str.<` on chars <= 0xFF, ADR-0006), a
+      # total order, so this is `str.<=` either way round: measured
+      # (`scratchpad/w36kprobe`) ten times cheaper than `x == y or x < y`,
+      # which ran the length-2 witness past the string rlimit
+      if desc: lowerCmp(y, x, bLe).bo else: lowerCmp(x, y, bLe).bo
+    elif desc: keyEq(x, y) or not keyLt(x, y)
+    else: keyEq(x, y) or keyLt(x, y)
   proc elemLt(x, y: SymVal): Z3Bool =
     if desc: keyLt(y, x) else: keyLt(x, y)
   let isFloat = e.hofRetElemTy.kind in {itFloat32, itFloat64}
@@ -9700,9 +9709,15 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
               self.apply(n - mkInt(1)) or
                 (if v.kind == svFloat32: isNaN(v.fp32) else: isNaN(v.fp64))))
       lemmaGuard = b and not nan.apply(lenZ)
+    # W-36k: the skolem `k` and `k + 1` are no pair terms: the lemmas hold
+    # under `b` and `k` is read only under `not b`, so a lemma at `k` prunes
+    # nothing and only loads the search (measured: the string witness
+    # `s[0] < s[1]` at length 2 ran past the rlimit with them)
+    let kIds = [astId(ctx, k.raw), astId(ctx, (k + mkInt(1)).raw)]
     proc okPairs(ts: seq[(int, Z3AnyAst)]): seq[Z3Bool] =
       var ixs: seq[Z3Int]
-      for (kind, t) in ts: ixs.add wrap[Z3Int](ctx, t.raw)
+      for (kind, t) in ts:
+        if astId(ctx, t.raw) notin kIds: ixs.add wrap[Z3Int](ctx, t.raw)
       pairLemmas(seqSV, lemmaGuard, ixs)
     hofFilterInsts.add HofFilterInst(ctx: ctx, cntName: okName & "#",
       nthName: okName & "#", srcIds: srcIds, pairs: okPairs,

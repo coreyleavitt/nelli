@@ -1,7 +1,6 @@
 ## RFC-0016 W-36j: the remainder of W-36i.
-## (1) A seq of `string` by `cmp` stays walked: the rank model was built
-## and measured, and left the length-2 witness the walked body finds
-## `sxUnknown` (W-36k); declined by name at a symbolic length.
+## (1) A seq of `string` by `cmp` stayed walked here; W-36k models it
+## (`tsymex_0016_w36k_strorder` holds its pins).
 ## (2) `isSorted` over a seq of a float by `cmp`: the adjacent loop is exact
 ## for any comparator; transitivity is asserted only where no NaN can sit
 ## (Ascending: a sorted seq of length 2 or more holds none; Descending:
@@ -25,17 +24,7 @@ suite "W-36j: walker version":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 697
 
-# ---- (1) strings: still walked (W-36k) ------------------------------------
-proc ss1(s: seq[string]) =
-  if s.len >= 2 and isSorted(s) and s[0] > s[1]: symexTarget("hit")
-proc ss1s(s: seq[string]) =
-  if s.len >= 2 and isSorted(s) and s[0] < s[1]: symexTarget("hit")
-
-suite "W-36j (1): a seq of strings by cmp (declined by name, W-36k)":
-  test "the walked body finds a witness, a proof meets the unwind bound":
-    check pinFind(ss1s, tLabel("hit")).status == sxSat
-    let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
-    pinDecline(ss1, c, beBudgetExhausted, needle = "maxLoopUnwind")
+# ---- (1) strings: modelled since W-36k (tsymex_0016_w36k_strorder) -------
 
 # ---- (2) floats ------------------------------------------------------------
 proc fs1(s: seq[float]) =

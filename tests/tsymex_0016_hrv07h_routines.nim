@@ -49,8 +49,8 @@ proc tc(x: int): int = x + x
 {.pop.}
 proc tb(x: int): int {.stackTrace: off.} = x * 2
 
-# 1. copied (was ceUnsupportedHof: HRV-07g `h4`); the `let` copy `c1` stays
-# declined by the let-sharing guard (feUnsupportedOp, HRV-07i)
+# 1. copied (was ceUnsupportedHof: HRV-07g `h4`); the `let` copy `c1` is
+# exact since HRV-07i (was feUnsupportedOp by the let-sharing guard)
 proc c1(i: int) =
   ## copied to another seq, then called through
   var fs = @[f0, f1]
@@ -213,20 +213,34 @@ proc q4d(i: int) =
   var q: Fn = ta
   if i > 0 and p != q: symexTarget("hit")
 
-# 5. kept declined (HRV-07i)
+# 5. moved by HRV-07i
 proc k1(i: int) =
-  ## a call through `f` after a store: `f` is a view of the slot
+  ## a call through `f` after a store: `f` is a view of the slot, so the
+  ## call reads the stored routine (exact since HRV-07i, every build)
   var fs = @[f0, f0]
   var t = 0
   for f in fs:
     fs[1] = f1
     t = t + f(i)
   if t == 10: symexTarget("hit")
+proc k1d(i: range[-1000..1000]) =
+  ## the twin: `2 * i + 2` (the stale f0, f0 reading) is never the sum once
+  ## the slot holds f1; `i` bounded so no `i + 1` overflow raises first
+  var fs = @[f0, f0]
+  var t = 0
+  for f in fs:
+    fs[1] = f1
+    t = t + f(i)
+  if t == 2 * i + 2 and i != 1: symexTarget("hit")
 proc pass(fs: seq[Fn]; i: int): int = fs[0](i)
 proc k2(i: int) =
-  ## HRV-07g's `h2`: passed on to a routine
+  ## HRV-07g's `h2`: passed on to a routine (exact since HRV-07i)
   var fs = @[f0, f1]
   if pass(fs, i) == 4: symexTarget("hit")
+proc k2d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  if pass(fs, i) == 4 and i != 3: symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -267,6 +281,9 @@ suite "HRV-07h: a var seq of routines copied, compared, written while iterated":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 722
 
+
+  test "a `let` copy, unwritten while it is read (HRV-07i; was feUnsupportedOp)":
+    sat(c1); unsat(c1d)
 
   test "the copy is a value":
     sat(c2); unsat(c2d)
@@ -315,13 +332,8 @@ suite "HRV-07h: routine identity (identity/routine)":
   test "a plain proc value ==: its own stackTrace: off declines":
     pinDecline(q3, idKey, feUnsupportedOp, needle = "defined:identity/routine")
 
-suite "HRV-07h: kept declined (HRV-07i)":
-  test "a `let` copy: the let-sharing guard (HRV-07i)":
-    ## `let gs = fs` may share the payload under cursor inference while a
-    ## call through a proc value may write it: the guard declines by name
-    pinDecline(c1, declKey, feUnsupportedOp)
-    pinDecline(c1d, declKey, feUnsupportedOp)
-  test "a call through the loop variable after a store":
-    pinDecline(k1, declKey, seNestedSeqUnsupported)
-  test "passed on to a routine":
-    pinDecline(k2, declKey, ceUnsupportedHof)
+suite "HRV-07h: moved by HRV-07i":
+  test "a call through the loop variable after a store (was seNestedSeqUnsupported)":
+    sat(k1); unsat(k1d)
+  test "passed on to a routine (was ceUnsupportedHof)":
+    sat(k2); unsat(k2d)

@@ -143,16 +143,20 @@ proc h1(i: int) =
     if fs.len < 3: fs.add f1
   if i == 1: symexTarget("hit")
 proc h4(i: int) =
-  ## copied to another seq by `let`, then called through: the let-sharing
-  ## guard declines (HRV-07h; the `let` copy is HRV-07i)
+  ## copied to another seq by `let`, then called through: exact since
+  ## HRV-07i (the source is not written while the copy is read)
   var fs = @[f0, f1]
   let gs = fs
   if i >= 0 and i < 2 and gs[i](3) == 6: symexTarget("hit")
 proc pass(fs: seq[Fn]; i: int): int = fs[0](i)
 proc h2(i: int) =
-  ## passed on to a routine
+  ## passed on to a routine (exact since HRV-07i)
   var fs = @[f0, f1]
   if pass(fs, i) == 4: symexTarget("hit")
+proc h2d(i: int) =
+  if i < 0 or i > 100: return
+  var fs = @[f0, f1]
+  if pass(fs, i) == 4 and i != 3: symexTarget("hit")
 proc h3(i: int) =
   ## an element compared (exact since HRV-07h)
   var fs = @[f0, f1]
@@ -219,11 +223,12 @@ suite "HRV-07g: the remainder (moved by HRV-07h)":
     checkpoint show(r.errors)
     checkpoint $r.status
     check r.status == sxRaised
-  test "passed on to a routine":
-    ## the callee's formal is a seq of proc values, no id seq (HRV-07i)
-    pinDecline(h2, declKey, ceUnsupportedHof)
+  test "passed on to a routine (was ceUnsupportedHof)":
+    ## exact since HRV-07i: the callee is specialised to the caller's set,
+    ## its formal an id seq over it
+    sat(h2); unsat(h2d)
   test "an element compared (was ceUnsupportedHof)":
     sat(h3); unsat(h3d)
   test "copied to another seq by `let`":
-    ## the let-sharing guard (HRV-07i; was ceUnsupportedHof)
-    pinDecline(h4, declKey, feUnsupportedOp)
+    ## exact since HRV-07i (was feUnsupportedOp, before it ceUnsupportedHof)
+    sat(h4)

@@ -72,6 +72,42 @@ proc tf1u(s: seq[(float, int)]) =
      s[2][0] == s[2][0]:
     let t = sorted(s)
     if t[0][0] > t[1][0] or t[1][0] > t[2][0]: symexTarget("hit")
+# on the NaN path at a fixed length the library body is walked, its
+# `cmp[T]` reaching the tuple `<` (W-36n: `parseOrderTupleCmp`; it degraded
+# through `cmpBV`, sxUnknown). Measured natively: a NaN-led pair's `cmp` is
+# 1 both ways, so the merge takes the right run first and two elements
+# swap whatever their second fields hold
+proc tn1(s: seq[(float, int)]) =
+  if s.len == 2 and s[0][0].isNaN and s[1][0].isNaN and s[0][1] > s[1][1]:
+    let t = sorted(s)
+    if t[0][1] > t[1][1]: symexTarget("hit")
+proc tn1s(s: seq[(float, int)]) =
+  if s.len == 2 and s[0][0].isNaN and s[1][0].isNaN and s[0][1] > s[1][1]:
+    let t = sorted(s)
+    if t[0][1] < t[1][1]: symexTarget("hit")
+# a NaN before a number: they swap too
+proc tn2(s: seq[(float, int)]) =
+  if s.len == 2 and s[0][0].isNaN and s[1][0] == 1.0 and s[0][1] == s[1][1]:
+    var t = s
+    t.sort()
+    if t[0][0].isNaN: symexTarget("hit")
+proc tn2s(s: seq[(float, int)]) =
+  if s.len == 2 and s[0][0].isNaN and s[1][0] == 1.0 and s[0][1] == s[1][1]:
+    var t = s
+    t.sort()
+    if t[1][0].isNaN: symexTarget("hit")
+# length 3: `[(NaN, 2), (1.0, 1), (NaN, 1)]` sorts to `[(NaN, 1), (1.0, 1),
+# (NaN, 2)]` (measured): the NaNs trade places around the number
+proc tn3(s: seq[(float, int)]) =
+  if s.len == 3 and s[0][0].isNaN and s[1][0] == 1.0 and s[2][0].isNaN and
+     s[0][1] == 2 and s[1][1] == 1 and s[2][1] == 1:
+    let t = sorted(s)
+    if t[0][1] == 1 and t[1][0] == 1.0 and t[2][1] == 2: symexTarget("hit")
+proc tn3s(s: seq[(float, int)]) =
+  if s.len == 3 and s[0][0].isNaN and s[1][0] == 1.0 and s[2][0].isNaN and
+     s[0][1] == 2 and s[1][1] == 1 and s[2][1] == 1:
+    let t = sorted(s)
+    if t[0][1] == 2: symexTarget("hit")
 # a free length where a NaN may stand: declined by name, not walked
 proc td1(s: seq[(float, int)]) =
   let t = sorted(s)
@@ -91,6 +127,14 @@ suite "W-36n (1): a tuple element by cmp":
     # off the NaN path a stable sort: `-0.0` ties `0.0`
     let tz = sorted(@[(0.0, 1), (-0.0, 0), (-0.0, 1)])
     check signbit(tz[0][0]) and not signbit(tz[1][0]) and signbit(tz[2][0])
+    # on the NaN path the merge's places (`cmp` is 1 both ways)
+    let tn = sorted(@[(NaN, 2), (NaN, 1)])
+    check tn[0][1] == 1 and tn[1][1] == 2
+    let tm = sorted(@[(NaN, 0), (1.0, 0)])
+    check tm[0][0] == 1.0 and tm[1][0].isNaN
+    let t3 = sorted(@[(NaN, 2), (1.0, 1), (NaN, 1)])
+    check t3[0][0].isNaN and t3[0][1] == 1 and t3[1] == (1.0, 1) and
+      t3[2][0].isNaN and t3[2][1] == 2
   test "int tuples at any length: exact":
     check pinFind(tu1, tLabel("hit")).status == sxUnsat
     check pinFind(tu1s, tLabel("hit")).status == sxSat
@@ -105,6 +149,43 @@ suite "W-36n (1): a tuple element by cmp":
   test "a float field off the NaN path: the model":
     check pinFind(tf1, tLabel("hit")).status == sxSat
     check pinFind(tf1u, tLabel("hit")).status == sxUnsat
+  test "a float field on the NaN path at a fixed length: walked, exact":
+    check pinFind(tn1, tLabel("hit")).status == sxUnsat
+    check pinFind(tn1s, tLabel("hit")).status == sxSat
+    check pinFind(tn2, tLabel("hit")).status == sxUnsat
+    check pinFind(tn2s, tLabel("hit")).status == sxSat
+    check pinFind(tn3, tLabel("hit")).status == sxSat
+    check pinFind(tn3s, tLabel("hit")).status == sxUnsat
   test "a float field at a free length: declined by name":
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
     pinDecline(td1, c, feUnsupportedOp, needle = "a NaN's place")
+
+# ---- (1c) a tuple's own `<`/`<=` (system's, `parseOrderTupleCmp`) -----------
+proc tl1(a, b: (int, int)) =
+  if a < b and a[0] > b[0]: symexTarget("hit")
+proc tl1s(a, b: (int, int)) =
+  if a < b and a[0] == b[0] and a[1] < b[1]: symexTarget("hit")
+# a NaN first field: `cmp` is 1, so `<` and `<=` are false
+proc tl2(a, b: (float, int)) =
+  if a[0].isNaN and a <= b: symexTarget("hit")
+proc tl2s(a, b: (float, int)) =
+  if a[0] == b[0] and a[1] == b[1] and a <= b: symexTarget("hit")
+# `>=` is `<=` swapped; a string field is the byte order
+proc tl3(a, b: (string, bool)) =
+  if a >= b and a[0] < b[0]: symexTarget("hit")
+proc tl3s(a, b: (string, bool)) =
+  if a > b and a[0] == b[0]: symexTarget("hit")
+
+suite "W-36n (1c): a tuple's `<` and `<=`":
+  test "native":
+    check (1, 2) < (1, 3) and not ((1, 3) < (1, 2)) and (1, 2) <= (1, 2)
+    check not ((NaN, 0) < (1.0, 0)) and not ((1.0, 0) < (NaN, 0))
+    check not ((NaN, 0) <= (NaN, 0))
+    check ("a", true) > ("a", false) and ("b", false) >= ("ab", true)
+  test "exact":
+    check pinFind(tl1, tLabel("hit")).status == sxUnsat
+    check pinFind(tl1s, tLabel("hit")).status == sxSat
+    check pinFind(tl2, tLabel("hit")).status == sxUnsat
+    check pinFind(tl2s, tLabel("hit")).status == sxSat
+    check pinFind(tl3, tLabel("hit")).status == sxUnsat
+    check pinFind(tl3s, tLabel("hit")).status == sxSat

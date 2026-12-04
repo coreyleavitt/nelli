@@ -20548,9 +20548,13 @@ proc orderBodySystemOnly(body: NimNode; depth: int): bool =
     if h.kind == nnkSym and h.symKind in {nskProc, nskFunc, nskMethod,
         nskConverter, nskTemplate, nskMacro}:
       let ri = resolveRoutineImpl(h)
-      if ri == nil or not stdlibRoutineKey(ri).startsWith("system."):
+      let rk = if ri == nil: "" else: stdlibRoutineKey(ri)
+      if not rk.startsWith("system."):
         return false
-      if depth > 0 and ri.len > 6 and
+      # the `memcmp` `cmp` of a string field is read for its sign alone,
+      # the byte order (W-36l, `orderCmpAdmitted`); its body is the C
+      # library's, not read
+      if depth > 0 and ri.len > 6 and rk != "system.cmp/string" and
          not orderBodySystemOnly(ri[6], depth - 1):
         return false
   for c in body:
@@ -20591,6 +20595,41 @@ proc orderImplicitCmp(ri: NimNode): NimNode =
       continue
     for i in countdown(x.len - 1, 0): stack.add x[i]
   nil
+
+proc parseOrderTupleCmp(n: NimNode; preamble: var seq[IRStmt];
+                        ctx: ParseCtx): IRExpr =
+  ## RFC-0016 W-36n. `x < y` / `x <= y` of two order tuples
+  ## (`isOrderTupleTy`) whose operator is `system`'s generic tuple one and
+  ## whose instance reaches `system` routines alone (`orderBodySystemOnly`),
+  ## or nil. That body (system/comparisons.nim) reads each field's `cmp`
+  ## in turn: below 0 is true, above 0 false, 0 the next field; past the
+  ## last, false for `<` and true for `<=`. A field's `cmp` is below 0
+  ## exactly where its `<` holds and 0 where its `==` does (a NaN's is 1
+  ## both ways: false, the later fields unread), so the result is
+  ## `f0 < g0 or (f0 == g0 and (...))`, the fields' own `<`/`==` (`orderLt`
+  ## in `runtime.nim` is the same composition). The walked `cmp[T]` of a
+  ## float tuple sort's NaN arm reaches it; the binop it was lowered to
+  ## before degraded (`cmpBV` has no tuple arm, feUnsupportedOp).
+  ## (`>`/`>=` are templates, `<`/`<=` with the operands swapped.)
+  if n.len != 3 or n[0].kind != nnkSym or n[0].strVal notin ["<", "<="]:
+    return nil
+  let ty = classifyType(n[1]).ty
+  if not isOrderTupleTy(ty): return nil
+  let ri = resolveRoutineImpl(n[0])
+  if ri == nil or stdlibRoutineKey(ri) != "system." & n[0].strVal or
+     ri.len <= 6 or not orderBodySystemOnly(ri[6], 2):
+    return nil
+  let (l, r) = parseOperandPair(n[1], n[2], preamble, ctx)
+  let lv = freshSynth(ctx, "tupCmpL")
+  let rv = freshSynth(ctx, "tupCmpR")
+  preamble.add mkLet(lv, ty, l)
+  preamble.add mkLet(rv, ty, r)
+  result = mkBoolLit(n[0].strVal == "<=")
+  for i in countdown(ty.fields.len - 1, 0):
+    let a = mkField(mkVar(lv), i)
+    let b = mkField(mkVar(rv), i)
+    result = mkBinop(bOr, mkBinop(bLt, a, b),
+                     mkBinop(bAnd, mkBinop(bEq, a, b), result))
 
 proc orderModelOp(n: NimNode; first: string; ctx: ParseCtx): string =
   ## RFC-0016 W-36i. The `lowerHofOrder` op for the `algorithm.isSorted`,
@@ -22089,6 +22128,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         else: discard
     if not infixOpModelled(n[0].strVal):
       return declineUnmodelledOp(n, "infix", preamble, ctx)
+    # RFC-0016 W-36n: system's tuple `<`/`<=` over order tuples
+    block:
+      let tc = parseOrderTupleCmp(n, preamble, ctx)
+      if tc != nil: return tc
     let op = binopForInfix(n[0].strVal)
     # Phase 16 D1c: model `and`/`or` short-circuit evaluation.
     # The LHS is always evaluated (hoisted into the outer preamble as usual).

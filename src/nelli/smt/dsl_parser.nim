@@ -1617,6 +1617,11 @@ type
     boundOf*: string
       ## RFC-0016 W-40h: the `lineInfo` of the counting `for` whose computed
       ## bound this local holds (native copies it once, on the way in).
+      ## RFC-0016 W-40i: or of the `for` over a seq or a string whose length
+      ## at the loop's entry it holds (`system.items`' `let L = len(a)`).
+    seqPosOf*: string
+      ## RFC-0016 W-40i: the `lineInfo` of the `for` over a seq, a string or
+      ## an array whose position this local holds (`system.items`' `i`).
 
   IterValue* = object
     ## RFC-0016 W-40b. The static binding of an iterator value: its iterator,
@@ -19024,6 +19029,49 @@ proc rbForRange(n: NimNode): string =
     return "a `for` that is not `a .. b` or `a ..< b`"
   ""
 
+proc rbForSeq(n: NimNode): string =
+  ## RFC-0016 W-40i. "" when the `for` statement `n` is `for x in items(c)`
+  ## or `for i, x in pairs(c)` of the system's own iterators over a seq or a
+  ## string, or `for x in items(c)` over an array, where `c` is a variable
+  ## and the element a scalar. `rbStmt` resumes into it as `system.items`
+  ## runs: `var i = 0; let L = len(a); while i < L: yield a[i]; inc(i);
+  ## assert(len(a) == L)` (an array: `L` its length, no assert); `i` and `L`
+  ## are cells, the element is read from the live variable at each step (the
+  ## inlined formal maps directly to a symbol argument, `transf`), so a
+  ## caller's write between two calls is read as native reads it.
+  let call = n[n.len - 2]
+  if n.len notin {3, 4} or call.kind notin {nnkCall, nnkCommand} or
+     call.len != 2 or call[0].kind != nnkSym or
+     not isBuiltinNamed(call[0], ["items", "pairs"]):
+    return "a `for` over neither a counting range (`a .. b`, `a ..< b`) " &
+           "nor the system's `items` / `pairs` of a seq, a string or an array"
+  let isPairs = call[0].strVal == "pairs"
+  if isPairs != (n.len == 4):
+    return "a `for` over neither a counting range (`a .. b`, `a ..< b`) " &
+           "nor one or two loop variables of `items` / `pairs`"
+  let c = call[1]
+  if c.kind != nnkSym or symKind(c) notin {nskVar, nskLet}:
+    return "a `for` over neither a counting range (`a .. b`, `a ..< b`) " &
+           "nor a seq, a string or an array a variable names (a computed " &
+           "container is copied once, into a temporary with no cell here)"
+  let ty = classifyType(c).ty
+  if ty == nil or not (ty.kind == itString or
+                       (ty.kind == itSeq and not ty.seqDeque) or
+                       (ty.kind == itArray and not isPairs)):
+    return "a `for` over neither a counting range (`a .. b`, `a ..< b`) " &
+           "nor a seq, a string or an array (`items` only)"
+  let et = classifyType(n[n.len - 3]).ty
+  if et == nil or et.kind notin {itInt, itBool}:
+    return "a `for` over a container whose element is not an integer, a " &
+           "`char`, an enum or a `bool` (a view of the element's memory)"
+  ""
+
+proc rbForKind(n: NimNode): string =
+  ## "" when the `for` `n` is one `rbStmt` resumes into: a counting loop
+  ## (`rbForRange`) or a loop over a seq, a string or an array (`rbForSeq`).
+  if rbForRange(n).len == 0: return ""
+  rbForSeq(n)
+
 proc rbBoundComputed(n: NimNode): bool =
   ## RFC-0016 W-40h. The bound of the counting `for` `n` (`rbForRange`) is
   ## neither a literal nor a name: Nim evaluates it once into a temporary
@@ -19049,8 +19097,8 @@ proc rbShape(n: NimNode): string =
       if r.len > 0: return r
     ""
   of nnkForStmt:
-    let r = rbForRange(n)
-    if r.len > 0: r else: rbShape(n[2])
+    let r = rbForKind(n)
+    if r.len > 0: r else: rbShape(n[n.len - 1])
   of nnkTryStmt:
     # a handler or a `finally` holding a `yield` has no resume point
     for i in 1 ..< n.len:
@@ -19074,6 +19122,20 @@ proc rbLocals(impl: NimNode; locals: var seq[IterLocal]): string =
       if rbForRange(n).len == 0 and rbBoundComputed(n):
         # RFC-0016 W-40h: its computed bound, copied once on the way in
         locals.add IterLocal(sym: n[0], ty: ty, boundOf: n.lineInfo)
+      elif rbForRange(n).len > 0 and rbForSeq(n).len == 0:
+        # RFC-0016 W-40i: a loop over a seq, a string or an array: the
+        # element (and `pairs`' position variable, above) is kept, and so
+        # are the iterator's position and the length it read on entry
+        let intTy = tInt(64, signed = true)
+        if n.len == 4:
+          let et = classifyType(n[1]).ty
+          if et == nil or zeroValueForType(et) == nil:
+            return "its loop variable `" & macros.strVal(n[1]) &
+                   "` has no zero value"
+          locals.add IterLocal(sym: n[1], ty: et)
+        locals.add IterLocal(sym: n[0], ty: intTy, seqPosOf: n.lineInfo)
+        if classifyType(n[n.len - 2][1]).ty.kind != itArray:
+          locals.add IterLocal(sym: n[0], ty: intTy, boundOf: n.lineInfo)
     if n.kind in {nnkVarSection, nnkLetSection}:
       for d in n:
         if d.kind notin {nnkIdentDefs, nnkVarTuple}: continue
@@ -19228,6 +19290,7 @@ proc iterValueOf(itSym: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt];
       var cell = l
       cell.cell = pre & freshSynth(ctx, "itl")
       if l.boundOf.len > 0: cell.name = freshSynth(ctx, "itbnd")
+      elif l.seqPosOf.len > 0: cell.name = freshSynth(ctx, "itsqp")
       iv.locals.add cell
   else:
     for fi in 1 ..< impl[3].len:
@@ -19247,13 +19310,22 @@ proc bindIterValue(id: NimNode; ctx: ParseCtx; stmts: var seq[IRStmt]): bool =
   if r.ok: ctx.iterVals[id[0].strVal] = r.iv
   r.ok
 
+proc iterObjRoot(x: NimNode): NimNode =
+  ## RFC-0016 W-40i. `x` without the address and dereference the typed AST
+  ## wraps a `var` formal's actual (`nnkHiddenAddr`) and its reads inside the
+  ## callee (`nnkHiddenDeref`) in: the object variable itself.
+  var e = x
+  while e.kind in {nnkHiddenAddr, nnkHiddenDeref} and e.len == 1: e = e[0]
+  e
+
 proc iterKeyOf(n: NimNode; ctx: ParseCtx): string =
   ## The `iterVals` key `n` names: a bound `c`, or a field `m.it` of an
-  ## object `bindIterFields` bound. "" for anything else.
+  ## object `bindIterFields` bound (RFC-0016 W-40i: or of a `var` formal `m`
+  ## the object was passed to). "" for anything else.
   if n.kind == nnkSym and n.strVal in ctx.iterVals: return n.strVal
-  if n.kind == nnkDotExpr and n.len == 2 and n[0].kind == nnkSym and
+  if n.kind == nnkDotExpr and n.len == 2 and iterObjRoot(n[0]).kind == nnkSym and
      n[1].kind == nnkSym:
-    let k = n[0].strVal & "." & n[1].strVal
+    let k = iterObjRoot(n[0]).strVal & "." & n[1].strVal
     if k in ctx.iterVals: return k
   ""
 
@@ -19274,7 +19346,11 @@ proc iterFieldUses(m: NimNode; fields: seq[string]): string =
   except CatchableError: discard
   if impl == nil or impl.kind notin userRoutineDefKinds:
     return "its variable is not a local of a routine"
-  proc isM(x: NimNode): bool = x.kind == nnkSym and x == m
+  proc isM(x: NimNode): bool =
+    # RFC-0016 W-40i: `m` passed by address (`nnkHiddenAddr`), or a `var`
+    # formal `m` read through its address (`nnkHiddenDeref`), is `m`
+    let r = iterObjRoot(x)
+    r.kind == nnkSym and r == m
   proc isF(x: NimNode): bool =
     x.kind == nnkDotExpr and x.len == 2 and isM(x[0]) and
       x[1].kind == nnkSym and x[1].strVal in fields
@@ -19296,7 +19372,7 @@ proc iterFieldUses(m: NimNode; fields: seq[string]): string =
          isF(n[1]): return ""
       if n.len >= 1 and userCallee(n[0]):
         for i in 1 ..< n.len:
-          if isM(n[i]): continue   # `iterEscapeCall`'s
+          if isM(n[i]): continue   # `iterEscapeCall`'s (W-40i: `var` too)
           let r = walk(n[i])
           if r.len > 0: return r
         return ""
@@ -19425,7 +19501,7 @@ proc iterRebind(n: NimNode; ctx: ParseCtx): tuple[done: bool, st: IRStmt] =
        "iterator value `" & lhs.repr & "` reassigned " & why & " (W-40i)"))
   let lk = iterKeyOf(lhs, ctx)
   if lk.len > 0:
-    let target = if lhs.kind == nnkSym: lhs else: lhs[0]
+    let target = if lhs.kind == nnkSym: lhs else: iterObjRoot(lhs[0])
     if not iterRebindDominates(target, n):
       return decl("other than by a statement of the list that declares `" &
                   target.strVal & "`")
@@ -19439,7 +19515,8 @@ proc iterRebind(n: NimNode; ctx: ParseCtx): tuple[done: bool, st: IRStmt] =
       if r.ok: ctx.iterVals[lk] = r.iv
       return (true, mkBlock(stmts))
     return decl("a value that is neither a fresh iterator nor a bound one")
-  var lfs = iterObjFields(lhs, ctx)
+  # RFC-0016 W-40i: a `var` formal's whole object is its caller's
+  var lfs = iterObjFields(iterObjRoot(lhs), ctx)
   var rfs = iterObjFields(rhs, ctx)
   if lfs.len == 0 and rfs.len == 0: return (false, nil)
   if lfs.len == 0 or rfs.len == 0 or lfs.len != rfs.len or
@@ -19578,8 +19655,9 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
     let a = n0[i]
     if a.kind == nnkSym and ((a.strVal in ctx.iterVals and
          symKind(a) in {nskLet, nskVar, nskTemp, nskParam}) or
-         symKind(a) == nskIterator or iterObjFields(a, ctx).len > 0):
+         symKind(a) == nskIterator):
       hasIter = true
+    if iterObjFields(iterObjRoot(a), ctx).len > 0: hasIter = true
   if not hasIter: return nil
   template bindRet() =
     # The declined call's value is read by the caller's own code: a zero.
@@ -19611,26 +19689,37 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
   var rest = newNimNode(nnkCall, n0)
   rest.add n0[0]
   var restArgs: seq[NimNode]
+  var viaVar = false   # RFC-0016 W-40i: an object passed to a `var` formal
   for i in 1 ..< n0.len:
     let a = n0[i]
     if a.kind == nnkSym and a.strVal in ctx.iterVals and
        symKind(a) in {nskLet, nskVar, nskTemp, nskParam}:
       var iv = ctx.iterVals[a.strVal]   # a copy: a VM `let` of this location aliases it (S8ab)
       spec.add IterBind(formal: names[i - 1], iv: iv)
-    elif a.kind == nnkSym and iterObjFields(a, ctx).len > 0:
+    elif iterObjRoot(a).kind == nnkSym and
+         iterObjFields(iterObjRoot(a), ctx).len > 0:
       # RFC-0016 W-40h: an object whose iterator fields are bound, passed by
       # value: the copy the callee holds shares each field's state (a copied
       # closure shares its environment), keyed `<formal>.<field>`; the object
       # itself is passed as any other (its plain fields are read from it).
-      var fs = iterObjFields(a, ctx)
-      if tys[i - 1].kind == nnkVarTy or fsyms[i - 1].kind != nnkSym:
-        return decl("an object holding an iterator passed to a `var` formal")
+      # RFC-0016 W-40i: passed to a `var` formal, the callee holds the
+      # caller's object by address: the same states, and its writes to the
+      # plain fields are the caller's (`userCallStmt`'s `var` write-back).
+      let root = iterObjRoot(a)
+      var fs = iterObjFields(root, ctx)
+      if fsyms[i - 1].kind != nnkSym:
+        return decl("an object holding an iterator, whose formal is not a " &
+                    "symbol")
+      if tys[i - 1].kind == nnkVarTy: viaVar = true
+      elif a.kind != nnkSym:
+        return decl("an object holding an iterator passed by address to " &
+                    "a formal that is not `var`")
       let why = iterFieldUses(fsyms[i - 1], fs)
       if why.len > 0:
         return decl("an object holding an iterator, whose formal `" &
                     names[i - 1] & "` is not only called: " & why)
       for f in fs:
-        var iv = ctx.iterVals[a.strVal & "." & f]   # a copy (S8ab)
+        var iv = ctx.iterVals[root.strVal & "." & f]   # a copy (S8ab)
         spec.add IterBind(formal: names[i - 1] & "." & f, iv: iv)
       rest.add a
       restArgs.add a
@@ -19655,6 +19744,20 @@ proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
     if iterDeclaredInRoutine(b.iv.itSym):
       return decl("an iterator declared inside a routine (its captures " &
                   "are that routine's locals, which the callee cannot reach)")
+  if viaVar:
+    # RFC-0016 W-40i: the call keeps every formal (none is an iterator
+    # value the specialisation drops), so `userCallStmt` lowers it, the
+    # `var` actual written back after the call as any other's.
+    for b in spec:
+      if '.' notin b.formal:
+        return decl("an object passed to a `var` formal alongside an " &
+                    "iterator value")
+    ctx.iterSpec = spec
+    let vkey = ensureProcRegistered(ctx, calleeSym, rest,
+                                    varMagic = calleeVarMagic(calleeSym))
+    ctx.iterSpec = @[]
+    return userCallStmt(rest, calleeSym, vkey, retNameC, retTy, @[],
+                        preamble, ctx)
   var argIRs: seq[IRExpr]
   for a in restArgs: argIRs.add parseExpr(a, preamble, ctx)
   ctx.iterSpec = spec
@@ -27543,6 +27646,77 @@ proc rbStateIn(state: string; lo, hi: int): IRExpr =
   else: mkBinop(bAnd, mkBinop(bGe, mkVar(state), mkIntLit(lo)),
                 mkBinop(bLe, mkVar(state), mkIntLit(hi)))
 
+proc rbStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt
+proc seqIterLenChanged(ctx: ParseCtx; n, c: NimNode; iter: string;
+                       ia: InstAssert): IRStmt
+  ## RFC-0016 W-40i (fwd)
+
+proc rbForSeqStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 W-40i. A `for` over a seq, a string or an array (`rbForSeq`)
+  ## in a resumable body, as `system.items` / `pairs` run it:
+  ##   var i = 0; let L = len(a)
+  ##   while i < L: x = a[i]; <body>; inc(i); assert(len(a) == L)
+  ## `i` and `L` are cells (`rbLocals`), set on the way in only; a resumed
+  ## path enters without the guard or the element read (the element is the
+  ## loop variable's cell) and goes on from the yield, then steps and checks
+  ## the length, as the native iterator does on the call after its yield.
+  var h = ctx.yieldHandlers[^1]   # a copy: a VM `let` of this location aliases it (S8ab)
+  var rp = h.replay
+  let resuming = mkVar(rp.resuming)
+  let isPairs = n.len == 4
+  let call = n[n.len - 2]
+  let container = call[1]
+  let recvTy = classifyType(container).ty
+  let valName = macros.strVal(n[n.len - 3])
+  var posName = ""
+  var lenName = ""
+  for i, l in rp.locals:
+    if l.seqPosOf == n.lineInfo: posName = rp.localNames[i]
+    if l.boundOf == n.lineInfo: lenName = rp.localNames[i]
+  if posName.len == 0 or (recvTy.kind != itArray and lenName.len == 0):
+    return ctx.declineMarker(feUnsupportedStmtKind,
+      "resumable iterator `" & h.name & "`: a `for` over `" &
+      container.repr & "` has no position cell (no resume point)")
+  ctx.pushJumpTarget(isLoop = true, contViaBlock = true)
+  var pre: seq[IRStmt]
+  let cIR = parseExpr(container, pre, ctx)
+  let k0 = k
+  let body = rbStmt(n[n.len - 1], k, ctx)
+  let jt = ctx.popJumpTarget()
+  let lenNow =
+    case recvTy.kind
+    of itSeq: mkSeqLen(cIR)
+    of itString: mkStrOp(iekStrLen, "len", @[cIR])
+    else: mkIntLit(int64(recvTy.size))
+  var initStmts = pre & @[mkAssign(posName, mkIntLit(0))]
+  if lenName.len > 0: initStmts.add mkAssign(lenName, lenNow)
+  let bound = if lenName.len > 0: mkVar(lenName) else: lenNow
+  var stepIn: seq[IRStmt]
+  stepIn.add mkIf(@[mkBranch(mkUnop(uNot,
+    mkBinop(bLt, mkVar(posName), bound)), mkBreak())])
+  case recvTy.kind
+  of itString:
+    stepIn.add mkAssign(valName,
+      mkStrOp(iekStrAt, "[]", @[cIR, mkVar(posName)]))
+  else:
+    let synth = freshSynth(ctx, "fs")
+    let elemTy = if recvTy.kind == itArray: recvTy.elemTy
+                 else: recvTy.seqElemTy
+    stepIn.add mkIndexStmt(synth, cIR, mkVar(posName), elemTy)
+    stepIn.add mkAssign(valName, mkVar(synth))
+  if isPairs: stepIn.add mkAssign(macros.strVal(n[0]), mkVar(posName))
+  let guard = mkIf(@[mkBranch(mkUnop(uNot, resuming), mkBlock(stepIn))])
+  var step = @[mkAssign(posName, mkBinop(bAdd, mkVar(posName), mkIntLit(1)))]
+  if lenName.len > 0:
+    step.add mkIf(@[mkBranch(mkBinop(bNe, lenNow, mkVar(lenName)),
+      seqIterLenChanged(ctx, n, container, call[0].strVal,
+        instanceAssert(call[0], lenChangedMarker)))])
+  let init = mkIf(@[mkBranch(mkUnop(uNot, resuming), mkBlock(initStmts))])
+  let loop = mkWhile(mkBoolLit(true), mkBlock(@[guard,
+    wrapJumpBlock(jt.contLabel, body)] & step))
+  mkBlock(@[init, mkIf(@[mkBranch(mkBinop(bOr, mkUnop(uNot, resuming),
+    rbStateIn(rp.state, k0 + 1, k)), loop)])])
+
 proc rbStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt =
   ## One statement of a resumable iterator body that holds a `yield`
   ## (`rbShape`): `k` counts the yields passed, in body order. While
@@ -27684,7 +27858,9 @@ proc rbStmt(n: NimNode; k: var int; ctx: ParseCtx): IRStmt =
     # lives in a cell, the start is read once on the way in (not on a resume:
     # the yield it resumes at is inside), the bound before every test, and
     # the step after the body, which `continue` leaves by its block.
-    let why = rbForRange(n)
+    if rbForRange(n).len > 0 and rbForSeq(n).len == 0:
+      return rbForSeqStmt(n, k, ctx)
+    let why = rbForKind(n)
     if why.len > 0:
       return ctx.declineMarker(feUnsupportedStmtKind,
         "resumable iterator `" & h.name & "`: " & why & " is a decline: no " &

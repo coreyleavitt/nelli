@@ -1899,7 +1899,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-85g (713->714, renumbered from 742 at landing): a tuple element reached through a ref, ptr or `var` step, mutated with an argument that calls a routine, is read after the arguments through the chain as it then stands (Nim computes the address after them); it walked the stdlib body. Verdicts change; no key bytes change.
     ## RFC-0016 HRV-21e (714->715, renumbered from 739 at landing): the exception record and the nested-search route scan.
     ## RFC-0016 W-71g (715->716, renumbered from 744 at landing): a nested enum discriminator holding a byte no tag has is that byte (exact); an enum `case` with no `else` declines at its fall-through in an image program; a `{.cast(...).}` pragma block no longer fails the exception-header scan. Verdicts change; key bytes change for such a `case`.
-    check symexWalkerVersion == "716"
+    ## RFC-0016 HRV-24e (716->717, renumbered from 743 at landing): the wrap scan follows an address-taken local's cell through a copy, a comparison, a returned pointer formal and an unrebound `var` formal. Promotions change; no key bytes change.
+    check symexWalkerVersion == "717"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

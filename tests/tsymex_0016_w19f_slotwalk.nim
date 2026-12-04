@@ -11,6 +11,7 @@
 ##   is a slot the deque does not hold, whose content (zero, or the storage
 ##   gone) the seq of its elements does not carry: declined by name. Before,
 ##   `items`/`pairs` raised `IndexDefect` there, which native never does.
+##   (W-19i (2): a local deque's unheld slots are tracked: exact.)
 ## - CountTable `[]=` of a negative count stores it (a non-zero count);
 ##   `smallest` with no positive count (empty, or every count negative) reads
 ##   `t.data[-1]`: an `IndexDefect`, whatever the capacity, assert or not.
@@ -27,8 +28,6 @@ import nelli
 import nelli/symex
 import ./w19f_fix_off
 import ./s8cu_helpers
-
-const dequeTail = cellKey(faGeneric, "w19f_dequeTail")
 
 # ---- Deque iterators, no assert (`Deque[int16]`, the fixture's) -----------
 
@@ -85,23 +84,25 @@ proc dqGrowFirstPT(v: int) =
       if i == 0: d.addFirst int16(v)
     if s != 4: symexTarget("hit")
 
-proc dqShrinkI(v: int) =           # items past the tail: declined (was IndexDefect)
-  if v == 4:
-    var d = [1'i16, 2, 3, 4].toDeque
-    var s = 0
-    for x in d.items:
-      s = s * 10 + int(x)
-      if d.len == 4: discard d.popLast
-    if s == 1230: symexTarget("hit")
+proc dqShrinkIRun(): int =         # items past the tail: the slot `popLast`
+  var d = [1'i16, 2, 3, 4].toDeque  # reset (W-19i; was IndexDefect, then
+  for x in d.items:                 # declined)
+    result = result * 10 + int(x)
+    if d.len == 4: discard d.popLast
+proc dqShrinkI(v: int) =
+  if v == 4 and dqShrinkIRun() == 1230: symexTarget("hit")
+proc dqShrinkIT(v: int) =
+  if v == 4 and dqShrinkIRun() != 1230: symexTarget("hit")
 
-proc dqShrinkM(v: int) =           # mitems past the tail: declined
-  if v == 4:
-    var d = [1'i16, 2, 3, 4].toDeque
-    var s = 0
-    for x in d.mitems:
-      s = s * 10 + int(x)
-      if d.len == 4: discard d.popFirst
-    if s == 1340: symexTarget("hit")
+proc dqShrinkMRun(): int =         # mitems past the tail: the slot `popFirst`
+  var d = [1'i16, 2, 3, 4].toDeque  # reset (W-19i; was declined)
+  for x in d.mitems:
+    result = result * 10 + int(x)
+    if d.len == 4: discard d.popFirst
+proc dqShrinkM(v: int) =
+  if v == 4 and dqShrinkMRun() == 1340: symexTarget("hit")
+proc dqShrinkMT(v: int) =
+  if v == 4 and dqShrinkMRun() != 1340: symexTarget("hit")
 
 # ---- CountTable, no assert (`CountTable[int16]`, the fixture's) -----------
 
@@ -219,7 +220,9 @@ suite "W-19f: natively (the walker's ground truth)":
     check native(dqGrowFirstI(4)) == "hit"
     check native(dqGrowFirstP(7)) == "hit"
     check native(dqShrinkI(4)) == "hit"
+    check native(dqShrinkIT(4)) == "ran"
     check native(dqShrinkM(4)) == "hit"
+    check native(dqShrinkMT(4)) == "ran"
   test "CountTable without the assert":
     check native(ctNegOff(4)) == "hit"
     check native(ctNegSym(-5)) == "hit"
@@ -241,14 +244,11 @@ suite "W-19f: a Deque iterator without the assert":
   test "items and pairs over a deque grown in front":
     exactSat(dqGrowFirstI, dqGrowFirstIT)
     exactSat(dqGrowFirstP, dqGrowFirstPT)
-  test "past the length: a slot the deque does not hold, declined by name":
-    # `items` raised IndexDefect here before, which native never does.
-    pinDecline(dqShrinkI, dequeTail, feUnsupportedOp,
-               needle = "past the deque's last element")
-    let r = symexFind(dqShrinkI, tRaisedExn("IndexDefect"), pinSettingsConst)
-    check r.status != sxRaised and r.status != sxSat
-    pinDecline(dqShrinkM, dequeTail, feUnsupportedOp,
-               needle = "past the deque's last element")
+  test "past the length: a slot the deque does not hold (W-19i: exact)":
+    # `items` raised IndexDefect here before, which native never does; then
+    # declined by name; W-19i (2) tracks a local deque's unheld slots.
+    exactSat(dqShrinkI, dqShrinkIT)
+    exactSat(dqShrinkM, dqShrinkMT)
 
 suite "W-19f: a CountTable without the assert":
   test "`[]=` of a negative count stores it (was declined)":

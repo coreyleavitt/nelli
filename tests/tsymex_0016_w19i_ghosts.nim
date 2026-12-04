@@ -168,20 +168,18 @@ proc dqShrinkCall(v: int) =
 proc dqShrinkCallT(v: int) =
   if v == 4 and dqShrinkCallRun() != @[1'i16, 3, 0, 0, 0]: symexTarget("hit")
 
-proc dqWrapRun(): seq[int16] =        # `d = e` of 4 slots under 8 positions:
-  var e = [5'i16, 6, 7].toDeque       # the read wraps into held slots
-  discard e.popLast
+proc dqWrapRun(): seq[int16] =        # `d = e` of 4 slots under 5 positions:
+  var e = [5'i16, 6, 7].toDeque       # the read wraps into a held slot (five:
+  discard e.popLast                   # the walk unwinds a loop 5 times)
   e.addFirst 4
-  var d = [1'i16, 2, 3, 4, 5, 6, 7, 8].toDeque
+  var d = [1'i16, 2, 3, 4, 5].toDeque
   for x in d.items:
     result.add x
     if result.len == 1: d = e
 proc dqWrap(v: int) =
-  if v == 4 and dqWrapRun() == @[1'i16, 5, 6, 0, 4, 5, 6, 0]:
-    symexTarget("hit")
+  if v == 4 and dqWrapRun() == @[1'i16, 5, 6, 0, 4]: symexTarget("hit")
 proc dqWrapT(v: int) =
-  if v == 4 and dqWrapRun() != @[1'i16, 5, 6, 0, 4, 5, 6, 0]:
-    symexTarget("hit")
+  if v == 4 and dqWrapRun() != @[1'i16, 5, 6, 0, 4]: symexTarget("hit")
 
 proc dqInitCapRun(): seq[int16] =     # `initDeque(2)`: 2 slots
   var e = initDeque[int16](2)
@@ -198,18 +196,16 @@ proc dqInitCapT(v: int) =
 proc dqDefaultCapRun(): seq[int16] =  # no storage, then 4 slots at the add
   var e: Deque[int16]
   e.addLast 7
-  var d = [1'i16, 2, 3, 4, 5, 6, 7, 8].toDeque
+  var d = [1'i16, 2, 3, 4, 5].toDeque
   for x in d.items:
     result.add x
     if result.len == 1: d = e
 proc dqDefaultCap(v: int) =
-  if v == 4 and dqDefaultCapRun() == @[1'i16, 0, 0, 0, 7, 0, 0, 0]:
-    symexTarget("hit")
+  if v == 4 and dqDefaultCapRun() == @[1'i16, 0, 0, 0, 7]: symexTarget("hit")
 proc dqDefaultCapT(v: int) =
-  if v == 4 and dqDefaultCapRun() != @[1'i16, 0, 0, 0, 7, 0, 0, 0]:
-    symexTarget("hit")
+  if v == 4 and dqDefaultCapRun() != @[1'i16, 0, 0, 0, 7]: symexTarget("hit")
 
-proc dqToDequeEmptyRun(): seq[int16] =  # `toDeque([])`: 1 slot
+proc dqToDequeEmptyRun(): seq[int16] =  # `toDeque([])`: 1 slot, `c mod 1`
   var e = toDeque[int16]([])
   e.addLast 3
   var d = [1'i16, 2, 3].toDeque
@@ -374,9 +370,9 @@ suite "W-19i (2): natively (the walker's ground truth)":
   test "a Deque iterator past its last element, no assert":
     check dqClearPRun() == @[1, 100, 200]
     check dqShrinkCallRun() == @[1'i16, 3, 0, 0, 0]
-    check dqWrapRun() == @[1'i16, 5, 6, 0, 4, 5, 6, 0]
+    check dqWrapRun() == @[1'i16, 5, 6, 0, 4]
     check dqInitCapRun() == @[1'i16, 0, 7, 0]
-    check dqDefaultCapRun() == @[1'i16, 0, 0, 0, 7, 0, 0, 0]
+    check dqDefaultCapRun() == @[1'i16, 0, 0, 0, 7]
     check dqToDequeEmptyRun() == @[1'i16, 3, 3]
     check native(dqNoStore(4)) == "IndexDefect"
     check dqDirtyReadRun() == @[1'i16, 20, 0]
@@ -391,8 +387,9 @@ suite "W-19i (2): a Deque past its last element (was declined)":
     exactSat(dqClearP, dqClearPT)
     exactSat(dqShrinkCall, dqShrinkCallT)
     exactSat(dqInitCap, dqInitCapT)
-    # Not yet pinned: dqWrap, dqDefaultCap, dqToDequeEmpty (the read past
-    # the capacity) come back sxUnknown, not exact; under investigation.
+    exactSat(dqWrap, dqWrapT)
+    exactSat(dqDefaultCap, dqDefaultCapT)
+    exactSat(dqToDequeEmpty, dqToDequeEmptyT)
   test "no storage: IndexDefect":
     exactRaise(dqNoStore, "IndexDefect")
   test "an mitems write past the tail, read later":

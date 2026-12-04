@@ -15852,8 +15852,9 @@ proc dqGhostInit(ctx: ParseCtx; ini: NimNode;
     return
   if x.kind notin {nnkCall, nnkCommand} or not isDequeCall(x): return
   var arg = if x.len == 2: x[1] else: nil
-  while arg != nil and arg.kind in {nnkHiddenStdConv, nnkConv} and
-        arg.len >= 1:
+  while arg != nil and
+        arg.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+        arg.len >= 1:   # an empty literal is a `HiddenSubConv`
     arg = arg[arg.len - 1]
   case x[0].strVal
   of "initDeque":
@@ -16242,7 +16243,9 @@ proc parseDequeExpr(n, calleeSym: NimNode; preamble: var seq[IRStmt];
     # PRC-42e: a seq VARIABLE of the same element type is its copy.
     if n.len == 2:
       var lit = n[1]
-      while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
+      # W-19i (2): an empty literal (`toDeque[T]([])`) is a `HiddenSubConv`
+      while lit.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            lit.len >= 1:
         lit = lit[lit.len - 1]
       let ty = classifyType(n).ty
       if lit.kind == nnkSym and ty.kind == itSeq:

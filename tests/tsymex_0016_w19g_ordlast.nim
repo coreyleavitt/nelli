@@ -30,7 +30,6 @@ import ./s8cu_helpers
 
 const slotWalk = cellKey(axConstruct, "for/table/lenChangedAssertOff")
 const removedKept = cellKey(faGeneric, "w19g_removedKept")
-const dequeTail = cellKey(faGeneric, "w19g_dequeTail")
 
 # ---- a length change at the last entry, no assert (`int16`, the fixture's) -
 
@@ -243,6 +242,20 @@ proc dqDirtyTail(v: int) =         # an `mitems` write past the tail lands in
         x = 77
         d.addFirst 9
     if s == @[1'i16, 0, 77, 0]: symexTarget("hit")
+proc dqDirtyTailT(v: int) =
+  if v == 4:
+    var d = [1'i16, 2, 3, 4].toDeque
+    var s: seq[int16]
+    for x in d.mitems:
+      s.add x
+      if d.len == 4:
+        discard d.popLast
+        discard d.popLast
+        discard d.popLast
+      elif s.len == 2:
+        x = 77
+        d.addFirst 9
+    if s != @[1'i16, 0, 77, 0]: symexTarget("hit")
 
 template exactSat(f, fT: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -275,6 +288,7 @@ suite "W-19g: natively (the walker's ground truth)":
     check native(ctLargestEmptied(4)) == "hit"
     check native(ctLargestEmptiedT(4)) == "ran"
     check native(dqDirtyTail(4)) == "hit"
+    check native(dqDirtyTailT(4)) == "ran"
 
 suite "W-19g: an OrderedTable's last entry (was declined)":
   test "a length change there, no assert":
@@ -298,7 +312,7 @@ suite "W-19g: a change at an earlier entry (W-19i: the walk simulated)":
   test "a plain Table: the insert lands before the slot walked: exact":
     exactSat(tabKeysLast, tabKeysLastT)
 
-suite "W-19g: still declined by name (W-19i)":
+suite "W-19g: declined by name until W-19i, now exact":
 
   test "CountTable `largest` of an empty table: storage or none (W-19i: exact)":
     # Allocated, an empty table's slot 0 is always `(default(A), 0)`
@@ -307,8 +321,8 @@ suite "W-19g: still declined by name (W-19i)":
     # table's storage is tracked (`ctStoreDecl`).
     exactSat(ctLargestEmptied, ctLargestEmptiedT)
   test "a Deque past its last element: a slot an `mitems` write can dirty":
-    pinDecline(dqDirtyTail, dequeTail, feUnsupportedOp,
-               needle = "past the deque's last element")
+    # W-19i (2): a local deque's unheld slots are tracked: exact.
+    exactSat(dqDirtyTail, dqDirtyTailT)
 
 suite "W-19g: version":
   test "walker version floor":

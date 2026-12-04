@@ -12112,6 +12112,19 @@ proc concolicLinkedNonInt(ty: IRType, node: ChoiceNode, dv: SymVal): Option[SymV
   else:
     none(SymVal)
 
+proc traceIntervalConds(bv: SymVal, node: ChoiceNode, signed: bool): seq[Z3Bool] =
+  ## The bounds of a recorded integer draw's interval (`node.intC`) on the
+  ## bit-vector `bv` that stands for it. Every concolic binding of an integer
+  ## draw (a scalar param, a transformed draw, a leaf of a compound layout)
+  ## asserts exactly these bounds, so they are built in one place.
+  # [range-invariant: concolic-trace-interval -- bounds come from the TRACE
+  # node's recorded per-draw interval, not from the type's declared range, so
+  # `rangeCondsIfNeeded` (which reads `ty.rangeLo`/`ty.rangeHi`) is not the
+  # applicable helper. `bv` is a BV by construction (`bvVar` always yields a
+  # BV kind).]
+  bvRangeConds(bv, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
+               toInt64(node.intC.max), signed)
+
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
                              settings: SymexSettings = defaultSymexSettings(),
@@ -12265,10 +12278,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     let node = trace[i]
     let bvDraw = bvVar(ty, "nelliConcolicLeafDraw" & $i)
     concreteEq.add bvEqConst(bvDraw, toInt64(node.intVal))
-    # [range-invariant: concolic-trace-interval -- the trace node's recorded
-    # interval, as the scalar bindings below.]
-    for c in bvRangeConds(bvDraw, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
-                          toInt64(node.intC.max), ty.signed):
+    for c in traceIntervalConds(bvDraw, node, ty.signed):
       initialPC.add c
     drawOverrides[i] = some(bvDraw)
     for c in lay.lConjuncts:
@@ -12499,13 +12509,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           let bv = bvVar(p.ty, p.name)
           let node = trace[b.drawIndex]
           concreteEq.add bvEqConst(bv, toInt64(node.intVal))
-          # [range-invariant: concolic-trace-interval -- bounds come from the
-          # TRACE node's recorded per-draw interval (`node.intC`), not from the
-          # type's declared range, so `rangeCondsIfNeeded` (which reads
-          # `ty.rangeLo`/`ty.rangeHi`) is not the applicable helper. The value
-          # is a BV by construction (`bvVar` always yields a BV kind).]
-          for c in bvRangeConds(bv, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
-                                toInt64(node.intC.max), p.ty.signed):
+          for c in traceIntervalConds(bv, node, p.ty.signed):
             initialPC.add c
           drawOverrides[b.drawIndex] = some(bv)
           env[p.name] = bv
@@ -12593,10 +12597,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           let node = trace[b.tDrawIndex]
           let bvDraw = bvVar(p.ty, "nelliConcolicTransformDraw" & $b.tDrawIndex)
           concreteEq.add bvEqConst(bvDraw, toInt64(node.intVal))
-          # [range-invariant: concolic-trace-interval -- as above: the trace
-          # node's recorded interval, not the type's declared range.]
-          for c in bvRangeConds(bvDraw, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
-                                toInt64(node.intC.max), p.ty.signed):
+          for c in traceIntervalConds(bvDraw, node, p.ty.signed):
             initialPC.add c
           drawOverrides[b.tDrawIndex] = some(bvDraw)
           let tABV = bvConst(p.ty, b.tA)

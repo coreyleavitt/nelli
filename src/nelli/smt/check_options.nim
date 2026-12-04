@@ -383,6 +383,55 @@ proc namesImportSwitch*(text: string): bool =
 
 var configImportRead {.compileTime.}: bool
 var configImportWhy {.compileTime.}: string
+var configImportMods {.compileTime.}: seq[string]
+  ## RFC-0016 W-19f. The modules a configuration forces in with `--import:`,
+  ## in its order, where `configImportExact`.
+var configImportExact {.compileTime.}: bool
+  ## RFC-0016 W-19f. The one source that sets `--import:` (a `nim.cfg` or the
+  ## command line) was read whole (`importSwitchMods`): every forced module
+  ## is named, none conditionally, no `--include:`.
+
+proc importSwitchMods*(text: string; cmdLine = false): tuple[mods: seq[string], ok: bool] =
+  ## RFC-0016 W-19f. The modules a configuration text forces in with
+  ## `--import:x`, `import:"x"` or `import = x`, in order; `ok` false where
+  ## any switch `namesImportSwitch` sees is not one of these read whole: an
+  ## `--include:`, a value that is not a plain name or a quoted one without
+  ## `$` or `\`, a switch on a line holding anything else, or a file with a
+  ## `@if` (a conditional section). `cmdLine`: `text` is the command line,
+  ## its arguments split at spaces.
+  result.ok = true
+  var items: seq[string]
+  for raw in text.splitLines:
+    var line = raw
+    let h = line.find('#')
+    if h >= 0 and not cmdLine: line = line[0 ..< h]
+    if not cmdLine and line.strip.startsWith("@"):
+      result.ok = false
+      return
+    if cmdLine:
+      for w in line.splitWhitespace: items.add w
+    else: items.add line.strip
+  for it in items:
+    if not namesImportSwitch(it): continue
+    var l = it
+    while l.startsWith("-"): l = l[1 .. ^1]
+    if not l.toLowerAscii.startsWith("import"):
+      result.ok = false
+      return
+    l = l[6 .. ^1].strip
+    if l.len == 0 or l[0] notin {':', '='}:
+      result.ok = false
+      return
+    l = l[1 .. ^1].strip
+    if l.len >= 2 and l[0] == '"' and l[^1] == '"': l = l[1 .. ^2]
+    if l.len == 0:
+      result.ok = false
+      return
+    for ch in l:
+      if ch notin {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '_', '.', '/', '-'}:
+        result.ok = false
+        return
+    result.mods.add l
 
 proc configuredImport(): string =
   ## RFC-0016 int6-a6. "" or where `--import:`/`--include:` is set: the command
@@ -390,11 +439,17 @@ proc configuredImport(): string =
   ## user's, every directory from the project's up, `<project>.nim.cfg` and
   ## `<project>.nims`). A module so imported is compiled ahead of the
   ## program's own imports, and the scan does not read it. Read once.
+  ## RFC-0016 W-19f: exact (`configImportExact`, `configImportMods`) where
+  ## one source sets it and is read whole (`importSwitchMods`).
   if configImportRead: return configImportWhy
   configImportRead = true
+  var sources = 0
   if namesImportSwitch(querySetting(commandLine)):
     configImportWhy = "the command line sets `--import` or `--include`"
-    return configImportWhy
+    let r = importSwitchMods(querySetting(commandLine), cmdLine = true)
+    configImportExact = r.ok
+    configImportMods = r.mods
+    inc sources
   var files: seq[string]
   let globalDir = configuredLibDir.parentDir / "config"
   files.add globalDir / "nim.cfg"
@@ -417,9 +472,17 @@ proc configuredImport(): string =
     dir = up
   for f in files:
     if fileExists(f) and namesImportSwitch(staticRead(f)):
-      configImportWhy = "`" & f & "` sets `--import` or `--include`"
-      return configImportWhy
-  ""
+      if sources == 0:
+        configImportWhy = "`" & f & "` sets `--import` or `--include`"
+        let r = if f.endsWith(".nims"): (mods: newSeq[string](), ok: false)
+                else: importSwitchMods(staticRead(f))
+        configImportExact = r.ok
+        configImportMods = r.mods
+      else:
+        # more than one source: the order they are applied in is not read
+        configImportExact = false
+      inc sources
+  configImportWhy
 
 proc replayFail(why: string) =
   if runReplay.exact:
@@ -490,6 +553,30 @@ proc replayModule(raw: string; start: CheckState) =
   if m.unknown.len > 0:
     replayFail("`" & raw.extractFilename & "`: " & m.unknown)
     return
+  # RFC-0016 W-19f: Nim imports each `--import:` module at the start of every
+  # user module (`processImplicitImports`; not into the module itself, and
+  # not into a stdlib one), found beside it first, from its start state.
+  let dev0 = deviation(start) - deviation(commandLineChecks)
+  for name in configImportMods:
+    if not runReplay.exact: return
+    var t = importTarget(compileTimeEnv(), raw.parentDir, name)
+    if t.startsWith("?") or t.startsWith("lib?:"):
+      replayFail("the configured `--import:" & name & "` names a module " &
+                 "the scan cannot find")
+      return
+    if isUserTarget(t):
+      let r = anchored(t)
+      let k = normalPath(if r.len > 0: r else: t)
+      if isOwnRuntime(k) or isOwnSource(k): t = "lib:" & k
+    if not isUserTarget(t):
+      if t in runReplay.compiled or isSystemFile(t[4 .. ^1]): continue
+      if dev0 != {}: runReplay.libTaint = runReplay.libTaint + dev0
+      runReplay.compiled.add t
+    else:
+      let raw2 = anchored(t)
+      let k2 = normalPath(if raw2.len > 0: raw2 else: t)
+      if k2 != key and k2 notin runReplay.compiled:
+        replayModule(if raw2.len > 0: raw2 else: t, start)
   for ei, ev0 in m.events:
     if not runReplay.exact: return
     # Nelli's own modules are library ones, as `enterGraph` reads them,
@@ -565,8 +652,10 @@ proc replayCompileOrder() =
   if runReplay.done: return
   runReplay = CompileReplay(done: true, exact: true)
   let cfg = configuredImport()
-  if cfg.len > 0:
-    replayFail(cfg)
+  if cfg.len > 0 and not configImportExact:
+    replayFail(cfg & ", not read whole (an `--include:`, a conditional " &
+               "section, a NimScript file, a value not a plain name, or " &
+               "more than one source)")
     return
   let proj = querySetting(projectFull)
   let raw = anchored(proj)
@@ -2837,6 +2926,11 @@ proc scanSide(impl: NimNode; file, root, rootRaw: string): ScanPosition =
   if not isStdlibFile(root):
     enterGraph(rootRaw)
     enterGraph(querySetting(projectFull))
+    # RFC-0016 W-19f: a configured `--import:` module is in the graph too.
+    for name in configImportMods:
+      let t = importTarget(compileTimeEnv(), querySetting(projectFull).parentDir,
+                           name)
+      if isUserTarget(t): enterGraph(t)
     if runUnknown.len > 0:
       return ScanPosition(why: runUnknown, assertsMaybeOff: true, scan: scan)
   result.assertsMaybeOff = coAssert in scan.everything.maybeOff
@@ -2959,9 +3053,15 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
   # (`tests/tsymex_0016_w19d_cfgimport.nim`: `compileOption` says off in the
   # imported module, `getCheckOptions` says on, native wraps). The program's
   # user routines decline.
+  # RFC-0016 W-19f: on the scan, the replay reads the configured modules
+  # first, as Nim compiles them (`replayModule`); where it is exact the
+  # routine's position is read from that. The compiler's per-symbol answer
+  # is not checked against it (no patch-0010 toolchain to probe).
   if pos.why.len == 0 and not isStdlibFile(root):
     let cfgImport = configuredImport()
-    if cfgImport.len > 0:
+    let cfgReplayed = when compilerCheckOptions: false
+                      else: configImportExact and runReplay.exact
+    if cfgImport.len > 0 and not cfgReplayed:
       return RoutineChecks(checks: allChecks, assertsMaybeOff: true,
         why: cfgImport & ": a module so imported is compiled ahead of the " &
              "program's own imports, and what it pushes around the imports " &

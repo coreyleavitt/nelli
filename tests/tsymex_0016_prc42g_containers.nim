@@ -137,7 +137,7 @@ proc x2(n: int) =
 proc x3(n: int) =
   var t = initCountTable[int]()
   t.inc(1, -2)
-  if t.smallest.key == 1: symexTarget("hit")      # no positive count
+  if t.smallest.key == 1: symexTarget("hit")      # no positive count: IndexDefect (W-19f)
 proc x4(n: int) =
   var t = initCountTable[int]()
   t.inc(1, 2)
@@ -212,7 +212,12 @@ suite "PRC-42g: what stays declined (PRC-42h)":
       check r.errors.named(k)
       check not r.trusted
     undecided(h1, feUnsupportedOp); undecided(x1, feTableIterOrder)
-    undecided(x2, feUnsupportedOp); undecided(x3, feUnsupportedOp)
+    undecided(x2, feUnsupportedOp)
+    block:   # RFC-0016 W-19f: no positive count is `t.data[-1]`
+      let r = pinFind(x3, tLabel("hit"))
+      checkpoint show(r.errors)
+      check r.status == sxRaised
+      check "IndexDefect" in r.raisedTypeId
     undecided(x4, feUnadmitted); undecided(x5, feUnsupportedExprKind)
     undecided(x6, feTableIterOrder); undecided(x7, feUnsupportedOp)
     undecided(x9, feTableIterOrder)

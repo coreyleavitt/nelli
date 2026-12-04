@@ -375,7 +375,7 @@ proc x2(n: int) =
 proc x3(n: int) =
   var t = initCountTable[int]()
   t.inc(1, -2)
-  if t.smallest.key == 1: symexTarget("hit")      # no positive count
+  if t.smallest.key == 1: symexTarget("hit")      # no positive count: IndexDefect (W-19f)
 proc x4(n: int) =
   var t = initCountTable[int]()
   t.inc(1, 2)
@@ -497,7 +497,6 @@ suite "PRC-42f: what stays declined":
   test "named, not decided":
     for (f, k) in [(symexFind(x1, tLabel("hit")), feTableIterOrder),
                    (symexFind(x2, tLabel("hit")), feUnsupportedOp),
-                   (symexFind(x3, tLabel("hit")), feUnsupportedOp),
                    (symexFind(x4, tLabel("hit")), feUnadmitted),
                    (symexFind(x5, tLabel("hit")), feUnsupportedExprKind),
                    (symexFind(x6, tLabel("hit")), feTableIterOrder),
@@ -506,6 +505,11 @@ suite "PRC-42f: what stays declined":
       check f.status == sxUnknown
       check f.errors.named(k)
       check not f.trusted
+  test "`smallest` with no positive count is `t.data[-1]`: IndexDefect (W-19f)":
+    let r = pinFind(x3, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxRaised
+    check "IndexDefect" in r.raisedTypeId
   test "a refuting verdict over parameter tables or a seq-built table is not decided":
     let f = symexFind(e4d, tLabel("hit"))
     block:

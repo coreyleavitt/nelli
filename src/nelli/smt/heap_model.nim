@@ -315,6 +315,9 @@ func setSizeCeiling(elemTy: IRType): int64 =
   elif isSetAggKind(elemTy): min(1024'i64, setRecordDomainSize(elemTy))
   else: min(1024'i64, cellDomainSize(elemTy))
 
+proc allocRefSort*(ctx: Z3Context, pointeeTy: IRType): RawZ3Sort
+  ## RFC-0016 HRV-81i fwd-decl (defined with the heap's ref sorts).
+
 proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst =
   ## RFC-0016 HRV-81e. A record set's member array, `(Array (_ BitVec W)
   ## Bool)` with `W = setKeyWidth`: a free one named `name`, or (`name`
@@ -322,9 +325,12 @@ proc setMembersEmptyOrVar*(elemTy: IRType; name: string): Z3AnyAst =
   ## RFC-0016 HRV-81h: a seq element's (`isSeqSetElemTy`) key sort is
   ## `(Seq (_ BitVec 64))`, or `(Seq String)` for a string element
   ## (`seqSetKey`).
+  ## RFC-0016 HRV-81i: a ref element's (`isRefSetElemTy`) is its pointee's
+  ## `Ref_T` sort (the member is its address).
   let ctx = requireCurrentContext()
   let ks =
-    if isSeqSetElemTy(elemTy):
+    if isRefSetElemTy(elemTy): allocRefSort(ctx, elemTy.refPointeeTy)
+    elif isSeqSetElemTy(elemTy):
       ctx.checkErr Z3_mk_seq_sort(ctx.raw,
         if elemTy.seqElemTy.kind == itString: ctx.checkErr Z3_mk_string_sort(ctx.raw)
         else: ctx.checkErr Z3_mk_bv_sort(ctx.raw, cuint(64)))
@@ -4971,7 +4977,7 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
       # placeholder takes the sort its zero has (`setMembersEmptyOrVar`), so
       # a merge with that zero (an untouched call result) is well sorted.
       let memAst =
-        if isSeqSetElemTy(ty.setElemTy):
+        if isSeqSetElemTy(ty.setElemTy) or isRefSetElemTy(ty.setElemTy):   # HRV-81i
           setMembersEmptyOrVar(ty.setElemTy, baseName & ".members")
         else: toAnyAst(mkArrayVar[Z3BitVec[64], Z3Bool](baseName & ".members"))
       SymVal(kind: svSet, setMembersRaw: memAst,
@@ -5510,8 +5516,9 @@ proc defaultZero*(t: IRType, baseName: string): SymVal =
       let members =
         if t.setElemTy.kind == itString:
           toAnyAst(mkConstArray[Z3String, Z3Bool](mkBool(false)))
-        elif isSetAggKind(t.setElemTy) or isSeqSetElemTy(t.setElemTy):
-          setMembersEmptyOrVar(t.setElemTy, "")   # RFC-0016 HRV-81e, HRV-81h
+        elif isSetAggKind(t.setElemTy) or isSeqSetElemTy(t.setElemTy) or
+             isRefSetElemTy(t.setElemTy):
+          setMembersEmptyOrVar(t.setElemTy, "")   # RFC-0016 HRV-81e, 81h, 81i
         else:
           toAnyAst(mkConstArray[Z3BitVec[64], Z3Bool](mkBool(false)))
       return SymVal(kind: svSet, setMembersRaw: members,

@@ -2640,7 +2640,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-64b (698->699, renumbered from 725 at landing): an augmented assignment whose target is a range-typed location reached through a ref, a ptr, a value field or a seq element (`r.r += v`, `o.r -= v`, `p.r += v`, `s[i] *= v`) is exact: `+=` / `-=` step with `OverflowDefect` past the range (`checkedOrdinalStep`), `*=` stores through the range conversion (`RangeDefect`), as the simple variable's arm; and `cstring(s)` of a by-value `string` formal is the non-nil `cstring` of `s`'s bytes up to the first NUL, under INT-87's alias rule for the run (`cstrHeldParam`). Verdicts change; no key bytes change.
 ## - RFC-0016 HRV-85f (699->700, renumbered from 727 at landing): a closure call returning an `OrderedTable` carries the insertion order its value exits built (`closureOrderedResult`, `runtime.nim`: one clean exit its order, several the `ite` over the exit guards of their stamps and counters; it was the free, replay-gated order, `feTableIterOrder`); a call-cache hit of a several-exit callee binds each replayed exit to that exit's order (`CallCacheEntry.exitRets`; one exit was already exact); a mutation of a positional tuple element (`result[0][k] = v`, `p[0].add x`, `o.q[0].del k`) is the read, the bare arm's IR and the field-chain write-back (`tupleElemTarget`, `dsl_parser.nim`); it walked the stdlib body (`feUnsupportedExprKind`). Verdicts change; no key bytes change.
 ## - RFC-0016 HRV-24d (700->701, renumbered from 728 at landing): the unchecked wrap scan keeps an interval for a local whose address is handed to a walked routine that only reads and stores through its `ptr` formal (or hands it on to one that does): the local holds its own values or what the callee stores (`CallShape.ptrStores`, `summarizePtrFormals`). A declined statement, an unsafe cast and an unregistered nested callee no longer make the body untraceable (no exact verdict rides past one: the walk halts or taints the path); an opaque nested callee still does. More params promote; verdicts are unchanged in kind, no key bytes change. (700->701, renumbered from 728 at landing)
-const symexWalkerVersion* = "701"
+## - RFC-0016 HRV-81i (701->736; base = the walker at the branch point, ec472d34): a `HashSet` of a ref element whose `==` is system's (identity) and whose `hash`, probed in the caller's scope, reads the address alone (`hash(cast[int](x))`, `hash(addr x[])`) is backed for a set the program builds: a member is held at its heap address (`Ref_T`), so `incl`, `excl`, `in`, `len` and `==` are exact; a `hash` that reads a field or a global, and a user `==`, decline. A record `HashSet` (`isSetRecordElemTy`) is a `Table` container value, held leaf-split at the record key's width. Verdicts change (each was `sxUnknown`: `seUnsupportedSetCharInterop`, `feUnsupportedWitnessType`, `seUnsupportedTableValType`); key bytes change only for a ref set element (`:addrhash`). (701->736, placeholder)
+const symexWalkerVersion* = "736"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8393,7 +8394,10 @@ proc canonicalize*(t: IRType): string =
     "Ty<D:" & t.distinctName & ":" & canonicalize(t.distinctBase) &
       (if t.distinctStdEq: ":stdeq" else: "") & ">"
   of itRef:   ## Phase 15 R1a: ref + recursive pointee. Distinct tag from ptr.
-    "Ty<Rf:" & canonicalize(t.refPointeeTy) & ">"
+    # RFC-0016 HRV-81i: a set element's probed identity `hash`; absent when
+    # false, so every pre-existing key is unchanged.
+    "Ty<Rf:" & canonicalize(t.refPointeeTy) &
+      (if t.refAddrHash: ":addrhash" else: "") & ">"
   of itPtr:   ## Phase 15 R1a: ptr + recursive pointee.
     "Ty<Pt:" & canonicalize(t.ptrPointeeTy) & ">"
   of itTuple:

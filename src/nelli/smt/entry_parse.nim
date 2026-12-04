@@ -130,6 +130,7 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
     result.again = newTree(nnkStmtListExpr, pre, again)
     return
   setEqUnprobed.setLen(0)   ## RFC-0016 HRV-81e: this parse's record elements
+  setEqRefKeys.setLen(0)    ## RFC-0016 HRV-81i: and which of them are refs
   setEqScope = fn.lineInfo   ## RFC-0016 HRV-81e: verdicts are per call site
   result.parsed =
     if warn: parseEntryImplWarned(fn, apiName, settings)

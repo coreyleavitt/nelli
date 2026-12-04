@@ -119,6 +119,10 @@ var setEqVerdicts* {.compileTime.}: Table[string, bool]
   ## `hash` to be the stdlib's (true), or not (false).
 var setEqUnprobed* {.compileTime.}: seq[NimNode]
   ## The record element types this parse met with no verdict yet.
+var setEqRefKeys* {.compileTime.}: seq[string]
+  ## RFC-0016 HRV-81i. The keys of `setEqUnprobed` that are ref element
+  ## types: their probe asks for an identity `==` and an address-only
+  ## `hash` (`refAddrHashOk`), not the structural pair.
 var setEqScope* {.compileTime.}: string
   ## The entry call whose parse is running (`entryParse`): a verdict is
   ## that caller scope's, since which `==`/`hash` a type resolves to depends
@@ -202,6 +206,76 @@ proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
     if not stdEqClosure(c, depth, seen, found, top): return false
   true
 
+const addrHashCalls = ["hash", "!&", "!$", "xor", "and", "or", "not", "shr",
+                       "shl", "+", "-", "*", "div", "mod"]
+  ## RFC-0016 HRV-81i. The stdlib routines an address-only `hash` may call:
+  ## hashes.nim's mixers and the integer operators, each a pure function of
+  ## its arguments.
+
+proc addrOnly(n, x: NimNode): bool =
+  ## RFC-0016 HRV-81i. `n` (a `hash` body) reads its parameter `x` only as
+  ## its address: `cast[<int or pointer>](x)` or `addr x[]`, and calls only
+  ## the pure stdlib routines `addrHashCalls`. Any other symbol but
+  ## `result`, a type, a constant or a routine name fails (a global, a
+  ## field read, a user helper): the value is then a function of the
+  ## address alone, so it is equal for one object, which is what system's
+  ## identity `==` on a ref asks.
+  proc isX(m: NimNode): bool =
+    m.kind == nnkSym and (m == x or (symKind(m) == nskParam and
+                                     m.strVal == x.strVal))
+  case n.kind
+  of nnkSym:
+    if isX(n): return false
+    symKind(n) in {nskResult, nskType, nskConst, nskProc, nskFunc,
+                   nskTemplate, nskMacro, nskEnumField}
+  of nnkCast:
+    if n.len == 2 and isX(n[1]):
+      return n[0].getType.typeKind in {ntyInt, ntyInt64, ntyUInt, ntyUInt64,
+                                       ntyPointer}
+    false
+  of nnkAddr, nnkHiddenAddr:
+    n.len == 1 and n[0].kind in {nnkDerefExpr, nnkHiddenDeref} and
+      n[0].len == 1 and isX(n[0][0])
+  of CallNodes:
+    let h = n[0]
+    if h.kind != nnkSym or not isStdlibDecl(h) or
+       h.strVal notin addrHashCalls:
+      return false
+    for i in 1 ..< n.len:
+      if not addrOnly(n[i], x): return false
+    true
+  of nnkCharLit .. nnkNilLit, nnkEmpty, nnkCommentStmt: true
+  of nnkStmtList, nnkStmtListExpr, nnkAsgn, nnkFastAsgn, nnkReturnStmt,
+     nnkConv, nnkHiddenStdConv, nnkHiddenSubConv, nnkPar, nnkTypeOfExpr:
+    for c in n:
+      if not addrOnly(c, x): return false
+    true
+  else: false
+
+proc refAddrHashOk(probes: NimNode): bool =
+  ## RFC-0016 HRV-81i. The probe of a ref element type (`eqProbeBody`): its
+  ## `==` resolved to a stdlib routine (system's identity on a ref; a user
+  ## `==` fails) and its `hash` to a routine, stdlib or user, whose body
+  ## reads the parameter as its address alone (`addrOnly`). Both must have
+  ## compiled.
+  var eqOk, hashOk = false
+  proc walk(n: NimNode) =
+    if n.kind in CallNodes and n.len > 0 and n[0].kind == nnkSym:
+      let h = n[0]
+      if h.strVal == "==":
+        eqOk = isStdlibDecl(h)
+        return
+      if h.strVal == "hash":
+        let impl = h.getImpl
+        if impl.kind in RoutineNodes and impl.len > 6 and
+           impl[3].kind == nnkFormalParams and impl[3].len == 2 and
+           impl[3][1].kind == nnkIdentDefs and impl[3][1].len == 3:
+          hashOk = addrOnly(impl[6], impl[3][1][0])
+        return
+    for c in n: walk(c)
+  walk(probes)
+  eqOk and hashOk
+
 proc eqProbeBody(t: NimNode): NimNode =
   ## RFC-0016 HRV-81e. The probe of type `t`: a variable of it (a type node
   ## in a type position, `default`'s argument, an expression position, reads
@@ -232,13 +306,18 @@ proc baseProbeCalls(callee: NimNode; key: string): NimNode =
   if calls.len == 0: newEmptyNode() else: calls
 
 macro symexSetEqProbe*(key: static string; probes: typed;
-                       base: static bool = false): untyped =
+                       base: static bool = false;
+                       refAddr: static bool = false): untyped =
   ## RFC-0016 HRV-81e. Records `setEqVerdicts[key]`: the probe's `==` and
   ## `hash` (`setEqProbes`) both compiled and every routine they reach for
   ## equality and hashing is the stdlib's. HRV-81g: a `distinct`'s borrowed
   ## routine is the base's own, so each borrow's base is probed in turn (the
   ## same macro, `base` true: its verdict is ANDed into the key's, down a
   ## `distinct` chain), which can only lower the verdict.
+  if refAddr:   # RFC-0016 HRV-81i
+    setEqBorrowBases.setLen(0)
+    setEqVerdicts[key] = refAddrHashOk(probes)
+    return newEmptyNode()
   var seen: seq[NimNode]
   var found: tuple[eq, hash: bool]
   setEqBorrowBases.setLen(0)
@@ -263,8 +342,13 @@ proc setEqProbes*(): NimNode =
     if k in setEqVerdicts or k in keys: continue
     keys.add k
     let body = eqProbeBody(t)
-    probes.add newCall(bindSym"symexSetEqProbe", newLit(k), body)
+    if k in setEqRefKeys:   # RFC-0016 HRV-81i
+      probes.add newCall(bindSym"symexSetEqProbe", newLit(k), body,
+                         newLit(false), newLit(true))
+    else:
+      probes.add newCall(bindSym"symexSetEqProbe", newLit(k), body)
   setEqUnprobed.setLen(0)
+  setEqRefKeys.setLen(0)
   if probes.len == 0: nil else: probes
 
 const userRoutineSymKinds* = {nskProc, nskFunc, nskMethod, nskConverter,
@@ -2507,19 +2591,26 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
       # the caller's scope has shown its `==` and `hash` are the stdlib's
       # (`symexSetEqProbe`); until then it is noted for one (`setEqProbes`)
       # and declines.
-      if isSetRecordShapeTy(ety):
+      # RFC-0016 HRV-81i: a ref element likewise, once the probe has shown
+      # its `==` is system's (identity) and its `hash` reads the address
+      # alone (`refAddrHashOk`).
+      let isRef = ety.kind == itRef and ety.refPointeeTy != nil
+      if isSetRecordShapeTy(ety) or isRef:
         let k = setEqKey(resolved[1])
         if setEqVerdicts.getOrDefault(k, false):
           let e = IRType()
           e[] = ety[]
           if e.kind == itDistinct: e.distinctStdEq = true   # HRV-81f
+          elif e.kind == itRef: e.refAddrHash = true        # HRV-81i
           else: e.recStdEq = true
           return unranged(tSet(e))
         if k notin setEqVerdicts:
           var known = false
           for u in setEqUnprobed:
             if setEqKey(u) == k: known = true
-          if not known: setEqUnprobed.add resolved[1]
+          if not known:
+            setEqUnprobed.add resolved[1]
+            if isRef: setEqRefKeys.add k
       return unranged(tSet(ety))
     of "Atomic":
       # Phase 15 Cluster R (R1a, ADR-0010, Breadth-LOW-L4). `Atomic[T]`

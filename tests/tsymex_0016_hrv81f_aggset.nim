@@ -200,6 +200,11 @@ proc rf(x: int) =
   var s: HashSet[RP]
   s.incl RP(v: x)
   if s.len == 1: symexTarget("hit")
+proc rfd(x: int) =
+  var s: HashSet[RP]
+  s.incl RP(v: x)
+  s.incl RP(v: x)
+  if s.len == 1: symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -236,6 +241,9 @@ suite "HRV-81f: HashSet of a distinct or nested record":
     pinDecline(u2, declKey, seUnsupportedSetCharInterop)
     pinDecline(u6, declKey, seUnsupportedSetCharInterop)
   # a borrow from an enum or a distinct base is backed by HRV-81g (its suite)
-  test "declined by name: a seq or a ref element (HRV-81h)":
+  test "declined by name: a seq leaf of a tuple element (HRV-81j)":
     pinDecline(sq2, declKey, seUnsupportedSetCharInterop)
-    pinDecline(rf, declKey, seUnsupportedSetCharInterop)
+  # exact since HRV-81i (was `seUnsupportedSetCharInterop`): an address-only
+  # `hash` on a ref (tsymex_0016_hrv81i_refset `rf*`)
+  test "a ref element with an address-only hash":
+    sat(rf); unsat(rfd)

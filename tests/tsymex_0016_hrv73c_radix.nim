@@ -94,6 +94,12 @@ proc d5(x: uint8, n: int) =
   var i = 0
   while i < 3 and toHex(x, n) == "FF": inc i
   if i == 3: symexTarget("hit")
+proc d5d(x: uint8, n: int) =
+  # bounded to 1..100: below 1 natively raises, above 272 declines
+  if n >= 1 and n <= 100:
+    var i = 0
+    while i < 3 and toHex(x, n) == "FG": inc i
+    if i == 3: symexTarget("hit")
 
 template sat(f: untyped) =
   check pinFind(f, tLabel("hit")).status == sxSat
@@ -126,9 +132,12 @@ suite "HRV-73c: toHex of a string, other-width radix lens, a pure pad":
     check pinFind(h1, tLabel("hit")).status == sxSat
   test "a pad byte is refuted":
     unsat(p1); sat(p2); unsat(p2d); sat(p3); unsat(p3d); sat(p4); unsat(p4d)
+  test "a symbolic len in a while guard decides (HRV-73e)":
+    # HRV-73e: the radix arm binds its operand and len in the guard's own
+    # preamble (`tsymex_0016_hrv73e_parity` g1-g5); declined before.
+    sat(d5); unsat(d5d)
   test "declined by name":
     declined(d2, seUnsupportedStringOp)
     declined(d4, seUnsupportedStringOp)
-    declined(d5, seUnsupportedStringOp)
     # a symbolic len above `maxRadixSymLen` (272) declines on its path
     declined(d6, feUnsupportedOp)

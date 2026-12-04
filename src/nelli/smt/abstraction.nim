@@ -613,6 +613,31 @@ type
     lambdas: seq[IRExpr]
       ## RFC-0016 HRV-24f. Every lambda of the body (`ClosureFacts.lambdas`):
       ## a name in `captured` is held to what their bodies do with it.
+    fieldStores: Table[string, seq[tuple[obj, field: string]]]
+      ## RFC-0016 HRV-24g. Per bare name, the heap cells it is stored into as
+      ## a field (`obj.field = name` through the bare name `obj`): not `seen`,
+      ## an escape unless followed (`heldOk`).
+    litStores: Table[string, seq[tuple[obj: string, ix: int]]]
+      ## RFC-0016 HRV-24g. Per bare name, the `let` object or tuple literals
+      ## holding it as a component (`let x = VBox(p: name)`): not `seen`, an
+      ## escape unless followed (`heldOk`).
+    objWrites: Table[string, seq[string]]
+      ## RFC-0016 HRV-24g. Per bare name a store goes through, the field it
+      ## writes ("": the whole pointee).
+    objReads: Table[string, seq[tuple[field, ret: string]]]
+      ## RFC-0016 HRV-24g. Per bare name a load goes through, the field it
+      ## reads ("": the whole pointee) and the name the load binds.
+    newObjs: HashSet[string]
+      ## RFC-0016 HRV-24g. Names a fresh allocation binds (`new`, a ref
+      ## constructor): no other name holds the cell when it is bound.
+    heldBy: Table[string, seq[string]]
+      ## RFC-0016 HRV-24g. Per name in `heldOk`, the names that may hold its
+      ## address through the field it is kept in: each load of that field
+      ## of a heap cell, or the field's own key (`fieldKey`) in a `var`
+      ## object. An `aliasClassOf` edge.
+    heldOk: HashSet[string]
+      ## RFC-0016 HRV-24g. Names every field store of which is followed
+      ## (`settleHeld`).
 
 proc addProv(prov: var Table[string, HashSet[string]], name: string,
              refs: HashSet[string]) =
@@ -662,6 +687,20 @@ proc ptrRefs(du: var DefUse; e: IRExpr): HashSet[string] =
   if e != nil and e.kind == iekVar: toHashSet([e.vname])
   else: du.refsOf(e)
 
+proc fieldKey(obj: string; ix: int): string =
+  ## RFC-0016 HRV-24g. The name the scan gives the pointer field `ix` of
+  ## the `var` object `obj` (`obj.p`): no identifier holds the separator.
+  obj & "\x1F" & $ix
+
+proc derefRefs(du: var DefUse; e: IRExpr): HashSet[string] =
+  ## RFC-0016 HRV-24g. `ptrRefs` for the operand of a dereference or a
+  ## store's target alone: a pointer field of a bare object (`x.p[]`) reads
+  ## the field and does nothing else with `x` (the load or store is recorded
+  ## under `fieldKey`). A call argument `x.p` stays a use of `x`.
+  if e != nil and e.kind == iekField and e.obj != nil and e.obj.kind == iekVar:
+    toHashSet([e.obj.vname])
+  else: du.ptrRefs(e)
+
 proc defUse(s: IRStmt; du: var DefUse) =
   ## RFC-0016 HRV-24, HRV-24b. Flow-insensitive def-use over the body: each
   ## `let` and assignment adds the names its value reads; a call ties every
@@ -688,6 +727,18 @@ proc defUse(s: IRStmt; du: var DefUse) =
     if s.lvalue != nil and s.lvalue.kind == iekVar:
       du.tie(s.lname, du.ptrRefs(s.lvalue))
       du.copies.mgetOrPut(s.lvalue.vname, @[]).add s.lname
+    elif s.lvalue != nil and s.lvalue.kind == iekTupleLit:
+      # RFC-0016 HRV-24g: a bare component of an object or tuple literal is
+      # kept in the new value's field (`litStores`), not otherwise read.
+      var r: HashSet[string]
+      for i, c in s.lvalue.telems:
+        if c != nil and c.kind == iekVar:
+          r.incl c.vname
+          du.litStores.mgetOrPut(c.vname, @[]).add (obj: s.lname, ix: i)
+        else:
+          r.incl du.refsOf(c)
+      du.tie(s.lname, r)
+      du.bound.incl s.lname
     else:
       du.tie(s.lname, du.refsOf(s.lvalue))
       du.bound.incl s.lname
@@ -782,7 +833,10 @@ proc defUse(s: IRStmt; du: var DefUse) =
     for fe in s.vcsPlainFields: r.incl du.refsOf(fe)
     du.bindFresh(s.vcsResultVar, r)
   of isDeref:
-    du.bindFresh(s.dRetName, du.ptrRefs(s.dPtr) + heap)
+    if s.dPtr != nil and s.dPtr.kind == iekVar:   ## RFC-0016 HRV-24g
+      du.objReads.mgetOrPut(s.dPtr.vname, @[]).add (field: s.dField,
+                                                    ret: s.dRetName)
+    du.bindFresh(s.dRetName, du.derefRefs(s.dPtr) + heap)
   of isNew:
     if s.nAddrOf.len > 0:
       du.addressed.incl s.nAddrOf   ## RFC-0016 HRV-24e
@@ -803,12 +857,28 @@ proc defUse(s: IRStmt; du: var DefUse) =
       du.tie(HeapName, toHashSet([s.nAddrOf]))
     else:
       du.bindFresh(s.nRetName, initHashSet[string]())
+      du.newObjs.incl s.nRetName   ## RFC-0016 HRV-24g
   of isDerefWrite:
     # RFC-0016 HRV-24d: `p[] = v` through a bare pointer name is recorded
     # (`ptrWrites`): an address cell's stores are its local's values.
     if s.dwPtr != nil and s.dwPtr.kind == iekVar:
       du.ptrWrites.mgetOrPut(s.dwPtr.vname, @[]).add s.dwValue
-    du.tie(HeapName, du.ptrRefs(s.dwPtr) + du.refsOf(s.dwValue))
+      du.objWrites.mgetOrPut(s.dwPtr.vname, @[]).add s.dwField   ## HRV-24g
+    elif s.dwPtr != nil and s.dwPtr.kind == iekField and s.dwPtr.obj != nil and
+         s.dwPtr.obj.kind == iekVar:
+      # RFC-0016 HRV-24g: `x.p[] = v`, a store through a `var` object's field.
+      du.ptrWrites.mgetOrPut(fieldKey(s.dwPtr.obj.vname, s.dwPtr.fieldIx),
+                             @[]).add s.dwValue
+    # RFC-0016 HRV-24g: a bare pointer stored into a heap cell's field is kept
+    # there (`fieldStores`), not otherwise read.
+    let held = s.dwField.len > 0 and s.dwPtr != nil and
+               s.dwPtr.kind == iekVar and s.dwValue != nil and
+               s.dwValue.kind == iekVar
+    if held:
+      du.fieldStores.mgetOrPut(s.dwValue.vname, @[]).add (
+        obj: s.dwPtr.vname, field: s.dwField)
+    du.tie(HeapName, du.derefRefs(s.dwPtr) +
+      (if held: du.ptrRefs(s.dwValue) else: du.refsOf(s.dwValue)))
   of isTabKeys:
     du.bindFresh(s.tkRetName, du.refsOf(s.tkRecv))
   of isSetLen:
@@ -833,6 +903,7 @@ proc defUse(s: IRStmt; du: var DefUse) =
     discard
 
 proc settleCells(du: var DefUse)
+proc settleHeld(du: var DefUse)
 
 proc buildDefUse(s: IRStmt; params: HashSet[string];
                  shapes: Table[string, CallShape]): DefUse =
@@ -850,6 +921,7 @@ proc buildDefUse(s: IRStmt; params: HashSet[string];
       result.prov[HeapName].incl result.prov.getOrDefault(n)
       addProv(result.prov, n, toHashSet([HeapName]))
       result.otherWrites.incl n
+  result.settleHeld()   ## RFC-0016 HRV-24g
   result.settleCells()
 
 template aliasClassOf(du: DefUse; root: string; retOk: untyped): seq[string] =
@@ -866,6 +938,10 @@ template aliasClassOf(du: DefUse; root: string; retOk: untyped): seq[string] =
     let m = cls[i]
     inc i
     for d in du.copies.getOrDefault(m):
+      if d notin inCls:
+        inCls.incl d
+        cls.add d
+    for d in du.heldBy.getOrDefault(m):   ## RFC-0016 HRV-24g
       if d notin inCls:
         inCls.incl d
         cls.add d
@@ -899,8 +975,86 @@ proc escapes(du: DefUse; m, root: string): bool =
   ## RFC-0016 HRV-24f: a closure or a nested routine keeping it (`captured`,
   ## `callCaptured`) is no escape here: the capturing body is summarized for
   ## it (`captureStores`), and an unknown summary is the escape.
+  ## RFC-0016 HRV-24g: a name kept in a field is an escape unless every
+  ## such field is followed (`heldOk`).
   m in du.seen or m in du.addressed or
+    ((du.fieldStores.hasKey(m) or du.litStores.hasKey(m)) and
+     m notin du.heldOk) or
     (m != root and m != "result" and m notin du.declared)
+
+proc sealedIn(du: DefUse; m: string): bool =
+  ## RFC-0016 HRV-24g. `m`, a local holding a heap cell or a `var` object,
+  ## is only loaded through, stored through, copied bare into a local or
+  ## compared: never read otherwise (`seen`), passed, returned, captured,
+  ## stored, rebound, nor its address taken.
+  m != "result" and m in du.declared and m notin du.seen and
+    m notin du.addressed and m notin du.assigned and
+    not du.ptrArgs.hasKey(m) and m notin du.returnsBare and
+    m notin du.captured and m notin du.callCaptured and
+    not du.fieldStores.hasKey(m) and not du.litStores.hasKey(m)
+
+proc settleHeld(du: var DefUse) =
+  ## RFC-0016 HRV-24g. A pointer `v` kept in a field is followed through it
+  ## (`heldBy`, `heldOk`) when every field it is kept in is one of:
+  ## - a field `f` of a fresh heap cell (`newObjs`: `Box(p: addr n)`) every
+  ##   name of whose alias class (bare copies) is `sealedIn`, written only by
+  ##   that store (no other store of `f`, no store of the whole pointee) and
+  ##   never loaded whole: each load of `f` binds a name that holds `v`;
+  ## - a component of a `var` object or tuple literal (`VBox(p: addr n)`)
+  ##   bound once, `sealedIn`, never copied or written otherwise: each load
+  ##   or store through `x.p` is one through `fieldKey(x, ix)`.
+  ## Flow-insensitive: a load of `f` before the store reads nil, and a load
+  ## through a copy that may hold another cell joins that cell's stores too
+  ## (wider, never narrower). Anything else keeps `v` an escape.
+  var heldBy: Table[string, seq[string]]
+  var heldOk: HashSet[string]
+  for v, sts in du.fieldStores:
+    var ok = true
+    for (obj, f) in sts:
+      if obj notin du.newObjs:
+        ok = false
+        break
+      let cls = aliasClassOf(du, obj, false)
+      var nf = 0
+      var rets: seq[string]
+      for m in cls:
+        if not du.sealedIn(m):
+          ok = false
+          break
+        for w in du.objWrites.getOrDefault(m):
+          if w == f: inc nf
+          elif w.len == 0:
+            ok = false
+            break
+        for (rf, ret) in du.objReads.getOrDefault(m):
+          if rf == f: rets.add ret
+          elif rf.len == 0:
+            ok = false
+            break
+        if not ok: break
+      if not ok or nf != 1:
+        ok = false
+        break
+      heldBy.mgetOrPut(v, @[]).add rets
+    if ok: heldOk.incl v
+  for v, sts in du.litStores:
+    var ok = v notin du.fieldStores or v in heldOk
+    for (obj, ix) in sts:
+      if not ok: break
+      if not du.sealedIn(obj) or du.defs.getOrDefault(obj).len != 1 or
+         du.copies.hasKey(obj) or obj in du.otherWrites or
+         du.objWrites.hasKey(obj) or du.objReads.hasKey(obj):
+        ok = false
+        break
+      heldBy.mgetOrPut(v, @[]).add fieldKey(obj, ix)
+    if ok: heldOk.incl v
+    elif v in heldOk: heldOk.excl v
+  du.heldOk = heldOk
+  for v in heldOk:
+    du.heldBy[v] = heldBy.getOrDefault(v)
+  for v in heldOk:
+    for (obj, ix) in du.litStores.getOrDefault(v):
+      du.declared.incl fieldKey(obj, ix)   ## a field key is this body's local
 
 proc globalPtrKey*(name: string): string =
   ## RFC-0016 HRV-24g. The `CallShape` key of a pointer global the scan
@@ -1185,7 +1339,8 @@ proc globalStoresIn(du: DefUse; g: string; names: HashSet[string];
   ## local, formal or capture of the same name.
   if g in names or g in du.declared or g in du.seen or g in du.addressed or
      g in du.captured or g in du.callCaptured or g in du.returnsBare or
-     du.ptrArgs.hasKey(g) or du.copies.hasKey(g):
+     du.ptrArgs.hasKey(g) or du.copies.hasKey(g) or
+     du.fieldStores.hasKey(g) or du.litStores.hasKey(g):   ## HRV-24g
     return false
   for v in du.ptrWrites.getOrDefault(g):
     let iv = tryEvalInterval(v, ranges)

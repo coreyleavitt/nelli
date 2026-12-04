@@ -1912,7 +1912,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 W-36m (726->727, renumbered from 753 at landing): `sort`/`sorted` of a float is the rank model off the NaN path; on it the walked body where the length is one value, a decline by name elsewhere. Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 W-36n (727->728, renumbered from 755 at landing): `sort`/`sorted`/`isSorted` of a tuple of `int`/`bool`/`string`/float fields by `cmp` is the rank model (lexicographic over the fields' `cmp`; a float field splits on "no NaN"); a tuple's own `<`/`<=` is the lexicographic field comparison; a string field's order step is `str.<=` both ways (`orderChain`); a variable `decimalSep` is the float text's point piece (`fmtPointPiece`). Verdicts change; key bytes change for programs calling them.
     ## RFC-0016 HRV-24g (728->761, placeholder): a local whose address is kept in a `ptr` global every reader of which is walked (`IRGlobal.readClosed`) keeps an interval joining every store through the global (`summarizePtrGlobals`); a hidden read, copy, argument or address still declines. Verdicts change; key bytes change for programs with a read-closed global (`!rc`).
-    check symexWalkerVersion == "761"
+    ## RFC-0016 HRV-24g (761->762, placeholder): a pointer kept in a field of a fresh local heap cell (`Box(p: addr n)`) or a `var` object literal that never escapes keeps the cell's interval: every store through the field joins it (`settleHeld`); the box or field passed, captured, stored, copied out, returned, rebound, rewritten or its address taken still declines. Verdicts change; key bytes unchanged.
+    check symexWalkerVersion == "762"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -48,6 +48,14 @@
 ## given exact: every store through it joins the cell's values
 ## (`summarizePtrGlobals`). `escGlobalN` and `globP` promote; each hidden-read
 ## cause and each use the join does not follow is pinned declined.
+##
+## RFC-0016 HRV-24g heap item (walker 762, placeholder): a pointer kept in a
+## field of a fresh local heap cell (`Box(p: addr n)`) or of a `var` object
+## literal is followed through the field while no name holding the box
+## escapes and the constructor is the field's only write (`settleHeld`):
+## every `x.p[] = v` joins `n`'s values. `escHeapN` and `heapP` promote;
+## `escHeap` (stores `high(int)`) still promotes 0; each way the box or its
+## field reaches code the join does not follow is pinned declined.
 import std/[unittest, strutils, sequtils, parseutils]
 import nelli
 import nelli/symex
@@ -287,6 +295,146 @@ proc applyI(g: proc (x: var int)) =
   g(z)
 
 var gf: proc ()
+
+# ---- (3c) HRV-24g: a pointer kept in a field of a local heap cell -----------
+# `Box(p: addr n)` allocates a fresh cell whose field `p` holds `n`'s address.
+# While no name holding the box escapes (copied out, passed, captured, stored,
+# returned, its address taken, rebound) and `p` is written only by the
+# constructor, every `x.p[] = v` is a store into `n` (`settleHeld`). A `var`
+# object with the same rules keeps it too. Each decline names one way the
+# box or its field reaches code the join does not follow.
+
+type
+  VBox = object
+    p: ptr int
+  Holder = ref object
+    b: Box
+
+var gbox: Box
+
+proc storeBox(bx: Box) = bx.p[] = -1000
+proc mkBox(p: ptr int): Box = Box(p: p)
+proc storeVia(q: ptr Box) = q[].p[] = -1000
+
+proc heapP(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  if b: x.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc heapTwin(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  if b: x.p[] = -1000
+  if a - n == 1101: symexTarget("hit")          ## n is s.len or -1000
+proc heapPtrLocal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let c = addr n
+  let x = Box(p: c)
+  if b: x.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc heapCopy(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  let y = x                                     ## a local copy: followed
+  if b: y.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc heapVar(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var x = VBox(p: addr n)
+  if b: x.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc heapVarTwin(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var x = VBox(p: addr n)
+  if b: x.p[] = -1000
+  if a - n == 1101: symexTarget("hit")
+proc heapVarWide(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var x = VBox(p: addr n)
+  if b: x.p[] = high(int)
+  if a + n == 9 and not b: symexTarget("hit")
+
+proc hArg(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  if b: storeBox(x)
+  if a - n == 1005 and b: symexTarget("hit")
+proc hLambda(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  let k = proc () = x.p[] = -1000
+  if b: k()
+  if a - n == 1005 and b: symexTarget("hit")
+proc hNested(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  proc k() = x.p[] = -1000
+  if b: k()
+  if a - n == 1005 and b: symexTarget("hit")
+proc hNestedValue(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  proc k() = x.p[] = -1000
+  if b: callIt(k)
+  if a - n == 1005 and b: symexTarget("hit")
+proc hStore(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  let h = Holder(b: x)
+  if b: h.b.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc hGlobal(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  gbox = x
+  if b: gbox.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc hReturn(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = mkBox(addr n)                         ## the box is a callee's result
+  if b: x.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc hFieldOut(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  let x = Box(p: addr n)
+  if b: opqN(x.p)                               ## `x.p` read bare, out of the walk
+  if a - n == 1005 and b: symexTarget("hit")
+proc hFieldSet(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var m = 0
+  let x = Box(p: addr n)
+  if b: x.p[] = -1000
+  x.p = addr m                                  ## `p` written again
+  if a - n == 1005 and b: symexTarget("hit")
+proc heapAddrFold(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var x = Box(p: addr n)
+  let px = addr x                               ## the parser folds `px[]` to
+  if b: px[].p[] = -1000                        ## `x`: no address is taken
+  if a - n == 1005 and b: symexTarget("hit")
+proc hAddr(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var x = Box(p: addr n)
+  if b: storeVia(addr x)                        ## its address handed on
+  if a - n == 1005 and b: symexTarget("hit")
+proc hRebind(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var m = 0
+  var x = Box(p: addr n)
+  if b: x.p[] = -1000
+  x = Box(p: addr m)                            ## the name rebound
+  if a - n == 1005 and b: symexTarget("hit")
+proc hVarCopy(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var x = VBox(p: addr n)
+  let y = x                                     ## a value copy keeps `p`
+  if b: y.p[] = -1000
+  if a - n == 1005 and b: symexTarget("hit")
+proc hVarArg(s: string, a: range[0'i64..100'i64], b: bool) =
+  var n = s.len
+  var x = VBox(p: addr n)
+  if b: useQ(x.p)
+  if a - n == 1005 and b: symexTarget("hit")
 
 ###: the routine value stores high(int) through c when b; the hit path
 ## is not b, so a sat witness exists; any promotion is too narrow.
@@ -593,6 +741,85 @@ natG(natGlobArg):
   keepQ(addr n)
   useQ(gq)
 
+
+template natH(name, body: untyped) =
+  proc name(s: string): int =
+    var n {.inject.} = s.len
+    var m {.inject.} = 0
+    body
+    discard m
+    n
+natH(natHeapP):
+  let x = Box(p: addr n)
+  x.p[] = -1000
+natH(natHeapPtrLocal):
+  let c = addr n
+  let x = Box(p: c)
+  x.p[] = -1000
+natH(natHeapCopy):
+  let x = Box(p: addr n)
+  let y = x
+  y.p[] = -1000
+natH(natHeapVar):
+  var x = VBox(p: addr n)
+  x.p[] = -1000
+natH(natHArg):
+  let x = Box(p: addr n)
+  storeBox(x)
+natH(natHLambda):
+  let x = Box(p: addr n)
+  let k = proc () = x.p[] = -1000
+  k()
+natH(natHNested):
+  let x = Box(p: addr n)
+  proc k() = x.p[] = -1000
+  k()
+natH(natHNestedValue):
+  let x = Box(p: addr n)
+  proc k() = x.p[] = -1000
+  callIt(k)
+natH(natHStore):
+  let x = Box(p: addr n)
+  let h = Holder(b: x)
+  h.b.p[] = -1000
+natH(natHGlobal):
+  let x = Box(p: addr n)
+  gbox = x
+  gbox.p[] = -1000
+natH(natHReturn):
+  let x = mkBox(addr n)
+  x.p[] = -1000
+natH(natHFieldOut):
+  let x = Box(p: addr n)
+  opqN(x.p)
+natH(natHFieldSet):
+  let x = Box(p: addr n)
+  x.p[] = -1000
+  x.p = addr m
+natH(natHeapAddrFold):
+  var x = Box(p: addr n)
+  let px = addr x
+  px[].p[] = -1000
+natH(natHAddr):
+  var x = Box(p: addr n)
+  storeVia(addr x)
+natH(natHRebind):
+  var x = Box(p: addr n)
+  x.p[] = -1000
+  x = Box(p: addr m)
+natH(natHVarCopy):
+  var x = VBox(p: addr n)
+  let y = x
+  y.p[] = -1000
+natH(natHVarArg):
+  var x = VBox(p: addr n)
+  useQ(x.p)
+proc natHeapVarWide(s: string): int =
+  var n = s.len
+  var x = VBox(p: addr n)
+  x.p[] = high(int)
+  n
+
 template sat(fn: untyped): untyped =
   let r = pinFind(fn, tLabel("hit"))
   check r.status == sxSat
@@ -729,6 +956,53 @@ suite "HRV-24g: a pointer global every read of which is walked":
   test "a use of the global the join does not follow":
     gDecline(globCopy)        ## copied into a local
     gDecline(globArg)         ## handed to a routine
+
+
+suite "HRV-24g: a pointer kept in a field of a local heap cell":
+  test "version floor":
+    check parseInt(symexWalkerVersion) >= 762
+
+  test "natively each store through the field reaches n":
+    for r in [natHeapP(""), natHeapPtrLocal(""), natHeapCopy(""),
+              natHeapVar(""), natHArg(""), natHLambda(""), natHNested(""),
+              natHNestedValue(""), natHStore(""), natHGlobal(""),
+              natHReturn(""), natHFieldOut(""), natHFieldSet(""),
+              natHAddr(""), natHeapAddrFold(""), natHRebind(""), natHVarCopy(""), natHVarArg("")]:
+      check r == -1000
+    check natHeapP("abc") == -1000
+    check natHeapVarWide("abc") == high(int)
+    check 5'i64 - natHeapP("") == 1005
+
+  test "the stores through the field join the cell's values":
+    promotes(heapP, 1)
+    unsat(heapTwin)
+    promotes(heapPtrLocal, 1)
+    promotes(heapCopy, 1)
+    promotes(heapAddrFold, 1)   ## `addr x` folded away by the parser
+
+  test "the narrow twin of escHeap is an exact trusted sxSat":
+    promotes(escHeapN, 1)
+    promotes(escHeap, 0)
+
+  test "a var object with the same rules":
+    promotes(heapVar, 1)
+    unsat(heapVarTwin)
+    promotes(heapVarWide, 0)
+
+  test "the box or its field reaches code the join does not follow":
+    gDecline(hArg)            ## the box handed to a routine
+    gDecline(hLambda)         ## captured by a lambda
+    gDecline(hNested)         ## captured by a nested routine
+    gDecline(hNestedValue)    ## ... called through a routine value
+    gDecline(hStore)          ## stored in another heap cell
+    gDecline(hGlobal)         ## copied into a global
+    gDecline(hReturn)         ## returned by the routine that built it
+    gDecline(hFieldOut)       ## `x.p` read bare (handed to opaque code)
+    gDecline(hFieldSet)       ## `x.p` written again
+    gDecline(hAddr)           ## its address taken
+    gDecline(hRebind)         ## the name rebound
+    gDecline(hVarCopy)        ## a `var` object copied
+    gDecline(hVarArg)         ## a `var` object's field handed to a routine
 
 suite "HRV-24f: a pointer captured by a routine value":
   test "natively each shape stores high(int) through the pointer":

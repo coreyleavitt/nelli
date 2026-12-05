@@ -21,6 +21,8 @@ import ./s8cu_helpers
 suite "SND-19: walker version":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 672
+  test "walker version floor (SND-19b)":
+    check parseInt(symexWalkerVersion) >= 767
 
 # ---- signbit of a computed NaN: 0.0 / 0.0 is negative natively ---------------
 proc sbDiv(x, y: float) =
@@ -171,11 +173,9 @@ suite "SND-19: the other sign of a NaN":
     check pinFind(csNanPos, tLabel("hit")).status == sxSat
   test "the sign of copySign(NaN, y) is y's":
     check pinFind(csResult, tLabel("hit")).status == sxSat
-    # natively positive: an unconfirmed candidate, not a refutation
-    block:
-      let r = pinFind(csResultDead, tLabel("hit"))
-      check r.status == sxUnknown
-      check named(r.errors, feUnsupportedOpHavoc)   # the NaN-sign choice taints; the replay refutation is a hint
+    # SND-19b: copySign sets the sign to y's natively (C `copysign`), so the
+    # walker refutes the other sign
+    check pinFind(csResultDead, tLabel("hit")).status == sxUnsat
 
 # ---- a sign read of a value that can be a NaN, decided at the hit ------------
 # `a mod b` is a NaN where `b` is zero, so `isNaN(a mod b)` is live when
@@ -240,3 +240,77 @@ suite "SND-19c: a NaN-sign read is decided at the hit, not forked at the read":
     let r = pinFind(sbChain, tLabel("hit"))
     check r.status == sxUnsat
     check not named(r.errors, feUnsupportedOpHavoc)
+
+# ---- SND-19b: the sign through `abs`, unary `-` and `copySign` ---------------
+# Natively (c and cpp, default and -d:release, x86-64; probed on the dev image)
+# `abs` is C `fabs` (clears the sign bit), `copySign` is C `copysign` (y's
+# sign), unary `-` is C `-(x)` (flips it): each is deterministic on a NaN of
+# either sign. The walker tracks the sign through them; the sign of a NaN an
+# operation makes (`0.0 / 0.0`) stays a choice (SND-19).
+proc absDead(x, y: float) =
+  if x == 0.0 and y == 0.0 and signbit(abs(x / y)): symexTarget("hit")
+proc absLive(x, y: float) =
+  if x == 0.0 and y == 0.0 and not signbit(abs(x / y)): symexTarget("hit")
+proc negAbs(x, y: float) =
+  if x == 0.0 and y == 0.0 and signbit(-abs(x / y)): symexTarget("hit")
+proc negAbsDead(x, y: float) =
+  if x == 0.0 and y == 0.0 and not signbit(-abs(x / y)): symexTarget("hit")
+proc csAbsNeg(x, y: float) =
+  # made non-negative by abs, then given a negative sign by copySign
+  if x == 0.0 and y == 0.0 and signbit(copySign(abs(x / y), -1.0)):
+    symexTarget("hit")
+proc csAbsNegDead(x, y: float) =
+  if x == 0.0 and y == 0.0 and not signbit(copySign(abs(x / y), -1.0)):
+    symexTarget("hit")
+proc csPosDead(x: float) =
+  if x == 0.0 and signbit(copySign(x / x, 1.0)): symexTarget("hit")
+proc csPosLive(x: float) =
+  if x == 0.0 and not signbit(copySign(x / x, 1.0)): symexTarget("hit")
+proc negNegAbsDead(x, y: float) =
+  if x == 0.0 and y == 0.0 and signbit(-(-abs(x / y))): symexTarget("hit")
+proc absLetDead(x, y: float) =
+  let n = abs(x / y)
+  if x == 0.0 and y == 0.0 and signbit(n): symexTarget("hit")
+proc absMergeDead(x, y: float, b: bool) =
+  var r = abs(x / y)
+  if b: r = -r
+  if x == 0.0 and y == 0.0 and not b and signbit(r): symexTarget("hit")
+proc absMergeLive(x, y: float, b: bool) =
+  var r = abs(x / y)
+  if b: r = -r
+  if x == 0.0 and y == 0.0 and b and signbit(r): symexTarget("hit")
+proc abs32Dead(x, y: float32) =
+  if x == 0.0'f32 and y == 0.0'f32 and signbit(abs(x / y)): symexTarget("hit")
+# the raw default NaN's sign, flipped twice, is still the operation's choice
+proc negNegRaw(x, y: float) =
+  if x == 0.0 and y == 0.0 and not signbit(-(-(x / y))): symexTarget("hit")
+
+suite "SND-19b: a NaN's sign through abs, - and copySign is determined":
+  test "abs clears the sign":
+    check pinFind(absDead, tLabel("hit")).status == sxUnsat
+    check pinFind(absLive, tLabel("hit")).status == sxSat
+    check pinFind(abs32Dead, tLabel("hit")).status == sxUnsat
+  test "unary minus flips it":
+    check pinFind(negAbs, tLabel("hit")).status == sxSat
+    check pinFind(negAbsDead, tLabel("hit")).status == sxUnsat
+    check pinFind(negNegAbsDead, tLabel("hit")).status == sxUnsat
+  test "copySign gives y's sign":
+    check pinFind(csAbsNeg, tLabel("hit")).status == sxSat
+    check pinFind(csAbsNegDead, tLabel("hit")).status == sxUnsat
+    check pinFind(csPosDead, tLabel("hit")).status == sxUnsat
+    check pinFind(csPosLive, tLabel("hit")).status == sxSat
+  test "through a let and a merge":
+    check pinFind(absLetDead, tLabel("hit")).status == sxUnsat
+    check pinFind(absMergeDead, tLabel("hit")).status == sxUnsat
+    check pinFind(absMergeLive, tLabel("hit")).status == sxSat
+  test "the default NaN's sign stays a choice, never refuted":
+    # natively -(-(0.0 / 0.0)) is negative: the other sign is a candidate
+    # the replay does not confirm, never a refutation
+    block:
+      let r = pinFind(negNegRaw, tLabel("hit"))
+      check r.status == sxUnknown
+      check named(r.errors, feUnsupportedOpHavoc)
+    block:
+      let r = pinFind(sbDivPos, tLabel("hit"))
+      check r.status == sxUnknown
+      check named(r.errors, feUnsupportedOpHavoc)

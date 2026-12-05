@@ -17,7 +17,7 @@
 ## `tsymex_rfc0005_s8cn_lent_d`, `tsymex_rfc0005_s8cn_lent_f`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
-from ./s8cu_helpers import named, pinDecline
+from ./s8cu_helpers import named
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -34,6 +34,12 @@ template declined(fn: typed; lbl: static string, kinds: set[SymexErrorKind]) =
     check r.status == sxUnknown
     for k in kinds: check r.errors.named(k)
     check "memory" in show(r.errors)
+
+template verdict(fn: typed; lbl: static string; st: SymexStatusKind) =
+  block:
+    let r = symexFind(fn, tLabel(lbl))
+    checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
+    check r.status == st
 
 template guardN(): untyped {.dirty.} =
   if n > 1000 or n < -1000 or n == 99: return
@@ -126,19 +132,11 @@ suite "S8cn: `let` over a container with a write in its life":
     # the value at the `let`: sat). Each declined before. `lPtr` keeps its
     # decline: a pointer reaches the source.
     check parseInt(symexWalkerVersion) >= 768
-    for (lbl, st) in [("lg_a", sxUnsat), ("lg_b", sxSat)]:
-      check symexFind(lGlobalCallee, tLabel(lbl)).status == st
-    for (lbl, st) in [("ln_a", sxUnsat), ("ln_b", sxSat)]:
-      check symexFind(lGlobalName, tLabel(lbl)).status == st
-    for (lbl, st) in [("ll_a", sxUnsat), ("ll_b", sxSat)]:
-      check symexFind(lLocal, tLabel(lbl)).status == st
-    for (lbl, st) in [("lv_a", sxUnsat), ("lv_b", sxSat)]:
-      check symexFind(lVarCallee, tLabel(lbl)).status == st
-    for (lbl, st) in [("lt_a", sxUnsat), ("lt_b", sxSat)]:
-      check symexFind(lTable, tLabel(lbl)).status == st
-    for (lbl, st) in [("lf_a", sxUnsat), ("lf_b", sxSat)]:
-      check symexFind(lField, tLabel(lbl)).status == st
-    for (lbl, st) in [("ls_a", sxUnsat), ("ls_b", sxSat)]:
-      check symexFind(lString, tLabel(lbl)).status == st
-    for (lbl, st) in [("lo_a", sxUnsat), ("lo_b", sxSat)]:
-      check symexFind(lObject, tLabel(lbl)).status == st
+    verdict(lGlobalCallee, "lg_a", sxUnsat); verdict(lGlobalCallee, "lg_b", sxSat)
+    verdict(lGlobalName, "ln_a", sxUnsat); verdict(lGlobalName, "ln_b", sxSat)
+    verdict(lLocal, "ll_a", sxUnsat); verdict(lLocal, "ll_b", sxSat)
+    verdict(lVarCallee, "lv_a", sxUnsat); verdict(lVarCallee, "lv_b", sxSat)
+    verdict(lTable, "lt_a", sxUnsat); verdict(lTable, "lt_b", sxSat)
+    verdict(lField, "lf_a", sxUnsat); verdict(lField, "lf_b", sxSat)
+    verdict(lString, "ls_a", sxUnsat); verdict(lString, "ls_b", sxSat)
+    verdict(lObject, "lo_a", sxUnsat); verdict(lObject, "lo_b", sxSat)

@@ -19,6 +19,7 @@ import ./z3check       # `foldedBoolValue`
 import ./definedness
 import ./stdlib_rows  ## RFC-0016 W-41h: `fmtPow10`, `fmtFloatPrecCap`
 import ./heap_model   ## R2-4: `iteSV`, the SymVal merge
+import ./string_lower_support  ## RFC-0016 SND-19b: `isIteApp`
 
 proc mkFloatLitSym(v: float64, width: int): SymVal =
   ## Phase 15 F2: lower a float literal to a Z3 FP numeral, honoring
@@ -608,19 +609,37 @@ proc frexpExp*[E, S: static int](x: Z3Fp[E, S]): Z3BitVec[64] =
           ite(sub, mkBitVec[64](int64(S)), mkBitVec[64](0'i64))
   ite(isZero(x) or isInf(x) or isNaN(x), mkBitVec[64](0'i64), e)
 
-proc floatSignBit*(a: SymVal): Z3Bool =
-  ## RFC-0016 SND-19. The sign bit of a float: `isNegative` for every value
-  ## but a NaN, whose sign the IEEE theory does not hold (one NaN, and
-  ## `isNegative` is false on it). Natively on x86-64 the NaN of `0.0 / 0.0`,
-  ## `inf - inf`, `0 * inf` and `sqrt(-1)` is negative, `-nan`, `abs`,
-  ## `copySign` and a `NaN` constant make either sign, and the sign through
-  ## `x * -1.0` or a commuted `nan + nan` is the C compiler's (probed on c and
-  ## cpp). So a NaN's sign is a fresh choice (`feUnsupportedOpHavoc`): a
-  ## refutation holds for both signs and a candidate that needs one is
-  ## replayed natively. Two reads of one NaN are two choices (an
-  ## over-approximation; a spurious candidate is not confirmed).
-  let isNan = if a.kind == svFloat32: isNaN(a.fp32) else: isNaN(a.fp64)
-  let neg = if a.kind == svFloat32: isNegative(a.fp32) else: isNegative(a.fp64)
+proc fpAppIs[E, S: static int](t, like: Z3Fp[E, S]): bool =
+  ## RFC-0016 SND-19b. `t` is an application of the same FP operator as
+  ## `like` (built here over `t` itself), by declaration kind, as
+  ## `isConcatApp` reads it: no Z3 ordinal is assumed.
+  let c = t.ctx.raw
+  if Z3_get_ast_kind(c, t.raw) != Z3_APP_AST or
+     Z3_get_ast_kind(c, like.raw) != Z3_APP_AST: return false
+  let app = Z3_to_app(c, t.raw)
+  Z3_get_app_num_args(c, app) == 1 and
+    Z3_get_decl_kind(c, Z3_get_app_decl(c, app)) ==
+      Z3_get_decl_kind(c, Z3_get_app_decl(c, Z3_to_app(c, like.raw)))
+
+proc fpIteParts[E, S: static int](t: Z3Fp[E, S]):
+    Option[tuple[c: Z3Bool, a, b: Z3Fp[E, S]]] =
+  ## RFC-0016 SND-19b. The condition and arms of `t` when it is an `ite`.
+  if not isIteApp(t.ctx, t.raw): return
+  let (_, args) = unpackApp(t)
+  some((c: asZ3Bool(args[0]), a: wrap[Z3Fp[E, S]](t.ctx, args[1].raw),
+        b: wrap[Z3Fp[E, S]](t.ctx, args[2].raw)))
+
+const signTrackDepth = 24
+  ## RFC-0016 SND-19b. How deep `fpSignBit` follows `abs` / `-` / `ite`
+  ## before it reads the sign as a leaf (a choice on a NaN): a bound on the
+  ## walk over a shared `ite` DAG, never a verdict.
+
+proc fpSignLeaf[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
+  ## RFC-0016 SND-19. The sign bit of a float the operators below do not
+  ## determine: `isNegative` for every value but a NaN, whose sign is a
+  ## fresh choice (`feUnsupportedOpHavoc`). See `floatSignBit`.
+  let isNan = isNaN(x)
+  let neg = isNegative(x)
   # The taint is per hit, not per path: the `isNaN` fact goes to the
   # `nanSignReads` sink and rides the path (`Path.nanReads`); no fork and no
   # query at the read. A hit's model decides it (`trySolve`): exact where
@@ -636,6 +655,42 @@ proc floatSignBit*(a: SymVal): Z3Bool =
     queueDegrade(feUnsupportedOpHavoc, nanSignMsg)
   let choice = mkBoolVar(freshDegradeName("__nanSign"))
   (isNan and choice) or ((not isNan) and neg)
+
+proc fpSignBit[E, S: static int](x: Z3Fp[E, S]; depth: int): Z3Bool =
+  ## RFC-0016 SND-19b. The sign bit of `x`, followed through the operators
+  ## that set it deterministically on every value, a NaN included (probed
+  ## natively on c and cpp, default and `-d:release`: `abs` is C `fabs`,
+  ## unary `-` is C `-(x)`, `copySign` is C `copysign`, lowered to
+  ## `ite(sign(y), -abs(x), abs(x))`): `fp.abs` clears it, `fp.neg` flips
+  ## it, an `ite` (a merge, `copySign`) takes its arms'. Anything else, the
+  ## NaN an operation makes among them (compiler-dependent, SND-19), is a
+  ## leaf (`fpSignLeaf`).
+  if depth < signTrackDepth:
+    if fpAppIs(x, abs(x)):
+      return mkBool(false)
+    if fpAppIs(x, -x):
+      let (_, args) = unpackApp(x)
+      return not fpSignBit(wrap[Z3Fp[E, S]](x.ctx, args[0].raw), depth + 1)
+    let p = fpIteParts(x)
+    if p.isSome:
+      let q = p.get
+      return ite(q.c, fpSignBit(q.a, depth + 1), fpSignBit(q.b, depth + 1))
+  fpSignLeaf(x)
+
+proc floatSignBit*(a: SymVal): Z3Bool =
+  ## RFC-0016 SND-19. The sign bit of a float: `isNegative` for every value
+  ## but a NaN, whose sign the IEEE theory does not hold (one NaN, and
+  ## `isNegative` is false on it). Natively on x86-64 the NaN of `0.0 / 0.0`,
+  ## `inf - inf`, `0 * inf` and `sqrt(-1)` is negative, `-nan`, `abs`,
+  ## `copySign` and a `NaN` constant make either sign, and the sign through
+  ## `x * -1.0` or a commuted `nan + nan` is the C compiler's (probed on c and
+  ## cpp). So a NaN's sign is a fresh choice (`feUnsupportedOpHavoc`): a
+  ## refutation holds for both signs and a candidate that needs one is
+  ## replayed natively. Two reads of one NaN are two choices (an
+  ## over-approximation; a spurious candidate is not confirmed).
+  ## RFC-0016 SND-19b: a sign `abs`, `-` or `copySign` sets is followed
+  ## to its operand's (`fpSignBit`), so `signbit(abs(0.0 / 0.0))` is false.
+  if a.kind == svFloat32: fpSignBit(a.fp32, 0) else: fpSignBit(a.fp64, 0)
 
 proc lowerMathCall(env: Env, e: IRExpr): SymVal =
   ## Phase 15 F6. Lower a std/math float op or FP predicate to its

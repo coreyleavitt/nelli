@@ -14622,6 +14622,13 @@ proc substGlobalFormal(n, f, g: NimNode): NimNode =
 
 proc procSeqShape(sq: NimNode): seq[NimNode]   ## RFC-0016 HRV-07i fwd
 proc procSeqBase(n: NimNode): NimNode   ## RFC-0016 HRV-07i (8) fwd
+proc procSeqLetGlobalIds(n: NimNode; k: int): IRExpr
+  ## RFC-0016 HRV-07i (9) slice B fwd
+proc procSeqLetGlobalRs(sq: NimNode): seq[NimNode]
+  ## RFC-0016 HRV-07i (9) slice B fwd
+proc procSeqGlobalUnwrittenIn(g, callee, formal: NimNode;
+                              rs: seq[NimNode]): bool
+  ## RFC-0016 HRV-07i (9) slice B fwd
 proc procSeqPassFormal(n: NimNode; k: int;
                        sq: NimNode): tuple[formal: NimNode; isVar: bool]
   ## RFC-0016 HRV-07i fwd
@@ -15533,8 +15540,18 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       # routines are top-level ones, so no call in the callee reaches it, and
       # the walk's copy is the formal Nim binds.
       # HRV-07i (8): under its hidden conversion to an `openArray` formal.
+      # HRV-07i (9) slice B: a module-level `var` seq of routines may be
+      # written while the callee reads it: admitted when nothing the call
+      # runs names it (`procSeqGlobalUnwrittenIn`), else the by-value check.
+      # A module-level `let` is never written.
       let seqArg = procSeqBase(n[i]).kind == nnkSym and
-                   procSeqShape(procSeqBase(n[i])).len > 0 and
+                   (not (isModuleGlobal(procSeqBase(n[i])) and
+                         symKind(procSeqBase(n[i])) == nskVar) or
+                    procSeqGlobalUnwrittenIn(procSeqBase(n[i]), calleeSym,
+                      procSeqPassFormal(n, i, procSeqBase(n[i])).formal,
+                      procSeqShape(procSeqBase(n[i])))) and
+                   (procSeqShape(procSeqBase(n[i])).len > 0 or
+                    procSeqLetGlobalRs(procSeqBase(n[i])).len > 0) and
                    procSeqPassFormal(n, i, procSeqBase(n[i])).formal != nil
       let why =
         if seqArg: ""
@@ -15939,7 +15956,11 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
         if deadArg != nil:
           ctx.indexCheckLower(dead.checks, preamble)
           preamble.add ctx.deadReadDecline(dead.derefs)
+    # RFC-0016 HRV-07i (9) slice B: a module-level `let` of a literal of
+    # routines passed to a formal its callee is specialised to: its ids
+    let letIds = procSeqLetGlobalIds(n, i)
     var ir = if deadArg != nil: deadArg
+             elif letIds != nil: letIds
              elif viewActual: ctx.viewAddrExpr(n[i], preamble)
              else: parseExpr(n[i], preamble, ctx)
     let irHi = preamble.len
@@ -19008,6 +19029,52 @@ proc procSeqSiteOf(n: NimNode): string =
   let li = n.lineInfoObj
   "`" & n.repr & "` (line " & $li.line & ")"
 
+proc procSeqScan(sq: NimNode): ProcSeqScan   ## RFC-0016 HRV-07i (9) fwd
+proc procSeqInfo(sq: NimNode):
+    tuple[rs: seq[NimNode], nilable, overBudget: bool]   ## HRV-07i (9) fwd
+
+proc procSeqGlobalCopySrc(v: NimNode): NimNode =
+  ## RFC-0016 HRV-07i (9) slice B. The local seq or the seq formal `g = v`
+  ## copies into a module-level seq of routines, nil for any other value.
+  var x = v
+  while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv,
+                   nnkHiddenDeref} and x.len > 0:
+    x = x[^1]
+  if x.kind == nnkSym and symKind(x) in {nskVar, nskLet, nskParam} and
+     not isModuleGlobal(x) and x.typeKind in {ntySequence, ntyVar}:
+    return x
+  nil
+
+proc procSeqIsGlobalOfRoutines(g: NimNode): bool =
+  ## RFC-0016 HRV-07i (9) slice B. `g` is a module-level `var`
+  ## `seq[proc {.nimcall.}]` (the shape `procSeqGlobalScan` models).
+  g.kind == nnkSym and symKind(g) == nskVar and isModuleGlobal(g) and
+    g.typeKind == ntySequence and procSeqGlobalElemNimcall(g)
+
+proc procSeqLetGlobalRs(sq: NimNode): seq[NimNode] =
+  ## RFC-0016 HRV-07i (9) slice B. The routines of a module-level `let`
+  ## `seq[proc {.nimcall.}]` whose initialiser is a literal of top-level
+  ## routines, in first-use order; empty for any other symbol or past the
+  ## dispatch budget. A `let` is never written, so passed on it is the id
+  ## seq of its literal (`procSeqLetGlobalIds`).
+  if sq.kind != nnkSym or symKind(sq) != nskLet or not isModuleGlobal(sq) or
+     sq.typeKind != ntySequence or not procSeqGlobalElemNimcall(sq):
+    return
+  let d = sq.getImpl
+  if d.kind != nnkIdentDefs or d.len != 3: return
+  let br = procSeqInit(d[2])
+  if br == nil: return
+  var rs: seq[NimNode]
+  for e in br:
+    let r = procSeqRoutine(e, sq)
+    if r == nil or procLetTarget(r) != r: return @[]
+    var seen = false
+    for x in rs:
+      if x == r: seen = true
+    if not seen: rs.add r
+  if rs.len > maxProcArrayDesugar: return @[]
+  rs
+
 proc procSeqGlobalScanWhy(sq: NimNode; why: var string): ProcSeqScan =
   ## RFC-0016 HRV-07i (9). A module-level `var` seq of `{.nimcall.}`
   ## routines. Its entry value is the last run's (measured: a walked store
@@ -19022,6 +19089,13 @@ proc procSeqGlobalScanWhy(sq: NimNode; why: var string): ProcSeqScan =
   ## nested routine naming it, or `setLen`/`newSeq` (a nil slot), is outside
   ## the model (`ok` false), and `why` names the use refused
   ## (`procSeqGlobalRefusal`).
+  ## Slice B: also passed on to a routine the parser reads whole
+  ## (`procSeqPassFormal`: a by-value `seq`, an `openArray` or a `var seq`
+  ## formal), the routines the formal's own writes name joining the set (a
+  ## `var` formal's stores are the global's); and `g = x`, `x` a local seq
+  ## of routines or a seq formal, a copy of its ids: the routines of the
+  ## local (`procSeqInfo`), or of every local a walked call binds the formal
+  ## to (`procSeqGlobalNoteFormal`).
   result.declared = true
   if symKind(sq) != nskVar or owner(sq).kind != nnkSym or
      symKind(owner(sq)) != nskModule or sq.typeKind != ntySequence or
@@ -19046,6 +19120,44 @@ proc procSeqGlobalScanWhy(sq: NimNode; why: var string): ProcSeqScan =
       refuse(site, "an assignment of a value that is not a literal of routines")
       return
     for e in br: note(procSeqRoutine(e, sq), site)
+  var walked = procSeqWalkRoutines   # a copy (S8ab)
+  proc noteLocal(x: NimNode; site: NimNode) =
+    if isModuleGlobal(x):
+      refuse(site, "a copy of another module-level seq")
+      return
+    let info = procSeqInfo(x)
+    if info.rs.len == 0 or info.nilable:
+      refuse(site, "a copy of a seq whose routines are not a known set " &
+             "of top-level routines")
+      return
+    for r in info.rs: note(r, site)
+  proc findCalls(n, callee: NimNode; acc: var seq[NimNode]) =
+    if n.kind in RoutineNodes: return
+    if n.kind in {nnkCall, nnkCommand} and n.len > 0 and n[0] == callee:
+      acc.add n
+    for c in n: findCalls(c, callee, acc)
+  proc noteCopy(src: NimNode; site: NimNode) =
+    if symKind(src) != nskParam:
+      noteLocal(src, site)
+      return
+    # a seq formal: every local a walked call binds it to
+    let own = owner(src)
+    var bound = false
+    for w in walked:
+      let wi = w.getImpl
+      if wi.kind notin RoutineNodes or wi.len < 7: continue
+      var calls: seq[NimNode]
+      findCalls(wi[6], own, calls)
+      for c in calls:
+        for k in 1 ..< c.len:
+          let a = procSeqBase(c[k])
+          if a.kind != nnkSym: continue
+          if procSeqPassFormal(c, k, a).formal != src: continue
+          bound = true
+          noteLocal(a, site)
+    if not bound:
+      refuse(site, "a copy of a formal no walked call binds to a seq of " &
+             "routines")
   let d = sq.getImpl
   if d.kind != nnkIdentDefs or d.len != 3:
     why = "its declaration is not a single plain definition"
@@ -19071,6 +19183,30 @@ proc procSeqGlobalScanWhy(sq: NimNode; why: var string): ProcSeqScan =
         for i in 1 ..< n.len: scan(n[i], n)
         scan(n[0][1], n[0])
         return
+      # slice B: passed on to a routine the parser reads whole, named once
+      var at = -1
+      for k in 1 ..< n.len:
+        if procSeqBase(n[k]) == sq: at = k
+      if at > 0:
+        if countSymUses(n, sq) != 1:
+          refuse(n, "a call naming it more than once")
+          return
+        let pf = procSeqPassFormal(n, at, sq)
+        if pf.formal == nil:
+          refuse(n, "a pass to a formal that is not a by-value `seq`, an " &
+                 "`openArray` or a `var seq` of a routine the walk reads whole")
+          return
+        procSeqPassChain.add n[0]
+        let fsc = procSeqScan(pf.formal)
+        procSeqPassChain.setLen(procSeqPassChain.len - 1)
+        if not fsc.ok or fsc.nilable:
+          refuse(n, "a pass to a routine that uses its formal outside the " &
+                 "model of a seq of routines")
+          return
+        for r in fsc.rs: note(r, n)
+        for k in 1 ..< n.len:
+          if k != at: scan(n[k], n)
+        return
     if n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2:
       if n[0].kind == nnkBracketExpr and n[0].len == 2 and
          procSeqBase(n[0][0]) == sq:
@@ -19078,10 +19214,11 @@ proc procSeqGlobalScanWhy(sq: NimNode; why: var string): ProcSeqScan =
         scan(n[0][1], n[0])
         return
       if n[0] == sq:
-        noteLit(n[1], n)
+        let src = procSeqGlobalCopySrc(n[1])
+        if src != nil: noteCopy(src, n)
+        else: noteLit(n[1], n)
         return
     for c in n: scan(c, n)
-  var walked = procSeqWalkRoutines   # a copy (S8ab)
   for r in walked:
     let impl = r.getImpl
     if impl.kind notin RoutineNodes or impl.len < 7: continue
@@ -19265,6 +19402,12 @@ proc procSeqScan(sq: NimNode): ProcSeqScan =
       note(procSeqRoutine(n[1], sq))
       scan(n[0][1])
       return
+    if n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2 and
+       procSeqIsGlobalOfRoutines(n[0]) and procSeqGlobalCopySrc(n[1]) == sq:
+      # HRV-07i (9) slice B: a copy of the ids into a module-level seq of
+      # routines (a value; the global's scan admits it or declines its uses
+      # by one name, `procSeqGlobalDecline`)
+      return
     for c in n: scan(c)
   scan(impl[6])
   (rs, ok, declared, nilable, src, passed)
@@ -19364,7 +19507,10 @@ proc procSeqPassBinds(callSite: NimNode): seq[tuple[formal: NimNode;
   for k in 1 ..< callSite.len:
     let sq = procSeqBase(callSite[k])
     if sq.kind != nnkSym: continue
-    let info = procSeqInfo(sq)
+    var info = procSeqInfo(sq)
+    if info.rs.len == 0 and not info.overBudget:
+      # HRV-07i (9) slice B: a module-level `let` of a literal of routines
+      info.rs = procSeqLetGlobalRs(sq)
     if info.rs.len == 0: continue
     let pf = procSeqPassFormal(callSite, k, sq)
     if pf.formal == nil: continue
@@ -19378,6 +19524,78 @@ proc procSeqId(rs: seq[NimNode]; e, sq: NimNode): IRExpr =
   for k, d in rs:
     if d == r: return mkIntLit(int64(k + 1))
   nil
+
+proc procSeqGlobalUnwrittenIn(g, callee, formal: NimNode;
+                              rs: seq[NimNode]): bool =
+  ## RFC-0016 HRV-07i (9) slice B. A by-value pass of the module-level seq of
+  ## routines `g` to `formal` of `callee` shares its payload (a seq formal is
+  ## not a copy natively): the walk's copy is right only while nothing the
+  ## call runs writes `g`. Proved when no body the call may run names `g`:
+  ## the callee and the routines of `g`'s set `rs` (its calls through
+  ## `formal`, by index or as the variable of `for v in formal`), and every
+  ## routine they call by name, transitively, within a budget. Any other
+  ## call through a routine value, a routine value handed to a routine with
+  ## no body, or a routine past the budget is not proved (false). Code the
+  ## walk never sees cannot name `g` unseen: `g` is read-closed or its read
+  ## declines (`feGlobalRouteUnproved`).
+  var seen: seq[NimNode]
+  var stack: seq[NimNode] = @[callee]
+  for r in rs: stack.add r
+  var ok = true
+  var loopVars: seq[NimNode]
+  proc visit(n: NimNode; f: NimNode) =
+    if not ok: return
+    if n.kind == nnkSym:
+      if n == g: ok = false
+      return
+    if n.kind == nnkForStmt and f != nil and n.len == 3 and
+       procSeqLoopIter(n) == f and n[0].kind == nnkSym:
+      loopVars.add n[0]
+    if n.kind in {nnkCall, nnkCommand} and n.len > 0:
+      let c = n[0]
+      if c.kind == nnkSym and symKind(c) in procValueSymKinds:
+        let impl = resolveRoutineImpl(c)
+        if impl == nil or impl.kind notin RoutineNodes or impl.len < 7 or
+           impl[6].kind == nnkEmpty:
+          for k in 1 ..< n.len:
+            if n[k].typeKind in {ntyProc, ntyPointer}: ok = false
+        else:
+          stack.add c
+      elif c.kind == nnkBracketExpr and c.len == 2 and f != nil and
+           procSeqBase(c[0]) == f:
+        discard
+      elif c.kind == nnkSym and c in loopVars:
+        discard
+      else:
+        ok = false
+        return
+    for x in n: visit(x, f)
+  while stack.len > 0 and ok:
+    let r = stack.pop()
+    var dup = false
+    for x in seen:
+      if x == r: dup = true
+    if dup: continue
+    seen.add r
+    if seen.len > maxProcArrayDesugar: return false
+    if hasSymexOpaquePragma(r): return false
+    let impl = resolveRoutineImpl(r)
+    if impl == nil or impl.kind notin RoutineNodes or impl.len < 7: continue
+    visit(impl[6], if r == callee: formal else: nil)
+  ok
+
+proc procSeqLetGlobalIds(n: NimNode; k: int): IRExpr =
+  ## RFC-0016 HRV-07i (9) slice B. Argument `k` of the call `n` when it is a
+  ## module-level `let` of a literal of routines (`procSeqLetGlobalRs`) its
+  ## callee is specialised to (`procSeqPassFormal`): the literal's ids, nil
+  ## for any other argument.
+  let sq = procSeqBase(n[k])
+  if sq.kind != nnkSym: return nil
+  var rs = procSeqLetGlobalRs(sq)   # S8ab/S8x: copy out
+  if rs.len == 0 or procSeqPassFormal(n, k, sq).formal == nil: return nil
+  var lits: seq[IRExpr]
+  for e in procSeqInit(sq.getImpl[2]): lits.add procSeqId(rs, e, sq)
+  mkSeqLit(lits, tInt())
 
 proc procSeqDeclIR(d: NimNode; rs: seq[NimNode]; preamble: var seq[IRStmt];
                    ctx: ParseCtx): IRStmt =
@@ -19448,6 +19666,26 @@ proc procSeqStmtIR(n: NimNode; preamble: var seq[IRStmt];
   if info.overBudget: return mkBlock(@[])
   var rs = info.rs   # S8ab/S8x: copy out, never a VM let alias
   if rs.len == 0: return nil
+  if n.kind in {nnkAsgn, nnkFastAsgn} and n[0].kind == nnkSym and
+     procSeqGlobalCopySrc(n[1]) != nil:
+    # RFC-0016 HRV-07i (9) slice B: `g = x`, a copy of the ids of a local
+    # seq of routines or a seq formal. An id names the same routine in both
+    # when the source's set is a prefix of the global's (the scan notes a
+    # source's routines in its order); any other set declines by name.
+    let src = procSeqGlobalCopySrc(n[1])
+    let si = procSeqInfo(src)
+    var srs = si.rs   # S8ab/S8x: copy out
+    var prefix = srs.len > 0 and srs.len <= rs.len and not si.nilable
+    if prefix:
+      for k in 0 ..< srs.len:
+        if srs[k] != rs[k]: prefix = false
+    if not prefix:
+      return ctx.declineAtSite(seNestedSeqUnsupported,
+        siteMsg(n, "`" & sq.strVal & " = " & src.strVal & "`: the routines " &
+                "of `" & src.strVal & "` do not name the same ids in the " &
+                "module-level seq (seNestedSeqUnsupported)"),
+        "a module-level seq of routines outside the model", halt = true)
+    return mkAssign(sq.strVal, mkVar(src.strVal))
   if n.kind in {nnkAsgn, nnkFastAsgn} and n[0].kind == nnkSym:
     # RFC-0016 HRV-07i (9): `g = @[...]`, the literal's ids
     var lits: seq[IRExpr]

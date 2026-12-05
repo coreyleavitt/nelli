@@ -14433,9 +14433,68 @@ type GlobalAliasScan = object
   ## passed by address, `bad` anything else the formal-is-the-global model
   ## cannot follow (a whole-seq write or `var` use, a call through a proc
   ## value, a method, a lambda).
+  ## RFC-0016 PRC-05c-b: `byAddr` when `g` is passed by its address
+  ## (`cgPassedByAddress`): the formal IS the global's memory, so a whole
+  ## write or a `var` use is one more write (`elemWrite`), never `bad`.
   elemWrite: bool
   bad: bool
+  byAddr: bool
   seen: seq[NimNode]
+
+type CgPassing = enum
+  ## RFC-0016 PRC-05c-b. How the C (and C++) code generator passes a
+  ## by-value formal of a type.
+  cpUnknown  ## decided by something not read here: decline
+  cpCopy     ## the bytes, copied at the call
+  cpAddress  ## the actual's address
+
+proc cgPassedByAddress(ty: NimNode): CgPassing =
+  ## RFC-0016 PRC-05c-b. Replicates `ccgIntroducedPtr` (Nim 2.2.10,
+  ## `compiler/ccgutils.nim` lines 79-109, called for every formal from
+  ## `genProcParams` in `compiler/ccgtypes.nim` lines 565 and 622, the same
+  ## function on the c and cpp backends) for a formal with no pragma of its
+  ## own: `tfByRef` (a `{.byref.}` type) is the address and `tfByCopy`
+  ## (`{.bycopy.}`) the copy, whatever the size (lines 86-87); an object
+  ## larger than `3 * floatSize` (24 bytes on every target: `floatSize` is
+  ## 8) is the address (line 96), a final object with no base at most that is
+  ## a copy (line 98), and any other object (`of`, inheritable) the address
+  ## (line 101). An array is not named there: its C type is an array, which a
+  ## C parameter decays to a pointer, the address on every setting probed. A
+  ## `sink` formal under refc (line 93), a forward-declared object (line 90)
+  ## and any other type pragma (`importc`, `inheritable`, `final`, `pure`)
+  ## are `cpUnknown`, as is a type whose size the VM cannot give, and a type
+  ## holding a seq, a string or a ref: its size, so its passing, is the
+  ## memory manager's (an object of a seq and an int is 24 bytes under orc,
+  ## 16 under refc).
+  if ty == nil or holdsPayload(ty, 0) or typeHoldsRef(ty): return cpUnknown
+  case ty.typeKind
+  of ntyArray:
+    if getSize(ty) < 0: return cpUnknown
+    cpAddress
+  of ntyObject:
+    # A generic instance or an anonymous type is not read here.
+    if ty.kind != nnkSym: return cpUnknown
+    let d = ty.getImpl
+    if d.kind != nnkTypeDef or d.len < 3: return cpUnknown
+    var pragma = ""
+    if d[0].kind == nnkPragmaExpr:
+      if d[0].len < 2 or d[0][1].len != 1: return cpUnknown
+      let p = d[0][1][0]
+      if p.kind notin {nnkIdent, nnkSym}: return cpUnknown
+      pragma = nimIdentNormalize(p.strVal)
+      if pragma notin ["byref", "bycopy"]: return cpUnknown
+    elif d[0].kind != nnkSym: return cpUnknown
+    if d[1].kind != nnkEmpty: return cpUnknown
+    let impl = ty.getTypeImpl
+    if impl.kind != nnkObjectTy or impl.len < 3: return cpUnknown
+    if pragma == "byref": return cpAddress
+    if pragma == "bycopy": return cpCopy
+    let sz = getSize(ty)
+    if sz < 0: return cpUnknown
+    if sz > 3 * 8: return cpAddress
+    if impl[1].kind != nnkEmpty: return cpAddress
+    cpCopy
+  else: cpUnknown  # k2: fail-closed: cpUnknown: globalAliasBinds binds only cpAddress; the call keeps its decline
 
 proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
                      depth: int)
@@ -14472,7 +14531,8 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
       if parent != nil and
          ((parent.kind in {nnkAsgn, nnkFastAsgn} and pk == 0) or
           parent.kind in {nnkHiddenAddr, nnkAddr}):
-        sc.bad = true
+        if sc.byAddr: sc.elemWrite = true
+        else: sc.bad = true
     return
   of nnkBracketExpr:
     if n.len >= 1 and n[0].kind == nnkSym and containsSym(@[g], n[0]):
@@ -14500,11 +14560,15 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
               var x = n[ai]
               while x.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
                     x.len > 0: x = x[^1]
-              if x.kind == nnkSym and containsSym(@[g], x): sc.bad = true
+              if x.kind == nnkSym and containsSym(@[g], x):
+                if sc.byAddr: sc.elemWrite = true
+                else: sc.bad = true
             inc ai
       else:
         for ai in 1 ..< n.len:
-          if n[ai].kind == nnkSym and containsSym(@[g], n[ai]): sc.bad = true
+          if n[ai].kind == nnkSym and containsSym(@[g], n[ai]):
+            if sc.byAddr: sc.elemWrite = true
+            else: sc.bad = true
       if isUserCallee(h): scanGlobalAliasBody(h, g, sc, depth)
   else: discard
   # An element written: the left of an assignment (or the address of one) is
@@ -14593,14 +14657,23 @@ proc globalAliasBinds(impl, callSite: NimNode): seq[tuple[formal, global: NimNod
     for m in 0 ..< d.len - 2:
       inc pos
       if d[m].kind != nnkSym or pos >= callSite.len: continue
-      if d[^2].kind == nnkVarTy or d[m].typeKind != ntySequence: continue
+      if d[^2].kind == nnkVarTy: continue
+      # RFC-0016 PRC-05c-b: an array or object formal the code generator
+      # passes by address (`cgPassedByAddress`) is the global's memory too.
+      let byAddr = d[m].typeKind in {ntyArray, ntyObject}
+      if not byAddr and d[m].typeKind != ntySequence: continue
       var a = callSite[pos]
       while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
             a.len > 0:
         a = a[^1]
       if a.kind != nnkSym or not isModuleGlobal(a) or
-         a.typeKind != ntySequence: continue
-      var sc: GlobalAliasScan
+         symKind(a) != nskVar: continue
+      if byAddr:
+        if d[^2].kind in {nnkCommand, nnkCall} or
+           not sameType(a.getTypeInst, d[m].getTypeInst) or
+           cgPassedByAddress(d[m].getTypeInst) != cpAddress: continue
+      elif a.typeKind != ntySequence: continue
+      var sc = GlobalAliasScan(byAddr: byAddr)
       let me = if impl[0].kind == nnkSym: impl[0] else: nil
       if me != nil: sc.seen.add me
       scanGlobalAlias(impl[6], a, nil, 0, sc, 0)

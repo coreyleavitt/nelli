@@ -27,8 +27,14 @@
 ##
 ## (8) A seq of routines passed to an `openArray` formal (by value, read
 ## only; or `var`, its stores the caller's) or a generic callee (per
-## instantiation) is the caller's id seq. A module-level seq of routines
-## passed on (`r2`) stays declined until HRV-24g's `IRGlobal.readClosed`.
+## instantiation) is the caller's id seq. A local seq of routines copied
+## into a module-level one in a callee (`r2`) is a copy of ids (slice B).
+##
+## (9) A module-level seq of routines: a `let` of a literal read in the entry
+## is exact (`m1`). A `var` global's entry value is free (a walked store
+## survives into the next run, measured); a read-closed one is an id seq
+## (slice A), and passed on to a `seq`, `openArray` or `var seq` formal it
+## specialises the callee over its set (slice B, a `let` one too).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -402,6 +408,134 @@ proc g2d(i: int) =
   fs[1] = f2
   if i >= 0 and i < 2 and firstG(fs, i) == -2 and i != 1: symexTarget("hit")
 
+# 9. a module-level seq of routines (the remainder of item 8)
+let gL9 = @[f0, f1]
+var gW9 = @[f0, f1]
+proc bump9() = gW9[0] = f2
+proc m1(i: int) =
+  ## a module-level `let` of a literal of routines, read in the entry
+  if i >= 0 and i < 2 and gL9[i](3) == 6: symexTarget("hit")
+proc m1d(i: int) =
+  if i >= 0 and i < 2 and gL9[i](3) == 6 and i != 1: symexTarget("hit")
+
+# 9, slice A: a read-closed module-level `var` seq of routines, its entry
+# value the last run's (an element outside the walked set unknown)
+var gA9 = @[f0, f1]
+proc w1(i: int) =
+  ## assigned a literal, then a store, then called through
+  gA9 = @[f0, f0]
+  gA9[0] = f2
+  gA9[1] = f1
+  if i >= 0 and i < 2 and gA9[i](3) == 6: symexTarget("hit")
+proc w1d(i: int) =
+  gA9 = @[f0, f0]
+  gA9[0] = f2
+  gA9[1] = f1
+  if i >= 0 and i < 2 and gA9[i](3) == 6 and i != 1: symexTarget("hit")
+var gB9 = @[f0]
+proc set9() =
+  gB9 = @[f1]
+  gB9.add f2
+proc w2(i: int) =
+  ## stored and appended by a by-name callee the walk enters
+  set9()
+  gB9.add f0
+  if i >= 0 and i < 3 and gB9[i](3) == -2: symexTarget("hit")
+proc w2d(i: int) =
+  set9()
+  gB9.add f0
+  if i >= 0 and i < 3 and gB9[i](3) == -2 and i != 1: symexTarget("hit")
+var gC9 = @[f0, f1]
+proc w3(i: int) =
+  ## read at its entry value: a call through an element the walk never
+  ## stored may reach a routine outside the walked set
+  if i >= 0 and i < gC9.len and gC9[i](3) == 100: symexTarget("hit")
+var gD9 = @[f0, f1]
+proc w4(i: int) =
+  ## outside the model: a copy of the global
+  var cp = gD9
+  if i >= 0 and i < 2 and cp[i](3) == 6: symexTarget("hit")
+var gE9 = @[f0, f1]
+proc peek9(): int {.symexOpaque.} =
+  ## a reader the walk never enters (opaque): `gE9` is not read-closed
+  gE9.len
+proc w5(i: int) =
+  ## admitted by the scan (a literal, `len`, a call through an element), but
+  ## a routine outside the walk reads it
+  gE9 = @[f0, f1]
+  if i >= 0 and i < 2 and peek9() == 2 and gE9[i](3) == 6: symexTarget("hit")
+
+# 9, slice B: the global passed on to a routine the walk reads whole
+proc pickV9(fs: seq[Fn]; i: int): int = fs[i](3)
+var gF9 = @[f0, f1]
+proc q1(i: int) =
+  ## a `var` global passed by value, after a store
+  gF9 = @[f0, f1]
+  gF9[1] = f2
+  if i >= 0 and i < 2 and pickV9(gF9, i) == -2: symexTarget("hit")
+proc q1d(i: int) =
+  gF9 = @[f0, f1]
+  gF9[1] = f2
+  if i >= 0 and i < 2 and pickV9(gF9, i) == -2 and i != 1: symexTarget("hit")
+var gG9 = @[f0, f1]
+proc q2(i: int) =
+  ## a `var` global passed to an `openArray` formal, after an `add`
+  gG9 = @[f0, f1]
+  gG9.add f2
+  if i >= 0 and i < 3 and pickO(gG9, i) == -2: symexTarget("hit")
+proc q2d(i: int) =
+  gG9 = @[f0, f1]
+  gG9.add f2
+  if i >= 0 and i < 3 and pickO(gG9, i) == -2 and i != 2: symexTarget("hit")
+var gH9 = @[f0]
+proc q3(i: int) =
+  ## a `var` global passed to a `var seq` formal: the callee's stores and
+  ## adds are the global's
+  gH9 = @[f0]
+  grow(gH9)
+  if i >= 0 and i < 2 and gH9[i](3) == -2 and gH9.len == 2: symexTarget("hit")
+proc q3d(i: int) =
+  gH9 = @[f0]
+  grow(gH9)
+  if i >= 0 and i < 2 and gH9[i](3) == 4: symexTarget("hit")
+let gK9 = @[f1, f2]
+proc q4(i: int) =
+  ## a `let` global of a literal passed by value
+  if i >= 0 and i < 2 and pickV9(gK9, i) == -2: symexTarget("hit")
+proc q4d(i: int) =
+  if i >= 0 and i < 2 and pickV9(gK9, i) == -2 and i != 1: symexTarget("hit")
+proc q5(i: int) =
+  ## a `let` global of a literal passed to an `openArray` formal
+  if i >= 0 and i < 2 and pickO(gK9, i) == 6: symexTarget("hit")
+proc q5d(i: int) =
+  if i >= 0 and i < 2 and pickO(gK9, i) == 6 and i != 0: symexTarget("hit")
+var gN9 = @[f0, f1]
+proc pokeRead9(fs: seq[Fn]; i: int): int =
+  gN9[0] = f2
+  fs[0](i)
+proc q6(i: int) =
+  ## a `var` global passed by value to a callee that stores into it: the
+  ## formal shares the global's payload, so the walk's copy is not Nim's
+  gN9 = @[f0, f1]
+  if pokeRead9(gN9, i) == 4 and i == 3: symexTarget("hit")
+proc r2d(i: int) =
+  ## `r2`'s twin: the global holds only the local's routines
+  var fs = @[f0, f1]
+  keep(fs)
+  if i >= 0 and i < 2 and gFs[i](3) == -2: symexTarget("hit")
+var gM9 = @[f0, f1]
+proc peek9b(): int {.symexOpaque.} =
+  ## a reader the walk never enters, on a path apart from the target
+  gM9.len
+proc w6(i: int) =
+  ## `w5` with the opaque reader off the target's path: only the read-closed
+  ## guard stands between the target and a trusted sat
+  gM9 = @[f0, f1]
+  if i == 7:
+    discard peek9b()
+    return
+  if i >= 0 and i < 2 and gM9[i](3) == 6: symexTarget("hit")
+
 template sat(f: untyped) =
   block:
     let r = pinFind(f, tLabel("hit"))
@@ -507,10 +641,9 @@ suite "HRV-07i: passed on to a routine":
     sat(p5); unsat(p5d)
   test "a recursive callee: declined by name":
     pinDecline(r1, declKey, ceUnsupportedHof)
-  test "escaping to a global: declined by name":
-    ## a module-level seq of proc values has no model (the formal's pass is
-    ## not admitted: `gFs = fs` names it whole)
-    pinDecline(r2, declKey, seNestedSeqUnsupported)
+  test "escaping to a global, a copy of the caller's ids (was seNestedSeqUnsupported)":
+    ## `gFs = fs`: the formal's set is the caller's, a copy of ids
+    sat(r2); unsat(r2d)
   test "handed to a routine the model does not read: declined by name":
     pinDecline(r3, declKey, ceUnsupportedHof)
 
@@ -535,7 +668,7 @@ suite "HRV-07i: an array of routines holding a local closure, named inside a clo
     let w = proc (i: int): int = vs[i](1)
     check w(0) == 11 and v(1) == -4
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 734
+    check parseInt(symexWalkerVersion) >= 736
   test "a let closure element, named in a lambda (hrv07d d2; was seUnsupportedCompoundSortLeaf)":
     sat(a1); unsat(a1d)
   test "an inline lambda element over a var written later, named in a nested proc":
@@ -573,3 +706,90 @@ suite "HRV-07i: passed on to an openArray formal and a generic callee":
     sat(g1); unsat(g1d)
   test "a generic callee over seq[T]":
     sat(g2); unsat(g2d)
+
+suite "HRV-07i: a module-level seq of routines":
+  test "the measured behaviour the model follows":
+    ## c (orc): a `var` global written by a walked routine is not at its
+    ## initialiser when the entry runs again: the second run reads the
+    ## first run's store (4, then -2), so its entry value is free (S8as),
+    ## never the module-level initialiser
+    let a1 = gW9[0](3)
+    bump9()
+    let a2 = gW9[0](3)
+    check a1 == 4 and a2 == -2
+    gW9 = @[f0, f1]
+    check gL9[1](3) == 6
+  test "a let of a literal, read in the entry":
+    sat(m1); unsat(m1d)
+  test "a var global assigned and stored, then called through":
+    sat(w1); unsat(w1d)
+  test "a var global written by a by-name callee the walk enters":
+    sat(w2); unsat(w2d)
+  test "an element at the entry value declines on its path, by one kind":
+    let r = pinFind(w3, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status notin {sxSat, sxUnsat}
+    check r.errors.len > 0
+    # the read of the entry value carries its taint (feGlobalHavoc); the
+    # one decline is the call's
+    var unknown = false
+    for e in r.errors:
+      check e.kind in {ceClosureUnknownCallee, feGlobalHavoc}
+      if e.kind == ceClosureUnknownCallee: unknown = true
+    check unknown
+  test "a shape outside the model (a copy of the global) declines by one kind":
+    ## was four at once (feGlobalReadUnmodelled, seNestedSeqUnsupported,
+    ## ceUnsupportedHof, ceClosureUnknownCallee)
+    let r = pinFind(w4, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status notin {sxSat, sxUnsat}
+    var kinds: set[SymexErrorKind]
+    for e in r.errors:
+      if taintsRun(e): kinds.incl e.kind
+    check kinds == {seNestedSeqUnsupported}
+    pinDecline(w4, declKey, seNestedSeqUnsupported, needle = "`gD9`")
+  test "a global the scan admits but code outside the walk reads declines":
+    check native(w5(1)) == "hit"
+    pinDecline(w5, declKey, feGlobalRouteUnproved,
+               needle = "not read-closed")
+  test "a global the scan admits, its opaque reader off the target's path":
+    ## mutation (guard off): trusted sat
+    check native(w6(1)) == "hit"
+    pinDecline(w6, declKey, feGlobalRouteUnproved,
+               needle = "not read-closed")
+
+suite "HRV-07i: a module-level seq of routines passed on":
+  test "the measured behaviour the model follows":
+    ## c (orc): the callee reads the global's routines through a by-value
+    ## `seq`, an `openArray`, and a `var seq` formal whose stores and adds
+    ## are the global's; a `let` global's literal is the callee's
+    gF9 = @[f0, f1]
+    gF9[1] = f2
+    check pickV9(gF9, 1) == -2 and pickV9(gF9, 0) == 4
+    gG9 = @[f0, f1]
+    gG9.add f2
+    check pickO(gG9, 2) == -2 and pickO(gG9, 1) == 6
+    gH9 = @[f0]
+    grow(gH9)
+    check gH9.len == 2 and gH9[0](3) == -2 and gH9[1](3) == 6
+    check pickV9(gK9, 1) == -2 and pickO(gK9, 0) == 6
+    var fs = @[f0, f1]
+    keep(fs)
+    check gFs.len == 2 and gFs[0](3) == 4 and gFs[1](3) == 6
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 736
+  test "a var global by value (was seNestedSeqUnsupported)":
+    sat(q1); unsat(q1d)
+  test "a var global to an openArray formal":
+    sat(q2); unsat(q2d)
+  test "a var global to a var seq formal":
+    sat(q3); unsat(q3d)
+  test "a let global by value":
+    sat(q4); unsat(q4d)
+  test "a let global to an openArray formal":
+    sat(q5); unsat(q5d)
+  test "a var global by value to a callee that stores into it: declined":
+    ## native: the formal reads the callee's store (`f2`), not a copy
+    gN9 = @[f0, f1]
+    check pokeRead9(gN9, 3) == -2
+    pinDecline(q6, declKey, feUnsupportedOp, needle = "`gN9`")

@@ -1918,7 +1918,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-07i (732->733, renumbered from 763 at landing): a module-level routine taken as a value carries its code offset in the running binary in its frame key (`nativeRoutineKey`); `==` of two such routines is exact unequal where the offsets differ, with stack traces off too. Verdicts change; key bytes change for every module-level routine value.
     ## RFC-0016 HRV-07i (733->734, renumbered from 764 at landing): an array of routines holding a local closure, named inside a nested closure, is dispatched there; a seq of routines passed to an `openArray` formal or a generic callee is the caller's id seq. Verdicts change; no key bytes change for a shape walked before.
     ## RFC-0016 W-41n (734->735, renumbered from 758 at landing): the length of a registered rendering is read before the substring arm in `strLenOpt`, so a radix rendering (`bitRadixDigits`, a `str.substr` of its digit concatenation) has its digit-count length (`renderLen`) and `fmt"{x:x}".len == 17` is decided at bit-vector level; it was a `str.len` searched by the sequence solver, `beSolverUndef` under `seqQueryRLimit` since W-41h (201e6243). Verdicts change; no key bytes change.
-    check symexWalkerVersion == "735"
+    ## RFC-0016 HRV-07i (735->736, renumbered from 766 at landing): a read-closed module-level `var` seq of routines is an id seq over its walked writes' routines (item 9, slice A), and one it refuses declines at its first use by one name (`seNestedSeqUnsupported`); passed on to a routine the walk reads whole, a `let` one too, or assigned a local's ids, it specialises the callee over its set (item 9, slice B); key bytes change for programs with such a global (`!ids`) or call (`#procseq:`).
+    check symexWalkerVersion == "736"
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -5660,6 +5660,16 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
                    elif e.vname in glVarGlobal:
                      globalHiddenRoute(glVarGlobal[e.vname])
                    else: ""
+      if isGlobalEnvName(e.vname) and programGlobal(e.vname).isSome:
+        # RFC-0016 HRV-07i (9): a module-level seq of routines is a seq of
+        # ids only where every code that may read it is walked.
+        let pg = programGlobal(e.vname).get
+        if pg.routineIds and not pg.readClosed:
+          queueDegrade(feGlobalRouteUnproved,
+            "variable '" & displayName(e.vname) & "', a module-level seq of " &
+            "routines, may be read by code the walk does not see (it is not " &
+            "read-closed), so its routine ids are not modelled " &
+            "(feGlobalRouteUnproved)")
       if hidden.len > 0:
         queueDegrade(feGlobalRouteUnproved,
           "variable '" & displayName(e.vname) & "' is read, and a store the " &

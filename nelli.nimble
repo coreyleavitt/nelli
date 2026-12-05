@@ -2218,6 +2218,9 @@ task test, "Run the test suite":
             "tsymex_0016_prc52f_procarg",
             # RFC-0016 PRC-05: S8cn's declines, triaged; a read-only reach by name.
             "tsymex_0016_prc05_s8cn",
+            # RFC-0016 PRC-05b: a `let` over memory written while read, per memory manager.
+            "tsymex_0016_prc05b_orc",
+            "tsymex_0016_prc05b_arc",
             "tsymex_0016_prc05k_clearpop",
             "tsymex_0016_prc05a_lent",
             "tsymex_0016_prc05q_lent",

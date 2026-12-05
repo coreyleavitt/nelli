@@ -118,24 +118,27 @@ proc lObject(n: int) =
 
 suite "S8cn: `let` over a container with a write in its life":
   test "declines":
-    declined(lGlobalCallee, "lg_a", {feUnsupportedOp}); declined(lGlobalCallee, "lg_b", {feUnsupportedOp})
-    declined(lGlobalName, "ln_a", {feUnsupportedOp}); declined(lGlobalName, "ln_b", {feUnsupportedOp})
-    declined(lLocal, "ll_a", {feUnsupportedOp}); declined(lLocal, "ll_b", {feUnsupportedOp})
-    declined(lVarCallee, "lv_a", {feUnsupportedOp}); declined(lVarCallee, "lv_b", {feUnsupportedOp})
     declined(lPtr, "lp_a", {feUnsupportedOp}); declined(lPtr, "lp_b", {feUnsupportedOp})
-    # `{"a": n}.toTable` used to decline as well, with feUnsupportedStmtKind
-    # on its `for key, val in items(pairs)` (two loop variables over a tuple
-    # element). INT-75 reads that destructuring as the flat form, so the walk
-    # now runs through `toTable` and the one decline left is the accurate one:
-    # whether `let c = gt` shares the Table or copies it depends on the memory
-    # manager (`tsymex_rfc0005_s8cn_lentnative`), and `wt` writes it by name.
-    # The excluded kind keeps the ratchet: the loop decline may not return.
-    pinDecline(lTable, cellKey(faCallShape, "letShared/globalTableWrittenByCallee"),
-      feUnsupportedOp, tLabel("lt_a"), needle = "written by `wt`, which reaches it by name",
-      excluding = {feUnsupportedStmtKind})
-    pinDecline(lTable, cellKey(faCallShape, "letShared/globalTableWrittenByCallee"),
-      feUnsupportedOp, tLabel("lt_b"), needle = "written by `wt`, which reaches it by name",
-      excluding = {feUnsupportedStmtKind})
-    declined(lField, "lf_a", {feUnsupportedOp}); declined(lField, "lf_b", {feUnsupportedOp})
-    declined(lString, "ls_a", {feUnsupportedOp}); declined(lString, "ls_b", {feUnsupportedOp})
-    declined(lObject, "lo_a", {feUnsupportedOp}); declined(lObject, "lo_b", {feUnsupportedOp})
+  test "PRC-05b: a copy at the `let` under orc and arc":
+    # RFC-0016 PRC-05b (walker 768): cursor inference never borrows from a
+    # global, nor from a routine's `var` written while the `let` lives, so the
+    # `let` is a copy and the write is not read through it (`_a`: unsat; `_b`,
+    # the value at the `let`: sat). Each declined before. `lPtr` keeps its
+    # decline: a pointer reaches the source.
+    check parseInt(symexWalkerVersion) >= 768
+    for (lbl, st) in [("lg_a", sxUnsat), ("lg_b", sxSat)]:
+      check symexFind(lGlobalCallee, tLabel(lbl)).status == st
+    for (lbl, st) in [("ln_a", sxUnsat), ("ln_b", sxSat)]:
+      check symexFind(lGlobalName, tLabel(lbl)).status == st
+    for (lbl, st) in [("ll_a", sxUnsat), ("ll_b", sxSat)]:
+      check symexFind(lLocal, tLabel(lbl)).status == st
+    for (lbl, st) in [("lv_a", sxUnsat), ("lv_b", sxSat)]:
+      check symexFind(lVarCallee, tLabel(lbl)).status == st
+    for (lbl, st) in [("lt_a", sxUnsat), ("lt_b", sxSat)]:
+      check symexFind(lTable, tLabel(lbl)).status == st
+    for (lbl, st) in [("lf_a", sxUnsat), ("lf_b", sxSat)]:
+      check symexFind(lField, tLabel(lbl)).status == st
+    for (lbl, st) in [("ls_a", sxUnsat), ("ls_b", sxSat)]:
+      check symexFind(lString, tLabel(lbl)).status == st
+    for (lbl, st) in [("lo_a", sxUnsat), ("lo_b", sxSat)]:
+      check symexFind(lObject, tLabel(lbl)).status == st

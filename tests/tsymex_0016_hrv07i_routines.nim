@@ -578,8 +578,13 @@ suite "HRV-07i: a let copy of a var seq of routines":
     sat(l4); unsat(l4d)
   test "the source stored while the copy is read: declined by name":
     pinDecline(k1, declKey, feUnsupportedOp, needle = "shares the memory")
-  test "the source grown while the copy is read: declined by name":
-    pinDecline(k2, declKey, feUnsupportedOp, needle = "shares the memory")
+  test "the source grown while the copy is read: a copy (PRC-05b)":
+    # RFC-0016 PRC-05b (walker 768): under orc and arc the copy of a local
+    # `var` its own name writes is a copy at the `let`; declined before. The
+    # stored source above stays declined: the call through the copy is a
+    # proc value, which may reach the source.
+    check parseInt(symexWalkerVersion) >= 768
+    sat(k2)
 
 suite "HRV-07i: == written as a call":
   test "an element compared with a routine":

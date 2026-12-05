@@ -69,17 +69,18 @@ suite "RFC-0016 K3a: let-cursor x type":
   test "version floor: K3a bumped the walker to 291":
     check parseInt(symexWalkerVersion) >= 291
 
-  test "a variant holding a seq arm declines like its plain-object twin":
-    pinDecline(vcPlainSeq, cellKey(axTypeOp, "letCursor/tuple"),
-               feUnsupportedOp, target = tLabel("shared"))
-    pinDecline(vcVariantSeq, cellKey(axTypeOp, "letCursor/variant"),
-               feUnsupportedOp, target = tLabel("shared"))
+  # RFC-0016 PRC-05b (walker 768): under orc and arc a `let` over a global
+  # is never a cursor (cursor inference does not borrow from a global), so it
+  # is a copy at the `let` and the write is not read through it: unsat, the
+  # variant like its plain-object twin. Before, each declined.
+  test "a variant holding a seq arm is a copy like its plain-object twin":
+    check parseInt(symexWalkerVersion) >= 768
+    check symexFind(vcPlainSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
+    check symexFind(vcVariantSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
 
-  test "a seq and a string decline":
-    pinDecline(vcSeq, cellKey(axTypeOp, "letCursor/seq"),
-               feUnsupportedOp, target = tLabel("shared"))
-    pinDecline(vcString, cellKey(axTypeOp, "letCursor/string"),
-               feUnsupportedOp, target = tLabel("shared"))
+  test "a seq and a string are a copy":
+    check symexFind(vcSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
+    check symexFind(vcString, tLabel("shared"), pinSettingsConst).status == sxUnsat
 
   test "a variant of scalars is a value: still decided":
     let r = symexFind(vcVariantScalar, tLabel("copied"), pinSettingsConst)

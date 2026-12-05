@@ -468,15 +468,13 @@ suite "RFC-0016 PRC-34 / PRC-23: a seq of seqs":
     decides(nestNewSeq, sxSat)
   test "newSeq of seqs holds empty inner seqs":
     decides(nestNewSeqDead, sxUnsat)
-  test "a `let` of a seq of seqs written later declines (PRC-05)":
-    # `let t = s` shares the memory under `--mm:refc`, and under orc and arc
-    # when cursor inference proves it; a copy otherwise (this build: a copy,
-    # the native run). The decline is `letCursorDecline`'s, general to any
-    # seq (`flatLet`), and PRC-05 owns it.
-    for f in [symexFind(nestLet, tLabel("hit")), symexFind(flatLet, tLabel("hit"))]:
-      checkpoint show(f.errors)
-      check f.status == sxUnknown
-      check f.errors.named(feUnsupportedOp)
+  test "a `let` of a seq of seqs written later is a copy (PRC-05b)":
+    # RFC-0016 PRC-05b (walker 768): under orc and arc a routine's `var`
+    # written while `t` lives is never borrowed by cursor inference, so `t`
+    # is a copy at the `let` (the native run): reached. Declined before.
+    check parseInt(symexWalkerVersion) >= 768
+    decides(nestLet, sxSat)
+    decides(flatLet, sxSat)
   test "a seq of seqs field of a parameter: reached":
     decides(ssField, sxSat)
   test "a seq of seqs field of a parameter: no negative inner length":

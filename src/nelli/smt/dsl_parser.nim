@@ -4315,6 +4315,14 @@ proc procTypeOf(n: NimNode): NimNode =
     if im.kind == nnkProcTy: return im
   nil
 
+proc procTypeHasVarFormal(pt: NimNode): bool =
+  ## RFC-0016 PRC-05f. The proc type `pt` (`procTypeOf`) has a `var` formal.
+  for j in 1 ..< pt[0].len:
+    let d = pt[0][j]
+    if d.kind == nnkIdentDefs and d.len >= 3 and d[^2].kind == nnkVarTy:
+      return true
+  false
+
 type LateAddr = object
   ## RFC-0005 S8bk. Where a by-address argument's lvalue was lowered
   ## (`userCallStmt`): its address and value reads are
@@ -6311,6 +6319,9 @@ type OpaqueEffects = object
     ## RFC-0005 S8cq: only what the call may write is asked
     ## (`byValueWritten`), so a loop, a recursion and a `noreturn` are no bar,
     ## while a call through a local proc value or an `emit` is.
+  procBinds: seq[tuple[formal, routine: NimNode]]
+    ## RFC-0016 PRC-05f: the callee's proc-typed formals its call site binds
+    ## to a routine (`procViewBinds`): a call through one is that routine's.
 
 proc isBodilessForeign(calleeSym: NimNode): bool  ## RFC-0005 S8as fwd decl
 proc objectInherits(t: NimNode): bool  ## RFC-0005 S8ax fwd decl
@@ -6528,6 +6539,14 @@ proc scanCall(n: NimNode; acc: var OpaqueEffects;
   ## address taken counts as a write (a magic's `var` formal, `inc gi`, has
   ## no `nnkHiddenAddr`, hence the formal's type), as does any argument when
   ## the formals cannot be listed.
+  if n.len > 0 and n[0].kind == nnkSym:
+    for b in acc.procBinds:
+      if n[0] == b.formal:
+        let d = copyNimNode(n)
+        d.add b.routine
+        for i in 1 ..< n.len: d.add n[i]
+        scanCall(d, acc, seen, stack)
+        return
   if acc.writesOnly and n.len > 0 and
      (n[0].kind != nnkSym or symKind(n[0]) in procValueHeadKinds):
     acc.notInert("`" & n.repr & "` calls through a proc value")
@@ -10224,6 +10243,44 @@ proc formalInBody(impl, f: NimNode): NimNode =
   scan(impl[6])
   if ambiguous: return nil
   if found.isNil: f else: found
+
+
+proc procViewRoutine(formal, a0: NimNode): NimNode =
+  ## RFC-0016 PRC-05f. The top-level routine `a0` passed for the proc-typed
+  ## formal `formal` whose type has a `var` formal and does not return `var`
+  ## (a `var` return is PRC-52e's), nil for anything else (a lambda, a proc
+  ## value, a nested routine). A call through the formal is then the direct
+  ## call to that routine, which carries `cViewAliases`.
+  if formal.kind != nnkSym: return nil
+  let pt = procTypeOf(formal)
+  if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+     pt[0].len == 0 or pt[0][0].kind == nnkVarTy or
+     not procTypeHasVarFormal(pt): return nil
+  var a = a0
+  while a.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and a.len > 0:
+    a = a[^1]
+  if a.kind == nnkSym and resolveRoutineImpl(a) != nil and
+     namesRoutineDef(a) and not isNestedRoutine(a): a else: nil
+
+proc procViewBinds(impl, callSite: NimNode):
+    seq[tuple[formal, routine: NimNode]] =
+  ## RFC-0016 PRC-05f. The body symbols of `impl`'s formals the call
+  ## `callSite` binds to a routine (`procViewRoutine`): the callee is
+  ## specialised to them (`procActualBinds`), so a summary of its body reads
+  ## a call through such a formal as the call to that routine.
+  if callSite.kind notin {nnkCall, nnkCommand} or impl == nil or
+     impl.len < 7 or impl[3].kind != nnkFormalParams: return
+  var pos = 0
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return
+    for m in 0 ..< d.len - 2:
+      inc pos
+      if pos >= callSite.len: return
+      let r = procViewRoutine(d[m], callSite[pos])
+      if r != nil:
+        let fb = formalInBody(impl, d[m])
+        if fb != nil: result.add (formal: fb, routine: r)
 
 proc objectInherits(t: NimNode): bool =
   ## RFC-0005 S8ac. True when object type `t` takes part in inheritance (it
@@ -14781,7 +14838,10 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
   # RFC-0016 INT-89: the address of a view call nothing reads through
   # (`addrOnly`, `#viewaddr`) holds no memory past the call.
   if not addrOnly and typeIsLent(impl[3][0]): return "a `lent` result"
-  var acc = OpaqueEffects(inert: true, writesOnly: true)
+  # RFC-0016 PRC-05f: a proc-typed formal the call binds to a routine
+  # (`procViewBinds`) is that routine in the callee it is specialised to.
+  var acc = OpaqueEffects(inert: true, writesOnly: true,
+                          procBinds: procViewBinds(impl, n))
   var seen, stack: seq[NimNode]
   scanOpaqueEffects(calleeSym, acc, seen, stack)
   for j in 1 ..< n.len:
@@ -14851,7 +14911,8 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
         if not (rt.kind == nnkSym and namesRoutineDef(rt) and
                 not isNestedRoutine(rt)):
           return "a routine passed in the same call"
-    acc = OpaqueEffects(inert: true, writesOnly: true)
+    acc = OpaqueEffects(inert: true, writesOnly: true,
+                        procBinds: acc.procBinds)
   elif acc.havoc.len > 0:
     return "memory the callee may write: a global or a capture"
   opaqueArgEffects(n, calleeSym, acc)
@@ -14926,6 +14987,79 @@ proc isVarProcValueCall(c: NimNode): bool =
   pt != nil and pt.len > 0 and pt[0].kind == nnkFormalParams and
     pt[0].len > 0 and pt[0][0].kind == nnkVarTy
 
+proc returnedRoutines(callee: NimNode; into: var seq[NimNode]): bool =
+  ## RFC-0016 PRC-05f. The top-level routines the call of `callee` may
+  ## return, read off its body: `callee` is a non-generic top-level user
+  ## routine and every value it gives `result` (`result = e`, `return e`, or
+  ## the expression the body is) is a top-level routine, through `if` and
+  ## `case` arms, parentheses and conversions. False when any is something
+  ## else (a lambda, a parameter, a local, a call) or `result` is read or
+  ## passed: the set is then not known. A path that assigns nothing returns
+  ## nil, outside the set (the split's else declines it).
+  if callee.kind != nnkSym or not isUserCallee(callee) or
+     not namesRoutineDef(callee) or isNestedRoutine(callee): return false
+  let impl = resolveRoutineImpl(callee)
+  if impl == nil or impl.len < 7 or impl[2].kind != nnkEmpty or
+     impl[3].kind != nnkFormalParams or impl[3].len == 0 or
+     impl[3][0].kind in {nnkEmpty, nnkVarTy}: return false
+  var assigned = false
+  var found: seq[NimNode]
+  proc isResult(n: NimNode): bool =
+    n.kind == nnkSym and symKind(n) == nskResult
+  proc walk(n: NimNode): bool
+  proc leaf(e0: NimNode): bool =
+    var e = e0
+    while e.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv, nnkPar} and
+          e.len > 0:
+      e = e[^1]
+    case e.kind
+    of nnkSym:
+      if resolveRoutineImpl(e) != nil and namesRoutineDef(e) and
+         not isNestedRoutine(e):
+        if not containsSym(found, e): found.add e
+        return true
+      return false
+    of nnkStmtListExpr, nnkStmtList:
+      if e.len == 0: return false
+      for i in 0 ..< e.len - 1:
+        if not walk(e[i]): return false
+      return leaf(e[^1])
+    of nnkIfExpr, nnkIfStmt:
+      for br in e:
+        if br.kind == nnkElifBranch or br.kind == nnkElifExpr:
+          if not walk(br[0]) or not leaf(br[^1]): return false
+        elif br.kind in {nnkElse, nnkElseExpr}:
+          if not leaf(br[^1]): return false
+        else: return false
+      return true
+    of nnkCaseStmt:
+      if not walk(e[0]): return false
+      for i in 1 ..< e.len:
+        if e[i].kind notin {nnkOfBranch, nnkElse, nnkElifBranch} or
+           not leaf(e[i][^1]): return false
+      return true
+    else: return false  # k2: fail-closed: false: a returned value that names no routine by itself
+  proc walk(n: NimNode): bool =
+    if n.kind == nnkSym: return not isResult(n)
+    if n.kind in RoutineNodes: return true   # its own `result`
+    if n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2 and isResult(n[0]):
+      assigned = true
+      return leaf(n[1])
+    if n.kind == nnkReturnStmt:
+      if n.len == 0 or n[0].kind == nnkEmpty or isResult(n[0]): return true
+      if n[0].kind in {nnkAsgn, nnkFastAsgn}: return walk(n[0])
+      assigned = true
+      return leaf(n[0])
+    for c in n:
+      if not walk(c): return false
+    true
+  if not walk(impl[6]): return false
+  # an expression body: the value it ends with
+  if not assigned and not leaf(impl[6]): return false
+  for r in found:
+    if not containsSym(into, r): into.add r
+  true
+
 type ProcValueTargets = object
   ## RFC-0016 PRC-52c. What a local proc value may hold, read off the
   ## routine that declares it: `routines` (top-level routines, by symbol),
@@ -14947,6 +15081,8 @@ proc procValueTargets(f: NimNode; byValArg = false): ProcValueTargets =
   ## are still the whole target set.
   ## RFC-0016 PRC-52c. The routines the local `var` or `let` proc value `f`
   ## may hold when called, the finite set its declaring routine assigns it.
+  ## RFC-0016 PRC-05f: a value assigned from a call is the routines that
+  ## call returns, when its body names them all (`returnedRoutines`).
   result.ok = false
   if f.kind == nnkSym and symKind(f) == nskParam:
     result.why = "a proc value that is a parameter: the routine it holds is " &
@@ -14981,6 +15117,15 @@ proc procValueTargets(f: NimNode; byValArg = false): ProcValueTargets =
       if resolveRoutineImpl(x) != nil and namesRoutineDef(x) and
          not isNestedRoutine(x):
         if not containsSym(res.routines, x): res.routines.add x
+      else: ok = false
+    elif x.kind in {nnkCall, nnkCommand} and x.len > 0:
+      # RFC-0016 PRC-05f: a call whose every return is a named routine
+      # (`returnedRoutines`); a path returning nothing is nil.
+      var rs: seq[NimNode]
+      if returnedRoutines(x[0], rs):
+        for r in rs:
+          if not containsSym(res.routines, r): res.routines.add r
+        res.isNil = true
       else: ok = false
     else: ok = false
   proc scan(n: NimNode) =
@@ -38507,6 +38652,75 @@ proc splitProcActualStmt(n: NimNode, ctx: ParseCtx): IRStmt =
     "a var-returning proc actual outside the routines it is assigned")
   mkIf(branches, miss)
 
+proc procViewCallOf(n: NimNode): NimNode =
+  ## RFC-0016 PRC-05f. The call through a LOCAL proc value with a `var`
+  ## formal that the simple statement `n` makes whole (`let r = f(v, t, k)`,
+  ## `r = f(...)`, `f(...)`, `discard f(...)`, or the leftmost operand of an
+  ## `if`'s first condition), nil when none. A proc value returning `var T`
+  ## is `splitVarProcStmt`'s.
+  var c: NimNode = nil
+  if n.kind in {nnkLetSection, nnkVarSection} and n.len == 1 and
+     n[0].kind == nnkIdentDefs and n[0].len == 3: c = n[0][2]
+  elif n.kind == nnkAsgn and n.len == 2: c = n[1]
+  elif n.kind == nnkDiscardStmt and n.len == 1: c = n[0]
+  elif n.kind in {nnkCall, nnkCommand}: c = n
+  elif n.kind == nnkIfStmt and n.len > 0 and n[0].kind == nnkElifBranch and
+       n[0].len == 2:
+    # RFC-0016 PRC-05f: the call an `if` evaluates first, its condition's
+    # leftmost operand (`if f(v, t, k) == x + 2:`): the proc value is the
+    # one the statement starts with.
+    c = n[0][0]
+    while true:
+      if c.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+         c.len > 0: c = c[^1]
+      elif c.kind == nnkInfix and c.len == 3: c = c[1]
+      elif c.kind == nnkPrefix and c.len == 2: c = c[1]
+      else: break
+  if c == nil: return nil
+  while c.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and c.len > 0:
+    c = c[^1]
+  if c.kind notin {nnkCall, nnkCommand} or c.len == 0 or
+     c[0].kind != nnkSym or symKind(c[0]) notin {nskVar, nskLet} or
+     isModuleGlobal(c[0]): return nil
+  let pt = procTypeOf(c[0])
+  if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+     pt[0].len == 0 or pt[0][0].kind == nnkVarTy: return nil
+  if procTypeHasVarFormal(pt): c else: nil
+
+proc splitProcViewStmt(n: NimNode, ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-05f. The simple statement `n` calls through a local proc
+  ## value with a `var` formal (`var f = rab; if c: f = rcd; let r = f(v, t,
+  ## k)`). A call through a proc value carries no `cViewAliases`, so an
+  ## `mpairs` view and its Table handed to it were two copies (a decline,
+  ## `closureTakesView`). The statement is split by the routine the proc
+  ## value holds, as `splitVarProcStmt` does: for each routine it is assigned
+  ## (`procValueTargets`), `if f == r:` the statement with the direct call to
+  ## `r`, which the walk already decides. A binding made in an arm stays on
+  ## that arm's path. The else (a nil, or a value outside the set) declines
+  ## by name. nil when the set is not bounded or holds a lambda: the call
+  ## then keeps its decline.
+  let call = procViewCallOf(n)
+  if call == nil: return nil
+  let tg = procValueTargets(call[0])
+  if not tg.ok or tg.routines.len == 0 or tg.lambdas.len > 0: return nil
+  var branches: seq[IRBranch]
+  for r in tg.routines:
+    var preamble: seq[IRStmt]
+    let cond = asSiteDispatch(mkBinop(bEq, parseExpr(call[0], preamble, ctx),
+                                      parseExpr(r, preamble, ctx)))
+    let direct = copyNimNode(call)
+    direct.add r
+    for i in 1 ..< call.len: direct.add call[i]
+    let body = parseStmt(substCallNode(n, call, direct), ctx)
+    branches.add IRBranch(cond: cond,
+      body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))
+  let miss = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "the call through `" & call[0].repr & "` holds none of the " &
+            "routines it is assigned (a nil proc value, which natively ends " &
+            "the process) (feUnsupportedOp)"),
+    "a proc value outside the routines it is assigned")
+  mkIf(branches, miss)
+
 proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt
 
 proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
@@ -38526,6 +38740,9 @@ proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt =
     if sp != nil: return sp
   block:   ## RFC-0016 PRC-52c: a var-returning call through a multi-target proc value
     let sp = splitVarProcStmt(n, ctx)
+    if sp != nil: return sp
+  block:   ## RFC-0016 PRC-05f: a call through a multi-target proc value with a var formal
+    let sp = splitProcViewStmt(n, ctx)
     if sp != nil: return sp
   block:   ## RFC-0016 INT-87: a write through a `cstring` declines by name
     let w = cstringWriteDecline(n, ctx)
@@ -39165,12 +39382,22 @@ proc procActualBinds(impl, callSite: NimNode;
            onlyCalledAsHead(impl[6], formalInBody(impl, d[m])):
           result.add ProcActualBind(formal: d[m], lambda: a, captures: caps)
         continue
+      let pt = procTypeOf(d[m])
+      if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+         pt[0].len == 0: continue
+      if pt[0][0].kind != nnkVarTy:
+        # RFC-0016 PRC-05f: a proc type with a `var` formal (not returning
+        # `var`) bound to a top-level routine: a call through the formal is
+        # the direct call, which carries `cViewAliases` (an `mpairs` view
+        # and its Table handed to it are one location). Exact on both
+        # backends (INT-95 is the `var` return alone). A lambda actual is
+        # not bound: it keeps the `closureTakesView` decline.
+        let r = procViewRoutine(d[m], a)
+        if r != nil: result.add ProcActualBind(formal: d[m], routine: r)
+        continue
       # RFC-0016 INT-95: on the C++ backend a parameter of a written proc type
       # returning `var` is not a call that runs as written; it stays declined.
       when defined(cpp): continue
-      let pt = procTypeOf(d[m])
-      if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
-         pt[0].len == 0 or pt[0][0].kind != nnkVarTy: continue
       if a.kind == nnkSym and resolveRoutineImpl(a) != nil and
          namesRoutineDef(a) and not isNestedRoutine(a):
         result.add ProcActualBind(formal: d[m], routine: a)

@@ -301,8 +301,8 @@ suite "PRC-05: S8cn's declines":
   test "PRC-05e: a let over a formal with a ptr write":
     pinDecline(letFormalCall, declKey, feUnsupportedOp)
 
-  test "PRC-05f: a var proc value with a view and its Table":
-    pinDecline(viaVarProc, declKey, feUnsupportedOp)
+  test "PRC-05f: a var proc value with a view and its Table (exact since PRC-05f)":
+    check pinFind(viaVarProc, tLabel("hit")).status == sxSat
 
   test "PRC-05g: by a global's name":
     # Exact since walker 578 (PRC-05g): the element is a `slot` entry rooted

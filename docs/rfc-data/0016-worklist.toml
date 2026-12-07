@@ -609,12 +609,13 @@ pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05a_lent"]
 id = "PRC-05b"
 table = "5.2b"
 title = "A `let c = s` cursor over a seq, string, Table, set or holder, `s` written while `c` is read: model per build or stay declined"
-state = "open"
-note = "`feUnsupportedOp` \"memory\" (`letCursorDecline`), at head, pinned `letCursor`. The verdict varies across the nine build settings (`tsymex_rfc0005_s8cn_lentnative`: default, orc, arc, refc, each of default, orc and refc with `-d:release`, orc and refc with `-d:danger`): refc shares always; orc and arc share over a by-value formal and copy a global, or a local written in the routine. It stays DECLINED by name: no verdict holds on all settings, and the walker does not read the memory manager's cursor inference. Recommended design: read the build's memory manager from `buildSemantics`, model refc as a shared location and orc/arc by the cursor rule (`c` is a cursor when `s` is never mutated in the routine and `c` is not), and keep the decline for any other setting."
+state = "closed"
+note = "closed at walker 738 (renumbered from 768; base 55e319fd). Model (`letCopiesUnderArc` in `dsl_parser.nim`, read from `buildSemantics.mm`, already a field of the cache key's build segment): under orc and arc Nim 2.2.10's cursor inference (`compiler/varpartitions.nim`) never borrows from a global (`deps` l. 667-671, `preventCursor`), nor from a routine's `var` that a reassignment or a mutation in `c`'s live range reaches (l. 682, `dangerousMutation` l. 951-958), so `c` is a copy at the `let` and the walk's value read is Nim's: a global source (any write, a callee's included) and a routine `var` written only by its own name or as a `var` actual decide. Native probe (c; orc and arc at default, `-d:release`, `-d:danger`): every such shape reads the value at the `let`; refc shares (and `add` leaves the copy on freed storage). Stays DECLINED by design: refc (refused at import, D-0016-7), atomicArc and every other memory manager (unmeasured), a by-value formal source (a cursor sharing the caller's memory: 99 natively, PRC-05e), a `let` or `result` source, a path through a dereference, and a routine `var` a callee reaches by name (a closure) or a pointer may reach (`lPtr`). PRC-05e can reuse `letCopiesUnderArc`'s build switch and its formal arm: the formal is the one source the rule leaves a cursor, so its model is the shared location PRC-05e needs."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "red (walker 736): every case `feUnsupportedOp` \"memory\"; green (768), each a sat twin (the value at the `let`) and a refuting twin (the written 99) `pinFind`ed, in `tests/tsymex_0016_prc05b_orc.nim` and `tests/tsymex_0016_prc05b_arc.nim` (cases shared in `s0016_prc05b_cases.nim`): six global shapes (callee, by name, field, holder, string, Table), eight local (by name, `var` actual, whole assign, `add`, element path, holder, Table, string); the formal stays `pinDecline`d. Repinned: `letCursor` (`tsymex_0016_prc05_s8cn`, unsat), `tsymex_0016_k3a_letcursor`, `tsymex_0016_s8cpr_shapes` (`nestLet`, `flatLet`), `tsymex_0016_hrv07i_routines` (`k2`), `tsymex_rfc0005_s8cn_lent_e`."
+moves = "a `let` over memory written while it is read, from a global or a routine `var` written by its own name, under orc and arc: declined before, decided"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05b_orc", "tsymex_0016_prc05b_arc"]
 
 [[row]]
 id = "PRC-05c"

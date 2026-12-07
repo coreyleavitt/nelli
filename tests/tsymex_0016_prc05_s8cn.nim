@@ -285,7 +285,12 @@ suite "PRC-05: S8cn's declines":
     check pinFind(lentTabValues, tLabel("hit")).status == sxSat
 
   test "PRC-05b: a let cursor":
-    pinDecline(letCursor, declKey, feUnsupportedOp, needle = "memory")
+    # Moved at walker 768 (PRC-05b): under orc and arc a routine's `var`
+    # written while `c` lives is never borrowed, so `c` is a copy at the
+    # `let` and the write is not read through it: unsat
+    # (`tsymex_0016_prc05b_orc`, `tsymex_0016_prc05b_arc` have the rest).
+    check parseInt(symexWalkerVersion) >= 738
+    check pinFind(letCursor, tLabel("hit")).status == sxUnsat
 
   test "PRC-05d: non-scalar pairs and array items":
     # Moved at walker 608 (PRC-05d): the loop variable is a copy, so the

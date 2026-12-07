@@ -53,6 +53,27 @@ proc vcSeq(x: int) =
   gSq[0] = 9
   if c[0] == 9: symexTarget("shared")
 
+# The same three with the copy's own value ruled out: `x == 9` makes the
+# copy read 9 without any write reaching it (native orc and arc reach
+# "shared" at x == 9 and nowhere else in -1000..1000 or at the int bounds).
+proc vgVariantSeq(x: int) =
+  gV = V(k: true, s: @[x, 1])
+  let c = gV
+  gV.s[0] = 9
+  if x != 9 and c.s[0] == 9: symexTarget("shared")
+
+proc vgPlainSeq(x: int) =
+  gP = Plain(s: @[x, 1])
+  let c = gP
+  gP.s[0] = 9
+  if x != 9 and c.s[0] == 9: symexTarget("shared")
+
+proc vgSeq(x: int) =
+  gSq = @[x, 1]
+  let c = gSq
+  gSq[0] = 9
+  if x != 9 and c[0] == 9: symexTarget("shared")
+
 proc vcString(x: int) =
   gSt = "ab"
   let c = gSt
@@ -69,17 +90,27 @@ suite "RFC-0016 K3a: let-cursor x type":
   test "version floor: K3a bumped the walker to 291":
     check parseInt(symexWalkerVersion) >= 291
 
-  test "a variant holding a seq arm declines like its plain-object twin":
-    pinDecline(vcPlainSeq, cellKey(axTypeOp, "letCursor/tuple"),
-               feUnsupportedOp, target = tLabel("shared"))
-    pinDecline(vcVariantSeq, cellKey(axTypeOp, "letCursor/variant"),
-               feUnsupportedOp, target = tLabel("shared"))
+  # RFC-0016 PRC-05b (walker 768): under orc and arc a `let` over a global
+  # is never a cursor (cursor inference does not borrow from a global), so it
+  # is a copy at the `let` and the write is not read through it, the variant
+  # like its plain-object twin. Before, each declined. The copy reads 9 only
+  # when `x` is 9, so the unguarded label is sat with exactly that witness
+  # (native orc and arc agree), and with `x == 9` ruled out it is unsat.
+  test "a variant holding a seq arm is a copy like its plain-object twin":
+    check parseInt(symexWalkerVersion) >= 738
+    for r in [symexFind(vcPlainSeq, tLabel("shared"), pinSettingsConst),
+              symexFind(vcVariantSeq, tLabel("shared"), pinSettingsConst)]:
+      check r.status == sxSat
+      check r.witness[0] == 9
+    check symexFind(vgPlainSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
+    check symexFind(vgVariantSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
 
-  test "a seq and a string decline":
-    pinDecline(vcSeq, cellKey(axTypeOp, "letCursor/seq"),
-               feUnsupportedOp, target = tLabel("shared"))
-    pinDecline(vcString, cellKey(axTypeOp, "letCursor/string"),
-               feUnsupportedOp, target = tLabel("shared"))
+  test "a seq and a string are a copy":
+    let r = symexFind(vcSeq, tLabel("shared"), pinSettingsConst)
+    check r.status == sxSat
+    check r.witness[0] == 9
+    check symexFind(vgSeq, tLabel("shared"), pinSettingsConst).status == sxUnsat
+    check symexFind(vcString, tLabel("shared"), pinSettingsConst).status == sxUnsat
 
   test "a variant of scalars is a value: still decided":
     let r = symexFind(vcVariantScalar, tLabel("copied"), pinSettingsConst)

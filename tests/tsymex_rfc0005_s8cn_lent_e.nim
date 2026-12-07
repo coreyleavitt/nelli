@@ -17,7 +17,7 @@
 ## `tsymex_rfc0005_s8cn_lent_d`, `tsymex_rfc0005_s8cn_lent_f`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
-from ./s8cu_helpers import named, pinDecline
+from ./s8cu_helpers import named
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -34,6 +34,12 @@ template declined(fn: typed; lbl: static string, kinds: set[SymexErrorKind]) =
     check r.status == sxUnknown
     for k in kinds: check r.errors.named(k)
     check "memory" in show(r.errors)
+
+template verdict(fn: typed; lbl: static string; st: SymexStatusKind) =
+  block:
+    let r = symexFind(fn, tLabel(lbl))
+    checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
+    check r.status == st
 
 template guardN(): untyped {.dirty.} =
   if n > 1000 or n < -1000 or n == 99: return
@@ -118,24 +124,19 @@ proc lObject(n: int) =
 
 suite "S8cn: `let` over a container with a write in its life":
   test "declines":
-    declined(lGlobalCallee, "lg_a", {feUnsupportedOp}); declined(lGlobalCallee, "lg_b", {feUnsupportedOp})
-    declined(lGlobalName, "ln_a", {feUnsupportedOp}); declined(lGlobalName, "ln_b", {feUnsupportedOp})
-    declined(lLocal, "ll_a", {feUnsupportedOp}); declined(lLocal, "ll_b", {feUnsupportedOp})
-    declined(lVarCallee, "lv_a", {feUnsupportedOp}); declined(lVarCallee, "lv_b", {feUnsupportedOp})
     declined(lPtr, "lp_a", {feUnsupportedOp}); declined(lPtr, "lp_b", {feUnsupportedOp})
-    # `{"a": n}.toTable` used to decline as well, with feUnsupportedStmtKind
-    # on its `for key, val in items(pairs)` (two loop variables over a tuple
-    # element). INT-75 reads that destructuring as the flat form, so the walk
-    # now runs through `toTable` and the one decline left is the accurate one:
-    # whether `let c = gt` shares the Table or copies it depends on the memory
-    # manager (`tsymex_rfc0005_s8cn_lentnative`), and `wt` writes it by name.
-    # The excluded kind keeps the ratchet: the loop decline may not return.
-    pinDecline(lTable, cellKey(faCallShape, "letShared/globalTableWrittenByCallee"),
-      feUnsupportedOp, tLabel("lt_a"), needle = "written by `wt`, which reaches it by name",
-      excluding = {feUnsupportedStmtKind})
-    pinDecline(lTable, cellKey(faCallShape, "letShared/globalTableWrittenByCallee"),
-      feUnsupportedOp, tLabel("lt_b"), needle = "written by `wt`, which reaches it by name",
-      excluding = {feUnsupportedStmtKind})
-    declined(lField, "lf_a", {feUnsupportedOp}); declined(lField, "lf_b", {feUnsupportedOp})
-    declined(lString, "ls_a", {feUnsupportedOp}); declined(lString, "ls_b", {feUnsupportedOp})
-    declined(lObject, "lo_a", {feUnsupportedOp}); declined(lObject, "lo_b", {feUnsupportedOp})
+  test "PRC-05b: a copy at the `let` under orc and arc":
+    # RFC-0016 PRC-05b (walker 768): cursor inference never borrows from a
+    # global, nor from a routine's `var` written while the `let` lives, so the
+    # `let` is a copy and the write is not read through it (`_a`: unsat; `_b`,
+    # the value at the `let`: sat). Each declined before. `lPtr` keeps its
+    # decline: a pointer reaches the source.
+    check parseInt(symexWalkerVersion) >= 738
+    verdict(lGlobalCallee, "lg_a", sxUnsat); verdict(lGlobalCallee, "lg_b", sxSat)
+    verdict(lGlobalName, "ln_a", sxUnsat); verdict(lGlobalName, "ln_b", sxSat)
+    verdict(lLocal, "ll_a", sxUnsat); verdict(lLocal, "ll_b", sxSat)
+    verdict(lVarCallee, "lv_a", sxUnsat); verdict(lVarCallee, "lv_b", sxSat)
+    verdict(lTable, "lt_a", sxUnsat); verdict(lTable, "lt_b", sxSat)
+    verdict(lField, "lf_a", sxUnsat); verdict(lField, "lf_b", sxSat)
+    verdict(lString, "ls_a", sxUnsat); verdict(lString, "ls_b", sxSat)
+    verdict(lObject, "lo_a", sxUnsat); verdict(lObject, "lo_b", sxSat)

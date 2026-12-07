@@ -31666,6 +31666,36 @@ proc noinitResultPrologue(impl: NimNode; retTy: IRType; isVoid: bool;
       "managed result type: Nim leaves `result` uninitialised, and its " &
       "destructor reads the garbage it holds")
 
+proc letCopiesUnderArc(root: NimNode; heapSteps: seq[NimNode]; tail: NimNode;
+                       ctx: ParseCtx): bool =
+  ## RFC-0016 PRC-05b. `let c = <path rooted at root>` is a copy at the `let`
+  ## on this build, so the walk's value semantics are Nim's whatever the rest
+  ## of the routine writes. Nim 2.2.10 `compiler/varpartitions.nim` (cursor
+  ## inference, orc and arc only):
+  ## - `deps` (l. 667-671): a source rooted at a global or thread variable
+  ##   sets `preventCursor` on `c`, and `computeCursors` (l. 1007) makes no
+  ##   cursor of it: `c` is a copy, unconditionally.
+  ## - a routine's `var` (not a formal or `result`, which `deps` l. 675 lets
+  ##   `c` borrow from) is borrowed only when no write reaches it while `c`
+  ##   lives: a reassignment (`isReassigned`, l. 682) or a mutation of its
+  ##   graph in `c`'s live range (`dangerousMutation`, l. 951-958) prevents
+  ##   the cursor. A write the compiler sees is one by the variable's own
+  ##   name (or as a `var` actual), so with no callee reaching it by name and
+  ##   no pointer reaching it, any write while `c` is read made `c` a copy,
+  ##   and a cursor is read only where nothing wrote it: the copy's value.
+  ## Measured (c; orc and arc, each at default, `-d:release`, `-d:danger`):
+  ## every such shape reads the value at the `let`. A path through a
+  ## dereference, a formal (a cursor sharing the caller's memory, PRC-05e),
+  ## and any other memory manager stay declined.
+  case buildSemantics.mm
+  of mmOrc, mmArc: discard
+  else: return false  # k2: fail-closed: false: refc shares (D-0016-7 refuses it); atomicArc and the rest are unmeasured
+  if heapSteps.len > 0: return false
+  if isModuleGlobal(root): return true
+  if symKind(root) != nskVar or isRoutineGlobal(root): return false
+  not callReaches(tail, root) and
+    not rootReachedByPointer(root, heapSteps, ctx.copiedIterFormals)
+
 proc letCursorDecline(c: NimNode; rest: seq[NimNode]; ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8cn. The decline of `let c = lv` over a seq, a string, a Table
   ## or an object holding one, where a later statement of its list reads `c`
@@ -31699,6 +31729,9 @@ proc letCursorDecline(c: NimNode; rest: seq[NimNode]; ctx: ParseCtx): IRStmt =
     return nil
   let why = mayWriteRoot(tail, root, steps, ctx.copiedIterFormals)
   if why.len == 0: return nil
+  # RFC-0016 PRC-05b: orc and arc copy at the `let` over a global, and over
+  # a routine's `var` that only its own name writes (cursor inference).
+  if letCopiesUnderArc(root, steps, tail, ctx): return nil
   ctx.declineAtSite(feUnsupportedOp,
     siteMsg(c, "`let " & c[0][0].strVal & " = " & v.repr & "` shares the " &
             "memory or copies it, by the memory manager and what cursor " &

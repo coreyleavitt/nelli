@@ -5811,3 +5811,11 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 - Measured locally (c): own test RED (all checks `sxUnknown`), GREEN after. The cache-key check was added after the fix (no separate RED). Not run locally: repinned siblings, cpp.
 - Bookkeeping: lineage bullet (741->774, placeholder), CR2 exact pin, doc line and `>= 774` floor.
 - Runs: eos `p05j-c` and `p05j-cpp` launched at commit; not read here.
+
+## 2026-12-07 -- PRC-05j gate follow-up: `tsymex_rfc0005_s8cn_seqview_d` repinned (walker 774, placeholder, unchanged) -- `wip/w5-p05j`
+
+- Gate `p05j-c/cpp` at f06ea454 failed `tsymex_rfc0005_s8cn_seqview_d` on two cases; no walker change, two repins.
+- `ch_any` (`sqChain`: `var c = s; c[0] = 2; s = c; v = 3` with `v` the held `s[0]`): the `var` copy is now rightly skipped (PRC-05j) and the call declines by S8bx "the seq was resized or assigned whole while its element was held". Native (c and cpp, orc and arc, n in -1, 0, 1, 3, 7, 49): `s == @[2]` every time; `s = c` replaces the buffer `v` points into, so `v = 3` writes freed memory. The hazard is real and unmodelled: needle repinned to "resized or assigned whole".
+- `gd_live` (`sqG`: a global seq's element passed as `var`, `gs[i]` read by name): `sxSat`, no error, already at the base 86fcf43f (checked locally), so not caused by PRC-05j. It is PRC-05g's modelling (walker 578, `globalSlotBinds`/`slotGuards`: the formal is the global's element cell, the name not withheld); the pin had been stale since then. Native (same 4 settings, same inputs): `sqG` reads `n + 1` every time, never `n`. Scratch twins all exact on both trees (the view, the global after the call, a read before and after the view's write, a callee writing `gs[i]` by name before `v += 1`). Repinned `decidedN` sat with the refuting `gd_dead` (`sqG(x, i) == n`) unsat.
+- Measured locally (c): the repinned file green. Not run locally: cpp, siblings.
+- Runs: eos `p05j2-c` and `p05j2-cpp` launched at commit; not read here.

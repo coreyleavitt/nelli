@@ -15565,7 +15565,9 @@ proc varAliasLinks(n, calleeSym: NimNode): seq[VarAliasLink] =
       ix = ix[^1]
     ix
   let impl = (if calleeSym.kind == nnkSym: calleeSym.getImpl else: nil)
-  if impl.isNil or impl.kind notin routineShapedForClosureDetect:
+  # A magic (`swap`) has no body to specialise: the magic axis models it.
+  if impl.isNil or impl.kind notin routineShapedForClosureDetect or
+     implMagic(impl).len > 0:
     return
   for i in 1 ..< n.len:
     let li = lvOf(n[i])
@@ -15657,6 +15659,12 @@ proc passedOnTwice(n, calleeSym: NimNode; links: seq[VarAliasLink]): bool =
   ## writes through two formals, each written back by name in turn (the
   ## later one's entry value over the earlier one's write, a false verdict).
   ## The pair checks of a `nnkHiddenAddr` actual never saw it.
+  ## PRC-05h-b: every such pair of a callee with a body is a link (the
+  ## partition models it), and `formalIsVar` is false without a routine
+  ## impl, so only a magic callee with two `var` formals reaches this; none
+  ## does today (`swap` is lowered by the magic axis before the call is,
+  ## pinned exact in `tsymex_0016_prc05hb_partition`). Kept fail-closed for
+  ## a magic the axis does not lower.
   for i in 1 ..< n.len:
     if n[i].kind != nnkSym or varActualPtrSafety(n[i]) != 2 or
        not formalIsVar(calleeSym, i - 1):

@@ -708,6 +708,18 @@ pins = ["tsymex_0016_prc05_s8cn"]
 aliases = ["HRV-72"]
 
 [[row]]
+id = "PRC-05h-b"
+table = "5.2b"
+title = "More than one may-alias pair in one call (`f(x, x, y, y)`, `g3(a, a, a)`, `f(s[i], s[j], s[k], s)`), and a generic callee's pair"
+state = "closed"
+note = "closed at walker 772 (placeholder; base 86fcf43f). PRC-05h's single pair is generalised to a partition: `varAliasLinks` finds every pair of `var` actuals that may be one location, and the call forks on each set partition of the candidates the links allow (`varAliasPartitions`: linked within a class, always-linked never split), conditioned on the index equalities within and disequalities across classes; each arm calls the callee's specialisation to it (`ensureProcRegistered` `aliasGone`: each class's later formals spelled as its first, read by value, their write-backs and seq views dropped), the all-singleton arm the plain call, and an uncovered run declines fail-closed. More than 4 candidates (Bell number 52 at 5) decline by name with the count. A generic callee is specialised once monomorphised (`parseCalleeImpl` `aliasSubst`). A magic (`swap`) is not specialised; `swap(a, a)` passed on is exact through the magic axis. `passedOnTwice` is unreachable for any callee with a body (every pair it checks is a link) and kept fail-closed for a magic the axis does not lower; `swap(a, a)` pins that no current magic reaches it. Native (c and cpp, orc, identical): `g3(x, x, x)` with `a = 99` reads `b == c == 99`, `c = 7` leaves `x == 7` (also through a caller `var` formal); `f4(x, x, y, y)` reads `b == 1`, `d == 2`, leaves `x == 3`, `y == 2`; `t3(s[i], s[j], s[k], s)` over five index triples; `gen[T](a, b: var T)` reads `b == 99` for `int` and `float`. Pinned exact with sat and refuting twins in `tsymex_0016_prc05hb_partition`."
+source = "PRC-05h follow-up (2026-12-07)"
+evidence = "native probe c and cpp (orc) at base 86fcf43f"
+cells = []
+pins = ["tsymex_0016_prc05hb_partition"]
+aliases = []
+
+[[row]]
 id = "PRC-05i"
 table = "5.2b"
 title = "A pointer to the view (`Hold(w: addr v)`) with a call receiving the Table, and a key added under it"

@@ -11,7 +11,8 @@
 ## (0,0,0): `b == c == 99`, `s == @[5, 20]`; (0,1,0): `b == 20`, `c == 99`,
 ## `s == @[5, 20]`; (1,1,0): `b == 99`, `c == 10`, `s == @[5, 99]`; (0,0,1):
 ## `s == @[99, 5]`; (1,0,1): `b == 10`, `s == @[10, 5]`. A generic
-## `gen[T](a, b: var T)` with `a = 99` reads `b == 99` for `int` and `float`.
+## `gen[T](a, b: var T)` with `a = 99` reads `b == 99` for `int` and `float`
+## (the `int16` instantiation is pinned under `pinFind`'s native judge).
 ##
 ## The call forks on every set partition of the candidate actuals the index
 ## constraints allow, each arm a copy of the callee whose formals in one class
@@ -143,6 +144,30 @@ proc gIdx(n, i: int) =
   if i == 0 and s[0] != 99: symexTarget("after")
   if i == 1 and s[0] != n: symexTarget("after")
 
+# ---- 5. more candidates than the partition covers ----------------------------
+proc f5(a, b, c, d, e: var int) =
+  a = 99
+  if e == 99: symexTarget("hit")
+proc x5(n: int) =
+  guardN()
+  var x = n
+  f5(x, x, x, x, x)
+
+# ---- 6. a magic with two `var` formals ----------------------------------------
+proc swapLocal(n: int) =
+  guardN()
+  var x = n
+  swap(x, x)
+  if x != n: symexTarget("after")
+  if x == n: symexTarget("same")
+proc swapOn(a: var int) = swap(a, a)
+proc swapPass(n: int) =
+  guardN()
+  var x = n
+  swapOn(x)
+  if x != n: symexTarget("after")
+  if x == n: symexTarget("same")
+
 suite "RFC-0016 PRC-05h-b: more than one may-alias pair":
   test "one variable three times":
     check pinFind(x3, tLabel("hit")).status == sxSat
@@ -178,3 +203,14 @@ suite "RFC-0016 PRC-05h-b: more than one may-alias pair":
     check pinFind(g3u, tLabel("v")).status == sxUnsat
     check pinFind(gIdx, tLabel("hit")).status == sxSat
     check pinFind(gIdx, tLabel("after")).status == sxUnsat
+
+  test "more than four candidates decline by name, with the count":
+    pinDecline(x5, declKey, feUnsupportedOp, needle = "in 52 ways")
+
+  test "a magic's two var formals: swap(a, a) passed on is exact":
+    # `swap` is lowered by the magic axis, not specialised (`varAliasLinks`
+    # skips a magic); native: `swap(x, x)` leaves `x` as it was.
+    check pinFind(swapLocal, tLabel("after")).status == sxUnsat
+    check pinFind(swapLocal, tLabel("same")).status == sxSat
+    check pinFind(swapPass, tLabel("after")).status == sxUnsat
+    check pinFind(swapPass, tLabel("same")).status == sxSat

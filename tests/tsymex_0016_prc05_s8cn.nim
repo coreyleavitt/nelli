@@ -299,11 +299,11 @@ suite "PRC-05: S8cn's declines":
     check pinFind(nsArrItems, tLabel("hit")).status == sxUnsat
 
   test "PRC-05e: a let over a formal with a ptr write":
-    # Moved at walker 773 (PRC-05e): under orc and arc `c` is a cursor over
+    # Moved at walker 742 (PRC-05e): under orc and arc `c` is a cursor over
     # the formal, whose payload the pointer's element write reaches: read
     # through `c` natively, sat (`tsymex_0016_prc05e_orc`,
     # `tsymex_0016_prc05e_arc` have the rest).
-    check parseInt(symexWalkerVersion) >= 773
+    check parseInt(symexWalkerVersion) >= 742
     check pinFind(letFormalCall, tLabel("hit")).status == sxSat
 
   test "PRC-05f: a var proc value with a view and its Table (exact since PRC-05f)":

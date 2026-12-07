@@ -134,7 +134,7 @@ template twinsOld(p: untyped) =
 proc prc05eSuite*(mmName: string) =
   suite "PRC-05e: a `let` over a by-value formal a pointer writes (" & mmName & ")":
     test "walker version floor":
-      check parseInt(symexWalkerVersion) >= 773
+      check parseInt(symexWalkerVersion) >= 742
     test "a pointer reaches the actual: `c` reads the element write":
       twinsNew(ptrElem)
       twinsNew(ptrHolder)

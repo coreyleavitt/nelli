@@ -4772,7 +4772,7 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
                           callSite: NimNode = nil;
                           byRef: seq[ByRefSub] = @[];
                           varMagic: Option[Admit[MagicModel]];
-                          aliasPair: tuple[keep, gone: int] = (-1, -1)): string
+                          aliasGone: seq[tuple[keep, gone: int]] = @[]): string
 proc hasGenericParams(impl: NimNode): bool  ## RFC-0005 S8ba (fwd)
 proc bodyHashPart(calleeSym, impl: NimNode): string  ## C3 site key (fwd)
 proc genericInstanceForValue(procSym, impl: NimNode): tuple[impl: NimNode,
@@ -15532,21 +15532,26 @@ proc seqViewElems(n: NimNode; i: int): seq[int] =
     if lvalueRoot(lv, hs) != nil and seqViewPeer(n, j, lv, hs).arg == i:
       result.add j
 
-type VarAliasPair = tuple[keep, gone: int; a, b: NimNode]
-  ## RFC-0016 PRC-05h. Two `var` actuals of a direct call (`keep < gone`,
+type VarAliasLink = tuple[i, j: int; a, b: NimNode]
+  ## RFC-0016 PRC-05h(-b). Two `var` actuals of a direct call (`i < j`,
   ## positions in the call) that are one location when the indices `a` and
-  ## `b` are equal (both nil: always one location). `keep == 0`: none.
+  ## `b` are equal (both nil: always one location).
 
-proc varAliasPair(n, calleeSym: NimNode): VarAliasPair =
-  ## RFC-0016 PRC-05h. The one pair of `var` actuals of `n` that may be one
-  ## location the callee's specialisation to it models (`ensureProcRegistered`'s
-  ## `aliasPair`): one variable passed twice (`f(x, x)`), or two elements of
-  ## one routine variable's seq or array at stable indices (`f(s[i], s[0])`,
-  ## `f(s[0], s[0], s)`). Nim passes both addresses, so the callee writes and
-  ## reads one cell through the two formals. Two different constant indices
-  ## are two locations (`lvaluesDisjoint`), not a pair. None when there is
-  ## more than one such pair or the callee is generic (its specialisation is
-  ## made of an instantiation): those keep their declines.
+const maxVarAliasCands = 4
+  ## RFC-0016 PRC-05h-b. The most actuals one call's may-alias partition
+  ## covers: their set partitions are the Bell number (15 at 4, 52 at 5),
+  ## each a specialised copy of the callee.
+
+proc varAliasLinks(n, calleeSym: NimNode): seq[VarAliasLink] =
+  ## RFC-0016 PRC-05h, PRC-05h-b. Each pair of `var` actuals of `n` that may
+  ## be one location the callee's specialisation to a partition models
+  ## (`ensureProcRegistered`'s `aliasGone`): one variable passed twice
+  ## (`f(x, x)`), the caller's own `var` formal passed on twice, or two
+  ## elements of one routine variable's seq or array at stable indices
+  ## (`f(s[i], s[0])`, `f(s[0], s[0], s)`). Nim passes both addresses, so
+  ## the callee writes and reads one cell through the two formals. Two
+  ## different constant indices are two locations (`lvaluesDisjoint`), not
+  ## a link. None when the callee is generic: that keeps its decline.
   proc lvOf(a: NimNode): NimNode =
     # The caller's own `var` formal passed on (Nim drops the `addr`).
     if a.kind == nnkSym and varActualPtrSafety(a) == 2: return a
@@ -15562,7 +15567,6 @@ proc varAliasPair(n, calleeSym: NimNode): VarAliasPair =
   if impl.isNil or impl.kind notin routineShapedForClosureDetect or
      hasGenericParams(impl):
     return
-  var found = 0
   for i in 1 ..< n.len:
     let li = lvOf(n[i])
     if li.isNil or not formalIsVar(calleeSym, i - 1): continue
@@ -15573,8 +15577,7 @@ proc varAliasPair(n, calleeSym: NimNode): VarAliasPair =
         if not containsSym(@[li], lj) or
            symKind(li) notin {nskVar, nskLet, nskParam, nskResult, nskForVar}:
           continue
-        inc found
-        result = (keep: i, gone: j, a: nil, b: nil)
+        result.add (i: i, j: j, a: nil, b: nil)
       elif li.kind == nnkBracketExpr and lj.kind == nnkBracketExpr and
            li.len == 2 and lj.len == 2 and li[0].kind == nnkSym and
            lj[0].kind == nnkSym and containsSym(@[li[0]], lj[0]) and
@@ -15587,28 +15590,84 @@ proc varAliasPair(n, calleeSym: NimNode): VarAliasPair =
         let litB = b.kind in {nnkCharLit .. nnkUInt64Lit}
         if litA and litB:
           if a.intVal != b.intVal: continue   # two locations
-          inc found
-          result = (keep: i, gone: j, a: nil, b: nil)
+          result.add (i: i, j: j, a: nil, b: nil)
         elif stableIndex(li[1], []) and stableIndex(lj[1], []):
-          inc found
-          result = (keep: i, gone: j, a: li[1], b: lj[1])
-  if found != 1: result = (keep: 0, gone: 0, a: nil, b: nil)
+          result.add (i: i, j: j, a: li[1], b: lj[1])
 
-proc passedOnTwice(n, calleeSym: NimNode; ap: VarAliasPair): bool =
+proc varAliasCands(links: seq[VarAliasLink]): seq[int] =
+  ## RFC-0016 PRC-05h-b. The actuals some link names, ascending.
+  for l in links:
+    if l.i notin result: result.add l.i
+    if l.j notin result: result.add l.j
+  result.sort()
+
+proc bellNumber(k: int): int =
+  ## RFC-0016 PRC-05h-b. The number of set partitions of `k` elements.
+  var row = @[1]
+  for _ in 1 .. k:
+    var nxt = @[row[^1]]
+    for x in row: nxt.add nxt[^1] + x
+    row = nxt
+  row[0]
+
+proc varAliasPartitions(links: seq[VarAliasLink]; cands: seq[int]):
+    seq[seq[int]] =
+  ## RFC-0016 PRC-05h-b. Each set partition of `cands` the links allow, as
+  ## the class of each candidate (restricted growth: the first candidate is
+  ## class 0, each next one joins a class already used or opens the next).
+  ## Allowed: two candidates in one class are linked, and two always linked
+  ## (`a` nil) share a class. Index equality is an equivalence among one
+  ## variable's elements, so every run of the call meets one of these.
+  # No nested routine captures: this runs in the VM (S8ab).
+  var linkAt = newSeq[seq[int]](cands.len)
+  for x in 0 ..< cands.len:
+    linkAt[x] = newSeq[int](cands.len)
+    for y in 0 ..< cands.len:
+      linkAt[x][y] = -1
+      for k, l in links:
+        if (l.i == cands[x] and l.j == cands[y]) or
+           (l.i == cands[y] and l.j == cands[x]):
+          linkAt[x][y] = k
+  if cands.len == 0: return
+  # Restricted growth strings, in order: `cls[p] <= 1 + max(cls[0 ..< p])`.
+  var cls = newSeq[int](cands.len)
+  while true:
+    var ok = true
+    for x in 0 ..< cands.len:
+      for y in x + 1 ..< cands.len:
+        let k = linkAt[x][y]
+        if (cls[x] == cls[y] and k < 0) or
+           (cls[x] != cls[y] and k >= 0 and links[k].a.isNil):
+          ok = false
+    if ok: result.add cls
+    # Next string: bump the last position that may grow, reset the rest.
+    var p = cands.len - 1
+    while p > 0:
+      var mx = 0
+      for q in 0 ..< p: mx = max(mx, cls[q])
+      if cls[p] <= mx: break
+      dec p
+    if p == 0: break
+    inc cls[p]
+    for q in p + 1 ..< cands.len: cls[q] = 0
+
+proc passedOnTwice(n, calleeSym: NimNode; links: seq[VarAliasLink]): bool =
   ## RFC-0016 PRC-05h. The caller's own `var` formal passed on to two `var`
-  ## formals other than the pair `varAliasPair` models: one location the
-  ## callee writes through two formals, each written back by name in turn
-  ## (the later one's entry value over the earlier one's write, a false
-  ## verdict). The pair checks of a `nnkHiddenAddr` actual never saw it.
+  ## formals no link of `varAliasLinks` models: one location the callee
+  ## writes through two formals, each written back by name in turn (the
+  ## later one's entry value over the earlier one's write, a false verdict).
+  ## The pair checks of a `nnkHiddenAddr` actual never saw it.
   for i in 1 ..< n.len:
     if n[i].kind != nnkSym or varActualPtrSafety(n[i]) != 2 or
        not formalIsVar(calleeSym, i - 1):
       continue
-    for j in i + 1 ..< n.len:
-      if (i, j) == (ap.keep, ap.gone): continue
-      if formalIsVar(calleeSym, j - 1) and n[j].kind == nnkSym and
-         containsSym(@[n[i]], n[j]):
-        return true
+    block nextJ:
+      for j in i + 1 ..< n.len:
+        for l in links:
+          if (l.i, l.j) == (i, j): break nextJ
+        if formalIsVar(calleeSym, j - 1) and n[j].kind == nnkSym and
+           containsSym(@[n[i]], n[j]):
+          return true
   false
 
 proc bareViewActuals(n0, calleeSym: NimNode): NimNode =
@@ -15789,24 +15848,33 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
            scopedRepr(cellOf[i]) == scopedRepr(cellOf[j]):
           continue
         if heapCellsMayMeet(cellOf[i], cellOf[j]): peers[i].add j
-  # RFC-0016 PRC-05h: two `var` actuals that may be one location call the
-  # callee's specialisation to one (`varAliasPair`) where they are; each
-  # skips the other in the checks below.
-  let ap = varAliasPair(n, calleeSym)
-  if passedOnTwice(n, calleeSym, ap):
+  # RFC-0016 PRC-05h, PRC-05h-b: `var` actuals that may be one location
+  # (`varAliasLinks`) call the callee's specialisation to each partition of
+  # them the links allow (`varAliasPartitions`); each skips the others it is
+  # linked to in the checks below.
+  let apLinks = varAliasLinks(n, calleeSym)
+  let apCands = varAliasCands(apLinks)
+  if apCands.len > maxVarAliasCands:
+    preamble.add ctx.declineAtSite(feUnsupportedOp,
+      siteMsg(n, $apCands.len & " `var` arguments of `" & calleeSym.strVal &
+              "` may be one location in " & $bellNumber(apCands.len) &
+              " ways (more than " & $maxVarAliasCands & " such arguments " &
+              "in one call are not modelled; feUnsupportedOp)"),
+      "var argument write-back not modelled (feUnsupportedOp)")
+  if passedOnTwice(n, calleeSym, apLinks):
     preamble.add ctx.declineAtSite(feUnsupportedOp,
       siteMsg(n, "a `var` formal of the caller is passed on to two `var` " &
               "formals of `" & calleeSym.strVal & "`: one location the " &
               "callee writes through both, not modelled (feUnsupportedOp)"),
       "var argument write-back not modelled (feUnsupportedOp)")
   proc apPartner(i: int): seq[int] =
-    if ap.keep == 0: @[]
-    elif i == ap.keep: @[ap.gone]
-    elif i == ap.gone: @[ap.keep]
-    else: @[]
-  var goneWb = (lo: -1, hi: -1)   ## the gone actual's write-backs
+    for l in apLinks:
+      if l.i == i: result.add l.j
+      elif l.j == i: result.add l.i
+  var wbLo, wbHi = newSeq[int](n.len)   ## each actual's write-backs
   for i in 1 ..< n.len:
-    if i == ap.gone: goneWb.lo = writeBacks.len
+    wbLo[i] = writeBacks.len
+    wbHi[i] = -1   # unset: the actual took another lowering
     argMarks.add preamble.len
     argTys.add(if n[i].typeKind != ntyNone: classifyType(n[i]).ty else: nil)
     argFixed.add(n[i].kind == nnkHiddenAddr or addrActualLvalue(n[i]) != nil)
@@ -16395,7 +16463,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                                  growable: lvalueIndexGrowable(lv),
                                  lv: lv, later: laterActuals(n, i))
     argIRs.add ir
-    if i == ap.gone: goneWb.hi = writeBacks.len
+    wbHi[i] = writeBacks.len
   # RFC-0005 S8cq: where the C backend reads each argument (`nimArgTemps`).
   var argTemps = nimArgTemps(n0)
   if argTemps.len != argIRs.len:
@@ -16438,40 +16506,70 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                            tabField: v.tabField)
   let plain = if writeBacks.len == 0: call
               else: mkTry(call, @[], mkBlock(writeBacks))
-  if ap.keep == 0: return plain
-  # RFC-0016 PRC-05h: where the two are one location, the callee's
-  # specialisation to it (the gone formal spelled as the kept one, and read
-  # by value: its write-back would land over the kept one's). The gone
-  # actual's own write-backs are dropped there; the kept one's carry the
-  # location's last value.
-  var one: IRStmt
-  if goneWb.lo < 0 or goneWb.hi < 0 or byRefs.len > 0:
-    one = ctx.declineAtSite(feUnsupportedOp,
-      siteMsg(n, "`var` arguments " & $ap.keep & " and " & $ap.gone & " of `" &
-              calleeSym.strVal & "` are one location on this path, and " &
-              "the walk does not pass that location this way " &
-              "(feUnsupportedOp)"),
-      "var argument write-back not modelled (feUnsupportedOp)")
-  else:
-    let aliasKey = ensureProcRegistered(ctx, calleeSym, n,
-      varMagic = calleeVarMagic(calleeSym),
-      aliasPair = (keep: ap.keep - 1, gone: ap.gone - 1))
-    let call1 = mkCall(aliasKey, retName, argIRs, retTy, offsetPositions,
-                       guards, locs, (if anyVarActual: varSafe else: @[]))
-    for k, v in seqViews:
-      if v.viewArg == ap.gone - 1: continue
-      call1.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg,
-                              keyName: viewKeys[k], tabField: v.tabField)
-    var wbs1: seq[IRStmt]
-    for k, w in writeBacks:
-      if k < goneWb.lo or k >= goneWb.hi: wbs1.add w
-    one = if wbs1.len == 0: call1 else: mkTry(call1, @[], mkBlock(wbs1))
-  if ap.a.isNil: return one
-  # The indices are free of side effects (`stableIndex`): read again here,
-  # they are the values the arguments used.
-  let eq = mkBinop(bEq, parseExpr(ap.a, preamble, ctx),
-                   parseExpr(ap.b, preamble, ctx))
-  mkIf(@[IRBranch(cond: eq, body: one)], plain)
+  if apCands.len == 0 or apCands.len > maxVarAliasCands: return plain
+  # RFC-0016 PRC-05h, PRC-05h-b: on each partition of the candidates, the
+  # callee's specialisation to it (each class's later formals spelled as its
+  # first, and read by value: their write-backs would land over the first's).
+  # The later actuals' own write-backs and seq views are dropped there; the
+  # first's carry the location's last value. The indices are free of side
+  # effects (`stableIndex`): read again here, they are the values the
+  # arguments used.
+  var arms: seq[IRBranch]
+  for part in varAliasPartitions(apLinks, apCands):
+    var gones: seq[tuple[keep, gone: int]]
+    for x in 0 ..< apCands.len:
+      for y in 0 ..< x:
+        if part[y] == part[x]:
+          gones.add (keep: apCands[y] - 1, gone: apCands[x] - 1)
+          break
+    var body: IRStmt
+    var otherLowering = byRefs.len > 0
+    for g in gones:
+      if wbHi[g.gone + 1] < 0: otherLowering = true
+    if gones.len == 0:
+      body = plain
+    elif otherLowering:
+      body = ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "`var` arguments of `" & calleeSym.strVal & "` are one " &
+                "location on this path, and the walk does not pass that " &
+                "location this way (feUnsupportedOp)"),
+        "var argument write-back not modelled (feUnsupportedOp)")
+    else:
+      let aliasKey = ensureProcRegistered(ctx, calleeSym, n,
+        varMagic = calleeVarMagic(calleeSym), aliasGone = gones)
+      let call1 = mkCall(aliasKey, retName, argIRs, retTy, offsetPositions,
+                         guards, locs, (if anyVarActual: varSafe else: @[]))
+      for k, v in seqViews:
+        var dropped = false
+        for g in gones:
+          if v.viewArg == g.gone: dropped = true
+        if dropped: continue
+        call1.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg,
+                                keyName: viewKeys[k], tabField: v.tabField)
+      var wbs1: seq[IRStmt]
+      for k, w in writeBacks:
+        var dropped = false
+        for g in gones:
+          if k >= wbLo[g.gone + 1] and k < wbHi[g.gone + 1]: dropped = true
+        if not dropped: wbs1.add w
+      body = if wbs1.len == 0: call1 else: mkTry(call1, @[], mkBlock(wbs1))
+    var cond: IRExpr = nil
+    for l in apLinks:
+      if l.a.isNil: continue
+      var eq = mkBinop(bEq, parseExpr(l.a, preamble, ctx),
+                       parseExpr(l.b, preamble, ctx))
+      if part[apCands.find(l.i)] != part[apCands.find(l.j)]:
+        eq = mkUnop(uNot, eq)
+      cond = if cond == nil: eq else: mkBinop(bAnd, cond, eq)
+    if cond == nil: return body   # the one partition the links allow
+    arms.add IRBranch(cond: cond, body: body)
+  # The arms cover every run (`varAliasPartitions`); fail closed if not.
+  let uncovered = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "`var` arguments of `" & calleeSym.strVal & "` meet in a " &
+            "way no specialisation models (feUnsupportedOp)"),
+    "var argument write-back not modelled (feUnsupportedOp)")
+  if arms.len == 0: return uncovered
+  mkIf(arms, uncovered)
 
 proc sizeOperandOnce(ir: IRExpr; n: NimNode; preamble: var seq[IRStmt];
                      ctx: ParseCtx): IRExpr =
@@ -39564,11 +39662,12 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
                           callSite: NimNode = nil;
                           byRef: seq[ByRefSub] = @[];
                           varMagic: Option[Admit[MagicModel]];
-                          aliasPair: tuple[keep, gone: int] = (-1, -1)): string =
-  ## RFC-0016 PRC-05h: with `aliasPair`, the callee is registered specialised
-  ## to one location for two `var` formals (`varAliasPair`): the `gone`
-  ## formal's uses are spelled as the `keep` formal (`substFormal`), and it
-  ## is read by value (no write-back of its own), under its own key.
+                          aliasGone: seq[tuple[keep, gone: int]] = @[]): string =
+  ## RFC-0016 PRC-05h, PRC-05h-b: with `aliasGone`, the callee is registered
+  ## specialised to a partition of its `var` formals into locations
+  ## (`varAliasPartitions`): each `gone` formal's uses are spelled as its
+  ## class's `keep` formal (`substFormal`), and it is read by value (no
+  ## write-back of its own), under its own key.
   ## RFC-0016 ADM-1: `varMagic` is the magic axis's answer for this callee
   ## at `msProcRegister` (`calleeVarMagic`), `none` for a routine that is
   ## not a system magic with a `var` parameter. An admission is the
@@ -39797,16 +39896,17 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     for b in byRef: key.add "#byref" & $b.idx & ":" & b.keyPart
     if key notin ctx.procs and key notin ctx.parsing and typeSubst.len == 0:
       impl = substByRefImpl(impl, byRef)
-  if aliasPair.gone >= 0:
-    key.add "#alias" & $aliasPair.gone & "=" & $aliasPair.keep
-    if key notin ctx.procs and key notin ctx.parsing:
-      let kf = byRefFormalSym(impl, aliasPair.keep)
-      let gf = byRefFormalSym(impl, aliasPair.gone)
+  for g in aliasGone:
+    key.add "#alias" & $g.gone & "=" & $g.keep
+  if aliasGone.len > 0 and key notin ctx.procs and key notin ctx.parsing:
+    impl = copyNimTree(impl)
+    for g in aliasGone:
+      let kf = byRefFormalSym(impl, g.keep)
+      let gf = byRefFormalSym(impl, g.gone)
       let keepB = if kf.ok: formalInBody(impl, kf.f) else: nil
       let goneB = if gf.ok: formalInBody(impl, gf.f) else: nil
       doAssert typeSubst.len == 0 and keepB != nil and goneB != nil,
-        "PRC-05h: an alias pair of a generic callee or a non-`var` formal"
-      impl = copyNimTree(impl)
+        "PRC-05h: an alias class of a generic callee or a non-`var` formal"
       impl[6] = substFormal(impl[6], goneB, keepB)
   # RFC-0016 PRC-52e: a callee with a `var`-returning proc-typed formal is
   # specialised to the top-level routine the call passes for it, under a key
@@ -40061,8 +40161,8 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     if b.idx < sig.params.len:
       sig.params[b.idx] = IRParam(name: b.name, ty: b.baseTy)
   # RFC-0016 PRC-05h: the gone formal is never read; no write-back of it.
-  if aliasPair.gone >= 0 and aliasPair.gone < sig.params.len:
-    sig.params[aliasPair.gone].isVar = false
+  for g in aliasGone:
+    if g.gone < sig.params.len: sig.params[g.gone].isVar = false
   leaveNameScope(savedNames)
   ctx.procScoped = savedProcScoped
   ctx.procs[key] = sig

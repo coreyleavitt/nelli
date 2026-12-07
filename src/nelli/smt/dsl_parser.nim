@@ -14751,9 +14751,7 @@ proc substGlobalFormal(n, f, g: NimNode): NimNode =
   result = copyNimNode(n)
   for c in n: result.add substGlobalFormal(c, f, g)
 
-const ptrAliasNestedRoutineKinds = {nnkProcDef, nnkFuncDef, nnkMethodDef,
-  nnkIteratorDef, nnkConverterDef, nnkMacroDef, nnkTemplateDef, nnkLambda,
-  nnkDo}
+const ptrAliasNestedRoutineKinds = nestedRoutineScanBoundary + {nnkDo}
   ## RFC-0016 PRC-05e (N2): a routine built inside the callee, which
   ## `ptrAliasBinds` does not read (a closure may hold the formal or the
   ## location the pointer reaches past the statement it is built in).

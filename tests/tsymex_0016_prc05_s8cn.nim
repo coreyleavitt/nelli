@@ -305,8 +305,11 @@ suite "PRC-05: S8cn's declines":
     check pinFind(byGlobalName, tLabel("hit")).status == sxSat
 
   test "PRC-05h: two elements of one seq with the seq":
-    pinDecline(twoSame, declKey, feUnsupportedOp)
-    pinDecline(twoComputed, declKey, feUnsupportedOp)
+    # Exact since walker 771 (PRC-05h): one location where the indices are
+    # equal (`tsymex_0016_prc05h_twoelems` has the rest). `a = 99` is read
+    # through `b` natively: sat.
+    check pinFind(twoSame, tLabel("hit")).status == sxSat
+    check pinFind(twoComputed, tLabel("hit")).status == sxSat
 
   test "PRC-05i: a pointer to the view and a call receiving the Table":
     pinDecline(ptrAndTable, declKey, feUnsupportedOp, needle = "a call recei")

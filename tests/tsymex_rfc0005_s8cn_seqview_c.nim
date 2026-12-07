@@ -110,8 +110,10 @@ suite "S8cn item 5: a seq's element with its seq":
   test "two elements, a computed index":
     decidedN(sTwo, "two_live", sxSat)
     decidedN(sTwo, "two_dead", sxUnsat)
-    declined(sTwoSame, "ts_live", "may reach it another way")
-    declined(sTwoSame, "ts_dead", "may reach it another way")
+    # RFC-0016 PRC-05h: one location for both element formals and the seq's
+    # cell 0 (the callee's specialisation to it): exact since walker 771.
+    decidedN(sTwoSame, "ts_live", sxSat)
+    decidedN(sTwoSame, "ts_dead", sxUnsat)
     decidedN(sSymIx, "si_same_live", sxSat)
     decidedN(sSymIx, "si_other_live", sxSat)
     decidedN(sSymIx, "si_same_dead", sxUnsat)

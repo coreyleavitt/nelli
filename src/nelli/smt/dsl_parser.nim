@@ -38401,6 +38401,66 @@ proc splitProcActualStmt(n: NimNode, ctx: ParseCtx): IRStmt =
     "a var-returning proc actual outside the routines it is assigned")
   mkIf(branches, miss)
 
+proc procViewCallOf(n: NimNode): NimNode =
+  ## RFC-0016 PRC-05f. The call through a LOCAL proc value with a `var`
+  ## formal that the simple statement `n` makes whole (`let r = f(v, t, k)`,
+  ## `r = f(...)`, `f(...)`, `discard f(...)`), nil when none. A proc value
+  ## returning `var T` is `splitVarProcStmt`'s.
+  var c: NimNode = nil
+  if n.kind in {nnkLetSection, nnkVarSection} and n.len == 1 and
+     n[0].kind == nnkIdentDefs and n[0].len == 3: c = n[0][2]
+  elif n.kind == nnkAsgn and n.len == 2: c = n[1]
+  elif n.kind == nnkDiscardStmt and n.len == 1: c = n[0]
+  elif n.kind in {nnkCall, nnkCommand}: c = n
+  if c == nil: return nil
+  while c.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and c.len > 0:
+    c = c[^1]
+  if c.kind notin {nnkCall, nnkCommand} or c.len == 0 or
+     c[0].kind != nnkSym or symKind(c[0]) notin {nskVar, nskLet} or
+     isModuleGlobal(c[0]): return nil
+  let pt = procTypeOf(c[0])
+  if pt == nil or pt.len == 0 or pt[0].kind != nnkFormalParams or
+     pt[0].len == 0 or pt[0][0].kind == nnkVarTy: return nil
+  for j in 1 ..< pt[0].len:
+    let d = pt[0][j]
+    if d.kind == nnkIdentDefs and d.len >= 3 and d[^2].kind == nnkVarTy:
+      return c
+  nil
+
+proc splitProcViewStmt(n: NimNode, ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-05f. The simple statement `n` calls through a local proc
+  ## value with a `var` formal (`var f = rab; if c: f = rcd; let r = f(v, t,
+  ## k)`). A call through a proc value carries no `cViewAliases`, so an
+  ## `mpairs` view and its Table handed to it were two copies (a decline,
+  ## `closureTakesView`). The statement is split by the routine the proc
+  ## value holds, as `splitVarProcStmt` does: for each routine it is assigned
+  ## (`procValueTargets`), `if f == r:` the statement with the direct call to
+  ## `r`, which the walk already decides. A binding made in an arm stays on
+  ## that arm's path. The else (a nil, or a value outside the set) declines
+  ## by name. nil when the set is not bounded or holds a lambda: the call
+  ## then keeps its decline.
+  let call = procViewCallOf(n)
+  if call == nil: return nil
+  let tg = procValueTargets(call[0])
+  if not tg.ok or tg.routines.len == 0 or tg.lambdas.len > 0: return nil
+  var branches: seq[IRBranch]
+  for r in tg.routines:
+    var preamble: seq[IRStmt]
+    let cond = asSiteDispatch(mkBinop(bEq, parseExpr(call[0], preamble, ctx),
+                                      parseExpr(r, preamble, ctx)))
+    let direct = copyNimNode(call)
+    direct.add r
+    for i in 1 ..< call.len: direct.add call[i]
+    let body = parseStmt(substCallNode(n, call, direct), ctx)
+    branches.add IRBranch(cond: cond,
+      body: (if preamble.len == 0: body else: mkBlock(preamble & @[body])))
+  let miss = ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "the call through `" & call[0].repr & "` holds none of the " &
+            "routines it is assigned (a nil proc value, which natively ends " &
+            "the process) (feUnsupportedOp)"),
+    "a proc value outside the routines it is assigned")
+  mkIf(branches, miss)
+
 proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt
 
 proc parseStmtBare(n: NimNode, ctx: ParseCtx): IRStmt =
@@ -38420,6 +38480,9 @@ proc parseStmtBareCore(n: NimNode, ctx: ParseCtx): IRStmt =
     if sp != nil: return sp
   block:   ## RFC-0016 PRC-52c: a var-returning call through a multi-target proc value
     let sp = splitVarProcStmt(n, ctx)
+    if sp != nil: return sp
+  block:   ## RFC-0016 PRC-05f: a call through a multi-target proc value with a var formal
+    let sp = splitProcViewStmt(n, ctx)
     if sp != nil: return sp
   block:   ## RFC-0016 INT-87: a write through a `cstring` declines by name
     let w = cstringWriteDecline(n, ctx)

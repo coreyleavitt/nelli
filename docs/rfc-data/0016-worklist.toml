@@ -665,8 +665,8 @@ pins = ["tsymex_0016_prc05_s8cn"]
 id = "PRC-05f"
 table = "5.2b"
 title = "A `var`, parameter or computed proc value handed a view and its Table (`closureTakesView`)"
-state = "open"
-note = "`feUnsupportedOp` at head, pinned `viaVarProc` (`var f = rab; f(v, t, k)` under `mpairs`). A `let` that names its proc is decided (`devirtProcLets`). Recommended design: split the call by the routines the proc value may hold (`procValueTargets`, as PRC-52c and PRC-52d do for `var T` returns), then each arm is the direct call the walk already decides."
+state = "closed"
+note = "closed at walker 770 (placeholder; base 352b1812). A statement calling through a local proc value with a `var` formal is split by the routines `procValueTargets` bounds (`splitProcViewStmt`, after `splitVarProcStmt`): `if f == r:` the direct call, which carries `cViewAliases` under `mpairs`; the else (a nil value) declines by name. Exact with refuting twins (`tsymex_0016_prc05f_procview`): `var f = rab` (`viaVarProc` in `tsymex_0016_prc05_s8cn` repinned sat), and `var f = rab; if c: f = rcd`. Already exact: a value read from an array of routines (`fs[i](v, t, k)`). Still declined by name (`closureTakesView`, `procValueTargets` does not bound them): a parameter proc value, and one returned by a call (`let f = pick(c)`). Measured natively (c): the call returns t[k] after its own write (x + 1 via `rab`, x + 2 via `rcd`) on every shape."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
 evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []

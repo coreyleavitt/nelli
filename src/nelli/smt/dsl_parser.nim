@@ -15551,7 +15551,8 @@ proc varAliasLinks(n, calleeSym: NimNode): seq[VarAliasLink] =
   ## (`f(s[i], s[0])`, `f(s[0], s[0], s)`). Nim passes both addresses, so
   ## the callee writes and reads one cell through the two formals. Two
   ## different constant indices are two locations (`lvaluesDisjoint`), not
-  ## a link. None when the callee is generic: that keeps its decline.
+  ## a link. A generic callee's specialisation is made once its body is
+  ## monomorphised (`parseCalleeImpl`'s `aliasSubst`).
   proc lvOf(a: NimNode): NimNode =
     # The caller's own `var` formal passed on (Nim drops the `addr`).
     if a.kind == nnkSym and varActualPtrSafety(a) == 2: return a
@@ -15564,8 +15565,7 @@ proc varAliasLinks(n, calleeSym: NimNode): seq[VarAliasLink] =
       ix = ix[^1]
     ix
   let impl = (if calleeSym.kind == nnkSym: calleeSym.getImpl else: nil)
-  if impl.isNil or impl.kind notin routineShapedForClosureDetect or
-     hasGenericParams(impl):
+  if impl.isNil or impl.kind notin routineShapedForClosureDetect:
     return
   for i in 1 ..< n.len:
     let li = lvOf(n[i])
@@ -39027,7 +39027,8 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
                        initTable[string, NimNode](),
                      instTy: NimNode = nil;
                      byRef: seq[ByRefSub] = @[];
-                     procSubst: seq[tuple[formal, node: NimNode]] = @[]): ProcSig
+                     procSubst: seq[tuple[formal, node: NimNode]] = @[];
+                     aliasSubst: seq[tuple[keep, gone: NimNode]] = @[]): ProcSig
 
 # ---- Phase 15 G6: stdlib concept membership (trust boundary) ---------------
 #
@@ -39898,15 +39899,23 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
       impl = substByRefImpl(impl, byRef)
   for g in aliasGone:
     key.add "#alias" & $g.gone & "=" & $g.keep
+  # PRC-05h-b: a generic callee's body is specialised once monomorphised
+  # (`parseCalleeImpl`), as a by-reference one is (S8bd); its key extends
+  # its instantiation's.
+  var aliasGen: seq[tuple[keep, gone: NimNode]]
   if aliasGone.len > 0 and key notin ctx.procs and key notin ctx.parsing:
-    impl = copyNimTree(impl)
+    if typeSubst.len == 0: impl = copyNimTree(impl)
     for g in aliasGone:
       let kf = byRefFormalSym(impl, g.keep)
       let gf = byRefFormalSym(impl, g.gone)
-      let keepB = if kf.ok: formalInBody(impl, kf.f) else: nil
-      let goneB = if gf.ok: formalInBody(impl, gf.f) else: nil
-      doAssert typeSubst.len == 0 and keepB != nil and goneB != nil,
-        "PRC-05h: an alias class of a generic callee or a non-`var` formal"
+      doAssert kf.ok and gf.ok, "PRC-05h: an alias class of a non-`var` formal"
+      if typeSubst.len > 0:
+        aliasGen.add (keep: kf.f, gone: gf.f)
+        continue
+      let keepB = formalInBody(impl, kf.f)
+      let goneB = formalInBody(impl, gf.f)
+      doAssert keepB != nil and goneB != nil,
+        "PRC-05h: an alias class whose formal the body does not bind"
       impl[6] = substFormal(impl[6], goneB, keepB)
   # RFC-0016 PRC-52e: a callee with a `var`-returning proc-typed formal is
   # specialised to the top-level routine the call passes for it, under a key
@@ -40137,7 +40146,7 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
     procSeqFormalSets.add (f: b.formal, rs: b.rs, nilable: b.nilable)
   var sig = parseCalleeImpl(impl, ctx, typeSubst,
     if typeSubst.len > 0 and calleeSym.kind == nnkSym: calleeSym.getTypeInst
-    else: nil, byRef, genProcSubst)
+    else: nil, byRef, genProcSubst, aliasGen)
   procSeqFormalSets.setLen(seqMark)
   # RFC-0016 HRV-07i: each formal bound to a seq of routines is its id seq.
   for b in seqBinds:
@@ -40211,7 +40220,8 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
                        initTable[string, NimNode](),
                      instTy: NimNode = nil;
                      byRef: seq[ByRefSub] = @[];
-                     procSubst: seq[tuple[formal, node: NimNode]] = @[]): ProcSig =
+                     procSubst: seq[tuple[formal, node: NimNode]] = @[];
+                     aliasSubst: seq[tuple[keep, gone: NimNode]] = @[]): ProcSig =
   ## Build a `ProcSig` from a callee's `nnkProcDef`. Recursively parses
   ## the body; the parsing-set in `ctx` short-circuits mutual recursion.
   ## For generic procs, `typeSubst` carries `T → concreteTypeNode`
@@ -40244,6 +40254,18 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
     for (f, r) in procSubst:
       bd = substProcSym(bd, formalInBody(monoImpl, f), r)
     spec[6] = bd
+    monoImpl = spec
+  # RFC-0016 PRC-05h-b: and to the partition of its `var` formals into
+  # locations (`ensureProcRegistered`'s `aliasGone`), each gone formal
+  # spelled as its class's first.
+  if aliasSubst.len > 0 and typeSubst.len > 0:
+    var spec = copyNimTree(monoImpl)
+    for (k, g) in aliasSubst:
+      let keepB = formalInBody(monoImpl, k)
+      let goneB = formalInBody(monoImpl, g)
+      doAssert keepB != nil and goneB != nil,
+        "PRC-05h-b: an alias class whose formal the body does not bind"
+      spec[6] = substFormal(spec[6], goneB, keepB)
     monoImpl = spec
   # Phase 15 G6: capture concept constraints + validate stdlib conformance.
   # `resolveGenericDescriptor(impl)` (RFC-parser-normalization C2) resolves

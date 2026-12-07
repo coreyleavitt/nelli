@@ -99,6 +99,50 @@ proc triRef(n, i, j, k: int) =
   var s = @[n, n]
   t3wRef(s[i], s[j], s[k], s)
 
+# ---- 4. a generic callee -----------------------------------------------------
+proc gen[T](a, b: var T) =
+  a = T(99)
+  if b == T(99): symexTarget("hit")
+proc genRef[T](a, b: var T) =
+  a = T(99)
+  if b != T(99): symexTarget("hit")
+proc gen3[T](a, b: var T; c: var T) =
+  b = T(42)
+  if a == T(42) and c == T(42): symexTarget("hit")
+proc gz(n: int) =
+  guardN()
+  var z = n
+  gen(z, z)
+  if z != 99: symexTarget("after")
+proc gzRef(n: int) =
+  guardN()
+  var z = n
+  genRef(z, z)
+proc gs(n: int) =
+  guardN()
+  var z = int16(n)
+  gen(z, z)
+  if z != 99'i16: symexTarget("after")
+proc gsRef(n: int) =
+  guardN()
+  var z = int16(n)
+  genRef(z, z)
+proc g3u(n, m: int) =
+  guardN()
+  if m == 42: return
+  var u = n
+  var v = m
+  gen3(u, u, v)
+  if u != 42: symexTarget("after")
+  if v == 42: symexTarget("v")
+proc gIdx(n, i: int) =
+  guardN()
+  if i < 0 or i > 1: return
+  var s = @[n, n]
+  gen(s[i], s[0])
+  if i == 0 and s[0] != 99: symexTarget("after")
+  if i == 1 and s[0] != n: symexTarget("after")
+
 suite "RFC-0016 PRC-05h-b: more than one may-alias pair":
   test "one variable three times":
     check pinFind(x3, tLabel("hit")).status == sxSat
@@ -121,3 +165,16 @@ suite "RFC-0016 PRC-05h-b: more than one may-alias pair":
     check pinFind(tri, tLabel("shape")).status == sxSat
     check pinFind(tri, tLabel("after")).status == sxUnsat
     check pinFind(triRef, tLabel("hit")).status == sxUnsat
+
+  test "a generic callee":
+    check pinFind(gz, tLabel("hit")).status == sxSat
+    check pinFind(gz, tLabel("after")).status == sxUnsat
+    check pinFind(gzRef, tLabel("hit")).status == sxUnsat
+    check pinFind(gs, tLabel("hit")).status == sxSat
+    check pinFind(gs, tLabel("after")).status == sxUnsat
+    check pinFind(gsRef, tLabel("hit")).status == sxUnsat
+    check pinFind(g3u, tLabel("hit")).status == sxUnsat
+    check pinFind(g3u, tLabel("after")).status == sxUnsat
+    check pinFind(g3u, tLabel("v")).status == sxUnsat
+    check pinFind(gIdx, tLabel("hit")).status == sxSat
+    check pinFind(gIdx, tLabel("after")).status == sxUnsat

@@ -204,6 +204,13 @@ proc sutAliasIndexEq(i, j: int) =
     s8axSetTwo(s[i], s[j])
     if i == j and s[i] == 2: symexTarget("ok")
 
+proc sutAliasIndexEqBad(i, j: int) =
+  var s = @[0, 0, 0, 0]
+  if i >= 0 and i < 4 and j >= 0 and j < 4:
+    s8axSetTwo(s[i], s[j])
+    if i == j and s[i] != 2: symexTarget("bad")
+    if i != j and (s[i] != 1 or s[j] != 2): symexTarget("bad")
+
 proc sutAliasIndexP(i: int) =
   var s = [0, 0, 0, 0]
   if i >= 0 and i < 3:
@@ -230,8 +237,12 @@ suite "RFC-0005 S8ax (9): by-address arguments that may be one location":
     verdict(sutAliasIndex, "bad", sxUnsat)
     verdict(sutAliasIndexP, "ok", sxSat)
     verdict(sutAliasIndexP, "bad", sxUnsat)
-  test "two computed indices that may be equal decline":
-    pinDecline(sutAliasIndexEq, declKey, feUnsupportedOp, tLabel("ok"), "one location")
+  test "two computed indices that may be equal":
+    # RFC-0016 PRC-05h: exact since walker 771. Forked on `i == j`: one
+    # location there (the callee's specialisation to it, `b = 2` last), two
+    # elsewhere. Native: `s[i] == 2` when `i == j`.
+    verdict(sutAliasIndexEq, "ok", sxSat)
+    verdict(sutAliasIndexEqBad, "bad", sxUnsat)
   test "two fields of one variant arm":
     ## RED: `feUnsupportedOp` ("var argument write-back not modelled").
     verdict(sutAliasArm, "ok", sxSat)

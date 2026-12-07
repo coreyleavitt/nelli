@@ -1924,8 +1924,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05c-b (738->739, renumbered from 769 at landing): a by-value array, or an object the code generator passes by address (`cgPassedByAddress`, replicating `ccgIntroducedPtr`: larger than three floats or not final), whose actual is a module-level `var` the callee writes by name is specialised with the formal spelled as the global (`#galias:`), as a seq's elements are; a small final object stays a copy. Verdicts change from sxUnknown to decided; key bytes change for such a call (`#galias:`).
     check parseInt(symexWalkerVersion) >= 739
     ## RFC-0016 PRC-05f (739->740, renumbered from 770 at landing): a statement calling through a local proc value with a `var` formal is split by the routines it is assigned or a call returns (`splitProcViewStmt`, `returnedRoutines`), and a proc-typed formal with a `var` formal is specialised to the routine passed (`#procarg:`), so a `var`, parameter or returned proc value handed an `mpairs` view and its Table decides. Verdicts change; key bytes change only for a callee so specialised.
-    check symexWalkerVersion == "740"
     check parseInt(symexWalkerVersion) >= 740
+    ## RFC-0016 PRC-05h (740->741, renumbered from 771 at landing): two `var` actuals that may be one location (`f(x, x)`, `f(s[i], s[0], s)`) call the callee's specialisation to one location where they are one, forked on a computed index's equality. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "741"
+    check parseInt(symexWalkerVersion) >= 741
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

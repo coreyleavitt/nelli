@@ -175,8 +175,13 @@ suite "S8an (3): a module-level var reached from a callee":
     ## `s == @[7, 0]`; `setIJ(i, i)` leaves `i == 7`.
     pinDecline(sutIdxAlias, declKey, feUnsupportedOp, tLabel("ia"), "s[i]")
     pinDecline(sutIdxAlias, declKey, feUnsupportedOp, tLabel("ia_dead"), "s[i]")
-    pinDecline(sutDupVar, declKey, feUnsupportedOp, tLabel("dv"), "`i`")
-    pinDecline(sutDupVar, declKey, feUnsupportedOp, tLabel("dv_dead"), "`i`")
+
+  test "one variable passed to two var formals is one location":
+    ## RFC-0016 PRC-05h(-b) (walker 772): `setIJ(i, i)` calls the callee
+    ## specialised to one location (`j` spelled as `x`), exact where S8an
+    ## declined. Native (c and cpp, orc): `i == 7` (`x`'s write is the last).
+    verdict(sutDupVar, "dv", sxSat)
+    verdict(sutDupVar, "dv_dead", sxUnsat)
 
   test "a closure reads a global as it stands at the call":
     verdict(sutLambdaGlobalRead, "lgr", sxSat)

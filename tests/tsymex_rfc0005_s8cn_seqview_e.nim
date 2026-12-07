@@ -170,7 +170,10 @@ suite "S8cn: the callee holding the memory":
     check "tv_new" in hits(sTv({"a": 1}.toTable))
   test "declines":
     declined(sTc1, "tc1_shared", "holding the whole of one", {feTableIterOrder, feUnsupportedOp})
-    declined(sTc2, "tc2_copy", "holding the whole of one", {feTableIterOrder, feUnsupportedOp})
+    # RFC-0016 PRC-05j (walker 743): a `var` copy is a copy on every setting,
+    # so `sTc2` decides (`tsymex_0016_prc05j_varcopy` has the rest).
+    check parseInt(symexWalkerVersion) >= 743
+    decidedT(sTc2, "tc2_copy", sxSat)
     declined(sCur, "cu_shared", "holding the whole of one", {feUnsupportedOp})
     declined(sLent, "le_new", "holding the whole of one", {feUnsupportedOp})
     declined(sTv, "tv_new", "holding the whole of one", {feTableIterOrder, feUnsupportedOp})

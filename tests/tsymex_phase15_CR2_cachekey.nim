@@ -1927,9 +1927,11 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 740
     ## RFC-0016 PRC-05h (740->741, renumbered from 771 at landing): two `var` actuals that may be one location (`f(x, x)`, `f(s[i], s[0], s)`) call the callee's specialisation to one location where they are one, forked on a computed index's equality. Verdicts change; no key bytes change.
     ## RFC-0016 PRC-05e (741->742, renumbered from 773 at landing): a `let` over a by-value formal whose location a pointer or ref actual reaches and writes as seq payload elements is read through that location (`ptrAliasBinds`, a `#palias:` specialisation); a by-value object of scalars beside an `addr` of its variable is a copy (`plainCopiedObject`).
-    check symexWalkerVersion == "742"
     check parseInt(symexWalkerVersion) >= 741
     check parseInt(symexWalkerVersion) >= 742
+    ## RFC-0016 PRC-05j (742->743, renumbered from 774 at landing): a `var` local bound from a container formal is a copy, so a callee holding the Table in one under a live `mpairs` view decides; a `let` over a formal stays declined. New `IRStmt.isLet.lIsVarCopy` field: key bytes change for every `var` local (`St<Lv:`).
+    check symexWalkerVersion == "743"
+    check parseInt(symexWalkerVersion) >= 743
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

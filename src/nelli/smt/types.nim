@@ -1643,6 +1643,12 @@ type
         ## tracing risk, unlike a param whose caller-supplied value is
         ## only symbolically known). A no-op for a non-literal `lvalue`
         ## (the proto is ignored by `lower`'s `iekVar` arm either way).
+      lIsVarCopy*: bool
+        ## RFC-0016 PRC-05j (walker 743). The binding is a `var` section's:
+        ## Nim copies its value on every setting (a `var` is never a
+        ## cursor), so it holds none of the memory it was bound from. A
+        ## `let` (false) may be a cursor under orc and arc. Read by
+        ## `bindsViewWholeShape`; part of the statement's cache key.
     of isAssign:
       aname*: string
       avalue*: IRExpr
@@ -3401,9 +3407,9 @@ proc mkIf*(branches: seq[IRBranch], elseBody: IRStmt = nil,
   IRStmt(kind: isIf, branches: branches, elseBody: elseBody, ifJoin: join)
 
 proc mkLet*(name: string, ty: IRType, value: IRExpr,
-           isIntOffsetLocal = false): IRStmt =
+           isIntOffsetLocal = false, isVarCopy = false): IRStmt =
   IRStmt(kind: isLet, lname: name, lty: ty, lvalue: value,
-         lIsIntOffsetLocal: isIntOffsetLocal)
+         lIsIntOffsetLocal: isIntOffsetLocal, lIsVarCopy: isVarCopy)
 
 # IRType constructors — used by the parser/typebridge and by tests.
 proc tBool*(): IRType =
@@ -6053,7 +6059,8 @@ proc render*(s: IRStmt): string =
       arms.add "[else=>" & render(s.elseBody) & "]"
     (if s.ifJoin: "ifj(" else: "if(") & arms & ")"   ## RFC-0005 S8w
   of isLet:
-    "let(" & s.lname & ":" & $s.lty & "=" & render(s.lvalue) & ")"
+    (if s.lIsVarCopy: "var(" else: "let(") & s.lname & ":" & $s.lty & "=" &
+      render(s.lvalue) & ")"
   of isAssign:
     s.aname & ":=" & render(s.avalue)
   of isWhile:

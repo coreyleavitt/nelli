@@ -132,7 +132,10 @@ proc sChain(n: int) =
   var s = @[n]
   sqChain(s[0], s)
   if s[0] == 2: symexTarget("ch_any")
-# By a global's name the walk passes a copy, and the name is withheld.
+# A global's element passed as `var` and the global read by name: RFC-0016
+# PRC-05g binds the formal to the global's element (`globalSlotBinds`), one
+# location as in Nim. Native (c and cpp, orc and arc): `sqG` reads `n + 1`
+# for every `n`, never `n`.
 proc sqG(v: var int; i: int): int =
   v += 1
   gs[i]
@@ -141,6 +144,11 @@ proc sGloD(n: int) =
   gs = @[n]
   for i, x in gs.mpairs:
     if sqG(x, i) == n + 1: symexTarget("gd_live")
+proc sGloR(n: int) =
+  guardN()
+  gs = @[n]
+  for i, x in gs.mpairs:
+    if sqG(x, i) == n: symexTarget("gd_dead")
 
 suite "S8cn item 5: a seq's element with its seq":
   test "passed on, through a var formal, past a raise":
@@ -158,6 +166,10 @@ suite "S8cn item 5: a seq's element with its seq":
   test "resized or assigned whole while held: declines":
     declined(sGrow, "gw_any", "resized or assigned whole")
     declined(sAssign, "as_any", "resized or assigned whole")
-    declined(sChain, "ch_any", "holding the whole of one")
-  test "reached by a global's name: declines":
-    declined(sGloD, "gd_live", "reached by a callee both through")
+    # RFC-0016 PRC-05j: `var c = s` is a copy (no longer the decline); the
+    # hazard left is `s = c` while `v` holds the old buffer (native: `v = 3`
+    # writes freed memory, `s` reads `@[2]`).
+    declined(sChain, "ch_any", "resized or assigned whole")
+  test "reached by a global's name: decided (RFC-0016 PRC-05g)":
+    decidedN(sGloD, "gd_live", sxSat)
+    decidedN(sGloR, "gd_dead", sxUnsat)

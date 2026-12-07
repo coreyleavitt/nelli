@@ -3630,6 +3630,19 @@ func exprLocRoot*(e: IRExpr): string =
   of iekIndex: exprLocRoot(e.arr)
   else: ""
 
+func varCopyHoldsNothing*(t: IRType): bool =
+  ## RFC-0016 PRC-05j. A `var` copy of a value of `t` holds none of the
+  ## memory it was copied from: `=copy` duplicates a seq's, string's or
+  ## Table's payload, and no part of `t` is a `ref` or `ptr` whose target the
+  ## copy would share (`irTypeRefFree`; a Table by its key and value types).
+  if t == nil: return false
+  case t.kind
+  of itTable: irTypeRefFree(t.tabKeyTy) and irTypeRefFree(t.tabValTy)
+  of itSeq, itString, itArray, itSet, itTuple, itVariant, itMultiVariant,
+     itDistinct:
+    irTypeRefFree(t)
+  else: return false  # k2: fail-closed: false: a ref, ptr, closure or opaque value may share its target with the copy
+
 proc bindsViewWholeShape*(s: IRStmt; names: var seq[string];
                          sh: var WriteShape): bool =
   ## RFC-0005 S8cn. `s` holds the memory of one of `names` in a way the walk
@@ -3667,6 +3680,10 @@ proc bindsViewWholeShape*(s: IRStmt; names: var seq[string];
       sh = wsTupleCopy   # a constructor copies what it is given
       return routeDeclines(rrViewWhole, sh)
     if exprLocRoot(s.lvalue) in names:
+      # RFC-0016 PRC-05j. A `var` is a copy on every setting (never a
+      # cursor): it holds none of the container's memory, and the walk's
+      # value binding is Nim's. A `let` may be a cursor (orc, arc): declined.
+      if s.lIsVarCopy and varCopyHoldsNothing(s.lty): return false
       sh = wsVarCopy
       return routeDeclines(rrViewWhole, sh)
     return false

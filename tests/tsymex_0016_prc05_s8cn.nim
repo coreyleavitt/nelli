@@ -325,7 +325,11 @@ suite "PRC-05: S8cn's declines":
     pinDecline(ptrAndTable, declKey, feUnsupportedOp, needle = "a call recei")
 
   test "PRC-05j: a mutated local copy":
-    pinDecline(mutatedCopy, declKey, feTableIterOrder)
+    # Moved at walker 743 (PRC-05j): `var c = t` is a copy on every setting,
+    # so `c[k]` reads the value at the copy point, not the view's 77
+    # (`tsymex_0016_prc05j_varcopy` has the rest): sat.
+    check parseInt(symexWalkerVersion) >= 743
+    check pinFind(mutatedCopy, tLabel("hit")).status == sxSat
 
   test "PRC-05l: a non-scalar by-value view":
     pinDecline(byValView, declKey, feUnsupportedOp)

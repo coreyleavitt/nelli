@@ -655,12 +655,13 @@ pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05a_lent"]
 id = "PRC-05e"
 table = "5.2b"
 title = "A `let` over a by-value formal while a pointer or ref writes the actual: exact model"
-state = "open"
-note = "`feUnsupportedOp` at head, pinned `letFormalCall` (`letFormal(s, addr s)`). Depends on PRC-05b: orc and arc share a `let` over a by-value formal. Recommended design: with PRC-05b's per-build rule, a formal is a cursor whose actual a pointer write reaches."
+state = "closed"
+note = "closed at walker 773 (placeholder; base 86fcf43f). Native probe (c and cpp; orc and arc, each at default, `-d:release`, `-d:danger`; identical on all twelve): `let c = s` over a by-value seq formal with `p[][0] = 9` through `addr s` reads 9, as does an object holding the seq (`p[].s[0] = 9`, the header copied, the payload shared) and a ref reaching it (`f(r.s, r)`, `r.s[0] = 9`); a small final object of scalars is a copy at the call (1); no pointer: 1. Model: the formal is the caller's seq header and `c` a cursor over it (`varpartitions.nim` `deps` l. 675), so where every write through the pointer or ref is a seq payload element store, no user routine is called and no closure is built (`scanPtrAlias`), the callee is specialised under `#palias:<formal>=<location>` with the formal and each `let` over it spelled as `p[]`/`r.s` (`ptrAliasBinds`, `ptrAliasLetSubst` in `dsl_parser.nim`); the call skips the by-value copy's decline, its `VarLoc` and the address alias check for that actual. A by-value object of scalars copied at the call (`plainCopiedObject`) no longer aliases an `addr` of its variable. Orc and arc only (`buildSemantics.mm`, a K2 fail-closed `else`). Declined by design: a whole assignment through the pointer or ref (natively a read of freed memory, 1 by chance), an `add` or `setLen` (a moved payload), a string (a literal is copied on write: natively 'a' for a literal, 'z' for an owned buffer), a write to any non-local or a user routine called in the callee, refc (D-0016-7), atomicArc and the rest (unmeasured)."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "red (walker 741): `ptrElem`, `ptrHolder`, `refElem`, `smallObj` `feUnsupportedOp` (\"by-value argument the callee may write\", \"addr argument aliases another argument\", S8bs \"shares the memory of\", the `let` \"memory\"); green (773, local c, orc and arc): a sat and a refuting twin each, `pinFind`-judged natively, in `tests/tsymex_0016_prc05e_orc.nim` and `tests/tsymex_0016_prc05e_arc.nim` (cases in `s0016_prc05e_cases.nim`); `plainFormal` pinned (already decided); `ptrWhole`, `ptrAdd`, `ptrStr`, `refWhole` `pinDecline`d. Repinned: `letFormalCall` (`tsymex_0016_prc05_s8cn`: sat)."
+moves = "a `let` over a by-value formal a pointer or ref writes as seq elements, and a scalar object beside its address: declined before, decided"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05e_orc", "tsymex_0016_prc05e_arc"]
 
 [[row]]
 id = "PRC-05f"

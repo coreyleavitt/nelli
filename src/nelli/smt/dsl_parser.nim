@@ -1100,7 +1100,7 @@ proc emitStmt*(s: IRStmt): NimNode =
             newLit(s.ifJoin))   ## RFC-0005 S8w
   of isLet:
     newCall(bindSym"mkLet", newLit(s.lname), emitIRType(s.lty), emitExpr(s.lvalue),
-            newLit(s.lIsIntOffsetLocal))
+            newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy))  ## PRC-05j
   of isAssign:
     newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue))
   of isWhile:
@@ -37446,8 +37446,10 @@ proc parseStmtInner(n: NimNode,
           # instead of the type-driven BV default at THIS binding site.
           # Round-6 R4: symbol-identity consult (`containsSym`), not bare
           # name — see `ProcScopedCollectors.intOffsetLiteralLocals`'s own doc comment.
+          # RFC-0016 PRC-05j: a `var` section's binding is a copy.
           stmts.add mkLet(id[j].strVal, classified.ty, valIR,
-                          containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]))
+                          containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]),
+                          isVarCopy = n.kind == nnkVarSection)
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
     var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`

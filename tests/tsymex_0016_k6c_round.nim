@@ -161,6 +161,16 @@ proc sHoldVar(t0: Table[string, int]) =
   var t = t0
   for k, v in t.mpairs:
     if holdVar(v, t, k) == 77: symexTarget("hv_shared")
+proc holdLet(v: var int; t: Table[string, int]; k: string): int =
+  let c = t   # a cursor under orc and arc: shares the caller's memory
+  v = 77
+  c[k]
+proc sHoldLet(t0: Table[string, int]) =
+  guardT()
+  if x == 77: return
+  var t = t0
+  for k, v in t.mpairs:
+    if holdLet(v, t, k) == 77: symexTarget("hlt_shared")
 
 proc holdLoop(v: var int; t: Table[string, int]; k: string): int =
   var r = 0
@@ -203,8 +213,14 @@ suite "K6c: bindsViewWhole":
     nativeLiveT(sHoldLoop, "hl_shared", true)
     nativeLiveT(sHoldTuple, "ht_shared", false)
     nativeLiveT(sHoldVar, "hv_shared", false)
-  test "a `var` copy of the whole declines":
-    roDeclined(sHoldVar, feUnsupportedOp, "hv_shared", "viewwhole/var-copy",
+    nativeLiveT(sHoldLet, "hlt_shared", true)
+  test "a `var` copy of the whole is decided (PRC-05j)":
+    # Moved at walker 774 (PRC-05j): a `var` is a copy on every setting, so
+    # the view's write is not read through it: unsat.
+    check parseInt(symexWalkerVersion) >= 774
+    check pinFind(sHoldVar, tLabel("hv_shared")).status == sxUnsat
+  test "a `let` of the whole (a cursor) declines":
+    roDeclined(sHoldLet, feUnsupportedOp, "hlt_shared", "viewwhole/var-copy",
                "holding the whole of one")
   test "a `lent` loop over the whole declines":
     roDeclined(sHoldLoop, feUnsupportedOp, "hl_shared", "viewwhole/lent-loop",

@@ -621,12 +621,27 @@ proc isExemptedLine(fname, trimmed: string): bool =
   ## `parseAtomicOperand`); a hoisted one would fall to the "other
   ## assignment" arm (`capAssigned`, the store declines), never a wrong
   ## verdict.
+  ##
+  ## RFC-0016 HRV-24g: `abstraction.nim`'s `defUse` reads two shapes.
+  ## (1) The `isLet` arm's `s.lvalue.kind == iekTupleLit`: a `let` value is
+  ## parsed by `parseExpr` directly (never `parseAtomicOperand`), and a
+  ## tuple literal spelled any other way falls to the general arm, where
+  ## every component is a plain `refsOf` use, so a missed spelling only
+  ## loses the `litStores` precision, never a verdict. (2) The
+  ## `isDerefWrite` arm's `s.dwPtr.kind == iekField` over a bare var: the
+  ## parser emits `dwPtr` straight from `parseExpr`, and a different
+  ## spelling takes `derefRefs`' `ptrRefs` fallback, which counts the
+  ## operand as a use (`seen`) so the cell declines; a missed spelling only
+  ## loses precision, never a verdict.
   (fname == "src/nelli/smt/runtime.nim" and
     (trimmed == "if formal.isVar and stmt.cargs[i].kind == iekVar:" or
      trimmed == "assignsChar: stmt.avalue.kind == iekStrSetAt)" or
      trimmed == "elif not capAssigned and stmt.avalue.kind == iekSeqDel and")) or
   (fname == "src/nelli/smt/walk_expr.nim" and
-    trimmed == "if s.lvalue != nil and s.lvalue.kind == iekTupleLit:")
+    trimmed == "if s.lvalue != nil and s.lvalue.kind == iekTupleLit:") or
+  (fname == "src/nelli/smt/abstraction.nim" and
+    (trimmed == "elif s.lvalue != nil and s.lvalue.kind == iekTupleLit:" or
+     trimmed == "elif s.dwPtr != nil and s.dwPtr.kind == iekField and s.dwPtr.obj != nil and"))
 
 proc scanForSubfieldIekShapePeeks(fname, contents: string,
                                    violations: var seq[KindViolation]) =

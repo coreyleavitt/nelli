@@ -3,7 +3,8 @@
 ##
 ## `let f = rab; f(v, t, k)` is the direct call (a `let` is written once), and
 ## `f(s[i], s)` has one location through two formals, as an `mpairs` view and
-## its Table have. Both were declined. Every label is run natively too.
+## its Table have. Both were declined. Every label is run natively too. A `var`
+## or parameter proc value is decided since RFC-0016 PRC-05f (walker 740).
 ##
 ## The rest are wrong verdicts this slice found next to them, each pinned with
 ## its native run: a raise out of a callee lost the view's write when the Table
@@ -16,7 +17,6 @@
 ## `tsymex_rfc0005_s8cn_seqview_d`, `tsymex_rfc0005_s8cn_seqview_e`,
 ## `tsymex_rfc0005_s8cn_seqview_f`. Split so that each part compiles and runs
 ## in under 60 s on the Windows legs (the whole file took 94 s).
-from ./s8cu_helpers import named
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -49,16 +49,6 @@ template decidedT(fn: typed; lbl: static string; want: typed) =
     else: check live
     if r.status == sxSat:
       check lbl in hits(fn(r.witness[0]))
-
-template declined(fn: typed; lbl: static string; why: static string) =
-  block:
-    let r = symexFind(fn, tLabel(lbl))
-    checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.named(ceClosureBodyUncertain)
-    check r.errors.named(feTableIterOrder)
-    check r.errors.named(feUnsupportedOp)
-    check why in show(r.errors)
 
 template guardT(): untyped {.dirty.} =
   if t0.len != 1 or "a" notin t0: return
@@ -99,13 +89,18 @@ proc sPVTable(t0: Table[string, int]) =
   let f = tOnly
   if f(t, "a") == 7 and t["a"] == 7: symexTarget("pt_live")
   else: symexTarget("pt_dead")
-# Still a proc value used as one.
+# A `var` proc value and a parameter one: RFC-0016 PRC-05f (walker 740) splits
+# the call by the routines the value may hold (`splitProcViewStmt`,
+# `procActualBinds`), so both are the direct call. Native (c and cpp, orc and
+# arc): the call returns x + 1 for every x in `ns`, never x.
 proc sPVVar(t0: Table[string, int]) =
   guardT()
   var t = t0
   var f = rab
   for k, v in t.mpairs:
-    if f(v, t, k) == x + 1: symexTarget("pv2_live")
+    let r = f(v, t, k)
+    if r == x + 1: symexTarget("pv2_live")
+    if r == x: symexTarget("pv2_dead")
 proc apply(f: proc(v: var int; t: Table[string, int]; k: string): int {.nimcall.};
            t: var Table[string, int]): int =
   for k, v in t.mpairs:
@@ -113,7 +108,9 @@ proc apply(f: proc(v: var int; t: Table[string, int]; k: string): int {.nimcall.
 proc sPVParam(t0: Table[string, int]) =
   guardT()
   var t = t0
-  if apply(rab, t) == x + 1: symexTarget("pv3_live")
+  let r = apply(rab, t)
+  if r == x + 1: symexTarget("pv3_live")
+  if r == x: symexTarget("pv3_dead")
 
 suite "S8cn item 5: a proc value":
   test "a let names its proc: decided":
@@ -123,6 +120,8 @@ suite "S8cn item 5: a proc value":
     decidedT(sPVChain, "pc_dead", sxUnsat)
     decidedT(sPVTable, "pt_live", sxSat)
     decidedT(sPVTable, "pt_dead", sxUnsat)
-  test "a var or a parameter: the closure path declines a view and its Table":
-    declined(sPVVar, "pv2_live", "feUnsupportedOp")
-    declined(sPVParam, "pv3_live", "feUnsupportedOp")
+  test "a var or a parameter: the direct call by its routines (PRC-05f), decided":
+    decidedT(sPVVar, "pv2_live", sxSat)
+    decidedT(sPVVar, "pv2_dead", sxUnsat)
+    decidedT(sPVParam, "pv3_live", sxSat)
+    decidedT(sPVParam, "pv3_dead", sxUnsat)

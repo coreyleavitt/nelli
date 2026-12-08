@@ -151,6 +151,8 @@ proc pBC(x: int) =
   if x == 50: return
   gBC.x = x
   let r = wBC(gBC)
+    # RFC-0016 PRC-05c-b (walker 739): a `{.bycopy.}` object is a copy at any
+    # size (native c and cpp, orc and arc: x for every x).
   if r == 50: symexTarget("bc_r50")
   if r == x: symexTarget("bc_rx")
 proc pAl(x: int) =
@@ -188,6 +190,8 @@ proc pPtr2(x: int) =
   var s = @[x]
   let p = addr s
   let r = wPtr2(p, s)
+    # RFC-0016 PRC-05e (walker 742): a pointer's element store reaches the
+    # by-value seq formal (native c and cpp, orc and arc: 50 for every x).
   if r == 50: symexTarget("ptr2_r50")
   if r == x: symexTarget("ptr2_rx")
 

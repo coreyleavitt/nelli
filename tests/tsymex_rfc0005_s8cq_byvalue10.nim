@@ -214,8 +214,10 @@ suite "tsymex_rfc0005_s8cq_byvalue10":
     pinFree(pRef, "ref_rx", sxUnknown)
     pin(pRefCell, "rc_r50", true, sxUnknown)
     pin(pRefCell, "rc_rx", false, sxUnknown)
-    pin(pLetCur, "lc_w", false, sxUnknown)
-    pin(pLetCur, "lc_n", true, sxUnknown)
+    # RFC-0016 PRC-05b (walker 738): a `let` over a global is a copy under orc
+    # and arc. Native (c and cpp, orc and arc): c[0] is x for every x.
+    pin(pLetCur, "lc_w", false, sxUnsat)
+    pin(pLetCur, "lc_n", true, sxSat)
     pin(pEmit, "em_rx", true, sxUnknown)
     pin(pEmit, "em_ne", false, sxUnknown)
     pin(pRec, "rec_rx", true, sxSat)

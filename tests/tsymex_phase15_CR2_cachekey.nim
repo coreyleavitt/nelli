@@ -18,9 +18,6 @@ import nelli/smt/canonicalize
 import nelli/smt/types
 import nelli/smt/buildprofile
 
-proc `>=`(v: string; floor: int): bool =
-  ## The walker version, a decimal string, against a floor.
-  v.parseInt >= floor
 from z3 import z3FullVersion
 
 suite "Phase 15 CR-2 — four missing settings now in cache key":
@@ -1936,7 +1933,7 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05j (742->743, renumbered from 774 at landing): a `var` local bound from a container formal is a copy, so a callee holding the Table in one under a live `mpairs` view decides; a `let` over a formal stays declined. New `IRStmt.isLet.lIsVarCopy` field: key bytes change for every `var` local (`St<Lv:`).
     check parseInt(symexWalkerVersion) >= 743
     ## RFC-0016 PRC-05e-b (743->775, placeholder): a callee calling a user routine whose writes are bounded away from the location, handing the pointer or ref on to an element write, or writing a non-local the location provably is not, is specialised as PRC-05e's (`ptrAliasBinds`). Verdicts change; no key bytes change.
-    check symexWalkerVersion >= 775
+    check parseInt(symexWalkerVersion) >= 775
     ## RFC-0016 PRC-05e-c (775->778, placeholder): a by-value formal bound to the caller's cell where it is passed by address, a known closure literal called through a proc value, and one seq passed to a `var` and a by-value formal are decided. Verdicts change.
     check symexWalkerVersion == "778"
     check parseInt(symexWalkerVersion) >= 778

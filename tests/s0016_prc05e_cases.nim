@@ -253,10 +253,6 @@ proc refSame(n: int) =
   let r = R(s: @[n])
   lfRefS(r.s, r, r)
 
-proc `>=`(v: string; floor: int): bool =
-  ## The walker version, a decimal string, against a floor.
-  v.parseInt >= floor
-
 template twinsNew(p: untyped) =
   check pinFind(p, tLabel("new")).status == sxSat
   check pinFind(p, tLabel("old")).status == sxUnsat
@@ -284,7 +280,7 @@ proc prc05eSuite*(mmName: string) =
       pinDecline(ptrStr, declKey, feUnsupportedOp, needle = "memory")
       pinDecline(refWhole, declKey, feUnsupportedOp, needle = "memory")
     test "PRC-05e-b: walker version floor":
-      check symexWalkerVersion >= 775
+      check parseInt(symexWalkerVersion) >= 775
     test "PRC-05e-b: a user routine the location is beyond":
       twinsNew(pureCall)
       twinsNew(callGlobal)

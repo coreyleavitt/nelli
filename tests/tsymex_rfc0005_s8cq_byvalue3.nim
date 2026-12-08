@@ -231,6 +231,8 @@ proc p_a1(x: int) =
   if x == 50: return
   gA1 = [x]
   let r = wA1(gA1)
+    # RFC-0016 PRC-05c-b (walker 739): an array is passed by address, so the
+    # formal is the global (native c and cpp, orc and arc: 50 for every x).
   if r == 50: symexTarget("a1_r50")
   if r == x: symexTarget("a1_rx")
 proc p_asm(x: int) =
@@ -279,10 +281,10 @@ suite "tsymex_rfc0005_s8cq_byvalue3":
     pin(p_t4, "t4_rx", false, sxUnknown)
     pin(p_ts, "ts_r50", true, sxUnknown)
     pin(p_ts, "ts_rx", false, sxUnknown)
-    pin(p_a1, "a1_r50", true, sxUnknown)
-    pin(p_a1, "a1_rx", false, sxUnknown)
-    pin(p_asm, "asm_r50", true, sxUnknown)
-    pin(p_asm, "asm_rx", false, sxUnknown)
+    pin(p_a1, "a1_r50", true, sxSat)
+    pin(p_a1, "a1_rx", false, sxUnsat)
+    pin(p_asm, "asm_r50", true, sxSat)
+    pin(p_asm, "asm_rx", false, sxUnsat)
     pin(p_aseq, "aseq_r50", true, sxUnknown)
     pin(p_aseq, "aseq_rx", false, sxUnknown)
     pin(p_fld, "fld_r50", true, sxUnknown)

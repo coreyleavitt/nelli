@@ -14229,10 +14229,23 @@ proc byValueActual(a: NimNode): NimNode =
   ## (`ccgIntroducedPtr`), so `f(getVar())` hands `f` the location `getVar`
   ## returns, and a write the callee makes to it (through a global, a table)
   ## is read through the formal (`tsymex_0016_k2f5_varret_byvalue`).
+  ## RFC-0016 INT-tri1: a `varargs` (or `openArray`) formal built from the
+  ## call's own elements (`f(gs)` for `a: varargs[seq[int]]`) holds each
+  ## element without a copy, so `gs[0] = 50; a[0][0]` reads 50 natively (c
+  ## and cpp, orc and arc); the bracket was read as a fresh value, a trusted
+  ## wrong `sxUnsat`. The first element that is an lvalue stands for the
+  ## memory the formal shares.
+  let packed = a.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and
+               a.typeKind in {ntyVarargs, ntyOpenArray}
   var bare = a
   while bare.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkHiddenCallConv,
                       nnkConv} and bare.len > 0:
     bare = bare[^1]
+  if packed and bare.kind == nnkBracket:
+    for e in bare:
+      let r = byValueActual(e)
+      if r != nil: return r
+    return nil
   if bare.kind in {nnkCall, nnkCommand} and bare.len >= 2 and
      bare[0].kind == nnkSym and bare[0].strVal == "toOpenArray":
     bare = bare[1]

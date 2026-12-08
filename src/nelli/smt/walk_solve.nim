@@ -5675,57 +5675,85 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     else:
       check
   var blocks: seq[Z3Bool]
-  for round in 0 ..< abstractionRounds:
-    if not clockLeft(): return
-    let sA = ownContextSolver(ctx, abstracted & blocks, pre)
-    let rA = step("abstraction", ownContextCheck(sA))
-    if rA == zsUnsat:
-      return (true, zsUnsat, sA, nil, 0'u)
-    if rA != zsSat: return
-    let m = translate(sA.model(), ctx)
-    proc ground(t: Z3AnyAst): bool =
-      ## `t` has no uninterpreted constant: a value.
-      var st = @[t]
-      while st.len > 0:
-        let u = st.pop()
-        if getAstKind(u) != akApp: continue
-        let app = unpackApp(u)
-        if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
-        for a in app.args: st.add a
-      true
-    proc eqRaw(a, b: RawZ3Ast): Z3Bool =
-      wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, a, b))
-    var pins, at: seq[Z3Bool]
+  proc ground(t: Z3AnyAst): bool =
+    ## `t` has no uninterpreted constant: a value.
+    var st = @[t]
+    while st.len > 0:
+      let u = st.pop()
+      if getAstKind(u) != akApp: continue
+      let app = unpackApp(u)
+      if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
+      for a in app.args: st.add a
+    true
+  proc eqRaw(a, b: RawZ3Ast): Z3Bool =
+    wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, a, b))
+  template atPoint(m: Z3Model; leaves: static bool; bail: untyped) =
+    ## Confirms the operand point `m` chose: returns the decided SAT, runs
+    ## `bail` when the point cannot be judged, else refines (`blocks`).
+    ## With `leaves`, the free constants under the operands (not a
+    ## registered term) are pinned to `m`'s values too, and the point
+    ## blocked is theirs: the confirm is then an evaluation (an operand
+    ## pinned alone, `1.0 / x == 2.0`, can make it invert a division).
+    var pins, ats: seq[Z3Bool]
     var valFroms, valTos: seq[RawZ3Ast]
     var vals: seq[Z3AnyAst]   # holds the values `valTos` names
     var natives: seq[tuple[k: int, at: seq[Z3Bool], v: Z3AnyAst]]
+    var judged = true
     for k, i in sites:
       let st = abstractionSites[i]
       var siteAt: seq[Z3Bool]
       for a in st.args:
         let av = m.eval(a, modelCompletion = true)
-        if not ground(av): return
+        if not ground(av): judged = false
         vals.add av
         pins.add eqRaw(a.raw, av.raw)
         siteAt.add eqRaw(subst(a.raw).raw, av.raw)
-      at.add siteAt
+      ats.add siteAt
+      if not judged: break
       if st.native != nil:
         # PRC-41b part 2: the term is a free constant; its value at this
         # point is the routine's, run in this binary on the operands'.
         var avs: seq[Z3AnyAst]
         for a in st.args: avs.add m.eval(a, modelCompletion = true)
         let nvo = st.native(ctx, st.family, avs)
-        if nvo.isNone: return
+        if nvo.isNone:
+          judged = false
+          break
         let nv = nvo.get
         vals.add nv
         pins.add eqRaw(st.term.raw, nv.raw)
         natives.add (k, siteAt, nv)
       else:
         let v = m.eval(st.term, modelCompletion = true)
-        if not ground(v): return
+        if not ground(v):
+          judged = false
+          break
         vals.add v
         valFroms.add st.term.raw
         valTos.add v.raw
+    if not judged: bail
+    when leaves:
+      var leafAt: seq[Z3Bool]
+      var seenL = initHashSet[int]()
+      var stL: seq[Z3AnyAst]
+      for i in sites:
+        for a in abstractionSites[i].args: stL.add a
+      while stL.len > 0:
+        let u = stL.pop()
+        let id = astId(ctx, u.raw)
+        if id in seenL or id in byId: continue
+        seenL.incl id
+        if getAstKind(u) != akApp: continue
+        let app = unpackApp(u)
+        if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp and
+           app.args.len == 0:
+          let lv = m.eval(u, modelCompletion = true)
+          vals.add lv
+          pins.add eqRaw(u.raw, lv.raw)
+          leafAt.add pins[^1]
+        else:
+          for a in app.args: stL.add a
+      if leafAt.len > 0: ats = leafAt
     var fixed: seq[Z3Bool]
     if valFroms.len == 0:
       fixed = @roots
@@ -5740,7 +5768,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     let rP = step("abstractionConfirm", ownContextCheck(sP))
     if rP == zsSat:
       return (true, zsSat, sP, translate(sP.model(), ctx), 0'u)
-    if rP != zsUnsat or at.len == 0: return
+    if rP != zsUnsat or ats.len == 0: bail
     # Refine. A native site's value at this operand point is a fact of the
     # platform (the routine's own result), so the abstraction learns it:
     # `operand == value -> term == native value`.
@@ -5748,9 +5776,60 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
       var c = n.at[0]
       for p in n.at[1 .. ^1]: c = c and p
       blocks.add implies(c, eqRaw(held[n.k].raw, n.v.raw))
-    var b = at[0]
-    for p in at[1 .. ^1]: b = b and p
+    var b = ats[0]
+    for p in ats[1 .. ^1]: b = b and p
     blocks.add not b
+  # PRC-41b part 2: the native seed. A native site's free constant under
+  # IEEE arithmetic (`1.0 / tan(x)`: a 64-bit division of an unknown) can
+  # cost the abstraction its whole step bound, though the path pins the
+  # operands (`x == 0.5`). So the first point comes from the conjuncts of
+  # `roots` that hold no registered term, solved on their own: any model
+  # of them is an operand point like any other (the confirm step judges it
+  # against all of `roots`), and an UNSAT confirm teaches the abstraction
+  # the native values there, which fixes those constants for the rounds.
+  var hasNative = false
+  for i in sites:
+    if abstractionSites[i].native != nil: hasNative = true
+  if hasNative:
+    block seed:
+      ensureByteDomainKinds()
+      let andK = byteDomainKinds.andK
+      var free: seq[Z3Bool]
+      var conj: seq[Z3AnyAst]
+      for r in roots: conj.add toAnyAst(r)
+      while conj.len > 0:
+        let c = conj.pop()
+        if getAstKind(c) == akApp and
+           ord(Z3_get_decl_kind(ctx.raw, unpackApp(c).decl)) == andK:
+          for a in unpackApp(c).args: conj.add a
+          continue
+        var mentions = false
+        var seen = initHashSet[int]()
+        var st = @[c]
+        while st.len > 0 and not mentions:
+          let u = st.pop()
+          let id = astId(ctx, u.raw)
+          if id in seen: continue
+          seen.incl id
+          if id in byId: mentions = true
+          elif getAstKind(u) == akApp:
+            for a in unpackApp(u).args: st.add a
+        if not mentions: free.add wrap[Z3Bool](ctx, c.raw)
+      if free.len == 0: break seed
+      if not clockLeft(): return
+      let sS = ownContextSolver(ctx, free, pre)
+      if step("abstractionSeed", ownContextCheck(sS)) != zsSat: break seed
+      atPoint(translate(sS.model(), ctx), true):
+        break seed
+  for round in 0 ..< abstractionRounds:
+    if not clockLeft(): return
+    let sA = ownContextSolver(ctx, abstracted & blocks, pre)
+    let rA = step("abstraction", ownContextCheck(sA))
+    if rA == zsUnsat:
+      return (true, zsUnsat, sA, nil, 0'u)
+    if rA != zsSat: return
+    atPoint(translate(sA.model(), ctx), false):
+      return
 
 proc nativeSitesIn*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[int] =
   ## RFC-0016 PRC-41b part 2. The registered sites with a native evaluator

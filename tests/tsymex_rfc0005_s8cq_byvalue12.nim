@@ -72,6 +72,7 @@
 ## `keepP(o)`) are exact: a whole variable whose only cells are field cells,
 ## handed to a by-address formal, carries them under the formal's name.
 import std/[unittest, strutils, sets]
+from ./s8cu_helpers import pinFind
 import nelli
 import nelli/symex
 import nelli/smt/canonicalize
@@ -450,3 +451,25 @@ suite "tsymex_rfc0005_s8cq_byvalue12":
     pinFree(l12, "l12_n", sxUnknown)
     pinFree(l13, "l13_w", sxUnknown)
     pinFree(l13, "l13_n", sxUnknown)
+
+  test "K9 records: PRC-05e-d/e/f verdicts judged natively (pinFind)":
+    ## The closed rows PRC-05e-d, -e and -f pin this file; `pinFind` runs
+    ## each definite verdict natively and writes its K9 record.
+    check pinFind(l16, tLabel("l16_w")).status == sxSat
+    check pinFind(l16, tLabel("l16_n")).status == sxUnsat
+    check pinFind(l17, tLabel("l17_w")).status == sxSat
+    check pinFind(l17, tLabel("l17_n")).status == sxUnsat
+    check pinFind(l19, tLabel("l19_w")).status == sxSat
+    check pinFind(l19, tLabel("l19_n")).status == sxUnsat
+    check pinFind(l20, tLabel("l20_w")).status == sxSat
+    check pinFind(l20, tLabel("l20_n")).status == sxUnsat
+    check pinFind(l21, tLabel("l21_w")).status == sxSat
+    check pinFind(l21, tLabel("l21_n")).status == sxUnsat
+    check pinFind(l22, tLabel("l22_w")).status == sxSat
+    check pinFind(l22, tLabel("l22_n")).status == sxUnsat
+    check pinFind(l23, tLabel("l23_w")).status == sxSat
+    check pinFind(l23, tLabel("l23_n")).status == sxUnsat
+    check pinFind(l24, tLabel("l24_w")).status == sxSat
+    check pinFind(l24, tLabel("l24_n")).status == sxUnsat
+    check pinFind(l29, tLabel("l29_w")).status == sxSat
+    check pinFind(l29, tLabel("l29_n")).status == sxUnsat

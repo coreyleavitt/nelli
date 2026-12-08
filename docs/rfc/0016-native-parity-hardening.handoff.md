@@ -5832,7 +5832,7 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 
 - Landed on the integration branch as walker 743 (renumbered from placeholder 774), merged over PRC-05e (742); PRC-05j closed. A `var` local is always a copy (all twelve native builds), so the IR marks it (`lIsVarCopy`, keyed `St<Lv:`; key bytes change for every `var` local) and `bindsViewWholeShape` skips a `var` copy of a Table whose key and value types hold no `ref` or `ptr` (`varCopyHoldsNothing`). A `let` over a formal is a cursor under orc and arc and keeps the decline (`sHoldLet`). Repinned on the way: `ch_any` declines for the real S8bx hazard (assigning back over a seq a view holds), and `gd_live` was a stale decline pin since PRC-05g (walker 578; native agrees with sat; refuting twin `gd_dead` unsat). Verified before merge: `p05j-c/cpp` (15) and `p05j2-c/cpp` (11), green apart from the A2a audit, red at the integration base since HRV-24g.
 
-## 2026-12-07 -- INT-tri1: red S8cn/S8cq suites at the integration head 9c52f04e (walker 743 -> 777, placeholder) -- `wip/w5-tri1`
+## 2026-12-07 -- INT-tri1: red S8cn/S8cq suites at the integration head 9c52f04e (walker 743 -> 777, placeholder; landed as 744) -- `wip/w5-tri1`
 
 - Eight suites red on c and cpp after the PRC-05 landings: `tsymex_rfc0005_s8cn_seqview`, `tsymex_rfc0005_s8cq_byvalue`, `_byvalue2`, `_byvalue3`, `_byvalue6`, `_byvalue8`, `_byvalue9`, `_byvalue10`. Each confirmed red at 9c52f04e (eos `tri1-base`, c; `_byvalue9` locally). All but one were decline pins the landings rightly decided; one was a real false verdict, fixed in the walker.
 - Native probe (one program, every shape, x in -3, 0, 3, 7, 49, 51; c and cpp, orc and arc; four settings identical):
@@ -5853,3 +5853,5 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 - Bookkeeping: lineage bullet `INT-tri1 (743->777, placeholder)`, CR2 doc line, `== "777"` and `>= 777` floor. No key bytes change.
 - Measured locally (c): `_byvalue9` green after the fix; the native probe on four settings. Not run locally: the repinned files (eos).
 - Runs: eos `tri1-c` and `tri1-cpp` (the eight suites, `tsymex_phase15_CR2_cachekey`, `tsymex_0016_k2a_census`) launched at commit; not read here.
+
+- 2026-12-08 INT-tri1 landed as walker 744 (renumbered from placeholder 777): seven integration-red suites repinned exact after native checks; byvalue9 varargs/openArray built from lvalue elements now declines as shared memory (byValueActual). Gate tri1-c/cpp 10/10 green.

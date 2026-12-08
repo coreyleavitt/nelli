@@ -211,7 +211,7 @@ for x in [1, 2]:
 suite "tsymex_rfc0005_s8cq_byvalue9":
   test "walker version floor":
     # RFC-0016 INT-tri1: a varargs formal packed from `gs` shares its memory.
-    check parseInt(symexWalkerVersion) >= 777
+    check parseInt(symexWalkerVersion) >= 744
   test "verdicts against Nim":
     pin(pChain, "chain_r50", true, sxUnknown)
     pin(pChain, "chain_rx", false, sxUnknown)

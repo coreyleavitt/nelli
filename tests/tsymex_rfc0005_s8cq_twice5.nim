@@ -235,14 +235,14 @@ suite "tsymex_rfc0005_s8cq_twice5":
     pin(c31, "c31_ok", true, sxSat)
     pin(c31, "c31_bad", false, sxUnsat)
     # c32: gPs[nextI()][] += 1
-    pin(c32, "c32_ok", true, sxUnknown)
-    pin(c32, "c32_bad", false, sxUnknown)
+    pin(c32, "c32_ok", true, sxSat)
+    pin(c32, "c32_bad", false, sxUnsat)
     # c33: inc(gOxs[nextI()].x)
     pin(c33, "c33_ok", true, sxSat)
     pin(c33, "c33_bad", false, sxUnsat)
     # c34: gOxs[nextI()].x += 1
-    pin(c34, "c34_ok", true, sxUnknown)
-    pin(c34, "c34_bad", false, sxUnknown)
+    pin(c34, "c34_ok", true, sxSat)
+    pin(c34, "c34_bad", false, sxUnsat)
     # c35: swap(gOxs[nextI()].x, y)
     pin(c35, "c35_ok", true, sxSat)
     pin(c35, "c35_bad", false, sxUnsat)

@@ -39,12 +39,14 @@ suite "S8cq compile stops":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 252
 
-  test "an alias of an object declines":
+  test "an alias of an object compiles and is decided":
     block:
+      # `gAl.x = x; gAl.x == 3` is hit at x = 3: the alias no longer stops
+      # the compile and the field write is modelled (sat, no decline).
       let k9r = symexFind(pAl, tLabel("al"))
-      check k9r.status == sxUnknown
-      check k9r.errors.named(feUnsupportedExprKind)
-      check k9r.errors.named(feUnsupportedStmtKind)
+      check k9r.status == sxSat
+      check not k9r.errors.named(feUnsupportedExprKind)
+      check not k9r.errors.named(feUnsupportedStmtKind)
 
   test "a by-reference formal declines":
     symexCaptureBegin()

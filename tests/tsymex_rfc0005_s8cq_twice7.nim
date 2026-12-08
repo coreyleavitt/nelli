@@ -235,8 +235,8 @@ suite "tsymex_rfc0005_s8cq_twice7":
     pin(c50, "c50_ok", true, sxSat)
     pin(c50, "c50_bad", false, sxUnsat)
     # c51: gA2[nextI()] += 1
-    pin(c51, "c51_ok", true, sxUnknown)
-    pin(c51, "c51_bad", false, sxUnknown)
+    pin(c51, "c51_ok", true, sxSat)
+    pin(c51, "c51_bad", false, sxUnsat)
     # c52: getOA().a[0] += 1
     pin(c52, "c52_ok", true, sxUnknown)
     pin(c52, "c52_bad", false, sxUnknown)

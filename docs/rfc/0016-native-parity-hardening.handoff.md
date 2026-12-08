@@ -5859,3 +5859,12 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 | l07 | -- | `l07_50` 8 | decline kept; designable gap (`wv(s, s)`: the payload is shared and the write precedes the read on every build) |
 
 - Verification: eos `p05eb2-c` / `p05eb2-cpp`.
+
+## 2026-12-07 -- PRC-05e-c: S8cq's by-value gaps (walker 775 -> 778, placeholder) -- `wip/w5-p05ec` (base 43af99f5); row PRC-05e-c closed, PRC-05e-d opened
+
+- `l07`/`l10` (`wv(s, s)`, `de5f0911`): the `var` formal handed the same local is the location `ptrAliasBinds` spells the by-value formal as. `l01`/`l02` (`5fc78a63`): an `O4` formal (passed by address) whose address the callee takes is passed as the actual's location. Lineage bullet and `parseInt` floors at `be007a7e`.
+- `l06`: `wcb(c, s)` with `let c = proc () = s[0] = 50`. `closureLetLambda` finds the one formal-less void lambda a routine-local `let` holds (`procValueTargets(byValArg = true)`; no `return`, declaration, `block`, `try` or nested routine in its body); `ptrAliasBinds` binds the by-value seq formal to the captured local when the callee with the lambda inlined at each `cb()` (`closureInline`) writes it only as payload elements (`scanPtrAlias`, the local in the pointer's place); `procActualBinds` binds the proc formal to the lambda (captures by name) only when that alias bind holds, and `substProcFormals` inlines the body. New twins `l14` (read before and after: x, then 50); `l15` (the lambda assigns `s` whole) stays declined, not run natively.
+- Native probe (`scratchpad/p05ec-probe/probe.nim`; c and cpp; orc and arc; default, `-d:release`, `-d:danger`; x over 1, 2, 0, -7, 49, 51, 999, -999): `l06_50`, `l14_x50`, `l10_x50`, `mid_w` each 96/96 (8 inputs x 12 builds), every other label 0.
+- Gap: `l16` (`midP(a) = keepP(a)`, an `O4` handed on to the routine that takes its address) natively reaches the caller's field, declined; pinned declined with its native hit, row PRC-05e-d.
+- Claims: the CR2 cachekey PRC-05e-c doc bullet and the canonicalize lineage bullet now state the closure bind as landed.
+- Verification: eos `p05ec-c` / `p05ec-cpp`.

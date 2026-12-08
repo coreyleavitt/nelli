@@ -46,6 +46,10 @@
 ## the lambda writes one of its elements. `l14` reads before and after the
 ## call (x, then 50). `l15` (the lambda assigns `s` whole) frees the payload
 ## the formal names and stays declined; it is not run natively.
+## `l16` hands the by-address `O4` formal on to `keepP` (`midP(a) =
+## keepP(a)`): natively the caller's field, hit on the twelve builds, but
+## declined (a gap of this row: only the callee that takes the address passes
+## its formal as the actual's location).
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -95,6 +99,7 @@ proc pa(a: O4): ptr int = unsafeAddr a.x
 proc keepP(a: O4) = gPi = unsafeAddr a.x
 proc pa1(a: O1): ptr int = unsafeAddr a.x
 proc keepP1(a: O1) = gPi = unsafeAddr a.x
+proc midP(a: O4) = keepP(a)
 proc wg(a: seq[int]): int = (gs[0] = 50; a[0])
 proc wvia(a: seq[int]): int = (gPs[][0] = 50; a[0])
 proc wcell(a: seq[int]): int = (gPi[] = 50; a[0])
@@ -212,6 +217,13 @@ proc l15(x: int) =
   let r = wcb(c, s)
   if r == 50: symexTarget("l15_50")
   else: symexTarget("l15_n")
+proc l16(x: int) =
+  if x == 50: return
+  var o = O4(x: x)
+  midP(o)
+  o.x = 50
+  if gPi[] == 50: symexTarget("l16_w")
+  else: symexTarget("l16_n")
 var gPR: ptr ref int
 proc wPR(a: ref int): int =
   new gPR[]
@@ -230,6 +242,7 @@ for x in [1, 2]:
   nat(l09(x))
   nat(l10(x))
   nat(l14(x))
+  nat(l16(x))
 
 suite "tsymex_rfc0005_s8cq_byvalue12":
   test "verdicts against Nim":
@@ -249,6 +262,8 @@ suite "tsymex_rfc0005_s8cq_byvalue12":
     pin(l14, "l14_n", false, sxUnsat)
     pinFree(l15, "l15_50", sxUnknown)
     pinFree(l15, "l15_n", sxUnknown)
+    pin(l16, "l16_w", true, sxUnknown)
+    pin(l16, "l16_n", false, sxUnknown)
     pin(l07, "l07_50", true, sxSat)
     pin(l07, "l07_n", false, sxUnsat)
     pin(l08, "l08_50", true, sxSat)

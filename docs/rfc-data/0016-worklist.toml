@@ -676,6 +676,28 @@ cells = []
 pins = ["tsymex_0016_prc05e_orc", "tsymex_0016_prc05e_arc"]
 
 [[row]]
+id = "PRC-05e-c"
+table = "5.2b"
+title = "S8cq's by-value gaps: a `var` and a by-value formal of one seq, the address of a by-address object formal, a known closure literal capturing the by-value seq"
+state = "closed"
+note = "closed at walker 778 (placeholder; base 43af99f5). Native probe (c and cpp; orc and arc, each at default, `-d:release`, `-d:danger`; all twelve identical; x over 8 inputs): `wv(s, s)` reads 50 after the `var` formal's element write (`l07`) and x then 50 around it (`l10`); `pa(o)[] = 50` and `keepP(o)` over `O4` (over three words, passed by address) reach the caller's live `o.x` (`l01`, `l02`); `wcb(c, s)` with `let c = proc () = s[0] = 50` reads 50 (`l06`), x then 50 around the call (`l14`). Model (`dsl_parser.nim`): a `var` formal handed the same routine-local as the by-value formal is the location `ptrAliasBinds` spells the formal as (a `var` bind `j`); an object formal Nim passes by address (`cgPassedByAddress`) whose address the callee takes is passed as the actual's location (`addrTakenArrayFormal`, `objectFormalIsActual`); a plain proc formal handed a routine-local `let` that can only hold one formal-less, void lambda capturing the by-value seq actual (`closureLetLambda`) specialises the callee with the lambda's body inlined at each call of the formal (`closureInline`, `procActualBinds`, its captures the caller's names) and the by-value formal spelled as the captured local, when the inlined body writes it only as payload elements (`scanPtrAlias`). Declined by design: `l11` a whole assignment through the `var` formal and `l15` in the lambda (frees the payload the formal names), `l12`/`l13` the address of a copied small object (`O1`: the callee's copy, dead after the return), a temporary or `let` actual, a lambda with a declaration, `return`, `block`, `try` or a nested routine, a lambda reading the captured seq or writing another capture. Gap (declined, natively the caller's field on all twelve builds): `l16`, the by-address formal handed on to the routine taking its address (`midP(a) = keepP(a)`), row PRC-05e-d."
+source = "S8cq triage on `wip/w5-p05eb` (2026-12-07)"
+evidence = "red before each GREEN (local c): `l07`/`l10` (`de5f0911`), `l01`/`l02` (`5fc78a63`), `l06`/`l14` `sxUnknown` (`feUnsupportedOp` `cb()` calls through a proc value, `ceClosureBodyUncertain`); green (778, local c): sat and refuting twins pinned against Nim in `tests/tsymex_rfc0005_s8cq_byvalue12.nim`; `l11`, `l12`, `l13`, `l15` `pinFree`d declined, `l16` pinned declined with its native hit."
+moves = "a by-value formal sharing its payload with a `var` formal or a captured local, and a by-address object formal whose address is taken: declined before, decided"
+cells = []
+pins = ["tsymex_rfc0005_s8cq_byvalue12"]
+
+[[row]]
+id = "PRC-05e-d"
+table = "5.2b"
+title = "A by-address object formal handed on to the routine that takes its address (`midP(a) = keepP(a)`)"
+state = "open"
+note = "Open. Natively (the twelve builds of PRC-05e-c) `keepP`'s `unsafeAddr a.x` is the caller's live `o.x` through `midP`, so the write after the call is read through `gPi`; declined today (`l16` in `tsymex_rfc0005_s8cq_byvalue12`): only the callee that takes the address passes its formal as the actual's location (`objectFormalIsActual`). Model: carry the location through a by-address formal handed on unchanged."
+source = "PRC-05e-c (2026-12-07)"
+cells = []
+pins = ["tsymex_rfc0005_s8cq_byvalue12"]
+
+[[row]]
 id = "PRC-05f"
 table = "5.2b"
 title = "A `var`, parameter or computed proc value handed a view and its Table (`closureTakesView`)"

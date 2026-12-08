@@ -14327,6 +14327,73 @@ proc formalAddressTaken(impl: NimNode; skip: seq[string] = @[]): bool =
     false
   impl.len > 6 and walk(impl[6])
 
+type CgPassing = enum
+  ## RFC-0016 PRC-05c-b. How the C (and C++) code generator passes a
+  ## by-value formal of a type.
+  cpUnknown  ## decided by something not read here: decline
+  cpCopy     ## the bytes, copied at the call
+  cpAddress  ## the actual's address
+
+proc cgPassedByAddress(ty: NimNode): CgPassing =
+  ## RFC-0016 PRC-05c-b. Replicates `ccgIntroducedPtr` (Nim 2.2.10,
+  ## `compiler/ccgutils.nim` lines 79-109, called for every formal from
+  ## `genProcParams` in `compiler/ccgtypes.nim` lines 565 and 622, the same
+  ## function on the c and cpp backends) for a formal with no pragma of its
+  ## own: `tfByRef` (a `{.byref.}` type) is the address and `tfByCopy`
+  ## (`{.bycopy.}`) the copy, whatever the size (lines 86-87); an object
+  ## larger than `3 * floatSize` (24 bytes on every target: `floatSize` is
+  ## 8) is the address (line 96), a final object with no base at most that is
+  ## a copy (line 98), and any other object (`of`, inheritable) the address
+  ## (line 101). An array is not named there: its C type is an array, which a
+  ## C parameter decays to a pointer, the address on every setting probed. A
+  ## `sink` formal under refc (line 93), a forward-declared object (line 90)
+  ## and any other type pragma (`importc`, `inheritable`, `final`, `pure`)
+  ## are `cpUnknown`, as is a type whose size the VM cannot give, and a type
+  ## holding a seq, a string or a ref: its size, so its passing, is the
+  ## memory manager's (an object of a seq and an int is 24 bytes under orc,
+  ## 16 under refc).
+  if ty == nil or holdsPayload(ty, 0) or typeHoldsRef(ty): return cpUnknown
+  case ty.typeKind
+  of ntyArray:
+    if getSize(ty) < 0: return cpUnknown
+    cpAddress
+  of ntyObject:
+    # A generic instance or an anonymous type is not read here.
+    if ty.kind != nnkSym: return cpUnknown
+    let d = ty.getImpl
+    if d.kind != nnkTypeDef or d.len < 3: return cpUnknown
+    var pragma = ""
+    if d[0].kind == nnkPragmaExpr:
+      if d[0].len < 2 or d[0][1].len != 1: return cpUnknown
+      let p = d[0][1][0]
+      if p.kind notin {nnkIdent, nnkSym}: return cpUnknown
+      pragma = nimIdentNormalize(p.strVal)
+      if pragma notin ["byref", "bycopy"]: return cpUnknown
+    elif d[0].kind != nnkSym: return cpUnknown
+    if d[1].kind != nnkEmpty: return cpUnknown
+    let impl = ty.getTypeImpl
+    if impl.kind != nnkObjectTy or impl.len < 3: return cpUnknown
+    if pragma == "byref": return cpAddress
+    if pragma == "bycopy": return cpCopy
+    let sz = getSize(ty)
+    if sz < 0: return cpUnknown
+    if sz > 3 * 8: return cpAddress
+    if impl[1].kind != nnkEmpty: return cpAddress
+    cpCopy
+  else: cpUnknown  # k2: fail-closed: cpUnknown: globalAliasBinds binds only cpAddress; the call keeps its decline
+
+proc objectFormalIsActual(ti: NimNode): bool =
+  ## RFC-0016 PRC-05e-c. A by-value formal of the object type `ti` is the
+  ## actual's storage: Nim passes it by address (`cgPassedByAddress`) and it
+  ## has no case part (its arm is not read here).
+  if cgPassedByAddress(ti) != cpAddress: return false
+  proc hasCase(n: NimNode): bool =
+    if n.kind == nnkRecCase: return true
+    for c in n:
+      if hasCase(c): return true
+    false
+  not hasCase(ti.getTypeImpl)
+
 proc formalAt(impl: NimNode; k: int): tuple[sym, ty: NimNode] =
   ## RFC-0016 S8ch. The `k`th formal of the routine `impl` and its declared
   ## type node, or nils.
@@ -14348,9 +14415,21 @@ proc addrTakenArrayFormal(impl: NimNode; k: int): bool =
   ## such a formal as a `var` formal (`parseCalleeImpl`), which is exact for
   ## a `var` actual (copy-in/copy-out) and for a temporary (a copy no one
   ## reads back); `arrayFormalActualDecline` declines every other actual.
+  ## RFC-0016 PRC-05e-c: an object formal Nim passes by address
+  ## (`cgPassedByAddress` is `cpAddress`) is read so too: its C parameter is
+  ## the actual's address, so `unsafeAddr a.x` is the caller's field, live
+  ## while the caller's frame is (measured on c and cpp, orc and arc,
+  ## default, `-d:release` and `-d:danger`: a write through it is read
+  ## back by the caller). A case object is not: its arm is not read here.
+  ## An object Nim copies at the call is the callee's own copy, dead after
+  ## the return, and keeps the decline (`formalAddressTaken`).
   let f = formalAt(impl, k)
   if f.sym == nil or f.sym.kind != nnkSym or f.ty.kind == nnkVarTy: return false
-  if f.sym.typeKind != ntyArray: return false
+  case f.sym.typeKind
+  of ntyArray: discard
+  of ntyObject:
+    if not objectFormalIsActual(f.sym.getTypeInst): return false
+  else: return false  # k2: fail-closed: false: the formal is the walk's copy; an address of it keeps `formalAddressTaken`'s decline
   proc walk(n: NimNode; name: string): bool =
     if n.kind in {nnkAddr, nnkHiddenAddr} or
        (n.kind in {nnkCall, nnkCommand} and n.len > 1 and n[0].kind == nnkSym and
@@ -14498,61 +14577,6 @@ type GlobalAliasScan = object
   bad: bool
   byAddr: bool
   seen: seq[NimNode]
-
-type CgPassing = enum
-  ## RFC-0016 PRC-05c-b. How the C (and C++) code generator passes a
-  ## by-value formal of a type.
-  cpUnknown  ## decided by something not read here: decline
-  cpCopy     ## the bytes, copied at the call
-  cpAddress  ## the actual's address
-
-proc cgPassedByAddress(ty: NimNode): CgPassing =
-  ## RFC-0016 PRC-05c-b. Replicates `ccgIntroducedPtr` (Nim 2.2.10,
-  ## `compiler/ccgutils.nim` lines 79-109, called for every formal from
-  ## `genProcParams` in `compiler/ccgtypes.nim` lines 565 and 622, the same
-  ## function on the c and cpp backends) for a formal with no pragma of its
-  ## own: `tfByRef` (a `{.byref.}` type) is the address and `tfByCopy`
-  ## (`{.bycopy.}`) the copy, whatever the size (lines 86-87); an object
-  ## larger than `3 * floatSize` (24 bytes on every target: `floatSize` is
-  ## 8) is the address (line 96), a final object with no base at most that is
-  ## a copy (line 98), and any other object (`of`, inheritable) the address
-  ## (line 101). An array is not named there: its C type is an array, which a
-  ## C parameter decays to a pointer, the address on every setting probed. A
-  ## `sink` formal under refc (line 93), a forward-declared object (line 90)
-  ## and any other type pragma (`importc`, `inheritable`, `final`, `pure`)
-  ## are `cpUnknown`, as is a type whose size the VM cannot give, and a type
-  ## holding a seq, a string or a ref: its size, so its passing, is the
-  ## memory manager's (an object of a seq and an int is 24 bytes under orc,
-  ## 16 under refc).
-  if ty == nil or holdsPayload(ty, 0) or typeHoldsRef(ty): return cpUnknown
-  case ty.typeKind
-  of ntyArray:
-    if getSize(ty) < 0: return cpUnknown
-    cpAddress
-  of ntyObject:
-    # A generic instance or an anonymous type is not read here.
-    if ty.kind != nnkSym: return cpUnknown
-    let d = ty.getImpl
-    if d.kind != nnkTypeDef or d.len < 3: return cpUnknown
-    var pragma = ""
-    if d[0].kind == nnkPragmaExpr:
-      if d[0].len < 2 or d[0][1].len != 1: return cpUnknown
-      let p = d[0][1][0]
-      if p.kind notin {nnkIdent, nnkSym}: return cpUnknown
-      pragma = nimIdentNormalize(p.strVal)
-      if pragma notin ["byref", "bycopy"]: return cpUnknown
-    elif d[0].kind != nnkSym: return cpUnknown
-    if d[1].kind != nnkEmpty: return cpUnknown
-    let impl = ty.getTypeImpl
-    if impl.kind != nnkObjectTy or impl.len < 3: return cpUnknown
-    if pragma == "byref": return cpAddress
-    if pragma == "bycopy": return cpCopy
-    let sz = getSize(ty)
-    if sz < 0: return cpUnknown
-    if sz > 3 * 8: return cpAddress
-    if impl[1].kind != nnkEmpty: return cpAddress
-    cpCopy
-  else: cpUnknown  # k2: fail-closed: cpUnknown: globalAliasBinds binds only cpAddress; the call keeps its decline
 
 proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
                      depth: int)
@@ -16271,11 +16295,11 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
         if why.len == 0: arrayLv = arrayFormalPath(n, i)
         if why.len > 0:
           preamble.add ctx.declineAtSite(feUnsupportedOp,
-            siteMsg(n, "array argument `" & n[i].repr & "` of `" &
+            siteMsg(n, "argument `" & n[i].repr & "` of `" &
                     calleeSym.strVal & "`, whose formal's address the " &
                     "callee takes: " & why & " (RFC-0016 S8ch; " &
                     "feUnsupportedOp)"),
-            "array argument whose formal's address the callee takes " &
+            "by-address argument whose formal's address the callee takes " &
             "(feUnsupportedOp)")
       # RFC-0016 HRV-07i: a seq of routines passed by value to a formal the
       # callee is specialised to (`procSeqPassBinds`) is a local no nested
@@ -31539,6 +31563,10 @@ proc addrRootSym(t: NimNode): NimNode =
   if t.kind == nnkSym and symKind(t) == nskParam and
      t.typeKind == ntyArray and t.getTypeInst.kind != nnkVarTy:
     return t
+  # RFC-0016 PRC-05e-c: so is an object formal Nim passes by address.
+  if t.kind == nnkSym and symKind(t) == nskParam and
+     t.typeKind == ntyObject and objectFormalIsActual(t.getTypeInst):
+    return t
   if t.kind == nnkHiddenDeref and t.len == 1 and t[0].kind == nnkSym and
      symKind(t[0]) == nskParam and t[0].getTypeInst.kind == nnkVarTy:
     return t[0]
@@ -40713,7 +40741,8 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
                          rangeHi: cls.range.hi,
                          hasRange: cls.range.hasRange,
                          # RFC-0016 S8ch: the actual's location.
-                         isVar: isVar or (cls.ty.kind == itArray and
+                         # RFC-0016 PRC-05e-c: or an object passed by address.
+                         isVar: isVar or (cls.ty.kind in {itArray, itTuple} and
                                           addrTakenArrayFormal(monoImpl,
                                                                base + j)),
                          isIntOffset: id[j].strVal in intOffsetParams)

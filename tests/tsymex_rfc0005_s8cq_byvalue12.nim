@@ -29,6 +29,15 @@
 ## `l11` (a whole assignment through the `var` formal) frees the payload the
 ## by-value formal names and stays declined; it is not run natively (a read
 ## of freed memory).
+##
+## `l01` and `l02` are exact since this row too: `O4` is over three words, so
+## Nim passes the formal by address (`cgPassedByAddress`) and `unsafeAddr
+## a.x` is the caller's `o.x`, live with the caller's frame (measured on the
+## twelve builds: each hits its first label). The walk passes such a formal
+## as the actual's location (`addrTakenArrayFormal`, S8ch's). `l12`/`l13` are
+## the same shapes over `O1`, which Nim copies at the call: the address is
+## the callee's copy, dead after the return, and stays declined; not run
+## natively (a read or write of a returned frame).
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -67,6 +76,8 @@ template pinFree(fn: typed; lbl: static string; want: SymexStatusKind) =
 type
   O4 = object
     x, b, c, d: int
+  O1 = object
+    x: int
 var gs: seq[int]
 var gO4: O4
 var gPi: ptr int
@@ -74,6 +85,8 @@ var gPs: ptr seq[int]
 var gR: ref seq[int]
 proc pa(a: O4): ptr int = unsafeAddr a.x
 proc keepP(a: O4) = gPi = unsafeAddr a.x
+proc pa1(a: O1): ptr int = unsafeAddr a.x
+proc keepP1(a: O1) = gPi = unsafeAddr a.x
 proc wg(a: seq[int]): int = (gs[0] = 50; a[0])
 proc wvia(a: seq[int]): int = (gPs[][0] = 50; a[0])
 proc wcell(a: seq[int]): int = (gPi[] = 50; a[0])
@@ -160,6 +173,19 @@ proc l11(x: int) =
   let r = wvw(s, s)
   if r == 50: symexTarget("l11_50")
   else: symexTarget("l11_n")
+proc l12(x: int) =
+  if x == 50: return
+  var o = O1(x: x)
+  pa1(o)[] = 50
+  if o.x == 50: symexTarget("l12_w")
+  else: symexTarget("l12_n")
+proc l13(x: int) =
+  if x == 50: return
+  var o = O1(x: x)
+  keepP1(o)
+  o.x = 50
+  if gPi[] == 50: symexTarget("l13_w")
+  else: symexTarget("l13_n")
 var gPR: ptr ref int
 proc wPR(a: ref int): int =
   new gPR[]
@@ -180,10 +206,10 @@ for x in [1, 2]:
 
 suite "tsymex_rfc0005_s8cq_byvalue12":
   test "verdicts against Nim":
-    pin(l01, "l01_w", true, sxUnknown)
-    pin(l01, "l01_n", false, sxUnknown)
-    pin(l02, "l02_w", true, sxUnknown)
-    pin(l02, "l02_n", false, sxUnknown)
+    pin(l01, "l01_w", true, sxSat)
+    pin(l01, "l01_n", false, sxUnsat)
+    pin(l02, "l02_w", true, sxSat)
+    pin(l02, "l02_n", false, sxUnsat)
     pin(l03, "l03_x", true, sxSat)
     pin(l03, "l03_n", false, sxUnsat)
     pin(l04, "l04_50", true, sxSat)
@@ -202,3 +228,7 @@ suite "tsymex_rfc0005_s8cq_byvalue12":
     pin(l10, "l10_n", false, sxUnsat)
     pinFree(l11, "l11_50", sxUnknown)
     pinFree(l11, "l11_n", sxUnknown)
+    pinFree(l12, "l12_w", sxUnknown)
+    pinFree(l12, "l12_n", sxUnknown)
+    pinFree(l13, "l13_w", sxUnknown)
+    pinFree(l13, "l13_n", sxUnknown)

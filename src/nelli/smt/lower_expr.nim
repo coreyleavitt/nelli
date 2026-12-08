@@ -6772,6 +6772,16 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     let base = lower(env, e.trBase)
     if cur.kind != svTable or base.kind != svTable:
       SymVal(kind: svBool, bo: mkBool(true))
+    elif e.trMoved:
+      # RFC-0016 PRC-05m: a rehash is a change of the slot count where both
+      # are known (`tabCapacityKnown`; the count never shrinks, `del` keeps
+      # it). Where either is not, any key added may have rehashed, and one
+      # added with another removed (the length kept) too.
+      if tabCapacityKnown(cur) and tabCapacityKnown(base):
+        SymVal(kind: svBool, bo: simplify(cur.tabCap != base.tabCap))
+      else:
+        SymVal(kind: svBool, bo: (cur.tabSize > base.tabSize) or
+          presenceRemoved(cur.tabPresentRaw, base.tabPresentRaw))
     else:
       SymVal(kind: svBool, bo: presenceRemoved(cur.tabPresentRaw,
                                                base.tabPresentRaw))

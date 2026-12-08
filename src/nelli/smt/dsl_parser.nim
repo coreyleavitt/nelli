@@ -648,7 +648,10 @@ proc emitExpr*(e: IRExpr): NimNode =
   of iekTableDel:
     newCall(bindSym"mkTableDel", emitExpr(e.mutRecv), emitExpr(e.mutArg))
   of iekTabRemovedSince:   # RFC-0005 S8bx (item 4)
-    newCall(bindSym"mkTabRemovedSince", emitExpr(e.trCur), emitExpr(e.trBase))
+    if e.trMoved:   ## RFC-0016 PRC-05m
+      newCall(bindSym"mkTabMovedSince", emitExpr(e.trCur), emitExpr(e.trBase))
+    else:
+      newCall(bindSym"mkTabRemovedSince", emitExpr(e.trCur), emitExpr(e.trBase))
   of iekSetIncl:
     newCall(bindSym"mkSetIncl", emitExpr(e.mutRecv), emitExpr(e.mutArg))
   of iekSetExcl:
@@ -21904,6 +21907,13 @@ var miElemGuards {.compileTime.}: seq[tuple[mark: string; loc, site: NimNode;
   ## address, the seq's location, the loop and its length `L`; each use of
   ## the element is preceded by a check that the length is still `L`
   ## (`miElemGuard`).
+var tabViewGuards {.compileTime.}: seq[tuple[v, loc, site: NimNode;
+                                            snap: string]]
+  ## RFC-0016 PRC-05m. While a Table's `mpairs` / `mvalues` body is parsed
+  ## (`parseTableForLoop`): the loop variable, the Table's location, the loop
+  ## and the Table as the iteration began. A read of the variable after a
+  ## rehash (`mkTabMovedSince`) reads the store Nim's `enlarge` freed, and
+  ## declines on that path; elsewhere the slot is where it was.
 
 proc pointerCastIR(n: NimNode; preamble: var seq[IRStmt];
                    ctx: ParseCtx): IRExpr =
@@ -23585,6 +23595,22 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                       "(feUnsupportedOp)"),
               "mitems element used after a resize (feUnsupportedOp)"))])
           break
+  if tabViewGuards.len > 0 and n.kind == nnkSym:
+    for g in countdown(tabViewGuards.high, 0):
+      var gd = tabViewGuards[g]   # a copy (VM let-aliasing, S8ab)
+      if n == gd.v:
+        var lp: seq[IRStmt]
+        let tabNow = parseExpr(gd.loc, lp, ctx)
+        preamble.add lp
+        preamble.add mkIf(@[mkBranch(mkTabMovedSince(tabNow, mkVar(gd.snap)),
+          ctx.declineAtSite(feUnsupportedOp,
+            siteMsg(gd.site, "RFC-0016 PRC-05m: the loop variable `" &
+                    gd.v.strVal & "` is read after a key added to `" &
+                    gd.loc.repr & "` rehashed it, or may have (its slot " &
+                    "count is not known): Nim's `enlarge` freed the store " &
+                    "the variable views (feUnsupportedOp)"),
+            "an `mpairs` view read after a possible rehash"))])
+        break
   if n.kind != nnkSym and n.len == 0 and byRefName(n).len > 0:
     return mkVar(byRefName(n))
   # RFC-0016 INT-76: a `c_longdouble` value declines and halts the path
@@ -35158,7 +35184,14 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     else:
       let d = lentLoopDecline(n, container, vars[^1], n[^1], ctx, iterName)
       if d != nil: return d
+  # RFC-0005 S8bx (item 4): the table as this iteration begins, against
+  # which a removal in the body is read (`iekTabRemovedSince`). RFC-0016
+  # PRC-05m: and a rehash, at a read of an `mpairs` view (`tabViewGuards`).
+  let snapIter = freshSynth(ctx, "tki")
+  if mutView:
+    tabViewGuards.add (v: vars[^1], loc: container, site: n, snap: snapIter)
   var body = parseLoopBody(n[^1], ctx).body   # a `continue` leaves the body
+  if mutView: discard tabViewGuards.pop()
   var pre: seq[IRStmt]
   let snapIR = liftIndexContainer(parseExpr(container, pre, ctx), tabCls.ty,
                                   pre, ctx)
@@ -35179,9 +35212,6 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   let ivName = freshSynth(ctx, "iv")
   pre.add mkLet(ivName, intTy, mkIntLit(0))
   var loopStmts: seq[IRStmt]
-  # RFC-0005 S8bx (item 4): the table as this iteration begins, against
-  # which a removal in the body is read (`iekTabRemovedSince`).
-  let snapIter = freshSynth(ctx, "tki")
   if live:
     var snapPre: seq[IRStmt]
     let nowIR = parseExpr(container, snapPre, ctx)
@@ -35243,10 +35273,11 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       let store = if wbPre.len == 0: st else: mkBlock(wbPre & @[st])
       var guardPre: seq[IRStmt]
       let tabNow = parseExpr(container, guardPre, ctx)
-      # RFC-0005 S8cn: a key added under the view may have rehashed the Table
-      # (it depends on the capacity, which is not modelled). Nim then keeps
-      # the view on the old slots, and this write is lost (`r9_lost`). Writing
-      # the value the slot holds changes nothing either way.
+      # RFC-0005 S8cn: a key added under the view may have rehashed the Table.
+      # Nim then keeps the view on the old slots, and this write is lost
+      # (`r9_lost`). Writing the value the slot holds changes nothing either
+      # way. RFC-0016 PRC-05m: a rehash is a change of the slot count where
+      # it is known (`mkTabMovedSince`); elsewhere any key added.
       if viewAddr:
         guardPre.add mkIf(@[mkBranch(mkBinop(bAnd,
           mkTabRemovedSince(tabNow, mkVar(snapIter)),
@@ -35254,9 +35285,9 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
         return mkBlock(guardPre)
       let grownBad = ctx.declineAtSite(feUnsupportedOp,
         siteMsg(n, "the loop variable was written after a key was added to " &
-                "the Table: Nim may have rehashed it, leaving the view on " &
-                "the old slots, by its capacity, which is not modelled -- " &
-                "path degraded to sxUnknown"),
+                "the Table that rehashed it, or may have (its slot count is " &
+                "not known), leaving the view on the old slots -- path " &
+                "degraded to sxUnknown"),
         "an `mpairs` view written after a key was added")
       let grownArm =
         if valTy.kind in {itInt, itBool, itFloat32, itFloat64, itString}:
@@ -35267,7 +35298,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                     mkIf(@[mkBranch(mkBinop(bNe, mkVar(rl), mkVar(vName)),
                                     grownBad)])])
         else: grownBad
-      let grown = mkBinop(bGt, mkSeqLen(tabNow), mkVar(lenName))
+      let grown = mkTabMovedSince(tabNow, mkVar(snapIter))
       guardPre.add mkIf(@[mkBranch(mkBinop(bAnd,
         mkTabRemovedSince(tabNow, mkVar(snapIter)),
         mkUnop(uNot, mkContains(tabNow, mkVar(kSynth)))), mkBlock(@[]))],
@@ -35315,23 +35346,23 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                                 mkIf(arms, declined))], readNow)
       if viewAddr:
         rlPre.add mkIf(@[mkBranch(
-          mkBinop(bGt, mkSeqLen(tabNow), mkVar(lenName)),
+          mkTabMovedSince(tabNow, mkVar(snapIter)),
           ctx.declineAtSite(feUnsupportedOp,
             siteMsg(n, "a key was added to the Table while a pointer to the " &
-                    "loop variable is held: Nim may have rehashed it, by its " &
-                    "capacity, which is not modelled, and the rehash may move " &
-                    "the slot the pointer is on (a dangling pointer in Nim) " &
-                    "-- path degraded to sxUnknown"),
+                    "loop variable is held, and it rehashed the Table, or " &
+                    "may have (its slot count is not known): the rehash " &
+                    "moves the slot the pointer is on (a dangling pointer in " &
+                    "Nim) -- path degraded to sxUnknown"),
             "a key added under an `mpairs` view with a pointer to it"))])
       elif lentView:
         rlPre.add mkIf(@[mkBranch(
-          mkBinop(bGt, mkSeqLen(tabNow), mkVar(lenName)),
+          mkTabMovedSince(tabNow, mkVar(snapIter)),
           ctx.declineAtSite(feUnsupportedOp,
             siteMsg(n, "a key was added to the Table while the loop variable " &
-                    "of this `values` loop views a slot: Nim may have " &
-                    "rehashed it, leaving the variable on the old slots, by " &
-                    "the capacity, which is not modelled -- path degraded to " &
-                    "sxUnknown"),
+                    "of this `values` loop views a slot, and it rehashed the " &
+                    "Table, or may have (its slot count is not known), " &
+                    "leaving the variable on the old slots -- path degraded " &
+                    "to sxUnknown"),
             "a key added under a `values` view"))])
       mkBlock(rlPre)
     body = mutViewWriteBack(body, vName, irLocRoot(tabLoc), viewAddr, writeBack,
@@ -35346,7 +35377,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       let tabNow = parseExpr(container, gp, ctx)
       gp.add mkIf(@[mkBranch(
         mkBinop(bOr, mkTabRemovedSince(tabNow, mkVar(snapIter)),
-                mkBinop(bGt, mkSeqLen(tabNow), mkVar(lenName))),
+                mkTabMovedSince(tabNow, mkVar(snapIter))),
         ctx.declineAtSite(feUnsupportedOp,
           siteMsg(n, "a key was added to or removed from the Table while the " &
                   "variable of this `keys` loop views a slot: the slot's " &

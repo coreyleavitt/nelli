@@ -1147,6 +1147,10 @@ type
     of iekTabRemovedSince:   ## RFC-0005 S8bx (item 4)
       trCur*:  IRExpr
       trBase*: IRExpr
+      trMoved*: bool
+        ## RFC-0016 PRC-05m. The question is instead whether `trCur` was
+        ## rehashed since `trBase` (`mkTabMovedSince`): its slot count changed
+        ## where both are known; where not, a key added or one removed.
     of iekSeqAdd, iekSetIncl, iekSetExcl, iekTableDel:
       mutRecv*: IRExpr
       mutArg*:  IRExpr
@@ -3378,6 +3382,11 @@ proc mkTableDel*(recv, key: IRExpr): IRExpr =
 proc mkTabRemovedSince*(cur, base: IRExpr): IRExpr =
   ## RFC-0005 S8bx (item 4).
   IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base)
+proc mkTabMovedSince*(cur, base: IRExpr): IRExpr =
+  ## RFC-0016 PRC-05m. Whether the table `cur` may have been rehashed since it
+  ## was the value `base` (`trMoved`): Nim's `enlarge` moved its entries and
+  ## freed the store a slot view points into.
+  IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base, trMoved: true)
 proc mkSetIncl*(recv, elem: IRExpr): IRExpr =
   IRExpr(kind: iekSetIncl, mutRecv: recv, mutArg: elem)
 proc mkSetExcl*(recv, elem: IRExpr): IRExpr =
@@ -6009,7 +6018,8 @@ proc render*(e: IRExpr): string =
                    render(e.tabVal)
   of iekTableDel:  render(e.mutRecv) & ".del(" & render(e.mutArg) & ")"
   of iekTabRemovedSince:
-    "removedSince(" & render(e.trCur) & ", " & render(e.trBase) & ")"
+    (if e.trMoved: "movedSince(" else: "removedSince(") & render(e.trCur) &
+      ", " & render(e.trBase) & ")"
   of iekSetIncl:   render(e.mutRecv) & ".incl(" & render(e.mutArg) & ")"
   of iekSetExcl:   render(e.mutRecv) & ".excl(" & render(e.mutArg) & ")"
   of StrOpKinds:

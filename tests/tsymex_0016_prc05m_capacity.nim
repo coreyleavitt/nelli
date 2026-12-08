@@ -158,6 +158,33 @@ proc keepWrite(x: int) =
   except AssertionDefect:
     discard
 
+# ---- the caller's own `mpairs` loop: a read of the variable after an add ----
+proc loopReadRehash(x: int) =
+  # `initTable(0)` has 4 slots; the body's add of "b" rehashes, and the
+  # variable then views the freed store (undefined natively).
+  guardX()
+  var t = initTable[string, int](0)
+  t["a"] = x
+  try:
+    for k, v in t.mpairs:
+      t["b"] = 5
+      if v == x: symexTarget("x")
+  except AssertionDefect:
+    discard
+
+proc loopReadKeep(x: int) =
+  # 64 slots: the add does not rehash; the variable is still the slot.
+  guardX()
+  var t = initTable[string, int]()
+  t["a"] = x
+  try:
+    for k, v in t.mpairs:
+      t["b"] = 5
+      if v == x: symexTarget("x")
+      if v == 5: symexTarget("w")
+  except AssertionDefect:
+    discard
+
 template exact(fn: typed; lbl: static string; want: SymexStatusKind) =
   block:
     let r = pinFind(fn, tLabel(lbl))
@@ -205,10 +232,16 @@ suite "tsymex_0016_prc05m_capacity":
     exact(keepMpairs, "x", sxSat)
     exact(keepMpairs, "w", sxUnsat)
 
-  test "a write through an `mpairs` view in the callee: the loop's write-back declines (PRC-05m-b)":
-    # PRC-05m-b: the loop's own write-back after the call (`writeBack`,
-    # `dsl_parser.nim`) still declines any key added, whatever the count.
-    pinDecline(keepSmallSame, declKey, feUnsupportedOp, target = tLabel("w"),
-               needle = "the loop variable was written after a key was added")
-    pinDecline(keepWrite, declKey, feUnsupportedOp, target = tLabel("w"),
-               needle = "the loop variable was written after a key was added")
+  test "a write through an `mpairs` view in the callee, no rehash: exact":
+    exact(keepSmallSame, "w", sxSat)
+    exact(keepSmallSame, "x", sxUnsat)
+    exact(keepWrite, "w", sxSat)
+    exact(keepWrite, "x", sxSat)   # x == 7
+
+  test "the loop's own variable read after a rehash: declined":
+    pinDecline(loopReadRehash, declKey, feUnsupportedOp, target = tLabel("x"),
+               needle = "rehash")
+
+  test "the loop's own variable read after an add that keeps the slot: exact":
+    exact(loopReadKeep, "x", sxSat)
+    exact(loopReadKeep, "w", sxUnsat)

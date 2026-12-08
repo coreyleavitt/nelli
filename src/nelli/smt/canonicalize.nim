@@ -8758,7 +8758,8 @@ proc canonicalize(e: IRExpr, env: LocalEnv): string =
     "Ex<C:" & canonicalize(e.container, env) & ";" &
       canonicalize(e.key, env) & ">"
   of iekTabRemovedSince:   # RFC-0005 S8bx (item 4)
-    "Ex<TRm:" & canonicalize(e.trCur, env) & ";" &
+    (if e.trMoved: "Ex<TMv:" else: "Ex<TRm:") &   ## RFC-0016 PRC-05m
+      canonicalize(e.trCur, env) & ";" &
       canonicalize(e.trBase, env) & ">"
   of iekSeqAdd, iekSetIncl, iekSetExcl, iekTableDel:
     "Ex<" & $e.kind & ":" & canonicalize(e.mutRecv, env) & ";" &

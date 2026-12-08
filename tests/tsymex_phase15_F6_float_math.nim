@@ -12,7 +12,7 @@ import ./s8cu_helpers
 # Phase 16 A5 promoted classify/copySign to fully modeled (sxSat, not sxUnknown).
 # The F6 tests for classify/copySign are updated to reflect this (see below).
 # Deferred (Invariant 3 — never silent UNSAT): any unmodeled math.<name>
-# (e.g. ln/sin/nextafter) -> sxUnknown with errors[0].kind ==
+# (e.g. arctan2/nextafter) -> sxUnknown with errors[0].kind ==
 # feUnsupportedOpAborted (RFC-0005 S6b: the runSymex boundary abort split off
 # `feUnsupportedOp` as the dcNoAnswer sibling).
 #
@@ -62,14 +62,14 @@ proc fCopySign(x, y: float) =
   if copySign(x, y) == 1.0: symexTarget("copysign")
 # Deferred ops — must emit feUnsupportedOpAborted (sxUnknown), never silent UNSAT.
 proc fLog(x: float) =
-  if gamma(x) == 0.0: symexTarget("log")         # math.gamma — unmodeled transcendental (ln is modelled since PRC-41b part 2)
+  if arctan2(x, 1.0) == 0.0: symexTarget("log")  # math.arctan2 — unmodeled (ln and the one-operand libm functions are modelled since PRC-41b part 2)
 
 # D3-fix-c: the unmodeled-op raise reached from a nested frame.
 proc fLogHelper(x: float): bool =
   var i = 0
   while i < 2:
     if x > float(i):
-      if gamma(x) == 0.0: return true
+      if arctan2(x, 1.0) == 0.0: return true
     inc i
   false
 proc fLogNested(x: float) =
@@ -115,14 +115,14 @@ suite "symex Phase 15 — F6 std/math float ops + FP predicates":
     ## Phase 16 A5: copySign promoted from deferred to modeled (ite over isNegative).
     let r = pinFind(fCopySign, tLabel("copysign"))
     check r.status == sxSat
-  test "unmodeled math.gamma emits feUnsupportedOpAborted (sxUnknown)":
+  test "unmodeled math.arctan2 emits feUnsupportedOpAborted (sxUnknown)":
     ## RFC-0005 S6b: the boundary abort is `feUnsupportedOpAborted`.
     let r = pinFind(fLog, tLabel("log"))
     check r.status == sxUnknown
     check r.errors[0].kind == feUnsupportedOpAborted
     check r.errors[0].severity == sevError
 
-  test "unmodeled math.gamma from nested frames is sxUnknown, never UNSAT":
+  test "unmodeled math.arctan2 from nested frames is sxUnknown, never UNSAT":
     ## D3-fix-c: pins N36's `boundary-abort` classification of
     ## `lowerMathCall`'s unmodeled-op raise.
     let r = pinFind(fLogNested, tLabel("log"))

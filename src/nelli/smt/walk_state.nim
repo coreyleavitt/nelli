@@ -638,12 +638,14 @@ type
     ## RFC-0016 PRC-41b. A term family's sound lemmas: facts about `r`, a
     ## fresh constant standing for one of the family's terms over `args`,
     ## that the term itself satisfies for every value of `args`.
-  NativeEval* = proc (ctx: Z3Context; args: seq[Z3AnyAst]): Option[Z3AnyAst] {.nimcall.}
+  NativeEval* = proc (ctx: Z3Context; family: string;
+                      args: seq[Z3AnyAst]): Option[Z3AnyAst] {.nimcall.}
     ## RFC-0016 PRC-41b part 2. A family whose term is NOT a function the
     ## query states (a libm call: a fresh constant under the C Annex F
     ## selects) gives its value at ground operands (`args`, numerals) by
     ## running the routine in this binary, which is the platform's truth;
-    ## none when an operand is not a value it reads.
+    ## none when an operand is not a value it reads. `family` is the site's
+    ## (`libm.<op>`), so one evaluator serves a table of routines.
   AbstractionSite* = object
     ## RFC-0016 PRC-41b. One term of a family the solve may abstract
     ## (`familyAbstractionCheck`): `term`, the exact term (a circuit), whose

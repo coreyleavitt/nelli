@@ -243,7 +243,6 @@ suite "PRC-41b: the transcendentals decline by name":
   template declined(fn: untyped; name: string) =
     pinDecline(fn, cellKey(axStdlibBody, "math." & name), feUnsupportedOpAborted,
                needle = "stdlib:math." & name)
-  test "sin": declined(tSin, "sin")
   # PRC-41b part 2: `exp` and `ln` are modelled (`libmCall`). These two shapes
   # are unsat natively, but only monotonicity or a sign would refute them, and
   # no lemma states either (no libm promises them), so they are `sxUnknown` by
@@ -258,6 +257,9 @@ suite "PRC-41b: the transcendentals decline by name":
     check named
   test "exp (a sign shape: unconfirmed)": unconfirmed(tExp)
   test "ln (a monotone shape: unconfirmed)": unconfirmed(tLn)
+  # `sin` likewise since the one-operand slice: only a range lemma, which
+  # no libm promises, would refute `sin(a) > 2`.
+  test "sin (a range shape: unconfirmed)": unconfirmed(tSin)
   test "pow": declined(tPow, "pow")
   test "hypot": declined(tHypot, "hypot")
   test "log (a composition)": declined(tLog, "log")

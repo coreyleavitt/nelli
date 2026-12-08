@@ -40,30 +40,12 @@ template declined2(sut: untyped; name: static string; expr: untyped) =
     pinDecline(sut, c, feUnsupportedOpAborted, needle = render(c))
 
 suite "K4c PRC-09: a libm routine is a declined row":
-  declined1(dCbrt, "cbrt", cbrt(a))
-  declined1(dLog10, "log10", log10(a))
-  declined1(dLog2, "log2", log2(a))
-  # `ln` and `exp` are modelled since PRC-41b part 2 (Annex F points exact,
-  # the rest confirmed natively): `tsymex_0016_prc41_libm_exp`.
-  declined1(dSin, "sin", sin(a))
-  declined1(dCos, "cos", cos(a))
-  declined1(dTan, "tan", tan(a))
-  declined1(dSinh, "sinh", sinh(a))
-  declined1(dCosh, "cosh", cosh(a))
-  declined1(dTanh, "tanh", tanh(a))
-  declined1(dArcsin, "arcsin", arcsin(a))
-  declined1(dArccos, "arccos", arccos(a))
-  declined1(dArctan, "arctan", arctan(a))
+  # `ln`, `exp` and the other one-operand libm functions are modelled since
+  # PRC-41b part 2 (Annex F points exact, the rest confirmed natively):
+  # `tsymex_0016_prc41_libm_exp`, `tsymex_0016_prc41_libm_unary`.
   declined2(dArctan2, "arctan2", arctan2(a, b))
-  declined1(dArcsinh, "arcsinh", arcsinh(a))
-  declined1(dArccosh, "arccosh", arccosh(a))
-  declined1(dArctanh, "arctanh", arctanh(a))
   declined2(dHypot, "hypot", hypot(a, b))
   declined2(dPow, "pow", pow(a, b))
-  declined1(dErf, "erf", erf(a))
-  declined1(dErfc, "erfc", erfc(a))
-  declined1(dGamma, "gamma", gamma(a))
-  declined1(dLgamma, "lgamma", lgamma(a))
 
 suite "K4c PRC-09: a reciprocal or composition is a declined row":
   declined2(dLog, "log", log(a, b))

@@ -5714,7 +5714,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
         # point is the routine's, run in this binary on the operands'.
         var avs: seq[Z3AnyAst]
         for a in st.args: avs.add m.eval(a, modelCompletion = true)
-        let nvo = st.native(ctx, avs)
+        let nvo = st.native(ctx, st.family, avs)
         if nvo.isNone: return
         let nv = nvo.get
         vals.add nv
@@ -5783,7 +5783,7 @@ proc nativeUnconfirmed*(ctx: Z3Context; sites: seq[int]; m: Z3Model): string =
     let st = abstractionSites[i]
     var avs: seq[Z3AnyAst]
     for a in st.args: avs.add m.eval(a, modelCompletion = true)
-    let nv = st.native(ctx, avs)
+    let nv = st.native(ctx, st.family, avs)
     let tv = m.eval(st.term, modelCompletion = true)
     let ok = nv.isSome and foldedBoolValue(wrap[Z3Bool](ctx,
       ctx.checkErr Z3_mk_eq(ctx.raw, tv.raw, nv.get.raw))) == Z3_L_TRUE

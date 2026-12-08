@@ -95,7 +95,7 @@ proc p23(x: float32): bool = sqrt(x) > 2.0'f32
 proc sCfg(x: float) = (if x + 1.0 == 5.0: symexTarget("cfg"))
 
 # --- intentionally-broken SUT (unmodeled transcendental) ---
-proc sBroken(x: float) = (if gamma(x) == 0.0: symexTarget("broken"))  # RFC-0016 PRC-41b part 2: `ln` is modelled now
+proc sBroken(x: float) = (if arctan2(x, 1.0) == 0.0: symexTarget("broken"))  # RFC-0016 PRC-41b part 2: `ln` and `gamma` are modelled now
 
 # withSymexSettings builder, threaded through symexFind as a static value.
 # Real API (Z3d): the `do`-block binds to the first (mutator) param; the base
@@ -212,7 +212,7 @@ suite "symex Phase 15 — F8 F-cluster regression smoke + round-trip":
   test "walker version is \"9\" (F8 4->5; S11 5->6; E7 6->7; G10 7->8; Cluster-C C6 8->9; R12 9->10; CR-2 10->11)":
     check parseInt(symexWalkerVersion) >= 9
 
-  test "intentionally-broken SUT: gamma(x) yields sxUnknown with ONLY feUnsupportedOpAborted":
+  test "intentionally-broken SUT: arctan2(x, 1.0) yields sxUnknown with ONLY feUnsupportedOpAborted":
     ## RFC-0005 S6b: the runSymex boundary abort is `feUnsupportedOpAborted`.
     let r = pinFind(sBroken, tLabel("broken"))
     check r.status == sxUnknown

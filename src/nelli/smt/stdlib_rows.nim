@@ -98,6 +98,17 @@ func floatModelled(name, note: string): StdlibRow =
   ("math." & name, modelled[StdlibSite, StdlibBody](StdlibBody(),
     {ssFloatCall}, note, elsewhere = some(feUnsupportedOp)))
 
+func libmModelled(name, cName, points: string): StdlibRow =
+  ## RFC-0016 PRC-41b part 2. The row of a one-operand libm function
+  ## `libmCall` lowers: C `cName` (`<cName>f` for float32), exact at the
+  ## Annex F `points`, a free value confirmed natively elsewhere.
+  floatModelled(name, "C `" & cName & "` (importc, `" & cName & "f` for " &
+    "float32): exact at C Annex F's points (" & points & "), a free value " &
+    "elsewhere whose SAT model is confirmed by running `" & name & "` in " &
+    "the binary on the model's operand (`libmCall`, " &
+    "`familyAbstractionCheck`); an unconfirmed SAT is `sxUnknown` " &
+    "(`libmUnconfirmed`)")
+
 func floatDeclined(names: openArray[string]; note: string): seq[StdlibRow] =
   ## One declined row per routine of a family, all with the same reason.
   refusedEach[StdlibSite, StdlibBody]("math.", names,
@@ -610,10 +621,39 @@ const mathRows: seq[StdlibRow] = block:
     "running `ln` in the binary on the model's operand (`libmCall`, " &
     "`familyAbstractionCheck`); an unconfirmed SAT is `sxUnknown` " &
     "(`libmUnconfirmed`)")
-  r.add floatDeclined(["cbrt", "log10", "log2", "sin", "cos",
-      "tan", "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "arctan2",
-      "arcsinh", "arccosh", "arctanh", "hypot", "pow", "erf", "erfc", "gamma",
-      "lgamma"],
+  # RFC-0016 PRC-41b part 2: the one-operand libm functions `libmCall`
+  # lowers through its table (`libmRows`), each with the Annex F points it
+  # states (`libmModelled`).
+  for (name, cName, points) in [
+      ("log10", "log10", "F.10.3.8: NaN, `+-0` -> `-inf`, 1 -> `+0`, " &
+        "`x < 0` -> NaN, `+inf`"),
+      ("log2", "log2", "F.10.3.10: NaN, `+-0` -> `-inf`, 1 -> `+0`, " &
+        "`x < 0` -> NaN, `+inf`"),
+      ("cbrt", "cbrt", "F.10.4.1: NaN, `+-0` -> `+-0`, `+-inf` -> `+-inf`"),
+      ("sin", "sin", "F.10.1.6: NaN, `+-0` -> `+-0`, `+-inf` -> NaN"),
+      ("cos", "cos", "F.10.1.5: NaN, `+-0` -> 1, `+-inf` -> NaN"),
+      ("tan", "tan", "F.10.1.7: NaN, `+-0` -> `+-0`, `+-inf` -> NaN"),
+      ("sinh", "sinh", "F.10.2.5: NaN, `+-0` -> `+-0`, `+-inf` -> `+-inf`"),
+      ("cosh", "cosh", "F.10.2.4: NaN, `+-0` -> 1, `+-inf` -> `+inf`"),
+      ("tanh", "tanh", "F.10.2.6: NaN, `+-0` -> `+-0`, `+-inf` -> `+-1`"),
+      ("arcsin", "asin", "F.10.1.2: NaN, `+-0` -> `+-0`, `|x| > 1` -> NaN"),
+      ("arccos", "acos", "F.10.1.1: NaN, 1 -> `+0`, `|x| > 1` -> NaN"),
+      ("arctan", "atan", "F.10.1.3: NaN, `+-0` -> `+-0`; `+-inf` gives " &
+        "`+-pi/2`, which no format represents, so it is left free"),
+      ("arcsinh", "asinh", "F.10.2.2: NaN, `+-0` -> `+-0`, `+-inf` -> " &
+        "`+-inf`"),
+      ("arccosh", "acosh", "F.10.2.1: NaN, 1 -> `+0`, `x < 1` -> NaN, " &
+        "`+inf`"),
+      ("arctanh", "atanh", "F.10.2.3: NaN, `+-0` -> `+-0`, `+-1` -> " &
+        "`+-inf`, `|x| > 1` -> NaN"),
+      ("erf", "erf", "F.10.5.1: NaN, `+-0` -> `+-0`, `+-inf` -> `+-1`"),
+      ("erfc", "erfc", "F.10.5.2: NaN, `-inf` -> 2, `+inf` -> `+0`"),
+      ("gamma", "tgamma", "F.10.5.4: NaN, `+-0` -> `+-inf`, a negative " &
+        "integer -> NaN, `-inf` -> NaN, `+inf`"),
+      ("lgamma", "lgamma", "F.10.5.3: NaN, 1 and 2 -> `+0`, zero or a " &
+        "negative integer -> `+inf`, `+-inf` -> `+inf`")]:
+    r.add libmModelled(name, cName, points)
+  r.add floatDeclined(["arctan2", "hypot", "pow"],
     "a libm function (importc): no SMT-LIB floating-point primitive models " &
     "it, so its result is not computed")
   r.add floatDeclined(["log", "cot", "sec", "csc", "coth", "sech", "csch",

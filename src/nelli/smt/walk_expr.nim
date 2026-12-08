@@ -3749,7 +3749,8 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   ## through either into the other; a key added in the callee declines there.
   ## A call in that callee passing the Table on carries the pair into its own
   ## callee; one reaching it by another route declines.
-  var pairs: seq[tuple[viewArg, tabArg: int; key: SymVal; path: seq[string]]]
+  var pairs: seq[tuple[viewArg, tabArg: int; key: SymVal; path: seq[string];
+                       byAddr: bool]]
   var ptrPairs: seq[tuple[local: string; tabArg: int; key: SymVal;
                           path: seq[string]]]
   for a in stmt.cViewAliases:
@@ -3768,7 +3769,8 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     pairs.add (viewArg: a.viewArg, tabArg: a.tabArg,
                key: callerEnv[a.keyName],
                path: (if a.tabField.len > 0: a.tabField.split('.')
-                      else: newSeq[string]()))
+                      else: newSeq[string]()),
+               byAddr: a.byAddr)
   if w.frameStack.len > 0:
     for a in w.frameStack[^1].addrCells:
       if a.slot.len == 0: continue
@@ -3813,10 +3815,15 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
       if vi >= 0 and ti >= 0 and vi < sig.params.len and ti < sig.params.len:
         if callerEnv.hasKey(viewGonePrefix & a.local):
           return "on a slot its key has left"
-        pairs.add (viewArg: vi, tabArg: ti, key: a.ixs[0], path: path)
+        pairs.add (viewArg: vi, tabArg: ti, key: a.ixs[0], path: path,
+                   byAddr: false)
   for a in pairs:
     let vf = sig.params[a.viewArg]
-    if not vf.isVar:
+    # RFC-0016 PRC-05l: a by-value formal Nim passes by address (`byAddr`,
+    # decided at the call from its type) is the slot's location as a `var`
+    # view is; the callee cannot write it by name, so the Table's writes are
+    # the only side that moves.
+    if not vf.isVar and not a.byAddr:
       if vf.ty.kind in {itInt, itBool, itFloat32, itFloat64}: continue
       return "the view by value (not modelled for a " & $vf.ty.kind & ")"
     var held = @[vf.name, sig.params[a.tabArg].name]

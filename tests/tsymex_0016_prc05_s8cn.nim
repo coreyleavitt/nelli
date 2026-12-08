@@ -336,7 +336,12 @@ suite "PRC-05: S8cn's declines":
     check pinFind(mutatedCopy, tLabel("hit")).status == sxSat
 
   test "PRC-05l: a non-scalar by-value view":
-    pinDecline(byValView, declKey, feUnsupportedOp)
+    # Moved at walker 805 (PRC-05l): `VSm` is two words, copied at the call,
+    # so the callee's write is not read through `v`: `v.a == 5` exactly when
+    # the entry was 5, sat (`tsymex_0016_prc05l_tableview` has the rest, the
+    # by-address sizes included).
+    check parseInt(symexWalkerVersion) >= 805
+    check pinFind(byValView, tLabel("hit")).status == sxSat
 
   test "PRC-05m: a callee's write at a non-literal key under a view":
     pinDecline(otherKey, declKey, feTableIterOrder,

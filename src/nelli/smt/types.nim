@@ -1805,7 +1805,8 @@ type
                          ## target), 2 the caller's own `var` formal passed
                          ## on (whatever its own actual is). Empty when the
                          ## call has no `var` actual.
-      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]]
+      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
+                                byAddr: bool]]
                          ## RFC-0005 S8bx (item 3). In the body of a `for`
                          ## over a Table's `mpairs` / `mvalues`, a call that
                          ## receives both the loop variable (`viewArg`, a
@@ -1823,6 +1824,11 @@ type
                          ## to the loop variable `viewName` (its address
                          ## cell is the slot's cell in the callee); ""
                          ## for every other entry.
+                         ## RFC-0016 PRC-05l: `byAddr`, the `viewArg`
+                         ## formal is by value but Nim passes it by address
+                         ## (`ccgIntroducedPtr`: over three words, not
+                         ## `{.bycopy.}`), so it is the slot's location as a
+                         ## `var` view is; false for every other entry.
     of isIndex:
       ixRetName*: string
       ixArr*:     IRExpr
@@ -5141,7 +5147,8 @@ proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             guardRoots: seq[string] = @[];
             varLocs: seq[VarLoc] = @[];
             varPtrSafe: seq[int] = @[];
-            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]] =
+            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
+                                   byAddr: bool]] =
               @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,

@@ -6095,3 +6095,12 @@ Merged `wip/w5-p05ed` as walker 751 (renumbered from the 790 placeholder). Gate 
 ## 2026-12-08 INT-06d/e merged (walker 752)
 
 Merged `wip/w5-i06d` onto integration as walker 752 (renumbered from the 793 placeholder): INT-06d (object variants merged exactly in an array access at a symbolic index) and INT-06e (a wide array read's variant byte-image mask built byte by byte; `unwrittenIndependent` skips numerals). The branch carried its own copy of the INT-06b/c merge, so the version bullets and CR2 pins were resolved by hand onto integration's numbering. Gated on eos after the merge.
+
+## 2026-12-08 -- PRC-05l: a by-value Table slot passed with its Table as `var` (walker 805, placeholder) -- `wip/w5-p05l` (base afdbf2cb); PRC-05l closed, PRC-05l-b opened
+
+- Native (c and cpp, the test's `nat` loop): a slot value of at most three words that is not an array and not inheritable (`VSm`, `O3`, a 2-tuple) is copied at the call; a larger one (`O4`, `VBig`, a 4-tuple, `array[2, int]`, `object of RootObj`) is passed by address and the callee's write to the Table at the key is read through the formal. Another key added to a one-entry table leaves the slot in place; `del` of the key empties it (the formal reads zero). c and cpp agree on every shape.
+- Model: `tableViewPeer` (`dsl_parser.nim`). A copied type only leaves the `var` alias check (`tabViewElems`); a by-address one adds a `cViewAliases` entry with `byAddr` (key `:byaddr`), skips `byValueWritten`, and the callee binds the formal to the Table at the key (`bindViewAliases`) under the existing `var` view sync rules.
+- Bug in the WIP (3ab8ce54): `tableViewPeer` required `plainActual` of the slot actual itself, which is the `[]` call and never plain, so it never matched; it now requires the slot's table and key to be plain.
+- Pins: the WIP's `add`/`del` decline pins were unmeasured guesses; both are exact under the `var` view rules and agree with native, repinned. `nest` (the view handed on) declines: PRC-05l-b.
+- Mutation: `byAddr` forced true for every type turned `sm`, `o3`, `t2`, `smf` (eight checks) to trusted wrong verdicts, caught by the native check; restored.
+- Run: `tsymex_0016_prc05l_tableview` c and cpp, `tsymex_0016_prc05_s8cn` c and cpp, and on c `tsymex_phase15_CR2_cachekey`, `tsymex_0016_prc05_cg`, `tsymex_0016_k2a_census`, `tsymex_0016_crh07_rawhold_census`, `tsymex_0016_universe`.

@@ -16151,6 +16151,56 @@ proc seqViewElems(n: NimNode; i: int): seq[int] =
     if lvalueRoot(lv, hs) != nil and seqViewPeer(n, j, lv, hs).arg == i:
       result.add j
 
+proc isTableElemCall(n: NimNode): bool  ## RFC-0016 PRC-05l fwd decl
+proc calleeRunsNoClosure(calleeSym: NimNode): bool  ## RFC-0016 PRC-05l fwd decl
+
+proc tableViewPeer(n, calleeSym: NimNode; i: int):
+    tuple[arg: int; key: NimNode; byAddr: bool] =
+  ## RFC-0016 PRC-05l. The by-value actual `i` of the direct call `n` is a
+  ## slot of a Table another actual hands over whole by address
+  ## (`f(t["a"], t, "a")`, `t` a routine's own local whose address is never
+  ## taken and no closure reaches): that actual's position, the key, and
+  ## whether Nim passes the formal by address (`ccgIntroducedPtr`: not on the
+  ## copied allowlist, `typeCopiedByValue`), when it is then the slot's
+  ## location, or a copy made at the call. `arg` 0 for any other shape: every
+  ## actual must be plain (`plainActual`), so the key read again at the call
+  ## is the one the slot was taken at, and no other actual may name the
+  ## Table.
+  if i <= 0 or i >= n.len or calleeSym.kind != nnkSym or
+     not isUserCallee(calleeSym) or formalIsVar(calleeSym, i - 1):
+    return
+  var a = n[i]
+  while a.kind in {nnkHiddenDeref, nnkHiddenStdConv, nnkHiddenSubConv} and
+        a.len > 0:
+    a = a[^1]
+  if not isTableElemCall(a): return
+  var tab = a[1]
+  while tab.kind in {nnkHiddenAddr, nnkHiddenDeref} and tab.len == 1:
+    tab = tab[0]
+  if tab.kind != nnkSym or symKind(tab) notin {nskVar, nskLet} or
+     isModuleGlobal(tab) or varActualPtrSafety(tab) != 1 or
+     not calleeRunsNoClosure(calleeSym):
+    return
+  for j in 1 ..< n.len:
+    if j == i:
+      if not plainActual(a[1]) or not plainActual(a[2]): return
+    elif not plainActual(n[j]): return
+  var found = 0
+  for j in 1 ..< n.len:
+    if j == i: continue
+    var b = n[j]
+    if b.kind == nnkHiddenAddr and b.len == 1 and b[0].kind == nnkSym and
+       b[0] == tab and formalIsVar(calleeSym, j - 1):
+      if found != 0: return
+      found = j
+    elif mentionsSym(b, tab):
+      return
+  if found == 0 or mentionsSym(a[2], tab): return
+  let bare = byValueActual(n[i])
+  let copied = bare != nil and not formalPassedByAddress(calleeSym, i - 1) and
+               typeCopiedByValue(bare.getTypeInst)
+  (found, a[2], not copied)
+
 type VarAliasLink = tuple[i, j: int; a, b: NimNode]
   ## RFC-0016 PRC-05h(-b). Two `var` actuals of a direct call (`i < j`,
   ## positions in the call) that are one location when the indices `a` and
@@ -16455,7 +16505,19 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
   # one location (`aliasPath`); the call declines on the paths where they
   # all may be equal.
   var aliasConds: seq[AliasIndexPairs]
-  var seqViews: seq[tuple[viewArg, tabArg: int; ix: NimNode; tabField: string]]
+  var seqViews: seq[tuple[viewArg, tabArg: int; ix: NimNode; tabField: string;
+                          byAddr: bool]]
+  # RFC-0016 PRC-05l: each by-value actual that is a slot of a Table another
+  # actual hands over (`tableViewPeer`). A formal Nim passes by address is
+  # the slot's location in the callee (a `seqViews` entry, `byAddr`); one it
+  # copies is a copy taken at the call. Either way the Table's `var` actual
+  # is not "also reached" through it.
+  var tabViewOf = newSeq[tuple[arg: int; key: NimNode; byAddr: bool]](n.len)
+  for i in 1 ..< n.len:
+    tabViewOf[i] = tableViewPeer(n, calleeSym, i)
+  proc tabViewElems(j: int): seq[int] =
+    for i in 1 ..< tabViewOf.len:
+      if tabViewOf[i].arg == j and j > 0: result.add i
   # RFC-0005 S8bf: for each argument, the other `var`/`addr` heap actuals
   # whose cell may be its own (`heapCellsMayMeet`). Two `addr`s of one
   # lvalue are one cell already (`addrCells`), not a pair.
@@ -16565,6 +16627,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                    procSeqPassFormal(n, i, procSeqBase(n[i])).formal != nil
       let why =
         if seqArg: ""
+        elif tabViewOf[i].arg > 0 and tabViewOf[i].byAddr: ""   ## RFC-0016 PRC-05l
         else: byValueWritten(n, n[i], calleeSym, i - 1, outerOf(),
                              addrOnly = ctx.viewAddrCall != nil and
                                         n0 == ctx.viewAddrCall)
@@ -17043,7 +17106,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
             if b.j == i - 1: paVar = true
         if not paVar and varActualMayAlias(n, i, lv, lv, @[], aliasConds,
                              seqViewElems(n, i) &   ## RFC-0005 S8cn
-                               apPartner(i),        ## RFC-0016 PRC-05h
+                               apPartner(i) &       ## RFC-0016 PRC-05h
+                               tabViewElems(i),     ## RFC-0016 PRC-05l
                              cellsBound = true):   ## RFC-0005 S8bs
           preamble.add ctx.declineAtSite(feUnsupportedOp,
             siteMsg(n, "`var` argument `" & lv.repr & "` of `" &
@@ -17102,7 +17166,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
             if d != nil: preamble.add d
           if peer.arg > 0:   # RFC-0005 S8cn
             seqViews.add (viewArg: i - 1, tabArg: peer.arg - 1, ix: lv[1],
-                          tabField: peer.field)
+                          tabField: peer.field, byAddr: false)
           var wbPre: seq[IRStmt]
           let w = parseAsgn(nnkAsgn.newTree(lv, newEmptyNode()), ir, wbPre, ctx)
           # An lvalue shape `parseAsgn` declines is its own scoped marker
@@ -17152,13 +17216,19 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
   # RFC-0005 S8cn: the actuals are plain (`seqViewPeer`), so the index read
   # here is the one the element was taken at.
   var viewKeys: seq[string]
+  for i in 1 ..< tabViewOf.len:   ## RFC-0016 PRC-05l
+    if tabViewOf[i].arg > 0 and tabViewOf[i].byAddr:
+      seqViews.add (viewArg: i - 1, tabArg: tabViewOf[i].arg - 1,
+                    ix: tabViewOf[i].key, tabField: "", byAddr: true)
   for v in seqViews:
     let ixName = freshSynth(ctx, "seqViewIx")
-    preamble.add mkLet(ixName, tInt(64, signed = true),
+    preamble.add mkLet(ixName, (if v.byAddr: classifyType(v.ix).ty
+                                else: tInt(64, signed = true)),
                        parseExpr(v.ix, preamble, ctx))
     viewKeys.add ixName
     call.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg, keyName: ixName,
-                           tabField: v.tabField, viewName: "")
+                           tabField: v.tabField, viewName: "",
+                           byAddr: v.byAddr)
   let plain = if writeBacks.len == 0: call
               else: mkTry(call, @[], mkBlock(writeBacks))
   if apCands.len == 0 or apCands.len > maxVarAliasCands: return plain
@@ -17201,7 +17271,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
         if dropped: continue
         call1.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg,
                                 keyName: viewKeys[k], tabField: v.tabField,
-                                viewName: "")
+                                viewName: "", byAddr: v.byAddr)
       var wbs1: seq[IRStmt]
       for k, w in writeBacks:
         var dropped = false
@@ -34674,7 +34744,7 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
     # pointer, and still declines.
     if viewAddr and tabIx >= 0 and not partial and viewIx < 0:
       s.cViewAliases.add (viewArg: -1, tabArg: tabIx, keyName: keyName,
-                          tabField: tabField, viewName: vName)
+                          tabField: tabField, viewName: vName, byAddr: false)
       return s
     if viewAddr and tabIx >= 0:
       return mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
@@ -34694,7 +34764,7 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
                 "-- path degraded to sxUnknown"),
         "a call receives a part of an `mpairs` view, or its Table twice"), s])
     s.cViewAliases.add (viewArg: viewIx, tabArg: tabIx, keyName: keyName,
-                        tabField: tabField, viewName: "")
+                        tabField: tabField, viewName: "", byAddr: false)
     s
   of isLet, isAssign:
     # RFC-0005 batch 9: a call through a proc value has no `cViewAliases`, so

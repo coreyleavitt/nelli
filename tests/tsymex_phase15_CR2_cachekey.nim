@@ -1949,8 +1949,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05e-d (750->751, renumbered from 790 at landing): a by-address formal handed on unchanged to a routine that passes its formal as the actual's location is that location too, transitively. Verdicts change; key bytes change for a routine whose formal is so handed on (now a `var` parameter in the IR).
     check parseInt(symexWalkerVersion) >= 751
     ## RFC-0016 INT-06d (751->752, renumbered from 793 at landing): an array of object variants at a symbolic index is exact, narrow and wide (`iteSV` merges a variant's discriminator, fields, image and active member). Verdicts change; no key bytes change.
-    check symexWalkerVersion == "752"
     check parseInt(symexWalkerVersion) >= 752
+    ## RFC-0016 PRC-05l (752->805, placeholder): a by-value actual that is a slot of a Table the call hands over by address (`f(t["a"], t, "a")`) is a copy when its type is copied (`typeCopiedByValue`) and the slot itself otherwise (`cViewAliases.byAddr`, kept equal to the Table at the key in the callee). Verdicts change; key bytes change only for a call carrying a by-address view (`:byaddr`).
+    check symexWalkerVersion == "805"
+    check parseInt(symexWalkerVersion) >= 805
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

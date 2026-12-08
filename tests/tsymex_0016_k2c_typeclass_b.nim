@@ -54,6 +54,11 @@ proc psplit(s: string) =
   var n = 0
   for l in s.splitLines: inc n
   if n == 2: symexTarget("hit")
+proc psplit4(s: string) =
+  if s.len > 2: return
+  var n = 0
+  for l in s.splitLines: inc n
+  if n == 4: symexTarget("hit")
 
 proc gen[T](x: seq[T]): int =
   var y = x
@@ -109,11 +114,23 @@ suite "RFC-0016 K2c: the pointer and view kinds":
     check symexFind(pgen, tLabel("hit"), pinSettingsConst).trusted
     check symexFind(pgen2, tLabel("hit"), pinSettingsConst).trusted
 
-  test "CRH-01 (INT-09): splitLines over a bounded string was a compile stop, now declines":
+  test "CRH-01 (INT-09): splitLines over a bounded string was a compile stop, now exact":
     # the formal `keepEol = false` has an empty type slot in the iterator's
     # impl; its type comes from the signature. An UNBOUNDED string does not
-    # terminate (a loop-cap matter, K7), so the input is bounded.
-    pinDecline(psplit, cellKey(axTypeClass, "string"), seUnsupportedStringOp)
+    # terminate (a loop-cap matter, K7), so the input is bounded. It declined
+    # `seUnsupportedStringOp` until RFC-0016 W-36h (walker 680): the
+    # iterator's `substr(s, first, eolpos - 1)` takes `var` locals, which
+    # lower as bit-vectors, and a bit-vector substr bound is now its Int view.
+    # The domain is every string of length at most 2 over `a`, LF and CR.
+    # `psplit4` is the UNSAT side: at most 3 lines from 2 bytes.
+    var dom: seq[string]
+    for a in ["", "a", "\n", "\r"]:
+      for b in ["", "a", "\n", "\r"]:
+        if a & b notin dom: dom.add a & b
+    discard pinExact(psplit, cellKey(axTypeClass, "string"),
+                     domain = sampled(dom))
+    discard pinExact(psplit4, cellKey(axTypeClass, "string"),
+                     domain = sampled(dom))
 
   test "CRH-01: a pointer field is modelled (RFC-0016 INT-83), pinned on its witness":
     # It declined (`feUnsupportedParamType`) until INT-83; before CRH-01 the

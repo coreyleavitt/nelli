@@ -102,7 +102,11 @@ const int61Budget = 250_000
   ## under the query budget, `decideUndefined`). Measured on c at walker
   ## 421: `CharToStr` 34,206 units, `AppendStrCh` 36,423 (about 1 s each);
   ## before the facts the overflow side alone ran 12.4M units to
-  ## `zsUnknown` (84-114 s per row), 50 times this bound.
+  ## `zsUnknown` (84-114 s per row), 50 times this bound. Counted in raw
+  ## Z3 units, as `loopPruneRLimit` bounds a check: re-measured at walker
+  ## 745 the raw figures are unchanged (34,206 and 36,423; the charge
+  ## HANG-1 adds is 526,761 and 562,023, from the one SAT check per row,
+  ## 32,837 and 35,040 raw).
 
 proc i61Chr(a, b: int8) =
   let t = int(a)
@@ -124,9 +128,17 @@ suite "INT-61 (3): each row walks in a bounded number of units":
     let all = exhaustive(toSeq(low(int8) .. high(int8)))
     symexQueryStats.setLen 0
     let r = pinExact(fn, key, tLabel("hit"), all)
-    var units = 0
-    for q in symexQueryStats: units += q.rlimitDelta
-    echo "INT61UNITS ", astToStr(fn), " ", units
+    # The solver's work is the RAW units (`rawDelta`); `rlimitDelta` is the
+    # walk-budget charge, which since RFC-0016 HANG-1 counts a sequence
+    # search of at least `seqSearchUnitsFloor` units `seqSearchUnitWeight`
+    # (16) times. Each row's one SAT check is such a search, so its charge
+    # is about 16x its work (the S8ac step bounds read raw for the same
+    # reason, f535f2af).
+    var units, charged = 0
+    for q in symexQueryStats:
+      units += q.rawDelta
+      charged += q.rlimitDelta
+    echo "INT61UNITS ", astToStr(fn), " raw=", units, " charged=", charged
     checkpoint $r.status & " trusted=" & $r.trusted & " units=" & $units
     check r.status == sxSat
     check r.trusted

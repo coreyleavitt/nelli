@@ -117,6 +117,13 @@ proc strLit(n: int) =          # a literal's payload: native `a` (detached)
   guardN()
   gs = "abc"
   if strW(gs[0]) == 'a': symexTarget("hit")
+proc strR(v: var char): char =  # reads the formal only: no `strchar` check
+  gs[0] = 'q'
+  result = v
+proc strLitR(n: int) =         # the binding's own ownership guard: native `a`
+  guardN()
+  gs = "abc"
+  if strR(gs[0]) == 'q': symexTarget("hit")
 proc strEntry(n: int) =        # the entry value: ownership unknown
   guardN()
   if gs.len < 1: return
@@ -160,6 +167,7 @@ suite "PRC-05g-c: a string of a global reached through a var formal and by name"
 
   test "(3) a literal or unknown payload, a header write: declined by name":
     pinDecline(strLit, declKey, feUnsupportedOp, needle = "gs")
+    pinDecline(strLitR, declKey, feUnsupportedOp, needle = "gs")
     pinDecline(strEntry, declKey, feUnsupportedOp, needle = "gs")
     pinDecline(strGrowCall, declKey, feUnsupportedOp, needle = "resized or assigned whole")
     pinDecline(secLit, declKey, feUnsupportedOp, needle = "gsS")

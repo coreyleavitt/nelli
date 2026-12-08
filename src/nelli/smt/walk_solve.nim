@@ -7543,6 +7543,59 @@ proc flatFreshAny[T](ctx: Z3Context; like: T): Z3AnyAst =
   wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw, "__flatRead",
     ctx.checkErr Z3_get_sort(ctx.raw, like.raw)))
 
+proc flatCellNumeral(ctx: Z3Context; c: Z3BitVec[64]): Option[uint64] =
+  ## RFC-0016 INT-06e. The value of a 64-bit cell that simplifies to a
+  ## numeral, else none.
+  let f = wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_simplify(ctx.raw, c.raw))
+  var u: uint64
+  if Z3_is_numeral_ast(ctx.raw, f.raw) and
+     Z3_get_numeral_uint64(ctx.raw, f.raw, addr u):
+    return some(u)
+  none(uint64)
+
+proc flatMaskCell(ctx: Z3Context; col: seq[Z3BitVec[64]]): Z3BitVec[64] =
+  ## RFC-0016 INT-06e. The flat read's indeterminate-byte mask cell over the
+  ## elements' cells `col`, byte by byte: when every element's cell is a
+  ## numeral, a byte on which they all agree is that byte (a numeral), and a
+  ## byte on which they differ is the byte of one fresh constant (the
+  ## definition fixes it to the named element's, as it fixes every fresh
+  ## term); the whole cell fresh when an element's is not a numeral. Exact
+  ## either way: under `idx == p` the definition equates the cell with
+  ## element `p`'s, and an agreed byte equals every element's. A byte every
+  ## element has written is then a literal zero in the cell, which
+  ## `imgReadDef` reads as written, as the narrow chain's `ite` of zeros
+  ## folds; before this every mask cell was fresh, so a wide read through
+  ## the image recorded `feGlobalHavoc` where the narrow read did not.
+  ## (A per-position `ite` for a differing byte would fold no further, since
+  ## the bytes differ, and grow the term with the window.)
+  var vals: seq[uint64]
+  for c in col:
+    let v = flatCellNumeral(ctx, c)
+    if v.isNone: return wrap[Z3BitVec[64]](ctx, flatFreshAny(ctx, c).raw)
+    vals.add v.get
+  var known = 0'u64
+  var holes: set[0 .. 7]
+  for b in 0 .. 7:
+    let v0 = (vals[0] shr (8 * b)) and 0xFF'u64
+    var agree = true
+    for v in vals:
+      if ((v shr (8 * b)) and 0xFF'u64) != v0: agree = false
+    if agree: known = known or (v0 shl (8 * b))
+    else: holes.incl b
+  let k = mkBitVec[64](cast[int64](known))
+  if holes.card == 0: return k
+  let f = wrap[Z3BitVec[64]](ctx, flatFreshAny(ctx, col[0]).raw)
+  proc byteAt(b: int): Z3AnyAst =
+    let src = if b in holes: f else: k
+    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_extract(ctx.raw,
+      cuint(8 * b + 7), cuint(8 * b), src.raw))
+  var acc = byteAt(7)
+  for b in countdown(6, 0):
+    let byt = byteAt(b)
+    acc = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_concat(ctx.raw, acc.raw,
+      byt.raw))
+  wrap[Z3BitVec[64]](ctx, acc.raw)
+
 proc flatFresh(ctx: Z3Context; els: seq[SymVal]): SymVal =
   ## RFC-0016 INT-06b, INT-06c. A value of the shape of `els` (a
   ## `flatShapeWhy` group) with every term a fresh constant of that term's
@@ -7653,8 +7706,15 @@ proc flatFresh(ctx: Z3Context; els: seq[SymVal]): SymVal =
     for e in els:
       if img(e).len != n: whole = false
     if whole:
-      for c in img(els[0]):
-        cells.add wrap[Z3BitVec[64]](ctx, flatFreshAny(ctx, c).raw)
+      # data cells fresh; mask cells byte by byte (`flatMaskCell`, INT-06e)
+      for ci in 0 ..< n:
+        if ci < n div 2:
+          cells.add wrap[Z3BitVec[64]](ctx,
+            flatFreshAny(ctx, img(els[0])[ci]).raw)
+        else:
+          var col: seq[Z3BitVec[64]]
+          for e in els: col.add img(e)[ci]
+          cells.add flatMaskCell(ctx, col)
     if result.kind == svVariant: result.vImage = cells
     else: result.mvImage = cells
   of svSeq:
@@ -7840,6 +7900,10 @@ proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
     var rt: seq[Z3AnyAst]
     flatTerms(v, v, rt)
     for t in rt:
+      # RFC-0016 INT-06e: a numeral term (a flat mask cell every element
+      # agrees on, `flatMaskCell`) is the same on every execution; renaming
+      # it would rename that literal wherever it occurs
+      if Z3_is_numeral_ast(ctx.raw, t.raw): continue
       keep.add t
       leaves.add t.raw
       froms.add t.raw

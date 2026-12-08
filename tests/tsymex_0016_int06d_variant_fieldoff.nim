@@ -73,14 +73,6 @@ template exact(call: untyped; want: SymexStatusKind) =
   check r.status == want
   check r.errors.len == 0
 
-template wideImg(call: untyped; want: SymexStatusKind) =
-  let r = call
-  checkpoint $r.status & " " & show(r.errors)
-  check r.status == want
-  for e in r.errors:
-    check e.kind == feGlobalHavoc
-    check "union bytes" in e.msg
-
 template ubOnly(fn: untyped) =
   ## cpp: the read through the inactive member is decided undefined
   let r = symexFind(fn, tLabel("t"))
@@ -94,12 +86,11 @@ suite "INT-06d: a variant element's unchecked state at a symbolic index":
     test "c: the byte image, narrow and wide":
       exact(pinFind(nImg, tLabel("t")), sxSat)
       exact(pinFind(nImgNo, tLabel("t")), sxUnsat)
-      # wide: the verdict is native's, but the flat image's mask cells are
-      # fresh, so `imgReadDef` cannot fold them to zero and records the
-      # read as one of unwritten bytes (`feGlobalHavoc`, a hit replayed);
-      # the narrow chain folds them (INT-06e)
-      wideImg(pinFind(wImg, tLabel("t")), sxSat)
-      wideImg(pinFind(wImgNo, tLabel("t")), sxUnsat)
+      # wide: the flat image's mask cells are built byte by byte from the
+      # elements' (INT-06e), so a byte every element has written reads as
+      # written, with no `feGlobalHavoc` note, as the narrow chain reads it
+      exact(pinFind(wImg, tLabel("t")), sxSat)
+      exact(pinFind(wImgNo, tLabel("t")), sxUnsat)
   else:
     test "cpp: a read through an inactive member is undefined, narrow and wide":
       ubOnly(nImg)

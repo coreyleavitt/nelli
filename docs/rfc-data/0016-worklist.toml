@@ -2192,13 +2192,13 @@ id = "INT-06e"
 table = "5.8a"
 title = "A wide read of a variant element's byte image (c, `--fieldChecks:off`) records `feGlobalHavoc` where the narrow read is clean: the flat image's mask cells are fresh"
 class = "precision"
-state = "open"
-note = "OPEN. `flatFresh` gives the flat read fresh image cells; `imgReadDef` decides a byte determinate only when the mask term folds to a numeral zero (`Z3_simplify`), so a read through a fresh mask cell is recorded as one of unwritten bytes (`variantBytesPart`, `feGlobalHavoc`: a hit is replayed, an UNSAT stands). The verdict is native's (pinned in `int06d_variant_fieldoff`). Tried and not enough: reusing a cell every element agrees on, and a fresh cell under the OR of the elements' numeral masks (Z3's simplify does not fold the masked byte extraction). Candidate: define the read's mask determinacy by the solver (`mask == 0` under the definition) instead of the syntactic fold, or build the cell bytewise from constant zero bytes"
+state = "closed"
+note = "INT-06e (2026-12-08, walker 793, placeholder, unchanged). The flat read's image mask cells are built byte by byte (`flatMaskCell`, `walk_solve.nim`): when every element's mask cell simplifies to a numeral, a byte they all agree on is that numeral byte and a byte they differ on is the byte of one fresh constant (the flat definition fixes it to the named element's); a cell with a non-numeral element stays wholly fresh. Exact: under `idx == p` the definition equates the cell with element `p`'s, and an agreed byte equals every element's. A byte every element has written is then a literal zero, and `imgReadDef`'s existing simplify of the masked read folds it (Z3 folds the shift and mask of a concat of extracts), so the wide read is the data with no note, as the narrow chain reads it. A per-position `ite` for a differing byte was not used: it folds no further (the bytes differ) and grows with the window. No solver query was needed: the byte-wise fold settles every byte the elements agree on, and a differing byte is genuinely position-dependent. `unwrittenIndependent` no longer renames a numeral term of the flat definition (renaming a literal would rename it wherever it occurs). Tried and dropped: a byte-wise mask check in `imgReadDef`; with it disabled the test stays green, so it was not load-bearing"
 home = "Wave 5 precision"
 source = "INT-06d (2026-12-08)"
 cells = []
 pins = ["tsymex_0016_int06d_variant_fieldoff"]
-evidence = ""
+evidence = "red on 893e5e7a: `int06d_variant_fieldoff` c, both wide byte-image reads (`wImg` sat, `wImgNo` unsat) recorded the `feGlobalHavoc` union-bytes note against the now note-free pin. Green: `int06d_variant_fieldoff` c and cpp (cpp unaffected: no image), `variant_elems`, `int06c_wide_kinds`, `int06_confined`, `k7a_survivors`, `fieldoff`, `fieldref`, `prc_nestvar_i`, `k20_probes`, `s1_lattice`, `crh07_rawhold_census`, `n36_raise_class_audit`, `s8ckr_threadstate_audit` (c)"
 
 [[row]]
 id = "INT-07"

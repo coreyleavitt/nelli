@@ -98,21 +98,28 @@ func floatModelled(name, note: string): StdlibRow =
   ("math." & name, modelled[StdlibSite, StdlibBody](StdlibBody(),
     {ssFloatCall}, note, elsewhere = some(feUnsupportedOp)))
 
-func libmModelled(name, cName, points: string): StdlibRow =
-  ## RFC-0016 PRC-41b part 2. The row of a one-operand libm function
-  ## `libmCall` lowers: C `cName` (`<cName>f` for float32), exact at the
-  ## Annex F `points`, a free value confirmed natively elsewhere.
+func libmModelled(name, cName, points: string;
+                  operand = "operand"): StdlibRow =
+  ## RFC-0016 PRC-41b part 2. The row of a libm function `libmCall`
+  ## lowers: C `cName` (`<cName>f` for float32), exact at the Annex F
+  ## `points`, a free value confirmed natively elsewhere.
   floatModelled(name, "C `" & cName & "` (importc, `" & cName & "f` for " &
     "float32): exact at C Annex F's points (" & points & "), a free value " &
     "elsewhere whose SAT model is confirmed by running `" & name & "` in " &
-    "the binary on the model's operand (`libmCall`, " &
+    "the binary on the model's " & operand & " (`libmCall`, " &
     "`familyAbstractionCheck`); an unconfirmed SAT is `sxUnknown` " &
     "(`libmUnconfirmed`)")
 
-func floatDeclined(names: openArray[string]; note: string): seq[StdlibRow] =
-  ## One declined row per routine of a family, all with the same reason.
-  refusedEach[StdlibSite, StdlibBody]("math.", names,
-                                      some(feUnsupportedOpAborted), note)
+func libmComposedRow(name, body, parts: string): StdlibRow =
+  ## RFC-0016 PRC-41b part 2. The row of a `std/math` routine that is a
+  ## composition of libm rows: lowered as its body (`libmComposed`), IEEE
+  ## operations in round-to-nearest-even around the modelled `parts`.
+  floatModelled(name, body & ": the body itself, IEEE operations " &
+    "(round-to-nearest-even) around the modelled " & parts & " " &
+    "(`libmComposed`), so exact wherever they are: at their C Annex F " &
+    "points, and elsewhere once each part's free value is confirmed by " &
+    "running it in the binary (`familyAbstractionCheck`); an unconfirmed " &
+    "SAT is `sxUnknown` (`libmUnconfirmed`)")
 
 func loweredByName(key, note: string): StdlibRow =
   (key, modelled[StdlibSite, StdlibBody](StdlibBody(), {ssNameCall}, note,
@@ -653,12 +660,34 @@ const mathRows: seq[StdlibRow] = block:
       ("lgamma", "lgamma", "F.10.5.3: NaN, 1 and 2 -> `+0`, zero or a " &
         "negative integer -> `+inf`, `+-inf` -> `+inf`")]:
     r.add libmModelled(name, cName, points)
-  r.add floatDeclined(["arctan2", "hypot", "pow"],
-    "a libm function (importc): no SMT-LIB floating-point primitive models " &
-    "it, so its result is not computed")
-  r.add floatDeclined(["log", "cot", "sec", "csc", "coth", "sech", "csch",
-      "arccot", "arcsec", "arccsc", "arccoth", "arcsech", "arccsch"],
-    "a reciprocal or composition of libm functions the walker does not model")
+  # RFC-0016 PRC-41b part 2: the two-operand libm functions, the same table.
+  for (name, cName, points) in [
+      ("arctan2", "atan2", "F.10.1.4: NaN, `(+-0, x)` -> `+-0` for `x` `+0` " &
+        "or above, `(+-y, +inf)` -> `+-0` for finite `y`; the cells at a " &
+        "multiple of pi, which no format represents, are left free"),
+      ("hypot", "hypot", "F.10.4.3: `(+-inf, y)` and `(x, +-inf)` -> `+inf` " &
+        "even for a NaN operand, then NaN, `(x, +-0)` -> `|x|`, `(+-0, y)` " &
+        "-> `|y|`"),
+      ("pow", "pow", "F.10.4.4: `(x, +-0)` -> 1 and `(+1, y)` -> 1 even for " &
+        "a NaN operand, then NaN, every zero, infinity, `-1` and " &
+        "negative-base cell, an odd integer exponent exact")]:
+    r.add libmModelled(name, cName, points, operand = "operands")
+  # RFC-0016 PRC-41b part 2: the compositions, lowered as their bodies.
+  r.add libmComposedRow("log", "math.nim:412: `ln(x) / ln(base)`", "`ln`")
+  for (name, body, part) in [
+      ("cot", "math.nim:590: `1.0 / tan(x)`", "tan"),
+      ("sec", "math.nim:592: `1.0 / cos(x)`", "cos"),
+      ("csc", "math.nim:594: `1.0 / sin(x)`", "sin"),
+      ("coth", "math.nim:597: `1.0 / tanh(x)`", "tanh"),
+      ("sech", "math.nim:599: `1.0 / cosh(x)`", "cosh"),
+      ("csch", "math.nim:601: `1.0 / sinh(x)`", "sinh"),
+      ("arccot", "math.nim:604: `arctan(1.0 / x)`", "arctan"),
+      ("arcsec", "math.nim:606: `arccos(1.0 / x)`", "arccos"),
+      ("arccsc", "math.nim:608: `arcsin(1.0 / x)`", "arcsin"),
+      ("arccoth", "math.nim:611: `arctanh(1.0 / x)`", "arctanh"),
+      ("arcsech", "math.nim:613: `arccosh(1.0 / x)`", "arccosh"),
+      ("arccsch", "math.nim:615: `arcsinh(1.0 / x)`", "arcsinh")]:
+    r.add libmComposedRow(name, body, "`" & part & "`")
   for name in ["isInf", "isFinite", "isNormal"]:
     r.add neverFacet("math." & name,
       "std/math on this toolchain (Nim 2.2.10) has no `" & name & "`, so no " &

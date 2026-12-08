@@ -220,12 +220,14 @@ suite "PRC-41: frexp(x, exponent)":
     pinDecline(frvNonFinite, cellKey(axStdlibBody, "math.frexp"),
                feUnsupportedOp, needle = "stdlib:math.frexp")
 
-# ---- PRC-41b: the transcendentals stay declined by name -----------------------
+# ---- PRC-41b: the transcendentals --------------------------------------------
 # An exact IEEE model needs the C library's implementation, which differs by
 # platform and is not correctly rounded; an uninterpreted function with the
 # sound axioms (range, parity, monotonicity) answers only queries that do not
 # read the value and would hand every other one a witness the native build
-# does not hit. The clear-best call: declined by name, naming the cell.
+# does not hit. They were declined by name; since PRC-41b part 2 each is exact
+# at its C Annex F points and a free value elsewhere, confirmed natively, so a
+# shape only a range, sign or monotonicity would refute is `sxUnknown`.
 proc tSin(a: float) =
   if sin(a) > 2.0: symexTarget("hit")
 proc tExp(a: float) =
@@ -233,16 +235,13 @@ proc tExp(a: float) =
 proc tLn(a: float) =
   if a > 1.0 and ln(a) < 0.0: symexTarget("hit")
 proc tPow(a, b: float) =
-  if pow(a, b) == 8.0: symexTarget("hit")
+  if a > 1.0 and b > 1.0 and pow(a, b) < 1.0: symexTarget("hit")
 proc tHypot(a, b: float) =
   if hypot(a, b) < 0.0: symexTarget("hit")
 proc tLog(a: float) =
-  if log(a, 2.0) == 3.0: symexTarget("hit")
+  if a > 1.0 and log(a, 2.0) < 0.0: symexTarget("hit")
 
-suite "PRC-41b: the transcendentals decline by name":
-  template declined(fn: untyped; name: string) =
-    pinDecline(fn, cellKey(axStdlibBody, "math." & name), feUnsupportedOpAborted,
-               needle = "stdlib:math." & name)
+suite "PRC-41b: the transcendentals, unconfirmed shapes":
   # PRC-41b part 2: `exp` and `ln` are modelled (`libmCall`). These two shapes
   # are unsat natively, but only monotonicity or a sign would refute them, and
   # no lemma states either (no libm promises them), so they are `sxUnknown` by
@@ -260,9 +259,10 @@ suite "PRC-41b: the transcendentals decline by name":
   # `sin` likewise since the one-operand slice: only a range lemma, which
   # no libm promises, would refute `sin(a) > 2`.
   test "sin (a range shape: unconfirmed)": unconfirmed(tSin)
-  test "pow": declined(tPow, "pow")
-  test "hypot": declined(tHypot, "hypot")
-  test "log (a composition)": declined(tLog, "log")
+  # The two-operand slice: `pow`, `hypot` and the composition `log`.
+  test "pow (a monotone shape: unconfirmed)": unconfirmed(tPow)
+  test "hypot (a sign shape: unconfirmed)": unconfirmed(tHypot)
+  test "log, a composition (a sign shape: unconfirmed)": unconfirmed(tLog)
 
 # Not pinned: a free operand on the loop path (`a > 1e20 and a mod 7.0 == 1.0`
 # as a SAT search; `a > 0 and b > 0 and a mod b >= b` as an unsat proof) makes

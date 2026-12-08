@@ -10,54 +10,46 @@
 ##     the asserts run or not by the options of its first instantiation, which
 ##     the walker cannot see, so such a path declines `feCheckOption`;
 ##   * a float-first call is lowered by name, never walked: the modelled
-##     routines are pinned exact, and every other routine of the region is a
-##     declined row (`feUnsupportedOp`) naming its cell, one pin each.
+##     routines are pinned exact. Since RFC-0016 PRC-41b part 2 no routine of
+##     the region is a declined float row: the libm functions and their
+##     reciprocal compositions are modelled rows.
 ##
 ## Split (RFC-0016 INT-51) into three files so each compiles inside the CI
 ## ceiling: `tsymex_0016_k4c_math_int` (the integer routines and `ceilDiv`),
 ## `tsymex_0016_k4c_math_float` (the modelled float routines, the allowlisted
 ## float rows and the names std/math lacks) and `tsymex_0016_k4c_math_libm`
-## (the declined float rows). Every pin of the one file is in exactly one of
+## (the libm rows, declined until PRC-41b part 2 and modelled since). Every pin of the one file is in exactly one of
 ## them.
 import std/[unittest, math]
 import nelli/symex
 import nelli/smt/errorkind
 import nelli/smt/admission
+import nelli/smt/stdlib_rows
 import ./s8cu_helpers
 
-template declined1(sut: untyped; name: static string; expr: untyped) =
-  proc sut(a {.inject.}: float) =
-    if expr > 0.5: symexTarget("hit")
+template modelledRow(name: string; nargs: int) =
   test "math." & name:
-    let c = cellKey(axStdlibBody, "math." & name)
-    pinDecline(sut, c, feUnsupportedOpAborted, needle = render(c))
+    check stdlibAxis.hasRow("math." & name)
+    check admitFloatCall(name, nargs).admitted
 
-template declined2(sut: untyped; name: static string; expr: untyped) =
-  proc sut(a {.inject.}, b {.inject.}: float) =
-    if expr > 0.5: symexTarget("hit")
-  test "math." & name:
-    let c = cellKey(axStdlibBody, "math." & name)
-    pinDecline(sut, c, feUnsupportedOpAborted, needle = render(c))
+suite "K4c PRC-09: every libm routine is a modelled row":
+  # PRC-41b part 2: every libm function is exact at its C Annex F points, the
+  # rest a free value confirmed natively (`tsymex_0016_prc41_libm_exp`,
+  # `tsymex_0016_prc41_libm_unary`, `tsymex_0016_prc41_libm_binary`).
+  for (name, n) in [("exp", 1), ("ln", 1), ("log10", 1), ("log2", 1),
+                    ("cbrt", 1), ("sin", 1), ("cos", 1), ("tan", 1),
+                    ("sinh", 1), ("cosh", 1), ("tanh", 1), ("arcsin", 1),
+                    ("arccos", 1), ("arctan", 1), ("arcsinh", 1),
+                    ("arccosh", 1), ("arctanh", 1), ("erf", 1), ("erfc", 1),
+                    ("gamma", 1), ("lgamma", 1), ("arctan2", 2),
+                    ("hypot", 2), ("pow", 2)]:
+    modelledRow(name, n)
 
-suite "K4c PRC-09: a libm routine is a declined row":
-  # `ln`, `exp` and the other one-operand libm functions are modelled since
-  # PRC-41b part 2 (Annex F points exact, the rest confirmed natively):
-  # `tsymex_0016_prc41_libm_exp`, `tsymex_0016_prc41_libm_unary`.
-  declined2(dArctan2, "arctan2", arctan2(a, b))
-  declined2(dHypot, "hypot", hypot(a, b))
-  declined2(dPow, "pow", pow(a, b))
-
-suite "K4c PRC-09: a reciprocal or composition is a declined row":
-  declined2(dLog, "log", log(a, b))
-  declined1(dCot, "cot", cot(a))
-  declined1(dSec, "sec", sec(a))
-  declined1(dCsc, "csc", csc(a))
-  declined1(dCoth, "coth", coth(a))
-  declined1(dSech, "sech", sech(a))
-  declined1(dCsch, "csch", csch(a))
-  declined1(dArccot, "arccot", arccot(a))
-  declined1(dArcsec, "arcsec", arcsec(a))
-  declined1(dArccsc, "arccsc", arccsc(a))
-  declined1(dArccoth, "arccoth", arccoth(a))
-  declined1(dArcsech, "arcsech", arcsech(a))
-  declined1(dArccsch, "arccsch", arccsch(a))
+suite "K4c PRC-09: every reciprocal or composition is a modelled row":
+  # PRC-41b part 2: lowered as std/math's body around the modelled parts
+  # (`libmComposed`; `tsymex_0016_prc41_libm_binary`).
+  for (name, n) in [("log", 2), ("cot", 1), ("sec", 1), ("csc", 1),
+                    ("coth", 1), ("sech", 1), ("csch", 1), ("arccot", 1),
+                    ("arcsec", 1), ("arccsc", 1), ("arccoth", 1),
+                    ("arcsech", 1), ("arccsch", 1)]:
+    modelledRow(name, n)

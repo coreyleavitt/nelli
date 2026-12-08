@@ -24,6 +24,14 @@
 ## (natively the formal's write into a literal's payload is a SIGSEGV, and a
 ## by-name write after a literal-sharing assignment detaches the payload the
 ## formal still points at: native `a` where the cell model reads `q`).
+##
+## (6) The summary's soundness: nothing else the callee does may move the
+## storage. A dereference of a pointer that may be `addr` of the seq (set at
+## module init or by an earlier call; `gp[].add 9` is a use-after-realloc
+## natively, with no name of the seq in the callee) declines the call by name.
+## A method, a proc value in a global, a lifetime hook, `defer`, `finally`, a
+## user iterator, an `mitems` loop body, and `del`/`insert`/`swap`/`move`/
+## `reset` in a helper were each probed: every one declines by name.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -240,6 +248,170 @@ proc unwrNot(n: int) =
   if b > 100 or b < -100: return
   if sqU(gu[0], 0) == b + n - n: symexTarget("hit")
 
+# ---- (6) the effect summary's soundness: what else may move the storage -----
+# (a) a pointer the module set to `addr` of the seq, at module init or by an
+# earlier call: `gp[].add 9` moves the payload the formal holds (natively a
+# use-after-realloc: undefined), with no name of the seq in the callee. Any
+# dereference of a pointer in the summary declines the call by name; an
+# element store through it (`gp2[][0] = 40`) declines with it.
+var gpa: seq[int]
+var gp: ptr seq[int]
+gp = addr gpa
+proc viaPtr(v: var int): int =
+  gp[].add 9
+  v
+proc ptrCall(n: int) =
+  guardN()
+  gpa = @[n]
+  if viaPtr(gpa[0]) == n: symexTarget("hit")
+proc viaPtrE(v: var int): int =
+  gp[][0] = 40
+  v
+proc ptrECall(n: int) =
+  guardN()
+  gpa = @[n]
+  if viaPtrE(gpa[0]) == 40: symexTarget("hit")
+var gpb: seq[int]
+var gp2: ptr seq[int]
+proc setP(s: var seq[int]) = gp2 = addr s
+proc viaPtr2(v: var int): int =
+  gp2[].add 9
+  v
+proc ptr2Call(n: int) =
+  guardN()
+  gpb = @[n]
+  setP(gpb)
+  if viaPtr2(gpb[0]) == n: symexTarget("hit")
+
+proc viaPtr2E(v: var int): int =
+  gp2[][0] = 40
+  v
+proc ptr2ECall(n: int) =
+  guardN()
+  gpb = @[n]
+  setP(gpb)
+  if viaPtr2E(gpb[0]) == 40: symexTarget("hit")
+
+# (b) a method whose override resizes by name (the registry may not list it)
+var gsm: seq[int]
+type B = ref object of RootObj
+type D = ref object of B
+method m(b: B) {.base.} = discard
+method m(d: D) = gsm.add 1
+proc viaM(v: var int; b: B): int =
+  b.m()
+  v
+proc mCall(n: int) =
+  guardN()
+  gsm = @[n]
+  let b: B = D()
+  if viaM(gsm[0], b) == n: symexTarget("hit")
+
+# (c) a proc value in a global
+var gsc: seq[int]
+var gcl: proc () {.nimcall.}
+proc addG() = gsc.add 1
+gcl = addG
+proc viaCl(v: var int): int =
+  gcl()
+  v
+proc clCall(n: int) =
+  guardN()
+  gsc = @[n]
+  if viaCl(gsc[0]) == n: symexTarget("hit")
+
+# (d) a hook / defer / finally
+var gsd: seq[int]
+type Dh = object
+  x: int
+proc `=destroy`(d: Dh) =
+  if d.x == 1: gsd.add 1
+proc viaHook(v: var int): int =
+  block:
+    let d = Dh(x: 1)
+    discard d.x
+  v
+proc hookCall(n: int) =
+  guardN()
+  gsd = @[n]
+  if viaHook(gsd[0]) == n: symexTarget("hit")
+proc viaDefer(v: var int): int =
+  defer: gsd.add 1
+  v += 1
+  v
+proc deferCall(n: int) =
+  guardN()
+  gsd = @[n]
+  if viaDefer(gsd[0]) == n + 1: symexTarget("hit")
+proc viaFin(v: var int): int =
+  try:
+    v += 1
+  finally:
+    gsd.add 1
+  v
+proc finCall(n: int) =
+  guardN()
+  gsd = @[n]
+  if viaFin(gsd[0]) == n + 1: symexTarget("hit")
+
+# (e) an iterator whose body resizes
+var gse: seq[int]
+iterator itG(): int =
+  gse.add 1
+  yield 1
+proc viaIt(v: var int): int =
+  for x in itG(): discard x
+  v
+proc itCall(n: int) =
+  guardN()
+  gse = @[n]
+  if viaIt(gse[0]) == n: symexTarget("hit")
+var gother = @[1, 2]
+proc viaMit(v: var int): int =
+  for x in mitems(gother):
+    x += 1
+    gse.add 1
+  v
+proc mitCall(n: int) =
+  guardN()
+  gse = @[n]
+  if viaMit(gse[0]) == n: symexTarget("hit")
+
+# (f) del / insert / swap / move / reset in a helper
+var gsf: seq[int]
+var gsf2: seq[int]
+proc hDel() = gsf.del(0)
+proc hIns() = gsf.insert(5, 0)
+proc hSwap() = swap(gsf, gsf2)
+proc hMove() = gsf2 = move(gsf)
+proc hReset() = reset(gsf)
+proc viaDel(v: var int): int = (hDel(); v)
+proc viaIns(v: var int): int = (hIns(); v)
+proc viaSwap(v: var int): int = (hSwap(); v)
+proc viaMove(v: var int): int = (hMove(); v)
+proc viaReset(v: var int): int = (hReset(); v)
+proc delCall(n: int) =
+  guardN()
+  gsf = @[n]
+  if viaDel(gsf[0]) == n: symexTarget("hit")
+proc insCall(n: int) =
+  guardN()
+  gsf = @[n]
+  if viaIns(gsf[0]) == n: symexTarget("hit")
+proc swapCall(n: int) =
+  guardN()
+  gsf = @[n]
+  gsf2 = @[3]
+  if viaSwap(gsf[0]) == n: symexTarget("hit")
+proc moveCall(n: int) =
+  guardN()
+  gsf = @[n]
+  if viaMove(gsf[0]) == n: symexTarget("hit")
+proc resetCall(n: int) =
+  guardN()
+  gsf = @[n]
+  if viaReset(gsf[0]) == n: symexTarget("hit")
+
 suite "PRC-05g-b: an element of a global passed as var, past the scalar seq":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 800
@@ -284,3 +456,28 @@ suite "PRC-05g-b: an element of a global passed as var, past the scalar seq":
   test "(5) a global unwritten in the walk: its entry value":
     check pinFind(unwr, tLabel("hit")).status == sxSat
     check pinFind(unwrNot, tLabel("hit")).status == sxUnsat
+
+  test "(6) what else may move the storage: declined by name":
+    const deref = "dereferences a pointer that may name the seq"
+    const resized = "resized or assigned whole"
+    # (a) a pointer to the seq: undefined natively (the formal's payload freed)
+    pinDecline(ptrCall, declKey, feUnsupportedOp, needle = deref)
+    pinDecline(ptr2Call, declKey, feUnsupportedOp, needle = deref)
+    pinDecline(ptr2ECall, declKey, feUnsupportedOp, needle = deref)
+    pinDecline(ptrECall, declKey, feUnsupportedOp, needle = deref)
+    # (b) a method, (c) a proc value in a global
+    pinDecline(mCall, declKey, feUnsupportedOp, needle = resized)
+    pinDecline(clCall, declKey, feUnsupportedOp, needle = resized)
+    # (d) a lifetime hook, `defer`, `finally`
+    pinDecline(hookCall, declKey, feGlobalRouteUnproved)
+    pinDecline(deferCall, declKey, feUnsupportedStmtKind)
+    pinDecline(finCall, declKey, feUnsupportedOp, needle = resized)
+    # (e) a user iterator, an `mitems` loop body
+    pinDecline(itCall, declKey, feUnsupportedOp, needle = resized)
+    pinDecline(mitCall, declKey, feUnsupportedOp, needle = resized)
+    # (f) `del`, `insert`, `swap`, `move`, `reset` in a helper
+    pinDecline(delCall, declKey, feUnsupportedOp, needle = resized)
+    pinDecline(insCall, declKey, feUnsupportedOp, needle = resized)
+    pinDecline(swapCall, declKey, feUnsupportedOp, needle = resized)
+    pinDecline(moveCall, declKey, feUnsupportedOp, needle = resized)
+    pinDecline(resetCall, declKey, feUnsupportedOp, needle = resized)

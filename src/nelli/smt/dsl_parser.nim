@@ -16277,7 +16277,7 @@ proc calleeRunsNoClosure(calleeSym: NimNode): bool =
   scanOpaqueEffects(calleeSym, acc, seen, stack)
   acc.inert
 
-proc calleeMayResizeGlobal(callee, g: NimNode): bool
+proc calleeMayResizeGlobal(callee, g: NimNode; opaque: var bool): bool
   ## RFC-0016 PRC-05g-b (fwd)
 proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
                    preamble: var seq[IRStmt]; ctx: ParseCtx;
@@ -16311,8 +16311,19 @@ proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
     return
   for j in 1 ..< n.len:
     if j != argIx and mentionsSym(n[j], lv[0]): return
+  var opaque = false
   let elemOnly = lv[0].typeKind == ntyArray or
-                 not calleeMayResizeGlobal(n[0], lv[0])
+                 not calleeMayResizeGlobal(n[0], lv[0], opaque)
+  if opaque:
+    # The callee dereferences a pointer that may be `addr` of the seq (set
+    # at module init, or by an earlier call): a resize through it is not a
+    # change of the global the walk sees, and natively leaves the formal on
+    # the freed payload (`gp[].add 9`: a use-after-realloc).
+    preamble.add declineMarker(ctx, feUnsupportedOp,
+      "a callee given an element of module-level seq '" & strVal(lv[0]) &
+      "' as `var` dereferences a pointer that may name the seq, so it may " &
+      "resize it while the element is held (natively the `var` formal " &
+      "keeps the old payload, which Nim may free: undefined)")
   let ix = freshSynth(ctx, "varLocIx")
   preamble.add mkLet(ix, classifyType(lv[1]).ty, parseExpr(lv[1], preamble, ctx))
   locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix],
@@ -32059,7 +32070,7 @@ proc mayResizeSeq(n, s: NimNode; calleeDepth = -1): bool =
     if mayResizeSeq(c, s, calleeDepth): return true
   false
 
-proc calleeMayResizeGlobal(callee, g: NimNode): bool =
+proc calleeMayResizeGlobal(callee, g: NimNode; opaque: var bool): bool =
   ## RFC-0016 PRC-05g-b. The effect summary of a call of `callee` on the
   ## module-level seq `g`: whether the callee's body, or the body of any user
   ## routine it reaches (by a call, by name, through a `var` actual), may move
@@ -32067,7 +32078,26 @@ proc calleeMayResizeGlobal(callee, g: NimNode): bool =
   ## assignment, a bare use of `g`, a nested routine or a proc value). False
   ## only when every write it can make to `g` is an element store. A routine
   ## without a walkable body, or a chain deeper than 16, may.
+  ## The seq is reached by name only if nothing else can name its header: a
+  ## pointer the module set to `addr g` before the call (at module init, or
+  ## by an earlier call through a `var` formal: `gp = addr s`) resizes it as
+  ## `gp[].add 9`, a use-after-realloc natively, with no `g` in the callee's
+  ## body. So any explicit dereference of a pointer, and any dereference
+  ## that yields a seq other than a `var` formal's (the call site reads
+  ## those, `mayResizeSeq`), may. A method may dispatch to an override the
+  ## registry does not see: may. `opaque` is set when the dereference is
+  ## the reason: a change the walk may not see at all (`globalSlotLoc`
+  ## declines the call by name).
   if callee.kind != nnkSym: return true
+  proc derefMayName(m: NimNode): bool =
+    if m.kind notin {nnkDerefExpr, nnkHiddenDeref} or m.len != 1: return false
+    let op = m[0]
+    if m.kind == nnkDerefExpr and op.typeKind in {ntyPtr, ntyPointer}:
+      return true
+    if op.kind == nnkSym and symKind(op) == nskParam and
+       m.kind == nnkHiddenDeref:
+      return false
+    m.typeKind in {ntySequence, ntyNone}
   var seen: seq[NimNode]
   var stack = @[callee]
   while stack.len > 0:
@@ -32078,6 +32108,7 @@ proc calleeMayResizeGlobal(callee, g: NimNode): bool =
     if known: continue
     seen.add r
     if seen.len > 16: return true
+    if symKind(r) == nskMethod: return true
     let impl = resolveRoutineImpl(r)
     if impl == nil or impl.len < 7: return true
     if mayResizeSeq(impl[6], g, 0): return true
@@ -32087,6 +32118,9 @@ proc calleeMayResizeGlobal(callee, g: NimNode): bool =
       if m.kind == nnkSym:
         if isUserRoutine(m) and not isNestedRoutine(m): stack.add m
         continue
+      if derefMayName(m):
+        opaque = true
+        return true
       for c in m: todo.add c
   false
 

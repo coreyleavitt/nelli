@@ -14458,11 +14458,13 @@ proc addrTakenArrayFormal(impl: NimNode; k: int;
   proc handedOn(n: NimNode; name: string): bool =
     ## `n` is a call handing the formal `name` on to an address-taken formal.
     if n.kind notin {nnkCall, nnkCommand} or n.len < 2 or
-       n[0].kind != nnkSym or symKind(n[0]) notin {nskProc, nskFunc} or
-       not isUserCallee(n[0]) or containsSym(seen, n[0]):
+       n[0].kind != nnkSym or not isUserCallee(n[0]) or
+       containsSym(seen, n[0]):
       return false
+    # A `proc` or `func` definition (`resolveRoutineImpl`; a method,
+    # converter or iterator is nil), not generic.
     let ci = resolveRoutineImpl(n[0])
-    if ci == nil or ci.len < 7 or ci[2].kind != nnkEmpty: return false
+    if ci == nil or ci.len < 7 or hasGenericParams(ci): return false
     for i in 1 ..< n.len:
       var b = n[i]
       while b.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
@@ -14495,9 +14497,9 @@ proc handedOnFormalIsActual(p: NimNode): bool =
   ## location (`addrTakenArrayFormal`). Anything not read declines.
   if p.kind != nnkSym or symKind(p) != nskParam: return false
   let own = try: p.owner except CatchableError: return false
-  if own.kind != nnkSym or symKind(own) notin {nskProc, nskFunc}: return false
+  if own.kind != nnkSym: return false
   let impl = resolveRoutineImpl(own)
-  if impl == nil or impl.len < 7 or impl[2].kind != nnkEmpty: return false
+  if impl == nil or impl.len < 7 or hasGenericParams(impl): return false
   var k = 0
   while true:
     let f = formalAt(impl, k)

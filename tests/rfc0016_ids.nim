@@ -166,8 +166,26 @@ proc callsVerb*(src: string): bool =
       i = e
 
 proc writesRecords*(testsDir, pin: string): bool =
-  let f = testsDir / (pin & ".nim")
-  fileExists(f) and callsVerb(readFile(f))
+  ## True when the pin file, or a cases file it `include`s from the tests
+  ## directory (transitively), names a K9 verb: a pin shared between memory
+  ## managers keeps its verbs in one included cases file.
+  var seen: seq[string]
+  proc walk(name: string): bool =
+    if name in seen: return false
+    seen.add name
+    let f = testsDir / (name & ".nim")
+    if not fileExists(f): return false
+    let src = readFile(f)
+    if callsVerb(src): return true
+    for line in src.splitLines:
+      let t = line.strip
+      if t.startsWith("include "):
+        for part in t["include ".len .. ^1].split(','):
+          var n = part.strip
+          if n.startsWith("./"): n = n[2 .. ^1]
+          if n.endsWith(".nim"): n = n[0 ..< n.len - 4]
+          if n.len > 0 and '/' notin n and walk(n): return true
+  walk(pin)
 
 proc validNeverReason*(s: string): bool =
   for m in NeverReason:

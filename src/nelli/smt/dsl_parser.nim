@@ -15076,6 +15076,23 @@ proc plainCopiedObject(ty: NimNode): bool =
       else: return false  # k2: fail-closed: false: a field that may share memory or a location (a seq, a string, a ref, a pointer, an object) is not read here
   true
 
+proc closureLetLambda(a: NimNode): NimNode
+  ## RFC-0016 PRC-05e-c fwd
+proc lambdaCaptureNames(lam: NimNode; names: var seq[string]): bool
+  ## RFC-0016 PRC-52g fwd
+
+proc closureInline(n, f, lam: NimNode): NimNode =
+  ## RFC-0016 PRC-05e-c. The body `n` with each call `f()` (or of the lambda
+  ## `lam` itself, a callee already specialised to it) spelled as `lam`'s
+  ## body.
+  if n.kind in {nnkCall, nnkCommand} and n.len == 1 and
+     ((n[0].kind == nnkSym and n[0] == f) or
+      (n[0].kind == nnkLambda and n[0] == lam)):
+    return copyNimTree(lam[6])
+  if n.len == 0: return n
+  result = copyNimNode(n)
+  for c in n: result.add closureInline(c, f, lam)
+
 proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k, j: int]] =
   ## RFC-0016 PRC-05e. The by-value formals of `impl` at which `callSite`
   ## passes a location that another of its actuals also reaches: `addr x`
@@ -15145,6 +15162,43 @@ proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k
             third = true
         if third: continue
         viaPtr = true
+      elif formals[j].ty.kind != nnkVarTy and closureLetLambda(aj) != nil:
+        # RFC-0016 PRC-05e-c: a plain proc formal handed a routine-local
+        # `let c` that can only hold one capture-taking lambda, which captures
+        # the by-value seq actual `x` itself (`wcb(c, s)`): the lambda's body
+        # runs where the callee calls the formal, its `x` the caller's, whose
+        # payload the formal shares (Nim passes a seq by address). Measured
+        # on the twelve builds (c and cpp; orc and arc; default, `-d:release`,
+        # `-d:danger`): an element write in the lambda is read through the
+        # formal after the call, and the old value before it. The callee with
+        # the lambda inlined must write `x` only as payload elements
+        # (`scanPtrAlias`, `x` taking the pointer's place): a whole
+        # assignment, an `add` or a `setLen` frees or moves the payload and
+        # keeps the call's decline.
+        let lam = closureLetLambda(aj)
+        if fty != ntySequence or ai.kind != nnkSym or ai != x or
+           symKind(x) != nskVar or isModuleGlobal(x) or isRoutineGlobal(x) or
+           not containsSym(nestedCaptureSyms(lam), x):
+          continue
+        var caps: seq[string]   # the specialisation `procActualBinds` makes
+        if not lambdaCaptureNames(lam, caps): continue
+        var third = false
+        for m in 1 ..< callSite.len:
+          if m != i + 1 and m != j + 1 and mentionsSym(callSite[m], x):
+            third = true
+        if third: continue
+        let body = closureInline(impl[6], fj, lam)
+        if mentionsSym(body, fj): continue
+        let fi = formalInBody(impl, formals[i].sym)
+        if fi.isNil: continue
+        var sc = PtrAliasScan(fj: x, fi: fi, impl: impl, site: callSite, x: x,
+                              refTy: nil)
+        ptrAliasLocals(body, sc.locals)
+        ptrAliasLetsOver(body, fi, sc.aliases)
+        scanPtrAlias(body, sc)
+        if sc.bad or not sc.elemWrite: continue
+        result.add (formal: fi, spell: copyNimTree(x), k: i, j: j)
+        break
       elif lv != nil:
         if lv.kind != nnkSym or lv != x or symKind(x) != nskVar or
            isModuleGlobal(x) or isRoutineGlobal(x) or
@@ -15625,6 +15679,34 @@ proc procValueTargets(f: NimNode; byValArg = false): ProcValueTargets =
         "`var`: the C++ backend (INT-95) does not compile a call through " &
         "it, or drops its write"
   res
+
+proc closureLetLambda(a: NimNode): NimNode =
+  ## RFC-0016 PRC-05e-c. The one lambda a routine-local `let` actual `a` can
+  ## only hold, taking no formal and returning nothing, with the `let` used
+  ## only by being called or passed by value (`procValueTargets`); nil
+  ## otherwise.
+  var s = a
+  while s.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and s.len > 0:
+    s = s[^1]
+  if s.kind != nnkSym or symKind(s) != nskLet or isModuleGlobal(s): return nil
+  let t = procValueTargets(s, byValArg = true)
+  if not t.ok or t.isNil or t.routines.len != 0 or t.lambdas.len != 1:
+    return nil
+  let lam = t.lambdas[0]
+  if lam.kind != nnkLambda or lam.len < 7 or lam[3].kind != nnkFormalParams or
+     lam[3].len != 1 or lam[3][0].kind != nnkEmpty: return nil
+  # Inlined at the call (`closureInline`): a `return` would leave the
+  # callee, a declaration would join its scope.
+  proc plain(n: NimNode): bool =
+    if n.kind in {nnkReturnStmt, nnkVarSection, nnkLetSection, nnkConstSection,
+                  nnkDefer, nnkYieldStmt, nnkBreakStmt, nnkBlockStmt,
+                  nnkTryStmt, nnkRaiseStmt} or
+       n.kind in ptrAliasNestedRoutineKinds: return false
+    for c in n:
+      if not plain(c): return false
+    true
+  if not plain(lam[6]): return nil
+  lam
 
 proc singleLambdaTarget(callee: NimNode; ctx: ParseCtx): NimNode =
   ## RFC-0016 PRC-52c. The one lambda the local proc value `callee` can only
@@ -40015,6 +40097,20 @@ proc procActualBinds(impl, callSite: NimNode;
         # not bound: it keeps the `closureTakesView` decline.
         let r = procViewRoutine(d[m], a)
         if r != nil: result.add ProcActualBind(formal: d[m], routine: r)
+        elif typeSubst.len == 0:
+          # RFC-0016 PRC-05e-c: a plain proc formal handed a `let` that only
+          # holds one lambda capturing the by-value seq actual the callee
+          # reads (`ptrAliasBinds`, its `j`): the call through the formal is
+          # the lambda's, its captures the caller's names.
+          let lam = closureLetLambda(a)
+          if lam != nil:
+            var bound = false
+            for b in ptrAliasBinds(impl, callSite):
+              if b.j == pos - 1: bound = true
+            var caps: seq[string]
+            if bound and lambdaCaptureNames(lam, caps):
+              result.add ProcActualBind(formal: d[m], lambda: lam,
+                                        captures: caps)
         continue
       # RFC-0016 INT-95: on the C++ backend a parameter of a written proc type
       # returning `var` is not a call that runs as written; it stays declined.
@@ -40042,6 +40138,13 @@ proc substProcFormals(impl: NimNode; binds: seq[ProcActualBind]): NimNode =
   result = copyNimTree(impl)
   var bd = impl[6]
   for b in binds:
+    # RFC-0016 PRC-05e-c: a lambda that takes no formal and returns nothing
+    # (`closureLetLambda`) runs inline: each `f()` is its body, its
+    # captures the caller's names.
+    if b.lambda != nil and b.lambda[3].len == 1 and
+       b.lambda[3][0].kind == nnkEmpty:
+      bd = closureInline(bd, formalInBody(impl, b.formal), b.lambda)
+      continue
     bd = substProcSym(bd, formalInBody(impl, b.formal),
                       if b.routine != nil: b.routine else: b.lambda)
   result[6] = bd

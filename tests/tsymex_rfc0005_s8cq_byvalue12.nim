@@ -38,6 +38,14 @@
 ## the same shapes over `O1`, which Nim copies at the call: the address is
 ## the callee's copy, dead after the return, and stays declined; not run
 ## natively (a read or write of a returned frame).
+##
+## `l06` is exact since this row too: `c` can only hold one lambda, which
+## captures `s` (`closureLetLambda`), so the callee is specialised with the
+## lambda's body where it calls `cb` (`procActualBinds`) and its by-value
+## formal spelled as `s` (`ptrAliasBinds`): Nim passes the seq by address and
+## the lambda writes one of its elements. `l14` reads before and after the
+## call (x, then 50). `l15` (the lambda assigns `s` whole) frees the payload
+## the formal names and stays declined; it is not run natively.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -91,6 +99,10 @@ proc wg(a: seq[int]): int = (gs[0] = 50; a[0])
 proc wvia(a: seq[int]): int = (gPs[][0] = 50; a[0])
 proc wcell(a: seq[int]): int = (gPi[] = 50; a[0])
 proc wcb(cb: proc (); a: seq[int]): int = (cb(); a[0])
+proc wcbr(cb: proc (); a: seq[int]): int =
+  let r = a[0]
+  cb()
+  r + a[0]
 proc wv(v: var seq[int]; a: seq[int]): int = (v[0] = 50; a[0])
 proc wvr(v: var seq[int]; a: seq[int]): int =
   let r = a[0]
@@ -186,6 +198,20 @@ proc l13(x: int) =
   o.x = 50
   if gPi[] == 50: symexTarget("l13_w")
   else: symexTarget("l13_n")
+proc l14(x: int) =
+  if x == 50 or x > 1000 or x < -1000: return
+  var s = @[x]
+  let c = proc () = s[0] = 50
+  let r = wcbr(c, s)
+  if r == x + 50: symexTarget("l14_x50")
+  else: symexTarget("l14_n")
+proc l15(x: int) =
+  if x == 50: return
+  var s = @[x]
+  let c = proc () = s = @[50]
+  let r = wcb(c, s)
+  if r == 50: symexTarget("l15_50")
+  else: symexTarget("l15_n")
 var gPR: ptr ref int
 proc wPR(a: ref int): int =
   new gPR[]
@@ -203,6 +229,7 @@ for x in [1, 2]:
   nat(l08(x))
   nat(l09(x))
   nat(l10(x))
+  nat(l14(x))
 
 suite "tsymex_rfc0005_s8cq_byvalue12":
   test "verdicts against Nim":
@@ -216,8 +243,12 @@ suite "tsymex_rfc0005_s8cq_byvalue12":
     pin(l04, "l04_n", false, sxUnsat)
     pin(l05, "l05_50", true, sxSat)
     pin(l05, "l05_n", false, sxUnsat)
-    pin(l06, "l06_50", true, sxUnknown)
-    pin(l06, "l06_n", false, sxUnknown)
+    pin(l06, "l06_50", true, sxSat)
+    pin(l06, "l06_n", false, sxUnsat)
+    pin(l14, "l14_x50", true, sxSat)
+    pin(l14, "l14_n", false, sxUnsat)
+    pinFree(l15, "l15_50", sxUnknown)
+    pinFree(l15, "l15_n", sxUnknown)
     pin(l07, "l07_50", true, sxSat)
     pin(l07, "l07_n", false, sxUnsat)
     pin(l08, "l08_50", true, sxSat)

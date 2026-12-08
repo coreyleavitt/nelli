@@ -5831,3 +5831,25 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 - Runs: eos `p05j2-c` and `p05j2-cpp` launched at commit; not read here.
 
 - Landed on the integration branch as walker 743 (renumbered from placeholder 774), merged over PRC-05e (742); PRC-05j closed. A `var` local is always a copy (all twelve native builds), so the IR marks it (`lIsVarCopy`, keyed `St<Lv:`; key bytes change for every `var` local) and `bindsViewWholeShape` skips a `var` copy of a Table whose key and value types hold no `ref` or `ptr` (`varCopyHoldsNothing`). A `let` over a formal is a cursor under orc and arc and keeps the decline (`sHoldLet`). Repinned on the way: `ch_any` declines for the real S8bx hazard (assigning back over a seq a view holds), and `gd_live` was a stale decline pin since PRC-05g (walker 578; native agrees with sat; refuting twin `gd_dead` unsat). Verified before merge: `p05j-c/cpp` (15) and `p05j2-c/cpp` (11), green apart from the A2a audit, red at the integration base since HRV-24g.
+
+## 2026-12-07 -- INT-tri1: red S8cn/S8cq suites at the integration head 9c52f04e (walker 743 -> 777, placeholder) -- `wip/w5-tri1`
+
+- Eight suites red on c and cpp after the PRC-05 landings: `tsymex_rfc0005_s8cn_seqview`, `tsymex_rfc0005_s8cq_byvalue`, `_byvalue2`, `_byvalue3`, `_byvalue6`, `_byvalue8`, `_byvalue9`, `_byvalue10`. Each confirmed red at 9c52f04e (eos `tri1-base`, c; `_byvalue9` locally). All but one were decline pins the landings rightly decided; one was a real false verdict, fixed in the walker.
+- Native probe (one program, every shape, x in -3, 0, 3, 7, 49, 51; c and cpp, orc and arc; four settings identical):
+
+| Case | Landing that moved it | Native | New verdict | Decision |
+|---|---|---|---|---|
+| `seqview` `pv2_live` (`var f = rab` under `mpairs`), `pv3_live` (`apply(rab, t)`) | PRC-05f (740) | x + 1 every x, never x | sat (replay-gated `feTableIterOrder`) | repinned `decidedT` sat (witness replayed); refuting twins `pv2_dead`, `pv3_dead` unsat added; the unused `declined` template dropped |
+| `byvalue` `bg_r50`/`bg_rx` (128-byte object) | PRC-05c-b (739) | 50 every x | sat / unsat | repinned exact; dropped from the `varReturnActual` K9 decline pin |
+| `byvalue2` `o4`, `o16`, `inh` (`_r50`/`_rx`) | PRC-05c-b (739) | 50 every x | sat / unsat | repinned exact |
+| `byvalue3` `a1`, `asm` | PRC-05c-b (739) | 50 every x | sat / unsat | repinned exact |
+| `byvalue6` `reto` (four-word object returned) | PRC-05c-b (739) | 50 every x | sat / unsat | repinned exact |
+| `byvalue8` `bc` (`{.bycopy.}`) | PRC-05c-b (739) | x every x | `bc_rx` sat, `bc_r50` unsat | repinned exact |
+| `byvalue8` `ptr2` (`p[][0] = 50` through `addr s`, `s` by value) | PRC-05e (742) | 50 every x | sat / unsat | repinned exact |
+| `byvalue10` `lc` (`let c = gs` then `gs[0] = 50`) | PRC-05b (738) | x every x | `lc_n` sat, `lc_w` unsat | repinned exact |
+| `byvalue9` `vg` (`vgs(gs)`, `a: varargs[seq[int]]`, `gs[0] = 50; a[0][0]`) | none of the PRC-05 rows: already wrong at 55e319fd (walker 736) in a standalone probe | 50 every x | was `vg_r50` sxUnsat, `vg_rx` sxSat, clean: FALSE | walker fix, declines by name |
+
+- Fix (`byValueActual`, `dsl_parser.nim`): a `varargs`/`openArray` conversion over a bracket of the call's own elements holds each element without a copy; the bracket was read as a fresh value. The first lvalue element now stands for the shared memory, so `byValueWritten` sees `gs` reached by name and declines (`feUnsupportedOp` "by-value argument `[gs]` ... which the callee also reaches by name"). Decided twin added (`vgr`: no write, `vgr_rx` sat, `vgr_r50` unsat) and a `>= 777` floor in `_byvalue9`. Exact model (the formal as the global, as PRC-05c's `#galias:`) left open.
+- Bookkeeping: lineage bullet `INT-tri1 (743->777, placeholder)`, CR2 doc line, `== "777"` and `>= 777` floor. No key bytes change.
+- Measured locally (c): `_byvalue9` green after the fix; the native probe on four settings. Not run locally: the repinned files (eos).
+- Runs: eos `tri1-c` and `tri1-cpp` (the eight suites, `tsymex_phase15_CR2_cachekey`, `tsymex_0016_k2a_census`) launched at commit; not read here.

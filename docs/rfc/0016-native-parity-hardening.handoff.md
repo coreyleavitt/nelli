@@ -6091,3 +6091,7 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 ## 2026-12-08 PRC-05e-d/e/f landed (walker 751)
 
 Merged `wip/w5-p05ed` as walker 751 (renumbered from the 790 placeholder). Gate on eos, c and cpp (73 suites each): the only failures were the universe test (fixed on integration) and eight S8cq decline pins whose shapes are now decided with native agreeing (byvalue4 varsl, byvalue9 pa, twice10 q02, twice5 c32/c34, twice6 c41, twice7 c51, twice8 c59, stops pAl alias); repinned on the branch and re-verified on both backends.
+
+## 2026-12-08 INT-06d/e merged (walker 752)
+
+Merged `wip/w5-i06d` onto integration as walker 752 (renumbered from the 793 placeholder): INT-06d (object variants merged exactly in an array access at a symbolic index) and INT-06e (a wide array read's variant byte-image mask built byte by byte; `unwrittenIndependent` skips numerals). The branch carried its own copy of the INT-06b/c merge, so the version bullets and CR2 pins were resolved by hand onto integration's numbering. Gated on eos after the merge.

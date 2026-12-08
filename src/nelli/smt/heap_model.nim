@@ -3687,6 +3687,121 @@ template declinePlaceholderInLower*(recv: SymVal, loc, what: string) =
   queueDegrade(placeholderReadDeclineKind(recv),
     placeholderReadDeclineMsg(recv, loc, what))
 
+proc iteShapeWhy*(t, e: SymVal): string
+proc iteArmsWhy(t, e: OrderedTable[int, seq[SymVal]];
+                tn, en: OrderedTable[int, seq[string]]): string =
+  ## RFC-0016 INT-06d. "" when two arm tables have the same arms, each with
+  ## the same field names and fields `iteSV` merges (`iteShapeWhy`).
+  if t.len != e.len or tn != en: return "the arms differ"
+  for tag, fs in t.pairs:
+    if not e.hasKey(tag) or e[tag].len != fs.len: return "the arms differ"
+    for i in 0 ..< fs.len:
+      let why = iteShapeWhy(fs[i], e[tag][i])
+      if why.len > 0: return why
+  ""
+
+proc iteShapeWhy*(t, e: SymVal): string =
+  ## RFC-0016 INT-06d. "" when `iteSV(c, t, e)` is defined on the two values:
+  ## the same kind (an Int and a bitvector, or a distinct value and its base,
+  ## meet as `iteSV`'s first arms make them), and, for an aggregate, the same
+  ## shape at every level. A variant's inactive arm field may be a stand-in
+  ## of another kind (`variantLitArms`' N39 placeholder): such a pair is not
+  ## merged.
+  const ints = {svInt, svBV8, svBV16, svBV32, svBV64}
+  if (t.kind == svDistinct) != (e.kind == svDistinct):
+    return iteShapeWhy(ejectBase(t), ejectBase(e))
+  if t.kind in ints and e.kind in ints: return ""
+  if t.kind != e.kind: return "a field differs in kind"
+  case t.kind
+  of svTuple:
+    if t.fields.len != e.fields.len: return "a field differs in shape"
+    for i in 0 ..< t.fields.len:
+      let why = iteShapeWhy(t.fields[i], e.fields[i])
+      if why.len > 0: return why
+  of svArray:
+    if t.arrElems.len != e.arrElems.len: return "a field differs in shape"
+    for i in 0 ..< t.arrElems.len:
+      let why = iteShapeWhy(t.arrElems[i], e.arrElems[i])
+      if why.len > 0: return why
+  of svDistinct:
+    if t.distinctBaseSym.isNil or e.distinctBaseSym.isNil:
+      return "a distinct field has no base"
+    return iteShapeWhy(t.distinctBaseSym[], e.distinctBaseSym[])
+  of svVariant:
+    if t.vDisc.isNil or e.vDisc.isNil: return "a discriminator is missing"
+    if t.vDiscName != e.vDiscName or t.vObjectName != e.vObjectName or
+       t.vPlainFieldNames != e.vPlainFieldNames or
+       t.vPlainFields.len != e.vPlainFields.len:
+      return "the variants differ in type"
+    var why = iteShapeWhy(t.vDisc[], e.vDisc[])
+    if why.len > 0: return why
+    for i in 0 ..< t.vPlainFields.len:
+      why = iteShapeWhy(t.vPlainFields[i], e.vPlainFields[i])
+      if why.len > 0: return why
+    why = iteArmsWhy(t.vArmFields, e.vArmFields, t.vArmFieldNames,
+                     e.vArmFieldNames)
+    if why.len > 0: return why
+    # the active member, where only one side carries it, merges with the
+    # other side's discriminator (a nil member reads as the discriminator)
+    if t.vActive != nil or e.vActive != nil:
+      let ta = if t.vActive != nil: t.vActive[] else: t.vDisc[]
+      let ea = if e.vActive != nil: e.vActive[] else: e.vDisc[]
+      why = iteShapeWhy(ta, ea)
+      if why.len > 0: return why
+  of svMultiVariant:
+    if t.mvObjectName != e.mvObjectName or
+       t.mvPlainFieldNames != e.mvPlainFieldNames or
+       t.mvPlainFields.len != e.mvPlainFields.len or
+       t.mvAxes.len != e.mvAxes.len:
+      return "the variants differ in type"
+    for i in 0 ..< t.mvPlainFields.len:
+      let why = iteShapeWhy(t.mvPlainFields[i], e.mvPlainFields[i])
+      if why.len > 0: return why
+    for xi in 0 ..< t.mvAxes.len:
+      let ta = t.mvAxes[xi]
+      let ea = e.mvAxes[xi]
+      if ta.disc.isNil or ea.disc.isNil: return "a discriminator is missing"
+      if ta.discName != ea.discName or ta.parentAxis != ea.parentAxis or
+         ta.parentTags != ea.parentTags:
+        return "the variants differ in type"
+      var why = iteShapeWhy(ta.disc[], ea.disc[])
+      if why.len > 0: return why
+      why = iteArmsWhy(ta.armFields, ea.armFields, ta.armFieldNames,
+                       ea.armFieldNames)
+      if why.len > 0: return why
+      if ta.active != nil or ea.active != nil:
+        let tx = if ta.active != nil: ta.active[] else: ta.disc[]
+        let ex = if ea.active != nil: ea.active[] else: ea.disc[]
+        why = iteShapeWhy(tx, ex)
+        if why.len > 0: return why
+  else: discard
+  ""
+
+proc iteArms(cond: Z3Bool; t, e: OrderedTable[int, seq[SymVal]]):
+    OrderedTable[int, seq[SymVal]] =
+  ## RFC-0016 INT-06d. Every arm's every field merged, live or not, in `t`'s
+  ## arm order (`iteArmsWhy` has checked the shapes).
+  for tag, fs in t.pairs:
+    var ms: seq[SymVal]
+    for i in 0 ..< fs.len: ms.add iteSV(cond, fs[i], e[tag][i])
+    result[tag] = ms
+
+proc iteImage(cond: Z3Bool; t, e: seq[Z3BitVec[64]]): seq[Z3BitVec[64]] =
+  ## RFC-0016 INT-06d. A byte image merged cell by cell. One side without an
+  ## image (empty: none) gives none, which every reader declines on
+  ## (`vImage`'s and `mvImage`'s "empty = none").
+  if t.len == 0 or t.len != e.len: return
+  for i in 0 ..< t.len: result.add ite(cond, t[i], e[i])
+
+proc iteActive(cond: Z3Bool; t, td, e, ed: ref SymVal): ref SymVal =
+  ## RFC-0016 INT-06d. The cpp active member merged: nil on both sides is
+  ## nil; a nil side is its discriminator (`td`, `ed`), which is how every
+  ## reader reads a nil member (`runtime.nim`'s field access, `PRC-53d`).
+  if t == nil and e == nil: return nil
+  result = new SymVal
+  result[] = iteSV(cond, (if t != nil: t[] else: td[]),
+                   (if e != nil: e[] else: ed[]))
+
 proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
   ## Z3-level if-then-else over SymVals. Both branches must share kind.
   if (t.kind == svDistinct) != (e.kind == svDistinct):
@@ -3894,7 +4009,63 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
     else:
       result.strOwnT = some(ite(cond, ownBit(t), ownBit(e)))
     return
-  of svTable, svSet, svVariant, svMultiVariant:
+  of svVariant:
+    # RFC-0016 INT-06d. A variant merges exactly when both sides have one
+    # shape (`iteShapeWhy`): the discriminator, every plain field and every
+    # arm's every field (live or not: a field of an arm the merged
+    # discriminator does not select is never read as a value, the access
+    # tests the discriminator, or on cpp the active member, first), the byte
+    # image (c, `--fieldChecks:off`) and the active member (cpp) are each an
+    # `ite`. Exact: under `cond` every piece is `t`'s, else `e`'s, so every
+    # reader sees the value of the side `cond` picks. A pair whose shapes
+    # differ (an inactive arm's stand-in of another kind) still declines,
+    # by name, as below. Before INT-06d every variant merge declined, so an
+    # array of variants read at a symbolic index was never decided.
+    let why = iteShapeWhy(t, e)
+    if why.len > 0:
+      return degradeAlloc(tyOf(t), feUnsupportedOp,
+        "iteSV: a variant merge whose sides differ in shape (" & why & ")",
+        "__iteSVMergeDegrade")
+    let d = new SymVal
+    d[] = iteSV(cond, t.vDisc[], e.vDisc[])
+    var plain: seq[SymVal]
+    for i in 0 ..< t.vPlainFields.len:
+      plain.add iteSV(cond, t.vPlainFields[i], e.vPlainFields[i])
+    SymVal(kind: svVariant, vDisc: d, vDiscName: t.vDiscName,
+           vObjectName: t.vObjectName,
+           vArmFields: iteArms(cond, t.vArmFields, e.vArmFields),
+           vArmFieldNames: t.vArmFieldNames,
+           vImage: iteImage(cond, t.vImage, e.vImage),
+           vActive: iteActive(cond, t.vActive, t.vDisc, e.vActive, e.vDisc),
+           vPlainFields: plain, vPlainFieldNames: t.vPlainFieldNames)
+  of svMultiVariant:
+    # RFC-0016 INT-06d. As `svVariant`, axis by axis: each axis's
+    # discriminator, arms and active member (nil: the discriminator's own
+    # arm) merge, the plain fields and the nested layout's image (`mvImage`)
+    # too.
+    let why = iteShapeWhy(t, e)
+    if why.len > 0:
+      return degradeAlloc(tyOf(t), feUnsupportedOp,
+        "iteSV: a variant merge whose sides differ in shape (" & why & ")",
+        "__iteSVMergeDegrade")
+    var plain: seq[SymVal]
+    for i in 0 ..< t.mvPlainFields.len:
+      plain.add iteSV(cond, t.mvPlainFields[i], e.mvPlainFields[i])
+    var axes: seq[VariantAxisSym]
+    for xi in 0 ..< t.mvAxes.len:
+      let ta = t.mvAxes[xi]
+      let ea = e.mvAxes[xi]
+      let d = new SymVal
+      d[] = iteSV(cond, ta.disc[], ea.disc[])
+      axes.add VariantAxisSym(discName: ta.discName, disc: d,
+        armFields: iteArms(cond, ta.armFields, ea.armFields),
+        armFieldNames: ta.armFieldNames, parentAxis: ta.parentAxis,
+        active: iteActive(cond, ta.active, ta.disc, ea.active, ea.disc),
+        parentTags: ta.parentTags)
+    SymVal(kind: svMultiVariant, mvObjectName: t.mvObjectName, mvAxes: axes,
+           mvPlainFields: plain, mvPlainFieldNames: t.mvPlainFieldNames,
+           mvImage: iteImage(cond, t.mvImage, e.mvImage))
+  of svTable, svSet:
     # N46: same walk-reachable array-index-merge hazard as the
     # `svUninterpRef` arm above -- see its comment. `svSeq` is peeled off
     # above (walker v112) into its own placeholder-aware arm.

@@ -7788,6 +7788,57 @@ proc flatSameSort(ctx: Z3Context; a, b: Z3AnyAst): bool =
   ctx.checkErr(Z3_get_sort(ctx.raw, a.raw)) ==
     ctx.checkErr(Z3_get_sort(ctx.raw, b.raw))
 
+proc flatActive(disc, act: ref SymVal): SymVal =
+  ## RFC-0016 INT-06d. A variant's (or axis's) active member as `iteSV`
+  ## merges it: a nil member is its discriminator.
+  if act != nil: act[] else: disc[]
+
+proc flatVariantCols(els: seq[SymVal]): seq[seq[SymVal]] =
+  ## RFC-0016 INT-06d. The columns of a group of variants of one shape
+  ## (`iteShapeWhy`), in `flatFresh`'s and `flatTerms`' order: per axis (one
+  ## for a single `case`) the discriminator, every arm's every field in the
+  ## first element's arm order, and the active member when any element
+  ## carries one; then the plain fields.
+  proc axis(e: SymVal; x: int): tuple[d, a: ref SymVal;
+                                      arms: OrderedTable[int, seq[SymVal]]] =
+    if e.kind == svVariant: (e.vDisc, e.vActive, e.vArmFields)
+    else: (e.mvAxes[x].disc, e.mvAxes[x].active, e.mvAxes[x].armFields)
+  let e0 = els[0]
+  let nAx = if e0.kind == svVariant: 1 else: e0.mvAxes.len
+  for x in 0 ..< nAx:
+    var dc, ac: seq[SymVal]
+    var anyAct = false
+    for e in els:
+      let ax = axis(e, x)
+      dc.add ax.d[]
+      ac.add flatActive(ax.d, ax.a)
+      if ax.a != nil: anyAct = true
+    result.add dc
+    for tag, fs in axis(e0, x).arms.pairs:
+      for i in 0 ..< fs.len:
+        var c: seq[SymVal]
+        for e in els: c.add axis(e, x).arms[tag][i]
+        result.add c
+    if anyAct: result.add ac
+  let nPl = if e0.kind == svVariant: e0.vPlainFields.len
+            else: e0.mvPlainFields.len
+  for i in 0 ..< nPl:
+    var c: seq[SymVal]
+    for e in els:
+      c.add(if e.kind == svVariant: e.vPlainFields[i] else: e.mvPlainFields[i])
+    result.add c
+
+proc flatMixedInts(els: seq[SymVal]): bool =
+  ## RFC-0016 INT-06d. Every value an integer, of more than one kind (an Int
+  ## and a bit-vector, as a variant's field may be where one element was
+  ## built from its byte image): `iteSV` merges such a pair as Ints
+  ## (`reconcileInt`), and so does the flat read (`toZ3Int`).
+  const ints = {svInt, svBV8, svBV16, svBV32, svBV64}
+  result = false
+  for e in els:
+    if e.kind notin ints: return false
+    if e.kind != els[0].kind: result = true
+
 proc flatShapeWhy(ctx: Z3Context; els: seq[SymVal]): string =
   ## RFC-0016 INT-06b, INT-06c. "" when every value of `els` has one shape
   ## the narrow merge (`iteSV`) merges exactly, component by component:
@@ -7796,6 +7847,7 @@ proc flatShapeWhy(ctx: Z3Context; els: seq[SymVal]): string =
   ## tuples and arrays of them. Else why not: a variant, table, set, closure
   ## or uninterpreted value, whose narrow merge is itself a decline.
   const differ = "the elements differ in shape"
+  if flatMixedInts(els): return ""
   let k0 = els[0].kind
   for e in els:
     if e.kind != k0: return differ
@@ -7824,6 +7876,19 @@ proc flatShapeWhy(ctx: Z3Context; els: seq[SymVal]): string =
       if not flatSameSort(ctx, e.distinctAst, els[0].distinctAst): return differ
       col.add e.distinctBaseSym[]
     flatShapeWhy(ctx, col)
+  of svVariant, svMultiVariant:
+    # RFC-0016 INT-06d: every element of the variant's one type and shape
+    # (`iteShapeWhy`), then column by column: the discriminators, the plain
+    # fields, every arm's every field and the active members (a nil member
+    # is its discriminator, as `iteSV` merges it) each a `flatShapeWhy` group.
+    for e in els:
+      let why = iteShapeWhy(els[0], e)
+      if why.len > 0: return "the element is a variant whose values " &
+        "differ in shape (" & why & ")"
+    for col in flatVariantCols(els):
+      let why = flatShapeWhy(ctx, col)
+      if why.len > 0: return why
+    ""
   of svSeq:
     let a0 = seqArrs(els[0])
     for e in els:
@@ -7843,6 +7908,59 @@ proc flatFreshAny[T](ctx: Z3Context; like: T): Z3AnyAst =
   wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw, "__flatRead",
     ctx.checkErr Z3_get_sort(ctx.raw, like.raw)))
 
+proc flatCellNumeral(ctx: Z3Context; c: Z3BitVec[64]): Option[uint64] =
+  ## RFC-0016 INT-06e. The value of a 64-bit cell that simplifies to a
+  ## numeral, else none.
+  let f = wrap[Z3BitVec[64]](ctx, ctx.checkErr Z3_simplify(ctx.raw, c.raw))
+  var u: uint64
+  if Z3_is_numeral_ast(ctx.raw, f.raw) and
+     Z3_get_numeral_uint64(ctx.raw, f.raw, addr u):
+    return some(u)
+  none(uint64)
+
+proc flatMaskCell(ctx: Z3Context; col: seq[Z3BitVec[64]]): Z3BitVec[64] =
+  ## RFC-0016 INT-06e. The flat read's indeterminate-byte mask cell over the
+  ## elements' cells `col`, byte by byte: when every element's cell is a
+  ## numeral, a byte on which they all agree is that byte (a numeral), and a
+  ## byte on which they differ is the byte of one fresh constant (the
+  ## definition fixes it to the named element's, as it fixes every fresh
+  ## term); the whole cell fresh when an element's is not a numeral. Exact
+  ## either way: under `idx == p` the definition equates the cell with
+  ## element `p`'s, and an agreed byte equals every element's. A byte every
+  ## element has written is then a literal zero in the cell, which
+  ## `imgReadDef` reads as written, as the narrow chain's `ite` of zeros
+  ## folds; before this every mask cell was fresh, so a wide read through
+  ## the image recorded `feGlobalHavoc` where the narrow read did not.
+  ## (A per-position `ite` for a differing byte would fold no further, since
+  ## the bytes differ, and grow the term with the window.)
+  var vals: seq[uint64]
+  for c in col:
+    let v = flatCellNumeral(ctx, c)
+    if v.isNone: return wrap[Z3BitVec[64]](ctx, flatFreshAny(ctx, c).raw)
+    vals.add v.get
+  var known = 0'u64
+  var holes: set[0 .. 7]
+  for b in 0 .. 7:
+    let v0 = (vals[0] shr (8 * b)) and 0xFF'u64
+    var agree = true
+    for v in vals:
+      if ((v shr (8 * b)) and 0xFF'u64) != v0: agree = false
+    if agree: known = known or (v0 shl (8 * b))
+    else: holes.incl b
+  let k = mkBitVec[64](cast[int64](known))
+  if holes.card == 0: return k
+  let f = wrap[Z3BitVec[64]](ctx, flatFreshAny(ctx, col[0]).raw)
+  proc byteAt(b: int): Z3AnyAst =
+    let src = if b in holes: f else: k
+    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_extract(ctx.raw,
+      cuint(8 * b + 7), cuint(8 * b), src.raw))
+  var acc = byteAt(7)
+  for b in countdown(6, 0):
+    let byt = byteAt(b)
+    acc = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_concat(ctx.raw, acc.raw,
+      byt.raw))
+  wrap[Z3BitVec[64]](ctx, acc.raw)
+
 proc flatFresh(ctx: Z3Context; els: seq[SymVal]): SymVal =
   ## RFC-0016 INT-06b, INT-06c. A value of the shape of `els` (a
   ## `flatShapeWhy` group) with every term a fresh constant of that term's
@@ -7851,6 +7969,12 @@ proc flatFresh(ctx: Z3Context; els: seq[SymVal]): SymVal =
   ## when every element agrees (else a fresh ownership bit, `strOwnT`), a
   ## seq's string ownership when every element's is known (owned, else a fresh
   ## ownership array per string path), a ref's or seq's greatest heap steps.
+  ## INT-06d: integers of mixed kinds read as an Int (`flatMixedInts`), with
+  ## the width when every element agrees on it.
+  if flatMixedInts(els):
+    var col: seq[SymVal]
+    for e in els: col.add toSvIntPreserving(e)
+    return flatFresh(ctx, col)
   result = els[0]
   case els[0].kind
   of svTuple:
@@ -7899,6 +8023,65 @@ proc flatFresh(ctx: Z3Context; els: seq[SymVal]): SymVal =
     let boxed = new(SymVal)
     boxed[] = flatFresh(ctx, col)
     result.distinctBaseSym = boxed
+  of svVariant, svMultiVariant:
+    # RFC-0016 INT-06d: every column fresh (`flatVariantCols`); the byte
+    # image fresh cells when every element carries one of one length, else
+    # none (as `iteSV` merges it); the active member when any element
+    # carries one.
+    let cols = flatVariantCols(els)
+    var ci = 0
+    proc next(): SymVal =
+      result = flatFresh(ctx, cols[ci])
+      inc ci
+    proc box(v: SymVal): ref SymVal =
+      result = new SymVal
+      result[] = v
+    let nAx = if result.kind == svVariant: 1 else: result.mvAxes.len
+    for x in 0 ..< nAx:
+      var anyAct = false
+      for e in els:
+        if (if e.kind == svVariant: e.vActive
+            else: e.mvAxes[x].active) != nil: anyAct = true
+      let d = box(next())
+      var arms = initOrderedTable[int, seq[SymVal]]()
+      let src = if result.kind == svVariant: result.vArmFields
+                else: result.mvAxes[x].armFields
+      for tag, fs in src.pairs:
+        var ms: seq[SymVal]
+        for i in 0 ..< fs.len: ms.add next()
+        arms[tag] = ms
+      let act = if anyAct: box(next()) else: nil
+      if result.kind == svVariant:
+        result.vDisc = d
+        result.vArmFields = arms
+        result.vActive = act
+      else:
+        result.mvAxes[x].disc = d
+        result.mvAxes[x].armFields = arms
+        result.mvAxes[x].active = act
+    if result.kind == svVariant:
+      for i in 0 ..< result.vPlainFields.len: result.vPlainFields[i] = next()
+    else:
+      for i in 0 ..< result.mvPlainFields.len: result.mvPlainFields[i] = next()
+    proc img(e: SymVal): seq[Z3BitVec[64]] =
+      if e.kind == svVariant: e.vImage else: e.mvImage
+    var cells: seq[Z3BitVec[64]]
+    let n = img(els[0]).len
+    var whole = n > 0
+    for e in els:
+      if img(e).len != n: whole = false
+    if whole:
+      # data cells fresh; mask cells byte by byte (`flatMaskCell`, INT-06e)
+      for ci in 0 ..< n:
+        if ci < n div 2:
+          cells.add wrap[Z3BitVec[64]](ctx,
+            flatFreshAny(ctx, img(els[0])[ci]).raw)
+        else:
+          var col: seq[Z3BitVec[64]]
+          for e in els: col.add img(e)[ci]
+          cells.add flatMaskCell(ctx, col)
+    if result.kind == svVariant: result.vImage = cells
+    else: result.mvImage = cells
   of svSeq:
     var arrs: seq[Z3AnyAst]
     for a in seqArrs(els[0]): arrs.add flatFreshAny(ctx, a)
@@ -7924,6 +8107,10 @@ proc flatTerms(v, r: SymVal; acc: var seq[Z3AnyAst]) =
   ## `v` is `r`. A string's ownership bit only when `r` carries one, a seq's
   ## ownership arrays only when `r` does.
   let ctx = requireCurrentContext()
+  if r.kind == svInt and v.kind != svInt:
+    # RFC-0016 INT-06d: a bit-vector of a mixed column, as an Int
+    acc.add wrap[Z3AnyAst](ctx, toZ3Int(v).raw)
+    return
   case r.kind
   of svTuple:
     for i in 0 ..< r.fields.len: flatTerms(v.fields[i], r.fields[i], acc)
@@ -7940,6 +8127,30 @@ proc flatTerms(v, r: SymVal; acc: var seq[Z3AnyAst]) =
   of svString:
     acc.add wrap[Z3AnyAst](ctx, v.str.raw)
     if r.strOwnT.isSome: acc.add wrap[Z3AnyAst](ctx, ownBit(v).raw)
+  of svVariant:
+    # RFC-0016 INT-06d: as `flatVariantCols` orders them, then the image
+    flatTerms(v.vDisc[], r.vDisc[], acc)
+    for tag, fs in r.vArmFields.pairs:
+      for i in 0 ..< fs.len: flatTerms(v.vArmFields[tag][i], fs[i], acc)
+    if r.vActive != nil:
+      flatTerms(flatActive(v.vDisc, v.vActive), r.vActive[], acc)
+    for i in 0 ..< r.vPlainFields.len:
+      flatTerms(v.vPlainFields[i], r.vPlainFields[i], acc)
+    if r.vImage.len > 0:
+      for c in v.vImage: acc.add wrap[Z3AnyAst](ctx, c.raw)
+  of svMultiVariant:
+    for x in 0 ..< r.mvAxes.len:
+      let ra = r.mvAxes[x]
+      let va = v.mvAxes[x]
+      flatTerms(va.disc[], ra.disc[], acc)
+      for tag, fs in ra.armFields.pairs:
+        for i in 0 ..< fs.len: flatTerms(va.armFields[tag][i], fs[i], acc)
+      if ra.active != nil:
+        flatTerms(flatActive(va.disc, va.active), ra.active[], acc)
+    for i in 0 ..< r.mvPlainFields.len:
+      flatTerms(v.mvPlainFields[i], r.mvPlainFields[i], acc)
+    if r.mvImage.len > 0:
+      for c in v.mvImage: acc.add wrap[Z3AnyAst](ctx, c.raw)
   else:
     acc.add wrap[Z3AnyAst](ctx, rawAnyAstOf(v))
 
@@ -8054,6 +8265,10 @@ proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
     var rt: seq[Z3AnyAst]
     flatTerms(v, v, rt)
     for t in rt:
+      # RFC-0016 INT-06e: a numeral term (a flat mask cell every element
+      # agrees on, `flatMaskCell`) is the same on every execution; renaming
+      # it would rename that literal wherever it occurs
+      if Z3_is_numeral_ast(ctx.raw, t.raw): continue
       keep.add t
       leaves.add t.raw
       froms.add t.raw

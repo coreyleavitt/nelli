@@ -1947,8 +1947,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-06b (749->750, renumbered from 784 at landing): an array access whose index the path confines to a window of at most `termWalkMaxDepth` positions is exact wherever the window sits (`provenIndexWindow` bisects for its bounds); a wider or unconfined one is exact for an element of scalars (a flat read, `flatArraySelect`; a per-position write), else declines by name. Verdicts change; no key bytes change.
     check parseInt(symexWalkerVersion) >= 750
     ## RFC-0016 PRC-05e-d (750->751, renumbered from 790 at landing): a by-address formal handed on unchanged to a routine that passes its formal as the actual's location is that location too, transitively. Verdicts change; key bytes change for a routine whose formal is so handed on (now a `var` parameter in the IR).
-    check symexWalkerVersion == "751"
     check parseInt(symexWalkerVersion) >= 751
+    ## RFC-0016 INT-06d (751->752, renumbered from 793 at landing): an array of object variants at a symbolic index is exact, narrow and wide (`iteSV` merges a variant's discriminator, fields, image and active member). Verdicts change; no key bytes change.
+    check symexWalkerVersion == "752"
+    check parseInt(symexWalkerVersion) >= 752
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

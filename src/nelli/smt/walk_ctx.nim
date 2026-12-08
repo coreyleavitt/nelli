@@ -1288,8 +1288,14 @@ proc globalSlotBinds*(locs: seq[VarLoc]; callerEnv: Env;
     if loc.mode notin ["gvar", "gvarElem"] or loc.path.len != 1 or
        not loc.path[0].startsWith("[") or not isGlobalEnvName(loc.root) or
        not callerEnv.hasKey(loc.root) or
-       callerEnv[loc.root].kind notin {svSeq, svArray}:
+       callerEnv[loc.root].kind notin {svSeq, svArray, svString}:
       continue
+    let gv = callerEnv[loc.root]
+    # RFC-0016 PRC-05g-c: a char of a module-level string is the string's
+    # own byte only while the payload is the string's (`sbOwned`): a by-name
+    # store into a literal's copies it first, and the formal keeps the
+    # literal. Unbound, the string stays withheld (a by-name access declines).
+    if gv.kind == svString and gv.strBuf != sbOwned: continue
     let nm = loc.path[0][1 .. ^1]
     if not callerEnv.hasKey(nm): continue
     var formal = ""
@@ -1298,7 +1304,8 @@ proc globalSlotBinds*(locs: seq[VarLoc]; callerEnv: Env;
     if formal.len == 0: continue
     for prm in sig.params:
       if prm.name == formal and prm.isVar and prm.ty != nil and
-         prm.ty.kind != itString:
+         (if gv.kind == svString: prm.ty.kind == itInt
+          else: true):
         result.add (formal: formal, root: loc.root, ix: callerEnv[nm],
                     ty: prm.ty, elemOnly: loc.mode == "gvarElem")
   for c in callerCells:

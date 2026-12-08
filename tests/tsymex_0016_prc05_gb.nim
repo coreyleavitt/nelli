@@ -29,6 +29,10 @@
 ## storage. A dereference of a pointer that may be `addr` of the seq (set at
 ## module init or by an earlier call; `gp[].add 9` is a use-after-realloc
 ## natively, with no name of the seq in the callee) declines the call by name.
+## PRC-05g-c narrowed that to a dereference whose pointee may be or hold the
+## seq (its type, an object, tuple or array holding it by value, an
+## inheritable object, an untyped `pointer`, a cast): a `ptr int` or a `ptr`
+## of an object without the seq leaves the call exact (native `40`).
 ## A method, a proc value in a global, a lifetime hook, `defer`, `finally`, a
 ## user iterator, an `mitems` loop body, and `del`/`insert`/`swap`/`move`/
 ## `reset` in a helper were each probed: every one declines by name.
@@ -292,6 +296,51 @@ proc ptr2ECall(n: int) =
   setP(gpb)
   if viaPtr2E(gpb[0]) == 40: symexTarget("hit")
 
+# PRC-05g-c: a dereference that cannot name the seq (a `ptr int`, a `ptr` of
+# an object holding no seq) leaves the summary exact; a `ptr` of an object
+# holding a seq by value may, and declines.
+proc viaPI(v: var int): int =
+  var x = 3
+  let p = addr x
+  p[] = 5
+  helperW()
+  v + x - 5
+proc piCall(n: int) =
+  guardN()
+  gsq = @[n]
+  if viaPI(gsq[0]) == 40: symexTarget("hit")
+proc piNot(n: int) =
+  guardN()
+  gsq = @[n]
+  if viaPI(gsq[0]) == n and n != 40: symexTarget("hit")
+proc viaPO(v: var int): int =
+  var o = O(a: 1, b: 2)
+  let q = addr o
+  q[].a = 7
+  helperW()
+  v + o.a - 7
+proc poCall(n: int) =
+  guardN()
+  gsq = @[n]
+  if viaPO(gsq[0]) == 40: symexTarget("hit")
+proc poNot(n: int) =
+  guardN()
+  gsq = @[n]
+  if viaPO(gsq[0]) != 40: symexTarget("hit")
+type HS = object
+  s: seq[int]
+var ghs: HS
+var gphs: ptr HS
+gphs = addr ghs
+proc viaPH(v: var int): int =
+  gphs[].s.add 1
+  helperW()
+  v
+proc phCall(n: int) =
+  guardN()
+  gsq = @[n]
+  if viaPH(gsq[0]) == 40: symexTarget("hit")
+
 # (b) a method whose override resizes by name (the registry may not list it)
 var gsm: seq[int]
 type B = ref object of RootObj
@@ -459,6 +508,12 @@ suite "PRC-05g-b: an element of a global passed as var, past the scalar seq":
     check pinFind(unwr, tLabel("hit")).status == sxSat
     check pinFind(unwrNot, tLabel("hit")).status == sxUnsat
 
+  test "(6) PRC-05g-c: a dereference that cannot name the seq: exact":
+    check pinFind(piCall, tLabel("hit")).status == sxSat
+    check pinFind(piNot, tLabel("hit")).status == sxUnsat
+    check pinFind(poCall, tLabel("hit")).status == sxSat
+    check pinFind(poNot, tLabel("hit")).status == sxUnsat
+
   test "(6) what else may move the storage: declined by name":
     const deref = "dereferences a pointer that may name the seq"
     const resized = "resized or assigned whole"
@@ -467,6 +522,7 @@ suite "PRC-05g-b: an element of a global passed as var, past the scalar seq":
     pinDecline(ptr2Call, declKey, feUnsupportedOp, needle = deref)
     pinDecline(ptr2ECall, declKey, feUnsupportedOp, needle = deref)
     pinDecline(ptrECall, declKey, feUnsupportedOp, needle = deref)
+    pinDecline(phCall, declKey, feUnsupportedOp, needle = deref)
     # (b) a method, (c) a proc value in a global
     pinDecline(mCall, declKey, feUnsupportedOp, needle = resized)
     pinDecline(clCall, declKey, feUnsupportedOp, needle = resized)

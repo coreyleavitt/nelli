@@ -626,6 +626,46 @@ proc syncArithTrapCond*(cond: ArithTrap) =
 
 # ---- the upward verbs -----------------------------------------------------
 
+var fmodTermIds* {.threadvar.}: seq[int]
+  ## RFC-0016 PRC-41b. The AST ids of every `fmodBits` result built on this
+  ## thread (the walk's context): `queryShape` reports a query holding one,
+  ## and `querySolver` gives such a query the bit-level pipeline
+  ## (`fmodPipeline`). Only ever selects a solver configuration, so an id a
+  ## later context reuses costs time, never a verdict's soundness.
+
+type
+  AbstractionLemmas* = proc (r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] {.nimcall.}
+    ## RFC-0016 PRC-41b. A term family's sound lemmas: facts about `r`, a
+    ## fresh constant standing for one of the family's terms over `args`,
+    ## that the term itself satisfies for every value of `args`.
+  NativeEval* = proc (ctx: Z3Context; family: string;
+                      args: seq[Z3AnyAst]): Option[Z3AnyAst] {.nimcall.}
+    ## RFC-0016 PRC-41b part 2. A family whose term is NOT a function the
+    ## query states (a libm call: a fresh constant under the C Annex F
+    ## selects) gives its value at ground operands (`args`, numerals) by
+    ## running the routine in this binary, which is the platform's truth;
+    ## none when an operand is not a value it reads. `family` is the site's
+    ## (`libm.<op>`), so one evaluator serves a table of routines.
+  AbstractionSite* = object
+    ## RFC-0016 PRC-41b. One term of a family the solve may abstract
+    ## (`familyAbstractionCheck`): `term`, the exact term (a circuit), whose
+    ## value is a function of `args` alone; `args`, its operands; `lemmas`,
+    ## the family's lemmas; `family`, its name. `native`, set for a family
+    ## whose `term` is a free constant (part 2, libm): the term is then a
+    ## function of `args` only through `native`, so a SAT model is genuine
+    ## only once every such term equals `native` at its operands' values,
+    ## and the query's own SAT is never one without that check.
+    family*: string
+    term*: Z3AnyAst
+    args*: seq[Z3AnyAst]
+    lemmas*: AbstractionLemmas
+    native*: NativeEval
+
+var abstractionSites* {.threadvar.}: seq[AbstractionSite]
+  ## RFC-0016 PRC-41b. Every abstractable term built in this walk's context,
+  ## registered by its builder (`fmodBits`). Reset per run
+  ## (`resetWalkState`), released with the thread.
+
 var degradeSymCounter*  {.threadvar.}: int
   ## Round-6 re-review (item 3, walker v115; consolidated round-6 item 1).
   ## Single per-run unique-name counter shared by EVERY fixed-name degrade
@@ -708,6 +748,8 @@ proc resetWalkState*(maxSplitParts: int) =
   currentClosureBodies = initTable[
     tuple[siteHash: int64, declOrder: int], ClosureBody]()
   regexRecDefConds = @[]
+  abstractionSites = @[]   ## RFC-0016 PRC-41b
+  fmodTermIds = @[]        ## RFC-0016 PRC-41b: AST ids of the context reset
   regexRecFactConds = @[]
   regexPointSites = @[]
   regexLimitSites = @[]
@@ -760,6 +802,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentMaxSplitParts, regexRecDefConds, regexRecFactConds, regexPointSites,
     regexLimitSites, stripDecompConds, stripSynthCounter,
     currentInFlightTypeId, currentInFlightMsg, currentExnRefCounter,
-    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter)
+    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter,
+    fmodTermIds, abstractionSites)
 
 registerThreadStateRelease(releaseThreadState)

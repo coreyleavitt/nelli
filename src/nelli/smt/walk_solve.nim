@@ -4267,8 +4267,26 @@ proc undefReason*(s: Z3Solver; timeoutMs: uint): string =
       result.add " (queryTimeoutMs = " & $timeoutMs & ": the run clock " &
         "ended the solve" & spent & ", before its step bound did)"
 
+proc fmodPipeline(ctx: Z3Context): Z3Tactic =
+  ## RFC-0016 PRC-41b. The solver for a query holding an `fmodBits` circuit
+  ## and no sequence term: `simplify, fpa2bv, simplify, bit-blast, sat`, the
+  ## lean bit-level pipeline (no `propagate-values`, which doubles or triples
+  ## the blasted DAG), else, when that leaves the goal undecided (its `sat`
+  ## only answers on a purely propositional goal, so a model it cannot
+  ## convert, or a term `bit-blast` leaves as an atom, is not an answer),
+  ## Z3's own `qffp` on the original goal. Measured on Z3 5.1.0 (both fp64
+  ## operands free): the sign of a non-zero remainder unsat in 9.9 s, where
+  ## the default solver is cut off at 60 s; `x > 1e20 and x mod 7.0 == 1.0`
+  ## sat in 1.8 s through the `qffp` arm, its model of the original fp terms
+  ## native-exact. Assumptions work, but a tactic solver gives no unsat core
+  ## (`ownContextCheck`).
+  let t = mkTactic(ctx, "simplify").andThen(mkTactic(ctx, "fpa2bv")).andThen(
+    mkTactic(ctx, "simplify")).andThen(mkTactic(ctx, "bit-blast")).andThen(
+    mkTactic(ctx, "sat")).andThen(mkTactic(ctx, "fail-if-undecided"))
+  orElse(t, mkTactic(ctx, "qffp"))
+
 proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
-                 rlimit: uint; seqTheory = true): Z3Solver =
+                 rlimit: uint; seqTheory = true; fmod = false): Z3Solver =
   ## A fresh solver holding `roots`. Z3 bound: deterministic logical-step
   ## count (NOT wall-clock) so the same SUT + Z3 build produces identical
   ## outcomes across machines. `rlimit = 0` is Z3's documented
@@ -4283,7 +4301,10 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## for a string at all. RFC-0005 S8r: on a Z3 whose default solver
   ## ignores that parameter (4.13.4, `theoryFreeSimple`) it runs on the
   ## simple solver, which honours it.
-  result = if not seqTheory and theoryFreeSimple(): newSimpleSolver(ctx)
+  ## RFC-0016 PRC-41b: `fmod` (an `fmodBits` circuit and no sequence term)
+  ## runs on `fmodPipeline`.
+  result = if fmod: newSolverFromTactic(ctx, fmodPipeline(ctx))
+           elif not seqTheory and theoryFreeSimple(): newSimpleSolver(ctx)
            else: newSolver(ctx)
   let solverParams = newParams(ctx)
   solverParams.set("rlimit", rlimit)
@@ -4299,13 +4320,16 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   for c in roots: result.add(c)
 
 proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
-    tuple[terms: int, seqMention: bool] =
+    tuple[terms: int, seqMention, fmod: bool] =
   ## RFC-0016 S8ci. The number of distinct terms of `roots`: what
   ## translating them into a context of their own visits, each once
   ## (`ownContextSolver`'s K7 charge). A function of the query alone.
   ## RFC-0016 HANG-1: and whether any term is of a sequence sort (the
   ## input of `seqSearchUnitWeight`'s rule, `ownContextCheck`).
+  ## RFC-0016 PRC-41b: and whether it holds an `fmodBits` circuit
+  ## (`fmodTermIds`).
   var done: HashSet[int]
+  let marks = fmodTermIds.toHashSet
   var stack: seq[Z3AnyAst]
   for c in roots: stack.add toAnyAst(c)
   while stack.len > 0:
@@ -4316,6 +4340,7 @@ proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
     inc result.terms
     if not result.seqMention and getSortKind(t) == skSeq:
       result.seqMention = true
+    if id in marks: result.fmod = true
     if getAstKind(t) == akApp:
       for a in unpackApp(t).args: stack.add a
 
@@ -4336,14 +4361,15 @@ proc eqsSplitFirst*(rlimit: uint): uint =
   ## bound cannot overflow.
   rlimit - (rlimit div eqsSplitShare.den) * (eqsSplitShare.den - eqsSplitShare.num)
 
-var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch: bool]]
+var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch, fmod: bool]]
   ## RFC-0016 S8ci / HANG-1. What `ownContextCheck` needs to know of each
   ## `ownContextSolver` solver not yet checked, keyed by the solver, in one
   ## record: `cap`, the whole bound (`0` none; the solver itself carries only
   ## its first share, `eqsSplitFirst`, and `ownContextCheck` gives a search
   ## that share did not decide the rest), and `seqSearch`, whether the query
   ## mentions a sequence-sorted term and runs with the sequence theory on
-  ## (`seqSearchUnitWeight`). Removed when it is checked.
+  ## (`seqSearchUnitWeight`). RFC-0016 PRC-41b: and `fmod`, whether it runs
+  ## on `fmodPipeline`. Removed when it is checked.
 
 when defined(symexQueryStats):
   var symexEqsSplits* {.threadvar.}: int
@@ -4407,17 +4433,21 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
     if left != 0'u:
       let weighted = max(1'u, left div seqSearchUnitWeight)
       if bound == 0'u or weighted < bound: bound = weighted
-  result = querySolver(own, inOwn, bound, seqTheory)
+  let fmod = shape.fmod and not shape.seqMention
+  result = querySolver(own, inOwn, bound, seqTheory, fmod)
   # RFC-0016 S8ci: Z3's defaults get the first share of the bound; the
   # rest is `ownContextCheck`'s, without the cheap equality search.
+  # RFC-0016 PRC-41b: not on `fmodPipeline`, which has no equality search
+  # and would re-run its whole pipeline.
   var cap = 0'u
-  if bound > 1'u and eqsSplitFirst(bound) < bound:
+  if not fmod and bound > 1'u and eqsSplitFirst(bound) < bound:
     let first = newParams(own)
     first.set("rlimit", eqsSplitFirst(bound))
     result.setParams(first)
     cap = bound
-  if cap != 0'u or seqSearch:
-    ownSolverMeta[cast[pointer](result)] = (cap: cap, seqSearch: seqSearch)
+  if cap != 0'u or seqSearch or fmod:
+    ownSolverMeta[cast[pointer](result)] = (cap: cap, seqSearch: seqSearch,
+                                            fmod: fmod)
 
 when defined(symexTestInjectWalkerFault):
   proc injectedSolveFaultTerms*(s: Z3Solver): seq[Z3Bool] =
@@ -4478,8 +4508,12 @@ proc ownContextCheck*(s: Z3Solver;
     if not st.contains("rlimit count"): 0'u
     elif st.isInt("rlimit count"): uint(st.getInt("rlimit count"))
     else: uint(st.getFloat("rlimit count"))
-  var meta: tuple[cap: uint, seqSearch: bool]
+  var meta: tuple[cap: uint, seqSearch, fmod: bool]
   let known = ownSolverMeta.pop(cast[pointer](s), meta)
+  # RFC-0016 PRC-41b: a tactic solver (`fmodPipeline`) gives no unsat core,
+  # so an UNSAT under assumptions cannot say which it needed: undecided.
+  if known and meta.fmod and assumptions.len > 0 and result == zsUnsat:
+    result = zsUnknown
   if known and meta.cap != 0'u and result == zsUnknown:
     let spent = spentIn(st)
     if spent >= eqsSplitFirst(meta.cap) and spent < meta.cap:
@@ -5526,6 +5560,319 @@ proc bvIntFormPins*(ctx: Z3Context; form: BvIntForm; s: Z3Solver): seq[Z3Bool] =
     let lit = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_unsigned_int64(r, u, srt))
     result.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(r, bv.raw, lit.raw))
 
+const abstractionRounds* = 3
+  ## RFC-0016 PRC-41b. The SAT rounds `familyAbstractionCheck` tries before
+  ## the full query. A round's refinement blocks one point (the free
+  ## variables' values its abstract model chose), so rounds buy nothing on
+  ## a shape whose lemmas leave the abstraction loose (an equality on the
+  ## family's value: `x mod 7.0 == 1.0` with `x` free, where almost every
+  ## abstract point is spurious and the full circuit decides in seconds);
+  ## where the lemmas imply the query's constraint on the value, the first
+  ## abstract model is a genuine one (`a mod b < b`). Three rounds absorb a
+  ## model that lands on a boundary the lemmas leave open and cost at most
+  ## six small checks, all inside half the clock.
+
+proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
+                            rlimit: uint; clockMs: uint):
+    tuple[decided: bool, status: Z3Status, s: Z3Solver, m: Z3Model,
+          spentMs: uint] =
+  ## RFC-0016 PRC-41b. The abstraction-refinement hook for the term
+  ## families that register their terms (`abstractionSites`: `fmodBits`).
+  ## Each registered term of `roots` is replaced by a fresh constant, and
+  ## its family's lemmas (`AbstractionLemmas`) over it and its operands are
+  ## added; the abstracted query is solved first.
+  ##
+  ## * UNSAT there is the query's own: every lemma holds of the term's value
+  ##   for every value of its operands, so each model of `roots` extends
+  ##   (the constant taking the term's value) to a model of the abstraction.
+  ## * SAT is a candidate: each registered term's operands are fixed to
+  ##   their values in that model (`arg == value`, the exact operands), and
+  ##   `roots` is solved with each term replaced by its exact value at that
+  ##   point (the model's evaluation of the circuit: a function of its
+  ##   operands alone, so under those equalities the term IS that value;
+  ##   no circuit is searched). SAT there is a model of `roots` (`decided`).
+  ##   UNSAT means no model of `roots` has those operand values: the point
+  ##   is blocked (in the abstraction's terms; a real model, the constants
+  ##   taking the terms' values, never meets it) and the next round asks
+  ##   again, up to `abstractionRounds`. A query whose operands its path
+  ##   pins (a table arm: `a == 5.5 and b == 2.0`) is decided in two rounds
+  ##   whatever else is free.
+  ##
+  ## Anything else (an undecided check, the rounds spent, a value the
+  ## model does not evaluate to a ground term, a constant of a sort outside
+  ## bool/int/real/bv/fp/rm, an uninterpreted function) is
+  ## `decided = false` and the caller asks the full query. The checks share
+  ## half of `clockMs` (the run's `queryTimeoutMs`; `0`: no clock), and
+  ## `spentMs` is the wall time they took, which the caller takes off the
+  ## full query's clock, so the whole query keeps to one clock.
+  let start = getMonoTime()
+  proc elapsedMs(): uint =
+    uint(max(0'i64, (getMonoTime().ticks - start.ticks) div 1_000_000'i64))
+  defer: result.spentMs = elapsedMs()
+  if abstractionSites.len == 0: return
+  var byId = initTable[int, int]()
+  for i, st in abstractionSites:
+    if st.term.ctx.raw == ctx.raw: byId[astId(ctx, st.term.raw)] = i
+  if byId.len == 0: return
+  let uninterp = seqCapKinds().uninterp
+  var done = initHashSet[int]()
+  var sites: seq[int]
+  var stack: seq[Z3AnyAst]
+  for c in roots: stack.add toAnyAst(c)
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t.raw)
+    if id in done: continue
+    done.incl id
+    if id in byId: sites.add byId[id]
+    if getAstKind(t) != akApp: continue
+    let app = unpackApp(t)
+    if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp:
+      if app.args.len > 0: return
+      if getSortKind(t) notin {skBool, skInt, skReal, skBitVec, skFp,
+                               skRoundingMode}: return
+    for a in app.args: stack.add a
+  if sites.len == 0: return
+  # The abstraction: each site's term a fresh constant (`Z3_substitute`
+  # replaces a site nested in another's operands too).
+  var froms, tos: seq[RawZ3Ast]
+  var held: seq[Z3AnyAst]
+  for i in sites:
+    let term = abstractionSites[i].term
+    held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
+      "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
+    froms.add term.raw
+    tos.add held[^1].raw
+  proc subst(t: RawZ3Ast): Z3AnyAst =
+    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_substitute(ctx.raw, t,
+      cuint(froms.len), cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+  var abstracted: seq[Z3Bool]
+  for r in roots: abstracted.add wrap[Z3Bool](ctx, subst(r.raw).raw)
+  for k, i in sites:
+    var args: seq[Z3AnyAst]
+    for a in abstractionSites[i].args: args.add subst(a.raw)
+    abstracted.add abstractionSites[i].lemmas(held[k], args)
+  let pre = if rlimit == 0: bvIntFormRLimit else: min(rlimit, bvIntFormRLimit)
+  let savedClock = queryTimeoutMsCur
+  defer: queryTimeoutMsCur = savedClock
+  let share = clockMs div 2
+  proc clockLeft(): bool =
+    ## Sets the next check's clock to what the share has left; false when
+    ## it has none.
+    if clockMs == 0'u: return true
+    let spent = elapsedMs()
+    if spent >= share: return false
+    queryTimeoutMsCur = share - spent
+    true
+  template step(name: string; check: untyped): Z3Status =
+    when defined(symexQueryStats):
+      let before = ownContextUnits
+      let r = check
+      symexStepStats.add SymexStepStat(step: name, status: $r,
+                                       units: ownContextUnits - before)
+      r
+    else:
+      check
+  var blocks: seq[Z3Bool]
+  proc ground(t: Z3AnyAst): bool =
+    ## `t` has no uninterpreted constant: a value.
+    var st = @[t]
+    while st.len > 0:
+      let u = st.pop()
+      if getAstKind(u) != akApp: continue
+      let app = unpackApp(u)
+      if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
+      for a in app.args: st.add a
+    true
+  proc eqRaw(a, b: RawZ3Ast): Z3Bool =
+    wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, a, b))
+  template atPoint(m: Z3Model; leaves: static bool; bail: untyped) =
+    ## Confirms the operand point `m` chose: returns the decided SAT, runs
+    ## `bail` when the point cannot be judged, else refines (`blocks`).
+    ## With `leaves`, the free constants under the operands (not a
+    ## registered term) are pinned to `m`'s values too, and the point
+    ## blocked is theirs: the confirm is then an evaluation (an operand
+    ## pinned alone, `1.0 / x == 2.0`, can make it invert a division).
+    var pins, ats: seq[Z3Bool]
+    var valFroms, valTos: seq[RawZ3Ast]
+    var vals: seq[Z3AnyAst]   # holds the values `valTos` names
+    var natives: seq[tuple[k: int, at: seq[Z3Bool], v: Z3AnyAst]]
+    var judged = true
+    for k, i in sites:
+      let st = abstractionSites[i]
+      var siteAt: seq[Z3Bool]
+      for a in st.args:
+        let av = m.eval(a, modelCompletion = true)
+        if not ground(av): judged = false
+        vals.add av
+        pins.add eqRaw(a.raw, av.raw)
+        siteAt.add eqRaw(subst(a.raw).raw, av.raw)
+      ats.add siteAt
+      if not judged: break
+      if st.native != nil:
+        # PRC-41b part 2: the term is a free constant; its value at this
+        # point is the routine's, run in this binary on the operands'.
+        var avs: seq[Z3AnyAst]
+        for a in st.args: avs.add m.eval(a, modelCompletion = true)
+        let nvo = st.native(ctx, st.family, avs)
+        if nvo.isNone:
+          judged = false
+          break
+        let nv = nvo.get
+        vals.add nv
+        pins.add eqRaw(st.term.raw, nv.raw)
+        natives.add (k, siteAt, nv)
+      else:
+        let v = m.eval(st.term, modelCompletion = true)
+        if not ground(v):
+          judged = false
+          break
+        vals.add v
+        valFroms.add st.term.raw
+        valTos.add v.raw
+    if not judged: bail
+    when leaves:
+      var leafAt: seq[Z3Bool]
+      var seenL = initHashSet[int]()
+      var stL: seq[Z3AnyAst]
+      for i in sites:
+        for a in abstractionSites[i].args: stL.add a
+      while stL.len > 0:
+        let u = stL.pop()
+        let id = astId(ctx, u.raw)
+        if id in seenL or id in byId: continue
+        seenL.incl id
+        if getAstKind(u) != akApp: continue
+        let app = unpackApp(u)
+        if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp and
+           app.args.len == 0:
+          let lv = m.eval(u, modelCompletion = true)
+          vals.add lv
+          pins.add eqRaw(u.raw, lv.raw)
+          leafAt.add pins[^1]
+        else:
+          for a in app.args: stL.add a
+      if leafAt.len > 0: ats = leafAt
+    var fixed: seq[Z3Bool]
+    if valFroms.len == 0:
+      fixed = @roots
+    else:
+      for r in roots:
+        fixed.add wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
+          r.raw, cuint(valFroms.len),
+          cast[ptr UncheckedArray[RawZ3Ast]](valFroms[0].addr),
+          cast[ptr UncheckedArray[RawZ3Ast]](valTos[0].addr)))
+    if not clockLeft(): return
+    let sP = ownContextSolver(ctx, fixed & pins, pre)
+    let rP = step("abstractionConfirm", ownContextCheck(sP))
+    if rP == zsSat:
+      return (true, zsSat, sP, translate(sP.model(), ctx), 0'u)
+    if rP != zsUnsat or ats.len == 0: bail
+    # Refine. A native site's value at this operand point is a fact of the
+    # platform (the routine's own result), so the abstraction learns it:
+    # `operand == value -> term == native value`.
+    for n in natives:
+      var c = n.at[0]
+      for p in n.at[1 .. ^1]: c = c and p
+      blocks.add implies(c, eqRaw(held[n.k].raw, n.v.raw))
+    var b = ats[0]
+    for p in ats[1 .. ^1]: b = b and p
+    blocks.add not b
+  # PRC-41b part 2: the native seed. A native site's free constant under
+  # IEEE arithmetic (`1.0 / tan(x)`: a 64-bit division of an unknown) can
+  # cost the abstraction its whole step bound, though the path pins the
+  # operands (`x == 0.5`). So the first point comes from the conjuncts of
+  # `roots` that hold no registered term, solved on their own: any model
+  # of them is an operand point like any other (the confirm step judges it
+  # against all of `roots`), and an UNSAT confirm teaches the abstraction
+  # the native values there, which fixes those constants for the rounds.
+  var hasNative = false
+  for i in sites:
+    if abstractionSites[i].native != nil: hasNative = true
+  if hasNative:
+    block seed:
+      ensureByteDomainKinds()
+      let andK = byteDomainKinds.andK
+      var free: seq[Z3Bool]
+      var conj: seq[Z3AnyAst]
+      for r in roots: conj.add toAnyAst(r)
+      while conj.len > 0:
+        let c = conj.pop()
+        if getAstKind(c) == akApp and
+           ord(Z3_get_decl_kind(ctx.raw, unpackApp(c).decl)) == andK:
+          for a in unpackApp(c).args: conj.add a
+          continue
+        var mentions = false
+        var seen = initHashSet[int]()
+        var st = @[c]
+        while st.len > 0 and not mentions:
+          let u = st.pop()
+          let id = astId(ctx, u.raw)
+          if id in seen: continue
+          seen.incl id
+          if id in byId: mentions = true
+          elif getAstKind(u) == akApp:
+            for a in unpackApp(u).args: st.add a
+        if not mentions: free.add wrap[Z3Bool](ctx, c.raw)
+      if free.len == 0: break seed
+      if not clockLeft(): return
+      let sS = ownContextSolver(ctx, free, pre)
+      if step("abstractionSeed", ownContextCheck(sS)) != zsSat: break seed
+      atPoint(translate(sS.model(), ctx), true):
+        break seed
+  for round in 0 ..< abstractionRounds:
+    if not clockLeft(): return
+    let sA = ownContextSolver(ctx, abstracted & blocks, pre)
+    let rA = step("abstraction", ownContextCheck(sA))
+    if rA == zsUnsat:
+      return (true, zsUnsat, sA, nil, 0'u)
+    if rA != zsSat: return
+    atPoint(translate(sA.model(), ctx), false):
+      return
+
+proc nativeSitesIn*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[int] =
+  ## RFC-0016 PRC-41b part 2. The registered sites with a native evaluator
+  ## (`AbstractionSite.native`: a libm call's free value) whose term
+  ## `roots` holds.
+  var byId = initTable[int, int]()
+  for i, st in abstractionSites:
+    if st.native != nil and st.term.ctx.raw == ctx.raw:
+      byId[astId(ctx, st.term.raw)] = i
+  if byId.len == 0: return
+  var done = initHashSet[int]()
+  var stack: seq[Z3AnyAst]
+  for c in roots: stack.add toAnyAst(c)
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t.raw)
+    if id in done: continue
+    done.incl id
+    if id in byId: result.add byId[id]
+    if getAstKind(t) != akApp: continue
+    for a in unpackApp(t).args: stack.add a
+
+proc nativeUnconfirmed*(ctx: Z3Context; sites: seq[int]; m: Z3Model): string =
+  ## RFC-0016 PRC-41b part 2. Empty when `m` gives each site in `sites`
+  ## (`nativeSitesIn`) the value its routine returns in this binary at the
+  ## model's operands: the model is then a run of the SUT. Otherwise the
+  ## families it does not confirm, for a `zsUnknown`'s reason.
+  var bad: seq[string]
+  for i in sites:
+    let st = abstractionSites[i]
+    var avs: seq[Z3AnyAst]
+    for a in st.args: avs.add m.eval(a, modelCompletion = true)
+    let nv = st.native(ctx, st.family, avs)
+    let tv = m.eval(st.term, modelCompletion = true)
+    let ok = nv.isSome and foldedBoolValue(wrap[Z3Bool](ctx,
+      ctx.checkErr Z3_mk_eq(ctx.raw, tv.raw, nv.get.raw))) == Z3_L_TRUE
+    if not ok and st.family notin bad: bad.add st.family
+  if bad.len > 0:
+    result = "libmUnconfirmed: the query holds a libm call (" &
+      bad.join(", ") & ") whose value no model was confirmed for by " &
+      "running it natively within " & $abstractionRounds & " refinement " &
+      "rounds; only C Annex F's special points are modelled"
+
 proc byteDomainLeaves*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3String] =
   ## RFC-0005 S8cn. The string constants with a byte-domain constraint `x in
   ## (\x00..\xff)*` among `roots` (`allocateSym`'s `itString` arm).
@@ -5965,6 +6312,21 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
           let sPin = ownContextSolver(ctx, rootsIn & pins, pre)
           if counted("bvIntFormPinned", ownContextCheck(sPin)) == zsSat:
             return (zsSat, sPin, translate(sPin.model(), ctx), "")
+  # RFC-0016 PRC-41b: a query holding a registered family's term (`fmod`)
+  # is asked first with each such term a fresh constant under its family's
+  # lemmas (`familyAbstractionCheck`): its UNSAT is the query's own, and its
+  # SAT is returned only once the query with the free variables fixed to
+  # that model's values agrees. The whole query keeps to one clock: the
+  # hook's checks share half of it, and what they spent is taken off the
+  # clock of every check below.
+  let savedClock = queryTimeoutMsCur
+  defer: queryTimeoutMsCur = savedClock
+  block:
+    let fam = familyAbstractionCheck(ctx, rootsIn, rlimit, savedClock)
+    if fam.decided:
+      return (fam.status, fam.s, fam.m, "")
+    if savedClock > 0'u:
+      queryTimeoutMsCur = savedClock - min(savedClock - 1'u, fam.spentMs)
   template plain(seqBound: bool): untyped =
     # RFC-0016 W-41h: `seqBound` runs it under `seqQueryRLimit` too, when
     # that is the smaller bound (`plainSeqBounded`).
@@ -6780,6 +7142,19 @@ proc checkCapped*(ctx: Z3Context; query: openArray[Z3Bool];
   var decided = false
   if points.len > 0: result = pointCheck(ctx, query, points, decided)
   if not decided: result = checkExact(ctx, query, settings, rlimit)
+  # RFC-0016 PRC-41b part 2: a libm call's value is a free constant off its
+  # Annex F points, so a SAT stands only when the model gives each one the
+  # routine's own value at its operands (`familyAbstractionCheck`'s
+  # confirmed models do); any other is `zsUnknown`, named.
+  if result.status == zsSat:
+    let natives = nativeSitesIn(ctx, query)
+    if natives.len > 0:
+      let why = nativeUnconfirmed(ctx, natives, result.m)
+      if why.len > 0:
+        result.status = zsUnknown
+        result.m = nil
+        result.why = why
+        return
   if sites.len == 0: return
   case result.status
   of zsSat:

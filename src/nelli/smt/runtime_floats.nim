@@ -11,6 +11,7 @@
 #   (only used by lowerFloatArm or each other).
 import std/options
 import std/math
+from std/strutils import parseBiggestUInt, startsWith
 import z3
 import ./types
 import ./symval
@@ -75,6 +76,28 @@ proc toBv64ForFp(sv: SymVal): Z3BitVec[64] =
   else:
     raise newException(ValueError,  # [raise-audited: category-c: float() takes only integer operands (Nim sem), and an integer-typed expression lowers to svBV8/16/32/64 or svInt, all handled above]
       "float(): operand is not an integer — got " & $sv.kind)
+
+proc fmodLoopLemmas[E, S: static int](r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
+  ## RFC-0016 PRC-41b. The `fmod` family's lemmas (`AbstractionLemmas`):
+  ## facts about `r`, standing for `fmodBits`'s loop-path result over `x`
+  ## and `y` (the term the select over the special cases takes when `x` and
+  ## `y` are finite, `y` non-zero and `|x| >= |y|`), each true of it for
+  ## EVERY `x` and `y`, so a query whose abstraction they leave
+  ## unsatisfiable is unsatisfiable itself. On that path `r` is C's `fmod`
+  ## (exact): finite, `|r| < |y|`, and its sign bit is `x`'s (a zero result
+  ## too: `fmod(-4.0, 2.0)` is `-0.0`). Off the path the select does not
+  ## take `r`, and nothing is said of it.
+  const W = E + S
+  let ctx = r.ctx
+  let x = wrap[Z3Fp[E, S]](ctx, args[0].raw)
+  let y = wrap[Z3Fp[E, S]](ctx, args[1].raw)
+  let v = wrap[Z3Fp[E, S]](ctx, r.raw)
+  let loop = not isNaN(x) and not isNaN(y) and not isInf(x) and
+             not isInf(y) and not isZero(y) and not (abs(x) < abs(y))
+  @[implies(loop, not isNaN(v) and not isInf(v)),
+    implies(loop, abs(v) < abs(y)),
+    implies(loop, extract(toIeeeBv(v), W - 1, W - 1) ==
+                  extract(toIeeeBv(x), W - 1, W - 1))]
 
 proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. C `fmod` (`math.mod` on floats, math.nim:788-789): the
@@ -142,8 +165,409 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
                 ite(bvsge(eR + ey, mkBitVec[W](1'u)), normalBits, subBits))
   let sgn = extract(bx, W - 1, W - 1)
   let res = bvToFpBits(concat(sgn, extract(mag, W - 2, 0)), Z3Fp[E, S])
-  ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
-      ite(isInf(y) or (abs(x) < abs(y)), x, res))
+  result = ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
+                ite(isInf(y) or (abs(x) < abs(y)), x, res))
+  # RFC-0016 PRC-41b: the loop-path result `res` is the circuit, and every
+  # use of the remainder holds it (`fpSignBit` follows the selects above
+  # to it, so `signbit(a mod b)` holds `res` and not `result`). A query
+  # holding it is solved by the bit-level pipeline (`querySolver`), and
+  # the solve may first ask the query with it a fresh constant under
+  # `fmodLoopLemmas` (`familyAbstractionCheck`), the selects kept exact.
+  fmodTermIds.add astId(res.ctx, res.raw)
+  abstractionSites.add AbstractionSite(family: "fmod", term: toAnyAst(res),
+    args: @[toAnyAst(x), toAnyAst(y)], lemmas: fmodLoopLemmas[E, S])
+
+proc noLibmLemmas(r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
+  ## RFC-0016 PRC-41b part 2. A libm family's lemmas over its free value:
+  ## none. What C Annex F promises of every libm (the special points) is
+  ## stated exactly by the selects around the free value (`libmCall`), and
+  ## nothing else holds of every implementation: not monotonicity, not a
+  ## range, not a sign (none is correctly rounded, and the platforms differ).
+  @[]
+
+proc fpNumeralBits[E, S: static int](ctx: Z3Context;
+                                     a: Z3AnyAst): Option[uint64] =
+  ## RFC-0016 PRC-41b part 2. The IEEE bits of `a`, a ground FP value, or
+  ## none when it does not fold to a numeral. A NaN reads as the quiet NaN
+  ## (the theory has one NaN; every libm maps a NaN operand to a NaN).
+  let fp = wrap[Z3Fp[E, S]](ctx, a.raw)
+  case foldedBoolValue(isNaN(fp))
+  of Z3_L_TRUE:
+    return some(if E + S == 32: uint64(0x7fc0_0000'u32)
+                else: 0x7ff8_0000_0000_0000'u64)
+  of Z3_L_FALSE: discard
+  else: return none(uint64)
+  let b = simplify(toIeeeBv(fp))
+  if not isNumeralAst(ctx, b.raw): return none(uint64)
+  some(parseBiggestUInt(getNumeralString(b)))
+
+proc libmNative[E, S: static int](ctx: Z3Context; args: seq[Z3AnyAst];
+    f32: proc (v: seq[float32]): float32 {.nimcall.};
+    f64: proc (v: seq[float64]): float64 {.nimcall.}): Option[Z3AnyAst] =
+  ## RFC-0016 PRC-41b part 2. `f` run in this binary on the ground operands
+  ## (`NativeEval`): the C library the SUT itself calls, at its width.
+  var v32: seq[float32]
+  var v64: seq[float64]
+  for a in args:
+    let bits = fpNumeralBits[E, S](ctx, a)
+    if bits.isNone: return none(Z3AnyAst)
+    when E + S == 32: v32.add cast[float32](uint32(bits.get))
+    else: v64.add cast[float64](bits.get)
+  when E + S == 32: some(toAnyAst(mkFp[E, S](ctx, f32(v32))))
+  else: some(toAnyAst(mkFp[E, S](ctx, f64(v64))))
+
+type
+  LibmAt = enum
+    ## RFC-0016 PRC-41b part 2. Where one operand of an Annex F point of a
+    ## libm row sits (`LibmGuard.at`). An "odd integer" is a finite `x` with
+    ## `roundToIntegral(x) == x` whose half is not an integer (`x * 0.5` is
+    ## exact for every integer `x`: `|x| >= 1`, never subnormal).
+    laAny       ## every value, a NaN included
+    laZero      ## `x` is `+0` or `-0`
+    laInf       ## `x` is `+inf` or `-inf`
+    laPosInf    ## `x` is `+inf`
+    laNegInf    ## `x` is `-inf`
+    laEq        ## `x == a`
+    laAbsEq     ## `|x| == a`
+    laBelow     ## `x < a` (`-inf` included)
+    laAbove     ## `x > a` (`+inf` included)
+    laAbsBelow  ## `|x| < a`
+    laAbsAbove  ## `|x| > a` (both infinities included)
+    laNegInt    ## `x` a finite negative integer
+    laSignClear ## `x` not a NaN, its sign bit clear (`+0` to `+inf`)
+    laFinite    ## `x` finite
+    laFinBelow  ## `x` finite and `x < a`
+    laNonInt    ## `x` finite and not an integer
+    laOddBelow  ## `x` an odd integer, `x < a`
+    laOddAbove  ## `x` an odd integer, `x > a`
+    laEvenBelow ## `x < a` and not an odd integer (`-inf` included)
+    laEvenAbove ## `x > a` and not an odd integer (`+inf` included)
+  LibmTo = enum
+    ## RFC-0016 PRC-41b part 2. The value Annex F fixes at a point.
+    ltNaN       ## a NaN
+    ltConst     ## `c` (a signed zero or an infinity included)
+    ltSigned    ## `c` with operand `k`'s sign
+    ltSame      ## operand `k` itself (`sin(+-0) = +-0`)
+    ltAbs       ## `|operand k|` (`hypot(x, +-0) = fabs(x)`)
+  LibmGuard = tuple[at: LibmAt; a: float64]
+  LibmPoint = tuple[on: seq[LibmGuard]; to: LibmTo; c: float64; k: int]
+    ## A point: one guard per operand (all must hold), and its value.
+  LibmRow = object
+    ## RFC-0016 PRC-41b part 2. One libm function: its `std/math` name, its
+    ## operand count, the Annex F points in priority order (the first whose
+    ## guards hold gives the value), and the routine itself at each width,
+    ## as the SUT calls it. A NaN operand gives a NaN (F.10 para 11) after
+    ## the first `nanAfter` points, which are the cells Annex F states for
+    ## a NaN operand too (`pow(x, +-0) = 1` "even if x is a NaN").
+    name: string
+    arity: int
+    nanAfter: int
+    points: seq[LibmPoint]
+    f32: proc (v: seq[float32]): float32 {.nimcall.}
+    f64: proc (v: seq[float64]): float64 {.nimcall.}
+
+template libmRow(n: string; fn: untyped; pts: openArray[LibmPoint]): LibmRow =
+  LibmRow(name: n, arity: 1, nanAfter: 0, points: @pts,
+          f32: proc (v: seq[float32]): float32 {.nimcall.} = fn(v[0]),
+          f64: proc (v: seq[float64]): float64 {.nimcall.} = fn(v[0]))
+
+template libmRow2(n: string; fn: untyped; before: int;
+                  pts: openArray[LibmPoint]): LibmRow =
+  LibmRow(name: n, arity: 2, nanAfter: before, points: @pts,
+          f32: proc (v: seq[float32]): float32 {.nimcall.} = fn(v[0], v[1]),
+          f64: proc (v: seq[float64]): float64 {.nimcall.} = fn(v[0], v[1]))
+
+template lp(g: LibmAt; to: LibmTo; c = 0.0; a = 0.0): LibmPoint =
+  ## A one-operand point: guard `g` (operand `a`), value `to` (constant `c`).
+  LibmPoint((@[LibmGuard((g, float64(a)))], to, float64(c), 0))
+
+template lp2(gx, gy: LibmAt; to: LibmTo; c = 0.0; k = 0; ax = 0.0;
+             ay = 0.0): LibmPoint =
+  ## A two-operand point: guards `gx` (on `ax`) and `gy` (on `ay`).
+  LibmPoint((@[LibmGuard((gx, float64(ax))), LibmGuard((gy, float64(ay)))],
+             to, float64(c), k))
+
+const libmRows = [
+  # F.10.3.1 exp: exp(+-0) = 1; exp(+inf) = +inf; exp(-inf) = +0.
+  libmRow("exp", exp, [lp(laZero, ltConst, 1.0), lp(laPosInf, ltConst, Inf),
+    lp(laNegInf, ltConst, 0.0)]),
+  # F.10.3.7 log: log(+-0) = -inf; log(x < 0) = NaN; log(+inf) = +inf;
+  # log(1) = +0.
+  libmRow("ln", ln, [lp(laZero, ltConst, -Inf), lp(laBelow, ltNaN),
+    lp(laPosInf, ltConst, Inf), lp(laEq, ltConst, 0.0, a = 1.0)]),
+  # F.10.3.8 log10, F.10.3.10 log2: as log.
+  libmRow("log10", log10, [lp(laZero, ltConst, -Inf), lp(laBelow, ltNaN),
+    lp(laPosInf, ltConst, Inf), lp(laEq, ltConst, 0.0, a = 1.0)]),
+  libmRow("log2", log2, [lp(laZero, ltConst, -Inf), lp(laBelow, ltNaN),
+    lp(laPosInf, ltConst, Inf), lp(laEq, ltConst, 0.0, a = 1.0)]),
+  # F.10.4.1 cbrt: cbrt(+-0) = +-0; cbrt(+-inf) = +-inf.
+  libmRow("cbrt", cbrt, [lp(laZero, ltSame), lp(laInf, ltSame)]),
+  # F.10.1.6 sin, F.10.1.7 tan: (+-0) = +-0; (+-inf) = NaN.
+  libmRow("sin", sin, [lp(laZero, ltSame), lp(laInf, ltNaN)]),
+  libmRow("tan", tan, [lp(laZero, ltSame), lp(laInf, ltNaN)]),
+  # F.10.1.5 cos: cos(+-0) = 1; cos(+-inf) = NaN.
+  libmRow("cos", cos, [lp(laZero, ltConst, 1.0), lp(laInf, ltNaN)]),
+  # F.10.2.5 sinh, F.10.2.2 asinh: (+-0) = +-0; (+-inf) = +-inf.
+  libmRow("sinh", sinh, [lp(laZero, ltSame), lp(laInf, ltSame)]),
+  libmRow("arcsinh", arcsinh, [lp(laZero, ltSame), lp(laInf, ltSame)]),
+  # F.10.2.4 cosh: cosh(+-0) = 1; cosh(+-inf) = +inf.
+  libmRow("cosh", cosh, [lp(laZero, ltConst, 1.0), lp(laInf, ltConst, Inf)]),
+  # F.10.2.6 tanh: tanh(+-0) = +-0; tanh(+-inf) = +-1.
+  libmRow("tanh", tanh, [lp(laZero, ltSame), lp(laInf, ltSigned, 1.0)]),
+  # F.10.1.2 asin: asin(+-0) = +-0; asin(x) = NaN for |x| > 1.
+  libmRow("arcsin", arcsin, [lp(laZero, ltSame),
+    lp(laAbsAbove, ltNaN, a = 1.0)]),
+  # F.10.1.1 acos: acos(1) = +0; acos(x) = NaN for |x| > 1.
+  libmRow("arccos", arccos, [lp(laEq, ltConst, 0.0, a = 1.0),
+    lp(laAbsAbove, ltNaN, a = 1.0)]),
+  # F.10.1.3 atan: atan(+-0) = +-0. atan(+-inf) is +-pi/2, which no format
+  # represents, so Annex F fixes no value there: it stays free.
+  libmRow("arctan", arctan, [lp(laZero, ltSame)]),
+  # F.10.2.1 acosh: acosh(1) = +0; acosh(x) = NaN for x < 1;
+  # acosh(+inf) = +inf.
+  libmRow("arccosh", arccosh, [lp(laEq, ltConst, 0.0, a = 1.0),
+    lp(laBelow, ltNaN, a = 1.0), lp(laPosInf, ltConst, Inf)]),
+  # F.10.2.3 atanh: atanh(+-0) = +-0; atanh(+-1) = +-inf (a pole);
+  # atanh(x) = NaN for |x| > 1.
+  libmRow("arctanh", arctanh, [lp(laZero, ltSame),
+    lp(laAbsEq, ltSigned, Inf, a = 1.0), lp(laAbsAbove, ltNaN, a = 1.0)]),
+  # F.10.5.1 erf: erf(+-0) = +-0; erf(+-inf) = +-1.
+  libmRow("erf", erf, [lp(laZero, ltSame), lp(laInf, ltSigned, 1.0)]),
+  # F.10.5.2 erfc: erfc(-inf) = 2; erfc(+inf) = +0.
+  libmRow("erfc", erfc, [lp(laNegInf, ltConst, 2.0),
+    lp(laPosInf, ltConst, 0.0)]),
+  # F.10.5.4 tgamma: tgamma(+-0) = +-inf (a pole); tgamma(x) = NaN for x a
+  # negative integer; tgamma(-inf) = NaN; tgamma(+inf) = +inf.
+  libmRow("gamma", gamma, [lp(laZero, ltSigned, Inf), lp(laNegInt, ltNaN),
+    lp(laNegInf, ltNaN), lp(laPosInf, ltConst, Inf)]),
+  # F.10.5.3 lgamma: lgamma(1) = lgamma(2) = +0; lgamma(x) = +inf for x a
+  # negative integer or zero (a pole); lgamma(+-inf) = +inf.
+  libmRow("lgamma", lgamma, [lp(laEq, ltConst, 0.0, a = 1.0),
+    lp(laEq, ltConst, 0.0, a = 2.0), lp(laZero, ltConst, Inf),
+    lp(laNegInt, ltConst, Inf), lp(laInf, ltConst, Inf)]),
+  # Two operands (`arctan2(y, x)` is C `atan2(y, x)`: operand 0 is `y`).
+  # F.10.1.4 atan2: atan2(+-0, x) = +-0 for x = +0 or x > 0 (`+-0, +0`
+  # and `+-0, x > 0`); atan2(+-y, +inf) = +-0 for finite y > 0 (and the
+  # `+-0, +inf` cell, the same value). Every other cell is a multiple of
+  # pi (`atan2(+-0, -0) = +-pi`, `atan2(+-inf, x) = +-pi/2`, ...), which
+  # no format represents: those stay free.
+  libmRow2("arctan2", arctan2, 0, [lp2(laZero, laSignClear, ltSame, k = 0),
+    lp2(laFinite, laPosInf, ltSigned, 0.0, k = 0)]),
+  # F.10.4.3 hypot: hypot(+-inf, y) = +inf even if y is a NaN, and
+  # `hypot(x, y)`, `hypot(y, x)`, `hypot(x, -y)` are equivalent, so
+  # hypot(x, +-inf) = +inf likewise (these two precede NaN propagation);
+  # hypot(x, +-0) = fabs(x), and so hypot(+-0, y) = fabs(y).
+  libmRow2("hypot", hypot, 2, [lp2(laInf, laAny, ltConst, Inf),
+    lp2(laAny, laInf, ltConst, Inf), lp2(laAny, laZero, ltAbs, k = 0),
+    lp2(laZero, laAny, ltAbs, k = 1)]),
+  # F.10.4.4 pow, every cell: pow(x, +-0) = 1 for any x, even a NaN, and
+  # pow(+1, y) = 1 for any y, even a NaN (these two precede NaN
+  # propagation); pow(+-0, y) = +-inf for y an odd integer < 0, = +inf for
+  # y < 0 not an odd integer (`-inf` included), = +-0 for y an odd integer
+  # > 0, = +0 for y > 0 not an odd integer (`+inf` included); pow(-1,
+  # +-inf) = 1; pow(x, y) = NaN for finite x < 0 and finite non-integer y;
+  # pow(x, -inf) = +inf for |x| < 1 and +0 for |x| > 1; pow(x, +inf) = +0
+  # for |x| < 1 and +inf for |x| > 1; pow(-inf, y) = -0 for y an odd
+  # integer < 0, +0 for y < 0 not an odd integer, -inf for y an odd
+  # integer > 0, +inf for y > 0 not an odd integer; pow(+inf, y) = +0 for
+  # y < 0, +inf for y > 0.
+  libmRow2("pow", pow, 2, [lp2(laAny, laZero, ltConst, 1.0),
+    lp2(laEq, laAny, ltConst, 1.0, ax = 1.0),
+    lp2(laZero, laOddBelow, ltSigned, Inf, k = 0),
+    lp2(laZero, laEvenBelow, ltConst, Inf),
+    lp2(laZero, laOddAbove, ltSame, k = 0),
+    lp2(laZero, laEvenAbove, ltConst, 0.0),
+    lp2(laEq, laInf, ltConst, 1.0, ax = -1.0),
+    lp2(laFinBelow, laNonInt, ltNaN),
+    lp2(laAbsBelow, laNegInf, ltConst, Inf, ax = 1.0),
+    lp2(laAbsAbove, laNegInf, ltConst, 0.0, ax = 1.0),
+    lp2(laAbsBelow, laPosInf, ltConst, 0.0, ax = 1.0),
+    lp2(laAbsAbove, laPosInf, ltConst, Inf, ax = 1.0),
+    lp2(laNegInf, laOddBelow, ltConst, -0.0),
+    lp2(laNegInf, laEvenBelow, ltConst, 0.0),
+    lp2(laNegInf, laOddAbove, ltConst, -Inf),
+    lp2(laNegInf, laEvenAbove, ltConst, Inf),
+    lp2(laPosInf, laBelow, ltConst, 0.0),
+    lp2(laPosInf, laAbove, ltConst, Inf)]),
+]
+
+proc libmRowOf(op: string): int =
+  ## The row of `math.<op>` in `libmRows`, or -1.
+  for i, r in libmRows:
+    if r.name == op: return i
+  -1
+
+func isLibmOp*(op: string): bool =
+  ## RFC-0016 PRC-41b part 2. `math.<op>` is a libm function `libmCall`
+  ## lowers (a row of `libmRows`).
+  libmRowOf(op) >= 0
+
+func libmArity*(op: string): int =
+  ## RFC-0016 PRC-41b part 2. The operand count of `math.<op>`'s row.
+  libmRows[libmRowOf(op)].arity
+
+proc libmNativeEval[E, S: static int](ctx: Z3Context; family: string;
+                                      args: seq[Z3AnyAst]): Option[Z3AnyAst] =
+  ## RFC-0016 PRC-41b part 2. The `NativeEval` of every `libm.<op>` site:
+  ## `op`'s routine at this width (`LibmRow.f32` / `f64`).
+  const prefix = "libm."
+  doAssert family.startsWith(prefix), "libmNativeEval: not a libm site"
+  let k = libmRowOf(family[prefix.len .. ^1])
+  doAssert k >= 0, "libmNativeEval: no row for " & family
+  libmNative[E, S](ctx, args, libmRows[k].f32, libmRows[k].f64)
+
+proc libmValue[E, S: static int](op: string;
+                                 xs: openArray[Z3Fp[E, S]]): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41b part 2. The free value of `op(xs)` off its Annex F
+  ## points: a fresh constant registered as an abstraction site
+  ## (`abstractionSites`, family `libm.<op>`, with `libmNativeEval`), one per
+  ## tuple of operand terms (a second `exp(x)` of the same `x` is the same
+  ## value).
+  let fam = "libm." & op
+  let ctx = xs[0].ctx
+  for st in abstractionSites:
+    if st.family != fam or st.term.ctx.raw != ctx.raw or
+       st.args.len != xs.len: continue
+    var same = true
+    for i, x in xs:
+      if astId(ctx, st.args[i].raw) != astId(ctx, x.raw): same = false
+    if same: return wrap[Z3Fp[E, S]](ctx, st.term.raw)
+  result = wrap[Z3Fp[E, S]](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
+    cstring("libm_" & op), Z3_get_sort(ctx.raw, xs[0].raw)))
+  var args: seq[Z3AnyAst]
+  for x in xs: args.add toAnyAst(x)
+  abstractionSites.add AbstractionSite(family: fam, term: toAnyAst(result),
+    args: args, lemmas: noLibmLemmas, native: libmNativeEval[E, S])
+
+proc libmConst[E, S: static int](ctx: Z3Context; c: float64): Z3Fp[E, S] =
+  ## `c` at this width; every constant of `libmRows` (a signed zero, an
+  ## infinity, 1, 2) is exact at both widths.
+  if c == Inf: mkFpInf[E, S](ctx)
+  elif c == -Inf: mkFpInf[E, S](ctx, negative = true)
+  elif c == 0.0: mkFpZero[E, S](ctx, negative = signbit(c))
+  else: mkFp[E, S](ctx, c)
+
+proc libmOddInt[E, S: static int](x: Z3Fp[E, S]): Z3Bool =
+  ## `x` is an odd integer: finite, integral, and its half (exact: an
+  ## integer is `0` or at least 1 in magnitude, so halving never rounds) is
+  ## not integral. Every float at or past `2^(S-1)` is even.
+  let ctx = x.ctx
+  let h = x * libmConst[E, S](ctx, 0.5)
+  not isInf(x) and not isNaN(x) and roundToIntegral(rmRTZ(ctx), x) == x and
+    roundToIntegral(rmRTZ(ctx), h) != h
+
+proc libmGuard[E, S: static int](x: Z3Fp[E, S]; g: LibmGuard): Z3Bool =
+  ## Whether operand `x` is at the guard `g`.
+  let ctx = x.ctx
+  template c(v: float64): Z3Fp[E, S] = libmConst[E, S](ctx, v)
+  template finite(): Z3Bool = not isInf(x) and not isNaN(x)
+  case g.at
+  of laAny: mkTrue(ctx)
+  of laZero: isZero(x)
+  of laInf: isInf(x)
+  of laPosInf: isInf(x) and not isNegative(x)
+  of laNegInf: isInf(x) and isNegative(x)
+  of laEq: x == c(g.a)
+  of laAbsEq: abs(x) == c(g.a)
+  of laBelow: x < c(g.a)
+  of laAbove: x > c(g.a)
+  of laAbsBelow: abs(x) < c(g.a)
+  of laAbsAbove: abs(x) > c(g.a)
+  of laNegInt:
+    isNegative(x) and not isZero(x) and not isInf(x) and
+      roundToIntegral(rmRTZ(ctx), x) == x
+  of laSignClear: not isNaN(x) and not isNegative(x)
+  of laFinite: finite()
+  of laFinBelow: finite() and x < c(g.a)
+  of laNonInt: finite() and roundToIntegral(rmRTZ(ctx), x) != x
+  of laOddBelow: libmOddInt(x) and x < c(g.a)
+  of laOddAbove: libmOddInt(x) and x > c(g.a)
+  of laEvenBelow: x < c(g.a) and not libmOddInt(x)
+  of laEvenAbove: x > c(g.a) and not libmOddInt(x)
+
+proc libmAt[E, S: static int](xs: openArray[Z3Fp[E, S]];
+                              p: LibmPoint): Z3Fp[E, S] =
+  ## The value Annex F fixes at the point `p`.
+  let ctx = xs[0].ctx
+  case p.to
+  of ltNaN: mkFpNaN[E, S](ctx)
+  of ltConst: libmConst[E, S](ctx, p.c)
+  of ltSigned: ite(isNegative(xs[p.k]), libmConst[E, S](ctx, -p.c),
+                   libmConst[E, S](ctx, p.c))
+  of ltSame: xs[p.k]
+  of ltAbs: abs(xs[p.k])
+
+proc libmHeld[E, S: static int](xs: openArray[Z3Fp[E, S]];
+                                p: LibmPoint): Z3Bool =
+  ## Whether every operand is at its guard of the point `p`.
+  result = libmGuard(xs[0], p.on[0])
+  for i in 1 ..< xs.len: result = result and libmGuard(xs[i], p.on[i])
+
+proc libmCall*[E, S: static int](op: string;
+                                 xs: openArray[Z3Fp[E, S]]): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41b part 2. A libm call on float operands (`math.<op>`, a
+  ## row of `libmRows`): exact at the points C Annex F fixes for EVERY
+  ## conforming libm (the row's first `nanAfter` points; then F.10 para 11,
+  ## a NaN operand gives a NaN; then the rest, first match wins), the free
+  ## value (`libmValue`) elsewhere.
+  ##
+  ## The query then holds a free constant, so its SAT is a candidate:
+  ## `familyAbstractionCheck` confirms one by running the routine in this
+  ## binary at the model's operands (`NativeEval`), and a SAT the hook did
+  ## not confirm is `zsUnknown` (`checkCapped`). An UNSAT is exact: the
+  ## selects are true of every libm, and the free value is unconstrained.
+  let k = libmRowOf(op)
+  doAssert k >= 0, "libmCall: no Annex F table for math." & op
+  let row = libmRows[k]
+  doAssert xs.len == row.arity, "libmCall: math." & op & " takes " &
+    $row.arity & " operands"
+  let ctx = xs[0].ctx
+  result = libmValue[E, S](op, xs)
+  for i in countdown(row.points.high, row.nanAfter):
+    result = ite(libmHeld(xs, row.points[i]), libmAt(xs, row.points[i]),
+                 result)
+  var anyNaN = isNaN(xs[0])
+  for i in 1 ..< xs.len: anyNaN = anyNaN or isNaN(xs[i])
+  result = ite(anyNaN, mkFpNaN[E, S](ctx), result)
+  for i in countdown(row.nanAfter - 1, 0):
+    result = ite(libmHeld(xs, row.points[i]), libmAt(xs, row.points[i]),
+                 result)
+
+const libmCompositions* = [
+  ## RFC-0016 PRC-41b part 2. The `std/math` routines that are a reciprocal
+  ## composition of a libm row (math.nim:590-615, Nim 2.2.10): `(name,
+  ## base, outer)`, `outer` true for `1.0 / base(x)` (`cot`), false for
+  ## `base(1.0 / x)` (`arccot`). `log(x, base) = ln(x) / ln(base)`
+  ## (math.nim:412) is `libmComposed`'s own arm.
+  ("cot", "tan", true), ("sec", "cos", true), ("csc", "sin", true),
+  ("coth", "tanh", true), ("sech", "cosh", true), ("csch", "sinh", true),
+  ("arccot", "arctan", false), ("arcsec", "arccos", false),
+  ("arccsc", "arcsin", false), ("arccoth", "arctanh", false),
+  ("arcsech", "arccosh", false), ("arccsch", "arcsinh", false)]
+
+func isLibmComposition*(op: string): bool =
+  ## RFC-0016 PRC-41b part 2. `math.<op>` is a composition `libmComposed`
+  ## lowers.
+  if op == "log": return true
+  for (n, _, _) in libmCompositions:
+    if n == op: return true
+
+proc libmComposed*[E, S: static int](op: string;
+                                     xs: openArray[Z3Fp[E, S]]): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41b part 2. A composition of libm rows, lowered as
+  ## `std/math`'s own body with IEEE operations (round-to-nearest-even, as
+  ## the generated C computes them; `1.0` is exact at both widths), so it is
+  ## bit-exact to the binary wherever its parts are.
+  if op == "log":
+    doAssert xs.len == 2, "libmComposed: math.log takes two operands"
+    return libmCall("ln", [xs[0]]) / libmCall("ln", [xs[1]])
+  doAssert xs.len == 1, "libmComposed: math." & op & " takes one operand"
+  let one = libmConst[E, S](xs[0].ctx, 1.0)
+  for (n, base, outer) in libmCompositions:
+    if n == op:
+      return (if outer: one / libmCall(base, [xs[0]])
+              else: libmCall(base, [one / xs[0]]))
+  doAssert false, "libmComposed: no composition math." & op
 
 proc fmtScaledRoundWide*[WW: static int](a: SymVal; p: int): Z3BitVec[WW] =
   ## RFC-0016 W-41h. `N = round_half_even(|x| * 10^p)` of a FINITE float `x`
@@ -843,7 +1267,27 @@ proc lowerMathCall(env: Env, e: IRExpr): SymVal =
                   bv64: (if a.kind == svFloat32: frexpExp(a.fp32)
                          else: frexpExp(a.fp64)))
   else:
-    raise (ref SymexUnsupportedOpError)(op: "math." & op,  # [raise-audited: boundary-abort -- caught by runSymexCaught -> sxUnknown + feUnsupportedOpAborted, never a silent UNSAT; unmodeled math.<op> pinned from nested frames by tsymex_phase15_F6 (D3-fix-c)]
+    if isLibmOp(op) or isLibmComposition(op):
+      # RFC-0016 PRC-41b part 2: a libm function (`libmRows`): the Annex F
+      # points exact, the rest a free value confirmed natively (`libmCall`);
+      # or a composition of them, lowered as std/math's body
+      # (`libmComposed`).
+      var ops = @[a]
+      for i in 1 ..< e.mathArgs.len:
+        let b = lowerHooks.lower(env, e.mathArgs[i], none(SymVal))
+        doAssert b.kind == a.kind, "math." & op & ": float-width mismatch"
+        ops.add b
+      doAssert not isLibmOp(op) or ops.len == libmArity(op),
+        "math." & op & ": operand count"
+      if a.kind == svFloat32:
+        var xs: seq[Z3Float32]
+        for o in ops: xs.add o.fp32
+        return f32(if isLibmOp(op): libmCall(op, xs) else: libmComposed(op, xs))
+      else:
+        var xs: seq[Z3Float64]
+        for o in ops: xs.add o.fp64
+        return f64(if isLibmOp(op): libmCall(op, xs) else: libmComposed(op, xs))
+    raise (ref SymexUnsupportedOpError)(op: "math." & op,  # [raise-audited: boundary-abort -- caught by runSymexCaught -> sxUnknown + feUnsupportedOpAborted, never a silent UNSAT; defensive since PRC-41b part 2: mkMathCall admits only modelled float rows and every one is lowered above, so an unmodelled math.<op> declines in the parser (tsymex_phase15_F6, D3-fix-c)]
       msg: "math." & op & " is not modeled by the symex engine")
 
 proc lowerFloatArm*(env: Env, e: IRExpr): SymVal =

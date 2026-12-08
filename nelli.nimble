@@ -2349,6 +2349,9 @@ task test, "Run the test suite":
             "tsymex_0016_prc41_libm",
             "tsymex_0016_prc41_libm_sym",
             "tsymex_0016_prc41_libm_tab",
+            "tsymex_0016_prc41_libm_exp",   # RFC-0016 PRC-41b part 2: exp and ln at their Annex F points, other SAT models confirmed natively. Walker 781 (placeholder)
+            "tsymex_0016_prc41_libm_unary",   # RFC-0016 PRC-41b part 2: the one-operand libm table (cbrt .. lgamma), an Annex F unsat and a native sat each. Walker 781 (placeholder)
+            "tsymex_0016_prc41_libm_binary",  # RFC-0016 PRC-41b part 2: arctan2, hypot, pow (Annex F cells, the NaN-propagation exceptions, the pow odd-integer signs) and the reciprocal compositions as std/math bodies. Walker 781 (placeholder)
             # RFC-0016 PRC-43: a build that overrides --lib: keeps the stdlib models.
             "tsymex_0016_prc43_libpath",
             # RFC-0016 PRC-45: the =dup sink positions PRC-44 left declining (except/finally, parameters, containers, cursor inference).

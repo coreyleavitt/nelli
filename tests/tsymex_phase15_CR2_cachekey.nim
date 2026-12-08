@@ -1941,8 +1941,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05e-b (746->747, renumbered from 775 at landing): a callee calling a user routine whose writes are bounded away from the location, handing the pointer or ref on to an element write, or writing a non-local the location provably is not, is specialised as PRC-05e's (`ptrAliasBinds`). Verdicts change; no key bytes change.
     check parseInt(symexWalkerVersion) >= 747
     ## RFC-0016 PRC-05e-c (747->748, renumbered from 778 at landing): a by-value formal bound to the caller's cell where it is passed by address, a by-value seq read through a proc formal bound to a known closure literal (a local `let` holding one lambda that captures the seq and writes only its elements), and one seq passed to a `var` and a by-value formal are decided; a call through a proc value the scan cannot resolve declines. Verdicts change.
-    check symexWalkerVersion == "748"
     check parseInt(symexWalkerVersion) >= 748
+    ## RFC-0016 PRC-41b (748->749, renumbered from 781 at landing): a query holding a float `mod` circuit and no sequence term runs on the bit-level tactic pipeline (`fmodPipeline`); and a query holding a registered family's term (`fmod`) is first asked abstracted, the term a fresh constant under the family's lemmas, a SAT confirmed with the free constants fixed (`familyAbstractionCheck`). Verdicts change; no key bytes change.
+    check symexWalkerVersion == "749"
+    check parseInt(symexWalkerVersion) >= 749
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

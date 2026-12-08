@@ -1357,7 +1357,8 @@ type
       zvCapVar*: string              ## RFC-0016 PRC-05m: with `zvCap` -1,
         ## the variable holding the computed `n` of `initTable(n)` and its
         ## kin (`toTable`'s `pairs.len`), whose `slotsNeeded` the lowering
-        ## takes as the slot count; "" when none (`clear`).
+        ## takes as the slot count; for `clear`, the receiver, whose count
+        ## (where known) the lowering keeps; "" when none.
         ## 0 is the default. The walker tags the presence array with it
         ## (`tagTableCapacity`), so two tables of one key history and
         ## different slot counts are never the same term.

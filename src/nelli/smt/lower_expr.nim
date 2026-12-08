@@ -2238,7 +2238,20 @@ proc tagTableCapacity(sv: SymVal; slots: int64): SymVal =
   result.tabPresentRaw = tagged
   if result.tabOrdKnown: result.tabOrdFor = tagged
 
+proc presenceWalk(cur, base: Z3AnyAst; added: bool): Z3Bool
+
 proc presenceRemoved*(cur, base: Z3AnyAst): Z3Bool =
+  presenceWalk(cur, base, added = false)
+
+proc presenceAdded*(cur, base: Z3AnyAst): Z3Bool =
+  ## RFC-0016 PRC-05m. Whether a key absent at `base` was put in on the way to
+  ## the presence array `cur` (and kept or taken out again): a store of
+  ## `true` adds a key only if the array under it lacks it. `true` when `cur`
+  ## is reached otherwise (a fresh array: `clear`, a callee's havoc), as for
+  ## `presenceRemoved`; literally `false` on a chain of `false` stores.
+  presenceWalk(cur, base, added = true)
+
+proc presenceWalk(cur, base: Z3AnyAst; added: bool): Z3Bool =
   ## RFC-0005 S8bx (item 4). Whether a key present at `base` was taken out on
   ## the way to the presence array `cur`, through `ite` merges. RFC-0005 S8cn:
   ## as a term: a store of `false` removes a key only if the array under it
@@ -2273,7 +2286,13 @@ proc presenceRemoved*(cur, base: Z3AnyAst): Z3Bool =
       let below = Z3_get_app_arg(ctx.raw, app, 0)
       let lit = guardLiteral(wrap[Z3Bool](ctx, Z3_get_app_arg(ctx.raw, app, 2)))
       let under = go(below)
-      if lit == glTrue: result = under
+      if lit == glTrue:
+        if added:
+          let fresh = not wrap[Z3Bool](ctx, checkedSelect(ctx, below,
+            Z3_get_app_arg(ctx.raw, app, 1)))
+          result = if guardLiteral(under) == glFalse: fresh else: under or fresh
+        else: result = under
+      elif lit == glFalse and added: result = under
       elif lit == glFalse:
         let held = wrap[Z3Bool](ctx, checkedSelect(ctx, below,
           Z3_get_app_arg(ctx.raw, app, 1)))
@@ -6774,14 +6793,14 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       SymVal(kind: svBool, bo: mkBool(true))
     elif e.trMoved:
       # RFC-0016 PRC-05m: a rehash is a change of the slot count where both
-      # are known (`tabCapacityKnown`; the count never shrinks, `del` keeps
-      # it). Where either is not, any key added may have rehashed, and one
-      # added with another removed (the length kept) too.
+      # are known (`tabCapacityKnown`; the count never shrinks: `del`, `pop`
+      # and `clear` keep the store). Where either is not, any key added since
+      # may have rehashed (`presenceAdded`), kept or taken out again.
       if tabCapacityKnown(cur) and tabCapacityKnown(base):
         SymVal(kind: svBool, bo: simplify(cur.tabCap != base.tabCap))
       else:
-        SymVal(kind: svBool, bo: (cur.tabSize > base.tabSize) or
-          presenceRemoved(cur.tabPresentRaw, base.tabPresentRaw))
+        SymVal(kind: svBool, bo: presenceAdded(cur.tabPresentRaw,
+                                               base.tabPresentRaw))
     else:
       SymVal(kind: svBool, bo: presenceRemoved(cur.tabPresentRaw,
                                                base.tabPresentRaw))
@@ -7311,6 +7330,10 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       elif e.zvCapVar.len > 0 and env.hasKey(e.zvCapVar) and
            env[e.zvCapVar].kind in {svInt, svBV8, svBV16, svBV32, svBV64}:
         z.withTabCap(slotsNeededTerm(toZ3Int(env[e.zvCapVar])))
+      elif e.zvCapVar.len > 0 and env.hasKey(e.zvCapVar) and
+           tabCapacityKnown(env[e.zvCapVar]):
+        # `clear`: Nim's `clearImpl` empties the slots and keeps the store.
+        z.withTabCap(env[e.zvCapVar].tabCap)
       else: z
     else:
       var scratch: seq[Z3Bool]

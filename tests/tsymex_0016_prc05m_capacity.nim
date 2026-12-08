@@ -185,6 +185,20 @@ proc loopReadKeep(x: int) =
   except AssertionDefect:
     discard
 
+proc loopClearKeep(x: int) =
+  # `clear` keeps the store (`clearImpl`): the variable reads the emptied
+  # slot, zero.
+  guardX()
+  var t = initTable[string, int](0)
+  t["a"] = x
+  try:
+    for k, v in t.mpairs:
+      t.clear()
+      if v == 0: symexTarget("z")
+      if v == x and x != 0: symexTarget("x")
+  except AssertionDefect:
+    discard
+
 template exact(fn: typed; lbl: static string; want: SymexStatusKind) =
   block:
     let r = pinFind(fn, tLabel(lbl))
@@ -245,3 +259,5 @@ suite "tsymex_0016_prc05m_capacity":
   test "the loop's own variable read after an add that keeps the slot: exact":
     exact(loopReadKeep, "x", sxSat)
     exact(loopReadKeep, "w", sxUnsat)
+    exact(loopClearKeep, "z", sxSat)
+    exact(loopClearKeep, "x", sxUnsat)

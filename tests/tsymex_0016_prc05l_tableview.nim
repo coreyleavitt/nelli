@@ -265,8 +265,13 @@ suite "tsymex_0016_prc05l_tableview":
     pin(pKey, "key_x", false, sxUnsat)
 
   test "another key added, the key removed: the `var` view's rules":
-    pin(pAdd, "add_w", false, sxUnsat)
-    pin(pAdd, "add_x", true, sxSat)
+    # RFC-0016 PRC-05m: a parameter's slot count is not known. A one-entry
+    # table built by `initTable(0)` has 4 slots, and adding "b" rehashes it
+    # (4 - 1 < 4), freeing the store `v` views: the read is undefined there,
+    # so both labels decline (the native inputs here, `toTable`, have 8
+    # slots and do not rehash). PRC-05m-b.
+    pin(pAdd, "add_w", false, sxUnknown)
+    pin(pAdd, "add_x", true, sxUnknown)
     pin(pDel, "del_z", true, sxSat)
     pin(pDel, "del_x", false, sxUnsat)
   test "a view passed on to another callee: declined":

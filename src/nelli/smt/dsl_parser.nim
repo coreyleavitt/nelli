@@ -35351,8 +35351,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
             siteMsg(n, "a key was added to the Table while a pointer to the " &
                     "loop variable is held, and it rehashed the Table, or " &
                     "may have (its slot count is not known): the rehash " &
-                    "moves the slot the pointer is on (a dangling pointer in " &
-                    "Nim) -- path degraded to sxUnknown"),
+                    "may move the slot the pointer is on (a dangling pointer " &
+                    "in Nim) -- path degraded to sxUnknown"),
             "a key added under an `mpairs` view with a pointer to it"))])
       elif lentView:
         rlPre.add mkIf(@[mkBranch(
@@ -38714,8 +38714,11 @@ proc parseStmtInner(n: NimNode,
                n[1].kind in {nnkSym, nnkHiddenAddr} and
                varSymOperand(n[1]) != nil:
             # RFC-0016 W-19h: `clear` keeps the receiver's slots, whose
-            # count is not known here (`zvCap`).
-            mkAssign(recvName, zeroValueForType(recvCls.ty).withZeroCap(-1))
+            # count is not known here (`zvCap`). RFC-0016 PRC-05m: the
+            # lowering carries the receiver's count where it is known
+            # (`zvCapVar` names the receiver).
+            mkAssign(recvName, zeroValueForType(recvCls.ty).withZeroCap(-1).
+                                 withZeroCapVar(recvName))
           # `t.del(k)` on a Table
           elif calleeName == "del" and recvCls.ty.kind == itTable and n.len == 3:
             let key = parseExpr(n[2], preamble, ctx)

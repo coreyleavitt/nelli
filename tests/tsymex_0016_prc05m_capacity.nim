@@ -1,0 +1,214 @@
+## RFC-0016 PRC-05m. A Table's capacity, for a slot a callee holds by address
+## while a key is added.
+##
+## Nim's `[]=` of a new key doubles the store when `mustRehash` holds
+## (`slots < counter + counter div 2 or slots - counter < 4`), and `enlarge`
+## moves every entry into the new store and frees the old one. A callee that
+## holds a slot by address (a `var` formal bound to `t[k]`, a by-value record
+## over three words, PRC-05l, or an `mpairs` loop variable, PRC-05c) and adds
+## a key that rehashes is left on freed memory: reading or writing it is
+## undefined natively, so the walk declines that path by name. Where the
+## capacity is known (`initTable(n)`, a default table, `toTable`, then inserts
+## the walk follows), the add that does not rehash keeps the slot exact; a
+## parameter's capacity is not known, so any add is treated as a possible
+## rehash there.
+##
+## The undefined shapes are never run natively (`pinDecline`); every definite
+## verdict is `pinFind`ed against the compiled run (c and cpp).
+import std/[unittest, strutils, tables]
+import nelli
+import nelli/symex
+import ./s8cu_helpers
+
+let declKey = cellKey(faGeneric, "prc05m_capacity")
+
+type
+  O4 = object
+    a, b, c, d: int
+
+template guardX(): untyped {.dirty.} =
+  if x == 5 or x > 100 or x < -100: return
+
+proc rdAdd(v: O4; t: var Table[string, O4]; k: string): int =
+  t[k] = O4(a: 5)
+  v.a
+
+proc rdAddV(v: var int; t: var Table[string, int]; k: string): int =
+  t[k] = 5
+  v
+
+proc wrAddV(v: var int; t: var Table[string, int]; k: string) =
+  t[k] = 5
+  v = 7
+
+# ---- a rehash under a held slot: undefined natively, declined ---------------
+proc rehashByAddr(x: int) =
+  # `initTable(0)` has 4 slots; the second key rehashes (4 - 1 < 4).
+  guardX()
+  var t = initTable[string, O4](0)
+  t["a"] = O4(a: x)
+  let r = rdAdd(t["a"], t, "b")
+  if r == x: symexTarget("x")
+  if r == 5: symexTarget("w")
+
+proc rehashToTable(x: int) =
+  # `toTable` of one pair has 8 slots; the sixth key rehashes (8 - 5 < 4).
+  guardX()
+  var t = {"a": O4(a: x)}.toTable
+  for k in ["b", "c", "d", "e"]: t[k] = O4()
+  let r = rdAdd(t["a"], t, "f")
+  if r == x: symexTarget("x")
+
+proc rehashMpairs(x: int) =
+  guardX()
+  var t = initTable[string, int](0)
+  t["a"] = x
+  try:
+    for k, v in t.mpairs:
+      let r = rdAddV(v, t, "b")
+      if r == x: symexTarget("x")
+  except AssertionDefect:
+    discard
+
+proc rehashWrite(x: int) =
+  guardX()
+  var t = initTable[string, int](0)
+  t["a"] = x
+  try:
+    for k, v in t.mpairs:
+      wrAddV(v, t, "b")
+      if t["a"] == 7: symexTarget("x")
+  except AssertionDefect:
+    discard
+
+proc paramAdd(t0: Table[string, O4]) =
+  # A parameter's capacity is not known: a one-entry table may have 4 slots.
+  if t0.len != 1 or "a" notin t0: return
+  var t = t0
+  let r = rdAdd(t["a"], t, "b")
+  if r == 5: symexTarget("w")
+
+# ---- no rehash on the path: exact ------------------------------------------
+proc keepDefault(x: int) =
+  guardX()
+  var t = initTable[string, O4]()
+  t["a"] = O4(a: x)
+  let r = rdAdd(t["a"], t, "b")
+  if r == x: symexTarget("x")
+  if r == 5: symexTarget("w")
+
+proc keepUninit(x: int) =
+  guardX()
+  var t: Table[string, O4]
+  t["a"] = O4(a: x)
+  let r = rdAdd(t["a"], t, "b")
+  if r == x: symexTarget("x")
+  if r == 5: symexTarget("w")
+
+proc keepToTable(x: int) =
+  # The fifth key at 8 slots does not rehash (8 - 4 = 4).
+  guardX()
+  var t = {"a": O4(a: x)}.toTable
+  for k in ["b", "c", "d"]: t[k] = O4()
+  let r = rdAdd(t["a"], t, "e")
+  if r == x: symexTarget("x")
+  if r == 5: symexTarget("w")
+
+proc keepSized(x: int) =
+  # `initTable(8)` has 16 slots (`slotsNeeded(8)`).
+  guardX()
+  var t = initTable[string, O4](8)
+  t["a"] = O4(a: x)
+  let r = rdAdd(t["a"], t, "b")
+  if r == x: symexTarget("x")
+  if r == 5: symexTarget("w")
+
+proc keepMpairs(x: int) =
+  guardX()
+  var t = initTable[string, int]()
+  t["a"] = x
+  try:
+    for k, v in t.mpairs:
+      let r = rdAddV(v, t, "b")
+      if r == x: symexTarget("x")
+      if r == 5: symexTarget("w")
+  except AssertionDefect:
+    discard
+
+proc keepSmallSame(x: int) =
+  # The key is already present: no insert, no rehash at 4 slots.
+  guardX()
+  var t = initTable[string, int](0)
+  t["a"] = x
+  for k, v in t.mpairs:
+    let r = rdAddV(v, t, "a")
+    if r == 5: symexTarget("w")
+    if r == x: symexTarget("x")
+
+proc keepWrite(x: int) =
+  # A write through the view after an add that cannot rehash (64 slots).
+  guardX()
+  var t = initTable[string, int]()
+  t["a"] = x
+  try:
+    for k, v in t.mpairs:
+      wrAddV(v, t, "b")
+      if t["a"] == 7: symexTarget("w")
+      if t["a"] == x: symexTarget("x")
+  except AssertionDefect:
+    discard
+
+template exact(fn: typed; lbl: static string; want: SymexStatusKind) =
+  block:
+    let r = pinFind(fn, tLabel(lbl))
+    var parts: seq[string]
+    for e in r.errors: parts.add $e.kind & ": " & e.msg
+    checkpoint astToStr(fn) & " " & lbl & " " & $r.status & " [" &
+               parts.join(", ") & "]"
+    check r.status == want
+
+suite "tsymex_0016_prc05m_capacity":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 810
+
+  test "a held slot read or written after a rehash: declined":
+    pinDecline(rehashByAddr, declKey, feUnsupportedOp, target = tLabel("x"),
+               needle = "rehash")
+    pinDecline(rehashByAddr, declKey, feUnsupportedOp, target = tLabel("w"),
+               needle = "rehash")
+
+  test "declined: rehashToTable":
+    pinDecline(rehashToTable, declKey, feUnsupportedOp, target = tLabel("x"),
+               needle = "rehash")
+
+  test "declined: rehashMpairs":
+    pinDecline(rehashMpairs, declKey, feUnsupportedOp, target = tLabel("x"),
+               needle = "rehash")
+
+  test "declined: rehashWrite":
+    pinDecline(rehashWrite, declKey, feUnsupportedOp, target = tLabel("x"),
+               needle = "rehash")
+
+  test "declined: paramAdd":
+    pinDecline(paramAdd, declKey, feUnsupportedOp, target = tLabel("w"),
+               needle = "rehash")
+
+  test "no rehash on the path: the slot is exact":
+    exact(keepDefault, "x", sxSat)
+    exact(keepDefault, "w", sxUnsat)
+    exact(keepUninit, "x", sxSat)
+    exact(keepUninit, "w", sxUnsat)
+    exact(keepToTable, "x", sxSat)
+    exact(keepToTable, "w", sxUnsat)
+    exact(keepSized, "x", sxSat)
+    exact(keepSized, "w", sxUnsat)
+    exact(keepMpairs, "x", sxSat)
+    exact(keepMpairs, "w", sxUnsat)
+
+  test "a write through an `mpairs` view in the callee: the loop's write-back declines (PRC-05m-b)":
+    # PRC-05m-b: the loop's own write-back after the call (`writeBack`,
+    # `dsl_parser.nim`) still declines any key added, whatever the count.
+    pinDecline(keepSmallSame, declKey, feUnsupportedOp, target = tLabel("w"),
+               needle = "the loop variable was written after a key was added")
+    pinDecline(keepWrite, declKey, feUnsupportedOp, target = tLabel("w"),
+               needle = "the loop variable was written after a key was added")

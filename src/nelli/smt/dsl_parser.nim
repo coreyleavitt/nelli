@@ -741,9 +741,11 @@ proc emitExpr*(e: IRExpr): NimNode =
   of iekZeroValue:        ## RFC-0005 S8u
     ## ADM-IR: the node needs its proof; the emitted code asks the same verb
     ## for the same kind, so the round trip re-proves what the parse proved.
-    newCall(bindSym"withZeroCap", newCall(bindSym"mkZeroValue",
+    newCall(bindSym"withZeroCapVar", newCall(bindSym"withZeroCap",
+            newCall(bindSym"mkZeroValue",
             newCall(bindSym"admitZeroValue", newLit(e.zvTy.kind)),
-            emitIRType(e.zvTy)), newLit(e.zvCap))   ## RFC-0016 W-19h
+            emitIRType(e.zvTy)), newLit(e.zvCap)),   ## RFC-0016 W-19h
+            newLit(e.zvCapVar))                     ## RFC-0016 PRC-05m
   of iekSeqNew:           ## RFC-0005 S8bi
     newCall(bindSym"mkSeqNew", emitExpr(e.snArg), emitIRType(e.snElemTy),
             newLit(e.snZeroed), newLit(e.snOfCap))
@@ -17339,6 +17341,7 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   if cls.ty.kind notin {itTable, itSet}: return nil
   # RFC-0016 W-19h: a Table's slot count, when it is not the default (`zvCap`).
   var slots = 0'i64
+  var sizeVar = ""   ## RFC-0016 PRC-05m: a computed size's variable
   if n.len == 2:
     var lit = n[1]
     while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
@@ -17351,6 +17354,12 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
     if not literalOk:
       let sizeIR = sizeOperandOnce(parseExpr(n[1], preamble, ctx), n[1],
                                    preamble, ctx)
+      # RFC-0016 PRC-05m: the size by name, for the slot count
+      # (`zvCapVar`); an atom (`pairs.len`) is bound here, once more.
+      if sizeIR.kind == iekVar: sizeVar = sizeIR.vname
+      elif n[1].typeKind != ntyNone:
+        sizeVar = freshSynth(ctx, "capSize")
+        preamble.add mkLet(sizeVar, classifyType(n[1]).ty, sizeIR)
       let name = calleeSym.strVal
       preamble.add mkIf(@[
         mkBranch(mkBinop(bLt, sizeIR, mkIntLit(0)),
@@ -17364,7 +17373,8 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
                    "and the host -- path degraded to sxUnknown",
                    name & ": initial size above " &
                    $maxModelledInitialSize))])
-  if cls.ty.kind == itTable: zeroValueForType(cls.ty).withZeroCap(slots)
+  if cls.ty.kind == itTable:
+    zeroValueForType(cls.ty).withZeroCap(slots).withZeroCapVar(sizeVar)
   else: zeroValueForType(cls.ty)
 
 proc varSymOperand(n: NimNode): NimNode  ## fwd decl (defined below)

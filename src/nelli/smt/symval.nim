@@ -336,6 +336,19 @@ type
         ## the very presence array the value holds (`tabOrderKnown`), so a
         ## copy that changes the presence without carrying the order
         ## drops it.
+      tabCapKnown*:   bool
+        ## RFC-0016 PRC-05m. The table's slot count (Nim's `t.data.len`) is
+        ## known: `tabCap`, 0 for a storage-less table, which Nim's first
+        ## insert sizes to 64 (`checkIfInitialized`). A new key doubles it
+        ## where `mustRehash` holds before the insert. FAILS CLOSED as the
+        ## order does: believed only while `tabCapFor` is the presence array
+        ## the value holds (`tabCapacityKnown`), so a site that changes the
+        ## presence without carrying the count (a parameter, a call's result
+        ## it does not describe, an insert path that does not update it)
+        ## leaves it unknown, and an unknown count treats every new key as a
+        ## possible rehash.
+      tabCap*:        Z3Int
+      tabCapFor*:     Z3AnyAst    ## the presence array the count describes
       tabOrdStamp*:   Z3AnyAst    ## key -> Int; meaningful iff known
       tabOrdNext*:    Z3Int
       tabOrdFor*:     Z3AnyAst    ## the presence array the order describes
@@ -852,6 +865,21 @@ proc tabOrderKnown*(sv: SymVal): bool =
   ## flag is set and the order was written for THIS presence array.
   sv.kind == svTable and sv.tabOrdKnown and
     cast[pointer](sv.tabOrdFor.raw) == cast[pointer](sv.tabPresentRaw.raw)
+
+proc tabCapacityKnown*(sv: SymVal): bool =
+  ## RFC-0016 PRC-05m. Whether an `svTable`'s slot count is known: the flag
+  ## is set and the count was written for THIS presence array.
+  sv.kind == svTable and sv.tabCapKnown and
+    cast[pointer](sv.tabCapFor.raw) == cast[pointer](sv.tabPresentRaw.raw)
+
+proc withTabCap*(sv: SymVal; cap: Z3Int): SymVal =
+  ## RFC-0016 PRC-05m. `sv` with the slot count `cap`, describing its own
+  ## presence array.
+  result = sv
+  if sv.kind != svTable: return
+  result.tabCapKnown = true
+  result.tabCap = cap
+  result.tabCapFor = sv.tabPresentRaw
 
 proc sameSymVal*(a, b: SymVal): bool =
   ## RFC-0005 S9. Representation IDENTITY of two SymVals: the same kind and,

@@ -3167,6 +3167,9 @@ proc joinSV*(sel: Z3Bool, t, e: SymVal): Option[SymVal] =
       joined.tabOrdNext = t.tabOrdNext
       joined.tabOrdGated = t.tabOrdGated or e.tabOrdGated   ## RFC-0016 HRV-85d
       joined.tabOrdFor = present
+    # RFC-0016 PRC-05m: the slot count, known on both sides, is the `ite`.
+    if tabCapacityKnown(t) and tabCapacityKnown(e):
+      joined = joined.withTabCap(ite(sel, t.tabCap, e.tabCap))
     some(joined)
   of svSet:
     # RFC-0005 S8ac. A set IS its membership array and its counter.
@@ -3615,10 +3618,6 @@ proc recvValue*(p: Path; name: string; w: var WalkCtx): (SymVal, Path) =
   lowerAsReceiver = true
   lowerInExpr(p, recv, w)
 
-const viewGrownPrefix* = "__viewGrown#"
-  ## RFC-0005 S8cn. On a callee's path, the condition that a key was added to
-  ## the Table of a `slot` entry: a write to the view past it may be lost to a
-  ## rehash, by a capacity that is not modelled.
 const viewGonePrefix* = "__viewGone#"
   ## RFC-0005 S8cn. Set on a callee's path where the key of a `slot` entry was
   ## removed and the slot is empty (`syncAddrCells`).

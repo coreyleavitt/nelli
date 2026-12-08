@@ -1341,12 +1341,22 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
                                       [inLoCond, inHiCond], w.settings)
                   else: (low(int64), high(int64))
       if arrayAccessTooWide(idxSV, stmt.ixLo, n, ixWin):
+        # RFC-0016 INT-06b: a flat definition, not an ite chain
+        # (`flatArraySelect`), for an element of scalars.
+        let fr = flatArraySelect(w.z3, arrSV.arrElems, idxSV, stmt.ixLo, ixWin)
+        if fr.ok:
+          var flatEnv = cp.env
+          flatEnv[stmt.ixRetName] = fr.val
+          survivors.add forkPath(cp, cp.pc & @[inLoCond, inHiCond, fr.def],
+                                 flatEnv)
+          continue
         let locPrefix = if stmt.ixLoc.len > 0: stmt.ixLoc & ": " else: ""
         let dw = w.degrade(feUnsupportedOpHavoc,
           locPrefix & "isIndex: an array of " & $n & " elements at a " &
           "symbolic index that may name more than termWalkMaxDepth (" &
           $termWalkMaxDepth & ") of them" & provenWindowText(ixWin) &
-          "; the element read is a fresh value (feUnsupportedOpHavoc)",
+          "; " & fr.why & "; the element read is a fresh value " &
+          "(feUnsupportedOpHavoc)",
           cap = ckTermWalkRead)
         survivors.add forkPathTainted(cp, cp.pc & @[inLoCond, inHiCond],
           declinedIndexEnv(cp.env, stmt, stmt.ixElemTy), dw)
@@ -1652,7 +1662,16 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
                         provenIndexWindow(w.z3, vp, idxSV, stmt.iaLo, n,
                                           [inLoCond, inHiCond], w.settings)
                       else: (low(int64), high(int64))
-          if aligned.isSome and arrayAccessTooWide(idxSV, stmt.iaLo, n, iaWin):
+          # RFC-0016 INT-06b: a wide write of scalar elements is the
+          # per-position ite (one level deeper per write, never as deep as the
+          # array is long); see `arrayStore`'s `fold`.
+          let wideWhy = if aligned.isSome and
+                           arrayAccessTooWide(idxSV, stmt.iaLo, n, iaWin):
+                          flatWriteWhy(recvSV.arrElems, aligned.get)
+                        else: ""
+          let wide = aligned.isSome and
+                     arrayAccessTooWide(idxSV, stmt.iaLo, n, iaWin)
+          if wide and wideWhy.len > 0:
             # RFC-0005 S8ct: see `arrayAccessTooWide`. The write is dropped, as
             # below: a stale env (`feUnsupportedStmtKind`), never an sxUnsat.
             let locPrefix = if stmt.iaLoc.len > 0: stmt.iaLoc & ": " else: ""
@@ -1660,7 +1679,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
               locPrefix & "isIndexAssign: an array of " & $n & " elements at " &
               "a symbolic index that may name more than termWalkMaxDepth (" &
               $termWalkMaxDepth & ") of them" & provenWindowText(iaWin) &
-              "; the write is dropped",
+              "; " & wideWhy & "; the write is dropped",
               cap = ckTermWalkWrite)
             survivors.add forkPathTainted(vp, vp.pc & @[inLoCond, inHiCond],
                                           vp.env, dw)
@@ -1681,7 +1700,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           let vpM = drainPendingLowerEffects(vp)
           var newEnv = vpM.env
           newEnv[stmt.iaRecvName] = SymVal(kind: svArray,
-            arrElems: arrayStore(recvSV.arrElems, idxSV, stmt.iaLo, aligned.get, iaWin),
+            arrElems: arrayStore(recvSV.arrElems, idxSV, stmt.iaLo, aligned.get,
+                                 iaWin, fold = not wide),
             arrElemTy: elemTy)
           survivors.add forkPath(vpM, vpM.pc & @[inLoCond, inHiCond], newEnv)
       continue

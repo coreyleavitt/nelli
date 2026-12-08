@@ -8,7 +8,10 @@
 ## witness replayed, or an `sxUnsat` run over the generated domain) and has a
 ## refuting twin that is exactly `sxUnsat` (or the IndexDefect native Nim
 ## raises). A window wider than 256 positions, or an index nothing confines,
-## stays declined, naming the window, and never `sxUnsat` (INT-06b).
+## is exact too: a read is a fresh value defined by one flat conjunct
+## (`flatArraySelect`), a write the per-position ite. An element that is not
+## scalars or tuples and arrays of them stays declined, naming why, and never
+## `sxUnsat` (INT-06b).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -151,26 +154,75 @@ proc wrMidNo(k: int) =
   pad[512 + (k and 7)] = 1
   if pad[520] == 1 or pad[511] == 1: symexTarget("t")
 
-# --- stay declined, by their own name (INT-06b) ----------------------------
-proc stCap1(k: int) =       # termWalkMaxDepth + 1 positions
+# --- wider than the limit: a flat read, a per-position write (INT-06b) -----
+proc rdCap1(k: int) =       # termWalkMaxDepth + 1 positions
   var pad: array[1024, int]
   pad[656] = 9
   if k >= 400 and k < 657:
     if pad[k] == 9: symexTarget("t")
-proc stGuard300(k: int) =   # a window wider than the limit
+proc rdCap1No(k: int) =
+  var pad: array[1024, int]
+  pad[657] = 9
+  pad[399] = 9
+  if k >= 400 and k < 657:
+    if pad[k] == 9: symexTarget("t")
+proc rd300(k: int) =
   var pad: array[1024, int]
   pad[290] = 9
   if k >= 0 and k < 300:
     if pad[k] == 9: symexTarget("t")
-proc stFree(k: int) =       # nothing confines it but the bounds
+proc rd300No(k: int) =
+  var pad: array[1024, int]
+  pad[300] = 9
+  if k >= 0 and k < 300:
+    if pad[k] == 9: symexTarget("t")
+proc rdFree(k: int) =       # nothing confines it but the bounds
   var pad: array[1024, int]
   pad[700] = 9
-  if pad[k] == 9: symexTarget("t")
-proc stWrite300(k: int) =
+  if k >= 0 and k < 1024 and pad[k] == 9: symexTarget("t")
+proc rdFreeNo(k: int) =
+  var pad: array[1024, int]
+  pad[700] = 9
+  if k >= 0 and k < 1024 and pad[k] == 10: symexTarget("t")
+proc rdFreeTuple(k: int) =  # an element of scalars, compared leaf by leaf
+  var pad: array[1024, tuple[a, b: int]]
+  pad[700] = (a: 1, b: 2)
+  if k >= 0 and k < 1024:
+    let e = pad[k]
+    if e.b == 2: symexTarget("t")
+proc rdFreeTupleNo(k: int) =
+  var pad: array[1024, tuple[a, b: int]]
+  pad[700] = (a: 1, b: 2)
+  if k >= 0 and k < 1024:
+    let e = pad[k]
+    if e.b == 3: symexTarget("t")
+proc wr300(k: int) =
   var pad: array[1024, int]
   if k >= 0 and k < 300:
     pad[k] = 1
-  if k == 3: symexTarget("t")
+  if pad[3] == 1 and k == 3: symexTarget("t")
+proc wr300No(k: int) =
+  var pad: array[1024, int]
+  if k >= 0 and k < 300:
+    pad[k] = 1
+  if pad[3] == 1 and k != 3: symexTarget("t")
+proc wrFree(k: int) =
+  var pad: array[1024, int]
+  if k >= 0 and k < 1024:
+    pad[k] = 1
+  if pad[700] == 1 and k == 700: symexTarget("t")
+proc wrFreeNo(k: int) =
+  var pad: array[1024, int]
+  if k >= 0 and k < 1024:
+    pad[k] = 1
+  if pad[700] == 1 and k != 700: symexTarget("t")
+
+# --- stays declined, by its own name: an element that is not scalars -------
+proc stStr(k: int) =
+  var pad: array[300, string]
+  pad[290] = "x"
+  if k >= 0 and k < 300:
+    if pad[k] == "x": symexTarget("t")
 
 template exact(call: untyped; want: SymexStatusKind) =
   let r = call
@@ -237,15 +289,29 @@ suite "INT-06b: a window anywhere in the array is exact":
     exact(pinFind(wrMid, tLabel("t")), sxSat)
     exact(pinFind(wrMidNo, tLabel("t")), sxUnsat)
 
-suite "INT-06b: what the path does not confine to the limit stays declined":
-  test "termWalkMaxDepth + 1 positions, named by its window":
-    stillDeclinedAs(pinFind(stCap1, tLabel("t")), "400 .. 656")
-  test "a window wider than the limit, named by its window":
-    stillDeclinedAs(pinFind(stGuard300, tLabel("t")), "0 .. 299")
+suite "INT-06b: wider than the limit, a flat read and a per-position write":
+  test "termWalkMaxDepth + 1 positions":
+    exact(pinFind(rdCap1, tLabel("t")), sxSat)
+    exact(pinFind(rdCap1No, tLabel("t")), sxUnsat)
+  test "a window of 300":
+    exact(pinFind(rd300, tLabel("t")), sxSat)
+    exact(pinFind(rd300No, tLabel("t")), sxUnsat)
   test "nothing but the bounds":
-    stillDeclined(pinFind(stFree, tLabel("t")))
-  test "a write at a wide window is dropped, never unsat":
-    stillDeclinedAs(pinFind(stWrite300, tLabel("t")), "0 .. 299")
+    exact(pinFind(rdFree, tLabel("t")), sxSat)
+    exact(pinFind(rdFreeNo, tLabel("t")), sxUnsat)
+  test "a tuple element, leaf by leaf":
+    exact(pinFind(rdFreeTuple, tLabel("t")), sxSat)
+    exact(pinFind(rdFreeTupleNo, tLabel("t")), sxUnsat)
+  test "a write through a window of 300":
+    exact(pinFind(wr300, tLabel("t")), sxSat)
+    exact(pinFind(wr300No, tLabel("t")), sxUnsat)
+  test "a write nothing but the bounds confines":
+    exact(pinFind(wrFree, tLabel("t")), sxSat)
+    exact(pinFind(wrFreeNo, tLabel("t")), sxUnsat)
+
+suite "INT-06b: an element that is not scalars stays declined, by name":
+  test "a string element":
+    stillDeclinedAs(pinFind(stStr, tLabel("t")), "a string")
 
 suite "INT-06: the walker's version floor":
   test "floor":

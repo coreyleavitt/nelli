@@ -7355,10 +7355,13 @@ proc provenIndexWindow*(ctx: Z3Context; path: Path; idx: SymVal; lo: int64;
   ## Each bound is found by bisection over the positions the index's type can
   ## hold, each step one bounded query asked of `loopArmInfeasible`: the least
   ## is the greatest `b` for which the path, `inBounds` and `idx < b` are
-  ## UNSAT, the greatest the least `b` for which they and `idx > b` are. At
-  ## most `2 * ceil(log2 n)` queries; the window sits wherever the path puts
-  ## it (INT-06 tried only the array's first and last 256 positions, so a
-  ## window in the middle stayed declined). Only an UNSAT within the rlimit
+  ## UNSAT, the greatest the least `b` for which they and `idx > b` are. One
+  ## query settles a least bound at the first position, one a window wider
+  ## than `termWalkMaxDepth` (its greatest is then left at the array's end:
+  ## the caller reads such a window flat); else at most `ceil(log2 n)`
+  ## queries for the least and `log2 termWalkMaxDepth` for the greatest. The
+  ## window sits wherever the path puts it (INT-06 tried only the array's
+  ## first and last 256 positions, so a window in the middle stayed declined). Only an UNSAT within the rlimit
   ## moves a bound in, so an undecided query leaves the window wider, never
   ## narrower: every position a native run can reach on this path is inside.
   ## The facts the bounds rest on are logged as any feasibility drop is
@@ -7378,14 +7381,29 @@ proc provenIndexWindow*(ctx: Z3Context; path: Path; idx: SymVal; lo: int64;
   # `idx < b`, for `lo < b <= lo + n - 1` (so the range is never empty or
   # the whole array), in the index's own signedness (`arrayIndexConds`)
   proc below(b: int64): Z3Bool = arrayIndexConds(idx, lo, int(b - lo)).inHi
+  # The least: the first position unless `idx < first + 1` is proven
+  # infeasible (one query for an index the path leaves free at the start),
+  # else bisection over the rest.
   var a = first
   var z = last
-  while a < z:
-    let mid = a + (z - a + 1) div 2
-    if loopArmInfeasible(ctx, path, base and below(mid), settings): a = mid
-    else: z = mid - 1
+  if loopArmInfeasible(ctx, path, base and below(first + 1), settings):
+    a = first + 1
+    while a < z:
+      let mid = a + (z - a + 1) div 2
+      if loopArmInfeasible(ctx, path, base and below(mid), settings): a = mid
+      else: z = mid - 1
   let mn = a
+  # Wider than a term walk takes unless `idx > mn + cap - 1` is proven
+  # infeasible: then the window is `mn .. last` as far as the caller needs
+  # (it reads it flat, `flatArraySelect`), with no bisection for the greatest.
+  let capHi = mn + int64(termWalkMaxDepth) - 1
   z = last
+  if capHi < last:
+    if not loopArmInfeasible(ctx, path, base and not below(capHi + 1),
+                             settings):
+      result = (mn, last)
+      return
+    z = capHi
   while a < z:
     let mid = a + (z - a) div 2
     if loopArmInfeasible(ctx, path, base and not below(mid + 1), settings):
@@ -7400,6 +7418,120 @@ proc provenWindowText*(win: tuple[mn, mx: int64]): string =
   if win.mn == low(int64) or win.mx == high(int64): return ""
   "; the path confines it to " & $win.mn & " .. " & $win.mx & " (" &
     $(win.mx - win.mn + 1) & " positions)"
+
+proc flatLeaves(sv: SymVal; acc: var seq[SymVal]): bool =
+  ## RFC-0016 INT-06b. The scalar leaves of a value built of scalars and of
+  ## tuples and arrays of them, in order; false for any other part (a seq, a
+  ## string, a ref, a variant), whose equality is more than its leaves'.
+  case sv.kind
+  of svBV8, svBV16, svBV32, svBV64, svInt, svBool, svFloat32, svFloat64:
+    acc.add sv
+    true
+  of svTuple:
+    for f in sv.fields:
+      if not flatLeaves(f, acc): return false
+    true
+  of svArray:
+    for f in sv.arrElems:
+      if not flatLeaves(f, acc): return false
+    true
+  else: false
+
+proc freshLike(ctx: Z3Context; sv: SymVal): SymVal =
+  ## RFC-0016 INT-06b. `sv` (a `flatLeaves` value) with every scalar leaf a
+  ## fresh constant of that leaf's own sort.
+  result = sv
+  case sv.kind
+  of svTuple:
+    for i in 0 ..< sv.fields.len: result.fields[i] = freshLike(ctx, sv.fields[i])
+  of svArray:
+    for i in 0 ..< sv.arrElems.len:
+      result.arrElems[i] = freshLike(ctx, sv.arrElems[i])
+  else:
+    result = svWithRaw(ctx, sv, wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(
+      ctx.raw, "__flatRead", ctx.checkErr Z3_get_sort(ctx.raw, rawAnyAstOf(sv)))))
+
+proc andAllFlat(ctx: Z3Context; xs: seq[Z3Bool]): Z3Bool =
+  ## RFC-0016 INT-06b. One n-ary `and` over `xs`: a term as deep as its
+  ## deepest operand, where a chain of binary `and`s is as deep as `xs` is long.
+  if xs.len == 0: return mkBool(true)
+  if xs.len == 1: return xs[0]
+  var rs = newSeq[RawZ3Ast](xs.len)
+  for i, x in xs: rs[i] = x.raw
+  wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_and(ctx.raw, cuint(rs.len),
+    cast[ptr UncheckedArray[RawZ3Ast]](rs[0].addr)))
+
+proc flatArraySelect*(ctx: Z3Context; elems: seq[SymVal]; idx: SymVal;
+                      lo: int64; win: tuple[mn, mx: int64]):
+                      tuple[ok: bool; val: SymVal; def: Z3Bool; why: string] =
+  ## RFC-0016 INT-06b. Element `idx` of an array whose access names more
+  ## positions than a term walk takes (`arrayAccessTooWide`): a fresh value
+  ## `r` of the element's shape, defined by ONE flat conjunct over the
+  ## positions the index may name, `idx == lo + k -> r == elems[k]` for each,
+  ## with `==` Z3's own (a float's NaN equals itself) leaf by leaf. Under the
+  ## access's in-bounds conditions, and the proven window `win` (whole when
+  ## nothing was proven, the index type's when it is narrower), exactly one
+  ## implication fires, so `r` is the element: exact, and the term's depth is
+  ## an element's plus two, never the array's length. `ok` is false, with
+  ## `why`, for an element that is not scalars, tuples and arrays of them
+  ## (its equality is more than its leaves'), or that mentions an unwritten
+  ## global (the read must record it, `globalReadPart`).
+  result.ok = false
+  let (tMn, tMx) = if idx.kind in {svBV8, svBV16, svBV32, svBV64}:
+                     bvIndexWindow(idx)
+                   else: (low(int64), high(int64))
+  let mn = max(tMn, win.mn)
+  let mx = min(tMx, win.mx)
+  var proto: SymVal
+  var protoLeaves: seq[SymVal]
+  var have = false
+  var arms: seq[Z3Bool]
+  for k in 0 ..< elems.len:
+    let v = lo + int64(k)
+    if v < mn or v > mx: continue
+    if unwrittenIn(elems[k]).len > 0:
+      result.why = "an element mentions a global the run has not written"
+      return
+    var el: seq[SymVal]
+    if not flatLeaves(elems[k], el):
+      result.why = "the element is a " & plainEnglishSymValKind(elems[k].kind) &
+                   ", not scalars or tuples or arrays of them"
+      return
+    if not have:
+      have = true
+      proto = freshLike(ctx, elems[k])
+      discard flatLeaves(proto, protoLeaves)
+    if el.len != protoLeaves.len:
+      result.why = "the elements differ in shape"
+      return
+    var eqs: seq[Z3Bool]
+    for i in 0 ..< el.len:
+      if el[i].kind != protoLeaves[i].kind:
+        result.why = "the elements differ in shape"
+        return
+      eqs.add wrap[Z3Bool](ctx, checkedEq(ctx, rawAnyAstOf(protoLeaves[i]),
+                                          rawAnyAstOf(el[i])))
+    arms.add((not symEq(idx, coerceIntLit(idx, v))) or andAllFlat(ctx, eqs))
+  if not have:
+    result.why = "the index names no position"
+    return
+  (true, proto, andAllFlat(ctx, arms), "")
+
+proc flatWriteWhy*(elems: seq[SymVal]; val: SymVal): string =
+  ## RFC-0016 INT-06b. "" when a write wider than a term walk takes may be the
+  ## per-position `ite` (`arrayStore`): every element and the value are
+  ## scalars or tuples and arrays of them, so the merge is exact leaf by leaf
+  ## (a seq's merge is `iteSV`'s havoc). Else why not, for the decline.
+  var scratch: seq[SymVal]
+  if not flatLeaves(val, scratch):
+    return "the element is a " & plainEnglishSymValKind(val.kind) &
+           ", not scalars or tuples or arrays of them"
+  for e in elems:
+    scratch.setLen 0
+    if not flatLeaves(e, scratch):
+      return "the element is a " & plainEnglishSymValKind(e.kind) &
+             ", not scalars or tuples or arrays of them"
+  ""
 
 proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
                           extra: openArray[Z3Bool];

@@ -114,16 +114,18 @@ proc k7aLoopFork(n: int, x: int) =
     symexTarget("k7a_loop_fork")
 
 proc k7aWideRead(i: int) =
-  var a: array[300, int]
+  # RFC-0016 INT-06b: an element of scalars is exact at any width; a string
+  # element still takes the cut (INT-06c).
+  var a: array[300, string]
   if i >= 0 and i < 300:
-    if a[i] == 5:
+    if a[i] == "x":
       symexTarget("k7a_wide_read")
 
 proc k7aWideWrite(i: int) =
-  var a: array[300, int]
+  var a: array[300, string]
   if i >= 0 and i < 300:
-    a[i] = 7
-    if a[0] == 7:
+    a[i] = "y"
+    if a[0] == "y":
       symexTarget("k7a_wide_write")
 
 proc k7aWork(n, x: int) =

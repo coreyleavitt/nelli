@@ -1935,7 +1935,7 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 744
     ## RFC-0016 PRC-05i (744->745, renumbered from 776 at landing): a call receiving an `mpairs` view's Table while a pointer to the view is held keeps the pointer's cell and the slot equal in the callee (`viewPtrPrefix`); a key added there declines. Key bytes change only for a call so marked (`viewName`).
     check parseInt(symexWalkerVersion) >= 745
-    ## RFC-0016 INT-06b (745->784, placeholder): an array access whose index the path confines to a window of at most `termWalkMaxDepth` positions is exact wherever the window sits (`provenIndexWindow` bisects for its bounds); a wider window declines by name. Verdicts change; no key bytes change.
+    ## RFC-0016 INT-06b (745->784, placeholder): an array access whose index the path confines to a window of at most `termWalkMaxDepth` positions is exact wherever the window sits (`provenIndexWindow` bisects for its bounds); a wider or unconfined one is exact for an element of scalars (a flat read, `flatArraySelect`; a per-position write), else declines by name. Verdicts change; no key bytes change.
     check symexWalkerVersion == "784"
     check parseInt(symexWalkerVersion) >= 784
 

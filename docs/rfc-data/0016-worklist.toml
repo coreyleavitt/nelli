@@ -2107,13 +2107,26 @@ id = "INT-06b"
 table = "5.8a"
 title = "The array-width decline still fires for an index confined to a window that touches neither end of the array (`a[512 + (n and 7)]`), to more than 256 positions (`0 ..< 300` of 1024), or by a fact the bounded check cannot decide"
 class = "precision"
-state = "open"
-note = "INT-06b (2026-11-30). `provenIndexWindow` tried only the first and the last 256 positions. 2026-12-08 (walker 784, placeholder): it now bisects for the least and greatest positions the path proves (each step one bounded `loopArmInfeasible` query, at most `2 * ceil(log2 n)`), so a window of at most 256 positions is exact wherever it sits: a mid window, a window two guards make, one the array end closes, exactly 256, and a write through a mid window are exact and replayed natively (suite `INT-06b: a window anywhere`). Remaining: a window wider than 256 (`0 ..< 300`, 257 positions) and an unconfined index still decline, now naming the proven window (`the path confines it to 0 .. 299 (300 positions)`), never `sxUnsat`. An exact model is designable for a scalar element read (a fresh value tied by one flat conjunct of `idx == k -> r == a[k]` per position, depth bounded, breadth n) and for a write (the per-position ite is depth +1 per write, not n deep), but lifting the S8ct cap is a cost question over the wide-array suites (`s8ct_deepterm`, `k7a_survivors`, `k7_twosearch`, the 8192-wide volatile arrays) that needs the eos gate before it is chosen"
+state = "closed"
+note = "INT-06b (2026-12-08, walker 784, placeholder). An array access wider than `termWalkMaxDepth` is exact for an element of scalars (or tuples and arrays of them), wherever and however wide the index's window. (1) `provenIndexWindow` bisects for the least and greatest positions the path proves (each step one bounded `loopArmInfeasible` query, at most `2 * ceil(log2 n)`; only an UNSAT moves a bound in), so a window of at most 256 positions is walked as the ite chain over that window alone, wherever it sits. (2) A wider or unproven window: a read is a fresh value `r` of the element's shape defined by ONE flat conjunct `idx == lo + k -> r == a[k]` over the window's positions, Z3 `=` leaf by leaf (`flatArraySelect`; term depth an element's plus two, not the array's length); a write is the per-position ite without the per-position simplify (`arrayStore` `fold = false`), one level deeper per write. An element that is not scalars (a string, seq, ref, variant), or that mentions an unwritten global, still declines and names why (INT-06c)"
 home = "Wave 5 precision"
 source = "INT-06"
 cells = []
+pins = ["tsymex_0016_int06_confined", "tsymex_rfc0005_s8ct_deepterm"]
+evidence = "red on 745/784-pre: the INT-06b suites of `tests/tsymex_0016_int06_confined.nim` (mid window, two guards, array end, exactly 256, 257, 0 ..< 300, free index, tuple element, writes) and `S8ct: an array access wider than a term walk` in `tsymex_rfc0005_s8ct_deepterm` (4096-wide read and write). Green c and cpp, every verdict replayed natively. Mutations: the window's greatest position one short turned 7 tests red; the flat read's last arm dropped turned the 4 flat-read tests red"
+
+[[row]]
+id = "INT-06c"
+table = "5.8a"
+title = "An array access wider than `termWalkMaxDepth` whose element is not scalars (a string, seq, ref or variant) or mentions an unwritten global still declines"
+class = "precision"
+state = "open"
+note = "INT-06c (2026-12-08). INT-06b made a wide access exact for elements of scalars and tuples and arrays of them (`flatArraySelect`, `flatWriteWhy`). Any other element declines by name (`feUnsupportedOpHavoc` read, `feUnsupportedStmtKind` write, the message names the element kind), never `sxUnsat`. A string element's equality is the sequence theory's `=`, so the flat definition may extend to it; a seq, ref or variant element needs its own equality (length plus data, heap identity, discriminator plus active fields), and an unwritten global's mention must be recorded as `globalReadPart` does on the narrow path"
+home = "Wave 5 precision"
+source = "INT-06b"
+cells = []
 pins = ["tsymex_0016_int06_confined"]
-evidence = "pinned: `INT-06b: what the path does not confine to the limit stays declined` suite of `tests/tsymex_0016_int06_confined.nim` (257 positions, 0 ..< 300, free index, a wide write); the windows now exact are pinned in `INT-06b: a window anywhere in the array is exact`"
+evidence = "pinned: `INT-06b: an element that is not scalars stays declined, by name` suite of `tests/tsymex_0016_int06_confined.nim` (`array[300, string]` at a free index)"
 
 [[row]]
 id = "INT-07"

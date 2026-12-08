@@ -1805,7 +1805,7 @@ type
                          ## target), 2 the caller's own `var` formal passed
                          ## on (whatever its own actual is). Empty when the
                          ## call has no `var` actual.
-      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField: string]]
+      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]]
                          ## RFC-0005 S8bx (item 3). In the body of a `for`
                          ## over a Table's `mpairs` / `mvalues`, a call that
                          ## receives both the loop variable (`viewArg`, a
@@ -1818,6 +1818,11 @@ type
                          ## every other call. RFC-0005 S8cn: `tabField`, the
                          ## dotted field path from a `tabArg` that holds the
                          ## Table to the Table ("" for the Table itself).
+                         ## RFC-0016 PRC-05i: `viewArg` -1, the call
+                         ## receives the Table while the body holds a pointer
+                         ## to the loop variable `viewName` (its address
+                         ## cell is the slot's cell in the callee); ""
+                         ## for every other entry.
     of isIndex:
       ixRetName*: string
       ixArr*:     IRExpr
@@ -5136,7 +5141,7 @@ proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             guardRoots: seq[string] = @[];
             varLocs: seq[VarLoc] = @[];
             varPtrSafe: seq[int] = @[];
-            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField: string]] =
+            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]] =
               @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,

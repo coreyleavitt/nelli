@@ -16687,7 +16687,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                        parseExpr(v.ix, preamble, ctx))
     viewKeys.add ixName
     call.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg, keyName: ixName,
-                           tabField: v.tabField)
+                           tabField: v.tabField, viewName: "")
   let plain = if writeBacks.len == 0: call
               else: mkTry(call, @[], mkBlock(writeBacks))
   if ap.keep == 0: return plain
@@ -16713,7 +16713,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
     for k, v in seqViews:
       if v.viewArg == ap.gone - 1: continue
       call1.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg,
-                              keyName: viewKeys[k], tabField: v.tabField)
+                              keyName: viewKeys[k], tabField: v.tabField,
+                              viewName: "")
     var wbs1: seq[IRStmt]
     for k, w in writeBacks:
       if k < goneWb.lo or k >= goneWb.hi: wbs1.add w
@@ -34160,12 +34161,23 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
     if (viewIx >= 0 or viewAddr) and tabRoot.len > 0 and
        tabRoot notin s.cGuardRoots:
       s.cGuardRoots.add tabRoot
+    # RFC-0016 PRC-05i: a call receiving the Table while the body holds a
+    # pointer to the loop variable: the pointer's cell is the slot's cell
+    # (while no key is added: `syncAddrCells` declines the growth), kept
+    # equal in the callee (`bindViewAliases`). One also receiving the loop
+    # variable or a part of it has two routes to the slot besides the
+    # pointer, and still declines.
+    if viewAddr and tabIx >= 0 and not partial and viewIx < 0:
+      s.cViewAliases.add (viewArg: -1, tabArg: tabIx, keyName: keyName,
+                          tabField: tabField, viewName: vName)
+      return s
     if viewAddr and tabIx >= 0:
       return mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, "a call in the body of this `for` receives the Table, and " &
-                "the body takes a pointer to the loop variable: the pointer " &
-                "and the Table are one location in Nim, which is not modelled " &
-                "-- path degraded to sxUnknown"),
+        siteMsg(n, "a call in the body of this `for` receives the Table and " &
+                "the loop variable (or a part of it, or the Table twice), and " &
+                "the body takes a pointer to the loop variable: three routes " &
+                "to one location in Nim, which is not modelled -- path " &
+                "degraded to sxUnknown"),
         "a call receives the Table of an `mpairs` view with a pointer to it"),
         s])
     if viewIx < 0 or tabIx < 0 and not partial: return s
@@ -34177,7 +34189,7 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
                 "-- path degraded to sxUnknown"),
         "a call receives a part of an `mpairs` view, or its Table twice"), s])
     s.cViewAliases.add (viewArg: viewIx, tabArg: tabIx, keyName: keyName,
-                        tabField: tabField)
+                        tabField: tabField, viewName: "")
     s
   of isLet, isAssign:
     # RFC-0005 batch 9: a call through a proc value has no `cViewAliases`, so
@@ -34722,8 +34734,9 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
           ctx.declineAtSite(feUnsupportedOp,
             siteMsg(n, "a key was added to the Table while a pointer to the " &
                     "loop variable is held: Nim may have rehashed it, by its " &
-                    "capacity, which is not modelled -- path degraded to " &
-                    "sxUnknown"),
+                    "capacity, which is not modelled, and the rehash may move " &
+                    "the slot the pointer is on (a dangling pointer in Nim) " &
+                    "-- path degraded to sxUnknown"),
             "a key added under an `mpairs` view with a pointer to it"))])
       elif lentView:
         rlPre.add mkIf(@[mkBranch(

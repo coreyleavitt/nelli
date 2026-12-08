@@ -322,7 +322,11 @@ suite "PRC-05: S8cn's declines":
     check pinFind(twoComputed, tLabel("hit")).status == sxSat
 
   test "PRC-05i: a pointer to the view and a call receiving the Table":
-    pinDecline(ptrAndTable, declKey, feUnsupportedOp, needle = "a call recei")
+    # Moved at walker 776 (PRC-05i): the pointer's cell is the slot's cell in
+    # the callee, so `h.w[] += 1; t[k]` reads x + 1 natively (c and cpp, orc
+    # and arc): sat (`tsymex_0016_prc05i_ptrview` has the rest).
+    check parseInt(symexWalkerVersion) >= 776
+    check pinFind(ptrAndTable, tLabel("hit")).status == sxSat
 
   test "PRC-05j: a mutated local copy":
     # Moved at walker 743 (PRC-05j): `var c = t` is a copy on every setting,

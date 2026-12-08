@@ -712,12 +712,12 @@ aliases = ["HRV-72"]
 id = "PRC-05i"
 table = "5.2b"
 title = "A pointer to the view (`Hold(w: addr v)`) with a call receiving the Table, and a key added under it"
-state = "open"
-note = "`feUnsupportedOp` \"a call recei...\" at head, pinned `ptrAndTable`; the key-added form (`feUnsupportedOp` \"a key added under an `mpairs` view ...\") is pinned `ptrGrow1`. A false `sxUnsat` and `sxSat` were the S8cn finding that made both decline. Recommended design: the pointer's cell is the slot's cell, as `addr v` of a view is for a body that never grows the table; growth stays declined because the rehash is not modelled."
+state = "closed"
+note = "closed at walker 776 (placeholder; base 9c52f04e). A call receiving the Table in an `mpairs` body that takes the loop variable's address carries a `cViewAliases` entry with `viewArg` -1 and the view's name (new field `viewName`) instead of declining; in the callee one synthetic name (`viewPtrPrefix`) gets two `AddrCellEntry`s, the pointer's cell and the `var` Table formal's value at the key (`bindViewAliases`), and `syncAddrCells` keeps them equal statement by statement, telling a write through the cell from a write to the Table against their own snapshots. A call in that callee passing the Table formal on whole carries the pair. Measured natively (c and cpp, orc and arc, x in -3..3, identical): `h.w[] += 1; t[k]` reads x + 1 and leaves the view and `t[\"a\"]` at x + 1; `t[k] = t[k] + 5; h.w[]` reads x + 5; `t[\"b\"] = 100` leaves `h.w[]` at x. Exact with refuting twins (`tsymex_0016_prc05i_ptrview`); `ptrAndTable` repinned sat (`tsymex_0016_prc05_s8cn`), `sHoldPtr` decided sat/unsat (`tsymex_rfc0005_s8cn_views`). By-design declines: a key added while the pointer is held (in the body, `ptrGrow1`, its message now says the rehash may move the slot the pointer is on; or in the callee, declined where it is added, `ptrThenGrow`): a pointer into a Table slot past an insertion that may rehash is dangling natively, and the walk does not prove that nothing reads through the pointer afterwards (it may be stored anywhere), so even a growth with no later read stays declined; a key removed in the callee with the pointer held; a by-value Table formal (Nim may pass it by address); a call that also receives the loop variable or a part of it; a route to the Table other than the whole formal. Key bytes change only for a call so marked."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
 evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05i_ptrview"]
 
 [[row]]
 id = "PRC-05j"

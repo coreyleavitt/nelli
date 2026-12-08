@@ -1930,8 +1930,10 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 741
     check parseInt(symexWalkerVersion) >= 742
     ## RFC-0016 PRC-05j (742->743, renumbered from 774 at landing): a `var` local bound from a container formal is a copy, so a callee holding the Table in one under a live `mpairs` view decides; a `let` over a formal stays declined. New `IRStmt.isLet.lIsVarCopy` field: key bytes change for every `var` local (`St<Lv:`).
-    check symexWalkerVersion == "743"
     check parseInt(symexWalkerVersion) >= 743
+    ## RFC-0016 PRC-05i (743->776, placeholder): a call receiving an `mpairs` view's Table while a pointer to the view is held keeps the pointer's cell and the slot equal in the callee (`viewPtrPrefix`); a key added there declines. Key bytes change only for a call so marked (`viewName`).
+    check symexWalkerVersion == "776"
+    check parseInt(symexWalkerVersion) >= 776
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -533,10 +533,12 @@ when s8cnViewsPart == 4:
       decided(sBodyPtr, "bq_live", sxSat)
       decided(sBodyPtr, "bq_dead", sxUnsat)
     test "carried into a callee that reaches the Table":
+      # Exact since RFC-0016 PRC-05i: the pointer's cell is the slot's cell
+      # in the callee (native c and cpp, orc and arc: `r` is x + 1).
       check "hp_live" in hits(sHoldPtr({"a": 5}.toTable))
       check "hp_dead" notin hits(sHoldPtr({"a": 5}.toTable))
-      declined(sHoldPtr, "hp_live", "pointer")
-      declined(sHoldPtr, "hp_dead", "pointer")
+      decided(sHoldPtr, "hp_live", sxSat)
+      decided(sHoldPtr, "hp_dead", sxUnsat)
 
 
 when s8cnViewsPart == 5:

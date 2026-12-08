@@ -8,7 +8,7 @@
 ##   (b) every `CapKind` member has exactly one producing site, a
 ##       `cap = <member>` argument, so K1 can derive cap coverage;
 ##   (c) the cut runs those caps produce are never `trusted()`.
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, tables]
 import nelli/symex
 import nelli/smt/types
 import ./s8cu_helpers
@@ -113,27 +113,22 @@ proc k7aLoopFork(n: int, x: int) =
   if acc == 1 and acc == 2:
     symexTarget("k7a_loop_fork")
 
-type
-  K7aVK = enum k7aA, k7aB
-  K7aV = object
-    case kind: K7aVK
-    of k7aA: a: int
-    of k7aB: b: string
-
 proc k7aWideRead(i: int) =
-  # RFC-0016 INT-06b, INT-06c: scalar, string, seq and ref elements are exact
-  # at any width; a variant element, whose narrow merge itself declines,
-  # still takes the cut.
-  var a: array[300, K7aV]
+  # RFC-0016 INT-06b, INT-06c, INT-06d: scalar, string, seq, ref and variant
+  # elements are exact at any width; a table element, whose narrow merge
+  # itself declines, still takes the cut.
+  var a: array[300, Table[int, int]]
   if i >= 0 and i < 300:
-    if a[i].kind == k7aB:
+    if a[i].len == 1:
       symexTarget("k7a_wide_read")
 
 proc k7aWideWrite(i: int) =
-  var a: array[300, K7aV]
+  var a: array[300, Table[int, int]]
+  var t: Table[int, int]
+  t[1] = 2
   if i >= 0 and i < 300:
-    a[i] = K7aV(kind: k7aB, b: "y")
-    if a[0].kind == k7aB:
+    a[i] = t
+    if a[0].len == 1:
       symexTarget("k7a_wide_write")
 
 proc k7aWork(n, x: int) =

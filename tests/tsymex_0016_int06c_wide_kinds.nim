@@ -4,14 +4,15 @@
 ## of the element's shape tied by one flat conjunct, `idx == k -> r == a[k]`,
 ## over every component the narrow merge (`iteSV`) carries: a string's
 ## sequence and ownership, a seq's length, data arrays and per element
-## ownership, a ref's address. A write is the per-position ite. A variant
-## element, whose narrow merge is itself a decline, stays declined by name; a
+## ownership, a ref's address. A write is the per-position ite. A table
+## element, whose narrow merge is itself a decline, stays declined by name
+## (a variant element was, until INT-06d); a
 ## read whose element mentions a global the run has not written is recorded
 ## as the narrow read records it (`globalReadPart`), not declined.
 ##
 ## Every exact verdict goes through `pinFind` (native replay on c and cpp) and
 ## has a refuting twin that is exactly `sxUnsat`.
-import std/[unittest, strutils]
+import std/[unittest, strutils, tables]
 import nelli/smt/canonicalize
 import nelli/symex
 import nelli/smt/errorkind
@@ -119,19 +120,13 @@ proc glRdUnwritten(k: int) =  # reads what the run never wrote
   if k >= 0 and k < 300:
     if gPad[k] == 0: symexTarget("t")
 
-# --- stays declined: a variant element (its narrow merge declines too) -----
-type
-  VK = enum vkA, vkB
-  V = object
-    case kind: VK
-    of vkA: a: int
-    of vkB: b: string
-
-proc varRd(k: int) =
-  var pad: array[300, V]
-  pad[290] = V(kind: vkB, b: "x")
+# --- stays declined: a table element (its narrow merge declines too) -------
+# INT-06d made a variant element exact (`tsymex_0016_int06d_variant_elems`).
+proc tabRd(k: int) =
+  var pad: array[300, Table[int, int]]
+  pad[290][1] = 2
   if k >= 0 and k < 300:
-    if pad[k].kind == vkB: symexTarget("t")
+    if pad[k].len == 1: symexTarget("t")
 
 template exact(call: untyped; want: SymexStatusKind) =
   let r = call
@@ -178,14 +173,14 @@ suite "INT-06c: a wide read of a global the run has not written":
       if "gPad" in e.msg: recorded = true
     check recorded
 
-suite "INT-06c: a variant element stays declined, by name":
-  test "a variant element":
-    let r = pinFind(varRd, tLabel("t"))
+suite "INT-06c: a table element stays declined, by name":
+  test "a table element":
+    let r = pinFind(tabRd, tLabel("t"))
     for e in r.errors: checkpoint $e.kind & ": " & e.msg
     check r.status != sxUnsat
     var named = false
     for e in r.errors:
-      if "termWalkMaxDepth" in e.msg and "variant" in e.msg: named = true
+      if "termWalkMaxDepth" in e.msg and "table" in e.msg: named = true
     check named
 
 suite "INT-06c: the walker's version floor":

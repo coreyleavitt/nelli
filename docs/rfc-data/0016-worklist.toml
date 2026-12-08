@@ -2175,6 +2175,32 @@ pins = ["tsymex_0016_int06c_wide_kinds", "tsymex_0016_int06_confined", "tsymex_0
 evidence = "red on 352652d4: `tests/tsymex_0016_int06c_wide_kinds.nim` 9 tests (string, seq length, seq data and ref reads; string, seq and ref writes; a global written then read; a global never written), each sat replayed natively with an `sxUnsat` twin. Green c and cpp. Mutation: a seq's length dropped from `flatTerms` turned `a seq element's length` and `a seq element's data` red. Repinned: `int06_confined`'s and `k7a_survivors`' declined pins moved from `array[300, string]` to a variant element"
 
 [[row]]
+id = "INT-06d"
+table = "5.8a"
+title = "An array of object variants read or written at a symbolic index declines at any width: `iteSV` does not merge a variant"
+class = "precision"
+state = "open"
+note = "PARTIAL (2026-12-08, walker 793, placeholder; work committed on `wip/w5-i06d`, not closed). Done: `iteSV` merges two variants (`svVariant`, and `svMultiVariant` axis by axis) of one shape (`iteShapeWhy`: same type, arms, field names, field kinds at every level) as the `ite` of the discriminator, every plain field, every arm's every field (live or not), the byte image (`vImage`/`mvImage` cell by cell; one side without an image gives none, which readers decline on) and the cpp active member (`vActive`/axis `active`; a nil member is its discriminator, as the field access reads it); a pair whose shapes differ (an inactive arm's stand-in of another kind) still declines, by name. The flat read covers the same terms (`flatVariantCols`, `flatFresh`, `flatTerms`), and a column of integers of mixed kinds (an Int and a bit-vector) reads as an Int (`flatMixedInts`), as `iteSV`'s `reconcileInt` merges it. Exact and natively replayed on c and cpp, narrow (`array[4, V]`) and wide (`array[300, V]`): discriminator, arm and plain field reads, a wrong-arm `FieldDefect`, a write, a multi-axis variant; under `--fieldChecks:off` the c byte image narrow, the cpp inactive-member UB narrow and wide, the active-member read narrow and wide. Not done: the mutation run, the cross-suite and audit runs, the handoff entry, and the c wide byte-image read's recorded note (INT-06e). Repinned (not yet run): `int06c_wide_kinds`', `int06_confined`'s and `k7a_survivors`' variant pins to a `Table[int, int]` element"
+home = "Wave 5 precision"
+source = "INT-06c (2026-12-08)"
+cells = []
+pins = ["tsymex_0016_int06d_variant_elems", "tsymex_0016_int06d_variant_fieldoff"]
+evidence = "red on 92b04fcd: `tests/tsymex_0016_int06d_variant_elems.nim` all 10 tests (narrow: `iteSV: not supported for variant value`; wide: the `termWalkMaxDepth` variant decline). Green c and cpp. `tests/tsymex_0016_int06d_variant_fieldoff.nim` green c and cpp (its c wide byte-image read pinned with its `feGlobalHavoc` note, INT-06e)"
+
+[[row]]
+id = "INT-06e"
+table = "5.8a"
+title = "A wide read of a variant element's byte image (c, `--fieldChecks:off`) records `feGlobalHavoc` where the narrow read is clean: the flat image's mask cells are fresh"
+class = "precision"
+state = "open"
+note = "OPEN. `flatFresh` gives the flat read fresh image cells; `imgReadDef` decides a byte determinate only when the mask term folds to a numeral zero (`Z3_simplify`), so a read through a fresh mask cell is recorded as one of unwritten bytes (`variantBytesPart`, `feGlobalHavoc`: a hit is replayed, an UNSAT stands). The verdict is native's (pinned in `int06d_variant_fieldoff`). Tried and not enough: reusing a cell every element agrees on, and a fresh cell under the OR of the elements' numeral masks (Z3's simplify does not fold the masked byte extraction). Candidate: define the read's mask determinacy by the solver (`mask == 0` under the definition) instead of the syntactic fold, or build the cell bytewise from constant zero bytes"
+home = "Wave 5 precision"
+source = "INT-06d (2026-12-08)"
+cells = []
+pins = ["tsymex_0016_int06d_variant_fieldoff"]
+evidence = ""
+
+[[row]]
 id = "INT-07"
 table = "5.8a"
 title = "On Z3 4.13.4, a nim-z3 context made after one holding 80,000 `or` terms was destroyed builds terms about 800 times slower (20,000 `or`s: 0.14 s, then 119 s); a `symexFind` in between restores it. Not chased"

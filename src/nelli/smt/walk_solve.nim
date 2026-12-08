@@ -5635,23 +5635,19 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
   if sites.len == 0: return
   # The abstraction: each site's term a fresh constant (`Z3_substitute`
   # replaces a site nested in another's operands too).
-  var froms, tos: seq[RawZ3Ast]
   var held: seq[Z3AnyAst]
+  var absSubs: seq[(Z3AnyAst, Z3AnyAst)]   # owned pairs: site term, its constant
   for i in sites:
     let term = abstractionSites[i].term
     held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
       "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
-    froms.add term.raw
-    tos.add held[^1].raw
-  proc subst(t: RawZ3Ast): Z3AnyAst =
-    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_substitute(ctx.raw, t,
-      cuint(froms.len), cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
-      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+    absSubs.add (term, held[^1])
+  template subst(t: untyped): untyped = substitute(t, absSubs)
   var abstracted: seq[Z3Bool]
-  for r in roots: abstracted.add wrap[Z3Bool](ctx, subst(r.raw).raw)
+  for r in roots: abstracted.add subst(r)
   for k, i in sites:
     var args: seq[Z3AnyAst]
-    for a in abstractionSites[i].args: args.add subst(a.raw)
+    for a in abstractionSites[i].args: args.add subst(a)
     abstracted.add abstractionSites[i].lemmas(held[k], args)
   let pre = if rlimit == 0: bvIntFormRLimit else: min(rlimit, bvIntFormRLimit)
   let savedClock = queryTimeoutMsCur
@@ -5685,8 +5681,8 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
       if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
       for a in app.args: st.add a
     true
-  proc eqRaw(a, b: RawZ3Ast): Z3Bool =
-    wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, a, b))
+  proc eqAny(a, b: Z3AnyAst): Z3Bool =
+    wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, a.raw, b.raw))
   template atPoint(m: Z3Model; leaves: static bool; bail: untyped) =
     ## Confirms the operand point `m` chose: returns the decided SAT, runs
     ## `bail` when the point cannot be judged, else refines (`blocks`).
@@ -5695,8 +5691,8 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     ## blocked is theirs: the confirm is then an evaluation (an operand
     ## pinned alone, `1.0 / x == 2.0`, can make it invert a division).
     var pins, ats: seq[Z3Bool]
-    var valFroms, valTos: seq[RawZ3Ast]
-    var vals: seq[Z3AnyAst]   # holds the values `valTos` names
+    var valSubs: seq[(Z3AnyAst, Z3AnyAst)]   # owned pairs: term, its value
+    var vals: seq[Z3AnyAst]
     var natives: seq[tuple[k: int, at: seq[Z3Bool], v: Z3AnyAst]]
     var judged = true
     for k, i in sites:
@@ -5706,8 +5702,8 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
         let av = m.eval(a, modelCompletion = true)
         if not ground(av): judged = false
         vals.add av
-        pins.add eqRaw(a.raw, av.raw)
-        siteAt.add eqRaw(subst(a.raw).raw, av.raw)
+        pins.add eqAny(a, av)
+        siteAt.add eqAny(subst(a), av)
       ats.add siteAt
       if not judged: break
       if st.native != nil:
@@ -5721,7 +5717,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
           break
         let nv = nvo.get
         vals.add nv
-        pins.add eqRaw(st.term.raw, nv.raw)
+        pins.add eqAny(st.term, nv)
         natives.add (k, siteAt, nv)
       else:
         let v = m.eval(st.term, modelCompletion = true)
@@ -5729,8 +5725,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
           judged = false
           break
         vals.add v
-        valFroms.add st.term.raw
-        valTos.add v.raw
+        valSubs.add (st.term, v)
     if not judged: bail
     when leaves:
       var leafAt: seq[Z3Bool]
@@ -5749,20 +5744,16 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
            app.args.len == 0:
           let lv = m.eval(u, modelCompletion = true)
           vals.add lv
-          pins.add eqRaw(u.raw, lv.raw)
+          pins.add eqAny(u, lv)
           leafAt.add pins[^1]
         else:
           for a in app.args: stL.add a
       if leafAt.len > 0: ats = leafAt
     var fixed: seq[Z3Bool]
-    if valFroms.len == 0:
+    if valSubs.len == 0:
       fixed = @roots
     else:
-      for r in roots:
-        fixed.add wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
-          r.raw, cuint(valFroms.len),
-          cast[ptr UncheckedArray[RawZ3Ast]](valFroms[0].addr),
-          cast[ptr UncheckedArray[RawZ3Ast]](valTos[0].addr)))
+      for r in roots: fixed.add substitute(r, valSubs)
     if not clockLeft(): return
     let sP = ownContextSolver(ctx, fixed & pins, pre)
     let rP = step("abstractionConfirm", ownContextCheck(sP))
@@ -5775,7 +5766,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     for n in natives:
       var c = n.at[0]
       for p in n.at[1 .. ^1]: c = c and p
-      blocks.add implies(c, eqRaw(held[n.k].raw, n.v.raw))
+      blocks.add implies(c, eqAny(held[n.k], n.v))
     var b = ats[0]
     for p in ats[1 .. ^1]: b = b and p
     blocks.add not b

@@ -13,6 +13,12 @@
 ## A local's memory has no other name but a pointer to it, and S8bs keeps that cell
 ## and the formal one location, so a local actual stays decided; a formal whose
 ## address the callee takes, a routine actual, and a `var` of the same local decline.
+##
+## `bc` (a `{.bycopy.}` object, copied at the call) and `ptr2` (`wPtr2(p, s)`
+## with `p = addr s`, as `l09` of `tsymex_rfc0005_s8cq_byvalue12`) are exact
+## since RFC-0016 PRC-05e-c's integration run: measured on c and cpp, orc and
+## arc, default, `-d:release` and `-d:danger`, `bc` reads x and `ptr2` 50 on
+## every build.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -204,8 +210,8 @@ suite "tsymex_rfc0005_s8cq_byvalue8":
     pin(pDS, "ds_rx", false, sxUnknown)
     pin(pBR, "br_r50", true, sxUnknown)
     pin(pBR, "br_rx", false, sxUnknown)
-    pin(pBC, "bc_r50", false, sxUnknown)
-    pin(pBC, "bc_rx", true, sxUnknown)
+    pin(pBC, "bc_r50", false, sxUnsat)
+    pin(pBC, "bc_rx", true, sxSat)
     pin(pSetS, "sets_seen", false, sxUnknown)
     pin(pSetS, "sets_not", true, sxUnknown)
     pin(pSetB, "setb_seen", true, sxUnknown)
@@ -214,5 +220,5 @@ suite "tsymex_rfc0005_s8cq_byvalue8":
     pin(pIntByref, "ibr_rx", false, sxUnknown)
     pin(pCopyPrg, "cp_r50", false, sxUnknown)
     pin(pCopyPrg, "cp_rx", true, sxUnknown)
-    pin(pPtr2, "ptr2_r50", true, sxUnknown)
-    pin(pPtr2, "ptr2_rx", false, sxUnknown)
+    pin(pPtr2, "ptr2_r50", true, sxSat)
+    pin(pPtr2, "ptr2_rx", false, sxUnsat)

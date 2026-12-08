@@ -15018,6 +15018,13 @@ proc scanPtrAlias(n: NimNode; sc: var PtrAliasScan) =
                   nnkCallStrLit}:
     if isMarkerCall(n, "symexTarget"): return
     if n[0].kind != nnkSym: sc.bad = true; return
+    # RFC-0016 PRC-05e-c, this row: a head that is not a routine is a call
+    # through a proc value (a proc formal, a local or global holding one),
+    # whose target is not scanned; it may write the location whole (natively
+    # the formal then keeps the old payload, which the location spelling does
+    # not), so the call is not specialised. A known closure literal is
+    # inlined before the scan (`closureInline`) and never reaches here.
+    if symKind(n[0]) notin userRoutineSymKinds: sc.bad = true; return
     if isUserCallee(n[0]):
       ptrAliasUserCall(n, sc)
       return

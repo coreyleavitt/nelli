@@ -253,6 +253,41 @@ proc refSame(n: int) =
   let r = R(s: @[n])
   lfRefS(r.s, r, r)
 
+# 11. A call through a proc value while the ref is held (RFC-0016 PRC-05e-c,
+# this row): the routine the value names is not scanned, so the call is not
+# specialised and declines. Measured natively (c and cpp; orc and arc, each
+# at default, `-d:release`, `-d:danger`; n over -3, 0, 1, 3, 7, 49, 51, 99):
+# a whole assignment in the routine leaves `c` on the payload the ref held
+# (9, "new"), which the location spelling would read as 5; an element write
+# there is read through `c` (5, "old").
+proc lfRefCb(s: seq[int]; r: R; cb: proc ()) =
+  let c = s
+  r.s[0] = 9
+  cb()
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc refCbWhole(n: int) =
+  guardN()
+  let r = R(s: @[n])
+  lfRefCb(r.s, r, proc () = r.s = @[5])
+var gRc: R
+proc wrRcW() = gRc.s = @[5]
+proc wrRcE() = gRc.s[0] = 5
+proc refCbTopWhole(n: int) =
+  guardN()
+  gRc = R(s: @[n])
+  let r = gRc
+  lfRefCb(r.s, r, wrRcW)
+proc refCbElem(n: int) =
+  guardN()
+  let r = R(s: @[n])
+  lfRefCb(r.s, r, proc () = r.s[0] = 5)
+proc refCbTopElem(n: int) =
+  guardN()
+  gRc = R(s: @[n])
+  let r = gRc
+  lfRefCb(r.s, r, wrRcE)
+
 template twinsNew(p: untyped) =
   check pinFind(p, tLabel("new")).status == sxSat
   check pinFind(p, tLabel("old")).status == sxUnsat
@@ -295,3 +330,12 @@ proc prc05eSuite*(mmName: string) =
     test "PRC-05e-b: a handed-on whole assignment, a same-root `var`: declined":
       pinDecline(transWhole, declKey, feUnsupportedOp, needle = "memory")
       pinDecline(varSame, declKey, feUnsupportedOp, needle = "memory")
+    test "PRC-05e-c: a call through a proc value: declined":
+      pinDecline(refCbWhole, declKey, feUnsupportedOp, target = tLabel("new"))
+      pinDecline(refCbWhole, declKey, feUnsupportedOp, target = tLabel("old"))
+      pinDecline(refCbTopWhole, declKey, feUnsupportedOp, target = tLabel("new"))
+      pinDecline(refCbTopWhole, declKey, feUnsupportedOp, target = tLabel("old"))
+      pinDecline(refCbElem, declKey, feUnsupportedOp, target = tLabel("new"))
+      pinDecline(refCbElem, declKey, feUnsupportedOp, target = tLabel("old"))
+      pinDecline(refCbTopElem, declKey, feUnsupportedOp, target = tLabel("new"))
+      pinDecline(refCbTopElem, declKey, feUnsupportedOp, target = tLabel("old"))

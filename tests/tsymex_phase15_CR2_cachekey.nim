@@ -1936,7 +1936,7 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 744
     ## RFC-0016 PRC-05e-b (744->775, placeholder): a callee calling a user routine whose writes are bounded away from the location, handing the pointer or ref on to an element write, or writing a non-local the location provably is not, is specialised as PRC-05e's (`ptrAliasBinds`). Verdicts change; no key bytes change.
     check parseInt(symexWalkerVersion) >= 775
-    ## RFC-0016 PRC-05e-c (775->778, placeholder): a by-value formal bound to the caller's cell where it is passed by address, a by-value seq read through a proc formal bound to a known closure literal (a local `let` holding one lambda that captures the seq and writes only its elements), and one seq passed to a `var` and a by-value formal are decided. Verdicts change.
+    ## RFC-0016 PRC-05e-c (775->778, placeholder): a by-value formal bound to the caller's cell where it is passed by address, a by-value seq read through a proc formal bound to a known closure literal (a local `let` holding one lambda that captures the seq and writes only its elements), and one seq passed to a `var` and a by-value formal are decided; a call through a proc value the scan cannot resolve declines. Verdicts change.
     check symexWalkerVersion == "778"
     check parseInt(symexWalkerVersion) >= 778
 

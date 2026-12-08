@@ -22,6 +22,13 @@
 ## address of a by-address formal (the caller's live local, not freed memory),
 ## `l06` a proc value bound to a known closure literal, `l07` the `var` and the
 ## by-value formal of one seq (the payload is shared; the write precedes the read).
+##
+## `l07` is exact since RFC-0016 PRC-05e-c (this row): `wv(s, s)` passes the
+## `var` formal by address, so the by-value formal is read through it
+## (`ptrAliasBinds`); `l10` reads before and after the write (x, then 50).
+## `l11` (a whole assignment through the `var` formal) frees the payload the
+## by-value formal names and stays declined; it is not run natively (a read
+## of freed memory).
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -72,6 +79,11 @@ proc wvia(a: seq[int]): int = (gPs[][0] = 50; a[0])
 proc wcell(a: seq[int]): int = (gPi[] = 50; a[0])
 proc wcb(cb: proc (); a: seq[int]): int = (cb(); a[0])
 proc wv(v: var seq[int]; a: seq[int]): int = (v[0] = 50; a[0])
+proc wvr(v: var seq[int]; a: seq[int]): int =
+  let r = a[0]
+  v[0] = 50
+  r + a[0]
+proc wvw(v: var seq[int]; a: seq[int]): int = (v = @[50]; a[0])
 proc wp(p: ptr seq[int]; a: seq[int]): int = (p[][0] = 50; a[0])
 proc inner(a: seq[int]): int = (gPi[] = 50; a[0])
 proc mid(a: seq[int]): int = inner(a)
@@ -136,6 +148,18 @@ proc l09(x: int) =
   let r = wp(p, s)
   if r == 50: symexTarget("l09_50")
   else: symexTarget("l09_n")
+proc l10(x: int) =
+  if x == 50 or x > 1000 or x < -1000: return
+  var s = @[x]
+  let r = wvr(s, s)
+  if r == x + 50: symexTarget("l10_x50")
+  else: symexTarget("l10_n")
+proc l11(x: int) =
+  if x == 50: return
+  var s = @[x]
+  let r = wvw(s, s)
+  if r == 50: symexTarget("l11_50")
+  else: symexTarget("l11_n")
 var gPR: ptr ref int
 proc wPR(a: ref int): int =
   new gPR[]
@@ -152,6 +176,7 @@ for x in [1, 2]:
   nat(l07(x))
   nat(l08(x))
   nat(l09(x))
+  nat(l10(x))
 
 suite "tsymex_rfc0005_s8cq_byvalue12":
   test "verdicts against Nim":
@@ -167,9 +192,13 @@ suite "tsymex_rfc0005_s8cq_byvalue12":
     pin(l05, "l05_n", false, sxUnsat)
     pin(l06, "l06_50", true, sxUnknown)
     pin(l06, "l06_n", false, sxUnknown)
-    pin(l07, "l07_50", true, sxUnknown)
-    pin(l07, "l07_n", false, sxUnknown)
+    pin(l07, "l07_50", true, sxSat)
+    pin(l07, "l07_n", false, sxUnsat)
     pin(l08, "l08_50", true, sxSat)
     pin(l08, "l08_n", false, sxUnsat)
     pin(l09, "l09_50", true, sxSat)
     pin(l09, "l09_n", false, sxUnsat)
+    pin(l10, "l10_x50", true, sxSat)
+    pin(l10, "l10_n", false, sxUnsat)
+    pinFree(l11, "l11_50", sxUnknown)
+    pinFree(l11, "l11_n", sxUnknown)

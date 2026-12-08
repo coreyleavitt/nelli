@@ -15052,7 +15052,7 @@ proc plainCopiedObject(ty: NimNode): bool =
       else: return false  # k2: fail-closed: false: a field that may share memory or a location (a seq, a string, a ref, a pointer, an object) is not read here
   true
 
-proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k: int]] =
+proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k, j: int]] =
   ## RFC-0016 PRC-05e. The by-value formals of `impl` at which `callSite`
   ## passes a location that another of its actuals also reaches: `addr x`
   ## (a routine's own `var` `x`, to a `ptr` formal `p`), or a ref `r` whose
@@ -15069,6 +15069,11 @@ proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k
   ## call's decline. Orc and arc only (`buildSemantics.mm`): a `let` over the
   ## formal is a cursor there (`compiler/varpartitions.nim` `deps` l. 675),
   ## spelled as the location too (`ptrAliasLetSubst`).
+  ## RFC-0016 PRC-05e-c: a `var` formal handed the same routine-local `x`
+  ## (`f(x, x)`) is that location as the pointer is: Nim passes it by
+  ## address, so an element write through it is read through the by-value
+  ## formal (measured on the twelve builds above: write then read sees the
+  ## write). No third actual may name `x` (`j` is the `var` formal's index).
   case buildSemantics.mm
   of mmOrc, mmArc: discard
   else: return  # k2: fail-closed: no binds: refc is refused at import (D-0016-7); atomicArc and the rest are unmeasured
@@ -15098,14 +15103,25 @@ proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k
     if t.kind != nnkSym: continue
     let x = t
     for j in 0 ..< formals.len:
-      if j == i or formals[j].ty.kind == nnkVarTy: continue
+      if j == i: continue
       let aj = strip(callSite[j + 1])
       let fj = formalInBody(impl, formals[j].sym)
       if fj.isNil: continue
       var spell: NimNode = nil
       var viaPtr = false
       let lv = addrActualLvalue(aj)
-      if lv != nil:
+      if formals[j].ty.kind == nnkVarTy:
+        if aj.kind != nnkHiddenAddr or aj.len != 1 or aj[0].kind != nnkSym or
+           aj[0] != x or symKind(x) != nskVar or isModuleGlobal(x) or
+           isRoutineGlobal(x) or ai.kind != nnkSym:
+          continue
+        var third = false
+        for m in 1 ..< callSite.len:
+          if m != i + 1 and m != j + 1 and mentionsSym(callSite[m], x):
+            third = true
+        if third: continue
+        viaPtr = true
+      elif lv != nil:
         if lv.kind != nnkSym or lv != x or symKind(x) != nskVar or
            isModuleGlobal(x) or isRoutineGlobal(x) or
            formals[j].sym.typeKind != ntyPtr: continue
@@ -15129,7 +15145,7 @@ proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k
         if dn.isNil: dn = sc.deref
         if dn.isNil: continue
         spell = ptrAliasRespell(ai, x, dn)
-      result.add (formal: fi, spell: spell, k: i)
+      result.add (formal: fi, spell: spell, k: i, j: j)
       break
 
 proc ptrAliasLetSubst(n, f, spell: NimNode): NimNode =
@@ -16752,7 +16768,13 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       if lv.kind == nnkSym:
         # RFC-0005 S8an: a plain variable named by another argument that
         # may pass it by address (`varActualMayAlias`) declines too.
-        if varActualMayAlias(n, i, lv, lv, @[], aliasConds,
+        # RFC-0016 PRC-05e-c: the by-value formal it shares `lv` with is
+        # read through this one (`ptrAliasBinds`): one location.
+        var paVar = false
+        if calleeSym.kind == nnkSym and isUserCallee(calleeSym):
+          for b in ptrAliasBinds(resolveRoutineImpl(calleeSym), n):
+            if b.j == i - 1: paVar = true
+        if not paVar and varActualMayAlias(n, i, lv, lv, @[], aliasConds,
                              seqViewElems(n, i) &   ## RFC-0005 S8cn
                                apPartner(i),        ## RFC-0016 PRC-05h
                              cellsBound = true):   ## RFC-0005 S8bs

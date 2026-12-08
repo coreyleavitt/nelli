@@ -3555,7 +3555,7 @@ proc seqOwnTracked*(sv: SymVal): bool =
   let n = ownLeafPaths(sv.seqElemTy).len
   n > 0 and (sv.seqStrOwned or sv.seqOwn.len == n)
 
-proc seqOwnArr(sv: SymVal; i, n: int): Z3AnyAst =
+proc seqOwnArr*(sv: SymVal; i, n: int): Z3AnyAst =
   ## The ownership array of string path `i` (of `n`) of `sv`, a free one
   ## (every element unknown) when it holds none.
   if sv.seqStrOwned: ownArrConst(true)

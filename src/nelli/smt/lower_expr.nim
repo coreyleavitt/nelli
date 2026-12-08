@@ -2539,10 +2539,14 @@ proc arraySelect*(elems: seq[SymVal]; idx: SymVal; lo: int64;
 
 proc arrayStore*(elems: seq[SymVal]; idx: SymVal; lo: int64;
                 val: SymVal;
-                win: tuple[mn, mx: int64] = (low(int64), high(int64))): seq[SymVal] =
+                win: tuple[mn, mx: int64] = (low(int64), high(int64));
+                fold = true): seq[SymVal] =
   ## RFC-0005 S8z. The array `elems` with element `idx` replaced by `val`:
   ## each position becomes `ite(idx == lo + k, val, old[k])`. Under the
   ## caller's in-bounds conditions exactly one position is written.
+  ## RFC-0016 INT-06b: `fold = false` (a write wider than a term walk takes,
+  ## of scalar elements) skips the per-position simplify; each position's
+  ## term is one `ite` deeper than it was, however wide the write.
   let at = literalPosition(idx, lo, elems.len)   # RFC-0005 S8ct
   if at >= 0:
     result = elems
@@ -2556,6 +2560,9 @@ proc arrayStore*(elems: seq[SymVal]; idx: SymVal; lo: int64;
       # RFC-0005 S8ar: a position the index folds to (or away from) takes
       # the value (or keeps its own) with no merge -- see `arraySelect`.
       let eq = symEq(idx, coerceIntLit(idx, v))
+      if not fold:
+        result.add iteSV(eq, val, elems[k])
+        continue
       case foldedBoolValue(eq)
       of Z3_L_TRUE: result.add val
       of Z3_L_FALSE: result.add elems[k]

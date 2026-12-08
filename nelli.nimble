@@ -2237,6 +2237,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc05q_lent",
             "tsymex_0016_prc05_cg",
             "tsymex_0016_prc05_g",
+            # RFC-0016 PRC-05l: a by-value actual that is a slot of a Table the call hands over.
+            "tsymex_0016_prc05l_tableview",
             # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.
             "tsymex_0016_snd12_galias_cursor",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.

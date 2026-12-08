@@ -640,8 +640,9 @@ type
     ## that the term itself satisfies for every value of `args`.
   AbstractionSite* = object
     ## RFC-0016 PRC-41b. One term of a family the solve may abstract
-    ## (`abstractionCheck`): `term`, the exact term (a circuit); `args`, its
-    ## operands; `lemmas`, the family's lemmas; `family`, its name.
+    ## (`familyAbstractionCheck`): `term`, the exact term (a circuit), whose
+    ## value is a function of `args` alone; `args`, its operands; `lemmas`,
+    ## the family's lemmas; `family`, its name.
     family*: string
     term*: Z3AnyAst
     args*: seq[Z3AnyAst]

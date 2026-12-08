@@ -76,32 +76,27 @@ proc toBv64ForFp(sv: SymVal): Z3BitVec[64] =
     raise newException(ValueError,  # [raise-audited: category-c: float() takes only integer operands (Nim sem), and an integer-typed expression lowers to svBV8/16/32/64 or svInt, all handled above]
       "float(): operand is not an integer — got " & $sv.kind)
 
-proc fmodLemmas[E, S: static int](r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
+proc fmodLoopLemmas[E, S: static int](r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
   ## RFC-0016 PRC-41b. The `fmod` family's lemmas (`AbstractionLemmas`):
-  ## facts about `r`, standing for `fmodBits(x, y)`, each true of C's `fmod`
-  ## (and of `fmodBits`, which is exact against it) for EVERY `x` and `y`,
-  ## so a query whose abstraction they leave unsatisfiable is unsatisfiable
-  ## itself:
-  ## * NaN, an infinite `x` or a zero `y`: `r` is NaN;
-  ## * else (`x` finite, `y` non-zero, not NaN) `|r| <= |x|`, and `r`'s sign
-  ##   bit is `x`'s (a zero result too: `fmod(-4.0, 2.0)` is `-0.0`);
-  ## * and with `y` infinite or `|x| < |y|`, `r` is `x` (the same bits);
-  ## * and with `y` finite, `r` is finite and `|r| < |y|`.
+  ## facts about `r`, standing for `fmodBits`'s loop-path result over `x`
+  ## and `y` (the term the select over the special cases takes when `x` and
+  ## `y` are finite, `y` non-zero and `|x| >= |y|`), each true of it for
+  ## EVERY `x` and `y`, so a query whose abstraction they leave
+  ## unsatisfiable is unsatisfiable itself. On that path `r` is C's `fmod`
+  ## (exact): finite, `|r| < |y|`, and its sign bit is `x`'s (a zero result
+  ## too: `fmod(-4.0, 2.0)` is `-0.0`). Off the path the select does not
+  ## take `r`, and nothing is said of it.
   const W = E + S
   let ctx = r.ctx
   let x = wrap[Z3Fp[E, S]](ctx, args[0].raw)
   let y = wrap[Z3Fp[E, S]](ctx, args[1].raw)
   let v = wrap[Z3Fp[E, S]](ctx, r.raw)
-  let undef = isNaN(x) or isNaN(y) or isInf(x) or isZero(y)
-  let defined = not undef
-  let finY = defined and not isInf(y)
-  @[implies(undef, isNaN(v)),
-    implies(defined, abs(v) <= abs(x)),
-    implies(defined, extract(toIeeeBv(v), W - 1, W - 1) ==
-                     extract(toIeeeBv(x), W - 1, W - 1)),
-    implies(defined and (isInf(y) or abs(x) < abs(y)), toIeeeBv(v) == toIeeeBv(x)),
-    implies(finY, not isNaN(v) and not isInf(v)),
-    implies(finY, abs(v) < abs(y))]
+  let loop = not isNaN(x) and not isNaN(y) and not isInf(x) and
+             not isInf(y) and not isZero(y) and not (abs(x) < abs(y))
+  @[implies(loop, not isNaN(v) and not isInf(v)),
+    implies(loop, abs(v) < abs(y)),
+    implies(loop, extract(toIeeeBv(v), W - 1, W - 1) ==
+                  extract(toIeeeBv(x), W - 1, W - 1))]
 
 proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   ## RFC-0016 PRC-41. C `fmod` (`math.mod` on floats, math.nim:788-789): the
@@ -171,13 +166,15 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   let res = bvToFpBits(concat(sgn, extract(mag, W - 2, 0)), Z3Fp[E, S])
   result = ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
                 ite(isInf(y) or (abs(x) < abs(y)), x, res))
-  # RFC-0016 PRC-41b: a query holding this circuit is solved by the
-  # bit-level pipeline (`querySolver`).
-  fmodTermIds.add astId(result.ctx, result.raw)
-  # RFC-0016 PRC-41b: and the solve may first ask the query with this term
-  # a fresh constant under `fmodLemmas` (`abstractionCheck`).
-  abstractionSites.add AbstractionSite(family: "fmod", term: toAnyAst(result),
-    args: @[toAnyAst(x), toAnyAst(y)], lemmas: fmodLemmas[E, S])
+  # RFC-0016 PRC-41b: the loop-path result `res` is the circuit, and every
+  # use of the remainder holds it (`fpSignBit` follows the selects above
+  # to it, so `signbit(a mod b)` holds `res` and not `result`). A query
+  # holding it is solved by the bit-level pipeline (`querySolver`), and
+  # the solve may first ask the query with it a fresh constant under
+  # `fmodLoopLemmas` (`familyAbstractionCheck`), the selects kept exact.
+  fmodTermIds.add astId(res.ctx, res.raw)
+  abstractionSites.add AbstractionSite(family: "fmod", term: toAnyAst(res),
+    args: @[toAnyAst(x), toAnyAst(y)], lemmas: fmodLoopLemmas[E, S])
 
 proc fmtScaledRoundWide*[WW: static int](a: SymVal; p: int): Z3BitVec[WW] =
   ## RFC-0016 W-41h. `N = round_half_even(|x| * 10^p)` of a FINITE float `x`

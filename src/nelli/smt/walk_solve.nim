@@ -5585,17 +5585,22 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## * UNSAT there is the query's own: every lemma holds of the term's value
   ##   for every value of its operands, so each model of `roots` extends
   ##   (the constant taking the term's value) to a model of the abstraction.
-  ## * SAT is a candidate: every free constant of `roots` is fixed to its
-  ##   value in that model and `roots` itself, the exact terms in place, is
-  ##   solved with those values substituted (a ground query: the circuits
-  ##   fold) and the equalities asserted beside it, so its model names every
-  ##   variable. SAT there is a model of `roots` (`decided`). UNSAT means the
-  ##   point is spurious: it is blocked (`roots` has no model there, so no
-  ##   model is lost) and the next round asks again, up to
-  ##   `abstractionRounds`.
+  ## * SAT is a candidate: each registered term's operands are fixed to
+  ##   their values in that model (`arg == value`, the exact operands), and
+  ##   `roots` is solved with each term replaced by its exact value at that
+  ##   point (the model's evaluation of the circuit: a function of its
+  ##   operands alone, so under those equalities the term IS that value;
+  ##   no circuit is searched). SAT there is a model of `roots` (`decided`).
+  ##   UNSAT means no model of `roots` has those operand values: the point
+  ##   is blocked (in the abstraction's terms; a real model, the constants
+  ##   taking the terms' values, never meets it) and the next round asks
+  ##   again, up to `abstractionRounds`. A query whose operands its path
+  ##   pins (a table arm: `a == 5.5 and b == 2.0`) is decided in two rounds
+  ##   whatever else is free.
   ##
-  ## Anything else (an undecided check, the rounds spent, a constant of a
-  ## sort a model value cannot pin, an uninterpreted function) is
+  ## Anything else (an undecided check, the rounds spent, a value the
+  ## model does not evaluate to a ground term, a constant of a sort outside
+  ## bool/int/real/bv/fp/rm, an uninterpreted function) is
   ## `decided = false` and the caller asks the full query. The checks share
   ## half of `clockMs` (the run's `queryTimeoutMs`; `0`: no clock), and
   ## `spentMs` is the wall time they took, which the caller takes off the
@@ -5612,7 +5617,6 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
   let uninterp = seqCapKinds().uninterp
   var done = initHashSet[int]()
   var sites: seq[int]
-  var frees: seq[Z3AnyAst]
   var stack: seq[Z3AnyAst]
   for c in roots: stack.add toAnyAst(c)
   while stack.len > 0:
@@ -5627,7 +5631,6 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
       if app.args.len > 0: return
       if getSortKind(t) notin {skBool, skInt, skReal, skBitVec, skFp,
                                skRoundingMode}: return
-      frees.add t
     for a in app.args: stack.add a
   if sites.len == 0: return
   # The abstraction: each site's term a fresh constant (`Z3_substitute`
@@ -5680,31 +5683,48 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
       return (true, zsUnsat, sA, nil, 0'u)
     if rA != zsSat: return
     let m = translate(sA.model(), ctx)
-    var pins: seq[Z3Bool]
-    var pinFroms, pinTos: seq[RawZ3Ast]
-    var vals: seq[Z3AnyAst]
-    for c in frees:
-      vals.add m.eval(c, modelCompletion = true)
-      pinFroms.add c.raw
-      pinTos.add vals[^1].raw
-      pins.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, c.raw,
-                                                         vals[^1].raw))
-    var ground: seq[Z3Bool]
+    proc ground(t: Z3AnyAst): bool =
+      ## `t` has no uninterpreted constant: a value.
+      var st = @[t]
+      while st.len > 0:
+        let u = st.pop()
+        if getAstKind(u) != akApp: continue
+        let app = unpackApp(u)
+        if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp: return false
+        for a in app.args: st.add a
+      true
+    proc eqRaw(a, b: RawZ3Ast): Z3Bool =
+      wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, a, b))
+    var pins, at: seq[Z3Bool]
+    var valFroms, valTos: seq[RawZ3Ast]
+    var vals: seq[Z3AnyAst]   # holds the values `valTos` names
+    for i in sites:
+      let st = abstractionSites[i]
+      let v = m.eval(st.term, modelCompletion = true)
+      if not ground(v): return
+      vals.add v
+      valFroms.add st.term.raw
+      valTos.add v.raw
+      for a in st.args:
+        let av = m.eval(a, modelCompletion = true)
+        if not ground(av): return
+        pins.add eqRaw(a.raw, av.raw)
+        at.add eqRaw(subst(a.raw).raw, av.raw)
+    var fixed: seq[Z3Bool]
     for r in roots:
-      ground.add(if pinFroms.len == 0: r
-                 else: wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
-                   r.raw, cuint(pinFroms.len),
-                   cast[ptr UncheckedArray[RawZ3Ast]](pinFroms[0].addr),
-                   cast[ptr UncheckedArray[RawZ3Ast]](pinTos[0].addr))))
+      fixed.add wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
+        r.raw, cuint(valFroms.len),
+        cast[ptr UncheckedArray[RawZ3Ast]](valFroms[0].addr),
+        cast[ptr UncheckedArray[RawZ3Ast]](valTos[0].addr)))
     if not clockLeft(): return
-    let sP = ownContextSolver(ctx, ground & pins, pre)
+    let sP = ownContextSolver(ctx, fixed & pins, pre)
     let rP = step("abstractionConfirm", ownContextCheck(sP))
     if rP == zsSat:
       return (true, zsSat, sP, translate(sP.model(), ctx), 0'u)
-    if rP != zsUnsat or pins.len == 0: return
-    var at = pins[0]
-    for p in pins[1 .. ^1]: at = at and p
-    blocks.add not at
+    if rP != zsUnsat or at.len == 0: return
+    var b = at[0]
+    for p in at[1 .. ^1]: b = b and p
+    blocks.add not b
 
 proc byteDomainLeaves*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3String] =
   ## RFC-0005 S8cn. The string constants with a byte-domain constraint `x in

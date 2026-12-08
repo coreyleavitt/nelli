@@ -7346,30 +7346,60 @@ proc provenFloatTextFacts*(ctx: Z3Context; path: Path; bits: Z3BitVec[64];
 proc provenIndexWindow*(ctx: Z3Context; path: Path; idx: SymVal; lo: int64;
                        n: int; inBounds: openArray[Z3Bool];
                        settings: SymexSettings): tuple[mn, mx: int64] =
-  ## RFC-0016 INT-06. The values of `lo ..< lo + n` the path PROVES `idx`
-  ## confined to, for an access `symbolicPositions` finds wider than a term
-  ## walk takes (`a[n and 7]` on `array[1024, int]`: the int type holds every
-  ## position, the path holds eight). `inBounds` are the access's own bounds
-  ## conditions, which the surviving path carries.
+  ## RFC-0016 INT-06, INT-06b. The least and the greatest of `lo ..< lo + n`
+  ## the path PROVES `idx` confined between, for an access `symbolicPositions`
+  ## finds wider than a term walk takes (`a[n and 7]` on `array[1024, int]`:
+  ## the int type holds every position, the path holds eight). `inBounds` are
+  ## the access's own bounds conditions, which the surviving path carries.
   ##
-  ## Two bounded queries at most, each the path plus `inBounds` plus "the
-  ## index is outside this `termWalkMaxDepth`-wide window", asked of
-  ## `loopArmInfeasible`: the window at the array's start, then the one at its
-  ## end. Only an UNSAT within the rlimit narrows; an undecided query, or an
-  ## index that sits elsewhere in the array, keeps the whole type window and so
-  ## the decline (INT-06b). The caller walks the narrowed access over the
-  ## window alone, which is every position a native run can reach on this path:
-  ## the facts it rests on are logged as any feasibility drop is
-  ## (`logPrune`), so a cached call summary stays keyed on them.
+  ## Each bound is found by bisection over the positions the index's type can
+  ## hold, each step one bounded query asked of `loopArmInfeasible`: the least
+  ## is the greatest `b` for which the path, `inBounds` and `idx < b` are
+  ## UNSAT, the greatest the least `b` for which they and `idx > b` are. At
+  ## most `2 * ceil(log2 n)` queries; the window sits wherever the path puts
+  ## it (INT-06 tried only the array's first and last 256 positions, so a
+  ## window in the middle stayed declined). Only an UNSAT within the rlimit
+  ## moves a bound in, so an undecided query leaves the window wider, never
+  ## narrower: every position a native run can reach on this path is inside.
+  ## The facts the bounds rest on are logged as any feasibility drop is
+  ## (`logPrune`), so a cached call summary stays keyed on them. The caller
+  ## walks the access over the window alone when it holds at most
+  ## `termWalkMaxDepth` positions, and names the window when it declines.
   result = (low(int64), high(int64))
   if n <= termWalkMaxDepth: return
   var base = mkBool(true)
   for c in inBounds: base = base and c
-  let w = termWalkMaxDepth
-  for start in [lo, lo + int64(n - w)]:
-    let (wLo, wHi) = arrayIndexConds(idx, start, w)
-    if loopArmInfeasible(ctx, path, base and not (wLo and wHi), settings):
-      return (start, start + int64(w) - 1)
+  let (tMn, tMx) = if idx.kind in {svBV8, svBV16, svBV32, svBV64}:
+                     bvIndexWindow(idx)
+                   else: (low(int64), high(int64))
+  let first = max(lo, tMn)
+  let last = min(lo + int64(n) - 1, tMx)
+  if first >= last: return
+  # `idx < b`, for `lo < b <= lo + n - 1` (so the range is never empty or
+  # the whole array), in the index's own signedness (`arrayIndexConds`)
+  proc below(b: int64): Z3Bool = arrayIndexConds(idx, lo, int(b - lo)).inHi
+  var a = first
+  var z = last
+  while a < z:
+    let mid = a + (z - a + 1) div 2
+    if loopArmInfeasible(ctx, path, base and below(mid), settings): a = mid
+    else: z = mid - 1
+  let mn = a
+  z = last
+  while a < z:
+    let mid = a + (z - a) div 2
+    if loopArmInfeasible(ctx, path, base and not below(mid + 1), settings):
+      z = mid
+    else: a = mid + 1
+  result = (mn, z)
+
+proc provenWindowText*(win: tuple[mn, mx: int64]): string =
+  ## RFC-0016 INT-06b. How an array-width decline names the window
+  ## `provenIndexWindow` proved, so a window wider than `termWalkMaxDepth`
+  ## reads apart from an index nothing confines: "" when nothing was proven.
+  if win.mn == low(int64) or win.mx == high(int64): return ""
+  "; the path confines it to " & $win.mn & " .. " & $win.mx & " (" &
+    $(win.mx - win.mn + 1) & " positions)"
 
 proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
                           extra: openArray[Z3Bool];

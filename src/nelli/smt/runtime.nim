@@ -1345,8 +1345,9 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
         let dw = w.degrade(feUnsupportedOpHavoc,
           locPrefix & "isIndex: an array of " & $n & " elements at a " &
           "symbolic index that may name more than termWalkMaxDepth (" &
-          $termWalkMaxDepth & ") of them; the element read is a fresh value " &
-          "(feUnsupportedOpHavoc)", cap = ckTermWalkRead)
+          $termWalkMaxDepth & ") of them" & provenWindowText(ixWin) &
+          "; the element read is a fresh value (feUnsupportedOpHavoc)",
+          cap = ckTermWalkRead)
         survivors.add forkPathTainted(cp, cp.pc & @[inLoCond, inHiCond],
           declinedIndexEnv(cp.env, stmt, stmt.ixElemTy), dw)
         continue
@@ -1658,7 +1659,8 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
             let dw = w.degrade(feUnsupportedStmtKind,
               locPrefix & "isIndexAssign: an array of " & $n & " elements at " &
               "a symbolic index that may name more than termWalkMaxDepth (" &
-              $termWalkMaxDepth & ") of them; the write is dropped",
+              $termWalkMaxDepth & ") of them" & provenWindowText(iaWin) &
+              "; the write is dropped",
               cap = ckTermWalkWrite)
             survivors.add forkPathTainted(vp, vp.pc & @[inLoCond, inHiCond],
                                           vp.env, dw)

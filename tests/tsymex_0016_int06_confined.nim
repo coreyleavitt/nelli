@@ -1,13 +1,14 @@
 ## RFC-0016 INT-06: an array access whose index type names more positions than
 ## a term walk takes (`termWalkMaxDepth`, 256) but whose PATH confines the
-## index is exact over the positions the path proves, not declined. The proof
-## is a bounded solver query over the array's first and its last 256
-## positions (`provenIndexWindow`).
+## index is exact over the positions the path proves, not declined. INT-06b:
+## the window's least and greatest positions are found by bisection, one
+## bounded solver query a step (`provenIndexWindow`), so it may sit anywhere.
 ##
 ## Every exact verdict goes through `pinFind` (native replay on c and cpp: a
 ## witness replayed, or an `sxUnsat` run over the generated domain) and has a
-## refuting twin that is exactly `sxUnsat`. What the proof cannot place stays
-## declined, named, and never `sxUnsat` (INT-06b).
+## refuting twin that is exactly `sxUnsat` (or the IndexDefect native Nim
+## raises). A window wider than 256 positions, or an index nothing confines,
+## stays declined, naming the window, and never `sxUnsat` (INT-06b).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -98,11 +99,64 @@ proc wrMaskKeepsNo(k: int) =
   pad[k and 7] = 1
   if pad[900] == 1: symexTarget("t")
 
-# --- stay declined (INT-06b) ------------------------------------------------
-proc stMid(k: int) =        # a window in the middle of the array
+# --- a window anywhere (INT-06b) ------------------------------------------
+proc rdMid(k: int) =        # a window in the middle of the array
   var pad: array[1024, int]
   pad[515] = 9
   if pad[512 + (k and 7)] == 9: symexTarget("t")
+proc rdMidNo(k: int) =
+  var pad: array[1024, int]
+  pad[520] = 9
+  if pad[512 + (k and 7)] == 9: symexTarget("t")
+proc rdFar(k: int) =        # the array's bounds close the window at its end
+  var pad: array[1024, int]
+  pad[1023] = 9
+  if k >= 1000:
+    if pad[k] == 9: symexTarget("t")
+proc rdFarNo(k: int) =      # never the target; `k >= 1024` raises IndexDefect
+  var pad: array[1024, int]
+  pad[999] = 9
+  if k >= 1000:
+    if pad[k] == 9: symexTarget("t")
+proc rdCap(k: int) =        # exactly termWalkMaxDepth positions, mid-array
+  var pad: array[1024, int]
+  pad[655] = 9
+  if k >= 400 and k < 656:
+    if pad[k] == 9: symexTarget("t")
+proc rdCapNo(k: int) =
+  var pad: array[1024, int]
+  pad[656] = 9
+  pad[399] = 9
+  if k >= 400 and k < 656:
+    if pad[k] == 9: symexTarget("t")
+proc rdTwoGuards(k: int) =  # confined by two separate guards
+  var pad: array[1024, int]
+  pad[603] = 9
+  if k > 600:
+    if k <= 605:
+      if pad[k] == 9: symexTarget("t")
+proc rdTwoGuardsNo(k: int) =
+  var pad: array[1024, int]
+  pad[606] = 9
+  pad[600] = 9
+  if k > 600:
+    if k <= 605:
+      if pad[k] == 9: symexTarget("t")
+proc wrMid(k: int) =
+  var pad: array[1024, int]
+  pad[512 + (k and 7)] = 1
+  if pad[515] == 1 and k == 11: symexTarget("t")
+proc wrMidNo(k: int) =
+  var pad: array[1024, int]
+  pad[512 + (k and 7)] = 1
+  if pad[520] == 1 or pad[511] == 1: symexTarget("t")
+
+# --- stay declined, by their own name (INT-06b) ----------------------------
+proc stCap1(k: int) =       # termWalkMaxDepth + 1 positions
+  var pad: array[1024, int]
+  pad[656] = 9
+  if k >= 400 and k < 657:
+    if pad[k] == 9: symexTarget("t")
 proc stGuard300(k: int) =   # a window wider than the limit
   var pad: array[1024, int]
   pad[290] = 9
@@ -112,10 +166,6 @@ proc stFree(k: int) =       # nothing confines it but the bounds
   var pad: array[1024, int]
   pad[700] = 9
   if pad[k] == 9: symexTarget("t")
-proc stWriteMid(k: int) =
-  var pad: array[1024, int]
-  pad[512 + (k and 7)] = 1
-  if k == 3: symexTarget("t")
 proc stWrite300(k: int) =
   var pad: array[1024, int]
   if k >= 0 and k < 300:
@@ -134,6 +184,14 @@ template stillDeclined(call: untyped) =
   var named = false
   for e in r.errors:
     if "termWalkMaxDepth" in e.msg: named = true
+  check named
+
+template stillDeclinedAs(call: untyped; window: string) =
+  let r = call
+  check r.status != sxUnsat
+  var named = false
+  for e in r.errors:
+    if "termWalkMaxDepth" in e.msg and window in e.msg: named = true
   check named
 
 suite "INT-06: a confined index is exact":
@@ -162,17 +220,35 @@ suite "INT-06: a confined index is exact":
     exact(pinFind(wrMaskKeeps, tLabel("t")), sxSat)
     exact(pinFind(wrMaskKeepsNo, tLabel("t")), sxUnsat)
 
-suite "INT-06b: what the proof cannot place stays declined":
+suite "INT-06b: a window anywhere in the array is exact":
   test "a window in the middle of the array":
-    stillDeclined(pinFind(stMid, tLabel("t")))
-  test "a window wider than the limit":
-    stillDeclined(pinFind(stGuard300, tLabel("t")))
+    exact(pinFind(rdMid, tLabel("t")), sxSat)
+    exact(pinFind(rdMidNo, tLabel("t")), sxUnsat)
+  test "a window the array's end closes":
+    exact(pinFind(rdFar, tLabel("t")), sxSat)
+    exact(pinFind(rdFarNo, tLabel("t")), sxRaised)
+  test "a window of exactly termWalkMaxDepth positions":
+    exact(pinFind(rdCap, tLabel("t")), sxSat)
+    exact(pinFind(rdCapNo, tLabel("t")), sxUnsat)
+  test "a window two guards make":
+    exact(pinFind(rdTwoGuards, tLabel("t")), sxSat)
+    exact(pinFind(rdTwoGuardsNo, tLabel("t")), sxUnsat)
+  test "a write through a mid window":
+    exact(pinFind(wrMid, tLabel("t")), sxSat)
+    exact(pinFind(wrMidNo, tLabel("t")), sxUnsat)
+
+suite "INT-06b: what the path does not confine to the limit stays declined":
+  test "termWalkMaxDepth + 1 positions, named by its window":
+    stillDeclinedAs(pinFind(stCap1, tLabel("t")), "400 .. 656")
+  test "a window wider than the limit, named by its window":
+    stillDeclinedAs(pinFind(stGuard300, tLabel("t")), "0 .. 299")
   test "nothing but the bounds":
     stillDeclined(pinFind(stFree, tLabel("t")))
-  test "a write at a mid window, or a wide one, is dropped, never unsat":
-    stillDeclined(pinFind(stWriteMid, tLabel("t")))
-    stillDeclined(pinFind(stWrite300, tLabel("t")))
+  test "a write at a wide window is dropped, never unsat":
+    stillDeclinedAs(pinFind(stWrite300, tLabel("t")), "0 .. 299")
 
 suite "INT-06: the walker's version floor":
   test "floor":
     check parseInt(symexWalkerVersion) >= 625
+  test "INT-06b floor":
+    check parseInt(symexWalkerVersion) >= 784

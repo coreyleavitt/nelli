@@ -613,13 +613,13 @@ proc fpAppIs[E, S: static int](t, like: Z3Fp[E, S]): bool =
   ## RFC-0016 SND-19b. `t` is an application of the same FP operator as
   ## `like` (built here over `t` itself), by declaration kind, as
   ## `isConcatApp` reads it: no Z3 ordinal is assumed.
-  let c = t.ctx.raw
-  if Z3_get_ast_kind(c, t.raw) != Z3_APP_AST or
-     Z3_get_ast_kind(c, like.raw) != Z3_APP_AST: return false
-  let app = Z3_to_app(c, t.raw)
-  Z3_get_app_num_args(c, app) == 1 and
-    Z3_get_decl_kind(c, Z3_get_app_decl(c, app)) ==
-      Z3_get_decl_kind(c, Z3_get_app_decl(c, Z3_to_app(c, like.raw)))
+  if Z3_get_ast_kind(t.ctx.raw, t.raw) != Z3_APP_AST or
+     Z3_get_ast_kind(t.ctx.raw, like.raw) != Z3_APP_AST: return false
+  let app = Z3_to_app(t.ctx.raw, t.raw)
+  Z3_get_app_num_args(t.ctx.raw, app) == 1 and
+    Z3_get_decl_kind(t.ctx.raw, Z3_get_app_decl(t.ctx.raw, app)) ==
+      Z3_get_decl_kind(t.ctx.raw, Z3_get_app_decl(t.ctx.raw,
+                                                  Z3_to_app(t.ctx.raw, like.raw)))
 
 proc fpIteParts[E, S: static int](t: Z3Fp[E, S]):
     Option[tuple[c: Z3Bool, a, b: Z3Fp[E, S]]] =

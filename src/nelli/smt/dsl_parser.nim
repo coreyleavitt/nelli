@@ -14475,9 +14475,12 @@ proc addrTakenArrayFormal(impl: NimNode; k: int;
         return true
     false
   proc walk(n: NimNode; name: string; nested: bool): bool =
-    if n.kind in {nnkAddr, nnkHiddenAddr} or
-       (n.kind in {nnkCall, nnkCommand} and n.len > 1 and n[0].kind == nnkSym and
-        n[0].strVal in ["addr", "unsafeAddr"]):
+    # RFC-0016 PRC-05e-e: an address taken inside a nested routine is of
+    # the closure's own copy of the capture, not of the formal.
+    if not nested and
+       (n.kind in {nnkAddr, nnkHiddenAddr} or
+        (n.kind in {nnkCall, nnkCommand} and n.len > 1 and
+         n[0].kind == nnkSym and n[0].strVal in ["addr", "unsafeAddr"])):
       var steps: seq[NimNode]
       let r = lvalueRoot(n[^1], steps)
       if r != nil and r.kind == nnkSym and symKind(r) == nskParam and

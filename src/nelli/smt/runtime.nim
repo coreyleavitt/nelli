@@ -890,6 +890,21 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
     if rootCells.len > 0 and elems.len > 0 or rootCells.len > 1:
       return "the `var` argument is a part of " & what & ", which has an " &
              "address cell and element cells, or two cells"
+    if loc.mode in ["var", "ptr"] and loc.path.len == 0 and
+       rootCells.len == 0:
+      # RFC-0016 PRC-05e-f: the whole variable, whose only cells are field
+      # cells (`addr o.a`), as a `var` formal or a by-value one Nim passes by
+      # address: the formal is the variable's location, so each field cell
+      # is the formal's field's too.
+      # `inheritElemCells` gives the callee's frame the caller's cells under
+      # the formal's name (`walkFieldCell` then finds the one it has), and
+      # `carryElemCells` hands them back.
+      # Only a formal the walk passes as a `var` of the variable itself
+      # (`varArgs`), which is what `inheritElemCells` follows.
+      var fieldsOnly = (formal, loc.root) in varArgs
+      for e in elems:
+        if e.field.len == 0: fieldsOnly = false
+      if fieldsOnly: continue
     var path: seq[string]
     var ixs: seq[SymVal]
     for st in loc.path:

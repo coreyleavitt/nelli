@@ -2696,6 +2696,19 @@ proc ptrPlaceholderMsg(pointee: IRType): string =
     "unsupported-field placeholder on this path -- not modelled (R3-7; " &
     "feUnsupportedOp)"
 
+proc framePartCellIs(ctx: Z3Context; w: WalkCtx; p: Path; ptrAst: Z3AnyAst;
+                     typeId: string): bool =
+  ## RFC-0016 PRC-05e-e. `ptrAst` equals, on path `p` (`sameTerm`), the
+  ## address of a live part cell of the current frame (a field or element
+  ## cell, `Path.elemCells`) of the pointee type `typeId`. A dead cell (Nim
+  ## may have freed its memory) is never matched.
+  for e in p.elemCells:
+    if e.frame != w.frame.frameId or e.dead or
+       refPointeeTypeId(e.ty) != typeId:
+      continue
+    if sameTerm(ctx, w, p, ptrAst, e.refAst): return true
+  false
+
 proc ptrTargets(ctx: Z3Context; w: var WalkCtx; p: Path; ptrAst: Z3AnyAst;
                 pointee: IRType; refSort: RawZ3Sort; typeId: string):
     tuple[sel: Z3AnyAst; targets: seq[PtrTarget]; decline: string] =
@@ -2710,6 +2723,14 @@ proc ptrTargets(ctx: Z3Context; w: var WalkCtx; p: Path; ptrAst: Z3AnyAst;
   # pointer flowed (a callee's formal, a closure's argument).
   for r in p.liveRefs.getOrDefault(typeId, @[]):
     if r.raw == ptrAst.raw: return
+  # RFC-0016 PRC-05e-e: a pointer equal on this path to a part cell of this
+  # frame (`Path.elemCells`: `addr o.a`, `addr s[i]`) is that cell, as the
+  # cell's own term is above. A callee's `ptr` result is a term of its own,
+  # equal to the cell only in the path condition: `pa(a)` returning
+  # `unsafeAddr a.x` of the formal the walk passes as `a`'s location is the
+  # field cell the callee took, which `carryElemCells` made this frame's,
+  # and which the frame keeps equal to `a.x` (`syncElemCells`).
+  if framePartCellIs(ctx, w, p, ptrAst, typeId): return
   result.decline = ptrRouteDecline(p, ptrAst, $pointee)   # RFC-0005 S8cs
   if result.decline.len > 0: return
   if not ptrScalarPointee(pointee): return

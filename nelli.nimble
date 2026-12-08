@@ -2227,6 +2227,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc05e_arc",
             "tsymex_0016_prc05k_clearpop",
             "tsymex_0016_prc05h_twoelems",
+            "tsymex_0016_prc05hb_partition",
             "tsymex_0016_prc05j_varcopy",
             "tsymex_0016_prc05i_ptrview",
             "tsymex_0016_prc05a_lent",

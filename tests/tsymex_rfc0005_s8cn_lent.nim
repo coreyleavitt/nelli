@@ -182,13 +182,16 @@ suite "S8cn: seq `items` with a write in the body":
     declined(iPtrGlobal, "ipg_new", {feUnsupportedOp}); declined(iPtrGlobal, "ipg_old", {feUnsupportedOp})
     declined(iFormalCall, "if_new", {feUnsupportedOp}); declined(iFormalCall, "if_old", {feUnsupportedOp})
     declined(iOpenArray, "oa_new", {feUnsupportedOp}); declined(iOpenArray, "oa_old", {feUnsupportedOp})
-  test "a target in the body of a declined call declines":
+  test "two var actuals of one element are one location in the body":
+    # RFC-0016 PRC-05h(-b) (walker 772): `twoInBody(s[0], s[0])` calls the
+    # callee specialised to one location (`b` spelled as `a`), exact where
+    # the call declined. Native (c and cpp, orc), every n: `tb_new`.
     nativeSees(iTwoInBody, "tb_new", "tb_old")
     block:
-      let k9r = symexFind(iTwoInBody, tLabel("tb_new"))
-      check k9r.status == sxUnknown
-      check k9r.errors.named(feUnsupportedOp)
+      let r = symexFind(iTwoInBody, tLabel("tb_new"))
+      checkpoint "tb_new " & $r.status & "\n" & show(r.errors)
+      check r.status == sxSat
     block:
-      let k9r = symexFind(iTwoInBody, tLabel("tb_old"))
-      check k9r.status == sxUnknown
-      check k9r.errors.named(feUnsupportedOp)
+      let r = symexFind(iTwoInBody, tLabel("tb_old"))
+      checkpoint "tb_old " & $r.status & "\n" & show(r.errors)
+      check r.status == sxUnsat

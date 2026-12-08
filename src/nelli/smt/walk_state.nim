@@ -749,6 +749,7 @@ proc resetWalkState*(maxSplitParts: int) =
     tuple[siteHash: int64, declOrder: int], ClosureBody]()
   regexRecDefConds = @[]
   abstractionSites = @[]   ## RFC-0016 PRC-41b
+  fmodTermIds = @[]        ## RFC-0016 PRC-41b: AST ids of the context reset
   regexRecFactConds = @[]
   regexPointSites = @[]
   regexLimitSites = @[]

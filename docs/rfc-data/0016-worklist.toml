@@ -734,12 +734,23 @@ pins = ["tsymex_0016_prc05_gb", "tsymex_0016_prc05_g"]
 id = "PRC-05g-c"
 table = "5.2b"
 title = "A char of a module-level string passed as `var` to a callee that reaches the string by name"
-state = "open"
-note = "`feUnsupportedOp`, pinned (`tsymex_0016_prc05_gb` `strCall`): `strCharLoc` declines a string held by a global at parse time (a module-level string may be a literal's read-only payload). Native (c and cpp, orc): a write through the formal into a literal's payload is a SIGSEGV, and a by-name write after a literal-sharing assignment detaches the payload the formal still points at (native reads `a` where a cell model reads `q`). Suggested design: a global-root `strchar` binding (the global as the `slot` root, as PRC-05g-b's `gvarElem` for a seq) only when the walk knows the global string owns its payload (SND-STRLIT ownership tracking: written in the walk from an owned value, `$k`, `add`, a `newString`), with the same effect summary over the callee (any by-name write that may share a literal, a whole assignment, `add`, `setLen`, a pointer dereference: may detach); a literal or unknown payload (the entry value, a literal assignment) stays declined by name."
+state = "closed"
+note = "closed on `wip/w5-p05gb` (walker 800 placeholder; base 580df38f). (1) a char of a module-level string the walk knows owns its payload (`sbOwned`: written from `$n`, `add`) passed as `var char` is the string's own byte in the callee (`globalSlotLoc` mode `gvar`/`gvarElem` over a string root; `globalSlotBinds`; `strCharLoc` records the global's `strchar` check instead of declining at parse time): a store through the formal is seen by name and a by-name store through the formal, exact (native `z`, `q`). (2) a string element of a global seq or array passed as `var string` is the element's cell, exact even on a literal's payload (a write through either name readies the payload in the cell; native `q`, `z`). Residue, each exact: (4) a char of a string element of a global seq or array (`secW(gsS[0][0])`): a `gvarElem` loc with two index steps, a `slot` entry with path `[` (`syncAddrCells` steps into the element), and the element's `strchar` check; the effect summary also scans for header writes of an element string (`calleeMayResizeGlobal` `elemStr`: `elemStrMayMove`, an `add`/`setLen`/whole assignment/`var string` actual/`mitems`, by name or through a helper, and a dereference whose pointee may be or hold the element type) and a marker declines the call by name when it may (natively the formal keeps the old payload, which Nim may free). (5) a char formal bound so, passed on to a further callee, is bound to the same byte (`globalSlotBinds` `callerCells` over a string root or a two-step entry). (6) ownership known only as a term (`strOwnT`, an `array[N, string]` read at a symbolic index): bound when the path proves it owned (`loopArmInfeasible` on the term's negation, in `globalSlotBinds` and in the `strchar` check, which no longer splits off an infeasible crash side), else declined. A char store through the formal keeps the string's ownership. By design declined, named: a literal's char (native `a`: a by-name store copies the payload away from the formal; a store through the formal faults), the entry value (ownership unknown), a header write while the char is held. Split to PRC-05g-d: a store through the char formal into an element string (`secV`)."
 source = "PRC-05g-b"
-evidence = "probed at walker 800 placeholder (`tsymex_0016_prc05_gb` `strCall`, c and cpp)"
+evidence = "red at 62b960fb (sections (4)-(6) of `tsymex_0016_prc05_gc`, c); green (800 placeholder, c and cpp): tests/tsymex_0016_prc05_gc.nim sections (1)-(6), each definite verdict `pinFind`ed natively. Mutations: deleting the `sbOwned` guard in `globalSlotBinds` turned `strLitR` (a callee that only reads its formal, so no `strchar` check) into a trusted `sxSat` on `q` where native reads `a`; `strLit` did not notice (its callee's `strchar` check declines first), so `strLitR` is pinned (commit d6c3bb2c). Passing no ownership proof to `globalSlotBinds` reddens (6)."
 cells = []
-pins = ["tsymex_0016_prc05_gb"]
+pins = ["tsymex_0016_prc05_gc", "tsymex_0016_prc05_gb"]
+
+[[row]]
+id = "PRC-05g-d"
+table = "5.2b"
+title = "A store through a `var char` formal into a string element of a module-level seq or array the callee also reaches by name"
+state = "open"
+note = "`feUnsupportedOp`, pinned (`tsymex_0016_prc05_gc` `secVOwn`/`secVOwnNot`: `v = 'z'` then `gsS[i][0]`, native `z`). The by-name store `gsS[i][k] = c` is exact (`secOwn`); the formal's store written back into the element through `locSet` over the seq (`syncAddrCells`, a `slot` entry with path `[`) left an unbound variable in the query (`beSolverUndef`, Z3 \"Formulas should not contain unbound variables\"), so it declines by name (\"is not written back into the element\"). Suggested: lower the write-back as the by-name element char store lowers (`iekStrSetAt` over the element), or find the unbound term in `seqOwnStore`/`storeSeqElem` for a string element built by `strSetAtValue`."
+source = "PRC-05g-c"
+evidence = "probed at walker 800 placeholder (c): `beSolverUndef` before the decline; the decline pinned on c and cpp"
+cells = []
+pins = ["tsymex_0016_prc05_gc"]
 
 [[row]]
 id = "PRC-05h"

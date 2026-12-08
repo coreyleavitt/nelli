@@ -183,7 +183,7 @@ suite "S8cn: seq `items` with a write in the body":
     declined(iFormalCall, "if_new", {feUnsupportedOp}); declined(iFormalCall, "if_old", {feUnsupportedOp})
     declined(iOpenArray, "oa_new", {feUnsupportedOp}); declined(iOpenArray, "oa_old", {feUnsupportedOp})
   test "two var actuals of one element are one location in the body":
-    # RFC-0016 PRC-05h(-b) (walker 772): `twoInBody(s[0], s[0])` calls the
+    # RFC-0016 PRC-05h(-b) (walker 746): `twoInBody(s[0], s[0])` calls the
     # callee specialised to one location (`b` spelled as `a`), exact where
     # the call declined. Native (c and cpp, orc), every n: `tb_new`.
     nativeSees(iTwoInBody, "tb_new", "tb_old")

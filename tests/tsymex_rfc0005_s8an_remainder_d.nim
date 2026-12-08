@@ -177,7 +177,7 @@ suite "S8an (3): a module-level var reached from a callee":
     pinDecline(sutIdxAlias, declKey, feUnsupportedOp, tLabel("ia_dead"), "s[i]")
 
   test "one variable passed to two var formals is one location":
-    ## RFC-0016 PRC-05h(-b) (walker 772): `setIJ(i, i)` calls the callee
+    ## RFC-0016 PRC-05h(-b) (walker 746): `setIJ(i, i)` calls the callee
     ## specialised to one location (`j` spelled as `x`), exact where S8an
     ## declined. Native (c and cpp, orc): `i == 7` (`x`'s write is the last).
     verdict(sutDupVar, "dv", sxSat)

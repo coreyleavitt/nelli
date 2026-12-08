@@ -197,7 +197,7 @@ suite "S8bh: stacked on S8ax and S8be (batch 4)":
     discard clean(sutTupExpr, "te", sxSat)
 
   test "var actuals one location at equal computed indices":
-    # RFC-0016 PRC-05h-b (walker 772): as a direct call does (`userCallStmt`),
+    # RFC-0016 PRC-05h-b (walker 746): as a direct call does (`userCallStmt`),
     # the call forks on `i == j` and the equal arm calls the callee
     # specialised to one location; exact where the equal-index path declined.
     # Native (c and cpp, orc), every (i, j) in 0..2: equal leaves `a[i] == 1`

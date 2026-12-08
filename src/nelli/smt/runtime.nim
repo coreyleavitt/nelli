@@ -5569,19 +5569,20 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
               src.indexesInto(c.slot) or slotCharStore
             if vCh and tCh and not lastWriteTo(src, c.local) and not tabLast:
               viewWhy = "the view and the seq were both written in one statement"
-            elif vCh and not tabLast and nP > 0:
-              # RFC-0016 PRC-05g-c: a store through the formal into a char of
-              # a global seq's or array's string element: written back into
-              # the element (`locSet` over the seq), the query carries an
-              # unbound variable (`beSolverUndef`); declined by name until the
-              # store is lowered as the by-name `gsS[i][k] = c` is (PRC-05g-d).
-              viewWhy = "a store through a `var char` formal into a string " &
-                        "element of a module-level seq or array is not " &
-                        "written back into the element (PRC-05g-d)"
-              continue
             elif vCh and not tabLast:
+              # RFC-0016 PRC-05g-d: a char of a global seq's or array's string
+              # element is spliced in as a one-char string, the form the
+              # by-name `gsS[i][k] = c` takes (`iekStrSetAt` over a char
+              # literal): `strSetAtValue`'s `seq.mapi` form for a char term,
+              # stored into the seq's string array, left a lambda's bound
+              # variable unbound in the query (Z3 "Formulas should not contain
+              # unbound variables") and its refutation ran out of budget.
+              let cv = if nP > 0 and xv.kind == svBV8:
+                         SymVal(kind: svString, strBuf: sbOwned,
+                                str: fromCode(toZ3Int(xv)))
+                       else: xv
               var nv = (if tabV.kind == svString:
-                          some(strSetAtValue(tabV.str, toZ3Int(eIxs[0]), xv))
+                          some(strSetAtValue(tabV.str, toZ3Int(eIxs[0]), cv))
                         else: slotElemSet(tabV, eIxs, xv))
               if tabV.kind == svString and nv.isSome:
                 # RFC-0016 PRC-05g-c: a char store keeps the payload's owner

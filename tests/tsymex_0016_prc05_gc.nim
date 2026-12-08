@@ -13,6 +13,10 @@
 ##   payload in that cell, so it is one location even on a literal's payload
 ##   (native `q`, `z`, `3`).
 ##
+## * (7) a store through a `var char` formal into a char of a string element
+##   of a global seq or array, read by name in the callee (`v = 'z'` then
+##   `gsS[i][0]`): one location (native `z`, the other element unchanged).
+##
 ## Declined by name: (3) a char of a string whose payload may be a literal's
 ## (a literal assignment: a by-name store copies the payload first and the
 ## formal keeps the literal, native `a`; a store through the formal faults)
@@ -163,6 +167,40 @@ proc secVOwnNot(n: int) =
   guardN()
   gsS = @["ab", $n]
   if secV(gsS[1][0], 1) != 'z': symexTarget("hit")
+proc secVK(v: var char; i, k: int): char =
+  v = 'z'
+  gsS[i][k]
+proc secVKOwn(n: int) =        # a computed char index
+  guardN()
+  if n < 10: return
+  let k = n and 1
+  gsS = @["ab", $n]
+  if secVK(gsS[1][k], 1, k) == 'z': symexTarget("hit")
+proc secVKOwnNot(n: int) =
+  guardN()
+  if n < 10: return
+  let k = n and 1
+  gsS = @["ab", $n]
+  if secVK(gsS[1][k], 1, k) != 'z': symexTarget("hit")
+proc secVOther(n: int) =       # the other element keeps its byte
+  guardN()
+  gsS = @["ab", $n]
+  if secV(gsS[1][0], 0) == 'a': symexTarget("hit")
+proc secVOtherNot(n: int) =
+  guardN()
+  gsS = @["ab", $n]
+  if secV(gsS[1][0], 0) != 'a': symexTarget("hit")
+proc secAV(v: var char; i: int): char =
+  v = 'z'
+  gaS[i][0]
+proc secAVOwn(n: int) =
+  guardN()
+  gaS = ["ab", $n]
+  if secAV(gaS[1][0], 1) == 'z': symexTarget("hit")
+proc secAVOwnNot(n: int) =
+  guardN()
+  gaS = ["ab", $n]
+  if secAV(gaS[1][0], 1) != 'z': symexTarget("hit")
 proc secA(v: var char): char =
   gaS[1][0] = 'q'
   v
@@ -276,9 +314,15 @@ suite "PRC-05g-c: a string of a global reached through a var formal and by name"
     pinDecline(secGrowHCall, declKey, feUnsupportedOp, needle = "gsS")
     pinDecline(secWholeCall, declKey, feUnsupportedOp, needle = "gsS")
 
-  test "(4) a store through the char formal into the element: declined (PRC-05g-d)":
-    pinDecline(secVOwn, declKey, feUnsupportedOp, needle = "PRC-05g-d")
-    pinDecline(secVOwnNot, declKey, feUnsupportedOp, needle = "PRC-05g-d")
+  test "(7) a store through the char formal into the element string: exact":
+    check pinFind(secVOwn, tLabel("hit")).status == sxSat
+    check pinFind(secVOwnNot, tLabel("hit")).status == sxUnsat
+    check pinFind(secVKOwn, tLabel("hit")).status == sxSat
+    check pinFind(secVKOwnNot, tLabel("hit")).status == sxUnsat
+    check pinFind(secVOther, tLabel("hit")).status == sxSat
+    check pinFind(secVOtherNot, tLabel("hit")).status == sxUnsat
+    check pinFind(secAVOwn, tLabel("hit")).status == sxSat
+    check pinFind(secAVOwnNot, tLabel("hit")).status == sxUnsat
 
   test "(5) a char formal passed on to a further callee: exact":
     check pinFind(strPassOwn, tLabel("hit")).status == sxSat

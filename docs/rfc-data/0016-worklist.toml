@@ -664,6 +664,18 @@ cells = []
 pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05e_orc", "tsymex_0016_prc05e_arc"]
 
 [[row]]
+id = "PRC-05e-b"
+table = "5.2b"
+title = "PRC-05e's specialisation through a callee that calls a user routine or writes another non-local"
+state = "closed"
+note = "closed at walker 775 (placeholder; base 9c52f04e). Native probe (c and cpp; orc and arc, each at default, `-d:release`, `-d:danger`; identical on all twelve): with `let c = s` over the by-value formal and the element written as in PRC-05e, `c[0]` reads 9 when the callee also calls a pure routine, a routine writing a distinct global, hands the pointer or the ref on to a routine writing an element through it, writes module-level variables, writes a `var` formal bound to another variable, or writes a ref of another type, and when the same ref is passed to two formals (the one written is itself the ref reaching the actual). Model (`dsl_parser.nim`): `scanPtrAlias` admits a user call whose effect summary (`scanOpaqueEffects`) is inert, reaches no `ptr` cell, no ref cell of the actual's type or of an inheriting type, no capture of the actual's root and not every global, and which is handed neither the by-value formal nor a `let` over it (`ptrAliasUserCall`); a routine handed the pointer or ref formal itself is scanned as the callee is, its formal spelled as the location (the `p[]` spelling taken from it when the callee spells none); a write rooted at no callee local is admitted when it provably misses the location (`ptrAliasWriteApart`: a module-level variable, a `var` formal whose actual is rooted at another variable, a ref cell of another type with no inheritance, never through a `ptr`). Declined by design: a handed-on whole assignment (natively a read of freed memory: 1), a `var` formal bound to the same root (natively 9; not proved apart), another ref of the actual's type (it may be the same object), a `var` formal written in a routine the pointer is handed on to, and everything PRC-05e declines (whole assignment, `add`/`setLen`, strings, refc, unmeasured managers)."
+source = "PRC-05e follow-up (2026-12-07)"
+evidence = "red (walker 743): `pureCall`, `callGlobal`, `transPtr`, `transRef`, `writeGlobal`, `varOther`, `refOther` `sxUnknown` (`feUnsupportedOp`; `refSame` measured after GREEN, decided), floor failed; green (775, local c, orc and arc): a sat and a refuting twin each, `pinFind`-judged natively, in `tests/tsymex_0016_prc05e_orc.nim` and `tests/tsymex_0016_prc05e_arc.nim` (cases in `s0016_prc05e_cases.nim`); `refSame` (the same ref to two formals) decided through the formal it writes; `transWhole`, `varSame` `pinDecline`d. No other test passes a by-value seq or object beside `addr` of it or a ref to it to a callee of these shapes."
+moves = "a callee calling a user routine bounded away from the location, handing the pointer or ref on to an element write, or writing a non-local the location is not: declined before, decided"
+cells = []
+pins = ["tsymex_0016_prc05e_orc", "tsymex_0016_prc05e_arc"]
+
+[[row]]
 id = "PRC-05f"
 table = "5.2b"
 title = "A `var`, parameter or computed proc value handed a view and its Table (`closureTakesView`)"

@@ -123,6 +123,140 @@ proc ptrStr(n: int) =
   var s = "a" & $n
   lfStr(s, addr s)
 
+# PRC-05e-b. The callee calls a user routine, or writes a non-local the
+# location cannot be. Measured natively (c and cpp; orc and arc, each at
+# default, `-d:release`, `-d:danger`; all twelve identical): each reads 9.
+type Q = ref object
+  f: int
+  s: seq[int]
+var gbI: int
+var gbS = @[0]
+proc bPure(a: int): int = a + 1
+proc bSetElem(q: ptr seq[int]; v: int) = q[][0] = v
+proc bSetElemR(q: R; v: int) = q.s[0] = v
+proc bWholeP(q: ptr seq[int]) = q[] = @[9]
+proc bBumpG() = gbI = 7
+
+# 5. A user routine that reaches nothing of the location.
+proc lfPure(s: seq[int]; p: ptr seq[int]) =
+  let c = s
+  p[][0] = bPure(8)
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc pureCall(n: int) =
+  guardN()
+  var s = @[n]
+  lfPure(s, addr s)
+
+# 6. The pointer handed on to a routine that writes an element through it.
+proc lfTrans(s: seq[int]; p: ptr seq[int]) =
+  let c = s
+  bSetElem(p, 9)
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc transPtr(n: int) =
+  guardN()
+  var s = @[n]
+  lfTrans(s, addr s)
+
+# 6r. The ref handed on to such a routine.
+proc lfTransR(s: seq[int]; r: R) =
+  let c = s
+  bSetElemR(r, 9)
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc transRef(n: int) =
+  guardN()
+  let r = R(s: @[n])
+  lfTransR(r.s, r)
+
+# 7. A routine writing a global, and the callee writing globals itself.
+proc lfCallG(s: seq[int]; p: ptr seq[int]) =
+  let c = s
+  bBumpG()
+  p[][0] = 9
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc callGlobal(n: int) =
+  guardN()
+  var s = @[n]
+  lfCallG(s, addr s)
+proc lfWriteG(s: seq[int]; p: ptr seq[int]) =
+  let c = s
+  gbI = 3
+  gbS = @[4]
+  p[][0] = 9
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc writeGlobal(n: int) =
+  guardN()
+  var s = @[n]
+  lfWriteG(s, addr s)
+
+# 8. A `var` formal whose actual is another root.
+proc lfVarO(s: seq[int]; p: ptr seq[int]; v: var seq[int]) =
+  let c = s
+  v[0] = 5
+  p[][0] = 9
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc varOther(n: int) =
+  guardN()
+  var s = @[n]
+  var o = @[1]
+  lfVarO(s, addr s, o)
+
+# 9. A ref of another type written beside the ref that reaches the actual.
+proc lfRefO(s: seq[int]; r: R; q: Q) =
+  let c = s
+  q.f = 5
+  q.s[0] = 5
+  r.s[0] = 9
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc refOther(n: int) =
+  guardN()
+  let r = R(s: @[n])
+  let q = Q(s: @[1])
+  lfRefO(r.s, r, q)
+
+# Declined by name: a routine assigning the whole seq through the pointer it
+# is handed (the formal's payload is freed: natively 1), and a `var` formal
+# whose actual is the same root (natively 9; not proved apart).
+proc lfTransW(s: seq[int]; p: ptr seq[int]) =
+  let c = s
+  bWholeP(p)
+  if c[0] == 9: symexTarget("new")
+proc transWhole(n: int) =
+  guardN()
+  var s = @[n]
+  lfTransW(s, addr s)
+proc lfVarS(s: seq[int]; p: ptr seq[int]; v: var seq[int]) =
+  let c = s
+  v[0] = 9
+  p[][0] = 9
+  if c[0] == 9: symexTarget("new")
+proc varSame(n: int) =
+  guardN()
+  var s = @[n]
+  lfVarS(s, addr s, s)
+
+# 10. The same ref passed twice: the second formal reaches the actual too,
+# and the write through it is the element write (natively 9).
+proc lfRefS(s: seq[int]; r: R; q: R) =
+  let c = s
+  q.s[0] = 9
+  if c[0] == 9: symexTarget("new")
+  if c[0] != 9: symexTarget("old")
+proc refSame(n: int) =
+  guardN()
+  let r = R(s: @[n])
+  lfRefS(r.s, r, r)
+
+proc `>=`(v: string; floor: int): bool =
+  ## The walker version, a decimal string, against a floor.
+  v.parseInt >= floor
+
 template twinsNew(p: untyped) =
   check pinFind(p, tLabel("new")).status == sxSat
   check pinFind(p, tLabel("old")).status == sxUnsat
@@ -149,3 +283,19 @@ proc prc05eSuite*(mmName: string) =
       pinDecline(ptrAdd, declKey, feUnsupportedOp, needle = "memory")
       pinDecline(ptrStr, declKey, feUnsupportedOp, needle = "memory")
       pinDecline(refWhole, declKey, feUnsupportedOp, needle = "memory")
+    test "PRC-05e-b: walker version floor":
+      check symexWalkerVersion >= 775
+    test "PRC-05e-b: a user routine the location is beyond":
+      twinsNew(pureCall)
+      twinsNew(callGlobal)
+    test "PRC-05e-b: the pointer or ref handed on to an element write":
+      twinsNew(transPtr)
+      twinsNew(transRef)
+    test "PRC-05e-b: a non-local the location cannot be":
+      twinsNew(writeGlobal)
+      twinsNew(varOther)
+      twinsNew(refOther)
+      twinsNew(refSame)
+    test "PRC-05e-b: a handed-on whole assignment, a same-root `var`: declined":
+      pinDecline(transWhole, declKey, feUnsupportedOp, needle = "memory")
+      pinDecline(varSame, declKey, feUnsupportedOp, needle = "memory")

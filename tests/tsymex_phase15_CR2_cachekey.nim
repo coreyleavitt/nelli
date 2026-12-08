@@ -17,6 +17,10 @@ import std/[unittest, strutils, options]
 import nelli/smt/canonicalize
 import nelli/smt/types
 import nelli/smt/buildprofile
+
+proc `>=`(v: string; floor: int): bool =
+  ## The walker version, a decimal string, against a floor.
+  v.parseInt >= floor
 from z3 import z3FullVersion
 
 suite "Phase 15 CR-2 — four missing settings now in cache key":
@@ -1930,8 +1934,10 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 741
     check parseInt(symexWalkerVersion) >= 742
     ## RFC-0016 PRC-05j (742->743, renumbered from 774 at landing): a `var` local bound from a container formal is a copy, so a callee holding the Table in one under a live `mpairs` view decides; a `let` over a formal stays declined. New `IRStmt.isLet.lIsVarCopy` field: key bytes change for every `var` local (`St<Lv:`).
-    check symexWalkerVersion == "743"
     check parseInt(symexWalkerVersion) >= 743
+    ## RFC-0016 PRC-05e-b (743->775, placeholder): a callee calling a user routine whose writes are bounded away from the location, handing the pointer or ref on to an element write, or writing a non-local the location provably is not, is specialised as PRC-05e's (`ptrAliasBinds`). Verdicts change; no key bytes change.
+    check symexWalkerVersion == "775"
+    check symexWalkerVersion >= 775
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

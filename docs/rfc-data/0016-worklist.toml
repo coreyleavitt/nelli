@@ -691,9 +691,35 @@ pins = ["tsymex_rfc0005_s8cq_byvalue12", "tsymex_0016_prc05e_orc", "tsymex_0016_
 id = "PRC-05e-d"
 table = "5.2b"
 title = "A by-address object formal handed on to the routine that takes its address (`midP(a) = keepP(a)`)"
-state = "open"
-note = "Open. Natively (the twelve builds of PRC-05e-c) `keepP`'s `unsafeAddr a.x` is the caller's live `o.x` through `midP`, so the write after the call is read through `gPi`; declined today (`l16` in `tsymex_rfc0005_s8cq_byvalue12`): only the callee that takes the address passes its formal as the actual's location (`objectFormalIsActual`). Model: carry the location through a by-address formal handed on unchanged."
+state = "closed"
+note = "closed at walker 751 (renumbered from 790; base 6a35b056). Native (the file's own `nat` loop, x over 1 and 2; c and cpp, each at default and `-d:release`, orc): `l16` (`midP(a) = keepP(a)`), `l17` (two hops, `midP2(a) = midP(a)`) and `l20` (a recursive chain, `midR(a, 2)`) hit `_w` on every build: `keepP`'s `unsafeAddr a.x` is the caller's live `o.x`. Model (`dsl_parser.nim`): `addrTakenArrayFormal` also counts a formal the body hands on unchanged (conversions aside) to a top-level, non-generic `proc` or `func` whose formal there is itself one (recursively, `seen` stopping a cycle; never from inside a nested routine), so every hop is a formal Nim passes by address (an array, or `cgPassedByAddress` `cpAddress` with no case part) and the walk passes each as a `var` formal; `arrayFormalActualDecline` admits the handed-on formal at the inner call when its own routine is non-generic and passes it so (`handedOnFormalIsActual`). Declined by design: `l18` (`O1`, copied at each hop: the address is a dead copy), a hand-on inside a nested routine (a capture is the closure's copy), a generic routine on the chain. Gap moved to PRC-05e-e: a middle routine writing its formal through a pointer before the hand-on (`l19` `pa(a)[] = 7`, `l21` `(unsafeAddr a.x)[] = 7`), 7 then 50 natively on every build above, declined (S8bh: a pointer into a `var` formal the walk copies in and out; `l21` also S8bs's element cell)."
 source = "PRC-05e-c (2026-12-07)"
+evidence = "red (walker 748, local c): `l16`, `l17`, `l20` `sxUnknown` (`argument a of keepP ... a location the walk passes as a copy`); green (790; c and cpp, default and `-d:release`): sat and refuting twins pinned against Nim in `tests/tsymex_rfc0005_s8cq_byvalue12.nim`, `l18` `pinFree`d declined, `l19`/`l21` pinned declined with their native hits, floor `>= 790`. Mutation: the hand-on disabled in `addrTakenArrayFormal` turns `l16`, `l17`, `l20` (both twins) red; restored, `cmp` clean."
+moves = "a by-address formal handed on, unchanged, to the routine taking its address: declined before, decided"
+cells = []
+pins = ["tsymex_rfc0005_s8cq_byvalue12"]
+
+[[row]]
+id = "PRC-05e-e"
+table = "5.2b"
+title = "A pointer into a by-address formal the walk passes as a `var` (`midW(a) = (pa(a)[] = 7; keepP(a))`)"
+state = "closed"
+note = "closed at walker 751 (renumbered from 790; base 324d8530). Native (the file's own `nat` loop, x over 1 and 2; c and cpp at default orc, c `-d:release`, cpp `--mm:arc`; the earlier probe also c and cpp at default and `-d:release` under orc and c under arc, x over 1, 2, 0, -7, 49, 51, 999, -999): `l24` (`midRd(a) = (pa(a)[] = 7; a.x)`) reads 7 in the callee and in the caller, `l19` (`pa(a)[] = 7`, then `keepP(a)`) reads 7 then 50 through `gPi`; `l22` (`midE(a) = gPi = pa(a)`, written after the return) and `l23` (`let p = unsafeAddr a.x; gPi = p`) hit `_w`; `l25` (`O1`, copied) hits `_n`; `l26`/`l27` (a nested closure in the middle routine taking `unsafeAddr a.x`) hit `l26_n` and `l27_w` (the closure's copy reads 7, `o.x` stays x). Model (`runtime_heap.nim`, `framePartCellIs`): a pointer equal on the path (`sameTerm`) to a live part cell of the current frame (`Path.elemCells`, a field or element cell) is that cell, as the cell's own term already was. `pa(a)` returns a term of its own, equal to the field cell `pa` took only in the path condition; `carryElemCells` had made that cell the middle routine's (root `a`), and the frame keeps it equal to `a.x` (`syncElemCells`), so a write through it is the formal's field, read back in the callee and copied out to the caller. Exact because the formal is the caller's location (PRC-05e-d) and the cell is the field's address in it; a dead cell is never matched. Nested routines (`dsl_parser.nim`, `addrTakenArrayFormal`): an `addr` taken inside a nested routine no longer makes the middle formal a `var` (the closure's capture is its own copy); `l26`/`l27` stay declined (S8bo). `l19` then needed PRC-05e-f."
+source = "PRC-05e-d (2026-12-08)"
+evidence = "red (walker 790, local c): `l19`, `l24` `sxUnknown` (S8bh `dereferenced while midW/midRd runs`), four checks; green (790; c and cpp at default, c `-d:release`, cpp `--mm:arc`): sat and refuting twins pinned against Nim in `tests/tsymex_rfc0005_s8cq_byvalue12.nim` (`l19`, `l22`, `l23`, `l24`); `l25`, `l26`, `l27` pinned declined with their native hits. Mutation: the derived pointer compared to a fresh cell in `framePartCellIs` turns `l19` and `l24` (both twins, four checks) red; restored, `cmp` clean."
+moves = "a pointer a callee returns into a by-address formal's field: declined before, decided"
+cells = []
+pins = ["tsymex_rfc0005_s8cq_byvalue12"]
+
+[[row]]
+id = "PRC-05e-f"
+table = "5.2b"
+title = "A whole variable with field cells passed to a by-address formal (`(unsafeAddr a.x)[] = 7; keepP(a)`)"
+state = "closed"
+note = "closed at walker 751 (renumbered from 790; base 324d8530). Native (as PRC-05e-e): `l21` (`midU(a) = ((unsafeAddr a.x)[] = 7; keepP(a))`) reads 7 then 50 through `gPi`; `l29`, a plain local doing `let p = addr o.x; p[] = 7; keepP(o)`, reads 7 then 50 too. `l21` declined at S8bs (`bindVarLocs`, `runtime.nim`: \"a part of an element of `a`, which has element cells\", the element branch binding only `[\"[\"]`); `l29` was already exact (its actual is a plain local, which reaches `keepP` by another route; not measured before the change). Model (`bindVarLocs`): the whole variable (an empty path, `var` or `ptr` mode) whose only cells are field cells, passed to a formal the walk binds as a `var` of that variable (`varArgs`), binds nothing more: `inheritElemCells` gives the callee's frame the field cells under the formal's name, `walkFieldCell` then finds the one it has (the same address), and `carryElemCells` hands them back. Exact because the formal is the variable's location. Element cells of a seq passed whole keep the decline."
+source = "PRC-05e-e (2026-12-08)"
+evidence = "red (walker 790, local c): `l21` `sxUnknown` (S8bs), and `l19` after PRC-05e-e; green (790; c and cpp at default, c `-d:release`, cpp `--mm:arc`): `l21`, `l29` sat and refuting twins pinned against Nim in `tests/tsymex_rfc0005_s8cq_byvalue12.nim`. No separate mutation."
+moves = "a whole variable with field cells handed to a by-address formal: declined before, decided"
 cells = []
 pins = ["tsymex_rfc0005_s8cq_byvalue12"]
 

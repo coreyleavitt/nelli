@@ -1945,8 +1945,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-41b (748->749, renumbered from 781 at landing): a query holding a float `mod` circuit and no sequence term runs on the bit-level tactic pipeline (`fmodPipeline`); and a query holding a registered family's term (`fmod`) is first asked abstracted, the term a fresh constant under the family's lemmas, a SAT confirmed with the free constants fixed (`familyAbstractionCheck`). Verdicts change; no key bytes change.
     check parseInt(symexWalkerVersion) >= 749
     ## RFC-0016 INT-06b (749->750, renumbered from 784 at landing): an array access whose index the path confines to a window of at most `termWalkMaxDepth` positions is exact wherever the window sits (`provenIndexWindow` bisects for its bounds); a wider or unconfined one is exact for an element of scalars (a flat read, `flatArraySelect`; a per-position write), else declines by name. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "750"
     check parseInt(symexWalkerVersion) >= 750
+    ## RFC-0016 PRC-05e-d (750->751, renumbered from 790 at landing): a by-address formal handed on unchanged to a routine that passes its formal as the actual's location is that location too, transitively. Verdicts change; key bytes change for a routine whose formal is so handed on (now a `var` parameter in the IR).
+    check symexWalkerVersion == "751"
+    check parseInt(symexWalkerVersion) >= 751
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

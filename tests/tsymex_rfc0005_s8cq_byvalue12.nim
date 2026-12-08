@@ -50,9 +50,31 @@
 ## keepP(a)`): natively the caller's field, hit on the twelve builds, but
 ## declined (a gap of this row: only the callee that takes the address passes
 ## its formal as the actual's location).
+##
+## `l16` is exact since RFC-0016 PRC-05e-d: a by-address formal handed on
+## unchanged to a formal that is itself the actual's location is one too
+## (`addrTakenArrayFormal`, transitively; the call site admits the formal,
+## `handedOnFormalIsActual`). `l17` is a two-hop chain (`midP2`), `l20` a
+## recursive one (`midR`): each hits `_w` natively. `l18` (`midP1` over `O1`,
+## copied at each hop) keeps its decline: the address is a dead copy; not run
+## natively. `l19` (`pa(a)[] = 7` in the middle) and `l21` (`(unsafeAddr
+## a.x)[] = 7` in the middle) read 7 then 50 natively but stay declined: a
+## pointer into the middle routine's formal, now a `var` the walk copies in
+## and out, is S8bh's unknown-origin pointer (and S8bs's element cell for
+## `l21`), row PRC-05e-e.
+##
+## Since RFC-0016 PRC-05e-e `l24` (`midRd`: `pa(a)[] = 7; a.x`) and `l19` are
+## exact: `pa(a)` is the field cell `pa` took, carried to the middle routine
+## and equal to it in the path condition (`framePartCellIs`). `l22` and `l23`
+## were already exact. `l25` (`O1`, copied; natively `_n`) and `l26`/`l27` (a
+## nested closure taking `unsafeAddr a.x`; natively `l26_n`, `l27_w`) stay
+## declined. Since PRC-05e-f `l21` and `l29` (a plain local: `addr o.x`, then
+## `keepP(o)`) are exact: a whole variable whose only cells are field cells,
+## handed to a by-address formal, carries them under the formal's name.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
+import nelli/smt/canonicalize
 
 var natHits: HashSet[string]
 
@@ -100,6 +122,33 @@ proc keepP(a: O4) = gPi = unsafeAddr a.x
 proc pa1(a: O1): ptr int = unsafeAddr a.x
 proc keepP1(a: O1) = gPi = unsafeAddr a.x
 proc midP(a: O4) = keepP(a)
+proc midP2(a: O4) = midP(a)
+proc midP1(a: O1) = keepP1(a)
+proc midW(a: O4) =
+  pa(a)[] = 7
+  keepP(a)
+proc midU(a: O4) =
+  (unsafeAddr a.x)[] = 7
+  keepP(a)
+proc midE(a: O4) = gPi = pa(a)
+proc midEU(a: O4) =
+  let p = unsafeAddr a.x
+  gPi = p
+proc midRd(a: O4): int =
+  pa(a)[] = 7
+  a.x
+proc midW1(a: O1) =
+  pa1(a)[] = 7
+proc midN(a: O4) =
+  let f = proc () = (unsafeAddr a.x)[] = 7
+  f()
+proc midN2(a: O4): int =
+  let f = proc () = (unsafeAddr a.x)[] = 7
+  f()
+  a.x
+proc midR(a: O4; n: int) =
+  if n > 0: midR(a, n - 1)
+  else: keepP(a)
 proc wg(a: seq[int]): int = (gs[0] = 50; a[0])
 proc wvia(a: seq[int]): int = (gPs[][0] = 50; a[0])
 proc wcell(a: seq[int]): int = (gPi[] = 50; a[0])
@@ -224,6 +273,93 @@ proc l16(x: int) =
   o.x = 50
   if gPi[] == 50: symexTarget("l16_w")
   else: symexTarget("l16_n")
+proc l17(x: int) =
+  if x == 50: return
+  var o = O4(x: x)
+  midP2(o)
+  o.x = 50
+  if gPi[] == 50: symexTarget("l17_w")
+  else: symexTarget("l17_n")
+proc l18(x: int) =
+  if x == 50: return
+  var o = O1(x: x)
+  midP1(o)
+  o.x = 50
+  if gPi[] == 50: symexTarget("l18_w")
+  else: symexTarget("l18_n")
+proc l19(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  midW(o)
+  let r = o.x
+  o.x = 50
+  if r == 7 and gPi[] == 50: symexTarget("l19_w")
+  else: symexTarget("l19_n")
+proc l21(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  midU(o)
+  let r = o.x
+  o.x = 50
+  if r == 7 and gPi[] == 50: symexTarget("l21_w")
+  else: symexTarget("l21_n")
+proc l20(x: int) =
+  if x == 50: return
+  var o = O4(x: x)
+  midR(o, 2)
+  o.x = 50
+  if gPi[] == 50: symexTarget("l20_w")
+  else: symexTarget("l20_n")
+proc l22(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  midE(o)
+  gPi[] = 7
+  let r = o.x
+  o.x = 50
+  if r == 7 and gPi[] == 50: symexTarget("l22_w")
+  else: symexTarget("l22_n")
+proc l23(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  midEU(o)
+  gPi[] = 7
+  if o.x == 7: symexTarget("l23_w")
+  else: symexTarget("l23_n")
+proc l24(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  let r = midRd(o)
+  if r == 7 and o.x == 7: symexTarget("l24_w")
+  else: symexTarget("l24_n")
+proc l25(x: int) =
+  if x == 50 or x == 7: return
+  var o = O1(x: x)
+  midW1(o)
+  if o.x == 7: symexTarget("l25_w")
+  else: symexTarget("l25_n")
+proc l26(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  midN(o)
+  if o.x == 7: symexTarget("l26_w")
+  else: symexTarget("l26_n")
+proc l27(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  let r = midN2(o)
+  if r == 7 and o.x == x: symexTarget("l27_w")
+  else: symexTarget("l27_n")
+proc l29(x: int) =
+  if x == 50 or x == 7: return
+  var o = O4(x: x)
+  let p = addr o.x
+  p[] = 7
+  keepP(o)
+  let r = o.x
+  o.x = 50
+  if r == 7 and gPi[] == 50: symexTarget("l29_w")
+  else: symexTarget("l29_n")
 var gPR: ptr ref int
 proc wPR(a: ref int): int =
   new gPR[]
@@ -243,6 +379,17 @@ for x in [1, 2]:
   nat(l10(x))
   nat(l14(x))
   nat(l16(x))
+  nat(l17(x))
+  nat(l19(x))
+  nat(l20(x))
+  nat(l21(x))
+  nat(l22(x))
+  nat(l23(x))
+  nat(l24(x))
+  nat(l25(x))
+  nat(l26(x))
+  nat(l27(x))
+  nat(l29(x))
 
 suite "tsymex_rfc0005_s8cq_byvalue12":
   test "verdicts against Nim":
@@ -262,8 +409,33 @@ suite "tsymex_rfc0005_s8cq_byvalue12":
     pin(l14, "l14_n", false, sxUnsat)
     pinFree(l15, "l15_50", sxUnknown)
     pinFree(l15, "l15_n", sxUnknown)
-    pin(l16, "l16_w", true, sxUnknown)
-    pin(l16, "l16_n", false, sxUnknown)
+    check parseInt(symexWalkerVersion) >= 751  # RFC-0016 PRC-05e-d
+    pin(l16, "l16_w", true, sxSat)
+    pin(l16, "l16_n", false, sxUnsat)
+    pin(l17, "l17_w", true, sxSat)
+    pin(l17, "l17_n", false, sxUnsat)
+    pinFree(l18, "l18_w", sxUnknown)
+    pinFree(l18, "l18_n", sxUnknown)
+    pin(l19, "l19_w", true, sxSat)
+    pin(l19, "l19_n", false, sxUnsat)
+    pin(l20, "l20_w", true, sxSat)
+    pin(l20, "l20_n", false, sxUnsat)
+    pin(l21, "l21_w", true, sxSat)
+    pin(l21, "l21_n", false, sxUnsat)
+    pin(l22, "l22_w", true, sxSat)
+    pin(l22, "l22_n", false, sxUnsat)
+    pin(l23, "l23_w", true, sxSat)
+    pin(l23, "l23_n", false, sxUnsat)
+    pin(l24, "l24_w", true, sxSat)
+    pin(l24, "l24_n", false, sxUnsat)
+    pin(l25, "l25_w", false, sxUnknown)
+    pin(l25, "l25_n", true, sxUnknown)
+    pin(l26, "l26_w", false, sxUnknown)
+    pin(l26, "l26_n", true, sxUnknown)
+    pin(l27, "l27_w", true, sxUnknown)
+    pin(l27, "l27_n", false, sxUnknown)
+    pin(l29, "l29_w", true, sxSat)
+    pin(l29, "l29_n", false, sxUnsat)
     pin(l07, "l07_50", true, sxSat)
     pin(l07, "l07_n", false, sxUnsat)
     pin(l08, "l08_50", true, sxSat)

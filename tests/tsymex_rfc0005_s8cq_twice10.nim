@@ -134,8 +134,8 @@ suite "tsymex_rfc0005_s8cq_twice10":
   test "verdicts against Nim":
     pin(q01, "q01_once", true, sxUnknown)
     pin(q01, "q01_ne", false, sxUnknown)
-    pin(q02, "q02_once", true, sxUnknown)
-    pin(q02, "q02_ne", false, sxUnknown)
+    pin(q02, "q02_once", true, sxSat)
+    pin(q02, "q02_ne", false, sxUnsat)
     pin(q03, "q03_once", true, sxUnknown)
     pin(q03, "q03_ne", false, sxUnknown)
     pin(q04, "q04_once", true, sxUnknown)

@@ -5642,12 +5642,11 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
       "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
     absSubs.add (term, held[^1])
-  template subst(t: untyped): untyped = substitute(t, absSubs)
   var abstracted: seq[Z3Bool]
-  for r in roots: abstracted.add subst(r)
+  for r in roots: abstracted.add substitute(r, absSubs)
   for k, i in sites:
     var args: seq[Z3AnyAst]
-    for a in abstractionSites[i].args: args.add subst(a)
+    for a in abstractionSites[i].args: args.add substitute(a, absSubs)
     abstracted.add abstractionSites[i].lemmas(held[k], args)
   let pre = if rlimit == 0: bvIntFormRLimit else: min(rlimit, bvIntFormRLimit)
   let savedClock = queryTimeoutMsCur
@@ -5703,7 +5702,7 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
         if not ground(av): judged = false
         vals.add av
         pins.add eqAny(a, av)
-        siteAt.add eqAny(subst(a), av)
+        siteAt.add eqAny(substitute(a, absSubs), av)
       ats.add siteAt
       if not judged: break
       if st.native != nil:

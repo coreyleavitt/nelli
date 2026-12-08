@@ -1934,7 +1934,7 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 743
     check parseInt(symexWalkerVersion) >= 744
     ## RFC-0016 PRC-05i (744->745, renumbered from 776 at landing): a call receiving an `mpairs` view's Table while a pointer to the view is held keeps the pointer's cell and the slot equal in the callee (`viewPtrPrefix`); a key added there declines. Key bytes change only for a call so marked (`viewName`).
-    ## RFC-0016 PRC-41b (745->781, placeholder): a query holding a float `mod` circuit and no sequence term runs on the bit-level tactic pipeline (`fmodPipeline`). Verdicts change; no key bytes change.
+    ## RFC-0016 PRC-41b (745->781, placeholder): a query holding a float `mod` circuit and no sequence term runs on the bit-level tactic pipeline (`fmodPipeline`); and a query holding a registered family's term (`fmod`) is first asked abstracted, the term a fresh constant under the family's lemmas, a SAT confirmed with the free constants fixed (`familyAbstractionCheck`). Verdicts change; no key bytes change.
     check symexWalkerVersion == "781"
     check parseInt(symexWalkerVersion) >= 781
 

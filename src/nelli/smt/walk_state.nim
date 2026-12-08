@@ -633,6 +633,25 @@ var fmodTermIds* {.threadvar.}: seq[int]
   ## (`fmodPipeline`). Only ever selects a solver configuration, so an id a
   ## later context reuses costs time, never a verdict's soundness.
 
+type
+  AbstractionLemmas* = proc (r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] {.nimcall.}
+    ## RFC-0016 PRC-41b. A term family's sound lemmas: facts about `r`, a
+    ## fresh constant standing for one of the family's terms over `args`,
+    ## that the term itself satisfies for every value of `args`.
+  AbstractionSite* = object
+    ## RFC-0016 PRC-41b. One term of a family the solve may abstract
+    ## (`abstractionCheck`): `term`, the exact term (a circuit); `args`, its
+    ## operands; `lemmas`, the family's lemmas; `family`, its name.
+    family*: string
+    term*: Z3AnyAst
+    args*: seq[Z3AnyAst]
+    lemmas*: AbstractionLemmas
+
+var abstractionSites* {.threadvar.}: seq[AbstractionSite]
+  ## RFC-0016 PRC-41b. Every abstractable term built in this walk's context,
+  ## registered by its builder (`fmodBits`). Reset per run
+  ## (`resetWalkState`), released with the thread.
+
 var degradeSymCounter*  {.threadvar.}: int
   ## Round-6 re-review (item 3, walker v115; consolidated round-6 item 1).
   ## Single per-run unique-name counter shared by EVERY fixed-name degrade
@@ -715,6 +734,7 @@ proc resetWalkState*(maxSplitParts: int) =
   currentClosureBodies = initTable[
     tuple[siteHash: int64, declOrder: int], ClosureBody]()
   regexRecDefConds = @[]
+  abstractionSites = @[]   ## RFC-0016 PRC-41b
   regexRecFactConds = @[]
   regexPointSites = @[]
   regexLimitSites = @[]
@@ -768,6 +788,6 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     regexLimitSites, stripDecompConds, stripSynthCounter,
     currentInFlightTypeId, currentInFlightMsg, currentExnRefCounter,
     currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter,
-    fmodTermIds)
+    fmodTermIds, abstractionSites)
 
 registerThreadStateRelease(releaseThreadState)

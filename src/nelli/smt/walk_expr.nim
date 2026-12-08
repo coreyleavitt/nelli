@@ -1945,8 +1945,16 @@ proc concreteScratchCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
   let rlimit = workLeftRLimit(concreteBranchRLimit(settings))
   let before = ownContextUnits
   # RFC-0016 S8co: a call on a pinned subject is its value here.
-  result = ownContextCheck(ownContextSolver(ctx, foldPinnedPoints(ctx, @roots),
-                                            rlimit))
+  let folded = foldPinnedPoints(ctx, @roots)
+  # RFC-0016 PRC-41b: a registered family's term (`fmod`) is abstracted
+  # first (`familyAbstractionCheck`), as in `checkExact`, under one clock.
+  let savedClock = queryTimeoutMsCur
+  defer: queryTimeoutMsCur = savedClock
+  let fam = familyAbstractionCheck(ctx, folded, rlimit, savedClock)
+  if fam.decided: return fam.status
+  if savedClock > 0'u:
+    queryTimeoutMsCur = savedClock - min(savedClock - 1'u, fam.spentMs)
+  result = ownContextCheck(ownContextSolver(ctx, folded, rlimit))
   if result == zsUnknown and uint(max(ownContextUnits - before, 0)) >= rlimit:
     scratchCapped = true
 

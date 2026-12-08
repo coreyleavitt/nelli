@@ -5560,6 +5560,152 @@ proc bvIntFormPins*(ctx: Z3Context; form: BvIntForm; s: Z3Solver): seq[Z3Bool] =
     let lit = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_unsigned_int64(r, u, srt))
     result.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(r, bv.raw, lit.raw))
 
+const abstractionRounds* = 3
+  ## RFC-0016 PRC-41b. The SAT rounds `familyAbstractionCheck` tries before
+  ## the full query. A round's refinement blocks one point (the free
+  ## variables' values its abstract model chose), so rounds buy nothing on
+  ## a shape whose lemmas leave the abstraction loose (an equality on the
+  ## family's value: `x mod 7.0 == 1.0` with `x` free, where almost every
+  ## abstract point is spurious and the full circuit decides in seconds);
+  ## where the lemmas imply the query's constraint on the value, the first
+  ## abstract model is a genuine one (`a mod b < b`). Three rounds absorb a
+  ## model that lands on a boundary the lemmas leave open and cost at most
+  ## six small checks, all inside half the clock.
+
+proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
+                            rlimit: uint; clockMs: uint):
+    tuple[decided: bool, status: Z3Status, s: Z3Solver, m: Z3Model,
+          spentMs: uint] =
+  ## RFC-0016 PRC-41b. The abstraction-refinement hook for the term
+  ## families that register their terms (`abstractionSites`: `fmodBits`).
+  ## Each registered term of `roots` is replaced by a fresh constant, and
+  ## its family's lemmas (`AbstractionLemmas`) over it and its operands are
+  ## added; the abstracted query is solved first.
+  ##
+  ## * UNSAT there is the query's own: every lemma holds of the term's value
+  ##   for every value of its operands, so each model of `roots` extends
+  ##   (the constant taking the term's value) to a model of the abstraction.
+  ## * SAT is a candidate: every free constant of `roots` is fixed to its
+  ##   value in that model and `roots` itself, the exact terms in place, is
+  ##   solved with those values substituted (a ground query: the circuits
+  ##   fold) and the equalities asserted beside it, so its model names every
+  ##   variable. SAT there is a model of `roots` (`decided`). UNSAT means the
+  ##   point is spurious: it is blocked (`roots` has no model there, so no
+  ##   model is lost) and the next round asks again, up to
+  ##   `abstractionRounds`.
+  ##
+  ## Anything else (an undecided check, the rounds spent, a constant of a
+  ## sort a model value cannot pin, an uninterpreted function) is
+  ## `decided = false` and the caller asks the full query. The checks share
+  ## half of `clockMs` (the run's `queryTimeoutMs`; `0`: no clock), and
+  ## `spentMs` is the wall time they took, which the caller takes off the
+  ## full query's clock, so the whole query keeps to one clock.
+  let start = getMonoTime()
+  proc elapsedMs(): uint =
+    uint(max(0'i64, (getMonoTime().ticks - start.ticks) div 1_000_000'i64))
+  defer: result.spentMs = elapsedMs()
+  if abstractionSites.len == 0: return
+  var byId = initTable[int, int]()
+  for i, st in abstractionSites:
+    if st.term.ctx.raw == ctx.raw: byId[astId(ctx, st.term.raw)] = i
+  if byId.len == 0: return
+  let uninterp = seqCapKinds().uninterp
+  var done = initHashSet[int]()
+  var sites: seq[int]
+  var frees: seq[Z3AnyAst]
+  var stack: seq[Z3AnyAst]
+  for c in roots: stack.add toAnyAst(c)
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t.raw)
+    if id in done: continue
+    done.incl id
+    if id in byId: sites.add byId[id]
+    if getAstKind(t) != akApp: continue
+    let app = unpackApp(t)
+    if ord(Z3_get_decl_kind(ctx.raw, app.decl)) == uninterp:
+      if app.args.len > 0: return
+      if getSortKind(t) notin {skBool, skInt, skReal, skBitVec, skFp,
+                               skRoundingMode}: return
+      frees.add t
+    for a in app.args: stack.add a
+  if sites.len == 0: return
+  # The abstraction: each site's term a fresh constant (`Z3_substitute`
+  # replaces a site nested in another's operands too).
+  var froms, tos: seq[RawZ3Ast]
+  var held: seq[Z3AnyAst]
+  for i in sites:
+    let term = abstractionSites[i].term
+    held.add wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
+      "prc41b_abs", Z3_get_sort(ctx.raw, term.raw)))
+    froms.add term.raw
+    tos.add held[^1].raw
+  proc subst(t: RawZ3Ast): Z3AnyAst =
+    wrap[Z3AnyAst](ctx, ctx.checkErr Z3_substitute(ctx.raw, t,
+      cuint(froms.len), cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+  var abstracted: seq[Z3Bool]
+  for r in roots: abstracted.add wrap[Z3Bool](ctx, subst(r.raw).raw)
+  for k, i in sites:
+    var args: seq[Z3AnyAst]
+    for a in abstractionSites[i].args: args.add subst(a.raw)
+    abstracted.add abstractionSites[i].lemmas(held[k], args)
+  let pre = if rlimit == 0: bvIntFormRLimit else: min(rlimit, bvIntFormRLimit)
+  let savedClock = queryTimeoutMsCur
+  defer: queryTimeoutMsCur = savedClock
+  let share = clockMs div 2
+  proc clockLeft(): bool =
+    ## Sets the next check's clock to what the share has left; false when
+    ## it has none.
+    if clockMs == 0'u: return true
+    let spent = elapsedMs()
+    if spent >= share: return false
+    queryTimeoutMsCur = share - spent
+    true
+  template step(name: string; check: untyped): Z3Status =
+    when defined(symexQueryStats):
+      let before = ownContextUnits
+      let r = check
+      symexStepStats.add SymexStepStat(step: name, status: $r,
+                                       units: ownContextUnits - before)
+      r
+    else:
+      check
+  var blocks: seq[Z3Bool]
+  for round in 0 ..< abstractionRounds:
+    if not clockLeft(): return
+    let sA = ownContextSolver(ctx, abstracted & blocks, pre)
+    let rA = step("abstraction", ownContextCheck(sA))
+    if rA == zsUnsat:
+      return (true, zsUnsat, sA, nil, 0'u)
+    if rA != zsSat: return
+    let m = translate(sA.model(), ctx)
+    var pins: seq[Z3Bool]
+    var pinFroms, pinTos: seq[RawZ3Ast]
+    var vals: seq[Z3AnyAst]
+    for c in frees:
+      vals.add m.eval(c, modelCompletion = true)
+      pinFroms.add c.raw
+      pinTos.add vals[^1].raw
+      pins.add wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw, c.raw,
+                                                         vals[^1].raw))
+    var ground: seq[Z3Bool]
+    for r in roots:
+      ground.add(if pinFroms.len == 0: r
+                 else: wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
+                   r.raw, cuint(pinFroms.len),
+                   cast[ptr UncheckedArray[RawZ3Ast]](pinFroms[0].addr),
+                   cast[ptr UncheckedArray[RawZ3Ast]](pinTos[0].addr))))
+    if not clockLeft(): return
+    let sP = ownContextSolver(ctx, ground & pins, pre)
+    let rP = step("abstractionConfirm", ownContextCheck(sP))
+    if rP == zsSat:
+      return (true, zsSat, sP, translate(sP.model(), ctx), 0'u)
+    if rP != zsUnsat or pins.len == 0: return
+    var at = pins[0]
+    for p in pins[1 .. ^1]: at = at and p
+    blocks.add not at
+
 proc byteDomainLeaves*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3String] =
   ## RFC-0005 S8cn. The string constants with a byte-domain constraint `x in
   ## (\x00..\xff)*` among `roots` (`allocateSym`'s `itString` arm).
@@ -5999,6 +6145,21 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
           let sPin = ownContextSolver(ctx, rootsIn & pins, pre)
           if counted("bvIntFormPinned", ownContextCheck(sPin)) == zsSat:
             return (zsSat, sPin, translate(sPin.model(), ctx), "")
+  # RFC-0016 PRC-41b: a query holding a registered family's term (`fmod`)
+  # is asked first with each such term a fresh constant under its family's
+  # lemmas (`familyAbstractionCheck`): its UNSAT is the query's own, and its
+  # SAT is returned only once the query with the free variables fixed to
+  # that model's values agrees. The whole query keeps to one clock: the
+  # hook's checks share half of it, and what they spent is taken off the
+  # clock of every check below.
+  let savedClock = queryTimeoutMsCur
+  defer: queryTimeoutMsCur = savedClock
+  block:
+    let fam = familyAbstractionCheck(ctx, rootsIn, rlimit, savedClock)
+    if fam.decided:
+      return (fam.status, fam.s, fam.m, "")
+    if savedClock > 0'u:
+      queryTimeoutMsCur = savedClock - min(savedClock - 1'u, fam.spentMs)
   template plain(seqBound: bool): untyped =
     # RFC-0016 W-41h: `seqBound` runs it under `seqQueryRLimit` too, when
     # that is the smaller bound (`plainSeqBounded`).

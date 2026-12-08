@@ -336,9 +336,11 @@ proc hookCall(n: int) =
   gsd = @[n]
   if viaHook(gsd[0]) == n: symexTarget("hit")
 proc viaDefer(v: var int): int =
+  # `result =`, not a trailing `v`: the cpp backend emits an uninitialised
+  # `NI&` temporary for a `var` formal returned as an expression under `defer`.
   defer: gsd.add 1
   v += 1
-  v
+  result = v
 proc deferCall(n: int) =
   guardN()
   gsd = @[n]

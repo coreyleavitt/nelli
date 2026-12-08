@@ -16300,7 +16300,7 @@ proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
   ## as a possible resize. A string element is not recorded: natively a
   ## write through the formal into a literal's payload faults, and a by-name
   ## write after a literal-sharing assignment detaches the payload the
-  ## formal points at (`globalStrSlot` names that decline).
+  ## formal points at (`strCharLoc` names that decline: PRC-05g-c).
   if lv.kind != nnkBracketExpr or lv.len != 2 or lv[0].kind != nnkSym or
      symKind(lv[0]) != nskVar or not isModuleGlobal(lv[0]) or
      lv[0].typeKind notin {ntySequence, ntyArray} or

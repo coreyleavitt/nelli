@@ -169,7 +169,9 @@ suite "PRC-05g: an element of a global seq passed as var, the name read":
     # RFC-0016 PRC-05g-b: a helper's element write by name and the formal
     # passed on are exact (`tsymex_0016_prc05_gb`); a header write declines.
     check pinFind(helperCall, tLabel("hit")).status == sxSat
-    check pinFind(helperCallNot, tLabel("hit")).status == sxUnsat
+    # The formal reads the helper's 40, so this hits only at n = 40 (the
+    # refuting twin with `n != 40` is `tsymex_0016_prc05_gb`'s).
+    check pinFind(helperCallNot, tLabel("hit")).status == sxSat
     pinDecline(growCall, declKey, feUnsupportedOp, needle = "resized or assigned whole")
     pinDecline(wholeCall, declKey, feUnsupportedOp, needle = "resized or assigned whole")
     check pinFind(passOnCall, tLabel("hit")).status == sxSat

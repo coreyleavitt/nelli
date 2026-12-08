@@ -14419,7 +14419,8 @@ proc formalAt(impl: NimNode; k: int): tuple[sym, ty: NimNode] =
       if pos == k: return (d[m], d[^2])
       inc pos
 
-proc addrTakenArrayFormal(impl: NimNode; k: int): bool =
+proc addrTakenArrayFormal(impl: NimNode; k: int;
+                          seen: seq[NimNode] = @[]): bool =
   ## RFC-0016 S8ch (PRC-30 item 2). The `k`th formal of `impl` is a by-value
   ## array whose address the body takes. Nim emits an array formal as a C
   ## array parameter, which decays to a pointer: the formal IS the actual's
@@ -14436,6 +14437,17 @@ proc addrTakenArrayFormal(impl: NimNode; k: int): bool =
   ## back by the caller). A case object is not: its arm is not read here.
   ## An object Nim copies at the call is the callee's own copy, dead after
   ## the return, and keeps the decline (`formalAddressTaken`).
+  ## RFC-0016 PRC-05e-d: so is a formal the body hands on unchanged (the
+  ## bare formal, conversions aside, as an actual) to a top-level,
+  ## non-generic `proc` or `func` whose formal there is itself such a formal
+  ## (`midP(a) = keepP(a)`), transitively through a chain of any depth
+  ## (`seen` stops a cycle; a routine already on the chain adds nothing).
+  ## Every hop is a formal this proc admits, so Nim passes it by address at
+  ## every hop (`cgPassedByAddress` is `cpAddress`, or an array): the
+  ## innermost address is the outermost caller's storage. A hand-on inside a
+  ## nested routine is not counted (a capture is the closure's own copy).
+  ## The call site admits the handed-on formal as the actual's location
+  ## (`arrayFormalActualDecline`, `handedOnFormalIsActual`).
   let f = formalAt(impl, k)
   if f.sym == nil or f.sym.kind != nnkSym or f.ty.kind == nnkVarTy: return false
   case f.sym.typeKind
@@ -14443,7 +14455,24 @@ proc addrTakenArrayFormal(impl: NimNode; k: int): bool =
   of ntyObject:
     if not objectFormalIsActual(f.sym.getTypeInst): return false
   else: return false  # k2: fail-closed: false: the formal is the walk's copy; an address of it keeps `formalAddressTaken`'s decline
-  proc walk(n: NimNode; name: string): bool =
+  proc handedOn(n: NimNode; name: string): bool =
+    ## `n` is a call handing the formal `name` on to an address-taken formal.
+    if n.kind notin {nnkCall, nnkCommand} or n.len < 2 or
+       n[0].kind != nnkSym or symKind(n[0]) notin {nskProc, nskFunc} or
+       not isUserCallee(n[0]) or containsSym(seen, n[0]):
+      return false
+    let ci = resolveRoutineImpl(n[0])
+    if ci == nil or ci.len < 7 or ci[2].kind != nnkEmpty: return false
+    for i in 1 ..< n.len:
+      var b = n[i]
+      while b.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+            b.len > 0:
+        b = b[^1]
+      if b.kind == nnkSym and symKind(b) == nskParam and b.strVal == name and
+         addrTakenArrayFormal(ci, i - 1, seen & n[0]):
+        return true
+    false
+  proc walk(n: NimNode; name: string; nested: bool): bool =
     if n.kind in {nnkAddr, nnkHiddenAddr} or
        (n.kind in {nnkCall, nnkCommand} and n.len > 1 and n[0].kind == nnkSym and
         n[0].strVal in ["addr", "unsafeAddr"]):
@@ -14452,10 +14481,30 @@ proc addrTakenArrayFormal(impl: NimNode; k: int): bool =
       if r != nil and r.kind == nnkSym and symKind(r) == nskParam and
          r.strVal == name and steps.len == 0:
         return true
+    if not nested and handedOn(n, name): return true
+    let inner = nested or n.kind in RoutineNodes
     for c in n:
-      if walk(c, name): return true
+      if walk(c, name, inner): return true
     false
-  impl.len > 6 and walk(impl[6], f.sym.strVal)
+  impl.len > 6 and walk(impl[6], f.sym.strVal, false)
+
+proc handedOnFormalIsActual(p: NimNode): bool =
+  ## RFC-0016 PRC-05e-d. The by-value formal `p`, handed on as an actual, is
+  ## the location its own routine was passed: that routine is non-generic
+  ## (its walked body is the one read here) and passes `p` as the actual's
+  ## location (`addrTakenArrayFormal`). Anything not read declines.
+  if p.kind != nnkSym or symKind(p) != nskParam: return false
+  let own = try: p.owner except CatchableError: return false
+  if own.kind != nnkSym or symKind(own) notin {nskProc, nskFunc}: return false
+  let impl = resolveRoutineImpl(own)
+  if impl == nil or impl.len < 7 or impl[2].kind != nnkEmpty: return false
+  var k = 0
+  while true:
+    let f = formalAt(impl, k)
+    if f.sym == nil: return false
+    if f.sym.kind == nnkSym and f.sym == p:
+      return addrTakenArrayFormal(impl, k)
+    inc k
 
 proc lentResultOnlyAddr(impl: NimNode; k: int): bool =
   ## RFC-0016 HRV-64c. Every address `impl` takes of its `k`th formal (an
@@ -14553,6 +14602,17 @@ proc arrayFormalActualDecline(n: NimNode; i: int; impl: NimNode): string =
       return "`" & bare.strVal & "` may be constant data (a `const`, or a " &
         "`let` Nim emits as `NIM_CONST`): the callee writes through the " &
         "formal's address, which faults natively (SIGSEGV)"
+    of nskParam:
+      # RFC-0016 PRC-05e-d: a by-value formal handed on unchanged, which its
+      # routine was passed as the actual's location (`handedOnFormalIsActual`):
+      # the walk passes it as a `var` formal, so it is that location here too.
+      if handedOnFormalIsActual(bare):
+        for j in 1 ..< n.len:
+          if j != i and mentionsSym(n[j], bare):
+            return "`" & bare.strVal & "` is also another actual of the " &
+              "call: the formal and that actual are one location natively"
+        return ""
+      return "`" & bare.strVal & "` is a location the walk passes as a copy"
     else:
       return "`" & bare.strVal & "` is a location the walk passes as a copy"
   var steps: seq[NimNode]

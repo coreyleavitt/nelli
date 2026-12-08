@@ -13,6 +13,15 @@
 ## A local's memory has no other name but a pointer to it, and S8bs keeps that cell
 ## and the formal one location, so a local actual stays decided; a formal whose
 ## address the callee takes, a routine actual, and a `var` of the same local decline.
+##
+## `l08` and `l09` (`wp(addr s, s)`, the pointer written as a seq element) are
+## exact since RFC-0016 PRC-05e (walker 742): native reads 50 through the formal
+## on c and cpp, orc and arc, default, `-d:release` and `-d:danger`. The four
+## that still decline are deterministic natively on all twelve builds (each hits
+## its first label), so each is a designable gap, not a hazard: `l01`/`l02` the
+## address of a by-address formal (the caller's live local, not freed memory),
+## `l06` a proc value bound to a known closure literal, `l07` the `var` and the
+## by-value formal of one seq (the payload is shared; the write precedes the read).
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -160,7 +169,7 @@ suite "tsymex_rfc0005_s8cq_byvalue12":
     pin(l06, "l06_n", false, sxUnknown)
     pin(l07, "l07_50", true, sxUnknown)
     pin(l07, "l07_n", false, sxUnknown)
-    pin(l08, "l08_50", true, sxUnknown)
-    pin(l08, "l08_n", false, sxUnknown)
-    pin(l09, "l09_50", true, sxUnknown)
-    pin(l09, "l09_n", false, sxUnknown)
+    pin(l08, "l08_50", true, sxSat)
+    pin(l08, "l08_n", false, sxUnsat)
+    pin(l09, "l09_50", true, sxSat)
+    pin(l09, "l09_n", false, sxUnsat)

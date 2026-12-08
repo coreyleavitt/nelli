@@ -5840,3 +5840,22 @@ Both gaps of the row are exact now, each pinned by `pinFind` against the compile
 - Tests: cases added to `s0016_prc05e_cases.nim` (both `tsymex_0016_prc05e_orc`/`_arc`). RED (local c, orc) at 743: `pureCall`, `callGlobal`, `transPtr`, `transRef`, `writeGlobal`, `varOther`, `refOther` `sxUnknown`, floor failed. GREEN at 775 (local c, orc and arc), each twin `pinFind`-judged natively. Two GREEN steps: the transitive pointer case needed the `p[]` spelling from the handed-on routine; the global cases' first shapes (`inc gbI`, `gbS[0] = 4`) read the havocked global (overflow / index raise, spurious) and were rewritten as plain stores. Surprise: `refSame` (the same ref to two formals), written as a decline pin, is decided through the formal it writes (native 9, sat): pinned as a twin.
 - No other test passes a by-value seq or object beside `addr` of it or beside a ref reaching it to a callee of these shapes (grepped `x, addr x`, `addr x, x`, `r.f, r`, `r, r.f`).
 - Verification: eos `p05eb-c` / `p05eb-cpp`.
+
+## 2026-12-07 -- `tsymex_rfc0005_s8cq_byvalue12` triage on `wip/w5-p05eb` (walker 775 placeholder; unchanged)
+
+- Red at 9c52f04e and on this branch alike: `l08` and `l09` (`wp(addr s, s)`, `wp(p, s)` with `p = addr s`; the callee writes `p[][0] = 50` and reads the by-value `a[0]`) decided `sxSat`/`sxUnsat` where the file pinned `sxUnknown`. Decided by PRC-05e (walker 742, `921bf971`, `ptrAliasBinds`), not PRC-05e-b; the file was last touched at `b56ec1a2` and never repinned.
+- Native probe (`scratchpad/p05eb2-probe`, `p05eb2-probe2`; c and cpp; orc and arc, each at default, `-d:release`, `-d:danger`; x over 1, 2, 0, -7, 49, 51, high, low; all twelve identical). The walker agrees; no dsl_parser change.
+
+| case | landing | native (8 inputs, each of 12 builds) | decision |
+|---|---|---|---|
+| l03 | S8cq `b56ec1a2` | `l03_x` 8, `l03_n` 0 | exact, unchanged |
+| l04 | S8cq `b56ec1a2` | `l04_50` 8, `l04_n` 0 | exact, unchanged |
+| l05 | S8cq `b56ec1a2` | `l05_50` 8, `l05_n` 0 | exact, unchanged |
+| l08 | PRC-05e (742) | `l08_50` 8, `l08_n` 0 | repinned `sxSat`/`sxUnsat` |
+| l09 | PRC-05e (742) | `l09_50` 8, `l09_n` 0 | repinned `sxSat`/`sxUnsat` |
+| l01 | -- | `l01_w` 8 | decline kept; designable gap (address of a by-address formal is the caller's live local; the S8be freed-memory reason does not materialise) |
+| l02 | -- | `l02_w` 8 | decline kept; designable gap (as l01, escaped through a global) |
+| l06 | -- | `l06_50` 8 | decline kept; designable gap (`cb` is a known closure literal capturing `s`) |
+| l07 | -- | `l07_50` 8 | decline kept; designable gap (`wv(s, s)`: the payload is shared and the write precedes the read on every build) |
+
+- Verification: eos `p05eb2-c` / `p05eb2-cpp`.

@@ -472,7 +472,7 @@ suite "PRC-05g-b: an element of a global passed as var, past the scalar seq":
     pinDecline(clCall, declKey, feUnsupportedOp, needle = resized)
     # (d) a lifetime hook, `defer`, `finally`
     pinDecline(hookCall, declKey, feGlobalRouteUnproved)
-    pinDecline(deferCall, declKey, feUnsupportedStmtKind)
+    pinDecline(deferCall, declKey, feUnsupportedOp)
     pinDecline(finCall, declKey, feUnsupportedOp, needle = resized)
     # (e) a user iterator, an `mitems` loop body
     pinDecline(itCall, declKey, feUnsupportedOp, needle = resized)

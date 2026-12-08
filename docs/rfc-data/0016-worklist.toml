@@ -723,12 +723,23 @@ pins = ["tsymex_0016_prc05_g", "tsymex_0016_prc05_s8cn"]
 id = "PRC-05g-b"
 table = "5.2b"
 title = "An element of a global seq passed as `var`, past the scalar element read by name: a helper's element write, a header write, a non-scalar element, an array, a global not yet written"
-state = "open"
-note = "`feUnsupportedOp`, pinned (`tsymex_0016_prc05_g`). (1) A helper that writes an element by name (`helperW()` then the formal): the frame cannot tell the seq's changed term from a resize, so it declines \"resized or assigned whole\"; fix: tell an element write from a header write by the callee's effect summary. (2) A header write (`add`, whole assignment, `setLen`) while the element is held: by design a decline (the formal keeps the old payload, undefined once freed). (3) A formal passed on to a callee that reaches the global (`passOn`). (4) A global array, a string or object element, a seq of seqs. (5) The global unwritten in the walk (its entry value is not in the env, so the global stays withheld)."
+state = "closed"
+note = "closed on `wip/w5-p05gb` (walker 800 placeholder; base 580df38f). Design: an effect summary of the callee (`calleeMayResizeGlobal`: its body and every user routine it reaches by a call, by name or through a `var` actual; fail-closed on a routine with no walkable body, a chain deeper than 16, a method, a nested routine or proc value) tells an element store from a header write. When it writes only elements of the seq, the parser records the actual as `VarLoc` mode `gvarElem`, the callee frame lists the global in `CallFrameCtx.slotElemOnly`, and `syncAddrCells` reads a change of the global's term across a statement as an element store (`inPlace`) rather than declining it as a resize. (1) a helper's element write by name (`helperW()`), two levels deep and through a `var` actual: exact. (3) a formal passed on to a callee that reaches the global: `globalSlotBinds` binds the inner formal to the same element from the caller's `slot` entry (`callerCells`), not withheld by `slotGuards`: exact. (4) a global array (no header; a whole assignment copies into the same cells), an object element and a seq element of a seq of seqs (`slotElemGet`/`slotElemSet`, leaf-split elements): exact. (5) a global unwritten in the walk: its entry value (`entryValueOf`) is bound at the call. By design declined, named: (2) a header write (`add`, `setLen`, a whole assignment) while the element is held (natively the formal keeps the old payload, which Nim may free: undefined). Soundness probes of the summary (native c and cpp): (a) a pointer the module set to `addr` of the seq, at module init or by an earlier call (`setP(gpb)` storing `addr s`), resizing as `gp[].add 9`: natively a use-after-realloc (undefined), and before the fix a trusted `sxSat` (`ptrCall`, `ptr2Call`); now any explicit pointer dereference, or a dereference yielding a seq other than a `var` formal's, in the summary declines the call by name (`globalSlotLoc` places a marker, \"dereferences a pointer that may name the seq\"); an element store through the pointer declines with it (precision only). (b) a method whose override resizes: declined (a method is now a may-resize in the summary; it was already `feGlobalRouteUnproved`). (c) a proc value in a global, (d) a `=destroy` hook (`feGlobalRouteUnproved`), `defer`, `finally`, (e) a user iterator and an `mitems` loop body, (f) `del`/`insert`/`swap`/`move`/`reset` in a helper: each already declined by name, pinned. String element: split to PRC-05g-c."
 source = "PRC-05g"
-evidence = "probed at walker 578 (`tsymex_0016_prc05_g`, c and cpp)"
+evidence = "red (walker 578): every shape `feUnsupportedOp`; probe (a) at the first green: `ptrCall`/`ptr2Call` trusted `sxSat` over a use-after-realloc; green (800 placeholder, c and cpp): tests/tsymex_0016_prc05_gb.nim, each definite verdict `pinFind`ed natively, sections (1)-(6); moved pins in `tsymex_0016_prc05_g`. Mutations: `inPlace` false in `syncAddrCells` reddens (1); dropping the `callerCells` loop in `globalSlotBinds` reddens (3)."
 cells = []
-pins = ["tsymex_0016_prc05_g"]
+pins = ["tsymex_0016_prc05_gb", "tsymex_0016_prc05_g"]
+
+[[row]]
+id = "PRC-05g-c"
+table = "5.2b"
+title = "A char of a module-level string passed as `var` to a callee that reaches the string by name"
+state = "open"
+note = "`feUnsupportedOp`, pinned (`tsymex_0016_prc05_gb` `strCall`): `strCharLoc` declines a string held by a global at parse time (a module-level string may be a literal's read-only payload). Native (c and cpp, orc): a write through the formal into a literal's payload is a SIGSEGV, and a by-name write after a literal-sharing assignment detaches the payload the formal still points at (native reads `a` where a cell model reads `q`). Suggested design: a global-root `strchar` binding (the global as the `slot` root, as PRC-05g-b's `gvarElem` for a seq) only when the walk knows the global string owns its payload (SND-STRLIT ownership tracking: written in the walk from an owned value, `$k`, `add`, a `newString`), with the same effect summary over the callee (any by-name write that may share a literal, a whole assignment, `add`, `setLen`, a pointer dereference: may detach); a literal or unknown payload (the entry value, a literal assignment) stays declined by name."
+source = "PRC-05g-b"
+evidence = "probed at walker 800 placeholder (`tsymex_0016_prc05_gb` `strCall`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05_gb"]
 
 [[row]]
 id = "PRC-05h"

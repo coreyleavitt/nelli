@@ -145,6 +145,8 @@ proc pBC(x: int) =
   if x == 50: return
   gBC.x = x
   let r = wBC(gBC)
+    # RFC-0016 PRC-05c-b (walker 739): a `{.bycopy.}` object is a copy at any
+    # size (native c and cpp, orc and arc: x for every x).
   if r == 50: symexTarget("bc_r50")
   if r == x: symexTarget("bc_rx")
 proc pAl(x: int) =
@@ -182,6 +184,8 @@ proc pPtr2(x: int) =
   var s = @[x]
   let p = addr s
   let r = wPtr2(p, s)
+    # RFC-0016 PRC-05e (walker 742): a pointer's element store reaches the
+    # by-value seq formal (native c and cpp, orc and arc: 50 for every x).
   if r == 50: symexTarget("ptr2_r50")
   if r == x: symexTarget("ptr2_rx")
 
@@ -204,8 +208,8 @@ suite "tsymex_rfc0005_s8cq_byvalue8":
     pin(pDS, "ds_rx", false, sxUnknown)
     pin(pBR, "br_r50", true, sxUnknown)
     pin(pBR, "br_rx", false, sxUnknown)
-    pin(pBC, "bc_r50", false, sxUnknown)
-    pin(pBC, "bc_rx", true, sxUnknown)
+    pin(pBC, "bc_r50", false, sxUnsat)
+    pin(pBC, "bc_rx", true, sxSat)
     pin(pSetS, "sets_seen", false, sxUnknown)
     pin(pSetS, "sets_not", true, sxUnknown)
     pin(pSetB, "setb_seen", true, sxUnknown)
@@ -214,5 +218,5 @@ suite "tsymex_rfc0005_s8cq_byvalue8":
     pin(pIntByref, "ibr_rx", false, sxUnknown)
     pin(pCopyPrg, "cp_r50", false, sxUnknown)
     pin(pCopyPrg, "cp_rx", true, sxUnknown)
-    pin(pPtr2, "ptr2_r50", true, sxUnknown)
-    pin(pPtr2, "ptr2_rx", false, sxUnknown)
+    pin(pPtr2, "ptr2_r50", true, sxSat)
+    pin(pPtr2, "ptr2_rx", false, sxUnsat)

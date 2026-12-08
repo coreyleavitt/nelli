@@ -2222,9 +2222,14 @@ task test, "Run the test suite":
             # RFC-0016 PRC-05b: a `let` over memory written while read, per memory manager.
             "tsymex_0016_prc05b_orc",
             "tsymex_0016_prc05b_arc",
+            # RFC-0016 PRC-05e: a `let` over a by-value formal a pointer or ref writes.
+            "tsymex_0016_prc05e_orc",
+            "tsymex_0016_prc05e_arc",
             "tsymex_0016_prc05k_clearpop",
             "tsymex_0016_prc05h_twoelems",
             "tsymex_0016_prc05hb_partition",
+            "tsymex_0016_prc05j_varcopy",
+            "tsymex_0016_prc05i_ptrview",
             "tsymex_0016_prc05a_lent",
             "tsymex_0016_prc05q_lent",
             "tsymex_0016_prc05_cg",

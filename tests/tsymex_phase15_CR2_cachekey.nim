@@ -1926,9 +1926,17 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05f (739->740, renumbered from 770 at landing): a statement calling through a local proc value with a `var` formal is split by the routines it is assigned or a call returns (`splitProcViewStmt`, `returnedRoutines`), and a proc-typed formal with a `var` formal is specialised to the routine passed (`#procarg:`), so a `var`, parameter or returned proc value handed an `mpairs` view and its Table decides. Verdicts change; key bytes change only for a callee so specialised.
     check parseInt(symexWalkerVersion) >= 740
     ## RFC-0016 PRC-05h (740->741, renumbered from 771 at landing): two `var` actuals that may be one location (`f(x, x)`, `f(s[i], s[0], s)`) call the callee's specialisation to one location where they are one, forked on a computed index's equality. Verdicts change; no key bytes change.
-    ## RFC-0016 PRC-05h-b (741->772, placeholder): `var` actuals that may be one location in more than one way in one call (`f(x, x, y, y)`, `g3(a, a, a)`, `f(s[i], s[j], s[k], s)`) call the callee's specialisation to each set partition of them the index constraints allow; a generic callee's pair too. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "772"
+    ## RFC-0016 PRC-05e (741->742, renumbered from 773 at landing): a `let` over a by-value formal whose location a pointer or ref actual reaches and writes as seq payload elements is read through that location (`ptrAliasBinds`, a `#palias:` specialisation); a by-value object of scalars beside an `addr` of its variable is a copy (`plainCopiedObject`).
     check parseInt(symexWalkerVersion) >= 741
+    check parseInt(symexWalkerVersion) >= 742
+    ## RFC-0016 PRC-05j (742->743, renumbered from 774 at landing): a `var` local bound from a container formal is a copy, so a callee holding the Table in one under a live `mpairs` view decides; a `let` over a formal stays declined. New `IRStmt.isLet.lIsVarCopy` field: key bytes change for every `var` local (`St<Lv:`).
+    ## RFC-0016 INT-tri1 (743->744, renumbered from 777 at landing): a `varargs` or `openArray` formal packed from the call's own elements shares each element's memory, so a callee writing it by name declines (`byValueActual`); was a wrong exact verdict. No key bytes change.
+    check parseInt(symexWalkerVersion) >= 743
+    check parseInt(symexWalkerVersion) >= 744
+    ## RFC-0016 PRC-05i (744->745, renumbered from 776 at landing): a call receiving an `mpairs` view's Table while a pointer to the view is held keeps the pointer's cell and the slot equal in the callee (`viewPtrPrefix`); a key added there declines. Key bytes change only for a call so marked (`viewName`).
+    check parseInt(symexWalkerVersion) >= 745
+    ## RFC-0016 PRC-05h-b (745->772, placeholder): `var` actuals that may be one location in more than one way in one call (`f(x, x, y, y)`, `g3(a, a, a)`, `f(s[i], s[j], s[k], s)`) call the callee's specialisation to each set partition of them the index constraints allow; a generic callee's pair too. Verdicts change; no key bytes change.
+    check symexWalkerVersion == "772"
     check parseInt(symexWalkerVersion) >= 772
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

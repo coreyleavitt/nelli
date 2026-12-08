@@ -655,12 +655,13 @@ pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05a_lent"]
 id = "PRC-05e"
 table = "5.2b"
 title = "A `let` over a by-value formal while a pointer or ref writes the actual: exact model"
-state = "open"
-note = "`feUnsupportedOp` at head, pinned `letFormalCall` (`letFormal(s, addr s)`). Depends on PRC-05b: orc and arc share a `let` over a by-value formal. Recommended design: with PRC-05b's per-build rule, a formal is a cursor whose actual a pointer write reaches."
+state = "closed"
+note = "closed at walker 742 (renumbered from 773; base 86fcf43f). Native probe (c and cpp; orc and arc, each at default, `-d:release`, `-d:danger`; identical on all twelve): `let c = s` over a by-value seq formal with `p[][0] = 9` through `addr s` reads 9, as does an object holding the seq (`p[].s[0] = 9`, the header copied, the payload shared) and a ref reaching it (`f(r.s, r)`, `r.s[0] = 9`); a small final object of scalars is a copy at the call (1); no pointer: 1. Model: the formal is the caller's seq header and `c` a cursor over it (`varpartitions.nim` `deps` l. 675), so where every write through the pointer or ref is a seq payload element store, no user routine is called and no closure is built (`scanPtrAlias`), the callee is specialised under `#palias:<formal>=<location>` with the formal and each `let` over it spelled as `p[]`/`r.s` (`ptrAliasBinds`, `ptrAliasLetSubst` in `dsl_parser.nim`); the call skips the by-value copy's decline, its `VarLoc` and the address alias check for that actual. A by-value object of scalars copied at the call (`plainCopiedObject`) no longer aliases an `addr` of its variable. Orc and arc only (`buildSemantics.mm`, a K2 fail-closed `else`). Declined by design: a whole assignment through the pointer or ref (natively a read of freed memory, 1 by chance), an `add` or `setLen` (a moved payload), a string (a literal is copied on write: natively 'a' for a literal, 'z' for an owned buffer), a write to any non-local or a user routine called in the callee, refc (D-0016-7), atomicArc and the rest (unmeasured)."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "red (walker 741): `ptrElem`, `ptrHolder`, `refElem`, `smallObj` `feUnsupportedOp` (\"by-value argument the callee may write\", \"addr argument aliases another argument\", S8bs \"shares the memory of\", the `let` \"memory\"); green (773, local c, orc and arc): a sat and a refuting twin each, `pinFind`-judged natively, in `tests/tsymex_0016_prc05e_orc.nim` and `tests/tsymex_0016_prc05e_arc.nim` (cases in `s0016_prc05e_cases.nim`); `plainFormal` pinned (already decided); `ptrWhole`, `ptrAdd`, `ptrStr`, `refWhole` `pinDecline`d. Repinned: `letFormalCall` (`tsymex_0016_prc05_s8cn`: sat)."
+moves = "a `let` over a by-value formal a pointer or ref writes as seq elements, and a scalar object beside its address: declined before, decided"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05e_orc", "tsymex_0016_prc05e_arc"]
 
 [[row]]
 id = "PRC-05f"
@@ -723,23 +724,23 @@ aliases = []
 id = "PRC-05i"
 table = "5.2b"
 title = "A pointer to the view (`Hold(w: addr v)`) with a call receiving the Table, and a key added under it"
-state = "open"
-note = "`feUnsupportedOp` \"a call recei...\" at head, pinned `ptrAndTable`; the key-added form (`feUnsupportedOp` \"a key added under an `mpairs` view ...\") is pinned `ptrGrow1`. A false `sxUnsat` and `sxSat` were the S8cn finding that made both decline. Recommended design: the pointer's cell is the slot's cell, as `addr v` of a view is for a body that never grows the table; growth stays declined because the rehash is not modelled."
+state = "closed"
+note = "closed at walker 745 (renumbered from 776; base 9c52f04e). A call receiving the Table in an `mpairs` body that takes the loop variable's address carries a `cViewAliases` entry with `viewArg` -1 and the view's name (new field `viewName`) instead of declining; in the callee one synthetic name (`viewPtrPrefix`) gets two `AddrCellEntry`s, the pointer's cell and the `var` Table formal's value at the key (`bindViewAliases`), and `syncAddrCells` keeps them equal statement by statement, telling a write through the cell from a write to the Table against their own snapshots. A call in that callee passing the Table formal on whole carries the pair. Measured natively (c and cpp, orc and arc, x in -3..3, identical): `h.w[] += 1; t[k]` reads x + 1 and leaves the view and `t[\"a\"]` at x + 1; `t[k] = t[k] + 5; h.w[]` reads x + 5; `t[\"b\"] = 100` leaves `h.w[]` at x. Exact with refuting twins (`tsymex_0016_prc05i_ptrview`); `ptrAndTable` repinned sat (`tsymex_0016_prc05_s8cn`), `sHoldPtr` decided sat/unsat (`tsymex_rfc0005_s8cn_views`). By-design declines: a key added while the pointer is held (in the body, `ptrGrow1`, its message now says the rehash may move the slot the pointer is on; or in the callee, declined where it is added, `ptrThenGrow`): a pointer into a Table slot past an insertion that may rehash is dangling natively, and the walk does not prove that nothing reads through the pointer afterwards (it may be stored anywhere), so even a growth with no later read stays declined; a key removed in the callee with the pointer held; a by-value Table formal (Nim may pass it by address); a call that also receives the loop variable or a part of it; a route to the Table other than the whole formal. Key bytes change only for a call so marked."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
 evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05i_ptrview"]
 
 [[row]]
 id = "PRC-05j"
 table = "5.2b"
 title = "A callee holding the Table in a mutated local copy (`var c = t; ...; c[k] = 1`) with a view live"
-state = "open"
-note = "`feTableIterOrder` and `feUnsupportedOp` (`bindsViewWhole`, \"holding the whole of one\") at head, pinned `mutatedCopy`. Natively a `var c = t` copies on every setting, so the verdict is decidable, but the IR keeps no `var` against `let` mark on a local binding (`bindsViewWholeShape` reads `isLet`). Recommended design: the parser marks a `var` local (always a copy) on the IR `let`, and `bindsViewWholeShape` skips it; a `let` (a cursor under ORC) keeps the decline."
+state = "closed"
+note = "closed at walker 743 (renumbered from 774; base 86fcf43f). A `var` section's binding carries `IRStmt.isLet.lIsVarCopy` (set by the parser), and `bindsViewWholeShape` skips a `var` copy bound from a held container when no part of its type is a `ref` or `ptr` (`varCopyHoldsNothing`): `var c = t` is a copy on every setting, so the walk's value binding is Nim's. Measured natively (c and cpp; orc and arc; default, `-d:release`, `-d:danger`; 12 settings, identical): with the caller's entry 5, `var c = t; v = 77; c[k]` reads 5, `c[k] = 1` leaves the view and the caller's Table at 77 (by-value and `var` Table formal alike); `let c = t; v = 77; c[k]` reads 77. Exact with refuting twins (`tsymex_0016_prc05j_varcopy`: by-value and `var` Table formal, the copy read after the view's write and after its own); `mutatedCopy` repinned sat (`tsymex_0016_prc05_s8cn`), `sTc2` sat (`tsymex_rfc0005_s8cn_seqview_e`), `sHoldVar` unsat (`tsymex_0016_k6c_round`, `tsymex_0016_e3b_readonly_wiring`). The `feTableIterOrder` taint is gone on this shape (a one-entry Table, the caller's, is visited in one order); a Table of two or more entries keeps the general replay-gated `feTableIterOrder`, by design. By-design decline: a `let` over a formal is a cursor under orc and arc (cursor inference borrows from a formal), sharing the caller's memory, and keeps `feUnsupportedOp` \"holding the whole of one\" (`viewwhole/var-copy`, now pinned by a `let` shape `sHoldLet`; `letCursor` in `tsymex_0016_prc05j_varcopy`); PRC-05b's copy rule (`letCopiesUnderArc`) never covers a formal, so no `let` on this route is a provable copy. A `var` copy whose type has a `ref` or `ptr` part keeps the decline (the copy shares its target). New IR field: key bytes change for every `var` local (`St<Lv:`). Gate follow-up (`tsymex_rfc0005_s8cn_seqview_d`): `ch_any` (`var c = s; c[0] = 2; s = c; v = 3` with `s[0]` held) now declines by the S8bx \"resized or assigned whole\" text, repinned: the copy is skipped rightly and the remaining hazard is real (native c and cpp, orc and arc: `s` reads `@[2]` for every `n`, `v = 3` writes the freed old buffer). `gd_live` (a global seq's element passed as `var`, the global read by name) was already `sxSat` at the base 86fcf43f, decided by PRC-05g's `globalSlotBinds` (walker 578), not by this row: repinned exact with the refuting `gd_dead` (native: `n + 1` for every `n`, never `n`)."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
 evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05j_varcopy"]
 
 [[row]]
 id = "PRC-05k"

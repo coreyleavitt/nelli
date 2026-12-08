@@ -219,6 +219,9 @@ proc p_o4(x: int) =
   if x == 50: return
   gO4 = O4(x: x)
   let r = wO4(gO4)
+    # RFC-0016 PRC-05c-b (walker 739): an object over three words or with a base is
+    # passed by address, so the formal is the global (native c and cpp, orc and
+    # arc: 50 for every x).
   if r == 50: symexTarget("o4_r50")
   if r == x: symexTarget("o4_rx")
 proc p_o16(x: int) =
@@ -275,17 +278,17 @@ suite "tsymex_rfc0005_s8cq_byvalue2":
     pin(p_o1, "o1_rx", true, sxSat)
     pin(p_o3, "o3_r50", false, sxUnsat)
     pin(p_o3, "o3_rx", true, sxSat)
-    pin(p_o4, "o4_r50", true, sxUnknown)
-    pin(p_o4, "o4_rx", false, sxUnknown)
-    pin(p_o16, "o16_r50", true, sxUnknown)
-    pin(p_o16, "o16_rx", false, sxUnknown)
+    pin(p_o4, "o4_r50", true, sxSat)
+    pin(p_o4, "o4_rx", false, sxUnsat)
+    pin(p_o16, "o16_r50", true, sxSat)
+    pin(p_o16, "o16_rx", false, sxUnsat)
     pin(p_os, "os_r50", true, sxUnknown)
     pin(p_os, "os_rx", false, sxUnknown)
     pin(p_ot, "ot_r50", true, sxUnknown)
     pin(p_ot, "ot_rx", false, sxUnknown)
     pin(p_onest, "onest_r50", true, sxUnknown)
     pin(p_onest, "onest_rx", false, sxUnknown)
-    pin(p_inh, "inh_r50", true, sxUnknown)
-    pin(p_inh, "inh_rx", false, sxUnknown)
+    pin(p_inh, "inh_r50", true, sxSat)
+    pin(p_inh, "inh_rx", false, sxUnsat)
     pin(p_byr, "byr_r50", true, sxUnknown)
     pin(p_byr, "byr_rx", false, sxUnknown)

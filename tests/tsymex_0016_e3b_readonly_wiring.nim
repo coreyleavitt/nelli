@@ -166,6 +166,16 @@ proc sHoldVar(t0: Table[string, int]) =
   var t = t0
   for k, v in t.mpairs:
     if holdVar(v, t, k) == 77: symexTarget("hv_shared")
+proc holdLet(v: var int; t: Table[string, int]; k: string): int =
+  let c = t   # a cursor under orc and arc: shares the caller's memory
+  v = 77
+  c[k]
+proc sHoldLet(t0: Table[string, int]) =
+  guardT()
+  if x == 77: return
+  var t = t0
+  for k, v in t.mpairs:
+    if holdLet(v, t, k) == 77: symexTarget("hlt_shared")
 proc holdLoop(v: var int; t: Table[string, int]; k: string): int =
   var r = 0
   for w in t.values:
@@ -198,9 +208,13 @@ suite "E3c: the decline names the table's row":
     pinDecline(sVia, cellKey(axReadOnly, "ptrformal/var-return"),
                feUnsupportedExprKind, tLabel("pv_live"),
                needle = "readonly:ptrformal/var-return: ")
-  test "viewwhole: a var copy, a lent loop":
-    pinDecline(sHoldVar, cellKey(axReadOnly, "viewwhole/var-copy"),
-               feUnsupportedOp, tLabel("hv_shared"),
+  test "viewwhole: a whole binding, a lent loop":
+    # PRC-05j (walker 743): a `var` copy (`sHoldVar`) is decided; the
+    # `viewwhole/var-copy` shape is a `let` binding the whole (a cursor).
+    check parseInt(symexWalkerVersion) >= 743
+    check pinFind(sHoldVar, tLabel("hv_shared")).status == sxUnsat
+    pinDecline(sHoldLet, cellKey(axReadOnly, "viewwhole/var-copy"),
+               feUnsupportedOp, tLabel("hlt_shared"),
                needle = "readonly:viewwhole/var-copy: ")
     pinDecline(sHoldLoop, cellKey(axReadOnly, "viewwhole/lent-loop"),
                feUnsupportedOp, tLabel("hl_shared"),

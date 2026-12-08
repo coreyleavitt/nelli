@@ -3610,6 +3610,11 @@ const viewGrownPrefix* = "__viewGrown#"
 const viewGonePrefix* = "__viewGone#"
   ## RFC-0005 S8cn. Set on a callee's path where the key of a `slot` entry was
   ## removed and the slot is empty (`syncAddrCells`).
+const viewPtrPrefix* = "__viewPtr#"
+  ## RFC-0016 PRC-05i. In a callee given the Table of an `mpairs` view whose
+  ## loop variable's address is held, the name the walk keeps equal to both
+  ## the pointer's cell and the Table's value at the key (two entries of one
+  ## local, `bindViewAliases`); `& "#cell"` holds the pointer.
 
 func irFieldPath*(e: IRExpr): string =
   ## RFC-0005 S8cn. `e` as a location path (`t`, `o.tab`), or "".
@@ -3629,6 +3634,19 @@ func exprLocRoot*(e: IRExpr): string =
   of iekField: exprLocRoot(e.obj)
   of iekIndex: exprLocRoot(e.arr)
   else: ""
+
+func varCopyHoldsNothing*(t: IRType): bool =
+  ## RFC-0016 PRC-05j. A `var` copy of a value of `t` holds none of the
+  ## memory it was copied from: `=copy` duplicates a seq's, string's or
+  ## Table's payload, and no part of `t` is a `ref` or `ptr` whose target the
+  ## copy would share (`irTypeRefFree`; a Table by its key and value types).
+  if t == nil: return false
+  case t.kind
+  of itTable: irTypeRefFree(t.tabKeyTy) and irTypeRefFree(t.tabValTy)
+  of itSeq, itString, itArray, itSet, itTuple, itVariant, itMultiVariant,
+     itDistinct:
+    irTypeRefFree(t)
+  else: return false  # k2: fail-closed: false: a ref, ptr, closure or opaque value may share its target with the copy
 
 proc bindsViewWholeShape*(s: IRStmt; names: var seq[string];
                          sh: var WriteShape): bool =
@@ -3667,6 +3685,10 @@ proc bindsViewWholeShape*(s: IRStmt; names: var seq[string];
       sh = wsTupleCopy   # a constructor copies what it is given
       return routeDeclines(rrViewWhole, sh)
     if exprLocRoot(s.lvalue) in names:
+      # RFC-0016 PRC-05j. A `var` is a copy on every setting (never a
+      # cursor): it holds none of the container's memory, and the walk's
+      # value binding is Nim's. A `let` may be a cursor (orc, arc): declined.
+      if s.lIsVarCopy and varCopyHoldsNothing(s.lty): return false
       sh = wsVarCopy
       return routeDeclines(rrViewWhole, sh)
     return false
@@ -3695,7 +3717,7 @@ proc bindsViewWholeShape*(s: IRStmt; names: var seq[string];
   false
 
 proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
-                     w: var WalkCtx): string =
+                     calleePath: Path; w: var WalkCtx): string =
   ## RFC-0005 S8bx (item 3). Record the call's `cViewAliases` in the callee's
   ## frame (just pushed), as `slot` address entries (`AddrCellEntry`,
   ## `syncAddrCells`). Returns why the call declines, or "": the view's
@@ -3708,8 +3730,26 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   ## formal to the Table, when an object holding it came. A call made on a
   ## slot the key has left declines (`viewGonePrefix`: the callee would need
   ## that state, and nothing passes it).
+  ## RFC-0016 PRC-05i: an entry with `viewArg` -1 is a call receiving the
+  ## Table while the caller holds a pointer to the view: the pointer's cell
+  ## is the slot's cell. The callee gets one name (`viewPtrPrefix`) with two
+  ## entries, the cell and the slot, so `syncAddrCells` carries a write
+  ## through either into the other; a key added in the callee declines there.
+  ## A call in that callee passing the Table on carries the pair into its own
+  ## callee; one reaching it by another route declines.
   var pairs: seq[tuple[viewArg, tabArg: int; key: SymVal; path: seq[string]]]
+  var ptrPairs: seq[tuple[local: string; tabArg: int; key: SymVal;
+                          path: seq[string]]]
   for a in stmt.cViewAliases:
+    if a.viewArg < 0:
+      if a.tabArg >= sig.params.len or not callerEnv.hasKey(a.keyName) or
+         not callerEnv.hasKey(a.viewName):
+        return "and the walk does not bind the two"
+      ptrPairs.add (local: a.viewName, tabArg: a.tabArg,
+                    key: callerEnv[a.keyName],
+                    path: (if a.tabField.len > 0: a.tabField.split('.')
+                           else: newSeq[string]()))
+      continue
     if a.viewArg >= sig.params.len or a.tabArg >= sig.params.len or
        not callerEnv.hasKey(a.keyName):
       return "and the walk does not bind the two"
@@ -3720,6 +3760,27 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   if w.frameStack.len > 0:
     for a in w.frameStack[^1].addrCells:
       if a.slot.len == 0: continue
+      if a.local.startsWith(viewPtrPrefix):
+        # RFC-0016 PRC-05i: the Table formal passed on whole carries the
+        # pointer pair; any other route to it (a part, a holder's field, a
+        # temporary) is not followed.
+        var ti = -1
+        var other = false
+        for i, arg in stmt.cargs:
+          let fp = irFieldPath(arg)
+          if fp == a.slot and ti < 0: ti = i
+          elif fp == a.slot or fp.startsWith(a.slot & "."): other = true
+        for l in stmt.cVarLocs:
+          if l.root == a.slot: other = true
+        if other:
+          return "with a pointer to the view held, by a route the walk " &
+                 "does not follow"
+        if ti >= 0:
+          if ti >= sig.params.len: return "and the walk does not bind the two"
+          if callerEnv.hasKey(viewGonePrefix & a.local):
+            return "on a slot its key has left"
+          ptrPairs.add (local: a.local, tabArg: ti, key: a.ixs[0], path: a.path)
+        continue
       var vi, ti = -1
       var path = a.path
       for i, arg in stmt.cargs:
@@ -3755,6 +3816,41 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     w.frame.addrCells.add (local: vf.name, cell: "", ty: vf.ty, path: a.path,
                            ixs: @[a.key], bound: true, view: false,
                            slot: sig.params[a.tabArg].name)
+  for a in ptrPairs:
+    let tf = sig.params[a.tabArg]
+    if not tf.isVar:
+      return "the Table by value with a pointer to the view held (Nim may " &
+             "pass it by address)"
+    var found = false
+    var cellTy: IRType
+    var cellVal: SymVal
+    for c in w.frameStack[^1].addrCells:
+      if c.local == a.local and c.slot.len == 0 and c.path.len == 0 and
+         not c.view and callerEnv.hasKey(c.cell) and
+         callerEnv[c.cell].kind == svPtr:
+        found = true
+        cellTy = c.ty
+        cellVal = callerEnv[c.cell]
+    if not found:
+      return "and the walk does not find the pointer's cell"
+    var heldShape = wsUnlisted
+    var heldTab = @[tf.name]
+    if bindsViewWholeShape(sig.body, heldTab, heldShape):
+      return "a local or a `for` holding the whole of one (Nim may share its " &
+             "memory or copy it, by what its cursor inference proved) [" &
+             admitShape(rrViewWhole, heldShape).decline[1] & "]"
+    let local = if a.local.startsWith(viewPtrPrefix): a.local
+                else: viewPtrPrefix & a.local
+    let cell = local & "#cell"
+    calleePath.env[local] = callerEnv[a.local]
+    calleePath.env[cell] = cellVal
+    # The cell entry is `bound` (the caller's cell): it never leaves the call
+    # (`carryAddrCells`).
+    w.frame.addrCells.add (local: local, cell: cell, ty: cellTy, path: @[],
+                           ixs: @[], bound: true, view: false, slot: "")
+    w.frame.addrCells.add (local: local, cell: "", ty: cellTy, path: a.path,
+                           ixs: @[a.key], bound: true, view: false,
+                           slot: tf.name)
   ""
 
 proc haltFrontier*(w: var WalkCtx; pruned: int; where: string) =

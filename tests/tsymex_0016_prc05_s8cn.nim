@@ -299,7 +299,12 @@ suite "PRC-05: S8cn's declines":
     check pinFind(nsArrItems, tLabel("hit")).status == sxUnsat
 
   test "PRC-05e: a let over a formal with a ptr write":
-    pinDecline(letFormalCall, declKey, feUnsupportedOp)
+    # Moved at walker 742 (PRC-05e): under orc and arc `c` is a cursor over
+    # the formal, whose payload the pointer's element write reaches: read
+    # through `c` natively, sat (`tsymex_0016_prc05e_orc`,
+    # `tsymex_0016_prc05e_arc` have the rest).
+    check parseInt(symexWalkerVersion) >= 742
+    check pinFind(letFormalCall, tLabel("hit")).status == sxSat
 
   test "PRC-05f: a var proc value with a view and its Table (exact since PRC-05f)":
     check pinFind(viaVarProc, tLabel("hit")).status == sxSat
@@ -317,10 +322,18 @@ suite "PRC-05: S8cn's declines":
     check pinFind(twoComputed, tLabel("hit")).status == sxSat
 
   test "PRC-05i: a pointer to the view and a call receiving the Table":
-    pinDecline(ptrAndTable, declKey, feUnsupportedOp, needle = "a call recei")
+    # Moved by PRC-05i (walker 745): the pointer's cell is the slot's cell in
+    # the callee, so `h.w[] += 1; t[k]` reads x + 1 natively (c and cpp, orc
+    # and arc): sat (`tsymex_0016_prc05i_ptrview` has the rest).
+    check parseInt(symexWalkerVersion) >= 745
+    check pinFind(ptrAndTable, tLabel("hit")).status == sxSat
 
   test "PRC-05j: a mutated local copy":
-    pinDecline(mutatedCopy, declKey, feTableIterOrder)
+    # Moved at walker 743 (PRC-05j): `var c = t` is a copy on every setting,
+    # so `c[k]` reads the value at the copy point, not the view's 77
+    # (`tsymex_0016_prc05j_varcopy` has the rest): sat.
+    check parseInt(symexWalkerVersion) >= 743
+    check pinFind(mutatedCopy, tLabel("hit")).status == sxSat
 
   test "PRC-05l: a non-scalar by-value view":
     pinDecline(byValView, declKey, feUnsupportedOp)

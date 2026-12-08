@@ -1643,6 +1643,12 @@ type
         ## tracing risk, unlike a param whose caller-supplied value is
         ## only symbolically known). A no-op for a non-literal `lvalue`
         ## (the proto is ignored by `lower`'s `iekVar` arm either way).
+      lIsVarCopy*: bool
+        ## RFC-0016 PRC-05j (walker 743). The binding is a `var` section's:
+        ## Nim copies its value on every setting (a `var` is never a
+        ## cursor), so it holds none of the memory it was bound from. A
+        ## `let` (false) may be a cursor under orc and arc. Read by
+        ## `bindsViewWholeShape`; part of the statement's cache key.
     of isAssign:
       aname*: string
       avalue*: IRExpr
@@ -1799,7 +1805,7 @@ type
                          ## target), 2 the caller's own `var` formal passed
                          ## on (whatever its own actual is). Empty when the
                          ## call has no `var` actual.
-      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField: string]]
+      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]]
                          ## RFC-0005 S8bx (item 3). In the body of a `for`
                          ## over a Table's `mpairs` / `mvalues`, a call that
                          ## receives both the loop variable (`viewArg`, a
@@ -1812,6 +1818,11 @@ type
                          ## every other call. RFC-0005 S8cn: `tabField`, the
                          ## dotted field path from a `tabArg` that holds the
                          ## Table to the Table ("" for the Table itself).
+                         ## RFC-0016 PRC-05i: `viewArg` -1, the call
+                         ## receives the Table while the body holds a pointer
+                         ## to the loop variable `viewName` (its address
+                         ## cell is the slot's cell in the callee); ""
+                         ## for every other entry.
     of isIndex:
       ixRetName*: string
       ixArr*:     IRExpr
@@ -3401,9 +3412,9 @@ proc mkIf*(branches: seq[IRBranch], elseBody: IRStmt = nil,
   IRStmt(kind: isIf, branches: branches, elseBody: elseBody, ifJoin: join)
 
 proc mkLet*(name: string, ty: IRType, value: IRExpr,
-           isIntOffsetLocal = false): IRStmt =
+           isIntOffsetLocal = false, isVarCopy = false): IRStmt =
   IRStmt(kind: isLet, lname: name, lty: ty, lvalue: value,
-         lIsIntOffsetLocal: isIntOffsetLocal)
+         lIsIntOffsetLocal: isIntOffsetLocal, lIsVarCopy: isVarCopy)
 
 # IRType constructors — used by the parser/typebridge and by tests.
 proc tBool*(): IRType =
@@ -5130,7 +5141,7 @@ proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             guardRoots: seq[string] = @[];
             varLocs: seq[VarLoc] = @[];
             varPtrSafe: seq[int] = @[];
-            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField: string]] =
+            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]] =
               @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,
@@ -6053,7 +6064,8 @@ proc render*(s: IRStmt): string =
       arms.add "[else=>" & render(s.elseBody) & "]"
     (if s.ifJoin: "ifj(" else: "if(") & arms & ")"   ## RFC-0005 S8w
   of isLet:
-    "let(" & s.lname & ":" & $s.lty & "=" & render(s.lvalue) & ")"
+    (if s.lIsVarCopy: "var(" else: "let(") & s.lname & ":" & $s.lty & "=" &
+      render(s.lvalue) & ")"
   of isAssign:
     s.aname & ":=" & render(s.avalue)
   of isWhile:

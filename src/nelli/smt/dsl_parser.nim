@@ -1100,7 +1100,7 @@ proc emitStmt*(s: IRStmt): NimNode =
             newLit(s.ifJoin))   ## RFC-0005 S8w
   of isLet:
     newCall(bindSym"mkLet", newLit(s.lname), emitIRType(s.lty), emitExpr(s.lvalue),
-            newLit(s.lIsIntOffsetLocal))
+            newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy))  ## PRC-05j
   of isAssign:
     newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue))
   of isWhile:
@@ -14229,10 +14229,23 @@ proc byValueActual(a: NimNode): NimNode =
   ## (`ccgIntroducedPtr`), so `f(getVar())` hands `f` the location `getVar`
   ## returns, and a write the callee makes to it (through a global, a table)
   ## is read through the formal (`tsymex_0016_k2f5_varret_byvalue`).
+  ## RFC-0016 INT-tri1: a `varargs` (or `openArray`) formal built from the
+  ## call's own elements (`f(gs)` for `a: varargs[seq[int]]`) holds each
+  ## element without a copy, so `gs[0] = 50; a[0][0]` reads 50 natively (c
+  ## and cpp, orc and arc); the bracket was read as a fresh value, a trusted
+  ## wrong `sxUnsat`. The first element that is an lvalue stands for the
+  ## memory the formal shares.
+  let packed = a.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and
+               a.typeKind in {ntyVarargs, ntyOpenArray}
   var bare = a
   while bare.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkHiddenCallConv,
                       nnkConv} and bare.len > 0:
     bare = bare[^1]
+  if packed and bare.kind == nnkBracket:
+    for e in bare:
+      let r = byValueActual(e)
+      if r != nil: return r
+    return nil
   if bare.kind in {nnkCall, nnkCommand} and bare.len >= 2 and
      bare[0].kind == nnkSym and bare[0].strVal == "toOpenArray":
     bare = bare[1]
@@ -14751,6 +14764,231 @@ proc substGlobalFormal(n, f, g: NimNode): NimNode =
   result = copyNimNode(n)
   for c in n: result.add substGlobalFormal(c, f, g)
 
+const ptrAliasNestedRoutineKinds = nestedRoutineScanBoundary + {nnkDo}
+  ## RFC-0016 PRC-05e (N2): a routine built inside the callee, which
+  ## `ptrAliasBinds` does not read (a closure may hold the formal or the
+  ## location the pointer reaches past the statement it is built in).
+
+type PtrAliasScan = object
+  fj: NimNode            ## the pointer or ref formal
+  locals: seq[NimNode]   ## the callee's own `var`/`let` symbols
+  bad: bool
+  elemWrite: bool
+
+proc ptrAliasHasCall(n: NimNode): bool =
+  if n.kind in {nnkCall, nnkCommand, nnkCallStrLit}: return true
+  for c in n:
+    if ptrAliasHasCall(c): return true
+  false
+
+proc ptrAliasPayloadPath(lv, fj: NimNode): bool =
+  ## PRC-05e. `lv` is an element of a seq's payload reached from `fj` by
+  ## fields, dereferences and indexes only, with no call and no other use of
+  ## `fj` on the way: a write there is shared by every header of that seq.
+  if lv.kind != nnkBracketExpr or lv.len != 2 or
+     lv[0].typeKind != ntySequence: return false
+  var t = lv
+  while true:
+    case t.kind
+    of nnkSym: return t == fj
+    of nnkBracketExpr:
+      if t.len != 2 or mentionsSym(t[1], fj): return false
+      if ptrAliasHasCall(t[1]): return false
+      t = t[0]
+    of nnkDotExpr, nnkDerefExpr, nnkHiddenDeref:
+      if t.len < 1: return false
+      t = t[0]
+    else: return false  # k2: fail-closed: false: a conversion, a call or any other step is not a plain payload path
+
+proc scanPtrAlias(n: NimNode; sc: var PtrAliasScan) =
+  ## PRC-05e. Every write in the callee is an element store into a seq's
+  ## payload through `fj`, or a store to one of the callee's own variables;
+  ## `fj` is used nowhere else; no user routine is called (none can then
+  ## reach the location by another name); no call is handed a pointer, a
+  ## ref, or the address of anything but a callee local.
+  if sc.bad: return
+  if n.kind == nnkSym:
+    if n == sc.fj: sc.bad = true
+  elif n.kind in ptrAliasNestedRoutineKinds:
+    sc.bad = true
+  elif n.kind in {nnkAsgn, nnkFastAsgn}:
+    var steps: seq[NimNode]
+    let root = lvalueRoot(n[0], steps)
+    if root != nil and root.kind == nnkSym and root == sc.fj:
+      if not ptrAliasPayloadPath(n[0], sc.fj): sc.bad = true; return
+      sc.elemWrite = true
+    elif root == nil or root.kind != nnkSym or steps.len > 0 or
+         not (containsSym(sc.locals, root) or symKind(root) == nskResult):
+      sc.bad = true; return
+    else:
+      scanPtrAlias(n[0], sc)
+    scanPtrAlias(n[1], sc)
+  elif n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
+                  nnkCallStrLit}:
+    if isMarkerCall(n, "symexTarget"): return
+    if n[0].kind == nnkSym and isUserCallee(n[0]): sc.bad = true; return
+    if n[0].kind != nnkSym: sc.bad = true; return
+    for k in 1 ..< n.len:
+      let a = n[k]
+      if a.typeKind in {ntyRef, ntyPtr, ntyPointer}: sc.bad = true; return
+      if a.kind in {nnkHiddenAddr, nnkAddr}:
+        var steps: seq[NimNode]
+        let r = lvalueRoot(a[0], steps)
+        if r == nil or r.kind != nnkSym or steps.len > 0 or
+           not containsSym(sc.locals, r):
+          sc.bad = true; return
+      scanPtrAlias(a, sc)
+  elif n.kind in {nnkHiddenAddr, nnkAddr}:
+    var steps: seq[NimNode]
+    let r = lvalueRoot(n[0], steps)
+    if r == nil or r.kind != nnkSym or steps.len > 0 or
+       not containsSym(sc.locals, r):
+      sc.bad = true; return
+    scanPtrAlias(n[0], sc)
+  else:
+    for c in n: scanPtrAlias(c, sc)
+
+proc ptrAliasLocals(n: NimNode; acc: var seq[NimNode]) =
+  if n.kind in {nnkVarSection, nnkLetSection}:
+    for d in n:
+      if d.kind == nnkIdentDefs:
+        for m in 0 ..< d.len - 2:
+          if d[m].kind == nnkSym: acc.add d[m]
+  for c in n: ptrAliasLocals(c, acc)
+
+proc ptrAliasDerefNode(n, fj: NimNode): NimNode =
+  ## PRC-05e. A typed `fj[]` the body spells, copied (nil: none).
+  if n.kind in {nnkDerefExpr, nnkHiddenDeref} and n.len == 1 and
+     n[0].kind == nnkSym and n[0] == fj:
+    return copyNimTree(n)
+  for c in n:
+    let r = ptrAliasDerefNode(c, fj)
+    if r != nil: return r
+  nil
+
+proc ptrAliasRespell(a, x, by: NimNode): NimNode =
+  ## PRC-05e. `a` with the symbol `x` spelled `by` (typed nodes kept).
+  if a.kind == nnkSym and a == x: return copyNimTree(by)
+  if a.len == 0: return a
+  result = copyNimNode(a)
+  for c in a: result.add ptrAliasRespell(c, x, by)
+
+proc plainCopiedObject(ty: NimNode): bool =
+  ## RFC-0016 PRC-05e. `ty` is an object the code generator copies at the
+  ## call (`typeCopiedByValue`: final, at most three words, no pragma) whose
+  ## every field is a scalar: the formal shares nothing with the actual.
+  if ty.typeKind != ntyObject or not typeCopiedByValue(ty): return false
+  let impl = ty.getTypeImpl
+  if impl.kind != nnkObjectTy or impl.len < 3 or impl[2].kind != nnkRecList:
+    return false
+  for d in impl[2]:
+    if d.kind != nnkIdentDefs: return false
+    for m in 0 ..< d.len - 2:
+      case d[m].typeKind
+      of ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64, ntyUInt, ntyUInt8,
+         ntyUInt16, ntyUInt32, ntyUInt64, ntyBool, ntyChar, ntyEnum,
+         ntyFloat, ntyFloat32, ntyFloat64: discard
+      else: return false  # k2: fail-closed: false: a field that may share memory or a location (a seq, a string, a ref, a pointer, an object) is not read here
+  true
+
+proc ptrAliasBinds(impl, callSite: NimNode): seq[tuple[formal, spell: NimNode; k: int]] =
+  ## RFC-0016 PRC-05e. The by-value formals of `impl` at which `callSite`
+  ## passes a location that another of its actuals also reaches: `addr x`
+  ## (a routine's own `var` `x`, to a `ptr` formal `p`), or a ref `r` whose
+  ## field path the by-value actual is (`r.s`). A seq passed by value is its
+  ## header, its payload shared (an object holding one copies the header);
+  ## where the callee writes that location only as elements of a seq's
+  ## payload through `p` or `r` (`scanPtrAlias`), every read of the formal is
+  ## a read of the location (`p[]`, `r.s`), and the callee is specialised
+  ## with the formal so spelled. Measured natively (c and cpp; orc and arc;
+  ## default, `-d:release`, `-d:danger`): an element write through the
+  ## pointer or ref is read through the formal. A whole assignment, an `add`
+  ## or a `setLen` through it frees or moves the payload the formal still
+  ## names, and a string may be a literal its write copies: those keep the
+  ## call's decline. Orc and arc only (`buildSemantics.mm`): a `let` over the
+  ## formal is a cursor there (`compiler/varpartitions.nim` `deps` l. 675),
+  ## spelled as the location too (`ptrAliasLetSubst`).
+  case buildSemantics.mm
+  of mmOrc, mmArc: discard
+  else: return  # k2: fail-closed: no binds: refc is refused at import (D-0016-7); atomicArc and the rest are unmeasured
+  if callSite.kind notin {nnkCall, nnkCommand} or impl.len < 7 or
+     impl[3].kind != nnkFormalParams or hasGenericParams(impl): return
+  var formals: seq[tuple[sym, ty: NimNode]]
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return
+    for m in 0 ..< d.len - 2:
+      if d[m].kind != nnkSym: return
+      formals.add (sym: d[m], ty: d[^2])
+  if formals.len + 1 != callSite.len: return
+  proc strip(a: NimNode): NimNode =
+    result = a
+    while result.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and result.len > 0:
+      result = result[^1]
+  for i in 0 ..< formals.len:
+    if formals[i].ty.kind == nnkVarTy: continue
+    let fty = formals[i].sym.typeKind
+    if fty notin {ntySequence, ntyObject}: continue
+    let ai = strip(callSite[i + 1])
+    # The actual is a field path rooted at a symbol.
+    var t = ai
+    while t.kind in {nnkDotExpr, nnkHiddenDeref, nnkDerefExpr} and t.len > 0:
+      t = t[0]
+    if t.kind != nnkSym: continue
+    let x = t
+    for j in 0 ..< formals.len:
+      if j == i or formals[j].ty.kind == nnkVarTy: continue
+      let aj = strip(callSite[j + 1])
+      let fj = formalInBody(impl, formals[j].sym)
+      if fj.isNil: continue
+      var spell: NimNode = nil
+      let lv = addrActualLvalue(aj)
+      if lv != nil:
+        if lv.kind != nnkSym or lv != x or symKind(x) != nskVar or
+           isModuleGlobal(x) or isRoutineGlobal(x) or
+           formals[j].sym.typeKind != ntyPtr: continue
+        let dn = ptrAliasDerefNode(impl[6], fj)
+        if dn.isNil: continue
+        spell = ptrAliasRespell(ai, x, dn)
+      elif aj.kind == nnkSym and aj == x and x.typeKind == ntyRef and
+           ai.kind == nnkDotExpr:
+        spell = ptrAliasRespell(ai, x, fj)
+      else: continue
+      var sc = PtrAliasScan(fj: fj)
+      ptrAliasLocals(impl[6], sc.locals)
+      scanPtrAlias(impl[6], sc)
+      if sc.bad or not sc.elemWrite: continue
+      let fi = formalInBody(impl, formals[i].sym)
+      if fi.isNil: continue
+      result.add (formal: fi, spell: spell, k: i)
+      break
+
+proc ptrAliasLetSubst(n, f, spell: NimNode): NimNode =
+  ## PRC-05e. The body `n` with the formal `f` spelled `spell`, and each
+  ## `let c = <f, or a field path of it>` (a cursor over the formal under orc
+  ## and arc) read as its source: `c`'s every later use spelled as the
+  ## location too. The `let` stays, unread.
+  var subst: seq[tuple[s, by: NimNode]] = @[(s: f, by: spell)]
+  proc collect(m: NimNode) =
+    if m.kind == nnkLetSection and m.len == 1 and m[0].kind == nnkIdentDefs and
+       m[0].len == 3 and m[0][0].kind == nnkSym:
+      var t = m[0][2]
+      while t.kind in {nnkDotExpr, nnkHiddenDeref} and t.len > 0: t = t[0]
+      if t.kind == nnkSym and t == f:
+        subst.add (s: m[0][0], by: m[0][2])
+    for c in m: collect(c)
+  collect(n)
+  proc go(m: NimNode; defPos: bool): NimNode =
+    if m.kind == nnkSym and not defPos:
+      for k in countdown(subst.len - 1, 0):
+        if m == subst[k].s: return go(subst[k].by, false)
+      return m
+    if m.len == 0: return m
+    result = copyNimNode(m)
+    for idx, c in m:
+      result.add go(c, m.kind == nnkIdentDefs and idx < m.len - 2)
+  go(n, false)
+
 proc procSeqShape(sq: NimNode): seq[NimNode]   ## RFC-0016 HRV-07i fwd
 proc procSeqBase(n: NimNode): NimNode   ## RFC-0016 HRV-07i (8) fwd
 proc procSeqLetGlobalIds(n: NimNode; k: int): IRExpr
@@ -14777,6 +15015,11 @@ proc byValueWritten(n, a, calleeSym: NimNode; k: int;
   ## RFC-0016.
   # A `var` formal handed on to a `var` formal has no `nnkHiddenAddr` to mark it.
   if formalIsVar(calleeSym, k): return ""
+  # RFC-0016 PRC-05e: the formal is spelled as the location the pointer or
+  # ref actual reaches (`ptrAliasBinds`): one location, no copy to stale.
+  if calleeSym.kind == nnkSym and isUserCallee(calleeSym):
+    for b in ptrAliasBinds(resolveRoutineImpl(calleeSym), n):
+      if b.k == k: return ""
   let bare = byValueActual(a)
   if bare.isNil: return ""
   if not formalPassedByAddress(calleeSym, k) and
@@ -16091,8 +16334,23 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       # keep the pointer, and the walker keeps `x` equal to the cell.
       let cellX = addrCellLocal(n[i])
       if cellX != nil:
+        # RFC-0016 PRC-05e: a by-value actual the callee reads as this cell
+        # (`ptrAliasBinds`) is the cell, not another location.
+        var paSkip: seq[int]
+        if calleeSym.kind == nnkSym and isUserCallee(calleeSym):
+          for b in ptrAliasBinds(resolveRoutineImpl(calleeSym), n):
+            paSkip.add b.k + 1
+        # RFC-0016 PRC-05e: a by-value object of scalars the code generator
+        # copies at the call (`plainCopiedObject`) is the formal's own bytes:
+        # the callee's write through the pointer is not seen through it
+        # (measured: c and cpp, orc and arc).
+        for j in 1 ..< n.len:
+          if j != i and n[j].kind notin {nnkHiddenAddr, nnkAddr} and
+             addrActualLvalue(n[j]) == nil and not formalIsVar(calleeSym, j - 1) and
+             n[j].typeKind != ntyNone and plainCopiedObject(n[j].getTypeInst):
+            paSkip.add j
         if addrActualMayAlias(n, i, addrLv, root, heapSteps, aliasConds,
-                              cellsBound = true):   ## RFC-0005 S8bs
+                              skip = paSkip, cellsBound = true):   ## RFC-0005 S8bs
           preamble.add ctx.declineAtSite(feUnsupportedOp,
             siteMsg(n, "`addr " & addrLv.repr & "` is passed to `" &
                     calleeSym.strVal & "` alongside another argument that " &
@@ -16361,7 +16619,14 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       markCopyRead(ir, preamble, irLo)
     # RFC-0005 S8bs: a by-value argument Nim passes by address, or whose
     # memory it shares, is a path the walk may keep equal to a cell.
-    byValueLoc(n[i], i - 1, preamble, ctx, locs)
+    # RFC-0016 PRC-05e: not a formal the callee is specialised to read as the
+    # pointer's or ref's location (`ptrAliasBinds`): it reads it no more.
+    var paBound = false
+    if calleeSym.kind == nnkSym and isUserCallee(calleeSym):
+      for b in ptrAliasBinds(resolveRoutineImpl(calleeSym), n):
+        if b.k == i - 1: paBound = true
+    if not paBound:
+      byValueLoc(n[i], i - 1, preamble, ctx, locs)
     # RFC-0005 S8cn: a call returning `var T` as a `var` actual (`t["a"]`) has
     # no location the walk can write back to: the callee's write was lost, a
     # false verdict on main too (batch 9 declines the closure call's form).
@@ -16511,7 +16776,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                        parseExpr(v.ix, preamble, ctx))
     viewKeys.add ixName
     call.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg, keyName: ixName,
-                           tabField: v.tabField)
+                           tabField: v.tabField, viewName: "")
   let plain = if writeBacks.len == 0: call
               else: mkTry(call, @[], mkBlock(writeBacks))
   if apCands.len == 0 or apCands.len > maxVarAliasCands: return plain
@@ -16553,7 +16818,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
           if v.viewArg == g.gone: dropped = true
         if dropped: continue
         call1.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg,
-                                keyName: viewKeys[k], tabField: v.tabField)
+                                keyName: viewKeys[k], tabField: v.tabField,
+                                viewName: "")
       var wbs1: seq[IRStmt]
       for k, w in writeBacks:
         var dropped = false
@@ -34014,12 +34280,23 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
     if (viewIx >= 0 or viewAddr) and tabRoot.len > 0 and
        tabRoot notin s.cGuardRoots:
       s.cGuardRoots.add tabRoot
+    # RFC-0016 PRC-05i: a call receiving the Table while the body holds a
+    # pointer to the loop variable: the pointer's cell is the slot's cell
+    # (while no key is added: `syncAddrCells` declines the growth), kept
+    # equal in the callee (`bindViewAliases`). One also receiving the loop
+    # variable or a part of it has two routes to the slot besides the
+    # pointer, and still declines.
+    if viewAddr and tabIx >= 0 and not partial and viewIx < 0:
+      s.cViewAliases.add (viewArg: -1, tabArg: tabIx, keyName: keyName,
+                          tabField: tabField, viewName: vName)
+      return s
     if viewAddr and tabIx >= 0:
       return mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, "a call in the body of this `for` receives the Table, and " &
-                "the body takes a pointer to the loop variable: the pointer " &
-                "and the Table are one location in Nim, which is not modelled " &
-                "-- path degraded to sxUnknown"),
+        siteMsg(n, "a call in the body of this `for` receives the Table and " &
+                "the loop variable (or a part of it, or the Table twice), and " &
+                "the body takes a pointer to the loop variable: three routes " &
+                "to one location in Nim, which is not modelled -- path " &
+                "degraded to sxUnknown"),
         "a call receives the Table of an `mpairs` view with a pointer to it"),
         s])
     if viewIx < 0 or tabIx < 0 and not partial: return s
@@ -34031,7 +34308,7 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
                 "-- path degraded to sxUnknown"),
         "a call receives a part of an `mpairs` view, or its Table twice"), s])
     s.cViewAliases.add (viewArg: viewIx, tabArg: tabIx, keyName: keyName,
-                        tabField: tabField)
+                        tabField: tabField, viewName: "")
     s
   of isLet, isAssign:
     # RFC-0005 batch 9: a call through a proc value has no `cViewAliases`, so
@@ -34576,8 +34853,9 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
           ctx.declineAtSite(feUnsupportedOp,
             siteMsg(n, "a key was added to the Table while a pointer to the " &
                     "loop variable is held: Nim may have rehashed it, by its " &
-                    "capacity, which is not modelled -- path degraded to " &
-                    "sxUnknown"),
+                    "capacity, which is not modelled, and the rehash may move " &
+                    "the slot the pointer is on (a dangling pointer in Nim) " &
+                    "-- path degraded to sxUnknown"),
             "a key added under an `mpairs` view with a pointer to it"))])
       elif lentView:
         rlPre.add mkIf(@[mkBranch(
@@ -37552,8 +37830,10 @@ proc parseStmtInner(n: NimNode,
           # instead of the type-driven BV default at THIS binding site.
           # Round-6 R4: symbol-identity consult (`containsSym`), not bare
           # name — see `ProcScopedCollectors.intOffsetLiteralLocals`'s own doc comment.
+          # RFC-0016 PRC-05j: a `var` section's binding is a copy.
           stmts.add mkLet(id[j].strVal, classified.ty, valIR,
-                          containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]))
+                          containsSym(ctx.procScoped.intOffsetLiteralLocals, id[j]),
+                          isVarCopy = n.kind == nnkVarSection)
     if stmts.len == 1: stmts[0] else: mkBlock(stmts)
   of nnkCall, nnkCommand:
     var ssaResult: IRStmt = nil   # PRC-STDROWS: `s[a .. b] = t`
@@ -39974,6 +40254,22 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
         var bd = impl[6]
         for b in gbs:
           bd = substGlobalFormal(bd, formalInBody(impl, b.formal), b.global)
+        spec[6] = bd
+        impl = spec
+  # RFC-0016 PRC-05e: a by-value formal whose location a pointer or ref
+  # actual also reaches, written only as seq payload elements through it, is
+  # that location: specialised with the formal (and a `let` cursor over it)
+  # spelled so, under its own key.
+  if callSite != nil and typeSubst.len == 0:
+    let pbs = ptrAliasBinds(impl, callSite)
+    if pbs.len > 0:
+      for b in pbs:
+        key.add "#palias:" & b.formal.strVal & "=" & b.spell.repr
+      if key notin ctx.procs and key notin ctx.parsing:
+        var spec = copyNimTree(impl)
+        var bd = impl[6]
+        for b in pbs:
+          bd = ptrAliasLetSubst(bd, b.formal, b.spell)
         spec[6] = bd
         impl = spec
   # RFC-0016 INT-89: the callee of a discarded view call computes only the

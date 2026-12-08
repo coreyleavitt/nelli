@@ -16,6 +16,7 @@
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
+import nelli/smt/canonicalize
 import ./s8cu_helpers except show
 
 var natHits: HashSet[string]
@@ -107,6 +108,7 @@ proc wMeth(b: B0; a: seq[int]): int = (b.wr(); a[0])
 proc wrS() {.nimcall.} = gs[0] = 50
 proc wCb2(cb: proc () {.nimcall.}; a: seq[int]): int = (cb(); a[0])
 proc vgs(a: varargs[seq[int]]): int = (gs[0] = 50; a[0][0])
+proc vgr(a: varargs[seq[int]]): int = a[0][0]
 proc noW(a: seq[int]): int = a[0]
 proc readG(a: seq[int]): int = a[0] + gs[0]
 proc pa(a: O4): ptr int = unsafeAddr a.x
@@ -155,6 +157,12 @@ proc pVg(x: int) =
   let r = vgs(gs)
   if r == 50: symexTarget("vg_r50")
   if r == x: symexTarget("vg_rx")
+proc pVgr(x: int) =
+  if x == 50: return
+  gs = @[x]
+  let r = vgr(gs)
+  if r == 50: symexTarget("vgr_r50")
+  if r == x: symexTarget("vgr_rx")
 proc pNoW(x: int) =
   if x == 50: return
   gs = @[x]
@@ -193,6 +201,7 @@ for x in [1, 2]:
   nat(pMeth(x))
   nat(pCb2(x))
   nat(pVg(x))
+  nat(pVgr(x))
   nat(pNoW(x))
   nat(pReadG(x))
   nat(pPa(x))
@@ -200,6 +209,9 @@ for x in [1, 2]:
   nat(pVw(x))
 
 suite "tsymex_rfc0005_s8cq_byvalue9":
+  test "walker version floor":
+    # RFC-0016 INT-tri1: a varargs formal packed from `gs` shares its memory.
+    check parseInt(symexWalkerVersion) >= 744
   test "verdicts against Nim":
     pin(pChain, "chain_r50", true, sxUnknown)
     pin(pChain, "chain_rx", false, sxUnknown)
@@ -209,6 +221,11 @@ suite "tsymex_rfc0005_s8cq_byvalue9":
     pin(pCb2, "cb2_rx", false, sxUnknown)
     pin(pVg, "vg_r50", true, sxUnknown)
     pin(pVg, "vg_rx", false, sxUnknown)
+    # RFC-0016 INT-tri1: the varargs formal holds `gs` without a copy (native
+    # c and cpp, orc and arc: 50 for every x), so the write by name above
+    # declines; with no write the call stays decided.
+    pin(pVgr, "vgr_rx", true, sxSat)
+    pin(pVgr, "vgr_r50", false, sxUnsat)
     pin(pNoW, "now_rx", true, sxSat)
     pin(pNoW, "now_ne", false, sxUnsat)
     pin(pReadG, "rdg_2x", true, sxSat)

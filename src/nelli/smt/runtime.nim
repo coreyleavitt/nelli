@@ -3806,7 +3806,7 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
               break
         w.frame.outerNames = sig.captures      ## RFC-0005 S8ax
         # RFC-0005 S8bx (item 3): an `mpairs` view passed with its table.
-        let viewWhy = bindViewAliases(stmt, sig, p.env, w)
+        let viewWhy = bindViewAliases(stmt, sig, p.env, calleePath, w)
         let calleeIn =
           if viewWhy.len == 0: calleePath
           else:
@@ -5359,8 +5359,89 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
         env2.del(viewFreedPrefix & c.local)
         if q == nil: q = forkPath(p, p.pc, p.env)
         freed.add displayName(c.local)
+    # RFC-0016 PRC-05i: a pointer to an `mpairs` view and the Table's value
+    # at the key, in a callee given the Table. The synthetic name is never
+    # written by name, so the statement wrote the cell, the Table, or both,
+    # told against their own snapshots (a term compared with another is not
+    # a write: the generic passes would see one in every reload).
+    for c in w.frame.addrCells:
+      if c.slot.len == 0 or not c.local.startsWith(viewPtrPrefix): continue
+      var ci = -1
+      for j, cc in w.frame.addrCells:
+        if cc.local == c.local and cc.slot.len == 0: ci = j
+      if ci < 0 or not env2.hasKey(c.slot): continue
+      var cc = w.frame.addrCells[ci]   # S8ab: a copy of a mutated field's element
+      if not env2.hasKey(cc.cell) or env2[cc.cell].kind != svPtr: continue
+      let refAst = env2[cc.cell].ptrAst
+      let curO = addrEntryValue(ctx, (if q == nil: p else: q), cc, refAst)
+      if curO.isNone:
+        if displayName(c.local) notin lost: lost.add displayName(c.local)
+        continue
+      let cur = curO.get
+      let tabO = locGet(env2[c.slot], c.path, @[])
+      let tabV = if tabO.isSome: tabO.get else: env2[c.slot]
+      let keyO = if tabV.kind == svTable: tabKeyTerm(c.ixs[0], tabV.tabKeyTy)
+                 else: none(Z3AnyAst)
+      if keyO.isNone:
+        viewWhy = "the table is not a modelled Table value"
+        continue
+      let snapC = addrSnapName(depth, cc.cell)
+      let snapT = addrSnapName(depth, c.slot)
+      let snapO = if env2.hasKey(snapT): locGet(env2[snapT], c.path, @[])
+                  else: none(SymVal)
+      let cellCh = env2.hasKey(snapC) and not sameSymVal(cur, env2[snapC])
+      let tabCh = snapO.isSome and not sameSymVal(tabV, snapO.get)
+      if not cellCh and not tabCh: continue
+      if q == nil: q = forkPath(p, p.pc, p.env)
+      if tabCh and snapO.get.kind == svTable:
+        # A key added may have rehashed the Table, moving the slot the
+        # pointer is on; a key removed leaves it on a slot `del` refills.
+        # Each declines where it happens; the walk goes on where neither was.
+        let g = tabV.tabSize > snapO.get.tabSize
+        let rm = presenceRemoved(tabV.tabPresentRaw, snapO.get.tabPresentRaw)
+        for (arm, why) in [(g, "added to the Table while a pointer to its " &
+                               "`mpairs` view is held: Nim may have rehashed " &
+                               "the Table, which may move the slot the " &
+                               "pointer is on, by a capacity not modelled"),
+                           (rm, "removed from the Table while a pointer to " &
+                                "its `mpairs` view is held: the slot is one " &
+                                "Nim's `del` may refill from another entry")]:
+          if guardLiteral(arm) == glFalse or
+             loopArmInfeasible(ctx, q, arm, w.settings):
+            continue
+          let dq = forkPath(q, q.pc & @[arm], env2)
+          taintInPlace(dq, w.degrade(feUnsupportedOp,
+            "a key was " & why & " (RFC-0016 PRC-05i; feUnsupportedOp)"))
+          result.add drainPendingLowerEffects(dq)
+          q = forkPath(q, q.pc & @[not arm], q.env)
+      if cellCh and tabCh:
+        viewWhy = "the pointer to the view and the table were both written " &
+                  "in one statement"
+      elif cellCh:
+        var e2 = env2
+        const tabTmp = addrSnapPrefix & "tab"
+        e2[addrSnapPrefix & "key"] = c.ixs[0]
+        e2[tabTmp] = tabV
+        e2[c.local] = cur
+        let t2 = lower(e2, mkTableSet(mkVar(tabTmp),
+          mkVar(addrSnapPrefix & "key"), mkVar(c.local)))
+        taintInPlace(q, asDegrade(takePending()))
+        let holder = locSet(env2[c.slot], c.path, @[], t2)
+        if holder.isNone:
+          viewWhy = "the walk does not find the Table in its holder"
+          continue
+        env2[c.slot] = holder.get
+        env2[c.local] = cur
+      else:
+        let nv = tabValAt(ctx, tabV, keyO.get.raw)
+        let st = addrEntryStore(ctx, q, cc, refAst, nv)
+        if st.isNone:
+          if displayName(c.local) notin lost: lost.add displayName(c.local)
+          continue
+        env2[c.local] = st.get
     for pass in 0 ..< passes:
       for c in w.frame.addrCells:
+        if c.local.startsWith(viewPtrPrefix): continue   # RFC-0016 PRC-05i
         if c.slot.len > 0:
           # RFC-0005 S8bx (item 3): the location is the Table's value at the
           # key. A statement nested in this one has synced already, and left
@@ -5987,6 +6068,11 @@ proc snapCells(paths: seq[Path]; depth: int; w: WalkCtx): seq[Path] =
       if env2.hasKey(c.local) and env2.hasKey(c.cell):
         env2[addrSnapName(depth, c.local)] = env2[c.local]
         changed = true
+        # RFC-0016 PRC-05i: the pointer's cell, for `syncViewPtrPairs` to
+        # tell whether the statement wrote through it.
+        if c.local.startsWith(viewPtrPrefix) and env2[c.cell].kind == svPtr:
+          let curO = addrEntryValue(w.z3, p, c, env2[c.cell].ptrAst)
+          if curO.isSome: env2[addrSnapName(depth, c.cell)] = curO.get
       elif c.slot.len > 0 and env2.hasKey(c.local) and env2.hasKey(c.slot):
         env2[addrSnapName(depth, c.local)] = env2[c.local]   # RFC-0005 S8bx
         env2[addrSnapName(depth, c.slot)] = env2[c.slot]

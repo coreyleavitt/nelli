@@ -691,9 +691,21 @@ pins = ["tsymex_rfc0005_s8cq_byvalue12", "tsymex_0016_prc05e_orc", "tsymex_0016_
 id = "PRC-05e-d"
 table = "5.2b"
 title = "A by-address object formal handed on to the routine that takes its address (`midP(a) = keepP(a)`)"
-state = "open"
-note = "Open. Natively (the twelve builds of PRC-05e-c) `keepP`'s `unsafeAddr a.x` is the caller's live `o.x` through `midP`, so the write after the call is read through `gPi`; declined today (`l16` in `tsymex_rfc0005_s8cq_byvalue12`): only the callee that takes the address passes its formal as the actual's location (`objectFormalIsActual`). Model: carry the location through a by-address formal handed on unchanged."
+state = "closed"
+note = "closed at walker 790 (placeholder; base 6a35b056). Native (the file's own `nat` loop, x over 1 and 2; c and cpp, each at default and `-d:release`, orc): `l16` (`midP(a) = keepP(a)`), `l17` (two hops, `midP2(a) = midP(a)`) and `l20` (a recursive chain, `midR(a, 2)`) hit `_w` on every build: `keepP`'s `unsafeAddr a.x` is the caller's live `o.x`. Model (`dsl_parser.nim`): `addrTakenArrayFormal` also counts a formal the body hands on unchanged (conversions aside) to a top-level, non-generic `proc` or `func` whose formal there is itself one (recursively, `seen` stopping a cycle; never from inside a nested routine), so every hop is a formal Nim passes by address (an array, or `cgPassedByAddress` `cpAddress` with no case part) and the walk passes each as a `var` formal; `arrayFormalActualDecline` admits the handed-on formal at the inner call when its own routine is non-generic and passes it so (`handedOnFormalIsActual`). Declined by design: `l18` (`O1`, copied at each hop: the address is a dead copy), a hand-on inside a nested routine (a capture is the closure's copy), a generic routine on the chain. Gap moved to PRC-05e-e: a middle routine writing its formal through a pointer before the hand-on (`l19` `pa(a)[] = 7`, `l21` `(unsafeAddr a.x)[] = 7`), 7 then 50 natively on every build above, declined (S8bh: a pointer into a `var` formal the walk copies in and out; `l21` also S8bs's element cell)."
 source = "PRC-05e-c (2026-12-07)"
+evidence = "red (walker 748, local c): `l16`, `l17`, `l20` `sxUnknown` (`argument a of keepP ... a location the walk passes as a copy`); green (790; c and cpp, default and `-d:release`): sat and refuting twins pinned against Nim in `tests/tsymex_rfc0005_s8cq_byvalue12.nim`, `l18` `pinFree`d declined, `l19`/`l21` pinned declined with their native hits, floor `>= 790`. Mutation: the hand-on disabled in `addrTakenArrayFormal` turns `l16`, `l17`, `l20` (both twins) red; restored, `cmp` clean."
+moves = "a by-address formal handed on, unchanged, to the routine taking its address: declined before, decided"
+cells = []
+pins = ["tsymex_rfc0005_s8cq_byvalue12"]
+
+[[row]]
+id = "PRC-05e-e"
+table = "5.2b"
+title = "A pointer into a by-address formal the walk passes as a `var` (`midW(a) = (pa(a)[] = 7; keepP(a))`)"
+state = "open"
+note = "Open. Natively (c and cpp, default and `-d:release`) a middle routine writing its by-address `O4` formal through a pointer (`pa(a)[] = 7`, or `(unsafeAddr a.x)[] = 7`) before handing it on to `keepP` writes the caller's `o.x` (read 7, then 50 through `gPi`). Since PRC-05e-d the formal is a `var` in the walk; the pointer is S8bh's unknown-origin pointer into a `var` formal copied in and out (`runtime_heap.nim`), and the in-body `unsafeAddr` also S8bs's element cell. Declined: `l19`, `l21` in `tsymex_rfc0005_s8cq_byvalue12`. Model: a pointer taken of a formal the walk passes as the actual's location addresses the caller's location."
+source = "PRC-05e-d (2026-12-08)"
 cells = []
 pins = ["tsymex_rfc0005_s8cq_byvalue12"]
 

@@ -322,7 +322,7 @@ suite "PRC-05: S8cn's declines":
     check pinFind(twoComputed, tLabel("hit")).status == sxSat
 
   test "PRC-05i: a pointer to the view and a call receiving the Table":
-    # Moved at walker 776 (PRC-05i): the pointer's cell is the slot's cell in
+    # Moved by PRC-05i (walker 745): the pointer's cell is the slot's cell in
     # the callee, so `h.w[] += 1; t[k]` reads x + 1 natively (c and cpp, orc
     # and arc): sat (`tsymex_0016_prc05i_ptrview` has the rest).
     check parseInt(symexWalkerVersion) >= 745

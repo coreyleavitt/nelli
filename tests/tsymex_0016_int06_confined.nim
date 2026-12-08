@@ -9,9 +9,9 @@
 ## refuting twin that is exactly `sxUnsat` (or the IndexDefect native Nim
 ## raises). A window wider than 256 positions, or an index nothing confines,
 ## is exact too: a read is a fresh value defined by one flat conjunct
-## (`flatArraySelect`), a write the per-position ite. An element that is not
-## scalars or tuples and arrays of them stays declined, naming why, and never
-## `sxUnsat` (INT-06b).
+## (`flatArraySelect`), a write the per-position ite. An element whose narrow
+## merge declines (a variant) stays declined, naming why, and never `sxUnsat`
+## (INT-06b; INT-06c made strings, seqs and refs exact).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli/symex
@@ -217,12 +217,21 @@ proc wrFreeNo(k: int) =
     pad[k] = 1
   if pad[700] == 1 and k != 700: symexTarget("t")
 
-# --- stays declined, by its own name: an element that is not scalars -------
-proc stStr(k: int) =
-  var pad: array[300, string]
-  pad[290] = "x"
+# --- stays declined, by its own name: a variant element --------------------
+# INT-06c made string, seq and ref elements exact
+# (`tsymex_0016_int06c_wide_kinds`); a variant's narrow merge itself
+# declines, so its wide access does too.
+type
+  StK = enum stA, stB
+  StV = object
+    case kind: StK
+    of stA: a: int
+    of stB: b: string
+proc stVar(k: int) =
+  var pad: array[300, StV]
+  pad[290] = StV(kind: stB, b: "x")
   if k >= 0 and k < 300:
-    if pad[k] == "x": symexTarget("t")
+    if pad[k].kind == stB: symexTarget("t")
 
 template exact(call: untyped; want: SymexStatusKind) =
   let r = call
@@ -309,9 +318,9 @@ suite "INT-06b: wider than the limit, a flat read and a per-position write":
     exact(pinFind(wrFree, tLabel("t")), sxSat)
     exact(pinFind(wrFreeNo, tLabel("t")), sxUnsat)
 
-suite "INT-06b: an element that is not scalars stays declined, by name":
-  test "a string element":
-    stillDeclinedAs(pinFind(stStr, tLabel("t")), "a string")
+suite "INT-06b: an element the narrow merge declines stays declined, by name":
+  test "a variant element":
+    stillDeclinedAs(pinFind(stVar, tLabel("t")), "a variant value")
 
 suite "INT-06: the walker's version floor":
   test "floor":

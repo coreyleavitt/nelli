@@ -2120,13 +2120,13 @@ id = "INT-06c"
 table = "5.8a"
 title = "An array access wider than `termWalkMaxDepth` whose element is not scalars (a string, seq, ref or variant) or mentions an unwritten global still declines"
 class = "precision"
-state = "open"
-note = "INT-06c (2026-12-08). INT-06b made a wide access exact for elements of scalars and tuples and arrays of them (`flatArraySelect`, `flatWriteWhy`). Any other element declines by name (`feUnsupportedOpHavoc` read, `feUnsupportedStmtKind` write, the message names the element kind), never `sxUnsat`. A string element's equality is the sequence theory's `=`, so the flat definition may extend to it; a seq, ref or variant element needs its own equality (length plus data, heap identity, discriminator plus active fields), and an unwritten global's mention must be recorded as `globalReadPart` does on the narrow path"
+state = "closed"
+note = "INT-06c (2026-12-08, walker 784, placeholder, unchanged). A wide array access is exact for every element kind the narrow ite chain merges exactly (`iteSV`): scalars, strings, seqs, refs and ptrs, bit sets, distinct values, and tuples and arrays of them. The flat read `r` (`flatArraySelect`) is defined over every term the narrow merge carries (`flatTerms`): a string's sequence and, unless every element agrees on its buffer, its ownership bit; a seq's data arrays, length and, when known for every element, its per element ownership arrays; a ref's or ptr's address; a distinct value's term and base. `flatShapeWhy` admits a window only when every element has that shape with every term of one sort (a seq's data arrays agree in number and sort), so neither the read nor the per-position write (`flatWriteWhy`, `arrayStore`) reaches `iteSV`'s havoc. A read whose window mentions an unwritten global is recorded as the narrow read records it (`globalReadPart`, then `unwrittenIndependent` with `flatDef`: the unwritten parts and `r` renamed together, so a read the run wrote is exact and one it did not is the global's own `feGlobalHavoc`), never the width decline. Out of scope: a variant (or multi-axis variant, table, set, closure, uninterpreted) element, whose narrow merge is itself a decline (`src/nelli/smt/heap_model.nim:3897`, `iteSV`'s `svTable, svSet, svVariant, svMultiVariant` arm); its wide access still declines by name. Also fixed: the flat read of an integer no longer inherits element 0's interval (`ziIvl`), and its width only when every element agrees, as `iteSV` does"
 home = "Wave 5 precision"
 source = "INT-06b"
 cells = []
-pins = ["tsymex_0016_int06_confined"]
-evidence = "pinned: `INT-06b: an element that is not scalars stays declined, by name` suite of `tests/tsymex_0016_int06_confined.nim` (`array[300, string]` at a free index)"
+pins = ["tsymex_0016_int06c_wide_kinds", "tsymex_0016_int06_confined", "tsymex_0016_k7a_survivors"]
+evidence = "red on 352652d4: `tests/tsymex_0016_int06c_wide_kinds.nim` 9 tests (string, seq length, seq data and ref reads; string, seq and ref writes; a global written then read; a global never written), each sat replayed natively with an `sxUnsat` twin. Green c and cpp. Mutation: a seq's length dropped from `flatTerms` turned `a seq element's length` and `a seq element's data` red. Repinned: `int06_confined`'s and `k7a_survivors`' declined pins moved from `array[300, string]` to a variant element"
 
 [[row]]
 id = "INT-07"

@@ -1342,13 +1342,25 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
                   else: (low(int64), high(int64))
       if arrayAccessTooWide(idxSV, stmt.ixLo, n, ixWin):
         # RFC-0016 INT-06b: a flat definition, not an ite chain
-        # (`flatArraySelect`), for an element of scalars.
-        let fr = flatArraySelect(w.z3, arrSV.arrElems, idxSV, stmt.ixLo, ixWin)
+        # (`flatArraySelect`), for an element of scalars. INT-06c: of any
+        # kind `iteSV` merges exactly; an element mentioning an unwritten
+        # global is recorded as the narrow read records it (below), unless
+        # the read is shown independent of it (`unwrittenIndependent`'s `flatDef`).
+        let fr = flatArraySelect(w.z3, arrSV.arrElems, idxSV, stmt.ixLo, ixWin,
+                                 if stmt.ixCheckOnly: nil else: stmt.ixArr)
         if fr.ok:
           var flatEnv = cp.env
           flatEnv[stmt.ixRetName] = fr.val
-          survivors.add forkPath(cp, cp.pc & @[inLoCond, inHiCond, fr.def],
-                                 flatEnv)
+          if fr.unwritten.len > 0 and
+             not unwrittenIndependent(w.z3, cp, fr.val, [inLoCond, inHiCond],
+                                      w.settings, flatDef = some(fr.def)):
+            survivors.add forkPathTainted(cp,
+              cp.pc & @[inLoCond, inHiCond, fr.def], flatEnv,
+              w.degrade(unwrittenKind(fr.unwritten), unwrittenMsg(fr.unwritten),
+                        ub = unwrittenUb(fr.unwritten)))
+          else:
+            survivors.add forkPath(cp, cp.pc & @[inLoCond, inHiCond, fr.def],
+                                   flatEnv)
           continue
         let locPrefix = if stmt.ixLoc.len > 0: stmt.ixLoc & ": " else: ""
         let dw = w.degrade(feUnsupportedOpHavoc,
@@ -1667,7 +1679,7 @@ proc walkIndexAssignArm(stmt: IRStmt, paths: seq[Path],
           # array is long); see `arrayStore`'s `fold`.
           let wideWhy = if aligned.isSome and
                            arrayAccessTooWide(idxSV, stmt.iaLo, n, iaWin):
-                          flatWriteWhy(recvSV.arrElems, aligned.get)
+                          flatWriteWhy(w.z3, recvSV.arrElems, aligned.get)
                         else: ""
           let wide = aligned.isSome and
                      arrayAccessTooWide(idxSV, stmt.iaLo, n, iaWin)

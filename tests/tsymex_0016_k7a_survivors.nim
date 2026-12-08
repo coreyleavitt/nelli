@@ -113,19 +113,27 @@ proc k7aLoopFork(n: int, x: int) =
   if acc == 1 and acc == 2:
     symexTarget("k7a_loop_fork")
 
+type
+  K7aVK = enum k7aA, k7aB
+  K7aV = object
+    case kind: K7aVK
+    of k7aA: a: int
+    of k7aB: b: string
+
 proc k7aWideRead(i: int) =
-  # RFC-0016 INT-06b: an element of scalars is exact at any width; a string
-  # element still takes the cut (INT-06c).
-  var a: array[300, string]
+  # RFC-0016 INT-06b, INT-06c: scalar, string, seq and ref elements are exact
+  # at any width; a variant element, whose narrow merge itself declines,
+  # still takes the cut.
+  var a: array[300, K7aV]
   if i >= 0 and i < 300:
-    if a[i] == "x":
+    if a[i].kind == k7aB:
       symexTarget("k7a_wide_read")
 
 proc k7aWideWrite(i: int) =
-  var a: array[300, string]
+  var a: array[300, K7aV]
   if i >= 0 and i < 300:
-    a[i] = "y"
-    if a[0] == "y":
+    a[i] = K7aV(kind: k7aB, b: "y")
+    if a[0].kind == k7aB:
       symexTarget("k7a_wide_write")
 
 proc k7aWork(n, x: int) =

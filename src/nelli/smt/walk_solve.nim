@@ -7419,37 +7419,164 @@ proc provenWindowText*(win: tuple[mn, mx: int64]): string =
   "; the path confines it to " & $win.mn & " .. " & $win.mx & " (" &
     $(win.mx - win.mn + 1) & " positions)"
 
-proc flatLeaves(sv: SymVal; acc: var seq[SymVal]): bool =
-  ## RFC-0016 INT-06b. The scalar leaves of a value built of scalars and of
-  ## tuples and arrays of them, in order; false for any other part (a seq, a
-  ## string, a ref, a variant), whose equality is more than its leaves'.
-  case sv.kind
-  of svBV8, svBV16, svBV32, svBV64, svInt, svBool, svFloat32, svFloat64:
-    acc.add sv
-    true
-  of svTuple:
-    for f in sv.fields:
-      if not flatLeaves(f, acc): return false
-    true
-  of svArray:
-    for f in sv.arrElems:
-      if not flatLeaves(f, acc): return false
-    true
-  else: false
+proc flatSameSort(ctx: Z3Context; a, b: Z3AnyAst): bool =
+  ctx.checkErr(Z3_get_sort(ctx.raw, a.raw)) ==
+    ctx.checkErr(Z3_get_sort(ctx.raw, b.raw))
 
-proc freshLike(ctx: Z3Context; sv: SymVal): SymVal =
-  ## RFC-0016 INT-06b. `sv` (a `flatLeaves` value) with every scalar leaf a
-  ## fresh constant of that leaf's own sort.
-  result = sv
-  case sv.kind
-  of svTuple:
-    for i in 0 ..< sv.fields.len: result.fields[i] = freshLike(ctx, sv.fields[i])
-  of svArray:
-    for i in 0 ..< sv.arrElems.len:
-      result.arrElems[i] = freshLike(ctx, sv.arrElems[i])
+proc flatShapeWhy(ctx: Z3Context; els: seq[SymVal]): string =
+  ## RFC-0016 INT-06b, INT-06c. "" when every value of `els` has one shape
+  ## the narrow merge (`iteSV`) merges exactly, component by component:
+  ## scalars, strings, bit sets, refs and ptrs (one term each, of one sort),
+  ## seqs whose data arrays agree in number and sort, distinct values, and
+  ## tuples and arrays of them. Else why not: a variant, table, set, closure
+  ## or uninterpreted value, whose narrow merge is itself a decline.
+  const differ = "the elements differ in shape"
+  let k0 = els[0].kind
+  for e in els:
+    if e.kind != k0: return differ
+  case k0
+  of svBV8, svBV16, svBV32, svBV64, svInt, svBool, svFloat32, svFloat64,
+     svString, svBitSet, svRef, svPtr:
+    let t0 = wrap[Z3AnyAst](ctx, rawAnyAstOf(els[0]))
+    for e in els:
+      if not flatSameSort(ctx, wrap[Z3AnyAst](ctx, rawAnyAstOf(e)), t0):
+        return differ
+    ""
+  of svTuple, svArray:
+    let n = if k0 == svTuple: els[0].fields.len else: els[0].arrElems.len
+    for e in els:
+      if (if k0 == svTuple: e.fields.len else: e.arrElems.len) != n:
+        return differ
+    for i in 0 ..< n:
+      var col = newSeqOfCap[SymVal](els.len)
+      for e in els: col.add(if k0 == svTuple: e.fields[i] else: e.arrElems[i])
+      let why = flatShapeWhy(ctx, col)
+      if why.len > 0: return why
+    ""
+  of svDistinct:
+    var col = newSeqOfCap[SymVal](els.len)
+    for e in els:
+      if not flatSameSort(ctx, e.distinctAst, els[0].distinctAst): return differ
+      col.add e.distinctBaseSym[]
+    flatShapeWhy(ctx, col)
+  of svSeq:
+    let a0 = seqArrs(els[0])
+    for e in els:
+      if e.isUnsupportedFieldPlaceholder: # [placeholder-audited]
+        return "the element is a seq of an element type the walk does not model"
+      let a = seqArrs(e)
+      if a.len != a0.len: return differ
+      for i in 0 ..< a.len:
+        if not flatSameSort(ctx, a[i], a0[i]): return differ
+    ""
   else:
-    result = svWithRaw(ctx, sv, wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(
-      ctx.raw, "__flatRead", ctx.checkErr Z3_get_sort(ctx.raw, rawAnyAstOf(sv)))))
+    "the element is a " & plainEnglishSymValKind(k0) &
+      ", whose merge the walk does not model exactly"
+
+proc flatFreshAny[T](ctx: Z3Context; like: T): Z3AnyAst =
+  ## A fresh constant of `like`'s sort.
+  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw, "__flatRead",
+    ctx.checkErr Z3_get_sort(ctx.raw, like.raw)))
+
+proc flatFresh(ctx: Z3Context; els: seq[SymVal]): SymVal =
+  ## RFC-0016 INT-06b, INT-06c. A value of the shape of `els` (a
+  ## `flatShapeWhy` group) with every term a fresh constant of that term's
+  ## sort, and the metadata `iteSV` gives the merge of `els`: an integer's
+  ## width when every element agrees on it (no interval), a string's buffer
+  ## when every element agrees (else a fresh ownership bit, `strOwnT`), a
+  ## seq's string ownership when every element's is known (owned, else a fresh
+  ## ownership array per string path), a ref's or seq's greatest heap steps.
+  result = els[0]
+  case els[0].kind
+  of svTuple:
+    for i in 0 ..< result.fields.len:
+      var col = newSeqOfCap[SymVal](els.len)
+      for e in els: col.add e.fields[i]
+      result.fields[i] = flatFresh(ctx, col)
+  of svArray:
+    for i in 0 ..< result.arrElems.len:
+      var col = newSeqOfCap[SymVal](els.len)
+      for e in els: col.add e.arrElems[i]
+      result.arrElems[i] = flatFresh(ctx, col)
+  of svInt:
+    result.zi = wrap[Z3Int](ctx, flatFreshAny(ctx, els[0].zi).raw)
+    result.ziIvl = none(Interval)
+    for e in els:
+      if e.ziWidth != result.ziWidth or e.ziSigned != result.ziSigned:
+        result.ziWidth = 0
+        result.ziSigned = false
+        break
+  of svString:
+    result.str = wrap[Z3String](ctx, flatFreshAny(ctx, els[0].str).raw)
+    var allOwned, allLiteral = true
+    for e in els:
+      if e.strBuf != sbOwned: allOwned = false
+      if e.strBuf != sbLiteral: allLiteral = false
+    result.strOwnT = none(Z3Bool)
+    if allOwned: result.strBuf = sbOwned
+    elif allLiteral: result.strBuf = sbLiteral
+    else:
+      result.strBuf = sbUnknown
+      result.strOwnT = some(wrap[Z3Bool](ctx,
+        flatFreshAny(ctx, mkBool(false)).raw))
+  of svBitSet:
+    result.bsRaw = flatFreshAny(ctx, els[0].bsRaw)
+  of svRef:
+    result.refAst = flatFreshAny(ctx, els[0].refAst)
+    for e in els: result.refSteps = max(result.refSteps, e.refSteps)
+  of svPtr:
+    result.ptrAst = flatFreshAny(ctx, els[0].ptrAst)
+    for e in els: result.ptrSteps = max(result.ptrSteps, e.ptrSteps)
+  of svDistinct:
+    result.distinctAst = flatFreshAny(ctx, els[0].distinctAst)
+    var col = newSeqOfCap[SymVal](els.len)
+    for e in els: col.add e.distinctBaseSym[]
+    let boxed = new(SymVal)
+    boxed[] = flatFresh(ctx, col)
+    result.distinctBaseSym = boxed
+  of svSeq:
+    var arrs: seq[Z3AnyAst]
+    for a in seqArrs(els[0]): arrs.add flatFreshAny(ctx, a)
+    result = withSeqArrsOf(els[0], arrs)   # string ownership cleared
+    result.seqLen = wrap[Z3Int](ctx, flatFreshAny(ctx, els[0].seqLen).raw) # [placeholder-audited]
+    var allOwned, allTracked = true
+    for e in els:
+      result.seqSteps = max(result.seqSteps, e.seqSteps)
+      if not e.seqStrOwned: allOwned = false
+      if not seqOwnTracked(e): allTracked = false
+    if allOwned:
+      result.seqStrOwned = true
+    elif allTracked:
+      let n = ownLeafPaths(els[0].seqElemTy).len
+      for i in 0 ..< n:
+        result.seqOwn.add flatFreshAny(ctx, seqOwnArr(els[0], i, n))
+  else:
+    result = svWithRaw(ctx, els[0], flatFreshAny(ctx, wrap[Z3AnyAst](ctx, rawAnyAstOf(els[0]))))
+
+proc flatTerms(v, r: SymVal; acc: var seq[Z3AnyAst]) =
+  ## RFC-0016 INT-06c. Every term of `v` the flat read `r` (`flatFresh`)
+  ## defines, in `r`'s order and as `r`'s shape asks: `r`'s own terms when
+  ## `v` is `r`. A string's ownership bit only when `r` carries one, a seq's
+  ## ownership arrays only when `r` does.
+  let ctx = requireCurrentContext()
+  case r.kind
+  of svTuple:
+    for i in 0 ..< r.fields.len: flatTerms(v.fields[i], r.fields[i], acc)
+  of svArray:
+    for i in 0 ..< r.arrElems.len: flatTerms(v.arrElems[i], r.arrElems[i], acc)
+  of svDistinct:
+    acc.add v.distinctAst
+    flatTerms(v.distinctBaseSym[], r.distinctBaseSym[], acc)
+  of svSeq:
+    for a in seqArrs(v): acc.add a
+    acc.add wrap[Z3AnyAst](ctx, v.seqLen.raw) # [placeholder-audited]
+    let n = r.seqOwn.len
+    for i in 0 ..< n: acc.add seqOwnArr(v, i, n)
+  of svString:
+    acc.add wrap[Z3AnyAst](ctx, v.str.raw)
+    if r.strOwnT.isSome: acc.add wrap[Z3AnyAst](ctx, ownBit(v).raw)
+  else:
+    acc.add wrap[Z3AnyAst](ctx, rawAnyAstOf(v))
 
 proc andAllFlat(ctx: Z3Context; xs: seq[Z3Bool]): Z3Bool =
   ## RFC-0016 INT-06b. One n-ary `and` over `xs`: a term as deep as its
@@ -7462,80 +7589,81 @@ proc andAllFlat(ctx: Z3Context; xs: seq[Z3Bool]): Z3Bool =
     cast[ptr UncheckedArray[RawZ3Ast]](rs[0].addr)))
 
 proc flatArraySelect*(ctx: Z3Context; elems: seq[SymVal]; idx: SymVal;
-                      lo: int64; win: tuple[mn, mx: int64]):
-                      tuple[ok: bool; val: SymVal; def: Z3Bool; why: string] =
+                      lo: int64; win: tuple[mn, mx: int64];
+                      arrExpr: IRExpr = nil):
+                      tuple[ok: bool; val: SymVal; def: Z3Bool; why: string;
+                            unwritten: string] =
   ## RFC-0016 INT-06b. Element `idx` of an array whose access names more
   ## positions than a term walk takes (`arrayAccessTooWide`): a fresh value
   ## `r` of the element's shape, defined by ONE flat conjunct over the
   ## positions the index may name, `idx == lo + k -> r == elems[k]` for each,
-  ## with `==` Z3's own (a float's NaN equals itself) leaf by leaf. Under the
+  ## with `==` Z3's own (a float's NaN equals itself) term by term. Under the
   ## access's in-bounds conditions, and the proven window `win` (whole when
   ## nothing was proven, the index type's when it is narrower), exactly one
   ## implication fires, so `r` is the element: exact, and the term's depth is
-  ## an element's plus two, never the array's length. `ok` is false, with
-  ## `why`, for an element that is not scalars, tuples and arrays of them
-  ## (its equality is more than its leaves'), or that mentions an unwritten
-  ## global (the read must record it, `globalReadPart`).
+  ## an element's plus two, never the array's length.
+  ##
+  ## RFC-0016 INT-06c: every component the narrow merge (`iteSV`) carries is
+  ## a term of the definition (`flatTerms`): a string's sequence and
+  ## ownership bit, a seq's data arrays, length and ownership arrays, a
+  ## ref's address, a distinct value's term and base. `ok` is false, with
+  ## `why`, for an element `iteSV` does not merge exactly (`flatShapeWhy`).
+  ## `unwritten` is the unwritten part of a global an element in the window
+  ## mentions, when `arrExpr` (the receiver, nil for a check-only read) is
+  ## rooted at a global (`globalReadPart`): the caller records it as the
+  ## narrow read does.
   result.ok = false
   let (tMn, tMx) = if idx.kind in {svBV8, svBV16, svBV32, svBV64}:
                      bvIndexWindow(idx)
                    else: (low(int64), high(int64))
   let mn = max(tMn, win.mn)
   let mx = min(tMx, win.mx)
-  var proto: SymVal
-  var protoLeaves: seq[SymVal]
-  var have = false
-  var arms: seq[Z3Bool]
+  var els: seq[SymVal]
+  var poss: seq[int64]
   for k in 0 ..< elems.len:
     let v = lo + int64(k)
     if v < mn or v > mx: continue
-    if unwrittenIn(elems[k]).len > 0:
-      result.why = "an element mentions a global the run has not written"
-      return
-    var el: seq[SymVal]
-    if not flatLeaves(elems[k], el):
-      result.why = "the element is a " & plainEnglishSymValKind(elems[k].kind) &
-                   ", not scalars or tuples or arrays of them"
-      return
-    if not have:
-      have = true
-      proto = freshLike(ctx, elems[k])
-      discard flatLeaves(proto, protoLeaves)
-    if el.len != protoLeaves.len:
-      result.why = "the elements differ in shape"
-      return
-    var eqs: seq[Z3Bool]
-    for i in 0 ..< el.len:
-      if el[i].kind != protoLeaves[i].kind:
-        result.why = "the elements differ in shape"
-        return
-      eqs.add wrap[Z3Bool](ctx, checkedEq(ctx, rawAnyAstOf(protoLeaves[i]),
-                                          rawAnyAstOf(el[i])))
-    arms.add((not symEq(idx, coerceIntLit(idx, v))) or andAllFlat(ctx, eqs))
-  if not have:
+    els.add elems[k]
+    poss.add v
+  if els.len == 0:
     result.why = "the index names no position"
     return
-  (true, proto, andAllFlat(ctx, arms), "")
+  let why = flatShapeWhy(ctx, els)
+  if why.len > 0:
+    result.why = why
+    return
+  if arrExpr != nil:
+    for e in els:
+      let part = globalReadPart(arrExpr, e)
+      if part.len > 0:
+        result.unwritten = part
+        break
+  let r = flatFresh(ctx, els)
+  var rt: seq[Z3AnyAst]
+  flatTerms(r, r, rt)
+  var arms: seq[Z3Bool]
+  for j, e in els:
+    var et: seq[Z3AnyAst]
+    flatTerms(e, r, et)
+    var eqs: seq[Z3Bool]
+    for i in 0 ..< rt.len:
+      eqs.add wrap[Z3Bool](ctx, checkedEq(ctx, rt[i].raw, et[i].raw))
+    arms.add((not symEq(idx, coerceIntLit(idx, poss[j]))) or andAllFlat(ctx, eqs))
+  result.ok = true
+  result.val = r
+  result.def = andAllFlat(ctx, arms)
 
-proc flatWriteWhy*(elems: seq[SymVal]; val: SymVal): string =
-  ## RFC-0016 INT-06b. "" when a write wider than a term walk takes may be the
-  ## per-position `ite` (`arrayStore`): every element and the value are
-  ## scalars or tuples and arrays of them, so the merge is exact leaf by leaf
-  ## (a seq's merge is `iteSV`'s havoc). Else why not, for the decline.
-  var scratch: seq[SymVal]
-  if not flatLeaves(val, scratch):
-    return "the element is a " & plainEnglishSymValKind(val.kind) &
-           ", not scalars or tuples or arrays of them"
-  for e in elems:
-    scratch.setLen 0
-    if not flatLeaves(e, scratch):
-      return "the element is a " & plainEnglishSymValKind(e.kind) &
-             ", not scalars or tuples or arrays of them"
-  ""
+proc flatWriteWhy*(ctx: Z3Context; elems: seq[SymVal]; val: SymVal): string =
+  ## RFC-0016 INT-06b, INT-06c. "" when a write wider than a term walk takes
+  ## may be the per-position `ite` (`arrayStore`): every element and the value
+  ## have one shape `iteSV` merges exactly (`flatShapeWhy`: a seq's data
+  ## arrays agree in sort, so no merge is `iteSV`'s havoc). Else why not.
+  flatShapeWhy(ctx, elems & @[val])
 
 proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
                           extra: openArray[Z3Bool];
-                          settings: SymexSettings): bool =
+                          settings: SymexSettings;
+                          flatDef = none(Z3Bool)): bool =
   ## RFC-0005 S8bw (item 2). True when `v`, an element read at a symbolic
   ## index, is the same whatever the unwritten parts it mentions hold, on
   ## every execution of `path` under `extra`: the query with `v` differing
@@ -7543,6 +7671,11 @@ proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
   ## (`gArr[k] = 5` then `gArr[k]` reads an `ite` over every element, the
   ## unwritten ones included, and is 5 on every path). Bounded as the loop
   ## pruning check is; an undecided query is a dependence.
+  ##
+  ## RFC-0016 INT-06c: `flatDef`, for a flat read (`flatArraySelect`): `v`
+  ## is a fresh value the definition fixes, so `v`'s own terms (`flatTerms`)
+  ## are renamed with the unwritten parts, to a copy, and the query also
+  ## holds the definition and its renamed copy.
   var froms, tos: seq[RawZ3Ast]
   var keep: seq[Z3AnyAst]
   for a in glUnwrittenAsts:
@@ -7552,7 +7685,17 @@ proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
     tos.add keep[^1].raw
   if froms.len == 0: return true
   var leaves: seq[RawZ3Ast]
-  svAsts(v, leaves)
+  if flatDef.isSome:
+    var rt: seq[Z3AnyAst]
+    flatTerms(v, v, rt)
+    for t in rt:
+      keep.add t
+      leaves.add t.raw
+      froms.add t.raw
+      keep.add flatFreshAny(ctx, t)
+      tos.add keep[^1].raw
+  else:
+    svAsts(v, leaves)
   var diffs: seq[RawZ3Ast]
   for l in leaves:
     let alt = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_substitute(ctx.raw, l,
@@ -7566,6 +7709,12 @@ proc unwrittenIndependent*(ctx: Z3Context; path: Path; v: SymVal;
   let differs = wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_or(ctx.raw,
     cuint(diffs.len), cast[ptr UncheckedArray[RawZ3Ast]](diffs[0].addr)))
   var arm = differs
+  if flatDef.isSome:
+    let renamed = wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
+      flatDef.get.raw, cuint(froms.len),
+      cast[ptr UncheckedArray[RawZ3Ast]](froms[0].addr),
+      cast[ptr UncheckedArray[RawZ3Ast]](tos[0].addr)))
+    arm = arm and flatDef.get and renamed
   for c in extra: arm = arm and c
   loopArmInfeasible(ctx, path, arm, settings)
 

@@ -154,8 +154,11 @@ suite "tsymex_rfc0005_s8cq_byvalue":
     pin(sDirect, "dg_rx", false, sxUnsat)
     pin(sSm, "sm_r50", false, sxUnsat)
     pin(sSm, "sm_rx", true, sxSat)
-    pin(sBig, "bg_r50", true, sxUnknown)
-    pin(sBig, "bg_rx", false, sxUnknown)
+    # RFC-0016 PRC-05c-b (walker 739): a 128-byte object is passed by address,
+    # so the formal is the global (native c and cpp, orc and arc: 50 for every
+    # x).
+    pin(sBig, "bg_r50", true, sxSat)
+    pin(sBig, "bg_rx", false, sxUnsat)
     pin(sInner, "in_r50", true, sxUnknown)
     pin(sInner, "in_rx", false, sxUnknown)
     pin(sOuter, "ou_r50", true, sxSat)
@@ -168,5 +171,4 @@ suite "tsymex_rfc0005_s8cq_byvalue":
     # (exact model: PRC-36).
     let k = cellKey(faCallShape, "varReturnActual")
     pinDecline(sVc, k, feUnsupportedOp, tLabel("vc_rx1"))
-    pinDecline(sBig, k, feUnsupportedOp, tLabel("bg_r50"))
     pinDecline(sInner, k, feUnsupportedOp, tLabel("in_r50"))

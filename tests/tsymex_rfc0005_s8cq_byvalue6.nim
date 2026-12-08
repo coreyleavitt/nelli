@@ -226,6 +226,8 @@ proc p_reto(x: int) =
   if x == 50: return
   gO4 = O4(x: x)
   let r = wRetO(gO4).x
+    # RFC-0016 PRC-05c-b (walker 739): a four-word object is passed by address
+    # (native c and cpp, orc and arc: 50 for every x).
   if r == 50: symexTarget("reto_r50")
   if r == x: symexTarget("reto_rx")
 proc p_lent(x: int) =
@@ -277,8 +279,8 @@ suite "tsymex_rfc0005_s8cq_byvalue6":
     pin(p_sink, "sink_rx", true, sxUnknown)
     pin(p_ret, "ret_r50", true, sxSat)
     pin(p_ret, "ret_rx", false, sxUnsat)
-    pin(p_reto, "reto_r50", true, sxUnknown)
-    pin(p_reto, "reto_rx", false, sxUnknown)
+    pin(p_reto, "reto_r50", true, sxSat)
+    pin(p_reto, "reto_rx", false, sxUnsat)
     pin(p_lent, "lent_r50", true, sxUnknown)
     pin(p_lent, "lent_rx", false, sxUnknown)
     pin(p_itS, "its_r50", true, sxSat)

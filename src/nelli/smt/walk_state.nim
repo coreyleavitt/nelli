@@ -626,6 +626,13 @@ proc syncArithTrapCond*(cond: ArithTrap) =
 
 # ---- the upward verbs -----------------------------------------------------
 
+var fmodTermIds* {.threadvar.}: seq[int]
+  ## RFC-0016 PRC-41b. The AST ids of every `fmodBits` result built on this
+  ## thread (the walk's context): `queryShape` reports a query holding one,
+  ## and `querySolver` gives such a query the bit-level pipeline
+  ## (`fmodPipeline`). Only ever selects a solver configuration, so an id a
+  ## later context reuses costs time, never a verdict's soundness.
+
 var degradeSymCounter*  {.threadvar.}: int
   ## Round-6 re-review (item 3, walker v115; consolidated round-6 item 1).
   ## Single per-run unique-name counter shared by EVERY fixed-name degrade
@@ -760,6 +767,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentMaxSplitParts, regexRecDefConds, regexRecFactConds, regexPointSites,
     regexLimitSites, stripDecompConds, stripSynthCounter,
     currentInFlightTypeId, currentInFlightMsg, currentExnRefCounter,
-    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter)
+    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter,
+    fmodTermIds)
 
 registerThreadStateRelease(releaseThreadState)

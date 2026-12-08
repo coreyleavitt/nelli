@@ -7,7 +7,7 @@
 ## shapes the solver decides inside that clock are pinned exact (and, where
 ## definite, natively by `pinFind`); the rest are pinned `sxUnknown`, never
 ## trusted, and named in PRC-41b. The wall time of each is printed.
-import std/[unittest, math]
+import std/[unittest, math, times]
 import nelli/symex
 import ./s8cu_helpers
 
@@ -19,6 +19,12 @@ proc symSettings(): SymexSettings =
   result.budget.queryTimeoutMs = 60_000
 
 const sym = symSettings()
+
+template timed(name: string; e: untyped): untyped =
+  let t0 = epochTime()
+  let v = e
+  echo name, ": ", v.status, " in ", epochTime() - t0, " s"
+  v
 
 proc modBelow(a, b: float) =
   # PRC-LIBM1's declined shape, now decided
@@ -43,22 +49,22 @@ proc modFree(x: float) =
 # only the 600 s run backstop, and the first PRC-41 run spent its 900 s there.
 suite "PRC-41b: symbolic fmod shapes":
   test "a dividend below the divisor is returned unchanged (unsat, decided)":
-    check pinFind(modSmall, tLabel("hit"), sym).status == sxUnsat
+    check timed("modSmall", pinFind(modSmall, tLabel("hit"), sym)).status == sxUnsat
   test "x > 1e20 and x mod 7.0 == 1.0 (sat, decided; hit natively)":
-    let r = pinFind(modFree, tLabel("hit"), sym)
+    let r = timed("modFree", pinFind(modFree, tLabel("hit"), sym))
     check r.status == sxSat
     check r.trusted
   test "a remainder below the divisor: decided sat, or cut off by the clock (PRC-41b)":
     # Whether the 60 s clock cuts it depends on the host (decided sat, trusted,
     # on an unloaded host; cut off at load 70+). Either way never sxUnsat: the
     # label is reachable (a mod b < b for positive finite operands).
-    let r = pinFind(modBelow, tLabel("hit"), sym)
+    let r = timed("modBelow", pinFind(modBelow, tLabel("hit"), sym))
     check r.status in {sxSat, sxUnknown}
     if r.status == sxSat: check r.trusted
     else: check not r.trusted
-  test "a non-zero remainder carries the dividend's sign: decided unsat, or cut off by the clock (PRC-41b)":
-    # Host-dependent like modBelow; never sxSat: C fmod's result has the
-    # dividend's sign, so the label is unreachable.
-    let r = pinFind(modSign, tLabel("hit"), sym)
-    check r.status in {sxUnsat, sxUnknown}
-    if r.status == sxUnknown: check not r.trusted
+  test "a non-zero remainder carries the dividend's sign (unsat, decided by the bit-level pipeline)":
+    # C fmod's result has the dividend's sign, so the label is unreachable;
+    # `fmodPipeline` decides it inside the 60 s clock (9.9 s, Z3 5.1.0).
+    let t0 = epochTime()
+    check pinFind(modSign, tLabel("hit"), sym).status == sxUnsat
+    echo "modSign: ", epochTime() - t0, " s"

@@ -142,8 +142,11 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
                 ite(bvsge(eR + ey, mkBitVec[W](1'u)), normalBits, subBits))
   let sgn = extract(bx, W - 1, W - 1)
   let res = bvToFpBits(concat(sgn, extract(mag, W - 2, 0)), Z3Fp[E, S])
-  ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
-      ite(isInf(y) or (abs(x) < abs(y)), x, res))
+  result = ite(isNaN(x) or isNaN(y) or isInf(x) or isZero(y), mkFpNaN[E, S](),
+                ite(isInf(y) or (abs(x) < abs(y)), x, res))
+  # RFC-0016 PRC-41b: a query holding this circuit is solved by the
+  # bit-level pipeline (`querySolver`).
+  fmodTermIds.add astId(result.ctx, result.raw)
 
 proc fmtScaledRoundWide*[WW: static int](a: SymVal; p: int): Z3BitVec[WW] =
   ## RFC-0016 W-41h. `N = round_half_even(|x| * 10^p)` of a FINITE float `x`

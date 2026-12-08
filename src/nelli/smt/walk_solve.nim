@@ -4267,8 +4267,26 @@ proc undefReason*(s: Z3Solver; timeoutMs: uint): string =
       result.add " (queryTimeoutMs = " & $timeoutMs & ": the run clock " &
         "ended the solve" & spent & ", before its step bound did)"
 
+proc fmodPipeline(ctx: Z3Context): Z3Tactic =
+  ## RFC-0016 PRC-41b. The solver for a query holding an `fmodBits` circuit
+  ## and no sequence term: `simplify, fpa2bv, simplify, bit-blast, sat`, the
+  ## lean bit-level pipeline (no `propagate-values`, which doubles or triples
+  ## the blasted DAG), else, when that leaves the goal undecided (its `sat`
+  ## only answers on a purely propositional goal, so a model it cannot
+  ## convert, or a term `bit-blast` leaves as an atom, is not an answer),
+  ## Z3's own `qffp` on the original goal. Measured on Z3 5.1.0 (both fp64
+  ## operands free): the sign of a non-zero remainder unsat in 9.9 s, where
+  ## the default solver is cut off at 60 s; `x > 1e20 and x mod 7.0 == 1.0`
+  ## sat in 1.8 s through the `qffp` arm, its model of the original fp terms
+  ## native-exact. Assumptions work, but a tactic solver gives no unsat core
+  ## (`ownContextCheck`).
+  let t = mkTactic(ctx, "simplify").andThen(mkTactic(ctx, "fpa2bv")).andThen(
+    mkTactic(ctx, "simplify")).andThen(mkTactic(ctx, "bit-blast")).andThen(
+    mkTactic(ctx, "sat")).andThen(mkTactic(ctx, "fail-if-undecided"))
+  orElse(t, mkTactic(ctx, "qffp"))
+
 proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
-                 rlimit: uint; seqTheory = true): Z3Solver =
+                 rlimit: uint; seqTheory = true; fmod = false): Z3Solver =
   ## A fresh solver holding `roots`. Z3 bound: deterministic logical-step
   ## count (NOT wall-clock) so the same SUT + Z3 build produces identical
   ## outcomes across machines. `rlimit = 0` is Z3's documented
@@ -4283,7 +4301,10 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   ## for a string at all. RFC-0005 S8r: on a Z3 whose default solver
   ## ignores that parameter (4.13.4, `theoryFreeSimple`) it runs on the
   ## simple solver, which honours it.
-  result = if not seqTheory and theoryFreeSimple(): newSimpleSolver(ctx)
+  ## RFC-0016 PRC-41b: `fmod` (an `fmodBits` circuit and no sequence term)
+  ## runs on `fmodPipeline`.
+  result = if fmod: newSolverFromTactic(ctx, fmodPipeline(ctx))
+           elif not seqTheory and theoryFreeSimple(): newSimpleSolver(ctx)
            else: newSolver(ctx)
   let solverParams = newParams(ctx)
   solverParams.set("rlimit", rlimit)
@@ -4299,13 +4320,16 @@ proc querySolver*(ctx: Z3Context; roots: openArray[Z3Bool];
   for c in roots: result.add(c)
 
 proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
-    tuple[terms: int, seqMention: bool] =
+    tuple[terms: int, seqMention, fmod: bool] =
   ## RFC-0016 S8ci. The number of distinct terms of `roots`: what
   ## translating them into a context of their own visits, each once
   ## (`ownContextSolver`'s K7 charge). A function of the query alone.
   ## RFC-0016 HANG-1: and whether any term is of a sequence sort (the
   ## input of `seqSearchUnitWeight`'s rule, `ownContextCheck`).
+  ## RFC-0016 PRC-41b: and whether it holds an `fmodBits` circuit
+  ## (`fmodTermIds`).
   var done: HashSet[int]
+  let marks = fmodTermIds.toHashSet
   var stack: seq[Z3AnyAst]
   for c in roots: stack.add toAnyAst(c)
   while stack.len > 0:
@@ -4316,6 +4340,7 @@ proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
     inc result.terms
     if not result.seqMention and getSortKind(t) == skSeq:
       result.seqMention = true
+    if id in marks: result.fmod = true
     if getAstKind(t) == akApp:
       for a in unpackApp(t).args: stack.add a
 
@@ -4336,14 +4361,15 @@ proc eqsSplitFirst*(rlimit: uint): uint =
   ## bound cannot overflow.
   rlimit - (rlimit div eqsSplitShare.den) * (eqsSplitShare.den - eqsSplitShare.num)
 
-var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch: bool]]
+var ownSolverMeta* {.threadvar.}: Table[pointer, tuple[cap: uint, seqSearch, fmod: bool]]
   ## RFC-0016 S8ci / HANG-1. What `ownContextCheck` needs to know of each
   ## `ownContextSolver` solver not yet checked, keyed by the solver, in one
   ## record: `cap`, the whole bound (`0` none; the solver itself carries only
   ## its first share, `eqsSplitFirst`, and `ownContextCheck` gives a search
   ## that share did not decide the rest), and `seqSearch`, whether the query
   ## mentions a sequence-sorted term and runs with the sequence theory on
-  ## (`seqSearchUnitWeight`). Removed when it is checked.
+  ## (`seqSearchUnitWeight`). RFC-0016 PRC-41b: and `fmod`, whether it runs
+  ## on `fmodPipeline`. Removed when it is checked.
 
 when defined(symexQueryStats):
   var symexEqsSplits* {.threadvar.}: int
@@ -4407,17 +4433,21 @@ proc ownContextSolver*(ctx: Z3Context; roots: openArray[Z3Bool];
     if left != 0'u:
       let weighted = max(1'u, left div seqSearchUnitWeight)
       if bound == 0'u or weighted < bound: bound = weighted
-  result = querySolver(own, inOwn, bound, seqTheory)
+  let fmod = shape.fmod and not shape.seqMention
+  result = querySolver(own, inOwn, bound, seqTheory, fmod)
   # RFC-0016 S8ci: Z3's defaults get the first share of the bound; the
   # rest is `ownContextCheck`'s, without the cheap equality search.
+  # RFC-0016 PRC-41b: not on `fmodPipeline`, which has no equality search
+  # and would re-run its whole pipeline.
   var cap = 0'u
-  if bound > 1'u and eqsSplitFirst(bound) < bound:
+  if not fmod and bound > 1'u and eqsSplitFirst(bound) < bound:
     let first = newParams(own)
     first.set("rlimit", eqsSplitFirst(bound))
     result.setParams(first)
     cap = bound
-  if cap != 0'u or seqSearch:
-    ownSolverMeta[cast[pointer](result)] = (cap: cap, seqSearch: seqSearch)
+  if cap != 0'u or seqSearch or fmod:
+    ownSolverMeta[cast[pointer](result)] = (cap: cap, seqSearch: seqSearch,
+                                            fmod: fmod)
 
 when defined(symexTestInjectWalkerFault):
   proc injectedSolveFaultTerms*(s: Z3Solver): seq[Z3Bool] =
@@ -4478,8 +4508,12 @@ proc ownContextCheck*(s: Z3Solver;
     if not st.contains("rlimit count"): 0'u
     elif st.isInt("rlimit count"): uint(st.getInt("rlimit count"))
     else: uint(st.getFloat("rlimit count"))
-  var meta: tuple[cap: uint, seqSearch: bool]
+  var meta: tuple[cap: uint, seqSearch, fmod: bool]
   let known = ownSolverMeta.pop(cast[pointer](s), meta)
+  # RFC-0016 PRC-41b: a tactic solver (`fmodPipeline`) gives no unsat core,
+  # so an UNSAT under assumptions cannot say which it needed: undecided.
+  if known and meta.fmod and assumptions.len > 0 and result == zsUnsat:
+    result = zsUnknown
   if known and meta.cap != 0'u and result == zsUnknown:
     let spent = spentIn(st)
     if spent >= eqsSplitFirst(meta.cap) and spent < meta.cap:

@@ -3669,7 +3669,16 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
         # (`guarded`): it would reach the callee twice, and copy-in/
         # copy-out of the argument would then not be Nim's semantics. A
         # callee that touches a withheld name declines.
-        let slotBinds = globalSlotBinds(stmt.cVarLocs, p.env, varArgs, sig)
+        # RFC-0016 PRC-05g-b: a global the walk has not written yet holds its
+        # entry value (`entryValueOf`, shared by every read): bound here, so
+        # its element can be the formal's cell.
+        for loc in stmt.cVarLocs:
+          if loc.mode in ["gvar", "gvarElem"] and isGlobalEnvName(loc.root) and
+             not p.env.hasKey(loc.root) and loc.root notin callGuardedNames and
+             programGlobal(loc.root).isSome:
+            p.env[loc.root] = entryValueOf(loc.root)
+        let slotBinds = globalSlotBinds(stmt.cVarLocs, p.env, varArgs, sig,
+          w.frame.addrCells, stmt.cargs, w.frame.slotElemOnly)
         let guarded = slotGuards(
           guardedOuterNames(stmt.cGuardRoots, sig.captures), slotBinds,
           w.frame.addrCells, stmt.cargs, sig)   ## RFC-0016 PRC-05g
@@ -3770,6 +3779,9 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
           w.frame.frameId, varArgs & elemShares, sig.captures, guarded)
         let calleeFrameId = w.frame.frameId
         w.frame.addrCells = entryCells    ## RFC-0005 S8ax; S8bs
+        for b in slotBinds:               ## RFC-0016 PRC-05g-b
+          if b.elemOnly and b.root notin w.frame.slotElemOnly:
+            w.frame.slotElemOnly.add b.root
         anchorViews(calleePath, entryCells, calleeFrameId)   ## RFC-0005 S8ca
         # RFC-0016 HRV-79c: a `var` actual that is a whole by-reference
         # capture of the calling frame. Nim lifted the variable into the
@@ -5315,6 +5327,25 @@ proc linkCapAddrCells(paths: seq[Path]; w: WalkCtx): seq[Path] =
           changed = true
     result.add(if changed: forkPath(p, p.pc, env2) else: p)
 
+proc slotElemGet(v: SymVal; ixs: seq[SymVal]): Option[SymVal] =
+  ## RFC-0016 PRC-05g-b. The element of a `slot` entry's seq or array at
+  ## `ixs[0]` (`locGet`), and an element of a seq held leaf-split with no
+  ## string in it (an object: `seqElemOwned`), which `locGet` does not step.
+  if v.kind == svSeq and ixs.len == 1 and isTreeSeqElemTy(v.seqElemTy) and
+     isBackedSeqElemTy(v.seqElemTy) and ownLeafPaths(v.seqElemTy).len == 0:
+    return some(seqElemOwned(v, toZ3Int(ixs[0])))
+  locGet(v, @["["], ixs)
+
+proc slotElemSet(v: SymVal; ixs: seq[SymVal]; x: SymVal): Option[SymVal] =
+  ## RFC-0016 PRC-05g-b. `v` with the element `slotElemGet` reads replaced by
+  ## `x` (`seqStoreArrs` for a leaf-split element; none when it does not fit).
+  if v.kind == svSeq and ixs.len == 1 and isTreeSeqElemTy(v.seqElemTy) and
+     isBackedSeqElemTy(v.seqElemTy) and ownLeafPaths(v.seqElemTy).len == 0:
+    let arrs = seqStoreArrs(v, toZ3Int(ixs[0]), x)
+    if arrs.isNone: return none(SymVal)
+    return some(withSeqArrsOf(v, arrs.get))
+  locSet(v, @["["], ixs, x)
+
 proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
                    w: var WalkCtx): seq[Path] =
   ## RFC-0005 S8ax. After `stmt`, each address-taken variable of the
@@ -5460,7 +5491,9 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             if pending: continue
           let tabO = locGet(env2[c.slot], c.path, @[])
           let tabV = if tabO.isSome: tabO.get else: env2[c.slot]
-          if tabV.kind in {svSeq, svString}:
+          if tabV.kind in {svSeq, svString} or
+             (tabV.kind == svArray and c.path.len == 0 and
+              isGlobalEnvName(c.slot)):   # RFC-0016 PRC-05g-b
             # RFC-0016 W-42: a string is the same shape, its element a char
             # (`strByteAt`, `strSetAtValue`), its in-place write `s[i] = c`.
             # RFC-0005 S8cn (item 5): `f(s[i], s)`, one location as the
@@ -5482,17 +5515,24 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
               pairedCall = hasV and hasS
             let slotCharStore = tabV.kind == svString and src.assignsChar and
                                 src.assigned == c.slot
+            # RFC-0016 PRC-05g-b: an array has no header, and the callee's
+            # effect summary writes only elements of a `slotElemOnly` seq: the
+            # change is an element store (a helper's `gsq[0] = 40`).
+            let inPlace = tabV.kind == svArray or
+                          c.slot in w.frame.slotElemOnly
             if snapQ.isSome and not sameSymVal(tabV, snapQ.get) and
                not pairedCall and c.slot notin writtenThrough and
-               not src.indexesInto(c.slot) and not slotCharStore:
+               not src.indexesInto(c.slot) and not slotCharStore and
+               not inPlace:
               if q == nil: q = forkPath(p, p.pc, p.env)
               viewWhy = "the seq was resized or assigned whole while its " &
-                        "element was held"
+                        "element was held (natively the `var` formal keeps " &
+                        "the old payload, which Nim may free: undefined)"
               continue
             let elemO = (if tabV.kind == svString:
                            some(liftBV(strByteAt(tabV.str, toZ3Int(c.ixs[0])),
                                        false))
-                         else: locGet(tabV, @["["], c.ixs))
+                         else: slotElemGet(tabV, c.ixs))
             if elemO.isNone:
               viewWhy = "the walk does not follow an element of this seq"
               continue
@@ -5510,7 +5550,7 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             elif vCh and not tabLast:
               let nv = (if tabV.kind == svString:
                           some(strSetAtValue(tabV.str, toZ3Int(c.ixs[0]), xv))
-                        else: locSet(tabV, @["["], c.ixs, xv))
+                        else: slotElemSet(tabV, c.ixs, xv))
               let holder = if nv.isSome: locSet(env2[c.slot], c.path, @[], nv.get)
                            else: none(SymVal)
               if holder.isNone:
@@ -5518,7 +5558,7 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
                 continue
               env2[c.slot] = holder.get
               env2[c.local] = (if tabV.kind == svString: xv
-                               else: locGet(nv.get, @["["], c.ixs).get)
+                               else: slotElemGet(nv.get, c.ixs).get)
               # A sibling view of this seq (`f(s[0], s[1], s)`) sees an element
               # store, not a resize.
               writtenThrough.add c.slot

@@ -166,10 +166,10 @@ suite "PRC-05g: an element of a global seq passed as var, the name read":
     check pinFind(viaReturnNot, tLabel("hit")).status == sxUnsat
 
   test "a callee that resizes or reassigns the seq, or passes the formal on":
-    # A helper that writes an element by name is a write the frame cannot tell
-    # from a resize (the seq's term changes): declined with it.
-    pinDecline(helperCall, declKey, feUnsupportedOp, needle = "resized or assigned")
-    pinDecline(helperCallNot, declKey, feUnsupportedOp, needle = "resized or assigned")
-    pinDecline(growCall, declKey, feUnsupportedOp)
-    pinDecline(wholeCall, declKey, feUnsupportedOp)
-    pinDecline(passOnCall, declKey, feUnsupportedOp)
+    # RFC-0016 PRC-05g-b: a helper's element write by name and the formal
+    # passed on are exact (`tsymex_0016_prc05_gb`); a header write declines.
+    check pinFind(helperCall, tLabel("hit")).status == sxSat
+    check pinFind(helperCallNot, tLabel("hit")).status == sxUnsat
+    pinDecline(growCall, declKey, feUnsupportedOp, needle = "resized or assigned whole")
+    pinDecline(wholeCall, declKey, feUnsupportedOp, needle = "resized or assigned whole")
+    check pinFind(passOnCall, tLabel("hit")).status == sxSat

@@ -16277,6 +16277,8 @@ proc calleeRunsNoClosure(calleeSym: NimNode): bool =
   scanOpaqueEffects(calleeSym, acc, seen, stack)
   acc.inert
 
+proc calleeMayResizeGlobal(callee, g: NimNode): bool
+  ## RFC-0016 PRC-05g-b (fwd)
 proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
                    preamble: var seq[IRStmt]; ctx: ParseCtx;
                    locs: var seq[VarLoc]) =
@@ -16287,19 +16289,34 @@ proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
   ## keep the formal and the global's element equal in the callee
   ## (`globalSlotBinds`). Only when no other actual of the call names the
   ## global, and the index is free of side effects.
+  ## RFC-0016 PRC-05g-b: an element of a module-level ARRAY too, and an
+  ## element of any type that reaches no `ref` or `ptr` (an object, a seq).
+  ## Mode `gvarElem` says no write the callee makes can move the storage: an
+  ## array has no header (a whole assignment copies into the same cells), and
+  ## a seq whose callee's effect summary (`calleeMayResizeGlobal`: its body
+  ## and every user routine it reaches) writes only elements of it. The walk
+  ## then reads a change of the seq's term across a statement of the callee
+  ## as an element store (a helper's `gsq[0] = 40`), where `gvar` declines it
+  ## as a possible resize. A string element is not recorded: natively a
+  ## write through the formal into a literal's payload faults, and a by-name
+  ## write after a literal-sharing assignment detaches the payload the
+  ## formal points at (`globalStrSlot` names that decline).
   if lv.kind != nnkBracketExpr or lv.len != 2 or lv[0].kind != nnkSym or
      symKind(lv[0]) != nskVar or not isModuleGlobal(lv[0]) or
-     lv[0].typeKind != ntySequence or not stableIndex(lv[1], []):
+     lv[0].typeKind notin {ntySequence, ntyArray} or
+     not stableIndex(lv[1], []):
     return
   let ety = classifyType(lv).ty
-  if ety == nil or ety.kind notin {itInt, itBool, itFloat32, itFloat64}:
+  if ety == nil or ety.kind == itString or not irTypeRefFree(ety):
     return
   for j in 1 ..< n.len:
     if j != argIx and mentionsSym(n[j], lv[0]): return
+  let elemOnly = lv[0].typeKind == ntyArray or
+                 not calleeMayResizeGlobal(n[0], lv[0])
   let ix = freshSynth(ctx, "varLocIx")
   preamble.add mkLet(ix, classifyType(lv[1]).ty, parseExpr(lv[1], preamble, ctx))
-  locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix], mode: "gvar",
-            tys: @[])
+  locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix],
+            mode: (if elemOnly: "gvarElem" else: "gvar"), tys: @[])
 
 proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt
@@ -32040,6 +32057,37 @@ proc mayResizeSeq(n, s: NimNode; calleeDepth = -1): bool =
   else: return true  # k2: fail-closed: K2F-1: true, may resize
   for c in n:
     if mayResizeSeq(c, s, calleeDepth): return true
+  false
+
+proc calleeMayResizeGlobal(callee, g: NimNode): bool =
+  ## RFC-0016 PRC-05g-b. The effect summary of a call of `callee` on the
+  ## module-level seq `g`: whether the callee's body, or the body of any user
+  ## routine it reaches (by a call, by name, through a `var` actual), may move
+  ## the seq's storage (`mayResizeSeq`: an `add`, a `setLen`, a whole
+  ## assignment, a bare use of `g`, a nested routine or a proc value). False
+  ## only when every write it can make to `g` is an element store. A routine
+  ## without a walkable body, or a chain deeper than 16, may.
+  if callee.kind != nnkSym: return true
+  var seen: seq[NimNode]
+  var stack = @[callee]
+  while stack.len > 0:
+    let r = stack.pop
+    var known = false
+    for x in seen:
+      if x == r: known = true
+    if known: continue
+    seen.add r
+    if seen.len > 16: return true
+    let impl = resolveRoutineImpl(r)
+    if impl == nil or impl.len < 7: return true
+    if mayResizeSeq(impl[6], g, 0): return true
+    var todo = @[impl[6]]
+    while todo.len > 0:
+      let m = todo.pop
+      if m.kind == nnkSym:
+        if isUserRoutine(m) and not isNestedRoutine(m): stack.add m
+        continue
+      for c in m: todo.add c
   false
 
 proc addrRepoint(r, p: NimNode): NimNode =

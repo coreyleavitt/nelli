@@ -761,7 +761,11 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
         let f = foldedBool(ctx, held.get.strOwnT.get)
         if f.isSome and f.get: continue
         if f.isNone:
-          ownGuards.add held.get.strOwnT.get
+          # RFC-0016 PRC-05g-c: proven on the path (a bounded query), the
+          # binding stands with no crash side to split off.
+          if not loopArmInfeasible(ctx, calleePath, not held.get.strOwnT.get,
+                                   w.settings):
+            ownGuards.add held.get.strOwnT.get
           continue
       if held.isNone or held.get.kind != svString or
          held.get.strBuf != sbOwned:
@@ -3677,8 +3681,15 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
              not p.env.hasKey(loc.root) and loc.root notin callGuardedNames and
              programGlobal(loc.root).isSome:
             p.env[loc.root] = entryValueOf(loc.root)
+        # RFC-0016 PRC-05g-c: a string's ownership known only as a term binds
+        # when the path proves it (a bounded query; undecided declines).
+        let ownZ3 = w.z3
+        let ownSettings = w.settings
+        let ownPath = p
+        let ownProven = proc (t: Z3Bool): bool =
+          loopArmInfeasible(ownZ3, ownPath, not t, ownSettings)
         let slotBinds = globalSlotBinds(stmt.cVarLocs, p.env, varArgs, sig,
-          w.frame.addrCells, stmt.cargs, w.frame.slotElemOnly)
+          w.frame.addrCells, stmt.cargs, w.frame.slotElemOnly, ownProven)
         let guarded = slotGuards(
           guardedOuterNames(stmt.cGuardRoots, sig.captures), slotBinds,
           w.frame.addrCells, stmt.cargs, sig)   ## RFC-0016 PRC-05g
@@ -3761,8 +3772,8 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
           w.frame.frameId, stmt.cVarLocs, varArgs, argVars, paramNames,
           entryCells, elemShares, w, ownGuards)
         for b in slotBinds:   ## RFC-0016 PRC-05g
-          entryCells.add (local: b.formal, cell: "", ty: b.ty, path: @[],
-                          ixs: @[b.ix], bound: true, view: false, slot: b.root)
+          entryCells.add (local: b.formal, cell: "", ty: b.ty, path: b.path,
+                          ixs: b.ixs, bound: true, view: false, slot: b.root)
         if locWhy.len > 0:
           taintInPlace(calleePath, w.degrade(feUnsupportedOp,
             "RFC-0005 S8bs: call to `" & stmt.callee & "`: " & locWhy &
@@ -5489,7 +5500,18 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
               if l.mode == "var" and l.root == c.slot and l.path == c.path:
                 pending = true
             if pending: continue
-          let tabO = locGet(env2[c.slot], c.path, @[])
+          # RFC-0016 PRC-05g-c: a char of a string element of a global seq or
+          # array: the path's `[` step takes the first index (`pIxs`), the
+          # char the last (`eIxs`).
+          let nP = if c.path == @["["] and c.ixs.len == 2 and
+                      isGlobalEnvName(c.slot): 1 else: 0
+          let pIxs = c.ixs[0 ..< nP]
+          let eIxs = c.ixs[nP .. ^1]
+          let tabO = locGet(env2[c.slot], c.path, pIxs)
+          if nP > 0 and (tabO.isNone or tabO.get.kind != svString):
+            if q == nil: q = forkPath(p, p.pc, p.env)
+            viewWhy = "the walk does not follow the string element of this seq"
+            continue
           let tabV = if tabO.isSome: tabO.get else: env2[c.slot]
           if tabV.kind in {svSeq, svString} or
              (tabV.kind == svArray and c.path.len == 0 and
@@ -5504,7 +5526,7 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             # an element store is in place. A call given both formals checks
             # its own.
             let snapS = addrSnapName(depth, c.slot)
-            let snapQ = if env2.hasKey(snapS): locGet(env2[snapS], c.path, @[])
+            let snapQ = if env2.hasKey(snapS): locGet(env2[snapS], c.path, pIxs)
                         else: none(SymVal)
             var pairedCall = false
             if src.isCall:
@@ -5530,9 +5552,9 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
                         "the old payload, which Nim may free: undefined)"
               continue
             let elemO = (if tabV.kind == svString:
-                           some(liftBV(strByteAt(tabV.str, toZ3Int(c.ixs[0])),
+                           some(liftBV(strByteAt(tabV.str, toZ3Int(eIxs[0])),
                                        false))
-                         else: slotElemGet(tabV, c.ixs))
+                         else: slotElemGet(tabV, eIxs))
             if elemO.isNone:
               viewWhy = "the walk does not follow an element of this seq"
               continue
@@ -5547,18 +5569,32 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
               src.indexesInto(c.slot) or slotCharStore
             if vCh and tCh and not lastWriteTo(src, c.local) and not tabLast:
               viewWhy = "the view and the seq were both written in one statement"
+            elif vCh and not tabLast and nP > 0:
+              # RFC-0016 PRC-05g-c: a store through the formal into a char of
+              # a global seq's or array's string element: written back into
+              # the element (`locSet` over the seq), the query carries an
+              # unbound variable (`beSolverUndef`); declined by name until the
+              # store is lowered as the by-name `gsS[i][k] = c` is (PRC-05g-d).
+              viewWhy = "a store through a `var char` formal into a string " &
+                        "element of a module-level seq or array is not " &
+                        "written back into the element (PRC-05g-d)"
+              continue
             elif vCh and not tabLast:
-              let nv = (if tabV.kind == svString:
-                          some(strSetAtValue(tabV.str, toZ3Int(c.ixs[0]), xv))
-                        else: slotElemSet(tabV, c.ixs, xv))
-              let holder = if nv.isSome: locSet(env2[c.slot], c.path, @[], nv.get)
+              var nv = (if tabV.kind == svString:
+                          some(strSetAtValue(tabV.str, toZ3Int(eIxs[0]), xv))
+                        else: slotElemSet(tabV, eIxs, xv))
+              if tabV.kind == svString and nv.isSome:
+                # RFC-0016 PRC-05g-c: a char store keeps the payload's owner
+                nv.get.strBuf = tabV.strBuf
+                nv.get.strOwnT = tabV.strOwnT
+              let holder = if nv.isSome: locSet(env2[c.slot], c.path, pIxs, nv.get)
                            else: none(SymVal)
               if holder.isNone:
                 viewWhy = "the walk does not find the seq in its holder"
                 continue
               env2[c.slot] = holder.get
               env2[c.local] = (if tabV.kind == svString: xv
-                               else: slotElemGet(nv.get, c.ixs).get)
+                               else: slotElemGet(nv.get, eIxs).get)
               # A sibling view of this seq (`f(s[0], s[1], s)`) sees an element
               # store, not a resize.
               writtenThrough.add c.slot

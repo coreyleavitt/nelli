@@ -143,6 +143,99 @@ proc secLit(n: int) =          # a char of a seq's string element: native `a`
   gsS = @["ab"]
   if secW(gsS[0][0]) == 'a': symexTarget("hit")
 
+# ---- (4) a char of an owned string element of a global seq or array -------
+proc secOwn(n: int) =
+  guardN()
+  gsS = @[$n]
+  if secW(gsS[0][0]) == 'q': symexTarget("hit")
+proc secOwnNot(n: int) =
+  guardN()
+  gsS = @[$n]
+  if secW(gsS[0][0]) != 'q': symexTarget("hit")
+proc secV(v: var char; i: int): char =
+  v = 'z'
+  gsS[i][0]
+proc secVOwn(n: int) =
+  guardN()
+  gsS = @["ab", $n]
+  if secV(gsS[1][0], 1) == 'z': symexTarget("hit")
+proc secVOwnNot(n: int) =
+  guardN()
+  gsS = @["ab", $n]
+  if secV(gsS[1][0], 1) != 'z': symexTarget("hit")
+proc secA(v: var char): char =
+  gaS[1][0] = 'q'
+  v
+proc secAOwn(n: int) =
+  guardN()
+  gaS = ["ab", $n]
+  if secA(gaS[1][0]) == 'q': symexTarget("hit")
+proc secAOwnNot(n: int) =
+  guardN()
+  gaS = ["ab", $n]
+  if secA(gaS[1][0]) != 'q': symexTarget("hit")
+proc secGrow(v: var char): char =   # the element's header: `add`
+  gsS[0].add 'x'
+  v
+proc secGrowCall(n: int) =
+  guardN()
+  gsS = @[$n]
+  if secGrow(gsS[0][0]) == ($n)[0]: symexTarget("hit")
+proc growElem() = gsS[0].setLen 0
+proc secGrowH(v: var char): char =  # through a helper: `setLen`
+  growElem()
+  v
+proc secGrowHCall(n: int) =
+  guardN()
+  gsS = @[$n]
+  if secGrowH(gsS[0][0]) == ($n)[0]: symexTarget("hit")
+proc secWhole(v: var char): char =  # a whole assignment of the element
+  gsS[0] = "zz"
+  v
+proc secWholeCall(n: int) =
+  guardN()
+  gsS = @[$n]
+  if secWhole(gsS[0][0]) == ($n)[0]: symexTarget("hit")
+
+# ---- (5) a char formal passed on to a further callee -------------------------
+proc strPass(v: var char): char = strW(v)
+proc strPassOwn(n: int) =
+  guardN()
+  gs = $n
+  if strPass(gs[0]) == 'q': symexTarget("hit")
+proc strPassOwnNot(n: int) =
+  guardN()
+  gs = $n
+  if strPass(gs[0]) != 'q': symexTarget("hit")
+proc strPassLit(n: int) =
+  guardN()
+  gs = "abc"
+  if strPass(gs[0]) == 'a': symexTarget("hit")
+
+# ---- (6) ownership known only as a term --------------------------------------
+# `gaS[i]` at a symbolic index merges the elements (`iteSV`): the copy's
+# ownership is the term `ite(i == 1, owned, literal)`.
+proc strTerm(n: int) =
+  guardN()
+  let i = n and 1
+  gaS = ["ab", $n]
+  gs = gaS[i]
+  if i == 1:
+    if strR(gs[0]) == 'q': symexTarget("hit")
+proc strTermNot(n: int) =
+  guardN()
+  let i = n and 1
+  gaS = ["ab", $n]
+  gs = gaS[i]
+  if i == 1:
+    if strR(gs[0]) != 'q': symexTarget("hit")
+proc strTermOpen(n: int) =     # not provably owned on the path: declined
+  guardN()
+  let i = n and 1
+  gaS = ["ab", $n]
+  gs = gaS[i]
+  if strR(gs[0]) == 'q': symexTarget("hit")
+
 suite "PRC-05g-c: a string of a global reached through a var formal and by name":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 800
@@ -171,3 +264,28 @@ suite "PRC-05g-c: a string of a global reached through a var formal and by name"
     pinDecline(strEntry, declKey, feUnsupportedOp, needle = "gs")
     pinDecline(strGrowCall, declKey, feUnsupportedOp, needle = "resized or assigned whole")
     pinDecline(secLit, declKey, feUnsupportedOp, needle = "gsS")
+
+  test "(4) a char of an owned string element of a global seq or array: exact":
+    check pinFind(secOwn, tLabel("hit")).status == sxSat
+    check pinFind(secOwnNot, tLabel("hit")).status == sxUnsat
+    check pinFind(secAOwn, tLabel("hit")).status == sxSat
+    check pinFind(secAOwnNot, tLabel("hit")).status == sxUnsat
+
+  test "(4) the element string's header written while its char is held: declined":
+    pinDecline(secGrowCall, declKey, feUnsupportedOp, needle = "gsS")
+    pinDecline(secGrowHCall, declKey, feUnsupportedOp, needle = "gsS")
+    pinDecline(secWholeCall, declKey, feUnsupportedOp, needle = "gsS")
+
+  test "(4) a store through the char formal into the element: declined (PRC-05g-d)":
+    pinDecline(secVOwn, declKey, feUnsupportedOp, needle = "PRC-05g-d")
+    pinDecline(secVOwnNot, declKey, feUnsupportedOp, needle = "PRC-05g-d")
+
+  test "(5) a char formal passed on to a further callee: exact":
+    check pinFind(strPassOwn, tLabel("hit")).status == sxSat
+    check pinFind(strPassOwnNot, tLabel("hit")).status == sxUnsat
+    pinDecline(strPassLit, declKey, feUnsupportedOp, needle = "gs")
+
+  test "(6) ownership a term, proven owned on the path: exact":
+    check pinFind(strTerm, tLabel("hit")).status == sxSat
+    check pinFind(strTermNot, tLabel("hit")).status == sxUnsat
+    pinDecline(strTermOpen, declKey, feUnsupportedOp, needle = "gs")

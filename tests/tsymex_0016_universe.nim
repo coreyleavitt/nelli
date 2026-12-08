@@ -1706,7 +1706,7 @@ suite "RFC-0016 K1a-ids: the id join (RED self-tests)":
 suite "RFC-0016 W3-z E4: closed and never rows are evidenced (section 8.2)":
   ## Synthetic work lists: the rules, not the committed data.
   let
-    registered = ["tpin_writes", "tpin_silent"].toHashSet
+    registered = ["tpin_writes", "tpin_silent", "tpin_incl"].toHashSet
     dir = getTempDir() / "nelli_e4_ids"
   var
     states: CellStates
@@ -1715,6 +1715,8 @@ suite "RFC-0016 W3-z E4: closed and never rows are evidenced (section 8.2)":
     createDir(dir)
     writeFile(dir / "tpin_writes.nim", "pinExact(f, k, x)\n")
     writeFile(dir / "tpin_silent.nim", "echo \"pinExactly nothing\"\n")
+    writeFile(dir / "tpin_incl.nim", "include ./spin_cases\nrunCases()\n")
+    writeFile(dir / "spin_cases.nim", "template runCases() =\n  pinDecline(f, k, e)\n")
     states = {"magic:Mod": "modelled", "magic:Sort": "declined",
               "magic:Hash": "never", "errorkind:feX": "kind"}.toTable
     ukeys = toSeq(states.keys).toHashSet
@@ -1743,6 +1745,9 @@ suite "RFC-0016 W3-z E4: closed and never rows are evidenced (section 8.2)":
     let f = j(row("state = \"closed\"\npins = [\"tpin_silent\"]\n"))
     check f.len == 1 and "write no pin records" in f[0]
     check j(row("state = \"closed\"\npins = [\"tpin_silent\", \"tpin_writes\"]\n")).len == 0
+
+  test "a pin whose verbs live in an included cases file writes records":
+    check j(row("state = \"closed\"\npins = [\"tpin_incl\"]\n")).len == 0
 
   test "RED: a never row with no never cell fails":
     let f = j(row("state = \"never\"\nnever_reason = \"nrByDesign\"\ncells = [\"magic:Mod\"]\n"))

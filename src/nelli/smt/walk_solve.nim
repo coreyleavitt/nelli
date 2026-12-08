@@ -5698,33 +5698,101 @@ proc familyAbstractionCheck*(ctx: Z3Context; roots: openArray[Z3Bool];
     var pins, at: seq[Z3Bool]
     var valFroms, valTos: seq[RawZ3Ast]
     var vals: seq[Z3AnyAst]   # holds the values `valTos` names
-    for i in sites:
+    var natives: seq[tuple[k: int, at: seq[Z3Bool], v: Z3AnyAst]]
+    for k, i in sites:
       let st = abstractionSites[i]
-      let v = m.eval(st.term, modelCompletion = true)
-      if not ground(v): return
-      vals.add v
-      valFroms.add st.term.raw
-      valTos.add v.raw
+      var siteAt: seq[Z3Bool]
       for a in st.args:
         let av = m.eval(a, modelCompletion = true)
         if not ground(av): return
+        vals.add av
         pins.add eqRaw(a.raw, av.raw)
-        at.add eqRaw(subst(a.raw).raw, av.raw)
+        siteAt.add eqRaw(subst(a.raw).raw, av.raw)
+      at.add siteAt
+      if st.native != nil:
+        # PRC-41b part 2: the term is a free constant; its value at this
+        # point is the routine's, run in this binary on the operands'.
+        var avs: seq[Z3AnyAst]
+        for a in st.args: avs.add m.eval(a, modelCompletion = true)
+        let nvo = st.native(ctx, avs)
+        if nvo.isNone: return
+        let nv = nvo.get
+        vals.add nv
+        pins.add eqRaw(st.term.raw, nv.raw)
+        natives.add (k, siteAt, nv)
+      else:
+        let v = m.eval(st.term, modelCompletion = true)
+        if not ground(v): return
+        vals.add v
+        valFroms.add st.term.raw
+        valTos.add v.raw
     var fixed: seq[Z3Bool]
-    for r in roots:
-      fixed.add wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
-        r.raw, cuint(valFroms.len),
-        cast[ptr UncheckedArray[RawZ3Ast]](valFroms[0].addr),
-        cast[ptr UncheckedArray[RawZ3Ast]](valTos[0].addr)))
+    if valFroms.len == 0:
+      fixed = @roots
+    else:
+      for r in roots:
+        fixed.add wrap[Z3Bool](ctx, ctx.checkErr Z3_substitute(ctx.raw,
+          r.raw, cuint(valFroms.len),
+          cast[ptr UncheckedArray[RawZ3Ast]](valFroms[0].addr),
+          cast[ptr UncheckedArray[RawZ3Ast]](valTos[0].addr)))
     if not clockLeft(): return
     let sP = ownContextSolver(ctx, fixed & pins, pre)
     let rP = step("abstractionConfirm", ownContextCheck(sP))
     if rP == zsSat:
       return (true, zsSat, sP, translate(sP.model(), ctx), 0'u)
     if rP != zsUnsat or at.len == 0: return
+    # Refine. A native site's value at this operand point is a fact of the
+    # platform (the routine's own result), so the abstraction learns it:
+    # `operand == value -> term == native value`.
+    for n in natives:
+      var c = n.at[0]
+      for p in n.at[1 .. ^1]: c = c and p
+      blocks.add implies(c, eqRaw(held[n.k].raw, n.v.raw))
     var b = at[0]
     for p in at[1 .. ^1]: b = b and p
     blocks.add not b
+
+proc nativeSitesIn*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[int] =
+  ## RFC-0016 PRC-41b part 2. The registered sites with a native evaluator
+  ## (`AbstractionSite.native`: a libm call's free value) whose term
+  ## `roots` holds.
+  var byId = initTable[int, int]()
+  for i, st in abstractionSites:
+    if st.native != nil and st.term.ctx.raw == ctx.raw:
+      byId[astId(ctx, st.term.raw)] = i
+  if byId.len == 0: return
+  var done = initHashSet[int]()
+  var stack: seq[Z3AnyAst]
+  for c in roots: stack.add toAnyAst(c)
+  while stack.len > 0:
+    let t = stack.pop()
+    let id = astId(ctx, t.raw)
+    if id in done: continue
+    done.incl id
+    if id in byId: result.add byId[id]
+    if getAstKind(t) != akApp: continue
+    for a in unpackApp(t).args: stack.add a
+
+proc nativeUnconfirmed*(ctx: Z3Context; sites: seq[int]; m: Z3Model): string =
+  ## RFC-0016 PRC-41b part 2. Empty when `m` gives each site in `sites`
+  ## (`nativeSitesIn`) the value its routine returns in this binary at the
+  ## model's operands: the model is then a run of the SUT. Otherwise the
+  ## families it does not confirm, for a `zsUnknown`'s reason.
+  var bad: seq[string]
+  for i in sites:
+    let st = abstractionSites[i]
+    var avs: seq[Z3AnyAst]
+    for a in st.args: avs.add m.eval(a, modelCompletion = true)
+    let nv = st.native(ctx, avs)
+    let tv = m.eval(st.term, modelCompletion = true)
+    let ok = nv.isSome and foldedBoolValue(wrap[Z3Bool](ctx,
+      ctx.checkErr Z3_mk_eq(ctx.raw, tv.raw, nv.get.raw))) == Z3_L_TRUE
+    if not ok and st.family notin bad: bad.add st.family
+  if bad.len > 0:
+    result = "libmUnconfirmed: the query holds a libm call (" &
+      bad.join(", ") & ") whose value no model was confirmed for by " &
+      "running it natively within " & $abstractionRounds & " refinement " &
+      "rounds; only C Annex F's special points are modelled"
 
 proc byteDomainLeaves*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3String] =
   ## RFC-0005 S8cn. The string constants with a byte-domain constraint `x in
@@ -6995,6 +7063,19 @@ proc checkCapped*(ctx: Z3Context; query: openArray[Z3Bool];
   var decided = false
   if points.len > 0: result = pointCheck(ctx, query, points, decided)
   if not decided: result = checkExact(ctx, query, settings, rlimit)
+  # RFC-0016 PRC-41b part 2: a libm call's value is a free constant off its
+  # Annex F points, so a SAT stands only when the model gives each one the
+  # routine's own value at its operands (`familyAbstractionCheck`'s
+  # confirmed models do); any other is `zsUnknown`, named.
+  if result.status == zsSat:
+    let natives = nativeSitesIn(ctx, query)
+    if natives.len > 0:
+      let why = nativeUnconfirmed(ctx, natives, result.m)
+      if why.len > 0:
+        result.status = zsUnknown
+        result.m = nil
+        result.why = why
+        return
   if sites.len == 0: return
   case result.status
   of zsSat:

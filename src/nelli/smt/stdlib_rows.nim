@@ -599,7 +599,18 @@ const mathRows: seq[StdlibRow] = block:
       "zero is `(x, 0)`, and a non-finite `x` declines at the call " &
       "(`feUnsupportedOp`): C leaves its exponent unspecified"),
   ]
-  r.add floatDeclined(["cbrt", "ln", "log10", "log2", "exp", "sin", "cos",
+  r.add floatModelled("exp", "C `exp` (importc): exact at C Annex F's " &
+    "points (F.10.3.1: NaN, `+-0` -> 1, `+inf`, `-inf` -> `+0`), a free " &
+    "value elsewhere whose SAT model is confirmed by running `exp` in the " &
+    "binary on the model's operand (`libmCall`, `familyAbstractionCheck`); " &
+    "an unconfirmed SAT is `sxUnknown` (`libmUnconfirmed`)")
+  r.add floatModelled("ln", "C `log` (importc): exact at C Annex F's " &
+    "points (F.10.3.7: NaN, `+-0` -> `-inf`, 1 -> `+0`, `x < 0` -> NaN, " &
+    "`+inf`), a free value elsewhere whose SAT model is confirmed by " &
+    "running `ln` in the binary on the model's operand (`libmCall`, " &
+    "`familyAbstractionCheck`); an unconfirmed SAT is `sxUnknown` " &
+    "(`libmUnconfirmed`)")
+  r.add floatDeclined(["cbrt", "log10", "log2", "sin", "cos",
       "tan", "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "arctan2",
       "arcsinh", "arccosh", "arctanh", "hypot", "pow", "erf", "erfc", "gamma",
       "lgamma"],

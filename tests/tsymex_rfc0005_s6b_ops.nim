@@ -245,7 +245,8 @@ proc s6bTupleEqDead(a, b: (int, int); n: int) =
 # ---- no answer: the boundary abort ---------------------------------------------
 
 proc s6bLn(x: float) =
-  if ln(x) > 1.0:
+  # RFC-0016 PRC-41b part 2: `ln` is modelled now; `gamma` is still declined.
+  if gamma(x) > 1.0:
     symexTarget("s6b_ln")
 
 # ---- heNewFieldZeroUnsupported --------------------------------------------------

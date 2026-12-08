@@ -11,6 +11,7 @@
 #   (only used by lowerFloatArm or each other).
 import std/options
 import std/math
+from std/strutils import parseBiggestUInt
 import z3
 import ./types
 import ./symval
@@ -175,6 +176,105 @@ proc fmodBits*[E, S: static int](x, y: Z3Fp[E, S]): Z3Fp[E, S] =
   fmodTermIds.add astId(res.ctx, res.raw)
   abstractionSites.add AbstractionSite(family: "fmod", term: toAnyAst(res),
     args: @[toAnyAst(x), toAnyAst(y)], lemmas: fmodLoopLemmas[E, S])
+
+proc noLibmLemmas(r: Z3AnyAst; args: seq[Z3AnyAst]): seq[Z3Bool] =
+  ## RFC-0016 PRC-41b part 2. A libm family's lemmas over its free value:
+  ## none. What C Annex F promises of every libm (the special points) is
+  ## stated exactly by the selects around the free value (`libmCall`), and
+  ## nothing else holds of every implementation: not monotonicity, not a
+  ## range, not a sign (none is correctly rounded, and the platforms differ).
+  @[]
+
+proc fpNumeralBits[E, S: static int](ctx: Z3Context;
+                                     a: Z3AnyAst): Option[uint64] =
+  ## RFC-0016 PRC-41b part 2. The IEEE bits of `a`, a ground FP value, or
+  ## none when it does not fold to a numeral. A NaN reads as the quiet NaN
+  ## (the theory has one NaN; every libm maps a NaN operand to a NaN).
+  let fp = wrap[Z3Fp[E, S]](ctx, a.raw)
+  case foldedBoolValue(isNaN(fp))
+  of Z3_L_TRUE:
+    return some(if E + S == 32: uint64(0x7fc0_0000'u32)
+                else: 0x7ff8_0000_0000_0000'u64)
+  of Z3_L_FALSE: discard
+  else: return none(uint64)
+  let b = simplify(toIeeeBv(fp))
+  if not isNumeralAst(ctx, b.raw): return none(uint64)
+  some(parseBiggestUInt(getNumeralString(b)))
+
+proc libmNative[E, S: static int](ctx: Z3Context; args: seq[Z3AnyAst];
+                                  f32: proc (x: float32): float32 {.nimcall.};
+                                  f64: proc (x: float64): float64 {.nimcall.}):
+    Option[Z3AnyAst] =
+  ## RFC-0016 PRC-41b part 2. `f` run in this binary on the ground operand
+  ## (`NativeEval`): the C library the SUT itself calls, at its width.
+  let bits = fpNumeralBits[E, S](ctx, args[0])
+  if bits.isNone: return none(Z3AnyAst)
+  when E + S == 32:
+    let v = f32(cast[float32](uint32(bits.get)))
+    some(toAnyAst(mkFp[E, S](ctx, v)))
+  else:
+    let v = f64(cast[float64](bits.get))
+    some(toAnyAst(mkFp[E, S](ctx, v)))
+
+proc nativeExp[E, S: static int](ctx: Z3Context; args: seq[Z3AnyAst]): Option[Z3AnyAst] =
+  libmNative[E, S](ctx, args, proc (x: float32): float32 = exp(x),
+                   proc (x: float64): float64 = exp(x))
+
+proc nativeLn[E, S: static int](ctx: Z3Context; args: seq[Z3AnyAst]): Option[Z3AnyAst] =
+  libmNative[E, S](ctx, args, proc (x: float32): float32 = ln(x),
+                   proc (x: float64): float64 = ln(x))
+
+proc libmValue[E, S: static int](op: string; x: Z3Fp[E, S];
+                                 native: NativeEval): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41b part 2. The free value of `op(x)` off its Annex F
+  ## points: a fresh constant registered as an abstraction site
+  ## (`abstractionSites`, family `libm.<op>`, with `native`), one per
+  ## operand term (a second `exp(x)` of the same `x` is the same value).
+  let fam = "libm." & op
+  let xid = astId(x.ctx, x.raw)
+  for st in abstractionSites:
+    if st.family == fam and st.term.ctx.raw == x.ctx.raw and
+       astId(x.ctx, st.args[0].raw) == xid:
+      return wrap[Z3Fp[E, S]](x.ctx, st.term.raw)
+  let ctx = x.ctx
+  result = wrap[Z3Fp[E, S]](ctx, ctx.checkErr Z3_mk_fresh_const(ctx.raw,
+    cstring("libm_" & op), Z3_get_sort(ctx.raw, x.raw)))
+  abstractionSites.add AbstractionSite(family: fam, term: toAnyAst(result),
+    args: @[toAnyAst(x)], lemmas: noLibmLemmas, native: native)
+
+proc libmCall*[E, S: static int](op: string; x: Z3Fp[E, S]): Z3Fp[E, S] =
+  ## RFC-0016 PRC-41b part 2. A libm call on a float operand: exact at the
+  ## points C Annex F fixes for EVERY conforming libm (F.10.3.1 `exp`,
+  ## F.10.3.7 `log`), the free value (`libmValue`) elsewhere:
+  ##
+  ## * `exp`: NaN -> NaN; `exp(+-0) = 1`; `exp(+inf) = +inf`;
+  ##   `exp(-inf) = +0`.
+  ## * `ln` (C `log`): NaN -> NaN; `log(+-0) = -inf`; `log(1) = +0`;
+  ##   `log(x) = NaN` for `x < 0` (`-inf` included); `log(+inf) = +inf`.
+  ##
+  ## The query then holds a free constant, so its SAT is a candidate:
+  ## `familyAbstractionCheck` confirms one by running the routine in this
+  ## binary at the model's operand (`NativeEval`), and a SAT the hook did
+  ## not confirm is `zsUnknown` (`checkCapped`). An UNSAT is exact: the
+  ## selects are true of every libm, and the free value is unconstrained.
+  let nan = mkFpNaN[E, S](x.ctx)
+  let one = mkFp[E, S](x.ctx, 1.0)
+  case op
+  of "exp":
+    let v = libmValue[E, S](op, x, nativeExp[E, S])
+    ite(isNaN(x), nan,
+      ite(isZero(x), one,
+        ite(isInf(x),
+          ite(isNegative(x), mkFpZero[E, S](x.ctx), mkFpInf[E, S](x.ctx)),
+          v)))
+  else:
+    doAssert op == "ln", "libmCall: no Annex F table for math." & op
+    let v = libmValue[E, S](op, x, nativeLn[E, S])
+    ite(isNaN(x), nan,
+      ite(isZero(x), mkFpInf[E, S](x.ctx, negative = true),
+        ite(isNegative(x), nan,
+          ite(isInf(x), mkFpInf[E, S](x.ctx),
+            ite(x == one, mkFpZero[E, S](x.ctx), v)))))
 
 proc fmtScaledRoundWide*[WW: static int](a: SymVal; p: int): Z3BitVec[WW] =
   ## RFC-0016 W-41h. `N = round_half_even(|x| * 10^p)` of a FINITE float `x`
@@ -866,6 +966,11 @@ proc lowerMathCall(env: Env, e: IRExpr): SymVal =
     else:
       let k = mkFloat64(k64)
       return f64(if op == "degToRad": a.fp64 * k else: a.fp64 / k)
+  of "exp", "ln":
+    # RFC-0016 PRC-41b part 2: the Annex F points exact, the rest a free
+    # value confirmed natively (`libmCall`).
+    return (if a.kind == svFloat32: f32(libmCall(op, a.fp32))
+            else: f64(libmCall(op, a.fp64)))
   of "frexpFrac":
     return (if a.kind == svFloat32: f32(frexpFrac(a.fp32))
             else: f64(frexpFrac(a.fp64)))

@@ -41,10 +41,10 @@ template declined2(sut: untyped; name: static string; expr: untyped) =
 
 suite "K4c PRC-09: a libm routine is a declined row":
   declined1(dCbrt, "cbrt", cbrt(a))
-  declined1(dLn, "ln", ln(a))
   declined1(dLog10, "log10", log10(a))
   declined1(dLog2, "log2", log2(a))
-  declined1(dExp, "exp", exp(a))
+  # `ln` and `exp` are modelled since PRC-41b part 2 (Annex F points exact,
+  # the rest confirmed natively): `tsymex_0016_prc41_libm_exp`.
   declined1(dSin, "sin", sin(a))
   declined1(dCos, "cos", cos(a))
   declined1(dTan, "tan", tan(a))

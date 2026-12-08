@@ -244,8 +244,20 @@ suite "PRC-41b: the transcendentals decline by name":
     pinDecline(fn, cellKey(axStdlibBody, "math." & name), feUnsupportedOpAborted,
                needle = "stdlib:math." & name)
   test "sin": declined(tSin, "sin")
-  test "exp": declined(tExp, "exp")
-  test "ln": declined(tLn, "ln")
+  # PRC-41b part 2: `exp` and `ln` are modelled (`libmCall`). These two shapes
+  # are unsat natively, but only monotonicity or a sign would refute them, and
+  # no lemma states either (no libm promises them), so they are `sxUnknown` by
+  # the reason `libmUnconfirmed`.
+  template unconfirmed(fn: untyped) =
+    let r = symexFind(fn, tLabel("hit"), pinSettingsConst)
+    check r.status == sxUnknown
+    check not r.trusted
+    var named = false
+    for e in r.errors:
+      if "libmUnconfirmed" in e.msg: named = true
+    check named
+  test "exp (a sign shape: unconfirmed)": unconfirmed(tExp)
+  test "ln (a monotone shape: unconfirmed)": unconfirmed(tLn)
   test "pow": declined(tPow, "pow")
   test "hypot": declined(tHypot, "hypot")
   test "log (a composition)": declined(tLog, "log")

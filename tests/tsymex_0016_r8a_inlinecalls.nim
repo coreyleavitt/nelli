@@ -681,8 +681,9 @@ proc rK4(v: int): int =
   result += n
 nsut(sK4, rK4, 102)
 
-# A range label declines (`nnkRange` is not in the expression fragment), so
-# it is not a site where the scrutinee could be compared twice.
+# Range labels decide (PRC-STDROWS, e4f988dc, walker 532): each range is a
+# bounds comparison, and the scrutinee call is bound once, not repeated per
+# label.
 proc rK5(v: int): int =
   var n = v
   let next = proc(): int =
@@ -694,6 +695,21 @@ proc rK5(v: int): int =
   else: result = 300
   result += n
 nsut(sK5, rK5, 202)
+
+# Two range arms where a second `next()` would change the arm: the first call
+# yields 2 (neither 5 .. 9 nor 3 .. 4 -> else, 302), while a re-evaluation per
+# arm would see 3 and land in the second arm (203).
+proc rK5b(v: int): int =
+  var n = v
+  let next = proc(): int =
+    inc n
+    n
+  case next()
+  of 5 .. 9: result = 100
+  of 3 .. 4: result = 200
+  else: result = 300
+  result += n
+nsut(sK5b, rK5b, 302)
 
 # A case EXPRESSION (`hoistCaseExpr`).
 proc rK6(v: int): int =
@@ -795,8 +811,10 @@ suite "R8-1: a closure-call `case` scrutinee is applied once":
     exitVerdict(sK3)
   frameTest "multi-label arm":
     exitVerdict(sK4)
-  frameTest "range labels decline, so no second comparison":
-    exhausted(sK5, {feUnsupportedExprKind})
+  frameTest "range labels decide, the scrutinee call is bound once":
+    exitVerdict(sK5)
+  frameTest "range labels: a second evaluation would change the arm":
+    exitVerdict(sK5b)
   frameTest "case expression":
     exitVerdict(sK6)
   frameTest "address-taken local":

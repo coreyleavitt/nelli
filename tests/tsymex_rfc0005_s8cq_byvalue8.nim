@@ -13,6 +13,12 @@
 ## A local's memory has no other name but a pointer to it, and S8bs keeps that cell
 ## and the formal one location, so a local actual stays decided; a formal whose
 ## address the callee takes, a routine actual, and a `var` of the same local decline.
+##
+## `bc` (a `{.bycopy.}` object, copied at the call) and `ptr2` (`wPtr2(p, s)`
+## with `p = addr s`, as `l09` of `tsymex_rfc0005_s8cq_byvalue12`) are exact
+## since RFC-0016 PRC-05e-c's integration run: measured on c and cpp, orc and
+## arc, default, `-d:release` and `-d:danger`, `bc` reads x and `ptr2` 50 on
+## every build.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex

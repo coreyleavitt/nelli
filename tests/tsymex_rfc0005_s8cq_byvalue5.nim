@@ -13,6 +13,11 @@
 ## A local's memory has no other name but a pointer to it, and S8bs keeps that cell
 ## and the formal one location, so a local actual stays decided; a formal whose
 ## address the callee takes, a routine actual, and a `var` of the same local decline.
+##
+## `ptrs` (`wPtrS(addr s, s)`) is exact since RFC-0016 PRC-05e: the formal is
+## read as the location the pointer writes (`ptrAliasBinds`). Measured on c and
+## cpp, orc and arc, default, `-d:release` and `-d:danger`, x over this file's
+## inputs: `ptrs_r50` on every input of every build, `ptrs_rx` never.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -271,8 +276,8 @@ for x in [-3, 0, 3, 5, 7, 49, 51]:
 
 suite "tsymex_rfc0005_s8cq_byvalue5":
   test "verdicts against Nim":
-    pin(p_ptrs, "ptrs_r50", true, sxUnknown)
-    pin(p_ptrs, "ptrs_rx", false, sxUnknown)
+    pin(p_ptrs, "ptrs_r50", true, sxSat)
+    pin(p_ptrs, "ptrs_rx", false, sxUnsat)
     pin(p_ptro4, "ptro4_r50", true, sxUnknown)
     pin(p_ptro4, "ptro4_rx", false, sxUnknown)
     pin(p_refs, "refs_r50", true, sxUnknown)

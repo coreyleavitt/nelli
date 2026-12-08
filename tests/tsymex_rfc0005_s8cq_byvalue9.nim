@@ -13,6 +13,12 @@
 ## A local's memory has no other name but a pointer to it, and S8bs keeps that cell
 ## and the formal one location, so a local actual stays decided; a formal whose
 ## address the callee takes, a routine actual, and a `var` of the same local decline.
+##
+## `keep` (`keepP(gO4)`, `unsafeAddr a.x` of a by-address object formal kept in
+## a global) is exact since RFC-0016 PRC-05e-c (`objectFormalIsActual`): the
+## pointer is the caller's live field. Measured on c and cpp, orc and arc,
+## default, `-d:release` and `-d:danger`, x over -3, 0, 3, 5, 7, 49, 51 (this
+## file's own 1, 2 on its build): `keep_w` on every input, `keep_n` never.
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -232,7 +238,7 @@ suite "tsymex_rfc0005_s8cq_byvalue9":
     pin(pReadG, "rdg_ne", false, sxRaised)
     pin(pPa, "pa_w", true, sxUnknown)
     pin(pPa, "pa_n", false, sxUnknown)
-    pin(pKeep, "keep_w", true, sxUnknown)
-    pin(pKeep, "keep_n", false, sxUnknown)
+    pin(pKeep, "keep_w", true, sxSat)
+    pin(pKeep, "keep_n", false, sxUnsat)
     pin(pVw, "vw_w", false, sxUnknown)
     pin(pVw, "vw_n", true, sxUnknown)

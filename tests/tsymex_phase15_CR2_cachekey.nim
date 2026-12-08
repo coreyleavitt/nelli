@@ -17,6 +17,7 @@ import std/[unittest, strutils, options]
 import nelli/smt/canonicalize
 import nelli/smt/types
 import nelli/smt/buildprofile
+
 from z3 import z3FullVersion
 
 suite "Phase 15 CR-2 — four missing settings now in cache key":
@@ -1936,8 +1937,12 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05i (744->745, renumbered from 776 at landing): a call receiving an `mpairs` view's Table while a pointer to the view is held keeps the pointer's cell and the slot equal in the callee (`viewPtrPrefix`); a key added there declines. Key bytes change only for a call so marked (`viewName`).
     check parseInt(symexWalkerVersion) >= 745
     ## RFC-0016 PRC-05h-b (745->746, renumbered from 772 at landing): `var` actuals that may be one location in more than one way in one call (`f(x, x, y, y)`, `g3(a, a, a)`, `f(s[i], s[j], s[k], s)`) call the callee's specialisation to each set partition of them the index constraints allow; a generic callee's pair too. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "746"
     check parseInt(symexWalkerVersion) >= 746
+    ## RFC-0016 PRC-05e-b (746->747, renumbered from 775 at landing): a callee calling a user routine whose writes are bounded away from the location, handing the pointer or ref on to an element write, or writing a non-local the location provably is not, is specialised as PRC-05e's (`ptrAliasBinds`). Verdicts change; no key bytes change.
+    check parseInt(symexWalkerVersion) >= 747
+    ## RFC-0016 PRC-05e-c (747->748, renumbered from 778 at landing): a by-value formal bound to the caller's cell where it is passed by address, a by-value seq read through a proc formal bound to a known closure literal (a local `let` holding one lambda that captures the seq and writes only its elements), and one seq passed to a `var` and a by-value formal are decided; a call through a proc value the scan cannot resolve declines. Verdicts change.
+    check symexWalkerVersion == "748"
+    check parseInt(symexWalkerVersion) >= 748
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

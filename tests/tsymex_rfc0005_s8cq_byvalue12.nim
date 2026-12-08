@@ -13,6 +13,43 @@
 ## A local's memory has no other name but a pointer to it, and S8bs keeps that cell
 ## and the formal one location, so a local actual stays decided; a formal whose
 ## address the callee takes, a routine actual, and a `var` of the same local decline.
+##
+## `l08` and `l09` (`wp(addr s, s)`, the pointer written as a seq element) are
+## exact since RFC-0016 PRC-05e (walker 742): native reads 50 through the formal
+## on c and cpp, orc and arc, default, `-d:release` and `-d:danger`. The four
+## that still decline are deterministic natively on all twelve builds (each hits
+## its first label), so each is a designable gap, not a hazard: `l01`/`l02` the
+## address of a by-address formal (the caller's live local, not freed memory),
+## `l06` a proc value bound to a known closure literal, `l07` the `var` and the
+## by-value formal of one seq (the payload is shared; the write precedes the read).
+##
+## `l07` is exact since RFC-0016 PRC-05e-c (this row): `wv(s, s)` passes the
+## `var` formal by address, so the by-value formal is read through it
+## (`ptrAliasBinds`); `l10` reads before and after the write (x, then 50).
+## `l11` (a whole assignment through the `var` formal) frees the payload the
+## by-value formal names and stays declined; it is not run natively (a read
+## of freed memory).
+##
+## `l01` and `l02` are exact since this row too: `O4` is over three words, so
+## Nim passes the formal by address (`cgPassedByAddress`) and `unsafeAddr
+## a.x` is the caller's `o.x`, live with the caller's frame (measured on the
+## twelve builds: each hits its first label). The walk passes such a formal
+## as the actual's location (`addrTakenArrayFormal`, S8ch's). `l12`/`l13` are
+## the same shapes over `O1`, which Nim copies at the call: the address is
+## the callee's copy, dead after the return, and stays declined; not run
+## natively (a read or write of a returned frame).
+##
+## `l06` is exact since this row too: `c` can only hold one lambda, which
+## captures `s` (`closureLetLambda`), so the callee is specialised with the
+## lambda's body where it calls `cb` (`procActualBinds`) and its by-value
+## formal spelled as `s` (`ptrAliasBinds`): Nim passes the seq by address and
+## the lambda writes one of its elements. `l14` reads before and after the
+## call (x, then 50). `l15` (the lambda assigns `s` whole) frees the payload
+## the formal names and stays declined; it is not run natively.
+## `l16` hands the by-address `O4` formal on to `keepP` (`midP(a) =
+## keepP(a)`): natively the caller's field, hit on the twelve builds, but
+## declined (a gap of this row: only the callee that takes the address passes
+## its formal as the actual's location).
 import std/[unittest, strutils, sets]
 import nelli
 import nelli/symex
@@ -51,6 +88,8 @@ template pinFree(fn: typed; lbl: static string; want: SymexStatusKind) =
 type
   O4 = object
     x, b, c, d: int
+  O1 = object
+    x: int
 var gs: seq[int]
 var gO4: O4
 var gPi: ptr int
@@ -58,11 +97,23 @@ var gPs: ptr seq[int]
 var gR: ref seq[int]
 proc pa(a: O4): ptr int = unsafeAddr a.x
 proc keepP(a: O4) = gPi = unsafeAddr a.x
+proc pa1(a: O1): ptr int = unsafeAddr a.x
+proc keepP1(a: O1) = gPi = unsafeAddr a.x
+proc midP(a: O4) = keepP(a)
 proc wg(a: seq[int]): int = (gs[0] = 50; a[0])
 proc wvia(a: seq[int]): int = (gPs[][0] = 50; a[0])
 proc wcell(a: seq[int]): int = (gPi[] = 50; a[0])
 proc wcb(cb: proc (); a: seq[int]): int = (cb(); a[0])
+proc wcbr(cb: proc (); a: seq[int]): int =
+  let r = a[0]
+  cb()
+  r + a[0]
 proc wv(v: var seq[int]; a: seq[int]): int = (v[0] = 50; a[0])
+proc wvr(v: var seq[int]; a: seq[int]): int =
+  let r = a[0]
+  v[0] = 50
+  r + a[0]
+proc wvw(v: var seq[int]; a: seq[int]): int = (v = @[50]; a[0])
 proc wp(p: ptr seq[int]; a: seq[int]): int = (p[][0] = 50; a[0])
 proc inner(a: seq[int]): int = (gPi[] = 50; a[0])
 proc mid(a: seq[int]): int = inner(a)
@@ -127,6 +178,52 @@ proc l09(x: int) =
   let r = wp(p, s)
   if r == 50: symexTarget("l09_50")
   else: symexTarget("l09_n")
+proc l10(x: int) =
+  if x == 50 or x > 1000 or x < -1000: return
+  var s = @[x]
+  let r = wvr(s, s)
+  if r == x + 50: symexTarget("l10_x50")
+  else: symexTarget("l10_n")
+proc l11(x: int) =
+  if x == 50: return
+  var s = @[x]
+  let r = wvw(s, s)
+  if r == 50: symexTarget("l11_50")
+  else: symexTarget("l11_n")
+proc l12(x: int) =
+  if x == 50: return
+  var o = O1(x: x)
+  pa1(o)[] = 50
+  if o.x == 50: symexTarget("l12_w")
+  else: symexTarget("l12_n")
+proc l13(x: int) =
+  if x == 50: return
+  var o = O1(x: x)
+  keepP1(o)
+  o.x = 50
+  if gPi[] == 50: symexTarget("l13_w")
+  else: symexTarget("l13_n")
+proc l14(x: int) =
+  if x == 50 or x > 1000 or x < -1000: return
+  var s = @[x]
+  let c = proc () = s[0] = 50
+  let r = wcbr(c, s)
+  if r == x + 50: symexTarget("l14_x50")
+  else: symexTarget("l14_n")
+proc l15(x: int) =
+  if x == 50: return
+  var s = @[x]
+  let c = proc () = s = @[50]
+  let r = wcb(c, s)
+  if r == 50: symexTarget("l15_50")
+  else: symexTarget("l15_n")
+proc l16(x: int) =
+  if x == 50: return
+  var o = O4(x: x)
+  midP(o)
+  o.x = 50
+  if gPi[] == 50: symexTarget("l16_w")
+  else: symexTarget("l16_n")
 var gPR: ptr ref int
 proc wPR(a: ref int): int =
   new gPR[]
@@ -143,24 +240,41 @@ for x in [1, 2]:
   nat(l07(x))
   nat(l08(x))
   nat(l09(x))
+  nat(l10(x))
+  nat(l14(x))
+  nat(l16(x))
 
 suite "tsymex_rfc0005_s8cq_byvalue12":
   test "verdicts against Nim":
-    pin(l01, "l01_w", true, sxUnknown)
-    pin(l01, "l01_n", false, sxUnknown)
-    pin(l02, "l02_w", true, sxUnknown)
-    pin(l02, "l02_n", false, sxUnknown)
+    pin(l01, "l01_w", true, sxSat)
+    pin(l01, "l01_n", false, sxUnsat)
+    pin(l02, "l02_w", true, sxSat)
+    pin(l02, "l02_n", false, sxUnsat)
     pin(l03, "l03_x", true, sxSat)
     pin(l03, "l03_n", false, sxUnsat)
     pin(l04, "l04_50", true, sxSat)
     pin(l04, "l04_n", false, sxUnsat)
     pin(l05, "l05_50", true, sxSat)
     pin(l05, "l05_n", false, sxUnsat)
-    pin(l06, "l06_50", true, sxUnknown)
-    pin(l06, "l06_n", false, sxUnknown)
-    pin(l07, "l07_50", true, sxUnknown)
-    pin(l07, "l07_n", false, sxUnknown)
-    pin(l08, "l08_50", true, sxUnknown)
-    pin(l08, "l08_n", false, sxUnknown)
-    pin(l09, "l09_50", true, sxUnknown)
-    pin(l09, "l09_n", false, sxUnknown)
+    pin(l06, "l06_50", true, sxSat)
+    pin(l06, "l06_n", false, sxUnsat)
+    pin(l14, "l14_x50", true, sxSat)
+    pin(l14, "l14_n", false, sxUnsat)
+    pinFree(l15, "l15_50", sxUnknown)
+    pinFree(l15, "l15_n", sxUnknown)
+    pin(l16, "l16_w", true, sxUnknown)
+    pin(l16, "l16_n", false, sxUnknown)
+    pin(l07, "l07_50", true, sxSat)
+    pin(l07, "l07_n", false, sxUnsat)
+    pin(l08, "l08_50", true, sxSat)
+    pin(l08, "l08_n", false, sxUnsat)
+    pin(l09, "l09_50", true, sxSat)
+    pin(l09, "l09_n", false, sxUnsat)
+    pin(l10, "l10_x50", true, sxSat)
+    pin(l10, "l10_n", false, sxUnsat)
+    pinFree(l11, "l11_50", sxUnknown)
+    pinFree(l11, "l11_n", sxUnknown)
+    pinFree(l12, "l12_w", sxUnknown)
+    pinFree(l12, "l12_n", sxUnknown)
+    pinFree(l13, "l13_w", sxUnknown)
+    pinFree(l13, "l13_n", sxUnknown)

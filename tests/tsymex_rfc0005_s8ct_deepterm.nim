@@ -4,9 +4,10 @@
 ## query, and S8by's `mergeMemberships` recursed a level at a time down it: the
 ## analysis ended the process at Nim's call depth limit, or by a real stack
 ## overflow in a build with no stack traces. This is the failure the sort recorded
-## as replay's (row B19). Such an array access now declines before it builds the
-## chain (`arrayAccessTooWide`, pinned below), so the terms here come from a string
-## concatenated 300 times.
+## as replay's (row B19). Such an array access no longer builds the chain
+## (`arrayAccessTooWide`): RFC-0016 INT-06b reads it as one flat definition and
+## writes it as the per-position ite (pinned below), so the deep terms here come
+## from a string concatenated 300 times.
 ##
 ## A conjunct past `termWalkMaxDepth` is left as it is. The rewrite keeps every
 ## model, so skipping it costs at most the merge: the pins below hold a term
@@ -35,17 +36,31 @@ const sk = cellKey(faGeneric, "s8ct_deepterm")
 
 proc wideRead(k: int) =
   ## `pad[k]` may name any of 4096 positions; nothing but the bounds confines
-  ## it (INT-06: `pad[k and 7]` is confined, and exact, in
-  ## `tsymex_0016_int06_confined`).
+  ## it. RFC-0016 INT-06b: a flat definition, `k == i -> r == pad[i]` for
+  ## each `i`, not a 4096-deep chain (`flatArraySelect`).
   var pad: array[4096, int]
-  if k >= 0 and k < 4096 and pad[k] == 0:
+  pad[4000] = 7
+  if k >= 0 and k < 4096 and pad[k] == 7:
+    symexTarget("t")
+
+proc wideReadNo(k: int) =
+  var pad: array[4096, int]
+  pad[4000] = 7
+  if k >= 0 and k < 4096 and pad[k] == 8:
     symexTarget("t")
 
 proc wideWrite(k: int) =
   var pad: array[4096, int]
   if k >= 0 and k < 4096:
     pad[k] = 1
-  if k == 3:
+  if pad[3] == 1 and k == 3:
+    symexTarget("t")
+
+proc wideWriteNo(k: int) =
+  var pad: array[4096, int]
+  if k >= 0 and k < 4096:
+    pad[k] = 1
+  if pad[3] == 1 and k != 3:
     symexTarget("t")
 
 proc narrowRead(k: int) =
@@ -150,26 +165,27 @@ suite "S8ct: S8bl's alias step":
       pinDecline(sutLock, sk, feCheckOption, target = tLabel("t"),
                  needle = "follows")
 
-suite "S8ct: an array access wider than a term walk declines":
-  test "a read past the limit is a fresh value, named":
+suite "S8ct: an array access wider than a term walk":
+  # RFC-0016 INT-06b: exact now, with no term as deep as the array.
+  test "a read past the limit is a flat definition, exact":
     let r = symexFind(wideRead, tLabel("t"))
-    var named = false
-    for e in r.errors:
-      if e.kind == feUnsupportedOpHavoc and "termWalkMaxDepth" in e.msg:
-        named = true
-    check named
-    # The fresh value makes the hit a candidate, which replay confirms.
+    for e in r.errors: check "termWalkMaxDepth" notin e.msg
     check r.status == sxSat
-    check r.soundness.replay == rsConfirmed
+    if r.status == sxSat:
+      check reproduces(wideRead(r.witness[0]), "t")
+    let no = symexFind(wideReadNo, tLabel("t"))
+    for e in no.errors: check "termWalkMaxDepth" notin e.msg
+    check no.status == sxUnsat
 
-  test "a write past the limit is dropped, named, and never unsat":
+  test "a write past the limit is the per-position ite, exact":
     let r = symexFind(wideWrite, tLabel("t"))
-    var named = false
-    for e in r.errors:
-      if e.kind == feUnsupportedStmtKind and "termWalkMaxDepth" in e.msg:
-        named = true
-    check named
-    check r.status != sxUnsat
+    for e in r.errors: check "termWalkMaxDepth" notin e.msg
+    check r.status == sxSat
+    if r.status == sxSat:
+      check reproduces(wideWrite(r.witness[0]), "t")
+    let no = symexFind(wideWriteNo, tLabel("t"))
+    for e in no.errors: check "termWalkMaxDepth" notin e.msg
+    check no.status == sxUnsat
 
   test "an array at the limit is still modelled":
     let r = symexFind(narrowRead, tLabel("t"))

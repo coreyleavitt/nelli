@@ -1952,6 +1952,7 @@ task test, "Run the test suite":
             "tsymex_0016_w40i_iterval",   # RFC-0016 W-40i: an iterator held by an object passed to a var formal; a yield under a for over a seq, a string or an array. Walker 735
             "tsymex_0016_int05_alias",   # RFC-0016 INT-05: an alias (chain) of an object is the object. Walker 650
             "tsymex_0016_int06_confined",   # RFC-0016 INT-06: a confined index is exact; INT-06b stays declined
+            "tsymex_0016_int06c_wide_kinds",   # RFC-0016 INT-06c: a wide access of string, seq and ref elements is exact
             # RFC-0016 AUD-05: step 1c's equality classes close under word
             # cancellation (`y ++ "x" = z ++ "x"` implies `y = z`). Walker 647.
             "tsymex_0016_aud05_eqclass",

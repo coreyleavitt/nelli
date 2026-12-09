@@ -6148,3 +6148,7 @@ Merged `wip/w5-p05gb` as walker 753 (renumbered from the 800 placeholder): PRC-0
 ## 2026-12-09 PRC-05l and PRC-05m landed (walkers 754, 755)
 
 Merged `wip/w5-p05m` onto integration: PRC-05l as walker 754 (renumbered from the 805 placeholder; a by-value actual that is a slot of a Table the same call is handed by `var` is tracked across the callee's moves) and PRC-05m as walker 755 (renumbered from 810; a parameter Table's slot count is a symbolic term held to Nim's invariants, so a held view after a resize is decided where natively decided, and reads of freed memory decline). Gate on eos, c and cpp (87 suites each): all green.
+
+## 2026-12-09 INT-97: the N27 inventory pin (no walker bump)
+
+`tsymex_r6_n27_placeholder_read_audit` had been red on integration, on c and cpp, since INT-06c landed (b6364b63). That slice marked three `walk_solve.nim` reads `# [placeholder-audited]` and left the pin at 24 (total 178). No landing gate listed the test, and the s9c52 sweep that would have flagged it ran out of disk on eos, so its results are invalid. The three reads were reviewed and are correct. The first is `flatShapeWhy`'s own gate. The other two read `seqLen` only on elements that gate accepted. The pin moves to 27 (total 181), with the reason beside it. This is the second stale pin to reach integration outside every gate list (the W3-z iterrows pin was the first). From here, every landing gate also runs the audit and census tests (`*_audit`, `*_census`).

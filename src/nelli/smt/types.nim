@@ -1855,6 +1855,17 @@ type
                          ## and the Table's entry count when the loop began
                          ## (a one-entry Table's emptied slot is its key's
                          ## home). "" for a seq view.
+      cFormalPass*: seq[tuple[arg: int; byAddr: bool]]
+                         ## RFC-0016 PRC-05l-b. For a by-value formal of an
+                         ## object, tuple or array type whose actual is the
+                         ## caller's own formal or a `for` variable (a view
+                         ## its frame or loop may hold of a Table's slot,
+                         ## `bindViewAliases`, `markViewAliases`), in a call
+                         ## also handing an actual to a `var` formal: whether
+                         ## Nim passes it by address (`byAddr`: not on the
+                         ## copied allowlist, `typeCopiedByValue`), when it
+                         ## is the same location, or copies it at the call.
+                         ## Empty for every other call.
       cViewTraces*: seq[ViewTraceIR]
                          ## RFC-0016 PRC-05n step 4d. For a `cViewAliases`
                          ## entry (`alias`, its index) of an `mpairs` loop
@@ -5210,13 +5221,14 @@ proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
                                    byAddr: bool; goneName, lenName: string]] =
               @[];
-            viewTraces: seq[ViewTraceIR] = @[]): IRStmt =
+            viewTraces: seq[ViewTraceIR] = @[];
+            formalPass: seq[tuple[arg: int; byAddr: bool]] = @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,
          retIntOffsetPositions: retIntOffsetPositions,
          cGuardRoots: guardRoots, cVarLocs: varLocs,
          cVarPtrSafe: varPtrSafe, cViewAliases: viewAliases,
-         cViewTraces: viewTraces)
+         cViewTraces: viewTraces, cFormalPass: formalPass)
 
 proc mkOpaqueCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
                    scan: OpaqueScan,

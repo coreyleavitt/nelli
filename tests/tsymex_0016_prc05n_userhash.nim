@@ -57,8 +57,8 @@ proc intFirst(n: int) =
 
 proc strFirst(n: int) =
   var t = initTable[string, int]()
-  t["b"] = n
   t["a"] = n
+  t["b"] = n
   for k, v in t:
     if k == "b": symexTarget("bFirst")
     if k == "a": symexTarget("aFirst")
@@ -90,13 +90,17 @@ suite "tsymex_0016_prc05n_userhash":
     check pinFind(charFirst, tLabel("sevenFirst")).status == sxSat
     pinDecline(charFirst, declKey, feTableIterOrder, tLabel("fourFirst"))
 
-  test "an int key with a module-local hash":
-    check pinFind(intFirst, tLabel("sevenFirst")).status == sxSat
-    pinDecline(intFirst, declKey, feTableIterOrder, tLabel("fourFirst"))
+  test "an int key with a module-local hash the instance does not reach":
+    # Nim instantiates `Table[int, int]`'s routines once, where they are
+    # first needed (the generic instance cache), and this module's `hash`
+    # is not visible there: the instance calls `hashes.nim`'s, natively
+    # too, and the walk stays exact.
+    check pinFind(intFirst, tLabel("fourFirst")).status == sxSat
+    check pinFind(intFirst, tLabel("sevenFirst")).status == sxUnsat
 
   test "a string key with a module-local hash":
-    check pinFind(strFirst, tLabel("bFirst")).status == sxSat
-    pinDecline(strFirst, declKey, feTableIterOrder, tLabel("aFirst"))
+    check pinFind(strFirst, tLabel("aFirst")).status == sxSat
+    pinDecline(strFirst, declKey, feTableIterOrder, tLabel("bFirst"))
 
   test "an mpairs view over an enum key with its own hash":
     check pinFind(enumView, tLabel("moved")).status == sxSat

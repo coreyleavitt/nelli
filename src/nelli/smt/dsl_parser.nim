@@ -34980,6 +34980,47 @@ proc simCond(n, tab, keySym: NimNode): SimCond =
     SimCond(kind: sckLenCmp, cmp: cmp, lit: (if l.isLit: l.lit else: r.lit),
             litLeft: l.isLit)
 
+proc simStdKeyRoutines(n: NimNode; depth: int; seen: var seq[NimNode];
+                        found: var bool): bool =
+  ## RFC-0016 PRC-05n step 4b. `n` (an instantiated stdlib Table routine's
+  ## body) reaches only the standard library's `hash` and `==`, through
+  ## the stdlib routines it calls; `found` once it reaches a `hash`. The
+  ## routines of a Table instance are the ones the compiled program runs:
+  ## a `hash` (or `==`) the program declares for the key type, which Nim's
+  ## open `hash` in `genHashImpl` resolves to where the instance was made,
+  ## shows here as a symbol outside the library, and one the instance does
+  ## not reach (Nim instantiates once and caches) does not.
+  if n.kind == nnkSym:
+    if n.symKind notin {nskProc, nskFunc, nskTemplate, nskMethod,
+                        nskIterator, nskConverter}:
+      return true
+    let name = n.strVal
+    if name in ["hash", "=="]:
+      if name == "hash": found = true
+      return isStdlibDecl(n)
+    if depth >= 6 or n in seen or not isStdlibDecl(n): return true
+    seen.add n
+    let impl = n.getImpl
+    if impl.kind in RoutineNodes and impl.len > 6:
+      return simStdKeyRoutines(impl[6], depth + 1, seen, found)
+    return true
+  for c in n:
+    if not simStdKeyRoutines(c, depth, seen, found): return false
+  true
+
+proc simStdHash(op: NimNode): bool =
+  ## RFC-0016 PRC-05n step 4b. The Table routine `op` (a `[]=`, `del`,
+  ## `pop` or `take` instance) hashes the key with `hashes.nim`'s `hash` and
+  ## compares it with the library's `==`: the layout `tabslots` simulates.
+  ## A routine reaching a `hash` the program declares, or none at all, is
+  ## not simulated.
+  var seen: seq[NimNode]
+  var found = false
+  let impl = op.getImpl
+  if impl.kind notin RoutineNodes or impl.len <= 6: return false
+  seen.add op
+  simStdKeyRoutines(impl[6], 0, seen, found) and found
+
 proc simTabOp(n0, tab, keySym: NimNode): SimStmt =
   ## RFC-0016 W-19i. `tab[key] = v` or `tab.del(key)`, the key a literal or
   ## the loop key, `v` reading `tab` at most. nil for any other statement.
@@ -34996,6 +35037,8 @@ proc simTabOp(n0, tab, keySym: NimNode): SimStmt =
   if not (name == "[]=" and n.len == 4 and n0 == n or
           name == "del" and n.len == 3 and n0 == n or popped):
     return nil
+  # RFC-0016 PRC-05n step 4b: the layout is the standard hashes' only.
+  if not simStdHash(n[0]): return nil
   if name == "[]=" and not simTabReadOnly(n[3], tab): return nil
   if popped:
     let val = varSymOperand(n[3])

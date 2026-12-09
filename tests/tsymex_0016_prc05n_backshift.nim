@@ -23,8 +23,6 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
-let declKey = cellKey(faGeneric, "prc05n_backshift")
-
 # 5 and 7 share home slot 6: the view is on 5 (slot 6) and `del(5)` moves 7
 # into it.
 proc colDel(n: int) =
@@ -48,6 +46,7 @@ proc nonColDel(n: int) =
   for k, v in t.mpairs:
     t.del(k)
     if v == 0: symexTarget("emptied")
+    if v == n: symexTarget("moved")
     if v != 0 and v != 1 and v != n: symexTarget("other")
     break
 
@@ -74,6 +73,73 @@ proc colBefore(n: int) =
       t.del(5)
       if v == 0: symexTarget("emptied")
       break
+
+# PRC-05n step 2: where the layout is known at parse time the slot is exact.
+# 4 and 9 share home slot 3: the view is on 4 and `del(4)` moves 9 into it.
+proc col49(n: int) =
+  if n == 0: return
+  var t = initTable[int, int]()
+  t[4] = 1
+  t[9] = n
+  for k, v in t.mpairs:
+    t.del(k)
+    if v == n: symexTarget("moved")
+    if v == 0: symexTarget("emptied")
+    break
+
+# The deleted entry is after the view's slot: the view is on 5 (slot 6),
+# `del(7)` empties slot 7 and leaves slot 6 alone.
+proc colAfter(n: int) =
+  if n == 0: return
+  var t = initTable[int, int]()
+  t[5] = n
+  t[7] = 1
+  for k, v in t.mpairs:
+    t.del(7)
+    if v == n: symexTarget("kept")
+    if v == 0: symexTarget("emptied")
+    break
+
+# String keys: "a" homes at slot 35, "b" at 22. The view is on "b" (slot 22)
+# and its slot is emptied.
+proc strDel(n: int) =
+  if n == 0: return
+  var t = initTable[string, int]()
+  t["a"] = n
+  t["b"] = 1
+  for k, v in t.mpairs:
+    t.del(k)
+    if v == 0: symexTarget("emptied")
+    if v == n: symexTarget("moved")
+    break
+
+# A probe chain wrapping at slot 63: 60 and 79 both home at slot 63, so 79
+# sits at slot 0 and the walk yields it first. `del(60)` moves 79 back to
+# slot 63 and empties slot 0, the view's.
+proc wrapDel(n: int) =
+  if n == 0: return
+  var t = initTable[int, int]()
+  t[60] = 1
+  t[79] = n
+  for k, v in t.mpairs:
+    t.del(60)
+    if v == 0: symexTarget("emptied")
+    if v == n: symexTarget("kept")
+    break
+
+# A second table write after the removal: the slot holds 7, moved in, and the
+# write to 7 is a write to the view's slot.
+proc twoWrites(n: int) =
+  if n == 0 or n == 2: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    t.del(k)
+    t[7] = n
+    if v == n: symexTarget("same")
+    if v != n: symexTarget("differ")
+    break
 
 # Every key deleted: no slot is filled, the view reads zero (exact).
 proc delBoth(n: int) =
@@ -103,10 +169,23 @@ suite "tsymex_0016_prc05n_backshift":
     check pinFind(colDel, tLabel("other")).status == sxUnsat
     check pinFind(nonColDel, tLabel("other")).status == sxUnsat
 
-  test "a candidate Nim's layout does not reach: replayed and declined":
+  test "a layout known at parse time: the slot is exact":
     # PRC-05n step 2: exact via tabslots
-    pinDecline(colDel, declKey, feTableIterOrder, tLabel("emptied"),
-               needle = "backshift")
+    check pinFind(colDel, tLabel("emptied")).status == sxUnsat
+    check pinFind(nonColDel, tLabel("moved")).status == sxUnsat
+    check pinFind(col49, tLabel("moved")).status == sxSat
+    check pinFind(col49, tLabel("emptied")).status == sxUnsat
+    check pinFind(colAfter, tLabel("kept")).status == sxSat
+    check pinFind(colAfter, tLabel("emptied")).status == sxUnsat
+    check pinFind(colBefore, tLabel("emptied")).status == sxSat
+    check pinFind(wrapDel, tLabel("emptied")).status == sxSat
+    check pinFind(wrapDel, tLabel("kept")).status == sxUnsat
+    check pinFind(twoWrites, tLabel("same")).status == sxSat
+    check pinFind(twoWrites, tLabel("differ")).status == sxUnsat
+
+  test "string keys: the slot is exact":
+    check pinFind(strDel, tLabel("emptied")).status == sxSat
+    check pinFind(strDel, tLabel("moved")).status == sxUnsat
 
   test "a table emptied: exact":
     check pinFind(delBoth, tLabel("zero")).status == sxSat

@@ -5815,3 +5815,27 @@ source = "found by the PRC-05n part 4f gate at 46527306"
 evidence = "eos at c2c13cce: `i96-final-c` and `i96-final-cpp` 29/30 each, the one red being the N27 pin fixed separately (INT-97); base at 70a88e2b 28/29 each with the same red. Timing over the 29 tests: c 3998 s base against 4184 s, cpp 4598 s against 4325 s, within host noise; `hrv09d_hof` the most sensitive (c 159 s base against 177 s)."
 cells = []
 pins = ["tsymex_rfc0005_s8bi_remainder_c"]
+
+[[row]]
+id = "INT-98"
+table = "5.8c"
+title = "Three census and universe reds on integration that no slice's gate named (K9c libm, K9d `s8cn_lent_e`, the PRC-05n suites and INT-97 in the universe join)"
+class = "stale pin; no verdict changed"
+state = "closed"
+note = "closed on integration at walker 757. K9c: `tsymex_0016_prc41_libm` and `_libm_exp` (PRC-41b) asserted the `libmUnconfirmed` decline without naming its kind; both now check `beSolverUndef`, the kind a solver `zsUnknown` carries. K9d: PRC-05b's `verdict` template in `tsymex_rfc0005_s8cn_lent_e` dropped the file's only native idiom (`pinDecline`), leaving sixteen verdicts nothing ran natively; it now goes through `pinFind`. Universe: PRC-05n's six later suites were never registered in `nelli.nimble`, and INT-97 (an inventory pin, no engine behaviour) is listed in `closed-legacy.txt`. Every landing gate now runs the audit, census, ratchet and inventory tests."
+source = "the walker-756 and walker-757 landing gates (int756, int757)"
+evidence = "int757 on eos: `k9c_census` 2 unkinded, `k9d_census` 1 unpinned, `universe` 8 join failures, c and cpp; the fix run below"
+cells = []
+pins = ["tsymex_0016_k9c_census", "tsymex_0016_k9d_census", "tsymex_0016_universe"]
+
+[[row]]
+id = "INT-99"
+table = "5.8c"
+title = "Three structural audits red on integration since the PRC-05n merge (S8ab let/param aliasing, A2a atomic-IR peeks, N2 routine-kind gates); PRC-05n's branch gate named none of them"
+class = "stale pin; no verdict changed"
+state = "closed"
+note = "closed on integration at walker 757 (no version change, no key bytes). S8ab: `parseTableForLoop`'s `let outerMark` tuple is a `var` copy; `mutViewWriteBack`'s `name` param is allowlisted in `vm_alias_guard.nim` with its proof (the position track writes only `site`, `cur`, `tails`, `tailPos`); the macro-name inventory counts `symexTabEqProbe` (29 -> 30). A2a: `runtime.nim`'s `assignsChar` / `clears` peeks classify an assignment's own value kind, which the parser emits directly, and are exempted with that rationale (`isAtomicIR` not widened). N2: `simCall` resolves its callee through `resolveRoutineImpl` (proc and func, as before); `simStdKeyRoutines` and `tabEqReachesStd` read the six routine kinds they follow from `stdWalkRoutineSymKinds` (`dsl_typebridge.nim`), the set unchanged."
+source = "the walker-757 landing gate (int757)"
+evidence = "int757 on eos (c, cpp): `s8ab_letaudit`, `A2a_atomicir_audit`, `N2_kindgate_audit` rc=1, green at int756; branch gate at 576cecf7: 13 suites on c and 9 on cpp rc=0"
+cells = []
+pins = ["tsymex_rfc0005_s8ab_letaudit", "tsymex_phase15_A2a_atomicir_audit", "tsymex_phase15_N2_kindgate_audit"]

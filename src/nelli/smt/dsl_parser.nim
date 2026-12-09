@@ -35004,8 +35004,9 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
   ## to a handler or a `finally`). Step 4h: `pos`, the position each reload
   ## is at (`ViewPosTrack.site`).
   if s == nil: return nil
+  var viewName = name   # a copy: `pos` is mutated below, so never a VM alias (S8ab)
   proc recur(c: IRStmt): IRStmt =
-    mutViewWriteBack(c, name, tabRoot, viewAddr, writeBack, reload, pos)
+    mutViewWriteBack(c, viewName, tabRoot, viewAddr, writeBack, reload, pos)
   proc onEntry(c: IRStmt): IRStmt =
     if c == nil: return nil
     if pos != nil: pos.site = -2
@@ -35046,7 +35047,7 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
       result.tryHandlers[i].body = onEntry(result.tryHandlers[i].body)
     result.tryFinally = onEntry(s.tryFinally)
   else:
-    let byName = writesName(s, name)
+    let byName = writesName(s, viewName)
     # RFC-0005 S8cn: a call's write to the view reaches the Table when the call
     # raises too (Nim wrote the slot), and only the view's formal carries it
     # when the Table went by value.
@@ -35421,8 +35422,7 @@ proc simStdKeyRoutines(n: NimNode; depth: int; seen: var seq[NimNode];
   ## shows here as a symbol outside the library, and one the instance does
   ## not reach (Nim instantiates once and caches) does not.
   if n.kind == nnkSym:
-    if n.symKind notin {nskProc, nskFunc, nskTemplate, nskMethod,
-                        nskIterator, nskConverter}:
+    if n.symKind notin stdWalkRoutineSymKinds:
       return true
     let name = n.strVal
     if name in ["hash", "=="]:
@@ -35551,8 +35551,7 @@ proc simCall(s, tab, keySym, lentSym: NimNode;
   else: discard
   call = simPeel(call)
   if call.kind notin {nnkCall, nnkCommand} or call[0].kind != nnkSym or
-     call[0].symKind notin {nskProc, nskFunc} or isStdlibDecl(call[0]) or
-     not isUserCallee(call[0]):
+     isStdlibDecl(call[0]) or not isUserCallee(call[0]):
     refuse()
   let callee = call[0]
   let home = simModuleOf(tab)
@@ -35563,8 +35562,8 @@ proc simCall(s, tab, keySym, lentSym: NimNode;
   for c in simCallStack:
     if containsSym(@[c], callee): refuse()
   if simCallStack.len >= 4: refuse()
-  let impl = callee.getImpl
-  if impl.kind notin {nnkProcDef, nnkFuncDef} or impl.len < 7 or
+  let impl = resolveRoutineImpl(callee)   # nil unless a `proc` / `func`
+  if impl == nil or impl.len < 7 or
      impl[2].kind != nnkEmpty or impl[6].kind == nnkEmpty:
     refuse()
   let body = impl[6]
@@ -35992,7 +35991,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                   freshSynth(ctx, "tkp")
                 else: ""
   let bodyIsList = n[^1].kind in {nnkStmtList, nnkStmtListExpr}
-  let outerMark = simPosMark
+  var outerMark = simPosMark   # a copy: restored below, so never a VM alias (S8ab)
   if posName.len > 0:
     simPosMark = (body: n[^1], name: posName, hit: false, broken: false)
   # RFC-0016 PRC-05n-b: the path code through the `if`s the trace splits at.

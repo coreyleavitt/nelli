@@ -17,7 +17,7 @@
 ## `tsymex_rfc0005_s8cn_lent_d`, `tsymex_rfc0005_s8cn_lent_f`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -37,7 +37,9 @@ template declined(fn: typed; lbl: static string, kinds: set[SymexErrorKind]) =
 
 template verdict(fn: typed; lbl: static string; st: SymexStatusKind) =
   block:
-    let r = symexFind(fn, tLabel(lbl))
+    # `pinFind` reproduces a definite verdict natively and writes its K9
+    # record (K9d: a verdict nothing runs natively is a claim nothing checks)
+    let r = pinFind(fn, tLabel(lbl))
     checkpoint lbl & " " & $r.status & "\n" & show(r.errors)
     check r.status == st
 

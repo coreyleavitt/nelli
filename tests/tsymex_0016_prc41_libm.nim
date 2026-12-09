@@ -254,6 +254,8 @@ suite "PRC-41b: the transcendentals, unconfirmed shapes":
     for e in r.errors:
       if "libmUnconfirmed" in e.msg: named = true
     check named
+    # the unconfirmed SAT is a solver `zsUnknown`: `beSolverUndef` (K9c)
+    check r.errors.named(beSolverUndef)
   test "exp (a sign shape: unconfirmed)": unconfirmed(tExp)
   test "ln (a monotone shape: unconfirmed)": unconfirmed(tLn)
   # `sin` likewise since the one-operand slice: only a range lemma, which

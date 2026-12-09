@@ -33392,6 +33392,14 @@ var simPosMark {.compileTime.}: tuple[body: NimNode; name: string;
   ## expanded section, an address alias's rest), so the marks are not the
   ## simulation's and the loop does not read them.
 
+var simGuardMark {.compileTime.}: tuple[ifs: seq[NimNode]; name: string]
+  ## RFC-0016 PRC-05n-b. An `mpairs` loop whose simulated trace splits at
+  ## `if`s it does not decide (`TabSim.guards`): while its body is parsed,
+  ## each such `if` (found by line info and shape) records the outcome it
+  ## takes in the int variable `name`, `name * pathRadix + (arm + 1)` at the
+  ## start of each arm and of the fall-through, the path code its reloads
+  ## select the trace by (`ViewState.code`).
+
 proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
                     posName = ""): IRStmt =
   ## RFC-0005 S8l. Parse the statements `items[start ..^ 1]` of one statement
@@ -35271,6 +35279,13 @@ var simStrKeyed {.compileTime.}: bool
   ## `simStrKeys`, its hash `genHashStr` (FarmHash).
 var simStrKeys {.compileTime.}: seq[string]
 var simLoopVars {.compileTime.}: seq[NimNode]
+var simGuardView {.compileTime.}: NimNode
+  ## RFC-0016 PRC-05n-b. While `tableWalkSim` reads an `mpairs` loop over a
+  ## plain Table: its view variable; `simBody` then takes an `if` whose
+  ## condition it does not decide (`simGuardCond`), split per outcome
+  ## (`SimStmt.guarded`). nil: such an `if` is not simulated.
+var simGuardIfs {.compileTime.}: seq[NimNode]
+  ## The `if`s so split, which the parsed loop instruments (`simGuardMark`).
   ## RFC-0016 PRC-05n step 4a. The variables of the loop `tableWalkSim`
   ## reads: a `pop` / `take` writing one is not simulated.
 
@@ -35482,6 +35497,16 @@ proc simHasKind(n: NimNode; kinds: set[NimNodeKind]): bool =
 proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
              mutated: var bool; ok: var bool): seq[SimStmt]
 
+proc simGuardCond(c, tab: NimNode): bool =
+  ## RFC-0016 PRC-05n-b. An `if` condition the simulation may split on
+  ## rather than decide: it calls nothing (`pureIndexExpr`: no side effect,
+  ## so no change to the Table the trace would miss) and reads neither the
+  ## Table nor the view, whose values hang on the very layout simulated. Only
+  ## in the loop's own body (not a callee `simCall` reads: the parsed loop
+  ## records the outcome taken where it runs, `simGuardMark`).
+  simGuardView != nil and simCallStack.len == 0 and pureIndexExpr(c) and
+    not mentionsSym(c, tab) and not mentionsSym(c, simGuardView)
+
 proc simModuleOf(sym: NimNode): NimNode =
   ## RFC-0016 PRC-05n step 4c. The module `sym` is declared in, or nil.
   var o = sym
@@ -35627,21 +35652,34 @@ proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
       continue
     var arms: seq[SimArm]
     var anyMut = false
+    var guarded = false
     for br in s:
       var cond: SimCond = nil
+      var open = false
       if br.kind == nnkElifBranch:
         if lentSym != nil and mutated and mentionsSym(br[0], lentSym):
           ok = false
         cond = simCond(br[0], tab, keySym)
-        if cond == nil: ok = false
+        # RFC-0016 PRC-05n-b: a condition not decided here splits the trace.
+        if cond == nil:
+          if simGuardCond(br[0], tab): open = true
+          else: ok = false
       elif br.kind != nnkElse: ok = false
       if not ok: return
       var armMut = mutated
       let body = simBody(stmtListItems(br[^1]), tab, keySym, lentSym, armMut,
                          ok)
       anyMut = anyMut or armMut
-      arms.add SimArm(cond: cond, body: body)
-    result.add SimStmt(kind: sskIf, arms: arms)
+      guarded = guarded or open
+      arms.add SimArm(cond: cond, body: body, open: open)
+    if guarded:
+      # Each outcome a nonzero digit below `pathRadix` (the fall-through's
+      # `arms.len + 1`).
+      if arms.len + 1 >= int(pathRadix):
+        ok = false
+        return
+      simGuardIfs.add s
+    result.add SimStmt(kind: sskIf, arms: arms, guarded: guarded)
     mutated = anyMut
 
 proc simTableStart(def, tab: NimNode; ordered: bool;
@@ -35714,14 +35752,16 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
 
 type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
                     states, byPos: seq[ViewState]; clean: seq[bool];
-                    exact, exactAll: bool]
+                    exact, exactAll: bool; guards: seq[NimNode]]
   ## RFC-0016 W-19i / PRC-05n. `tableWalkSim`'s answer: the keys Nim yields
   ## (`strs`: a string-keyed Table's key ids' strings) and, under an
   ## `mpairs` view, what the view's slot holds at each point (`exactAll`:
   ## the points are told apart by the iteration and the keys present;
   ## step 4g, `exact`: by those and the top-level body statement,
   ## `ViewState.at`, among `byPos`, each statement's points; step 4h,
-  ## `clean`: by those at one position alone).
+  ## `clean`: by those at one position alone). PRC-05n-b: `guards`, the
+  ## `if`s split per outcome, whose path code (`ViewState.code`) the parsed
+  ## loop records.
 
 proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
                   vars: seq[NimNode]; tabTy: IRType; valCopied: bool;
@@ -35761,9 +35801,13 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   simStrKeyed = strKey
   simStrKeys = @[]
   simLoopVars = vars
+  simGuardView = nil
+  simGuardIfs = @[]
   defer:
     simStrKeyed = false
     simLoopVars = @[]
+    simGuardView = nil
+    simGuardIfs = @[]
   if not simHistory(ctx.tabSimSite.prefix, tab, flavor == tfOrdered, t):
     return
   var ok = true
@@ -35775,11 +35819,22 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   # parsed body (`parseDeferList`'s `posName`).
   var acts: seq[SimStmt]
   let items = stmtListItems(body)
+  # RFC-0016 PRC-05n-b: an undecided `if` of the body (not of the history
+  # above, which `run`s) splits the trace, only under an `mpairs` view of a
+  # plain Table (`viewTrace`'s paths).
+  if view and flavor == tfPlain: simGuardView = vars[^1]
   for i, item in items:
     for op in simBody(@[item], tab, keySym, lentSym, mutated, ok):
       op.at = i
       acts.add op
     if not ok: return
+  # RFC-0016 PRC-05n-b: the parsed loop finds each split `if` by its line
+  # info and shape; two alike (a template's expansions) are not told apart.
+  for i in 0 ..< simGuardIfs.len:
+    for j in i + 1 ..< simGuardIfs.len:
+      if simGuardIfs[i].lineInfo == simGuardIfs[j].lineInfo and
+         simGuardIfs[i] == simGuardIfs[j]:
+        return
   var w: SlotWalk
   if view:
     let tr = t.viewTrace(acts, tabSimMaxVisits, items.len)
@@ -35791,8 +35846,10 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
     result.clean = tr.clean
   else:
     w = t.walk(acts, tabSimMaxVisits)
-  if w.fin != weEnds: return (false, @[], @[], @[], @[], @[], false, false)
+  if w.fin != weEnds:
+    return (false, @[], @[], @[], @[], @[], false, false, @[])
   result.ok = true
+  result.guards = simGuardIfs
   result.keys = w.visits
   if strKey: result.strs = simStrKeys
 
@@ -35928,7 +35985,15 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   let outerMark = simPosMark
   if posName.len > 0:
     simPosMark = (body: n[^1], name: posName, hit: false, broken: false)
+  # RFC-0016 PRC-05n-b: the path code through the `if`s the trace splits at.
+  let pathName = if posName.len > 0 and sim.guards.len > 0:
+                   freshSynth(ctx, "tkg")
+                 else: ""
+  let outerGuard = simGuardMark
+  simGuardMark = (ifs: (if pathName.len > 0: sim.guards else: @[]),
+                  name: pathName)
   var body = parseLoopBody(n[^1], ctx).body   # a `continue` leaves the body
+  simGuardMark = outerGuard
   # A body that is one statement (not a list) is its statement 0.
   let posOk = posName.len > 0 and not simPosMark.broken and
               (simPosMark.hit or not bodyIsList)
@@ -35957,6 +36022,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   let ivName = freshSynth(ctx, "iv")
   pre.add mkLet(ivName, intTy, mkIntLit(0))
   if posName.len > 0: pre.add mkLet(posName, intTy, mkIntLit(-1))
+  if pathName.len > 0: pre.add mkLet(pathName, intTy, mkIntLit(0))
   var loopStmts: seq[IRStmt]
   if live:
     var snapPre: seq[IRStmt]
@@ -36233,19 +36299,26 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
           # cannot be reached while the simulation is Nim's; it declines.
           # Step 4g: and the body statement the reload is under (`posName`,
           # among `byPos`: its points and the one it began at).
+          # PRC-05n-b: and the path code through the `if`s the trace splits
+          # at (`pathName`), which tells its paths apart (`clean`).
           var held: seq[IRBranch]
-          var seen: seq[(int, int, seq[int64])]
+          var seen: seq[(int, int, seq[int64], int64)]
+          let byCode = posOk and pathName.len > 0
           for st in (if posOk: sim.byPos else: sim.states):
             let at = if posOk: st.at else: 0
             if posOk and site >= 0 and at != site: continue
-            if (st.iter, at, st.present) in seen: continue
-            seen.add (st.iter, at, st.present)
+            let code = if byCode: st.code else: 0'i64
+            if (st.iter, at, st.present, code) in seen: continue
+            seen.add (st.iter, at, st.present, code)
             var c = mkBinop(bAnd,
               mkBinop(bEq, mkVar(ivName), mkIntLit(int64(st.iter))),
               mkBinop(bEq, mkSeqLen(tabNow), mkIntLit(int64(st.present.len))))
             if posOk and site < 0:
               c = mkBinop(bAnd, c,
                 mkBinop(bEq, mkVar(posName), mkIntLit(int64(at))))
+            if byCode:
+              c = mkBinop(bAnd, c,
+                mkBinop(bEq, mkVar(pathName), mkIntLit(code)))
             for k in st.present:
               c = mkBinop(bAnd, c, mkContains(tabNow, keyLit(k)))
             let arm =
@@ -38146,18 +38219,33 @@ proc parseStmtInner(n: NimNode,
     # Each condition's preamble runs just before that condition is tested:
     # the first one's before the if, a later one's in the else of the arm
     # before it (`lowerCondChain`, RFC-0005 review R1-01).
+    # RFC-0016 PRC-05n-b: an `if` a simulated `mpairs` loop splits its trace
+    # at records the outcome taken (`simGuardMark`).
+    var pathName = ""
+    if simGuardMark.name.len > 0 and n.kind == nnkIfStmt:
+      for g in simGuardMark.ifs:
+        if g.lineInfo == n.lineInfo and g == n:
+          pathName = simGuardMark.name
+          break
+    proc taken(i: int; body: IRStmt): IRStmt =
+      if pathName.len == 0: return body
+      mkBlock(@[mkAssign(pathName, mkBinop(bAdd,
+                  mkBinop(bMul, mkVar(pathName), mkIntLit(pathRadix)),
+                  mkIntLit(int64(i + 1)))), body])
     var arms: seq[CondArm]
     var elseBody: IRStmt = nil
-    for arm in n:
+    for i, arm in n:
       case arm.kind
       of nnkElifBranch, nnkElifExpr:
         var condPreamble: seq[IRStmt]
         let condIR = parseExpr(arm[0], condPreamble, ctx)
-        arms.add (condPreamble, mkBranch(condIR, parseStmt(arm[1], ctx)))
+        arms.add (condPreamble, mkBranch(condIR, taken(i, parseStmt(arm[1], ctx))))
       of nnkElse, nnkElseExpr:
-        elseBody = parseStmt(arm[0], ctx)
+        elseBody = taken(i, parseStmt(arm[0], ctx))
       else:
         error(&"symex: unexpected if-arm kind {arm.kind}", arm)
+    if pathName.len > 0 and elseBody == nil:
+      elseBody = taken(n.len, mkBlock(@[]))
     lowerCondChain(arms, elseBody, preamble)
   of nnkAsgn:
     return parseAsgn(n, nil, preamble, ctx)

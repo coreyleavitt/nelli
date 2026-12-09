@@ -66,8 +66,11 @@ type
     sskIf                  ## `if c1: ... elif c2: ... else: ...`
 
   SimArm* = object
-    cond*: SimCond         ## nil: the `else`
+    cond*: SimCond         ## nil: the `else` (unless `open`)
     body*: seq[SimStmt]
+    open*: bool            ## RFC-0016 PRC-05n-b: the arm's condition is one
+                           ## the simulation does not decide (`cond` nil):
+                           ## both its outcomes are simulated
 
   SimStmt* = ref object
     at*: int               ## RFC-0016 PRC-05n step 4g: on a loop body's
@@ -87,6 +90,9 @@ type
       inner*: seq[SimStmt]
     of sskIf:
       arms*: seq[SimArm]
+      guarded*: bool       ## RFC-0016 PRC-05n-b: an arm is `open`; only
+                           ## `viewTrace` runs it (one path per outcome),
+                           ## never `run` / `walk`
 
   WalkEnd* = enum
     weEnds,                ## the walk ends: `visits` is every key Nim yields
@@ -116,6 +122,29 @@ type
     at*: int               ## RFC-0016 PRC-05n step 4g: the loop body's
                            ## top-level statement this point is under
                            ## (`SimStmt.at`); -1 at the yield
+    code*: int64           ## RFC-0016 PRC-05n-b: the path code here: one
+                           ## base-`pathRadix` digit (the outcome's index
+                           ## plus one) per `guarded` `if` run so far in the
+                           ## walk, as the parsed loop records it at run
+                           ## time; 0 on a path through none
+
+const
+  pathRadix* = 16'i64
+    ## RFC-0016 PRC-05n-b. The base of a path code (`ViewState.code`): a
+    ## `guarded` `if` has at most `pathRadix - 1` outcomes (its arms and the
+    ## fall-through), each a nonzero digit, so distinct outcome sequences
+    ## have distinct codes.
+  pathMaxDepth* = 15
+    ## The most digits a path code holds: `pathRadix ^ 15` fits an `int64`.
+
+type PathChooser* = object
+  ## RFC-0016 PRC-05n-b. `viewTrace`'s enumeration of the outcomes of the
+  ## `guarded` `if`s: the outcome taken at each one run so far (`picks`, an
+  ## index into its reachable outcomes, `outs` of them), the position of the
+  ## next (`pos`), and the code of the path so far.
+  picks, outs: seq[int]
+  pos, depth: int
+  code: int64
 
 func genHash*(key: int64): int64 =
   ## `genHash(key)` for an integer key (`hash[T: Ordinal]`).
@@ -422,7 +451,7 @@ func slotFilled(t: SlotTable; slot: int): bool =
 func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
               iter, slot: int; states: var seq[ViewState];
               resized: var bool; depth: int; acc: var TraceAcc;
-              at = -1) =
+              ch: var PathChooser; at = -1) =
   ## RFC-0016 PRC-05n. `run`, recording the view's slot after each change.
   ## Step 4d: and whether the slot was reset (`ViewState.reset`), at the
   ## loop body's statement (`depth` 0) and at a called routine's (1); the
@@ -450,6 +479,7 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
       st.reset = acc.empty0 and acc.rs0
       st.resetCall = acc.empty1 and acc.rs1
       st.at = a
+      st.code = ch.code
       states.add st
     of sskCall:
       let e = not t.slotFilled(slot)
@@ -460,12 +490,45 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
         acc.empty1 = e
         acc.rs1 = false
       t.runTrace(s.inner, loopKey, loopHc, iter, slot, states, resized,
-                 depth + 1, acc, a)
+                 depth + 1, acc, ch, a)
     of sskIf:
+      if s.guarded:
+        # RFC-0016 PRC-05n-b: the outcomes the `if` can take here (an `open`
+        # arm, or one whose condition holds, ending the scan; else the
+        # fall-through, `arms.len`), one per path: `ch` names this path's.
+        var outs: seq[int]
+        var ends = false
+        for i, arm in s.arms:
+          if arm.open: outs.add i
+          elif arm.cond == nil or arm.cond.holds(t, loopKey):
+            outs.add i
+            ends = true
+            break
+        if not ends: outs.add s.arms.len
+        if ch.pos >= ch.picks.len:
+          ch.picks.add 0
+          ch.outs.add outs.len
+        let o = outs[ch.picks[ch.pos]]
+        inc ch.pos
+        inc ch.depth
+        ch.code = ch.code * pathRadix + int64(o + 1)
+        # The arm's entry (or the fall-through's): the slot as it stands,
+        # under the code the loop now holds; a reload there reads it.
+        var st = states[^1]
+        if st.at != a:
+          st.reset = false
+          st.resetCall = false
+        st.at = a
+        st.code = ch.code
+        states.add st
+        if o < s.arms.len:
+          t.runTrace(s.arms[o].body, loopKey, loopHc, iter, slot, states,
+                     resized, depth, acc, ch, a)
+        continue
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
           t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized,
-                     depth, acc, a)
+                     depth, acc, ch, a)
           break
 
 func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
@@ -546,30 +609,58 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
     result.walk = t.walk(body, maxVisits)
     return
   var resized = false
-  let hi = t.data.high
-  for h in 0 .. hi:
-    if h >= t.data.len:
-      result.walk.fin = weOutOfRange
-      result.exact = false
-      result.exactAll = false
-      return
-    if t.data[h].filled:
-      if result.walk.visits.len >= maxVisits:
-        result.walk.fin = weBounded
-        result.exact = false
-        result.exactAll = false
-        return
-      let k = t.data[h].key
-      let it = result.walk.visits.len
-      result.walk.visits.add k
-      result.states.add t.viewState(it, h)
-      result.states[^1].at = -1
-      var acc: TraceAcc
-      t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized, 0,
-                 acc)
+  # RFC-0016 PRC-05n-b: one walk per path through the `guarded` `if`s'
+  # outcomes (depth first, `ch`), each from the table as the loop starts.
+  # Every path must yield the same keys (the loop's walk is one), and the
+  # paths' visits together stay within `maxVisits` (`tabSimMaxVisits`, the
+  # one walk's bound): past it, or past `pathMaxDepth` digits, no trace.
+  let t0 = t
+  var ch: PathChooser
+  var visits = 0
+  var firstPath = true
+  template fail(e: WalkEnd) =
+    result.walk.fin = e
+    result.exact = false
+    result.exactAll = false
+    return
+  while true:
+    t = t0
+    ch.pos = 0
+    ch.depth = 0
+    ch.code = 0
+    var keys: seq[int64]
+    let hi = t.data.high
+    for h in 0 .. hi:
+      if h >= t.data.len: fail(weOutOfRange)
+      if t.data[h].filled:
+        if keys.len >= maxVisits: fail(weBounded)
+        let k = t.data[h].key
+        let it = keys.len
+        keys.add k
+        result.states.add t.viewState(it, h)
+        result.states[^1].at = -1
+        result.states[^1].code = ch.code
+        var acc: TraceAcc
+        t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized, 0,
+                   acc, ch)
+    if ch.depth > pathMaxDepth: fail(weBounded)
+    if firstPath: result.walk.visits = keys
+    elif keys != result.walk.visits: fail(weBounded)
+    firstPath = false
+    visits += keys.len
+    if visits > maxVisits: fail(weBounded)
+    while ch.picks.len > 0 and ch.picks[^1] + 1 >= ch.outs[^1]:
+      ch.picks.setLen ch.picks.len - 1
+      ch.outs.setLen ch.outs.len - 1
+    if ch.picks.len == 0: break
+    inc ch.picks[^1]
   result.walk.fin = weEnds
   if resized: result.exact = false
   result.exactAll = result.exact
+  # RFC-0016 PRC-05n-b: two points of one position on different paths are
+  # told apart by the path code (the reload selects by it); a reader that
+  # does not know it (`exactAll`: a callee given the view) compares every
+  # two.
   func apart(a, b: ViewState): bool =
     a.iter == b.iter and a.present == b.present and
       (a.holds != b.holds or a.holds and a.held != b.held or
@@ -602,7 +693,8 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
         inc q
       for x in first ..< result.byPos.len:
         for y in x + 1 ..< result.byPos.len:
-          if apart(result.byPos[x], result.byPos[y]):
+          if result.byPos[x].code == result.byPos[y].code and
+             apart(result.byPos[x], result.byPos[y]):
             result.clean[2 * k] = false
       after.at = 2 * k + 1
       result.byPos.add after

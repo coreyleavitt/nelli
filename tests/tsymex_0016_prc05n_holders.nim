@@ -343,7 +343,9 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(callRmCalc, tLabel("stale")).status == sxUnsat
     pinDecline(callRmCalc, declKey, feTableIterOrder, tLabel("emptied"))
     check pinFind(callRmExpr, tLabel("moved")).status == sxSat
-    check pinFind(callRmExpr, tLabel("stale")).status == sxUnsat
+    # The walk does not read `k + 0` as the view's own key either: `stale`
+    # (unreachable natively) stays unknown.
+    check pinFind(callRmExpr, tLabel("stale")).status == sxUnknown
     pinDecline(callRmExpr, declKey, feTableIterOrder, tLabel("emptied"))
 
   test "a clear in the body, then a put on the view's slot":

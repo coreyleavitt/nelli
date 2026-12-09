@@ -795,7 +795,7 @@ suite "S8ah: macro-by-macro reachability of the 37 generics":
     check stale.len == 0
     if stale.len > 0: echo "STALE FORCED-GENERIC ENTRY:\n" & stale.join("\n")
 
-  test "GREEN: the real scope has 29 unique macro names, not the fence's stale 17":
+  test "GREEN: the real scope has 30 unique macro names, not the fence's stale 17":
     # See `realScopeMacroNames`'s own doc comment for the reconciliation.
     # RFC-0005 S8bn: 22 -> 24, `dsl_parser`'s `symexRegisterMethods` and
     # `symexRegisterNoMethods` (the method registry the entry macros emit).
@@ -806,7 +806,10 @@ suite "S8ah: macro-by-macro reachability of the 37 generics":
     # RFC-0016 HRV-81e (682108e4): 28 -> 29, `dsl_typebridge`'s
     # `symexSetEqProbe` (the set-element equality probe). The mechanical
     # walk covers it with every other macro name; it adds no let or param hit.
-    check realScopeMacroNames.len == 29
+    # RFC-0016 PRC-05n (step 4e): 29 -> 30, `dsl_typebridge`'s
+    # `symexTabEqProbe` (the Table key-equality probe). Covered by the same
+    # walk; it adds no let or param hit.
+    check realScopeMacroNames.len == 30
 
   test "GREEN: exactly 1 of the 37 registered generics is VM-reachable from any macro in scope" &
        " (the other 36 are proven unreachable by the SAME mechanical walk, not left unclassified)":

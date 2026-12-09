@@ -507,8 +507,10 @@ func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
         t.run(body, k, t.data[h].hc)
   result.fin = weEnds
 
-func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
-    tuple[walk: SlotWalk, states: seq[ViewState], exact, exactAll: bool] =
+func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
+                stmts = 0):
+    tuple[walk: SlotWalk, states, byPos: seq[ViewState];
+          exact, exactAll: bool] =
   ## RFC-0016 PRC-05n. A plain Table's `walk` under an `mpairs` view: at the
   ## yield and after each change of each iteration, what the slot the view
   ## is on holds (`delImplIdx`'s backshift may move another entry into it or
@@ -521,11 +523,15 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
   ## whether its statement reset the slot (`reset`, `resetCall`), and two
   ## empty states with the same keys and a different answer are not told
   ## apart either.
-  ## RFC-0016 PRC-05n step 4g: `exact` compares the points under one
-  ## top-level body statement only (`ViewState.at`), as the loop's reload
-  ## after a statement selects among that statement's points; `exactAll`
-  ## compares every two points of an iteration (a reader that does not know
-  ## the statement: a callee given the view).
+  ## RFC-0016 PRC-05n step 4g: `byPos`, for each iteration and each of the
+  ## body's `stmts` top-level statements, the points a reload under that
+  ## statement can be at: the statement's own (`ViewState.at`), and the one
+  ## it began at (the last before it, the yield's at the first, carried with
+  ## its `at` and no reset: the statement has reset nothing yet). `exact`
+  ## compares the points of one statement only, as the loop's reload after a
+  ## statement selects among them; `exactAll` compares every two points of
+  ## an iteration (a reader that does not know the statement: a callee given
+  ## the view).
   result.exact = not t.ordered
   if t.ordered:
     result.walk = t.walk(body, maxVisits)
@@ -555,13 +561,34 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
   result.walk.fin = weEnds
   if resized: result.exact = false
   result.exactAll = result.exact
+  func apart(a, b: ViewState): bool =
+    a.iter == b.iter and a.present == b.present and
+      (a.holds != b.holds or a.holds and a.held != b.held or
+       not a.holds and (a.reset != b.reset or a.resetCall != b.resetCall))
   for i in 0 ..< result.states.len:
     for j in i + 1 ..< result.states.len:
-      let a = result.states[i]
-      let b = result.states[j]
-      if a.iter == b.iter and a.present == b.present and
-         (a.holds != b.holds or a.holds and a.held != b.held or
-          not a.holds and (a.reset != b.reset or
-                           a.resetCall != b.resetCall)):
+      if apart(result.states[i], result.states[j]):
         result.exactAll = false
-        if a.at == b.at: result.exact = false
+  var i = 0
+  while i < result.states.len:
+    var j = i + 1      # the iteration's points: `i ..< j`, the yield first
+    while j < result.states.len and result.states[j].at >= 0: inc j
+    var last = result.states[i]
+    var q = i + 1
+    for p in 0 ..< stmts:
+      var began = last
+      began.at = p
+      began.reset = false
+      began.resetCall = false
+      let first = result.byPos.len
+      result.byPos.add began
+      while q < j and result.states[q].at == p:
+        last = result.states[q]
+        result.byPos.add last
+        inc q
+      for x in first ..< result.byPos.len:
+        for y in x + 1 ..< result.byPos.len:
+          if apart(result.byPos[x], result.byPos[y]): result.exact = false
+    if q < j: result.exact = false   # a point past the statements: unread
+    i = j
+  if stmts == 0: result.exact = result.exactAll

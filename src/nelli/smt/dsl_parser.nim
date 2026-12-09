@@ -35410,13 +35410,13 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
   true
 
 type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
-                    states: seq[ViewState], exact, exactAll: bool]
+                    states, byPos: seq[ViewState]; exact, exactAll: bool]
   ## RFC-0016 W-19i / PRC-05n. `tableWalkSim`'s answer: the keys Nim yields
   ## (`strs`: a string-keyed Table's key ids' strings) and, under an
   ## `mpairs` view, what the view's slot holds at each point (`exactAll`:
   ## the points are told apart by the iteration and the keys present;
   ## step 4g, `exact`: by those and the top-level body statement,
-  ## `ViewState.at`).
+  ## `ViewState.at`, among `byPos`, each statement's points).
 
 proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
                   vars: seq[NimNode]; tabTy: IRType; valCopied: bool;
@@ -35469,21 +35469,23 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   # index in `stmtListItems(body)`, the numbering `simPosMark` gives the
   # parsed body (`parseDeferList`'s `posName`).
   var acts: seq[SimStmt]
-  for i, item in stmtListItems(body):
+  let items = stmtListItems(body)
+  for i, item in items:
     for op in simBody(@[item], tab, keySym, lentSym, mutated, ok):
       op.at = i
       acts.add op
     if not ok: return
   var w: SlotWalk
   if view:
-    let tr = t.viewTrace(acts, tabSimMaxVisits)
+    let tr = t.viewTrace(acts, tabSimMaxVisits, items.len)
     w = tr.walk
     result.states = tr.states
     result.exact = tr.exact
     result.exactAll = tr.exactAll
+    result.byPos = tr.byPos
   else:
     w = t.walk(acts, tabSimMaxVisits)
-  if w.fin != weEnds: return (false, @[], @[], @[], false, false)
+  if w.fin != weEnds: return (false, @[], @[], @[], @[], false, false)
   result.ok = true
   result.keys = w.visits
   if strKey: result.strs = simStrKeys
@@ -35911,13 +35913,12 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
           # (`tableWalkSim`, `viewTrace`): the iteration and the keys present
           # say what the view's slot holds. A point the trace does not name
           # cannot be reached while the simulation is Nim's; it declines.
-          # Step 4g: and the body statement the reload is after (`posName`,
-          # `ViewState.at`); no reload is at the yield.
+          # Step 4g: and the body statement the reload is under (`posName`,
+          # among `byPos`: its points and the one it began at).
           var held: seq[IRBranch]
           var seen: seq[(int, int, seq[int64])]
-          for st in sim.states:
+          for st in (if posOk: sim.byPos else: sim.states):
             let at = if posOk: st.at else: 0
-            if posOk and at < 0: continue
             if (st.iter, at, st.present) in seen: continue
             seen.add (st.iter, at, st.present)
             var c = mkBinop(bAnd,

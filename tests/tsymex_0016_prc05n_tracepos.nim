@@ -10,7 +10,8 @@
 ## statement selects among that statement's points only. Step 4h: a
 ## statement has two positions, while it runs and after it; the reload that
 ## is a statement's last act (after an `if` arm's last change too) reads the
-## point after it alone.
+## point after it alone. Reloads inside one statement (an `if` arm's earlier
+## changes) still share its first position.
 ##
 ## Keys (`hash(k) and 63` in a 64-slot `initTable()`, see
 ## `tsymex_0016_prc05n_backshift`): 5 -> 6, 7 -> 6. 5 sits at slot 6 and 7
@@ -21,6 +22,8 @@ import std/[unittest, strutils, tables]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
+
+let declKey = cellKey(faGeneric, "prc05n_tracepos")
 
 # The yield point and the point after the put back share the keys {5, 7}:
 # slot 6 holds 5 at the first, 7 at the second.
@@ -82,6 +85,9 @@ suite "tsymex_0016_prc05n_tracepos":
 
   test "two keys out and back in one statement":
     check pinFind(holdSwapIf, tLabel("five"), pinSettingsConst).status == sxSat
-    # Step 4h: the reload after the arm's last change is after the `if`
-    # statement: it reads the point after it alone (was a free choice).
-    check pinFind(holdSwapIf, tLabel("seven"), pinSettingsConst).status == sxUnsat
+    # One statement's points: the reload after the arm's last change reads
+    # the point after the `if` alone (step 4h), but those after `del(5)`,
+    # `t[5] = 3` and `del(7)` run while the statement does, where the yield
+    # point and the one after `t[5] = 3` share the keys {5, 7} and differ in
+    # the slot: free, replay-gated choices on the path.
+    pinDecline(holdSwapIf, declKey, feTableIterOrder, tLabel("seven"))

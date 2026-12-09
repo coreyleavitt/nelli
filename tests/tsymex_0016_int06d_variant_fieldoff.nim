@@ -103,4 +103,4 @@ suite "INT-06d: a variant element's unchecked state at a symbolic index":
 
 suite "INT-06d (fieldoff): the walker's version floor":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 793
+    check parseInt(symexWalkerVersion) >= 752

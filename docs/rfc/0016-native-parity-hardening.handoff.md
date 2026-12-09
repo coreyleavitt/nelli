@@ -6184,3 +6184,7 @@ A by-value Table slot view handed on to a further callee, and an `mpairs` / `mva
 ## 2026-12-09 PRC-05l-b landed (walker 759)
 
 Merged `wip/w5-p05lb` onto integration as walker 759 (renumbered from the 830 placeholder). A Table slot view handed on to a further callee, or an `mpairs`/`mvalues` view passed by value, is now the same slot when Nim passes that formal by address and a copy taken at the call when Nim copies it (`IRStmt.cFormalPass`, recomputed per call). Branch gate 71/71 at c0a299f8. Superseded the walker-758 landing gate with the 759 one.
+
+## 2026-12-09 INT-100 closed (walker placeholder 825)
+
+PRC-05n's reload arm after a removal holds no loop, call or decline, so `ifArmInfeasible` never checked it and dead copies were walked, each adding a key enumeration to the run-wide `containerCard.tabKeys`; queries grew 30x until Z3 returned unknown, which read as a `s8cn_views_b` hang. `armEnumeratesKeys` now makes such arms always feasibility-checked (exact unsat prunes; a timeout still walks the arm, so no new bound). `rb_hash`, `r2_zero`, `rb2_hash` in `s8cn_views_c` are genuine sxSat (native replay under feTableIterOrder, plus native `hits` checks in the pins). Gate at 25f1d474: c 50/50, cpp 27/27.

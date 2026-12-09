@@ -39,6 +39,187 @@ proc holdSwapIfParam(n: int) =
     if v == 4: symexTarget("seven")
     break
 
+# Each arm changes the Table differently: past the `if` the keys are {5}
+# under `n > 0` (slot 6 holds 5, `v == 1`) and {5, 7} otherwise (`del(5)`
+# backshifts 7 into slot 6, `t[5] = 3` lands at slot 7: `v == 2`). The read
+# after the join selects over both arms' points; no path holds 5's new
+# value (`v == 3`).
+proc armsDiffer(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if n > 0:
+      t.del(7)
+    else:
+      t.del(5)
+      t[5] = 3
+    if v == 1: symexTarget("keep")
+    if v == 2: symexTarget("moved")
+    if v == 3: symexTarget("five")
+    break
+
+# An undecided `if` inside another's arm: three paths, three slot contents
+# (`del(7)` leaves 5 with its new value; `t[7] = 4` lands at slot 7 and
+# `del(5)` backshifts it into slot 6). The inner `if` leads its statement's
+# changes no reload reads (a reload inside one statement shares its
+# position, step 4h, and the arm's entry and a key put back would not be
+# told apart there).
+proc nestedIf(n, m: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if n > 0:
+      t.del(7)
+      t[5] = 3
+      if m > 0:
+        t[7] = 4
+        t.del(5)
+    if v == 1: symexTarget("none")
+    if v == 3: symexTarget("outer")
+    if v == 4: symexTarget("inner")
+    if v == 2: symexTarget("stale")
+    break
+
+# An `elif` and an `else`, each its own layout: under `n > 0` slot 6 holds
+# 7 (`v == 2`), under `n < -5` it holds 5 with its old value (`v == 1`),
+# else 5 put back (`v == 3`).
+proc elseArm(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if n > 0:
+      t.del(5)
+      t[5] = 3
+    elif n < -5:
+      t[7] = 4
+    else:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if v == 2: symexTarget("then")
+    if v == 1: symexTarget("elif")
+    if v == 3: symexTarget("other")
+    if v == 4: symexTarget("seven")
+    break
+
+# A condition mixing the loop key with a parameter: decided per iteration
+# at run time, recorded where it runs.
+proc keyParam(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if k > n:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if v == 3: symexTarget("five")
+    if v == 4: symexTarget("seven")
+    break
+
+# A condition reading the Table: its value hangs on the layout simulated,
+# so no split: the free choice, as before.
+proc condTable(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if t.len > n:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if v == 3: symexTarget("five")
+    if v == 4: symexTarget("seven")
+    break
+
+# A condition reading the view: likewise.
+proc condView(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if v > n:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if v == 3: symexTarget("five")
+    if v == 4: symexTarget("seven")
+    break
+
+var bumps = 0
+proc bump(): int =
+  inc bumps
+  bumps
+
+# A condition calling a routine with a side effect: no split.
+proc condCall(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if bump() > n:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if v == 3: symexTarget("five")
+    if v == 4: symexTarget("seven")
+    break
+
+# Two undecided `if`s a body, no `break`: four paths an iteration, sixteen
+# over the walk's two iterations, 32 visits in all, within
+# `tabSimMaxVisits` (64). Each arm's four changes leave 5 at slot 6 and 7 at
+# slot 7, so every path yields 5 then 7; the first iteration's view holds 5.
+proc twoIfs(a, b: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if a > 0:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if b > 0:
+      t.del(5)
+      t[5] = 5
+      t.del(7)
+      t[7] = 6
+    if k == 5 and (v == 1 or v == 3 or v == 5): symexTarget("five")
+    if k == 5 and (v == 4 or v == 6): symexTarget("seven")
+
+# Three: 64 paths, 128 visits, past the cap: the free choice, as before.
+proc threeIfs(a, b, c: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if a > 0:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if b > 0:
+      t.del(5)
+      t[5] = 5
+      t.del(7)
+      t[7] = 6
+    if c > 0:
+      t.del(5)
+      t[5] = 7
+      t.del(7)
+      t[7] = 8
+    if k == 5 and (v == 1 or v == 3 or v == 5 or v == 7):
+      symexTarget("five")
+    if k == 5 and (v == 4 or v == 6 or v == 8): symexTarget("seven")
+
 suite "tsymex_0016_prc05nb_undecided":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 820
@@ -50,3 +231,72 @@ suite "tsymex_0016_prc05nb_undecided":
     let seven = pinFind(holdSwapIfParam, tLabel("seven"), pinSettingsConst)
     check seven.status == sxUnsat
     check seven.errors.allIt(it.kind != feTableIterOrder)
+
+  test "arms that leave different keys, read after the join":
+    block:
+      let r = pinFind(armsDiffer, tLabel("keep"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    block:
+      let r = pinFind(armsDiffer, tLabel("moved"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    let five = pinFind(armsDiffer, tLabel("five"), pinSettingsConst)
+    check five.status == sxUnsat
+    check five.errors.allIt(it.kind != feTableIterOrder)
+
+  test "an undecided if nested in another's arm":
+    block:
+      let r = pinFind(nestedIf, tLabel("none"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    block:
+      let r = pinFind(nestedIf, tLabel("outer"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    block:
+      let r = pinFind(nestedIf, tLabel("inner"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    let seven = pinFind(nestedIf, tLabel("stale"), pinSettingsConst)
+    check seven.status == sxUnsat
+    check seven.errors.allIt(it.kind != feTableIterOrder)
+
+  test "an elif and an else arm":
+    block:
+      let r = pinFind(elseArm, tLabel("then"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    block:
+      let r = pinFind(elseArm, tLabel("elif"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    block:
+      let r = pinFind(elseArm, tLabel("other"), pinSettingsConst)
+      check r.status == sxSat
+      check r.errors.allIt(it.kind != feTableIterOrder)
+    let seven = pinFind(elseArm, tLabel("seven"), pinSettingsConst)
+    check seven.status == sxUnsat
+    check seven.errors.allIt(it.kind != feTableIterOrder)
+
+  test "a condition on the loop key and a parameter":
+    let five = pinFind(keyParam, tLabel("five"), pinSettingsConst)
+    check five.status == sxSat
+    check five.errors.allIt(it.kind != feTableIterOrder)
+    let seven = pinFind(keyParam, tLabel("seven"), pinSettingsConst)
+    check seven.status == sxUnsat
+    check seven.errors.allIt(it.kind != feTableIterOrder)
+
+  test "a condition reading the Table, the view or calling a routine declines":
+    pinDecline(condTable, declKey, feTableIterOrder, tLabel("seven"))
+    pinDecline(condView, declKey, feTableIterOrder, tLabel("seven"))
+    pinDecline(condCall, declKey, feTableIterOrder, tLabel("seven"))
+
+  test "two undecided ifs are within the cap, three past it":
+    let five = pinFind(twoIfs, tLabel("five"), pinSettingsConst)
+    check five.status == sxSat
+    check five.errors.allIt(it.kind != feTableIterOrder)
+    let seven = pinFind(twoIfs, tLabel("seven"), pinSettingsConst)
+    check seven.status == sxUnsat
+    check seven.errors.allIt(it.kind != feTableIterOrder)
+    pinDecline(threeIfs, declKey, feTableIterOrder, tLabel("seven"))

@@ -63,7 +63,9 @@ type
     sskClear,              ## `t.clear()` (RFC-0016 PRC-05n step 4c)
     sskCall,               ## a call's changes (`simCall`, RFC-0016 PRC-05n
                            ## step 4d): one statement of its caller
-    sskIf                  ## `if c1: ... elif c2: ... else: ...`
+    sskIf,                 ## `if c1: ... elif c2: ... else: ...`
+    sskBreak               ## RFC-0016 PRC-05n-b: the loop's `break`, which
+                           ## only `viewTrace` with `breaks` follows
 
   SimArm* = object
     cond*: SimCond         ## nil: the `else` (unless `open`)
@@ -88,6 +90,8 @@ type
       discard
     of sskCall:
       inner*: seq[SimStmt]
+    of sskBreak:
+      discard
     of sskIf:
       arms*: seq[SimArm]
       guarded*: bool       ## RFC-0016 PRC-05n-b: an arm is `open`; only
@@ -145,6 +149,8 @@ type PathChooser* = object
   picks, outs: seq[int]
   pos, depth: int
   code: int64
+  breaks: bool           ## a `break` ends the walk on its path
+  broke: bool            ## this path's walk has ended so
 
 func genHash*(key: int64): int64 =
   ## `genHash(key)` for an integer key (`hash[T: Ordinal]`).
@@ -419,6 +425,8 @@ func run*(t: var SlotTable; body: seq[SimStmt]; loopKey: int64;
       t.clear()
     of sskCall:
       t.run(s.inner, loopKey, loopHc)
+    of sskBreak:
+      discard
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
@@ -459,8 +467,11 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
   ## Step 4g: each point under the body's top-level statement `at` (-1: the
   ## top level itself, each statement's own `SimStmt.at`).
   for s in body:
+    if ch.broke: return
     let a = if at < 0: s.at else: at
     case s.kind
+    of sskBreak:
+      if ch.breaks: ch.broke = true
     of sskPut, sskDel, sskClear:
       let was = t.slotFilled(slot)
       if depth == 0:
@@ -571,7 +582,7 @@ func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
   result.fin = weEnds
 
 func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
-                stmts = 0):
+                stmts = 0; breaks = false):
     tuple[walk: SlotWalk, states, byPos: seq[ViewState]; clean: seq[bool];
           exact, exactAll: bool] =
   ## RFC-0016 PRC-05n. A plain Table's `walk` under an `mpairs` view: at the
@@ -614,8 +625,11 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
   # Every path must yield the same keys (the loop's walk is one), and the
   # paths' visits together stay within `maxVisits` (`tabSimMaxVisits`, the
   # one walk's bound): past it, or past `pathMaxDepth` digits, no trace.
+  # With `breaks` (a body that splits so) a loop-level `break` ends its
+  # path's walk: paths that break at different iterations are not one walk
+  # otherwise.
   let t0 = t
-  var ch: PathChooser
+  var ch = PathChooser(breaks: breaks)
   var visits = 0
   var firstPath = true
   template fail(e: WalkEnd) =
@@ -628,6 +642,7 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
     ch.pos = 0
     ch.depth = 0
     ch.code = 0
+    ch.broke = false
     var keys: seq[int64]
     let hi = t.data.high
     for h in 0 .. hi:
@@ -643,6 +658,7 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
         var acc: TraceAcc
         t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized, 0,
                    acc, ch)
+        if ch.broke: break
     if ch.depth > pathMaxDepth: fail(weBounded)
     if firstPath: result.walk.visits = keys
     elif keys != result.walk.visits: fail(weBounded)

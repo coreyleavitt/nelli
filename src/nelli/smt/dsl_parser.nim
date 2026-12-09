@@ -35634,6 +35634,12 @@ proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
       parts.add newAssignment(s[0], rhs[^1])
       result.add simBody(parts, tab, keySym, lentSym, mutated, ok)
       continue
+    # RFC-0016 PRC-05n-b: the loop's `break` (one of its body or of an
+    # `if` arm in it), which a split trace follows (`viewTrace`'s `breaks`).
+    if s.kind == nnkBreakStmt and simGuardView != nil and
+       simCallStack.len == 0:
+      result.add SimStmt(kind: sskBreak)
+      continue
     if simTabReadOnly(s, tab):
       if lentSym != nil and mutated and mentionsSym(s, lentSym):
         ok = false
@@ -35837,7 +35843,8 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
         return
   var w: SlotWalk
   if view:
-    let tr = t.viewTrace(acts, tabSimMaxVisits, items.len)
+    let tr = t.viewTrace(acts, tabSimMaxVisits, items.len,
+                         simGuardIfs.len > 0)
     w = tr.walk
     result.states = tr.states
     result.exact = tr.exact

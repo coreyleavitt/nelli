@@ -227,6 +227,85 @@ proc pNest(t0: Table[string, O4]) =
   if r == 5: symexTarget("nest_w")
   if r == x: symexTarget("nest_x")
 
+# ---- RFC-0016 PRC-05l-b: a view handed on ---------------------------------
+proc rdNest2(v: O4; t: var Table[string, O4]; k: string): int =
+  rdNest(v, t, k)
+proc pNest2(t0: Table[string, O4]) =
+  guardT(t0["a"].a)
+  let r = rdNest2(t["a"], t, "a")
+  if r == 5: symexTarget("nest2_w")
+  if r == x: symexTarget("nest2_x")
+
+proc rdLate(v: O4; t: var Table[string, O4]; k: string): int =
+  ## Writes the Table, then reads the slot through its own formal: `v` here
+  ## is the caller's `v`, the slot itself.
+  discard rdO4(v, t, k)
+  v.a
+proc pLate(t0: Table[string, O4]) =
+  guardT(t0["a"].a)
+  let r = rdLate(t["a"], t, "a")
+  if r == 5: symexTarget("late_w")
+  if r == x: symexTarget("late_x")
+
+proc rdIn(v: O4; t: var Table[string, O4]; k: string): int =
+  t[k].a = 5
+  v.a
+proc rdMid(v: var O4; t: var Table[string, O4]; k: string): int =
+  rdIn(v, t, k)
+proc pMid(t0: Table[string, O4]) =
+  ## The `mpairs` view as a `var` formal, handed on to a by-value one Nim
+  ## passes by address.
+  guardT(t0["a"].a)
+  var r = 0
+  for k, v in t.mpairs: r = rdMid(v, t, k)
+  if r == 5: symexTarget("mid_w")
+  if r == x: symexTarget("mid_x")
+
+proc wrIn(v: var O4; t: var Table[string, O4]; k: string) =
+  v.a = 5
+proc wrMid(v: var O4; t: var Table[string, O4]; k: string) =
+  wrIn(v, t, k)
+proc pWrMid(t0: Table[string, O4]) =
+  ## A write through the inner callee's formal is the Table's afterwards.
+  guardT(t0["a"].a)
+  for k, v in t.mpairs: wrMid(v, t, k)
+  let r = t["a"].a
+  if r == 5: symexTarget("wrmid_w")
+  if r == x: symexTarget("wrmid_x")
+
+proc rdInSm(v: VSm; t: var Table[string, VSm]; k: string): int =
+  t[k].a = 5
+  v.a
+proc rdMidSm(v: var VSm; t: var Table[string, VSm]; k: string): int =
+  rdInSm(v, t, k)
+proc pMidSm(t0: Table[string, VSm]) =
+  ## The same chain with a record Nim copies at the inner call: the write
+  ## through the Table is not seen.
+  guardT(t0["a"].a)
+  var r = 0
+  for k, v in t.mpairs: r = rdMidSm(v, t, k)
+  if r == 5: symexTarget("midsm_w")
+  if r == x: symexTarget("midsm_x")
+
+proc rdNestSm(v: VSm; t: var Table[string, VSm]; k: string): int =
+  rdSm(v, t, k)
+proc pNestSm(t0: Table[string, VSm]) =
+  guardT(t0["a"].a)
+  let r = rdNestSm(t["a"], t, "a")
+  if r == 5: symexTarget("nestsm_w")
+  if r == x: symexTarget("nestsm_x")
+
+proc rdKeep(v: O4; t: var Table[string, O4]; k: string): int = v.a
+proc rdDelMid(v: O4; t: var Table[string, O4]; k: string): int =
+  ## The key removed between the hops: the slot handed on is empty.
+  t.del(k)
+  rdKeep(v, t, k)
+proc pDelMid(t0: Table[string, O4]) =
+  guardT(t0["a"].a)
+  let r = rdDelMid(t["a"], t, "a")
+  if r == 0: symexTarget("delmid_z")
+  if r == x: symexTarget("delmid_x")
+
 for a in [-3, 3, 7, 49]:
   nat(pSm({"a": VSm(a: a, b: 2)}.toTable))
   nat(pO3({"a": O3(a: a)}.toTable))
@@ -245,6 +324,13 @@ for a in [-3, 3, 7, 49]:
   nat(pAdd({"a": O4(a: a)}.toTable))
   nat(pDel({"a": O4(a: a)}.toTable))
   nat(pNest({"a": O4(a: a)}.toTable))
+  nat(pNest2({"a": O4(a: a)}.toTable))
+  nat(pLate({"a": O4(a: a)}.toTable))
+  nat(pMid({"a": O4(a: a)}.toTable))
+  nat(pWrMid({"a": O4(a: a)}.toTable))
+  nat(pMidSm({"a": VSm(a: a, b: 2)}.toTable))
+  nat(pNestSm({"a": VSm(a: a, b: 2)}.toTable))
+  nat(pDelMid({"a": O4(a: a)}.toTable))
 
 suite "tsymex_0016_prc05l_tableview":
   test "walker version floor":
@@ -296,3 +382,21 @@ suite "tsymex_0016_prc05l_tableview":
     # too (`O4`, over three words), so it is the slot `rdO4` writes.
     pinF(pNest, "nest_w", true, sxSat)
     pinF(pNest, "nest_x", false, sxUnsat)
+    pinF(pNest2, "nest2_w", true, sxSat)
+    pinF(pNest2, "nest2_x", false, sxUnsat)
+    pinF(pLate, "late_w", true, sxSat)
+    pinF(pLate, "late_x", false, sxUnsat)
+    pinF(pMid, "mid_w", true, sxSat)
+    pinF(pMid, "mid_x", false, sxUnsat)
+    pinF(pWrMid, "wrmid_w", true, sxSat)
+    pinF(pWrMid, "wrmid_x", false, sxUnsat)
+
+  test "a view handed on to a formal Nim copies: the copy":
+    pinF(pMidSm, "midsm_w", false, sxUnsat)
+    pinF(pMidSm, "midsm_x", true, sxSat)
+    pinF(pNestSm, "nestsm_w", false, sxUnsat)
+    pinF(pNestSm, "nestsm_x", true, sxSat)
+
+  test "the key removed between the hops: the empty slot handed on":
+    pinF(pDelMid, "delmid_z", true, sxSat)
+    pinF(pDelMid, "delmid_x", false, sxUnsat)

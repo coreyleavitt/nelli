@@ -5780,3 +5780,15 @@ source = "SND-19"
 evidence = "closed at the SND-19 merge (walker 672): at 7dc9f270 eos `s19g-head-c` prc41_libm green on c under a load matching base 756aafb1, `s19h-cpp` prc41_libm and s1_lattice green on cpp. Earlier: 00f2f0fb c local: `tsymex_0016_snd19_nansign` 21/21. NOT yet run at 00f2f0fb: prc41_libm, prc41_libm_tab, w41h/w41i floatfmt, cpp, mutation (next steps in the handoff). History, eos, same load: base 5fb8a4d3 prc41_libm and prc41_libm_tab rc=0 on c and cpp (about 9 and 8 minutes); head ff4ab032 c: refuting twin green, table 0 sxUnknown (feUnsupportedOpHavoc, beSolverUndef), rc=137; head 411a370d c: table 0 still sxUnknown, libm and libm_tab rc=137"
 cells = []
 pins = ["tsymex_0016_prc41_libm", "tsymex_0016_prc41_libm_tab", "tsymex_0016_snd19_nansign"]
+
+[[row]]
+id = "INT-96"
+table = "5.8c"
+title = "Seven recursive Z3 definitions of the symbolic filter, count, isSorted and sort models carried no fuel, so the S8bi scan was red on integration since HRV-09c and Z3 could unfold them without spending rlimit"
+class = "termination guard; no verdict changed"
+state = "closed"
+note = "`noneBefore`, `cnt`, `nth`, `nan`, `ok`, `rank` and `find` (`runtime.nim`, HRV-09c/09f and W-36j/n, from 2026-11-30) recursed with no `fuel` bound, which RFC-0005 S8bi requires because Z3 unfolds a recursive definition without spending `rlimit`. `tsymex_rfc0005_s8bi_remainder_c` reported 21 violations; no gate list held it. Fixed in the `regex_parser` convention: each definition starts its fuel at its own measure plus one at every external call (`n + 1`, `lenZ + 1` or `lenZ - j + 1`, through `noneBefore`/`cntAt`/`nthAt`/`rankAt`/`findAt`), fuel and measure fall together, so fuel runs out only where the definition's own base case already holds and returns that base value: the meaning is unchanged on every term. The order definitions keep the base case and the fuel test in one `or`; the nested form lost a sort witness (`w36l_sortrest` `sxSat` to `sxUnknown`). `walk_solve.hofFilterRoots` matches the count and index calls by arity, so it moved with the extra argument (2 and 3). The scan now counts at least 11 definitions."
+source = "found by the PRC-05n part 4f gate at 46527306"
+evidence = "eos at c2c13cce: `i96-final-c` and `i96-final-cpp` 29/30 each, the one red being the N27 pin fixed separately (INT-97); base at 70a88e2b 28/29 each with the same red. Timing over the 29 tests: c 3998 s base against 4184 s, cpp 4598 s against 4325 s, within host noise; `hrv09d_hof` the most sensitive (c 159 s base against 177 s)."
+cells = []
+pins = ["tsymex_rfc0005_s8bi_remainder_c"]

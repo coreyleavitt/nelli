@@ -67,6 +67,23 @@ proc armsDifferCall(n: int) =
     if v == 3: symexTarget("five")
     break
 
+# The arms leave the same keys {5, 7} at different slots: under `n > 0`
+# (`putFive`) 7 was backshifted into slot 6 (`v == 2`), else (`change`) 5
+# is back in it (`v == 3`). Only the path code tells the two apart.
+proc sameKeysCall(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if n > 0:
+      putFive(t)
+    else:
+      change(t)
+    if n > 0 and v == 2: symexTarget("seven")
+    if n <= 0 and v == 3: symexTarget("five")
+    if n > 0 and v != 2: symexTarget("cross")
+    break
+
 # ---- (2) an undecided `if` inside the callee --------------------------------
 
 proc changeIf(t: var Table[int, int]; n: int) =
@@ -104,6 +121,28 @@ proc calleeElse(n: int) =
     if v == 1: symexTarget("keep")
     if v == 2: symexTarget("moved")
     if v == 3: symexTarget("five")
+    break
+
+proc swapOne(t: var Table[int, int]; n: int) =
+  if n > 0:
+    t.del(5)
+    t[5] = 3
+  else:
+    t.del(5)
+    t[5] = 3
+    t.del(7)
+    t[7] = 4
+
+# `sameKeysCall` with the `if` in the callee.
+proc sameKeysInCallee(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    swapOne(t, n)
+    if n > 0 and v == 2: symexTarget("seven")
+    if n <= 0 and v == 3: symexTarget("five")
+    if n > 0 and v != 2: symexTarget("cross")
     break
 
 proc toggle(t: var Table[int, int]; n: int) =
@@ -222,6 +261,11 @@ suite "tsymex_0016_prc05nc_callee":
     exact(armsDifferCall, "moved", sxSat)
     exact(armsDifferCall, "five", sxUnsat)
 
+  test "arms calling routines that leave the same keys, apart by the code":
+    exact(sameKeysCall, "seven", sxSat)
+    exact(sameKeysCall, "five", sxSat)
+    exact(sameKeysCall, "cross", sxUnsat)
+
   test "an undecided if inside the callee":
     let five = pinFind(calleeIf, tLabel("five"), pinSettingsConst)
     check five.status == sxSat
@@ -234,6 +278,11 @@ suite "tsymex_0016_prc05nc_callee":
     exact(calleeElse, "keep", sxSat)
     exact(calleeElse, "moved", sxSat)
     exact(calleeElse, "five", sxUnsat)
+
+  test "a callee's outcomes leave the same keys, apart by the code":
+    exact(sameKeysInCallee, "seven", sxSat)
+    exact(sameKeysInCallee, "five", sxSat)
+    exact(sameKeysInCallee, "cross", sxUnsat)
 
   test "one callee called twice, a digit per call":
     exact(toggleTwice, "five", sxSat)

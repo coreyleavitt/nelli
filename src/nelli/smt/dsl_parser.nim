@@ -35500,14 +35500,37 @@ proc simHasKind(n: NimNode; kinds: set[NimNodeKind]): bool =
 proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
              mutated: var bool; ok: var bool): seq[SimStmt]
 
+proc simGuardPure(n: NimNode): bool =
+  ## RFC-0016 PRC-05n-b. `pureIndexExpr`, plus a call of the builtin `len`,
+  ## `high` or `low` (`isBuiltinNamed`: never the program's own routine of
+  ## that name) on one operand: these read their operand and change nothing.
+  case n.kind
+  of nnkCall, nnkCommand:
+    n.len == 2 and isBuiltinNamed(n[0], ["len", "high", "low"]) and
+      simGuardPure(n[1])
+  of nnkInfix, nnkPrefix:
+    if n[0].kind != nnkSym or isUserCallee(n[0]): return false
+    for i in 1 ..< n.len:
+      if not simGuardPure(n[i]): return false
+    true
+  of nnkHiddenStdConv, nnkHiddenSubConv, nnkConv, nnkHiddenDeref, nnkPar,
+     nnkDotExpr, nnkBracketExpr, nnkCheckedFieldExpr, nnkStmtListExpr:
+    for i in 0 ..< n.len:
+      if n[i].kind != nnkEmpty and not (i == 0 and n.kind == nnkConv) and
+         not (i == 1 and n.kind == nnkDotExpr) and not simGuardPure(n[i]):
+        return false
+    true
+  else: pureIndexExpr(n)
+
 proc simGuardCond(c, tab: NimNode): bool =
   ## RFC-0016 PRC-05n-b. An `if` condition the simulation may split on
-  ## rather than decide: it calls nothing (`pureIndexExpr`: no side effect,
-  ## so no change to the Table the trace would miss) and reads neither the
-  ## Table nor the view, whose values hang on the very layout simulated. Only
-  ## in the loop's own body (not a callee `simCall` reads: the parsed loop
-  ## records the outcome taken where it runs, `simGuardMark`).
-  simGuardView != nil and simCallStack.len == 0 and pureIndexExpr(c) and
+  ## rather than decide: it calls nothing but a builtin `len` / `high` /
+  ## `low` (`simGuardPure`: no side effect, so no change to the Table the
+  ## trace would miss) and reads neither the Table nor the view, whose
+  ## values hang on the very layout simulated. Only in the loop's own body
+  ## (not a callee `simCall` reads: the parsed loop records the outcome
+  ## taken where it runs, `simGuardMark`).
+  simGuardView != nil and simCallStack.len == 0 and simGuardPure(c) and
     not mentionsSym(c, tab) and not mentionsSym(c, simGuardView)
 
 proc simModuleOf(sym: NimNode): NimNode =

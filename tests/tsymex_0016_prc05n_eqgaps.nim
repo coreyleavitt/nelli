@@ -146,9 +146,9 @@ suite "tsymex_0016_prc05n_eqgaps":
       echo "NATIVE u8 len ", t.len
 
   test "a module-level Table":
-    pinDecline(globLen, declKey, feUnsupportedOp, tLabel("two"),
-               needle = "compares the")
-    pinDecline(globLen, declKey, feUnsupportedOp, tLabel("one"))
+    # A module-level Table is not read by the walk at all.
+    pinDecline(globLen, declKey, feGlobalReadUnmodelled, tLabel("two"))
+    pinDecline(globLen, declKey, feGlobalReadUnmodelled, tLabel("one"))
     pinDecline(globPut, declKey, feUnsupportedOp, tLabel("two"),
                needle = "compares the")
     pinDecline(globPut, declKey, feUnsupportedOp, tLabel("one"),

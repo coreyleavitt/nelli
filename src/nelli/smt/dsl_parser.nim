@@ -23533,8 +23533,8 @@ proc tabKeyEqDecline(n: NimNode; ctx: ParseCtx): IRStmt =
     return nil
   ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "RFC-0016 PRC-05n: `" & n[0].strVal & "` compares the " &
-            "Table's keys with a `==` the program declares for the key " &
-            "type; the walk holds a Table's keys by value, which is Nim's " &
+            "keys of a Table or HashSet with a `==` the program declares " &
+            "for the key type; the walk holds them by value, which is Nim's " &
             "lookup only under the library's `==` (feUnsupportedOp)"),
     "a Table key type with its own `==` (feUnsupportedOp)", halt = true)
 

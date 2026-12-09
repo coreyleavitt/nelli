@@ -206,6 +206,24 @@ proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
     if not stdEqClosure(c, depth, seen, found, top): return false
   true
 
+proc borrowedRoutine(h: NimNode): NimNode =
+  ## RFC-0016 PRC-05n step 4f. `h` is a `{.borrow.}` routine whose body
+  ## names the routine it borrows (Nim stores the alias there): that
+  ## routine, else nil.
+  let impl = h.getImpl
+  if impl.kind notin RoutineNodes or impl.len < 7 or
+     impl[4].kind != nnkPragma:
+    return nil
+  var borrowed = false
+  for p in impl[4]:
+    let nm = if p.kind == nnkExprColonExpr and p.len > 0: p[0] else: p
+    if nm.kind in {nnkIdent, nnkSym} and nm.strVal == "borrow":
+      borrowed = true
+  if borrowed and impl[6].kind == nnkSym and
+     impl[6].symKind in {nskProc, nskFunc}:
+    impl[6]
+  else: nil
+
 proc tabEqReachesStd(n: NimNode; depth: int; seen: var seq[NimNode]): bool =
   ## RFC-0016 PRC-05n step 4e. Every `==` `n` (an instantiated stdlib Table
   ## routine's body) reaches, through the stdlib routines it calls, is the
@@ -220,7 +238,14 @@ proc tabEqReachesStd(n: NimNode; depth: int; seen: var seq[NimNode]): bool =
     let name = n.strVal
     if name == "hash": return true
     let isEq = name == "=="
-    if not isStdlibDecl(n): return not isEq
+    if not isStdlibDecl(n):
+      if not isEq: return true
+      # PRC-05n step 4f: a `{.borrow.}` `==` of a `distinct` is the routine
+      # it borrows (its body is that routine's symbol): the base's own.
+      let b = borrowedRoutine(n)
+      if b == nil or b in seen: return b != nil
+      seen.add b
+      return tabEqReachesStd(b, depth + 1, seen)
     if n in seen: return true
     if not isEq and depth >= 8: return true
     seen.add n
@@ -248,9 +273,11 @@ proc tabKeyEqForeign*(op: NimNode): bool =
     if s == op: return v
   let impl = op.getImpl
   result = false
+  let file = impl.lineInfoObj.filename.replace('\\', '/')
   if impl.kind != nnkNilLit and
-     impl.lineInfoObj.filename.replace('\\', '/').endsWith(
-       "/collections/tables.nim") and underNimLib(impl.lineInfoObj.filename):
+     (file.endsWith("/collections/tables.nim") or
+      file.endsWith("/collections/sets.nim")) and
+     underNimLib(impl.lineInfoObj.filename):
     var seen: seq[NimNode]
     seen.add op
     result = impl.kind in RoutineNodes and impl.len > 6 and
@@ -405,18 +432,9 @@ macro symexTabEqProbe*(key: static string; probes: typed): untyped =
   tabEqVerdicts[key] = found and tabEqReachesStd(probes, 0, seen)
   newEmptyNode()
 
-proc tabEqKeyNeedsProbe(k: NimNode): bool =
-  ## A key type a program can give its own `==`: anything but the builtin
-  ## scalars and strings (a Table of those is instantiated once, mostly
-  ## before the program's module, and keeps the library's).
-  k.typeKind notin {ntyBool, ntyChar, ntyString, ntyCString, ntyInt,
-                    ntyInt8, ntyInt16, ntyInt32, ntyInt64, ntyUInt,
-                    ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyFloat,
-                    ntyFloat32, ntyFloat64}
-
 proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
-  ## RFC-0016 PRC-05n step 4e. A Table (any flavour, by value or `ref`)
-  ## inside the parameter type `t`, through `var`, seqs, arrays, tuples and
+  ## RFC-0016 PRC-05n step 4e. A Table (any flavour, by value or `ref`), or
+  ## (step 4f) a HashSet or OrderedSet, inside the parameter type `t`, through `var`, seqs, arrays, tuples and
   ## object fields, whose key type's `==` is the program's own: `found` is
   ## that key type's spelling. A key type with no verdict is noted for a
   ## probe (`tabEqUnprobed`).
@@ -429,18 +447,20 @@ proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
     cur = cur[0].getTypeInst
   if cur.kind == nnkBracketExpr and cur.len > 1 and cur[0].kind == nnkSym and
      cur[0].strVal in ["Table", "OrderedTable", "CountTable", "TableRef",
-                       "OrderedTableRef", "CountTableRef"] and
+                       "OrderedTableRef", "CountTableRef", "HashSet",
+                       "OrderedSet"] and
      isStdlibDecl(cur[0]):
+    # Step 4f: a builtin key type too: a module-local `==` for `int` or
+    # `string` is the one the instance calls where it is visible.
     let k = cur[1]
-    if tabEqKeyNeedsProbe(k):
-      let key = tabEqKey(k)
-      if key in tabEqVerdicts:
-        if not tabEqVerdicts[key]: found = k.repr
-      else:
-        var known = false
-        for u in tabEqUnprobed:
-          if tabEqKey(u) == key: known = true
-        if not known: tabEqUnprobed.add k
+    let key = tabEqKey(k)
+    if key in tabEqVerdicts:
+      if not tabEqVerdicts[key]: found = k.repr
+    else:
+      var known = false
+      for u in tabEqUnprobed:
+        if tabEqKey(u) == key: known = true
+      if not known: tabEqUnprobed.add k
     if cur.len > 2: tabParamUserEq(cur[2], depth + 1, found)
     return
   if cur.kind == nnkBracketExpr:
@@ -457,7 +477,7 @@ proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
     if impl.len > 2 and impl[2].kind == nnkRecList:
       for c in impl[2]:
         if c.kind == nnkIdentDefs: tabParamUserEq(c[^2], depth + 1, found)
-  of nnkRefTy, nnkPtrTy:
+  of nnkRefTy, nnkPtrTy, nnkDistinctTy:
     if impl.len > 0: tabParamUserEq(impl[0], depth + 1, found)
   else: discard
 

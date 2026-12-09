@@ -34993,8 +34993,9 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
   ## to a handler or a `finally`). Step 4h: `pos`, the position each reload
   ## is at (`ViewPosTrack.site`).
   if s == nil: return nil
+  var viewName = name   # a copy: `pos` is mutated below, so never a VM alias (S8ab)
   proc recur(c: IRStmt): IRStmt =
-    mutViewWriteBack(c, name, tabRoot, viewAddr, writeBack, reload, pos)
+    mutViewWriteBack(c, viewName, tabRoot, viewAddr, writeBack, reload, pos)
   proc onEntry(c: IRStmt): IRStmt =
     if c == nil: return nil
     if pos != nil: pos.site = -2
@@ -35035,7 +35036,7 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
       result.tryHandlers[i].body = onEntry(result.tryHandlers[i].body)
     result.tryFinally = onEntry(s.tryFinally)
   else:
-    let byName = writesName(s, name)
+    let byName = writesName(s, viewName)
     # RFC-0005 S8cn: a call's write to the view reaches the Table when the call
     # raises too (Nim wrote the slot), and only the view's formal carries it
     # when the Table went by value.

@@ -25,6 +25,7 @@ proc hash(x: E): Hash = 0
 proc hash(x: char): Hash = 0
 proc hash(x: int): Hash = 0
 proc hash(x: string): Hash = 0
+  # `int` and `string`: not reached by the Table instances (see the tests).
 
 # Inserted 7 then 4: every key collides, 7 is yielded first. The standard
 # hashes would put 4 first (slot 3, 7 at slot 6).
@@ -98,9 +99,11 @@ suite "tsymex_0016_prc05n_userhash":
     check pinFind(intFirst, tLabel("fourFirst")).status == sxSat
     check pinFind(intFirst, tLabel("sevenFirst")).status == sxUnsat
 
-  test "a string key with a module-local hash":
-    check pinFind(strFirst, tLabel("aFirst")).status == sxSat
-    pinDecline(strFirst, declKey, feTableIterOrder, tLabel("bFirst"))
+  test "a string key with a module-local hash the instance does not reach":
+    # As the int key's: `Table[string, int]`'s instance was made before
+    # this module's `hash(string)` and calls `hashes.nim`'s.
+    check pinFind(strFirst, tLabel("bFirst")).status == sxSat
+    check pinFind(strFirst, tLabel("aFirst")).status == sxUnsat
 
   test "an mpairs view over an enum key with its own hash":
     check pinFind(enumView, tLabel("moved")).status == sxSat

@@ -277,6 +277,75 @@ proc clearPutBody(n: int) =
     if v == 1: symexTarget("stale")
     break
 
+# ---- (5) a dead slot written through the view, then `clear` (step 4d) -------
+# `clearImpl` resets every slot, the view's dead one included: a value
+# written through the view after its key left reads zero past a `clear`,
+# whether the Table had entries left or not.
+proc goneClearBody(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    t.del(5)
+    t.del(7)
+    v = 9
+    t.clear()
+    if v == 9: symexTarget("kept")
+    if v == 0: symexTarget("zeroed")
+    break
+
+# The view on 4 (slot 3), 5 left in the Table when the clear runs.
+proc goneClearRm(n: int) =
+  var t = initTable[int, int]()
+  t[4] = 1
+  t[5] = 2
+  for k, v in t.mpairs:
+    t.del(4)
+    v = 9
+    t.clear()
+    if v == 9: symexTarget("kept")
+    if v == 0: symexTarget("zeroed")
+    break
+
+proc wrClr(v: var int; t: var Table[int, int]): int =
+  v = 9
+  t.clear()
+  v
+
+# The write and the clear in a callee given the view.
+proc goneClearCallee(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    t.del(5)
+    t.del(7)
+    let r = wrClr(v, t)
+    if r == 9: symexTarget("kept")
+    if r == 0: symexTarget("zeroed")
+    break
+
+proc clrPutOther(t: var Table[int, int]) =
+  t.clear()
+  t[60] = 3
+
+# The clear in a callee not given the view, then 60 put in (slot 63): the
+# Table's keys after the call are as they were after the write, but the
+# slot was reset in between.
+proc goneClearCall(n: int) =
+  var t = initTable[int, int]()
+  t[4] = 1
+  t[5] = 2
+  for k, v in t.mpairs:
+    t.del(4)
+    t.del(5)
+    t[60] = 3
+    v = 9
+    clrPutOther(t)
+    if v == 9: symexTarget("kept")
+    if v == 0: symexTarget("zeroed")
+    break
+
 suite "tsymex_0016_prc05n_holders":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 815
@@ -357,3 +426,13 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(ptrCalleeCol, tLabel("stale")).status == sxUnsat
     check pinFind(ptrCalleeNonCol, tLabel("emptied")).status == sxSat
     check pinFind(ptrCalleeNonCol, tLabel("stale")).status == sxUnsat
+
+  test "a dead slot written through the view, then a clear":
+    check pinFind(goneClearBody, tLabel("zeroed")).status == sxSat
+    check pinFind(goneClearBody, tLabel("kept")).status == sxUnsat
+    check pinFind(goneClearRm, tLabel("zeroed")).status == sxSat
+    check pinFind(goneClearRm, tLabel("kept")).status == sxUnsat
+    check pinFind(goneClearCallee, tLabel("zeroed")).status == sxSat
+    check pinFind(goneClearCallee, tLabel("kept")).status == sxUnsat
+    check pinFind(goneClearCall, tLabel("zeroed")).status == sxSat
+    check pinFind(goneClearCall, tLabel("kept")).status == sxUnsat

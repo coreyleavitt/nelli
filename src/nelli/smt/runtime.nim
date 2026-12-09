@@ -5403,8 +5403,10 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
     var movedWrite: seq[string]                          ## RFC-0016 PRC-05m
     ## RFC-0005 S8cn: a `slot` entry whose key may have left, for the fork below.
     var removal: seq[tuple[local: string; ty: IRType; tab, snap: SymVal;
-                           key: Z3AnyAst; rm: Z3Bool; gone: bool]]
+                           key: Z3AnyAst; rm: Z3Bool; gone: bool; cell: int]]
       ## CRH-07: `key` is owned; a raw one outlived its `keyO`.
+      ## RFC-0016 PRC-05n: `cell` is a pointer entry's cell entry
+      ## (`w.frame.addrCells`), whose memory each arm stores; -1 for a view.
     for c in w.frame.addrCells:
       if c.view and env2.hasKey(viewFreedPrefix & c.local):
         env2.del(viewFreedPrefix & c.local)
@@ -5431,11 +5433,14 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
       let cur = curO.get
       let tabO = locGet(env2[c.slot], c.path, @[])
       let tabV = if tabO.isSome: tabO.get else: env2[c.slot]
-      let keyO = if tabV.kind == svTable: tabKeyTerm(c.ixs[0], tabV.tabKeyTy)
+      # RFC-0016 PRC-05n: the key the pointer's slot holds on this path.
+      let slotKey = slotKeyOf(env2, c.local, c.ixs[0])
+      let keyO = if tabV.kind == svTable: tabKeyTerm(slotKey, tabV.tabKeyTy)
                  else: none(Z3AnyAst)
       if keyO.isNone:
         viewWhy = "the table is not a modelled Table value"
         continue
+      let gone = env2.hasKey(viewGonePrefix & c.local)
       let snapC = addrSnapName(depth, cc.cell)
       let snapT = addrSnapName(depth, c.slot)
       let snapO = if env2.hasKey(snapT): locGet(env2[snapT], c.path, @[])
@@ -5444,34 +5449,34 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
       let tabCh = snapO.isSome and not sameSymVal(tabV, snapO.get)
       if not cellCh and not tabCh: continue
       if q == nil: q = forkPath(p, p.pc, p.env)
+      # RFC-0016 PRC-05n: a key removed goes to the removal fork below.
+      var rm = mkBool(ctx, false)
       if tabCh and snapO.get.kind == svTable:
         # A key added may have rehashed the Table, moving the slot the
-        # pointer is on; a key removed leaves it on a slot `del` refills.
-        # Each declines where it happens; the walk goes on where neither was.
+        # pointer is on: declined where it happens; the walk goes on where
+        # it was not.
         let g = tabV.tabSize > snapO.get.tabSize
-        let rm = presenceRemoved(tabV.tabPresentRaw, snapO.get.tabPresentRaw)
-        for (arm, why) in [(g, "added to the Table while a pointer to its " &
-                               "`mpairs` view is held: Nim may have rehashed " &
-                               "the Table, which may move the slot the " &
-                               "pointer is on, by a capacity not modelled"),
-                           (rm, "removed from the Table while a pointer to " &
-                                "its `mpairs` view is held: the slot is one " &
-                                "Nim's `del` may refill from another entry")]:
-          if guardLiteral(arm) == glFalse or
-             loopArmInfeasible(ctx, q, arm, w.settings):
-            continue
-          let dq = forkPath(q, q.pc & @[arm], env2)
+        rm = presenceRemoved(tabV.tabPresentRaw, snapO.get.tabPresentRaw)
+        if guardLiteral(g) != glFalse and
+           not loopArmInfeasible(ctx, q, g, w.settings):
+          let dq = forkPath(q, q.pc & @[g], env2)
           taintInPlace(dq, w.degrade(feUnsupportedOp,
-            "a key was " & why & " (RFC-0016 PRC-05i; feUnsupportedOp)"))
+            "a key was added to the Table while a pointer to its `mpairs` " &
+            "view is held: Nim may have rehashed the Table, which may move " &
+            "the slot the pointer is on, by a capacity not modelled " &
+            "(RFC-0016 PRC-05i; feUnsupportedOp)"))
           result.add drainPendingLowerEffects(dq)
-          q = forkPath(q, q.pc & @[not arm], q.env)
+          q = forkPath(q, q.pc & @[not g], q.env)
       if cellCh and tabCh:
         viewWhy = "the pointer to the view and the table were both written " &
                   "in one statement"
+      elif cellCh and gone:
+        # On the emptied slot a write stays in the slot: the Table is alone.
+        env2[c.local] = cur
       elif cellCh:
         var e2 = env2
         const tabTmp = addrSnapPrefix & "tab"
-        e2[addrSnapPrefix & "key"] = c.ixs[0]
+        e2[addrSnapPrefix & "key"] = slotKey
         e2[tabTmp] = tabV
         e2[c.local] = cur
         let t2 = lower(e2, mkTableSet(mkVar(tabTmp),
@@ -5483,6 +5488,9 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
           continue
         env2[c.slot] = holder.get
         env2[c.local] = cur
+      elif gone or guardLiteral(rm) != glFalse:
+        removal.add (local: c.local, ty: c.ty, tab: tabV, snap: snapO.get,
+                     key: keyO.get, rm: rm, gone: gone, cell: ci)
       else:
         let nv = tabValAt(ctx, tabV, keyO.get.raw)
         let st = addrEntryStore(ctx, q, cc, refAst, nv)
@@ -5659,7 +5667,7 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
               env2[c.local] = tabValAt(ctx, tabV, keyO.get.raw)
             else:
               removal.add (local: c.local, ty: c.ty, tab: tabV, snap: snapO.get,
-                           key: keyO.get, rm: rm, gone: gone)
+                           key: keyO.get, rm: rm, gone: gone, cell: -1)
           continue
         if not env2.hasKey(c.local) or not env2.hasKey(c.cell) or
            env2[c.cell].kind != svPtr:
@@ -5781,50 +5789,105 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
              " (RFC-0005 S8cn; feUnsupportedOp)"))
     elif removal.len == 1:
       # RFC-0005 S8cn (item 4): as `parseTableForLoop`'s `reload`, for the
-      # callee's own reads. The key is kept; or it left a one-entry table and
-      # the slot is empty (reading zero until written); or it was put back on
-      # that slot; else the slot depends on the hashes.
+      # callee's own reads. RFC-0016 PRC-05n: exact where the slot is told
+      # without the hashes; else a free choice of what the slot holds,
+      # replay-gated (`feTableIterOrder`).
       let r = removal[0]
       let lenNow = r.tab.tabSize
       let held = wrap[Z3Bool](ctx, checkedSelect(ctx, r.tab.tabPresentRaw.raw, r.key.raw))
       let empty = lenNow == mkInt(ctx, 0)
-      let back = lenNow == mkInt(ctx, 1) and held
       let one = r.snap.tabSize == mkInt(ctx, 1)
       let goneName = viewGonePrefix & r.local
-      # RFC-0016 PRC-05n: a Table left with no entry fills no slot, whatever
-      # its size was.
-      let onSlot = if r.gone: empty else: r.rm and empty
-      # The gone marker's value: the emptied slot is the key's home (so the
-      # key put back lands on it).
+      let zeroV = defaultZero(r.ty, "__viewGoneZero")
+      # The gone marker's value: the emptied slot is its key's home (a
+      # one-entry Table's only slot), so the key put back alone lands on it.
       let home = if r.gone and env2[goneName].kind == svBool: env2[goneName].bo
                  elif r.gone: mkBool(ctx, false)
                  else: one
-      let putBack = if r.gone: back and home else: r.rm and one and back
+      let back = home and lenNow == mkInt(ctx, 1) and held
       var keep = env2
       keep[r.local] = tabValAt(ctx, r.tab, r.key.raw)
       keep.del(goneName)
-      var slotEnv = env2
+      var arms: seq[tuple[cond: Z3Bool; env: Env; store: bool]]
       if not r.gone:
-        slotEnv[r.local] = defaultZero(r.ty, "__viewGoneZero")
-        slotEnv[goneName] = SymVal(kind: svBool, bo: one)
-      var arms: seq[Z3Bool]
-      arms.add onSlot
-      arms.add putBack
-      if not r.gone: arms.add(not r.rm)
-      result.add drainPendingLowerEffects(forkPath(q, q.pc & @[onSlot], slotEnv))
-      result.add drainPendingLowerEffects(forkPath(q, q.pc & @[putBack], keep))
-      if not r.gone:
-        result.add drainPendingLowerEffects(forkPath(q, q.pc & @[not r.rm], keep))
-      var none = mkBool(ctx, true)
-      for a in arms: none = none and not a
+        # The key kept; or it left and the Table is empty, the slot reading
+        # zero until written; or it is the one entry of a one-entry Table,
+        # put back on its home slot.
+        var stayEnv = env2
+        stayEnv[r.local] = zeroV
+        stayEnv[goneName] = SymVal(kind: svBool, bo: one)
+        arms.add (cond: not r.rm, env: keep, store: true)
+        arms.add (cond: r.rm and empty, env: stayEnv, store: true)
+        arms.add (cond: r.rm and back, env: keep, store: true)
+      else:
+        # A dead slot ends its probe run: no removal fills it (the backshift
+        # stops there), only a key put in. With none, it stays as it was; a
+        # Table emptied leaves it zero or as it was, one where it is zero.
+        let added = presenceAdded(r.tab.tabPresentRaw, r.snap.tabPresentRaw)
+        let stay = (if sameSymVal(env2[r.local], zeroV): not added or empty
+                    else: not added)
+        arms.add (cond: stay, env: env2, store: false)
+        arms.add (cond: back and not stay, env: keep, store: true)
+      var freeArm = mkBool(ctx, true)
+      for a in arms: freeArm = freeArm and not a.cond
+      var outs: seq[tuple[path: Path; store: bool]]
+      for a in arms:
+        if guardLiteral(a.cond) == glFalse: continue
+        outs.add (path: forkPath(q, q.pc & @[a.cond], a.env), store: a.store)
       # `degrade` reports at once, so the arm is taken only if it can happen.
-      if not loopArmInfeasible(ctx, q, none, w.settings):
-        let dq = forkPath(q, q.pc & @[none], env2)
-        taintInPlace(dq, w.degrade(feUnsupportedOp,
-          "a key was removed from the Table a callee holds with its `mpairs` " &
-               "view: the view's slot depends on the keys' hashes, which are " &
-               "not modelled (RFC-0005 S8cn; feUnsupportedOp)"))
-        result.add drainPendingLowerEffects(dq)
+      if guardLiteral(freeArm) != glFalse and
+         not loopArmInfeasible(ctx, q, freeArm, w.settings):
+        let d = w.degrade(feTableIterOrder,
+          "a key was removed from, or put in, the Table a callee holds with " &
+          "its `mpairs` view: the entry the view's slot holds, or none, " &
+          "hangs on the keys' hashes (Nim's `del` backshift, " &
+          "`delImplIdx`); the walk takes either and replays a witness " &
+          "against the real layout (RFC-0016 PRC-05n; feTableIterOrder)")
+        # The slot empty: it reads zero, a dead slot as it was or, where a
+        # key may have filled it and left, zero.
+        var goneEnv = env2
+        if not r.gone:
+          goneEnv[r.local] = zeroV
+          goneEnv[goneName] = SymVal(kind: svBool, bo: mkBool(ctx, false))
+        outs.add (path: forkPathTainted(q, q.pc & @[freeArm], goneEnv, d),
+                  store: not r.gone)
+        if r.gone and guardLiteral(r.rm) != glFalse and
+           not sameSymVal(env2[r.local], zeroV):
+          var zeroEnv = env2
+          zeroEnv[r.local] = zeroV
+          outs.add (path: forkPathTainted(q, q.pc & @[freeArm, r.rm], zeroEnv, d),
+                    store: true)
+        # The slot holding one present entry, whose key `K'` it now tracks.
+        var fresh: seq[Z3Bool]
+        let k2 = allocateSym(r.tab.tabKeyTy, freshDegradeName("__tabSlotKey"),
+                             fresh)
+        let k2O = tabKeyTerm(k2, r.tab.tabKeyTy)
+        if k2O.isSome:
+          let in2 = wrap[Z3Bool](ctx, checkedSelect(ctx,
+            r.tab.tabPresentRaw.raw, k2O.get.raw))
+          var heldEnv = env2
+          heldEnv[viewKeyPrefix & r.local] = k2
+          heldEnv[r.local] = tabValAt(ctx, r.tab, k2O.get.raw)
+          heldEnv.del(goneName)
+          outs.add (path: forkPathTainted(q, q.pc & @[freeArm] & fresh & @[in2],
+                                          heldEnv, d), store: true)
+      for o in outs:
+        let fq = o.path
+        if o.store and r.cell >= 0:
+          # A pointer to the view: its memory holds the slot's value.
+          let ce = w.frame.addrCells[r.cell]
+          let st =
+            if fq.env.hasKey(ce.cell) and fq.env[ce.cell].kind == svPtr:
+              addrEntryStore(ctx, fq, ce, fq.env[ce.cell].ptrAst,
+                             fq.env[r.local])
+            else: none(SymVal)
+          if st.isSome: fq.env[r.local] = st.get
+          else:
+            taintInPlace(fq, w.degrade(feUnsupportedOp,
+              "RFC-0005 S8bs: the `var` formal(s) " & displayName(r.local) &
+                   " are bound to a part of an address-taken variable that " &
+                   "the walk no longer finds in its cell (feUnsupportedOp)"))
+        result.add drainPendingLowerEffects(fq)
       continue
     result.add drainPendingLowerEffects(q)
 

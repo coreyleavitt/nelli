@@ -313,6 +313,14 @@ proc qParam(s: seq[Two]) =        ## an input element holds its discriminator's 
   if s.len > 0 and s[0].k == kA and s[0].i == 3 and
      s[0].j == kA and s[0].p == 4: symexTarget("hit")
 
+proc qParamU(s: seq[Two]; v: uint32) =
+  ## the same with an unchecked write in the region: the ghost leaves are on
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  if s.len > 0 and s[0].k == kA and s[0].i == 3 and
+     s[0].j == kA and s[0].p == 4 and o.k == kB: symexTarget("hit")
+
 template ubOnly(fn: untyped) =
   ## cpp: the read through a member that is not active is decided undefined,
   ## nothing declined
@@ -396,6 +404,9 @@ suite "RFC-0016 PRC-53f: a multi-variant stored as leaves":
   test "an input seq element: no member moved":
     check pinFind(qParam, tLabel("hit")).status == sxSat
     check symexFind(qParam,
+      tUndefined({UbKind(ubInactiveVariantField)})).status == sxUnsat
+    check pinFind(qParamU, tLabel("hit")).status == sxSat
+    check symexFind(qParamU,
       tUndefined({UbKind(ubInactiveVariantField)})).status == sxUnsat
   test "a tuple part of a ref cell":
     when defined(cpp):

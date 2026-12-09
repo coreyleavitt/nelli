@@ -60,6 +60,7 @@ type
   SimStmtKind* = enum
     sskPut,                ## `t[key] = ...`
     sskDel,                ## `t.del(key)`
+    sskClear,              ## `t.clear()` (RFC-0016 PRC-05n step 4c)
     sskIf                  ## `if c1: ... elif c2: ... else: ...`
 
   SimArm* = object
@@ -74,6 +75,8 @@ type
       hc*: int64           ## `key`'s hash code; 0: `genHash(key)` (an
                            ## integer key). RFC-0016 PRC-05n: a string key
                            ## is an id with its `genHashStr`.
+    of sskClear:
+      discard
     of sskIf:
       arms*: seq[SimArm]
 
@@ -327,6 +330,19 @@ func del*(t: var SlotTable; key: int64; hc0 = 0'i64) =
         break
     t.data[j] = t.data[i]
 
+func clear*(t: var SlotTable) =
+  ## `t.clear()` (`clearImpl`): every cell emptied, the slot count kept. An
+  ## OrderedTable's `first` / `last` reset; its cells keep `next`, which
+  ## `clearImpl` does not touch (a walk past it follows the old links).
+  for c in t.data.mitems:
+    c.filled = false
+    c.key = 0
+    c.hc = 0
+  t.counter = 0
+  if t.ordered:
+    t.first = -1
+    t.last = -1
+
 func cmpHolds(c: SimCmp; x, lit: int64; litLeft: bool): bool =
   let (a, b) = if litLeft: (lit, x) else: (x, lit)
   case c
@@ -351,6 +367,8 @@ func run*(t: var SlotTable; body: seq[SimStmt]; loopKey: int64;
       if s.onLoopKey: t.put(loopKey, loopHc) else: t.put(s.key, s.hc)
     of sskDel:
       if s.onLoopKey: t.del(loopKey, loopHc) else: t.del(s.key, s.hc)
+    of sskClear:
+      t.clear()
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
@@ -373,19 +391,22 @@ func viewState(t: SlotTable; iter, slot: int): ViewState =
 
 func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
               iter, slot: int; states: var seq[ViewState];
-              resized: var bool) =
+              resized, cleared: var bool) =
   ## RFC-0016 PRC-05n. `run`, recording the view's slot after each change.
+  ## Step 4c: `cleared` once a `clear` runs.
   for s in body:
     case s.kind
-    of sskPut, sskDel:
+    of sskPut, sskDel, sskClear:
       let slots = t.data.len
       t.run(@[s], loopKey, loopHc)
       if t.data.len != slots: resized = true
+      if s.kind == sskClear: cleared = true
       states.add t.viewState(iter, slot)
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
-          t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized)
+          t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized,
+                     cleared)
           break
 
 func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
@@ -436,11 +457,17 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
   ## would be on the freed store) and, within an iteration, the keys present
   ## decide the slot: two points with the same keys and different entries
   ## there are told apart by nothing a read of the table sees.
+  ## RFC-0016 PRC-05n step 4c: nor where a `clear` ran. `clearImpl` resets
+  ## every slot, the view's dead one included, but an empty state does not
+  ## record whether its slot was reset since a write through the view (a
+  ## `del` resets only the slots it empties): until the state does, such a
+  ## trace keeps the free choice.
   result.exact = not t.ordered
   if t.ordered:
     result.walk = t.walk(body, maxVisits)
     return
   var resized = false
+  var cleared = false
   let hi = t.data.high
   for h in 0 .. hi:
     if h >= t.data.len:
@@ -456,9 +483,10 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
       let it = result.walk.visits.len
       result.walk.visits.add k
       result.states.add t.viewState(it, h)
-      t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized)
+      t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized,
+                 cleared)
   result.walk.fin = weEnds
-  if resized: result.exact = false
+  if resized or cleared: result.exact = false
   for i in 0 ..< result.states.len:
     for j in i + 1 ..< result.states.len:
       let a = result.states[i]

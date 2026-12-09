@@ -202,6 +202,79 @@ proc ptrCalleeNonCol(n: int) =
     if r == 1: symexTarget("stale")
     break
 
+# ---- (4) a call in the loop body that changes the Table (step 4c) -----------
+# `tableWalkSim` reads through a call handing the Table to a routine of the
+# program: the routine's changes, a formal given a key literal or the loop key
+# reading as it, are the body's. A change it cannot read keeps the free
+# choice.
+proc rmOnly(t: var Table[int, int]; d: int) =
+  t.del(d)
+
+proc rmCalc(t: var Table[int, int]; d: int) =
+  t.del(d + 2)
+
+proc rmGen[T](t: var Table[int, int]; d: T) =
+  t.del(d)
+
+proc callRmKey(n: int) =
+  if n == 0 or n == 1: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    rmOnly(t, k)
+    if v == n: symexTarget("moved")
+    if v == 1: symexTarget("stale")
+    break
+
+proc callRmLit(n: int) =
+  if n == 0 or n == 1: return
+  var t = initTable[int, int]()
+  t[4] = 1
+  t[5] = n
+  for k, v in t.mpairs:
+    rmOnly(t, 4)
+    if v == 0: symexTarget("emptied")
+    if v == 1: symexTarget("stale")
+    break
+
+# Deletes 5 (`3 + 2`): a key the simulation does not compute.
+proc callRmCalc(n: int) =
+  if n == 0 or n == 1: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    rmCalc(t, 3)
+    if v == n: symexTarget("moved")
+    if v == 1: symexTarget("stale")
+    break
+
+# A generic routine: not read.
+proc callRmGen(n: int) =
+  if n == 0 or n == 1: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    rmGen(t, 5)
+    if v == n: symexTarget("moved")
+    if v == 1: symexTarget("stale")
+    break
+
+# `clear` in the body, then 7 put back on its home slot, the view's.
+proc clearPutBody(n: int) =
+  if n == 0 or n == 1 or n == 3: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    t.clear()
+    t[7] = 3
+    if v == 3: symexTarget("landed")
+    if v == 1: symexTarget("stale")
+    break
+
 suite "tsymex_0016_prc05n_holders":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 815
@@ -244,15 +317,28 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(calleeRmWrite, tLabel("back")).status == sxUnsat
 
   test "a pointer read after a del in the loop body":
+    # Step 4c: the call (`ptrRd`, no change) is read through, so the loop
+    # takes the parse-time layout and the slot is exact.
     check pinFind(ptrBodyCol, tLabel("moved")).status == sxSat
-    # `stale` is unreachable natively, but the walk cannot rule it out: a
-    # body with a call takes no parse-time layout (`tableWalkSim`), so the
-    # order the loop yields its keys and the slot a key put in lands on are
-    # the free, replay-gated choice, and replay refutes the candidates
-    # reaching it (`feReplayRefuted`). A decline, never a trusted verdict.
-    pinDecline(ptrBodyCol, declKey, feTableIterOrder, tLabel("stale"))
+    check pinFind(ptrBodyCol, tLabel("stale")).status == sxUnsat
     check pinFind(ptrBodyNonCol, tLabel("emptied")).status == sxSat
-    pinDecline(ptrBodyNonCol, declKey, feTableIterOrder, tLabel("stale"))
+    check pinFind(ptrBodyNonCol, tLabel("stale")).status == sxUnsat
+
+  test "a call in the body removing the view's key":
+    check pinFind(callRmKey, tLabel("moved")).status == sxSat
+    check pinFind(callRmKey, tLabel("stale")).status == sxUnsat
+    check pinFind(callRmLit, tLabel("emptied")).status == sxSat
+    check pinFind(callRmLit, tLabel("stale")).status == sxUnsat
+
+  test "a call in the body whose change is not read":
+    check pinFind(callRmCalc, tLabel("moved")).status == sxSat
+    pinDecline(callRmCalc, declKey, feTableIterOrder, tLabel("stale"))
+    check pinFind(callRmGen, tLabel("moved")).status == sxSat
+    pinDecline(callRmGen, declKey, feTableIterOrder, tLabel("stale"))
+
+  test "a clear in the body, then a put on the view's slot":
+    check pinFind(clearPutBody, tLabel("landed")).status == sxSat
+    check pinFind(clearPutBody, tLabel("stale")).status == sxUnsat
 
   test "a pointer read after a del in a callee":
     check pinFind(ptrCalleeCol, tLabel("moved")).status == sxSat

@@ -34833,9 +34833,18 @@ const tabSimMaxVisits = 64
   ## RFC-0016 W-19i. The most keys `tableWalkSim` follows a walk through;
   ## past it the loop keeps its named decline.
 
+var simBinds {.compileTime.}: seq[tuple[formal, actual: NimNode]]
+  ## RFC-0016 PRC-05n step 4c. While `simBody` reads a callee's body
+  ## (`simCall`): each formal the call binds to a key literal or the loop
+  ## key, with that actual. A formal of neither is unbound: a change keyed by
+  ## it is not simulated.
+var simCallStack {.compileTime.}: seq[NimNode]
+  ## RFC-0016 PRC-05n step 4c. The callees `simBody` is inside (recursion).
+
 proc simPeel(n: NimNode): NimNode =
   ## RFC-0016 W-19i. `n` past the compiler's hidden conversions and the
   ## `StmtListExpr(Empty, e)` a template call (`!=`, `>`) leaves.
+  ## RFC-0016 PRC-05n step 4c: and a bound formal (`simBinds`) to its actual.
   result = n
   while true:
     if result.kind in {nnkHiddenStdConv, nnkPar} and result.len >= 1:
@@ -34843,6 +34852,14 @@ proc simPeel(n: NimNode): NimNode =
     elif result.kind == nnkStmtListExpr and result.len == 2 and
          result[0].kind == nnkEmpty:
       result = result[1]
+    elif result.kind == nnkSym and simBinds.len > 0:
+      var hit = false
+      for b in countdown(simBinds.high, 0):
+        if containsSym(@[simBinds[b].formal], result):
+          result = simBinds[b].actual
+          hit = true
+          break
+      if not hit: return
     else: return
 
 proc simIntLit(n: NimNode; v: var int64): bool =
@@ -35027,12 +35044,17 @@ proc simTabOp(n0, tab, keySym: NimNode): SimStmt =
   ## RFC-0016 PRC-05n step 4a: and `discard tab.pop(key, x)` / `take`, a
   ## removal through `del`'s `delImplIdx` (an OrderedTable's: its `del`),
   ## `x` a variable other than `tab` and the loop's.
+  ## RFC-0016 PRC-05n step 4c: and `tab.clear()`, which hashes nothing (no
+  ## `simStdHash`: the puts after it are checked as any).
   let n = if n0.kind == nnkDiscardStmt and n0.len == 1: n0[0] else: n0
-  if n.kind notin {nnkCall, nnkCommand} or n.len < 3 or
+  if n.kind notin {nnkCall, nnkCommand} or n.len < 2 or
      n[0].kind != nnkSym or not isStdlibDecl(n[0]) or
      not simIsSym(n[1], tab):
     return nil
   let name = n[0].strVal
+  if name == "clear":
+    return (if n.len == 2 and n0 == n: SimStmt(kind: sskClear) else: nil)
+  if n.len < 3: return nil
   let popped = name in ["pop", "take"] and n.len == 4 and n0 != n
   if not (name == "[]=" and n.len == 4 and n0 == n or
           name == "del" and n.len == 3 and n0 == n or popped):
@@ -35048,7 +35070,7 @@ proc simTabOp(n0, tab, keySym: NimNode): SimStmt =
   let kind = if name == "[]=": sskPut else: sskDel
   var lit = 0'i64
   var hc = 0'i64
-  if keySym != nil and simIsSym(n[2], keySym):
+  if keySym != nil and simIsSym(simPeel(n[2]), keySym):
     if kind == sskDel: SimStmt(kind: sskDel, onLoopKey: true)
     else: SimStmt(kind: sskPut, onLoopKey: true)
   elif simKeyLit(n[2], lit, hc):
@@ -35063,13 +35085,116 @@ proc simHasKind(n: NimNode; kinds: set[NimNodeKind]): bool =
   false
 
 proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
+             mutated: var bool; ok: var bool): seq[SimStmt]
+
+proc simModuleOf(sym: NimNode): NimNode =
+  ## RFC-0016 PRC-05n step 4c. The module `sym` is declared in, or nil.
+  var o = sym
+  for _ in 0 .. 64:
+    if o.kind != nnkSym: return nil
+    if o.symKind == nskModule: return o
+    o = o.owner
+  nil
+
+proc simCall(s, tab, keySym, lentSym: NimNode;
+             mutated: var bool; ok: var bool): seq[SimStmt] =
+  ## RFC-0016 PRC-05n step 4c. `s`, a statement whose one part naming `tab`
+  ## is a call (bare, `discard`ed, a `let` / `var` initializer or an
+  ## assignment's value) handing `tab` to a routine of the program, as the
+  ## table changes of the routine's body (`simBody`, `tab` its formal). The
+  ## routine is a non-generic `proc` / `func` declared at the top level of
+  ## `tab`'s module (no capture), with a body free of `return`, `raise`,
+  ## `yield`, `try` and `defer`, not already being read (recursion), given
+  ## `tab` once and directly, and no other actual naming `tab` (an alias)
+  ## or `lentSym`. A formal given a key literal or the loop key reads as it
+  ## (`simBinds`); the formals join `simLoopVars` (a `pop` writing one is
+  ## not simulated). `ok` false for any other statement.
+  template refuse() =
+    ok = false
+    return
+  var call = s
+  case s.kind
+  of nnkDiscardStmt:
+    if s.len != 1: refuse()
+    call = s[0]
+  of nnkLetSection, nnkVarSection:
+    if s.len != 1 or s[0].kind != nnkIdentDefs or s[0].len != 3 or
+       mentionsSym(s[0][0], tab) or mentionsSym(s[0][1], tab):
+      refuse()
+    call = s[0][2]
+  of nnkAsgn:
+    if mentionsSym(s[0], tab): refuse()
+    call = s[1]
+  else: discard
+  call = simPeel(call)
+  if call.kind notin {nnkCall, nnkCommand} or call[0].kind != nnkSym or
+     call[0].symKind notin {nskProc, nskFunc} or isStdlibDecl(call[0]) or
+     not isUserCallee(call[0]):
+    refuse()
+  let callee = call[0]
+  let home = simModuleOf(tab)
+  if home == nil or callee.owner.kind != nnkSym or
+     callee.owner.symKind != nskModule or
+     not containsSym(@[home], callee.owner):
+    refuse()
+  for c in simCallStack:
+    if containsSym(@[c], callee): refuse()
+  if simCallStack.len >= 4: refuse()
+  let impl = callee.getImpl
+  if impl.kind notin {nnkProcDef, nnkFuncDef} or impl.len < 7 or
+     impl[2].kind != nnkEmpty or impl[6].kind == nnkEmpty:
+    refuse()
+  let body = impl[6]
+  if mentionsSym(body, tab) or
+     simHasKind(body, {nnkReturnStmt, nnkRaiseStmt, nnkYieldStmt,
+                       nnkTryStmt, nnkDefer}):
+    refuse()
+  var formals: seq[tuple[sym, ty: NimNode]]
+  for i in 1 ..< impl[3].len:
+    let d = impl[3][i]
+    if d.kind != nnkIdentDefs or d.len < 3: refuse()
+    for j in 0 ..< d.len - 2:
+      if d[j].kind != nnkSym: refuse()
+      formals.add (d[j], d[^2])
+  if formals.len != call.len - 1: refuse()
+  var tabFormal: NimNode = nil
+  var binds: seq[tuple[formal, actual: NimNode]]
+  for i, f in formals:
+    let a = call[i + 1]
+    if lentSym != nil and mentionsSym(a, lentSym): refuse()
+    if simIsSym(a, tab):
+      if tabFormal != nil: refuse()
+      tabFormal = f.sym
+      continue
+    if mentionsSym(a, tab): refuse()
+    # Only an immutable formal reads as its actual throughout the body.
+    if f.ty.kind == nnkVarTy or f.ty.kind == nnkBracketExpr and
+       f.ty.len >= 1 and f.ty[0].kind == nnkSym and f.ty[0].strVal == "sink":
+      continue
+    let p = simPeel(a)
+    var v, hc: int64
+    if keySym != nil and simIsSym(p, keySym) or simKeyLit(p, v, hc):
+      binds.add (f.sym, p)
+  if tabFormal == nil: refuse()
+  let nb = simBinds.len
+  let nl = simLoopVars.len
+  simBinds.add binds
+  simCallStack.add callee
+  for f in formals: simLoopVars.add f.sym
+  result = simBody(stmtListItems(body), tabFormal, keySym, nil, mutated, ok)
+  simBinds.setLen nb
+  simCallStack.setLen simCallStack.len - 1
+  simLoopVars.setLen nl
+
+proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
              mutated: var bool; ok: var bool): seq[SimStmt] =
   ## RFC-0016 W-19i. The table changes of `stmts` as `SimStmt`s: each
   ## statement reads `tab` at most, or is a `simTabOp`, or an `if` over
   ## `simCond`s whose arms are such statements. `ok` false for any other.
   ## `lentSym` (a `keys` or, PRC-05n step 4a, a `values` loop: the variable
   ## views the slot, which a change may move): it is not read after a
-  ## change.
+  ## change. RFC-0016 PRC-05n step 4c: or a call handing `tab` to a routine
+  ## whose body is such statements (`simCall`), its changes in its place.
   for s in stmts:
     if not ok: return
     if simTabReadOnly(s, tab):
@@ -35083,8 +35208,11 @@ proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
       mutated = true
       continue
     if s.kind != nnkIfStmt:
-      ok = false
-      return
+      # RFC-0016 PRC-05n step 4c: a call handing `tab` to a routine.
+      let ops = simCall(s, tab, keySym, lentSym, mutated, ok)
+      if not ok: return
+      result.add ops
+      continue
     var arms: seq[SimArm]
     var anyMut = false
     for br in s:

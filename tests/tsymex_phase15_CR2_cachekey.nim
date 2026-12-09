@@ -1959,8 +1959,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-96 (755->756, renumbered from 816 at landing): the symbolic `filter`/`map`/`sort`/`isSorted` recursive definitions carry the RFC-0005 S8bi fuel (a last argument, out only where the base case holds already). No verdict changes; the emitted Z3 terms change, no key bytes change.
     check parseInt(symexWalkerVersion) >= 756
     ## RFC-0016 PRC-05n (756->757, renumbered from 815 at landing): an `mpairs` view held past a removal from a Table of two or more entries takes the slot as any present entry or none, a free choice replay-gated under `feTableIterOrder` (`Ex<THd:`); a Table left with no entry is exact. Verdicts change; key bytes change for a view's loop.
-    check symexWalkerVersion == "757"
     check parseInt(symexWalkerVersion) >= 757
+    ## RFC-0016 PRC-05n-b (757->820, placeholder): an `mpairs` loop whose body branches on a condition the Table simulation does not decide (one on a parameter) splits the simulated trace per outcome; the loop records the outcome taken (a path code) and the view's reload selects the trace's points by it. Verdicts change (`feTableIterOrder` free choices become `sxUnsat` / `sxSat`); key bytes change for such a loop.
+    check symexWalkerVersion == "820"
+    check parseInt(symexWalkerVersion) >= 820
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

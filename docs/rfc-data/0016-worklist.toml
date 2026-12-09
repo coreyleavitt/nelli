@@ -887,12 +887,33 @@ pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05n_backshift", "tsymex_0016_p
 id = "PRC-05n-b"
 table = "5.2b"
 title = "An `mpairs` loop whose body branches on a condition the Table simulation does not decide (one on a parameter) has no simulated layout, so every reload of the view past a removal is the free choice"
-state = "open"
-note = "`tableWalkSim` decides an `if` only on the loop key or `len` against a literal; any other condition (`if n > 0`) sets `sim.ok` false for the whole loop, and every reload there, even a read one, is the `feTableIterOrder` free choice. Plan: simulate an undecided condition by splitting the trace per arm, each arm's states carrying the condition (or its negation) as a guard, so the reload selects among the points whose guard holds on the path; the shape is `holdSwapIf` with `n > 0` (`tests/tsymex_0016_prc05n_tracepos.nim`, comment at line 63)."
+state = "closed"
+note = "closed on `wip/w5-p05nb` (walker 757 -> 820, placeholder). An undecided `if` in a simulated `mpairs` body (a condition `tableWalkSim` does not decide: on a parameter, the loop key against a parameter, or a builtin `len` / `high` / `low` call) no longer drops the loop's layout; it splits the trace. Each outcome (an arm, or the fall-through) is simulated, and the parsed loop records the outcome actually taken in a path code (`simGuardMark`, a fresh `tkg` var: one base-16 digit, nonzero, per executed undecided `if`, kept over the whole walk so iteration i's slot depends on earlier iterations' outcomes). A reload of the view selects the trace's points by that code (and the iteration, keys and position as before); an arm's entry and the fall-through are points of their own. Recording the outcome rather than re-lowering the condition at the reload keeps it right when the condition's operands change between the `if` and the reload. A loop-level `break` is followed only on a split trace, so loops without one keep their keys and key bytes. The condition must call nothing but a builtin `len` / `high` / `low` (`simGuardPure`, never the program's own routine of the name), must not read the Table or the view, and must sit in the loop's own body (not in a `simCall` callee); at most 14 arms an `if`. The trace fails closed (the free choice, as before) when paths disagree on the keys yielded, the summed visits pass `tabSimMaxVisits` (64: two undecided `if`s over a two-key walk are in, three are out), or the code passes 15 digits; also when a split `if` was not reached by the parsed loop (`guardsHit`). Left open: PRC-05n-c (a split `if` whose arm hands the Table to a callee, or one inside a callee) and PRC-05n-d (a reload inside one statement that puts a key back, sub-positions per arm)."
 source = "PRC-05n step 4i"
-evidence = "PRC-05n 4i run `p05n4i-red`: `holdSwapIf` with `n > 0`, `seven` `sxUnknown` with and without the liveness change"
+evidence = "RED at 8a0f545a (`scratchpad/p05nb-red1.log`): `holdSwapIfParam` and siblings, seven `sxUnknown`, five taint recorded; RED at 5649d734 for `condLen` (`p05nb-red-len.log`: free choice). Mutations (`scratchpad/p05nb-mut/summary`, base green first): no code condition at the reload turns `elseArm` \"other\" into a trusted wrong `sxUnsat` refuted natively; the else/fall-through recording the then digit makes `armsDiffer` keep not sat and `elseArm` a trusted wrong `sxUnsat`. Dropping the builtin-name gate on the `len` call leaves `condUserLen` declining through the parsed side (its inlined call leaves the split unreached), so that gate is fail-closed depth. Branch gate at dd356833 (`scratchpad/p05nb-gate4/summary`, local, one at a time): c and cpp for the ten `prc05n_*` and `prc05nb_undecided`; c for `prc05k_clearpop`, `prc05_s8cn`, `phase15_CR2_cachekey`, `universe` and the 21 audit/census/ratchet/inventory suites; 47/47 rc=0, 0 failed."
 cells = []
-pins = ["tsymex_0016_prc05n_tracepos"]
+pins = ["tsymex_0016_prc05nb_undecided", "tsymex_0016_prc05n_tracepos", "tsymex_0016_prc05_s8cn"]
+[[row]]
+id = "PRC-05n-c"
+table = "5.2b"
+title = "A split `if` (PRC-05n-b) whose arm hands the Table to a callee, or an undecided `if` inside a `simCall` callee, keeps the free choice"
+state = "open"
+note = "PRC-05n-b splits only in the loop's own body (`simGuardCond` requires `simCallStack.len == 0`): the parsed loop records the outcome where the `if` runs, and a callee's body is lowered at its call, not inside the loop's `simGuardMark`. Plan: (1) an arm containing a `simCall`: TDD a pin (`holdSwapIfParam` with the arm's changes moved into a top-level `proc change(t: var Table[int, int])`); the arm's SimStmts already come from `simCall`, so check `viewTrace` gives the callee's points the arm's code and that `exactAll` (callee, `not posOk`) still compares across codes; (2) an `if` inside the callee: thread the guard mark through the inlined callee (the callee's `if` matched by lineInfo in the callee body as parsed at the call), each call site its own digit; decline when the callee is reached twice in one iteration unless the digits stay distinct. Each step with a mutation that drops the code selection and turns the pin red."
+source = "PRC-05n-b (handoff b1, remaining 4)"
+evidence = "by construction: `simGuardCond` returns false under `simCallStack.len > 0`; no pin yet"
+cells = []
+pins = ["tsymex_0016_prc05nb_undecided"]
+
+[[row]]
+id = "PRC-05n-d"
+table = "5.2b"
+title = "A reload inside one statement of a simulated `mpairs` body, where the statement removes and puts back a key, conflicts with the statement's entry point (free choice)"
+state = "open"
+note = "Pre-existing since PRC-05n step 4h (positions are per body statement, two each), it applies to decided and split `if`s alike: the original `nestedIf` shape (outer arm `del(5); t[5] = 3` then an inner `if` whose arm reads the view) takes the free choice, because at 2k the reload's points (the arm's entry and the post-change state) share one position and their slots differ. The PRC-05n-b pin was reshaped around it (comment at `nestedIf` in `tests/tsymex_0016_prc05nb_undecided.nim`). Plan: give each `if` arm sub-positions (the arm's statement index under the enclosing statement's position, recorded by the parsed loop the way `simPosMark` records body positions), so a reload inside an arm selects the arm-local point; RED pin is the original `nestedIf` with an inner read; mutation: collapse sub-positions to the statement's and the pin returns to the free choice."
+source = "PRC-05n-b (handoff b1, remaining 3)"
+evidence = "PRC-05n-b build (handoff b1, known limit 3): the original `nestedIf` shape took the free choice at the inner reload; the pin was reshaped to avoid it"
+cells = []
+pins = ["tsymex_0016_prc05nb_undecided", "tsymex_0016_prc05n_tracepos"]
 [[row]]
 id = "PRC-05o"
 table = "5.2b"

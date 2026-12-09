@@ -1943,6 +1943,7 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05e-c (747->748, renumbered from 778 at landing): a by-value formal bound to the caller's cell where it is passed by address, a by-value seq read through a proc formal bound to a known closure literal (a local `let` holding one lambda that captures the seq and writes only its elements), and one seq passed to a `var` and a by-value formal are decided; a call through a proc value the scan cannot resolve declines. Verdicts change.
     check parseInt(symexWalkerVersion) >= 748
     ## RFC-0016 PRC-41b (748->749, renumbered from 781 at landing): a query holding a float `mod` circuit and no sequence term runs on the bit-level tactic pipeline (`fmodPipeline`); and a query holding a registered family's term (`fmod`) is first asked abstracted, the term a fresh constant under the family's lemmas, a SAT confirmed with the free constants fixed (`familyAbstractionCheck`). Verdicts change; no key bytes change.
+    check symexWalkerVersion == "753"
     check parseInt(symexWalkerVersion) >= 749
     ## RFC-0016 INT-06b (749->750, renumbered from 784 at landing): an array access whose index the path confines to a window of at most `termWalkMaxDepth` positions is exact wherever the window sits (`provenIndexWindow` bisects for its bounds); a wider or unconfined one is exact for an element of scalars (a flat read, `flatArraySelect`; a per-position write), else declines by name. Verdicts change; no key bytes change.
     check parseInt(symexWalkerVersion) >= 750

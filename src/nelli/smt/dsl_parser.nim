@@ -13658,6 +13658,22 @@ proc strCharLoc(lv, call: NimNode; temp: string;
   if locs.len > before: return
   var t = lv[0]
   while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
+  if t.kind == nnkBracketExpr and t.len == 2 and t[0].kind == nnkSym and
+     symKind(t[0]) == nskVar and isModuleGlobal(t[0]) and
+     t[0].typeKind in {ntySequence, ntyArray} and stableIndex(t[1], []):
+    # RFC-0016 PRC-05g-c (residue): a char of a string element of a
+    # module-level seq or array: the walker binds the formal only while the
+    # element owns its payload (`bindVarLocs`); one the callee also reaches
+    # by name is the element's own char (`globalSlotLoc`).
+    let ix = freshSynth(ctx, "varLocIx")
+    var ixIR = parseExpr(t[1], preamble, ctx)
+    if t[0].typeKind == ntyArray:
+      let lo = arrayIndexLow(t[0])
+      if lo != 0: ixIR = mkBinop(bSub, ixIR, mkIntLit(lo))
+    preamble.add mkLet(ix, classifyType(t[1]).ty, ixIR)
+    locs.add (temp: temp, root: strVal(t[0]), path: @["[" & ix],
+              mode: "strchar", tys: newSeq[IRType]())
+    return
   var fields: seq[string]
   var owners: seq[IRType]   ## RFC-0016 SND-STRLIT-E
   var ok = true
@@ -13702,6 +13718,15 @@ proc strCharLoc(lv, call: NimNode; temp: string;
                  else: bty)
     t = t[0]
     while t.kind == nnkHiddenDeref and t.len == 1: t = t[0]
+  if ok and t.kind == nnkSym and symKind(t) == nskVar and isModuleGlobal(t) and
+     fields.len == 0 and arrSteps.len == 0:
+    # RFC-0016 PRC-05g-c: a char of a module-level string: the walker
+    # binds the formal only while the walk knows the string owns its
+    # payload (`bindVarLocs`); one the callee also reaches by name is the
+    # string's own char (`globalSlotLoc`, `globalSlotBinds`).
+    locs.add (temp: temp, root: strVal(t), path: newSeq[string](),
+              mode: "strchar", tys: newSeq[IRType]())
+    return
   if ok and t.kind == nnkSym and
      symKind(t) in {nskVar, nskLet, nskParam, nskResult, nskForVar} and
      not isModuleGlobal(t):
@@ -16342,6 +16367,9 @@ proc calleeRunsNoClosure(calleeSym: NimNode): bool =
   scanOpaqueEffects(calleeSym, acc, seen, stack)
   acc.inert
 
+proc calleeMayResizeGlobal(callee, g: NimNode; opaque: var bool;
+                           elemStr = false): bool
+  ## RFC-0016 PRC-05g-b (fwd)
 proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
                    preamble: var seq[IRStmt]; ctx: ParseCtx;
                    locs: var seq[VarLoc]) =
@@ -16352,19 +16380,93 @@ proc globalSlotLoc(lv: NimNode; temp: string; n: NimNode; argIx: int;
   ## keep the formal and the global's element equal in the callee
   ## (`globalSlotBinds`). Only when no other actual of the call names the
   ## global, and the index is free of side effects.
+  ## RFC-0016 PRC-05g-b: an element of a module-level ARRAY too, and an
+  ## element of any type that reaches no `ref` or `ptr` (an object, a seq).
+  ## Mode `gvarElem` says no write the callee makes can move the storage: an
+  ## array has no header (a whole assignment copies into the same cells), and
+  ## a seq whose callee's effect summary (`calleeMayResizeGlobal`: its body
+  ## and every user routine it reaches) writes only elements of it. The walk
+  ## then reads a change of the seq's term across a statement of the callee
+  ## as an element store (a helper's `gsq[0] = 40`), where `gvar` declines it
+  ## as a possible resize.
+  ## RFC-0016 PRC-05g-c: a string element of a global seq or array (`var
+  ## string`: the formal is the element's cell, and a write through either
+  ## name readies the payload in that cell), and a char of a module-level
+  ## string (`var char`: the formal points into the payload). The char's
+  ## binding stands only when the walk knows the string owns its payload
+  ## (`globalSlotBinds`): a by-name store into a literal's payload copies it
+  ## first and the formal keeps the literal (native `a` where a cell reads
+  ## `q`), and a store through the formal into one faults (`strCharLoc`).
+  ## RFC-0016 PRC-05g-c (residue): a char of a string element of a global seq
+  ## or array (`secW(gsS[0][0])`, a `gvarElem` entry with two index steps).
+  ## The callee's summary must write no header of the seq nor of any of its
+  ## element strings (`calleeMayResizeGlobal` with `elemStr`): an element's
+  ## `add`, `setLen` or whole assignment, by name or through a helper, gives
+  ## it other memory while the formal keeps the old (undefined natively),
+  ## declined by name. The binding stands only while the element string owns
+  ## its payload (`globalSlotBinds`), as for a plain string's char.
+  if lv.kind == nnkBracketExpr and lv.len == 2:
+    var e = lv[0]
+    while e.kind == nnkHiddenDeref and e.len == 1: e = e[0]
+    if e.kind == nnkBracketExpr and e.len == 2 and e[0].kind == nnkSym and
+       symKind(e[0]) == nskVar and isModuleGlobal(e[0]) and
+       e[0].typeKind in {ntySequence, ntyArray} and
+       e.typeKind == ntyString and stableIndex(e[1], []) and
+       stableIndex(lv[1], []):
+      let g = e[0]
+      for j in 1 ..< n.len:
+        if j != argIx and mentionsSym(n[j], g): return
+      var opaque = false
+      if calleeMayResizeGlobal(n[0], g, opaque, elemStr = true):
+        preamble.add declineMarker(ctx, feUnsupportedOp,
+          "a callee given a char of a string element of module-level '" &
+          strVal(g) & "' as `var` may " &
+          (if opaque: "dereference a pointer that may name it, and so "
+           else: "") &
+          "resize the seq or write the element string's header (an `add`, " &
+          "a `setLen`, a whole assignment) while the char is held " &
+          "(natively the `var` formal keeps the old payload, which Nim may " &
+          "free: undefined)")
+        return
+      let ixE = freshSynth(ctx, "varLocIx")
+      var ixIR = parseExpr(e[1], preamble, ctx)
+      if e[0].typeKind == ntyArray:
+        let lo = arrayIndexLow(e[0])
+        if lo != 0: ixIR = mkBinop(bSub, ixIR, mkIntLit(lo))
+      preamble.add mkLet(ixE, classifyType(e[1]).ty, ixIR)
+      let ixC = freshSynth(ctx, "varLocIx")
+      preamble.add mkLet(ixC, classifyType(lv[1]).ty,
+                         parseExpr(lv[1], preamble, ctx))
+      locs.add (temp: temp, root: strVal(g), path: @["[" & ixE, "[" & ixC],
+                mode: "gvarElem", tys: @[])
+      return
   if lv.kind != nnkBracketExpr or lv.len != 2 or lv[0].kind != nnkSym or
      symKind(lv[0]) != nskVar or not isModuleGlobal(lv[0]) or
-     lv[0].typeKind != ntySequence or not stableIndex(lv[1], []):
+     lv[0].typeKind notin {ntySequence, ntyArray, ntyString} or
+     not stableIndex(lv[1], []):
     return
   let ety = classifyType(lv).ty
-  if ety == nil or ety.kind notin {itInt, itBool, itFloat32, itFloat64}:
-    return
+  if ety == nil or not irTypeRefFree(ety): return
+  if lv[0].typeKind == ntyString and ety.kind != itInt: return
   for j in 1 ..< n.len:
     if j != argIx and mentionsSym(n[j], lv[0]): return
+  var opaque = false
+  let elemOnly = lv[0].typeKind == ntyArray or
+                 not calleeMayResizeGlobal(n[0], lv[0], opaque)
+  if opaque:
+    # The callee dereferences a pointer that may be `addr` of the seq (set
+    # at module init, or by an earlier call): a resize through it is not a
+    # change of the global the walk sees, and natively leaves the formal on
+    # the freed payload (`gp[].add 9`: a use-after-realloc).
+    preamble.add declineMarker(ctx, feUnsupportedOp,
+      "a callee given an element of module-level seq '" & strVal(lv[0]) &
+      "' as `var` dereferences a pointer that may name the seq, so it may " &
+      "resize it while the element is held (natively the `var` formal " &
+      "keeps the old payload, which Nim may free: undefined)")
   let ix = freshSynth(ctx, "varLocIx")
   preamble.add mkLet(ix, classifyType(lv[1]).ty, parseExpr(lv[1], preamble, ctx))
-  locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix], mode: "gvar",
-            tys: @[])
+  locs.add (temp: temp, root: strVal(lv[0]), path: @["[" & ix],
+            mode: (if elemOnly: "gvarElem" else: "gvar"), tys: @[])
 
 proc iterEscapeCall(n0, calleeSym: NimNode; retName: string; retTy: IRType;
                     preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt
@@ -32105,6 +32207,155 @@ proc mayResizeSeq(n, s: NimNode; calleeDepth = -1): bool =
   else: return true  # k2: fail-closed: K2F-1: true, may resize
   for c in n:
     if mayResizeSeq(c, s, calleeDepth): return true
+  false
+
+proc pointeeMayHold(t, g: NimNode; depth: int): bool =
+  ## RFC-0016 PRC-05g-c. A location of type `t` (a pointer's pointee) may be,
+  ## or hold inline, a variable of type `g`: `t` is `g`, or an object, tuple
+  ## or array with a field or element that may (a seq's, a ref's or a
+  ## pointer's target is other storage). Conservative: an inheritable
+  ## object (a pointer of a base may address a subtype), a record case, a
+  ## generic or unrecognised shape, and a distinct type of one that may.
+  if t.isNil or depth > 8: return true
+  if sameType(t, g): return true
+  var impl = t.getTypeImpl
+  case impl.kind
+  of nnkSym:
+    impl.strVal == "pointer"
+  of nnkRefTy, nnkPtrTy, nnkProcTy, nnkEnumTy, nnkRange:
+    false
+  of nnkObjectTy:
+    if objectInherits(t): return true
+    if impl.len < 3 or impl[2].kind == nnkEmpty: return false
+    for f in impl[2]:
+      if f.kind == nnkIdentDefs:
+        if pointeeMayHold(f[^2], g, depth + 1): return true
+      else:
+        return true   # a record case: not searched
+    false
+  of nnkTupleTy, nnkTupleConstr:
+    for f in impl:
+      let ft = if f.kind == nnkIdentDefs: f[^2] else: f
+      if pointeeMayHold(ft, g, depth + 1): return true
+    false
+  of nnkBracketExpr:
+    if impl.len == 0 or impl[0].kind != nnkSym: return true
+    case impl[0].strVal
+    of "seq", "set", "UncheckedArray", "openArray", "varargs", "ref", "ptr":
+      false   # its payload is other storage, never the variable itself
+    of "array":
+      impl.len == 3 and pointeeMayHold(impl[2], g, depth + 1)
+    else: true
+  of nnkDistinctTy:
+    impl.len < 1 or pointeeMayHold(impl[0], g, depth + 1)
+  else: true   # k2: fail-closed: true: may hold
+
+proc elemStrMayMove(n, s: NimNode): bool =
+  ## RFC-0016 PRC-05g-c. Statement `n` may write the header of a string
+  ## element of the module-level seq or array `s` (an `add`, a `setLen`, a
+  ## whole assignment `s[i] = t`, a `var string` actual `s[i]`, `mitems`):
+  ## an element string `s[i]` occurs anywhere but under a char index
+  ## `s[i][k]` or as the argument of a read-only builtin. Fail-closed: any
+  ## other use of `s[i]` may.
+  if n.kind == nnkBracketExpr and n.len == 2:
+    var e = n[0]
+    while e.kind == nnkHiddenDeref and e.len == 1: e = e[0]
+    if e.kind == nnkBracketExpr and e.len == 2 and isSymOf(e[0], s):
+      return elemStrMayMove(e[1], s) or elemStrMayMove(n[1], s)
+    if isSymOf(n[0], s): return true
+  if n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix} and n.len >= 2 and
+     n[0].kind == nnkSym and not isUserCallee(n[0]):
+    let op = macros.strVal(n[0])
+    if op in ["mitems", "mpairs"]:
+      for j in 1 ..< n.len:
+        if mentionsSym(n[j], s): return true
+    if op in ["len", "high", "low", "items", "pairs", "contains", "find", "$",
+              "==", "!="]:
+      for j in 1 ..< n.len:
+        var a = n[j]
+        while a.kind in {nnkHiddenDeref, nnkHiddenStdConv, nnkHiddenSubConv} and
+              a.len > 0:
+          a = a[^1]
+        if a.kind == nnkBracketExpr and a.len == 2 and isSymOf(a[0], s):
+          if elemStrMayMove(a[1], s): return true
+        elif elemStrMayMove(n[j], s): return true
+      return false
+  for c in n:
+    if elemStrMayMove(c, s): return true
+  false
+
+proc calleeMayResizeGlobal(callee, g: NimNode; opaque: var bool;
+                           elemStr = false): bool =
+  ## RFC-0016 PRC-05g-b. The effect summary of a call of `callee` on the
+  ## module-level seq `g`: whether the callee's body, or the body of any user
+  ## routine it reaches (by a call, by name, through a `var` actual), may move
+  ## the seq's storage (`mayResizeSeq`: an `add`, a `setLen`, a whole
+  ## assignment, a bare use of `g`, a nested routine or a proc value). False
+  ## only when every write it can make to `g` is an element store. A routine
+  ## without a walkable body, or a chain deeper than 16, may.
+  ## The seq is reached by name only if nothing else can name its header: a
+  ## pointer the module set to `addr g` before the call (at module init, or
+  ## by an earlier call through a `var` formal: `gp = addr s`) resizes it as
+  ## `gp[].add 9`, a use-after-realloc natively, with no `g` in the callee's
+  ## body. So any explicit dereference of a pointer, and any dereference
+  ## that yields a seq other than a `var` formal's (the call site reads
+  ## those, `mayResizeSeq`), may. A method may dispatch to an override the
+  ## registry does not see: may. `opaque` is set when the dereference is
+  ## the reason: a change the walk may not see at all (`globalSlotLoc`
+  ## declines the call by name).
+  ## RFC-0016 PRC-05g-c: `elemStr` also asks whether the summary may write
+  ## the header of a string element of `g` (`elemStrMayMove`), and a
+  ## dereference whose pointee may be or hold such a string (`ptr string`).
+  if callee.kind != nnkSym: return true
+  let gTy = g.getTypeInst
+  let eTy = if elemStr and gTy.kind == nnkBracketExpr and gTy.len >= 2:
+              gTy[^1] else: nil
+  proc derefMayName(m: NimNode): bool =
+    if m.kind notin {nnkDerefExpr, nnkHiddenDeref} or m.len != 1: return false
+    let op = m[0]
+    if m.kind == nnkDerefExpr and op.typeKind in {ntyPtr, ntyPointer}:
+      # RFC-0016 PRC-05g-c: a typed pointer names only a location of its
+      # pointee type: it may name the global when the pointee is the
+      # global's type or a value aggregate that may hold it inline
+      # (`pointeeMayHold`). A cast or an untyped `pointer` may name anything.
+      var o = op
+      while o.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv, nnkPar,
+                       nnkStmtListExpr} and o.len > 0:
+        o = o[^1]
+      if o.kind == nnkCast or op.typeKind == ntyPointer or
+         o.typeKind == ntyPointer:
+        return true
+      return pointeeMayHold(m.getTypeInst, gTy, 0) or
+             (eTy != nil and pointeeMayHold(m.getTypeInst, eTy, 0))
+    if op.kind == nnkSym and symKind(op) == nskParam and
+       m.kind == nnkHiddenDeref:
+      return false
+    m.typeKind in {ntySequence, ntyString, ntyNone}
+  var seen: seq[NimNode]
+  var stack = @[callee]
+  while stack.len > 0:
+    let r = stack.pop
+    var known = false
+    for x in seen:
+      if x == r: known = true
+    if known: continue
+    seen.add r
+    if seen.len > 16: return true
+    if symKind(r) == nskMethod: return true
+    let impl = resolveRoutineImpl(r)
+    if impl == nil or impl.len < 7: return true
+    if mayResizeSeq(impl[6], g, 0): return true
+    if elemStr and elemStrMayMove(impl[6], g): return true
+    var todo = @[impl[6]]
+    while todo.len > 0:
+      let m = todo.pop
+      if m.kind == nnkSym:
+        if isUserRoutine(m) and not isNestedRoutine(m): stack.add m
+        continue
+      if derefMayName(m):
+        opaque = true
+        return true
+      for c in m: todo.add c
   false
 
 proc addrRepoint(r, p: NimNode): NimNode =

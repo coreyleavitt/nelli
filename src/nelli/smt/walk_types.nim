@@ -873,6 +873,14 @@ type
                                       ## the pointer are kept equal statement
                                       ## by statement (`walk`). A path that
                                       ## has no `cell` binding never took it.
+    slotElemOnly*: seq[string]         ## RFC-0016 PRC-05g-b: the globals
+                                      ## of this frame's `slot` entries
+                                      ## (`globalSlotBinds`) the callee's
+                                      ## effect summary writes only elements
+                                      ## of (an array, or a `gvarElem` seq):
+                                      ## a change of the global's term across
+                                      ## a statement is an element store
+                                      ## (`syncAddrCells`), never a resize.
     outerNames*: seq[string]           ## RFC-0005 S8ax: the enclosing
                                       ## routines' variables this frame
                                       ## reaches by name (a nested routine's

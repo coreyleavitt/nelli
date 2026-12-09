@@ -1263,35 +1263,115 @@ func guardedOuterNames*(roots, captures: seq[string]): seq[string] =
     if (isGlobalEnvName(g) or g in captures) and g notin result:
       result.add g
 
-type GlobalSlotBind* = tuple[formal, root: string; ix: SymVal; ty: IRType]
+type GlobalSlotBind* = tuple[formal, root: string; path: seq[string];
+                             ixs: seq[SymVal]; ty: IRType; elemOnly: bool]
+
+proc strOwnedOrProven(v: SymVal; proven: proc (t: Z3Bool): bool): bool =
+  ## RFC-0016 PRC-05g-c. `v` is a string that owns its payload: known
+  ## (`sbOwned`), or its ownership a term (`strOwnT`) the path proves
+  ## (`proven`, a bounded solver query: the path with the term false is
+  ## UNSAT).
+  if v.kind != svString: return false
+  if v.strBuf == sbOwned: return true
+  v.strBuf == sbUnknown and v.strOwnT.isSome and proven != nil and
+    proven(v.strOwnT.get)
+
+proc elemStrOwned(gv, ix: SymVal; proven: proc (t: Z3Bool): bool): bool =
+  ## RFC-0016 PRC-05g-c. The string element of the global seq or array `gv`
+  ## at `ix` owns its payload (`strOwnedOrProven`): a seq's element's
+  ## ownership (`seqElemOwned`), an array's named element, or every element
+  ## of an array whose index does not fold.
+  if gv.kind == svSeq:
+    if gv.seqElemTy == nil or gv.seqElemTy.kind != itString: return false
+    return strOwnedOrProven(seqElemOwned(gv, toZ3Int(ix)), proven)
+  if gv.kind != svArray or gv.arrElems.len == 0: return false
+  if ix.kind in {svInt, svBV8, svBV16, svBV32, svBV64}:
+    let folded = simplify(toZ3Int(ix))
+    if getAstKind(folded) == akNumeral:
+      try:
+        let k = parseInt(getNumeralString(folded))
+        if k >= 0 and k < gv.arrElems.len:
+          return strOwnedOrProven(gv.arrElems[k], proven)
+      except CatchableError: discard
+  for e in gv.arrElems:
+    if not strOwnedOrProven(e, proven): return false
+  true
 
 proc globalSlotBinds*(locs: seq[VarLoc]; callerEnv: Env;
-                      varArgs: seq[(string, string)];
-                      sig: ProcSig): seq[GlobalSlotBind] =
+                      varArgs: seq[(string, string)]; sig: ProcSig;
+                      callerCells: seq[AddrCellEntry]; cargs: seq[IRExpr];
+                      callerElemOnly: seq[string];
+                      proven: proc (t: Z3Bool): bool = nil):
+                      seq[GlobalSlotBind] =
   ## RFC-0016 PRC-05g. The `var` formals a call binds to an element of a
   ## module-level seq the walk holds (`IRStmt.cVarLocs`, mode `gvar`: `sqG(gsq[i])`).
   ## Natively the formal is that element's cell, so the callee's by-name access
   ## of the global and its own formal are one location. Each is a `slot` entry
   ## of the callee's frame with the global as the root (`syncAddrCells`), and
   ## the global is no longer withheld from the callee (`slotGuards`). A call
-  ## the walk cannot bind (the seq not yet written, the index unbound) keeps
-  ## the global withheld and declines on a by-name access.
+  ## the walk cannot bind (the index unbound) keeps the global withheld and
+  ## declines on a by-name access.
+  ## RFC-0016 PRC-05g-b: an element of a global array too, of any type the
+  ## parser admits (`globalSlotLoc`); `elemOnly` for mode `gvarElem` (the
+  ## callee writes only elements of the global). And a formal of the calling
+  ## frame bound so (a `slot` entry whose root is a global seq or array)
+  ## passed on to a `var` formal: natively the inner formal is the same cell,
+  ## so it is bound to the same element, `elemOnly` as the calling frame's.
+  ## RFC-0016 PRC-05g-c: a char of a module-level string, and a char of a
+  ## string element of a global seq or array (two index steps: the entry's
+  ## `path` is `[`, the element), bound only while that string owns its
+  ## payload (`strOwnedOrProven`); a char formal bound so is passed on too.
   for loc in locs:
-    if loc.mode != "gvar" or loc.path.len != 1 or
-       not loc.path[0].startsWith("[") or not isGlobalEnvName(loc.root) or
-       not callerEnv.hasKey(loc.root) or callerEnv[loc.root].kind != svSeq:
+    if loc.mode notin ["gvar", "gvarElem"] or loc.path.len notin 1 .. 2 or
+       not isGlobalEnvName(loc.root) or not callerEnv.hasKey(loc.root) or
+       callerEnv[loc.root].kind notin {svSeq, svArray, svString}:
       continue
-    let nm = loc.path[0][1 .. ^1]
-    if not callerEnv.hasKey(nm): continue
+    var ixs: seq[SymVal]
+    for st in loc.path:
+      if st.startsWith("[") and callerEnv.hasKey(st[1 .. ^1]):
+        ixs.add callerEnv[st[1 .. ^1]]
+    if ixs.len != loc.path.len: continue
+    let gv = callerEnv[loc.root]
+    let elemChar = loc.path.len == 2
+    if elemChar and gv.kind == svString: continue
+    # RFC-0016 PRC-05g-c: a char of a module-level string is the string's
+    # own byte only while the payload is the string's (`sbOwned`): a by-name
+    # store into a literal's copies it first, and the formal keeps the
+    # literal. Unbound, the string stays withheld (a by-name access declines).
+    if gv.kind == svString and not strOwnedOrProven(gv, proven): continue
+    if elemChar and not elemStrOwned(gv, ixs[0], proven): continue
     var formal = ""
     for (f, callerName) in varArgs:
       if callerName == loc.temp: formal = f
     if formal.len == 0: continue
     for prm in sig.params:
       if prm.name == formal and prm.isVar and prm.ty != nil and
-         prm.ty.kind in {itInt, itBool, itFloat32, itFloat64}:
-        result.add (formal: formal, root: loc.root, ix: callerEnv[nm],
-                    ty: prm.ty)
+         (if gv.kind == svString or elemChar: prm.ty.kind == itInt
+          else: true):
+        result.add (formal: formal, root: loc.root,
+                    path: (if elemChar: @["["] else: @[]), ixs: ixs,
+                    ty: prm.ty, elemOnly: loc.mode == "gvarElem")
+  for c in callerCells:
+    if c.slot.len == 0 or not isGlobalEnvName(c.slot) or c.cell.len > 0 or
+       not callerEnv.hasKey(c.slot) or
+       callerEnv[c.slot].kind notin {svSeq, svArray, svString}:
+      continue
+    let elemChar = c.path == @["["] and c.ixs.len == 2
+    if not elemChar and (c.path.len > 0 or c.ixs.len != 1): continue
+    # RFC-0016 PRC-05g-c: a char formal passed on: the string it points into
+    # owns its payload still (a store through it, or a char store by name,
+    # keeps it; a header write in the frame declined already).
+    let gv = callerEnv[c.slot]
+    if gv.kind == svString and not strOwnedOrProven(gv, proven): continue
+    if elemChar and not elemStrOwned(gv, c.ixs[0], proven): continue
+    for i, a in cargs:
+      if a.kind == iekVar and a.vname == c.local and i < sig.params.len and
+         sig.params[i].isVar and sig.params[i].ty != nil and
+         (if gv.kind == svString or elemChar: sig.params[i].ty.kind == itInt
+          else: true):
+        result.add (formal: sig.params[i].name, root: c.slot, path: c.path,
+                    ixs: c.ixs, ty: sig.params[i].ty,
+                    elemOnly: c.slot in callerElemOnly)
 
 proc slotGuards*(guarded: seq[string]; binds: seq[GlobalSlotBind];
                  callerCells: seq[AddrCellEntry]; cargs: seq[IRExpr];
@@ -1299,9 +1379,10 @@ proc slotGuards*(guarded: seq[string]; binds: seq[GlobalSlotBind];
   ## RFC-0016 PRC-05g. `guarded` with the globals this call binds to an element
   ## formal released (`globalSlotBinds`), and with the global of each `slot`
   ## entry of the caller's frame withheld again when the call passes that
-  ## entry's formal on by address: the inner callee's formal is then a copy of
-  ## the one the frame keeps equal, and a by-name read of the global in it
-  ## would see the element before the inner callee's write.
+  ## entry's formal on by address and the inner formal is not bound to the
+  ## element itself: the inner callee's formal is then a copy of the one the
+  ## frame keeps equal, and a by-name read of the global in it would see the
+  ## element before the inner callee's write.
   for g in guarded:
     var released = false
     for b in binds:
@@ -1313,8 +1394,12 @@ proc slotGuards*(guarded: seq[string]; binds: seq[GlobalSlotBind];
     for i, a in cargs:
       if a.kind == iekVar and a.vname == c.local and i < sig.params.len and
          sig.params[i].isVar:
-        result.add c.slot
-        break
+        var bound = false
+        for b in binds:
+          if b.root == c.slot and b.formal == sig.params[i].name: bound = true
+        if not bound:
+          result.add c.slot
+          break
 
 proc threadOuterBindings*(calleeEnv: var Env; callerEnv: Env;
                          captures, guarded: seq[string]): bool =

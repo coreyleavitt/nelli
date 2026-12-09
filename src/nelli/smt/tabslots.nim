@@ -89,6 +89,138 @@ func genHash*(key: int64): int64 =
   result = int64(hashWangYi1(cast[uint64](key)))
   if result == 0: result = 314159265
 
+# RFC-0016 PRC-05n. `hash(x: string)` on Nim 2.2.10 (`pure/hashes.nim`,
+# `hashFarm` without `-d:nimStringHash2`): FarmHash's `Fingerprint64`, ported
+# line for line over the string's bytes (little-endian loads, as `load8e`),
+# so the parser computes it at macro time. Validated against the native
+# `hash` in `tsymex_0016_prc05n_farmhash`.
+const
+  fk0 = 0xc3a5c85c97cb3127'u64
+  fk1 = 0xb492b66fbe98f273'u64
+  fk2 = 0x9ae16a3b2f90404f'u64
+
+func fLoad4(s: string; o = 0): uint64 =
+  uint64(ord(s[o + 3])) shl 24 or uint64(ord(s[o + 2])) shl 16 or
+  uint64(ord(s[o + 1])) shl 8 or uint64(ord(s[o]))
+
+func fLoad8(s: string; o = 0): uint64 =
+  fLoad4(s, o + 4) shl 32 or fLoad4(s, o)
+
+func fShiftMix(v: uint64): uint64 = v xor (v shr 47)
+
+func fRotR(v: uint64; bits: int): uint64 = (v shr bits) or (v shl (64 - bits))
+
+func fLen16(u, v, mul: uint64): uint64 =
+  var a = (u xor v) * mul
+  a = a xor (a shr 47)
+  var b = (v xor a) * mul
+  b = b xor (b shr 47)
+  b * mul
+
+func fLen0to16(s: string): uint64 =
+  let n = uint64(s.len)
+  if s.len >= 8:
+    let mul = fk2 + 2 * n
+    let a = fLoad8(s) + fk2
+    let b = fLoad8(s, s.len - 8)
+    let c = fRotR(b, 37) * mul + a
+    let d = (fRotR(a, 25) + b) * mul
+    fLen16(c, d, mul)
+  elif s.len >= 4:
+    let mul = fk2 + 2 * n
+    let a = fLoad4(s)
+    fLen16(n + (a shl 3), fLoad4(s, s.len - 4), mul)
+  elif s.len > 0:
+    let a = uint64(ord(s[0]))
+    let b = uint64(ord(s[s.len shr 1]))
+    let c = uint64(ord(s[s.len - 1]))
+    let y = (a + (b shl 8)) and 0xFFFF_FFFF'u64     # uint32 in `len0_16`
+    let z = (n + (c shl 2))
+    fShiftMix(y * fk2 xor z * fk0) * fk2
+  else: fk2
+
+func fLen17to32(s: string): uint64 =
+  let mul = fk2 + 2 * uint64(s.len)
+  let a = fLoad8(s) * fk1
+  let b = fLoad8(s, 8)
+  let c = fLoad8(s, s.len - 8) * mul
+  let d = fLoad8(s, s.len - 16) * fk2
+  fLen16(fRotR(a + b, 43) + fRotR(c, 30) + d, a + fRotR(b + fk2, 18) + c, mul)
+
+func fLen33to64(s: string): uint64 =
+  let mul = fk2 + 2 * uint64(s.len)
+  let a = fLoad8(s) * fk2
+  let b = fLoad8(s, 8)
+  let c = fLoad8(s, s.len - 8) * mul
+  let d = fLoad8(s, s.len - 16) * fk2
+  let y = fRotR(a + b, 43) + fRotR(c, 30) + d
+  let z = fLen16(y, a + fRotR(b + fk2, 18) + c, mul)
+  let e = fLoad8(s, 16) * mul
+  let f = fLoad8(s, 24)
+  let g = (y + fLoad8(s, s.len - 32)) * mul
+  let h = (z + fLoad8(s, s.len - 24)) * mul
+  fLen16(fRotR(e + f, 43) + fRotR(g, 30) + h, e + fRotR(f + a, 18) + g, mul)
+
+func fWeak32(s: string; o: int; a0, b0: uint64): (uint64, uint64) =
+  let w = fLoad8(s, o)
+  let x = fLoad8(s, o + 8)
+  let y = fLoad8(s, o + 16)
+  let z = fLoad8(s, o + 24)
+  var a = a0 + w
+  var b = fRotR(b0 + a + z, 21)
+  let c = a
+  a += x
+  a += y
+  b += fRotR(a, 44)
+  (a + z, b + c)
+
+func farmHash*(s: string): uint64 =
+  ## `hashFarm(toOpenArrayByte(s, 0, s.high))`.
+  if s.len <= 16: return fLen0to16(s)
+  if s.len <= 32: return fLen17to32(s)
+  if s.len <= 64: return fLen33to64(s)
+  const seed = 81'u64
+  var
+    o = 0
+    x = seed
+    y = seed * fk1 + 113
+    z = fShiftMix(y * fk2 + 113) * fk2
+    v, w: (uint64, uint64)
+  x = x * fk2 + fLoad8(s)
+  let eos = ((s.len - 1) div 64) * 64
+  let last64 = eos + ((s.len - 1) and 63) - 63
+  while true:
+    x = fRotR(x + y + v[0] + fLoad8(s, o + 8), 37) * fk1
+    y = fRotR(y + v[1] + fLoad8(s, o + 48), 42) * fk1
+    x = x xor w[1]
+    y += v[0] + fLoad8(s, o + 40)
+    z = fRotR(z + w[0], 33) * fk1
+    v = fWeak32(s, o, v[1] * fk1, x + w[0])
+    w = fWeak32(s, o + 32, z + w[1], y + fLoad8(s, o + 16))
+    swap z, x
+    inc o, 64
+    if o == eos: break
+  let mul = fk1 + ((z and 0xff) shl 1)
+  o = last64
+  w[0] += (uint64(s.len) - 1) and 63
+  v[0] += w[0]
+  w[0] += v[0]
+  x = fRotR(x + y + v[0] + fLoad8(s, o + 8), 37) * mul
+  y = fRotR(y + v[1] + fLoad8(s, o + 48), 42) * mul
+  x = x xor w[1] * 9
+  y += v[0] * 9 + fLoad8(s, o + 40)
+  z = fRotR(z + w[0], 33) * mul
+  v = fWeak32(s, o, v[1] * mul, x + w[0])
+  w = fWeak32(s, o + 32, z + w[1], y + fLoad8(s, o + 16))
+  swap z, x
+  fLen16(fLen16(v[0], w[0], mul) + fShiftMix(y) * fk0 + z,
+         fLen16(v[1], w[1], mul) + x, mul)
+
+func genHashStr*(key: string): int64 =
+  ## `genHash(key)` for a string key (`hash(x: string)`).
+  result = cast[int64](farmHash(key))
+  if result == 0: result = 314159265
+
 func initSlotTable*(ordered: bool; slots: int): SlotTable =
   ## An empty table of `slots` slots (0: no storage yet, `var t: Table`).
   SlotTable(ordered: ordered, data: newSeq[SlotCell](slots), first: -1,

@@ -1955,8 +1955,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05l (753->754, renumbered from 805 at landing): a by-value actual that is a slot of a Table the call hands over by address (`f(t["a"], t, "a")`) is a copy when its type is copied (`typeCopiedByValue`) and the slot itself otherwise (`cViewAliases.byAddr`, kept equal to the Table at the key in the callee). Verdicts change; key bytes change only for a call carrying a by-address view (`:byaddr`).
     check parseInt(symexWalkerVersion) >= 754
     ## RFC-0016 PRC-05m (754->755, renumbered from 810 at landing): a Table's slot count is modelled (`svTable.tabCap`, fails closed), and a callee holding a Table slot by address forks after a statement that changed the Table: where a rehash may have moved the slot, a later read or write of the formal declines by name; elsewhere it is exact. Verdicts change; key bytes change for a zero value with a computed size (`:size:`).
-    check symexWalkerVersion == "755"
     check parseInt(symexWalkerVersion) >= 755
+    ## RFC-0016 INT-96 (755->816, placeholder until landing): the symbolic `filter`/`map`/`sort`/`isSorted` recursive definitions carry the RFC-0005 S8bi fuel (a last argument, out only where the base case holds already). No verdict changes; the emitted Z3 terms change, no key bytes change.
+    check symexWalkerVersion == "756"
+    check parseInt(symexWalkerVersion) >= 756
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

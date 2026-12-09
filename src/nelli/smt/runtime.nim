@@ -9151,7 +9151,10 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
   ##     at or after `j`. `0 <= cnt(len) <= len` is asserted (true of every
   ##     count; it lets a refutation over a free length close without
   ##     induction). An unfolding Z3 does not finish is `beSolverUndef`
-  ##     (`sxUnknown`), never a wrong answer.
+  ##     (`sxUnknown`), never a wrong answer. Each recursive definition
+  ##     here carries a decreasing `fuel` argument last (RFC-0016 INT-96,
+  ##     the RFC-0005 S8bi invariant), elided above.
+
   ## The body is pure when the one descent (a nested descent binds its own
   ## result at the free index, a constant no lambda may close over:
   ## `closureDescentSerial`) raised nothing that can happen (a drain's fork
@@ -9871,15 +9874,21 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
     # unique, and which raise it is, by the partition checked above); the
     # continuation holds `none(len)`. A `forall i < len. ok(i)` instead is
     # MBQI-incomplete (HRV-09c's measurement).
-    let noneBefore = defineRecFun[Z3Int, Z3Bool](ctx,
+    # RFC-0016 INT-96 (the RFC-0005 S8bi fuel invariant): fuel `n + 1` at
+    # each call (`noneBefore`), one less per unfolding alongside `n`, so
+    # `fuel == n + 1` at every unfolding and fuel runs out only where `n <=
+    # 0` holds already: the base value (`true`) either way, the meaning
+    # unchanged.
+    let noneDecl = defineRecFun[Z3Int, Z3Int, Z3Bool](ctx,
       freshDegradeName("__hofnone"),
-      proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
-        ite(n <= mkInt(0), mkBool(true),
-            self.apply(n - mkInt(1)) and substI(okI, n - mkInt(1))))
+      proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Bool]; n, fuel: Z3Int): Z3Bool =
+        ite(n <= mkInt(0), mkBool(true), ite(fuel <= mkInt(0), mkBool(true),
+            self(n - mkInt(1), fuel - mkInt(1)) and substI(okI, n - mkInt(1)))))
+    proc noneBefore(n: Z3Int): Z3Bool = noneDecl.apply(n, n + mkInt(1))
     for cr in liveRaises:
       var er = cr.raised
       let kV = mkIntVar(ctx, freshDegradeName("__hofsym.raiseAt"))
-      var pc = @[kV >= mkInt(0), kV < lenZ, noneBefore.apply(kV)]
+      var pc = @[kV >= mkInt(0), kV < lenZ, noneBefore(kV)]
       for f in er.path.pc: pc.add substI(f, kV)
       var surv: seq[Z3Bool]
       for f in er.path.defectSurvivorPc: surv.add substI(f, kV)
@@ -9887,7 +9896,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
       er.path.defectSurvivorPc = surv
       wp[].closureRaises.add ClosureRaise(raised: er)
       wp[].sinks.raiseOrder.add rskClosure
-    currentClosureExitPc.add noneBefore.apply(lenZ)
+    currentClosureExitPc.add noneBefore(lenZ)
     wp[].sinks.raiseOrder.add rskClosureExit
   proc liftAlloc(arrs: seq[Z3AnyAst]) =
     ## RFC-0016 HRV-09g. The applications' allocations, once the model is
@@ -10035,17 +10044,33 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
     substI(p, j)
   let cntName = freshDegradeName("__hofcnt")
   let nthName = freshDegradeName("__hofnth")
-  let cnt = defineRecFun[Z3Int, Z3Int](ctx, cntName,
-    proc(self: Z3FuncDecl[(Z3Int,), Z3Int]; n: Z3Int): Z3Int =
-      ite(n <= mkInt(0), mkInt(0),
-          self.apply(n - mkInt(1)) + ite(pAt(n - mkInt(1)), mkInt(1), mkInt(0))))
-  let nth = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, nthName,
-    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; k, j: Z3Int): Z3Int =
-      ite(j >= lenZ, lenZ,
+  # RFC-0016 INT-96 (the RFC-0005 S8bi fuel invariant). `cnt` recurses on
+  # `n`: fuel `n + 1` at each call (`cntAt`), one less per unfolding, so
+  # `fuel == n + 1` throughout and fuel runs out only where `n <= 0` holds
+  # already (value 0 either way). `nth` climbs `j` to `len`: fuel `len - j +
+  # 1` at each call (`nthAt`), one less per step of `j`, so it runs out only
+  # where `j >= len` holds already (value `len` either way). Neither changes
+  # meaning; `hofFilterRoots` keys on the first argument as before. The
+  # fuel guard sits below the natural base case (here and in `noneBefore`):
+  # in a disjunction with it, `tsymex_0016_hrv09d_hof` ran ~20% slower; the
+  # order definitions keep the disjunction, which the nested form turned
+  # `sxUnknown` on `tsymex_0016_w36l_sortrest` (measured on eos, c).
+  let cnt = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, cntName,
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; n, fuel: Z3Int): Z3Int =
+      ite(n <= mkInt(0), mkInt(0), ite(fuel <= mkInt(0), mkInt(0),
+          self(n - mkInt(1), fuel - mkInt(1)) +
+            ite(pAt(n - mkInt(1)), mkInt(1), mkInt(0)))))
+  let nth = defineRecFun[Z3Int, Z3Int, Z3Int, Z3Int](ctx, nthName,
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int, Z3Int), Z3Int];
+         k, j, fuel: Z3Int): Z3Int =
+      let f1 = fuel - mkInt(1)
+      ite(j >= lenZ, lenZ, ite(fuel <= mkInt(0), lenZ,
           ite(pAt(j),
-              ite(k <= mkInt(0), j, self.apply(k - mkInt(1), j + mkInt(1))),
-              self.apply(k, j + mkInt(1)))))
-  let keptLen = cnt.apply(lenZ)
+              ite(k <= mkInt(0), j, self(k - mkInt(1), j + mkInt(1), f1)),
+              self(k, j + mkInt(1), f1)))))
+  proc cntAt(n: Z3Int): Z3Int = cnt.apply(n, n + mkInt(1))
+  proc nthAt(k, j: Z3Int): Z3Int = nth.apply(k, j, lenZ - j + mkInt(1))
+  let keptLen = cntAt(lenZ)
   for f in [keptLen >= mkInt(0), keptLen <= lenZ]:
     currentClosureCallAxioms.add f
     currentClosureCallAxiomStrs.add $f
@@ -10056,7 +10081,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
   # indices below its argument), so each is quantifier-free and sound; they
   # give the prefix facts an induction over the free length would.
   proc cntLemmaAt(j: Z3Int) =
-    let cj = cnt.apply(j)
+    let cj = cntAt(j)
     let inRange = (j >= mkInt(0)) and (j <= lenZ)
     for f in [inRange.implies(cj >= mkInt(0)), inRange.implies(cj <= j),
               inRange.implies(cj <= keptLen),
@@ -10069,13 +10094,13 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
   # index lies in `[0, len)` and satisfies the predicate (the definition of
   # `nth`: the index of the m-th kept element, `len` once exhausted).
   for m in 0 .. 3:
-    let nm = nth.apply(mkInt(m), mkInt(0))
+    let nm = nthAt(mkInt(m), mkInt(0))
     for f in [(keptLen > mkInt(m)).implies(nm >= mkInt(0) and nm < lenZ),
               (keptLen > mkInt(m)).implies(pAt(nm))]:
       currentClosureCallAxioms.add f
       currentClosureCallAxiomStrs.add $f
   let kVar = mkIntVar(ctx, freshDegradeName("__hofsym.k"))
-  let src = nth.apply(kVar, mkInt(0))
+  let src = nthAt(kVar, mkInt(0))
   var arrs: seq[Z3AnyAst]
   for a in seqArrs(seqSV):
     arrs.add lambdaOver(ctx, kVar,
@@ -10089,7 +10114,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
   for a in arrs: fiReads.incl astId(ctx, a.raw)
   for a in seqArrs(seqSV): fiSrcs.incl astId(ctx, a.raw)
   proc cntLemmas(j: Z3Int): seq[Z3Bool] =
-    let cj = cnt.apply(j)
+    let cj = cntAt(j)
     let inRange = (j >= mkInt(0)) and (j <= lenZ)
     @[inRange.implies(cj >= mkInt(0)), inRange.implies(cj <= j),
       inRange.implies(cj <= keptLen),
@@ -10099,7 +10124,7 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
     if kind == 0:
       result = cntLemmas(j) & cntLemmas(j + mkInt(1))
     else:
-      let nm = nth.apply(j, mkInt(0))
+      let nm = nthAt(j, mkInt(0))
       let ante = (j >= mkInt(0)) and (keptLen > j)
       result = @[ante.implies(nm >= mkInt(0) and nm < lenZ),
                  ante.implies(pAt(nm))]
@@ -10174,12 +10199,16 @@ proc seqSomeNaN(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
   ## NaN", the recursive `nan(len)` (false for any other element kind).
   if not isFloat: return mkBool(false)
   let nanName = freshDegradeName("__srtnan")
-  let nan = defineRecFun[Z3Int, Z3Bool](ctx, nanName,
-    proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
+  # RFC-0016 INT-96 (the RFC-0005 S8bi fuel invariant): fuel `len + 1` at
+  # the call, one less per unfolding alongside `n`, so `fuel == n + 1`
+  # throughout and fuel runs out only where `n <= 0` holds already (value
+  # `false` either way): the meaning is unchanged.
+  let nan = defineRecFun[Z3Int, Z3Int, Z3Bool](ctx, nanName,
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Bool]; n, fuel: Z3Int): Z3Bool =
       let v = seqElemAt(seqSV, n - mkInt(1))
-      ite(n <= mkInt(0), mkBool(false),
-          self.apply(n - mkInt(1)) or orderNaN(v)))
-  nan.apply(lenZ)
+      ite((fuel <= mkInt(0)) or (n <= mkInt(0)), mkBool(false),
+          self(n - mkInt(1), fuel - mkInt(1)) or orderNaN(v)))
+  nan.apply(lenZ, lenZ + mkInt(1))
 
 proc seqLenFixed(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int): bool =
   ## RFC-0016 W-36m. The length of `seqSV` is one value on the path being
@@ -10361,12 +10390,16 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         result.add ante.implies(elemLe(seqElemAt(sv, a), seqElemAt(sv, c)))
   if not isSort:
     let okName = freshDegradeName("__srtok")
-    let ok = defineRecFun[Z3Int, Z3Bool](ctx, okName,
-      proc(self: Z3FuncDecl[(Z3Int,), Z3Bool]; n: Z3Int): Z3Bool =
-        ite(n <= mkInt(1), mkBool(true),
-            self.apply(n - mkInt(1)) and
+    # RFC-0016 INT-96 (the RFC-0005 S8bi fuel invariant): fuel `len + 1` at
+    # the call, one less per unfolding alongside `n`, so `fuel == n + 1`
+    # throughout and fuel runs out only where `n <= 1` holds already (value
+    # `true` either way): the meaning is unchanged.
+    let ok = defineRecFun[Z3Int, Z3Int, Z3Bool](ctx, okName,
+      proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Bool]; n, fuel: Z3Int): Z3Bool =
+        ite((fuel <= mkInt(0)) or (n <= mkInt(1)), mkBool(true),
+            self(n - mkInt(1), fuel - mkInt(1)) and
               elemLe(seqElemAt(seqSV, n - mkInt(2)), seqElemAt(seqSV, n - mkInt(1)))))
-    let b = ok.apply(lenZ)
+    let b = ok.apply(lenZ, lenZ + mkInt(1))
     let k = mkIntVar(ctx, freshDegradeName("__srt.k"))
     axiom((not b).implies(k >= mkInt(0) and k + mkInt(1) < lenZ and
       not elemLe(seqElemAt(seqSV, k), seqElemAt(seqSV, k + mkInt(1)))))
@@ -10404,8 +10437,16 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
   let sortGuard = sortSplitGuard(env, e, seqSV, lenZ, isFloat)
   let rankName = freshDegradeName("__srtrank")
   let findName = freshDegradeName("__srtfind")
-  let rank = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, rankName,
-    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; j, n: Z3Int): Z3Int =
+  # RFC-0016 INT-96 (the RFC-0005 S8bi fuel invariant). `rank(j, n)`
+  # recurses on `n`: fuel `n + 1` at each call (`rankAt`), one less per
+  # unfolding, so fuel runs out only where `n <= 0` holds already (value 0
+  # either way). `find(i, j)` climbs `j` to `len`: fuel `len - j + 1` at
+  # each call (`findAt`), so it runs out only where `j >= len` holds already
+  # (value `len` either way). Neither changes meaning; `hofFilterRoots`
+  # keys `find` on its first argument as before.
+  let rank = defineRecFun[Z3Int, Z3Int, Z3Int, Z3Int](ctx, rankName,
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int, Z3Int), Z3Int];
+         j, n, fuel: Z3Int): Z3Int =
       let x = seqElemAt(seqSV, n - mkInt(1))
       let y = seqElemAt(seqSV, j)
       let earlier = n - mkInt(1) < j
@@ -10413,17 +10454,21 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         if isTotTup:
           if desc: orderChain(y, x, earlier) else: orderChain(x, y, earlier)
         else: elemLt(x, y) or (keyEq(x, y) and earlier)
-      ite(n <= mkInt(0), mkInt(0),
-          self.apply(j, n - mkInt(1)) + ite(before, mkInt(1), mkInt(0))))
-  let find = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, findName,
-    proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; i, j: Z3Int): Z3Int =
-      ite(j >= lenZ, lenZ,
-          ite(rank.apply(j, lenZ) == i, j, self.apply(i, j + mkInt(1)))))
+      ite((fuel <= mkInt(0)) or (n <= mkInt(0)), mkInt(0),
+          self(j, n - mkInt(1), fuel - mkInt(1)) +
+            ite(before, mkInt(1), mkInt(0))))
+  proc rankAt(j, n: Z3Int): Z3Int = rank.apply(j, n, n + mkInt(1))
+  let find = defineRecFun[Z3Int, Z3Int, Z3Int, Z3Int](ctx, findName,
+    proc(self: Z3FuncDecl[(Z3Int, Z3Int, Z3Int), Z3Int];
+         i, j, fuel: Z3Int): Z3Int =
+      ite((fuel <= mkInt(0)) or (j >= lenZ), lenZ,
+          ite(rankAt(j, lenZ) == i, j, self(i, j + mkInt(1), fuel - mkInt(1)))))
+  proc findAt(i, j: Z3Int): Z3Int = find.apply(i, j, lenZ - j + mkInt(1))
   let iVar = mkIntVar(ctx, freshDegradeName("__srt.i"))
   var arrs: seq[Z3AnyAst]
   for a in seqArrs(seqSV):
     arrs.add lambdaOver(ctx, iVar, wrap[Z3AnyAst](ctx,
-      checkedSelect(ctx, a.raw, find.apply(iVar, mkInt(0)).raw)))
+      checkedSelect(ctx, a.raw, findAt(iVar, mkInt(0)).raw)))
   let res = mkSeqSV(lenZ, arrs, e.hofRetElemTy)
   var readIds: HashSet[int]
   for a in arrs: readIds.incl astId(ctx, a.raw)
@@ -10433,14 +10478,15 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
       let j = wrap[Z3Int](ctx, t.raw)
       let inRange = j >= mkInt(0) and j < lenZ
       if kind == 0:
-        let rj = rank.apply(j, lenZ)
+        let rj = rankAt(j, lenZ)
         result.add (sortGuard and inRange).implies(rj >= mkInt(0) and
-          rj < lenZ and find.apply(rj, mkInt(0)) == j)
+          rj < lenZ and findAt(rj, mkInt(0)) == j)
         ixs.add rj
       else:
-        let fj = find.apply(j, mkInt(0))
+        let fj = findAt(j, mkInt(0))
         result.add (sortGuard and inRange).implies(fj >= mkInt(0) and
-          fj < lenZ and rank.apply(fj, lenZ) == j)
+          fj < lenZ and rankAt(fj, lenZ) == j)
+
         ixs.add j
     result.add pairLemmas(res, sortGuard, ixs)
   hofFilterInsts.add HofFilterInst(ctx: ctx, cntName: rankName & "#",

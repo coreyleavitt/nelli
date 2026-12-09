@@ -357,4 +357,7 @@ suite "S8bi (5): recursive definitions carry fuel":
       violations.add recFuelViolations(code, path.relativePath(srcRoot))
     checkpoint violations.join("\n")
     check violations.len == 0
-    check defs >= 4   # the two replace runs, `run` and `rep`
+    check defs >= 11  # the two replace runs, `run`, `rep`, and INT-96's seven
+  test "version floor: the fueled filter/sort definitions (RFC-0016 INT-96)":
+    check parseInt(symexWalkerVersion) >= 756
+

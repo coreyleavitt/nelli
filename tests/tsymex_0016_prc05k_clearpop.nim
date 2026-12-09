@@ -280,8 +280,8 @@ suite "PRC-05k: clear and pop":
     # `clear` leaves no slot filled: the view reads zero, exact. After `pop`
     # the slot holds any present entry or none (replay-gated): Nim lays "b"
     # (slot 22) before "a" (slot 35), so the view is on "b", untouched, and
-    # reads 2; the candidate that reads zero is replayed and refuted.
+    # reads 2; the length check then raises at the end of the iteration on
+    # every layout, which the walk finds and the replay confirms.
     check parseInt(symexWalkerVersion) >= 815
     check pinFind(clearViewTwo, tLabel("hit")).status == sxSat
-    # PRC-05n step 2: exact via tabslots
-    pinDecline(popViewTwo, declKey, feTableIterOrder, needle = "backshift")
+    check pinFind(popViewTwo, tLabel("hit")).status == sxRaised

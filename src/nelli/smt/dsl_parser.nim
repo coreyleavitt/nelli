@@ -17235,7 +17235,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
     viewKeys.add ixName
     call.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg, keyName: ixName,
                            tabField: v.tabField, viewName: "",
-                           byAddr: v.byAddr)
+                           byAddr: v.byAddr, goneName: "", lenName: "")
   let plain = if writeBacks.len == 0: call
               else: mkTry(call, @[], mkBlock(writeBacks))
   if apCands.len == 0 or apCands.len > maxVarAliasCands: return plain
@@ -17278,7 +17278,8 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
         if dropped: continue
         call1.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg,
                                 keyName: viewKeys[k], tabField: v.tabField,
-                                viewName: "", byAddr: v.byAddr)
+                                viewName: "", byAddr: v.byAddr,
+                                goneName: "", lenName: "")
       var wbs1: seq[IRStmt]
       for k, w in writeBacks:
         var dropped = false
@@ -34711,7 +34712,8 @@ proc closureTakesView(e: IRExpr; vName, tabRoot: string): bool =
     if closureTakesView(k, vName, tabRoot): return true
   false
 
-proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
+proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName,
+                     goneName, lenName: string;
                      viewAddr: bool; n: NimNode; ctx: ParseCtx): IRStmt =
   ## RFC-0005 S8bx (item 3). In an `mpairs` / `mvalues` body, a call that
   ## receives the loop variable `vName` and the table (the location
@@ -34730,23 +34732,23 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
   case s.kind
   of isBlock:
     for i in 0 ..< s.stmts.len:
-      s.stmts[i] = markViewAliases(s.stmts[i], vName, tabPath, tabRoot, keyName, viewAddr, n, ctx)
+      s.stmts[i] = markViewAliases(s.stmts[i], vName, tabPath, tabRoot, keyName, goneName, lenName, viewAddr, n, ctx)
     s
   of isIf:
     for i in 0 ..< s.branches.len:
       s.branches[i].body =
-        markViewAliases(s.branches[i].body, vName, tabPath, tabRoot, keyName, viewAddr, n, ctx)
-    s.elseBody = markViewAliases(s.elseBody, vName, tabPath, tabRoot, keyName, viewAddr, n, ctx)
+        markViewAliases(s.branches[i].body, vName, tabPath, tabRoot, keyName, goneName, lenName, viewAddr, n, ctx)
+    s.elseBody = markViewAliases(s.elseBody, vName, tabPath, tabRoot, keyName, goneName, lenName, viewAddr, n, ctx)
     s
   of isWhile:
-    s.wbody = markViewAliases(s.wbody, vName, tabPath, tabRoot, keyName, viewAddr, n, ctx)
+    s.wbody = markViewAliases(s.wbody, vName, tabPath, tabRoot, keyName, goneName, lenName, viewAddr, n, ctx)
     s
   of isTry:
-    s.tryBody = markViewAliases(s.tryBody, vName, tabPath, tabRoot, keyName, viewAddr, n, ctx)
+    s.tryBody = markViewAliases(s.tryBody, vName, tabPath, tabRoot, keyName, goneName, lenName, viewAddr, n, ctx)
     for i in 0 ..< s.tryHandlers.len:
       s.tryHandlers[i].body =
-        markViewAliases(s.tryHandlers[i].body, vName, tabPath, tabRoot, keyName, viewAddr, n, ctx)
-    s.tryFinally = markViewAliases(s.tryFinally, vName, tabPath, tabRoot, keyName, viewAddr, n,
+        markViewAliases(s.tryHandlers[i].body, vName, tabPath, tabRoot, keyName, goneName, lenName, viewAddr, n, ctx)
+    s.tryFinally = markViewAliases(s.tryFinally, vName, tabPath, tabRoot, keyName, goneName, lenName, viewAddr, n,
                                    ctx)
     s
   of isCall:
@@ -34782,7 +34784,8 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
     # pointer, and still declines.
     if viewAddr and tabIx >= 0 and not partial and viewIx < 0:
       s.cViewAliases.add (viewArg: -1, tabArg: tabIx, keyName: keyName,
-                          tabField: tabField, viewName: vName, byAddr: false)
+                          tabField: tabField, viewName: vName, byAddr: false,
+                          goneName: goneName, lenName: lenName)
       return s
     if viewAddr and tabIx >= 0:
       return mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
@@ -34802,7 +34805,8 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName: string;
                 "-- path degraded to sxUnknown"),
         "a call receives a part of an `mpairs` view, or its Table twice"), s])
     s.cViewAliases.add (viewArg: viewIx, tabArg: tabIx, keyName: keyName,
-                        tabField: tabField, viewName: "", byAddr: false)
+                        tabField: tabField, viewName: "", byAddr: false,
+                        goneName: goneName, lenName: lenName)
     s
   of isLet, isAssign:
     # RFC-0005 batch 9: a call through a proc value has no `cViewAliases`, so
@@ -35379,7 +35383,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     var scratch: seq[IRStmt]
     let tabLoc = parseExpr(container, scratch, ctx)
     body = markViewAliases(body, vName, irLocPath(tabLoc), irLocRoot(tabLoc),
-                           vkName, viewAddr, n, ctx)
+                           vkName, goneName, lenName, viewAddr, n, ctx)
     # RFC-0005 batch 8: a key removed declines where it is removed, as a read
     # of the view past it would read the slot Nim's `del` refills. RFC-0005
     # S8cn (item 4): where the walk knows the slot, it reads it.

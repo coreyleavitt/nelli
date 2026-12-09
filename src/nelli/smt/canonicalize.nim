@@ -8921,7 +8921,12 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
       views.add $a.viewArg & ":" & $a.tabArg & ":" & lookupLocal(env, a.keyName) &
         ":" & a.tabField &
         (if a.viewName.len > 0: ":" & lookupLocal(env, a.viewName) else: "") &
-        (if a.byAddr: ":byaddr" else: "")   ## RFC-0016 PRC-05l
+        (if a.byAddr: ":byaddr" else: "") &   ## RFC-0016 PRC-05l
+        # RFC-0016 PRC-05n: the loop's gone state passes to the callee.
+        (if a.goneName.len > 0:
+           ":gone=" & lookupLocal(env, a.goneName) & ":len=" &
+             lookupLocal(env, a.lenName)
+         else: "")
     "St<Cl:" & s.callee & ";opaque=" & $s.opaque & ";inert=" & $s.opaqueInert &
       ";ret=" & retSlot &
       ";retTy=" & canonicalize(s.retTy) & ";args=[" & args.join(",") & "]" &

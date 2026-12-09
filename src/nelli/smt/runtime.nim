@@ -5576,7 +5576,9 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             else:
               env2[c.local] = elemO.get
             continue
-          let keyO = if tabV.kind == svTable: tabKeyTerm(c.ixs[0], tabV.tabKeyTy)
+          # RFC-0016 PRC-05n: the key the slot holds on this path.
+          let slotKey = slotKeyOf(env2, c.local, c.ixs[0])
+          let keyO = if tabV.kind == svTable: tabKeyTerm(slotKey, tabV.tabKeyTy)
                      else: none(Z3AnyAst)
           if keyO.isNone:
             viewWhy = "the table is not a modelled Table value"
@@ -5635,7 +5637,7 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
             if gone: continue
             var e2 = env2
             const tabTmp = addrSnapPrefix & "tab"
-            e2[addrSnapPrefix & "key"] = c.ixs[0]
+            e2[addrSnapPrefix & "key"] = slotKey
             e2[tabTmp] = tabV
             let t2 = lower(e2, mkTableSet(mkVar(tabTmp),
               mkVar(addrSnapPrefix & "key"), mkVar(c.local)))
@@ -5792,13 +5794,19 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
       # RFC-0016 PRC-05n: a Table left with no entry fills no slot, whatever
       # its size was.
       let onSlot = if r.gone: empty else: r.rm and empty
-      let putBack = if r.gone: back else: r.rm and one and back
+      # The gone marker's value: the emptied slot is the key's home (so the
+      # key put back lands on it).
+      let home = if r.gone and env2[goneName].kind == svBool: env2[goneName].bo
+                 elif r.gone: mkBool(ctx, false)
+                 else: one
+      let putBack = if r.gone: back and home else: r.rm and one and back
       var keep = env2
       keep[r.local] = tabValAt(ctx, r.tab, r.key.raw)
       keep.del(goneName)
       var slotEnv = env2
-      if not r.gone: slotEnv[r.local] = defaultZero(r.ty, "__viewGoneZero")
-      slotEnv[goneName] = SymVal(kind: svBool, bo: mkBool(ctx, true))
+      if not r.gone:
+        slotEnv[r.local] = defaultZero(r.ty, "__viewGoneZero")
+        slotEnv[goneName] = SymVal(kind: svBool, bo: one)
       var arms: seq[Z3Bool]
       arms.add onSlot
       arms.add putBack

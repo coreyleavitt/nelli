@@ -3620,7 +3620,20 @@ proc recvValue*(p: Path; name: string; w: var WalkCtx): (SymVal, Path) =
 
 const viewGonePrefix* = "__viewGone#"
   ## RFC-0005 S8cn. Set on a callee's path where the key of a `slot` entry was
-  ## removed and the slot is empty (`syncAddrCells`).
+  ## removed and the slot is empty (`syncAddrCells`). RFC-0016 PRC-05n: its
+  ## value says whether the emptied slot is its key's home slot (a one-entry
+  ## Table's only slot), which is what makes a put-back exact; the caller's
+  ## state passes in at a call (`bindViewAliases`).
+const viewKeyPrefix* = "__viewKey#"
+  ## RFC-0016 PRC-05n. On a path where the entry a `slot` view's slot holds is
+  ## no longer the entry's key it was bound with, the key it holds now.
+
+func slotKeyOf*(env: Env; local: string; frameKey: SymVal): SymVal =
+  ## RFC-0016 PRC-05n. The key of the entry the `slot` view `local` is on, on
+  ## this path: the per-path key (`viewKeyPrefix`) where one was chosen, else
+  ## the frame's (`AddrCellEntry.ixs[0]`).
+  let k = viewKeyPrefix & local
+  if env.hasKey(k): env[k] else: frameKey
 const viewPtrPrefix* = "__viewPtr#"
   ## RFC-0016 PRC-05i. In a callee given the Table of an `mpairs` view whose
   ## loop variable's address is held, the name the walk keeps equal to both
@@ -3738,9 +3751,12 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   ## A call made inside such a callee that passes both formals on carries
   ## the pair into its own callee (Nim passes the one location on).
   ## RFC-0005 S8cn: the entry's `path` is the field path from the Table's
-  ## formal to the Table, when an object holding it came. A call made on a
-  ## slot the key has left declines (`viewGonePrefix`: the callee would need
-  ## that state, and nothing passes it).
+  ## formal to the Table, when an object holding it came. RFC-0016 PRC-05n: a
+  ## call made on a slot the key has left passes that state (`viewGonePrefix`)
+  ## to the callee: from the `mpairs` loop (`goneName`, and `lenName`: a
+  ## one-entry Table's emptied slot is the key's home), or from the caller's
+  ## own marker on a pass-on, with the key the slot holds on this path
+  ## (`slotKeyOf`). A gone state the walk cannot read as a literal declines.
   ## RFC-0016 PRC-05i: an entry with `viewArg` -1 is a call receiving the
   ## Table while the caller holds a pointer to the view: the pointer's cell
   ## is the slot's cell. The callee gets one name (`viewPtrPrefix`) with two
@@ -3749,27 +3765,53 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   ## A call in that callee passing the Table on carries the pair into its own
   ## callee; one reaching it by another route declines.
   var pairs: seq[tuple[viewArg, tabArg: int; key: SymVal; path: seq[string];
-                       byAddr: bool]]
+                       byAddr: bool; gone: Option[SymVal]]]
   var ptrPairs: seq[tuple[local: string; tabArg: int; key: SymVal;
-                          path: seq[string]]]
+                          path: seq[string]; gone: Option[SymVal]]]
+  # RFC-0016 PRC-05n: the loop's gone state, as the callee's marker value
+  # (some: the slot is empty; its value, whether that is the key's home).
+  var loopGoneWhy = ""
+  let oneEntry = mkInt(w.z3, 1)
+  proc loopGone(a: tuple[viewArg, tabArg: int; keyName, tabField,
+                         viewName: string; byAddr: bool;
+                         goneName, lenName: string]): Option[SymVal] =
+    if a.goneName.len == 0: return none(SymVal)
+    if not callerEnv.hasKey(a.goneName) or not callerEnv.hasKey(a.lenName) or
+       callerEnv[a.goneName].kind != svBool:
+      loopGoneWhy = "and the walk does not bind the two"
+      return none(SymVal)
+    case guardLiteral(callerEnv[a.goneName].bo)
+    of glFalse: none(SymVal)
+    of glTrue:
+      some(SymVal(kind: svBool,
+                  bo: simplify(toZ3Int(callerEnv[a.lenName]) ==
+                               oneEntry)))
+    of glOpen:
+      loopGoneWhy = "on a slot its key may have left (not decided here)"
+      none(SymVal)
   for a in stmt.cViewAliases:
     if a.viewArg < 0:
       if a.tabArg >= sig.params.len or not callerEnv.hasKey(a.keyName) or
          not callerEnv.hasKey(a.viewName):
         return "and the walk does not bind the two"
+      let g = loopGone(a)
+      if loopGoneWhy.len > 0: return loopGoneWhy
       ptrPairs.add (local: a.viewName, tabArg: a.tabArg,
                     key: callerEnv[a.keyName],
                     path: (if a.tabField.len > 0: a.tabField.split('.')
-                           else: newSeq[string]()))
+                           else: newSeq[string]()),
+                    gone: g)
       continue
     if a.viewArg >= sig.params.len or a.tabArg >= sig.params.len or
        not callerEnv.hasKey(a.keyName):
       return "and the walk does not bind the two"
+    let g = loopGone(a)
+    if loopGoneWhy.len > 0: return loopGoneWhy
     pairs.add (viewArg: a.viewArg, tabArg: a.tabArg,
                key: callerEnv[a.keyName],
                path: (if a.tabField.len > 0: a.tabField.split('.')
                       else: newSeq[string]()),
-               byAddr: a.byAddr)
+               byAddr: a.byAddr, gone: g)
   if w.frameStack.len > 0:
     for a in w.frameStack[^1].addrCells:
       if a.slot.len == 0: continue
@@ -3790,9 +3832,12 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                  "does not follow"
         if ti >= 0:
           if ti >= sig.params.len: return "and the walk does not bind the two"
-          if callerEnv.hasKey(viewGonePrefix & a.local):
-            return "on a slot its key has left"
-          ptrPairs.add (local: a.local, tabArg: ti, key: a.ixs[0], path: a.path)
+          let gk = viewGonePrefix & a.local
+          ptrPairs.add (local: a.local, tabArg: ti,
+                        key: slotKeyOf(callerEnv, a.local, a.ixs[0]),
+                        path: a.path,
+                        gone: (if callerEnv.hasKey(gk): some(callerEnv[gk])
+                               else: none(SymVal)))
         continue
       var vi, ti = -1
       var path = a.path
@@ -3812,10 +3857,12 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
             ti = i
             path = @[]
       if vi >= 0 and ti >= 0 and vi < sig.params.len and ti < sig.params.len:
-        if callerEnv.hasKey(viewGonePrefix & a.local):
-          return "on a slot its key has left"
-        pairs.add (viewArg: vi, tabArg: ti, key: a.ixs[0], path: path,
-                   byAddr: false)
+        let gk = viewGonePrefix & a.local
+        pairs.add (viewArg: vi, tabArg: ti,
+                   key: slotKeyOf(callerEnv, a.local, a.ixs[0]), path: path,
+                   byAddr: false,
+                   gone: (if callerEnv.hasKey(gk): some(callerEnv[gk])
+                          else: none(SymVal)))
   for a in pairs:
     let vf = sig.params[a.viewArg]
     # RFC-0016 PRC-05l: a by-value formal Nim passes by address (`byAddr`,
@@ -3834,6 +3881,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     w.frame.addrCells.add (local: vf.name, cell: "", ty: vf.ty, path: a.path,
                            ixs: @[a.key], bound: true, view: false,
                            slot: sig.params[a.tabArg].name)
+    if a.gone.isSome: calleePath.env[viewGonePrefix & vf.name] = a.gone.get
   for a in ptrPairs:
     let tf = sig.params[a.tabArg]
     if not tf.isVar:
@@ -3869,6 +3917,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     w.frame.addrCells.add (local: local, cell: "", ty: cellTy, path: a.path,
                            ixs: @[a.key], bound: true, view: false,
                            slot: tf.name)
+    if a.gone.isSome: calleePath.env[viewGonePrefix & local] = a.gone.get
   ""
 
 proc haltFrontier*(w: var WalkCtx; pruned: int; where: string) =

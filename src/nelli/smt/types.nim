@@ -1820,7 +1820,7 @@ type
                          ## on (whatever its own actual is). Empty when the
                          ## call has no `var` actual.
       cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
-                                byAddr: bool]]
+                                byAddr: bool; goneName, lenName: string]]
                          ## RFC-0005 S8bx (item 3). In the body of a `for`
                          ## over a Table's `mpairs` / `mvalues`, a call that
                          ## receives both the loop variable (`viewArg`, a
@@ -1843,6 +1843,12 @@ type
                          ## (`ccgIntroducedPtr`: over three words, not
                          ## `{.bycopy.}`), so it is the slot's location as a
                          ## `var` view is; false for every other entry.
+                         ## RFC-0016 PRC-05n: `goneName` and `lenName`, the
+                         ## caller's names for the `mpairs` loop's state:
+                         ## whether the view is on a slot its key has left,
+                         ## and the Table's entry count when the loop began
+                         ## (a one-entry Table's emptied slot is its key's
+                         ## home). "" for a seq view.
     of isIndex:
       ixRetName*: string
       ixArr*:     IRExpr
@@ -5180,7 +5186,7 @@ proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             varLocs: seq[VarLoc] = @[];
             varPtrSafe: seq[int] = @[];
             viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
-                                   byAddr: bool]] =
+                                   byAddr: bool; goneName, lenName: string]] =
               @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,

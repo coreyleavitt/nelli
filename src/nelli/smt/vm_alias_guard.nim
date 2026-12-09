@@ -930,7 +930,7 @@ const selfScopeLetAllowlist = [
   "types.nim:==: let barm : VariantArm (ntyObject) <- bx.arms[k]",
 ]
 
-# Every `param` hit this 14-file scope produces today: six `string` value
+# Every `param` hit this 14-file scope produces today: seven `string` value
 # parameters of `dsl_parser.nim` helpers, flagged since W-40b (aa525011)
 # gave `ParseCtx` a field (`pendingReplay: IterReplay`) whose `string` fields
 # (`n`, `seen`, `hit`, `res`) are written in place by the iterator arms, so
@@ -942,7 +942,9 @@ const selfScopeLetAllowlist = [
 # parameter on entry (RFC-0016 gates A), before any `ctx` write or call, and
 # reads only the copy; a `var` copy detaches from the argument. For the five
 # small helpers that is also visible directly: they only `add` to a `seq`,
-# `inc` an `int` counter or read. `iterEscapeCall` calls the walk, which can
+# `inc` an `int` counter or read. `mutViewWriteBack` (RFC-0016 PRC-05n) takes
+# the copy `viewName` and its `ViewPosTrack` `pos` writes only `site`, `cur`,
+# `tails` and `tailPos`, never its `string` `name`. `iterEscapeCall` calls the walk, which can
 # write `IterReplay`'s strings, so its copy is what the proof rests on. The
 # guard is structural and cannot see the copy, hence the entries; a new hit
 # still fails closed.
@@ -952,6 +954,7 @@ const selfScopeParamAllowlist* = [
   "dsl_parser.nim:declineCallee: param msg : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
   "dsl_parser.nim:annotationViolation: param callee : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
   "dsl_parser.nim:freshSynth: param prefixWord : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
+  "dsl_parser.nim:mutViewWriteBack: param name : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
   "dsl_parser.nim:iterEscapeCall: param retName : string (ntyString) -- a sibling ref param, mutated in this body, reaches the same field type",
 ]
 

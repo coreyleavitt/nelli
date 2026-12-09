@@ -6164,3 +6164,7 @@ Merged `wip/w5-p05n` onto integration as walker 757 (renumbered from the 815 pla
 ## 2026-12-09 INT-98: three census and universe reds on integration (walker 757)
 
 The walker-756 and walker-757 landing gates, the first to run every audit and census test, found three reds no slice's gate had named. K9c: PRC-41b's `libmUnconfirmed` declines in `tsymex_0016_prc41_libm` and `_libm_exp` named no kind; both now check `beSolverUndef`. K9d: PRC-05b's `verdict` template in `tsymex_rfc0005_s8cn_lent_e` removed the file's only native idiom; it now goes through `pinFind`, which reproduces each of the sixteen verdicts natively. Universe: PRC-05n's six later suites are registered in `nelli.nimble`, and INT-97 is listed in `closed-legacy.txt`. eos `i98` and `i98b` (c and cpp): all six rc=0.
+
+## 2026-12-09 INT-99: three structural audits the PRC-05n merge tripped (walker 757)
+
+The walker-757 landing gate found `s8ab_letaudit`, `A2a_atomicir_audit` and `N2_kindgate_audit` red; all three were green at 756, and PRC-05n's branch gate named none of them. Fixed without a version change: a `var` copy for the tuple `let`, an allowlist entry with its proof for `mutViewWriteBack`'s `name` param, the macro inventory at 30 (`symexTabEqProbe`), two documented A2a exemptions for an assignment's own value kind, and `simCall` routed through `resolveRoutineImpl` with the stdlib walk's routine kinds a named const. Branch gate at 576cecf7: 13 on c and 9 on cpp rc=0.

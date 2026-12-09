@@ -5827,3 +5827,15 @@ source = "the walker-756 and walker-757 landing gates (int756, int757)"
 evidence = "int757 on eos: `k9c_census` 2 unkinded, `k9d_census` 1 unpinned, `universe` 8 join failures, c and cpp; the fix run below"
 cells = []
 pins = ["tsymex_0016_k9c_census", "tsymex_0016_k9d_census", "tsymex_0016_universe"]
+
+[[row]]
+id = "INT-99"
+table = "5.8c"
+title = "Three structural audits red on integration since the PRC-05n merge (S8ab let/param aliasing, A2a atomic-IR peeks, N2 routine-kind gates); PRC-05n's branch gate named none of them"
+class = "stale pin; no verdict changed"
+state = "closed"
+note = "closed on integration at walker 757 (no version change, no key bytes). S8ab: `parseTableForLoop`'s `let outerMark` tuple is a `var` copy; `mutViewWriteBack`'s `name` param is allowlisted in `vm_alias_guard.nim` with its proof (the position track writes only `site`, `cur`, `tails`, `tailPos`); the macro-name inventory counts `symexTabEqProbe` (29 -> 30). A2a: `runtime.nim`'s `assignsChar` / `clears` peeks classify an assignment's own value kind, which the parser emits directly, and are exempted with that rationale (`isAtomicIR` not widened). N2: `simCall` resolves its callee through `resolveRoutineImpl` (proc and func, as before); `simStdKeyRoutines` and `tabEqReachesStd` read the six routine kinds they follow from `stdWalkRoutineSymKinds` (`dsl_typebridge.nim`), the set unchanged."
+source = "the walker-757 landing gate (int757)"
+evidence = "int757 on eos (c, cpp): `s8ab_letaudit`, `A2a_atomicir_audit`, `N2_kindgate_audit` rc=1, green at int756; branch gate at 576cecf7: 13 suites on c and 9 on cpp rc=0"
+cells = []
+pins = ["tsymex_rfc0005_s8ab_letaudit", "tsymex_phase15_A2a_atomicir_audit", "tsymex_phase15_N2_kindgate_audit"]

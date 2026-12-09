@@ -9882,8 +9882,8 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
     let noneDecl = defineRecFun[Z3Int, Z3Int, Z3Bool](ctx,
       freshDegradeName("__hofnone"),
       proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Bool]; n, fuel: Z3Int): Z3Bool =
-        ite((fuel <= mkInt(0)) or (n <= mkInt(0)), mkBool(true),
-            self(n - mkInt(1), fuel - mkInt(1)) and substI(okI, n - mkInt(1))))
+        ite(n <= mkInt(0), mkBool(true), ite(fuel <= mkInt(0), mkBool(true),
+            self(n - mkInt(1), fuel - mkInt(1)) and substI(okI, n - mkInt(1)))))
     proc noneBefore(n: Z3Int): Z3Bool = noneDecl.apply(n, n + mkInt(1))
     for cr in liveRaises:
       var er = cr.raised
@@ -10053,17 +10053,17 @@ proc lowerHofSymbolic(env: Env; e: IRExpr; seqSV, cloSV: SymVal;
   # meaning; `hofFilterRoots` keys on the first argument as before.
   let cnt = defineRecFun[Z3Int, Z3Int, Z3Int](ctx, cntName,
     proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Int]; n, fuel: Z3Int): Z3Int =
-      ite((fuel <= mkInt(0)) or (n <= mkInt(0)), mkInt(0),
+      ite(n <= mkInt(0), mkInt(0), ite(fuel <= mkInt(0), mkInt(0),
           self(n - mkInt(1), fuel - mkInt(1)) +
-            ite(pAt(n - mkInt(1)), mkInt(1), mkInt(0))))
+            ite(pAt(n - mkInt(1)), mkInt(1), mkInt(0)))))
   let nth = defineRecFun[Z3Int, Z3Int, Z3Int, Z3Int](ctx, nthName,
     proc(self: Z3FuncDecl[(Z3Int, Z3Int, Z3Int), Z3Int];
          k, j, fuel: Z3Int): Z3Int =
       let f1 = fuel - mkInt(1)
-      ite((fuel <= mkInt(0)) or (j >= lenZ), lenZ,
+      ite(j >= lenZ, lenZ, ite(fuel <= mkInt(0), lenZ,
           ite(pAt(j),
               ite(k <= mkInt(0), j, self(k - mkInt(1), j + mkInt(1), f1)),
-              self(k, j + mkInt(1), f1))))
+              self(k, j + mkInt(1), f1)))))
   proc cntAt(n: Z3Int): Z3Int = cnt.apply(n, n + mkInt(1))
   proc nthAt(k, j: Z3Int): Z3Int = nth.apply(k, j, lenZ - j + mkInt(1))
   let keptLen = cntAt(lenZ)
@@ -10202,8 +10202,8 @@ proc seqSomeNaN(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
   let nan = defineRecFun[Z3Int, Z3Int, Z3Bool](ctx, nanName,
     proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Bool]; n, fuel: Z3Int): Z3Bool =
       let v = seqElemAt(seqSV, n - mkInt(1))
-      ite((fuel <= mkInt(0)) or (n <= mkInt(0)), mkBool(false),
-          self(n - mkInt(1), fuel - mkInt(1)) or orderNaN(v)))
+      ite(n <= mkInt(0), mkBool(false), ite(fuel <= mkInt(0), mkBool(false),
+          self(n - mkInt(1), fuel - mkInt(1)) or orderNaN(v))))
   nan.apply(lenZ, lenZ + mkInt(1))
 
 proc seqLenFixed(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int): bool =
@@ -10392,9 +10392,9 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
     # `true` either way): the meaning is unchanged.
     let ok = defineRecFun[Z3Int, Z3Int, Z3Bool](ctx, okName,
       proc(self: Z3FuncDecl[(Z3Int, Z3Int), Z3Bool]; n, fuel: Z3Int): Z3Bool =
-        ite((fuel <= mkInt(0)) or (n <= mkInt(1)), mkBool(true),
+        ite(n <= mkInt(1), mkBool(true), ite(fuel <= mkInt(0), mkBool(true),
             self(n - mkInt(1), fuel - mkInt(1)) and
-              elemLe(seqElemAt(seqSV, n - mkInt(2)), seqElemAt(seqSV, n - mkInt(1)))))
+              elemLe(seqElemAt(seqSV, n - mkInt(2)), seqElemAt(seqSV, n - mkInt(1))))))
     let b = ok.apply(lenZ, lenZ + mkInt(1))
     let k = mkIntVar(ctx, freshDegradeName("__srt.k"))
     axiom((not b).implies(k >= mkInt(0) and k + mkInt(1) < lenZ and
@@ -10450,15 +10450,15 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
         if isTotTup:
           if desc: orderChain(y, x, earlier) else: orderChain(x, y, earlier)
         else: elemLt(x, y) or (keyEq(x, y) and earlier)
-      ite((fuel <= mkInt(0)) or (n <= mkInt(0)), mkInt(0),
+      ite(n <= mkInt(0), mkInt(0), ite(fuel <= mkInt(0), mkInt(0),
           self(j, n - mkInt(1), fuel - mkInt(1)) +
-            ite(before, mkInt(1), mkInt(0))))
+            ite(before, mkInt(1), mkInt(0)))))
   proc rankAt(j, n: Z3Int): Z3Int = rank.apply(j, n, n + mkInt(1))
   let find = defineRecFun[Z3Int, Z3Int, Z3Int, Z3Int](ctx, findName,
     proc(self: Z3FuncDecl[(Z3Int, Z3Int, Z3Int), Z3Int];
          i, j, fuel: Z3Int): Z3Int =
-      ite((fuel <= mkInt(0)) or (j >= lenZ), lenZ,
-          ite(rankAt(j, lenZ) == i, j, self(i, j + mkInt(1), fuel - mkInt(1)))))
+      ite(j >= lenZ, lenZ, ite(fuel <= mkInt(0), lenZ,
+          ite(rankAt(j, lenZ) == i, j, self(i, j + mkInt(1), fuel - mkInt(1))))))
   proc findAt(i, j: Z3Int): Z3Int = find.apply(i, j, lenZ - j + mkInt(1))
   let iVar = mkIntVar(ctx, freshDegradeName("__srt.i"))
   var arrs: seq[Z3AnyAst]

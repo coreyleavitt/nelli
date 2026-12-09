@@ -1963,8 +1963,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05n-b (757->758, renumbered from 820 at landing): an `mpairs` loop whose body branches on a condition the Table simulation does not decide (one on a parameter) splits the simulated trace per outcome; the loop records the outcome taken (a path code) and the view's reload selects the trace's points by it. Verdicts change (`feTableIterOrder` free choices become `sxUnsat` / `sxSat`); key bytes change for such a loop.
     check parseInt(symexWalkerVersion) >= 758
     ## RFC-0016 PRC-05l-b (758->759, renumbered from 830 at landing): a by-value Table slot view handed on to a further callee, and an `mpairs` view passed by value, follow how Nim passes the formal (`IRStmt.cFormalPass`): the same slot by address, a copy otherwise. Verdicts change (declines become exact); key bytes change for a call carrying `cFormalPass`.
-    check symexWalkerVersion == "759"
     check parseInt(symexWalkerVersion) >= 759
+    ## RFC-0016 PRC-53f (759->835, placeholder): the member last written of a multi-variant (cpp, `VariantAxisSym.active`) goes with the value where PRC-53d declined it (`divergedActive`, `feUncheckedDiscBytes`): a `ref` cell keeps it per axis (`multiActiveStore` / `multiActiveLoad`, each axis view's own `__@act.<disc>` / `__@acton.<disc>` heaps, `activeHeapKeys`; the views shared one pair before, so one axis's unchecked write through a ref fixed the member every axis read back), and a callee's result carries its exit's (`orderedLike`). The whole store `r[] = o` of a multi-variant is no longer `seUnsupportedCompoundSortLeaf` (a constructor's untyped literal of a narrower field is held at its width, `conformIntParts`) and carries the byte image (c) and the members (cpp); the whole read loads them. A multi-variant stored as leaves alone (a seq element, a tuple part) still declines, now at the leaf store (`svLeafAsts`, `svLeafTerms`), not at every `svPartsOf`. Verdicts change (declines become exact or `ubInactiveVariantField`). No key bytes change.
+    check symexWalkerVersion == "835"
+    check parseInt(symexWalkerVersion) >= 835
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -10,10 +10,9 @@
 ## zeroes the part written, the other part is untouched), and a `{.packed.}`
 ## object of one `case` part (no longer declined at the K3c type row; the
 ## layout is the derived packed one and the overlay reads whole fields).
-## Still declined by name (PRC-53f): the member in a ref cell (`r[] = o` is
-## `seUnsupportedCompoundSortLeaf`, a ref-path tag write on cpp has no image), a
-## callee's result and a part set apart (`divergedActive`), a plain packed
-## object, a packed object of two `case` parts.
+## PRC-53f: the member in a ref cell and a callee's result go with the value
+## (a read through the new arm is `ubInactiveVariantField`). Still declined by
+## name: a plain packed object, a packed object of two `case` parts.
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli
@@ -300,13 +299,13 @@ proc joinTwo(v: uint32) =          ## two members, then the one is read
       o.k = kC
   if o.i != v: symexTarget("hit")
 
-# ---- still declined, by name ---------------------------------------------------
+# ---- a callee's result and a ref cell (PRC-53f) ---------------------------------------------------
 proc mkTwo(v: uint32): Two =
   result = Two(k: kA, i: v, j: kA, p: 7)
   {.cast(uncheckedAssign).}:
     result.k = kB
 
-proc sRet(v: uint32) =             ## a callee's result keeps no member
+proc sRet(v: uint32) =             ## a callee's result keeps its member (PRC-53f)
   let o = mkTwo(v)
   if o.b != uint8(v and 0xFF'u32): symexTarget("hit")
 
@@ -382,13 +381,11 @@ when defined(cpp):
       discard pinExact(joinLoopSat, uk, domain = di)
     test "two multi-variants with different members: nothing trusted wrong":
       neverUnsat(joinTwo)
-  suite "RFC-0016 PRC-53e: still declined (cpp)":
-    test "a callee's result keeps no member":
-      pinDecline(sRet, uk, feUncheckedDiscBytes)
+  suite "RFC-0016 PRC-53e: a callee's result and a ref cell (cpp, PRC-53f)":
+    test "a callee's result keeps its member":
+      ubOnly(sRet)
     test "the member in a ref cell":
-      let r = symexFind(sCell, tLabel("hit"))
-      check not (r.status == sxUnsat and r.trusted)
-      check r.status != sxSat
+      ubOnly(sCell)
 
 suite "RFC-0016 PRC-53e: a hooked multi-variant (c)":
   test "the write zeroes the part written (c and cpp agree natively)":
@@ -417,3 +414,4 @@ suite "RFC-0016 PRC-53e: a packed object":
 suite "RFC-0016 PRC-53e: the walker version":
   test "a version floor":
     check parseInt(symexWalkerVersion) >= 626
+    check parseInt(symexWalkerVersion) >= 835   # PRC-53f

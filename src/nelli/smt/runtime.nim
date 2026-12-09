@@ -3971,10 +3971,6 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
               elif (let nd = noinitReturnDegrade(retVal, w); nd.isSome):
                 # RFC-0016 0.10.0 review H5: as `completeReturn`'s.
                 fallThrough.add forkPathTainted(cp, cp.pc, cp.env, nd.get)
-              elif retVal.divergedActive:
-                # RFC-0016 PRC-53d: as `completeReturn`'s.
-                fallThrough.add forkPathTainted(cp, cp.pc, cp.env,
-                  w.degrade(feUncheckedDiscBytes, divergedActiveMsg))
               elif not noteUninitReturn(retSym, retVal, cp.pc) and
                    svMentionsUninit(retVal):
                 # RFC-0005 S8bq: as `completeReturn`'s.

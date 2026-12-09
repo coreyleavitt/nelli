@@ -1156,9 +1156,10 @@ proc svPartsOf*(sv: SymVal; ty: IRType): seq[SymVal] =
     result.add sv.vPlainFields
     for arm in ty.vArms: result.add sv.vArmFields[arm.tagOrdinal]
   of itMultiVariant:
-    # RFC-0016 PRC-53d: a part set apart from the value keeps no active member
-    if sv.divergedActive:
-      queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
+    # RFC-0016 PRC-53f: the parts carry no active member (cpp); the value's
+    # own `mvAxes[].active` goes with it wherever the value is rebuilt from
+    # its parts (`svWithParts` keeps the prototype's), and a store that holds
+    # only the leaves declines (`svLeafAsts`, `svLeafTerms`).
     result.add sv.mvPlainFields
     for xi, ax in ty.mvAxes:
       result.add sv.mvAxes[xi].disc[]
@@ -1240,6 +1241,39 @@ proc heapLeafSuffixes*(ty: IRType): seq[string] =
 
 proc heapStoreValue*(valSV: SymVal; proto: SymVal; ty: IRType): SymVal
 
+proc conformIntParts*(sv: SymVal; ty: IRType): SymVal =
+  ## RFC-0016 PRC-53f. `sv`, a case object or tuple value, with each `int`
+  ## part held wider than its declared width truncated to it. A constructor
+  ## lowers an untyped literal (`p: 7` of a `uint32` field) as a 64-bit
+  ## value; Nim's own semantic check has confined it to the field, so the low
+  ## bits ARE the value (`truncBV`). The whole store `p[] = v` needs every part
+  ## of its cell's width (`svFitsHeapTy`).
+  result = sv
+  if ty == nil: return
+  case ty.kind
+  of itVariant, itMultiVariant:
+    if (ty.kind == itVariant and sv.kind != svVariant) or
+       (ty.kind == itMultiVariant and sv.kind != svMultiVariant):
+      return
+    let parts = heapParts(ty)
+    var ps = svPartsOf(sv, ty)
+    if ps.len != parts.len: return
+    var changed = false
+    for i, part in parts:
+      let n = conformIntParts(ps[i], part.ty)
+      if n.kind != ps[i].kind:
+        ps[i] = n
+        changed = true
+    if changed: result = svWithParts(sv, ty, ps)
+  of itTuple:
+    if sv.kind != svTuple or sv.fields.len != ty.fields.len: return
+    for i, f in ty.fields: result.fields[i] = conformIntParts(sv.fields[i], f)
+  of itInt:
+    if sv.kind in {svBV16, svBV32, svBV64} and ty.width in {8, 16, 32} and
+       bvKindWidth(sv.kind) > ty.width:
+      result = truncBV(sv, ty.width, ty.signed)
+  else: discard
+
 proc heapLeafRaw*(sv: SymVal; ty: IRType): RawZ3Ast =
   ## RFC-0005 S8ar. The term a scalar part `sv` of type `ty` stores: an
   ## `int` part held as a Z3 Int (a promoted value) is the heap's bitvector
@@ -1276,6 +1310,11 @@ proc svLeafAsts*(sv: SymVal; ty: IRType = nil): seq[RawZ3Ast] =
       if heapCompoundTy(g): return svLeafAsts(ejectBase(sv), g)  ## RFC-0005 S8at
       return @[heapLeafRaw(ejectBase(sv), g)]
     let parts = heapParts(ty)
+    # RFC-0016 PRC-53d/PRC-53f (cpp): the leaves hold no active member, so a
+    # multi-variant whose member is not its discriminator's is not stored
+    # as leaves alone (a load would give the discriminator's).
+    if sv.divergedActive:
+      queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
     let psvs = svPartsOf(sv, ty)   ## RFC-0005 S8at
     for i, part in parts:
       let psv = psvs[i]
@@ -1361,6 +1400,8 @@ proc svLeafTerms*(sv: SymVal; ty: IRType; pinForm = false;
       let g = distinctGround(ty)
       if heapCompoundTy(g): return svLeafTerms(ejectBase(sv), g, pinForm, seqCell)
       return @[heapLeafTerm(ejectBase(sv), g, pinForm, seqCell)]
+    if sv.divergedActive:   # RFC-0016 PRC-53f: as `svLeafAsts`
+      queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
     let psvs = svPartsOf(sv, ty)
     for i, part in heapParts(ty):
       if heapCompoundTy(part.ty):

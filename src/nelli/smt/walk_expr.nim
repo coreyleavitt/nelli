@@ -2813,11 +2813,9 @@ proc completeReturn*(p: Path, w: var WalkCtx) =
       w.callStack[frameIx].exits.returnedPaths.park(
         forkPathTainted(p, p.pc, p.env, nd.get))
       return
-  if retVal.divergedActive:
-    # RFC-0016 PRC-53d: the caller's `retSym` carries no active member.
-    let d = w.degrade(feUncheckedDiscBytes, divergedActiveMsg)
-    w.callStack[frameIx].exits.returnedPaths.park(forkPathTainted(p, p.pc, p.env, d))
-    return
+  # RFC-0016 PRC-53f: a result whose member an unchecked discriminator write
+  # moved (cpp) goes to the caller with it: the caller's binding carries the
+  # exit's `active` (`orderedLike`); PRC-53d declined it (`divergedActive`).
   if not noteUninitReturn(retSym, retVal, p.pc) and svMentionsUninit(retVal):
     # RFC-0005 S8bq: a seq result is bound with its alias recorded
     # (`noteUninitReturn`). One nested in a composite is not: bound by

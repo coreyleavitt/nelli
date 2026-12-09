@@ -2297,6 +2297,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc53c_overlay",
             "tsymex_0016_prc53d_overlay",
             "tsymex_0016_prc53e_overlay",
+            # RFC-0016 PRC-53f: a multi-variant's member last written (cpp) and byte image (c) in a ref cell and a callee's result.
+            "tsymex_0016_prc53f_overlay",
             # RFC-0016 HRV-21: raise of a var local and of a handler binding; HRV-74 and HRV-87 pinned exact.
             "tsymex_0016_hrv21_engine",
             # RFC-0016 HRV-21b: a rewritten var local raises its last write's type; a handler binding is raised by value.

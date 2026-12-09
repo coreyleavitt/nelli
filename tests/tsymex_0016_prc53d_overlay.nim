@@ -7,8 +7,8 @@
 ## write to the tag leaves it where it was, a write to a field makes that
 ## field's arm the active one, and a read of a member that is not the active
 ## one is `ubInactiveVariantField`. The two parts are two unions: writing `k`
-## moves nothing of `j`'s. Where the value goes to a place that keeps no
-## active member (a ref cell, a callee's result) it declines by name.
+## moves nothing of `j`'s. A ref cell and a callee's result keep the member
+## (PRC-53f).
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli
@@ -149,7 +149,7 @@ proc mkTwo(v: uint32): Two =
   {.cast(uncheckedAssign).}:
     result.k = kB
 
-proc sRet(v: uint32) =             ## a result keeps no active member: declined
+proc sRet(v: uint32) =             ## a result keeps its active member (PRC-53f)
   let o = mkTwo(v)
   if o.b != uint8(v and 0xFF'u32): symexTarget("hit")
 
@@ -167,7 +167,7 @@ proc sVarParamLow(v: uint32) =
   flipK(o)
   if o.b != uint8(v and 0xFF'u32): symexTarget("hit")
 
-proc sCell(v: uint32) =            ## a ref cell keeps none: declined
+proc sCell(v: uint32) =            ## a ref cell keeps it (PRC-53f)
   var o = Two(k: kA, i: v, j: kA, p: 7)
   {.cast(uncheckedAssign).}:
     o.k = kB
@@ -233,13 +233,13 @@ else:
     test "the tag written on one path only":
       discard pinExact(sTwoBranch, uk, domain = dom2)
       discard pinExact(sTwoBranchSat, uk, domain = dom2)
-    test "a callee's result keeps none":
-      pinDecline(sRet, uk, feUncheckedDiscBytes)
+    test "a callee's result keeps its member (PRC-53f)":
+      ubOnly(sRet)
     test "a callee's write through a `var` formal reaches the caller's value":
       ubOnly(sVarParam)
       ubOnly(sVarParamLow)
-    test "a ref cell keeps none":
-      pinDecline(sCell, uk, feUncheckedDiscBytes)
+    test "a ref cell keeps its member (PRC-53f)":
+      ubOnly(sCell)
     test "never a trusted unsat for a native hit":
       neverUnsat(sTwoWriteSat)
       neverUnsat(sTwoMixSat)
@@ -257,3 +257,4 @@ suite "RFC-0016 PRC-53d: a packed variant of one `case` part (PRC-53e)":
 suite "RFC-0016 PRC-53d: the walker version":
   test "a version floor":
     check parseInt(symexWalkerVersion) >= 611
+    check parseInt(symexWalkerVersion) >= 835   # PRC-53f

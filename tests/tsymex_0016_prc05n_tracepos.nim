@@ -11,7 +11,10 @@
 ## statement has two positions, while it runs and after it; the reload that
 ## is a statement's last act (after an `if` arm's last change too) reads the
 ## point after it alone. Reloads inside one statement (an `if` arm's earlier
-## changes) still share its first position.
+## changes) still share its first position. Step 4i: a reload whose value
+## nothing reads before the next reload overwrites it constrains nothing; it
+## no longer takes a choice, so the arm's earlier reloads leave the path
+## exact. One read between two reloads keeps the earlier one.
 ##
 ## Keys (`hash(k) and 63` in a 64-slot `initTable()`, see
 ## `tsymex_0016_prc05n_backshift`): 5 -> 6, 7 -> 6. 5 sits at slot 6 and 7
@@ -70,6 +73,23 @@ proc holdSwapIf(n: int) =
     if v == 4: symexTarget("seven")
     break
 
+# The same arm with a read of the view after `t[5] = 3`: that reload runs
+# while the statement does, where the yield point and the one after it share
+# the keys {5, 7}; its value is read, so its choice stays.
+proc holdSwapIfRead(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if n > 0:
+      t.del(5)
+      t[5] = 3
+      if v == 2: symexTarget("mid")
+      t.del(7)
+      t[7] = 4
+    if v == 4: symexTarget("seven")
+    break
+
 suite "tsymex_0016_prc05n_tracepos":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 815
@@ -85,9 +105,13 @@ suite "tsymex_0016_prc05n_tracepos":
 
   test "two keys out and back in one statement":
     check pinFind(holdSwapIf, tLabel("five"), pinSettingsConst).status == sxSat
-    # One statement's points: the reload after the arm's last change reads
-    # the point after the `if` alone (step 4h), but those after `del(5)`,
-    # `t[5] = 3` and `del(7)` run while the statement does, where the yield
-    # point and the one after `t[5] = 3` share the keys {5, 7} and differ in
-    # the slot: free, replay-gated choices on the path.
-    pinDecline(holdSwapIf, declKey, feTableIterOrder, tLabel("seven"))
+    # The reload after the arm's last change reads the point after the `if`
+    # alone (step 4h); those after `del(5)`, `t[5] = 3` and `del(7)` run
+    # while the statement does, where the yield point and the one after
+    # `t[5] = 3` share the keys {5, 7} and differ in the slot, but nothing
+    # reads them before the next reload: no choice (step 4i).
+    check pinFind(holdSwapIf, tLabel("seven"), pinSettingsConst).status == sxUnsat
+
+  test "a read between two reloads keeps the earlier one":
+    # The reload after `t[5] = 3` is read: a free, replay-gated choice.
+    pinDecline(holdSwapIfRead, declKey, feTableIterOrder, tLabel("mid"))

@@ -179,7 +179,7 @@ const
   markerPins = [("runtime.nim", 48), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
                 ("symval.nim", 2), ("lower_expr.nim", 60),
-                ("walk_solve.nim", 24), ("walk_ctx.nim", 1),
+                ("walk_solve.nim", 27), ("walk_ctx.nim", 1),
                 ("walk_expr.nim", 5)]
 
   targetFields = ["seqLen", "seqDataRaw", "isUnsupportedFieldPlaceholder"]
@@ -456,7 +456,14 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## each term's id as `svAsts` collects it, the `seqLen` line included:
     ## it lowers nothing, and a placeholder's pinned length is a term like
     ## any other. 177 + 1 = 178.
-    check pinnedTotal == 178
+    ## RFC-0016 INT-06c (+3, walk_solve.nim 24 -> 27; the pin was left at
+    ## 24 when INT-06c landed): `flatShapeWhy` reads each seq element's
+    ## flag in its own gate (kind (d): it returns a reason and the flat
+    ## read declines), and `flatFresh`/`flatTerms` read `seqLen` only on
+    ## elements that gate accepted (kind (a)): their callers run
+    ## `flatShapeWhy` first, and `unwrittenIndependent` hands `flatTerms`
+    ## only a flat read's fresh value. 178 + 3 = 181.
+    check pinnedTotal == 181
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

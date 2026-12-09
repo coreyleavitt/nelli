@@ -309,6 +309,10 @@ proc tOtherSat(v: uint32) =
   r[] = (o, 1)
   if r[][0].p == 7 and r[][0].k == kB and v == 9: symexTarget("hit")
 
+proc qParam(s: seq[Two]) =        ## an input element holds its discriminator's member
+  if s.len > 0 and s[0].k == kA and s[0].i == 3 and
+     s[0].j == kA and s[0].p == 4: symexTarget("hit")
+
 template ubOnly(fn: untyped) =
   ## cpp: the read through a member that is not active is decided undefined,
   ## nothing declined
@@ -389,6 +393,10 @@ suite "RFC-0016 PRC-53f: a multi-variant stored as leaves":
   test "a seq element: a write through the element":
     discard pinExact(qElemWrite, uk, domain = dom2)
     discard pinExact(qElemWriteSat, uk, domain = dom2)
+  test "an input seq element: no member moved":
+    check pinFind(qParam, tLabel("hit")).status == sxSat
+    check symexFind(qParam,
+      tUndefined({UbKind(ubInactiveVariantField)})).status == sxUnsat
   test "a tuple part of a ref cell":
     when defined(cpp):
       ubOnly(tLow)

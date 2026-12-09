@@ -5861,3 +5861,15 @@ source = "the walker-757 landing gate (int757)"
 evidence = "int757 on eos (c, cpp): `s8ab_letaudit`, `A2a_atomicir_audit`, `N2_kindgate_audit` rc=1, green at int756; branch gate at 576cecf7: 13 suites on c and 9 on cpp rc=0"
 cells = []
 pins = ["tsymex_rfc0005_s8ab_letaudit", "tsymex_phase15_A2a_atomicir_audit", "tsymex_phase15_N2_kindgate_audit"]
+
+[[row]]
+id = "INT-100"
+table = "5.8c"
+title = "PRC-05n regressed `s8cn_views_b` (a 900 s kill on `sWriteAfterDel`) and moved three `s8cn_views_c` declines to sxSat; PRC-05n's branch gate named neither suite"
+class = "liveness regression and verdict move"
+state = "closed"
+note = "closed on integration (walker placeholder 825). The hang was not a loop: PRC-05n's reload arm (`if slotHeld(t, snap): tabKeys(...)`) holds neither a loop, a call nor a decline, so `ifArmInfeasible` never checked it and dead copies were walked; each added a 5-key enumeration to the run-wide `containerCard.tabKeys`, growing the first target query from 25 KB to 773 KB (16 enumerations, 81 key terms) until Z3 returned unknown and nothing pruned. Fix: `armEnumeratesKeys` makes an arm holding a key enumeration always feasibility-checked; no new bound (a timed-out check still walks the arm). `rb_hash`, `r2_zero` and (after the fix) `rb2_hash` are genuine sxSat: each witness replays natively under feTableIterOrder and each pin also checks native `hits(...)`."
+source = "the int99 landing gate (47a9ad27)"
+evidence = "probe i100p1 (wd2_live sxUnknown at 315 s, wd_dead past 340 s); SMT diff i100smtn/i100smto; PRC-05n tip 262f2d48 alone red (i100tip); after fix i100fix1 (wd_* 0.7-2.1 s); final gate at 25f1d474: i100f-c 50/50, i100f-cpp 27/27 rc=0"
+cells = []
+pins = ["tsymex_rfc0005_s8cn_views", "tsymex_rfc0005_s8cn_views_b", "tsymex_rfc0005_s8cn_views_c"]

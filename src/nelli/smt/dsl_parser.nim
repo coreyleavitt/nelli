@@ -42385,6 +42385,19 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
         "which no such write reaches (feUnsupportedOp)",
         "cstring read beside a possible alias write (feUnsupportedOp)"),
         parsed])
+  # RFC-0016 PRC-05n step 4e: a Table parameter whose key type's `==` is the
+  # program's own. The witness's Table is built natively with that `==`, so
+  # two keys the walk holds apart may be one entry (or one key two).
+  block:
+    let ueq = tabParamsUserEq(formalParams)
+    if ueq.len > 0:
+      parsed = mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
+        "RFC-0016 PRC-05n: a Table parameter is keyed by `" & ueq &
+        "`, whose `==` is the program's own; the walk holds a Table's " &
+        "keys by value, which is Nim's lookup only under the library's " &
+        "`==` (feUnsupportedOp)",
+        "a Table key type with its own `==` (feUnsupportedOp)"),
+        parsed])
   ctx.popArithScope()
   discard ctx.assertsOff.pop()
   let bodyIR = withCheckDeclines(ctx, procDef, checkOpts,

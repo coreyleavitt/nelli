@@ -381,6 +381,98 @@ macro symexSetEqProbe*(key: static string; probes: typed;
     setEqBorrowBases.setLen(0)
     newEmptyNode()
 
+var tabEqVerdicts* {.compileTime.}: Table[string, bool]
+  ## RFC-0016 PRC-05n step 4e. Per Table key type (`tabEqKey`): its `==`,
+  ## resolved in the caller's scope, reaches only the library's (true).
+var tabEqUnprobed* {.compileTime.}: seq[NimNode]
+  ## The key types of this parse's Table parameters with no verdict yet.
+
+proc tabEqKey(t: NimNode): string = "tabeq|" & setEqKey(t)
+
+macro symexTabEqProbe*(key: static string; probes: typed): untyped =
+  ## RFC-0016 PRC-05n step 4e. Records `tabEqVerdicts[key]`: the probe's
+  ## `v == v` compiled and every `==` it reaches is the library's
+  ## (`tabEqReachesStd`; a borrowed or declared `==` fails). Its `hash` is
+  ## not read.
+  var found = false
+  proc anyEq(n: NimNode) =
+    if n.kind in CallNodes and n.len > 0 and n[0].kind == nnkSym and
+       n[0].strVal == "==":
+      found = true
+    for c in n: anyEq(c)
+  anyEq(probes)
+  var seen: seq[NimNode]
+  tabEqVerdicts[key] = found and tabEqReachesStd(probes, 0, seen)
+  newEmptyNode()
+
+proc tabEqKeyNeedsProbe(k: NimNode): bool =
+  ## A key type a program can give its own `==`: anything but the builtin
+  ## scalars and strings (a Table of those is instantiated once, mostly
+  ## before the program's module, and keeps the library's).
+  k.typeKind notin {ntyBool, ntyChar, ntyString, ntyCString, ntyInt,
+                    ntyInt8, ntyInt16, ntyInt32, ntyInt64, ntyUInt,
+                    ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64, ntyFloat,
+                    ntyFloat32, ntyFloat64}
+
+proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
+  ## RFC-0016 PRC-05n step 4e. A Table (any flavour, by value or `ref`)
+  ## inside the parameter type `t`, through `var`, seqs, arrays, tuples and
+  ## object fields, whose key type's `==` is the program's own: `found` is
+  ## that key type's spelling. A key type with no verdict is noted for a
+  ## probe (`tabEqUnprobed`).
+  if found.len > 0 or depth > 5 or t == nil: return
+  var ti = t
+  if ti.kind == nnkVarTy and ti.len > 0: ti = ti[0]
+  let inst = ti.getTypeInst
+  var cur = inst
+  if cur.kind in {nnkVarTy, nnkRefTy, nnkPtrTy} and cur.len > 0:
+    cur = cur[0].getTypeInst
+  if cur.kind == nnkBracketExpr and cur.len > 1 and cur[0].kind == nnkSym and
+     cur[0].strVal in ["Table", "OrderedTable", "CountTable", "TableRef",
+                       "OrderedTableRef", "CountTableRef"] and
+     isStdlibDecl(cur[0]):
+    let k = cur[1]
+    if tabEqKeyNeedsProbe(k):
+      let key = tabEqKey(k)
+      if key in tabEqVerdicts:
+        if not tabEqVerdicts[key]: found = k.repr
+      else:
+        var known = false
+        for u in tabEqUnprobed:
+          if tabEqKey(u) == key: known = true
+        if not known: tabEqUnprobed.add k
+    if cur.len > 2: tabParamUserEq(cur[2], depth + 1, found)
+    return
+  if cur.kind == nnkBracketExpr:
+    for i in 1 ..< cur.len:
+      if cur[i].kind != nnkIntLit: tabParamUserEq(cur[i], depth + 1, found)
+    return
+  let impl = cur.getTypeImpl
+  case impl.kind
+  of nnkTupleTy, nnkTupleConstr:
+    for c in impl:
+      let ty = if c.kind == nnkIdentDefs: c[^2] else: c
+      tabParamUserEq(ty, depth + 1, found)
+  of nnkObjectTy:
+    if impl.len > 2 and impl[2].kind == nnkRecList:
+      for c in impl[2]:
+        if c.kind == nnkIdentDefs: tabParamUserEq(c[^2], depth + 1, found)
+  of nnkRefTy, nnkPtrTy:
+    if impl.len > 0: tabParamUserEq(impl[0], depth + 1, found)
+  else: discard
+
+proc tabParamsUserEq*(formalParams: NimNode): string =
+  ## RFC-0016 PRC-05n step 4e. The first parameter's Table key type whose
+  ## `==` is the program's own (`tabParamUserEq`), "" for none.
+  for i in 1 ..< formalParams.len:
+    let d = formalParams[i]
+    if d.kind != nnkIdentDefs: continue
+    for j in 0 ..< d.len - 2:
+      var f = ""
+      tabParamUserEq(d[j].getTypeInst, 0, f)
+      if f.len > 0: return f
+  ""
+
 proc setEqProbes*(): NimNode =
   ## RFC-0016 HRV-81e. nil when every record element type the parse met has
   ## a verdict; otherwise a probe of each, semchecked in the caller's scope
@@ -400,6 +492,13 @@ proc setEqProbes*(): NimNode =
       probes.add newCall(bindSym"symexSetEqProbe", newLit(k), body)
   setEqUnprobed.setLen(0)
   setEqRefKeys.setLen(0)
+  # RFC-0016 PRC-05n step 4e: a Table parameter's key type, its `==` alone.
+  for t in tabEqUnprobed:
+    let k = tabEqKey(t)
+    if k in tabEqVerdicts or k in keys: continue
+    keys.add k
+    probes.add newCall(bindSym"symexTabEqProbe", newLit(k), eqProbeBody(t))
+  tabEqUnprobed.setLen(0)
   if probes.len == 0: nil else: probes
 
 const userRoutineSymKinds* = {nskProc, nskFunc, nskMethod, nskConverter,

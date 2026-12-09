@@ -131,6 +131,7 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
     return
   setEqUnprobed.setLen(0)   ## RFC-0016 HRV-81e: this parse's record elements
   setEqRefKeys.setLen(0)    ## RFC-0016 HRV-81i: and which of them are refs
+  tabEqUnprobed.setLen(0)   ## RFC-0016 PRC-05n step 4e: Table key types
   setEqScope = fn.lineInfo   ## RFC-0016 HRV-81e: verdicts are per call site
   result.parsed =
     if warn: parseEntryImplWarned(fn, apiName, settings)

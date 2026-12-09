@@ -11,12 +11,6 @@ import ./s8cu_helpers
 
 let declKey = cellKey(faGeneric, "prc05n_eqgaps")
 
-template probe(nm: string; body: untyped) =
-  try:
-    echo "PROBE ", nm, " ", body
-  except CatchableError as e:
-    echo "PROBE ", nm, " WRONG ", e.msg
-
 # `==` never holds.
 type G = enum g0, g1, g2, g3
 proc `==`(a, b: G): bool = false
@@ -61,6 +55,14 @@ proc i16Has(n: int) =
   if t.hasKey(1'i16): symexTarget("found")
 
 proc i16Param(t: Table[int16, int]) =
+  if t.len == 2: symexTarget("two")
+
+# A builtin key under a module-local `==` that always holds and one `hash`:
+# natively a Table of it holds one entry, whatever is put.
+proc `==`(a, b: uint8): bool = true
+proc hash(x: uint8): Hash = 0
+
+proc u8Param(t: Table[uint8, int]) =
   if t.len == 2: symexTarget("two")
 
 # A HashSet of an enum element with the program's `==`.
@@ -137,26 +139,48 @@ suite "tsymex_0016_prc05n_eqgaps":
       s.incl h2
       echo "NATIVE hsH len ", s.len
     echo "NATIVE gH len ", gH.len
+    block:
+      var t = initTable[uint8, int]()
+      t[1'u8] = 1
+      t[2'u8] = 2
+      echo "NATIVE u8 len ", t.len
 
-  test "probe":
-    probe("globLen two", pinFind(globLen, tLabel("two")).status)
-    probe("globLen one", pinFind(globLen, tLabel("one")).status)
-    probe("globPut two", pinFind(globPut, tLabel("two")).status)
-    probe("globPut one", pinFind(globPut, tLabel("one")).status)
-    probe("i16Put two", pinFind(i16Put, tLabel("two")).status)
-    probe("i16Put one", pinFind(i16Put, tLabel("one")).status)
-    probe("i16Has missing", pinFind(i16Has, tLabel("missing")).status)
-    probe("i16Has found", pinFind(i16Has, tLabel("found")).status)
-    probe("i16Param two", pinFind(i16Param, tLabel("two")).status)
-    probe("hsIncl two", pinFind(hsIncl, tLabel("two")).status)
-    probe("hsIncl one", pinFind(hsIncl, tLabel("one")).status)
-    probe("hsHas missing", pinFind(hsHas, tLabel("missing")).status)
-    probe("hsHas found", pinFind(hsHas, tLabel("found")).status)
-    probe("hsHMerge one", pinFind(hsHMerge, tLabel("one")).status)
-    probe("hsHMerge two", pinFind(hsHMerge, tLabel("two")).status)
-    probe("hsParam two", pinFind(hsParam, tLabel("two")).status)
-    probe("bPut one", pinFind(bPut, tLabel("one")).status)
-    probe("bPut two", pinFind(bPut, tLabel("two")).status)
-    probe("bParam two", pinFind(bParam, tLabel("two")).status)
-    probe("bgPut two", pinFind(bgPut, tLabel("two")).status)
-    probe("bgParam two", pinFind(bgParam, tLabel("two")).status)
+  test "a module-level Table":
+    pinDecline(globLen, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "compares the")
+    pinDecline(globLen, declKey, feUnsupportedOp, tLabel("one"))
+    pinDecline(globPut, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "compares the")
+    pinDecline(globPut, declKey, feUnsupportedOp, tLabel("one"),
+               needle = "compares the")
+
+  test "a builtin key under a module-local ==":
+    # Natively the instance calls the module's `==` (`NATIVE i16 len 2`).
+    pinDecline(i16Put, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "compares the")
+    pinDecline(i16Put, declKey, feUnsupportedOp, tLabel("one"),
+               needle = "compares the")
+    pinDecline(i16Has, declKey, feUnsupportedOp, tLabel("missing"),
+               needle = "compares the")
+    pinDecline(i16Has, declKey, feUnsupportedOp, tLabel("found"),
+               needle = "compares the")
+    pinDecline(i16Param, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+    pinDecline(u8Param, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+
+  test "a HashSet of an enum with the program's ==":
+    pinDecline(hsIncl, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(hsIncl, declKey, feUnsupportedOp, tLabel("one"))
+    pinDecline(hsHas, declKey, feUnsupportedOp, tLabel("missing"))
+    pinDecline(hsHas, declKey, feUnsupportedOp, tLabel("found"))
+    pinDecline(hsHMerge, declKey, feUnsupportedOp, tLabel("one"))
+    pinDecline(hsHMerge, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(hsParam, declKey, feUnsupportedOp, tLabel("two"))
+
+  test "a borrowed == is the base's":
+    check pinFind(bPut, tLabel("one")).status == sxSat
+    check pinFind(bPut, tLabel("two")).status == sxSat
+    check pinFind(bParam, tLabel("two")).status == sxSat
+    pinDecline(bgPut, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(bgParam, declKey, feUnsupportedOp, tLabel("two"))

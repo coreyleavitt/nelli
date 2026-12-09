@@ -213,9 +213,6 @@ proc rmOnly(t: var Table[int, int]; d: int) =
 proc rmCalc(t: var Table[int, int]; d: int) =
   t.del(d + 2)
 
-proc rmGen[T](t: var Table[int, int]; d: T) =
-  t.del(d)
-
 proc callRmKey(n: int) =
   if n == 0 or n == 1: return
   var t = initTable[int, int]()
@@ -253,14 +250,15 @@ proc callRmCalc(n: int) =
     if v == 1: symexTarget("stale")
     break
 
-# A generic routine: not read.
-proc callRmGen(n: int) =
+# The loop key handed over in an expression (`k + 0`): the formal is not
+# bound, so the removal is not read.
+proc callRmExpr(n: int) =
   if n == 0 or n == 1: return
   var t = initTable[int, int]()
   t[5] = 1
   t[7] = n
   for k, v in t.mpairs:
-    rmGen(t, 5)
+    rmOnly(t, k + 0)
     if v == n: symexTarget("moved")
     if v == 0: symexTarget("emptied")
     if v == 1: symexTarget("stale")
@@ -344,9 +342,9 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(callRmCalc, tLabel("moved")).status == sxSat
     check pinFind(callRmCalc, tLabel("stale")).status == sxUnsat
     pinDecline(callRmCalc, declKey, feTableIterOrder, tLabel("emptied"))
-    check pinFind(callRmGen, tLabel("moved")).status == sxSat
-    check pinFind(callRmGen, tLabel("stale")).status == sxUnsat
-    pinDecline(callRmGen, declKey, feTableIterOrder, tLabel("emptied"))
+    check pinFind(callRmExpr, tLabel("moved")).status == sxSat
+    check pinFind(callRmExpr, tLabel("stale")).status == sxUnsat
+    pinDecline(callRmExpr, declKey, feTableIterOrder, tLabel("emptied"))
 
   test "a clear in the body, then a put on the view's slot":
     check pinFind(clearPutBody, tLabel("landed")).status == sxSat

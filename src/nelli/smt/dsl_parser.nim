@@ -33129,7 +33129,20 @@ proc parseForAtSite(c, prefix: NimNode; ctx: ParseCtx): IRStmt =
   result = parseStmt(c, ctx)
   ctx.tabSimSite = savedSite
 
-proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
+var simPosMark {.compileTime.}: tuple[body: NimNode; name: string;
+                                     hit, broken: bool]
+  ## RFC-0016 PRC-05n step 4g. An `mpairs` loop whose view's slot is
+  ## simulated (`tableWalkSim`) numbers its body's top-level statements by
+  ## their index in `stmtListItems(body)`, as the simulation tags its changes
+  ## (`SimStmt.at`). The statement list `body`, when parsed, sets the int
+  ## variable `name` to that index before each statement (`parseDeferList`'s
+  ## `posName`): one numbering, of one list, read by both. `hit`: it was
+  ## parsed so; `broken`: a lowering re-numbered its statements (an
+  ## expanded section, an address alias's rest), so the marks are not the
+  ## simulation's and the loop does not read them.
+
+proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
+                    posName = ""): IRStmt =
   ## RFC-0005 S8l. Parse the statements `items[start ..^ 1]` of one statement
   ## list, lowering `defer:` the way Nim does: a `defer: D` guards the REST of
   ## its own statement list, i.e. it becomes `try: <rest> finally: D` (the
@@ -33140,9 +33153,13 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
   ## earlier one's try, so it runs first. A defer that ends its list guards
   ## nothing and runs at once (an empty try body). Before S8l `nnkDefer` fell
   ## to the catch-all (`feUnsupportedStmtKind`: the defer body was dropped).
+  ## RFC-0016 PRC-05n step 4g: `posName` (`simPosMark`), set to `k` before
+  ## `items[k]`.
   var stmts: seq[IRStmt]
   for k in start ..< items.len:
     let c = items[k]
+    if posName.len > 0:
+      stmts.add mkAssign(posName, mkIntLit(int64(k)))
     # RFC-0016 INT-86: a local no later statement of this list names is dead
     # (its scope is the rest of the list): `deadReadOf`'s `drOptimiser`.
     if c.kind in {nnkLetSection, nnkVarSection} and c.len == 1 and
@@ -33159,7 +33176,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
     ctx.noteSortComparators(c)   # RFC-0016 W-36e
     if c.kind == nnkDefer:
       let fin = parseStmt(c[c.len - 1], ctx)   # lexically first
-      stmts.add mkTry(parseDeferList(items, k + 1, ctx), @[], fin)
+      stmts.add mkTry(parseDeferList(items, k + 1, ctx, posName), @[], fin)
       break
     # RFC-0016 S8ch: a body's implicit tail return, `result = (let p = addr
     # x; ...; e)`, is the statements then `result = e` (Nim evaluates the
@@ -33179,6 +33196,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
         for i in 0 ..< c[1].len - 1: expanded.add c[1][i]
         expanded.add newTree(nnkAsgn, c[0], c[1][^1])
         expanded.add items[k + 1 ..< items.len]
+        if posName.len > 0: simPosMark.broken = true
         stmts.add parseDeferList(expanded, k, ctx)
         break
     # RFC-0005 S8cn: `let c = s`, with a later write `c` may see.
@@ -33202,6 +33220,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
         var expanded = items[0 ..< k]
         for d in c: expanded.add newTree(c.kind, d)
         expanded.add items[k + 1 ..< items.len]
+        if posName.len > 0: simPosMark.broken = true
         stmts.add parseDeferList(expanded, k, ctx)
         break
     var al = addrAliasDecl(c)
@@ -33270,6 +33289,7 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx): IRStmt =
                 "the pointer then names freed memory (feUnsupportedOp)")
           rest.add substAddrAlias(r, al.p, cur)
           if resizes: stale = true
+        if posName.len > 0: simPosMark.broken = true
         if rest.len > 0: stmts.add parseDeferList(rest, 0, ctx)
         break
     # RFC-0016 W-19i: a Table `for` reads the statements before it.
@@ -35390,11 +35410,13 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
   true
 
 type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
-                    states: seq[ViewState], exact: bool]
+                    states: seq[ViewState], exact, exactAll: bool]
   ## RFC-0016 W-19i / PRC-05n. `tableWalkSim`'s answer: the keys Nim yields
   ## (`strs`: a string-keyed Table's key ids' strings) and, under an
-  ## `mpairs` view, what the view's slot holds at each point (`exact`: the
-  ## points are told apart by the iteration and the keys present).
+  ## `mpairs` view, what the view's slot holds at each point (`exactAll`:
+  ## the points are told apart by the iteration and the keys present;
+  ## step 4g, `exact`: by those and the top-level body statement,
+  ## `ViewState.at`).
 
 proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
                   vars: seq[NimNode]; tabTy: IRType; valCopied: bool;
@@ -35443,17 +35465,25 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   var mutated = false
   let keySym = if valsIter: nil else: vars[0]
   let lentSym = if lentIter: vars[0] else: nil
-  let acts = simBody(stmtListItems(body), tab, keySym, lentSym, mutated, ok)
-  if not ok: return
+  # RFC-0016 PRC-05n step 4g: each top-level statement's changes carry its
+  # index in `stmtListItems(body)`, the numbering `simPosMark` gives the
+  # parsed body (`parseDeferList`'s `posName`).
+  var acts: seq[SimStmt]
+  for i, item in stmtListItems(body):
+    for op in simBody(@[item], tab, keySym, lentSym, mutated, ok):
+      op.at = i
+      acts.add op
+    if not ok: return
   var w: SlotWalk
   if view:
     let tr = t.viewTrace(acts, tabSimMaxVisits)
     w = tr.walk
     result.states = tr.states
     result.exact = tr.exact
+    result.exactAll = tr.exactAll
   else:
     w = t.walk(acts, tabSimMaxVisits)
-  if w.fin != weEnds: return (false, @[], @[], @[], false)
+  if w.fin != weEnds: return (false, @[], @[], @[], false, false)
   result.ok = true
   result.keys = w.visits
   if strKey: result.strs = simStrKeys
@@ -35581,7 +35611,23 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   if mutView:
     tabViewGuards.add (v: vars[^1], loc: container, site: n, snap: snapIter,
                        freed: freedName)
+  # RFC-0016 PRC-05n step 4g: the body's statements mark their position
+  # (`simPosMark`), which the view's reload selects the trace by.
+  let posName = if mutView and sim.ok and iterName == "mpairs":
+                  freshSynth(ctx, "tkp")
+                else: ""
+  let bodyIsList = n[^1].kind in {nnkStmtList, nnkStmtListExpr}
+  let outerMark = simPosMark
+  if posName.len > 0:
+    simPosMark = (body: n[^1], name: posName, hit: false, broken: false)
   var body = parseLoopBody(n[^1], ctx).body   # a `continue` leaves the body
+  # A body that is one statement (not a list) is its statement 0.
+  let posOk = posName.len > 0 and not simPosMark.broken and
+              (simPosMark.hit or not bodyIsList)
+  simPosMark = outerMark
+  # The trace is exact as the reload reads it: by the statement, where the
+  # body marks it, else by the iteration and the keys present alone.
+  let simExact = sim.ok and (if posOk: sim.exact else: sim.exactAll)
   if mutView: discard tabViewGuards.pop()
   var pre: seq[IRStmt]
   let snapIR = liftIndexContainer(parseExpr(container, pre, ctx), tabCls.ty,
@@ -35605,6 +35651,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     pre.add mkLet(lenName, intTy, mkSeqLen(mkVar(ksName)))
   let ivName = freshSynth(ctx, "iv")
   pre.add mkLet(ivName, intTy, mkIntLit(0))
+  if posName.len > 0: pre.add mkLet(posName, intTy, mkIntLit(-1))
   var loopStmts: seq[IRStmt]
   if live:
     var snapPre: seq[IRStmt]
@@ -35725,7 +35772,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # simulated trace into the callee (`bindViewAliases`).
     curViewTrace = (alias: -1, ivName: "", strs: newSeq[string](),
                     keyBool: false, states: @[])
-    if slotModel and sim.ok and sim.exact:
+    # A callee does not know the caller's statement: every two points.
+    if slotModel and sim.ok and sim.exactAll:
       curViewTrace.ivName = ivName
       curViewTrace.strs = sim.strs
       curViewTrace.keyBool = keyTy.kind == itBool
@@ -35858,19 +35906,26 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                     "`del` may refill from another entry -- path degraded " &
                     "to sxUnknown"),
             "a key removed from the Table under an `mpairs` view")
-        elif sim.ok and sim.exact:
+        elif simExact:
           # RFC-0016 PRC-05n: the Table's layout is known at parse time
           # (`tableWalkSim`, `viewTrace`): the iteration and the keys present
           # say what the view's slot holds. A point the trace does not name
           # cannot be reached while the simulation is Nim's; it declines.
+          # Step 4g: and the body statement the reload is after (`posName`,
+          # `ViewState.at`); no reload is at the yield.
           var held: seq[IRBranch]
-          var seen: seq[(int, seq[int64])]
+          var seen: seq[(int, int, seq[int64])]
           for st in sim.states:
-            if (st.iter, st.present) in seen: continue
-            seen.add (st.iter, st.present)
+            let at = if posOk: st.at else: 0
+            if posOk and at < 0: continue
+            if (st.iter, at, st.present) in seen: continue
+            seen.add (st.iter, at, st.present)
             var c = mkBinop(bAnd,
               mkBinop(bEq, mkVar(ivName), mkIntLit(int64(st.iter))),
               mkBinop(bEq, mkSeqLen(tabNow), mkIntLit(int64(st.present.len))))
+            if posOk:
+              c = mkBinop(bAnd, c,
+                mkBinop(bEq, mkVar(posName), mkIntLit(int64(at))))
             for k in st.present:
               c = mkBinop(bAnd, c, mkContains(tabNow, keyLit(k)))
             let arm =
@@ -35910,7 +35965,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       if s != nil and s.kind == isCall:
         for a in s.cViewAliases:
           if a.goneName == goneName: viewCall = true
-      let exactSim = onSlot != nil and slotModel and sim.ok and sim.exact
+      let exactSim = onSlot != nil and slotModel and simExact
       # A `clear` of the Table resets every slot, the view's dead one too.
       let isClear = s != nil and s.kind == isAssign and
         bare.kind == nnkSym and s.aname == bare.strVal and
@@ -36006,6 +36061,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       let tupTy = classifyType(vars[0]).ty
       loopStmts.add mkLet(vars[0].strVal, tupTy,
                           mkTupleLit(@[mkVar(kSynth), vIR], tupTy))
+  if posOk: loopStmts.add mkAssign(posName,
+                                   mkIntLit(if bodyIsList: -1 else: 0))
   loopStmts.add body
   if live:
     var inner2: seq[IRStmt]
@@ -37668,7 +37725,14 @@ proc parseStmtInner(n: NimNode,
     parseStmt(n[n.len - 1], ctx)
   of nnkStmtList, nnkStmtListExpr, nnkBlockStmt:
     let inner = if n.kind == nnkBlockStmt: n[1] else: n
-    parseDeferList(stmtListItems(inner), 0, ctx)
+    # RFC-0016 PRC-05n step 4g: the simulated `mpairs` loop's body.
+    var posName = ""
+    if simPosMark.name.len > 0 and n.kind != nnkBlockStmt and
+       inner == simPosMark.body:
+      posName = simPosMark.name
+      simPosMark.name = ""
+      simPosMark.hit = true
+    parseDeferList(stmtListItems(inner), 0, ctx, posName)
   of nnkWhenStmt:
     let rt = nimvmRuntimeBranch(n)
     if rt != nil: parseStmt(rt, ctx)

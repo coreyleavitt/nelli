@@ -70,6 +70,10 @@ type
     body*: seq[SimStmt]
 
   SimStmt* = ref object
+    at*: int               ## RFC-0016 PRC-05n step 4g: on a loop body's
+                           ## top-level statement, its index in the body's
+                           ## `stmtListItems` (the numbering the parsed body's
+                           ## position marks share, `simPosMark`); 0 below
     case kind*: SimStmtKind
     of sskPut, sskDel:
       onLoopKey*: bool     ## the key is the loop's key, else `key`
@@ -109,6 +113,9 @@ type
                            ## view on the dead slot is gone
     resetCall*: bool       ## the same from the start of the statement of
                            ## the routine the body calls (`sskCall`)
+    at*: int               ## RFC-0016 PRC-05n step 4g: the loop body's
+                           ## top-level statement this point is under
+                           ## (`SimStmt.at`); -1 at the yield
 
 func genHash*(key: int64): int64 =
   ## `genHash(key)` for an integer key (`hash[T: Ordinal]`).
@@ -414,12 +421,16 @@ func slotFilled(t: SlotTable; slot: int): bool =
 
 func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
               iter, slot: int; states: var seq[ViewState];
-              resized: var bool; depth: int; acc: var TraceAcc) =
+              resized: var bool; depth: int; acc: var TraceAcc;
+              at = -1) =
   ## RFC-0016 PRC-05n. `run`, recording the view's slot after each change.
   ## Step 4d: and whether the slot was reset (`ViewState.reset`), at the
   ## loop body's statement (`depth` 0) and at a called routine's (1); the
   ## changes of a call (`sskCall`) are one statement of its caller.
+  ## Step 4g: each point under the body's top-level statement `at` (-1: the
+  ## top level itself, each statement's own `SimStmt.at`).
   for s in body:
+    let a = if at < 0: s.at else: at
     case s.kind
     of sskPut, sskDel, sskClear:
       let was = t.slotFilled(slot)
@@ -438,6 +449,7 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
       var st = t.viewState(iter, slot)
       st.reset = acc.empty0 and acc.rs0
       st.resetCall = acc.empty1 and acc.rs1
+      st.at = a
       states.add st
     of sskCall:
       let e = not t.slotFilled(slot)
@@ -448,12 +460,12 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
         acc.empty1 = e
         acc.rs1 = false
       t.runTrace(s.inner, loopKey, loopHc, iter, slot, states, resized,
-                 depth + 1, acc)
+                 depth + 1, acc, a)
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
           t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized,
-                     depth, acc)
+                     depth, acc, a)
           break
 
 func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
@@ -496,7 +508,7 @@ func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
   result.fin = weEnds
 
 func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
-    tuple[walk: SlotWalk, states: seq[ViewState], exact: bool] =
+    tuple[walk: SlotWalk, states: seq[ViewState], exact, exactAll: bool] =
   ## RFC-0016 PRC-05n. A plain Table's `walk` under an `mpairs` view: at the
   ## yield and after each change of each iteration, what the slot the view
   ## is on holds (`delImplIdx`'s backshift may move another entry into it or
@@ -509,6 +521,11 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
   ## whether its statement reset the slot (`reset`, `resetCall`), and two
   ## empty states with the same keys and a different answer are not told
   ## apart either.
+  ## RFC-0016 PRC-05n step 4g: `exact` compares the points under one
+  ## top-level body statement only (`ViewState.at`), as the loop's reload
+  ## after a statement selects among that statement's points; `exactAll`
+  ## compares every two points of an iteration (a reader that does not know
+  ## the statement: a callee given the view).
   result.exact = not t.ordered
   if t.ordered:
     result.walk = t.walk(body, maxVisits)
@@ -519,21 +536,25 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
     if h >= t.data.len:
       result.walk.fin = weOutOfRange
       result.exact = false
+      result.exactAll = false
       return
     if t.data[h].filled:
       if result.walk.visits.len >= maxVisits:
         result.walk.fin = weBounded
         result.exact = false
+        result.exactAll = false
         return
       let k = t.data[h].key
       let it = result.walk.visits.len
       result.walk.visits.add k
       result.states.add t.viewState(it, h)
+      result.states[^1].at = -1
       var acc: TraceAcc
       t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized, 0,
                  acc)
   result.walk.fin = weEnds
   if resized: result.exact = false
+  result.exactAll = result.exact
   for i in 0 ..< result.states.len:
     for j in i + 1 ..< result.states.len:
       let a = result.states[i]
@@ -542,4 +563,5 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
          (a.holds != b.holds or a.holds and a.held != b.held or
           not a.holds and (a.reset != b.reset or
                            a.resetCall != b.resetCall)):
-        result.exact = false
+        result.exactAll = false
+        if a.at == b.at: result.exact = false

@@ -35998,7 +35998,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   let pathName = if posName.len > 0 and sim.guards.len > 0:
                    freshSynth(ctx, "tkg")
                  else: ""
-  let outerGuard = simGuardMark
+  var outerGuard = simGuardMark   # a copy: restored below, so never a VM alias (S8ab)
   simGuardMark = (ifs: (if pathName.len > 0: sim.guards else: @[]),
                   name: pathName,
                   hit: newSeq[bool](if pathName.len > 0: sim.guards.len

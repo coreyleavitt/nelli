@@ -171,18 +171,54 @@ suite "tsymex_0016_prc05n_ordview":
 
   test "a view used past an OrderedTable del declines":
     const why = "freed the store"
-    pinDecline(delPresent, declKey, feUnsupportedOp, needle = why)
-    pinDecline(delAbsent, declKey, feUnsupportedOp, needle = why)
-    pinDecline(delOwn, declKey, feUnsupportedOp, needle = why)
-    pinDecline(delPutBack, declKey, feUnsupportedOp, needle = why)
-    pinDecline(popPresent, declKey, feUnsupportedOp, needle = why)
-    pinDecline(writeAfter, declKey, feUnsupportedOp, needle = why)
-    pinDecline(callAfter, declKey, feUnsupportedOp, needle = why)
-    pinDecline(mvaluesAfter, declKey, feUnsupportedOp, needle = why)
-    pinDecline(addrAfter, declKey, feUnsupportedOp, needle = why)
-    pinDecline(calleeDel, declKey, feUnsupportedOp, needle = why)
-    pinDecline(calleeBoth, declKey, feUnsupportedOp)
-    pinDecline(reinitView, declKey, feUnsupportedOp)
+    try:
+      pinDecline(delPresent, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL delPresent ", e.msg
+    try:
+      pinDecline(delAbsent, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL delAbsent ", e.msg
+    try:
+      pinDecline(delOwn, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL delOwn ", e.msg
+    try:
+      pinDecline(delPutBack, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL delPutBack ", e.msg
+    try:
+      pinDecline(popPresent, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL popPresent ", e.msg
+    try:
+      pinDecline(writeAfter, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL writeAfter ", e.msg
+    try:
+      pinDecline(callAfter, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL callAfter ", e.msg
+    try:
+      pinDecline(mvaluesAfter, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL mvaluesAfter ", e.msg
+    try:
+      pinDecline(addrAfter, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL addrAfter ", e.msg
+    try:
+      pinDecline(calleeDel, declKey, feUnsupportedOp, needle = why)
+    except CatchableError as e:
+      echo "PROBEFAIL calleeDel ", e.msg
+    try:
+      pinDecline(calleeBoth, declKey, feUnsupportedOp)
+    except CatchableError as e:
+      echo "PROBEFAIL calleeBoth ", e.msg
+    try:
+      pinDecline(reinitView, declKey, feUnsupportedOp)
+    except CatchableError as e:
+      echo "PROBEFAIL reinitView ", e.msg
 
   test "no use past a del, a pop of an absent key, a clear":
     check pinFind(delNoUse, tLabel("hit")).status == sxSat

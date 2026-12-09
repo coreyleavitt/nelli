@@ -35501,7 +35501,7 @@ proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
              mutated: var bool; ok: var bool): seq[SimStmt]
 
 proc simGuardPure(n: NimNode): bool =
-  ## RFC-0016 PRC-05n-b. `pureIndexExpr`, plus a call of the builtin `len`,
+  ## RFC-0016 PRC-05n-b. `pureIndexExpr`'s kinds, plus a call of the builtin `len`,
   ## `high` or `low` (`isBuiltinNamed`: never the program's own routine of
   ## that name) on one operand: these read their operand and change nothing.
   case n.kind
@@ -35520,7 +35520,8 @@ proc simGuardPure(n: NimNode): bool =
          not (i == 1 and n.kind == nnkDotExpr) and not simGuardPure(n[i]):
         return false
     true
-  else: pureIndexExpr(n)
+  of nnkSym, nnkCharLit..nnkUInt64Lit: true
+  else: false  # k2: fail-closed: false: the condition does not split (the free choice)
 
 proc simGuardCond(c, tab: NimNode): bool =
   ## RFC-0016 PRC-05n-b. An `if` condition the simulation may split on

@@ -5381,6 +5381,28 @@ proc multiFieldStore*(recv: SymVal; vty: IRType; field: string;
               if ot >= 0: isT = isT and not variantDiscEq(ax.disc[], int64(ot))
           act = iteSV(isT, discConst(dty, t), act)
         result.mvAxes[ai].active = activeOf(act)
+    # RFC-0016 PRC-53f (cpp): a write to a nested part begins its storage,
+    # a member of each parent's arm: a parent that carries a member of its
+    # own now has the branch the part is declared in (its discriminator's
+    # tag where that is one of them, else the first).
+    if here and vty != nil and ax.parentTags.len > 0:
+      var ci = ai
+      while result.mvAxes[ci].parentTags.len > 0:
+        let pi = result.mvAxes[ci].parentAxis
+        let pts = result.mvAxes[ci].parentTags
+        let pax = result.mvAxes[pi]
+        if pax.active != nil and multiAxisActiveTracked(vty, pi):
+          let dty = vty.mvAxes[pi].discTy
+          # the `else` arm (-1) has no tag: a value no explicit tag names
+          var rep = int64(pts[0])
+          if rep < 0:
+            rep = 0
+            while int(rep) in pax.armFieldNames: inc rep
+          let inOld = armMembership(pax.active[], pax.armFields, pts)
+          let inDisc = armMembership(pax.disc[], pax.armFields, pts)
+          result.mvAxes[pi].active = activeOf(iteSV(inOld, pax.active[],
+            iteSV(inDisc, pax.disc[], discConst(dty, rep))))
+        ci = pi
     if here:
       # RFC-0016 PRC-NESTVAR-f (W-71f): an in-arm write is into the top
       # union's bytes. No other field of the active chain overlaps it (the

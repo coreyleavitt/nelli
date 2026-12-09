@@ -774,6 +774,27 @@ proc axisGate*(sv: SymVal; axisIx: int): Option[Z3Bool] =
     ix = pix
   acc
 
+proc parentActiveOut*(sv: SymVal; axisIx: int): Option[Z3Bool] =
+  ## RFC-0016 PRC-53f (cpp). Where an access to the nested axis `axisIx` of
+  ## `sv` goes through a parent whose member last written
+  ## (`VariantAxisSym.active`) is not the branch the axis is declared in:
+  ## the axis's storage is then no live member (C++ reads it undefined, and
+  ## a write there begins a member whose other bytes the model does not
+  ## hold). The disjunction along the parent chain; `none` where no parent
+  ## carries a member of its own (nil: its discriminator's, `axisGate`).
+  doAssert sv.kind == svMultiVariant, "parentActiveOut: not a multi-variant"
+  var ix = axisIx
+  var acc: Option[Z3Bool]
+  while ix >= 0 and ix < sv.mvAxes.len and sv.mvAxes[ix].parentTags.len > 0:
+    let pix = sv.mvAxes[ix].parentAxis
+    let pax = sv.mvAxes[pix]
+    if pax.active != nil:
+      let o = not armMembership(pax.active[], pax.armFields,
+                                sv.mvAxes[ix].parentTags)
+      acc = some(if acc.isSome: acc.get or o else: o)
+    ix = pix
+  acc
+
 proc discDomainOf*(arms: seq[VariantArm];
                   discTags: seq[tuple[name: string, ord: int]];
                   discTy: IRType): tuple[minOrd, maxOrd: int64, ordSet: seq[int]] =
@@ -5557,11 +5578,10 @@ proc multiAxisActiveTracked*(ty: IRType; axisIx: int): bool =
      buildSemantics.backend != beCpp or ty.mvNoCopyMem or
      axisIx < 0 or axisIx >= ty.mvAxes.len:
     return false
-  # A nested part is reached through its parent's member, which a write left
-  # on another branch: natively the model's verdict there was a false sat
-  # (PRC-53f), so an object with one stays untracked (declined).
-  for ax in ty.mvAxes:
-    if ax.parentTags.len > 0: return false
+  # PRC-53f: a nested part is tracked too. Its storage is a member of its
+  # parent's arm, so an access through it is defined only while that arm is
+  # the parent's member (`parentActiveOut`); its own axis carries its own
+  # member, as a top-level part's.
   true
 
 proc unionCellCount*(lay: vl.VariantLayout): int =

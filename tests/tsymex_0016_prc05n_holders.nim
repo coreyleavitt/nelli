@@ -385,32 +385,28 @@ suite "tsymex_0016_prc05n_holders":
   test "a gone slot handed to a callee":
     check pinFind(goneWrite, tLabel("grew")).status == sxUnsat
     check pinFind(goneWrite, tLabel("wrote")).status == sxSat
-    # `stale` is unreachable natively, but the walk cannot rule it out: a
-    # body with a call takes no parse-time layout (`tableWalkSim`), so the
-    # order the loop yields its keys and the slot a key put in lands on are
-    # the free, replay-gated choice, and replay refutes the candidates
-    # reaching it (`feReplayRefuted`). A decline, never a trusted verdict.
-    pinDecline(goneRead, declKey, feTableIterOrder, tLabel("stale"))
+    # Step 4d: the loop's simulated layout goes into the callee with the
+    # view (`cViewTraces`), so its read is of the slot Nim's layout leaves
+    # (was a `feTableIterOrder` decline).
+    check pinFind(goneRead, tLabel("stale")).status == sxUnsat
     check pinFind(goneRead, tLabel("zero")).status == sxSat
 
   test "a Table emptied in a callee, the view's key put back off its slot":
-    # `stale` is unreachable natively, but the walk cannot rule it out: a
-    # body with a call takes no parse-time layout (`tableWalkSim`), so the
-    # order the loop yields its keys and the slot a key put in lands on are
-    # the free, replay-gated choice, and replay refutes the candidates
-    # reaching it (`feReplayRefuted`). A decline, never a trusted verdict.
-    pinDecline(clearPutCol, declKey, feTableIterOrder, tLabel("stale"))
+    # Step 4d: the loop's simulated layout goes into the callee with the
+    # view (`cViewTraces`), so its read is of the slot Nim's layout leaves
+    # (was a `feTableIterOrder` decline).
+    check pinFind(clearPutCol, tLabel("stale")).status == sxUnsat
     check pinFind(clearPutCol, tLabel("zero")).status == sxSat
 
   test "a callee removing the view's key, colliding":
     check pinFind(calleeRmCol, tLabel("moved")).status == sxSat
     check pinFind(calleeRmCol, tLabel("stale")).status == sxUnsat
-    pinDecline(calleeRmCol, declKey, feTableIterOrder, tLabel("emptied"))
+    check pinFind(calleeRmCol, tLabel("emptied")).status == sxUnsat
 
   test "a callee removing the view's key, not colliding":
     check pinFind(calleeRmNonCol, tLabel("emptied")).status == sxSat
     check pinFind(calleeRmNonCol, tLabel("stale")).status == sxUnsat
-    pinDecline(calleeRmNonCol, declKey, feTableIterOrder, tLabel("moved"))
+    check pinFind(calleeRmNonCol, tLabel("moved")).status == sxUnsat
 
   test "a callee removing another key":
     check pinFind(calleeRmOther, tLabel("kept")).status == sxSat

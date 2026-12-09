@@ -3765,9 +3765,34 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   ## A call in that callee passing the Table on carries the pair into its own
   ## callee; one reaching it by another route declines.
   var pairs: seq[tuple[viewArg, tabArg: int; key: SymVal; path: seq[string];
-                       byAddr: bool; gone: Option[SymVal]]]
+                       byAddr: bool; gone: Option[SymVal]; alias: int]]
   var ptrPairs: seq[tuple[local: string; tabArg: int; key: SymVal;
-                          path: seq[string]; gone: Option[SymVal]]]
+                          path: seq[string]; gone: Option[SymVal]; alias: int]]
+  # RFC-0016 PRC-05n step 4d: the loop's simulated trace (`cViewTraces`)
+  # for the pair of `cViewAliases` entry `alias`, its keys lowered in the
+  # caller; a pair passed on gets none.
+  proc traceFor(alias: int; local: string) =
+    for t in stmt.cViewTraces:
+      if t.alias != alias or not callerEnv.hasKey(t.ivName): continue
+      proc keyVal(k: int64): SymVal =
+        let e = if t.strs.len > 0: mkStrLit(t.strs[k])
+                elif t.keyBool: mkBoolLit(k != 0)
+                else: mkIntLit(k)
+        lower(callerEnv, e)
+      var states: seq[tuple[iter: int; present: seq[SymVal]; holds: bool;
+                            held: SymVal; reset: bool]]
+      var seen: seq[(int, seq[int64])]
+      for x in t.states:
+        # One arm per point: the trace is exact, so a repeat is the same.
+        if (x.iter, x.present) in seen: continue
+        seen.add (x.iter, x.present)
+        var ps: seq[SymVal]
+        for k in x.present: ps.add keyVal(k)
+        states.add (iter: x.iter, present: ps, holds: x.holds,
+                    held: (if x.holds: keyVal(x.held) else: SymVal()),
+                    reset: x.reset)
+      w.frame.viewTraces.add (local: local, iv: callerEnv[t.ivName],
+                              states: states)
   # RFC-0016 PRC-05n: the loop's gone state, as the callee's marker value
   # (some: the slot is empty; its value, whether that is the key's home).
   var loopGoneWhy = ""
@@ -3789,7 +3814,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     of glOpen:
       loopGoneWhy = "on a slot its key may have left (not decided here)"
       none(SymVal)
-  for a in stmt.cViewAliases:
+  for ai, a in stmt.cViewAliases:
     if a.viewArg < 0:
       if a.tabArg >= sig.params.len or not callerEnv.hasKey(a.keyName) or
          not callerEnv.hasKey(a.viewName):
@@ -3800,7 +3825,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                     key: callerEnv[a.keyName],
                     path: (if a.tabField.len > 0: a.tabField.split('.')
                            else: newSeq[string]()),
-                    gone: g)
+                    gone: g, alias: ai)
       continue
     if a.viewArg >= sig.params.len or a.tabArg >= sig.params.len or
        not callerEnv.hasKey(a.keyName):
@@ -3811,7 +3836,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                key: callerEnv[a.keyName],
                path: (if a.tabField.len > 0: a.tabField.split('.')
                       else: newSeq[string]()),
-               byAddr: a.byAddr, gone: g)
+               byAddr: a.byAddr, gone: g, alias: ai)
   if w.frameStack.len > 0:
     for a in w.frameStack[^1].addrCells:
       if a.slot.len == 0: continue
@@ -3837,7 +3862,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                         key: slotKeyOf(callerEnv, a.local, a.ixs[0]),
                         path: a.path,
                         gone: (if callerEnv.hasKey(gk): some(callerEnv[gk])
-                               else: none(SymVal)))
+                               else: none(SymVal)), alias: -1)
         continue
       var vi, ti = -1
       var path = a.path
@@ -3862,7 +3887,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                    key: slotKeyOf(callerEnv, a.local, a.ixs[0]), path: path,
                    byAddr: false,
                    gone: (if callerEnv.hasKey(gk): some(callerEnv[gk])
-                          else: none(SymVal)))
+                          else: none(SymVal)), alias: -1)
   for a in pairs:
     let vf = sig.params[a.viewArg]
     # RFC-0016 PRC-05l: a by-value formal Nim passes by address (`byAddr`,
@@ -3882,6 +3907,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                            ixs: @[a.key], bound: true, view: false,
                            slot: sig.params[a.tabArg].name)
     if a.gone.isSome: calleePath.env[viewGonePrefix & vf.name] = a.gone.get
+    traceFor(a.alias, vf.name)
   for a in ptrPairs:
     let tf = sig.params[a.tabArg]
     if not tf.isVar:
@@ -3918,7 +3944,32 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                            ixs: @[a.key], bound: true, view: false,
                            slot: tf.name)
     if a.gone.isSome: calleePath.env[viewGonePrefix & local] = a.gone.get
+    traceFor(a.alias, local)
   ""
+
+proc viewStateBack*(dst: var Env; exitEnv: Env; stmt: IRStmt; sig: ProcSig;
+                    calleeCells: seq[AddrCellEntry]) =
+  ## RFC-0016 PRC-05n step 4d. On a callee exit, the `mpairs` loop's state
+  ## for a view the callee held by a `var` formal it tracked
+  ## (`bindViewAliases`, `syncAddrCells`): whether the slot is one its key
+  ## left (`goneName`) and the key of the entry it holds (`keyName`). The
+  ## loop reads the view as the callee left it (`reload` derives nothing
+  ## after such a call); a write the callee made on a dead slot stays.
+  for a in stmt.cViewAliases:
+    if a.goneName.len == 0 or a.viewArg < 0 or a.viewArg >= sig.params.len:
+      continue
+    let f = sig.params[a.viewArg]
+    if not f.isVar: continue
+    var bound = false
+    for c in calleeCells:
+      if c.local == f.name and c.slot.len > 0: bound = true
+    if not bound or not dst.hasKey(viewTrackedName(a.goneName)): continue
+    dst[viewTrackedName(a.goneName)] = SymVal(kind: svBool, bo: mkBool(true))
+    if dst.hasKey(a.goneName):
+      dst[a.goneName] = SymVal(kind: svBool,
+        bo: mkBool(exitEnv.hasKey(viewGonePrefix & f.name)))
+    if dst.hasKey(a.keyName) and exitEnv.hasKey(viewKeyPrefix & f.name):
+      dst[a.keyName] = exitEnv[viewKeyPrefix & f.name]
 
 proc haltFrontier*(w: var WalkCtx; pruned: int; where: string) =
   ## The one `ckFrontier` site: `maxFrontierSize` dropped `pruned` live paths,

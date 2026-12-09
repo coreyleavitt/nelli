@@ -8927,6 +8927,15 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
            ":gone=" & lookupLocal(env, a.goneName) & ":len=" &
              lookupLocal(env, a.lenName)
          else: "")
+    # RFC-0016 PRC-05n step 4d: the loop's simulated trace decides the
+    # callee's removal fork, with the iteration it is read at.
+    for t in s.cViewTraces:
+      var st: seq[string]
+      for x in t.states:
+        st.add $x.iter & "/" & x.present.join(",") & "/" & $x.holds & "/" &
+          $x.held & "/" & $x.reset
+      views.add "trace" & $t.alias & ":" & lookupLocal(env, t.ivName) & ":" &
+        $t.strs & ":" & $t.keyBool & ":" & st.join(";")
     "St<Cl:" & s.callee & ";opaque=" & $s.opaque & ";inert=" & $s.opaqueInert &
       ";ret=" & retSlot &
       ";retTy=" & canonicalize(s.retTy) & ";args=[" & args.join(",") & "]" &

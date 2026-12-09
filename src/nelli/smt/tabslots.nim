@@ -61,6 +61,8 @@ type
     sskPut,                ## `t[key] = ...`
     sskDel,                ## `t.del(key)`
     sskClear,              ## `t.clear()` (RFC-0016 PRC-05n step 4c)
+    sskCall,               ## a call's changes (`simCall`, RFC-0016 PRC-05n
+                           ## step 4d): one statement of its caller
     sskIf                  ## `if c1: ... elif c2: ... else: ...`
 
   SimArm* = object
@@ -77,6 +79,8 @@ type
                            ## is an id with its `genHashStr`.
     of sskClear:
       discard
+    of sskCall:
+      inner*: seq[SimStmt]
     of sskIf:
       arms*: seq[SimArm]
 
@@ -97,6 +101,14 @@ type
     present*: seq[int64]   ## the keys present, ascending
     holds*: bool           ## the slot holds an entry
     held*: int64           ## its key, when it does
+    reset*: bool           ## RFC-0016 PRC-05n step 4d: the slot was empty
+                           ## when the loop body's statement making this
+                           ## point began, and a change since reset it
+                           ## (`clearImpl`; `delImplIdx` emptying it after a
+                           ## key filled it): a value written through the
+                           ## view on the dead slot is gone
+    resetCall*: bool       ## the same from the start of the statement of
+                           ## the routine the body calls (`sskCall`)
 
 func genHash*(key: int64): int64 =
   ## `genHash(key)` for an integer key (`hash[T: Ordinal]`).
@@ -369,6 +381,8 @@ func run*(t: var SlotTable; body: seq[SimStmt]; loopKey: int64;
       if s.onLoopKey: t.del(loopKey, loopHc) else: t.del(s.key, s.hc)
     of sskClear:
       t.clear()
+    of sskCall:
+      t.run(s.inner, loopKey, loopHc)
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
@@ -389,24 +403,57 @@ func viewState(t: SlotTable; iter, slot: int): ViewState =
     result.holds = true
     result.held = t.data[slot].key
 
+type TraceAcc = object
+  ## RFC-0016 PRC-05n step 4d. At the loop body's statement (0) and the
+  ## called routine's (1) now being run: whether the view's slot was empty
+  ## when it began, and whether a change since reset the slot.
+  empty0, empty1, rs0, rs1: bool
+
+func slotFilled(t: SlotTable; slot: int): bool =
+  slot < t.data.len and t.data[slot].filled
+
 func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
               iter, slot: int; states: var seq[ViewState];
-              resized, cleared: var bool) =
+              resized: var bool; depth: int; acc: var TraceAcc) =
   ## RFC-0016 PRC-05n. `run`, recording the view's slot after each change.
-  ## Step 4c: `cleared` once a `clear` runs.
+  ## Step 4d: and whether the slot was reset (`ViewState.reset`), at the
+  ## loop body's statement (`depth` 0) and at a called routine's (1); the
+  ## changes of a call (`sskCall`) are one statement of its caller.
   for s in body:
     case s.kind
     of sskPut, sskDel, sskClear:
+      let was = t.slotFilled(slot)
+      if depth == 0:
+        acc.empty0 = not was
+        acc.rs0 = false
+      if depth <= 1:
+        acc.empty1 = not was
+        acc.rs1 = false
       let slots = t.data.len
       t.run(@[s], loopKey, loopHc)
       if t.data.len != slots: resized = true
-      if s.kind == sskClear: cleared = true
-      states.add t.viewState(iter, slot)
+      if s.kind == sskClear or was and not t.slotFilled(slot):
+        acc.rs0 = true
+        acc.rs1 = true
+      var st = t.viewState(iter, slot)
+      st.reset = acc.empty0 and acc.rs0
+      st.resetCall = acc.empty1 and acc.rs1
+      states.add st
+    of sskCall:
+      let e = not t.slotFilled(slot)
+      if depth == 0:
+        acc.empty0 = e
+        acc.rs0 = false
+      elif depth == 1:
+        acc.empty1 = e
+        acc.rs1 = false
+      t.runTrace(s.inner, loopKey, loopHc, iter, slot, states, resized,
+                 depth + 1, acc)
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
           t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized,
-                     cleared)
+                     depth, acc)
           break
 
 func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
@@ -457,17 +504,16 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
   ## would be on the freed store) and, within an iteration, the keys present
   ## decide the slot: two points with the same keys and different entries
   ## there are told apart by nothing a read of the table sees.
-  ## RFC-0016 PRC-05n step 4c: nor where a `clear` ran. `clearImpl` resets
-  ## every slot, the view's dead one included, but an empty state does not
-  ## record whether its slot was reset since a write through the view (a
-  ## `del` resets only the slots it empties): until the state does, such a
-  ## trace keeps the free choice.
+  ## RFC-0016 PRC-05n step 4d: `clearImpl` resets every slot, the view's
+  ## dead one included, and a `del` the slots it empties: a state says
+  ## whether its statement reset the slot (`reset`, `resetCall`), and two
+  ## empty states with the same keys and a different answer are not told
+  ## apart either.
   result.exact = not t.ordered
   if t.ordered:
     result.walk = t.walk(body, maxVisits)
     return
   var resized = false
-  var cleared = false
   let hi = t.data.high
   for h in 0 .. hi:
     if h >= t.data.len:
@@ -483,14 +529,17 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
       let it = result.walk.visits.len
       result.walk.visits.add k
       result.states.add t.viewState(it, h)
-      t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized,
-                 cleared)
+      var acc: TraceAcc
+      t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized, 0,
+                 acc)
   result.walk.fin = weEnds
-  if resized or cleared: result.exact = false
+  if resized: result.exact = false
   for i in 0 ..< result.states.len:
     for j in i + 1 ..< result.states.len:
       let a = result.states[i]
       let b = result.states[j]
       if a.iter == b.iter and a.present == b.present and
-         (a.holds != b.holds or a.holds and a.held != b.held):
+         (a.holds != b.holds or a.holds and a.held != b.held or
+          not a.holds and (a.reset != b.reset or
+                           a.resetCall != b.resetCall)):
         result.exact = false

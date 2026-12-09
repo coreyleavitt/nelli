@@ -1162,7 +1162,8 @@ proc emitStmt*(s: IRStmt): NimNode =
               emitExprSeq(s.cargs), emitIRType(s.retTy),
               prefix(posLit, "@"), newLit(s.cGuardRoots),
               emitVarLocs(s.cVarLocs), newLit(s.cVarPtrSafe),   ## RFC-0005 S8bs, S8bn
-              newLit(s.cViewAliases))                      ## RFC-0005 S8bx
+              newLit(s.cViewAliases),                      ## RFC-0005 S8bx
+              newLit(s.cViewTraces))                       ## RFC-0016 PRC-05n
   of isIndex:
     newCall(bindSym"mkIndexStmt",
             newLit(s.ixRetName), emitExpr(s.ixArr),
@@ -34618,7 +34619,8 @@ proc hasClosureCall(e: IRExpr): bool =
   false
 
 proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
-                      writeBack, reload: proc(): IRStmt): IRStmt =
+                      writeBack: proc(): IRStmt;
+                      reload: proc(s: IRStmt): IRStmt): IRStmt =
   ## RFC-0005 S8bl (item 4). `s` with `writeBack()` placed right after every
   ## statement that writes `name` (`writesName`), at any nesting.
   ##
@@ -34632,11 +34634,14 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
   ## RFC-0005 S8cn. `viewAddr`, the body takes the view's address: any statement
   ## may write the view through the pointer (`syncAddrCells` reads that into
   ## `name` at the statement's end), so each is followed by the write-back.
+  ##
+  ## RFC-0016 PRC-05n step 4d: `reload` is given the statement (nil on entry
+  ## to a handler or a `finally`).
   if s == nil: return nil
   proc recur(c: IRStmt): IRStmt =
     mutViewWriteBack(c, name, tabRoot, viewAddr, writeBack, reload)
   proc onEntry(c: IRStmt): IRStmt =
-    if c == nil: nil else: mkBlock(@[reload(), recur(c)])
+    if c == nil: nil else: mkBlock(@[reload(nil), recur(c)])
   case s.kind
   of isBlock:
     var stmtsOut: seq[IRStmt]
@@ -34671,7 +34676,7 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
       (s.kind == isAssign and hasClosureCall(s.avalue))
     if (s.kind == isCall and not s.opaque) or closureCall or
        writesName(s, tabRoot):
-      seqOut.add reload()
+      seqOut.add reload(s)
     # After the reload: a table write this statement made is the later one.
     if viewAddr and not byName: seqOut.add writeBack()
     result = if seqOut.len == 1: s else: mkBlock(seqOut)
@@ -34716,6 +34721,18 @@ proc closureTakesView(e: IRExpr; vName, tabRoot: string): bool =
   for k in irKids(e):
     if closureTakesView(k, vName, tabRoot): return true
   false
+
+var curViewTrace {.compileTime.}: ViewTraceIR
+  ## RFC-0016 PRC-05n step 4d. The simulated trace of the `mpairs` loop
+  ## `markViewAliases` is marking (`ivName` "" for none).
+
+proc addViewTrace(s: IRStmt; goneName: string) =
+  ## RFC-0016 PRC-05n step 4d. The loop's own entry just added to
+  ## `s.cViewAliases` carries the loop's trace, when it has one.
+  if goneName.len == 0 or curViewTrace.ivName.len == 0: return
+  var tr = curViewTrace
+  tr.alias = s.cViewAliases.len - 1
+  s.cViewTraces.add tr
 
 proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName,
                      goneName, lenName: string;
@@ -34791,6 +34808,7 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName,
       s.cViewAliases.add (viewArg: -1, tabArg: tabIx, keyName: keyName,
                           tabField: tabField, viewName: vName, byAddr: false,
                           goneName: goneName, lenName: lenName)
+      addViewTrace(s, goneName)
       return s
     if viewAddr and tabIx >= 0:
       return mkBlock(@[ctx.declineAtSite(feUnsupportedOp,
@@ -34812,6 +34830,7 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName,
     s.cViewAliases.add (viewArg: viewIx, tabArg: tabIx, keyName: keyName,
                         tabField: tabField, viewName: "", byAddr: false,
                         goneName: goneName, lenName: lenName)
+    addViewTrace(s, goneName)
     s
   of isLet, isAssign:
     # RFC-0005 batch 9: a call through a proc value has no `cViewAliases`, so
@@ -35181,7 +35200,10 @@ proc simCall(s, tab, keySym, lentSym: NimNode;
   simBinds.add binds
   simCallStack.add callee
   for f in formals: simLoopVars.add f.sym
-  result = simBody(stmtListItems(body), tabFormal, keySym, nil, mutated, ok)
+  # Step 4d: the call's changes are one statement of the caller (`sskCall`).
+  let inner = simBody(stmtListItems(body), tabFormal, keySym, nil, mutated,
+                      ok)
+  result = @[SimStmt(kind: sskCall, inner: inner)]
   simBinds.setLen nb
   simCallStack.setLen simCallStack.len - 1
   simLoopVars.setLen nl
@@ -35554,6 +35576,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # what was last written there, and a write leaves the table alone.
     let goneName = freshSynth(ctx, "tkg")
     loopStmts.add mkLet(goneName, tBool(), mkBoolLit(false))
+    loopStmts.add mkLet(viewTrackedName(goneName), tBool(), mkBoolLit(false))
     # RFC-0016 PRC-05n: the key of the entry the view's slot holds. It is the
     # yielded key until a removal; past one `del`'s backshift (`delImplIdx`)
     # may have moved another entry into the slot (`mkTabSlotHeld`). `k` stays
@@ -35615,12 +35638,25 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # RFC-0005 S8bx (item 3): a call receiving both the view and the table.
     var scratch: seq[IRStmt]
     let tabLoc = parseExpr(container, scratch, ctx)
+    # RFC-0016 PRC-05n step 4d: a call given the view carries the loop's
+    # simulated trace into the callee (`bindViewAliases`).
+    curViewTrace = (alias: -1, ivName: "", strs: newSeq[string](),
+                    keyBool: false, states: @[])
+    if slotModel and sim.ok and sim.exact:
+      curViewTrace.ivName = ivName
+      curViewTrace.strs = sim.strs
+      curViewTrace.keyBool = keyTy.kind == itBool
+      for st in sim.states:
+        curViewTrace.states.add (iter: st.iter, present: st.present,
+                                 holds: st.holds, held: st.held,
+                                 reset: st.resetCall)
     body = markViewAliases(body, vName, irLocPath(tabLoc), irLocRoot(tabLoc),
                            vkName, goneName, lenName, viewAddr, n, ctx)
+    curViewTrace.ivName = ""
     # RFC-0005 batch 8: a key removed declines where it is removed, as a read
     # of the view past it would read the slot Nim's `del` refills. RFC-0005
     # S8cn (item 4): where the walk knows the slot, it reads it.
-    proc reload(): IRStmt =
+    proc reload(s: IRStmt): IRStmt =
       var rlPre: seq[IRStmt]
       let tabNow = parseExpr(container, rlPre, ctx)
       let recv = liftIndexContainer(parseExpr(container, rlPre, ctx),
@@ -35688,6 +35724,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                           mkIndexStmt(rl, recv, mkVar(vkName), valTy),
                           mkAssign(vName, mkVar(rl)),
                           mkAssign(goneName, mkBoolLit(false))])
+              elif st.reset:
+                # Step 4d: the statement reset the dead slot too.
+                mkBlock(@[mkAssign(vName, zero),
+                          mkAssign(goneName, mkBoolLit(true))])
               else: onSlot
             held.add mkBranch(c, arm)
           mkIf(held, ctx.declineAtSite(feUnsupportedOp,
@@ -35708,8 +35748,47 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
             mkAssign(goneName, mkBoolLit(false))])
           mkIf(@[mkBranch(mkTabSlotHeld(tabNow, mkVar(snapIter)), heldArm)],
                onSlot)
-      rlPre.add mkIf(@[mkBranch(mkTabRemovedSince(tabNow, mkVar(snapIter)),
-                                mkIf(arms, other))], readNow)
+      # RFC-0016 PRC-05n step 4d. A call given the view tracked its slot
+      # itself (`syncAddrCells`), and its exit hands the gone state and the
+      # key the slot holds back (`cViewAliases`): nothing to derive here.
+      var viewCall = false
+      if s != nil and s.kind == isCall:
+        for a in s.cViewAliases:
+          if a.goneName == goneName: viewCall = true
+      let exactSim = onSlot != nil and slotModel and sim.ok and sim.exact
+      # A `clear` of the Table resets every slot, the view's dead one too.
+      let isClear = s != nil and s.kind == isAssign and
+        bare.kind == nnkSym and s.aname == bare.strVal and
+        s.avalue != nil and s.avalue.kind == iekZeroValue
+      # A call may fill the dead slot and empty it again, or clear the
+      # Table: without the simulated layout, its value may be reset.
+      let callLike = s != nil and (s.kind == isCall and not s.opaque or
+        s.kind == isLet and hasClosureCall(s.lvalue) or
+        s.kind == isAssign and hasClosureCall(s.avalue))
+      var derive: seq[IRStmt]
+      if callLike and not exactSim and zero != nil:
+        derive.add mkIf(@[mkBranch(mkBinop(bAnd, mkVar(goneName),
+          mkTabSlotHeld(tabNow, mkVar(snapIter))),
+          mkAssign(vName, zero))])
+      derive.add mkIf(@[mkBranch(mkTabRemovedSince(tabNow, mkVar(snapIter)),
+                                 (if exactSim: other else: mkIf(arms, other)))],
+                      readNow)
+      if viewCall:
+        let trk = viewTrackedName(goneName)
+        rlPre.add mkIf(@[mkBranch(mkVar(trk),
+                                  mkAssign(trk, mkBoolLit(false)))],
+                       mkBlock(derive))
+      else:
+        rlPre.add derive
+      if isClear:
+        rlPre.add(if zero == nil:
+          ctx.declineAtSite(feUnsupportedOp,
+            siteMsg(n, "the Table was cleared under an `mpairs` view of a " &
+                    "type with no modelled default -- path degraded to " &
+                    "sxUnknown"),
+            "a Table cleared under an `mpairs` view")
+        else: mkBlock(@[mkAssign(vName, zero),
+                        mkAssign(goneName, mkBoolLit(true))]))
       if viewAddr:
         rlPre.add mkIf(@[mkBranch(
           mkTabMovedSince(tabNow, mkVar(snapIter)),
@@ -35754,7 +35833,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     var scratch2: seq[IRStmt]
     let tabLoc2 = parseExpr(container, scratch2, ctx)
     body = mutViewWriteBack(body, "", irLocRoot(tabLoc2), false,
-                            proc(): IRStmt = mkBlock(@[]), keyGuard)
+                            proc(): IRStmt = mkBlock(@[]),
+                            proc(s: IRStmt): IRStmt = keyGuard())
   case iterName
   of "mpairs", "mvalues": discard
   of "keys": loopStmts.add mkLet(vars[0].strVal, keyTy, mkVar(kSynth))

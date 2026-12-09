@@ -1594,6 +1594,12 @@ type
     ## the field's name, an index step `[` and the IR name of a `let`
     ## holding the index, and `?` a step the walk cannot follow.
 
+  ViewTraceIR* = tuple[alias: int; ivName: string; strs: seq[string];
+                       keyBool: bool;
+                       states: seq[tuple[iter: int; present: seq[int64];
+                                         holds: bool; held: int64;
+                                         reset: bool]]]
+    ## RFC-0016 PRC-05n step 4d (`IRStmt.cViewTraces`).
   IRStmt* = ref object
     case kind*: IRStmtKind
     of isBlock:
@@ -1849,6 +1855,16 @@ type
                          ## and the Table's entry count when the loop began
                          ## (a one-entry Table's emptied slot is its key's
                          ## home). "" for a seq view.
+      cViewTraces*: seq[ViewTraceIR]
+                         ## RFC-0016 PRC-05n step 4d. For a `cViewAliases`
+                         ## entry (`alias`, its index) of an `mpairs` loop
+                         ## whose layout is simulated at parse time
+                         ## (`tableWalkSim`, exact): the view's slot at each
+                         ## point (`tabslots.viewTrace`), selected in the
+                         ## callee by the iteration (`ivName`) and the keys
+                         ## present. Plain values (the call is re-emitted as
+                         ## literals); a key is an integer, a string key's
+                         ## id into `strs`, or a bool (`keyBool`).
     of isIndex:
       ixRetName*: string
       ixArr*:     IRExpr
@@ -5180,6 +5196,12 @@ proc mkReturn*(): IRStmt =
 proc mkReturnVal*(e: IRExpr): IRStmt =
   IRStmt(kind: isReturn, retExpr: e)
 
+func viewTrackedName*(goneName: string): string =
+  ## RFC-0016 PRC-05n step 4d. The `mpairs` loop's flag, beside its gone
+  ## state `goneName`: a callee given the view by a `var` formal tracked its
+  ## slot, and handed the state back (`viewStateBack`).
+  goneName & "#trk"
+
 proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             retIntOffsetPositions: seq[int] = @[],
             guardRoots: seq[string] = @[];
@@ -5187,12 +5209,14 @@ proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             varPtrSafe: seq[int] = @[];
             viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
                                    byAddr: bool; goneName, lenName: string]] =
-              @[]): IRStmt =
+              @[];
+            viewTraces: seq[ViewTraceIR] = @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,
          retIntOffsetPositions: retIntOffsetPositions,
          cGuardRoots: guardRoots, cVarLocs: varLocs,
-         cVarPtrSafe: varPtrSafe, cViewAliases: viewAliases)
+         cVarPtrSafe: varPtrSafe, cViewAliases: viewAliases,
+         cViewTraces: viewTraces)
 
 proc mkOpaqueCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
                    scan: OpaqueScan,

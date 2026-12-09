@@ -35915,12 +35915,11 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # RFC-0005 batch 8: a key removed declines where it is removed, as a read
     # of the view past it would read the slot Nim's `del` refills. RFC-0005
     # S8cn (item 4): where the walk knows the slot, it reads it.
-    proc reload(s: IRStmt): IRStmt =
+    proc reloadAt(s: IRStmt; site: int): IRStmt =
       # Step 4h: a reload at a known position reads that position's points
       # and is exact when they are (`clean`); one at no known position (a
       # handler's or a `finally`'s entry) selects by the mark at run time
       # and is exact when every position is.
-      let site = if track == nil: -2 else: track.site
       let simExactHere = sim.ok and
         (if not posOk: sim.exactAll
          elif site >= 0: site < sim.clean.len and sim.clean[site]
@@ -36094,11 +36093,91 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                     "to sxUnknown"),
             "a key added under a `values` view"))])
       mkBlock(rlPre)
+    # RFC-0016 PRC-05n step 4i. A reload whose result is dead -- nothing
+    # reads the view, its slot key or its gone state before the next reload
+    # overwrites all three, or the iteration ends -- constrains nothing: it
+    # is left out, and takes no choice. Each reload is first a placeholder
+    # (`phs`); the walk's output is then read backwards for liveness, and
+    # the live ones are built. Only with the simulated layout at known
+    # positions, no pointer to the view, a view the iteration's end kills
+    # (`mpairs`), no OrderedTable freed flag and a modelled default.
+    var phs: seq[tuple[ph, s: IRStmt; site: int]]
+    let deadOk = posOk and slotModel and sim.ok and not viewAddr and
+                 not lentView and freedName.len == 0 and
+                 zeroValueForType(valTy) != nil
+    proc overwrites(s: IRStmt; site: int): bool =
+      # The reload sets the view, its key and `gone` whatever they were: it
+      # is exact at its position and every point there holds an entry (the
+      # removal branch; without a removal since the yield no reload changes
+      # them, and a removal stays one). Not after a call given the view (its
+      # tracked flag is read) or a `clear`.
+      if site < 0 or site >= sim.clean.len or not sim.clean[site]: return false
+      if s == nil or s.kind == isCall and s.cViewAliases.len > 0: return false
+      var any = false
+      for st in sim.byPos:
+        if st.at == site:
+          any = true
+          if not st.holds: return false
+      any
+    proc reload(s: IRStmt): IRStmt =
+      let site = if track == nil: -2 else: track.site
+      if not deadOk: return reloadAt(s, site)
+      result = mkBlock(@[])
+      phs.add (result, s, site)
     if track != nil and not bodyIsList:
       tailLeaves(body, track.tails)
       track.tailPos = 1
     body = mutViewWriteBack(body, vName, irLocRoot(tabLoc), viewAddr, writeBack,
                             reload, track)
+    if phs.len > 0:
+      let names = [vName, goneName, vkName, viewTrackedName(goneName)]
+      proc uses(e: IRExpr): bool =
+        if e == nil: return false
+        var refs: HashSet[string]
+        collectVarRefs(e, refs)
+        for nm in names:
+          if nm in refs: return true
+        false
+      var dead: seq[IRStmt]
+      # Whether the view's state is dead on entry to `s`, given `cont`, its
+      # state at `s`'s exit. Conservative: any statement but an assignment
+      # or a `let` not naming the state, an `if`, a block and a loop-level
+      # `break` is a use; a nested loop (its back edge) and a `try` too.
+      proc deadIn(s: IRStmt; cont, brkDies: bool): bool =
+        if s == nil: return cont
+        for p in phs:
+          if p.ph == s:
+            if cont: dead.add s
+            return overwrites(p.s, p.site)
+        case s.kind
+        of isBlock:
+          var c = cont
+          for i in countdown(s.stmts.high, 0):
+            c = deadIn(s.stmts[i], c, brkDies)
+          c
+        of isIf:
+          var r = true
+          for b in s.branches:
+            if not deadIn(b.body, cont, brkDies): r = false
+            if uses(b.cond): r = false
+          if not deadIn(s.elseBody, cont, brkDies): r = false
+          r
+        of isWhile:
+          discard deadIn(s.wbody, false, false)
+          false
+        of isTry:
+          discard deadIn(s.tryBody, false, false)
+          for h in s.tryHandlers: discard deadIn(h.body, false, false)
+          discard deadIn(s.tryFinally, false, false)
+          false
+        of isBreak: brkDies and s.brkLabel.len == 0
+        of isAssign: cont and s.aname notin names and not uses(s.avalue)
+        of isLet: cont and s.lname notin names and not uses(s.lvalue)
+        else: false
+      discard deadIn(body, true, true)
+      for p in phs:
+        if p.ph notin dead:
+          p.ph[] = reloadAt(p.s, p.site)[]
   if lentView and iterName == "keys":
     # RFC-0016 PRC-05a: the key variable views the slot's key. A value store
     # leaves it; a key added (a rehash may leave it on the old slots) or

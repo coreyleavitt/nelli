@@ -75,7 +75,9 @@ proc holdSwapIf(n: int) =
 
 # The same arm with a read of the view after `t[5] = 3`: that reload runs
 # while the statement does, where the yield point and the one after it share
-# the keys {5, 7}; its value is read, so its choice stays.
+# the keys {5, 7}; its value is read, so its choice stays. The slot holds
+# 7 there (`v == 2`); a candidate reading 5's entry (`v == 3`) is not Nim's
+# layout and declines.
 proc holdSwapIfRead(n: int) =
   var t = initTable[int, int]()
   t[5] = 1
@@ -85,6 +87,7 @@ proc holdSwapIfRead(n: int) =
       t.del(5)
       t[5] = 3
       if v == 2: symexTarget("mid")
+      if v == 3: symexTarget("midfive")
       t.del(7)
       t[7] = 4
     if v == 4: symexTarget("seven")
@@ -113,5 +116,7 @@ suite "tsymex_0016_prc05n_tracepos":
     check pinFind(holdSwapIf, tLabel("seven"), pinSettingsConst).status == sxUnsat
 
   test "a read between two reloads keeps the earlier one":
-    # The reload after `t[5] = 3` is read: a free, replay-gated choice.
-    pinDecline(holdSwapIfRead, declKey, feTableIterOrder, tLabel("mid"))
+    # The reload after `t[5] = 3` is read: a free, replay-gated choice. The
+    # witness holding 7 replays; one holding 5 does not.
+    check pinFind(holdSwapIfRead, tLabel("mid"), pinSettingsConst).status == sxSat
+    pinDecline(holdSwapIfRead, declKey, feTableIterOrder, tLabel("midfive"))

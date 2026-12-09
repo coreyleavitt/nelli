@@ -164,18 +164,19 @@ suite "W3-z P3b: split iterators are not trusted":
   # `strutils.split`'s body walk is not exact (slice bounds are
   # bitvector-represented, seUnsupportedStringOp): it has no row, so absent is
   # a decline. `splitWhitespace` is in the corpus ledger (the replay driver
-  # reads its body), so it is admitted at the body walk, and the walker itself
-  # declines it for the same real cause: neither verdict is trusted.
+  # reads its body), so it is admitted at the body walk; of a literal receiver
+  # it is exact since PRC-STRLIB-b (W-41b), so its verdict is trusted and
+  # judged natively.
   test "split has no row, declines naming the cell":
     check not hasStdlibRow("strutils.split/iterator")
     check not admitStdlibBody("strutils.split/iterator", ssBodyWalk).admitted
     let r1 = symexFind(sSplit, tLabel("hit"), pinSettingsConst)
     check not r1.trusted
-  test "splitWhitespace is a ledger row but its verdict is untrusted":
+  test "splitWhitespace of a literal receiver is exact":
     check not hasStdlibRow("strutils.splitWhitespace/iterator")
     check admitStdlibBody("strutils.splitWhitespace/iterator", ssBodyWalk).admitted
-    let r2 = symexFind(sSplitWs, tLabel("hit"), pinSettingsConst)
-    check not r2.trusted
+    let r2 = pinFind(sSplitWs, tLabel("hit"), pinSettingsConst)
+    check r2.trusted and r2.status == sxSat
 
 suite "W3-z P3b: iterators the walker claims itself never reach the axis":
   # `..`/`..<`, items/pairs/mitems/mpairs, runes, tables keys/values/pairs and

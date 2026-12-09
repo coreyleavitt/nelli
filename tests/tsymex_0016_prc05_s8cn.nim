@@ -355,7 +355,11 @@ suite "PRC-05: S8cn's declines":
     check pinFind(otherKey, tLabel("nl2_same_dead")).status == sxRaised
 
   test "PRC-05n: del in a two-entry table":
-    pinDecline(delTwo, declKey, feTableIterOrder, needle = "del")
+    # Moved at walker 815 (PRC-05n): past the removal the view's slot holds
+    # any present entry or none (replay-gated, `feTableIterOrder`); Nim's
+    # layout empties it for the witness's keys, and the replay agrees.
+    check parseInt(symexWalkerVersion) >= 815
+    check pinFind(delTwo, tLabel("hit")).status == sxSat
 
   test "PRC-05o: a key added under a pointer to the view":
     pinDecline(ptrGrow1, declKey, feUnsupportedOp, needle = "a key added under")

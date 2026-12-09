@@ -1,0 +1,112 @@
+## RFC-0016 PRC-05n. A key removed from a Table of two or more entries while
+## an `mpairs` view is held.
+##
+## Nim's `del` (`delImplIdx`, `tableimpl.nim`, 2.2.10) empties the deleted
+## slot and backshifts the rest of its probe cluster: an entry whose home slot
+## (`hash(key) and (slots - 1)`; `hash` of an integer is `hashWangYi1`, of a
+## string FarmHash) is not cyclically in the gap moves into it. So the slot a
+## view is on may afterwards be empty or hold another entry, as the keys'
+## hashes and the insertion history decide. The walk does not model the slot
+## layout (Nim's iteration order is already its free, replay-gated order,
+## `feTableIterOrder`): past such a removal the slot holds any present entry
+## or none, a free choice replay-gated under `feTableIterOrder`. An `sxUnsat`
+## holds (every real layout is one of the choices); a candidate is replayed
+## natively and one Nim does not reach declines. A table emptied (`clear`,
+## every key deleted) is exact: no slot is filled.
+##
+## Integer keys used here (`hash(k) and 63` in a 64-slot `initTable()`):
+## 4 -> 3, 5 -> 6, 7 -> 6. So {5, 7} collide (5 at slot 6, 7 at slot 7) and
+## {4, 5} do not. Every definite verdict is `pinFind`ed against the compiled
+## run (c and cpp).
+import std/[unittest, strutils, tables]
+import nelli
+import nelli/symex
+import ./s8cu_helpers
+
+let declKey = cellKey(faGeneric, "prc05n_backshift")
+
+# 5 and 7 share home slot 6: the view is on 5 (slot 6) and `del(5)` moves 7
+# into it.
+proc colDel(n: int) =
+  if n == 0: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    t.del(k)
+    if v == n: symexTarget("moved")
+    if v == 0: symexTarget("emptied")
+    if v != 0 and v != 1 and v != n: symexTarget("other")
+    break
+
+# 4 (slot 3) and 5 (slot 6): the view is on 4 and its slot is emptied.
+proc nonColDel(n: int) =
+  if n == 0: return
+  var t = initTable[int, int]()
+  t[4] = 1
+  t[5] = n
+  for k, v in t.mpairs:
+    t.del(k)
+    if v == 0: symexTarget("emptied")
+    if v != 0 and v != 1 and v != n: symexTarget("other")
+    break
+
+# A write through the view after the move is a write to the entry moved in.
+proc colWrite(n: int) =
+  if n == 2: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    t.del(k)
+    v = n
+    if t.getOrDefault(7) == n: symexTarget("hit")
+    break
+
+# The deleted entry is before the view's slot: on the second iteration the
+# view is on 7 (slot 7), `del(5)` moves 7 back to slot 6 and empties slot 7.
+proc colBefore(n: int) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    if k == 7:
+      t.del(5)
+      if v == 0: symexTarget("emptied")
+      break
+
+# Every key deleted: no slot is filled, the view reads zero (exact).
+proc delBoth(n: int) =
+  var t = initTable[int, int]()
+  t[5] = n
+  t[7] = n
+  for k, v in t.mpairs:
+    t.del(5)
+    t.del(7)
+    if v == 0: symexTarget("zero")
+    if v != 0: symexTarget("nonzero")
+    break
+
+suite "tsymex_0016_prc05n_backshift":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 815
+
+  test "a colliding pair: the entry moved into the view's slot":
+    check pinFind(colDel, tLabel("moved")).status == sxSat
+    check pinFind(colWrite, tLabel("hit")).status == sxSat
+    check pinFind(colBefore, tLabel("emptied")).status == sxSat
+
+  test "a non-colliding pair: the view's slot emptied":
+    check pinFind(nonColDel, tLabel("emptied")).status == sxSat
+
+  test "no layout gives another value: unsat":
+    check pinFind(colDel, tLabel("other")).status == sxUnsat
+    check pinFind(nonColDel, tLabel("other")).status == sxUnsat
+
+  test "a candidate Nim's layout does not reach: replayed and declined":
+    pinDecline(colDel, declKey, feTableIterOrder, tLabel("emptied"),
+               needle = "backshift")
+
+  test "a table emptied: exact":
+    check pinFind(delBoth, tLabel("zero")).status == sxSat
+    check pinFind(delBoth, tLabel("nonzero")).status == sxUnsat

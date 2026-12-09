@@ -263,7 +263,14 @@ proc conformSV*(sv: SymVal; ty: IRType): Option[SymVal] =
   ## value never had -- is none, and the caller declines
   ## (`seRecursiveValueDepth`). Any other value is returned as it is (a
   ## scalar's width is the store's own reconciliation).
+  ##
+  ## RFC-0016 PRC-53f: a case object's or tuple's `int` part held wider than
+  ## its declared width (a constructor's untyped literal) is held at it
+  ## (`conformIntParts`), so a seq element or table value built by a
+  ## constructor fits its slot (`svFitsHeapTy`).
   if ty == nil: return some(sv)
+  let sv = (if ty.kind in {itVariant, itMultiVariant, itTuple}:
+              conformIntParts(sv, ty) else: sv)
   case ty.kind
   of itTuple:
     if sv.kind != svTuple or sv.fields.len != ty.fields.len: return none(SymVal)

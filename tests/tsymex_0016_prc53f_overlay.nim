@@ -185,6 +185,130 @@ proc sRetIfSat(v: uint32) =
   if v > 100:
     if o.b == 5 and v == 101: symexTarget("hit")
 
+# ---- stored as leaves: a seq element, a tuple part of a ref cell ---------------
+proc qLow(v: uint32) =             ## c: `b` is `v`'s low byte; cpp: undefined
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var s: seq[Two]
+  s.add o
+  if s[0].b != uint8(v and 0xFF'u32): symexTarget("hit")
+
+proc qLowSat(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var s: seq[Two]
+  s.add o
+  if s[0].b == 0xDD'u8 and v == 0xAABBCCDD'u32: symexTarget("hit")
+
+proc qOther(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var s: seq[Two]
+  s.add o
+  if s[0].p != 7 or s[0].k != kB: symexTarget("hit")
+
+proc qOtherSat(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var s: seq[Two]
+  s.add o
+  if s[0].p == 7 and s[0].k == kB and v == 9: symexTarget("hit")
+
+proc qWrite(v: uint32) =           ## the new arm written before the store
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  o.b = 5
+  var s: seq[Two]
+  s.add o
+  if s[0].b != 5 or s[0].p != 7: symexTarget("hit")
+
+proc qWriteSat(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  o.b = 5
+  var s: seq[Two]
+  s.add o
+  if s[0].b == 5 and s[0].p == 7 and v == 9: symexTarget("hit")
+
+proc qElemWrite(v: uint32) =       ## a write through the element keeps its member
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var s: seq[Two]
+  s.add o
+  s[0].b = 6
+  if s[0].b != 6 or s[0].p != 7: symexTarget("hit")
+
+proc qElemWriteSat(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var s: seq[Two]
+  s.add o
+  s[0].b = 6
+  if s[0].b == 6 and s[0].p == 7 and v == 9: symexTarget("hit")
+
+proc qLoad(v: uint32) =            ## the element loaded back to a local
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var s: seq[Two]
+  s.add o
+  let e = s[0]
+  if e.b != uint8(v and 0xFF'u32): symexTarget("hit")
+
+proc qInPlace(v: uint32) =         ## the unchecked write on the element itself
+  var s: seq[Two]
+  s.add Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    s[0].k = kB
+  if s[0].b != uint8(v and 0xFF'u32): symexTarget("hit")
+
+proc qInPlaceSat(v: uint32) =
+  var s: seq[Two]
+  s.add Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    s[0].k = kB
+  if s[0].b == 0xDD'u8 and v == 0xAABBCCDD'u32: symexTarget("hit")
+
+proc tLow(v: uint32) =             ## a tuple part of a ref cell
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var r = new((Two, int))
+  r[] = (o, 1)
+  if r[][0].b != uint8(v and 0xFF'u32): symexTarget("hit")
+
+proc tLowSat(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var r = new((Two, int))
+  r[] = (o, 1)
+  if r[][0].b == 0xDD'u8 and v == 0xAABBCCDD'u32: symexTarget("hit")
+
+proc tOther(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var r = new((Two, int))
+  r[] = (o, 1)
+  if r[][0].p != 7 or r[][0].k != kB or r[][1] != 1: symexTarget("hit")
+
+proc tOtherSat(v: uint32) =
+  var o = Two(k: kA, i: v, j: kA, p: 7)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  var r = new((Two, int))
+  r[] = (o, 1)
+  if r[][0].p == 7 and r[][0].k == kB and v == 9: symexTarget("hit")
+
 template ubOnly(fn: untyped) =
   ## cpp: the read through a member that is not active is decided undefined,
   ## nothing declined
@@ -241,6 +365,39 @@ suite "RFC-0016 PRC-53f: a callee's result":
   test "the member per path":
     discard pinExact(sRetIf, uk, domain = dom2)
     discard pinExact(sRetIfSat, uk, domain = dom2)
+
+suite "RFC-0016 PRC-53f: a multi-variant stored as leaves":
+  test "a seq element: the new arm's read":
+    when defined(cpp):
+      ubOnly(qLow)
+      ubOnly(qLowSat)
+      ubOnly(qLoad)
+      ubOnly(qInPlace)
+      ubOnly(qInPlaceSat)
+    else:
+      discard pinExact(qLow, uk, domain = dom)
+      discard pinExact(qLowSat, uk, domain = dom)
+      discard pinExact(qLoad, uk, domain = dom)
+      discard pinExact(qInPlace, uk, domain = dom)
+      discard pinExact(qInPlaceSat, uk, domain = dom)
+  test "a seq element: the other part":
+    discard pinExact(qOther, uk, domain = dom2)
+    discard pinExact(qOtherSat, uk, domain = dom2)
+  test "a seq element: the new arm written before the store":
+    discard pinExact(qWrite, uk, domain = dom2)
+    discard pinExact(qWriteSat, uk, domain = dom2)
+  test "a seq element: a write through the element":
+    discard pinExact(qElemWrite, uk, domain = dom2)
+    discard pinExact(qElemWriteSat, uk, domain = dom2)
+  test "a tuple part of a ref cell":
+    when defined(cpp):
+      ubOnly(tLow)
+      ubOnly(tLowSat)
+    else:
+      discard pinExact(tLow, uk, domain = dom)
+      discard pinExact(tLowSat, uk, domain = dom)
+    discard pinExact(tOther, uk, domain = dom2)
+    discard pinExact(tOtherSat, uk, domain = dom2)
 
 suite "RFC-0016 PRC-53f: the walker version":
   test "a version floor":

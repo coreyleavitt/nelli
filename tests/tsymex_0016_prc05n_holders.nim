@@ -209,11 +209,21 @@ suite "tsymex_0016_prc05n_holders":
   test "a gone slot handed to a callee":
     check pinFind(goneWrite, tLabel("grew")).status == sxUnsat
     check pinFind(goneWrite, tLabel("wrote")).status == sxSat
-    check pinFind(goneRead, tLabel("stale")).status == sxUnsat
+    # `stale` is unreachable natively, but the walk cannot rule it out: a
+    # body with a call takes no parse-time layout (`tableWalkSim`), so the
+    # order the loop yields its keys and the slot a key put in lands on are
+    # the free, replay-gated choice, and replay refutes the candidates
+    # reaching it (`feReplayRefuted`). A decline, never a trusted verdict.
+    pinDecline(goneRead, declKey, feTableIterOrder, tLabel("stale"))
     check pinFind(goneRead, tLabel("zero")).status == sxSat
 
   test "a Table emptied in a callee, the view's key put back off its slot":
-    check pinFind(clearPutCol, tLabel("stale")).status == sxUnsat
+    # `stale` is unreachable natively, but the walk cannot rule it out: a
+    # body with a call takes no parse-time layout (`tableWalkSim`), so the
+    # order the loop yields its keys and the slot a key put in lands on are
+    # the free, replay-gated choice, and replay refutes the candidates
+    # reaching it (`feReplayRefuted`). A decline, never a trusted verdict.
+    pinDecline(clearPutCol, declKey, feTableIterOrder, tLabel("stale"))
     check pinFind(clearPutCol, tLabel("zero")).status == sxSat
 
   test "a callee removing the view's key, colliding":
@@ -235,9 +245,14 @@ suite "tsymex_0016_prc05n_holders":
 
   test "a pointer read after a del in the loop body":
     check pinFind(ptrBodyCol, tLabel("moved")).status == sxSat
-    check pinFind(ptrBodyCol, tLabel("stale")).status == sxUnsat
+    # `stale` is unreachable natively, but the walk cannot rule it out: a
+    # body with a call takes no parse-time layout (`tableWalkSim`), so the
+    # order the loop yields its keys and the slot a key put in lands on are
+    # the free, replay-gated choice, and replay refutes the candidates
+    # reaching it (`feReplayRefuted`). A decline, never a trusted verdict.
+    pinDecline(ptrBodyCol, declKey, feTableIterOrder, tLabel("stale"))
     check pinFind(ptrBodyNonCol, tLabel("emptied")).status == sxSat
-    check pinFind(ptrBodyNonCol, tLabel("stale")).status == sxUnsat
+    pinDecline(ptrBodyNonCol, declKey, feTableIterOrder, tLabel("stale"))
 
   test "a pointer read after a del in a callee":
     check pinFind(ptrCalleeCol, tLabel("moved")).status == sxSat

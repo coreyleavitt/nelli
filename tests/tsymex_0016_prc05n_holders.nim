@@ -345,6 +345,38 @@ proc goneClearCall(n: int) =
     if v == 9: symexTarget("kept")
     if v == 0: symexTarget("zeroed")
     break
+proc rmWrV(v: var int; t: var Table[int, int]) =
+  t.del(4)
+  v = 9
+
+# The callee removes the view's key (4, slot 3, emptied) and writes through
+# the view: the write stays in the dead slot, read by the caller.
+proc calleeRmWrV(n: int) =
+  var t = initTable[int, int]()
+  t[4] = 1
+  t[5] = 2
+  for k, v in t.mpairs:
+    rmWrV(v, t)
+    if v == 9: symexTarget("kept")
+    if v == 0: symexTarget("zeroed")
+    break
+
+proc putDel(t: var Table[int, int]) =
+  t[4] = 7
+  t.del(4)
+
+# 4's slot (3) is the view's dead slot: a put fills it, the del resets it.
+proc gonePutDelCall(n: int) =
+  var t = initTable[int, int]()
+  t[4] = 1
+  t[5] = 2
+  for k, v in t.mpairs:
+    t.del(4)
+    v = 9
+    putDel(t)
+    if v == 9: symexTarget("kept")
+    if v == 0: symexTarget("zeroed")
+    break
 
 suite "tsymex_0016_prc05n_holders":
   test "walker version floor":
@@ -427,12 +459,26 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(ptrCalleeNonCol, tLabel("emptied")).status == sxSat
     check pinFind(ptrCalleeNonCol, tLabel("stale")).status == sxUnsat
 
-  test "a dead slot written through the view, then a clear":
+  # Trusted wrong verdicts before step 4d (`goneClearBody` `zeroed`,
+  # `calleeRmWrV` `kept`, `gonePutDelCall` `zeroed` were `sxUnsat`, judged
+  # natively): a dead slot's value was kept past a `clear`, past a callee
+  # that wrote it, and past a call that filled and emptied it.
+  test "a dead slot written through the view, then a clear in the body":
     check pinFind(goneClearBody, tLabel("zeroed")).status == sxSat
     check pinFind(goneClearBody, tLabel("kept")).status == sxUnsat
     check pinFind(goneClearRm, tLabel("zeroed")).status == sxSat
     check pinFind(goneClearRm, tLabel("kept")).status == sxUnsat
+
+  test "a dead slot written through the view, then a clear in a callee":
     check pinFind(goneClearCallee, tLabel("zeroed")).status == sxSat
     check pinFind(goneClearCallee, tLabel("kept")).status == sxUnsat
     check pinFind(goneClearCall, tLabel("zeroed")).status == sxSat
     check pinFind(goneClearCall, tLabel("kept")).status == sxUnsat
+
+  test "a callee writing through the view after removing its key":
+    check pinFind(calleeRmWrV, tLabel("kept")).status == sxSat
+    check pinFind(calleeRmWrV, tLabel("zeroed")).status == sxUnsat
+
+  test "a call filling and emptying the view's dead slot":
+    check pinFind(gonePutDelCall, tLabel("zeroed")).status == sxSat
+    check pinFind(gonePutDelCall, tLabel("kept")).status == sxUnsat

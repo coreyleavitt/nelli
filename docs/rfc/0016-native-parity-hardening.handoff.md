@@ -6188,3 +6188,7 @@ Merged `wip/w5-p05lb` onto integration as walker 759 (renumbered from the 830 pl
 ## 2026-12-09 INT-100 closed (walker placeholder 825)
 
 PRC-05n's reload arm after a removal holds no loop, call or decline, so `ifArmInfeasible` never checked it and dead copies were walked, each adding a key enumeration to the run-wide `containerCard.tabKeys`; queries grew 30x until Z3 returned unknown, which read as a `s8cn_views_b` hang. `armEnumeratesKeys` now makes such arms always feasibility-checked (exact unsat prunes; a timeout still walks the arm, so no new bound). `rb_hash`, `r2_zero`, `rb2_hash` in `s8cn_views_c` are genuine sxSat (native replay under feTableIterOrder, plus native `hits` checks in the pins). Gate at 25f1d474: c 50/50, cpp 27/27.
+
+## 2026-12-09 INT-100 landed (walker 760)
+
+Merged `wip/w5-i100` onto integration as walker 760 (renumbered from the 825 placeholder): a key-enumerating `if` arm is always feasibility-checked, which ends the `s8cn_views_b` blow-up PRC-05n introduced; three `s8cn_views_c` verdicts repinned to the natively confirmed sxSat. Branch gate at 25f1d474: c 50/50, cpp 27/27. Superseded the walker-759 landing gate with the 760 one.

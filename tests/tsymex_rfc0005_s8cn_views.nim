@@ -528,7 +528,7 @@ when s8cnViewsPart == 2:
         checkpoint "r2_zero " & $r.status & "\n" & show(r.errors)
         check r.status == sxSat
         check "r2_zero" in hits(sRemTwo({"a": 0, "b": 0}.toTable))
-      check parseInt(symexWalkerVersion) >= 825
+      check parseInt(symexWalkerVersion) >= 760
 
 when s8cnViewsPart == 3:
   suite "S8cn (3): the callee's table write at a non-literal key":

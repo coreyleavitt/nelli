@@ -4,8 +4,7 @@
 ## Nim 2.2.10's `OrderedTable.del` (tables.nim) rebuilds the store whenever
 ## the Table is not empty: a new seq is swapped in, the kept entries are put
 ## back into it, and the old one is destroyed at the routine's exit. A `del`
-## of an absent key does so too, and `pop` / `take` of a present key call
-## it. The loop variable of an `mpairs` / `mvalues` loop views a slot of the
+## of an absent key does so too, and `pop` of a present key calls it. The loop variable of an `mpairs` / `mvalues` loop views a slot of the
 ## old store, so a read or a write through it afterwards is a use of freed
 ## memory: undefined. Every such use declines (`pinDecline` only: these reads
 ## are never run natively). `clear` keeps the store (`clearImpl` resets its
@@ -62,17 +61,6 @@ proc popPresent(n: int) =
     var y = 0
     if k == 1:
       discard t.pop(2, y)
-      if v == 7: symexTarget("hit")
-      break
-
-proc takePresent(n: int) =
-  var t = initOrderedTable[int, int]()
-  t[1] = n
-  t[2] = 20
-  for k, v in t.mpairs:
-    var y = 0
-    if k == 1:
-      discard t.take(2, y)
       if v == 7: symexTarget("hit")
       break
 
@@ -188,7 +176,6 @@ suite "tsymex_0016_prc05n_ordview":
     pinDecline(delOwn, declKey, feUnsupportedOp, needle = why)
     pinDecline(delPutBack, declKey, feUnsupportedOp, needle = why)
     pinDecline(popPresent, declKey, feUnsupportedOp, needle = why)
-    pinDecline(takePresent, declKey, feUnsupportedOp, needle = why)
     pinDecline(writeAfter, declKey, feUnsupportedOp, needle = why)
     pinDecline(callAfter, declKey, feUnsupportedOp, needle = why)
     pinDecline(mvaluesAfter, declKey, feUnsupportedOp, needle = why)

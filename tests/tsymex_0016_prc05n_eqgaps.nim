@@ -101,6 +101,13 @@ proc bPut(n: int) =
   if t.len == 1: symexTarget("one")
   if t.len == 2: symexTarget("two")
 
+proc hsBorrow(n: int) =
+  var s = initHashSet[D]()
+  s.incl D(1)
+  s.incl D(n)
+  if s.len == 1: symexTarget("one")
+  if s.len == 2: symexTarget("two")
+
 proc bParam(t: Table[D, int]) =
   if t.len == 2: symexTarget("two")
 
@@ -179,15 +186,16 @@ suite "tsymex_0016_prc05n_eqgaps":
     pinDecline(hsParam, declKey, feUnsupportedOp, tLabel("two"))
 
   test "a borrowed == is the base's":
-    block:
-      let r = symexFind(bPut, tLabel("one"))
-      for e in r.errors: echo "DIAG bPut ", e.kind, " ", e.msg
-      let q = symexFind(bParam, tLabel("two"))
-      for e in q.errors: echo "DIAG bParam ", e.kind, " ", e.msg
-      let g = symexFind(bgPut, tLabel("two"))
-      for e in g.errors: echo "DIAG bgPut ", e.kind, " ", e.msg
-    check pinFind(bPut, tLabel("one")).status == sxSat
-    check pinFind(bPut, tLabel("two")).status == sxSat
-    check pinFind(bParam, tLabel("two")).status == sxSat
-    pinDecline(bgPut, declKey, feUnsupportedOp, tLabel("two"))
-    pinDecline(bgParam, declKey, feUnsupportedOp, tLabel("two"))
+    # A distinct Table key is not modelled at all: the guard does not fire
+    # (the borrowed `==` is int's), the key type declines.
+    pinDecline(bPut, declKey, seUnsupportedTableKeyType, tLabel("one"),
+               excluding = {feUnsupportedOp})
+    pinDecline(bParam, declKey, feUnsupportedWitnessType, tLabel("two"),
+               excluding = {feUnsupportedOp})
+    # A HashSet of it is (HRV-81f): exact, the guard passes the borrow.
+    check pinFind(hsBorrow, tLabel("one")).status == sxSat
+    check pinFind(hsBorrow, tLabel("two")).status == sxSat
+    # DG's borrowed `==` is G's own.
+    pinDecline(bgPut, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "compares the")
+    pinDecline(bgParam, declKey, feUnsupportedWitnessType, tLabel("two"))

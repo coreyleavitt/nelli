@@ -65,6 +65,23 @@ proc strFirst(n: int) =
     if k == "a": symexTarget("aFirst")
     break
 
+# A key type with the library's hash and its own `==` (the same equality).
+# The layout is the standard one (4 at slot 3, 7 at slot 6), but the
+# instance compares keys with the program's `==`, which the simulation does
+# not read: the walk keeps the free order.
+type F = enum f0, f1, f2, f3, f4, f5, f6, f7
+
+proc `==`(a, b: F): bool = ord(a) == ord(b)
+
+proc eqFirst(n: int) =
+  var t = initTable[F, int]()
+  t[f7] = n
+  t[f4] = n
+  for k, v in t:
+    if k == f7: symexTarget("sevenFirst")
+    if k == f4: symexTarget("fourFirst")
+    break
+
 # An `mpairs` view: 5 then 4 inserted, both at slot 0 and 1. Nim yields 5,
 # and its `del` backshifts 4 into the view's slot. The standard hashes would
 # yield 4 (slot 3, 5 at slot 6) and leave its slot empty.
@@ -104,6 +121,10 @@ suite "tsymex_0016_prc05n_userhash":
     # this module's `hash(string)` and calls `hashes.nim`'s.
     check pinFind(strFirst, tLabel("bFirst")).status == sxSat
     check pinFind(strFirst, tLabel("aFirst")).status == sxUnsat
+
+  test "an enum key with its own == and the library's hash":
+    check pinFind(eqFirst, tLabel("fourFirst")).status == sxSat
+    pinDecline(eqFirst, declKey, feTableIterOrder, tLabel("sevenFirst"))
 
   test "an mpairs view over an enum key with its own hash":
     check pinFind(enumView, tLabel("moved")).status == sxSat

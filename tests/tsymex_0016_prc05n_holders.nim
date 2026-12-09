@@ -62,6 +62,27 @@ proc goneRead(n: int) =
     if r == 0: symexTarget("zero")
     break
 
+# The callee empties the Table and puts the view's key back. A one-entry
+# Table's entry is at its home slot, but here the view is on 7 at slot 7
+# (home 6, taken by 5 when 7 went in): 7 put back lands on slot 6, and the
+# view's slot stays empty.
+proc clrPut(v: var int; t: var Table[int, int]): int =
+  t.clear()
+  t[7] = 3
+  v
+
+proc clearPutCol(n: int) =
+  if n == 0 or n == 3: return
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    if k == 7:
+      let r = clrPut(v, t)
+      if r == 3: symexTarget("stale")
+      if r == 0: symexTarget("zero")
+      break
+
 # ---- (2) a callee removing a key while holding the view ----------------------
 proc rmRd(v: var int; t: var Table[int, int]; d: int): int =
   t.del(d)
@@ -190,6 +211,10 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(goneWrite, tLabel("wrote")).status == sxSat
     check pinFind(goneRead, tLabel("stale")).status == sxUnsat
     check pinFind(goneRead, tLabel("zero")).status == sxSat
+
+  test "a Table emptied in a callee, the view's key put back off its slot":
+    check pinFind(clearPutCol, tLabel("stale")).status == sxUnsat
+    check pinFind(clearPutCol, tLabel("zero")).status == sxSat
 
   test "a callee removing the view's key, colliding":
     check pinFind(calleeRmCol, tLabel("moved")).status == sxSat

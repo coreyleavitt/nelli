@@ -100,27 +100,31 @@ proc coHas(n: int) =
   t[i0] = n
   if not t.hasKey(i1): symexTarget("missing")
 
+template probe(nm: string; body: untyped) =
+  try:
+    echo "PROBE ", nm, " ", body
+  except CatchableError as e:
+    echo "PROBE ", nm, " WRONG ", e.msg
+
 suite "tsymex_0016_prc05n_usereq":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 815
 
   test "probe":
-    for (nm, r) in [
-        ("nePutTwice two", pinFind(nePutTwice, tLabel("two")).status),
-        ("nePutTwice one", pinFind(nePutTwice, tLabel("one")).status),
-        ("neHas missing", pinFind(neHas, tLabel("missing")).status),
-        ("neHas found", pinFind(neHas, tLabel("found")).status),
-        ("neDel kept", pinFind(neDel, tLabel("kept")).status),
-        ("neDel gone", pinFind(neDel, tLabel("gone")).status),
-        ("neIter twice", pinFind(neIter, tLabel("twice")).status),
-        ("neIter once", pinFind(neIter, tLabel("once")).status),
-        ("neGet lost", pinFind(neGet, tLabel("lost")).status),
-        ("aePut one", pinFind(aePut, tLabel("one")).status),
-        ("aePut two", pinFind(aePut, tLabel("two")).status),
-        ("aeHas phantom", pinFind(aeHas, tLabel("phantom")).status),
-        ("aeGet overwritten", pinFind(aeGet, tLabel("overwritten")).status),
-        ("aeDel gone", pinFind(aeDel, tLabel("gone")).status),
-        ("coPut two", pinFind(coPut, tLabel("two")).status),
-        ("coPut one", pinFind(coPut, tLabel("one")).status),
-        ("coHas missing", pinFind(coHas, tLabel("missing")).status)]:
-      echo "PROBE ", nm, " ", r
+    probe("nePutTwice two", pinFind(nePutTwice, tLabel("two")).status)
+    probe("nePutTwice one", pinFind(nePutTwice, tLabel("one")).status)
+    probe("neHas missing", pinFind(neHas, tLabel("missing")).status)
+    probe("neHas found", pinFind(neHas, tLabel("found")).status)
+    probe("neDel kept", pinFind(neDel, tLabel("kept")).status)
+    probe("neDel gone", pinFind(neDel, tLabel("gone")).status)
+    probe("neIter twice", pinFind(neIter, tLabel("twice")).status)
+    probe("neIter once", pinFind(neIter, tLabel("once")).status)
+    probe("neGet lost", pinFind(neGet, tLabel("lost")).status)
+    probe("aePut one", pinFind(aePut, tLabel("one")).status)
+    probe("aePut two", pinFind(aePut, tLabel("two")).status)
+    probe("aeHas phantom", pinFind(aeHas, tLabel("phantom")).status)
+    probe("aeGet overwritten", pinFind(aeGet, tLabel("overwritten")).status)
+    probe("aeDel gone", pinFind(aeDel, tLabel("gone")).status)
+    probe("coPut two", pinFind(coPut, tLabel("two")).status)
+    probe("coPut one", pinFind(coPut, tLabel("one")).status)
+    probe("coHas missing", pinFind(coHas, tLabel("missing")).status)

@@ -7,8 +7,10 @@
 ## the trace by the iteration and the keys present alone, so such a trace was
 ## not exact: a free choice, replay-gated under `feTableIterOrder`. Each point
 ## now names the top-level body statement it is under, and the reload after a
-## statement selects among that statement's points only. Points under one
-## statement (an `if` arm's several changes) still share it.
+## statement selects among that statement's points only. Step 4h: a
+## statement has two positions, while it runs and after it; the reload that
+## is a statement's last act (after an `if` arm's last change too) reads the
+## point after it alone.
 ##
 ## Keys (`hash(k) and 63` in a 64-slot `initTable()`, see
 ## `tsymex_0016_prc05n_backshift`): 5 -> 6, 7 -> 6. 5 sits at slot 6 and 7
@@ -19,8 +21,6 @@ import std/[unittest, strutils, tables]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
-
-let declKey = cellKey(faGeneric, "prc05n_tracepos")
 
 # The yield point and the point after the put back share the keys {5, 7}:
 # slot 6 holds 5 at the first, 7 at the second.

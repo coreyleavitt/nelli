@@ -509,7 +509,7 @@ func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
 
 func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
                 stmts = 0):
-    tuple[walk: SlotWalk, states, byPos: seq[ViewState];
+    tuple[walk: SlotWalk, states, byPos: seq[ViewState]; clean: seq[bool];
           exact, exactAll: bool] =
   ## RFC-0016 PRC-05n. A plain Table's `walk` under an `mpairs` view: at the
   ## yield and after each change of each iteration, what the slot the view
@@ -532,6 +532,15 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
   ## statement selects among them; `exactAll` compares every two points of
   ## an iteration (a reader that does not know the statement: a callee given
   ## the view).
+  ## RFC-0016 PRC-05n step 4h: two positions per statement `k`, `2k` while it
+  ## runs and `2k + 1` after it (the parsed body's marks before and after
+  ## `items[k]`). `byPos` at `2k`: the point it began at and each of its own
+  ## (a reload inside the statement may follow any of its changes); at
+  ## `2k + 1`: the last point at or before it alone, the statement's last
+  ## own point, else the one it began at (no reset: it reset nothing).
+  ## `clean[p]`: no two points at position `p` of one iteration conflict and
+  ## the trace is exact otherwise (no resize, every point at a statement), so
+  ## a reload at `p` alone is exact; `exact`: every position clean.
   result.exact = not t.ordered
   if t.ordered:
     result.walk = t.walk(body, maxVisits)
@@ -569,26 +578,37 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
     for j in i + 1 ..< result.states.len:
       if apart(result.states[i], result.states[j]):
         result.exactAll = false
+  result.clean = newSeq[bool](2 * stmts)
+  for p in 0 ..< result.clean.len: result.clean[p] = result.exact
   var i = 0
   while i < result.states.len:
     var j = i + 1      # the iteration's points: `i ..< j`, the yield first
     while j < result.states.len and result.states[j].at >= 0: inc j
     var last = result.states[i]
     var q = i + 1
-    for p in 0 ..< stmts:
+    for k in 0 ..< stmts:
       var began = last
-      began.at = p
+      began.at = 2 * k
       began.reset = false
       began.resetCall = false
       let first = result.byPos.len
       result.byPos.add began
-      while q < j and result.states[q].at == p:
+      var after = began
+      while q < j and result.states[q].at == k:
         last = result.states[q]
+        last.at = 2 * k
         result.byPos.add last
+        after = last
         inc q
       for x in first ..< result.byPos.len:
         for y in x + 1 ..< result.byPos.len:
-          if apart(result.byPos[x], result.byPos[y]): result.exact = false
-    if q < j: result.exact = false   # a point past the statements: unread
+          if apart(result.byPos[x], result.byPos[y]):
+            result.clean[2 * k] = false
+      after.at = 2 * k + 1
+      result.byPos.add after
+    if q < j:          # a point past the statements: unread
+      for p in 0 ..< result.clean.len: result.clean[p] = false
     i = j
+  for c in result.clean:
+    if not c: result.exact = false
   if stmts == 0: result.exact = result.exactAll

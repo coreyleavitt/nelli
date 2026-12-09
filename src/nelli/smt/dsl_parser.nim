@@ -33153,13 +33153,13 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
   ## earlier one's try, so it runs first. A defer that ends its list guards
   ## nothing and runs at once (an empty try body). Before S8l `nnkDefer` fell
   ## to the catch-all (`feUnsupportedStmtKind`: the defer body was dropped).
-  ## RFC-0016 PRC-05n step 4g: `posName` (`simPosMark`), set to `k` before
-  ## `items[k]`.
+  ## RFC-0016 PRC-05n step 4g: `posName` (`simPosMark`), set before
+  ## `items[k]`; step 4h: to `2k` before it and `2k + 1` after it.
   var stmts: seq[IRStmt]
   for k in start ..< items.len:
     let c = items[k]
     if posName.len > 0:
-      stmts.add mkAssign(posName, mkIntLit(int64(k)))
+      stmts.add mkAssign(posName, mkIntLit(int64(2 * k)))
     # RFC-0016 INT-86: a local no later statement of this list names is dead
     # (its scope is the rest of the list): `deadReadOf`'s `drOptimiser`.
     if c.kind in {nnkLetSection, nnkVarSection} and c.len == 1 and
@@ -33297,6 +33297,8 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
       stmts.add parseForAtSite(c, newStmtList(items[0 ..< k]), ctx)
     else:
       stmts.add parseStmt(c, ctx)
+    if posName.len > 0:
+      stmts.add mkAssign(posName, mkIntLit(int64(2 * k + 1)))
   if stmts.len == 1: stmts[0] else: mkBlock(stmts)
 
 proc isKnownMutatingReceiverCall(calleeName: string, recv: NimNode,
@@ -34691,9 +34693,37 @@ proc hasClosureCall(e: IRExpr): bool =
     if hasClosureCall(k): return true
   false
 
+type ViewPosTrack = ref object
+  ## RFC-0016 PRC-05n step 4h. The body's position marks (`simPosMark`,
+  ## `parseDeferList`: `name = 2k` before `items[k]`, `2k + 1` after it) as
+  ## `mutViewWriteBack` walks the body in order: `cur`, the position the
+  ## last mark set (-2: not known, a handler or `finally` of a `try` the
+  ## marks run in); `tails`, the leaves `items[k]` ends with (through a
+  ## block's last statement and each `if` arm), whose reload is the
+  ## statement's last act and so reads at `tailPos` (`2k + 1`): no change
+  ## of the Table follows it before the mark; `site`, the position the
+  ## reload being built is at, read by the `reload` closure.
+  name: string
+  cur, tailPos, site: int
+  tails: seq[IRStmt]
+
+proc tailLeaves(s: IRStmt; acc: var seq[IRStmt]) =
+  ## RFC-0016 PRC-05n step 4h. The leaves (as `mutViewWriteBack` sees them)
+  ## `s` ends with on each path; none through a loop or a `try`.
+  if s == nil: return
+  case s.kind
+  of isBlock:
+    if s.stmts.len > 0: tailLeaves(s.stmts[^1], acc)
+  of isIf:
+    for b in s.branches: tailLeaves(b.body, acc)
+    tailLeaves(s.elseBody, acc)
+  of isWhile, isTry: discard
+  else: acc.add s
+
 proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
                       writeBack: proc(): IRStmt;
-                      reload: proc(s: IRStmt): IRStmt): IRStmt =
+                      reload: proc(s: IRStmt): IRStmt;
+                      pos: ViewPosTrack = nil): IRStmt =
   ## RFC-0005 S8bl (item 4). `s` with `writeBack()` placed right after every
   ## statement that writes `name` (`writesName`), at any nesting.
   ##
@@ -34709,16 +34739,31 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
   ## `name` at the statement's end), so each is followed by the write-back.
   ##
   ## RFC-0016 PRC-05n step 4d: `reload` is given the statement (nil on entry
-  ## to a handler or a `finally`).
+  ## to a handler or a `finally`). Step 4h: `pos`, the position each reload
+  ## is at (`ViewPosTrack.site`).
   if s == nil: return nil
   proc recur(c: IRStmt): IRStmt =
-    mutViewWriteBack(c, name, tabRoot, viewAddr, writeBack, reload)
+    mutViewWriteBack(c, name, tabRoot, viewAddr, writeBack, reload, pos)
   proc onEntry(c: IRStmt): IRStmt =
-    if c == nil: nil else: mkBlock(@[reload(nil), recur(c)])
+    if c == nil: return nil
+    if pos != nil: pos.site = -2
+    mkBlock(@[reload(nil), recur(c)])
+  proc markAt(c: IRStmt): int =
+    if pos != nil and c != nil and c.kind == isAssign and
+       c.aname == pos.name and c.avalue != nil and
+       c.avalue.kind == iekIntLit: int(c.avalue.ival)
+    else: -1
   case s.kind
   of isBlock:
     var stmtsOut: seq[IRStmt]
-    for c in s.stmts: stmtsOut.add recur(c)
+    for i, c in s.stmts:
+      let m = markAt(c)
+      if m >= 0: pos.cur = m
+      elif i + 1 < s.stmts.len and markAt(s.stmts[i + 1]) mod 2 == 1:
+        pos.tails = @[]
+        tailLeaves(c, pos.tails)
+        pos.tailPos = markAt(s.stmts[i + 1])
+      stmtsOut.add recur(c)
     result = s
     result.stmts = stmtsOut
   of isIf:
@@ -34731,7 +34776,10 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
     result.wbody = recur(s.wbody)
   of isTry:
     result = s
+    let before = if pos == nil: 0 else: pos.cur
     result.tryBody = recur(s.tryBody)
+    # Step 4h: a raise reaches a handler from any mark the body ran.
+    if pos != nil and pos.cur != before: pos.cur = -2
     for i in 0 ..< result.tryHandlers.len:
       result.tryHandlers[i].body = onEntry(result.tryHandlers[i].body)
     result.tryFinally = onEntry(s.tryFinally)
@@ -34749,6 +34797,10 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
       (s.kind == isAssign and hasClosureCall(s.avalue))
     if (s.kind == isCall and not s.opaque) or closureCall or
        writesName(s, tabRoot):
+      if pos != nil:
+        pos.site = pos.cur
+        for t in pos.tails:
+          if t == s: pos.site = pos.tailPos
       seqOut.add reload(s)
     # After the reload: a table write this statement made is the later one.
     if viewAddr and not byName: seqOut.add writeBack()
@@ -35410,13 +35462,15 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
   true
 
 type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
-                    states, byPos: seq[ViewState]; exact, exactAll: bool]
+                    states, byPos: seq[ViewState]; clean: seq[bool];
+                    exact, exactAll: bool]
   ## RFC-0016 W-19i / PRC-05n. `tableWalkSim`'s answer: the keys Nim yields
   ## (`strs`: a string-keyed Table's key ids' strings) and, under an
   ## `mpairs` view, what the view's slot holds at each point (`exactAll`:
   ## the points are told apart by the iteration and the keys present;
   ## step 4g, `exact`: by those and the top-level body statement,
-  ## `ViewState.at`, among `byPos`, each statement's points).
+  ## `ViewState.at`, among `byPos`, each statement's points; step 4h,
+  ## `clean`: by those at one position alone).
 
 proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
                   vars: seq[NimNode]; tabTy: IRType; valCopied: bool;
@@ -35483,9 +35537,10 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
     result.exact = tr.exact
     result.exactAll = tr.exactAll
     result.byPos = tr.byPos
+    result.clean = tr.clean
   else:
     w = t.walk(acts, tabSimMaxVisits)
-  if w.fin != weEnds: return (false, @[], @[], @[], @[], false, false)
+  if w.fin != weEnds: return (false, @[], @[], @[], @[], @[], false, false)
   result.ok = true
   result.keys = w.visits
   if strKey: result.strs = simStrKeys
@@ -35627,9 +35682,6 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   let posOk = posName.len > 0 and not simPosMark.broken and
               (simPosMark.hit or not bodyIsList)
   simPosMark = outerMark
-  # The trace is exact as the reload reads it: by the statement, where the
-  # body marks it, else by the iteration and the keys present alone.
-  let simExact = sim.ok and (if posOk: sim.exact else: sim.exactAll)
   if mutView: discard tabViewGuards.pop()
   var pre: seq[IRStmt]
   let snapIR = liftIndexContainer(parseExpr(container, pre, ctx), tabCls.ty,
@@ -35853,10 +35905,26 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     body = markViewAliases(body, vName, irLocPath(tabLoc), irLocRoot(tabLoc),
                            vkName, goneName, lenName, viewAddr, n, ctx)
     curViewTrace.ivName = ""
+    # RFC-0016 PRC-05n step 4h: the position each reload is at, as the
+    # body's marks set it (`mutViewWriteBack`); a body that is one statement
+    # is statement 0, its own last act after it.
+    let track = if posOk: ViewPosTrack(name: posName,
+                                       cur: (if bodyIsList: -1 else: 0),
+                                       site: -2)
+                else: nil
     # RFC-0005 batch 8: a key removed declines where it is removed, as a read
     # of the view past it would read the slot Nim's `del` refills. RFC-0005
     # S8cn (item 4): where the walk knows the slot, it reads it.
     proc reload(s: IRStmt): IRStmt =
+      # Step 4h: a reload at a known position reads that position's points
+      # and is exact when they are (`clean`); one at no known position (a
+      # handler's or a `finally`'s entry) selects by the mark at run time
+      # and is exact when every position is.
+      let site = if track == nil: -2 else: track.site
+      let simExactHere = sim.ok and
+        (if not posOk: sim.exactAll
+         elif site >= 0: site < sim.clean.len and sim.clean[site]
+         else: sim.exact)
       var rlPre: seq[IRStmt]
       if freedName.len > 0 and ordMayFree(s):
         rlPre.add(if viewAddr:
@@ -35908,7 +35976,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                     "`del` may refill from another entry -- path degraded " &
                     "to sxUnknown"),
             "a key removed from the Table under an `mpairs` view")
-        elif simExact:
+        elif simExactHere:
           # RFC-0016 PRC-05n: the Table's layout is known at parse time
           # (`tableWalkSim`, `viewTrace`): the iteration and the keys present
           # say what the view's slot holds. A point the trace does not name
@@ -35919,12 +35987,13 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
           var seen: seq[(int, int, seq[int64])]
           for st in (if posOk: sim.byPos else: sim.states):
             let at = if posOk: st.at else: 0
+            if posOk and site >= 0 and at != site: continue
             if (st.iter, at, st.present) in seen: continue
             seen.add (st.iter, at, st.present)
             var c = mkBinop(bAnd,
               mkBinop(bEq, mkVar(ivName), mkIntLit(int64(st.iter))),
               mkBinop(bEq, mkSeqLen(tabNow), mkIntLit(int64(st.present.len))))
-            if posOk:
+            if posOk and site < 0:
               c = mkBinop(bAnd, c,
                 mkBinop(bEq, mkVar(posName), mkIntLit(int64(at))))
             for k in st.present:
@@ -35966,7 +36035,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       if s != nil and s.kind == isCall:
         for a in s.cViewAliases:
           if a.goneName == goneName: viewCall = true
-      let exactSim = onSlot != nil and slotModel and simExact
+      let exactSim = onSlot != nil and slotModel and simExactHere
       # A `clear` of the Table resets every slot, the view's dead one too.
       let isClear = s != nil and s.kind == isAssign and
         bare.kind == nnkSym and s.aname == bare.strVal and
@@ -36025,8 +36094,11 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                     "to sxUnknown"),
             "a key added under a `values` view"))])
       mkBlock(rlPre)
+    if track != nil and not bodyIsList:
+      tailLeaves(body, track.tails)
+      track.tailPos = 1
     body = mutViewWriteBack(body, vName, irLocRoot(tabLoc), viewAddr, writeBack,
-                            reload)
+                            reload, track)
   if lentView and iterName == "keys":
     # RFC-0016 PRC-05a: the key variable views the slot's key. A value store
     # leaves it; a key added (a rehash may leave it on the old slots) or

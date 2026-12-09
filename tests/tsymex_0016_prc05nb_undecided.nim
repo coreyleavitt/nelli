@@ -261,7 +261,7 @@ proc threeIfs(a, b, c: int) =
 
 suite "tsymex_0016_prc05nb_undecided":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 820
+    check parseInt(symexWalkerVersion) >= 758
 
   test "an arm on a parameter: the read after it is exact":
     let five = pinFind(holdSwapIfParam, tLabel("five"), pinSettingsConst)

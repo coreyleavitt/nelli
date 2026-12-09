@@ -1960,9 +1960,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 756
     ## RFC-0016 PRC-05n (756->757, renumbered from 815 at landing): an `mpairs` view held past a removal from a Table of two or more entries takes the slot as any present entry or none, a free choice replay-gated under `feTableIterOrder` (`Ex<THd:`); a Table left with no entry is exact. Verdicts change; key bytes change for a view's loop.
     check parseInt(symexWalkerVersion) >= 757
-    ## RFC-0016 PRC-05n-b (757->820, placeholder): an `mpairs` loop whose body branches on a condition the Table simulation does not decide (one on a parameter) splits the simulated trace per outcome; the loop records the outcome taken (a path code) and the view's reload selects the trace's points by it. Verdicts change (`feTableIterOrder` free choices become `sxUnsat` / `sxSat`); key bytes change for such a loop.
-    check symexWalkerVersion == "820"
-    check parseInt(symexWalkerVersion) >= 820
+    ## RFC-0016 PRC-05n-b (757->758, renumbered from 820 at landing): an `mpairs` loop whose body branches on a condition the Table simulation does not decide (one on a parameter) splits the simulated trace per outcome; the loop records the outcome taken (a path code) and the view's reload selects the trace's points by it. Verdicts change (`feTableIterOrder` free choices become `sxUnsat` / `sxSat`); key bytes change for such a loop.
+    check symexWalkerVersion == "758"
+    check parseInt(symexWalkerVersion) >= 758
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -622,6 +622,13 @@ proc isExemptedLine(fname, trimmed: string): bool =
   ## assignment" arm (`capAssigned`, the store declines), never a wrong
   ## verdict.
   ##
+  ## RFC-0016 PRC-05n: `producerOf`'s `isAssign` arm classifies an
+  ## assignment's own value (`assignsChar`: `iekStrSetAt`; `clears`:
+  ## `iekZeroValue` of a Table type, the whole-table reset). Both values are
+  ## emitted by the parser directly as the assignment's (never through
+  ## `parseAtomicOperand`); a hoisted one only loses the fact (the cell
+  ## reconciles as a plain assignment), never a wrong verdict.
+  ##
   ## RFC-0016 HRV-24g: `abstraction.nim`'s `defUse` reads two shapes.
   ## (1) The `isLet` arm's `s.lvalue.kind == iekTupleLit`: a `let` value is
   ## parsed by `parseExpr` directly (never `parseAtomicOperand`), and a
@@ -635,7 +642,8 @@ proc isExemptedLine(fname, trimmed: string): bool =
   ## loses precision, never a verdict.
   (fname == "src/nelli/smt/runtime.nim" and
     (trimmed == "if formal.isVar and stmt.cargs[i].kind == iekVar:" or
-     trimmed == "assignsChar: stmt.avalue.kind == iekStrSetAt)" or
+     trimmed == "assignsChar: stmt.avalue.kind == iekStrSetAt," or
+     trimmed == "clears: (if stmt.avalue.kind == iekZeroValue and" or
      trimmed == "elif not capAssigned and stmt.avalue.kind == iekSeqDel and")) or
   (fname == "src/nelli/smt/walk_expr.nim" and
     trimmed == "if s.lvalue != nil and s.lvalue.kind == iekTupleLit:") or

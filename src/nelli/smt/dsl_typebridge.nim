@@ -224,6 +224,12 @@ proc borrowedRoutine(h: NimNode): NimNode =
     impl[6]
   else: nil
 
+const stdWalkRoutineSymKinds* = {nskProc, nskFunc, nskTemplate, nskMethod,
+                                 nskIterator, nskConverter}
+  ## RFC-0016 PRC-05n. The symbol kinds a Table-routine body walk
+  ## (`simStdKeyRoutines`, `tabEqReachesStd`) treats as a routine to follow;
+  ## any other symbol (a variable, a field, a type) ends the walk as clean.
+
 proc tabEqReachesStd(n: NimNode; depth: int; seen: var seq[NimNode]): bool =
   ## RFC-0016 PRC-05n step 4e. Every `==` `n` (an instantiated stdlib Table
   ## routine's body) reaches, through the stdlib routines it calls, is the
@@ -232,8 +238,7 @@ proc tabEqReachesStd(n: NimNode; depth: int; seen: var seq[NimNode]): bool =
   ## not read: any `hash` that is a function of the key is consistent with
   ## the library's `==`, and only the layout depends on it (step 4b).
   if n.kind == nnkSym:
-    if n.symKind notin {nskProc, nskFunc, nskTemplate, nskMethod,
-                        nskIterator, nskConverter}:
+    if n.symKind notin stdWalkRoutineSymKinds:
       return true
     let name = n.strVal
     if name == "hash": return true

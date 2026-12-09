@@ -8,7 +8,8 @@
 ## outcome (an arm, or the fall-through) is simulated, and the loop records
 ## the outcome taken at run time (a path code, one digit per undecided `if`
 ## executed), which selects the trace's points at each reload. The condition
-## must call nothing and must not read the Table or the view.
+## must call nothing but a builtin `len`, `high` or `low`, and must not read
+## the Table or the view.
 ##
 ## Keys (`hash(k) and 63` in a 64-slot `initTable()`, see
 ## `tsymex_0016_prc05n_backshift`): 5 -> 6, 7 -> 6. 5 sits at slot 6 and 7
@@ -145,6 +146,44 @@ proc condView(n: int) =
   t[7] = 2
   for k, v in t.mpairs:
     if v > n:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if v == 3: symexTarget("five")
+    if v == 4: symexTarget("seven")
+    break
+
+# A condition calling a builtin that has no side effect (`len` of a
+# parameter seq): split like any other, and exact.
+proc condLen(s: seq[int]) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if s.len > 0:
+      t.del(5)
+      t[5] = 3
+      t.del(7)
+      t[7] = 4
+    if v == 3: symexTarget("five")
+    if v == 4: symexTarget("seven")
+    break
+
+type Bag = object
+  n: int
+var lenCalls = 0
+proc len(b: Bag): int =
+  inc lenCalls
+  b.n
+
+# The program's own `len`: a routine call like any other, no split.
+proc condUserLen(b: Bag) =
+  var t = initTable[int, int]()
+  t[5] = 1
+  t[7] = 2
+  for k, v in t.mpairs:
+    if b.len > 0:
       t.del(5)
       t[5] = 3
       t.del(7)
@@ -291,6 +330,15 @@ suite "tsymex_0016_prc05nb_undecided":
     pinDecline(condTable, declKey, feTableIterOrder, tLabel("seven"))
     pinDecline(condView, declKey, feTableIterOrder, tLabel("seven"))
     pinDecline(condCall, declKey, feTableIterOrder, tLabel("seven"))
+
+  test "a builtin call without side effects (`len`) splits; the program's own `len` declines":
+    let five = pinFind(condLen, tLabel("five"), pinSettingsConst)
+    check five.status == sxSat
+    check five.errors.allIt(it.kind != feTableIterOrder)
+    let seven = pinFind(condLen, tLabel("seven"), pinSettingsConst)
+    check seven.status == sxUnsat
+    check seven.errors.allIt(it.kind != feTableIterOrder)
+    pinDecline(condUserLen, declKey, feTableIterOrder, tLabel("seven"))
 
   test "two undecided ifs are within the cap, three past it":
     let five = pinFind(twoIfs, tLabel("five"), pinSettingsConst)

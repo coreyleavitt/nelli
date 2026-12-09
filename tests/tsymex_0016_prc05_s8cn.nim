@@ -344,10 +344,15 @@ suite "PRC-05: S8cn's declines":
     check pinFind(byValView, tLabel("hit")).status == sxSat
 
   test "PRC-05m: a callee's write at a non-literal key under a view":
-    pinDecline(otherKey, declKey, feTableIterOrder,
-               target = tLabel("nl2_other_live"))
-    pinDecline(otherKey, declKey, feTableIterOrder,
-               target = tLabel("nl2_same_dead"))
+    # Moved at walker 810 (PRC-05m): the parameter's slot count is a solver
+    # term, so the key `j` added splits on whether it rehashed. Where it did
+    # not (the native `toTable` input has 8 slots), the write through `v`
+    # stays in the slot: `r == x + 2`, sat; at `j == "a"` nothing is added
+    # and the write is seen at the key, so `x + 1` is dead and the length
+    # check raises on the other key. The rehash fork declines only there.
+    check parseInt(symexWalkerVersion) >= 810
+    check pinFind(otherKey, tLabel("nl2_other_live")).status == sxSat
+    check pinFind(otherKey, tLabel("nl2_same_dead")).status == sxRaised
 
   test "PRC-05n: del in a two-entry table":
     pinDecline(delTwo, declKey, feTableIterOrder, needle = "del")

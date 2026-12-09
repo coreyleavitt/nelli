@@ -10,8 +10,9 @@
 ## undefined natively, so the walk declines that path by name. Where the
 ## capacity is known (`initTable(n)`, a default table, `toTable`, then inserts
 ## the walk follows), the add that does not rehash keeps the slot exact; a
-## parameter's capacity is not known, so any add is treated as a possible
-## rehash there.
+## parameter's capacity is a fresh unknown held to Nim's invariants (a power
+## of two, at least 4, large enough that its last insert did not have to
+## rehash), so an add to it rehashes where the solver says it may.
 ##
 ## The undefined shapes are never run natively (`pinDecline`); every definite
 ## verdict is `pinFind`ed against the compiled run (c and cpp).
@@ -82,13 +83,29 @@ proc rehashWrite(x: int) =
     discard
 
 proc paramAdd(t0: Table[string, O4]) =
-  # A parameter's capacity is not known: a one-entry table may have 4 slots.
+  # A one-entry parameter may have 4 slots (`initTable(0)`): "b" may rehash.
+  # Where it does not (the witness's `initTable()` has 64), `v` still reads
+  # the slot: `w` is sat at `t0["a"].a == 5`. `y` (the read differs from
+  # the slot's value) is reachable only through the freed store.
   if t0.len != 1 or "a" notin t0: return
+  let x = t0["a"].a
   var t = t0
   let r = rdAdd(t["a"], t, "b")
   if r == 5: symexTarget("w")
+  if r != x: symexTarget("y")
 
 # ---- no rehash on the path: exact ------------------------------------------
+proc paramSix(t0: Table[string, O4]) =
+  # A six-entry parameter has at least 16 slots (8 - 5 < 4: its sixth key
+  # could not have gone into 8), so a seventh key does not rehash.
+  if t0.len != 6 or "a" notin t0: return
+  let x = t0["a"].a
+  guardX()
+  var t = t0
+  let r = rdAdd(t["a"], t, "z")
+  if r == x: symexTarget("x")
+  if r == 5: symexTarget("w")
+
 proc keepDefault(x: int) =
   guardX()
   var t = initTable[string, O4]()
@@ -230,8 +247,12 @@ suite "tsymex_0016_prc05m_capacity":
     pinDecline(rehashWrite, declKey, feUnsupportedOp, target = tLabel("x"),
                needle = "rehash")
 
-  test "declined: paramAdd":
-    pinDecline(paramAdd, declKey, feUnsupportedOp, target = tLabel("w"),
+  test "a parameter's add: declined where it may rehash, exact where not":
+    # Moved at walker 810 (PRC-05m): the parameter's slot count is a solver
+    # term held to Nim's invariants, so the no-rehash path is followed and
+    # `w` is found (the native witness has 64 slots and does not rehash).
+    exact(paramAdd, "w", sxSat)
+    pinDecline(paramAdd, declKey, feUnsupportedOp, target = tLabel("y"),
                needle = "rehash")
 
   test "no rehash on the path: the slot is exact":
@@ -245,6 +266,8 @@ suite "tsymex_0016_prc05m_capacity":
     exact(keepSized, "w", sxUnsat)
     exact(keepMpairs, "x", sxSat)
     exact(keepMpairs, "w", sxUnsat)
+    exact(paramSix, "x", sxSat)
+    exact(paramSix, "w", sxUnsat)
 
   test "a write through an `mpairs` view in the callee, no rehash: exact":
     exact(keepSmallSame, "w", sxSat)

@@ -268,15 +268,11 @@ suite "PRC-05k: clear and pop":
     check pinFind(popCountAbsent, tLabel("hit")).status == sxSat
 
   test "a live view over one entry is exact (the view reads zero; the length check raises)":
-    # RFC-0016 PRC-05m-b: `clear` of a parameter Table (its slot count not
-    # known) is a fresh presence array, so whether a key was added before it
-    # (a rehash that freed the store the view is on) is not known: a read of
-    # the view after it declines. Natively `clear` keeps the store (raised /
-    # sat here); a known count (a local Table) is carried and stays exact.
-    pinDecline(clearView, declKey, feUnsupportedOp, target = tLabel("hit"),
-               needle = "rehash")
-    pinDecline(clearViewZ, declKey, feUnsupportedOp, target = tLabel("hit"),
-               needle = "rehash")
+    # RFC-0016 PRC-05m: `clear` keeps the store (`clearImpl`), and a
+    # parameter's slot count, unknown but fixed, is carried through it: no
+    # key is added, so no rehash, and the view reads the emptied slot.
+    check pinFind(clearView, tLabel("hit")).status == sxRaised
+    check pinFind(clearViewZ, tLabel("hit")).status == sxSat
     check pinFind(popView, tLabel("hit")).status == sxRaised
     check pinFind(popViewZ, tLabel("hit")).status == sxSat
     check pinFind(popViewEnd, tRaisedExn("AssertionDefect")).status == sxRaised

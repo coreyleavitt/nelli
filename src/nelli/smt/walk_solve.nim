@@ -2084,6 +2084,23 @@ proc modelPins*(m: Z3Model, env: Env, params: seq[IRParam]):
         result.pins.add bsEqZ(leaf, m.eval(leaf))
       except CatchableError:
         result.complete = false
+    # RFC-0016 PRC-05m: a Table parameter's slot count is part of the input
+    # (`tableCapInvariant`) though no leaf of its value. It is pinned to the
+    # count of the table the witness builds (`readTableAs`: `initTable()`,
+    # 64 slots, then one insert per entry, each doubling where `mustRehash`
+    # holds), not the explore model's, so the tail walk checks the input the
+    # witness hands over: an insert under a held slot that rehashes that
+    # table declines there and fails the winner closed. Left free, the
+    # rehash arm stayed open and failed every such winner closed.
+    if tabCapacityKnown(sv):
+      try:
+        let n = parseBiggestInt($m.eval(toAnyAst(sv.tabSize)))
+        var d = 64'i64
+        for i in 0'i64 ..< n:
+          if d < i + i div 2 or d - i < 4: d = d * 2
+        result.pins.add(sv.tabCap == mkInt(int(d)))
+      except CatchableError:
+        result.complete = false
   # Each ref sort's `nil` constant. A pinned ref leaf (`p == Ref!val!0`) says
   # nothing of `p != nil` unless `nil` is pinned too: the tail walk's
   # `p != nil` read as undecided. A `nil` the explore model never mentions is

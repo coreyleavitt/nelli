@@ -5738,7 +5738,12 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
       var any = mkBool(ctx, false)
       for m in moved: any = any or m.cond
       # Two views moved in one statement mark both (conservative).
-      if not loopArmInfeasible(ctx, q, any, w.settings):
+      # A tail walk (`wmFollowConcrete`) takes it only where the winner's
+      # pins (a Table parameter's slot count among them) allow it.
+      if not loopArmInfeasible(ctx, q, any, w.settings) and
+         not (w.mode == wmFollowConcrete and
+              concretelyInfeasible(ctx, w.concreteEq, q.pc & @[any],
+                                   w.settings)):
         var menv = q.env
         for m in moved:
           menv[m.name] = SymVal(kind: svBool, bo: mkBool(ctx, true))

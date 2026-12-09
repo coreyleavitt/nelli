@@ -3740,6 +3740,36 @@ proc bindsViewWholeShape*(s: IRStmt; names: var seq[string];
     discard
   false
 
+proc bindViewTrace(w: var WalkCtx; stmt: IRStmt; callerEnv: Env; aIx: int;
+                   loc: string) =
+  ## RFC-0016 PRC-05n step 4d. The loop's simulated trace (`cViewTraces`)
+  ## for the pair of `cViewAliases` entry `aIx`, its keys lowered in the
+  ## caller, recorded for the callee's view `loc`; a pair passed on gets
+  ## none.
+  for t in stmt.cViewTraces:
+    if t.alias != aIx or not callerEnv.hasKey(t.ivName): continue
+    var states: seq[tuple[iter: int; present: seq[SymVal]; holds: bool;
+                          held: SymVal; reset: bool]]
+    var seen: seq[(int, seq[int64])]
+    for x in t.states:
+      # One arm per point: the trace is exact, so a repeat is the same.
+      if (x.iter, x.present) in seen: continue
+      seen.add (x.iter, x.present)
+      var ps: seq[SymVal]
+      for k in x.present:
+        ps.add lower(callerEnv, (if t.strs.len > 0: mkStrLit(t.strs[k])
+                                 elif t.keyBool: mkBoolLit(k != 0)
+                                 else: mkIntLit(k)))
+      let hv =
+        if not x.holds: SymVal()
+        else: lower(callerEnv, (if t.strs.len > 0: mkStrLit(t.strs[x.held])
+                                elif t.keyBool: mkBoolLit(x.held != 0)
+                                else: mkIntLit(x.held)))
+      states.add (iter: x.iter, present: ps, holds: x.holds, held: hv,
+                  reset: x.reset)
+    w.frame.viewTraces.add (local: loc, iv: callerEnv[t.ivName],
+                            states: states)
+
 proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                      calleePath: Path; w: var WalkCtx): string =
   ## RFC-0005 S8bx (item 3). Record the call's `cViewAliases` in the callee's
@@ -3768,30 +3798,6 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                        byAddr: bool; gone: Option[SymVal]; alias: int]]
   var ptrPairs: seq[tuple[local: string; tabArg: int; key: SymVal;
                           path: seq[string]; gone: Option[SymVal]; alias: int]]
-  # RFC-0016 PRC-05n step 4d: the loop's simulated trace (`cViewTraces`)
-  # for the pair of `cViewAliases` entry `alias`, its keys lowered in the
-  # caller; a pair passed on gets none.
-  template traceFor(aIx: int; loc: string) =
-    for t in stmt.cViewTraces:
-      if t.alias != aIx or not callerEnv.hasKey(t.ivName): continue
-      template keyVal(k: int64): SymVal =
-        lower(callerEnv, (if t.strs.len > 0: mkStrLit(t.strs[k])
-                          elif t.keyBool: mkBoolLit(k != 0)
-                          else: mkIntLit(k)))
-      var states: seq[tuple[iter: int; present: seq[SymVal]; holds: bool;
-                            held: SymVal; reset: bool]]
-      var seen: seq[(int, seq[int64])]
-      for x in t.states:
-        # One arm per point: the trace is exact, so a repeat is the same.
-        if (x.iter, x.present) in seen: continue
-        seen.add (x.iter, x.present)
-        var ps: seq[SymVal]
-        for k in x.present: ps.add keyVal(k)
-        states.add (iter: x.iter, present: ps, holds: x.holds,
-                    held: (if x.holds: keyVal(x.held) else: SymVal()),
-                    reset: x.reset)
-      w.frame.viewTraces.add (local: loc, iv: callerEnv[t.ivName],
-                              states: states)
   # RFC-0016 PRC-05n: the loop's gone state, as the callee's marker value
   # (some: the slot is empty; its value, whether that is the key's home).
   var loopGoneWhy = ""
@@ -3906,7 +3912,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                            ixs: @[a.key], bound: true, view: false,
                            slot: sig.params[a.tabArg].name)
     if a.gone.isSome: calleePath.env[viewGonePrefix & vf.name] = a.gone.get
-    traceFor(a.alias, vf.name)
+    bindViewTrace(w, stmt, callerEnv, a.alias, vf.name)
   for a in ptrPairs:
     let tf = sig.params[a.tabArg]
     if not tf.isVar:
@@ -3943,7 +3949,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                            ixs: @[a.key], bound: true, view: false,
                            slot: tf.name)
     if a.gone.isSome: calleePath.env[viewGonePrefix & local] = a.gone.get
-    traceFor(a.alias, local)
+    bindViewTrace(w, stmt, callerEnv, a.alias, local)
   ""
 
 proc viewStateBack*(dst: var Env; exitEnv: Env; stmt: IRStmt; sig: ProcSig;

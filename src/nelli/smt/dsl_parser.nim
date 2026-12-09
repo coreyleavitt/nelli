@@ -35248,8 +35248,13 @@ proc markViewAliases(s: IRStmt; vName, tabPath, tabRoot, keyName,
                 "routes: they are one location in Nim, which is not modelled " &
                 "-- path degraded to sxUnknown"),
         "a call receives a part of an `mpairs` view, or its Table twice"), s])
+    # RFC-0016 PRC-05l-b: a by-value formal Nim passes by address
+    # (`cFormalPass`) is the slot's location, as `tableViewPeer`'s is.
+    var byAddr = false
+    for f in s.cFormalPass:
+      if f.arg == viewIx: byAddr = f.byAddr
     s.cViewAliases.add (viewArg: viewIx, tabArg: tabIx, keyName: keyName,
-                        tabField: tabField, viewName: "", byAddr: false,
+                        tabField: tabField, viewName: "", byAddr: byAddr,
                         goneName: goneName, lenName: lenName)
     addViewTrace(s, goneName)
     s

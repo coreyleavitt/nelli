@@ -306,6 +306,48 @@ proc pDelMid(t0: Table[string, O4]) =
   if r == 0: symexTarget("delmid_z")
   if r == x: symexTarget("delmid_x")
 
+# ---- RFC-0016 PRC-05l-b: an `mpairs` view passed by value ------------------
+proc pLoopO4(t0: Table[string, O4]) =
+  ## Nim passes the by-value `O4` formal by address: the loop's slot.
+  guardT(t0["a"].a)
+  var r = 0
+  for k, v in t.mpairs: r = rdO4(v, t, k)
+  if r == 5: symexTarget("loopo4_w")
+  if r == x: symexTarget("loopo4_x")
+
+proc pLoopBefore(t0: Table[string, O4]) =
+  guardT(t0["a"].a)
+  var r = 0
+  for k, v in t.mpairs: r = rdBefore(v, t, k)
+  if r == 5: symexTarget("loopbefore_w")
+  if r == x: symexTarget("loopbefore_x")
+
+proc pLoopInh(t0: Table[string, Inh]) =
+  guardT(t0["a"].a)
+  var r = 0
+  for v in t.mvalues: r = rdInh(v, t, "a")
+  if r == 5: symexTarget("loopinh_w")
+  if r == x: symexTarget("loopinh_x")
+
+proc wrV(v: var O4; t: var Table[string, O4]; k: string): int =
+  v.a = 5
+  t[k].a
+proc pLoopWr(t0: Table[string, O4]) =
+  ## A `var` formal: the write through it is the Table's.
+  guardT(t0["a"].a)
+  var r = 0
+  for k, v in t.mpairs: r = wrV(v, t, k)
+  if r == 5: symexTarget("loopwr_w")
+  if r == x: symexTarget("loopwr_x")
+
+proc pLoopSm(t0: Table[string, VSm]) =
+  ## A record Nim copies at the call: the Table's write is not seen.
+  guardT(t0["a"].a)
+  var r = 0
+  for k, v in t.mpairs: r = rdSm(v, t, k)
+  if r == 5: symexTarget("loopsm_w")
+  if r == x: symexTarget("loopsm_x")
+
 for a in [-3, 3, 7, 49]:
   nat(pSm({"a": VSm(a: a, b: 2)}.toTable))
   nat(pO3({"a": O3(a: a)}.toTable))
@@ -331,6 +373,11 @@ for a in [-3, 3, 7, 49]:
   nat(pMidSm({"a": VSm(a: a, b: 2)}.toTable))
   nat(pNestSm({"a": VSm(a: a, b: 2)}.toTable))
   nat(pDelMid({"a": O4(a: a)}.toTable))
+  nat(pLoopO4({"a": O4(a: a)}.toTable))
+  nat(pLoopBefore({"a": O4(a: a)}.toTable))
+  nat(pLoopInh({"a": Inh(a: a)}.toTable))
+  nat(pLoopWr({"a": O4(a: a)}.toTable))
+  nat(pLoopSm({"a": VSm(a: a, b: 2)}.toTable))
 
 suite "tsymex_0016_prc05l_tableview":
   test "walker version floor":
@@ -400,3 +447,15 @@ suite "tsymex_0016_prc05l_tableview":
   test "the key removed between the hops: the empty slot handed on":
     pinF(pDelMid, "delmid_z", true, sxSat)
     pinF(pDelMid, "delmid_x", false, sxUnsat)
+
+  test "an `mpairs` view passed by value: the slot or the copy":
+    pinF(pLoopO4, "loopo4_w", true, sxSat)
+    pinF(pLoopO4, "loopo4_x", false, sxUnsat)
+    pinF(pLoopBefore, "loopbefore_w", false, sxUnsat)
+    pinF(pLoopBefore, "loopbefore_x", true, sxSat)
+    pinF(pLoopInh, "loopinh_w", true, sxSat)
+    pinF(pLoopInh, "loopinh_x", false, sxUnsat)
+    pinF(pLoopWr, "loopwr_w", true, sxSat)
+    pinF(pLoopWr, "loopwr_x", false, sxUnsat)
+    pinF(pLoopSm, "loopsm_w", false, sxUnsat)
+    pinF(pLoopSm, "loopsm_x", true, sxSat)

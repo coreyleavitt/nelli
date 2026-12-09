@@ -5789,7 +5789,9 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
       let back = lenNow == mkInt(ctx, 1) and held
       let one = r.snap.tabSize == mkInt(ctx, 1)
       let goneName = viewGonePrefix & r.local
-      let onSlot = if r.gone: empty else: r.rm and one and empty
+      # RFC-0016 PRC-05n: a Table left with no entry fills no slot, whatever
+      # its size was.
+      let onSlot = if r.gone: empty else: r.rm and empty
       let putBack = if r.gone: back else: r.rm and one and back
       var keep = env2
       keep[r.local] = tabValAt(ctx, r.tab, r.key.raw)

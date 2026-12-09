@@ -1151,6 +1151,11 @@ type
         ## RFC-0016 PRC-05m. The question is instead whether `trCur` was
         ## rehashed since `trBase` (`mkTabMovedSince`): its slot count changed
         ## where both are known; where not, a key added or one removed.
+      trHeld*: bool
+        ## RFC-0016 PRC-05n. The question is instead whether the slot a view
+        ## into `trCur` holds (fixed since `trBase`) still holds an entry
+        ## after a removal (`mkTabSlotHeld`): `del`'s backshift
+        ## (`delImplIdx`) may move another entry into it. A free choice.
     of iekSeqAdd, iekSetIncl, iekSetExcl, iekTableDel:
       mutRecv*: IRExpr
       mutArg*:  IRExpr
@@ -3388,6 +3393,12 @@ proc mkTabMovedSince*(cur, base: IRExpr): IRExpr =
   ## was the value `base` (`trMoved`): Nim's `enlarge` moved its entries and
   ## freed the store a slot view points into.
   IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base, trMoved: true)
+proc mkTabSlotHeld*(cur, base: IRExpr): IRExpr =
+  ## RFC-0016 PRC-05n. Whether the slot a view into the table `cur` holds
+  ## (fixed when it was `base`) still holds an entry after a removal
+  ## (`trHeld`): Nim's `del` empties the slot, then its backshift
+  ## (`delImplIdx`) may move any present entry into it.
+  IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base, trHeld: true)
 proc mkSetIncl*(recv, elem: IRExpr): IRExpr =
   IRExpr(kind: iekSetIncl, mutRecv: recv, mutArg: elem)
 proc mkSetExcl*(recv, elem: IRExpr): IRExpr =
@@ -6019,7 +6030,8 @@ proc render*(e: IRExpr): string =
                    render(e.tabVal)
   of iekTableDel:  render(e.mutRecv) & ".del(" & render(e.mutArg) & ")"
   of iekTabRemovedSince:
-    (if e.trMoved: "movedSince(" else: "removedSince(") & render(e.trCur) &
+    (if e.trHeld: "slotHeld(" elif e.trMoved: "movedSince("
+     else: "removedSince(") & render(e.trCur) &
       ", " & render(e.trBase) & ")"
   of iekSetIncl:   render(e.mutRecv) & ".incl(" & render(e.mutArg) & ")"
   of iekSetExcl:   render(e.mutRecv) & ".excl(" & render(e.mutArg) & ")"

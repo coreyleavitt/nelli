@@ -648,7 +648,9 @@ proc emitExpr*(e: IRExpr): NimNode =
   of iekTableDel:
     newCall(bindSym"mkTableDel", emitExpr(e.mutRecv), emitExpr(e.mutArg))
   of iekTabRemovedSince:   # RFC-0005 S8bx (item 4)
-    if e.trMoved:   ## RFC-0016 PRC-05m
+    if e.trHeld:   ## RFC-0016 PRC-05n
+      newCall(bindSym"mkTabSlotHeld", emitExpr(e.trCur), emitExpr(e.trBase))
+    elif e.trMoved:   ## RFC-0016 PRC-05m
       newCall(bindSym"mkTabMovedSince", emitExpr(e.trCur), emitExpr(e.trBase))
     else:
       newCall(bindSym"mkTabRemovedSince", emitExpr(e.trCur), emitExpr(e.trBase))
@@ -35256,6 +35258,15 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # what was last written there, and a write leaves the table alone.
     let goneName = freshSynth(ctx, "tkg")
     loopStmts.add mkLet(goneName, tBool(), mkBoolLit(false))
+    # RFC-0016 PRC-05n: the key of the entry the view's slot holds. It is the
+    # yielded key until a removal; past one `del`'s backshift (`delImplIdx`)
+    # may have moved another entry into the slot (`mkTabSlotHeld`). `k` stays
+    # the yielded key: Nim copies it at the yield.
+    let vkName = freshSynth(ctx, "tkh")
+    loopStmts.add mkLet(vkName, keyTy, mkVar(kSynth))
+    # An OrderedTable's `del` rebuilds its store rather than backshifting: the
+    # one-entry reading below is all that is kept for it.
+    let slotModel = tabCls.ty.tabFlavor != tfOrdered
     # With a pointer to the view every statement is followed by a write-back
     # (`mutViewWriteBack`), and the check on each is a query per statement:
     # there, adding a key declines where it is added (`reload`).
@@ -35265,10 +35276,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       var wbPre: seq[IRStmt]
       let st =
         if bare.kind == nnkSym:
-          mkAssign(bare.strVal, mkTableSet(mkVar(bare.strVal), mkVar(kSynth),
+          mkAssign(bare.strVal, mkTableSet(mkVar(bare.strVal), mkVar(vkName),
                                            mkVar(vName)))
         else:
-          dottedFieldMutate(bare, doTabSet, @[mkVar(kSynth), mkVar(vName)],
+          dottedFieldMutate(bare, doTabSet, @[mkVar(vkName), mkVar(vName)],
                             wbPre, ctx)
       let store = if wbPre.len == 0: st else: mkBlock(wbPre & @[st])
       var guardPre: seq[IRStmt]
@@ -35278,10 +35289,13 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       # (`r9_lost`). Writing the value the slot holds changes nothing either
       # way. RFC-0016 PRC-05m: a rehash is a change of the slot count where
       # it is known (`mkTabMovedSince`); elsewhere any key added.
+      # RFC-0016 PRC-05n: on the emptied slot (`gone`) a write stays in the
+      # slot and leaves the Table alone, whether or not the key is present.
+      let skip = mkBinop(bOr, mkVar(goneName), mkBinop(bAnd,
+        mkTabRemovedSince(tabNow, mkVar(snapIter)),
+        mkUnop(uNot, mkContains(tabNow, mkVar(vkName)))))
       if viewAddr:
-        guardPre.add mkIf(@[mkBranch(mkBinop(bAnd,
-          mkTabRemovedSince(tabNow, mkVar(snapIter)),
-          mkUnop(uNot, mkContains(tabNow, mkVar(kSynth)))), mkBlock(@[]))], store)
+        guardPre.add mkIf(@[mkBranch(skip, mkBlock(@[]))], store)
         return mkBlock(guardPre)
       let grownBad = ctx.declineAtSite(feUnsupportedOp,
         siteMsg(n, "the loop variable was written after a key was added to " &
@@ -35294,21 +35308,19 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
           let rl = freshSynth(ctx, "tkc")
           let recv = liftIndexContainer(parseExpr(container, guardPre, ctx),
                                         tabCls.ty, guardPre, ctx)
-          mkBlock(@[mkIndexStmt(rl, recv, mkVar(kSynth), valTy),
+          mkBlock(@[mkIndexStmt(rl, recv, mkVar(vkName), valTy),
                     mkIf(@[mkBranch(mkBinop(bNe, mkVar(rl), mkVar(vName)),
                                     grownBad)])])
         else: grownBad
       let grown = mkTabMovedSince(tabNow, mkVar(snapIter))
-      guardPre.add mkIf(@[mkBranch(mkBinop(bAnd,
-        mkTabRemovedSince(tabNow, mkVar(snapIter)),
-        mkUnop(uNot, mkContains(tabNow, mkVar(kSynth)))), mkBlock(@[]))],
+      guardPre.add mkIf(@[mkBranch(skip, mkBlock(@[]))],
         mkBlock(@[mkIf(@[mkBranch(grown, grownArm)]), store]))
       mkBlock(guardPre)
     # RFC-0005 S8bx (item 3): a call receiving both the view and the table.
     var scratch: seq[IRStmt]
     let tabLoc = parseExpr(container, scratch, ctx)
     body = markViewAliases(body, vName, irLocPath(tabLoc), irLocRoot(tabLoc),
-                           kSynth, viewAddr, n, ctx)
+                           vkName, viewAddr, n, ctx)
     # RFC-0005 batch 8: a key removed declines where it is removed, as a read
     # of the view past it would read the slot Nim's `del` refills. RFC-0005
     # S8cn (item 4): where the walk knows the slot, it reads it.
@@ -35318,11 +35330,13 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       let recv = liftIndexContainer(parseExpr(container, rlPre, ctx),
                                     tabCls.ty, rlPre, ctx)
       let rl = freshSynth(ctx, "tkr")
-      let readNow = mkBlock(@[mkIndexStmt(rl, recv, mkVar(kSynth), valTy),
+      let readNow = mkBlock(@[mkIndexStmt(rl, recv, mkVar(vkName), valTy),
                               mkAssign(vName, mkVar(rl))])
       let oneEntry = mkBinop(bEq, mkVar(lenName), mkIntLit(1))
-      let emptied = mkBinop(bAnd, oneEntry,
-                            mkBinop(bEq, mkSeqLen(tabNow), mkIntLit(0)))
+      # RFC-0016 PRC-05n: a Table left with no entry fills no slot, whatever
+      # its size was.
+      let noneLeft = mkBinop(bEq, mkSeqLen(tabNow), mkIntLit(0))
+      let emptied = if slotModel: noneLeft else: mkBinop(bAnd, oneEntry, noneLeft)
       let putBack = mkBinop(bAnd, oneEntry,
         mkBinop(bAnd, mkBinop(bEq, mkSeqLen(tabNow), mkIntLit(1)),
                 mkContains(tabNow, mkVar(kSynth))))
@@ -35331,19 +35345,42 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
         mkBranch(mkUnop(uNot, mkVar(goneName)),
                  mkBlock(@[mkAssign(vName, zero),
                            mkAssign(goneName, mkBoolLit(true))]))])
-      let declined = ctx.declineAtSite(feUnsupportedOp,
-        siteMsg(n, "a key was removed from the Table while iterating over " &
-                "it, and the loop variable views a slot Nim's `del` may " &
-                "refill from another entry -- path degraded to sxUnknown"),
-        "a key removed from the Table under an `mpairs` view")
       var arms: seq[IRBranch]
       if onSlot != nil: arms.add mkBranch(emptied, onSlot)
-      let again = mkBlock(@[mkIndexStmt(rl, recv, mkVar(kSynth), valTy),
+      # A one-entry Table's only entry is at its home slot, the view's: the
+      # key put back is on it again.
+      let again = mkBlock(@[mkAssign(vkName, mkVar(kSynth)),
+                            mkIndexStmt(rl, recv, mkVar(vkName), valTy),
                             mkAssign(vName, mkVar(rl)),
                             mkAssign(goneName, mkBoolLit(false))])
       arms.add mkBranch(putBack, again)
+      # RFC-0016 PRC-05n: past any other removal the slot holds any present
+      # entry or none (`del`'s backshift, `delImplIdx`): a free choice,
+      # replay-gated (`mkTabSlotHeld`, `feTableIterOrder`). An entry is
+      # named by the first key of a free enumeration of the Table's keys.
+      let other =
+        if onSlot == nil or not slotModel:
+          # A decline records its diagnostic when made: only where placed.
+          ctx.declineAtSite(feUnsupportedOp,
+            siteMsg(n, "a key was removed from the Table while iterating " &
+                    "over it, and the loop variable views a slot Nim's " &
+                    "`del` may refill from another entry -- path degraded " &
+                    "to sxUnknown"),
+            "a key removed from the Table under an `mpairs` view")
+        else:
+          let ks = freshSynth(ctx, "tkq")
+          let kf = freshSynth(ctx, "tkf")
+          let heldArm = mkBlock(@[
+            mkTabKeysStmt(ks, recv, keyTy, siteLoc(n)),
+            mkIndexStmt(kf, mkVar(ks), mkIntLit(0), keyTy),
+            mkAssign(vkName, mkVar(kf)),
+            mkIndexStmt(rl, recv, mkVar(vkName), valTy),
+            mkAssign(vName, mkVar(rl)),
+            mkAssign(goneName, mkBoolLit(false))])
+          mkIf(@[mkBranch(mkTabSlotHeld(tabNow, mkVar(snapIter)), heldArm)],
+               onSlot)
       rlPre.add mkIf(@[mkBranch(mkTabRemovedSince(tabNow, mkVar(snapIter)),
-                                mkIf(arms, declined))], readNow)
+                                mkIf(arms, other))], readNow)
       if viewAddr:
         rlPre.add mkIf(@[mkBranch(
           mkTabMovedSince(tabNow, mkVar(snapIter)),

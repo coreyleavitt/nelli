@@ -283,4 +283,5 @@ suite "PRC-05k: clear and pop":
     # reads 2; the candidate that reads zero is replayed and refuted.
     check parseInt(symexWalkerVersion) >= 815
     check pinFind(clearViewTwo, tLabel("hit")).status == sxSat
+    # PRC-05n step 2: exact via tabslots
     pinDecline(popViewTwo, declKey, feTableIterOrder, needle = "backshift")

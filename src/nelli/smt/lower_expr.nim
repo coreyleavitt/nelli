@@ -6787,6 +6787,21 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # held there, or any other shape between the two, is a removal -- or one
     # this cannot rule out, which is the same answer (the slot walk is then
     # declined). RFC-0005 S8cn: a term (`presenceRemoved`).
+    if e.trHeld:
+      # RFC-0016 PRC-05n: whether the view's fixed slot still holds an entry
+      # after a removal. Nim's `del` empties the slot and its backshift
+      # (`delImplIdx`) moves a later entry of the probe run back into it
+      # unless that entry's home lies cyclically between; the slot then holds
+      # one present entry or none. Which is the hash layout, not modelled
+      # here: a free choice, replay-gated (`feTableIterOrder`).
+      queueDegrade(feTableIterOrder,
+        "a view held past a `del` / `pop` / `take`: Nim's `del` backshift " &
+        "(`delImplIdx`) may move another present entry into the view's " &
+        "slot or leave it empty, which hangs on the hash layout; the walk " &
+        "takes either and replays a witness against the real layout " &
+        "(feTableIterOrder)")
+      var fresh: seq[Z3Bool]
+      return allocateSym(tBool(), freshDegradeName("__tabSlotHeld"), fresh)
     let cur = lower(env, e.trCur)
     let base = lower(env, e.trBase)
     if cur.kind != svTable or base.kind != svTable:

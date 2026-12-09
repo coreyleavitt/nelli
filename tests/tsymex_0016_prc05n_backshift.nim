@@ -104,6 +104,7 @@ suite "tsymex_0016_prc05n_backshift":
     check pinFind(nonColDel, tLabel("other")).status == sxUnsat
 
   test "a candidate Nim's layout does not reach: replayed and declined":
+    # PRC-05n step 2: exact via tabslots
     pinDecline(colDel, declKey, feTableIterOrder, tLabel("emptied"),
                needle = "backshift")
 

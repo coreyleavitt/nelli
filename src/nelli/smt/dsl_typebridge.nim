@@ -206,6 +206,57 @@ proc stdEqClosure(n: NimNode; depth: int; seen: var seq[NimNode];
     if not stdEqClosure(c, depth, seen, found, top): return false
   true
 
+proc tabEqReachesStd(n: NimNode; depth: int; seen: var seq[NimNode]): bool =
+  ## RFC-0016 PRC-05n step 4e. Every `==` `n` (an instantiated stdlib Table
+  ## routine's body) reaches, through the stdlib routines it calls, is the
+  ## library's: a stdlib `==` is walked into (system's tuple and object `==`
+  ## call their fields' own), one the program declares fails. A `hash` is
+  ## not read: any `hash` that is a function of the key is consistent with
+  ## the library's `==`, and only the layout depends on it (step 4b).
+  if n.kind == nnkSym:
+    if n.symKind notin {nskProc, nskFunc, nskTemplate, nskMethod,
+                        nskIterator, nskConverter}:
+      return true
+    let name = n.strVal
+    if name == "hash": return true
+    let isEq = name == "=="
+    if not isStdlibDecl(n): return not isEq
+    if n in seen: return true
+    if not isEq and depth >= 8: return true
+    seen.add n
+    let impl = n.getImpl
+    if impl.kind in RoutineNodes and impl.len > 6:
+      return tabEqReachesStd(impl[6], depth + 1, seen)
+    return true
+  for c in n:
+    if not tabEqReachesStd(c, depth, seen): return false
+  true
+
+var tabEqMemo {.compileTime.}: seq[(NimNode, bool)]
+
+proc tabKeyEqForeign*(op: NimNode): bool =
+  ## RFC-0016 PRC-05n step 4e. `op` is a routine of `tables.nim` (or a
+  ## template's private helper there) whose instance reaches a key `==` the
+  ## program declares. Nim's Table finds a key by its hash code and that
+  ## `==` (`rawGetKnownHC`); the walk's Table holds its keys by value, which
+  ## is that lookup only under the library's `==`. A `==` that is not an
+  ## equivalence, holds across hash codes, or is coarser than the value,
+  ## makes the Table keep duplicates, miss a key it holds, or merge two.
+  if op.kind != nnkSym or op.symKind notin {nskProc, nskFunc, nskIterator}:
+    return false
+  for (s, v) in tabEqMemo:
+    if s == op: return v
+  let impl = op.getImpl
+  result = false
+  if impl.kind != nnkNilLit and
+     impl.lineInfoObj.filename.replace('\\', '/').endsWith(
+       "/collections/tables.nim") and underNimLib(impl.lineInfoObj.filename):
+    var seen: seq[NimNode]
+    seen.add op
+    result = impl.kind in RoutineNodes and impl.len > 6 and
+             not tabEqReachesStd(impl[6], 0, seen)
+  tabEqMemo.add (op, result)
+
 const addrHashCalls = ["hash", "!&", "!$", "xor", "and", "or", "not", "shr",
                        "shl", "+", "-", "*", "div", "mod"]
   ## RFC-0016 HRV-81i. The stdlib routines an address-only `hash` may call:

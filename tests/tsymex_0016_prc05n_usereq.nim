@@ -100,6 +100,42 @@ proc coHas(n: int) =
   t[i0] = n
   if not t.hasKey(i1): symexTarget("missing")
 
+# A tuple key: system's tuple `==` compares the fields with their own `==`,
+# G's here.
+proc tuPutTwice(n: int) =
+  var t = initTable[(G, int), int]()
+  t[(g1, 0)] = 1
+  t[(g1, 0)] = n
+  if t.len == 2: symexTarget("two")
+
+# An OrderedTable and a CountTable reach the key's `==` the same way.
+proc ordPutTwice(n: int) =
+  var t = initOrderedTable[G, int]()
+  t[g1] = 1
+  t[g1] = n
+  if t.len == 2: symexTarget("two")
+
+proc cntInc(n: int) =
+  var t = initCountTable[G]()
+  t.inc(g1)
+  t.inc(g1)
+  if t.len == 2: symexTarget("two")
+
+proc inTwice(n: int) =
+  var t = initTable[G, int]()
+  t[g1] = n
+  if g1 notin t: symexTarget("missing")
+
+# A Table parameter only read by `len` and iterated: no routine comparing
+# keys is called in the routine.
+proc paramLen(t: Table[H, int]) =
+  if t.len == 2: symexTarget("two")
+
+proc paramIter(t: Table[H, int]) =
+  var c = 0
+  for k, v in t: inc c
+  if c == 2: symexTarget("two")
+
 template probe(nm: string; body: untyped) =
   try:
     echo "PROBE ", nm, " ", body
@@ -110,21 +146,35 @@ suite "tsymex_0016_prc05n_usereq":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 815
 
-  test "probe":
-    probe("nePutTwice two", pinFind(nePutTwice, tLabel("two")).status)
-    probe("nePutTwice one", pinFind(nePutTwice, tLabel("one")).status)
-    probe("neHas missing", pinFind(neHas, tLabel("missing")).status)
-    probe("neHas found", pinFind(neHas, tLabel("found")).status)
-    probe("neDel kept", pinFind(neDel, tLabel("kept")).status)
-    probe("neDel gone", pinFind(neDel, tLabel("gone")).status)
-    probe("neIter twice", pinFind(neIter, tLabel("twice")).status)
-    probe("neIter once", pinFind(neIter, tLabel("once")).status)
-    probe("neGet lost", pinFind(neGet, tLabel("lost")).status)
-    probe("aePut one", pinFind(aePut, tLabel("one")).status)
-    probe("aePut two", pinFind(aePut, tLabel("two")).status)
-    probe("aeHas phantom", pinFind(aeHas, tLabel("phantom")).status)
-    probe("aeGet overwritten", pinFind(aeGet, tLabel("overwritten")).status)
-    probe("aeDel gone", pinFind(aeDel, tLabel("gone")).status)
-    probe("coPut two", pinFind(coPut, tLabel("two")).status)
-    probe("coPut one", pinFind(coPut, tLabel("one")).status)
-    probe("coHas missing", pinFind(coHas, tLabel("missing")).status)
+  test "== never holds: duplicates, misses":
+    pinDecline(nePutTwice, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(nePutTwice, declKey, feUnsupportedOp, tLabel("one"))
+    pinDecline(neHas, declKey, feUnsupportedOp, tLabel("missing"))
+    pinDecline(neHas, declKey, feUnsupportedOp, tLabel("found"))
+    pinDecline(neDel, declKey, feUnsupportedOp, tLabel("kept"))
+    pinDecline(neDel, declKey, feUnsupportedOp, tLabel("gone"))
+    pinDecline(neIter, declKey, feUnsupportedOp, tLabel("twice"))
+    pinDecline(neIter, declKey, feUnsupportedOp, tLabel("once"))
+    pinDecline(neGet, declKey, feUnsupportedOp, tLabel("lost"))
+    pinDecline(inTwice, declKey, feUnsupportedOp, tLabel("missing"))
+
+  test "== always holds under one hash: keys merge":
+    pinDecline(aePut, declKey, feUnsupportedOp, tLabel("one"))
+    pinDecline(aePut, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(aeHas, declKey, feUnsupportedOp, tLabel("phantom"))
+    pinDecline(aeGet, declKey, feUnsupportedOp, tLabel("overwritten"))
+    pinDecline(aeDel, declKey, feUnsupportedOp, tLabel("gone"))
+
+  test "an equivalence the hash does not respect":
+    pinDecline(coPut, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(coPut, declKey, feUnsupportedOp, tLabel("one"))
+    pinDecline(coHas, declKey, feUnsupportedOp, tLabel("missing"))
+
+  test "a tuple key, an OrderedTable, a CountTable":
+    pinDecline(tuPutTwice, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(ordPutTwice, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(cntInc, declKey, feUnsupportedOp, tLabel("two"))
+
+  test "probe: a Table parameter":
+    probe("paramLen two", pinFind(paramLen, tLabel("two")).status)
+    probe("paramIter two", pinFind(paramIter, tLabel("two")).status)

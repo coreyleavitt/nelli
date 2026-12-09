@@ -23524,6 +23524,20 @@ proc floatNaNArm(n: NimNode; recv: IRExpr; walked: seq[IRStmt];
   mkBlock(@[mkLet(fixed, tBool(), mkHofCall("lenFixed", recv, nil, et)),
             mkIf(@[mkBranch(mkVar(fixed), mkBlock(walked))], mkBlock(@[decl]))])
 
+proc tabKeyEqDecline(n: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-05n step 4e. A call of a Table routine whose instance
+  ## compares keys with a `==` the program declares (`tabKeyEqForeign`):
+  ## declined by name, and the path halts. The walk's Table holds keys by
+  ## value, which Nim's lookup is only under the library's `==`.
+  if n.kind notin CallNodes or n.len == 0 or not tabKeyEqForeign(n[0]):
+    return nil
+  ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(n, "RFC-0016 PRC-05n: `" & n[0].strVal & "` compares the " &
+            "Table's keys with a `==` the program declares for the key " &
+            "type; the walk holds a Table's keys by value, which is Nim's " &
+            "lookup only under the library's `==` (feUnsupportedOp)"),
+    "a Table key type with its own `==` (feUnsupportedOp)", halt = true)
+
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
   # RFC-0016 HRV-21c: a `symexFind` inside the routine being searched. The
   # nested search is not modelled: the path ends at it, declined by name,
@@ -23536,6 +23550,13 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       "a search nested in the searched routine (feUnsupportedOp)",
       halt = true)
     return mkIntLit(0)
+  # RFC-0016 PRC-05n step 4e: a Table routine comparing keys with the
+  # program's own `==`.
+  block:
+    let d = tabKeyEqDecline(n, ctx)
+    if d != nil:
+      preamble.add d
+      return (if n.typeKind == ntyBool: mkBoolLit(false) else: mkIntLit(0))
   # RFC-0016 HRV-07i (9): a module-level seq of routines outside the model
   # (`procSeqGlobalRefusal`) is declined by one name where it is read (an
   # `if` condition; a simple statement naming it declines in `parseStmt`).
@@ -39964,6 +39985,12 @@ proc procSeqGlobalStmtKind(n: NimNode): bool =
   else: return false  # k2: fail-closed: false: a compound statement's own expressions reach parseExpr's check, its nested statements this one
 
 proc parseStmt*(n: NimNode, ctx: ParseCtx): IRStmt =
+  # RFC-0016 PRC-05n step 4e: a Table routine comparing keys with the
+  # program's own `==` (`discard t.pop(k, v)` too).
+  block:
+    let d = tabKeyEqDecline(
+      (if n.kind == nnkDiscardStmt and n.len == 1: n[0] else: n), ctx)
+    if d != nil: return d
   # RFC-0016 HRV-07i (9): one decline for a simple statement naming a
   # module-level seq of routines outside the model.
   if procSeqGlobalStmtKind(n):

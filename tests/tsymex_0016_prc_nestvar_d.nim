@@ -22,6 +22,10 @@
 ## free parameter and a zeroed local and kept by an in-arm field write, and an
 ## out-of-arm READ is the image's bytes. No discriminator write is involved;
 ## the axis write, the heap cell and the out-of-arm write are the remainder.
+## PRC-53f: a `{.packed.}` object's layout is derived too (every member at
+## alignment 1), set against the compiled object; on cpp a read through a
+## member that is not live (the nested part's own, or its parent's) is
+## `ubInactiveVariantField`.
 import std/[unittest, macros, strutils, options]
 import nelli
 import nelli/symex
@@ -82,6 +86,27 @@ type
         of jb: q: float32
       of jb: y: int16
     of kb: z: int64
+  PkW {.packed.} = object      ## PRC-53f: `Wd` packed, every member at 1
+    case k: K
+    of ka:
+      case j: J
+      of ja: x: int
+      of jb: y: int
+    of kb:
+      z: uint8
+      w: int64
+  PkT {.packed.} = object      ## PRC-53f: two top parts and a nested one, packed
+    pre: int16
+    case k: K
+    of ka:
+      a: int8
+      case j: J
+      of ja: x: int32
+      of jb: y: int16
+    of kb: z: int64
+    case m: J
+    of ja: p: int8
+    of jb: q: int64
   Two = object                 ## a part in each branch of the outer one
     case k: K
     of ka:
@@ -151,7 +176,7 @@ macro mlDeclined(T: typedesc): untyped =
 macro mlRejectsOthers(T: typedesc): untyped =
   let ty = classifyType(innerTypeSym(T)).ty
   newLit(multiVariantLayout(ty, cpuAmd64, enLittle, 64).ok and
-         not multiVariantLayout(ty, cpuAmd64, enLittle, 64, "packed").ok and
+         not multiVariantLayout(ty, cpuAmd64, enLittle, 64, "union").ok and
          not multiVariantLayout(ty, cpuAmd64, enBig, 64).ok and
          not multiVariantLayout(ty, cpuI386, enLittle, 32).ok)
 
@@ -302,6 +327,16 @@ proc wShNot(a: int) =
     v.k = j2
     v.j = ja
   if v.x == 3 and a != 3: symexTarget("hit")
+template ubOnly(fn: untyped) =
+  ## cpp (PRC-53f): a read through a member that is not live (the nested
+  ## part's own, or its parent's) is decided undefined, nothing declined
+  let r = symexFind(fn, tLabel("hit"))
+  checkpoint astToStr(fn) & ": " & $r.status & " " & show(r.errors)
+  check r.status != sxSat
+  check not (r.status == sxUnsat and r.trusted)
+  check not r.errors.named(feUncheckedDiscBytes)
+  check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+
 suite "PRC-NESTVAR-d: the layout of a nested case object":
   test "every field's offset and the size, set against the compiled object":
     var a = Wd(k: ka, j: ja, x: 1)
@@ -339,6 +374,16 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
     let ph = mlPins(Nu, h)
     checkpoint "Nu walker " & ph[0] & " native " & ph[1]
     check ph[0] == ph[1]
+  test "a packed object: every member at alignment 1 (PRC-53f)":
+    var a = PkW(k: ka, j: ja, x: 1)
+    let pa = mlPins(PkW, a)
+    checkpoint "PkW walker " & pa[0] & " native " & pa[1]
+    check pa[0] == pa[1]
+    check pa[0] == "size=10;k@0;z@1;w@2;j@1;x@2;y@2"
+    var b = PkT(pre: 1, k: ka, a: 2, j: ja, x: 3, m: ja, p: 4)
+    let pb = mlPins(PkT, b)
+    checkpoint "PkT walker " & pb[0] & " native " & pb[1]
+    check pb[0] == pb[1]
 
   test "a shape whose fields are not scalars is not derived":
     check mlDeclined(Nf).len > 0
@@ -412,11 +457,21 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
 
   test "a discriminator write moves the bytes: the new arm's fields are the image's":
     when defined(cpp):
-      pinDecline(wJ, objCell, feUncheckedDiscBytes)
-      pinDecline(wKbW, objCell, feUncheckedDiscBytes)
-      # (`wKbZ` is sat on cpp too: the fresh `z` can be 1, as `pMoveZ` in `_c`)
-      check pinFind(wKbZ, tLabel("hit")).status == sxSat
-      pinDecline(wBack, objCell, feUncheckedDiscBytes)
+      # PRC-53f: the member last written goes with each axis, the nested
+      # one's too; a read through another is undefined
+      ubOnly(wJ)
+      ubOnly(wKbW)
+      ubOnly(wKbZ)
+      # the parent's member never moved: the nested part reads its value
+      check pinFind(wBack, tLabel("hit")).status == sxSat
+      # natively unsat; under `--fieldChecks:off` the read keeps an undefined
+      # side the model does not refute (no wrong verdict: untrusted, named)
+      for (n, r) in [("wBackNot", symexFind(wBackNot, tLabel("hit"))),
+                     ("wBackJ", symexFind(wBackJ, tLabel("hit")))]:
+        checkpoint n & ": " & $r.status & " " & show(r.errors)
+        check r.status == sxUnsat or
+              (r.status == sxUnknown and not r.trusted and
+               r.errors.named(ubInactiveVariantField))
     else:
       check pinFind(wJ, tLabel("hit")).status == sxSat
       check pinFind(wJNot, tLabel("hit")).status == sxUnsat
@@ -430,7 +485,7 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
 
   test "a move to the branch that holds the nested part reads it from the bytes":
     when defined(cpp):
-      pinDecline(wFromKb, objCell, feUncheckedDiscBytes)
+      ubOnly(wFromKb)   # PRC-53f: the parent's member is `kb`'s
     else:
       check pinFind(wFromKb, tLabel("hit")).status == sxSat
       check pinFind(wFromKbNot, tLabel("hit")).status == sxUnsat
@@ -441,7 +496,7 @@ suite "PRC-NESTVAR-d: the layout of a nested case object":
 
   test "two tags sharing the nested part, a move between them":
     when defined(cpp):
-      pinDecline(wSh, objCell, feUncheckedDiscBytes)
+      ubOnly(wSh)   # PRC-53f: the nested member is still `jb`'s
     else:
       check pinFind(wSh, tLabel("hit")).status == sxSat
       check pinFind(wShNot, tLabel("hit")).status == sxUnsat

@@ -33064,18 +33064,12 @@ proc typePragmaHit(ty: NimNode; seen: var seq[string]; depth = 0):
       # one (no padding), the `uncheckedAssign` overlay reads whole fields,
       # and every other layout read takes the compiler's own offsets
       # (`cFieldOffsets`), so the object model's value verdicts are native's.
-      # A plain packed object, or one with a second `case` part, stays the
-      # K3c row's decline.
-      var onlyPacked = d.len > 2 and d[2].kind == nnkObjectTy and
+      # PRC-53f: also a plain packed object (every layout read is the
+      # compiler's `cFieldOffsets` and `getSize`; `viewLeaves`) and one of
+      # several or nested `case` parts (`multiVariantLayout` derives the
+      # packed one). A packed `ref object` stays the K3c row's decline.
+      let onlyPacked = d.len > 2 and d[2].kind == nnkObjectTy and
                        d[0][1].len == 1 and pragmaName(d[0][1][0]) == "packed"
-      if onlyPacked:
-        var cases = 0
-        proc countCases(n: NimNode) =
-          if n.kind == nnkRecCase: inc cases
-          if n.kind in {nnkRecList, nnkRecCase, nnkOfBranch, nnkElse}:
-            for c in n: countCases(c)
-        if d[2].len > 2: countCases(d[2][2])
-        onlyPacked = cases == 1
       for p in d[0][1]:
         let pn = pragmaName(p)
         if onlyPacked and pn == "packed": continue

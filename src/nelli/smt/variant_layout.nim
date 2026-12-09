@@ -244,18 +244,20 @@ type
       ## an axis nested under it)
 
 func layoutAxis(ty: IRType; ax, base: int; record: bool;
-                res: var MultiLayout; why: var string): tuple[size, align: int] =
+                res: var MultiLayout; why: var string;
+                packed: bool): tuple[size, align: int] =
   ## The union of axis `ax` placed at absolute byte `base`: its size (rounded
   ## to its alignment) and alignment; with `record`, also its places into
   ## `res`. A routine of its own with no closure, as `place` (VM-evaluable).
-  ## `size` is -1, with `why`, for a shape not derived.
+  ## `size` is -1, with `why`, for a shape not derived. `packed`: every
+  ## member at alignment 1 (`{.packed.}`, PRC-53f).
   var uAlign, uSize = 1
   for arm in ty.mvAxes[ax].arms:
     var at = 0
     var al = 1
     var ps: seq[Place]
     for j, n in arm.fieldNames:
-      if not place(false, at, al, n, arm.fieldTypes[j], ps, base):
+      if not place(packed, at, al, n, arm.fieldTypes[j], ps, base):
         why = "field `" & n & "` of a type whose size is not derived"
         return (-1, 1)
     var nested = -1
@@ -274,16 +276,17 @@ func layoutAxis(ty: IRType; ax, base: int; record: bool;
         why = "a nested discriminator whose size is not derived"
         return (-1, 1)
       var dps: seq[Place]
-      if not place(false, at, al, ty.mvAxes[nested].discName,
+      if not place(packed, at, al, ty.mvAxes[nested].discName,
                    ty.mvAxes[nested].discTy, dps, base):
         why = "a nested discriminator whose size is not derived"
         return (-1, 1)
       if record: res.discs[nested] = dps[0]
-      let (nsz, nal) = layoutAxis(ty, nested, 0, false, res, why)
+      let (nsz, nal) = layoutAxis(ty, nested, 0, false, res, why, packed)
       if nsz < 0: return (-1, 1)
       at = alignUp(at, nal)
       if record:
-        let (rsz, _) = layoutAxis(ty, nested, base + at, true, res, why)
+        let (rsz, _) = layoutAxis(ty, nested, base + at, true, res, why,
+                                  packed)
         if rsz < 0: return (-1, 1)
       at += nsz
       al = max(al, nal)
@@ -305,7 +308,12 @@ func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
   if cpu notin {cpuAmd64, cpuArm64} or ptrBits != 64:
     return no("a target whose C layout is not derived (only 64-bit amd64 " &
               "and arm64)")
-  if layoutPragma.len > 0:
+  # RFC-0016 PRC-53f. `{.packed.}` is `#pragma pack(push, 1)` around the
+  # whole struct, as `variantLayout`'s: every member, of each anonymous union
+  # and of each arm struct, nested or not, at alignment 1 (pinned natively,
+  # `tests/tsymex_0016_prc_nestvar_d.nim`). Any other pragma declines.
+  let packed = layoutPragma == "packed"
+  if layoutPragma.len > 0 and not packed:
     return no("a `{." & layoutPragma & ".}` object whose C layout is not " &
               "derived")
   var tops: seq[int]
@@ -318,7 +326,7 @@ func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
   var off = 0
   var align = 1
   for i, n in ty.mvPlainFieldNames:
-    if not place(false, off, align, n, ty.mvPlainFieldTypes[i], res.plain, 0):
+    if not place(packed, off, align, n, ty.mvPlainFieldTypes[i], res.plain, 0):
       return no("plain field `" & n & "` of a type whose size is not derived")
   # RFC-0016 PRC-53c. Each top-level `case` part is its own member run: its
   # discriminator, then its union, at the next multiple of the union's
@@ -330,16 +338,17 @@ func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
   for ti, top in tops:
     let (dsz, _) = scalar(ty.mvAxes[top].discTy)
     if dsz == 0: return no("a discriminator whose size is not derived")
-    off = alignUp(off, dsz)
+    let dal = if packed: 1 else: dsz
+    off = alignUp(off, dal)
     res.discs[top] = Place(name: ty.mvAxes[top].discName, off: off, size: dsz,
                            kind: scalar(ty.mvAxes[top].discTy).kind,
                            ty: ty.mvAxes[top].discTy)
     off += dsz
-    align = max(align, dsz)
-    let (usz, ual) = layoutAxis(ty, top, 0, false, res, why)
+    align = max(align, dal)
+    let (usz, ual) = layoutAxis(ty, top, 0, false, res, why, packed)
     if usz < 0: return no(why)
     let uoff = alignUp(off, ual)
-    let (rsz, _) = layoutAxis(ty, top, uoff, true, res, why)
+    let (rsz, _) = layoutAxis(ty, top, uoff, true, res, why, packed)
     if rsz < 0: return no(why)
     if ti == 0: res.unionOff = uoff
     off = uoff + usz
@@ -350,7 +359,8 @@ func multiVariantLayout*(ty: IRType; cpu: Cpu; endian: Endian;
 
 func multiVariantLayout*(ty: IRType): MultiLayout =
   ## The layout for the target this build compiles for, under the pragma the
-  ## type carries (`IRType.mvLayoutPragma`: any non-empty one declines).
+  ## type carries (`IRType.mvLayoutPragma`: `packed` is derived, any other
+  ## non-empty one declines).
   multiVariantLayout(ty, buildSemantics.cpu, buildSemantics.endian,
                      buildSemantics.ptrBits,
                      (if ty != nil and ty.kind == itMultiVariant:

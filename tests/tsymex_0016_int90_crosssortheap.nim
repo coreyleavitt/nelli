@@ -217,6 +217,12 @@ proc packedLow(p: ptr Packed; q: ptr int64) =
      p.a == 1 and p.b == 2 and (q[] and 0xFF_FFFF_FFFF'i64) != 0x2_01:
     symexTarget("hit")
 
+proc packedLowSat(p: ptr Packed; q: ptr int64) =
+  # PRC-53f: `b` is bytes 1..4 (natural: 4..7)
+  if p != nil and q != nil and cast[pointer](p) == cast[pointer](q) and
+     p.a == 1 and p.b == 2 and (q[] and 0xFF_FFFF_FFFF'i64) == 0x2_01:
+    symexTarget("hit")
+
 # ---- a wider view than its owner -------------------------------------------------
 
 proc wideTail(a: ptr int32; b: ptr int64) =
@@ -405,9 +411,14 @@ suite "INT-90: two sorts' heaps at one address":
     checkpoint show(m.errors)
     check m.status == sxUnsat or not m.trusted
 
-  test "a {.packed.} object declines at the pragma axis":
-    pinDecline(packedLow, cellKey(axPragma, "type/packed"), feUnsupportedOp,
-               needle = "pragma:type/packed")
+  test "a {.packed.} object is its packed layout (PRC-53f)":
+    let r = pinFind(packedLow, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxUnsat
+    let s = pinFind(packedLowSat, tLabel("hit"))
+    checkpoint show(s.errors)
+    check s.status == sxSat
+    check s.trusted
 
   test "a wider view than its owner: the tail is the view's":
     template trustedSat(f: untyped) =

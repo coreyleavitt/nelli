@@ -179,6 +179,13 @@ suite "tsymex_0016_prc05n_eqgaps":
     pinDecline(hsParam, declKey, feUnsupportedOp, tLabel("two"))
 
   test "a borrowed == is the base's":
+    block:
+      let r = symexFind(bPut, tLabel("one"))
+      for e in r.errors: echo "DIAG bPut ", e.kind, " ", e.msg
+      let q = symexFind(bParam, tLabel("two"))
+      for e in q.errors: echo "DIAG bParam ", e.kind, " ", e.msg
+      let g = symexFind(bgPut, tLabel("two"))
+      for e in g.errors: echo "DIAG bgPut ", e.kind, " ", e.msg
     check pinFind(bPut, tLabel("one")).status == sxSat
     check pinFind(bPut, tLabel("two")).status == sxSat
     check pinFind(bParam, tLabel("two")).status == sxSat

@@ -1010,7 +1010,9 @@ proc sCallWithOffsets(): IRStmt =
   mkCall("sentinelCallee", "sentinelRet", @[mkIntLit(1), mkVar("arg2")],
          tInt(64, true), retIntOffsetPositions = @[0, 2],
          viewAliases = @[(viewArg: 1, tabArg: 0, keyName: "sentKey",
-                         tabField: "sentField", viewName: "sentView")])
+                         tabField: "sentField", viewName: "sentView",
+                         byAddr: true, goneName: "sentGone",
+                         lenName: "sentLen")])
 proc sOpaqueCall(): IRStmt =
   var scan: OpaqueScan   # ADM-IR: the proofs ride the round trip
   scan.noteUndefined(admitDefined(aoAdd, ocSignedWide, dsArith), dpUnchecked)

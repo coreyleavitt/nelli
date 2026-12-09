@@ -1151,6 +1151,11 @@ type
         ## RFC-0016 PRC-05m. The question is instead whether `trCur` was
         ## rehashed since `trBase` (`mkTabMovedSince`): its slot count changed
         ## where both are known; where not, a key added or one removed.
+      trHeld*: bool
+        ## RFC-0016 PRC-05n. The question is instead whether the slot a view
+        ## into `trCur` holds (fixed since `trBase`) still holds an entry
+        ## after a removal (`mkTabSlotHeld`): `del`'s backshift
+        ## (`delImplIdx`) may move another entry into it. A free choice.
     of iekSeqAdd, iekSetIncl, iekSetExcl, iekTableDel:
       mutRecv*: IRExpr
       mutArg*:  IRExpr
@@ -1589,6 +1594,12 @@ type
     ## the field's name, an index step `[` and the IR name of a `let`
     ## holding the index, and `?` a step the walk cannot follow.
 
+  ViewTraceIR* = tuple[alias: int; ivName: string; strs: seq[string];
+                       keyBool: bool;
+                       states: seq[tuple[iter: int; present: seq[int64];
+                                         holds: bool; held: int64;
+                                         reset: bool]]]
+    ## RFC-0016 PRC-05n step 4d (`IRStmt.cViewTraces`).
   IRStmt* = ref object
     case kind*: IRStmtKind
     of isBlock:
@@ -1815,7 +1826,7 @@ type
                          ## on (whatever its own actual is). Empty when the
                          ## call has no `var` actual.
       cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
-                                byAddr: bool]]
+                                byAddr: bool; goneName, lenName: string]]
                          ## RFC-0005 S8bx (item 3). In the body of a `for`
                          ## over a Table's `mpairs` / `mvalues`, a call that
                          ## receives both the loop variable (`viewArg`, a
@@ -1838,6 +1849,22 @@ type
                          ## (`ccgIntroducedPtr`: over three words, not
                          ## `{.bycopy.}`), so it is the slot's location as a
                          ## `var` view is; false for every other entry.
+                         ## RFC-0016 PRC-05n: `goneName` and `lenName`, the
+                         ## caller's names for the `mpairs` loop's state:
+                         ## whether the view is on a slot its key has left,
+                         ## and the Table's entry count when the loop began
+                         ## (a one-entry Table's emptied slot is its key's
+                         ## home). "" for a seq view.
+      cViewTraces*: seq[ViewTraceIR]
+                         ## RFC-0016 PRC-05n step 4d. For a `cViewAliases`
+                         ## entry (`alias`, its index) of an `mpairs` loop
+                         ## whose layout is simulated at parse time
+                         ## (`tableWalkSim`, exact): the view's slot at each
+                         ## point (`tabslots.viewTrace`), selected in the
+                         ## callee by the iteration (`ivName`) and the keys
+                         ## present. Plain values (the call is re-emitted as
+                         ## literals); a key is an integer, a string key's
+                         ## id into `strs`, or a bool (`keyBool`).
     of isIndex:
       ixRetName*: string
       ixArr*:     IRExpr
@@ -3388,6 +3415,12 @@ proc mkTabMovedSince*(cur, base: IRExpr): IRExpr =
   ## was the value `base` (`trMoved`): Nim's `enlarge` moved its entries and
   ## freed the store a slot view points into.
   IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base, trMoved: true)
+proc mkTabSlotHeld*(cur, base: IRExpr): IRExpr =
+  ## RFC-0016 PRC-05n. Whether the slot a view into the table `cur` holds
+  ## (fixed when it was `base`) still holds an entry after a removal
+  ## (`trHeld`): Nim's `del` empties the slot, then its backshift
+  ## (`delImplIdx`) may move any present entry into it.
+  IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base, trHeld: true)
 proc mkSetIncl*(recv, elem: IRExpr): IRExpr =
   IRExpr(kind: iekSetIncl, mutRecv: recv, mutArg: elem)
 proc mkSetExcl*(recv, elem: IRExpr): IRExpr =
@@ -5163,19 +5196,27 @@ proc mkReturn*(): IRStmt =
 proc mkReturnVal*(e: IRExpr): IRStmt =
   IRStmt(kind: isReturn, retExpr: e)
 
+func viewTrackedName*(goneName: string): string =
+  ## RFC-0016 PRC-05n step 4d. The `mpairs` loop's flag, beside its gone
+  ## state `goneName`: a callee given the view by a `var` formal tracked its
+  ## slot, and handed the state back (`viewStateBack`).
+  goneName & "#trk"
+
 proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             retIntOffsetPositions: seq[int] = @[],
             guardRoots: seq[string] = @[];
             varLocs: seq[VarLoc] = @[];
             varPtrSafe: seq[int] = @[];
             viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
-                                   byAddr: bool]] =
-              @[]): IRStmt =
+                                   byAddr: bool; goneName, lenName: string]] =
+              @[];
+            viewTraces: seq[ViewTraceIR] = @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,
          retIntOffsetPositions: retIntOffsetPositions,
          cGuardRoots: guardRoots, cVarLocs: varLocs,
-         cVarPtrSafe: varPtrSafe, cViewAliases: viewAliases)
+         cVarPtrSafe: varPtrSafe, cViewAliases: viewAliases,
+         cViewTraces: viewTraces)
 
 proc mkOpaqueCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
                    scan: OpaqueScan,
@@ -6019,7 +6060,8 @@ proc render*(e: IRExpr): string =
                    render(e.tabVal)
   of iekTableDel:  render(e.mutRecv) & ".del(" & render(e.mutArg) & ")"
   of iekTabRemovedSince:
-    (if e.trMoved: "movedSince(" else: "removedSince(") & render(e.trCur) &
+    (if e.trHeld: "slotHeld(" elif e.trMoved: "movedSince("
+     else: "removedSince(") & render(e.trCur) &
       ", " & render(e.trBase) & ")"
   of iekSetIncl:   render(e.mutRecv) & ".incl(" & render(e.mutArg) & ")"
   of iekSetExcl:   render(e.mutRecv) & ".excl(" & render(e.mutArg) & ")"

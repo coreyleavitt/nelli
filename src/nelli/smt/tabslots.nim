@@ -60,6 +60,9 @@ type
   SimStmtKind* = enum
     sskPut,                ## `t[key] = ...`
     sskDel,                ## `t.del(key)`
+    sskClear,              ## `t.clear()` (RFC-0016 PRC-05n step 4c)
+    sskCall,               ## a call's changes (`simCall`, RFC-0016 PRC-05n
+                           ## step 4d): one statement of its caller
     sskIf                  ## `if c1: ... elif c2: ... else: ...`
 
   SimArm* = object
@@ -67,10 +70,21 @@ type
     body*: seq[SimStmt]
 
   SimStmt* = ref object
+    at*: int               ## RFC-0016 PRC-05n step 4g: on a loop body's
+                           ## top-level statement, its index in the body's
+                           ## `stmtListItems` (the numbering the parsed body's
+                           ## position marks share, `simPosMark`); 0 below
     case kind*: SimStmtKind
     of sskPut, sskDel:
       onLoopKey*: bool     ## the key is the loop's key, else `key`
       key*: int64
+      hc*: int64           ## `key`'s hash code; 0: `genHash(key)` (an
+                           ## integer key). RFC-0016 PRC-05n: a string key
+                           ## is an id with its `genHashStr`.
+    of sskClear:
+      discard
+    of sskCall:
+      inner*: seq[SimStmt]
     of sskIf:
       arms*: seq[SimArm]
 
@@ -84,9 +98,160 @@ type
     visits*: seq[int64]
     fin*: WalkEnd
 
+  ViewState* = object
+    ## RFC-0016 PRC-05n. What the slot an `mpairs` view is on holds at one
+    ## point of an iteration: the table's keys there, and the slot's entry.
+    iter*: int             ## the iteration (0-based)
+    present*: seq[int64]   ## the keys present, ascending
+    holds*: bool           ## the slot holds an entry
+    held*: int64           ## its key, when it does
+    reset*: bool           ## RFC-0016 PRC-05n step 4d: the slot was empty
+                           ## when the loop body's statement making this
+                           ## point began, and a change since reset it
+                           ## (`clearImpl`; `delImplIdx` emptying it after a
+                           ## key filled it): a value written through the
+                           ## view on the dead slot is gone
+    resetCall*: bool       ## the same from the start of the statement of
+                           ## the routine the body calls (`sskCall`)
+    at*: int               ## RFC-0016 PRC-05n step 4g: the loop body's
+                           ## top-level statement this point is under
+                           ## (`SimStmt.at`); -1 at the yield
+
 func genHash*(key: int64): int64 =
   ## `genHash(key)` for an integer key (`hash[T: Ordinal]`).
   result = int64(hashWangYi1(cast[uint64](key)))
+  if result == 0: result = 314159265
+
+# RFC-0016 PRC-05n. `hash(x: string)` on Nim 2.2.10 (`pure/hashes.nim`,
+# `hashFarm` without `-d:nimStringHash2`): FarmHash's `Fingerprint64`, ported
+# line for line over the string's bytes (little-endian loads, as `load8e`),
+# so the parser computes it at macro time. Validated against the native
+# `hash` in `tsymex_0016_prc05n_farmhash`.
+const
+  fk0 = 0xc3a5c85c97cb3127'u64
+  fk1 = 0xb492b66fbe98f273'u64
+  fk2 = 0x9ae16a3b2f90404f'u64
+
+func fLoad4(s: string; o = 0): uint64 =
+  uint64(ord(s[o + 3])) shl 24 or uint64(ord(s[o + 2])) shl 16 or
+  uint64(ord(s[o + 1])) shl 8 or uint64(ord(s[o]))
+
+func fLoad8(s: string; o = 0): uint64 =
+  fLoad4(s, o + 4) shl 32 or fLoad4(s, o)
+
+func fShiftMix(v: uint64): uint64 = v xor (v shr 47)
+
+func fRotR(v: uint64; bits: int): uint64 = (v shr bits) or (v shl (64 - bits))
+
+func fLen16(u, v, mul: uint64): uint64 =
+  var a = (u xor v) * mul
+  a = a xor (a shr 47)
+  var b = (v xor a) * mul
+  b = b xor (b shr 47)
+  b * mul
+
+func fLen0to16(s: string): uint64 =
+  let n = uint64(s.len)
+  if s.len >= 8:
+    let mul = fk2 + 2 * n
+    let a = fLoad8(s) + fk2
+    let b = fLoad8(s, s.len - 8)
+    let c = fRotR(b, 37) * mul + a
+    let d = (fRotR(a, 25) + b) * mul
+    fLen16(c, d, mul)
+  elif s.len >= 4:
+    let mul = fk2 + 2 * n
+    let a = fLoad4(s)
+    fLen16(n + (a shl 3), fLoad4(s, s.len - 4), mul)
+  elif s.len > 0:
+    let a = uint64(ord(s[0]))
+    let b = uint64(ord(s[s.len shr 1]))
+    let c = uint64(ord(s[s.len - 1]))
+    let y = (a + (b shl 8)) and 0xFFFF_FFFF'u64     # uint32 in `len0_16`
+    let z = (n + (c shl 2))
+    fShiftMix(y * fk2 xor z * fk0) * fk2
+  else: fk2
+
+func fLen17to32(s: string): uint64 =
+  let mul = fk2 + 2 * uint64(s.len)
+  let a = fLoad8(s) * fk1
+  let b = fLoad8(s, 8)
+  let c = fLoad8(s, s.len - 8) * mul
+  let d = fLoad8(s, s.len - 16) * fk2
+  fLen16(fRotR(a + b, 43) + fRotR(c, 30) + d, a + fRotR(b + fk2, 18) + c, mul)
+
+func fLen33to64(s: string): uint64 =
+  let mul = fk2 + 2 * uint64(s.len)
+  let a = fLoad8(s) * fk2
+  let b = fLoad8(s, 8)
+  let c = fLoad8(s, s.len - 8) * mul
+  let d = fLoad8(s, s.len - 16) * fk2
+  let y = fRotR(a + b, 43) + fRotR(c, 30) + d
+  let z = fLen16(y, a + fRotR(b + fk2, 18) + c, mul)
+  let e = fLoad8(s, 16) * mul
+  let f = fLoad8(s, 24)
+  let g = (y + fLoad8(s, s.len - 32)) * mul
+  let h = (z + fLoad8(s, s.len - 24)) * mul
+  fLen16(fRotR(e + f, 43) + fRotR(g, 30) + h, e + fRotR(f + a, 18) + g, mul)
+
+func fWeak32(s: string; o: int; a0, b0: uint64): (uint64, uint64) =
+  let w = fLoad8(s, o)
+  let x = fLoad8(s, o + 8)
+  let y = fLoad8(s, o + 16)
+  let z = fLoad8(s, o + 24)
+  var a = a0 + w
+  var b = fRotR(b0 + a + z, 21)
+  let c = a
+  a += x
+  a += y
+  b += fRotR(a, 44)
+  (a + z, b + c)
+
+func farmHash*(s: string): uint64 =
+  ## `hashFarm(toOpenArrayByte(s, 0, s.high))`.
+  if s.len <= 16: return fLen0to16(s)
+  if s.len <= 32: return fLen17to32(s)
+  if s.len <= 64: return fLen33to64(s)
+  const seed = 81'u64
+  var
+    o = 0
+    x = seed
+    y = seed * fk1 + 113
+    z = fShiftMix(y * fk2 + 113) * fk2
+    v, w: (uint64, uint64)
+  x = x * fk2 + fLoad8(s)
+  let eos = ((s.len - 1) div 64) * 64
+  let last64 = eos + ((s.len - 1) and 63) - 63
+  while true:
+    x = fRotR(x + y + v[0] + fLoad8(s, o + 8), 37) * fk1
+    y = fRotR(y + v[1] + fLoad8(s, o + 48), 42) * fk1
+    x = x xor w[1]
+    y += v[0] + fLoad8(s, o + 40)
+    z = fRotR(z + w[0], 33) * fk1
+    v = fWeak32(s, o, v[1] * fk1, x + w[0])
+    w = fWeak32(s, o + 32, z + w[1], y + fLoad8(s, o + 16))
+    swap z, x
+    inc o, 64
+    if o == eos: break
+  let mul = fk1 + ((z and 0xff) shl 1)
+  o = last64
+  w[0] += (uint64(s.len) - 1) and 63
+  v[0] += w[0]
+  w[0] += v[0]
+  x = fRotR(x + y + v[0] + fLoad8(s, o + 8), 37) * mul
+  y = fRotR(y + v[1] + fLoad8(s, o + 48), 42) * mul
+  x = x xor w[1] * 9
+  y += v[0] * 9 + fLoad8(s, o + 40)
+  z = fRotR(z + w[0], 33) * mul
+  v = fWeak32(s, o, v[1] * mul, x + w[0])
+  w = fWeak32(s, o + 32, z + w[1], y + fLoad8(s, o + 16))
+  swap z, x
+  fLen16(fLen16(v[0], w[0], mul) + fShiftMix(y) * fk0 + z,
+         fLen16(v[1], w[1], mul) + x, mul)
+
+func genHashStr*(key: string): int64 =
+  ## `genHash(key)` for a string key (`hash(x: string)`).
+  result = cast[int64](farmHash(key))
   if result == 0: result = 314159265
 
 func initSlotTable*(ordered: bool; slots: int): SlotTable =
@@ -147,10 +312,14 @@ func relay(t: var SlotTable; slots: int; dropKey: int64; drop: bool) =
       continue
     t.rawInsert(old[h].key, old[h].hc, t.probeEmpty(old[h].hc))
 
-func put*(t: var SlotTable; key: int64) =
-  ## `t[key] = v` (`putImpl`): a held key keeps its slot.
+func hcOf(key, hc: int64): int64 =
+  if hc != 0: hc else: genHash(key)
+
+func put*(t: var SlotTable; key: int64; hc0 = 0'i64) =
+  ## `t[key] = v` (`putImpl`): a held key keeps its slot. `hc0`: the key's
+  ## hash code, 0 for `genHash(key)`.
   if t.data.len == 0: t.data = newSeq[SlotCell](tabDefaultSlots)
-  let hc = genHash(key)
+  let hc = hcOf(key, hc0)
   var index = t.rawGet(key, hc)
   if index >= 0: return
   if t.mustRehash:
@@ -159,13 +328,13 @@ func put*(t: var SlotTable; key: int64) =
   t.rawInsert(key, hc, -1 - index)
   inc t.counter
 
-func del*(t: var SlotTable; key: int64) =
+func del*(t: var SlotTable; key: int64; hc0 = 0'i64) =
   ## `t.del(key)`.
   if t.ordered:
     if t.counter == 0: return
     t.relay(t.data.len, key, true)
     return
-  var i = t.rawGet(key, genHash(key))
+  var i = t.rawGet(key, hcOf(key, hc0))
   if i < 0: return
   let msk = t.data.len - 1
   dec t.counter
@@ -179,6 +348,19 @@ func del*(t: var SlotTable; key: int64) =
       if not ((i >= r and r > j) or (r > j and j > i) or (j > i and i >= r)):
         break
     t.data[j] = t.data[i]
+
+func clear*(t: var SlotTable) =
+  ## `t.clear()` (`clearImpl`): every cell emptied, the slot count kept. An
+  ## OrderedTable's `first` / `last` reset; its cells keep `next`, which
+  ## `clearImpl` does not touch (a walk past it follows the old links).
+  for c in t.data.mitems:
+    c.filled = false
+    c.key = 0
+    c.hc = 0
+  t.counter = 0
+  if t.ordered:
+    t.first = -1
+    t.last = -1
 
 func cmpHolds(c: SimCmp; x, lit: int64; litLeft: bool): bool =
   let (a, b) = if litLeft: (lit, x) else: (x, lit)
@@ -195,16 +377,95 @@ func holds*(c: SimCond; t: SlotTable; loopKey: int64): bool =
   of sckOr: c.a.holds(t, loopKey) or c.b.holds(t, loopKey)
   of sckNot: not c.x.holds(t, loopKey)
 
-func run*(t: var SlotTable; body: seq[SimStmt]; loopKey: int64) =
+func run*(t: var SlotTable; body: seq[SimStmt]; loopKey: int64;
+          loopHc = 0'i64) =
   ## The body's table changes for one loop key, in order.
   for s in body:
     case s.kind
-    of sskPut: t.put(if s.onLoopKey: loopKey else: s.key)
-    of sskDel: t.del(if s.onLoopKey: loopKey else: s.key)
+    of sskPut:
+      if s.onLoopKey: t.put(loopKey, loopHc) else: t.put(s.key, s.hc)
+    of sskDel:
+      if s.onLoopKey: t.del(loopKey, loopHc) else: t.del(s.key, s.hc)
+    of sskClear:
+      t.clear()
+    of sskCall:
+      t.run(s.inner, loopKey, loopHc)
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
-          t.run(arm.body, loopKey)
+          t.run(arm.body, loopKey, loopHc)
+          break
+
+func viewState(t: SlotTable; iter, slot: int): ViewState =
+  ## RFC-0016 PRC-05n. The table's keys and the slot `slot`'s entry now.
+  result.iter = iter
+  for c in t.data:
+    if c.filled: result.present.add c.key
+  for i in 1 ..< result.present.len:       # insertion sort: VM-safe, small
+    var j = i
+    while j > 0 and result.present[j - 1] > result.present[j]:
+      swap result.present[j - 1], result.present[j]
+      dec j
+  if slot < t.data.len and t.data[slot].filled:
+    result.holds = true
+    result.held = t.data[slot].key
+
+type TraceAcc = object
+  ## RFC-0016 PRC-05n step 4d. At the loop body's statement (0) and the
+  ## called routine's (1) now being run: whether the view's slot was empty
+  ## when it began, and whether a change since reset the slot.
+  empty0, empty1, rs0, rs1: bool
+
+func slotFilled(t: SlotTable; slot: int): bool =
+  slot < t.data.len and t.data[slot].filled
+
+func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
+              iter, slot: int; states: var seq[ViewState];
+              resized: var bool; depth: int; acc: var TraceAcc;
+              at = -1) =
+  ## RFC-0016 PRC-05n. `run`, recording the view's slot after each change.
+  ## Step 4d: and whether the slot was reset (`ViewState.reset`), at the
+  ## loop body's statement (`depth` 0) and at a called routine's (1); the
+  ## changes of a call (`sskCall`) are one statement of its caller.
+  ## Step 4g: each point under the body's top-level statement `at` (-1: the
+  ## top level itself, each statement's own `SimStmt.at`).
+  for s in body:
+    let a = if at < 0: s.at else: at
+    case s.kind
+    of sskPut, sskDel, sskClear:
+      let was = t.slotFilled(slot)
+      if depth == 0:
+        acc.empty0 = not was
+        acc.rs0 = false
+      if depth <= 1:
+        acc.empty1 = not was
+        acc.rs1 = false
+      let slots = t.data.len
+      t.run(@[s], loopKey, loopHc)
+      if t.data.len != slots: resized = true
+      if s.kind == sskClear or was and not t.slotFilled(slot):
+        acc.rs0 = true
+        acc.rs1 = true
+      var st = t.viewState(iter, slot)
+      st.reset = acc.empty0 and acc.rs0
+      st.resetCall = acc.empty1 and acc.rs1
+      st.at = a
+      states.add st
+    of sskCall:
+      let e = not t.slotFilled(slot)
+      if depth == 0:
+        acc.empty0 = e
+        acc.rs0 = false
+      elif depth == 1:
+        acc.empty1 = e
+        acc.rs1 = false
+      t.runTrace(s.inner, loopKey, loopHc, iter, slot, states, resized,
+                 depth + 1, acc, a)
+    of sskIf:
+      for arm in s.arms:
+        if arm.cond == nil or arm.cond.holds(t, loopKey):
+          t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized,
+                     depth, acc, a)
           break
 
 func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
@@ -243,5 +504,111 @@ func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
           return SlotWalk(visits: result.visits, fin: weBounded)
         let k = t.data[h].key
         result.visits.add k
-        t.run(body, k)
+        t.run(body, k, t.data[h].hc)
   result.fin = weEnds
+
+func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
+                stmts = 0):
+    tuple[walk: SlotWalk, states, byPos: seq[ViewState]; clean: seq[bool];
+          exact, exactAll: bool] =
+  ## RFC-0016 PRC-05n. A plain Table's `walk` under an `mpairs` view: at the
+  ## yield and after each change of each iteration, what the slot the view
+  ## is on holds (`delImplIdx`'s backshift may move another entry into it or
+  ## leave it empty). `exact` when no change resized the table (the view
+  ## would be on the freed store) and, within an iteration, the keys present
+  ## decide the slot: two points with the same keys and different entries
+  ## there are told apart by nothing a read of the table sees.
+  ## RFC-0016 PRC-05n step 4d: `clearImpl` resets every slot, the view's
+  ## dead one included, and a `del` the slots it empties: a state says
+  ## whether its statement reset the slot (`reset`, `resetCall`), and two
+  ## empty states with the same keys and a different answer are not told
+  ## apart either.
+  ## RFC-0016 PRC-05n step 4g: `byPos`, for each iteration and each of the
+  ## body's `stmts` top-level statements, the points a reload under that
+  ## statement can be at: the statement's own (`ViewState.at`), and the one
+  ## it began at (the last before it, the yield's at the first, carried with
+  ## its `at` and no reset: the statement has reset nothing yet). `exact`
+  ## compares the points of one statement only, as the loop's reload after a
+  ## statement selects among them; `exactAll` compares every two points of
+  ## an iteration (a reader that does not know the statement: a callee given
+  ## the view).
+  ## RFC-0016 PRC-05n step 4h: two positions per statement `k`, `2k` while it
+  ## runs and `2k + 1` after it (the parsed body's marks before and after
+  ## `items[k]`). `byPos` at `2k`: the point it began at and each of its own
+  ## (a reload inside the statement may follow any of its changes); at
+  ## `2k + 1`: the last point at or before it alone, the statement's last
+  ## own point, else the one it began at (no reset: it reset nothing).
+  ## `clean[p]`: no two points at position `p` of one iteration conflict and
+  ## the trace is exact otherwise (no resize, every point at a statement), so
+  ## a reload at `p` alone is exact; `exact`: every position clean.
+  result.exact = not t.ordered
+  if t.ordered:
+    result.walk = t.walk(body, maxVisits)
+    return
+  var resized = false
+  let hi = t.data.high
+  for h in 0 .. hi:
+    if h >= t.data.len:
+      result.walk.fin = weOutOfRange
+      result.exact = false
+      result.exactAll = false
+      return
+    if t.data[h].filled:
+      if result.walk.visits.len >= maxVisits:
+        result.walk.fin = weBounded
+        result.exact = false
+        result.exactAll = false
+        return
+      let k = t.data[h].key
+      let it = result.walk.visits.len
+      result.walk.visits.add k
+      result.states.add t.viewState(it, h)
+      result.states[^1].at = -1
+      var acc: TraceAcc
+      t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized, 0,
+                 acc)
+  result.walk.fin = weEnds
+  if resized: result.exact = false
+  result.exactAll = result.exact
+  func apart(a, b: ViewState): bool =
+    a.iter == b.iter and a.present == b.present and
+      (a.holds != b.holds or a.holds and a.held != b.held or
+       not a.holds and (a.reset != b.reset or a.resetCall != b.resetCall))
+  for i in 0 ..< result.states.len:
+    for j in i + 1 ..< result.states.len:
+      if apart(result.states[i], result.states[j]):
+        result.exactAll = false
+  result.clean = newSeq[bool](2 * stmts)
+  for p in 0 ..< result.clean.len: result.clean[p] = result.exact
+  var i = 0
+  while i < result.states.len:
+    var j = i + 1      # the iteration's points: `i ..< j`, the yield first
+    while j < result.states.len and result.states[j].at >= 0: inc j
+    var last = result.states[i]
+    var q = i + 1
+    for k in 0 ..< stmts:
+      var began = last
+      began.at = 2 * k
+      began.reset = false
+      began.resetCall = false
+      let first = result.byPos.len
+      result.byPos.add began
+      var after = began
+      while q < j and result.states[q].at == k:
+        last = result.states[q]
+        last.at = 2 * k
+        result.byPos.add last
+        after = last
+        inc q
+      for x in first ..< result.byPos.len:
+        for y in x + 1 ..< result.byPos.len:
+          if apart(result.byPos[x], result.byPos[y]):
+            result.clean[2 * k] = false
+      after.at = 2 * k + 1
+      result.byPos.add after
+    if q < j:          # a point past the statements: unread
+      for p in 0 ..< result.clean.len: result.clean[p] = false
+    i = j
+  for c in result.clean:
+    if not c: result.exact = false
+  if stmts == 0: result.exact = result.exactAll

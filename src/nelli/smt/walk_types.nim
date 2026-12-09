@@ -864,6 +864,15 @@ type
                                       ## cell (`capCellName`), kept equal to the
                                       ## local statement by statement
                                       ## (`syncCapCells`).
+    viewTraces*: seq[tuple[local: string; iv: SymVal;
+                           states: seq[tuple[iter: int; present: seq[SymVal];
+                                             holds: bool; held: SymVal;
+                                             reset: bool]]]]
+                                      ## RFC-0016 PRC-05n step 4d: the
+                                      ## calling loop's simulated trace for
+                                      ## a view `local` (`cViewTraces`),
+                                      ## the iteration `iv` it is read at,
+                                      ## keys as values (`syncAddrCells`).
     addrCells*: seq[AddrCellEntry]
                                       ## RFC-0005 S8ax: the variables of this
                                       ## frame whose address was taken

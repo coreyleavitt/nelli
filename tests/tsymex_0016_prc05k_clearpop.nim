@@ -276,8 +276,12 @@ suite "PRC-05k: clear and pop":
     check pinFind(popView, tLabel("hit")).status == sxRaised
     check pinFind(popViewZ, tLabel("hit")).status == sxSat
     check pinFind(popViewEnd, tRaisedExn("AssertionDefect")).status == sxRaised
-  test "a live view over two entries: still declined by name":
-    pinDecline(clearViewTwo, declKey, feUnsupportedOp,
-               needle = "removed from the Table")
-    pinDecline(popViewTwo, declKey, feUnsupportedOp,
-               needle = "removed from the Table")
+  test "a live view over two entries (PRC-05n, walker 815)":
+    # `clear` leaves no slot filled: the view reads zero, exact. After `pop`
+    # the slot holds any present entry or none (replay-gated): Nim lays "b"
+    # (slot 22) before "a" (slot 35), so the view is on "b", untouched, and
+    # reads 2; the length check then raises at the end of the iteration on
+    # every layout, which the walk finds and the replay confirms.
+    check parseInt(symexWalkerVersion) >= 757
+    check pinFind(clearViewTwo, tLabel("hit")).status == sxSat
+    check pinFind(popViewTwo, tLabel("hit")).status == sxRaised

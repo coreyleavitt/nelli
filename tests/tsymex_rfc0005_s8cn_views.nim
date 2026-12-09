@@ -487,7 +487,7 @@ when s8cnViewsPart == 2:
       check symexFind(sRemCalleeSym, tLabel("rj_absent_dead")).status == sxUnsat
       check symexFind(sRemCalleeSym, tLabel("rj_own_dead")).status == sxUnsat
 
-    test "another key after it: the slot depends on the hash, so it declines":
+    test "another key after it: the slot depends on the hash, either reading hits":
       var zero, one = false
       for c in 'a' .. 'z':
         for d in 'a' .. 'z':
@@ -508,7 +508,16 @@ when s8cnViewsPart == 2:
         check r.status == sxSat
         for x in xs:
           check "rb_hash" in hits(sRemAdd({"a": x}.toTable))
-      declined(sRemAddCallee, "rb2_hash", "removed")
+      # Moved at walker 825 (RFC-0016 INT-100): the callee's removal fork
+      # takes the same free choice, replayed under `feTableIterOrder`, and
+      # its queries no longer go `unknown` on dead arms' key terms, so the
+      # walk reaches it; `delAdd` returns 0 or 1 on every one-entry input.
+      block:
+        let r = pinFind(sRemAddCallee, tLabel("rb2_hash"))
+        checkpoint "rb2_hash " & $r.status & "\n" & show(r.errors)
+        check r.status == sxSat
+        for x in xs:
+          check "rb2_hash" in hits(sRemAddCallee({"a": x}.toTable))
     test "two entries: `del`'s backshift depends on the hashes, either reading hits":
       # Moved at walker 757 (RFC-0016 PRC-05n), as `rb_hash`: the slot holds
       # the backshifted entry or nothing, a free choice replayed under

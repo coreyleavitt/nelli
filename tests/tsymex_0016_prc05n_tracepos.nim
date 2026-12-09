@@ -21,7 +21,7 @@
 ## at slot 7; the walk yields 5 first. `del(5)` backshifts 7 into slot 6
 ## (the view's); `t[5] = 3` then lands at slot 7. Every definite verdict is
 ## `pinFind`ed against the compiled run.
-import std/[unittest, strutils, tables]
+import std/[unittest, strutils, tables, sequtils]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
@@ -109,16 +109,23 @@ suite "tsymex_0016_prc05n_tracepos":
     check pinFind(holdSwap4, tLabel("seven"), pinSettingsConst).status == sxUnsat
 
   test "two keys out and back in one statement":
-    check pinFind(holdSwapIf, tLabel("five"), pinSettingsConst).status == sxSat
     # The reload after the arm's last change reads the point after the `if`
     # alone (step 4h); those after `del(5)`, `t[5] = 3` and `del(7)` run
     # while the statement does, where the yield point and the one after
     # `t[5] = 3` share the keys {5, 7} and differ in the slot, but nothing
-    # reads them before the next reload: no choice (step 4i).
-    check pinFind(holdSwapIf, tLabel("seven"), pinSettingsConst).status == sxUnsat
+    # reads them before the next reload: no choice (step 4i), so no
+    # replay-gated free choice on any path.
+    let five = pinFind(holdSwapIf, tLabel("five"), pinSettingsConst)
+    check five.status == sxSat
+    check five.errors.allIt(it.kind != feTableIterOrder)
+    let seven = pinFind(holdSwapIf, tLabel("seven"), pinSettingsConst)
+    check seven.status == sxUnsat
+    check seven.errors.allIt(it.kind != feTableIterOrder)
 
   test "a read between two reloads keeps the earlier one":
     # The reload after `t[5] = 3` is read: a free, replay-gated choice. The
     # witness holding 7 replays; one holding 5 does not.
-    check pinFind(holdSwapIfRead, tLabel("mid"), pinSettingsConst).status == sxSat
+    let mid = pinFind(holdSwapIfRead, tLabel("mid"), pinSettingsConst)
+    check mid.status == sxSat
+    check mid.errors.anyIt(it.kind == feTableIterOrder)
     pinDecline(holdSwapIfRead, declKey, feTableIterOrder, tLabel("midfive"))

@@ -33392,13 +33392,16 @@ var simPosMark {.compileTime.}: tuple[body: NimNode; name: string;
   ## expanded section, an address alias's rest), so the marks are not the
   ## simulation's and the loop does not read them.
 
-var simGuardMark {.compileTime.}: tuple[ifs: seq[NimNode]; name: string]
+var simGuardMark {.compileTime.}: tuple[ifs: seq[NimNode]; name: string;
+                                       hit: seq[bool]]
   ## RFC-0016 PRC-05n-b. An `mpairs` loop whose simulated trace splits at
   ## `if`s it does not decide (`TabSim.guards`): while its body is parsed,
   ## each such `if` (found by line info and shape) records the outcome it
   ## takes in the int variable `name`, `name * pathRadix + (arm + 1)` at the
   ## start of each arm and of the fall-through, the path code its reloads
-  ## select the trace by (`ViewState.code`).
+  ## select the trace by (`ViewState.code`). `hit`: each was found; one
+  ## that was not records no digit, so the codes are not the trace's and the
+  ## loop's reloads take the free choice.
 
 proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
                     posName = ""): IRStmt =
@@ -35998,8 +36001,12 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                  else: ""
   let outerGuard = simGuardMark
   simGuardMark = (ifs: (if pathName.len > 0: sim.guards else: @[]),
-                  name: pathName)
+                  name: pathName,
+                  hit: newSeq[bool](if pathName.len > 0: sim.guards.len
+                                    else: 0))
   var body = parseLoopBody(n[^1], ctx).body   # a `continue` leaves the body
+  var guardsHit = true
+  for h in simGuardMark.hit: guardsHit = guardsHit and h
   simGuardMark = outerGuard
   # A body that is one statement (not a list) is its statement 0.
   let posOk = posName.len > 0 and not simPosMark.broken and
@@ -36244,7 +36251,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       # and is exact when they are (`clean`); one at no known position (a
       # handler's or a `finally`'s entry) selects by the mark at run time
       # and is exact when every position is.
-      let simExactHere = sim.ok and
+      let simExactHere = sim.ok and guardsHit and
         (if not posOk: sim.exactAll
          elif site >= 0: site < sim.clean.len and sim.clean[site]
          else: sim.exact)
@@ -36433,7 +36440,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # positions, no pointer to the view, a view the iteration's end kills
     # (`mpairs`), no OrderedTable freed flag and a modelled default.
     var phs: seq[tuple[ph, s: IRStmt; site: int]]
-    let deadOk = posOk and slotModel and sim.ok and not viewAddr and
+    let deadOk = posOk and slotModel and sim.ok and guardsHit and
+                 not viewAddr and
                  not lentView and freedName.len == 0 and
                  zeroValueForType(valTy) != nil
     proc overwrites(s: IRStmt; site: int): bool =
@@ -38230,9 +38238,10 @@ proc parseStmtInner(n: NimNode,
     # at records the outcome taken (`simGuardMark`).
     var pathName = ""
     if simGuardMark.name.len > 0 and n.kind == nnkIfStmt:
-      for g in simGuardMark.ifs:
+      for i, g in simGuardMark.ifs:
         if g.lineInfo == n.lineInfo and g == n:
           pathName = simGuardMark.name
+          simGuardMark.hit[i] = true
           break
     proc taken(i: int; body: IRStmt): IRStmt =
       if pathName.len == 0: return body

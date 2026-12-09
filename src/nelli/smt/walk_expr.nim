@@ -3799,6 +3799,19 @@ proc bindViewTrace(w: var WalkCtx; stmt: IRStmt; callerEnv: Env; aIx: int;
     w.frame.viewTraces.add (local: loc, iv: callerEnv[t.ivName],
                             states: states)
 
+type FormalPass = enum
+  ## RFC-0016 PRC-05l-b. How a call passes a by-value formal, as the parse
+  ## recorded it (`IRStmt.cFormalPass`).
+  fpUnknown  ## not recorded: a view handed to it declines
+  fpCopy     ## copied at the call
+  fpAddress  ## the actual's location
+
+func formalPassOf(stmt: IRStmt; arg: int): FormalPass =
+  ## RFC-0016 PRC-05l-b. How `stmt` passes its by-value formal `arg`.
+  for f in stmt.cFormalPass:
+    if f.arg == arg: return (if f.byAddr: fpAddress else: fpCopy)
+  fpUnknown
+
 proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
                      calleePath: Path; w: var WalkCtx): string =
   ## RFC-0005 S8bx (item 3). Record the call's `cViewAliases` in the callee's
@@ -3917,9 +3930,11 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
             path = @[]
       if vi >= 0 and ti >= 0 and vi < sig.params.len and ti < sig.params.len:
         let gk = viewGonePrefix & a.local
+        # RFC-0016 PRC-05l-b: a by-value formal Nim passes by address is
+        # the same slot again (`cFormalPass`).
         pairs.add (viewArg: vi, tabArg: ti,
                    key: slotKeyOf(callerEnv, a.local, a.ixs[0]), path: path,
-                   byAddr: false,
+                   byAddr: formalPassOf(stmt, vi) == fpAddress,
                    gone: (if callerEnv.hasKey(gk): some(callerEnv[gk])
                           else: none(SymVal)), alias: -1)
   for a in pairs:
@@ -3930,6 +3945,9 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     # the only side that moves.
     if not vf.isVar and not a.byAddr:
       if vf.ty.kind in {itInt, itBool, itFloat32, itFloat64}: continue
+      # RFC-0016 PRC-05l-b: a formal Nim copies at the call is that copy,
+      # taken from the view's value there; nothing relates it to the Table.
+      if formalPassOf(stmt, a.viewArg) == fpCopy: continue
       return "the view by value (not modelled for a " & $vf.ty.kind & ")"
     var held = @[vf.name, sig.params[a.tabArg].name]
     var heldShape = wsUnlisted

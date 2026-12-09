@@ -5441,6 +5441,8 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
     var lost: seq[string]   ## RFC-0005 S8bs
     var freed: seq[string]   ## RFC-0005 S8bu
     var viewWhy = ""         ## RFC-0005 S8bx
+    var moved: seq[tuple[name: string; cond: Z3Bool]]   ## RFC-0016 PRC-05m
+    var movedWrite: seq[string]                          ## RFC-0016 PRC-05m
     ## RFC-0005 S8cn: a `slot` entry whose key may have left, for the fork below.
     var removal: seq[tuple[local: string; ty: IRType; tab, snap: SymVal;
                            key: Z3AnyAst; rm: Z3Bool; gone: bool]]
@@ -5674,24 +5676,29 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
           let tCh = snapO.isSome and not sameSymVal(tabV, snapO.get)
           if not vCh and not tCh: continue
           if q == nil: q = forkPath(p, p.pc, p.env)
-          let grownName = viewGrownPrefix & c.local
-          if tCh:
-            let g = tabV.tabSize > snapO.get.tabSize
-            env2[grownName] = SymVal(kind: svBool,
-              bo: if env2.hasKey(grownName): env2[grownName].bo or g else: g)
-          if vCh and env2.hasKey(grownName):
-            # The edge where a key was added declines; the walk goes on where
-            # none was.
-            let g = env2[grownName].bo
-            if not loopArmInfeasible(ctx, q, g, w.settings):
-              let dq = forkPath(q, q.pc & @[g], env2)
-              taintInPlace(dq, w.degrade(feUnsupportedOp,
-                "the `mpairs` view of a Table a callee holds was written after " &
-                     "a key was added: Nim may have rehashed the Table, by a " &
-                     "capacity not modelled (RFC-0005 S8cn; feUnsupportedOp)"))
-              result.add drainPendingLowerEffects(dq)
-              q = forkPath(q, q.pc & @[not g], q.env)
-            env2.del(grownName)
+          # RFC-0016 PRC-05m: a key added that rehashed the Table moved its
+          # entries and freed the store the view points into. Where both
+          # slot counts are known the rehash is their change; where not,
+          # any key added may have rehashed (and a call that added a key
+          # and removed one, the count unchanged, too). The path splits
+          # after the statement (`moved`): where it moved, the formal is
+          # marked (`viewMovedPrefix`) and a later read or write of it
+          # declines; where not, the slot is where it was.
+          let movedName = viewMovedPrefix & c.local
+          if vCh and env2.hasKey(movedName):
+            if displayName(c.local) notin movedWrite:
+              movedWrite.add displayName(c.local)
+            continue
+          if tCh and not env2.hasKey(movedName):
+            let snapTab = snapO.get
+            let mv =
+              if tabCapacityKnown(tabV) and tabCapacityKnown(snapTab):
+                simplify(tabV.tabCap != snapTab.tabCap)
+              else:
+                let g = tabV.tabSize > snapTab.tabSize
+                if src.isCall: g or rm else: g
+            if guardLiteral(mv) != glFalse:
+              moved.add (name: movedName, cond: mv)
           # RFC-0005 S8cn: the statement's last effect orders the two: `v =
           # f(t)` the view's write, `t[k] = f(v)` the table's store (a call's
           # argument is evaluated first). Two calls in one expression are not
@@ -5788,11 +5795,37 @@ proc syncAddrCells(src: CellProducer; outs: seq[Path]; depth: int;
         elif displayName(c.local) notin lost: lost.add displayName(c.local)
     let dropped = dropSnapshots(env2, addrSnapPrefix, depth)
     if q == nil and not dropped and clash.len == 0 and lost.len == 0 and
-       freed.len == 0 and viewWhy.len == 0 and removal.len == 0:
+       freed.len == 0 and viewWhy.len == 0 and removal.len == 0 and
+       moved.len == 0 and movedWrite.len == 0:
       result.add p
       continue
     if q == nil: q = forkPath(p, p.pc, env2)
     else: q.env = env2
+    if movedWrite.len > 0:
+      taintInPlace(q, w.degrade(feUnsupportedOp,
+        "the slot view(s) " & movedWrite.join(", ") & " of a Table a callee " &
+             "holds were written after a key was added that may have " &
+             "rehashed the Table: Nim's `enlarge` moved the entries and freed " &
+             "the store the view points into, so the write is to freed " &
+             "memory (undefined); RFC-0016 PRC-05m (feUnsupportedOp)"))
+    if moved.len > 0:
+      # RFC-0016 PRC-05m: the path where a rehash moved a held slot carries
+      # the mark and goes on (a view never touched again is harmless); the
+      # rest keeps the slot.
+      var any = mkBool(ctx, false)
+      for m in moved: any = any or m.cond
+      # Two views moved in one statement mark both (conservative).
+      # A tail walk (`wmFollowConcrete`) takes it only where the winner's
+      # pins (a Table parameter's slot count among them) allow it.
+      if not loopArmInfeasible(ctx, q, any, w.settings) and
+         not (w.mode == wmFollowConcrete and
+              concretelyInfeasible(ctx, w.concreteEq, q.pc & @[any],
+                                   w.settings)):
+        var menv = q.env
+        for m in moved:
+          menv[m.name] = SymVal(kind: svBool, bo: mkBool(ctx, true))
+        result.add drainPendingLowerEffects(forkPath(q, q.pc & @[any], menv))
+        q = forkPath(q, q.pc & @[not any], q.env)
     if viewWhy.len > 0:
       taintInPlace(q, w.degrade(feUnsupportedOp,
         "an `mpairs` view and its Table passed to one call: " & viewWhy &

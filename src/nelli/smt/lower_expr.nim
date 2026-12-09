@@ -2191,6 +2191,22 @@ proc guardLiteral*(cond: Z3Bool): GuardLiteral =
   of Z3_L_FALSE: glFalse
   else: glOpen
 
+proc slotsNeededTerm(n: Z3Int): Z3Int =
+  ## RFC-0016 PRC-05m. `tables.slotsNeeded(n)`, `nextPowerOfTwo(n div 2 + n +
+  ## 4)` (`hashcommon.nim`, 2.2.10), for `0 <= n <= maxModelledInitialSize`
+  ## (`parseInitContainer` forks every other size away): the least power of
+  ## two at or above the want, an `ite` over the powers, which a concrete
+  ## `n` simplifies to a numeral.
+  let want = n div 2 + n + mkInt(4)
+  var p = 1'i64
+  while p < tableSlotsFor(maxModelledInitialSize): p = p shl 1
+  result = mkInt(int(p))
+  var q = p shr 1
+  while q >= 4:
+    result = ite(want <= mkInt(int(q)), mkInt(int(q)), result)
+    q = q shr 1
+  result = simplify(result)
+
 proc tagTableCapacity(sv: SymVal; slots: int64): SymVal =
   ## RFC-0016 W-19h. The empty table `sv` of `slots` slots (`zvCap`): its
   ## presence array under a store of `false`, which changes no key's
@@ -2222,7 +2238,20 @@ proc tagTableCapacity(sv: SymVal; slots: int64): SymVal =
   result.tabPresentRaw = tagged
   if result.tabOrdKnown: result.tabOrdFor = tagged
 
+proc presenceWalk(cur, base: Z3AnyAst; added: bool): Z3Bool
+
 proc presenceRemoved*(cur, base: Z3AnyAst): Z3Bool =
+  presenceWalk(cur, base, added = false)
+
+proc presenceAdded*(cur, base: Z3AnyAst): Z3Bool =
+  ## RFC-0016 PRC-05m. Whether a key absent at `base` was put in on the way to
+  ## the presence array `cur` (and kept or taken out again): a store of
+  ## `true` adds a key only if the array under it lacks it. `true` when `cur`
+  ## is reached otherwise (a fresh array: `clear`, a callee's havoc), as for
+  ## `presenceRemoved`; literally `false` on a chain of `false` stores.
+  presenceWalk(cur, base, added = true)
+
+proc presenceWalk(cur, base: Z3AnyAst; added: bool): Z3Bool =
   ## RFC-0005 S8bx (item 4). Whether a key present at `base` was taken out on
   ## the way to the presence array `cur`, through `ite` merges. RFC-0005 S8cn:
   ## as a term: a store of `false` removes a key only if the array under it
@@ -2257,7 +2286,13 @@ proc presenceRemoved*(cur, base: Z3AnyAst): Z3Bool =
       let below = Z3_get_app_arg(ctx.raw, app, 0)
       let lit = guardLiteral(wrap[Z3Bool](ctx, Z3_get_app_arg(ctx.raw, app, 2)))
       let under = go(below)
-      if lit == glTrue: result = under
+      if lit == glTrue:
+        if added:
+          let fresh = not wrap[Z3Bool](ctx, checkedSelect(ctx, below,
+            Z3_get_app_arg(ctx.raw, app, 1)))
+          result = if guardLiteral(under) == glFalse: fresh else: under or fresh
+        else: result = under
+      elif lit == glFalse and added: result = under
       elif lit == glFalse:
         let held = wrap[Z3Bool](ctx, checkedSelect(ctx, below,
           Z3_get_app_arg(ctx.raw, app, 1)))
@@ -5682,6 +5717,14 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
           "variable '" & displayName(e.vname) & "' is read, and a store the " &
           "walk does not see may reach it: " & hidden &
           " (feGlobalRouteUnproved)")
+    if not e.vCopy and env.hasKey(viewMovedPrefix & e.vname):
+      # RFC-0016 PRC-05m: the formal views a slot a rehash moved and freed.
+      queueDegrade(feUnsupportedOp,
+        "`" & displayName(e.vname) & "` is read after a key was added to " &
+        "the Table it views a slot of, and the add may have rehashed the " &
+        "Table: Nim's `enlarge` moved the entries and freed the store the " &
+        "view points into, so the read is of freed memory (undefined); " &
+        "RFC-0016 PRC-05m (feUnsupportedOp)")
     if pendingEnvWriteIx(e.vname) >= 0:
       # RFC-0005 S8as: a closure call earlier in this same expression wrote
       # the name. Nim reads the variable after every call of the
@@ -6430,6 +6473,16 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
         ordered.tabOrdNext = ite(recv.tabOrdNext < mkInt(0), recv.tabOrdNext,
                                  ordered.tabOrdNext)
       ordered.tabOrdFor = newPresent
+    if tabCapacityKnown(recv):
+      # RFC-0016 PRC-05m. Nim's `putImpl`: a present key is overwritten in
+      # place; a new one sizes a storage-less table to 64
+      # (`checkIfInitialized`), else doubles it where `mustRehash` holds at
+      # the count before the insert.
+      let d = recv.tabCap
+      let c = recv.tabSize
+      let rehash = d < c + c div 2 or d - c < mkInt(4)
+      ordered = ordered.withTabCap(simplify(ite(wasPresent, d,
+        ite(d == mkInt(0), mkInt(64), ite(rehash, d * 2, d)))))
     ordered
   of iekTableDel:
     let recv = lower(env, e.mutRecv)
@@ -6475,6 +6528,9 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       ordered.tabOrdNext = recv.tabOrdNext
       ordered.tabOrdGated = recv.tabOrdGated   ## RFC-0016 HRV-85d
       ordered.tabOrdFor = newPresent
+    if tabCapacityKnown(recv):
+      # RFC-0016 PRC-05m: `del` never shrinks the store.
+      ordered = ordered.withTabCap(recv.tabCap)
     ordered
   of iekSetIncl:
     let recv = lower(env, e.mutRecv)
@@ -6735,6 +6791,16 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     let base = lower(env, e.trBase)
     if cur.kind != svTable or base.kind != svTable:
       SymVal(kind: svBool, bo: mkBool(true))
+    elif e.trMoved:
+      # RFC-0016 PRC-05m: a rehash is a change of the slot count where both
+      # are known (`tabCapacityKnown`; the count never shrinks: `del`, `pop`
+      # and `clear` keep the store). Where either is not, any key added since
+      # may have rehashed (`presenceAdded`), kept or taken out again.
+      if tabCapacityKnown(cur) and tabCapacityKnown(base):
+        SymVal(kind: svBool, bo: simplify(cur.tabCap != base.tabCap))
+      else:
+        SymVal(kind: svBool, bo: presenceAdded(cur.tabPresentRaw,
+                                               base.tabPresentRaw))
     else:
       SymVal(kind: svBool, bo: presenceRemoved(cur.tabPresentRaw,
                                                base.tabPresentRaw))
@@ -7254,7 +7320,21 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # has no zero value here: allocate it as `allocateSym` does, whose
     # classified in-band decline taints the path.
     if defaultZeroTotal(e.zvTy):
-      tagTableCapacity(defaultZero(e.zvTy, "__zeroValue"), e.zvCap)
+      let z = tagTableCapacity(defaultZero(e.zvTy, "__zeroValue"), e.zvCap)
+      # RFC-0016 PRC-05m: the slot count, where it is known: the default
+      # (0: `initTable()`, a storage-less table, 64 at its first insert), a
+      # literal size's `slotsNeeded`, or a computed size's (`zvCapVar`).
+      if z.kind != svTable: z
+      elif e.zvCap >= 0:
+        z.withTabCap(mkInt(int(if e.zvCap == 0: 64'i64 else: e.zvCap)))
+      elif e.zvCapVar.len > 0 and env.hasKey(e.zvCapVar) and
+           env[e.zvCapVar].kind in {svInt, svBV8, svBV16, svBV32, svBV64}:
+        z.withTabCap(slotsNeededTerm(toZ3Int(env[e.zvCapVar])))
+      elif e.zvCapVar.len > 0 and env.hasKey(e.zvCapVar) and
+           tabCapacityKnown(env[e.zvCapVar]):
+        # `clear`: Nim's `clearImpl` empties the slots and keeps the store.
+        z.withTabCap(env[e.zvCapVar].tabCap)
+      else: z
     else:
       var scratch: seq[Z3Bool]
       let sv = allocateSym(e.zvTy, freshDegradeName("__zeroValueUnmodelled"),

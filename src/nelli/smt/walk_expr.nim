@@ -3167,6 +3167,9 @@ proc joinSV*(sel: Z3Bool, t, e: SymVal): Option[SymVal] =
       joined.tabOrdNext = t.tabOrdNext
       joined.tabOrdGated = t.tabOrdGated or e.tabOrdGated   ## RFC-0016 HRV-85d
       joined.tabOrdFor = present
+    # RFC-0016 PRC-05m: the slot count, known on both sides, is the `ite`.
+    if tabCapacityKnown(t) and tabCapacityKnown(e):
+      joined = joined.withTabCap(ite(sel, t.tabCap, e.tabCap))
     some(joined)
   of svSet:
     # RFC-0005 S8ac. A set IS its membership array and its counter.
@@ -3615,10 +3618,6 @@ proc recvValue*(p: Path; name: string; w: var WalkCtx): (SymVal, Path) =
   lowerAsReceiver = true
   lowerInExpr(p, recv, w)
 
-const viewGrownPrefix* = "__viewGrown#"
-  ## RFC-0005 S8cn. On a callee's path, the condition that a key was added to
-  ## the Table of a `slot` entry: a write to the view past it may be lost to a
-  ## rehash, by a capacity that is not modelled.
 const viewGonePrefix* = "__viewGone#"
   ## RFC-0005 S8cn. Set on a callee's path where the key of a `slot` entry was
   ## removed and the slot is empty (`syncAddrCells`).
@@ -3749,7 +3748,8 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   ## through either into the other; a key added in the callee declines there.
   ## A call in that callee passing the Table on carries the pair into its own
   ## callee; one reaching it by another route declines.
-  var pairs: seq[tuple[viewArg, tabArg: int; key: SymVal; path: seq[string]]]
+  var pairs: seq[tuple[viewArg, tabArg: int; key: SymVal; path: seq[string];
+                       byAddr: bool]]
   var ptrPairs: seq[tuple[local: string; tabArg: int; key: SymVal;
                           path: seq[string]]]
   for a in stmt.cViewAliases:
@@ -3768,7 +3768,8 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
     pairs.add (viewArg: a.viewArg, tabArg: a.tabArg,
                key: callerEnv[a.keyName],
                path: (if a.tabField.len > 0: a.tabField.split('.')
-                      else: newSeq[string]()))
+                      else: newSeq[string]()),
+               byAddr: a.byAddr)
   if w.frameStack.len > 0:
     for a in w.frameStack[^1].addrCells:
       if a.slot.len == 0: continue
@@ -3813,10 +3814,15 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
       if vi >= 0 and ti >= 0 and vi < sig.params.len and ti < sig.params.len:
         if callerEnv.hasKey(viewGonePrefix & a.local):
           return "on a slot its key has left"
-        pairs.add (viewArg: vi, tabArg: ti, key: a.ixs[0], path: path)
+        pairs.add (viewArg: vi, tabArg: ti, key: a.ixs[0], path: path,
+                   byAddr: false)
   for a in pairs:
     let vf = sig.params[a.viewArg]
-    if not vf.isVar:
+    # RFC-0016 PRC-05l: a by-value formal Nim passes by address (`byAddr`,
+    # decided at the call from its type) is the slot's location as a `var`
+    # view is; the callee cannot write it by name, so the Table's writes are
+    # the only side that moves.
+    if not vf.isVar and not a.byAddr:
       if vf.ty.kind in {itInt, itBool, itFloat32, itFloat64}: continue
       return "the view by value (not modelled for a " & $vf.ty.kind & ")"
     var held = @[vf.name, sig.params[a.tabArg].name]

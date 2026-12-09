@@ -796,6 +796,8 @@ proc orderedLike*(sym, val: SymVal): SymVal =
       result.tabOrdNext = val.tabOrdNext
       result.tabOrdGated = val.tabOrdGated
       result.tabOrdFor = sym.tabPresentRaw
+    # RFC-0016 PRC-05m: the slot count likewise (`sym == val` on the path).
+    if tabCapacityKnown(val): result = result.withTabCap(val.tabCap)
   elif sym.kind == svTuple:
     if sym.fields.len == val.fields.len:
       for i in 0 ..< sym.fields.len:

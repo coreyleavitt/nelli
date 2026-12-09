@@ -840,23 +840,36 @@ pins = ["tsymex_0016_prc05k_clearpop", "tsymex_0016_prc05_s8cn"]
 id = "PRC-05l"
 table = "5.2b"
 title = "A by-value actual that is a non-scalar view of a Table (`rdv(t[\"a\"], t, \"a\")` with a record value)"
-state = "open"
-note = "`feUnsupportedOp` at head (\"`var` argument `t` ... also reached through another argument\"; a larger record: \"by-value argument `t[\\\"a\\\"]` ... may share its memory\"), pinned `byValView`. A scalar view is decided. Recommended design: a by-value formal larger than three words is passed by address (`ccgIntroducedPtr`), so it is the element's location: model it as the `var` view of PRC-05c, with the callee's write to the Table seen through it."
+state = "closed"
+note = "closed on `wip/w5-p05l` (walker 805 placeholder; base afdbf2cb). `tableViewPeer` (`dsl_parser.nim`) finds a by-value actual `t[key]` whose same direct call hands the whole `t` to a `var` formal (`t` a routine local whose address is never taken, no closure in reach, the other actuals and the slot's table and key plain). A type on the copied allowlist (`typeCopiedByValue`: at most three words, final, no record case) is copied at the call, so the Table's `var` actual is no longer \"also reached\" through it (`tabViewElems` in `varActualMayAlias`'s skip list) and the walk's copy is Nim's. Any other type (over three words, an array, an inheritable object: `ccgIntroducedPtr`) is passed by address: the call carries a `cViewAliases` entry with the new `byAddr` flag (`:byaddr` in the key), `byValueWritten` is skipped for it, and the callee binds the formal to the Table at the key (`bindViewAliases`) under the `var` view's `syncAddrCells` rules, so another key added to a one-entry table leaves the slot in place and the key removed empties it (read as zero). The view passed on to another callee keeps a named decline (PRC-05l-b)."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "red at 3ab8ce54 (every shape `feUnsupportedOp`: \"also reached through another argument\" / \"may share its memory\"); green after on c and cpp in `tests/tsymex_0016_prc05l_tableview.nim` (copied: `sm`, `o3`, `t2`, `smf`; by address: `o4`, `o4f`, `before`, `big`, `bigs`, `t4`, `a2`, `inh`, `key`; `add`, `del`; each verdict checked against the file's compiled `nat` run, same native answers on c and cpp); `byValView` in `tsymex_0016_prc05_s8cn` repinned sat. Mutation: `byAddr` forced true for the copied types turned the copied pins red."
+moves = "a by-value Table slot passed with its Table as `var`: copied (at most three words) or the slot itself (larger, array, inheritable)"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05l_tableview", "tsymex_0016_prc05_s8cn"]
+
+[[row]]
+id = "PRC-05l-b"
+table = "5.2b"
+title = "A by-address Table slot view handed on to another callee, and an `mpairs` view passed by value as a large record"
+state = "open"
+note = "`feUnsupportedOp` at walker 805. (1) A by-value formal bound as a by-address slot view (PRC-05l) and handed on with the Table to a further callee (`rdNest(v, t, k) = rdO4(v, t, k)`, pinned `nest`): `bindViewAliases` carries the pair from the frame's `addrCells` with `byAddr` false, so the inner by-value formal declines \"the view by value (not modelled for a ...)\". Natively the inner formal is by address too when its type is (the slot is read through both hops). (2) The `mpairs`/`mvalues` loop variable passed by value to a formal Nim passes by address (a record over three words) next to its Table (`markViewAliases`): still the S8cn \"the view by value\" decline. Recommended design: carry `byAddr` on the frame's slot cell (or recompute it from the inner callee's formal: `cgPassedByAddress`) so a by-address formal handed on is the same view; for (2), set `byAddr` in `markViewAliases` from the formal's type as `tableViewPeer` does."
+source = "PRC-05l (split 2026-12-08)"
+evidence = "probed at walker 805 (`tsymex_0016_prc05l_tableview` `nest`, c and cpp)"
+cells = []
+pins = ["tsymex_0016_prc05l_tableview"]
 
 [[row]]
 id = "PRC-05m"
 table = "5.2b"
 title = "A callee's write to a Table at a non-literal key under an `mpairs` view, where the key is another entry or a new one (`nl2_other_live`, `nl2_same_dead`)"
-state = "open"
-note = "`feTableIterOrder` at head, pinned `otherKey` (`nl2_same_live` is exact, `sxSat`; the other two labels decline). A new key may rehash and leave the view on the old slots, so a write past it may be lost; the capacity is not modelled. Recommended design: model the table's capacity (`slotsNeeded`, `mustRehash`) as a symbolic count, or fork the key-added path on rehash and decline only the fork whose write could be lost."
+state = "closed"
+note = "closed on `wip/w5-p05m` (walker 810 placeholder; base 5bd30b94). A Table's slot count (`t.data.len`) is modelled: `svTable.tabCap`, believed only for the presence array it was written for (`tabCapacityKnown`, fails closed). `initTable()` and a storage-less table's first insert are 64 slots, `initTable(n)` `slotsNeeded(n)` (a computed `n`, `toTable`'s `pairs.len`, via `iekZeroValue.zvCapVar`); a new key doubles the count where `mustRehash` holds; `del`, `pop` and `clear` keep it (`clearImpl` keeps the store); a join is the `ite`. A parameter's (any Table the walk did not build) is a fresh solver term held to Nim's invariants (`tableCapInvariant`: 0 only when empty, else a power of two of at least 4 not `mustRehash` at the count its last insert saw), and the witness pins it to the table `readTableAs` builds (64 slots, one insert per entry), so the tail walk checks the rehash the native caller gets. A callee holding a slot by address (a `var` view, a by-address record, an `mpairs` loop variable) forks after each statement that changed the Table (`syncAddrCells`; caller side `tabViewGuards` for the loop's own variable): where the count changed the formal is marked and a later read or write declines `feUnsupportedOp` by name (the store `enlarge` freed); elsewhere the slot is exact. `nl2_other_live` is sat and `nl2_same_dead` raised, both checked natively."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "RED before the model: `rehashByAddr` \"x\" and `loopReadRehash` \"x\" were trusted `sxSat` on dangling reads (a rehash had freed the slot), and `clearView` declined for want of a parameter's count. Green after on c and cpp in `tests/tsymex_0016_prc05m_capacity.nim` (declined: `rehashByAddr`, `rehashToTable`, `rehashMpairs`, `rehashWrite`, `loopReadRehash`, `paramAdd` y; exact: `keepDefault`, `keepSized`, `keepMpairs`, `paramSix`, `paramAdd` w, the `mpairs` writes), `clearView`/`clearViewZ` exact again in `tsymex_0016_prc05k_clearpop`; repinned with native checks: `otherKey` (`tsymex_0016_prc05_s8cn`), `pAdd` add_x (`tsymex_0016_prc05l_tableview`), `sNewKey`/`sNewRead` (`tsymex_rfc0005_s8cn_seqview_f`), `dTabAdd` (`tsymex_0016_prc05a_lent`), `dTabAfter` (`tsymex_0016_prc05q_lent`), `nl2_other_live` (`tsymex_rfc0005_s8cn_views` part 3) sat; `nr_dead` (seqview_f) and `nl_same_dead`/`nl_other_dead` (views part 0), unsat before on an unmodelled read of freed memory, now decline by name (a rehashing input reads the freed store: undefined). Mutations on c, each restored: `syncAddrCells`' fork disabled turned `rehashByAddr`, `rehashToTable`, `rehashMpairs`, `rehashWrite` to trusted `sxSat` and `paramAdd` y to trusted `sxUnsat`; `tabViewGuards`' branch made false turned `loopReadRehash` to trusted `sxSat`; a parameter's count assumed never to rehash (`allocateSym` pinned to 2^30) turned `paramAdd` y to trusted `sxUnsat`."
+moves = "a held Table slot after an add: declined where the add may rehash, exact where it cannot; a parameter Table's slot count is a solver term"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05m_capacity", "tsymex_0016_prc05_s8cn", "tsymex_0016_prc05k_clearpop", "tsymex_0016_prc05l_tableview", "tsymex_rfc0005_s8cn_seqview_f", "tsymex_0016_prc05a_lent", "tsymex_0016_prc05q_lent", "tsymex_rfc0005_s8cn_views"]
 
 [[row]]
 id = "PRC-05n"

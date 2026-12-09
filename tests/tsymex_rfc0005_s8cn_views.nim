@@ -419,8 +419,17 @@ when s8cnViewsPart == 0:
       let o = symexFind(sOther, tLabel("nl_other_live"))
       checkpoint show(o.errors)
       check o.status == sxSat
-      check symexFind(sOther, tLabel("nl_same_dead")).status == sxUnsat
-      check symexFind(sOther, tLabel("nl_other_dead")).status == sxUnsat
+      # Moved at walker 810 (RFC-0016 PRC-05m): a new key `j` may rehash a
+      # one-entry parameter (4 slots, `initTable(0)`), and `v` is then read
+      # from the freed store: undefined on that input, so neither label is
+      # `sxUnsat` and both decline by name (natively neither is hit on the
+      # inputs below, which do not rehash).
+      for d in [symexFind(sOther, tLabel("nl_same_dead")),
+                symexFind(sOther, tLabel("nl_other_dead"))]:
+        checkpoint $d.status & "\n" & show(d.errors)
+        check d.status == sxUnknown
+        check d.errors.named(feUnsupportedOp)
+        check "may have rehashed" in show(d.errors)
       check "nl_same_live" in hits(sOther({"a": 5}.toTable, "a"))
       check "nl_other_live" in hits(sOther({"a": 5}.toTable, "q"))
       check "nl_same_dead" notin hits(sOther({"a": 5}.toTable, "a"))
@@ -496,12 +505,18 @@ when s8cnViewsPart == 3:
   suite "S8cn (3): the callee's table write at a non-literal key":
     test "writes both ways":
       check symexFind(sOther2, tLabel("nl2_same_live")).status == sxSat
-      # A new key, and the view written past it: a rehash may lose the write.
+      # A new key, and the view written past it. Moved at walker 810
+      # (RFC-0016 PRC-05m): the parameter's slot count is a solver term, so
+      # the add that does not rehash (the witness has 64 slots) is followed
+      # and the write through `v` stays in the slot.
       block:
         let r = symexFind(sOther2, tLabel("nl2_other_live"))
-        check r.status == sxUnknown
-        check r.errors.named(feTableIterOrder)
-      # The other arm's decline covers the query too.
+        checkpoint $r.status & "\n" & show(r.errors)
+        check r.status == sxSat
+        if r.status == sxSat:
+          check "nl2_other_live" in hits(sOther2(r.witness[0], r.witness[1]))
+      # A rehash on the new-key arm is a read of freed memory (undefined on
+      # that input), and its decline covers the query too.
       block:
         let r = symexFind(sOther2, tLabel("nl2_same_dead"))
         check r.status == sxUnknown

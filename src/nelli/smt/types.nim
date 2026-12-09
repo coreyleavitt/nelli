@@ -1147,6 +1147,10 @@ type
     of iekTabRemovedSince:   ## RFC-0005 S8bx (item 4)
       trCur*:  IRExpr
       trBase*: IRExpr
+      trMoved*: bool
+        ## RFC-0016 PRC-05m. The question is instead whether `trCur` was
+        ## rehashed since `trBase` (`mkTabMovedSince`): its slot count changed
+        ## where both are known; where not, a key added or one removed.
     of iekSeqAdd, iekSetIncl, iekSetExcl, iekTableDel:
       mutRecv*: IRExpr
       mutArg*:  IRExpr
@@ -1350,6 +1354,11 @@ type
         ## when it is not the default 64: the count of `initTable(n)` and
         ## its kin for a literal `n` (`slotsNeeded`), `-1` when it is not
         ## known (a computed `n`, or `clear`, which keeps the receiver's).
+      zvCapVar*: string              ## RFC-0016 PRC-05m: with `zvCap` -1,
+        ## the variable holding the computed `n` of `initTable(n)` and its
+        ## kin (`toTable`'s `pairs.len`), whose `slotsNeeded` the lowering
+        ## takes as the slot count; for `clear`, the receiver, whose count
+        ## (where known) the lowering keeps; "" when none.
         ## 0 is the default. The walker tags the presence array with it
         ## (`tagTableCapacity`), so two tables of one key history and
         ## different slot counts are never the same term.
@@ -1805,7 +1814,8 @@ type
                          ## target), 2 the caller's own `var` formal passed
                          ## on (whatever its own actual is). Empty when the
                          ## call has no `var` actual.
-      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]]
+      cViewAliases*: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
+                                byAddr: bool]]
                          ## RFC-0005 S8bx (item 3). In the body of a `for`
                          ## over a Table's `mpairs` / `mvalues`, a call that
                          ## receives both the loop variable (`viewArg`, a
@@ -1823,6 +1833,11 @@ type
                          ## to the loop variable `viewName` (its address
                          ## cell is the slot's cell in the callee); ""
                          ## for every other entry.
+                         ## RFC-0016 PRC-05l: `byAddr`, the `viewArg`
+                         ## formal is by value but Nim passes it by address
+                         ## (`ccgIntroducedPtr`: over three words, not
+                         ## `{.bycopy.}`), so it is the slot's location as a
+                         ## `var` view is; false for every other entry.
     of isIndex:
       ixRetName*: string
       ixArr*:     IRExpr
@@ -3169,6 +3184,13 @@ proc withZeroCap*(e: IRExpr; cap: int64): IRExpr =
     IRExpr(kind: iekZeroValue, zvTy: e.zvTy, zvCap: cap)
   else: e
 
+proc withZeroCapVar*(e: IRExpr; name: string): IRExpr =
+  ## RFC-0016 PRC-05m. `e`, an `iekZeroValue` of an unknown slot count, with
+  ## the variable holding its computed size (`zvCapVar`).
+  if e != nil and e.kind == iekZeroValue and name.len > 0:
+    IRExpr(kind: iekZeroValue, zvTy: e.zvTy, zvCap: e.zvCap, zvCapVar: name)
+  else: e
+
 func tableSlotsFor*(count: int64): int64 =
   ## RFC-0016 W-19h. `tables.slotsNeeded(count)`: the slot count of
   ## `initTable(count)` and its kin, `nextPowerOfTwo(count div 2 + count +
@@ -3361,6 +3383,11 @@ proc mkTableDel*(recv, key: IRExpr): IRExpr =
 proc mkTabRemovedSince*(cur, base: IRExpr): IRExpr =
   ## RFC-0005 S8bx (item 4).
   IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base)
+proc mkTabMovedSince*(cur, base: IRExpr): IRExpr =
+  ## RFC-0016 PRC-05m. Whether the table `cur` may have been rehashed since it
+  ## was the value `base` (`trMoved`): Nim's `enlarge` moved its entries and
+  ## freed the store a slot view points into.
+  IRExpr(kind: iekTabRemovedSince, trCur: cur, trBase: base, trMoved: true)
 proc mkSetIncl*(recv, elem: IRExpr): IRExpr =
   IRExpr(kind: iekSetIncl, mutRecv: recv, mutArg: elem)
 proc mkSetExcl*(recv, elem: IRExpr): IRExpr =
@@ -5141,7 +5168,8 @@ proc mkCall*(callee, retName: string, args: seq[IRExpr], retTy: IRType,
             guardRoots: seq[string] = @[];
             varLocs: seq[VarLoc] = @[];
             varPtrSafe: seq[int] = @[];
-            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string]] =
+            viewAliases: seq[tuple[viewArg, tabArg: int; keyName, tabField, viewName: string;
+                                   byAddr: bool]] =
               @[]): IRStmt =
   IRStmt(kind: isCall, callee: callee, cargs: args,
          retName: retName, retTy: retTy, opaque: false,
@@ -5289,6 +5317,13 @@ func noinitPlain*(t: IRType): bool =
       if not noinitPlain(f): return false
     true
   else: false
+
+const viewMovedPrefix* = "__viewMoved#"
+  ## RFC-0016 PRC-05m. Set in a callee's env on the path where a key added to
+  ## the Table of a `slot` entry (`syncAddrCells`) rehashed it, or may have
+  ## (an unknown slot count): Nim's `enlarge` moved the entries and freed the
+  ## store the formal still points into, so a read of the formal by name
+  ## (`lower`, `iekVar`) or a write through it is undefined and declines.
 
 const noinitReadPrefix* = "__noinit:"
   ## RFC-0005 S8bz (item 7). The initial value of the `{.noinit.}` local `c`
@@ -5984,7 +6019,8 @@ proc render*(e: IRExpr): string =
                    render(e.tabVal)
   of iekTableDel:  render(e.mutRecv) & ".del(" & render(e.mutArg) & ")"
   of iekTabRemovedSince:
-    "removedSince(" & render(e.trCur) & ", " & render(e.trBase) & ")"
+    (if e.trMoved: "movedSince(" else: "removedSince(") & render(e.trCur) &
+      ", " & render(e.trBase) & ")"
   of iekSetIncl:   render(e.mutRecv) & ".incl(" & render(e.mutArg) & ")"
   of iekSetExcl:   render(e.mutRecv) & ".excl(" & render(e.mutArg) & ")"
   of StrOpKinds:
@@ -6020,7 +6056,8 @@ proc render*(e: IRExpr): string =
     "nil"
   of iekZeroValue:        ## RFC-0005 S8u
     "default(" & $e.zvTy & ")" &
-      (if e.zvCap != 0: "{slots " & $e.zvCap & "}" else: "")
+      (if e.zvCap != 0: "{slots " & $e.zvCap & "}" else: "") &
+      (if e.zvCapVar.len > 0: "{size " & e.zvCapVar & "}" else: "")
   of iekSeqNew:           ## RFC-0005 S8bi
     (if e.snOfCap: "newSeqOfCap" elif e.snZeroed: "newSeq"
      else: "newSeqUninit") & "[" & $e.snElemTy & "](" & render(e.snArg) & ")"

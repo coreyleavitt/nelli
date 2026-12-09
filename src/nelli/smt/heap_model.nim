@@ -4352,6 +4352,27 @@ proc tabDataZeroOf[K](valTy: IRType): Z3AnyAst =
   of tvF32:  toAnyAst(mkConstArray[K, Z3Float32](mkFloat32(0'f32)))
   of tvF64:  toAnyAst(mkConstArray[K, Z3Float64](mkFloat64(0.0)))
 
+proc tableCapInvariant(d, c: Z3Int): Z3Bool =
+  ## RFC-0016 PRC-05m. What Nim 2.2.10's `std/tables` keeps of a Table's slot
+  ## count `d` (`t.data.len`) at count `c`: a storage-less table (`d == 0`)
+  ## is empty; otherwise `d` is a power of two of at least `slotsNeeded(0)`,
+  ## 4 (`initImpl`; `enlarge` doubles), and the last insert left it large
+  ## enough: `mustRehash` (`hashcommon.nim`: `d < n + n div 2 or d - n < 4`)
+  ## does not hold of `c - 1`, the count it was checked at (an insert that
+  ## rehashed doubled a count that held `d > c - 1`, which is larger still;
+  ## `del` and `clear` only lower `c`). NOT of `c` itself: a one-entry
+  ## `initTable(0)` table has 4 slots and rehashes on its second key. The
+  ## powers stop at 2^30 slots, which no walk fills.
+  var pow = d == mkInt(4)
+  var p = 8'i64
+  while p <= (1'i64 shl 30):
+    pow = pow or d == mkInt(int(p))
+    p = p shl 1
+  let n = c - mkInt(1)
+  let fits = not (d < n + n div mkInt(2) or d - n < mkInt(4))
+  (c == mkInt(0) and (d == mkInt(0) or pow)) or
+    (c >= mkInt(1) and pow and fits)
+
 proc emptyTable(keyTy, valTy: IRType; flavor = tfPlain): SymVal =
   ## RFC-0005 S8u (was inline in `defaultZero`); S8ar: of every backed
   ## shape. No key present (a constant `false` array), size 0; the data
@@ -5069,10 +5090,17 @@ proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
         pcOut.add (sizeSym <= mkInt(ceiling))   ## same ceiling as seqs
         # RFC-0005 S8f: tie `sizeSym` to the present array at every check.
         registerTableBase(presentAst, sizeSym, ty.tabKeyTy)
-        let tsv = SymVal(kind: svTable, tabDataRaw: dataAst, tabDataMore: moreAsts,
+        var tsv = SymVal(kind: svTable, tabDataRaw: dataAst, tabDataMore: moreAsts,
                          tabPresentRaw: presentAst, tabSize: sizeSym,
                          tabKeyTy: ty.tabKeyTy, tabValTy: ty.tabValTy)
         registerTabTreeBase(tsv)   ## RFC-0005 S8at
+        # RFC-0016 PRC-05m: the slot count of a Table the walk did not build
+        # (a parameter, a callee's havoc) is a fresh unknown held to Nim's
+        # invariants (`tableCapInvariant`), so an insert's rehash is a
+        # solver term rather than a possibility on every new key.
+        let capSym = mkIntVar(baseName & ".cap")
+        pcOut.add tableCapInvariant(capSym, sizeSym)
+        tsv = tsv.withTabCap(capSym)
         if ty.tabFlavor == tfCount:   ## RFC-0016 PRC-42e
           containerCard.tabCountBases.add (present: presentAst, data: dataAst,
                                            strKey: ty.tabKeyTy.kind == itString)

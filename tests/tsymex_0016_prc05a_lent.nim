@@ -309,6 +309,15 @@ proc dTabAdd(t0: Table[string, int]) =
   for v in t.values:
     t["b"] = 99
     if v == x: symexTarget("hit")
+proc dTabAddOld(t0: Table[string, int]) =
+  # `break`: the next step's length check would raise first (a Defect, a
+  # trusted `sxRaised` on every path).
+  guardT()
+  var t = t0
+  for v in t.values:
+    t["b"] = 99
+    if v != x: symexTarget("hit")
+    break
 proc dTabWhole(t0: Table[string, int]) =
   guardT()
   var t = t0
@@ -379,7 +388,13 @@ suite "PRC-05a, PRC-05d: a lent loop that writes its container":
 
   test "a key removed or added under a values view declines where it happens":
     pinDecline(dTabDel, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(dTabAdd, declKey, feUnsupportedOp, needle = "rehashed")
+    # Moved at walker 810 (RFC-0016 PRC-05m): a parameter's slot count is a
+    # solver term, so the add that does not rehash (the witness has 64
+    # slots) keeps the slot and `v == x` is found; a read that differs is
+    # reachable only through the store a rehash freed, and declines.
+    check parseInt(symexWalkerVersion) >= 755
+    check pinFind(dTabAdd, tLabel("hit")).status == sxSat
+    pinDecline(dTabAddOld, declKey, feUnsupportedOp, needle = "rehashed")
 
   test "a local pointer to the seq or an element: the write is read through":
     # `addr s` / `addr s[0]` of a local the routine holds is a modelled

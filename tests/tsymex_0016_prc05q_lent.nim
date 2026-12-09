@@ -331,6 +331,15 @@ proc dTabAfter(t0: Table[string, int]) =
   for v in t.values:
     t["b"] = 99
     if v == x: symexTarget("hit")
+proc dTabAfterOld(t0: Table[string, int]) =
+  # `break`: the next step's length check would raise first (a Defect, a
+  # trusted `sxRaised` on every path).
+  guardT()
+  var t = t0
+  for v in t.values:
+    t["b"] = 99
+    if v != x: symexTarget("hit")
+    break
 proc dBranchWrite(n: int) =
   guardN()
   var s = @[n]
@@ -384,5 +393,11 @@ suite "PRC-05q: a lent loop read before its container is written":
     pinDecline(dGrowAfter, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dWholeAfter, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dGlobalAfter, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(dTabAfter, declKey, feUnsupportedOp, needle = "rehashed")
+    # Moved at walker 810 (RFC-0016 PRC-05m): the parameter's slot count is
+    # a solver term; where the add does not rehash (the witness has 64
+    # slots) `v` still reads the slot, so `v == x` is found. A read that
+    # differs is reachable only through the store a rehash freed.
+    check parseInt(symexWalkerVersion) >= 755
+    check pinFind(dTabAfter, tLabel("hit")).status == sxSat
+    pinDecline(dTabAfterOld, declKey, feUnsupportedOp, needle = "rehashed")
     pinDecline(dBranchWrite, declKey, feUnsupportedOp, needle = "memory")

@@ -127,14 +127,22 @@ suite "S8cn: a key added under the view":
   test "a write past it declines, at any capacity":
     check "rh_lost" in hits(sRehash({"a": 1}.toTable))
     declined(sRehash, "rh_lost", "written after a key was added")
-    check "nk_seen" in hits(sNewKey({"a": 1}.toTable))
-    declined(sNewKey, "nk_seen", "written after a key was added")
+  test "a write past it where the add need not rehash: found":
+    # Moved at walker 810 (RFC-0016 PRC-05m): a parameter's slot count is a
+    # solver term, so the add that does not rehash (8 slots for `toTable`,
+    # 64 for the witness) is followed and the write is seen at the key.
+    check parseInt(symexWalkerVersion) >= 755
+    decidedT(sNewKey, "nk_seen", sxSat)
   test "a pointer to the view: declines where the key is added":
     check "pg_lost" in hits(sPtrGrow({"a": 1}.toTable))
     declined(sPtrGrow1, "p1_lost", "while a pointer to the loop variable")
   test "no write past it: decided":
     decidedT(sNewRead, "nr_live", sxSat)
-    decidedT(sNewRead, "nr_dead", sxUnsat)
+    # Moved at walker 810 (RFC-0016 PRC-05m): `r != x` is reachable only
+    # through the store a rehashing add freed (a one-entry `initTable(0)`
+    # table has 4 slots), a read undefined natively: declined by name, no
+    # longer `sxUnsat`.
+    declined(sNewRead, "nr_dead", "may have rehashed")
 
 suite "S8cn: walker version":
   test "the floor":

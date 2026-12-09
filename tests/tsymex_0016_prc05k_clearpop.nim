@@ -268,6 +268,9 @@ suite "PRC-05k: clear and pop":
     check pinFind(popCountAbsent, tLabel("hit")).status == sxSat
 
   test "a live view over one entry is exact (the view reads zero; the length check raises)":
+    # RFC-0016 PRC-05m: `clear` keeps the store (`clearImpl`), and a
+    # parameter's slot count, unknown but fixed, is carried through it: no
+    # key is added, so no rehash, and the view reads the emptied slot.
     check pinFind(clearView, tLabel("hit")).status == sxRaised
     check pinFind(clearViewZ, tLabel("hit")).status == sxSat
     check pinFind(popView, tLabel("hit")).status == sxRaised

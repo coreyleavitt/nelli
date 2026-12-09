@@ -1951,8 +1951,12 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-06d (751->752, renumbered from 793 at landing): an array of object variants at a symbolic index is exact, narrow and wide (`iteSV` merges a variant's discriminator, fields, image and active member). Verdicts change; no key bytes change.
     check parseInt(symexWalkerVersion) >= 752
     ## RFC-0016 PRC-05g-b/c/d (752->753, renumbered from 800 at landing): an element of a module-level variable passed as `var` past the scalar seq element, a char of an owned module-level string or of a global's string element, and a char formal's store written back into that element, are decided; a pointer dereference or a method in the effect summary fails closed. Verdicts change; no key bytes change.
-    check symexWalkerVersion == "753"
     check parseInt(symexWalkerVersion) >= 753
+    ## RFC-0016 PRC-05l (753->754, renumbered from 805 at landing): a by-value actual that is a slot of a Table the call hands over by address (`f(t["a"], t, "a")`) is a copy when its type is copied (`typeCopiedByValue`) and the slot itself otherwise (`cViewAliases.byAddr`, kept equal to the Table at the key in the callee). Verdicts change; key bytes change only for a call carrying a by-address view (`:byaddr`).
+    check parseInt(symexWalkerVersion) >= 754
+    ## RFC-0016 PRC-05m (754->755, renumbered from 810 at landing): a Table's slot count is modelled (`svTable.tabCap`, fails closed), and a callee holding a Table slot by address forks after a statement that changed the Table: where a rehash may have moved the slot, a later read or write of the formal declines by name; elsewhere it is exact. Verdicts change; key bytes change for a zero value with a computed size (`:size:`).
+    check symexWalkerVersion == "755"
+    check parseInt(symexWalkerVersion) >= 755
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

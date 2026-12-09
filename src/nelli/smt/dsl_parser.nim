@@ -35219,6 +35219,20 @@ proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
   ## whose body is such statements (`simCall`), its changes in its place.
   for s in stmts:
     if not ok: return
+    # RFC-0016 PRC-05n step 4d: a routine whose value is its last
+    # expression (`result = (stmts; e)`): the statements, then `result = e`.
+    var rhs = if s.kind in {nnkAsgn, nnkFastAsgn} and s.len == 2: s[1]
+              else: nil
+    while rhs != nil and rhs.kind in {nnkHiddenDeref, nnkHiddenStdConv,
+                                      nnkHiddenSubConv} and rhs.len > 0:
+      rhs = rhs[^1]
+    if rhs != nil and rhs.kind in {nnkStmtListExpr, nnkStmtList} and
+       rhs.len >= 1 and not mentionsSym(s[0], tab):
+      var parts: seq[NimNode]
+      for i in 0 ..< rhs.len - 1: parts.add rhs[i]
+      parts.add newAssignment(s[0], rhs[^1])
+      result.add simBody(parts, tab, keySym, lentSym, mutated, ok)
+      continue
     if simTabReadOnly(s, tab):
       if lentSym != nil and mutated and mentionsSym(s, lentSym):
         ok = false

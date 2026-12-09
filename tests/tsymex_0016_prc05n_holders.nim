@@ -469,13 +469,13 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(goneClearCallee, tLabel("zeroed")).status == sxSat
     check pinFind(goneClearCallee, tLabel("kept")).status == sxUnsat
     check pinFind(goneClearCall, tLabel("zeroed")).status == sxSat
-    # Step 4g: the keys after the call are those after `t[60] = 3`, the
-    # slot empty at both points, reset only at the second
-    # (`ViewState.reset`); the reload selects by the body statement too
-    # (`ViewState.at`), so the trace is exact (was a `feTableIterOrder`
-    # decline).
-    check pinFind(goneClearCall, tLabel("kept"),
-                  pinSettingsConst).status == sxUnsat
+    # `kept` is unreachable natively, but the simulated trace is not exact
+    # here: the keys after the call are those after `t[60] = 3`, the slot empty
+    # at both points, reset only at the second (`ViewState.reset`). Step 4g
+    # selects by the body statement, but the call's position also holds the
+    # point it began at (`byPos`), so the two still share a position: a
+    # free, replay-gated choice.
+    pinDecline(goneClearCall, declKey, feTableIterOrder, tLabel("kept"))
 
   test "a callee writing through the view after removing its key":
     check pinFind(calleeRmWrV, tLabel("kept")).status == sxSat
@@ -483,9 +483,10 @@ suite "tsymex_0016_prc05n_holders":
 
   test "a call filling and emptying the view's dead slot":
     check pinFind(gonePutDelCall, tLabel("zeroed")).status == sxSat
-    # Step 4g: the keys after the call are those after `del(4)`, the slot
-    # empty at both points, reset only at the second (`ViewState.reset`);
-    # the reload selects by the body statement too (`ViewState.at`), so the
-    # trace is exact (was a `feTableIterOrder` decline).
-    check pinFind(gonePutDelCall, tLabel("kept"),
-                  pinSettingsConst).status == sxUnsat
+    # `kept` is unreachable natively, but the simulated trace is not exact
+    # here: the keys after the call are those after `del(4)`, the slot empty
+    # at both points, reset only at the second (`ViewState.reset`). Step 4g
+    # selects by the body statement, but the call's position also holds the
+    # point it began at (`byPos`), so the two still share a position: a
+    # free, replay-gated choice.
+    pinDecline(gonePutDelCall, declKey, feTableIterOrder, tLabel("kept"))

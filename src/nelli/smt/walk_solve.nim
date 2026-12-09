@@ -7341,7 +7341,7 @@ proc hofFilterRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
     if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST: continue
     let app = Z3_to_app(ctx.raw, t)
     let n = int(Z3_get_app_num_args(ctx.raw, app))
-    if n in 1 .. 2: apps.add t
+    if n in 1 .. 3: apps.add t
     for i in 0 ..< n: stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
   for fi in 0 ..< hofFilterInsts.len:
     if hofFilterInsts[fi].ctx != ctx: continue
@@ -7356,10 +7356,15 @@ proc hofFilterRoots*(ctx: Z3Context; base: openArray[Z3Bool]): seq[Z3Bool] =
            Z3_get_app_arg(ctx.raw, app, cuint(n - 1)))) != Z3_INT_SORT and
          nm != hofFilterInsts[fi].nthName:
         continue
-      if n == 1 and nm == hofFilterInsts[fi].cntName:
+      # RFC-0016 INT-96: the count is `cnt(t, fuel)`, the index `nth(t, 0,
+      # fuel)` / `find(t, 0, fuel)` (the fuel last, RFC-0005 S8bi); an
+      # allocation family's `A_j(t)` takes no fuel.
+      if n <= 2 and nm == hofFilterInsts[fi].cntName:
         keys.add (0, a0)
-      elif n == 2 and nm == hofFilterInsts[fi].nthName:
+
+      elif n == 3 and nm == hofFilterInsts[fi].nthName:
         keys.add (1, a0)
+
       elif n == 2 and nm == "select":
         let a1 = Z3_get_app_arg(ctx.raw, app, 1)
         let arrId = astId(ctx, a0)

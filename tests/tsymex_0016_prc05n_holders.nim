@@ -469,7 +469,11 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(goneClearCallee, tLabel("zeroed")).status == sxSat
     check pinFind(goneClearCallee, tLabel("kept")).status == sxUnsat
     check pinFind(goneClearCall, tLabel("zeroed")).status == sxSat
-    check pinFind(goneClearCall, tLabel("kept")).status == sxUnsat
+    # `kept` is unreachable natively, but the simulated trace is not exact
+    # here: the keys after the call are those before it, the slot empty at
+    # both points, reset only at the second (`ViewState.reset`). The call
+    # may have reset the dead slot: a free, replay-gated choice.
+    pinDecline(goneClearCall, declKey, feTableIterOrder, tLabel("kept"))
 
   test "a callee writing through the view after removing its key":
     check pinFind(calleeRmWrV, tLabel("kept")).status == sxSat
@@ -477,4 +481,8 @@ suite "tsymex_0016_prc05n_holders":
 
   test "a call filling and emptying the view's dead slot":
     check pinFind(gonePutDelCall, tLabel("zeroed")).status == sxSat
-    check pinFind(gonePutDelCall, tLabel("kept")).status == sxUnsat
+    # `kept` is unreachable natively, but the simulated trace is not exact
+    # here: the keys after the call are those before it, the slot empty at
+    # both points, reset only at the second (`ViewState.reset`). The call
+    # may have reset the dead slot: a free, replay-gated choice.
+    pinDecline(gonePutDelCall, declKey, feTableIterOrder, tLabel("kept"))

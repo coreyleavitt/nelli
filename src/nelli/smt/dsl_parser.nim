@@ -34858,12 +34858,41 @@ var simStrKeyed {.compileTime.}: bool
   ## a key literal is a string, named in `SlotTable` by its index in
   ## `simStrKeys`, its hash `genHashStr` (FarmHash).
 var simStrKeys {.compileTime.}: seq[string]
+var simLoopVars {.compileTime.}: seq[NimNode]
+  ## RFC-0016 PRC-05n step 4a. The variables of the loop `tableWalkSim`
+  ## reads: a `pop` / `take` writing one is not simulated.
+
+proc simEnumOrd(p: NimNode; v: var int64): bool =
+  ## RFC-0016 PRC-05n step 4a. An enum field symbol's declared ordinal (a
+  ## holey enum's too), or a bool literal's: Nim 2.2.10 hashes either as
+  ## `hashWangYi1(ord(x))` (`hash[T: Ordinal|enum]`).
+  if p.kind != nnkSym or p.symKind != nskEnumField: return false
+  if p.typeKind == ntyBool:
+    if p.strVal notin ["true", "false"]: return false
+    v = int64(p.strVal == "true")
+    return true
+  if p.typeKind != ntyEnum: return false
+  let impl = typeDefThroughAliases(p.getTypeInst)
+  if impl == nil or impl.len < 3 or impl[2].kind != nnkEnumTy: return false
+  for (name, ord) in enumFieldOrdinals(impl[2]):
+    if name == p.strVal:
+      v = ord
+      return true
+  false
 
 proc simKeyLit(n: NimNode; v, hc: var int64): bool =
   ## RFC-0016 W-19i / PRC-05n. A key literal: an integer (`simIntLit`, its
   ## hash `genHash`, `hc` 0), or a string literal of a string-keyed Table.
+  ## Step 4a: or a char literal, an enum field or a bool literal, hashed
+  ## as its ordinal.
   hc = 0
-  if not simStrKeyed: return simIntLit(n, v)
+  if not simStrKeyed:
+    if simIntLit(n, v): return true
+    let q = simPeel(n)
+    if q.kind == nnkCharLit: v = q.intVal
+    elif not simEnumOrd(q, v): return false
+    hc = genHash(v)
+    return true
   let p = simPeel(n)
   if p.kind notin {nnkStrLit, nnkRStrLit, nnkTripleStrLit}: return false
   var id = simStrKeys.find(p.strVal)
@@ -34907,9 +34936,9 @@ proc simOperand(n, tab, keySym: NimNode): tuple[isKey, isLen, isLit,
        p[0].strVal == "len" and isStdlibDecl(p[0]) and simIsSym(p[1], tab):
     result.isLen = true
   elif simIntLit(p, result.lit): result.isLit = true
-  elif simStrKeyed and simKeyLit(p, result.lit, hc):
+  elif simKeyLit(p, result.lit, hc):
     result.isLit = true
-    result.isStr = true
+    result.isStr = simStrKeyed
 
 proc simCond(n, tab, keySym: NimNode): SimCond =
   ## RFC-0016 W-19i. A condition `tableWalkSim` decides at each step: `and`,
@@ -34951,18 +34980,29 @@ proc simCond(n, tab, keySym: NimNode): SimCond =
     SimCond(kind: sckLenCmp, cmp: cmp, lit: (if l.isLit: l.lit else: r.lit),
             litLeft: l.isLit)
 
-proc simTabOp(n, tab, keySym: NimNode): SimStmt =
+proc simTabOp(n0, tab, keySym: NimNode): SimStmt =
   ## RFC-0016 W-19i. `tab[key] = v` or `tab.del(key)`, the key a literal or
   ## the loop key, `v` reading `tab` at most. nil for any other statement.
+  ## RFC-0016 PRC-05n step 4a: and `discard tab.pop(key, x)` / `take`, a
+  ## removal through `del`'s `delImplIdx` (an OrderedTable's: its `del`),
+  ## `x` a variable other than `tab` and the loop's.
+  let n = if n0.kind == nnkDiscardStmt and n0.len == 1: n0[0] else: n0
   if n.kind notin {nnkCall, nnkCommand} or n.len < 3 or
      n[0].kind != nnkSym or not isStdlibDecl(n[0]) or
      not simIsSym(n[1], tab):
     return nil
   let name = n[0].strVal
-  if not (name == "[]=" and n.len == 4 or name == "del" and n.len == 3):
+  let popped = name in ["pop", "take"] and n.len == 4 and n0 != n
+  if not (name == "[]=" and n.len == 4 and n0 == n or
+          name == "del" and n.len == 3 and n0 == n or popped):
     return nil
   if name == "[]=" and not simTabReadOnly(n[3], tab): return nil
-  let kind = if name == "del": sskDel else: sskPut
+  if popped:
+    let val = varSymOperand(n[3])
+    if val == nil or mentionsSym(val, tab): return nil
+    for lv in simLoopVars:
+      if mentionsSym(val, lv): return nil
+  let kind = if name == "[]=": sskPut else: sskDel
   var lit = 0'i64
   var hc = 0'i64
   if keySym != nil and simIsSym(n[2], keySym):
@@ -34979,22 +35019,23 @@ proc simHasKind(n: NimNode; kinds: set[NimNodeKind]): bool =
     if simHasKind(c, kinds): return true
   false
 
-proc simBody(stmts: seq[NimNode]; tab, keySym: NimNode; lentKey: bool;
+proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
              mutated: var bool; ok: var bool): seq[SimStmt] =
   ## RFC-0016 W-19i. The table changes of `stmts` as `SimStmt`s: each
   ## statement reads `tab` at most, or is a `simTabOp`, or an `if` over
   ## `simCond`s whose arms are such statements. `ok` false for any other.
-  ## `lentKey` (a `keys` loop: the variable views the slot's key, which a
-  ## change may move): the key is not read after a change.
+  ## `lentSym` (a `keys` or, PRC-05n step 4a, a `values` loop: the variable
+  ## views the slot, which a change may move): it is not read after a
+  ## change.
   for s in stmts:
     if not ok: return
     if simTabReadOnly(s, tab):
-      if lentKey and mutated and keySym != nil and mentionsSym(s, keySym):
+      if lentSym != nil and mutated and mentionsSym(s, lentSym):
         ok = false
       continue
     let op = simTabOp(s, tab, keySym)
     if op != nil:
-      if lentKey and mutated and op.onLoopKey: ok = false
+      if lentSym != nil and mutated and mentionsSym(s, lentSym): ok = false
       result.add op
       mutated = true
       continue
@@ -35006,13 +35047,14 @@ proc simBody(stmts: seq[NimNode]; tab, keySym: NimNode; lentKey: bool;
     for br in s:
       var cond: SimCond = nil
       if br.kind == nnkElifBranch:
-        if lentKey and mutated and mentionsSym(br[0], keySym): ok = false
+        if lentSym != nil and mutated and mentionsSym(br[0], lentSym):
+          ok = false
         cond = simCond(br[0], tab, keySym)
         if cond == nil: ok = false
       elif br.kind != nnkElse: ok = false
       if not ok: return
       var armMut = mutated
-      let body = simBody(stmtListItems(br[^1]), tab, keySym, lentKey, armMut,
+      let body = simBody(stmtListItems(br[^1]), tab, keySym, lentSym, armMut,
                          ok)
       anyMut = anyMut or armMut
       arms.add SimArm(cond: cond, body: body)
@@ -35082,7 +35124,7 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
       return false
     var ok = true
     var mutated = false
-    let body = simBody(stmtListItems(s[2]), tab, s[0], false, mutated, ok)
+    let body = simBody(stmtListItems(s[2]), tab, s[0], nil, mutated, ok)
     if not ok: return false
     for i, v in lits: t.run(body, v, hcs[i])
   true
@@ -35094,8 +35136,9 @@ type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
   ## `mpairs` view, what the view's slot holds at each point (`exact`: the
   ## points are told apart by the iteration and the keys present).
 
-proc tableWalkSim(n: NimNode; keysIter, view: bool; vars: seq[NimNode];
-                  tabTy: IRType; valCopied: bool; ctx: ParseCtx): TabSim =
+proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
+                  vars: seq[NimNode]; tabTy: IRType; valCopied: bool;
+                  ctx: ParseCtx): TabSim =
   ## RFC-0016 W-19i. The keys Nim's walk yields, in order, when the table and
   ## the body's changes to it are known at parse time: a local `Table` /
   ## `OrderedTable` with integer keys, built in the loop's own statement
@@ -35108,13 +35151,19 @@ proc tableWalkSim(n: NimNode; keysIter, view: bool; vars: seq[NimNode];
   ## RFC-0016 PRC-05n: `mpairs` (`view`) too, over a plain Table keyed by an
   ## integer or a string (`simStrKeyed`): the walk, and the view's slot at
   ## each point of it (`viewTrace`).
+  ## RFC-0016 PRC-05n step 4a: a string-keyed Table under `pairs` and
+  ## `keys` too, a bool-keyed one (char and enum keys are integers), and
+  ## `values` (`valsIter`), whose variable, as `keys`', views the slot and
+  ## is not read after a change.
   let flavor = tabTy.tabFlavor
-  let strKey = view and flavor == tfPlain and tabTy.tabKeyTy.kind == itString
+  let keyKind = tabTy.tabKeyTy.kind
+  let strKey = keyKind == itString and (flavor == tfPlain or not view)
   if flavor notin {tfPlain, tfOrdered} or
-     tabTy.tabKeyTy.kind != itInt and not strKey:
+     keyKind notin {itInt, itBool} and not strKey:
     return
-  if not (not keysIter and vars.len == 2 and (valCopied or view) or
-          keysIter and vars.len == 1):
+  let lentIter = keysIter or valsIter
+  if not (not lentIter and vars.len == 2 and (valCopied or view) or
+          lentIter and vars.len == 1):
     return
   if ctx.tabSimSite.forNode == nil or ctx.tabSimSite.forNode != n: return
   let tab = unwrapHidden(n[^2][1])
@@ -35124,12 +35173,17 @@ proc tableWalkSim(n: NimNode; keysIter, view: bool; vars: seq[NimNode];
   var t: SlotTable
   simStrKeyed = strKey
   simStrKeys = @[]
-  defer: simStrKeyed = false
+  simLoopVars = vars
+  defer:
+    simStrKeyed = false
+    simLoopVars = @[]
   if not simHistory(ctx.tabSimSite.prefix, tab, flavor == tfOrdered, t):
     return
   var ok = true
   var mutated = false
-  let acts = simBody(stmtListItems(body), tab, vars[0], keysIter, mutated, ok)
+  let keySym = if valsIter: nil else: vars[0]
+  let lentSym = if lentIter: vars[0] else: nil
+  let acts = simBody(stmtListItems(body), tab, keySym, lentSym, mutated, ok)
   if not ok: return
   var w: SlotWalk
   if view:
@@ -35236,9 +35290,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   # stores elements of are exact (`lentTabApplies`).
   # RFC-0016 W-19i: the walk Nim takes, where it is known at parse time.
   # RFC-0016 PRC-05n: and `mpairs`, where the view's slot is then known.
-  let sim = if live and iterName in ["pairs", "keys", "mpairs"]:
-              tableWalkSim(n, iterName == "keys", iterName == "mpairs", vars,
-                           tabCls.ty, alwaysCopied(valTy), ctx)
+  let sim = if live and iterName in ["pairs", "keys", "values", "mpairs"]:
+              tableWalkSim(n, iterName == "keys", iterName == "values",
+                           iterName == "mpairs", vars, tabCls.ty,
+                           alwaysCopied(valTy), ctx)
             else: default(TabSim)
   var lentView = false
   if not sim.ok and not mutView and
@@ -35272,7 +35327,9 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   if sim.ok:
     var elems: seq[IRExpr]
     for k in sim.keys:
-      elems.add(if sim.strs.len > 0: mkStrLit(sim.strs[k]) else: mkIntLit(k))
+      elems.add(if sim.strs.len > 0: mkStrLit(sim.strs[k])
+                elif keyTy.kind == itBool: mkBoolLit(k != 0)
+                else: mkIntLit(k))
     pre.add mkLet(ksName, tSeq(keyTy), mkSeqLit(elems, keyTy))
     pre.add mkLet(lenName, intTy, mkSeqLen(snapIR))
     trip = mkIntLit(int64(sim.keys.len))
@@ -35427,7 +35484,9 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       # replay-gated (`mkTabSlotHeld`, `feTableIterOrder`). An entry is
       # named by the first key of a free enumeration of the Table's keys.
       proc keyLit(k: int64): IRExpr =
-        if sim.strs.len > 0: mkStrLit(sim.strs[k]) else: mkIntLit(k)
+        if sim.strs.len > 0: mkStrLit(sim.strs[k])
+        elif keyTy.kind == itBool: mkBoolLit(k != 0)
+        else: mkIntLit(k)
       let other =
         if onSlot == nil or not slotModel:
           # A decline records its diagnostic when made: only where placed.

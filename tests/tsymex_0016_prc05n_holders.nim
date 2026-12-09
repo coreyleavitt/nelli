@@ -224,6 +224,7 @@ proc callRmKey(n: int) =
   for k, v in t.mpairs:
     rmOnly(t, k)
     if v == n: symexTarget("moved")
+    if v == 0: symexTarget("emptied")
     if v == 1: symexTarget("stale")
     break
 
@@ -235,6 +236,7 @@ proc callRmLit(n: int) =
   for k, v in t.mpairs:
     rmOnly(t, 4)
     if v == 0: symexTarget("emptied")
+    if v == n: symexTarget("moved")
     if v == 1: symexTarget("stale")
     break
 
@@ -247,6 +249,7 @@ proc callRmCalc(n: int) =
   for k, v in t.mpairs:
     rmCalc(t, 3)
     if v == n: symexTarget("moved")
+    if v == 0: symexTarget("emptied")
     if v == 1: symexTarget("stale")
     break
 
@@ -259,6 +262,7 @@ proc callRmGen(n: int) =
   for k, v in t.mpairs:
     rmGen(t, 5)
     if v == n: symexTarget("moved")
+    if v == 0: symexTarget("emptied")
     if v == 1: symexTarget("stale")
     break
 
@@ -325,16 +329,24 @@ suite "tsymex_0016_prc05n_holders":
     check pinFind(ptrBodyNonCol, tLabel("stale")).status == sxUnsat
 
   test "a call in the body removing the view's key":
+    # The removal is read through the call: the slot is exact.
     check pinFind(callRmKey, tLabel("moved")).status == sxSat
     check pinFind(callRmKey, tLabel("stale")).status == sxUnsat
+    check pinFind(callRmKey, tLabel("emptied")).status == sxUnsat
     check pinFind(callRmLit, tLabel("emptied")).status == sxSat
     check pinFind(callRmLit, tLabel("stale")).status == sxUnsat
+    check pinFind(callRmLit, tLabel("moved")).status == sxUnsat
 
   test "a call in the body whose change is not read":
+    # The loop keeps the free choice: the slot emptied, or holding the
+    # entry left (`stale`, the removed key's own, is ruled out without the
+    # layout). `emptied` is unreachable natively; it declines.
     check pinFind(callRmCalc, tLabel("moved")).status == sxSat
-    pinDecline(callRmCalc, declKey, feTableIterOrder, tLabel("stale"))
+    check pinFind(callRmCalc, tLabel("stale")).status == sxUnsat
+    pinDecline(callRmCalc, declKey, feTableIterOrder, tLabel("emptied"))
     check pinFind(callRmGen, tLabel("moved")).status == sxSat
-    pinDecline(callRmGen, declKey, feTableIterOrder, tLabel("stale"))
+    check pinFind(callRmGen, tLabel("stale")).status == sxUnsat
+    pinDecline(callRmGen, declKey, feTableIterOrder, tLabel("emptied"))
 
   test "a clear in the body, then a put on the view's slot":
     check pinFind(clearPutBody, tLabel("landed")).status == sxSat

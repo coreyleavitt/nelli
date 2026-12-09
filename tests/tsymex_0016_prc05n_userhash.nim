@@ -1,0 +1,103 @@
+## RFC-0016 PRC-05n step 4b. A key type whose `hash` is the program's own.
+##
+## Nim's `Table` hashes a key with the `hash` its key type resolves to where
+## the Table's routines are instantiated (`genHashImpl`'s open `hash`): an
+## overload the program declares for the key type, `int` and `char`
+## included, wins over `hashes.nim`'s. `tableWalkSim` lays the Table out
+## with the standard library's hashes, so it applies only where the routine
+## the instantiated `[]=` / `del` / `pop` / `take` reaches is `hashes.nim`'s;
+## otherwise the walk takes the free, replay-gated order
+## (`feTableIterOrder`). Every `hash` here maps every key to 0: the keys sit
+## in insertion order from slot 0. With the standard hashes (64 slots,
+## `tsymex_0016_prc05n_backshift`), ordinal 4 is at slot 3, 5 at 6, 7 at 6
+## (or 7 past a 5). Every definite verdict is `pinFind`ed against the
+## compiled run.
+import std/[unittest, strutils, tables, hashes]
+import nelli
+import nelli/symex
+import ./s8cu_helpers
+
+let declKey = cellKey(faGeneric, "prc05n_userhash")
+
+type E = enum e0, e1, e2, e3, e4, e5, e6, e7
+
+proc hash(x: E): Hash = 0
+proc hash(x: char): Hash = 0
+proc hash(x: int): Hash = 0
+proc hash(x: string): Hash = 0
+
+# Inserted 7 then 4: every key collides, 7 is yielded first. The standard
+# hashes would put 4 first (slot 3, 7 at slot 6).
+proc enumFirst(n: int) =
+  var t = initTable[E, int]()
+  t[e7] = n
+  t[e4] = n
+  for k, v in t:
+    if k == e7: symexTarget("sevenFirst")
+    if k == e4: symexTarget("fourFirst")
+    break
+
+proc charFirst(n: int) =
+  var t = initTable[char, int]()
+  t['\7'] = n
+  t['\4'] = n
+  for k, v in t:
+    if k == '\7': symexTarget("sevenFirst")
+    if k == '\4': symexTarget("fourFirst")
+    break
+
+proc intFirst(n: int) =
+  var t = initTable[int, int]()
+  t[7] = n
+  t[4] = n
+  for k in t.keys:
+    if k == 7: symexTarget("sevenFirst")
+    if k == 4: symexTarget("fourFirst")
+    break
+
+proc strFirst(n: int) =
+  var t = initTable[string, int]()
+  t["b"] = n
+  t["a"] = n
+  for k, v in t:
+    if k == "b": symexTarget("bFirst")
+    if k == "a": symexTarget("aFirst")
+    break
+
+# An `mpairs` view: 5 then 4 inserted, both at slot 0 and 1. Nim yields 5,
+# and its `del` backshifts 4 into the view's slot. The standard hashes would
+# yield 4 (slot 3, 5 at slot 6) and leave its slot empty.
+proc enumView(n: int) =
+  if n == 0 or n == 1: return
+  var t = initTable[E, int]()
+  t[e5] = 1
+  t[e4] = n
+  for k, v in t.mpairs:
+    t.del(k)
+    if v == n: symexTarget("moved")
+    if v == 0: symexTarget("emptied")
+    break
+
+suite "tsymex_0016_prc05n_userhash":
+  test "walker version floor":
+    check parseInt(symexWalkerVersion) >= 815
+
+  test "an enum key with its own hash":
+    check pinFind(enumFirst, tLabel("sevenFirst")).status == sxSat
+    pinDecline(enumFirst, declKey, feTableIterOrder, tLabel("fourFirst"))
+
+  test "a char key with its own hash":
+    check pinFind(charFirst, tLabel("sevenFirst")).status == sxSat
+    pinDecline(charFirst, declKey, feTableIterOrder, tLabel("fourFirst"))
+
+  test "an int key with a module-local hash":
+    check pinFind(intFirst, tLabel("sevenFirst")).status == sxSat
+    pinDecline(intFirst, declKey, feTableIterOrder, tLabel("fourFirst"))
+
+  test "a string key with a module-local hash":
+    check pinFind(strFirst, tLabel("bFirst")).status == sxSat
+    pinDecline(strFirst, declKey, feTableIterOrder, tLabel("aFirst"))
+
+  test "an mpairs view over an enum key with its own hash":
+    check pinFind(enumView, tLabel("moved")).status == sxSat
+    pinDecline(enumView, declKey, feTableIterOrder, tLabel("emptied"))

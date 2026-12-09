@@ -6,22 +6,28 @@
 ## (`hash(key) and (slots - 1)`; `hash` of an integer is `hashWangYi1`, of a
 ## string FarmHash) is not cyclically in the gap moves into it. So the slot a
 ## view is on may afterwards be empty or hold another entry, as the keys'
-## hashes and the insertion history decide. The walk does not model the slot
-## layout (Nim's iteration order is already its free, replay-gated order,
-## `feTableIterOrder`): past such a removal the slot holds any present entry
-## or none, a free choice replay-gated under `feTableIterOrder`. An `sxUnsat`
+## hashes and the insertion history decide. Where the layout is known at
+## parse time (a local Table built from `initTable()` by literal-key puts and
+## dels, a body whose changes are literal or on the loop key: W-19i's
+## `tableWalkSim`) the walk is Nim's and the slot exact (step 2, `tabslots`;
+## a string key hashed by its FarmHash port). Elsewhere the walk does not
+## model the layout: past such a removal the slot holds any present entry or
+## none, a free choice replay-gated under `feTableIterOrder`. An `sxUnsat`
 ## holds (every real layout is one of the choices); a candidate is replayed
 ## natively and one Nim does not reach declines. A table emptied (`clear`,
 ## every key deleted) is exact: no slot is filled.
 ##
-## Integer keys used here (`hash(k) and 63` in a 64-slot `initTable()`):
-## 4 -> 3, 5 -> 6, 7 -> 6. So {5, 7} collide (5 at slot 6, 7 at slot 7) and
-## {4, 5} do not. Every definite verdict is `pinFind`ed against the compiled
+## Keys used here (`hash(k) and 63` in a 64-slot `initTable()`, checked in
+## `tsymex_0016_prc05n_farmhash`): 4 -> 3, 9 -> 3, 5 -> 6, 7 -> 6, 60 -> 63,
+## 79 -> 63, "a" -> 35, "b" -> 22. So {5, 7} collide (5 at slot 6, 7 at slot
+## 7) and {4, 5} do not. Every definite verdict is `pinFind`ed against the compiled
 ## run (c and cpp).
 import std/[unittest, strutils, tables]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
+
+let declKey = cellKey(faGeneric, "prc05n_backshift")
 
 # 5 and 7 share home slot 6: the view is on 5 (slot 6) and `del(5)` moves 7
 # into it.
@@ -141,6 +147,18 @@ proc twoWrites(n: int) =
     if v != n: symexTarget("differ")
     break
 
+# The layout not known at parse time (a key from a variable): the free choice.
+proc colDelVar(n: int) =
+  if n == 0: return
+  var five = 5
+  var t = initTable[int, int]()
+  t[five] = 1
+  t[7] = n
+  for k, v in t.mpairs:
+    t.del(k)
+    if v == 0: symexTarget("emptied")
+    break
+
 # Every key deleted: no slot is filled, the view reads zero (exact).
 proc delBoth(n: int) =
   var t = initTable[int, int]()
@@ -182,6 +200,10 @@ suite "tsymex_0016_prc05n_backshift":
     check pinFind(wrapDel, tLabel("kept")).status == sxUnsat
     check pinFind(twoWrites, tLabel("same")).status == sxSat
     check pinFind(twoWrites, tLabel("differ")).status == sxUnsat
+
+  test "a layout not known at parse time: replayed and declined":
+    pinDecline(colDelVar, declKey, feTableIterOrder, tLabel("emptied"),
+               needle = "backshift")
 
   test "string keys: the slot is exact":
     check pinFind(strDel, tLabel("emptied")).status == sxSat

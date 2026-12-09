@@ -34844,6 +34844,27 @@ proc simIntLit(n: NimNode; v: var int64): bool =
   v = p.intVal
   true
 
+var simStrKeyed {.compileTime.}: bool
+  ## RFC-0016 PRC-05n. While `tableWalkSim` reads a Table keyed by `string`:
+  ## a key literal is a string, named in `SlotTable` by its index in
+  ## `simStrKeys`, its hash `genHashStr` (FarmHash).
+var simStrKeys {.compileTime.}: seq[string]
+
+proc simKeyLit(n: NimNode; v, hc: var int64): bool =
+  ## RFC-0016 W-19i / PRC-05n. A key literal: an integer (`simIntLit`, its
+  ## hash `genHash`, `hc` 0), or a string literal of a string-keyed Table.
+  hc = 0
+  if not simStrKeyed: return simIntLit(n, v)
+  let p = simPeel(n)
+  if p.kind notin {nnkStrLit, nnkRStrLit, nnkTripleStrLit}: return false
+  var id = simStrKeys.find(p.strVal)
+  if id < 0:
+    id = simStrKeys.len
+    simStrKeys.add p.strVal
+  v = int64(id)
+  hc = genHashStr(p.strVal)
+  true
+
 proc simIsSym(n, sym: NimNode): bool =
   let p = unwrapHidden(n)
   p.kind == nnkSym and sym != nil and mentionsSym(p, sym)
@@ -34866,16 +34887,20 @@ proc simTabReadOnly(n, tab: NimNode): bool =
     if not simTabReadOnly(c, tab): return false
   true
 
-proc simOperand(n, tab, keySym: NimNode): tuple[isKey, isLen, isLit: bool,
-                                                lit: int64] =
+proc simOperand(n, tab, keySym: NimNode): tuple[isKey, isLen, isLit,
+                                                isStr: bool, lit: int64] =
   ## RFC-0016 W-19i. A comparison operand: the loop key, `len(tab)`, or a
-  ## literal.
+  ## literal (PRC-05n: `isStr`, a string key's, `lit` its id).
   let p = simPeel(n)
+  var hc = 0'i64
   if keySym != nil and simIsSym(p, keySym): result.isKey = true
   elif p.kind == nnkCall and p.len == 2 and p[0].kind == nnkSym and
        p[0].strVal == "len" and isStdlibDecl(p[0]) and simIsSym(p[1], tab):
     result.isLen = true
   elif simIntLit(p, result.lit): result.isLit = true
+  elif simStrKeyed and simKeyLit(p, result.lit, hc):
+    result.isLit = true
+    result.isStr = true
 
 proc simCond(n, tab, keySym: NimNode): SimCond =
   ## RFC-0016 W-19i. A condition `tableWalkSim` decides at each step: `and`,
@@ -34904,6 +34929,12 @@ proc simCond(n, tab, keySym: NimNode): SimCond =
   let side = if l.isLit: r else: l
   if not side.isKey and not side.isLen: return nil
   let kind = if side.isKey: sckKeyCmp else: sckLenCmp
+  let litStr = l.isStr or r.isStr
+  # RFC-0016 PRC-05n: a string key is compared for equality with a string
+  # literal (its id) only; a length with an integer.
+  if kind == sckKeyCmp and simStrKeyed and (not litStr or cmp != scEq) or
+     kind == sckLenCmp and litStr:
+    return nil
   if kind == sckKeyCmp:
     SimCond(kind: sckKeyCmp, cmp: cmp, lit: (if l.isLit: l.lit else: r.lit),
             litLeft: l.isLit)
@@ -34924,12 +34955,13 @@ proc simTabOp(n, tab, keySym: NimNode): SimStmt =
   if name == "[]=" and not simTabReadOnly(n[3], tab): return nil
   let kind = if name == "del": sskDel else: sskPut
   var lit = 0'i64
+  var hc = 0'i64
   if keySym != nil and simIsSym(n[2], keySym):
     if kind == sskDel: SimStmt(kind: sskDel, onLoopKey: true)
     else: SimStmt(kind: sskPut, onLoopKey: true)
-  elif simIntLit(n[2], lit):
-    if kind == sskDel: SimStmt(kind: sskDel, key: lit)
-    else: SimStmt(kind: sskPut, key: lit)
+  elif simKeyLit(n[2], lit, hc):
+    if kind == sskDel: SimStmt(kind: sskDel, key: lit, hc: hc)
+    else: SimStmt(kind: sskPut, key: lit, hc: hc)
   else: nil
 
 proc simHasKind(n: NimNode; kinds: set[NimNodeKind]): bool =
@@ -35029,10 +35061,13 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
        it[0].strVal != "items" or it[1].kind != nnkBracket:
       return false
     var lits: seq[int64]
+    var hcs: seq[int64]
     for e in it[1]:
       var v = 0'i64
-      if not simIntLit(e, v): return false
+      var hc = 0'i64
+      if not simKeyLit(e, v, hc): return false
       lits.add v
+      hcs.add hc
     if simHasKind(s[2], {nnkBreakStmt, nnkContinueStmt, nnkReturnStmt,
                          nnkRaiseStmt}):
       return false
@@ -35040,12 +35075,18 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
     var mutated = false
     let body = simBody(stmtListItems(s[2]), tab, s[0], false, mutated, ok)
     if not ok: return false
-    for v in lits: t.run(body, v)
+    for i, v in lits: t.run(body, v, hcs[i])
   true
 
-proc tableWalkSim(n: NimNode; keysIter: bool; vars: seq[NimNode];
-                  tabTy: IRType; valCopied: bool; ctx: ParseCtx):
-    tuple[ok: bool, keys: seq[int64]] =
+type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
+                    states: seq[ViewState], exact: bool]
+  ## RFC-0016 W-19i / PRC-05n. `tableWalkSim`'s answer: the keys Nim yields
+  ## (`strs`: a string-keyed Table's key ids' strings) and, under an
+  ## `mpairs` view, what the view's slot holds at each point (`exact`: the
+  ## points are told apart by the iteration and the keys present).
+
+proc tableWalkSim(n: NimNode; keysIter, view: bool; vars: seq[NimNode];
+                  tabTy: IRType; valCopied: bool; ctx: ParseCtx): TabSim =
   ## RFC-0016 W-19i. The keys Nim's walk yields, in order, when the table and
   ## the body's changes to it are known at parse time: a local `Table` /
   ## `OrderedTable` with integer keys, built in the loop's own statement
@@ -35055,10 +35096,15 @@ proc tableWalkSim(n: NimNode; keysIter: bool; vars: seq[NimNode];
   ## `tables.nim`'s (`tabslots.walk`); one that never ends, reads past the
   ## slots, or passes `tabSimMaxVisits` is not taken: the loop keeps its
   ## named declines. `ok` false whenever any of this does not hold.
+  ## RFC-0016 PRC-05n: `mpairs` (`view`) too, over a plain Table keyed by an
+  ## integer or a string (`simStrKeyed`): the walk, and the view's slot at
+  ## each point of it (`viewTrace`).
   let flavor = tabTy.tabFlavor
-  if flavor notin {tfPlain, tfOrdered} or tabTy.tabKeyTy.kind != itInt:
+  let strKey = view and flavor == tfPlain and tabTy.tabKeyTy.kind == itString
+  if flavor notin {tfPlain, tfOrdered} or
+     tabTy.tabKeyTy.kind != itInt and not strKey:
     return
-  if not (not keysIter and vars.len == 2 and valCopied or
+  if not (not keysIter and vars.len == 2 and (valCopied or view) or
           keysIter and vars.len == 1):
     return
   if ctx.tabSimSite.forNode == nil or ctx.tabSimSite.forNode != n: return
@@ -35067,16 +35113,27 @@ proc tableWalkSim(n: NimNode; keysIter: bool; vars: seq[NimNode];
   let body = n[^1]
   if simHasKind(body, {nnkContinueStmt}): return
   var t: SlotTable
+  simStrKeyed = strKey
+  simStrKeys = @[]
+  defer: simStrKeyed = false
   if not simHistory(ctx.tabSimSite.prefix, tab, flavor == tfOrdered, t):
     return
   var ok = true
   var mutated = false
   let acts = simBody(stmtListItems(body), tab, vars[0], keysIter, mutated, ok)
   if not ok: return
-  let w = t.walk(acts, tabSimMaxVisits)
-  case w.fin
-  of weEnds: (true, w.visits)
-  of weHangs, weBounded, weOutOfRange: (false, @[])
+  var w: SlotWalk
+  if view:
+    let tr = t.viewTrace(acts, tabSimMaxVisits)
+    w = tr.walk
+    result.states = tr.states
+    result.exact = tr.exact
+  else:
+    w = t.walk(acts, tabSimMaxVisits)
+  if w.fin != weEnds: return (false, @[], @[], @[], false)
+  result.ok = true
+  result.keys = w.visits
+  if strKey: result.strs = simStrKeys
 
 proc ordWalkLast(ivName, lenName: string): IRExpr =
   ## RFC-0016 W-19g. The `for` over an OrderedTable is at its last entry:
@@ -35169,10 +35226,11 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   # RFC-0016 PRC-05a: `values` and `keys` over a Table variable the body
   # stores elements of are exact (`lentTabApplies`).
   # RFC-0016 W-19i: the walk Nim takes, where it is known at parse time.
-  let sim = if live and iterName in ["pairs", "keys"]:
-              tableWalkSim(n, iterName == "keys", vars, tabCls.ty,
-                           alwaysCopied(valTy), ctx)
-            else: (ok: false, keys: newSeq[int64]())
+  # RFC-0016 PRC-05n: and `mpairs`, where the view's slot is then known.
+  let sim = if live and iterName in ["pairs", "keys", "mpairs"]:
+              tableWalkSim(n, iterName == "keys", iterName == "mpairs", vars,
+                           tabCls.ty, alwaysCopied(valTy), ctx)
+            else: default(TabSim)
   var lentView = false
   if not sim.ok and not mutView and
      (iterName != "pairs" or vars.len != 2 or not alwaysCopied(valTy)):
@@ -35204,7 +35262,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   var trip = mkVar(lenName)
   if sim.ok:
     var elems: seq[IRExpr]
-    for k in sim.keys: elems.add mkIntLit(k)
+    for k in sim.keys:
+      elems.add(if sim.strs.len > 0: mkStrLit(sim.strs[k]) else: mkIntLit(k))
     pre.add mkLet(ksName, tSeq(keyTy), mkSeqLit(elems, keyTy))
     pre.add mkLet(lenName, intTy, mkSeqLen(snapIR))
     trip = mkIntLit(int64(sim.keys.len))
@@ -35358,6 +35417,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       # entry or none (`del`'s backshift, `delImplIdx`): a free choice,
       # replay-gated (`mkTabSlotHeld`, `feTableIterOrder`). An entry is
       # named by the first key of a free enumeration of the Table's keys.
+      proc keyLit(k: int64): IRExpr =
+        if sim.strs.len > 0: mkStrLit(sim.strs[k]) else: mkIntLit(k)
       let other =
         if onSlot == nil or not slotModel:
           # A decline records its diagnostic when made: only where placed.
@@ -35367,6 +35428,35 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                     "`del` may refill from another entry -- path degraded " &
                     "to sxUnknown"),
             "a key removed from the Table under an `mpairs` view")
+        elif sim.ok and sim.exact:
+          # RFC-0016 PRC-05n: the Table's layout is known at parse time
+          # (`tableWalkSim`, `viewTrace`): the iteration and the keys present
+          # say what the view's slot holds. A point the trace does not name
+          # cannot be reached while the simulation is Nim's; it declines.
+          var held: seq[IRBranch]
+          var seen: seq[(int, seq[int64])]
+          for st in sim.states:
+            if (st.iter, st.present) in seen: continue
+            seen.add (st.iter, st.present)
+            var c = mkBinop(bAnd,
+              mkBinop(bEq, mkVar(ivName), mkIntLit(int64(st.iter))),
+              mkBinop(bEq, mkSeqLen(tabNow), mkIntLit(int64(st.present.len))))
+            for k in st.present:
+              c = mkBinop(bAnd, c, mkContains(tabNow, keyLit(k)))
+            let arm =
+              if st.holds:
+                mkBlock(@[mkAssign(vkName, keyLit(st.held)),
+                          mkIndexStmt(rl, recv, mkVar(vkName), valTy),
+                          mkAssign(vName, mkVar(rl)),
+                          mkAssign(goneName, mkBoolLit(false))])
+              else: onSlot
+            held.add mkBranch(c, arm)
+          mkIf(held, ctx.declineAtSite(feUnsupportedOp,
+            siteMsg(n, "a key was removed from the Table while iterating " &
+                    "over it, at a point the slot layout simulated at " &
+                    "parse time does not reach -- path degraded to " &
+                    "sxUnknown"),
+            "a key removed from the Table under an `mpairs` view"))
         else:
           let ks = freshSynth(ctx, "tkq")
           let kf = freshSynth(ctx, "tkf")

@@ -71,6 +71,9 @@ type
     of sskPut, sskDel:
       onLoopKey*: bool     ## the key is the loop's key, else `key`
       key*: int64
+      hc*: int64           ## `key`'s hash code; 0: `genHash(key)` (an
+                           ## integer key). RFC-0016 PRC-05n: a string key
+                           ## is an id with its `genHashStr`.
     of sskIf:
       arms*: seq[SimArm]
 
@@ -83,6 +86,14 @@ type
   SlotWalk* = object
     visits*: seq[int64]
     fin*: WalkEnd
+
+  ViewState* = object
+    ## RFC-0016 PRC-05n. What the slot an `mpairs` view is on holds at one
+    ## point of an iteration: the table's keys there, and the slot's entry.
+    iter*: int             ## the iteration (0-based)
+    present*: seq[int64]   ## the keys present, ascending
+    holds*: bool           ## the slot holds an entry
+    held*: int64           ## its key, when it does
 
 func genHash*(key: int64): int64 =
   ## `genHash(key)` for an integer key (`hash[T: Ordinal]`).
@@ -279,10 +290,14 @@ func relay(t: var SlotTable; slots: int; dropKey: int64; drop: bool) =
       continue
     t.rawInsert(old[h].key, old[h].hc, t.probeEmpty(old[h].hc))
 
-func put*(t: var SlotTable; key: int64) =
-  ## `t[key] = v` (`putImpl`): a held key keeps its slot.
+func hcOf(key, hc: int64): int64 =
+  if hc != 0: hc else: genHash(key)
+
+func put*(t: var SlotTable; key: int64; hc0 = 0'i64) =
+  ## `t[key] = v` (`putImpl`): a held key keeps its slot. `hc0`: the key's
+  ## hash code, 0 for `genHash(key)`.
   if t.data.len == 0: t.data = newSeq[SlotCell](tabDefaultSlots)
-  let hc = genHash(key)
+  let hc = hcOf(key, hc0)
   var index = t.rawGet(key, hc)
   if index >= 0: return
   if t.mustRehash:
@@ -291,13 +306,13 @@ func put*(t: var SlotTable; key: int64) =
   t.rawInsert(key, hc, -1 - index)
   inc t.counter
 
-func del*(t: var SlotTable; key: int64) =
+func del*(t: var SlotTable; key: int64; hc0 = 0'i64) =
   ## `t.del(key)`.
   if t.ordered:
     if t.counter == 0: return
     t.relay(t.data.len, key, true)
     return
-  var i = t.rawGet(key, genHash(key))
+  var i = t.rawGet(key, hcOf(key, hc0))
   if i < 0: return
   let msk = t.data.len - 1
   dec t.counter
@@ -327,16 +342,50 @@ func holds*(c: SimCond; t: SlotTable; loopKey: int64): bool =
   of sckOr: c.a.holds(t, loopKey) or c.b.holds(t, loopKey)
   of sckNot: not c.x.holds(t, loopKey)
 
-func run*(t: var SlotTable; body: seq[SimStmt]; loopKey: int64) =
+func run*(t: var SlotTable; body: seq[SimStmt]; loopKey: int64;
+          loopHc = 0'i64) =
   ## The body's table changes for one loop key, in order.
   for s in body:
     case s.kind
-    of sskPut: t.put(if s.onLoopKey: loopKey else: s.key)
-    of sskDel: t.del(if s.onLoopKey: loopKey else: s.key)
+    of sskPut:
+      if s.onLoopKey: t.put(loopKey, loopHc) else: t.put(s.key, s.hc)
+    of sskDel:
+      if s.onLoopKey: t.del(loopKey, loopHc) else: t.del(s.key, s.hc)
     of sskIf:
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
-          t.run(arm.body, loopKey)
+          t.run(arm.body, loopKey, loopHc)
+          break
+
+func viewState(t: SlotTable; iter, slot: int): ViewState =
+  ## RFC-0016 PRC-05n. The table's keys and the slot `slot`'s entry now.
+  result.iter = iter
+  for c in t.data:
+    if c.filled: result.present.add c.key
+  for i in 1 ..< result.present.len:       # insertion sort: VM-safe, small
+    var j = i
+    while j > 0 and result.present[j - 1] > result.present[j]:
+      swap result.present[j - 1], result.present[j]
+      dec j
+  if slot < t.data.len and t.data[slot].filled:
+    result.holds = true
+    result.held = t.data[slot].key
+
+func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
+              iter, slot: int; states: var seq[ViewState];
+              resized: var bool) =
+  ## RFC-0016 PRC-05n. `run`, recording the view's slot after each change.
+  for s in body:
+    case s.kind
+    of sskPut, sskDel:
+      let slots = t.data.len
+      t.run(@[s], loopKey, loopHc)
+      if t.data.len != slots: resized = true
+      states.add t.viewState(iter, slot)
+    of sskIf:
+      for arm in s.arms:
+        if arm.cond == nil or arm.cond.holds(t, loopKey):
+          t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized)
           break
 
 func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
@@ -375,5 +424,45 @@ func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
           return SlotWalk(visits: result.visits, fin: weBounded)
         let k = t.data[h].key
         result.visits.add k
-        t.run(body, k)
+        t.run(body, k, t.data[h].hc)
   result.fin = weEnds
+
+func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int):
+    tuple[walk: SlotWalk, states: seq[ViewState], exact: bool] =
+  ## RFC-0016 PRC-05n. A plain Table's `walk` under an `mpairs` view: at the
+  ## yield and after each change of each iteration, what the slot the view
+  ## is on holds (`delImplIdx`'s backshift may move another entry into it or
+  ## leave it empty). `exact` when no change resized the table (the view
+  ## would be on the freed store) and, within an iteration, the keys present
+  ## decide the slot: two points with the same keys and different entries
+  ## there are told apart by nothing a read of the table sees.
+  result.exact = not t.ordered
+  if t.ordered:
+    result.walk = t.walk(body, maxVisits)
+    return
+  var resized = false
+  let hi = t.data.high
+  for h in 0 .. hi:
+    if h >= t.data.len:
+      result.walk.fin = weOutOfRange
+      result.exact = false
+      return
+    if t.data[h].filled:
+      if result.walk.visits.len >= maxVisits:
+        result.walk.fin = weBounded
+        result.exact = false
+        return
+      let k = t.data[h].key
+      let it = result.walk.visits.len
+      result.walk.visits.add k
+      result.states.add t.viewState(it, h)
+      t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized)
+  result.walk.fin = weEnds
+  if resized: result.exact = false
+  for i in 0 ..< result.states.len:
+    for j in i + 1 ..< result.states.len:
+      let a = result.states[i]
+      let b = result.states[j]
+      if a.iter == b.iter and a.present == b.present and
+         (a.holds != b.holds or a.holds and a.held != b.held):
+        result.exact = false

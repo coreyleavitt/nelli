@@ -13,6 +13,8 @@ import nelli
 import nelli/symex
 import ./s8cu_helpers
 
+let declKey = cellKey(faGeneric, "prc05n_capture")
+
 # ---- (1) a held view after a closure removes its key -------------------------
 # The view is on 5 (slot 6); the closure deletes 5 and 7 backshifts into
 # slot 6: the view reads 7's value.
@@ -84,26 +86,29 @@ proc capOrderBody(n: int) =
     if k == 60: symexTarget("sixty")
     if k == 7: symexTarget("seven")
 
-proc show[T](name: string; r: SymexResult[T]) =
-  var es: seq[string]
-  for e in r.errors: es.add $e.kind
-  echo "PROBE ", name, " ", r.status, " trusted=", r.trusted, " ", es
-
 suite "tsymex_0016_prc05n_capture":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 815
 
-  test "probe":
-    show("capPre moved", pinFind(capPre, tLabel("moved")))
-    show("capPre emptied", pinFind(capPre, tLabel("emptied")))
-    show("capPre stale", pinFind(capPre, tLabel("stale")))
-    show("capBody moved", pinFind(capBody, tLabel("moved")))
-    show("capBody emptied", pinFind(capBody, tLabel("emptied")))
-    show("capBody stale", pinFind(capBody, tLabel("stale")))
-    show("capVal moved", pinFind(capVal, tLabel("moved")))
-    show("capVal emptied", pinFind(capVal, tLabel("emptied")))
-    show("capVal stale", pinFind(capVal, tLabel("stale")))
-    show("capOrder sixty", pinFind(capOrder, tLabel("sixty")))
-    show("capOrder seven", pinFind(capOrder, tLabel("seven")))
-    show("capOrderBody sixty", pinFind(capOrderBody, tLabel("sixty")))
-    show("capOrderBody seven", pinFind(capOrderBody, tLabel("seven")))
+  # No route reaches a routine local Table without naming it: a closure or
+  # a pointer is made by a statement naming the Table, which `simHistory`
+  # (before the loop) and `simBody` (in it) refuse, so these loops take no
+  # parse-time layout and keep the free, replay-gated choice. A top-level
+  # routine (`simCall`) captures no local, and a `var` formal is never
+  # captured. No verdict below rests on the simulation.
+  test "a held view after a closure removes its key":
+    check pinFind(capPre, tLabel("moved")).status == sxSat
+    check pinFind(capPre, tLabel("stale")).status == sxUnsat
+    pinDecline(capPre, declKey, feTableIterOrder, tLabel("emptied"))
+    check pinFind(capBody, tLabel("moved")).status == sxSat
+    check pinFind(capBody, tLabel("stale")).status == sxUnsat
+    pinDecline(capBody, declKey, feTableIterOrder, tLabel("emptied"))
+    pinDecline(capVal, declKey, feTableIterOrder, tLabel("moved"))
+    pinDecline(capVal, declKey, feTableIterOrder, tLabel("stale"))
+    pinDecline(capVal, declKey, feTableIterOrder, tLabel("emptied"))
+
+  test "the walk's order after a closure changes the Table":
+    pinDecline(capOrder, declKey, feTableIterOrder, tLabel("sixty"))
+    pinDecline(capOrder, declKey, feTableIterOrder, tLabel("seven"))
+    pinDecline(capOrderBody, declKey, feTableIterOrder, tLabel("sixty"))
+    pinDecline(capOrderBody, declKey, feTableIterOrder, tLabel("seven"))

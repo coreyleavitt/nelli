@@ -2245,6 +2245,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc05n_backshift",
             # RFC-0016 PRC-05n: the parser's FarmHash / hashWangYi1 port against the native hash.
             "tsymex_0016_prc05n_farmhash",
+            # RFC-0016 PRC-05n step 3: a callee or a pointer holding the view past a removal.
+            "tsymex_0016_prc05n_holders",
             # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.
             "tsymex_0016_snd12_galias_cursor",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.

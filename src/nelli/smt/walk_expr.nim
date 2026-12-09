@@ -365,6 +365,35 @@ proc provenFloatTextLet*(w: WalkCtx; path: Path; e: IRExpr): FloatTextFacts =
   if a.kind notin {svFloat32, svFloat64}: return
   provenFloatTextFacts(w.z3, path, fmtIeeeBits64(a), w.settings)
 
+proc armEnumeratesKeys*(body: IRStmt): bool =
+  ## RFC-0016 INT-100. `body` holds a Table key enumeration (`isTabKeys`,
+  ## through a block, an `if` or a `try`). Its key terms join the run's
+  ## key registry (`containerCard.tabKeys`), which outlives the path: every
+  ## later query of the run carries their byte facts and the quadratic
+  ## cardinality fact (`containerCardConds`, `distinctPresentCount`). An arm
+  ## walked where no execution reaches it grows every query after it: PRC-05n's
+  ## slot-held arm (`mkTabSlotHeld`, a fresh enumeration per reload), walked
+  ## unchecked on dead paths of `sWriteAfterDel`, took the registry from 7
+  ## key terms to 81, its queries to `unknown`, and each walk to its work cap.
+  ## Such an arm is always checked (`ifArmInfeasible`); the check is sound
+  ## whatever it decides (an UNSAT arm is dropped).
+  if body == nil: return false
+  case body.kind
+  of isTabKeys: return true
+  of isBlock:
+    for c in body.stmts:
+      if armEnumeratesKeys(c): return true
+  of isIf:
+    for b in body.branches:
+      if armEnumeratesKeys(b.body): return true
+    return armEnumeratesKeys(body.elseBody)
+  of isTry:
+    for h in body.tryHandlers:
+      if armEnumeratesKeys(h.body): return true
+    return armEnumeratesKeys(body.tryBody) or armEnumeratesKeys(body.tryFinally)
+  else: discard
+  false
+
 proc armDeclines*(body: IRStmt): bool =
   ## RFC-0005 S8ax. `body` is a block of nothing but a decline marker
   ## (`isUnsupported`), the shape `orderOperands` guards with the condition
@@ -640,7 +669,7 @@ proc ifArmInfeasible*(w: var WalkCtx; armPath: Path; last: Z3Bool;
   ## An arm that only declines (`armDeclines`) is always checked: walked
   ## where no execution reaches it, it voids the verdict for nothing.
   let recursive = inRecursiveFrame(w) or armDeclines(body) or
-                  armFloatTextOutside(body)
+                  armFloatTextOutside(body) or armEnumeratesKeys(body)
   if not recursive:
     if not armHeavy(body): return false
     let st = w.ifSites.getOrDefault(site)

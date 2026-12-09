@@ -1959,8 +1959,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-96 (755->756, renumbered from 816 at landing): the symbolic `filter`/`map`/`sort`/`isSorted` recursive definitions carry the RFC-0005 S8bi fuel (a last argument, out only where the base case holds already). No verdict changes; the emitted Z3 terms change, no key bytes change.
     check parseInt(symexWalkerVersion) >= 756
     ## RFC-0016 PRC-05n (756->757, renumbered from 815 at landing): an `mpairs` view held past a removal from a Table of two or more entries takes the slot as any present entry or none, a free choice replay-gated under `feTableIterOrder` (`Ex<THd:`); a Table left with no entry is exact. Verdicts change; key bytes change for a view's loop.
-    check symexWalkerVersion == "757"
     check parseInt(symexWalkerVersion) >= 757
+    ## RFC-0016 INT-100 (757->825, placeholder): an `if` arm holding a Table key enumeration (`isTabKeys`, `armEnumeratesKeys`) is always checked for feasibility before it is walked, as a declining arm is: its key terms join the run-global key registry (`containerCard.tabKeys`) every later query carries (byte facts and the quadratic `distinctPresentCount` cardinality fact). PRC-05n's slot-held arm (a fresh enumeration per reload) was walked unchecked on dead paths, so `sWriteAfterDel`'s registry grew from 7 key terms to 81, its queries went `unknown`, nothing was pruned, and each of three labels ran to the walk work cap (`tsymex_rfc0005_s8cn_views_b` killed at 900 s). Verdicts change (`sxUnknown` at the work cap becomes the exact `sxSat` / `sxUnsat`); key bytes unchanged.
+    check symexWalkerVersion == "825"
+    check parseInt(symexWalkerVersion) >= 825
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

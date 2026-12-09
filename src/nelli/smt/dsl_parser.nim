@@ -18695,8 +18695,13 @@ proc varSymOperand(n: NimNode): NimNode =
   ## RFC-0016 PRC-05k. The symbol a `var` actual names: the argument with the
   ## compiler's `HiddenAddr` peeled, `nil` for anything but a bare symbol (a
   ## field, an element, a dereference: those keep their decline).
+  ## RFC-0016 PRC-05n: on cpp a `var` formal passed on is
+  ## `HiddenAddr(HiddenDeref(t))` where c has `t`: the same location.
   var x = n
   if x.kind == nnkHiddenAddr and x.len == 1: x = x[0]
+  if x.kind == nnkHiddenDeref and x.len == 1 and x[0].kind == nnkSym and
+     x[0].typeKind == ntyVar:
+    x = x[0]
   if x.kind == nnkSym: x else: nil
 
 proc parseTablePop(n, calleeSym: NimNode; preamble: var seq[IRStmt];

@@ -36105,6 +36105,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     let deadOk = posOk and slotModel and sim.ok and not viewAddr and
                  not lentView and freedName.len == 0 and
                  zeroValueForType(valTy) != nil
+    echo "P05NDBG deadOk ", posOk, slotModel, sim.ok, viewAddr, lentView, freedName.len, " ", n.repr.len
     proc overwrites(s: IRStmt; site: int): bool =
       # The reload sets the view, its key and `gone` whatever they were: it
       # is exact at its position and every point there holds an entry (the
@@ -36148,6 +36149,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
         for p in phs:
           if p.ph == s:
             if cont: dead.add s
+            echo "P05NDBG ph site=", p.site, " cont=", cont, " ow=", overwrites(p.s, p.site), " s=", render(p.s)
             return overwrites(p.s, p.site)
         case s.kind
         of isBlock:
@@ -36173,7 +36175,11 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
         of isBreak: brkDies and s.brkLabel.len == 0
         of isAssign: cont and s.aname notin names and not uses(s.avalue)
         of isLet: cont and s.lname notin names and not uses(s.lvalue)
-        else: false
+        else:
+          echo "P05NDBG use ", s.kind, " ", render(s)
+          false
+      echo "P05NDBG names ", names, " clean=", sim.clean
+      for st in sim.byPos: echo "P05NDBG st at=", st.at, " holds=", st.holds, " held=", st.held, " present=", st.present
       discard deadIn(body, true, true)
       for p in phs:
         if p.ph notin dead:

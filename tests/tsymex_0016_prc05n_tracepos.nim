@@ -58,13 +58,15 @@ proc holdSwap4(n: int) =
     break
 
 # The same four changes in one `if` arm: one top-level statement, two of its
-# points with the keys {5, 7} and different slot contents.
+# points with the keys {5, 7} and different slot contents. The arm's
+# condition is one the simulation decides (the loop key against a literal);
+# under a condition it does not (`n > 0`) no layout is simulated at all.
 proc holdSwapIf(n: int) =
   var t = initTable[int, int]()
   t[5] = 1
   t[7] = 2
   for k, v in t.mpairs:
-    if n > 0:
+    if k == 5:
       t.del(5)
       t[5] = 3
       t.del(7)
@@ -83,7 +85,7 @@ proc holdSwapIfRead(n: int) =
   t[5] = 1
   t[7] = 2
   for k, v in t.mpairs:
-    if n > 0:
+    if k == 5:
       t.del(5)
       t[5] = 3
       if v == 2: symexTarget("mid")

@@ -82,6 +82,6 @@ suite "tsymex_0016_prc05n_tracepos":
 
   test "two keys out and back in one statement":
     check pinFind(holdSwapIf, tLabel("five"), pinSettingsConst).status == sxSat
-    # One statement's points: the position does not tell them apart, the
-    # free choice stays (replay-gated).
-    pinDecline(holdSwapIf, declKey, feTableIterOrder, tLabel("seven"))
+    # Step 4h: the reload after the arm's last change is after the `if`
+    # statement: it reads the point after it alone (was a free choice).
+    check pinFind(holdSwapIf, tLabel("seven"), pinSettingsConst).status == sxUnsat

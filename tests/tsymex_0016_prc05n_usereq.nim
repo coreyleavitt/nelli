@@ -136,12 +136,6 @@ proc paramIter(t: Table[H, int]) =
   for k, v in t: inc c
   if c == 2: symexTarget("two")
 
-template probe(nm: string; body: untyped) =
-  try:
-    echo "PROBE ", nm, " ", body
-  except CatchableError as e:
-    echo "PROBE ", nm, " WRONG ", e.msg
-
 suite "tsymex_0016_prc05n_usereq":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 815
@@ -175,6 +169,8 @@ suite "tsymex_0016_prc05n_usereq":
     pinDecline(ordPutTwice, declKey, feUnsupportedOp, tLabel("two"))
     pinDecline(cntInc, declKey, feUnsupportedOp, tLabel("two"))
 
-  test "probe: a Table parameter":
-    probe("paramLen two", pinFind(paramLen, tLabel("two")).status)
-    probe("paramIter two", pinFind(paramIter, tLabel("two")).status)
+  test "a Table parameter of a key type with its own ==":
+    # The witness's Table is built natively with the program's `==`: two
+    # keys the walk holds apart are one entry there.
+    pinDecline(paramLen, declKey, feUnsupportedOp, tLabel("two"))
+    pinDecline(paramIter, declKey, feUnsupportedOp, tLabel("two"))

@@ -257,7 +257,9 @@ proc tabEqReachesStd(n: NimNode; depth: int; seen: var seq[NimNode]): bool =
     if not tabEqReachesStd(c, depth, seen): return false
   true
 
-var tabEqMemo {.compileTime.}: seq[(NimNode, bool)]
+var tabEqMemo {.compileTime.}: Table[string, seq[(NimNode, bool)]]
+  ## Per routine name: each symbol met and its verdict (step 4f: bucketed by
+  ## name, as every call node of a parse asks).
 
 proc tabKeyEqForeign*(op: NimNode): bool =
   ## RFC-0016 PRC-05n step 4e. `op` is a routine of `tables.nim` (or a
@@ -269,8 +271,10 @@ proc tabKeyEqForeign*(op: NimNode): bool =
   ## makes the Table keep duplicates, miss a key it holds, or merge two.
   if op.kind != nnkSym or op.symKind notin {nskProc, nskFunc, nskIterator}:
     return false
-  for (s, v) in tabEqMemo:
-    if s == op: return v
+  let nm = op.strVal
+  if nm in tabEqMemo:
+    for (s, v) in tabEqMemo[nm]:
+      if s == op: return v
   let impl = op.getImpl
   result = false
   let file = impl.lineInfoObj.filename.replace('\\', '/')
@@ -282,7 +286,7 @@ proc tabKeyEqForeign*(op: NimNode): bool =
     seen.add op
     result = impl.kind in RoutineNodes and impl.len > 6 and
              not tabEqReachesStd(impl[6], 0, seen)
-  tabEqMemo.add (op, result)
+  tabEqMemo.mgetOrPut(nm, @[]).add (op, result)
 
 const addrHashCalls = ["hash", "!&", "!$", "xor", "and", "or", "not", "shr",
                        "shl", "+", "-", "*", "div", "mod"]

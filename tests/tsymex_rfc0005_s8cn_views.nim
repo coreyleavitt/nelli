@@ -15,7 +15,7 @@
 ## that each file compiles and runs in under 60 s on the Windows legs where it
 ## can: part 0 took 123 s there, part 1 84 s. Part 2's first test alone runs
 ## 80 to 103 s on Windows.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, tables]
 when not declared(s8cnViewsPart):
   const s8cnViewsPart = 0
@@ -487,7 +487,7 @@ when s8cnViewsPart == 2:
       check symexFind(sRemCalleeSym, tLabel("rj_absent_dead")).status == sxUnsat
       check symexFind(sRemCalleeSym, tLabel("rj_own_dead")).status == sxUnsat
 
-    test "another key after it: the slot depends on the hash, so it declines":
+    test "another key after it: the slot depends on the hash, either reading hits":
       var zero, one = false
       for c in 'a' .. 'z':
         for d in 'a' .. 'z':
@@ -496,10 +496,39 @@ when s8cnViewsPart == 2:
           if r == 1: one = true
       # Both happen among two-letter keys: the view reads the new value, or 0.
       check zero and one
-      declined(sRemAdd, "rb_hash", "del")
-      declined(sRemAddCallee, "rb2_hash", "removed")
-    test "two entries: `del`'s backshift depends on the hashes, so it declines":
-      declined(sRemTwo, "r2_zero", "del")
+      # Moved at walker 757 (RFC-0016 PRC-05n): past the removal the walk
+      # takes either slot content (`mkTabSlotHeld`, a free choice replayed
+      # under `feTableIterOrder`), and both readings hit the label: the slot
+      # emptied by `del` reads 0, or `b` landed on it and it reads 1. Natively
+      # every one-entry input hits it (no resize at 8 slots), so the decline
+      # this pinned was imprecision; `pinFind` replays the witness natively.
+      block:
+        let r = pinFind(sRemAdd, tLabel("rb_hash"))
+        checkpoint "rb_hash " & $r.status & "\n" & show(r.errors)
+        check r.status == sxSat
+        for x in xs:
+          check "rb_hash" in hits(sRemAdd({"a": x}.toTable))
+      # Moved at walker 825 (RFC-0016 INT-100): the callee's removal fork
+      # takes the same free choice, replayed under `feTableIterOrder`, and
+      # its queries no longer go `unknown` on dead arms' key terms, so the
+      # walk reaches it; `delAdd` returns 0 or 1 on every one-entry input.
+      block:
+        let r = pinFind(sRemAddCallee, tLabel("rb2_hash"))
+        checkpoint "rb2_hash " & $r.status & "\n" & show(r.errors)
+        check r.status == sxSat
+        for x in xs:
+          check "rb2_hash" in hits(sRemAddCallee({"a": x}.toTable))
+    test "two entries: `del`'s backshift depends on the hashes, either reading hits":
+      # Moved at walker 757 (RFC-0016 PRC-05n), as `rb_hash`: the slot holds
+      # the backshifted entry or nothing, a free choice replayed under
+      # `feTableIterOrder`; with both values 0 either reading is 0, so the
+      # label is reachable natively (`pinFind` replays the witness).
+      block:
+        let r = pinFind(sRemTwo, tLabel("r2_zero"))
+        checkpoint "r2_zero " & $r.status & "\n" & show(r.errors)
+        check r.status == sxSat
+        check "r2_zero" in hits(sRemTwo({"a": 0, "b": 0}.toTable))
+      check parseInt(symexWalkerVersion) >= 825
 
 when s8cnViewsPart == 3:
   suite "S8cn (3): the callee's table write at a non-literal key":

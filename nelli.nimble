@@ -2251,6 +2251,18 @@ task test, "Run the test suite":
             "tsymex_0016_prc05n_holders",
             # RFC-0016 PRC-05n step 4a: char, enum and bool keys; string-keyed pairs/keys/values; pop and take.
             "tsymex_0016_prc05n_keys",
+            # RFC-0016 PRC-05n step 4b: a key type with its own `hash` keeps the free choice.
+            "tsymex_0016_prc05n_userhash",
+            # RFC-0016 PRC-05n step 4d: a closure capturing the Table takes no simulated layout.
+            "tsymex_0016_prc05n_capture",
+            # RFC-0016 PRC-05n step 4e: a Table or HashSet routine under the program's own `==` declines.
+            "tsymex_0016_prc05n_usereq",
+            # RFC-0016 PRC-05n step 4f: the `==` gaps (HashSet of an enum, builtin keys, borrowed `==`).
+            "tsymex_0016_prc05n_eqgaps",
+            # RFC-0016 PRC-05n step 4f: an OrderedTable view past a `del`, or past a whole-Table store, declines.
+            "tsymex_0016_prc05n_ordview",
+            # RFC-0016 PRC-05n steps 4g-4i: the view's slot by body position; a dead reload takes no choice.
+            "tsymex_0016_prc05n_tracepos",
             # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.
             "tsymex_0016_snd12_galias_cursor",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.

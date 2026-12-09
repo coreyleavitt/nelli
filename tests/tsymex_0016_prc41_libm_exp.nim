@@ -90,5 +90,6 @@ suite "PRC-41b part 2: exp and ln":
     check r.status == sxUnknown
     check not r.trusted
     check r.reasonNamed("libmUnconfirmed")
+    check r.errors.named(beSolverUndef)   # a solver `zsUnknown` (K9c)
     if not r.reasonNamed("libmUnconfirmed"):
       for e in r.errors: echo "  ", e.kind, ": ", e.msg

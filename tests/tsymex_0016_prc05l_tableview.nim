@@ -12,8 +12,11 @@
 ## (`cViewAliases.byAddr`, the `var` view's `syncAddrCells` entry), so the
 ## `var` view's rules carry over: another key added to a one-entry table
 ## leaves the slot where it is (no rehash below the minimum capacity), and
-## the key removed from it empties the slot, which then reads zero. A view
-## passed on to another callee keeps a named decline (PRC-05l-b).
+## the key removed from it empties the slot, which then reads zero.
+## RFC-0016 PRC-05l-b: a view handed on to another callee's by-value formal,
+## and an `mpairs` loop variable passed by value, follow the same rule at
+## that call (`IRStmt.cFormalPass`): the slot again where Nim passes the
+## formal by address, a copy where it copies it.
 import std/[unittest, strutils, sets, tables]
 import nelli
 import nelli/symex
@@ -382,6 +385,7 @@ for a in [-3, 3, 7, 49]:
 suite "tsymex_0016_prc05l_tableview":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 754
+    check parseInt(symexWalkerVersion) >= 830   ## RFC-0016 PRC-05l-b
 
   test "a record of at most three words is copied at the call":
     pin(pSm, "sm_w", false, sxUnsat)

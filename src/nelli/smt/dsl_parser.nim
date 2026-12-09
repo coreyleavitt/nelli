@@ -21917,12 +21917,29 @@ var miElemGuards {.compileTime.}: seq[tuple[mark: string; loc, site: NimNode;
   ## the element is preceded by a check that the length is still `L`
   ## (`miElemGuard`).
 var tabViewGuards {.compileTime.}: seq[tuple[v, loc, site: NimNode;
-                                            snap: string]]
+                                            snap, freed: string]]
   ## RFC-0016 PRC-05m. While a Table's `mpairs` / `mvalues` body is parsed
   ## (`parseTableForLoop`): the loop variable, the Table's location, the loop
   ## and the Table as the iteration began. A read of the variable after a
   ## rehash (`mkTabMovedSince`) reads the store Nim's `enlarge` freed, and
-  ## declines on that path; elsewhere the slot is where it was.
+  ## declines on that path; elsewhere the slot is where it was. PRC-05n step
+  ## 4f: `freed` (an OrderedTable's loop, else "") names the flag set where
+  ## the iteration's body may have run its `del`, which frees the store too.
+
+proc ordFreedDecline(site: NimNode; v, loc, use: string;
+                     ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-05n step 4f. The loop variable of an `mpairs` / `mvalues`
+  ## loop over an OrderedTable used past a `del` (or a `pop` of a present
+  ## key, or a call that may run one): Nim 2.2.10's `del` rebuilds the store
+  ## into a new seq and destroys the old one, a `del` of an absent key too,
+  ## so the variable views freed memory. Undefined: declined, the PRC-05m
+  ## `enlarge` precedent.
+  ctx.declineAtSite(feUnsupportedOp,
+    siteMsg(site, "RFC-0016 PRC-05n: the loop variable `" & v & "` is " &
+            use & " after a `del` of `" & loc & "` (an OrderedTable), or a " &
+            "call that may run one: OrderedTable's del freed the store the " &
+            "variable views (feUnsupportedOp)"),
+    "an OrderedTable `mpairs` view used past a del")
 
 proc pointerCastIR(n: NimNode; preamble: var seq[IRStmt];
                    ctx: ParseCtx): IRExpr =
@@ -23640,6 +23657,9 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                     "count is not known): Nim's `enlarge` freed the store " &
                     "the variable views (feUnsupportedOp)"),
             "an `mpairs` view read after a possible rehash"))])
+        if gd.freed.len > 0:
+          preamble.add mkIf(@[mkBranch(mkVar(gd.freed),
+            ordFreedDecline(gd.site, gd.v.strVal, gd.loc.repr, "read", ctx))])
         break
   if n.kind != nnkSym and n.len == 0 and byRefName(n).len > 0:
     return mkVar(byRefName(n))
@@ -35540,8 +35560,13 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   # which a removal in the body is read (`iekTabRemovedSince`). RFC-0016
   # PRC-05m: and a rehash, at a read of an `mpairs` view (`tabViewGuards`).
   let snapIter = freshSynth(ctx, "tki")
+  # RFC-0016 PRC-05n step 4f: an OrderedTable's `del` frees the store.
+  let freedName = if mutView and tabCls.ty.tabFlavor == tfOrdered:
+                    freshSynth(ctx, "tkx")
+                  else: ""
   if mutView:
-    tabViewGuards.add (v: vars[^1], loc: container, site: n, snap: snapIter)
+    tabViewGuards.add (v: vars[^1], loc: container, site: n, snap: snapIter,
+                       freed: freedName)
   var body = parseLoopBody(n[^1], ctx).body   # a `continue` leaves the body
   if mutView: discard tabViewGuards.pop()
   var pre: seq[IRStmt]
@@ -35610,6 +35635,8 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # path declines. `gone` says the view is on the emptied slot: it reads
     # what was last written there, and a write leaves the table alone.
     let goneName = freshSynth(ctx, "tkg")
+    if freedName.len > 0:
+      loopStmts.add mkLet(freedName, tBool(), mkBoolLit(false))
     loopStmts.add mkLet(goneName, tBool(), mkBoolLit(false))
     loopStmts.add mkLet(viewTrackedName(goneName), tBool(), mkBoolLit(false))
     # RFC-0016 PRC-05n: the key of the entry the view's slot holds. It is the
@@ -35625,8 +35652,7 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # (`mutViewWriteBack`), and the check on each is a query per statement:
     # there, adding a key declines where it is added (`reload`).
     let viewAddr = addrTakenIn(n[^1], vars[^1])
-    proc writeBack(): IRStmt =
-      if lentView: return mkBlock(@[])
+    proc writeBackStore(): IRStmt =
       var wbPre: seq[IRStmt]
       let st =
         if bare.kind == nnkSym:
@@ -35670,6 +35696,14 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       guardPre.add mkIf(@[mkBranch(skip, mkBlock(@[]))],
         mkBlock(@[mkIf(@[mkBranch(grown, grownArm)]), store]))
       mkBlock(guardPre)
+    proc writeBack(): IRStmt =
+      if lentView: return mkBlock(@[])
+      if freedName.len > 0:
+        # Step 4f: a write through the view past a `del` is to freed memory.
+        return mkIf(@[mkBranch(mkVar(freedName), ordFreedDecline(n,
+          vars[^1].strVal, container.repr, "written", ctx))],
+          writeBackStore())
+      writeBackStore()
     # RFC-0005 S8bx (item 3): a call receiving both the view and the table.
     var scratch: seq[IRStmt]
     let tabLoc = parseExpr(container, scratch, ctx)
@@ -35691,8 +35725,39 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
     # RFC-0005 batch 8: a key removed declines where it is removed, as a read
     # of the view past it would read the slot Nim's `del` refills. RFC-0005
     # S8cn (item 4): where the walk knows the slot, it reads it.
+    # RFC-0016 PRC-05n step 4f. An OrderedTable statement that may free the
+    # store the view is on: a `del` (a `pop` of a present key is one, in
+    # the branch where the key is), a closure call, a whole-Table store, or
+    # a call that may reach the Table (it is an actual, or it is reachable
+    # by another name: a global, behind a ref or a `var` formal).
+    let tabRootName = irLocRoot(tabLoc)
+    var rootSym = bare
+    while rootSym.kind == nnkDotExpr and rootSym.len > 0: rootSym = rootSym[0]
+    let reachOther = rootSym.kind != nnkSym or isModuleGlobal(rootSym) or
+                     rootSym.typeKind in {ntyRef, ntyPtr, ntyVar}
+    proc hasIek(e: IRExpr; kinds: set[IRExprKind]): bool =
+      if e == nil: return false
+      if e.kind in kinds: return true
+      for k in irKids(e):
+        if hasIek(k, kinds): return true
+      false
+    proc ordMayFree(s: IRStmt): bool =
+      if s == nil: return false
+      case s.kind
+      of isAssign:
+        hasIek(s.avalue, {iekTableDel, iekClosureCall}) or
+          (s.aname == tabRootName and
+           not hasIek(s.avalue, {iekTableSet, iekZeroValue}))
+      of isLet: hasIek(s.lvalue, {iekTableDel, iekClosureCall})
+      of isCall: not s.opaque and (writesName(s, tabRootName) or reachOther)
+      else: false   # k2: fail-closed: false: a compound statement's leaves are each reloaded (`mutViewWriteBack`)
     proc reload(s: IRStmt): IRStmt =
       var rlPre: seq[IRStmt]
+      if freedName.len > 0 and ordMayFree(s):
+        rlPre.add(if viewAddr:
+                    ordFreedDecline(n, vName, container.repr,
+                                    "held by a pointer", ctx)
+                  else: mkAssign(freedName, mkBoolLit(true)))
       let tabNow = parseExpr(container, rlPre, ctx)
       let recv = liftIndexContainer(parseExpr(container, rlPre, ctx),
                                     tabCls.ty, rlPre, ctx)
@@ -35808,6 +35873,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
       derive.add mkIf(@[mkBranch(mkTabRemovedSince(tabNow, mkVar(snapIter)),
                                  (if exactSim: other else: mkIf(arms, other)))],
                       readNow)
+      if freedName.len > 0:
+        # Step 4f: past a `del` the view is dead; nothing to derive.
+        derive = @[mkIf(@[mkBranch(mkVar(freedName), mkBlock(@[]))],
+                        mkBlock(derive))]
       if viewCall:
         let trk = viewTrackedName(goneName)
         rlPre.add mkIf(@[mkBranch(mkVar(trk),

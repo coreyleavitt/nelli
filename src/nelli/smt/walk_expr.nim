@@ -3771,14 +3771,13 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
   # RFC-0016 PRC-05n step 4d: the loop's simulated trace (`cViewTraces`)
   # for the pair of `cViewAliases` entry `alias`, its keys lowered in the
   # caller; a pair passed on gets none.
-  proc traceFor(alias: int; local: string) =
+  template traceFor(aIx: int; loc: string) =
     for t in stmt.cViewTraces:
-      if t.alias != alias or not callerEnv.hasKey(t.ivName): continue
-      proc keyVal(k: int64): SymVal =
-        let e = if t.strs.len > 0: mkStrLit(t.strs[k])
-                elif t.keyBool: mkBoolLit(k != 0)
-                else: mkIntLit(k)
-        lower(callerEnv, e)
+      if t.alias != aIx or not callerEnv.hasKey(t.ivName): continue
+      template keyVal(k: int64): SymVal =
+        lower(callerEnv, (if t.strs.len > 0: mkStrLit(t.strs[k])
+                          elif t.keyBool: mkBoolLit(k != 0)
+                          else: mkIntLit(k)))
       var states: seq[tuple[iter: int; present: seq[SymVal]; holds: bool;
                             held: SymVal; reset: bool]]
       var seen: seq[(int, seq[int64])]
@@ -3791,7 +3790,7 @@ proc bindViewAliases*(stmt: IRStmt; sig: ProcSig; callerEnv: Env;
         states.add (iter: x.iter, present: ps, holds: x.holds,
                     held: (if x.holds: keyVal(x.held) else: SymVal()),
                     reset: x.reset)
-      w.frame.viewTraces.add (local: local, iv: callerEnv[t.ivName],
+      w.frame.viewTraces.add (local: loc, iv: callerEnv[t.ivName],
                               states: states)
   # RFC-0016 PRC-05n: the loop's gone state, as the callee's marker value
   # (some: the slot is empty; its value, whether that is the key's home).

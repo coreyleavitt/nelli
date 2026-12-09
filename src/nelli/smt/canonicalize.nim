@@ -8939,6 +8939,10 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
           $x.held & "/" & $x.reset
       views.add "trace" & $t.alias & ":" & lookupLocal(env, t.ivName) & ":" &
         $t.strs & ":" & $t.keyBool & ":" & st.join(";")
+    # RFC-0016 PRC-05l-b: whether a formal a view may be handed on to is the
+    # same location or a copy decides what the callee reads through it.
+    for f in s.cFormalPass:
+      views.add "pass" & $f.arg & (if f.byAddr: ":byaddr" else: ":copy")
     "St<Cl:" & s.callee & ";opaque=" & $s.opaque & ";inert=" & $s.opaqueInert &
       ";ret=" & retSlot &
       ";retTy=" & canonicalize(s.retTy) & ";args=[" & args.join(",") & "]" &

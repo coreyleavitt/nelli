@@ -17,6 +17,7 @@
 import std/[unittest, strutils, sets, tables]
 import nelli
 import nelli/symex
+import ./s8cu_helpers
 
 var natHits: HashSet[string]
 
@@ -35,6 +36,21 @@ template pin(fn: typed; lbl: static string; nativeHit: bool;
   ## contradict the other: `sxUnknown` is a named decline.
   block:
     let r = symexFind(fn, tLabel(lbl))
+    var parts: seq[string]
+    for e in r.errors: parts.add $e.kind & ": " & e.msg
+    checkpoint lbl & " " & $r.status & " [" & parts.join(", ") & "]"
+    check (lbl in natHits) == nativeHit
+    check r.status == want
+    check not (nativeHit and r.status == sxUnsat)
+    check not (not nativeHit and r.status == sxSat)
+    if want != sxUnknown: check r.trusted
+
+template pinF(fn: typed; lbl: static string; nativeHit: bool;
+              want: SymexStatusKind) =
+  ## RFC-0016 PRC-05l-b. As `pin`, the definite verdict also reproduced
+  ## natively from the walker's own witness (`pinFind`).
+  block:
+    let r = pinFind(fn, tLabel(lbl))
     var parts: seq[string]
     for e in r.errors: parts.add $e.kind & ": " & e.msg
     checkpoint lbl & " " & $r.status & " [" & parts.join(", ") & "]"
@@ -275,6 +291,8 @@ suite "tsymex_0016_prc05l_tableview":
     pin(pAdd, "add_x", true, sxSat)
     pin(pDel, "del_z", true, sxSat)
     pin(pDel, "del_x", false, sxUnsat)
-  test "a view passed on to another callee: declined":
-    pin(pNest, "nest_w", true, sxUnknown)
-    pin(pNest, "nest_x", false, sxUnknown)
+  test "a view passed on to another callee: the slot through both hops":
+    # RFC-0016 PRC-05l-b: the inner by-value formal is passed by address
+    # too (`O4`, over three words), so it is the slot `rdO4` writes.
+    pinF(pNest, "nest_w", true, sxSat)
+    pinF(pNest, "nest_x", false, sxUnsat)

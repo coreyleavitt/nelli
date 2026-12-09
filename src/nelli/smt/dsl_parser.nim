@@ -1163,7 +1163,8 @@ proc emitStmt*(s: IRStmt): NimNode =
               prefix(posLit, "@"), newLit(s.cGuardRoots),
               emitVarLocs(s.cVarLocs), newLit(s.cVarPtrSafe),   ## RFC-0005 S8bs, S8bn
               newLit(s.cViewAliases),                      ## RFC-0005 S8bx
-              newLit(s.cViewTraces))                       ## RFC-0016 PRC-05n
+              newLit(s.cViewTraces),                       ## RFC-0016 PRC-05n
+              newLit(s.cFormalPass))                       ## RFC-0016 PRC-05l-b
   of isIndex:
     newCall(bindSym"mkIndexStmt",
             newLit(s.ixRetName), emitExpr(s.ixArr),
@@ -16234,6 +16235,36 @@ proc tableViewPeer(n, calleeSym: NimNode; i: int):
                typeCopiedByValue(bare.getTypeInst)
   (found, a[2], not copied)
 
+proc formalPasses(n, calleeSym: NimNode):
+    seq[tuple[arg: int; byAddr: bool]] =
+  ## RFC-0016 PRC-05l-b. For each by-value formal of the direct call `n`
+  ## whose actual is the caller's own formal or a `for` variable of an
+  ## object, tuple or array type, in a call also handing an actual to a
+  ## `var` formal (`IRStmt.cFormalPass`): whether Nim passes it by address
+  ## (`ccgIntroducedPtr`: not on the copied allowlist, as `tableViewPeer`
+  ## decides), so that a view the caller holds of a Table's slot is the
+  ## callee's formal too, or copies it at the call.
+  if calleeSym.kind != nnkSym or not isUserCallee(calleeSym): return
+  var anyVar = false
+  for j in 1 ..< n.len:
+    if formalIsVar(calleeSym, j - 1): anyVar = true
+  if not anyVar: return
+  for i in 1 ..< n.len:
+    if formalIsVar(calleeSym, i - 1): continue
+    var b = n[i]
+    while b.kind in {nnkHiddenStdConv, nnkHiddenSubConv} and b.len > 0:
+      b = b[^1]
+    var a = b
+    while a.kind == nnkHiddenDeref and a.len == 1: a = a[0]
+    if a.kind != nnkSym or symKind(a) notin {nskParam, nskForVar}: continue
+    let ty = b.getTypeInst
+    if ty == nil or ty.typeKind notin {ntyObject, ntyTuple, ntyArray,
+                                       ntyGenericInst}:
+      continue
+    let copied = not formalPassedByAddress(calleeSym, i - 1) and
+                 typeCopiedByValue(ty)
+    result.add (arg: i - 1, byAddr: not copied)
+
 type VarAliasLink = tuple[i, j: int; a, b: NimNode]
   ## RFC-0016 PRC-05h(-b). Two `var` actuals of a direct call (`i < j`,
   ## positions in the call) that are one location when the indices `a` and
@@ -17323,6 +17354,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                                        varMagic = calleeVarMagic(calleeSym))
   let call = mkCall(key, retName, argIRs, retTy, offsetPositions, guards,
                     locs, (if anyVarActual: varSafe else: @[]))
+  call.cFormalPass = formalPasses(n, calleeSym)   ## RFC-0016 PRC-05l-b
   # RFC-0005 S8cn: the actuals are plain (`seqViewPeer`), so the index read
   # here is the one the element was taken at.
   var viewKeys: seq[string]
@@ -17374,6 +17406,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
         varMagic = calleeVarMagic(calleeSym), aliasGone = gones)
       let call1 = mkCall(aliasKey, retName, argIRs, retTy, offsetPositions,
                          guards, locs, (if anyVarActual: varSafe else: @[]))
+      call1.cFormalPass = call.cFormalPass   ## RFC-0016 PRC-05l-b
       for k, v in seqViews:
         var dropped = false
         for g in gones:

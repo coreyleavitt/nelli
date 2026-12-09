@@ -1962,9 +1962,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 757
     ## RFC-0016 PRC-05n-b (757->758, renumbered from 820 at landing): an `mpairs` loop whose body branches on a condition the Table simulation does not decide (one on a parameter) splits the simulated trace per outcome; the loop records the outcome taken (a path code) and the view's reload selects the trace's points by it. Verdicts change (`feTableIterOrder` free choices become `sxUnsat` / `sxSat`); key bytes change for such a loop.
     check parseInt(symexWalkerVersion) >= 758
-    ## RFC-0016 PRC-05l-b (758->830, placeholder): a by-value Table slot view handed on to a further callee, and an `mpairs` view passed by value, follow how Nim passes the formal (`IRStmt.cFormalPass`): the same slot by address, a copy otherwise. Verdicts change (declines become exact); key bytes change for a call carrying `cFormalPass`.
-    check symexWalkerVersion == "830"
-    check parseInt(symexWalkerVersion) >= 830
+    ## RFC-0016 PRC-05l-b (758->759, renumbered from 830 at landing): a by-value Table slot view handed on to a further callee, and an `mpairs` view passed by value, follow how Nim passes the formal (`IRStmt.cFormalPass`): the same slot by address, a copy otherwise. Verdicts change (declines become exact); key bytes change for a call carrying `cFormalPass`.
+    check symexWalkerVersion == "759"
+    check parseInt(symexWalkerVersion) >= 759
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

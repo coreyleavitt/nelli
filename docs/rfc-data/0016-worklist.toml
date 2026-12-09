@@ -853,13 +853,24 @@ pins = ["tsymex_0016_prc05m_capacity", "tsymex_0016_prc05_s8cn", "tsymex_0016_pr
 id = "PRC-05n"
 table = "5.2b"
 title = "`del` of an entry in a two-entry table under a view (hash-dependent backshift)"
-state = "open"
-note = "`feTableIterOrder` \"del\" at head, pinned `delTwo`. A one-entry table's only entry is at its home slot and is decided; past that the slot the view is on depends on the hashes (`rb_hash`, `r2_zero`). The two-entry view forms of `clear` and `pop` (`clearViewTwo`, `popViewTwo`, from PRC-05k) read the same hash-dependent slot after the change and decline `feUnsupportedOp` by name, pinned in `tsymex_0016_prc05k_clearpop`. Stays a NAMED DECLINE: the hash functions of the key types would have to be modelled to decide it."
+state = "closed"
+note = "closed on `wip/w5-p05n` (walker 810 -> 815, placeholder). An `mpairs` view held past a key removal from a Table of two or more entries no longer declines. Nim's `del` (`delImplIdx`) backshifts the probe cluster; where the layout is known at parse time (`tableWalkSim`: integer, char, enum, bool and string-literal keys, the string hash a validated port of `hashFarm`; `pairs`/`keys`/`values`/`mpairs`; `pop`/`take`/`clear`; a call handing the Table to a plain top-level routine) the walk follows Nim's order and the view's slot after each change is exact, selected by the iteration, the keys present and the body statement (two positions per statement), and a reload whose result is dead takes no choice. A callee given the view and a pointer to it follow the same trace. Elsewhere the slot is a free choice replay-gated under `feTableIterOrder`. Soundness closed on the way (trusted wrong verdicts, each pinned natively): a key type whose `==` is the program's own (14 shapes, also HashSet of an enum and builtin keys with a module-local `==`) now declines by name (`tabKeyEqForeign`, `tabParamsUserEq`); an OrderedTable view used past a `del`, and any view past a store of the whole Table, reads freed memory in Nim 2.2.10 and declines; a dead slot written through the view past `clear` or a callee is exact. The full account is the PRC-05n bullet in `canonicalize.nim`. Left open as PRC-05n-b: a body whose `if` condition the simulation does not decide (one on a parameter) has no simulated layout, so every reload there is the free choice."
 source = "PRC-05 (S8cn declines, split 2026-11-29)"
-evidence = "probed at walker 572 (`tsymex_0016_prc05_s8cn`, c and cpp)"
+evidence = "branch gate at 2a6230b1 (local, one at a time): 27 suites on c and 5 on cpp rc=0; mutations per step recorded in `scratchpad/p05n-green4-handoff.md` (each guard and each selection made a no-op turns its pins red with trusted wrong verdicts); landing gate on eos below"
 cells = []
-pins = ["tsymex_0016_prc05_s8cn"]
+pins = ["tsymex_0016_prc05_s8cn", "tsymex_0016_prc05n_backshift", "tsymex_0016_prc05n_farmhash", "tsymex_0016_prc05n_holders", "tsymex_0016_prc05n_keys", "tsymex_0016_prc05n_userhash", "tsymex_0016_prc05n_capture", "tsymex_0016_prc05n_usereq", "tsymex_0016_prc05n_eqgaps", "tsymex_0016_prc05n_ordview", "tsymex_0016_prc05n_tracepos"]
 
+
+[[row]]
+id = "PRC-05n-b"
+table = "5.2b"
+title = "An `mpairs` loop whose body branches on a condition the Table simulation does not decide (one on a parameter) has no simulated layout, so every reload of the view past a removal is the free choice"
+state = "open"
+note = "`tableWalkSim` decides an `if` only on the loop key or `len` against a literal; any other condition (`if n > 0`) sets `sim.ok` false for the whole loop, and every reload there, even a read one, is the `feTableIterOrder` free choice. Plan: simulate an undecided condition by splitting the trace per arm, each arm's states carrying the condition (or its negation) as a guard, so the reload selects among the points whose guard holds on the path; the shape is `holdSwapIf` with `n > 0` (`tests/tsymex_0016_prc05n_tracepos.nim`, comment at line 63)."
+source = "PRC-05n step 4i"
+evidence = "PRC-05n 4i run `p05n4i-red`: `holdSwapIf` with `n > 0`, `seven` `sxUnknown` with and without the liveness change"
+cells = []
+pins = ["tsymex_0016_prc05n_tracepos"]
 [[row]]
 id = "PRC-05o"
 table = "5.2b"

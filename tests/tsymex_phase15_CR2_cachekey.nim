@@ -1967,8 +1967,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-100 (759->760, renumbered from 825 at landing): an `if` arm holding a Table key enumeration (`isTabKeys`, `armEnumeratesKeys`) is always checked for feasibility before it is walked, as a declining arm is: its key terms join the run-global key registry (`containerCard.tabKeys`) every later query carries (byte facts and the quadratic `distinctPresentCount` cardinality fact). PRC-05n's slot-held arm (a fresh enumeration per reload) was walked unchecked on dead paths, so `sWriteAfterDel`'s registry grew from 7 key terms to 81, its queries went `unknown`, nothing was pruned, and each of three labels ran to the walk work cap (`tsymex_rfc0005_s8cn_views_b` killed at 900 s). Verdicts change (`sxUnknown` at the work cap becomes the exact `sxSat` / `sxUnsat`); key bytes unchanged.
     check parseInt(symexWalkerVersion) >= 760
     ## RFC-0016 PRC-05n-c (760->761, renumbered from 840 at landing): an undecided `if` inside a routine a simulated `mpairs` body calls splits the trace, its outcomes recorded at the call; key bytes change only for such a loop.
-    check symexWalkerVersion == "761"
     check parseInt(symexWalkerVersion) >= 761
+    ## RFC-0016 INT-102 (761->855, placeholder): a global of the marker runtime (`symexHitSink`, reached through a label) is no closure a Table slot's callee reaches; the PRC-52 slot call is exact. Verdicts change; key bytes unchanged.
+    check symexWalkerVersion == "855"
+    check parseInt(symexWalkerVersion) >= 855
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

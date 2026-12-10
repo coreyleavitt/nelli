@@ -5,7 +5,7 @@
 ## modelled or declined by name (`magicAxis`, `varMagicDecline`). This
 ## file scans the stdlib's system sources for `var`-parameter magics, so a
 ## toolchain that adds one fails here until it is classified.
-from ./s8cu_helpers import named
+import ./s8cu_helpers
 import std/[unittest, os, strutils, compilesettings, sets]
 import nelli
 import nelli/symex
@@ -14,16 +14,6 @@ import nelli/smt/canonicalize
 import nelli/smt/dsl_parser
 import nelli/smt/admission   # ADM-1: `keys`
 import nelli/smt/magic_rows  # K4a: the magic axis
-
-proc show(errs: seq[SymexErrorInfo]): string =
-  var parts: seq[string]
-  for e in errs: parts.add $e.kind & "/" & $e.severity & ": " & e.msg
-  "[" & parts.join(", ") & "]"
-
-proc hasMsg(errs: seq[SymexErrorInfo], needle: string): bool =
-  for e in errs:
-    if needle in e.msg: return true
-  false
 
 const nimLib = querySetting(libPath)
 
@@ -54,14 +44,28 @@ proc scanVarParamMagics(file: string): seq[tuple[routine, magic: string]] =
           result.add (routine: head[1], magic: magic)
     inc i
 
-type FinRef = ref object
-  v: int
+type
+  FinRef = ref object   # a finalizer with nothing to observe
+    v: int
+  FinObs = ref object   # a finalizer that writes a global
+    v: int
+var gFinObs = 0
 proc finRef(x: FinRef) {.nimcall.} = discard
+proc finObs(x: FinObs) {.nimcall.} = gFinObs = gFinObs + 1
 
 proc pnew(x: int) =
   var p: FinRef
   new(p, finRef)
   if x == 1: symexTarget("new_finalizer")
+proc pnewUnsat(x: int) =
+  var p: FinRef
+  new(p, finRef)
+  if p.v != 0: symexTarget("new_finalizer")
+proc pnewObserved(x: int) =
+  var p: FinObs
+  new(p, finObs)
+  p = nil
+  if gFinObs == 1 and x == 1: symexTarget("new_finalizer")
 
 proc idx(i: int): int = i + 1
 
@@ -69,6 +73,14 @@ proc pswapImpure(x: int) =
   var a = [x, 1, 2]
   swap(a[idx(x and 1)], a[0])   # an index with a call: read once, not twice
   if a[0] == 1: symexTarget("swap_impure")
+proc pswapImpureUnsat(x: int) =
+  var a = [x, 1, 2]
+  swap(a[idx(x and 1)], a[0])
+  if a[0] == 3: symexTarget("swap_impure")
+
+let newFinCell = cellKey(axMagic, "NewFinalize")
+let swapCell = cellKey(axMagic, "Swap")
+let scanDom = sampled([0, 1, 2, 3])
 
 suite "S8bl (1): every system magic with a var parameter is classified":
   test "the scan sees the stdlib's var-parameter magics":
@@ -93,17 +105,21 @@ suite "S8bl (1): every system magic with a var parameter is classified":
       check m.magic in classified
 
   test "a declined magic is a decline that names it, never a no-op":
-    let r = symexFind(pnew, tLabel("new_finalizer"))
-    checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedOp)
-    check r.errors.hasMsg("`new`")
-    check r.errors.hasMsg("magic \"NewFinalize\"")
-    let d = symexFind(pswapImpure, tLabel("swap_impure"))
-    checkpoint $d.status & " " & show(d.errors)
-    check d.status == sxUnknown
-    check d.errors.named(feUnsupportedOp)
-    check d.errors.hasMsg("magic \"Swap\"")
+    # `new(p, finalizer)` with a finalizer that writes a global is observed
+    # (it runs when the last reference goes): declined by name (PRC-19).
+    pinDecline(pnewObserved, newFinCell, feUnsupportedOp,
+               target = tLabel("new_finalizer"), needle = "`new(p, finalizer)`")
+
+  test "a modelled var magic is exact, never a no-op (INT-108)":
+    # INT-108: PRC-19 (walker 540) models `new(p, finalizer)` for a finalizer
+    # with nothing to observe, and PRC-28 (walker 543) evaluates the call in
+    # a `swap` index once, in order. Both were pinned as declines here and the
+    # pins went stale; each is now exact, sat and refuting twin, both judged
+    # against the native run.
+    check pinExact(pnew, newFinCell, tLabel("new_finalizer"), scanDom).status == sxSat
+    check pinExact(pnewUnsat, newFinCell, tLabel("new_finalizer"), scanDom).status == sxUnsat
+    check pinExact(pswapImpure, swapCell, tLabel("swap_impure"), scanDom).status == sxSat
+    check pinExact(pswapImpureUnsat, swapCell, tLabel("swap_impure"), scanDom).status == sxUnsat
 
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 213

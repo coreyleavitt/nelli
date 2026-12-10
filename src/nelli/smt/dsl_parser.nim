@@ -33425,8 +33425,21 @@ var simPosMark {.compileTime.}: tuple[body: NimNode; name: string;
   ## expanded section, an address alias's rest), so the marks are not the
   ## simulation's and the loop does not read them.
 
+type SimShadowIf = ref object
+  ## RFC-0016 PRC-05n-c. An `if` of a routine the simulated `mpairs` body
+  ## calls (`simCall`) that is split (`guarded`) or holds one that is, as
+  ## the call site records its outcomes (`simGuardMark.calls`): per branch,
+  ## the condition over the call's actuals (nil: the `else`) and the arm's
+  ## own such `if`s, in order.
+  guarded: bool
+  conds: seq[NimNode]
+  arms: seq[seq[SimShadowIf]]
+
 var simGuardMark {.compileTime.}: tuple[ifs: seq[NimNode]; name: string;
-                                       hit: seq[bool]]
+                                       hit: seq[bool];
+                                       calls: seq[tuple[call: NimNode;
+                                                        shadow: seq[SimShadowIf]]];
+                                       callHit: seq[bool]]
   ## RFC-0016 PRC-05n-b. An `mpairs` loop whose simulated trace splits at
   ## `if`s it does not decide (`TabSim.guards`): while its body is parsed,
   ## each such `if` (found by line info and shape) records the outcome it
@@ -33435,6 +33448,10 @@ var simGuardMark {.compileTime.}: tuple[ifs: seq[NimNode]; name: string;
   ## select the trace by (`ViewState.code`). `hit`: each was found; one
   ## that was not records no digit, so the codes are not the trace's and the
   ## loop's reloads take the free choice.
+  ## RFC-0016 PRC-05n-c: `calls`, the body's calls whose routine splits the
+  ## trace at its own `if`s: the statement making each call first records
+  ## those `if`s' outcomes (`shadow`, over the call's actuals), as the
+  ## callee is about to take them; `callHit` as `hit`.
 
 proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
                     posName = ""): IRStmt =
@@ -35328,6 +35345,19 @@ var simGuardView {.compileTime.}: NimNode
   ## (`SimStmt.guarded`). nil: such an `if` is not simulated.
 var simGuardIfs {.compileTime.}: seq[NimNode]
   ## The `if`s so split, which the parsed loop instruments (`simGuardMark`).
+var simShadowFormals {.compileTime.}: seq[tuple[formal, actual: NimNode]]
+  ## RFC-0016 PRC-05n-c. While `simBody` reads a routine the loop's body
+  ## calls (`simCall`, depth 1): its scalar, non-`var` formals with their
+  ## actuals, when every actual of the call is `simShadowActual`. A formal
+  ## so passed is a copy made at the call, fixed for the whole call, so a
+  ## condition over these alone (`simShadowCond`) takes the same value at
+  ## the call site, over the actuals, as at the callee's `if`.
+var simCalleeIfs {.compileTime.}: seq[NimNode]
+  ## RFC-0016 PRC-05n-c. The callee's `if`s split so (depth 1).
+var simGuardCalls {.compileTime.}: seq[tuple[call: NimNode;
+                                            shadow: seq[SimShadowIf]]]
+  ## RFC-0016 PRC-05n-c. The loop body's calls holding such `if`s, with
+  ## their outcomes over the actuals (`simGuardMark.calls`).
   ## RFC-0016 PRC-05n step 4a. The variables of the loop `tableWalkSim`
   ## reads: a `pop` / `take` writing one is not simulated.
 
@@ -35561,6 +35591,129 @@ proc simGuardPure(n: NimNode): bool =
   of nnkSym, nnkCharLit..nnkUInt64Lit: true
   else: false  # k2: fail-closed: false: the condition does not split (the free choice)
 
+const simShadowOps = ["==", "<", "<=", "and", "or", "not", "xor"]
+  ## RFC-0016 PRC-05n-c. The stdlib operators a callee's split condition
+  ## may apply (`simShadowCond`): over scalars none raises, so evaluating
+  ## the condition early at the call site raises nothing the callee would
+  ## not.
+
+proc simShadowFormal(n: NimNode): bool =
+  for f in simShadowFormals:
+    if containsSym(@[f.formal], n): return true
+  false
+
+proc simShadowCond(n: NimNode): bool =
+  ## RFC-0016 PRC-05n-c. `n` compares and combines (`simShadowOps`) only the
+  ## callee's copied formals (`simShadowFormals`), literals, constants and
+  ## enum fields: it reads nothing the callee's statements before its `if`
+  ## could change.
+  case n.kind
+  of nnkSym:
+    n.symKind in {nskConst, nskEnumField} or simShadowFormal(n)
+  of nnkCharLit..nnkUInt64Lit, nnkFloatLit..nnkFloat64Lit: true
+  of nnkHiddenStdConv, nnkHiddenSubConv:
+    n.len == 2 and simShadowCond(n[1])
+  of nnkPar: n.len == 1 and simShadowCond(n[0])
+  of nnkStmtListExpr:
+    n.len == 2 and n[0].kind == nnkEmpty and simShadowCond(n[1])
+  of nnkInfix, nnkPrefix, nnkCall:
+    if n.len < 2 or n[0].kind != nnkSym or n[0].strVal notin simShadowOps or
+       not isStdlibDecl(n[0]):
+      return false
+    for i in 1 ..< n.len:
+      if not simShadowCond(n[i]): return false
+    true
+  else: false  # k2: fail-closed: false: the callee's `if` does not split (the free choice)
+
+proc simShadowActual(a: NimNode): bool =
+  ## RFC-0016 PRC-05n-c. An actual whose evaluation has no side effect: a
+  ## literal, a variable, parameter or constant (not the `mpairs` view, whose
+  ## value hangs on the layout simulated), a hidden conversion or deref of
+  ## one, or a builtin `len` / `high` / `low` of one. With every actual so,
+  ## the call site may evaluate them again just before the statement and
+  ## read what the call is handed.
+  case a.kind
+  of nnkCharLit..nnkUInt64Lit, nnkFloatLit..nnkFloat64Lit,
+     nnkStrLit..nnkTripleStrLit, nnkNilLit:
+    true
+  of nnkSym:
+    a.symKind in {nskConst, nskEnumField, nskLet, nskVar, nskParam,
+                  nskForVar, nskResult} and
+      not (simGuardView != nil and mentionsSym(a, simGuardView))
+  of nnkHiddenStdConv, nnkHiddenSubConv:
+    a.len == 2 and simShadowActual(a[1])
+  of nnkHiddenDeref, nnkHiddenAddr:
+    a.len == 1 and simShadowActual(a[0])
+  of nnkCall, nnkCommand:
+    a.len == 2 and isBuiltinNamed(a[0], ["len", "high", "low"]) and
+      simShadowActual(a[1])
+  else: false  # k2: fail-closed: false: the callee's `if`s do not split (the free choice)
+
+proc simShadowSubst(n: NimNode): NimNode =
+  ## RFC-0016 PRC-05n-c. `n` with each copied formal spelled as its actual.
+  if n.kind == nnkSym:
+    for f in simShadowFormals:
+      if containsSym(@[f.formal], n): return copyNimTree(f.actual)
+    return n
+  result = copyNimNode(n)
+  for c in n: result.add simShadowSubst(c)
+
+proc simIsCalleeIf(n: NimNode): bool =
+  for g in simCalleeIfs:
+    if g.lineInfo == n.lineInfo and g == n: return true
+  false
+
+proc simHoldsCalleeIf(n: NimNode): bool =
+  if n.kind == nnkIfStmt and simIsCalleeIf(n): return true
+  for c in n:
+    if simHoldsCalleeIf(c): return true
+  false
+
+proc simShadowOf(n: NimNode; ok: var bool): seq[SimShadowIf] =
+  ## RFC-0016 PRC-05n-c. The callee body `n`'s split `if`s (`simCalleeIfs`)
+  ## and the `if`s holding them, in the order they run, each condition over
+  ## the call's actuals. `ok` false when a condition on the way is not a
+  ## `simShadowCond` (one on the Table, say): the call site cannot tell
+  ## which split `if`s the callee reaches.
+  if not simHoldsCalleeIf(n): return
+  if n.kind == nnkIfStmt:
+    let sh = SimShadowIf(guarded: simIsCalleeIf(n))
+    for br in n:
+      if br.kind == nnkElifBranch:
+        if not simShadowCond(br[0]):
+          ok = false
+          return
+        sh.conds.add simShadowSubst(br[0])
+      elif br.kind == nnkElse:
+        sh.conds.add nil
+      else:
+        ok = false
+        return
+      sh.arms.add simShadowOf(br[^1], ok)
+      if not ok: return
+    return @[sh]
+  for c in n:
+    result.add simShadowOf(c, ok)
+    if not ok: return
+
+proc simCallNodeOf(s: NimNode): NimNode =
+  ## RFC-0016 PRC-05n-c. The call a statement makes as `simCall` reads it
+  ## (bare, `discard`ed, a `let` / `var` initializer or an assignment's
+  ## value), or nil.
+  var call = s
+  case s.kind
+  of nnkDiscardStmt:
+    if s.len != 1: return nil
+    call = s[0]
+  of nnkLetSection, nnkVarSection:
+    if s.len != 1 or s[0].kind != nnkIdentDefs or s[0].len != 3: return nil
+    call = s[0][2]
+  of nnkAsgn:
+    call = s[1]
+  else: discard
+  call = simPeel(call)
+  if call.kind in {nnkCall, nnkCommand}: call else: nil
+
 proc simGuardCond(c, tab: NimNode): bool =
   ## RFC-0016 PRC-05n-b. An `if` condition the simulation may split on
   ## rather than decide: it calls nothing but a builtin `len` / `high` /
@@ -35569,8 +35722,14 @@ proc simGuardCond(c, tab: NimNode): bool =
   ## values hang on the very layout simulated. Only in the loop's own body
   ## (not a callee `simCall` reads: the parsed loop records the outcome
   ## taken where it runs, `simGuardMark`).
-  simGuardView != nil and simCallStack.len == 0 and simGuardPure(c) and
-    not mentionsSym(c, tab) and not mentionsSym(c, simGuardView)
+  ## RFC-0016 PRC-05n-c: or in a routine the body calls (depth 1), a
+  ## condition over its copied formals alone (`simShadowCond`), whose
+  ## outcomes the call site records.
+  simGuardView != nil and
+    (simCallStack.len == 0 and simGuardPure(c) and
+       not mentionsSym(c, tab) and not mentionsSym(c, simGuardView) or
+     simCallStack.len == 1 and simShadowFormals.len > 0 and
+       simShadowCond(c))
 
 proc simModuleOf(sym: NimNode): NimNode =
   ## RFC-0016 PRC-05n step 4c. The module `sym` is declared in, or nil.
@@ -35660,6 +35819,27 @@ proc simCall(s, tab, keySym, lentSym: NimNode;
     if keySym != nil and simIsSym(p, keySym) or simKeyLit(p, v, hc):
       binds.add (f.sym, p)
   if tabFormal == nil: refuse()
+  # RFC-0016 PRC-05n-c: a call the loop's body makes may split the trace at
+  # the callee's own `if`s over its copied formals (`simShadowFormals`),
+  # when every actual is free of side effects (`simShadowActual`).
+  let shadowSite = simCallStack.len == 0 and simGuardView != nil
+  var shadowFormals: seq[tuple[formal, actual: NimNode]]
+  var pureActuals = shadowSite
+  if shadowSite:
+    for i, f in formals:
+      let a = call[i + 1]
+      if simIsSym(a, tab): continue
+      if not simShadowActual(a):
+        pureActuals = false
+        break
+      if f.ty.kind != nnkVarTy and
+         f.sym.typeKind in {ntyBool, ntyChar, ntyEnum, ntyInt .. ntyUInt64,
+                            ntyRange}:
+        shadowFormals.add (f.sym, a)
+  var outerShadow = simShadowFormals   # a copy: restored below, so never a VM alias (S8ab)
+  var outerCalleeIfs = simCalleeIfs    # a copy: restored below, so never a VM alias (S8ab)
+  simShadowFormals = (if pureActuals: shadowFormals else: @[])
+  simCalleeIfs = @[]
   let nb = simBinds.len
   let nl = simLoopVars.len
   simBinds.add binds
@@ -35672,6 +35852,17 @@ proc simCall(s, tab, keySym, lentSym: NimNode;
   simBinds.setLen nb
   simCallStack.setLen simCallStack.len - 1
   simLoopVars.setLen nl
+  if ok and shadowSite and simCalleeIfs.len > 0:
+    # Two split `if`s alike (a template's expansions) are not told apart.
+    for i in 0 ..< simCalleeIfs.len:
+      for j in i + 1 ..< simCalleeIfs.len:
+        if simCalleeIfs[i].lineInfo == simCalleeIfs[j].lineInfo and
+           simCalleeIfs[i] == simCalleeIfs[j]:
+          ok = false
+    let shadow = if ok: simShadowOf(body, ok) else: @[]
+    if ok: simGuardCalls.add (call: call, shadow: shadow)
+  simShadowFormals = outerShadow
+  simCalleeIfs = outerCalleeIfs
 
 proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
              mutated: var bool; ok: var bool): seq[SimStmt] =
@@ -35748,7 +35939,9 @@ proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
       if arms.len + 1 >= int(pathRadix):
         ok = false
         return
-      simGuardIfs.add s
+      # RFC-0016 PRC-05n-c: a callee's, whose outcomes its call records.
+      if simCallStack.len == 0: simGuardIfs.add s
+      else: simCalleeIfs.add s
     result.add SimStmt(kind: sskIf, arms: arms, guarded: guarded)
     mutated = anyMut
 
@@ -35822,7 +36015,9 @@ proc simHistory(prefix: NimNode; tab: NimNode; ordered: bool;
 
 type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
                     states, byPos: seq[ViewState]; clean: seq[bool];
-                    exact, exactAll: bool; guards: seq[NimNode]]
+                    exact, exactAll: bool; guards: seq[NimNode];
+                    calls: seq[tuple[call: NimNode;
+                                     shadow: seq[SimShadowIf]]]]
   ## RFC-0016 W-19i / PRC-05n. `tableWalkSim`'s answer: the keys Nim yields
   ## (`strs`: a string-keyed Table's key ids' strings) and, under an
   ## `mpairs` view, what the view's slot holds at each point (`exactAll`:
@@ -35831,7 +36026,8 @@ type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
   ## `ViewState.at`, among `byPos`, each statement's points; step 4h,
   ## `clean`: by those at one position alone). PRC-05n-b: `guards`, the
   ## `if`s split per outcome, whose path code (`ViewState.code`) the parsed
-  ## loop records.
+  ## loop records. PRC-05n-c: `calls`, the body's calls whose routine splits
+  ## it (`simGuardMark.calls`).
 
 proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
                   vars: seq[NimNode]; tabTy: IRType; valCopied: bool;
@@ -35873,11 +36069,13 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   simLoopVars = vars
   simGuardView = nil
   simGuardIfs = @[]
+  simGuardCalls = @[]
   defer:
     simStrKeyed = false
     simLoopVars = @[]
     simGuardView = nil
     simGuardIfs = @[]
+    simGuardCalls = @[]
   if not simHistory(ctx.tabSimSite.prefix, tab, flavor == tfOrdered, t):
     return
   var ok = true
@@ -35905,10 +36103,22 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
       if simGuardIfs[i].lineInfo == simGuardIfs[j].lineInfo and
          simGuardIfs[i] == simGuardIfs[j]:
         return
+  # RFC-0016 PRC-05n-c: likewise the calls whose callee splits. The call
+  # site records the callee's outcomes before the callee runs: a raise in
+  # the callee before its `if` leaves a code it did not take, which only a
+  # handler or a `finally` in the body could read; with one, no trace.
+  for i in 0 ..< simGuardCalls.len:
+    for j in i + 1 ..< simGuardCalls.len:
+      if simGuardCalls[i].call.lineInfo == simGuardCalls[j].call.lineInfo and
+         simGuardCalls[i].call == simGuardCalls[j].call:
+        return
+  if simGuardCalls.len > 0 and
+     simHasKind(body, {nnkTryStmt, nnkDefer, nnkFinally, nnkExceptBranch}):
+    return
   var w: SlotWalk
   if view:
     let tr = t.viewTrace(acts, tabSimMaxVisits, items.len,
-                         simGuardIfs.len > 0)
+                         simGuardIfs.len > 0 or simGuardCalls.len > 0)
     w = tr.walk
     result.states = tr.states
     result.exact = tr.exact
@@ -35918,9 +36128,10 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   else:
     w = t.walk(acts, tabSimMaxVisits)
   if w.fin != weEnds:
-    return (false, @[], @[], @[], @[], @[], false, false, @[])
+    return (false, @[], @[], @[], @[], @[], false, false, @[], @[])
   result.ok = true
   result.guards = simGuardIfs
+  result.calls = simGuardCalls
   result.keys = w.visits
   if strKey: result.strs = simStrKeys
 
@@ -36057,17 +36268,22 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   if posName.len > 0:
     simPosMark = (body: n[^1], name: posName, hit: false, broken: false)
   # RFC-0016 PRC-05n-b: the path code through the `if`s the trace splits at.
-  let pathName = if posName.len > 0 and sim.guards.len > 0:
+  let pathName = if posName.len > 0 and
+                    (sim.guards.len > 0 or sim.calls.len > 0):
                    freshSynth(ctx, "tkg")
                  else: ""
   var outerGuard = simGuardMark   # a copy: restored below, so never a VM alias (S8ab)
   simGuardMark = (ifs: (if pathName.len > 0: sim.guards else: @[]),
                   name: pathName,
                   hit: newSeq[bool](if pathName.len > 0: sim.guards.len
-                                    else: 0))
+                                    else: 0),
+                  calls: (if pathName.len > 0: sim.calls else: @[]),
+                  callHit: newSeq[bool](if pathName.len > 0: sim.calls.len
+                                        else: 0))
   var body = parseLoopBody(n[^1], ctx).body   # a `continue` leaves the body
   var guardsHit = true
   for h in simGuardMark.hit: guardsHit = guardsHit and h
+  for h in simGuardMark.callHit: guardsHit = guardsHit and h
   simGuardMark = outerGuard
   # A body that is one statement (not a list) is its statement 0.
   let posOk = posName.len > 0 and not simPosMark.broken and
@@ -40741,7 +40957,54 @@ proc procSeqGlobalStmtKind(n: NimNode): bool =
     true
   else: return false  # k2: fail-closed: false: a compound statement's own expressions reach parseExpr's check, its nested statements this one
 
+proc parseStmtCore(n: NimNode, ctx: ParseCtx): IRStmt
+
+proc simShadowIR(shs: seq[SimShadowIf]; name: string;
+                 ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-05n-c. The callee's split `if`s' outcomes (`shadow`), as
+  ## the call site records them in the path code `name`: one digit per split
+  ## `if` reached, the branch index plus one (the fall-through's
+  ## `conds.len + 1`), as `parseStmt`'s `if` records a body's own.
+  proc digit(i: int): IRStmt =
+    mkAssign(name, mkBinop(bAdd, mkBinop(bMul, mkVar(name),
+                                         mkIntLit(pathRadix)),
+                           mkIntLit(int64(i + 1))))
+  var stmts: seq[IRStmt]
+  for sh in shs:
+    var arms: seq[CondArm]
+    var elseBody: IRStmt = nil
+    for i in 0 ..< sh.conds.len:
+      var body = simShadowIR(sh.arms[i], name, ctx)
+      if sh.guarded: body = mkBlock(@[digit(i), body])
+      if sh.conds[i] == nil:
+        elseBody = body
+      else:
+        var pre: seq[IRStmt]
+        let c = parseExpr(sh.conds[i], pre, ctx)
+        arms.add (pre, mkBranch(c, body))
+    if sh.guarded and elseBody == nil: elseBody = digit(sh.conds.len)
+    var pre: seq[IRStmt]
+    let x = lowerCondChain(arms, elseBody, pre)
+    stmts.add pre
+    stmts.add x
+  mkBlock(stmts)
+
 proc parseStmt*(n: NimNode, ctx: ParseCtx): IRStmt =
+  # RFC-0016 PRC-05n-c: a call of the simulated `mpairs` body whose routine
+  # splits the trace records the routine's outcomes first (`simGuardMark`).
+  if simGuardMark.name.len > 0 and simGuardMark.calls.len > 0:
+    let c = simCallNodeOf(n)
+    if c != nil:
+      for i in 0 ..< simGuardMark.calls.len:
+        if simGuardMark.calls[i].call.lineInfo == c.lineInfo and
+           simGuardMark.calls[i].call == c:
+          simGuardMark.callHit[i] = true
+          let rec = simShadowIR(simGuardMark.calls[i].shadow,
+                                simGuardMark.name, ctx)
+          return mkBlock(@[rec, parseStmtCore(n, ctx)])
+  parseStmtCore(n, ctx)
+
+proc parseStmtCore(n: NimNode, ctx: ParseCtx): IRStmt =
   # RFC-0016 PRC-05n step 4e: a Table routine comparing keys with the
   # program's own `==` (`discard t.pop(k, v)` too).
   block:

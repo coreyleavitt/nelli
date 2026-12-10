@@ -42,6 +42,8 @@ export sanitizeTypeId, refPointeeTypeId   # RFC-0016 INT-83: now in types.nim
 # Forward declarations: the container registry (below, with the runtime half
 # of this file) reads the leaf split, whose bodies follow the cell model.
 proc svLeafAsts*(sv: SymVal; ty: IRType = nil): seq[RawZ3Ast]
+proc heapLeafTerm*(sv: SymVal; ty: IRType; pinForm = false;
+                   seqCell = false): Z3AnyAst   ## fwd-decl (svLeafAsts' ghost axes)
 
 proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
                  stringBacked: bool = false,
@@ -1391,7 +1393,7 @@ proc svLeafAsts*(sv: SymVal; ty: IRType = nil): seq[RawZ3Ast] =
     for xi in multiGhostAxes(ty):   # RFC-0016 PRC-53f
       let (on, act) = ghostParts(sv, xi)
       result.add keepRaw(on)
-      result.add heapLeafRaw(act, ty.mvAxes[xi].discTy)
+      result.add keepRaw(heapLeafTerm(act, ty.mvAxes[xi].discTy))
     return
   case sv.kind
   of svSeq:

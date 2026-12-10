@@ -777,8 +777,8 @@ proc multiImageStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
   ## out-of-arm read of the cell is exact.
   let mgate = multiImageGate(ty)
   if mgate.isSome:
-    let refSort = allocRefSort(ctx, ty)
-    let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty), refSort,
+    let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty),
+                                allocRefSort(ctx, ty),
                                 vl.multiCellCount(mgate.get))
     var img = v.mvImage
     if img.len != cells.len:

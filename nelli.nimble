@@ -2271,6 +2271,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc05nd_armpos",
             # RFC-0016 INT-102: a label in a Table slot's callee is no closure through a global.
             "tsymex_0016_int102_hitsink",
+            # RFC-0016 INT-104: a label in a lambda reaches no memory of the program (S8bh reach).
+            "tsymex_0016_int104_lambdasink",
             # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.
             "tsymex_0016_snd12_galias_cursor",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.

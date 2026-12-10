@@ -7,8 +7,9 @@
 ##
 ## Every definite verdict is `pinFind`: the compiled run replays each sat; each
 ## shape has a refuting twin that must be exact `sxUnsat`, and a label-free
-## twin. A lambda that reaches a REAL program proc value through a global, or
-## that names the argument's location itself, still declines by name.
+## twin. A lambda that calls a REAL program proc value through a global still
+## declines (on reading it); one that names the handed location itself, or
+## reaches it through a captured closure, was already exact and stays so.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -163,7 +164,7 @@ proc gLd(a: int) =
   bumpP(addr p.x)
   if p.x != a + 1: symexTarget("hit")
 
-# --- kept conservative ------------------------------------------------------
+# --- kept conservative, or exact for their own reason ------------------------------------------------------
 proc k1(a: int) =              # a label and a real proc value through a global
   gv = a
   let f = proc (x: var int) =
@@ -196,6 +197,39 @@ proc k3(a: int) =              # a label, and the body names the global
     if x == 5: symexTarget("in")
   f(gv)
   if gv == 8: symexTarget("hit")
+proc k3d(a: int) =
+  gv = a
+  let f = proc (x: var int) =
+    gv = 7
+    inc x
+    if x == 5: symexTarget("in")
+  f(gv)
+  if gv != 8: symexTarget("hit")
+proc k3n(a: int) =             # label-free twin of k3d
+  gv = a
+  let f = proc (x: var int) =
+    gv = 7
+    inc x
+  f(gv)
+  if gv != 8: symexTarget("hit")
+proc k4(a: int) =              # a label, and a program proc value captured
+  gv = a
+  let h = proc () = gv = 7
+  let f = proc (x: var int) =
+    h()
+    inc x
+    if x == 5: symexTarget("in")
+  f(gv)
+  if gv == 8: symexTarget("hit")
+proc k4d(a: int) =
+  gv = a
+  let h = proc () = gv = 7
+  let f = proc (x: var int) =
+    h()
+    inc x
+    if x == 5: symexTarget("in")
+  f(gv)
+  if gv != 8: symexTarget("hit")
 
 let declKey = cellKey(faGeneric, "int104")
 
@@ -231,7 +265,7 @@ suite "INT-104: a label in a lambda reaches no memory of the program":
     pinDecline(k1, declKey, feGlobalReadUnmodelled, needle = "gcb")
   test "the body writes the location through a capture: exact":
     sat(k2); unsat(k2d)
-  test "the body names the handed global: declined by name":
-    pinDecline(k3, declKey, ceCaptureByRefUnmodelled,
-               needle = "an argument's location, `gv`, can also be reached")
-
+  test "the body names the handed global (by name, exact)":
+    sat(k3); unsat(k3d); unsat(k3n)
+  test "the body reaches the handed global through a captured closure":
+    sat(k4); unsat(k4d)

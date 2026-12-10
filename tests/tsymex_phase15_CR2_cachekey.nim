@@ -1971,8 +1971,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05n-d (761->762, renumbered from 850 at landing): a reload inside an `if` arm of a simulated `mpairs` body reads at the arm statement's own positions (`SimArm.sub`, marked by `parseArm`); key bytes change only for a loop with an arm that changes the Table.
     check parseInt(symexWalkerVersion) >= 762
     ## RFC-0016 INT-102 (762->763, renumbered from 855 at landing): a global of the marker runtime (`symexHitSink`, reached through a label) is no closure a Table slot's callee reaches; the PRC-52 slot call is exact. Verdicts change; key bytes unchanged.
-    check symexWalkerVersion == "763"
     check parseInt(symexWalkerVersion) >= 763
+    ## RFC-0016 INT-104 (763->870, placeholder): a label in a lambda's body no longer makes the S8bh reach (`lambdaOuter`) everything. The label reaches the marker runtime's globals (`symexCapture`, and `symexHitSink`, whose proc type read as `*`); `lambdaEffects` skips a global declared in `markers.nim` (`declaredInMarkers`), as INT-102 did for the PRC-52 slot check. Verdicts change (a global handed by `var`, or a shared by-value actual, to a lambda holding a label: `ceCaptureByRefUnmodelled` -> exact); `;outer=` key bytes change for such lambdas.
+    check symexWalkerVersion == "870"
+    check parseInt(symexWalkerVersion) >= 870
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

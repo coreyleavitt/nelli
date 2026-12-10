@@ -490,7 +490,7 @@ proc instantiateGenericAlias*(inst: NimNode): NimNode =
         names.add g[j].strVal
         args.add inst[k]
         inc k
-  proc subst(n: NimNode): NimNode =
+  proc substAliasArgs(n: NimNode): NimNode =
     if n.kind == nnkSym:
       let i = names.find(n.strVal)
       if i >= 0: return args[i]
@@ -502,11 +502,11 @@ proc instantiateGenericAlias*(inst: NimNode): NimNode =
       return
     if n.kind == nnkBracketExpr:
       result = newNimNode(nnkBracketExpr)
-      for c in n: result.add subst(c)
+      for c in n: result.add substAliasArgs(c)
       syntheticTypes.add result
       return
     n
-  result = subst(d[2])
+  result = substAliasArgs(d[2])
 
 proc tabScanType(cur: NimNode; depth: int; found: var string)
 

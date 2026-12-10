@@ -62,10 +62,11 @@ proc armsDiffer(n: int) =
 
 # An undecided `if` inside another's arm: three paths, three slot contents
 # (`del(7)` leaves 5 with its new value; `t[7] = 4` lands at slot 7 and
-# `del(5)` backshifts it into slot 6). The inner `if` leads its statement's
-# changes no reload reads (a reload inside one statement shares its
-# position, step 4h, and the arm's entry and a key put back would not be
-# told apart there).
+# `del(5)` backshifts it into slot 6). The reads follow the outer `if`. The
+# original shape, the outer arm putting a key back and an inner `if`'s arm
+# reading the view, took the free choice until PRC-05n-d gave an arm's
+# statements positions of their own (`tsymex_0016_prc05nd_armpos`'s
+# `nestedIfRead`).
 proc nestedIf(n, m: int) =
   var t = initTable[int, int]()
   t[5] = 1

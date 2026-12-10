@@ -73,12 +73,21 @@ type
     open*: bool            ## RFC-0016 PRC-05n-b: the arm's condition is one
                            ## the simulation does not decide (`cond` nil):
                            ## both its outcomes are simulated
+    sub*: bool             ## RFC-0016 PRC-05n-d: the arm's statements have
+                           ## positions of their own: statement `j` of its
+                           ## `subLen` is `subBase + j` (`SimStmt.at` of its
+                           ## changes), numbered past the loop body's
+                           ## top-level statements, as the parsed arm marks
+                           ## them
+    subBase*, subLen*: int
 
   SimStmt* = ref object
     at*: int               ## RFC-0016 PRC-05n step 4g: on a loop body's
                            ## top-level statement, its index in the body's
                            ## `stmtListItems` (the numbering the parsed body's
-                           ## position marks share, `simPosMark`); 0 below
+                           ## position marks share, `simPosMark`); 0 below.
+                           ## RFC-0016 PRC-05n-d: on a statement of an arm
+                           ## with positions (`SimArm.sub`), its own id
     case kind*: SimStmtKind
     of sskPut, sskDel:
       onLoopKey*: bool     ## the key is the loop's key, else `key`
@@ -125,7 +134,11 @@ type
                            ## the routine the body calls (`sskCall`)
     at*: int               ## RFC-0016 PRC-05n step 4g: the loop body's
                            ## top-level statement this point is under
-                           ## (`SimStmt.at`); -1 at the yield
+                           ## (`SimStmt.at`); -1 at the yield. PRC-05n-d: the
+                           ## statement of an arm with positions
+                           ## (`SimArm.sub`) when it is under one
+    top*: int              ## RFC-0016 PRC-05n-d: the top-level statement
+                           ## it is under (`at` when no arm statement is)
     code*: int64           ## RFC-0016 PRC-05n-b: the path code here: one
                            ## base-`pathRadix` digit (the outcome's index
                            ## plus one) per `guarded` `if` run so far in the
@@ -459,16 +472,55 @@ func slotFilled(t: SlotTable; slot: int): bool =
 func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
               iter, slot: int; states: var seq[ViewState];
               resized: var bool; depth: int; acc: var TraceAcc;
-              ch: var PathChooser; at = -1) =
+              ch: var PathChooser; subs: var seq[ViewState]; at = -1;
+              top = -1) =
   ## RFC-0016 PRC-05n. `run`, recording the view's slot after each change.
   ## Step 4d: and whether the slot was reset (`ViewState.reset`), at the
   ## loop body's statement (`depth` 0) and at a called routine's (1); the
   ## changes of a call (`sskCall`) are one statement of its caller.
   ## Step 4g: each point under the body's top-level statement `at` (-1: the
   ## top level itself, each statement's own `SimStmt.at`).
+  ## RFC-0016 PRC-05n-d: and `top` (`ViewState.top`, -1 likewise). An arm
+  ## with positions (`SimArm.sub`) runs statement by statement, each its own
+  ## `at`, and adds to `subs` the points a reload at each of its two
+  ## positions can be at (`viewTrace`'s `byPos`): at `2 id`, the point it
+  ## began at and its own; at `2 id + 1`, the last at or before its end. A
+  ## statement of an arm the path does not take adds none.
+  template runArm(arm: SimArm; a, tp: int) =
+    if not arm.sub:
+      t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized,
+                 depth, acc, ch, subs, a, tp)
+    else:
+      var q = 0
+      for j in 0 ..< arm.subLen:
+        if ch.broke: break
+        let id = arm.subBase + j
+        var began = states[^1]
+        began.at = 2 * id
+        began.top = tp
+        began.reset = false
+        began.resetCall = false
+        subs.add began
+        var ops: seq[SimStmt]
+        while q < arm.body.len and arm.body[q].at == id:
+          ops.add arm.body[q]
+          inc q
+        let first = states.len
+        t.runTrace(ops, loopKey, loopHc, iter, slot, states, resized, depth,
+                   acc, ch, subs, -1, tp)
+        var after = began
+        for x in first ..< states.len:
+          if states[x].at == id:
+            var own = states[x]
+            own.at = 2 * id
+            subs.add own
+        if states.len > first: after = states[^1]
+        after.at = 2 * id + 1
+        subs.add after
   for s in body:
     if ch.broke: return
     let a = if at < 0: s.at else: at
+    let tp = if top < 0: s.at else: top
     case s.kind
     of sskBreak:
       if ch.breaks: ch.broke = true
@@ -490,6 +542,7 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
       st.reset = acc.empty0 and acc.rs0
       st.resetCall = acc.empty1 and acc.rs1
       st.at = a
+      st.top = tp
       st.code = ch.code
       states.add st
     of sskCall:
@@ -501,7 +554,7 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
         acc.empty1 = e
         acc.rs1 = false
       t.runTrace(s.inner, loopKey, loopHc, iter, slot, states, resized,
-                 depth + 1, acc, ch, a)
+                 depth + 1, acc, ch, subs, a, tp)
     of sskIf:
       if s.guarded:
         # RFC-0016 PRC-05n-b: the outcomes the `if` can take here (an `open`
@@ -530,16 +583,15 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
           st.reset = false
           st.resetCall = false
         st.at = a
+        st.top = tp
         st.code = ch.code
         states.add st
         if o < s.arms.len:
-          t.runTrace(s.arms[o].body, loopKey, loopHc, iter, slot, states,
-                     resized, depth, acc, ch, a)
+          runArm(s.arms[o], a, tp)
         continue
       for arm in s.arms:
         if arm.cond == nil or arm.cond.holds(t, loopKey):
-          t.runTrace(arm.body, loopKey, loopHc, iter, slot, states, resized,
-                     depth, acc, ch, a)
+          runArm(arm, a, tp)
           break
 
 func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
@@ -582,7 +634,7 @@ func walk*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int): SlotWalk =
   result.fin = weEnds
 
 func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
-                stmts = 0; breaks = false):
+                stmts = 0; breaks = false; ids = 0):
     tuple[walk: SlotWalk, states, byPos: seq[ViewState]; clean: seq[bool];
           exact, exactAll: bool] =
   ## RFC-0016 PRC-05n. A plain Table's `walk` under an `mpairs` view: at the
@@ -615,6 +667,11 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
   ## `clean[p]`: no two points at position `p` of one iteration conflict and
   ## the trace is exact otherwise (no resize, every point at a statement), so
   ## a reload at `p` alone is exact; `exact`: every position clean.
+  ## RFC-0016 PRC-05n-d: the statements of an arm with positions
+  ## (`SimArm.sub`, ids `stmts ..< ids`) have two each too, their points
+  ## gathered as the arm runs (`runTrace`'s `subs`); the top-level
+  ## statement holding them keeps at `2k` only the points no such statement
+  ## is under (`ViewState.top`), and at `2k + 1` the last point of all.
   result.exact = not t.ordered
   if t.ordered:
     result.walk = t.walk(body, maxVisits)
@@ -630,6 +687,7 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
   # otherwise.
   let t0 = t
   var ch = PathChooser(breaks: breaks)
+  var subs: seq[ViewState]
   var visits = 0
   var firstPath = true
   template fail(e: WalkEnd) =
@@ -654,10 +712,11 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
         keys.add k
         result.states.add t.viewState(it, h)
         result.states[^1].at = -1
+        result.states[^1].top = -1
         result.states[^1].code = ch.code
         var acc: TraceAcc
         t.runTrace(body, k, t.data[h].hc, it, h, result.states, resized, 0,
-                   acc, ch)
+                   acc, ch, subs)
         if ch.broke: break
     if ch.depth > pathMaxDepth: fail(weBounded)
     if firstPath: result.walk.visits = keys
@@ -685,7 +744,7 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
     for j in i + 1 ..< result.states.len:
       if apart(result.states[i], result.states[j]):
         result.exactAll = false
-  result.clean = newSeq[bool](2 * stmts)
+  result.clean = newSeq[bool](2 * max(stmts, ids))
   for p in 0 ..< result.clean.len: result.clean[p] = result.exact
   var i = 0
   while i < result.states.len:
@@ -701,11 +760,13 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
       let first = result.byPos.len
       result.byPos.add began
       var after = began
-      while q < j and result.states[q].at == k:
+      while q < j and result.states[q].top == k:
         last = result.states[q]
-        last.at = 2 * k
-        result.byPos.add last
         after = last
+        if last.at == k:
+          var own = last
+          own.at = 2 * k
+          result.byPos.add own
         inc q
       for x in first ..< result.byPos.len:
         for y in x + 1 ..< result.byPos.len:
@@ -717,6 +778,17 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
     if q < j:          # a point past the statements: unread
       for p in 0 ..< result.clean.len: result.clean[p] = false
     i = j
+  # RFC-0016 PRC-05n-d: an arm statement's positions, across iterations and
+  # paths (told apart by the iteration, `apart`, and the code).
+  for x in 0 ..< subs.len:
+    if subs[x].at >= result.clean.len:
+      for p in 0 ..< result.clean.len: result.clean[p] = false
+      break
+    for y in x + 1 ..< subs.len:
+      if subs[x].at == subs[y].at and subs[x].code == subs[y].code and
+         apart(subs[x], subs[y]):
+        result.clean[subs[x].at] = false
+  result.byPos.add subs
   for c in result.clean:
     if not c: result.exact = false
   if stmts == 0: result.exact = result.exactAll

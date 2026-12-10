@@ -33414,7 +33414,10 @@ proc parseForAtSite(c, prefix: NimNode; ctx: ParseCtx): IRStmt =
   ctx.tabSimSite = savedSite
 
 var simPosMark {.compileTime.}: tuple[body: NimNode; name: string;
-                                     hit, broken: bool]
+                                     hit, broken: bool;
+                                     arms: seq[tuple[node: NimNode;
+                                                     base: int]];
+                                     armName: string; armHit: seq[bool]]
   ## RFC-0016 PRC-05n step 4g. An `mpairs` loop whose view's slot is
   ## simulated (`tableWalkSim`) numbers its body's top-level statements by
   ## their index in `stmtListItems(body)`, as the simulation tags its changes
@@ -33424,6 +33427,11 @@ var simPosMark {.compileTime.}: tuple[body: NimNode; name: string;
   ## parsed so; `broken`: a lowering re-numbered its statements (an
   ## expanded section, an address alias's rest), so the marks are not the
   ## simulation's and the loop does not read them.
+  ## RFC-0016 PRC-05n-d: `arms`, the `if` arms of the body whose statements
+  ## have positions of their own (`TabSim.arms`, `SimArm.sub`): each, found
+  ## by line info and shape when parsed, marks statement `j` as
+  ## `2 (base + j)` / `2 (base + j) + 1` in `armName` (`parseArm`); `armHit`,
+  ## each was parsed so, else the loop does not read the marks.
 
 type SimShadowIf = ref object
   ## RFC-0016 PRC-05n-c. An `if` of a routine the simulated `mpairs` body
@@ -33454,7 +33462,7 @@ var simGuardMark {.compileTime.}: tuple[ifs: seq[NimNode]; name: string;
   ## callee is about to take them; `callHit` as `hit`.
 
 proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
-                    posName = ""): IRStmt =
+                    posName = ""; posBase = 0): IRStmt =
   ## RFC-0005 S8l. Parse the statements `items[start ..^ 1]` of one statement
   ## list, lowering `defer:` the way Nim does: a `defer: D` guards the REST of
   ## its own statement list, i.e. it becomes `try: <rest> finally: D` (the
@@ -33467,11 +33475,12 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
   ## to the catch-all (`feUnsupportedStmtKind`: the defer body was dropped).
   ## RFC-0016 PRC-05n step 4g: `posName` (`simPosMark`), set before
   ## `items[k]`; step 4h: to `2k` before it and `2k + 1` after it.
+  ## PRC-05n-d: `k` counted from `posBase` (an arm's statements, `parseArm`).
   var stmts: seq[IRStmt]
   for k in start ..< items.len:
     let c = items[k]
     if posName.len > 0:
-      stmts.add mkAssign(posName, mkIntLit(int64(2 * k)))
+      stmts.add mkAssign(posName, mkIntLit(int64(2 * (posBase + k))))
     # RFC-0016 INT-86: a local no later statement of this list names is dead
     # (its scope is the rest of the list): `deadReadOf`'s `drOptimiser`.
     if c.kind in {nnkLetSection, nnkVarSection} and c.len == 1 and
@@ -33488,7 +33497,8 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
     ctx.noteSortComparators(c)   # RFC-0016 W-36e
     if c.kind == nnkDefer:
       let fin = parseStmt(c[c.len - 1], ctx)   # lexically first
-      stmts.add mkTry(parseDeferList(items, k + 1, ctx, posName), @[], fin)
+      stmts.add mkTry(parseDeferList(items, k + 1, ctx, posName, posBase),
+                      @[], fin)
       break
     # RFC-0016 S8ch: a body's implicit tail return, `result = (let p = addr
     # x; ...; e)`, is the statements then `result = e` (Nim evaluates the
@@ -33610,8 +33620,22 @@ proc parseDeferList(items: seq[NimNode], start: int, ctx: ParseCtx;
     else:
       stmts.add parseStmt(c, ctx)
     if posName.len > 0:
-      stmts.add mkAssign(posName, mkIntLit(int64(2 * k + 1)))
+      stmts.add mkAssign(posName, mkIntLit(int64(2 * (posBase + k) + 1)))
   if stmts.len == 1: stmts[0] else: mkBlock(stmts)
+
+proc parseArm(body: NimNode; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 PRC-05n-d. An `if` arm's statements; one of a simulated
+  ## `mpairs` loop's body whose statements have positions of their own
+  ## (`simPosMark.arms`) marks them as the body marks its own.
+  if simPosMark.armName.len > 0:
+    for i in 0 ..< simPosMark.arms.len:
+      if simPosMark.arms[i].node.lineInfo == body.lineInfo and
+         simPosMark.arms[i].node == body:
+        simPosMark.armHit[i] = true
+        var name = simPosMark.armName   # a copy, never a VM alias (S8ab)
+        let base = simPosMark.arms[i].base
+        return parseDeferList(stmtListItems(body), 0, ctx, name, base)
+  parseStmt(body, ctx)
 
 proc isKnownMutatingReceiverCall(calleeName: string, recv: NimNode,
                                   argc: int): bool =
@@ -35081,9 +35105,26 @@ proc mutViewWriteBack(s: IRStmt; name, tabRoot: string; viewAddr: bool;
     result.stmts = stmtsOut
   of isIf:
     result = s
+    # RFC-0016 PRC-05n-d: an arm's own marks (`parseArm`) set the position
+    # within it; each arm starts where the `if` does, and past the `if` the
+    # position is the run's (the next mark sets it).
+    let cur0 = if pos == nil: 0 else: pos.cur
+    let tails0 = if pos == nil: @[] else: pos.tails
+    let tailPos0 = if pos == nil: 0 else: pos.tailPos
+    var moved = false
+    template enter() =
+      if pos != nil:
+        if pos.cur != cur0: moved = true
+        pos.cur = cur0
+        pos.tails = tails0
+        pos.tailPos = tailPos0
     for i in 0 ..< result.branches.len:
+      enter()
       result.branches[i].body = recur(result.branches[i].body)
+    enter()
     result.elseBody = recur(s.elseBody)
+    enter()
+    if moved: pos.cur = -2
   of isWhile:
     result = s
     result.wbody = recur(s.wbody)
@@ -35345,6 +35386,31 @@ var simGuardView {.compileTime.}: NimNode
   ## (`SimStmt.guarded`). nil: such an `if` is not simulated.
 var simGuardIfs {.compileTime.}: seq[NimNode]
   ## The `if`s so split, which the parsed loop instruments (`simGuardMark`).
+var simArmNext {.compileTime.}: int
+  ## RFC-0016 PRC-05n-d. While `tableWalkSim` reads an `mpairs` loop's body
+  ## (0 otherwise): the next free statement id past the body's top-level
+  ## statements. An `if` arm of the body (not of a callee) that changes the
+  ## Table takes `stmtListItems(arm).len` ids from it (`SimArm.sub`),
+  ## recorded in `simArmLists` for the parsed loop (`simPosMark.arms`).
+var simArmLists {.compileTime.}: seq[tuple[node: NimNode; base: int]]
+
+func simChanges(body: seq[SimStmt]): bool =
+  ## RFC-0016 PRC-05n-d. `body` changes the Table (a reload follows it).
+  for s in body:
+    if s.kind in {sskPut, sskDel, sskClear, sskCall}: return true
+    if s.kind == sskIf:
+      for arm in s.arms:
+        if simChanges(arm.body): return true
+  false
+
+proc simUnnumber(body: seq[SimStmt]) =
+  ## RFC-0016 PRC-05n-d. Every arm of `body` back to its statement's
+  ## position (no `SimArm.sub`).
+  for s in body:
+    if s.kind == sskIf:
+      for i in 0 ..< s.arms.len:
+        s.arms[i].sub = false
+        simUnnumber(s.arms[i].body)
 var simShadowFormals {.compileTime.}: seq[tuple[formal, actual: NimNode]]
   ## RFC-0016 PRC-05n-c. While `simBody` reads a routine the loop's body
   ## calls (`simCall`, depth 1): its scalar, non-`var` formals with their
@@ -35928,11 +35994,31 @@ proc simBody(stmts: seq[NimNode]; tab, keySym, lentSym: NimNode;
       elif br.kind != nnkElse: ok = false
       if not ok: return
       var armMut = mutated
-      let body = simBody(stmtListItems(br[^1]), tab, keySym, lentSym, armMut,
-                         ok)
+      # RFC-0016 PRC-05n-d: the loop body's arm statements, each its changes
+      # tagged by its index here, then numbered past the body's top-level
+      # statements when the arm changes the Table.
+      let armItems = stmtListItems(br[^1])
+      var body: seq[SimStmt]
+      var sub = false
+      var subBase = 0
+      if simArmNext > 0 and simCallStack.len == 0:
+        for j, item in armItems:
+          for op in simBody(@[item], tab, keySym, lentSym, armMut, ok):
+            op.at = j
+            body.add op
+          if not ok: return
+        if simChanges(body):
+          sub = true
+          subBase = simArmNext
+          simArmNext += armItems.len
+          simArmLists.add (node: br[^1], base: subBase)
+          for op in body: op.at += subBase
+      else:
+        body = simBody(armItems, tab, keySym, lentSym, armMut, ok)
       anyMut = anyMut or armMut
       guarded = guarded or open
-      arms.add SimArm(cond: cond, body: body, open: open)
+      arms.add SimArm(cond: cond, body: body, open: open, sub: sub,
+                      subBase: subBase, subLen: armItems.len)
     if guarded:
       # Each outcome a nonzero digit below `pathRadix` (the fall-through's
       # `arms.len + 1`).
@@ -36017,7 +36103,8 @@ type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
                     states, byPos: seq[ViewState]; clean: seq[bool];
                     exact, exactAll: bool; guards: seq[NimNode];
                     calls: seq[tuple[call: NimNode;
-                                     shadow: seq[SimShadowIf]]]]
+                                     shadow: seq[SimShadowIf]]];
+                    arms: seq[tuple[node: NimNode; base: int]]]
   ## RFC-0016 W-19i / PRC-05n. `tableWalkSim`'s answer: the keys Nim yields
   ## (`strs`: a string-keyed Table's key ids' strings) and, under an
   ## `mpairs` view, what the view's slot holds at each point (`exactAll`:
@@ -36027,7 +36114,9 @@ type TabSim = tuple[ok: bool, keys: seq[int64], strs: seq[string],
   ## `clean`: by those at one position alone). PRC-05n-b: `guards`, the
   ## `if`s split per outcome, whose path code (`ViewState.code`) the parsed
   ## loop records. PRC-05n-c: `calls`, the body's calls whose routine splits
-  ## it (`simGuardMark.calls`).
+  ## it (`simGuardMark.calls`). PRC-05n-d: `arms`, the arm statement lists
+  ## with positions of their own (`SimArm.sub`) and their first ids, which
+  ## the parsed loop marks (`simPosMark.arms`).
 
 proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
                   vars: seq[NimNode]; tabTy: IRType; valCopied: bool;
@@ -36070,12 +36159,16 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   simGuardView = nil
   simGuardIfs = @[]
   simGuardCalls = @[]
+  simArmNext = 0
+  simArmLists = @[]
   defer:
     simStrKeyed = false
     simLoopVars = @[]
     simGuardView = nil
     simGuardIfs = @[]
     simGuardCalls = @[]
+    simArmNext = 0
+    simArmLists = @[]
   if not simHistory(ctx.tabSimSite.prefix, tab, flavor == tfOrdered, t):
     return
   var ok = true
@@ -36091,11 +36184,26 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   # above, which `run`s) splits the trace, only under an `mpairs` view of a
   # plain Table (`viewTrace`'s paths).
   if view and flavor == tfPlain: simGuardView = vars[^1]
+  # RFC-0016 PRC-05n-d: an arm's statements have positions of their own
+  # (`SimArm.sub`), numbered past the top-level ones.
+  if view and flavor == tfPlain: simArmNext = max(items.len, 1)
   for i, item in items:
     for op in simBody(@[item], tab, keySym, lentSym, mutated, ok):
       op.at = i
       acts.add op
     if not ok: return
+  # The parsed loop finds each such list by its line info and shape too; two
+  # alike leave every arm at its statement's positions (step 4h's reading).
+  var armsApart = true
+  for i in 0 ..< simArmLists.len:
+    for j in i + 1 ..< simArmLists.len:
+      if simArmLists[i].node.lineInfo == simArmLists[j].node.lineInfo and
+         simArmLists[i].node == simArmLists[j].node:
+        armsApart = false
+  if not armsApart:
+    simUnnumber(acts)
+    simArmLists = @[]
+    simArmNext = items.len
   # RFC-0016 PRC-05n-b: the parsed loop finds each split `if` by its line
   # info and shape; two alike (a template's expansions) are not told apart.
   for i in 0 ..< simGuardIfs.len:
@@ -36118,7 +36226,8 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   var w: SlotWalk
   if view:
     let tr = t.viewTrace(acts, tabSimMaxVisits, items.len,
-                         simGuardIfs.len > 0 or simGuardCalls.len > 0)
+                         simGuardIfs.len > 0 or simGuardCalls.len > 0,
+                         simArmNext)
     w = tr.walk
     result.states = tr.states
     result.exact = tr.exact
@@ -36128,8 +36237,9 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   else:
     w = t.walk(acts, tabSimMaxVisits)
   if w.fin != weEnds:
-    return (false, @[], @[], @[], @[], @[], false, false, @[], @[])
+    return (false, @[], @[], @[], @[], @[], false, false, @[], @[], @[])
   result.ok = true
+  result.arms = simArmLists
   result.guards = simGuardIfs
   result.calls = simGuardCalls
   result.keys = w.visits
@@ -36266,7 +36376,9 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   let bodyIsList = n[^1].kind in {nnkStmtList, nnkStmtListExpr}
   var outerMark = simPosMark   # a copy: restored below, so never a VM alias (S8ab)
   if posName.len > 0:
-    simPosMark = (body: n[^1], name: posName, hit: false, broken: false)
+    simPosMark = (body: n[^1], name: posName, hit: false, broken: false,
+                  arms: sim.arms, armName: posName,
+                  armHit: newSeq[bool](sim.arms.len))
   # RFC-0016 PRC-05n-b: the path code through the `if`s the trace splits at.
   let pathName = if posName.len > 0 and
                     (sim.guards.len > 0 or sim.calls.len > 0):
@@ -36286,8 +36398,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   for h in simGuardMark.callHit: guardsHit = guardsHit and h
   simGuardMark = outerGuard
   # A body that is one statement (not a list) is its statement 0.
+  var armsHit = true
+  for h in simPosMark.armHit: armsHit = armsHit and h
   let posOk = posName.len > 0 and not simPosMark.broken and
-              (simPosMark.hit or not bodyIsList)
+              (simPosMark.hit or not bodyIsList) and armsHit
   simPosMark = outerMark
   if mutView: discard tabViewGuards.pop()
   var pre: seq[IRStmt]
@@ -38532,9 +38646,9 @@ proc parseStmtInner(n: NimNode,
       of nnkElifBranch, nnkElifExpr:
         var condPreamble: seq[IRStmt]
         let condIR = parseExpr(arm[0], condPreamble, ctx)
-        arms.add (condPreamble, mkBranch(condIR, taken(i, parseStmt(arm[1], ctx))))
+        arms.add (condPreamble, mkBranch(condIR, taken(i, parseArm(arm[1], ctx))))
       of nnkElse, nnkElseExpr:
-        elseBody = taken(i, parseStmt(arm[0], ctx))
+        elseBody = taken(i, parseArm(arm[0], ctx))
       else:
         error(&"symex: unexpected if-arm kind {arm.kind}", arm)
     if pathName.len > 0 and elseBody == nil:

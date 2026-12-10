@@ -11,7 +11,8 @@
 ## statement has two positions, while it runs and after it; the reload that
 ## is a statement's last act (after an `if` arm's last change too) reads the
 ## point after it alone. Reloads inside one statement (an `if` arm's earlier
-## changes) still share its first position. Step 4i: a reload whose value
+## changes) shared its first position; since PRC-05n-d an arm's statements
+## have positions of their own (`tsymex_0016_prc05nd_armpos`). Step 4i: a reload whose value
 ## nothing reads before the next reload overwrites it constrains nothing; it
 ## no longer takes a choice, so the arm's earlier reloads leave the path
 ## exact. One read between two reloads keeps the earlier one.
@@ -25,8 +26,6 @@ import std/[unittest, strutils, tables, sequtils]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
-
-let declKey = cellKey(faGeneric, "prc05n_tracepos")
 
 # The yield point and the point after the put back share the keys {5, 7}:
 # slot 6 holds 5 at the first, 7 at the second.
@@ -76,10 +75,10 @@ proc holdSwapIf(n: int) =
     break
 
 # The same arm with a read of the view after `t[5] = 3`: that reload runs
-# while the statement does, where the yield point and the one after it share
-# the keys {5, 7}; its value is read, so its choice stays. The slot holds
-# 7 there (`v == 2`); a candidate reading 5's entry (`v == 3`) is not Nim's
-# layout and declines.
+# while the `if` does, where the yield point and the one after it share the
+# keys {5, 7}; its value is read. Step 4h took the free choice there;
+# PRC-05n-d reads it at the arm statement's own position: the slot holds 7
+# (`v == 2`), never 5's entry (`v == 3`).
 proc holdSwapIfRead(n: int) =
   var t = initTable[int, int]()
   t[5] = 1
@@ -123,9 +122,12 @@ suite "tsymex_0016_prc05n_tracepos":
     check seven.errors.allIt(it.kind != feTableIterOrder)
 
   test "a read between two reloads keeps the earlier one":
-    # The reload after `t[5] = 3` is read: a free, replay-gated choice. The
-    # witness holding 7 replays; one holding 5 does not.
+    # The reload after `t[5] = 3` is read, at the arm statement's own
+    # position (PRC-05n-d): exact, no free choice.
+    check parseInt(symexWalkerVersion) >= 850
     let mid = pinFind(holdSwapIfRead, tLabel("mid"), pinSettingsConst)
     check mid.status == sxSat
-    check mid.errors.anyIt(it.kind == feTableIterOrder)
-    pinDecline(holdSwapIfRead, declKey, feTableIterOrder, tLabel("midfive"))
+    check mid.errors.allIt(it.kind != feTableIterOrder)
+    let midfive = pinFind(holdSwapIfRead, tLabel("midfive"), pinSettingsConst)
+    check midfive.status == sxUnsat
+    check midfive.errors.allIt(it.kind != feTableIterOrder)

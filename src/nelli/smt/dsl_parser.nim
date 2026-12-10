@@ -32928,6 +32928,58 @@ proc calleeStoresElementsOnly(callee, root: NimNode): bool =
     collect(impl[6], work)
   true
 
+proc pointerStoresElementsOnly(n, root, loopVar: NimNode): bool =
+  ## RFC-0016 PRC-05r. No pointer or ref reached from `n`, or from any user
+  ## routine it names, transitively, can move the storage of the seq variable
+  ## `root`: a dereference (`p[]`, not a `var` formal's own indirection, not
+  ## the loop variable) of a type that may be or hold `root`'s
+  ## (`pointeeMayHold`) is only ever the base of an element access
+  ## (`p[][k]`), and no stdlib routine is given a pointer, a ref or a
+  ## `cstring` (`copyMem`, `zeroMem`). A method, a body outside Nim or with no
+  ## impl to read, a nested routine, a proc value and foreign code (`cast`,
+  ## `emit`, `asm`) may move it.
+  let g = root.getTypeInst
+  var work: seq[NimNode]
+  var seen: SymSet
+  proc ok(x: NimNode; elemBase: bool; work: var seq[NimNode]): bool =
+    if x == nil: return true
+    if foreignWriteNode(x) or x.kind == nnkAsmStmt: return false
+    if x.kind in RoutineNodes: return false
+    if x.kind == nnkSym:
+      if isUserRoutine(x) and not inMarkersModule(x):
+        if not symHas(seen, x): work.add x
+      elif symKind(x) in procValueHeadKinds and procTypeOf(x) != nil:
+        return false
+      return true
+    if x.kind in {nnkDerefExpr, nnkHiddenDeref} and x.len == 1 and
+       not isVarIndirection(x) and
+       not (x[0].kind == nnkSym and sameSym(x[0], loopVar)) and
+       pointeeMayHold(x.getTypeInst, g, 0):
+      if not elemBase: return false
+    if x.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
+                  nnkCallStrLit, nnkHiddenCallConv} and x.len > 0:
+      if x[0].kind != nnkSym: return false
+      if not isUserRoutine(x[0]) and not isMarkerCall(x):
+        for j in 1 ..< x.len:
+          if x[j].kind in {nnkEmpty, nnkNilLit}: continue
+          if typeless(x[j]) or x[j].typeKind in
+             {ntyPtr, ntyPointer, ntyCString, ntyRef}: return false
+    for k, c in x:
+      if not ok(c, x.kind == nnkBracketExpr and x.len == 2 and k == 0, work):
+        return false
+    true
+  if not ok(n, false, work): return false
+  var i = 0
+  while i < work.len:
+    let r = work[i]
+    inc i
+    if not symIncl(seen, r): continue
+    if opaqueRoutine(r) or isNestedRoutine(r): return false
+    let impl = resolveRoutineImpl(r)
+    if impl == nil or impl.len < 7: return false
+    if not ok(impl[6], false, work): return false
+  true
+
 proc callReaches(n, root: NimNode; elementCallees = false): bool =
   ## RFC-0016 PRC-05a. `n` calls a user routine that reaches `root` by name,
   ## or a proc value (a capture may).
@@ -32958,7 +33010,8 @@ proc bodyDerefs(n, loopVar: NimNode): bool =
   false
 
 proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
-                    ctx: ParseCtx; elementCallees = false): NimNode =
+                    ctx: ParseCtx; elementCallees = false,
+                    elementPointers = false): NimNode =
   ## RFC-0016 PRC-05a. The root of a loop over a bare local or global `var`
   ## (not a `var` formal, which a caller's name may alias) whose loop variable
   ## the body uses, when nothing but the body's own names can write it: no
@@ -32972,10 +33025,57 @@ proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
      symKind(root) != nskVar: return nil
   if countSymUses(bodyNode, loopVar) == 0: return nil
   if callReaches(bodyNode, root, elementCallees): return nil
+  # RFC-0016 PRC-05r: `elementPointers`, a pointer that stores only elements
+  # (`pointerStoresElementsOnly`) leaves the storage where it is. Not for a
+  # copy (`copyViewApplies`): Nim's cursor inference does not see a store
+  # through a pointer, so the copy may be a cursor.
   if rootReachedByPointer(root, steps, ctx.copiedIterFormals) and
-     (mayWriteWhy(bodyNode, rrLent).len > 0 or bodyDerefs(bodyNode, loopVar)):
+     (mayWriteWhy(bodyNode, rrLent).len > 0 or bodyDerefs(bodyNode, loopVar)) and
+     not (elementPointers and pointerStoresElementsOnly(bodyNode, root, loopVar)):
     return nil
   root
+
+proc formalOnlyAlias(container, loopVar, bodyNode: NimNode;
+                     ctx: ParseCtx): NimNode =
+  ## RFC-0016 PRC-05r. The root of a loop over a `var` formal (`a: var
+  ## seq[T]`), which may be any location of the caller, when nothing but the
+  ## body's own uses of the formal can reach that location: the body names no
+  ## global and no other formal that is `var` or holds a `ptr` or `ref` (a
+  ## second name for it), calls no routine that reaches a variable outside its
+  ## frame (`calleeOuterSyms`), no method, no proc value, declares no routine,
+  ## dereferences nothing but the formal and the loop variable, and writes
+  ## nothing through a pointer or a ref (`mayWriteWhy`). nil otherwise.
+  let bare = unwrapHidden(container)
+  if bare.kind != nnkSym or symKind(bare) != nskParam or
+     bare.typeKind != ntyVar: return nil
+  if countSymUses(bodyNode, loopVar) == 0: return nil
+  if mayWriteWhy(bodyNode, rrLent).len > 0: return nil
+  proc ok(x: NimNode): bool =
+    if x == nil: return true
+    if x.kind in RoutineNodes: return false
+    if x.kind in {nnkDerefExpr, nnkHiddenDeref}:
+      if not (x.len == 1 and x[0].kind == nnkSym and
+              (sameSym(x[0], bare) or sameSym(x[0], loopVar))):
+        return false
+    if x.kind == nnkSym:
+      if sameSym(x, bare) or sameSym(x, loopVar): return true
+      if symKind(x) in {nskVar, nskLet} and isModuleGlobal(x): return false
+      if symKind(x) == nskParam:
+        let t = x.getTypeInst
+        if x.typeKind == ntyVar or not typeCopiedByValue(t) or
+           typeHoldsRef(t): return false
+      if symKind(x) in procValueHeadKinds and procTypeOf(x) != nil:
+        return false
+      if isUserRoutine(x) and not inMarkersModule(x) and
+         (opaqueRoutine(x) or isNestedRoutine(x) or
+          calleeOuterSyms(x).len > 0):
+        return false
+      return true
+    for c in x:
+      if not ok(c): return false
+    true
+  if not ok(bodyNode): return nil
+  bare
 
 proc lentViewApplies(container, loopVar, bodyNode: NimNode;
                      ctx: ParseCtx): bool =
@@ -32986,8 +33086,11 @@ proc lentViewApplies(container, loopVar, bodyNode: NimNode;
   ## leave Nim's variable on the old storage.
   ## RFC-0016 PRC-05r: a callee that reaches the seq by name and stores only
   ## its elements (`calleeStoresElementsOnly`) is such a write.
-  let root = namedOnlyAlias(container, loopVar, bodyNode, ctx,
-                            elementCallees = true)
+  ## RFC-0016 PRC-05r: and over a `var` formal only the body's own uses of
+  ## it can reach (`formalOnlyAlias`).
+  var root = namedOnlyAlias(container, loopVar, bodyNode, ctx,
+                            elementCallees = true, elementPointers = true)
+  if root == nil: root = formalOnlyAlias(container, loopVar, bodyNode, ctx)
   if root == nil: return false
   if not mayResizeSeq(bodyNode, root, 0): return true
   # RFC-0016 PRC-05q: a resize or whole assignment after the variable's last

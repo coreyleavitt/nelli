@@ -30,6 +30,7 @@ type
 
 var gs: seq[int]
 var go: seq[Obj2]
+var gp: ptr seq[int]
 
 proc wg() = gs[0] = 99
 proc wgSecond() = gs[1] = 99
@@ -38,6 +39,9 @@ proc wgGrow() = gs.add 1
 proc wgWhole() = gs = @[99]
 proc wgNestGrow() = wgGrow()
 proc wgo() = go[0].b[0] = 99
+proc wp() = gp[][0] = 99
+proc wpGrow() = gp[].add 1
+proc wpWhole() = gp[] = @[99]
 proc wgoGrow() = go.add Obj2(a: 1, b: @[1])
 
 # ---- a callee that stores elements of a global by name ------------------------
@@ -123,6 +127,74 @@ proc dPairsGrow(n: int) =
     if x.b[0] == n: symexTarget("hit")
     break
 
+# ---- a `var` formal the body stores elements of --------------------------------
+proc fStore(a: var seq[int]) =
+  for x in a:
+    a[0] = 99
+    if x == 99: symexTarget("hit")
+proc fStoreOld(a: var seq[int]; n: int) =
+  for x in a:
+    a[0] = 99
+    if x == n: symexTarget("hit")
+proc fCall(n: int) =
+  guardN()
+  var s = @[n]
+  fStore(s)
+proc fCallOld(n: int) =
+  guardN()
+  var s = @[n]
+  fStoreOld(s, n)
+proc fTwo(a, b: var seq[int]) =
+  for x in a:
+    b.add 1
+    if x == 99: symexTarget("hit")
+proc fTwoCall(n: int) =
+  # Two distinct actuals: the walk reads them at the call (a resize of `b`
+  # leaves `a` where it is); the loop takes the old path, unchanged.
+  guardN()
+  var s = @[n]
+  var t = @[n]
+  fTwo(s, t)
+proc fGlob(a: var seq[int]) =
+  for x in a:
+    wgGrow()
+    if x == 99: symexTarget("hit")
+proc dFormalGlobal(n: int) =
+  # `a` is the global a callee resizes by name.
+  guardN()
+  gs = @[n]
+  fGlob(gs)
+
+# ---- a global pointer a callee stores elements through ------------------------
+proc gPtr(n: int) =
+  guardN()
+  gs = @[n]
+  gp = addr gs
+  for x in gs:
+    wp()
+    if x == 99: symexTarget("hit")
+proc gPtrOld(n: int) =
+  guardN()
+  gs = @[n]
+  gp = addr gs
+  for x in gs:
+    wp()
+    if x == n: symexTarget("hit")
+proc dPtrGrow(n: int) =
+  guardN()
+  gs = @[n]
+  gp = addr gs
+  for x in gs:
+    wpGrow()
+    if x == n: symexTarget("hit")
+proc dPtrWhole(n: int) =
+  guardN()
+  gs = @[n]
+  gp = addr gs
+  for x in gs:
+    wpWhole()
+    if x == 99: symexTarget("hit")
+
 suite "PRC-05r: a lent loop read after its container is written":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 860
@@ -144,3 +216,19 @@ suite "PRC-05r: a lent loop read after its container is written":
     check pinFind(pCallee, tLabel("hit")).status == sxSat
     check pinFind(pCalleeNew, tLabel("hit")).status == sxUnsat
     pinDecline(dPairsGrow, declKey, feUnsupportedOp, needle = "memory")
+
+  test "a var formal the body stores elements of":
+    check pinFind(fCall, tLabel("hit")).status == sxSat
+    check pinFind(fCallOld, tLabel("hit")).status == sxUnsat
+    check pinFind(fTwoCall, tLabel("hit")).status == sxUnsat
+    # `gs` passed as the formal while the body's callee resizes it by name:
+    # declined at the call (copy-in/copy-out cannot see the direct write).
+    pinDecline(dFormalGlobal, declKey, feUnsupportedOp,
+               needle = "copy-in/copy-out")
+
+  test "a global pointer a callee stores elements through":
+    check pinFind(gPtr, tLabel("hit")).status == sxSat
+    check pinFind(gPtrOld, tLabel("hit")).status == sxUnsat
+    pinDecline(dPtrGrow, declKey, feUnsupportedOp, needle = "memory")
+    pinDecline(dPtrWhole, declKey, feUnsupportedOp, needle = "memory")
+

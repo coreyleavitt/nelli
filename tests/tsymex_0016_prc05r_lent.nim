@@ -29,7 +29,11 @@ type
     b: seq[int]
 
 var gs: seq[int]
+type ObjR = object
+  r: ref int
+  k: int
 var go: seq[Obj2]
+var gr: seq[ObjR]
 var gp: ptr seq[int]
 
 proc wg() = gs[0] = 99
@@ -43,6 +47,10 @@ proc wp() = gp[][0] = 99
 proc wpGrow() = gp[].add 1
 proc wpWhole() = gp[] = @[99]
 proc wgoGrow() = go.add Obj2(a: 1, b: @[1])
+proc wgoWhole() = go = @[Obj2(a: 0, b: @[99])]
+proc wgoShrink() = go.setLen(0)
+proc wgoNestGrow() = wgoGrow()
+proc wgrGrow() = gr.add ObjR(r: nil, k: 1)
 
 # ---- a callee that stores elements of a global by name ------------------------
 proc cGlobal(n: int) =
@@ -119,12 +127,117 @@ proc pCalleeNew(n: int) =
   for i, x in go:
     wgo()
     if x.b[0] == 99: symexTarget("hit")
-proc dPairsGrow(n: int) =
+proc pGrow(n: int) =
+  ## PRC-05s: the callee resizes the global the loop iterates; the variable is
+  ## Nim's copy (a global is never a cursor source), so it keeps its value.
   guardN()
   go = @[Obj2(a: n, b: @[n])]
   for i, x in go:
     wgoGrow()
     if x.b[0] == n: symexTarget("hit")
+    break
+proc pGrowNew(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoGrow()
+    if x.b[0] == 99: symexTarget("hit")
+    break
+proc pWhole(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoWhole()
+    if x.b[0] == n: symexTarget("hit")
+    break
+proc pWholeNew(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoWhole()
+    if x.b[0] == 99: symexTarget("hit")
+    break
+proc pShrink(n: int) =
+  ## `setLen(0)` would put a view's index out of range; the copy is valid.
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoShrink()
+    if x.b[0] == n: symexTarget("hit")
+    break
+proc pShrinkNew(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoShrink()
+    if x.b[0] == 99: symexTarget("hit")
+    break
+proc pNestGrow(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoNestGrow()
+    if x.b[0] == n: symexTarget("hit")
+    break
+proc pNestGrowNew(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoNestGrow()
+    if x.b[0] == 99: symexTarget("hit")
+    break
+proc pBodyGrowIdx(n: int) =
+  ## the index variable is the position, the copy's `a` the old element
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoGrow()
+    if x.a == n and i == 0: symexTarget("hit")
+    break
+
+# Natively run: the variable keeps the element as the iteration began.
+proc nGrow(n: int): int =
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoGrow()
+    return x.b[0]
+proc nWhole(n: int): int =
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoWhole()
+    return x.b[0]
+proc nShrink(n: int): int =
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoShrink()
+    return x.b[0]
+
+# Not admitted: a local reached by a nested routine (cursor inference may
+# borrow from a local), a `var` formal, an element holding a `ref` (the copy
+# shares the referent).
+proc dLocalNested(n: int) =
+  guardN()
+  var l = @[Obj2(a: n, b: @[n])]
+  proc grow() = l.add Obj2(a: 1, b: @[1])
+  for i, x in l:
+    grow()
+    if x.b[0] == n: symexTarget("hit")
+    break
+proc dFormalPairs(a: var seq[Obj2]; n: int) =
+  for i, x in a:
+    a.add Obj2(a: 1, b: @[1])
+    if x.b[0] == n: symexTarget("hit")
+    break
+proc dFormalPairsCall(n: int) =
+  guardN()
+  var s = @[Obj2(a: n, b: @[n])]
+  dFormalPairs(s, n)
+proc dRefElem(n: int) =
+  guardN()
+  gr = @[ObjR(r: nil, k: n)]
+  for i, x in gr:
+    wgrGrow()
+    if x.k == n: symexTarget("hit")
     break
 
 # ---- a `var` formal the body stores elements of --------------------------------
@@ -220,7 +333,7 @@ proc dBranchGrow(n: int) =
 
 suite "PRC-05r: a lent loop read after its container is written":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 767
+    check parseInt(symexWalkerVersion) >= 875
 
   test "a callee that stores elements of a global by name":
     check pinFind(cGlobal, tLabel("hit")).status == sxSat
@@ -238,7 +351,30 @@ suite "PRC-05r: a lent loop read after its container is written":
   test "pairs over a global a callee stores elements of: a copy":
     check pinFind(pCallee, tLabel("hit")).status == sxSat
     check pinFind(pCalleeNew, tLabel("hit")).status == sxUnsat
-    pinDecline(dPairsGrow, declKey, feUnsupportedOp, needle = "memory")
+
+  test "pairs over a global a callee resizes or reassigns: the variable is a copy":
+    check pinFind(pGrow, tLabel("hit")).status == sxSat
+    check pinFind(pGrowNew, tLabel("hit")).status == sxUnsat
+    check pinFind(pWhole, tLabel("hit")).status == sxSat
+    check pinFind(pWholeNew, tLabel("hit")).status == sxUnsat
+    check pinFind(pShrink, tLabel("hit")).status == sxSat
+    check pinFind(pShrinkNew, tLabel("hit")).status == sxUnsat
+    check pinFind(pNestGrow, tLabel("hit")).status == sxSat
+    check pinFind(pNestGrowNew, tLabel("hit")).status == sxUnsat
+    check pinFind(pBodyGrowIdx, tLabel("hit")).status == sxSat
+    # Nim agrees: the variable keeps the element the iteration began with.
+    check nGrow(5) == 5
+    check nWhole(5) == 5
+    check nShrink(5) == 5
+
+  test "pairs over a local a nested routine resizes stays declined":
+    pinDecline(dLocalNested, declKey, feUnsupportedOp, needle = "memory")
+
+  test "pairs over a var formal the body resizes stays declined":
+    pinDecline(dFormalPairsCall, declKey, feUnsupportedOp, needle = "memory")
+
+  test "pairs over a global of ref-holding elements a callee resizes stays declined":
+    pinDecline(dRefElem, declKey, feUnsupportedOp, needle = "memory")
 
   test "a var formal the body stores elements of":
     check pinFind(fCall, tLabel("hit")).status == sxSat

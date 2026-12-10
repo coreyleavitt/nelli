@@ -33065,7 +33065,7 @@ proc formalOnlyAlias(container, loopVar, bodyNode: NimNode;
            typeHoldsRef(t): return false
       if symKind(x) in procValueHeadKinds and procTypeOf(x) != nil:
         return false
-      if isUserRoutine(x) and not inMarkersModule(x) and
+      if isUserRoutine(x) and not declaredInMarkers(x) and
          (opaqueRoutine(x) or isNestedRoutine(x) or
           calleeOuterSyms(x).len > 0):
         return false

@@ -17,10 +17,11 @@
 ## `tsymex_rfc0005_s8cn_lent_e`, `tsymex_rfc0005_s8cn_lent_f`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinDecline
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
+import nelli/smt/admission
 
 proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs:
@@ -195,12 +196,9 @@ suite "S8cn: seq `items` with a write in the body":
       # actual), declined before the call, so neither label is reached.
       let k9r = symexFind(cVarCall, tLabel("cv_old"))
       check k9r.status == sxUnknown
-      check k9r.errors.named(feUnsupportedOp)
-      var slotDecline = false
-      for e in k9r.errors:
-        if "is a table slot the callee may reach another way" in e.msg:
-          slotDecline = true
-      check slotDecline
+      pinDecline(cVarCall, cellKey(faGeneric, "int101"), feUnsupportedOp,
+                 tLabel("cv_old"),
+                 needle = "is a table slot the callee may reach another way")
       check symexFind(cVarCall, tLabel("cv_new")).status == sxUnknown
   test "a target in a closure body: the calling path's branches hold":
     for n in [-1, 0, 76, 77, 78, 177]:

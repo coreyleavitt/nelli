@@ -34633,7 +34633,8 @@ proc pureLvalueTarget(n: NimNode): NimNode =
 proc readWriteTarget(n: NimNode): NimNode =
   ## RFC-0016 PRC-05t. The lvalue a magic that reads then writes `n` (`inc`,
   ## `dec`, `swap`) writes back through: `pureLvalueTarget`'s, or an element
-  ## of a seq reached through a `ref` / `ptr` to it (`p[][k]`) at a pure
+  ## of a seq, or a character of a string (PRC-05u, `iekStrSetAt`, S8ca),
+  ## reached through a `ref` / `ptr` to it (`p[][k]`) at a pure
   ## index, which the plain assignment stores (`parseAsgn`, S8bu: the pointer
   ## read once, the index checked, the seq stored back in place). Only these
   ## two-sided magics ask; the other `pureLvalueShape` callers keep their
@@ -34651,8 +34652,8 @@ proc readWriteTarget(n: NimNode): NimNode =
      classifyType(operand[0]).ty.kind in {itRef, itPtr}:
     operand = operand[0]
   let oc = classifyType(operand).ty
-  if oc.kind == itPtr and oc.ptrPointeeTy.kind == itSeq: lhs
-  elif oc.kind == itRef and oc.refPointeeTy.kind == itSeq: lhs
+  if oc.kind == itPtr and oc.ptrPointeeTy.kind in {itSeq, itString}: lhs
+  elif oc.kind == itRef and oc.refPointeeTy.kind in {itSeq, itString}: lhs
   else: nil
 
 proc fieldSeqElemTarget(recv, call: NimNode): NimNode =

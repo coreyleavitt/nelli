@@ -1983,8 +1983,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-106 (765->866, a placeholder number): a generic alias instance of a Table, a seq or a two-parameter alias is the type it names: exact where it was `feUnsupportedParamType`, and the key `==` scan declines a program `==`. Key bytes unchanged.
     check parseInt(symexWalkerVersion) >= 768
     ## RFC-0016 PRC-05t (768->870, a placeholder number): `inc`, `dec` and `swap` on an element of a seq reached through a `ref` or `ptr` to it are the element's read and store through the plain assignment's arm: exact where each declined. Verdicts change; key bytes do not.
-    check symexWalkerVersion == "769"
     check parseInt(symexWalkerVersion) >= 769
+    ## RFC-0016 PRC-05u (769->874, a placeholder number): `inc`, `dec` and `swap` on a character of a string reached through a `ref` or `ptr` to it are the character's read and store through the plain assignment's arm: exact where each declined. Verdicts change; key bytes do not.
+    check symexWalkerVersion == "874"
+    check parseInt(symexWalkerVersion) >= 874
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

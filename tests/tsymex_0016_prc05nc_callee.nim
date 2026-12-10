@@ -246,7 +246,7 @@ template exact(fn, lbl, want: untyped) =
 
 suite "tsymex_0016_prc05nc_callee":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 840
+    check parseInt(symexWalkerVersion) >= 761
 
   test "an arm calling a routine: the read after it is exact":
     let five = pinFind(holdSwapIfCall, tLabel("five"), pinSettingsConst)

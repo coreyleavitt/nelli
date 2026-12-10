@@ -6242,3 +6242,9 @@ The member last written of a multi-variant (cpp) and its byte image (c) now go w
 Gate p53fh-g1-c 111/113 and p53fh-g1-cpp 41/41 at 3fd3fbfd; the two c reds (allowlist_ceilings, k8b_axes) are inherited and fixed on integration (INT-103, INT-105).
 
 Landing (2026-12-10): PRC-53f merged onto integration as walker 766 (placeholder 835); branch gate p53fh-g1-c 111/113 (inherited reds only), p53fh-g1-cpp 41/41.
+
+## 2026-12-10 INT-107 closed on `wip/w5-i107` (no walker bump)
+
+`tsymex_0016_admir` was red on integration fd2225b4: the magic-arm census counted the `of "seq", "set", "UncheckedArray", ...` arm of PRC-05g-c's `pointeeMayHold` (62b960fb) because `UncheckedArray` is also a magic-axis row. The arm names type constructors, not a magic; the names are now the const `otherStorageCtors` read by an `if`/`elif`, same predicate. The scan and its zero allowlist are unchanged; no verdict moves, so no bump. No landing gate listed `admir`; the gate command should include it.
+
+Landing (2026-12-10): INT-107 merged onto integration (no walker change); branch gate i107-gc 37/37, i107-gcpp 3/3.

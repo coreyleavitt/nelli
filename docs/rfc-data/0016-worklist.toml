@@ -5933,3 +5933,15 @@ source = "the walker-763 integration run int763-k8b"
 evidence = "int763-k8b: 7 checks red (`floorNow[a].total was 68`, `modelledRows(a).len was 108`); first measurement (i105m): 98 of 101 programs' rows exact, `arcsech`, `arctan2`, `pow` declined `beSolverUndef`; second measurement: stdlib_a and stdlib_b 100 of 100 and 102 of 102 runs exact, 0 declined, 0 disagree, 101 distinct rows exact"
 cells = []
 pins = ["tsymex_0016_k8b_axes", "tsymex_0016_k8b_axes_stdlib_a", "tsymex_0016_k8b_axes_stdlib_b"]
+
+[[row]]
+id = "INT-107"
+table = "5.8c"
+title = "`tsymex_0016_admir` red on integration fd2225b4 (walker 765): the magic-arm census read a type-constructor `of` arm as a magic arm"
+class = "ratchet"
+state = "closed"
+note = "closed on `wip/w5-i107`, no walker bump. `magicArmsOutsideDispatch` counts any `of \"<k>\"` line of dsl_parser.nim outside a `dispatchMagic` where `k` is a magic-axis row. PRC-05g-c (62b960fb) added `pointeeMayHold`, whose `nnkBracketExpr` arm was `of \"seq\", \"set\", \"UncheckedArray\", \"openArray\", \"varargs\", \"ref\", \"ptr\":`; `UncheckedArray` is a row of `magicAxis` (a `never` row: the type's magic pragma), so the census counted one arm outside the dispatch. The arm names type constructors of a pointee's type, not a callee's magic, so no dispatch applies; the line is not a magic arm. Fix: the names are the const `otherStorageCtors` and the arm is an `if ctor in otherStorageCtors` / `elif ctor == \"array\"`, the same decision. The scan and its zero allowlist are unchanged. Verdicts: none (same predicate over the same names); the PRC-05g-b and PRC-05g-c suites are the pins."
+source = "the walker-765 integration audit gate (`tsymex_0016_admir`; no landing gate listed it)"
+evidence = "RED: er-i106-base `c_tsymex_0016_admir` (`magicArmsOutsideDispatch() was 1`), the offending line found by a local python replica of the scan (one hit, the pointeeMayHold arm); GREEN and gate at the closing commit: i107-gc (c), i107-gcpp (cpp pin suites)"
+cells = []
+pins = ["tsymex_0016_admir", "tsymex_0016_prc05_gc"]

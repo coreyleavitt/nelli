@@ -32422,6 +32422,12 @@ proc mayResizeSeq(n, s: NimNode; calleeDepth = -1): bool =
     if mayResizeSeq(c, s, calleeDepth): return true
   false
 
+const otherStorageCtors = ["seq", "set", "UncheckedArray", "openArray",
+                           "varargs", "ref", "ptr"]
+  ## Type-constructor names (not magics) whose payload is storage other than
+  ## the variable itself. A table, not an `of` arm: `UncheckedArray` is also
+  ## a magic-axis key, and the magic-arm census reads any `of "<key>"` line.
+
 proc pointeeMayHold(t, g: NimNode; depth: int): bool =
   ## RFC-0016 PRC-05g-c. A location of type `t` (a pointer's pointee) may be,
   ## or hold inline, a variable of type `g`: `t` is `g`, or an object, tuple
@@ -32453,10 +32459,10 @@ proc pointeeMayHold(t, g: NimNode; depth: int): bool =
     false
   of nnkBracketExpr:
     if impl.len == 0 or impl[0].kind != nnkSym: return true
-    case impl[0].strVal
-    of "seq", "set", "UncheckedArray", "openArray", "varargs", "ref", "ptr":
+    let ctor = impl[0].strVal
+    if ctor in otherStorageCtors:
       false   # its payload is other storage, never the variable itself
-    of "array":
+    elif ctor == "array":
       impl.len == 3 and pointeeMayHold(impl[2], g, depth + 1)
     else: true
   of nnkDistinctTy:

@@ -6479,11 +6479,14 @@ proc opaqueRoutine(sym: NimNode): bool =
 const markersModuleSuffix = "/nelli/engine/markers.nim"
   ## RFC-0005 S8c: where the three DSL markers are declared.
 
-proc inMarkersModule(r: NimNode): bool =
+proc declaredInMarkers(r: NimNode): bool =
   ## RFC-0005 batch 11. The routine `r` is nelli's marker runtime, which writes
   ## only its own capture state and reports a hit to a replay's parent through
   ## `symexHitSink` (S8ct): no variable of the program, through no proc value
-  ## of the program's.
+  ## of the program's. RFC-0016 INT-102: `r` may also be a global of that
+  ## runtime (`symexCapture`, `symexHitSink`), which no program code assigns
+  ## and whose proc value, set only in a replay's child, reaches no memory of
+  ## the program either.
   let impl =
     try: r.getImpl
     except CatchableError: return false
@@ -6779,7 +6782,7 @@ proc scanOpaqueEffects(n: NimNode; acc: var OpaqueEffects;
         return
       if containsSym(seen, n): return
       seen.add n
-      if inMarkersModule(n): return   # RFC-0005 batch 11
+      if declaredInMarkers(n): return   # RFC-0005 batch 11
       block:
         let impl = resolveRoutineOrLambdaImpl(n)   # RFC-0016 W3-z R8
         if impl == nil:
@@ -16802,7 +16805,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
     # callee cannot reach the slot or its table another way, so the table
     # must be a local whose address is never taken, no other actual may name
     # it or hold a closure, and the callee may not capture it or reach a
-    # closure through a global.
+    # closure through a global (other than the marker runtime's, INT-102).
     let slotCall = if formalIsVar(calleeSym, i - 1): tableSlotActual(n[i])
                    else: nil
     if slotCall != nil:
@@ -16826,8 +16829,10 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
           elif n[j].typeKind != ntyNone and
                "proc" in n[j].getTypeImpl.repr:
             slotWhy = "another argument may hold a closure over its table"
+        # RFC-0016 INT-102: a label in the callee reaches the marker runtime's
+        # `symexHitSink`, which reaches no memory of the program.
         for g in outerOf():
-          if "proc" in g.getTypeImpl.repr:
+          if "proc" in g.getTypeImpl.repr and not declaredInMarkers(g):
             slotWhy = "the callee reaches a closure through `" &
                       macros.strVal(g) & "`"
       var slotCallN = slotCall

@@ -1969,8 +1969,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-05n-c (760->761, renumbered from 840 at landing): an undecided `if` inside a routine a simulated `mpairs` body calls splits the trace, its outcomes recorded at the call; key bytes change only for such a loop.
     check parseInt(symexWalkerVersion) >= 761
     ## RFC-0016 PRC-05n-d (761->762, renumbered from 850 at landing): a reload inside an `if` arm of a simulated `mpairs` body reads at the arm statement's own positions (`SimArm.sub`, marked by `parseArm`); key bytes change only for a loop with an arm that changes the Table.
-    check symexWalkerVersion == "762"
     check parseInt(symexWalkerVersion) >= 762
+    ## RFC-0016 INT-102 (762->763, renumbered from 855 at landing): a global of the marker runtime (`symexHitSink`, reached through a label) is no closure a Table slot's callee reaches; the PRC-52 slot call is exact. Verdicts change; key bytes unchanged.
+    check symexWalkerVersion == "763"
+    check parseInt(symexWalkerVersion) >= 763
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

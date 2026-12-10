@@ -174,13 +174,16 @@ suite "S8cn: seq `items` with a write in the body":
     decided(iGlobalName, "in_new", "in_old")
     decided(iPtrLocal, "ip_new", "ip_old")
     decided(iElemPtr, "ie_new", "ie_old")
+    # Moved at walker 860 (RFC-0016 PRC-05r): a callee that stores only
+    # elements of `gs` by name (`calleeStoresElementsOnly`), a global pointer
+    # that does (`pointerStoresElementsOnly`; `addr gs` is modelled, S8ch),
+    # and a `var` formal only the body reaches (`formalOnlyAlias`) are read
+    # through the variable, as `nativeSees` above shows.
+    check parseInt(symexWalkerVersion) >= 860
+    decided(iGlobalCallee, "ig_new", "ig_old")
+    decided(iPtrGlobal, "ipg_new", "ipg_old")
+    decided(iFormalCall, "if_new", "if_old")
   test "declines":
-    declined(iGlobalCallee, "ig_new", {feUnsupportedOp}); declined(iGlobalCallee, "ig_old", {feUnsupportedOp})
-    # RFC-0016 S8ch: `addr gs` is modelled (`gs`'s address cell), so only the
-    # `for` decline is left; natively `ipg_new` is reached and `ipg_old` not
-    # (`nativeSees` above).
-    declined(iPtrGlobal, "ipg_new", {feUnsupportedOp}); declined(iPtrGlobal, "ipg_old", {feUnsupportedOp})
-    declined(iFormalCall, "if_new", {feUnsupportedOp}); declined(iFormalCall, "if_old", {feUnsupportedOp})
     declined(iOpenArray, "oa_new", {feUnsupportedOp}); declined(iOpenArray, "oa_old", {feUnsupportedOp})
   test "two var actuals of one element are one location in the body":
     # RFC-0016 PRC-05h(-b) (walker 746): `twoInBody(s[0], s[0])` calls the

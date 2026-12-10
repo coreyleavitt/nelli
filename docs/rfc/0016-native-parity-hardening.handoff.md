@@ -6273,4 +6273,4 @@ Pins (`tsymex_0016_k6a_maywrite`): `wInc`, `wSwap`, `wWalked`, `wWalkedDeep` now
 
 Base repair: integration bbe7c960 did not compile (`inMarkersModule` renamed `declaredInMarkers` by INT-102, one use left by PRC-05r); the same one-word rename is in this branch (integration has it at 8c847310; the merge is a no-op on that line).
 
-Gate: red p05t-red2 (8 failures, lowering reverted), green p05t-g3 (k6a c rc=0), mutation p05t-mut1 (8 failures), cpp p05t-cpp1 5/5, breadth p05t-b1 c 27 of 28 (s8bl_magicscan inherited red, same two failures at integration, p05t-base1; universe: see the worklist row).
+Gate: red p05t-red2 (8 failures, lowering reverted), green p05t-g3 (k6a c rc=0), mutation p05t-mut1 (8 failures), cpp p05t-cpp1 5/5, breadth p05t-b1 c 27 of 28 (s8bl_magicscan inherited red, same two failures at integration, p05t-base1; universe: only the inherited INT-105 closed-row pin-record check fails, p05t-g4; k6a with the PRC-05u decline pin rc=0, p05t-g4).

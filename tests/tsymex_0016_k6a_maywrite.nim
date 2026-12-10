@@ -195,6 +195,15 @@ proc wSwapOob(n: int) =
   gpq = addr gs
   swap(gpq[][0], gpq[][n])
   symexTarget("wSwapOob_ok")
+# PRC-05u: a character of a string through a pointer keeps its decline
+var gstr: string
+var gps: ptr string
+proc wStrInc(n: int) =
+  if n < 0 or n > 3: return
+  gstr = "a"
+  gps = addr gstr
+  inc(gps[][0])
+  symexTarget("wStrInc_ok")
 # read-only: no pointer is set (the walker declines `addr` outright)
 template roShape(name: untyped; lNew, lOld: static string;
                  body: untyped) {.dirty.} =
@@ -325,6 +334,12 @@ suite "PRC-05t: inc, dec and swap on an element through a pointer":
     check pinExact(wSwapOob, k, tRaisedExn("IndexDefect")).status == sxRaised
     check pinExact(wSwapIdx, k, tLabel("wSwapIdx_ok")).status == sxSat
     check pinExact(wSwapIdx, k, tRaisedExn("IndexDefect")).status == sxUnsat
+
+suite "PRC-05u: a character through a pointer to a string":
+  test "inc keeps its named decline (only a seq pointee is modelled)":
+    pinDecline(wStrInc, cellKey(faGeneric, "prc05u_strderefstep"),
+               feUnsupportedOp, tLabel("wStrInc_ok"),
+               needle = "is not modelled")
 
 suite "K6a: the write-shape corpus (mayWrite == false decides)":
   test "a walked pure callee, a nest of them":

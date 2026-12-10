@@ -164,7 +164,7 @@ proc gLd(a: int) =
   bumpP(addr p.x)
   if p.x != a + 1: symexTarget("hit")
 
-# --- kept conservative, or exact for their own reason ------------------------------------------------------
+# --- kept conservative, or exact for their own reason -----------------------
 proc k1(a: int) =              # a label and a real proc value through a global
   gv = a
   let f = proc (x: var int) =

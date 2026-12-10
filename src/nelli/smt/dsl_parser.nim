@@ -32641,6 +32641,28 @@ proc lvalueEscapes(lv: NimNode): bool =
   let r = lvalueRoot(lv, steps)
   r == nil or steps.len > 0
 
+proc elemDerefStore(lv: NimNode): bool =
+  ## RFC-0016 PRC-05r. The location `lv` is an element of a dereferenced
+  ## container (`p[][k]`, `p[][k].f`, `p[][k][j]`): the dereference nearest
+  ## the stored location is the base of a builtin element access of a seq, a
+  ## string or an array. Storing there writes an element and leaves the
+  ## container's storage where it is. A field of a dereferenced object
+  ## (`r.f`, `p[].s[k]`) is not one.
+  var lv = lv
+  if lv.kind == nnkHiddenAddr and lv.len > 0: lv = lv[0]
+  if isVarIndirection(lv): lv = lv[0]
+  while true:
+    if lv.kind == nnkBracketExpr and lv.len == 2:
+      let b = lv[0]
+      if b.kind in {nnkDerefExpr, nnkHiddenDeref} and b.len == 1:
+        return b.typeKind in {ntySequence, ntyString, ntyArray,
+                              ntyUncheckedArray}
+      lv = b
+    elif lv.kind in {nnkDotExpr, nnkCheckedFieldExpr} and lv.len > 0:
+      lv = lv[0]
+    else:
+      return false
+
 proc mayWrite(n: NimNode; st: var MayWriteState): bool
 
 proc routineMayWrite(sym: NimNode; st: var MayWriteState;
@@ -32705,12 +32727,21 @@ proc mayWrite(n: NimNode; st: var MayWriteState): bool =
   ## variable by name is not this question (`mayWriteRoot` scans those).
   if n == nil: return false
   if foreignWriteNode(n): return st.decide(wsCastEmit)
+  # PRC-05r: on `rrLentView` a store into an element of a dereferenced
+  # container is its own shape (`elemDerefStore`); every other route keeps
+  # reading it as the store or the `var` actual it is.
+  template elemStore(lv: NimNode): bool =
+    st.route == rrLentView and elemDerefStore(lv)
   template escapes(lv: NimNode): WriteShape =
-    if containsForeign(n): wsCastEmit else: wsVarFormal
+    if containsForeign(n): wsCastEmit
+    elif elemStore(lv): wsElemDerefStore
+    else: wsVarFormal
   case n.kind
   of nnkAsgn, nnkFastAsgn:
     if lvalueEscapes(n[0]):
-      return st.decide(if containsForeign(n): wsCastEmit else: wsDerefStore)
+      return st.decide(if containsForeign(n): wsCastEmit
+                       elif elemStore(n[0]): wsElemDerefStore
+                       else: wsDerefStore)
   of nnkHiddenAddr:
     if n.len > 0 and lvalueEscapes(n[0]): return st.decide(escapes(n[0]))
   of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix, nnkCallStrLit,
@@ -32928,58 +32959,6 @@ proc calleeStoresElementsOnly(callee, root: NimNode): bool =
     collect(impl[6], work)
   true
 
-proc pointerStoresElementsOnly(n, root, loopVar: NimNode): bool =
-  ## RFC-0016 PRC-05r. No pointer or ref reached from `n`, or from any user
-  ## routine it names, transitively, can move the storage of the seq variable
-  ## `root`: a dereference (`p[]`, not a `var` formal's own indirection, not
-  ## the loop variable) of a type that may be or hold `root`'s
-  ## (`pointeeMayHold`) is only ever the base of an element access
-  ## (`p[][k]`), and no stdlib routine is given a pointer, a ref or a
-  ## `cstring` (`copyMem`, `zeroMem`). A method, a body outside Nim or with no
-  ## impl to read, a nested routine, a proc value and foreign code (`cast`,
-  ## `emit`, `asm`) may move it.
-  let g = root.getTypeInst
-  var work: seq[NimNode]
-  var seen: SymSet
-  proc ok(x: NimNode; elemBase: bool; work: var seq[NimNode]): bool =
-    if x == nil: return true
-    if foreignWriteNode(x) or x.kind == nnkAsmStmt: return false
-    if x.kind in RoutineNodes: return false
-    if x.kind == nnkSym:
-      if isUserRoutine(x) and not inMarkersModule(x):
-        if not symHas(seen, x): work.add x
-      elif symKind(x) in procValueHeadKinds and procTypeOf(x) != nil:
-        return false
-      return true
-    if x.kind in {nnkDerefExpr, nnkHiddenDeref} and x.len == 1 and
-       not isVarIndirection(x) and
-       not (x[0].kind == nnkSym and sameSym(x[0], loopVar)) and
-       pointeeMayHold(x.getTypeInst, g, 0):
-      if not elemBase: return false
-    if x.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
-                  nnkCallStrLit, nnkHiddenCallConv} and x.len > 0:
-      if x[0].kind != nnkSym: return false
-      if not isUserRoutine(x[0]) and not isMarkerCall(x):
-        for j in 1 ..< x.len:
-          if x[j].kind in {nnkEmpty, nnkNilLit}: continue
-          if typeless(x[j]) or x[j].typeKind in
-             {ntyPtr, ntyPointer, ntyCString, ntyRef}: return false
-    for k, c in x:
-      if not ok(c, x.kind == nnkBracketExpr and x.len == 2 and k == 0, work):
-        return false
-    true
-  if not ok(n, false, work): return false
-  var i = 0
-  while i < work.len:
-    let r = work[i]
-    inc i
-    if not symIncl(seen, r): continue
-    if opaqueRoutine(r) or isNestedRoutine(r): return false
-    let impl = resolveRoutineImpl(r)
-    if impl == nil or impl.len < 7: return false
-    if not ok(impl[6], false, work): return false
-  true
-
 proc callReaches(n, root: NimNode; elementCallees = false): bool =
   ## RFC-0016 PRC-05a. `n` calls a user routine that reaches `root` by name,
   ## or a proc value (a capture may).
@@ -33025,14 +33004,16 @@ proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
      symKind(root) != nskVar: return nil
   if countSymUses(bodyNode, loopVar) == 0: return nil
   if callReaches(bodyNode, root, elementCallees): return nil
-  # RFC-0016 PRC-05r: `elementPointers`, a pointer that stores only elements
-  # (`pointerStoresElementsOnly`) leaves the storage where it is. Not for a
-  # copy (`copyViewApplies`): Nim's cursor inference does not see a store
-  # through a pointer, so the copy may be a cursor.
-  if rootReachedByPointer(root, steps, ctx.copiedIterFormals) and
-     (mayWriteWhy(bodyNode, rrLent).len > 0 or bodyDerefs(bodyNode, loopVar)) and
-     not (elementPointers and pointerStoresElementsOnly(bodyNode, root, loopVar)):
-    return nil
+  # RFC-0016 PRC-05r: `elementPointers`, the view reads the read-only table
+  # on `rrLentView`: a store into an element of a dereferenced container
+  # (`lentview/elem-store`) leaves the storage where it is, and a read never
+  # moves it. Not for a copy (`copyViewApplies`): Nim's cursor inference does
+  # not see a store through a pointer, so the copy may be a cursor.
+  if rootReachedByPointer(root, steps, ctx.copiedIterFormals):
+    if elementPointers:
+      if mayWriteWhy(bodyNode, rrLentView).len > 0: return nil
+    elif mayWriteWhy(bodyNode, rrLent).len > 0 or bodyDerefs(bodyNode, loopVar):
+      return nil
   root
 
 proc formalOnlyAlias(container, loopVar, bodyNode: NimNode;

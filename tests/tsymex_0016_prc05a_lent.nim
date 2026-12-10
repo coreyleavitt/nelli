@@ -379,9 +379,10 @@ suite "PRC-05a, PRC-05d: a lent loop that writes its container":
     check parseInt(symexWalkerVersion) >= 860
     check pinFind(dGlobalCallee, tLabel("hit")).status == sxSat
   test "a global pointer a callee stores an element through":
-    # Moved at walker 860 (RFC-0016 PRC-05r): every dereference that may
-    # reach `gs` is an element access (`pointerStoresElementsOnly`), so the
-    # variable is the element's location and reads the store.
+    # Moved at walker 860 (RFC-0016 PRC-05r): every store through a pointer
+    # is into an element (the read-only table on `rrLentView`,
+    # `lentview/elem-store`), so the variable is the element's location and
+    # reads the store.
     check parseInt(symexWalkerVersion) >= 860
     check pinFind(dGlobalPtr, tLabel("hit")).status == sxSat
   test "a var formal the body stores an element of":

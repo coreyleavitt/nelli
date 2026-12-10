@@ -176,7 +176,7 @@ suite "S8cn: seq `items` with a write in the body":
     decided(iElemPtr, "ie_new", "ie_old")
     # Moved at walker 860 (RFC-0016 PRC-05r): a callee that stores only
     # elements of `gs` by name (`calleeStoresElementsOnly`), a global pointer
-    # that does (`pointerStoresElementsOnly`; `addr gs` is modelled, S8ch),
+    # that does (`lentview/elem-store`; `addr gs` is modelled, S8ch),
     # and a `var` formal only the body reaches (`formalOnlyAlias`) are read
     # through the variable, as `nativeSees` above shows.
     check parseInt(symexWalkerVersion) >= 860

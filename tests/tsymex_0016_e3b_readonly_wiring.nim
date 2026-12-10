@@ -8,6 +8,13 @@
 ## private allowlist would not name the row. The structural half pins that
 ## every shape of every route reads a row or the absent `<route>/unlisted`
 ## key (the default is a decline).
+##
+## PRC-05r: a `lent` loop the walk reads as the element's location
+## (`lentViewApplies`) asks the table on `rrLentView`, where a store into an
+## element of a dereferenced container is the proved `lentview/elem-store`
+## row: the storage stays where it is. The `lent/` shapes below therefore move
+## the storage (a whole assignment, an `add`), which the view refuses, so the
+## loop declines on `rrLent` naming its row.
 import std/[unittest, strutils, options, tables]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -19,10 +26,10 @@ import ./s8cu_helpers
 var gs: seq[int]
 var gpq: ptr seq[int]
 
-proc bump() = inc(gpq[][0])
+proc bump() = gpq[].add 1
 proc pongW(k: int)
 proc pingW(k: int) =
-  if k > 0: pongW(k - 1) else: inc(gpq[][0])
+  if k > 0: pongW(k - 1) else: gpq[].add 1
 proc pongW(k: int) = pingW(k)
 proc pongP(k: int): int
 proc pingP(k: int): int =
@@ -41,7 +48,13 @@ template shape(name: untyped; lNew: static string; newV: untyped;
       body
       if x == newV: symexTarget(lNew)
 
-shape(wDeref, "wDeref_new", 99): gpq[][0] = 99
+shape(wDeref, "wDeref_new", 99): gpq[] = @[99]
+# The table decides it, not a proof beside it: a read of the whole through the
+# pointer (`gpq[].len`) never moves the storage, and the table reads it as
+# local work, where a dereference-shape proof would refuse it.
+shape(wElem, "wElem_new", 99):
+  gpq[][0] = 99
+  discard gpq[].len
 shape(wWalked, "wWalked_new", n + 1): bump()
 shape(wRecPair, "wRecPair_new", n + 1): pingW(2)
 shape(wRecPure, "wRecPure_new", 99): discard pingP(2)
@@ -106,6 +119,15 @@ copyShape(cond1, CondC, "cond1")
 suite "E3b: the decline names the table's row":
   test "lent: a direct store":
     declinesAt(wDeref, "wDeref_new", "lent/deref-store")
+  test "lentview: an element store is decided by the table's row":
+    check parseInt(symexWalkerVersion) >= 860
+    let a = pinExact(wElem, cellKey(axReadOnly, "lentview/elem-store"),
+                     tLabel("wElem_new"))
+    check a.status == sxSat
+    check admitShape(rrLentView, wsElemDerefStore).admitted
+    check shapeKey(rrLentView, wsElemDerefStore) == "lentview/elem-store"
+    check shapeKey(rrLent, wsElemDerefStore) == "lent/deref-store"
+    check not admitShape(rrLent, wsElemDerefStore).admitted
   test "lent: a walked callee that writes":
     declinesAt(wWalked, "wWalked_new", "lent/walked-write")
   test "lent: a recursive pair that writes":
@@ -228,7 +250,8 @@ suite "E3c: the decline names the table's row":
                      domain = sampled([toTable({"a": 5})]))
 
 suite "E3b: every shape reads the table":
-  const routes = [rrLent, rrHookCopy, rrHookStore, rrPtrFormal, rrViewWhole]
+  const routes = [rrLent, rrHookCopy, rrHookStore, rrPtrFormal, rrViewWhole,
+                  rrLentView]
   test "a shape reads a row or the absent unlisted key":
     for r in routes:
       for s in WriteShape:

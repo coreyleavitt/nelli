@@ -787,7 +787,8 @@ const buildSnippets = @[
 
 # The read-only axis (`readonlyaxes.readOnlyAxis`): each modelled shape a K6
 # route proves read-only, in the K6 corpus's own form. `lent/`: the body of a
-# `for` over a global seq (`mayWriteRoot`); `hookcopy/`, `hookstore/`: a user
+# `for` over a global seq (`mayWriteRoot`); `lentview/`: one the walk reads as
+# the element's location (`lentViewApplies`); `hookcopy/`, `hookstore/`: a user
 # `=copy` that is the plain copy (`routeHookCopies`, `routeStoresThroughDeref`);
 # `ptrformal/`: a callee's `ptr` formal (`ptrUsesStayLocal`); `viewwhole/`: a
 # callee given a `var` element and the `Table` it lives in (`bindsViewWhole`).
@@ -814,6 +815,12 @@ const readOnlySnippets = @[
             "    var V_w = V_x\n    if V_w < 0: V_w = -V_w\n    V_s = V_s + V_w"),
   lentShape("lent/global-read", "    V_s = V_s + V_x + N_gs.len"),
   lentShape("lent/pragma-block", "    doAssert V_x < 1000\n    V_s = V_s + V_x"),
+  # `lentview/`: a `lent` loop read as the element's location (PRC-05r), whose
+  # body stores an element through a pointer to the seq.
+  sn("lentview/elem-store", "V_s",
+     "N_gs = @[t, u]\n  N_gp = addr N_gs\n  var V_s = 0\n  for V_x in N_gs:\n" &
+     "    N_gp[][0] = 7\n    V_s = V_s + V_x",
+     top = "var N_gs: seq[int]\nvar N_gp: ptr seq[int]"),
   hookShape("hookcopy/plain", "  a.v = b.v"),
   hookShape("hookcopy/local-work",
             "  var w = b.v + 1\n  if w > 3: w = w - 1\n  a.v = b.v\n  discard w"),

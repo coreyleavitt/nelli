@@ -1970,7 +1970,7 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 761
     ## RFC-0016 PRC-05n-d (761->762, renumbered from 850 at landing): a reload inside an `if` arm of a simulated `mpairs` body reads at the arm statement's own positions (`SimArm.sub`, marked by `parseArm`); key bytes change only for a loop with an arm that changes the Table.
     check parseInt(symexWalkerVersion) >= 762
-    ## RFC-0016 PRC-05r (762->860, placeholder): a `lent` loop whose body writes only elements of the seq, by a callee reaching it by name (`calleeStoresElementsOnly`), through a pointer (`pointerStoresElementsOnly`) or to a `var` formal only the body reaches (`formalOnlyAlias`), is PRC-05a's read-again view; `pairs` over a global a callee stores elements of binds Nim's copy.
+    ## RFC-0016 PRC-05r (762->860, placeholder): a `lent` loop whose body writes only elements of the seq, by a callee reaching it by name (`calleeStoresElementsOnly`), through a pointer (`lentview/elem-store`, the read-only table on `rrLentView`) or to a `var` formal only the body reaches (`formalOnlyAlias`), is PRC-05a's read-again view; `pairs` over a global a callee stores elements of binds Nim's copy.
     check symexWalkerVersion == "860"
     check parseInt(symexWalkerVersion) >= 860
 

@@ -6204,3 +6204,7 @@ Merged `wip/w5-p05nc` onto integration as walker 761 (renumbered from the 840 pl
 ## 2026-12-09 INT-101 closed (test-only, walker 760)
 
 The walker-760 landing gate's `s8cn_lent_b` red is older than 757: PRC-05f (walker 740) splits `f(t["a"], t)` through a local proc value with a `var` formal into the direct call `tvBody(t["a"], t)`, whose PRC-52 table-slot decline fires before the call; no closure is applied, so the capture and closure-body kinds the pin named are gone. The verdict stayed sxUnknown for both labels. Repinned as a K9c `pinDecline` (`family:generic:int101`, `feUnsupportedOp`, needle the slot decline's message), with `cv_new` checked sxUnknown too; a plain message check had left the closed row's only pin writing no K9 record, which `tsymex_0016_universe` refuses. Bisected on eos with the errors echoed (739 old, 740 onward new).
+
+## 2026-12-09 INT-102 closed on `wip/w5-i102` (walker 855, placeholder)
+
+PRC-52's table-slot `var`-formal check read the marker runtime's `symexHitSink` (reached through any label in the callee) as a program closure reached through a global, so every slot call whose callee held a label declined. Globals declared in `markers.nim` are now exempt (`declaredInMarkers`, the generalised `inMarkersModule`); a real program proc value still declines and is now the one named (the last proc-typed global used to win the message). The heap-location reach check was probed and is already exact. Pins: `tsymex_0016_int102_hitsink` (sat/unsat twins, two kept declines). `s8cn_lent_b` unchanged.

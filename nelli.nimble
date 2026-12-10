@@ -2267,6 +2267,8 @@ task test, "Run the test suite":
             "tsymex_0016_prc05nb_undecided",
             # RFC-0016 PRC-05n-c: a split arm calling a routine, and an undecided `if` inside one.
             "tsymex_0016_prc05nc_callee",
+            # RFC-0016 INT-102: a label in a Table slot's callee is no closure through a global.
+            "tsymex_0016_int102_hitsink",
             # RFC-0016 SND-12: a `#galias` callee that holds its formal past the global's element write.
             "tsymex_0016_snd12_galias_cursor",
             # RFC-0016 ALIAS-VAR (W-70): payload aliasing through variant, inherited, `when` and generic object fields.

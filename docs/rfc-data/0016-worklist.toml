@@ -5885,3 +5885,15 @@ source = "the walker-760 landing gate (int760)"
 evidence = "bisect on eos: i101-d739 (closure path: S8bh `feUnsupportedOp` x6, `ceCaptureByRefUnmodelled`, `ceClosureBodyUncertain`), i101-d740 / i101-d757 / i101-d758 / i101-d759 / i101-d760 (PRC-52 slot decline, nil-arm hint); gate at ba8c89ab: i101-gc, i101-gcpp, i101-gaud (universe red: the pin wrote no K9 record); after the `pinDecline` pin: i101-g2c, i101-g2cpp, i101-g2aud"
 cells = []
 pins = ["tsymex_rfc0005_s8cn_lent_b"]
+
+[[row]]
+id = "INT-102"
+table = "5.8c"
+title = "PRC-52's table-slot `var`-formal check declined every call whose callee holds a label: the label's `symexHitSink` (the marker runtime's replay hook) read as a program closure the callee reaches through a global"
+class = "precision"
+state = "closed"
+note = "closed on `wip/w5-i102` at walker placeholder 855. Found by INT-101. `slotWhy` declined with \"the callee reaches a closure through `<g>`\" for every proc-typed global in `calleeOuterSyms`; a label (`symexTarget`) reaches `symexCaptureRecord` and through it `symexHitSink`, a proc value set only inside a replay's child that writes the hit report and no memory of the program. Fix: the routine check `inMarkersModule` is generalised to `declaredInMarkers` (any symbol declared in `markers.nim`, routine or global) and the closure-through-global reason skips such globals; every other reason is kept. The loop let the LAST proc-typed global win, so a callee reaching a real program proc value (`gcb`) and a label was named after `symexHitSink`; it is now named after `gcb`. Verdicts changed: a Table slot (`t[\"a\"]`, `t.mgetOrPut`) handed to a `var` formal of a callee that holds a label and reaches nothing else goes `feUnsupportedOp` -> exact (sat and unsat twins, natively confirmed). Other `outerOf()` checks: the phrase occurs only here; the S8au heap-location reach (`outerReachesCell`, where a proc type reaches any cell) was probed with `bumpL(p.x)` and is already exact (the by-reference cell path), pinned. `s8cn_lent_b`'s `cVarCall` still declines (its Table is the other actual: \"another argument names its table\", no longer overwritten by the closure reason); its needle is unchanged."
+source = "INT-101's closing note (the PRC-52 slot decline's closure-through-global reason)"
+evidence = "RED on eos i102-red (c: h1/h1d/h2/h2d sxUnknown; d1 named `symexHitSink`, not `gcb`); GREEN i102-green (new pin and `s8cn_lent_b` rc=0); mutation i102-mut (exemption removed: the four exact pins back to sxUnknown, d1 misnamed); gate at the closing commit: i102-gc, i102-gcpp, i102-gaud"
+cells = []
+pins = ["tsymex_0016_int102_hitsink"]

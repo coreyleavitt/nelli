@@ -6301,3 +6301,5 @@ Landing (2026-12-10): INT-111 merged onto integration (test-only, no walker chan
 Exact: callee resize (`pGrow`, `sxSat`; `pGrowNew` `sxUnsat`), whole assignment (`pWhole`), `setLen(0)` (`pShrink`, a view's index would be out of range), a nested callee (`pNestGrow`) and the index variable (`pBodyGrowIdx`); natively `nGrow`, `nWhole`, `nShrink` keep the element. Declined by name, new row PRC-05v: a local a nested routine resizes (`dLocalNested`), a `var` formal (`dFormalPairsCall`), an element with a `ref` field (`dRefElem`). Pins in `tsymex_0016_prc05r_lent`; walker pin 875 in `tsymex_phase15_CR2_cachekey`.
 
 Evidence: red `p05s-red1`, green `p05s-g2` (after `p05s-g1`: two decline probes declined by other kinds and were reshaped), mutation `p05s-mut1` (admission off, 9 exact pins red) and `p05s-mut2` (`typeHoldsRef` guard off: rc=0, `dRefElem` still declines from another gate, so the guard is belt-and-braces and no pin separates it), breadth `p05s-b1` (c), `p05s-cpp1` (cpp).
+
+Landing (2026-12-10): PRC-05s merged onto integration as walker 770 (placeholder 875); p05s-b1 19/19 c, p05s-cpp1 12/12 cpp, mutation red.

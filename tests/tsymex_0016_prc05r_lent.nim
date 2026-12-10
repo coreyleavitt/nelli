@@ -333,7 +333,7 @@ proc dBranchGrow(n: int) =
 
 suite "PRC-05r: a lent loop read after its container is written":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 875
+    check parseInt(symexWalkerVersion) >= 770
 
   test "a callee that stores elements of a global by name":
     check pinFind(cGlobal, tLabel("hit")).status == sxSat

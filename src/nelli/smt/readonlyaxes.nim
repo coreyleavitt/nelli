@@ -30,13 +30,15 @@ type
     rsHookStore     ## a lifetime hook's stores, `routeStoresThroughDeref`
     rsPtrFormal     ## a `ptr` formal's uses, `ptrUsesStayLocal`
     rsViewWhole     ## a callee holding a container's memory, `bindsViewWhole`
+    rsLentView      ## the body of a `lent` loop the walk reads as the
+                    ## element's location (`lentViewApplies`, PRC-05r)
   ReadOnlyModel* = enum
     rmReadOnly      ## proved to write nothing shared
   ReadOnlyKey = AxisRow[ReadOnlySite, ReadOnlyModel]
 
-func proved(site: ReadOnlySite; names: openArray[string]; why: string):
+func proved(sites: set[ReadOnlySite]; names: openArray[string]; why: string):
     seq[ReadOnlyKey] =
-  modelledEach[ReadOnlySite, ReadOnlyModel]("", names, rmReadOnly, {site},
+  modelledEach[ReadOnlySite, ReadOnlyModel]("", names, rmReadOnly, sites,
                                             why)
 
 func may(kind: SymexErrorKind; names: openArray[string]; why: string):
@@ -45,11 +47,20 @@ func may(kind: SymexErrorKind; names: openArray[string]; why: string):
 
 func readOnlyRows(): seq[ReadOnlyKey] =
   # --- lent/: the body of a `for` over a container (K6a, W-08) ---------------
-  result.add proved(rsLentBody,
+  # A `lent` view (rsLentView) reads the same rows: what writes nothing shared
+  # leaves the storage where it is.
+  result.add proved({rsLentBody, rsLentView},
     ["lent/walked-pure", "lent/local-work", "lent/global-read",
      "lent/pragma-block"],
     "proved read-only: a walked pure callee, local scalar work, a read of " &
     "the container or of another global, a `doAssert`'s pragma block")
+  # --- lentview/: a `lent` loop read as the element's location (PRC-05r) ------
+  result.add proved({rsLentView}, ["lentview/elem-store"],
+    "proved to leave the container's storage where it is: a store into an " &
+    "element of a dereferenced pointer (`p[][k] = v`, `inc(p[][k])`) writes " &
+    "an element, which the walk reads again through the variable; a resize " &
+    "or a whole assignment through the pointer is `lent/var-formal` or " &
+    "`lent/deref-store`")
   result.add may(feUnsupportedOp,
     ["lent/deref-store", "lent/var-formal", "lent/stdlib-pointer-arg",
      "lent/cast-emit", "lent/walked-write", "lent/recursive-write",
@@ -61,7 +72,7 @@ func readOnlyRows(): seq[ReadOnlyKey] =
   result.add may(feUnsupportedOp, ["lent/proc-value"],
     "a proc value may write anything; the by-name scan declines it")
   # --- hookcopy/: a user `=copy` (K6b, W-09) ---------------------------------
-  result.add proved(rsHookCopy,
+  result.add proved({rsHookCopy},
     ["hookcopy/plain", "hookcopy/local-work", "hookcopy/walked-pure"],
     "the hook's top-level field copy is the plain copy, with work around it " &
     "that writes nothing shared")
@@ -71,14 +82,14 @@ func readOnlyRows(): seq[ReadOnlyKey] =
     "the hook's copy is not a top-level statement, or leaves the hook, or " &
     "something after it writes the destination: not the plain copy")
   # --- hookstore/: a hook storing through a ref or ptr (K6c, W-10) -----------
-  result.add proved(rsHookStore, ["hookstore/plain", "hookstore/local-work"],
+  result.add proved({rsHookStore}, ["hookstore/plain", "hookstore/local-work"],
     "the hook stores nothing through a `ref` or a `ptr`")
   result.add may(feGlobalRouteUnproved,
     ["hookstore/direct-store", "hookstore/walked-store"],
     "the hook, or a walked callee of it, may store through a `ref` or a `ptr` " &
     "at a call the compiler inserts")
   # --- ptrformal/: a `ptr` formal's uses (K6c, W-10) -------------------------
-  result.add proved(rsPtrFormal, ["ptrformal/local", "ptrformal/global-store"],
+  result.add proved({rsPtrFormal}, ["ptrformal/local", "ptrformal/global-store"],
     "every use of the pointer stays local to the call; a pointer stored in a " &
     "global is an escape the walk decides")
   result.add may(feUnsupportedExprKind,
@@ -86,9 +97,9 @@ func readOnlyRows(): seq[ReadOnlyKey] =
     "the address of a pointee's field, or of a pointee passed `var` to a " &
     "callee returning its address, outlives the call: not decided")
   # --- viewwhole/: a callee holding a container's memory (K6c, W-10) ---------
-  result.add proved(rsViewWhole, ["viewwhole/tuple-copy"],
+  result.add proved({rsViewWhole}, ["viewwhole/tuple-copy"],
     "a tuple built from the container is a copy of it, not a view")
-  result.add proved(rsViewWhole, ["viewwhole/scalar-read"],
+  result.add proved({rsViewWhole}, ["viewwhole/scalar-read"],
     "a scalar read out of the container is no view; a `Table` loop around " &
     "it is replay-gated (`feTableIterOrder`), and a replayed witness whose " &
     "tail is defined is trusted (W3-z R6)")
@@ -120,9 +131,12 @@ type
     rrHookStore     ## `routeStoresThroughDeref`
     rrPtrFormal     ## `ptrUsesStayLocal`: the uses of a `ptr` formal (E3c)
     rrViewWhole     ## `bindsViewWhole`: a callee holding a container (E3c)
+    rrLentView      ## `lentViewApplies`: the body may move the storage a
+                    ## `lent` view is on (PRC-05r)
   WriteShape* = enum
     wsPlain, wsLocalWork, wsWalkedPure, wsGlobalRead, wsPragmaBlock,
-    wsDerefStore, wsVarFormal, wsStdlibPointerArg, wsCastEmit, wsWalkedWrite,
+    wsDerefStore, wsElemDerefStore, wsVarFormal, wsStdlibPointerArg,
+    wsCastEmit, wsWalkedWrite,
     wsRecursiveWrite, wsOpaqueCallee, wsRecursivePure, wsProcValue,
     wsConditional, wsEarlyReturn, wsLoop,
     wsLocalUse, wsGlobalStore, wsFieldAddr, wsVarReturn,   ## rrPtrFormal
@@ -136,6 +150,7 @@ func routeSite*(r: ReadOnlyRoute): ReadOnlySite =
   of rrHookStore: rsHookStore
   of rrPtrFormal: rsPtrFormal
   of rrViewWhole: rsViewWhole
+  of rrLentView: rsLentView
 
 func shapeKey*(route: ReadOnlyRoute; shape: WriteShape): string =
   ## The row `shape` reads on `route`. A pairing with no row is
@@ -147,7 +162,7 @@ func shapeKey*(route: ReadOnlyRoute; shape: WriteShape): string =
     of wsWalkedPure: "lent/walked-pure"
     of wsGlobalRead: "lent/global-read"
     of wsPragmaBlock: "lent/pragma-block"
-    of wsDerefStore: "lent/deref-store"
+    of wsDerefStore, wsElemDerefStore: "lent/deref-store"
     of wsVarFormal: "lent/var-formal"
     of wsStdlibPointerArg: "lent/stdlib-pointer-arg"
     of wsCastEmit: "lent/cast-emit"
@@ -164,8 +179,8 @@ func shapeKey*(route: ReadOnlyRoute; shape: WriteShape): string =
     of wsPlain: "hookcopy/plain"
     of wsLocalWork, wsGlobalRead, wsPragmaBlock: "hookcopy/local-work"
     of wsWalkedPure: "hookcopy/walked-pure"
-    of wsDerefStore, wsVarFormal, wsStdlibPointerArg, wsCastEmit:
-      "hookcopy/foreign-write"
+    of wsDerefStore, wsElemDerefStore, wsVarFormal, wsStdlibPointerArg,
+       wsCastEmit: "hookcopy/foreign-write"
     of wsWalkedWrite, wsRecursiveWrite, wsOpaqueCallee, wsRecursivePure,
        wsProcValue: "hookcopy/callee-write"
     of wsConditional: "hookcopy/conditional"
@@ -179,8 +194,8 @@ func shapeKey*(route: ReadOnlyRoute; shape: WriteShape): string =
     of wsPlain: "hookstore/plain"
     of wsLocalWork, wsGlobalRead, wsPragmaBlock, wsWalkedPure:
       "hookstore/local-work"
-    of wsDerefStore, wsVarFormal, wsStdlibPointerArg, wsCastEmit,
-       wsProcValue: "hookstore/direct-store"
+    of wsDerefStore, wsElemDerefStore, wsVarFormal, wsStdlibPointerArg,
+       wsCastEmit, wsProcValue: "hookstore/direct-store"
     of wsWalkedWrite, wsRecursiveWrite, wsOpaqueCallee, wsRecursivePure:
       "hookstore/walked-store"
     of wsConditional, wsEarlyReturn, wsLoop, wsUnlisted, wsLocalUse, wsGlobalStore, wsFieldAddr, wsVarReturn,
@@ -193,8 +208,8 @@ func shapeKey*(route: ReadOnlyRoute; shape: WriteShape): string =
     of wsFieldAddr: "ptrformal/field-addr"
     of wsVarReturn: "ptrformal/var-return"
     of wsPlain, wsLocalWork, wsWalkedPure, wsGlobalRead, wsPragmaBlock,
-       wsDerefStore, wsVarFormal, wsStdlibPointerArg, wsCastEmit,
-       wsWalkedWrite, wsRecursiveWrite, wsOpaqueCallee, wsRecursivePure,
+       wsDerefStore, wsElemDerefStore, wsVarFormal, wsStdlibPointerArg,
+       wsCastEmit, wsWalkedWrite, wsRecursiveWrite, wsOpaqueCallee, wsRecursivePure,
        wsProcValue, wsConditional, wsEarlyReturn, wsLoop, wsTupleCopy,
        wsVarCopy, wsLentLoop, wsScalarRead, wsUnlisted: "ptrformal/unlisted"
   of rrViewWhole:
@@ -204,11 +219,15 @@ func shapeKey*(route: ReadOnlyRoute; shape: WriteShape): string =
     of wsLentLoop: "viewwhole/lent-loop"
     of wsScalarRead: "viewwhole/scalar-read"
     of wsPlain, wsLocalWork, wsWalkedPure, wsGlobalRead, wsPragmaBlock,
-       wsDerefStore, wsVarFormal, wsStdlibPointerArg, wsCastEmit,
-       wsWalkedWrite, wsRecursiveWrite, wsOpaqueCallee, wsRecursivePure,
+       wsDerefStore, wsElemDerefStore, wsVarFormal, wsStdlibPointerArg,
+       wsCastEmit, wsWalkedWrite, wsRecursiveWrite, wsOpaqueCallee, wsRecursivePure,
        wsProcValue, wsConditional, wsEarlyReturn, wsLoop, wsLocalUse,
        wsGlobalStore, wsFieldAddr, wsVarReturn, wsUnlisted:
       "viewwhole/unlisted"
+  of rrLentView:
+    # the `lent/` rows, but an element store leaves the storage in place
+    if shape == wsElemDerefStore: "lentview/elem-store"
+    else: shapeKey(rrLent, shape)
 
 func admitShape*(route: ReadOnlyRoute; shape: WriteShape):
     Admit[ReadOnlyModel] =

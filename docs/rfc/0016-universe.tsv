@@ -7,7 +7,7 @@
 # axis magic: 244 cells
 # axis stdlib: 129 cells
 # axis build: 34 cells (pcre libs and build cells; rows below)
-# axis readonly: 33 cells
+# axis readonly: 34 cells
 # axis defined: 26 cells
 # build rows: 5
 # error kinds: 80
@@ -753,6 +753,7 @@ readonly:lent/stdlib-pointer-arg	declined	-
 readonly:lent/var-formal	declined	-
 readonly:lent/walked-pure	modelled	-
 readonly:lent/walked-write	declined	-
+readonly:lentview/elem-store	modelled	-
 readonly:ptrformal/field-addr	declined	-
 readonly:ptrformal/global-store	modelled	-
 readonly:ptrformal/local	modelled	-

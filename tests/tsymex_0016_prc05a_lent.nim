@@ -372,14 +372,31 @@ suite "PRC-05a, PRC-05d: a lent loop that writes its container":
     check pinFind(aRec, tLabel("hit")).status == sxSat
     check pinFind(aRecNot, tLabel("hit")).status == sxUnsat
 
-  test "decline dGlobalCallee":
-    pinDecline(dGlobalCallee, declKey, feUnsupportedOp, needle = "memory")
-  test "decline dGlobalPtr":
-    pinDecline(dGlobalPtr, declKey, feUnsupportedOp, needle = "memory")
-  test "decline dFormalCall":
-    pinDecline(dFormalCall, declKey, feUnsupportedOp, needle = "memory")
-  test "decline dPairsCallee":
-    pinDecline(dPairsCallee, declKey, feUnsupportedOp, needle = "memory")
+  test "a callee that stores an element of a global by name":
+    # Moved at walker 860 (RFC-0016 PRC-05r): `wg` stores only elements of
+    # `gs` (`calleeStoresElementsOnly`), so the variable is the element's
+    # location and reads the store, as the compiled run does.
+    check parseInt(symexWalkerVersion) >= 767
+    check pinFind(dGlobalCallee, tLabel("hit")).status == sxSat
+  test "a global pointer a callee stores an element through":
+    # Moved at walker 860 (RFC-0016 PRC-05r): every store through a pointer
+    # is into an element (the read-only table on `rrLentView`,
+    # `lentview/elem-store`), so the variable is the element's location and
+    # reads the store.
+    check parseInt(symexWalkerVersion) >= 767
+    check pinFind(dGlobalPtr, tLabel("hit")).status == sxSat
+  test "a var formal the body stores an element of":
+    # Moved at walker 860 (RFC-0016 PRC-05r): only the body's own uses of the
+    # formal reach its location (`formalOnlyAlias`), so the variable is the
+    # element's location and reads the store.
+    check parseInt(symexWalkerVersion) >= 767
+    check pinFind(dFormalCall, tLabel("hit")).status == sxSat
+  test "pairs over a global a callee stores an element of: a copy":
+    # Moved at walker 860 (RFC-0016 PRC-05r): `wgo` stores only elements of
+    # `go` (`calleeStoresElementsOnly`), and Nim copies the element, so
+    # `x.b[0]` keeps the old value: the new value is refuted.
+    check parseInt(symexWalkerVersion) >= 767
+    check pinFind(dPairsCallee, tLabel("hit")).status == sxUnsat
 
   test "a resize or a whole assignment keeps its decline":
     pinDecline(dWhole, declKey, feUnsupportedOp, needle = "memory")

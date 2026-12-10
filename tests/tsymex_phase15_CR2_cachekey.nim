@@ -1977,8 +1977,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-103 (764->765, renumbered from 865 at landing): the Table-key `==` parameter scan (`tabParamUserEq`) reads through a type alias (of a seq, an array or the Table itself) and a generic object instance's fields; a trusted `sxSat` there becomes the `feUnsupportedOp` decline. Key bytes unchanged.
     check parseInt(symexWalkerVersion) >= 765
     ## RFC-0016 PRC-53f (765->766, renumbered from 835 at landing): the member last written of a multi-variant (cpp, `VariantAxisSym.active`) goes with the value where PRC-53d declined it (`divergedActive`, `feUncheckedDiscBytes`): a `ref` cell keeps it per axis (`multiActiveStore` / `multiActiveLoad`, each axis view's own `__@act.<disc>` / `__@acton.<disc>` heaps, `activeHeapKeys`; the views shared one pair before, so one axis's unchecked write through a ref fixed the member every axis read back), and a callee's result carries its exit's (`orderedLike`). The whole store `r[] = o` of a multi-variant is no longer `seUnsupportedCompoundSortLeaf` (a constructor's untyped literal of a narrower field is held at its width, `conformIntParts`) and carries the byte image (c) and the members (cpp); the whole read loads them. A multi-variant stored as leaves alone (a seq element, a tuple part) still declines, now at the leaf store (`svLeafAsts`, `svLeafTerms`), not at every `svPartsOf`. Verdicts change (declines become exact or `ubInactiveVariantField`). No key bytes change.
-    check symexWalkerVersion == "766"
     check parseInt(symexWalkerVersion) >= 766
+    ## RFC-0016 PRC-05r (766->767, renumbered from 860 at landing): a `lent` loop whose body writes only elements of the seq, by a callee reaching it by name (`calleeStoresElementsOnly`), through a pointer (`lentview/elem-store`, the read-only table on `rrLentView`) or to a `var` formal only the body reaches (`formalOnlyAlias`), is PRC-05a's read-again view; `pairs` over a global a callee stores elements of binds Nim's copy.
+    check symexWalkerVersion == "767"
+    check parseInt(symexWalkerVersion) >= 767
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

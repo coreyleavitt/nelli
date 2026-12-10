@@ -10,6 +10,15 @@
 ## read-only stays decided. Each pin names which side of that line the
 ## verdict is on. Native runs confirm the aliasing (`x` sees the write) for
 ## the may-write shapes and the unchanged element for the read-only ones.
+##
+## RFC-0016 PRC-05r (walker 860): a store into an ELEMENT through the pointer
+## (`gpq[][0] = 99`, `inc`, `swap`, in the body or a walked callee) leaves the
+## seq's storage where it is, so the loop is PRC-05a's read-again view and the
+## read-only table admits it on `rrLentView` (`lentview/elem-store`): the store
+## is exact now, the live label reached and the dead one refuted, as the native
+## run sees; `inc` and `swap` through the dereference decline at the step
+## itself (PRC-05t). The `lent/` rows they pinned are held by shapes that
+## move the storage (a whole assignment, an `add`), which the view refuses.
 import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -53,6 +62,7 @@ var gother: int
 # ---- callees ---------------------------------------------------------------
 proc bump() = inc(gpq[][0])                       # walked, writes
 proc bumpDeep() = bump()
+proc grow() = gpq[].add 1                       # walked, moves the storage
 proc pongW(k: int)
 proc pingW(k: int) =                           # recursive pair, writes
   if k > 0: pongW(k - 1) else: inc(gpq[][0])
@@ -90,6 +100,9 @@ shape(wEmit, "wEmit_new", "wEmit_old", 99): {.emit: "`gs`.p->data[0] = 99;".}
 shape(wWalked, "wWalked_new", "wWalked_old", n + 1): bump()
 shape(wWalkedDeep, "wWalkedDeep_new", "wWalkedDeep_old", n + 1): bumpDeep()
 shape(wRecPair, "wRecPair_new", "wRecPair_old", n + 1): pingW(2)
+shape(wWhole, "wWhole_new", "wWhole_old", 99): gpq[] = @[99]
+shape(wGrow, "wGrow_new", "wGrow_old", n + 1): gpq[].add 1
+shape(wWalkedGrow, "wWalkedGrow_new", "wWalkedGrow_old", n + 1): grow()
 shape(wOpaque, "wOpaque_new", "wOpaque_old", 0): cMemset(addr gpq[][0], 0, 8)
 shape(wProcValue, "wProcValue_new", "wProcValue_old", n + 1):
   var pf: proc () = bump
@@ -138,11 +151,10 @@ suite "K6a: the write-shape corpus (mayWrite == true declines)":
     nativeSees(wRecPair, "wRecPair_new", "wRecPair_old")
     nativeSees(wOpaque, "wOpaque_new", "wOpaque_old")
     nativeSees(wProcValue, "wProcValue_new", "wProcValue_old")
-  test "a direct store through the pointer":
-    mayWriteDeclines(wDeref, "wDeref_new", "lent/deref-store")
-  test "a stdlib `var`-formal routine fed a dereference":
-    mayWriteDeclines(wInc, "wInc_new", "lent/var-formal")
-    mayWriteDeclines(wSwap, "wSwap_new", "lent/var-formal")
+  test "a direct store through the pointer that moves the storage":
+    mayWriteDeclines(wWhole, "wWhole_new", "lent/deref-store")
+  test "a stdlib `var`-formal routine fed a dereference that moves it":
+    mayWriteDeclines(wGrow, "wGrow_new", "lent/var-formal")
   test "a stdlib routine given a pointer":
     mayWriteDeclines(wCopyMem, "wCopyMem_new", "lent/stdlib-pointer-arg")
     mayWriteDeclines(wZeroMem, "wZeroMem_new", "lent/stdlib-pointer-arg")
@@ -153,8 +165,7 @@ suite "K6a: the write-shape corpus (mayWrite == true declines)":
     pinDecline(wEmit, cellKey(axReadOnly, "lent/cast-emit"), feUnsupportedOp,
                tLabel("wEmit_new"), needle = "foreign code (an `emit`)")
   test "a walked callee recurses":
-    mayWriteDeclines(wWalked, "wWalked_new", "lent/walked-write")
-    mayWriteDeclines(wWalkedDeep, "wWalkedDeep_new", "lent/walked-write")
+    mayWriteDeclines(wWalkedGrow, "wWalkedGrow_new", "lent/walked-write")
   test "a recursive pair that writes":
     mayWriteDeclines(wRecPair, "wRecPair_new", "lent/recursive-write")
   test "an opaque callee may write anything":
@@ -167,6 +178,26 @@ suite "K6a: the write-shape corpus (mayWrite == true declines)":
   test "a cycle defaults to may-write (conservative: nothing in it writes)":
     nativeSees(wRecPure, "wRecPure_old", "wRecPure_new")
     mayWriteDeclines(wRecPure, "wRecPure_old", "lent/recursive-pure")
+
+suite "PRC-05r: an element store through the pointer is the view's":
+  test "walker 860 or later":
+    check parseInt(symexWalkerVersion) >= 767
+  test "a direct element store":
+    readOnlyDecides(wDeref, "wDeref_new", "wDeref_old", "lentview/elem-store")
+  test "a writing magic on the element: the route lets it through":
+    # The view no longer declines `inc` / `swap` on `gpq[][0]` (in the body
+    # or a walked callee); the step itself is not modelled through a
+    # dereference (`pureLvalueTarget`), PRC-05t. The verdict stays unknown,
+    # declined by the step, not by the memory route.
+    let k = cellKey(faGeneric, "prc05t_derefstep")
+    pinDecline(wInc, k, feUnsupportedOp, tLabel("wInc_new"),
+               needle = "is not modelled")
+    pinDecline(wSwap, k, feUnsupportedOp, tLabel("wSwap_new"),
+               needle = "is not modelled")
+    pinDecline(wWalked, k, feUnsupportedOp, tLabel("wWalked_new"),
+               needle = "is not modelled")
+    pinDecline(wWalkedDeep, k, feUnsupportedOp, tLabel("wWalkedDeep_new"),
+               needle = "is not modelled")
 
 suite "K6a: the write-shape corpus (mayWrite == false decides)":
   test "a walked pure callee, a nest of them":

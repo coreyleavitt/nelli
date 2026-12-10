@@ -558,13 +558,21 @@ proc heapActiveTracked(ty: IRType): bool =
     if arm.isElse: return false
   true
 
+proc activeHeapKeys(ty: IRType): tuple[act, on: string] =
+  ## The keys of `ty`'s active-member heaps. RFC-0016 PRC-53f: an axis view
+  ## of a multi-variant (`mvAxisView`) shares its object's `refPointeeTypeId`
+  ## with the other axes, so each axis has heaps of its own, named by its
+  ## discriminator (one axis's unchecked write fixed the member every axis
+  ## read back).
+  let baseId = refPointeeTypeId(ty)
+  let sfx = (if ty.vIsAxisView: "." & ty.vDiscName else: "")
+  (baseId & "__@act" & sfx, baseId & "__@acton" & sfx)
+
 proc activeHeaps(ctx: Z3Context; p: Path; ty: IRType):
     tuple[act, on: tuple[key: string; arr: Z3AnyAst]] =
   ## The active-member heaps of `ty` on `p` (untouched: `on` false).
   let refSort = allocRefSort(ctx, ty)
-  let baseId = refPointeeTypeId(ty)
-  let ka = baseId & "__@act"
-  let ko = baseId & "__@acton"
+  let (ka, ko) = activeHeapKeys(ty)
   result.act = (ka, if p.heaps.hasKey(ka): p.heaps[ka]
                     else: wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(
                       ctx.raw, refSort, rawAnyAstOf(discConst(ty.vDiscTy, 0)))))
@@ -729,6 +737,55 @@ proc outOfArmFieldStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
         heapPut(p, c.key, c.arr, hwStore)
   true
 
+proc multiActiveStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
+                      v: SymVal) =
+  ## RFC-0016 PRC-53f (cpp). Each axis's member of the multi-variant `v`
+  ## goes to its axis view's active heaps (`storeActive`), which a field
+  ## read and write through the ref already use. An axis whose view keeps
+  ## none (an `else` arm, `heapActiveTracked`) and whose member moved
+  ## declines, as before. A value whose member is its discriminator's
+  ## writes nothing where no heap holds one yet (`on` is false there).
+  for xi in 0 ..< ty.mvAxes.len:
+    if xi >= v.mvAxes.len: break
+    let view = mvAxisView(ty, xi)
+    let act = v.mvAxes[xi].active
+    if not heapActiveTracked(view):
+      if act != nil: queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
+      continue
+    if act == nil and not p.heaps.hasKey(activeHeapKeys(view).on): continue
+    storeActive(ctx, p, view, refAst,
+                (if act != nil: some(act[]) else: none(SymVal)))
+
+proc multiActiveLoad(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
+                     v: var SymVal) =
+  ## RFC-0016 PRC-53f (cpp). `multiActiveStore`'s inverse: an axis whose
+  ## member a store may have moved (its `on` heap exists on `p`) carries the
+  ## cell's (`cellActive`); every other keeps nil, the discriminator's own.
+  for xi in 0 ..< ty.mvAxes.len:
+    if xi >= v.mvAxes.len or v.mvAxes[xi].disc == nil: continue
+    let view = mvAxisView(ty, xi)
+    if not heapActiveTracked(view) or not multiAxisActiveTracked(ty, xi) or
+       not p.heaps.hasKey(activeHeapKeys(view).on):
+      continue
+    v.mvAxes[xi].active = activeOf(cellActive(ctx, p, view, refAst,
+                                              v.mvAxes[xi].disc[]))
+
+proc multiImageStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
+                     v: SymVal) =
+  ## RFC-0016 PRC-NESTVAR-f (W-71f slice D): the value's byte image goes with
+  ## it; a value with none marks every byte indeterminate, so no later
+  ## out-of-arm read of the cell is exact.
+  let mgate = multiImageGate(ty)
+  if mgate.isSome:
+    let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty),
+                                allocRefSort(ctx, ty),
+                                vl.multiCellCount(mgate.get))
+    var img = v.mvImage
+    if img.len != cells.len:
+      img = imageSelect(ctx, cells, refAst)
+      for i in cells.len div 2 ..< cells.len: img[i] = mkBitVec[64](-1'i64)
+    imageStore(ctx, p, cells, refAst, img)
+
 proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
                            refAst: Z3AnyAst): SymVal =
   ## RFC-0005 S8cb (item 3). The multi-axis case object held at `refAst` on
@@ -779,16 +836,13 @@ proc multiVariantCellValue(ctx: Z3Context; p: Path; ty: IRType;
     let img = multiTopsImage(mgate.get, ty, result.mvAxes,
                            imageSelect(ctx, cells, refAst))
     if img.isSome: result.mvImage = img.get
+  multiActiveLoad(ctx, p, ty, refAst, result)   # RFC-0016 PRC-53f
 
 proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
                            refAst: Z3AnyAst; v: SymVal) =
   ## RFC-0005 S8cb (item 3). Store the multi-axis case object `v` into its cell
   ## at `refAst` on `p`, heap by heap (`multiVariantCellValue`'s).
   let refSort = allocRefSort(ctx, ty)
-  # RFC-0016 PRC-53d (cpp): the cell holds no active member (a load gives the
-  # discriminator's), so a value whose member is another is not stored.
-  if v.divergedActive:
-    queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
   for xi in 0 ..< ty.mvAxes.len:
     let view = mvAxisView(ty, xi)
     for sl in variantSlots(view):
@@ -818,18 +872,10 @@ proc multiVariantCellStore(ctx: Z3Context; p: Path; ty: IRType;
       for c in heapCellStore(ctx, cell, refAst,
                              heapStoreValue(fv, proto, sl.ty), sl.ty):
         heapPut(p, c.key, c.arr, hwStore)
-  # RFC-0016 PRC-NESTVAR-f (W-71f slice D): the value's byte image goes with
-  # it; a value with none marks every byte indeterminate, so no later
-  # out-of-arm read of the cell is exact.
-  let mgate = multiImageGate(ty)
-  if mgate.isSome:
-    let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty), refSort,
-                                vl.multiCellCount(mgate.get))
-    var img = v.mvImage
-    if img.len != cells.len:
-      img = imageSelect(ctx, cells, refAst)
-      for i in cells.len div 2 ..< cells.len: img[i] = mkBitVec[64](-1'i64)
-    imageStore(ctx, p, cells, refAst, img)
+  multiImageStore(ctx, p, ty, refAst, v)
+  # RFC-0016 PRC-53f (cpp): the member last written of each axis, which
+  # PRC-53d declined here (`divergedActive`).
+  multiActiveStore(ctx, p, ty, refAst, v)
 
 proc objectCellValue(ctx: Z3Context; p: Path; ty: IRType;
                      refAst: Z3AnyAst): SymVal =
@@ -3814,6 +3860,19 @@ proc refVariantWholeRead(ctx: Z3Context; p: Path; refSort: RawZ3Sort;
     let r = refVariantDiscRangeClause(ty, result.val.vDisc[])
     if r.isSome: result.conds.add r.get
   elif result.val.kind == svMultiVariant:
+    # RFC-0016 PRC-53f: the cell's byte image (c) and each axis's member
+    # (cpp), as `multiVariantCellValue` reads them.
+    result.val.mvImage = @[]
+    let mgate = multiImageGate(ty)
+    if mgate.isSome:
+      let cells = imageHeapCellsN(ctx, p, refPointeeTypeId(ty), refSort,
+                                  vl.multiCellCount(mgate.get))
+      keepHeaps(p, cells)
+      let img = multiTopsImage(mgate.get, ty, result.val.mvAxes,
+                               imageSelect(ctx, cells, refAst))
+      if img.isSome: result.val.mvImage = img.get
+    multiActiveLoad(ctx, p, ty, refAst, result.val)
+  elif result.val.kind == svMultiVariant:
     for xi in 0 ..< ty.mvAxes.len:
       let r = refVariantDiscRangeClause(mvAxisView(ty, xi),
                                         result.val.mvAxes[xi].disc[])
@@ -5631,10 +5690,18 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
                                                some(protoW))
           for cpL in drainScalarRaiseForks(cpLoweredW, w):
             var child = forkPath(cpL, cpL.pc, cpL.env)
-            if svFitsHeapTy(valW, stmt.dwElemTy):
+            # RFC-0016 PRC-53f: a constructor's untyped literal of a narrower
+            # field is held at 64 bits (`conformIntParts`).
+            let valFit = conformIntParts(valW, stmt.dwElemTy)
+            if svFitsHeapTy(valFit, stmt.dwElemTy):
               for c in refVariantWholeStore(ctx, cpL, allocRefSort(ctx, sortTy),
-                                            refAst, stmt.dwElemTy, valW):
+                                            refAst, stmt.dwElemTy, valFit):
                 heapPut(child, c.key, c.arr, hwStore)
+              if stmt.dwElemTy.kind == itMultiVariant:
+                # RFC-0016 PRC-53f: the byte image (c) and each axis's member
+                # (cpp) go with the value, as `multiVariantCellStore`'s.
+                multiImageStore(ctx, child, stmt.dwElemTy, refAst, valFit)
+                multiActiveStore(ctx, child, stmt.dwElemTy, refAst, valFit)
             else:
               # A value some upstream degrade produced: no parts to store.
               # Each part's cell is havocked (a fresh term of its sort), as

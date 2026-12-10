@@ -24,6 +24,13 @@
 ## exact under the parent's branch; outside it the bytes are the other branch's
 ## and the side declines `feUnsupportedOp`. Every definite verdict is pinned
 ## against the compiled run.
+## PRC-53f (cpp): the nested part carries its own member and is reached
+## through its parent's: a read where the parent's member (the one last
+## written) is another branch is `ubInactiveVariantField` (natively the
+## overlay's bytes, which C++ does not define), a checked write there
+## declines `feUncheckedDiscBytes`, and a nested field write makes the
+## parent's member its branch. c keeps the byte image: those reads are
+## the bytes, pinned against the compiled run.
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -127,6 +134,70 @@ proc nOuter(a: int) =
     v.j = jb
   if a == 3: symexTarget("hit")
 
+# -- PRC-53f (cpp): a nested part is reached through its parent's member --
+proc pZBack(a: int) =
+  # `z` written: the parent's member is `kb`'s; back to `ka` by the tag
+  # alone, the nested part is no live member (cpp); c: `j` is `z`'s byte
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  v.z = 1
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if v.j == jb: symexTarget("hit")
+proc pZBackY(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  v.z = 1
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  if v.y == a: symexTarget("hit")
+proc pZBackW(a: int) =
+  # a checked write to the nested part: its check reads `j` through `kb`'s
+  # member (cpp declines); natively `j` is 1 (`jb`), so `x` raises
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  v.z = 1
+  {.cast(uncheckedAssign).}:
+    v.k = ka
+  v.x = 5
+  if a == 3: symexTarget("hit")
+proc pBackRead(a: int) =
+  # the parent's member never moved: the nested part reads its value
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+    v.k = ka
+  if v.j == jb and v.y == 3 and a == 3: symexTarget("hit")
+proc pBackReadWrong(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+    v.k = ka
+  if v.y != a: symexTarget("hit")
+proc qNest(a: int) =
+  # a seq element: the nested axis's member (`ja`) goes with it
+  var v = Wd(k: ka, j: ja, x: a)
+  {.cast(uncheckedAssign).}:
+    v.j = jb
+  var s: seq[Wd]
+  s.add v
+  if s[0].y == a: symexTarget("hit")
+proc qNestParent(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  {.cast(uncheckedAssign).}:
+    v.k = kb
+  var s: seq[Wd]
+  s.add v
+  if s[0].z == 1: symexTarget("hit")
+proc qNestKeep(a: int) =
+  var v = Wd(k: ka, j: jb, y: a)
+  var s: seq[Wd]
+  s.add v
+  if s[0].j == jb and s[0].y == 3: symexTarget("hit")
+
 # -- a nested axis through a ref, `fieldChecks` off --
 {.push fieldChecks: off.}
 proc oRead(a: int) =
@@ -153,6 +224,16 @@ proc oInner(a: int) =
   if r.y == 3: symexTarget("hit")
 {.pop.}
 
+template ubOnly(fn: untyped) =
+  ## cpp: the read through a member that is not live is decided undefined,
+  ## nothing declined (PRC-53f)
+  let r = symexFind(fn, tLabel("hit"))
+  checkpoint $r.status & " " & show(r.errors)
+  check r.status != sxSat
+  check not (r.status == sxUnsat and r.trusted)
+  check not r.errors.named(feUncheckedDiscBytes)
+  check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+
 suite "PRC-NESTVAR-c: unchecked writes of a nested case object":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 567
@@ -164,28 +245,50 @@ suite "PRC-NESTVAR-c: unchecked writes of a nested case object":
     check pinFind(pSharedWrong, tLabel("hit")).status == sxUnsat
   test "the parent discriminator, another branch":
     check pinFind(pMoveTag, tLabel("hit")).status == sxSat
-    check pinFind(pMoveZ, tLabel("hit")).status == sxSat
     # natively unsat: `z` is `j`'s byte. c holds the byte image (W-71f slice B,
-    # walker 573); cpp keeps the fresh value
+    # walker 573); cpp (PRC-53f): the member is still `ka`'s, so `z` is read
+    # through a member that is not live
     when defined(cpp):
-      pinDecline(pMoveZWrong, objCell, feUncheckedDiscBytes, needle = "W-71e")
+      ubOnly(pMoveZ)
+      ubOnly(pMoveZWrong)
     else:
+      check pinFind(pMoveZ, tLabel("hit")).status == sxSat
       check pinFind(pMoveZWrong, tLabel("hit")).status == sxUnsat
   test "the nested part after another branch is a fresh value":
     when defined(cpp):
-      pinDecline(pMoveW, objCell, feUncheckedDiscBytes, needle = "W-71e")
-      pinDecline(pBack, objCell, feUncheckedDiscBytes, needle = "W-71e")
+      ubOnly(pMoveW)
+      check pinFind(pBack, tLabel("hit")).status == sxSat
     else:
       check pinFind(pMoveW, tLabel("hit")).status == sxSat
       check pinFind(pBack, tLabel("hit")).status == sxSat
   test "the nested discriminator itself":
     check pinFind(nSame, tLabel("hit")).status == sxSat
     when defined(cpp):
-      pinDecline(nMove, objCell, feUncheckedDiscBytes, needle = "W-71e")
+      ubOnly(nMove)
     else:
       check pinFind(nMove, tLabel("hit")).status == sxSat
   test "the nested discriminator under the wrong outer branch":
     check pinFind(nOuter, tLabel("hit")).status == sxRaised
+  test "PRC-53f: a nested part through its parent's member":
+    check pinFind(pBackRead, tLabel("hit")).status == sxSat
+    check pinFind(pBackReadWrong, tLabel("hit")).status == sxUnsat
+    when defined(cpp):
+      ubOnly(pZBack)
+      ubOnly(pZBackY)
+      pinDecline(pZBackW, objCell, feUncheckedDiscBytes,
+                 needle = "parent's member")
+    else:
+      check pinFind(pZBack, tLabel("hit")).status == sxSat
+  test "PRC-53f: a nested part stored as a seq element":
+    check pinFind(qNestKeep, tLabel("hit")).status == sxSat
+    when defined(cpp):
+      ubOnly(qNest)
+      ubOnly(qNestParent)
+    else:
+      check pinFind(qNest, tLabel("hit")).status == sxSat
+      check pinFind(qNestParent, tLabel("hit")).status == sxSat
+  test "PRC-53f: the walker version":
+    check parseInt(symexWalkerVersion) >= 766
   test "a nested axis through a ref, fieldChecks off":
     check pinFind(oRead, tLabel("hit")).status == sxSat
     check pinFind(oWrite, tLabel("hit")).status == sxSat

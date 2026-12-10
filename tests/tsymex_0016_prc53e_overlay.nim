@@ -10,10 +10,11 @@
 ## zeroes the part written, the other part is untouched), and a `{.packed.}`
 ## object of one `case` part (no longer declined at the K3c type row; the
 ## layout is the derived packed one and the overlay reads whole fields).
-## Still declined by name (PRC-53f): the member in a ref cell (`r[] = o` is
-## `seUnsupportedCompoundSortLeaf`, a ref-path tag write on cpp has no image), a
-## callee's result and a part set apart (`divergedActive`), a plain packed
-## object, a packed object of two `case` parts.
+## PRC-53f: the member in a ref cell and a callee's result go with the value
+## (a read through the new arm is `ubInactiveVariantField`). PRC-53f: a plain
+## packed object and a packed object of two `case` parts are admitted too (the
+## packed layout is the compiler's offsets, and `multiVariantLayout`'s at
+## alignment 1), pinned against the compiled run.
 import std/[unittest, strutils]
 import nelli/smt/canonicalize
 import nelli
@@ -73,16 +74,34 @@ type
       b: uint8
       c: uint32
     of kC: discard
-  Pk2 {.packed.} = object     ## two `case` parts: the row's decline stays
+  Pk2 {.packed.} = object     ## two `case` parts (PRC-53f: admitted)
     case k: K
     of kA: i: uint32
     of kB, kC: b: uint8
     case j: K
     of kA: p: uint32
     of kB, kC: q: uint8
+  Pk3 {.packed.} = object     ## two parts, an arm of two fields: `c` at 1
+    case k: K
+    of kA:
+      i: uint32
+      h: uint8
+    of kB:
+      b: uint8
+      c: uint32
+    of kC: discard
+    case j: K
+    of kA:
+      p: uint32
+      ph: uint8
+    of kB:
+      q: uint8
+      r: uint32
+    of kC: discard
   PlainPk {.packed.} = object
     a: int8
     b: int32
+  Pk3A = Pk3                  ## an alias: its own declaration carries no pragma
 
 proc `=copy`(a: var Hk; b: Hk) {.error.}
 
@@ -235,6 +254,45 @@ proc pkPlain(k: int) =
   p.b = int32(k)
   if p.b == 5: symexTarget("hit")
 
+proc pkPlainWrong(k: int) =
+  var p: PlainPk
+  p.a = 1
+  p.b = int32(k and 0xFFFF)
+  if p.b == 5 and (k and 0xFFFF) != 5: symexTarget("hit")
+
+proc pkTwoWrong(v: uint32) =
+  var o = Pk2(k: kA, i: v, j: kA, p: 1)
+  if o.p != 1 or o.i != v: symexTarget("hit")
+
+# PRC-53f: the overlay of a packed object of two parts. `c` is at 1 in its
+# arm (at 4 unpacked): its bytes are `i`'s high three and `h`, every one
+# written (a byte no write reached is indeterminate). The second part is
+# laid out the same way after the first (`r` over `p`'s high bytes and `ph`).
+proc pk3C(v: uint32) =
+  var o = Pk3(k: kA, i: v, h: 0x5A, j: kA, p: 0, ph: 0)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  if o.c != ((v shr 8) or 0x5A00_0000'u32): symexTarget("hit")
+
+proc pk3CA(v: uint32) =        ## `pk3C` through the alias
+  var o = Pk3A(k: kA, i: v, h: 0x5A, j: kA, p: 0, ph: 0)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  if o.c != ((v shr 8) or 0x5A00_0000'u32): symexTarget("hit")
+
+proc pk3CSat(v: uint32) =
+  var o = Pk3(k: kA, i: v, h: 0x5A, j: kA, p: 0, ph: 0)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  if o.c == 0x5AAA_BBCC'u32: symexTarget("hit")
+
+proc pk3R(v: uint32) =
+  var o = Pk3(k: kA, i: 0, h: 0, j: kA, p: v, ph: 0x33)
+  {.cast(uncheckedAssign).}:
+    o.j = kB
+  if o.q != uint8(v and 0xFF'u32) or
+     o.r != ((v shr 8) or 0x3300_0000'u32): symexTarget("hit")
+
 # ---- a path join of two members ------------------------------------------------
 proc joinA(v: int) =               ## two paths, two members, one read each
   var o = ElseE(a: kA, ax: v, b: m1, bx: v)
@@ -300,13 +358,13 @@ proc joinTwo(v: uint32) =          ## two members, then the one is read
       o.k = kC
   if o.i != v: symexTarget("hit")
 
-# ---- still declined, by name ---------------------------------------------------
+# ---- a callee's result and a ref cell (PRC-53f) ---------------------------------------------------
 proc mkTwo(v: uint32): Two =
   result = Two(k: kA, i: v, j: kA, p: 7)
   {.cast(uncheckedAssign).}:
     result.k = kB
 
-proc sRet(v: uint32) =             ## a callee's result keeps no member
+proc sRet(v: uint32) =             ## a callee's result keeps its member (PRC-53f)
   let o = mkTwo(v)
   if o.b != uint8(v and 0xFF'u32): symexTarget("hit")
 
@@ -382,13 +440,11 @@ when defined(cpp):
       discard pinExact(joinLoopSat, uk, domain = di)
     test "two multi-variants with different members: nothing trusted wrong":
       neverUnsat(joinTwo)
-  suite "RFC-0016 PRC-53e: still declined (cpp)":
-    test "a callee's result keeps no member":
-      pinDecline(sRet, uk, feUncheckedDiscBytes)
+  suite "RFC-0016 PRC-53e: a callee's result and a ref cell (cpp, PRC-53f)":
+    test "a callee's result keeps its member":
+      ubOnly(sRet)
     test "the member in a ref cell":
-      let r = symexFind(sCell, tLabel("hit"))
-      check not (r.status == sxUnsat and r.trusted)
-      check r.status != sxSat
+      ubOnly(sCell)
 
 suite "RFC-0016 PRC-53e: a hooked multi-variant (c)":
   test "the write zeroes the part written (c and cpp agree natively)":
@@ -409,11 +465,30 @@ suite "RFC-0016 PRC-53e: a packed object":
     let r = symexFind(pkParam, tLabel("hit"))
     check r.status == sxSat
     check symexFind(pkParamWrong, tLabel("hit")).status == sxUnsat
-  test "a plain packed object stays declined at the K3c row":
-    pinDecline(pkPlain, pk, feUnsupportedOp, needle = "packed")
-  test "an object of two `case` parts stays declined":
-    pinDecline(pkTwo, pk, feUnsupportedOp, needle = "packed")
+  test "a plain packed object is admitted (PRC-53f)":
+    check pinFind(pkPlain, tLabel("hit")).status == sxSat
+    check pinFind(pkPlainWrong, tLabel("hit")).status == sxUnsat
+  test "an object of two `case` parts is admitted (PRC-53f)":
+    check pinFind(pkTwo, tLabel("hit")).status == sxSat
+    check pinFind(pkTwoWrong, tLabel("hit")).status == sxUnsat
+  test "two `case` parts: the overlay is the packed layout (PRC-53f)":
+    when defined(cpp):
+      ubOnly(pk3C)
+      ubOnly(pk3CSat)
+      ubOnly(pk3R)
+    else:
+      discard pinExact(pk3C, uk, domain = du)
+      discard pinExact(pk3CSat, uk, domain = du)
+      discard pinExact(pk3R, uk, domain = du)
+  test "an alias of a packed object is its packed layout (PRC-53f)":
+    # The layout pragma sits on `Pk3`'s declaration, not on the alias's:
+    # read through the alias, the overlay is still the packed one.
+    when defined(cpp):
+      ubOnly(pk3CA)
+    else:
+      discard pinExact(pk3CA, uk, domain = du)
 
 suite "RFC-0016 PRC-53e: the walker version":
   test "a version floor":
     check parseInt(symexWalkerVersion) >= 626
+    check parseInt(symexWalkerVersion) >= 766   # PRC-53f

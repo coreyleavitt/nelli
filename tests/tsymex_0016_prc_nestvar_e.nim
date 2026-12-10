@@ -13,7 +13,9 @@
 ## Each is pinned on c by `pinFind`/`pinExact` against the compiled object (a
 ## sat is replayed, an unsat is checked over the native domain). cpp has no
 ## image (a union read of an inactive member is `ubInactiveVariantField`), so
-## its verdicts stay the declines the earlier slices pinned.
+## its verdicts stay the declines the earlier slices pinned, or, where a
+## parent's member is not the nested part's branch (PRC-53f), the read
+## through that inactive member (`ubInactiveVariantField`).
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -202,9 +204,13 @@ suite "PRC-NESTVAR-e: the image of a nested case layout, writes and discriminato
 
   test "a bool nested discriminator in the discriminator write":
     when defined(cpp):
-      # `z` is 1, so the fresh `b` can be true: replayed, sat; false is not
-      check pinFind(bB, tLabel("hit")).status == sxSat
-      pinDecline(bBNot, objCell, feUncheckedDiscBytes)
+      # PRC-53f: the parent's member stays `kb`'s, so `b` is read through a
+      # member that is not live (it was a fresh `b`, `bB` sat, before):
+      # undefined, never a verdict on its value.
+      pinDecline(bB, objCell, ubInactiveVariantField)
+      check symexFind(bB, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
+      pinDecline(bBNot, objCell, ubInactiveVariantField)
+      check symexFind(bBNot, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
     else:
       check pinFind(bA, tLabel("hit")).status == sxSat
       check pinFind(bANot, tLabel("hit")).status == sxUnsat

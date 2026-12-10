@@ -5,7 +5,11 @@
 ## `{.union.}` overlays its fields, `{.packed.}` removes padding and alignment,
 ## `{.byref.}` / `{.bycopy.}` fix how a value is passed. The walk models an
 ## object as independent fields, passed by copy, so a verdict over one of
-## these types would not be native's: each declines until modelled. The
+## these types would not be native's: each declines until modelled.
+## RFC-0016 PRC-53f: an object type whose one pragma is `{.packed.}` is
+## modelled (its layout reads are the compiler's offsets and sizes, a `case`
+## part's the derived packed layout): exact, pinned natively. The row itself
+## still declines (`admitPragma`), for every other packed shape. The
 ## routine list admits the pragmas the walker reads or can ignore and declines
 ## a name with no row (absent is a decline).
 import std/[unittest, strutils, os, compilesettings, sets, options]
@@ -217,9 +221,8 @@ suite "RFC-0016 K3c: the pragma axis":
     pinDecline(unionLocal, cellKey(axPragma, "type/union"), feUnsupportedOp,
                needle = "pragma:type/union")
 
-  test "a packed local declines":
-    pinDecline(packedLocal, cellKey(axPragma, "type/packed"), feUnsupportedOp,
-               needle = "pragma:type/packed")
+  test "a packed local is exact (PRC-53f)":
+    check pinFind(packedLocal, tLabel("hit")).status == sxSat
 
   test "a byref local declines":
     pinDecline(byRefLocal, cellKey(axPragma, "type/byref"), feUnsupportedOp,
@@ -232,9 +235,8 @@ suite "RFC-0016 K3c: the pragma axis":
     pinDecline(unionGlobal, cellKey(axPragma, "type/union"), feUnsupportedOp,
                needle = "pragma:type/union")
 
-  test "a packed module-level variable declines":
-    pinDecline(packedGlobal, cellKey(axPragma, "type/packed"), feUnsupportedOp,
-               needle = "pragma:type/packed")
+  test "a packed module-level variable is exact (PRC-53f)":
+    check pinFind(packedGlobal, tLabel("hit")).status == sxSat
 
   test "a union global reached only through a callee declines":
     pinDecline(unionGlobalViaCallee, cellKey(axPragma, "type/union"),
@@ -244,9 +246,8 @@ suite "RFC-0016 K3c: the pragma axis":
     pinDecline(nestedUnion, cellKey(axPragma, "type/union"), feUnsupportedOp,
                needle = "pragma:type/union")
 
-  test "a packed formal of the target declines":
-    pinDecline(packedParam, cellKey(axPragma, "type/packed"), feUnsupportedOp,
-               needle = "pragma:type/packed")
+  test "a packed formal of the target is exact (PRC-53f)":
+    check pinFind(packedParam, tLabel("hit")).status == sxSat
 
   test "a byref formal of a callee declines":
     pinDecline(viaByRefCallee, cellKey(axPragma, "type/byref"),

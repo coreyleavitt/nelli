@@ -42,6 +42,8 @@ export sanitizeTypeId, refPointeeTypeId   # RFC-0016 INT-83: now in types.nim
 # Forward declarations: the container registry (below, with the runtime half
 # of this file) reads the leaf split, whose bodies follow the cell model.
 proc svLeafAsts*(sv: SymVal; ty: IRType = nil): seq[RawZ3Ast]
+proc heapLeafTerm*(sv: SymVal; ty: IRType; pinForm = false;
+                   seqCell = false): Z3AnyAst   ## fwd-decl (svLeafAsts' ghost axes)
 
 proc allocateSym*(ty: IRType, baseName: string, pcOut: var seq[Z3Bool],
                  stringBacked: bool = false,
@@ -774,6 +776,27 @@ proc axisGate*(sv: SymVal; axisIx: int): Option[Z3Bool] =
     ix = pix
   acc
 
+proc parentActiveOut*(sv: SymVal; axisIx: int): Option[Z3Bool] =
+  ## RFC-0016 PRC-53f (cpp). Where an access to the nested axis `axisIx` of
+  ## `sv` goes through a parent whose member last written
+  ## (`VariantAxisSym.active`) is not the branch the axis is declared in:
+  ## the axis's storage is then no live member (C++ reads it undefined, and
+  ## a write there begins a member whose other bytes the model does not
+  ## hold). The disjunction along the parent chain; `none` where no parent
+  ## carries a member of its own (nil: its discriminator's, `axisGate`).
+  doAssert sv.kind == svMultiVariant, "parentActiveOut: not a multi-variant"
+  var ix = axisIx
+  var acc: Option[Z3Bool]
+  while ix >= 0 and ix < sv.mvAxes.len and sv.mvAxes[ix].parentTags.len > 0:
+    let pix = sv.mvAxes[ix].parentAxis
+    let pax = sv.mvAxes[pix]
+    if pax.active != nil:
+      let o = not armMembership(pax.active[], pax.armFields,
+                                sv.mvAxes[ix].parentTags)
+      acc = some(if acc.isSome: acc.get or o else: o)
+    ix = pix
+  acc
+
 proc discDomainOf*(arms: seq[VariantArm];
                   discTags: seq[tuple[name: string, ord: int]];
                   discTy: IRType): tuple[minOrd, maxOrd: int64, ordSet: seq[int]] =
@@ -1156,9 +1179,10 @@ proc svPartsOf*(sv: SymVal; ty: IRType): seq[SymVal] =
     result.add sv.vPlainFields
     for arm in ty.vArms: result.add sv.vArmFields[arm.tagOrdinal]
   of itMultiVariant:
-    # RFC-0016 PRC-53d: a part set apart from the value keeps no active member
-    if sv.divergedActive:
-      queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
+    # RFC-0016 PRC-53f: the parts carry no active member (cpp); the value's
+    # own `mvAxes[].active` goes with it wherever the value is rebuilt from
+    # its parts (`svWithParts` keeps the prototype's), and a store that holds
+    # only the leaves declines (`svLeafAsts`, `svLeafTerms`).
     result.add sv.mvPlainFields
     for xi, ax in ty.mvAxes:
       result.add sv.mvAxes[xi].disc[]
@@ -1201,6 +1225,35 @@ proc svWithParts*(proto: SymVal; ty: IRType; parts: seq[SymVal]): SymVal =
     result.mvImage = @[]   # RFC-0016 PRC-NESTVAR-f: rebuilt from slots alone
   else: discard
 
+proc multiAxisActiveTracked*(ty: IRType; axisIx: int): bool
+proc multiImageGate*(ty: IRType): Option[vl.MultiLayout]
+proc multiTopsImage*(lay: vl.MultiLayout; ty: IRType;
+                     axes: seq[VariantAxisSym]; base: seq[Z3BitVec[64]]):
+    Option[seq[Z3BitVec[64]]]
+
+proc multiGhostAxes*(ty: IRType): seq[int] =
+  ## RFC-0016 PRC-53f (cpp). The axes of a multi-variant whose member last
+  ## written (`VariantAxisSym.active`) a value stored as leaves alone (a seq
+  ## element, a part of a tree cell, a table value) carries in two ghost
+  ## leaves after its parts (`heapLeafSuffixes`): `@acton.<disc>`, true when
+  ## the member is not the discriminator's arm, and `@act.<disc>`, its tag.
+  ## A fresh leaf array of `@acton` is all false (`ghostOffLeaf`): an element
+  ## nobody wrote holds its discriminator's member, as natively. Not an axis
+  ## with an `else` arm (no one tag names its member there): a moved member
+  ## of one stays declined at the leaf store.
+  if ty == nil or ty.kind != itMultiVariant: return
+  for xi, ax in ty.mvAxes:
+    if not multiAxisActiveTracked(ty, xi): continue
+    var hasElse = false
+    for arm in ax.arms:
+      if arm.isElse: hasElse = true
+    if not hasElse: result.add xi
+
+func ghostOffLeaf*(suffix: string): bool =
+  ## RFC-0016 PRC-53f. A leaf suffix (`heapLeafSuffixes`) that is a
+  ## multi-variant's `@acton` ghost: a fresh array of it is all false.
+  "__@.@acton." in suffix
+
 proc heapLeafSuffixes*(ty: IRType): seq[string] =
   ## RFC-0005 S8ap. The key suffix of each leaf heap of a value of type `ty`,
   ## in `svLeafAsts` order. `@` cannot begin a Nim identifier, so no field
@@ -1236,9 +1289,45 @@ proc heapLeafSuffixes*(ty: IRType): seq[string] =
     for part in heapParts(ty):
       for sub in heapLeafSuffixes(part.ty):
         r.add "__@." & part.label & sub
+    for xi in multiGhostAxes(ty):   # RFC-0016 PRC-53f
+      r.add "__@.@acton." & ty.mvAxes[xi].discName
+      r.add "__@.@act." & ty.mvAxes[xi].discName
     r
 
 proc heapStoreValue*(valSV: SymVal; proto: SymVal; ty: IRType): SymVal
+
+proc conformIntParts*(sv: SymVal; ty: IRType): SymVal =
+  ## RFC-0016 PRC-53f. `sv`, a case object or tuple value, with each `int`
+  ## part held wider than its declared width truncated to it. A constructor
+  ## lowers an untyped literal (`p: 7` of a `uint32` field) as a 64-bit
+  ## value; Nim's own semantic check has confined it to the field, so the low
+  ## bits ARE the value (`truncBV`). The whole store `p[] = v` needs every part
+  ## of its cell's width (`svFitsHeapTy`).
+  result = sv
+  if ty == nil: return
+  case ty.kind
+  of itVariant, itMultiVariant:
+    if (ty.kind == itVariant and sv.kind != svVariant) or
+       (ty.kind == itMultiVariant and sv.kind != svMultiVariant):
+      return
+    let parts = heapParts(ty)
+    var ps = svPartsOf(sv, ty)
+    if ps.len != parts.len: return
+    var changed = false
+    for i, part in parts:
+      let n = conformIntParts(ps[i], part.ty)
+      if n.kind != ps[i].kind:
+        ps[i] = n
+        changed = true
+    if changed: result = svWithParts(sv, ty, ps)
+  of itTuple:
+    if sv.kind != svTuple or sv.fields.len != ty.fields.len: return
+    for i, f in ty.fields: result.fields[i] = conformIntParts(sv.fields[i], f)
+  of itInt:
+    if sv.kind in {svBV16, svBV32, svBV64} and ty.width in {8, 16, 32} and
+       bvKindWidth(sv.kind) > ty.width:
+      result = truncBV(sv, ty.width, ty.signed)
+  else: discard
 
 proc heapLeafRaw*(sv: SymVal; ty: IRType): RawZ3Ast =
   ## RFC-0005 S8ar. The term a scalar part `sv` of type `ty` stores: an
@@ -1264,6 +1353,25 @@ proc heapLeafRaw*(sv: SymVal; ty: IRType): RawZ3Ast =
     else:  return keepRaw(intToBv[64](sv.zi, Z3BitVec[64]))
   rawAnyAstOf(sv)
 
+proc ghostDecline(sv: SymVal; ty: IRType) =
+  ## RFC-0016 PRC-53d/PRC-53f (cpp). A multi-variant whose member moved on an
+  ## axis no ghost leaf holds (`multiGhostAxes`) is not stored as leaves
+  ## alone: a load would give the discriminator's.
+  if sv.kind != svMultiVariant or ty == nil or ty.kind != itMultiVariant: return
+  let ghosts = multiGhostAxes(ty)
+  for xi, ax in sv.mvAxes:
+    if ax.active != nil and xi notin ghosts:
+      queueDegrade(feUncheckedDiscBytes, divergedActiveMsg)
+      return
+
+proc ghostParts(sv: SymVal; xi: int): tuple[on: Z3Bool; act: SymVal] =
+  ## RFC-0016 PRC-53f (cpp). The ghost leaves of axis `xi` of `sv`: whether
+  ## its member is tracked apart from its discriminator, and its tag (the
+  ## discriminator's own when not).
+  let ax = sv.mvAxes[xi]
+  if ax.active != nil: (mkBool(true), ax.active[])
+  else: (mkBool(false), ax.disc[])
+
 proc svLeafAsts*(sv: SymVal; ty: IRType = nil): seq[RawZ3Ast] =
   ## RFC-0005 S8ap. The leaf terms of a compound value, in
   ## `heapLeafSuffixes` order. Precondition: `sv.kind` is the compound kind.
@@ -1276,11 +1384,16 @@ proc svLeafAsts*(sv: SymVal; ty: IRType = nil): seq[RawZ3Ast] =
       if heapCompoundTy(g): return svLeafAsts(ejectBase(sv), g)  ## RFC-0005 S8at
       return @[heapLeafRaw(ejectBase(sv), g)]
     let parts = heapParts(ty)
+    ghostDecline(sv, ty)
     let psvs = svPartsOf(sv, ty)   ## RFC-0005 S8at
     for i, part in parts:
       let psv = psvs[i]
       if heapCompoundTy(part.ty): result.add svLeafAsts(psv, part.ty)
       else: result.add heapLeafRaw(psv, part.ty)
+    for xi in multiGhostAxes(ty):   # RFC-0016 PRC-53f
+      let (on, act) = ghostParts(sv, xi)
+      result.add keepRaw(on)
+      result.add keepRaw(heapLeafTerm(act, ty.mvAxes[xi].discTy))
     return
   case sv.kind
   of svSeq:
@@ -1361,11 +1474,16 @@ proc svLeafTerms*(sv: SymVal; ty: IRType; pinForm = false;
       let g = distinctGround(ty)
       if heapCompoundTy(g): return svLeafTerms(ejectBase(sv), g, pinForm, seqCell)
       return @[heapLeafTerm(ejectBase(sv), g, pinForm, seqCell)]
+    ghostDecline(sv, ty)   # RFC-0016 PRC-53f: as `svLeafAsts`
     let psvs = svPartsOf(sv, ty)
     for i, part in heapParts(ty):
       if heapCompoundTy(part.ty):
         result.add svLeafTerms(psvs[i], part.ty, pinForm, seqCell)
       else: result.add heapLeafTerm(psvs[i], part.ty, pinForm, seqCell)
+    for xi in multiGhostAxes(ty):
+      let (on, act) = ghostParts(sv, xi)
+      result.add toAnyAst(on)
+      result.add heapLeafTerm(act, ty.mvAxes[xi].discTy, pinForm, seqCell)
     return
   # A container's leaves are the value's own fields, alive while `sv` is.
   let ctx = requireCurrentContext()
@@ -1475,7 +1593,33 @@ proc svWithLeaves*(ctx: Z3Context; proto: SymVal; leaves: seq[Z3AnyAst];
         if heapCompoundTy(part.ty):
           svWithLeaves(ctx, pprotos[i], sub, part.ty, seqCell)
         else: liftHeapValue(ctx, sub[0].raw, part.ty, seqCell))
-    return svWithParts(proto, ty, rebuilt)
+    result = svWithParts(proto, ty, rebuilt)
+    # RFC-0016 PRC-53f (c): a multi-variant read back from its leaves has the
+    # byte image of its slots (`multiTopsImage`: each top-level part's active
+    # chain laid over bytes all indeterminate), so an unchecked write to the
+    # element or the cell part reads the old arm's bytes; a byte no active
+    # field covers stays indeterminate (a read of it declines).
+    if ty.kind == itMultiVariant:
+      let mgate = multiImageGate(ty)
+      if mgate.isSome:
+        let n = vl.multiCellCount(mgate.get)
+        var base: seq[Z3BitVec[64]]
+        for _ in 0 ..< n: base.add mkBitVec[64](0'i64)
+        for _ in 0 ..< n: base.add mkBitVec[64](-1'i64)
+        let img = multiTopsImage(mgate.get, ty, result.mvAxes, base)
+        if img.isSome: result.mvImage = img.get
+    # RFC-0016 PRC-53f (cpp): each ghost axis's member, the discriminator's
+    # where its `@acton` leaf is false (`multiGhostAxes`).
+    for xi in multiGhostAxes(ty):
+      let on = wrap[Z3Bool](ctx, leaves[pos].raw)
+      let act = liftHeapValue(ctx, leaves[pos + 1].raw, ty.mvAxes[xi].discTy,
+                              seqCell)
+      pos += 2
+      if result.mvAxes[xi].disc != nil:
+        let a = new SymVal
+        a[] = iteSV(on, act, result.mvAxes[xi].disc[])
+        result.mvAxes[xi].active = a
+    return
   result = proto
   case proto.kind
   of svSeq:
@@ -1598,6 +1742,13 @@ proc mkHeapArrayVar*(ctx: Z3Context, refSort: RawZ3Sort,
   # is the walk's entry state (`refProvenanceRoots`).
   if name.startsWith("heap_") and '@' notin name:
     notePreExistingName(name)
+  # RFC-0016 PRC-53f: a cell nobody wrote holds its discriminator's member.
+  if heapCompoundTy(pointeeTy):
+    let sfxs = heapLeafSuffixes(pointeeTy)
+    if leaf < sfxs.len and ghostOffLeaf(sfxs[leaf]):
+      let offHold = mkBool(false)
+      return wrap[Z3AnyAst](ctx,
+        ctx.checkErr Z3_mk_const_array(ctx.raw, refSort, offHold.raw))
   var scratchPC: seq[Z3Bool]
   let proto = allocateSym(pointeeTy, "__heapValSort", scratchPC,
                                       false, @[])
@@ -2192,7 +2343,9 @@ proc heapCellStore*(ctx: Z3Context; cell: HeapCell; refAst: Z3AnyAst;
     return @[(cell[0].key, wrap[Z3AnyAst](ctx,
       checkedStore(ctx, cell[0].arr.raw, refAst.raw, raw)))]
   # RFC-0005 S8ar: the shape check is recursive (`svFitsHeapTy`), for a
-  # tree value's parts.
+  # tree value's parts. RFC-0016 PRC-53f: a constructor's literal part held
+  # at its declared width first (`conformIntParts`).
+  let valSV = conformIntParts(valSV, valTy)
   let fits = svFitsHeapTy(valSV, valTy)
   var leaves: seq[Z3AnyAst]
   if fits:
@@ -4414,13 +4567,9 @@ proc iteFolded*[T: Z3Term](cond: Z3Bool; t, e: T): T =
 
 proc unionImageGate*(ty: IRType): Option[vl.VariantLayout]
 
-proc multiImageGate*(ty: IRType): Option[vl.MultiLayout]
-  ## RFC-0016 PRC-NESTVAR-f (W-71f) fwd-decls: the byte image of a nested
-  ## layout, its gate, and its construction from the axes' slots.
-
-proc multiTopsImage*(lay: vl.MultiLayout; ty: IRType;
-                     axes: seq[VariantAxisSym]; base: seq[Z3BitVec[64]]):
-    Option[seq[Z3BitVec[64]]]
+## RFC-0016 PRC-NESTVAR-f (W-71f) fwd-decls: the byte image of a nested
+## layout (`multiImageGate`, `multiTopsImage` are declared before
+## `heapLeafSuffixes`) and its construction from the axes' slots.
 
 proc multiZeroImage*(lay: vl.MultiLayout): seq[Z3BitVec[64]]
 
@@ -4470,7 +4619,15 @@ proc allocateSeqArrs*(elemTy: IRType; name: string): seq[Z3AnyAst] =
   let idxHold = mkZ3IntLit(0)
   let idxSort = ctx.checkErr Z3_get_sort(ctx.raw, idxHold.raw)
   let leaves = svLeafTerms(proto, elemTy, seqCell = true)   # RFC-0016 INT-78
+  let sfxs = heapLeafSuffixes(elemTy)
   for i, leaf in leaves:
+    if i < sfxs.len and ghostOffLeaf(sfxs[i]):
+      let offHold = mkBool(false)
+      # RFC-0016 PRC-53f: an element of a fresh seq holds its
+      # discriminator's member (`multiGhostAxes`).
+      result.add wrap[Z3AnyAst](ctx,
+        ctx.checkErr Z3_mk_const_array(ctx.raw, idxSort, offHold.raw))
+      continue
     if i == leaves.len - 1 and ordTabSeqCellTy(elemTy):
       # RFC-0016 HRV-85d. A free seq's `OrderedTable` elements: the stamp
       # array is free and IS the order (a witness inserts the keys in model
@@ -5423,11 +5580,10 @@ proc multiAxisActiveTracked*(ty: IRType; axisIx: int): bool =
      buildSemantics.backend != beCpp or ty.mvNoCopyMem or
      axisIx < 0 or axisIx >= ty.mvAxes.len:
     return false
-  # A nested part is reached through its parent's member, which a write left
-  # on another branch: natively the model's verdict there was a false sat
-  # (PRC-53f), so an object with one stays untracked (declined).
-  for ax in ty.mvAxes:
-    if ax.parentTags.len > 0: return false
+  # PRC-53f: a nested part is tracked too. Its storage is a member of its
+  # parent's arm, so an access through it is defined only while that arm is
+  # the parent's member (`parentActiveOut`); its own axis carries its own
+  # member, as a top-level part's.
   true
 
 proc unionCellCount*(lay: vl.VariantLayout): int =
@@ -5838,7 +5994,13 @@ proc tabTreeDataVars(name: string; keyTy, valTy: IRType): seq[Z3AnyAst] =
   let keyHold = tabKeySortHold(keyTy)
   let keySort = ctx.checkErr Z3_get_sort(ctx.raw, keyHold.raw)
   let leaves = svLeafAsts(proto, valTy)
+  let sfxs = heapLeafSuffixes(valTy)
   for i, leaf in leaves:
+    if i < sfxs.len and ghostOffLeaf(sfxs[i]):   # RFC-0016 PRC-53f
+      let offHold = mkBool(false)
+      result.add wrap[Z3AnyAst](ctx,
+        ctx.checkErr Z3_mk_const_array(ctx.raw, keySort, offHold.raw))
+      continue
     let valSort = ctx.checkErr Z3_get_sort(ctx.raw, leaf)
     let arrSort = ctx.checkErr Z3_mk_array_sort(ctx.raw, keySort, valSort)
     let nm = if i == 0: name else: name & ".@v" & $i

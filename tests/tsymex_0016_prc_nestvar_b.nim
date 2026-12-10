@@ -196,9 +196,12 @@ suite "PRC-NESTVAR-b: writes of a nested case object":
     check pinExact(refParam, objCell, domain = boundaryOf(NRef)).status == sxSat
   test "an unchecked write":
     # W-71f (slice B): `v.j = jb` over the nested union is exact on c (y reads
-    # x's bytes); pinned against the compiled object. cpp keeps no image.
+    # x's bytes); pinned against the compiled object. cpp keeps no image;
+    # since PRC-53f the nested part's member stays `ja`'s, so `y` is read
+    # through a member that is not live: undefined.
     when defined(cpp):
-      pinDecline(uncheckedJ, objCell, feUncheckedDiscBytes)
+      pinDecline(uncheckedJ, objCell, ubInactiveVariantField)
+      check symexFind(uncheckedJ, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
     else:
       check pinFind(uncheckedJ, tLabel("hit")).status == sxSat
       check pinFind(uncheckedJN, tLabel("hit")).status == sxUnsat
@@ -209,7 +212,10 @@ suite "PRC-NESTVAR-b: writes of a nested case object":
     # `feUncheckedDiscBytes`). cpp keeps no byte image, so `z` is never read
     # from `j`'s padding there: the new arm stays the dwmHavoc fresh value
     # (`feUncheckedDiscBytes`), still an untrusted decline on that backend.
+    # PRC-53f: the parent's member stays `ka`'s, so `z` is read through a
+    # member that is not live: undefined.
     when defined(cpp):
-      pinDecline(uncheckedK, objCell, feUncheckedDiscBytes)
+      pinDecline(uncheckedK, objCell, ubInactiveVariantField)
+      check symexFind(uncheckedK, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
     else:
       pinDecline(uncheckedK, objCell, feGlobalHavoc)

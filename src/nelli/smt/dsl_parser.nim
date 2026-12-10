@@ -2141,12 +2141,14 @@ proc declineAtSite(ctx: ParseCtx; kind: SymexErrorKind; msg, reason: string;
                                      scope: siteAnchored(m))
   mkUnsupported(kind, reason, m, halt)
 
-proc declineMarker(ctx: ParseCtx; kind: SymexErrorKind; reason: string): IRStmt =
+proc declineMarker(ctx: ParseCtx; kind: SymexErrorKind; reason: string;
+                   halt = false): IRStmt =
   ## RFC-0005 S8. A Class-B decline: a marker with no parse-time record (the
   ## walker's reach record, anchored at the same id, is its only record).
   ## Like every decline, it is reached only on a path an execution can take
   ## (S8bc's `pathInfeasible` drop in the walker's `isUnsupported` arm).
-  mkUnsupported(kind, reason, ctx.nextMarker())
+  ## `halt`: the path ends at the marker (W-71g's case fall-through).
+  mkUnsupported(kind, reason, ctx.nextMarker(), halt = halt)
 
 proc isNilPtrCast(n: NimNode): bool   ## RFC-0016 W3-z P16 (defined with unsafeCastReason)
 
@@ -33048,6 +33050,13 @@ type TypePragmaHit = object
   pragma, typeName: string
   adm: Admit[PragmaModel]
 
+proc declName(d, fallback: NimNode): string =
+  ## The name a type declaration `d` (an `nnkTypeDef` whose head is a
+  ## `nnkPragmaExpr`) declares: `Un` of `Un* {.union.}` as of `Un {.union.}`.
+  var n = d[0][0]
+  if n.kind == nnkPostfix: n = n[1]
+  if n.kind in {nnkSym, nnkIdent}: n.strVal else: fallback.strVal
+
 proc typePragmaHit(ty: NimNode; seen: var seq[string]; depth = 0):
     TypePragmaHit =
   ## The first type reachable from `ty` (through object and tuple fields, a
@@ -33064,41 +33073,36 @@ proc typePragmaHit(ty: NimNode; seen: var seq[string]; depth = 0):
     let key = ty.repr
     if key in seen: return
     seen.add key
-    let d =
-      try: head.getImpl
-      except CatchableError: newEmptyNode()
-    if d.kind == nnkTypeDef and d.len > 0 and d[0].kind == nnkPragmaExpr and
-       d[0].len > 1:
-      # RFC-0016 PRC-53e. `{.packed.}` on an object of one `case` part, the
-      # only pragma on it: the layout `variant_layout` derives is the packed
-      # one (no padding), the `uncheckedAssign` overlay reads whole fields,
-      # and every other layout read takes the compiler's own offsets
-      # (`cFieldOffsets`), so the object model's value verdicts are native's.
-      # A plain packed object, or one with a second `case` part, stays the
-      # K3c row's decline.
-      var onlyPacked = d.len > 2 and d[2].kind == nnkObjectTy and
-                       d[0][1].len == 1 and pragmaName(d[0][1][0]) == "packed"
-      if onlyPacked:
-        var cases = 0
-        proc countCases(n: NimNode) =
-          if n.kind == nnkRecCase: inc cases
-          if n.kind in {nnkRecList, nnkRecCase, nnkOfBranch, nnkElse}:
-            for c in n: countCases(c)
-        if d[2].len > 2: countCases(d[2][2])
-        onlyPacked = cases == 1
-      for p in d[0][1]:
-        let pn = pragmaName(p)
-        if onlyPacked and pn == "packed": continue
-        let a = admitPragma(ppType, pn, psTypeDecl)
-        # Only a row the table declines: a type pragma with no row (a name
-        # a macro or a template reads, `RootObj`'s `compilerproc`) changes
-        # no value the walk computes. An entry of a shape `pragmaName`
-        # cannot name is not such a name: it may be any of the declined
-        # ones (RFC-0016 K2F-2), so it declines.
-        if not a.admitted and (a.decline[0] == some(feUnsupportedOp) or
-                               pn == unnamedPragma):
-          return TypePragmaHit(found: true, pragma: pn,
-                               typeName: head.strVal, adm: a)
+    # RFC-0016 PRC-53f: an alias's declaration (`type A = U`) carries none
+    # of `U`'s pragmas, and `getTypeImpl` below skips past it to `U`'s body;
+    # every declaration of the alias chain is read here.
+    for d in typeDeclChain(head):
+      if d.kind == nnkTypeDef and d.len > 0 and d[0].kind == nnkPragmaExpr and
+         d[0].len > 1:
+        # RFC-0016 PRC-53e. `{.packed.}` on an object of one `case` part, the
+        # only pragma on it: the layout `variant_layout` derives is the packed
+        # one (no padding), the `uncheckedAssign` overlay reads whole fields,
+        # and every other layout read takes the compiler's own offsets
+        # (`cFieldOffsets`), so the object model's value verdicts are native's.
+        # PRC-53f: also a plain packed object (every layout read is the
+        # compiler's `cFieldOffsets` and `getSize`; `viewLeaves`) and one of
+        # several or nested `case` parts (`multiVariantLayout` derives the
+        # packed one). A packed `ref object` stays the K3c row's decline.
+        let onlyPacked = d.len > 2 and d[2].kind == nnkObjectTy and
+                         d[0][1].len == 1 and pragmaName(d[0][1][0]) == "packed"
+        for p in d[0][1]:
+          let pn = pragmaName(p)
+          if onlyPacked and pn == "packed": continue
+          let a = admitPragma(ppType, pn, psTypeDecl)
+          # Only a row the table declines: a type pragma with no row (a name
+          # a macro or a template reads, `RootObj`'s `compilerproc`) changes
+          # no value the walk computes. An entry of a shape `pragmaName`
+          # cannot name is not such a name: it may be any of the declined
+          # ones (RFC-0016 K2F-2), so it declines.
+          if not a.admitted and (a.decline[0] == some(feUnsupportedOp) or
+                                 pn == unnamedPragma):
+            return TypePragmaHit(found: true, pragma: pn,
+                                 typeName: declName(d, head), adm: a)
   # The pragmas on its own fields (W3-z P4): `getImpl` keeps a field's
   # `nnkPragmaExpr`; `getTypeImpl` below does not.
   proc fieldPragmaHit(n: NimNode; owner: string): TypePragmaHit =
@@ -33118,10 +33122,9 @@ proc typePragmaHit(ty: NimNode; seen: var seq[string]; depth = 0):
         if r.found: return r
     else: discard
   if head.kind == nnkSym and ty.typeKind in {ntyObject, ntyGenericInst,
-                                              ntyRef, ntyPtr}:
-    let d =
-      try: head.getImpl
-      except CatchableError: newEmptyNode()
+                                              ntyRef, ntyPtr, ntyAlias}:
+    let chain = typeDeclChain(head)
+    let d = if chain.len > 0: chain[^1] else: newEmptyNode()
     if d.kind == nnkTypeDef and d.len > 2:
       let r = fieldPragmaHit(d[2], head.strVal)
       if r.found: return r
@@ -43374,12 +43377,12 @@ proc closeUnmatchedCases(ctx: ParseCtx) =
         break
       node = b.stmts[^1]
     if node.elseBody != nil: continue
-    node.elseBody = mkUnsupported(feUnsupportedOp,
+    node.elseBody = ctx.declineMarker(feUnsupportedOp,
       "a `case` over an enum value that is none of its tags, with no " &
       "`else`: Nim compiles it to a C `switch` whose `default` is " &
       "`__builtin_unreachable()`, which is undefined behaviour (the value " &
       "is a byte a nested discriminator took from an out-of-branch write " &
-      "or a move under unchecked fields)", ctx.nextMarker(), halt = true)
+      "or a move under unchecked fields)", halt = true)
   ctx.unmatchedCases.setLen(0)
 
 proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =

@@ -806,6 +806,14 @@ proc orderedLike*(sym, val: SymVal): SymVal =
     if sym.arrElems.len == val.arrElems.len:
       for i in 0 ..< sym.arrElems.len:
         result.arrElems[i] = orderedLike(sym.arrElems[i], val.arrElems[i])
+  elif sym.kind == svMultiVariant:
+    # RFC-0016 PRC-53f (cpp): each axis's union member last written, the
+    # per-path ghost of `val` that `sym == val` does not equate (a callee's
+    # result whose member an unchecked discriminator write left on another
+    # arm; PRC-53d declined it, `divergedActive`).
+    if sym.mvAxes.len == val.mvAxes.len:
+      for xi in 0 ..< sym.mvAxes.len:
+        result.mvAxes[xi].active = val.mvAxes[xi].active
 
 func assumedStringPin*(e: IRExpr): tuple[name, lit: string] =
   ## RFC-0005 S8bl (item 2). `(s, lit)` for an assumed `s == lit` (or

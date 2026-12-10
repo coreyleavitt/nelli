@@ -1,7 +1,7 @@
 ## RFC-0005 S8cp, item 2, continued (split from `tsymex_rfc0005_s8cp_unchecked_zero`
 ## for the Windows per-file budget): a hook on the object, which no macro can see,
 ## and the shapes under `{.cast(uncheckedAssign).}` that decline.
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, sets]
 import nelli/symex
 import nelli/smt/types
@@ -144,10 +144,11 @@ suite "RFC-0005 S8cp (2): the compiled program, zeroing and declined shapes":
 suite "RFC-0005 S8cp (2): a hook, and the shapes that decline":
   test "a hook on the object: a plain-looking object zeroes, and no label is wrong":
     verdict(hookedZeroes, tLabel("zero"), sxSat)
-    let r = symexFind(hookedZeroes, tLabel("kept"))
-    checkpoint $r.status & " " & show(r.errors)
-    check r.status == sxUnknown
-    check r.errors.named(feUncheckedDiscBytes)
+    # Walker 609 (2672cc49) models the unchecked discriminator write of a
+    # hooked variant: Nim resets the branch, so `x` is never kept. The unsat,
+    # once the `feUncheckedDiscBytes` decline, is checked over the native
+    # domain.
+    check pinFind(hookedZeroes, tLabel("kept")).status == sxUnsat
   test "a var argument":
     verdict(viaVarArg, tLabel("live"), sxUnknown)
     verdict(viaVarArg, tLabel("dead"), sxUnknown)
@@ -155,8 +156,14 @@ suite "RFC-0005 S8cp (2): a hook, and the shapes that decline":
     verdict(viaAddr, tLabel("live"), sxUnknown)
     verdict(viaAddr, tLabel("dead"), sxUnknown)
   test "through a ref":
-    verdict(viaRef, tLabel("live"), sxUnknown)
-    verdict(viaRef, tLabel("dead"), sxUnknown)
+    when defined(cpp):
+      verdict(viaRef, tLabel("live"), sxUnknown)
+      verdict(viaRef, tLabel("dead"), sxUnknown)
+    else:
+      # Walker 609 (2672cc49): the write through a `ref` is modelled on c;
+      # the sat is replayed natively and the unsat checked over its domain.
+      check pinFind(viaRef, tLabel("live")).status == sxSat
+      check pinFind(viaRef, tLabel("dead")).status == sxUnsat
   test "a pointer into the old arm":
     verdict(pointerIntoArm, tLabel("live"), sxUnknown)
     verdict(pointerIntoArm, tLabel("dead"), sxUnknown)

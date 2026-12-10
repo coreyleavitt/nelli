@@ -2605,6 +2605,20 @@ proc walkVariantReassignSymbolicArm(stmt: IRStmt, paths: seq[Path],
           "isVariantReassignSymbolic on svMultiVariant: no axis named " &
           stmt.vrsDiscName
         let oldAxis = oldSV.mvAxes[axisIx]
+        # RFC-0016 PRC-53f (cpp): a nested discriminator whose parent's member
+        # is another arm is no live member; its write declines on that side.
+        var cp = cp
+        let chainOut = parentActiveOut(oldSV, axisIx)
+        if chainOut.isSome and guardLiteral(chainOut.get) != glFalse:
+          if refuteStatus(w.z3, pathRoots(cp, [chainOut.get]), w.settings,
+                          loopPruneRLimit(w.settings)) != zsUnsat:
+            out2.add forkPathTainted(cp, cp.pc & @[chainOut.get], cp.env,
+              w.degrade(feUncheckedDiscBytes,
+                "a nested discriminator written while its parent's member " &
+                "(the one last written, cpp) is another branch: the write " &
+                "begins a member over bytes the model does not hold " &
+                "(feUncheckedDiscBytes)"))
+          cp = forkPath(cp, cp.pc & @[not chainOut.get], cp.env)
         var candidateTags, explicitTags: seq[int]
         for tag in oldAxis.armFields.keys:
           candidateTags.add tag
@@ -3001,7 +3015,8 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     ## the parser A-normalises so variant object accesses are through named
     ## bindings (no complex expression as receiver). A violation here means
     ## the parser emitted a non-var receiver and drains would be needed.
-    let (recv, p) = lowerLeafInExpr(p0, stmt.vfRecv)
+    let (recv, p1) = lowerLeafInExpr(p0, stmt.vfRecv)
+    var p = p1
     # Phase 14 cycle A1c: select the axis-local disc + arm tables
     # by SymVal kind. For svMultiVariant, locate the axis whose
     # arm field-name lists include vfFieldName — the parser
@@ -3017,6 +3032,7 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
     var actRef: ref SymVal   # PRC-53d: the active member of the axis read (cpp), nil = the discriminator's
     var owningAxis = -1   # RFC-0016 PRC-NESTVAR-f: the multi-variant's axis
     var nestedAxis = -1   # slice C: the axis a read of a nested discriminator names
+    var chainOut: Option[Z3Bool]   # PRC-53f: a parent's member is another arm
     case recv.kind
     of svVariant:
       disc            = recv.vDisc[]
@@ -3058,6 +3074,8 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
       # variant's `vActive`; nil is the discriminator's own arm.
       actRef = recv.mvAxes[owningIx].active
       if actRef != nil and fieldsUnchecked(): disc = actRef[]
+      chainOut = parentActiveOut(recv,
+                                 (if nestedAxis >= 0: nestedAxis else: owningIx))
     else:
       # #163 regression fix (post-round-9 gate). A receiver that is
       # NEITHER `svVariant` NOR `svMultiVariant` here is reachable ONLY
@@ -3085,6 +3103,29 @@ proc walkVariantFieldArm(stmt: IRStmt, paths: seq[Path],
              "(non-variant SymVal kind=" & $recv.kind & ") " &
              "(weInternalWalkerFault)")
       continue
+    # RFC-0016 PRC-53f (cpp). A nested part's storage is a member of its
+    # parent's arm: where a parent's member last written is another arm, a
+    # read of the part is undefined (decided, as a read through an inactive
+    # member) and a write declines on its own path (it begins a member whose
+    # other bytes, the part's discriminator among them, the model does not
+    # hold). The rest goes on with the parent's member the part's branch.
+    if chainOut.isSome and guardLiteral(chainOut.get) != glFalse:
+      let co = chainOut.get
+      if stmt.vfWrite:
+        if refuteStatus(w.z3, pathRoots(p, [co]), w.settings,
+                        loopPruneRLimit(w.settings)) != zsUnsat:
+          survivors.add forkPathTainted(p, p.pc & @[co], p.env, w.degrade(
+            feUncheckedDiscBytes,
+            (if stmt.vfLoc.len > 0: stmt.vfLoc & ": " else: "") &
+            "a write to a nested `case` part whose parent's member (the " &
+            "one last written, cpp) is another branch: the write begins the " &
+            "part's member over bytes the model does not hold " &
+            "(feUncheckedDiscBytes)"))
+      else:
+        discard inactiveFieldSide(p, co, p.env, stmt.vfLoc, w,
+                                  checkedRead = true)
+      if w.shouldStop: return exact(@[])
+      p = forkPath(p, p.pc & @[not co], p.env)
     # Build the matching-arm equalities + collect each arm's SymVal
     # for the requested field.
     var armTags: seq[int]
@@ -3971,10 +4012,6 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
               elif (let nd = noinitReturnDegrade(retVal, w); nd.isSome):
                 # RFC-0016 0.10.0 review H5: as `completeReturn`'s.
                 fallThrough.add forkPathTainted(cp, cp.pc, cp.env, nd.get)
-              elif retVal.divergedActive:
-                # RFC-0016 PRC-53d: as `completeReturn`'s.
-                fallThrough.add forkPathTainted(cp, cp.pc, cp.env,
-                  w.degrade(feUncheckedDiscBytes, divergedActiveMsg))
               elif not noteUninitReturn(retSym, retVal, cp.pc) and
                    svMentionsUninit(retVal):
                 # RFC-0005 S8bq: as `completeReturn`'s.

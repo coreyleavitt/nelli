@@ -5933,7 +5933,7 @@ note = "closed on `wip/w5-i105` (test-only, no walker version change). Cause: th
 source = "the walker-763 integration run int763-k8b"
 evidence = "int763-k8b: 7 checks red (`floorNow[a].total was 68`, `modelledRows(a).len was 108`); first measurement (i105m): 98 of 101 programs' rows exact, `arcsech`, `arctan2`, `pow` declined `beSolverUndef`; second measurement: stdlib_a and stdlib_b 100 of 100 and 102 of 102 runs exact, 0 declined, 0 disagree, 101 distinct rows exact"
 cells = []
-pins = ["tsymex_0016_k8b_axes", "tsymex_0016_k8b_axes_stdlib_a", "tsymex_0016_k8b_axes_stdlib_b"]
+pins = ["tsymex_0016_k8b_axes", "tsymex_0016_k8b_axes_stdlib_a", "tsymex_0016_k8b_axes_stdlib_b", "tsymex_0016_prc41_libm", "tsymex_0016_prc41_libm_binary", "tsymex_0016_w36i_sorted", "tsymex_0016_w36d_stdrows"]
 
 [[row]]
 id = "INT-107"
@@ -5991,3 +5991,27 @@ source = "PRC-05t (split 2026-12-10)"
 evidence = "pinned `pinDecline` (`wStrInc`) in `tests/tsymex_0016_k6a_maywrite.nim`: `inc(p[][0])` on a `ptr string` keeps the named decline; `readWriteTarget` (`src/nelli/smt/dsl_parser.nim`) takes only a seq pointee"
 cells = []
 pins = ["tsymex_0016_k6a_maywrite"]
+
+[[row]]
+id = "INT-108"
+table = "5.8c"
+title = "`tsymex_rfc0005_s8bl_magicscan` pinned `new(p, finalizer)` and a `swap` with a call in its index as declines after both became exact"
+class = "stale pin"
+state = "closed"
+note = "closed on `wip/w5-i108` (test-only, no walker version change). Cause: PRC-19 (06a34259, walker 540) models `new(p, finalizer)` as `new(p)`'s cell for a finalizer with nothing to observe, and PRC-28 (7ce1246e, walker 543) evaluates a call in the index of `swap` once, in order; the suite's two decline pins (`pnew` with a discarding finalizer, `pswapImpure`) were not re-run by either slice and read `sxSat` since. Neither verdict is a defect: the finalizer here writes nothing and raises nothing, so dropping it is `new(p)`; `idx(x and 1)` is read once and the sat witness (`x = 0`) replays natively. Nothing landed since (INT-106, PRC-05r, PRC-53f, INT-103, PRC-05t) changed either. Fix: both are repinned exact (`pinExact`, native-judged) with a refuting twin each (`p.v != 0` after `new`, `a[0] == 3` after the swap), and the decline is kept where it still holds, `new(p, finalizer)` with a finalizer that writes a global, as `pinDecline` (`feUnsupportedOp`, names the call)."
+source = "the PRC-05t breadth run p05t-b1 (inherited, p05t-base1)"
+evidence = "RED: p05t-base1 (c: 2 failures at integration, `r.status was sxSat`, `d.status was sxSat`); GREEN: see the handoff entry"
+cells = ["magic:NewFinalize", "magic:Swap"]
+pins = ["tsymex_rfc0005_s8bl_magicscan", "tsymex_0016_prc_heapa2", "tsymex_0016_prc_call1"]
+
+[[row]]
+id = "INT-109"
+table = "5.8c"
+title = "`tsymex_0016_universe` failed the closed-row pin-record check for INT-105, whose pins (the `k8b_axes` family) write no pin records"
+class = "closed-row evidence"
+state = "closed"
+note = "closed on `wip/w5-i108` (test-only, no walker version change). Cause: INT-105 (31bece79, e48cadcf) was closed naming only `tsymex_0016_k8b_axes`, `_stdlib_a` and `_stdlib_b`; those suites write cells-exercised records, not pin records, so section 8.2's `silentPin` fired and the five id-join self-tests that share the committed work list cascaded. Fix at the root: INT-105 also names the suites that pin the rows it added with records (`tsymex_0016_prc41_libm`, `_prc41_libm_binary` for the libm rows, `tsymex_0016_w36i_sorted` for `isSorted`, `tsymex_0016_w36d_stdrows` for `formatFloat` and `formatBiggestFloat`). No exception was added."
+source = "the PRC-05t breadth run p05t-b1 (inherited, p05t-u2, p05t-g4)"
+evidence = "RED: p05t-g4 (c: 6 failures, `INT-105: closed row's only pin file(s) ... write no pin records`); GREEN: see the handoff entry"
+cells = []
+pins = ["tsymex_0016_universe", "tsymex_0016_prc41_libm"]

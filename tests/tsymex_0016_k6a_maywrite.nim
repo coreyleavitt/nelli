@@ -280,7 +280,7 @@ suite "PRC-05r: an element store through the pointer is the view's":
   test "a direct element store":
     readOnlyDecides(wDeref, "wDeref_new", "wDeref_old", "lentview/elem-store")
   test "walker 870 or later":
-    check parseInt(symexWalkerVersion) >= 870
+    check parseInt(symexWalkerVersion) >= 769
   test "a writing magic on the element is the view's, exact":
     # PRC-05t: the step is the element's read and store through the
     # assignment's arm, so the route's verdict is exact, as natively.

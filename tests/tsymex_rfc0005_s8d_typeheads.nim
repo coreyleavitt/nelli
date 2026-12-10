@@ -77,26 +77,38 @@ proc s8dRealOption(o: Option[proc (x: int): int {.closure.}]) =
 
 suite "RFC-0005 S8d -- a user type named like a stdlib type head is not the stdlib type":
 
-  test "user generic `seq` (an array[3]): never a symbolic length (was a false sxSat)":
+  test "user generic `seq` (an array[3]): the array it names, its len is 3 (was a false sxSat)":
+    # RFC-0016 INT-106: `seq[int]` is a generic alias instance of
+    # `array[3, V]`, which Nim gives one identity with that array: `len` is
+    # 3 and `n == 4` is unreachable, as the native run says. It was a
+    # `feUnsupportedParamType` decline (S8d), never a symbolic length.
     let r = symexFind(s8dSeqLen, tLabel("s8d_seq_len"))
     dump(r.errors)
     check r.status != sxSat
-    check r.status == sxUnknown
-    check r.errors.hasKind(feUnsupportedParamType)
+    check r.status == sxUnsat
+    check not r.errors.hasKind(feUnsupportedParamType)
 
-  test "user generic `Table` (an array[3]): not a hash table (was a false sxSat)":
+  test "user generic `Table` (an array[3]): the array it names, its len is 3 (was a false sxSat)":
+    # RFC-0016 INT-106: `Table[string, int]` is a generic alias instance of
+    # `array[3, V]`, which Nim gives one identity with that array: `len` is
+    # 3 and `n == 4` is unreachable, as the native run says. It was a
+    # `feUnsupportedParamType` decline (S8d), never a symbolic length.
     let r = symexFind(s8dTableLen, tLabel("s8d_table_len"))
     dump(r.errors)
     check r.status != sxSat
-    check r.status == sxUnknown
-    check r.errors.hasKind(feUnsupportedParamType)
+    check r.status == sxUnsat
+    check not r.errors.hasKind(feUnsupportedParamType)
 
-  test "user generic `HashSet` (an array[3]): not a hash set (was a false sxSat)":
+  test "user generic `HashSet` (an array[3]): the array it names, its len is 3 (was a false sxSat)":
+    # RFC-0016 INT-106: `HashSet[int]` is a generic alias instance of
+    # `array[3, V]`, which Nim gives one identity with that array: `len` is
+    # 3 and `n == 4` is unreachable, as the native run says. It was a
+    # `feUnsupportedParamType` decline (S8d), never a symbolic length.
     let r = symexFind(s8dSetLen, tLabel("s8d_set_len"))
     dump(r.errors)
     check r.status != sxSat
-    check r.status == sxUnknown
-    check r.errors.hasKind(feUnsupportedParamType)
+    check r.status == sxUnsat
+    check not r.errors.hasKind(feUnsupportedParamType)
 
   test "user generic `Option`: a user generic object, never options.Option's model":
     ## RFC-0005 S8bn (item 8) classifies a user generic object instance, so

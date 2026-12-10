@@ -490,7 +490,17 @@ proc instantiateGenericAlias*(inst: NimNode): NimNode =
         names.add g[j].strVal
         args.add inst[k]
         inc k
+  var unresolved = false
   proc substAliasArgs(n: NimNode): NimNode =
+    # An alias body names a parameter as a `Sym` or, for a bare `seq[T]`, as
+    # an `Ident` (the body is not resolved until an instance is): either is
+    # replaced by the instance's argument. Left as `T`, the element read as
+    # an unsupported type and the parameter declined at the witness.
+    if n.kind == nnkIdent:
+      let i = names.find(n.strVal)
+      if i >= 0: return args[i]
+      unresolved = true   # an Ident no type read can take: not instantiated
+      return n
     if n.kind == nnkSym:
       let i = names.find(n.strVal)
       if i >= 0: return args[i]
@@ -507,6 +517,7 @@ proc instantiateGenericAlias*(inst: NimNode): NimNode =
       return
     n
   result = substAliasArgs(d[2])
+  if unresolved: result = nil
 
 proc tabScanType(cur: NimNode; depth: int; found: var string)
 

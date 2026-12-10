@@ -365,6 +365,15 @@ proc extractTreeValue*(m: Z3Model, w: var RawWitness, path: string,
                       sv: SymVal, ty: IRType)
   ## RFC-0005 S8bz fwd-decl (defined below).
 
+var witnessBigLens {.threadvar.}: tuple[on: bool, terms: seq[Z3Int],
+                                        fills: seq[Z3Bool]]
+  ## `boundWitnessLens`'s probe: while `on`, `extractTreeValue` renders a
+  ## nested seq whose model length is over `preferredNestedSeqLen` as empty
+  ## and records its length term here, instead of rendering it. RFC-0016
+  ## INT-106s: `extractTableEntries` records `size <= <named keys>` in
+  ## `fills` for each table it filled with keys no term names, so the
+  ## re-search asks for the table the path needs, not an arbitrary larger one.
+
 proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
                          sv: SymVal) =
   ## RFC-0005 S8f (was: the present keys among a static scan of string
@@ -439,6 +448,8 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
         keyList.add k
         emit(w, k, t.raw)
     let n = renderedSize(m, sv.tabSize)
+    if witnessBigLens.on and keyList.len < n:
+      witnessBigLens.fills.add(sv.tabSize <= mkInt(keyList.len))
     var fill = 0
     while keyList.len < n:
       let k = "k" & $fill
@@ -458,6 +469,8 @@ proc extractTableEntries*(m: Z3Model, w: var RawWitness, path: string,
         keyList.add $c
         emit(w, $c, t.raw)
     let n = renderedSize(m, sv.tabSize)
+    if witnessBigLens.on and keyList.len < n:
+      witnessBigLens.fills.add(sv.tabSize <= mkInt(keyList.len))
     let d = cellDomain(kty)
     var fill = if d.bounded: d.lo else: 0'i64
     while keyList.len < n:
@@ -514,11 +527,6 @@ const preferredNestedSeqLen* = 64
   ## constrain an arbitrary model value (tens of thousands in the measured
   ## runs): rendering it, and replaying it natively, cost more than the
   ## whole walk. `maxWitnessSeqLen` stays the hard bound.
-
-var witnessBigLens {.threadvar.}: tuple[on: bool, terms: seq[Z3Int]]
-  ## `boundWitnessLens`'s probe: while `on`, `extractTreeValue` renders a
-  ## nested seq whose model length is over `preferredNestedSeqLen` as empty
-  ## and records its length term here, instead of rendering it.
 
 proc extractTreeValue*(m: Z3Model, w: var RawWitness, path: string,
                       sv: SymVal, ty: IRType) =
@@ -7500,14 +7508,17 @@ proc boundWitnessLens(ctx: Z3Context; roots: seq[Z3Bool];
   var bounds: seq[Z3Bool]
   for round in 0 ..< 4:
     var found: seq[Z3Int]
-    witnessBigLens = (on: true, terms: @[])
+    var fills: seq[Z3Bool]
+    witnessBigLens = (on: true, terms: @[], fills: @[])
     try:
       discard extractWitness(best, env, params)
       found = witnessBigLens.terms
+      fills = witnessBigLens.fills
     finally:
-      witnessBigLens = (on: false, terms: @[])
-    if found.len == 0: break
+      witnessBigLens = (on: false, terms: @[], fills: @[])
+    if found.len == 0 and fills.len == 0: break
     for t in found: bounds.add t <= mkInt(ctx, preferredNestedSeqLen)
+    bounds.add fills
     let (r2, s2, m2, _) = checkCapped(ctx, roots & bounds, settings,
                                       settings.budget.queryRLimit)
     if r2 != zsSat: break
@@ -8399,7 +8410,7 @@ proc resetWalkSolveState*(settings: SymexSettings) =
   hofFilterInsts = @[]                   ## RFC-0016 HRV-09f (3)
   ctxPruneLog = @[]                              ## RFC-0005 S8ax
   currentVariantHeaps = initTable[string, Z3AnyAst]() ## ADR-0013 D5 (Slice 2)
-  witnessBigLens = (on: false, terms: @[])          ## RFC-0016 W4 perf
+  witnessBigLens = (on: false, terms: @[], fills: @[])          ## RFC-0016 W4 perf
   currentWinningGlobals = @[]                         ## RFC-0005 S8bn
   ptrLeafAims = initTable[int64, PtrLeafAim]()        ## RFC-0005 S8bn
   heapWitnessNominalRegistry = initTable[string, IRType]()  ## Cluster H H_witness

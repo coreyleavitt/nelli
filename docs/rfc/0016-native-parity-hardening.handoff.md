@@ -6286,3 +6286,5 @@ Landing (2026-12-10): INT-108 and INT-109 merged onto integration (test data onl
 ## 2026-12-10 INT-110 closed on `wip/w5-i110` (test-only, no walker change)
 
 `tsymex_0016_cr3_loopbound` (INT-110): the decline pin for `o.n = 0` on a `Natural` field went stale at HRV-86b (f819a819, merged 9ab57193, walker 667), which stores an integer literal inside a ranged field's range. Bisected on eos (c): green at eadb7b83, red at 9ab57193. The `sxSat` is exact: the store is an in-range literal, the for bound `o.n` is re-read as 0, `c == 1`, and the witness replays natively. The range check is intact for a non-literal store (`o.n = a` with `a < 0` is the RangeDefect, `sxRaised`; every path to a label past it is unsat). Repinned `pinExact` with four twins (`c == 3` unsat, `a >= 0` sat, negative store unsat, negative store as `tRaisedExn("RangeDefect")`); no source change.
+
+Landing (2026-12-10): INT-110 merged onto integration (test-only, no walker change); i110-v-c 8/8, i110-v-cpp 1/1, twins c+cpp.

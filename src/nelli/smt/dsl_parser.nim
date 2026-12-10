@@ -3969,7 +3969,8 @@ proc rhsHasInlineDefectFork(e: IRExpr): bool =
      iekStrConcat, iekIntToStr, iekRadixFmt,
      iekStrUnsupported, iekStrToLower, iekStrToUpper, iekRuneToStr,
      iekStrStrip, iekStrInOptionRegion,
-     iekStrSetAt, iekStrChars, iekStrFromChars:   # RFC-0005 S8ca
+     iekStrSetAt, iekStrChars, iekStrFromChars,   # RFC-0005 S8ca
+     iekStrOwned:   # RFC-0016 INT-112
     if regexCallForks(e): return true   # RFC-0005 S8ay
     ## Round-6 B6: `iekStrInOptionRegion` is never reachable from ordinary
     ## and/or RHS surface syntax (it is synthesized only by
@@ -4081,7 +4082,8 @@ proc irKids*(e: IRExpr): seq[IRExpr] =
      iekStrConcat, iekIntToStr, iekStrToInt, iekRadixFmt, iekStrUnsupported,
      iekStrToLower, iekStrToUpper, iekRuneToStr, iekStrStrip,
      iekStrInOptionRegion, iekStrCaptureRe,
-     iekStrSetAt, iekStrChars, iekStrFromChars:   # RFC-0005 S8ca
+     iekStrSetAt, iekStrChars, iekStrFromChars,   # RFC-0005 S8ca
+     iekStrOwned:   # RFC-0016 INT-112
     e.strArgs
   of iekBorrowOp: @[e.borrowLhs, e.borrowRhs]
   of iekClosureCall: e.ccArgs
@@ -4160,6 +4162,7 @@ func isEagerIR(e: IRExpr): bool =
      iekSeqSplice,   # RFC-0005 S8bu
      iekSeqConcat,   # RFC-0016 INT-80
      iekStrSetAt, iekStrChars, iekStrFromChars,   # RFC-0005 S8ca
+     iekStrOwned,   # RFC-0016 INT-112
      iekSeqAdd, iekSetIncl, iekSetExcl, iekTableDel, iekSeqDel,
      iekSeqInsert, iekSeqPop, iekTableSet, iekContains, iekBorrowOp,
      iekSeqNew:   # RFC-0005 S8bc, S8bi: `newSeq[T](n)` and kin, a call
@@ -34643,6 +34646,13 @@ proc readWriteTarget(n: NimNode): NimNode =
   if t != nil: return t
   let lhs = unwrapHidden(n)
   if lhs.kind != nnkBracketExpr or lhs.len != 2 or lvalueHasCall(n): return nil
+  # RFC-0016 INT-112: a character of a string variable at a pure index
+  # (`s[i]`, a local, a `var` parameter or a global), which the plain
+  # assignment stores (`parseAsgn`'s `iekStrSetAt` arm).
+  let sb = unwrapHidden(lhs[0])
+  if sb.kind == nnkSym and sb.symKind in {nskVar, nskResult, nskParam} and
+     classifyType(sb).ty.kind == itString and pureIndexNode(lhs[1]):
+    return lhs
   let d = lhs[0]
   if d.kind notin {nnkDerefExpr, nnkHiddenDeref} or d.len != 1 or
      isVarIndirection(d) or not pureIndexNode(lhs[1]):
@@ -34836,6 +34846,31 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
         mkConvIntWidth(checked, lty.width, lty.signed, lty.width, lty.signed,
                        hasRange = true, lo = oLo, hi = oHi)
       else: checked
+  # RFC-0016 INT-112: `inc(s[i])` / `dec(s[i])` of a character of a string
+  # writes through the character's address (a `var char`): Nim makes no copy
+  # first (`[]=`, `add` and `setLen` do), so on a string still on a literal's
+  # shared read-only bytes the store is a SIGSEGV. Only a string the walk
+  # knows owns its memory is stepped (`iekStrOwned`: a term runs the owned
+  # path and declines the other, none declines), as a `var char` actual is
+  # (SND-STRLIT, `bindVarLocs`). The index check and the step's own defect
+  # come first, as natively; the store is the first write.
+  block ownedCheck:
+    let rv = unwrapHidden(target)
+    if rv.kind != nnkBracketExpr or rv.len != 2: break ownedCheck
+    let sbase = unwrapHidden(rv[0])
+    if classifyType(sbase).ty.kind != itString: break ownedCheck
+    preamble.add mkIf(@[mkBranch(
+      mkUnop(uNot, mkStrOp(iekStrOwned, "owned",
+                           @[parseExpr(rv[0], preamble, ctx)], tBool())),
+      ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "`" & n[0].strVal & "` on a character of `" & n[1].repr &
+                "`, a string that, on this path, may be a literal's " &
+                "read-only memory (natively the write through the " &
+                "character's address is a SIGSEGV, as no copy is made " &
+                "first): the walk does not know the string owns its " &
+                "memory (feUnsupportedOp)"),
+        "`" & n[0].strVal & "` on a character of a string that may be a " &
+        "literal's", halt = true))])
   # RFC-0016 HRV-86b: the wrapped value of a range over an unsigned base is
   # stored unchecked, as native stores it.
   let keepUnsigned = ctx.unsignedRangeStore

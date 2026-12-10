@@ -7,8 +7,10 @@
 ## PRC-05t home) because the swap pins' solver and replay cost doubled that
 ## suite's time on the cpp backend under load.
 ##
-## RFC-0016 INT-112 (open): a step on a LITERAL-BACKED string crashes natively
-## where the walker through a pointer answers reachable; recorded at the end.
+## RFC-0016 INT-112 (walker 878, placeholder): a step on a LITERAL-BACKED
+## string crashes natively (the write goes through the character's address and
+## makes no copy), so the walker steps only a string it knows owns its memory
+## and declines the rest by name; the shapes are pinned at the end.
 import std/[unittest, strutils]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -168,16 +170,22 @@ proc wStrIncIdx(n: int) =
 # INT-112: the same step on a LITERAL-BACKED string. The literal's bytes are
 # shared static storage, and `inc(s[i])` through an address does not unshare
 # them (an `[]=` does), so natively the step writes read-only memory and the
-# program dies with SIGSEGV. The walker models the character as plain writable
-# storage and answers that the label after the step is reachable.
+# program dies with SIGSEGV. The walker holds whose memory a string is
+# (`StrBuf`, `iekStrOwned`) and steps only a string it knows owns its memory;
+# the rest declines by name, as a `var char` actual does (SND-STRLIT).
 proc wStrIncLit(n: int) =
   if n != 0: return
   gstr = "a"
   gps = addr gstr
   inc(gps[][n])
   symexTarget("wStrIncLit_ok")
+proc wStrDecLit(n: int) =
+  if n != 0: return
+  gstr = "b"
+  gps = addr gstr
+  dec(gps[][n])
+  symexTarget("wStrDecLit_ok")
 proc lStrInc(n: int) =
-  ## the local shape: no pointer, the same native crash; the walker declines
   if n != 0: return
   var s = "ab"
   inc(s[n])
@@ -187,11 +195,173 @@ proc lStrDec(n: int) =
   var s = "ab"
   dec(s[n])
   symexTarget("lStrDec_ok")
+# the local shape on a string that owns its memory: exact
+proc lStrIncOwn(n: int) =
+  if n != 0: return
+  var s = "ab"
+  s[0] = s[0]
+  inc(s[n])
+  if s == "bb": symexTarget("lStrIncOwn_new")
+  if s == "ab": symexTarget("lStrIncOwn_old")
+proc lStrDecOwn(n: int) =
+  if n != 0: return
+  var s = "bb"
+  s[1] = s[1]
+  dec(s[n])
+  if s == "ab": symexTarget("lStrDecOwn_new")
+  if s == "bb": symexTarget("lStrDecOwn_old")
+proc lStrIncVar(n: int) =
+  ## a variable index
+  if n < 0 or n > 1: return
+  var s = "ab"
+  s[0] = s[0]
+  inc(s[n])
+  if s[n] == char(ord("ab"[n]) + 1): symexTarget("lStrIncVar_new")
+  if s[n] == "ab"[n]: symexTarget("lStrIncVar_old")
+proc lStrIncStore(n: int) =
+  ## after a `[]=` store anywhere in the string: owned
+  if n != 0: return
+  var s = "ab"
+  s[1] = 'z'
+  inc(s[n])
+  if s == "bz": symexTarget("lStrIncStore_new")
+  if s == "az": symexTarget("lStrIncStore_old")
+proc lStrIncAdd(n: int) =
+  ## after an `add`: owned
+  if n != 0: return
+  var s = "ab"
+  s.add 'c'
+  inc(s[n])
+  if s == "bbc": symexTarget("lStrIncAdd_new")
+  if s == "abc": symexTarget("lStrIncAdd_old")
+proc lStrIncSetLen(n: int) =
+  if n != 0: return
+  var s = "ab"
+  s.setLen(2)
+  inc(s[n])
+  if s == "bb": symexTarget("lStrIncSetLen_new")
+  if s == "ab": symexTarget("lStrIncSetLen_old")
+proc lStrIncFresh(n: int) =
+  ## a string built by `&` owns its memory
+  if n != 0: return
+  let a = "a"
+  var s = a & "b"
+  inc(s[n])
+  if s == "bb": symexTarget("lStrIncFresh_new")
+  if s == "ab": symexTarget("lStrIncFresh_old")
+proc lStrIncAgain(n: int) =
+  ## a literal assigned over an owned string is a literal's again
+  if n != 0: return
+  var s = "ab"
+  s[0] = 'a'
+  s = "cd"
+  inc(s[n])
+  symexTarget("lStrIncAgain_ok")
+proc lStrIncBranch(n: int) =
+  ## the bit depends on the path: `n == 1` stores first
+  if n < 0 or n > 1: return
+  var s = "ab"
+  if n == 1: s[0] = 'a'
+  inc(s[0])
+  if n == 1: symexTarget("lStrIncBranch_owned")
+proc lStrIncBranchLit(n: int) =
+  ## the same program, a label only the literal side reaches
+  if n < 0 or n > 1: return
+  var s = "ab"
+  if n == 1: s[0] = 'a'
+  inc(s[0])
+  if n == 0: symexTarget("lStrIncBranchLit_lit")
+proc lStrIncBranchOwnedOnly(n: int) =
+  ## a label the owned side cannot reach (refuted there; the literal side
+  ## is the decline)
+  if n < 0 or n > 1: return
+  var s = "ab"
+  if n == 1: s[0] = 'a'
+  inc(s[0])
+  if s[0] == 'z': symexTarget("lStrIncBranchOwnedOnly_never")
+const kcLit = "ab"
+proc lStrIncCopy(n: int) =
+  ## a by-value copy of a literal's string shares its bytes (probed: crashes)
+  if n != 0: return
+  var s = "ab"
+  var t = s
+  inc(t[n])
+  symexTarget("lStrIncCopy_ok")
+proc lStrIncCopyStored(n: int) =
+  ## a copy stored to is its own memory, and the original stays a literal's
+  if n != 0: return
+  var s = "ab"
+  var t = s
+  t[0] = 'x'
+  inc(t[n])
+  if t == "yb": symexTarget("lStrIncCopyStored_new")
+proc lStrIncCopyOrig(n: int) =
+  if n != 0: return
+  var s = "ab"
+  var t = s
+  t[0] = 'x'
+  inc(s[n])
+  symexTarget("lStrIncCopyOrig_ok")
+proc lStrIncConst(n: int) =
+  ## a `const` string is a literal
+  if n != 0: return
+  var s = kcLit
+  inc(s[n])
+  symexTarget("lStrIncConst_ok")
+proc lStrIncFolded(n: int) =
+  ## `"ab" & "cd"` is folded by the compiler into one literal (probed)
+  if n != 0: return
+  var s = "ab" & "cd"
+  inc(s[n])
+  symexTarget("lStrIncFolded_ok")
+proc lStrIncFoldedEmpty(n: int) =
+  if n != 0: return
+  var s = "ab" & ""
+  inc(s[n])
+  symexTarget("lStrIncFoldedEmpty_ok")
+proc lStrIncRet(n: int): string =
+  ## a callee's literal result stays a literal in the caller (probed)
+  result = "ab"
+proc lStrIncFromCall(n: int) =
+  if n != 0: return
+  var s = lStrIncRet(n)
+  inc(s[n])
+  symexTarget("lStrIncFromCall_ok")
+proc lStrSwap(n: int) =
+  ## `swap` stores through `[]=` and copies: no crash on a literal's string
+  if n != 0: return
+  var s = "ab"
+  swap(s[0], s[1])
+  if s == "ba": symexTarget("lStrSwap_new")
+  if s == "ab": symexTarget("lStrSwap_old")
+proc stepFormal(s: var string) = inc(s[0])
+proc fStrLit(n: int) =
+  ## a `var` formal stepped, the caller's string a literal's
+  if n != 0: return
+  var s = "ab"
+  stepFormal(s)
+  symexTarget("fStrLit_ok")
+proc fStrOwn(n: int) =
+  if n != 0: return
+  var s = "ab"
+  s[1] = 'z'
+  stepFormal(s)
+  if s == "bz": symexTarget("fStrOwn_new")
+  if s == "az": symexTarget("fStrOwn_old")
 crashForms:
   case crashForm()
   of "strlit_inc": wStrIncLit(0)
+  of "strlit_dec": wStrDecLit(0)
   of "local_inc": lStrInc(0)
   of "local_dec": lStrDec(0)
+  of "formal_inc": fStrLit(0)
+  of "again_inc": lStrIncAgain(0)
+  of "copy_inc": lStrIncCopy(0)
+  of "copy_orig": lStrIncCopyOrig(0)
+  of "const_inc": lStrIncConst(0)
+  of "folded_inc": lStrIncFolded(0)
+  of "folded_empty_inc": lStrIncFoldedEmpty(0)
+  of "call_inc": lStrIncFromCall(0)
   else: discard
 suite "PRC-05u: a character through a pointer to a string":
   let k = cellKey(faGeneric, "prc05u_strderefstep")
@@ -250,28 +420,80 @@ suite "PRC-05u: a character through a pointer to a string":
     check pinExact(wStrIncIdx, k, tLabel("wStrIncIdx_ok")).status == sxSat
     check pinExact(wStrIncIdx, k, tRaisedExn("IndexDefect")).status == sxUnsat
 
-suite "INT-112: a literal-backed string stepped in place (soundness gap)":
-  test "native: SIGSEGV; the walker: reachable (the unsound answer, recorded)":
-    # Deliberately NOT pinExact: its native replay is the crash. When INT-112
-    # lands, the verdict changes (a decline, or a crash verdict) and this
-    # pin is repinned with it.
-    let r = symexFind(wStrIncLit, tLabel("wStrIncLit_ok"), pinSettingsConst)
-    check r.status == sxSat
-    when not defined(windows):
-      let c = runCrashForm("strlit_inc")
-      check not c.timedOut
-      check c.rc == 128 + 11
-  test "the local shape (`var s = \"ab\"; inc(s[0])`) is not decided, and dec":
-    # At b70c8700 (no PRC-05u) and here alike: the walker answers sxUnknown
-    # (the local string element is no `readWriteTarget`), so the gap is NOT on
-    # the local shape; natively it crashes, so a lift of this shape must
-    # settle INT-112 first.
-    check symexFind(lStrInc, tLabel("lStrInc_ok"),
-                    pinSettingsConst).status == sxUnknown
-    check symexFind(lStrDec, tLabel("lStrDec_ok"),
-                    pinSettingsConst).status == sxUnknown
-    when not defined(windows):
-      for f in ["local_inc", "local_dec"]:
+suite "INT-112: a literal-backed string stepped in place":
+  let k = cellKey(faGeneric, "int112_strlitstep")
+  test "walker 878 or later":
+    check parseInt(symexWalkerVersion) >= 878
+  test "a literal's string stepped in place is the native SIGSEGV: declined":
+    # Natively each of these dies with SIGSEGV (the replay of the forms
+    # below); the walker answers neither reachable nor unreachable.
+    pinDecline(wStrIncLit, k, feUnsupportedOp, tLabel("wStrIncLit_ok"),
+               needle = "literal's")
+    pinDecline(wStrDecLit, k, feUnsupportedOp, tLabel("wStrDecLit_ok"),
+               needle = "literal's")
+    pinDecline(lStrInc, k, feUnsupportedOp, tLabel("lStrInc_ok"),
+               needle = "literal's")
+    pinDecline(lStrDec, k, feUnsupportedOp, tLabel("lStrDec_ok"),
+               needle = "literal's")
+    pinDecline(lStrIncAgain, k, feUnsupportedOp, tLabel("lStrIncAgain_ok"),
+               needle = "literal's")
+    pinDecline(fStrLit, k, feUnsupportedOp, tLabel("fStrLit_ok"))
+    # literal-ness travels with the value: a copy, a `const`, a folded `&`,
+    # a callee's literal result (each probed natively: SIGSEGV)
+    pinDecline(lStrIncCopy, k, feUnsupportedOp, tLabel("lStrIncCopy_ok"),
+               needle = "literal's")
+    pinDecline(lStrIncCopyOrig, k, feUnsupportedOp,
+               tLabel("lStrIncCopyOrig_ok"), needle = "literal's")
+    pinDecline(lStrIncConst, k, feUnsupportedOp, tLabel("lStrIncConst_ok"),
+               needle = "literal's")
+    pinDecline(lStrIncFolded, k, feUnsupportedOp, tLabel("lStrIncFolded_ok"),
+               needle = "literal's")
+    pinDecline(lStrIncFoldedEmpty, k, feUnsupportedOp,
+               tLabel("lStrIncFoldedEmpty_ok"), needle = "literal's")
+    pinDecline(lStrIncFromCall, k, feUnsupportedOp,
+               tLabel("lStrIncFromCall_ok"))
+    for f in ["strlit_inc", "strlit_dec", "local_inc", "local_dec",
+              "formal_inc", "again_inc", "copy_inc", "copy_orig",
+              "const_inc", "folded_inc", "folded_empty_inc", "call_inc"]:
+      when not defined(windows):
         let c = runCrashForm(f)
         check not c.timedOut
         check c.rc == 128 + 11
+  test "a local string that owns its memory is stepped exactly":
+    check pinExact(lStrIncOwn, k, tLabel("lStrIncOwn_new")).status == sxSat
+    check pinExact(lStrIncOwn, k, tLabel("lStrIncOwn_old")).status == sxUnsat
+    check pinExact(lStrDecOwn, k, tLabel("lStrDecOwn_new")).status == sxSat
+    check pinExact(lStrDecOwn, k, tLabel("lStrDecOwn_old")).status == sxUnsat
+    check pinExact(lStrIncVar, k, tLabel("lStrIncVar_new")).status == sxSat
+    check pinExact(lStrIncVar, k, tLabel("lStrIncVar_old")).status == sxUnsat
+  test "the bit is cleared by a store, an add, a setLen, a fresh string":
+    check pinExact(lStrIncStore, k, tLabel("lStrIncStore_new")).status == sxSat
+    check pinExact(lStrIncStore, k, tLabel("lStrIncStore_old")).status == sxUnsat
+    check pinExact(lStrIncAdd, k, tLabel("lStrIncAdd_new")).status == sxSat
+    check pinExact(lStrIncAdd, k, tLabel("lStrIncAdd_old")).status == sxUnsat
+    check pinExact(lStrIncSetLen, k, tLabel("lStrIncSetLen_new")).status == sxSat
+    check pinExact(lStrIncSetLen, k, tLabel("lStrIncSetLen_old")).status == sxUnsat
+    check pinExact(lStrIncFresh, k, tLabel("lStrIncFresh_new")).status == sxSat
+    check pinExact(lStrIncFresh, k, tLabel("lStrIncFresh_old")).status == sxUnsat
+  test "a path-dependent bit: the owned side runs, the literal side declines":
+    check pinExact(lStrIncBranch, k, tLabel("lStrIncBranch_owned")).status == sxSat
+    # the label only the literal side reaches is never answered reachable
+    let rl = symexFind(lStrIncBranchLit, tLabel("lStrIncBranchLit_lit"),
+                       pinSettingsConst)
+    check rl.status == sxUnknown
+    check not rl.trusted
+    # refuted on the owned side, declined on the literal side: not unsat
+    let ro = symexFind(lStrIncBranchOwnedOnly,
+                       tLabel("lStrIncBranchOwnedOnly_never"),
+                       pinSettingsConst)
+    check ro.status != sxSat
+    check not ro.trusted
+  test "a copy that is stored to owns its memory":
+    check pinExact(lStrIncCopyStored, k,
+                   tLabel("lStrIncCopyStored_new")).status == sxSat
+  test "swap stores through `[]=`: exact on a literal's string":
+    check pinExact(lStrSwap, k, tLabel("lStrSwap_new")).status == sxSat
+    check pinExact(lStrSwap, k, tLabel("lStrSwap_old")).status == sxUnsat
+  test "a `var` formal stepped: the caller's ownership goes with it":
+    check pinExact(fStrOwn, k, tLabel("fStrOwn_new")).status == sxSat
+    check pinExact(fStrOwn, k, tLabel("fStrOwn_old")).status == sxUnsat

@@ -2530,6 +2530,13 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
       for c in conds:
         stripDecompConds.add c
       coreSV
+  of iekStrOwned:
+    # RFC-0016 INT-112. Whether the string owns its memory, as the walk holds
+    # it (`ownBit`): a literal's bytes are shared and read-only, and a write
+    # through a `var char` into them (`inc(s[i])`) makes no copy first.
+    let recv = lowerStrOperand(env, e.strArgs[0])
+    requireStr(recv, "iekStrOwned")
+    SymVal(kind: svBool, bo: ownBit(recv))
   of iekStrInOptionRegion:
     # Round-6 N21 fix (walker v95 — CRITICAL soundness correction of the B6
     # region grammar). Boolean predicate `s[start .. bound-1] ∈ REGION`
@@ -2678,7 +2685,7 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
                    iekIntToStr, iekStrToInt, iekRadixFmt,
                    iekStrToLower, iekStrToUpper, iekRuneToStr, iekStrStrip,
                    iekStrInOptionRegion,
-                   iekStrSetAt, iekStrChars, iekStrFromChars}:
+                   iekStrSetAt, iekStrChars, iekStrFromChars, iekStrOwned}:
     # Phase 15: string ops not modeled in this cycle. Raise a classified
     # SymexUnsupportedStringOpError; the runSymex boundary maps it to sxUnknown +
     # seUnsupportedStringOp (ADR-0006, Invariant 3 — never a crash/silent UNSAT).

@@ -1094,6 +1094,12 @@ proc addrCellStore*(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
   let proto = allocateSym(ty, "__addrCellProto", scratchPC)
   let stored = heapCellStore(ctx, cell, refAst, heapStoreValue(v, proto, ty), ty)
   for c in stored: heapPut(p, c.key, c.arr, hwStore)
+  if ty.kind == itString and cell.len == 1:
+    # RFC-0016 INT-112: whose memory the string stored in the cell is, so a
+    # read through a pointer to it knows (`strOwnRead`; a heap this store
+    # did not make reads as unknown)
+    strOwnWrite(ctx, p, cell[0].key, cell[0].arr, allocRefSort(ctx, ty),
+                refAst, v)
   heapCellSelect(ctx, stored, refAst, ty)
 
 proc tupleLocIx(v: SymVal; st: string): int =
@@ -4879,6 +4885,10 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         stampHeapSteps(valSV, step)   ## RFC-0005 S8ar
         if isField and not isDiscDeref and valSV.kind == svString:
           valSV.strOwnT = strOwnRead(ctx, cp, heapKey, cell[0].arr, refAst)   ## RFC-0016 SND-STRLIT-D
+        elif not isField and not isDiscDeref and valSV.kind == svString and
+             cell.len == 1:
+          # RFC-0016 INT-112: a string behind a `ref` / `ptr` to it
+          valSV.strOwnT = strOwnRead(ctx, cp, cell[0].key, cell[0].arr, refAst)
         elif isField and not isDiscDeref and strArrayTy(stmt.dElemTy) and
              valSV.kind == svArray and strLeafList(valSV).len == cell.len:
           # RFC-0016 SND-STRLIT-F, G: one leaf heap per string, row-major
@@ -5976,6 +5986,11 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
           if isField and not isDiscWrite and stmt.dwElemTy.kind == itString:
             # RFC-0016 SND-STRLIT-D: whose memory the stored string is
             strOwnWrite(ctx, child, heapKey, cell[0].arr,
+                        allocRefSort(ctx, sortTy), refAst, valSV)
+          elif not isField and not isDiscWrite and
+               stmt.dwElemTy.kind == itString and cell.len == 1:
+            # RFC-0016 INT-112: as for a field, a string behind a pointer
+            strOwnWrite(ctx, child, cell[0].key, cell[0].arr,
                         allocRefSort(ctx, sortTy), refAst, valSV)
           elif isField and not isDiscWrite and strArrayTy(stmt.dwElemTy) and
                valSV.kind == svArray and strLeafList(valSV).len == cell.len:

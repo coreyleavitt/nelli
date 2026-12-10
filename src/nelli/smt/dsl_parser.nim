@@ -2141,12 +2141,14 @@ proc declineAtSite(ctx: ParseCtx; kind: SymexErrorKind; msg, reason: string;
                                      scope: siteAnchored(m))
   mkUnsupported(kind, reason, m, halt)
 
-proc declineMarker(ctx: ParseCtx; kind: SymexErrorKind; reason: string): IRStmt =
+proc declineMarker(ctx: ParseCtx; kind: SymexErrorKind; reason: string;
+                   halt = false): IRStmt =
   ## RFC-0005 S8. A Class-B decline: a marker with no parse-time record (the
   ## walker's reach record, anchored at the same id, is its only record).
   ## Like every decline, it is reached only on a path an execution can take
   ## (S8bc's `pathInfeasible` drop in the walker's `isUnsupported` arm).
-  mkUnsupported(kind, reason, ctx.nextMarker())
+  ## `halt`: the path ends at the marker (W-71g's case fall-through).
+  mkUnsupported(kind, reason, ctx.nextMarker(), halt = halt)
 
 proc isNilPtrCast(n: NimNode): bool   ## RFC-0016 W3-z P16 (defined with unsafeCastReason)
 
@@ -42988,12 +42990,12 @@ proc closeUnmatchedCases(ctx: ParseCtx) =
         break
       node = b.stmts[^1]
     if node.elseBody != nil: continue
-    node.elseBody = mkUnsupported(feUnsupportedOp,
+    node.elseBody = ctx.declineMarker(feUnsupportedOp,
       "a `case` over an enum value that is none of its tags, with no " &
       "`else`: Nim compiles it to a C `switch` whose `default` is " &
       "`__builtin_unreachable()`, which is undefined behaviour (the value " &
       "is a byte a nested discriminator took from an out-of-branch write " &
-      "or a move under unchecked fields)", ctx.nextMarker(), halt = true)
+      "or a move under unchecked fields)", halt = true)
   ctx.unmatchedCases.setLen(0)
 
 proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =

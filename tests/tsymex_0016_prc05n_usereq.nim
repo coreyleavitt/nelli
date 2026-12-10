@@ -136,6 +136,15 @@ proc paramIter(t: Table[H, int]) =
   for k, v in t: inc c
   if c == 2: symexTarget("two")
 
+# RFC-0016 INT-119: a template's product names its parameter `k {.inject.}`,
+# a PragmaExpr that carries no type of its own; the scan reads the declared
+# type and still sees the Table's key.
+template tabP(name: untyped; K: typedesc) =
+  proc name(t: Table[K, int]; k {.inject.}: int) =
+    if t.len == 2 and k == 7: symexTarget("hit")
+tabP(tmplUserEq, H)
+tabP(tmplPlain, int)
+
 suite "tsymex_0016_prc05n_usereq":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 757
@@ -174,3 +183,20 @@ suite "tsymex_0016_prc05n_usereq":
     # keys the walk holds apart are one entry there.
     pinDecline(paramLen, declKey, feUnsupportedOp, tLabel("two"))
     pinDecline(paramIter, declKey, feUnsupportedOp, tLabel("two"))
+
+  test "INT-119: a template's Table parameter named by a pragma expression":
+    # The key type's `==` is the program's own: still a decline.
+    pinDecline(tmplUserEq, declKey, feUnsupportedOp, tLabel("hit"),
+               needle = "PRC-05n")
+
+  test "INT-119: the same template over an int key is not declined":
+    var t = initTable[int, int]()
+    t[1] = 1
+    t[2] = 2
+    check native(tmplPlain(t, 7)) == "hit"
+    let r = pinFind(tmplPlain, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxSat
+    for e in r.errors: check "PRC-05n" notin e.msg
+  test "INT-119: walker version floor":
+    check parseInt(symexWalkerVersion) >= 770

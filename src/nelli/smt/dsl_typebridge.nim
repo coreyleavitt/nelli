@@ -840,6 +840,27 @@ proc isInheritableRoot(sym: NimNode): bool =
     if pr.kind in {nnkIdent, nnkSym} and pr.strVal == "inheritable": return true
   false
 
+proc typeDeclChain*(sym: NimNode): seq[NimNode] =
+  ## The `nnkTypeDef` of the type `sym` names, then, while that declaration
+  ## is an alias (`type A = T`, `type A = G[int]`), the declaration of the
+  ## type it names, and so on (at most 8 hops). The last entry declares the
+  ## type's own body: its pragmas (`{.union.}`, `{.packed.}`) are the type's,
+  ## which an alias's own declaration does not repeat and `getTypeImpl`
+  ## skips past. Empty when `sym` is not a type symbol with a declaration.
+  var s = sym
+  for _ in 0 .. 8:
+    if s.kind != nnkSym: break
+    let d =
+      try: s.getImpl
+      except CatchableError: newEmptyNode()
+    if d.kind != nnkTypeDef: break
+    result.add d
+    if d.len < 3: break
+    var nx = d[2]
+    if nx.kind == nnkBracketExpr and nx.len > 0: nx = nx[0]
+    if nx.kind != nnkSym or nx == s: break
+    s = nx
+
 proc layoutPragmaOf*(sym: NimNode; recList: NimNode): string =
   ## RFC-0016 PRC-07 slice B. The pragma on `sym`'s declaration, or on one
   ## of its fields, that changes the object's C layout; "" for none. The

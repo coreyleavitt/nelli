@@ -101,6 +101,7 @@ type
   PlainPk {.packed.} = object
     a: int8
     b: int32
+  Pk3A = Pk3                  ## an alias: its own declaration carries no pragma
 
 proc `=copy`(a: var Hk; b: Hk) {.error.}
 
@@ -269,6 +270,12 @@ proc pkTwoWrong(v: uint32) =
 # laid out the same way after the first (`r` over `p`'s high bytes and `ph`).
 proc pk3C(v: uint32) =
   var o = Pk3(k: kA, i: v, h: 0x5A, j: kA, p: 0, ph: 0)
+  {.cast(uncheckedAssign).}:
+    o.k = kB
+  if o.c != ((v shr 8) or 0x5A00_0000'u32): symexTarget("hit")
+
+proc pk3CA(v: uint32) =        ## `pk3C` through the alias
+  var o = Pk3A(k: kA, i: v, h: 0x5A, j: kA, p: 0, ph: 0)
   {.cast(uncheckedAssign).}:
     o.k = kB
   if o.c != ((v shr 8) or 0x5A00_0000'u32): symexTarget("hit")
@@ -473,6 +480,13 @@ suite "RFC-0016 PRC-53e: a packed object":
       discard pinExact(pk3C, uk, domain = du)
       discard pinExact(pk3CSat, uk, domain = du)
       discard pinExact(pk3R, uk, domain = du)
+  test "an alias of a packed object is its packed layout (PRC-53f)":
+    # The layout pragma sits on `Pk3`'s declaration, not on the alias's:
+    # read through the alias, the overlay is still the packed one.
+    when defined(cpp):
+      ubOnly(pk3CA)
+    else:
+      discard pinExact(pk3CA, uk, domain = du)
 
 suite "RFC-0016 PRC-53e: the walker version":
   test "a version floor":

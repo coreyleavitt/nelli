@@ -441,6 +441,8 @@ macro symexTabEqProbe*(key: static string; probes: typed): untyped =
   tabEqVerdicts[key] = found and tabEqReachesStd(probes, 0, seen)
   newEmptyNode()
 
+proc tabScanType(cur: NimNode; depth: int; found: var string)
+
 proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
   ## RFC-0016 PRC-05n step 4e. A Table (any flavour, by value or `ref`), or
   ## (step 4f) a HashSet or OrderedSet, inside the parameter type `t`, through `var`, seqs, arrays, tuples and
@@ -454,6 +456,25 @@ proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
   var cur = inst
   if cur.kind in {nnkVarTy, nnkRefTy, nnkPtrTy} and cur.len > 0:
     cur = cur[0].getTypeInst
+  tabScanType(cur, depth, found)
+
+proc tabGenericAlias(cur: NimNode): bool =
+  ## RFC-0016 INT-103. Whether `cur`, an instance `G[A1, ..]`, names a
+  ## generic type whose declaration is an alias (`type G[T] = Table[T, int]`):
+  ## `getTypeImpl` skips past it to the target's body, as for a plain alias,
+  ## and the scan does not substitute the arguments into the alias's body.
+  ## (Today the walk declines such a parameter as a type it does not model,
+  ## `feUnsupportedParamType`, before this scan's answer is read.)
+  let d =
+    try: cur[0].getImpl
+    except CatchableError: newEmptyNode()
+  d.kind == nnkTypeDef and d.len > 2 and d[1].kind == nnkGenericParams and
+    d[2].kind in {nnkBracketExpr, nnkSym}
+
+proc tabScanType(cur: NimNode; depth: int; found: var string) =
+  ## The body of `tabParamUserEq` past its `getTypeInst`: `cur` is a type
+  ## instance.
+  if found.len > 0 or depth > 5 or cur == nil: return
   if cur.kind == nnkBracketExpr and cur.len > 1 and cur[0].kind == nnkSym and
      cur[0].strVal in ["Table", "OrderedTable", "CountTable", "TableRef",
                        "OrderedTableRef", "CountTableRef", "HashSet",
@@ -475,7 +496,29 @@ proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
   if cur.kind == nnkBracketExpr:
     for i in 1 ..< cur.len:
       if cur[i].kind != nnkIntLit: tabParamUserEq(cur[i], depth + 1, found)
-    return
+    # RFC-0016 INT-103: an instance of a generic type of the program or a
+    # library (`Box[K]`, `GTab[K]`) holds what its body holds, which its
+    # arguments alone need not show (`object t: Table[K, int]`). A builtin
+    # container holds only its arguments.
+    if found.len > 0 or cur.len == 0 or cur[0].kind != nnkSym or
+       cur[0].strVal in ["seq", "array", "set", "openArray", "varargs",
+                         "range", "sink", "lent", "UncheckedArray", "ptr",
+                         "ref", "typedesc", "static"]:
+      return
+    if tabGenericAlias(cur):
+      found = "a generic alias (" & cur.repr & ") the scan does not read"
+      return
+  if cur.kind == nnkSym:
+    # RFC-0016 INT-103: an alias (`type T = Table[K, V]`, `type T = U`) is
+    # read through its declaration: `getTypeImpl` skips past it to the
+    # target's body (a Table's own object), where no `Table[...]` is seen.
+    let d =
+      try: cur.getImpl
+      except CatchableError: newEmptyNode()
+    if d.kind == nnkTypeDef and d.len > 2 and
+       d[2].kind in {nnkBracketExpr, nnkSym} and d[2] != cur:
+      tabParamUserEq(d[2], depth + 1, found)
+      return
   let impl = cur.getTypeImpl
   case impl.kind
   of nnkTupleTy, nnkTupleConstr:
@@ -488,7 +531,19 @@ proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
         if c.kind == nnkIdentDefs: tabParamUserEq(c[^2], depth + 1, found)
   of nnkRefTy, nnkPtrTy, nnkDistinctTy:
     if impl.len > 0: tabParamUserEq(impl[0], depth + 1, found)
-  else: discard
+  of nnkBracketExpr:
+    # RFC-0016 INT-103: an alias of a seq, array, set, range or openArray
+    # (`type Rows = seq[Table[K, V]]`) is read as the bracket above reads it:
+    # its type arguments; an index range (`0 .. 1`) holds no type.
+    for i in 1 ..< impl.len:
+      if impl[i].kind notin {nnkIntLit, nnkInfix}:
+        tabParamUserEq(impl[i], depth + 1, found)
+  of nnkSym, nnkEnumTy, nnkProcTy, nnkIteratorTy:
+    discard   # a builtin scalar or string, an enum, a routine: no Table
+  else:
+    # RFC-0016 INT-103: a type implementation the scan does not read may
+    # hold a Table; the routine declines as for a program `==`.
+    found = "an unlisted type implementation (" & $impl.kind & ")"
 
 proc tabParamsUserEq*(formalParams: NimNode): string =
   ## RFC-0016 PRC-05n step 4e. The first parameter's Table key type whose

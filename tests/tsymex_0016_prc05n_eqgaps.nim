@@ -125,6 +125,57 @@ proc bgPut(n: int) =
 proc bgParam(t: Table[DG, int]) =
   if t.len == 2: symexTarget("two")
 
+# RFC-0016 INT-103: a Table behind a type alias. The parameter scan
+# (`tabParamUserEq`) read an alias of a seq or an array (its implementation a
+# `seq[...]` / `array[...]` node) as holding nothing, read an alias of the
+# Table itself through `getTypeImpl` (the Table's own object, no `Table[...]`
+# in it), and read an instance of a generic type only by its arguments (a
+# generic alias `GTab[H]`, an object `Box[H]` with a Table field), so the
+# program's `==` on the key went unseen and `sxSat` was trusted.
+type
+  HRows = seq[Table[H, int]]
+  HArr = array[2, Table[H, int]]
+  HTab = Table[H, int]
+  GTab[T] = Table[T, int]
+  Box[T] = object
+    t: Table[T, int]
+
+proc rowsParam(r: HRows) =
+  if r.len == 1 and r[0].len == 2: symexTarget("two")
+
+proc arrParam(a: HArr) =
+  if a[0].len == 2: symexTarget("two")
+
+proc tabAliasParam(t: HTab) =
+  if t.len == 2: symexTarget("two")
+
+proc gtabParam(t: GTab[H]) =
+  if t.len == 2: symexTarget("two")
+
+proc boxParam(b: Box[H]) =
+  if b.t.len == 2: symexTarget("two")
+
+# The same aliases of a Table of `int` keys (the library's `==`): exact.
+type
+  IRows = seq[Table[int, int]]
+  ITab = Table[int, int]
+
+proc iRowsParam(r: IRows) =
+  if r.len == 1 and r[0].len == 2: symexTarget("two")
+  if r.len == 1 and r[0].len < 0: symexTarget("never")
+
+proc iTabParam(t: ITab) =
+  if t.len == 2: symexTarget("two")
+  if t.len < 0: symexTarget("never")
+
+proc iGTabParam(t: GTab[int]) =
+  if t.len == 2: symexTarget("two")
+  if t.len < 0: symexTarget("never")
+
+proc iBoxParam(b: Box[int]) =
+  if b.t.len == 2: symexTarget("two")
+  if b.t.len < 0: symexTarget("never")
+
 suite "tsymex_0016_prc05n_eqgaps":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 757
@@ -199,3 +250,37 @@ suite "tsymex_0016_prc05n_eqgaps":
     pinDecline(bgPut, declKey, feUnsupportedOp, tLabel("two"),
                needle = "compares the")
     pinDecline(bgParam, declKey, feUnsupportedWitnessType, tLabel("two"))
+
+  test "INT-103: a Table behind an alias":
+    check parseInt(symexWalkerVersion) >= 765
+    pinDecline(rowsParam, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+    pinDecline(arrParam, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+    pinDecline(tabAliasParam, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+    pinDecline(boxParam, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+    # A generic alias's parameter is declined as a type the walk does not
+    # model before the scan's answer is read (the scan declines it too:
+    # `tabGenericAlias`).
+    pinDecline(gtabParam, declKey, feUnsupportedParamType, tLabel("two"))
+
+  test "INT-103: the same aliases of an int-keyed Table stay exact":
+    let r1 = pinFind(iRowsParam, tLabel("two"))
+    let r2 = pinFind(iRowsParam, tLabel("never"))
+    let r3 = pinFind(iTabParam, tLabel("two"))
+    let r4 = pinFind(iTabParam, tLabel("never"))
+    let r7 = pinFind(iBoxParam, tLabel("two"))
+    let r8 = pinFind(iBoxParam, tLabel("never"))
+    echo "I103 EXACT ", [r1.status, r2.status, r3.status, r4.status,
+                         r7.status, r8.status]
+    check r1.status == sxSat and r1.trusted
+    check r2.status == sxUnsat and r2.trusted
+    check r3.status == sxSat and r3.trusted
+    check r4.status == sxUnsat and r4.trusted
+    check r7.status == sxSat and r7.trusted
+    check r8.status == sxUnsat and r8.trusted
+    # A generic alias of an int-keyed Table: the walk's own parameter
+    # decline (a precision gap outside INT-103, unchanged by it).
+    pinDecline(iGTabParam, declKey, feUnsupportedParamType, tLabel("two"))

@@ -8176,15 +8176,13 @@ proc flatTerms(v, r: SymVal; acc: var seq[Z3AnyAst]) =
   else:
     acc.add wrap[Z3AnyAst](ctx, rawAnyAstOf(v))
 
-proc andAllFlat(ctx: Z3Context; xs: seq[Z3Bool]): Z3Bool =
+proc andAllFlat(xs: seq[Z3Bool]): Z3Bool =
   ## RFC-0016 INT-06b. One n-ary `and` over `xs`: a term as deep as its
   ## deepest operand, where a chain of binary `and`s is as deep as `xs` is long.
+  ## RFC-0016 INT-103: built by nim-z3's `mkAnd` (one `Z3_mk_and` over the
+  ## operands' handles, which `xs` owns for the call), not a raw handle seq.
   if xs.len == 0: return mkBool(true)
-  if xs.len == 1: return xs[0]
-  var rs = newSeq[RawZ3Ast](xs.len)
-  for i, x in xs: rs[i] = x.raw
-  wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_and(ctx.raw, cuint(rs.len),
-    cast[ptr UncheckedArray[RawZ3Ast]](rs[0].addr)))
+  mkAnd(xs)
 
 proc flatArraySelect*(ctx: Z3Context; elems: seq[SymVal]; idx: SymVal;
                       lo: int64; win: tuple[mn, mx: int64];
@@ -8246,10 +8244,10 @@ proc flatArraySelect*(ctx: Z3Context; elems: seq[SymVal]; idx: SymVal;
     var eqs: seq[Z3Bool]
     for i in 0 ..< rt.len:
       eqs.add wrap[Z3Bool](ctx, checkedEq(ctx, rt[i].raw, et[i].raw))
-    arms.add((not symEq(idx, coerceIntLit(idx, poss[j]))) or andAllFlat(ctx, eqs))
+    arms.add((not symEq(idx, coerceIntLit(idx, poss[j]))) or andAllFlat(eqs))
   result.ok = true
   result.val = r
-  result.def = andAllFlat(ctx, arms)
+  result.def = andAllFlat(arms)
 
 proc flatWriteWhy*(ctx: Z3Context; elems: seq[SymVal]; val: SymVal): string =
   ## RFC-0016 INT-06b, INT-06c. "" when a write wider than a term walk takes

@@ -5921,3 +5921,15 @@ source = "the walker-762 integration audit gate (allowlist_ceilings)"
 evidence = "eos: i103-probe (getTypeInst / getTypeImpl of the alias shapes), i103-red (pre-fix: trusted sxSat on the seq and array aliases), i103b-green1 (alias of the Table fixed; generic object still trusted sxSat, generic alias declined `feUnsupportedParamType`), i103b-green2, i103b-mut (the scan restored to integration's `else: discard` form: the alias pins go trusted sxSat again), i103b-breadth (c, 36 suites), gate at 3745b6a4: i103b-gate-c 51/51, i103b-gate-cpp 18/18"
 cells = []
 pins = ["tsymex_0016_prc05n_eqgaps"]
+
+[[row]]
+id = "INT-105"
+table = "5.8c"
+title = "`tsymex_0016_k8b_axes` landed red: the stdlib axis table grew from 68 to 108 modelled rows and `tests/0016-axis-rows.floor` was never re-measured"
+class = "stale floor; rows unexercised"
+state = "closed"
+note = "closed on `wip/w5-i105` (test-only, no walker version change). Cause: the floor was last measured at d25d3cb3 (2026-11-30, stdlib 54 of 68). Since then 40 rows entered the stdlib table without a K8b fragment or a re-measure: `math.exp` and `math.ln` (8c105d49), the 19 one-operand libm rows (dbc98df5), `arctan2`, `hypot`, `pow`, `log` and the twelve reciprocal compositions (40a00afd), `algorithm.isSorted`, `strutils.formatFloat` and `strutils.formatBiggestFloat` (W-36 series). No slice gate ran the axes suite. Fix: a fragment per row in `tests/s0016_k8b_snippets.nim` (`arcsech`, `arctan2` and `pow` use Annex F decidable shapes: the first shape of each declined `beSolverUndef`), and the floor re-measured from the stdlib axis records of one run: stdlib 101 of 108 exercised (was 54 of 68). The seven rows still unexercised have no fragment (unchanged from before)."
+source = "the walker-763 integration run int763-k8b"
+evidence = "int763-k8b: 7 checks red (`floorNow[a].total was 68`, `modelledRows(a).len was 108`); first measurement (i105m): 98 of 101 programs' rows exact, `arcsech`, `arctan2`, `pow` declined `beSolverUndef`; second measurement: stdlib_a and stdlib_b 100 of 100 and 102 of 102 runs exact, 0 declined, 0 disagree, 101 distinct rows exact"
+cells = []
+pins = ["tsymex_0016_k8b_axes", "tsymex_0016_k8b_axes_stdlib_a", "tsymex_0016_k8b_axes_stdlib_b"]

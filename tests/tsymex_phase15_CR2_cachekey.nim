@@ -1975,8 +1975,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-104 (763->764, renumbered from 870 at landing): a label in a lambda's body no longer makes the S8bh reach (`lambdaOuter`) everything. The label reaches the marker runtime's globals (`symexCapture`, and `symexHitSink`, whose proc type read as `*`); `lambdaEffects` skips a global declared in `markers.nim` (`declaredInMarkers`), as INT-102 did for the PRC-52 slot check. Verdicts change (a global handed by `var`, or a shared by-value actual, to a lambda holding a label: `ceCaptureByRefUnmodelled` -> exact); `;outer=` key bytes change for such lambdas.
     check parseInt(symexWalkerVersion) >= 764
     ## RFC-0016 INT-103 (764->765, renumbered from 865 at landing): the Table-key `==` parameter scan (`tabParamUserEq`) reads through a type alias (of a seq, an array or the Table itself) and a generic object instance's fields; a trusted `sxSat` there becomes the `feUnsupportedOp` decline. Key bytes unchanged.
-    check symexWalkerVersion == "765"
     check parseInt(symexWalkerVersion) >= 765
+    ## RFC-0016 INT-106 (765->866, a placeholder number): a generic alias instance of a Table, a seq or a two-parameter alias is the type it names: exact where it was `feUnsupportedParamType`, and the key `==` scan declines a program `==`. Key bytes unchanged.
+    check symexWalkerVersion == "866"
+    check parseInt(symexWalkerVersion) >= 866
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

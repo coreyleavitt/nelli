@@ -29,12 +29,23 @@
 ##   E <text>     the native side raised in the child: `Type<US>message`
 ##   Z            done, the process returns on its own
 ##
+##
+## Two ways to start the child, one protocol. On POSIX the parent `fork`s: the
+## child IS the pin's state (witness, closures, globals), so nothing is
+## replayed and it costs about a millisecond. Where there is no `fork`
+## (Windows), or under `NELLI_NATIVE_REEXEC=1`, the child is the re-exec just
+## described. A re-exec child replays the test up to its pin, so a test whose
+## code between two pins reads an earlier pin's result may not reach it; such
+## a pin (`Trace.unreached`) is then run in this process, as before INT-114.
+##
 ## The parent classifies how the child ended: normal, a POSIX signal (with its
 ## number), a Windows OS exception code, a plain exit code (`quit(3)`, `abort`
 ## on Windows, an unhandled Defect), or a kill after `nativeBoundMs` without
 ## the child writing a line.
 import std/[unittest, os, osproc, strutils, sets, tables, times]
 import nelli/engine/markers
+when defined(posix):
+  import std/posix
 
 const
   childEnv* = "NELLI_NATIVE_CHILD"
@@ -135,6 +146,15 @@ proc nativeChildEnd*() {.noreturn.} =
   emit('Z')
   cExit(0)
 
+proc nativeChildMain*(body: proc () {.closure.}) {.noreturn.} =
+  ## The child's whole job: the native side `body`, its outcome streamed.
+  nativeChildBegin()
+  try:
+    body()
+  except CatchableError, Defect:
+    emit('E', $getCurrentException().name & $us & getCurrentExceptionMsg())
+  nativeChildEnd()
+
 proc pinEnter*(): bool =
   ## Counts a pin in. True when the pin's walker claim is to be evaluated:
   ## always in the parent; in a child only for the named pin, and only when it
@@ -192,6 +212,7 @@ type
     rejected*: bool
     found*: string
     error*: string                ## the native side raised in the child
+    unreached*: bool              ## a re-exec child never got to the pin
     death*: Death
 
 proc signalName(n: int): string =
@@ -208,7 +229,15 @@ proc signalName(n: int): string =
   of 15: "SIGTERM"
   else: "signal"
 
+proc describeDeathKind(d: Death): string
+
 proc describeDeath*(d: Death): string =
+  let tail = d.err.strip()
+  (if tail.len > 0 and d.kind in {dkExit, dkOsException}:
+     describeDeathKind(d) & " (stderr: " & tail[0 ..< min(tail.len, 400)] & ")"
+   else: describeDeathKind(d))
+
+proc describeDeathKind(d: Death): string =
   case d.kind
   of dkNone: "returned"
   of dkSignal: signalName(d.code) & " (signal " & $d.code & ")"
@@ -309,9 +338,71 @@ proc runChild*(mode: string): Trace =
     result.death = Death(kind: dkTimeout, err: tail)
   elif result.finished:
     discard
-  elif not result.started and rc == 0:
-    result.error = "NativeChildError" & $us & "the child never reached the pin " &
-      "(suite=" & curSuite & " test=" & curTest & " ordinal=" & $curOrd & "): " &
-      "the test is not deterministic up to it"
+  elif not result.started:
+    result.unreached = true
   else:
     result.death = classify(rc, tail)
+
+when defined(posix):
+  let useFork = getEnv("NELLI_NATIVE_REEXEC").len == 0
+else:
+  const useFork = false
+
+proc forkChild*(mode: string; body: proc () {.closure.}): Trace =
+  ## POSIX: the native side `body` in a forked copy of this process.
+  when defined(posix):
+    inc childSeq
+    let dir = getTempDir() / ("nelli-nc-" & $getCurrentProcessId() & "-" & $childSeq)
+    createDir(dir)
+    let outP = dir / "out"
+    let errP = dir / "err"
+    writeFile(outP, "")
+    flushFile(stdout); flushFile(stderr)
+    let pid = fork()
+    if pid < 0: raiseOSError(osLastError())
+    if pid == 0:
+      childOn = true; childTarget = true; childMode = mode
+      childOut = open(outP, fmAppend)
+      discard stdout.reopen("/dev/null", fmWrite)
+      discard stderr.reopen(errP, fmWrite)
+      nativeChildMain(body)
+    var status: cint
+    var lastSize = -1'i64
+    var lastProgress = epochTime()
+    var poll = 1
+    var timedOut = false
+    while true:
+      let r = waitpid(pid, status, WNOHANG)
+      if r == pid: break
+      if r < 0: break
+      sleep(poll)
+      if poll < 20: poll = poll * 2
+      let sz = try: getFileSize(outP) except OSError, IOError: 0'i64
+      if sz != lastSize:
+        lastSize = sz
+        lastProgress = epochTime()
+      let bound = if sz > 0: nativeBoundMs else: nativeSetupBoundMs
+      if (epochTime() - lastProgress) * 1000.0 > float(bound):
+        timedOut = true
+        discard kill(pid, SIGKILL)
+        discard waitpid(pid, status, 0)
+        break
+    parseTrace(outP, result)
+    let err = try: readFile(errP) except IOError, OSError: ""
+    removeDir(dir)
+    let tail = if err.len > 1500: err[^1500 .. ^1] else: err
+    if timedOut:
+      result.death = Death(kind: dkTimeout, err: tail)
+    elif result.finished:
+      discard
+    else:
+      let rc = if WIFSIGNALED(status): 128 + int(WTERMSIG(status))
+               else: int(WEXITSTATUS(status))
+      result.death = classify(rc, tail)
+  else:
+    discard
+
+proc runNative*(mode: string; body: proc () {.closure.}): Trace =
+  ## The native side `body` of the entered pin, in a child (`mode` "W" or
+  ## "D"): forked where that is possible, else the re-exec of this binary.
+  if useFork: forkChild(mode, body) else: runChild(mode)

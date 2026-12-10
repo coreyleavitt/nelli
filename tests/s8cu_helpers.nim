@@ -700,13 +700,20 @@ proc childError(t: Trace; cell: string) =
 
 proc replayW[T](viaChild: bool; runW: proc (w: T): NativeRun; w: T;
                 cell: string): NativeReplay =
-  ## The native run of one witness: in a child of this binary when the pin was
-  ## entered through `pinEnter` (a crash, abort or hang is then an outcome),
-  ## else in this process.
+  ## The native run of one witness: in a child when the pin was entered
+  ## through `pinEnter` (a crash, abort or hang is then an outcome), else in
+  ## this process.
   if not viaChild:
     result.nr = runW(w)
     return
-  let t = runChild("W")
+  let t = runNative("W", proc () =
+    let nr = runW(w)
+    for h in nr.hits: emit('H', h)
+    emit('R', nr.raised)
+    if nr.rejected: emit('Q'))
+  if t.unreached:
+    result.nr = runW(w)
+    return
   childError(t, cell)
   result.death = t.death
   result.nr.hits = (if t.finished: t.finalHits else: t.hits)
@@ -721,7 +728,10 @@ proc replayD[D](viaChild: bool;
   if not viaChild:
     result.found = runD(vals, isHit)
     return
-  let t = runChild("D")
+  let t = runNative("D", proc () = emit('F', runD(vals, isHit)))
+  if t.unreached:
+    result.found = runD(vals, isHit)
+    return
   childError(t, cell)
   result.found = t.found
   result.death = t.death
@@ -732,21 +742,17 @@ proc childJudge[T, D](res: SymexResult[T]; dom: Domain[D];
                       runD: proc (vals: seq[D];
                                   hit: proc (n: NativeRun): bool): string;
                       isHit: proc (n: NativeRun): bool): SymexResult[T] =
-  ## In the child, at the named pin: runs its native side, streaming what it
-  ## does, and ends the process.
-  nativeChildBegin()
-  try:
-    if nativeChildMode() == "W":
-      let nr = runW(if res.status == sxRaised: res.raisedWitness
-                    else: res.witness)
+  ## In a re-exec child, at the named pin: runs its native side, streaming
+  ## what it does, and ends the process.
+  if nativeChildMode() == "W":
+    let w = (if res.status == sxRaised: res.raisedWitness else: res.witness)
+    nativeChildMain(proc () =
+      let nr = runW(w)
       for h in nr.hits: emit('H', h)
       emit('R', nr.raised)
-      if nr.rejected: emit('Q')
-    else:
-      emit('F', runD(dom.values, isHit))
-  except CatchableError, Defect:
-    emit('E', $getCurrentException().name & "\x1f" & getCurrentExceptionMsg())
-  nativeChildEnd()
+      if nr.rejected: emit('Q'))
+  else:
+    nativeChildMain(proc () = emit('F', runD(dom.values, isHit)))
 
 # --- pinExact --------------------------------------------------------------
 

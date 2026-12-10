@@ -17,10 +17,11 @@
 ## `tsymex_rfc0005_s8cn_lent_e`, `tsymex_rfc0005_s8cn_lent_f`. Split so that
 ## each part compiles and runs in under 60 s on the Windows legs (the whole
 ## file took 95 s).
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinDecline
 import std/[unittest, strutils, tables]
 import nelli/symex
 import nelli/smt/canonicalize
+import nelli/smt/admission
 
 proc show(errs: seq[SymexErrorInfo]): string =
   for e in errs:
@@ -184,11 +185,21 @@ suite "S8cn: seq `items` with a write in the body":
       check k9r.errors.named(ceCaptureByRefUnmodelled)
       check k9r.errors.named(ceClosureBodyUncertain)
     block:
+      # RFC-0016 INT-101: since PRC-05f (walker 740) a call through a local
+      # proc value with a `var` formal is split by the routines it holds
+      # (`splitProcViewStmt`), so `f(t["a"], t)` is the direct call
+      # `tvBody(t["a"], t)` and no closure is applied: the capture and
+      # closure-body declines (`ceCaptureByRefUnmodelled`,
+      # `ceClosureBodyUncertain`) have no call to fire on. The direct call's
+      # PRC-52 decline is the reason now: the slot handed to the `var` formal
+      # is one the callee reaches another way (its Table is the other
+      # actual), declined before the call, so neither label is reached.
       let k9r = symexFind(cVarCall, tLabel("cv_old"))
       check k9r.status == sxUnknown
-      check k9r.errors.named(ceCaptureByRefUnmodelled)
-      check k9r.errors.named(ceClosureBodyUncertain)
-      check k9r.errors.named(feUnsupportedOp)
+      pinDecline(cVarCall, cellKey(faGeneric, "int101"), feUnsupportedOp,
+                 tLabel("cv_old"),
+                 needle = "is a table slot the callee may reach another way")
+      check symexFind(cVarCall, tLabel("cv_new")).status == sxUnknown
   test "a target in a closure body: the calling path's branches hold":
     for n in [-1, 0, 76, 77, 78, 177]:
       check "cp_never" notin hits(cPcVar(n))

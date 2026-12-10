@@ -6200,3 +6200,7 @@ A split `if` whose arm hands the Table to a routine was already exact (the calle
 ## 2026-12-09 PRC-05n-c landed (walker 761)
 
 Merged `wip/w5-p05nc` onto integration as walker 761 (renumbered from the 840 placeholder). An undecided `if` inside a callee called from a simulated `mpairs` body now gets its own path-code digits, recorded by the calling statement over the call's actuals (each call site its own digits); an arm that calls a routine was already exact and is now pinned. Branch gate at 8ef0980f: c 44/44, cpp 21/21. PRC-05n-d stays open (design in the branch handoff: arm statement ids from `items.len` upward so only arm-local reloads change key bytes).
+
+## 2026-12-09 INT-101 closed (test-only, walker 760)
+
+The walker-760 landing gate's `s8cn_lent_b` red is older than 757: PRC-05f (walker 740) splits `f(t["a"], t)` through a local proc value with a `var` formal into the direct call `tvBody(t["a"], t)`, whose PRC-52 table-slot decline fires before the call; no closure is applied, so the capture and closure-body kinds the pin named are gone. The verdict stayed sxUnknown for both labels. Repinned as a K9c `pinDecline` (`family:generic:int101`, `feUnsupportedOp`, needle the slot decline's message), with `cv_new` checked sxUnknown too; a plain message check had left the closed row's only pin writing no K9 record, which `tsymex_0016_universe` refuses. Bisected on eos with the errors echoed (739 old, 740 onward new).

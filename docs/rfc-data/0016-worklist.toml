@@ -5758,11 +5758,11 @@ table = "5.8c"
 title = "The N27 placeholder-read inventory was red on integration since INT-06c: three audited `walk_solve.nim` reads landed without the pin moving (27 against 24)"
 class = "stale pin; no verdict changed"
 state = "closed"
-note = "INT-06c (b6364b63) added `# [placeholder-audited]` to three `walk_solve.nim` lines and left `markerPins` at 24 and the total at 178, so `tsymex_r6_n27_placeholder_read_audit` failed on c and cpp from that landing; no gate list held it, and the sweep that would have shown it ran out of disk on eos. Reviewed: `flatShapeWhy` reads each seq element's flag in its own gate (kind (d)), and `flatFresh`/`flatTerms` read `seqLen` only on elements that gate accepted (kind (a): their callers run `flatShapeWhy` first; `unwrittenIndependent` hands `flatTerms` only a flat read's fresh value). The code is right; the pin moves to 27 and 181 with the reason beside it."
+note = "INT-06c (b6364b63) added `# [placeholder-audited]` to three `walk_solve.nim` lines and left `markerPins` at 24 and the total at 178, so `tsymex_r6_n27_placeholder_read_audit` failed on c and cpp from that landing; no gate list held it, and the sweep that would have shown it ran out of disk on eos. Reviewed: `flatShapeWhy` reads each seq element's flag in its own gate (kind (d)), and `flatFresh`/`flatTerms` read `seqLen` only on elements that gate accepted (kind (a): their callers run `flatShapeWhy` first; `unwrittenIndependent` hands `flatTerms` only a flat read's fresh value). The code is right; the pin moves to 27 and 181 with the reason beside it. INT-103: the review's claim (the three reads are gated) is evidenced by `tsymex_0016_int06c_wide_kinds`, whose `pinFind` records run natively the seq element length and data reads that go through `flatShapeWhy` and `flatTerms`; the row names it beside the inventory, which writes no record, and leaves `closed-legacy.txt` (a post-K9 row)."
 source = "found by the INT-96 baseline run at 70a88e2b"
 evidence = "eos `i96-base` and `i96-base-cpp` at 70a88e2b: rc=1 (total 181, pinned 178); `n27fix` (c) and `n27fix-cpp` at eae90c12: rc=0"
 cells = []
-pins = ["tsymex_r6_n27_placeholder_read_audit"]
+pins = ["tsymex_r6_n27_placeholder_read_audit", "tsymex_0016_int06c_wide_kinds"]
 
 [[row]]
 id = "W-19e"

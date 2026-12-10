@@ -1720,6 +1720,7 @@ task test, "Run the test suite":
             "tsymex_0016_int40_routineglobal_reexec",
             "tsymex_0016_int22_quitafter",
             "tsymex_0016_int22_quitafter_reexec",
+            "tsymex_0016_int114_nativecrash",
             "tsymex_0016_replay3_oom",
             "tsymex_0016_replay3_oom_malloc",
             "tsymex_0016_int15_ctrlc",

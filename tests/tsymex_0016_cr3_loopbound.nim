@@ -109,15 +109,45 @@ proc hNatural(a: int) =
   if c == 1 and a == 1: symexTarget("hit")
 
 proc hNaturalField(a: int) =
-  # The same through a `Natural` field. The walk declines its assignment
-  # `o.n = 0` (`feUnsupportedStmtKind`), loop or no loop: an assignment to a
-  # subrange-typed field is not lowered, before and after this fix.
+  # The same through a `Natural` field. The assignment `o.n = 0` is in range,
+  # so the for bound over `o.n` is re-read as 0 after the first pass: c == 1.
   var o = ON(n: 5)
   var c = 0
   for i in 0 ..< o.n:
     o.n = 0
     inc c
   if c == 1 and a == 1: symexTarget("hit")
+
+proc hNaturalFieldMany(a: int) =
+  # Unreachable twin: the bound is re-read, so three passes never happen.
+  var o = ON(n: 5)
+  var c = 0
+  for i in 0 ..< o.n:
+    o.n = 0
+    inc c
+  if c == 3 and a == 1: symexTarget("hit")
+
+proc hNaturalFieldAssign(a: int) =
+  # The range check of the field store: a negative `a` is a RangeDefect, so
+  # `hit` needs `a >= 0`.
+  var o = ON(n: 5)
+  o.n = a
+  if a == 1: symexTarget("hit")
+
+proc hNaturalFieldNeg(a: int) =
+  # Every path to `hit` passes a negative into the Natural field: it raises
+  # first, the label is unreachable.
+  var o = ON(n: 5)
+  if a < 0:
+    o.n = a
+    symexTarget("hit")
+
+proc hNaturalFieldNegRaise(a: int) =
+  # The same store, the raise as the target.
+  var o = ON(n: 5)
+  if a < 0:
+    o.n = a
+  symexTarget("hit")
 
 proc hWiden(a: int) =
   # int32 -> int64 is not the same type: copied once.
@@ -200,6 +230,7 @@ suite "CR3 H4: the walker version":
 const rr = cellKey(axConstruct, "for/dotdot/boundReread")
 const dd = cellKey(axConstruct, "for/dotdot/boundOnce")
 const un = cellKey(axConstruct, "for/dotdot/boundUnstable")
+const rg = cellKey(axTypeClass, "range")
 
 suite "CR3 H4: a bound Nim substitutes is re-read":
   test "var formal, ..<": discard pinExact(hVarParam, rr)
@@ -214,13 +245,18 @@ suite "CR3 H4: a bound Nim substitutes is re-read":
   test "ref field": discard pinExact(hRefField, rr)
   test "p[] stays modelled": discard pinExact(hDeref, rr)
   test "Natural variable (a same-type conversion)": discard pinExact(hNatural, rr)
-  test "Natural field: its assignment is declined, never decided wrong":
-    let r = symexFind(hNaturalField, tLabel("hit"))
-    var msgs = ""
-    for e in r.errors: msgs.add $e.kind & ": " & e.msg & "\n"
-    checkpoint $r.status & "\n" & msgs
-    check r.status == sxUnknown
-    check "feUnsupportedStmtKind" in msgs
+  # INT-110: the field assignment `o.n = 0` is lowered (the range check
+  # included), so the loop is decided, not declined.
+  test "Natural field: in-range store, c == 1": discard pinExact(hNaturalField, rr)
+  test "Natural field: c == 3 is unreachable":
+    discard pinExact(hNaturalFieldMany, rr)
+  test "Natural field: a store of `a` needs a >= 0":
+    discard pinExact(hNaturalFieldAssign, rg)
+  test "Natural field: a negative store never reaches the label":
+    discard pinExact(hNaturalFieldNeg, rg)
+  test "Natural field: a negative store is the RangeDefect":
+    discard pinExact(hNaturalFieldNegRaise, rg,
+                     target = tRaisedExn("RangeDefect"))
   test "array element": discard pinExact(hArr, rr)
   test "seq element, body writes only elements": discard pinExact(hSeq, rr)
 

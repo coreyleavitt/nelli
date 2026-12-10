@@ -6015,3 +6015,15 @@ source = "the PRC-05t breadth run p05t-b1 (inherited, p05t-u2, p05t-g4)"
 evidence = "RED: p05t-g4 (c: 6 failures, `INT-105: closed row's only pin file(s) ... write no pin records`); GREEN: i108-c1 (c: universe rc=0, 0 failures), i108-cpp1 (cpp)"
 cells = []
 pins = ["tsymex_0016_universe", "tsymex_0016_prc41_libm"]
+
+[[row]]
+id = "INT-110"
+table = "5.8c"
+title = "`tsymex_0016_cr3_loopbound` pinned the `Natural` field assignment `o.n = 0` as a decline after it became exact"
+class = "stale pin"
+state = "closed"
+note = "closed on `wip/w5-i110` (test-only, no walker version change). Cause: HRV-86b (f819a819, merged 9ab57193, walker 667) stores an integer literal inside a ranged field's or array element's range (`o.n = 0` with `n: Natural`), where it had declined `feUnsupportedStmtKind`; the suite's decline pin `Natural field: its assignment is declined, never decided wrong` (CR3 H4, 4221ccc4) was not re-run by that slice and read `sxSat` since (bisected on eos: green at eadb7b83, red at 9ab57193). The verdict is exact, not a precision-for-soundness trade: the store is a literal in range, so no RangeDefect is possible, the bound `o.n` is re-read as 0 after the first pass, `c == 1` and the sat witness replays natively. The range check is kept for a non-literal store: `o.n = a` raises the RangeDefect for a negative `a`. Fix: the pin is `pinExact` with refuting twins (`c == 3` unreachable; a negative store never reaches the label; the same store as `tRaisedExn(\"RangeDefect\")`; a store of `a` needs `a >= 0`)."
+source = "the full sweep at 8c847310 (s8c84-c, s8c84-cpp), first red in s9c52 (9c52f04e)"
+evidence = "bisect on eos (c): i110-b2f8c6665, i110-b24901329, i110-b88cf451d, i110-be4c9a468, i110-beadb7b83 green; i110-b7e9ac6b1, i110-b9ab57193 red (the pinned decline reads sxSat); GREEN: i110-twin-c, i110-twin-cpp (cr3_loopbound rc=0, every new twin native-judged)"
+cells = ["typeclass:range", "construct:for/dotdot/boundReread"]
+pins = ["tsymex_0016_cr3_loopbound"]

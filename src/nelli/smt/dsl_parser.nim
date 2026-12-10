@@ -32898,17 +32898,50 @@ proc lentLoopDecline(n, container, loopVar, bodyNode: NimNode; ctx: ParseCtx;
             "(RFC-0016) (feUnsupportedOp)"),
     "a `for` variable holding the memory the body may write")
 
-proc callReaches(n, root: NimNode): bool =
+proc calleeStoresElementsOnly(callee, root: NimNode): bool =
+  ## RFC-0016 PRC-05r. A call of the user routine `callee` leaves the seq
+  ## variable `root` on its storage: `callee`, and every user routine its body
+  ## names, transitively, that reaches `root` by name (`calleeOuterSyms`),
+  ## uses `root` only under an element access or as a read-only builtin's
+  ## argument, a `var` actual it stores elements through included
+  ## (`mayResizeSeq`): no resize, no whole assignment, no `addr`. A method, a
+  ## body outside Nim or with no impl to read, and a nested routine (its
+  ## captures) may move it.
+  var work = @[callee]
+  var seen: SymSet
+  proc collect(x: NimNode; work: var seq[NimNode]) =
+    if x == nil: return
+    if x.kind == nnkSym:
+      if isUserRoutine(x): work.add x
+      return
+    for c in x: collect(c, work)
+  var i = 0
+  while i < work.len:
+    let r = work[i]
+    inc i
+    if not symIncl(seen, r): continue
+    if not containsSym(calleeOuterSyms(r), root): continue
+    if opaqueRoutine(r) or isNestedRoutine(r): return false
+    let impl = resolveRoutineImpl(r)
+    if impl == nil or impl.len < 7: return false
+    if mayResizeSeq(impl[6], root, 0): return false
+    collect(impl[6], work)
+  true
+
+proc callReaches(n, root: NimNode; elementCallees = false): bool =
   ## RFC-0016 PRC-05a. `n` calls a user routine that reaches `root` by name,
   ## or a proc value (a capture may).
+  ## RFC-0016 PRC-05r: `elementCallees`, a routine that stores only elements
+  ## of the seq `root` (`calleeStoresElementsOnly`) does not count.
   if n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
                 nnkCallStrLit, nnkHiddenCallConv} and n.len > 0:
     if n[0].kind != nnkSym or symKind(n[0]) in
        {nskVar, nskLet, nskParam, nskForVar, nskTemp}: return true
-    if isUserRoutine(n[0]) and containsSym(calleeOuterSyms(n[0]), root):
+    if isUserRoutine(n[0]) and containsSym(calleeOuterSyms(n[0]), root) and
+       not (elementCallees and calleeStoresElementsOnly(n[0], root)):
       return true
   for c in n:
-    if callReaches(c, root): return true
+    if callReaches(c, root, elementCallees): return true
   false
 
 proc bodyDerefs(n, loopVar: NimNode): bool =
@@ -32925,7 +32958,7 @@ proc bodyDerefs(n, loopVar: NimNode): bool =
   false
 
 proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
-                    ctx: ParseCtx): NimNode =
+                    ctx: ParseCtx; elementCallees = false): NimNode =
   ## RFC-0016 PRC-05a. The root of a loop over a bare local or global `var`
   ## (not a `var` formal, which a caller's name may alias) whose loop variable
   ## the body uses, when nothing but the body's own names can write it: no
@@ -32938,7 +32971,7 @@ proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
   if root == nil or root.kind != nnkSym or steps.len > 0 or
      symKind(root) != nskVar: return nil
   if countSymUses(bodyNode, loopVar) == 0: return nil
-  if callReaches(bodyNode, root): return nil
+  if callReaches(bodyNode, root, elementCallees): return nil
   if rootReachedByPointer(root, steps, ctx.copiedIterFormals) and
      (mayWriteWhy(bodyNode, rrLent).len > 0 or bodyDerefs(bodyNode, loopVar)):
     return nil
@@ -32951,7 +32984,10 @@ proc lentViewApplies(container, loopVar, bodyNode: NimNode;
   ## the seq (`s[i] = v`, a field or element of one, a `var` actual a callee
   ## stores elements through): no resize, no whole assignment, which would
   ## leave Nim's variable on the old storage.
-  let root = namedOnlyAlias(container, loopVar, bodyNode, ctx)
+  ## RFC-0016 PRC-05r: a callee that reaches the seq by name and stores only
+  ## its elements (`calleeStoresElementsOnly`) is such a write.
+  let root = namedOnlyAlias(container, loopVar, bodyNode, ctx,
+                            elementCallees = true)
   if root == nil: return false
   if not mayResizeSeq(bodyNode, root, 0): return true
   # RFC-0016 PRC-05q: a resize or whole assignment after the variable's last

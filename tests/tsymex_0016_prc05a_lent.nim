@@ -372,8 +372,12 @@ suite "PRC-05a, PRC-05d: a lent loop that writes its container":
     check pinFind(aRec, tLabel("hit")).status == sxSat
     check pinFind(aRecNot, tLabel("hit")).status == sxUnsat
 
-  test "decline dGlobalCallee":
-    pinDecline(dGlobalCallee, declKey, feUnsupportedOp, needle = "memory")
+  test "a callee that stores an element of a global by name":
+    # Moved at walker 860 (RFC-0016 PRC-05r): `wg` stores only elements of
+    # `gs` (`calleeStoresElementsOnly`), so the variable is the element's
+    # location and reads the store, as the compiled run does.
+    check parseInt(symexWalkerVersion) >= 860
+    check pinFind(dGlobalCallee, tLabel("hit")).status == sxSat
   test "decline dGlobalPtr":
     pinDecline(dGlobalPtr, declKey, feUnsupportedOp, needle = "memory")
   test "decline dFormalCall":

@@ -392,7 +392,10 @@ suite "PRC-05q: a lent loop read before its container is written":
   test "the variable read after the write keeps its decline":
     pinDecline(dGrowAfter, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dWholeAfter, declKey, feUnsupportedOp, needle = "memory")
-    pinDecline(dGlobalAfter, declKey, feUnsupportedOp, needle = "memory")
+    # Moved at walker 860 (RFC-0016 PRC-05r): `wg` stores only elements of
+    # `gs` (`calleeStoresElementsOnly`): the variable reads the store.
+    check parseInt(symexWalkerVersion) >= 860
+    check pinFind(dGlobalAfter, tLabel("hit")).status == sxSat
     # Moved at walker 810 (RFC-0016 PRC-05m): the parameter's slot count is
     # a solver term; where the add does not rehash (the witness has 64
     # slots) `v` still reads the slot, so `v == x` is found. A read that

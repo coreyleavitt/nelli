@@ -23,7 +23,13 @@ let declKey = cellKey(faGeneric, "prc05r_lent")
 template guardN(): untyped {.dirty.} =
   if n > 100 or n < -100 or n == 99 or n == 7: return
 
+type
+  Obj2 = object
+    a: int
+    b: seq[int]
+
 var gs: seq[int]
+var go: seq[Obj2]
 
 proc wg() = gs[0] = 99
 proc wgSecond() = gs[1] = 99
@@ -31,6 +37,8 @@ proc wgNest() = wg()
 proc wgGrow() = gs.add 1
 proc wgWhole() = gs = @[99]
 proc wgNestGrow() = wgGrow()
+proc wgo() = go[0].b[0] = 99
+proc wgoGrow() = go.add Obj2(a: 1, b: @[1])
 
 # ---- a callee that stores elements of a global by name ------------------------
 proc cGlobal(n: int) =
@@ -94,6 +102,27 @@ proc dCalleeNestGrow(n: int) =
     wgNestGrow()
     if x == n: symexTarget("hit")
 
+# ---- `pairs`: the variable is a copy (probed at walker 762, orc: 5, not 99) ---
+proc pCallee(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgo()
+    if x.b[0] == n and go[0].b[0] == 99: symexTarget("hit")
+proc pCalleeNew(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgo()
+    if x.b[0] == 99: symexTarget("hit")
+proc dPairsGrow(n: int) =
+  guardN()
+  go = @[Obj2(a: n, b: @[n])]
+  for i, x in go:
+    wgoGrow()
+    if x.b[0] == n: symexTarget("hit")
+    break
+
 suite "PRC-05r: a lent loop read after its container is written":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 860
@@ -110,3 +139,8 @@ suite "PRC-05r: a lent loop read after its container is written":
     pinDecline(dCalleeGrow, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dCalleeWhole, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dCalleeNestGrow, declKey, feUnsupportedOp, needle = "memory")
+
+  test "pairs over a global a callee stores elements of: a copy":
+    check pinFind(pCallee, tLabel("hit")).status == sxSat
+    check pinFind(pCalleeNew, tLabel("hit")).status == sxUnsat
+    pinDecline(dPairsGrow, declKey, feUnsupportedOp, needle = "memory")

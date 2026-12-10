@@ -382,8 +382,12 @@ suite "PRC-05a, PRC-05d: a lent loop that writes its container":
     pinDecline(dGlobalPtr, declKey, feUnsupportedOp, needle = "memory")
   test "decline dFormalCall":
     pinDecline(dFormalCall, declKey, feUnsupportedOp, needle = "memory")
-  test "decline dPairsCallee":
-    pinDecline(dPairsCallee, declKey, feUnsupportedOp, needle = "memory")
+  test "pairs over a global a callee stores an element of: a copy":
+    # Moved at walker 860 (RFC-0016 PRC-05r): `wgo` stores only elements of
+    # `go` (`calleeStoresElementsOnly`), and Nim copies the element, so
+    # `x.b[0]` keeps the old value: the new value is refuted.
+    check parseInt(symexWalkerVersion) >= 860
+    check pinFind(dPairsCallee, tLabel("hit")).status == sxUnsat
 
   test "a resize or a whole assignment keeps its decline":
     pinDecline(dWhole, declKey, feUnsupportedOp, needle = "memory")

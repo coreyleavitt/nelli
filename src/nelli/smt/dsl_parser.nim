@@ -33004,7 +33004,12 @@ proc copyViewApplies(container, loopVar, bodyNode: NimNode;
   ## shares the payload), the copy is deep, unless cursor inference proves the
   ## source unwritten. A write by the body's own names (`namedOnlyAlias`)
   ## defeats it, so the walk's copy is Nim's.
-  namedOnlyAlias(container, loopVar, bodyNode, ctx) != nil
+  ## RFC-0016 PRC-05r: and a callee that stores only elements of a global seq
+  ## by name (`calleeStoresElementsOnly`; a local one is reached by name only
+  ## from a nested routine, which the proof refuses): Nim copies (probed at
+  ## walker 762, orc: the copy keeps the old value).
+  namedOnlyAlias(container, loopVar, bodyNode, ctx,
+                 elementCallees = true) != nil
 
 proc lentFlatCopy(v: NimNode): bool =
   ## RFC-0016 PRC-05d. The loop variable of `pairs` (and of an array's

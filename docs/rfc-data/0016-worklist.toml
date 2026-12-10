@@ -5873,3 +5873,15 @@ source = "the int99 landing gate (47a9ad27)"
 evidence = "probe i100p1 (wd2_live sxUnknown at 315 s, wd_dead past 340 s); SMT diff i100smtn/i100smto; PRC-05n tip 262f2d48 alone red (i100tip); after fix i100fix1 (wd_* 0.7-2.1 s); final gate at 25f1d474: i100f-c 50/50, i100f-cpp 27/27 rc=0"
 cells = []
 pins = ["tsymex_rfc0005_s8cn_views", "tsymex_rfc0005_s8cn_views_b", "tsymex_rfc0005_s8cn_views_c"]
+
+[[row]]
+id = "INT-101"
+table = "5.8c"
+title = "`s8cn_lent_b`'s declined closure call through `f(t[\"a\"], t)` lost its capture and closure-body decline kinds at PRC-05f (walker 740); the verdict stayed sxUnknown"
+class = "stale pin; no verdict changed"
+state = "closed"
+note = "closed on integration at walker 760 (test-only, no version change, no key bytes). Cause: PRC-05f (6f421b22, walker 740) splits a call through a local proc value with a `var` formal by the routines it holds (`splitProcViewStmt`), so `cVarCall`'s `var f = tvBody; f(t[\"a\"], t)` became `if f == tvBody: tvBody(t[\"a\"], t) else: <nil decline>`. No closure is applied any more, so the S8bh capture decline (`ceCaptureByRefUnmodelled`: `t` reached outside the formals) and `ceClosureBodyUncertain` have no call to fire on; the direct call's PRC-52 table-slot decline (`feUnsupportedOp`, `var` argument `t[\"a\"]` is a slot the callee may reach another way: its Table is the other actual, and the callee reaches a closure through a global) fires in the preamble, before the call, so neither body label is reached. That is the same reason in its direct-call form (the slot and its Table are one location natively, `cv_new` is the only native label) and the first one the walk now meets; the else arm (a nil value) declines by name. Sound: `cv_old` and `cv_new` both stay sxUnknown, checked. The pin now names `feUnsupportedOp` and the slot decline's message, and adds `cv_new`. `cGlobal` and `cLambda` (no `var` formal, a lambda) are not split and keep both closure kinds. Bisect, c, with the errors echoed: the old kinds at 739 (56a97c8d), the new decline at 740, 757, 758, 759, 760."
+source = "the walker-760 landing gate (int760)"
+evidence = "bisect on eos: i101-d739 (closure path: S8bh `feUnsupportedOp` x6, `ceCaptureByRefUnmodelled`, `ceClosureBodyUncertain`), i101-d740 / i101-d757 / i101-d758 / i101-d759 / i101-d760 (PRC-52 slot decline, nil-arm hint); gate at the INT-101 commit: i101-gc, i101-gcpp, i101-gaud"
+cells = []
+pins = ["tsymex_rfc0005_s8cn_lent_b"]

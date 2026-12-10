@@ -6192,3 +6192,7 @@ PRC-05n's reload arm after a removal holds no loop, call or decline, so `ifArmIn
 ## 2026-12-09 INT-100 landed (walker 760)
 
 Merged `wip/w5-i100` onto integration as walker 760 (renumbered from the 825 placeholder): a key-enumerating `if` arm is always feasibility-checked, which ends the `s8cn_views_b` blow-up PRC-05n introduced; three `s8cn_views_c` verdicts repinned to the natively confirmed sxSat. Branch gate at 25f1d474: c 50/50, cpp 27/27. Superseded the walker-759 landing gate with the 760 one.
+
+## 2026-12-09 INT-101 closed (test-only, walker 760)
+
+The walker-760 landing gate's `s8cn_lent_b` red is older than 757: PRC-05f (walker 740) splits `f(t["a"], t)` through a local proc value with a `var` formal into the direct call `tvBody(t["a"], t)`, whose PRC-52 table-slot decline fires before the call; no closure is applied, so the capture and closure-body kinds the pin named are gone. The verdict stayed sxUnknown for both labels. Repinned to `feUnsupportedOp` plus the slot decline's message, with `cv_new` checked too. Bisected on eos with the errors echoed (739 old, 740 onward new).

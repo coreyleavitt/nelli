@@ -6027,3 +6027,15 @@ source = "the full sweep at 8c847310 (s8c84-c, s8c84-cpp), first red in s9c52 (9
 evidence = "bisect on eos (c): i110-b2f8c6665, i110-b24901329, i110-b88cf451d, i110-be4c9a468, i110-beadb7b83 green; i110-b7e9ac6b1, i110-b9ab57193 red (the pinned decline reads sxSat); GREEN: i110-twin-c, i110-twin-cpp (cr3_loopbound rc=0, every new twin native-judged)"
 cells = ["typeclass:range", "construct:for/dotdot/boundReread"]
 pins = ["tsymex_0016_cr3_loopbound"]
+
+[[row]]
+id = "INT-111"
+table = "5.8c"
+title = "`tsymex_0016_fieldhooks` pinned a hooked variant's unchecked discriminator write as the havoc model (c) and a plain variant's as `feUncheckedDiscBytes` (cpp) after PRC-53b modelled both"
+class = "stale pin"
+state = "closed"
+note = "closed on `wip/w5-i111` (test-only, no walker version change). Cause: PRC-53b (2672cc49, merged at 895cbbdc, walker 597) did not re-run this suite. It zeroes the case of a scalar-only variant with a hook of its own (`effectiveDiscMode`: `dwmHavoc` to `dwmZeroing`), so `Hooked` no longer reaches `feUncheckedDiscBytes`; on cpp the old union member stays the active one, so `Plain`'s read through the new arm is `ubInactiveVariantField`, not the havoc. Bisected with first-parent runs: green at 9043d47e, red from 895cbbdc through integration. What remained on c was `feGlobalRouteUnproved` from the PRC-07/K6b hook route: the `=copy` hook copies only the discriminator, not the plain copy the walk models an assignment by (`hookcopy/unlisted`, no row, a decline), and it also writes a global; the decline is correct and is not widened (no row added: a hook that does not copy the fields is not the plain copy, and admitting it would be unsound at any copy site). Fix: the hooked test asserts the verdict is not `sxSat`/`sxUnsat` and that a `feGlobalRouteUnproved` names the `=copy` hook; the cpp plain-variant test asserts `feUncheckedDiscBytes` is absent and that `tUndefined({ubInactiveVariantField})` is `sxSat`."
+source = "the full sweep at 8c847310 (s8c84-c, failures `c.tsymex_0016_fieldhooks`; also red at s9c52 and sbbe7)"
+evidence = "bisect: i111-b* (c, about 25 points over e869c8ad..784511f0 and the integration tail; green 9043d47e, red 895cbbdc onward); GREEN: i111-gate (c: fieldhooks, universe, allowlist_ceilings, CR2_cachekey, k8b_axes, e3b_readonly_wiring all rc=0), i111-fix2-cpp (cpp: fieldhooks rc=0; i111-fix-cpp was the first cpp run, red on the plain-variant pin)"
+cells = []
+pins = ["tsymex_0016_fieldhooks"]

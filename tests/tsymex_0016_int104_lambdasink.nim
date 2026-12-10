@@ -240,7 +240,7 @@ template unsat(f: untyped) =
 
 suite "INT-104: a label in a lambda reaches no memory of the program":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 870
+    check parseInt(symexWalkerVersion) >= 764
 
   test "label-free twins (exact)":
     sat(aN); sat(bN); sat(cN); sat(dN); sat(eN)

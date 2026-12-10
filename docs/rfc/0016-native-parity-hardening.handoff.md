@@ -6219,3 +6219,5 @@ Merged `wip/w5-i102` onto integration as walker 763 (renumbered from the 855 pla
 ## 2026-12-10 INT-104 closed on `wip/w5-i104` (walker 870, placeholder)
 
 A label in a lambda's body made the S8bh closure-call reach everything: `lambdaEffects` collected the marker runtime's `symexHitSink` (a proc value, so `*`) into `lambdaOuter`, and a closure call handing a global by `var` or a shared by-value seq declined with `ceCaptureByRefUnmodelled` where the label-free twin is exact. The reach now skips globals declared in `markers.nim` (`declaredInMarkers`, as INT-102). Heap-field, captured-local, loop and direct-call (`var openArray`, `addr`) shapes were already exact and are pinned as guards; a real program proc value reached through a global still declines. Pin `tsymex_0016_int104_lambdasink`; RED i104-probe, mutation i104-mut, gate i104-gc / i104-gcpp / i104-gaud.
+
+Landing (2026-12-10): INT-104 merged onto integration as walker 764 (placeholder 870 renumbered); branch gate i104-gc 26/26, i104-gcpp 26/26, i104-gaud 33/34 (only the inherited allowlist_ceilings red).

@@ -5909,6 +5909,8 @@ source = "INT-102's agent (the lambda-effects reach of the marker runtime's glob
 evidence = "RED on eos i104-probe / i104-probe2 (c: bL, bLd, dL, dLd sxUnknown with `ceCaptureByRefUnmodelled`; their label-free twins exact; fL, gL exact); GREEN i104-green; mutation i104-mut (skip disabled: bL, bLd, dL, dLd back to sxUnknown); soundness twins i104-k3 (k3, k3d, k3n, k4, k4d exact); gate at the closing commit: i104-gc, i104-gcpp, i104-gaud"
 cells = []
 pins = ["tsymex_0016_int104_lambdasink"]
+
+[[row]]
 id = "INT-103"
 table = "5.8c"
 title = "`tsymex_0016_allowlist_ceilings` red on integration 8c45b587 (walker 762): four census entries over the ceilings, one of them a fail-open in the Table-key `==` parameter scan"

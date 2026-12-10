@@ -195,6 +195,29 @@ proc dPtrWhole(n: int) =
     wpWhole()
     if x == 99: symexTarget("hit")
 
+# ---- a write under an `if` the read follows -----------------------------------
+proc bStore(n: int) =
+  guardN()
+  gs = @[n]
+  for x in gs:
+    if x == n:
+      wg()
+    if x == 99: symexTarget("hit")
+proc bStoreOld(n: int) =
+  guardN()
+  gs = @[n]
+  for x in gs:
+    if x == n:
+      wg()
+    if x == n: symexTarget("hit")
+proc dBranchGrow(n: int) =
+  guardN()
+  gs = @[n]
+  for x in gs:
+    if x == n:
+      wgGrow()
+    if x == n: symexTarget("hit")
+
 suite "PRC-05r: a lent loop read after its container is written":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 860
@@ -232,3 +255,7 @@ suite "PRC-05r: a lent loop read after its container is written":
     pinDecline(dPtrGrow, declKey, feUnsupportedOp, needle = "memory")
     pinDecline(dPtrWhole, declKey, feUnsupportedOp, needle = "memory")
 
+  test "a write under an if the read follows":
+    check pinFind(bStore, tLabel("hit")).status == sxSat
+    check pinFind(bStoreOld, tLabel("hit")).status == sxUnsat
+    pinDecline(dBranchGrow, declKey, feUnsupportedOp, needle = "memory")

@@ -954,13 +954,14 @@ pins = ["tsymex_0016_prc05q_lent", "tsymex_0016_prc05a_lent"]
 [[row]]
 id = "PRC-05r"
 table = "5.2b"
-title = "A `lent` loop whose variable is read AFTER the body writes the container by a callee, a pointer, a formal, a resize or a whole assignment: still declined"
-state = "open"
-note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`) when the variable is named from the first statement that may write the container on: `dGrowAfter`, `dWholeAfter`, `dGlobalAfter` (`dGlobalCallee`), `dGlobalPtr`, `dFormalCall`, `dPairsCallee`, `dTabAfter` (a key added or removed under a `values` view is declined where it happens), `dBranchWrite` (a write under an `if` the read follows). Natively the variable reads the OLD storage after a resize or a whole assignment (`after x=1`, freed memory under orc), and the slot after a rehash. Recommended design: a callee or pointer that stores elements only is the PRC-05a read-again path (the seq's location is by name); model the old storage only if the build keeps it live (refc), and decline the rest by name."
+title = "A `lent` loop whose variable is read AFTER the body writes the container by a callee, a pointer, a formal, a resize or a whole assignment: element stores decided, a moved storage declined by name"
+state = "closed"
+note = "closed on `wip/w5-p05r` (walker 860, placeholder). Design: a write that stores ELEMENTS only leaves the seq's storage where it is, so the variable is PRC-05a's element location (`c[k]`, read again at every use); the effect scan proves element-only: `calleeStoresElementsOnly` (a callee reaching the seq by name and every routine it names that does, transitively, uses it only under an element access or a read-only builtin, a `var` actual it stores elements through included: `mayResizeSeq`; a method, a foreign or impl-less body, a nested routine refuse), `pointerStoresElementsOnly` (every dereference in the body and its callees whose pointee may hold the seq, `pointeeMayHold`, is the base of an element access; no stdlib routine given a pointer, ref or cstring; no proc value, cast, emit or asm), `formalOnlyAlias` (a `var` formal whose body names no global, no other `var` formal or formal holding a ptr/ref, calls no routine reaching an outer variable, dereferences only the formal and the loop variable, writes nothing through a pointer). Exact now: `dGlobalCallee` / `dGlobalAfter` (`sxSat`), `dGlobalPtr` (`sxSat`), `dFormalCall` (`sxSat`), `dPairsCallee` (`sxUnsat`: `pairs` copies; `copyViewApplies` takes the callee proof, not the pointer one, since Nim's cursor inference never borrows from a global (`aliasanalysis.isAnalysableFieldAccess` refuses `sfGlobal`) but does not see a store through a pointer), and the element-only form of `dBranchWrite` (`bStore`). Natively probed (walker 762, orc, c): `itemsCallee` / `globalPtr` / `formal` read 99 through the variable, `pairsCallee` keeps 5. Stay declined by name: `dGrowAfter`, `dWholeAfter`, `dBranchWrite` (a resize under the `if`), `dCalleeGrow`, `dCalleeWhole`, `dCalleeNestGrow`, `dPtrGrow`, `dPtrWhole`, `dBranchGrow`: the variable reads the OLD storage, which orc and arc (the verified builds) free at the resize or assignment, a use-after-free; refc keeps it live but D-0016-7 refuses refc, so no build makes it definable. A formal that is a global a body callee resizes by name (`dFormalGlobal`) declines at the call (copy-in/copy-out). `dTabAfter` was already exact (PRC-05m: the add that does not rehash keeps the slot, `sxSat`), and a read that differs is reachable only through the freed store and declines `rehashed` (`dTabAfterOld`): nothing left for this row. A `pairs` copy over a global a callee resizes (`dPairsGrow`) is PRC-05s."
 source = "PRC-05q (split 2026-11-29)"
-evidence = "pinned `pinDecline` in `tests/tsymex_0016_prc05q_lent.nim` and `tests/tsymex_0016_prc05a_lent.nim`, c and cpp, at walker 612"
+evidence = "red (walker 762): eos `p05r-red1` (callees), `p05r-red2` (`pairs`), `p05r-red3` (formal), `p05r-red4` (pointer), each `sxUnknown` \"memory\"; green: `p05r-g1`..`p05r-g5`; mutation `p05r-mut1` (the three proofs disabled): every exact pin back to `sxUnknown` in `prc05r_lent` (5 tests), `prc05a_lent` (4), `prc05q_lent` (1); each definite verdict `pinFind`ed with a sat twin and a refuting twin (`tests/tsymex_0016_prc05r_lent.nim`), c and cpp."
+moves = "a `lent` loop whose variable is read after an element store by a callee, a global pointer or a `var` formal: declined before, decided; `pairs` over a global a callee stores elements of: declined before, decided"
 cells = []
-pins = ["tsymex_0016_prc05q_lent", "tsymex_0016_prc05a_lent"]
+pins = ["tsymex_0016_prc05r_lent", "tsymex_0016_prc05q_lent", "tsymex_0016_prc05a_lent"]
 
 [[row]]
 id = "PRC-06"
@@ -5885,3 +5886,14 @@ source = "the walker-760 landing gate (int760)"
 evidence = "bisect on eos: i101-d739 (closure path: S8bh `feUnsupportedOp` x6, `ceCaptureByRefUnmodelled`, `ceClosureBodyUncertain`), i101-d740 / i101-d757 / i101-d758 / i101-d759 / i101-d760 (PRC-52 slot decline, nil-arm hint); gate at ba8c89ab: i101-gc, i101-gcpp, i101-gaud (universe red: the pin wrote no K9 record); after the `pinDecline` pin: i101-g2c, i101-g2cpp, i101-g2aud"
 cells = []
 pins = ["tsymex_rfc0005_s8cn_lent_b"]
+
+[[row]]
+id = "PRC-05s"
+table = "5.2b"
+title = "`pairs` over a global seq whose body calls a routine that resizes or reassigns it: the variable is Nim's copy, still declined"
+state = "open"
+note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`), pinned `dPairsGrow` in `tests/tsymex_0016_prc05r_lent.nim`. Split from PRC-05r: there the callee proof (`calleeStoresElementsOnly`) admits a callee that stores elements only, where a copy and a view read alike. A copy survives a resize too, so the shape is exact whenever Nim makes the copy; the reason it stays open is that the proof that the copy is made is per shape: cursor inference never borrows from a global (`aliasanalysis.isAnalysableFieldAccess` refuses `sfGlobal`), but a local reached by a nested routine, an inline iterator's formal and an element type whose copy is shallow (refc, a `ref` field) differ. Recommended design: for a module-global root, `copyViewApplies` admits any callee reaching it by name (no element-only proof) when the element type is copied deeply on the verified builds (`typeCopiedByValue` or a seq/string payload under orc/arc), pinned natively with a sat and a refuting twin per callee shape (resize, whole assignment, nested callee)."
+source = "PRC-05r (split 2026-12-10)"
+evidence = "pinned `pinDecline` (`dPairsGrow`) in `tests/tsymex_0016_prc05r_lent.nim`, c and cpp, at walker 860"
+cells = []
+pins = ["tsymex_0016_prc05r_lent"]

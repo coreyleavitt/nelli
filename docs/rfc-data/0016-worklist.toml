@@ -5951,10 +5951,10 @@ pins = ["tsymex_0016_admir", "tsymex_0016_prc05_gc"]
 id = "PRC-05s"
 table = "5.2b"
 title = "`pairs` over a global seq whose body calls a routine that resizes or reassigns it: the variable is Nim's copy, still declined"
-state = "open"
-note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`), pinned `dPairsGrow` in `tests/tsymex_0016_prc05r_lent.nim`. Split from PRC-05r: there the callee proof (`calleeStoresElementsOnly`) admits a callee that stores elements only, where a copy and a view read alike. A copy survives a resize too, so the shape is exact whenever Nim makes the copy; the reason it stays open is that the proof that the copy is made is per shape: cursor inference never borrows from a global (`aliasanalysis.isAnalysableFieldAccess` refuses `sfGlobal`), but a local reached by a nested routine, an inline iterator's formal and an element type whose copy is shallow (refc, a `ref` field) differ. Recommended design: for a module-global root, `copyViewApplies` admits any callee reaching it by name (no element-only proof) when the element type is copied deeply on the verified builds (`typeCopiedByValue` or a seq/string payload under orc/arc), pinned natively with a sat and a refuting twin per callee shape (resize, whole assignment, nested callee)."
+state = "closed"
+note = "closed at walker 875 (placeholder). Design: `pairs` over a MODULE-LEVEL seq whose element holds no counted reference (`typeHoldsRef`) is the copy Nim makes whatever the body's callees do to the seq: `namedOnlyAlias(globalCopy)` skips the by-name callee scan for a module-global root (`copyViewApplies(seqPairs)`), because Nim's cursor inference never borrows from a global (`aliasanalysis.isAnalysableFieldAccess` refuses `sfGlobal`). The walk already binds the element by value at the step and models the iterator's length assert, so only the decline gate moves; the pointer rule is unchanged. Exact now (each with a refuting twin; the callee resizes `go.add`, reassigns `go = @[...]`, `setLen(0)` which would put a view's index out of range, a nested callee, the index variable): `pGrow`, `pWhole`, `pShrink`, `pNestGrow` (`sxSat`), `pGrowNew`, `pWholeNew`, `pShrinkNew`, `pNestGrowNew` (`sxUnsat`), `pBodyGrowIdx`; natively run (`nGrow`, `nWhole`, `nShrink` keep the element, c and cpp). `dPairsGrow` is converted to `pGrow`. Stay declined, pinned: a local reached by a nested routine (`dLocalNested`), a `var` formal (`dFormalPairsCall`), an element with a `ref` field (`dRefElem`: the copy shares the referent, so the variable would have to follow heap identity); an inline iterator's formal is the same reach as the formal and is not pinned separately. Their proof is the new row PRC-05v. Walker 875 (placeholder)."
 source = "PRC-05r (split 2026-12-10)"
-evidence = "pinned `pinDecline` (`dPairsGrow`) in `tests/tsymex_0016_prc05r_lent.nim`, c and cpp, at walker 860"
+evidence = "eos: p05s-red1 (c, gate off: the new exact pins sxUnknown), p05s-g2 (c: prc05r_lent rc=0, after p05s-g1 showed the two decline probes declining by other kinds), p05s-mut1 (c, admission off: 9 exact pins red), p05s-mut2 (c, typeHoldsRef guard off: prc05r_lent rc=0, `dRefElem` still declines by `feUnsupportedOp` \"memory\" from another gate, so the guard is belt-and-braces and no pin separates it), p05s-b1 (c breadth), p05s-cpp1 (cpp)"
 cells = []
 pins = ["tsymex_0016_prc05r_lent"]
 
@@ -6039,3 +6039,14 @@ source = "the full sweep at 8c847310 (s8c84-c, failures `c.tsymex_0016_fieldhook
 evidence = "bisect: i111-b* (c, about 25 points over e869c8ad..784511f0 and the integration tail; green 9043d47e, red 895cbbdc onward); GREEN: i111-gate (c: fieldhooks, universe, allowlist_ceilings, CR2_cachekey, k8b_axes, e3b_readonly_wiring all rc=0), i111-fix2-cpp (cpp: fieldhooks rc=0; i111-fix-cpp was the first cpp run, red on the plain-variant pin)"
 cells = []
 pins = ["tsymex_0016_fieldhooks"]
+
+[[row]]
+id = "PRC-05v"
+table = "5.2b"
+title = "`pairs` over a local a nested routine resizes, over a `var` formal, or over a global whose element holds a `ref`: the variable is a copy only when Nim makes it, still declined"
+state = "open"
+note = "`feUnsupportedOp` \"memory\" (`lentLoopDecline`), pinned `dLocalNested`, `dFormalPairsCall` and `dRefElem` in `tests/tsymex_0016_prc05r_lent.nim`. Split from PRC-05s, which admits the module-level seq (never a cursor source) whose element holds no counted reference. Three shapes need their own proof. (1) A local seq a nested routine resizes, and a `var` formal (an inline iterator's formal is one): cursor inference may borrow from a local or a deref (`isAnalysableFieldAccess` refuses only `sfGlobal`), so the variable is a view when it proves the source unwritten, and then a resize is a use-after-free; the proof is to run the same `cursorInference` test the compiler runs (the source not written between the binding and the last use, with a callee that reaches the location by name or a pointer counted as a write) and admit only when it fails, pinned natively on orc and arc with a sat and a refuting twin per shape. (2) An element with a `ref` field: the copy shares the referent, so a callee's write through the referent is visible through the variable; the walk binds by value and would have to read the field through the heap (identity kept by Cluster H), so the design is to admit when the element's ref fields are only compared or read after no callee writes a referent, and decline otherwise. Probe each natively first."
+source = "PRC-05s (split 2026-12-10)"
+evidence = "pinned `pinDecline` (`dLocalNested`, `dFormalPairsCall`, `dRefElem`) in `tests/tsymex_0016_prc05r_lent.nim`, c and cpp, at walker 875"
+cells = []
+pins = ["tsymex_0016_prc05r_lent"]

@@ -33008,7 +33008,8 @@ proc bodyDerefs(n, loopVar: NimNode): bool =
 
 proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
                     ctx: ParseCtx; elementCallees = false,
-                    elementPointers = false): NimNode =
+                    elementPointers = false,
+                    globalCopy = false): NimNode =
   ## RFC-0016 PRC-05a. The root of a loop over a bare local or global `var`
   ## (not a `var` formal, which a caller's name may alias) whose loop variable
   ## the body uses, when nothing but the body's own names can write it: no
@@ -33021,7 +33022,12 @@ proc namedOnlyAlias(container, loopVar, bodyNode: NimNode;
   if root == nil or root.kind != nnkSym or steps.len > 0 or
      symKind(root) != nskVar: return nil
   if countSymUses(bodyNode, loopVar) == 0: return nil
-  if callReaches(bodyNode, root, elementCallees): return nil
+  # RFC-0016 PRC-05s: `globalCopy`, a module-level root is never a cursor
+  # source (`aliasanalysis.isAnalysableFieldAccess` refuses `sfGlobal`), so
+  # the variable of a copying loop over it is Nim's copy whatever a callee
+  # does to the seq, a resize or a whole assignment included.
+  if not (globalCopy and isModuleGlobal(root)) and
+     callReaches(bodyNode, root, elementCallees): return nil
   # RFC-0016 PRC-05r: `elementPointers`, the view reads the read-only table
   # on `rrLentView`: a store into an element of a dereferenced container
   # (`lentview/elem-store`) leaves the storage where it is, and a read never
@@ -33099,7 +33105,7 @@ proc lentViewApplies(container, loopVar, bodyNode: NimNode;
     mayResizeSeq(st, root, 0))
 
 proc copyViewApplies(container, loopVar, bodyNode: NimNode;
-                     ctx: ParseCtx): bool =
+                     ctx: ParseCtx; seqPairs = false): bool =
   ## RFC-0016 PRC-05d. A loop whose variable Nim copies (`pairs`, an array's
   ## `items`) over an element that holds memory (a seq, a string): under orc
   ## and arc, the verified builds (D-0016-7 refuses refc, where the copy
@@ -33110,8 +33116,14 @@ proc copyViewApplies(container, loopVar, bodyNode: NimNode;
   ## by name (`calleeStoresElementsOnly`; a local one is reached by name only
   ## from a nested routine, which the proof refuses): Nim copies (probed at
   ## walker 762, orc: the copy keeps the old value).
+  ## RFC-0016 PRC-05s: `pairs` over a module-level seq whose element holds no
+  ## counted reference (a `ref` field's copy shares the referent): the copy
+  ## stays valid across any callee's resize, whole assignment or `setLen`,
+  ## which a view would not (`seqPairs`, `namedOnlyAlias(globalCopy)`).
   namedOnlyAlias(container, loopVar, bodyNode, ctx,
-                 elementCallees = true) != nil
+                 elementCallees = true,
+                 globalCopy = seqPairs and
+                   not typeHoldsRef(loopVar.getTypeInst)) != nil
 
 proc lentFlatCopy(v: NimNode): bool =
   ## RFC-0016 PRC-05d. The loop variable of `pairs` (and of an array's
@@ -39155,7 +39167,9 @@ proc parseStmtInner(n: NimNode,
              not (alwaysCopied(elemTy) or
                   lentFlatCopy(if isPairs: n[1] else: iterVar) or
                   copyViewApplies(container, (if isPairs: n[1] else: iterVar),
-                                  bodyNode, ctx)):
+                                  bodyNode, ctx,
+                                  seqPairs = isPairs and
+                                    recvCls.ty.kind == itSeq)):
           let d = lentLoopDecline(n, container, (if isPairs: n[1] else: iterVar),
                                   bodyNode, ctx, iterExpr[0].strVal)
           if d != nil: return d

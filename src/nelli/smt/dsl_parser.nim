@@ -11515,6 +11515,11 @@ proc lambdaEffects(n: NimNode; ctx: ParseCtx; lam: IRExpr;
         if not containsSym(os, s): os.add s
     var seen: seq[string]
     for s in os:
+      # RFC-0016 INT-104: a label in the body reaches the marker runtime's
+      # globals (`symexCapture`, and `symexHitSink`, a proc value whose type
+      # reads as reaching everything), none of which is memory of the program
+      # or reaches any (`declaredInMarkers`, INT-102).
+      if declaredInMarkers(s): continue
       let nm = "n:" & s.strVal
       if nm notin outer: outer.add nm
       typeReachKeys(s.getTypeInst, outer, seen)

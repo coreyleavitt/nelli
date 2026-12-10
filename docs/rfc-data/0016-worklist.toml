@@ -5897,3 +5897,15 @@ source = "INT-101's closing note (the PRC-52 slot decline's closure-through-glob
 evidence = "RED on eos i102-red (c: h1/h1d/h2/h2d sxUnknown; d1 named `symexHitSink`, not `gcb`); GREEN i102-green (new pin and `s8cn_lent_b` rc=0); mutation i102-mut (exemption removed: the four exact pins back to sxUnknown, d1 misnamed); gate at the closing commit: i102-gc, i102-gcpp, i102-gaud"
 cells = []
 pins = ["tsymex_0016_int102_hitsink"]
+
+[[row]]
+id = "INT-104"
+table = "5.8c"
+title = "A label in a lambda's body made the S8bh reach (`lambdaOuter`) everything: the marker runtime's `symexHitSink` read as a proc value the body may call, so a closure call handing a global by `var`, or a by-value actual the formal shares, declined"
+class = "precision"
+state = "closed"
+note = "closed on `wip/w5-i104` at walker placeholder 870. Suspected by INT-102. `lambdaEffects` collects every module global a lambda's body reaches, transitively through the routines it calls, into `lambdaOuter`, with `typeReachKeys` of each global's type. A label reaches `symexCaptureRecord` and through it `symexCapture` and `symexHitSink`. The latter is a proc value, so its type adds `*`, which `touchMeetsOuter` reads as meeting every touched location, and any outer entry at all meets a shared by-value actual (S8cq). Fix: the reach skips a global for which `declaredInMarkers` holds, as INT-102 did for the PRC-52 slot check (the marker runtime writes only its own capture state and reports hits outside the program). Verdicts changed: a module-level `var` actual (`f(gv)`) and a shared by-value seq (`f(s)`) handed to a lambda holding a label go `ceCaptureByRefUnmodelled` -> exact (sat and unsat twins, natively confirmed; the label-free twins were already exact). Already exact before the fix and pinned as guards: a heap field `f(p.x)`, a captured local, the call in a loop, and the direct-call siblings that use `outerReachesCell` (`var openArray` of a heap seq, `addr` of a heap field). Soundness: a lambda calling a real program proc value through a global (`gcb`) still declines; a lambda that names the handed global, or reaches it through a captured program closure, was already exact (sat and unsat twins confirmed natively), unchanged by the fix. Key bytes change: `lambdaOuter` is part of the lambda's canonical form."
+source = "INT-102's agent (the lambda-effects reach of the marker runtime's globals)"
+evidence = "RED on eos i104-probe / i104-probe2 (c: bL, bLd, dL, dLd sxUnknown with `ceCaptureByRefUnmodelled`; their label-free twins exact; fL, gL exact); GREEN i104-green; mutation i104-mut (skip disabled: bL, bLd, dL, dLd back to sxUnknown); soundness twins i104-k3 (k3, k3d, k3n, k4, k4d exact); gate at the closing commit: i104-gc, i104-gcpp, i104-gaud"
+cells = []
+pins = ["tsymex_0016_int104_lambdasink"]

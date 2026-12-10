@@ -35765,7 +35765,10 @@ proc simShadowOf(n: NimNode; ok: var bool): seq[SimShadowIf] =
 proc simCallNodeOf(s: NimNode): NimNode =
   ## RFC-0016 PRC-05n-c. The call a statement makes as `simCall` reads it
   ## (bare, `discard`ed, a `let` / `var` initializer or an assignment's
-  ## value), or nil.
+  ## value), or nil. `simCall` reads its statement through this, so the two
+  ## agree on every shape.
+  ## RFC-0016 INT-103: the bare call's kinds are listed (a call, or a node
+  ## `simPeel` sees through); any other statement makes no call (nil).
   var call = s
   case s.kind
   of nnkDiscardStmt:
@@ -35776,7 +35779,10 @@ proc simCallNodeOf(s: NimNode): NimNode =
     call = s[0][2]
   of nnkAsgn:
     call = s[1]
-  else: discard
+  of nnkCall, nnkCommand, nnkPar, nnkStmtListExpr, nnkHiddenStdConv:
+    discard   # the statement is the call, read past `simPeel`'s wrappers
+  else:
+    return nil  # k2: fail-closed: simCall refuses (ok false), parseStmt records nothing
   call = simPeel(call)
   if call.kind in {nnkCall, nnkCommand}: call else: nil
 
@@ -35822,22 +35828,16 @@ proc simCall(s, tab, keySym, lentSym: NimNode;
   template refuse() =
     ok = false
     return
-  var call = s
-  case s.kind
-  of nnkDiscardStmt:
-    if s.len != 1: refuse()
-    call = s[0]
-  of nnkLetSection, nnkVarSection:
-    if s.len != 1 or s[0].kind != nnkIdentDefs or s[0].len != 3 or
-       mentionsSym(s[0][0], tab) or mentionsSym(s[0][1], tab):
-      refuse()
-    call = s[0][2]
-  of nnkAsgn:
-    if mentionsSym(s[0], tab): refuse()
-    call = s[1]
-  else: discard
-  call = simPeel(call)
-  if call.kind notin {nnkCall, nnkCommand} or call[0].kind != nnkSym or
+  # RFC-0016 INT-103: the statement's shape is `simCallNodeOf`'s (nil for
+  # any other); a `let` / `var` name or type, or an assignment's target,
+  # naming `tab` is refused here.
+  let call = simCallNodeOf(s)
+  if call == nil: refuse()
+  if s.kind in {nnkLetSection, nnkVarSection} and
+     (mentionsSym(s[0][0], tab) or mentionsSym(s[0][1], tab)) or
+     s.kind == nnkAsgn and mentionsSym(s[0], tab):
+    refuse()
+  if call[0].kind != nnkSym or
      isStdlibDecl(call[0]) or not isUserCallee(call[0]):
     refuse()
   let callee = call[0]

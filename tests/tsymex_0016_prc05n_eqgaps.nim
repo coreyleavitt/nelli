@@ -137,6 +137,8 @@ type
   HArr = array[2, Table[H, int]]
   HTab = Table[H, int]
   GTab[T] = Table[T, int]
+  GSeq[T] = seq[Table[T, int]]
+  GT2[K, V] = Table[K, V]
   Box[T] = object
     t: Table[T, int]
 
@@ -169,6 +171,20 @@ proc iTabParam(t: ITab) =
   if t.len < 0: symexTarget("never")
 
 proc iGTabParam(t: GTab[int]) =
+  if t.len == 2: symexTarget("two")
+  if t.len < 0: symexTarget("never")
+
+proc gseqParam(r: GSeq[H]) =
+  if r.len == 1 and r[0].len == 2: symexTarget("two")
+
+proc gt2Param(t: GT2[H, int]) =
+  if t.len == 2: symexTarget("two")
+
+proc iGSeqParam(r: GSeq[int]) =
+  if r.len == 1 and r[0].len == 2: symexTarget("two")
+  if r.len == 1 and r[0].len < 0: symexTarget("never")
+
+proc iGT2Param(t: GT2[int, int]) =
   if t.len == 2: symexTarget("two")
   if t.len < 0: symexTarget("never")
 
@@ -261,10 +277,15 @@ suite "tsymex_0016_prc05n_eqgaps":
                needle = "whose `==` is the program's own")
     pinDecline(boxParam, declKey, feUnsupportedOp, tLabel("two"),
                needle = "whose `==` is the program's own")
-    # A generic alias's parameter is declined as a type the walk does not
-    # model before the scan's answer is read (the scan declines it too:
-    # `tabGenericAlias`).
-    pinDecline(gtabParam, declKey, feUnsupportedParamType, tLabel("two"))
+    # INT-106: a generic alias instance is its instantiated target: the
+    # scan sees the key type, and the program's `==` declines by name.
+    check parseInt(symexWalkerVersion) >= 768
+    pinDecline(gtabParam, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+    pinDecline(gseqParam, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
+    pinDecline(gt2Param, declKey, feUnsupportedOp, tLabel("two"),
+               needle = "whose `==` is the program's own")
 
   test "INT-103: the same aliases of an int-keyed Table stay exact":
     let r1 = pinFind(iRowsParam, tLabel("two"))
@@ -281,6 +302,20 @@ suite "tsymex_0016_prc05n_eqgaps":
     check r4.status == sxUnsat and r4.trusted
     check r7.status == sxSat and r7.trusted
     check r8.status == sxUnsat and r8.trusted
-    # A generic alias of an int-keyed Table: the walk's own parameter
-    # decline (a precision gap outside INT-103, unchanged by it).
-    pinDecline(iGTabParam, declKey, feUnsupportedParamType, tLabel("two"))
+    # INT-106: a generic alias instance of an int-keyed Table is exact,
+    # as its expansion is (a seq of Tables, two type parameters).
+    check parseInt(symexWalkerVersion) >= 768
+    let q1 = pinFind(iGTabParam, tLabel("two"))
+    let q2 = pinFind(iGTabParam, tLabel("never"))
+    let q3 = pinFind(iGSeqParam, tLabel("two"))
+    let q4 = pinFind(iGSeqParam, tLabel("never"))
+    let q5 = pinFind(iGT2Param, tLabel("two"))
+    let q6 = pinFind(iGT2Param, tLabel("never"))
+    echo "I106 EXACT ", [q1.status, q2.status, q3.status, q4.status,
+                         q5.status, q6.status]
+    check q1.status == sxSat and q1.trusted
+    check q2.status == sxUnsat and q2.trusted
+    check q3.status == sxSat and q3.trusted
+    check q4.status == sxUnsat and q4.trusted
+    check q5.status == sxSat and q5.trusted
+    check q6.status == sxUnsat and q6.trusted

@@ -329,11 +329,19 @@ proc s8eGen3(s: seq[int]) =
 
 suite "S8e (b) generic callees keep their types":
   # Before S8e none of these compiled: the file aborted at macro expansion.
-  test "a user alias of seq as a param: the S8d user-alias decline":
+  test "a generic alias of seq as a param: the parameter is modelled, `x in s` declines":
+    # RFC-0016 INT-106: `MySeq[int]` IS `seq[int]` (Nim gives the two one
+    # identity), so the PARAMETER no longer declines (was the S8d user-alias
+    # decline, `feUnsupportedParamType`, and with the alias's `T` left
+    # unsubstituted a `feUnsupportedWitnessType`). The run still declines, at
+    # the `in` operator over the alias-typed value (as the local test below
+    # does), by `feUnsupportedOp`: a recorded decline, never a verdict.
     let r = pinFind(s8eAliasParamIn, tLabel("s8e_alias_param_in"))
     checkpoint($r.status & " " & show(r.errors))
     check r.status == sxUnknown
-    check r.errors.hasKind(feUnsupportedParamType)
+    check r.errors.named(feUnsupportedOp)
+    check not r.errors.hasKind(feUnsupportedParamType)
+    check not r.errors.hasKind(feUnsupportedWitnessType)
 
   test "`x in s` over a local alias: a recorded decline":
     let r = pinFind(s8eAliasLocalIn, tLabel("s8e_alias_local_in"))
@@ -342,13 +350,14 @@ suite "S8e (b) generic callees keep their types":
     check r.errors.named(feUnsupportedOp)
     check r.errors.len > 0
 
-  test "`s.add x` over a local alias: a recorded decline":
+  test "`s.add x` over a local alias: modelled, sxSat at 5":
+    # RFC-0016 INT-106 (was a recorded decline): the local `MySeq[int]` is
+    # a `seq[int]`, so `@[1]` then `add x` reaches `s[1] == 5` at x = 5, as
+    # the native run does.
     let r = pinFind(s8eAliasLocalAdd, tLabel("s8e_alias_local_add"))
     checkpoint($r.status & " " & show(r.errors))
-    check r.status == sxUnknown
-    check r.errors.named(feUnsupportedExprKind)
-    check r.errors.named(feUnsupportedOp)
-    check r.errors.len > 0
+    check r.status == sxSat
+    check r.witness[0] == 5
 
   test "a user generic over seq[T]: modelled, sxSat":
     let r = pinFind(s8eGen1, tLabel("s8e_gen1"))

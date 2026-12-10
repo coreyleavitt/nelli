@@ -441,6 +441,84 @@ macro symexTabEqProbe*(key: static string; probes: typed): untyped =
   tabEqVerdicts[key] = found and tabEqReachesStd(probes, 0, seen)
   newEmptyNode()
 
+var syntheticTypes {.compileTime.}: seq[NimNode]
+  ## RFC-0016 INT-106. The type nodes `instantiateGenericAlias` built: an
+  ## instance with its arguments substituted carries no type of its own, so
+  ## `getTypeInst` of one raises; a reader asks `isSyntheticType` first.
+
+proc isSyntheticType*(n: NimNode): bool =
+  for x in syntheticTypes:
+    if x == n: return true
+
+proc genericAliasDecl(inst: NimNode): NimNode =
+  ## RFC-0016 INT-106. The declaration of the generic alias `inst`, an
+  ## instance `G[A1, ..]` of `type G[P1, ..] = <type>`, or nil. A generic
+  ## object is the caller's (`userGenericObjectImpl`), not an alias.
+  if inst.kind != nnkBracketExpr or inst.len < 2 or inst[0].kind != nnkSym:
+    return nil
+  let d =
+    try: inst[0].getImpl
+    except CatchableError: return nil
+  if d.kind == nnkTypeDef and d.len > 2 and d[1].kind == nnkGenericParams and
+     d[2].kind in {nnkBracketExpr, nnkSym}:
+    var n = 0
+    for g in d[1]:
+      if g.kind == nnkSym: n += 1
+      elif g.kind == nnkIdentDefs: n += g.len - 2
+    if n == inst.len - 1: return d
+  nil
+
+proc instantiateGenericAlias*(inst: NimNode): NimNode =
+  ## RFC-0016 INT-106. The type a generic alias instance names (`GTab[H]`
+  ## of `type GTab[T] = Table[T, int]` is `Table[H, int]`): the alias's
+  ## target with each type parameter replaced by the instance's argument,
+  ## nil when `inst` is not one. Native Nim gives the two one identity.
+  let d = genericAliasDecl(inst)
+  if d == nil: return nil
+  var names: seq[string]
+  var args: seq[NimNode]
+  var k = 1
+  for g in d[1]:
+    # A bare parameter is a `Sym`; one with a constraint or several sharing
+    # one (`[K, V: Hash]`) an `IdentDefs`.
+    if g.kind == nnkSym:
+      names.add g.strVal
+      args.add inst[k]
+      inc k
+    elif g.kind == nnkIdentDefs:
+      for j in 0 ..< g.len - 2:
+        names.add g[j].strVal
+        args.add inst[k]
+        inc k
+  var unresolved = false
+  proc substAliasArgs(n: NimNode): NimNode =
+    # An alias body names a parameter as a `Sym` or, for a bare `seq[T]`, as
+    # an `Ident` (the body is not resolved until an instance is): either is
+    # replaced by the instance's argument. Left as `T`, the element read as
+    # an unsupported type and the parameter declined at the witness.
+    if n.kind == nnkIdent:
+      let i = names.find(n.strVal)
+      if i >= 0: return args[i]
+      unresolved = true   # an Ident no type read can take: not instantiated
+      return n
+    if n.kind == nnkSym:
+      let i = names.find(n.strVal)
+      if i >= 0: return args[i]
+      # A type symbol of the alias's own body (`int` of `Table[T, int]`):
+      # typed as the symbol, not as a type, so `getTypeInst` of it is
+      # `typeDesc[int]`; a copy is marked and read as the symbol it is.
+      result = copyNimNode(n)
+      syntheticTypes.add result
+      return
+    if n.kind == nnkBracketExpr:
+      result = newNimNode(nnkBracketExpr)
+      for c in n: result.add substAliasArgs(c)
+      syntheticTypes.add result
+      return
+    n
+  result = substAliasArgs(d[2])
+  if unresolved: result = nil
+
 proc tabScanType(cur: NimNode; depth: int; found: var string)
 
 proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
@@ -452,10 +530,10 @@ proc tabParamUserEq(t: NimNode; depth: int; found: var string) =
   if found.len > 0 or depth > 5 or t == nil: return
   var ti = t
   if ti.kind == nnkVarTy and ti.len > 0: ti = ti[0]
-  let inst = ti.getTypeInst
+  let inst = if isSyntheticType(ti): ti else: ti.getTypeInst
   var cur = inst
   if cur.kind in {nnkVarTy, nnkRefTy, nnkPtrTy} and cur.len > 0:
-    cur = cur[0].getTypeInst
+    cur = if isSyntheticType(cur[0]): cur[0] else: cur[0].getTypeInst
   tabScanType(cur, depth, found)
 
 proc tabGenericAlias(cur: NimNode): bool =
@@ -504,6 +582,12 @@ proc tabScanType(cur: NimNode; depth: int; found: var string) =
        cur[0].strVal in ["seq", "array", "set", "openArray", "varargs",
                          "range", "sink", "lent", "UncheckedArray", "ptr",
                          "ref", "typedesc", "static"]:
+      return
+    # RFC-0016 INT-106: a generic alias instance is the type it names,
+    # its parameters replaced by the arguments.
+    let named = instantiateGenericAlias(cur)
+    if named != nil:
+      tabScanType(named, depth + 1, found)
       return
     if tabGenericAlias(cur):
       found = "a generic alias (" & cur.repr & ") the scan does not read"
@@ -2365,7 +2449,7 @@ proc classifyType*(ty: NimNode): ClassifiedType =
   # back as a top-level witness (Invariant 3).
   if ty.kind == nnkProcTy:
     return unranged(tUninterp("__closure"))
-  var resolved = ty.getTypeInst
+  var resolved = if isSyntheticType(ty): ty else: ty.getTypeInst
   if resolved.kind == nnkVarTy and resolved.len == 1:
     resolved = resolved[0]
   classifyResolvedType(resolved)
@@ -2390,6 +2474,12 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
     if gimpl != nil:
       return classifyGenericInstance(resolved[0], gimpl,
                                      genericArgsOfInst(resolved, gimpl))
+  # RFC-0016 INT-106: a generic alias instance (`GTab[int]` of `type GTab[T]
+  # = Table[T, int]`) is the type it names.
+  if resolved.kind == nnkBracketExpr and resolved.len >= 2:
+    let named = instantiateGenericAlias(resolved)
+    if named != nil:
+      return classifyResolvedType(named)
   # Phase 15 Z3c / G3: `sink T` / `lent T` are ownership annotations; symex is
   # by-value, so strip the wrapper and classify T. The node shape varies:
   # `sink[T]` / `lent[T]` is an nnkBracketExpr, but a GENERIC `sink T` formal

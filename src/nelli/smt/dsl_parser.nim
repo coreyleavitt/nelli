@@ -34630,6 +34630,31 @@ proc pureLvalueTarget(n: NimNode): NimNode =
   ## once, is for RFC-0016.
   if lvalueHasCall(n): nil else: pureLvalueShape(n)
 
+proc readWriteTarget(n: NimNode): NimNode =
+  ## RFC-0016 PRC-05t. The lvalue a magic that reads then writes `n` (`inc`,
+  ## `dec`, `swap`) writes back through: `pureLvalueTarget`'s, or an element
+  ## of a seq reached through a `ref` / `ptr` to it (`p[][k]`) at a pure
+  ## index, which the plain assignment stores (`parseAsgn`, S8bu: the pointer
+  ## read once, the index checked, the seq stored back in place). Only these
+  ## two-sided magics ask; the other `pureLvalueShape` callers keep their
+  ## own shapes. nil otherwise.
+  let t = pureLvalueTarget(n)
+  if t != nil: return t
+  let lhs = unwrapHidden(n)
+  if lhs.kind != nnkBracketExpr or lhs.len != 2 or lvalueHasCall(n): return nil
+  let d = lhs[0]
+  if d.kind notin {nnkDerefExpr, nnkHiddenDeref} or d.len != 1 or
+     isVarIndirection(d) or not pureIndexNode(lhs[1]):
+    return nil
+  var operand = d[0]
+  if operand.kind == nnkHiddenDeref and operand.len == 1 and
+     classifyType(operand[0]).ty.kind in {itRef, itPtr}:
+    operand = operand[0]
+  let oc = classifyType(operand).ty
+  if oc.kind == itPtr and oc.ptrPointeeTy.kind == itSeq: lhs
+  elif oc.kind == itRef and oc.refPointeeTy.kind == itSeq: lhs
+  else: nil
+
 proc fieldSeqElemTarget(recv, call: NimNode): NimNode =
   ## RFC-0016 HRV-85e (item 2). The lvalue a mutation of a seq element
   ## reached through a field (`b.ys[0][k] = v`, `o.ys[i].add x`, `b` a ref or
@@ -34779,7 +34804,7 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
     else: hoistedLvalue(n[1], preamble, ctx)
   let target =
     if not intLike: nil
-    else: pureLvalueTarget(recv)
+    else: readWriteTarget(recv)
   if target == nil:
     return ctx.declineAtSite(feUnsupportedOp,
       siteMsg(n, "`" & n[0].strVal & "` on `" & n[1].repr & "` (" &
@@ -35024,8 +35049,8 @@ proc parseVarMagicStmt(n: NimNode; preamble: var seq[IRStmt];
           "(feEvalOrderUnmodelled)")
       let la = hoistIndexOf(sw1, preamble, ctx)
       let lb = hoistIndexOf(sw2, preamble, ctx)
-      let ta = pureLvalueTarget(la)
-      let tb = pureLvalueTarget(lb)
+      let ta = readWriteTarget(la)
+      let tb = readWriteTarget(lb)
       if ta == nil or tb == nil: return varMagicShapeDecline(n, magic, ctx)
       let ty = classifyType(n[1]).ty
       let a0 = freshSynth(ctx, "swapA")

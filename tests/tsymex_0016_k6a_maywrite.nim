@@ -16,8 +16,9 @@
 ## seq's storage where it is, so the loop is PRC-05a's read-again view and the
 ## read-only table admits it on `rrLentView` (`lentview/elem-store`): the store
 ## is exact now, the live label reached and the dead one refuted, as the native
-## run sees; `inc` and `swap` through the dereference decline at the step
-## itself (PRC-05t). The `lent/` rows they pinned are held by shapes that
+## run sees. RFC-0016 PRC-05t (walker 870): `inc`, `dec` and `swap` on that
+## element are its read and store through the assignment's own arm, exact as
+## well (`readWriteTarget`). The `lent/` rows they pinned are held by shapes that
 ## move the storage (a whole assignment, an `add`), which the view refuses.
 import std/[unittest, strutils]
 import nelli/symex
@@ -93,6 +94,9 @@ template shape(name: untyped; lNew, lOld: static string; newV: untyped;
 shape(wDeref, "wDeref_new", "wDeref_old", 99): gpq[][0] = 99
 shape(wInc, "wInc_new", "wInc_old", n + 1): inc(gpq[][0])
 shape(wSwap, "wSwap_new", "wSwap_old", 99): swap(gpq[][0], t)
+shape(wDec, "wDec_new", "wDec_old", n - 1): dec(gpq[][0])
+shape(wIncN, "wIncN_new", "wIncN_old", n + 3): inc(gpq[][0], 3)
+shape(wIncVar, "wIncVar_new", "wIncVar_old", n + n): inc(gpq[][0], n)
 shape(wCopyMem, "wCopyMem_new", "wCopyMem_old", 99): copyMem(addr gpq[][0], addr t, 8)
 shape(wZeroMem, "wZeroMem_new", "wZeroMem_old", 0): zeroMem(addr gpq[][0], 8)
 shape(wCast, "wCast_new", "wCast_old", n + 1): inc(cast[ptr int](cast[pointer](addr gpq[][0]))[])
@@ -109,6 +113,97 @@ shape(wProcValue, "wProcValue_new", "wProcValue_old", n + 1):
   pf()
 # a cycle with no write in it: a cycle defaults to may-write
 shape(wRecPure, "wRecPure_new", "wRecPure_old", 99): discard pingP(2)
+# PRC-05t: the step outside a loop, where the verdict is the step's own
+var gctr = 0
+proc nextI(): int =
+  inc gctr
+  0
+proc wOvf(n: int) =
+  ## overflow past `high`: n in 0 .. 1 is a defect, 2 .. 3 steps
+  if n < 0 or n > 3: return
+  gs = @[high(int) - n]
+  gpq = addr gs
+  inc(gpq[][0], 2)
+  symexTarget("wOvf_ok")
+proc wOvfAll(n: int) =
+  if n < 0 or n > 1: return
+  gs = @[high(int) - n]
+  gpq = addr gs
+  inc(gpq[][0], 2)
+  symexTarget("wOvfAll_ok")
+proc wOvfSafe(n: int) =
+  if n < 2 or n > 3: return
+  gs = @[high(int) - n]
+  gpq = addr gs
+  inc(gpq[][0], 2)
+  symexTarget("wOvfSafe_ok")
+proc wDecSafe(n: int) =
+  if n < 2 or n > 3: return
+  gs = @[low(int) + n]
+  gpq = addr gs
+  dec(gpq[][0], 2)
+  symexTarget("wDecSafe_ok")
+proc wSwapIdx(n: int) =
+  if n < 0 or n > 1: return
+  gs = @[1, 2]
+  gpq = addr gs
+  swap(gpq[][0], gpq[][n])
+  symexTarget("wSwapIdx_ok")
+proc wDecLow(n: int) =
+  if n < 0 or n > 3: return
+  gs = @[low(int) + n]
+  gpq = addr gs
+  dec(gpq[][0], 2)
+  symexTarget("wDecLow_ok")
+proc wSwapAlias(n: int) =
+  ## n == 0: both operands are the one element (a swap with itself)
+  if n < 0 or n > 1: return
+  gs = @[7, 8]
+  gpq = addr gs
+  swap(gpq[][0], gpq[][n])
+  if gs[0] == 8: symexTarget("wSwapAlias_swapped")
+  if gs[0] == 7: symexTarget("wSwapAlias_same")
+  if gs[1] == 7: symexTarget("wSwapAlias_moved")
+proc wSwapAliasSame(n: int) =
+  if n != 0: return
+  gs = @[7, 8]
+  gpq = addr gs
+  swap(gpq[][0], gpq[][n])
+  if gs[0] == 8: symexTarget("wSwapAliasSame_swapped")
+  if gs[0] == 7 and gs[1] == 8: symexTarget("wSwapAliasSame_same")
+proc wSwapTwo(n: int) =
+  ## two pointer elements, both reads before either store
+  if n < -1000 or n > 1000: return
+  gs = @[n, 5]
+  gpq = addr gs
+  swap(gpq[][0], gpq[][1])
+  if gs[0] == 5 and gs[1] == n: symexTarget("wSwapTwo_new")
+  if gs[0] == n and n != 5: symexTarget("wSwapTwo_old")
+proc wOnce(n: int) =
+  ## the index's call runs once
+  if n < -1000 or n > 1000: return
+  gs = @[n, n]
+  gpq = addr gs
+  gctr = 0
+  inc(gpq[][nextI()])
+  if gctr == 1 and gs[0] == n + 1: symexTarget("wOnce_once")
+  if gctr != 1: symexTarget("wOnce_twice")
+proc wSwapOob(n: int) =
+  ## the index is checked: a defect, not a no-op
+  if n < 0 or n > 2: return
+  gs = @[1, 2]
+  gpq = addr gs
+  swap(gpq[][0], gpq[][n])
+  symexTarget("wSwapOob_ok")
+# PRC-05u: a character of a string through a pointer keeps its decline
+var gstr: string
+var gps: ptr string
+proc wStrInc(n: int) =
+  if n < 0 or n > 3: return
+  gstr = "a"
+  gps = addr gstr
+  inc(gps[][0])
+  symexTarget("wStrInc_ok")
 # read-only: no pointer is set (the walker declines `addr` outright)
 template roShape(name: untyped; lNew, lOld: static string;
                  body: untyped) {.dirty.} =
@@ -184,19 +279,66 @@ suite "PRC-05r: an element store through the pointer is the view's":
     check parseInt(symexWalkerVersion) >= 767
   test "a direct element store":
     readOnlyDecides(wDeref, "wDeref_new", "wDeref_old", "lentview/elem-store")
-  test "a writing magic on the element: the route lets it through":
-    # The view no longer declines `inc` / `swap` on `gpq[][0]` (in the body
-    # or a walked callee); the step itself is not modelled through a
-    # dereference (`pureLvalueTarget`), PRC-05t. The verdict stays unknown,
-    # declined by the step, not by the memory route.
-    let k = cellKey(faGeneric, "prc05t_derefstep")
-    pinDecline(wInc, k, feUnsupportedOp, tLabel("wInc_new"),
-               needle = "is not modelled")
-    pinDecline(wSwap, k, feUnsupportedOp, tLabel("wSwap_new"),
-               needle = "is not modelled")
-    pinDecline(wWalked, k, feUnsupportedOp, tLabel("wWalked_new"),
-               needle = "is not modelled")
-    pinDecline(wWalkedDeep, k, feUnsupportedOp, tLabel("wWalkedDeep_new"),
+  test "walker 870 or later":
+    check parseInt(symexWalkerVersion) >= 870
+  test "a writing magic on the element is the view's, exact":
+    # PRC-05t: the step is the element's read and store through the
+    # assignment's arm, so the route's verdict is exact, as natively.
+    readOnlyDecides(wInc, "wInc_new", "wInc_old", "lentview/elem-store")
+    readOnlyDecides(wSwap, "wSwap_new", "wSwap_old", "lentview/elem-store")
+    readOnlyDecides(wWalked, "wWalked_new", "wWalked_old",
+                    "lentview/elem-store")
+    readOnlyDecides(wWalkedDeep, "wWalkedDeep_new", "wWalkedDeep_old",
+                    "lentview/elem-store")
+  test "dec, inc with a count, inc with a variable count":
+    nativeSees(wDec, "wDec_new", "wDec_old")
+    nativeSees(wIncN, "wIncN_new", "wIncN_old")
+    nativeSees(wIncVar, "wIncVar_new", "wIncVar_old")
+    readOnlyDecides(wDec, "wDec_new", "wDec_old", "lentview/elem-store")
+    readOnlyDecides(wIncN, "wIncN_new", "wIncN_old", "lentview/elem-store")
+    readOnlyDecides(wIncVar, "wIncVar_new", "wIncVar_old",
+                    "lentview/elem-store")
+
+suite "PRC-05t: inc, dec and swap on an element through a pointer":
+  let k = cellKey(faGeneric, "prc05t_derefstep")
+  test "inc past high is the defect, decided; a step short of it is not":
+    # n in 0 .. 1 overflows, 2 .. 3 steps: both outcomes are reachable
+    # (a Defect surfaces as `sxRaised` under any target)
+    check pinExact(wOvf, k, tLabel("wOvf_ok")).status == sxSat
+    check pinExact(wOvf, k, tRaisedExn("OverflowDefect")).status == sxRaised
+    # n in 0 .. 1 only: the step never completes
+    check pinExact(wOvfAll, k, tLabel("wOvfAll_ok")).status == sxRaised
+    # n in 2 .. 3 only: no defect
+    check pinExact(wOvfSafe, k, tLabel("wOvfSafe_ok")).status == sxSat
+    check pinExact(wOvfSafe, k, tRaisedExn("OverflowDefect")).status == sxUnsat
+  test "dec below low is the defect as well":
+    check pinExact(wDecLow, k, tLabel("wDecLow_ok")).status == sxSat
+    check pinExact(wDecLow, k, tRaisedExn("OverflowDefect")).status == sxRaised
+    check pinExact(wDecSafe, k, tLabel("wDecSafe_ok")).status == sxSat
+    check pinExact(wDecSafe, k, tRaisedExn("OverflowDefect")).status == sxUnsat
+  test "swap with aliasing indices: an element swapped with itself":
+    check pinExact(wSwapAlias, k, tLabel("wSwapAlias_swapped")).status == sxSat
+    check pinExact(wSwapAlias, k, tLabel("wSwapAlias_same")).status == sxSat
+    check pinExact(wSwapAliasSame, k,
+                   tLabel("wSwapAliasSame_same")).status == sxSat
+    check pinExact(wSwapAliasSame, k,
+                   tLabel("wSwapAliasSame_swapped")).status == sxUnsat
+  test "swap of two elements reads both before either store":
+    check pinExact(wSwapTwo, k, tLabel("wSwapTwo_new")).status == sxSat
+    check pinExact(wSwapTwo, k, tLabel("wSwapTwo_old")).status == sxUnsat
+  test "a call in the index runs once":
+    check pinExact(wOnce, k, tLabel("wOnce_once")).status == sxSat
+    check pinExact(wOnce, k, tLabel("wOnce_twice")).status == sxUnsat
+  test "swap's index is checked":
+    check pinExact(wSwapOob, k, tLabel("wSwapOob_ok")).status == sxSat
+    check pinExact(wSwapOob, k, tRaisedExn("IndexDefect")).status == sxRaised
+    check pinExact(wSwapIdx, k, tLabel("wSwapIdx_ok")).status == sxSat
+    check pinExact(wSwapIdx, k, tRaisedExn("IndexDefect")).status == sxUnsat
+
+suite "PRC-05u: a character through a pointer to a string":
+  test "inc keeps its named decline (only a seq pointee is modelled)":
+    pinDecline(wStrInc, cellKey(faGeneric, "prc05u_strderefstep"),
+               feUnsupportedOp, tLabel("wStrInc_ok"),
                needle = "is not modelled")
 
 suite "K6a: the write-shape corpus (mayWrite == false decides)":

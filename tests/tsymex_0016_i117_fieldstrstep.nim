@@ -170,6 +170,14 @@ proc qIncKOob(k: int) =
   q[0][0] = 'a'
   inc(q[k][0])
   symexTarget("qIncKOob_ok")
+# INT-126: a SYMBOLIC seq element index; the walk ends beSolverUndef today
+proc qIncSymIdx(k: int) =
+  if k < 0 or k > 1: return
+  var q = @["ab", "cd"]
+  q[k][0] = q[k][0]
+  let old = q[k][0]
+  inc(q[k][0])
+  if q[k][0] == char(ord(old) + 1): symexTarget("qIncSymIdx_new")
 proc qSwap(n: int) =
   if n != 0: return
   var q = @["ab", "cd"]
@@ -259,6 +267,11 @@ suite "INT-117: a character of a string in a field or a seq element":
   test "the seq's indices are checked":
     check pinExact(qIncOob, k, tLabel("qIncOob_ok")).status == sxSat
     check pinExact(qIncKOob, k, tLabel("qIncKOob_ok")).status == sxSat
+  test "INT-126: a symbolic seq element index declines":
+    # Z3 reports "Formulas should not contain unbound variables". INT-126 lifts
+    # this decline; when it does, this becomes a pinExact twin.
+    pinDecline(qIncSymIdx, k, beSolverUndef, tLabel("qIncSymIdx_new"),
+               needle = "unbound variables")
   test "a literal-backed field is the native SIGSEGV: declined":
     pinDecline(fIncLit, k, feUnsupportedOp, tLabel("fIncLit_ok"),
                needle = "literal's")

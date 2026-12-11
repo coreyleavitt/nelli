@@ -71,7 +71,10 @@
 # for the known-hang list below (empty since RFC-0005 S8t). Anything else is a failure; `137` specifically
 # is a dt-bounded.sh timeout kill and is counted separately in the summary,
 # because a kill and an assertion failure need different responses and look
-# identical in a bare count.
+# identical in a bare count. `138` is a third class (INF-07): the run was
+# SIGKILLed from outside well short of the bound (OOM killer, a stray kill),
+# which is neither a hang nor an assertion failure; it is counted as
+# `externally-killed`.
 #
 # The default timeout is 900s and that number is load-bearing, not padding. At
 # 300s this sweep reported five suites as rc=137 that all pass under 900s on a
@@ -449,12 +452,13 @@ pass=$(awk '$1 == "0"' "$outlog" | wc -l | tr -d ' ')
 skip=$(awk '$1 == "skip"' "$outlog" | wc -l | tr -d ' ')
 fail=$(awk '$1 != "0" && $1 != "skip"' "$outlog" | wc -l | tr -d ' ')
 killed=$(awk '$1 == "137"' "$outlog" | wc -l | tr -d ' ')
+extkilled=$(awk '$1 == "138"' "$outlog" | wc -l | tr -d ' ')
 warn_tests=$(awk '$4+0 > 0' "$outlog" | wc -l | tr -d ' ')
 warn_total=$(awk '{s+=$4+0} END{print s+0}' "$outlog")
 {
   echo "$env_line"
   echo "backend=$backend jobs=$jobs timeout=${timeout_secs}s${derive_note}${filter:+ filter=$filter}"
-  echo "pass=$pass fail=$fail (of which timeout-killed=$killed) skip=$skip total=$((pass + fail + skip))"
+  echo "pass=$pass fail=$fail (of which timeout-killed=$killed externally-killed=$extkilled) skip=$skip total=$((pass + fail + skip))"
   echo "unregistered=$unregistered_n missing=$missing_n stale_skiplist=$stale_n  (see $drift)"
   echo "warn_tests=$warn_tests warn_total=$warn_total  (see $warnlog) -- trend only, never zero; the gate is scripts/sweep-diff.sh's warnings delta against a baseline, not this total"
   echo "pins=$pin_dir"

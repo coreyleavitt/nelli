@@ -43,10 +43,15 @@
 # pin moved runs another Nim than CI, and the walker reads the compiler's
 # capabilities (e.g. `nimHasMethodDispatchTable`, patch 0008): such a run fails
 # pins CI passes, or passes pins CI fails. A drifted image exits 2.
-# Exit:  0 = passed/ran to completion; 137 = HUNG (killed at timeout);
+# Exit:  0 = passed/ran to completion; 137 = HUNG (the run reached the bound
+#        and `timeout` killed it);
+#        138 = KILLED externally: the run died with SIGKILL (rc 137/124)
+#        well short of the bound, so something else killed it (the kernel or
+#        cgroup OOM killer, an operator's kill) and it is NOT a timeout;
 #        2 = the image drifts from the toolchain pin;
 #        other = compile/test failure.
 set -uo pipefail
+start_s=$SECONDS
 cd "$(dirname "$0")/.."
 # --self-test: a host run must keep the child's stderr (and close the fds above 2).
 if [ "${1:-}" = "--self-test" ]; then
@@ -60,6 +65,30 @@ if [ "${1:-}" = "--self-test" ]; then
   # only fds 0-2 and the one `ls` itself opens may be open
   extra="$(tr ' ' '\n' < "$d/fds" | awk 'NF && $1 > 3')"
   [ -z "$extra" ] || { echo "dt-bounded self-test FAILED: fds above 3 inherited: $extra"; exit 1; }
+  # RFC-0016 INF-07: a SIGKILL that arrives before the bound is not a hang. A
+  # fake podman on PATH stands in for the container: one kills the `timeout`
+  # that wraps it (an outside kill), one outlives a tiny bound (a real timeout).
+  mkdir -p "$d/bin"
+  cat > "$d/bin/podman" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  image|rm) exit 0 ;;
+  run) case "${FAKE_PODMAN:-}" in
+         kill-parent) kill -9 "$PPID"; exit 0 ;;
+         *) exec sleep 30 ;;
+       esac ;;
+esac
+FAKE
+  chmod +x "$d/bin/podman"
+  PATH="$d/bin:$PATH" FAKE_PODMAN=kill-parent NELLI_TOOLCHAIN_CHECKED=latest NELLI_IMAGE=latest \
+    bash "$0" c tests/x.nim 20 >"$d/o1" 2>"$d/e1"; rc1=$?
+  [ "$rc1" -eq 138 ] || { echo "dt-bounded self-test FAILED: an external kill exited $rc1, not 138"; exit 1; }
+  grep -q 'KILLED externally' "$d/e1" || { echo "dt-bounded self-test FAILED: an external kill was not named"; exit 1; }
+  ! grep -q 'HUNG' "$d/e1" || { echo "dt-bounded self-test FAILED: an external kill was reported as HUNG"; exit 1; }
+  PATH="$d/bin:$PATH" FAKE_PODMAN=sleep NELLI_TOOLCHAIN_CHECKED=latest NELLI_IMAGE=latest \
+    bash "$0" c tests/x.nim 2 >"$d/o2" 2>"$d/e2"; rc2=$?
+  [ "$rc2" -eq 137 ] || { echo "dt-bounded self-test FAILED: a run past the bound exited $rc2, not 137"; exit 1; }
+  grep -q 'HUNG' "$d/e2" || { echo "dt-bounded self-test FAILED: a run past the bound was not reported HUNG"; exit 1; }
   echo "dt-bounded self-test: ok"; exit 0
 fi
 image="${NELLI_IMAGE:-latest}"
@@ -176,7 +205,17 @@ else
 fi
 rc=$?
 if [ "$rc" -eq 137 ] || [ "$rc" -eq 124 ]; then
-  echo ">>> HUNG: $test_file ($backend) killed after ${timeout_secs}s — treat as an engine non-termination defect, not a slow test." >&2
-  exit 137
+  # Only a run that reached the bound was killed BY it. `timeout` signals its
+  # child at the bound, so an earlier SIGKILL came from outside (the OOM killer,
+  # a broad pkill); calling that a hang sends the reader after an engine defect
+  # that is not there. A few seconds of slack covers scheduling jitter.
+  elapsed=$((SECONDS - start_s))
+  slack=$((timeout_secs / 20)); [ "$slack" -le 5 ] || slack=5
+  if [ "$elapsed" -ge $((timeout_secs - slack)) ]; then
+    echo ">>> HUNG: $test_file ($backend) killed after ${timeout_secs}s — treat as an engine non-termination defect, not a slow test." >&2
+    exit 137
+  fi
+  echo ">>> KILLED externally after ${elapsed}s (bound ${timeout_secs}s): not a timeout. $test_file ($backend) was SIGKILLed by something other than this script's bound (OOM killer, or a kill from outside); check the kernel log and other agents' cleanup before blaming the engine." >&2
+  exit 138
 fi
 exit "$rc"

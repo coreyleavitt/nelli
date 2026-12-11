@@ -33184,24 +33184,21 @@ proc cursorInitsOf(n, c: NimNode; e: NimNode = nil) =
 proc refSymMoved(n, s: NimNode): bool =
   ## RFC-0016 PRC-39. `n` names the `ref` variable `s` other than as the base
   ## of a field access or a dereference (`s.f`, `s[]`): it may reassign `s`,
-  ## pass it on by address, or reach it from a routine.
-  case n.kind
-  of nnkSym:
-    if n == s: return true
-    if isNestedRoutine(n): return true
-    if symKind(n) in procValueHeadKinds and procTypeOf(n) != nil: return true
-    return false
-  of nnkDotExpr, nnkDerefExpr, nnkHiddenDeref:
-    if n.len >= 1:
-      var b = n[0]
-      if b.kind in {nnkHiddenDeref, nnkDerefExpr} and b.len == 1: b = b[0]
-      if b.kind == nnkSym and b == s:
-        for j in 1 ..< n.len:
-          if refSymMoved(n[j], s): return true
-        return false
-  of RoutineNodes:
-    return mentionsSym(n, s)
-  else: discard
+  ## pass it on by address, or reach it from a routine. A fold in
+  ## `mentionsSym`'s shape: every node kind not singled out below is searched
+  ## child by child, so an unforeseen kind can only find a mention (and keep
+  ## the decline), never hide one.
+  if n.kind == nnkSym:
+    return n == s or isNestedRoutine(n) or
+      (symKind(n) in procValueHeadKinds and procTypeOf(n) != nil)
+  if n.kind in RoutineNodes: return mentionsSym(n, s)
+  if n.kind in {nnkDotExpr, nnkDerefExpr, nnkHiddenDeref} and n.len >= 1:
+    var b = n[0]
+    if b.kind in {nnkHiddenDeref, nnkDerefExpr} and b.len == 1: b = b[0]
+    if b.kind == nnkSym and b == s:
+      for j in 1 ..< n.len:
+        if refSymMoved(n[j], s): return true
+      return false
   for c in n:
     if refSymMoved(c, s): return true
   false

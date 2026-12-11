@@ -2263,9 +2263,8 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     let rStr = needleAsStr(r, "iekStrConcat")
     var cat = concat(lStr, rStr)
     if literalLen(lStr) >= 0 and literalLen(rStr) >= 0:
-      let ctxC = requireCurrentContext()
-      let f = ctxC.checkErr Z3_simplify(ctxC.raw, cat.raw)
-      if Z3_is_string(ctxC.raw, f): cat = wrap[Z3String](ctxC, f)
+      let f = simplify(cat)
+      if literalLen(f) >= 0: cat = f
     SymVal(kind: svString, str: cat, strBuf: sbOwned)
   of iekIntToStr:
     # RFC-0016 W-36n: a second operand is `$fgen`'s variable `decimalSep`

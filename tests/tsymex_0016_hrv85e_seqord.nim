@@ -160,7 +160,15 @@ proc callFieldNo(n: int) =
   if x == 13: symexTarget("hit")
 # a callee returning its parameter's table: the order is the parameter's,
 # unknown (free); two keys have only two orders, so the refutation holds
+# the fold masks each key: `x * 10 + k` over a free key also overflows
+# natively (INT-113), which says nothing about the order under test
 proc parRet(t: OrderedTable[int, int]) =
+  let u = tParRet(t)
+  if u.len == 2:
+    var x = 0
+    for k in u.keys: x = x * 10 + (k and 15)
+    if x == 13: symexTarget("hit")
+proc parRetWide(t: OrderedTable[int, int]) =
   let u = tParRet(t)
   if u.len == 2:
     var x = 0
@@ -360,6 +368,11 @@ suite "RFC-0016 HRV-85e: a call's result carries its order":
   test "a callee returning a parameter's table keeps the free order":
     sat parRet
     unsat parRetNo
+  test "an unmasked fold over a free key is hit or overflows, both native":
+    # `x * 10 + k` overflows natively on two large keys (INT-113), and also
+    # reaches 13 on others (1885799881131009, -18857998811310077): the walker
+    # may report either, each replayed natively by pinFind
+    check pinFind(parRetWide, tLabel("hit")).status in {sxSat, sxRaised}
 
 suite "RFC-0016 HRV-85e: an indexed Table store through a field":
   test "a ref field, insert":

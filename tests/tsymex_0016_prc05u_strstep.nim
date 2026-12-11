@@ -455,10 +455,12 @@ suite "INT-112: a literal-backed string stepped in place":
     for f in ["strlit_inc", "strlit_dec", "local_inc", "local_dec",
               "formal_inc", "again_inc", "copy_inc", "copy_orig",
               "const_inc", "folded_inc", "folded_empty_inc", "call_inc"]:
-      when not defined(windows):
-        let c = runCrashForm(f)
-        check not c.timedOut
-        check c.rc == 128 + 11
+      # A literal-backed write faults natively: SIGSEGV on POSIX, the access
+      # violation (raw, or Nim's SIGSEGV report) on Windows (`nativeCrashIs`).
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)
   test "a local string that owns its memory is stepped exactly":
     check pinExact(lStrIncOwn, k, tLabel("lStrIncOwn_new")).status == sxSat
     check pinExact(lStrIncOwn, k, tLabel("lStrIncOwn_old")).status == sxUnsat
@@ -481,6 +483,7 @@ suite "INT-112: a literal-backed string stepped in place":
     let rl = symexFind(lStrIncBranchLit, tLabel("lStrIncBranchLit_lit"),
                        pinSettingsConst)
     check rl.status == sxUnknown
+    check rl.errors.named(feUnsupportedOp)
     check not rl.trusted
     # refuted on the owned side, declined on the literal side: not unsat
     let ro = symexFind(lStrIncBranchOwnedOnly,

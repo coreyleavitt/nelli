@@ -6341,9 +6341,9 @@ id = "INT-126"
 table = "5.8c"
 title = "`inc(q[k][0])` of a string element of a seq at a SYMBOLIC element index `k` (after `q[k][0] = q[k][0]`) ends `beSolverUndef`"
 class = "precision"
-state = "open"
-note = "Found while pinning INT-117: `var q = @[\"ab\", \"cd\"]; q[k][0] = q[k][0]; inc(q[k][0])` over `k in 0 .. 1`, then asking whether the stepped character is the old one plus one, gave `sxUnknown` with `beSolverUndef` (the same shapes at a literal element index, a symbolic character index, a field, decide). A decline, so sound; the cause (the ownership array's store/select at a symbolic index against the string array's, or the element-index store through `valueFieldWrite`'s `ite` per position) was not diagnosed. Pinned as a decline in `tsymex_0016_i117_fieldstrstep` (`beSolverUndef`, Z3 \"Formulas should not contain unbound variables\"); turn it into a pinExact twin when this closes."
+state = "closed"
+note = "closed at walker 888 (placeholder). Cause: `strSetAtValue` (`runtime_strings.nim`), over a string of unknown length, built a char store as `seq.mapi` over a lambda whose body held the char term. A char read out of a seq element's string (`q[k][0] = q[k][0]`, a `select` of the seq's data array) made the lambda's body read that array, and once the string was stored back into the array at the symbolic index Z3 refused the query (\"Formulas should not contain unbound variables\", `beSolverUndef`); the same class as PRC-05g-d. A literal element index, a symbolic character index (a known-length string unrolls) and a field never reached the form. Fix: a char term that reads an array (`select`) or holds a lambda takes the splice (one-char string, `needleAsStr`) as PRC-05g-d does; a char term that reads no array keeps the `seq.mapi` form. Verdicts change: `inc(q[k][0])` after `q[k][0] = q[k][0]`, a stacked store over a stepped char, and a seq of objects' string field at a symbolic element index, `sxUnknown` -> exact. Pins: `qIncSymIdx`, `qStackSym`, `oSeqSymIdx` twins in `tsymex_0016_i117_fieldstrstep`."
 source = "INT-117"
-evidence = "i117-g3 (c: the qIncIdx twin, beSolverUndef)"
+evidence = "RED local i126-red (c: qIncSymIdx twin, beSolverUndef); GREEN local (c): i117_fieldstrstep, prc05u_strstep, CR2_cachekey, universe; eos gate by the lander"
 cells = []
-pins = ["tsymex_0016_i117_fieldstrstep"]
+pins = ["tsymex_0016_i117_fieldstrstep", "tsymex_phase15_CR2_cachekey"]

@@ -6499,3 +6499,17 @@ New row: INT-126 (`inc(q[k][0])` at a symbolic seq element index `k` ends `beSol
 Gate (eos, c unless noted; read the summaries with `ssh -n eos 'cat ~/nelli/er-<label>/summary'`): i117-gA (new suite, prc05u_strstep, universe, admir, CR2, allowlist_ceilings), i117-gB (prc05* and k8b*), i117-gC (the audit/census/ratchet/inventory/ceiling/wiring/totality/noproducer/inv1 family; `s8ab_letaudit` rc=137 is INT-124), i117-gD (the string suites a seq[string] element read can touch: strlit_view*, s8ca*, s8cl*, s8bu*, prc_strview, crh07_substowned, S11_mutation, S2_strlit), i117-cppA (cpp: the new suite and prc05u_strstep). The eos load was 35-65 at launch, so these were still running at the hand-off; see `<scratchpad>/i117-handoff.md`.
 
 INT-117 landed (walker 778)
+
+## 2026-12-11 INT-126 closed on `wip/w5-i126` (walker 888, a placeholder)
+
+`inc(q[k][0])` at a symbolic seq element index `k`, after `q[k][0] = q[k][0]`, ended `beSolverUndef` ("Formulas should not contain unbound variables"). Root cause: `strSetAtValue` (`runtime_strings.nim`) built a char store over a string of unknown length as `seq.mapi` with a lambda whose body held the char term. A char read from a seq element's string is a `select` of the seq's data array, so the lambda's body read an array, and once that string was stored back into the data array at the symbolic index Z3 refused the query. The same class as PRC-05g-d (a char term's `seq.mapi` stored into a seq's string array). A known-length string unrolls, so a literal element index, a symbolic character index and a field never reached the form.
+
+Bisected by local probes (single store of a literal char: exact; two stacked literal stores: exact; a store of a char read from the element: undef; a seq of objects' string field: undef; field at a symbolic character index: exact). The query was dumped with a temporary `-d:dbgQ` print in `ownContextSolver` (not kept); the dump showed a mapi lambda nested in another's body, but no `(:var N)` printed, so the unbound variable arises inside Z3, not in a term nelli printed.
+
+Fix: `strSetAtValue` keeps the `seq.mapi` form only for a char term that reads no array and holds no lambda (`termReadsArrayOrLambda`); any other char takes the splice as a one-char string (`needleAsStr`), the form PRC-05g-d uses. Verdicts change: the shapes above `sxUnknown` -> exact. No check weakened.
+
+Pins: `tsymex_0016_i117_fieldstrstep` (INT-126 decline flipped to `qIncSymIdx` `_new` sat / `_old` unsat twins; new siblings `qStackSym` and `oSeqSymIdx`, a seq of objects' string field). CR2 pin at 888. Not added: a free-variable guard on every query (it would walk each query's term; not free in release).
+
+Local (c): `i117_fieldstrstep`, `prc05u_strstep`, `CR2_cachekey`, `universe` all green. RED: the flipped test failed with `beSolverUndef` before the fix. The eos gate is the lander's; a splice replacing a `seq.mapi` could move solver time on a suite that stores a char read from an array at a symbolic index of a string of unknown length, so read the string suites' times.
+
+INT-126 landed (walker 888)

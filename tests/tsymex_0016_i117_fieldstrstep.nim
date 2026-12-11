@@ -170,7 +170,7 @@ proc qIncKOob(k: int) =
   q[0][0] = 'a'
   inc(q[k][0])
   symexTarget("qIncKOob_ok")
-# INT-126: a SYMBOLIC seq element index; the walk ends beSolverUndef today
+# INT-126: a SYMBOLIC seq element index
 proc qIncSymIdx(k: int) =
   if k < 0 or k > 1: return
   var q = @["ab", "cd"]
@@ -178,6 +178,24 @@ proc qIncSymIdx(k: int) =
   let old = q[k][0]
   inc(q[k][0])
   if q[k][0] == char(ord(old) + 1): symexTarget("qIncSymIdx_new")
+  if q[k][0] == old: symexTarget("qIncSymIdx_old")
+# INT-126 siblings: a char stored over a char read from a stepped string, and a
+# seq of objects' string field at a symbolic element index
+proc qStackSym(k: int) =
+  if k < 0 or k > 1: return
+  var q = @["ab", "cd"]
+  q[k][0] = 'z'
+  q[k][0] = char(ord(q[k][0]) + 1)
+  if q[k][0] == '{': symexTarget("qStackSym_new")
+  if q[k][0] == 'z': symexTarget("qStackSym_old")
+proc oSeqSymIdx(k: int) =
+  if k < 0 or k > 1: return
+  var o = @[Obj(f: "ab"), Obj(f: "cd")]
+  o[k].f[0] = o[k].f[0]
+  let old = o[k].f[0]
+  inc(o[k].f[0])
+  if o[k].f[0] == char(ord(old) + 1): symexTarget("oSeqSymIdx_new")
+  if o[k].f[0] == old: symexTarget("oSeqSymIdx_old")
 proc qSwap(n: int) =
   if n != 0: return
   var q = @["ab", "cd"]
@@ -267,11 +285,13 @@ suite "INT-117: a character of a string in a field or a seq element":
   test "the seq's indices are checked":
     check pinExact(qIncOob, k, tLabel("qIncOob_ok")).status == sxSat
     check pinExact(qIncKOob, k, tLabel("qIncKOob_ok")).status == sxSat
-  test "INT-126: a symbolic seq element index declines":
-    # Z3 reports "Formulas should not contain unbound variables". INT-126 lifts
-    # this decline; when it does, this becomes a pinExact twin.
-    pinDecline(qIncSymIdx, k, beSolverUndef, tLabel("qIncSymIdx_new"),
-               needle = "unbound variables")
+  test "INT-126: a symbolic seq element index is stepped exactly":
+    check pinExact(qIncSymIdx, k, tLabel("qIncSymIdx_new")).status == sxSat
+    check pinExact(qIncSymIdx, k, tLabel("qIncSymIdx_old")).status == sxUnsat
+    check pinExact(qStackSym, k, tLabel("qStackSym_new")).status == sxSat
+    check pinExact(qStackSym, k, tLabel("qStackSym_old")).status == sxUnsat
+    check pinExact(oSeqSymIdx, k, tLabel("oSeqSymIdx_new")).status == sxSat
+    check pinExact(oSeqSymIdx, k, tLabel("oSeqSymIdx_old")).status == sxUnsat
   test "a literal-backed field is the native SIGSEGV: declined":
     pinDecline(fIncLit, k, feUnsupportedOp, tLabel("fIncLit_ok"),
                needle = "literal's")

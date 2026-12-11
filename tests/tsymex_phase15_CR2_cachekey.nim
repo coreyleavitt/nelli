@@ -2000,8 +2000,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-125 (774->887, a placeholder number): a `lent` loop takes PRC-05a's element-location view only where the by-value walk would decline it; a body that writes nothing keeps its local variable, whose `=dup` sink sites the route proof counts. Verdicts change; key bytes change for such a loop.
     check parseInt(symexWalkerVersion) >= 777
     ## RFC-0016 INT-117 (774->886, a placeholder number): `inc`, `dec` and `swap` of a character of a string in a field or a seq element are stepped on an owned string and declined by name on a literal's or an unknown one. Verdicts change; key bytes do not.
-    check symexWalkerVersion == "778"
     check parseInt(symexWalkerVersion) >= 778
+    ## RFC-0016 INT-126 (778->888, a placeholder number): `s[i] = c` over a string of unknown length takes the char as a one-char string spliced at `i` (`strSetAtValue`, the form PRC-05g-d uses) when the char term reads an array (`select`) or holds a lambda, not the `seq.mapi` lambda over `s`. A char read out of a seq's string (`q[k][0] = q[k][0]`, then `inc(q[k][0])` at a symbolic element index `k`) made the lambda's body read the seq's data array, and once the string was stored back into that array Z3 refused the query ("Formulas should not contain unbound variables", `beSolverUndef`). Verdicts change: those shapes `sxUnknown` -> exact, a seq of objects' string field at a symbolic element index too; a char term that reads no array keeps the `seq.mapi` form. Key bytes do not change.
+    check symexWalkerVersion == "888"
+    check parseInt(symexWalkerVersion) >= 888
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -1384,6 +1384,23 @@ proc lowerIntToStr(operand: SymVal; strOp = "$";
   # RFC-0016 SND-STRLIT: `$n` allocates (probed), its memory is its own.
   SymVal(kind: svString, str: rendered, strBuf: sbOwned)
 
+proc termReadsArrayOrLambda(t: Z3AnyAst): bool =
+  ## RFC-0016 INT-126. Whether `t` holds a quantifier node (a `lambda`:
+  ## `seq.mapi`'s function) or an array `select` anywhere in its term. No
+  ## term is made; subterms are visited once, by id.
+  var seen = initHashSet[int]()
+  var work = @[t]
+  while work.len > 0:
+    let a = work.pop()
+    if seen.containsOrIncl(astId(a.ctx, a.raw)): continue
+    let k = getAstKind(a)
+    if k == akQuantifier: return true
+    if k == akApp:
+      if getAppNumArgs(a) == 2 and
+         declName(a.ctx, getAppDecl(a)) == "select": return true
+      for i in 0 ..< getAppNumArgs(a): work.add getAppArg(a, i)
+  false
+
 proc strSetAtValue*(s: Z3String; i: Z3Int; cv: SymVal): SymVal =
   ## RFC-0005 S8ca; RFC-0016 W-42. `s` with the byte at `i` replaced by `cv`:
   ## the term `iekStrSetAt` lowers to, without its bounds sink (a caller that
@@ -1408,9 +1425,16 @@ proc strSetAtValue*(s: Z3String; i: Z3Int; cv: SymVal): SymVal =
         let pick = i == mkInt(j)
         acc = wrap[Z3String](ctx, checkedIte(ctx, pick.raw, w.raw, acc.raw))
       return SymVal(kind: svString, strBuf: sbOwned, str: acc)
-  if cv.kind == svBV8:
+  if cv.kind == svBV8 and not termReadsArrayOrLambda(wrap[Z3AnyAst](
+       requireCurrentContext(), rawAnyAstOf(cv))):
     # `seq.mapi` over `s`: char `j` is `c` where `j == i`, else `s`'s
-    # (quantifier-free, as `iekStrFromChars`).
+    # (quantifier-free, as `iekStrFromChars`). RFC-0016 INT-126: only for a
+    # char term that reads no array and holds no lambda. A char read out of
+    # a seq's string (`q[k][0] = q[k][0]`) is a `select` of the seq's data
+    # array, and the lambda built over it leaves Z3 "Formulas should not
+    # contain unbound variables" once the string is stored back into that
+    # array (the PRC-05g-d shape); that char takes the splice
+    # below, as a string needle (`needleAsStr`), the form PRC-05g-d uses.
     let ctx = requireCurrentContext()
     inc strCharsCounter
     let jVar = mkIntVar("__strset_j" & $strCharsCounter)

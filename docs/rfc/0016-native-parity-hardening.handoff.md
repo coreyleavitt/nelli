@@ -6303,3 +6303,9 @@ Exact: callee resize (`pGrow`, `sxSat`; `pGrowNew` `sxUnsat`), whole assignment 
 Evidence: red `p05s-red1`, green `p05s-g2` (after `p05s-g1`: two decline probes declined by other kinds and were reshaped), mutation `p05s-mut1` (admission off, 9 exact pins red) and `p05s-mut2` (`typeHoldsRef` guard off: rc=0, `dRefElem` still declines from another gate, so the guard is belt-and-braces and no pin separates it), breadth `p05s-b1` (c), `p05s-cpp1` (cpp).
 
 Landing (2026-12-10): PRC-05s merged onto integration as walker 770 (placeholder 875); p05s-b1 19/19 c, p05s-cpp1 12/12 cpp, mutation red.
+
+## 2026-12-10 INT-119 closed on `wip/w5-i119` (compile fix, no walker change)
+
+`tsymex_0016_int6u_hostpush_prec` stopped compiling at PRC-05n (73211b97): `tabParamsUserEq` called `getTypeInst` on a formal parameter's name node, and a template's product names its parameter `k {.inject.}`, an `nnkPragmaExpr` with no type (`node has no type`, `dsl_typebridge.nim` 640). The scan now reads the pragma expression's symbol, then the declared type `d[^2]`, and declines a parameter whose type neither gives. No verdict that existed changes (those entries did not compile), so no bump. Other `getTypeInst` callers added since 2026-12-05 take symbols and do not share the shape.
+
+Pins in `tsymex_0016_prc05n_usereq`: a template-produced entry over `Table[H, int]` (H with its own `==`) still declines `feUnsupportedOp` naming PRC-05n; the same template over `Table[int, int]` is `sxSat` and native-judged.

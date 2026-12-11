@@ -6050,3 +6050,15 @@ source = "PRC-05s (split 2026-12-10)"
 evidence = "pinned `pinDecline` (`dLocalNested`, `dFormalPairsCall`, `dRefElem`) in `tests/tsymex_0016_prc05r_lent.nim`, c and cpp, at walker 875"
 cells = []
 pins = ["tsymex_0016_prc05r_lent"]
+
+[[row]]
+id = "INT-119"
+table = "5.8c"
+title = "`tsymex_0016_int6u_hostpush_prec` no longer compiled: the PRC-05n Table-parameter scan read a type off a name that is a pragma expression"
+class = "compile failure"
+state = "closed"
+note = "closed on `wip/w5-i119` (no walker version change). Cause: PRC-05n (73211b97, 2026-12-09) added `tabParamsUserEq`, which called `getTypeInst` on each formal parameter's name node. A template-produced routine writes its parameter `k {.inject.}`; that name is an `nnkPragmaExpr`, which carries no type, so the compiler stopped with `node has no type` at `dsl_typebridge.nim(640, 26)` (reached from `pinFind(eP1, ...)`, the `pairP` template's product). Every entry whose parameter is named with a pragma, whether written by a template or by hand, failed to compile the same way. The other `getTypeInst` calls added since 2026-12-05 in `src/nelli/smt` take a symbol (`f.sym`, a `nskParam` `t[0]`, a var or field symbol), never a formal's name node, so none shares the shape. Fix: the scan reads the pragma expression's symbol, then the declared type expression `d[^2]`, and a parameter whose type neither gives is a decline (`a parameter whose type is not readable`), never a skip: it may hold a Table with a program `==`. A pure compile fix: it changes no verdict that had one (the entries it reaches did not compile), so no walker bump."
+source = "the full sweep at 8c847310 (s8c84-c), first red in s9c52 (9c52f04e)"
+evidence = "RED: i119 local c build of `tsymex_0016_int6u_hostpush_prec` and of `tsymex_0016_prc05n_usereq` (the new pins), `Error: node has no type`; local c builds of `tsymex_0016_int75_fortuple`, `_int79_seqlitloop`, `_int80_seqconcat` (the same line in the sweep) compile and pass; eos GREEN labels i119-c, i119-cpp (the `int6u_hostpush*` family and the PRC-05n, audit and census suites), i119-x-c, i119-x-cpp (int75_fortuple, int79_seqlitloop, int80_seqconcat), i119-y-c, i119-y-cpp (k10aa_axis); results are in the handoff entry"
+cells = []
+pins = ["tsymex_0016_int6u_hostpush_prec", "tsymex_0016_prc05n_usereq", "tsymex_0016_int75_fortuple", "tsymex_0016_int79_seqlitloop", "tsymex_0016_int80_seqconcat", "tsymex_0016_k10aa_axis"]

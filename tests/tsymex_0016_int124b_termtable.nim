@@ -183,6 +183,48 @@ suite "INT-124e: a single root's shape is read once":
     for i in 0 ..< 25: discard queryTermCount(ctx, [r])
     check termShapeWalks - w0 == 1
     check termShapeHits - h0 == 24
-    # multi-root queries are not cached: nothing counted
-    discard queryTermCount(ctx, [r, r])
-    check termShapeHits - h0 == 24
+
+  test "a query's roots are walked once however many steps ask for the shape":
+    ## `checkExact` hands one query to the solvers of up to six steps, each
+    ## of which asked `queryShape` for the same roots.
+    let ctx = newContext()
+    let a = mkIntVar(ctx, "a")
+    let b = mkIntVar(ctx, "b")
+    let r1 = (a + b) > mkInt(ctx, 1)
+    let r2 = (a * b) < mkInt(ctx, 9)
+    let want = distinctNodes(ctx, @[r1, r2])
+    let w0 = termShapeWalks
+    let h0 = termShapeHits
+    for i in 0 ..< 6: check queryShape(ctx, [r1, r2]).terms == want
+    check termShapeWalks - w0 == 1
+    check termShapeHits - h0 == 5
+    # another order, or another list, is another query
+    check queryShape(ctx, [r2, r1]).terms == want
+    check queryShape(ctx, [r1]).terms == distinctNodes(ctx, @[r1])
+    check termShapeWalks - w0 == 3
+
+suite "INT-124e: a kept model answers a root once":
+  ## `satByModel` asks each kept model each root the model's own query lacked,
+  ## newest first, at every query of a path: a model that fits none of them
+  ## is asked the same newest root again and again.
+  test "the verdict is the evaluation's, and a root is evaluated once":
+    let ctx = newContext()
+    satModels = @[]
+    let x = mkIntVar(ctx, "x")
+    let s = newSolver(ctx)
+    s.add x > mkInt(ctx, 5)
+    check s.check() == zsSat
+    let m = s.model()
+    keepSatModel(ctx, m, [x > mkInt(ctx, 5)])
+    let fits = x > mkInt(ctx, 2)         # true in every model of x > 5
+    let misses = x < mkInt(ctx, 3)       # false in every model of x > 5
+    let h0 = satEvalHits
+    let e0 = satEvalMisses
+    for i in 0 ..< 6:
+      check satByModel(ctx, [x > mkInt(ctx, 5), fits])
+      check not satByModel(ctx, [x > mkInt(ctx, 5), misses])
+    # two roots, six asks each: two evaluations, ten answers from the record
+    check satEvalMisses - e0 == 2
+    check satEvalHits - h0 == 10
+    check holdsIn(m, fits)
+    check not holdsIn(m, misses)

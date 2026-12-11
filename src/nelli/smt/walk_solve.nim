@@ -4343,11 +4343,13 @@ proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
   ## RFC-0016 PRC-41b: and whether it holds an `fmodBits` circuit
   ## (`fmodTermIds`).
   let tt = termTableFor(ctx)   # RFC-0016 INT-124b
-  # RFC-0016 INT-124e: one root, no `fmodBits` circuit anywhere: the table's
-  # per-node shape, walked once (`satByModel` counts each root of each query
-  # against each kept model).
-  if roots.len == 1 and fmodTermIds.len == 0:
-    let sh = tt.rootShape(roots[0].raw)
+  # RFC-0016 INT-124e: no `fmodBits` circuit anywhere: one root's shape is the
+  # table's per-node one, walked once (`satByModel` counts each root of each
+  # query against each kept model); a query's is kept for the steps that ask
+  # it again (`rootsShape`).
+  if fmodTermIds.len == 0:
+    let sh = if roots.len == 1: tt.rootShape(roots[0].raw)
+             else: tt.rootsShape(roots)
     return (sh.terms, sh.seqMention, false)
   let marks = fmodTermIds.toHashSet
   var w = tt.beginWalk(roots)
@@ -7210,6 +7212,25 @@ proc modelHolds*(ctx: Z3Context; m: Z3Model; root: Z3Bool): bool =
   chargeWalkWork()
   holdsIn(m, root)
 
+var satEvalHits* {.threadvar.}: int
+  ## RFC-0016 INT-124e. `satByModel` roots answered from a kept model's
+  ## record (`modelSays`) instead of an evaluation, over the thread's life.
+var satEvalMisses* {.threadvar.}: int
+  ## RFC-0016 INT-124e. Roots `modelSays` evaluated.
+
+proc modelSays*(sm: var SatModel; ctx: Z3Context; root: Z3Bool): bool =
+  ## RFC-0016 INT-124e. `holdsIn(sm.m, root)`, evaluated once per root: a
+  ## query's roots are asked of each kept model again at every later query
+  ## of the path, and a model that fits none of them is asked the same
+  ## root each time. The caller's charges are its own and stand.
+  let id = astId(ctx, root.raw)
+  if id in sm.evals:
+    inc satEvalHits
+    return sm.evals[id].holds
+  inc satEvalMisses
+  result = holdsIn(sm.m, root)
+  sm.evals[id] = (root: root, holds: result)
+
 proc satByModel*(ctx: Z3Context; query: openArray[Z3Bool]): bool =
   ## RFC-0016 int6 D1d. Some kept model satisfies every root of `query`: the
   ## query is SAT, with no search. The roots the model's own query lacked (a
@@ -7235,7 +7256,7 @@ proc satByModel*(ctx: Z3Context; query: openArray[Z3Bool]): bool =
       left -= n
       chargeWalkerTerms(n)
       chargeWalkWork()
-      if not holdsIn(satModels[i].m, query[j]):
+      if not modelSays(satModels[i], ctx, query[j]):
         ok = false
         break
     if ok and not satModels[i].checked:

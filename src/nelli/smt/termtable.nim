@@ -41,8 +41,14 @@ type
     shapeTerms*: int32        ## distinct terms reachable from this node
     shapeSeq*: bool           ## one of them is of a sequence sort
 
+  ShapeEntry = object
+    key: seq[int32]           ## the roots' node indices, in order
+    terms: int
+    seqMention: bool
+
   TermTable* = ref object
     ctx*: Z3Context
+    shapes: seq[ShapeEntry]   ## the last `maxShapeEntries` multi-root shapes
     nodes*: seq[TermNode]
     byId: Table[int, int32]
     mark: seq[uint32]
@@ -53,6 +59,7 @@ type
     gen: uint32
 
 const maxTermTables* = 4
+const maxShapeEntries* = 16
 
 var termTables {.threadvar.}: seq[TermTable]
 
@@ -175,3 +182,27 @@ proc rootShape*(tt: TermTable; root: RawZ3Ast): tuple[terms: int, seqMention: bo
   tt.nodes[ix].shapeSeq = sq
   tt.nodes[ix].shapeDone = true
   (n, sq)
+
+proc rootsShape*(tt: TermTable; roots: openArray[Z3Bool]):
+    tuple[terms: int, seqMention: bool] =
+  ## RFC-0016 INT-124e. The same for a list of roots: the distinct terms
+  ## reachable from any of them. `checkExact` hands one query's roots to each
+  ## of its steps' solvers (`ownContextSolver`), and each asked for the
+  ## shape again; the last few answers are kept by the roots' node indices
+  ## (the same indices, in the same order, are the same set of terms).
+  var key = newSeq[int32](roots.len)
+  for i, r in roots: key[i] = tt.intern(r.raw)
+  for e in tt.shapes:
+    if e.key == key:
+      inc termShapeHits
+      return (e.terms, e.seqMention)
+  inc termShapeWalks
+  var w = tt.beginWalk(roots)
+  while true:
+    let v = tt.next(w)
+    if v < 0: break
+    inc result.terms
+    if not result.seqMention and tt.isSeqSort(v): result.seqMention = true
+  if tt.shapes.len >= maxShapeEntries: tt.shapes.delete(0)
+  tt.shapes.add ShapeEntry(key: key, terms: result.terms,
+                           seqMention: result.seqMention)

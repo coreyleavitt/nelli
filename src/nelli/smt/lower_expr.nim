@@ -48,6 +48,8 @@ import ./arith_regime
 import ./definedness
 import ./variant_layout as vl
 import ./abstraction
+import ./groundfold
+export groundfold
 import ./symval
 import ./walk_state
 import ./walk_types
@@ -2617,13 +2619,13 @@ template binBV*(a, b: SymVal, op: untyped): SymVal =
   doAssert a.kind == b.kind, "binBV: width mismatch"
   case a.kind
   of svBV8:
-    liftBV(op(a.bv8, b.bv8), a.signed)
+    liftBV(foldBvBin(op, a.bv8, b.bv8), a.signed)
   of svBV16:
-    liftBV(op(a.bv16, b.bv16), a.signed)
+    liftBV(foldBvBin(op, a.bv16, b.bv16), a.signed)
   of svBV32:
-    liftBV(op(a.bv32, b.bv32), a.signed)
+    liftBV(foldBvBin(op, a.bv32, b.bv32), a.signed)
   of svBV64:
-    liftBV(op(a.bv64, b.bv64), a.signed)
+    liftBV(foldBvBin(op, a.bv64, b.bv64), a.signed)
   else:
     raise newException(ValueError, "binBV on non-BV SymVal")  # [raise-audited: category-c: BV-arithmetic-only reachability (Nim has no structural arithmetic operators for tuple/seq/table/set/variant without operator overloading, which this DSL subset does not support)]
 
@@ -2687,13 +2689,13 @@ template cmpBV*(a, b: SymVal, sop, uop: untyped): SymVal =
   else:
     case a.kind
     of svBV8:
-      ofBool(if useSigned: sop(a.bv8,  b.bv8)  else: uop(a.bv8,  b.bv8))
+      ofBool(foldBvCmp(useSigned, sop, uop, a.bv8, b.bv8))
     of svBV16:
-      ofBool(if useSigned: sop(a.bv16, b.bv16) else: uop(a.bv16, b.bv16))
+      ofBool(foldBvCmp(useSigned, sop, uop, a.bv16, b.bv16))
     of svBV32:
-      ofBool(if useSigned: sop(a.bv32, b.bv32) else: uop(a.bv32, b.bv32))
+      ofBool(foldBvCmp(useSigned, sop, uop, a.bv32, b.bv32))
     of svBV64:
-      ofBool(if useSigned: sop(a.bv64, b.bv64) else: uop(a.bv64, b.bv64))
+      ofBool(foldBvCmp(useSigned, sop, uop, a.bv64, b.bv64))
     else:
       # N46 (round-6 re-review): was a raw `raise newException`. `cmpBV` is
       # reached, unguarded, from `lowerCmp`'s catch-all `else` dispatch
@@ -2720,13 +2722,13 @@ template divBV*(a, b: SymVal): SymVal =
   let s = a.signed
   case a.kind
   of svBV8:
-    liftBV((if s: bvsdiv(a.bv8,  b.bv8)  else: bvudiv(a.bv8,  b.bv8)), s)
+    liftBV(foldBvDiv(s, bvsdiv, bvudiv, a.bv8, b.bv8), s)
   of svBV16:
-    liftBV((if s: bvsdiv(a.bv16, b.bv16) else: bvudiv(a.bv16, b.bv16)), s)
+    liftBV(foldBvDiv(s, bvsdiv, bvudiv, a.bv16, b.bv16), s)
   of svBV32:
-    liftBV((if s: bvsdiv(a.bv32, b.bv32) else: bvudiv(a.bv32, b.bv32)), s)
+    liftBV(foldBvDiv(s, bvsdiv, bvudiv, a.bv32, b.bv32), s)
   of svBV64:
-    liftBV((if s: bvsdiv(a.bv64, b.bv64) else: bvudiv(a.bv64, b.bv64)), s)
+    liftBV(foldBvDiv(s, bvsdiv, bvudiv, a.bv64, b.bv64), s)
   else:
     raise newException(ValueError, "divBV on non-BV SymVal")  # [raise-audited: category-c: BV-arithmetic-only reachability (see binBV)]
 
@@ -2740,13 +2742,13 @@ template modBV*(a, b: SymVal): SymVal =
   let s = a.signed
   case a.kind
   of svBV8:
-    liftBV((if s: bvsrem(a.bv8,  b.bv8)  else: bvurem(a.bv8,  b.bv8)), s)
+    liftBV(foldBvDiv(s, bvsrem, bvurem, a.bv8, b.bv8), s)
   of svBV16:
-    liftBV((if s: bvsrem(a.bv16, b.bv16) else: bvurem(a.bv16, b.bv16)), s)
+    liftBV(foldBvDiv(s, bvsrem, bvurem, a.bv16, b.bv16), s)
   of svBV32:
-    liftBV((if s: bvsrem(a.bv32, b.bv32) else: bvurem(a.bv32, b.bv32)), s)
+    liftBV(foldBvDiv(s, bvsrem, bvurem, a.bv32, b.bv32), s)
   of svBV64:
-    liftBV((if s: bvsrem(a.bv64, b.bv64) else: bvurem(a.bv64, b.bv64)), s)
+    liftBV(foldBvDiv(s, bvsrem, bvurem, a.bv64, b.bv64), s)
   else:
     raise newException(ValueError, "modBV on non-BV SymVal")  # [raise-audited: category-c: BV-arithmetic-only reachability (see binBV)]
 
@@ -2790,10 +2792,10 @@ template eqBV*(a, b: SymVal): SymVal =
     placeholderCmpDecline(a, b, "equality (==) of")
   else:
     case a.kind
-    of svBV8:  ofBool(a.bv8  == b.bv8)
-    of svBV16: ofBool(a.bv16 == b.bv16)
-    of svBV32: ofBool(a.bv32 == b.bv32)
-    of svBV64: ofBool(a.bv64 == b.bv64)
+    of svBV8:  ofBool(foldBvEq(a.bv8, b.bv8, false))
+    of svBV16: ofBool(foldBvEq(a.bv16, b.bv16, false))
+    of svBV32: ofBool(foldBvEq(a.bv32, b.bv32, false))
+    of svBV64: ofBool(foldBvEq(a.bv64, b.bv64, false))
     else:
       # N46 (round-6 re-review): was a raw `raise newException`. `eqBV` is
       # reached, unguarded, from `lowerCmp`'s catch-all `bEq` dispatch for
@@ -2821,10 +2823,10 @@ template neBV*(a, b: SymVal): SymVal =
     placeholderCmpDecline(a, b, "inequality (!=) of")
   else:
     case a.kind
-    of svBV8:  ofBool(a.bv8  != b.bv8)
-    of svBV16: ofBool(a.bv16 != b.bv16)
-    of svBV32: ofBool(a.bv32 != b.bv32)
-    of svBV64: ofBool(a.bv64 != b.bv64)
+    of svBV8:  ofBool(foldBvEq(a.bv8, b.bv8, true))
+    of svBV16: ofBool(foldBvEq(a.bv16, b.bv16, true))
+    of svBV32: ofBool(foldBvEq(a.bv32, b.bv32, true))
+    of svBV64: ofBool(foldBvEq(a.bv64, b.bv64, true))
     else:
       # N46: same walk-reachable structural-`!=` hazard as `eqBV` above --
       # see its comment. The placeholder-svSeq case is peeled off above
@@ -3113,9 +3115,9 @@ proc arithInt*(a, b: SymVal, op: IRBinop): SymVal =
              else: none(Interval)
            else: none(Interval)
   case op
-  of bAdd: SymVal(kind: svInt, zi: a.zi + b.zi, ziWidth: rw, ziSigned: rs, ziIvl: ri)
-  of bSub: SymVal(kind: svInt, zi: a.zi - b.zi, ziWidth: rw, ziSigned: rs, ziIvl: ri)
-  of bMul: SymVal(kind: svInt, zi: a.zi * b.zi, ziWidth: rw, ziSigned: rs, ziIvl: ri)
+  of bAdd: SymVal(kind: svInt, zi: foldIntBin('+', a.zi, b.zi), ziWidth: rw, ziSigned: rs, ziIvl: ri)
+  of bSub: SymVal(kind: svInt, zi: foldIntBin('-', a.zi, b.zi), ziWidth: rw, ziSigned: rs, ziIvl: ri)
+  of bMul: SymVal(kind: svInt, zi: foldIntBin('*', a.zi, b.zi), ziWidth: rw, ziSigned: rs, ziIvl: ri)
   of bDiv: SymVal(kind: svInt, zi: truncDivInt(a.zi, b.zi).q, ziWidth: rw, ziSigned: rs)
   of bMod: SymVal(kind: svInt, zi: truncDivInt(a.zi, b.zi).r, ziWidth: rw, ziSigned: rs)
   else: raise newException(ValueError, "arithInt: not an arithmetic op")  # [raise-audited: category-c: op-narrowed by caller dispatch (arithInt's op set is pre-restricted by lowerArith before dispatch)]

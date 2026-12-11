@@ -1782,12 +1782,14 @@ pins = ["tsymex_0016_prc51_dupfield", "tsymex_0016_prc50_dupresid", "tsymex_0016
 [[row]]
 id = "PRC-39"
 table = "5.2m"
-state = "open"
-note = "renumbered from PRC-36 (duplicate id), K1a-ids"
+state = "closed"
+note = "renumbered from PRC-36 (duplicate id), K1a-ids. Closed at walker 879 (placeholder). Design: `rewriteCursorLocals` (`dsl_parser.nim`, run beside `devirtProcLets` on every routine body) spells a provable `{.cursor.}` local as its source before the walk: the declaration is dropped and each use of the cursor is a copy of the source's own node, so a write to either name shows in the other and every by-name analysis (the lent and view proofs, `mayResizeSeq`, `namedOnlyAlias`) reads the source. Admitted: a cursor over a plain local or module-level `seq` variable or a local `ref` variable (a `let` cursor too, a cursor of a cursor through the chain, in a loop, unused), and a cursor of a type with no destructor (a scalar), which is a plain copy and keeps the local with the pragma dropped. Everything else keeps `feLocalPragma` with a message naming the shape (PRC-54 to PRC-59). The pragma-axis row `local/cursor` is `read` now, no longer declined; `align`, `volatile`, `codegenDecl` and the other non-allowlisted local pragmas keep their decline. Native probe (`zz_p39_probe`, c and cpp, orc, identical): a source write shows through a seq cursor (9), a write through the cursor shows in the source (8), a ref cursor both ways, a cursor of a cursor and a cursor to a field or an element alias; an int, `Pod` and `array[3, int]` cursor is a plain copy; an object with a seq field copies its scalar fields and shares the seq; a string built at run time aliases and a literal-backed one is copied at the first write; a resized or reassigned source leaves the cursor reading the freed buffer (stale header, undefined). refc (refused at import, D-0016-7) ignores the pragma on a seq. Verdicts change: `feLocalPragma` -> exact for the admitted shapes (`tsymex_0016_w1b_localpragma` varCursor and letCursor, `sxSat`)."
 home = "W1-b"
 source = "W1-b's designed decline; three-way row in the handoff (2026-11-07, W1-z)"
 moves = "an exact local `{.cursor.}` model: a cursor local is a non-owning alias of its source's storage (no copy, no destroy), so `var c {.cursor.} = gs; gs[0] = 9` reads 9 through `c`; replaces `feLocalPragma` for `cursor` only, other non-allowlisted local pragmas keep the decline; native pins on c and cpp"
-cells = []
+evidence = "RED p39-red1 (14 failures), GREEN p39-g2 (c, rc=0, prc39_cursor), p39-g1 (c: w1b_localpragma, k3c_pragmaaxis, CR2_cachekey rc=0), mutation p39-mut1 (cursor as a copy: 4 pin groups red), probes p39-probe1c (c, c refc) and p39-probe1p (cpp)"
+cells = ["pragma:local/cursor"]
+pins = ["tsymex_0016_prc39_cursor", "tsymex_0016_w1b_localpragma"]
 
 [[row]]
 id = "PRC-40"
@@ -6097,3 +6099,81 @@ source = "the full sweep at 8c847310 (s8c84-c), first red in s9c52 (9c52f04e)"
 evidence = "cause by commit message and diff (06a34259 adds the NewFinalize arm; its test changes omit m1_folded); GREEN: i122-c, i122-cpp"
 cells = ["magic:NewFinalize"]
 pins = ["tsymex_0016_m1_folded"]
+
+[[row]]
+id = "PRC-54"
+table = "5.2m"
+title = "a `{.cursor.}` over a `string`: a literal-backed payload is copied at the first write, so the alias holds only for a heap payload"
+state = "open"
+note = "`feLocalPragma` \"cursor of a string\", pinned `dStrSrc` and `dStrLit` in `tests/tsymex_0016_prc39_cursor.nim`. Probed natively (c and cpp, orc, `zz_p39_probe`): a cursor over a string built at run time (`gstr.add 'd'`) aliases it, a write to either name shows in the other; a cursor over a literal-backed string (`var s = \"hello\"`) does not, because the first write through either name copies the payload (`prepareMutation`), so `c[0]` stays `'h'` after `s[0] = 'J'`. The walk does not track whether a string's payload is a literal, so the cursor is declined for every string. Exactness needs the payload's provenance (literal, or heap after a write or an append) as a walker fact."
+home = "W1-b"
+source = "PRC-39 (split 2026-12-10)"
+moves = "a model of a string's payload provenance (literal-backed or heap), after which `str.srcwrite` (alias) and `str.lit` (copy) are both exact; native pins on c and cpp"
+evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-55"
+table = "5.2m"
+title = "a `{.cursor.}` over an object, tuple or array that holds managed memory: its plain fields are copied and its seq, string and ref fields are shared"
+state = "open"
+note = "`feLocalPragma` \"cursor of an aggregate\", pinned `dAggregate`. Probed natively (c and cpp, orc): `var c {.cursor.} = o` with `Mix = object (n: int, s: seq[int])` copies `n` (a later `o.n = 9` leaves `c.n` at 1) and shares `s` (`o.s[0] = 9` shows in `c.s[0]`; `c.s[1] = 5` shows in `o.s[1]`); an object or array with no managed field (`Pod`, `array[3, int]`) is a plain copy, as a scalar is. The rewrite spells a cursor as its source whole, which is wrong for the plain fields."
+home = "W1-b"
+source = "PRC-39 (split 2026-12-10)"
+moves = "a per-field cursor: a plain-copy local for the scalar fields and the source's own name for each managed one; the destructor-free aggregate (`Pod`, an array of scalars) is a plain copy and could ride the scalar arm now; native pins on c and cpp"
+evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-56"
+table = "5.2m"
+title = "a `{.cursor.}` over a field, an element, a formal or a call result"
+state = "open"
+note = "`feLocalPragma` \"not a plain local or global variable\", pinned `dField`, `dElem`, `dFormal`. Probed natively (c and cpp, orc): `var c {.cursor.} = o.s` and `= s[1]` alias the field and the element (`field.c0` and `elem.c0` read 9 after the source's write). The rewrite handles a bare `var` or `let` source only; a field path is stable (`c` -> `o.s`), but the source-moved proof (`mayResizeSeq` over a root) has no field-path form, and an element's index may change between the bind and a use. A formal may alias a caller's variable."
+home = "W1-b"
+source = "PRC-39 (split 2026-12-10)"
+moves = "the source-moved proof over a field path (`o.s`: no resize or reassignment of `o.s` or `o`), and an element with a constant index or an index no statement writes; native pins on c and cpp"
+evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-57"
+table = "5.2m"
+title = "a source resized or reassigned while the cursor is in scope: natively a use after free, not modelled as undefined"
+state = "open"
+note = "`feLocalPragma` \"dangles\", pinned `dSourceGrow`, `dSourceWhole`, `dRefReassign`, `dCalleeGrow`, `dCalleeWhole`. Probed natively (c and cpp, orc): `s.add` past capacity or `s = @[7, 8, 9]` frees the buffer the cursor still points at, and `c.len` / `c[0]` read the stale header (`dangle.grow` read 3 where the source holds 1004, `dangle.whole` read the old 1): a read of freed memory, and a non-owning ref to an object whose last owner was reassigned is the same. The walk declines every such scope, whether or not the cursor is read after the move. Exactness is a use-after-free halt (an `ubUseAfterFree`-style kind) on the first read of the cursor after the move, with the cursor read before the move (and not after) exact as the alias."
+home = "W1-b"
+source = "PRC-39 (split 2026-12-10)"
+moves = "a definedness kind for a read through a dangling cursor, raised at the first use after the source's resize or reassignment, and the cursor's uses before the move exact; the same proof PRC-05q uses (`readsEndBeforeWrite`) bounds a cursor whose last use precedes the move"
+evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-58"
+table = "5.2m"
+title = "a `{.cursor.}` that is itself resized, passed as a `var` actual, copied or captured, or a scope that calls a nested routine"
+state = "open"
+note = "`feLocalPragma` \"cursor is resized\", pinned `dCursorAdd`, `dCursorVarArg`, `dNested`. Probed natively (c and cpp, orc): `f(c)` with `proc f(q: var seq[int]) = q[0] = 5` writes the source's element (`arg.s0` = 5), and `var d = c` is a real copy (`copyout.d0` = 1). A resize through the cursor (`c.add 1`) moves the cursor's own buffer pointer and not the source's, leaving the source dangling. The rewrite refuses any use of the cursor that is not an element access, a length or another read-only builtin, because after it the cursor's name is the source's and a resize would be modelled as the source's."
+home = "W1-b"
+source = "PRC-39 (split 2026-12-10)"
+moves = "a `var` actual of the cursor's element-only callee (`calleeStoresElementsOnly`) and a copy `var d = c` (a by-value read of the source) as admitted uses; native pins on c and cpp"
+evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-59"
+table = "5.2m"
+title = "a write through a `{.cursor.}` over a module-level seq or a `let` seq, and a cursor over a module-level `ref`"
+state = "open"
+note = "`feLocalPragma` \"written through\" and \"module-level ref\", pinned `dGlobalThrough`, `dGlobalRef`. A write through a cursor is spelled as a write to the source in the walked body, but a routine that is walked as a callee of another is read by name from its original body (`calleeStoresElementsOnly`, `mayResizeSeq`, `calleeOuterSyms`), where the cursor's store is not a store to the global; a `let` source reads as read-only. A module-level `ref` may be reassigned by any routine, which the by-name scans over a local do not cover. Both are exact when the effect summaries read the rewritten body."
+home = "W1-b"
+source = "PRC-39 (split 2026-12-10)"
+moves = "the by-name effect summaries (`calleeStoresElementsOnly` and its kin) reading a routine body with its cursors spelled away, after which a global seq's write through a cursor and a module-level ref's cursor are admitted; native pins on c and cpp"
+evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]

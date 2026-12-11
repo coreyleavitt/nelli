@@ -1984,8 +1984,9 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 768
     ## RFC-0016 PRC-05t (768->870, a placeholder number): `inc`, `dec` and `swap` on an element of a seq reached through a `ref` or `ptr` to it are the element's read and store through the plain assignment's arm: exact where each declined. Verdicts change; key bytes do not.
     ## RFC-0016 PRC-05s (769->875, a placeholder number): `pairs` over a module-level seq whose element holds no counted reference is exact past a callee's resize, reassignment or `setLen` of it (the variable is Nim's copy; no cursor from a global); before, `feUnsupportedOp` "memory".
-    check symexWalkerVersion == "770"
-    check parseInt(symexWalkerVersion) >= 770
+    ## RFC-0016 PRC-39 (770->879, a placeholder number): a local `{.cursor.}` over a plain `seq` or `ref` variable is the source's alias (rewritten to the source's name before the walk): a write to the source reads through the cursor, a write through it shows in the source; a source moved while it lives, and every other shape, keeps a named `feLocalPragma` decline. Verdicts change; key bytes do not.
+    check symexWalkerVersion == "771"
+    check parseInt(symexWalkerVersion) >= 771
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

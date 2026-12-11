@@ -6,7 +6,7 @@
 # above it. A changed exact-row count must be re-measured.
 typeclass	38	38
 typeop	33	33
-pragma	157	163
+pragma	158	164
 magic	140	147
 stdlib	101	108
 build	11	13

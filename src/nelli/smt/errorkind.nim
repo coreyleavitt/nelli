@@ -663,9 +663,9 @@ type
                           ## and nothing is dropped: `classOf` is `dcFreshSymbol`,
                           ## a hit is replayed, an `sxUnsat` stands. sevError.
     feLocalPragma         ## RFC-0016 W1-b (W-02). A local `var` / `let` carries a
-                          ## pragma the walker does not model (`{.cursor.}`, which
-                          ## shares the memory the walk copies, `align`,
-                          ## `volatile` ...). The declaration is lowered as if it
+                          ## pragma the walker does not model (`align`,
+                          ## `volatile` ..., or a `{.cursor.}` whose shape
+                          ## PRC-39's rewrite does not prove). The declaration is lowered as if it
                           ## had none and the path that reaches it declines
                           ## (`dcSubstituted`). sevError.
     feEvalOrderUnmodelled ## RFC-0005 S8ax. An operand Nim checks where it

@@ -628,6 +628,7 @@ const pragmaSnippets = @[
   sn("local/compileTime", "t", "var V_x {.compileTime.} = 4"),
   sn("local/byaddr", "V_x", "var V_y = t\n  var V_x {.byaddr.} = V_y",
      top = "import std/decls"),
+  sn("local/cursor", "V_x[0]", "var V_y = @[t]\n  var V_x {.cursor.} = V_y\n  V_y[0] = 9"),
   sn("param/bycopy", "N_f(t)",
      top = "proc N_f(x {.bycopy.}: int): int = x * 2 + 1"),
   # --- the rows outside the first table ---------------------------------------

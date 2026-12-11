@@ -41,6 +41,7 @@ import std/strutils
 import z3
 
 import ./walk_log
+import ./termtable
 import ./types
 import ./abstraction
 import ./symval
@@ -2487,26 +2488,19 @@ proc seqLenBoundFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
         let y = bound(arg(2), depth + 1)
         if x >= 0 and y >= 0: result = max(x, y)
     memo[id] = result
-  var seen: HashSet[int]
-  var stack: seq[RawZ3Ast]
-  for r in roots: stack.add r.raw
-  while stack.len > 0 and result.len < maxLenBoundFacts:
-    let t = stack.pop()
-    let id = astId(ctx, t)
-    if id in seen: continue
-    seen.incl id
+  let tt = termTableFor(ctx)   # RFC-0016 INT-124b
+  var w = tt.beginWalk(roots)
+  while result.len < maxLenBoundFacts:
+    let ix = tt.next(w)
+    if ix < 0: break
     chargeWalkerTerms(1)
-    if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST: continue
-    let app = Z3_to_app(ctx.raw, t)
-    let n = int(Z3_get_app_num_args(ctx.raw, app))
-    if n == 1 and ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw,
-        app))) == kinds.strLen:
-      let x = Z3_get_app_arg(ctx.raw, app, 0)
+    if not tt.nodes[ix].isApp: continue
+    if tt.nodes[ix].args.len == 1 and tt.nodes[ix].kind == kinds.strLen:
+      let t = tt.nodes[ix].t.raw
+      let x = tt.nodes[ix].args[0].raw
       let b = bound(x, 0)
       if b >= 0 and not Z3_is_string(ctx.raw, x):
         result.add wrap[Z3Int](ctx, t) <= mkInt(ctx, b)
-    for i in 0 ..< n:
-      stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
 
 
 proc cNextAfter*(x, y: cdouble): cdouble {.importc: "nextafter",
@@ -2924,18 +2918,17 @@ proc seqLenCaps*(ctx: Z3Context; roots: openArray[Z3Bool]; cap: int):
              Z3_is_string(ctx.raw, other.raw) and
              kindOf(ctx, leaf) in [kinds.uninterp, kinds.select]:
             literalLeaves.incl astId(ctx, leaf.raw)
-  var seen: HashSet[int]
-  var stack: seq[Z3AnyAst]
-  for r in roots: stack.add toAnyAst(r)
-  while stack.len > 0:
-    let t = stack.pop()
-    let id = astId(ctx, t.raw)
-    if id in seen: continue
-    seen.incl id
+  let tt = termTableFor(ctx)   # RFC-0016 INT-124b
+  var w = tt.beginWalk(roots)
+  while true:
+    let ix = tt.next(w)
+    if ix < 0: break
     chargeWalkerTerms(1)
-    if getAstKind(t) != akApp: continue
-    let (decl, args) = unpackApp(t)
-    let k = ord(Z3_get_decl_kind(ctx.raw, decl))
+    if not tt.nodes[ix].isApp: continue
+    template t: untyped = tt.nodes[ix].t
+    template id: untyped = tt.nodes[ix].id
+    template args: untyped = tt.nodes[ix].args
+    let k = tt.nodes[ix].kind
     if k == kinds.strLen:   # RFC-0005 S8ba
       result.lens.add wrap[Z3Int](ctx, t.raw)
     if getSortKind(t) == skSeq and (k == kinds.uninterp or k == kinds.select):
@@ -2943,7 +2936,7 @@ proc seqLenCaps*(ctx: Z3Context; roots: openArray[Z3Bool]; cap: int):
       if id notin literalLeaves:   # RFC-0005 S8cd
         result.caps.add lenT <= capInt
       result.lens.add lenT   # RFC-0005 S8ba
-    elif byteLeaves.len > 0 and args.len == 2 and declName(ctx, decl) == "=":
+    elif byteLeaves.len > 0 and args.len == 2 and tt.nodeName(ix) == "=":
       let empty = mkString(ctx, "")
       let ff = mkString(ctx, "\xff")
       let (okA, chA) = byteTestChar(ctx, args[0])
@@ -2974,7 +2967,7 @@ proc seqLenCaps*(ctx: Z3Context; roots: openArray[Z3Bool]; cap: int):
       else: found = false
       if found:
         result.byteEqs.add (old: wrap[Z3Bool](ctx, t.raw), new: eqv)
-    elif not result.lastIndex and declName(ctx, decl) == "seq.last_indexof":
+    elif not result.lastIndex and tt.nodeName(ix) == "seq.last_indexof":
       result.lastIndex = true
     elif not result.lastIndex and args.len == 0 and k == kinds.uninterp:
       # RFC-0005 S8au: an `rfind` split stands for `seq.last_indexof`, and
@@ -2985,7 +2978,6 @@ proc seqLenCaps*(ctx: Z3Context; roots: openArray[Z3Bool]; cap: int):
       # rfind query is a cap decline instead of `sxSat`).
       let sp = registeredIndexSplit(ctx, t.raw)
       if sp >= 0 and indexSplits[sp].last: result.lastIndex = true
-    for a in args: stack.add a
 
 proc nimLenFacts*(ctx: Z3Context; lens: openArray[Z3Int]): seq[Z3Bool] =
   ## RFC-0005 S8ba. `len <= high(int)` for each length term `seqLenCaps`
@@ -3865,27 +3857,24 @@ proc mergeMemberships*(ctx: Z3Context; roots: openArray[Z3Bool]):
   # root is left as it is); one pass over its terms, each once, says so,
   # where the passes below walk each top-level conjunct's depth on its own.
   block:
-    var seen: HashSet[int]
-    var stack: seq[Z3AnyAst]
-    for r in roots: stack.add toAnyAst(r)
+    let tt = termTableFor(ctx)   # RFC-0016 INT-124b
+    var w = tt.beginWalk(roots)
     var found = false
-    while stack.len > 0:
-      let t = stack.pop()
-      let id = astId(ctx, t.raw)
-      if id in seen: continue
-      seen.incl id
+    while true:
+      let ix = tt.next(w)
+      if ix < 0: break
       chargeWalkerTerms(1)
-      if getAstKind(t) != akApp: continue
-      let k = kindOf(t)
-      let args = unpackApp(t).args
-      if k == kinds.inRe and args.len == 2 and
-         astId(ctx, args[1].raw) != byteReId:
+      if not tt.nodes[ix].isApp: continue
+      let k = tt.nodes[ix].kind
+      let nargs = tt.nodes[ix].args.len
+      if k == kinds.inRe and nargs == 2 and
+         tt.nodes[tt.nodes[ix].argIx[1]].id != byteReId:
         found = true
         break
-      if k == bk.notK and args.len == 1 and kindOf(args[0]) == kinds.inRe:
+      if k == bk.notK and nargs == 1 and
+         tt.kindAt(tt.nodes[ix].argIx[0]) == kinds.inRe:
         found = true
         break
-      for a in args: stack.add a
     if not found: return @roots
   type
     Lit = tuple[root, id: int, re: Z3AnyAst, neg: bool]
@@ -4353,21 +4342,16 @@ proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
   ## input of `seqSearchUnitWeight`'s rule, `ownContextCheck`).
   ## RFC-0016 PRC-41b: and whether it holds an `fmodBits` circuit
   ## (`fmodTermIds`).
-  var done: HashSet[int]
   let marks = fmodTermIds.toHashSet
-  var stack: seq[Z3AnyAst]
-  for c in roots: stack.add toAnyAst(c)
-  while stack.len > 0:
-    let t = stack.pop()
-    let id = astId(ctx, t.raw)
-    if id in done: continue
-    done.incl id
+  let tt = termTableFor(ctx)   # RFC-0016 INT-124b
+  var w = tt.beginWalk(roots)
+  while true:
+    let ix = tt.next(w)
+    if ix < 0: break
     inc result.terms
-    if not result.seqMention and getSortKind(t) == skSeq:
+    if not result.seqMention and tt.isSeqSort(ix):
       result.seqMention = true
-    if id in marks: result.fmod = true
-    if getAstKind(t) == akApp:
-      for a in unpackApp(t).args: stack.add a
+    if marks.len > 0 and tt.nodes[ix].id in marks: result.fmod = true
 
 proc queryTermCount*(ctx: Z3Context; roots: openArray[Z3Bool]): int =
   ## The `terms` of `queryShape`.
@@ -4583,6 +4567,96 @@ proc ensureIntDivDeclKinds*() =
     bvneg: kindOf(ctx, (-v).raw), bvsub: kindOf(ctx, (v - v).raw),
     bvadd: kindOf(ctx, (v + v).raw))
 
+proc divFactsOfNode*(ctx: Z3Context; t: Z3AnyAst; k: int;
+                    args: seq[Z3AnyAst]): seq[Z3Bool] =
+  ## RFC-0016 INT-124b. `divRangeFacts`'s facts of the one node `t` (an
+  ## application of decl kind `k` over `args`), a function of the node alone.
+  ensureIntDivDeclKinds()
+  let kinds = intDivDeclKinds
+  let (idiv, imod) = (kinds.idiv, kinds.imod)
+  if k != idiv and k != imod and k != kinds.bv2nat and k != kinds.sbv2int:
+    return   # no fact of any form below; the numerals are not built
+  let zero = mkInt(ctx, 0)
+  let one = mkInt(ctx, 1)
+  let two = mkInt(ctx, 2)
+  proc negated(ctx: Z3Context; x: Z3AnyAst): Option[Z3AnyAst] =
+    ## `y` when `x` is `bvneg y` or `0 - y`.
+    if getAstKind(x) != akApp: return none(Z3AnyAst)
+    let (d, xs) = unpackApp(x)
+    let xk = ord(Z3_get_decl_kind(ctx.raw, d))
+    if xk == kinds.bvneg and xs.len == 1: return some(xs[0])
+    if xk == kinds.bvsub and xs.len == 2 and getAstKind(xs[0]) == akNumeral and
+       $Z3_get_numeral_string(ctx.raw, xs[0].raw) == "0":
+      return some(xs[1])
+    none(Z3AnyAst)
+  let yNeg = if (k == kinds.bv2nat or k == kinds.sbv2int) and args.len == 1:
+               negated(ctx, args[0])
+             else: none(Z3AnyAst)
+  if yNeg.isSome:
+    # `bv2int(-y)`, unsigned or signed (see the doc comment).
+    let signed = k == kinds.sbv2int and kinds.sbv2int != kinds.bv2nat
+    let yRaw = yNeg.get.raw
+    let ySort = ctx.checkErr Z3_get_sort(ctx.raw, yRaw)
+    let w = int(Z3_get_bv_sort_size(ctx.raw, ySort))
+    let yInt = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, yRaw, signed))
+    let tInt = wrap[Z3Int](ctx, t.raw)
+    proc bvNum(text: string): RawZ3Ast =
+      ctx.checkErr Z3_mk_numeral(ctx.raw, text.cstring, ySort)
+    if signed:
+      # `low` of width W is the bit pattern 2^(W-1) (W <= 64 here).
+      let isLow = wrap[Z3Bool](ctx, checkedEq(ctx, yRaw,
+        bvNum($(1'u64 shl (w - 1)))))
+      result.add tInt == ite(isLow, yInt, zero - yInt)
+    else:
+      let isZero = wrap[Z3Bool](ctx, checkedEq(ctx, yRaw, bvNum("0")))
+      let twoWText = if w >= 64: "18446744073709551616" else: $(1'u64 shl w)
+      let twoW = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw,
+        twoWText.cstring, ctx.checkErr Z3_mk_int_sort(ctx.raw)))
+      result.add tInt == ite(isZero, zero, twoW - yInt)
+    return
+  if (k != idiv and k != imod) or args.len != 2 or getSortKind(t) != skInt:
+    return
+  let e = wrap[Z3Int](ctx, t.raw)
+  let a = wrap[Z3Int](ctx, args[0].raw)
+  let b = wrap[Z3Int](ctx, args[1].raw)
+  # `|a| < |b|`: the quotient is 0 or +-1 and the pair is linear in `a`.
+  let posSmall = (b >= one) and (zero <= a) and (a <= b - one)
+  let negSmall = (b >= one) and (zero - b <= a) and (a <= zero - one)
+  let posSmallN = (b <= zero - one) and (zero <= a) and (a <= zero - one - b)
+  let negSmallN = (b <= zero - one) and (b <= a) and (a <= zero - one)
+  # S8aj: `|b| <= a < 2|b|`, the quotient is +-1 (see the doc comment).
+  let posNext = (b >= one) and (b <= a) and (a <= two * b - one)
+  let posNextN = (b <= zero - one) and (zero - b <= a) and
+                 (a <= zero - two * b - one)
+  if k == imod:
+    result.add implies(posNext, e == a - b)
+    result.add implies(posNextN, e == a + b)
+    result.add implies(b >= one, (zero <= e) and (e <= b - one))
+    result.add implies(b <= zero - one, (zero <= e) and (e <= zero - one - b))
+    result.add implies((b != zero) and (a >= zero), e <= a)
+    result.add implies(posSmall, e == a)
+    result.add implies(negSmall, e == a + b)
+    result.add implies(posSmallN, e == a)
+    result.add implies(negSmallN, e == a - b)
+    return
+  result.add implies(posSmall, e == zero)
+  result.add implies(negSmall, e == zero - one)
+  result.add implies(posSmallN, e == zero)
+  result.add implies(negSmallN, e == one)
+  result.add implies(posNext, e == one)
+  result.add implies(posNextN, e == zero - one)
+  let twoE = two * e
+  result.add implies((b >= one) and (a >= zero), (zero <= e) and (e <= a))
+  result.add implies((b >= two) and (a >= zero), twoE <= a)
+  result.add implies((b >= one) and (a < zero), (a <= e) and (e <= zero - one))
+  result.add implies((b >= two) and (a < zero), a <= twoE + one)
+  result.add implies((b <= zero - one) and (a >= zero),
+                     (zero - a <= e) and (e <= zero))
+  result.add implies((b <= zero - two) and (a >= zero), zero - a <= twoE)
+  result.add implies((b <= zero - one) and (a < zero),
+                     (one <= e) and (e <= zero - a))
+  result.add implies((b <= zero - two) and (a < zero), twoE <= one - a)
+
 proc divRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
   ## RFC-0005 S8ad. Linear bounds on every Int quotient `e = a div b` and
   ## remainder `r = a mod b` in `roots`. Z3's Int `div`/`mod` are Euclidean
@@ -4637,101 +4711,18 @@ proc divRangeFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
   ## it is, for a `+`/`-` numeral, between two views the query already
   ## holds -- `bvOffsetLinks`.)
   ensureIntDivDeclKinds()
-  let kinds = intDivDeclKinds
-  let (idiv, imod) = (kinds.idiv, kinds.imod)
-  let zero = mkInt(ctx, 0)
-  let one = mkInt(ctx, 1)
-  let two = mkInt(ctx, 2)
-  var seen: HashSet[int]
-  var stack: seq[Z3AnyAst]
-  for r in roots: stack.add toAnyAst(r)
-  while stack.len > 0:
-    let t = stack.pop()
-    let id = astId(ctx, t.raw)
-    if id in seen: continue
-    seen.incl id
+  let tt = termTableFor(ctx)
+  var w = tt.beginWalk(roots)
+  while true:
+    let ix = tt.next(w)
+    if ix < 0: break
     chargeWalkerTerms(1)
-    if getAstKind(t) != akApp: continue
-    let (decl, args) = unpackApp(t)
-    for a in args: stack.add a
-    let k = ord(Z3_get_decl_kind(ctx.raw, decl))
-    proc negated(ctx: Z3Context; x: Z3AnyAst): Option[Z3AnyAst] =
-      ## `y` when `x` is `bvneg y` or `0 - y`.
-      if getAstKind(x) != akApp: return none(Z3AnyAst)
-      let (d, xs) = unpackApp(x)
-      let xk = ord(Z3_get_decl_kind(ctx.raw, d))
-      if xk == kinds.bvneg and xs.len == 1: return some(xs[0])
-      if xk == kinds.bvsub and xs.len == 2 and getAstKind(xs[0]) == akNumeral and
-         $Z3_get_numeral_string(ctx.raw, xs[0].raw) == "0":
-        return some(xs[1])
-      none(Z3AnyAst)
-    let yNeg = if (k == kinds.bv2nat or k == kinds.sbv2int) and args.len == 1:
-                 negated(ctx, args[0])
-               else: none(Z3AnyAst)
-    if yNeg.isSome:
-      # `bv2int(-y)`, unsigned or signed (see the doc comment).
-      let signed = k == kinds.sbv2int and kinds.sbv2int != kinds.bv2nat
-      let yRaw = yNeg.get.raw
-      let ySort = ctx.checkErr Z3_get_sort(ctx.raw, yRaw)
-      let w = int(Z3_get_bv_sort_size(ctx.raw, ySort))
-      let yInt = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, yRaw, signed))
-      let tInt = wrap[Z3Int](ctx, t.raw)
-      proc bvNum(text: string): RawZ3Ast =
-        ctx.checkErr Z3_mk_numeral(ctx.raw, text.cstring, ySort)
-      if signed:
-        # `low` of width W is the bit pattern 2^(W-1) (W <= 64 here).
-        let isLow = wrap[Z3Bool](ctx, checkedEq(ctx, yRaw,
-          bvNum($(1'u64 shl (w - 1)))))
-        result.add tInt == ite(isLow, yInt, zero - yInt)
-      else:
-        let isZero = wrap[Z3Bool](ctx, checkedEq(ctx, yRaw, bvNum("0")))
-        let twoWText = if w >= 64: "18446744073709551616" else: $(1'u64 shl w)
-        let twoW = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw,
-          twoWText.cstring, ctx.checkErr Z3_mk_int_sort(ctx.raw)))
-        result.add tInt == ite(isZero, zero, twoW - yInt)
-      continue
-    if (k != idiv and k != imod) or args.len != 2 or getSortKind(t) != skInt:
-      continue
-    let e = wrap[Z3Int](ctx, t.raw)
-    let a = wrap[Z3Int](ctx, args[0].raw)
-    let b = wrap[Z3Int](ctx, args[1].raw)
-    # `|a| < |b|`: the quotient is 0 or +-1 and the pair is linear in `a`.
-    let posSmall = (b >= one) and (zero <= a) and (a <= b - one)
-    let negSmall = (b >= one) and (zero - b <= a) and (a <= zero - one)
-    let posSmallN = (b <= zero - one) and (zero <= a) and (a <= zero - one - b)
-    let negSmallN = (b <= zero - one) and (b <= a) and (a <= zero - one)
-    # S8aj: `|b| <= a < 2|b|`, the quotient is +-1 (see the doc comment).
-    let posNext = (b >= one) and (b <= a) and (a <= two * b - one)
-    let posNextN = (b <= zero - one) and (zero - b <= a) and
-                   (a <= zero - two * b - one)
-    if k == imod:
-      result.add implies(posNext, e == a - b)
-      result.add implies(posNextN, e == a + b)
-      result.add implies(b >= one, (zero <= e) and (e <= b - one))
-      result.add implies(b <= zero - one, (zero <= e) and (e <= zero - one - b))
-      result.add implies((b != zero) and (a >= zero), e <= a)
-      result.add implies(posSmall, e == a)
-      result.add implies(negSmall, e == a + b)
-      result.add implies(posSmallN, e == a)
-      result.add implies(negSmallN, e == a - b)
-      continue
-    result.add implies(posSmall, e == zero)
-    result.add implies(negSmall, e == zero - one)
-    result.add implies(posSmallN, e == zero)
-    result.add implies(negSmallN, e == one)
-    result.add implies(posNext, e == one)
-    result.add implies(posNextN, e == zero - one)
-    let twoE = two * e
-    result.add implies((b >= one) and (a >= zero), (zero <= e) and (e <= a))
-    result.add implies((b >= two) and (a >= zero), twoE <= a)
-    result.add implies((b >= one) and (a < zero), (a <= e) and (e <= zero - one))
-    result.add implies((b >= two) and (a < zero), a <= twoE + one)
-    result.add implies((b <= zero - one) and (a >= zero),
-                       (zero - a <= e) and (e <= zero))
-    result.add implies((b <= zero - two) and (a >= zero), zero - a <= twoE)
-    result.add implies((b <= zero - one) and (a < zero),
-                       (one <= e) and (e <= zero - a))
-    result.add implies((b <= zero - two) and (a < zero), twoE <= one - a)
+    if not tt.nodes[ix].isApp: continue
+    if not tt.nodes[ix].divDone:
+      tt.nodes[ix].divFacts = divFactsOfNode(ctx, tt.nodes[ix].t,
+                                             tt.nodes[ix].kind, tt.nodes[ix].args)
+      tt.nodes[ix].divDone = true
+    for f in tt.nodes[ix].divFacts: result.add f
 
 const factsFirstRLimit* = 1_000_000'u
   ## RFC-0005 S8ay (item 6). The budget of `checkCapped`'s facts-first
@@ -4783,23 +4774,19 @@ proc bvOffsetLinks*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
   let signedKind = kinds.sbv2int != kinds.bv2nat
   var viewed: HashSet[(int, bool)]
   var views: seq[tuple[t, arg: Z3AnyAst, signed: bool]]
-  var seen: HashSet[int]
-  var stack: seq[Z3AnyAst]
-  for r in roots: stack.add toAnyAst(r)
-  while stack.len > 0:
-    let t = stack.pop()
-    let id = astId(ctx, t.raw)
-    if id in seen: continue
-    seen.incl id
+  let tt = termTableFor(ctx)   # RFC-0016 INT-124b
+  var w = tt.beginWalk(roots)
+  while true:
+    let ix = tt.next(w)
+    if ix < 0: break
     chargeWalkerTerms(1)
-    if getAstKind(t) != akApp: continue
-    let (decl, args) = unpackApp(t)
-    for a in args: stack.add a
-    let k = ord(Z3_get_decl_kind(ctx.raw, decl))
-    if args.len == 1 and (k == kinds.bv2nat or (signedKind and k == kinds.sbv2int)):
+    if not tt.nodes[ix].isApp: continue
+    let k = tt.nodes[ix].kind
+    if tt.nodes[ix].args.len == 1 and
+       (k == kinds.bv2nat or (signedKind and k == kinds.sbv2int)):
       let signed = signedKind and k == kinds.sbv2int
-      viewed.incl (astId(ctx, args[0].raw), signed)
-      views.add (t: t, arg: args[0], signed: signed)
+      viewed.incl (tt.nodes[tt.nodes[ix].argIx[0]].id, signed)
+      views.add (t: tt.nodes[ix].t, arg: tt.nodes[ix].args[0], signed: signed)
   if views.len < 2: return
   let intSort = ctx.checkErr Z3_mk_int_sort(ctx.raw)
   proc intText(text: string): Z3Int =
@@ -4904,28 +4891,25 @@ proc bvIntInverseFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
     eqDeclKind = ord(Z3_get_decl_kind(pc.raw,
       Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, e)))) + 1
   let bv2nat = intDivDeclKinds.bv2nat
-  var seen: HashSet[int]
   var args1: seq[Z3AnyAst]
   var backs: seq[Z3AnyAst]   ## the `int2bv` terms
   var eqs: seq[Z3AnyAst]     ## the equalities
-  var stack: seq[Z3AnyAst]
-  for r in roots: stack.add toAnyAst(r)
-  while stack.len > 0:
-    let t = stack.pop()
-    let id = astId(ctx, t.raw)
-    if id in seen: continue
-    seen.incl id
+  let tt = termTableFor(ctx)   # RFC-0016 INT-124b
+  var w = tt.beginWalk(roots)
+  while true:
+    let ix = tt.next(w)
+    if ix < 0: break
     chargeWalkerTerms(1)
-    if getAstKind(t) != akApp: continue
-    let (decl, args) = unpackApp(t)
-    for a in args: stack.add a
-    let k = ord(Z3_get_decl_kind(ctx.raw, decl))
-    if args.len == 1 and k == bv2nat and not isNumeralAst(ctx, args[0].raw):
-      args1.add args[0]
-    elif args.len == 1 and k + 1 == int2bvDeclKind:
-      backs.add t
-    elif args.len == 2 and k + 1 == eqDeclKind:
-      eqs.add t
+    if not tt.nodes[ix].isApp: continue
+    let k = tt.nodes[ix].kind
+    let nargs = tt.nodes[ix].args.len
+    if nargs == 1 and k == bv2nat and
+       not isNumeralAst(ctx, tt.nodes[ix].args[0].raw):
+      args1.add tt.nodes[ix].args[0]
+    elif nargs == 1 and k + 1 == int2bvDeclKind:
+      backs.add tt.nodes[ix].t
+    elif nargs == 2 and k + 1 == eqDeclKind:
+      eqs.add tt.nodes[ix].t
   var done: HashSet[int]
   var views: seq[tuple[x, sv: Z3AnyAst; w: cuint]]
   for x in args1:
@@ -4933,7 +4917,7 @@ proc bvIntInverseFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
     if xid in done: continue
     done.incl xid
     let sv = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, x.raw, true))
-    if astId(ctx, sv.raw) notin seen: continue
+    if not tt.visited(w, tt.intern(sv.raw)): continue
     views.add (x: x, sv: sv,
                w: Z3_get_bv_sort_size(ctx.raw, ctx.checkErr Z3_get_sort(ctx.raw, x.raw)))
   if views.len == 0: return
@@ -8392,6 +8376,7 @@ proc resetWalkSolveState*(settings: SymexSettings) =
   ## thread's running totals (`ownContextUnits`, `symexZ3CallCount`, the
   ## counters a suite resets itself), the linked Z3's decl kinds (probed once
   ## per thread), and the stall deadline `beginStallDeadline` arms per walk.
+  resetTermTables()                                    ## RFC-0016 INT-124b: the run's term tables go with its context
   queryTimeoutMsCur = settings.budget.queryTimeoutMs   ## RFC-0005 S8bu
   queryTimedOutFlag = false                            ## RFC-0005 S8bu
   nativeStackCutFlag = false                           ## RFC-0005 S8ca

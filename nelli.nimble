@@ -2146,6 +2146,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc42h_orddollar",
             "tsymex_0016_prc42h_orddollar_undecided",
             "tsymex_0016_int124b_groundfold",
+            "tsymex_0016_int124b_termtable",
             "tsymex_0016_hrv13_api",
             "tsymex_0016_hrv13b_excmsg",
             "tsymex_0016_hrv13c_concolic_draws",

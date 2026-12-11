@@ -6389,3 +6389,8 @@ Full sweeps (s8c84, s9c52) ran `tsymex_rfc0005_s8ab_letaudit` to 377 s, 637 s an
 Not fixed: the `e8` walk (about 240 s with `loopArmInfeasible` at each unrolled iteration over an unknown-order table; SIGINT trace in the INT-124 evidence) is the one real cost left; a decline-first decision for it needs the walk's feTableIterOrder degrade read before the loop is unrolled.
 
 INT-124 landed (no walker change)
+
+## 2026-12-11 INT-124b opened on `wip/w5-i124b` (profile only, no walker change)
+
+`tsymex_0016_prc42h_orddollar_undecided` (`e8`, about 240 s) was profiled on the host; the full account is the INT-124b row. In short: 323 solver-reaching `loopArmInfeasible` calls make up 234 s of the walk, but the Z3 search is under 5 s of it; the cost is Nim-side preprocessing of each query's roots (`divRangeFacts`, `bvOffsetLinks`, `bvIntInverseFacts`, `mergeMemberships`, `seqLenCaps`, `queryShape`, `satByModel`: each a walk of the whole term DAG, 0.15 s early to 3.5 s late), and the DAGs are large because ground loop counters are built unfolded. A decline-first shortcut is unsound (a tainted path keeps its `sxUnsat`). A small-roots-first refutation was tried and dropped (verdict unchanged, no speed-up). No source change landed, no walker bump; `prc05nb_undecided_cap` is not yet profiled. Next step is candidate (1) or (2) in the row, with its own RED (a work counter on the preprocessing term visits, `chargeWalkerTerms`).
+

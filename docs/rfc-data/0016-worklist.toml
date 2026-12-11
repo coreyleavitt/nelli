@@ -6311,3 +6311,15 @@ source = "INT-124"
 evidence = "host probes `i124b-probe1.log` to `i124b-probe9.log` (per-call dt, per-pass accumulators, deletion-minimised core) in the scratchpad"
 cells = []
 pins = ["tsymex_0016_prc42h_orddollar_undecided", "tsymex_0016_prc05nb_undecided_cap"]
+
+[[row]]
+id = "INT-125"
+table = "5.8c"
+title = "`tsymex_0016_prc51_dupfield` case s9 (`for o in s: dTake(o)` over a `var` seq) went `sxUnknown` (`feGlobalRouteUnproved`) at integration"
+class = "regression"
+state = "closed"
+note = "closed on `wip/w5-i125` (walker 774 -> 887). Cause: merge 187459e4 (PRC-05a/05d, walker 608), found by bisect over the first-parent merges between the g15 gate (e869c8ad) and 9c52f04e: 203 and 204 green, 202 red. PRC-05a's read-again view of a `lent` loop (`items` over a seq, the variable spelled `c[k]`) applied to every loop over a named `var` seq, including one whose body writes nothing. The variable's `=dup` sink sites (`dTake(o)`) then read `c[k]`, which `parseDupSite` does not model (a local symbol or a field path only), so the route proof counted an unmodelled hook copy and opened every global (`feGlobalRouteUnproved`, `sxUnknown`). A precision regression: the route is provable and the pre-merge walk was exact; native truth is unchanged. Fix: `lentLoopWhy`, the pure predicate behind `lentLoopDecline`, gates the view, so it applies only where the by-value walk would decline the loop; a body that writes nothing keeps its local variable. Verdict change: s9, `sxUnknown` -> exact; key bytes change for such a loop. No check weakened."
+source = "the full sweeps s9c52 (9c52f04e) and s8c84 (8c847310); green in g15 (e869c8ad)"
+evidence = "RED: eos bisect c labels i125-b82, b164, b175, b190, b193, b196, b199, b202 (red) against i125-b203, b204, b205, b225, b246 (green); local per-case probe: only eS9 failed; GREEN: local probe, all twelve eS cases exact after the fix; eos verification labels i125-fix-c, i125-fix-cpp, i125-fix-aud, i125-fix-k8b (results are read by the lander, see the handoff entry)"
+cells = []
+pins = ["tsymex_0016_prc51_dupfield"]

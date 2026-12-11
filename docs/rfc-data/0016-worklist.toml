@@ -6039,3 +6039,15 @@ source = "the full sweep at 8c847310 (s8c84-c, failures `c.tsymex_0016_fieldhook
 evidence = "bisect: i111-b* (c, about 25 points over e869c8ad..784511f0 and the integration tail; green 9043d47e, red 895cbbdc onward); GREEN: i111-gate (c: fieldhooks, universe, allowlist_ceilings, CR2_cachekey, k8b_axes, e3b_readonly_wiring all rc=0), i111-fix2-cpp (cpp: fieldhooks rc=0; i111-fix-cpp was the first cpp run, red on the plain-variant pin)"
 cells = []
 pins = ["tsymex_0016_fieldhooks"]
+
+[[row]]
+id = "INT-113"
+table = "5.8c"
+title = "`tsymex_0016_hrv85e_seqord` pinned `parRet` (an unmasked `x * 10 + k` fold over a free Table key) as sxSat after PRC-05m's slot-count term moved the solver to the overflow path"
+class = "stale pin"
+state = "closed"
+note = "closed on `wip/w5-i113` (test-only, no walker version change). Cause: PRC-05m (9308dd46, merged at 70a88e2b, walker 755) holds a parameter Table's slot count to Nim's invariants; the model the solver returns for `parRet` changed from keys (1885799881131009, -18857998811310077), where the fold is exactly 13 and the target is hit, to (8070450532247928833, 220976621716312337), where `x * 10 + k` overflows. The raise is real: the witness replays natively to OverflowDefect (`over- or underflow`), `trusted`, and the hit stays reachable on other inputs, so neither verdict is a precision or soundness defect and the walker is not changed. The SUT, not the walker, was fragile: the pin tested the order of a returned parameter Table, and an unmasked fold over a free key also overflows. Fix: `parRet` masks each key (`k and 15`), so the fold cannot overflow and the sat pin and its `parRetNo` refutation again test the free order; the unmasked shape stays as `parRetWide`, pinned as hit-or-overflow (`sxSat` or `sxRaised`, each replayed natively by pinFind) with the reason."
+source = "the full sweep at 8c847310 (s8c84-c, failures `c.tsymex_0016_hrv85e_seqord`; also red at sbbe7)"
+evidence = "bisect on eos (c, standalone shape, first-parent landings): i113-bis4-* (afdbf2cb, 4f0c7086, c82f78a1, 7a46c486) and i113-bis5-463835e2 sxSat; i113-bis5-70a88e2b, -9202ca66, -7ed14843, i113-bis3-*, i113-bis2-* and i113-dbg4-c (b70c8700) sxRaised with the native OverflowDefect replay; GREEN: i113-fix-c, i113-fix-cpp"
+cells = []
+pins = ["tsymex_0016_hrv85e_seqord"]

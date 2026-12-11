@@ -44,19 +44,62 @@
 ## the child writing a line.
 import std/[unittest, os, osproc, strutils, sets, tables, times]
 import nelli/engine/markers
-when defined(posix):
-  import std/posix
 
 const
   childEnv* = "NELLI_NATIVE_CHILD"
   us = '\x1f'
 
-when defined(windows):
+# --- the host seam --------------------------------------------------------------
+# The one place this module asks which host it runs on. Everything below speaks
+# to the host through these procs and constants, so every host runs the same
+# assertions and the same code; only the spawn primitive and how a death is
+# read differ.
+when defined(posix):
+  import std/posix
+  proc cExit(c: cint) {.importc: "_exit", header: "<unistd.h>", noreturn.}
+  const
+    nullDevice = "/dev/null"
+    canFork = true
+    faultIsSignal = true      ## a fault code is a signal number, not an OS exception
+  proc muteErrorDialogs(): uint32 = 0
+  proc restoreErrorDialogs(prev: uint32) = discard
+  proc nimReportExit(rc: int): bool =
+    ## Nim's own fatal-signal report ends the process with exit code 1.
+    rc == 1
+  proc faultCode(rc: int): int =
+    ## The signal a shell-style exit `128 + n` stands for, else 0.
+    if rc > 128 and rc - 128 <= 64: rc - 128 else: 0
+  proc forkNow(): int = int(fork())
+  proc reapNow(pid: int; block0: bool; rc: var int): bool =
+    ## True once `pid` has ended, with its shell-style exit in `rc`.
+    var status: cint
+    let r = waitpid(Pid(pid), status, if block0: 0.cint else: WNOHANG)
+    if r == Pid(pid):
+      rc = if WIFSIGNALED(status): 128 + int(WTERMSIG(status))
+           else: int(WEXITSTATUS(status))
+      return true
+    r < 0
+  proc killNow(pid: int) = discard kill(Pid(pid), SIGKILL)
+else:
   proc cExit(c: cint) {.importc: "_exit", header: "<stdlib.h>", noreturn.}
   proc ncSetErrorMode(mode: uint32): uint32
     {.importc: "SetErrorMode", stdcall, dynlib: "kernel32".}
-else:
-  proc cExit(c: cint) {.importc: "_exit", header: "<unistd.h>", noreturn.}
+  const
+    nullDevice = "NUL"
+    canFork = false
+    faultIsSignal = false
+  proc muteErrorDialogs(): uint32 =
+    ## No crash dialog (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX): a
+    ## child's fault ends it instead of waiting for a click.
+    ncSetErrorMode(0x0001'u32 or 0x0002'u32)
+  proc restoreErrorDialogs(prev: uint32) = discard ncSetErrorMode(prev)
+  proc nimReportExit(rc: int): bool = true
+  proc faultCode(rc: int): int =
+    ## An NT status with the error bits set is an OS exception; its code is `rc`.
+    if (cast[uint32](int32(rc)) and 0xC0000000'u32) == 0xC0000000'u32: rc else: 0
+  proc forkNow(): int = -1
+  proc reapNow(pid: int; block0: bool; rc: var int): bool = true
+  proc killNow(pid: int) = discard
 
 let inProc = getEnv("NELLI_NATIVE_INPROC").len > 0
   ## Debugging and A/B timing only: run every native side in this process, as
@@ -185,7 +228,7 @@ proc initChild() =
   childOcc = parseInt(f[2]); childOrd = parseInt(f[3])
   childMode = f[4]
   childOut = open(f[5], fmAppend)
-  discard stdout.reopen(when defined(windows): "NUL" else: "/dev/null", fmWrite)
+  discard stdout.reopen(nullDevice, fmWrite)
   discard stderr.reopen(f[6], fmWrite)
 
 initChild()
@@ -251,15 +294,13 @@ proc classify(rc: int; err: string): Death =
   for (txt, n) in [("SIGSEGV: Illegal storage access", 11),
                    ("SIGFPE: Arithmetic error", 8),
                    ("SIGABRT", 6), ("SIGBUS", 7), ("SIGILL", 4)]:
-    if txt in err and rc != 0 and (defined(windows) or rc == 1):
+    if txt in err and rc != 0 and nimReportExit(rc):
       result.kind = dkSignal; result.code = n; return
-  when defined(windows):
-    let code = cast[uint32](int32(rc))
-    if (code and 0xC0000000'u32) == 0xC0000000'u32:
-      result.kind = dkOsException; result.code = rc; return
-  else:
-    if rc > 128 and rc - 128 <= 64:
-      result.kind = dkSignal; result.code = rc - 128; return
+  let fault = faultCode(rc)
+  if fault != 0:
+    result.kind = if faultIsSignal: dkSignal else: dkOsException
+    result.code = fault
+    return
   result.kind = dkExit; result.code = rc
 
 var childSeq = 0
@@ -296,14 +337,13 @@ proc runChild*(mode: string): Trace =
   var args: seq[string]
   if curTest.len > 0:
     args.add (if curSuite.len > 0: curSuite & "::" & curTest else: curTest)
-  when defined(windows):
-    let prev = ncSetErrorMode(0x0001'u32 or 0x0002'u32)
+  let prev = muteErrorDialogs()
   var p: Process
   try:
     p = startProcess(getAppFilename(), args = args, options = {poParentStreams})
   finally:
     delEnv(childEnv)
-    when defined(windows): discard ncSetErrorMode(prev)
+    restoreErrorDialogs(prev)
   var lastSize = -1'i64
   var lastProgress = epochTime()
   var poll = 1
@@ -343,64 +383,54 @@ proc runChild*(mode: string): Trace =
   else:
     result.death = classify(rc, tail)
 
-when defined(posix):
-  let useFork = getEnv("NELLI_NATIVE_REEXEC").len == 0
-else:
-  const useFork = false
+let useFork = canFork and getEnv("NELLI_NATIVE_REEXEC").len == 0
 
 proc forkChild*(mode: string; body: proc () {.closure.}): Trace =
-  ## POSIX: the native side `body` in a forked copy of this process.
-  when defined(posix):
-    inc childSeq
-    let dir = getTempDir() / ("nelli-nc-" & $getCurrentProcessId() & "-" & $childSeq)
-    createDir(dir)
-    let outP = dir / "out"
-    let errP = dir / "err"
-    writeFile(outP, "")
-    flushFile(stdout); flushFile(stderr)
-    let pid = fork()
-    if pid < 0: raiseOSError(osLastError())
-    if pid == 0:
-      childOn = true; childTarget = true; childMode = mode
-      childOut = open(outP, fmAppend)
-      discard stdout.reopen("/dev/null", fmWrite)
-      discard stderr.reopen(errP, fmWrite)
-      nativeChildMain(body)
-    var status: cint
-    var lastSize = -1'i64
-    var lastProgress = epochTime()
-    var poll = 1
-    var timedOut = false
-    while true:
-      let r = waitpid(pid, status, WNOHANG)
-      if r == pid: break
-      if r < 0: break
-      sleep(poll)
-      if poll < 20: poll = poll * 2
-      let sz = try: getFileSize(outP) except OSError, IOError: 0'i64
-      if sz != lastSize:
-        lastSize = sz
-        lastProgress = epochTime()
-      let bound = if sz > 0: nativeBoundMs else: nativeSetupBoundMs
-      if (epochTime() - lastProgress) * 1000.0 > float(bound):
-        timedOut = true
-        discard kill(pid, SIGKILL)
-        discard waitpid(pid, status, 0)
-        break
-    parseTrace(outP, result)
-    let err = try: readFile(errP) except IOError, OSError: ""
-    removeDir(dir)
-    let tail = if err.len > 1500: err[^1500 .. ^1] else: err
-    if timedOut:
-      result.death = Death(kind: dkTimeout, err: tail)
-    elif result.finished:
-      discard
-    else:
-      let rc = if WIFSIGNALED(status): 128 + int(WTERMSIG(status))
-               else: int(WEXITSTATUS(status))
-      result.death = classify(rc, tail)
-  else:
+  ## Where the host can `fork`: the native side `body` in a forked copy of this
+  ## process.
+  inc childSeq
+  let dir = getTempDir() / ("nelli-nc-" & $getCurrentProcessId() & "-" & $childSeq)
+  createDir(dir)
+  let outP = dir / "out"
+  let errP = dir / "err"
+  writeFile(outP, "")
+  flushFile(stdout); flushFile(stderr)
+  let pid = forkNow()
+  if pid < 0: raiseOSError(osLastError())
+  if pid == 0:
+    childOn = true; childTarget = true; childMode = mode
+    childOut = open(outP, fmAppend)
+    discard stdout.reopen(nullDevice, fmWrite)
+    discard stderr.reopen(errP, fmWrite)
+    nativeChildMain(body)
+  var rc = 0
+  var lastSize = -1'i64
+  var lastProgress = epochTime()
+  var poll = 1
+  var timedOut = false
+  while not reapNow(pid, false, rc):
+    sleep(poll)
+    if poll < 20: poll = poll * 2
+    let sz = try: getFileSize(outP) except OSError, IOError: 0'i64
+    if sz != lastSize:
+      lastSize = sz
+      lastProgress = epochTime()
+    let bound = if sz > 0: nativeBoundMs else: nativeSetupBoundMs
+    if (epochTime() - lastProgress) * 1000.0 > float(bound):
+      timedOut = true
+      killNow(pid)
+      discard reapNow(pid, true, rc)
+      break
+  parseTrace(outP, result)
+  let err = try: readFile(errP) except IOError, OSError: ""
+  removeDir(dir)
+  let tail = if err.len > 1500: err[^1500 .. ^1] else: err
+  if timedOut:
+    result.death = Death(kind: dkTimeout, err: tail)
+  elif result.finished:
     discard
+  else:
+    result.death = classify(rc, tail)
 
 proc runNative*(mode: string; body: proc () {.closure.}): Trace =
   ## The native side `body` of the entered pin, in a child (`mode` "W" or

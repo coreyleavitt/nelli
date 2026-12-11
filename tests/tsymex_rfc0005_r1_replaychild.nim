@@ -257,6 +257,15 @@ when defined(posix):
           "PROBE reFinished bound=true why="
 else:
   import std/unittest
+  import nelli/smt/types
+  import ./s8cu_helpers
   suite "R1-18/19/20: the replay child":
-    test "POSIX only":
-      skip()
+    const why = "POSIX only: the SUTs kill themselves with signals, probe " &
+      "pipes with `fstat` and plant symlinks; the Windows legs prove the " &
+      "replay child through the replay suites"
+    test "R1-18: a flooding or hit-looping child (POSIX only)":
+      skipCell(cellKey(axConstruct, "replay/child/limits"), why)
+    test "R1-19: a child whose status was lost (POSIX only)":
+      skipCell(cellKey(axConstruct, "replay/child/lifecycle"), why)
+    test "R1-20, R1-23: the private directory and the inherited marker (POSIX only)":
+      skipCell(cellKey(axConstruct, "replay/child/startup"), why)

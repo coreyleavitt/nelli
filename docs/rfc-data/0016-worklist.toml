@@ -6347,3 +6347,27 @@ source = "INT-117"
 evidence = "i117-g3 (c: the qIncIdx twin, beSolverUndef)"
 cells = []
 pins = ["tsymex_0016_i117_fieldstrstep"]
+
+[[row]]
+id = "INT-115"
+table = "5.8c"
+title = "no generator checked the walker's verdicts against native execution for runtime storage fidelity (literal-backed strings, copy and move, `var` borrows of an element, holders other than a local)"
+class = "harness"
+state = "closed"
+note = "closed on `wip/w5-i115` (test generator and suites only, no walker change). `tests/s0016_k8c_storage.nim` enumerates origin {literal, literal then `[]=`, `newString`/`newSeq`, `&` concat, copy of a literal by assignment} x op {inc, dec, swap, store, add, setLen, alias then write the original, `sink` then write the original, a `var` element borrow, a borrow plus growth} for one holder {local, `var` param, object field, seq element, ref field, global} and one element kind {string, seq[int]}: 50 programs a suite, three targets each (`new`, `old`, `aux`), judged by `pinExactImpl` through the INT-114 child runner, so a native SIGSEGV is an outcome. Twelve suites (`tsymex_0016_k8c_<holder>_<kind>`) plus `tsymex_0016_k8c_findings`. A walker verdict contradicted natively, a witness native does not reproduce, or a native crash under a definite verdict is a finding; a decline is counted. Reuses `GenOutcome`'s `OutKind`, `captureRes` and `pinExactImpl`; does not use `Case`/`emitCases` (bound to `Prog`'s two-int8 signature). Findings: INT-128."
+source = "RFC-0016 INT-115; INT-114"
+evidence = "local string holder (c): 150 runs, 12 findings, all `var char` borrow (INT-128); local seq holder (c): 135 exact, 15 declined (borrow plus growth), 0 findings, 17 s of runs. The other ten suites are unrun at the hand-off: see the handoff entry."
+cells = []
+pins = ["tsymex_0016_k8c_findings", "tsymex_0016_k8c_local_str", "tsymex_0016_k8c_local_seq"]
+
+[[row]]
+id = "INT-128"
+table = "5.8c"
+title = "SOUNDNESS: a `var char` borrow of a string's element (`bump(h[k])`, `proc bump(c: var char) = inc c`) is not written back: false `sxUnsat` for the changed element and false `sxSat` for the unchanged one"
+class = "soundness"
+state = "open"
+note = "Found by INT-115 at a local string holder, every origin (literal, owned, `newString`, concat, copy). `var h = \"ab\"; h[0] = 'a'; let before = h[k]; bump(h[k]); if h[k] != before: symexTarget(\"new\")` over `k in 0 .. 1`: the walker answers `sxUnsat` for `new` and `sxSat` for `old` (trusted); native hits `new` for k = 0 and 1, so the `old` witness does not hit. The same shape with a seq element through `var int` is exact. For a literal-backed string native dies with SIGSEGV, and the walker's definite verdict is wrong there too (it should decline). Not diagnosed: the call of a routine with a `var char` parameter at a string element seems to bind the parameter to a copy. The other string holders were not run at the hand-off: they may add shapes."
+source = "INT-115"
+evidence = "k8c-local-str (c): 12 findings, `tests/tsymex_0016_k8c_findings.nim` pins the shape expected-red (`pinExact` must fail) beside a seq control and a literal-inc decline."
+cells = []
+pins = ["tsymex_0016_k8c_findings"]

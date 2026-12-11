@@ -875,6 +875,12 @@ type
     iekStrChars      ## RFC-0005 S8ca: the `openArray[char]` view of a string
                      ## (`strArgs = [s]`): the walk's openArray is a seq, of
                      ## `s.len` chars, element `i` the byte `s[i]`.
+    iekStrOwned      ## RFC-0016 INT-112: whether the string `s` (`strArgs =
+                     ## [s]`) owns its memory (a Bool): false for a string
+                     ## still on a literal's shared read-only bytes (Nim
+                     ## copies them on the first `[]=`, `add` or `setLen`,
+                     ## not on a write through a `var char`), a term for a
+                     ## string whose ownership the walk holds as one.
     iekStrFromChars  ## RFC-0005 S8ca: the string `s` (`strArgs = [s, a]`)
                      ## after its `var openArray[char]` view `a` (a seq of
                      ## the same length) was written: byte `i` is `a[i]`.
@@ -1190,7 +1196,8 @@ type
        iekStrConcat,
        iekIntToStr, iekStrToInt, iekRadixFmt, iekStrUnsupported,
        iekStrToLower, iekStrToUpper, iekRuneToStr, iekStrStrip,
-       iekStrInOptionRegion, iekStrSetAt, iekStrChars, iekStrFromChars:
+       iekStrInOptionRegion, iekStrSetAt, iekStrChars, iekStrFromChars,
+       iekStrOwned:
       ## Phase 15 Cluster S (S1 scaffolding). Uniform payload: operands in
       ## `strArgs`; `strOp` names the surface op (for the unsupported
       ## diagnostic). S2–S11 read these; they are otherwise inert in S1.
@@ -3377,7 +3384,8 @@ const StrOpKinds* = {
   iekIntToStr, iekStrToInt, iekRadixFmt, iekStrUnsupported,
   iekStrToLower, iekStrToUpper, iekRuneToStr, iekStrStrip,
   iekStrInOptionRegion,
-  iekStrSetAt, iekStrChars, iekStrFromChars}   ## RFC-0005 S8ca
+  iekStrSetAt, iekStrChars, iekStrFromChars,   ## RFC-0005 S8ca
+  iekStrOwned}   ## RFC-0016 INT-112
   ## Phase 15 Cluster S: the uniform-payload string-op expression kinds.
 
 proc mkStrOp*(kind: IRExprKind, op: string, args: seq[IRExpr] = @[],

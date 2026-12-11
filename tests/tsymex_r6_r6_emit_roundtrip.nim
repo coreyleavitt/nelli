@@ -969,7 +969,8 @@ suite "R6 emit round-trip -- IRExpr kinds":
          iekStrToInt,
          iekRadixFmt, iekStrUnsupported, iekStrToLower, iekStrToUpper,
          iekRuneToStr, iekStrStrip, iekStrInOptionRegion,
-         iekStrSetAt, iekStrChars, iekStrFromChars:   # RFC-0005 S8ca
+         iekStrSetAt, iekStrChars, iekStrFromChars,   # RFC-0005 S8ca
+         iekStrOwned:   # RFC-0016 INT-112
         discard  ## "StrOpKinds shared arm" (2 tests: plain + strOp payload)
       of iekGetCurrentExn: discard               ## "iekGetCurrentExn"
       of iekGetCurrentExnMsg: discard            ## "iekGetCurrentExnMsg"

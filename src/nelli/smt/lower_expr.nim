@@ -4350,7 +4350,7 @@ proc degradeStrArm*(e: IRExpr, kind: SymexErrorKind, msg: string): SymVal =
     # Successful-path result is svBV8 unsigned (a Nim `char`).
     allocateSym(tInt(8, signed = false), freshDegradeName("__strArmDegrade"), fresh)
   of iekStrContains, iekStrStartsWith, iekStrEndsWith, iekStrMatch,
-     iekStrInOptionRegion:
+     iekStrInOptionRegion, iekStrOwned:
     allocateSym(tBool(), freshDegradeName("__strArmDegrade"), fresh)
   of iekStrSplit:
     allocateSym(tSeq(tString()), freshDegradeName("__strArmDegrade"), fresh)

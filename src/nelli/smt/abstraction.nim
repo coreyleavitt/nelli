@@ -189,6 +189,7 @@ proc tryEvalInterval*(e: IRExpr, ranges: RangeMap): Option[Interval] =
      iekStrToLower, iekStrToUpper, iekRuneToStr, ## Phase 16 A9/A7-S2: svString result, not int.
      iekStrStrip,                             ## ADR-0026: svString result, not int.
      iekStrSetAt, iekStrChars, iekStrFromChars, ## RFC-0005 S8ca: not int.
+     iekStrOwned,                             ## RFC-0016 INT-112: a Bool, not int.
      iekSeqSlice,                             ## v67: seq-view result, not int.
      iekSeqSplice,                            ## RFC-0005 S8bu: a seq, not int.
      iekSeqConcat,                            ## RFC-0016 INT-80: a seq, not int.

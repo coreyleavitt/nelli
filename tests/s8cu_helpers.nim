@@ -2789,6 +2789,11 @@ proc crashClassOn*(rc: int; output: string; expect: CrashExpect;
 proc crashClass(rc: int; output: string; expect: CrashExpect): bool =
   crashClassOn(rc, output, expect, defined(windows))
 
+proc nativeCrashIs*(rc: int; output: string; expect: CrashExpect): bool =
+  ## This host's reading of a child's exit (`crashClassOn` on the running
+  ## platform), for a test that judges a `runCrashForm` itself.
+  crashClass(rc, output, expect)
+
 when defined(windows):
   proc setErrorMode(mode: uint32): uint32
     {.importc: "SetErrorMode", stdcall, dynlib: "kernel32".}

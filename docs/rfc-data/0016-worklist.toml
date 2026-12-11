@@ -5987,12 +5987,12 @@ pins = ["tsymex_0016_prc05n_eqgaps"]
 id = "PRC-05u"
 table = "5.2b"
 title = "`inc`, `dec` or `swap` on a character of a string reached through a pointer (`inc(p[][k])` with `p: ptr string`) declines at the step"
-state = "open"
-note = "PRC-05t's `readWriteTarget` takes an element of a seq reached through a `ref` or `ptr`; the assignment `p[][i] = c` of a character through a pointer to a string is modelled too (S8ca, `iekStrSetAt`), but `inc` / `dec` on it go through the ordinal-bounds arm (`ordStepBounds`, a `char`) and `swap` of two characters reads `s[i]` byte-faithfully, neither pinned with a sat and a refuting twin through a pointer, so the shape keeps `feUnsupportedOp` \"`inc` on this receiver is not modelled\". Lift the pointee test in `readWriteTarget` to `itString` and pin each shape against the native run."
+state = "closed"
+note = "closed at walker 874 (placeholder). Design: `readWriteTarget` (PRC-05t) takes a `ref` / `ptr` pointee of kind `itString` as well as `itSeq`; nothing else changes, so the step is the existing lowering: the character read and bound (IndexDefect on an out-of-range index), the step through the `inc` arm's `char` ordinal bounds (`ordStepBounds`: `OverflowDefect` past '\\255' or below '\\0'), the store through the assignment's `p[][i] = c` arm (S8ca, `iekStrSetAt`), a call in the index hoisted once (PRC-28), and `swap`'s two reads both taken before either store (so `swap(p[][0], p[][0])` is the character itself). The walker (`symexWalkerVersion` 874, a placeholder) bumps; key bytes do not change. Verdicts change, `feUnsupportedOp` \"`inc` on this receiver is not modelled\" -> exact: `inc` and `dec` (with and without a count, a variable index), the overflow past '\\255' and the underflow below '\\0' (the defect, `sxRaised` under any target, each with a sat and an unsat twin, and the step to '\\255' itself not a defect), swap with aliasing indices (k == j), swap of two characters, and the index out of range (IndexDefect), all in the new `tests/tsymex_0016_prc05u_strstep.nim` (split out of `k6a_maywrite`, whose cpp run crossed the 900 s bound once these pins joined it: eos, load 45, the swap pins take 40-80 s each; every call terminates, p05u-i112p-cpp timing). SOUNDNESS CAVEAT, row INT-112: `inc` and `dec` on a character of a LITERAL-BACKED string crash natively (SIGSEGV, the write hits the literal's read-only bytes), and through a pointer this slice makes the walker answer that the label after the step is reachable, where it declined before; INT-112 is open and its pin records the answer. The exact pins use an unshared string (`s[0] = s[0]`), which is how a program that `inc`s a string character survives natively."
 source = "PRC-05t (split 2026-12-10)"
-evidence = "pinned `pinDecline` (`wStrInc`) in `tests/tsymex_0016_k6a_maywrite.nim`: `inc(p[][0])` on a `ptr string` keeps the named decline; `readWriteTarget` (`src/nelli/smt/dsl_parser.nim`) takes only a seq pointee"
+evidence = "eos: p05u-red1 (c, k6a, before the lowering: 11 failures, every new pin and the converted `wStrInc` red); p05u-mut2 (c, the string pointee reverted: 10 failures, the exact pins and the INT-112 pointer pin red); p05u-g5 (c: prc05u_strstep and k6a_maywrite rc=0), p05u-g7 (c: prc05u_strstep rc=0, with the local-shape pin), p05u-cpp5 (cpp, a snapshot before the local-shape pin test was added: prc05u_strstep, k6a_maywrite, s8ca_strings, s8ca_strings_b, s8ca_derefmut, r2b_blocksync); breadth p05u-g1 (c, 17 suites: CR2_cachekey, e3b_readonly_wiring, prc05r_lent, prc05a_lent, s8cn_lent, r2b_blocksync, A2a_atomicir_audit, s8ca_strings, s8ca_strings_b, s8ca_derefmut, s8ca_strings_byvalue, s8cl_strings, allowlist_ceilings, crh07_rawhold_census, admir, universe, k8b_axes all rc=0; k6a rc=1 there was the native crash of the first test version, `wStrInc` on a literal, fixed by unsharing); probes p05u-i112q-c, p05u-i112q-cpp, p05u-i112w-base. Failed runs on the way: p05u-g2 (my splice duplicated a suite), p05u-cpp2 / cpp4 (900 s kill of the combined suite, the cost above), p05u-g3 / cpp3 (infrastructure: toolchain drift check, push race)."
 cells = []
-pins = ["tsymex_0016_k6a_maywrite"]
+pins = ["tsymex_0016_prc05u_strstep"]
 
 [[row]]
 id = "INT-108"
@@ -6177,3 +6177,51 @@ moves = "the by-name effect summaries (`calleeStoresElementsOnly` and its kin) r
 evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "INT-112"
+table = "5.8c"
+title = "`inc` and `dec` on a character of a literal-backed string crash natively (SIGSEGV) where the walker, through a pointer, answers that the label after the step is reachable"
+class = "soundness"
+state = "closed"
+note = "closed at walker 878 (placeholder). Design: the walker already holds whose memory a string value is (`StrBuf`: `sbLiteral` from a literal, `sbOwned` from a `[]=` store, `add`, `setLen`, `&`, `$`, `newString`; a copy carries the value's, a merge of two keeps a term, `ownBit`), as SND-STRLIT built it for a `var char` actual (`bindVarLocs`). `inc` and `dec` of a character of a string now ask it: a new Bool string op `iekStrOwned` (`ownBit` of the string operand) guards the store in `parseIncDecLvalue`; a string known owned, or a term the path decides, is stepped exactly (the owned path runs, a term's other side is the decline), a literal's, and a string of unknown provenance, decline by name (`feUnsupportedOp`, halting the path): the verdict is `sxUnknown`, never a trusted `sxSat`/`sxUnsat`. The index check and the step's own OverflowDefect come first, as natively. `readWriteTarget` takes a string VARIABLE's character (local, `var` parameter, global) as well as PRC-05u's pointee, so local `inc`, `dec` and `swap` of a character are modelled (they declined). Ownership now also follows a string through a `ref` / `ptr` to it (`strOwnWrite` in `addrCellStore` and the whole-pointee deref write, `strOwnRead` in the deref read: a heap no modelled store made reads as unknown), which PRC-05u's exact pointer pins need. Not a new UbKind: SND-STRLIT's convention for the same native crash is a named decline, so no census, definedness or replay-judge table moves. Probe (eos i112-pr-c, i112-pr-cpp, identical): SIGSEGV for inc of a character of: a plain copy `var t = s` (and of the original after the copy is stored to), a `const`, a callee's literal result, a `var string` formal given a literal's string (also a global), a field of an object built from a literal, an element of a `seq[string]` (built or added), `s = s`, `swap(s, t)` of whole strings, `move`, `s = \"lit\"` after an unshared store, `\"a\" & \"b\"` and `\"ab\" & \"\"` (folded by the compiler: the typed AST is already one literal), a user `proc f(c: var char)` through `f(s[0])`, and a write through `addr s[0]`; no crash for a string from `let a = \"a\"; a & a`, `$n`, `newString`, `add` (also of `\"\"`), `setLen` (same, grow, shrink), a copy stored to, and a copy of an unshared string. `--mm:refc` NOT confirmed: the probe built with a `.nims` giving `--mm:refc` printed the default build's table, so the switch did not take effect (refc is refused by the walker anyway, D-0016-7). Verdicts change: PRC-05u's `inc(p[][0])` on a literal-backed string `sxSat` -> decline (also `dec`); local `inc`/`dec` of an owned string `sxUnknown` -> exact (after a store, an add, a setLen, `&`, a stored-to copy, through a `var` formal given an owned string); local `swap` of a character `sxUnknown` -> exact; the unshared pointer pins stay exact. Pins in `tests/tsymex_0016_prc05u_strstep.nim` (suite INT-112): declines with the native SIGSEGV replayed for the pointer, local, formal, reassigned-literal, copy, const, folded `&` and callee-result shapes; exact sat and refuting twins for the owned shapes; a path-dependent bit (owned side exact, literal side declined, the label only the literal side reaches never answered `sxSat`). Remaining, named: INT-116 (a literal's write as a crash verdict), INT-117 (a character of a field or a seq element), INT-118 (ownership through a `ptr`/`ref` heap read is per modelled store)."
+source = "PRC-05u (native replay)"
+evidence = "eos: probes i112-pr-c, i112-pr-cpp (the unprobed shapes, c and cpp identical); RED i112-red1 (c: 7 failures at the 874 base with the new tests: the version pin and every new group); GREEN i112-g1 (c: pointer pins declined, the heap carried no ownership), i112-g2 (c: prc05u_strstep rc=0, 18 tests); mutation i112-mut1 (c: the bit dropped, `iekStrOwned` always true: 2 failures, the literal decline pins and the path-dependent pin); breadth i112-bA (c: k6a_maywrite, s8ca_strings, _b, _byvalue, s8cl_strings, s8ca_derefmut, r2b_blocksync, S11_mutation, r6_emit_roundtrip, S2_strlit, prc_strview, crh07_substowned, strlit_view and _b.._h, s8bu_*), i112-bB (c: allowlist_ceilings, crh07_rawhold_census, admir, universe, CR2_cachekey, k8b_axes and the audit/census/ratchet/inventory/ceiling/wiring/totality/noproducer/inv1 suites), i112-bC (cpp: prc05u_strstep, s8ca_strings, _b, _byvalue, s8cl_strings); results in the handoff entry"
+cells = []
+pins = ["tsymex_0016_prc05u_strstep", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "INT-116"
+table = "5.8c"
+title = "a write through a `var char` into a literal-backed string is a native SIGSEGV the walker declines by name, where it could answer a crash verdict (the label after it unreachable, the defect reachable)"
+class = "precision"
+state = "open"
+note = "INT-112 stepped only a string the walk knows owns its memory and declined the rest, as SND-STRLIT does for a `var char` actual. A literal-backed string (`sbLiteral`, known) could instead be modelled as the defect it is: the label after the step unsat, and a crash kind (a new UbKind or a `ceSegv` exit the replay judges) reachable. That needs an errorkind row, a definedness entry, the census and replay-judge updates. Sound as is; precision only."
+source = "INT-112"
+evidence = ""
+cells = []
+pins = []
+
+[[row]]
+id = "INT-117"
+table = "5.8c"
+title = "`inc` / `dec` of a character of a string held in a field (`inc(o.f[i])`) or a seq element (`inc(q[k][i])`) declines as not modelled"
+class = "precision"
+state = "open"
+note = "Found by the INT-112 probe: natively both crash on a literal-backed string (c and cpp) and, built unshared, step. The walker declines the shape (`readWriteTarget` takes a string variable and a pointee only), so the verdict is sound; lifting it needs the field and element ownership the walk keeps (`seqOwn`, `Path.strOwn`) read at the step."
+source = "INT-112"
+evidence = "i112-pr-c, i112-pr-cpp (probe: objfield, objfield_asg, seqelem, seqadd, seqcopy: SIGSEGV)"
+cells = []
+pins = []
+
+[[row]]
+id = "INT-118"
+table = "5.8c"
+title = "ownership of a string behind a `ref` / `ptr` is known only through the stores the walk models; a heap another store changed reads as unknown and the step declines"
+class = "precision"
+state = "open"
+note = "INT-112 records whose memory a string cell holds at the address-cell store and the whole-pointee deref write (`strOwnWrite`), and reads it back at the deref (`strOwnRead`, valid only while the heap array is the one recorded). A string written by another path (a cross-sort propagate, a callee's write, a merge of heaps) reads as unknown, so `inc(p[][i])` declines there, soundly. Also unprobed: `--mm:refc` (the probe's `.nims` did not take effect; the walker refuses refc, D-0016-7) and the standard-library routines whose result might share a literal's bytes (`$` of a string is the identity)."
+source = "INT-112"
+evidence = ""
+cells = []
+pins = []

@@ -1593,6 +1593,7 @@ task test, "Run the test suite":
             "tsymex_rfc0005_s8cn_lent_f",
             "tsymex_rfc0005_s8cn_lentnative",
             "tsymex_0016_k6a_maywrite",
+            "tsymex_0016_prc05u_strstep",
             "tsymex_0016_k6b_hookcopy",
             "tsymex_0016_k6c_round",
             "tsymex_0016_e3b_readonly_wiring",

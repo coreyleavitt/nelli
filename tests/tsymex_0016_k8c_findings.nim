@@ -4,26 +4,18 @@
 ## An EXPECTED-RED test asserts that the pin FAILS, naming the reason: it is
 ## green while the walker is wrong and turns red the day the walker is fixed,
 ## which is the signal to replace it with the plain `pinExact` of the same
-## shape. A soundness finding is never recorded as a decline.
-import std/[unittest, strutils]
+## shape. A soundness finding is never recorded as a decline. (INT-128 was
+## the first; fixed at walker 890, its pins are exact below.)
+import std/unittest
 import nelli
 import nelli/symex
 import ./s8cu_helpers
 
-template failsWith(body: untyped; parts: varargs[string]): untyped =
-  var msg = ""
-  try: body
-  except PinFailure as e: msg = e.msg
-  check msg.len > 0
-  for part in parts: check part in msg
-
-proc ignore[T](x: T) = discard
-
 proc bump(c: var char) = inc c
 
-# INT-128 (soundness): the element of an owned string handed to a `var char`
-# parameter is not written back, so the walker's `new` is unsat and its `old`
-# is sat, and native reaches `new` (genStorage: any origin, op VarElem).
+# INT-128 (soundness, fixed at walker 890): the element of an owned string
+# handed to a `var char` parameter is written back (genStorage: any origin,
+# op VarElem). It was not, so `new` was unsat and `old` sat.
 proc varElemOwned(k: int) =
   if k < 0 or k > 1: return
   var h = "ab"
@@ -54,13 +46,9 @@ let cell = cellKey(faGeneric, "int115/storage")
 let doms = sampled([-1, 0, 1, 2])
 
 suite "INT-115 storage findings":
-  test "EXPECTED-RED INT-128: a var char borrow of an owned string's element is not written back (false unsat)":
-    failsWith(ignore(pinExact(varElemOwned, cell, tLabel("new"), doms)),
-              "walker says sxUnsat", "hits it natively")
-
-  test "EXPECTED-RED INT-128: the same shape's `old` is a false sat":
-    failsWith(ignore(pinExact(varElemOwned, cell, tLabel("old"), doms)),
-              "walker says sxSat", "does not hit natively")
+  test "INT-128: a var char borrow of an owned string's element is written back":
+    check pinExact(varElemOwned, cell, tLabel("new"), doms).status == sxSat
+    check pinExact(varElemOwned, cell, tLabel("old"), doms).status == sxUnsat
 
   test "control: a var int borrow of a seq element is exact":
     check pinExact(varElemSeq, cell, tLabel("new"), doms).status == sxSat

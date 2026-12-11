@@ -1838,6 +1838,8 @@ task test, "Run the test suite":
             "tsymex_0016_k8c_global_str",
             "tsymex_0016_k8c_global_seq",
             "tsymex_0016_k8c_findings",
+            # RFC-0016 INT-128: a `var char` borrow of a string element is written back.
+            "tsymex_0016_int128_varcharwb",
             # RFC-0016 INT-55: a by-reference base in a parsed routine.
             "tsymex_0016_int55_parsedbyref",
             # RFC-0016 INT-58 / INT-60: an unsat target past a float rounding;

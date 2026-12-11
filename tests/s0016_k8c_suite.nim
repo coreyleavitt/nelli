@@ -8,14 +8,6 @@ import ./s8cu_helpers
 import ./s0016_k8c_storage
 export unittest, strutils
 
-func recorded*(p: StProg; kind: StKind): bool =
-  ## A finding already opened as a work-list row, so the half stays a gate for
-  ## everything else: INT-128, a `var char` borrow of a string's element
-  ## (`bump(h[k])`) is not written back, for every origin (a worklist row,
-  ## pinned expected-red in `tsymex_0016_k8c_findings`). Seen at a local
-  ## holder; the other string holders are judged by the run, not assumed.
-  kind == skStr and p.op == opVarElem
-
 template storageHalf*(hld: static Holder; knd: static StKind;
                       tag, file: static string; runBatch: untyped;
                       known: seq[string] = @[]) =
@@ -48,7 +40,7 @@ template storageHalf*(hld: static Holder; knd: static StKind;
       for o in outs:
         if o.kind == okDisagree:
           let key = describeProg(progs[o.progId]) & "/" & o.label
-          if key notin known and not recorded(progs[o.progId], knd):
+          if key notin known:
             unexpected.add key & ": " & o.msg.splitLines()[0]
       for f in findingsOf(progs, outs, tag): echo f
       check unexpected.len == 0

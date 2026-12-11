@@ -1824,6 +1824,22 @@ task test, "Run the test suite":
             "tsymex_0016_k8b_axes_build_boundoff",
             "tsymex_0016_k8b_axes_build_objoff",
             "tsymex_0016_k8b_axes_build_fieldoff",
+            # RFC-0016 K8c INT-115: runtime storage fidelity, by holder x element kind
+            "tsymex_0016_k8c_local_str",
+            "tsymex_0016_k8c_local_seq",
+            "tsymex_0016_k8c_varparam_str",
+            "tsymex_0016_k8c_varparam_seq",
+            "tsymex_0016_k8c_field_str",
+            "tsymex_0016_k8c_field_seq",
+            "tsymex_0016_k8c_elem_str",
+            "tsymex_0016_k8c_elem_seq",
+            "tsymex_0016_k8c_ref_str",
+            "tsymex_0016_k8c_ref_seq",
+            "tsymex_0016_k8c_global_str",
+            "tsymex_0016_k8c_global_seq",
+            "tsymex_0016_k8c_findings",
+            # RFC-0016 INT-128: a `var char` borrow of a string element is written back.
+            "tsymex_0016_int128_varcharwb",
             # RFC-0016 INT-55: a by-reference base in a parsed routine.
             "tsymex_0016_int55_parsedbyref",
             # RFC-0016 INT-58 / INT-60: an unsat target past a float rounding;

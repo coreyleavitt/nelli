@@ -13691,6 +13691,26 @@ proc varLocOf(lv: NimNode; temp, mode: string;
         path.add "[" & ix
   locs.add (temp: temp, root: strVal(root), path: path, mode: mode, tys: @[])
 
+proc formalIsVar(calleeSym: NimNode; k: int): bool  ## RFC-0005 S8cq fwd decl
+
+proc calleeFormalIsVar(callee: NimNode; k: int): bool =
+  ## RFC-0016 INT-128. The `k`th formal of `callee` is a `var` formal: a user
+  ## routine by its definition, a magic or imported one (`inc`, `dec`,
+  ## `swap`) by its type, which has no body to read.
+  if callee.kind != nnkSym: return false
+  if formalIsVar(callee, k): return true
+  let ty = getTypeInst(callee)
+  if ty.kind != nnkProcTy or ty.len < 1 or ty[0].kind != nnkFormalParams:
+    return false
+  var pos = 0
+  for j in 1 ..< ty[0].len:
+    let d = ty[0][j]
+    if d.kind != nnkIdentDefs: continue
+    for _ in 0 ..< d.len - 2:
+      if pos == k: return d[^2].kind == nnkVarTy
+      inc pos
+  false
+
 proc charFormalReadOnly(callee: NimNode; idx: int; ptrFormal: bool;
                         seen: var seq[string]): bool =
   ## RFC-0016 SND-STRLIT-B. User routine `callee`'s `idx`-th formal is a
@@ -13757,6 +13777,12 @@ proc charFormalReadOnly(callee: NimNode; idx: int; ptrFormal: bool;
         if slot == 0: return false
       elif pk in {nnkHiddenAddr, nnkAddr, nnkDotExpr, nnkBracketExpr} or
            pk in nestedRoutineScanBoundary:
+        return false
+      elif pk in {nnkCall, nnkCommand} and slot >= 1 and
+           parent[0].kind == nnkSym and
+           calleeFormalIsVar(parent[0], slot - 1):
+        # RFC-0016 INT-128: the character handed to a `var` formal of a
+        # routine (`inc c`, `dec c`, `swap(c, d)`) is written through it.
         return false
       elif pk in {nnkCall, nnkCommand} and parent[0].kind == nnkSym and
            macros.strVal(parent[0]) in ["addr", "unsafeAddr"]:
@@ -14454,7 +14480,6 @@ proc byValueTouch(a: NimNode; touch: var seq[string]) =
   if sharedTouch notin touch: touch.add sharedTouch
 
 proc seqViewElems(n: NimNode; i: int): seq[int]  ## RFC-0005 S8cq fwd decl
-proc formalIsVar(calleeSym: NimNode; k: int): bool  ## RFC-0005 S8cq fwd decl
 
 proc localOwnedActual(bare: NimNode): bool =
   ## RFC-0005 S8cq. `bare` is a path in a local variable's own value, or a

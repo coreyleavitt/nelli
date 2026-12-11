@@ -6210,12 +6210,12 @@ id = "INT-117"
 table = "5.8c"
 title = "`inc` / `dec` of a character of a string held in a field (`inc(o.f[i])`) or a seq element (`inc(q[k][i])`) declines as not modelled"
 class = "precision"
-state = "open"
-note = "Found by the INT-112 probe: natively both crash on a literal-backed string (c and cpp) and, built unshared, step. The walker declines the shape (`readWriteTarget` takes a string variable and a pointee only), so the verdict is sound; lifting it needs the field and element ownership the walk keeps (`seqOwn`, `Path.strOwn`) read at the step."
+state = "closed"
+note = "closed at walker 886 (placeholder). Design: one funnel, INT-112's. `readWriteTarget` takes the character of a string held in a field path `dottedFieldShape` accepts (`o.f[i]`, a ref object's, a nested `o.i.s[i]`) or in an element of a seq variable at a pure index (`q[k][i]`); `parseIncDecLvalue` and `swap` then run the existing lowering, the store through `parseAsgn`'s field-write / element-write arms, behind the same `iekStrOwned` guard (`ownBit` of the string read at the step). A field's string reads its ownership from `Path.strOwn` (already stamped on the read); a `seq[string]` element read (`isIndex`, `runtime.nim`) did not carry the element's ownership (a plain select, `sbUnknown`, so `ownBit` false), and now does (`seqElemOwned`: `sbOwned` when the seq knows every element owns its memory, else the `seqOwn` term), as an object element's strings already did. Owned storage steps exactly (the index check and the char ordinal step's OverflowDefect first); a literal-backed string (a literal field or element, an owned one a literal was assigned over, a copy of a literal's, the sibling of a stored-to element) and a string of unknown provenance (a parameter's field or element) decline by name (`feUnsupportedOp`, `literal's`), never a trusted sat; the declined forms are replayed natively as SIGSEGV (c). Verdicts change: field and seq-element `inc`/`dec`/`swap` `feUnsupportedOp` -> exact on an owned string; the literal and unknown cases stay declined with the INT-112 message instead of `not modelled`. Not covered, filed: INT-126 (a symbolic seq element index)."
 source = "INT-112"
-evidence = "i112-pr-c, i112-pr-cpp (probe: objfield, objfield_asg, seqelem, seqadd, seqcopy: SIGSEGV)"
+evidence = "RED i117-red0 (local, pre-change: 8 failures, the native SIGSEGV replay of ten forms passing); GREEN local i117-g4 (c, 10 tests); eos gate labels i117-gA..gD, i117-cppA, mutation i117-mut: see the handoff entry"
 cells = []
-pins = ["tsymex_0016_prc05u_strstep"]
+pins = ["tsymex_0016_i117_fieldstrstep", "tsymex_phase15_CR2_cachekey"]
 
 [[row]]
 id = "INT-118"
@@ -6335,3 +6335,15 @@ source = "RFC-0016 INT-114; p05u-causes.md (literal-backed `inc(s[0])` killed th
 evidence = "RED at b70c8700 (scratch worktree, new suite without the runner): the first pin dies with `SIGSEGV: Illegal storage access` inside `pinJudge`, no test reports. GREEN: `tsymex_0016_int114_nativecrash` 7 OK on c and cpp, in fork and in re-exec mode (segfault witness, segfault unsat domain value, `quit(3)`, hang killed at 1500 ms, witnessUnsafe hit-then-quit reproduced and the same witness unmarked refused, clean control); Windows cross-compile of the suite links (`dt-crosswin.sh c`). Breadth and cost: see the handoff entry. The runner keeps one host seam (the single `when defined(posix)` split at the top of `tests/s0016_nativechild.nim`: spawn primitive, null device, crash-dialog mode, how a death is read); the K2a census lists that one site as host-plumbing, paid for by recording `tsymex_rfc0005_r1_replaychild`'s POSIX-only stub as `skipCell` on the replay/child cells (retiring its bare skip and platform arm), so skipsites.txt falls 99 to 98 and its ceiling with it."
 cells = []
 pins = ["tsymex_0016_int114_nativecrash"]
+
+[[row]]
+id = "INT-126"
+table = "5.8c"
+title = "`inc(q[k][0])` of a string element of a seq at a SYMBOLIC element index `k` (after `q[k][0] = q[k][0]`) ends `beSolverUndef`"
+class = "precision"
+state = "open"
+note = "Found while pinning INT-117: `var q = @[\"ab\", \"cd\"]; q[k][0] = q[k][0]; inc(q[k][0])` over `k in 0 .. 1`, then asking whether the stepped character is the old one plus one, gave `sxUnknown` with `beSolverUndef` (the same shapes at a literal element index, a symbolic character index, a field, decide). A decline, so sound; the cause (the ownership array's store/select at a symbolic index against the string array's, or the element-index store through `valueFieldWrite`'s `ite` per position) was not diagnosed. The pin was left out of `tsymex_0016_i117_fieldstrstep`; add it when this closes."
+source = "INT-117"
+evidence = "i117-g3 (c: the qIncIdx twin, beSolverUndef)"
+cells = []
+pins = []

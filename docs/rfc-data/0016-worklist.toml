@@ -6062,3 +6062,15 @@ source = "the full sweep at 8c847310 (s8c84-c, failures `c.tsymex_0016_hrv85e_se
 evidence = "bisect on eos (c, standalone shape, first-parent landings): i113-bis4-* (afdbf2cb, 4f0c7086, c82f78a1, 7a46c486) and i113-bis5-463835e2 sxSat; i113-bis5-70a88e2b, -9202ca66, -7ed14843, i113-bis3-*, i113-bis2-* and i113-dbg4-c (b70c8700) sxRaised with the native OverflowDefect replay; GREEN: i113-fix-c, i113-fix-cpp"
 cells = []
 pins = ["tsymex_0016_hrv85e_seqord"]
+
+[[row]]
+id = "INT-122"
+table = "5.8c"
+title = "`tsymex_0016_m1_folded` pinned `new(p, finalizer)` as a `feUnsupportedOp` decline after PRC-19 modelled it"
+class = "stale pin"
+state = "closed"
+note = "closed on `wip/w5-i122` (test-only, no walker version change). Cause: PRC-19 (06a34259, walker 540) admits `new(p, fin)` as `new(p)`'s cell for a finalizer with nothing to observe (`finalizerEffects`: a named user routine whose write summary is inert, writes no global or heap cell, raises nothing) and declines any other by name; its slice repinned the s8bl, s8cl and heapa2 suites but not this one, so the `NewFinalize` decline pin read `sxSat` since (full sweeps s8c84, s9c52). Sound and intended, not an accident: the finalizer runs at the last reference's drop, never before the target in this SUT, so sxSat at k=3 is native-correct, and an observable one (a global write, a raise) is still declined. Fix: `NewFinalize` is `pinExact` over `m1Dom` (sat); new twin `NewFinalize observed` has a finalizer that increments a global read after `b = nil; GC_fullCollect()` and pins the named decline (`feUnsupportedOp`, needle \"finalizer\"). The universe cell `magic:NewFinalize` already reads `modelled`."
+source = "the full sweep at 8c847310 (s8c84-c), first red in s9c52 (9c52f04e)"
+evidence = "cause by commit message and diff (06a34259 adds the NewFinalize arm; its test changes omit m1_folded); GREEN: i122-c, i122-cpp"
+cells = ["magic:NewFinalize"]
+pins = ["tsymex_0016_m1_folded"]

@@ -43,7 +43,7 @@ proc genInt(x: int) =
 
 suite "CR-A generic exception identity":
   test "walker version floor":
-    check parseInt(symexWalkerVersion) >= 287
+    check parseInt(symexWalkerVersion) >= 877
 
   test "native: G[ValueError] escapes except ValueError":
     let a = nativeRun(escapesPlain(0))
@@ -63,17 +63,13 @@ suite "CR-A generic exception identity":
     check a.raised == "G"
     check "hit" notin a.hits and "inarm" notin a.hits
 
-  test "walker: the escaping cases never claim a trusted verdict":
-    pinDecline(escapesPlain, cellKey(faGeneric, "cra/escape-after"),
-               eeUnknownExnType)
-    pinDecline(escapesPlain, cellKey(faGeneric, "cra/escape-inarm"),
-               eeUnknownExnType, tLabel("inarm"))
-    pinDecline(escapesPlainArm, cellKey(faGeneric, "cra/escape-arm"),
-               eeUnknownExnType)
-    pinDecline(genInt, cellKey(faGeneric, "cra/int"), eeUnknownExnType)
+  test "walker: the escaping cases are exact (PRC-38)":
+    check pinExact(escapesPlain, cellKey(faGeneric, "cra/escape-after")).status == sxUnsat
+    check pinExact(escapesPlain, cellKey(faGeneric, "cra/escape-inarm"),
+                   target = tLabel("inarm")).status == sxUnsat
+    check pinExact(escapesPlainArm, cellKey(faGeneric, "cra/escape-arm")).status == sxUnsat
+    check pinExact(genInt, cellKey(faGeneric, "cra/int")).status == sxUnsat
 
-  test "walker: the caught cases never claim a trusted wrong verdict":
-    pinDecline(caughtExact, cellKey(faGeneric, "cra/caught-exact"),
-               eeUnknownExnType)
-    pinDecline(caughtBase, cellKey(faGeneric, "cra/caught-base"),
-               eeUnknownExnType)
+  test "walker: the caught cases are exact (PRC-38)":
+    check pinExact(caughtExact, cellKey(faGeneric, "cra/caught-exact")).status == sxSat
+    check pinExact(caughtBase, cellKey(faGeneric, "cra/caught-base")).status == sxSat

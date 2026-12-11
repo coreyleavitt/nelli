@@ -1226,6 +1226,14 @@ proc walkIndexArm(stmt: IRStmt, paths: seq[Path],
           let typed = wrap[Z3Array[Z3Int, Z3String]](
             arrSV.seqDataRaw.ctx, arrSV.seqDataRaw.raw) # [placeholder-audited]
           indexed = SymVal(kind: svString, str: select(typed, idxZi))
+          # RFC-0016 INT-117: the element carries whose memory it is, as an
+          # object element's strings do (`seqElemOwned`), so a step through
+          # the element's own address (`inc(q[k][i])`, `iekStrOwned`) reads it.
+          if seqOwnTracked(arrSV):
+            let own = seqElemOwned(arrSV, idxZi)
+            if own.kind == svString:
+              indexed.strBuf = own.strBuf
+              indexed.strOwnT = own.strOwnT
           # RFC-0005 S8ar: an element of a free `seq[string]` is a Nim
           # string -- bytes (ADR-0006). Asserted at the read, as W2 does
           # an element's range: a free backing array holds any Z3 string.

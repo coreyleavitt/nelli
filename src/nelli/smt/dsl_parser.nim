@@ -34959,6 +34959,19 @@ proc readWriteTarget(n: NimNode): NimNode =
   if sb.kind == nnkSym and sb.symKind in {nskVar, nskResult, nskParam} and
      classifyType(sb).ty.kind == itString and pureIndexNode(lhs[1]):
     return lhs
+  # RFC-0016 INT-117: a character of a string held in a field (`o.f[i]`,
+  # `p.f[i]`, `a.b.f[i]`), which the plain assignment stores through the
+  # field-write primitive (`parseAsgn`'s `dottedFieldMutate` arm).
+  if classifyType(sb).ty.kind == itString and pureIndexNode(lhs[1]) and
+     sb.kind in {nnkDotExpr, nnkCheckedFieldExpr} and dottedFieldShape(sb):
+    return lhs
+  # ... or in an element of a seq variable at a pure index (`q[k][i]`).
+  if classifyType(sb).ty.kind == itString and pureIndexNode(lhs[1]) and
+     sb.kind == nnkBracketExpr and sb.len == 2 and
+     unwrapHidden(sb[0]).kind == nnkSym and
+     classifyType(unwrapHidden(sb[0])).ty.kind == itSeq and
+     pureIndexNode(sb[1]):
+    return lhs
   let d = lhs[0]
   if d.kind notin {nnkDerefExpr, nnkHiddenDeref} or d.len != 1 or
      isVarIndirection(d) or not pureIndexNode(lhs[1]):

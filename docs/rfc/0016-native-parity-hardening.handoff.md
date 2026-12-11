@@ -6390,3 +6390,13 @@ Verdicts: the new suite `tsymex_0016_prc38_genexc` (seven tests, a sat and a ref
 Evidence (eos): p38-red (parser reverted: red), p38-green2, p38-mut (instantiation keyed by the bare head: four twins red, all the unsound direction), p38-b1 (c breadth, 56 suites: all green but `k2a_census` (an untagged sentinel `else` in the new proc, now tagged), `N2_kindgate_audit` (an `impl[1]` generic-param probe, now a local) and `s8ab_letaudit` killed at 900 s: a known base timeout, also killed at the unmodified integration head (label base771-la), tracked as INT-124), p38-b2 (census green; N2 still red on a `typeParams.kind` comparison, now an emptiness test; letaudit killed again, INT-124), p38-b3 (N2, the new suite, CR-A, census after that fix), p38-cpp (cpp: new suite and exception suites, 20/20). No allowlist entry added and no ceiling raised.
 
 PRC-38 landed at walker 774
+
+## 2026-12-10 INT-120 closed on `wip/w5-i120` (no walker change)
+
+`tsymex_0016_k20_probes_child` HRV-06 failed in the sweep at 8c847310: `omitTable` and `omitSet` (a variant constructor omitting a `Table` or `HashSet` arm field) were `sxSat` trusted where the pin said `feUnsupportedOpHavoc`. The sat is sound (natively `omitTable(3)` hits, `omitTable(0)` does not; `pinExact` over `sampled([0, 3])` agrees). Cause INT-106 (bbe7c960, walker 768): the zero `Table` could not be built while `Table.data`'s `KeyValuePairSeq[A, B]` alias was unsupported; it resolves now, and the zero table is empty and modelled. The omitted field reaches the parser as the compiler's `zeroDefault(T)` call, so the typeaxes row was never the gate on that path.
+
+Fix: both pins are `pinExact`; the two `typeclass:variant/omittedField` rows are modelled (typeaxes, universe ledger, k8b snippets, `k3a_typeaxes`). Verdict change is the INT-106 one already recorded; nothing new here.
+
+Evidence: bisect `i120-b14/b28/b42/b56`, `i120-s*`, `i120-t*` (red from bbe7c960); green `i120-c` (c, 36 suites), `i120-c2` (c, k8b_axes after the typeclass floor 38 to 40, plus both typeclass axis suites), `i120-cpp`. `tsymex_rfc0005_s8ab_letaudit` was rc=137 in `i120-c` under eos load and rc=0 in `i120-c2` (INT-124 tracks its base slowdown).
+
+INT-120 landed

@@ -461,6 +461,14 @@ const typeClassSnippets = @[
      "let V_v = N_V(k: true, n: t)",
      top = "type N_V = object\n  case k: bool\n  of true:\n    n: int\n" &
            "    w: array[2, int]\n  of false: m: int"),
+  sn("variant/omittedField/Table", "V_v.n + V_v.w.len",
+     "let V_v = N_V(k: true, n: t)",
+     top = "type N_V = object\n  case k: bool\n  of true:\n    n: int\n" &
+           "    w: Table[int, int]\n  of false: m: int"),
+  sn("variant/omittedField/HashSet", "V_v.n + V_v.w.len",
+     "let V_v = N_V(k: true, n: t)",
+     top = "import std/sets\ntype N_V = object\n  case k: bool\n  of true:\n    n: int\n" &
+           "    w: HashSet[int]\n  of false: m: int"),
   sn("variant/omittedField/distinct", "V_v.n + int(V_v.w)",
      "let V_v = N_V(k: true, n: t)",
      top = "type\n  N_D = distinct int\n  N_V = object\n    case k: bool\n" &

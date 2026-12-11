@@ -958,8 +958,8 @@ typeclass:userTypeClass	never	-
 typeclass:userTypeClassInst	never	-
 typeclass:var	modelled	-
 typeclass:varargs	modelled	-
-typeclass:variant/omittedField/HashSet	declined	-
-typeclass:variant/omittedField/Table	declined	-
+typeclass:variant/omittedField/HashSet	modelled	-
+typeclass:variant/omittedField/Table	modelled	-
 typeclass:variant/omittedField/array	modelled	-
 typeclass:variant/omittedField/distinct	modelled	-
 typeclass:variant/omittedField/tuple	modelled	-

@@ -60,10 +60,9 @@ suite "RFC-0016 K3a: the type-class axis":
                  "typeclass:variant/omittedField/tuple",
                  "typeclass:array/enumIndex"]:
       check want in keys
-    # a declined omitted-field row carries the kind the pin records
-    let a = typeClassTable.admit("variant/omittedField/Table", tcFeature)
-    check not a.admitted
-    check a.decline[0] == some(feUnsupportedOpHavoc)
+    # every omitted-field row is modelled (Table and HashSet since INT-120)
+    for f in ["Table", "HashSet", "array", "distinct", "tuple"]:
+      check typeClassTable.admit("variant/omittedField/" & f, tcFeature).admitted
 
 suite "RFC-0016 K3a: the type x memory-op axis":
   let

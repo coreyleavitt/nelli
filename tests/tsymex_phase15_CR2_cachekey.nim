@@ -1992,8 +1992,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-112 (874->878, a placeholder number): `inc` and `dec` of a character of a string (a local, a `var` parameter, a global, or through a `ref` or `ptr`) are stepped only on a string the walk knows owns its memory; one that may be a literal's shared read-only bytes declines by name (the native SIGSEGV), as a `var char` actual does. A local `inc`, `dec` and `swap` of a string's character are modelled. Verdicts change; key bytes do not.
     check parseInt(symexWalkerVersion) >= 773
     ## RFC-0016 PRC-38 (769->877, a placeholder number): a generic exception type is identified by its full instantiation, its ancestry read from its declared base: `except G[int]`, `except B` and `except CatchableError` decide where they declined. Verdicts change; key bytes change for a handler or raise naming a generic exception instantiation.
-    check symexWalkerVersion == "774"
-    check parseInt(symexWalkerVersion) >= 774
+    ## RFC-0016 INT-125 (774->887, a placeholder number): a `lent` loop takes PRC-05a's element-location view only where the by-value walk would decline it; a body that writes nothing keeps its local variable, whose `=dup` sink sites the route proof counts. Verdicts change; key bytes change for such a loop.
+    check symexWalkerVersion == "887"
+    check parseInt(symexWalkerVersion) >= 887
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

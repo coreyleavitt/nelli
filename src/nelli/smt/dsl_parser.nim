@@ -33049,24 +33049,34 @@ proc lentReadsEnd(container, loopVar, bodyNode: NimNode;
   readsEndBeforeWrite(bodyNode, loopVar, proc (st: NimNode): bool =
     mayWriteRoot(st, root, steps, copied).len > 0)
 
+proc lentLoopWhy(container, loopVar, bodyNode: NimNode; ctx: ParseCtx): string =
+  ## RFC-0005 S8cn. Why a `for` over `container` whose variable holds the
+  ## element's memory is not the by-value walk's (the body may write it, and
+  ## the variable is read after), or "". No side effect: `lentLoopDecline`
+  ## records the decline, and RFC-0016 INT-125 asks it of `lentViewApplies`,
+  ## which must not take a loop the by-value walk models.
+  var steps: seq[NimNode]
+  let root = lvalueRoot(unwrapHidden(container), steps)
+  if root == nil or root.kind != nnkSym: return ""
+  if countSymUses(bodyNode, loopVar) == 0: return ""
+  let why = mayWriteRoot(bodyNode, root, steps, ctx.copiedIterFormals)
+  if why.len == 0: return ""
+  # RFC-0016 PRC-05q: the variable is read only before the first statement
+  # that may write the container, whatever reaches it (a callee by name, a
+  # pointer, a `var` formal, a resize or a whole assignment): it is the
+  # element as the iteration began, which is the value the walk binds. A
+  # length change is the iterator's own `assert` after the body.
+  if lentReadsEnd(container, loopVar, bodyNode, ctx): return ""
+  why
+
 proc lentLoopDecline(n, container, loopVar, bodyNode: NimNode; ctx: ParseCtx;
                      what: string): IRStmt =
   ## RFC-0005 S8cn. The decline of a `for` over `container` whose variable
   ## holds the element's memory while the body may write it, or nil. The walk
   ## binds the variable to the value read where it stands; `tsymex_rfc0005_s8cn_lentnative`
   ## pins Nim seeing the write. The exact model is for RFC-0016.
-  var steps: seq[NimNode]
-  let root = lvalueRoot(unwrapHidden(container), steps)
-  if root == nil or root.kind != nnkSym: return nil
-  if countSymUses(bodyNode, loopVar) == 0: return nil
-  let why = mayWriteRoot(bodyNode, root, steps, ctx.copiedIterFormals)
+  let why = lentLoopWhy(container, loopVar, bodyNode, ctx)
   if why.len == 0: return nil
-  # RFC-0016 PRC-05q: the variable is read only before the first statement
-  # that may write the container, whatever reaches it (a callee by name, a
-  # pointer, a `var` formal, a resize or a whole assignment): it is the
-  # element as the iteration began, which is the value the walk binds. A
-  # length change is the iterator's own `assert` after the body.
-  if lentReadsEnd(container, loopVar, bodyNode, ctx): return nil
   ctx.declineAtSite(feUnsupportedOp,
     siteMsg(n, "the variable of this `for` over `" & what & "` holds the " &
             "container's memory, and the body may write it (" & why & "): " &
@@ -39488,8 +39498,13 @@ proc parseStmtInner(n: NimNode,
                                       iterExpr[0].strVal)
               if d != nil: return d
         elif recvCls.ty.kind == itSeq and not recvCls.ty.seqDeque and
-             not isPairs and lentViewApplies(container, iterVar, bodyNode, ctx):
+             not isPairs and
+             lentLoopWhy(container, iterVar, bodyNode, ctx).len > 0 and
+             lentViewApplies(container, iterVar, bodyNode, ctx):
           # RFC-0016 PRC-05a: the variable is the element's location.
+          # INT-125: only where the by-value walk would decline (`lentLoopWhy`):
+          # a body that writes nothing keeps its variable a local, whose
+          # `=dup` sink sites the route proof counts (`parseDupSite`).
           # Not a Deque: `deques.items` is no `yield c[k]` loop, so
           # `parseMutIter` declines it; it stays on the by-value path below.
           return parseMutIter(n, iterExpr, bodyNode, ctx, lent = true)

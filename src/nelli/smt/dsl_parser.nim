@@ -2978,6 +2978,111 @@ proc neverReassignedLocal(sym: NimNode): bool =
   except CatchableError:
     return false
 
+proc collectUserExnAncestors(typeSym: NimNode, ctx: ParseCtx)
+
+proc genericExnInstId(n: NimNode; env: Table[string, string];
+                      ctx: ParseCtx): Option[string]
+
+proc recordGenericAncestry(headSym: NimNode; instId: string;
+                           args: seq[string]; ctx: ParseCtx): bool =
+  ## RFC-0016 PRC-38. `instId` names `headSym[args]`, an instantiation of a
+  ## generic object type. Record its link to its declared base: the base node
+  ## of `type G[T] = object of B[T]` read from `G`'s own declaration, with
+  ## `G`'s parameters replaced by the instantiation's arguments, so
+  ## `G[int]`'s base is `B[int]` (whose own chain is recorded in turn) and a
+  ## concrete base (`CatchableError`) is itself. False when the declaration
+  ## is not one this reads (a generic alias, a parameter-count mismatch): the
+  ## caller then declines.
+  let impl =
+    try: headSym.getImpl
+    except CatchableError: return false
+  if impl.kind != nnkTypeDef or impl.len < 3: return false
+  let typeParams = impl[1]      # a TYPE's own parameter list, not a routine's
+  if typeParams.kind == nnkEmpty: return false
+  var env = initTable[string, string]()
+  var pi = 0
+  for d in typeParams:
+    if d.kind in {nnkSym, nnkIdent}:
+      if pi >= args.len: return false
+      env[macros.strVal(d)] = args[pi]
+      inc pi
+    elif d.kind == nnkIdentDefs:
+      for k in 0 ..< d.len - 2:
+        if pi >= args.len: return false
+        env[macros.strVal(d[k])] = args[pi]
+        inc pi
+    else:
+      return false
+  if pi != args.len: return false
+  var objTy = impl[2]
+  while objTy.kind in {nnkRefTy, nnkPtrTy} and objTy.len > 0:
+    objTy = objTy[0]
+  if objTy.kind != nnkObjectTy: return false
+  for child in objTy:
+    if child.kind != nnkOfInherit or child.len < 1: continue
+    var parent = child[0]
+    while parent.kind in {nnkRefTy, nnkPtrTy} and parent.len > 0:
+      parent = parent[0]
+    if parent.kind == nnkBracketExpr:
+      let pid = genericExnInstId(parent, env, ctx)
+      if pid.isNone: return false
+      ctx.userExnHierarchy[instId] = pid.get
+    elif parent.kind in {nnkSym, nnkIdent}:
+      let pc = canonicalExnTypeSym(parent)
+      if pc.kind != nnkSym: return false
+      let pname = macros.strVal(pc)
+      if pname notin exnTypeTable: collectUserExnAncestors(pc, ctx)
+      ctx.userExnHierarchy[instId] = pname
+    else:
+      return false
+  true
+
+proc genericExnInstId(n: NimNode; env: Table[string, string];
+                      ctx: ParseCtx): Option[string] =
+  ## RFC-0016 PRC-38. The id of a type written as a generic instantiation
+  ## (`G[ValueError]`, `G[B[int]]`): the head type's name over its arguments'
+  ## ids, so two instantiations never share an id and an instantiation never
+  ## shares its argument's. An argument is a type symbol (an alias hopped), a
+  ## parameter of the declaration being read (`env`), or another
+  ## instantiation; anything else (a static value, a tuple type) is `none`.
+  ## With `ctx`, the instantiation's chain of declared bases is recorded
+  ## (`recordGenericAncestry`).
+  case n.kind
+  of nnkSym, nnkIdent:
+    let nm = macros.strVal(n)
+    if nm in env: return some(env[nm])
+    let c = canonicalExnTypeSym(n)
+    if c.kind == nnkSym and c.symKind == nskType:
+      # `type A = G[int]` is the instantiation, not a type named `A`.
+      let impl =
+        try: c.getImpl
+        except CatchableError: newEmptyNode()
+      if impl.kind == nnkTypeDef and impl.len >= 3 and
+         impl[1].kind == nnkEmpty and impl[2].kind == nnkBracketExpr:
+        return genericExnInstId(impl[2], env, ctx)
+      return some(macros.strVal(c))
+    return none(string)
+  of nnkBracketExpr:
+    if n.len < 2 or n[0].kind notin {nnkSym, nnkIdent}: return none(string)
+    var args: seq[string]
+    for i in 1 ..< n.len:
+      let a = genericExnInstId(n[i], env, ctx)
+      if a.isNone: return none(string)
+      args.add a.get
+    let head = canonicalExnTypeSym(n[0])
+    if head.kind != nnkSym: return none(string)
+    let id = macros.strVal(head) & "[" & args.join(",") & "]"
+    if ctx != nil:
+      if id notin ctx.userExnHierarchy and
+         not recordGenericAncestry(head, id, args, ctx):
+        # not a declaration this reads: no id is exact
+        let hn = macros.strVal(head)
+        if hn notin ["ref", "ptr", "seq", "array", "set", "tuple", "proc"]:
+          return none(string)
+    some(id)
+  else:  # k2: fail-closed: none: the caller declines eeUnknownExnType
+    none(string)
+
 proc collectUserExnAncestors(typeSym: NimNode, ctx: ParseCtx) =
   ## Phase 15 E4a. Walk `typeSym`'s inheritance chain via `getImpl`, recording
   ## each `child -> direct-parent` link into `ctx.userExnHierarchy`, until the
@@ -3028,6 +3133,15 @@ proc collectUserExnAncestors(typeSym: NimNode, ctx: ParseCtx) =
     if inheritNode == nil or inheritNode.len < 1:
       return
     var parent = inheritNode[0]
+    while parent.kind in {nnkRefTy, nnkPtrTy} and parent.len > 0:
+      parent = parent[0]
+    if parent.kind == nnkBracketExpr and parent.len > 1 and
+       parent[0].kind in {nnkSym, nnkIdent} and
+       macros.strVal(parent[0]) notin ["ref", "ptr"]:
+      # RFC-0016 PRC-38: a generic base is its instantiation, not its head.
+      let pid = genericExnInstId(parent, initTable[string, string](), ctx)
+      if pid.isSome: ctx.userExnHierarchy[childName] = pid.get
+      return
     while parent.kind in {nnkRefTy, nnkPtrTy, nnkBracketExpr} and parent.len > 0:
       parent = parent[0]
     if parent.kind notin {nnkSym, nnkIdent}:
@@ -3079,11 +3193,14 @@ proc typeIdOf*(sym: NimNode; ctx: ParseCtx = nil): Option[string] =
     of nnkBracketExpr:
       # RFC-0016 CR-A. Only `ref[T]` / `ptr[T]` name their last child. Any
       # other bracket is a generic instantiation (`G[ValueError]`): its
-      # identity is the whole instantiation, never a type argument, so it
-      # cannot be named and the caller declines.
-      if cur.len < 2 or cur[0].kind notin {nnkSym, nnkIdent} or
-         macros.strVal(cur[0]) notin ["ref", "ptr"]:
+      # identity is the whole instantiation, never a type argument.
+      # RFC-0016 PRC-38: it is named by that instantiation
+      # (`genericExnInstId`), its ancestry read from the declared base; one
+      # whose declaration is not readable cannot be named (the caller declines).
+      if cur.len < 2 or cur[0].kind notin {nnkSym, nnkIdent}:
         return none(string)
+      if macros.strVal(cur[0]) notin ["ref", "ptr"]:
+        return genericExnInstId(cur, initTable[string, string](), ctx)
       cur = cur[cur.len - 1]
     of nnkType:
       # An `except` branch's type node: the written name's symbol.
@@ -3104,6 +3221,12 @@ proc typeIdOf*(sym: NimNode; ctx: ParseCtx = nil): Option[string] =
            impl[2][0].kind == nnkSym:
           cur = impl[2][0]
           continue
+        # RFC-0016 PRC-38: `type A = G[int]` is the instantiation.
+        if impl.kind == nnkTypeDef and impl.len >= 3 and
+           impl[1].kind == nnkEmpty and impl[2].kind == nnkBracketExpr and
+           impl[2].len > 1 and impl[2][0].kind in {nnkSym, nnkIdent} and
+           macros.strVal(impl[2][0]) notin ["ref", "ptr"]:
+          return genericExnInstId(impl[2], initTable[string, string](), ctx)
         if ctx != nil: collectUserExnAncestors(canon, ctx)
         # RFC-0016 HRV-73f. An `except T` of a `type T = ref object of E`
         # names T's object type, `T:ObjectType` (`getTypeInst`), where a

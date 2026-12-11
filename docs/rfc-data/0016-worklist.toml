@@ -1805,12 +1805,14 @@ pins = ["tsymex_0016_w1e_floatwidth"]
 [[row]]
 id = "PRC-38"
 table = "5.2m"
-state = "open"
-note = ""
+state = "closed"
+note = "closed at walker 877 (placeholder). Design: a generic exception object type is identified by its full instantiation, the id `G[<arg ids>]` built from the head type and each argument's id (`genericExnInstId`, `dsl_parser.nim`; arguments are type symbols with aliases hopped, parameters of the declaration being read, or nested instantiations; a static argument or a declaration the parse cannot read stays `eeUnknownExnType`). Its ancestry is read from the compiler's declaration of the head (`recordGenericAncestry`): the base node of `type G[T] = object of B[T]` with `G`'s parameters replaced by the arguments, so `G[int]` is a `B[int]` (its chain recorded in turn) and a concrete base is itself; a non-generic type deriving from an instantiation (`type H = object of G[int]`) links to the instantiation, not the bare head; `type A = G[int]` is the instantiation. The static exception table and `isSubtypeOf` are unchanged. Verdict changes: `except G[int]`, `except B`, `except CatchableError`, `except Defect`, an except type list, a generic base chain and `raise newException(G[T], ..)` decide (exact, differential against the native replay) where each declined `eeUnknownExnType`; CR-A's six decline pins in `tsymex_0016_cr_generic_exn` are now exact (four `sxUnsat` escapes, two `sxSat` catches). `getCurrentException() of G[int]` stays declined (`heUnresolvedRef`, filed as PRC-38b). Key bytes change for a program whose handler or raise names a generic exception instantiation. New suite `tsymex_0016_prc38_genexc`: a sat and a refuting twin for the matching instantiation, a different instantiation (not caught by `except G[int]`, caught by `except B`), `CatchableError`, a generic base chain (descendant does not satisfy an ancestor instantiation; a different argument's base is not matched), a type list, and Defect versus CatchableError (the suite config is `--panics:off`, where a Defect is catchable by `except Defect` only). Mutation: keying the instantiation by its bare head name turns four twins red, each the unsound direction (the walker says `sxSat` for a label the native run does not reach, or `sxUnsat` for one it does)."
 home = "CR-A"
 source = "CR-A's designed decline (0.9.2 review SC2, 2026-11-07)"
+evidence = "eos: p38-red (c, the parser reverted: 7 of 8 new tests and both converted CR-A pins red), p38-green2 (c: tsymex_0016_prc38_genexc all green), p38-mut (c, instantiation keyed by bare head name: 4 twins red, the unsound direction), p38-b1 (c breadth: exception suites, ceilings, census, universe, admir, CR2_cachekey, k8b_axes and the audit/census/totality suites green except k2a_census and N2_kindgate_audit, fixed: an untagged sentinel else and an impl[1] generic-param probe), p38-b2 (c: those two, s8ab_letaudit, the new suite and allowlist_ceilings), p38-cpp (cpp: the new suite and the exception suites 20/20)"
 moves = "an exact generic exception model: identify `G[ValueError]` by its full instantiation, with ancestry from `G`'s declared base, so `except G[ValueError]` and `except CatchableError` decide rather than decline with `eeUnknownExnType`; native pins for both"
 cells = []
+pins = ["tsymex_0016_prc38_genexc", "tsymex_0016_cr_generic_exn"]
 
 [[row]]
 id = "CRH-01"
@@ -6225,3 +6227,13 @@ source = "INT-112"
 evidence = ""
 cells = []
 pins = []
+
+[[row]]
+id = "PRC-38b"
+table = "5.2m"
+state = "open"
+note = ""
+home = "CR-A"
+source = "PRC-38 (split 2026-12-11)"
+moves = "`getCurrentException() of G[int]` (an `of` test of the in-flight exception against a type) declines `heUnresolvedRef` where the in-flight exception's type is the raised instantiation's: model the test over the handler stack's raised type id, so the same-instantiation twin is `sxSat` and the other `sxUnsat` (native: `tsymex_0016_prc38_genexc`, 'of on getCurrentException')"
+cells = []

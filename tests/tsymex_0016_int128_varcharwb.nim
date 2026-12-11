@@ -2,7 +2,9 @@
 ## formal (`bump(h[k])`) is the string's character store: the callee's write
 ## reaches it. Owned origins are exact (`_new` sat, `_old` unsat, each
 ## confirmed against native by `pinExact`); a literal-backed string's write is
-## a native SIGSEGV and declines by name.
+## a native SIGSEGV (INT-116): the walk takes it as the crash
+## (`sxRaised(NilAccessDefect)`), judged against the crash-isolated native
+## child by `pinExact` (a fault there agrees).
 import std/unittest
 import nelli
 import nelli/symex
@@ -202,8 +204,8 @@ suite "INT-128 var char write-back":
   test "copy":
     check pinExact(oCopyNew, cell, tLabel("new"), doms).status == sxSat
     check pinExact(oCopyOld, cell, tLabel("old"), doms).status == sxUnsat
-  test "literal declines":
-    pinDecline(litNew, cell, feUnsupportedOp, tLabel("new"))
+  test "literal is the native crash":
+    check pinExact(litNew, cell, tLabel("new"), doms).status == sxRaised
   test "field string o.f[k]":
     check pinExact(fldNew, cell, tLabel("new"), doms).status == sxSat
     check pinExact(fldOld, cell, tLabel("old"), doms).status == sxUnsat
@@ -222,6 +224,6 @@ suite "INT-128 var char write-back":
   test "swap across two strings":
     check pinExact(swapNew, cell, tLabel("new"), doms).status == sxSat
     check pinExact(swapOld, cell, tLabel("old"), doms).status == sxUnsat
-  test "literal-backed, nested and field":
-    pinDecline(litNested, cell, feUnsupportedOp, tLabel("new"))
-    pinDecline(litField, cell, feUnsupportedOp, tLabel("new"))
+  test "literal-backed, nested and field are the native crash":
+    check pinExact(litNested, cell, tLabel("new"), doms).status == sxRaised
+    check pinExact(litField, cell, tLabel("new"), doms).status == sxRaised

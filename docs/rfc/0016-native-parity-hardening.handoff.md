@@ -6548,3 +6548,13 @@ Pin: `tests/tsymex_0016_int129_strground.nim` (registered after `tsymex_0016_int
 Not run locally: cpp, the other four string suites and the seq suites, and the breadth gate. Remaining cost is the other shapes' Z3 queries (`orConcat` over a non-literal, `orCopy`); the predecessor's slowest left were progIds 39, 35, 29, 19 and 11 at 3-4.7 s a query, not investigated.
 
 INT-129 landed (walker 781)
+
+## 2026-12-11 INT-116 closed on `wip/w5-i116` (walker 892, a placeholder)
+
+A write into a string still on a literal's read-only bytes is now the native crash verdict, where INT-112, INT-117 and INT-128 declined it. Reuses the HRV-07g channel (`mkCrash("NilAccessDefect")`, `crashRaise`, `sxRaised`, never replayed in-process); no new error kind, no census, definedness or allowlist entry, no ceiling moved. New `iekStrOwned` op `"literal"` (true for `sbLiteral`, or an unknown buffer whose ownership term is false); `inc`/`dec` of `s[i]` takes the crash before its decline; a `var char` actual whose callee writes the formal as its LAST statement with no `return` (`varCharFormalWritesLast`) is mode `strcharw`, runs, and is followed by the crash check after the call's normal return. Conditional writes, early returns, a raise after the write, and strings of unknown provenance stay declined by name.
+
+Pins: `tests/tsymex_0016_int116_litwrite.nim` (10 tests, c), and the literal cases of `int128_varcharwb`, `i117_fieldstrstep`, `prc05u_strstep` (the path-dependent branch pair too) and `k8c_findings` became `pinExact(...).status == sxRaised`, judged against the crash-isolated child (a fault agrees). `lStrIncFromCall` (a callee's literal result: unknown provenance) stays `pinDecline`. `CR2_cachekey`: `== "892"`, `>= 892`, the 781 pin `>= 781`.
+
+K8c: `tsymex_0016_k8c_local_str` 135/15/0 (was 117/33/0), 0 findings, no harness edit. Green on c: int116_litwrite, int128_varcharwb, i117_fieldstrstep, prc05u_strstep, k8c_findings, k8c_local_str, CR2_cachekey, hrv07g_routines. Not run: cpp, the other eleven K8c suites (the borrow and literal origins at the other holders now crash rather than decline; a disagreement would show as a finding), Windows, the breadth and census gates, eos. Worklist `check-worklist.sh write` run.
+
+INT-116 landed (walker 892)

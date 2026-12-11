@@ -720,7 +720,7 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
   ## seen through the copy, an assignment of the whole is not).
   let ctx = w.z3
   for loc in locs:
-    if loc.mode == "strchar":
+    if loc.mode in ["strchar", "strcharw"]:
       # RFC-0016 SND-STRLIT: a `var char` into a string's buffer. Nim writes
       # through it without `prepareMutation`, so a string still on a
       # literal's read-only memory (or of unknown provenance) crashes
@@ -753,6 +753,15 @@ proc bindVarLocs(calleePath: Path; callerEnv: Env;
                               loc.tys, sx)
         if t.isSome:
           held = some(SymVal(kind: svString, strBuf: sbUnknown, strOwnT: t))
+      # RFC-0016 INT-116: the callee definitely writes the character, and the
+      # string is a literal's or has an ownership term: the call runs, and
+      # the crash is taken after it returns where the string is not owned
+      # (`iekStrOwned` "literal").
+      if loc.mode == "strcharw" and held.isSome and
+         held.get.kind == svString and
+         (held.get.strBuf == sbLiteral or
+          (held.get.strBuf == sbUnknown and held.get.strOwnT.isSome)):
+        continue
       if held.isSome and held.get.kind == svString and
          held.get.strBuf == sbUnknown and held.get.strOwnT.isSome:
         # RFC-0016 SND-STRLIT-D: ownership known as a term. True: the

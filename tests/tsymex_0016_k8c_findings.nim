@@ -54,5 +54,5 @@ suite "INT-115 storage findings":
     check pinExact(varElemSeq, cell, tLabel("new"), doms).status == sxSat
     check pinExact(varElemSeq, cell, tLabel("old"), doms).status == sxUnsat
 
-  test "control: stepping a literal's element declines, never a verdict":
-    pinDecline(litInc, cell, feUnsupportedOp, tLabel("new"))
+  test "control: stepping a literal's element is the native crash (INT-116)":
+    check pinExact(litInc, cell, tLabel("new"), doms).status == sxRaised

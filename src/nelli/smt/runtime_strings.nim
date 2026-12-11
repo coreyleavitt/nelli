@@ -2568,7 +2568,17 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # through a `var char` into them (`inc(s[i])`) makes no copy first.
     let recv = lowerStrOperand(env, e.strArgs[0])
     requireStr(recv, "iekStrOwned")
-    SymVal(kind: svBool, bo: ownBit(recv))
+    if e.strOp == "literal":
+      # RFC-0016 INT-116. Known to be on a literal's read-only bytes (a
+      # string of unknown provenance is not; one with an ownership term is a
+      # literal's where that term is false).
+      SymVal(kind: svBool, bo:
+        (if recv.strBuf == sbLiteral: mkBool(true)
+         elif recv.strBuf == sbUnknown and recv.strOwnT.isSome:
+           not recv.strOwnT.get
+         else: mkBool(false)))
+    else:
+      SymVal(kind: svBool, bo: ownBit(recv))
   of iekStrInOptionRegion:
     # Round-6 N21 fix (walker v95 — CRITICAL soundness correction of the B6
     # region grammar). Boolean predicate `s[start .. bound-1] ∈ REGION`

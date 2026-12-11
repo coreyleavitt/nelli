@@ -48,6 +48,7 @@ const
                "std/hashes", "std/algorithm", "z3",   # RFC-0016 INT-83, INT-84
                "./types", "./abstraction", "./symval", "./walk_state", "./z3check",
                "./variant_layout",   ## R2-4: the union byte image of the moved allocator
+               "./groundfold",       ## RFC-0016 INT-124b: a z3-only leaf folding numeral terms
                "../thread_state"]  ## S8ck-r: the Z3-free per-thread release leaf
   zcAllowed = ["z3", "./types", "./symval"]
 
@@ -286,7 +287,9 @@ const
     ("stdlib_rows.nim", "the stdlib facet rows (data)"),
     ("errorkind.nim", "the error-kind classification table"),
     ("exits.nim", "the exit channels, called by the walker not part of it"),
-    ("concolictaxonomy.nim", "the concolic taxonomy (data)")]
+    ("concolictaxonomy.nim", "the concolic taxonomy (data)"),
+    ("groundfold.nim", "INT-124b: folds numeral-only terms, z3 and stdlib only"),
+    ("termtable.nim", "INT-124b: the per-context term table, z3 and stdlib only")]
 
 suite "RFC-0016 D3: codeOf reads code, not comments or strings":
   test "a # inside a string does not start a comment, and the string is dropped":
@@ -742,6 +745,23 @@ proc importsOf(text: string): seq[string] =
     elif t.startsWith("from "):
       result.add t.splitWhitespace[1]
 
+suite "RFC-0016 INT-124b: the groundfold and termtable leaves":
+  test "groundfold.nim and termtable.nim import only std and z3":
+    for f in ["groundfold.nim", "termtable.nim"]:
+      for l in codeOf(readSmt(f)).splitLines:
+        let t = l.strip()
+        if t.startsWith("import ") or t.startsWith("from "):
+          checkpoint f & ": " & t
+          check t == "import z3" or t.startsWith("import std/")
+
+  test "every threadvar of termtable.nim is reset by resetTermTables or counts work":
+    let tt = readSmt("termtable.nim")
+    let at = tt.find("proc resetTermTables*()")
+    check at >= 0
+    let body = tt[at .. ^1]
+    check body.contains("\n  termTables = ")
+    check not codeOf(readSmt("groundfold.nim")).contains("threadvar")
+
 suite "RFC-0016 D3c-6: the heap_model and z3check leaves":
   test "heap_model.nim imports only leaves":
     let seen = importsOf(readSmt("heap_model.nim"))
@@ -1085,7 +1105,8 @@ const
                "./walk_path", "./stdlib_rows", "./runtime_floats",
                "./runtime_exceptions", "./z3check", "./heap_model",
                "./string_lower_support", "./runtime_strings",
-               "./runtime_closures", "../thread_state"]
+               "./runtime_closures", "../thread_state",
+               "./groundfold"]       ## RFC-0016 INT-124b: a z3-only leaf
   ## A sample of what B4 moved out of `runtime.nim`; the test below checks
   ## every name `lower_expr.nim` defines, this list keeps the intent legible.
   leMoved = ["lower", "lowerExpr", "lowerBool", "lowerArith", "lowerSeqLit",
@@ -1208,7 +1229,7 @@ const
   slvAllowed = ["std/tables", "std/options", "std/sets", "std/hashes",
                "std/algorithm", "std/math", "std/monotimes", "std/strutils",
                "std/importutils", "std/exitprocs", ## the query-stats summary
-               "z3", "./walk_log", "./types",
+               "z3", "./walk_log", "./termtable", "./types",
                "./abstraction", "./symval", "./walk_state", "./walk_types",
                "./walk_path", "./lower_expr", "./regex_parser", "./z3check",
                "./heap_model", "./string_lower_support", "./runtime_strings",
@@ -1249,7 +1270,8 @@ const
                  "theoryFreeNeedsSimple", "stallDeadline", "ownSolverMeta",
                  "intDivDeclKinds", "int2bvDeclKind", "eqDeclKind",
                  "bvExtDeclKinds", "symexIfArmsPruned", "symexIfArmsChecked",
-                 "symexLoopIterations"]
+                 "symexLoopIterations",
+                 "satEvalHits", "satEvalMisses"]   # INT-124e work counters
   ## The `-d:symexQueryStats` threadvars (in a `when`): never reset by the
   ## engine, released under the same `when`.
   slvQueryStats = ["symexQueryStats", "symexQueryStatsPaused",
@@ -1273,7 +1295,7 @@ suite "RFC-0016 INT-34 B5: the walk_solve leaf":
     for l in ws.splitLines:
       if l.startsWith("var ") and "{.threadvar.}" in l:
         tvs.add leadIdent(l[4 .. ^1])
-    check tvs.len == 41   # 4 from R0, 33 from R2, 1 from W4 perf, 1 HANG-1 raw units, 1 CRH-10 bvIntFormKinds (a decl-kind probe cache, so slvNotPerRun), 1 HRV-09f hofFilterInsts (per run) (the query stats sit in `when`s)
+    check tvs.len == 43   # 2 INT-124e satEval counters, 4 from R0, 33 from R2, 1 from W4 perf, 1 HANG-1 raw units, 1 CRH-10 bvIntFormKinds (a decl-kind probe cache, so slvNotPerRun), 1 HRV-09f hofFilterInsts (per run) (the query stats sit in `when`s)
     for n in tvs:
       checkpoint n
       if n in slvNotPerRun:
@@ -1293,7 +1315,7 @@ suite "RFC-0016 INT-34 B5: the walk_solve leaf":
         checkpoint name
         check body.contains(name)
         inc n
-    check n == 41 + slvQueryStats.len
+    check n == 43 + slvQueryStats.len
     let qs = body.find("when defined(symexQueryStats):")
     check qs >= 0
     for name in slvQueryStats:

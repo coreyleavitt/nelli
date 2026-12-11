@@ -29,7 +29,6 @@ type
     id*: int
     isApp*: bool
     kind*: int                ## `Z3_get_decl_kind` of an application, else -1
-    decl*: RawZ3FuncDecl
     nameDone*: bool
     seqSort*: int8            ## 0 unread, 1 not a sequence sort, 2 one
     name*: string             ## `declName`, read on first use (`nodeName`)
@@ -84,14 +83,15 @@ proc termTableFor*(ctx: Z3Context): TermTable =
   result = TermTable(ctx: ctx)
   termTables.add result
 
-proc intern*(tt: TermTable; raw: RawZ3Ast): int32 =
-  ## The index of `raw`'s node, shallow (its arguments are read on first visit).
-  let id = astId(tt.ctx, raw)
+proc intern*[T: Z3Term](tt: TermTable; t: T): int32 =
+  ## The index of `t`'s node, shallow (its arguments are read on first visit).
+  ## The node keeps its own reference to the term.
+  let id = astId(tt.ctx, t.raw)
   result = tt.byId.getOrDefault(id, -1'i32)
   if result >= 0: return
   result = int32(tt.nodes.len)
   tt.byId[id] = result
-  tt.nodes.add TermNode(t: wrap[Z3AnyAst](tt.ctx, raw), kind: -1, id: id)
+  tt.nodes.add TermNode(t: wrap[Z3AnyAst](tt.ctx, t.raw), kind: -1, id: id)
   inc termTableNodes
 
 proc expand*(tt: TermTable; ix: int32) =
@@ -100,20 +100,17 @@ proc expand*(tt: TermTable; ix: int32) =
   let t = tt.nodes[ix].t
   var isApp = false
   var kind = -1
-  var decl: RawZ3FuncDecl
   var args: seq[Z3AnyAst]
   var argIx: seq[int32]
   if getAstKind(t) == akApp:
     isApp = true
     let (d, xs) = unpackApp(t)
-    decl = d
     kind = ord(Z3_get_decl_kind(tt.ctx.raw, d))
     args = xs
     argIx = newSeq[int32](xs.len)
-    for i, a in xs: argIx[i] = tt.intern(a.raw)
+    for i, a in xs: argIx[i] = tt.intern(a)
   tt.nodes[ix].isApp = isApp
   tt.nodes[ix].kind = kind
-  tt.nodes[ix].decl = decl
   tt.nodes[ix].args = args
   tt.nodes[ix].argIx = argIx
   tt.nodes[ix].expanded = true
@@ -121,7 +118,7 @@ proc expand*(tt: TermTable; ix: int32) =
 proc nodeName*(tt: TermTable; ix: int32): string =
   ## `declName` of an application node, read once.
   if not tt.nodes[ix].nameDone:
-    tt.nodes[ix].name = declName(tt.ctx, tt.nodes[ix].decl)
+    tt.nodes[ix].name = declName(tt.ctx, unpackApp(tt.nodes[ix].t).decl)
     tt.nodes[ix].nameDone = true
   tt.nodes[ix].name
 
@@ -129,7 +126,7 @@ proc beginWalk*(tt: TermTable; roots: openArray[Z3Bool]): TermWalk =
   ## One walk at a time per table: the visited marks are the table's.
   inc tt.gen
   result.gen = tt.gen
-  for r in roots: result.stack.add tt.intern(r.raw)
+  for r in roots: result.stack.add tt.intern(r)
 
 proc next*(tt: TermTable; w: var TermWalk): int32 =
   ## The next unvisited node (expanded), or -1 when the walk is done.
@@ -158,7 +155,7 @@ proc isSeqSort*(tt: TermTable; ix: int32): bool =
     tt.nodes[ix].seqSort = if getSortKind(tt.nodes[ix].t) == skSeq: 2'i8 else: 1'i8
   tt.nodes[ix].seqSort == 2
 
-proc rootShape*(tt: TermTable; root: RawZ3Ast): tuple[terms: int, seqMention: bool] =
+proc rootShape*[T: Z3Term](tt: TermTable; root: T): tuple[terms: int, seqMention: bool] =
   ## RFC-0016 INT-124e. The number of distinct terms reachable from `root`
   ## and whether one is of a sequence sort: what a one-root `queryShape` walk
   ## reports. Both are functions of the term, so the first call walks and
@@ -191,7 +188,7 @@ proc rootsShape*(tt: TermTable; roots: openArray[Z3Bool]):
   ## shape again; the last few answers are kept by the roots' node indices
   ## (the same indices, in the same order, are the same set of terms).
   var key = newSeq[int32](roots.len)
-  for i, r in roots: key[i] = tt.intern(r.raw)
+  for i, r in roots: key[i] = tt.intern(r)
   for e in tt.shapes:
     if e.key == key:
       inc termShapeHits

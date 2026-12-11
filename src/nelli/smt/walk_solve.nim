@@ -2496,11 +2496,11 @@ proc seqLenBoundFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
     chargeWalkerTerms(1)
     if not tt.nodes[ix].isApp: continue
     if tt.nodes[ix].args.len == 1 and tt.nodes[ix].kind == kinds.strLen:
-      let t = tt.nodes[ix].t.raw
-      let x = tt.nodes[ix].args[0].raw
-      let b = bound(x, 0)
-      if b >= 0 and not Z3_is_string(ctx.raw, x):
-        result.add wrap[Z3Int](ctx, t) <= mkInt(ctx, b)
+      let t = tt.nodes[ix].t        # owned: the table's node keeps its own
+      let x = tt.nodes[ix].args[0]
+      let b = bound(x.raw, 0)
+      if b >= 0 and not Z3_is_string(ctx.raw, x.raw):
+        result.add wrap[Z3Int](ctx, t.raw) <= mkInt(ctx, b)
 
 
 proc cNextAfter*(x, y: cdouble): cdouble {.importc: "nextafter",
@@ -4348,7 +4348,7 @@ proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
   # query against each kept model); a query's is kept for the steps that ask
   # it again (`rootsShape`).
   if fmodTermIds.len == 0:
-    let sh = if roots.len == 1: tt.rootShape(roots[0].raw)
+    let sh = if roots.len == 1: tt.rootShape(roots[0])
              else: tt.rootsShape(roots)
     return (sh.terms, sh.seqMention, false)
   let marks = fmodTermIds.toHashSet
@@ -4603,20 +4603,21 @@ proc divFactsOfNode*(ctx: Z3Context; t: Z3AnyAst; k: int;
   if yNeg.isSome:
     # `bv2int(-y)`, unsigned or signed (see the doc comment).
     let signed = k == kinds.sbv2int and kinds.sbv2int != kinds.bv2nat
-    let yRaw = yNeg.get.raw
-    let ySort = ctx.checkErr Z3_get_sort(ctx.raw, yRaw)
-    let w = int(Z3_get_bv_sort_size(ctx.raw, ySort))
-    let yInt = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, yRaw, signed))
+    let y = yNeg.get             # owned: `y`'s sort lives as long as `y`
+    let w = int(Z3_get_bv_sort_size(ctx.raw, getSort(y)))
+    let yInt = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, y.raw, signed))
     let tInt = wrap[Z3Int](ctx, t.raw)
-    proc bvNum(text: string): RawZ3Ast =
-      ctx.checkErr Z3_mk_numeral(ctx.raw, text.cstring, ySort)
+    proc bvNum(text: string): Z3AnyAst =
+      wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw, text.cstring,
+                                                    getSort(y)))
     if signed:
       # `low` of width W is the bit pattern 2^(W-1) (W <= 64 here).
-      let isLow = wrap[Z3Bool](ctx, checkedEq(ctx, yRaw,
-        bvNum($(1'u64 shl (w - 1)))))
+      let low = bvNum($(1'u64 shl (w - 1)))
+      let isLow = wrap[Z3Bool](ctx, checkedEq(ctx, y.raw, low.raw))
       result.add tInt == ite(isLow, yInt, zero - yInt)
     else:
-      let isZero = wrap[Z3Bool](ctx, checkedEq(ctx, yRaw, bvNum("0")))
+      let zeroBv = bvNum("0")
+      let isZero = wrap[Z3Bool](ctx, checkedEq(ctx, y.raw, zeroBv.raw))
       let twoWText = if w >= 64: "18446744073709551616" else: $(1'u64 shl w)
       let twoW = wrap[Z3Int](ctx, ctx.checkErr Z3_mk_numeral(ctx.raw,
         twoWText.cstring, ctx.checkErr Z3_mk_int_sort(ctx.raw)))
@@ -4925,7 +4926,7 @@ proc bvIntInverseFacts*(ctx: Z3Context; roots: openArray[Z3Bool]): seq[Z3Bool] =
     if xid in done: continue
     done.incl xid
     let sv = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_bv2int(ctx.raw, x.raw, true))
-    if not tt.visited(w, tt.intern(sv.raw)): continue
+    if not tt.visited(w, tt.intern(sv)): continue
     views.add (x: x, sv: sv,
                w: Z3_get_bv_sort_size(ctx.raw, ctx.checkErr Z3_get_sort(ctx.raw, x.raw)))
   if views.len == 0: return
@@ -8446,7 +8447,8 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     intDivDeclKinds, int2bvDeclKind, eqDeclKind, ctxPruneLog,
     symexIfArmsPruned, symexIfArmsChecked, symexLoopIterations,
     ownSolverMeta, fpIntervalDeclKinds, stallDeadline, walkStalled,
-    bvExtDeclKinds, witnessBigLens, bvIntFormKinds)
+    bvExtDeclKinds, witnessBigLens, bvIntFormKinds,
+    satEvalHits, satEvalMisses)
   when defined(symexQueryStats):
     releaseToDefault(
       symexQueryStats, symexQueryStatsPaused, symexFactsFirstOff,

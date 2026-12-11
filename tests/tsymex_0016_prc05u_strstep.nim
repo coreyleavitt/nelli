@@ -348,6 +348,46 @@ proc fStrOwn(n: int) =
   stepFormal(s)
   if s == "bz": symexTarget("fStrOwn_new")
   if s == "az": symexTarget("fStrOwn_old")
+type
+  StrHolder = object
+    f: string
+# INT-117: a character of a string in an object field or a seq element
+proc fldInc(n: int) =
+  if n != 0: return
+  var o: StrHolder
+  o.f = "ab"
+  o.f[1] = 'z'
+  inc(o.f[n])
+  symexTarget("fldInc_ok")
+proc seqElemInc(n: int) =
+  if n != 0: return
+  var q: seq[string]
+  q.add "ab"
+  q[0][1] = 'z'
+  inc(q[0][n])
+  symexTarget("seqElemInc_ok")
+# INT-118: the pointee written by a callee, a path the walk does not record
+proc ptrWrite(p: ptr string) =
+  p[] = "xy"
+  p[][1] = 'z'
+proc ptrCalleeInc(n: int) =
+  if n != 0: return
+  var s = "ab"
+  s[1] = 'z'
+  let p = addr s
+  ptrWrite(p)
+  inc(p[][n])
+  symexTarget("ptrCalleeInc_ok")
+proc ptrWrite2(p: ptr string) =
+  p[][1] = 'q'
+proc ptrCalleeInc2(n: int) =
+  if n != 0: return
+  var s = "ab"
+  s[1] = 'z'
+  let p = addr s
+  ptrWrite2(p)
+  inc(p[][n])
+  symexTarget("ptrCalleeInc2_ok")
 crashForms:
   case crashForm()
   of "strlit_inc": wStrIncLit(0)
@@ -500,3 +540,26 @@ suite "INT-112: a literal-backed string stepped in place":
   test "a `var` formal stepped: the caller's ownership goes with it":
     check pinExact(fStrOwn, k, tLabel("fStrOwn_new")).status == sxSat
     check pinExact(fStrOwn, k, tLabel("fStrOwn_old")).status == sxUnsat
+
+suite "INT-117, INT-118: declined shapes the rows would lift":
+  let k = cellKey(faGeneric, "int117_118_strstep_decline")
+  test "INT-117: a character of a string in a field or a seq element declines":
+    # `inc(o.f[i])` and `inc(q[k][i])` on strings that own their memory (a
+    # `[]=` store came first) step natively, but `readWriteTarget` takes only
+    # a string variable and a pointee, so the walker declines by name:
+    # sxUnknown, never a trusted verdict. INT-117 lifts this decline; when it
+    # does, these become pinExact twins.
+    pinDecline(fldInc, k, feUnsupportedOp, tLabel("fldInc_ok"),
+               needle = "is not modelled")
+    pinDecline(seqElemInc, k, feUnsupportedOp, tLabel("seqElemInc_ok"),
+               needle = "is not modelled")
+  test "INT-118: a pointee a callee wrote declines, its ownership unrecorded":
+    # The callee's write through the pointer (a whole-pointee store, or a
+    # character store) is a path the walk does not record in the heap's
+    # ownership bit, so `inc(p[][i])` reads the string as unknown and declines
+    # as a possible literal's (soundly: the string is owned natively). INT-118
+    # lifts this decline.
+    pinDecline(ptrCalleeInc, k, feUnsupportedOp, tLabel("ptrCalleeInc_ok"),
+               needle = "literal's")
+    pinDecline(ptrCalleeInc2, k, feUnsupportedOp, tLabel("ptrCalleeInc2_ok"),
+               needle = "literal's")

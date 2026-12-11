@@ -6400,3 +6400,11 @@ Fix: both pins are `pinExact`; the two `typeclass:variant/omittedField` rows are
 Evidence: bisect `i120-b14/b28/b42/b56`, `i120-s*`, `i120-t*` (red from bbe7c960); green `i120-c` (c, 36 suites), `i120-c2` (c, k8b_axes after the typeclass floor 38 to 40, plus both typeclass axis suites), `i120-cpp`. `tsymex_rfc0005_s8ab_letaudit` was rc=137 in `i120-c` under eos load and rc=0 in `i120-c2` (INT-124 tracks its base slowdown).
 
 INT-120 landed
+
+## 2026-12-11 INT-127 closed on `wip/w5-i127` (no walker change)
+
+`tsymex_0016_universe` ("the committed work list, ids.txt and slice ids agree") was red at integration 1d45074c with six problems: PRC-38's stale `ids.txt` line, no cell or pin for INT-116, INT-117, INT-118 and PRC-38b, and INF-07 closed with no record-writing pin. Cause: the PRC-38 and INT-112 landings opened rows without evidence, and the landing gate did not include `tsymex_0016_universe`.
+
+Fix (test and ledger only): PRC-38's line out of `ids.txt` and its ceiling 10 to 9; PRC-38b pins `tsymex_0016_prc38_genexc`; INT-116 pins `tsymex_0016_prc05u_strstep` (the literal-write decline); INT-117 and INT-118 get new decline pins in that suite (`feUnsupportedOp`, needles `is not modelled` and `literal's`), each commented as lifted by its row; INF-07 pins `tsymex_0016_k4c_cells`. No `ids.txt` or `closed-legacy.txt` entry added, no ceiling raised.
+
+INT-127 landed

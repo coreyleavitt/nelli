@@ -6073,10 +6073,11 @@ table = "5.5"
 title = "`scripts/dt-bounded.sh` reported every SIGKILL of its `timeout` as `HUNG ... killed after 900s`, and the three suites read as killed early (124 to 144 s) by an outside process were in fact running to the 900 s bound"
 class = "misdiagnosis; no external killer"
 state = "closed"
-note = "closed on `wip/w5-inf07` (script only, no walker change). There is no outside killer. (1) bash's `Killed  timeout --signal=KILL 900 podman run ...` line in a failure log is what an EXPIRED `timeout --signal=KILL` prints: `timeout` re-raises the signal on itself after killing its child (`bash -c 'timeout --signal=KILL 1 sleep 5'` prints the same line, rc 137), so it does not show an outside kill. (2) The `124` and `129` read as seconds are the warning count, the 4th field of a sweep log line (`137 c tests/tsymex_0016_k4c_cells.nim 129`); the elapsed time is in `<log>.times` and is 902.5 and 911.7 s (k4c_cells c), 911.2 to 911.4 s (k5b_cfg_release c and cpp), 795.6 to 911.0 s (k8b_axes_build_release). (3) A probe at 49b221a8 on eos (`dt-bounded.sh c tests/tsymex_0016_k4c_cells.nim 900`, one container, cpus 2-5,8-11, load about 62) ran 917 s and rc=137 with the container at 1.1 to 2.5 GB RSS (the 62 GB host had 31 GB free), a single core at about 72 %, and the log stopping inside `K4c STY-06` exactly where the sweeps' logs stop: no OOM, no external signal. The kernel log (`journalctl -k`, `dmesg`) is unreadable to this user, so an OOM kill short of the bound is excluded by the elapsed times, not by a log. Fix: dt-bounded records its start and reports HUNG (exit 137) only when the run reached the bound (5 s of slack at most); a SIGKILL or 124 earlier is `>>> KILLED externally after Ns (bound 900s): not a timeout` and exits 138, which `sweep.sh` counts as `externally-killed` beside `timeout-killed` and `sweep-diff.sh` prints for both logs. Test: `scripts/dt-bounded.sh --self-test` (already run by symex-nightly) drives the container path with a fake `podman` on PATH, one killing its wrapping `timeout`, one outliving a 2 s bound. What the three suites show is slow suites, not hangs: k4c_cells took 50 to 154 s through g15base, 650 s at g15, and is past 900 s at 8c847310 and 49b221a8 inside STY-06 (`algorithm.sort/symbolicLength`, a `maxLoopUnwind` decline), k5b_cfg_release and k8b_axes_build_release took 380 to 455 s and are at the bound under the sweep's load; they need a per-suite cost fix or a ceiling decision, not a kill hunt."
+note = "closed on `wip/w5-inf07` (script only, no walker change). There is no outside killer. (1) bash's `Killed  timeout --signal=KILL 900 podman run ...` line in a failure log is what an EXPIRED `timeout --signal=KILL` prints: `timeout` re-raises the signal on itself after killing its child (`bash -c 'timeout --signal=KILL 1 sleep 5'` prints the same line, rc 137), so it does not show an outside kill. (2) The `124` and `129` read as seconds are the warning count, the 4th field of a sweep log line (`137 c tests/tsymex_0016_k4c_cells.nim 129`); the elapsed time is in `<log>.times` and is 902.5 and 911.7 s (k4c_cells c), 911.2 to 911.4 s (k5b_cfg_release c and cpp), 795.6 to 911.0 s (k8b_axes_build_release). (3) A probe at 49b221a8 on eos (`dt-bounded.sh c tests/tsymex_0016_k4c_cells.nim 900`, one container, cpus 2-5,8-11, load about 62) ran 917 s and rc=137 with the container at 1.1 to 2.5 GB RSS (the 62 GB host had 31 GB free), a single core at about 72 %, and the log stopping inside `K4c STY-06` exactly where the sweeps' logs stop: no OOM, no external signal. The kernel log (`journalctl -k`, `dmesg`) is unreadable to this user, so an OOM kill short of the bound is excluded by the elapsed times, not by a log. Fix: dt-bounded records its start and reports HUNG (exit 137) only when the run reached the bound (5 s of slack at most); a SIGKILL or 124 earlier is `>>> KILLED externally after Ns (bound 900s): not a timeout` and exits 138, which `sweep.sh` counts as `externally-killed` beside `timeout-killed` and `sweep-diff.sh` prints for both logs. Test: `scripts/dt-bounded.sh --self-test` (already run by symex-nightly) drives the container path with a fake `podman` on PATH, one killing its wrapping `timeout`, one outliving a 2 s bound. What the three suites show is slow suites, not hangs: k4c_cells took 50 to 154 s through g15base, 650 s at g15, and is past 900 s at 8c847310 and 49b221a8 inside STY-06 (`algorithm.sort/symbolicLength`, a `maxLoopUnwind` decline), k5b_cfg_release and k8b_axes_build_release took 380 to 455 s and are at the bound under the sweep's load; they need a per-suite cost fix or a ceiling decision, not a kill hunt. The suite INF-07 diagnosed as slow rather than hung is `tsymex_0016_k4c_cells`, whose STY-06 cost now has a pin, so the row cites it as the record-writing suite it concerns (as INF-01 and INF-04 cite theirs)."
 source = "the full sweeps s8c84 and s9c52 (rc=137 on k4c_cells c and cpp, k5b_cfg_release c and cpp, k8b_axes_build_release cpp)"
 evidence = "eos: `s8c84-c.log.times`, `s9c52-c.log.times`, `s8c84-cpp.log.times`, `s9c52-cpp.log.times` (elapsed at or near 911 s); probe inf07 (k4c_cells c, 917 s, rc 137, podman stats RSS 1.1 to 2.5 GB); `scripts/dt-bounded.sh --self-test` GREEN"
 cells = []
+pins = ["tsymex_0016_k4c_cells"]
 
 [[row]]
 id = "INT-121"
@@ -6202,7 +6203,7 @@ note = "INT-112 stepped only a string the walk knows owns its memory and decline
 source = "INT-112"
 evidence = ""
 cells = []
-pins = []
+pins = ["tsymex_0016_prc05u_strstep"]
 
 [[row]]
 id = "INT-117"
@@ -6214,7 +6215,7 @@ note = "Found by the INT-112 probe: natively both crash on a literal-backed stri
 source = "INT-112"
 evidence = "i112-pr-c, i112-pr-cpp (probe: objfield, objfield_asg, seqelem, seqadd, seqcopy: SIGSEGV)"
 cells = []
-pins = []
+pins = ["tsymex_0016_prc05u_strstep"]
 
 [[row]]
 id = "INT-118"
@@ -6226,7 +6227,7 @@ note = "INT-112 records whose memory a string cell holds at the address-cell sto
 source = "INT-112"
 evidence = ""
 cells = []
-pins = []
+pins = ["tsymex_0016_prc05u_strstep"]
 
 [[row]]
 id = "PRC-38b"
@@ -6237,6 +6238,7 @@ home = "CR-A"
 source = "PRC-38 (split 2026-12-11)"
 moves = "`getCurrentException() of G[int]` (an `of` test of the in-flight exception against a type) declines `heUnresolvedRef` where the in-flight exception's type is the raised instantiation's: model the test over the handler stack's raised type id, so the same-instantiation twin is `sxSat` and the other `sxUnsat` (native: `tsymex_0016_prc38_genexc`, 'of on getCurrentException')"
 cells = []
+pins = ["tsymex_0016_prc38_genexc"]
 
 [[row]]
 id = "INT-120"
@@ -6249,3 +6251,15 @@ source = "the full sweep at 8c847310 (s8c84-c, failures `c.tsymex_0016_k20_probe
 evidence = "bisect: i120-b14, i120-b28, i120-b42 (green), i120-b56 (compile error), i120-s2715d72e, i120-sf1007c97, i120-s31bece79, i120-s4c956108, i120-te82fb4f2, i120-td8aa4fa7 (green), i120-tbbe7c960 (red); local debug build showed the pre-INT-106 decline text (`KeyValuePairSeq[A, B]` no stdlib row) and the post witness (3,); GREEN: i120-c (c: k20_probes_child, k3a_typeaxes, universe, allowlist_ceilings, CR2_cachekey and the 32 audit/census/ratchet/inventory/ceiling/wiring/totality/noproducer/inv1 suites rc=0; k8b_axes red on the floor until raised, s8ab_letaudit rc=137 under eos load), i120-c2 (c: k8b_axes, k8b_axes_typeclass_a, k8b_axes_typeclass_b, s8ab_letaudit rc=0), i120-cpp (cpp: k20_probes_child, k3a_typeaxes rc=0)"
 cells = ["typeclass:variant/omittedField/Table", "typeclass:variant/omittedField/HashSet"]
 pins = ["tsymex_0016_k20_probes_child", "tsymex_0016_k3a_typeaxes"]
+
+[[row]]
+id = "INT-127"
+table = "5.8c"
+title = "`tsymex_0016_universe` failed at integration: PRC-38 and INT-112 opened rows (PRC-38b, INT-116, INT-117, INT-118) with no cell or pin, PRC-38 left a stale allowlist line, and INF-07 closed with no record-writing pin"
+class = "gate gap"
+state = "closed"
+note = "closed on `wip/w5-i127` (test and ledger only, no walker version change). Cause: the PRC-38 and INT-112 landings opened rows without evidence (no pin named, and PRC-38's `ids.txt` line left behind after the row closed), and the landing gate did not include `tsymex_0016_universe`, which joins the work list, `ids.txt` and the slice ids. INF-07 (closed at the diagnosis, script only) cited no suite. Fix: PRC-38's `ids.txt` line is removed and the `ids.txt` ceiling lowered 10 to 9; PRC-38b pins `tsymex_0016_prc38_genexc` (its `of G[int]` decline); INT-116 pins the literal-write decline in `tsymex_0016_prc05u_strstep`; INT-117 and INT-118 get new decline pins in the same suite (`inc(o.f[i])` and `inc(q[k][i])` declined `feUnsupportedOp` `is not modelled`; a pointee a callee wrote, then `inc(p[][i])`, declined `feUnsupportedOp` as a possible literal's), each lifted by its own row; INF-07 pins `tsymex_0016_k4c_cells`, the suite it diagnosed as slow rather than hung. No `ids.txt` or `closed-legacy.txt` entry was added and no ceiling raised."
+source = "the integration gate run of `tsymex_0016_universe` at 1d45074c"
+evidence = "RED: universe 6 problems and 6 K1a-ids self-tests at 1d45074c; GREEN: see the handoff entry"
+cells = []
+pins = ["tsymex_0016_universe"]

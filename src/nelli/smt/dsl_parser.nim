@@ -13800,6 +13800,73 @@ proc varCharFormalReadOnly(callee: NimNode; idx: int): bool =
   var seen: seq[string]
   charFormalReadOnly(callee, idx, false, seen)
 
+proc varCharFormalWritesLast(callee: NimNode; idx: int;
+                             seen: var seq[string]): bool =
+  ## RFC-0016 INT-116. The `idx`-th formal of user routine `callee` is a
+  ## `var char` that its body definitely writes as its LAST statement
+  ## (`inc c`, `dec c`, `swap`, `c = x`, or the formal handed on to a
+  ## routine's `var char` formal that itself writes last), and the body has
+  ## no `return` anywhere: every normal return has written the formal, and
+  ## nothing after the write can end the call another way. A conditional
+  ## write, an early return, or a raise after the write is not this.
+  if callee.kind != nnkSym: return false
+  let key = callee.lineInfo & ":" & macros.strVal(callee) & "#" & $idx
+  if key in seen: return false
+  let impl = resolveRoutineImpl(callee)
+  if impl == nil or impl.len < 7 or impl[3].kind != nnkFormalParams:
+    return false
+  var pos = 0
+  var fsym: NimNode = nil
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return false
+    for q in 0 ..< d.len - 2:
+      if pos == idx:
+        if d[^2].kind != nnkVarTy or d[^2].len != 1 or
+           d[^2][0].typeKind != ntyChar:
+          return false
+        fsym = formalSymNode(d[q])
+      inc pos
+  if fsym == nil or fsym.kind != nnkSym: return false
+  fsym = formalInBody(impl, fsym)
+  if fsym == nil: return false
+  proc hasReturn(n: NimNode): bool =
+    if n.kind == nnkReturnStmt: return true
+    if n.kind in nestedRoutineScanBoundary: return false
+    for c in n:
+      if hasReturn(c): return true
+    false
+  if hasReturn(impl[6]): return false
+  var last = impl[6]
+  while last.kind in {nnkStmtList, nnkStmtListExpr} and last.len > 0:
+    var k = last.len - 1
+    while k > 0 and last[k].kind in {nnkCommentStmt, nnkEmpty}: dec k
+    last = last[k]
+  proc isFormal(n: NimNode): bool =
+    var u = n
+    while u.kind in {nnkHiddenAddr, nnkHiddenDeref, nnkHiddenStdConv} and
+          u.len >= 1:
+      u = u[^1]
+    u.kind == nnkSym and containsSym(@[fsym], u)
+  if last.kind in {nnkAsgn, nnkFastAsgn}:
+    return last[0].kind == nnkHiddenDeref and isFormal(last[0])
+  if last.kind notin {nnkCall, nnkCommand} or last.len < 2 or
+     last[0].kind != nnkSym:
+    return false
+  seen.add key
+  defer: seen.setLen(seen.len - 1)
+  for slot in 1 ..< last.len:
+    if not isFormal(last[slot]): continue
+    if not isUserCallee(last[0]):
+      if macros.strVal(last[0]) in ["inc", "dec", "swap"]: return true
+    elif varCharFormalWritesLast(last[0], slot - 1, seen):
+      return true
+  false
+
+proc varCharFormalWritesLast(callee: NimNode; idx: int): bool =
+  var seen: seq[string]
+  varCharFormalWritesLast(callee, idx, seen)
+
 proc ptrCharFormalReadOnly(callee: NimNode; idx: int): bool =
   ## RFC-0016 SND-STRLIT-C. A `ptr char` formal the body only reads.
   var seen: seq[string]
@@ -13807,7 +13874,8 @@ proc ptrCharFormalReadOnly(callee: NimNode; idx: int): bool =
 
 proc strCharLoc(lv, call: NimNode; temp: string;
                 preamble: var seq[IRStmt]; ctx: ParseCtx;
-                locs: var seq[VarLoc]; readOnly = false) =
+                locs: var seq[VarLoc]; readOnly = false;
+                writes = false) =
   ## RFC-0016 SND-STRLIT. A `var` actual `s[i]` of a string (or of a string
   ## field, `o.name[i]`), or its address (`addr s[i]`): the formal points
   ## into the string's buffer, and Nim does not copy a literal's read-only
@@ -13826,6 +13894,12 @@ proc strCharLoc(lv, call: NimNode; temp: string;
   if lv.kind != nnkBracketExpr or lv.len != 2: return
   if classifyType(lv[0]).ty.kind != itString: return
   let before = locs.len
+  # RFC-0016 INT-116: the callee definitely writes the character, so a string
+  # known to be a literal's is the crash after the call (mode `strcharw`).
+  defer:
+    if writes:
+      for q in before ..< locs.len:
+        if locs[q].mode == "strchar": locs[q].mode = "strcharw"
   varLocOf(lv[0], temp, "strchar", preamble, ctx, locs)
   if locs.len > before: return
   var t = lv[0]
@@ -16780,6 +16854,7 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
   var argIRs: seq[IRExpr]
   var byRefs: seq[ByRefSub]   ## RFC-0005 S8ba
   var writeBacks: seq[IRStmt]
+  var postChecks: seq[IRStmt]   ## RFC-0016 INT-116
   var guards: seq[string]   ## RFC-0005 S8an: `IRStmt.cGuardRoots`
   var varSafe = newSeq[int](max(n.len - 1, 0))   ## RFC-0005 S8bn: `cVarPtrSafe`
   var anyVarActual = false
@@ -17465,7 +17540,16 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
           let roChar = lv.kind == nnkBracketExpr and lv.len == 2 and
                        classifyType(lv[0]).ty.kind == itString and
                        varCharFormalReadOnly(calleeSym, i - 1)
-          strCharLoc(lv, n, ir.vname, preamble, ctx, locs, roChar)   ## RFC-0016 SND-STRLIT
+          let wrChar = not roChar and lv.kind == nnkBracketExpr and
+                       lv.len == 2 and classifyType(lv[0]).ty.kind == itString and
+                       varCharFormalWritesLast(calleeSym, i - 1)
+          strCharLoc(lv, n, ir.vname, preamble, ctx, locs, roChar, wrChar)   ## RFC-0016 SND-STRLIT
+          if wrChar:   # RFC-0016 INT-116
+            var chkPre: seq[IRStmt]
+            let lit = mkStrOp(iekStrOwned, "literal",
+                              @[parseExpr(lv[0], chkPre, ctx)], tBool())
+            postChecks.add mkBlock(chkPre & @[mkIf(@[mkBranch(lit,
+              mkCrash("NilAccessDefect"))])])
           block:   # RFC-0005 S8cq: the copy-in and the copy-out each lower it
             let d = lvalueCallDecline(lv, n, ctx)
             if d != nil: preamble.add d
@@ -17535,8 +17619,10 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
     call.cViewAliases.add (viewArg: v.viewArg, tabArg: v.tabArg, keyName: ixName,
                            tabField: v.tabField, viewName: "",
                            byAddr: v.byAddr, goneName: "", lenName: "")
-  let plain = if writeBacks.len == 0: call
-              else: mkTry(call, @[], mkBlock(writeBacks))
+  let callAndChecks = if postChecks.len == 0: call
+                      else: mkBlock(@[call] & postChecks)
+  let plain = if writeBacks.len == 0: callAndChecks
+              else: mkTry(callAndChecks, @[], mkBlock(writeBacks))
   if apCands.len == 0 or apCands.len > maxVarAliasCands: return plain
   # RFC-0016 PRC-05h, PRC-05h-b: on each partition of the candidates, the
   # callee's specialisation to it (each class's later formals spelled as its
@@ -35266,6 +35352,12 @@ proc parseIncDecLvalue(n: NimNode; preamble: var seq[IRStmt];
     if rv.kind != nnkBracketExpr or rv.len != 2: break ownedCheck
     let sbase = unwrapHidden(rv[0])
     if classifyType(sbase).ty.kind != itString: break ownedCheck
+    # RFC-0016 INT-116: a string known to be a literal's is the native
+    # crash (`mkCrash`), found before the decline of one not known owned.
+    preamble.add mkIf(@[mkBranch(
+      mkStrOp(iekStrOwned, "literal", @[parseExpr(rv[0], preamble, ctx)],
+              tBool()),
+      mkCrash("NilAccessDefect"))])
     preamble.add mkIf(@[mkBranch(
       mkUnop(uNot, mkStrOp(iekStrOwned, "owned",
                            @[parseExpr(rv[0], preamble, ctx)], tBool())),

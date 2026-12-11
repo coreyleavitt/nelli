@@ -446,32 +446,24 @@ suite "INT-112: a literal-backed string stepped in place":
   let k = cellKey(faGeneric, "int112_strlitstep")
   test "walker 878 or later":
     check parseInt(symexWalkerVersion) >= 773
-  test "a literal's string stepped in place is the native SIGSEGV: declined":
+  test "a literal's string stepped in place is the native SIGSEGV: the crash":
     # Natively each of these dies with SIGSEGV (the replay of the forms
-    # below); the walker answers neither reachable nor unreachable.
-    pinDecline(wStrIncLit, k, feUnsupportedOp, tLabel("wStrIncLit_ok"),
-               needle = "literal's")
-    pinDecline(wStrDecLit, k, feUnsupportedOp, tLabel("wStrDecLit_ok"),
-               needle = "literal's")
-    pinDecline(lStrInc, k, feUnsupportedOp, tLabel("lStrInc_ok"),
-               needle = "literal's")
-    pinDecline(lStrDec, k, feUnsupportedOp, tLabel("lStrDec_ok"),
-               needle = "literal's")
-    pinDecline(lStrIncAgain, k, feUnsupportedOp, tLabel("lStrIncAgain_ok"),
-               needle = "literal's")
-    pinDecline(fStrLit, k, feUnsupportedOp, tLabel("fStrLit_ok"))
+    # below); the walker takes it as the crash (INT-116: `sxRaised(NilAccessDefect)`,
+    # judged against the crash-isolated native child by `pinExact`).
+    check pinExact(wStrIncLit, k, tLabel("wStrIncLit_ok")).status == sxRaised
+    check pinExact(wStrDecLit, k, tLabel("wStrDecLit_ok")).status == sxRaised
+    check pinExact(lStrInc, k, tLabel("lStrInc_ok")).status == sxRaised
+    check pinExact(lStrDec, k, tLabel("lStrDec_ok")).status == sxRaised
+    check pinExact(lStrIncAgain, k, tLabel("lStrIncAgain_ok")).status == sxRaised
+    check pinExact(fStrLit, k, tLabel("fStrLit_ok")).status == sxRaised
     # literal-ness travels with the value: a copy, a `const`, a folded `&`,
     # a callee's literal result (each probed natively: SIGSEGV)
-    pinDecline(lStrIncCopy, k, feUnsupportedOp, tLabel("lStrIncCopy_ok"),
-               needle = "literal's")
-    pinDecline(lStrIncCopyOrig, k, feUnsupportedOp,
-               tLabel("lStrIncCopyOrig_ok"), needle = "literal's")
-    pinDecline(lStrIncConst, k, feUnsupportedOp, tLabel("lStrIncConst_ok"),
-               needle = "literal's")
-    pinDecline(lStrIncFolded, k, feUnsupportedOp, tLabel("lStrIncFolded_ok"),
-               needle = "literal's")
-    pinDecline(lStrIncFoldedEmpty, k, feUnsupportedOp,
-               tLabel("lStrIncFoldedEmpty_ok"), needle = "literal's")
+    check pinExact(lStrIncCopy, k, tLabel("lStrIncCopy_ok")).status == sxRaised
+    check pinExact(lStrIncCopyOrig, k, tLabel("lStrIncCopyOrig_ok")).status == sxRaised
+    check pinExact(lStrIncConst, k, tLabel("lStrIncConst_ok")).status == sxRaised
+    check pinExact(lStrIncFolded, k, tLabel("lStrIncFolded_ok")).status == sxRaised
+    check pinExact(lStrIncFoldedEmpty, k, tLabel("lStrIncFoldedEmpty_ok")).status == sxRaised
+    # a callee's result is of unknown provenance to the walk: still declined
     pinDecline(lStrIncFromCall, k, feUnsupportedOp,
                tLabel("lStrIncFromCall_ok"))
     for f in ["strlit_inc", "strlit_dec", "local_inc", "local_dec",
@@ -499,20 +491,15 @@ suite "INT-112: a literal-backed string stepped in place":
     check pinExact(lStrIncSetLen, k, tLabel("lStrIncSetLen_old")).status == sxUnsat
     check pinExact(lStrIncFresh, k, tLabel("lStrIncFresh_new")).status == sxSat
     check pinExact(lStrIncFresh, k, tLabel("lStrIncFresh_old")).status == sxUnsat
-  test "a path-dependent bit: the owned side runs, the literal side declines":
+  test "a path-dependent bit: the owned side runs, the literal side crashes":
     check pinExact(lStrIncBranch, k, tLabel("lStrIncBranch_owned")).status == sxSat
-    # the label only the literal side reaches is never answered reachable
-    let rl = symexFind(lStrIncBranchLit, tLabel("lStrIncBranchLit_lit"),
-                       pinSettingsConst)
-    check rl.status == sxUnknown
-    check rl.errors.named(feUnsupportedOp)
-    check not rl.trusted
-    # refuted on the owned side, declined on the literal side: not unsat
-    let ro = symexFind(lStrIncBranchOwnedOnly,
-                       tLabel("lStrIncBranchOwnedOnly_never"),
-                       pinSettingsConst)
-    check ro.status != sxSat
-    check not ro.trusted
+    # the label only the literal side reaches is not reached: the literal
+    # side dies first (INT-116), judged against the native child
+    check pinExact(lStrIncBranchLit, k,
+                   tLabel("lStrIncBranchLit_lit")).status == sxRaised
+    # refuted on the owned side, the crash on the literal side: not unsat
+    check pinExact(lStrIncBranchOwnedOnly, k,
+                   tLabel("lStrIncBranchOwnedOnly_never")).status == sxRaised
   test "a copy that is stored to owns its memory":
     check pinExact(lStrIncCopyStored, k,
                    tLabel("lStrIncCopyStored_new")).status == sxSat

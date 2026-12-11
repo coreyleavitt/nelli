@@ -292,34 +292,24 @@ suite "INT-117: a character of a string in a field or a seq element":
     check pinExact(qStackSym, k, tLabel("qStackSym_old")).status == sxUnsat
     check pinExact(oSeqSymIdx, k, tLabel("oSeqSymIdx_new")).status == sxSat
     check pinExact(oSeqSymIdx, k, tLabel("oSeqSymIdx_old")).status == sxUnsat
-  test "a literal-backed field is the native SIGSEGV: declined":
-    pinDecline(fIncLit, k, feUnsupportedOp, tLabel("fIncLit_ok"),
-               needle = "literal's")
-    pinDecline(fDecLit, k, feUnsupportedOp, tLabel("fDecLit_ok"),
-               needle = "literal's")
-    pinDecline(fIncLitAssigned, k, feUnsupportedOp,
-               tLabel("fIncLitAssigned_ok"), needle = "literal's")
-    pinDecline(rIncLit, k, feUnsupportedOp, tLabel("rIncLit_ok"),
-               needle = "literal's")
-    pinDecline(fIncAgain, k, feUnsupportedOp, tLabel("fIncAgain_ok"),
-               needle = "literal's")
-    pinDecline(fIncCopy, k, feUnsupportedOp, tLabel("fIncCopy_ok"),
-               needle = "literal's")
-  test "a literal-backed seq element is declined, an owned sibling is not":
-    pinDecline(qIncLit, k, feUnsupportedOp, tLabel("qIncLit_ok"),
-               needle = "literal's")
-    pinDecline(qDecLit, k, feUnsupportedOp, tLabel("qDecLit_ok"),
-               needle = "literal's")
-    pinDecline(qIncSibling, k, feUnsupportedOp, tLabel("qIncSibling_ok"),
-               needle = "literal's")
-    pinDecline(qIncStoredLit, k, feUnsupportedOp,
-               tLabel("qIncStoredLit_ok"), needle = "literal's")
+  test "a literal-backed field is the native SIGSEGV: the crash":
+    check pinExact(fIncLit, k, tLabel("fIncLit_ok")).status == sxRaised
+    check pinExact(fDecLit, k, tLabel("fDecLit_ok")).status == sxRaised
+    check pinExact(fIncLitAssigned, k, tLabel("fIncLitAssigned_ok")).status == sxRaised
+    check pinExact(rIncLit, k, tLabel("rIncLit_ok")).status == sxRaised
+    check pinExact(fIncAgain, k, tLabel("fIncAgain_ok")).status == sxRaised
+    check pinExact(fIncCopy, k, tLabel("fIncCopy_ok")).status == sxRaised
+  test "a literal-backed seq element is the crash, an owned sibling is not":
+    check pinExact(qIncLit, k, tLabel("qIncLit_ok")).status == sxRaised
+    check pinExact(qDecLit, k, tLabel("qDecLit_ok")).status == sxRaised
+    check pinExact(qIncSibling, k, tLabel("qIncSibling_ok")).status == sxRaised
+    check pinExact(qIncStoredLit, k, tLabel("qIncStoredLit_ok")).status == sxRaised
   test "unknown provenance declines by name":
     pinDecline(fIncParam, k, feUnsupportedOp, tLabel("fIncParam_ok"),
                needle = "literal's")
     pinDecline(qIncParam, k, feUnsupportedOp, tLabel("qIncParam_ok"),
                needle = "literal's")
-  test "the declined shapes are native crashes":
+  test "the crash shapes are native crashes":
     for f in ["field_inc", "field_dec", "field_assigned", "ref_inc",
               "field_again", "field_copy", "seq_inc", "seq_dec",
               "seq_sibling", "seq_stored_lit"]:

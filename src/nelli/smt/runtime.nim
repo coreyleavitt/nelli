@@ -10428,6 +10428,69 @@ proc seqLenFixed(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int): bool =
         return true
   false
 
+proc seqLenAtMost(ctx: Z3Context; seqSV: SymVal; lenZ: Z3Int;
+                  bound: int): bool =
+  ## RFC-0016 INT-123. The path being lowered bounds the length of `seqSV`
+  ## by `bound`: it folds to a numeral at most `bound`, or the path's
+  ## conditions (`currentCallerPc`: an assumption, a branch, a `len ==`
+  ## fact) refute `len > bound` under the seq query's own budget. A miss
+  ## (a free length, a solver `unknown`) is `false`, so it only declines.
+  let n = concreteSeqLen(seqSV)
+  if n.isSome: return n.get <= bound
+  if currentWalkCtxPtr == nil: return false
+  let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
+  let bq = wp[].settings.budget
+  let rl = if bq.queryRLimit != 0 and bq.queryRLimit < bq.seqQueryRLimit:
+             bq.queryRLimit
+           else: bq.seqQueryRLimit
+  refuteStatus(ctx, closureBodyCallerPc & currentCallerPc &
+               @[lenZ > mkInt(bound)], wp[].settings, rl) == zsUnsat
+
+proc sortLoopTrips(n: int): int =
+  ## RFC-0016 INT-123. The most iterations any loop of the library's merge
+  ## sort (`algorithm.sort`, `lib/pure/algorithm.nim`) runs over `n`
+  ## elements, over every outcome of the comparator:
+  ##   var s = 1
+  ##   while s < n:                          # ceil(log2 n) trips
+  ##     var m = n-1-s
+  ##     while m >= 0:                       # (n-1-s) div (2*s) + 1 trips
+  ##       mergeAlt(a, b, max(m-s+1, 0), m, m+s, cmp, order)
+  ##       dec(m, s*2)
+  ##     s = s*2
+  ## `mergeAlt` over `lo..m` (left, `a` elements) and `m+1..m+s` (right, `s`
+  ## elements) runs a copy loop of `a` trips, a merge loop `while k < j and
+  ## j <= hi` of at most `a + s - 1` trips (it ends when one side is
+  ## drained, the other holding one more), and a tail loop of at most `a - 1`.
+  var s = 1
+  var outer = 0
+  while s < n:
+    inc outer
+    var m = n - 1 - s
+    var inner = 0
+    while m >= 0:
+      inc inner
+      let a = m - max(m - s + 1, 0) + 1
+      result = max(result, a + s - 1)
+      m -= s * 2
+    result = max(result, inner)
+    s *= 2
+  result = max(result, outer)
+
+proc sortUnwindMaxLen(unwind: int): int =
+  ## RFC-0016 INT-123. The longest length a path may BOUND (not fix) and
+  ## still have the walk of the library merge sort decide: every loop of it
+  ## runs fewer than `unwind - 1` trips (`sortLoopTrips`). A loop of `t`
+  ## trips closes once `t <= unwind` (the unroll's last guard check), but at
+  ## a length the path only bounds, that check and the iteration before it
+  ## are the solver's to refute on the whole path, and the walk does not
+  ## reliably do it: measured at the default unwind of 5 (c, `cmp(x mod 10,
+  ## y)` and `if x > y: 1 else: -1`; `tests/tsymex_0016_int123_sortbound`),
+  ## `len <= 4` (3 trips) is decided in 95 s and `len <= 5` (4 trips) and
+  ## `len <= 6` (5) end on the unwind bound and a solver `unknown` after
+  ## 258-332 s. So the margin is the one iteration the measurement shows the
+  ## solver needs; it moves with `maxLoopUnwind`.
+  while sortLoopTrips(result + 1) < unwind - 1: inc result
+
 proc sortSplitGuard(env: Env; e: IRExpr; seqSV: SymVal; lenZ: Z3Int;
                     isFloat: bool): Z3Bool =
   ## RFC-0016 W-36l. Where the rank model's lemmas hold: everywhere for a
@@ -10559,6 +10622,16 @@ proc lowerHofOrder(env: Env, e: IRExpr): SymVal =
   # (`floatSortSplit`): a concrete bool, no fork
   if baseOp == "lenFixed":
     return ofBool(mkBool(seqLenFixed(ctx, seqSV, lenZ)))
+  # RFC-0016 INT-123: `lenSortClosed`, whether a sort walked by the library
+  # body has every loop closed (`sortUnwindMaxLen`): the length is one value
+  # (`lenFixed`) or the path bounds it by that length (`seqLenAtMost`); a
+  # concrete bool, no fork
+  if baseOp == "lenSortClosed":
+    var l = 0
+    if currentWalkCtxPtr != nil:
+      l = sortUnwindMaxLen(cast[ptr WalkCtx](currentWalkCtxPtr)[].settings.budget.maxLoopUnwind)
+    return ofBool(mkBool(seqLenFixed(ctx, seqSV, lenZ) or
+                         seqLenAtMost(ctx, seqSV, lenZ, l)))
   proc axiom(f: Z3Bool) =
     currentClosureCallAxioms.add f
     currentClosureCallAxiomStrs.add $f
@@ -10699,7 +10772,7 @@ proc lowerHofCall(env: Env, e: IRExpr): SymVal =
   ## `ceUnsupportedHof`. Bounded by seqInlineThreshold (≤ 8) — no
   ## combinatorial fan-out.
   if e.hofOp.split(';')[0] in ["isSorted", "isSortedDesc", "sorted",
-                                "sortedDesc", "noNaN", "lenFixed"]:
+                                "sortedDesc", "noNaN", "lenFixed", "lenSortClosed"]:
     return lowerHofOrder(env, e)   # RFC-0016 W-36i, W-36j (a key)
   let ctx = requireCurrentContext()
   let seqSV = lower(env, e.hofSeq)

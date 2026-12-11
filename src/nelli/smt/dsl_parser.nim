@@ -23715,12 +23715,14 @@ proc symLenSortWalked(n: NimNode; ctx: ParseCtx): bool =
 proc symLenSortArm(n: NimNode; recv: IRExpr; walked: seq[IRStmt];
                    ctx: ParseCtx): IRStmt =
   ## RFC-0016 INT-123. The library's merge sort (`mergeAlt` under the
-  ## `while s < n` / `while m >= 0` loops) is exact where the length is one
-  ## value on the path (`lenFixed`: the loops close), so `walked` runs
-  ## there. At any other length it meets the unwind bound on every path
-  ## (`beBudgetExhausted`, `algorithm.sort/symbolicLength`); the arm
-  ## declines by that name without walking the loops, as the float NaN arm
-  ## does (`floatNaNArm`). The walk spent the whole work cap
+  ## `while s < n` / `while m >= 0` loops) is exact where every loop closes
+  ## inside `maxLoopUnwind`: the length is one value on the path
+  ## (`lenFixed`), or the path bounds it by the longest length whose loops
+  ## close (`lenSortClosed`, `sortUnwindMaxLen`: 4 at the default unwind of
+  ## 5). `walked` runs there. At any other length it meets the unwind bound
+  ## on every path (`beBudgetExhausted`, `algorithm.sort/symbolicLength`);
+  ## the arm declines by that name without walking the loops, as the float
+  ## NaN arm does (`floatNaNArm`). The walk spent the whole work cap
   ## (`walkRLimit`, 1e9 units, 380 s on c) on the nested unrolls and then
   ## ended on it, the same decline after a thousand times the work.
   const facet = "algorithm.sort/symbolicLength"
@@ -23731,7 +23733,7 @@ proc symLenSortArm(n: NimNode; recv: IRExpr; walked: seq[IRStmt];
             "a symbolic length meets the loop unwind bound on every path " &
             "(maxLoopUnwind), declined before the walk (beBudgetExhausted)"),
     "a walked sort at a symbolic length (beBudgetExhausted)", halt = true)
-  mkBlock(@[mkLet(fixed, tBool(), mkHofCall("lenFixed", recv, nil, et)),
+  mkBlock(@[mkLet(fixed, tBool(), mkHofCall("lenSortClosed", recv, nil, et)),
             mkIf(@[mkBranch(mkVar(fixed), mkBlock(walked))], mkBlock(@[decl]))])
 
 proc tabKeyEqDecline(n: NimNode; ctx: ParseCtx): IRStmt =

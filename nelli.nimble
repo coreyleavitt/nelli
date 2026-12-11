@@ -1875,6 +1875,8 @@ task test, "Run the test suite":
             "tsymex_0016_w3z_r1_noinit_target",
             # RFC-0016 K7: a walk's total solver work is bounded (walkRLimit).
             "tsymex_0016_k7_splitlines_unbounded",
+            # RFC-0016 INT-123: a sort at a bounded (not fixed) length is walked.
+            "tsymex_0016_int123_sortbound",
             # RFC-0016 PRC-DEF (W-36): a formal typed only by its default.
             "tsymex_0016_prc_def",
             # RFC-0016 PRC-GENVAR (W-36b): a `var T` formal, a range for a

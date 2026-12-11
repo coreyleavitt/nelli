@@ -618,6 +618,11 @@ type SatModel* = object
   held*: seq[Z3Bool]
   ids*: HashSet[int]
   checked*: bool
+  evals*: Table[int, tuple[root: Z3Bool, holds: bool]]
+    ## RFC-0016 INT-124e. What `m` said of a root it was asked about
+    ## (`satByModel`), by the root's id. The root is kept so its id is not
+    ## recycled while the entry stands. A model is not changed once kept, so
+    ## the answer is the same each time.
 
 type PruneFact* = object
   ## RFC-0005 S8ax. One feasibility check against a path's own facts that

@@ -942,3 +942,18 @@ suite "S8ak: a reachable generic's hit key tracks the live declaration, never th
     if reach.len == 1 and reach[0] notin fixtureForcedGenerics:
       echo "REACHABLE-BUT-UNFORCED (line-keying desync): ", reach[0],
            "\nFORCED KEYS: ", fixtureForcedGenerics.join(", ")
+
+# INT-124: the reachability walk's work, in typed-tree nodes, over the real
+# 16-file scope. The walk's cost is compile time, so the pin is a work
+# counter (a test body cannot read the clock the compile ran on). Before
+# INT-124 every macro re-read the tree of every proc it reaches: 10,276,293
+# nodes here, a suite that took 22 to 127 s in older sweeps and 377 s, 637 s
+# and then a 900 s kill in the later ones. Each reachable proc's tree is now
+# read once: 531,921 nodes. The bound is a tenth of the old count; a walk
+# that went back to a read per macro would pass it by 10x.
+const realScopeReachNodes = vmGuardReachNodesWalked
+
+suite "INT-124: the reachability walk reads each reachable proc's tree once":
+  test "the real-scope walk stays under a tenth of the per-macro walk's work":
+    check realScopeReachNodes <= 10_276_293 div 10
+    check realScopeReachNodes > 0

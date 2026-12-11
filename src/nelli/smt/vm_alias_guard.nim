@@ -468,11 +468,38 @@ proc calleeMatchesGeneric*(callee: NimNode; spec: GenericRoutineSpec): bool =
   if impl.isNil or impl.kind == nnkNilLit: return false
   impl.lineInfoObj.filename.endsWith(spec.file)
 
-proc vmGuardWalkForGenericCallsAux(n: NimNode; macroTag: string;
-                                    specs: seq[GenericRoutineSpec];
-                                    visitedProcs: var HashSet[string];
-                                    hits: var seq[string]) =
+var vmGuardReachNodesWalked* {.compileTime.}: int
+  ## INT-124. Typed-tree nodes the generic-reachability walk has visited, in
+  ## this compile. A work counter, since the walk's cost is compile time and
+  ## no test body can read a clock for it: the letaudit suite pins it.
+
+# INT-124. The walk is split in two so that no proc's tree is read twice.
+# `summarizeReach` reads ONE tree and records, in tree order, the events the
+# walk acts on: a registered generic called there (its hit key) and a proc
+# called there (its key and impl). `vmGuardWalkForGenericCalls` then follows
+# the recorded events from each macro. Before this, every macro re-read the
+# tree of every proc it could reach, a few thousand of them from
+# `symex.nim`'s largest macros, once per macro and per call node, with a
+# `getImpl` at each: the walk cost (macros x reachable procs x tree size).
+# The hits, their order and their repeats are what the one-pass walk gave.
+
+type ReachEvent = object
+  isHit: bool        ## a registered generic is called here
+  hit: string        ## `file:name@line`, derived from the callee's live impl
+  key: string        ## a callee proc's `file:name@line`
+  impl: NimNode      ## that callee's impl, whose summary the walk follows
+
+var reachSummaries {.compileTime.}: Table[string, seq[ReachEvent]]
+  ## Per proc, keyed by the proc's own key and the spec list it was summarized
+  ## against (a test points the walk at its own small spec list).
+
+proc specsSignature(specs: seq[GenericRoutineSpec]): string =
+  for sp in specs: result.add sp.name & "|" & sp.file & ";"
+
+proc summarizeReachAux(n: NimNode; specs: seq[GenericRoutineSpec];
+                       events: var seq[ReachEvent]) =
   if n == nil: return
+  inc vmGuardReachNodesWalked
   if n.kind in {nnkCall, nnkCommand} and n.len > 0:
     let callee = unwrapHidden(n[0])
     if callee.kind == nnkSym:
@@ -482,7 +509,7 @@ proc vmGuardWalkForGenericCallsAux(n: NimNode; macroTag: string;
       if registered:
         # RFC-0005 S8ak: the hit key is derived from the MATCHED CALLEE's
         # own live `getImpl()`, never from `spec.line` -- `calleeMatchesGeneric`
-        # above only ever used `spec.name`/`spec.file` (never `spec.line`) to
+        # only ever used `spec.name`/`spec.file` (never `spec.line`) to
         # decide eligibility, so `spec.line` was already dead for MATCHING;
         # it was still baked into this hit string, which is exactly what
         # broke S8ad's `dsl_parser.nim` edit: that edit shifted
@@ -490,26 +517,23 @@ proc vmGuardWalkForGenericCallsAux(n: NimNode; macroTag: string;
         # still said 7269, and `vmGuardAuditInstantiation`'s own forced-key
         # (below) ALREADY derived its line live -- so the two keys silently
         # stopped matching and a real, already-forced generic was reported
-        # "unforced" (`symex.nim`'s and `vm_alias_guard.nim`'s own
-        # self-audits both `doAssert unforced.len == 0`). Deriving THIS key
-        # live too means an edit anywhere else in the file -- above, below,
-        # anywhere -- can never desync it from the forced-instantiation key,
-        # which is the one invariant a registry keyed by "this routine's
-        # declaration line, hand-copied into a const table" cannot give.
+        # "unforced". Deriving THIS key live too means an edit anywhere else
+        # in the file can never desync it from the forced-instantiation key.
         var impl: NimNode
         try: impl = callee.getImpl()
         except CatchableError: impl = nil
         if impl != nil and impl.kind != nnkNilLit:
-          hits.add macroTag & " -> " & extractFilename(impl.lineInfoObj.filename) &
-                    ":" & macros.strVal(callee) & "@" & $impl.lineInfoObj.line
+          events.add ReachEvent(isHit: true,
+            hit: extractFilename(impl.lineInfoObj.filename) & ":" &
+                 macros.strVal(callee) & "@" & $impl.lineInfoObj.line)
       # RFC-0005 S8ah (real-scope finding): a macro's OWN body frequently
       # calls the generic only through an intermediate PROC (e.g.
       # `dsl_parser.nim`'s `traceOneCallBoundary` is called from
       # `collectStringBackedByteSeqParamsImpl`, an ordinary proc, never
       # directly from a macro) -- that intermediate proc still executes
       # in the SAME compile-time VM once a macro calls it, so reachability
-      # must follow the call graph TRANSITIVELY, not just one level. A
-      # `file:name@line`-keyed visited set (not a depth bound, same
+      # must follow the call graph TRANSITIVELY, not just one level. The
+      # walk's `file:name@line`-keyed visited set (not a depth bound, same
       # reasoning as the field-graph fix) guards against recursive/mutual
       # call cycles.
       if callee.symKind in {nskProc, nskFunc, nskMethod, nskConverter, nskIterator}:
@@ -517,13 +541,27 @@ proc vmGuardWalkForGenericCallsAux(n: NimNode; macroTag: string;
         try: calleeImpl = callee.getImpl()
         except CatchableError: calleeImpl = nil
         if calleeImpl != nil and calleeImpl.kind != nnkNilLit:
-          let key = calleeImpl.lineInfoObj.filename & ":" & macros.strVal(callee) &
-                    "@" & $calleeImpl.lineInfoObj.line
-          if key notin visitedProcs:
-            visitedProcs.incl key
-            vmGuardWalkForGenericCallsAux(calleeImpl, macroTag, specs, visitedProcs, hits)
+          events.add ReachEvent(isHit: false,
+            key: calleeImpl.lineInfoObj.filename & ":" & macros.strVal(callee) &
+                 "@" & $calleeImpl.lineInfoObj.line,
+            impl: calleeImpl)
   for c in n:
-    vmGuardWalkForGenericCallsAux(c, macroTag, specs, visitedProcs, hits)
+    summarizeReachAux(c, specs, events)
+
+proc followReach(events: seq[ReachEvent]; macroTag, sig: string;
+                 specs: seq[GenericRoutineSpec];
+                 visitedProcs: var HashSet[string]; hits: var seq[string]) =
+  for ev in events:
+    if ev.isHit:
+      hits.add macroTag & " -> " & ev.hit
+    elif ev.key notin visitedProcs:
+      visitedProcs.incl ev.key
+      let ck = sig & "#" & ev.key
+      if ck notin reachSummaries:
+        var evs: seq[ReachEvent]
+        summarizeReachAux(ev.impl, specs, evs)
+        reachSummaries[ck] = evs
+      followReach(reachSummaries[ck], macroTag, sig, specs, visitedProcs, hits)
 
 proc vmGuardWalkForGenericCalls*(n: NimNode; macroTag: string;
                                   specs: seq[GenericRoutineSpec]; hits: var seq[string]) =
@@ -547,7 +585,9 @@ proc vmGuardWalkForGenericCalls*(n: NimNode; macroTag: string;
   # iteration limit (`tsymex_rfc0005_s8ab_letaudit` under
   # `-d:nelliVmAliasAudit`).
   var visitedProcs: HashSet[string]
-  vmGuardWalkForGenericCallsAux(n, macroTag, specs, visitedProcs, hits)
+  var events: seq[ReachEvent]
+  summarizeReachAux(n, specs, events)
+  followReach(events, macroTag, specsSignature(specs), specs, visitedProcs, hits)
 
 # ---- name discovery (RFC-0005 S8ak: parsed from the module AST) -------------
 

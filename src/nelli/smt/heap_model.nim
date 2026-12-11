@@ -33,6 +33,7 @@ import std/algorithm   # RFC-0016 INT-84: `sort`
 import z3
 import ./types
 import ./abstraction
+import ./groundfold
 import ./symval
 import ./walk_state
 import ./z3check
@@ -4030,7 +4031,7 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
     SymVal(kind: svFloat32, fp32: ite(cond, t.fp32, e.fp32))
   of svFloat64:
     SymVal(kind: svFloat64, fp64: ite(cond, t.fp64, e.fp64))
-  of svBool: ofBool(ite(cond, t.bo, e.bo))
+  of svBool: ofBool(foldIte(cond, t.bo, e.bo))
   of svBitSet:   ## RFC-0005 S8bq: `ite` of the two bit-vectors
     bitSetSV(bsIte(cond, t.bsRaw, e.bsRaw), t.bsElemTy)
   of svInt:
@@ -4044,10 +4045,10 @@ proc iteSV*(cond: Z3Bool, t, e: SymVal): SymVal =
                       (t.ziWidth, t.ziSigned)
                     else: (0, false)
     SymVal(kind: svInt, zi: ite(cond, t.zi, e.zi), ziWidth: rw, ziSigned: rs)
-  of svBV8:  liftBV(ite(cond, t.bv8,  e.bv8),  t.signed)
-  of svBV16: liftBV(ite(cond, t.bv16, e.bv16), t.signed)
-  of svBV32: liftBV(ite(cond, t.bv32, e.bv32), t.signed)
-  of svBV64: liftBV(ite(cond, t.bv64, e.bv64), t.signed)
+  of svBV8:  liftBV(foldIte(cond, t.bv8, e.bv8), t.signed)
+  of svBV16: liftBV(foldIte(cond, t.bv16, e.bv16), t.signed)
+  of svBV32: liftBV(foldIte(cond, t.bv32, e.bv32), t.signed)
+  of svBV64: liftBV(foldIte(cond, t.bv64, e.bv64), t.signed)
   of svTuple:
     var fs: seq[SymVal]
     for i, ft in t.fields: fs.add iteSV(cond, ft, e.fields[i])
@@ -5355,8 +5356,12 @@ proc svIntToBV*(sv: SymVal, likeKind: SVKind): SymVal =
   ## not just for the non-negative case (`.len`/`.find`/`.indexOf`).
   doAssert sv.kind == svInt, "svIntToBV: not svInt — got " & $sv.kind
   template mk(W: static int): SymVal =
-    liftBV(wrap[Z3BitVec[W]](sv.zi.ctx,
-      sv.zi.ctx.checkErr Z3_mk_int2bv(sv.zi.ctx.raw, cuint(W), sv.zi.raw)), false)
+    let folded = foldInt2Bv(W, sv.zi)   # RFC-0016 INT-124b: a numeral is one
+    if folded.isSome:
+      liftBV(mkBitVec[W](sv.zi.ctx, folded.get), false)
+    else:
+      liftBV(wrap[Z3BitVec[W]](sv.zi.ctx,
+        sv.zi.ctx.checkErr Z3_mk_int2bv(sv.zi.ctx.raw, cuint(W), sv.zi.raw)), false)
   case likeKind
   of svBV8:  mk(8)
   of svBV16: mk(16)

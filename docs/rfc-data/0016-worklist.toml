@@ -6225,3 +6225,15 @@ source = "INT-112"
 evidence = ""
 cells = []
 pins = []
+
+[[row]]
+id = "INT-124"
+table = "5.8c"
+title = "performance regressions in the full sweeps: `s8ab_letaudit` re-read every reachable proc once per macro; `prc42h_orddollar` and `prc05nb_undecided` hold one 200 to 250 s walk each"
+class = "performance"
+state = "closed"
+note = "closed on `wip/w5-i124` (no walker version change: a speed fix and two test splits, no verdict moved). (1) `tsymex_rfc0005_s8ab_letaudit` (c 22, 118, 127 s in older sweeps; 377 s, 637 s in s9c52, then a 900 s kill): `vmGuardWalkForGenericCalls` followed every macro's call graph with a visited set of its own, so each of the ~30 macros re-read the typed tree of every proc it reaches (a few thousand from symex.nim's largest macros) and called getImpl at every call node: 10,276,293 tree nodes. It now reads each reachable proc's tree once (`summarizeReachAux` records a proc's hit and callee events, cached per spec list) and follows the recorded events from each macro (`followReach`): 531,921 nodes, the same hits in the same order; host 217 s to 130 s under load 68. Pinned by a node count in the letaudit suite (a bound of a tenth of the old count; the walk's cost is compile time, so no test body can read a clock for it). (2) `tsymex_0016_prc42h_orddollar` (c 342 s on the host, 911 s killed in s8c84 and s9c52): 237 s of it is one query, `e8` (`a == b and a != b` over two parameter OrderedTables, `sxUnknown` + `feTableIterOrder`), 0 solver queries recorded; the same 249 s at 900cbf7f where the pin was written, so no regression, a heavy single query. It is now `tsymex_0016_prc42h_orddollar_undecided` (315 s host); the parent is 106 s. (3) `tsymex_0016_prc05nb_undecided` (c 301 s host; 911 s killed in the sweeps): one test, \"two undecided ifs are within the cap, three past it\", is 206 s; it is now `tsymex_0016_prc05nb_undecided_cap` (about 290 s host), the parent about 100 s. (4) `tsymex_0016_prc42f_containers` is 187 s on the host (c): its 520 to 911 s in the sweeps are eos load (load 55 to 70, 1673 tests at -j 3), not a regression; unchanged. The sweeps' 900 s kills of a 300 s host suite are the same load: eos runs them about 3x slower. Open: the `e8` walk (`loopArmInfeasible` at each unrolled iteration over an unknown-order table) is the one real cost left, with no solver query counted."
+source = "the full sweeps s8c84 and s9c52"
+evidence = "host timings `i124-ts-*.log`, `i124-let-base.log`, `i124-let-new.log`; walk trace by SIGINT `i124-st-40.txt`; bisect `i124-bis` at 900cbf7f; eos `i124-let-c`, `i124-let-cpp`, `i124-sp-c`, `i124-sp-cpp`, `i124-au-c`"
+cells = []
+pins = ["tsymex_rfc0005_s8ab_letaudit", "tsymex_0016_prc42h_orddollar", "tsymex_0016_prc42h_orddollar_undecided", "tsymex_0016_prc05nb_undecided", "tsymex_0016_prc05nb_undecided_cap"]

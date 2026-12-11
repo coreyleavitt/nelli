@@ -182,8 +182,6 @@ proc e7d(n: int) =
   a[1] = 1; a[2] = 2; a[1] = 5
   b[1] = 5; b[2] = 2
   if a != b: symexTarget("hit")
-proc e8(a, b: OrderedTable[int, int]) =
-  if a == b and a != b and a.len == 2: symexTarget("hit")
 proc e8s(a, b: OrderedTable[int, int]) =
   if a == b and a.len == 2: symexTarget("hit")
 
@@ -270,7 +268,6 @@ suite "PRC-42h dollar: `==` of local OrderedTables":
     sat(e7); unsat(e7d)
   test "parameter tables stay undecided":
     sat(e8s)
-    let q = symexFind(e8, tLabel("hit"))
-    check q.status == sxUnknown
-    check q.errors.named(feTableIterOrder)
-    check not q.trusted
+    # The refuting twin, `e8`, is `tsymex_0016_prc42h_orddollar_undecided`
+    # (INT-124): that one query is about 240 s of the walk, with no solver
+    # query in it, and ran this suite past the 900 s bound under load.

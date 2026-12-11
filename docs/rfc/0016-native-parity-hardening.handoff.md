@@ -6381,3 +6381,11 @@ Probe (i112-pr-c / i112-pr-cpp, identical): SIGSEGV for a plain copy, the origin
 Evidence: RED i112-red1 (c, 7 failures), GREEN i112-g2 (c, prc05u_strstep rc=0), mutation i112-mut1 (c, the bit dropped: 2 failures), breadth i112-bA / i112-bB (c) and i112-bC (cpp): the results are recorded in `<scratchpad>/i112-handoff.md`. New rows: INT-116 (crash verdict for a known literal), INT-117 (a field's or a seq element's character), INT-118 (ownership behind a pointer is per modelled store; refc and `$` unprobed). PRC-05u and INT-112 land together.
 
 PRC-05u (772) and INT-112 (773) landed
+
+## 2026-12-11 INT-124 closed on `wip/w5-i124` (speed fix and two test splits, no walker change)
+
+Full sweeps (s8c84, s9c52) ran `tsymex_rfc0005_s8ab_letaudit` to 377 s, 637 s and a 900 s kill, and killed `tsymex_0016_prc42h_orddollar`, `prc05nb_undecided` and (cpp) `prc42f_containers` at 900 s. letaudit: the generic-reachability walk gave every macro its own visited set, so each macro re-read the tree of every proc it reaches; it now summarises each proc once and follows the recorded events (10,276,293 tree nodes down to 531,921, same hits in the same order; no verdict moved, no walker bump). The suite pins the node count at a tenth of the old figure. orddollar and prc05nb are not regressions: one query (`e8`, 237 s, no solver query counted, the same at 900cbf7f) and one test (206 s) hold the time; each is a file of its own now, and the parents are about 100 s. `prc42f_containers` is 187 s on the host: load only. eos ran about 3x slower than the host in these sweeps, so a 300 s host suite is a 900 s kill there.
+
+Not fixed: the `e8` walk (about 240 s with `loopArmInfeasible` at each unrolled iteration over an unknown-order table; SIGINT trace in the INT-124 evidence) is the one real cost left; a decline-first decision for it needs the walk's feTableIterOrder degrade read before the loop is unrolled.
+
+INT-124 landed (no walker change)

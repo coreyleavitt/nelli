@@ -2144,6 +2144,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc42g_containers",
             "tsymex_0016_prc42h_ordered",
             "tsymex_0016_prc42h_orddollar",
+            "tsymex_0016_prc42h_orddollar_undecided",
             "tsymex_0016_hrv13_api",
             "tsymex_0016_hrv13b_excmsg",
             "tsymex_0016_hrv13c_concolic_draws",
@@ -2268,6 +2269,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc05n_tracepos",
             # RFC-0016 PRC-05n-b: an undecided `if` in a simulated `mpairs` loop splits the trace.
             "tsymex_0016_prc05nb_undecided",
+            "tsymex_0016_prc05nb_undecided_cap",
             # RFC-0016 PRC-05n-c: a split arm calling a routine, and an undecided `if` inside one.
             "tsymex_0016_prc05nc_callee",
             # RFC-0016 PRC-05n-d: a reload inside an `if` arm reads at the arm statement's own position.

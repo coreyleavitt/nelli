@@ -9,7 +9,7 @@ ceiling-offenders-cpp.txt	782
 ceiling-offenders-msvc.txt	422
 ceiling-offenders-z3-4.13.4.txt	743
 census.txt	51
-skipsites.txt	99
+skipsites.txt	98
 defined.txt	0
 errorkind.txt	1
 declines.txt	0

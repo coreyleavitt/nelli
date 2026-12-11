@@ -14,6 +14,8 @@ from nelli/smt/errorkind import UbKind
 from nelli/smt/types import undefinedKinds, `$`
 import nelli/smt/buildprofile
 import ./probe_build
+import ./s0016_nativechild
+export nativeChildActive, nativeBoundMs
 from nelli/smt/dsl_parser import calleeOuterSyms   ## RFC-0016 PRC-03
 from nelli/smt/scoped_names import isModuleGlobal, globalIRName
 from nelli/smt/runtime import ptrAimsAt
@@ -678,6 +680,80 @@ macro viaClaim(via, fn, target: untyped): untyped =
     result.insert(1, fn)
     result.insert(2, target)
 
+# --- native replay in a child (INT-114) ---------------------------------------
+
+type NativeReplay = object
+  nr: NativeRun
+  death: Death     ## `dkNone` when the native side returned
+
+proc witnessText[T](w: T): string =
+  when compiles($w): $w else: repr(w)
+
+proc childError(t: Trace; cell: string) =
+  ## The native side raised in the child: a `PinFailure` it raised is the
+  ## pin's own failure, anything else a failure of the replay.
+  if t.error.len == 0: return
+  let parts = t.error.split('\x1f', 1)
+  if parts.len == 2 and parts[0] == "PinFailure": pinFail(parts[1])
+  pinFail(cell & ": the native side raised in the child: " &
+          t.error.replace('\x1f', ' '))
+
+proc replayW[T](viaChild: bool; runW: proc (w: T): NativeRun; w: T;
+                cell: string): NativeReplay =
+  ## The native run of one witness: in a child when the pin was entered
+  ## through `pinEnter` (a crash, abort or hang is then an outcome), else in
+  ## this process.
+  if not viaChild:
+    result.nr = runW(w)
+    return
+  let t = runNative("W", proc () =
+    let nr = runW(w)
+    for h in nr.hits: emit('H', h)
+    emit('R', nr.raised)
+    if nr.rejected: emit('Q'))
+  if t.unreached:
+    result.nr = runW(w)
+    return
+  childError(t, cell)
+  result.death = t.death
+  result.nr.hits = (if t.finished: t.finalHits else: t.hits)
+  result.nr.raised = t.raised
+  result.nr.rejected = t.rejected
+  if t.rejected: result.nr.hits.clear()
+
+proc replayD[D](viaChild: bool;
+                runD: proc (vals: seq[D]; hit: proc (n: NativeRun): bool): string;
+                vals: seq[D]; isHit: proc (n: NativeRun): bool;
+                cell: string): tuple[found: string, death: Death, last: string] =
+  if not viaChild:
+    result.found = runD(vals, isHit)
+    return
+  let t = runNative("D", proc () = emit('F', runD(vals, isHit)))
+  if t.unreached:
+    result.found = runD(vals, isHit)
+    return
+  childError(t, cell)
+  result.found = t.found
+  result.death = t.death
+  result.last = t.last
+
+proc childJudge[T, D](res: SymexResult[T]; dom: Domain[D];
+                      runW: proc (w: T): NativeRun;
+                      runD: proc (vals: seq[D];
+                                  hit: proc (n: NativeRun): bool): string;
+                      isHit: proc (n: NativeRun): bool): SymexResult[T] =
+  ## In a re-exec child, at the named pin: runs its native side, streaming
+  ## what it does, and ends the process.
+  if nativeChildMode() == "W":
+    let w = (if res.status == sxRaised: res.raisedWitness else: res.witness)
+    nativeChildMain(proc () =
+      let nr = runW(w)
+      for h in nr.hits: emit('H', h)
+      emit('R', nr.raised)
+      if nr.rejected: emit('Q'))
+  else:
+    nativeChildMain(proc () = emit('F', runD(dom.values, isHit)))
+
 # --- pinExact --------------------------------------------------------------
 
 proc pinJudge*[T, D](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
@@ -700,6 +776,10 @@ proc pinJudge*[T, D](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
   ## domain of combination indices).
   let cell = render(key)
   let isHit = proc (n: NativeRun): bool = hitsTarget(n, tgt)
+  if nativeChildActive():
+    if nativeChildSkips(): return res
+    return childJudge(res, dom, runW, runD, isHit)
+  let viaChild = pinTake()
   var rec = PinRecord(testFile: file, entry: entry, cell: key,
                       target: describeTarget(tgt),
                       domain: (if domDesc.len > 0: domDesc else: describe(dom)),
@@ -714,10 +794,23 @@ proc pinJudge*[T, D](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
     if not res.trusted and not asModelled:
       pinFail("pinExact " & cell & ": sxSat is not trusted; errors: " &
               kindsOf(res.errors) & (if ub != {}: "; undefined: " & $ub else: ""))
-    if res.soundness.witnessUnsafe:
+    if res.soundness.witnessUnsafe and not viaChild:
       pinFail("pinExact " & cell & ": the witness ends or hangs the process " &
               "that runs it; it cannot be reproduced in-process")
-    let nr = runW(res.witness)
+    let rp = replayW(viaChild, runW, res.witness, cell)
+    if rp.death.kind != dkNone:
+      let early = isHit(rp.nr)
+      if not (early and res.soundness.witnessUnsafe):
+        pinFail("pinExact " & cell & ": walker says sxSat for " & rec.target &
+          " but the witness " & witnessText(res.witness) &
+          " ends the process natively: " & describeDeath(rp.death) &
+          (if early: ", after hitting the target; the walker did not mark " &
+             "the witness unsafe (witnessUnsafe)"
+           else: ", before the target is hit (" & describeNative(rp.nr) & ")"))
+    let nr = rp.nr
+    let ended = (if rp.death.kind != dkNone:
+                   "; the process then ended: " & describeDeath(rp.death)
+                 else: "")
     if not isHit(nr):
       pinFail("pinExact " & cell & ": walker says sxSat for " & rec.target &
               " but the witness does not hit natively: " & describeNative(nr))
@@ -725,17 +818,33 @@ proc pinJudge*[T, D](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
       for k in ub:
         rec.verdict = pvDeclined
         rec.declineKind = $k
-        rec.native = "witness hit: " & describeNative(nr) &
+        rec.native = "witness hit: " & describeNative(nr) & ended &
           "; the verdict carries the undefined behaviour it models"
         writePinRecord(rec)
       return res
     rec.verdict = pvExact
-    rec.native = "witness hit: " & describeNative(nr)
+    rec.native = "witness hit: " & describeNative(nr) & ended
   of sxRaised:
     if not res.trusted:
       pinFail("pinExact " & cell & ": sxRaised is not trusted; errors: " &
               kindsOf(res.errors))
-    let nr = runW(res.raisedWitness)
+    let rp = replayW(viaChild, runW, res.raisedWitness, cell)
+    let nr = rp.nr
+    if rp.death.kind != dkNone:
+      # a nil dereference is a fault natively: the process ends where the
+      # walker says NilAccessDefect is raised
+      let fault = res.raisedTypeId.endsWith("NilAccessDefect") and
+        (rp.death.kind == dkOsException or
+         (rp.death.kind == dkSignal and rp.death.code == 11))
+      if not fault:
+        pinFail("pinExact " & cell & ": walker says sxRaised(" &
+          res.raisedTypeId & ") but the witness " &
+          witnessText(res.raisedWitness) & " ends the process natively: " &
+          describeDeath(rp.death))
+      rec.verdict = pvRaised
+      rec.native = "witness faulted: " & describeDeath(rp.death)
+      writePinRecord(rec)
+      return res
     if not nameMatches(nr.raised, res.raisedTypeId):
       pinFail("pinExact " & cell & ": walker says sxRaised(" & res.raisedTypeId &
               ") but the witness natively did: " & describeNative(nr))
@@ -747,7 +856,12 @@ proc pinJudge*[T, D](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
               kindsOf(res.errors))
     if domLen(dom.values) == 0:
       pinFail("pinExact " & cell & ": an empty domain refutes nothing")
-    let hitAt = runD(dom.values, isHit)
+    let rd = replayD(viaChild, runD, dom.values, isHit, cell)
+    let hitAt = rd.found
+    if rd.death.kind != dkNone:
+      pinFail("pinExact " & cell & ": walker says sxUnsat for " & rec.target &
+        " but running " & (if rd.last.len > 0: rd.last else: "the domain") &
+        " natively ends the process: " & describeDeath(rd.death))
     if hitAt.len > 0:
       pinFail("pinExact " & cell & ": walker says sxUnsat for " & rec.target &
               " but " & hitAt & " hits it natively")
@@ -771,6 +885,7 @@ macro pinExactImpl*(fn: typed; claim, key, target, domain, file,
   let res = genSym(nskLet, "res")
   let tgt = genSym(nskLet, "tgt")
   let dom = genSym(nskLet, "dom")
+  let need = genSym(nskLet, "need")
   # runW: the SUT applied to a witness tuple.
   let w = genSym(nskParam, "w")
   let wcall = newCall(fn)
@@ -790,14 +905,17 @@ macro pinExactImpl*(fn: typed; claim, key, target, domain, file,
     if i < loopVars.high: shown = infix(shown, "&", newLit(","))
   shown = infix(shown, "&", newLit(")"))
   var loops = quote do:
-    if `found`.len == 0 and `hit`(nativeRun(`dcall`)): `found` = `shown`
+    if `found`.len == 0:
+      pinMark(`shown`)
+      if `hit`(nativeRun(`dcall`)): `found` = `shown`
   for i in countdown(n - 1, 0):
     loops = nnkForStmt.newTree(loopVars[i], vals, newStmtList(loops))
   quote do:
     block:
       let `tgt` = `target`
       let `dom` = `domain`
-      let `res` = `claim`
+      let `need` = pinEnter()
+      let `res` = (if `need`: `claim` else: default(typeof(`claim`)))
       pinJudge(`res`.res, `key`, `tgt`, `dom`, `file`,
         proc (`w`: typeof(`res`.res.witness)): NativeRun = nativeRun(`wcall`),
         proc (`vals`: seq[typeof(`dom`.values[0])];
@@ -2194,9 +2312,9 @@ proc pinFindJudges*[T](res: SymexResult[T]; tgt: SymexTarget): bool =
   ## verdict. Anything else (a decline is K9c's, an undefined-behaviour target
   ## is K10's) is returned as it came, with no record, and no native domain
   ## is built for it: a parameter the walker declines need not have one.
+  if nativeChildSkips(): return false
   if res.status == sxUnknown or not res.trusted or
-     tgt.kind == stkUndefined or
-     (res.status == sxSat and res.soundness.witnessUnsafe):
+     tgt.kind == stkUndefined:
     return false
   # A nil dereference is a SIGSEGV natively, which no `except` sees
   # (RFC-0005 S8cu): its witness would end this process. It is pinned in a
@@ -2211,7 +2329,9 @@ proc pinFindJudge*[T](res: SymexResult[T]; key: CellKey; tgt: SymexTarget;
                       combos: int; exh: bool; desc: string): SymexResult[T] =
   ## A verdict `pinFindJudges` admits is judged by `pinJudge` and recorded;
   ## anything else is returned as it came, with no record.
-  if not pinFindJudges(res, tgt):
+  if nativeChildSkips(): return res
+  if not (nativeChildTarget() or pinFindJudges(res, tgt)):
+    discard pinTake()
     return res
   let n = min(combos, pinFindCap)
   var idx = newSeq[int](n)
@@ -2407,6 +2527,7 @@ macro pinFind*(fn: typed; target: untyped;
   let find = newCall(ident"symexFind", fn, target)
   for a in rest: find.add a
   let res = genSym(nskLet, "res")
+  let need = genSym(nskLet, "need")
   # A parameter type with no native domain (`unsizedNative`) is never given
   # one: the call is returned as it came when it is not judged (the walker
   # declines such a parameter), and a definite verdict over it fails the pin,
@@ -2557,6 +2678,7 @@ macro pinFind*(fn: typed; target: untyped;
   inner.add quote do:
     if `found`.len == 0 and `count` < `cap`:
       inc `count`
+      pinMark(`shown`)
       let nr = nativeRun(`dused`)
       if nr.rejected: inc `rejected`
       elif `hit`(nr): `found` = `shown`
@@ -2564,7 +2686,8 @@ macro pinFind*(fn: typed; target: untyped;
                                  newStmtList(inner))
   quote do:
     block:
-      let `res` = `find`
+      let `need` = pinEnter()
+      let `res` = (if `need`: `find` else: default(typeof(`find`)))
       `tdefs`
       `doms`
       pinFindJudge(`res`, cellKey(faGeneric, `key`), `target`, `file` & ".nim",

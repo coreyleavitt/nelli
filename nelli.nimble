@@ -2090,8 +2090,10 @@ task test, "Run the test suite":
             "tsymex_0016_wa_runtime",
             "tsymex_0016_wa_runtime_checksoff",
             "tsymex_0016_wa_runtime_panics",
-            # RFC-0016 CR-A: a generic exception type declines rather than being identified by its last type argument.
+            # RFC-0016 CR-A: a generic exception instantiation is never identified by its last type argument.
             "tsymex_0016_cr_generic_exn",
+            # RFC-0016 PRC-38: a generic exception instantiation is its own type, with the ancestry its declaration gives it.
+            "tsymex_0016_prc38_genexc",
             # RFC-0016 CR-4 (review H5): a routine {.noinit.} result starts unwritten; routine pragmas with no reader decline.
             "tsymex_0016_cr4_routine_noinit",
             # RFC-0016 CR-4 (review H6): an enum's C size in a variant layout is Nim's; a field the compiler sizes otherwise declines the layout.

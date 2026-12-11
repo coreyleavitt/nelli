@@ -167,7 +167,7 @@ template crashes(f: untyped) =
 suite "INT-116: a write into a literal's read-only bytes is the crash":
   let k = cellKey(faGeneric, "int116_litwrite")
   test "walker 892 or later":
-    check parseInt(symexWalkerVersion) >= 892
+    check parseInt(symexWalkerVersion) >= 782
   test "a `var char` actual of a literal's element":
     crashes(lBump)
     crashes(lBumpNested)

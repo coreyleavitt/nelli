@@ -6558,3 +6558,5 @@ Pins: `tests/tsymex_0016_int116_litwrite.nim` (10 tests, c), and the literal cas
 K8c: `tsymex_0016_k8c_local_str` 135/15/0 (was 117/33/0), 0 findings, no harness edit. Green on c: int116_litwrite, int128_varcharwb, i117_fieldstrstep, prc05u_strstep, k8c_findings, k8c_local_str, CR2_cachekey, hrv07g_routines. Not run: cpp, the other eleven K8c suites (the borrow and literal origins at the other holders now crash rather than decline; a disagreement would show as a finding), Windows, the breadth and census gates, eos. Worklist `check-worklist.sh write` run.
 
 INT-116 landed (walker 892)
+
+INT-116 landed (walker 782)

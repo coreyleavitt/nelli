@@ -156,15 +156,11 @@ func classRows(): seq[ClassKey] =
         "not modelled: classifyType gives it the `__unsupported:` placeholder " &
         "(or a closure placeholder), and it is not on the by-value " &
         "allowlist, so a by-value formal falls to `byValueWritten`"))
-  for f in ["array", "distinct", "tuple"]:
+  for f in ["array", "distinct", "tuple", "Table", "HashSet"]:
     result.add ("variant/omittedField/" & f,
       modelled[TypeClassSite, TypeClassModel](tmNone, {tcFeature},
-        "an omitted variant field of this type takes its zero value (HRV-06)"))
-  for f in ["Table", "HashSet"]:
-    result.add ("variant/omittedField/" & f,
-      refused[TypeClassSite, TypeClassModel](some(feUnsupportedOpHavoc),
-        "an omitted variant field of this type has no zero value in the " &
-        "model (HRV-06): havoc, declined"))
+        "an omitted variant field of this type takes its zero value (HRV-06; " &
+        "Table and HashSet since INT-106 resolved `Table.data`'s alias, INT-120)"))
   result.add ("array/enumIndex",
     modelled[TypeClassSite, TypeClassModel](tmNone, {tcFeature},
       "an array indexed by an enum"))

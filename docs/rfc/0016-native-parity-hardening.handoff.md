@@ -6303,3 +6303,11 @@ Exact: callee resize (`pGrow`, `sxSat`; `pGrowNew` `sxUnsat`), whole assignment 
 Evidence: red `p05s-red1`, green `p05s-g2` (after `p05s-g1`: two decline probes declined by other kinds and were reshaped), mutation `p05s-mut1` (admission off, 9 exact pins red) and `p05s-mut2` (`typeHoldsRef` guard off: rc=0, `dRefElem` still declines from another gate, so the guard is belt-and-braces and no pin separates it), breadth `p05s-b1` (c), `p05s-cpp1` (cpp).
 
 Landing (2026-12-10): PRC-05s merged onto integration as walker 770 (placeholder 875); p05s-b1 19/19 c, p05s-cpp1 12/12 cpp, mutation red.
+
+## 2026-12-10 INT-120 closed on `wip/w5-i120` (no walker change)
+
+`tsymex_0016_k20_probes_child` HRV-06 failed in the sweep at 8c847310: `omitTable` and `omitSet` (a variant constructor omitting a `Table` or `HashSet` arm field) were `sxSat` trusted where the pin said `feUnsupportedOpHavoc`. The sat is sound (natively `omitTable(3)` hits, `omitTable(0)` does not; `pinExact` over `sampled([0, 3])` agrees). Cause INT-106 (bbe7c960, walker 768): the zero `Table` could not be built while `Table.data`'s `KeyValuePairSeq[A, B]` alias was unsupported; it resolves now, and the zero table is empty and modelled. The omitted field reaches the parser as the compiler's `zeroDefault(T)` call, so the typeaxes row was never the gate on that path.
+
+Fix: both pins are `pinExact`; the two `typeclass:variant/omittedField` rows are modelled (typeaxes, universe ledger, k8b snippets, `k3a_typeaxes`). Verdict change is the INT-106 one already recorded; nothing new here.
+
+Evidence: bisect `i120-b14/b28/b42/b56`, `i120-s*`, `i120-t*` (red from bbe7c960); green `i120-c` (c, 36 suites), `i120-c2` (c, k8b_axes after the typeclass floor 38 to 40, plus both typeclass axis suites), `i120-cpp`. `tsymex_rfc0005_s8ab_letaudit` was rc=137 in `i120-c` under eos load and rc=0 in `i120-c2` (INT-124 tracks its base slowdown).

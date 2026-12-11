@@ -4,7 +4,7 @@
 # measured on linux-c; a full run on that row holds the figure to its floor
 # (above it fails until the floor is raised); other rows are held only at or
 # above it. A changed exact-row count must be re-measured.
-typeclass	38	38
+typeclass	40	40
 typeop	33	33
 pragma	157	163
 magic	140	147

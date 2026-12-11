@@ -190,9 +190,13 @@ else:
       skipCell(cellKey(axBuild, "z3/recursionDepth"),
                "K2-0 PND-13: no SUT reaches Z3's own recursion depth: parser stops at ~3000 straight-line statements; 1500 additions then an equality exceed 25 s (cost, not depth); 40 finish in 1 s")
 
-    test "HRV-06: an omitted variant field with no zero value declines; the rest agree":
-      pinDecline(omitTable, cellKey(axTypeClass, "variant/omittedField/Table"), feUnsupportedOpHavoc)
-      pinDecline(omitSet, cellKey(axTypeClass, "variant/omittedField/HashSet"), feUnsupportedOpHavoc)
+    test "HRV-06: an omitted variant field takes its zero value; every kind agrees with native":
+      # INT-120: the Table and HashSet rows declined `feUnsupportedOpHavoc`
+      # while `Table.data` (`KeyValuePairSeq[A, B]`, a generic alias) was an
+      # unsupported type; since INT-106 resolves it, the zero Table (empty,
+      # counter 0) is modelled.
+      discard pinExact(omitTable, cellKey(axTypeClass, "variant/omittedField/Table"), domain = sampled([0, 3]))
+      discard pinExact(omitSet, cellKey(axTypeClass, "variant/omittedField/HashSet"), domain = sampled([0, 3]))
       discard pinExact(omitArr, cellKey(axTypeClass, "variant/omittedField/array"), domain = sampled([0, 3]))
       discard pinExact(omitDistinct, cellKey(axTypeClass, "variant/omittedField/distinct"), domain = sampled([0, 3]))
       discard pinExact(omitTuple, cellKey(axTypeClass, "variant/omittedField/tuple"), domain = sampled([0, 3]))

@@ -23827,6 +23827,42 @@ proc floatNaNArm(n: NimNode; recv: IRExpr; walked: seq[IRStmt];
   mkBlock(@[mkLet(fixed, tBool(), mkHofCall("lenFixed", recv, nil, et)),
             mkIf(@[mkBranch(mkVar(fixed), mkBlock(walked))], mkBlock(@[decl]))])
 
+proc symLenSortWalked(n: NimNode; ctx: ParseCtx): bool =
+  ## RFC-0016 INT-123. `n` is a `sort`/`sorted` call over a seq that the
+  ## walk reads by the library body: `orderModelOp` admitted nothing for it
+  ## (a comparator that may be no order, an element kind with no model) and
+  ## it is no float arm's own walk (`orderWalkNode`).
+  if n.len < 2 or n == ctx.orderWalkNode: return false
+  let ri = resolveRoutineImpl(n[0])
+  if ri == nil or stdlibRoutineKey(ri) notin ["algorithm.sort",
+                                              "algorithm.sorted"]:
+    return false
+  classifyType(unwrapHidden(n[1])).ty.kind == itSeq
+
+proc symLenSortArm(n: NimNode; recv: IRExpr; walked: seq[IRStmt];
+                   ctx: ParseCtx): IRStmt =
+  ## RFC-0016 INT-123. The library's merge sort (`mergeAlt` under the
+  ## `while s < n` / `while m >= 0` loops) is exact where every loop closes
+  ## inside `maxLoopUnwind`: the length is one value on the path
+  ## (`lenFixed`), or the path bounds it by the longest length whose loops
+  ## close (`lenSortClosed`, `sortUnwindMaxLen`: 4 at the default unwind of
+  ## 5). `walked` runs there. At any other length it meets the unwind bound
+  ## on every path (`beBudgetExhausted`, `algorithm.sort/symbolicLength`);
+  ## the arm declines by that name without walking the loops, as the float
+  ## NaN arm does (`floatNaNArm`). The walk spent the whole work cap
+  ## (`walkRLimit`, 1e9 units, 380 s on c) on the nested unrolls and then
+  ## ended on it, the same decline after a thousand times the work.
+  const facet = "algorithm.sort/symbolicLength"
+  let et = classifyType(unwrapHidden(n[1])).ty.seqElemTy
+  let fixed = freshSynth(ctx, "srtLenFixed")
+  let decl = ctx.declineAtSite(beBudgetExhausted,
+    siteMsg(n, facetNote(facet) & ": a sort walked by its library body at " &
+            "a symbolic length meets the loop unwind bound on every path " &
+            "(maxLoopUnwind), declined before the walk (beBudgetExhausted)"),
+    "a walked sort at a symbolic length (beBudgetExhausted)", halt = true)
+  mkBlock(@[mkLet(fixed, tBool(), mkHofCall("lenSortClosed", recv, nil, et)),
+            mkIf(@[mkBranch(mkVar(fixed), mkBlock(walked))], mkBlock(@[decl]))])
+
 proc tabKeyEqDecline(n: NimNode; ctx: ParseCtx): IRStmt =
   ## RFC-0016 PRC-05n step 4e. A call of a Table routine whose instance
   ## compares keys with a `==` the program declares (`tabKeyEqForeign`):
@@ -26143,6 +26179,23 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
           return mkVar(res)
         return mkHofCall(op, parseExpr(n[1], preamble, ctx), nil,
                          rty.seqElemTy)
+      elif calleeSym.strVal == "sorted" and symLenSortWalked(n, ctx):
+        # RFC-0016 INT-123: walked where the length is one value, declined
+        # by name before the walk elsewhere
+        let rty = classifyType(n).ty
+        let res = freshSynth(ctx, "srtRes")
+        var walked: seq[IRStmt]
+        let saved = ctx.orderWalkNode
+        ctx.orderWalkNode = n
+        let w = parseExpr(n, walked, ctx)
+        ctx.orderWalkNode = saved
+        walked.add mkAssign(res, w)
+        let dummy = zeroValueForType(rty)
+        preamble.add mkLet(res, rty, if dummy != nil: dummy
+                                     else: mkSeqLit(@[], rty.seqElemTy))
+        preamble.add symLenSortArm(n, parseExpr(n[1], preamble, ctx),
+                                   walked, ctx)
+        return mkVar(res)
     # RFC-0016 INT-80: `sequtils.concat(seqs: varargs[seq[T]])` is a left
     # fold of `iekSeqConcat` over the varargs array's elements, each read
     # where Nim builds the array (`omElements`); no operands is the empty seq
@@ -40770,6 +40823,14 @@ proc parseStmtInner(n: NimNode,
                   floatNaNArm(n, mkVar(recvName), @[walked], ctx))
               return mkAssign(recvName, mkHofCall(op, mkVar(recvName), nil,
                                                   recvCls.ty.seqElemTy))
+            elif symLenSortWalked(n, ctx):
+              # RFC-0016 INT-123: walked where the length is one value,
+              # declined by name before the walk elsewhere
+              let saved = ctx.orderWalkNode
+              ctx.orderWalkNode = n
+              let walked = parseStmt(n, ctx)
+              ctx.orderWalkNode = saved
+              return symLenSortArm(n, mkVar(recvName), @[walked], ctx)
           # `s.add(v)` on a seq
           if calleeName == "add" and recvCls.ty.kind == itSeq and n.len == 3:
             let val = parseExpr(n[2], preamble, ctx)

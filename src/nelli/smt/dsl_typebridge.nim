@@ -637,7 +637,23 @@ proc tabParamsUserEq*(formalParams: NimNode): string =
     if d.kind != nnkIdentDefs: continue
     for j in 0 ..< d.len - 2:
       var f = ""
-      tabParamUserEq(d[j].getTypeInst, 0, f)
+      # RFC-0016 INT-119: a name may be `k {.inject.}` (a PragmaExpr, no
+      # type of its own) and a macro product's parameter may carry no type
+      # on the name at all. Read the name's symbol, then the declared type
+      # expression; a type neither gives is a decline, never a skip: it may
+      # hold a Table with a program `==`.
+      var nm = d[j]
+      if nm.kind == nnkPragmaExpr: nm = nm[0]
+      var ty: NimNode = nil
+      if nm.kind == nnkSym:
+        try: ty = nm.getTypeInst
+        except CatchableError: ty = nil
+      if ty == nil and d[^2].kind != nnkEmpty:
+        try: ty = d[^2].getTypeInst
+        except CatchableError: ty = nil
+      if ty == nil:
+        return "a parameter whose type is not readable"
+      tabParamUserEq(ty, 0, f)
       if f.len > 0: return f
   ""
 

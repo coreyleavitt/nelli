@@ -6400,3 +6400,11 @@ Fix: both pins are `pinExact`; the two `typeclass:variant/omittedField` rows are
 Evidence: bisect `i120-b14/b28/b42/b56`, `i120-s*`, `i120-t*` (red from bbe7c960); green `i120-c` (c, 36 suites), `i120-c2` (c, k8b_axes after the typeclass floor 38 to 40, plus both typeclass axis suites), `i120-cpp`. `tsymex_rfc0005_s8ab_letaudit` was rc=137 in `i120-c` under eos load and rc=0 in `i120-c2` (INT-124 tracks its base slowdown).
 
 INT-120 landed
+
+## 2026-12-10 INT-119 closed on `wip/w5-i119` (compile fix, no walker change)
+
+`tsymex_0016_int6u_hostpush_prec` stopped compiling at PRC-05n (73211b97): `tabParamsUserEq` called `getTypeInst` on a formal parameter's name node, and a template's product names its parameter `k {.inject.}`, an `nnkPragmaExpr` with no type (`node has no type`, `dsl_typebridge.nim` 640). The scan now reads the pragma expression's symbol, then the declared type `d[^2]`, and declines a parameter whose type neither gives. No verdict that existed changes (those entries did not compile), so no bump. Other `getTypeInst` callers added since 2026-12-05 take symbols and do not share the shape.
+
+Pins in `tsymex_0016_prc05n_usereq`: a template-produced entry over `Table[H, int]` (H with its own `==`) still declines `feUnsupportedOp` naming PRC-05n; the same template over `Table[int, int]` is `sxSat` and native-judged.
+
+INT-119 landed

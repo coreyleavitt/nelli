@@ -2256,8 +2256,17 @@ proc lowerStrArm*(env: Env, e: IRExpr): SymVal =
     # and `add` (`s.add y`, `s &= y`) copies a literal's memory first, even
     # to append nothing (probed: `"ab".add ""` then a write through a
     # pointer is not seen by a copy taken before).
-    SymVal(kind: svString, str: concat(lStr, needleAsStr(r, "iekStrConcat")),
-           strBuf: sbOwned)
+    # RFC-0016 INT-129. Two literals concatenate to one literal: `"a" & x`
+    # over a `let x = "b"` was the term `(str.++ "a" "b")`, which every later
+    # byte read, store and `setLen` of the result carried into the query for
+    # Z3's sequence search to unfold (the K8c `orConcat` string shapes).
+    let rStr = needleAsStr(r, "iekStrConcat")
+    var cat = concat(lStr, rStr)
+    if literalLen(lStr) >= 0 and literalLen(rStr) >= 0:
+      let ctxC = requireCurrentContext()
+      let f = ctxC.checkErr Z3_simplify(ctxC.raw, cat.raw)
+      if Z3_is_string(ctxC.raw, f): cat = wrap[Z3String](ctxC, f)
+    SymVal(kind: svString, str: cat, strBuf: sbOwned)
   of iekIntToStr:
     # RFC-0016 W-36n: a second operand is `$fgen`'s variable `decimalSep`
     # (its one-byte string, `$fsepc`)

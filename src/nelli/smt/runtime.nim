@@ -2206,6 +2206,11 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
                                     env2, d)
   exact(survivors)
 
+const literalGrowFoldMax = 64
+  ## RFC-0016 INT-129. The longest NUL pad a literal's grow to a numeral
+  ## length folds into a ground string (`walkSetLenArm`); a longer one keeps
+  ## the leaf and pad, so the term stays small.
+
 proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
     w: var WalkCtx): Survivors {.noinline.} =
   ## RFC-0005 batch 6. `walkStmt`'s `isSetLen` arm, in a proc of its
@@ -2312,6 +2317,24 @@ proc walkSetLenArm(stmt: IRStmt, paths: seq[Path],
           let cut = simplify(substr(baseSV.str, mkInt(0), newLen))
           if literalLen(cut) >= 0:
             env2[stmt.slRetName] = SymVal(kind: svString, str: cut,
+                                          strBuf: sbOwned)
+            survivors.add forkPath(p, p.pc, env2)
+            continue
+      # RFC-0016 INT-129. The grow of a literal to a numeral length
+      # (`newString(2)` is `setLen("", 2)`) is the literal then NUL bytes:
+      # one ground string, no leaf and no pad. With the leaf, every later
+      # byte of a freshly sized string was a `substr`/`str.at` over a free
+      # string that two facts (length, all-NUL) pin to one value, and Z3's
+      # sequence search over it cost seconds a query (`k8c` `orNew`).
+      if literalLen(baseSV.str) >= 0 and
+         smallNumeral(newLen.ctx, newLen.raw).isSome:
+        let n = smallNumeral(newLen.ctx, newLen.raw).get
+        let l0 = literalLen(baseSV.str)
+        if n > l0 and n <= literalGrowFoldMax:
+          let grown = simplify(concat(baseSV.str,
+            mkString(repeat('\x00', n - l0))))
+          if literalLen(grown) == n:
+            env2[stmt.slRetName] = SymVal(kind: svString, str: grown,
                                           strBuf: sbOwned)
             survivors.add forkPath(p, p.pc, env2)
             continue

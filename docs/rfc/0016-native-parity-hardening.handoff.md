@@ -6536,3 +6536,13 @@ Walker 890 (placeholder): `tsymex_phase15_CR2_cachekey` newest block `== "890"` 
 Local results (c): see the worklist row. Not run locally: the other ten K8c suites, cpp, and the breadth gate (the eos gate is the caller's). No new row opened (INT-129 to INT-134 stay free). Note for the gate: the borrow op now declines on the literal origins at the other string holders too; a holder that disagrees would show as a K8c finding there.
 
 INT-115 and INT-128 landed (walker 780)
+
+## 2026-12-11 INT-129 closed on `wip/w5-i129` (walker 891, a placeholder)
+
+The K8c string storage suites ran 270-650 s on cpp on eos against a 900 s bound. Timing a run showed Z3 `check` was about 95% of it (250 s of 264 s on `local_str`, c). Two string shapes were free-string terms that every later byte operation carried into the query: `newString(n)` (`setLen("", n)`, a fresh leaf plus length and all-NUL facts) and a concat of two literals (`str.++`). Now `walkSetLenArm` folds a literal's grow to a numeral length up to 64 (`literalGrowFoldMax`) into the ground string, and `lowerStrArm` folds a two-literal concat to one literal (`Z3_simplify`). Verdicts are unchanged or strictly more exact.
+
+Local readings (c, wall with the build): `local_str` 268 s of runs -> 123 s, counts 116/34/0 -> 117/33/0; `ref_str` 117/33/0, 511 s wall (eos cpp before: 653 s). `local_str` 250 s wall. `tsymex_phase15_CR2_cachekey` green (26 s). The newly exact run is program 21 (`orNew` x `opDec`), target `old`: a decline before (18.7 s), exact now (1.6 s).
+
+Pin: `tests/tsymex_0016_int129_strground.nim` (registered after `tsymex_0016_int128_varcharwb`): `pinExact` for `newString(3)` read, store, inc, dec, len, and a two-literal concat read and store; the concat is one literal of length 5, asserted through `lowerStrArm`. The `newString` fold sits in `walkSetLenArm` (not test-visible), so it is pinned through verdicts. Note `dec` of a NUL byte is a native RangeDefect (`sxRaised`), so the dec pin steps a stored byte.
+
+Not run locally: cpp, the other four string suites and the seq suites, and the breadth gate. Remaining cost is the other shapes' Z3 queries (`orConcat` over a non-literal, `orCopy`); the predecessor's slowest left were progIds 39, 35, 29, 19 and 11 at 3-4.7 s a query, not investigated.

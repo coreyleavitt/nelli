@@ -746,13 +746,16 @@ proc importsOf(text: string): seq[string] =
       result.add t.splitWhitespace[1]
 
 suite "RFC-0016 INT-124b: the groundfold and termtable leaves":
-  test "groundfold.nim and termtable.nim import only std and z3":
+  test "groundfold.nim and termtable.nim import only std, z3 and the thread-state leaf":
+    ## termtable registers its threadvars' release (S8ck-r) through
+    ## ../thread_state, the leaf every module with per-thread state imports.
     for f in ["groundfold.nim", "termtable.nim"]:
       for l in codeOf(readSmt(f)).splitLines:
         let t = l.strip()
         if t.startsWith("import ") or t.startsWith("from "):
           checkpoint f & ": " & t
-          check t == "import z3" or t.startsWith("import std/")
+          check t == "import z3" or t.startsWith("import std/") or
+            (f == "termtable.nim" and t == "import ../thread_state")
 
   test "every threadvar of termtable.nim is reset by resetTermTables or counts work":
     let tt = readSmt("termtable.nim")

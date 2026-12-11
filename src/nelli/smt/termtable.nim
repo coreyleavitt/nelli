@@ -203,3 +203,17 @@ proc rootsShape*(tt: TermTable; roots: openArray[Z3Bool]):
   if tt.shapes.len >= maxShapeEntries: tt.shapes.delete(0)
   tt.shapes.add ShapeEntry(key: key, terms: result.terms,
                            seqMention: result.seqMention)
+
+# RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
+# default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
+# a thread that exits keeps no term table (and so no Z3 term reference)
+# alive. A threadvar added to this module is named here, or
+# tsymex_0016_s8ckr_threadstate_audit fails.
+import ../thread_state
+
+proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
+  releaseToDefault(
+    termTables, termTableNodes, termTableExpansions,
+    termShapeWalks, termShapeHits)
+
+registerThreadStateRelease(releaseThreadState)

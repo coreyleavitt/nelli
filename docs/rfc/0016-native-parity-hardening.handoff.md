@@ -6546,3 +6546,5 @@ Local readings (c, wall with the build): `local_str` 268 s of runs -> 123 s, cou
 Pin: `tests/tsymex_0016_int129_strground.nim` (registered after `tsymex_0016_int128_varcharwb`): `pinExact` for `newString(3)` read, store, inc, dec, len, and a two-literal concat read and store; the concat is one literal of length 5, asserted through `lowerStrArm`. The `newString` fold sits in `walkSetLenArm` (not test-visible), so it is pinned through verdicts. Note `dec` of a NUL byte is a native RangeDefect (`sxRaised`), so the dec pin steps a stored byte.
 
 Not run locally: cpp, the other four string suites and the seq suites, and the breadth gate. Remaining cost is the other shapes' Z3 queries (`orConcat` over a non-literal, `orCopy`); the predecessor's slowest left were progIds 39, 35, 29, 19 and 11 at 3-4.7 s a query, not investigated.
+
+INT-129 landed (walker 781)

@@ -36,6 +36,10 @@
 # RESOLVED warning. Never affects exit status -- surfacing is the fix,
 # escalation is a separate decision (same rule sweep.sh's summary follows).
 #
+# The footer also counts rc 137 (timeout-killed: the run reached the bound) and
+# rc 138 (externally-killed: SIGKILLed short of it; scripts/dt-bounded.sh INF-07)
+# in each log, since a kill and an assertion failure need different responses.
+#
 # Exit: 0 if nothing regressed and nothing appeared already-failing;
 #       1 if there are REGRESSED or NEW-FAILING entries;
 #       2 on usage/IO error.
@@ -75,7 +79,7 @@ awk -v subset="$subset" '
   {
     key = $2 " " $3
     c = classify($1)
-    seen[key] = 1
+    seen[key] = 1; crc[key] = $1
     if (!(key in b)) {
       if (c == "fail") { newfail[key] = "rc=" $1; nnewfail++ } else { added[key] = c; nadded++ }
       next
@@ -96,6 +100,9 @@ awk -v subset="$subset" '
     section("NEW, PASSING OR SKIPPED", added, nadded, 10)
     if (!subset) section("GONE — in baseline, absent now", gone, ngone, 10)
 
+    for (key in brc) { if (brc[key] == "137") bto++; else if (brc[key] == "138") bext++ }
+    for (key in crc) { if (crc[key] == "137") cto++; else if (crc[key] == "138") cext++ }
+    printf "timeout-killed=%d (baseline %d) externally-killed=%d (baseline %d)\n", cto, bto, cext, bext
     printf "unchanged=%d regressed=%d new-failing=%d fixed=%d skip-changed=%d new-ok=%d gone=%d\n", \
            same, nreg, nnewfail, nfix, nmov, nadded, ngone
     exit (nreg + nnewfail > 0) ? 1 : 0

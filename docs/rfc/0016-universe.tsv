@@ -554,7 +554,7 @@ pragma:local/align	modelled	-
 pragma:local/byaddr	modelled	-
 pragma:local/codegenDecl	declined	-
 pragma:local/compileTime	modelled	-
-pragma:local/cursor	declined	-
+pragma:local/cursor	modelled	-
 pragma:local/deprecated	modelled	-
 pragma:local/dynlib	declined	-
 pragma:local/exportc	declined	-

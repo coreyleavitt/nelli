@@ -110,6 +110,21 @@ proc sNewFinalizer(k: int) =
   b.v = k
   if b.v == 3: symexTarget("hit")
 
+var m1Gfin = 0
+type M1FinalizedW = ref object
+  v: int
+proc m1FinW(x: M1FinalizedW) {.nimcall.} = m1Gfin = m1Gfin + 1
+proc sNewFinalizerObserved(k: int) =
+  ## The finalizer's global write is observable once the cell is dropped,
+  ## which the walk does not model: it declines by name (PRC-19).
+  m1Gfin = 0
+  var b: M1FinalizedW
+  new(b, m1FinW)
+  b.v = k
+  b = nil
+  GC_fullCollect()
+  if m1Gfin == 1 and k == 3: symexTarget("hit")
+
 const m1Dom = sampled([-3, 0, 2, 3, 4, 8, 9])
 
 template foldedCell(sut: untyped; cell: static string) =
@@ -163,4 +178,11 @@ suite "M1: the declined row of the compile-time group":
   test "Nimvm":
     pinDecline(sNimvm, cellKey(axMagic, "Nimvm"), feUnsupportedStmtKind)
   test "NewFinalize":
-    pinDecline(sNewFinalizer, cellKey(axMagic, "NewFinalize"), feUnsupportedOp)
+    # PRC-19 (walker 540): `new(p, fin)` is `new(p)` for a finalizer with
+    # nothing to observe, so the verdict is exact.
+    let r = pinExact(sNewFinalizer, cellKey(axMagic, "NewFinalize"),
+                     domain = m1Dom)
+    check r.status == sxSat
+  test "NewFinalize observed":
+    pinDecline(sNewFinalizerObserved, cellKey(axMagic, "NewFinalize"),
+               feUnsupportedOp, needle = "finalizer")

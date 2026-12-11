@@ -6085,3 +6085,15 @@ source = "the full sweep at 8c847310 (s8c84-c), first red in s9c52 (9c52f04e); g
 evidence = "bisect on eos (c): i121-bisd..g, i121-bp1..4, i121-bq1..4, i121-br1..3 green (to 9c189574); i121-br4 red (4d5ca3cc); i121-bisa..c red (e6d70f40 and its parent); GREEN: i121-g1 (c) and i121-g1cpp (cpp): k7_splitlines_unbounded, augmented_assign, k2c_typeclass_a/b/c rc=0"
 cells = []
 pins = ["tsymex_0016_k7_splitlines_unbounded"]
+
+[[row]]
+id = "INT-122"
+table = "5.8c"
+title = "`tsymex_0016_m1_folded` pinned `new(p, finalizer)` as a `feUnsupportedOp` decline after PRC-19 modelled it"
+class = "stale pin"
+state = "closed"
+note = "closed on `wip/w5-i122` (test-only, no walker version change). Cause: PRC-19 (06a34259, walker 540) admits `new(p, fin)` as `new(p)`'s cell for a finalizer with nothing to observe (`finalizerEffects`: a named user routine whose write summary is inert, writes no global or heap cell, raises nothing) and declines any other by name; its slice repinned the s8bl, s8cl and heapa2 suites but not this one, so the `NewFinalize` decline pin read `sxSat` since (full sweeps s8c84, s9c52). Sound and intended, not an accident: the finalizer runs at the last reference's drop, never before the target in this SUT, so sxSat at k=3 is native-correct, and an observable one (a global write, a raise) is still declined. Fix: `NewFinalize` is `pinExact` over `m1Dom` (sat); new twin `NewFinalize observed` has a finalizer that increments a global read after `b = nil; GC_fullCollect()` and pins the named decline (`feUnsupportedOp`, needle \"finalizer\"). The universe cell `magic:NewFinalize` already reads `modelled`."
+source = "the full sweep at 8c847310 (s8c84-c), first red in s9c52 (9c52f04e)"
+evidence = "cause by commit message and diff (06a34259 adds the NewFinalize arm; its test changes omit m1_folded); GREEN: i122-c, i122-cpp"
+cells = ["magic:NewFinalize"]
+pins = ["tsymex_0016_m1_folded"]

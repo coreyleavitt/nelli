@@ -6324,3 +6324,8 @@ INF-07 landed (script-only, no walker change)
 Evidence: bisect `i121-bis*`, `i121-bp*`, `i121-bq*`, `i121-br*`; green `i121-g1` (c) and `i121-g1cpp` (cpp), five suites each.
 
 INT-121 landed (test-only)
+## 2026-12-10 INT-122 closed on `wip/w5-i122` (test-only, no walker change)
+
+`tsymex_0016_m1_folded` "NewFinalize" pinned a `feUnsupportedOp` decline and read sxSat (full sweeps s8c84, s9c52). Introduced by PRC-19 (06a34259, walker 540), which models `new(p, finalizer)` as `new(p)` when the finalizer is a named routine that writes no global or cell and raises nothing, and declines the rest by name; that slice repinned s8bl, s8cl and heapa2 but not this suite. Sound by design: the finalizer runs at collection, after the target in this SUT, so the sat verdict matches native. The pin is now exact over `m1Dom`, with a twin whose finalizer bumps a global read after `b = nil; GC_fullCollect()`, pinned to the named decline.
+
+INT-122 landed (test-only)

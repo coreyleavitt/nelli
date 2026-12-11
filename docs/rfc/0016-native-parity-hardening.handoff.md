@@ -6417,3 +6417,15 @@ Fix (test and ledger only): PRC-38's line out of `ids.txt` and its ceiling 10 to
 INT-127 landed
 
 INT-127 landed
+
+## 2026-12-11 INT-125 closed on `wip/w5-i125` (walker 774 -> 887)
+
+`tsymex_0016_prc51_dupfield` ("listed `system` iterators") failed at integration with `pinExact magic:Dup: sxUnknown; errors: feGlobalRouteUnproved...`. Bisect over the first-parent merges from the g15 gate (e869c8ad, green) to 9c52f04e (red): positions 203 and 204 green, 202 red, so the cause is merge 187459e4 (PRC-05a/05d, walker 608). Only case s9 (`var s = @[DObj..]; for o in s: result += dTake(o) * 100; result += s[0].v`) failed.
+
+Decision: a precision regression, not a tightening. PRC-05a's lent view spelled the loop variable `s[k]` for every `items` loop over a named `var` seq, even when the body writes nothing. `parseDupSite` models the `=dup` sink sites of a local symbol or a field path, not `s[k]`, so the route proof counted an unmodelled hook copy and opened every global. The route is provable and the walk was exact before the merge; native truth (the test's "native truth") is unchanged.
+
+Fix: `lentLoopWhy` (the pure predicate inside `lentLoopDecline`) gates the view at the seq loop branch, so it applies only where the by-value walk would have declined. Verdict change: s9 `sxUnknown` -> exact. Walker 887 (placeholder), CR2 pin updated. No check weakened.
+
+Verification: local per-case probe, all twelve eS cases exact. eos labels `i125-fix-c` (c: prc49, prc50, prc51, prc05a, prc05q, prc05r lent suites, the s8cn lent family, prc05_s8cn, CR2, admir, universe, s8bc_remainder_c3), `i125-fix-cpp` (cpp: prc49, prc50, prc51, prc05a, prc05q, prc05r), `i125-fix-aud` (c: the audit family without s8ab_letaudit, INT-124), `i125-fix-k8b` (c: tsymex_0016_k8b*). Results were not read by the author; the lander reads them.
+
+INT-125 landed

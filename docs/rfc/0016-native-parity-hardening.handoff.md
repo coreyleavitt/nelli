@@ -6303,3 +6303,35 @@ Exact: callee resize (`pGrow`, `sxSat`; `pGrowNew` `sxUnsat`), whole assignment 
 Evidence: red `p05s-red1`, green `p05s-g2` (after `p05s-g1`: two decline probes declined by other kinds and were reshaped), mutation `p05s-mut1` (admission off, 9 exact pins red) and `p05s-mut2` (`typeHoldsRef` guard off: rc=0, `dRefElem` still declines from another gate, so the guard is belt-and-braces and no pin separates it), breadth `p05s-b1` (c), `p05s-cpp1` (cpp).
 
 Landing (2026-12-10): PRC-05s merged onto integration as walker 770 (placeholder 875); p05s-b1 19/19 c, p05s-cpp1 12/12 cpp, mutation red.
+
+## 2026-12-10 PRC-39 closed on `wip/w5-p39` (walker 879, placeholder)
+
+A local `{.cursor.}` is the non-owning alias of its source's storage, so a write to the source reads through the cursor and a write through the cursor shows in the source. The walk copied it (W1-b declined every cursor, `feLocalPragma`). `rewriteCursorLocals` (`dsl_parser.nim`, run beside `devirtProcLets` at the three places a routine body is taken) now spells a provable cursor as its source before the walk: the declaration is dropped and each use is a copy of the source's node, so every by-name analysis (`namedOnlyAlias`, `mayResizeSeq`, the lent and view proofs) reads the source. The proof (`cursorReason`) reuses `namedOnlyAlias(elementCallees, elementPointers)` for a `var` seq source and `mayResizeSeq` for the move check; it admits a cursor over a plain local or module-level `seq` variable, a local `ref` variable, a `let` cursor, a cursor of a cursor (the chain is spelled through), a cursor in a loop, an unused cursor, and a cursor of a scalar (no destructor: a plain copy, the local kept and the pragma dropped). The pragma-axis row `local/cursor` is `read`; a shape the rewrite does not prove keeps `feLocalPragma`, the message naming it.
+
+Native probe (`zz_p39_probe`, one launch: `p39-probe1c` c orc and c refc, `p39-probe1p` cpp orc; c and cpp identical):
+
+| shape | native (orc) | model |
+|---|---|---|
+| seq, source written after bind | `c[0]` = 9 (alias) | exact |
+| seq, written through the cursor | source sees 8 | exact (local source) |
+| seq, `let` cursor | alias (9) | exact |
+| ref, source field written / written through the cursor | both shown (9, 5) | exact (local ref) |
+| cursor of a cursor | `d` aliases `s` both ways | exact |
+| cursor in a loop | `tot` = 60 (aliased at each step) | exact |
+| int, `Pod` object, `array[3, int]` | plain copy (1) | exact (scalar: copy kept) |
+| object with a seq field | scalar fields copied, the seq shared | declined PRC-55 |
+| string built at run time | alias (`z`) | declined PRC-54 |
+| string literal-backed | copy at the first write (`h`, `e`) | declined PRC-54 |
+| field `o.s`, element `s[1]` | alias | declined PRC-56 |
+| source `add` past capacity / reassigned | stale read of the freed buffer (len 3, `c[0]` 1): undefined | declined PRC-57 |
+| cursor passed to `var` callee | writes the source's element (5) | declined PRC-58 |
+| copy `var d = c` | a real copy | declined PRC-58 (by-value use) |
+| refc | ignores the pragma on a seq (`c[0]` 1) | refused at import (D-0016-7) |
+
+Verdicts change: `feLocalPragma` -> exact for the admitted shapes (`tsymex_0016_w1b_localpragma`'s `varCursor` and `letCursor`, now `pinExact`; `tsymex_0016_k3c_pragmaaxis` asserts `local/cursor` admitted). Key bytes: none, but the version bumps (770 -> 879) and every cache entry is orphaned. Walker pin 879 in `canonicalize.nim`, `tsymex_phase15_CR2_cachekey` (`== "879"`, `>= 879`) and the new suite's floor.
+
+Pins (`tsymex_0016_prc39_cursor`, registered in `nelli.nimble`): `pinExact` sat and refuting twins for a local and a global seq source, a write through a cursor, a callee's element store, `len`, a ref both ways, a cursor of a cursor, a loop, an unused cursor and a scalar; `pinDecline` for the string (2), aggregate, field, element, formal, source grown / reassigned, callee grow / whole, ref reassigned, cursor `add`, cursor as `var` arg, nested routine, write through a global's cursor and a module-level ref cursor. New rows PRC-54 to PRC-59 (table 5.2m, open, one per declined shape), appended at the end of the worklist.
+
+Axis floor: `local/cursor` is an exact row and has a K8b fragment (`s0016_k8b_snippets.nim`), so `tests/0016-axis-rows.floor` pragma is 158 164 (was 157 163). The universe ledger cell `pragma:local/cursor` moves from declined to modelled (`docs/rfc/0016-universe.tsv`).
+
+Evidence: RED `p39-red1` (c, 14 failures, the pre-change tree), GREEN `p39-g2` (c, `prc39_cursor` rc=0; after `p39-g1`: two pin groups red, a cursor-of-cursor declined because its sibling's declaration counted as a use of the source, and a nested routine reached the cursor's own check before the source's), `p39-g1` (c: `w1b_localpragma`, `k3c_pragmaaxis`, `CR2_cachekey` rc=0), mutation `p39-mut1` (the cursor kept as a copy: the source-write, write-through, callee-store and cursor-of-cursor groups red, 4 failures), cpp `p39-cpp1` and breadth `p39-b1` (see the landing note).

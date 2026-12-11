@@ -1,7 +1,8 @@
 ## RFC-0016 W1-b -- a local pragma outside the allowlist declines
 ## `feLocalPragma` (W-02). `{.cursor.}` makes the local share the source's
-## memory, which the walk models as a copy: the verdict was a trusted false
-## pair. `noinit` and `global` stay modelled.
+## memory, which the walk modelled as a copy: the verdict was a trusted false
+## pair. PRC-39 models the alias (`tsymex_0016_prc39_cursor`): the two cursor
+## shapes here are exact now. `noinit` and `global` stay modelled.
 import std/[unittest, os, strutils]
 import nelli
 import nelli/symex
@@ -20,6 +21,10 @@ proc letCursor(k: int) =
   let c {.cursor.} = gs
   gs[0] = 9
   if c[0] == 9: symexTarget("shared")
+
+proc alignedSut(k: int) =
+  var x {.codegenDecl: "$# $#".} = k
+  if x == 7: symexTarget("hit")
 
 proc noinitSut(k: int) =
   var x {.noinit.}: int
@@ -40,17 +45,15 @@ suite "RFC-0016 W1-b: local pragmas":
       check "shared" in nativeRun(varCursor(k)).hits
       check "shared" in nativeRun(letCursor(k)).hits
 
-  test "var cursor declines feLocalPragma":
-    pinDecline(varCursor, cellKey(axPragma, "local/cursor"), feLocalPragma,
-               target = tLabel("shared"))
+  test "a var cursor over a global is exact (PRC-39)":
+    discard pinExact(varCursor, cellKey(axPragma, "local/cursor"))
 
-  test "let cursor declines feLocalPragma":
-    pinDecline(letCursor, cellKey(axPragma, "local/cursor"), feLocalPragma,
-               target = tLabel("shared"))
+  test "a let cursor over a global is exact (PRC-39)":
+    discard pinExact(letCursor, cellKey(axPragma, "local/cursor"))
 
-  test "the decline names the pragma":
-    let r = symexFind(varCursor, tLabel("shared"), pinSettingsConst)
-    check "cursor" in show(r.errors)
+  test "a pragma outside the allowlist still names itself":
+    let r = symexFind(alignedSut, tLabel("hit"), pinSettingsConst)
+    check "codegenDecl" in show(r.errors)
 
   test "noinit (written before read) is unchanged":
     discard pinExact(noinitSut, cellKey(axPragma, "local/noinit"))

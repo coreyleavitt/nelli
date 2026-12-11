@@ -205,7 +205,8 @@ suite "RFC-0016 K3c: the pragma axis":
   test "the local list keeps W1-b's verdicts":
     check admitPragma(ppLocal, "noinit", psLocalDecl).admitted
     check admitPragma(ppLocal, "global", psLocalDecl).admitted
-    check admitPragma(ppLocal, "cursor", psLocalDecl).decline[0] ==
+    check admitPragma(ppLocal, "cursor", psLocalDecl).admitted   # PRC-39
+    check admitPragma(ppLocal, "codegenDecl", psLocalDecl).decline[0] ==
       some(feLocalPragma)
     check admitPragma(ppLocal, "neverHeardOfIt", psLocalDecl).decline[0] ==
       some(feLocalPragma)

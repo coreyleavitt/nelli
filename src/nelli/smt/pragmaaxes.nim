@@ -5,9 +5,9 @@
 ##
 ## * `local/<name>`: a pragma on a local `var` / `let`. The list W1-b wrote as
 ##   `localPragmaAllowlist` (`noinit`, `global`, `inject`, `gensym`, `used`);
-##   every other name declines `feLocalPragma` (`cursor` shares memory the
-##   copy model does not, PRC-39; `align`, `volatile`, `codegenDecl` change
-##   the generated code).
+##   every other name declines `feLocalPragma` (`align`, `volatile`,
+##   `codegenDecl` change the generated code). `cursor` is read (PRC-39): the
+##   walker spells a provable cursor as its source, and declines any other.
 ## * `routine/<name>` and `param/<name>`: a pragma on a routine or on one of
 ##   its formals, read where a callee is registered (`ensureProcRegistered`).
 ## * `type/<name>`: a pragma on a type declaration, read wherever a value of
@@ -99,9 +99,11 @@ func pragmaRows(): seq[PragmaKey] =
     "effect (`std/re`'s `=~`)")
   result.add inert(ppLocal, ["used"],
     "suppresses the unused-variable hint; no code is changed")
-  result.add declined(ppLocal, ["cursor"], feLocalPragma,
-    "a non-owning alias of its source's storage; the copy model reads a " &
-    "stale value after a write through the source (PRC-39 models it)")
+  result.add read(ppLocal, ["cursor"],
+    "modelled (PRC-39): a non-owning alias of its source's storage, " &
+    "rewritten before the walk into the source's own name " &
+    "(`rewriteCursorLocals`); a shape the rewrite does not prove declines " &
+    "`feLocalPragma` at the declaration")
   result.add inert(ppLocal, ["align", "register", "volatile"],
     "a storage hint (alignment, a register, a volatile access): the value " &
     "a read returns is the one last written, in a single-threaded walk")

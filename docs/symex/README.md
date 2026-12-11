@@ -527,7 +527,7 @@ rest of the run is unchanged.
 
 | Kind | Meaning | What to do |
 |---|---|---|
-| `feLocalPragma` | A local `var` or `let` carries a pragma the walker neither models nor can ignore. Admitted: `noinit`, `global`, `inject`, `gensym`, `used`. Any other (`cursor`, `align`, `volatile`, `codegenDecl`, ...) declines on every path that reaches the declaration. `{.cursor.}` in particular makes the local share the source's memory, which the walk models as a copy. | Move the pragma off the analysed routine, or restructure. |
+| `feLocalPragma` | A local `var` or `let` carries a pragma the walker neither models nor can ignore. Admitted: `noinit`, `global`, `inject`, `gensym`, `used`. Any other (`align`, `volatile`, `codegenDecl`, ...) declines on every path that reaches the declaration. `{.cursor.}` is modelled (PRC-39: the walk spells a cursor over a plain `seq` or local `ref` variable as its source, so a write to either shows through the other, and a `{.cursor.}` over a type with no destructor is a plain copy); a cursor over a `string`, an aggregate, a field, an element or a formal, a source moved while the cursor is in scope, and a cursor that is itself resized, passed as `var` or captured decline here, the message naming the shape. | Move the pragma off the analysed routine, or restructure. |
 | `feHostUnadmitted` | The host half of the build profile is not a verified one: the loaded libz3 is not 4.13.4 or 5.1, or no build row covers this build under it. Read once, at the first run (`symexFind`, `symexFindAllWitnesses`, `symexForAll`, `concolicCollect`, `concolicFlip`); the run decides nothing and is `sxUnknown` (a concolic collect carries it in `parseErrors`). It is not a raise. The message names the field and the value (`z3 4.12.2 is not a verified Z3 (4.13.4, 5.1)`). A libpcre outside the verified builds does not raise it: each regex call declines on its own (`psUnverifiedLib`). | Run against Z3 4.13.4 or 5.1. |
 | `feUnadmitted` | A cell with no row in its admission table: the code reached a construct, type, pragma, magic or build cell that the axis was never asked to classify. It declines, never a silent model, with `dcOmitted`: the path is dropped, so no target past the cell is claimed and a run that needed it is not trusted. sevError. Produced today by the magic axis for a `var`-parameter magic with no row. | Add the cell's row to its admission table, or avoid the construct. |
 | `feDefectExcluded` | A `Defect` raised on a feasible path reached the SUT boundary, and its `DefectKind` is in `settings.defectExclusions` (the default excludes `OutOfMemDefect` and `StackOverflowDefect`). The path ends with no finding, `dcOmitted`, so a search that raise could have answered is `sxUnknown`, never a trusted `sxUnsat`. sevError. | Remove the kind from `defectExclusions` to have the raise reported as a finding, or keep the exclusion and accept that runs reaching it are not trusted. |
@@ -596,7 +596,9 @@ A pragma on a local `var` or `let` is either admitted or declined. Admitted:
 `ubIndeterminateRead`), `global`, `inject`, `gensym` and `used`, and the ones
 that change no value a single-threaded walk computes: `align`, `register`,
 `volatile`, `deprecated`, `guard`, `compileTime` and `byaddr` (a macro from
-`std/decls` that expands before the walk). Any other (`cursor`, `codegenDecl`,
+`std/decls` that expands before the walk). `cursor` is modelled as an
+alias of its source (PRC-39; the shapes it declines are named in the
+message). Any other (`codegenDecl`,
 `threadvar`, `importc`, `exportc`, `extern`, `nodecl`, `header`, `dynlib`) is
 declined with `feLocalPragma` on every path that reaches the declaration. The
 declaration is still lowered so later uses resolve. To analyse the routine,

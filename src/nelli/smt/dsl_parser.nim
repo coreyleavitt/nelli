@@ -4816,6 +4816,7 @@ proc isVarIndirection(n: NimNode): bool =
      t[0].kind == nnkSym and t[0].strVal == "lent")
 
 proc sameSym(a, b: NimNode): bool  ## RFC-0016 PRC-17 fwd decl (defined below)
+proc rewriteCursorLocals(body: NimNode; ctx: ParseCtx): NimNode  ## RFC-0016 PRC-39 fwd decl
 proc unwrapHidden(n: NimNode): NimNode  ## Round-6 B1 fwd decl (defined
                                          ## below, beside `sameSym`):
                                          ## `parseExpr`'s itSeq bracket/`.len`
@@ -5817,7 +5818,7 @@ proc parseRoutineToLambda(n: NimNode, ctx: ParseCtx,
     retTy = classifyType(formal[0]).ty
   # The body of a routine def (lambda/proc/func) is at the fixed routine-body
   # index (`body(n)`); n.len-1 can be a trailing synthetic `result` symbol.
-  let bodyNode = devirtProcLets(body(n))   # RFC-0005 S8cn
+  let bodyNode = rewriteCursorLocals(devirtProcLets(body(n)), ctx)   # RFC-0005 S8cn, PRC-39
   # Free variables = value-symbol refs not bound by the lambda. A top-level proc
   # (C3) has none by construction; skip the scan.
   var captures, mutCaptures: seq[string]
@@ -33133,6 +33134,179 @@ proc lentFlatCopy(v: NimNode): bool =
   let t = v.getTypeInst
   typeCopiedByValue(t) and not typeHoldsRef(t)
 
+# ---------------------------------------------------------------------------
+# RFC-0016 PRC-39. A local `{.cursor.}` is a non-owning alias of its source's
+# storage (no copy, no destroy): `var c {.cursor.} = gs; gs[0] = 9` reads 9
+# through `c`, and a write through `c` shows in `gs`. The walk gives each
+# local its own value, so a cursor is not a binding of the walk: it is
+# rewritten away before the walk, each use of `c` spelled as the source
+# variable (the way `byaddr` expands to a template), and every analysis over
+# the body (the lent and view proofs, the effect scans) reads the source by
+# name, as it must. Natively a cursor outlives a move of its source only as a
+# use after free (a resize, a reassignment: probed), so a source moved while
+# the cursor is in scope, or any shape the rewrite cannot prove, keeps a
+# decline that names the shape (`feLocalPragma`).
+# ---------------------------------------------------------------------------
+
+const cursorScalarKinds = {ntyInt .. ntyUInt64, ntyBool, ntyChar, ntyEnum}
+  ## A type with no destructor: `{.cursor.}` changes nothing about its copy.
+
+proc cursorDeclOf(st: NimNode): NimNode =
+  ## The `IdentDefs` of a single-name `var` / `let` section that carries
+  ## `{.cursor.}` and an initialiser, nil otherwise (a declaration already
+  ## marked declined is nil too: its pragma is no bare name).
+  if st.kind notin {nnkVarSection, nnkLetSection} or st.len != 1: return nil
+  let d = st[0]
+  if d.kind != nnkIdentDefs or d.len != 3 or d[2].kind == nnkEmpty or
+     d[0].kind != nnkPragmaExpr or d[0].len != 2 or d[0][0].kind != nnkSym:
+    return nil
+  if d[0][1].kind != nnkPragma or d[0][1].len != 1: return nil
+  let p = d[0][1][0]
+  if p.kind in {nnkIdent, nnkSym} and p.strVal == "cursor": d else: nil
+
+proc substCursor(n, c, e: NimNode) =
+  ## Each occurrence of the symbol `c` below `n` becomes a copy of `e`.
+  for i in 0 ..< n.len:
+    let ch = n[i]
+    if ch.kind == nnkSym and ch == c: n[i] = copyNimTree(e)
+    else: substCursor(ch, c, e)
+
+proc cursorInitsOf(n, c: NimNode; e: NimNode = nil) =
+  ## A cursor declared over `c` is declared over `e` (a cursor of a cursor),
+  ## or, with no `e`, over nothing: the declaration of another cursor is no
+  ## use of `c` (it is checked in its own right once `c` is spelled away).
+  if n.kind == nnkIdentDefs and n.len == 3 and
+     n[0].kind == nnkPragmaExpr and
+     unwrapHidden(n[2]).kind == nnkSym and unwrapHidden(n[2]) == c:
+    n[2] = if e == nil: newNimNode(nnkEmpty) else: copyNimTree(e)
+  for ch in n: cursorInitsOf(ch, c, e)
+
+proc refSymMoved(n, s: NimNode): bool =
+  ## RFC-0016 PRC-39. `n` names the `ref` variable `s` other than as the base
+  ## of a field access or a dereference (`s.f`, `s[]`): it may reassign `s`,
+  ## pass it on by address, or reach it from a routine.
+  case n.kind
+  of nnkSym:
+    if n == s: return true
+    if isNestedRoutine(n): return true
+    if symKind(n) in procValueHeadKinds and procTypeOf(n) != nil: return true
+    return false
+  of nnkDotExpr, nnkDerefExpr, nnkHiddenDeref:
+    if n.len >= 1:
+      var b = n[0]
+      if b.kind in {nnkHiddenDeref, nnkDerefExpr} and b.len == 1: b = b[0]
+      if b.kind == nnkSym and b == s:
+        for j in 1 ..< n.len:
+          if refSymMoved(n[j], s): return true
+        return false
+  of RoutineNodes:
+    return mentionsSym(n, s)
+  else: discard
+  for c in n:
+    if refSymMoved(c, s): return true
+  false
+
+proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
+  ## remaining statements are `rest`, is a plain alias the rewrite spells as
+  ## `src`; else the shape that keeps the decline.
+  let k = c.typeKind
+  if k in cursorScalarKinds: return ""
+  if k == ntyString:
+    return "a cursor of a string: a literal-backed payload is copied at the " &
+           "first write (through either name), so it aliases only a heap one, " &
+           "which the walk does not tell apart"
+  if k notin {ntySequence, ntyRef}:
+    return "its type is not a seq or a ref: a cursor of an aggregate copies " &
+           "its plain fields and shares its managed ones"
+  let s = unwrapHidden(src)
+  if s.kind != nnkSym or symKind(s) notin {nskVar, nskLet}:
+    return "its source is not a plain local or global variable (a field, " &
+           "an element, a formal or a call result)"
+  if countSymUses(rest, c) == 0: return ""
+  let rc = copyNimTree(rest)
+  cursorInitsOf(rc, c, s)
+  if k == ntyRef:
+    if isModuleGlobal(s):
+      return "its source is a module-level ref, which any routine may reassign"
+    if rootReachedByPointer(s, @[]):
+      return "its source ref has its address taken"
+    if refSymMoved(rc, c):
+      return "the cursor is reassigned, passed on as `var`, or reached from " &
+             "a routine"
+    let sub = copyNimTree(rest)
+    substCursor(sub, c, s)
+    cursorInitsOf(sub, s)
+    if refSymMoved(sub, s):
+      return "its source ref is reassigned or reached from a routine while " &
+             "the cursor is in scope: natively the cursor then dangles"
+    return ""
+  # a seq
+  if mayResizeSeq(rc, c, 0):
+    return "the cursor is resized, reassigned, passed on, captured or " &
+           "copied, or a nested routine is called, which may move its " &
+           "storage away from the source's"
+  if symKind(s) == nskLet or isModuleGlobal(s):
+    if mayWriteRoot(rc, c, @[]).len > 0:
+      return "the cursor is written through, and its source is a `let` or " &
+             "a module-level variable a callee's effects are read from by name"
+  let sub = copyNimTree(rest)
+  substCursor(sub, c, s)
+  cursorInitsOf(sub, s)
+  if symKind(s) == nskVar:
+    if namedOnlyAlias(s, s, sub, ctx, elementCallees = true,
+                      elementPointers = true) == nil:
+      return "its source is reached by a callee, a pointer or a proc value " &
+             "that may move its storage while the cursor is in scope"
+  if mayResizeSeq(sub, s, 0):
+    return "its source is resized or reassigned while the cursor is in " &
+           "scope: natively the cursor then dangles"
+  ""
+
+proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
+  ## One statement list: each `{.cursor.}` declaration whose shape
+  ## `cursorReason` proves is dropped and its uses spelled as the source;
+  ## any other keeps its declaration, its pragma carrying the reason.
+  var i = 0
+  while i < n.len:
+    let d = cursorDeclOf(n[i])
+    if d == nil:
+      inc i
+      continue
+    let c = d[0][0]
+    let rest = newNimNode(nnkStmtList)
+    for j in i + 1 ..< n.len: rest.add n[j]
+    let why = cursorReason(rest, c, d[2], ctx)
+    if why.len > 0:
+      d[0][1][0] = newTree(nnkExprColonExpr, d[0][1][0], newStrLitNode(why))
+      inc i
+    elif c.typeKind in cursorScalarKinds:
+      d[0] = c      # a type with no destructor: the pragma is a plain copy
+      inc i
+    else:
+      let s = unwrapHidden(d[2])
+      for j in i + 1 ..< n.len:
+        if n[j].kind == nnkSym and n[j] == c: n[j] = copyNimTree(s)
+        else: substCursor(n[j], c, s)
+      n.del(i)
+
+proc hasCursorDecl(n: NimNode): bool =
+  if cursorDeclOf(n) != nil: return true
+  for c in n:
+    if hasCursorDecl(c): return true
+  false
+
+proc rewriteCursorLocals(body: NimNode; ctx: ParseCtx): NimNode =
+  ## RFC-0016 PRC-39. `body` with each provable `{.cursor.}` local rewritten
+  ## away (`rewriteCursorList`); `body` itself when it has none.
+  if body == nil or not hasCursorDecl(body): return body
+  let copy = copyNimTree(body)
+  proc walk(x: NimNode) =
+    if x.kind == nnkStmtList: rewriteCursorList(x, ctx)
+    for c in x: walk(c)
+  walk(copy)
+  copy
+
 proc tabElementWritesOnly(n, root: NimNode): bool =
   ## RFC-0016 PRC-05a. Every use of the Table variable `root` in `n` is an
   ## argument of a stdlib read or element store (`[]=`, `[]`, `hasKey`,
@@ -39860,6 +40034,23 @@ proc parseStmtInner(n: NimNode,
             for p in d[1]:
               let pn = pragmaName(p)
               if pn == "noinit": noInit = true
+              # RFC-0016 PRC-39: a `{.cursor.}` the rewrite proved is gone
+              # before the walk (`rewriteCursorLocals`); one that is left
+              # carries its reason, or sits where the rewrite does not read.
+              if pn == "cursor":
+                let why =
+                  if p.kind == nnkExprColonExpr and p.len == 2 and
+                     p[1].kind == nnkStrLit: p[1].strVal
+                  else: "its declaration has no initialiser, or is not in " &
+                        "a statement list the rewrite reads (a " &
+                        "single-statement branch)"
+                stmts.add ctx.declineAtSite(feLocalPragma,
+                  siteMsg(d, "the local `" & d[0].strVal & "` carries the " &
+                          "pragma `{.cursor.}`, which is not modelled here: " &
+                          why & " (docs/symex/README.md, \"Local variable " &
+                          "pragmas\"; pragma:local/cursor) (feLocalPragma)"),
+                  "the local pragma `cursor`")
+                break
               # RFC-0016 K3c: the local list is a row of the pragma axis
               # (W1-b, W-02). A pragma it does not admit (`cursor` shares
               # memory the copy-model does not; `align`, `volatile`,
@@ -43027,7 +43218,7 @@ proc parseCalleeImpl(impl: NimNode, ctx: ParseCtx,
   # Procs with conditional / multi-step result-assignment land via
   # the general parser path (parseStmt below) — those cases need
   # cycle-2 work to model `result` as a mutable binding.
-  let bodyNode = devirtProcLets(monoImpl[6])   # RFC-0005 S8cn
+  let bodyNode = rewriteCursorLocals(devirtProcLets(monoImpl[6]), ctx)   # RFC-0005 S8cn, PRC-39
   proc resultRhs(n: NimNode): NimNode =
     ## If `n` is a single `result = expr` assignment (possibly wrapped
     ## in a one-element nnkStmtList), return the expr; else nil.
@@ -43636,7 +43827,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
                  else: nil
   let noinitPro = noinitResultPrologue(procDef, sutRetTy, sutRetTy == nil, ctx)
   if noinitPro != nil: ctx.noinitNames.incl "result"
-  let procBody = devirtProcLets(procDef[6])   # RFC-0005 S8cn
+  let procBody = rewriteCursorLocals(devirtProcLets(procDef[6]), ctx)   # RFC-0005 S8cn, PRC-39
   # RFC-0016 W-36g: the typed body of a one-statement routine is that
   # statement, not a list, so `parseDeferList` (which notes the comparators
   # of each list item) never ran over it: a lone `if isSorted(a, lam)` kept

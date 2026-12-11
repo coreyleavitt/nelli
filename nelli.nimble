@@ -2236,6 +2236,7 @@ task test, "Run the test suite":
             "tsymex_0016_prc05a_lent",
             "tsymex_0016_prc05q_lent",
             "tsymex_0016_prc05r_lent",
+            "tsymex_0016_prc39_cursor",
             "tsymex_0016_prc05_cg",
             "tsymex_0016_prc05_g",
             "tsymex_0016_prc05_gb",

@@ -6316,3 +6316,11 @@ The full sweeps recorded rc=137 `HUNG ... killed after 900s` for `tsymex_0016_k4
 `dt-bounded.sh` now times itself: HUNG (137) only when the run reached the bound; an earlier SIGKILL is `>>> KILLED externally after Ns (bound Bs): not a timeout` with exit 138. `sweep.sh` counts it as `externally-killed` next to `timeout-killed`; `sweep-diff.sh` prints both counts for baseline and current. The test is `dt-bounded.sh --self-test` (fake `podman`). Open for the owner: the three suites are slow, not hung (k4c_cells 110 s to over 900 s since g15; the two release suites 380 to 455 s and at the bound under sweep load); `eosrun.sh`'s 4-slot cap does not bound a full sweep running beside it (`sweep.sh -j 3` twice plus eosrun slots was load 60 on 12 cores).
 
 INF-07 landed (script-only, no walker change)
+
+## 2026-12-11 INT-121 closed on `wip/w5-i121` (test-only, no walker change)
+
+`tsymex_0016_k7_splitlines_unbounded` failed `check r.errors.named(seUnsupportedStringOp)`. The run now reports `sxUnknown`, untrusted, with `beBudgetExhausted` (loop unroll, `maxLoopUnwind=5`) and `beBudgetExhaustedPrune` (`walkRLimit=4000000`, 4584284 spent) and no string-op decline; `pinCap ckWalkWork` still holds. Cause by eos bisect (green at 9c189574, red at 4d5ca3cc): the merge of W-36h (walker 680), whose slice-bound change stops the by-name decline. The outcome is a correct cap, so the pin drops the stale decline check and keeps every cap check. No verdict claimed, no source change.
+
+Evidence: bisect `i121-bis*`, `i121-bp*`, `i121-bq*`, `i121-br*`; green `i121-g1` (c) and `i121-g1cpp` (cpp), five suites each.
+
+INT-121 landed (test-only)

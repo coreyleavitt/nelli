@@ -40,6 +40,12 @@ suite "RFC-0016 K7: splitLines over an unbounded string terminates":
     check r.status == sxUnknown
     check r.errors.named(beBudgetExhausted)
     check r.errors.named(beBudgetExhaustedPrune)
-    check r.errors.named(seUnsupportedStringOp)
+    ## No `seUnsupportedStringOp` any more: the first red is the merge of
+    ## W-36h (4d5ca3cc, walker 680; bisected on eos, green at 9c189574), which
+    ## reads a bit-vector slice bound as its signed Int view, so the slice
+    ## `splitLines` takes is no longer declined by name. What still ends the walk is the loop unroll
+    ## (`maxLoopUnwind`, `beBudgetExhausted`) and the work cap
+    ## (`walkRLimit`, `beBudgetExhaustedPrune`), both checked above and by
+    ## `pinCap`; the verdict stays untrusted `sxUnknown`.
     check not r.trusted()
     pinCap(psplitU, "ckWalkWork", tLabel("hit"), bounded)

@@ -10,7 +10,7 @@
 ##     row its decline names; concurrency and full Unicode case folding are
 ##     `never` rows with no declining site yet (allowlisted, see the file);
 ##   * AUD-11: `rfind` is decided exactly, which is the coverage note's claim.
-import std/[unittest, strutils, algorithm, options, tables, sets, deques]
+import std/[unittest, strutils, algorithm, options, tables, sets, deques, times, monotimes]
 import nelli/symex
 import nelli/smt/errorkind
 import nelli/smt/admission
@@ -97,8 +97,19 @@ suite "K4c STY-06: what the walker cannot model of the stdlib":
   test "stdlib:algorithm.sort/symbolicLength":
     let c = cellKey(axStdlibBody, "algorithm.sort/symbolicLength")
     # PRC-STDROWS: `sort` is walked by body (exact at a concrete length), so
-    # a symbolic length declines at the loop unwind, not at the call
+    # a symbolic length declines at the loop unwind. INT-123: the decline is
+    # taken at the call, before the walk (`symLenSortArm`): the walk spent
+    # the whole work cap (`walkRLimit`, 1e9 units) on the nested unrolls
+    # first, 380 s unloaded and past the 900 s bound on a loaded host.
+    let t0 = getMonoTime()
     pinDecline(sSort, c, beBudgetExhausted, needle = "maxLoopUnwind")
+    let secs = (getMonoTime() - t0).inMilliseconds div 1000
+    # The bound is the cost this whole suite once had: 50 s at an older
+    # sweep, 153 s at g15base (47538108), before the walk of `sort`'s loops
+    # ran to the work cap (650 s at g15, killed at 900 s since). One case of
+    # it decided inside that figure again is the pin; over it the decline
+    # is being paid for by a walk once more.
+    check secs < 153
   test "concurrency and full Unicode case folding are never rows":
     var seen = 0
     for c in stdlibAxis.cells:

@@ -144,3 +144,45 @@ suite "INT-124b: the other passes read the same terms":
     let nDistinct = distinctNodes(ctx, roots)
     check termTableExpansions - e0 <= nDistinct
     check nDistinct * 15 > 300 * 15   # the figure the pin is traced to
+
+suite "INT-124e: a single root's shape is read once":
+  ## `satByModel` and `modelHolds` ask `queryTermCount(ctx, [root])` for each
+  ## root of each query against each kept model: 8,456 queries in
+  ## `tsymex_0016_prc05nb_undecided_cap`, 449 of 6,968 CPU samples (4.5 s of
+  ## 70 s) in the walks that count the same roots again. The count is a
+  ## function of the root, so the table keeps it.
+  setup:
+    resetTermTables()
+
+  test "a cached single-root shape equals the multi-root walk's":
+    let ctx = newContext()
+    let a = mkIntVar(ctx, "a")
+    let b = mkIntVar(ctx, "b")
+    let s = mkStringVar(ctx, "s")
+    var t = mkIntVar(ctx, "t")
+    for i in 0 ..< 40: t = t + t
+    let roots = @[(a + b) > mkInt(ctx, 1), (a + b) < mkInt(ctx, 9),
+                  t div b > a, len(s) > a, mkBool(ctx, true)]
+    for r in roots:
+      let one = queryShape(ctx, [r])
+      let again = queryShape(ctx, [r])
+      let many = queryShape(ctx, [r, r])   # two roots: the walk, never the cache
+      check one == many
+      check again == many
+      check one.terms == distinctNodes(ctx, @[r])
+    check queryShape(ctx, [roots[3]]).seqMention
+    check not queryShape(ctx, [roots[0]]).seqMention
+
+  test "a root is walked once however often it is counted":
+    let ctx = newContext()
+    let a = mkIntVar(ctx, "a")
+    let b = mkIntVar(ctx, "b")
+    let r = (a + b) > mkInt(ctx, 1)
+    let w0 = termShapeWalks
+    let h0 = termShapeHits
+    for i in 0 ..< 25: discard queryTermCount(ctx, [r])
+    check termShapeWalks - w0 == 1
+    check termShapeHits - h0 == 24
+    # multi-root queries are not cached: nothing counted
+    discard queryTermCount(ctx, [r, r])
+    check termShapeHits - h0 == 24

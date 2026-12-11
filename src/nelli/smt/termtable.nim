@@ -37,6 +37,9 @@ type
     argIx*: seq[int32]
     divDone*: bool            ## `divRangeFacts`'s facts of this node are cached
     divFacts*: seq[Z3Bool]
+    shapeDone*: bool          ## `rootShape`'s answer for this node is cached
+    shapeTerms*: int32        ## distinct terms reachable from this node
+    shapeSeq*: bool           ## one of them is of a sequence sort
 
   TermTable* = ref object
     ctx*: Z3Context
@@ -57,6 +60,11 @@ var termTableNodes* {.threadvar.}: int
   ## Nodes interned over the thread's life (a work counter for tests).
 var termTableExpansions* {.threadvar.}: int
   ## Nodes unpacked through the Z3 API over the thread's life.
+
+var termShapeWalks* {.threadvar.}: int
+  ## Single-root shapes computed by a walk (`rootShape`), over the thread's life.
+var termShapeHits* {.threadvar.}: int
+  ## Single-root shapes read from the table instead.
 
 proc resetTermTables*() =
   termTables = @[]
@@ -142,3 +150,28 @@ proc isSeqSort*(tt: TermTable; ix: int32): bool =
   if tt.nodes[ix].seqSort == 0:
     tt.nodes[ix].seqSort = if getSortKind(tt.nodes[ix].t) == skSeq: 2'i8 else: 1'i8
   tt.nodes[ix].seqSort == 2
+
+proc rootShape*(tt: TermTable; root: RawZ3Ast): tuple[terms: int, seqMention: bool] =
+  ## RFC-0016 INT-124e. The number of distinct terms reachable from `root`
+  ## and whether one is of a sequence sort: what a one-root `queryShape` walk
+  ## reports. Both are functions of the term, so the first call walks and
+  ## later ones read the node. The walk is `next`'s (the same visit set).
+  let ix = tt.intern(root)
+  if tt.nodes[ix].shapeDone:
+    inc termShapeHits
+    return (int(tt.nodes[ix].shapeTerms), tt.nodes[ix].shapeSeq)
+  inc termShapeWalks
+  inc tt.gen
+  var w = TermWalk(gen: tt.gen)
+  w.stack.add ix
+  var n = 0
+  var sq = false
+  while true:
+    let v = tt.next(w)
+    if v < 0: break
+    inc n
+    if not sq and tt.isSeqSort(v): sq = true
+  tt.nodes[ix].shapeTerms = int32(n)
+  tt.nodes[ix].shapeSeq = sq
+  tt.nodes[ix].shapeDone = true
+  (n, sq)

@@ -4342,8 +4342,14 @@ proc queryShape*(ctx: Z3Context; roots: openArray[Z3Bool]):
   ## input of `seqSearchUnitWeight`'s rule, `ownContextCheck`).
   ## RFC-0016 PRC-41b: and whether it holds an `fmodBits` circuit
   ## (`fmodTermIds`).
-  let marks = fmodTermIds.toHashSet
   let tt = termTableFor(ctx)   # RFC-0016 INT-124b
+  # RFC-0016 INT-124e: one root, no `fmodBits` circuit anywhere: the table's
+  # per-node shape, walked once (`satByModel` counts each root of each query
+  # against each kept model).
+  if roots.len == 1 and fmodTermIds.len == 0:
+    let sh = tt.rootShape(roots[0].raw)
+    return (sh.terms, sh.seqMention, false)
+  let marks = fmodTermIds.toHashSet
   var w = tt.beginWalk(roots)
   while true:
     let ix = tt.next(w)

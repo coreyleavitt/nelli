@@ -6513,3 +6513,5 @@ Pins: `tsymex_0016_i117_fieldstrstep` (INT-126 decline flipped to `qIncSymIdx` `
 Local (c): `i117_fieldstrstep`, `prc05u_strstep`, `CR2_cachekey`, `universe` all green. RED: the flipped test failed with `beSolverUndef` before the fix. The eos gate is the lander's; a splice replacing a `seq.mapi` could move solver time on a suite that stores a char read from an array at a symbolic index of a string of unknown length, so read the string suites' times.
 
 INT-126 landed (walker 888)
+
+INT-126 landed (walker 779)

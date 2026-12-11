@@ -6303,3 +6303,9 @@ Exact: callee resize (`pGrow`, `sxSat`; `pGrowNew` `sxUnsat`), whole assignment 
 Evidence: red `p05s-red1`, green `p05s-g2` (after `p05s-g1`: two decline probes declined by other kinds and were reshaped), mutation `p05s-mut1` (admission off, 9 exact pins red) and `p05s-mut2` (`typeHoldsRef` guard off: rc=0, `dRefElem` still declines from another gate, so the guard is belt-and-braces and no pin separates it), breadth `p05s-b1` (c), `p05s-cpp1` (cpp).
 
 Landing (2026-12-10): PRC-05s merged onto integration as walker 770 (placeholder 875); p05s-b1 19/19 c, p05s-cpp1 12/12 cpp, mutation red.
+
+## 2026-12-11 INT-121 closed on `wip/w5-i121` (test-only, no walker change)
+
+`tsymex_0016_k7_splitlines_unbounded` failed `check r.errors.named(seUnsupportedStringOp)`. The run now reports `sxUnknown`, untrusted, with `beBudgetExhausted` (loop unroll, `maxLoopUnwind=5`) and `beBudgetExhaustedPrune` (`walkRLimit=4000000`, 4584284 spent) and no string-op decline; `pinCap ckWalkWork` still holds. Cause by eos bisect (green at 9c189574, red at 4d5ca3cc): the merge of W-36h (walker 680), whose slice-bound change stops the by-name decline. The outcome is a correct cap, so the pin drops the stale decline check and keeps every cap check. No verdict claimed, no source change.
+
+Evidence: bisect `i121-bis*`, `i121-bp*`, `i121-bq*`, `i121-br*`; green `i121-g1` (c) and `i121-g1cpp` (cpp), five suites each.

@@ -6050,3 +6050,15 @@ source = "PRC-05s (split 2026-12-10)"
 evidence = "pinned `pinDecline` (`dLocalNested`, `dFormalPairsCall`, `dRefElem`) in `tests/tsymex_0016_prc05r_lent.nim`, c and cpp, at walker 875"
 cells = []
 pins = ["tsymex_0016_prc05r_lent"]
+
+[[row]]
+id = "INT-121"
+table = "5.8c"
+title = "`tsymex_0016_k7_splitlines_unbounded` pinned `seUnsupportedStringOp` beside the loop and work caps after W-36h stopped declining the slice"
+class = "stale pin"
+state = "closed"
+note = "closed on `wip/w5-i121` (test-only, no walker version change). Cause: the merge of W-36h (4d5ca3cc, walker 680; the slice-bound change is 8f51b9a4) did not re-run this suite. `for l in s.splitLines` over an unbounded string no longer records `seUnsupportedStringOp`; the run is still `sxUnknown`, untrusted, with `beBudgetExhausted` (`maxLoopUnwind=5`) and `beBudgetExhaustedPrune` (`walkRLimit=4000000`, 4584284 spent), and `pinCap ckWalkWork` still holds, so K7's property (the walk ends in a typed cap, no verdict claimed) is intact. Bisected on eos: green through 9c189574, red at 4d5ca3cc. Fix: the `seUnsupportedStringOp` check is dropped with a comment citing the cause; the two budget checks, `not trusted` and `pinCap` stay."
+source = "the full sweep at 8c847310 (s8c84-c), first red in s9c52 (9c52f04e); green at g15 (e869c8ad)"
+evidence = "bisect on eos (c): i121-bisd..g, i121-bp1..4, i121-bq1..4, i121-br1..3 green (to 9c189574); i121-br4 red (4d5ca3cc); i121-bisa..c red (e6d70f40 and its parent); GREEN: i121-g1 (c) and i121-g1cpp (cpp): k7_splitlines_unbounded, augmented_assign, k2c_typeclass_a/b/c rc=0"
+cells = []
+pins = ["tsymex_0016_k7_splitlines_unbounded"]

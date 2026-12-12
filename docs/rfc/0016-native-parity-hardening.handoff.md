@@ -6732,3 +6732,17 @@ Runs (logs `p57b-*` in the scratchpad). RED (c, parser at HEAD): prc39_cursor 4 
 PRC-59b landed (walker 904)
 
 PRC-57b and PRC-59b landed (walker 793)
+
+## 2026-12-12 PRC-56b closed on `wip/w5-p56b` (walker 905, a placeholder), remainder PRC-56c
+
+Nil base (item 1): a field cursor through a nil ref was already the crash model. The initialiser `r.s` is walked as a nil dereference and raises `mkCrash("NilAccessDefect")`, which is how SIGSEGV is modelled (uncatchable, trusted `sxRaised`); the native child dies with SIGSEGV (`runCrashForm`, `nativeCrashIs(ceSegv)`), and a `try ... except NilAccessDefect` around the bind does not catch it in the model either. A pin, not a code change (`nrBind`, `nrTry`). The earlier note called it a catchable raise; it is not.
+
+Trailing expression (item 2): the typed body of a routine that ends in a bare expression is a `StmtListExpr`; `rewriteCursorLocals` walked only `StmtList`, so the declaration was never visited and kept the default pragma decline. It now walks both (the string branch declines a value-yielding scope as before). Pins `fTrailFormal`, `fTrailLocal` with `Old` twins.
+
+Not-attempted list (item 3): array element (`cursorElemReason` admits `ntyArray`), expression index (`cursorIdxSyms`, structural `sameIndex`, every local var checked for writes), a formal's cursor across a call that provably cannot reach it (`callMayReachOuter`: top-level routine, no module-level name transitively, scalar arguments not naming the formal). Pins `aElem`, `eExprIdx`, `eExprIdxOther`, `fFormalPure` with twins; declines `dArrReplace`, `dArrWhole`, `dExprIdxWritten`, `dExprIdxCall`. The remainder, with reasons, is PRC-56c.
+
+`CR2_cachekey`: `== "905"`, `>= 905`; the 793 equality is gone, `>= 793` stays. No test names a changed needle other than the pins edited (grep). No allowlist entry, no ceiling raised.
+
+Runs (logs `p56b-*` in the scratchpad): RED c prc39_cursor 48 OK, 3 groups FAILED, rc=1; GREEN c prc39_cursor 51 OK, CR2_cachekey 12, int116_litwrite 10, int136_postcrash 8, all rc=0; cpp prc39_cursor 51 rc=0. Not run: other cursor and K8c suites, sweep, wiring, universe and census gates, Windows, eos, arc, -d:release. The callee check does not look for a `cast` to a pointer from an integer argument.
+
+PRC-56b landed (walker 905)

@@ -33908,8 +33908,46 @@ proc pathRootMoved(n, root: NimNode; path: seq[string]): bool =
   false
 
 proc sameIndex(a, b: NimNode): bool =
-  if a.kind == nnkSym and b.kind == nnkSym: return sameSym(a, b)
-  a.kind == nnkIntLit and b.kind == nnkIntLit and a.intVal == b.intVal
+  ## RFC-0016 PRC-56b. The same index expression: a literal, a symbol, or the
+  ## same operator over the same operands (`cursorIdxSyms` admits no more).
+  if a.kind != b.kind: return false
+  case a.kind
+  of nnkSym: return sameSym(a, b)
+  of nnkIntLit: return a.intVal == b.intVal
+  of nnkInfix, nnkPrefix, nnkCall, nnkHiddenStdConv, nnkHiddenSubConv,
+     nnkConv, nnkPar:
+    if a.len != b.len: return false
+    for i in 0 ..< a.len:
+      if a[i].kind == nnkEmpty and b[i].kind == nnkEmpty: continue
+      if not sameIndex(a[i], b[i]): return false
+    return true
+  else: return false
+
+proc cursorIdxSyms(n: NimNode; syms: var seq[NimNode]): bool =
+  ## RFC-0016 PRC-56b. `n` is a side-effect-free `int` expression of literals
+  ## and local variables: arithmetic by a system magic, a conversion. Its
+  ## local variables are collected into `syms`. Evaluating it again at each
+  ## use of the cursor then gives the bind's element while none is written.
+  case n.kind
+  of nnkIntLit: return true
+  of nnkSym:
+    if symKind(n) in {nskVar, nskLet, nskParam, nskForVar} and
+       not isModuleGlobal(n) and n.typeKind == ntyInt:
+      syms.add n
+      return true
+    return false
+  of nnkInfix, nnkPrefix, nnkCall:
+    if n[0].kind != nnkSym or isUserCallee(n[0]) or
+       symKind(n[0]) in procValueHeadKinds: return false
+    if routineMagic(n[0]).len == 0: return false
+    for i in 1 ..< n.len:
+      if not cursorIdxSyms(n[i], syms): return false
+    return true
+  of nnkHiddenStdConv, nnkHiddenSubConv, nnkPar:
+    for i in 0 ..< n.len:
+      if n[i].kind != nnkEmpty and not cursorIdxSyms(n[i], syms): return false
+    return true
+  else: return false
 
 proc elemToCursor(n, base, idx, c: NimNode) =
   for i in 0 ..< n.len:
@@ -34007,14 +34045,13 @@ proc cursorElemReason(rest, c, s: NimNode; ctx: ParseCtx): string =
   let base = s[0]
   let idx = s[1]
   if base.kind != nnkSym or symKind(base) notin {nskVar, nskLet} or
-     base.typeKind != ntySequence:
+     base.typeKind notin {ntySequence, ntyArray}:
     return "its source is an element of a container that is not a local " &
-           "or global seq"
-  if not (idx.kind == nnkIntLit or (idx.kind == nnkSym and
-          symKind(idx) in {nskVar, nskLet, nskParam, nskForVar} and
-          not isModuleGlobal(idx) and idx.typeKind == ntyInt)):
+           "or global seq or array"
+  var idxSyms: seq[NimNode]
+  if not cursorIdxSyms(idx, idxSyms):
     return "its source is an element whose index is not a literal or a " &
-           "local variable"
+           "side-effect-free expression of local variables"
   if countSymUses(rest, c) == 0: return ""
   let rc = copyNimTree(rest)
   cursorInitsOf(rc, c, s)
@@ -34039,11 +34076,35 @@ proc cursorElemReason(rest, c, s: NimNode; ctx: ParseCtx): string =
     return "its source element (or the container) is resized, replaced or " &
            "reassigned while the cursor is in scope: natively the cursor " &
            "then dangles"
-  if idx.kind == nnkSym and symKind(idx) == nskVar and
-     mayWriteRoot(live, idx, @[], ctx.copiedIterFormals).len > 0:
+  var idxWritten = false
+  for x in idxSyms:
+    if symKind(x) == nskVar and
+       mayWriteRoot(live, x, @[], ctx.copiedIterFormals).len > 0:
+      idxWritten = true
+  if idxWritten:
     return "its source element's index is written while the cursor is in " &
            "scope: the cursor's element is fixed at the bind"
   ""
+
+proc callMayReachOuter(n, s: NimNode): bool =
+  ## RFC-0016 PRC-56b. `n` calls something that may reach the storage the
+  ## formal `s` views: a proc value, or a user routine unless it is a
+  ## top-level one that names no module-level variable (itself or through
+  ## the routines it reaches, `calleeOuterSyms`) and is given only scalars
+  ## that do not name `s`. The formal's actual is the caller's, so a global
+  ## is the one name a callee could write it by.
+  if n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
+                nnkCallStrLit, nnkHiddenCallConv} and n.len > 0:
+    if n[0].kind != nnkSym:
+      return true
+    if symKind(n[0]) in {nskVar, nskLet, nskParam}: return true
+    if isUserCallee(n[0]):
+      if isNestedRoutine(n[0]) or calleeOuterSyms(n[0]).len > 0: return true
+      for j in 1 ..< n.len:
+        if not isInertArg(n[j]) or mentionsSym(n[j], s): return true
+  for c in n:
+    if callMayReachOuter(c, s): return true
+  false
 
 proc cursorFormalReason(rest, c, s: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-56. A cursor over a by-value formal is a second name for
@@ -34065,7 +34126,7 @@ proc cursorFormalReason(rest, c, s: NimNode; ctx: ParseCtx): string =
            "a cursor over a formal aliases the caller's storage"
   let tree = copyNimTree(rest)
   substCursor(tree, c, s)
-  if hasRoutineDecl(tree) or callMayReachGlobal(tree) or
+  if hasRoutineDecl(tree) or callMayReachOuter(tree, s) or
      mayWriteWhy(tree, rrLent).len > 0:
     return "a routine is called or a pointer written while the cursor over " &
            "a formal is in scope: it may write the caller's storage the " &
@@ -34326,7 +34387,9 @@ proc rewriteCursorLocals(body: NimNode; ctx: ParseCtx): NimNode =
   if body == nil or not hasCursorDecl(body): return body
   let copy = copyNimTree(body)
   proc walk(x: NimNode) =
-    if x.kind == nnkStmtList: rewriteCursorList(x, ctx)
+    # RFC-0016 PRC-56b. A routine body that ends in a bare expression is a
+    # `StmtListExpr` in the typed tree: the same list.
+    if x.kind in {nnkStmtList, nnkStmtListExpr}: rewriteCursorList(x, ctx)
     for c in x: walk(c)
   walk(copy)
   copy

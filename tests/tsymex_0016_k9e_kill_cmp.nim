@@ -185,7 +185,18 @@ suite "K9e cmp: the unsigned window":
     let r = pinFind(sutLenPlusMax, tLabel("hit"))
     check r.status == sxSat
 
+proc sutGroundSLt8(x: int8) =
+  ## Both operands are numerals (runtime locals assigned literals): -7 < 2
+  ## holds signed, and fails unsigned (249 < 2).
+  var a: int8 = -7
+  var b: int8 = 2
+  if x == 0 and a < b: symexTarget("hit")
+
 suite "K9e cmp: the BV compare and subtraction":
+  test "int8 < of two numerals folds signed":
+    let r = pinFind(sutGroundSLt8, tLabel("hit"))
+    check r.status == sxSat
+
   test "signed <= and >= are non-strict":
     let r = pinFind(sutBvLeGe, tLabel("hit"))
     check r.status == sxSat

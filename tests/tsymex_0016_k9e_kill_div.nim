@@ -90,7 +90,28 @@ proc sutLowDiv8ByOne(x, y: int8) =
   discard x div y
   if x == low(int8) and y == 1'i8: symexTarget("hit")
 
+# Two bit-vector NUMERALS reach `foldBvDiv`'s host-side fold when both operands
+# are runtime locals assigned literals (the Nim compiler does not fold a `var`).
+# -7 div 2 == -3 and -7 mod 2 == -1 only under the signed fold; the unsigned
+# fold of 0xF9 by 2 gives 124 and 1.
+
+proc sutGroundSDiv8(x: int8) =
+  var a: int8 = -7
+  var b: int8 = 2
+  if x == 0 and a div b == -3'i8: symexTarget("hit")
+
+proc sutGroundSMod8(x: int8) =
+  var a: int8 = -7
+  var b: int8 = 2
+  if x == 0 and a mod b == -1'i8: symexTarget("hit")
+
 suite "K9e division/modulo pin strength":
+  test "int8 div of two negative-dividend numerals folds signed":
+    let r = pinFind(sutGroundSDiv8, tLabel("hit"))
+    check r.status == sxSat
+  test "int8 mod of two negative-dividend numerals folds signed":
+    let r = pinFind(sutGroundSMod8, tLabel("hit"))
+    check r.status == sxSat
   test "Int div: a negative dividend, positive divisor, truncates toward zero":
     let r = pinFind(sDivPos, tLabel("t"))
     check r.status == sxSat

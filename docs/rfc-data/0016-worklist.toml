@@ -6182,6 +6182,19 @@ cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 
 [[row]]
+id = "PRC-57b"
+table = "5.2m"
+title = "a callee that moves a cursor's global source after the cursor's last use is not a dangle"
+state = "open"
+note = "PRC-57a (921a045c) bounds the seq and ref move proofs (`mayResizeSeq`, `refSymMoved`) to the cursor's live range (`cursorLiveRest`, `dsl_parser.nim`), but the callee-reach check `namedOnlyAlias` still reads the cursor's whole scope, so a call after the last use that resizes or reassigns a global source still declines \"dangles\". Natively defined: the cursor is dead before the move (P7 `dead=3`). Precision, not soundness."
+home = "W1-b"
+source = "PRC-57a (split 2026-12-12)"
+moves = "`namedOnlyAlias` reads only `cursorLiveRest`; exact pins with refuting twins for a late resizing and a late reassigning callee on a global source, and the decline kept for a call before a later use"
+evidence = "PRC-57a handoff entry; `tests/tsymex_0016_prc39_cursor.nim`"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
 id = "PRC-58"
 table = "5.2m"
 title = "a `{.cursor.}` that is itself resized, passed as a `var` actual, copied or captured, or a scope that calls a nested routine"

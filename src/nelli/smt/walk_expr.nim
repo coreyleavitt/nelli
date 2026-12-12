@@ -3031,6 +3031,46 @@ proc hasZ3Prefix*(s, prefix: seq[Z3Bool]): bool =
     if s[i].raw != prefix[i].raw: return false
   true
 
+func strOwnKey*(key: string): string =
+  ## RFC-0016 INT-118. The heap, among the path's `heaps`, that says whose
+  ## memory each string of the string heap `key` holds: a ref to Bool array.
+  ## No `@` of `key` is kept (`__@` reads as a case branch's, `@` alone as a
+  ## model array of the walk), and no id prefix is shared with a pointee's.
+  "@own/" & key.replace('@', '%')
+
+func strOwnValKey*(key: string): string =
+  ## RFC-0016 INT-118. The heap `strOwnKey(key)` was recorded beside: the
+  ## string heap's array as it was when the bit was stored.
+  "@ownv/" & key.replace('@', '%')
+
+func strOwnKnownKey*(key: string): string =
+  ## RFC-0016 INT-135. The heap that says for which cells of `key` a store
+  ## recorded a bit (`strOwnKey`): a ref to Bool array, false everywhere
+  ## but at the cells a modelled store wrote.
+  "@ownk/" & key.replace('@', '%')
+
+proc strOwnAbsentFalse(arr: Z3AnyAst): Z3AnyAst =
+  ## A ref to Bool array of the ref sort `arr` (a string heap) is indexed
+  ## by, false everywhere: what a path that made no ownership record holds
+  ## for the bits and the known flags of a heap.
+  let ctx = arr.ctx
+  wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(ctx.raw,
+    ctx.checkErr Z3_get_array_sort_domain(ctx.raw, sortOfRaw(ctx, arr.raw)),
+    mkBool(false).raw))
+
+proc strOwnRecordKeys(h: Table[string, Z3AnyAst]; key: string): bool =
+  h.hasKey(strOwnKey(key)) and h.hasKey(strOwnValKey(key)) and
+    h.hasKey(strOwnKnownKey(key))
+
+proc strOwnFirstRecords(a, skip: Path): int =
+  ## RFC-0016 INT-135. The heaps `a` holds past `skip`'s that are the first
+  ## ownership record (`strOwnWrite`) of a string heap both hold: three
+  ## arrays each. The skip side of a join has no record, which reads as
+  ## nothing known anywhere (`strOwnAbsentFalse`), so the record joins.
+  for k in skip.heaps.keys:
+    if not strOwnRecordKeys(skip.heaps, k) and strOwnRecordKeys(a.heaps, k):
+      result += 3
+
 proc heapMetaExtends*(a, skip: Path): bool =
   ## RFC-0005 S8w (S8aa: the heap arrays themselves may differ; S8ac: the
   ## body may allocate). A survivor's logical-heap bookkeeping EXTENDS the
@@ -3045,7 +3085,7 @@ proc heapMetaExtends*(a, skip: Path): bool =
   ## the dereferences walked on the path (a budget, `heapDepthExhausted`),
   ## not program state, and the join keeps the larger count, which only
   ## ever halts a path sooner.
-  if a.nilDeref != skip.nilDeref or a.heaps.len != skip.heaps.len or
+  if a.nilDeref != skip.nilDeref or a.heaps.len != skip.heaps.len + strOwnFirstRecords(a, skip) or
      a.freshnessAssertCount < skip.freshnessAssertCount:
     return false
   for k in skip.heaps.keys:
@@ -3403,21 +3443,35 @@ proc mergeJoinPaths*(base: Path, cond: Z3Bool, armOut: seq[Path],
     if not armOut[0].env.hasKey(k): return decline
   # Heap arrays, in sorted key order (a build-independent term order, as
   # the return merge's heap `ite`).
+  # RFC-0016 INT-135: a body that made the first ownership record of a
+  # string heap holds the three record arrays the skip path lacks; the skip
+  # side of the join takes them as "nothing known": the bits and the known
+  # flags false everywhere, the snapshot the string heap it holds.
+  var skipHeaps = skip.heaps
+  for k in skip.heaps.keys:
+    var armRecords = false
+    for a in armOut:
+      if strOwnRecordKeys(a.heaps, k): armRecords = true
+    if armRecords and not strOwnRecordKeys(skip.heaps, k):
+      skipHeaps[strOwnKey(k)] = strOwnAbsentFalse(skip.heaps[k])
+      skipHeaps[strOwnKnownKey(k)] = strOwnAbsentFalse(skip.heaps[k])
+      skipHeaps[strOwnValKey(k)] = skip.heaps[k]
   var hkeys: seq[string]
-  for k in skip.heaps.keys: hkeys.add k
+  for k in skipHeaps.keys: hkeys.add k
   sort(hkeys)
-  var joined = skip.heaps
+  var joined = skipHeaps
   for k in hkeys:
-    var acc = armOut[n - 1].heaps[k]
-    var changed = acc.raw != skip.heaps[k].raw
+    # an arm with no record of its own holds what the skip side does
+    var acc = armOut[n - 1].heaps.getOrDefault(k, skipHeaps[k])
+    var changed = acc.raw != skipHeaps[k].raw
     for i in countdown(n - 2, 0):
-      let h = armOut[i].heaps[k]
+      let h = armOut[i].heaps.getOrDefault(k, skipHeaps[k])
       if h.raw == acc.raw: continue
       acc = wrap[Z3AnyAst](h.ctx, checkedIte(h.ctx, gs[i].get.raw, h.raw, acc.raw))
       changed = true
-    if changed and acc.raw != skip.heaps[k].raw:
+    if changed and acc.raw != skipHeaps[k].raw:
       joined[k] = wrap[Z3AnyAst](acc.ctx, checkedIte(acc.ctx, cond.raw, acc.raw,
-                                                     skip.heaps[k].raw))
+                                                     skipHeaps[k].raw))
   var pc = base.pc
   var facts: Option[Z3Bool]
   if n == 1:

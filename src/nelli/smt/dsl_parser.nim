@@ -8449,6 +8449,19 @@ proc isBuiltinNamed(head: NimNode, names: openArray[string]): bool =
   head.kind in {nnkSym, nnkIdent} and head.strVal in names and
     not isUserCallee(head)
 
+proc isCursorProbe(n: NimNode): bool =
+  ## RFC-0016 PRC-54. `nelliStrLiteral(s)` / `nelliStrOwned(s)`: the calls
+  ## `rewriteCursorList` plants (an untyped ident head, as no routine of that
+  ## name exists) to read a string's payload provenance (`iekStrOwned`).
+  n.kind == nnkCall and n.len == 2 and n[0].kind == nnkIdent and
+    n[0].strVal in ["nelliStrLiteral", "nelliStrOwned"]
+
+proc isCursorHalt(n: NimNode): bool =
+  ## RFC-0016 PRC-54. `nelliCursorHalt("why")`: the path on which a string
+  ## cursor's source is neither known literal-backed nor known owned.
+  n.kind == nnkCall and n.len == 2 and n[0].kind == nnkIdent and
+    n[0].strVal == "nelliCursorHalt" and n[1].kind == nnkStrLit
+
 proc isMarkerCall(n: NimNode, name: string): bool =
   ## RFC-0005 S8c: a resolved (`nnkSym`) head is a marker only when it IS
   ## nelli's marker -- declared in `markers.nim` -- not a same-named user
@@ -25972,6 +25985,10 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
     # `filterIt`; `let y = f x`). The statement arm (`parseStmtInner`) has
     # always read both; this arm declined the command with
     # `feUnsupportedExprKind` on every path that evaluated it.
+    # RFC-0016 PRC-54: the provenance probes `rewriteCursorList` plants.
+    if isCursorProbe(n):
+      return mkStrOp(iekStrOwned, n[0].strVal["nelliStr".len ..^ 1].toLowerAscii,
+                     @[parseExpr(n[1], preamble, ctx)], tBool())
     if isMarkerCall(n):
       error("symex: marker call `" & n[0].repr & "` used in expression " &
             "position; markers are statements only", n)
@@ -33509,11 +33526,7 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## `src`; else the shape that keeps the decline.
   let k = c.typeKind
   if k in cursorScalarKinds: return ""
-  if k == ntyString:
-    return "a cursor of a string: a literal-backed payload is copied at the " &
-           "first write (through either name), so it aliases only a heap one, " &
-           "which the walk does not tell apart"
-  if k notin {ntySequence, ntyRef}:
+  if k notin {ntySequence, ntyRef, ntyString}:
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
            "its plain fields and shares its managed ones"
   let s = unwrapHidden(src)
@@ -33560,6 +33573,12 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
            "scope: natively the cursor then dangles"
   ""
 
+proc hasRoutineDecl(n: NimNode): bool =
+  if n.kind in RoutineNodes: return true
+  for c in n:
+    if hasRoutineDecl(c): return true
+  false
+
 proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
   ## One statement list: each `{.cursor.}` declaration whose shape
   ## `cursorReason` proves is dropped and its uses spelled as the source;
@@ -33580,6 +33599,48 @@ proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
     elif c.typeKind in cursorScalarKinds:
       d[0] = c      # a type with no destructor: the pragma is a plain copy
       inc i
+    elif c.typeKind == ntyString:
+      # RFC-0016 PRC-54. A string's payload is a literal's (a write through
+      # either name copies it first, so the cursor is a plain copy) or its
+      # own heap (one string under two names). The walk knows which per
+      # path (`iekStrOwned`), so the rest of the scope is spelled twice:
+      # under a known literal the cursor is a copy local, under a known
+      # owned payload it is the source, and any other path halts.
+      let s = unwrapHidden(d[2])
+      var tail = newNimNode(nnkStmtList)
+      for j in i + 1 ..< n.len: tail.add n[j]
+      let lastTy = if tail.len > 0: tail[^1].typeKind else: ntyVoid
+      if lastTy notin {ntyVoid, ntyNone} or hasRoutineDecl(tail):
+        d[0][1][0] = newTree(nnkExprColonExpr, d[0][1][0], newStrLitNode(
+          "its scope yields a value or declares a routine, which the " &
+          "string cursor's two-way rewrite does not copy"))
+        inc i
+        continue
+      let copyDecl = copyNimTree(n[i])
+      copyDecl[0][0] = c
+      let litBr = newNimNode(nnkStmtList)
+      litBr.add copyDecl
+      for j in i + 1 ..< n.len: litBr.add copyNimTree(n[j])
+      let ownBr = newNimNode(nnkStmtList)
+      for j in i + 1 ..< n.len:
+        let cp = copyNimTree(n[j])
+        if cp.kind == nnkSym and cp == c: ownBr.add copyNimTree(s)
+        else:
+          substCursor(cp, c, s)
+          ownBr.add cp
+      let haltBr = newStmtList(newCall(ident"nelliCursorHalt", newStrLitNode(
+        "a cursor of a string: the payload is a literal's (a copy at the " &
+        "first write) or the string's own (an alias), and this path does " &
+        "not prove which")))
+      let ifs = newTree(nnkIfStmt,
+        newTree(nnkElifBranch, newCall(ident"nelliStrLiteral", copyNimTree(s)),
+                litBr),
+        newTree(nnkElifBranch, newCall(ident"nelliStrOwned", copyNimTree(s)),
+                ownBr),
+        newTree(nnkElse, haltBr))
+      while n.len > i: n.del(n.len - 1)
+      n.add ifs
+      return
     else:
       let s = unwrapHidden(d[2])
       for j in i + 1 ..< n.len:
@@ -40635,6 +40696,13 @@ proc parseStmtInner(n: NimNode,
       return backIndexStore(n, preamble, ctx)
     # nnkCommand is the command-syntax form of a call (e.g.
     # `echo "x"` vs `echo("x")`). Same shape, same dispatch.
+    if isCursorHalt(n):   # RFC-0016 PRC-54
+      return ctx.declineAtSite(feLocalPragma,
+        siteMsg(n, "a `{.cursor.}` over a string whose payload the walk " &
+                "does not know is a literal's or its own: " & n[1].strVal &
+                " (docs/symex/README.md, \"Local variable pragmas\"; " &
+                "pragma:local/cursor) (feLocalPragma)"),
+        "the local pragma `cursor` of a string", halt = true)
     if isMarkerCall(n, "symexTarget"):
       let argNode = n[1]
       if argNode.kind notin {nnkStrLit, nnkRStrLit, nnkTripleStrLit}:

@@ -2016,8 +2016,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-54 (784->895, a placeholder number): a `{.cursor.}` over a string is exact: the rest of its scope is walked once with the cursor as a copy where the source is known literal-backed and once with it spelled as the source where known owned, and a path that proves neither halts. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with a string cursor.
     check parseInt(symexWalkerVersion) >= 785
     ## RFC-0016 INT-136 (785->786): a crash the witness path reaches after the label target (the tail walk under the witness pins) marks the claim `witnessUnsafe`, so it is not `hostRunnable`. Verdicts keep their label; the soundness flag changes.
-    check symexWalkerVersion == "786"
     check parseInt(symexWalkerVersion) >= 786
+    ## RFC-0016 PRC-55a (785->897, a placeholder number): a `{.cursor.}` over an object, tuple or array of scalars is a plain copy. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
+    check symexWalkerVersion == "787"
+    check parseInt(symexWalkerVersion) >= 787
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

@@ -6119,13 +6119,26 @@ pins = ["tsymex_0016_prc39_cursor"]
 [[row]]
 id = "PRC-55"
 table = "5.2m"
-title = "a `{.cursor.}` over an object, tuple or array that holds managed memory: its plain fields are copied and its seq, string and ref fields are shared"
-state = "open"
-note = "`feLocalPragma` \"cursor of an aggregate\", pinned `dAggregate`. Probed natively (c and cpp, orc): `var c {.cursor.} = o` with `Mix = object (n: int, s: seq[int])` copies `n` (a later `o.n = 9` leaves `c.n` at 1) and shares `s` (`o.s[0] = 9` shows in `c.s[0]`; `c.s[1] = 5` shows in `o.s[1]`); an object or array with no managed field (`Pod`, `array[3, int]`) is a plain copy, as a scalar is. The rewrite spells a cursor as its source whole, which is wrong for the plain fields."
+title = "a `{.cursor.}` over an object, tuple or array with no managed leaf is a plain copy (PRC-55a); the remainder is PRC-55b"
+state = "closed"
+note = "closed at walker 897 (a placeholder), the destructor-free slice; the managed-leaf remainder is PRC-55b. Design: `cursorPlainType` (`dsl_parser.nim`) admits an object (no base type, no record case), tuple or array built of scalars alone, nested; `cursorReason` returns \"\" and `rewriteCursorList` drops the pragma, so the local keeps its own bytes, as a scalar's does. Native probes P1 and P2 (c and cpp, orc, three runs each, identical): a `Pod`, `array[3, int]`, `(int, float)`, an object with float, char and bool fields and a nested object with an array field are plain copies, and a write to either name stays in that name. Verdicts change: `feLocalPragma` -> exact (`lPod*`, `lArr*`, `lTup*`, `lPodNest`, `lPodLet`, `lPodGlobal`, `lPodField`, each with a refuting twin in `tsymex_0016_prc39_cursor`). PRC-55c (same walker 897): a type with a user lifecycle hook (`=copy`, `=sink`, `=dup`, `=destroy`, `=wasMoved`, `=trace`), or holding one, declines by name (\"a cursor of a type with lifecycle hooks\", `feLocalPragma`). Native probe (c and cpp, orc, identical): a `{.cursor.}` of a hooked scalar object, of an object with a hooked field, of an array of hooked elements and of a tuple holding one is a bitwise copy that runs no `=copy` and no `=destroy` (c.a == 1, copies=0, destroys=0 in the block), while the plain `var c = o` runs `=copy` (c.a == 101) and `=destroy`. No exact model: the walk would need a hook-free bitwise bind and no scope-end destroy, which is not small. `cursorHookedType` (`dsl_parser.nim`, after `symexHookProbe`, forward-declared for `cursorReason`) reads `typeHooks`; a type not yet probed is noted in `dupUnprobed` and counts as hooked, so the entry macro probes it and parses again (as `dupHookFor` does). Pins `dHook*` in `tsymex_0016_prc39_cursor`."
 home = "W1-b"
 source = "PRC-39 (split 2026-12-10)"
-moves = "a per-field cursor: a plain-copy local for the scalar fields and the source's own name for each managed one; the destructor-free aggregate (`Pod`, an array of scalars) is a plain copy and could ride the scalar arm now; native pins on c and cpp"
-evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+moves = "a cursor of a scalar-only aggregate is exact; native pins on c and cpp"
+evidence = "RED: prc39_cursor with the parser reverted (version floor and the aggregate test failed); GREEN: prc39_cursor (c, cpp), CR2_cachekey, crh07_rawhold_census, allowlist_ceilings, k8c_findings; probes in scratchpad cursor-probe-results.md"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-55b"
+table = "5.2m"
+title = "a `{.cursor.}` over an object, tuple or array that holds managed memory: its plain fields are copied and its seq, string and ref fields are shared"
+state = "open"
+note = "`feLocalPragma` \"cursor of an aggregate\", pinned `dAggregate` (declined, needle \"aggregate\"). Probed natively (P2, c and cpp, orc, identical on three runs): `var c {.cursor.} = o` with `Mix = object (n: int, s: seq[int])` copies `n` (a later `o.n = 9` leaves `c.n` at 1; `c.n = 7` leaves `o.n`), shares `s` (`o.s[0] = 5` shows in `c.s[0]`, `c.s[1] = 6` in `o.s[1]`), and the seq field's `len` is a snapshot (`o2.s.add` in capacity leaves `c2.s.len` at 1); a nested object and an `array[2, seq[int]]` follow the same rule per leaf. A string field aliases only when heap-owned (P3: built `J`, literal `h`). Plan (cursor design note section 1.2): per leaf, a plain leaf becomes a snapshot local and a shared leaf is spelled as the source's path, which needs PRC-56's field-path proof; string leaves reuse PRC-54's provenance; a whole use of the cursor, an unknown leaf or a moved source declines by name."
+home = "W1-b"
+source = "PRC-55 (split 2026-12-12)"
+moves = "a per-field cursor: a plain-copy local for the scalar fields and the source's own name for each managed one; native pins on c and cpp"
+evidence = "native probes P2 and P3 (scratchpad cursor-probe-results.md), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` (`dAggregate`)"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

@@ -9,11 +9,9 @@
 ## Nim writing the NEW object, and a call that writes the element is seen.
 ## The element is therefore read after the arguments, through the chain as
 ## it then stands. Each exact shape is a `pinFind` (a native run on c and
-## cpp) with an `sxSat` twin and an `sxUnsat` twin. Declined by name
-## (HRV-85h), each with or without a calling argument: an OrderedTable in a
-## heap-held tuple (`heUnsupportedPointeeRead`), a `var` formal aliasing a
-## global the call writes, a pointer to a global the call writes by name
-## (`feUnsupportedOp`).
+## cpp) with an `sxSat` twin and an `sxUnsat` twin. The OrderedTable-in-a-
+## heap-tuple and global-aliasing shapes moved to
+## `tsymex_0016_hrv85h_aliasheap`.
 import std/[unittest, strutils, tables, sequtils]
 import nelli/symex
 import ./s8cu_helpers
@@ -80,14 +78,6 @@ proc pRebind(): int =
   gtp = addr gt2
   4
 
-# ---- declined by name (HRV-85h): an OrderedTable in a ref-held tuple ----
-# A tuple holding a Table is not a heap cell value
-# (`heUnsupportedPointeeRead`), with or without a calling argument.
-proc boxKeyCall(n: int) =
-  let b = TupBox()
-  b.q[0][gk()] = 1
-  b.q[0][n] = 2
-  if keysOf(b.q[0]) == 38: symexTarget("hit")
 # ---- a seq element through a ref, add ----
 proc seqWrite(n: int) =
   gs = SeqBox()
@@ -108,14 +98,9 @@ proc seqRebindNo(n: int) =
   gs.q[0].add sRebind()
   if old.q[0].len != 0 or gs.q[0] != @[4]: symexTarget("hit")
 
-# ---- a `var` formal: over a local exact; aliasing a global declined by
-# name (HRV-85h: the walk passes it by copy-in/copy-out, `feUnsupportedOp`)
+# ---- a `var` formal over a local (aliasing a global: HRV-85h) ----
 proc viaVar(x: var Pair; n: int) =
   x[0][bumpGv()] = n
-proc varAlias(n: int) =
-  gv = (initOrderedTable[int, int](), 0)
-  viaVar(gv, n)
-  if keysOf(gv[0]) == 73 and gv[0][3] == 4: symexTarget("hit")
 proc varLocal(n: int) =
   var p: Pair
   viaVar(p, n)
@@ -190,21 +175,6 @@ proc ptrLocalNo(n: int) =
   p[][0].add gk()
   if v[0] != @[3]: symexTarget("hit")
 
-# the same decline with no calling argument: not an evaluation-order gap
-proc boxPlain(n: int) =
-  let b = TupBox()
-  b.q[0][3] = 1
-  b.q[0][n] = 2
-  if keysOf(b.q[0]) == 38: symexTarget("hit")
-
-# ---- declined by name (HRV-85h): a ptr to a global the call writes by
-# name (S8ax, `feUnsupportedOp`), over an OrderedTable tuple
-proc ptrWrite(n: int) =
-  gv = (initOrderedTable[int, int](), 0)
-  let p = addr gv
-  p[][0][bumpGv()] = n
-  if keysOf(gv[0]) == 73 and gv[0][3] == 4: symexTarget("hit")
-const key = cellKey(faGeneric, "hrv85g_refelem")
 
 template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
 template satTrusted(f: untyped) =
@@ -290,16 +260,6 @@ suite "RFC-0016 HRV-85g: a tuple element through a ref, ptr or var step":
   test "a local ptr":
     satTrusted ptrLocal
     unsat ptrLocalNo
-
-suite "RFC-0016 HRV-85g: declines kept by name (HRV-85h)":
-  test "an OrderedTable in a ref-held tuple, a calling key":
-    pinDecline(boxKeyCall, key, heUnsupportedPointeeRead)
-  test "the same with no calling argument":
-    pinDecline(boxPlain, key, heUnsupportedPointeeRead)
-  test "a var formal aliasing a global the call writes":
-    pinDecline(varAlias, key, feUnsupportedOp)
-  test "a ptr to a global the call writes by name":
-    pinDecline(ptrWrite, key, feUnsupportedOp)
 
 suite "RFC-0016 HRV-85g: the walker version":
   test "a version floor":

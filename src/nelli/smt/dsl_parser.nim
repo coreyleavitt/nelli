@@ -15089,6 +15089,7 @@ type GlobalAliasScan = object
   elemWrite: bool
   bad: bool
   byAddr: bool
+  reach: bool   ## RFC-0016 HRV-85h: `g` is named at all
   seen: seq[NimNode]
 
 proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
@@ -15119,6 +15120,7 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
   case n.kind
   of nnkSym:
     if containsSym(@[g], n):
+      sc.reach = true
       # A bare use of the global: a read (a by-value actual, `len`, a copy)
       # is the value as it stands. Written whole, or passed by address, the
       # seq's header changes, and the formal (a copy of the header) does not
@@ -15131,6 +15133,7 @@ proc scanGlobalAlias(n, g, parent: NimNode; pk: int; sc: var GlobalAliasScan;
     return
   of nnkBracketExpr:
     if n.len >= 1 and n[0].kind == nnkSym and containsSym(@[g], n[0]):
+      sc.reach = true
       # An element: a write is an assignment to it (or a part of it) or its
       # address. The index is scanned as any expression.
       for i in 1 ..< n.len: scanGlobalAlias(n[i], g, n, i, sc, depth)
@@ -15281,6 +15284,47 @@ proc globalAliasBinds(impl, callSite: NimNode): seq[tuple[formal, global: NimNod
       var anc: seq[tuple[n: NimNode; i: int]]
       if fb.isNil or not formalReadInPlace(impl[6], fb, anc): continue
       result.add (formal: d[m], global: a, k: pos - 1)
+
+proc varGlobalAliasBinds(impl, callSite: NimNode): seq[tuple[b: ByRefSub; k: int]] =
+  ## RFC-0016 HRV-85h. The `var` formals of `impl` at which `callSite` passes
+  ## a whole module-level variable that the callee (with every user routine
+  ## it calls) also names. Nim passes the variable's address, so the formal
+  ## IS the global: a write by either name is seen through the other, in the
+  ## callee's order. Copy-in/copy-out cannot say that (the write-back would
+  ## land over the direct write), so the callee is specialised with every
+  ## use of the formal spelled as the global (`substByRefBody`, as S8ba does
+  ## for a heap lvalue): one location, no copy, no write-back. Not when
+  ## another actual names the global too (`f(gv, gv)`, `f(gv, gv.len)`), nor
+  ## when the callee reaches it in a way the scan cannot follow (a proc
+  ## value, a method, a lambda, a generic).
+  if callSite.kind notin {nnkCall, nnkCommand} or impl == nil or impl.len < 7 or
+     impl[3].kind != nnkFormalParams or hasGenericParams(impl): return
+  var pos = 0
+  for j in 1 ..< impl[3].len:
+    let d = impl[3][j]
+    if d.kind != nnkIdentDefs: return
+    for m in 0 ..< d.len - 2:
+      inc pos
+      if d[m].kind != nnkSym or pos >= callSite.len: continue
+      if d[^2].kind != nnkVarTy: continue
+      let a = callSite[pos]
+      if a.kind != nnkHiddenAddr or a.len != 1 or a[0].kind != nnkSym: continue
+      let g = a[0]
+      if not isModuleGlobal(g) or symKind(g) != nskVar: continue
+      var other = false
+      for q in 1 ..< callSite.len:
+        if q != pos and mentionsSym(callSite[q], g): other = true
+      if other: continue
+      var sc = GlobalAliasScan(byAddr: true)
+      if impl[0].kind == nnkSym: sc.seen.add impl[0]
+      scanGlobalAlias(impl[6], g, nil, 0, sc, 0)
+      if sc.bad or not sc.reach: continue
+      let f = formalInBody(impl, d[m])
+      if f.isNil: continue
+      let sub = ByRefSub(idx: pos - 1, isPtr: false, tail: copyNimTree(g),
+                         addrNode: copyNimTree(a))
+      if mentionsSym(substByRefBody(impl[6], f, sub), f): continue
+      result.add (b: sub, k: pos - 1)
 
 proc substGlobalFormal(n, f, g: NimNode): NimNode =
   if n.kind == nnkSym and containsSym(@[f], n): return g
@@ -17018,6 +17062,10 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
                             calleeSym, preamble, ctx)
   var argIRs: seq[IRExpr]
   var byRefs: seq[ByRefSub]   ## RFC-0005 S8ba
+  var vgAliasKs: seq[int]     ## RFC-0016 HRV-85h: `var` formals that ARE a global
+  if calleeSym.kind == nnkSym and isUserCallee(calleeSym):
+    for v in varGlobalAliasBinds(resolveRoutineImpl(calleeSym), n):
+      vgAliasKs.add v.k
   var writeBacks: seq[IRStmt]
   var postChecks: seq[IRStmt]   ## RFC-0016 INT-116
   var guards: seq[string]   ## RFC-0005 S8an: `IRStmt.cGuardRoots`
@@ -17625,7 +17673,14 @@ proc userCallStmt(n0, calleeSym: NimNode; callKey, retName: string;
       # formal (Nim drops the `addr`); read only for a `var` formal.
       varSafe[i - 1] = 2
       anyVarActual = true
-    if (n[i].kind == nnkHiddenAddr and n[i].len == 1) or arrayLv != nil:
+    if i - 1 in vgAliasKs:
+      # RFC-0016 HRV-85h: the formal is the global (the callee is specialised,
+      # `varGlobalAliasBinds`): the call reads and writes it by name. The
+      # formal gets a copy nothing writes back, and the global is not withheld.
+      let vt = freshSynth(ctx, "varGAlias")
+      preamble.add mkLet(vt, classifyType(n[i][0]).ty, ir)
+      ir = mkVar(vt)
+    elif (n[i].kind == nnkHiddenAddr and n[i].len == 1) or arrayLv != nil:
       var lv = if arrayLv != nil: arrayLv else: n[i][0]
       if isVarIndirection(lv): lv = lv[0]
       varSafe[i - 1] = varActualPtrSafety(lv)   ## RFC-0005 S8bn
@@ -43511,6 +43566,22 @@ proc ensureProcRegistered(ctx: ParseCtx, calleeSym: NimNode,
         var bd = impl[6]
         for b in gbs:
           bd = substGlobalFormal(bd, formalInBody(impl, b.formal), b.global)
+        spec[6] = bd
+        impl = spec
+  # RFC-0016 HRV-85h: a `var` formal handed a module-level variable the
+  # callee also names is that variable (`varGlobalAliasBinds`): specialised
+  # with every use of the formal spelled as the global, under its own key.
+  if callSite != nil and typeSubst.len == 0:
+    let vgs = varGlobalAliasBinds(impl, callSite)
+    if vgs.len > 0:
+      for v in vgs:
+        key.add "#vgalias:" & $v.k & "=" & v.b.tail.strVal
+      if key notin ctx.procs and key notin ctx.parsing:
+        var spec = copyNimTree(impl)
+        var bd = impl[6]
+        for v in vgs:
+          let fs = byRefFormalSym(impl, v.k)
+          bd = substByRefBody(bd, formalInBody(impl, fs.f), v.b)
         spec[6] = bd
         impl = spec
   # RFC-0016 PRC-05e: a by-value formal whose location a pointer or ref

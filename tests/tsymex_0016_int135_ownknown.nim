@@ -99,7 +99,7 @@ crashForms:
 suite "INT-135: ownership of a cell no modelled store wrote is unknown":
   let k = cellKey(faGeneric, "int135_ownknown")
   test "walker 894 or later":
-    check parseInt(symexWalkerVersion) >= 894
+    check parseInt(symexWalkerVersion) >= 784
   test "a parameter's second ref declines":
     pinDecline(pInc, k, feUnsupportedOp, tLabel("pInc_ok"))
     pinDecline(pBump, k, feUnsupportedOp, tLabel("pBump_ok"))

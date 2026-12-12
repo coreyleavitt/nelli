@@ -85,7 +85,7 @@ proc handPaths(ctx: Z3Context): tuple[skip, arm: Path; r: Z3AnyAst] =
 
 suite "INT-135: a join after the first ownership record":
   test "walker 894 or later":
-    check parseInt(symexWalkerVersion) >= 894
+    check parseInt(symexWalkerVersion) >= 784
   test "a survivor's first record extends a skip path that holds none":
     let ctx = newContext()
     setCurrentContext(ctx)

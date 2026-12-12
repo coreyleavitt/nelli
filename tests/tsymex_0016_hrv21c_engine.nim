@@ -17,9 +17,10 @@
 ##    of an arm whose binding was raised.
 ## HRV-21f (walker 901, a placeholder): `raise e` of a local a callee, an
 ## address passed on or a nested routine wrote reads the run-type tags the
-## object's cell holds (`rcVarWrite`, `rcAddrPassed`, `rcClosure`,
-## `rcTwoSubtypes`): exact, replayed natively. The cast (`rcCastRead`) stays
-## declined.
+## object's cell holds (`rcVarWrite`, `rcClosure`, `rcTwoSubtypes`): exact,
+## replayed natively; a cell no allocation the parse has seen names declines
+## (`rcLate`), never refutes. An address passed on (`rcAddrPassed`) and the
+## cast (`rcCastRead`) stay declined (HRV-21g).
 ## Every verdict that runs natively is pinned with `pinFind` and a refuting
 ## twin; a C++ shape that crashes natively is checked by `symexFind` alone.
 import std/[unittest, strutils]
@@ -108,6 +109,20 @@ proc rcClosure(n: int) =
   proc rewrite() = e = newException(HCErr, "y")
   if n == 2: rewrite()
   if n >= 2: raise e
+
+# The raised type is constructed only in a routine whose body is parsed after
+# the raising one (a forward declaration): no allocation the parse has seen
+# names it, so the raise must decline (`eeUnknownExnType`), never refute.
+type HCLate = object of ValueError
+
+proc setLate(x: var ref ValueError)
+
+proc rcLate(n: int) =
+  var e = newException(ValueError, "x")
+  if n == 2: setLate(e)
+  if n >= 1: raise e
+
+proc setLate(x: var ref ValueError) = x = newException(HCLate, "late")
 
 # ---- (3) an `except` arm nested in another one ------------------------------
 proc ncCaught(n: int) =
@@ -230,14 +245,16 @@ suite "RFC-0016 HRV-21c: raise of a rewritten var local":
   test "a var argument written by the callee (refuted)":
     check pinFind(rcVarWrite, tRaisedExn("IOError")).status == sxUnsat
 
-  test "an address passed on (sat)":
-    check pinFind(rcAddrPassed, tRaisedExn("HCErr")).status == sxRaised
+  test "an address passed on stays declined by name":
+    # `let p = addr e` of a `ref` local whose address is passed to a callee
+    # is not modelled (RFC-0005 S8ax: the pointer is not kept equal to the
+    # variable), so the path declines before the raise is read (HRV-21g).
+    let r = symexFind(rcAddrPassed, tRaisedExn("HCErr"))
+    check r.status == sxUnknown
+    check r.errors.named(feUnsupportedOp)
 
   test "an address passed on: the declared type (sat)":
     check pinFind(rcAddrPassed, tRaisedExn("ValueError")).status == sxRaised
-
-  test "an address passed on (refuted)":
-    check pinFind(rcAddrPassed, tRaisedExn("IOError")).status == sxUnsat
 
   test "a write in a nested routine (sat)":
     check pinFind(rcClosure, tRaisedExn("HCErr")).status == sxRaised
@@ -261,6 +278,19 @@ suite "RFC-0016 HRV-21c: raise of a rewritten var local":
     # HCErr there, so a target needing both facts is unreachable.
     check pinFind(rcOnlyHC2, tRaisedExn("HCErr")).status == sxUnsat
     check pinFind(rcOnlyHC2, tRaisedExn("HC2")).status == sxRaised
+
+  test "a type constructed only in a later-parsed callee is never refuted":
+    # HRV-21f soundness: the raised cell may hold a type no candidate names;
+    # that is the unknown-type decline (or the exact verdict), not UNSAT.
+    let late = symexFind(rcLate, tRaisedExn("HCLate"))
+    check late.status in {sxRaised, sxUnknown}
+    if late.status == sxUnknown:
+      check late.errors.named(eeUnknownExnType)
+    let other = symexFind(rcLate, tRaisedExn("IOError"))
+    check other.status in {sxUnsat, sxUnknown}
+    if other.status == sxUnknown:
+      check other.errors.named(eeUnknownExnType)
+    check symexFind(rcLate, tRaisedExn("ValueError")).status == sxRaised
 
 suite "RFC-0016 HRV-21c: an except arm nested in another (C++ crash)":
   test "leaving the inner arm (sat on C; C++ declines)":

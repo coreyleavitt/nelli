@@ -1852,6 +1852,12 @@ type
                                    ## gives a different symbol of the same
                                    ## spelling -- an overload -- its own key).
     synthCounter*: int
+    exnAllocs*: seq[tuple[id: string; chain: seq[string]]]
+                                   ## RFC-0016 HRV-21f. The exception types a
+                                   ## constructor allocates, in parse order,
+                                   ## with the run-type chain their cells
+                                   ## carry (`recordExnAlloc`): the types a
+                                   ## `raise e` of an unnamed value may name.
     userExnHierarchy*: Table[string, string]
                                    ## Phase 15 E4a. child -> direct-parent
                                    ## links for USER-defined exception types,
@@ -3748,6 +3754,24 @@ proc exnHeaderWriteDecline(n: NimNode; ctx: ParseCtx): IRStmt =
     "an exception object written whole or its address cast away " &
     "(feUnsupportedOp)", halt = true)
 
+# ---- RFC-0016 HRV-21f: `raise e` reads the run-type tags the cell holds -------
+
+proc recordExnAlloc(n: NimNode; objTy: IRType; ctx: ParseCtx) =
+  ## A constructor of a `ref` to an exception object (`newException`'s
+  ## `(ref T)(msg: ..)`): the type and the chain its cell's tags name, kept
+  ## for the raises of an unnamed value (`exnHeapRaise`). `typeIdOf` also
+  ## records the type's ancestry for the handlers.
+  if objTy == nil or objTy.kind != itTuple or objTy.inheritChain.len == 0 or
+     n.len == 0:
+    return
+  let ty = try: n.getTypeInst except CatchableError: return
+  if not exnPointee(ty): return
+  let id = typeIdOf(n[0], ctx)
+  if id.isNone: return
+  for c in ctx.exnAllocs:
+    if c.id == id.get: return
+  ctx.exnAllocs.add (id: id.get, chain: objTy.inheritChain)
+
 proc wholeObjectPointee(pointeeTy: IRType): bool =
   ## RFC-0005 S8ar. A `ref`/`ptr` pointee that is an object or named tuple
   ## with fields: `p[]` reads and `p[] = v` writes it field by field, the
@@ -4806,6 +4830,64 @@ proc orderOperands(preamble: var seq[IRStmt]; marks: seq[int];
 # ---- Forward decls -----------------------------------------------------------
 
 proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr
+
+proc exnHeapRaise(v: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRStmt =
+  ## RFC-0016 HRV-21f. `raise e` of a local `var` whose dynamic type no
+  ## static scan names (a callee wrote it through a `var` argument or an
+  ## address passed on, or a nested routine did): the type is the one the
+  ## object's cell holds. Every exception cell carries its run-type tags
+  ## (`inheritTagKey`: its ancestor at each depth, then the sentinel 0), so
+  ## the raise is a choice over the types allocated so far whose chain
+  ## extends the local's static type, each selected by its tags (the levels
+  ## below the static type, then the sentinel, so a deeper type is not taken
+  ## for it). A cell none of them names (a type allocated where this parse
+  ## has not been, a nil local) is the unknown-type decline. nil when `v`
+  ## is no such local, so the caller keeps its own verdict.
+  if v.kind != nnkSym or v.symKind != nskVar: return nil
+  let o = classifyType(v).ty
+  if o == nil or o.kind != itRef: return nil
+  let op = o.refPointeeTy
+  let sc = hierChain(op)
+  if sc.len == 0: return nil
+  let tyNode = try: v.getTypeInst except CatchableError: return nil
+  let sid = typeIdOf(tyNode, ctx)
+  if sid.isNone: return nil
+  var cands: seq[tuple[id: string; chain: seq[string]]]
+  cands.add (id: sid.get, chain: sc)
+  for c in ctx.exnAllocs:
+    if c.chain.len >= sc.len and c.chain[0 ..< sc.len] == sc:
+      var dup = false
+      for d in cands:
+        if d.id == c.id: dup = true
+      if not dup: cands.add c
+  var maxLen = sc.len
+  for c in cands: maxLen = max(maxLen, c.chain.len)
+  let cell = freshSynth(ctx, "exnRaise")
+  preamble.add mkLet(cell, o, parseExpr(v, preamble, ctx))
+  var reads: seq[IRStmt]
+  var tags: seq[string]
+  for j in sc.len .. maxLen:
+    let tg = freshSynth(ctx, "exnRaiseTag")
+    reads.add mkFieldDeref(tg, mkVar(cell), tInt(64, signed = true), op,
+                           "@lvl" & $j, ptrFamily = false)
+    tags.add tg
+  var arms: seq[IRBranch]
+  for c in cands:
+    var ok: IRExpr = mkBinop(bEq, mkVar(tags[c.chain.len - sc.len]),
+                             mkIntLit(0))
+    for j in countdown(c.chain.len - 1, sc.len):
+      ok = mkBinop(bAnd, mkBinop(bEq, mkVar(tags[j - sc.len]),
+                                 mkIntLit(inheritTagCode(c.chain[j]))), ok)
+    arms.add mkBranch(ok, mkRaise(c.id, nil))
+  # The declines are markers, not raises of the unknown type: the walker
+  # checks the feasibility of an arm that only declines (`armDeclines`), so a
+  # cell some candidate names (always, when the list is complete) never
+  # reaches one, where a raise would void a refutation on a path none takes.
+  const why = "`raise e` of a local whose cell holds a type no allocation " &
+              "the parse has seen names (eeUnknownExnType)"
+  reads.add mkIf(arms, ctx.declineMarker(eeUnknownExnType, why, halt = true))
+  mkIf(@[mkBranch(mkBinop(bNe, mkVar(cell), mkNil(o)), mkBlock(reads))],
+       ctx.declineMarker(eeUnknownExnType, why, halt = true))
 proc parseDupSite(n: NimNode; preamble: var seq[IRStmt]; ctx: ParseCtx): IRExpr
   ## RFC-0016 PRC-44 (fwd; defined with the route proof's `dupScan`)
 proc dupValue(src: IRExpr; t: NimNode; preamble: var seq[IRStmt];
@@ -28354,6 +28436,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
                 fty, objTy, fieldName, isPtrCtor)
         return mkVar(tmp)
       preamble.add mkNewT(tmp, objTyFull)
+      recordExnAlloc(n, objTy, ctx)   # RFC-0016 HRV-21f
       let inOrder = parseCtorFieldsInOrder(n, objTy, preamble, ctx)  ## RFC-0005 S8ax
       for i, fieldName in objTy.fieldNames:
         if isClosureFieldTy(objTy.fields[i]) and byName.hasKey(fieldName):
@@ -41562,7 +41645,14 @@ proc parseStmtInner(n: NimNode,
         let tagged = if bareEq.kind == nnkSym: exnTagRaise(bareEq, ctx)
                      else: nil
         if tagged != nil: tagged
-        else: mkRaise(typeIdOf(oc, ctx).get(unknownExnTypeId), nil)
+        else:
+          let named = typeIdOf(oc, ctx)
+          # RFC-0016 HRV-21f: a local no static scan names reads its cell.
+          let held = if named.isNone and bareEq.kind == nnkSym:
+                       exnHeapRaise(bareEq, preamble, ctx)
+                     else: nil
+          if held != nil: held
+          else: mkRaise(named.get(unknownExnTypeId), nil)
   of nnkTryStmt:
     # Phase 15 E1. `try: body  (except [T,…]: h)*  [finally: f]`.
     parseTryParts(n, parseStmt(n[0], ctx), ctx)

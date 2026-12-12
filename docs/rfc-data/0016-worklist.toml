@@ -4622,15 +4622,28 @@ pins = ["tsymex_0016_hrv21e_engine", "tsymex_0016_hrv21d_engine", "tsymex_0016_h
 [[row]]
 id = "HRV-21f"
 table = "5.9"
-title = "the remainder of HRV-21e: `raise e` of a local written by a callee, a closure or through an address passed on; a whole-object write of an exception object modelled rather than declined"
-state = "open"
-note = "open. (1) Declined `eeUnknownExnType` (c, pinned in `tsymex_0016_hrv21c_engine`; cpp via the HRV-21e final gate): a `var` argument the callee writes (`rcVarWrite`), an address passed to a routine (`rcAddrPassed`), a write in a nested routine (`rcClosure`); native raises the written type. Since HRV-21e every exception cell carries its run-type tags in the heap (one `Ref_` sort for the hierarchy, `inheritTagKey`), so the model is `raise e` of an unnamed value reading those tags (a choice over the exception types whose chain extends the static one, else the unknown-type decline), replacing the per-local tag plan. (2) Declined `feUnsupportedOp` at the statement (`exnHeaderWriteDecline`, pinned in `tsymex_0016_hrv21d_engine` and `rcCastRead`): a whole-object write `x[] = h[]` of an exception object, and a cast of a reference to one into another kind of address; exact once the write copies the tag levels with the fields and (1) reads them. (3) Under re-exec a nested replay declines by name and Windows nested Job Objects stay unverified (HRV-21b note)."
+title = "the remainder of HRV-21e: `raise e` of a local written by a callee or a closure"
+state = "closed"
+note = "closed at walker 901 (a placeholder; base 8ea765cc). `raise e` of a `var` local of `ref` exception type that no static scan names reads the run-type tags its cell holds (`exnHeapRaise`, `dsl_parser.nim`): a choice over the static type and every exception type a constructor has allocated so far (`recordExnAlloc`, `ParseCtx.exnAllocs`) whose chain extends it, each selected by its tag levels below the static type and then the sentinel. SOUNDNESS: a cell none of the candidates names (a type allocated in a routine parsed after the raising one, `rcLate`), and a nil cell, take an explicit decline arm (`eeUnknownExnType`), never an assumption that drops the path. The arm is a decline MARKER, not a raise of the unknown type: the walker checks an arm that only declines (`armDeclines`), so a cell some candidate names never taints the run, where a raise of the unknown type (the first build) stayed `sxUnknown` on every refutation. Exact now (c, hrv21c on c and cpp): a `var` argument a callee writes (`rcVarWrite`), a write in a nested routine (`rcClosure`), a callee writing one of two subtypes on different paths (`rcTwoSubtypes`, `rcOnlyHC2`), each with a refuting twin; `hrv21b`'s `rvVarArg` and `rvClosure` pins are exact. Stays declined, now HRV-21g: an address passed on (`rcAddrPassed`: `feUnsupportedOp`, `addr` of a `ref` local is not modelled, S8ax), the whole-object write `x[] = h[]` and the cast (`rcCastRead`). (3) of the old note, a nested replay under re-exec and Windows nested Job Objects, stay with the HRV-21b note."
 home = "W5"
 source = "HRV-21e"
-evidence = "`tests/tsymex_0016_hrv21c_engine.nim` (`rcVarWrite`, `rcAddrPassed`, `rcClosure`: `eeUnknownExnType`; `rcCastRead`: `feUnsupportedOp`), `tests/tsymex_0016_hrv21d_engine.nim` (the header-write shapes: `feUnsupportedOp`)"
-moves = "`raise e` reads the heap-held run-type tag; a header write copies the tags"
-cells = ["errorkind:eeUnknownExnType"]
-pins = ["tsymex_0016_hrv21c_engine", "tsymex_0016_hrv21d_engine"]
+evidence = "`tests/tsymex_0016_hrv21c_engine.nim` (34 pins; `rcLate` the soundness pin), `tests/tsymex_0016_hrv21b_engine.nim` (`rvVarArg`, `rvClosure`)"
+moves = "`raise e` of a callee- or closure-written local reads the heap-held run-type tag; an unnamed cell declines by name"
+cells = []
+pins = ["tsymex_0016_hrv21c_engine", "tsymex_0016_hrv21b_engine"]
+
+[[row]]
+id = "HRV-21g"
+table = "5.9"
+title = "the whole-object write of an exception object (`x[] = h[]`) and the cast of a reference to one modelled rather than declined; an address of a `ref` local passed on"
+state = "open"
+note = "open, split from HRV-21f. Declined `feUnsupportedOp` at the statement (`exnHeaderWriteDecline`, pinned in `tsymex_0016_hrv21d_engine` and `rcCastRead`): natively `x[] = h[]` copies `h`'s type header, so a later raise of any ref to that object raises `h`'s type. It stays declined because other raises still name a STATIC id (`typeIdOf` of `let e = newException(T)`, the per-local tag plan), so an exact header write would give a false verdict for any alias raised statically. What it takes: every `raise <local>` heap-based (the HRV-21f read of the cell's tags), the header write copying the tag levels with the fields, and handler bindings (`except .. as e`, held by value in a slot, not a heap cell), `getCurrentException()`, a bare `raise` and callee-parameter writes (a formal may be a handler binding) kept declined. The cast (`rcCastRead`) has no pointer provenance model. `rcAddrPassed` (`let p = addr e`, `p` passed to a callee that writes `p[]`) declines `feUnsupportedOp` before the raise (S8ax: the pointer is not kept equal to the variable); exact once `addr` of a `ref` local is modelled."
+home = "W5"
+source = "HRV-21f"
+evidence = "`tests/tsymex_0016_hrv21d_engine.nim` (the header-write shapes: `feUnsupportedOp`), `tests/tsymex_0016_hrv21c_engine.nim` (`rcCastRead`, `rcAddrPassed`)"
+moves = "a header write copies the tags and every raise reads them; `addr` of a `ref` local is kept equal to the variable"
+cells = []
+pins = ["tsymex_0016_hrv21d_engine", "tsymex_0016_hrv21c_engine"]
 
 [[row]]
 id = "HRV-11"

@@ -2010,8 +2010,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 INT-116 (781->892, a placeholder number): a write into a string still on a literal's read-only bytes is the native crash (`sxRaised(NilAccessDefect)`), where it declined. Verdicts change; key bytes change for such a call.
     check parseInt(symexWalkerVersion) >= 782
     ## RFC-0016 INT-118 (782->893, a placeholder number): whose memory a string behind a `ref` / `ptr` holds is kept in the path's heaps, so it follows the heap through a callee's write. Verdicts change (declines become exact or a crash); key bytes change for a path that holds an ownership record.
-    check symexWalkerVersion == "783"
     check parseInt(symexWalkerVersion) >= 783
+    ## RFC-0016 INT-135 (783->894, a placeholder number): a string's ownership behind a `ref` is known only for the cells a modelled store recorded (a third `known` array beside the bits), so a cell no store wrote is unknown, not a free bit. Verdicts change (a false crash becomes a decline); key bytes change for a path that holds an ownership record.
+    check symexWalkerVersion == "784"
+    check parseInt(symexWalkerVersion) >= 784
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

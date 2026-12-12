@@ -6574,3 +6574,23 @@ Green on c: int118_heapown, int116_litwrite (10), int128_varcharwb (12), i117_fi
 INT-118 landed (walker 893)
 
 INT-118 landed (walker 783)
+
+## 2026-12-11 INT-135 closed on `wip/w5-i135` (walker 894, a placeholder)
+
+A cell of a string heap that no modelled store wrote is now unknown, not a free bit. The probe (RED at 8c23632b) found wrong verdicts: `inc(b.f[0])` and the `var char` callee form on a ref made before the store of a different cell were `sxRaised` (natively that string is owned and nothing crashes), because the first record of a heap started from `ownin_<key>`, a free ref-to-Bool constant the solver could set false.
+
+Design: a third array in `Path.heaps`, `strOwnKnownKey(key)` (`@ownk/...`), a constant false array at the first record and stored true with each bit; the bits start from a constant false array as well (no free constant is left). `strOwnRead` answers only where `strOwnCellKnown` proves the cell's flag: it folds to true as the term stands, or once the path's facts are put in it (the facts read through their conjunctions and negated disjunctions; an atom a fact holds becomes true, one it denies false, an equality of the path is substituted). No solver. An open flag is unknown, which is the decline. The key helpers moved from `runtime_heap` to `walk_expr` (the join needs them).
+
+Join: INT-118 had made a survivor holding the first record fail `heapMetaExtends` (three arrays the skip path lacks), so the short-circuit join declined where it joined at 782. At 8c23632b the hand-built join returned two paths (RED). `strOwnFirstRecords` counts those arrays, and `mergeJoinPaths` gives the skip side (and an arm with no record) the record as nothing known: bits and flags a false array, the snapshot the string heap it holds, so the join is one path and an `ite` of each array. After the join a read declines unless the path proves the guard (the writing side reads exact; pinned).
+
+Verdicts: ref made before the store and the `var char` form decline (`feUnsupportedOp`); a parameter's second ref (a different one, `a == b: return`) declines and finds no crash; with `a != b: return` the recorded cell keeps the crash verdict; the recorded cell itself keeps exact and crash verdicts. A parameter's ref that may be the recorded one reports the real crash or unknown, both pinned as allowed.
+
+Hygiene: the `strOwnWrite` raw sort local is gone, so its `rawhold.txt` entry is removed and the rawhold ceiling falls 418 -> 417 (no entry added, no ceiling raised). No threadvar was added (`d3_include_census` forbids an unregistered one; the decl kinds are probed per call).
+
+Pins: `tests/tsymex_0016_int135_ownknown.nim` and `tests/tsymex_0016_int135_ownjoin.nim` (registered after `int118_heapown`), `tsymex_phase15_CR2_cachekey` (`== "894"`, `>= 894`; the `== "783"` is now `>= 783`).
+
+Green on c: int135_ownknown, int135_ownjoin, int118_heapown (13), int116_litwrite (10), int128_varcharwb (12), i117_fieldstrstep (11), prc05u_strstep (19), k8c_findings (3), k8c_ref_str 135/15/0 (0 findings, unchanged), CR2_cachekey (12), crh07_rawhold_census, crh07_rawholds, int90_heapput_audit, allowlist_ceilings, d3_include_census, s8w_remainder, s8aa_remainder, s8ac_remainder, s8ac_remainder_b, s8w2_hotfix, prc42h_ordered. Not run: cpp, the other K8c suites, the breadth, sweep, wiring and universe gates, Windows, eos, a 10eb675e join run. `check-worklist.sh write` run.
+
+INT-135 landed (walker 894)
+
+INT-135 landed (walker 784)

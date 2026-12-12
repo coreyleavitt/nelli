@@ -947,18 +947,6 @@ proc stampStrLeaves(sv: var SymVal; terms: seq[Option[Z3Bool]]; n: var int) =
     if n < terms.len: sv.strOwnT = terms[n]
     inc n
 
-func strOwnKey*(key: string): string =
-  ## RFC-0016 INT-118. The heap, among the path's `heaps`, that says whose
-  ## memory each string of the string heap `key` holds: a ref to Bool array.
-  ## No `@` of `key` is kept (`__@` reads as a case branch's, `@` alone as a
-  ## model array of the walk), and no id prefix is shared with a pointee's.
-  "@own/" & key.replace('@', '%')
-
-func strOwnValKey*(key: string): string =
-  ## RFC-0016 INT-118. The heap `strOwnKey(key)` was recorded beside: the
-  ## string heap's array as it was when the bit was stored.
-  "@ownv/" & key.replace('@', '%')
-
 proc strOwnRecorded(p: Path; key: string; arr: Z3AnyAst): bool =
   ## The ownership heap of `key` describes `arr`, the string heap as it is:
   ## its snapshot is that very term.
@@ -975,26 +963,119 @@ proc strOwnWrite*(ctx: Z3Context; p: Path; key: string; preArr: Z3AnyAst;
   ## merge of exits, a join): each of them already treats the heaps as one
   ## table of arrays. A store the walk does not model changes the string
   ## heap alone, leaving the snapshot behind, which makes the record unread.
+  ## RFC-0016 INT-135: a third array, `strOwnKnownKey`, says for which cells
+  ## a store recorded a bit at all. The first record starts the bits and the
+  ## known flags from a constant false array (no free constant: a cell no
+  ## store wrote has no bit to read), and each store sets its cell's flag.
   if not p.heaps.hasKey(key): return
-  var base: Z3AnyAst
+  var base, known: Z3AnyAst
   if strOwnRecorded(p, key, preArr):
     base = p.heaps[strOwnKey(key)]
+    known = p.heaps[strOwnKnownKey(key)]
   else:
-    let arrSort = ctx.checkErr Z3_mk_array_sort(ctx.raw, refSort,
-                                                ctx.checkErr Z3_mk_bool_sort(ctx.raw))
-    let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, ("ownin_" & key).cstring)
-    base = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, arrSort))
+    base = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const_array(
+      ctx.raw, refSort, mkBool(false).raw))
+    known = base
   let bit = ownBit(v)
   heapPut(p, strOwnKey(key),
           wrap[Z3AnyAst](ctx, checkedStore(ctx, base.raw, refAst.raw, bit.raw)),
           hwStore)
+  heapPut(p, strOwnKnownKey(key),
+          wrap[Z3AnyAst](ctx, checkedStore(ctx, known.raw, refAst.raw,
+                                           mkBool(true).raw)),
+          hwStore)
   heapPut(p, strOwnValKey(key), p.heaps[key], hwStore)
+
+proc ownDeclKind(u: Z3AnyAst): int =
+  ## The `Z3_decl_kind` ordinal of the application `u`, -1 for any other term.
+  if getAstKind(u) != akApp: return -1
+  ord(Z3_get_decl_kind(u.ctx.raw, unpackApp(u).decl))
+
+proc ownFactAtoms(ctx: Z3Context; facts: openArray[Z3Bool]):
+    tuple[eqs: seq[(Z3AnyAst, Z3AnyAst)]; neqs: seq[(Z3AnyAst, Z3AnyAst)];
+          holds, fails: seq[Z3AnyAst]] =
+  ## What the path facts state outright: the equalities (`a == b`) and
+  ## disequalities (`not (a == b)`), and each Boolean term a fact makes true
+  ## (`holds`) or false (`fails`). A fact is read through the conjunctions
+  ## (and negated disjunctions) it is made of, to a bounded depth, and
+  ## nothing else is read from it.
+  # The linked Z3's decl kinds of `=`, `and`, `or` and `not`, read off probe
+  # terms (`madeKinds`' discipline; built per call, so no state to reset).
+  let pc = probeContext()
+  let px = mkIntVar(pc, "__int135_probe_x")
+  let py = mkIntVar(pc, "__int135_probe_y")
+  let pe = wrap[Z3Bool](pc, pc.checkErr Z3_mk_eq(pc.raw, px.raw, py.raw))
+  let pb = mkBoolVar(pc, "__int135_probe_b")
+  let ownFactKinds = (eq: ownDeclKind(toAnyAst(pe)),
+                      andK: ownDeclKind(toAnyAst(pb and pe)),
+                      orK: ownDeclKind(toAnyAst(pb or pe)),
+                      notK: ownDeclKind(toAnyAst(not pb)))
+  var todo: seq[(Z3AnyAst, bool, int)]
+  for f in facts: todo.add (toAnyAst(simplify(f)), true, 0)
+  while todo.len > 0 and todo.len < 512:
+    let (u, pos, depth) = todo.pop()
+    let k = ownDeclKind(u)
+    if depth > 8: continue
+    if k < 0:
+      if getAstKind(u) != akNumeral and getAstKind(u) != akQuantifier:
+        if pos: result.holds.add u else: result.fails.add u
+      continue
+    let args = unpackApp(u).args
+    if k == ownFactKinds.eq and args.len == 2:
+      if pos: result.eqs.add (args[0], args[1])
+      else: result.neqs.add (args[0], args[1])
+      if pos: result.holds.add u else: result.fails.add u
+    elif k == ownFactKinds.notK and args.len == 1:
+      todo.add (args[0], not pos, depth + 1)
+    elif (k == ownFactKinds.andK and pos) or (k == ownFactKinds.orK and not pos):
+      for a in args: todo.add (a, pos, depth + 1)
+    else:
+      if pos: result.holds.add u else: result.fails.add u
+
+proc strOwnCellKnown(ctx: Z3Context; p: Path; key: string;
+                     refAst: Z3AnyAst): bool =
+  ## RFC-0016 INT-135. The path proves a store recorded the bit of the cell
+  ## at `refAst`: the known flag of the cell folds to true, as the term
+  ## stands or once the path's own facts are put in it. A fact is an
+  ## equality of two terms (or its negation) the path holds; each is
+  ## replaced by its value in the flag's term, so a path that holds the ref
+  ## equal to the recorded one reads the record, and one that cannot tell
+  ## them apart does not (a model may set the flag either way). No solver
+  ## runs; a flag that stays open is unknown.
+  var flag = simplify(wrap[Z3Bool](ctx, checkedSelect(
+    ctx, p.heaps[strOwnKnownKey(key)].raw, refAst.raw)))
+  template decided(): untyped =
+    Z3_get_bool_value(ctx.raw, flag.raw)
+  if decided() == Z3_L_TRUE: return true
+  if decided() == Z3_L_FALSE: return false
+  let lo = max(0, p.pc.len - 64)
+  let atoms = ownFactAtoms(ctx, p.pc[lo ..< p.pc.len])
+  for u in atoms.holds:
+    flag = simplify(substitute(flag, u, toAnyAst(mkBool(true))))
+  for u in atoms.fails:
+    flag = simplify(substitute(flag, u, toAnyAst(mkBool(false))))
+  for (x, y) in atoms.neqs:
+    for (u, v) in [(x, y), (y, x)]:
+      flag = simplify(substitute(flag, wrap[Z3AnyAst](ctx,
+        ctx.checkErr Z3_mk_eq(ctx.raw, u.raw, v.raw)), toAnyAst(mkBool(false))))
+  if decided() == Z3_L_TRUE: return true
+  if decided() == Z3_L_FALSE: return false
+  for (x, y) in atoms.eqs:
+    let viaX = simplify(substitute(flag, x, y))
+    let viaY = simplify(substitute(flag, y, x))
+    if Z3_get_bool_value(ctx.raw, viaX.raw) == Z3_L_TRUE or
+       Z3_get_bool_value(ctx.raw, viaY.raw) == Z3_L_TRUE: return true
+    flag = viaX
+  decided() == Z3_L_TRUE
 
 proc strOwnRead*(ctx: Z3Context; p: Path; key: string; curArr: Z3AnyAst;
                  refAst: Z3AnyAst): Option[Z3Bool] =
   ## Whether the string at `refAst` of the field heap `key` (now `curArr`)
-  ## owns its memory, when the walk recorded it for this very heap.
-  if strOwnRecorded(p, key, curArr):
+  ## owns its memory, when the walk recorded it for this very heap AND for
+  ## this very cell (RFC-0016 INT-135: a cell no store wrote, or one the
+  ## path cannot tell from another, is unknown, never an unconstrained bit).
+  if strOwnRecorded(p, key, curArr) and p.heaps.hasKey(strOwnKnownKey(key)) and
+     strOwnCellKnown(ctx, p, key, refAst):
     return some(wrap[Z3Bool](ctx, checkedSelect(ctx, p.heaps[strOwnKey(key)].raw,
                                                 refAst.raw)))
   none(Z3Bool)

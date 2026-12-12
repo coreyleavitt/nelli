@@ -6710,3 +6710,11 @@ Traps: a callee body ending in a bare expression after `var c {.cursor.} = s` is
 PRC-56 landed (walker 902)
 
 PRC-56 landed (walker 792)
+
+## 2026-12-12 K9e pin-strength drop at 8c23632b resolved on `wip/w5-k9e`
+
+The run at 8c23632b (walker 783) generated 104 mutants against 113 at f008728b: 96 killed, 8 survived (the same 8 justified equivalents), figure 92.3 against a floor of 92.9. No pin weakened: 17 killed ids vanished and 8 appeared. The cause is 13a89d53 (INT-124b), which moved the signed/unsigned choice of `cmpBV`/`divBV`/`modBV` and the `+ - *` of `arithInt` into `foldBvCmp`, `foldBvDiv` and `foldIntBin` in `groundfold.nim`, a source the generator did not scan. The logic exists; only the scan lost it.
+
+Metric. The figure is now the mutation score killed / (generated - equivalent), where equivalent is the `equivalent` status plus each survivor with a row in the doc's equivalent-mutant table (`pin-strength.sh`, the K9e check and `docs/rfc-data/0016-k9e.md` all read that table). The 8c23632b run scores 96 / (104 - 8) = 100.0; `tests/0016-pinstrength.tsv` is that run and the floor is 100.0 (was 92.9, under the old definition). The check recomputes the figure and the header's `equivalent:` count from the rows and the table. Green on c.
+
+Generator. A second commit adds the scopes `foldBvDiv`, `foldBvCmp` and `foldIntBin` and lets `sign:if-s` match `elif` and `signed`: 111 mutants at 3a13194e, 7 not in the run (`m206a006200`, `m0c0c068a31`, `m353b035d25`, `m7e272dd639`, `m8431153eb3`, `mbfdad191da`, `m59b3db6f95`). The K9e generator-set check is RED on exactly those 7 ids until they are run on eos (`IDS=` file of the 7, after a green baseline) and their rows folded into the TSV, with the header recomputed (`mutants: 111`, `run: 111`). Not run: those 7 mutants, any other suite, sweep, cpp. The worklist has no row for K9e pin strength, so no worklist edit.

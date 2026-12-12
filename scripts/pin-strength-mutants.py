@@ -32,6 +32,7 @@ from pathlib import Path
 
 LOWER = "src/nelli/smt/lower_expr.nim"
 WALK = "src/nelli/smt/walk_expr.nim"
+GROUND = "src/nelli/smt/groundfold.nim"
 
 # The scopes: (name, source, start regex, end regex or None for "the next
 # top-level line"). Every routine here lowers integer arithmetic or a comparison, bounds
@@ -54,6 +55,12 @@ SCOPES = [
     ("lowerArith", LOWER, r"^proc lowerArith\*?\(", None),
     ("lowerCmp", LOWER, r"^proc lowerCmp\*?\(", None),
     ("lowerConvIntRange", LOWER, r"^proc lowerConvIntRange\*?\(", None),
+    # INT-124b moved the signed/unsigned choice of a BV compare, a BV
+    # div/rem and an Int + - * out of cmpBV/divBV/modBV/arithInt into these
+    # three builders (the bodies those scopes used to spell inline).
+    ("foldBvDiv", GROUND, r"^template foldBvDiv\*?\[", None),
+    ("foldBvCmp", GROUND, r"^template foldBvCmp\*?\[", None),
+    ("foldIntBin", GROUND, r"^proc foldIntBin\*?\(", None),
     ("lowerExpr.uNeg", LOWER, r"^    of uNeg:\s*$", r"^    of uNot:\s*$"),
     ("drain.DivByZero", WALK, r"^genRaiseForkDrain\(drainDivByZeroRaises,", None),
     ("drain.Overflow", WALK, r"^genRaiseForkDrain\(drainOverflowRaises,", None),
@@ -86,7 +93,7 @@ BV = [
     ("sign:sdiv>udiv", r"\bbvsdiv\b", "bvudiv"), ("sign:udiv>sdiv", r"\bbvudiv\b", "bvsdiv"),
     ("sign:srem>urem", r"\bbvsrem\b", "bvurem"), ("sign:urem>srem", r"\bbvurem\b", "bvsrem"),
     ("sign:slt>ult", r"(?<=, )bvslt\b", "bvult"), ("sign:sge>uge", r"(?<=, )bvsge\b", "bvuge"),
-    ("sign:if-s", r"\bif (useSigned|s):", r"if not \1:"),
+    ("sign:if-s", r"\b(el)?if (useSigned|s|signed):", r"\1if not \2:"),
 ]
 BOUND = [
     ("bound:low+1", r"\blow\((u?int\d*)\)", r"(low(\1) + 1)"),
@@ -122,6 +129,9 @@ FAMILIES = {
     "intWindow": BOUND + ARITH,
     "wrapIntToWidth": ARITH + CMP + LOGIC,
     "depositSignedOverflow": [],
+    "foldBvDiv": BV,
+    "foldBvCmp": BV,
+    "foldIntBin": ARITH,
     "lowerArith": ARITH,
     "lowerCmp": BV,
     "lowerConvIntRange": BOUND + CMP,

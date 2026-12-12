@@ -6594,3 +6594,11 @@ Green on c: int135_ownknown, int135_ownjoin, int118_heapown (13), int116_litwrit
 INT-135 landed (walker 894)
 
 INT-135 landed (walker 784)
+
+## 2026-12-12 PRC-54 closed on `wip/w5-p54` (walker 895, a placeholder)
+
+A `{.cursor.}` over a string is exact. Natively (orc) a cursor aliases a heap-owned string, and over a literal-backed one the first write through either name copies the payload, so the cursor is a plain copy. The walk now has that provenance (`iekStrOwned`, INT-116/118/135), so `rewriteCursorList` (`dsl_parser.nim`) walks the rest of the cursor's scope as `if nelliStrLiteral(src)` (the cursor is a plain `var c = src` copy), `elif nelliStrOwned(src)` (the cursor is spelled as the source), `else nelliCursorHalt` (the path halts with the `feLocalPragma` decline "a cursor of a string"). The probes are untyped ident calls handled in `parseExpr` and `parseStmtInner` (`isCursorProbe`, `isCursorHalt`); an ownership term forks in the walk's own `if`, so a path-dependent provenance is exact per path. The `cursorReason` proofs of the seq arm now apply to a string, so a resize, reassignment, `var` pass, capture or a callee reaching the source keeps its named decline. A scope that yields a value or declares a routine keeps a decline (the tail is duplicated).
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim`: `dStrSrc`/`dStrLit` now `pinExact`, with refuting twins, a write through the cursor (heap and literal), both names writing, a global string source, a path-dependent source (four pins), a call result with literal and built arms. Declined and pinned: `dStrAppend` ("dangles") and `dStrCursorAppend` ("cursor is resized"). `CR2_cachekey`: `== "895"`, `>= 895`, the 784 pin `>= 784`. No other suite pinned the old decline text (grep).
+
+Green on c: prc39_cursor, int116_litwrite, int118_heapown, int135_ownknown, prc05u_strstep, k8c_findings, CR2_cachekey, crh07_rawhold_census, allowlist_ceilings; prc39_cursor on cpp. Not run: the other K8c suites, the breadth, sweep, wiring and universe gates, Windows, eos. Not probed natively: an append after a cursor is assumed a use after free of the owned alias (PRC-57 owns it) and stays declined by the existing resize proof; that was not confirmed with a native probe. The RED run was not taken before the implementation (the pre-change state was the `pinDecline` pins).

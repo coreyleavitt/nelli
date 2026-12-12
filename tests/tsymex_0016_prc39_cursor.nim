@@ -113,19 +113,143 @@ proc lSeqLenOld(k: int) =
   var c {.cursor.} = s
   if c.len == 3: symexTarget("hit")
 
-# ---- declined: a string (a literal-backed payload is copied at a write) -----
+# ---- a string (PRC-54): an alias on a heap payload, a copy on a literal's -----
+# A string built at run time owns its payload: the cursor is one string under
+# two names. A literal-backed one is copied at the first write through either
+# name (`prepareMutation`), so the cursor holds the literal's bytes.
 proc dStrSrc(k: int) =
+  ## a write through the source shows in the cursor (heap payload)
   guardK()
   var s = "ab" & $k
   var c {.cursor.} = s
   s[0] = 'J'
   if c[0] == 'J': symexTarget("hit")
+proc dStrSrcOld(k: int) =
+  guardK()
+  var s = "ab" & $k
+  var c {.cursor.} = s
+  s[0] = 'J'
+  if c[0] == 'a': symexTarget("hit")
+proc dStrThrough(k: int) =
+  ## a write through the cursor shows in the source (heap payload)
+  guardK()
+  var s = "ab" & $k
+  var c {.cursor.} = s
+  c[1] = 'Z'
+  if s[1] == 'Z': symexTarget("hit")
+proc dStrThroughOld(k: int) =
+  guardK()
+  var s = "ab" & $k
+  var c {.cursor.} = s
+  c[1] = 'Z'
+  if s[1] == 'b': symexTarget("hit")
 proc dStrLit(k: int) =
+  ## a write through the source leaves the cursor on the literal
   guardK()
   var s = "hello"
   var c {.cursor.} = s
   s[0] = 'J'
   if c[0] == 'h' and k == 3: symexTarget("hit")
+proc dStrLitOld(k: int) =
+  guardK()
+  var s = "hello"
+  var c {.cursor.} = s
+  s[0] = 'J'
+  if c[0] == 'J' and k == 3: symexTarget("hit")
+proc dStrLitThrough(k: int) =
+  ## a write through the cursor leaves the source on the literal
+  guardK()
+  var s = "hello"
+  var c {.cursor.} = s
+  c[0] = 'J'
+  if s[0] == 'h' and c[0] == 'J' and k == 3: symexTarget("hit")
+proc dStrLitThroughOld(k: int) =
+  guardK()
+  var s = "hello"
+  var c {.cursor.} = s
+  c[0] = 'J'
+  if s[0] == 'J' and k == 3: symexTarget("hit")
+proc dStrLitBoth(k: int) =
+  ## each name copies at its own first write
+  guardK()
+  var s = "hello"
+  var c {.cursor.} = s
+  s[0] = 'J'
+  c[1] = 'X'
+  if s == "Jello" and c == "hXllo" and k == 3: symexTarget("hit")
+proc dStrLitBothOld(k: int) =
+  guardK()
+  var s = "hello"
+  var c {.cursor.} = s
+  s[0] = 'J'
+  c[1] = 'X'
+  if s == "JXllo" and k == 3: symexTarget("hit")
+proc dStrGlobal(k: int) =
+  guardK()
+  gstr = "ab" & $k
+  var c {.cursor.} = gstr
+  gstr[0] = 'J'
+  if c[0] == 'J': symexTarget("hit")
+proc dStrGlobalOld(k: int) =
+  guardK()
+  gstr = "ab" & $k
+  var c {.cursor.} = gstr
+  gstr[0] = 'J'
+  if c[0] == 'a': symexTarget("hit")
+proc dStrPath(k: int) =
+  ## the provenance depends on the path: owned above 50, a literal below
+  guardK()
+  var s = "hello"
+  if k > 50: s = "ab" & $k
+  var c {.cursor.} = s
+  s[0] = 'J'
+  if c[0] == 'J': symexTarget("hit")
+proc dStrPathLit(k: int) =
+  guardK()
+  var s = "hello"
+  if k > 50: s = "ab" & $k
+  var c {.cursor.} = s
+  s[0] = 'J'
+  if c[0] == 'h': symexTarget("hit")
+proc dStrPathAliasLow(k: int) =
+  ## a refuting twin: the alias cannot hold on the literal's path
+  guardK()
+  var s = "hello"
+  if k > 50: s = "ab" & $k
+  var c {.cursor.} = s
+  s[0] = 'J'
+  if c[0] == 'J' and k <= 50: symexTarget("hit")
+proc dStrPathCopyHigh(k: int) =
+  guardK()
+  var s = "hello"
+  if k > 50: s = "ab" & $k
+  var c {.cursor.} = s
+  s[0] = 'J'
+  if c[0] == 'h' and k > 50: symexTarget("hit")
+proc mkStr(k: int): string =
+  if k > 0: "pos" else: "neg" & $k
+proc dStrUnknown(k: int) =
+  ## a call's result, a literal above zero and a built string below: the
+  ## provenance is a term over the paths, and each path takes its own model
+  guardK()
+  var s = mkStr(k)
+  var c {.cursor.} = s
+  s[0] = 'J'
+  if c[0] == 'J': symexTarget("hit")
+proc dStrAppend(k: int) =
+  ## an append reallocates the owned payload: natively the cursor then reads
+  ## the freed buffer (PRC-57)
+  guardK()
+  var s = "ab" & $k
+  var c {.cursor.} = s
+  s.add "0123456789012345678901234567890123456789"
+  if c[0] == 'a': symexTarget("hit")
+proc dStrCursorAppend(k: int) =
+  guardK()
+  var s = "ab" & $k
+  var c {.cursor.} = s
+  c.add 'x'
+  if s.len == 3: symexTarget("hit")
 
 # ---- exact: a ref -----------------------------------------------------------
 proc lRefSrc(k: int) =
@@ -319,9 +443,34 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     discard pinExact(lSeqLen, cur)
     discard pinExact(lSeqLenOld, cur)
 
-  test "a string cursor declines by name (a literal payload is copied at a write)":
-    pinDecline(dStrSrc, cur, feLocalPragma, needle = "cursor of a string")
-    pinDecline(dStrLit, cur, feLocalPragma, needle = "cursor of a string")
+  test "a string cursor over a heap payload aliases its source":
+    discard pinExact(dStrSrc, cur)
+    discard pinExact(dStrSrcOld, cur)
+    discard pinExact(dStrThrough, cur)
+    discard pinExact(dStrThroughOld, cur)
+    discard pinExact(dStrGlobal, cur)
+    discard pinExact(dStrGlobalOld, cur)
+
+  test "a string cursor over a literal-backed string is a copy":
+    discard pinExact(dStrLit, cur)
+    discard pinExact(dStrLitOld, cur)
+    discard pinExact(dStrLitThrough, cur)
+    discard pinExact(dStrLitThroughOld, cur)
+    discard pinExact(dStrLitBoth, cur)
+    discard pinExact(dStrLitBothOld, cur)
+
+  test "a string cursor over a path-dependent payload follows the path":
+    discard pinExact(dStrPath, cur)
+    discard pinExact(dStrPathLit, cur)
+    discard pinExact(dStrPathAliasLow, cur)
+    discard pinExact(dStrPathCopyHigh, cur)
+
+  test "a call result's provenance follows the callee's paths":
+    discard pinExact(dStrUnknown, cur)
+
+  test "a string resize declines by name":
+    pinDecline(dStrAppend, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dStrCursorAppend, cur, feLocalPragma, needle = "cursor is resized")
 
   test "a ref cursor":
     discard pinExact(lRefSrc, cur)

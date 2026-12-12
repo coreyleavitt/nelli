@@ -33584,6 +33584,38 @@ proc cursorLiveRest(rest, rc, c: NimNode): NimNode =
   for i in 0 .. last: live.add copyNimTree(rest[i])
   result = live
 
+proc cursorNestedBenign(r, c, s: NimNode): bool =
+  ## RFC-0016 PRC-58. A call of the nested routine `r` cannot touch the cursor
+  ## `c` or its source `s`: neither is among what the routine, or a routine
+  ## its body names, reaches (`calleeOuterSyms`: its captures and the
+  ## module-level variables it names, transitively).
+  if opaqueRoutine(r): return false
+  let impl = resolveRoutineImpl(r)
+  if impl == nil or impl.len < 7: return false
+  let outer = calleeOuterSyms(r)
+  not containsSym(outer, c) and not containsSym(outer, s)
+
+proc cursorNeutral(n, c, s: NimNode; nested = true) =
+  ## RFC-0016 PRC-58. Reads of `n`, in place, that the move proofs
+  ## (`mayResizeSeq`) need not count: a by-value initialiser `var d = c` or
+  ## `let d = c` (a real copy, probed natively: it shares nothing) and a
+  ## reference to a nested routine `cursorNestedBenign` clears. Both become
+  ## empty nodes (`nested` off: the copies only, for `callReaches`, which
+  ## reads a call by its head and clears a benign routine itself). An
+  ## analysis tree only; the walked tree keeps them.
+  if n.kind == nnkIdentDefs and n.len == 3 and n[0].kind == nnkSym:
+    let i = unwrapHidden(n[2])
+    if i.kind == nnkSym and i == c:
+      n[2] = newNimNode(nnkEmpty)
+  for i in 0 ..< n.len:
+    let ch = n[i]
+    if ch.kind in RoutineNodes: continue
+    if nested and ch.kind == nnkSym and isNestedRoutine(ch) and
+       cursorNestedBenign(ch, c, s):
+      n[i] = newNimNode(nnkEmpty)
+    else:
+      cursorNeutral(ch, c, s, nested)
+
 proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
@@ -33625,7 +33657,9 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
              "the cursor is in scope: natively the cursor then dangles"
     return ""
   # a seq
-  if mayResizeSeq(rc, c, 0):
+  let rcN = copyNimTree(rc)
+  cursorNeutral(rcN, c, s)
+  if mayResizeSeq(rcN, c, 0):
     return "the cursor is resized, reassigned, passed on, captured or " &
            "copied, or a nested routine is called, which may move its " &
            "storage away from the source's"
@@ -33634,6 +33668,7 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
       return "the cursor is written through, and its source is a `let` or " &
              "a module-level variable a callee's effects are read from by name"
   let sub = copyNimTree(rest)
+  cursorNeutral(sub, c, s, nested = false)
   substCursor(sub, c, s)
   cursorInitsOf(sub, s)
   if symKind(s) == nskVar:
@@ -33642,6 +33677,7 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
       return "its source is reached by a callee, a pointer or a proc value " &
              "that may move its storage while the cursor is in scope"
   let live = copyNimTree(cursorLiveRest(rest, rc, c))
+  cursorNeutral(live, c, s)
   substCursor(live, c, s)
   cursorInitsOf(live, s)
   if mayResizeSeq(live, s, 0):

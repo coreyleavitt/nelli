@@ -17,7 +17,11 @@
 #   stillborn  the mutant does not compile (a Nim or C compile error in
 #              `src/`): not a mutant of the walker, not counted
 #
-# The figure is killed / (killed + survived), one decimal, as a percentage.
+# The figure is the mutation score, killed / (generated - equivalent), one
+# decimal, as a percentage. `equivalent` counts the byte-identical status and
+# every survivor whose id has a row in the "## Equivalent mutants" table of
+# docs/rfc-data/0016-k9e.md (the table the check already requires of every
+# survivor). Generated is the rows of the run.
 #
 # Usage: scripts/pin-strength.sh TREE OUTDIR
 #   TREE    a checkout at the sha being measured, with its `nim.cfg` and
@@ -157,20 +161,24 @@ while IFS=$'\t' read -r id kind scope line _; do
 done < "$todo"
 wait
 
-# The figure.
+# The figure: killed / (generated - equivalent). The equivalent ids are the
+# first column of the doc's "## Equivalent mutants" table.
+awk -F'|' '/^## /{s=($0=="## Equivalent mutants");next} s&&/^\|/{c=$2;gsub(/[` ]/,"",c);if(c!=""&&c!="id"&&c!~/^-/)print c}' \
+  "$tree/docs/rfc-data/0016-k9e.md" > "$out/equiv-ids.txt"
 k=$(awk -F'\t' '$4=="killed"' "$out/results.tsv" | wc -l)
 kp=$(awk -F'\t' '$4=="killed" && $6=="pin"' "$out/results.tsv" | wc -l)
 s=$(awk -F'\t' '$4=="survived"' "$out/results.tsv" | wc -l)
 t=$(awk -F'\t' '$4=="timeout"' "$out/results.tsv" | wc -l)
-b=$(awk -F'\t' '$4=="stillborn" || $4=="equivalent" || $4=="error"' "$out/results.tsv" | wc -l)
+sb=$(awk -F'\t' '$4=="stillborn" || $4=="error"' "$out/results.tsv" | wc -l)
 run=$(wc -l < "$out/results.tsv")
-fig=$(awk -v k="$k" -v s="$s" 'BEGIN { if (k + s == 0) print "0.0"; else printf "%.1f", 100 * k / (k + s) }')
+eq=$(awk -F'\t' 'NR==FNR{e[$1]=1;next} $4=="equivalent" || ($4=="survived" && ($1 in e))' "$out/equiv-ids.txt" "$out/results.tsv" | wc -l)
+fig=$(awk -v k="$k" -v n="$run" -v e="$eq" 'BEGIN { if (n - e <= 0) print "0.0"; else printf "%.1f", 100 * k / (n - e) }')
 {
   echo "# RFC-0016 K9e pin strength (scripts/pin-strength.sh; see docs/rfc-data/0016-k9e.md)."
   echo "# sha: $sha  backend: $BACKEND  mutants: $total  run: $run  suites: ${#suites[@]}"
-  echo "# killed: $k (by a pin: $kp)  survived: $s  timeout: $t  stillborn/equivalent: $b"
-  echo "# figure: killed / (killed + survived) = $k / $((k + s)) = $fig"
+  echo "# killed: $k (by a pin: $kp)  survived: $s  timeout: $t  stillborn: $sb  equivalent: $eq"
+  echo "# figure: killed / (generated - equivalent) = $k / ($run - $eq) = $fig"
   printf 'id\tkind\tsite\tstatus\tsuite\tby\tsecs\n'
   sort -t$'\t' -k1,1 "$out/results.tsv"
 } > "$out/figure.tsv"
-echo "pin-strength: killed $k (pin $kp), survived $s, timeout $t, stillborn $b; figure $fig% ($out/figure.tsv)" >&2
+echo "pin-strength: killed $k (pin $kp), survived $s, equivalent $eq, timeout $t, stillborn $sb; figure $fig% ($out/figure.tsv)" >&2

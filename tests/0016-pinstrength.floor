@@ -1,5 +1,7 @@
-# RFC-0016 K9e: the pin-strength floor, a percentage (killed / (killed +
-# survived), tests/0016-pinstrength.tsv). It only rises: after a full run of
-# scripts/pin-strength.sh, raise it to the new figure in the commit that lands
-# that run's TSV. The first full run (Wave 4) set it.
-92.9
+# RFC-0016 K9e: the pin-strength floor, a percentage (the mutation score
+# killed / (generated - equivalent), tests/0016-pinstrength.tsv). It only
+# rises: after a full run of scripts/pin-strength.sh, raise it to the new
+# figure in the commit that lands that run's TSV. The first full run (Wave 4)
+# set it, as the share killed / (killed + survived); the metric changed at
+# 8c23632b (docs/rfc-data/0016-k9e.md, "The figure").
+100.0

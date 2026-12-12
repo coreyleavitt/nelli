@@ -33909,9 +33909,17 @@ proc dotChain(n, root: NimNode; fields: var seq[string]): bool =
   ## RFC-0016 PRC-56. `n` is `root.f1.f2...` (at least one field).
   var x = n
   var rev: seq[string]
-  while x.kind == nnkDotExpr and x.len == 2 and x[1].kind == nnkSym:
-    rev.add macros.strVal(x[1])
-    x = x[0]
+  while true:
+    if x.kind == nnkDotExpr and x.len == 2 and x[1].kind == nnkSym:
+      rev.add macros.strVal(x[1])
+      x = x[0]
+    elif x.kind == nnkBracketExpr and x.len == 2 and
+         x[0].typeKind == ntyArray and
+         unwrapHidden(x[1]).kind == nnkIntLit:
+      # RFC-0016 PRC-55b: a literal index into an array is one more step
+      rev.add "[" & $unwrapHidden(x[1]).intVal & "]"
+      x = x[0]
+    else: break
   if x.kind != nnkSym or rev.len == 0 or not sameSym(x, root): return false
   fields = @[]
   for i in countdown(rev.high, 0): fields.add rev[i]
@@ -33939,7 +33947,8 @@ proc pathToCursor(n, root: NimNode; path: seq[string]; c: NimNode) =
   for i in 0 ..< n.len:
     let ch = n[i]
     var f: seq[string]
-    if ch.kind == nnkDotExpr and dotChain(ch, root, f) and f == path:
+    if ch.kind in {nnkDotExpr, nnkBracketExpr} and dotChain(ch, root, f) and
+       f == path:
       n[i] = copyNimTree(c)
     else:
       pathToCursor(ch, root, path, c)
@@ -33952,7 +33961,7 @@ proc pathRootMoved(n, root: NimNode; path: seq[string]): bool =
   case n.kind
   of nnkSym:
     return sameSym(n, root)
-  of nnkDotExpr:
+  of nnkDotExpr, nnkBracketExpr:
     var f: seq[string]
     if dotChain(n, root, f):
       for i in 0 ..< min(f.len, path.len):
@@ -34053,12 +34062,14 @@ proc elemMoved(n, base: NimNode; okHere = false): bool =
   false
 
 proc cursorPathReason(rest, c, s, root: NimNode; path: seq[string];
-                      ctx: ParseCtx): string =
+                      ctx: ParseCtx; kind = ntyNone): string =
   ## RFC-0016 PRC-56. A cursor `c` over the seq or ref field path `s`
   ## (`root.path`) of a value-rooted local: spelled as the path, the move
   ## proof reads the path, not the root: a write to a sibling field moves
   ## nothing, one to the path or a prefix of it (`pathRootMoved`) does.
-  let k = c.typeKind
+  # RFC-0016 PRC-55b: `kind` is the leaf's, when `c` stands for a leaf of an
+  # aggregate cursor (`cursorAggReason`)
+  let k = if kind == ntyNone: c.typeKind else: kind
   if countSymUses(rest, c) == 0: return ""
   if k == ntyRef and (isModuleGlobal(root) or rootReachedByPointer(root, @[])):
     return "its source's root is a global or has its address taken"
@@ -34083,10 +34094,10 @@ proc cursorPathReason(rest, c, s, root: NimNode; path: seq[string];
       return "its source is reached by a callee, a pointer or a proc value " &
              "that may move its storage while the cursor is in scope"
   let live = copyNimTree(cursorLiveRest(rest, rc, c))
-  if k == ntySequence: cursorNeutral(live, c, root)
+  if k in {ntySequence, ntyString}: cursorNeutral(live, c, root)
   substCursor(live, c, s)
   pathToCursor(live, root, path, c)
-  if (k == ntySequence and mayResizeSeq(live, c, 0)) or
+  if (k in {ntySequence, ntyString} and mayResizeSeq(live, c, 0)) or
      (k == ntyRef and refSymMoved(live, c)) or pathRootMoved(live, root, path):
     return "its source path (or the object holding it) is resized, " &
            "reassigned or moved while the cursor is in scope: natively the " &
@@ -34240,6 +34251,227 @@ proc constCursorReason(rest, c, s: NimNode; ctx: ParseCtx): string =
            "and this shape is not modelled"
   ""
 
+type
+  AggLeaf = object
+    ## RFC-0016 PRC-55b. A shared (seq, ref or string) leaf of an aggregate
+    ## cursor that the scope uses: its path (`s`, `m.s`, `q.[0]`), its kind
+    ## and the leaf spelled as the source's own path.
+    path: seq[string]
+    kind: NimTypeKind
+    src: NimNode
+  AggScan = object
+    whole: string          # the first use that is not leaf by leaf
+    leaves: seq[AggLeaf]
+
+proc aggLeafReason(t: NimNode; depth = 0): string =
+  ## RFC-0016 PRC-55b. "" when each leaf of the aggregate type `t` is plain
+  ## (`cursorPlainType`), a seq, a string or a ref, reached through objects
+  ## (no base type, no `case`), tuples and arrays alone; else the decline.
+  const unknown = "it holds an unknown leaf (a closure, a `cstring`, a " &
+                  "variant or inherited object, a library holder): a " &
+                  "cursor of an aggregate copies its plain leaves and " &
+                  "shares its managed ones, and this leaf is neither"
+  if t == nil or depth > 8: return unknown
+  if cursorPlainType(t): return ""
+  case t.typeKind
+  of ntySequence, ntyString, ntyRef: return ""
+  of ntyObject:
+    let impl = t.getTypeImpl
+    if impl.kind != nnkObjectTy or impl.len < 3 or
+       impl[1].kind != nnkEmpty or objHasVariant(t): return unknown
+    if impl[2].kind == nnkEmpty: return ""
+    if impl[2].kind != nnkRecList: return unknown
+    for f in impl[2]:
+      if f.kind != nnkIdentDefs: return unknown
+      let r = aggLeafReason(f[^2], depth + 1)
+      if r.len > 0: return r
+    return ""
+  of ntyTuple:
+    let impl = t.getTypeImpl
+    if impl.kind notin {nnkTupleTy, nnkTupleConstr}: return unknown
+    for f in impl:
+      let r = aggLeafReason(if f.kind == nnkIdentDefs: f[^2] else: f,
+                            depth + 1)
+      if r.len > 0: return r
+    return ""
+  of ntyArray:
+    let impl = t.getTypeImpl
+    if impl.kind != nnkBracketExpr or impl.len != 3: return unknown
+    return aggLeafReason(impl[2], depth + 1)
+  else: return unknown  # k2: fail-closed: the cursor keeps its named decline
+
+proc aggChain(n, c: NimNode; steps: var seq[NimNode]): bool =
+  ## RFC-0016 PRC-55b. `n` is `c.f`, `c[i]` and the steps beyond them (a
+  ## further field, an index, a dereference); `steps` is innermost first.
+  var x = n
+  var rev: seq[NimNode]
+  while true:
+    if x.kind in {nnkDotExpr, nnkBracketExpr} and x.len == 2:
+      rev.add x
+      x = x[0]
+    elif x.kind in {nnkHiddenDeref, nnkDerefExpr} and x.len == 1:
+      rev.add x
+      x = x[0]
+    else: break
+  if x.kind != nnkSym or not sameSym(x, c) or rev.len == 0: return false
+  steps = @[]
+  for i in countdown(rev.high, 0): steps.add rev[i]
+  true
+
+proc aggMapKids(n, c, o: NimNode; target: seq[string]; final: bool;
+                keep: seq[seq[string]]; st: var AggScan) =
+  ## RFC-0016 PRC-55b. Each use of the aggregate cursor `c` below `n`, in
+  ## place. The use is a chain of steps from `c`; the first step whose type
+  ## is a plain type ends it (a snapshot of the cursor's copy, kept as `c`
+  ## in the final spelling), and the first whose type is a seq, string or
+  ## ref is a shared leaf (spelled over the source `o`). A bare `c`, a chain
+  ## that ends on a part holding managed leaves, an index that reads `c` or
+  ## a step the walk has no leaf for is a whole use (`st.whole`). With
+  ## `final` off (the analysis of one leaf `target`) every plain use is
+  ## spelled over `o` and `target`'s own use is `c`, so the move proofs read
+  ## the leaf as a cursor of its own; `keep` lists leaves left as the copy.
+  for i in 0 ..< n.len:
+    let ch = n[i]
+    if ch.kind == nnkSym:
+      if sameSym(ch, c) and st.whole.len == 0:
+        st.whole = "a whole use of the cursor (passed on, compared, " &
+                   "copied or assigned) cannot be spelled leaf by leaf"
+      continue
+    var steps: seq[NimNode]
+    if not aggChain(ch, c, steps):
+      aggMapKids(ch, c, o, target, final, keep, st)
+      continue
+    var path: seq[string]
+    var idx = -2     # -2 whole, -1 plain, else the leaf's step
+    var kind = ntyNone
+    for j, step in steps:
+      if step.kind == nnkDotExpr and step[1].kind == nnkSym:
+        path.add macros.strVal(step[1])
+      elif step.kind == nnkBracketExpr and
+           unwrapHidden(step[1]).kind == nnkIntLit:
+        path.add "[" & $unwrapHidden(step[1]).intVal & "]"
+      else:
+        idx = -3
+        break
+      let ty = step.getTypeInst
+      if cursorPlainType(ty):
+        idx = -1
+        break
+      let kk = ty.typeKind
+      if kk in {ntySequence, ntyString, ntyRef}:
+        idx = j
+        kind = kk
+        break
+    if idx == -3 or idx == -2:
+      if st.whole.len == 0:
+        st.whole = if idx == -2:
+          "a whole use of a part of the cursor that holds managed leaves " &
+          "cannot be spelled leaf by leaf"
+        else:
+          "a use of the cursor that is not a field, a literal index or a " &
+          "leaf (an index that is not a literal): not spelled leaf by leaf"
+      continue
+    # an index beyond the leaf that reads the cursor
+    for j in max(idx, 0) + 1 ..< steps.len:
+      if steps[j].kind == nnkBracketExpr and countSymUses(steps[j][1], c) > 0:
+        if st.whole.len == 0:
+          st.whole = "a whole use of the cursor: an index reads it"
+    if idx == -1:
+      if not final:
+        let sp = copyNimTree(ch)
+        if sp.kind != nnkSym: substCursor(sp, c, o)
+        n[i] = sp
+      continue
+    # a shared leaf
+    let leafNode = copyNimTree(steps[idx])
+    substCursor(leafNode, c, o)
+    var known = false
+    for l in st.leaves:
+      if l.path == path: known = true
+    if not known:
+      st.leaves.add AggLeaf(path: path, kind: kind, src: leafNode)
+    if final and path in keep: continue
+    let sp = copyNimTree(ch)
+    substCursor(sp, c, o)
+    if final or path != target:
+      n[i] = sp
+    else:
+      # the analysis of this leaf: the leaf step becomes `c`
+      let depth = steps.len - 1 - idx
+      if depth == 0:
+        n[i] = copyNimTree(c)
+      else:
+        var p = sp
+        for _ in 1 ..< depth: p = p[0]
+        p[0] = copyNimTree(c)
+        n[i] = sp
+
+proc cursorAggregate(c: NimNode): bool =
+  ## RFC-0016 PRC-55b. `c` is an object, tuple or array that holds managed
+  ## memory (the type with none is `cursorPlainType`'s).
+  c.typeKind in {ntyObject, ntyTuple, ntyArray} and
+    not cursorPlainType(c.getTypeInst)
+
+proc cursorAggReason(rest, c, src: NimNode; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-55b. "" when the cursor `c` of an aggregate with managed
+  ## leaves is exact in a scope of `rest`: the declaration stays as a copy of
+  ## the source (its plain leaves are the snapshot) and every use of a shared
+  ## leaf is spelled as the source's path, which passes PRC-56's field-path
+  ## proof for that leaf (the leaf is not resized or moved while the cursor
+  ## lives). A string leaf's use forks on PRC-54's provenance.
+  let s = unwrapHidden(src)
+  if s.kind != nnkSym or symKind(s) notin {nskVar, nskLet}:
+    return "its source is not a plain local or global variable: a cursor of " &
+           "an aggregate is spelled leaf by leaf over a variable"
+  let lr = aggLeafReason(c.getTypeInst)
+  if lr.len > 0: return lr
+  var st: AggScan
+  let probe = copyNimTree(rest)
+  aggMapKids(probe, c, s, @[], false, @[], st)
+  if st.whole.len > 0: return st.whole
+  var strs = 0
+  for l in st.leaves:
+    if l.kind == ntyString: inc strs
+  if strs > 3:
+    return "it uses more than three string leaves, each a fork on its " &
+           "payload's provenance"
+  if strs > 0:
+    let lastTy = if rest.len > 0: rest[^1].typeKind else: ntyVoid
+    if lastTy notin {ntyVoid, ntyNone} or hasRoutineDecl(rest):
+      return "its scope yields a value or declares a routine, which the " &
+             "string leaf's two-way rewrite does not copy"
+  for l in st.leaves:
+    var st2: AggScan
+    let ar = copyNimTree(rest)
+    aggMapKids(ar, c, s, l.path, false, @[], st2)
+    let why = cursorPathReason(ar, c, l.src, s, l.path, ctx, l.kind)
+    if why.len > 0: return why
+  ""
+
+proc aggFork(tail0, c, o: NimNode; strs: seq[AggLeaf]; at: int;
+             keep: seq[seq[string]]): NimNode =
+  ## RFC-0016 PRC-55b. The rest of the scope, each string leaf the scope
+  ## uses forking on its payload (PRC-54): a literal-backed leaf is the
+  ## copy's own, an owned one is spelled as the source, any other path halts.
+  if at == strs.len:
+    result = copyNimTree(tail0)
+    var st: AggScan
+    aggMapKids(result, c, o, @[], true, keep, st)
+    return
+  let l = strs[at]
+  let litBr = aggFork(tail0, c, o, strs, at + 1, keep & @[l.path])
+  let ownBr = aggFork(tail0, c, o, strs, at + 1, keep)
+  let haltBr = newStmtList(newCall(ident"nelliCursorHalt", newStrLitNode(
+    "a cursor of a string leaf: the payload is a literal's (a copy at the " &
+    "first write) or the string's own (an alias), and this path does not " &
+    "prove which")))
+  result = newStmtList(newTree(nnkIfStmt,
+    newTree(nnkElifBranch, newCall(ident"nelliStrLiteral",
+                                   copyNimTree(l.src)), litBr),
+    newTree(nnkElifBranch, newCall(ident"nelliStrOwned",
+                                   copyNimTree(l.src)), ownBr),
+    newTree(nnkElse, haltBr)))
+
 proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
@@ -34255,6 +34487,8 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     # of what it may write declines (`feGlobalRouteUnproved`), cursor or not.
     return ""
   if k notin {ntySequence, ntyRef, ntyString}:
+    # RFC-0016 PRC-55b: an object, tuple or array holding managed memory
+    if cursorAggregate(c): return cursorAggReason(rest, c, src, ctx)
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
            "its plain fields and shares its managed ones (PRC-55b)"
   if k in {ntySequence, ntyRef} and cursorFreshValue(src): return ""
@@ -34367,6 +34601,28 @@ proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
       # scalars, PRC-55a): the pragma is a plain copy
       d[0] = c
       inc i
+    elif cursorAggregate(c):
+      # RFC-0016 PRC-55b. The declaration stays as a copy of the source (its
+      # plain leaves are the snapshot) and each use of a shared leaf is the
+      # source's path; a string leaf the scope uses forks on its provenance.
+      let o = unwrapHidden(d[2])
+      d[0] = c
+      var tail = newNimNode(nnkStmtList)
+      for j in i + 1 ..< n.len: tail.add n[j]
+      var st: AggScan
+      let probe = copyNimTree(tail)
+      aggMapKids(probe, c, o, @[], true, @[], st)
+      var strs: seq[AggLeaf]
+      for l in st.leaves:
+        if l.kind == ntyString: strs.add l
+      if strs.len == 0:
+        for j in 0 ..< probe.len: n[i + 1 + j] = probe[j]
+        inc i
+      else:
+        let f = aggFork(tail, c, o, strs, 0, @[])
+        while n.len > i + 1: n.del(n.len - 1)
+        for ch in f: n.add ch
+        return
     elif isConstSeqCursor(c, d[2]):
       # RFC-0016 PRC-59b. The cursor is a copy local of the constant; a
       # store through it is followed by the crash natively found there.

@@ -39,6 +39,22 @@ type
     t: int
   Pod = object
     a, b: int
+  # RFC-0016 PRC-55b: aggregates holding managed memory
+  NestM = object
+    a: int
+    m: Mix
+  ArrM = object
+    t: int
+    q: array[2, seq[int]]
+  StrM = object
+    n: int
+    name: string
+  StrM2 = object
+    n: int
+    a, b: string
+  UnkM = object
+    s: seq[int]
+    p: cstring
   PodNest = object
     p: Pod
     arr: array[2, int]
@@ -637,13 +653,233 @@ proc lHookPlainOld(k: int) =
     o.a = 9
     if c.a != k: return
   if gcopies == 0: symexTarget("hit")
-proc dAggregate(k: int) =
-  ## a seq field is shared and a plain one copied: PRC-55b
+# ---- PRC-55b: an aggregate holding managed memory ---------------------------
+# A plain leaf is copied at the bind, a seq, ref or heap-owned string leaf is
+# shared (probed natively, c and cpp, orc: P2, P3).
+proc takesMix(m: Mix): int = m.n
+proc mPlain(k: int) =
   guardK()
-  var o = Mix(n: k, s: @[k])
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  o.n = 9
+  if c.n == k and o.n == 9 and c.s[0] == k: symexTarget("hit")
+proc mPlainOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
   var c {.cursor.} = o
   o.n = 9
   if c.n == 9: symexTarget("hit")
+proc mPlainW(k: int) =
+  ## a write to the cursor's plain leaf stays in the cursor
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  c.n = 8
+  if c.n == 8 and o.n == k: symexTarget("hit")
+proc mPlainWOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  c.n = 8
+  if o.n == 8: symexTarget("hit")
+proc mSeqSrc(k: int) =
+  ## a write through the source shows in the cursor's seq leaf
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  o.s[0] = 5
+  if c.s[0] == 5 and c.s[1] == k and c.n == k: symexTarget("hit")
+proc mSeqSrcOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  o.s[0] = 5
+  if c.s[0] == k: symexTarget("hit")
+proc mSeqThrough(k: int) =
+  ## a write through the cursor's seq leaf shows in the source
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  c.s[1] = 6
+  if o.s[1] == 6 and o.s[0] == k: symexTarget("hit")
+proc mSeqThroughOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  c.s[1] = 6
+  if o.s[1] == k: symexTarget("hit")
+proc mSeqLen(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  if c.s.len == 2 and c.s.len == o.s.len: symexTarget("hit")
+proc mSeqLenOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o
+  if c.s.len == 3: symexTarget("hit")
+proc mNest(k: int) =
+  ## a nested object follows the rule per leaf
+  guardK()
+  var o = NestM(a: k, m: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = o
+  o.a = 9
+  o.m.n = 8
+  o.m.s[0] = 5
+  c.m.s[1] = 6
+  if c.a == k and c.m.n == k and c.m.s[0] == 5 and o.m.s[1] == 6:
+    symexTarget("hit")
+proc mNestOld(k: int) =
+  guardK()
+  var o = NestM(a: k, m: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = o
+  o.m.n = 8
+  if c.m.n == 8: symexTarget("hit")
+proc mNestOld2(k: int) =
+  guardK()
+  var o = NestM(a: k, m: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = o
+  o.m.s[0] = 5
+  if c.m.s[0] == k: symexTarget("hit")
+proc mArr(k: int) =
+  ## an `array[2, seq[int]]`: each element is a shared leaf
+  guardK()
+  var a = [@[k, k], @[k, k]]
+  var c {.cursor.} = a
+  a[1][0] = 5
+  c[0][1] = 6
+  if c[1][0] == 5 and a[0][1] == 6 and c[0][0] == k: symexTarget("hit")
+proc mArrOld(k: int) =
+  guardK()
+  var a = [@[k, k], @[k, k]]
+  var c {.cursor.} = a
+  a[1][0] = 5
+  if c[1][0] == k: symexTarget("hit")
+proc mArrObj(k: int) =
+  guardK()
+  var o = ArrM(t: k, q: [@[k, k], @[k, k]])
+  var c {.cursor.} = o
+  o.t = 9
+  o.q[1][0] = 5
+  c.q[0][1] = 6
+  if c.t == k and c.q[1][0] == 5 and o.q[0][1] == 6: symexTarget("hit")
+proc mArrObjOld(k: int) =
+  guardK()
+  var o = ArrM(t: k, q: [@[k, k], @[k, k]])
+  var c {.cursor.} = o
+  o.t = 9
+  if c.t == 9: symexTarget("hit")
+proc mStrHeap(k: int) =
+  ## a heap-owned string leaf is shared
+  guardK()
+  var o = StrM(n: k, name: "ab" & $k)
+  var c {.cursor.} = o
+  o.n = 9
+  o.name[0] = 'J'
+  if c.name[0] == 'J' and c.n == k: symexTarget("hit")
+proc mStrHeapOld(k: int) =
+  guardK()
+  var o = StrM(n: k, name: "ab" & $k)
+  var c {.cursor.} = o
+  o.name[0] = 'J'
+  if c.name[0] == 'a': symexTarget("hit")
+proc mStrHeapThrough(k: int) =
+  guardK()
+  var o = StrM(n: k, name: "ab" & $k)
+  var c {.cursor.} = o
+  c.name[1] = 'Z'
+  if o.name[1] == 'Z': symexTarget("hit")
+proc mStrHeapThroughOld(k: int) =
+  guardK()
+  var o = StrM(n: k, name: "ab" & $k)
+  var c {.cursor.} = o
+  c.name[1] = 'Z'
+  if o.name[1] == 'b': symexTarget("hit")
+proc mStrLit(k: int) =
+  ## a literal-backed string leaf is copied at the first write
+  guardK()
+  var o = StrM(n: k, name: "hello")
+  var c {.cursor.} = o
+  o.name[0] = 'J'
+  if c.name[0] == 'h' and o.name[0] == 'J' and k == 3: symexTarget("hit")
+proc mStrLitOld(k: int) =
+  guardK()
+  var o = StrM(n: k, name: "hello")
+  var c {.cursor.} = o
+  o.name[0] = 'J'
+  if c.name[0] == 'J' and k == 3: symexTarget("hit")
+proc mStrTwo(k: int) =
+  ## two string leaves, one built and one a literal
+  guardK()
+  var o = StrM2(n: k, a: "ab" & $k, b: "hello")
+  var c {.cursor.} = o
+  o.a[0] = 'J'
+  o.b[0] = 'K'
+  if c.a[0] == 'J' and c.b[0] == 'h' and k == 3: symexTarget("hit")
+proc mStrTwoOld(k: int) =
+  guardK()
+  var o = StrM2(n: k, a: "ab" & $k, b: "hello")
+  var c {.cursor.} = o
+  o.a[0] = 'J'
+  o.b[0] = 'K'
+  if c.b[0] == 'K' and k == 3: symexTarget("hit")
+proc mRef(k: int) =
+  ## a ref leaf is shared, its sibling plain leaf copied
+  guardK()
+  var o = HolderR(r: RR(x: k), n: k)
+  var c {.cursor.} = o
+  o.n = 9
+  o.r.x = 5
+  if c.r.x == 5 and c.n == k: symexTarget("hit")
+proc mRefOld(k: int) =
+  guardK()
+  var o = HolderR(r: RR(x: k), n: k)
+  var c {.cursor.} = o
+  o.r.x = 5
+  if c.r.x == k: symexTarget("hit")
+proc dAggWhole(k: int) =
+  ## passing the cursor itself is a whole use
+  guardK()
+  var o = Mix(n: k, s: @[k])
+  var c {.cursor.} = o
+  if takesMix(c) == k: symexTarget("hit")
+proc dAggWholeEq(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k])
+  var c {.cursor.} = o
+  if c == o: symexTarget("hit")
+proc dAggPart(k: int) =
+  ## a nested object used as a whole
+  guardK()
+  var o = NestM(a: k, m: Mix(n: k, s: @[k]))
+  var c {.cursor.} = o
+  var d = c.m
+  if d.n == k: symexTarget("hit")
+proc dAggGrow(k: int) =
+  ## a resize of the shared leaf's source while the cursor lives
+  guardK()
+  var o = Mix(n: k, s: @[k])
+  var c {.cursor.} = o
+  o.s.add 1
+  if c.s[0] == k: symexTarget("hit")
+proc dAggCursorGrow(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k])
+  var c {.cursor.} = o
+  c.s.add 1
+  if o.s[0] == k: symexTarget("hit")
+proc dAggMoved(k: int) =
+  ## the source is reassigned while the cursor lives
+  guardK()
+  var o = Mix(n: k, s: @[k])
+  var c {.cursor.} = o
+  o = Mix(n: 1, s: @[2])
+  if c.s[0] == k: symexTarget("hit")
+proc dAggUnknown(k: int) =
+  guardK()
+  var o = UnkM(s: @[k], p: nil)
+  var c {.cursor.} = o
+  if c.s[0] == k: symexTarget("hit")
 # ---- PRC-56: a call result is owned by a temp that lives to scope end -------
 proc mkSeq(k: int): seq[int] = @[k, k]
 proc mkRef(k: int): RR = RR(x: k)
@@ -1634,8 +1870,51 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     discard pinExact(lPodField, cur)
     discard pinExact(lPodFieldOld, cur)
 
-  test "an aggregate with a managed field declines by name":
-    pinDecline(dAggregate, cur, feLocalPragma, needle = "aggregate")
+  test "an aggregate's plain leaf is a snapshot (PRC-55b)":
+    discard pinExact(mPlain, cur)
+    discard pinExact(mPlainOld, cur)
+    discard pinExact(mPlainW, cur)
+    discard pinExact(mPlainWOld, cur)
+
+  test "an aggregate's seq leaf is shared both ways (PRC-55b)":
+    discard pinExact(mSeqSrc, cur)
+    discard pinExact(mSeqSrcOld, cur)
+    discard pinExact(mSeqThrough, cur)
+    discard pinExact(mSeqThroughOld, cur)
+    discard pinExact(mSeqLen, cur)
+    discard pinExact(mSeqLenOld, cur)
+
+  test "a nested object and an array of seqs follow the rule per leaf (PRC-55b)":
+    discard pinExact(mNest, cur)
+    discard pinExact(mNestOld, cur)
+    discard pinExact(mNestOld2, cur)
+    discard pinExact(mArr, cur)
+    discard pinExact(mArrOld, cur)
+    discard pinExact(mArrObj, cur)
+    discard pinExact(mArrObjOld, cur)
+
+  test "a ref leaf is shared (PRC-55b)":
+    discard pinExact(mRef, cur)
+    discard pinExact(mRefOld, cur)
+
+  test "a string leaf aliases only when heap-owned (PRC-55b)":
+    discard pinExact(mStrHeap, cur)
+    discard pinExact(mStrHeapOld, cur)
+    discard pinExact(mStrHeapThrough, cur)
+    discard pinExact(mStrHeapThroughOld, cur)
+    discard pinExact(mStrLit, cur)
+    discard pinExact(mStrLitOld, cur)
+    discard pinExact(mStrTwo, cur)
+    discard pinExact(mStrTwoOld, cur)
+
+  test "an aggregate cursor used whole, resized, moved or unknown declines (PRC-55b)":
+    pinDecline(dAggWhole, cur, feLocalPragma, needle = "whole use")
+    pinDecline(dAggWholeEq, cur, feLocalPragma, needle = "whole use")
+    pinDecline(dAggPart, cur, feLocalPragma, needle = "whole use")
+    pinDecline(dAggGrow, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dAggCursorGrow, cur, feLocalPragma, needle = "cursor is resized")
+    pinDecline(dAggMoved, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dAggUnknown, cur, feLocalPragma, needle = "unknown leaf")
 
   test "a cursor of a hooked type reads the source's value (PRC-55d)":
     discard pinExact(lHookCopy, cur)

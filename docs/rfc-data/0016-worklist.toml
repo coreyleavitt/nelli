@@ -6146,12 +6146,25 @@ pins = ["tsymex_0016_prc39_cursor"]
 id = "PRC-55b"
 table = "5.2m"
 title = "a `{.cursor.}` over an object, tuple or array that holds managed memory: its plain fields are copied and its seq, string and ref fields are shared"
-state = "open"
-note = "`feLocalPragma` \"cursor of an aggregate\", pinned `dAggregate` (declined, needle \"aggregate\"). Probed natively (P2, c and cpp, orc, identical on three runs): `var c {.cursor.} = o` with `Mix = object (n: int, s: seq[int])` copies `n` (a later `o.n = 9` leaves `c.n` at 1; `c.n = 7` leaves `o.n`), shares `s` (`o.s[0] = 5` shows in `c.s[0]`, `c.s[1] = 6` in `o.s[1]`), and the seq field's `len` is a snapshot (`o2.s.add` in capacity leaves `c2.s.len` at 1); a nested object and an `array[2, seq[int]]` follow the same rule per leaf. A string field aliases only when heap-owned (P3: built `J`, literal `h`). Plan (cursor design note section 1.2): per leaf, a plain leaf becomes a snapshot local and a shared leaf is spelled as the source's path, which needs PRC-56's field-path proof; string leaves reuse PRC-54's provenance; a whole use of the cursor, an unknown leaf or a moved source declines by name."
+state = "closed"
+note = "closed at walker 907 (a placeholder). `cursorAggReason`, `aggMapKids` and `aggFork` (`dsl_parser.nim`): `var c {.cursor.} = o` (a plain `var` or `let` source) keeps its declaration as a COPY of the source, so every plain leaf is its snapshot, and each use of a seq, ref or string leaf (`c.s`, `c.m.s[0]`, `c[1][0]`) is spelled over the source (`o.s`, ...). Each shared leaf passes PRC-56's field-path proof (`cursorPathReason`, which now takes the leaf's kind; `dotChain`, `pathToCursor` and `pathRootMoved` read a literal index of an array as a path step) on an analysis tree where that leaf's uses are the cursor and every other use is spelled over the source. A resize, reassignment or callee reach of the source path while the cursor lives therefore declines as for a seq cursor, which also covers the seq len snapshot (PRC-57). A string leaf the scope uses forks on PRC-54's provenance (`nelliStrLiteral`, `nelliStrOwned`, else halt; up to three), a literal-backed leaf staying the copy's own. Exact (c and cpp, `Old` twins): a plain leaf as a snapshot and a write to it staying in the cursor, a seq leaf shared both ways and its len, a nested object, an `array[2, seq[int]]` (alone and in an object), a ref leaf, a heap-owned string leaf both ways, a literal string leaf, two string leaves. Declined by name: a whole use of the cursor (passed on, `==`), a whole use of a part holding managed leaves (`var d = c.m`), a resize of the source or through the cursor, a moved source, an unknown leaf (`cstring`). The rest is PRC-55f."
 home = "W1-b"
 source = "PRC-55 (split 2026-12-12)"
 moves = "a per-field cursor: a plain-copy local for the scalar fields and the source's own name for each managed one; native pins on c and cpp"
-evidence = "native probes P2 and P3 (scratchpad cursor-probe-results.md), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` (`dAggregate`)"
+evidence = "RED p55b-prc39_cursor-c-red (51 OK, 5 groups FAILED, rc=1); GREEN p55b-prc39_cursor-c2 (57 OK, rc=0), p55b-prc39_cursor-cpp, p55b-CR2_cachekey-c, p55b-int116_litwrite-c; native agreement by `pinExact` in `tests/tsymex_0016_prc39_cursor.nim` (`m*` pins, declines `dAgg*`); probes P2 and P3 in scratchpad cursor-probe-results.md"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-55f"
+table = "5.2m"
+title = "the aggregate cursor's remainder: a source that is not a plain variable, a hooked aggregate holding managed memory, an array indexed by a variable, and a global ref leaf"
+state = "open"
+note = "PRC-55b left it, each declined by name or unpinned, none probed natively. (1) The source of an aggregate cursor is a field path, an element, a by-value formal or a call result (`cursorAggReason`: not a plain variable). (2) A hooked aggregate that holds managed memory now reaches the leaf rewrite (the walk never sees a hook, the route scan reads each hook) but no pin or native probe covers it. (3) A variable index into an array of managed leaves (`c.q[i]`), and an index that reads the cursor. (4) A ref leaf of a module-level source (`cursorPathReason` declines a global root's ref). (5) The seq len snapshot after an in-capacity `add` on the source (native: the cursor keeps the old len) stays declined with every resize while the cursor lives (PRC-57). (6) An aggregate with a base type, a `case` part, a generic instance holding managed memory, or a distinct one."
+home = "W1-b"
+source = "PRC-55b (split 2026-12-12)"
+moves = "each shape either exact with native pins on c and cpp, or declined with a measured native reason"
+evidence = "declines named in `cursorAggReason` and `aggLeafReason` (`dsl_parser.nim`); no probe yet"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

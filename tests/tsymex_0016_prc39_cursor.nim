@@ -36,6 +36,22 @@ type
     arr: array[2, int]
     ok: bool
 
+  # RFC-0016 PRC-55c: scalar-only types with a user lifecycle hook
+  HookCopy = object
+    a: int
+  HookDestroy = object
+    a: int
+  HookHolder = object
+    h: HookCopy
+    n: int
+
+proc `=copy`(d: var HookCopy; s: HookCopy) =
+  d.a = s.a + 1
+
+var gdestroyed = 0
+proc `=destroy`(x: HookDestroy) =
+  inc gdestroyed
+
 var gs: seq[int]
 var gstr: string
 var gr: RR
@@ -462,6 +478,38 @@ proc lPodFieldOld(k: int) =
   if c.a == 9: symexTarget("hit")
 
 # ---- declined: the shape is named ------------------------------------------
+# PRC-55c. Natively the cursor is a bitwise copy that runs no hook (`=copy`
+# adds nothing: c.a == k; `=destroy` does not run for the cursor); the walk's
+# `var c = o` would run both, so a type with a lifecycle hook, or one holding
+# such a type, declines rather than answering for a copy the program never made.
+proc dHookCopy(k: int) =
+  guardK()
+  var o = HookCopy(a: k)
+  var c {.cursor.} = o
+  if c.a == k + 1: symexTarget("hit")
+proc dHookDestroy(k: int) =
+  guardK()
+  gdestroyed = 0
+  var o = HookDestroy(a: k)
+  block:
+    var c {.cursor.} = o
+    discard c.a
+  if gdestroyed == 1: symexTarget("hit")
+proc dHookNested(k: int) =
+  guardK()
+  var o = HookHolder(h: HookCopy(a: k), n: 1)
+  var c {.cursor.} = o
+  if c.h.a == k + 1: symexTarget("hit")
+proc dHookArray(k: int) =
+  guardK()
+  var o = [HookCopy(a: k), HookCopy(a: k)]
+  var c {.cursor.} = o
+  if c[0].a == k + 1: symexTarget("hit")
+proc dHookTuple(k: int) =
+  guardK()
+  var o = (HookCopy(a: k), 5)
+  var c {.cursor.} = o
+  if c[0].a == k + 1: symexTarget("hit")
 proc dAggregate(k: int) =
   ## a seq field is shared and a plain one copied: PRC-55b
   guardK()
@@ -645,6 +693,13 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     pinDecline(dField, cur, feLocalPragma, needle = "not a plain local")
     pinDecline(dElem, cur, feLocalPragma, needle = "not a plain local")
     pinDecline(dFormal, cur, feLocalPragma, needle = "not a plain local")
+
+  test "a cursor of a type with lifecycle hooks declines by name (PRC-55c)":
+    pinDecline(dHookCopy, cur, feLocalPragma, needle = "lifecycle hook")
+    pinDecline(dHookDestroy, cur, feLocalPragma, needle = "lifecycle hook")
+    pinDecline(dHookNested, cur, feLocalPragma, needle = "lifecycle hook")
+    pinDecline(dHookArray, cur, feLocalPragma, needle = "lifecycle hook")
+    pinDecline(dHookTuple, cur, feLocalPragma, needle = "lifecycle hook")
 
   test "a source moved while the cursor is in scope declines":
     pinDecline(dSourceGrow, cur, feLocalPragma, needle = "dangles")

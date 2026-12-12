@@ -6159,12 +6159,25 @@ pins = ["tsymex_0016_prc39_cursor"]
 id = "PRC-55d"
 table = "5.2m"
 title = "a `{.cursor.}` over a type that has or holds a lifecycle hook is exact: a hook-free bitwise bind with no `=destroy` of the cursor at scope end"
-state = "open"
-note = "PRC-55c (c849fea7) declines it by name (`feLocalPragma`, needle \"lifecycle hook\", `cursorHookedType` in `dsl_parser.nim`). Probed natively (c and cpp, orc, identical): the cursor runs no `=copy`, `=sink`, `=dup` or `=destroy` (copies 0, destroys 0) where a plain `var c = o` runs `=copy` and `=destroy` once each; the source must be mutated after the bind or Nim infers the plain form to be a cursor too. Precision, not soundness: the decline is sound."
+state = "closed"
+note = "closed at walker 906 (a placeholder). The walk never sees a lifetime hook (the compiler inserts them after semantic checking; the route scan, `routeScan`, reads each hook body and leaves every global it writes, or every value when its copy is not the plain one, without a proof), so the cursor needs no hook-free bind of its own: `cursorReason` no longer declines a hooked plain type, `rewriteCursorList` keeps the plain local, and the hooks neither run at the bind nor at scope end, as natively (probed c and cpp, orc, identical: cursor copies 0, destroys 0; plain `var c = o` copies 1, destroys 1). `cursorHookedType` and the PRC-55c decline are deleted. `cursorPlainType` now admits an instance of a generic object (`ntyGenericInst` over an `ObjectTy`). Exact (pinned with refuting twins, `lHook*`): a cursor of a `=copy`-hooked scalar object, one holding a hooked field, an array of hooked elements, a tuple holding one, a `=destroy`-hooked object, a generic hooked instance, each read for the source's snapshot. Still declined, and the same with or without the cursor: a target that reads a global a hook writes (`gcopies`, `gdestroys`: `feGlobalRouteUnproved`), and any read when the type's `=copy` is not the plain one (`+ 1`). Those are PRC-55e. A hooked type holding managed memory stays PRC-55b."
 home = "W1-b"
 source = "PRC-55c (split 2026-12-12)"
-moves = "the cursor's bind is a bitwise copy that bypasses the type's hooks and its scope end runs no `=destroy`; the five `pinDecline` pins (`dHookCopy`, `dHookDestroy`, `dHookNested`, `dHookArray`, `dHookTuple`) become native-judged exact pins with refuting twins, plus a generic hooked instance"
-evidence = "native probe PRC-55c (scratchpad cursor-probe-results.md), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim`"
+moves = "the cursor of a hooked scalar-only type is a plain local the walk binds with no hook call; the five `pinDecline` pins (`dHookCopy`, `dHookDestroy`, `dHookNested`, `dHookArray`, `dHookTuple`) become exact pins with refuting twins, plus a generic hooked instance"
+evidence = "RED p55d-prc39_cursor-c-red (parser at the base, the hook pins fail); GREEN p55d-prc39_cursor-c (52 OK, rc=0), p55d-prc39_cursor-cpp, p55d-CR2_cachekey-c; native agreement of the counter and `+ 1` shapes by `nativeRun` in `tests/tsymex_0016_prc39_cursor.nim`"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-55e"
+table = "5.2m"
+title = "model a lifetime hook's effects on a plain local: a target on a counter an `=copy` or `=destroy` bumps is exact, for a plain `var c = o` (one `=copy`, one `=destroy`) and for a `{.cursor.}` (none)"
+state = "open"
+note = "PRC-55d left it. The walk never runs a hook, and the route scan leaves a global a hook writes without a proof, so `if gcopies == 0 and gdestroys == 0` after a cursor bind and scope exit (native: true on c and cpp) and its plain-`var` twin (`gcopies == 1 and gdestroys == 1`) decline with `feGlobalRouteUnproved`. The same holds for a type whose `=copy` is not the plain one (`d.a = s.a + 1`): every read declines. Modelling the effects needs the walk to run `=copy` at each by-value bind and `=destroy` at each scope exit and last use (move and sink elision decide which), the ordering rules and the raise paths: a larger design than a cursor row. Pinned declines `lHookBump`, `lHookCounts`, `lHookPlain` in `tsymex_0016_prc39_cursor`, with native agreement."
+home = "W1-b"
+source = "PRC-55d (split 2026-12-12)"
+moves = "the walk runs a type's `=copy` and `=destroy` where the compiler would (a plain local's bind and scope end); the cursor runs none"
+evidence = "pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` (`lHookBump`, `lHookCounts`, `lHookPlain`), native runs in the same test"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

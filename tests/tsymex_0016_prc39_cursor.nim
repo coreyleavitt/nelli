@@ -49,14 +49,34 @@ type
     a: int
   HookDestroy = object
     a: int
+  HookBump = object
+    a: int
   HookHolder = object
     h: HookCopy
     n: int
 
 proc `=copy`(d: var HookCopy; s: HookCopy) =
+  d.a = s.a
+
+proc `=copy`(d: var HookBump; s: HookBump) =
   d.a = s.a + 1
 
 var gdestroyed = 0
+var gcopies, gdestroys = 0
+type
+  Cnt = object
+    a: int
+  GenH[T] = object
+    v: T
+proc `=copy`(d: var Cnt; s: Cnt) =
+  inc gcopies
+  d.a = s.a
+proc `=destroy`(x: Cnt) =
+  inc gdestroys
+proc `=copy`[T](d: var GenH[T]; s: GenH[T]) =
+  d.v = s.v
+proc `=destroy`[T](x: GenH[T]) =
+  discard
 proc `=destroy`(x: HookDestroy) =
   inc gdestroyed
 
@@ -486,38 +506,137 @@ proc lPodFieldOld(k: int) =
   if c.a == 9: symexTarget("hit")
 
 # ---- declined: the shape is named ------------------------------------------
-# PRC-55c. Natively the cursor is a bitwise copy that runs no hook (`=copy`
-# adds nothing: c.a == k; `=destroy` does not run for the cursor); the walk's
-# `var c = o` would run both, so a type with a lifecycle hook, or one holding
-# such a type, declines rather than answering for a copy the program never made.
-proc dHookCopy(k: int) =
+# PRC-55d. Natively the cursor is a bitwise copy that runs no hook (`=copy`
+# adds nothing, `=destroy` does not run for the cursor). The rewrite keeps the
+# cursor a plain local, so the walk binds it without a hook call. The walk
+# never sees a lifetime hook (the compiler inserts those after semantic
+# checking); a hook's body is read by the route scan (`routeScan`), and every
+# global it writes, or every value when its copy is not the plain one, has no
+# proof. So a read the hook cannot touch is exact; a read of what it may touch
+# declines (`feGlobalRouteUnproved`), with or without the cursor. The source is
+# written after the bind (or Nim infers the plain copy to be a cursor too).
+proc lHookCopy(k: int) =
   guardK()
   var o = HookCopy(a: k)
   var c {.cursor.} = o
-  if c.a == k + 1: symexTarget("hit")
-proc dHookDestroy(k: int) =
+  o.a = 9
+  if c.a == k and o.a == 9: symexTarget("hit")
+proc lHookCopyOld(k: int) =
   guardK()
-  gdestroyed = 0
+  var o = HookCopy(a: k)
+  var c {.cursor.} = o
+  o.a = 9
+  if c.a == 9: symexTarget("hit")
+proc lHookDestroy(k: int) =
+  ## the `=destroy` writes a global this reads nothing of
+  guardK()
   var o = HookDestroy(a: k)
   block:
     var c {.cursor.} = o
-    discard c.a
-  if gdestroyed == 1: symexTarget("hit")
-proc dHookNested(k: int) =
+    o.a = 9
+    if c.a == k and o.a == 9: symexTarget("hit")
+proc lHookDestroyOld(k: int) =
+  guardK()
+  var o = HookDestroy(a: k)
+  block:
+    var c {.cursor.} = o
+    o.a = 9
+    if c.a == 9: symexTarget("hit")
+proc lHookNested(k: int) =
   guardK()
   var o = HookHolder(h: HookCopy(a: k), n: 1)
   var c {.cursor.} = o
-  if c.h.a == k + 1: symexTarget("hit")
-proc dHookArray(k: int) =
+  o.h.a = 9
+  if c.h.a == k and c.n == 1: symexTarget("hit")
+proc lHookNestedOld(k: int) =
+  guardK()
+  var o = HookHolder(h: HookCopy(a: k), n: 1)
+  var c {.cursor.} = o
+  o.h.a = 9
+  if c.h.a == 9: symexTarget("hit")
+proc lHookArray(k: int) =
   guardK()
   var o = [HookCopy(a: k), HookCopy(a: k)]
   var c {.cursor.} = o
-  if c[0].a == k + 1: symexTarget("hit")
-proc dHookTuple(k: int) =
+  o[0].a = 9
+  if c[0].a == k and c[1].a == k: symexTarget("hit")
+proc lHookArrayOld(k: int) =
+  guardK()
+  var o = [HookCopy(a: k), HookCopy(a: k)]
+  var c {.cursor.} = o
+  o[0].a = 9
+  if c[0].a == 9: symexTarget("hit")
+proc lHookTuple(k: int) =
   guardK()
   var o = (HookCopy(a: k), 5)
   var c {.cursor.} = o
-  if c[0].a == k + 1: symexTarget("hit")
+  o[0].a = 9
+  if c[0].a == k and c[1] == 5: symexTarget("hit")
+proc lHookTupleOld(k: int) =
+  guardK()
+  var o = (HookCopy(a: k), 5)
+  var c {.cursor.} = o
+  o[0].a = 9
+  if c[0].a == 9: symexTarget("hit")
+proc lHookGen(k: int) =
+  ## a generic instance with hooks
+  guardK()
+  var o = GenH[int](v: k)
+  var c {.cursor.} = o
+  o.v = 9
+  if c.v == k and o.v == 9: symexTarget("hit")
+proc lHookGenOld(k: int) =
+  guardK()
+  var o = GenH[int](v: k)
+  var c {.cursor.} = o
+  o.v = 9
+  if c.v == 9: symexTarget("hit")
+proc lHookBump(k: int) =
+  ## the native cursor reads `k` (no `=copy`); a copy hook that is not the
+  ## plain one leaves every read without a proof, so the walk declines
+  guardK()
+  var o = HookBump(a: k)
+  var c {.cursor.} = o
+  o.a = 9
+  if c.a == k: symexTarget("hit")
+proc lHookBumpPlain(k: int) =
+  guardK()
+  var o = HookBump(a: k)
+  var c = o
+  o.a = 9
+  if c.a == k + 1: symexTarget("hit")
+proc lHookCounts(k: int) =
+  ## a cursor bind and scope exit run no `=copy` and no `=destroy`
+  guardK()
+  gcopies = 0
+  gdestroys = 0
+  var o = Cnt(a: k)
+  block:
+    var c {.cursor.} = o
+    o.a = 9
+    if c.a != k: return
+  if gcopies == 0 and gdestroys == 0: symexTarget("hit")
+proc lHookPlain(k: int) =
+  ## the plain `var` twin: one `=copy` at the bind, one `=destroy` at exit
+  guardK()
+  gcopies = 0
+  gdestroys = 0
+  var o = Cnt(a: k)
+  block:
+    var c = o
+    o.a = 9
+    if c.a != k: return
+  if gcopies == 1 and gdestroys == 1: symexTarget("hit")
+proc lHookPlainOld(k: int) =
+  guardK()
+  gcopies = 0
+  gdestroys = 0
+  var o = Cnt(a: k)
+  block:
+    var c = o
+    o.a = 9
+    if c.a != k: return
+  if gcopies == 0: symexTarget("hit")
 proc dAggregate(k: int) =
   ## a seq field is shared and a plain one copied: PRC-55b
   guardK()
@@ -1518,12 +1637,35 @@ suite "RFC-0016 PRC-39: an exact local cursor":
   test "an aggregate with a managed field declines by name":
     pinDecline(dAggregate, cur, feLocalPragma, needle = "aggregate")
 
-  test "a cursor of a type with lifecycle hooks declines by name (PRC-55c)":
-    pinDecline(dHookCopy, cur, feLocalPragma, needle = "lifecycle hook")
-    pinDecline(dHookDestroy, cur, feLocalPragma, needle = "lifecycle hook")
-    pinDecline(dHookNested, cur, feLocalPragma, needle = "lifecycle hook")
-    pinDecline(dHookArray, cur, feLocalPragma, needle = "lifecycle hook")
-    pinDecline(dHookTuple, cur, feLocalPragma, needle = "lifecycle hook")
+  test "a cursor of a hooked type reads the source's value (PRC-55d)":
+    discard pinExact(lHookCopy, cur)
+    discard pinExact(lHookCopyOld, cur)
+    discard pinExact(lHookDestroy, cur)
+    discard pinExact(lHookDestroyOld, cur)
+    discard pinExact(lHookNested, cur)
+    discard pinExact(lHookNestedOld, cur)
+    discard pinExact(lHookArray, cur)
+    discard pinExact(lHookArrayOld, cur)
+    discard pinExact(lHookTuple, cur)
+    discard pinExact(lHookTupleOld, cur)
+    discard pinExact(lHookGen, cur)
+    discard pinExact(lHookGenOld, cur)
+
+  test "a hook's own effects stay unproved, as with a plain local (PRC-55d)":
+    # natively: the cursor runs no hook (c.a == k, copies == 0, destroys == 0),
+    # the plain `var` runs `=copy` and `=destroy` once each (c.a == k + 1)
+    var bump, cnt, plain: bool
+    for n in [-5, 1, 3, 12, 49]:
+      if "hit" in nativeRun(lHookBump(n)).hits: bump = true
+      if "hit" in nativeRun(lHookCounts(n)).hits: cnt = true
+      if "hit" in nativeRun(lHookPlain(n)).hits: plain = true
+      check "hit" notin nativeRun(lHookPlainOld(n)).hits
+      check "hit" in nativeRun(lHookBumpPlain(n)).hits
+    check bump and cnt and plain
+    pinDecline(lHookBump, cur, feGlobalRouteUnproved,
+               needle = "does not make the plain copy")
+    pinDecline(lHookCounts, cur, feGlobalRouteUnproved)
+    pinDecline(lHookPlain, cur, feGlobalRouteUnproved)
 
   test "a source moved while the cursor is in scope declines":
     pinDecline(dSourceGrow, cur, feLocalPragma, needle = "dangles")

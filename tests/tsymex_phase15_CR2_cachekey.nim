@@ -2034,8 +2034,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-85h (791->903, a placeholder number): an `OrderedTable` in a heap-held tuple is a cell value, and a `var` formal over a global its callee names is that global. Verdicts change (`heUnsupportedPointeeRead` / `feUnsupportedOp` -> exact); key bytes change for such a type or call.
     check parseInt(symexWalkerVersion) >= 794
     ## RFC-0016 PRC-56b (794->795): a `{.cursor.}` in a trailing-expression body, over an array element, a side-effect-free index expression of locals, or a by-value formal across a call to a routine naming no module-level variable is exact. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
-    check symexWalkerVersion == "795"
     check parseInt(symexWalkerVersion) >= 795
+    ## RFC-0016 PRC-55d (795->906, a placeholder): a `{.cursor.}` over a type with a lifecycle hook, or holding one, is exact: a bitwise bind that runs no `=copy` and no `=destroy`. Verdicts change (`feLocalPragma` -> exact); key bytes change for such a cursor.
+    check symexWalkerVersion == "906"
+    check parseInt(symexWalkerVersion) >= 906
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

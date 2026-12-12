@@ -5025,7 +5025,6 @@ proc isVarIndirection(n: NimNode): bool =
 
 proc sameSym(a, b: NimNode): bool  ## RFC-0016 PRC-17 fwd decl (defined below)
 proc rewriteCursorLocals(body: NimNode; ctx: ParseCtx): NimNode  ## RFC-0016 PRC-39 fwd decl
-proc cursorHookedType(t: NimNode; ctx: ParseCtx; depth = 0): bool  ## RFC-0016 PRC-55c fwd decl
 proc unwrapHidden(n: NimNode): NimNode  ## Round-6 B1 fwd decl (defined
                                          ## below, beside `sameSym`):
                                          ## `parseExpr`'s itSeq bracket/`.len`
@@ -33697,7 +33696,11 @@ proc cursorPlainType(t: NimNode; depth = 0): bool =
   let k = t.typeKind
   if k in cursorScalarKinds or k == ntyRange: return true
   let impl = t.getTypeImpl
-  case k
+  # RFC-0016 PRC-55d: an instance of a generic object (`GenH[int]`) has the
+  # kind `ntyGenericInst`; its implementation is the instantiated object.
+  let kk = if k == ntyGenericInst and impl.kind == nnkObjectTy: ntyObject
+           else: k
+  case kk
   of ntyDistinct:
     impl.kind == nnkDistinctTy and impl.len == 1 and
       cursorPlainType(impl[0], depth + 1)
@@ -34244,13 +34247,12 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   let k = c.typeKind
   if k in cursorScalarKinds: return ""
   if cursorPlainType(c.getTypeInst):
-    # RFC-0016 PRC-55c. A hook of the type, or of a type it holds, would run
-    # at the walk's `var c = o` (and `=destroy` at scope end); the native
-    # cursor is a bitwise copy that runs none.
-    if cursorHookedType(c.getTypeInst, ctx):
-      return "its type, or a type it holds, has a lifecycle hook (`=copy`, " &
-             "`=sink`, `=dup`, `=destroy`, `=wasMoved`, `=trace`): a cursor " &
-             "of a type with lifecycle hooks is a bitwise copy that runs none"
+    # RFC-0016 PRC-55d. A hook of the type, or of a type it holds, is no
+    # reason to decline: the native cursor is a bitwise copy that runs none
+    # (no `=copy` at the bind, no `=destroy` at scope end), and the plain
+    # local the rewrite keeps is bound without a hook call, as natively. The
+    # walk never sees a hook; the route scan reads each hook's body and a read
+    # of what it may write declines (`feGlobalRouteUnproved`), cursor or not.
     return ""
   if k notin {ntySequence, ntyRef, ntyString}:
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
@@ -48584,51 +48586,6 @@ proc hookProbes(t: NimNode): NimNode =
     nnkElifBranch.newTree(newCall(bindSym"supportsCopyMem", newCall(bindSym"typeof", lv())),
                           nnkDiscardStmt.newTree(newEmptyNode())),
     nnkElse.newTree(newCall(bindSym"symexHookMayHide")))
-
-proc cursorHookedType(t: NimNode; ctx: ParseCtx; depth = 0): bool =
-  ## RFC-0016 PRC-55c. `t` (already known to be built of scalars alone,
-  ## `cursorPlainType`), or a type it holds, has a user lifecycle hook, or
-  ## none can be ruled out. A type whose hooks no probe has read yet is noted
-  ## for the probe (`dupUnprobed`) and counts as hooked: the entry macro
-  ## probes it and parses again, and this answer is then read from
-  ## `typeHooks`. Fail-closed: an unread shape is hooked.
-  if t.isNil or depth > 8: return true
-  let k = t.typeKind
-  if k in cursorScalarKinds or k == ntyRange: return false
-  let nominal = t.kind in {nnkSym, nnkBracketExpr} and
-                k in {ntyObject, ntyDistinct}
-  if nominal:
-    let tk = routeTypeKey(t)
-    if tk.len == 0: return true
-    if tk notin typeHooks:
-      var known = false
-      for u in ctx.dupUnprobed:
-        if routeTypeKey(u) == tk: known = true
-      if not known: ctx.dupUnprobed.add t
-      return true
-    if typeHooks[tk].len > 0 or tk in unprovedTypes or tk in mayHideTypes:
-      return true
-  let impl = t.getTypeImpl
-  case impl.kind
-  of nnkDistinctTy:
-    result = impl.len != 1 or cursorHookedType(impl[0], ctx, depth + 1)
-  of nnkBracketExpr:
-    result = impl.len != 3 or cursorHookedType(impl[2], ctx, depth + 1)
-  of nnkTupleTy, nnkTupleConstr:
-    for f in impl:
-      if cursorHookedType(if f.kind == nnkIdentDefs: f[^2] else: f, ctx,
-                          depth + 1):
-        return true
-    result = false
-  of nnkObjectTy:
-    if impl.len < 3: return true
-    if impl[2].kind == nnkEmpty: return false
-    if impl[2].kind != nnkRecList: return true
-    for f in impl[2]:
-      if f.kind != nnkIdentDefs or cursorHookedType(f[^2], ctx, depth + 1):
-        return true
-    result = false
-  else: result = true  # k2: fail-closed: true: an unread kind may be hooked
 
 proc dupHookProbes*(p: ParseResult): NimNode =
   ## RFC-0016 PRC-44. nil when the parse read the hooks of every type it met at

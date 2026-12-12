@@ -1875,6 +1875,39 @@ proc fbConsOld(k: int) =
   var c {.cursor.} = Mix(n: k, s: @[k])
   c.s[0] = 3
   if c.s[0] == k: symexTarget("hit")
+proc mkS1(k: int): seq[int] = @[k]
+proc dfAddCons(k: int) =
+  ## growth through a cursor over a constructor frees the temporary's buffer
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s.add 3
+  if c.s.len == 2: symexTarget("hit")
+proc dfAddCall(k: int) =
+  guardK()
+  var c {.cursor.} = mkMix(k)
+  c.s.add 3
+  if c.s.len == 3: symexTarget("hit")
+proc dfReplace(k: int) =
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s = @[7, 8, 9]
+  if c.s.len == 3: symexTarget("hit")
+proc dfSeqAdd(k: int) =
+  guardK()
+  var c {.cursor.} = mkS1(k)
+  c.add 3
+  if c.len == 2: symexTarget("hit")
+proc dfSeqRead(k: int) =
+  ## a read and an element write through the cursor stay exact
+  guardK()
+  var c {.cursor.} = mkS1(k)
+  c[0] = 4
+  if c[0] == 4 and c.len == 1: symexTarget("hit")
+proc dfSeqReadOld(k: int) =
+  guardK()
+  var c {.cursor.} = mkS1(k)
+  c[0] = 4
+  if c[0] == k: symexTarget("hit")
 proc fgvRead(m: Mix; k: int): bool =
   var c {.cursor.} = m
   result = c.n == k and c.s[0] == k and c.s.len == 2
@@ -2309,6 +2342,14 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     discard pinExact(fbSeqOld, cur)
     discard pinExact(fbCons, cur)
     discard pinExact(fbConsOld, cur)
+
+  test "growth through a cursor over a built value declines (PRC-55g)":
+    discard pinExact(dfSeqRead, cur)
+    discard pinExact(dfSeqReadOld, cur)
+    pinDecline(dfAddCons, cur, feLocalPragma, needle = "destroyed at scope end")
+    pinDecline(dfAddCall, cur, feLocalPragma, needle = "destroyed at scope end")
+    pinDecline(dfReplace, cur, feLocalPragma, needle = "destroyed at scope end")
+    pinDecline(dfSeqAdd, cur, feLocalPragma, needle = "destroyed at scope end")
 
   test "an aggregate cursor over a by-value formal is exact while nothing writes (PRC-55f)":
     discard pinExact(fgFormal, cur)

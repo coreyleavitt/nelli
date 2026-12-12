@@ -34515,6 +34515,33 @@ proc aggFork(tail0, c, o: NimNode; strs: seq[AggLeaf]; at: int;
                                    copyNimTree(l.src)), ownBr),
     newTree(nnkElse, haltBr)))
 
+proc cursorFreshReason(rest, c, src: NimNode): string =
+  ## RFC-0016 PRC-55g. A cursor over a built value (a call result or a
+  ## constructor) shares its seq leaves with the temporary the value was built
+  ## in, and that temporary is destroyed at scope end on the buffer it first
+  ## held. A read or an element write is exact (the temporary lives to scope
+  ## end); a resize or a reassignment of a seq leaf through the cursor frees
+  ## or moves that buffer and the temporary's destroy then frees it again
+  ## (a double free: a SIGSEGV in the allocator for a capacity-one buffer,
+  ## clean for others), so such a scope declines.
+  const why = "its source is a built value whose temporary is destroyed at " &
+    "scope end on the buffer it first held: a resize or reassignment of a " &
+    "seq through the cursor frees it twice natively (allocator-dependent)"
+  if c.typeKind == ntySequence:
+    if mayResizeSeq(rest, c, 0): return why
+    return ""
+  if cursorAggregate(c):
+    var st: AggScan
+    let probe = copyNimTree(rest)
+    aggMapKids(probe, c, src, @[], false, @[], st)
+    for l in st.leaves:
+      if l.kind != ntySequence: continue
+      var st2: AggScan
+      let ar = copyNimTree(rest)
+      aggMapKids(ar, c, src, l.path, false, @[], st2)
+      if mayResizeSeq(ar, c, 0): return why
+  ""
+
 proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
@@ -34532,11 +34559,13 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   if k notin {ntySequence, ntyRef, ntyString}:
     # RFC-0016 PRC-55b: an object, tuple or array holding managed memory
     # RFC-0016 PRC-55f: a built value is the cursor's own, a plain local
-    if cursorAggregate(c) and cursorFreshValue(src): return ""
+    if cursorAggregate(c) and cursorFreshValue(src):
+      return cursorFreshReason(rest, c, src)
     if cursorAggregate(c): return cursorAggReason(rest, c, src, ctx)
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
            "its plain fields and shares its managed ones (PRC-55b)"
-  if k in {ntySequence, ntyRef} and cursorFreshValue(src): return ""
+  if k in {ntySequence, ntyRef} and cursorFreshValue(src):
+    return cursorFreshReason(rest, c, src)
   if cursorCallView(src):
     return "its source is a call that returns a `var` or `lent` view: an " &
            "address into its argument's storage, not an owned value"

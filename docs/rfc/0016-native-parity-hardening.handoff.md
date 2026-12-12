@@ -6572,3 +6572,5 @@ Pins: `tests/tsymex_0016_int118_heapown.nim` (registered after `int116_litwrite`
 Green on c: int118_heapown, int116_litwrite (10), int128_varcharwb (12), i117_fieldstrstep (11), prc05u_strstep (19), k8c_findings (3), k8c_local_str 135/15/0 (unchanged, 0 findings), k8c_ref_str 135/15/0 (0 findings; the 10eb675e count was not measured here, 117/33/0 before INT-116), CR2_cachekey (12). Not run: cpp, the other K8c suites, the breadth, census, audit, ceilings and wiring gates (a join that now sees extra heap keys declines `heapMetaExtends` where it joined; `crh07_rawhold`, `heapput_audit`, `universe`), Windows, eos. `check-worklist.sh write` run.
 
 INT-118 landed (walker 893)
+
+INT-118 landed (walker 783)

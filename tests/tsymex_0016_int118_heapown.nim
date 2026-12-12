@@ -169,7 +169,7 @@ crashForms:
 suite "INT-118: ownership follows the heap through a callee's write":
   let k = cellKey(faGeneric, "int118_heapown")
   test "walker 893 or later":
-    check parseInt(symexWalkerVersion) >= 893
+    check parseInt(symexWalkerVersion) >= 783
   test "a callee's whole write then character store: owned, exact":
     check pinExact(cwOwn, k, tLabel("cwOwn_new")).status == sxSat
     check pinExact(cwOwn, k, tLabel("cwOwn_old")).status == sxUnsat

@@ -1210,6 +1210,13 @@ type
                       ## is the only carrier of such a kind: its record is a
                       ## `dcFreshSymbol` one with no kind of its own, so
                       ## `verifyTailDefinedKinds` reads the kinds here.
+    tailCrash*: bool
+                      ## RFC-0016 INT-136. On the tail walk (`tailGate`): a
+                      ## crash (`crashRaise`) a path the pins do not rule out
+                      ## reaches. The label is hit before it, so the witness
+                      ## hits the target and then ends the process natively:
+                      ## `verifyTailDefined` reports it and the claim is
+                      ## `witnessUnsafe`.
     tailGate*: bool
                       ## RFC-0016 K10b. This is the whole-run gate's second
                       ## walk (`verifyTailDefined`): `wmFollowConcrete` under

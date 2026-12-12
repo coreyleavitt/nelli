@@ -11842,7 +11842,8 @@ template drainSinkUnion(dst: var seq[SymexErrorInfo]; w: WalkCtx;
 proc verifyTailDefinedKinds(prog: SymexProgram; settings: SymexSettings;
                             ctx: Z3Context; env: Env; initialPC: seq[Z3Bool];
                             pins: seq[Z3Bool]; via: var set[UbKind];
-                            viaSites: var seq[string]): set[UbKind] =
+                            viaSites: var seq[string];
+                            crashes: var bool): set[UbKind] =
   ## RFC-0016 K10b (section 9.1 item 3). The whole-run gate's second walk:
   ## from the entry, in concrete-follow mode under the winner's model `pins`
   ## (`RawWitness.pins`), past the label to a routine exit. The target is a
@@ -11963,20 +11964,23 @@ proc verifyTailDefinedKinds(prog: SymexProgram; settings: SymexSettings;
     loweringDegradeErrors.setLen(lowerBase)
   via = w.tailVia
   viaSites = w.procValueSites
+  crashes = w.tailCrash   # RFC-0016 INT-136
 
 proc verifyTailDefined(prog: SymexProgram; settings: SymexSettings;
                        ctx: Z3Context; env: Env; initialPC: seq[Z3Bool];
                        pins: seq[Z3Bool]):
-                       tuple[all, viaOnly: set[UbKind]; sites: seq[string]] =
+                       tuple[all, viaOnly: set[UbKind]; sites: seq[string];
+                             crashes: bool] =
   ## RFC-0016 W3-z R7. `verifyTailDefinedKinds`, with the kinds an opaque
   ## call added only through the proc-valued variables it calls through
   ## (`WalkCtx.tailVia`) reported apart: `all` is every kind the run is not
   ## shown defined in, `viaOnly` the part of it no other record put there.
   var via: set[UbKind]
   var sites: seq[string]
+  var crashes = false
   let fixed = verifyTailDefinedKinds(prog, settings, ctx, env, initialPC,
-                                     pins, via, sites)
-  (all: fixed + via, viaOnly: via - fixed, sites: sites)
+                                     pins, via, sites, crashes)
+  (all: fixed + via, viaOnly: via - fixed, sites: sites, crashes: crashes)
 
 proc runSymexImpl(prog: SymexProgram,
                   target: SymexTarget,
@@ -12634,6 +12638,8 @@ proc runSymexImpl(prog: SymexProgram,
                                    r.witness.pins)
       if tail.all != {}:
         r.soundness.witnessUndefined = ubOrdinals(tail.all)
+      if tail.crashes:   # RFC-0016 INT-136: the run crashes after the label
+        r.soundness.witnessUnsafe = true
     r
   elif decision.status == sxUnknown:
     # v64 (chapulin catalog #5(b)): Invariant-7 BACKSTOP. Every sxUnknown
@@ -12714,6 +12720,7 @@ proc runSymexImpl(prog: SymexProgram,
         let allFixed = fixed + ubOrdinals(tail.all - tail.viaOnly)
         c.soundness.witnessUndefined = all
         c.undefinedViaOnly = all - allFixed
+        if tail.crashes: c.soundness.witnessUnsafe = true   # RFC-0016 INT-136
         for k in tail.sites:
           if k notin w.procValueSites: w.procValueSites.add k
     RawResult(status: sxUnknown, abstractions: log, obligations: obligationLog,

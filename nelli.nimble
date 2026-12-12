@@ -1845,6 +1845,8 @@ task test, "Run the test suite":
             "tsymex_0016_int118_heapown",
             "tsymex_0016_int135_ownknown",
             "tsymex_0016_int135_ownjoin",
+            # RFC-0016 INT-136: a crash after the target marks the witness unsafe.
+            "tsymex_0016_int136_postcrash",
             # RFC-0016 INT-129: a newString and a literal concat stay ground strings.
             "tsymex_0016_int129_strground",
             # RFC-0016 INT-55: a by-reference base in a parsed routine.

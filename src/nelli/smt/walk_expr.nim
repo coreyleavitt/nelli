@@ -776,6 +776,12 @@ proc crashRaise*(p: Path, typeId: string, w: var WalkCtx) =
      concretelyInfeasible(w.z3, w.concreteEq, p.pc & p.defectSurvivorPc,
                           w.settings):
     return
+  if w.tailGate:
+    # RFC-0016 INT-136: the tail walk runs past the label under the winner's
+    # pins, so a crash a feasible path reaches here is one the witness runs
+    # into after the target.
+    w.tailCrash = true
+    return
   if typeIdToDefectKind(typeId) in w.settings.defectExclusions:
     haltExcludedDefect(p, typeId, w)   ## RFC-0016 K7b (W-16)
     return

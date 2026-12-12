@@ -660,12 +660,82 @@ proc dCursorVarArg(k: int) =
   var c {.cursor.} = s
   growVar(c)
   if s.len == 1: symexTarget("hit")
-proc dGlobalThrough(k: int) =
+proc gGlobalThrough(k: int) =
+  ## a write through a cursor of a module-level seq (PRC-59)
   guardK()
   gs = @[k]
   var c {.cursor.} = gs
   c[0] = 9
   if gs[0] == 9: symexTarget("hit")
+proc gGlobalThroughOld(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  c[0] = 9
+  if gs[0] == k: symexTarget("hit")
+proc wgCur() =
+  var c {.cursor.} = gs
+  c[0] = 9
+proc wgCur2() = wgCur()
+proc wgCurGrow() =
+  var c {.cursor.} = gs
+  c.add 1
+proc gCalleeCursor(k: int) =
+  ## the store is a cursor's, two calls deep: a store to the global
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  wgCur2()
+  if c[0] == 9 and gs[0] == 9: symexTarget("hit")
+proc gCalleeCursorOld(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  wgCur2()
+  if c[0] == k: symexTarget("hit")
+proc gCalleeCursorPlain(k: int) =
+  ## a caller with no cursor of its own: the callee's cursor store is the
+  ## global's (the summary reads the spelled body)
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  wgCur()
+  if gs[0] == 9: symexTarget("hit")
+proc dCalleeCursorGrow(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  wgCurGrow()
+  if c.len == 1: symexTarget("hit")
+let glA = @[1, 2]
+proc xModLet(k: int) =
+  ## a module-level `let` seq: natively a defined write into its heap buffer
+  guardK()
+  var c {.cursor.} = glA
+  c[0] = k
+  if glA[0] == k: symexTarget("hit")
+proc xLet(k: int) =
+  guardK()
+  let s = @[k, k]
+  var c {.cursor.} = s
+  c[0] = 9
+  if s[0] == 9 and s[1] == k: symexTarget("hit")
+proc xLetOld(k: int) =
+  guardK()
+  let s = @[k, k]
+  var c {.cursor.} = s
+  c[0] = 9
+  if s[0] == k: symexTarget("hit")
+const cs = @[1, 2]
+proc dConstSeq(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  c[0] = k
+  if k == 3: symexTarget("hit")
+proc dConstSeqRead(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  if c[0] == 1 and k == 3: symexTarget("hit")
 proc dCalleeGrow(k: int) =
   guardK()
   gs = @[k]
@@ -678,11 +748,116 @@ proc dCalleeWhole(k: int) =
   var c {.cursor.} = gs
   wgWhole()
   if c[0] == 7: symexTarget("hit")
-proc dGlobalRef(k: int) =
+proc gGlobalRef(k: int) =
   guardK()
   gr = RR(x: k)
   var c {.cursor.} = gr
   gr.x = 9
+  if c.x == 9: symexTarget("hit")
+proc gGlobalRefOld(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  gr.x = 9
+  if c.x == k: symexTarget("hit")
+proc gGlobalRefThrough(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  c.x = 9
+  if gr.x == 9: symexTarget("hit")
+proc gGlobalRefThroughOld(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  c.x = 9
+  if gr.x == k: symexTarget("hit")
+proc bumpGr() = gr.x = 5
+proc bumpGr2() = bumpGr()
+proc gGlobalRefCallee(k: int) =
+  ## a callee stores a field of the global's cell: the cell stays
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  bumpGr2()
+  if c.x == 5: symexTarget("hit")
+proc gGlobalRefCalleeOld(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  bumpGr2()
+  if c.x == k: symexTarget("hit")
+proc setGr() = gr = RR(x: 9)
+proc setGr2() = setGr()
+proc dGlobalRefAssign(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  setGr()
+  if c.x == 9: symexTarget("hit")
+proc dGlobalRefAssign2(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  setGr2()
+  if c.x == 9: symexTarget("hit")
+proc dGlobalRefKept(k: int) =
+  ## a kept owner of the cell, then the global reassigned while the cursor
+  ## lives: natively the cursor reads the kept cell (probe P10: `2 2`)
+  guardK()
+  gr = RR(x: k)
+  var keep = gr
+  var c {.cursor.} = gr
+  c.x = 2
+  gr = RR(x: 9)
+  if c.x == 2 and keep.x == 2: symexTarget("hit")
+proc setVarRR(q: var RR) = q = RR(x: 9)
+proc setVarRR2(q: var RR) = setVarRR(q)
+proc dVarActual(k: int) =
+  ## `gr` passed as a `var` actual: the callee never names `gr`
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  setVarRR(gr)
+  if c.x == 9: symexTarget("hit")
+proc dVarActual2(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  setVarRR2(gr)
+  if c.x == 9: symexTarget("hit")
+proc viaVarActual() = setVarRR(gr)
+proc dVarActualCallee(k: int) =
+  ## the `var` actual is in a callee that names `gr`
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  viaVarActual()
+  if c.x == 9: symexTarget("hit")
+proc dVarActualParam(k: int) =
+  guardK()
+  var c {.cursor.} = gr
+  setVarRR(gr)
+  if c.x == 9: symexTarget("hit")
+proc vVarActualAfter(k: int) =
+  ## the move follows the cursor's last use: the live range ends first
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  let seen = c.x
+  setVarRR(gr)
+  if seen == k and gr.x == 9: symexTarget("hit")
+proc vVarActualAfterOld(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  let seen = c.x
+  setVarRR(gr)
+  if seen == 9: symexTarget("hit")
+proc dVarParamCursor(r: var RR; k: int) =
+  guardK()
+  var c {.cursor.} = r
+  setVarRR(r)
   if c.x == 9: symexTarget("hit")
 proc dRefReassign(k: int) =
   guardK()
@@ -944,8 +1119,47 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     pinDecline(dNestedCursor, cur, feLocalPragma, needle = "cursor is resized")
     pinDecline(dGlobalGrow, cur, feLocalPragma, needle = "cursor is resized")
 
-  test "a write through a cursor of a global declines":
-    pinDecline(dGlobalThrough, cur, feLocalPragma, needle = "written through")
+  test "a write through a cursor of a module-level seq is exact (PRC-59)":
+    discard pinExact(gGlobalThrough, cur)
+    discard pinExact(gGlobalThroughOld, cur)
 
-  test "a cursor of a module-level ref declines":
-    pinDecline(dGlobalRef, cur, feLocalPragma, needle = "module-level ref")
+  test "a cursor store in a callee, two calls deep, is a store to the global (PRC-59)":
+    discard pinExact(gCalleeCursor, cur)
+    discard pinExact(gCalleeCursorOld, cur)
+    discard pinExact(gCalleeCursorPlain, cur)
+
+  test "a callee that resizes through its own cursor keeps the decline (PRC-59)":
+    pinDecline(dCalleeCursorGrow, cur, feLocalPragma, needle = "reached by a callee")
+
+  test "a write through a cursor of a `let` seq is exact (PRC-59)":
+    discard pinExact(xLet, cur)
+    discard pinExact(xLetOld, cur)
+    discard pinExact(xModLet, cur)
+
+  test "a cursor of a `const` seq declines by name (PRC-59)":
+    pinDecline(dConstSeq, cur, feLocalPragma, needle = "`const`")
+    pinDecline(dConstSeqRead, cur, feLocalPragma, needle = "`const`")
+
+  test "a cursor of a module-level ref no routine reassigns is exact (PRC-59)":
+    discard pinExact(gGlobalRef, cur)
+    discard pinExact(gGlobalRefOld, cur)
+    discard pinExact(gGlobalRefThrough, cur)
+    discard pinExact(gGlobalRefThroughOld, cur)
+    discard pinExact(gGlobalRefCallee, cur)
+    discard pinExact(gGlobalRefCalleeOld, cur)
+
+  test "a cursor of a module-level ref a callee reassigns declines (PRC-59)":
+    pinDecline(dGlobalRefAssign, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dGlobalRefAssign2, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dGlobalRefKept, cur, feLocalPragma, needle = "reassign")
+
+  test "a `var` actual of the cursor's global ref declines (PRC-59)":
+    pinDecline(dVarActual, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarActual2, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarActualCallee, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarActualParam, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarParamCursor, cur, feLocalPragma, needle = "plain local")
+
+  test "a `var` actual after the cursor's last use is exact (PRC-59)":
+    discard pinExact(vVarActualAfter, cur)
+    discard pinExact(vVarActualAfterOld, cur)

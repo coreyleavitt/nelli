@@ -11372,6 +11372,75 @@ proc addrActualMayAlias(n: NimNode; i: int; lv, root: NimNode;
       if typeReachesCell(a.getTypeInst, cells, seen): return true
   false
 
+proc cursorDeclOf(st: NimNode): NimNode =
+  ## The `IdentDefs` of a single-name `var` / `let` section that carries
+  ## `{.cursor.}` and an initialiser, nil otherwise (a declaration already
+  ## marked declined is nil too: its pragma is no bare name).
+  if st.kind notin {nnkVarSection, nnkLetSection} or st.len != 1: return nil
+  let d = st[0]
+  if d.kind != nnkIdentDefs or d.len != 3 or d[2].kind == nnkEmpty or
+     d[0].kind != nnkPragmaExpr or d[0].len != 2 or d[0][0].kind != nnkSym:
+    return nil
+  if d[0][1].kind != nnkPragma or d[0][1].len != 1: return nil
+  let p = d[0][1][0]
+  if p.kind in {nnkIdent, nnkSym} and p.strVal == "cursor": d else: nil
+
+proc substCursor(n, c, e: NimNode) =
+  ## Each occurrence of the symbol `c` below `n` becomes a copy of `e`.
+  for i in 0 ..< n.len:
+    let ch = n[i]
+    if ch.kind == nnkSym and ch == c: n[i] = copyNimTree(e)
+    else: substCursor(ch, c, e)
+
+
+var aliasSpelledMemo {.compileTime.}: Table[string, NimNode]
+  ## RFC-0016 PRC-59. `aliasSpelledBody`, one entry per routine.
+
+proc aliasSpelledBody(impl: NimNode; r: NimNode = nil): NimNode =
+  ## RFC-0016 PRC-59 (fork F5). The body of the routine `impl` (`impl[6]`)
+  ## with every `{.cursor.}` over a seq, a ref or a string spelled as its
+  ## source expression, unconditionally and with no proof, the declaration
+  ## dropped. A cursor shares its source's storage, so a store through it is
+  ## a store to the source; the walk spells only a PROVEN cursor
+  ## (`rewriteCursorLocals`), but a may-summary of the routine read by name
+  ## (`calleeOuterSyms`, `calleeStoresElementsOnly`, `calleeMayResizeGlobal`,
+  ## `mayResizeSeq` through a `var` formal) may only grow by the spelling, so
+  ## it reads this body. A routine without a cursor returns `impl[6]` itself.
+  ## Memoised per routine (`r`, the routine's symbol, keys it; none: no memo).
+  let body = impl[6]
+  if body == nil: return body
+  let key = if r != nil and r.kind == nnkSym:
+              macros.strVal(r) & "@" & r.lineInfo
+            else: ""
+  if key.len > 0 and key in aliasSpelledMemo: return aliasSpelledMemo[key]
+  proc has(x: NimNode): bool =
+    if cursorDeclOf(x) != nil: return true
+    for c in x:
+      if has(c): return true
+    false
+  result = body
+  if has(body):
+    let copy = copyNimTree(body)
+    proc walk(x: NimNode) =
+      if x.kind == nnkStmtList:
+        var i = 0
+        while i < x.len:
+          let d = cursorDeclOf(x[i])
+          if d != nil and d[0][0].kind == nnkSym and
+             d[0][0].typeKind in {ntySequence, ntyRef, ntyString}:
+            let c = d[0][0]
+            let e = unwrapHidden(d[2])
+            for j in i + 1 ..< x.len:
+              if x[j].kind == nnkSym and x[j] == c: x[j] = copyNimTree(e)
+              else: substCursor(x[j], c, e)
+            x.del(i)
+          else:
+            inc i
+      for c in x: walk(c)
+    walk(copy)
+    result = copy
+  if key.len > 0: aliasSpelledMemo[key] = result
+
 proc calleeOuterSyms*(calleeSym: NimNode): seq[NimNode] =
   ## RFC-0005 S8au. The variables outside its own frame that a call of
   ## `calleeSym` can reach while it runs: every module-level global its
@@ -11409,7 +11478,7 @@ proc calleeOuterSyms*(calleeSym: NimNode): seq[NimNode] =
     if isNestedRoutine(r):
       for s in nestedCaptureSyms(impl):
         if symIncl(accSet, s): acc.add s
-    scan(body(impl), acc, work)
+    scan(aliasSpelledBody(impl, r), acc, work)   # PRC-59: cursors spelled
   acc
 
 proc outerReachesCell(outer, heapSteps: seq[NimNode]): NimNode =
@@ -32716,7 +32785,8 @@ proc mayResizeSeq(n, s: NimNode; calleeDepth = -1): bool =
             let fs = byRefFormalSym(impl, j - 1)
             if not fs.ok or fs.isPtr: return true
             let fb = formalInBody(impl, fs.f)
-            if fb.isNil or mayResizeSeq(impl[6], fb, calleeDepth + 1):
+            if fb.isNil or mayResizeSeq(aliasSpelledBody(impl, n[0]), fb,
+                                        calleeDepth + 1):
               return true
           elif mayResizeSeq(n[j], s, calleeDepth): return true
         return false
@@ -32872,9 +32942,10 @@ proc calleeMayResizeGlobal(callee, g: NimNode; opaque: var bool;
     if symKind(r) == nskMethod: return true
     let impl = resolveRoutineImpl(r)
     if impl == nil or impl.len < 7: return true
-    if mayResizeSeq(impl[6], g, 0): return true
-    if elemStr and elemStrMayMove(impl[6], g): return true
-    var todo = @[impl[6]]
+    let sb = aliasSpelledBody(impl, r)   # RFC-0016 PRC-59
+    if mayResizeSeq(sb, g, 0): return true
+    if elemStr and elemStrMayMove(sb, g): return true
+    var todo = @[sb]
     while todo.len > 0:
       let m = todo.pop
       if m.kind == nnkSym:
@@ -33292,8 +33363,9 @@ proc calleeStoresElementsOnly(callee, root: NimNode): bool =
     if opaqueRoutine(r) or isNestedRoutine(r): return false
     let impl = resolveRoutineImpl(r)
     if impl == nil or impl.len < 7: return false
-    if mayResizeSeq(impl[6], root, 0): return false
-    collect(impl[6], work)
+    let sb = aliasSpelledBody(impl, r)   # RFC-0016 PRC-59
+    if mayResizeSeq(sb, root, 0): return false
+    collect(sb, work)
   true
 
 proc callReaches(n, root: NimNode; elementCallees = false): bool =
@@ -33505,26 +33577,6 @@ proc cursorPlainType(t: NimNode; depth = 0): bool =
     true
   else: false  # k2: fail-closed: false: the cursor keeps its named decline
 
-proc cursorDeclOf(st: NimNode): NimNode =
-  ## The `IdentDefs` of a single-name `var` / `let` section that carries
-  ## `{.cursor.}` and an initialiser, nil otherwise (a declaration already
-  ## marked declined is nil too: its pragma is no bare name).
-  if st.kind notin {nnkVarSection, nnkLetSection} or st.len != 1: return nil
-  let d = st[0]
-  if d.kind != nnkIdentDefs or d.len != 3 or d[2].kind == nnkEmpty or
-     d[0].kind != nnkPragmaExpr or d[0].len != 2 or d[0][0].kind != nnkSym:
-    return nil
-  if d[0][1].kind != nnkPragma or d[0][1].len != 1: return nil
-  let p = d[0][1][0]
-  if p.kind in {nnkIdent, nnkSym} and p.strVal == "cursor": d else: nil
-
-proc substCursor(n, c, e: NimNode) =
-  ## Each occurrence of the symbol `c` below `n` becomes a copy of `e`.
-  for i in 0 ..< n.len:
-    let ch = n[i]
-    if ch.kind == nnkSym and ch == c: n[i] = copyNimTree(e)
-    else: substCursor(ch, c, e)
-
 proc cursorInitsOf(n, c: NimNode; e: NimNode = nil) =
   ## A cursor declared over `c` is declared over `e` (a cursor of a cursor),
   ## or, with no `e`, over nothing: the declaration of another cursor is no
@@ -33616,6 +33668,49 @@ proc cursorNeutral(n, c, s: NimNode; nested = true) =
     else:
       cursorNeutral(ch, c, s, nested)
 
+proc refGlobalMaybeReassigned(n, g: NimNode): bool =
+  ## RFC-0016 PRC-59. Running `n` may reassign the module-level ref `g` in a
+  ## routine it reaches: a user routine named in `n`, or in the (cursor-
+  ## spelled, `aliasSpelledBody`) body of one it reaches, that reaches `g`
+  ## (`calleeOuterSyms`) and names it other than as the base of a field
+  ## access or dereference (`refSymMoved`); a method, an opaque routine, a
+  ## call through a value or foreign code may.
+  var work: seq[NimNode]
+  var seen: SymSet
+  proc collect(x: NimNode): bool =
+    if x == nil: return false
+    if x.kind == nnkSym:
+      if isUserRoutine(x) and not isNestedRoutine(x): work.add x
+      return false
+    if x.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
+                  nnkCallStrLit, nnkHiddenCallConv} and x.len > 0 and
+       (x[0].kind != nnkSym or symKind(x[0]) in
+        {nskVar, nskLet, nskParam, nskForVar, nskTemp}):
+      return true
+    if x.kind == nnkPragma and foreignWriteNode(x): return true
+    if x.kind == nnkCast: return true
+    if x.kind == nnkDerefExpr and x.len == 1 and
+       x[0].typeKind in {ntyPtr, ntyPointer} and
+       (x[0].typeKind == ntyPointer or
+        sameType(x.getTypeInst, g.getTypeInst)):
+      return true   # a store through a pointer to the ref variable
+    for c in x:
+      if collect(c): return true
+    false
+  if collect(n): return true
+  var i = 0
+  while i < work.len:
+    let r = work[i]
+    inc i
+    if not symIncl(seen, r): continue
+    if not containsSym(calleeOuterSyms(r), g): continue
+    if symKind(r) == nskMethod or opaqueRoutine(r): return true
+    let impl = resolveRoutineImpl(r)
+    if impl == nil or impl.len < 7: return true
+    let sb = aliasSpelledBody(impl, r)
+    if refSymMoved(sb, g) or addrTakenIn(sb, g) or collect(sb): return true
+  false
+
 proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
@@ -33635,6 +33730,16 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
            "its plain fields and shares its managed ones (PRC-55b)"
   let s = unwrapHidden(src)
+  if s.kind == nnkSym and symKind(s) == nskConst and
+     k in {ntySequence, ntyString}:
+    # RFC-0016 PRC-59. Natively a write through a cursor of a `const` seq
+    # is a deterministic SIGSEGV (probe P10: the payload is static,
+    # read-only data); the literal-payload machinery of INT-116 covers a
+    # string's bytes, not a seq const's payload, so the cursor keeps a
+    # named decline.
+    return "its source is a `const`: a write through the cursor stores " &
+           "into read-only static data (a SIGSEGV natively), and the " &
+           "payload of a seq `const` is not modelled"
   if s.kind != nnkSym or symKind(s) notin {nskVar, nskLet}:
     return "its source is not a plain local or global variable (a field, " &
            "an element, a formal or a call result)"
@@ -33643,8 +33748,13 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   cursorInitsOf(rc, c, s)
   if k == ntyRef:
     if isModuleGlobal(s):
-      return "its source is a module-level ref, which any routine may reassign"
-    if rootReachedByPointer(s, @[]):
+      # RFC-0016 PRC-59. A global is always "reached by a pointer" to
+      # `rootReachedByPointer`; here the scope and the routines it reaches
+      # are read for an `addr` of the ref or a store through a `ptr` to it
+      # (`refGlobalMaybeReassigned`).
+      if addrTakenIn(rest, s):
+        return "its source ref has its address taken"
+    elif rootReachedByPointer(s, @[]):
       return "its source ref has its address taken"
     if refSymMoved(rc, c):
       return "the cursor is reassigned, passed on as `var`, or reached from " &
@@ -33655,6 +33765,13 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     if refSymMoved(sub, s):
       return "its source ref is reassigned or reached from a routine while " &
              "the cursor is in scope: natively the cursor then dangles"
+    if isModuleGlobal(s) and refGlobalMaybeReassigned(sub, s):
+      # RFC-0016 PRC-59. A kept owner would keep the cell alive and the
+      # cursor would read it (probe P10: `2 2`); that model is not built.
+      return "its source is a module-level ref that a routine called while " &
+             "the cursor is in scope may reassign (or an indirect call may): " &
+             "natively the cursor reads the cell a kept owner holds, which " &
+             "is not modelled"
     return ""
   # a seq
   let rcN = copyNimTree(rc)
@@ -33663,10 +33780,6 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     return "the cursor is resized, reassigned, passed on, captured or " &
            "copied, or a nested routine is called, which may move its " &
            "storage away from the source's"
-  if symKind(s) == nskLet or isModuleGlobal(s):
-    if mayWriteRoot(rc, c, @[]).len > 0:
-      return "the cursor is written through, and its source is a `let` or " &
-             "a module-level variable a callee's effects are read from by name"
   let sub = copyNimTree(rest)
   cursorNeutral(sub, c, s, nested = false)
   substCursor(sub, c, s)

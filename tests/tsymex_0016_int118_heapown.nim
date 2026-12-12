@@ -139,8 +139,25 @@ proc mCallee(n: int) =
   inc(p[][n])
   symexTarget("mCallee_ok")
 
+# --- `$` of a string is the identity: the result shares the argument's bytes --
+proc dLit(n: int) =
+  if n != 0: return
+  let s = "ab"
+  var t = $s
+  inc(t[n])
+  symexTarget("dLit_ok")
+proc dOwn(n: int) =
+  if n != 0: return
+  var s = "ab"
+  s[1] = 'z'
+  var t = $s
+  inc(t[n])
+  if t == "bz": symexTarget("dOwn_new")
+  if t == "az": symexTarget("dOwn_old")
+
 crashForms:
   case crashForm()
+  of "dLit": dLit(0)
   of "cwLit": cwLit(0)
   of "cwLitUntouched": cwLitUntouched(0)
   of "mBothLit": mBothLit(0)
@@ -187,9 +204,17 @@ suite "INT-118: ownership follows the heap through a merge of heaps":
   test "a merge of callees' writes":
     check pinFind(mCallee, tNilAccess()).status == sxRaised
 
+suite "INT-118: `$` of a string is the identity":
+  let k = cellKey(faGeneric, "int118_heapown_dollar")
+  test "`$` of a literal's string shares its bytes: the crash":
+    check pinExact(dLit, k, tLabel("dLit_ok")).status == sxRaised
+  test "`$` of an owned string is owned":
+    check pinExact(dOwn, k, tLabel("dOwn_new")).status == sxSat
+    check pinExact(dOwn, k, tLabel("dOwn_old")).status == sxUnsat
+
 suite "INT-118: each crash form dies natively":
   test "SIGSEGV":
-    for f in ["cwLit", "cwLitUntouched", "mBothLit", "mMixed", "mOneArmLit",
+    for f in ["dLit", "cwLit", "cwLitUntouched", "mBothLit", "mMixed", "mOneArmLit",
               "mCallee"]:
       let c = runCrashForm(f)
       checkpoint f & ": rc=" & $c.rc & "\n" & c.output

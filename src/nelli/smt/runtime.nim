@@ -8335,7 +8335,6 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   let chainHeap = pending.didMutate
   let descentBase = Path(pc: @[], env: descentEnv,
                          taint: {},  ## RFC-0005 S1: descent starts clean
-                         strOwn: pending.callerStrOwn,   ## SND-STRLIT-E
                          heaps: (if chainHeap: pending.exitHeaps
                                  else: pending.callerHeaps),
                          heapDepth: pending.callerHeapDepth,

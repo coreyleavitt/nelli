@@ -906,25 +906,9 @@ proc objectCellStore(ctx: Z3Context; p: Path; ty: IRType; refAst: Z3AnyAst;
                            ty.fields[i]):
       heapPut(p, c.key, c.arr, hwStore)
 
-proc addrCellValue*(ctx: Z3Context; p: Path; ty: IRType;
-                   refAst: Z3AnyAst): SymVal =
-  ## RFC-0005 S8ax. The value of the address cell at `refAst` on `p`.
-  ## RFC-0005 S8be: a case object's, from its field-split heaps.
-  ## RFC-0005 S8bs: and an object's (`objectCellValue`). It was read from
-  ## the whole-pointee heap (`<T>__@.f`), which no `p[].f` reads or writes:
-  ## a write through a pointer to the variable (`gpb[].x = 5`, in its own
-  ## frame or a callee's) never reached it, and a write to it by name never
-  ## reached the pointer.
-  if ty.kind == itVariant: return variantCellValue(ctx, p, ty, refAst)
-  if ty.kind == itMultiVariant: return multiVariantCellValue(ctx, p, ty, refAst)
-  if fieldSplitPointee(ty): return objectCellValue(ctx, p, ty, refAst)
-  let cell = heapCellArrays(ctx, p, refPointeeTypeId(ty), allocRefSort(ctx, ty),
-                            ty)
-  heapCellSelect(ctx, cell, refAst, ty)
-
 # RFC-0016 SND-STRLIT-D. Whose memory a string held in a heap cell is
-# (`Path.strOwn`): a ref to Bool array per string field heap, recorded with
-# the stores the walk models (a field write, an object constructor's field)
+# (`strOwnKey`, in `Path.heaps`): a ref to Bool array per string field heap,
+# recorded with the stores the walk models (a field write, an object constructor's field)
 # and read back as `SymVal.strOwnT`.
 
 func sameRawAst(a, b: Z3AnyAst): bool =
@@ -963,32 +947,78 @@ proc stampStrLeaves(sv: var SymVal; terms: seq[Option[Z3Bool]]; n: var int) =
     if n < terms.len: sv.strOwnT = terms[n]
     inc n
 
+func strOwnKey*(key: string): string =
+  ## RFC-0016 INT-118. The heap, among the path's `heaps`, that says whose
+  ## memory each string of the string heap `key` holds: a ref to Bool array.
+  ## No `@` of `key` is kept (`__@` reads as a case branch's, `@` alone as a
+  ## model array of the walk), and no id prefix is shared with a pointee's.
+  "@own/" & key.replace('@', '%')
+
+func strOwnValKey*(key: string): string =
+  ## RFC-0016 INT-118. The heap `strOwnKey(key)` was recorded beside: the
+  ## string heap's array as it was when the bit was stored.
+  "@ownv/" & key.replace('@', '%')
+
+proc strOwnRecorded(p: Path; key: string; arr: Z3AnyAst): bool =
+  ## The ownership heap of `key` describes `arr`, the string heap as it is:
+  ## its snapshot is that very term.
+  p.heaps.hasKey(strOwnKey(key)) and p.heaps.hasKey(strOwnValKey(key)) and
+    sameRawAst(p.heaps[strOwnValKey(key)], arr)
+
 proc strOwnWrite*(ctx: Z3Context; p: Path; key: string; preArr: Z3AnyAst;
                   refSort: RawZ3Sort; refAst: Z3AnyAst; v: SymVal) =
   ## The string `v` was stored at `refAst` of the field heap `key`, whose
   ## array was `preArr` before the store (`p.heaps[key]` is the new one).
+  ## RFC-0016 INT-118: the bit is kept in the path's heaps, beside the heap
+  ## it describes (`strOwnKey`, `strOwnValKey`), so it travels with the heap
+  ## through every carry the walk makes of one (a fork, a callee's exit, a
+  ## merge of exits, a join): each of them already treats the heaps as one
+  ## table of arrays. A store the walk does not model changes the string
+  ## heap alone, leaving the snapshot behind, which makes the record unread.
   if not p.heaps.hasKey(key): return
   var base: Z3AnyAst
-  if p.strOwn.hasKey(key) and sameRawAst(p.strOwn[key].val, preArr):
-    base = p.strOwn[key].own
+  if strOwnRecorded(p, key, preArr):
+    base = p.heaps[strOwnKey(key)]
   else:
     let arrSort = ctx.checkErr Z3_mk_array_sort(ctx.raw, refSort,
                                                 ctx.checkErr Z3_mk_bool_sort(ctx.raw))
     let sym = ctx.checkErr Z3_mk_string_symbol(ctx.raw, ("ownin_" & key).cstring)
     base = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_const(ctx.raw, sym, arrSort))
   let bit = ownBit(v)
-  p.strOwn[key] = (val: p.heaps[key],
-                   own: wrap[Z3AnyAst](ctx, checkedStore(ctx, base.raw,
-                                                         refAst.raw, bit.raw)))
+  heapPut(p, strOwnKey(key),
+          wrap[Z3AnyAst](ctx, checkedStore(ctx, base.raw, refAst.raw, bit.raw)),
+          hwStore)
+  heapPut(p, strOwnValKey(key), p.heaps[key], hwStore)
 
 proc strOwnRead*(ctx: Z3Context; p: Path; key: string; curArr: Z3AnyAst;
                  refAst: Z3AnyAst): Option[Z3Bool] =
   ## Whether the string at `refAst` of the field heap `key` (now `curArr`)
-  ## owns its memory, when a modelled store recorded it.
-  if p.strOwn.hasKey(key) and sameRawAst(p.strOwn[key].val, curArr):
-    return some(wrap[Z3Bool](ctx, checkedSelect(ctx, p.strOwn[key].own.raw,
+  ## owns its memory, when the walk recorded it for this very heap.
+  if strOwnRecorded(p, key, curArr):
+    return some(wrap[Z3Bool](ctx, checkedSelect(ctx, p.heaps[strOwnKey(key)].raw,
                                                 refAst.raw)))
   none(Z3Bool)
+
+proc addrCellValue*(ctx: Z3Context; p: Path; ty: IRType;
+                   refAst: Z3AnyAst): SymVal =
+  ## RFC-0005 S8ax. The value of the address cell at `refAst` on `p`.
+  ## RFC-0005 S8be: a case object's, from its field-split heaps.
+  ## RFC-0005 S8bs: and an object's (`objectCellValue`). It was read from
+  ## the whole-pointee heap (`<T>__@.f`), which no `p[].f` reads or writes:
+  ## a write through a pointer to the variable (`gpb[].x = 5`, in its own
+  ## frame or a callee's) never reached it, and a write to it by name never
+  ## reached the pointer.
+  if ty.kind == itVariant: return variantCellValue(ctx, p, ty, refAst)
+  if ty.kind == itMultiVariant: return multiVariantCellValue(ctx, p, ty, refAst)
+  if fieldSplitPointee(ty): return objectCellValue(ctx, p, ty, refAst)
+  let cell = heapCellArrays(ctx, p, refPointeeTypeId(ty), allocRefSort(ctx, ty),
+                            ty)
+  result = heapCellSelect(ctx, cell, refAst, ty)
+  if result.kind == svString and cell.len == 1:
+    # RFC-0016 INT-118: a string read out of the cell (the variable taking
+    # what a write through a pointer left there) knows whose memory it is,
+    # where the heap records it (`strOwnRead`, defined below)
+    result.strOwnT = strOwnRead(ctx, p, cell[0].key, cell[0].arr, refAst)
 
 proc arrayLocIx(ix: SymVal; n: int): Option[int] =
   ## RFC-0005 S8bu. The position an array step's index (`locGet`) names,

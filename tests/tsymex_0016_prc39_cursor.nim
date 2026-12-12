@@ -1289,8 +1289,137 @@ proc dConstVar(k: int) =
   setE(c)
   if k == 3: symexTarget("hit")
 
+# ---- PRC-56b ----------------------------------------------------------------
+proc nrBind(k: int) =
+  ## a field cursor through a nil ref: natively a SIGSEGV at the bind
+  guardK()
+  var r: RM
+  var c {.cursor.} = r.s
+  if c.len == k: symexTarget("hit")
+proc nrTry(k: int) =
+  ## the SIGSEGV is no exception: no `except` catches it
+  guardK()
+  var r: RM
+  try:
+    var c {.cursor.} = r.s
+    if c.len == k: symexTarget("hit")
+  except NilAccessDefect:
+    symexTarget("caught")
+proc ftRead(s: seq[int]; k: int): bool =
+  var c {.cursor.} = s
+  c[0] == k
+proc ftReadOld(s: seq[int]; k: int): bool =
+  var c {.cursor.} = s
+  c[0] == k + 1
+proc ftLocal(k: int): bool =
+  var s = @[k, k]
+  var c {.cursor.} = s
+  s[0] = 9
+  c[0] == 9
+proc ftLocalOld(k: int): bool =
+  var s = @[k, k]
+  var c {.cursor.} = s
+  s[0] = 9
+  c[0] == k
+proc fTrailFormal(k: int) =
+  guardK()
+  if ftRead(@[k, k], k): symexTarget("hit")
+proc fTrailFormalOld(k: int) =
+  guardK()
+  if ftReadOld(@[k, k], k): symexTarget("hit")
+proc fTrailLocal(k: int) =
+  guardK()
+  if ftLocal(k): symexTarget("hit")
+proc fTrailLocalOld(k: int) =
+  guardK()
+  if ftLocalOld(k): symexTarget("hit")
+proc aElem(k: int) =
+  guardK()
+  var arr = [@[k], @[k]]
+  var c {.cursor.} = arr[1]
+  arr[1][0] = 9
+  if c[0] == 9 and arr[0][0] == k: symexTarget("hit")
+proc aElemOld(k: int) =
+  guardK()
+  var arr = [@[k], @[k]]
+  var c {.cursor.} = arr[1]
+  arr[1][0] = 9
+  if c[0] == k: symexTarget("hit")
+proc dArrReplace(k: int) =
+  guardK()
+  var arr = [@[k], @[k]]
+  var c {.cursor.} = arr[1]
+  arr[1] = @[5]
+  if c[0] == k: symexTarget("hit")
+proc dArrWhole(k: int) =
+  guardK()
+  var arr = [@[k], @[k]]
+  var c {.cursor.} = arr[1]
+  arr = [@[5], @[5]]
+  if c[0] == k: symexTarget("hit")
+proc eExprIdx(k: int) =
+  guardK()
+  var ss = @[@[k], @[k], @[k]]
+  var i = 1
+  var c {.cursor.} = ss[i + 1]
+  ss[2][0] = 9
+  if c[0] == 9: symexTarget("hit")
+proc eExprIdxOld(k: int) =
+  guardK()
+  var ss = @[@[k], @[k], @[k]]
+  var i = 1
+  var c {.cursor.} = ss[i + 1]
+  ss[2][0] = 9
+  if c[0] == k: symexTarget("hit")
+proc eExprIdxOther(k: int) =
+  guardK()
+  var ss = @[@[k], @[k], @[k]]
+  var i = 1
+  var c {.cursor.} = ss[i * 2 - 1]
+  ss[0][0] = 9
+  ss[2][0] = 9
+  if c[0] == k: symexTarget("hit")
+proc eExprIdxOtherOld(k: int) =
+  guardK()
+  var ss = @[@[k], @[k], @[k]]
+  var i = 1
+  var c {.cursor.} = ss[i * 2 - 1]
+  ss[0][0] = 9
+  ss[2][0] = 9
+  if c[0] == 9: symexTarget("hit")
+proc dExprIdxWritten(k: int) =
+  guardK()
+  var ss = @[@[k], @[3], @[4]]
+  var i = 1
+  var c {.cursor.} = ss[i + 1]
+  i = 0
+  if c[0] == k: symexTarget("hit")
+proc dExprIdxCall(k: int) =
+  guardK()
+  gs = @[1]
+  var ss = @[@[k], @[3], @[4]]
+  var c {.cursor.} = ss[gs[0]]
+  if c[0] == k: symexTarget("hit")
+proc pureTwice(a: int): int = a + 1
+proc fvPure(s: seq[int]; k: int): bool =
+  var c {.cursor.} = s
+  let t = pureTwice(k)
+  result = c[0] == t
+proc fvPureOld(s: seq[int]; k: int): bool =
+  var c {.cursor.} = s
+  let t = pureTwice(k)
+  result = c[0] == k
+proc fFormalPure(k: int) =
+  guardK()
+  if fvPure(@[k + 1, k], k): symexTarget("hit")
+proc fFormalPureOld(k: int) =
+  guardK()
+  if fvPureOld(@[k + 1, k], k): symexTarget("hit")
+
 crashForms:
   case crashForm()
+  of "nrBind": nrBind(3)
+  of "nrTry": nrTry(3)
   of "cwStore": cwStore(3)
   of "cwAfterLabel": cwAfterLabel(3)
   else: discard
@@ -1546,6 +1675,40 @@ suite "RFC-0016 PRC-39: an exact local cursor":
   test "a cursor over a formal written through or beside a call declines (PRC-56)":
     pinDecline(dFormalCall, cur, feLocalPragma, needle = "a routine is called")
     pinDecline(dFormalWrite, cur, feLocalPragma, needle = "written through")
+
+  test "a field cursor through a nil ref is the native crash (PRC-56b)":
+    check pinFind(nrBind, tNilAccess()).status == sxRaised
+    check pinFind(nrBind, tLabel("hit")).status != sxSat
+    let r = pinFind(nrTry, tLabel("caught"))
+    checkpoint show(r.errors)
+    check r.status != sxSat
+    for f in ["nrBind", "nrTry"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)
+
+  test "a routine ending in a bare expression keeps its cursor exact (PRC-56b)":
+    discard pinExact(fTrailFormal, cur)
+    discard pinExact(fTrailFormalOld, cur)
+    discard pinExact(fTrailLocal, cur)
+    discard pinExact(fTrailLocalOld, cur)
+
+  test "a cursor over an array element or an expression index is exact (PRC-56b)":
+    discard pinExact(aElem, cur)
+    discard pinExact(aElemOld, cur)
+    discard pinExact(eExprIdx, cur)
+    discard pinExact(eExprIdxOld, cur)
+    discard pinExact(eExprIdxOther, cur)
+    discard pinExact(eExprIdxOtherOld, cur)
+    pinDecline(dArrReplace, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dArrWhole, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dExprIdxWritten, cur, feLocalPragma, needle = "index is written")
+    pinDecline(dExprIdxCall, cur, feLocalPragma, needle = "index is not")
+
+  test "a formal's cursor survives a call that cannot reach it (PRC-56b)":
+    discard pinExact(fFormalPure, cur)
+    discard pinExact(fFormalPureOld, cur)
 
   test "a callee that moves a global source after the cursor's last use is exact (PRC-57b)":
     discard pinExact(lcGrow, cur)

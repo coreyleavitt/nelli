@@ -2028,11 +2028,14 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-21f (899->901, a placeholder number): `raise e` of a local a callee or a nested routine wrote reads the run-type tags the cell holds. Verdicts change (`eeUnknownExnType` -> exact); key bytes change for a raise of such a local.
     check parseInt(symexWalkerVersion) >= 791
     ## RFC-0016 PRC-56 (790->902, a placeholder number): a `{.cursor.}` over a call result or constructor (a plain local), a seq or ref field path of a value-rooted local, an element with a stable index (the bind kept as a discarded read) and a by-value formal is exact. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
-    check parseInt(symexWalkerVersion) >= 793
     check parseInt(symexWalkerVersion) >= 792
+    ## RFC-0016 PRC-57b and PRC-59b (792->793): a late callee move of a cursor source is exact; a store through a `const`-seq cursor is the native crash.
+    check parseInt(symexWalkerVersion) >= 793
     ## RFC-0016 HRV-85h (791->903, a placeholder number): an `OrderedTable` in a heap-held tuple is a cell value, and a `var` formal over a global its callee names is that global. Verdicts change (`heUnsupportedPointeeRead` / `feUnsupportedOp` -> exact); key bytes change for such a type or call.
-    check symexWalkerVersion == "794"
     check parseInt(symexWalkerVersion) >= 794
+    ## RFC-0016 PRC-56b (794->795): a `{.cursor.}` in a trailing-expression body, over an array element, a side-effect-free index expression of locals, or a by-value formal across a call to a routine naming no module-level variable is exact. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
+    check symexWalkerVersion == "795"
+    check parseInt(symexWalkerVersion) >= 795
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

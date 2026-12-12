@@ -2021,7 +2021,6 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 787
     ## RFC-0016 PRC-57a (787->898, a placeholder number): a source moved after a `{.cursor.}`'s last use is no dangle. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
     check parseInt(symexWalkerVersion) >= 788
-    check parseInt(symexWalkerVersion) >= 898
     ## RFC-0016 PRC-58 (898->899, a placeholder number): a `{.cursor.}` passed as an element-only `var` actual, copied, or in a scope with an unrelated nested routine is exact. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
     check symexWalkerVersion == "789"
     check parseInt(symexWalkerVersion) >= 789

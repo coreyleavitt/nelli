@@ -5,8 +5,10 @@
 ## enumerates over the walker's arithmetic and raise arms (operator swaps,
 ## signedness and bound swaps, dropped forks, swapped defect kinds) and runs
 ## the pin suites of `tests/0016-pinstrength.suites` against it. Its result is
-## committed as `tests/0016-pinstrength.tsv`; the figure is
-## killed / (killed + survived). This test reads that file, never runs it:
+## committed as `tests/0016-pinstrength.tsv`; the figure is the mutation score
+## killed / (generated - equivalent), where equivalent is the `equivalent`
+## status plus every survivor with a row in the doc's equivalent-mutant table.
+## This test reads that file, never runs it:
 ##
 ## - the figure, recomputed from the rows, is at or above
 ##   `tests/0016-pinstrength.floor`, and the header states that same figure
@@ -53,8 +55,10 @@ proc headerField(header: string; name: string): string =
   doAssert i >= 0, "pin-strength header has no `" & name & "`: " & header
   header[i + name.len + 2 .. ^1].split(' ')[0]
 
-proc figureOf(killed, survived: int): float =
-  if killed + survived == 0: 0.0 else: 100.0 * killed.float / float(killed + survived)
+proc figureOf(killed, generated, equivalent: int): float =
+  ## The mutation score: killed / (generated - equivalent).
+  if generated - equivalent <= 0: 0.0
+  else: 100.0 * killed.float / float(generated - equivalent)
 
 proc equivalenceIds(doc: string): HashSet[string] =
   ## First-column ids of the table under "## Equivalent mutants", up to the
@@ -68,6 +72,11 @@ proc equivalenceIds(doc: string): HashSet[string] =
     let cell = l.split('|')[1].strip.replace("`", "").strip
     if cell.len > 0 and cell != "id" and not cell.startsWith("--"):
       result.incl cell
+
+proc equivalentCount(rows: seq[(string, string)]; equiv: HashSet[string]): int =
+  ## The `equivalent` status, and each survivor the doc's table justifies.
+  for (id, status) in rows:
+    if status == "equivalent" or (status == "survived" and id in equiv): inc result
 
 proc survivorProblems(rows: seq[(string, string)];
                       equiv: HashSet[string]): seq[string] =
@@ -113,6 +122,16 @@ suite "RFC-0016 K9e: survivor and generator checks, on fixtures":
   test "matching sets pass":
     check generatorProblems(@[("ma", "killed")], toHashSet(["ma"])).len == 0
 
+  test "the figure is the mutation score: equivalents leave the denominator":
+    let eq = toHashSet(["ma"])
+    let rs = @[("m1", "killed"), ("m2", "killed"), ("ma", "survived"),
+               ("m3", "survived"), ("m4", "equivalent")]
+    check equivalentCount(rs, eq) == 2
+    check figureOf(2, rs.len, 2) == 100.0 * 2.0 / 3.0
+    # removing a killed mutant lowers a bare killed-share only by the
+    # denominator; the score of a fully killed set stays 100
+    check figureOf(5, 5, 0) == figureOf(4, 4, 0)
+
 suite "RFC-0016 K9e: pin strength":
   let floorLines = codeLines(floorPath)
   let floor = parseFloat(floorLines[0])
@@ -142,7 +161,8 @@ suite "RFC-0016 K9e: pin strength":
   test "the figure is at or above its floor, and the header states it":
     let k = counts["killed"]
     let s = counts["survived"]
-    let fig = figureOf(k, s)
+    let eqn = equivalentCount(tsvRows, equivalenceIds(readFile(docPath)))
+    let fig = figureOf(k, rows, eqn)
     check fig >= floor
     var stated = ""
     for h in header:
@@ -150,6 +170,7 @@ suite "RFC-0016 K9e: pin strength":
     check stated == formatFloat(fig, ffDecimal, 1)
     check parseInt(headerField(all, "killed")) == k
     check parseInt(headerField(all, "survived")) == s
+    check parseInt(headerField(all, "equivalent")) == eqn
     check parseInt(headerField(all, "timeout")) == counts["timeout"]
     check parseInt(headerField(all, "run")) == rows
 

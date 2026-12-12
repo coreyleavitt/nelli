@@ -2024,8 +2024,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-58 (898->899, a placeholder number): a `{.cursor.}` passed as an element-only `var` actual, copied, or in a scope with an unrelated nested routine is exact. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
     check parseInt(symexWalkerVersion) >= 789
     ## RFC-0016 PRC-59 (899->900, a placeholder number): a write through a cursor of a module-level or `let` seq and a cursor of an unreassigned module-level ref are exact; the callee summaries read a body with its cursors spelled. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
-    check symexWalkerVersion == "790"
     check parseInt(symexWalkerVersion) >= 790
+    ## RFC-0016 HRV-21f (899->901, a placeholder number): `raise e` of a local a callee or a nested routine wrote reads the run-type tags the cell holds. Verdicts change (`eeUnknownExnType` -> exact); key bytes change for a raise of such a local.
+    check symexWalkerVersion == "791"
+    check parseInt(symexWalkerVersion) >= 791
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

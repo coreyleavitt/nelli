@@ -6679,3 +6679,19 @@ Checked after landing, no hole: a `var` actual of the cursor's global ref (`f(g)
 PRC-59 landed (walker 900)
 
 PRC-59 landed (walker 790)
+
+## 2026-12-12 HRV-21f closed on `wip/w5-h21f` (walker 901, a placeholder)
+
+`raise e` of a `var` local of `ref` exception type that no static scan names (a callee wrote it through a `var` argument, a nested routine wrote it) reads the run-type tags the cell holds. `exnHeapRaise` (`dsl_parser.nim`, after the `parseExpr` forward declaration) is a choice over the static type and every exception type a constructor has allocated so far (`recordExnAlloc`, `ParseCtx.exnAllocs`) whose chain extends it, each arm selected by the tag levels below the static type and then the sentinel 0.
+
+Soundness. A cell none of the candidates names (a type constructed only in a routine parsed after the raising one) and a nil cell take an explicit decline arm, `eeUnknownExnType`. It must not be an assumption: `or(tag == T1, tag == T2)` with no fallback would make the path UNSAT for a type the list missed, a false unreachable. Pin `rcLate` (a forward-declared callee constructs `HCLate`): the verdict is exact or the named decline, never a refutation, and `ValueError` stays raised. The arm is a decline marker (`declineMarker`, `halt = true`), not `mkRaise(unknownExnTypeId)`: the walker records `eeUnknownExnType` at any raise of the unknown type without a feasibility check, so the first build left every refutation `sxUnknown` (taint `{scSpurious, scIncomplete}` with no error entry); `ifArmInfeasible` always checks an arm that only declines (`armDeclines`), which drops the arm when no cell reaches it.
+
+Exact now: `rcVarWrite`, `rcClosure`, `rcTwoSubtypes`, `rcOnlyHC2` (hrv21c) and `rvVarArg`, `rvClosure` (hrv21b), each with a refuting twin. Not exact: `rcAddrPassed` declines `feUnsupportedOp` (`addr` of a `ref` local, S8ax) before the raise, so its three pins became one decline pin plus the declared-type pin; the cast `rcCastRead` and the header write stay declined. Item 2 of the row is HRV-21g: exact only once every `raise <local>` is heap-based, and handler bindings, `getCurrentException()`, a bare `raise` and callee-parameter writes stay declined.
+
+`CR2_cachekey`: `== "901"`, `>= 901`, `>= 789` kept; the `== "789"` line is gone. No test names the changed decline needle other than the pins edited here (grep); no allowlist, `errorkind.txt` or ceiling entry names `eeUnknownExnType`, no ceiling raised.
+
+Runs (logs `h21f-*.log` in the scratchpad). c: hrv21c 34 OK rc=0, hrv21b 37 OK rc=0, hrv21d 22, hrv21e 12, hrv21 22, CR2_cachekey 12, crh07_rawhold_census 15, allowlist_ceilings 9, all rc=0; cpp: hrv21c 34, hrv21d 22, rc=0. RED for hrv21b taken with the parser at the RED commit: 32 OK, 5 FAILED (the rvVarArg and rvClosure pins), rc=1. Not run: other suites, sweep, wiring and universe gates, Windows, eos, -d:release.
+
+HRV-21f landed (walker 901)
+
+HRV-21f landed (walker 791)

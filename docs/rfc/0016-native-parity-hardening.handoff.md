@@ -6730,3 +6730,5 @@ Pins: `cwStore`, `cwAfterLabel` (witness unsafe), `cwIdx` (IndexDefect and crash
 Runs (logs `p57b-*` in the scratchpad). RED (c, parser at HEAD): prc39_cursor 4 groups FAILED, rc=1. GREEN c: prc39_cursor 47 OK rc=0, CR2_cachekey 12, k6a_maywrite 26, int116_litwrite 10, int136_postcrash 8, all rc=0; cpp: prc39_cursor 47 rc=0. Not run: other K8c suites, breadth, sweep, wiring, universe and census gates, Windows, eos, arc, -d:release; a `const` seq cursor in a nested routine and `inc`/`dec` of a cursor element stay declined, untested natively.
 
 PRC-59b landed (walker 904)
+
+PRC-57b and PRC-59b landed (walker 793)

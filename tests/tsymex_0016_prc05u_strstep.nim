@@ -510,17 +510,13 @@ suite "INT-112: a literal-backed string stepped in place":
     check pinExact(fStrOwn, k, tLabel("fStrOwn_new")).status == sxSat
     check pinExact(fStrOwn, k, tLabel("fStrOwn_old")).status == sxUnsat
 
-suite "INT-117, INT-118: declined shapes the rows would lift":
+suite "INT-117, INT-118: shapes once declined, now exact":
   let k = cellKey(faGeneric, "int117_118_strstep_decline")
   # INT-117 (a string character in a field or seq element) now steps exactly:
   # see tsymex_0016_i117_fieldstrstep.
-  test "INT-118: a pointee a callee wrote declines, its ownership unrecorded":
+  test "INT-118: a pointee a callee wrote is stepped exactly":
     # The callee's write through the pointer (a whole-pointee store, or a
-    # character store) is a path the walk does not record in the heap's
-    # ownership bit, so `inc(p[][i])` reads the string as unknown and declines
-    # as a possible literal's (soundly: the string is owned natively). INT-118
-    # lifts this decline.
-    pinDecline(ptrCalleeInc, k, feUnsupportedOp, tLabel("ptrCalleeInc_ok"),
-               needle = "literal's")
-    pinDecline(ptrCalleeInc2, k, feUnsupportedOp, tLabel("ptrCalleeInc2_ok"),
-               needle = "literal's")
+    # character store) records the ownership of the string in the heaps it
+    # returns, so `inc(p[][i])` reads it (INT-118; tsymex_0016_int118_heapown).
+    check pinExact(ptrCalleeInc, k, tLabel("ptrCalleeInc_ok")).status == sxSat
+    check pinExact(ptrCalleeInc2, k, tLabel("ptrCalleeInc2_ok")).status == sxSat

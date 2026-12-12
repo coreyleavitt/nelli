@@ -1841,6 +1841,8 @@ task test, "Run the test suite":
             # RFC-0016 INT-128: a `var char` borrow of a string element is written back.
             "tsymex_0016_int128_varcharwb",
             "tsymex_0016_int116_litwrite",
+            # RFC-0016 INT-118: ownership of a string behind a ref follows the heap.
+            "tsymex_0016_int118_heapown",
             # RFC-0016 INT-129: a newString and a literal concat stay ground strings.
             "tsymex_0016_int129_strground",
             # RFC-0016 INT-55: a by-reference base in a parsed routine.

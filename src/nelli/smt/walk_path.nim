@@ -130,7 +130,6 @@ template forkPathTaintPrimitive*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env
        loopIters: parent.loopIters,                      ## RFC-0005 S8y
        viewMarks: parent.viewMarks,                      ## RFC-0005 S8ca
        inPlaceSteps: parent.inPlaceSteps,                ## RFC-0005 S8ca
-       strOwn: parent.strOwn,                            ## RFC-0016 SND-STRLIT-D
        nanReads: parent.nanReads)                        ## RFC-0016 SND-19
 
 template forkPath*(parent: Path; pcExpr: seq[Z3Bool]; envExpr: Env): Path =
@@ -614,7 +613,6 @@ proc seedCallerHeapInWalkCtx*(p: Path) =
   if currentWalkCtxPtr != nil:
     let wp = cast[ptr WalkCtx](currentWalkCtxPtr)
     wp[].callerHeaps = p.heaps
-    wp[].callerStrOwn = p.strOwn   ## RFC-0016 SND-STRLIT-E
     wp[].callerHeapDepth = p.heapDepth
     wp[].callerAllocCounters = p.allocCounters
     wp[].callerLiveRefs = p.liveRefs

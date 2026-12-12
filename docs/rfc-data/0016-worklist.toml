@@ -6222,12 +6222,12 @@ id = "INT-118"
 table = "5.8c"
 title = "ownership of a string behind a `ref` / `ptr` is known only through the stores the walk models; a heap another store changed reads as unknown and the step declines"
 class = "precision"
-state = "open"
-note = "INT-112 records whose memory a string cell holds at the address-cell store and the whole-pointee deref write (`strOwnWrite`), and reads it back at the deref (`strOwnRead`, valid only while the heap array is the one recorded). A string written by another path (a cross-sort propagate, a callee's write, a merge of heaps) reads as unknown, so `inc(p[][i])` declines there, soundly. Also unprobed: `--mm:refc` (the probe's `.nims` did not take effect; the walker refuses refc, D-0016-7) and the standard-library routines whose result might share a literal's bytes (`$` of a string is the identity)."
+state = "closed"
+note = "closed on `wip/w5-i118` (walker 893, a placeholder). Cause: INT-112 kept whose memory a string behind a `ref` / `ptr` holds in a side table of the path (`Path.strOwn`: bits plus the heap array they were recorded beside), carried to a callee's entry only (`callerStrOwn`) and read only while the string heap was that very array. A callee's write put its own bits in the callee's table and the exit heaps replaced the caller's heaps without them, so the caller's table named a heap that was gone; the variable the callee wrote through its pointer was re-read from the cell (`addrCellValue`) with no ownership term. Design: the bits are part of the heaps. `strOwnWrite` keeps two arrays in `Path.heaps` beside the string heap, `strOwnKey(key)` (ref to Bool, the bits) and `strOwnValKey(key)` (the string heap as it was when the bits were stored); `strOwnRead` answers only where the snapshot is the very term the string heap now is (Z3 hash-conses, so a heap another store changed, a havoc, or an opaque write leaves the snapshot behind and reads as unknown, as before). Every carry of the heaps the walk makes then carries the bits by construction: a fork, a callee's exit (`closureExitHeaps`, `drainClosureExitHeap`), the merge of a callee's exit paths (`ite` of each key), the short-circuit join of arms (`walk_expr`'s heap join), the opaque-call havoc (a fresh heap for each key leaves the snapshot behind). The side table and its plumbing (`Path.strOwn`, `callerStrOwn` in the walk context and the pending effects) are deleted; the keys carry an `@` so no cross-sort or case-branch rule reads them (`crossSortLeafShaped`), and `@` of the string heap's key is not kept (a `__@` is a case branch's). `addrCellValue` stamps a string read out of a cell with its ownership term, which is what the caller's variable takes after a callee wrote through the pointer. Verdicts change: `inc(p[][i])` after a callee's whole write of a literal is `sxRaised(NilAccessDefect)`, after a whole write then a character store, or a character store, is exact (also of a literal-backed string the callee unshares), after a merge of two callees' writes is the crash on the literal side; the two PRC-05u decline pins (`ptrCalleeInc`, `ptrCalleeInc2`) are exact pins now. Key bytes change for a path that holds an ownership record (the extra heaps). Findings: an `if`/`else` over the stores forks paths, each carrying its own heaps, so those shapes were already exact (pinned); the only merge of heaps is a callee's exit paths and the short-circuit join. A cross-sort propagate writes view sorts' leaves, never a string cell (`viewExactTy`), so no string cell's heap is changed by it; no shape reaches it. Stdlib sharing: `$` of a string is the identity and shares a literal's bytes; the walk already carries the operand's buffer (`dLit` is the crash, `dOwn` exact, pinned, native SIGSEGV confirmed). `--mm:refc`: out of scope (D-0016-7 refuses refc, the probe's switch did not take effect). Not covered, filed as INT-135: the first record of a heap names `ownin_<key>`, a free ref-to-Bool constant, so the bit of a cell no modelled store wrote reads as an unconstrained term, not unknown."
 source = "INT-112"
-evidence = ""
+evidence = "RED 10eb675e+suite (c: callee shapes unknown, 4 failures); GREEN local c: int118_heapown (13 tests incl. native SIGSEGV of 7 forms), int116_litwrite (10), int128_varcharwb (12), i117_fieldstrstep (11), prc05u_strstep (19), k8c_findings (3), k8c_local_str 135/15/0 (unchanged), k8c_ref_str 135/15/0 (before at 10eb675e not measured here; 117/33/0 before INT-116), CR2_cachekey (12); not run: cpp, the other K8c suites, the breadth, census and audit gates, eos"
 cells = []
-pins = ["tsymex_0016_prc05u_strstep"]
+pins = ["tsymex_0016_int118_heapown", "tsymex_0016_prc05u_strstep", "tsymex_phase15_CR2_cachekey"]
 
 [[row]]
 id = "PRC-38b"
@@ -6381,3 +6381,17 @@ source = "RFC-0016 INT-115; INT-128"
 evidence = "tests/tsymex_0016_int129_strground.nim: newString(3) read, byte store, inc/dec, len, and a two-literal concat read and store, each exact and native-confirmed; the concat is one literal of length 5 through lowerStrArm (the newString fold sits in walkSetLenArm, pinned through its verdicts)."
 cells = []
 pins = ["tsymex_0016_int129_strground", "tsymex_phase15_CR2_cachekey"]
+
+[[row]]
+id = "INT-135"
+table = "5.8c"
+title = "the first ownership record of a string heap names a free `ownin_<key>` constant, so the bit of a cell no modelled store wrote reads as an unconstrained term, not as unknown"
+class = "soundness"
+state = "open"
+note = "found while closing INT-118. `strOwnWrite` builds the first record of a heap on `ownin_<key>`, a free ref-to-Bool constant, then stores the written cell's bit. A later `strOwnRead` of ANOTHER cell of that heap (a parameter's ref, a ref made before the store) is a `select` of the free constant: a term the solver may decide either way, where the walk knows nothing of that cell's string. A model that sets it false takes the `literal` side of `iekStrOwned` (the native crash verdict), one that sets it true the owned side. Unprobed whether a verdict is wrong (the crash found is replayed natively, and a parameter's string is not a literal's): probe `inc(p[][i])` on a second ref of a heap one store recorded. Fix shape: a second array (known) in the heaps beside the bits, stored true with each bit, read as unknown (none) unless the path proves it for the cell."
+source = "INT-118"
+evidence = ""
+cells = []
+pins = ["tsymex_0016_int118_heapown"]
+
+

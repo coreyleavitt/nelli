@@ -6602,3 +6602,5 @@ A `{.cursor.}` over a string is exact. Natively (orc) a cursor aliases a heap-ow
 Pins in `tests/tsymex_0016_prc39_cursor.nim`: `dStrSrc`/`dStrLit` now `pinExact`, with refuting twins, a write through the cursor (heap and literal), both names writing, a global string source, a path-dependent source (four pins), a call result with literal and built arms. Declined and pinned: `dStrAppend` ("dangles") and `dStrCursorAppend` ("cursor is resized"). `CR2_cachekey`: `== "895"`, `>= 895`, the 784 pin `>= 784`. No other suite pinned the old decline text (grep).
 
 Green on c: prc39_cursor, int116_litwrite, int118_heapown, int135_ownknown, prc05u_strstep, k8c_findings, CR2_cachekey, crh07_rawhold_census, allowlist_ceilings; prc39_cursor on cpp. Not run: the other K8c suites, the breadth, sweep, wiring and universe gates, Windows, eos. Not probed natively: an append after a cursor is assumed a use after free of the owned alias (PRC-57 owns it) and stays declined by the existing resize proof; that was not confirmed with a native probe. The RED run was not taken before the implementation (the pre-change state was the `pinDecline` pins).
+
+PRC-54 landed (walker 785)

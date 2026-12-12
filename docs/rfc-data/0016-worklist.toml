@@ -6198,12 +6198,12 @@ pins = ["tsymex_0016_prc39_cursor"]
 id = "PRC-59"
 table = "5.2m"
 title = "a write through a `{.cursor.}` over a module-level seq or a `let` seq, and a cursor over a module-level `ref`"
-state = "open"
-note = "`feLocalPragma` \"written through\" and \"module-level ref\", pinned `dGlobalThrough`, `dGlobalRef`. A write through a cursor is spelled as a write to the source in the walked body, but a routine that is walked as a callee of another is read by name from its original body (`calleeStoresElementsOnly`, `mayResizeSeq`, `calleeOuterSyms`), where the cursor's store is not a store to the global; a `let` source reads as read-only. A module-level `ref` may be reassigned by any routine, which the by-name scans over a local do not cover. Both are exact when the effect summaries read the rewritten body."
+state = "closed"
+note = "Closed at walker 900 (placeholder). `aliasSpelledBody` (`dsl_parser.nim`, before `calleeOuterSyms`) is a routine body with every seq, ref and string `{.cursor.}` spelled as its source, memoised per routine; `calleeOuterSyms`, `calleeStoresElementsOnly`, `calleeMayResizeGlobal` and `mayResizeSeq` through a `var` formal read it, so a cursor's store in a callee, two calls deep included, is a store to the global. `cursorReason` no longer declines a module-level or `let` seq source that is written through (a `let` seq's store is a defined write into its heap buffer natively, P10 `let=8`, `modlet=7`; the walk takes it as an element store). A module-level ref source is admitted when no routine reached from the cursor's scope reassigns it (`refGlobalMaybeReassigned`: a user routine that reaches the global and names it other than as a field or dereference base, an `addr`, a store through a `ptr` to it, a cast, an indirect call, a method or an opaque routine counts). Declined and pinned: a `const` seq source (natively a deterministic SIGSEGV on a write, P10; the INT-116 literal machinery covers a string's bytes, not a seq const's payload), a module-level ref a callee or the scope reassigns (natively the cursor then reads the cell a kept owner holds, P10 corrected `2 2`; the kept-owner model is not built), and a callee that resizes through its own cursor (`reached by a callee`). Verdicts change (`feLocalPragma` -> exact)."
 home = "W1-b"
 source = "PRC-39 (split 2026-12-10)"
 moves = "the by-name effect summaries (`calleeStoresElementsOnly` and its kin) reading a routine body with its cursors spelled away, after which a global seq's write through a cursor and a module-level ref's cursor are admitted; native pins on c and cpp"
-evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+evidence = "RED p59-prc39_cursor-c-red (c, 5 groups failed), GREEN p59-prc39_cursor-c (31 OK, rc=0), p59-prc39_cursor-cpp, p59-CR2_cachekey-c, p59-k6a_maywrite-c; native pins on c and cpp in `tests/tsymex_0016_prc39_cursor.nim`; probe P10 (cursor-probe-results.md)"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

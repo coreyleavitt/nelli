@@ -6659,3 +6659,17 @@ Pins in `tests/tsymex_0016_prc39_cursor.nim`: `vElemArg`, `vCopyVar`, `vCopyLet`
 RED taken (c): vElemArg passed; the copy and nested pins failed with `feLocalPragma`. Green on c: prc39_cursor (26 OK, rc=0), CR2_cachekey and prc39_cursor on cpp (logs `p58-*.log` in the scratchpad). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release.
 
 PRC-58 landed (walker 899)
+
+## 2026-12-12 PRC-59 closed on `wip/w5-p59` (walker 900, a placeholder)
+
+A write through a `{.cursor.}` over a module-level or `let` seq is exact, and so is a cursor over a module-level `ref` no routine reached from its scope reassigns. Fork F5 as decided: `aliasSpelledBody` (`dsl_parser.nim`, before `calleeOuterSyms`) is a routine's body with every seq, ref and string cursor spelled as its source, unconditionally and memoised per routine. `calleeOuterSyms`, `calleeStoresElementsOnly`, `calleeMayResizeGlobal` and `mayResizeSeq` (through a `var` formal) read it instead of the original body, so a cursor's store in a callee, two calls deep included, is a store to the global. `cursorReason` drops the `let`/module-level gate on a written-through seq. The walk takes a store through a cursor of a `let` seq as an element store (natively a defined write into the heap buffer, P10 `let=8`, `modlet=7`); the RED run showed the walker only declined it by name, no model change was needed.
+
+Module-level ref: the blanket decline is gone. `refGlobalMaybeReassigned` reads the scope and every user routine reached that reaches the global (`calleeOuterSyms`), through the spelled body: a bare mention other than a field or dereference base, an `addr`, a store through a `ptr` to the ref, a cast, a call through a value, a method or an opaque routine declines "reassign". The address-taken check for a global reads the scope instead of `rootReachedByPointer` (always true for a global).
+
+Declined, pinned `feLocalPragma`: a `const` seq source (natively a deterministic SIGSEGV on a write, P10; the INT-116 literal machinery covers a string's bytes, not a seq const's payload, so it is a named decline, not `mkCrash`); a module-level ref that a callee or the scope reassigns, which includes P10's kept-owner case (`2 2`): that model (the cursor reads the kept cell) is not built, so it stays declined; a callee that resizes through its own cursor ("reached by a callee").
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim` (31 tests): `gGlobalThrough`, `gCalleeCursor` (two calls deep), `gCalleeCursorPlain`, `xLet`, `xModLet`, `gGlobalRef`, `gGlobalRefThrough`, `gGlobalRefCallee` (`pinExact`, refuting `Old` twins except `xModLet`, `gCalleeCursorPlain`: a module-level `let` read is a global entry value, so an unsat twin is `feGlobalHavoc`-untrusted, not a cursor matter); declines `dConstSeq`, `dConstSeqRead`, `dCalleeCursorGrow`, `dGlobalRefAssign`, `dGlobalRefAssign2`, `dGlobalRefKept`. `CR2_cachekey`: `== "900"`, `>= 900`, `>= 899`. No other suite pinned the old needles (grep). No allowlist entry, no ceiling raised.
+
+RED taken (c): 5 groups failed (seq, callee, `let`, `const` needle, ref). Green on c: prc39_cursor (31 OK, rc=0), CR2_cachekey (12, rc=0), k6a_maywrite (26, rc=0); prc39_cursor on cpp (31, rc=0). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release; the const SIGSEGV was not re-probed (P10 evidence only).
+
+PRC-59 landed (walker 900)

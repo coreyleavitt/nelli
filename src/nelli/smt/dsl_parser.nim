@@ -33794,6 +33794,268 @@ proc refGlobalMaybeReassigned(n, g: NimNode): bool =
     if refSymMoved(sb, g) or addrTakenIn(sb, g) or collect(sb): return true
   false
 
+proc cursorCallView(init: NimNode): bool =
+  ## RFC-0016 PRC-56. `init` is a call of a routine that returns a `var` or
+  ## `lent` view (an address into its argument's storage).
+  var i = init
+  if i.kind in {nnkHiddenDeref, nnkDerefExpr} and i.len == 1 and
+     i[0].kind in {nnkCall, nnkCommand}: return true
+  if i.kind notin {nnkCall, nnkCommand} or i.len == 0 or i[0].kind != nnkSym:
+    return false
+  let ty = i[0].getTypeImpl
+  if ty.kind != nnkProcTy or ty.len == 0 or ty[0].len == 0: return false
+  let rt = ty[0][0]
+  rt.kind == nnkVarTy or
+    (rt.kind == nnkBracketExpr and rt.len > 0 and rt[0].kind in {nnkSym, nnkIdent} and
+     macros.strVal(rt[0]) == "lent") or rt.typeKind == ntyVar
+
+proc cursorFreshValue(init: NimNode): bool =
+  ## RFC-0016 PRC-56. `init` builds a new value (a by-value call, a
+  ## constructor): its owning temp lives to scope end and the cursor is that
+  ## temp's sole name, so it is a plain local.
+  if init.kind notin {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix,
+                      nnkHiddenCallConv, nnkBracket, nnkObjConstr,
+                      nnkTupleConstr}: return false
+  not cursorCallView(init)
+
+proc objHasVariant(t: NimNode): bool =
+  ## RFC-0016 PRC-56. The object type `t` inherits or has a `case` part: an
+  ## arm switch could destroy a field the cursor spells.
+  let impl = t.getTypeImpl
+  if impl.kind != nnkObjectTy: return false
+  if impl.len < 3 or impl[1].kind != nnkEmpty: return true
+  proc rec(x: NimNode): bool =
+    if x.kind == nnkRecCase: return true
+    for ch in x:
+      if rec(ch): return true
+    false
+  rec(impl[2])
+
+proc dotChain(n, root: NimNode; fields: var seq[string]): bool =
+  ## RFC-0016 PRC-56. `n` is `root.f1.f2...` (at least one field).
+  var x = n
+  var rev: seq[string]
+  while x.kind == nnkDotExpr and x.len == 2 and x[1].kind == nnkSym:
+    rev.add macros.strVal(x[1])
+    x = x[0]
+  if x.kind != nnkSym or rev.len == 0 or not sameSym(x, root): return false
+  fields = @[]
+  for i in countdown(rev.high, 0): fields.add rev[i]
+  true
+
+proc cursorPathRoot(s: NimNode; fields: var seq[string]): NimNode =
+  ## RFC-0016 PRC-56. The `var` / `let` root of the value-object field path
+  ## `s` (`o.a.b`: no `ref`, `ptr`, variant or inherited object on the way),
+  ## nil for any other shape.
+  var x = s
+  var rev: seq[string]
+  while x.kind == nnkDotExpr and x.len == 2 and x[1].kind == nnkSym:
+    if x[0].typeKind notin {ntyObject, ntyTuple} or
+       objHasVariant(x[0].getTypeInst): return nil
+    rev.add macros.strVal(x[1])
+    x = x[0]
+  if x.kind != nnkSym or rev.len == 0 or symKind(x) notin {nskVar, nskLet}:
+    return nil
+  fields = @[]
+  for i in countdown(rev.high, 0): fields.add rev[i]
+  x
+
+proc pathToCursor(n, root: NimNode; path: seq[string]; c: NimNode) =
+  ## Each occurrence of the field path `root.path` below `n` becomes `c`.
+  for i in 0 ..< n.len:
+    let ch = n[i]
+    var f: seq[string]
+    if ch.kind == nnkDotExpr and dotChain(ch, root, f) and f == path:
+      n[i] = copyNimTree(c)
+    else:
+      pathToCursor(ch, root, path, c)
+
+proc pathRootMoved(n, root: NimNode; path: seq[string]): bool =
+  ## RFC-0016 PRC-56. After the path itself was spelled away, `n` still
+  ## names the root other than as a field path that leaves the cursor's path
+  ## (`o.t`, a sibling): a bare `o`, a prefix of the path (`o.a` for
+  ## `o.a.s`), or a routine that names `o`. Any of them may move the path.
+  case n.kind
+  of nnkSym:
+    return sameSym(n, root)
+  of nnkDotExpr:
+    var f: seq[string]
+    if dotChain(n, root, f):
+      for i in 0 ..< min(f.len, path.len):
+        if f[i] != path[i]: return false
+      return true
+  of RoutineNodes:
+    return mentionsSym(n, root)
+  else: discard
+  for ch in n:
+    if pathRootMoved(ch, root, path): return true
+  false
+
+proc sameIndex(a, b: NimNode): bool =
+  if a.kind == nnkSym and b.kind == nnkSym: return sameSym(a, b)
+  a.kind == nnkIntLit and b.kind == nnkIntLit and a.intVal == b.intVal
+
+proc elemToCursor(n, base, idx, c: NimNode) =
+  for i in 0 ..< n.len:
+    let ch = n[i]
+    if ch.kind == nnkBracketExpr and ch.len == 2 and isRootOf(ch[0], base) and
+       sameIndex(ch[1], idx):
+      n[i] = copyNimTree(c)
+    else:
+      elemToCursor(ch, base, idx, c)
+
+proc elemMoved(n, base: NimNode; okHere = false): bool =
+  ## RFC-0016 PRC-56. `n` may replace or resize an element `base[j]` of the
+  ## seq of seqs `base` (its payload is the cursor's): an element occurrence
+  ## is allowed only under a further index, as a copy (an initialiser, the
+  ## right of an assignment) or as the value argument of a call that does
+  ## not write it. Bare `base` uses are `mayResizeSeq`'s.
+  if n.kind == nnkBracketExpr and n.len == 2 and isRootOf(n[0], base):
+    if not okHere: return true
+    return elemMoved(n[1], base)
+  case n.kind
+  of nnkSym: return false
+  of nnkBracketExpr:
+    if elemMoved(n[0], base, true): return true
+    for j in 1 ..< n.len:
+      if elemMoved(n[j], base): return true
+    return false
+  of nnkAsgn, nnkFastAsgn:
+    return elemMoved(n[0], base) or elemMoved(n[1], base, true)
+  of nnkIdentDefs:
+    for ch in n:
+      if elemMoved(ch, base, true): return true
+    return false
+  of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix:
+    var writes = 1 ..< 1
+    if n.len > 0 and n[0].kind == nnkSym:
+      let m = routineMagic(n[0])
+      if magicIs(m, "Swap"): writes = 1 ..< n.len
+      elif m in mayWriteMagics: writes = 1 ..< min(2, n.len)
+    for j in 0 ..< n.len:
+      if elemMoved(n[j], base, j > 0 and j notin writes): return true
+    return false
+  else: discard
+  for ch in n:
+    if elemMoved(ch, base): return true
+  false
+
+proc cursorPathReason(rest, c, s, root: NimNode; path: seq[string];
+                      ctx: ParseCtx): string =
+  ## RFC-0016 PRC-56. A cursor `c` over the seq or ref field path `s`
+  ## (`root.path`) of a value-rooted local: spelled as the path, the move
+  ## proof reads the path, not the root: a write to a sibling field moves
+  ## nothing, one to the path or a prefix of it (`pathRootMoved`) does.
+  let k = c.typeKind
+  if countSymUses(rest, c) == 0: return ""
+  if k == ntyRef and (isModuleGlobal(root) or rootReachedByPointer(root, @[])):
+    return "its source's root is a global or has its address taken"
+  let rc = copyNimTree(rest)
+  cursorInitsOf(rc, c, s)
+  if k == ntyRef:
+    if refSymMoved(rc, c):
+      return "the cursor is reassigned, passed on as `var`, or reached from " &
+             "a routine"
+  else:
+    let rcN = copyNimTree(rc)
+    cursorNeutral(rcN, c, root)
+    if mayResizeSeq(rcN, c, 0):
+      return "the cursor is resized, reassigned, passed on, captured or " &
+             "copied, or a nested routine is called, which may move its " &
+             "storage away from the source's"
+    let sub = copyNimTree(rest)
+    cursorNeutral(sub, c, root, nested = false)
+    substCursor(sub, c, s)
+    if symKind(root) == nskVar and
+       namedOnlyAlias(root, root, sub, ctx) == nil:
+      return "its source is reached by a callee, a pointer or a proc value " &
+             "that may move its storage while the cursor is in scope"
+  let live = copyNimTree(cursorLiveRest(rest, rc, c))
+  if k == ntySequence: cursorNeutral(live, c, root)
+  substCursor(live, c, s)
+  pathToCursor(live, root, path, c)
+  if (k == ntySequence and mayResizeSeq(live, c, 0)) or
+     (k == ntyRef and refSymMoved(live, c)) or pathRootMoved(live, root, path):
+    return "its source path (or the object holding it) is resized, " &
+           "reassigned or moved while the cursor is in scope: natively the " &
+           "cursor then dangles"
+  ""
+
+proc cursorElemReason(rest, c, s: NimNode; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-56. A seq cursor over the element `base[idx]` of a seq
+  ## of seqs, `idx` a literal or a local never written while the cursor
+  ## lives. The bind is kept as `discard base[idx]` (it raises IndexDefect
+  ## there, used or not); the cursor is spelled as the element.
+  if c.typeKind != ntySequence: return "its source is an element of a " &
+    "container that is not a seq of seqs"
+  let base = s[0]
+  let idx = s[1]
+  if base.kind != nnkSym or symKind(base) notin {nskVar, nskLet} or
+     base.typeKind != ntySequence:
+    return "its source is an element of a container that is not a local " &
+           "or global seq"
+  if not (idx.kind == nnkIntLit or (idx.kind == nnkSym and
+          symKind(idx) in {nskVar, nskLet, nskParam, nskForVar} and
+          not isModuleGlobal(idx) and idx.typeKind == ntyInt)):
+    return "its source is an element whose index is not a literal or a " &
+           "local variable"
+  if countSymUses(rest, c) == 0: return ""
+  let rc = copyNimTree(rest)
+  cursorInitsOf(rc, c, s)
+  let rcN = copyNimTree(rc)
+  cursorNeutral(rcN, c, base)
+  if mayResizeSeq(rcN, c, 0):
+    return "the cursor is resized, reassigned, passed on, captured or " &
+           "copied, or a nested routine is called, which may move its " &
+           "storage away from the source's"
+  let sub = copyNimTree(rest)
+  cursorNeutral(sub, c, base, nested = false)
+  substCursor(sub, c, s)
+  if symKind(base) == nskVar and namedOnlyAlias(base, base, sub, ctx) == nil:
+    return "its source is reached by a callee, a pointer or a proc value " &
+           "that may move its storage while the cursor is in scope"
+  let live = copyNimTree(cursorLiveRest(rest, rc, c))
+  cursorNeutral(live, c, base)
+  substCursor(live, c, s)
+  elemToCursor(live, base, idx, c)
+  if mayResizeSeq(live, c, 0) or mayResizeSeq(live, base, 0) or
+     elemMoved(live, base):
+    return "its source element (or the container) is resized, replaced or " &
+           "reassigned while the cursor is in scope: natively the cursor " &
+           "then dangles"
+  if idx.kind == nnkSym and symKind(idx) == nskVar and
+     mayWriteRoot(live, idx, @[], ctx.copiedIterFormals).len > 0:
+    return "its source element's index is written while the cursor is in " &
+           "scope: the cursor's element is fixed at the bind"
+  ""
+
+proc cursorFormalReason(rest, c, s: NimNode; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-56. A cursor over a by-value formal is a second name for
+  ## the formal's own view of the caller's storage, so spelling it as the
+  ## formal is exact while nothing in the scope can write that storage: no
+  ## write through the cursor, no routine called or declared, no pointer
+  ## write (`mayWriteWhy`).
+  if c.typeKind notin {ntySequence, ntyRef}:
+    return "its source is a formal of a type this cursor does not model"
+  if countSymUses(rest, c) == 0: return ""
+  let rc = copyNimTree(rest)
+  cursorInitsOf(rc, c, s)
+  let rcN = copyNimTree(rc)
+  cursorNeutral(rcN, c, s)
+  if (c.typeKind == ntySequence and mayResizeSeq(rcN, c, 0)) or
+     (c.typeKind == ntyRef and refSymMoved(rcN, c)) or
+     mayWriteRoot(rcN, c, @[], ctx.copiedIterFormals).len > 0:
+    return "the cursor is written through, resized, passed on or captured: " &
+           "a cursor over a formal aliases the caller's storage"
+  let tree = copyNimTree(rest)
+  substCursor(tree, c, s)
+  if hasRoutineDecl(tree) or callMayReachGlobal(tree) or
+     mayWriteWhy(tree, rrLent).len > 0:
+    return "a routine is called or a pointer written while the cursor over " &
+           "a formal is in scope: it may write the caller's storage the " &
+           "formal views"
+  ""
+
 proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
@@ -33812,6 +34074,10 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   if k notin {ntySequence, ntyRef, ntyString}:
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
            "its plain fields and shares its managed ones (PRC-55b)"
+  if k in {ntySequence, ntyRef} and cursorFreshValue(src): return ""
+  if cursorCallView(src):
+    return "its source is a call that returns a `var` or `lent` view: an " &
+           "address into its argument's storage, not an owned value"
   let s = unwrapHidden(src)
   if s.kind == nnkSym and symKind(s) == nskConst and
      k in {ntySequence, ntyString}:
@@ -33823,6 +34089,19 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     return "its source is a `const`: a write through the cursor stores " &
            "into read-only static data (a SIGSEGV natively), and the " &
            "payload of a seq `const` is not modelled"
+  var pathFs: seq[string]
+  let proot = cursorPathRoot(s, pathFs)
+  if proot != nil and k in {ntySequence, ntyRef}:
+    return cursorPathReason(rest, c, s, proot, pathFs, ctx)
+  if s.kind == nnkBracketExpr and s.len == 2:
+    return cursorElemReason(rest, c, s, ctx)
+  if s.kind == nnkSym and symKind(s) == nskParam and s.typeKind != ntyVar and
+     k in {ntySequence, ntyRef}:
+    return cursorFormalReason(rest, c, s, ctx)
+  if s.kind == nnkDotExpr:
+    return "its source is a field path through a ref or pointer, a variant " &
+           "or inherited object, or a field of a string: a nil base is a " &
+           "SIGSEGV at the bind natively (probe P4) and is not modelled"
   if s.kind != nnkSym or symKind(s) notin {nskVar, nskLet}:
     return "its source is not a plain local or global variable (a field, " &
            "an element, a formal or a call result)"
@@ -33898,7 +34177,8 @@ proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
     if why.len > 0:
       d[0][1][0] = newTree(nnkExprColonExpr, d[0][1][0], newStrLitNode(why))
       inc i
-    elif c.typeKind in cursorScalarKinds or cursorPlainType(c.getTypeInst):
+    elif c.typeKind in cursorScalarKinds or cursorPlainType(c.getTypeInst) or
+         (c.typeKind in {ntySequence, ntyRef} and cursorFreshValue(d[2])):
       # a type with no destructor (a scalar, or a `Pod`, tuple or array of
       # scalars, PRC-55a): the pragma is a plain copy
       d[0] = c
@@ -33950,7 +34230,13 @@ proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
       for j in i + 1 ..< n.len:
         if n[j].kind == nnkSym and n[j] == c: n[j] = copyNimTree(s)
         else: substCursor(n[j], c, s)
-      n.del(i)
+      if s.kind == nnkBracketExpr:
+        # RFC-0016 PRC-56. The bind of an element raises IndexDefect at the
+        # bind, used or not: it stays as a discarded read.
+        n[i] = newTree(nnkDiscardStmt, copyNimTree(s))
+        inc i
+      else:
+        n.del(i)
 
 proc hasCursorDecl(n: NimNode): bool =
   if cursorDeclOf(n) != nil: return true

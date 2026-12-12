@@ -6679,3 +6679,17 @@ Checked after landing, no hole: a `var` actual of the cursor's global ref (`f(g)
 PRC-59 landed (walker 900)
 
 PRC-59 landed (walker 790)
+
+## 2026-12-12 PRC-56 closed on `wip/w5-p56` (walker 902, a placeholder), remainder PRC-56b
+
+A `{.cursor.}` over a call result, a field path, an element or a by-value formal is exact. (1) Call result or constructor of a seq or ref: a plain local (`cursorFreshValue`; the owning temp lives to scope end); a call returning `var` or `lent` declines "returns a `var`" (`cursorCallView`). (2) Field path of a value-rooted local (`cursorPathReason`): the cursor is spelled as the path; `pathToCursor` replaces the path by the cursor in the live-range tree, then `mayResizeSeq` / `refSymMoved` read the path and `pathRootMoved` reads the root (a bare root, a prefix of the path, a routine naming it); a sibling field write moves nothing. No ref, pointer, variant or inherited object on the way (`cursorPathRoot`, `objHasVariant`). (3) Element of a seq of seqs with a literal or unwritten local index (`cursorElemReason`, `elemMoved`): spelled as the element, and `rewriteCursorList` leaves `discard base[idx]` at the bind so IndexDefect raises there, used or not (P4). (4) By-value seq or ref formal (`cursorFormalReason`): exact while the scope writes nothing (no write through the cursor, no routine called or declared, no pointer write).
+
+Nil-base decision: a field path through a ref stays declined ("SIGSEGV at the bind"), not `mkCrash`. A non-nil base declines correctly; a NIL base does not: the walk raises on the initialiser `r.s` first (trusted `sxRaised`), so the pragma decline never lands. Opened as PRC-56b with the other remainders.
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim` (42 tests): `rCallSeq`, `rCallRef`, `rCtorSeq`, `rCallCopyOfGlobal`, `fSeqField`, `fSeqSibling`, `fSeqThrough`, `fSeqNested`, `fRefField`, `eElem`, `eElemIdx`, `eElemOther`, `eElemUnused` (IndexDefect target), `fFormal`, each with an `Old` refuting twin; declines `dCallVar`, `dCallLent`, `dFieldGrow`, `dFieldWhole`, `dFieldPrefix`, `dFieldRef`, `dElemReplace`, `dElemGrow`, `dElemIdxWritten`, `dFormalCall`, `dFormalWrite`. The old `dField`, `dElem`, `dFormal` decline pins are gone (no other suite named the "not a plain local" needle for them; `dVarParamCursor` still pins it). `CR2_cachekey`: `== "902"`, `>= 902`, `>= 790` kept. No allowlist entry, no ceiling raised.
+
+RED taken (c): the call-result test failed (`p56-prc39_cursor-c-red.log`, 34 OK). The field, element and formal pins were written together with the code, so their RED is the old decline pins. Green on c: prc39_cursor (42 OK, rc=0), CR2_cachekey (12, rc=0), k6a_maywrite (26, rc=0); prc39_cursor on cpp (42, rc=0). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release.
+
+Traps: a callee body ending in a bare expression after `var c {.cursor.} = s` is not rewritten (PRC-56b (2)); `pinExact` takes no seq parameter (an entry-point formal pin fails to compile, `s8cu_helpers.nim(907)`); `cursorCallView` must not treat a `var` PARAM (a HiddenDeref of a symbol) as a `var` call result, or `dVarParamCursor` breaks.
+
+PRC-56 landed (walker 902)

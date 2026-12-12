@@ -29,6 +29,14 @@ type
     s: seq[int]
   RR = ref object
     x: int
+  RM = ref object
+    s: seq[int]
+  HolderR = object
+    r: RR
+    n: int
+  Outer2 = object
+    m: Mix
+    t: int
   Pod = object
     a, b: int
   PodNest = object
@@ -517,22 +525,252 @@ proc dAggregate(k: int) =
   var c {.cursor.} = o
   o.n = 9
   if c.n == 9: symexTarget("hit")
-proc dField(k: int) =
+# ---- PRC-56: a call result is owned by a temp that lives to scope end -------
+proc mkSeq(k: int): seq[int] = @[k, k]
+proc mkRef(k: int): RR = RR(x: k)
+proc cpGs(): seq[int] = gs
+proc varGs(): var seq[int] = gs
+proc lentGs(): lent seq[int] = gs
+proc rCallSeq(k: int) =
+  guardK()
+  var c {.cursor.} = mkSeq(k)
+  c[0] = 9
+  if c[0] == 9 and c[1] == k: symexTarget("hit")
+proc rCallSeqOld(k: int) =
+  guardK()
+  var c {.cursor.} = mkSeq(k)
+  c[0] = 9
+  if c[0] == k: symexTarget("hit")
+proc rCallRef(k: int) =
+  guardK()
+  var c {.cursor.} = mkRef(k)
+  c.x = 9
+  if c.x == 9: symexTarget("hit")
+proc rCallRefOld(k: int) =
+  guardK()
+  var c {.cursor.} = mkRef(k)
+  c.x = 9
+  if c.x == k: symexTarget("hit")
+proc rCtorSeq(k: int) =
+  guardK()
+  var c {.cursor.} = @[k, k]
+  c[1] = 9
+  if c[1] == 9 and c[0] == k: symexTarget("hit")
+proc rCtorSeqOld(k: int) =
+  guardK()
+  var c {.cursor.} = @[k, k]
+  c[1] = 9
+  if c[0] == 9: symexTarget("hit")
+proc rCallCopyOfGlobal(k: int) =
+  ## the callee returns a copy of the global: a write reaches only the copy
+  guardK()
+  gs = @[k, k]
+  var c {.cursor.} = cpGs()
+  c[0] = 9
+  if gs[0] == k and c[0] == 9: symexTarget("hit")
+proc rCallCopyOfGlobalOld(k: int) =
+  guardK()
+  gs = @[k, k]
+  var c {.cursor.} = cpGs()
+  c[0] = 9
+  if gs[0] == 9: symexTarget("hit")
+proc dCallVar(k: int) =
+  guardK()
+  gs = @[k, k]
+  var c {.cursor.} = varGs()
+  c[0] = 9
+  if gs[0] == 9: symexTarget("hit")
+proc dCallLent(k: int) =
+  guardK()
+  gs = @[k, k]
+  var c {.cursor.} = lentGs()
+  gs[0] = 9
+  if c[0] == 9: symexTarget("hit")
+
+# ---- PRC-56: a field path, an element, a by-value formal --------------------
+proc fSeqField(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o.s
+  o.s[0] = 9
+  if c[0] == 9 and c[1] == k: symexTarget("hit")
+proc fSeqFieldOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o.s
+  o.s[0] = 9
+  if c[0] == k: symexTarget("hit")
+proc fSeqSibling(k: int) =
+  ## a write to an unrelated field moves nothing
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o.s
+  o.n = 9
+  if c[0] == k and o.n == 9: symexTarget("hit")
+proc fSeqSiblingOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o.s
+  o.n = 9
+  if c[0] == 9: symexTarget("hit")
+proc fSeqThrough(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o.s
+  c[1] = 7
+  if o.s[1] == 7 and o.s[0] == k: symexTarget("hit")
+proc fSeqThroughOld(k: int) =
+  guardK()
+  var o = Mix(n: k, s: @[k, k])
+  var c {.cursor.} = o.s
+  c[1] = 7
+  if o.s[1] == k: symexTarget("hit")
+proc fSeqNested(k: int) =
+  guardK()
+  var o = Outer2(m: Mix(n: 1, s: @[k, k]), t: 2)
+  var c {.cursor.} = o.m.s
+  o.m.n = 5
+  o.t = 6
+  o.m.s[0] = 9
+  if c[0] == 9: symexTarget("hit")
+proc fSeqNestedOld(k: int) =
+  guardK()
+  var o = Outer2(m: Mix(n: 1, s: @[k, k]), t: 2)
+  var c {.cursor.} = o.m.s
+  o.m.n = 5
+  o.t = 6
+  o.m.s[0] = 9
+  if c[0] == k: symexTarget("hit")
+proc fRefField(k: int) =
+  guardK()
+  var h = HolderR(r: RR(x: k), n: 1)
+  var c {.cursor.} = h.r
+  h.r.x = 9
+  h.n = 2
+  if c.x == 9: symexTarget("hit")
+proc fRefFieldOld(k: int) =
+  guardK()
+  var h = HolderR(r: RR(x: k), n: 1)
+  var c {.cursor.} = h.r
+  h.r.x = 9
+  if c.x == k: symexTarget("hit")
+proc dFieldGrow(k: int) =
   guardK()
   var o = Mix(n: k, s: @[k])
   var c {.cursor.} = o.s
-  o.s[0] = 9
-  if c[0] == 9: symexTarget("hit")
-proc dElem(k: int) =
+  o.s.add 1
+  if c[0] == k: symexTarget("hit")
+proc dFieldWhole(k: int) =
   guardK()
-  var s = @[@[k], @[k]]
-  var c {.cursor.} = s[1]
-  s[1][0] = 9
-  if c[0] == 9: symexTarget("hit")
-proc dFormal(s: seq[int]; k: int) =
+  var o = Mix(n: k, s: @[k])
+  var c {.cursor.} = o.s
+  o = Mix(n: 1, s: @[5])
+  if c[0] == k: symexTarget("hit")
+proc dFieldPrefix(k: int) =
   guardK()
+  var o = Outer2(m: Mix(n: 1, s: @[k]), t: 2)
+  var c {.cursor.} = o.m.s
+  o.m = Mix(n: 1, s: @[5])
+  if c[0] == k: symexTarget("hit")
+proc dFieldRef(k: int) =
+  guardK()
+  var r = RM(s: @[k])
+  var c {.cursor.} = r.s
+  if c[0] == k: symexTarget("hit")
+proc eElem(k: int) =
+  guardK()
+  var ss = @[@[k], @[k]]
+  var c {.cursor.} = ss[1]
+  ss[1][0] = 9
+  if c[0] == 9 and ss[0][0] == k: symexTarget("hit")
+proc eElemOld(k: int) =
+  guardK()
+  var ss = @[@[k], @[k]]
+  var c {.cursor.} = ss[1]
+  ss[1][0] = 9
+  if c[0] == k: symexTarget("hit")
+proc eElemIdx(k: int) =
+  guardK()
+  var ss = @[@[k], @[k]]
+  var i = 1
+  var c {.cursor.} = ss[i]
+  ss[1][0] = 9
+  if c[0] == 9: symexTarget("hit")
+proc eElemIdxOld(k: int) =
+  guardK()
+  var ss = @[@[k], @[k]]
+  var i = 1
+  var c {.cursor.} = ss[i]
+  ss[1][0] = 9
+  if c[0] == k: symexTarget("hit")
+proc eElemOther(k: int) =
+  ## a store to another element's slot does not reach the cursor
+  guardK()
+  var ss = @[@[k], @[k]]
+  var c {.cursor.} = ss[1]
+  ss[0][0] = 9
+  if c[0] == k: symexTarget("hit")
+proc eElemOtherOld(k: int) =
+  guardK()
+  var ss = @[@[k], @[k]]
+  var c {.cursor.} = ss[1]
+  ss[0][0] = 9
+  if c[0] == 9: symexTarget("hit")
+proc eElemUnused(k: int) =
+  ## the bind raises IndexDefect even when the cursor is never used
+  guardK()
+  var ss = @[@[k]]
+  var c {.cursor.} = ss[3]
+proc eElemUnusedOld(k: int) =
+  guardK()
+  var ss = @[@[k]]
+  var c {.cursor.} = ss[0]
+proc dElemReplace(k: int) =
+  guardK()
+  var ss = @[@[k], @[k]]
+  var c {.cursor.} = ss[1]
+  ss[1] = @[5]
+  if c[0] == k: symexTarget("hit")
+proc dElemGrow(k: int) =
+  guardK()
+  var ss = @[@[k], @[k]]
+  var c {.cursor.} = ss[1]
+  ss.add @[3]
+  if c[0] == k: symexTarget("hit")
+proc dElemIdxWritten(k: int) =
+  guardK()
+  var ss = @[@[k], @[3]]
+  var i = 1
+  var c {.cursor.} = ss[i]
+  i = 0
+  if c[0] == k: symexTarget("hit")
+proc fvRead(s: seq[int]; k: int): bool =
   var c {.cursor.} = s
-  if c.len == k: symexTarget("hit")
+  result = c[0] == k
+proc fvReadOld(s: seq[int]; k: int): bool =
+  var c {.cursor.} = s
+  result = c[0] == k + 1
+proc fvCall(s: seq[int]; k: int): bool =
+  var c {.cursor.} = s
+  wg()
+  result = c[0] == k
+proc fvWrite(s: seq[int]; k: int): bool =
+  var c {.cursor.} = s
+  c[0] = 5
+  result = c[0] == k
+proc fFormal(k: int) =
+  guardK()
+  if fvRead(@[k, k], k): symexTarget("hit")
+proc fFormalOld(k: int) =
+  guardK()
+  if fvReadOld(@[k, k], k): symexTarget("hit")
+proc dFormalCall(k: int) =
+  guardK()
+  gs = @[0]
+  if fvCall(@[k, k], k): symexTarget("hit")
+proc dFormalWrite(k: int) =
+  guardK()
+  if fvWrite(@[k, k], k): symexTarget("hit")
 # ---- exact: the source moves after the cursor's last use (PRC-57a) ---------
 proc lLateGrow(k: int) =
   guardK()
@@ -1058,11 +1296,8 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     discard pinExact(lPodField, cur)
     discard pinExact(lPodFieldOld, cur)
 
-  test "an aggregate with a managed field, a field, an element and a formal decline by name":
+  test "an aggregate with a managed field declines by name":
     pinDecline(dAggregate, cur, feLocalPragma, needle = "aggregate")
-    pinDecline(dField, cur, feLocalPragma, needle = "not a plain local")
-    pinDecline(dElem, cur, feLocalPragma, needle = "not a plain local")
-    pinDecline(dFormal, cur, feLocalPragma, needle = "not a plain local")
 
   test "a cursor of a type with lifecycle hooks declines by name (PRC-55c)":
     pinDecline(dHookCopy, cur, feLocalPragma, needle = "lifecycle hook")
@@ -1163,3 +1398,60 @@ suite "RFC-0016 PRC-39: an exact local cursor":
   test "a `var` actual after the cursor's last use is exact (PRC-59)":
     discard pinExact(vVarActualAfter, cur)
     discard pinExact(vVarActualAfterOld, cur)
+
+  test "a cursor over a call result or a constructor is a plain local (PRC-56)":
+    discard pinExact(rCallSeq, cur)
+    discard pinExact(rCallSeqOld, cur)
+    discard pinExact(rCallRef, cur)
+    discard pinExact(rCallRefOld, cur)
+    discard pinExact(rCtorSeq, cur)
+    discard pinExact(rCtorSeqOld, cur)
+    discard pinExact(rCallCopyOfGlobal, cur)
+    discard pinExact(rCallCopyOfGlobalOld, cur)
+
+  test "a cursor over a `var` or `lent` result declines (PRC-56)":
+    pinDecline(dCallVar, cur, feLocalPragma, needle = "returns a `var`")
+    pinDecline(dCallLent, cur, feLocalPragma, needle = "returns a `var`")
+
+  test "a cursor over a value-object field path is exact (PRC-56)":
+    discard pinExact(fSeqField, cur)
+    discard pinExact(fSeqFieldOld, cur)
+    discard pinExact(fSeqSibling, cur)
+    discard pinExact(fSeqSiblingOld, cur)
+    discard pinExact(fSeqThrough, cur)
+    discard pinExact(fSeqThroughOld, cur)
+    discard pinExact(fSeqNested, cur)
+    discard pinExact(fSeqNestedOld, cur)
+    discard pinExact(fRefField, cur)
+    discard pinExact(fRefFieldOld, cur)
+
+  test "a field path that moves, or runs through a ref, declines (PRC-56)":
+    pinDecline(dFieldGrow, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dFieldWhole, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dFieldPrefix, cur, feLocalPragma, needle = "dangles")
+
+  test "a field path through a ref declines (PRC-56)":
+    pinDecline(dFieldRef, cur, feLocalPragma, needle = "SIGSEGV at the bind")
+
+  test "a cursor over an element with a stable index is exact (PRC-56)":
+    discard pinExact(eElem, cur)
+    discard pinExact(eElemOld, cur)
+    discard pinExact(eElemIdx, cur)
+    discard pinExact(eElemIdxOld, cur)
+    discard pinExact(eElemOther, cur)
+    discard pinExact(eElemOtherOld, cur)
+    discard pinExact(eElemUnused, cur, target = tRaisedExn("IndexDefect"))
+    discard pinExact(eElemUnusedOld, cur, target = tRaisedExn("IndexDefect"))
+
+  test "an element that is replaced, grown past or re-indexed declines (PRC-56)":
+    pinDecline(dElemReplace, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dElemGrow, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dElemIdxWritten, cur, feLocalPragma, needle = "index is written")
+
+  test "a cursor over a by-value formal is exact while nothing writes (PRC-56)":
+    discard pinExact(fFormal, cur)
+    discard pinExact(fFormalOld, cur)
+
+  test "a cursor over a formal written through or beside a call declines (PRC-56)":
+    pinDecline(dFormalCall, cur, feLocalPragma, needle = "a routine is called")
+    pinDecline(dFormalWrite, cur, feLocalPragma, needle = "written through")

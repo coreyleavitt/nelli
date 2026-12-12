@@ -6159,12 +6159,25 @@ pins = ["tsymex_0016_prc39_cursor"]
 id = "PRC-56"
 table = "5.2m"
 title = "a `{.cursor.}` over a field, an element, a formal or a call result"
-state = "open"
-note = "`feLocalPragma` \"not a plain local or global variable\", pinned `dField`, `dElem`, `dFormal`. Probed natively (c and cpp, orc): `var c {.cursor.} = o.s` and `= s[1]` alias the field and the element (`field.c0` and `elem.c0` read 9 after the source's write). The rewrite handles a bare `var` or `let` source only; a field path is stable (`c` -> `o.s`), but the source-moved proof (`mayResizeSeq` over a root) has no field-path form, and an element's index may change between the bind and a use. A formal may alias a caller's variable."
+state = "closed"
+note = "Closed at walker 902 (placeholder), remainder PRC-56b. Exact: a seq or ref cursor over a call result or constructor (a plain local, `cursorFreshValue`; a `var` or `lent` return declines \"returns a `var`\"); over a seq or ref field path of a value-rooted local (`cursorPathReason`: `pathToCursor` spells the path, `pathRootMoved` reads prefixes and the root, a sibling write moves nothing, no variant or inherited object); over an element `base[idx]` of a seq of seqs with a literal or unwritten local index (`cursorElemReason`, `elemMoved`; the bind is kept as `discard base[idx]`, so an unused cursor still raises IndexDefect); over a by-value seq or ref formal when the scope writes nothing, calls no routine and declares none (`cursorFormalReason`). Declined by name: a field path through a ref, pointer, variant or inherited object (\"SIGSEGV at the bind\"), a moved path or element (\"dangles\"), a written index, a formal written through or beside a call."
 home = "W1-b"
 source = "PRC-39 (split 2026-12-10)"
 moves = "the source-moved proof over a field path (`o.s`: no resize or reassignment of `o.s` or `o`), and an element with a constant index or an index no statement writes; native pins on c and cpp"
-evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+evidence = "RED p56-prc39_cursor-c-red (c, the PRC-56 call-result test failed), GREEN p56-prc39_cursor-c (42 OK, rc=0), p56-prc39_cursor-cpp (42 OK, rc=0), p56-CR2_cachekey-c (12 OK), p56-k6a_maywrite-c (26 OK); native pins in `tests/tsymex_0016_prc39_cursor.nim`"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-56b"
+table = "5.2m"
+title = "a `{.cursor.}` field path through a nil ref is a crash, and a callee whose body is a trailing expression keeps its cursor unrewritten"
+state = "open"
+note = "Three remainders of PRC-56. (1) A field cursor through a ref (`var c {.cursor.} = r.s`, `r` nil) is natively a SIGSEGV at the bind (P4). The cursor stays declined (\"SIGSEGV at the bind\"), but for a NIL base the walk raises first (the initialiser `r.s` is walked as a nil dereference, `sxRaised`, trusted) so the pragma decline never lands: `var c {.cursor.} = r.s` over a nil ref reports a trusted raise where native crashes. Fix: record the decline before the initialiser, or model the bind as `mkCrash` judged by the crash-isolated child (INT-116). A non-nil ref base declines correctly (`dFieldRef`). (2) A routine whose body is `var c {.cursor.} = s` followed by a TRAILING EXPRESSION (`c[0] == k`, no `result =`) is not read by `rewriteCursorList`: the cursor keeps the default \"no initialiser, or not in a statement list\" decline although `result = c[0] == k` and a void body are exact (found on the formal pins; the cause was not located). (3) Not attempted: a string field or element cursor, an element of an array, an index expression other than a literal or a local, an outer resize of a seq of seqs (exact natively, `mayResizeSeq` cannot tell outer from inner), a formal in a scope that calls a routine, and an exact pin of a formal at an entry point (pinExact takes no seq parameter)."
+home = "W1-b"
+source = "PRC-56 (split 2026-12-12)"
+moves = "the nil-base bind decided before its initialiser; the trailing-expression callee body read by the cursor rewrite; the remaining shapes of (3)"
+evidence = "p56-prc39_cursor-c-g4.log (dFieldNilRef: sxRaised trusted; fFormal with a trailing expression: sxUnknown, two feLocalPragma)"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

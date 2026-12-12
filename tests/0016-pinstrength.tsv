@@ -1,7 +1,7 @@
 # RFC-0016 K9e pin strength (scripts/pin-strength.sh; see docs/rfc-data/0016-k9e.md).
-# sha: 8c23632b  backend: c  mutants: 104  run: 104  suites: 16
-# killed: 96 (by a pin: 78)  survived: 8  timeout: 0  stillborn: 0  equivalent: 8
-# figure: killed / (generated - equivalent) = 96 / (104 - 8) = 100.0
+# sha: 6b03c952  backend: c  mutants: 111  run: 111  suites: 16
+# killed: 103 (by a pin: 83)  survived: 8  timeout: 0  stillborn: 0  equivalent: 8
+# figure: killed / (generated - equivalent) = 103 / (111 - 8) = 100.0
 id	kind	site	status	suite	by	secs
 m00c036cbef	bound:high-1	intBounds:3409	killed	tsymex_0016_k9e_kill_cmp	pin	2222
 m016fda961d	logic:drop-not	overflowCond:3377	killed	tsymex_0016_k9e_kill_ovf	pin	2636
@@ -11,6 +11,7 @@ m0575486f77	drop:deposit	depositSignedOverflow:3782	killed	tsymex_0016_k9e_kill_
 m05ec83cba7	bound:-1>1	divLowByMinusOne:3649	killed	tsymex_phase16_R16_3_divzero	pin	429
 m06b74a0d77	sign:udiv>sdiv	divBV:2731	killed	tsymex_0016_k9e_kill_div	pin	2242
 m09da6fb3bc	logic:drop-not	overflowCond:3395	killed	tsymex_phase16_R16_4_overflow	pin	354
+m0c0c068a31	sign:if-s	foldBvDiv:164	killed	tsymex_phase15_A1_arithmetic	pin	144
 m0c88548d8e	drop:branch	lowerConvIntRange:1819	killed	tsymex_0016_k9e_kill_ovf	pin	2557
 m10f3846c56	drop:branch	lowerArith:3900	killed	tsymex_0016_w1d1b_udivzero	pin	1635
 m1340337e72	logic:or>and	overflowCond:3394	killed	tsymex_phase16_R16_4_overflow	pin	343
@@ -18,12 +19,14 @@ m1535c1ebaf	cmp:>=>>	cmpInt:3133	killed	tsymex_0016_k9e_kill_cmp	assert	2250
 m1a7ef3fbc8	sign:urem>srem	modBV:2751	killed	tsymex_0016_k9e_kill_div	pin	2033
 m1b42c021d7	logic:drop-not	overflowCond:3395	killed	tsymex_phase16_R16_4_overflow	pin	353
 m1c4f83b524	sign:srem>urem	modBV:2751	killed	tsymex_0016_w1d1a_intminmod	pin	975
+m206a006200	sign:if-s	foldBvDiv:162	killed	tsymex_0016_k9e_kill_div	pin	908
 m248f2f17f4	defect:Overflow>DivByZero	drain.Overflow:1243	killed	tsymex_phase16_R16_4_overflow	pin	327
 m26942e943a	drop:branch	lowerArith:3946	killed	tsymex_phase16_R16_3_divzero	assert	698
 m283876e7e1	arith:+>-	overflowCondInt:3629	killed	tsymex_r6_r3_svint_overflow	pin	1329
 m2895af5132	logic:drop-not	overflowCond:3396	killed	tsymex_phase15_A1_arithmetic	pin	160
 m2e122dbd20	arith:`*`>`+`	lowerArith:4015	killed	tsymex_phase15_A1_arithmetic	pin	262
 m2fd0864a37	sign:sdiv>udiv	divBV:2725	killed	tsymex_rfc0005_s8aa_remainder_checksoff	pin	1521
+m353b035d25	sign:if-s	foldBvCmp:175	killed	tsymex_0016_k9e_kill_cmp	pin	953
 m36fe049372	bv:ugt>uge	lowerCmp:4296	killed	tsymex_0016_k9e_kill_cmp	pin	2869
 m388df8842a	arith:->+	intWindow:3710	killed	tsymex_0016_k9e_kill_cmp	pin	2110
 m3970ba4166	bound:low+1	intBounds:3409	killed	tsymex_0016_k9e_kill_cmp	pin	2207
@@ -41,6 +44,7 @@ m5005d8a700	arith:+>-	truncDivInt:3088	killed	tsymex_0016_k9e_kill_div	pin	1740
 m551d6be39a	logic:or>and	overflowCond:3376	killed	tsymex_r6_r3_svint_overflow	pin	1341
 m55f0071461	sign:urem>srem	modBV:2745	killed	tsymex_0016_k9e_kill_div	pin	2017
 m56b027d385	cmp:>=>>	wrapIntToWidth:3730	survived	-	-	3238
+m59b3db6f95	arith:*>+	foldIntBin:204	killed	tsymex_0016_k9e_kill_cmp	assert	1233
 m59c06bdcfc	cmp:==>!=	cmpInt:3128	killed	tsymex_r6_b2_intwidth	pin	510
 m5a4e119b8b	drop:deposit	lowerArith:3906	killed	tsymex_0016_w1d1b_udivzero	pin	1673
 m5f4e162a62	logic:drop-not	overflowCond:3396	killed	tsymex_phase15_A1_arithmetic	pin	167
@@ -53,9 +57,11 @@ m73273402cb	logic:or>and	overflowCond:3396	killed	tsymex_phase16_R16_4_overflow	
 m7494aca7e0	drop:branch	lowerExpr.uNeg:7015	killed	tsymex_0016_k9e_kill_ovf	pin	1543
 m7976c7f27c	cmp:<=><	wrapIntToWidth:3732	survived	-	-	3466
 m79d4603374	drop:deposit	lowerArith:3966	killed	tsymex_0016_w1d1a_intminmod	pin	1423
+m7e272dd639	sign:if-s	foldBvCmp:176	killed	tsymex_phase15_A1_arithmetic	assert	139
 m7eeba29559	bound:low+1	divLowByMinusOne:3649	killed	tsymex_phase16_R16_3_divzero	pin	466
 m8010fb1346	bound:low+1	divLowByMinusOne:3646	killed	tsymex_0016_k9e_kill_div	assert	2136
 m8067d318c0	cmp:==>!=	divisorIsZero:3342	killed	tsymex_rfc0005_s8aa_remainder_checksoff	assert	1556
+m8431153eb3	arith:+>-	foldIntBin:202	killed	tsymex_r6_b2_intwidth	pin	586
 m8aad14013c	cmp:<><=	lowerConvIntRange:1804	killed	tsymex_0016_k9e_kill_ovf	pin	2703
 m8ae101cc50	bound:shl-1	intWindow:3712	killed	tsymex_0016_k9e_kill_cmp	assert	2378
 m8bf7b20306	cmp:>>>=	cmpInt:3132	killed	tsymex_0016_k9e_kill_cmp	pin	2400
@@ -79,6 +85,7 @@ mbde66e6082	drop:branch	lowerArith:3997	killed	tsymex_0016_k9e_kill_cmp_fwrapv	a
 mbebbd6a303	bound:low+1	intBounds:3412	killed	tsymex_161_overflow_obligation	pin	1867
 mbfab0373af	cmp:<><=	overflowCondInt:3634	killed	tsymex_161_overflow_obligation	pin	1912
 mbfae33d08d	drop:deposit	lowerArith:3908	killed	tsymex_phase15_A1_arithmetic	assert	248
+mbfdad191da	arith:->+	foldIntBin:203	killed	tsymex_r6_r3_svint_overflow	pin	1084
 mc532db2980	sign:slt>ult	lowerCmp:4294	killed	tsymex_phase15_A1_arithmetic	assert	241
 mc63a271852	arith:*>+	overflowCondInt:3631	killed	tsymex_162_range_base_width	pin	1649
 mc6c8cd413a	cmp:==>!=	divisorIsZero:3346	killed	tsymex_phase15_A1_arithmetic	pin	149

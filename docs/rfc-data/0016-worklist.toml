@@ -6211,12 +6211,12 @@ pins = ["tsymex_0016_prc39_cursor"]
 id = "PRC-57b"
 table = "5.2m"
 title = "a callee that moves a cursor's global source after the cursor's last use is not a dangle"
-state = "open"
-note = "PRC-57a (921a045c) bounds the seq and ref move proofs (`mayResizeSeq`, `refSymMoved`) to the cursor's live range (`cursorLiveRest`, `dsl_parser.nim`), but the callee-reach check `namedOnlyAlias` still reads the cursor's whole scope, so a call after the last use that resizes or reassigns a global source still declines \"dangles\". Natively defined: the cursor is dead before the move (P7 `dead=3`). Precision, not soundness."
+state = "closed"
+note = "Closed at walker 904 (placeholder). `cursorLiveSub` (`dsl_parser.nim`) gives the callee-reach check (`namedOnlyAlias`) the cursor's live range (`cursorLiveRest`, PRC-57a) plus a bare read of the source, in the seq, field-path and element arms. A callee that resizes or reassigns a module-level source after the cursor's last use is exact (probe P7 `dead=3`); a call before a later use keeps the decline (`reached by a callee`). Verdicts change (`feLocalPragma` -> exact)."
 home = "W1-b"
 source = "PRC-57a (split 2026-12-12)"
 moves = "`namedOnlyAlias` reads only `cursorLiveRest`; exact pins with refuting twins for a late resizing and a late reassigning callee on a global source, and the decline kept for a call before a later use"
-evidence = "PRC-57a handoff entry; `tests/tsymex_0016_prc39_cursor.nim`"
+evidence = "RED p57b-prc39_cursor-c-red; GREEN p57b-prc39_cursor-c (47 OK, rc=0); pins `lcGrow`, `lcWhole` (+ `Old` twins) and `dCalleeBeforeUse` in `tests/tsymex_0016_prc39_cursor.nim`"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 
@@ -6250,12 +6250,12 @@ pins = ["tsymex_0016_prc39_cursor"]
 id = "PRC-59b"
 table = "5.2m"
 title = "a write through a `{.cursor.}` over a `const` seq is the deterministic native SIGSEGV: model it as the crash (`mkCrash`) instead of declining by name"
-state = "open"
-note = "`feLocalPragma` \"its source is a `const`\", pinned `dConstSeq` and `dConstSeqRead` (declined, needle \"`const`\"). Natively a write through the cursor stores into the read-only static payload and is a deterministic SIGSEGV (probe P10). The walker could answer a crash verdict, as INT-116 does for a write through a `var char` into a literal-backed string (`mkCrash`); INT-116's literal machinery covers a string's bytes, not a seq const's payload, so the payload and the write's reach would have to be modelled first. Precision, not soundness: the decline is sound."
+state = "closed"
+note = "Closed at walker 904 (placeholder). A store `c[i] = v` through a `{.cursor.}` over a `const` seq is the native crash: `rewriteCursorList` makes the cursor a copy local of the constant and follows each statement-level store with a planted `nelliCursorCrash()` (`mkCrash` NilAccessDefect, `crashRaise`, `sxRaised`), so the index check and the operand come first and a crash after a label marks the witness unsafe (INT-136). A read is exact. Declined, pinned: any other write through the cursor (`add`, a `var` actual), a scope that declares a routine, and a string `const`. No payload model was needed: a `const` is a syntactic fact and the cursor a copy of it. The native SIGSEGV is judged in a crash-isolated child (`nativeCrashIs`, `ceSegv`)."
 home = "W1-b"
 source = "PRC-59 (split 2026-12-12)"
 moves = "a write through a cursor of a `const` seq steps to `mkCrash`; a read through it stays exact; native pins on c and cpp"
-evidence = "native probe P10 (scratchpad cursor-probe-results.md), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` (`dConstSeq`, `dConstSeqRead`)"
+evidence = "RED p57b-prc39_cursor-c-red; GREEN p57b-prc39_cursor-c (47 OK, rc=0); pins `cwStore`, `cwAfterLabel`, `cwIdx`, `cwElse` (+ twin), `cwRead` (+ twin), `dConstAdd`, `dConstVar` in `tests/tsymex_0016_prc39_cursor.nim`; probe P10"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

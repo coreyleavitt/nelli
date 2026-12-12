@@ -1205,6 +1205,96 @@ proc dGlobalGrow(k: int) =
   g2()
   if c.len == 1: symexTarget("hit")
 
+# ---- PRC-57b: a callee moves a global source after the cursor's last use ----
+proc lcGrow(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  let a = c[0]
+  wgGrow()
+  if a == k and gs.len == 2: symexTarget("hit")
+proc lcGrowOld(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  let a = c[0]
+  wgGrow()
+  if a == k + 1 and gs.len == 2: symexTarget("hit")
+proc lcWhole(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  let a = c[0]
+  wgWhole()
+  if a == k and gs[0] == 7: symexTarget("hit")
+proc lcWholeOld(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  let a = c[0]
+  wgWhole()
+  if a == k and gs[0] == 8: symexTarget("hit")
+proc dCalleeBeforeUse(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  let a = c[0]
+  wgGrow()
+  if a == k and c.len == 1: symexTarget("hit")
+
+# ---- PRC-59b: a store through a cursor of a `const` seq is the crash --------
+proc cwStore(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  c[0] = k
+  symexTarget("hit")
+proc cwAfterLabel(k: int) =
+  guardK()
+  if k != 3: return
+  var c {.cursor.} = cs
+  symexTarget("hit")
+  c[0] = k
+proc cwIdx(k: int) =
+  if k < -5 or k > 5: return
+  var c {.cursor.} = cs
+  c[k] = 1
+  symexTarget("hit")
+proc cwElse(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  if k == 3: c[1] = 0
+  else: symexTarget("hit")
+proc cwElseOld(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  if k == 3: c[1] = 0
+  elif k == 3: symexTarget("hit")
+proc cwRead(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  if c[0] == 1 and c.len == 2 and k == 3: symexTarget("hit")
+proc cwReadOld(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  if c[0] == 2 and k == 3: symexTarget("hit")
+proc setE(x: var seq[int]) = x[0] = 4
+proc dConstAdd(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  c.add k
+  if k == 3: symexTarget("hit")
+proc dConstVar(k: int) =
+  guardK()
+  var c {.cursor.} = cs
+  setE(c)
+  if k == 3: symexTarget("hit")
+
+crashForms:
+  case crashForm()
+  of "cwStore": cwStore(3)
+  of "cwAfterLabel": cwAfterLabel(3)
+  else: discard
+
 suite "RFC-0016 PRC-39: an exact local cursor":
   test "the walker version floor":
     check parseInt(symexWalkerVersion) >= 771
@@ -1371,9 +1461,10 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     discard pinExact(xLetOld, cur)
     discard pinExact(xModLet, cur)
 
-  test "a cursor of a `const` seq declines by name (PRC-59)":
-    pinDecline(dConstSeq, cur, feLocalPragma, needle = "`const`")
-    pinDecline(dConstSeqRead, cur, feLocalPragma, needle = "`const`")
+  test "a read through a cursor of a `const` seq is exact (PRC-59b)":
+    discard pinExact(cwRead, cur)
+    discard pinExact(cwReadOld, cur)
+    check pinFind(dConstSeqRead, tLabel("hit")).status == sxSat
 
   test "a cursor of a module-level ref no routine reassigns is exact (PRC-59)":
     discard pinExact(gGlobalRef, cur)
@@ -1455,3 +1546,38 @@ suite "RFC-0016 PRC-39: an exact local cursor":
   test "a cursor over a formal written through or beside a call declines (PRC-56)":
     pinDecline(dFormalCall, cur, feLocalPragma, needle = "a routine is called")
     pinDecline(dFormalWrite, cur, feLocalPragma, needle = "written through")
+
+  test "a callee that moves a global source after the cursor's last use is exact (PRC-57b)":
+    discard pinExact(lcGrow, cur)
+    discard pinExact(lcGrowOld, cur)
+    discard pinExact(lcWhole, cur)
+    discard pinExact(lcWholeOld, cur)
+    pinDecline(dCalleeBeforeUse, cur, feLocalPragma, needle = "reached by a callee")
+
+  test "a write through a cursor of a const seq is the native crash (PRC-59b)":
+    check pinFind(cwStore, tNilAccess()).status == sxRaised
+    check pinFind(cwStore, tLabel("hit")).status == sxRaised
+    check pinFind(dConstSeq, tNilAccess()).status == sxRaised
+    check pinFind(cwIdx, tRaisedExn("IndexDefect")).status == sxRaised
+    check pinFind(cwIdx, tNilAccess()).status == sxRaised
+    discard pinExact(cwElse, cur)
+    discard pinExact(cwElseOld, cur)
+    check pinFind(cwElse, tNilAccess()).status == sxRaised
+
+  test "a crash after the label marks the witness unsafe (PRC-59b, INT-136)":
+    let r = pinFind(cwAfterLabel, tLabel("hit"))
+    checkpoint show(r.errors)
+    check r.status == sxSat
+    check r.soundness.witnessUnsafe
+    check not r.soundness.hostRunnable
+
+  test "the const seq store dies natively with SIGSEGV (PRC-59b)":
+    for f in ["cwStore", "cwAfterLabel"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)
+
+  test "another write through a const seq cursor keeps a named decline (PRC-59b)":
+    pinDecline(dConstAdd, cur, feLocalPragma, needle = "`const`")
+    pinDecline(dConstVar, cur, feLocalPragma, needle = "`const`")

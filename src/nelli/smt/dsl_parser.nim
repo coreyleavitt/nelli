@@ -8545,6 +8545,13 @@ proc isCursorHalt(n: NimNode): bool =
   n.kind == nnkCall and n.len == 2 and n[0].kind == nnkIdent and
     n[0].strVal == "nelliCursorHalt" and n[1].kind == nnkStrLit
 
+proc isCursorCrash(n: NimNode): bool =
+  ## RFC-0016 PRC-59b. `nelliCursorCrash()`: the store through a cursor of a
+  ## `const` seq that `rewriteCursorList` plants after the (copy's) store: the
+  ## native write into read-only static data.
+  n.kind == nnkCall and n.len == 1 and n[0].kind == nnkIdent and
+    n[0].strVal == "nelliCursorCrash"
+
 proc isMarkerCall(n: NimNode, name: string): bool =
   ## RFC-0005 S8c: a resolved (`nnkSym`) head is a marker only when it IS
   ## nelli's marker -- declared in `markers.nim` -- not a same-named user
@@ -33719,6 +33726,15 @@ proc cursorLiveRest(rest, rc, c: NimNode): NimNode =
   for i in 0 .. last: live.add copyNimTree(rest[i])
   result = live
 
+proc cursorLiveSub(rest, rc, c, root: NimNode): NimNode =
+  ## RFC-0016 PRC-57b. The scope the callee-reach proof (`namedOnlyAlias`)
+  ## reads: the cursor's live range, plus a bare read of `root` so a live
+  ## range that no longer names the source (its only use of the cursor a
+  ## copy `var d = c`) is still checked for the calls it makes.
+  result = copyNimTree(cursorLiveRest(rest, rc, c))
+  if result.kind == nnkStmtList:
+    result.add newTree(nnkDiscardStmt, copyNimTree(root))
+
 proc cursorNestedBenign(r, c, s: NimNode): bool =
   ## RFC-0016 PRC-58. A call of the nested routine `r` cannot touch the cursor
   ## `c` or its source `s`: neither is among what the routine, or a routine
@@ -33963,7 +33979,7 @@ proc cursorPathReason(rest, c, s, root: NimNode; path: seq[string];
       return "the cursor is resized, reassigned, passed on, captured or " &
              "copied, or a nested routine is called, which may move its " &
              "storage away from the source's"
-    let sub = copyNimTree(rest)
+    let sub = cursorLiveSub(rest, rc, c, root)
     cursorNeutral(sub, c, root, nested = false)
     substCursor(sub, c, s)
     if symKind(root) == nskVar and
@@ -34008,7 +34024,7 @@ proc cursorElemReason(rest, c, s: NimNode; ctx: ParseCtx): string =
     return "the cursor is resized, reassigned, passed on, captured or " &
            "copied, or a nested routine is called, which may move its " &
            "storage away from the source's"
-  let sub = copyNimTree(rest)
+  let sub = cursorLiveSub(rest, rc, c, base)
   cursorNeutral(sub, c, base, nested = false)
   substCursor(sub, c, s)
   if symKind(base) == nskVar and namedOnlyAlias(base, base, sub, ctx) == nil:
@@ -34056,6 +34072,55 @@ proc cursorFormalReason(rest, c, s: NimNode; ctx: ParseCtx): string =
            "formal views"
   ""
 
+proc isCursorStore(n, c: NimNode): bool =
+  ## RFC-0016 PRC-59b. `c[i] = v`, a store of one element of the seq cursor.
+  n.kind in {nnkAsgn, nnkFastAsgn} and n.len == 2 and
+    n[0].kind == nnkBracketExpr and n[0].len == 2 and
+    unwrapHidden(n[0][0]).kind == nnkSym and unwrapHidden(n[0][0]) == c
+
+proc cursorStoresMark(n, c: NimNode; crash: bool) =
+  ## RFC-0016 PRC-59b. Each statement-level store through `c` in `n`, in
+  ## place: followed by `nelliCursorCrash()` (`crash`: the walked tree, the
+  ## store itself kept as the copy's, so the index check and the operand
+  ## come first) or replaced by an empty `discard` (the analysis tree).
+  for i in 0 ..< n.len:
+    if isCursorStore(n[i], c):
+      n[i] = if crash: newStmtList(n[i], newCall(ident"nelliCursorCrash"))
+             else: newTree(nnkDiscardStmt, newNimNode(nnkEmpty))
+    else:
+      cursorStoresMark(n[i], c, crash)
+
+proc isConstSeqCursor(c, src: NimNode): bool =
+  let s = unwrapHidden(src)
+  s.kind == nnkSym and symKind(s) == nskConst and c.typeKind == ntySequence
+
+proc constCursorReason(rest, c, s: NimNode; ctx: ParseCtx): string =
+  ## RFC-0016 PRC-59b. A cursor over a `const` seq: the payload is static
+  ## read-only data, so a store through it is a native SIGSEGV (probe P10)
+  ## and a read is the constant. Exact when every use of the cursor is a
+  ## read or a statement-level element store (`cursorStoresMark`); the
+  ## rewrite makes the cursor a copy local and follows each store with the
+  ## crash. A resize, a `var` pass, a capture, a nested routine or any other
+  ## write through it keeps a named decline.
+  if countSymUses(rest, c) == 0: return ""
+  if hasRoutineDecl(rest):
+    return "its source is a `const` and the scope declares a routine: a " &
+           "store through the cursor into read-only static data is a " &
+           "SIGSEGV natively (probe P10), which the rewrite does not place " &
+           "inside a routine"
+  let rc = copyNimTree(rest)
+  cursorInitsOf(rc, c, s)
+  cursorStoresMark(rc, c, false)
+  let rcN = copyNimTree(rc)
+  cursorNeutral(rcN, c, s)
+  if mayResizeSeq(rcN, c, 0) or
+     mayWriteRoot(rcN, c, @[], ctx.copiedIterFormals).len > 0:
+    return "its source is a `const` and the cursor is written other than " &
+           "by an element store, resized or passed on: natively a store " &
+           "into the read-only static payload is a SIGSEGV (probe P10), " &
+           "and this shape is not modelled"
+  ""
+
 proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
@@ -34081,14 +34146,13 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   let s = unwrapHidden(src)
   if s.kind == nnkSym and symKind(s) == nskConst and
      k in {ntySequence, ntyString}:
-    # RFC-0016 PRC-59. Natively a write through a cursor of a `const` seq
-    # is a deterministic SIGSEGV (probe P10: the payload is static,
-    # read-only data); the literal-payload machinery of INT-116 covers a
-    # string's bytes, not a seq const's payload, so the cursor keeps a
-    # named decline.
+    # RFC-0016 PRC-59b. A seq `const`'s cursor is exact: a read is the
+    # constant and a store is the native crash (`constCursorReason`). A
+    # string `const` keeps the decline (PRC-59).
+    if k == ntySequence: return constCursorReason(rest, c, s, ctx)
     return "its source is a `const`: a write through the cursor stores " &
            "into read-only static data (a SIGSEGV natively), and the " &
-           "payload of a seq `const` is not modelled"
+           "payload of a string `const` is not modelled here"
   var pathFs: seq[string]
   let proot = cursorPathRoot(s, pathFs)
   if proot != nil and k in {ntySequence, ntyRef}:
@@ -34142,7 +34206,9 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     return "the cursor is resized, reassigned, passed on, captured or " &
            "copied, or a nested routine is called, which may move its " &
            "storage away from the source's"
-  let sub = copyNimTree(rest)
+  # RFC-0016 PRC-57b: a callee's move after the cursor's last use is no
+  # dangle (probe P7 `dead=3`), so the callee-reach proof reads the live range.
+  let sub = cursorLiveSub(rest, rc, c, s)
   cursorNeutral(sub, c, s, nested = false)
   substCursor(sub, c, s)
   cursorInitsOf(sub, s)
@@ -34182,6 +34248,16 @@ proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
       # a type with no destructor (a scalar, or a `Pod`, tuple or array of
       # scalars, PRC-55a): the pragma is a plain copy
       d[0] = c
+      inc i
+    elif isConstSeqCursor(c, d[2]):
+      # RFC-0016 PRC-59b. The cursor is a copy local of the constant; a
+      # store through it is followed by the crash natively found there.
+      d[0] = c
+      for j in i + 1 ..< n.len:
+        if isCursorStore(n[j], c):
+          n[j] = newStmtList(n[j], newCall(ident"nelliCursorCrash"))
+        else:
+          cursorStoresMark(n[j], c, true)
       inc i
     elif c.typeKind == ntyString:
       # RFC-0016 PRC-54. A string's payload is a literal's (a write through
@@ -41286,6 +41362,8 @@ proc parseStmtInner(n: NimNode,
       return backIndexStore(n, preamble, ctx)
     # nnkCommand is the command-syntax form of a call (e.g.
     # `echo "x"` vs `echo("x")`). Same shape, same dispatch.
+    if isCursorCrash(n):   # RFC-0016 PRC-59b
+      return mkCrash("NilAccessDefect")
     if isCursorHalt(n):   # RFC-0016 PRC-54
       return ctx.declineAtSite(feLocalPragma,
         siteMsg(n, "a `{.cursor.}` over a string whose payload the walk " &

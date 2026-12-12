@@ -2028,7 +2028,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-21f (899->901, a placeholder number): `raise e` of a local a callee or a nested routine wrote reads the run-type tags the cell holds. Verdicts change (`eeUnknownExnType` -> exact); key bytes change for a raise of such a local.
     check parseInt(symexWalkerVersion) >= 791
     ## RFC-0016 PRC-56 (790->902, a placeholder number): a `{.cursor.}` over a call result or constructor (a plain local), a seq or ref field path of a value-rooted local, an element with a stable index (the bind kept as a discarded read) and a by-value formal is exact. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
-    check symexWalkerVersion == "792"
+    check symexWalkerVersion == "904"
+    check parseInt(symexWalkerVersion) >= 904
     check parseInt(symexWalkerVersion) >= 792
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

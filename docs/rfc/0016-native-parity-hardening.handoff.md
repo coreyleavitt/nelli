@@ -6710,3 +6710,23 @@ Traps: a callee body ending in a bare expression after `var c {.cursor.} = s` is
 PRC-56 landed (walker 902)
 
 PRC-56 landed (walker 792)
+
+## 2026-12-12 PRC-57b closed on `wip/w5-p57b` (walker 904, a placeholder)
+
+The callee-reach check (`namedOnlyAlias`) of a seq cursor reads the cursor's live range, not its whole scope. `cursorLiveSub` (`dsl_parser.nim`) is `cursorLiveRest` (PRC-57a) plus a bare read of the source, so a live range that no longer names the source (its only use of the cursor a copy `var d = c`) is still checked for the calls it makes; a first version without the anchor made `namedOnlyAlias` return nil on a zero use count and regressed the PRC-58 `Old` copy twins (found by the green run). The seq, field-path and element arms use it. A callee that resizes (`wgGrow`) or reassigns (`wgWhole`) a module-level source after the cursor's last use is exact (P7 `dead=3`); a call before a later use declines as before ("reached by a callee").
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim`: `lcGrow`, `lcWhole` with refuting `Old` twins (`pinExact`, native replay), decline `dCalleeBeforeUse`. `CR2_cachekey`: `== "904"`, `>= 904`; the 792 equality is gone, `>= 792` stays. No other suite names the changed needle (grep). No allowlist entry, no ceiling raised.
+
+PRC-57b landed (walker 904)
+
+## 2026-12-12 PRC-59b closed on `wip/w5-p57b` (walker 904, a placeholder)
+
+A store `c[i] = v` through a `{.cursor.}` over a `const` seq is the native crash (P10: deterministic SIGSEGV, read-only static payload). No payload model was needed: the source being a `const` symbol is a syntactic fact. `constCursorReason` admits the cursor when every use is a read or a statement-level element store (`cursorStoresMark` on an analysis tree, stores replaced by `discard`, then `mayResizeSeq` / `mayWriteRoot` must be clean); `rewriteCursorList` makes the cursor a copy local (`d[0] = c`) and follows each such store with a planted `nelliCursorCrash()`, which `parseStmtInner` lowers to `mkCrash("NilAccessDefect")` (`crashRaise`, `sxRaised`). The copy's own store runs first, so the IndexDefect check and the operand come before the crash, as natively. A crash after a label is the INT-136 path: the witness is `witnessUnsafe`.
+
+Declined, pinned `feLocalPragma` "`const`": `c.add` (`dConstAdd`), a `var` actual (`dConstVar`), a scope declaring a routine, and a string `const` (unchanged message, "string `const`").
+
+Pins: `cwStore`, `cwAfterLabel` (witness unsafe), `cwIdx` (IndexDefect and crash), `cwElse` (+ twin, exact on the non-storing arm), `cwRead` (+ twin) and `dConstSeq` / `dConstSeqRead` now exact or crash; the native SIGSEGV of `cwStore` and `cwAfterLabel` judged by `runCrashForm` + `nativeCrashIs(ceSegv)`.
+
+Runs (logs `p57b-*` in the scratchpad). RED (c, parser at HEAD): prc39_cursor 4 groups FAILED, rc=1. GREEN c: prc39_cursor 47 OK rc=0, CR2_cachekey 12, k6a_maywrite 26, int116_litwrite 10, int136_postcrash 8, all rc=0; cpp: prc39_cursor 47 rc=0. Not run: other K8c suites, breadth, sweep, wiring, universe and census gates, Windows, eos, arc, -d:release; a `const` seq cursor in a nested routine and `inc`/`dec` of a cursor element stay declined, untested natively.
+
+PRC-59b landed (walker 904)

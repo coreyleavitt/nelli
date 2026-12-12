@@ -2038,8 +2038,11 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-55d (795->906, a placeholder): a `{.cursor.}` over a type with a lifecycle hook, or holding one, is exact: a bitwise bind that runs no `=copy` and no `=destroy`. Verdicts change (`feLocalPragma` -> exact); key bytes change for such a cursor.
     check parseInt(symexWalkerVersion) >= 796
     ## RFC-0016 PRC-55b (796->907, a placeholder): a `{.cursor.}` over an aggregate holding managed memory is exact per leaf. Verdicts change (`feLocalPragma` -> exact); key bytes change for such a cursor.
-    check symexWalkerVersion == "797"
     check parseInt(symexWalkerVersion) >= 797
+    # RFC-0016 PRC-55f (797->913, a placeholder number): an aggregate cursor
+    # over a field path, a built value or a by-value formal is exact.
+    check symexWalkerVersion == "913"
+    check parseInt(symexWalkerVersion) >= 913
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

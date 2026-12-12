@@ -1779,6 +1779,135 @@ crashForms:
   of "cwAfterLabel": cwAfterLabel(3)
   else: discard
 
+# ---- RFC-0016 PRC-55f: an aggregate cursor over a path, a built value, a formal
+type
+  WrapM = object
+    t: int
+    o: Mix
+  WrapR = object
+    t: int
+    h: HolderR
+proc mkMix(k: int): Mix = Mix(n: k, s: @[k, k])
+proc fgSeqSrc(k: int) =
+  ## a field path source: plain leaves snapshot, the seq leaf is shared
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.n = 9
+  w.o.s[0] = 5
+  w.t = 1
+  if c.n == k and c.s[0] == 5 and c.s[1] == k: symexTarget("hit")
+proc fgSeqSrcOld(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.n = 9
+  if c.n == 9: symexTarget("hit")
+proc fgSeqSrcOld2(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.s[0] = 5
+  if c.s[0] == k: symexTarget("hit")
+proc fgSeqThrough(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  c.s[1] = 6
+  c.n = 8
+  if w.o.s[1] == 6 and w.o.n == k and w.o.s[0] == k: symexTarget("hit")
+proc fgSeqThroughOld(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  c.n = 8
+  if w.o.n == 8: symexTarget("hit")
+proc fgRef(k: int) =
+  guardK()
+  var w = WrapR(t: k, h: HolderR(r: RR(x: k), n: k))
+  var c {.cursor.} = w.h
+  w.h.r.x = 5
+  w.h.n = 9
+  if c.r.x == 5 and c.n == k: symexTarget("hit")
+proc fgRefOld(k: int) =
+  guardK()
+  var w = WrapR(t: k, h: HolderR(r: RR(x: k), n: k))
+  var c {.cursor.} = w.h
+  w.h.r.x = 5
+  if c.r.x == k: symexTarget("hit")
+proc dgGrow(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o.s.add 1
+  if c.s[0] == k: symexTarget("hit")
+proc dgReplace(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k, k]))
+  var c {.cursor.} = w.o
+  w.o = Mix(n: 1, s: @[1])
+  if c.s[0] == k: symexTarget("hit")
+proc dgWhole(k: int) =
+  guardK()
+  var w = WrapM(t: k, o: Mix(n: k, s: @[k]))
+  var c {.cursor.} = w.o
+  if takesMix(c) == k: symexTarget("hit")
+proc fbSeq(k: int) =
+  ## a call result is the cursor's own value
+  guardK()
+  var c {.cursor.} = mkMix(k)
+  c.s[0] = 5
+  c.n = 8
+  if c.s[0] == 5 and c.s[1] == k and c.n == 8 and c.s.len == 2:
+    symexTarget("hit")
+proc fbSeqOld(k: int) =
+  guardK()
+  var c {.cursor.} = mkMix(k)
+  c.n = 8
+  if c.n == k: symexTarget("hit")
+proc fbCons(k: int) =
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s[0] = 3
+  if c.s[0] == 3 and c.s.len == 1 and c.n == k: symexTarget("hit")
+proc fbConsOld(k: int) =
+  guardK()
+  var c {.cursor.} = Mix(n: k, s: @[k])
+  c.s[0] = 3
+  if c.s[0] == k: symexTarget("hit")
+proc fgvRead(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  result = c.n == k and c.s[0] == k and c.s.len == 2
+proc fgvReadOld(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  result = c.s[0] == k + 1
+proc fgvWrite(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  c.s[0] = 5
+  result = c.s[0] == k
+proc fgvCall(m: Mix; k: int): bool =
+  var c {.cursor.} = m
+  wg()
+  result = c.s[0] == k
+proc fgFormal(k: int) =
+  guardK()
+  if fgvRead(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc fgFormalOld(k: int) =
+  guardK()
+  if fgvReadOld(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc dgFormalWrite(k: int) =
+  guardK()
+  if fgvWrite(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc dgFormalCall(k: int) =
+  guardK()
+  gs = @[0]
+  if fgvCall(Mix(n: k, s: @[k, k]), k): symexTarget("hit")
+proc deElem(k: int) =
+  guardK()
+  var a = @[Mix(n: k, s: @[k])]
+  var c {.cursor.} = a[0]
+  if c.s[0] == k: symexTarget("hit")
+
 suite "RFC-0016 PRC-39: an exact local cursor":
   test "the walker version floor":
     check parseInt(symexWalkerVersion) >= 771
@@ -2165,3 +2294,30 @@ suite "RFC-0016 PRC-39: an exact local cursor":
   test "another write through a const seq cursor keeps a named decline (PRC-59b)":
     pinDecline(dConstAdd, cur, feLocalPragma, needle = "`const`")
     pinDecline(dConstVar, cur, feLocalPragma, needle = "`const`")
+
+  test "an aggregate cursor over a field path is exact per leaf (PRC-55f)":
+    discard pinExact(fgSeqSrc, cur)
+    discard pinExact(fgSeqSrcOld, cur)
+    discard pinExact(fgSeqSrcOld2, cur)
+    discard pinExact(fgSeqThrough, cur)
+    discard pinExact(fgSeqThroughOld, cur)
+    discard pinExact(fgRef, cur)
+    discard pinExact(fgRefOld, cur)
+
+  test "an aggregate cursor over a built value is a plain local (PRC-55f)":
+    discard pinExact(fbSeq, cur)
+    discard pinExact(fbSeqOld, cur)
+    discard pinExact(fbCons, cur)
+    discard pinExact(fbConsOld, cur)
+
+  test "an aggregate cursor over a by-value formal is exact while nothing writes (PRC-55f)":
+    discard pinExact(fgFormal, cur)
+    discard pinExact(fgFormalOld, cur)
+    pinDecline(dgFormalWrite, cur, feLocalPragma, needle = "written through")
+    pinDecline(dgFormalCall, cur, feLocalPragma, needle = "a routine is called")
+
+  test "an aggregate cursor over a path whose source moves, or an element, declines (PRC-55f)":
+    pinDecline(dgGrow, cur, feLocalPragma, needle = "resized")
+    pinDecline(dgReplace, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dgWhole, cur, feLocalPragma, needle = "whole use")
+    pinDecline(deElem, cur, feLocalPragma, needle = "an element")

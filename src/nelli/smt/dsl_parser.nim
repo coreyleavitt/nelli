@@ -34410,6 +34410,36 @@ proc cursorAggregate(c: NimNode): bool =
   c.typeKind in {ntyObject, ntyTuple, ntyArray} and
     not cursorPlainType(c.getTypeInst)
 
+proc cursorAggFormalLeafReason(rest, c, leaf, p: NimNode;
+                               ctx: ParseCtx; kind: NimTypeKind): string =
+  ## RFC-0016 PRC-55f. The shared leaf `leaf` (`p.s`) of an aggregate cursor
+  ## over the by-value formal `p`: as PRC-56b's formal cursor, the leaf is the
+  ## caller's storage, spelled as `p`'s path while nothing in the scope can
+  ## write it (no write through the cursor, no routine called or declared,
+  ## no pointer write).
+  if kind == ntyString:
+    return "its source is a formal and the leaf is a string: the payload's " &
+           "provenance (a literal's or the caller's own) is not modelled " &
+           "over a formal"
+  if countSymUses(rest, c) == 0: return ""
+  let rc = copyNimTree(rest)
+  cursorInitsOf(rc, c, leaf)
+  let rcN = copyNimTree(rc)
+  cursorNeutral(rcN, c, p)
+  if (kind in {ntySequence, ntyString} and mayResizeSeq(rcN, c, 0)) or
+     (kind == ntyRef and refSymMoved(rcN, c)) or
+     mayWriteRoot(rcN, c, @[], ctx.copiedIterFormals).len > 0:
+    return "the cursor is written through, resized, passed on or captured: " &
+           "a cursor over a formal aliases the caller's storage"
+  let tree = copyNimTree(rest)
+  substCursor(tree, c, leaf)
+  if hasRoutineDecl(tree) or callMayReachOuter(tree, p) or
+     mayWriteWhy(tree, rrLent).len > 0:
+    return "a routine is called or a pointer written while the cursor over " &
+           "a formal is in scope: it may write the caller's storage the " &
+           "formal views"
+  ""
+
 proc cursorAggReason(rest, c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-55b. "" when the cursor `c` of an aggregate with managed
   ## leaves is exact in a scope of `rest`: the declaration stays as a copy of
@@ -34418,8 +34448,21 @@ proc cursorAggReason(rest, c, src: NimNode; ctx: ParseCtx): string =
   ## proof for that leaf (the leaf is not resized or moved while the cursor
   ## lives). A string leaf's use forks on PRC-54's provenance.
   let s = unwrapHidden(src)
-  if s.kind != nnkSym or symKind(s) notin {nskVar, nskLet}:
-    return "its source is not a plain local or global variable: a cursor of " &
+  # RFC-0016 PRC-55f. The source is a variable or a value-object field path
+  # of one (`w.o`); each shared leaf is then a longer path of the same root
+  var proot = s
+  var pfs: seq[string]
+  if s.kind == nnkDotExpr:
+    proot = cursorPathRoot(s, pfs)
+    if proot == nil:
+      return "its source is a field path through a ref or pointer, a " &
+             "variant or inherited object: a nil base is a SIGSEGV at the " &
+             "bind natively and is not modelled"
+  elif s.kind == nnkSym and symKind(s) == nskParam and s.typeKind != ntyVar:
+    discard  # a by-value formal: each leaf is read by `cursorAggFormalLeafReason`
+  elif s.kind != nnkSym or symKind(s) notin {nskVar, nskLet}:
+    return "its source is not a plain local or global variable or a field " &
+           "path of one (an element, a formal or a call view): a cursor of " &
            "an aggregate is spelled leaf by leaf over a variable"
   let lr = aggLeafReason(c.getTypeInst)
   if lr.len > 0: return lr
@@ -34442,7 +34485,9 @@ proc cursorAggReason(rest, c, src: NimNode; ctx: ParseCtx): string =
     var st2: AggScan
     let ar = copyNimTree(rest)
     aggMapKids(ar, c, s, l.path, false, @[], st2)
-    let why = cursorPathReason(ar, c, l.src, s, l.path, ctx, l.kind)
+    let why = if symKind(proot) == nskParam:
+      cursorAggFormalLeafReason(ar, c, l.src, proot, ctx, l.kind)
+    else: cursorPathReason(ar, c, l.src, proot, pfs & l.path, ctx, l.kind)
     if why.len > 0: return why
   ""
 
@@ -34486,6 +34531,8 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     return ""
   if k notin {ntySequence, ntyRef, ntyString}:
     # RFC-0016 PRC-55b: an object, tuple or array holding managed memory
+    # RFC-0016 PRC-55f: a built value is the cursor's own, a plain local
+    if cursorAggregate(c) and cursorFreshValue(src): return ""
     if cursorAggregate(c): return cursorAggReason(rest, c, src, ctx)
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
            "its plain fields and shares its managed ones (PRC-55b)"
@@ -34594,7 +34641,8 @@ proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
       d[0][1][0] = newTree(nnkExprColonExpr, d[0][1][0], newStrLitNode(why))
       inc i
     elif c.typeKind in cursorScalarKinds or cursorPlainType(c.getTypeInst) or
-         (c.typeKind in {ntySequence, ntyRef} and cursorFreshValue(d[2])):
+         ((c.typeKind in {ntySequence, ntyRef} or cursorAggregate(c)) and
+          cursorFreshValue(d[2])):
       # a type with no destructor (a scalar, or a `Pod`, tuple or array of
       # scalars, PRC-55a): the pragma is a plain copy
       d[0] = c

@@ -33958,18 +33958,17 @@ proc pathRootMoved(n, root: NimNode; path: seq[string]): bool =
   ## names the root other than as a field path that leaves the cursor's path
   ## (`o.t`, a sibling): a bare `o`, a prefix of the path (`o.a` for
   ## `o.a.s`), or a routine that names `o`. Any of them may move the path.
-  case n.kind
-  of nnkSym:
+  # An if chain, not a `case`: every other kind is read through its children.
+  if n.kind == nnkSym:
     return sameSym(n, root)
-  of nnkDotExpr, nnkBracketExpr:
+  if n.kind in {nnkDotExpr, nnkBracketExpr}:
     var f: seq[string]
     if dotChain(n, root, f):
       for i in 0 ..< min(f.len, path.len):
         if f[i] != path[i]: return false
       return true
-  of RoutineNodes:
+  elif n.kind in RoutineNodes:
     return mentionsSym(n, root)
-  else: discard
   for ch in n:
     if pathRootMoved(ch, root, path): return true
   false
@@ -33988,7 +33987,7 @@ proc sameIndex(a, b: NimNode): bool =
       if a[i].kind == nnkEmpty and b[i].kind == nnkEmpty: continue
       if not sameIndex(a[i], b[i]): return false
     return true
-  else: return false
+  else: return false  # k2: fail-closed: an unknown index kind is "not the same", so `elemToCursor` leaves the element and `elemMoved` then declines it
 
 proc cursorIdxSyms(n: NimNode; syms: var seq[NimNode]): bool =
   ## RFC-0016 PRC-56b. `n` is a side-effect-free `int` expression of literals
@@ -34014,7 +34013,7 @@ proc cursorIdxSyms(n: NimNode; syms: var seq[NimNode]): bool =
     for i in 0 ..< n.len:
       if n[i].kind != nnkEmpty and not cursorIdxSyms(n[i], syms): return false
     return true
-  else: return false
+  else: return false  # k2: fail-closed: an unknown index kind is not admitted, so the caller declines the cursor
 
 proc elemToCursor(n, base, idx, c: NimNode) =
   for i in 0 ..< n.len:
@@ -34034,20 +34033,20 @@ proc elemMoved(n, base: NimNode; okHere = false): bool =
   if n.kind == nnkBracketExpr and n.len == 2 and isRootOf(n[0], base):
     if not okHere: return true
     return elemMoved(n[1], base)
-  case n.kind
-  of nnkSym: return false
-  of nnkBracketExpr:
+  # An if chain, not a `case`: every other kind is read through its children.
+  if n.kind == nnkSym: return false
+  elif n.kind == nnkBracketExpr:
     if elemMoved(n[0], base, true): return true
     for j in 1 ..< n.len:
       if elemMoved(n[j], base): return true
     return false
-  of nnkAsgn, nnkFastAsgn:
+  elif n.kind in {nnkAsgn, nnkFastAsgn}:
     return elemMoved(n[0], base) or elemMoved(n[1], base, true)
-  of nnkIdentDefs:
+  elif n.kind == nnkIdentDefs:
     for ch in n:
       if elemMoved(ch, base, true): return true
     return false
-  of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix:
+  elif n.kind in {nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPostfix}:
     var writes = 1 ..< 1
     if n.len > 0 and n[0].kind == nnkSym:
       let m = routineMagic(n[0])
@@ -34056,7 +34055,6 @@ proc elemMoved(n, base: NimNode; okHere = false): bool =
     for j in 0 ..< n.len:
       if elemMoved(n[j], base, j > 0 and j notin writes): return true
     return false
-  else: discard
   for ch in n:
     if elemMoved(ch, base): return true
   false

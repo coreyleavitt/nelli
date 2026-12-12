@@ -6797,3 +6797,7 @@ Runs (logs `p55b-*` in the scratchpad): RED c prc39_cursor 51 OK, 5 groups FAILE
 Not probed or pinned (PRC-55f): a source that is a field, element, formal or call result; a hooked aggregate holding managed memory (it now reaches the leaf rewrite); a variable index into an array of managed leaves; a ref leaf of a module-level source; the native len snapshot after an in-capacity `add` (declined with every resize while the cursor lives).
 
 PRC-55b landed (walker 797)
+
+## 2026-12-12 K2 census repair after PRC-56 and PRC-56b (no walker change)
+
+`tsymex_0016_k2a_census` was red at c41c64b5 on four sites. `pathRootMoved` and `elemMoved` (PRC-56) were transparent `case n.kind` sites (`else: discard`, then a descent into the children); both are now `if`/`elif` chains with the same descent, so no census entry was added and `census.txt` did not grow. `sameIndex` and `cursorIdxSyms` (PRC-56b) end in `else: return false`; both are tagged `# k2: fail-closed:` (an unknown index kind is "not the same" / not admitted, and the caller then declines or leaves the element for `elemMoved` to decline). No soundness bug, no behaviour change, no walker bump.

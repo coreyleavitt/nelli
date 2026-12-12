@@ -6143,6 +6143,19 @@ cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 
 [[row]]
+id = "PRC-55d"
+table = "5.2m"
+title = "a `{.cursor.}` over a type that has or holds a lifecycle hook is exact: a hook-free bitwise bind with no `=destroy` of the cursor at scope end"
+state = "open"
+note = "PRC-55c (c849fea7) declines it by name (`feLocalPragma`, needle \"lifecycle hook\", `cursorHookedType` in `dsl_parser.nim`). Probed natively (c and cpp, orc, identical): the cursor runs no `=copy`, `=sink`, `=dup` or `=destroy` (copies 0, destroys 0) where a plain `var c = o` runs `=copy` and `=destroy` once each; the source must be mutated after the bind or Nim infers the plain form to be a cursor too. Precision, not soundness: the decline is sound."
+home = "W1-b"
+source = "PRC-55c (split 2026-12-12)"
+moves = "the cursor's bind is a bitwise copy that bypasses the type's hooks and its scope end runs no `=destroy`; the five `pinDecline` pins (`dHookCopy`, `dHookDestroy`, `dHookNested`, `dHookArray`, `dHookTuple`) become native-judged exact pins with refuting twins, plus a generic hooked instance"
+evidence = "native probe PRC-55c (scratchpad cursor-probe-results.md), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim`"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
 id = "PRC-56"
 table = "5.2m"
 title = "a `{.cursor.}` over a field, an element, a formal or a call result"

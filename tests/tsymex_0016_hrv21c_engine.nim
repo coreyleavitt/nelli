@@ -15,13 +15,20 @@
 ##    nothing is exact on both backends. Before, C++ took the C verdict (a
 ##    false one) for an arm without a raised binding, and declined every path
 ##    of an arm whose binding was raised.
+## HRV-21f (walker 901, a placeholder): `raise e` of a local a callee, an
+## address passed on or a nested routine wrote reads the run-type tags the
+## object's cell holds (`rcVarWrite`, `rcAddrPassed`, `rcClosure`,
+## `rcTwoSubtypes`): exact, replayed natively. The cast (`rcCastRead`) stays
+## declined.
 ## Every verdict that runs natively is pinned with `pinFind` and a refuting
 ## twin; a C++ shape that crashes natively is checked by `symexFind` alone.
 import std/[unittest, strutils]
 import nelli/symex
 import ./s8cu_helpers
 
-type HCErr = object of ValueError
+type
+  HCErr = object of ValueError
+  HC2 = object of ValueError
 
 # ---- (1) a rewritten `var` local --------------------------------------------
 proc rcAddr(n: int) =
@@ -78,6 +85,22 @@ proc rcAddrPassed(n: int) =
   var e = newException(ValueError, "x")
   let p = addr e
   if n == 2: setPtr(p)
+  if n >= 1: raise e
+
+proc setEither(x: var ref ValueError; k: int) =
+  if k == 1: x = newException(HCErr, "a")
+  else: x = newException(HC2, "b")
+
+proc rcTwoSubtypes(n: int) =
+  var e = newException(ValueError, "x")
+  if n >= 1: setEither(e, n)
+  raise e
+
+proc setHC2(x: var ref ValueError) = x = newException(HC2, "b")
+
+proc rcOnlyHC2(n: int) =
+  var e = newException(ValueError, "x")
+  if n == 5: setHC2(e)
   if n >= 1: raise e
 
 proc rcClosure(n: int) =
@@ -197,20 +220,47 @@ suite "RFC-0016 HRV-21c: raise of a rewritten var local":
   test "a var argument only read (refuted)":
     check pinFind(rcVarRead, tRaisedExn("IOError")).status == sxUnsat
 
-  test "a var argument written by the callee stays declined by name":
-    let r = symexFind(rcVarWrite, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+  test "a var argument written by the callee (sat)":
+    # HRV-21f: the raise reads the run-type tags the cell holds.
+    check pinFind(rcVarWrite, tRaisedExn("HCErr")).status == sxRaised
 
-  test "an address passed on stays declined by name":
-    let r = symexFind(rcAddrPassed, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+  test "a var argument written by the callee: the declared type (sat)":
+    check pinFind(rcVarWrite, tRaisedExn("ValueError")).status == sxRaised
 
-  test "a write in a nested routine stays declined by name":
-    let r = symexFind(rcClosure, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+  test "a var argument written by the callee (refuted)":
+    check pinFind(rcVarWrite, tRaisedExn("IOError")).status == sxUnsat
+
+  test "an address passed on (sat)":
+    check pinFind(rcAddrPassed, tRaisedExn("HCErr")).status == sxRaised
+
+  test "an address passed on: the declared type (sat)":
+    check pinFind(rcAddrPassed, tRaisedExn("ValueError")).status == sxRaised
+
+  test "an address passed on (refuted)":
+    check pinFind(rcAddrPassed, tRaisedExn("IOError")).status == sxUnsat
+
+  test "a write in a nested routine (sat)":
+    check pinFind(rcClosure, tRaisedExn("HCErr")).status == sxRaised
+
+  test "a write in a nested routine: the declared type (sat)":
+    check pinFind(rcClosure, tRaisedExn("ValueError")).status == sxRaised
+
+  test "a write in a nested routine (refuted)":
+    check pinFind(rcClosure, tRaisedExn("IOError")).status == sxUnsat
+
+  test "a callee that writes one of two subtypes on different paths (sat)":
+    check pinFind(rcTwoSubtypes, tRaisedExn("HCErr")).status == sxRaised
+    check pinFind(rcTwoSubtypes, tRaisedExn("HC2")).status == sxRaised
+    check pinFind(rcTwoSubtypes, tRaisedExn("ValueError")).status == sxRaised
+
+  test "a callee that writes one of two subtypes (refuted)":
+    check pinFind(rcTwoSubtypes, tRaisedExn("IOError")).status == sxUnsat
+
+  test "a callee that writes one subtype never raises the other (refuted)":
+    # n == 5 raises HC2 only on the path that writes it: no path raises
+    # HCErr there, so a target needing both facts is unreachable.
+    check pinFind(rcOnlyHC2, tRaisedExn("HCErr")).status == sxUnsat
+    check pinFind(rcOnlyHC2, tRaisedExn("HC2")).status == sxRaised
 
 suite "RFC-0016 HRV-21c: an except arm nested in another (C++ crash)":
   test "leaving the inner arm (sat on C; C++ declines)":

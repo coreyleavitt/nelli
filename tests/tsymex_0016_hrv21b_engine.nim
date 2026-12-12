@@ -6,7 +6,8 @@
 ##    declaration, `e = newException(T, ..)`, `e = f`, `swap(e, f)`) sets an
 ##    integer tag local, and the raise is a choice over the tag, so a branch,
 ##    a loop or a swap is followed path by path. A `var` argument, an address,
-##    a cast or a use in a nested routine still declines (`eeUnknownExnType`).
+##    a cast still declines. A `var` argument, an address passed on and a use
+##    in a nested routine are exact since HRV-21f (the heap-held tags).
 ##  * `raise e` of an enclosing handler's `as e` raises the exception that
 ##    handler caught, held by value for its arm: from a nested handler (it
 ##    declined) and from a `finally` in the arm (it re-raised the in-flight
@@ -229,10 +230,11 @@ suite "RFC-0016 HRV-21b: raise of a rewritten var local":
   test "the declared parent type escapes the subtype's handler (sat)":
     check pinFind(rvSub, tRaisedExn("HAErr")).status == sxRaised
 
-  test "a var argument stays declined by name":
-    let r = symexFind(rvVarArg, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+  test "a var argument (sat; HRV-21f, was declined)":
+    check pinFind(rvVarArg, tRaisedExn("HCErr")).status == sxRaised
+
+  test "a var argument the callee rewrote (refuted; HRV-21f)":
+    check pinFind(rvVarArg, tRaisedExn("ValueError")).status == sxUnsat
 
   test "a write through an address alias (sat; HRV-21c, was declined)":
     let r = pinFind(rvAddr, tRaisedExn("HCErr"))
@@ -242,10 +244,14 @@ suite "RFC-0016 HRV-21b: raise of a rewritten var local":
   test "a write through an address alias (refuted; HRV-21c)":
     check pinFind(rvAddr, tRaisedExn("ValueError")).status == sxUnsat
 
-  test "a write in a nested routine stays declined by name":
-    let r = symexFind(rvClosure, tRaisedExn("HCErr"))
-    check r.status == sxUnknown
-    check r.errors.named(eeUnknownExnType)
+  test "a write in a nested routine (sat; HRV-21f, was declined)":
+    check pinFind(rvClosure, tRaisedExn("HCErr")).status == sxRaised
+
+  test "a write in a nested routine: the declared type (sat; HRV-21f)":
+    check pinFind(rvClosure, tRaisedExn("ValueError")).status == sxRaised
+
+  test "a write in a nested routine (refuted; HRV-21f)":
+    check pinFind(rvClosure, tRaisedExn("IOError")).status == sxUnsat
 
 suite "RFC-0016 HRV-21b: raise of an enclosing handler's binding":
   test "from a nested handler: the outer exception (sat)":

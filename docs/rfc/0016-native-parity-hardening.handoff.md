@@ -6560,3 +6560,15 @@ K8c: `tsymex_0016_k8c_local_str` 135/15/0 (was 117/33/0), 0 findings, no harness
 INT-116 landed (walker 892)
 
 INT-116 landed (walker 782)
+
+## 2026-12-11 INT-118 closed on `wip/w5-i118` (walker 893, a placeholder)
+
+Whose memory a string behind a `ref` / `ptr` holds is now part of the path's heaps, not a side table. `strOwnWrite` keeps two arrays in `Path.heaps` beside the string heap: `strOwnKey(key)` (ref to Bool, the bits) and `strOwnValKey(key)` (the string heap as it was when the bits were stored). `strOwnRead` answers only where the snapshot is the very term the string heap is now (Z3 hash-conses), so a heap any other store changed, or an opaque write havocked, reads as unknown as before. Every carry of the heaps (fork, a callee's exit heaps, the `ite` merge of a callee's exit paths, the short-circuit join, the opaque havoc) carries the bits by construction. `Path.strOwn` and `callerStrOwn` (walk context, pending effects, descent base) are deleted. The keys hold an `@` (so `crossSortLeafShaped` is false and no `__@` case-branch rule reads them; the string key's own `@` is kept as `%`). `addrCellValue` stamps a string read out of a cell with its ownership term: that is what the caller's variable takes after a callee wrote through a pointer to it, which was the actual loss (the walk-level decline named `s[n]`, not `p[][n]`).
+
+Findings on the note's three paths: a callee's write was the real loss (fixed). An `if`/`else` forks paths, each with its own heaps, so those merges were already exact (pinned); the merges of heaps are a callee's exit paths and the short-circuit join, both covered by the carrier. A cross-sort propagate never writes a string cell (`viewExactTy`), so no shape reaches it. `$` of a string already carried the operand's buffer (`dLit` crash, `dOwn` exact, native SIGSEGV of `dLit`); `--mm:refc` out of scope (D-0016-7). Open: INT-135 (the first record of a heap names a free `ownin_<key>` constant, so another cell's bit reads as an unconstrained term; unprobed).
+
+Pins: `tests/tsymex_0016_int118_heapown.nim` (registered after `int116_litwrite`; 13 tests: callee whole write then char store, whole literal write, char store of owned and of a literal's string, an idle callee, both arms owned / literal / mixed / one-armed, a merge of two callees' writes, `$` of a literal and of an owned string, and the native SIGSEGV of seven forms). The two PRC-05u decline pins (`ptrCalleeInc`, `ptrCalleeInc2`) are exact pins now. `CR2_cachekey`: `== "893"`, `>= 893`, the 782 pin `>= 782`.
+
+Green on c: int118_heapown, int116_litwrite (10), int128_varcharwb (12), i117_fieldstrstep (11), prc05u_strstep (19), k8c_findings (3), k8c_local_str 135/15/0 (unchanged, 0 findings), k8c_ref_str 135/15/0 (0 findings; the 10eb675e count was not measured here, 117/33/0 before INT-116), CR2_cachekey (12). Not run: cpp, the other K8c suites, the breadth, census, audit, ceilings and wiring gates (a join that now sees extra heap keys declines `heapMetaExtends` where it joined; `crh07_rawhold`, `heapput_audit`, `universe`), Windows, eos. `check-worklist.sh write` run.
+
+INT-118 landed (walker 893)

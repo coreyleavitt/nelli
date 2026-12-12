@@ -6594,3 +6594,15 @@ Green on c: int135_ownknown, int135_ownjoin, int118_heapown (13), int116_litwrit
 INT-135 landed (walker 894)
 
 INT-135 landed (walker 784)
+
+## 2026-12-12 INT-136 closed on `wip/w5-i136` (walker 896, a placeholder)
+
+A crash the path reaches after a label target now marks the witness unsafe. Found by the native judge of `strlit_view_c` `t4` (`var s = "abc"; fRTw(s[0], k); hitZ()`: the callee hits the target, then writes its formal, which since INT-116 is a write into a literal's read-only bytes): the label was a trusted `sxSat` and the witness then dies with SIGSEGV, unmarked.
+
+Root cause: `witnessUnsafe` was set by `crashRaise` only at a raise target and by a replay that saw the child end. The explore walk stops at the label, so a `mkCrash` after it (every INT-116 / INT-118 site, all of which go through `crashRaise`) was never walked. The whole-run gate's second walk past the label (`verifyTailDefined`, under the witness's pins) read only undefined behaviour.
+
+Fix: on the tail walk `crashRaise` records `WalkCtx.tailCrash` for a path the pins do not rule out and returns; `verifyTailDefinedKinds` reports it, and the winner (`runSymexImpl`) and the replay-confirmed candidate take `witnessUnsafe`. `trusted()` does not read the bit, so the verdict stays `sxSat`; the claim is not `hostRunnable`.
+
+Pins: `tests/tsymex_0016_int136_postcrash.nim` (registered after `int135_ownjoin`), `strlit_view_c` `t4` (`sxSat` + `witnessUnsafe`, gap comment removed), `tsymex_phase15_CR2_cachekey` (`== "896"`, `>= 896`; `== "784"` is `>= 784`). No allowlist entry, no ceiling raised.
+
+Green on c: int136_postcrash (7), strlit_view_c, int116_litwrite, int118_heapown, int135_ownknown, int128_varcharwb, k8c_findings, CR2_cachekey, crh07_rawhold_census. Green on cpp: int136_postcrash, strlit_view_c. Not run: the other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos. The new suite was written with the fix in place; the RED is the pre-fix judge failure quoted above.

@@ -174,10 +174,13 @@ suite "SND-STRLIT-C readonly":
   test "t3":
     pinDecline(t3, strCell, feUnsupportedOp, needle = why)
   test "t4: a callee that hands the formal on and writes last is the native crash":
-    # the label is reached (k == 3, in `fR`) before the write: the walk
-    # answers a trusted sxSat though the process then dies natively, a
-    # product defect (reported, not pinned): only the crash is pinned here
+    # the label is reached (k == 3, in `fR`) before the write, and the
+    # process then dies natively: the label is a sxSat whose witness is
+    # unsafe (RFC-0016 INT-136), the crash itself a sxRaised
     check pinFind(t4, tNilAccess()).status == sxRaised
+    let r = pinFind(t4, tLabel("hit"))
+    check r.status == sxSat
+    check r.soundness.witnessUnsafe
   test "t6: a write after a read-only callee, into a literal, is the native crash":
     crashes(t6)
   test "a ptr char formal that only reads is exact":

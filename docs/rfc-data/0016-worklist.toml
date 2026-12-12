@@ -6395,3 +6395,15 @@ cells = []
 pins = ["tsymex_0016_int135_ownknown", "tsymex_0016_int135_ownjoin", "tsymex_0016_int118_heapown", "tsymex_phase15_CR2_cachekey"]
 
 
+
+[[row]]
+id = "INT-136"
+table = "5.8c"
+title = "a crash the path reaches after a label target (a write into a literal's bytes, INT-116 / INT-118) left the label a trusted sxSat with a witness that is not marked unsafe"
+class = "soundness"
+state = "closed"
+note = "closed on `wip/w5-i136` (walker 896, a placeholder). Cause: `Soundness.witnessUnsafe` was set only where the walk itself ends in a crash claim (`crashRaise` at a raise target) or where a replay saw the child end. The explore walk stops at a label, so a `mkCrash` placed after it (INT-116: the write after the normal return of a `strcharw` call, `inc` / `dec` of `s[i]`, a `var char` write; INT-118: a ref-held string) was never walked: the label was a clean `sxSat` whose witness hits the target and then dies natively with SIGSEGV (the native judge of `strlit_view_c` `t4`: `after hitting the target; the walker did not mark the witness unsafe`). The whole-run gate's second walk (`verifyTailDefined`) already walks past the label under the witness's pins, but only collected undefined behaviour. Fix: on that walk (`tailGate`) `crashRaise` records `WalkCtx.tailCrash` where the path is feasible under the pins (it is the one funnel every crash goes through: `mkCrash`, the nil-dereference edge, a callee's escaped crash re-routed by the caller's drain), and `verifyTailDefined` returns it; the winner and the replay-confirmed candidate take `witnessUnsafe`, so the claim is not `hostRunnable` and no consumer runs the witness in its own process. Trust is unchanged (`trusted()` does not read the bit; the label was reached). Over-approximating forks of the tail walk can only add the bit, never remove it. Verdicts change (a label claim followed by a literal write is marked unsafe); no key bytes change. `strlit_view_c` `t4` is pinned as `sxSat` with `witnessUnsafe`, its gap comment removed."
+source = "INT-116; INT-118"
+evidence = "tests/tsymex_0016_int136_postcrash.nim (c and cpp, 7 tests): the `t4` shape, a direct `inc(s[0])` of a literal, a ref-held literal written through a `var char`, a `var char` write in the caller, each `sxSat` with `witnessUnsafe` and not `hostRunnable`, and each native SIGSEGV in a crash child; a crash on an arm the pins rule out leaves the claim safe; owned controls (`$k & ..`, `\"a\" & $k` through the callee, a ref's owned string, a literal overwritten first) stay trusted, exact and native-confirmed. GREEN local c: int136_postcrash, strlit_view_c, int116_litwrite, int118_heapown, int135_ownknown, int128_varcharwb, k8c_findings, CR2_cachekey, crh07_rawhold_census; cpp: int136_postcrash, strlit_view_c. Not run: the other K8c suites, the breadth, sweep, wiring and universe gates, Windows, eos. `check-worklist.sh write` run."
+cells = []
+pins = ["tsymex_0016_int136_postcrash", "tsymex_0016_strlit_view_c", "tsymex_phase15_CR2_cachekey"]

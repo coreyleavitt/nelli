@@ -6768,3 +6768,5 @@ What the task asked for and what stays declined. A target on `gcopies == 0 and g
 Pins in `tests/tsymex_0016_prc39_cursor.nim`: `lHookCopy`, `lHookDestroy`, `lHookNested`, `lHookArray`, `lHookTuple`, `lHookGen`, each with an `Old` refuting twin (12 `pinExact`); the declines `lHookBump`, `lHookCounts`, `lHookPlain` with native runs. `CR2_cachekey`: `== "906"`, `>= 906`; the 795 equality is gone, `>= 795` stays. No other suite pins the "lifecycle hook" needle (grep); the only suite with both `=destroy` and a cursor is prc39_cursor. No allowlist entry, no ceiling raised.
 
 Not run: other cursor and K8c suites, the sweep, wiring, universe and census gates, Windows, eos, arc, -d:release.
+
+PRC-55d landed (walker 796)

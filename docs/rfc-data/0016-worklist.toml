@@ -6171,13 +6171,13 @@ pins = ["tsymex_0016_prc39_cursor"]
 [[row]]
 id = "PRC-57"
 table = "5.2m"
-title = "a source resized or reassigned while the cursor is in scope: natively a use after free, not modelled as undefined"
-state = "open"
-note = "`feLocalPragma` \"dangles\", pinned `dSourceGrow`, `dSourceWhole`, `dRefReassign`, `dCalleeGrow`, `dCalleeWhole`. Probed natively (c and cpp, orc): `s.add` past capacity or `s = @[7, 8, 9]` frees the buffer the cursor still points at, and `c.len` / `c[0]` read the stale header (`dangle.grow` read 3 where the source holds 1004, `dangle.whole` read the old 1): a read of freed memory, and a non-owning ref to an object whose last owner was reassigned is the same. The walk declines every such scope, whether or not the cursor is read after the move. Exactness is a use-after-free halt (an `ubUseAfterFree`-style kind) on the first read of the cursor after the move, with the cursor read before the move (and not after) exact as the alias."
+title = "a source resized or reassigned while the cursor is in scope: exact once the cursor is dead; a read after the move is a deliberate named decline"
+state = "closed"
+note = "closed at walker 898 (placeholder). PRC-57a: `cursorLiveRest` (`dsl_parser.nim`) bounds the move proof to the cursor's live range: only the statements up to and including the last that names the cursor are searched for a resize or reassignment of the source (`mayResizeSeq`, `refSymMoved`), so a move after the last use is exact (straight-line, after a branch, with the cursor used only inside an earlier `if`, a ref source reassigned after the last read). A statement is atomic: a loop whose body uses the cursor and moves the source, and a move followed by any use of the cursor (`c.len` included: the snapshot is not modelled, design fork F4), keep the named decline \"dangles\". A routine that names the cursor, or a cursor of the cursor, keeps the whole scope in the proof. Remainder, closed as a deliberate decline: a read of the cursor after the source's buffer is freed is allocator-dependent natively (probe P7: recycled values 0 and 5 on six runs; `dead=3` is defined when the cursor is dead), so it is neither `mkCrash` nor `witnessUnsafe` and no walker value can match native; it stays `feLocalPragma` \"dangles\". A `ubUseAfterFree` halt for a certain free (design slice 57c) would need replay-judge support and is not scheduled."
 home = "W1-b"
 source = "PRC-39 (split 2026-12-10)"
-moves = "a definedness kind for a read through a dangling cursor, raised at the first use after the source's resize or reassignment, and the cursor's uses before the move exact; the same proof PRC-05q uses (`readsEndBeforeWrite`) bounds a cursor whose last use precedes the move"
-evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+moves = "a source moved after the cursor's last use is exact; a use after the move stays a named decline of undefined native behaviour"
+evidence = "GREEN tests/tsymex_0016_prc39_cursor (c and cpp, 5 sat/refuting pairs), CR2_cachekey, crh07_rawhold_census, allowlist_ceilings, k8c_findings (c); native probe P7 and P8 (cursor-probe-results)"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

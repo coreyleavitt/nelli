@@ -533,6 +533,108 @@ proc dFormal(s: seq[int]; k: int) =
   guardK()
   var c {.cursor.} = s
   if c.len == k: symexTarget("hit")
+# ---- exact: the source moves after the cursor's last use (PRC-57a) ---------
+proc lLateGrow(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  let a = c[0]
+  s.add 1
+  if a == k and s.len == 2: symexTarget("hit")
+proc lLateGrowOld(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  let a = c[0]
+  s.add 1
+  if a == k + 1 and s.len == 2: symexTarget("hit")
+proc lLateWhole(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  let a = c[0]
+  s = @[7]
+  if a == k and s[0] == 7: symexTarget("hit")
+proc lLateWholeOld(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  let a = c[0]
+  s = @[7]
+  if a == k and s[0] == k: symexTarget("hit")
+proc lLateBranch(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  let a = c[0]
+  if k > 3:
+    s.add 1
+  else:
+    s = @[7]
+  if a == k and s.len >= 1: symexTarget("hit")
+proc lLateBranchOld(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  let a = c[0]
+  if k > 3:
+    s.add 1
+  else:
+    s = @[7]
+  if a == k and s.len == 0: symexTarget("hit")
+proc lUseInIf(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  var a = 0
+  if k > 3:
+    a = c[0]
+  s.add 1
+  if k > 3 and a == k and s.len == 2: symexTarget("hit")
+proc lUseInIfOld(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  var a = 0
+  if k > 3:
+    a = c[0]
+  s.add 1
+  if k > 3 and a == k + 1 and s.len == 2: symexTarget("hit")
+proc lLateRef(k: int) =
+  guardK()
+  var r = RR(x: k)
+  var keep = r
+  var c {.cursor.} = r
+  let a = c.x
+  r = RR(x: 9)
+  if a == k and keep.x == k and r.x == 9: symexTarget("hit")
+proc lLateRefOld(k: int) =
+  guardK()
+  var r = RR(x: k)
+  var keep = r
+  var c {.cursor.} = r
+  let a = c.x
+  r = RR(x: 9)
+  if a == k and keep.x == k and r.x == k: symexTarget("hit")
+# a move after a use is only a decline when the cursor is used again, or the
+# move sits in a loop whose body uses the cursor
+proc dLoopMove(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  var a = 0
+  for i in 0 ..< 2:
+    a += c[0]
+    s.add 1
+  if a == k: symexTarget("hit")
+proc dMoveThenUse(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  let a = c[0]
+  s.add 1
+  if a == k and c.len == 1: symexTarget("hit")
+
 proc dSourceGrow(k: int) =
   guardK()
   var s = @[k]
@@ -707,6 +809,20 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     pinDecline(dCalleeGrow, cur, feLocalPragma, needle = "reached by a callee")
     pinDecline(dCalleeWhole, cur, feLocalPragma, needle = "reached by a callee")
     pinDecline(dRefReassign, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dLoopMove, cur, feLocalPragma, needle = "dangles")
+    pinDecline(dMoveThenUse, cur, feLocalPragma, needle = "dangles")
+
+  test "a source moved after the cursor's last use is exact (PRC-57a)":
+    discard pinExact(lLateGrow, cur)
+    discard pinExact(lLateGrowOld, cur)
+    discard pinExact(lLateWhole, cur)
+    discard pinExact(lLateWholeOld, cur)
+    discard pinExact(lLateBranch, cur)
+    discard pinExact(lLateBranchOld, cur)
+    discard pinExact(lUseInIf, cur)
+    discard pinExact(lUseInIfOld, cur)
+    discard pinExact(lLateRef, cur)
+    discard pinExact(lLateRefOld, cur)
 
   test "a cursor itself resized or passed on as `var`, or a nested routine, declines":
     pinDecline(dCursorAdd, cur, feLocalPragma, needle = "cursor is resized")

@@ -33557,6 +33557,33 @@ proc refSymMoved(n, s: NimNode): bool =
     if refSymMoved(c, s): return true
   false
 
+proc hasRoutineDecl(n: NimNode): bool =
+  if n.kind in RoutineNodes: return true
+  for c in n:
+    if hasRoutineDecl(c): return true
+  false
+
+proc cursorLiveRest(rest, rc, c: NimNode): NimNode =
+  ## RFC-0016 PRC-57a. The statements of `rest` a move of the source can
+  ## precede a use of the cursor `c` in: the leading ones up to and including
+  ## the last statement that names `c`. A statement is atomic (a loop, or an
+  ## `if` that both uses `c` and moves the source, keeps the whole statement
+  ## in), so a move after the last use is dropped and any other stays. `rest`
+  ## itself comes back unchanged when unsure: a cursor of the cursor, or a
+  ## routine that names `c` (its call may follow the move).
+  result = rest
+  if rest.kind != nnkStmtList: return
+  if countSymUses(rest, c) != countSymUses(rc, c): return
+  var last = -1
+  for i in 0 ..< rest.len:
+    if countSymUses(rest[i], c) > 0:
+      if hasRoutineDecl(rest[i]): return
+      last = i
+  if last < 0 or last == rest.len - 1: return
+  let live = newNimNode(nnkStmtList)
+  for i in 0 .. last: live.add copyNimTree(rest[i])
+  result = live
+
 proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## RFC-0016 PRC-39. "" when the cursor `c` over `src`, in a scope whose
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
@@ -33590,7 +33617,7 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
     if refSymMoved(rc, c):
       return "the cursor is reassigned, passed on as `var`, or reached from " &
              "a routine"
-    let sub = copyNimTree(rest)
+    let sub = copyNimTree(cursorLiveRest(rest, rc, c))
     substCursor(sub, c, s)
     cursorInitsOf(sub, s)
     if refSymMoved(sub, s):
@@ -33614,16 +33641,13 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
                       elementPointers = true) == nil:
       return "its source is reached by a callee, a pointer or a proc value " &
              "that may move its storage while the cursor is in scope"
-  if mayResizeSeq(sub, s, 0):
+  let live = copyNimTree(cursorLiveRest(rest, rc, c))
+  substCursor(live, c, s)
+  cursorInitsOf(live, s)
+  if mayResizeSeq(live, s, 0):
     return "its source is resized or reassigned while the cursor is in " &
            "scope: natively the cursor then dangles"
   ""
-
-proc hasRoutineDecl(n: NimNode): bool =
-  if n.kind in RoutineNodes: return true
-  for c in n:
-    if hasRoutineDecl(c): return true
-  false
 
 proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
   ## One statement list: each `{.cursor.}` declaration whose shape

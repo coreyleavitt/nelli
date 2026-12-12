@@ -6635,3 +6635,15 @@ PRC-55b left: the fieldwise rewrite (plain leaves as snapshot locals, shared lea
 PRC-55a landed (walker 897)
 
 PRC-55a landed (walker 787)
+
+## 2026-12-12 PRC-57a closed on `wip/w5-p57` (walker 898, a placeholder)
+
+The move proof of a `{.cursor.}` over a seq or ref is bounded to the cursor's live range. `cursorLiveRest` (`dsl_parser.nim`, before `cursorReason`) truncates the scope to the statements up to and including the last one that names the cursor; `mayResizeSeq(.., s)` and `refSymMoved` read only that. A source `add` or reassignment after the last use is exact: straight-line, after a branch whose arms move the source, with the cursor used only inside an earlier `if`, and a ref source reassigned after the last read. A statement is atomic, so a loop whose body uses the cursor and moves the source keeps the decline, as does any move followed by a use of the cursor (`c.len` included; the snapshot is not modelled, design fork F4). A routine naming the cursor, or a cursor of the cursor, falls back to the whole scope. The callee-reach proof (`namedOnlyAlias`) still reads the whole scope, so a callee that moves a global source after the last use stays declined.
+
+Remainder, closed as a deliberate decline (PRC-57 closed): a read after the source's buffer is freed is allocator-dependent natively (P7), so it is neither `mkCrash` nor `witnessUnsafe`; it stays `feLocalPragma` "dangles". The optional `ubUseAfterFree` halt (design slice 57c) is not scheduled.
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim`: `lLateGrow`, `lLateWhole`, `lLateBranch`, `lUseInIf`, `lLateRef`, each with an `Old` refuting twin (`pinExact`, native replay); decline pins `dLoopMove`, `dMoveThenUse` beside `dSourceGrow`, `dSourceWhole`, `dRefReassign` (all still "dangles"). `CR2_cachekey`: `== "898"`, `>= 898`; the 787 equality is now the `>= 787` floor. No other suite pins the "dangles" needle (grep). No allowlist entry, no ceiling raised.
+
+The RED run was not taken: the pins were written alongside the parser change and the suite went green first time; the pre-change behaviour is that every move in scope declined (the existing `dSourceGrow` pins). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release.
+
+PRC-57a landed (walker 898)

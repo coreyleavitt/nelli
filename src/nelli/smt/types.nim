@@ -4432,7 +4432,10 @@ func heapCompoundTy*(ty: IRType): bool =
       (ty.seqUnsupportedFieldReason.len > 0 and
        ty.seqUnsupportedFieldKind == seRecursiveValueDepth)
   of itTable:
-    ty.tabFlavor == tfPlain and isBackedTableTy(ty.tabKeyTy, ty.tabValTy)
+    # RFC-0016 HRV-85h: and a backed `OrderedTable`, its insertion order
+    # riding the two more leaves a seq element's does (`ordTabSeqCellTy`).
+    (ty.tabFlavor == tfPlain and isBackedTableTy(ty.tabKeyTy, ty.tabValTy)) or
+      ordTabSeqCellTy(ty)
   of itSet: isBackedSetElemTy(ty.setElemTy)
   of itTuple:
     if ty.isPlaceholder or ty.fields.len == 0: return false

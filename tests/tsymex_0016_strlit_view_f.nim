@@ -40,6 +40,44 @@ proc a_sym_lit(k: int) = (var a = ["abc", "def"]; let i = k and 1; fW(a[i][0]); 
 proc a_cond_crash(k: int) = (var a = ["abc", "def"]; (if k > 5: a[0] = $k & "bc"); fW(a[0][0]); hitZ())
 proc a_addr_lit(k: int) = (var a = ["abc", "d"]; fP(addr a[0][0]); hitZ())
 
+# RFC-0016 INT-116: a write into a literal's read-only bytes is the native
+# crash. A case that was a decline is now `sxRaised(NilAccessDefect)`, judged
+# against the crash-isolated native child (`crashForms`, `runCrashForm`).
+proc h_lit(k: int)
+proc h_set_other(k: int)
+proc r_lit(k: int)
+proc r_set_other(k: int)
+proc r_sym_lit(k: int)
+proc r_cond_crash(k: int)
+proc q_lit(k: int)
+proc q_set_other(k: int)
+proc q_add_lit0(k: int)
+proc q_sym_lit(k: int)
+crashForms:
+  case crashForm()
+  of "q_sym_lit": q_sym_lit(2)
+  of "a_lit": a_lit(3)
+  of "a_mixed": a_mixed(3)
+  of "a_set_other": a_set_other(3)
+  of "a_cp_src": a_cp_src(3)
+  of "a_sym_lit": a_sym_lit(3)
+  of "a_cond_crash": a_cond_crash(3)
+  of "h_lit": h_lit(3)
+  of "h_set_other": h_set_other(3)
+  of "r_lit": r_lit(3)
+  of "r_set_other": r_set_other(3)
+  of "r_sym_lit": r_sym_lit(3)
+  of "r_cond_crash": r_cond_crash(3)
+  of "q_lit": q_lit(3)
+  of "q_set_other": q_set_other(3)
+  of "q_add_lit0": q_add_lit0(3)
+  else: discard
+
+template crashes(f: untyped) =
+  let cr = pinFind(f, tLabel("hit"))
+  checkpoint show(cr.errors)
+  check cr.status == sxRaised
+
 suite "SND-STRLIT-F array local":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 560
@@ -54,13 +92,13 @@ suite "SND-STRLIT-F array local":
     check pinFind(a_cond, tLabel("hit")).status == sxSat
     check pinFind(a_cp, tLabel("hit")).status == sxSat
     check pinFind(a_cp_set, tLabel("hit")).status == sxSat
-  test "a literal element declines":
-    pinDecline(a_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_mixed, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_set_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_cp_src, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_sym_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_cond_crash, strCell, feUnsupportedOp, needle = why)
+  test "a literal element is the native crash, an addr of one declines":
+    crashes(a_lit)
+    crashes(a_mixed)
+    crashes(a_set_other)
+    crashes(a_cp_src)
+    crashes(a_sym_lit)
+    crashes(a_cond_crash)
     pinDecline(a_addr_lit, strCell, feUnsupportedOp, needle = why)
 
 # 2. an array field of an object, by value and behind a ref
@@ -103,13 +141,13 @@ suite "SND-STRLIT-F array field":
     check pinFind(r_alias, tLabel("hit")).status == sxSat
     check pinFind(r_param, tLabel("hit")).status == sxSat
     check pinFind(r_cond, tLabel("hit")).status == sxSat
-  test "a literal element declines":
-    pinDecline(h_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(h_set_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(r_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(r_set_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(r_sym_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(r_cond_crash, strCell, feUnsupportedOp, needle = why)
+  test "a literal element is the native crash, an addr of one declines":
+    crashes(h_lit)
+    crashes(h_set_other)
+    crashes(r_lit)
+    crashes(r_set_other)
+    crashes(r_sym_lit)
+    crashes(r_cond_crash)
     pinDecline(r_addr_lit, strCell, feUnsupportedOp, needle = why)
 
 # 3. an array element of a seq
@@ -136,8 +174,17 @@ suite "SND-STRLIT-F array of a seq":
     check pinFind(q_sym, tLabel("hit")).status == sxSat
     check pinFind(q_cp, tLabel("hit")).status == sxSat
     check pinFind(q_add_lit, tLabel("hit")).status == sxSat
-  test "a literal declines":
-    pinDecline(q_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(q_set_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(q_add_lit0, strCell, feUnsupportedOp, needle = why)
-    pinDecline(q_sym_lit, strCell, feUnsupportedOp, needle = why)
+  test "a literal is the native crash; a literal on one path only is exact on the other and the crash on its own":
+    crashes(q_lit)
+    crashes(q_set_other)
+    crashes(q_add_lit0)
+    check pinFind(q_sym_lit, tLabel("hit")).status == sxSat
+    check pinFind(q_sym_lit, tNilAccess()).status == sxRaised
+
+suite "strlit_view_f: native crash":
+  test "each literal write dies natively with SIGSEGV":
+    for f in ["q_sym_lit", "a_lit", "a_mixed", "a_set_other", "a_cp_src", "a_sym_lit", "a_cond_crash", "h_lit", "h_set_other", "r_lit", "r_set_other", "r_sym_lit", "r_cond_crash", "q_lit", "q_set_other", "q_add_lit0"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)

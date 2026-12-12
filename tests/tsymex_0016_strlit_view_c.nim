@@ -57,6 +57,31 @@ proc tp_named(k: int) = (var t = (name: $k & "bc", n: 1); fW(t.name[0]); hitIf(t
 proc tp_lit(k: int) = (var t = ("abc", 1); fW(t[0][0]); hitZ())
 proc tp_setlit(k: int) = (var t = ($k & "bc", 1); t[0] = "abc"; fW(t[0][0]); hitZ())
 
+# RFC-0016 INT-116: a write into a literal's read-only bytes is the native
+# crash. A case that was a decline is now `sxRaised(NilAccessDefect)`, judged
+# against the crash-isolated native child (`crashForms`, `runCrashForm`).
+proc t6(k: int)
+proc q6(k: int)
+proc t4(k: int)
+crashForms:
+  case crashForm()
+  of "t4": t4(3)
+  of "sq_lit": sq_lit(3)
+  of "sq_addlit": sq_addlit(3)
+  of "sq_setlit": sq_setlit(3)
+  of "sq_cw_lit": sq_cw_lit(3)
+  of "sq_branch": sq_branch(1)
+  of "tp_lit": tp_lit(3)
+  of "tp_setlit": tp_setlit(3)
+  of "t6": t6(3)
+  of "q6": q6(3)
+  else: discard
+
+template crashes(f: untyped) =
+  let cr = pinFind(f, tLabel("hit"))
+  checkpoint show(cr.errors)
+  check cr.status == sxRaised
+
 suite "SND-STRLIT-C":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 557
@@ -73,13 +98,13 @@ suite "SND-STRLIT-C":
     check pinFind(sq_cw_src, tLabel("hit")).status == sxUnsat
     # SND-STRLIT-D: element 0 owns its memory, the literal one is element 1
     check pinFind(sq_mixed, tLabel("hit")).status == sxSat
-  test "a seq of strings with a literal element declines":
-    pinDecline(sq_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_addlit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_setlit, strCell, feUnsupportedOp, needle = why)
+  test "a seq of strings with a literal element is the native crash, an addr of one declines":
+    crashes(sq_lit)
+    crashes(sq_addlit)
+    crashes(sq_setlit)
     pinDecline(sq_addr_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_cw_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_branch, strCell, feUnsupportedOp, needle = why)
+    crashes(sq_cw_lit)
+    crashes(sq_branch)
   test "a seq overwritten, a ref's string: exact since SND-17d":
     check pinFind(sq_lit_then_set, tLabel("hit")).status == sxSat
     check pinFind(rf_own, tLabel("hit")).status == sxSat
@@ -88,9 +113,9 @@ suite "SND-STRLIT-C":
     check pinFind(tp_set, tLabel("hit")).status == sxSat
     check pinFind(tp_addr, tLabel("hit")).status == sxSat
     check pinFind(tp_named, tLabel("hit")).status == sxSat
-  test "a literal tuple string declines":
-    pinDecline(tp_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(tp_setlit, strCell, feUnsupportedOp, needle = why)
+  test "a literal tuple string is the native crash":
+    crashes(tp_lit)
+    crashes(tp_setlit)
 
 # a read-only callee handing the formal on, or a `ptr char` formal
 proc fR(c: var char; k: int) = (if c == 'a' and k == 3: symexTarget("hit"))
@@ -148,10 +173,13 @@ suite "SND-STRLIT-C readonly":
     check pinFind(t8, tLabel("hit")).status == sxSat
   test "t3":
     pinDecline(t3, strCell, feUnsupportedOp, needle = why)
-  test "t4":
-    pinDecline(t4, strCell, feUnsupportedOp, needle = why)
-  test "t6":
-    pinDecline(t6, strCell, feUnsupportedOp, needle = why)
+  test "t4: a callee that hands the formal on and writes last is the native crash":
+    # the label is reached (k == 3, in `fR`) before the write: the walk
+    # answers a trusted sxSat though the process then dies natively, a
+    # product defect (reported, not pinned): only the crash is pinned here
+    check pinFind(t4, tNilAccess()).status == sxRaised
+  test "t6: a write after a read-only callee, into a literal, is the native crash":
+    crashes(t6)
   test "a ptr char formal that only reads is exact":
     check pinFind(q1, tLabel("hit")).status == sxSat
     check pinFind(q1d, tLabel("hit")).status == sxUnsat
@@ -165,10 +193,18 @@ suite "SND-STRLIT-C readonly":
   test "q5":
     # the pointer escapes into a `let`: the existing heap decline, not ours
     pinDecline(q5, strCell, heUnsafeCast)
-  test "q6":
-    pinDecline(q6, strCell, feUnsupportedOp, needle = why)
+  test "q6: a write after a read-only ptr callee, into a literal, is the native crash":
+    crashes(q6)
   test "a read-only func callee is exact, a writing one declines":
     check parseInt(symexWalkerVersion) >= 666
     check pinFind(g1, tLabel("hit")).status == sxSat
     check pinFind(g1d, tLabel("hit")).status == sxUnsat
     pinDecline(g2, strCell, feUnsupportedOp, needle = why)
+
+suite "strlit_view_c: native crash":
+  test "each literal write dies natively with SIGSEGV":
+    for f in ["t4", "sq_lit", "sq_addlit", "sq_setlit", "sq_cw_lit", "sq_branch", "tp_lit", "tp_setlit", "t6", "q6"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)

@@ -84,18 +84,40 @@ proc o_addr_ownd(k: int) = (var b = Box(name: "abc"); b.name.add 'd'; fP(addr b.
 proc s_addr_own(k: int) = (var s = "abc"; s.add 'd'; fP(addr s[0]); hitIf(s[0]))
 proc s_addr_ownd(k: int) = (var s = "abc"; s.add 'd'; fP(addr s[0]); hitIf(s[1]))
 
+# RFC-0016 INT-116: a write into a literal's read-only bytes is the native
+# crash. A case that was a decline is now `sxRaised(NilAccessDefect)`, judged
+# against the crash-isolated native child (`crashForms`, `runCrashForm`).
+crashForms:
+  case crashForm()
+  of "a_lit": a_lit(3)
+  of "a_lit_ix": a_lit_ix(3)
+  of "a_lit_other": a_lit_other(3)
+  of "a_copy_lit": a_copy_lit(3)
+  of "t_lit": t_lit(3)
+  of "sb_lit": sb_lit(3)
+  of "st_lit": st_lit(3)
+  of "r_lit": r_lit(3)
+  of "ro_then_w": ro_then_w(3)
+  of "c3": c3(3)
+  else: discard
+
+template crashes(f: untyped) =
+  let cr = pinFind(f, tLabel("hit"))
+  checkpoint show(cr.errors)
+  check cr.status == sxRaised
+
 suite "SND-STRLIT-B":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 556
-  test "a var char into a literal-backed string of any carrier declines":
-    pinDecline(a_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_lit_ix, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_lit_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_copy_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(t_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sb_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(st_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(r_lit, strCell, feUnsupportedOp, needle = why)
+  test "a var char into a literal-backed string of any carrier is the native crash, a global's declines":
+    crashes(a_lit)
+    crashes(a_lit_ix)
+    crashes(a_lit_other)
+    crashes(a_copy_lit)
+    crashes(t_lit)
+    crashes(sb_lit)
+    crashes(st_lit)
+    crashes(r_lit)
     pinDecline(g_lit, strCell, feUnsupportedOp, needle = why)
   test "an addr of a character of a literal-backed string declines":
     pinDecline(a_addr_lit, strCell, feUnsupportedOp, needle = why)
@@ -106,17 +128,17 @@ suite "SND-STRLIT-B":
     pinDecline(sb_addr_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(r_addr_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(g_addr_lit, strCell, feUnsupportedOp, needle = why)
-  test "a callee that only reads the var char is exact; one that may write declines":
+  test "a callee that only reads the var char is exact; one that writes last is the native crash, one that may write declines":
     check pinFind(ro1, tLabel("hit")).status == sxSat
     check pinFind(ro1d, tLabel("hit")).status == sxUnsat
     check pinFind(ro2, tLabel("hit")).status == sxSat
     check pinFind(ro2d, tLabel("hit")).status == sxUnsat
     check pinFind(ro3, tLabel("hit")).status == sxSat
     check pinFind(ro5, tLabel("hit")).status == sxSat
-    pinDecline(ro_then_w, strCell, feUnsupportedOp, needle = why)
+    crashes(ro_then_w)
     pinDecline(c1, strCell, feUnsupportedOp, needle = why)
     pinDecline(c2, strCell, feUnsupportedOp, needle = why)
-    pinDecline(c3, strCell, feUnsupportedOp, needle = why)
+    crashes(c3)
   test "an owned string of an array or an object stays exact":
     check pinFind(a_own, tLabel("hit")).status == sxSat
     check pinFind(a_ownd, tLabel("hit")).status == sxUnsat
@@ -127,3 +149,11 @@ suite "SND-STRLIT-B":
     check pinFind(o_addr_ownd, tLabel("hit")).status == sxUnsat
     check pinFind(s_addr_own, tLabel("hit")).status == sxSat
     check pinFind(s_addr_ownd, tLabel("hit")).status == sxUnsat
+
+suite "strlit_view_b: native crash":
+  test "each literal write dies natively with SIGSEGV":
+    for f in ["a_lit", "a_lit_ix", "a_lit_other", "a_copy_lit", "t_lit", "sb_lit", "st_lit", "r_lit", "ro_then_w", "c3"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)

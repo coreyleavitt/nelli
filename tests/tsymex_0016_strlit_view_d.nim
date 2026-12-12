@@ -39,6 +39,34 @@ proc sq_cond_crash(k: int) = (var ss = @["abc"]; (if k > 5: ss[0] = $k & "bc"); 
 proc sq_cp(k: int) = (var ss = @["abc"]; ss[0] = $k & "bc"; var t = ss; fW(t[0][0]); hitIf(t[0][0]))
 proc sq_cp_lit(k: int) = (var ss = @["abc"]; var t = ss; ss[0] = $k & "bc"; fW(t[0][0]); hitZ())
 
+# RFC-0016 INT-116: a write into a literal's read-only bytes is the native
+# crash. A case that was a decline is now `sxRaised(NilAccessDefect)`, judged
+# against the crash-isolated native child (`crashForms`, `runCrashForm`).
+proc r_lit(k: int)
+proc r_alias_lit(k: int)
+proc r_nest_lit(k: int)
+proc o_lit(k: int)
+proc t_lit(k: int)
+crashForms:
+  case crashForm()
+  of "sq_lit_set2_o": sq_lit_set2_o(3)
+  of "sq_sym_ix_o": sq_sym_ix_o(3)
+  of "sq_relit": sq_relit(3)
+  of "sq_add_over_o": sq_add_over_o(3)
+  of "sq_cp_lit": sq_cp_lit(3)
+  of "sq_cond_crash": sq_cond_crash(3)
+  of "r_lit": r_lit(3)
+  of "r_alias_lit": r_alias_lit(3)
+  of "r_nest_lit": r_nest_lit(3)
+  of "o_lit": o_lit(3)
+  of "t_lit": t_lit(3)
+  else: discard
+
+template crashes(f: untyped) =
+  let cr = pinFind(f, tLabel("hit"))
+  checkpoint show(cr.errors)
+  check cr.status == sxRaised
+
 suite "SND-STRLIT-D":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 558
@@ -49,15 +77,15 @@ suite "SND-STRLIT-D":
     check pinFind(sq_sym_ix, tLabel("hit")).status == sxSat
     check pinFind(sq_add_over, tLabel("hit")).status == sxSat
     check pinFind(sq_cp, tLabel("hit")).status == sxSat
-  test "the other literal elements still decline":
-    pinDecline(sq_lit_set2_o, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_sym_ix_o, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_relit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_add_over_o, strCell, feUnsupportedOp, needle = why)
-    pinDecline(sq_cp_lit, strCell, feUnsupportedOp, needle = why)
-  test "an ownership that depends on the path forks":
+  test "the other literal elements are the native crash":
+    crashes(sq_lit_set2_o)
+    crashes(sq_sym_ix_o)
+    crashes(sq_relit)
+    crashes(sq_add_over_o)
+    crashes(sq_cp_lit)
+  test "an ownership that depends on the path forks: the owned side exact, the literal side the native crash":
     check pinFind(sq_cond, tLabel("hit")).status == sxSat
-    pinDecline(sq_cond_crash, strCell, feUnsupportedOp, needle = why)
+    crashes(sq_cond_crash)
 
 # a string behind a ref: the cell holds the string's ownership, aliases share it
 type
@@ -95,14 +123,22 @@ suite "SND-STRLIT-D ref":
     check pinFind(r_addr, tLabel("hit")).status == sxSat
     check pinFind(r_add, tLabel("hit")).status == sxSat
     check pinFind(r_param_own, tLabel("hit")).status == sxSat
-  test "a literal behind a ref declines, through an alias too":
-    pinDecline(r_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(r_alias_lit, strCell, feUnsupportedOp, needle = why)
-  test "SND-17e (closed in tsymex_0016_strlit_view_e): owned is exact, a literal declines":
+  test "a literal behind a ref is the native crash, through an alias too":
+    crashes(r_lit)
+    crashes(r_alias_lit)
+  test "SND-17e (closed in tsymex_0016_strlit_view_e): owned is exact, a literal is the native crash":
     check pinFind(r_nest, tLabel("hit")).status == sxSat
     check pinFind(r_nest_set, tLabel("hit")).status == sxSat
     check pinFind(o_own, tLabel("hit")).status == sxSat
     check pinFind(t_own, tLabel("hit")).status == sxSat
-    pinDecline(r_nest_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(o_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(t_lit, strCell, feUnsupportedOp, needle = why)
+    crashes(r_nest_lit)
+    crashes(o_lit)
+    crashes(t_lit)
+
+suite "strlit_view_d: native crash":
+  test "each literal write dies natively with SIGSEGV":
+    for f in ["sq_lit_set2_o", "sq_sym_ix_o", "sq_relit", "sq_add_over_o", "sq_cp_lit", "sq_cond_crash", "r_lit", "r_alias_lit", "r_nest_lit", "o_lit", "t_lit"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)

@@ -135,18 +135,36 @@ proc o10(k: int) =
   fW(b.name[0])
   if b.name[0] == 'z' and k == 3: symexTarget("hit")
 
+# RFC-0016 INT-116: a write into a literal's read-only bytes is the native
+# crash. A case that was a decline is now `sxRaised(NilAccessDefect)`, judged
+# against the crash-isolated native child (`crashForms`, `runCrashForm`).
+crashForms:
+  case crashForm()
+  of "l2": l2(3)
+  of "l3": l3(3)
+  of "l5": l5(3)
+  of "l6": l6(3)
+  of "l7": l7(3)
+  of "l8": l8(3)
+  else: discard
+
+template crashes(f: untyped) =
+  let cr = pinFind(f, tLabel("hit"))
+  checkpoint show(cr.errors)
+  check cr.status == sxRaised
+
 suite "SND-STRLIT":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 553
-  test "a var char into a literal-backed string declines by name":
+  test "a var char into a literal-backed string is the native crash where the callee writes last, and declines by name where it may not":
     pinDecline(l1, strCell, feUnsupportedOp, needle = why)
-    pinDecline(l2, strCell, feUnsupportedOp, needle = why)
-    pinDecline(l3, strCell, feUnsupportedOp, needle = why)
+    crashes(l2)
+    crashes(l3)
     pinDecline(l4, strCell, feUnsupportedOp, needle = why)
-    pinDecline(l5, strCell, feUnsupportedOp, needle = why)
-    pinDecline(l6, strCell, feUnsupportedOp, needle = why)
-    pinDecline(l7, strCell, feUnsupportedOp, needle = why)
-    pinDecline(l8, strCell, feUnsupportedOp, needle = why)
+    crashes(l5)
+    crashes(l6)
+    crashes(l7)
+    crashes(l8)
   test "a read-only callee on a literal-backed string is exact":
     check pinFind(l9, tLabel("hit")).status == sxSat
     check pinFind(l9d, tLabel("hit")).status == sxUnsat
@@ -164,3 +182,11 @@ suite "SND-STRLIT":
     check pinFind(o8, tLabel("hit")).status == sxSat
     check pinFind(o9, tLabel("hit")).status == sxSat
     check pinFind(o10, tLabel("hit")).status == sxSat
+
+suite "strlit_view: native crash":
+  test "each literal write dies natively with SIGSEGV":
+    for f in ["l2", "l3", "l5", "l6", "l7", "l8"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)

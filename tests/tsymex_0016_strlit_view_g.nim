@@ -44,6 +44,32 @@ proc g_sym_lit(k: int) = (let h = GRef(grid: [["abc", "def"], ["ghi", "jkl"]], n
 proc g_cond_crash(k: int) = (let h = GRef(grid: [["abc", "def"], ["ghi", "jkl"]], n: 1); (if k > 5: h.grid[0][1] = $k & "bc"); fW(h.grid[0][1][0]); hitZ())
 proc g_addr_lit(k: int) = (let h = GRef(grid: [["abc", "d"], ["e", "f"]], n: 1); fP(addr h.grid[0][0][0]); hitZ())
 
+# RFC-0016 INT-116: a write into a literal's read-only bytes is the native
+# crash. A case that was a decline is now `sxRaised(NilAccessDefect)`, judged
+# against the crash-isolated native child (`crashForms`, `runCrashForm`).
+proc u_lit(k: int)
+proc m_lit(k: int)
+proc b_lit(k: int)
+proc b_set_other(k: int)
+proc a_lit(k: int)
+crashForms:
+  case crashForm()
+  of "g_lit": g_lit(3)
+  of "g_set_other": g_set_other(3)
+  of "g_sym_lit": g_sym_lit(3)
+  of "g_cond_crash": g_cond_crash(3)
+  of "u_lit": u_lit(3)
+  of "m_lit": m_lit(3)
+  of "b_lit": b_lit(3)
+  of "b_set_other": b_set_other(3)
+  of "a_lit": a_lit(3)
+  else: discard
+
+template crashes(f: untyped) =
+  let cr = pinFind(f, tLabel("hit"))
+  checkpoint show(cr.errors)
+  check cr.status == sxRaised
+
 suite "SND-STRLIT-G array of arrays behind a ref":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 561
@@ -58,11 +84,11 @@ suite "SND-STRLIT-G array of arrays behind a ref":
     check pinFind(g_cond, tLabel("hit")).status == sxSat
     check pinFind(g_row, tLabel("hit")).status == sxSat
     check pinFind(g3_own, tLabel("hit")).status == sxSat
-  test "a literal declines":
-    pinDecline(g_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(g_set_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(g_sym_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(g_cond_crash, strCell, feUnsupportedOp, needle = why)
+  test "a literal is the native crash, an addr of one declines":
+    crashes(g_lit)
+    crashes(g_set_other)
+    crashes(g_sym_lit)
+    crashes(g_cond_crash)
     pinDecline(g_addr_lit, strCell, feUnsupportedOp, needle = why)
 
 # 2. an array field of more than 64 strings in a seq element
@@ -108,13 +134,21 @@ suite "SND-STRLIT-G array field of more than 64 strings in a seq element":
     check pinFind(u_own, tLabel("hit")).status == sxSat
     check pinFind(m_own, tLabel("hit")).status == sxSat
     check pinFind(x_before, tLabel("hit")).status == sxSat
-  test "a literal declines":
-    pinDecline(u_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(m_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(b_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(b_set_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(a_lit, strCell, feUnsupportedOp, needle = why)
+  test "a literal is the native crash":
+    crashes(u_lit)
+    crashes(m_lit)
+    crashes(b_lit)
+    crashes(b_set_other)
+    crashes(a_lit)
   test "more than ownLeafCap strings in an element declines by name":
     pinDecline(o_own, strCell, feUnsupportedOp, needle = why)
   test "an owned store then a literal sibling is exact (SND-17h)":
     check pinFind(x_after, tLabel("hit")).status == sxSat
+
+suite "strlit_view_g: native crash":
+  test "each literal write dies natively with SIGSEGV":
+    for f in ["g_lit", "g_set_other", "g_sym_lit", "g_cond_crash", "u_lit", "m_lit", "b_lit", "b_set_other", "a_lit"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)

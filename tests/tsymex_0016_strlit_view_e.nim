@@ -42,6 +42,42 @@ proc n_three_lit(k: int) = (let d = Deep(o: Outer(b: Inner(name: "abc"))); fW(d.
 proc n_cond(k: int) = (let o = Outer(b: Inner(name: "abc")); (if k > 5: o.b.name = $k & "bc"); fW(o.b.name[0]); (if k == 7: symexTarget("hit")))
 proc n_cond_crash(k: int) = (let o = Outer(b: Inner(name: "abc")); (if k > 5: o.b.name = $k & "bc"); fW(o.b.name[0]); hitZ())
 
+# RFC-0016 INT-116: a write into a literal's read-only bytes is the native
+# crash. A case that was a decline is now `sxRaised(NilAccessDefect)`, judged
+# against the crash-isolated native child (`crashForms`, `runCrashForm`).
+proc o_lit(k: int)
+proc o_set_other(k: int)
+proc o_two_lit(k: int)
+proc o_add_lit(k: int)
+proc o_cond_crash(k: int)
+proc t_lit(k: int)
+proc t_two_lit(k: int)
+proc t_nested_lit(k: int)
+proc u_lit(k: int)
+proc u_cond(k: int)
+crashForms:
+  case crashForm()
+  of "n_lit": n_lit(3)
+  of "n_alias_lit": n_alias_lit(3)
+  of "n_three_lit": n_three_lit(3)
+  of "n_cond_crash": n_cond_crash(3)
+  of "o_lit": o_lit(3)
+  of "o_set_other": o_set_other(3)
+  of "o_two_lit": o_two_lit(3)
+  of "o_add_lit": o_add_lit(3)
+  of "o_cond_crash": o_cond_crash(3)
+  of "t_lit": t_lit(3)
+  of "t_two_lit": t_two_lit(3)
+  of "t_nested_lit": t_nested_lit(3)
+  of "u_lit": u_lit(3)
+  of "u_cond": u_cond(3)
+  else: discard
+
+template crashes(f: untyped) =
+  let cr = pinFind(f, tLabel("hit"))
+  checkpoint show(cr.errors)
+  check cr.status == sxRaised
+
 suite "SND-STRLIT-E two refs deep":
   test "walker version floor":
     check parseInt(symexWalkerVersion) >= 559
@@ -54,11 +90,11 @@ suite "SND-STRLIT-E two refs deep":
     check pinFind(n_param, tLabel("hit")).status == sxSat
     check pinFind(n_three, tLabel("hit")).status == sxSat
     check pinFind(n_cond, tLabel("hit")).status == sxSat
-  test "a literal two refs deep declines":
-    pinDecline(n_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(n_alias_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(n_three_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(n_cond_crash, strCell, feUnsupportedOp, needle = why)
+  test "a literal two refs deep is the native crash":
+    crashes(n_lit)
+    crashes(n_alias_lit)
+    crashes(n_three_lit)
+    crashes(n_cond_crash)
 
 # 2. a seq of objects or tuples
 type Ob = object
@@ -107,15 +143,15 @@ suite "SND-STRLIT-E seq of objects and tuples":
     check pinFind(t_two, tLabel("hit")).status == sxSat
     check pinFind(t_set, tLabel("hit")).status == sxSat
     check pinFind(t_nested_own, tLabel("hit")).status == sxSat
-  test "a literal string of an element declines":
-    pinDecline(o_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(o_set_other, strCell, feUnsupportedOp, needle = why)
-    pinDecline(o_two_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(o_add_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(o_cond_crash, strCell, feUnsupportedOp, needle = why)
-    pinDecline(t_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(t_two_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(t_nested_lit, strCell, feUnsupportedOp, needle = why)
+  test "a literal string of an element is the native crash":
+    crashes(o_lit)
+    crashes(o_set_other)
+    crashes(o_two_lit)
+    crashes(o_add_lit)
+    crashes(o_cond_crash)
+    crashes(t_lit)
+    crashes(t_two_lit)
+    crashes(t_nested_lit)
 
 # 4. an index that is not stable
 proc u_set(k: int) = (var ss = @["abc", "def"]; ss[k and 1] = $k & "bc"; fW(ss[k and 1][0]); hitIf(ss[k and 1][0]))
@@ -130,9 +166,9 @@ suite "SND-STRLIT-E unstable index":
     check pinFind(u_own, tLabel("hit")).status == sxSat
     # an owned array of strings is exact (SND-STRLIT-F)
     check pinFind(u_arr, tLabel("hit")).status == sxSat
-  test "a literal still declines":
-    pinDecline(u_lit, strCell, feUnsupportedOp, needle = why)
-    pinDecline(u_cond, strCell, feUnsupportedOp, needle = why)
+  test "a literal is the native crash":
+    crashes(u_lit)
+    crashes(u_cond)
 
 # 3. a closure call site
 proc c_own(k: int) = (var s = $k & "bc"; var n = 0; let f = proc(c: var char) = (c = 'z'; inc n); f(s[0]); hitIf(s[0]))
@@ -155,3 +191,11 @@ suite "SND-STRLIT-E closure call":
     pinDecline(c_two_lit, strCell, feUnsupportedOp, needle = why)
     pinDecline(c_cond_crash, strCell, feUnsupportedOp, needle = why)
     pinDecline(c_ref_crash, strCell, feUnsupportedOp, needle = why)
+
+suite "strlit_view_e: native crash":
+  test "each literal write dies natively with SIGSEGV":
+    for f in ["n_lit", "n_alias_lit", "n_three_lit", "n_cond_crash", "o_lit", "o_set_other", "o_two_lit", "o_add_lit", "o_cond_crash", "t_lit", "t_two_lit", "t_nested_lit", "u_lit", "u_cond"]:
+      let c = runCrashForm(f)
+      checkpoint f & ": rc=" & $c.rc & "\n" & c.output
+      check not c.timedOut
+      check nativeCrashIs(c.rc, c.output, ceSegv)

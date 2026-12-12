@@ -6801,3 +6801,13 @@ PRC-55b landed (walker 797)
 ## 2026-12-12 K2 census repair after PRC-56 and PRC-56b (no walker change)
 
 `tsymex_0016_k2a_census` was red at c41c64b5 on four sites. `pathRootMoved` and `elemMoved` (PRC-56) were transparent `case n.kind` sites (`else: discard`, then a descent into the children); both are now `if`/`elif` chains with the same descent, so no census entry was added and `census.txt` did not grow. `sameIndex` and `cursorIdxSyms` (PRC-56b) end in `else: return false`; both are tagged `# k2: fail-closed:` (an unknown index kind is "not the same" / not admitted, and the caller then declines or leaves the element for `elemMoved` to decline). No soundness bug, no behaviour change, no walker bump.
+
+## 2026-12-12 PRC-55f closed on `wip/w5-p55f` (walker 913, a placeholder), remainder PRC-55g
+
+An aggregate `{.cursor.}` (an object, tuple or array holding managed memory) is exact over three more sources, reusing PRC-55b's per-leaf spelling.
+
+Field path (`var c {.cursor.} = w.o`): `cursorAggReason` takes the root and path with `cursorPathRoot` (value objects only) and proves each shared leaf with `cursorPathReason` over the path `pfs & leaf path` of the same root, so a sibling write moves nothing and a write, resize or replacement of the leaf or of `w.o` declines. Built value (a call or constructor, `cursorFreshValue`): a plain local, as for a seq; `rewriteCursorList` keeps the declaration and no spelling. By-value formal: `cursorAggFormalLeafReason` mirrors PRC-56b's formal proof per seq or ref leaf (no write through the cursor, no routine called or declared, no pointer write); a string leaf over a formal declines.
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim` (each exact pin has a refuting twin, native replay by `pinExact`): `fgSeqSrc` (two twins), `fgSeqThrough`, `fgRef`, `fbSeq`, `fbCons`, `fgFormal`. Declines: `dgGrow` ("resized"), `dgReplace` ("dangles"), `dgWhole` ("whole use"), `dgFormalWrite`, `dgFormalCall`, `deElem` ("an element"). `CR2_cachekey`: `== "913"`, `>= 913`; the 797 equality is gone.
+
+Runs (logs `p55f-*` in the scratchpad): GREEN c prc39_cursor 61 OK rc=0, CR2_cachekey 12 rc=0, k2a_census 24 rc=0, crh07_rawhold_census 15 rc=0; cpp prc39_cursor 61 rc=0. There was no RED run: the parser change was written before the first build. The first run failed to compile (a loop over procs, which `symexFind` rejects), the second failed on the built-value group, whose `c.s.add 3` through a cursor over a constructor was sat in the walker and not a hit natively; that shape was replaced by a write through the cursor and is PRC-55g item 3. Not run: other cursor and K8c suites, the sweep, wiring, universe gates, Windows, eos, arc, `-d:release`.

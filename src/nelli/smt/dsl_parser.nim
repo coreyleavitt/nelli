@@ -33468,6 +33468,42 @@ proc lentFlatCopy(v: NimNode): bool =
 const cursorScalarKinds = {ntyInt .. ntyUInt64, ntyBool, ntyChar, ntyEnum}
   ## A type with no destructor: `{.cursor.}` changes nothing about its copy.
 
+proc cursorPlainType(t: NimNode; depth = 0): bool =
+  ## RFC-0016 PRC-55a. `t` is built of scalars alone: a scalar, a range, a
+  ## `distinct` of one, or an object (no base type, no record case), a tuple
+  ## or an array of them. It holds no `string`, `seq`, `ref` or routine, so
+  ## it has no destructor and `{.cursor.}` changes nothing about its copy
+  ## (probed natively: `Pod`, `array[3, int]`, `(int, float)`). False for any
+  ## other shape, so an unread kind keeps the decline.
+  if t == nil or depth > 8: return false
+  let k = t.typeKind
+  if k in cursorScalarKinds or k == ntyRange: return true
+  let impl = t.getTypeImpl
+  case k
+  of ntyDistinct:
+    impl.kind == nnkDistinctTy and impl.len == 1 and
+      cursorPlainType(impl[0], depth + 1)
+  of ntyArray:
+    impl.kind == nnkBracketExpr and impl.len == 3 and
+      cursorPlainType(impl[2], depth + 1)
+  of ntyTuple:
+    if impl.kind notin {nnkTupleTy, nnkTupleConstr}: return false
+    for f in impl:
+      if not cursorPlainType(if f.kind == nnkIdentDefs: f[^2] else: f,
+                             depth + 1):
+        return false
+    true
+  of ntyObject:
+    if impl.kind != nnkObjectTy or impl.len < 3 or
+       impl[1].kind != nnkEmpty: return false
+    if impl[2].kind == nnkEmpty: return true
+    if impl[2].kind != nnkRecList: return false
+    for f in impl[2]:
+      if f.kind != nnkIdentDefs or not cursorPlainType(f[^2], depth + 1):
+        return false
+    true
+  else: false  # k2: fail-closed: false: the cursor keeps its named decline
+
 proc cursorDeclOf(st: NimNode): NimNode =
   ## The `IdentDefs` of a single-name `var` / `let` section that carries
   ## `{.cursor.}` and an initialiser, nil otherwise (a declaration already
@@ -33525,10 +33561,10 @@ proc cursorReason(rest: NimNode; c, src: NimNode; ctx: ParseCtx): string =
   ## remaining statements are `rest`, is a plain alias the rewrite spells as
   ## `src`; else the shape that keeps the decline.
   let k = c.typeKind
-  if k in cursorScalarKinds: return ""
+  if k in cursorScalarKinds or cursorPlainType(c.getTypeInst): return ""
   if k notin {ntySequence, ntyRef, ntyString}:
     return "its type is not a seq or a ref: a cursor of an aggregate copies " &
-           "its plain fields and shares its managed ones"
+           "its plain fields and shares its managed ones (PRC-55b)"
   let s = unwrapHidden(src)
   if s.kind != nnkSym or symKind(s) notin {nskVar, nskLet}:
     return "its source is not a plain local or global variable (a field, " &
@@ -33596,8 +33632,10 @@ proc rewriteCursorList(n: NimNode; ctx: ParseCtx) =
     if why.len > 0:
       d[0][1][0] = newTree(nnkExprColonExpr, d[0][1][0], newStrLitNode(why))
       inc i
-    elif c.typeKind in cursorScalarKinds:
-      d[0] = c      # a type with no destructor: the pragma is a plain copy
+    elif c.typeKind in cursorScalarKinds or cursorPlainType(c.getTypeInst):
+      # a type with no destructor (a scalar, or a `Pod`, tuple or array of
+      # scalars, PRC-55a): the pragma is a plain copy
+      d[0] = c
       inc i
     elif c.typeKind == ntyString:
       # RFC-0016 PRC-54. A string's payload is a literal's (a write through

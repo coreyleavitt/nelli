@@ -29,6 +29,12 @@ type
     s: seq[int]
   RR = ref object
     x: int
+  Pod = object
+    a, b: int
+  PodNest = object
+    p: Pod
+    arr: array[2, int]
+    ok: bool
 
 var gs: seq[int]
 var gstr: string
@@ -38,6 +44,8 @@ var gp: ptr seq[int]
 proc wg() = gs[0] = 9
 proc wgGrow() = gs.add 1
 proc wgWhole() = gs = @[7]
+var gpod: Pod
+proc wpod() = gpod.a = 9
 
 # ---- exact: a seq -----------------------------------------------------------
 proc lSeqSrc(k: int) =
@@ -332,8 +340,130 @@ proc lScalarOld(k: int) =
   x = 9
   if c == 9: symexTarget("hit")
 
+# ---- PRC-55a: an aggregate with no managed leaf is a plain copy ---------------
+# A `Pod`, a tuple or an array of scalars has no destructor, so `{.cursor.}`
+# changes nothing about its copy (probed natively on c and cpp, orc): the
+# cursor is a snapshot, a write to either name stays in that name.
+proc lPodSrc(k: int) =
+  ## a write to the source does not reach the cursor
+  guardK()
+  var o = Pod(a: k, b: k)
+  var c {.cursor.} = o
+  o.a = 9
+  if c.a == k and o.a == 9: symexTarget("hit")
+proc lPodSrcOld(k: int) =
+  guardK()
+  var o = Pod(a: k, b: k)
+  var c {.cursor.} = o
+  o.a = 9
+  if c.a == 9: symexTarget("hit")
+proc lPodThrough(k: int) =
+  ## a write through the cursor does not reach the source
+  guardK()
+  var o = Pod(a: k, b: k)
+  var c {.cursor.} = o
+  c.b = 7
+  if o.b == k and c.b == 7: symexTarget("hit")
+proc lPodThroughOld(k: int) =
+  guardK()
+  var o = Pod(a: k, b: k)
+  var c {.cursor.} = o
+  c.b = 7
+  if o.b == 7: symexTarget("hit")
+proc lArrSrc(k: int) =
+  guardK()
+  var a = [k, k, k]
+  var c {.cursor.} = a
+  a[1] = 9
+  if c[1] == k and a[1] == 9: symexTarget("hit")
+proc lArrSrcOld(k: int) =
+  guardK()
+  var a = [k, k, k]
+  var c {.cursor.} = a
+  a[1] = 9
+  if c[1] == 9: symexTarget("hit")
+proc lArrThrough(k: int) =
+  guardK()
+  var a = [k, k, k]
+  var c {.cursor.} = a
+  c[2] = 7
+  if a[2] == k and c[2] == 7: symexTarget("hit")
+proc lArrThroughOld(k: int) =
+  guardK()
+  var a = [k, k, k]
+  var c {.cursor.} = a
+  c[2] = 7
+  if a[2] == 7: symexTarget("hit")
+proc lTupSrc(k: int) =
+  guardK()
+  var t = (k, k + 1)
+  var c {.cursor.} = t
+  t[0] = 9
+  if c[0] == k and c[1] == k + 1 and t[0] == 9: symexTarget("hit")
+proc lTupSrcOld(k: int) =
+  guardK()
+  var t = (k, k + 1)
+  var c {.cursor.} = t
+  t[0] = 9
+  if c[0] == 9: symexTarget("hit")
+proc lPodNest(k: int) =
+  ## a nested object and an array field are copied with the rest
+  guardK()
+  var o = PodNest(p: Pod(a: k, b: k), arr: [k, k], ok: true)
+  var c {.cursor.} = o
+  o.p.a = 9
+  o.arr[1] = 8
+  o.ok = false
+  if c.p.a == k and c.arr[1] == k and c.ok: symexTarget("hit")
+proc lPodNestOld(k: int) =
+  guardK()
+  var o = PodNest(p: Pod(a: k, b: k), arr: [k, k], ok: true)
+  var c {.cursor.} = o
+  o.p.a = 9
+  o.arr[1] = 8
+  if c.p.a == 9 or c.arr[1] == 8: symexTarget("hit")
+proc lPodLet(k: int) =
+  guardK()
+  var o = Pod(a: k, b: k)
+  let c {.cursor.} = o
+  o.b = 9
+  if c.b == k: symexTarget("hit")
+proc lPodLetOld(k: int) =
+  guardK()
+  var o = Pod(a: k, b: k)
+  let c {.cursor.} = o
+  o.b = 9
+  if c.b == 9: symexTarget("hit")
+proc lPodGlobal(k: int) =
+  ## a callee writes the global source; the cursor kept the old bytes
+  guardK()
+  gpod = Pod(a: k, b: k)
+  var c {.cursor.} = gpod
+  wpod()
+  if c.a == k and gpod.a == 9: symexTarget("hit")
+proc lPodGlobalOld(k: int) =
+  guardK()
+  gpod = Pod(a: k, b: k)
+  var c {.cursor.} = gpod
+  wpod()
+  if c.a == 9: symexTarget("hit")
+proc lPodField(k: int) =
+  ## the source is a field of a larger object: the bind copies it once
+  guardK()
+  var o = PodNest(p: Pod(a: k, b: k), arr: [k, k], ok: true)
+  var c {.cursor.} = o.p
+  o.p.a = 9
+  if c.a == k: symexTarget("hit")
+proc lPodFieldOld(k: int) =
+  guardK()
+  var o = PodNest(p: Pod(a: k, b: k), arr: [k, k], ok: true)
+  var c {.cursor.} = o.p
+  o.p.a = 9
+  if c.a == 9: symexTarget("hit")
+
 # ---- declined: the shape is named ------------------------------------------
 proc dAggregate(k: int) =
+  ## a seq field is shared and a plain one copied: PRC-55b
   guardK()
   var o = Mix(n: k, s: @[k])
   var c {.cursor.} = o
@@ -422,6 +552,7 @@ proc dNested(k: int) =
 suite "RFC-0016 PRC-39: an exact local cursor":
   test "the walker version floor":
     check parseInt(symexWalkerVersion) >= 771
+    check parseInt(symexWalkerVersion) >= 897
 
   test "a seq cursor reads a write to its source":
     discard pinExact(lSeqSrc, cur)
@@ -489,7 +620,27 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     discard pinExact(lScalar, cur)
     discard pinExact(lScalarOld, cur)
 
-  test "an aggregate, a field, an element and a formal decline by name":
+  test "a destructor-free aggregate is a plain copy (PRC-55a)":
+    discard pinExact(lPodSrc, cur)
+    discard pinExact(lPodSrcOld, cur)
+    discard pinExact(lPodThrough, cur)
+    discard pinExact(lPodThroughOld, cur)
+    discard pinExact(lArrSrc, cur)
+    discard pinExact(lArrSrcOld, cur)
+    discard pinExact(lArrThrough, cur)
+    discard pinExact(lArrThroughOld, cur)
+    discard pinExact(lTupSrc, cur)
+    discard pinExact(lTupSrcOld, cur)
+    discard pinExact(lPodNest, cur)
+    discard pinExact(lPodNestOld, cur)
+    discard pinExact(lPodLet, cur)
+    discard pinExact(lPodLetOld, cur)
+    discard pinExact(lPodGlobal, cur)
+    discard pinExact(lPodGlobalOld, cur)
+    discard pinExact(lPodField, cur)
+    discard pinExact(lPodFieldOld, cur)
+
+  test "an aggregate with a managed field, a field, an element and a formal decline by name":
     pinDecline(dAggregate, cur, feLocalPragma, needle = "aggregate")
     pinDecline(dField, cur, feLocalPragma, needle = "not a plain local")
     pinDecline(dElem, cur, feLocalPragma, needle = "not a plain local")

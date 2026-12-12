@@ -6604,3 +6604,19 @@ Pins in `tests/tsymex_0016_prc39_cursor.nim`: `dStrSrc`/`dStrLit` now `pinExact`
 Green on c: prc39_cursor, int116_litwrite, int118_heapown, int135_ownknown, prc05u_strstep, k8c_findings, CR2_cachekey, crh07_rawhold_census, allowlist_ceilings; prc39_cursor on cpp. Not run: the other K8c suites, the breadth, sweep, wiring and universe gates, Windows, eos. Not probed natively: an append after a cursor is assumed a use after free of the owned alias (PRC-57 owns it) and stays declined by the existing resize proof; that was not confirmed with a native probe. The RED run was not taken before the implementation (the pre-change state was the `pinDecline` pins).
 
 PRC-54 landed (walker 785)
+
+## 2026-12-12 PRC-55a closed on `wip/w5-p55` (walker 897, a placeholder)
+
+A `{.cursor.}` over an object, tuple or array built of scalars alone is exact: a plain copy, as a scalar's cursor is. `cursorPlainType` (`dsl_parser.nim`, beside `cursorDeclOf`) admits a scalar or range, a `distinct` of one, an object with no base type and no record case, a tuple, or an array of them, nested. `cursorReason` returns "" for it and `rewriteCursorList` drops the pragma, so the local keeps its own bytes. An aggregate with a seq, string, ref or routine leaf keeps the decline (`dAggregate`, needle "aggregate"), now PRC-55b.
+
+Native probes P1 to P10 run first (one scratch program, one process per probe, three runs each, c and cpp, orc debug): c and cpp identical, runs identical. Held: P1 to P9. Failed claims: P10's `gref-after` is `2 2`, not `1 1` (the kept owner shares the cell the cursor bumped), which matters only to PRC-59; a nil-base bind (P4) and a write through a cursor of a `const` seq (P10) are deterministic SIGSEGV; `let e = c` (P9) is a copy. The allocator-dependent P7 reads were the same on all six runs (0, 5, 5). Full table: scratchpad `cursor-probe-results.md`. Not run: arc, -d:release, -d:useMalloc.
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim`: Pod source write, write through, array of scalars, tuple, nested Pod with an array field, `let` cursor, global source with a callee write, a field source, each with a refuting `Old` twin (18 `pinExact`). `CR2_cachekey`: `== "897"`, `>= 897`, the 785 pin `>= 785`. No other suite pinned the old decline text (grep).
+
+RED taken: the suite with the parser reverted failed the version floor and the aggregate test. Green on c: prc39_cursor (19), CR2_cachekey (12), crh07_rawhold_census, allowlist_ceilings, k8c_findings; prc39_cursor on cpp. Not run: the other K8c suites, the breadth, sweep, wiring and universe gates, Windows, eos.
+
+Residual: a user `=copy`, `=sink` or `=dup` hook on a scalar-only aggregate is not read when the rewrite runs (`typeHooks` fills later), so the walk's `var c = o` would run a hook the native cursor bypasses. Not probed.
+
+PRC-55b left: the fieldwise rewrite (plain leaves as snapshot locals, shared leaves spelled as the source's path) needs PRC-56's field-path proof, so it was not started. Worklist: PRC-55 closed, PRC-55b open; `check-worklist.sh write` run.
+
+PRC-55a landed (walker 897)

@@ -2020,8 +2020,10 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-55a (785->897, a placeholder number): a `{.cursor.}` over an object, tuple or array of scalars is a plain copy. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
     check parseInt(symexWalkerVersion) >= 787
     ## RFC-0016 PRC-57a (787->898, a placeholder number): a source moved after a `{.cursor.}`'s last use is no dangle. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
-    check symexWalkerVersion == "898"
     check parseInt(symexWalkerVersion) >= 898
+    ## RFC-0016 PRC-58 (898->899, a placeholder number): a `{.cursor.}` passed as an element-only `var` actual, copied, or in a scope with an unrelated nested routine is exact. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
+    check symexWalkerVersion == "899"
+    check parseInt(symexWalkerVersion) >= 899
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":
     ## RFC-0016 K7. A walk's total solver-work budget decides whether it ends

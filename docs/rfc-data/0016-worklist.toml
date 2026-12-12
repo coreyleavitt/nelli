@@ -6185,12 +6185,12 @@ pins = ["tsymex_0016_prc39_cursor"]
 id = "PRC-58"
 table = "5.2m"
 title = "a `{.cursor.}` that is itself resized, passed as a `var` actual, copied or captured, or a scope that calls a nested routine"
-state = "open"
-note = "`feLocalPragma` \"cursor is resized\", pinned `dCursorAdd`, `dCursorVarArg`, `dNested`. Probed natively (c and cpp, orc): `f(c)` with `proc f(q: var seq[int]) = q[0] = 5` writes the source's element (`arg.s0` = 5), and `var d = c` is a real copy (`copyout.d0` = 1). A resize through the cursor (`c.add 1`) moves the cursor's own buffer pointer and not the source's, leaving the source dangling. The rewrite refuses any use of the cursor that is not an element access, a length or another read-only builtin, because after it the cursor's name is the source's and a resize would be modelled as the source's."
+state = "closed"
+note = "closed at walker 899 (placeholder). Exact: a `var` actual of an element-only callee (it already was: `mayResizeSeq(rc, c, 0)` reads the callee body and the store lands in the source buffer, probe P9 `var-elem=5`); a copy `var d = c` / `let e = c` (a real, independent copy, P9 `copy=5 8`, `let e = c` is a copy); a scope calling a nested routine whose reach (`calleeOuterSyms`: captures and module-level names, transitively) excludes the cursor and its source (`cursorNestedBenign`). `cursorNeutral` (`dsl_parser.nim`) clears those reads from the analysis trees only; the walked tree keeps them. Declined by design, pinned: a resize through the cursor (`c.add`, P8: undefined natively, the source dangles), a resizing `var` callee, a nested routine capturing the cursor or the source, or reaching a global source. No native evidence for an exact capture model was taken, so a capture stays declined."
 home = "W1-b"
 source = "PRC-39 (split 2026-12-10)"
-moves = "a `var` actual of the cursor's element-only callee (`calleeStoresElementsOnly`) and a copy `var d = c` (a by-value read of the source) as admitted uses; native pins on c and cpp"
-evidence = "native probe p39-probe1c / p39-probe1p (c, cpp), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` at walker 879"
+moves = "a `var` actual of an element-only callee, a copy of the cursor and an unrelated nested routine are exact; a resize, a resizing callee and a capture are named declines"
+evidence = "GREEN tests/tsymex_0016_prc39_cursor (c and cpp, 5 sat/refuting pairs), CR2_cachekey (c); native probes P8, P9 (cursor-probe-results)"
 cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 

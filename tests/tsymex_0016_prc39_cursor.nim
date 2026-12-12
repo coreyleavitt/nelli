@@ -699,6 +699,99 @@ proc dNested(k: int) =
   grow()
   if c.len == 1: symexTarget("hit")
 
+proc setFirst5(q: var seq[int]) = q[0] = 5
+proc vElemArg(k: int) =
+  ## an element-only callee: its store lands in the source's buffer
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  setFirst5(c)
+  if s[0] == 5 and s[1] == k: symexTarget("hit")
+proc vElemArgOld(k: int) =
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  setFirst5(c)
+  if s[0] == k: symexTarget("hit")
+proc vCopyVar(k: int) =
+  ## `var d = c` is an independent copy
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  var d = c
+  d[0] = 8
+  if s[0] == k and d[0] == 8 and c[0] == k: symexTarget("hit")
+proc vCopyVarOld(k: int) =
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  var d = c
+  d[0] = 8
+  if s[0] == 8: symexTarget("hit")
+proc vCopyLet(k: int) =
+  ## `let e = c` is a copy too: the source's later store does not reach it
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  let e = c
+  s[0] = 2
+  if e[0] == k and c[0] == 2: symexTarget("hit")
+proc vCopyLetOld(k: int) =
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  let e = c
+  s[0] = 2
+  if e[0] == 2: symexTarget("hit")
+proc vNestedFree(k: int) =
+  ## a nested routine that names neither the cursor nor its source
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  proc twice(x: int): int = x * 2
+  s[0] = twice(4)
+  if c[0] == 8 and c[1] == k: symexTarget("hit")
+proc vNestedFreeOld(k: int) =
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  proc twice(x: int): int = x * 2
+  s[0] = twice(4)
+  if c[0] == k: symexTarget("hit")
+proc vNestedOther(k: int) =
+  ## captures an unrelated local
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  var z = 3
+  proc bump() = z += 4
+  bump()
+  s[1] = z
+  if c[1] == 7 and c[0] == k: symexTarget("hit")
+proc vNestedOtherOld(k: int) =
+  guardK()
+  var s = @[k, k]
+  var c {.cursor.} = s
+  var z = 3
+  proc bump() = z += 4
+  bump()
+  s[1] = z
+  if c[1] == 3: symexTarget("hit")
+proc dNestedCursor(k: int) =
+  guardK()
+  var s = @[k]
+  var c {.cursor.} = s
+  proc touch() = c[0] = 1
+  touch()
+  if s[0] == 1: symexTarget("hit")
+proc dGlobalGrow(k: int) =
+  guardK()
+  gs = @[k]
+  var c {.cursor.} = gs
+  proc g2() = gs.add 1
+  g2()
+  if c.len == 1: symexTarget("hit")
+
 suite "RFC-0016 PRC-39: an exact local cursor":
   test "the walker version floor":
     check parseInt(symexWalkerVersion) >= 771
@@ -824,10 +917,32 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     discard pinExact(lLateRef, cur)
     discard pinExact(lLateRefOld, cur)
 
-  test "a cursor itself resized or passed on as `var`, or a nested routine, declines":
+  test "a `var` actual of an element-only callee is exact (PRC-58)":
+    discard pinExact(vElemArg, cur)
+    discard pinExact(vElemArgOld, cur)
+
+  test "a copy `var d = c` is independent (PRC-58)":
+    discard pinExact(vCopyVar, cur)
+    discard pinExact(vCopyVarOld, cur)
+
+  test "a copy `let e = c` is independent (PRC-58)":
+    discard pinExact(vCopyLet, cur)
+    discard pinExact(vCopyLetOld, cur)
+
+  test "a nested routine naming neither cursor nor source is exact (PRC-58)":
+    discard pinExact(vNestedFree, cur)
+    discard pinExact(vNestedFreeOld, cur)
+
+  test "a nested routine capturing an unrelated local is exact (PRC-58)":
+    discard pinExact(vNestedOther, cur)
+    discard pinExact(vNestedOtherOld, cur)
+
+  test "a cursor resized, passed to a resizing `var` callee, or captured declines":
     pinDecline(dCursorAdd, cur, feLocalPragma, needle = "cursor is resized")
     pinDecline(dCursorVarArg, cur, feLocalPragma, needle = "cursor is resized")
     pinDecline(dNested, cur, feLocalPragma, needle = "cursor is resized")
+    pinDecline(dNestedCursor, cur, feLocalPragma, needle = "cursor is resized")
+    pinDecline(dGlobalGrow, cur, feLocalPragma, needle = "cursor is resized")
 
   test "a write through a cursor of a global declines":
     pinDecline(dGlobalThrough, cur, feLocalPragma, needle = "written through")

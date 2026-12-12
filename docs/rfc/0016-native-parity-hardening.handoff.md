@@ -6647,3 +6647,15 @@ Pins in `tests/tsymex_0016_prc39_cursor.nim`: `lLateGrow`, `lLateWhole`, `lLateB
 The RED run was not taken: the pins were written alongside the parser change and the suite went green first time; the pre-change behaviour is that every move in scope declined (the existing `dSourceGrow` pins). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release.
 
 PRC-57a landed (walker 898)
+
+## 2026-12-12 PRC-58 closed on `wip/w5-p58` (walker 899, a placeholder)
+
+A `{.cursor.}` over a seq is exact in three more uses. (1) Passed as a `var` actual to an element-only callee: it already was (`mayResizeSeq(rc, c, 0)` reads the callee body; `setFirst5(c)` lands in the source's buffer, P9 `var-elem=5`), so that slice is pin-only. (2) Copied, `var d = c` and `let e = c`: a real, independent copy (P9 `copy=5 8`; `let e = c` is a copy, resolving the open "1 or 2"). (3) A scope that calls a nested routine whose reach (`calleeOuterSyms`: captures and module-level names, transitively) excludes both the cursor and its source (`cursorNestedBenign`). `cursorNeutral` (`dsl_parser.nim`, before `cursorReason`) clears a by-value `= c` initialiser and a benign nested routine's references from the analysis trees only (`rcN`, `sub`, `live`); the walked tree is unchanged and the walker's ordinary copy path handles `var d = s`. For `sub` (read by `callReaches` through `namedOnlyAlias`) only the copies are cleared (`nested = false`), because `callReaches` declines a call with a non-symbol head and already admits a routine whose outer set excludes the root.
+
+Stays declined, pinned `feLocalPragma` "cursor is resized": `c.add` (`dCursorAdd`, P8 undefined natively), a resizing `var` callee (`dCursorVarArg`), a nested routine capturing the source (`dNested`) or the cursor (`dNestedCursor`), a nested routine reaching a global source (`dGlobalGrow`). No native probe of an exact capture model was taken, so captures stay declined.
+
+Pins in `tests/tsymex_0016_prc39_cursor.nim`: `vElemArg`, `vCopyVar`, `vCopyLet`, `vNestedFree`, `vNestedOther`, each with an `Old` refuting twin (`pinExact`, native replay). `CR2_cachekey`: `== "899"`, `>= 899`, `>= 898` kept. No other suite names the "cursor is resized" needle (grep). No allowlist entry, no ceiling raised.
+
+RED taken (c): vElemArg passed; the copy and nested pins failed with `feLocalPragma`. Green on c: prc39_cursor (26 OK, rc=0), CR2_cachekey and prc39_cursor on cpp (logs `p58-*.log` in the scratchpad). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release.
+
+PRC-58 landed (walker 899)

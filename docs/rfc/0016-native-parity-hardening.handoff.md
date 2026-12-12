@@ -6647,3 +6647,5 @@ Pins in `tests/tsymex_0016_prc39_cursor.nim`: `lLateGrow`, `lLateWhole`, `lLateB
 The RED run was not taken: the pins were written alongside the parser change and the suite went green first time; the pre-change behaviour is that every move in scope declined (the existing `dSourceGrow` pins). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release.
 
 PRC-57a landed (walker 898)
+
+PRC-57a landed (walker 788)

@@ -811,6 +811,54 @@ proc dGlobalRefKept(k: int) =
   c.x = 2
   gr = RR(x: 9)
   if c.x == 2 and keep.x == 2: symexTarget("hit")
+proc setVarRR(q: var RR) = q = RR(x: 9)
+proc setVarRR2(q: var RR) = setVarRR(q)
+proc dVarActual(k: int) =
+  ## `gr` passed as a `var` actual: the callee never names `gr`
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  setVarRR(gr)
+  if c.x == 9: symexTarget("hit")
+proc dVarActual2(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  setVarRR2(gr)
+  if c.x == 9: symexTarget("hit")
+proc viaVarActual() = setVarRR(gr)
+proc dVarActualCallee(k: int) =
+  ## the `var` actual is in a callee that names `gr`
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  viaVarActual()
+  if c.x == 9: symexTarget("hit")
+proc dVarActualParam(k: int) =
+  guardK()
+  var c {.cursor.} = gr
+  setVarRR(gr)
+  if c.x == 9: symexTarget("hit")
+proc vVarActualAfter(k: int) =
+  ## the move follows the cursor's last use: the live range ends first
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  let seen = c.x
+  setVarRR(gr)
+  if seen == k and gr.x == 9: symexTarget("hit")
+proc vVarActualAfterOld(k: int) =
+  guardK()
+  gr = RR(x: k)
+  var c {.cursor.} = gr
+  let seen = c.x
+  setVarRR(gr)
+  if seen == 9: symexTarget("hit")
+proc dVarParamCursor(r: var RR; k: int) =
+  guardK()
+  var c {.cursor.} = r
+  setVarRR(r)
+  if c.x == 9: symexTarget("hit")
 proc dRefReassign(k: int) =
   guardK()
   var r = RR(x: k)
@@ -1104,3 +1152,14 @@ suite "RFC-0016 PRC-39: an exact local cursor":
     pinDecline(dGlobalRefAssign, cur, feLocalPragma, needle = "reassign")
     pinDecline(dGlobalRefAssign2, cur, feLocalPragma, needle = "reassign")
     pinDecline(dGlobalRefKept, cur, feLocalPragma, needle = "reassign")
+
+  test "a `var` actual of the cursor's global ref declines (PRC-59)":
+    pinDecline(dVarActual, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarActual2, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarActualCallee, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarActualParam, cur, feLocalPragma, needle = "reassign")
+    pinDecline(dVarParamCursor, cur, feLocalPragma, needle = "plain local")
+
+  test "a `var` actual after the cursor's last use is exact (PRC-59)":
+    discard pinExact(vVarActualAfter, cur)
+    discard pinExact(vVarActualAfterOld, cur)

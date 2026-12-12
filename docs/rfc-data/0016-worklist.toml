@@ -6208,6 +6208,32 @@ cells = []
 pins = ["tsymex_0016_prc39_cursor"]
 
 [[row]]
+id = "PRC-59b"
+table = "5.2m"
+title = "a write through a `{.cursor.}` over a `const` seq is the deterministic native SIGSEGV: model it as the crash (`mkCrash`) instead of declining by name"
+state = "open"
+note = "`feLocalPragma` \"its source is a `const`\", pinned `dConstSeq` and `dConstSeqRead` (declined, needle \"`const`\"). Natively a write through the cursor stores into the read-only static payload and is a deterministic SIGSEGV (probe P10). The walker could answer a crash verdict, as INT-116 does for a write through a `var char` into a literal-backed string (`mkCrash`); INT-116's literal machinery covers a string's bytes, not a seq const's payload, so the payload and the write's reach would have to be modelled first. Precision, not soundness: the decline is sound."
+home = "W1-b"
+source = "PRC-59 (split 2026-12-12)"
+moves = "a write through a cursor of a `const` seq steps to `mkCrash`; a read through it stays exact; native pins on c and cpp"
+evidence = "native probe P10 (scratchpad cursor-probe-results.md), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` (`dConstSeq`, `dConstSeqRead`)"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
+id = "PRC-59c"
+table = "5.2m"
+title = "a `{.cursor.}` over a module-level `ref` that a routine reassigns while a kept owner holds the old cell reads that cell, not the new value"
+state = "open"
+note = "`feLocalPragma` \"reassign\", pinned `dGlobalRefAssign`, `dGlobalRefAssign2` and `dGlobalRefKept` (declined, needle \"reassign\"). Natively the reassignment of the global leaves the old cell alive while the kept owner holds it, and the cursor reads the cell's current value (probe P10, corrected: `2 2`). With no kept owner the old cell is freed and the cursor dangles (PRC-57: allocator-dependent, a deliberate decline). The walk would have to track whether any other owner holds the cell. Precision, not soundness: the decline is sound."
+home = "W1-b"
+source = "PRC-59 (split 2026-12-12)"
+moves = "a reassignment of the global with a known kept owner leaves the cursor reading the old cell; native pins on c and cpp"
+evidence = "native probe P10 (scratchpad cursor-probe-results.md), pinned `pinDecline` in `tests/tsymex_0016_prc39_cursor.nim` (`dGlobalRefKept`)"
+cells = []
+pins = ["tsymex_0016_prc39_cursor"]
+
+[[row]]
 id = "INT-112"
 table = "5.8c"
 title = "`inc` and `dec` on a character of a literal-backed string crash natively (SIGSEGV) where the walker, through a pointer, answers that the label after the step is reachable"

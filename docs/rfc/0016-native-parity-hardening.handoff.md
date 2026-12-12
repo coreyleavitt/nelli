@@ -6672,4 +6672,6 @@ Pins in `tests/tsymex_0016_prc39_cursor.nim` (31 tests): `gGlobalThrough`, `gCal
 
 RED taken (c): 5 groups failed (seq, callee, `let`, `const` needle, ref). Green on c: prc39_cursor (31 OK, rc=0), CR2_cachekey (12, rc=0), k6a_maywrite (26, rc=0); prc39_cursor on cpp (31, rc=0). Not run: other K8c suites, breadth, sweep, wiring and universe gates, Windows, eos, arc, -d:release; the const SIGSEGV was not re-probed (P10 evidence only).
 
+Checked after landing, no hole: a `var` actual of the cursor's global ref (`f(g)` with `f(r: var RR)`, two calls deep, through a callee that names `g`) is a bare mention of `g`, so `refSymMoved` on the scope (`sub`) declines it ("reassign") even though `f` never names `g`; after the cursor's last use it is exact (PRC-57a); a cursor over a `var` param or a field is declined by source. Pins `dVarActual`, `dVarActual2`, `dVarActualCallee`, `dVarActualParam`, `dVarParamCursor`, `vVarActualAfter` (+ `Old`); passed on first run, so no RED. Remainders open as PRC-59b (a write through a cursor of a `const` seq as `mkCrash`) and PRC-59c (a global ref reassigned while a kept owner holds the old cell, P10 `2 2`).
+
 PRC-59 landed (walker 900)

@@ -11609,6 +11609,7 @@ proc runSymex*(prog: SymexProgram,
   currentCallerPc = @[]
   closureBodyCallerPc = @[]
   satModels = @[]
+  dropWalkSolveRunState()
   setCurrentContext(prevCtx)
   # RFC-0005 S8m: a run whose Z3 API error never reached the `Z3Error` arm
   # (the C backend loses a raise unwinding through the walk) has no verdict.
@@ -13212,6 +13213,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   let prevCtx = currentContext()
   defer:
     satModels = @[]
+    dropWalkSolveRunState()
     setCurrentContext(prevCtx)
   let prevStall = beginStallDeadline(settings.budget.queryTimeoutMs)  ## RFC-0016 INT-57
   defer: endStallDeadline(prevStall)

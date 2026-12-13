@@ -8397,6 +8397,14 @@ var symexLoopIterations* {.threadvar.}: int
 
 # ---- the per-run reset ----------------------------------------------------
 
+proc dropWalkSolveRunState*() =
+  ## RFC-0016 INT-124b (S8cj). The term tables are keyed by the run's Z3
+  ## context and hold it, so a table left at the run's end keeps the whole
+  ## context (17 MB) alive past the run, which `resetWalkSolveState` only
+  ## undoes at the thread's next run. Called where a run restores the
+  ## thread's previous context.
+  resetTermTables()
+
 proc resetWalkSolveState*(settings: SymexSettings) =
   ## RFC-0016 INT-34 B5. The per-run reset of every threadvar of this module
   ## that holds run state, called by `resetSymexRunState` (the statements it

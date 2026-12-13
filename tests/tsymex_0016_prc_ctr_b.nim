@@ -74,6 +74,8 @@ proc itsLen(a: int) =
   if a != low(int) and intToStr(a, 5).len == 6 and a < 0: symexTarget("hit")
 proc itsLenWide(a: int) =
   if a != low(int) and intToStr(a, 6).len == 7 and a < 0: symexTarget("hit")
+proc itsLenWideDead(a: int) =
+  if a != low(int) and intToStr(a, 6).len == 6 and a < 0: symexTarget("hit")
 proc itsLenDead(a: int) =
   if a != low(int) and intToStr(a, 5).len == 5 and a < 0: symexTarget("hit")
 proc itsOverflow(a: int) =
@@ -126,10 +128,14 @@ suite "PRC-CTR: & with a char, add(char), intToStr":
     check pinExact(itsLen, itsCell, domain = idom).status == sxSat
     check pinExact(itsLenDead, itsCell, domain = idom).status == sxUnsat
 
-  test "a pad longer than the loop unwind bound is a sat that is not trusted":
-    # `minchars - len($abs(x))` reaches 5 iterations, the unwind bound, so the
-    # tail past it is unverified: the verdict stands but is not trusted
-    pinUndefined(itsLenWide, itsCell, ubTailUnverified)
+  test "a pad reaching the loop unwind bound is exact":
+    # `minchars - len($abs(x))` is at most 5 for minchars 6 (the digits are at
+    # least one), which is the unwind bound, so the pad loop's exit is proved
+    # and no tail is left unverified. INT-124b (13a89d53, walker 885) folds
+    # integer terms over numerals, which closes the loop's bound check; before
+    # it this was a sat marked `ubTailUnverified`. The witness replays natively.
+    check pinExact(itsLenWide, itsCell, domain = idom).status == sxSat
+    check pinExact(itsLenWideDead, itsCell, domain = idom).status == sxUnsat
 
   test "intToStr of low(int) overflows in abs":
     check pinFind(itsOverflow, tRaisedExn("OverflowDefect")).status == sxRaised

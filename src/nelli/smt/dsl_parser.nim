@@ -12430,7 +12430,7 @@ proc parseDivmod(n: NimNode; proof: Admit[StdlibBody];
   ## x mod y)`, the truncating pair. For `int`, `clong` and `clonglong` Nim
   ## calls C `ldiv`/`lldiv`; for the other widths it is `x div y`, `x mod y`
   ## under math.nim's `checks: off` push. A zero divisor, and `low(T) div -1`
-  ## of a signed `T`, raise (`compileOption("overflowChecks")`, read where the
+  ## of a signed `T`, raise (the overflow-check option, read where the
   ## generic was first instantiated, as `ceilDiv`'s asserts) or trap (SIGFPE),
   ## so the walker cannot say which: that path is declined (`feCheckOption`,
   ## naming the cell). Inside the precondition the pair is exact.

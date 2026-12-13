@@ -161,9 +161,8 @@ proc sutDerefNo(k: int) =
 
 proc sutDerefLo(k: int) =
   ## A bound read through a dereference whose target a later call writes
-  ## under another name. Fail-closed twice: the call's alias guard declines
-  ## first, and `boundReadSyms` lists no dereference, so the view would be
-  ## copied where it stands and decline.
+  ## under another name. The path where the call moves the bound declines
+  ## (feEvalOrderUnmodelled); until HRV-85h the alias guard declined too.
   if k < 0 or k > 1000: return
   gArr = [k, 20, 30]
   gLo = 0
@@ -251,7 +250,14 @@ suite "S8cg (2): a var openArray view a later argument writes":
   test "a bound read through a dereference":
     replays(sutDerefNo, "dn")
     discard verdict(sutDerefNo, "dn_dead", sxUnsat)
-    pinDecline(sutDerefLo, declKey, feUnsupportedOp, tLabel("dl"), "both through a `var`/`addr` argument and directly")
+    ## HRV-85h (walker 794): a `var` formal aliasing a global the call writes
+    ## is spelled as the global, so `moveLo`'s write to `gLo` no longer trips
+    ## S8an's "reached both through a `var`/`addr` argument and directly"
+    ## guard (feUnsupportedOp), and the bound reads as a plain variable: the
+    ## view is read at the call (S8cg) with its bounds checked where the
+    ## argument stands, and the path where `moveLo` moved the bound declines
+    ## by `viewAtCall`'s guard, as `ml` does: feEvalOrderUnmodelled.
+    pinDecline(sutDerefLo, declKey, feEvalOrderUnmodelled, tLabel("dl"), "Nim accesses through a value it never checked")
 
   test "walker version floor":
     check symexWalkerVersion.parseInt >= 375

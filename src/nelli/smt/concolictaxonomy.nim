@@ -109,7 +109,10 @@ type
     ccoUnrelatedCoverage
       ## A seed WAS materialized, but replaying it does not flip the
       ## targeted decision (same arm as before, or the decision is no
-      ## longer reached at all) — solved, but not the intended edge.
+      ## longer reached at all) — solved, but not the intended edge. Also
+      ## the outcome of a flip solved on an ASSUMED binding (HRV-13e item 2:
+      ## an opaque transform bound as its draw): the landing is not
+      ## provably where the solver aimed, so it is never `ccoIntendedCovered`.
 
   ConcolicAdmitOutcome* = enum
     ## R28/round-2: what happened when a SOLVED, materialized seed was

@@ -98,6 +98,15 @@ suite "HRV-13e item 2 declines: shapes that bind free":
     # fact: the campaign does not reach the gate.
     let r = run(integers(0, 100000).map(opaqueFn), intGate)
     check r.coverageHits == 1
+    # the flip still solves (on the draw), but it is not claimed as intended
+    check r.stats.concolicYield.intendedCovered == 0
+    check r.stats.concolicYield.solvedExact +
+          r.stats.concolicYield.solvedOptimistic > 0
+    check r.stats.concolicYield.unrelatedCoverage > 0
+    # twin: a walkable lambda is exact and counts as intended.
+    let t = run(integers(0, 100000).map(proc(x: int): int = x + 1000), intGate)
+    check t.coverageHits == 2
+    check t.stats.concolicYield.intendedCovered > 0
 
   test "tables and sets bind free (declined)":
     # A Table or HashSet is built by inserting the draws (key dedup, the slot

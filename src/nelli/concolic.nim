@@ -375,7 +375,9 @@ proc bindingExprFor(desc: TransparencyDescriptor, drawIndexLit: NimNode): NimNod
     quote do: ConcolicParamBinding(kind: cbTransformLinked, tDrawIndex: `drawIndexLit`,
                                    tA: `aLit`, tB: `bLit`, tConjuncts: @(`conjSeq`))
   of dkOpaque, dkBranching:
-    quote do: ConcolicParamBinding(kind: cbDrawLinked, drawIndex: `drawIndexLit`)
+    # the draw stands in for a value the assist cannot state: assumed, not exact
+    quote do: ConcolicParamBinding(kind: cbDrawLinked, drawIndex: `drawIndexLit`,
+                                   assumed: true)
 
 
 # --- RFC-0016 HRV-13d: the draw layout of a compound strategy ----------------

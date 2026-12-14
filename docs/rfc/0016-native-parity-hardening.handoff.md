@@ -6858,3 +6858,7 @@ bounded pollution (cap 16). New pin in `tsymex_0016_hrv13e_seed_retention`.
 - Finding (not fixed): an opaque scalar `map` binds the param as the draw (`cbDrawLinked`), so `intendedCovered` overstates; native reach is unaffected.
 - Memory: one test binary with ~20 campaigns was OOM-killed silently (rc=1, no message); the mapped suites are split three ways.
 - No walker change, no bump. Gate and mutation state: `<S>/h13h-handoff.md`.
+
+### HRV-13e item 2 follow-up: assumed bindings never count as intended (h13i)
+- `ConcolicParamBinding` gained `assumed: bool`, set at its source (`bindingExprFor`, `dkOpaque`/`dkBranching` scalar) where the param binds as the raw draw. A flip run over any assumed binding reports `ccoUnrelatedCoverage` (solved, not provably where aimed); no new enum arm, so no renderer or census change. Exact shapes (identity, walked map, flatMap first draw, layouts) are untouched.
+- Pinned in `tsymex_0016_hrv13h_declines`: opaque closure-value map has `intendedCovered == 0`, flip still solves, native fact unchanged; twin with a walkable lambda counts as intended (red at 7fe1e505, green after). Declines and mapped suites green locally. No walker change, no bump.

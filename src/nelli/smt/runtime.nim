@@ -12916,6 +12916,11 @@ type
     lit*: int64
 
   ConcolicParamBinding* = object
+    assumed*: bool
+      ## RFC-0016 HRV-13e item 2: the binding stands for the draw only by
+      ## assumption (the strategy's transform is opaque to the assist), not
+      ## exactly. A flip solved on it is solved for the draw, not for the
+      ## value the property sees, so it never counts as intended coverage.
     case kind*: ConcolicBindingKind
     of cbDrawLinked:
       drawIndex*: int   ## index into the trace this parameter equals
@@ -14349,8 +14354,12 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------
     let replay = runConcolicCollectImpl(prog, result.materialized, bindings, settings, maxDraws)
+    var anyAssumed = false
+    for b in bindings:
+      if b.assumed: anyAssumed = true
     let coverage =
-      if targetBranchIndex < replay.soundBranches and
+      if anyAssumed: ccoUnrelatedCoverage
+      elif targetBranchIndex < replay.soundBranches and
          replay.branchTrace[targetBranchIndex].armTaken != target.armTaken:
         ccoIntendedCovered
       else:

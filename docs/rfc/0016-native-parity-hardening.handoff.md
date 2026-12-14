@@ -7159,3 +7159,44 @@ Evidence.
 - Neighbours: NOT run (the tsymex_0016_hrv13h_mappedvar, varbound,
   hrv13e_let_bound, mapped, mapped_compound, mapped_value, tableset suites and
   tfuzzconcolicbridge). Owed.
+
+### HRV-13h: the "set hang" of slice 114e is not a set hang (slice 114f, 2026-12-14)
+
+Result: NO engine non-termination was found for the var-held mapped set with the
+infeasible gate `250000 in s`. No source or test change landed. Findings (all c
+backend, `NELLI_MEM_MB=22000 dt-bounded.sh c ... 900`, fuzz seed 42, 60 iterations):
+
+- The set twin alone (`var setVarNo = map(ints, ints, proc(a, b: int):
+  HashSet[int] = [a, b].toHashSet)`, gate `250000 in s`, `claimsNothing`) PASSES:
+  rc=0, 6m21s wall including a ~5 min compile. The `result.incl a; result.incl b`
+  form passes the same way (rc=0, 6m21s). So neither set shape hangs.
+- The kinds file with that twin appended was killed at 900 s (rc 137). Per-test
+  stderr timestamps show the time is in the FLOAT infeasible twin, which runs
+  AFTER the first float pin: `fltVar` took 94 s, then `fltVarNo` ran past 780 s
+  to the kill (this is the "crash after the first float pin" of the 114e note).
+  The set twin was never reached.
+- The float infeasible twin alone terminates: 329 s, `[OK]`, 58 flip solves. Each
+  stalled iteration repeats the same flip of branch 0, ~5.7 s each: the exact
+  check UNSAT (1.9-2.7 s, the "plain" step), relaxation 1 `zsUnknown` at the
+  `defaultFlipRLimit` (2.2-2.6 s), relaxation 2 SAT (1.7 s; a seed with the
+  domain conjunct dropped, whose replay is `ccoUnrelatedCoverage`). The formula
+  is the same every iteration, so each repeat re-derives the same three answers.
+  Under host load the same twin ran past 780 s (the 94 s -> 780+ s gap between
+  the two runs was measured on a shared host, not isolated).
+- So the file's 900 s bound is a sum: ~300 s of compile + 94 s (float pin) + 330+
+  s (float infeasible twin) + the remaining four kinds tests, before any set twin.
+  The 114e entry's own claim that 7 tests passed was true only on a quieter host.
+- Not verified, only suggested by the numbers: `fpIntervalRefutes`
+  (`smt/walk_solve.nim`, INT-59) handles `to_fp` of a bit-vector but the draws
+  here are `Int` (`svInt`); if the Int-to-float conversion is not in its
+  vocabulary, the exact check `fp(a-b) == 250000.0` over `a, b` in 0..100000 is
+  bit-blasted (1.9-2.7 s) rather than refuted by interval. Extending it would
+  make the exact check fail fast, but relaxations 1-2 would still run. A
+  cache of flip verdicts keyed by the formula (not by astId, which is per
+  collect) would remove the 57 repeats; neither is attempted here.
+
+Probes (temporary `PRB` stderr lines in `runConcolicFlipImpl`,
+`runConcolicCollectImpl`, `ownContextCheck`, `checkExact`'s `counted`) were
+removed; the tree is as at dec5da4f plus this entry. Suggested next slice: decide
+whether the float twin's 58 identical flips are a defect (memoize by formula) and
+split `..._kinds` so each file fits 900 s with the compile.

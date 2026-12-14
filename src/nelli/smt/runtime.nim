@@ -13478,8 +13478,16 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if identity and ty.kind in {itFloat64, itString}:
         let lv = concolicLinkedNonInt(ty, node, drawVars[i])
         if lv.isSome: return lv.get
-      # A value the walk cannot see (an opaque `map`, an unsymbolicated
-      # draw): a free leaf, nothing over it is claimed.
+      # An opaque `map` over an int draw: the component binds as the raw
+      # draw, ASSUMED (as a scalar parameter does), so a flip over it solves
+      # the draw and is never counted as intended coverage.
+      if lay.kind == clFree and ty.kind == itInt and
+         concolicIntRepresentable(node) and drawVars[i].kind == svInt:
+        assumedVars.incl "nelliConcolicDraw" & $i
+        return SymVal(kind: svInt, zi: drawVars[i].zi,
+                      ziWidth: ty.width, ziSigned: ty.signed)
+      # A value the walk cannot see (an unsymbolicated draw): a free leaf,
+      # nothing over it is claimed.
       inc counters.paramsConcretized
       allocateSym(ty, name, initialPC)
     of clProduct:

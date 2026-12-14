@@ -439,7 +439,13 @@ type
     ## attribute corpus growth per-mechanism. At E1 the fuzz loop drives only
     ## `pvMutation` — the other three are wired by their owning tracks (G2
     ## concolic, G5 I2S, corpus-import interop).
-    pvMutation, pvConcolic, pvI2S, pvImported
+    ##
+    ## `pvConcolicRetained` (RFC-0016 HRV-13e item 4): a solver flip kept as a
+    ## seed WITHOUT earning coverage (`caoRetained`). `pvConcolic` stays
+    ## "coverage the solver earned"; the counts still sum to corpus additions.
+    ## Provenance is in-memory attribution only (`saveCorpus` persists
+    ## choices, not provenance), so the on-disk form is unaffected.
+    pvMutation, pvConcolic, pvI2S, pvImported, pvConcolicRetained
 
   CampaignStats* = object
     ## RFC-fuzzer-nextgen S5 (a+b): an AFL-`fuzzer_stats`-equivalent,
@@ -523,6 +529,8 @@ type
       ## the mutation-admit and concolic-bridge-admit paths funnel through).
       ## `pvImported` stays `0`: no corpus-import interop caller exists yet
       ## (pre-existing E1 scope, not added by this slice).
+      ## `pvConcolicRetained` counts solver flips kept as seeds that earned
+      ## no coverage (HRV-13e item 4); `pvConcolic` is earned coverage only.
     concolicYield*: ConcolicYield
       ## RFC-fuzzer-nextgen S5b/R28: G2's concolic-yield taxonomy
       ## (`ConcolicFlipCounters`/`ConcolicYieldCounters`, keyed by
@@ -2659,8 +2667,15 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
     if assist.bridge != nil:
       let bridged = tryConcolicBridge(orchestrator, parent.choices)
       if bridged.ar.admitted or bridged.retained:
+        # A retained seed earned no coverage, so it is attributed to
+        # `pvConcolicRetained`, never `pvConcolic` (earned coverage only).
+        # With a mismatched (pre-built) assist, path novelty is judged on the
+        # assist's property, so retained seeds there are bounded pollution
+        # (cap `concolicRetainedSeedCap` = 16): the same "bounded, not
+        # unsound" residual `tfuzzconcolicmismatch` pins.
         recordCorpusGrowth(bridged.choices, bridged.obs, result, captureCmpLog(bridged.obs),
-                          provenance = pvConcolic)
+                          provenance = (if bridged.ar.admitted: pvConcolic
+                                        else: pvConcolicRetained))
         if recordCrashIfInteresting(bridged.choices, bridged.obs, result): break
 
     # RFC-fuzzer-nextgen S3 deliverable 1: havoc stacking. `uniformHavoc`

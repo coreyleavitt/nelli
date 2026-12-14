@@ -50,6 +50,16 @@ suite "RFC-0016 HRV-13e item 4: seed retention":
     check r.stats.provenanceCounts[pvConcolic] > 0
     check r.stats.provenanceCounts[pvConcolic] <= concolicRetainedSeedCap + 2
 
+  test "a retained flip is counted under pvConcolicRetained, not pvConcolic":
+    ## `pvConcolic` is coverage the solver earned; a retained seed earned
+    ## none, so it is attributed apart.
+    let r = run(map(integers(0, 100000), integers(0, 100000)), chain2)
+    let retained = r.stats.concolicYield.admitOutcomes[caoRetained]
+    check retained > 0
+    check r.stats.provenanceCounts[pvConcolicRetained] == retained
+    check r.stats.provenanceCounts[pvConcolic] ==
+      r.stats.concolicYield.admitOutcomes[caoAdmitted]
+
   test "three decisions deep":
     let r = run(map(integers(0, 100000), integers(0, 100000)), chain3)
     check r.coverageHits == 2

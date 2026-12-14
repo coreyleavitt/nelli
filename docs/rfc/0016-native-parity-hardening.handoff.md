@@ -6836,3 +6836,16 @@ worker to reproduce the seed's coverage (`retentionConfirmed`; budget-exhausted
 degrades to the candidate's own observation, as `admit` does). Novelty and the
 cap are checked before the spawn. No contract or cap changed. New pins in
 `tsymex_0016_hrv13e_seed_retention`.
+
+### HRV-13e item 4 retention: attribute retained seeds apart from earned coverage
+
+Folding a retained seed through `recordCorpusGrowth` with `pvConcolic` made
+`provenanceCounts[pvConcolic]` read 2 in `tfuzzconcolicmismatch` (contract: 0).
+Added `pvConcolicRetained` (appended last in `Provenance`); the fuzz loop passes
+it when the bridge result was retained but not admitted, so `pvConcolic` is
+earned coverage only and the counts still sum to corpus additions. Provenance is
+not persisted (`saveCorpus` stores choices only). The only consumers are the
+array-indexed `provenanceCounts` renderers (generic over the enum) and the
+`tfuzzrefactordeterminism` fingerprints, whose array gained a trailing `,0`.
+The retention site now notes that with a mismatched assist retained seeds are
+bounded pollution (cap 16). New pin in `tsymex_0016_hrv13e_seed_retention`.

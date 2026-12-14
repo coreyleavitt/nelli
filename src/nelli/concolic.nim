@@ -469,35 +469,122 @@ proc leafLayoutBase(n: NimNode): NimNode =
       return quote do: ConcolicLayout(kind: clFree)
   nil
 
+# --- RFC-0016 HRV-13e item 2: a strategy that is a user function of its draws
+
+var userComboDepth {.compileTime.} = 0
+
+proc straightLineValue(procNode: NimNode): NimNode =
+  ## The single value expression a proc returns when its body is straight-line
+  ## (let bindings, then `result = e` or `e`); nil for any other body (a
+  ## branch, a loop, a `return`, a raise: the value is not one expression).
+  var body = procNode.body
+  var last: NimNode = nil
+  proc bad(n: NimNode): bool =
+    if n.kind in {nnkLambda, nnkProcDef, nnkFuncDef}: return false
+    if n.kind in {nnkReturnStmt, nnkIfStmt, nnkCaseStmt, nnkWhileStmt, nnkForStmt,
+                  nnkTryStmt, nnkRaiseStmt, nnkBlockStmt, nnkAsgn, nnkVarSection}:
+      return true
+    for c in n:
+      if bad(c): return true
+    false
+  if body.kind == nnkStmtList:
+    for k in 0 ..< body.len - 1:
+      if body[k].kind notin {nnkLetSection, nnkConstSection, nnkCommentStmt,
+                             nnkEmpty, nnkDiscardStmt}: return nil
+      if bad(body[k]): return nil
+    last = body[^1]
+  else:
+    last = body
+  if last.kind == nnkAsgn and last[0].kind == nnkSym and last[0].strVal == "result":
+    last = last[1]
+  if bad(last): return nil
+  unwrapValueExpr(last)
+
+proc substituteSyms(n: NimNode, formals, actuals: seq[NimNode]): NimNode =
+  if n.kind == nnkSym:
+    for k in 0 ..< formals.len:
+      if n == formals[k]: return actuals[k]
+    return n
+  result = n.copyNimNode
+  for c in n: result.add substituteSyms(c, formals, actuals)
+
+proc userStrategyBody(n: NimNode): NimNode =
+  ## A call of a user proc (not nelli's own) that returns a strategy and is a
+  ## straight-line value, with its parameters replaced by the call's
+  ## arguments; nil otherwise. A recursive combinator stops at a depth bound.
+  if n.kind != nnkCall or n.len < 1 or n[0].kind != nnkSym or
+     n[0].symKind != nskProc or isNelliStrategySym(n[0], [n[0].strVal]):
+    return nil
+  if userComboDepth >= 6: return nil
+  let impl = n[0].getImpl
+  if impl.kind != nnkProcDef or impl[2].kind != nnkEmpty: return nil
+  var formals: seq[NimNode]
+  for k in 1 ..< impl.params.len:
+    for j in 0 ..< impl.params[k].len - 2: formals.add impl.params[k][j]
+  if formals.len != n.len - 1: return nil
+  let v = straightLineValue(impl)
+  if v == nil: return nil
+  var actuals: seq[NimNode]
+  for k in 1 ..< n.len: actuals.add n[k]
+  substituteSyms(v, formals, actuals)
+
+proc fnCalleeOf(f: NimNode): NimNode =
+  ## A combining function the walker can read: a named proc, or an inline
+  ## lambda (bound to a local in the wrapper, not lifted: its parameters stay
+  ## owned by it). nil for a closure value, whose body is not recoverable.
+  let u = unwrapValueExpr(f)
+  if u.kind == nnkSym and u.symKind in {nskProc, nskFunc}: return u
+  if u.kind == nnkLambda: return u
+  nil
+
+proc depStrategyOf(f: NimNode): NimNode =
+  ## The strategy expression a `flatMap` function returns, when it is one
+  ## straight-line value; nil otherwise.
+  let u = unwrapValueExpr(f)
+  var pn: NimNode
+  if u.kind == nnkLambda: pn = u
+  elif u.kind == nnkSym and u.symKind == nskProc: pn = u.getImpl
+  else: return nil
+  if pn.kind notin {nnkLambda, nnkProcDef} or pn.params.len != 2: return nil
+  straightLineValue(pn)
+
+proc parseProductLam(n: NimNode): tuple[ok: bool, comps, vars: seq[NimNode],
+                                         last: NimNode] =
+  ## The expanded `map(sa, sb, ..)`: `newStrategy(proc(src) = (let v0 =
+  ## sa.run(src); ..; <last>))`, with `last` the tuple of the draws or the
+  ## combining call.
+  let n = unwrapValueExpr(n)
+  if n.kind != nnkCall or n.len != 2 or not isNelliStrategySym(n[0], ["newStrategy"]):
+    return
+  let lam = unwrapValueExpr(n[1])
+  if lam.kind != nnkLambda or lam.len < 7: return
+  var body = lam[6]
+  if body.kind == nnkAsgn and body.len == 2: body = body[1]
+  if body.kind notin {nnkStmtListExpr, nnkStmtList} or body.len < 2: return
+  var comps, vars: seq[NimNode]
+  for k in 0 ..< body.len - 1:
+    let st = body[k]
+    if st.kind != nnkLetSection or st.len != 1 or st[0].len != 3: return
+    let call = st[0][2]
+    if call.kind != nnkCall or call.len != 2 or call[0].kind != nnkDotExpr or
+       call[0].len != 2 or call[0][1].kind != nnkSym or call[0][1].strVal != "run":
+      return
+    comps.add call[0][0]
+    vars.add st[0][0]
+  (true, comps, vars, body[body.len - 1])
+
 proc productComponents(n: NimNode): seq[NimNode] =
   ## The component strategies of an expanded `map(sa, sb, ..)` product (its
   ## tuple form, positional or named), in draw order; empty for any other
   ## shape (the combining-function form included).
-  let n = unwrapValueExpr(n)
-  if n.kind != nnkCall or n.len != 2 or not isNelliStrategySym(n[0], ["newStrategy"]):
-    return @[]
-  let lam = unwrapValueExpr(n[1])
-  if lam.kind != nnkLambda or lam.len < 7: return @[]
-  var body = lam[6]
-  if body.kind == nnkAsgn and body.len == 2: body = body[1]
-  if body.kind notin {nnkStmtListExpr, nnkStmtList} or body.len < 2: return @[]
-  var comps: seq[NimNode]
-  var vars: seq[NimNode]
-  for k in 0 ..< body.len - 1:
-    let st = body[k]
-    if st.kind != nnkLetSection or st.len != 1 or st[0].len != 3: return @[]
-    let call = st[0][2]
-    if call.kind != nnkCall or call.len != 2 or call[0].kind != nnkDotExpr or
-       call[0].len != 2 or call[0][1].kind != nnkSym or call[0][1].strVal != "run":
-      return @[]
-    comps.add call[0][0]
-    vars.add st[0][0]
-  let tup = body[body.len - 1]
-  if tup.kind notin {nnkTupleConstr, nnkPar} or tup.len != vars.len: return @[]
+  let pl = parseProductLam(n)
+  if not pl.ok: return @[]
+  let tup = pl.last
+  if tup.kind notin {nnkTupleConstr, nnkPar} or tup.len != pl.vars.len: return @[]
   for k in 0 ..< tup.len:
     let e = if tup[k].kind == nnkExprColonExpr: tup[k][1] else: tup[k]
-    if e.kind != nnkSym or e != vars[k]: return @[]
-  comps
+    if e.kind != nnkSym or e != pl.vars[k]: return @[]
+  pl.comps
 
 proc layoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a compound or one-draw strategy, or nil.
@@ -514,6 +601,23 @@ proc layoutOf(n: NimNode): NimNode =
     let arr = newTree(nnkBracket, parts)
     return quote do: ConcolicLayout(kind: clProduct, parts: @(`arr`))
   if n.kind != nnkCall or n.len < 1: return nil
+  # A user combinator that is one straight-line strategy expression.
+  let inlined = userStrategyBody(n)
+  if inlined != nil:
+    inc userComboDepth
+    let r = layoutOf(inlined)
+    dec userComboDepth
+    return r
+  # `flatMap(s, f)`: the first draw is read by `f` alone, the property sees
+  # only the dependent strategy's value, so a flip never moves it.
+  if isNelliStrategySym(n[0], ["flatMap"]) and n.len == 3 and
+     leafLayoutOf(n[1]) != nil:
+    let dep = depStrategyOf(n[2])
+    if dep == nil: return nil
+    let inner = layoutOf(dep)
+    if inner == nil: return nil
+    let pre = leafLayoutOf(n[1])
+    return quote do: ConcolicLayout(kind: clThen, parts: @[`pre`, `inner`])
   if isNelliStrategySym(n[0], ["lists", "arrays"]) and n.len >= 2:
     let el = layoutOf(n[1])
     if el == nil: return nil
@@ -594,6 +698,73 @@ proc guardSolverUnavailable*(inner: ConcolicBridgeEntry): ConcolicBridgeEntry =
 
 # --- the assist builder ------------------------------------------------------
 
+type MappedPlan = object
+  ## RFC-0016 HRV-13e item 2. A strategy whose value is a user function of its
+  ## draws is walked through a wrapper property over the draws, so the walker
+  ## reads the function: `proc(t: Draws) = prop(f(t))`.
+  ok: bool
+  defs: seq[NimNode]   ## the lifted function and the wrapper
+  wrapSym: NimNode
+  layout: NimNode
+
+proc mappedPlanOf(strat, propSym: NimNode): MappedPlan =
+  let n = unwrapValueExpr(strat)
+  var fn: NimNode
+  var paramTy: NimNode
+  var layout: NimNode
+  var combine = false
+  let pl = parseProductLam(n)
+  if pl.ok and pl.last.kind == nnkCall and pl.last.len == pl.vars.len + 1 and
+     pl.vars.len >= 2:
+    for k in 0 ..< pl.vars.len:
+      if pl.last[k + 1] != pl.vars[k]: return
+    fn = pl.last[0]
+    var parts, tys: seq[NimNode]
+    for k in 0 ..< pl.vars.len:
+      let l = layoutOf(pl.comps[k])
+      if l == nil: return
+      parts.add l
+      tys.add pl.vars[k].getTypeInst
+    let arr = newTree(nnkBracket, parts)
+    layout = quote do: ConcolicLayout(kind: clProduct, parts: @(`arr`))
+    paramTy = newTree(nnkTupleConstr, tys)
+    combine = true
+  elif n.kind == nnkCall and n.len == 3 and isNelliStrategySym(n[0], ["map"]):
+    # `map(s, f)` over a compound `s` (a leaf keeps the scalar descriptor).
+    if compoundLayoutOf(n[1]) == nil: return
+    layout = compoundLayoutOf(n[1])
+    fn = n[2]
+    let st = n[1].getTypeInst
+    if st.kind != nnkBracketExpr or st.len != 2: return
+    paramTy = st[1]
+  else:
+    return
+  let fcallee = fnCalleeOf(fn)
+  if fcallee == nil: return
+  let t = genSym(nskParam, "nelliDraws")
+  let wrap = genSym(nskProc, "nelliMappedProp")
+  var wbody = newStmtList()
+  var fsym = fcallee
+  if fcallee.kind == nnkLambda:
+    fsym = genSym(nskLet, "nelliMapFn")
+    wbody.add newLetStmt(fsym, fcallee)
+  var call = newCall(fsym)
+  if combine:
+    for k in 0 ..< paramTy.len: call.add newTree(nnkBracketExpr, t, newLit(k))
+  else:
+    call.add t
+  # The value is bound before the property reads it: the walker takes a call
+  # in argument position only through a binding it can name.
+  let val = genSym(nskLet, "nelliMapped")
+  wbody.add newLetStmt(val, call)
+  wbody.add newCall(propSym, val)
+  let wdef = quote do:
+    proc `wrap`(`t`: `paramTy`) = `wbody`
+  result.defs.add wdef
+  result.wrapSym = wrap
+  result.layout = layout
+  result.ok = true
+
 proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: NimNode): NimNode =
   ## RFC-z3-optional: build a `ConcolicAssist` — a real, Z3-backed
   ## `ConcolicBridgeEntry` plus the activation policy that makes it fire —
@@ -628,7 +799,13 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     stmts.add liftedDef
 
   # RFC-0016 HRV-13d: a compound strategy binds from its draw layout.
-  let layoutNode = compoundLayoutOf(strat)
+  var layoutNode = compoundLayoutOf(strat)
+  var walkSym = propSym
+  let mapped = mappedPlanOf(strat, propSym)
+  if mapped.ok:
+    for d in mapped.defs: stmts.add d
+    walkSym = mapped.wrapSym
+    layoutNode = mapped.layout
   let bindingNode =
     if layoutNode != nil:
       quote do: ConcolicParamBinding(kind: cbLayout, layout: `layoutNode`)
@@ -639,7 +816,7 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
       let nelliConcolicBridge = proc (nelliTrace: seq[ChoiceNode];
                                       nelliTargetBranchIndex: int): ConcolicBridgeResult {.closure.} =
         let nelliBindings = @[`bindingNode`]
-        let nelliFlip = concolicFlip(`propSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
+        let nelliFlip = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
         ConcolicBridgeResult(flip: nelliFlip, construct: wckIf)
       # S1b2: the production path is guarded by construction. Same
       # wrapper the degrade suite drives directly — no test-only variant.

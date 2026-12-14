@@ -12867,6 +12867,10 @@ type
     clList
       ## `lists(elem, ..)` or `bytes(..)`: a continue boolean before each
       ## element and a final `false` (`parts[0]` is the element's layout).
+    clThen
+      ## RFC-0016 HRV-13e item 2, `flatMap(s, f)`: `parts[0]` is the one-draw
+      ## layout of `s`, read and dropped (the property never sees it, so a
+      ## flip leaves it as recorded); the value is `parts[1]`'s.
 
   ConcolicLayout* = object
     case kind*: ConcolicLayoutKind
@@ -12880,7 +12884,7 @@ type
         ## a list that recorded none.
       lLo*, lHi*: int64
     of clFree: discard
-    of clProduct, clRepeat, clList:
+    of clProduct, clRepeat, clList, clThen:
       parts*: seq[ConcolicLayout]
       listMax*: int
         ## `clList` only: the strategy's literal `maxLen` (0 = not known),
@@ -13479,6 +13483,26 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                               trailing and k == ty.fields.high, false, ok)
         if not ok: return
       SymVal(kind: svTuple, fields: fields, fieldNames: ty.fieldNames)
+    of clThen:
+      if lay.parts.len != 2 or cur >= cappedLen:
+        ok = false
+        return
+      # The first draw is the dependent strategy's choice, not the value; a
+      # draw the walker cannot see is still one draw.
+      # Pinned to its recorded value in the flip formula too: the dependent
+      # strategy's layout is a function of it, and a model free to move it
+      # would materialize a trace the dependent draws no longer fit.
+      let nd = trace[cur]
+      case nd.kind
+      of ckInteger:
+        if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt:
+          initialPC.add(drawVars[cur].zi == mkInt(toInt64(nd.intVal)))
+      of ckBoolean:
+        if drawVars[cur].kind == svBool:
+          initialPC.add(drawVars[cur].bo == nd.boolVal)
+      else: discard
+      inc cur
+      return bindLayout(ty, lay.parts[1], name, cur, trailing, stringBacked, ok)
     of clRepeat:
       if ty.kind != itArray or lay.parts.len != 1:
         ok = false
@@ -13672,7 +13696,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # param crashed `concolicScalarLiteral`, reached from `fuzz` with
     # `concolicAssist`). It is a free value: a decision over it is
     # ambiguous, a flip cannot move it, and nothing over it is claimed.
-    if b.kind == cbLayout and p.ty.kind in {itTuple, itArray, itSeq} and
+    if b.kind == cbLayout and
+       (p.ty.kind in {itTuple, itArray, itSeq} or b.layout.kind == clThen) and
        cappedLen == trace.len:
       # RFC-0016 HRV-13d: bound from its draws, when the layout reads every
       # draw it names at the kind its leaf takes. The scratch state a refused
@@ -13696,7 +13721,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       drawOverrides = savedOverrides
       growths.setLen(savedGrowths)
       counters.paramsConcretized = savedConcretized
-    if p.ty.kind in {itTuple, itArray, itSeq, itFloat32}:
+    # A Table or HashSet (a `tables`/`sets` strategy) is not one draw either:
+    # the int literal below mis-sorts it (a `FieldDefect` on `width`).
+    if p.ty.kind in {itTuple, itArray, itSeq, itFloat32, itTable, itSet}:
       inc counters.paramsConcretized
       env[p.name] = allocateSym(p.ty, p.name, initialPC, p.isStringBacked)
       continue

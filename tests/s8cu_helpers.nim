@@ -132,10 +132,64 @@ type
 # and then does not compile in C: a Nim defect, the two element types being
 # one Nim type but two C types (reproducer in the K9d plan, K9d-7b).
 
+proc domMove*[T](dst: var T; src: var T) {.inline.} =
+  ## `src` into `dst`, never a copy. A type with no hooks owns no resource, so
+  ## its bytes are its value: they are moved as bytes, because the C++ backend
+  ## would otherwise emit a copy-assignment, which `std::atomic` (an `Atomic`
+  ## field) deletes while the C backend takes it silently. A type with hooks
+  ## is moved through them (`=sink`), so one with `=copy {.error.}` compiles.
+  when supportsCopyMem(T):
+    copyMem(addr dst, addr src, sizeof(T))
+  else:
+    dst = move(src)
+
 proc domPut*[T](s: var seq[T]; v: sink T) {.inline.} =
   let n = system.len(s)
   system.setLen(s, n + 1)
-  s[n] = v
+  domMove(s[n], v)
+
+proc domPutAt*[T](s: var seq[T]; src: seq[T]; i: int) {.inline.} =
+  ## `src[i]` appended to `s` without passing the element by value. A call
+  ## `domPut(s, src[i])` hands the element over as a by-value argument, which
+  ## the C++ backend copy-constructs, and a type holding a `std::atomic` has no
+  ## copy constructor. A type with no hooks owns nothing, so its bytes are its
+  ## value; any other is copied through its own hook (a type with
+  ## `=copy {.error.}` cannot be copied, and fails to compile here, as it should).
+  let n = system.len(s)
+  system.setLen(s, n + 1)
+  when supportsCopyMem(T):
+    copyMem(addr s[n], unsafeAddr src[i], sizeof(T))
+  else:
+    s[n] = src[i]
+
+proc domCopy*[T](dst: ptr T; src: ptr T) {.inline.} =
+  ## `src[]` into `dst[]` by the rule of `domPutAt`, nothing passed by value
+  when supportsCopyMem(T):
+    copyMem(dst, src, sizeof(T))
+  else:
+    dst[] = src[]
+
+proc domCopyAt*[T](dst: var T; src: seq[T]; i: int) {.inline.} =
+  ## `src[i]` into `dst`
+  domCopy(addr dst, unsafeAddr src[i])
+
+proc domPutOrd*[T](s: var seq[T]; k: int) {.inline.} =
+  ## the one-byte ordinal of value `k` appended, never held in a local of `T`
+  ## (the C++ backend declares an `Atomic[bool]`'s `bool` as a `std::atomic`,
+  ## which cannot be assigned)
+  when supportsCopyMem(T):
+    let n = system.len(s)
+    system.setLen(s, n + 1)
+    var raw = cast[int8](k and 0xFF)
+    copyMem(addr s[n], addr raw, 1)
+  else:
+    domPut(s, T(k))
+
+proc domPutFrom*[T](s: var seq[T]; v: var T) {.inline.} =
+  ## `domPut` of a value that stays in its place: `v` is moved out, not copied
+  let n = system.len(s)
+  system.setLen(s, n + 1)
+  domMove(s[n], v)
 
 proc domLen*[T](s: seq[T]): int {.inline.} = system.len(s)
 
@@ -1419,12 +1473,13 @@ proc thinDomain*[T](d: var Domain[T]) =
     system.setLen(d.values, min(n, stringCore))
     d.exhaustive = false
     return
-  var keep: seq[int]
+  # The kept indices ascend (n > 16 keeps them distinct), so the survivors
+  # are moved down in place and the rest cut off: no element is copied.
+  var w = 0
   for i in [0, 1, 2, n div 2 - 1, n div 2, n div 2 + 1, n - 3, n - 2, n - 1]:
-    if not domHas(keep, i): domPut(keep, i)
-  var vs: seq[T]
-  for j in 0 ..< domLen(keep): domPut(vs, d.values[keep[j]])
-  d.values = vs
+    if i != w: domMove(d.values[w], d.values[i])
+    inc w
+  system.setLen(d.values, w)
   d.exhaustive = false
 
 proc thinForPairs*[T](d: var Domain[T]) =
@@ -1514,17 +1569,18 @@ proc domLeaf(cx: DomCtx; fields: seq[NimNode];
       nnkPragma.newTree(nnkCast.newTree(newEmptyNode(), ident"uncheckedAssign")),
       newStmtList(asg))
   for i, f in fields:
-    setup.add newAssignment(selector(f, od),
-      nnkBracketExpr.newTree(newDotExpr(ds[i], ident"values"),
-                             nnkBracketExpr.newTree(row, newLit(i))))
+    # copied by `domCopyAt`: a field is never assigned from a domain value
+    setup.add newCall(bindSym"domCopyAt", selector(f, od),
+      newDotExpr(ds[i], ident"values"), nnkBracketExpr.newTree(row, newLit(i)))
   let put = bindSym"domPut"
+  let putFrom = bindSym"domPutFrom"
   let free = bindSym"freeBlock"
   if refTy != nil:
     setup.add quote do:
       `put`(`vals`, `o`)
   else:
     setup.add quote do:
-      `put`(`vals`, `o`[])
+      `putFrom`(`vals`, `o`[])
       when not `decl`(`ty`): `free`(`o`)
   body.add nnkForStmt.newTree(row, newDotExpr(fr, ident"rows"), setup)
   result = newStmtList(nnkBlockStmt.newTree(newEmptyNode(), body))
@@ -1685,7 +1741,7 @@ proc coreOf*[E](d: Domain[E]; limit: int; spread: var int): seq[E] =
   ## neighbours, at most `collExtraMax` more
   let n = domLen(d.values)
   when E is string:
-    for i in 0 ..< min(n, 3): domPut(result, d.values[i])
+    for i in 0 ..< min(n, 3): domPutAt(result, d.values, i)
     for s in stringHintsCur.strs:
       if domLen(result) >= limit: break
       if s.len > 0 and not domHas(result, s) and domHas(d.values, s):
@@ -1694,7 +1750,7 @@ proc coreOf*[E](d: Domain[E]; limit: int; spread: var int): seq[E] =
   elif E is SomeFloat:
     # the specials, then the SUT's first two literals with their neighbours
     # (the domain holds them; a float range only those inside it)
-    for i in 0 ..< min(n, limit): domPut(result, d.values[i])
+    for i in 0 ..< min(n, limit): domPutAt(result, d.values, i)
     spread = domLen(result)
     when sizeof(E) == 4:
       type B = float32
@@ -1710,11 +1766,11 @@ proc coreOf*[E](d: Domain[E]; limit: int; spread: var int): seq[E] =
             domPut(result, d.values[i])
             inc added
   elif prefixDomain(E):
-    for i in 0 ..< min(n, limit): domPut(result, d.values[i])
+    for i in 0 ..< min(n, limit): domPutAt(result, d.values, i)
     spread = domLen(result)
   else:
     let ci = coreIdx(n, limit)
-    for j in 0 ..< domLen(ci): domPut(result, d.values[ci[j]])
+    for j in 0 ..< domLen(ci): domPutAt(result, d.values, ci[j])
     spread = domLen(result)
     when not (E is distinct) and (E is char or
          (E is Ordinal and not (E is enum) and not (E is bool))):
@@ -2096,8 +2152,10 @@ proc snapshotOf[R](r: R): proc () {.closure.} =
     let saved = cellCopy(r)   # INT-81: by reference
     result = proc () = copyCellInto(R, r, saved)
   else:
-    let saved = r[]
-    result = proc () = r[] = saved
+    var saved: seq[typeof(r[])]
+    system.setLen(saved, 1)
+    domCopy(addr saved[0], addr r[])
+    result = proc () = domCopy(addr r[], addr saved[0])
 
 proc linkSelfFields[R](x: R; to: R) =
   ## every field of `x[]` of the pool's own type `R` set to `to`
@@ -2150,30 +2208,30 @@ proc refDomain[R: ref](t: typedesc[R]): Domain[R] =
       let full = objectRefDomain(R)
       let ci = coreIdx(domLen(full.values), refCoreMax)
       var core: seq[R]
-      for j in 0 ..< domLen(ci): domPut(core, full.values[ci[j]])
-      proc cell(v: R): R = cellCopy(v)
+      for j in 0 ..< domLen(ci): domPutAt(core, full.values, ci[j])
+      proc cell(src: seq[R]; i: int): R = cellCopy(src[i])
     else:
       # an integer pointee keeps its eight boundary points (zero, -1 and 7
       # among them) plus the SUT's literals; any other its core
       let core = coreOf(boundaryOf(P), when P is Ordinal: 8 else: refCoreMax)
-      proc cell(v: P): R =
+      proc cell(src: seq[P]; i: int): R =
         new(result)
-        result[] = v
+        domCopyAt(result[], src, i)
     var cells: seq[R]
-    for i in 0 ..< domLen(core): domPut(cells, cell(core[i]))
+    for i in 0 ..< domLen(core): domPut(cells, cell(core, i))
     var linked: seq[R]
     when P is object:
       when selfLinked(R):
         if domLen(core) > 0:
-          let cyc = cell(core[0])
+          let cyc = cell(core, 0)
           linkSelfFields(cyc, cyc)
-          let chain = cell(core[min(1, domLen(core) - 1)])
+          let chain = cell(core, min(1, domLen(core) - 1))
           linkSelfFields(chain, cells[0])
-          let chain3 = cell(core[0])
+          let chain3 = cell(core, 0)
           linkSelfFields(chain3, chain)
           linked = @[cyc, chain, chain3]
     var dup: seq[R]
-    if domLen(core) > 0: dup = @[cell(core[0])]
+    if domLen(core) > 0: dup = @[cell(core, 0)]
     pool = @[R(nil)]
     # priority order: nil, two fresh, the linked shapes, the rest, the twin
     for i in 0 ..< min(2, domLen(cells)): domPut(pool, cells[i])
@@ -2246,7 +2304,7 @@ proc boundaryOf*[T](t: typedesc[T]): Domain[T] =
     pointerDomain(T)
   elif sizeof(T) == 1 and T is Ordinal:
     var vs: seq[T]
-    for v in low(T) .. high(T): domPut(vs, v)
+    for k in ord(low(T)) .. ord(high(T)): domPutOrd(vs, k)
     exhaustive(vs)
   elif T is SomeUnsignedInt:
     var vs: seq[T]

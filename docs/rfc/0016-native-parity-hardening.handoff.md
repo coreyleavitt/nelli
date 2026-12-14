@@ -6801,3 +6801,12 @@ PRC-55b landed (walker 797)
 ## 2026-12-12 K2 census repair after PRC-56 and PRC-56b (no walker change)
 
 `tsymex_0016_k2a_census` was red at c41c64b5 on four sites. `pathRootMoved` and `elemMoved` (PRC-56) were transparent `case n.kind` sites (`else: discard`, then a descent into the children); both are now `if`/`elif` chains with the same descent, so no census entry was added and `census.txt` did not grow. `sameIndex` and `cursorIdxSyms` (PRC-56b) end in `else: return false`; both are tagged `# k2: fail-closed:` (an unknown index kind is "not the same" / not admitted, and the caller then declines or leaves the element for `elemMoved` to decline). No soundness bug, no behaviour change, no walker bump.
+
+## 2026-12-14 cpp compile regression in the N42 suite (no walker change)
+
+`tsymex_r6_n42_deref_taint` stopped compiling on cpp (`use of deleted function ... std::atomic<signed char>::operator=`) while it still compiled on c, where `Atomic` is a plain object and a copy is silent. Two causes, both copies of a value the C++ backend cannot copy:
+
+1. The pinFind domain code in `tests/s8cu_helpers.nim` (K9d-5 `thinDomain`, K9d-10 ref pointee cells) moved values by assignment or by-value argument: `domPut(vs, d.values[i])`, `s[n] = v`, `o.f = fd.values[row]`, `result[] = v`, `let saved = r[]`. N42 reached it because INT-86 (02297179) turned the suite's `symexFind` calls into `pinFind`, which generates a domain for `ref N42OuterOwn` and so for `N42BadOwnHeap`, which holds an `Atomic`. Fix: `domMove`, `domPutAt`, `domPutFrom`, `domCopy`, `domCopyAt` and `domPutOrd` move or copy through pointers; a type with no hooks (`supportsCopyMem`) is moved as bytes, any other through its hooks, so `=copy {.error.}` types compile. `thinDomain` compacts in place instead of building a second seq.
+2. INT-86 also changed the suite's own SUT from `discard p.next.w` to `n42OwnSink = p.next.w`, a by-value copy of an `Atomic`. Reading `p.next.n` instead is sxSat (the taint is per field), and `.load()` or `addr` change the decline reason, so the SUT now passes the field to `n42Touch(a: var Atomic[bool])`, which keeps the ownership decline.
+
+Pin: `tests/tsymex_0016_nocopy_domain.nim` (registered in `nelli.nimble`) runs `domPut`, `thinDomain` and `boundaryOf` over an `=copy {.error.}` type; it was red on c before the fix (`=dup is not available ... thinDomain`) and is green on c and cpp. A non-copyable parameter cannot go through `symexFind`: `find_emit.nim` copies the witness (`diagSeq`), left open.

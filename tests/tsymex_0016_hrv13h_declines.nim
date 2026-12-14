@@ -83,14 +83,17 @@ suite "HRV-13e item 2 declines: shapes that bind free":
     check b.coverageHits == 2
     check b.stats.concolicYield.paramsConcretized == 0
 
-  test "a seq of recursive elements binds free":
-    # the element's draw count depends on its depth choice.
+  test "a seq of recursive elements binds from its draws (no longer declined)":
+    # Each element's `oneOf` choice is pinned to the recorded one, so the
+    # draw structure is fixed (`clOneOf`). The opaque-branch twins, which
+    # stay free, are in `tsymex_0016_hrv13h_recseq`.
     let el = recursive(integers(0, 100000),
                        proc(c: Strategy[int]): Strategy[int] =
                          oneOf([c, c.map(proc(x: int): int = x + 1)]), 2)
     let r = run(lists(el, 2, 6), seqGate)
-    check r.stats.concolicYield.intendedCovered == 0
-    check r.stats.concolicYield.paramsConcretized > 0
+    check r.coverageHits == 2
+    check r.stats.concolicYield.intendedCovered > 0
+    check r.stats.concolicYield.paramsConcretized == 0
 
   test "a scalar mapped by a closure VALUE is not steered":
     # `dkOpaque` binds the parameter as the draw itself (`cbDrawLinked`), so the

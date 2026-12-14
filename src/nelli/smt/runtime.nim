@@ -12974,6 +12974,16 @@ type
       ## `sets(e, ..)`: `parts[0]` is the element's one-draw layout; the
       ## draws are a continue boolean before each element and a final
       ## `false`, folded through `incl` (a repeated element is one).
+    clOneOf
+      ## RFC-0016 HRV-13e item 2, `oneOf(branches)` (and the unrolled
+      ## `recursive`): `parts` are the branches' layouts. The draws are one
+      ## swarm mute boolean per branch, the index into the enabled ones, then
+      ## the chosen branch's own draws. The mutes and the index are pinned to
+      ## the recorded values (a flip moves the chosen branch's draws, never
+      ## which branch it is), so the draw structure is fixed.
+    clAffine
+      ## `parts[0].map(x => pA * x + pB)` over a layout that is not one draw
+      ## (a `oneOf`): the inner value, mapped.
 
   ConcolicLayout* = object
     case kind*: ConcolicLayoutKind
@@ -12987,8 +12997,10 @@ type
         ## a list that recorded none.
       lLo*, lHi*: int64
     of clFree: discard
-    of clProduct, clRepeat, clList, clThen, clTable, clSet:
+    of clProduct, clRepeat, clList, clThen, clTable, clSet, clOneOf, clAffine:
       parts*: seq[ConcolicLayout]
+      pA*, pB*: int64
+        ## `clAffine` only.
       listMax*: int
         ## `clList` only: the strategy's literal `maxLen` (0 = not known),
         ## the bound a flip's grown list respects.
@@ -13630,6 +13642,46 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       else: discard
       inc cur
       return bindLayout(ty, lay.parts[1], name, cur, trailing, stringBacked, ok)
+    of clOneOf:
+      let nb = lay.parts.len
+      if nb == 0 or cur + nb >= cappedLen:
+        ok = false
+        return
+      var enabled: seq[int]
+      for k in 0 ..< nb:
+        let nd = trace[cur + k]
+        if nd.kind != ckBoolean or drawVars[cur + k].kind != svBool:
+          ok = false
+          return
+        initialPC.add(drawVars[cur + k].bo == nd.boolVal)
+        if nd.boolVal: enabled.add k
+      if enabled.len == 0: enabled.add 0
+      let pn = trace[cur + nb]
+      if pn.kind != ckInteger or not concolicIntRepresentable(pn) or
+         drawVars[cur + nb].kind != svInt:
+        ok = false
+        return
+      let pick = toInt64(pn.intVal)
+      if pick < 0 or pick >= enabled.len.int64:
+        ok = false
+        return
+      initialPC.add(drawVars[cur + nb].zi == mkInt(pick))
+      cur += nb + 1
+      return bindLayout(ty, lay.parts[enabled[int(pick)]], name, cur, trailing,
+                        stringBacked, ok)
+    of clAffine:
+      if lay.parts.len != 1 or ty.kind != itInt:
+        ok = false
+        return
+      let inner = bindLayout(ty, lay.parts[0], name, cur, trailing, stringBacked, ok)
+      if not ok: return
+      # A bit-vector value is mapped; a free or assumed one (an opaque draw
+      # below) stays as it is: nothing over it is claimed either way.
+      if inner.kind in {svBV8, svBV16, svBV32, svBV64} and
+         not (lay.pA == 1 and lay.pB == 0):
+        return binBV(binBV(inner, bvConst(ty, lay.pA), `*`),
+                     bvConst(ty, lay.pB), `+`)
+      return inner
     of clTable, clSet:
       # A Table or HashSet built from its draws: the recorded entries are
       # folded through the walker's own store (`tableStoreSV` / `setInclSV`,
@@ -13947,7 +13999,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # ambiguous, a flip cannot move it, and nothing over it is claimed.
     if b.kind == cbLayout and
        (p.ty.kind in {itTuple, itArray, itSeq, itTable, itSet} or
-        b.layout.kind == clThen) and
+        b.layout.kind in {clThen, clOneOf, clAffine}) and
        cappedLen == trace.len:
       # RFC-0016 HRV-13d: bound from its draws, when the layout reads every
       # draw it names at the kind its leaf takes. The scratch state a refused

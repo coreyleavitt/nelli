@@ -633,11 +633,86 @@ proc productComponents(n: NimNode): seq[NimNode] =
     if e.kind != nnkSym or e != pl.vars[k]: return @[]
   pl.comps
 
+var layoutEnv {.compileTime.}: seq[(NimNode, NimNode)]
+  ## The strategy parameters of an `extend` being unrolled, each with the
+  ## layout of the strategy it stands for.
+
+proc bracketItems(n: NimNode): seq[NimNode] =
+  ## The elements of an `openArray`/`seq` literal argument, or empty.
+  var a = n
+  while a.kind in {nnkHiddenStdConv, nnkHiddenCallConv, nnkConv}: a = a[^1]
+  if a.kind == nnkCall and a.len == 2 and a[0].kind == nnkSym and
+     a[0].strVal == "@": a = a[1]
+  while a.kind in {nnkHiddenStdConv, nnkHiddenCallConv, nnkConv}: a = a[^1]
+  if a.kind == nnkBracket:
+    for c in a: result.add c
+
+const recursiveUnrollMax = 5
+
 proc layoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a compound or one-draw strategy, or nil.
   let leaf = leafLayoutOf(n)
   if leaf != nil: return leaf
   let n = unwrapValueExpr(n)
+  if n.kind == nnkSym:
+    for (s, l) in layoutEnv:
+      if s == n: return l
+    return nil
+  # `oneOf(branches)`: mute booleans, the index, then the chosen branch.
+  if n.kind == nnkCall and n.len == 2 and isNelliStrategySym(n[0], ["oneOf"]):
+    let items = bracketItems(n[1])
+    if items.len == 0: return nil
+    var parts: seq[NimNode]
+    for it in items:
+      let l = layoutOf(it)
+      if l == nil: return nil
+      parts.add l
+    let arr = newTree(nnkBracket, parts)
+    return quote do: ConcolicLayout(kind: clOneOf, parts: @(`arr`))
+  # `recursive(base, extend, depth)` is `extend` applied `depth` times to
+  # `base`: unrolled, each application's parameter standing for the layout
+  # built so far. An `extend` whose body is not one straight-line strategy
+  # (or a closure value) declines.
+  if n.kind == nnkCall and n.len >= 3 and isNelliStrategySym(n[0], ["recursive"]):
+    let depthOpt = if n.len >= 4: intLitOf(n[3]) else: some(4'i64)
+    if depthOpt.isNone or depthOpt.get < 0 or depthOpt.get > recursiveUnrollMax:
+      return nil
+    var cur = layoutOf(n[1])
+    if cur == nil: return nil
+    let ext = unwrapValueExpr(n[2])
+    var pn: NimNode
+    if ext.kind == nnkLambda: pn = ext
+    elif ext.kind == nnkSym and ext.symKind == nskProc: pn = ext.getImpl
+    else: return nil
+    if pn.kind notin {nnkLambda, nnkProcDef} or pn.params.len != 2 or
+       pn.params[1].len != 3 or pn[2].kind != nnkEmpty: return nil
+    let body = straightLineValue(pn)
+    if body == nil: return nil
+    let formal = pn.params[1][0]
+    for _ in 0 ..< int(depthOpt.get):
+      layoutEnv.add (formal, cur)
+      cur = layoutOf(body)
+      layoutEnv.setLen layoutEnv.len - 1
+      if cur == nil: return nil
+    return cur
+  # `inner.map(x => a * x + b)` over a layout that is not one draw.
+  if n.kind == nnkCall and n.len == 3 and n[0].kind == nnkSym and
+     n[0].strVal == "map":
+    let shape = procShapeOf(n[2])
+    if not shape.ok: return nil
+    let fnode = unwrapValueExpr(n[2])
+    let fimpl = if fnode.kind == nnkSym: fnode.getImpl else: fnode
+    if fimpl.kind notin {nnkLambda, nnkProcDef} or
+       fimpl.params[1][1].getTypeInst.typeKind notin {ntyInt .. ntyInt64}:
+      return nil
+    let aff = affineOf(shape.body, shape.paramName)
+    if aff.isNone: return nil
+    let inner = layoutOf(n[1])
+    if inner == nil: return nil
+    let aLit = newLit(aff.get.a)
+    let bLit = newLit(aff.get.b)
+    return quote do:
+      ConcolicLayout(kind: clAffine, parts: @[`inner`], pA: `aLit`, pB: `bLit`)
   var comps = productComponents(n)
   if comps.len > 0:
     var parts: seq[NimNode]

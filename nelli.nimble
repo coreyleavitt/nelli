@@ -2190,6 +2190,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13h_mapped",
             "tsymex_0016_hrv13h_mapped_decision",
             "tsymex_0016_hrv13h_mapped_value",
+            "tsymex_0016_hrv13h_recseq",
             "tsymex_0016_hrv13h_tableset",
             "tsymex_0016_hrv13h_tablegrow",
             "tsymex_0016_hrv13h_tablegrow_reach",

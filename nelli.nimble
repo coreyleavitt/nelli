@@ -2198,6 +2198,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13h_rejectfold",
             "tsymex_0016_hrv13h_varbound",
             "tsymex_0016_hrv13h_mappedvar",
+            "tsymex_0016_hrv13h_mappedvar_kinds",
             "tsymex_0016_hrv13h_mapped_compound",
             "tsymex_0016_hrv13h_mapped_flatmap",
             "tsymex_0016_hrv13h_assumed_scope",

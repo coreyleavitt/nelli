@@ -7111,3 +7111,51 @@ test task).
 - Not done: no sweep, no cpp-backend run, no eos run, no wiring-audit or
   code-review. Floats, seqs, tables and sets under a mapped `var` give no
   prediction (no claim); a follow-up can add them to `flattenModelValue`.
+
+### HRV-13h: float and seq outputs of a `var`-held mapped strategy (slice 114e, 2026-12-14)
+
+Extends `flattenModelValue` (`smt/runtime.nim`) so the model's value of a mapped
+output flattens as `flattenConcolic` flattens the native one.
+
+Kinds.
+- float (both widths): done. The scalar is the bits of the float64
+  (`cast[int64](float64(x))`; a float32 is widened first). A NaN gives no
+  prediction (its payload and sign are the host's, so no exact layout);
+  -0.0 and the infinities keep their bits.
+- seq: done. Length, then each element through `seqElemAt`; a placeholder seq or a
+  length outside 0..1024 gives no prediction.
+- table and set: NOT supported in this slice, and the arm written for them was
+  removed rather than landed unpinned. Findings from probes (all c backend,
+  fuzz seed 42, 60 iterations, `coverageHits / intendedCovered / paramsConcretized`):
+  a `let`-bound mapped table never reaches its gate under any of four gates
+  (`t[2]-t[1]`, `getOrDefault` difference, `1 in t and 2 in t and ...`,
+  `getOrDefault(1) == 77777`), built by either `result[k] = v` or
+  `{1: a, 2: b}.toTable`: 1/0/0. So there is no positive to pin for a table,
+  var or let: the walker does not solve a gate over a mapped table at all.
+  A set built with `result.incl a; result.incl b` as a `let`: 1/0/0; built as
+  `[a, b].toHashSet` as a `let`: 2/58/0, so a set CAN be reached. The `var`
+  form of the `toHashSet` set was not run (out of budget), hence not claimed.
+  Separately, a set pin with an infeasible gate (`250000 in s`, a var set) did
+  not terminate within the 900 s bound (container killed, rc 137), so no such
+  twin was landed. Ref stays unsupported (identity, not a value).
+
+Test file. The new pins live in `tests/tsymex_0016_hrv13h_mappedvar_kinds.nim`
+(registered in `nelli.nimble`), not in `..._mappedvar`: each pin runs ~15-40 s,
+and 20 tests in one file exceeded the 900 s bound (rc 137 with the output
+buffered, which looked like a crash after the first float pin).
+
+Evidence.
+- RED at 5daf8b4e (per-kind probes with the same tests): float pin
+  `intendedCovered` 0 (coverageHits 2); seq pin 0; twins passed (no claim).
+  The table and set pins gave coverageHits 1 / intendedCovered 0 (not reachable).
+- GREEN (kinds file, with the table and set arms still present, then removed):
+  float pin, float infeasible twin, float reassigned-function twin, seq pin, seq
+  infeasible twin, seq reassigned twin, floor: 7 of 7 OK. The table and set pins
+  failed there (coverageHits 1), which is why they were dropped. The arm removal
+  after that run was not re-built.
+- Mutation (a different element order for a compound kind): NOT run, since the
+  kinds that remain (float, seq) have no order to permute and the table/set
+  arms were removed. Not done.
+- Neighbours: NOT run (the tsymex_0016_hrv13h_mappedvar, varbound,
+  hrv13e_let_bound, mapped, mapped_compound, mapped_value, tableset suites and
+  tfuzzconcolicbridge). Owed.

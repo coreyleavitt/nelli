@@ -13489,8 +13489,8 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar]): bool
   ## HRV-13h (slice 114d). `sv` under the model `m`, flattened as
   ## `flattenConcolic` flattens the native value of the same type (ints and
   ## bools as integers, strings as bytes, tuples and arrays part by part).
-  ## False for every shape it does not state exactly (a seq, a table, a
-  ## float, a ref, a term the model leaves free): the caller then has no
+  ## False for every shape it does not state exactly (a table, a set, a
+  ## ref, a NaN, a term the model leaves free): the caller then has no
   ## prediction, and no claim stands.
   try:
     case sv.kind
@@ -13508,6 +13508,29 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar]): bool
     of svArray:
       for e in sv.arrElems:
         if not flattenModelValue(m, e, o): return false
+      true
+    of svFloat64:
+      # `flattenConcolic` lays a float out as the bits of its float64. A NaN
+      # has no exact prediction (its payload and sign are the host's), so it
+      # gives none; -0.0 and the infinities keep their bits.
+      if m.evalBool(isNaN(sv.fp64), modelCompletion = true): return false
+      let v = m.evalFloat64Opt(sv.fp64, modelCompletion = true)
+      if v.isNone: return false
+      o.add cscInt(cast[int64](v.get)); true
+    of svFloat32:
+      if m.evalBool(isNaN(sv.fp32), modelCompletion = true): return false
+      let v = m.evalFloat32Opt(sv.fp32, modelCompletion = true)
+      if v.isNone: return false
+      o.add cscInt(cast[int64](float64(v.get))); true
+    of svSeq:
+      # The length, then the elements: the native layout. A placeholder seq
+      # (an unbacked element) and a length past the bound give no prediction.
+      if sv.isUnsupportedFieldPlaceholder: return false
+      let n = m.evalInt(sv.seqLen)
+      if n < 0 or n > 1024: return false
+      o.add cscInt(n)
+      for i in 0 ..< int(n):
+        if not flattenModelValue(m, seqElemAt(sv, mkInt(i)), o): return false
       true
     else: false
   except CatchableError:

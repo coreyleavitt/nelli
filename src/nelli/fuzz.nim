@@ -1989,12 +1989,26 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
     # whether or not this attempt goes on to solve/admit, so
     # `CampaignStats.concolicYield` answers "how is the solver doing"
     # independent of admission outcome.
-    foldFlipResult(o.concolicYield, bridged.flip, bridged.construct)
-    recordAnnotationViolations(o, bridged.flip.annotationViolations)
-    recordUndefinedFindings(o, bridged.flip.undefinedReached)
-    if bridged.flip.outcome notin {cfoSolvedExact, cfoSolvedOptimistic} or
-       bridged.flip.materialized.len == 0: continue
-    let obs = o.run(bridged.flip.materialized)
+    # RFC-0016 HRV-13h: the claim is native-confirmed, so the native run comes
+    # BEFORE the fold. A solved seed the native run rejects (`filter`/`assume`
+    # discarding it) never took the arm the solver aimed at, whatever the
+    # walker's re-collect says: demote `ccoIntendedCovered` to
+    # `ccoUnrelatedCoverage` in the flip's own counters, before the fold and
+    # before retention. Every other count (outcomes, admission) is unchanged.
+    var flip = bridged.flip
+    let solved = flip.outcome in {cfoSolvedExact, cfoSolvedOptimistic} and
+                 flip.materialized.len > 0
+    var obs: Observation[T]
+    if solved:
+      obs = o.run(flip.materialized)
+      if obs.verdict == vRejected and flip.coverage == ccoIntendedCovered:
+        flip.coverage = ccoUnrelatedCoverage
+        dec flip.flipCounters.byCoverage[ccoIntendedCovered]
+        inc flip.flipCounters.byCoverage[ccoUnrelatedCoverage]
+    foldFlipResult(o.concolicYield, flip, bridged.construct)
+    recordAnnotationViolations(o, flip.annotationViolations)
+    recordUndefinedFindings(o, flip.undefinedReached)
+    if not solved: continue
     if obs.verdict == vRejected:
       recordAdmitOutcome(o.concolicYield, caoRejectedAtReplay, bridged.construct)
       continue
@@ -2021,7 +2035,7 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
       #
       # Retention is its own outcome: `ar` stays the admission verdict (not
       # admitted, superseded-by-race above) and `retained` carries the keep.
-      if bridged.flip.coverage == ccoIntendedCovered and
+      if flip.coverage == ccoIntendedCovered and
          o.concolicPaths.len < concolicRetainedSeedCap and
          bridged.flip.replayPath notin o.concolicPaths and
          retentionConfirmed(o, bridged.flip.materialized, obs):

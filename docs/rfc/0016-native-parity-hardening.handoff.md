@@ -6921,3 +6921,18 @@ bounded pollution (cap 16). New pin in `tsymex_0016_hrv13e_seed_retention`.
 - Measured (c, seeds 1..8, n = 6, assisted coverageHits): wide base `1 1 1 2 1 1 1 1`, head 2 everywhere (plain 1); list base 1 everywhere, head 2 everywhere; deep base `2 1 1 1 1 1 1 2`, head `2 2 2 2 2 2 1 2`. Pins: wide seed 1, list seed 1, deep seed 2.
 - RED at c53c1abc: 7 of 10 tests then in the file fail (the three positives at flip level, the equal-count half of the pinned test, the three end-to-end positives); twins pass. GREEN at head: 11 of 11, plus recseq (6), declines (6), tablegrow (13), hrv13d_concolic_compound (16), CR2_cachekey (12). A first cut shared choice and fresh-variable names between a `oneOf` and one nested in its recorded branch (recseq's two recursive positives went red, intendedCovered 0); names now carry the `oneOf`'s start index, and a nested-in-recorded-branch pin was added.
 - No walker semantics change (concolic binding only), no `symexWalkerVersion` bump.
+
+### HRV-13h: native-confirmed `intendedCovered` (rejected-seed fold)
+
+`tryConcolicBridge` now runs the materialized seed natively BEFORE
+`foldFlipResult`. If the run is `vRejected` and the flip claimed
+`ccoIntendedCovered`, the flip's own counters move that tally to
+`ccoUnrelatedCoverage` before the fold and before HRV-13e item 4 retention.
+Rule: a rejected seed is never admitted, so `coverageHits`, the corpus and the
+`caoRejectedAtReplay` outcome are unchanged; only the coverage claim moves.
+No walker semantics change. Pin: `tests/tsymex_0016_hrv13h_rejectfold.nim`
+(a property raising `Rejection` behind an opaque predicate: base intended 38,
+now 0; twin without rejection still claims; a `filter` the walker models was
+already excluded by the solver). Mutation (demotion disabled): the pin goes
+red with intended 38. The value comparison and `nskVar` resolution remain the
+next slice (varbound-design step 4 remainder).

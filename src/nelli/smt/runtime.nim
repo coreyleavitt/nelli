@@ -13067,6 +13067,13 @@ type
       ## assumption (the strategy's transform is opaque to the assist), not
       ## exactly. A flip solved on it is solved for the draw, not for the
       ## value the property sees, so it never counts as intended coverage.
+    predictOutput*: bool
+      ## RFC-0016 HRV-13h (slice 114d). The program is a mapped plan's wrapper
+      ## (`proc(draws) = let v = f(draws); prop(v)`): the value the property
+      ## receives is the wrapper's last property-call argument, not the draws
+      ## this binding states. The collect then reports that value, as the
+      ## walker's model of `f` computes it under the model of the replay's
+      ## own draws (`predictMappedOutput`), as `bound`.
     case kind*: ConcolicBindingKind
     of cbDrawLinked:
       drawIndex*: int   ## index into the trace this parameter equals
@@ -13462,6 +13469,69 @@ proc oneOfFixedDraws(lay: ConcolicLayout): int =
       n = d
     lay.parts.len + 1 + n
   else: -1
+
+proc mappedOutputName(s: IRStmt): string =
+  ## HRV-13h (slice 114d). The variable the mapped wrapper hands the
+  ## property: the argument of the last one-argument call in its body (the
+  ## wrapper's final statement is `prop(v)`). "" when there is none.
+  if s == nil: return ""
+  case s.kind
+  of isBlock:
+    for i in countdown(s.stmts.len - 1, 0):
+      let r = mappedOutputName(s.stmts[i])
+      if r.len > 0: return r
+    ""
+  of isCall:
+    if s.cargs.len == 1 and s.cargs[0].kind == iekVar: s.cargs[0].vname else: ""
+  else: ""
+
+proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar]): bool =
+  ## HRV-13h (slice 114d). `sv` under the model `m`, flattened as
+  ## `flattenConcolic` flattens the native value of the same type (ints and
+  ## bools as integers, strings as bytes, tuples and arrays part by part).
+  ## False for every shape it does not state exactly (a seq, a table, a
+  ## float, a ref, a term the model leaves free): the caller then has no
+  ## prediction, and no claim stands.
+  try:
+    case sv.kind
+    of svInt: o.add cscInt(m.evalInt(sv.zi)); true
+    of svBV8:  o.add cscInt(if sv.signed: int64(m.evalInt(sv.bv8))  else: int64(m.evalUint(sv.bv8))); true
+    of svBV16: o.add cscInt(if sv.signed: int64(m.evalInt(sv.bv16)) else: int64(m.evalUint(sv.bv16))); true
+    of svBV32: o.add cscInt(if sv.signed: int64(m.evalInt(sv.bv32)) else: int64(m.evalUint(sv.bv32))); true
+    of svBV64: o.add cscInt(if sv.signed: int64(m.evalInt(sv.bv64)) else: cast[int64](m.evalUint(sv.bv64))); true
+    of svBool: o.add cscInt(if m.evalBool(sv.bo): 1 else: 0); true
+    of svString: o.add cscStr(m.evalStrBytes(sv.str)); true
+    of svTuple:
+      for f in sv.fields:
+        if not flattenModelValue(m, f, o): return false
+      true
+    of svArray:
+      for e in sv.arrElems:
+        if not flattenModelValue(m, e, o): return false
+      true
+    else: false
+  except CatchableError:
+    false
+
+proc predictMappedOutput(prog: SymexProgram; paths: seq[Path]; pinned: seq[Z3Bool];
+                         ctx: Z3Context; settings: SymexSettings;
+                         o: var seq[ConcolicScalar]): bool =
+  ## HRV-13h (slice 114d). What the walker's own model says the property
+  ## receives for this replay: the mapped wrapper's output term, under a model
+  ## of the replay's constraints with every draw pinned to its recorded value.
+  ## One surviving path, a decided model and a fully flattened value, or no
+  ## prediction. The model is the walk's, so a gate behind `f` that the walk
+  ## reads is the same `f` this evaluates.
+  if paths.len != 1: return false
+  let name = mappedOutputName(prog.body)
+  if name.len == 0 or not paths[0].env.hasKey(name): return false
+  let savedTimeout = queryTimeoutMsCur
+  defer: queryTimeoutMsCur = savedTimeout
+  queryTimeoutMsCur = settings.budget.queryTimeoutMs
+  let roots = pinned & globalRoots(pinned)
+  let r = checkCapped(ctx, roots, settings, concreteBranchRLimit(settings))
+  if r.status != zsSat: return false
+  flattenModelValue(r.m, paths[0].env[name], o)
 
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
@@ -14481,8 +14551,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   result.definedFacts = w.definedFacts
   result.drawVars = drawVars
   result.assumedVars = assumedVars
+  # HRV-13h (slice 114d): under a mapped plan the draws are not what the
+  # property receives, so the bound value is the wrapper's output as the
+  # walk's own model computes it (`predictMappedOutput`).
+  var predictedOk = true
+  if bindings.len == 1 and bindings[0].predictOutput:
+    bound = @[]
+    predictedOk = predictMappedOutput(prog, resultPaths, pinned, ctx, settings, bound)
   result.bound = bound
-  result.boundKnown = prog.params.len == 1 and bound.len > 0 and
+  result.boundKnown = predictedOk and prog.params.len == 1 and bound.len > 0 and
                       counters.paramsConcretized == 0 and assumedVars.len == 0
   result.drawOverrides = drawOverrides
   result.growths = growths

@@ -976,15 +976,18 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     for d in mapped.defs: stmts.add d
     walkSym = mapped.wrapSym
     layoutNode = mapped.layout
+  let predictLit = newLit(mapped.ok)
   let bindingNode =
     if layoutNode != nil:
-      quote do: ConcolicParamBinding(kind: cbLayout, layout: `layoutNode`)
+      quote do: ConcolicParamBinding(kind: cbLayout, layout: `layoutNode`,
+                                     predictOutput: `predictLit`)
     else:
       bindingExprFor(classifyStrategyExpr(strat), newLit(0))
   # HRV-13h: a binding read through a `var` is confirmed natively; a `let`
   # or `const` one is exact by immutability. (A mapped plan binds the draws
   # the wrapper takes, not the value the property gets, so a `var` under one
-  # never confirms: no claim, which is sound.)
+  # is confirmed against the walk's own prediction of `f(draws)`:
+  # `predictOutput`, `predictMappedOutput`.)
   let confirmLit = newLit(varResolvedSeen)
   stmts.add quote do:
     block:

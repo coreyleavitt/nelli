@@ -7052,3 +7052,62 @@ rc0 4/0. Under `NELLI_PODMAN_EXTRA=--cpus=0.5`: tablegrow_reach rc0 4/0.
 ### HRV-13h reach determinism: the flip step bound set to the 2000 ms equivalent (2026-12-14)
 
 3d011fa1 replaced the 2000 ms wall-clock flip cap with a step bound of 20M `rlimit` units, about 5x the clock it replaced. The standing rule is that a budget is never raised, so the bound is now the clock's quiet-host equivalent. Measured on eos at load 0.05 with a temporary per-solve probe (never landed, ff43a600 on wip/w5-reachprobe): 217 flip solves over `tsymex_0016_hrv13h_tablegrow_reach`, 66,120,105 units in 13,578.7 ms; the heaviest flip (Sat, 2,690,165 units) took 872-891 ms, 3,019 units/ms at its slowest. 2000 ms x 3,019 = 6.04M, rounded down: `defaultFlipRLimit = 6M`. An earlier local measurement (load average about 103 from unrelated jobs) gave 854 units/ms and is discarded as contaminated.
+
+### HRV-13h: a `var` under a mapped plan, confirmed against the walk's own prediction (slice 114d, 2026-12-14)
+
+Closes the "Open: a `var` under a mapped plan" note above.
+
+Design. Three options were weighed. (A) A typed inverse of `flattenConcolic`
+plus a native call of the lifted `f`: a second layout interpreter and a macro
+emission of a native `f` call into the bridge closure, three modules plus the
+inverse. (B) Replaying the initializer's strategy natively: the initializer
+may not be in scope at the bridge, and the check then confirms the strategy,
+not the walker's model. (C), chosen: the walker already models `f` (that is
+how a gate behind `f(draws)` is reached at all), so the value the property
+receives for the materialized seed is the wrapper's output term
+(`let v = f(draws); prop(v)`, `mappedPlanOf`, `concolic.nim`) evaluated under
+a model of the replay's own constraints with every draw pinned to its recorded
+value. `bound` becomes that prediction and the existing comparison in
+`tryConcolicBridge` (`fuzz.nim`, `confirmed`) is unchanged: native value ==
+predicted value. No inverse and no second interpreter; and it is the stronger
+check, since a wrong model of `f`, a reassigned `var`, or a filter that
+discards the seed each yield a different native value and a demotion.
+
+Soundness. A claim still needs the walker's replay to take the other arm at
+the target AND the native flattened value to equal the model's flattened
+prediction of what the property receives; equal values drive the property
+down the same path. A prediction exists only for one surviving path, a Sat
+pinned query, no concretized or assumed binding, and a fully flattened value:
+ints (Int and every bit-vector width), bool, string, tuple, array. Seq, table,
+set, float, ref and any term the model leaves free give no prediction, so no
+claim (precision gap, sound; floats could follow). A `let`/`const` binding
+under a mapped plan still does not confirm (`confirmNative` is false for it).
+
+Change. `ConcolicParamBinding.predictOutput` (`smt/runtime.nim`), set by
+`concolicAssistImpl` when `mappedPlanOf` fires; `runConcolicCollectImpl`
+replaces `bound` with `predictMappedOutput` (the wrapper's last one-argument
+call's argument, `mappedOutputName`, evaluated by `flattenModelValue` under a
+`checkCapped` model at `concreteBranchRLimit`). Three modules:
+`concolic.nim`, `smt/runtime.nim`, the new test. No walker semantics changed;
+no version bump (the walk is untouched, only a post-walk read added).
+
+Evidence (`tests/tsymex_0016_hrv13h_mappedvar.nim`, registered in the nimble
+test task).
+- RED at 96b45d1a: rc=1, 6 OK / 2 FAILED. Both positives (`var` holding
+  `map(sa, sb, f)` with an int result and with a tuple result): `coverageHits`
+  2 held, `intendedCovered` was 0. Twins passed at base (no claim there).
+- GREEN: rc=0, 8 OK / 0 FAILED (let control, tuple var, two infeasible-gate
+  twins, a var reassigned to a different `f` (a - b + 1), a var reassigned
+  behind an opaque filter).
+- Mutation (`confirmed = true` in `tryConcolicBridge`): rc=1, 7 OK / 1 FAILED,
+  the reassigned-`f` twin claimed 58. Reverted.
+- Neighbours (all rc=0, run once each, c backend): hrv13h_varbound 8/0,
+  hrv13e_let_bound 6/0 (the `hrv13h_let_bound` name does not exist),
+  hrv13h_mapped 10/0, hrv13e_seed_retention 8/0 (likewise), hrv13h_rejectfold
+  3/0, hrv13h_declines 6/0, tfuzzconcolicbridge 13/0, hrv13h_mapped_compound
+  9/0, hrv13h_mapped_value 8/0. A new field on `ConcolicParamBinding` is
+  defaulted, so no literal constructor changes; no test reads `bound` of a
+  mapped plan.
+- Not done: no sweep, no cpp-backend run, no eos run, no wiring-audit or
+  code-review. Floats, seqs, tables and sets under a mapped `var` give no
+  prediction (no claim); a follow-up can add them to `flattenModelValue`.

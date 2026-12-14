@@ -2040,7 +2040,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-55b (796->907, a placeholder): a `{.cursor.}` over an aggregate holding managed memory is exact per leaf. Verdicts change (`feLocalPragma` -> exact); key bytes change for such a cursor.
     check parseInt(symexWalkerVersion) >= 931
     ## RFC-0016 HRV-13e item 2 (931->942, a placeholder number): a pure value-level `if` expression is one `ite` in the concolic follow walk (`mergeValueIf`), not a recorded decision. Verdicts change in the concolic assist only; key bytes change for a body with such an `if`.
-    check symexWalkerVersion == "942"
+    ## RFC-0016 HRV-13e item 2 (942->943, a placeholder number): the value join covers an `elif` chain and an ordinal `case` expression (nested `ite`s in the concolic follow walk); key bytes change for such a chain (`St<Iv:`).
+    check symexWalkerVersion == "943"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

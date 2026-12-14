@@ -9979,6 +9979,37 @@ proc lowerCondChain(arms: seq[CondArm]; elseBody: IRStmt;
   inner.add rest
   mkIf(branches, mkBlock(inner))
 
+proc onlyLets(st: IRStmt): bool =
+  ## One `let`, or a block of nothing else (an operand hoisted to a temp).
+  if st.kind == isLet: return true
+  if st.kind != isBlock or st.blkLabel.len > 0 or st.stmts.len == 0:
+    return false
+  for c in st.stmts:
+    if not onlyLets(c): return false
+  true
+
+proc markValueIf(chain: IRStmt): bool {.discardable.} =
+  ## RFC-0016 HRV-13e item 2. An `if` an if-expression or a `case` expression
+  ## lowers to (`if c1: a elif c2: b .. else: d`) whose every arm is one `let`
+  ## of the result temp (an arm's operands may hoist to temps, nothing else) is
+  ## a pure value selection: the concolic walk joins it to nested `ite`s
+  ## (`ifValue`). A chain split by a later condition's preamble
+  ## (`lowerCondChain`) holds the rest as a block, preamble then the inner
+  ## `if`; it is a value chain when that inner `if` is, and each level is
+  ## marked (the outer walk joins the rest it walks, so the inner `if` is a
+  ## join of its own).
+  if chain.kind != isIf or chain.branches.len == 0 or chain.elseBody == nil:
+    return false
+  var elseOk = onlyLets(chain.elseBody)
+  if not elseOk and chain.elseBody.kind == isBlock and
+     chain.elseBody.blkLabel.len == 0 and chain.elseBody.stmts.len > 0:
+    elseOk = markValueIf(chain.elseBody.stmts[^1])
+  if not elseOk: return false
+  for b in chain.branches:
+    if not onlyLets(b.body): return false
+  chain.ifValue = true
+  true
+
 type OrdStepCheck = enum
   ## RFC-0005 review R1-02. What bounds a step of an ordinal value is
   ## checked against (`ordStepBounds`).
@@ -10363,6 +10394,13 @@ proc hoistCaseExpr(n: NimNode, preamble: var seq[IRStmt],
     preamble.add mkIf(newSeq[IRBranch](), elseBody)
   else:
     let chain = lowerCondChain(arms, elseBody, preamble)
+    # RFC-0016 HRV-13e item 2: an ordinal selector's `of` guards are exact
+    # equalities, so the case is nested `ite`s in the follow walk. A string
+    # or other non-ordinal selector keeps the decision path.
+    if n[0].typeKind in {ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
+                         ntyUInt, ntyUInt8, ntyUInt16, ntyUInt32, ntyUInt64,
+                         ntyEnum, ntyBool, ntyChar, ntyRange}:
+      markValueIf(chain)
     preamble.add chain
   mkVar(tmp)
 
@@ -27898,23 +27936,7 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       else:
         error(&"symex M5: unexpected if-expr arm kind {arm.kind}", arm)
     var ifSt = lowerCondChain(arms, elseBody, preamble)
-    # RFC-0016 HRV-13e item 2: one `if`/`else` whose arms are each one `let`
-    # of the temp (an arm's operands may hoist to temps, nothing else; the
-    # condition's own preamble ran before the `if` as it always did) is a pure value
-    # selection; the concolic walk merges it to an `ite` (`ifValue`).
-    proc onlyLets(st: IRStmt): bool =
-      ## One `let`, or a block of nothing else (an operand hoisted to a temp).
-      if st.kind == isLet: return true
-      if st.kind != isBlock or st.blkLabel.len > 0 or st.stmts.len == 0:
-        return false
-      for c in st.stmts:
-        if not onlyLets(c): return false
-      true
-    if arms.len == 1 and elseBody != nil and
-       ifSt.kind == isIf and ifSt.branches.len == 1 and
-       ifSt.elseBody == elseBody and
-       onlyLets(ifSt.branches[0].body) and onlyLets(elseBody):
-      ifSt.ifValue = true
+    markValueIf(ifSt)
     preamble.add ifSt
     mkVar(tmp)
   of nnkTupleConstr:

@@ -475,17 +475,21 @@ proc leafLayoutBase(n: NimNode): NimNode =
 
 var userComboDepth {.compileTime.} = 0
 
-proc straightLineValue(procNode: NimNode): NimNode =
+proc straightLineValue(procNode: NimNode; allowCase = false): NimNode =
   ## The single value expression a proc returns when its body is straight-line
   ## (let bindings, then `result = e` or `e`); nil for any other body (a
   ## branch, a loop, a `return`, a raise: the value is not one expression).
+  ## `allowCase`: a `case` expression is a value (a named combining proc's:
+  ## the follow walk joins an ordinal one to nested `ite`s); an arm that
+  ## raises or assigns is still not.
   var body = procNode.body
   var last: NimNode = nil
   proc bad(n: NimNode): bool =
     if n.kind in {nnkLambda, nnkProcDef, nnkFuncDef}: return false
-    if n.kind in {nnkReturnStmt, nnkIfStmt, nnkCaseStmt, nnkWhileStmt, nnkForStmt,
+    if n.kind in {nnkReturnStmt, nnkIfStmt, nnkWhileStmt, nnkForStmt,
                   nnkTryStmt, nnkRaiseStmt, nnkBlockStmt, nnkAsgn, nnkVarSection}:
       return true
+    if n.kind == nnkCaseStmt and not allowCase: return true
     for c in n:
       if bad(c): return true
     false
@@ -570,16 +574,8 @@ proc inlineNamedCombiner(sym: NimNode; actuals: seq[NimNode];
         return "generic: its formals are not typed at the call's types"
       formals.add f
   if formals.len != actuals.len: return "arity"
-  let v = straightLineValue(impl)
+  let v = straightLineValue(impl, allowCase = true)
   if v == nil: return "not straight-line (it branches, loops, assigns or returns early)"
-  proc decides(n: NimNode): bool =
-    ## A `case` forks the walk (a decision no flip can move past); an `if`
-    ## expression is one `ite` in the follow walk (`ifValue`), as a lambda's.
-    if n.kind == nnkCaseStmt: return true
-    for c in n:
-      if decides(c): return true
-    false
-  if decides(impl.body): return "it branches (a `case` expression)"
   let body = impl.body
   if body.kind == nnkStmtList:
     for k in 0 ..< body.len - 1:

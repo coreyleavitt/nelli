@@ -379,38 +379,38 @@ proc noteOpaqueUndefined(w: var WalkCtx; paths: seq[Path];
 # They call `walk` and `evalCondSynced`, so they sit above the expression
 # drains, with the statement arms.
 
-proc mergeValueIf(stmt: IRStmt, dp: Path, condBool: Z3Bool,
-                  w: var WalkCtx): Option[Path] =
-  ## RFC-0016 HRV-13e item 2. The follow walk's join of an `ifValue`
-  ## statement (a pure value-level if-expression: one condition, an `else`,
-  ## each arm one `let` of the result temp). Neither arm is a decision: the
-  ## replay does not take one and record it, so a flip never has to keep the
-  ## followed arm of a function's own `if` while it reaches a gate behind
-  ## the function's value. The temp is `ite(cond, then, else)`.
-  ##
-  ## Two `mergeJoinPaths` joins, each exact as the short-circuit guard's:
-  ## the then-arm under `cond` against a bare skip, then the else-arm under
-  ## `not cond` against the path that now holds the then-value. An arm's own
-  ## branch and defect-survivor facts enter the path as `guard => facts`, and
-  ## a raise inside an arm is a finding under its own arm's condition. A
-  ## join that is not exact (a path split, a value that does not join) walks
-  ## nothing: the findings are rolled back and the caller records the
-  ## decision as for any `if`.
-  let foundMark = w.found.len
-  template giveUp(): untyped =
-    w.found.setLen(foundMark)
-    return none(Path)
+proc mergeValueArm(stmt: IRStmt, k: int, dp: Path, condBool: Z3Bool,
+                   w: var WalkCtx): Option[Path] =
+  ## One link of a value chain: arm `k` under `conds[k]`, the rest (the next
+  ## arm's own link, or the `else`) under its negation. Two `mergeJoinPaths`
+  ## joins, each exact as the short-circuit guard's: the arm under its
+  ## condition against a bare skip, then the rest under `not cond` against
+  ## the path that now holds the arm's value. The later links nest inside the
+  ## rest, so the arms fold right to left into nested `ite`s. `dp` is the
+  ## path the arm's condition was evaluated on; the next condition is
+  ## evaluated on the rest's own path, where every earlier one is false, so
+  ## its own side facts (an overflow check) are the rest's, not the arm's.
   let nc = not condBool
   let thenPath = forkPath(dp, dp.pc & @[condBool], dp.env)
-  let thenOut = walk(stmt.branches[0].body, @[thenPath], w)
-  if w.shouldStop: giveUp()
+  let thenOut = walk(stmt.branches[k].body, @[thenPath], w)
+  if w.shouldStop: return none(Path)
   let skip1 = forkPath(dp, dp.pc & @[nc], dp.env)
   let j1 = mergeJoinPaths(dp, condBool, thenOut, skip1)
-  if j1.len != 1: giveUp()
+  if j1.len != 1: return none(Path)
   let base2 = j1[0]
   let elsePath = forkPath(base2, base2.pc & @[nc], base2.env)
-  let elseOut = walk(stmt.elseBody, @[elsePath], w)
-  if w.shouldStop: giveUp()
+  var elseOut: seq[Path]
+  if k + 1 < stmt.branches.len:
+    let (cb, cps) = evalCondSynced(elsePath, stmt.branches[k + 1].cond, w)
+    if cps.len != 1 or w.shouldStop: return none(Path)
+    if followGuard(w, cps[0], cb, elsePath.defectSurvivorPc.len, wckIf) notin
+       {foTrue, foFalse}: return none(Path)
+    let inner = mergeValueArm(stmt, k + 1, cps[0], cb, w)
+    if inner.isNone: return none(Path)
+    elseOut = @[inner.get]
+  else:
+    elseOut = walk(stmt.elseBody, @[elsePath], w)
+  if w.shouldStop: return none(Path)
   var skip2 = forkPath(base2, base2.pc & @[condBool], base2.env)
   # One int-typed value held as an `Int` on one side and a bit-vector (a
   # literal arm) on the other joins as an `Int` of the bit-vector's width.
@@ -426,16 +426,42 @@ proc mergeValueIf(stmt: IRStmt, dp: Path, condBool: Z3Bool,
   var elseOut2 = elseOut
   for i in 0 ..< elseOut2.len:
     var ks: seq[string]
-    for k in elseOut2[i].env.keys: ks.add k
-    for k in ks:
-      if not skip2.env.hasKey(k): continue
-      let a = elseOut2[i].env[k]
-      let b = skip2.env[k]
-      if a.kind == svInt and isBV(b): skip2.env[k] = asIntOfBV(b)
-      elif isBV(a) and b.kind == svInt: elseOut2[i].env[k] = asIntOfBV(a)
+    for key in elseOut2[i].env.keys: ks.add key
+    for key in ks:
+      if not skip2.env.hasKey(key): continue
+      let a = elseOut2[i].env[key]
+      let b = skip2.env[key]
+      if a.kind == svInt and isBV(b): skip2.env[key] = asIntOfBV(b)
+      elif isBV(a) and b.kind == svInt: elseOut2[i].env[key] = asIntOfBV(a)
   let j2 = mergeJoinPaths(base2, nc, elseOut2, skip2)
-  if j2.len != 1: giveUp()
+  if j2.len != 1: return none(Path)
   some(j2[0])
+
+proc mergeValueIf(stmt: IRStmt, dp: Path, condBool: Z3Bool,
+                  w: var WalkCtx): Option[Path] =
+  ## RFC-0016 HRV-13e item 2. The follow walk's join of an `ifValue`
+  ## statement (a pure value-level if-expression or ordinal `case` expression:
+  ## one or more conditions, an `else`, each arm one `let` of the result
+  ## temp). No arm is a decision: the replay does not take one and record it,
+  ## so a flip never has to keep the followed arm of a function's own `if`
+  ## while it reaches a gate behind the function's value. The temp is
+  ## `ite(c1, a, ite(c2, b, d))` (`mergeValueArm`).
+  ##
+  ## Every later condition must be decided on the replay (`mergeValueArm`).
+  ## An arm's own branch and defect-survivor facts enter the path as
+  ## `guard => facts`, and a raise inside an arm is a finding under its own
+  ## arm's condition. A join that is not exact (a path split, a value that does not join) walks
+  ## nothing: the findings are rolled back and the caller records the
+  ## decision as for any `if`.
+  let foundMark = w.found.len
+  let traceMark = w.branchTrace.len
+  let r = mergeValueArm(stmt, 0, dp, condBool, w)
+  if r.isNone:
+    # A rest that was split by a condition's preamble walks its own `if`
+    # (a join, or the decision path): nothing it recorded is the run's.
+    w.found.setLen(foundMark)
+    w.branchTrace.setLen(traceMark)
+  r
 
 proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
   ## `wmFollowConcrete` counterpart to `isIf`'s `wmExplore` fork-every-arm
@@ -522,8 +548,7 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
           # silently dropped — attributed to `wckIf` (R28).
           return exact(survivors & dp)
         of foTrue:
-          if stmt.ifValue and i == 0 and stmt.branches.len == 1 and
-             stmt.elseBody != nil:
+          if stmt.ifValue and i == 0 and stmt.elseBody != nil:
             let m = mergeValueIf(stmt, dp, condBool, w)
             if m.isSome:
               survivors.add m.get
@@ -534,8 +559,7 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
           let armPath = forkPath(dp, dp.pc & accumNegated & @[condBool], dp.env)
           survivors.add walk(stmt.branches[i].body, @[armPath], w)
         of foFalse:
-          if stmt.ifValue and i == 0 and stmt.branches.len == 1 and
-             stmt.elseBody != nil:
+          if stmt.ifValue and i == 0 and stmt.elseBody != nil:
             let m = mergeValueIf(stmt, dp, condBool, w)
             if m.isSome:
               survivors.add m.get

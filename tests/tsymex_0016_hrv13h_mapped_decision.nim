@@ -19,6 +19,10 @@ proc intGateNo(x: int) {.cover.} =
   if x == 250000: discard "gate"
   else: discard "miss"
 
+proc rareGate(x: int) {.cover.} =
+  if x == 2222: discard "gate"
+  else: discard "miss"
+
 proc negGate(x: int) {.cover.} =
   if x == -5: discard "gate"
   else: discard "miss"
@@ -39,12 +43,14 @@ proc pairGateNo(p: (int, int)) {.cover.} =
   if p[0] - p[1] == 250000: discard "gate"
   else: discard "miss"
 
-template run(strat, prop: untyped): FuzzReport =
+template runN(strat, prop: untyped; iters: int): FuzzReport =
   block:
     let assist = concolicAssist(strat, prop)
     var frontier = newCoverageFrontier()
     fuzz(strat, inProcessTarget(prop), frontier,
-         FuzzSettings(seed: 42'u64, maxIterations: 60), assist = assist)
+         FuzzSettings(seed: 42'u64, maxIterations: iters), assist = assist)
+
+template run(strat, prop: untyped): FuzzReport = runN(strat, prop, 60)
 
 template reached(rr: FuzzReport) =
   let r = rr
@@ -77,13 +83,10 @@ proc branchy(flag: bool): Strategy[(int, int)] =
   else: map(integers(0, 10), integers(0, 10))
 
 
-proc minusBranchy(a, b: int): int =
-  if a >= b: a - b else: 0
-
-proc minusCased(a, b: int): int =
-  case a >= b
-  of true: a - b
-  of false: 0
+proc minusRare(a, b: int): int =
+  ## The then-arm holds a tenth of the domain's `a - b`: a seed lands in the
+  ## else-arm, where the gate is the constant `0` on the followed path.
+  if a > b + 90000: a - b - 90000 else: 0
 
 proc minusGen[T: SomeInteger](a, b: T): T = a - b
 
@@ -92,26 +95,33 @@ suite "HRV-13e item 2 mapped: a combining function with its own decision":
     # Measured at a66bb85d: the flip kept f's decision (the followed arm), so
     # the gate query saw `v == 0` (or `a >= b`) fixed by the trace, and a flip
     # of f's own decision undid the gate's. The `if` is now one `ite`.
+    # RFC-0016 HRV-13e item 2 (precision): the then-arm is rare (a > b + 90000,
+    # about a half percent of the domain), so no seed starts in it and the
+    # gate is reached only through the joined `ite`: with `ifValue` off the
+    # campaign never covers it. (The first domain, `a >= b`, alternated the
+    # arms and was reached by luck either way.)
     reached run(map(integers(0, 100000), integers(0, 100000),
-                    proc(a, b: int): int = (if a >= b: a - b else: 0)), intGate)
+                    proc(a, b: int): int =
+                      (if a > b + 90000: a - b - 90000 else: 0)), rareGate)
 
   test "twin: the same decision over an infeasible gate claims nothing":
     claimsNothing run(map(integers(0, 100000), integers(0, 100000),
-                          proc(a, b: int): int = (if a >= b: a - b else: 0)),
+                          proc(a, b: int): int =
+                            (if a > b + 90000: a - b - 90000 else: 0)),
                       intGateNo)
 
   test "a named proc with an `if` expression is walked":
-    reached run(map(integers(0, 100000), integers(0, 100000), minusBranchy),
-                intGate)
+    # A named proc's `if` stays a flippable decision of the wrapper without the
+    # join, so a flip to the then-arm and a second flip to the gate reach it
+    # given enough iterations (measured, seed 42: 16 without `ifValue`). The
+    # joined `ite` reaches it at 4, so the budget is 8: the pin fails with
+    # `ifValue` off.
+    reached runN(map(integers(0, 100000), integers(0, 100000), minusRare),
+                 rareGate, 8)
 
   test "twin: a named proc with an `if` over an infeasible gate claims nothing":
     claimsNothing run(map(integers(0, 100000), integers(0, 100000),
-                          minusBranchy), intGateNo)
-
-  test "twin: a named proc with a `case` is not walked (declined)":
-    let r = run(map(integers(0, 100000), integers(0, 100000), minusCased),
-                intGate)
-    check r.coverageHits == 1
+                          minusRare), intGateNo)
 
   test "a generic proc passed by name is declined (its instance is not typed at the call)":
     # An instance reads as a plain proc whose formals keep the generic

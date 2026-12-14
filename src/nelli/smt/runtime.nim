@@ -14965,6 +14965,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var sawTimeout = false
   let (exactStatus, exactModel) = flipCheck(ctx, target.prefixPc, negatedTarget,
                                              settings, z3TimeoutMs)
+  inc result.flipCounters.solvesRun
   case exactStatus
   of zsSat:
     model = exactModel
@@ -14988,6 +14989,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let relaxed = target.prefixPc[0 ..< (n - k)]
       inc attemptsUsed
       let (r, m) = flipCheck(ctx, relaxed, negatedTarget, settings, z3TimeoutMs)
+      inc result.flipCounters.solvesRun
       case r
       of zsSat:
         model = m
@@ -15018,6 +15020,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if astEqual(c, not g.cond) or astEqual(not c, g.cond): own = true
       if not own: reach.add c
     let (st, sm) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs)
+    inc result.flipCounters.solvesRun
     if st == zsSat:
       seenUb.add (f.kind, f.site)
       result.undefinedReached.add ConcolicUndefined(

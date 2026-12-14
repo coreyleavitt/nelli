@@ -31,7 +31,8 @@
 ## caller's scope, not this one. Without the re-export every caller would
 ## also have to `import nelli/symex` by hand. A future "narrow the
 ## re-export" cleanup would break every caller at a distance.
-import std/[macros, options]
+import std/[macros, options, sequtils, monotimes, times]
+import ./serialize
 import ./symex
 export symex
 import ./fuzz
@@ -934,6 +935,51 @@ proc mappedPlanOf(strat, propSym: NimNode): MappedPlan =
   result.layout = layout
   result.ok = true
 
+type
+  FlipMemo* = object
+    ## RFC-0016 HRV-13h (slice 114g). The flips one `concolicAssist` bridge
+    ## has solved, by identity of the flip. A flip is a function of the
+    ## property and bindings (fixed by the bridge), the trace, the target
+    ## index and the solve bounds (fixed by the bridge's macro defaults), so
+    ## the key is the trace's bytes and the target; the solves are bounded by
+    ## a step limit, so the same flip gets the same verdict. Owned by one
+    ## bridge, so it lives and dies with one run.
+    keys: seq[string]
+    results: seq[ConcolicFlipResult]
+
+proc flipMemoKey(trace: seq[ChoiceNode]; target: int): string =
+  var b = toBytes(trace)
+  result = newString(b.len)
+  for i, x in b: result[i] = char(x)
+  result.add "|" & $target
+
+proc memoLookup*(m: var FlipMemo; trace: seq[ChoiceNode]; target: int;
+                 hit: var ConcolicFlipResult): bool =
+  ## A hit is the stored result, answering without a solve: the attempt still
+  ## counts in the outcome tallies it carries (`byOutcome`, `byCoverage`),
+  ## `solvesRun` is 0 and `memoHits` 1.
+  let k = flipMemoKey(trace, target)
+  let i = m.keys.find(k)
+  if i < 0: return false
+  hit = m.results[i]
+  hit.flipCounters.solvesRun = 0
+  hit.flipCounters.memoHits = 1
+  true
+
+proc memoStore*(m: var FlipMemo; trace: seq[ChoiceNode]; target: int;
+                r: ConcolicFlipResult; started: MonoTime;
+                z3TimeoutMs: uint; queryTimeoutMs: uint) =
+  ## Remember `r` only when no wall clock can have shaped it: no `z3TimeoutMs`,
+  ## and the whole flip (collect, every solve, the replay) finished inside the
+  ## settings' `queryTimeoutMs` (0 means none), so no solve was cut by it.
+  if z3TimeoutMs != 0'u: return
+  if queryTimeoutMs != 0'u and
+     (getMonoTime() - started).inMilliseconds >= int64(queryTimeoutMs): return
+  let k = flipMemoKey(trace, target)
+  if k in m.keys: return
+  m.keys.add k
+  m.results.add r
+
 proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: NimNode): NimNode =
   ## RFC-z3-optional: build a `ConcolicAssist` — a real, Z3-backed
   ## `ConcolicBridgeEntry` plus the activation policy that makes it fire —
@@ -991,11 +1037,18 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
   let confirmLit = newLit(varResolvedSeen)
   stmts.add quote do:
     block:
+      var nelliMemo: FlipMemo
       let nelliConcolicBridge = proc (nelliTrace: seq[ChoiceNode];
                                       nelliTargetBranchIndex: int): ConcolicBridgeResult {.closure.} =
-        let nelliBindings = @[`bindingNode`]
-        var nelliFlip = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
-        nelliFlip.confirmNative = `confirmLit`
+        var nelliFlip: ConcolicFlipResult
+        if not nelliMemo.memoLookup(nelliTrace, nelliTargetBranchIndex, nelliFlip):
+          let nelliStarted = getMonoTime()
+          let nelliBindings = @[`bindingNode`]
+          nelliFlip = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
+          nelliFlip.confirmNative = `confirmLit`
+          nelliMemo.memoStore(nelliTrace, nelliTargetBranchIndex, nelliFlip,
+                              nelliStarted, defaultZ3TimeoutMs,
+                              defaultSymexSettings().budget.queryTimeoutMs)
         ConcolicBridgeResult(flip: nelliFlip, construct: wckIf)
       # S1b2: the production path is guarded by construction. Same
       # wrapper the degrade suite drives directly — no test-only variant.

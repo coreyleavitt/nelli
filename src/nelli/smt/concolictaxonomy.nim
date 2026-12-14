@@ -286,6 +286,15 @@ type
       ## RFC-0016 K10a-concolic. How many operations the flip found an input
       ## for that drives them into undefined behaviour (`undefinedReached`
       ## on the result), each kept out of the seed.
+    solvesRun*: int
+      ## RFC-0016 HRV-13h (flip memo). How many solver checks this call ran
+      ## (the exact check, each relaxation, each undefined-side check). `0` on
+      ## a call answered from the flip memo.
+    memoHits*: int
+      ## RFC-0016 HRV-13h (flip memo). `1` when this call was answered from
+      ## the memo of an identical earlier flip (same trace, same target, same
+      ## solve bounds): the attempt still counts in `byOutcome` and
+      ## `byCoverage`, with the outcome the first one had, and ran no solve.
 
   ConcolicUndefined* = object
     ## RFC-0016 K10a-concolic (section 9.1 item 5). One operation of the
@@ -439,6 +448,8 @@ proc foldFlipResult*(y: var ConcolicYield, r: ConcolicFlipResult,
     y.byConstruct.mgetOrPut(k, ConstructTally()).ambiguousBranches += v
   y.flip.relaxationAttemptsUsed += r.flipCounters.relaxationAttemptsUsed
   y.flip.undefinedReached += r.flipCounters.undefinedReached
+  y.flip.solvesRun += r.flipCounters.solvesRun
+  y.flip.memoHits += r.flipCounters.memoHits
   for o in ConcolicFlipOutcome:
     y.flip.byOutcome[o] += r.flipCounters.byOutcome[o]
     y.byConstruct.mgetOrPut(construct, ConstructTally()).flipOutcomes[o] += r.flipCounters.byOutcome[o]

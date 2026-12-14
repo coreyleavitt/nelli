@@ -1234,6 +1234,10 @@ type
       ## increments this, at the SAME site `run` already does the
       ## replacement (no second bookkeeping pass). Read back via
       ## `respawnCount*` for `CampaignStats`.
+    concolicPaths: seq[uint64]
+      ## RFC-0016 HRV-13e item 4. The paths (`ConcolicFlipResult.replayPath`)
+      ## of the flips this campaign retained as seeds, at most
+      ## `concolicRetainedSeedCap`.
     concolicYield: ConcolicYield
       ## RFC-fuzzer-nextgen S5b/R28: campaign-cumulative concolic-yield
       ## tally, keyed by `WalkerConstructKind` — every `concolicBridge` call
@@ -1896,6 +1900,14 @@ proc admit*[T](o: Orchestrator[T]; input: ChoiceSeq; candidate: Observation[T];
       recordDivergentReproduction(o, fid, freshObs.crash.get)
   AdmitResult(admitted: a.interesting, findingId: findingId, provenance: provenance)
 
+const concolicRetainedSeedCap* = 16
+  ## RFC-0016 HRV-13e item 4. The most seeds one campaign keeps for a flip
+  ## that reached a new path without new coverage.
+
+proc concolicSeedsRetained*[T](o: Orchestrator[T]): int =
+  ## How many flips this campaign kept as seeds without a coverage gain.
+  o.concolicPaths.len
+
 proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
                            ): tuple[ar: AdmitResult, choices: ChoiceSeq, obs: Observation[T]] =
   ## RFC-fuzzer-nextgen G3 (deliverables 2/3): on a shared-frontier stall,
@@ -1968,6 +1980,27 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
       return (ar: ar, choices: bridged.flip.materialized, obs: obs)
     else:
       recordAdmitOutcome(o.concolicYield, caoSupersededByRace, bridged.construct)
+      # RFC-0016 HRV-13e item 4. A solver-only decision's flip takes the arm
+      # the campaign had never taken, yet an arm that adds no coverage (the
+      # gate is the next decision: `p[0] == 77777 and p[1] == 33333` flips
+      # the first, and only the second reaches the gate) would be dropped,
+      # and the second decision would never be offered a trace that passes
+      # the first. Generational search (SAGE: every child of an expansion is
+      # kept, ranked by gain) and path-novelty retention (KLEE keeps a test
+      # per distinct path; Driller imports a solved input only if its path
+      # is new) agree on the criterion used here: a flip the solver verified
+      # (`ccoIntendedCovered`: the replay took the other arm at the target)
+      # whose path no retained flip has taken. SAGE's unbounded worklist is
+      # bounded by `concolicRetainedSeedCap`, so the corpus cannot grow
+      # without limit; a flip whose seed already earned a slot never gets
+      # here, and a seed whose replay was rejected never gets here either.
+      if bridged.flip.coverage == ccoIntendedCovered and
+         o.concolicPaths.len < concolicRetainedSeedCap and
+         bridged.flip.replayPath notin o.concolicPaths:
+        o.concolicPaths.add bridged.flip.replayPath
+        return (ar: AdmitResult(admitted: true, findingId: none(FindingId),
+                                provenance: pvConcolic),
+                choices: bridged.flip.materialized, obs: obs)
 
 proc coverageFingerprint*(c: Coverage): string =
   ## A stable key over the SET of covered slots — the default `crashKey` (D11): two

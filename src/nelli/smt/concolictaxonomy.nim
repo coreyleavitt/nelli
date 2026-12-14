@@ -309,6 +309,11 @@ type
       ## and in the target's condition defined; an input that instead drives
       ## one of them undefined is reported here, once per (kind, site) and
       ## at most `maxConcolicUndefined` of them.
+    replayPath*: uint64
+      ## RFC-0016 HRV-13e item 4. A hash of the decisions (the arm each took,
+      ## in order) the materialized seed's own replay resolved: the identity
+      ## of the path the flip reached. `0` when no seed was solved. Two
+      ## flips that reach the same path have the same value.
     noLaterDecision*: bool
       ## RFC-0016 FX-13d. The trace records no decision a flip can target
       ## past `targetBranchIndex` (the index is the last of its

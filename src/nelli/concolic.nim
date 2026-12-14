@@ -121,6 +121,16 @@ proc unwrapValueExpr(n: NimNode): NimNode =
         if c.kind != nnkEmpty: last = c
       if last.kind == nnkEmpty: return cur
       cur = last
+    of nnkSym:
+      # RFC-0016 HRV-13e item 2: a strategy bound by `let` (or `const`) is its
+      # initializer, which an immutable binding cannot change between the
+      # binding and the use. A `var`, a parameter and a field are not.
+      if cur.symKind notin {nskLet, nskConst}: return cur
+      let impl = cur.getImpl
+      if impl.kind notin {nnkIdentDefs, nnkConstDef} or impl.len != 3 or
+         impl[2].kind == nnkEmpty:
+        return cur
+      cur = impl[2]
     else:
       return cur
 
@@ -393,8 +403,44 @@ proc isNelliStrategySym(n: NimNode, names: openArray[string]): bool =
     o = o.owner
   false
 
+proc intLitOf(n: NimNode): Option[int64] =
+  let n = unwrapValueExpr(n)
+  if n.kind in {nnkIntLit .. nnkInt64Lit}: some(n.intVal.int64)
+  else: none(int64)
+
+proc leafDomainOf(n: NimNode): Option[(int64, int64)] =
+  ## RFC-0016 HRV-13e item 3. The literal `[lo, hi]` of the `integers` draw
+  ## under a `map`/`filter` chain, if it is spelled as two literals.
+  let n = unwrapValueExpr(n)
+  if n.kind != nnkCall or n.len < 1: return none((int64, int64))
+  if isNelliStrategySym(n[0], ["integers"]) and n.len >= 3:
+    let lo = intLitOf(n[1])
+    let hi = intLitOf(n[2])
+    if lo.isSome and hi.isSome: return some((lo.get, hi.get))
+  elif n[0].kind == nnkSym and n[0].strVal in ["map", "filter"] and n.len == 3:
+    return leafDomainOf(n[1])
+  none((int64, int64))
+
+proc leafLayoutBase(n: NimNode): NimNode
+
 proc leafLayoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a one-draw strategy, or nil.
+  let base = leafLayoutBase(n)
+  if base == nil: return nil
+  let dom = leafDomainOf(n)
+  if dom.isNone: return base
+  let lo = newLit(dom.get[0])
+  let hi = newLit(dom.get[1])
+  return quote do:
+    block:
+      var nelliL = `base`
+      if nelliL.kind == clLeaf:
+        nelliL.lHasDom = true
+        nelliL.lLo = `lo`
+        nelliL.lHi = `hi`
+      nelliL
+
+proc leafLayoutBase(n: NimNode): NimNode =
   let n = unwrapValueExpr(n)
   if n.kind != nnkCall or n.len < 1: return nil
   if isNelliStrategySym(n[0], ["integers", "booleans", "floats", "strings"]):
@@ -472,14 +518,20 @@ proc layoutOf(n: NimNode): NimNode =
     let el = layoutOf(n[1])
     if el == nil: return nil
     if n[0].strVal == "lists":
-      return quote do: ConcolicLayout(kind: clList, parts: @[`el`])
+      let mx = if n.len >= 4: intLitOf(n[3]) else: none(int64)
+      let mxLit = newLit(int(mx.get(0)))
+      return quote do: ConcolicLayout(kind: clList, parts: @[`el`], listMax: `mxLit`)
     return quote do: ConcolicLayout(kind: clRepeat, parts: @[`el`])
   if isNelliStrategySym(n[0], ["bytes"]):
     # `lists(integers(0, 255), ..)` mapped elementwise to `byte`: each
     # element is its draw.
+    let mx = if n.len >= 3: intLitOf(n[2]) else: none(int64)
+    let mxLit = newLit(int(mx.get(0)))
     return quote do:
-      ConcolicLayout(kind: clList, parts: @[ConcolicLayout(kind: clLeaf, lA: 1'i64,
-                                                           lB: 0'i64, lConjuncts: @[])])
+      ConcolicLayout(kind: clList, listMax: `mxLit`,
+                     parts: @[ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64,
+                                             lConjuncts: @[], lHasDom: true,
+                                             lLo: 0'i64, lHi: 255'i64)])
   nil
 
 proc compoundLayoutOf(n: NimNode): NimNode =

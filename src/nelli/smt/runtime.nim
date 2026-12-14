@@ -12844,6 +12844,11 @@ type
       ## array or a list of one-draw leaves: the value is built from the
       ## draws themselves, read in draw order through `layout`.
 
+const concolicGrowSlots* = 16
+  ## RFC-0016 HRV-13e item 3. How many elements past the recorded ones a
+  ## flip may add to a list (the solver's search space, not a corpus bound).
+
+type
   ConcolicLayoutKind* = enum
     clLeaf
       ## One draw, the value `lA * draw + lB` (an int; a bool, float or
@@ -12868,9 +12873,29 @@ type
     of clLeaf:
       lA*, lB*: int64
       lConjuncts*: seq[ConcolicConjunct]
+      lHasDom*: bool
+        ## RFC-0016 HRV-13e item 3. `lLo`/`lHi` are the draw's own declared
+        ## domain when the strategy spells it as literals (`integers(lo, hi)`,
+        ## under any `map`/`filter`): the domain of an element a flip adds to
+        ## a list that recorded none.
+      lLo*, lHi*: int64
     of clFree: discard
     of clProduct, clRepeat, clList:
       parts*: seq[ConcolicLayout]
+      listMax*: int
+        ## `clList` only: the strategy's literal `maxLen` (0 = not known),
+        ## the bound a flip's grown list respects.
+
+  ConcolicGrowth* = object
+    ## RFC-0016 HRV-13e item 3. A trailing list a flip may lengthen: the
+    ## solved length past `recorded` adds that many `(continue, element)`
+    ## draw pairs before the list's final `false`, at trace index `insertAt`,
+    ## each element the solved value of `slots[j]` under `lo`/`hi`.
+    insertAt*: int
+    recorded*: int
+    lenTerm*: Z3Int
+    slots*: seq[SymVal]
+    lo*, hi*, shrink*: int64
 
   ConcolicConjunctOp* = enum
     ccoEq, ccoNe, ccoLt, ccoLe, ccoGt, ccoGe
@@ -12952,6 +12977,8 @@ type
       ## decided — it is NOT necessarily the variable a branch predicate
       ## downstream of a `useBV` param binding actually constrains (see
       ## `drawOverrides`, immediately below).
+    growths*: seq[ConcolicGrowth]
+      ## RFC-0016 HRV-13e item 3. The lists a flip may lengthen.
     drawOverrides*: seq[Option[SymVal]]
       ## Issue #163 review R24/R25. R16 (`concolicScalarPromotesSoundly`)
       ## made a `useBV` param binding allocate a FRESH, width/signedness-
@@ -13287,6 +13314,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     ## own doc comment for the full rationale.
   var initialPC: seq[Z3Bool]
   var concreteEq: seq[Z3Bool]
+  var growths: seq[ConcolicGrowth]
   for i in 0 ..< cappedLen:
     let node = trace[i]
     case node.kind
@@ -13386,6 +13414,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     of ccoLe: lhs <= rhsLit
     of ccoGt: lhs >  rhsLit
     of ccoGe: lhs >= rhsLit
+
+  proc listMaxOf(lay: ConcolicLayout): int = lay.listMax
 
   proc layoutIntLeaf(ty: IRType, i: int, lay: ConcolicLayout): SymVal =
     let node = trace[i]
@@ -13489,6 +13519,47 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         return
       var sv: SymVal
       var lenTerm: Z3Int
+      # RFC-0016 HRV-13e item 3: a trailing list of int leaves may be
+      # lengthened by a flip, `concolicGrowSlots` elements at most, each
+      # under the domain of a recorded element or, for a list that recorded
+      # none, the layout's own literal domain. The final `false` is not
+      # `final` when it was forced (the list is at its `maxLen`).
+      let finalNode = trace[conts[^1]]
+      let el0 = lay.parts[0]
+      var growNode: ChoiceNode
+      var growable = false
+      if trailing and el0.kind == clLeaf and el0.lConjuncts.len == 0 and
+         ty.seqElemTy.kind == itInt and finalNode.boolC.p > 0.0 and
+         (listMaxOf(lay) == 0 or listMaxOf(lay) > elems.len):
+        if elemDraws.len > 0:
+          let t = trace[elemDraws[^1]]
+          if t.kind == ckInteger and concolicIntRepresentable(t):
+            growNode = t
+            growable = true
+        elif el0.lHasDom and el0.lLo <= el0.lHi:
+          growNode = integerChoice(el0.lLo, el0.lLo, el0.lHi, 0)
+          growable = true
+      var growSlots: seq[SymVal]
+      let growIsBV = growable and not stringBacked
+      let growMax = if listMaxOf(lay) > 0: min(listMaxOf(lay) - elems.len, concolicGrowSlots)
+                    else: concolicGrowSlots
+      if growable and growMax <= 0: growable = false
+      if growable and not stringBacked:
+        for j in 0 ..< growMax:
+          let bv = bvVar(ty.seqElemTy, name & ".grow." & $j)
+          for c in traceIntervalConds(bv, growNode, ty.seqElemTy.signed):
+            initialPC.add c
+          growSlots.add bv
+      elif growable:
+        if not (toInt64(growNode.intC.min) >= 0 and toInt64(growNode.intC.max) <= 255) or
+           not (el0.lA == 1 and el0.lB == 0):
+          growable = false
+        else:
+          for j in 0 ..< growMax:
+            let v = mkIntVar(name & ".grow." & $j)
+            initialPC.add(v >= mkInt(toInt64(growNode.intC.min)))
+            initialPC.add(v <= mkInt(toInt64(growNode.intC.max)))
+            growSlots.add SymVal(kind: svInt, zi: v)
       if stringBacked:
         sv = allocateSym(ty, name, initialPC, stringBacked)
       elif not isTreeSeqElemTy(ty.seqElemTy):
@@ -13502,6 +13573,16 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         var arrs = allocateSeqArrs(ty.seqElemTy, name & ".data")
         for k, e in elems:
           let stored = seqStoreArrs(mkSeqSV(lenTerm, arrs, ty.seqElemTy), mkInt(k), e)
+          if stored.isNone:
+            ok = false
+            return
+          arrs = stored.get
+        for j, g in growSlots:
+          let gv = if el0.lA == 1 and el0.lB == 0: g
+                   else: binBV(binBV(g, bvConst(ty.seqElemTy, el0.lA), `*`),
+                               bvConst(ty.seqElemTy, el0.lB), `+`)
+          let stored = seqStoreArrs(mkSeqSV(lenTerm, arrs, ty.seqElemTy),
+                                    mkInt(elems.len + j), gv)
           if stored.isNone:
             ok = false
             return
@@ -13525,6 +13606,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           drawOverrides[di] = none(SymVal)
           initialPC.add implies(len(sv.str) > mkInt(k),
                                 substr(sv.str, mkInt(k), mkInt(1)) == fromCode(drawVars[di].zi))
+        for j, g in growSlots:
+          let k = elems.len + j
+          initialPC.add implies(len(sv.str) > mkInt(k),
+                                substr(sv.str, mkInt(k), mkInt(1)) == fromCode(g.zi))
         lenTerm = len(sv.str)
       elif sv.kind != svSeq:
         ok = false
@@ -13538,7 +13623,14 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         concreteEq.add(sv.str == mkString(bytesRec))
       if trailing:
         for k, ci in conts:
+          if growable and k == conts.high: continue
           initialPC.add(drawVars[ci].bo == (lenTerm > mkInt(k)))
+        if growable:
+          initialPC.add(lenTerm <= mkInt(elems.len + growSlots.len))
+          growths.add ConcolicGrowth(insertAt: conts[^1], recorded: elems.len,
+            lenTerm: lenTerm, slots: growSlots,
+            lo: toInt64(growNode.intC.min), hi: toInt64(growNode.intC.max),
+            shrink: toInt64(growNode.intC.shrinkTowards))
       else:
         initialPC.add(lenTerm == mkInt(elems.len))
       sv
@@ -13588,6 +13680,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedPC = initialPC.len
       let savedEq = concreteEq.len
       let savedOverrides = drawOverrides
+      let savedGrowths = growths.len
       let savedConcretized = counters.paramsConcretized
       var cur = 0
       var ok = true
@@ -13601,6 +13694,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       initialPC.setLen(savedPC)
       concreteEq.setLen(savedEq)
       drawOverrides = savedOverrides
+      growths.setLen(savedGrowths)
       counters.paramsConcretized = savedConcretized
     if p.ty.kind in {itTuple, itArray, itSeq, itFloat32}:
       inc counters.paramsConcretized
@@ -13883,6 +13977,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   result.definedFacts = w.definedFacts
   result.drawVars = drawVars
   result.drawOverrides = drawOverrides
+  result.growths = growths
   # Issue #163 review R26 (continued) + the parse-error gap. Both fields'
   # own doc comments (`ConcolicCollectResult`, above) give the full
   # rationale; the short version: `obligationLog` is the SAME per-run
@@ -14017,7 +14112,8 @@ proc evalConcolicDrawInt64(m: Z3Model, sv: SymVal): int64 =
 proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],
                               drawOverrides: seq[Option[SymVal]],
-                              cappedLen: int
+                              cappedLen: int,
+                              growths: seq[ConcolicGrowth] = @[]
                              ): seq[ChoiceNode] =
   ## RFC §G-concolic step 5: each symbolicated draw's solved value, IN DRAW
   ## ORDER, reconstructed as a `ChoiceNode` via the SAME constructor (and
@@ -14078,6 +14174,20 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
     of ckBytes:
       discard   ## not symbolicated by G1b; `result[i]` already holds the
                 ## original node from the `result = trace` copy above.
+  # RFC-0016 HRV-13e item 3: a list the model lengthened draws the extra
+  # `(continue, element)` pairs before its final `false` (kept as recorded,
+  # not read from the free variable that stood for it).
+  for g in growths:
+    let extra = int(clamp(m.evalInt(g.lenTerm) - int64(g.recorded), 0'i64,
+                          int64(g.slots.len)))
+    if extra > 0:
+      var ins: seq[ChoiceNode]
+      for j in 0 ..< extra:
+        ins.add booleanChoice(true, 0.9)
+        ins.add integerChoice(clamp(evalConcolicDrawInt64(m, g.slots[j]), g.lo, g.hi),
+                              g.lo, g.hi, g.shrink)
+      result[g.insertAt] = trace[g.insertAt]
+      result = result[0 ..< g.insertAt] & ins & result[g.insertAt .. ^1]
 
 proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           bindings: seq[ConcolicParamBinding],
@@ -14200,13 +14310,14 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       result.undefinedReached.add ConcolicUndefined(
         kind: f.kind, site: f.site,
         input: materializeConcolicModel(sm, trace, collected.drawVars,
-          collected.drawOverrides, min(trace.len, maxDraws)))
+          collected.drawOverrides, min(trace.len, maxDraws), collected.growths))
       inc result.flipCounters.undefinedReached
 
   if solved:
     let cappedLen = min(trace.len, maxDraws)
     result.materialized = materializeConcolicModel(model, trace, collected.drawVars,
-                                                   collected.drawOverrides, cappedLen)
+                                                   collected.drawOverrides, cappedLen,
+                                                   collected.growths)
     let outcome = if attemptsUsed == 0: cfoSolvedExact else: cfoSolvedOptimistic
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------
@@ -14217,6 +14328,13 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         ccoIntendedCovered
       else:
         ccoUnrelatedCoverage
+    # RFC-0016 HRV-13e item 4: the path the seed's replay took (FNV-1a over
+    # the arm of every on-path decision, and their count).
+    var h = 14695981039346656037'u64
+    for k in 0 ..< replay.soundBranches:
+      h = (h xor uint64(replay.branchTrace[k].armTaken + 2)) * 1099511628211'u64
+    h = (h xor uint64(replay.soundBranches)) * 1099511628211'u64
+    result.replayPath = h
     finish(outcome, coverage)
   elif sawTimeout:
     finish(cfoTimedOut, ccoNotApplicable)

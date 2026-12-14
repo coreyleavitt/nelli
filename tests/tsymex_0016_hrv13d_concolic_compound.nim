@@ -198,13 +198,14 @@ suite "RFC-0016 HRV-13d: the seq length under a flip":
       check r.materialized[0].boolVal
       check not r.materialized[2].boolVal
 
-  test "a list cannot grow past the recorded draws: s.len == 3 claims nothing":
+  test "a list grows past the recorded draws: s.len == 3 is reached (HRV-13e item 3)":
     let bindings = @[ConcolicParamBinding(kind: cbLayout,
       layout: ConcolicLayout(kind: clList, parts: @[intLeaf()]))]
     let r = concolicFlip(lenGate3, listOf2(), bindings, 0)
     checkpoint "outcome=" & $r.outcome
-    check r.coverage != ccoIntendedCovered
+    check r.coverage == ccoIntendedCovered
     check r.collectCounters.paramsConcretized == 0
+    check r.materialized.len == 7
 
   test "a list followed by another draw keeps its recorded length":
     let bindings = @[ConcolicParamBinding(kind: cbLayout,

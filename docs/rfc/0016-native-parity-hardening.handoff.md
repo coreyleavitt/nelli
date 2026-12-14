@@ -7200,3 +7200,67 @@ Probes (temporary `PRB` stderr lines in `runConcolicFlipImpl`,
 removed; the tree is as at dec5da4f plus this entry. Suggested next slice: decide
 whether the float twin's 58 identical flips are a defect (memoize by formula) and
 split `..._kinds` so each file fits 900 s with the compile.
+
+### HRV-13h: an identical concolic flip is solved once (slice 114g, 2026-12-14)
+
+Design. The `concolicAssist` bridge owns a `FlipMemo` (`src/nelli/concolic.nim`),
+one per bridge and so one per run, holding the whole `ConcolicFlipResult` of
+every flip it has run, keyed by the trace's serialized bytes plus the target
+index. A repeat of the same (trace, target) returns the stored result with
+`flipCounters.solvesRun = 0` and `memoHits = 1`; nothing downstream of the
+bridge changes.
+
+Why here and not in the fuzz loop's attempted-flip set. The loop's trace comes
+from a corpus entry and the formula is a function of the trace, so (trace,
+target) is the loop's own notion of "attempted"; that is the key. It sits in
+the bridge, not `tryConcolicBridge`, because the bridge is what knows the
+property, the bindings and the solve bounds (all fixed per closure, which is why
+they need not be in the key), and because the stored value must be the full
+result: the SAT model does not survive (`resetSymexRunState` frees the Z3
+context at every collect), and the materialized seed, replay path and bound
+depend on the trace, so the model's verdict alone could not be replayed. A
+formula-keyed memo of solver verdicts would need a canonical form of Z3 terms
+and still re-solve every SAT step (relaxation 2 here). Not a `flipCheck`-level
+cache for the same two reasons.
+
+Soundness. (1) Key: trace bytes (values and constraints, `toBytes`) and target.
+Property, bindings, `maxDraws`, `maxRelaxationAttempts`, `z3TimeoutMs`, settings
+are constants of the closure, so they cannot vary under one memo. (2) Wall
+clock: a result is stored only when `z3TimeoutMs == 0` and the whole flip
+finished in less than `queryTimeoutMs` (default 1.2M ms, a backstop that is
+always non-zero, so "never memoize with a queryTimeoutMs" would disable the
+memo); a flip that ran shorter than that cannot have had a solve cut by it.
+(3) Replay: the stored result is the replayed one, and the replay is a function
+of (prop, bindings, trace, target, bounds). (4) Counters: a hit still counts
+as an attempt in `byOutcome`/`byCoverage` with the first call's outcome, exactly
+the tallies an unmemoized run produces, so `intendedCovered` and
+`concolicYield` are unchanged by the memo; `relaxationAttemptsUsed` likewise
+repeats. Added `ConcolicFlipCounters.solvesRun` (solver checks this call ran)
+and `memoHits`, folded into `ConcolicYield.flip` by `foldFlipResult`. A skipped
+repeat counts as an attempt (it is one: the loop asked) and as a hit.
+No cap on the memo: it holds at most one entry per distinct (trace, target) of
+one run.
+
+RED (base 95669a13 plus the counters only, `solvesRun` instrumented, no memo):
+4 of 5 tests fail; three identical flips ran 2 checks each (`solvesRun` 2, 2, 2,
+`memoHits` 0); the campaign (infeasible int gate, seed 42, 60 iterations) made
+58 attempts, `solvesRun` 116, `memoHits` 0.
+GREEN: flipmemo rc0 5/0; the campaign's 58 attempts run `solvesRun` 4,
+`memoHits` 56 (two distinct traces, two checks each).
+Float twin alone (the `fltVarNo` of `..._mappedvar_kinds`, seed 42, 60
+iterations, c backend, reading not a gate): 329 s before (114f) -> 10 s of fuzz
+after (`solvesRun` 6, `memoHits` 56, `coverageHits` 1, `intendedCovered` 0).
+Mutation: dropping the target from `flipMemoKey` fails "another target of the
+same trace is its own flip" (the second target answered from the first: `memoHits`
+1, `solvesRun` 0, same outcome). Reverted.
+Note: a `ref object` memo captured by the generated closure segfaulted in `find`
+under this toolchain (twice, at different calls); a `var` captured like
+`guardSolverUnavailable`'s `unavailable` works. Cause not found.
+
+Secondary (`fpIntervalRefutes`). Not a vocabulary gap that extending it would
+close. The conversion of a bit-vector gets only the integer range of its WIDTH
+and a variable gets no interval at all; the draws' `0..100000` domain is a
+separate conjunct the interval argument never reads, so `float(a-b) == 250000.0`
+is never refuted by it whatever the conversion is (this was read from the code,
+not probed at the Z3 term level). The exact check still costs ~2 s once; the
+memo makes it cost once per distinct flip.

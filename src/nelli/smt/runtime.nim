@@ -13021,6 +13021,32 @@ type
       ## entry's draws in order, and `parts[p]` bounds draw `p` of an entry.
       ## Empty for a list, whose one draw is bounded by `lo`/`hi`/`shrink`.
 
+  ConcolicFresh* = object
+    ## RFC-0016 HRV-13e item 2 (choice flip). One piece of the draw script of
+    ## a `oneOf` branch the recorded trace did not take: a leaf draw (its
+    ## solved variable and the literal domain it is drawn from) or a nested
+    ## `oneOf` (its own choice variable, and the script of each branch).
+    case isChoice*: bool
+    of false:
+      v*: SymVal
+      lo*, hi*, shrink*: int64
+    of true:
+      cv*: Z3Int
+      branches*: seq[seq[ConcolicFresh]]
+
+  ConcolicChoice* = object
+    ## A `oneOf` a flip may re-aim: `choice` (0 ..< `nb`) is the branch the
+    ## value is built from. At `start` the recorded trace holds `nb` mutes,
+    ## the index and the recorded branch's draws up to `recEnd`; `alts[k]` is
+    ## the script of branch `k` (empty for the recorded one). `toEnd`: the
+    ## oneOf is the last draw-consuming part, so a different branch's draws
+    ## replace everything from `start`; otherwise every branch draws the same
+    ## number of draws and they replace `start ..< recEnd` exactly.
+    start*, nb*, recorded*, recEnd*: int
+    toEnd*: bool
+    choice*: Z3Int
+    alts*: seq[seq[ConcolicFresh]]
+
   ConcolicConjunctOp* = enum
     ccoEq, ccoNe, ccoLt, ccoLe, ccoGt, ccoGe
 
@@ -13113,6 +13139,8 @@ type
       ## `drawOverrides`, immediately below).
     growths*: seq[ConcolicGrowth]
       ## RFC-0016 HRV-13e item 3. The lists a flip may lengthen.
+    choices*: seq[ConcolicChoice]
+      ## RFC-0016 HRV-13e item 2. The `oneOf`s a flip may re-aim.
     drawOverrides*: seq[Option[SymVal]]
       ## Issue #163 review R24/R25. R16 (`concolicScalarPromotesSoundly`)
       ## made a `useBV` param binding allocate a FRESH, width/signedness-
@@ -13398,6 +13426,36 @@ proc traceIntervalConds(bv: SymVal, node: ChoiceNode, signed: bool): seq[Z3Bool]
   bvRangeConds(bv, toInt64(node.intC.min),  # [range-invariant: concolic-trace-interval]
                toInt64(node.intC.max), signed)
 
+proc oneOfFreshOk(lay: ConcolicLayout): bool =
+  ## RFC-0016 HRV-13e item 2 (choice flip). True when a `oneOf` branch the
+  ## trace did not take can be bound from fresh draw variables: every leaf
+  ## states its literal domain and no filter, over `map`s that are affine and
+  ## nested `oneOf`s of the same.
+  case lay.kind
+  of clLeaf: lay.lHasDom and lay.lLo <= lay.lHi and lay.lConjuncts.len == 0
+  of clAffine: lay.parts.len == 1 and oneOfFreshOk(lay.parts[0])
+  of clOneOf:
+    if lay.parts.len == 0: return false
+    for q in lay.parts:
+      if not oneOfFreshOk(q): return false
+    true
+  else: false
+
+proc oneOfFixedDraws(lay: ConcolicLayout): int =
+  ## The number of draws of a layout built of `oneOfFreshOk` shapes when every
+  ## trace of it has the same count, else -1.
+  case lay.kind
+  of clLeaf: 1
+  of clAffine: oneOfFixedDraws(lay.parts[0])
+  of clOneOf:
+    var n = -2
+    for q in lay.parts:
+      let d = oneOfFixedDraws(q)
+      if d < 0 or (n != -2 and d != n): return -1
+      n = d
+    lay.parts.len + 1 + n
+  else: -1
+
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
                              settings: SymexSettings = defaultSymexSettings(),
@@ -13449,6 +13507,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var initialPC: seq[Z3Bool]
   var concreteEq: seq[Z3Bool]
   var growths: seq[ConcolicGrowth]
+  var choices: seq[ConcolicChoice]
   var assumedVars: HashSet[string]
   for i in 0 ..< cappedLen:
     let node = trace[i]
@@ -13567,6 +13626,42 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     if lay.lA == 1 and lay.lB == 0: bvDraw
     else: binBV(binBV(bvDraw, bvConst(ty, lay.lA), `*`), bvConst(ty, lay.lB), `+`)
 
+  proc bindFresh(ty: IRType, lay: ConcolicLayout, name: string,
+                 script: var seq[ConcolicFresh]): SymVal =
+    ## A `oneOfFreshOk` layout bound from fresh variables (no trace draw
+    ## stands for them); `script` is the draws it would make, in order.
+    case lay.kind
+    of clLeaf:
+      let bv = bvVar(ty, name)
+      let nd = integerChoice(lay.lLo, lay.lLo, lay.lHi, clamp(0'i64, lay.lLo, lay.lHi))
+      for c in traceIntervalConds(bv, nd, ty.signed):
+        initialPC.add c
+      script.add ConcolicFresh(isChoice: false, v: bv, lo: lay.lLo, hi: lay.lHi,
+                               shrink: clamp(0'i64, lay.lLo, lay.lHi))
+      if lay.lA == 1 and lay.lB == 0: bv
+      else: binBV(binBV(bv, bvConst(ty, lay.lA), `*`), bvConst(ty, lay.lB), `+`)
+    of clAffine:
+      let inner = bindFresh(ty, lay.parts[0], name, script)
+      if lay.pA == 1 and lay.pB == 0: inner
+      else: binBV(binBV(inner, bvConst(ty, lay.pA), `*`), bvConst(ty, lay.pB), `+`)
+    of clOneOf:
+      let nb = lay.parts.len
+      let cv = mkIntVar(name & ".choice")
+      initialPC.add(cv >= mkInt(0))
+      initialPC.add(cv <= mkInt(nb - 1))
+      var vals: seq[SymVal]
+      var subs = newSeq[seq[ConcolicFresh]](nb)
+      for k in 0 ..< nb:
+        vals.add bindFresh(ty, lay.parts[k], name & "." & $k, subs[k])
+      script.add ConcolicFresh(isChoice: true, cv: cv, branches: subs)
+      var res = vals[nb - 1]
+      for k in countdown(nb - 2, 0):
+        res = iteSV(cv == mkInt(k), vals[k], res)
+      res
+    else:
+      doAssert false, "bindFresh: layout not admitted by oneOfFreshOk"
+      SymVal()
+
   proc bindLayout(ty: IRType, lay: ConcolicLayout, name: string, cur: var int,
                   trailing, stringBacked: bool, ok: var bool): SymVal =
     ## `ok` turns false when the layout does not explain the trace.
@@ -13647,6 +13742,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if nb == 0 or cur + nb >= cappedLen:
         ok = false
         return
+      let start = cur
       var enabled: seq[int]
       for k in 0 ..< nb:
         let nd = trace[cur + k]
@@ -13667,8 +13763,44 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         return
       initialPC.add(drawVars[cur + nb].zi == mkInt(pick))
       cur += nb + 1
-      return bindLayout(ty, lay.parts[enabled[int(pick)]], name, cur, trailing,
-                        stringBacked, ok)
+      let rec = enabled[int(pick)]
+      # A flip may re-aim the choice when every branch can be bound (the
+      # recorded one from its draws, the others from fresh variables) and the
+      # draws after the `oneOf` either do not exist (it is the last part) or
+      # keep their positions (every branch draws the same number).
+      var flippable = ty.kind == itInt and oneOfFreshOk(lay)
+      if flippable and not trailing:
+        let d = oneOfFixedDraws(lay.parts[0])
+        flippable = d >= 0 and oneOfFixedDraws(lay) == nb + 1 + d
+      if not flippable:
+        return bindLayout(ty, lay.parts[rec], name, cur, trailing,
+                          stringBacked, ok)
+      var vals = newSeq[SymVal](nb)
+      var alts = newSeq[seq[ConcolicFresh]](nb)
+      vals[rec] = bindLayout(ty, lay.parts[rec], name, cur, trailing,
+                             stringBacked, ok)
+      if not ok: return
+      if vals[rec].kind notin {svBV8, svBV16, svBV32, svBV64}:
+        ok = false
+        return
+      let recEnd = cur
+      for k in 0 ..< nb:
+        if k != rec:
+          vals[k] = bindFresh(ty, lay.parts[k], name & ".alt" & $start & "_" & $k,
+                                alts[k])
+      # `start` keeps a oneOf nested in the recorded branch (same `name`)
+      # from sharing its choice variable with this one.
+      let cv = mkIntVar(name & ".choice@" & $start)
+      initialPC.add(cv >= mkInt(0))
+      initialPC.add(cv <= mkInt(nb - 1))
+      concreteEq.add(cv == mkInt(rec))
+      var res = vals[nb - 1]
+      for k in countdown(nb - 2, 0):
+        res = iteSV(cv == mkInt(k), vals[k], res)
+      choices.add ConcolicChoice(start: start, nb: nb, recorded: rec,
+                                 recEnd: recEnd, toEnd: trailing, choice: cv,
+                                 alts: alts)
+      return res
     of clAffine:
       if lay.parts.len != 1 or ty.kind != itInt:
         ok = false
@@ -14008,6 +14140,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedEq = concreteEq.len
       let savedOverrides = drawOverrides
       let savedGrowths = growths.len
+      let savedChoices = choices.len
       let savedConcretized = counters.paramsConcretized
       var cur = 0
       var ok = true
@@ -14022,6 +14155,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       concreteEq.setLen(savedEq)
       drawOverrides = savedOverrides
       growths.setLen(savedGrowths)
+      choices.setLen(savedChoices)
       counters.paramsConcretized = savedConcretized
     # A Table or HashSet (a `tables`/`sets` strategy) is not one draw either:
     # the int literal below mis-sorts it (a `FieldDefect` on `width`).
@@ -14311,6 +14445,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   result.assumedVars = assumedVars
   result.drawOverrides = drawOverrides
   result.growths = growths
+  result.choices = choices
   # Issue #163 review R26 (continued) + the parse-error gap. Both fields'
   # own doc comments (`ConcolicCollectResult`, above) give the full
   # rationale; the short version: `obligationLog` is the SAME per-run
@@ -14446,7 +14581,8 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],
                               drawOverrides: seq[Option[SymVal]],
                               cappedLen: int,
-                              growths: seq[ConcolicGrowth] = @[]
+                              growths: seq[ConcolicGrowth] = @[],
+                              choices: seq[ConcolicChoice] = @[]
                              ): seq[ChoiceNode] =
   ## RFC §G-concolic step 5: each symbolicated draw's solved value, IN DRAW
   ## ORDER, reconstructed as a `ChoiceNode` via the SAME constructor (and
@@ -14527,6 +14663,45 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
               b.lo, b.hi, b.shrink)
       result[g.insertAt] = trace[g.insertAt]
       result = result[0 ..< g.insertAt] & ins & result[g.insertAt .. ^1]
+  # RFC-0016 HRV-13e item 2: a `oneOf` the model aimed at another branch
+  # draws that branch. The recorded mutes are kept, the chosen branch's own
+  # enabled unless it already is; the index is its rank among the enabled
+  # ones (the engine reads the index into the enabled list), then the
+  # branch's draws. Inner `oneOf`s (later `start`) first, so an outer splice
+  # sees the final span.
+  proc emitFresh(m: Z3Model, script: seq[ConcolicFresh], p: float,
+                 into: var seq[ChoiceNode]) =
+    for f in script:
+      if not f.isChoice:
+        into.add integerChoice(clamp(evalConcolicDrawInt64(m, f.v), f.lo, f.hi),
+                               f.lo, f.hi, f.shrink)
+      else:
+        let nb = f.branches.len
+        let k = int(clamp(m.evalInt(f.cv), 0'i64, int64(nb - 1)))
+        for _ in 0 ..< nb: into.add booleanChoice(true, p)
+        into.add integerChoice(int64(k), 0, int64(nb - 1), 0)
+        emitFresh(m, f.branches[k], p, into)
+  var order = choices
+  order.sort(proc(a, b: ConcolicChoice): int = cmp(b.start, a.start))
+  for c in order:
+    let chosen = int(clamp(m.evalInt(c.choice), 0'i64, int64(c.nb - 1)))
+    if chosen == c.recorded or c.start + c.nb >= result.len: continue
+    let p = trace[c.start].boolC.p
+    var mutes: seq[bool]
+    for k in 0 ..< c.nb: mutes.add trace[c.start + k].boolVal
+    mutes[chosen] = true
+    var rank = 0
+    var enabledN = 0
+    for k in 0 ..< c.nb:
+      if mutes[k]:
+        if k < chosen: inc rank
+        inc enabledN
+    var draws: seq[ChoiceNode]
+    for k in 0 ..< c.nb: draws.add booleanChoice(mutes[k], p)
+    draws.add integerChoice(int64(rank), 0, int64(enabledN - 1), 0)
+    emitFresh(m, c.alts[chosen], p, draws)
+    let tailFrom = if c.toEnd: result.len else: min(c.recEnd, result.len)
+    result = result[0 ..< c.start] & draws & result[tailFrom .. ^1]
 
 proc constNamesOf(ctx: Z3Context; t: RawZ3Ast): HashSet[string] =
   ## The names of the uninterpreted constants (free variables) in `t`.
@@ -14689,14 +14864,15 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       result.undefinedReached.add ConcolicUndefined(
         kind: f.kind, site: f.site,
         input: materializeConcolicModel(sm, trace, collected.drawVars,
-          collected.drawOverrides, min(trace.len, maxDraws), collected.growths))
+          collected.drawOverrides, min(trace.len, maxDraws), collected.growths,
+          collected.choices))
       inc result.flipCounters.undefinedReached
 
   if solved:
     let cappedLen = min(trace.len, maxDraws)
     result.materialized = materializeConcolicModel(model, trace, collected.drawVars,
                                                    collected.drawOverrides, cappedLen,
-                                                   collected.growths)
+                                                   collected.growths, collected.choices)
     let outcome = if attemptsUsed == 0: cfoSolvedExact else: cfoSolvedOptimistic
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------

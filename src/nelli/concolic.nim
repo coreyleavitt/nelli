@@ -665,6 +665,17 @@ proc layoutOf(n: NimNode): NimNode =
     if inner == nil: return nil
     let pre = leafLayoutOf(n[1])
     return quote do: ConcolicLayout(kind: clThen, parts: @[`pre`, `inner`])
+  # `tables(k, v, ..)` and `sets(e, ..)` of one-draw leaves: the draws are a
+  # continue boolean and the entry, as a list's, folded through the insert.
+  if isNelliStrategySym(n[0], ["tables"]) and n.len >= 3:
+    let kl = leafLayoutOf(n[1])
+    let vl = leafLayoutOf(n[2])
+    if kl == nil or vl == nil: return nil
+    return quote do: ConcolicLayout(kind: clTable, parts: @[`kl`, `vl`])
+  if isNelliStrategySym(n[0], ["sets"]) and n.len >= 2:
+    let el = leafLayoutOf(n[1])
+    if el == nil: return nil
+    return quote do: ConcolicLayout(kind: clSet, parts: @[`el`])
   if isNelliStrategySym(n[0], ["lists", "arrays"]) and n.len >= 2:
     let el = layoutOf(n[1])
     if el == nil: return nil

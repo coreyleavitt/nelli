@@ -1,4 +1,5 @@
-## RFC-0016 HRV-13e item 2, the shapes that stay free. Each is a strategy
+## RFC-0016 HRV-13e item 2, the shapes that stay free (a Table or HashSet is
+## no longer one: it binds from its draws, see the last test). Each is a strategy
 ## whose draw layout the assist cannot state, so the property's parameter binds
 ## free (`paramsConcretized`): a flip cannot steer it and a campaign claims
 ## nothing over it. Pinned so that a later change that lowers one must move its
@@ -108,14 +109,16 @@ suite "HRV-13e item 2 declines: shapes that bind free":
     check t.coverageHits == 2
     check t.stats.concolicYield.intendedCovered > 0
 
-  test "tables and sets bind free (declined)":
-    # A Table or HashSet is built by inserting the draws (key dedup, the slot
-    # count and its rehash, PRC-05m); the layout would have to model that
-    # build outside the walker, and the walker's own `[]=` is the only model
-    # of it. The parameter is a free Table term: the gate is not steered.
+  test "tables and sets bind from their draws (no longer declined)":
+    # A Table or HashSet is built by folding the recorded draws through the
+    # walker's own `[]=` / `incl` (`clTable`, `clSet`), so a gate over its
+    # contents is reached. The opaque-key and opaque-value shapes, which stay
+    # free, are pinned in `tsymex_0016_hrv13h_tableset`.
     let a = run(tables(integers(0, 100000), integers(0, 9), 0, 4), tableGate)
-    check a.coverageHits == 1
-    check a.stats.concolicYield.intendedCovered == 0
+    check a.coverageHits == 2
+    check a.stats.concolicYield.intendedCovered > 0
+    check a.stats.concolicYield.paramsConcretized == 0
     let b = run(sets(integers(0, 100000), 0, 4), setGate)
-    check b.coverageHits == 1
-    check b.stats.concolicYield.intendedCovered == 0
+    check b.coverageHits == 2
+    check b.stats.concolicYield.intendedCovered > 0
+    check b.stats.concolicYield.paramsConcretized == 0

@@ -12965,6 +12965,15 @@ type
       ## RFC-0016 HRV-13e item 2, `flatMap(s, f)`: `parts[0]` is the one-draw
       ## layout of `s`, read and dropped (the property never sees it, so a
       ## flip leaves it as recorded); the value is `parts[1]`'s.
+    clTable
+      ## RFC-0016 HRV-13e item 2, `tables(k, v, ..)`: `parts` is the key's
+      ## and the value's one-draw layouts; the draws are a continue boolean
+      ## before each `(key, value)` pair and a final `false`, folded through
+      ## `t[k] = v` (a repeated key keeps its last value).
+    clSet
+      ## `sets(e, ..)`: `parts[0]` is the element's one-draw layout; the
+      ## draws are a continue boolean before each element and a final
+      ## `false`, folded through `incl` (a repeated element is one).
 
   ConcolicLayout* = object
     case kind*: ConcolicLayoutKind
@@ -12978,7 +12987,7 @@ type
         ## a list that recorded none.
       lLo*, lHi*: int64
     of clFree: discard
-    of clProduct, clRepeat, clList, clThen:
+    of clProduct, clRepeat, clList, clThen, clTable, clSet:
       parts*: seq[ConcolicLayout]
       listMax*: int
         ## `clList` only: the strategy's literal `maxLen` (0 = not known),
@@ -13616,6 +13625,67 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       else: discard
       inc cur
       return bindLayout(ty, lay.parts[1], name, cur, trailing, stringBacked, ok)
+    of clTable, clSet:
+      # A Table or HashSet built from its draws: the recorded entries are
+      # folded through the walker's own store (`tableStoreSV` / `setInclSV`,
+      # the `t[k] = v` and `incl` lowering), so a repeated key (last write
+      # wins), the size and the slot count are the walker's. The entry count
+      # is pinned to the recorded one: a flip moves entries, never how many
+      # there are (a longer table is not modelled). Only a one-draw key and
+      # value leaf of an int, bool or string type is bound; an opaque `map`
+      # over either (`clFree`) or a draw the walk cannot see leaves the
+      # whole parameter free.
+      let isTab = lay.kind == clTable
+      if (isTab and (ty.kind != itTable or lay.parts.len != 2)) or
+         (not isTab and (ty.kind != itSet or lay.parts.len != 1)):
+        ok = false
+        return
+      var tys: seq[IRType]
+      if isTab:
+        if ty.tabFlavor != tfPlain or not isBackedTableTy(ty.tabKeyTy, ty.tabValTy) or
+           ty.tabKeyTy.kind notin {itInt, itString} or
+           ty.tabValTy.kind notin {itInt, itBool, itString}:
+          ok = false
+          return
+        tys = @[ty.tabKeyTy, ty.tabValTy]
+      else:
+        if not isBackedSetElemTy(ty.setElemTy) or
+           ty.setElemTy.kind notin {itInt, itString}:
+          ok = false
+          return
+        tys = @[ty.setElemTy]
+      for pl in lay.parts:
+        if pl.kind != clLeaf:
+          ok = false
+          return
+      if not defaultZeroTotal(ty):
+        ok = false
+        return
+      var acc = defaultZero(ty, name)
+      if isTab: acc = acc.withTabCap(mkInt(64))
+      let concretizedBefore = counters.paramsConcretized
+      var n = 0
+      while true:
+        if cur >= cappedLen or trace[cur].kind != ckBoolean or
+           drawVars[cur].kind != svBool:
+          ok = false
+          return
+        let ci = cur
+        inc cur
+        initialPC.add(drawVars[ci].bo == trace[ci].boolVal)
+        if not trace[ci].boolVal: break
+        var parts: seq[SymVal]
+        for k, pl in lay.parts:
+          parts.add bindLayout(tys[k], pl, name & "." & $n & "." & $k, cur,
+                               false, false, ok)
+          if not ok: return
+        acc = if isTab: tableStoreSV(acc, parts[0], parts[1])
+              else: setInclSV(acc, parts[0])
+        inc n
+      if counters.paramsConcretized != concretizedBefore:
+        ok = false
+        return
+      acc
     of clRepeat:
       if ty.kind != itArray or lay.parts.len != 1:
         ok = false
@@ -13810,7 +13880,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # `concolicAssist`). It is a free value: a decision over it is
     # ambiguous, a flip cannot move it, and nothing over it is claimed.
     if b.kind == cbLayout and
-       (p.ty.kind in {itTuple, itArray, itSeq} or b.layout.kind == clThen) and
+       (p.ty.kind in {itTuple, itArray, itSeq, itTable, itSet} or
+        b.layout.kind == clThen) and
        cappedLen == trace.len:
       # RFC-0016 HRV-13d: bound from its draws, when the layout reads every
       # draw it names at the kind its leaf takes. The scratch state a refused

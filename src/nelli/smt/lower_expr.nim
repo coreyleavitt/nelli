@@ -2216,6 +2216,124 @@ proc slotsNeededTerm(n: Z3Int): Z3Int =
     q = q shr 1
   result = simplify(result)
 
+proc tableStoreSV*(recv, keySV, val: SymVal): SymVal =
+  ## `t[k] = v` over a table value (`iekTableSet`'s store, shared with the
+  ## concolic assist, which builds a Table parameter from its draws by the
+  ## same store). The key and the value as the terms the table holds
+  ## (`tabKeyTerm` / `tabValTerms`); a present key is overwritten, a new one
+  ## adds an entry, the insertion order and the slot count follow.
+  let kOpt = tabKeyTerm(keySV, recv.tabKeyTy)
+  let vOpt = tabValTerms(val, recv.tabValTy)   ## RFC-0005 S8at: per leaf
+  if kOpt.isNone or vOpt.isNone:
+    # Unreachable for a typed Nim `[]=`; a value some upstream degrade
+    # produced keeps the in-band decline this arm always had.
+    queueDegrade(feUnsupportedOp,
+      "iekTableSet: key lowered to " & plainEnglishSymValKind(keySV.kind) &
+      " and value to " & plainEnglishSymValKind(val.kind) & " — expected a " &
+      $recv.tabKeyTy & " key and a " & $recv.tabValTy & " value " &
+      "(feUnsupportedOp)")
+    return recv
+  let ctx = recv.tabSize.ctx
+  let k = kOpt.get
+  let tru = mkBool(true)
+  let wasPresent = wrap[Z3Bool](ctx,
+    checkedSelect(ctx, recv.tabPresentRaw.raw, k.raw))
+  let vs = vOpt.get
+  let newData = wrap[Z3AnyAst](ctx,
+    checkedStore(ctx, recv.tabDataRaw.raw, k.raw, vs[0].raw))
+  # RFC-0005 S8at: a container value's further leaves, each in its array.
+  var newMore: seq[Z3AnyAst]
+  for i, m in recv.tabDataMore:
+    newMore.add wrap[Z3AnyAst](ctx, checkedStore(ctx, m.raw, k.raw, vs[i + 1].raw))
+  let newPresent = wrap[Z3AnyAst](ctx,
+    checkedStore(ctx, recv.tabPresentRaw.raw, k.raw, tru.raw))
+  # size += 1 if !wasPresent
+  let nanOpt = tabKeyNaN(keySV, recv.tabKeyTy)
+  if nanOpt.isSome:
+    # RFC-0005 S8at: a NaN key adds an entry no lookup finds.
+    let nan = nanOpt.get
+    var keptMore: seq[Z3AnyAst]
+    for i, m in recv.tabDataMore:
+      keptMore.add wrap[Z3AnyAst](ctx, checkedIte(ctx, nan.raw, m.raw,
+                                                   newMore[i].raw))
+    return SymVal(kind: svTable,
+      tabDataRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, nan.raw,
+        recv.tabDataRaw.raw, newData.raw)),
+      tabDataMore: keptMore,
+      tabPresentRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, nan.raw,
+        recv.tabPresentRaw.raw, newPresent.raw)),
+      tabSize: ite(nan or not wasPresent, recv.tabSize + mkInt(1),
+                   recv.tabSize),
+      tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
+  var ordered = SymVal(kind: svTable,
+    tabDataRaw: newData,
+    tabDataMore: newMore,
+    tabPresentRaw: newPresent,
+    tabSize: ite(wasPresent, recv.tabSize, recv.tabSize + mkInt(1)),
+    tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
+  if tabOrderKnown(recv):
+    # RFC-0016 PRC-42h. A new key is appended (its stamp is the counter,
+    # the counter advances); a present key keeps its position (stamp and
+    # counter unchanged), as Nim's `[]=` overwrites the value in place.
+    let oldStamp = wrap[Z3Int](ctx,
+      checkedSelect(ctx, recv.tabOrdStamp.raw, k.raw))
+    ordered.tabOrdKnown = true
+    ordered.tabOrdStamp = wrap[Z3AnyAst](ctx, checkedStore(ctx,
+      recv.tabOrdStamp.raw, k.raw,
+      ite(wasPresent, oldStamp, recv.tabOrdNext).raw))
+    ordered.tabOrdNext = ite(wasPresent, recv.tabOrdNext,
+                            recv.tabOrdNext + mkInt(1))
+    if recv.tabOrdGated:
+      # RFC-0016 HRV-85d. An element read back with the counter -1 (its
+      # order not known) stays not known.
+      ordered.tabOrdGated = true
+      ordered.tabOrdNext = ite(recv.tabOrdNext < mkInt(0), recv.tabOrdNext,
+                               ordered.tabOrdNext)
+    ordered.tabOrdFor = newPresent
+  if tabCapacityKnown(recv):
+    # RFC-0016 PRC-05m. Nim's `putImpl`: a present key is overwritten in
+    # place; a new one sizes a storage-less table to 64
+    # (`checkIfInitialized`), else doubles it where `mustRehash` holds at
+    # the count before the insert.
+    let d = recv.tabCap
+    let c = recv.tabSize
+    let rehash = d < c + c div 2 or d - c < mkInt(4)
+    ordered = ordered.withTabCap(simplify(ite(wasPresent, d,
+      ite(d == mkInt(0), mkInt(64), ite(rehash, d * 2, d)))))
+  ordered
+
+proc setInclSV*(recv, elemSV: SymVal): SymVal =
+  ## `s.incl(x)` over a set value (`iekSetIncl`'s store, shared with the
+  ## concolic assist).
+  let elemOpt = setElemTerm(elemSV, recv.setElemTy)   ## RFC-0005 S8u
+  if elemOpt.isNone:
+    queueDegrade(feUnsupportedOp,
+      "iekSetIncl: element lowered to " & plainEnglishSymValKind(elemSV.kind) &
+      " — expected a " & $recv.setElemTy & " (feUnsupportedOp)")
+    return recv
+  let elem = elemOpt.get
+  let sctx = recv.setMembersRaw.ctx
+  let wasMember = wrap[Z3Bool](sctx,
+    checkedSelect(sctx, recv.setMembersRaw.raw, elem.raw))
+  let newMembers = wrap[Z3AnyAst](sctx,
+    checkedStore(sctx, recv.setMembersRaw.raw, elem.raw, mkBool(true).raw))
+  let newSize = ite(wasMember, recv.setSize, recv.setSize + mkInt(1))
+  # RFC-0016 HRV-81d: a NaN is never `==` to a member (setimpl.nim
+  # `inclImpl` + hashcommon.nim `rawGetKnownHCImpl`), so `incl` inserts a
+  # new entry every time: the size grows, and no lookup reaches it.
+  # RFC-0016 HRV-81h: the NaN still marks its canonical cell (`newMembers`
+  # stores at `floatKeyCell`'s quiet NaN): no lookup reads that cell (each
+  # short-circuits on `tabKeyNaN`), and `setEqZ3` reads it as "holds a
+  # NaN", which no `excl` clears (an `excl` of a NaN removes nothing).
+  let nanOpt = tabKeyNaN(elemSV, recv.setElemTy)
+  if nanOpt.isSome:
+    return SymVal(kind: svSet, setMembersRaw: newMembers,
+      setSize: ite(nanOpt.get, recv.setSize + mkInt(1), newSize),
+      setElemTy: recv.setElemTy)
+  SymVal(kind: svSet,
+    setMembersRaw: newMembers,
+    setSize: newSize, setElemTy: recv.setElemTy)
+
 proc tagTableCapacity(sv: SymVal; slots: int64): SymVal =
   ## RFC-0016 W-19h. The empty table `sv` of `slots` slots (`zvCap`): its
   ## presence array under a store of `false`, which changes no key's
@@ -6436,85 +6554,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     # in-band decline).
     let keySV = lower(env, e.tabKey, seqElemLitProto(recv.tabKeyTy))
     let val = lower(env, e.tabVal, seqElemLitProto(recv.tabValTy))
-    let kOpt = tabKeyTerm(keySV, recv.tabKeyTy)
-    let vOpt = tabValTerms(val, recv.tabValTy)   ## RFC-0005 S8at: per leaf
-    if kOpt.isNone or vOpt.isNone:
-      # Unreachable for a typed Nim `[]=`; a value some upstream degrade
-      # produced keeps the in-band decline this arm always had.
-      queueDegrade(feUnsupportedOp,
-        "iekTableSet: key lowered to " & plainEnglishSymValKind(keySV.kind) &
-        " and value to " & plainEnglishSymValKind(val.kind) & " — expected a " &
-        $recv.tabKeyTy & " key and a " & $recv.tabValTy & " value " &
-        "(feUnsupportedOp)")
-      return recv
-    let ctx = recv.tabSize.ctx
-    let k = kOpt.get
-    let tru = mkBool(true)
-    let wasPresent = wrap[Z3Bool](ctx,
-      checkedSelect(ctx, recv.tabPresentRaw.raw, k.raw))
-    let vs = vOpt.get
-    let newData = wrap[Z3AnyAst](ctx,
-      checkedStore(ctx, recv.tabDataRaw.raw, k.raw, vs[0].raw))
-    # RFC-0005 S8at: a container value's further leaves, each in its array.
-    var newMore: seq[Z3AnyAst]
-    for i, m in recv.tabDataMore:
-      newMore.add wrap[Z3AnyAst](ctx, checkedStore(ctx, m.raw, k.raw, vs[i + 1].raw))
-    let newPresent = wrap[Z3AnyAst](ctx,
-      checkedStore(ctx, recv.tabPresentRaw.raw, k.raw, tru.raw))
-    # size += 1 if !wasPresent
-    let nanOpt = tabKeyNaN(keySV, recv.tabKeyTy)
-    if nanOpt.isSome:
-      # RFC-0005 S8at: a NaN key adds an entry no lookup finds.
-      let nan = nanOpt.get
-      var keptMore: seq[Z3AnyAst]
-      for i, m in recv.tabDataMore:
-        keptMore.add wrap[Z3AnyAst](ctx, checkedIte(ctx, nan.raw, m.raw,
-                                                     newMore[i].raw))
-      return SymVal(kind: svTable,
-        tabDataRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, nan.raw,
-          recv.tabDataRaw.raw, newData.raw)),
-        tabDataMore: keptMore,
-        tabPresentRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, nan.raw,
-          recv.tabPresentRaw.raw, newPresent.raw)),
-        tabSize: ite(nan or not wasPresent, recv.tabSize + mkInt(1),
-                     recv.tabSize),
-        tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
-    var ordered = SymVal(kind: svTable,
-      tabDataRaw: newData,
-      tabDataMore: newMore,
-      tabPresentRaw: newPresent,
-      tabSize: ite(wasPresent, recv.tabSize, recv.tabSize + mkInt(1)),
-      tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
-    if tabOrderKnown(recv):
-      # RFC-0016 PRC-42h. A new key is appended (its stamp is the counter,
-      # the counter advances); a present key keeps its position (stamp and
-      # counter unchanged), as Nim's `[]=` overwrites the value in place.
-      let oldStamp = wrap[Z3Int](ctx,
-        checkedSelect(ctx, recv.tabOrdStamp.raw, k.raw))
-      ordered.tabOrdKnown = true
-      ordered.tabOrdStamp = wrap[Z3AnyAst](ctx, checkedStore(ctx,
-        recv.tabOrdStamp.raw, k.raw,
-        ite(wasPresent, oldStamp, recv.tabOrdNext).raw))
-      ordered.tabOrdNext = ite(wasPresent, recv.tabOrdNext,
-                              recv.tabOrdNext + mkInt(1))
-      if recv.tabOrdGated:
-        # RFC-0016 HRV-85d. An element read back with the counter -1 (its
-        # order not known) stays not known.
-        ordered.tabOrdGated = true
-        ordered.tabOrdNext = ite(recv.tabOrdNext < mkInt(0), recv.tabOrdNext,
-                                 ordered.tabOrdNext)
-      ordered.tabOrdFor = newPresent
-    if tabCapacityKnown(recv):
-      # RFC-0016 PRC-05m. Nim's `putImpl`: a present key is overwritten in
-      # place; a new one sizes a storage-less table to 64
-      # (`checkIfInitialized`), else doubles it where `mustRehash` holds at
-      # the count before the insert.
-      let d = recv.tabCap
-      let c = recv.tabSize
-      let rehash = d < c + c div 2 or d - c < mkInt(4)
-      ordered = ordered.withTabCap(simplify(ite(wasPresent, d,
-        ite(d == mkInt(0), mkInt(64), ite(rehash, d * 2, d)))))
-    ordered
+    tableStoreSV(recv, keySV, val)
   of iekTableDel:
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svTable, "`t.del(k)`"): return recv
@@ -6568,34 +6608,7 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
     if containerRecvDeclined(recv, svSet, "`s.incl(x)`"): return recv
     # RFC-0005 S8z: the element at its own width, into its 64-bit cell.
     let elemSV = lower(env, e.mutArg, seqElemLitProto(recv.setElemTy))
-    let elemOpt = setElemTerm(elemSV, recv.setElemTy)   ## RFC-0005 S8u
-    if elemOpt.isNone:
-      queueDegrade(feUnsupportedOp,
-        "iekSetIncl: element lowered to " & plainEnglishSymValKind(elemSV.kind) &
-        " — expected a " & $recv.setElemTy & " (feUnsupportedOp)")
-      return recv
-    let elem = elemOpt.get
-    let sctx = recv.setMembersRaw.ctx
-    let wasMember = wrap[Z3Bool](sctx,
-      checkedSelect(sctx, recv.setMembersRaw.raw, elem.raw))
-    let newMembers = wrap[Z3AnyAst](sctx,
-      checkedStore(sctx, recv.setMembersRaw.raw, elem.raw, mkBool(true).raw))
-    let newSize = ite(wasMember, recv.setSize, recv.setSize + mkInt(1))
-    # RFC-0016 HRV-81d: a NaN is never `==` to a member (setimpl.nim
-    # `inclImpl` + hashcommon.nim `rawGetKnownHCImpl`), so `incl` inserts a
-    # new entry every time: the size grows, and no lookup reaches it.
-    # RFC-0016 HRV-81h: the NaN still marks its canonical cell (`newMembers`
-    # stores at `floatKeyCell`'s quiet NaN): no lookup reads that cell (each
-    # short-circuits on `tabKeyNaN`), and `setEqZ3` reads it as "holds a
-    # NaN", which no `excl` clears (an `excl` of a NaN removes nothing).
-    let nanOpt = tabKeyNaN(elemSV, recv.setElemTy)
-    if nanOpt.isSome:
-      return SymVal(kind: svSet, setMembersRaw: newMembers,
-        setSize: ite(nanOpt.get, recv.setSize + mkInt(1), newSize),
-        setElemTy: recv.setElemTy)
-    SymVal(kind: svSet,
-      setMembersRaw: newMembers,
-      setSize: newSize, setElemTy: recv.setElemTy)
+    setInclSV(recv, elemSV)
   of iekSetExcl:
     let recv = lower(env, e.mutRecv)
     if containerRecvDeclined(recv, svSet, "`s.excl(x)`"): return recv

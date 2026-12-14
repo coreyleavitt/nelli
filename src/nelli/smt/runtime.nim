@@ -12972,6 +12972,11 @@ type
       ## resolved along this replay, in encounter order — `runConcolicFlipImpl`
       ## indexes into this by `targetBranchIndex` to build its flip formula.
       ## Empty for a trace with no branching (G1b's own tests never read it).
+    assumedVars*: HashSet[string]
+      ## RFC-0016 HRV-13e item 2: the names of the Z3 variables bound by an
+      ## ASSUMED binding (`ConcolicParamBinding.assumed`), the solver's stand-in
+      ## for a value the assist cannot state. A flip whose query reaches one
+      ## is not claimed as intended coverage.
     drawVars*: seq[SymVal]
       ## RFC-fuzzer-nextgen G2. The fresh symbolic Z3 var built for each of
       ## the first `min(trace.len, maxDraws)` draws, indexed exactly like
@@ -13324,6 +13329,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var initialPC: seq[Z3Bool]
   var concreteEq: seq[Z3Bool]
   var growths: seq[ConcolicGrowth]
+  var assumedVars: HashSet[string]
   for i in 0 ..< cappedLen:
     let node = trace[i]
     case node.kind
@@ -13771,7 +13777,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             initialPC.add c
           drawOverrides[b.drawIndex] = some(bv)
           env[p.name] = bv
+          if b.assumed: assumedVars.incl p.name
         else:
+          if b.assumed:
+            assumedVars.incl "nelliConcolicDraw" & $b.drawIndex
           # Issue #163 review R26: stamp the param's static Nim width/
           # signedness onto a FRESH copy (never mutate the shared
           # `drawVars[b.drawIndex]` itself — `tConjuncts`/another binding's
@@ -14008,6 +14017,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   drainDedupedByMsg(result.errors, loweringDegradeErrors)
   result.definedFacts = w.definedFacts
   result.drawVars = drawVars
+  result.assumedVars = assumedVars
   result.drawOverrides = drawOverrides
   result.growths = growths
   # Issue #163 review R26 (continued) + the parse-error gap. Both fields'
@@ -14221,6 +14231,46 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
       result[g.insertAt] = trace[g.insertAt]
       result = result[0 ..< g.insertAt] & ins & result[g.insertAt .. ^1]
 
+proc constNamesOf(ctx: Z3Context; t: RawZ3Ast): HashSet[string] =
+  ## The names of the uninterpreted constants (free variables) in `t`.
+  var seen: HashSet[int]
+  var work = @[t]
+  while work.len > 0:
+    let x = work.pop()
+    let id = astId(ctx, x)
+    if id in seen: continue
+    seen.incl id
+    if Z3_get_ast_kind(ctx.raw, x) != Z3_APP_AST: continue
+    let app = Z3_to_app(ctx.raw, x)
+    let n = int(Z3_get_app_num_args(ctx.raw, app))
+    if n == 0:
+      result.incl $Z3_get_symbol_string(ctx.raw,
+        Z3_get_decl_name(ctx.raw, Z3_get_app_decl(ctx.raw, app)))
+    for i in 0 ..< n: work.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+
+proc queryReachesAssumed(ctx: Z3Context; assumed: HashSet[string];
+                         prefix: seq[Z3Bool]; goal: Z3Bool): bool =
+  ## RFC-0016 HRV-13e item 2. True when the variables the flip's goal depends
+  ## on (its cone of influence: the goal's own, then those of every prefix
+  ## conjunct sharing one, to a fixed point) include an assumed one. A prefix
+  ## conjunct on an unrelated variable (every draw's bounds are in the prefix)
+  ## does not count.
+  if assumed.len == 0: return false
+  var cone = constNamesOf(ctx, goal.raw)
+  var sets: seq[HashSet[string]]
+  for c in prefix: sets.add constNamesOf(ctx, c.raw)
+  var taken = newSeq[bool](sets.len)
+  var grew = true
+  while grew:
+    grew = false
+    for i, st in sets:
+      if taken[i]: continue
+      if (st * cone).len > 0:
+        taken[i] = true
+        cone = cone + st
+        grew = true
+  (cone * assumed).len > 0
+
 proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           bindings: seq[ConcolicParamBinding],
                           targetBranchIndex: int,
@@ -14354,9 +14404,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------
     let replay = runConcolicCollectImpl(prog, result.materialized, bindings, settings, maxDraws)
-    var anyAssumed = false
-    for b in bindings:
-      if b.assumed: anyAssumed = true
+    let anyAssumed = queryReachesAssumed(ctx, collected.assumedVars,
+                                         target.prefixPc, negatedTarget)
     let coverage =
       if anyAssumed: ccoUnrelatedCoverage
       elif targetBranchIndex < replay.soundBranches and

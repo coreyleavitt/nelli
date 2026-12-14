@@ -97,6 +97,13 @@ type
     ## element written by name): the array's term before and after it.
 
   Path* = ref object
+    raiseMsgTerm*: Option[Z3String]
+      ## RFC-0016 HRV-13e. The lowered message of the EXPLICIT raise this path
+      ## is carrying to its handler (`raise newException(T, s)` with a message
+      ## the walk does not fold to a literal). Set only by that raise; taken
+      ## (and cleared) at handler entry or a `finally`'s raised walk, which
+      ## bind it to the in-flight record's free string; an implicit defect
+      ## never sets it, and nothing else carries it past the handler.
     nanReads*: seq[Z3Bool]
       ## RFC-0016 SND-19. The `isNaN` facts of the NaN-sign reads this path
       ## made (`LowerSinks.nanSignReads`), in order: each read is exact where
@@ -700,6 +707,8 @@ type
     msg*:    Option[string]
     msgId*:  int  ## RFC-0016 HRV-13b: names the free string standing for
                   ## an unheld (`msg.isNone`) message, one per in-flight record
+    msgBound*: bool ## RFC-0016 HRV-13e: that free string is equal, on the
+                    ## path, to the explicit raise's lowered message
 
   WalkerStatics* = object ## Phase 15 Z4: per-walker state, immutable after parse;
                          ## E1 fills exnTable/userExnHierarchy (empty until E4a),

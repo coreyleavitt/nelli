@@ -145,8 +145,8 @@ suite "HRV-13b: walker version":
 suite "HRV-13b 7: an unheld message is a free string":
   test "!= \"\" on an unheld message is reachable (was a trusted unsat)":
     sat(hNe)
-  test "== \"\" on an unheld message is never a trusted sat (natively unreachable)":
-    notWrong(hEq)
+  test "== \"\" on the message is unsat (HRV-13e: held, `$x` is never empty)":
+    unsat(hEq)
   test "refuting twin: unreachable whatever the message is":
     unsat(hEqX4)
   test "two reads of one exception agree":
@@ -165,7 +165,7 @@ suite "HRV-13b 8: e.msg is the in-flight message":
   test "held":
     sat(eHeld); unsat(eHeldNo)
   test "unheld":
-    sat(eNe); notWrong(eEq); unsat(eEqX4)
+    sat(eNe); unsat(eEq); unsat(eEqX4)
   test "a let of e.msg":
     sat(eLet); unsat(eLetNo)
   test "a write to e.msg is not modelled":

@@ -609,7 +609,7 @@ suite "RFC-0016 D3c-2: the walk_state leaf":
     for l in ws.splitLines:
       if l.startsWith("var ") and "{.threadvar.}" in l:
         tvs.add leadIdent(l[4 .. ^1])
-    check tvs.len == 23   # RFC-0016 K9e: the raise sinks live in LowerSinks only; +2 HRV-13b (currentInFlightMsgId, exnMsgCounter); +2 PRC-41b (fmodTermIds, abstractionSites)
+    check tvs.len == 24   # RFC-0016 K9e: the raise sinks live in LowerSinks only; +2 HRV-13b (currentInFlightMsgId, exnMsgCounter); +2 PRC-41b (fmodTermIds, abstractionSites); +1 HRV-13e (currentInFlightMsgBound)
     for n in tvs:
       checkpoint n
       check resetBody.contains("\n  " & n & " = ")

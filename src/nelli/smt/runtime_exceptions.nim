@@ -37,9 +37,12 @@ proc lowerExnArm*(env: Env, e: IRExpr): SymVal =
     if currentInFlightMsg.isSome:
       SymVal(kind: svString, str: mkString(currentInFlightMsg.get))
     else:
-      queueDegrade(feExnMsgUnheld,
-        "getCurrentExceptionMsg()/e.msg read where the raised message is not " &
-        "held: a free string, a candidate is replayed (feExnMsgUnheld)")
+      # RFC-0016 HRV-13e: an explicit raise's symbolic message is the free
+      # string's value on the path (`msgBound`): held, no degrade.
+      if not currentInFlightMsgBound:
+        queueDegrade(feExnMsgUnheld,
+          "getCurrentExceptionMsg()/e.msg read where the raised message is " &
+          "not held: a free string, a candidate is replayed (feExnMsgUnheld)")
       SymVal(kind: svString,
              str: mkStringVar("__exnMsg#" & $currentInFlightMsgId))
   of iekGetCurrentExn:

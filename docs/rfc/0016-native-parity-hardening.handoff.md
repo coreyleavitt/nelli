@@ -6801,3 +6801,13 @@ PRC-55b landed (walker 797)
 ## 2026-12-12 K2 census repair after PRC-56 and PRC-56b (no walker change)
 
 `tsymex_0016_k2a_census` was red at c41c64b5 on four sites. `pathRootMoved` and `elemMoved` (PRC-56) were transparent `case n.kind` sites (`else: discard`, then a descent into the children); both are now `if`/`elif` chains with the same descent, so no census entry was added and `census.txt` did not grow. `sameIndex` and `cursorIdxSyms` (PRC-56b) end in `else: return false`; both are tagged `# k2: fail-closed:` (an unknown index kind is "not the same" / not admitted, and the caller then declines or leaves the element for `elemMoved` to decline). No soundness bug, no behaviour change, no walker bump.
+
+## 2026-12-13 HRV-13e item 1: a symbolic `newException` message is carried (walker 931)
+
+`raise newException(T, s)` with a symbolic `s` (a parameter, a modelled global, a `&` of those) is exact at the handler: `getCurrentExceptionMsg()` and `e.msg` there are held, no `feExnMsgUnheld`. The raise lowers `s` on its path (`isRaise` in `runtime.nim`, `lowerInExpr` plus `drainScalarRaiseForks`, so a raise inside the message is drained) into `Path.raiseMsgTerm` (one field copied by `forkPathTaintPrimitive`). `routeRaise` at handler entry, and the `isTry` raised-exit walk of a `finally`, take it, clear it, and add `__exnMsg#k == term` to the path pc (`ExnRecord.msgBound`, threadvar `currentInFlightMsgBound`, read in `lowerExnArm`). A `finally` re-attaches the original term to the re-routed raise; `raise` and `raise e` of a bound record carry its string. Only an explicit raise sets the term, so an implicit defect in the arm or after it reads its own free message.
+
+Native (c and cpp, `hello`, index 5): every read after an explicit raise is `hello` (bare re-raise, `raise e`, unmatched inner arm, finally re-route, a finally's own read); a global `$x` is `3`; an IndexDefect after an explicit raise reads `index 5 not in 0 .. 2`. An IndexDefect raised inside a `finally` a ValueError is passing through ends the process silently on c (rc=1) and is caught on cpp: unpinned.
+
+Pins: `tests/tsymex_0016_hrv13e_excmsg_carried.nim` (each exact pin has a refuting twin); `hEq`/`eEq` in `tsymex_0016_hrv13b_excmsg` are now `unsat`. Declined: a finally's own read (`eeNotInHandler`, its normal exit); the finding's `raisedMsg` is not rendered from the model at `solveTargetHit`. `tsymex_0016_d3_include_census` counted 23 threadvars of `walk_state.nim`; `currentInFlightMsgBound` makes 24 (test updated).
+
+HRV-13e now holds items 2 to 4 plus the two declines above.

@@ -542,10 +542,12 @@ proc setInFlightThreadvars*(inFlight: Option[ExnRecord]) {.inline.} =
     currentInFlightTypeId = some(inFlight.get.typeId)
     currentInFlightMsg = inFlight.get.msg
     currentInFlightMsgId = inFlight.get.msgId
+    currentInFlightMsgBound = inFlight.get.msgBound
   else:
     currentInFlightTypeId = none(string)
     currentInFlightMsg = none(string)
     currentInFlightMsgId = 0
+    currentInFlightMsgBound = false
 
 proc currentFrameId*(): int =
   ## RFC-0005 S9 (a `lowerHooks` field, read by `runtime_closures.nim`). The live walk's

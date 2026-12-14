@@ -4964,12 +4964,15 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
     var raiseTypeId = stmt.raiseTypeId
     var raiseMsg = none(string)   # RFC-0016 HRV-12: per path, below
     var held = false              # RFC-0016 HRV-21b: a handler binding's value
+    var raiseBoundId = 0          # RFC-0016 HRV-13e: the re-raised record's bound message id
     if stmt.raiseSlot.len > 0:
       var found = false
       for i in countdown(w.frame.boundExns.high, 0):
         if w.frame.boundExns[i].slot == stmt.raiseSlot:
           raiseTypeId = w.frame.boundExns[i].exn.typeId
           raiseMsg = w.frame.boundExns[i].exn.msg
+          if w.frame.boundExns[i].exn.msgBound:
+            raiseBoundId = w.frame.boundExns[i].exn.msgId
           found = true
           break
       if not found:
@@ -4987,6 +4990,7 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         let exn = w.frame.inFlightExn.get
         raiseTypeId = exn.typeId
         raiseMsg = exn.msg
+        if exn.msgBound: raiseBoundId = exn.msgId
       elif w.frame.handlerStack.len == 0:
         # Bare `raise` at top level with nothing to re-raise → classified
         # error. Round-6 N37: was a raw `raise (ref
@@ -5030,7 +5034,30 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       # carries the in-flight one), not the first path's.
       let pathMsg = if stmt.raiseIsReraise or held: raiseMsg
                     else: evalRaiseMsg(p.env, stmt.raiseMsg)
-      survivors.add routeRaise(p, raiseTypeId, pathMsg, w)
+      # RFC-0016 HRV-13e: a message the walk does not fold is lowered on the
+      # path and travels on it (`Path.raiseMsgTerm`) to the handler, which
+      # binds it. It is evaluated before the raise, as Nim does, so a
+      # raise inside it is drained like any expression's. A re-raise of an
+      # exception whose message was bound carries that record's string,
+      # equal to the original on every descendant of the handler's path.
+      var rps = @[p]
+      if (stmt.raiseIsReraise or held):
+        if raiseBoundId > 0:
+          let c = forkPath(p, p.pc, p.env)
+          c.raiseMsgTerm = some(mkStringVar("__exnMsg#" & $raiseBoundId))
+          rps = @[c]
+      elif pathMsg.isNone and stmt.raiseMsg != nil:
+        rps = @[]
+        let (mv, pb) = lowerInExpr(p, stmt.raiseMsg, w)
+        for cp in drainScalarRaiseForks(pb, w):
+          if mv.kind == svString:
+            let c = forkPath(cp, cp.pc, cp.env)
+            c.raiseMsgTerm = some(mv.str)
+            rps.add c
+          else:
+            rps.add cp
+      for rp in rps:
+        survivors.add routeRaise(rp, raiseTypeId, pathMsg, w)
     exact(survivors)
   of isTry:
     case w.mode  ## RFC-fuzzer-nextgen G1a seam — inert until G1b/G2.
@@ -5138,19 +5165,31 @@ proc walkStmt(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
       for rc in raisedConts:
         if w.shouldStop: return exact(survivors)
         let savedInFlight = w.frame.inFlightExn
+        # RFC-0016 HRV-13e: the explicit raise's message term is bound to
+        # the record's string for the finally's walk and then re-attached to
+        # the re-routed raise (the finally's own raises carry their own).
+        let rcTerm = rc.path.raiseMsgTerm
+        let rcMsgId = (inc exnMsgCounter; exnMsgCounter)
+        var rcPath = rc.path
+        if rcTerm.isSome and rc.msg.isNone:
+          rcPath = forkPath(rcPath, rcPath.pc &
+            @[mkStringVar("__exnMsg#" & $rcMsgId) == rcTerm.get], rcPath.env)
+        rcPath.raiseMsgTerm = none(Z3String)
         w.frame.inFlightExn = some(ExnRecord(typeId: rc.typeId, msg: rc.msg,
-                                                  msgId: (inc exnMsgCounter; exnMsgCounter)))
+                                                  msgId: rcMsgId,
+                                                  msgBound: rcTerm.isSome and rc.msg.isNone))
         setInFlightThreadvars(w.frame.inFlightExn)   ## Phase 15 E8
         # RFC-0005 S8l: a `return` here declines; S8m: so does a jump that
         # leaves this finally.
         w.frame.raisedFinallyLoops.add w.loopStack.len
-        let finallyNormal = walk(stmt.tryFinally, @[rc.path], w)
+        let finallyNormal = walk(stmt.tryFinally, @[rcPath], w)
         discard w.frame.raisedFinallyLoops.pop()
         w.frame.inFlightExn = savedInFlight
         setInFlightThreadvars(w.frame.inFlightExn)   ## Phase 15 E8
         for fp in finallyNormal:
           if w.shouldStop: return exact(survivors)
           # Finally fell through on this sub-path → re-propagate the ORIGINAL.
+          fp.raiseMsgTerm = rcTerm
           survivors.add routeRaise(fp, rc.typeId, rc.msg, w)
       exact(survivors)
   of isDeref, isNew, isDerefWrite:
@@ -7352,8 +7391,19 @@ proc routeRaise(p: Path, typeId: string, msg: Option[string],
         let loopCut = min(hf.loopLen, w.loopStack.len)
         let savedLoops = w.loopStack[loopCut .. ^1]
         w.loopStack.setLen(loopCut)
+        # RFC-0016 HRV-13e: an explicit raise's lowered message is bound to
+        # this record's string on the handler's path, and consumed: nothing
+        # the arm raises afterwards inherits it.
+        let hMsgId = (inc exnMsgCounter; exnMsgCounter)
+        let hTerm = rp.raiseMsgTerm
+        if hTerm.isSome:
+          rp = forkPath(rp, rp.pc &
+            (if msg.isNone: @[mkStringVar("__exnMsg#" & $hMsgId) == hTerm.get]
+             else: newSeq[Z3Bool]()), rp.env)
+          rp.raiseMsgTerm = none(Z3String)
         w.frame.inFlightExn = some(ExnRecord(typeId: typeId, msg: msg,
-                                                  msgId: (inc exnMsgCounter; exnMsgCounter)))
+                                                  msgId: hMsgId,
+                                                  msgBound: hTerm.isSome and msg.isNone))
         setInFlightThreadvars(w.frame.inFlightExn)   ## Phase 15 E8: mirror into
                                                      ## the lower-time threadvars
                                                      ## so getCurrent* see this exn

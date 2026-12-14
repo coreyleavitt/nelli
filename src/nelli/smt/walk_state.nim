@@ -295,6 +295,10 @@ var currentInFlightMsgId* {.threadvar.}: int
   ## of the free string `getCurrentExceptionMsg()` reads when the message is
   ## not held (`currentInFlightMsg.isNone`), so two reads in one handler agree.
 
+var currentInFlightMsgBound* {.threadvar.}: bool
+  ## RFC-0016 HRV-13e. `ExnRecord.msgBound` of the in-flight exception: its
+  ## free string `__exnMsg#<id>` is equated to the raised message on the path.
+
 var exnMsgCounter* {.threadvar.}: int
   ## RFC-0016 HRV-13b. Monotonic per run; each in-flight record gets one.
 
@@ -759,6 +763,7 @@ proc resetWalkState*(maxSplitParts: int) =
   currentInFlightMsg = none(string)
   currentExnRefCounter = 0
   currentInFlightMsgId = 0
+  currentInFlightMsgBound = false
   exnMsgCounter = 0
   lastGetCurrentExnRef = (sortName: "", typeTag: "")
 
@@ -802,7 +807,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     currentMaxSplitParts, regexRecDefConds, regexRecFactConds, regexPointSites,
     regexLimitSites, stripDecompConds, stripSynthCounter,
     currentInFlightTypeId, currentInFlightMsg, currentExnRefCounter,
-    currentInFlightMsgId, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter,
+    currentInFlightMsgId, currentInFlightMsgBound, exnMsgCounter, lastGetCurrentExnRef, currentLowerSinks, degradeSymCounter,
     fmodTermIds, abstractionSites)
 
 registerThreadStateRelease(releaseThreadState)

@@ -2196,6 +2196,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13h_tablegrow",
             "tsymex_0016_hrv13h_tablegrow_reach",
             "tsymex_0016_hrv13h_rejectfold",
+            "tsymex_0016_hrv13h_varbound",
             "tsymex_0016_hrv13h_mapped_compound",
             "tsymex_0016_hrv13h_mapped_flatmap",
             "tsymex_0016_hrv13h_assumed_scope",

@@ -105,7 +105,12 @@ import softlink
 # than-before defaults. `identity`/`affine`/`predicated` (the RFC's own
 # headline category) ARE fully wired.
 
-proc unwrapValueExpr(n: NimNode): NimNode =
+var varResolvedSeen {.compileTime.} = false
+  ## RFC-0016 HRV-13h. Set when `unwrapValueExpr` replaced a `var` by its
+  ## initializer: the bindings built from that expression are a hypothesis the
+  ## bridge must confirm against the native value (`confirmNative`).
+
+proc unwrapValueExpr(n: NimNode; vars = true): NimNode =
   ## Peel wrapper nodes that carry no semantic content of their own down to
   ## the expression they wrap: `nnkHiddenStdConv`/`nnkHiddenCallConv` (last
   ## child is the real value), `nnkStmtListExpr`/`nnkStmtList` (last
@@ -124,8 +129,15 @@ proc unwrapValueExpr(n: NimNode): NimNode =
     of nnkSym:
       # RFC-0016 HRV-13e item 2: a strategy bound by `let` (or `const`) is its
       # initializer, which an immutable binding cannot change between the
-      # binding and the use. A `var`, a parameter and a field are not.
-      if cur.symKind notin {nskLet, nskConst}: return cur
+      # binding and the use. A `var` can (it may be reassigned before the
+      # run); HRV-13h resolves it too, as a HYPOTHESIS the bridge confirms
+      # against the value the native run received. A parameter and a field
+      # stay unresolved. A `var` is resolved only where the expression is a
+      # strategy or a function VALUE (`vars`); a lambda body's own locals are
+      # never replaced by their initializers.
+      if cur.symKind notin {nskLet, nskConst} and
+         not (vars and cur.symKind == nskVar): return cur
+      if cur.symKind == nskVar: varResolvedSeen = true
       let impl = cur.getImpl
       if impl.kind notin {nnkIdentDefs, nnkConstDef} or impl.len != 3 or
          impl[2].kind == nnkEmpty:
@@ -170,7 +182,7 @@ proc procShapeOf(raw: NimNode): tuple[ok: bool, paramName: string, body: NimNode
       body = last
   elif body.kind == nnkAsgn and body[0].kind == nnkSym and body[0].strVal == "result":
     body = body[1]
-  (true, paramName, unwrapValueExpr(body))
+  (true, paramName, unwrapValueExpr(body, vars = false))
 
 proc affineOf(e: NimNode, paramName: string): Option[tuple[a, b: int64]] =
   ## Recognize a literal-affine expression (`+`/`-`/`*` over the sole param
@@ -178,7 +190,7 @@ proc affineOf(e: NimNode, paramName: string): Option[tuple[a, b: int64]] =
   ## constant, etc. Anything outside this closed shape (another free
   ## identifier, a non-`+`/`-`/`*` op, `param*param`) returns `none` — the
   ## caller degrades to `dkOpaque`, never guesses.
-  let e = unwrapValueExpr(e)
+  let e = unwrapValueExpr(e, vars = false)
   case e.kind
   of nnkSym, nnkIdent:
     if e.strVal == paramName: some((1'i64, 0'i64)) else: none((int64, int64))
@@ -240,7 +252,7 @@ proc predicateOf(e: NimNode, paramName: string): Option[PredicateSpec] =
   ## whichever one reduces to `a == 0` under `affineOf`) for the closed
   ## comparison-op set. `not (…)` unwraps and negates (best-effort — covers
   ## a `!=` that itself desugars through a `not`).
-  let e = unwrapValueExpr(e)
+  let e = unwrapValueExpr(e, vars = false)
   if e.kind == nnkPrefix and e.len == 2 and e[0].kind in {nnkSym, nnkIdent} and e[0].strVal == "not":
     let inner = predicateOf(e[1], paramName)
     if inner.isSome:
@@ -504,7 +516,7 @@ proc straightLineValue(procNode: NimNode; allowCase = false): NimNode =
   if last.kind == nnkAsgn and last[0].kind == nnkSym and last[0].strVal == "result":
     last = last[1]
   if bad(last): return nil
-  unwrapValueExpr(last)
+  unwrapValueExpr(last, vars = false)
 
 proc substituteSyms(n: NimNode, formals, actuals: seq[NimNode]): NimNode =
   if n.kind == nnkSym:
@@ -956,6 +968,7 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     stmts.add liftedDef
 
   # RFC-0016 HRV-13d: a compound strategy binds from its draw layout.
+  varResolvedSeen = false
   var layoutNode = compoundLayoutOf(strat)
   var walkSym = propSym
   let mapped = mappedPlanOf(strat, propSym)
@@ -968,12 +981,18 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
       quote do: ConcolicParamBinding(kind: cbLayout, layout: `layoutNode`)
     else:
       bindingExprFor(classifyStrategyExpr(strat), newLit(0))
+  # HRV-13h: a binding read through a `var` is confirmed natively; a `let`
+  # or `const` one is exact by immutability. (A mapped plan binds the draws
+  # the wrapper takes, not the value the property gets, so a `var` under one
+  # never confirms: no claim, which is sound.)
+  let confirmLit = newLit(varResolvedSeen)
   stmts.add quote do:
     block:
       let nelliConcolicBridge = proc (nelliTrace: seq[ChoiceNode];
                                       nelliTargetBranchIndex: int): ConcolicBridgeResult {.closure.} =
         let nelliBindings = @[`bindingNode`]
-        let nelliFlip = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
+        var nelliFlip = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
+        nelliFlip.confirmNative = `confirmLit`
         ConcolicBridgeResult(flip: nelliFlip, construct: wckIf)
       # S1b2: the production path is guarded by construction. Same
       # wrapper the degrade suite drives directly — no test-only variant.

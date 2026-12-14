@@ -6936,3 +6936,48 @@ now 0; twin without rejection still claims; a `filter` the walker models was
 already excluded by the solver). Mutation (demotion disabled): the pin goes
 red with intended 38. The value comparison and `nskVar` resolution remain the
 next slice (varbound-design step 4 remainder).
+
+## HRV-13h: var-bound strategies, native value confirmation
+
+A strategy bound by `var` now resolves to its initializer (`unwrapValueExpr`,
+`concolic.nim`, only where the expression is a strategy or function value; a
+lambda body's own locals are never resolved). The layout is a hypothesis: the
+assist sets `ConcolicFlipResult.confirmNative` (a compile-time flag raised when
+a `var` was resolved).
+
+- The collect (`runtime.nim`, `bindLayout` and the scalar arms) builds the bound
+  value as a by-product of the same draw walk, flattened to `ConcolicScalar`s
+  (`concolictaxonomy.nim`): ints, bools, float bits and strings in IR order, a
+  seq preceded by its length, a table or set as its count then entries sorted
+  by key (`flattenEntries`, shared by both sides). The re-collect of the
+  materialized seed stores it on `ConcolicFlipResult.boundValue`/`boundKnown`
+  (known only for one parameter with nothing free, assumed or concretized).
+- `choiceSeqTargetWorker` flattens the generated value (`flattenConcolic`) into
+  `Observation.nativeValue` while `captureNativeValue` (threadvar, set around
+  the bridge's native run) is on. A process worker or an unflattenable type
+  yields none.
+- `tryConcolicBridge`: with `confirmNative`, an intended claim survives only if
+  `boundKnown` and the native value equals `boundValue`; otherwise it is
+  demoted with the rejection demotion, before the fold and retention.
+
+Scope decision (departs from the design's "every binding"): the check applies to
+var-resolved bindings only. Applied to all it broke `hrv13h_mapped` (5 tests: a
+mapped plan binds the wrapper's draws, not the value the property receives, so
+the two never compare) and `hrv13e_seed_retention` (2 tests: stub bridges
+state no bound value). `let`/`const` stay exact by immutability. A `var` under a
+mapped plan never confirms (no claim, sound but imprecise).
+
+Evidence: `tsymex_0016_hrv13h_varbound` rc=0, 4 OK / 0 FAILED. Neighbours rc=0:
+rejectfold 3/0, declines 6/0, mapped 10/0, recseq 6/0, choiceflip 11/0,
+seed_retention 8/0, tfuzzconcolicassist 4/0, tfuzzconcolicbridge 13/0,
+hrv13d_concolic_compound 16/0. Mutation B (compare lengths): rc=1, the swapped
+twin claims (3 OK / 1 FAILED). Mutation A (missing native value counts as
+confirmed): NOT killed (rc=0, 4/0); an in-process run always has a native
+value, so the case is reachable only with a process worker or an unflattenable
+type, and has no pin yet. The RED pin was not run against the pre-change tree;
+it is red by construction (the old declines pin asserted the opposite).
+
+Remainder: a pin for mutation A (an unflattenable parameter type under a
+reassigned var); filter twin (iii) from the design; `tsymex_phase15_CR2_cachekey`
+and walker version untouched (no walker semantics changed); wiring-audit and
+code-review; no sweep or eos run.

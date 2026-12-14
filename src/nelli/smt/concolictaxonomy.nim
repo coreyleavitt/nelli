@@ -32,12 +32,20 @@
 ## (`foldFlipResult`) or one admission decision (`recordAdmitOutcome`) at a
 ## time, keyed by construct.
 
-import std/[tables, strutils]
+import std/[tables, strutils, sets, algorithm]
 import ../choice
 import ./soundness
 import ./errorkind
 
 type
+  ConcolicScalar* = tuple[isStr: bool, i: int64, s: string]
+    ## RFC-0016 HRV-13h (var-bound strategies). One scalar of a flattened
+    ## concrete value: an integer, a bool (0/1), a float (its bits) or a
+    ## string. A parameter's bound value and the value a native run received
+    ## are both flattened to a `seq` of these, in declaration order, so the
+    ## two compare with `==`. A seq or list is preceded by its length; a table
+    ## or set by its entry count, then its entries sorted by key.
+
   WalkerConstructKind* = enum
     ## The walker-dispatch constructs `wmFollowConcrete` (RFC-fuzzer-nextgen
     ## G1b, widened by R14 — see `docs/rfc/0003-fuzzer-nextgen.handoff.md`'s R14
@@ -290,6 +298,19 @@ type
     input*: seq[ChoiceNode]
 
   ConcolicFlipResult* = object
+    confirmNative*: bool
+      ## RFC-0016 HRV-13h. The binding was read through a `var`, so an
+      ## intended claim stands only if the native run's value equals
+      ## `boundValue`. `false` for a `let`/`const` binding (exact by
+      ## immutability) and for a hand-built result.
+    boundKnown*: bool
+      ## RFC-0016 HRV-13h. True when `boundValue` states the whole value the
+      ## parameter was bound to for the MATERIALIZED seed (every part of it
+      ## from a draw the binding explains). A free, assumed or concretized
+      ## binding states none, and no claim over it is native-confirmable.
+    boundValue*: seq[ConcolicScalar]
+      ## The flattened value the binding bound for `materialized`, produced
+      ## by the same draw walk (`bindLayout`) that builds the symbolic value.
     outcome*:         ConcolicFlipOutcome
     coverage*:        ConcolicCoverageOutcome
     materialized*:    seq[ChoiceNode]
@@ -715,3 +736,90 @@ proc drawsSymbolicated*(y: ConcolicYield): int = y.collect.drawsSymbolicated
 proc paramsConcretized*(y: ConcolicYield): int = y.collect.paramsConcretized
 proc unsupportedDrawKinds*(y: ConcolicYield): int = y.collect.unsupportedDrawKinds
 proc ambiguousBranches*(y: ConcolicYield): int = y.collect.ambiguousBranches
+
+
+# ---- RFC-0016 HRV-13h: the flattened concrete form ---------------------------
+
+func cscInt*(v: int64): ConcolicScalar = (false, v, "")
+func cscStr*(v: string): ConcolicScalar = (true, 0'i64, v)
+
+func cmpScalarKey(a, b: seq[ConcolicScalar]): int =
+  if a.len == 0 or b.len == 0: return cmp(a.len, b.len)
+  if a[0].isStr: cmp(a[0].s, b[0].s) else: cmp(a[0].i, b[0].i)
+
+proc flattenEntries*(entries: seq[seq[ConcolicScalar]], isTable: bool
+                    ): seq[ConcolicScalar] =
+  ## The one flattening of a table's or set's entries, shared by the binding
+  ## (entries in draw order, a repeated key's LAST write wins) and the native
+  ## value: the count of distinct keys, then each entry sorted by key.
+  var uniq: seq[seq[ConcolicScalar]]
+  for e in entries:
+    var hit = false
+    for k in 0 ..< uniq.len:
+      if e.len > 0 and uniq[k].len > 0 and uniq[k][0] == e[0]:
+        uniq[k] = e
+        hit = true
+        break
+    if not hit: uniq.add e
+  uniq.sort(cmpScalarKey)
+  result.add cscInt(uniq.len.int64)
+  for e in uniq: result.add e
+
+proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
+  ## Flatten a native value into the concrete form, in the order the IR lays
+  ## its parts out. False (and `o` unspecified) for a type with no flat form
+  ## (a ref, a cstring, a case object): the caller then has no value to
+  ## confirm against.
+  when T is bool:
+    o.add cscInt(if x: 1 else: 0)
+    true
+  elif T is enum or T is char:
+    o.add cscInt(int64(ord(x)))
+    true
+  elif T is SomeInteger:
+    when T is uint64 or T is uint:
+      o.add cscInt(cast[int64](x))
+    else:
+      o.add cscInt(int64(x))
+    true
+  elif T is SomeFloat:
+    o.add cscInt(cast[int64](float64(x)))
+    true
+  elif T is string:
+    o.add cscStr(x)
+    true
+  elif T is seq:
+    o.add cscInt(x.len.int64)
+    for e in x:
+      if not flattenConcolic(e, o): return false
+    true
+  elif T is array:
+    for e in x:
+      if not flattenConcolic(e, o): return false
+    true
+  elif T is Table or T is OrderedTable:
+    var entries: seq[seq[ConcolicScalar]]
+    for k, v in x.pairs:
+      var one: seq[ConcolicScalar]
+      if not flattenConcolic(k, one) or not flattenConcolic(v, one): return false
+      entries.add one
+    o.add flattenEntries(entries, true)
+    true
+  elif T is HashSet or T is OrderedSet:
+    var entries: seq[seq[ConcolicScalar]]
+    for k in x:
+      var one: seq[ConcolicScalar]
+      if not flattenConcolic(k, one): return false
+      entries.add one
+    o.add flattenEntries(entries, false)
+    true
+  elif T is tuple:
+    for f in fields(x):
+      if not flattenConcolic(f, o): return false
+    true
+  elif T is object and compiles(for f in fields(x): discard):
+    for f in fields(x):
+      if not flattenConcolic(f, o): return false
+    true
+  else:
+    false

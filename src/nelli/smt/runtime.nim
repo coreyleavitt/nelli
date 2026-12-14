@@ -13118,6 +13118,13 @@ type
       ## resolved along this replay, in encounter order — `runConcolicFlipImpl`
       ## indexes into this by `targetBranchIndex` to build its flip formula.
       ## Empty for a trace with no branching (G1b's own tests never read it).
+    boundKnown*: bool
+      ## RFC-0016 HRV-13h. `bound` states the whole value the parameter was
+      ## bound to for THIS trace: one parameter, every part of it from a draw
+      ## the binding explains (nothing free, assumed or concretized).
+    bound*: seq[ConcolicScalar]
+      ## The flattened bound value, built by the same draw walk that builds the
+      ## symbolic one (`bindLayout` and the scalar arms), in IR order.
     assumedVars*: HashSet[string]
       ## RFC-0016 HRV-13e item 2: the names of the Z3 variables bound by an
       ## ASSUMED binding (`ConcolicParamBinding.assumed`), the solver's stand-in
@@ -13509,6 +13516,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var growths: seq[ConcolicGrowth]
   var choices: seq[ConcolicChoice]
   var assumedVars: HashSet[string]
+  var bound: seq[ConcolicScalar]   ## HRV-13h: the bound value, flattened
   for i in 0 ..< cappedLen:
     let node = trace[i]
     case node.kind
@@ -13687,12 +13695,17 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let identity = lay.kind == clLeaf and lay.lA == 1 and lay.lB == 0 and
                      lay.lConjuncts.len == 0
       if lay.kind == clLeaf and ty.kind == itInt and concolicIntRepresentable(node):
+        bound.add cscInt(lay.lA *% toInt64(node.intVal) +% lay.lB)
         return layoutIntLeaf(ty, i, lay)
       if identity and ty.kind == itBool:
+        bound.add cscInt(if node.boolVal: 1 else: 0)
         return drawVars[i]
       if identity and ty.kind in {itFloat64, itString}:
         let lv = concolicLinkedNonInt(ty, node, drawVars[i])
-        if lv.isSome: return lv.get
+        if lv.isSome:
+          bound.add(if ty.kind == itString: cscStr(node.strVal)
+                    else: cscInt(cast[int64](node.floatVal)))
+          return lv.get
       # An opaque `map` over an int draw: the component binds as the raw
       # draw, ASSUMED (as a scalar parameter does), so a flip over it solves
       # the draw and is never counted as intended coverage.
@@ -13805,12 +13818,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if lay.parts.len != 1 or ty.kind != itInt:
         ok = false
         return
+      let boundMark = bound.len
       let inner = bindLayout(ty, lay.parts[0], name, cur, trailing, stringBacked, ok)
       if not ok: return
       # A bit-vector value is mapped; a free or assumed one (an opaque draw
       # below) stays as it is: nothing over it is claimed either way.
       if inner.kind in {svBV8, svBV16, svBV32, svBV64} and
          not (lay.pA == 1 and lay.pB == 0):
+        if bound.len == boundMark + 1:
+          bound[^1].i = lay.pA *% bound[^1].i +% lay.pB
         return binBV(binBV(inner, bvConst(ty, lay.pA), `*`),
                      bvConst(ty, lay.pB), `+`)
       return inner
@@ -13851,6 +13867,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         ok = false
         return
       var acc = defaultZero(ty, name)
+      let boundMark = bound.len
       if isTab: acc = acc.withTabCap(mkInt(64))
       let concretizedBefore = counters.paramsConcretized
       var n = 0
@@ -13880,6 +13897,16 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if counters.paramsConcretized != concretizedBefore:
         ok = false
         return
+      block foldBound:
+        # The entries bound, as the native value flattens them (HRV-13h).
+        let per = lay.parts.len
+        var entries: seq[seq[ConcolicScalar]]
+        var at = boundMark
+        while at + per <= bound.len:
+          entries.add bound[at ..< at + per]
+          at += per
+        bound.setLen(boundMark)
+        bound.add flattenEntries(entries, isTab)
       # RFC-0016 HRV-13e item 2: a trailing table or set of int entries may
       # be grown by a flip, as a list is: `extra` more entries (each guarded
       # by its continue being true), `concolicGrowSlots` at most and never
@@ -13957,6 +13984,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       var conts: seq[int]
       var elemDraws: seq[int]
       var elems: seq[SymVal]
+      let boundMark = bound.len
       while true:
         if cur >= cappedLen or trace[cur].kind != ckBoolean:
           ok = false
@@ -13969,6 +13997,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         elems.add bindLayout(ty.seqElemTy, lay.parts[0],
                              name & ".data." & $elems.len, cur, false, false, ok)
         if not ok: return
+      bound.insert(cscInt(elems.len.int64), boundMark)
       # A seq whose element type the model does not back is a placeholder
       # (`allocateSym`): nothing is bound into it.
       if ty.seqUnsupportedFieldReason.len > 0 or not isBackedSeqElemTy(ty.seqElemTy):
@@ -14121,6 +14150,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     if linkIdx >= 0 and linkIdx < cappedLen and p.ty.kind in {itFloat64, itString}:
       let lv = concolicLinkedNonInt(p.ty, trace[linkIdx], drawVars[linkIdx])
       if lv.isSome:
+        bound.add(if p.ty.kind == itString: cscStr(trace[linkIdx].strVal)
+                  else: cscInt(cast[int64](trace[linkIdx].floatVal)))
         env[p.name] = lv.get
         continue
     # RFC-0016 HRV-13c: a compound param (a tuple, an array, a seq) or a
@@ -14142,6 +14173,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedGrowths = growths.len
       let savedChoices = choices.len
       let savedConcretized = counters.paramsConcretized
+      let savedBound = bound.len
       var cur = 0
       var ok = true
       let sv = bindLayout(p.ty, b.layout, p.name, cur, true, p.isStringBacked, ok)
@@ -14157,6 +14189,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       growths.setLen(savedGrowths)
       choices.setLen(savedChoices)
       counters.paramsConcretized = savedConcretized
+      bound.setLen(savedBound)
     # A Table or HashSet (a `tables`/`sets` strategy) is not one draw either:
     # the int literal below mis-sorts it (a `FieldDefect` on `width`).
     if p.ty.kind in {itTuple, itArray, itSeq, itFloat32, itTable, itSet}:
@@ -14171,6 +14204,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           concolicIntRepresentable(trace[b.drawIndex])) or
          (p.ty.kind == itBool and trace[b.drawIndex].kind == ckBoolean))
       if transparentAndInBounds:
+        if p.ty.kind == itBool:
+          bound.add cscInt(if trace[b.drawIndex].boolVal: 1 else: 0)
+        else:
+          bound.add cscInt(toInt64(trace[b.drawIndex].intVal))
         if useBV:
           # R16: the draw's own symbolic var (`drawVars[b.drawIndex]`) stays
           # an unbounded Z3Int (Step 2 symbolicates every draw the same way,
@@ -14253,6 +14290,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         p.ty.kind == itInt and trace[b.tDrawIndex].kind == ckInteger and
         concolicIntRepresentable(trace[b.tDrawIndex])
       if transparentAndInBounds:
+        bound.add cscInt(b.tA *% toInt64(trace[b.tDrawIndex].intVal) +% b.tB)
         if useBV:
           # Issue #163 review R25 (was: concretize to a ground literal,
           # sacrificing this param's flip-ability — see the historical note
@@ -14443,6 +14481,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   result.definedFacts = w.definedFacts
   result.drawVars = drawVars
   result.assumedVars = assumedVars
+  result.bound = bound
+  result.boundKnown = prog.params.len == 1 and bound.len > 0 and
+                      counters.paramsConcretized == 0 and assumedVars.len == 0
   result.drawOverrides = drawOverrides
   result.growths = growths
   result.choices = choices
@@ -14893,6 +14934,10 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       h = (h xor uint64(replay.branchTrace[k].armTaken + 2)) * 1099511628211'u64
     h = (h xor uint64(replay.soundBranches)) * 1099511628211'u64
     result.replayPath = h
+    # RFC-0016 HRV-13h: the value the materialized seed bound, for the
+    # native confirmation of the claim (`tryConcolicBridge`).
+    result.boundKnown = replay.boundKnown
+    result.boundValue = replay.bound
     finish(outcome, coverage)
   elif sawTimeout:
     finish(cfoTimedOut, ccoNotApplicable)

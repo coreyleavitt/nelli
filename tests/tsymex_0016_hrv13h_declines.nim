@@ -43,7 +43,6 @@ template run(strat, prop: untyped): FuzzReport =
     fuzz(strat, inProcessTarget(prop), frontier,
          FuzzSettings(seed: 42'u64, maxIterations: 60), assist = assist)
 
-var varPair = map(integers(0, 100000), integers(0, 100000))
 let letPair = map(integers(0, 100000), integers(0, 100000))
 
 # A closure VALUE: its body is not recoverable, so it cannot be walked.
@@ -75,10 +74,9 @@ suite "HRV-13e item 2 declines: shapes that bind free":
       @[ConcolicParamBinding(kind: cbLayout, layout: free)], 0).coverage ==
       ccoIntendedCovered
 
-  test "a var-bound product binds free; its let-bound twin is bound":
-    let a = run(varPair, pairGate)
-    check a.stats.concolicYield.intendedCovered == 0
-    check a.stats.concolicYield.paramsConcretized > 0
+  test "a let-bound product is bound":
+    # Its `var` twin is bound too, and confirmed against the native value
+    # (`tsymex_0016_hrv13h_varbound`).
     let b = run(letPair, pairGate)
     check b.coverageHits == 2
     check b.stats.concolicYield.paramsConcretized == 0

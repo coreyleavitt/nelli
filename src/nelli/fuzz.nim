@@ -759,6 +759,11 @@ type
       ## any `vInteresting`/`vTimedOut` a `Target` doesn't (yet) classify. Dedup
       ## and oracle logic should prefer this over parsing `message`.
     runResult*: RunResult
+    nativeValue*: Option[seq[ConcolicScalar]]
+      ## RFC-0016 HRV-13h. The value the property received, flattened to the
+      ## concrete form (`flattenConcolic`), for an in-process worker that was
+      ## asked to capture it (`captureNativeValue`); `none` for a process
+      ## worker, a value with no flat form, or a run that never generated.
     symexDbErrors*: seq[string]
       ## CR4-M1. The symex DB errors the property made during this run, for a
       ## producer that ran it out of process (an isolated worker child sends
@@ -1426,6 +1431,11 @@ proc newWorker*[T](submitImpl: proc(input: ChoiceSeq): Observation[T] {.closure.
   ## below is this module's own use of it.
   Worker[T](submitImpl: submitImpl)
 
+var captureNativeValue {.threadvar.}: bool
+  ## RFC-0016 HRV-13h. Set by `tryConcolicBridge` around the native run of a
+  ## materialized seed, so the in-process worker flattens the value it
+  ## generated (an ordinary run pays nothing).
+
 proc choiceSeqTargetWorker[T](s: Strategy[T]; target: Target[T]): Worker[T] =
   ## RFC-fuzzer-nextgen E1/E5: the shared ChoiceSeq->value->`Target.run`
   ## bridge — a `Worker[T]` over ANY `Target[T]`, in-process (E1) or an
@@ -1447,7 +1457,10 @@ proc choiceSeqTargetWorker[T](s: Strategy[T]; target: Target[T]): Worker[T] =
       x = s.generate(ds)
     except Rejection, Overrun:
       return Observation[T](verdict: vRejected)
-    target.run(x))
+    var flat: seq[ConcolicScalar]
+    let haveFlat = captureNativeValue and flattenConcolic(x, flat)
+    result = target.run(x)
+    if haveFlat: result.nativeValue = some(flat))
 
 proc newInProcessWorker*[T](s: Strategy[T]; target: Target[T]): Worker[T] =
   ## The in-process `Worker` (C2): `choiceSeqTargetWorker` over an in-process
@@ -2000,8 +2013,21 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
                  flip.materialized.len > 0
     var obs: Observation[T]
     if solved:
-      obs = o.run(flip.materialized)
-      if obs.verdict == vRejected and flip.coverage == ccoIntendedCovered:
+      captureNativeValue = true
+      try: obs = o.run(flip.materialized)
+      finally: captureNativeValue = false
+      # HRV-13h: for a binding read through a `var`, the claim also needs the
+      # value the binding stated for the seed to BE the value the native run
+      # received. A `var` strategy
+      # reassigned after its initializer, an opaque `map`, a binding the
+      # walk cannot state: each leaves the arm the solver aimed at untaken
+      # natively. No stated value, no native value, or a different value is
+      # no claim.
+      let confirmed = not flip.confirmNative or
+                      (flip.boundKnown and obs.nativeValue.isSome and
+                       obs.nativeValue.get == flip.boundValue)
+      if (obs.verdict == vRejected or not confirmed) and
+         flip.coverage == ccoIntendedCovered:
         flip.coverage = ccoUnrelatedCoverage
         dec flip.flipCounters.byCoverage[ccoIntendedCovered]
         inc flip.flipCounters.byCoverage[ccoUnrelatedCoverage]

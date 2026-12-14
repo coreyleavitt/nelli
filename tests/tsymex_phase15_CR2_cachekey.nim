@@ -2038,7 +2038,9 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 PRC-55d (795->906, a placeholder): a `{.cursor.}` over a type with a lifecycle hook, or holding one, is exact: a bitwise bind that runs no `=copy` and no `=destroy`. Verdicts change (`feLocalPragma` -> exact); key bytes change for such a cursor.
     check parseInt(symexWalkerVersion) >= 796
     ## RFC-0016 PRC-55b (796->907, a placeholder): a `{.cursor.}` over an aggregate holding managed memory is exact per leaf. Verdicts change (`feLocalPragma` -> exact); key bytes change for such a cursor.
-    check symexWalkerVersion == "931"
+    check parseInt(symexWalkerVersion) >= 931
+    ## RFC-0016 HRV-13e item 2 (931->942, a placeholder number): a pure value-level `if` expression is one `ite` in the concolic follow walk (`mergeValueIf`), not a recorded decision. Verdicts change in the concolic assist only; key bytes change for a body with such an `if`.
+    check symexWalkerVersion == "942"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

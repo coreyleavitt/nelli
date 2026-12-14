@@ -379,6 +379,64 @@ proc noteOpaqueUndefined(w: var WalkCtx; paths: seq[Path];
 # They call `walk` and `evalCondSynced`, so they sit above the expression
 # drains, with the statement arms.
 
+proc mergeValueIf(stmt: IRStmt, dp: Path, condBool: Z3Bool,
+                  w: var WalkCtx): Option[Path] =
+  ## RFC-0016 HRV-13e item 2. The follow walk's join of an `ifValue`
+  ## statement (a pure value-level if-expression: one condition, an `else`,
+  ## each arm one `let` of the result temp). Neither arm is a decision: the
+  ## replay does not take one and record it, so a flip never has to keep the
+  ## followed arm of a function's own `if` while it reaches a gate behind
+  ## the function's value. The temp is `ite(cond, then, else)`.
+  ##
+  ## Two `mergeJoinPaths` joins, each exact as the short-circuit guard's:
+  ## the then-arm under `cond` against a bare skip, then the else-arm under
+  ## `not cond` against the path that now holds the then-value. An arm's own
+  ## branch and defect-survivor facts enter the path as `guard => facts`, and
+  ## a raise inside an arm is a finding under its own arm's condition. A
+  ## join that is not exact (a path split, a value that does not join) walks
+  ## nothing: the findings are rolled back and the caller records the
+  ## decision as for any `if`.
+  let foundMark = w.found.len
+  template giveUp(): untyped =
+    w.found.setLen(foundMark)
+    return none(Path)
+  let nc = not condBool
+  let thenPath = forkPath(dp, dp.pc & @[condBool], dp.env)
+  let thenOut = walk(stmt.branches[0].body, @[thenPath], w)
+  if w.shouldStop: giveUp()
+  let skip1 = forkPath(dp, dp.pc & @[nc], dp.env)
+  let j1 = mergeJoinPaths(dp, condBool, thenOut, skip1)
+  if j1.len != 1: giveUp()
+  let base2 = j1[0]
+  let elsePath = forkPath(base2, base2.pc & @[nc], base2.env)
+  let elseOut = walk(stmt.elseBody, @[elsePath], w)
+  if w.shouldStop: giveUp()
+  var skip2 = forkPath(base2, base2.pc & @[condBool], base2.env)
+  # One int-typed value held as an `Int` on one side and a bit-vector (a
+  # literal arm) on the other joins as an `Int` of the bit-vector's width.
+  proc asIntOfBV(v: SymVal): SymVal =
+    SymVal(kind: svInt, zi: toZ3Int(v), signed: v.signed,
+           ziWidth: (case v.kind
+                     of svBV8: 8
+                     of svBV16: 16
+                     of svBV32: 32
+                     else: 64),
+           ziSigned: v.signed)
+  proc isBV(v: SymVal): bool = v.kind in {svBV8, svBV16, svBV32, svBV64}
+  var elseOut2 = elseOut
+  for i in 0 ..< elseOut2.len:
+    var ks: seq[string]
+    for k in elseOut2[i].env.keys: ks.add k
+    for k in ks:
+      if not skip2.env.hasKey(k): continue
+      let a = elseOut2[i].env[k]
+      let b = skip2.env[k]
+      if a.kind == svInt and isBV(b): skip2.env[k] = asIntOfBV(b)
+      elif isBV(a) and b.kind == svInt: elseOut2[i].env[k] = asIntOfBV(a)
+  let j2 = mergeJoinPaths(base2, nc, elseOut2, skip2)
+  if j2.len != 1: giveUp()
+  some(j2[0])
+
 proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
   ## `wmFollowConcrete` counterpart to `isIf`'s `wmExplore` fork-every-arm
   ## loop (below). Reuses `lowerBoolInExpr`/`forkPath` — the same symbolic
@@ -464,12 +522,24 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
           # silently dropped — attributed to `wckIf` (R28).
           return exact(survivors & dp)
         of foTrue:
+          if stmt.ifValue and i == 0 and stmt.branches.len == 1 and
+             stmt.elseBody != nil:
+            let m = mergeValueIf(stmt, dp, condBool, w)
+            if m.isSome:
+              survivors.add m.get
+              continue
           # RFC-fuzzer-nextgen G2: the taken arm's own condition.
           w.branchTrace.add ConcolicBranchRecord(
             prefixPc: branchPrefixPc, observedTruth: condBool, armTaken: i)
           let armPath = forkPath(dp, dp.pc & accumNegated & @[condBool], dp.env)
           survivors.add walk(stmt.branches[i].body, @[armPath], w)
         of foFalse:
+          if stmt.ifValue and i == 0 and stmt.branches.len == 1 and
+             stmt.elseBody != nil:
+            let m = mergeValueIf(stmt, dp, condBool, w)
+            if m.isSome:
+              survivors.add m.get
+              continue
           states.add (i + 1, dp, accumNegated & @[not condBool])
   exact(survivors)
 

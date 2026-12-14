@@ -65,9 +65,6 @@ proc minusLet(a, b: int): int =
   let d = a - b
   d
 
-proc minusBranchy(a, b: int): int =
-  if a >= b: a - b else: 0
-
 {.emit: "static inline long long nelliSub(long long a, long long b) { return a - b; }".}
 proc cMinus(a, b: int): int {.importc: "nelliSub", nodecl.}
 
@@ -110,20 +107,6 @@ suite "HRV-13e item 2 mapped: map(sa, sb, f)":
 
   test "twin: an importc named proc is opaque and stays declined":
     let r = run(map(integers(0, 100000), integers(0, 100000), cMinus), intGate)
-    check r.coverageHits == 1
-
-  test "twin: a named proc that branches is not walked (declined)":
-    let r = run(map(integers(0, 100000), integers(0, 100000), minusBranchy),
-                intGate)
-    check r.coverageHits == 1
-
-  test "a combining function with its own decision: the gate behind it is not reached (declined)":
-    # Measured: the first flip a trace offers is f's own decision, whose seed
-    # is kept, and the next stall round flips it back; the gate decision is
-    # not offered a trace that passes f's in the budget. A precision gap, not
-    # an unsound claim: nothing is reported reached.
-    let r = run(map(integers(0, 100000), integers(0, 100000),
-                    proc(a, b: int): int = (if a >= b: a - b else: 0)), intGate)
     check r.coverageHits == 1
 
   test "three components":

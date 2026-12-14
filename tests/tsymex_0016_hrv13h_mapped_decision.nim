@@ -1,0 +1,137 @@
+## RFC-0016 HRV-13e item 2 (precision): a combining function with its own
+## decision. A pure value-level `if` in `f` (a lambda or a named proc) is one
+## `ite` in the concolic follow walk, not a decision the flip keeps, so the gate
+## behind `f`'s value is reached. Split from `tsymex_0016_hrv13h_mapped` for
+## memory (about 8 campaigns per binary). Refuting twins: an infeasible gate
+## claims nothing; a decision on a value the walker cannot model, and a `case`,
+## stay declined.
+
+import std/[unittest, strutils]
+import nelli
+import nelli/concolic
+import nelli/symex
+
+proc intGate(x: int) {.cover.} =
+  if x == 77777: discard "gate"
+  else: discard "miss"
+
+proc intGateNo(x: int) {.cover.} =
+  if x == 250000: discard "gate"
+  else: discard "miss"
+
+proc negGate(x: int) {.cover.} =
+  if x == -5: discard "gate"
+  else: discard "miss"
+
+proc seqGate(s: seq[int]) {.cover.} =
+  if s.len >= 2 and s[1] - s[0] == 77777: discard "gate"
+  else: discard "miss"
+
+proc seqGateNo(s: seq[int]) {.cover.} =
+  if s.len >= 2 and s[1] - s[0] == 250000: discard "gate"
+  else: discard "miss"
+
+proc pairGate(p: (int, int)) {.cover.} =
+  if p[0] - p[1] == 77777: discard "gate"
+  else: discard "miss"
+
+proc pairGateNo(p: (int, int)) {.cover.} =
+  if p[0] - p[1] == 250000: discard "gate"
+  else: discard "miss"
+
+template run(strat, prop: untyped): FuzzReport =
+  block:
+    let assist = concolicAssist(strat, prop)
+    var frontier = newCoverageFrontier()
+    fuzz(strat, inProcessTarget(prop), frontier,
+         FuzzSettings(seed: 42'u64, maxIterations: 60), assist = assist)
+
+template reached(rr: FuzzReport) =
+  let r = rr
+  check r.coverageHits == 2
+  check r.stats.concolicYield.intendedCovered > 0
+  check r.stats.concolicYield.paramsConcretized == 0
+
+template claimsNothing(rr: FuzzReport) =
+  let r = rr
+  check r.coverageHits == 1
+  check r.stats.concolicYield.intendedCovered == 0
+
+proc minus(a, b: int): int = a - b
+
+proc minusLet(a, b: int): int =
+  let d = a - b
+  d
+
+{.emit: "static inline long long nelliSub(long long a, long long b) { return a - b; }".}
+proc cMinus(a, b: int): int {.importc: "nelliSub", nodecl.}
+
+proc pairs(): Strategy[(int, int)] =
+  map(integers(0, 100000), integers(0, 100000))
+
+proc ofRange(hi: int): Strategy[(int, int)] =
+  map(integers(0, hi), integers(0, hi))
+
+proc branchy(flag: bool): Strategy[(int, int)] =
+  if flag: map(integers(0, 100000), integers(0, 100000))
+  else: map(integers(0, 10), integers(0, 10))
+
+
+proc minusBranchy(a, b: int): int =
+  if a >= b: a - b else: 0
+
+proc minusCased(a, b: int): int =
+  case a >= b
+  of true: a - b
+  of false: 0
+
+proc minusGen[T: SomeInteger](a, b: T): T = a - b
+
+suite "HRV-13e item 2 mapped: a combining function with its own decision":
+  test "a combining lambda with an `if`: the gate behind its decision is reached":
+    # Measured at a66bb85d: the flip kept f's decision (the followed arm), so
+    # the gate query saw `v == 0` (or `a >= b`) fixed by the trace, and a flip
+    # of f's own decision undid the gate's. The `if` is now one `ite`.
+    reached run(map(integers(0, 100000), integers(0, 100000),
+                    proc(a, b: int): int = (if a >= b: a - b else: 0)), intGate)
+
+  test "twin: the same decision over an infeasible gate claims nothing":
+    claimsNothing run(map(integers(0, 100000), integers(0, 100000),
+                          proc(a, b: int): int = (if a >= b: a - b else: 0)),
+                      intGateNo)
+
+  test "a named proc with an `if` expression is walked":
+    reached run(map(integers(0, 100000), integers(0, 100000), minusBranchy),
+                intGate)
+
+  test "twin: a named proc with an `if` over an infeasible gate claims nothing":
+    claimsNothing run(map(integers(0, 100000), integers(0, 100000),
+                          minusBranchy), intGateNo)
+
+  test "twin: a named proc with a `case` is not walked (declined)":
+    let r = run(map(integers(0, 100000), integers(0, 100000), minusCased),
+                intGate)
+    check r.coverageHits == 1
+
+  test "a generic proc passed by name is declined (its instance is not typed at the call)":
+    # An instance reads as a plain proc whose formals keep the generic
+    # parameter's type, so its body is the generic's, not the call's:
+    # `inlineNamedCombiner` declines it with a hint naming "generic" (both the
+    # explicit `minusGen[int]` and the inferred `minusGen`). Nothing is claimed.
+    let r = run(map(integers(0, 100000), integers(0, 100000), minusGen[int]),
+                intGate)
+    check r.coverageHits == 1
+    check r.stats.concolicYield.intendedCovered == 0
+    let r2 = run(map(integers(0, 100000), integers(0, 100000), minusGen),
+                 intGate)
+    check r2.coverageHits == 1
+    check r2.stats.concolicYield.intendedCovered == 0
+
+  test "twin: a decision on a value the walker cannot model stays declined":
+    # `cMinus` is a foreign call the walker reads as an opaque result, so the
+    # condition is not decided on the replay and nothing is joined.
+    let r = run(map(integers(0, 100000), integers(0, 100000),
+                    proc(a, b: int): int =
+                      (if cMinus(a, b) >= 0: a - b else: 0)), intGate)
+    check r.coverageHits == 1
+    check r.stats.concolicYield.intendedCovered == 0

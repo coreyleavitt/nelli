@@ -1636,6 +1636,14 @@ type
     of isIf:
       branches*: seq[IRBranch]
       elseBody*: IRStmt          ## nil if no `else:` clause
+      ifValue*: bool
+        ## RFC-0016 HRV-13e item 2. Set on the `if` an if-EXPRESSION lowers
+        ## to when it is one `if`/`else` whose arms each bind the result temp
+        ## from an expression with no preamble. The explore walk forks it as
+        ## any `if`. The concolic follow walk (`mergeValueIf`) does not
+        ## record it as a decision: it joins the two arms into one path whose
+        ## temp is `ite(cond, then, else)`, so a flip can choose either arm
+        ## of a pure value-level `if` instead of keeping the followed one.
       ifJoin*: bool
         ## RFC-0005 S8w. Set only on the guards `lowerShortCircuitParts`
         ## (`dsl_parser.nim`) synthesises for an `and`/`or` chain: one
@@ -3487,8 +3495,9 @@ proc mkLabelledBlock*(label: string; stmts: seq[IRStmt]): IRStmt =
   IRStmt(kind: isBlock, stmts: stmts, blkLabel: label)
 
 proc mkIf*(branches: seq[IRBranch], elseBody: IRStmt = nil,
-           join = false): IRStmt =
-  IRStmt(kind: isIf, branches: branches, elseBody: elseBody, ifJoin: join)
+           join = false, value = false): IRStmt =
+  IRStmt(kind: isIf, branches: branches, elseBody: elseBody, ifJoin: join,
+         ifValue: value)
 
 proc mkLet*(name: string, ty: IRType, value: IRExpr,
            isIntOffsetLocal = false, isVarCopy = false): IRStmt =
@@ -6164,7 +6173,7 @@ proc render*(s: IRStmt): string =
       arms.add "[" & render(br.cond) & "=>" & render(br.body) & "]"
     if s.elseBody != nil:
       arms.add "[else=>" & render(s.elseBody) & "]"
-    (if s.ifJoin: "ifj(" else: "if(") & arms & ")"   ## RFC-0005 S8w
+    (if s.ifJoin: "ifj(" elif s.ifValue: "ifv(" else: "if(") & arms & ")"   ## RFC-0005 S8w
   of isLet:
     (if s.lIsVarCopy: "var(" else: "let(") & s.lname & ":" & $s.lty & "=" &
       render(s.lvalue) & ")"

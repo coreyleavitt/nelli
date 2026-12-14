@@ -2188,6 +2188,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13e_let_bound",
             "tsymex_0016_hrv13h_declines",
             "tsymex_0016_hrv13h_mapped",
+            "tsymex_0016_hrv13h_mapped_decision",
             "tsymex_0016_hrv13h_mapped_compound",
             "tsymex_0016_hrv13h_mapped_flatmap",
             "tsymex_0016_hrv13h_assumed_scope",

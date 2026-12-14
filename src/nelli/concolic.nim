@@ -561,16 +561,25 @@ proc inlineNamedCombiner(sym: NimNode; actuals: seq[NimNode];
   var formals: seq[NimNode]
   for k in 1 ..< impl.params.len:
     if impl.params[k][^2].kind == nnkVarTy: return "a var parameter"
-    for j in 0 ..< impl.params[k].len - 2: formals.add impl.params[k][j]
+    for j in 0 ..< impl.params[k].len - 2:
+      let f = impl.params[k][j]
+      # An instance of a generic proc can read as a plain proc whose formals
+      # still have the generic parameter's type: its body is the generic's,
+      # not typed at the call's type, so it is not inlined.
+      if f.getTypeInst.typeKind in {ntyGenericParam, ntyGenericBody, ntyGenericInvocation}:
+        return "generic: its formals are not typed at the call's types"
+      formals.add f
   if formals.len != actuals.len: return "arity"
   let v = straightLineValue(impl)
   if v == nil: return "not straight-line (it branches, loops, assigns or returns early)"
   proc decides(n: NimNode): bool =
-    if n.kind in {nnkIfExpr, nnkCaseStmt}: return true
+    ## A `case` forks the walk (a decision no flip can move past); an `if`
+    ## expression is one `ite` in the follow walk (`ifValue`), as a lambda's.
+    if n.kind == nnkCaseStmt: return true
     for c in n:
       if decides(c): return true
     false
-  if decides(impl.body): return "it branches (an `if` expression)"
+  if decides(impl.body): return "it branches (a `case` expression)"
   let body = impl.body
   if body.kind == nnkStmtList:
     for k in 0 ..< body.len - 1:

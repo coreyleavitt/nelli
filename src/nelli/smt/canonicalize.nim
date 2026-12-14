@@ -2738,7 +2738,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 PRC-55d (795->906, a placeholder number): a `{.cursor.}` over a type with a user lifecycle hook (`=copy`, `=sink`, `=dup`, `=destroy`), or holding one, is exact (it declined "lifecycle hook", PRC-55c). Natively the cursor is a bitwise copy that runs no hook at the bind and no `=destroy` at scope end; the kept plain local is bound without one, so a counting hook reads `copies == 0 and destroys == 0`, while a plain `var c = o` reads `copies == 1`. Verdicts change (`feLocalPragma` -> exact); key bytes change for such a cursor.
 ## - RFC-0016 PRC-55b (796->907, a placeholder number): a `{.cursor.}` over an object, tuple or array that holds managed memory (`cursorAggReason`, `cursorAggMap`, `dsl_parser.nim`) is exact per leaf: the local keeps a copy of the source (a plain leaf is its snapshot) and each use of a seq, ref or string leaf is spelled as the source's own path, after the PRC-56 field-path proof for that leaf; a string leaf forks on PRC-54's provenance. A whole use of the cursor or of a part, an unknown leaf and a moved source decline by name. Verdicts change (`feLocalPragma` -> exact); key bytes change for a body with such a cursor.
 ## - RFC-0016 HRV-13e (797->931, a placeholder number): `raise newException(T, s)` with a symbolic `s` (a parameter, a global the walk models, a `&` of those) carries its message exactly, where it was a free string read as `feExnMsgUnheld`. The raise lowers `s` on its path (`Path.raiseMsgTerm`, one more field `forkPathTaintPrimitive` copies), and the handler or the `finally`'s raised walk that takes the path binds the in-flight record's string `__exnMsg#<id>` to it (a pc equation, `ExnRecord.msgBound`), so `getCurrentExceptionMsg()` and `e.msg` there are held and no longer degrade. Only an explicit raise sets the term: it is cleared where the handler takes it, an implicit defect never carries one, a `finally`'s re-routed raise re-attaches the original, and a re-raise (`raise`, `raise e`) carries the bound record's string. The message is evaluated before the raise, so a raise inside it is drained like any expression's. Verdicts change (a trusted verdict where a candidate was); key bytes change for a raise whose message was not a literal.
-const symexWalkerVersion* = "931"
+## - RFC-0016 HRV-13e item 2 (931->942, a placeholder number): a pure value-level `if` expression (one condition, an `else`, each arm one `let` of the result temp, no preamble: `IRStmt.ifValue`) is one `ite` in the concolic follow walk (`mergeValueIf`, two `mergeJoinPaths` joins), not a recorded decision, so a flip may choose either arm of a combining function's own `if` while it reaches a gate behind the function's value. The explore walk is unchanged. Verdicts change in the concolic assist only (a gate behind such an `if` is solved, where each flip kept the followed arm); key bytes change for a body with such an `if` (`St<Iv:`).
+const symexWalkerVersion* = "942"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8920,7 +8921,7 @@ proc canonicalize(s: IRStmt, env: LocalEnv): string =
     # RFC-0005 S8w: a joined short-circuit guard walks to one path where a
     # plain `if` walks to two, so the flag is part of the statement's
     # identity (`Ij`).
-    (if s.ifJoin: "St<Ij:[" else: "St<If:[") & parts.join(",") & "];else=" &
+    (if s.ifJoin: "St<Ij:[" elif s.ifValue: "St<Iv:[" else: "St<If:[") & parts.join(",") & "];else=" &
       canonicalize(s.elseBody, env) & ">"
   of isLet:
     let slot = bindLocal(env, s.lname)

@@ -1104,7 +1104,7 @@ proc emitStmt*(s: IRStmt): NimNode =
     for br in s.branches:
       seqLit.add emitBranch(br)
     newCall(bindSym"mkIf", prefix(seqLit, "@"), emitStmt(s.elseBody),
-            newLit(s.ifJoin))   ## RFC-0005 S8w
+            newLit(s.ifJoin), newLit(s.ifValue))   ## RFC-0005 S8w
   of isLet:
     newCall(bindSym"mkLet", newLit(s.lname), emitIRType(s.lty), emitExpr(s.lvalue),
             newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy))  ## PRC-05j
@@ -27897,7 +27897,24 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
         elseBody = ifExprArmStmt(arm[0])
       else:
         error(&"symex M5: unexpected if-expr arm kind {arm.kind}", arm)
-    let ifSt = lowerCondChain(arms, elseBody, preamble)
+    var ifSt = lowerCondChain(arms, elseBody, preamble)
+    # RFC-0016 HRV-13e item 2: one `if`/`else` whose arms are each one `let`
+    # of the temp (an arm's operands may hoist to temps, nothing else; the
+    # condition's own preamble ran before the `if` as it always did) is a pure value
+    # selection; the concolic walk merges it to an `ite` (`ifValue`).
+    proc onlyLets(st: IRStmt): bool =
+      ## One `let`, or a block of nothing else (an operand hoisted to a temp).
+      if st.kind == isLet: return true
+      if st.kind != isBlock or st.blkLabel.len > 0 or st.stmts.len == 0:
+        return false
+      for c in st.stmts:
+        if not onlyLets(c): return false
+      true
+    if arms.len == 1 and elseBody != nil and
+       ifSt.kind == isIf and ifSt.branches.len == 1 and
+       ifSt.elseBody == elseBody and
+       onlyLets(ifSt.branches[0].body) and onlyLets(elseBody):
+      ifSt.ifValue = true
     preamble.add ifSt
     mkVar(tmp)
   of nnkTupleConstr:

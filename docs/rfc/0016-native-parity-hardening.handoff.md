@@ -7048,3 +7048,7 @@ GREEN (rc, OK/FAILED), quiet: tablegrow_reach rc0 4/0, tablegrow rc0
 13/0, choiceflip rc0 11/0, tfuzzconcolicassist rc0 4/0, tfuzzconcolicbridge
 rc0 13/0, int33_flipsolve rc0 3/0, g2_flip rc0 8/0, w3z_r4_concolic_undefined
 rc0 4/0. Under `NELLI_PODMAN_EXTRA=--cpus=0.5`: tablegrow_reach rc0 4/0.
+
+### HRV-13h reach determinism: the flip step bound set to the 2000 ms equivalent (2026-12-14)
+
+3d011fa1 replaced the 2000 ms wall-clock flip cap with a step bound of 20M `rlimit` units, about 5x the clock it replaced. The standing rule is that a budget is never raised, so the bound is now the clock's quiet-host equivalent. Measured on eos at load 0.05 with a temporary per-solve probe (never landed, ff43a600 on wip/w5-reachprobe): 217 flip solves over `tsymex_0016_hrv13h_tablegrow_reach`, 66,120,105 units in 13,578.7 ms; the heaviest flip (Sat, 2,690,165 units) took 872-891 ms, 3,019 units/ms at its slowest. 2000 ms x 3,019 = 6.04M, rounded down: `defaultFlipRLimit = 6M`. An earlier local measurement (load average about 103 from unrelated jobs) gave 854 units/ms and is discarded as contaminated.

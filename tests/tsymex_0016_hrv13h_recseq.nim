@@ -46,6 +46,12 @@ template plain(strat, prop: untyped): FuzzReport =
 proc makeOffset(k: int): proc(x: int): int = (proc(x: int): int = x + k)
 let opaqueFn = makeOffset(1000)
 
+# Measured (c, `lists(recursive(integers(0, 100000), oneOf([c, c.map(+1)]), 2),
+# 2, 6)`, gate `s[1] - s[0] == 77777`, 60 iterations, seeds 1..6, coverageHits
+# assist/plain): base 01b0c1a3 `1/1` on every seed; head `2/1` on every seed.
+# The gate is a difference of two draws in 0..100000, so plain fuzzing does not
+# reach it; the pinned seed is 42.
+
 suite "HRV-13e item 2: oneOf and recursive bind from their draws":
   test "a seq of recursive elements is reached (plain fuzz is not)":
     let el = recursive(integers(0, 100000),

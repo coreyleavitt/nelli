@@ -61,6 +61,16 @@ template claimsNothing(rr: FuzzReport) =
 
 proc minus(a, b: int): int = a - b
 
+proc minusLet(a, b: int): int =
+  let d = a - b
+  d
+
+proc minusBranchy(a, b: int): int =
+  if a >= b: a - b else: 0
+
+{.emit: "static inline long long nelliSub(long long a, long long b) { return a - b; }".}
+proc cMinus(a, b: int): int {.importc: "nelliSub", nodecl.}
+
 proc pairs(): Strategy[(int, int)] =
   map(integers(0, 100000), integers(0, 100000))
 
@@ -84,11 +94,27 @@ suite "HRV-13e item 2 mapped: map(sa, sb, f)":
     claimsNothing run(map(integers(0, 100000), integers(0, 100000),
                           proc(a, b: int): int = a - b), intGateNo)
 
-  test "a named combining proc is not walked (declined)":
-    # The wrapper's call of a named proc is `cfoUnmodelable` to the walker
-    # where the same call through a bound lambda is read; the draws bind, but
-    # a flip cannot move the target. Pinned as the native fact.
-    let r = run(map(integers(0, 100000), integers(0, 100000), minus), intGate)
+  test "a named combining proc is walked like the lambda":
+    # The walker reads a call of a routine as an opaque result constant, so
+    # the gate over it was undecided and no flip moved it. The wrapper now
+    # carries the proc's straight-line body in place, as it does a lambda.
+    reached run(map(integers(0, 100000), integers(0, 100000), minus), intGate)
+
+  test "twin: a named combining proc over an infeasible gate claims nothing":
+    claimsNothing run(map(integers(0, 100000), integers(0, 100000), minus),
+                      intGateNo)
+
+  test "a named combining proc with a let before its value":
+    reached run(map(integers(0, 100000), integers(0, 100000), minusLet),
+                intGate)
+
+  test "twin: an importc named proc is opaque and stays declined":
+    let r = run(map(integers(0, 100000), integers(0, 100000), cMinus), intGate)
+    check r.coverageHits == 1
+
+  test "twin: a named proc that branches is not walked (declined)":
+    let r = run(map(integers(0, 100000), integers(0, 100000), minusBranchy),
+                intGate)
     check r.coverageHits == 1
 
   test "a combining function with its own decision: the gate behind it is not reached (declined)":

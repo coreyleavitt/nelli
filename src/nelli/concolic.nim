@@ -539,6 +539,46 @@ proc fnCalleeOf(f: NimNode): NimNode =
   if u.kind == nnkLambda: return u
   nil
 
+proc inlineNamedCombiner(sym: NimNode; actuals: seq[NimNode];
+                         stmts: var seq[NimNode]; value: var NimNode): string =
+  ## RFC-0016 HRV-13e item 2. The walker reads a call of a routine as an opaque
+  ## result constant, so a branch on it is undecided and no flip moves it; a
+  ## lambda bound in the wrapper is read in place. A named combining proc is
+  ## given the same shape: its straight-line body, its parameters replaced by
+  ## the wrapper's draws. Returns "" when inlined (`stmts` the body's lets,
+  ## `value` its result), else the named reason it is not (the call stays,
+  ## opaque, and nothing is claimed over it).
+  let impl = sym.getImpl
+  if impl.kind != nnkProcDef: return "not a plain proc"
+  if impl[2].kind != nnkEmpty: return "generic"
+  if impl[4].kind == nnkPragma:
+    for pr in impl[4]:
+      let nm = (if pr.kind == nnkExprColonExpr: pr[0] else: pr)
+      if nm.kind in {nnkSym, nnkIdent} and
+         nm.strVal in ["importc", "importcpp", "importobjc", "dynlib", "header"]:
+        return "foreign (importc): its body is not Nim"
+  if impl.body.kind == nnkEmpty: return "no body"
+  var formals: seq[NimNode]
+  for k in 1 ..< impl.params.len:
+    if impl.params[k][^2].kind == nnkVarTy: return "a var parameter"
+    for j in 0 ..< impl.params[k].len - 2: formals.add impl.params[k][j]
+  if formals.len != actuals.len: return "arity"
+  let v = straightLineValue(impl)
+  if v == nil: return "not straight-line (it branches, loops, assigns or returns early)"
+  proc decides(n: NimNode): bool =
+    if n.kind in {nnkIfExpr, nnkCaseStmt}: return true
+    for c in n:
+      if decides(c): return true
+    false
+  if decides(impl.body): return "it branches (an `if` expression)"
+  let body = impl.body
+  if body.kind == nnkStmtList:
+    for k in 0 ..< body.len - 1:
+      if body[k].kind == nnkLetSection:
+        stmts.add substituteSyms(body[k], formals, actuals)
+  value = substituteSyms(v, formals, actuals)
+  ""
+
 proc depStrategyOf(f: NimNode): NimNode =
   ## The strategy expression a `flatMap` function returns, when it is one
   ## straight-line value; nil otherwise.
@@ -742,7 +782,11 @@ proc mappedPlanOf(strat, propSym: NimNode): MappedPlan =
   else:
     return
   let fcallee = fnCalleeOf(fn)
-  if fcallee == nil: return
+  if fcallee == nil:
+    hint("concolicAssist: the combining function is not a named proc or a " &
+         "lambda (an overload the strategy's types leave open, or a closure " &
+         "value): not walked", strat)
+    return
   let t = genSym(nskParam, "nelliDraws")
   let wrap = genSym(nskProc, "nelliMappedProp")
   var wbody = newStmtList()
@@ -751,14 +795,26 @@ proc mappedPlanOf(strat, propSym: NimNode): MappedPlan =
     fsym = genSym(nskLet, "nelliMapFn")
     wbody.add newLetStmt(fsym, fcallee)
   var call = newCall(fsym)
+  var actuals: seq[NimNode]
   if combine:
-    for k in 0 ..< paramTy.len: call.add newTree(nnkBracketExpr, t, newLit(k))
+    for k in 0 ..< paramTy.len: actuals.add newTree(nnkBracketExpr, t, newLit(k))
   else:
-    call.add t
+    actuals.add t
+  for a in actuals: call.add a
+  var inlinedValue: NimNode = nil
+  if fcallee.kind == nnkSym:
+    var pre: seq[NimNode]
+    let why = inlineNamedCombiner(fcallee, actuals, pre, inlinedValue)
+    if why.len == 0:
+      for st in pre: wbody.add st
+    else:
+      inlinedValue = nil
+      hint("concolicAssist: the combining proc `" & fcallee.strVal &
+           "` is not walked: " & why, strat)
   # The value is bound before the property reads it: the walker takes a call
   # in argument position only through a binding it can name.
   let val = genSym(nskLet, "nelliMapped")
-  wbody.add newLetStmt(val, call)
+  wbody.add newLetStmt(val, (if inlinedValue != nil: inlinedValue else: call))
   wbody.add newCall(propSym, val)
   let wdef = quote do:
     proc `wrap`(`t`: `paramTy`) = `wbody`

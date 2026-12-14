@@ -14543,22 +14543,33 @@ const maxConcolicUndefined* = 8
   ## RFC-0016 K10a-concolic. The most undefined-behaviour reaches one flip
   ## solve reports (and so the most extra bounded checks it adds).
 
-const defaultZ3TimeoutMs* = 2000'u
-  ## RFC-fuzzer-nextgen G2: per-attempt Z3 wall-clock timeout (Z3's own
-  ## `timeout` solver param, milliseconds) — applied to EVERY flip-solve
-  ## attempt (exact included, not just the optimistic ones): Z3
-  ## non-termination is the central hazard this slice exists to bound, and
-  ## an exact attempt on an adversarial formula is exactly as capable of
-  ## hanging as a relaxed one.
+const defaultZ3TimeoutMs* = 0'u
+  ## RFC-fuzzer-nextgen G2: the per-attempt Z3 wall-clock timeout (Z3's own
+  ## `timeout` solver param, milliseconds) a caller may ask of a flip solve;
+  ## `0` (the default) asks for none. RFC-0016 HRV-13h: it was 2000, and a
+  ## wall clock cannot be a default: the heaviest flip of the growth reach
+  ## pins (a Sat with 2,690,165 `rlimit` units, measured on a quiet host)
+  ## runs near 2 s, so a loaded host cut it, got `zsUnknown` and missed the
+  ## gate (`r.coverageHits` 1 for 2 in 1 of 3 loaded runs). A flip solve is
+  ## bounded by `defaultFlipRLimit` instead, a step count that is the same on
+  ## every host; the run's own `queryTimeoutMs` / stall backstop still ends a
+  ## solve in which Z3 stops advancing its counter. A caller who wants a
+  ## wall-clock cap passes `z3TimeoutMs` (the cap on `queryTimeoutMs` stays).
   ##
-  ## R26: this bound alone is wall-clock, hence machine/load-dependent —
-  ## whether it actually fires before Z3 decides depends on how fast the
-  ## host is, so it cannot be used to deterministically PROVE `cfoTimedOut`
-  ## in a test. Callers who need a bound that exhausts identically on every
-  ## machine set `settings.budget.queryRLimit` instead (or in addition):
-  ## `flipCheck` applies it the same way `trySolve` and
-  ## `concreteBranchOutcome` do (see `concreteBranchRLimit`'s doc). RFC-0016
-  ## INT-33: this timeout caps the solve's `queryTimeoutMs`.
+  ## R26: a wall-clock bound exhausts differently per machine, so it cannot
+  ## prove `cfoTimedOut` in a test. A caller who needs one that exhausts
+  ## identically everywhere sets `settings.budget.queryRLimit` (below
+  ## `defaultFlipRLimit`); `flipCheck` applies it as `trySolve` and
+  ## `concreteBranchOutcome` do. RFC-0016 INT-33: a non-zero timeout caps the
+  ## solve's `queryTimeoutMs`.
+
+const defaultFlipRLimit* = 20_000_000'u
+  ## RFC-0016 HRV-13h. The step bound of one flip solve, below the settings'
+  ## `queryRLimit` (250M) when that is larger. Measured on a quiet host over
+  ## `tsymex_0016_hrv13h_tablegrow_reach`: the heaviest flip spends 2,690,165
+  ## `rlimit count` units (Sat), the heaviest Unsat 338,723; 20M is 7x the
+  ## heaviest, and about 10 s at the 2M units a second that 2 s run implies,
+  ## so it is at least as generous as the 2000 ms it replaces.
 
 proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
                settings: SymexSettings; z3TimeoutMs: uint):
@@ -14579,6 +14590,8 @@ proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
   ## The collect that built the formula restored the thread's context on its
   ## way out; the pools `globalRoots` drains are still its run's.
   var s = settings
+  if s.budget.queryRLimit > defaultFlipRLimit:   # 0 (unbounded) is the caller's own opt-out
+    s.budget.queryRLimit = defaultFlipRLimit
   if z3TimeoutMs != 0'u and (s.budget.queryTimeoutMs == 0'u or
                              s.budget.queryTimeoutMs > z3TimeoutMs):
     s.budget.queryTimeoutMs = z3TimeoutMs

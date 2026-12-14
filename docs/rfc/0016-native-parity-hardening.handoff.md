@@ -7026,3 +7026,25 @@ materialized seed through the initializer's own strategy natively (no
 unflatten, no second interpreter) and compare its flattened value to the
 native value; the cost is re-evaluating the initializer expression where it
 may not be in scope.
+
+### HRV-13h load-dependent reach pin: flip solves bounded by rlimit, not 2000 ms
+
+`tsymex_0016_hrv13h_tablegrow_reach` ("a set needing 11 elements and a key")
+got `coverageHits` 1 in 2 of 6 loaded eos runs. Cause: `flipCheck`
+(`src/nelli/smt/runtime.nim`) capped every flip solve's `queryTimeoutMs` at
+`defaultZ3TimeoutMs` = 2000 ms, a wall clock. The heaviest flip of the pins
+spends 2,690,165 `rlimit` units (Sat; heaviest Unsat 338,723, measured with
+`rlimit count` on a quiet host), which runs near 2 s, so a loaded host cut it
+(`zsUnknown`) and the gate was missed.
+
+RED: with the cap shrunk to 1 ms (`-d` probe, since removed) both the table and
+set pins fail (`coverageHits` 1, `intendedCovered` 0); twins pass.
+Fix: `defaultZ3TimeoutMs` is now 0 (no flip wall clock unless a caller passes
+`z3TimeoutMs`), and `flipCheck` bounds a flip by `defaultFlipRLimit` = 20M
+units (7x the heaviest measured; at least as generous as the 2 s it replaces),
+min'd with the settings' `queryRLimit` (0 stays the caller's opt-out). The
+run's own `queryTimeoutMs` / stall backstop is unchanged.
+GREEN (rc, OK/FAILED), quiet: tablegrow_reach rc0 4/0, tablegrow rc0
+13/0, choiceflip rc0 11/0, tfuzzconcolicassist rc0 4/0, tfuzzconcolicbridge
+rc0 13/0, int33_flipsolve rc0 3/0, g2_flip rc0 8/0, w3z_r4_concolic_undefined
+rc0 4/0. Under `NELLI_PODMAN_EXTRA=--cpus=0.5`: tablegrow_reach rc0 4/0.

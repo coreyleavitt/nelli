@@ -6981,3 +6981,48 @@ Remainder: a pin for mutation A (an unflattenable parameter type under a
 reassigned var); filter twin (iii) from the design; `tsymex_phase15_CR2_cachekey`
 and walker version untouched (no walker semantics changed); wiring-audit and
 code-review; no sweep or eos run.
+
+## HRV-13h: var-bound confirmation, pins closed (follow-up)
+
+Test-only slice; no source change, no walker semantics change.
+
+- RED: `tsymex_0016_hrv13h_varbound` copied into a detached tree at 1c36ce82
+  (it compiles unchanged, no shim). Result rc=1: the positive ("a var never
+  reassigned binds ... as its let twin") fails (`coverageHits` 1,
+  `intendedCovered` 0, `paramsConcretized` 58); the swapped and narrowed
+  twins pass there (no claim at base either). Copy deleted afterwards.
+- Mutation A (a missing native value counts as confirmed) is now killed. No
+  real strategy reaches it in process: `flattenConcolic` refuses ref, cstring
+  and case-object types, but the assist cannot bind those, so a claim never
+  exists for them; only a process worker yields a claim with no value. The pin
+  drives `tryConcolicBridge` through a stub orchestrator whose worker reports
+  `nativeValue = none` (the process-worker shape), with an equal-value control
+  (claim stands) and an unequal-value control (demoted). Mutation A: rc=1,
+  7 OK / 1 FAILED (the no-native-value test, `intendedCovered` 1).
+- Twin (iii): a `var` reassigned to the same product behind an OPAQUE filter
+  (a closure from a factory) that rejects every gate value claims 0. The
+  design's literal `p[0] != 77777` does not reject what the solver picks
+  (claim stood at 58), so the filter rejects `p[0] - p[1] == 77777` instead.
+- `tsymex_0016_hrv13e_let_bound`: the old "var-bound is not resolved" twin
+  flipped to the new contract (never-reassigned var binds and is confirmed:
+  `coverageHits` 2, `intendedCovered` > 0, `paramsConcretized` 0). No other
+  test pinned the old decline.
+- Evidence (all rc=0): varbound 8/0, rejectfold 3/0, mapped 10/0, declines
+  6/0, seed_retention 8/0, tfuzzconcolicbridge 13/0, let_bound 6/0.
+
+### Open: a `var` under a mapped plan (not done; design note)
+
+The mapped plan wraps the property as `prop(f(draws))` and binds the DRAWS, so
+`boundValue` is the draws while the native value is `f(draws)`; they never
+compare, hence no claim (sound, imprecise). Confirming needs
+`flatten(f(unflatten(boundValue))) == nativeValue`, which requires (1) a typed
+inverse of `flattenConcolic` for the draw type (a second layout interpreter),
+(2) the macro emitting a native call of the lifted `f` into the bridge closure
+(`concolic.nim`, `mappedPlanOf`), (3) a field on `ConcolicFlipResult` for that
+confirm closure and its use in `tryConcolicBridge` (`fuzz.nim`,
+`concolictaxonomy.nim`). That is three modules plus the inverse, past the
+slice bound. Alternative worth weighing first: have the bridge replay the
+materialized seed through the initializer's own strategy natively (no
+unflatten, no second interpreter) and compare its flattened value to the
+native value; the cost is re-evaluating the initializer expression where it
+may not be in scope.

@@ -1,8 +1,10 @@
 ## RFC-0016 HRV-13e item 2 (first shape): a strategy bound by `let` (or
 ## `const`) is recognised as its initializer, so a compound param over it binds
 ## from its draws as the inline spelling does. A `var`-bound strategy can be
-## reassigned between the binding and the use, so it is not resolved and the
-## param stays free (the named decline, pinned with its twin).
+## reassigned between the binding and the use, so (HRV-13h) it is resolved as a
+## hypothesis and the claim is confirmed against the value the native run
+## received: a never-reassigned `var` binds and claims as its `let` twin does
+## (the reassigned twins are pinned in `tsymex_0016_hrv13h_varbound`).
 
 import std/[unittest, strutils]
 import nelli
@@ -64,7 +66,8 @@ suite "RFC-0016 HRV-13e item 2: a let-bound strategy":
     check b.coverageHits == 1
     check b.stats.concolicYield.intendedCovered == 0
 
-  test "twin: a var-bound strategy is not resolved (named decline: free param)":
+  test "a never-reassigned var-bound strategy binds and is confirmed, as its let twin":
     let r = run(varList, seqGate)
-    check r.stats.concolicYield.intendedCovered == 0
-    check r.stats.concolicYield.paramsConcretized > 0
+    check r.coverageHits == 2
+    check r.stats.concolicYield.intendedCovered > 0
+    check r.stats.concolicYield.paramsConcretized == 0

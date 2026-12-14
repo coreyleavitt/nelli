@@ -13003,6 +13003,11 @@ type
     lenTerm*: Z3Int
     slots*: seq[SymVal]
     lo*, hi*, shrink*: int64
+    parts*: seq[tuple[lo, hi, shrink: int64]]
+      ## A Table or HashSet (an entry is `parts.len` draws after its
+      ## continue): `lenTerm` counts entries, `slots` holds each extra
+      ## entry's draws in order, and `parts[p]` bounds draw `p` of an entry.
+      ## Empty for a list, whose one draw is bounded by `lo`/`hi`/`shrink`.
 
   ConcolicConjunctOp* = enum
     ccoEq, ccoNe, ccoLt, ccoLe, ccoGt, ccoGe
@@ -13665,26 +13670,87 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if isTab: acc = acc.withTabCap(mkInt(64))
       let concretizedBefore = counters.paramsConcretized
       var n = 0
+      var conts: seq[int]
+      var entryDraws: seq[seq[int]]   ## per recorded entry, its parts' draws
       while true:
         if cur >= cappedLen or trace[cur].kind != ckBoolean or
            drawVars[cur].kind != svBool:
           ok = false
           return
         let ci = cur
+        conts.add ci
         inc cur
-        initialPC.add(drawVars[ci].bo == trace[ci].boolVal)
         if not trace[ci].boolVal: break
+        initialPC.add(drawVars[ci].bo == trace[ci].boolVal)
         var parts: seq[SymVal]
+        var draws: seq[int]
         for k, pl in lay.parts:
+          draws.add cur
           parts.add bindLayout(tys[k], pl, name & "." & $n & "." & $k, cur,
                                false, false, ok)
           if not ok: return
+        entryDraws.add draws
         acc = if isTab: tableStoreSV(acc, parts[0], parts[1])
               else: setInclSV(acc, parts[0])
         inc n
       if counters.paramsConcretized != concretizedBefore:
         ok = false
         return
+      # RFC-0016 HRV-13e item 2: a trailing table or set of int entries may
+      # be grown by a flip, as a list is: `extra` more entries (each guarded
+      # by its continue being true), `concolicGrowSlots` at most and never
+      # past the strategy's literal `maxSize` (`listMax`; unknown, none).
+      # An entry past the recorded ones is stored under `extra > j`, so a
+      # repeated key or element does not raise the size, as in Nim. The
+      # final `false` is not pinned: `extra` decides it.
+      let finalNode = trace[conts[^1]]
+      var bounds: seq[tuple[lo, hi, shrink: int64]]
+      var growable = trailing and finalNode.boolC.p > 0.0 and
+                     lay.listMax > n
+      if growable:
+        for k, pl in lay.parts:
+          if tys[k].kind != itInt or pl.lA != 1 or pl.lB != 0 or
+             pl.lConjuncts.len != 0:
+            growable = false
+            break
+          var node: ChoiceNode
+          var have = false
+          if n > 0:
+            node = trace[entryDraws[^1][k]]
+            have = node.kind == ckInteger and concolicIntRepresentable(node)
+          elif pl.lHasDom and pl.lLo <= pl.lHi:
+            node = integerChoice(pl.lLo, pl.lLo, pl.lHi, 0)
+            have = true
+          if not have:
+            growable = false
+            break
+          bounds.add (toInt64(node.intC.min), toInt64(node.intC.max),
+                      toInt64(node.intC.shrinkTowards))
+      let growMax = min(lay.listMax - n, concolicGrowSlots)
+      if growable and growMax > 0:
+        let extra = mkIntVar(name & ".extra")
+        initialPC.add(extra >= mkInt(0))
+        initialPC.add(extra <= mkInt(growMax))
+        var slots: seq[SymVal]
+        for j in 0 ..< growMax:
+          var parts: seq[SymVal]
+          for k in 0 ..< lay.parts.len:
+            let bv = bvVar(tys[k], name & ".grow." & $j & "." & $k)
+            let nd = integerChoice(bounds[k].lo, bounds[k].lo, bounds[k].hi,
+                                   bounds[k].shrink)
+            for c in traceIntervalConds(bv, nd, tys[k].signed):
+              initialPC.add c
+            slots.add bv
+            parts.add bv
+          let active = extra > mkInt(j)
+          acc = if isTab: tableStoreIfSV(acc, active, parts[0], parts[1])
+                else: setInclIfSV(acc, active, parts[0])
+        concreteEq.add(extra == mkInt(0))
+        growths.add ConcolicGrowth(insertAt: conts[^1], recorded: n,
+          lenTerm: mkInt(n) + extra, slots: slots,
+          lo: 0, hi: 0, shrink: 0, parts: bounds)
+      else:
+        initialPC.add(drawVars[conts[^1]].bo == trace[conts[^1]].boolVal)
       acc
     of clRepeat:
       if ty.kind != itArray or lay.parts.len != 1:
@@ -14399,8 +14465,14 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
       var ins: seq[ChoiceNode]
       for j in 0 ..< extra:
         ins.add booleanChoice(true, 0.9)
-        ins.add integerChoice(clamp(evalConcolicDrawInt64(m, g.slots[j]), g.lo, g.hi),
-                              g.lo, g.hi, g.shrink)
+        if g.parts.len == 0:
+          ins.add integerChoice(clamp(evalConcolicDrawInt64(m, g.slots[j]), g.lo, g.hi),
+                                g.lo, g.hi, g.shrink)
+        else:
+          for p, b in g.parts:
+            ins.add integerChoice(
+              clamp(evalConcolicDrawInt64(m, g.slots[j * g.parts.len + p]), b.lo, b.hi),
+              b.lo, b.hi, b.shrink)
       result[g.insertAt] = trace[g.insertAt]
       result = result[0 ..< g.insertAt] & ins & result[g.insertAt .. ^1]
 

@@ -2334,6 +2334,39 @@ proc setInclSV*(recv, elemSV: SymVal): SymVal =
     setMembersRaw: newMembers,
     setSize: newSize, setElemTy: recv.setElemTy)
 
+proc tableStoreIfSV*(recv: SymVal; active: Z3Bool; keySV, val: SymVal): SymVal =
+  ## RFC-0016 HRV-13e item 2. `if active: t[k] = v` as one value: the store
+  ## of `tableStoreSV` merged with the receiver under `active` (the arrays,
+  ## the size and the slot count). The insertion order is not carried (the
+  ## concolic assist builds a plain `Table`), so it fails closed.
+  let stored = tableStoreSV(recv, keySV, val)
+  if stored.kind != svTable: return stored
+  let ctx = recv.tabSize.ctx
+  var more: seq[Z3AnyAst]
+  for i, m in recv.tabDataMore:
+    more.add wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw, stored.tabDataMore[i].raw, m.raw))
+  result = SymVal(kind: svTable,
+    tabDataRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw,
+      stored.tabDataRaw.raw, recv.tabDataRaw.raw)),
+    tabDataMore: more,
+    tabPresentRaw: wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw,
+      stored.tabPresentRaw.raw, recv.tabPresentRaw.raw)),
+    tabSize: ite(active, stored.tabSize, recv.tabSize),
+    tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
+  if tabCapacityKnown(recv) and tabCapacityKnown(stored):
+    result = result.withTabCap(simplify(ite(active, stored.tabCap, recv.tabCap)))
+
+proc setInclIfSV*(recv: SymVal; active: Z3Bool; elemSV: SymVal): SymVal =
+  ## RFC-0016 HRV-13e item 2. `if active: s.incl(x)` as one value.
+  let stored = setInclSV(recv, elemSV)
+  if stored.kind != svSet: return stored
+  let sctx = recv.setMembersRaw.ctx
+  SymVal(kind: svSet,
+    setMembersRaw: wrap[Z3AnyAst](sctx, checkedIte(sctx, active.raw,
+      stored.setMembersRaw.raw, recv.setMembersRaw.raw)),
+    setSize: ite(active, stored.setSize, recv.setSize),
+    setElemTy: recv.setElemTy)
+
 proc tagTableCapacity(sv: SymVal; slots: int64): SymVal =
   ## RFC-0016 W-19h. The empty table `sv` of `slots` slots (`zvCap`): its
   ## presence array under a store of `false`, which changes no key's

@@ -141,6 +141,13 @@ type
       ## `newEdges: 0`, indistinguishable from "the solver is bad at this
       ## construct" when the solver was actually fine and simply lost the
       ## race (or was never independently confirmed).
+    caoRetained
+      ## RFC-0016 HRV-13e item 4. Recorded IN ADDITION to
+      ## `caoSupersededByRace` for a seed that earned no corpus slot by
+      ## coverage (the admission verdict is unchanged) but was kept as a
+      ## seed because its replay reached a path no retained flip had taken.
+      ## When `reVerify` is on, only after a fresh worker reproduced the
+      ## seed's coverage.
 
   ConcolicYieldCounters* = object
     ## RFC §G-concolic "Yield" subsection — G1b's collection-phase counters

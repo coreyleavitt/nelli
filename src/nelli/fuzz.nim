@@ -1908,8 +1908,24 @@ proc concolicSeedsRetained*[T](o: Orchestrator[T]): int =
   ## How many flips this campaign kept as seeds without a coverage gain.
   o.concolicPaths.len
 
+proc retentionConfirmed[T](o: Orchestrator[T]; input: ChoiceSeq;
+                           candidate: Observation[T]): bool =
+  ## RFC-0016 HRV-13e item 4. Retention honors the re-verify policy `admit`
+  ## applies: with `reVerify` on, a fresh worker must replay `input` to the
+  ## coverage the candidate claimed (retention has no coverage gain for the
+  ## fold to confirm, so reproduction is the check). A budget-exhausted
+  ## campaign degrades to the candidate's own observation, as `admit` does.
+  if not o.policy.reVerify or o.spawnFreshWorker == nil: return true
+  if o.policy.reVerifyBudget <= 0: return true
+  dec o.policy.reVerifyBudget
+  let freshObs = o.spawnFreshWorker().submit(input)
+  recordSpawnOutcome(o, freshObs, firstSubmitSinceSpawn = true)
+  freshObs.verdict != vRejected and
+    freshObs.coverage.counters == candidate.coverage.counters
+
 proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
-                           ): tuple[ar: AdmitResult, choices: ChoiceSeq, obs: Observation[T]] =
+                           ): tuple[ar: AdmitResult, choices: ChoiceSeq, obs: Observation[T],
+                                    retained: bool] =
   ## RFC-fuzzer-nextgen G3 (deliverables 2/3): on a shared-frontier stall,
   ## hand `trace` — a border corpus entry the caller selected — to the
   ## call-site's concolic bridge, admitting the first materialized seed
@@ -1977,7 +1993,7 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
     let ar = admit(o, bridged.flip.materialized, obs, provenance = pvConcolic)
     if ar.admitted:
       recordAdmitOutcome(o.concolicYield, caoAdmitted, bridged.construct)
-      return (ar: ar, choices: bridged.flip.materialized, obs: obs)
+      return (ar: ar, choices: bridged.flip.materialized, obs: obs, retained: false)
     else:
       recordAdmitOutcome(o.concolicYield, caoSupersededByRace, bridged.construct)
       # RFC-0016 HRV-13e item 4. A solver-only decision's flip takes the arm
@@ -1994,13 +2010,16 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
       # bounded by `concolicRetainedSeedCap`, so the corpus cannot grow
       # without limit; a flip whose seed already earned a slot never gets
       # here, and a seed whose replay was rejected never gets here either.
+      #
+      # Retention is its own outcome: `ar` stays the admission verdict (not
+      # admitted, superseded-by-race above) and `retained` carries the keep.
       if bridged.flip.coverage == ccoIntendedCovered and
          o.concolicPaths.len < concolicRetainedSeedCap and
-         bridged.flip.replayPath notin o.concolicPaths:
+         bridged.flip.replayPath notin o.concolicPaths and
+         retentionConfirmed(o, bridged.flip.materialized, obs):
         o.concolicPaths.add bridged.flip.replayPath
-        return (ar: AdmitResult(admitted: true, findingId: none(FindingId),
-                                provenance: pvConcolic),
-                choices: bridged.flip.materialized, obs: obs)
+        recordAdmitOutcome(o.concolicYield, caoRetained, bridged.construct)
+        return (ar: ar, choices: bridged.flip.materialized, obs: obs, retained: true)
 
 proc coverageFingerprint*(c: Coverage): string =
   ## A stable key over the SET of covered slots — the default `crashKey` (D11): two
@@ -2639,7 +2658,7 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
     # the orchestrator, and `tryConcolicBridge` reads it there.
     if assist.bridge != nil:
       let bridged = tryConcolicBridge(orchestrator, parent.choices)
-      if bridged.ar.admitted:
+      if bridged.ar.admitted or bridged.retained:
         recordCorpusGrowth(bridged.choices, bridged.obs, result, captureCmpLog(bridged.obs),
                           provenance = pvConcolic)
         if recordCrashIfInteresting(bridged.choices, bridged.obs, result): break

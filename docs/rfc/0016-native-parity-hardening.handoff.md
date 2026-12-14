@@ -6820,3 +6820,19 @@ HRV-13e now holds items 2 to 4 plus the two declines above.
 - Contract change: `tsymex_0016_hrv13d_concolic_compound` "a list cannot grow past the recorded draws: s.len == 3 claims nothing" is now "a list grows ... is reached" (7 nodes).
 - Tests: `tests/tsymex_0016_hrv13e_list_grow.nim`, `tsymex_0016_hrv13e_seed_retention.nim`, `tsymex_0016_hrv13e_let_bound.nim`, registered in `nelli.nimble`. Local c: list_grow 15/15. eos c (`g2-c`): seed_retention and let_bound rc=0.
 - Gate state at hand-off: see `<S>/h13g-handoff.md`.
+
+### HRV-13e item 4 retention: keep the contracts, make retention its own outcome
+
+Retention (4ebe18d8) returned a synthetic `AdmitResult(admitted: true)` from
+`tryConcolicBridge`, which flipped the verdict two existing contracts pin
+(`tfuzzconcolicbridge`: "a bridge-admitted seed still goes through re-verify when
+reVerify is on", and the R28 superseded-by-race case) and skipped re-verify.
+Fix: `tryConcolicBridge` now returns `retained: bool` beside the untouched
+admission result; `ar.admitted` and `caoSupersededByRace` are exactly as before.
+A retained flip records a new `caoRetained` outcome (in `admitOutcomes`, overall
+and per construct) and `concolicSeedsRetained`, and the `fuzz` loop folds it into
+the corpus on `admitted or retained`. With `reVerify` on, retention needs a fresh
+worker to reproduce the seed's coverage (`retentionConfirmed`; budget-exhausted
+degrades to the candidate's own observation, as `admit` does). Novelty and the
+cap are checked before the spawn. No contract or cap changed. New pins in
+`tsymex_0016_hrv13e_seed_retention`.

@@ -123,19 +123,27 @@ suite "HRV-13e item 2 mapped: a combining function with its own decision":
     claimsNothing run(map(integers(0, 100000), integers(0, 100000),
                           minusRare), intGateNo)
 
-  test "a generic proc passed by name is declined (its instance is not typed at the call)":
-    # An instance reads as a plain proc whose formals keep the generic
-    # parameter's type, so its body is the generic's, not the call's:
-    # `inlineNamedCombiner` declines it with a hint naming "generic" (both the
-    # explicit `minusGen[int]` and the inferred `minusGen`). Nothing is claimed.
-    let r = run(map(integers(0, 100000), integers(0, 100000), minusGen[int]),
+  test "a generic proc passed by name reaches the gate through the walker's call model":
+    # `inlineNamedCombiner` still declines an instance (its formals keep the
+    # generic parameter's type, so the wrapper does not inline the body), but
+    # since slice 114g the replay's branch is asked under the path condition,
+    # and the walker's own call model has bound the call's result there
+    # (`c1 = draw0 - draw1`). Measured at c9b0e391 (probes, removed): each of
+    # the 58 intended covers per campaign was a native run whose value took
+    # the arm opposite to its parent trace's: 23 parent-miss runs whose native
+    # value was 77777 (the gate natively covered), 35 parent-gate runs whose
+    # native value was not. No claim without the native arm. The infeasible
+    # twin below claims nothing.
+    reached run(map(integers(0, 100000), integers(0, 100000), minusGen[int]),
                 intGate)
-    check r.coverageHits == 1
-    check r.stats.concolicYield.intendedCovered == 0
-    let r2 = run(map(integers(0, 100000), integers(0, 100000), minusGen),
-                 intGate)
-    check r2.coverageHits == 1
-    check r2.stats.concolicYield.intendedCovered == 0
+    reached run(map(integers(0, 100000), integers(0, 100000), minusGen),
+                intGate)
+
+  test "twin: a generic proc passed by name over an infeasible gate claims nothing":
+    claimsNothing run(map(integers(0, 100000), integers(0, 100000),
+                          minusGen[int]), intGateNo)
+    claimsNothing run(map(integers(0, 100000), integers(0, 100000), minusGen),
+                      intGateNo)
 
   test "twin: a decision on a value the walker cannot model stays declined":
     # `cMinus` is a foreign call the walker reads as an opaque result, so the

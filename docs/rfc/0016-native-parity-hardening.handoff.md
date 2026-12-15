@@ -7338,3 +7338,13 @@ Neighbours (c backend, rc 0 each; builds run one at a time): tsymex_phase15_CR2_
 hrv13h_mappedvar, hrv13h_mapped, hrv13h_mapped_compound, hrv13h_tableset, hrv13h_tablegrow,
 tfuzzconcolicbridge; mappedtbl 0 6/0. No sweep or gate run: the replay-wide walker change is
 unaudited beyond these suites.
+
+### HRV-13h slice 114h: the generic-by-name decline pin was stale, not a dishonest claim (outcome B)
+
+The eos c gate at f2032e12 failed `tsymex_0016_hrv13h_mapped_decision`, the pin that a generic proc passed by name (`minusGen[int]`, `minusGen`) is declined (expected `coverageHits` 1 and `intendedCovered` 0; got 2 and 58). Measured, not assumed:
+
+- `inlineNamedCombiner` still declines an instance ("generic"), so the wrapper does not inline the body. But the walker's own call model binds the call's result in the path condition (`c1 = draw0 - draw1`), so the replay's second ask under the `pc` (114g) decides the gate branch: the result is not opaque.
+- Probe in `tryConcolicBridge` (removed): for every `ccoIntendedCovered` flip of a campaign, the native run of the parent trace and of the flipped seed were compared by the mapped value (gate iff 77777). 58 of 58 took the opposite arm to the parent: 23 parent-miss runs whose native value was 77777 (the gate natively covered), 35 parent-gate runs whose native value was not 77777. None took the same arm; none was a wrong prediction.
+- `confirmNative` is false for a `map` binding (no `var` read), so the bridge's demote does not apply; the evidence above is the check instead.
+
+Change: the pin is a positive pin (`reached`, both spellings) plus an infeasible twin (`intGateNo`, both spellings, `claimsNothing`). No src change, so `symexWalkerVersion` stays 944. Runs (c, 900): `tsymex_0016_hrv13h_mapped_decision` rc=0 7 OK; `tsymex_0016_hrv13h_mappedtbl` rc=0 6 OK; `tsymex_0016_hrv13h_mapped` rc=0 10 OK; `tfuzzconcolicbridge` rc=0 13 OK.

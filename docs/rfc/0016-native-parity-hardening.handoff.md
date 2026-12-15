@@ -7646,3 +7646,17 @@ Not done: cpp, neighbours, eos, sweeps.
 - Walker: runtime-only, no bump.
 - Neighbours: `tsymex_0016_hrv114s2_flip_conjunct` 5 OK, `tfuzzconcolicbridge` 13 OK, `tsymex_0016_hrv13h_tablegrow` 13 OK, 0 failed each.
 - Not done: the no-override fallback is unpinned by a test; no cpp, no sweep.
+
+### Slice 114u: a branching flatMap and a branching user combinator
+
+- Lowered: `flatMap(leaf, f)` where `f` is an `if`/`elif`/`else` expression whose guards are affine comparisons of its parameter lowers to a `clThen` carrying a guard list and one layout per arm; `runtime.nim` evaluates the guards over the recorded first draw at bind time and binds that arm. A branching user combinator whose guards fold at compile time (`foldIfArm`/`foldConst` in `src/nelli/concolic.nim`; literal or const arguments) lowers to the selected arm's layout.
+- Still declines: `if` without `else`; statement-form `if`; `case` guards; non-affine or `and`/`or` guards over the parameter; a bool first draw; a non-int first leaf; an arm with no stated layout; a runtime-valued combinator argument (binds free, `paramsConcretized > 0`).
+- Finding, scalar result: a scalar result binds to the draw whatever the layout, so the tests use pair results.
+- Finding, identical layout: two arms with the same layout (plain pair of leaves, differing only in ranges) cannot tell a wrong arm from the right one. The arms are `small()` (one leaf scaled by 2) and `big()`. My first `pick` used two plain pairs and mutation (ii) left the suite fully GREEN; reshaping fixed it.
+- Fix: const-bool `getType` handling so a `const` bool argument folds.
+- Pins updated from "declines" to "reaches": "a user combinator that branches on a literal argument is its arm" (`tests/tsymex_0016_hrv13h_mapped_compound.nim`) and "binds the arm the draw selects (114u)" (`tests/tsymex_0016_hrv13h_mapped_flatmap.nim`).
+- Tests: `tests/tsymex_0016_hrv114u_branching.nim`, 8/8 GREEN.
+- Mutation (i), runtime binds the wrong arm on a guard match: the elif test goes RED (the other three tests are unaffected by that partial mutation because the else arm is unmutated; an earlier always-first-arm mutation had turned the flatMap reach test RED). Mutation (ii), `foldIfArm` inverts the guard: "a literal argument folds the guard" and "a const argument folds the guard" go RED. The false-arm test "the guard selects the other arm: nothing reachable is claimed" stays GREEN under (ii): known weak spot, it pins claims-nothing only.
+- Neighbours (c backend, rc 0, 0 failed): `tsymex_0016_hrv13h_mapped_compound` 9 OK, `tsymex_0016_hrv13h_mapped_flatmap` 5 OK, `tfuzzconcolicbridge` 13 OK, `tsymex_0016_hrv13h_declines` 6 OK.
+- Walker: concolic/runtime only, no `symexWalkerVersion` bump (stays 952).
+- Not done: cpp backend; no sweep or gate.

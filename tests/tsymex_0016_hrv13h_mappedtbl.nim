@@ -56,8 +56,10 @@ proc tblF32KGate(t: Table[float32, int]) {.cover.} =
   else: discard "miss"
 
 proc tblZKGate(t: Table[float, int]) {.cover.} =
-  # Only a == 0 makes `-float(a)` the zero key, which is `-0.0` natively.
-  if t.len == 2 and 0.0 in t: discard "gate"
+  # The first key is `float(-a - 1) * 0.0`, always `-0.0` natively; the gate
+  # needs that zero key and the x.5 key only a flip supplies. The keys never
+  # collide (zero vs x.5), so every flip carries a two-entry prediction.
+  if t.len == 2 and 0.0 in t and 77777.5 in t: discard "gate"
   else: discard "miss"
 
 proc setF32Gate(s: HashSet[float32]) {.cover.} =
@@ -360,16 +362,16 @@ setVarF32Shift = map(integers(0, 100000), integers(0, 100000),
                        result.incl float32(b) + 250000'f32)
 var tblVarZK = map(integers(0, 100000), integers(0, 100000),
                    proc(a, b: int): Table[float, int] =
-                     result[-float(a)] = 1
-                     result[float(b) + 1.0] = 2)
+                     result[float(-a - 1) * 0.0] = 1
+                     result[float(b) + 0.5] = 2)
 var tblVarZKShift = map(integers(0, 100000), integers(0, 100000),
                         proc(a, b: int): Table[float, int] =
-                          result[-float(a)] = 1
-                          result[float(b) + 1.0] = 2)
+                          result[float(-a - 1) * 0.0] = 1
+                          result[float(b) + 0.5] = 2)
 tblVarZKShift = map(integers(0, 100000), integers(0, 100000),
                     proc(a, b: int): Table[float, int] =
-                      result[-float(a) - 250000.0] = 1
-                      result[float(b) + 1.0] = 2)
+                      result[float(-a - 1) * 0.0] = 1
+                      result[float(b) + 250000.5] = 2)
 
 proc capTbl(a, b: int): Table[int, int] =
   var t = initTable[int, int](a mod 4 + 1)

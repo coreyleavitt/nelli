@@ -17,6 +17,7 @@
 ## place, so cycle 5 only adds the promotion logic, not new families.
 
 import std/tables
+from ./transparency import PredicateSpec, evalPredicate
 import ./walk_log
 export walk_log.walkUnitsLogEnv
 import std/options
@@ -13129,6 +13130,10 @@ type
       ## RFC-0016 HRV-13e item 2, `flatMap(s, f)`: `parts[0]` is the one-draw
       ## layout of `s`, read and dropped (the property never sees it, so a
       ## flip leaves it as recorded); the value is `parts[1]`'s.
+      ## Slice 114u: with `guards` (affine comparisons of `s`'s value, the
+      ## `if`/`elif` arms of a branching `f`), `parts[1 + k]` is the layout of
+      ## the arm of guard `k` and the last part the `else` arm; the arm bound
+      ## is the one the RECORDED first draw selects (a flip cannot move it).
     clTable
       ## RFC-0016 HRV-13e item 2, `tables(k, v, ..)`: `parts` is the key's
       ## and the value's one-draw layouts; the draws are a continue boolean
@@ -13168,6 +13173,8 @@ type
       listMax*: int
         ## `clList` only: the strategy's literal `maxLen` (0 = not known),
         ## the bound a flip's grown list respects.
+      guards*: seq[PredicateSpec]
+        ## `clThen` only (slice 114u): one guard per non-final arm.
 
   ConcolicGrowth* = object
     ## RFC-0016 HRV-13e item 3. A trailing list a flip may lengthen: the
@@ -14130,7 +14137,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if not ok: return
       SymVal(kind: svTuple, fields: fields, fieldNames: ty.fieldNames)
     of clThen:
-      if lay.parts.len != 2 or cur >= cappedLen:
+      if lay.parts.len < 2 or cur >= cappedLen:
         ok = false
         return
       # The first draw is the dependent strategy's choice, not the value; a
@@ -14147,8 +14154,23 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if drawVars[cur].kind == svBool:
           initialPC.add(drawVars[cur].bo == nd.boolVal)
       else: discard
+      var arm = 1
+      if lay.guards.len > 0:
+        # Slice 114u: the arm is the one the recorded first draw selects. A
+        # draw the guards cannot be evaluated over declines the layout.
+        let p0 = lay.parts[0]
+        if lay.parts.len != lay.guards.len + 2 or nd.kind != ckInteger or
+           not concolicIntRepresentable(nd) or p0.kind != clLeaf:
+          ok = false
+          return
+        let x = p0.lA * toInt64(nd.intVal) + p0.lB
+        arm = lay.guards.len + 1
+        for k, g in lay.guards:
+          if evalPredicate(g, x):
+            arm = 1 + k
+            break
       inc cur
-      return bindLayout(ty, lay.parts[1], name, cur, trailing, stringBacked, ok)
+      return bindLayout(ty, lay.parts[arm], name, cur, trailing, stringBacked, ok)
     of clOneOf:
       let nb = lay.parts.len
       if nb == 0 or cur + nb >= cappedLen:

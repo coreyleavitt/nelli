@@ -608,6 +608,93 @@ proc depStrategyOf(f: NimNode): NimNode =
   if pn.kind notin {nnkLambda, nnkProcDef} or pn.params.len != 2: return nil
   straightLineValue(pn)
 
+type IfArms = object
+  ok: bool
+  conds, vals: seq[NimNode]
+  elseVal: NimNode
+
+proc ifArmsOf(n: NimNode): IfArms =
+  ## Slice 114u. The arms of an `if`/`elif`/`else` EXPRESSION (the typed AST
+  ## spells the arms `ElifExpr`/`ElseExpr` when parenthesised and
+  ## `ElifBranch`/`Else` when not); `ok` is false for any other shape, a
+  ## missing `else` included.
+  if n.kind != nnkIfExpr or n.len < 2: return
+  for k in 0 ..< n.len:
+    let b = n[k]
+    if k < n.len - 1:
+      if b.kind notin {nnkElifExpr, nnkElifBranch} or b.len != 2: return
+      result.conds.add b[0]
+      result.vals.add b[1]
+    else:
+      if b.kind notin {nnkElseExpr, nnkElse} or b.len != 1: return
+      result.elseVal = b[0]
+  result.ok = true
+
+proc foldConst(n: NimNode): Option[tuple[isBool: bool, v: int64]] =
+  ## Slice 114u. The compile-time value of an int/bool expression over
+  ## literals and `const`s (or `let`s bound to them): `+ - *`, the six
+  ## comparisons, `not`, `and`, `or`. Anything else (a parameter, a call, a
+  ## `var`) is `none`: the caller declines, never guesses.
+  let e = unwrapValueExpr(n, vars = false)
+  const none0 = none(tuple[isBool: bool, v: int64])
+  case e.kind
+  of nnkIntLit .. nnkInt64Lit:
+    # A folded `const` of type bool is an int literal typed bool.
+    some((e.getType.typeKind == ntyBool, e.intVal.int64))
+  of nnkSym:
+    if e.symKind == nskEnumField and e.strVal == "true": some((true, 1'i64))
+    elif e.symKind == nskEnumField and e.strVal == "false": some((true, 0'i64))
+    else: none0
+  of nnkPrefix:
+    if e.len != 2 or e[0].kind notin {nnkSym, nnkIdent}: return none0
+    let a = foldConst(e[1])
+    if a.isNone: return none0
+    case e[0].strVal
+    of "not":
+      if a.get.isBool: some((true, 1'i64 - a.get.v)) else: none0
+    of "-":
+      if not a.get.isBool: some((false, -a.get.v)) else: none0
+    else: none0
+  of nnkInfix:
+    if e.len != 3 or e[0].kind notin {nnkSym, nnkIdent}: return none0
+    let a = foldConst(e[1])
+    let b = foldConst(e[2])
+    if a.isNone or b.isNone or a.get.isBool != b.get.isBool: return none0
+    let x = a.get.v
+    let y = b.get.v
+    if a.get.isBool:
+      case e[0].strVal
+      of "and": some((true, x and y))
+      of "or": some((true, x or y))
+      of "==": some((true, int64(x == y)))
+      of "!=": some((true, int64(x != y)))
+      else: none0
+    else:
+      case e[0].strVal
+      of "+": some((false, x + y))
+      of "-": some((false, x - y))
+      of "*": some((false, x * y))
+      of "==": some((true, int64(x == y)))
+      of "!=": some((true, int64(x != y)))
+      of "<": some((true, int64(x < y)))
+      of "<=": some((true, int64(x <= y)))
+      of ">": some((true, int64(x > y)))
+      of ">=": some((true, int64(x >= y)))
+      else: none0
+  else: none0
+
+proc foldIfArm(n: NimNode): NimNode =
+  ## Slice 114u. The arm of an `if` expression whose guards all fold at
+  ## compile time, or nil: a guard that does not fold before the first true
+  ## one leaves the choice open.
+  let arms = ifArmsOf(n)
+  if not arms.ok: return nil
+  for k in 0 ..< arms.conds.len:
+    let c = foldConst(arms.conds[k])
+    if c.isNone or not c.get.isBool: return nil
+    if c.get.v != 0: return arms.vals[k]
+  arms.elseVal
+
 proc parseProductLam(n: NimNode): tuple[ok: bool, comps, vars: seq[NimNode],
                                          last: NimNode] =
   ## The expanded `map(sa, sb, ..)`: `newStrategy(proc(src) = (let v0 =
@@ -671,6 +758,12 @@ proc layoutOf(n: NimNode): NimNode =
     for (s, l) in layoutEnv:
       if s == n: return l
     return nil
+  # Slice 114u: a branching user combinator whose guards fold at compile time
+  # (its arguments are literals or consts) is the selected arm's layout.
+  if n.kind == nnkIfExpr:
+    let arm = foldIfArm(n)
+    if arm == nil: return nil
+    return layoutOf(arm)
   # `oneOf(branches)`: mute booleans, the index, then the chosen branch.
   if n.kind == nnkCall and n.len == 2 and isNelliStrategySym(n[0], ["oneOf"]):
     let items = bracketItems(n[1])
@@ -749,6 +842,33 @@ proc layoutOf(n: NimNode): NimNode =
      leafLayoutOf(n[1]) != nil:
     let dep = depStrategyOf(n[2])
     if dep == nil: return nil
+    if dep.kind == nnkIfExpr:
+      # Slice 114u: one layout per arm; the runtime binds the arm the
+      # recorded first draw selects (`clThen` pins that draw).
+      let shape = procShapeOf(n[2])
+      let arms = ifArmsOf(dep)
+      if not shape.ok or not arms.ok: return nil
+      var parts = @[leafLayoutOf(n[1])]
+      var gs: seq[NimNode]
+      for k in 0 ..< arms.conds.len:
+        let g = predicateOf(arms.conds[k], shape.paramName)
+        if g.isNone: return nil
+        let ga = newLit(g.get.a)
+        let gb = newLit(g.get.b)
+        let gop = newLit(g.get.op)
+        let glit = newLit(g.get.lit)
+        gs.add quote do:
+          PredicateSpec(a: `ga`, b: `gb`, op: `gop`, lit: `glit`)
+        let l = layoutOf(arms.vals[k])
+        if l == nil: return nil
+        parts.add l
+      let le = layoutOf(arms.elseVal)
+      if le == nil: return nil
+      parts.add le
+      let parr = newTree(nnkBracket, parts)
+      let garr = newTree(nnkBracket, gs)
+      return quote do:
+        ConcolicLayout(kind: clThen, parts: @(`parr`), guards: @(`garr`))
     let inner = layoutOf(dep)
     if inner == nil: return nil
     let pre = leafLayoutOf(n[1])

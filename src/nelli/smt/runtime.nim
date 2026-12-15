@@ -13348,16 +13348,29 @@ type
   ConcolicConjunctOp* = enum
     ccoEq, ccoNe, ccoLt, ccoLe, ccoGt, ccoGe
 
+  ConcolicRefKind* = enum
+    crLiteral   ## the right-hand side is the literal `lit`
+    crBinder    ## the right-hand side is `refA * binder + lit`, `binder` being
+                ## the value of the first draw of the nearest enclosing
+                ## `clThen` (a `flatMap`'s bound parameter), resolved when the
+                ## layout is bound
+
   ConcolicConjunct* = object
     ## `(a*trace[drawIndex] + b) op lit`, asserted as an extra `initialPC`
     ## conjunct. `drawIndex` is independent of the binding's own
     ## `tDrawIndex` — a resolved `branching` guard constrains the
     ## DISCRIMINATOR draw, which is a different index than the value draw
     ## the case it resolved to actually binds.
+    ## Slice 114w: with `refKind` `crBinder` the right-hand side is
+    ## `refA * binder + lit` (a filter on a list element that compares it with
+    ## the outer `flatMap` parameter, `x > y`); the subject is the element's
+    ## own draw (`drawIndex` 0).
     drawIndex*: int
     a*, b*: int64
     op*: ConcolicConjunctOp
     lit*: int64
+    refKind*: ConcolicRefKind
+    refA*: int64
 
   ConcolicDrawMap* = proc (node: ChoiceNode): tuple[ok: bool, val: int64]
                        {.closure.}
@@ -14056,6 +14069,14 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     ## HRV-114s'': a conjunct stated on ANOTHER draw than the binding that
     ## carries it. Which variable the flip solves for that draw is known
     ## only once every binding is made, so it is stated after them all.
+  var pendingOuter: seq[tuple[subject: Z3Int, j: int, c: ConcolicConjunct,
+                              bA, bB: int64]]
+    ## HRV-114w: a conjunct whose right-hand side is the outer `flatMap`
+    ## draw `j` (`bA * draw + bB` is the bound parameter). Stated after every
+    ## binding, over the ONE variable the flip solves for that draw, for the
+    ## recorded and the grown slots alike.
+  var binders: seq[tuple[j: int, bA, bB: int64]]
+    ## the enclosing `clThen` first draws, innermost last
   var growths: seq[ConcolicGrowth]
   var choices: seq[ConcolicChoice]
   var assumedVars: HashSet[string]
@@ -14166,6 +14187,36 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     of ccoGt: lhs >  rhsLit
     of ccoGe: lhs >= rhsLit
 
+  proc outerTerm(c: ConcolicConjunct, cv, outer: Z3Int, bA, bB: int64): Z3Bool =
+    ## `(a*cv + b) op (refA*(bA*outer + bB) + lit)`
+    let lhs = mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b)
+    let rhs = mkZ3IntLit(c.refA * bA) * outer + mkZ3IntLit(c.refA * bB + c.lit)
+    case c.op
+    of ccoEq: lhs == rhs
+    of ccoNe: lhs != rhs
+    of ccoLt: lhs <  rhs
+    of ccoLe: lhs <= rhs
+    of ccoGt: lhs >  rhs
+    of ccoGe: lhs >= rhs
+
+  proc binderResolvable(lay: ConcolicLayout): bool =
+    ## every `crBinder` conjunct of a leaf names its own draw and has an
+    ## enclosing `flatMap` first draw to resolve against
+    for c in lay.lConjuncts:
+      if c.refKind == crBinder and (c.drawIndex != 0 or binders.len == 0):
+        return false
+    true
+
+  proc refsBinder(lay: ConcolicLayout): bool =
+    if lay.kind == clLeaf:
+      for c in lay.lConjuncts:
+        if c.refKind == crBinder: return true
+    if lay.kind in {clProduct, clRepeat, clList, clThen, clTable, clSet,
+                    clOneOf, clAffine}:
+      for q in lay.parts:
+        if refsBinder(q): return true
+    false
+
   proc listMaxOf(lay: ConcolicLayout): int = lay.listMax
 
   proc layoutIntLeaf(ty: IRType, i: int, lay: ConcolicLayout): SymVal =
@@ -14176,6 +14227,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       initialPC.add c
     drawOverrides[i] = some(bvDraw)
     for c in lay.lConjuncts:
+      if c.refKind == crBinder:
+        # the element's own variable, against the outer draw's shared one
+        let bd = binders[^1]
+        pendingOuter.add (toZ3Int(bvDraw), bd.j, c, bd.bA, bd.bB)
+        continue
       let j = i + c.drawIndex
       if j >= 0 and j < cappedLen and trace[j].kind == ckInteger and
          concolicIntRepresentable(trace[j]):
@@ -14253,6 +14309,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let identity = lay.kind == clLeaf and lay.lA == 1 and lay.lB == 0 and
                      lay.lConjuncts.len == 0
       if lay.kind == clLeaf and ty.kind == itInt and concolicIntRepresentable(node):
+        if not binderResolvable(lay):
+          ok = false
+          return
         bound.add cscInt(lay.lA *% toInt64(node.intVal) +% lay.lB)
         return layoutIntLeaf(ty, i, lay)
       if identity and ty.kind == itBool:
@@ -14298,9 +14357,22 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # strategy's layout is a function of it, and a model free to move it
       # would materialize a trace the dependent draws no longer fit.
       let nd = trace[cur]
+      # HRV-114w: a dependent layout whose filter compares an element with
+      # this draw (`crBinder`) and whose shape does not depend on it (no
+      # guards) leaves the draw free: the flip solves it jointly with the
+      # elements. Otherwise it stays pinned.
+      let thenPin = not (lay.guards.len == 0 and lay.parts.len == 2 and
+                         lay.parts[0].kind == clLeaf and
+                         lay.parts[0].lConjuncts.len == 0 and
+                         refsBinder(lay.parts[1]))
+      let pushed = lay.parts[0].kind == clLeaf and nd.kind == ckInteger and
+                   concolicIntRepresentable(nd) and drawVars[cur].kind == svInt
+      if pushed:
+        binders.add (cur, lay.parts[0].lA, lay.parts[0].lB)
       case nd.kind
       of ckInteger:
-        if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt:
+        if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
+           (thenPin or not pushed):
           initialPC.add(drawVars[cur].zi == mkInt(toInt64(nd.intVal)))
       of ckBoolean:
         if drawVars[cur].kind == svBool:
@@ -14337,7 +14409,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             arm = 1 + k
             break
       inc cur
-      return bindLayout(ty, lay.parts[arm], name, cur, trailing, stringBacked, ok)
+      result = bindLayout(ty, lay.parts[arm], name, cur, trailing, stringBacked, ok)
+      if pushed: binders.setLen(binders.len - 1)
+      return
     of clOneOf:
       let nb = lay.parts.len
       if nb == 0 or cur + nb >= cappedLen:
@@ -14613,10 +14687,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let el0 = lay.parts[0]
       var growNode: ChoiceNode
       var growable = false
-      # HRV-114s/114w: an element's filter conjuncts are relative to its own
-      # draw (`drawIndex` 0 = the element). Each grown slot states them over
-      # the draw they name, found by `growSubject` below; one that cannot be
-      # found makes the list decline growth.
+      # HRV-114s/114w: an element's filter conjuncts are over its own draw
+      # (`drawIndex` 0); each grown slot states them over its own variable.
+      # A conjunct on any other draw declines growth (below).
       if trailing and el0.kind == clLeaf and
          ty.seqElemTy.kind == itInt and finalNode.boolC.p > 0.0 and
          (listMaxOf(lay) == 0 or listMaxOf(lay) > elems.len):
@@ -14633,30 +14706,14 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let growMax = if listMaxOf(lay) > 0: min(listMaxOf(lay) - elems.len, concolicGrowSlots)
                     else: concolicGrowSlots
       if growable and growMax <= 0: growable = false
-      # HRV-114w: the draw a conjunct of grown slot `k` names is `k`'s own
-      # draw plus `drawIndex`. Slot `k`'s element sits at
-      # `conts[^1] + 1 + 2 * k` (its flag, at `conts[^1] + 2 * k`, before it).
-      # It is found as an earlier or the
-      # same slot (that slot's variable), or as a recorded integer draw
-      # before the final flag (the one variable every slot shares: an outer
-      # draw or a recorded element); anything else (a flag, a later slot,
-      # past the trace) is unresolvable.
-      # subject: -2 unresolvable, -1 the shared recorded draw, else slot index
-      var growShared: seq[tuple[j: int, c: ConcolicConjunct]]
-      proc growSubject(c: ConcolicConjunct, k: int, j: var int): int =
-        let base = conts[^1] + 1
-        j = base + 2 * k + c.drawIndex
-        if j >= base:
-          if (j - base) mod 2 == 0 and (j - base) div 2 <= k: return (j - base) div 2
-          return -2
-        if j >= 0 and j < conts[^1] and trace[j].kind == ckInteger and
-           concolicIntRepresentable(trace[j]): return -1
-        -2
+      # HRV-114w: a grown slot states each conjunct over its own variable
+      # (`drawIndex` 0) or, for a `crBinder` one, against the enclosing
+      # `flatMap` draw's one shared variable. A conjunct that names any other
+      # draw, or a binder with none in scope, declines growth (fail closed).
       if growable:
-        var jj = 0
-        for k in 0 ..< growMax:
-          for c in el0.lConjuncts:
-            if growSubject(c, k, jj) == -2: growable = false
+        for c in el0.lConjuncts:
+          if c.drawIndex != 0 or (c.refKind == crBinder and binders.len == 0):
+            growable = false
       var slotInts: seq[Z3Int]
       if growable and not stringBacked:
         for j in 0 ..< growMax:
@@ -14677,18 +14734,17 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             growSlots.add SymVal(kind: svInt, zi: v)
             slotInts.add v
       if growable:
-        var jj = 0
         for k in 0 ..< growMax:
           for c in el0.lConjuncts:
-            let sub = growSubject(c, k, jj)
-            if sub >= 0:
+            if c.refKind == crBinder:
+              let bd = binders[^1]
+              pendingOuter.add (slotInts[k], bd.j, c, bd.bA, bd.bB)
+            else:
               # kept in every attempt, like a recorded element's own
               # conjunct: a value the filter rejects replays as a rejection
-              let t = conjunctTerm(c, slotInts[sub])
+              let t = conjunctTerm(c, slotInts[k])
               initialPC.add t
               unrepairable.add t
-            else: growShared.add (jj, c)
-        for (j, c) in growShared: pendingCross.add (j, c)
       if stringBacked:
         sv = allocateSym(ty, name, initialPC, stringBacked)
       elif not isTreeSeqElemTy(ty.seqElemTy):
@@ -14819,6 +14875,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedBound = bound.len
       let savedUnrep = unrepairable.len
       let savedCross = pendingCross.len
+      let savedOuter = pendingOuter.len
       var cur = 0
       var ok = true
       let sv = bindLayout(p.ty, b.layout, p.name, cur, true, p.isStringBacked, ok)
@@ -14831,6 +14888,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       initialPC.setLen(savedPC)
       unrepairable.setLen(savedUnrep)
       pendingCross.setLen(savedCross)
+      pendingOuter.setLen(savedOuter)
+      binders.setLen(0)
       concreteEq.setLen(savedEq)
       drawOverrides = savedOverrides
       growths.setLen(savedGrowths)
@@ -15057,6 +15116,12 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   # flip solves for that draw (`drawOverrides`) and kept in every attempt;
   # a draw no binding solves for (not modelled) keeps the idealized variable
   # in the relaxable path condition only.
+  for (subj, j, c, bA, bB) in pendingOuter:
+    let ov = if drawOverrides[j].isSome: toZ3Int(drawOverrides[j].get)
+             else: drawVars[j].zi
+    let t = outerTerm(c, subj, ov, bA, bB)
+    initialPC.add t
+    unrepairable.add t
   for (j, c) in pendingCross:
     if j < drawOverrides.len and drawOverrides[j].isSome:
       let t = conjunctTerm(c, toZ3Int(drawOverrides[j].get))

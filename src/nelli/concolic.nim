@@ -440,6 +440,77 @@ proc leafDomainOf(n: NimNode): Option[(int64, int64)] =
 
 proc leafLayoutBase(n: NimNode): NimNode
 
+var flatMapBinder {.compileTime.}: string
+  ## Slice 114w: the parameter name of the `flatMap` function whose dependent
+  ## strategy is being laid out ("" outside one). A list element's filter that
+  ## compares the element with it is a `crBinder` conjunct.
+
+proc affine2Of(e: NimNode, xName, yName: string): Option[tuple[ax, ay, c: int64]] =
+  ## A literal-affine expression in two names (`+`, `-`, `*` by a literal).
+  ## Anything else, a product of the two names included, is none.
+  let e = unwrapValueExpr(e, vars = false)
+  let none0 = none(tuple[ax, ay, c: int64])
+  case e.kind
+  of nnkSym, nnkIdent:
+    if e.strVal == xName: some((1'i64, 0'i64, 0'i64))
+    elif e.strVal == yName: some((0'i64, 1'i64, 0'i64))
+    else: none0
+  of nnkIntLit..nnkInt64Lit:
+    some((0'i64, 0'i64, e.intVal))
+  of nnkPrefix:
+    if e.len == 2 and e[0].kind in {nnkSym, nnkIdent} and e[0].strVal == "-":
+      let i = affine2Of(e[1], xName, yName)
+      if i.isSome: some((-i.get.ax, -i.get.ay, -i.get.c)) else: none0
+    else: none0
+  of nnkInfix:
+    if e.len != 3 or e[0].kind notin {nnkSym, nnkIdent}: return none0
+    let l = affine2Of(e[1], xName, yName)
+    let r = affine2Of(e[2], xName, yName)
+    if l.isNone or r.isNone: return none0
+    let lc = l.get
+    let rc = r.get
+    case e[0].strVal
+    of "+": some((lc.ax + rc.ax, lc.ay + rc.ay, lc.c + rc.c))
+    of "-": some((lc.ax - rc.ax, lc.ay - rc.ay, lc.c - rc.c))
+    of "*":
+      if lc.ax == 0 and lc.ay == 0:
+        some((lc.c * rc.ax, lc.c * rc.ay, lc.c * rc.c))
+      elif rc.ax == 0 and rc.ay == 0:
+        some((rc.c * lc.ax, rc.c * lc.ay, rc.c * lc.c))
+      else: none0
+    else: none0
+  else: none0  # k2: fail-closed: none: the caller leaves the element free
+
+proc binderConjunctOf(pred: NimNode, xName, yName: string): NimNode =
+  ## The `ConcolicConjunct` literal of `x`'s filter predicate when it compares
+  ## the element with the `flatMap` parameter `y` linearly
+  ## (`a*x + b op -ay*y`), else nil.
+  let e = unwrapValueExpr(pred, vars = false)
+  if e.kind != nnkInfix or e.len != 3 or e[0].kind notin {nnkSym, nnkIdent}:
+    return nil
+  let opOpt = predOpOf(e[0].strVal)
+  if opOpt.isNone: return nil
+  let l = affine2Of(e[1], xName, yName)
+  let r = affine2Of(e[2], xName, yName)
+  if l.isNone or r.isNone: return nil
+  let a = l.get.ax - r.get.ax
+  let ay = l.get.ay - r.get.ay
+  let b = l.get.c - r.get.c
+  if a == 0 or ay == 0: return nil
+  let opLit = newLit(case opOpt.get
+    of poEq: ccoEq
+    of poNe: ccoNe
+    of poLt: ccoLt
+    of poLe: ccoLe
+    of poGt: ccoGt
+    of poGe: ccoGe)
+  let aLit = newLit(a)
+  let bLit = newLit(b)
+  let rLit = newLit(-ay)
+  quote do:
+    ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64,
+                     refKind: crBinder, refA: `rLit`)
+
 proc leafLayoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a one-draw strategy, or nil.
   let base = leafLayoutBase(n)
@@ -483,6 +554,17 @@ proc leafLayoutBase(n: NimNode): NimNode =
           ConcolicLayout(kind: clLeaf, lA: `fSym`.tA, lB: `fSym`.tB,
                          lConjuncts: `fSym`.tConjuncts)
     of dkOpaque, dkBranching:
+      # Slice 114w: `integers(..).filter(x => x <op> y)`, `y` the enclosing
+      # `flatMap`'s parameter: a conjunct against that draw's shared variable.
+      if flatMapBinder.len > 0 and n[0].strVal == "filter" and
+         classifyStrategyExpr(n[1]).kind == dkIdentity:
+        let shape = procShapeOf(n[2])
+        if shape.ok and shape.paramName != flatMapBinder:
+          let conj = binderConjunctOf(shape.body, shape.paramName, flatMapBinder)
+          if conj != nil:
+            return quote do:
+              ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64,
+                             lConjuncts: @[`conj`])
       return quote do: ConcolicLayout(kind: clFree)
   nil
 
@@ -1156,7 +1238,11 @@ proc layoutOf(n: NimNode): NimNode =
       let garr = newTree(nnkBracket, gs)
       return quote do:
         ConcolicLayout(kind: clThen, parts: @(`parr`), guards: @(`garr`))
+    let savedBinder = flatMapBinder
+    let depShape = procShapeOf(n[2])
+    flatMapBinder = if depShape.ok: depShape.paramName else: ""
     let inner = layoutOf(dep)
+    flatMapBinder = savedBinder
     if inner == nil: return nil
     let pre = firstLeaf
     return quote do: ConcolicLayout(kind: clThen, parts: @[`pre`, `inner`])

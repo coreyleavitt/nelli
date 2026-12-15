@@ -74,6 +74,9 @@ proc orNotGuard(x: int): Strategy[(int, int)] =
 proc boolGuard(b: bool): Strategy[(int, int)] =
   if b: big() else: small()
 
+proc boolSmall(b: bool): Strategy[(int, int)] =
+  if b: small() else: big()
+
 suite "114u': case":
   test "a comma list of literals selects its arm":
     reached run(integers(4, 4).flatMap(caseList), pairGate)
@@ -109,6 +112,14 @@ suite "114u': bool first draw":
   test "the guard is the draw itself":
     reached run(booleans().flatMap(boolGuard), pairGate)
 
-  test "twin: no arm satisfies the gate, nothing is claimed":
-    let rr = run(booleans().flatMap(boolGuard), pairGateNo)
+  test "twin: the draw selects the bounded arm, nothing reachable is claimed":
+    # `boolSmall` binds `small()` for a true draw: bounded leaves, so no model
+    # satisfies the gate exactly and every flip is an optimistic solve with
+    # one relaxation attempt. A negated guard binds `big()` (two attempts per
+    # solve: 116 against 58).
+    let rr = run(booleans().flatMap(boolSmall), pairGateNo)
     claimsNothing rr
+    let y = rr.stats.concolicYield
+    check y.solvedOptimistic > 0
+    check y.solvedExact == 0
+    check y.relaxationAttemptsUsed == y.solvedOptimistic

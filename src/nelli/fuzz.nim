@@ -2466,16 +2466,30 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
                                      # its pre-F2 "empty = unrun" coverage so the
                                      # no-preloaded-seeds trajectory is untouched.
   if corpus.len == 0:
-    var ds = newDataSource(initSplitMix64(rng.next))
-    ds.integerBias = settings.integerBias
-    try:
-      discard s.generate(ds)
-      addSeed(corpus, ds.recorded, ds.spans)
-    except CatchableError, Defect:
-      # RFC-0016 114q: strategy code raised on the first draw. A finding with
-      # the prefix drawn so far, not a silent drop.
-      result.irCrashes.add (choices: ds.recorded,
-                            message: generatorCrashMessage(getCurrentException()))
+    # RFC-0016 114t: a `filter`/`assume` rejection on the first draw retries
+    # with fresh randomness, bounded by the property runner's own rejection
+    # budget (`Settings.maxRejections`), as `forAll`'s random phase does.
+    # Past it the run has no seed, which `initialDrawExhausted` reports.
+    let maxAttempts = Settings().maxRejections + 1
+    var attempts = 0
+    var seeded = false
+    while attempts < maxAttempts and not seeded:
+      inc attempts
+      var ds = newDataSource(initSplitMix64(rng.next))
+      ds.integerBias = settings.integerBias
+      try:
+        discard s.generate(ds)
+        addSeed(corpus, ds.recorded, ds.spans)
+        seeded = true
+      except Rejection, Overrun:
+        discard
+      except CatchableError, Defect:
+        # RFC-0016 114q: strategy code raised on the first draw. A finding
+        # with the prefix drawn so far, not a silent drop.
+        result.irCrashes.add (choices: ds.recorded,
+                              message: generatorCrashMessage(getCurrentException()))
+        seeded = true   # a finding, not a rejection: do not retry
+    if not seeded: result.initialDrawExhausted = true
   result.corpus = FuzzCorpus(kind: fckIR, irEntries: @[])
   for choices in allChoices(corpus): result.corpus.irEntries.add choices
 

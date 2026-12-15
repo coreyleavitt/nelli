@@ -48,6 +48,23 @@ proc built(a, b: int): Table[int, int] =
   result[1] = a
   result[2] = b
 
+proc initSized(a, b: int): Table[int, int] =
+  var t = initTable[int, int](2)
+  t[1] = a
+  t[2] = b
+  t
+
+proc initBare(a, b: int): Table[int, int] =
+  var t = initTable[int, int]()
+  t[1] = a
+  t[2] = b
+  t
+
+let tblInitSized = map(integers(0, 100000), integers(0, 100000), initSized)
+let tblInitSizedNo = map(integers(0, 100000), integers(0, 100000), initSized)
+let tblInitBare = map(integers(0, 100000), integers(0, 100000), initBare)
+let tblInitBareNo = map(integers(0, 100000), integers(0, 100000), initBare)
+
 let tblLet = map(integers(0, 100000), integers(0, 100000), pairTable)
 let tblLetNo = map(integers(0, 100000), integers(0, 100000), pairTable)
 let tblBuilt = map(integers(0, 100000), integers(0, 100000),
@@ -157,6 +174,14 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     reached run(tblLet, tblGate)
   test "twin: an infeasible mapped table gate claims nothing":
     claimsNothing run(tblLetNo, tblGateNo)
+  test "a mapped table built by initTable(2) reaches its gate":
+    reached run(tblInitSized, tblGate)
+  test "twin: an infeasible initTable(2) table gate claims nothing":
+    claimsNothing run(tblInitSizedNo, tblGateNo)
+  test "a mapped table built by initTable() reaches its gate":
+    reached run(tblInitBare, tblGate)
+  test "twin: an infeasible initTable() table gate claims nothing":
+    claimsNothing run(tblInitBareNo, tblGateNo)
   test "a mapped table built by []= reaches its gate":
     reached run(tblBuilt, tblGate)
   test "a mapped table (lambda toTable) reaches its gate":

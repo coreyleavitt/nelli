@@ -963,7 +963,7 @@ proc foldConst(n: NimNode): Option[tuple[isBool: bool, v: int64]] =
       of ">": some((true, int64(x > y)))
       of ">=": some((true, int64(x >= y)))
       else: none0
-  else: none0
+  else: none(tuple[isBool: bool, v: int64])  # k2: fail-closed: none makes the caller decline the lowering, never guess
 
 proc foldIfArm(n: NimNode): NimNode =
   ## Slice 114u. The arm of an `if` expression whose guards all fold at

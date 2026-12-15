@@ -7,7 +7,7 @@
 ## behind an opaque `map` (a closure value) stays free and claims nothing.
 ## About 7 campaigns per binary (memory).
 
-import std/[unittest, tables, sets]
+import std/[unittest, tables, sets, strutils]
 import nelli
 import nelli/concolic
 import nelli/symex
@@ -35,6 +35,41 @@ proc dupSet(s: HashSet[int]) {.cover.} =
 
 proc keyGate(t: Table[int, int]) {.cover.} =
   if t.len == 2 and t.hasKey(77777): discard "gate"
+  else: discard "miss"
+
+proc fTable(t: Table[float, int]) {.cover.} =
+  if t.len >= 2 and 2.5 in t: discard "gate"
+  else: discard "miss"
+
+proc fTableNo(t: Table[float, int]) {.cover.} =
+  # 2.5e9 is outside the key domain
+  if t.len >= 2 and 2.5e9 in t: discard "gate"
+  else: discard "miss"
+
+proc fSet(s: HashSet[float]) {.cover.} =
+  if s.len >= 2 and 2.5 in s: discard "gate"
+  else: discard "miss"
+
+proc fSetNo(s: HashSet[float]) {.cover.} =
+  if s.len >= 2 and 2.5e9 in s: discard "gate"
+  else: discard "miss"
+
+proc zeroOne(s: HashSet[float]) {.cover.} =
+  ## Both draws are a zero, of either sign: native one key.
+  if s.len == 1 and 0.0 in s: discard "gate"
+  else: discard "miss"
+
+proc zeroTwo(s: HashSet[float]) {.cover.} =
+  ## `-0.0` and `0.0` are one key, so two zero draws never make two.
+  if s.len == 2: discard "gate"
+  else: discard "miss"
+
+proc zeroTab(t: Table[float, int]) {.cover.} =
+  if t.len == 1 and t.getOrDefault(0.0, 0) == 77777: discard "gate"
+  else: discard "miss"
+
+proc f32Set(s: HashSet[float32]) {.cover.} =
+  if s.len >= 2 and 2.5'f32 in s: discard "gate"
   else: discard "miss"
 
 template run(strat, prop: untyped): FuzzReport =
@@ -88,3 +123,28 @@ suite "HRV-13e item 2 tables and sets: opaque entries stay free":
     check r.coverageHits == 1
     check r.stats.concolicYield.intendedCovered == 0
     check r.stats.concolicYield.paramsConcretized > 0
+
+suite "HRV-114n float-keyed drawn tables and sets":
+  test "floor":
+    check parseInt(symexWalkerVersion) >= 950
+  test "a float-keyed drawn table reaches its gate":
+    reached run(tables(floats(0.0, 1000.0, false), integers(0, 100), 2, 4), fTable)
+  test "an infeasible float-keyed table gate claims nothing":
+    claimsNothing run(tables(floats(0.0, 1000.0, false), integers(0, 100), 2, 4),
+                      fTableNo)
+  test "a float-keyed drawn set reaches its gate":
+    reached run(sets(floats(0.0, 1000.0, false), 2, 4), fSet)
+  test "an infeasible float-keyed set gate claims nothing":
+    claimsNothing run(sets(floats(0.0, 1000.0, false), 2, 4), fSetNo)
+  test "signed zeros are one set key":
+    reached run(sets(floats(-0.0, 0.0, false), 2, 2), zeroOne)
+  test "signed zeros never make two set keys":
+    claimsNothing run(sets(floats(-0.0, 0.0, false), 2, 2), zeroTwo)
+  test "signed zeros are one table key, the second write wins":
+    reached run(tables(floats(-0.0, 0.0, false), integers(0, 100000), 2, 2),
+                zeroTab)
+  test "a float32 set (an opaque map over a float draw) claims nothing":
+    let r = run(sets(floats(0.0, 1000.0, false).map(proc(x: float): float32 =
+                  float32(x)), 2, 4), f32Set)
+    check r.coverageHits == 1
+    check r.stats.concolicYield.intendedCovered == 0

@@ -54,20 +54,29 @@ suite "HRV-13e item 2 declines: walker version":
     check parseInt(symexWalkerVersion) >= 700
 
 suite "HRV-13e item 2 declines: shapes that bind free":
-  test "an element with a conjunct on another draw does not grow under a flip":
-    # Slice 114s: an element's own-draw conjuncts now grow (see
-    # `tsymex_0016_hrv114s_filter_grow`); a conjunct on a draw other than the
-    # element's own has no counterpart for a grown slot and still declines.
-    let conj = ConcolicConjunct(drawIndex: 1, a: 1, b: 0, op: ccoGt, lit: 5)
-    let lay = ConcolicLayout(kind: clList, listMax: 0, parts: @[
-      ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[conj],
-                     lHasDom: true, lLo: 0'i64, lHi: 100000'i64)])
-    let b = @[ConcolicParamBinding(kind: cbLayout, layout: lay)]
+  test "an element with an unresolvable conjunct draw does not grow under a flip":
+    # Slices 114s/114w: a grown slot states each conjunct over the draw it
+    # names (`drawIndex` relative to the element: 0 its own, -2 the previous
+    # element; see `tsymex_0016_hrv114w_xconj_grow`). `drawIndex` 1 is the
+    # next continue flag, a draw no slot variable stands for: it declines.
+    proc layoutAt(off: int): ConcolicLayout =
+      let conj = ConcolicConjunct(drawIndex: off, a: 1, b: 0, op: ccoGt, lit: 5)
+      ConcolicLayout(kind: clList, listMax: 0, parts: @[
+        ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[conj],
+                       lHasDom: true, lLo: 0'i64, lHi: 100000'i64)])
     let trace = @[booleanChoice(true, 0.9), integerChoice(9, 0, 100000, 0),
                   booleanChoice(true, 0.9), integerChoice(8, 0, 100000, 0),
                   booleanChoice(false, 0.9)]
-    check concolicFlip(lenGate4, trace, b, 0).coverage != ccoIntendedCovered
-    # twin: the same layout without the conjunct does grow.
+    for off in [1, -1, 2, -100]:
+      check concolicFlip(lenGate4, trace,
+        @[ConcolicParamBinding(kind: cbLayout, layout: layoutAt(off))],
+        0).coverage != ccoIntendedCovered
+    # twins: the element's own draw and the previous element do grow, and so
+    # does the same layout without the conjunct.
+    for off in [0, -2]:
+      check concolicFlip(lenGate4, trace,
+        @[ConcolicParamBinding(kind: cbLayout, layout: layoutAt(off))],
+        0).coverage == ccoIntendedCovered
     let free = ConcolicLayout(kind: clList, listMax: 0, parts: @[
       ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[],
                      lHasDom: true, lLo: 0'i64, lHi: 100000'i64)])

@@ -14613,15 +14613,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let el0 = lay.parts[0]
       var growNode: ChoiceNode
       var growable = false
-      # HRV-114s: an element's filter conjuncts are relative to its own
-      # draw (`drawIndex` 0); each grown slot states the same conjuncts over
-      # its own variable. A conjunct on any other draw has no counterpart
-      # for a slot, so such an element still declines.
-      var conjOwn = el0.kind == clLeaf
-      if conjOwn:
-        for c in el0.lConjuncts:
-          if c.drawIndex != 0: conjOwn = false
-      if trailing and el0.kind == clLeaf and conjOwn and
+      # HRV-114s/114w: an element's filter conjuncts are relative to its own
+      # draw (`drawIndex` 0 = the element). Each grown slot states them over
+      # the draw they name, found by `growSubject` below; one that cannot be
+      # found makes the list decline growth.
+      if trailing and el0.kind == clLeaf and
          ty.seqElemTy.kind == itInt and finalNode.boolC.p > 0.0 and
          (listMaxOf(lay) == 0 or listMaxOf(lay) > elems.len):
         if elemDraws.len > 0:
@@ -14637,14 +14633,38 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let growMax = if listMaxOf(lay) > 0: min(listMaxOf(lay) - elems.len, concolicGrowSlots)
                     else: concolicGrowSlots
       if growable and growMax <= 0: growable = false
+      # HRV-114w: the draw a conjunct of grown slot `k` names is `k`'s own
+      # draw plus `drawIndex`. Slot `k`'s element sits at
+      # `conts[^1] + 1 + 2 * k` (its flag, at `conts[^1] + 2 * k`, before it).
+      # It is found as an earlier or the
+      # same slot (that slot's variable), or as a recorded integer draw
+      # before the final flag (the one variable every slot shares: an outer
+      # draw or a recorded element); anything else (a flag, a later slot,
+      # past the trace) is unresolvable.
+      # subject: -2 unresolvable, -1 the shared recorded draw, else slot index
+      var growShared: seq[tuple[j: int, c: ConcolicConjunct]]
+      proc growSubject(c: ConcolicConjunct, k: int, j: var int): int =
+        let base = conts[^1] + 1
+        j = base + 2 * k + c.drawIndex
+        if j >= base:
+          if (j - base) mod 2 == 0 and (j - base) div 2 <= k: return (j - base) div 2
+          return -2
+        if j >= 0 and j < conts[^1] and trace[j].kind == ckInteger and
+           concolicIntRepresentable(trace[j]): return -1
+        -2
+      if growable:
+        var jj = 0
+        for k in 0 ..< growMax:
+          for c in el0.lConjuncts:
+            if growSubject(c, k, jj) == -2: growable = false
+      var slotInts: seq[Z3Int]
       if growable and not stringBacked:
         for j in 0 ..< growMax:
           let bv = bvVar(ty.seqElemTy, name & ".grow." & $j)
           for c in traceIntervalConds(bv, growNode, ty.seqElemTy.signed):
             initialPC.add c
-          for c in el0.lConjuncts:
-            initialPC.add conjunctTerm(c, toZ3Int(bv))
           growSlots.add bv
+          slotInts.add toZ3Int(bv)
       elif growable:
         if not (toInt64(growNode.intC.min) >= 0 and toInt64(growNode.intC.max) <= 255) or
            not (el0.lA == 1 and el0.lB == 0):
@@ -14654,9 +14674,21 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             let v = mkIntVar(name & ".grow." & $j)
             initialPC.add(v >= mkInt(toInt64(growNode.intC.min)))
             initialPC.add(v <= mkInt(toInt64(growNode.intC.max)))
-            for c in el0.lConjuncts:
-              initialPC.add conjunctTerm(c, v)
             growSlots.add SymVal(kind: svInt, zi: v)
+            slotInts.add v
+      if growable:
+        var jj = 0
+        for k in 0 ..< growMax:
+          for c in el0.lConjuncts:
+            let sub = growSubject(c, k, jj)
+            if sub >= 0:
+              # kept in every attempt, like a recorded element's own
+              # conjunct: a value the filter rejects replays as a rejection
+              let t = conjunctTerm(c, slotInts[sub])
+              initialPC.add t
+              unrepairable.add t
+            else: growShared.add (jj, c)
+        for (j, c) in growShared: pendingCross.add (j, c)
       if stringBacked:
         sv = allocateSym(ty, name, initialPC, stringBacked)
       elif not isTreeSeqElemTy(ty.seqElemTy):

@@ -8090,3 +8090,53 @@ draw pins the arm. The flip is now a case split over the arms.
 - Neighbours, 0 FAILED: `114w3` 5, `114w4` 3, `114w2` 8, `114w_xconj_grow` 8,
   `114u` 8, `114u2` 8, `114u4` 8, `114u5` 8, `13h_declines` 6, `k2a_census`
   24, `phase15_CR2_cachekey` 12. No walker bump.
+
+## 2026-12-15 Slice 114w4': guard affine forms are evaluated exactly -- wip/w5-xconj
+
+**Closes** the precision gap 114w4 recorded: `(y - 5e18) + y > 5` is fine in
+user code at y = 4.62e18, but the extracted `2*y - 5e18` has the intermediate
+product `2*y` out of int64, so the guard declined (a lost reach).
+
+**Change.** `transparency.nim`: `affineChecked(a, x, b, r)` computes `a*x + b`
+exactly in 128 bits (32-bit limbs, two's complement; Nim has no int128) and
+fails only when the FINAL value leaves int64. `evalPredicateChecked` and the
+`bindLayout` guard value `lA*draw+lB` use it. `mulChecked` / `addChecked` had
+no remaining caller and were deleted. `guardProgramTerm` drops its side
+condition on the product `a*x` and keeps `inRange(a*x+b)`, so both
+interpreters decline on the same, smaller set.
+
+**Found on the way (latent, real).** Once `bindLayout` no longer declined at
+y = 4.62e18 it reached `mkInt(toInt64(...))` (nim-z3 `mkInt` truncates to
+`cint`: `RangeDefect` for any draw outside int32). Three sites now use
+`mkZ3IntLit`: the draw pin and the two grow bounds (`intC.min/max`).
+
+**Soundness argument.** User code evaluates its own intermediates in its own
+order. If those overflow, the user's generator raises on replay and the
+candidate is rejected; the exact-final rule can therefore propose a candidate
+replay rejects but never makes a wrong claim. Test 2 pins it: the true region
+(y > 4.7e18, `(y + y) - 5e18 > 5`) makes the user's own `y + y` overflow for
+every y; no gate hit, `coverageHits == 1`, no crash.
+
+**Tests** (`tests/tsymex_0016_hrv114w4_guard_edges.nim`, 3 -> 6):
+1. `(y - 5e18) + y` reaches its gate: `coverageHits == 2`, `gateHit`,
+   `intendedCovered > 0`.
+2. user intermediate overflow: no gate hit, `coverageHits == 1`.
+3. differential, a in {2,3,4,-2,-3,5}, x at the int64 bounds, b cancelling the
+   product: concrete == symbolic, `nWide > 20` (final fits though `a*x` does
+   not), `nFit > 50`, `nDecl > 50`.
+- RED on 974ae956: test 1 `coverageHits` was 1, `intendedCovered` 0, no
+  gateHit; test 3 `nWide was 0`, `nFit was 22`. Test 2 passes on the old code
+  too (a decline is a safe answer); it is the guard against over-reach.
+- GREEN 6/6 (after the `mkZ3IntLit` fix; before it tests 1 and the old
+  end-to-end test aborted with `RangeDefect` in `mkInt`).
+- Mutations, reverted with `git checkout src/`: (a) the product decline kept on
+  the concrete side: test 1 FAILED and the differentials FAILED
+  (`concrete=-1 symbolic=zsSat` lines). (b) the final value wraps instead of
+  declining: the unit edges and both differentials FAILED (`nDecl > 50`);
+  test 2 does not distinguish (its final value fits), the differentials do.
+- Neighbours, 0 FAILED: `114w5_cross_arm` 5, `114w3_guard_symbolic` 5,
+  `114w2_binder_forms` 8, `114w_xconj_grow` 8, `114u_branching` 8,
+  `114u2_branching` 8, `k2a_census` 24, `phase15_CR2_cachekey` 12. No walker
+  bump.
+
+**Traps.** `mkInt` is cint-only; use `mkZ3IntLit` for any int64.

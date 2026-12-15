@@ -7610,3 +7610,12 @@ New pin: `a var whose combining function builds an array (element order)` (`arrV
 Clean-tree rerun after the last revert: GREEN 9/9, rc=0.
 
 Not done: cpp, neighbours, eos, sweeps.
+
+## 2026-12-15 Slice 114s: a list grows under a flip when its elements carry filter conjuncts -- `wip/w5-clopc`
+
+- Mechanism: `bindLayout`'s `clList` arm (`runtime.nim`) declined growth when the element leaf had `lConjuncts`. Now an element whose conjuncts are all on its own draw (`drawIndex == 0`) grows, and each grown slot states the same conjuncts over its own variable (`conjunctTerm(c, toZ3Int(bv))`; the string-backed `seq[byte]` arm uses its Int variable). A conjunct on another draw still declines. Table/set growth (`pl.lConjuncts.len != 0`) is unchanged and still declines.
+- Runtime-only change: no walker bump (`symexWalkerVersion` stays 952).
+- RED (b3163c79): `tests/tsymex_0016_hrv114s_filter_grow.nim`; the unit flip returned `ccoUnrelatedCoverage` and the end-to-end reach had hits 1 (baseline 1). GREEN (4281a05f, a289874c): all 6 tests pass. The old decline twin in `tsymex_0016_hrv13h_declines` was narrowed to the cross-draw conjunct (6 OK, 0 failed).
+- Mutation (grown slots drop the conjuncts): the first set of tests SURVIVED (the solver happened to pick values above 5). The pin was strengthened to `x < 3` (the solver picks 34465 when unconstrained), and that pin is RED under the mutation, GREEN reverted.
+- Findings, not fixed: (1) `fuzz` over any `lists(..filter..)` runs zero iterations when started from nothing (the single fallback seed has no retry, so a rejected generation leaves no seed; measured iterations = 0 for maxLen 3 and 20 with and without the assist), so the end-to-end pins start from `initialIRCorpus`. (2) A `x mod 2 == 0` filter is not an affine comparison, so it is not a modelled conjunct and cannot be pinned end to end. (3) Pre-existing: a flip of a RECORDED filtered element does not honour its conjunct (a recorded `x > 5` element flipped to `== 3` is claimed `ccoIntendedCovered` with value 3; independent of growth). That blocked a unit-level infeasible twin; the e2e twin (`s[11] == 50` under `x >= 100`, hits stay 1) stands in, and `intendedCovered` is not asserted zero there because `s.len >= 12` is a legitimate growth reach.
+- Neighbours: `tsymex_0016_hrv13h_declines` 6 OK / 0 FAILED, `tsymex_0016_hrv13e_list_grow` 15 OK / 0 FAILED; `tfuzzconcolicbridge` was still running at handoff.

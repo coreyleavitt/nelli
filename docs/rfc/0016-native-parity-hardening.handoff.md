@@ -7587,3 +7587,13 @@ Evidence: `tests/t0016_114q_generator_defect.nim` (5 tests). RED (commit before 
 Re-pins (stronger, not weakened): in `tsymex_0016_hrv13h_closure_path.nim` the two 114o'' tests that asserted `AssertionDefect` escapes the worker and `run(callerAssert, tblGate)` now assert the worker returns `vInteresting` and the run returns with a `generator crashed` entry in `irCrashes`.
 
 Neighbours (c, rc / result): `tsymex_0016_hrv13h_closure_path` 0 / 12 OK; `tfuzzconcolicbridge` 0 / 13 OK; `tfuzzdroppedseed` 0 / 6 OK; `tfuzzrefactordeterminism` 0 / 2 OK. No walker change, no bump. Not run: cpp, eos, sweeps.
+
+### Slice 114e': the owed mutation for slice 114e (`flattenModelValue` element order)
+
+114e's entry left the mutation "not run". Run now against `tests/tsymex_0016_hrv13h_mappedvar_kinds.nim` (c, `NELLI_MEM_MB=22000 dt-bounded.sh c ... 900`, one build).
+
+Mutation A: in the `svSeq` arm of `flattenModelValue` (`smt/runtime.nim`), iterate the elements in reverse (`for i in countdown(int(n) - 1, 0)`) instead of `0 ..< n`. Result: `a var whose combining function returns a seq` FAILED (rc=1); floor, the three float tests and the two seq twins stayed OK (the twins claim nothing, so they cannot see order). Reverted (`git checkout`), tree clean.
+
+So the element order is already pinned: `seqGate` needs `s[1] - s[0] == 77777`, which is asymmetric in the two elements, so a reversed prediction mismatches the native value and the claim is dropped. No new pin was needed or added.
+
+Not done: a tuple/array field-order mutation (the `svTuple`/`svArray` arms; the kinds file has no tuple or array pin, those belong to 114d's suite), the green re-run after revert (the revert is a byte-exact checkout of the committed file, whose GREEN 7/7 is 114e's own), neighbours, cpp, eos, sweeps.

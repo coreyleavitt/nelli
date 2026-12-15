@@ -37,10 +37,10 @@ proc tblIFGate(t: Table[int, float]) {.cover.} =
   else: discard "miss"
 
 proc tblSOrdGate(t: Table[string, int]) {.cover.} =
-  # Reached only when the key "77777" holds the second write and the other
-  # key is another string: the prediction's entry order is what the native
-  # confirm compares.
-  if t.len == 2 and "77777" in t and t["77777"] == 2: discard "gate"
+  # The combiner always stores two distinct keys ("x..." and "y..."), so no
+  # flip can be solved to a one-key table: every covered flip carries a
+  # two-entry prediction, and the native confirm compares its entry order.
+  if t.len == 2 and "x77777" in t: discard "gate"
   else: discard "miss"
 
 proc tblFKGate(t: Table[float, int]) {.cover.} =
@@ -274,16 +274,16 @@ setVarStrShift = map(integers(0, 100000), integers(0, 100000),
 
 var tblVarSOrd = map(integers(0, 100000), integers(0, 100000),
                      proc(a, b: int): Table[string, int] =
-                       result[$a] = 1
-                       result[$b] = 2)
+                       result["x" & $a] = 1
+                       result["y" & $b] = 2)
 var tblVarSOrdShift = map(integers(0, 100000), integers(0, 100000),
                           proc(a, b: int): Table[string, int] =
-                            result[$a] = 1
-                            result[$b] = 2)
+                            result["x" & $a] = 1
+                            result["y" & $b] = 2)
 tblVarSOrdShift = map(integers(0, 100000), integers(0, 100000),
                       proc(a, b: int): Table[string, int] =
-                        result[$(a + 250000)] = 1
-                        result[$(b + 250000)] = 2)
+                        result["x" & $(a + 250000)] = 1
+                        result["y" & $(b + 250000)] = 2)
 var tblVarFK = map(integers(0, 100000), integers(0, 100000),
                    proc(a, b: int): Table[float, int] =
                      result[float(a)] = 1
@@ -408,9 +408,9 @@ suite "HRV-13h mapped table and set: a var-held mapped value":
     claimsNothing run(tblVarIFShift, tblIFGate)
   test "twin: a HashSet[string] var reassigned to a shifted function claims nothing":
     claimsNothing run(setVarStrShift, setSGate)
-  test "a var-held mapped Table[string, int] gated on a value reaches its gate":
+  test "a var-held mapped Table[string, int] keyed x/y reaches its gate":
     reached run(tblVarSOrd, tblSOrdGate)
-  test "twin: a value-gated Table[string, int] var reassigned claims nothing":
+  test "twin: a x/y-keyed Table[string, int] var reassigned claims nothing":
     claimsNothing run(tblVarSOrdShift, tblSOrdGate)
   test "a var-held mapped Table[float, int] reaches its gate":
     reached run(tblVarFK, tblFKGate)

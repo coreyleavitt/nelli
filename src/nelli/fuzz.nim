@@ -1332,22 +1332,34 @@ proc `==`*(a, b: FindingId): bool {.borrow.}
   ## a caller wants to compare two `reportFinding`/`AdmitResult.findingId`
   ## results (e.g. to confirm dedup-by-kind returned the SAME handle).
 
+proc generatorCrashMessage(e: ref Exception): string =
+  ## RFC-0016 114q. The one rendering of an exception raised by STRATEGY code
+  ## (a `map` lambda, a `doAssert` in a combinator), distinct from a property
+  ## raise ("crashed: ..."), so every path reports it the same way.
+  "generator crashed: " & $e.name & ": " & e.msg
+
 proc captureIR[T](s: Strategy[T], choices: seq[ChoiceNode]):
-    tuple[ok: bool, choices: seq[ChoiceNode], spans: seq[Span]] =
+    tuple[ok: bool, choices: seq[ChoiceNode], spans: seq[Span],
+          crashed: bool, message: string] =
   ## Replay `choices` through `s` to recover the structural spans the
   ## strategy emits. Used during corpus promotion: a mutator hands us a
   ## new choice sequence; before the loop can splice/delete against it
   ## later, it needs the spans the strategy *would* draw under those
   ## choices. Falls back to `(false, ...)` on misalignment (the mutant
   ## is structurally invalid for this strategy and gets dropped).
+  ## RFC-0016 114q: an exception the strategy ITSELF raises (not a
+  ## `Rejection`/`Overrun`) is a finding, not a misalignment: `crashed` is
+  ## set with the prefix drawn so far in `choices`, and the caller reports it.
   var ds = newReplaySource(choices)
   try:
     discard s.generate(ds)
   except Rejection, Overrun:
-    return (ok: false, choices: choices, spans: @[])
+    return (ok: false, choices: choices, spans: @[], crashed: false, message: "")
   except CatchableError, Defect:
-    return (ok: false, choices: choices, spans: @[])
-  (ok: true, choices: ds.recorded, spans: ds.spans)
+    let e = getCurrentException()
+    return (ok: false, choices: ds.recorded, spans: @[], crashed: true,
+            message: generatorCrashMessage(e))
+  (ok: true, choices: ds.recorded, spans: ds.spans, crashed: false, message: "")
 
 proc observeInProcess[T](prop: proc(x: T); probe: CoverageProbe; x: T): Observation[T] =
   ## Shared execute-and-observe body (RFC-fuzzer-nextgen E1 C1/C2): reset the
@@ -1457,6 +1469,14 @@ proc choiceSeqTargetWorker[T](s: Strategy[T]; target: Target[T]): Worker[T] =
       x = s.generate(ds)
     except Rejection, Overrun:
       return Observation[T](verdict: vRejected)
+    except CatchableError, Defect:
+      # RFC-0016 114q: strategy code raised on a value the generator can
+      # legally reach. A finding, reported like a property raise (the shrinker
+      # already counts it as a falsification), never an escape from `fuzz`.
+      let e = getCurrentException()
+      let msg = generatorCrashMessage(e)
+      return Observation[T](verdict: vInteresting, message: msg,
+        crash: some(CrashInfo(kind: ckException, defect: $e.name, message: msg)))
     var flat: seq[ConcolicScalar]
     let haveFlat = captureNativeValue and flattenConcolic(x, flat)
     result = target.run(x)
@@ -2406,6 +2426,7 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
   for seed in settings.initialIRCorpus:
     let cap = captureIR(s, seed)
     if cap.ok: addSeed(corpus, cap.choices, cap.spans)
+    elif cap.crashed: result.irCrashes.add (choices: cap.choices, message: cap.message)
     else: inc result.droppedSeeds   # F7: misaligned seed, dropped before assembly
   if loadCorpusActive:                           # resume: persisted corpus as seeds (6b)
     # F1: the fuzz corpus lives in the DB's dedicated `corpus` section, not
@@ -2418,6 +2439,7 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
     for choices in resumed:
       let cap = captureIR(s, choices)
       if cap.ok: addSeed(corpus, cap.choices, cap.spans)
+      elif cap.crashed: result.irCrashes.add (choices: cap.choices, message: cap.message)
       else: inc result.droppedSeeds   # F7: same, for DB-resumed seeds
     # Legacy-key migration (see `fuzzCorpusKey`): campaigns persisted before
     # the dangling-`#` fix live under `"<persistKey>#"`. Read them once and
@@ -2430,6 +2452,7 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
       for choices in legacy:
         let cap = captureIR(s, choices)
         if cap.ok: addSeed(corpus, cap.choices, cap.spans)
+        elif cap.crashed: result.irCrashes.add (choices: cap.choices, message: cap.message)
         else: inc result.droppedSeeds
   let preloadedCount = corpus.len   # F2: entries above are real seeds (user- or
                                      # DB-supplied); the fallback single random
@@ -2443,7 +2466,10 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
       discard s.generate(ds)
       addSeed(corpus, ds.recorded, ds.spans)
     except CatchableError, Defect:
-      discard
+      # RFC-0016 114q: strategy code raised on the first draw. A finding with
+      # the prefix drawn so far, not a silent drop.
+      result.irCrashes.add (choices: ds.recorded,
+                            message: generatorCrashMessage(getCurrentException()))
   result.corpus = FuzzCorpus(kind: fckIR, irEntries: @[])
   for choices in allChoices(corpus): result.corpus.irEntries.add choices
 

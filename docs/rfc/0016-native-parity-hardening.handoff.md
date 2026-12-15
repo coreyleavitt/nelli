@@ -7597,3 +7597,16 @@ Mutation A: in the `svSeq` arm of `flattenModelValue` (`smt/runtime.nim`), itera
 So the element order is already pinned: `seqGate` needs `s[1] - s[0] == 77777`, which is asymmetric in the two elements, so a reversed prediction mismatches the native value and the claim is dropped. No new pin was needed or added.
 
 Not done: a tuple/array field-order mutation (the `svTuple`/`svArray` arms; the kinds file has no tuple or array pin, those belong to 114d's suite), the green re-run after revert (the revert is a byte-exact checkout of the committed file, whose GREEN 7/7 is 114e's own), neighbours, cpp, eos, sweeps.
+
+### Slice 114d': the owed mutations for slice 114d (`flattenModelValue` tuple and array order)
+
+Both mutations ran against `tests/tsymex_0016_hrv13h_mappedvar.nim` (c, `NELLI_MEM_MB=22000 dt-bounded.sh c ... 900`, one build each). Each reversed the arm's iteration (`countdown` over `sv.fields` / `sv.arrElems`) and was reverted with `git checkout`.
+
+- `svTuple`, reversed: `a var whose combining function builds a tuple` FAILED (rc=1); the other 7 stayed OK. The order is pinned by `pairGate` (`p[0] - p[1] == 77777`), asymmetric in the two fields. No new pin.
+- `svArray`, reversed: 8/8 OK (rc=0). The order was UNPINNED: the suite had no array-valued result.
+
+New pin: `a var whose combining function builds an array (element order)` (`arrVar` returning `[a, b]`, `arrGate`: `p[0] - p[1] == 77777`, reached through `concolicAssist`). Bounds: draws are 0..100000, so the gate is feasible; measured as reached on the clean tree. Clean tree: GREEN 9/9 (rc=0). Under the `svArray` reversal: RED, only the new test FAILED (rc=1), the other 8 OK.
+
+Clean-tree rerun after the last revert: GREEN 9/9, rc=0.
+
+Not done: cpp, neighbours, eos, sweeps.

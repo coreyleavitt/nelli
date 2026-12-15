@@ -7814,6 +7814,72 @@ func exitValueBinds(t: Taint): bool =
   ## fabricated or unanswered degrade) may hold a wrong value: never bound.
   scIncomplete notin t
 
+proc rawMentionsId(ctx: Z3Context; t: RawZ3Ast; id: int): bool =
+  ## RFC-0016 HRV-13h (945). Whether the term `t` has a subterm of this id.
+  var seen: HashSet[int]
+  var work = @[wrap[Z3AnyAst](ctx, t)]
+  while work.len > 0:
+    let x = work.pop()
+    let xid = astId(ctx, x.raw)
+    if xid == id: return true
+    if xid in seen: continue
+    seen.incl xid
+    if Z3_get_ast_kind(ctx.raw, x.raw) != Z3_APP_AST: continue
+    let app = Z3_to_app(ctx.raw, x.raw)
+    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+      work.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
+
+proc rawMentionedIds(ctx: Z3Context; t: RawZ3Ast;
+                     ids: HashSet[int]): HashSet[int] =
+  ## RFC-0016 HRV-13h (945). The members of `ids` that are subterms of `t`.
+  var seen: HashSet[int]
+  var work = @[wrap[Z3AnyAst](ctx, t)]
+  while work.len > 0:
+    let x = work.pop()
+    let xid = astId(ctx, x.raw)
+    if xid in seen: continue
+    seen.incl xid
+    if xid in ids: result.incl xid
+    if Z3_get_ast_kind(ctx.raw, x.raw) != Z3_APP_AST: continue
+    let app = Z3_to_app(ctx.raw, x.raw)
+    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+      work.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
+
+proc appHeadName(ctx: Z3Context; t: RawZ3Ast): string =
+  ## The head symbol of an application term (`"="`, `"and"`), else "".
+  if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST: return ""
+  let app = Z3_to_app(ctx.raw, t)
+  $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw,
+    Z3_get_app_decl(ctx.raw, app)))
+
+proc conjunctAtoms(ctx: Z3Context; t: Z3Bool; acc: var seq[Z3Bool]) =
+  ## RFC-0016 HRV-13h (945). The conjuncts of `t`, an `and` split through.
+  if appHeadName(ctx, t.raw) == "and":
+    let app = Z3_to_app(ctx.raw, t.raw)
+    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
+      conjunctAtoms(ctx, wrap[Z3Bool](ctx, Z3_get_app_arg(ctx.raw, app,
+                                                          cuint(i))), acc)
+  else:
+    acc.add t
+
+proc definedMinted(ctx: Z3Context; atom: Z3Bool;
+                   minted: HashSet[int]): tuple[id: int, rhs: RawZ3Ast] =
+  ## RFC-0016 HRV-13h (945). `(= C T)` where `C` is a 0-ary constant minted
+  ## in the descent (`minted`) and absent from `T`: `C`'s id and `T`; else
+  ## id -1.
+  result.id = -1
+  if appHeadName(ctx, atom.raw) != "=": return
+  let app = Z3_to_app(ctx.raw, atom.raw)
+  if Z3_get_app_num_args(ctx.raw, app) != 2: return
+  for side in 0 .. 1:
+    let c = Z3_get_app_arg(ctx.raw, app, cuint(side))
+    let t = Z3_get_app_arg(ctx.raw, app, cuint(1 - side))
+    if Z3_get_ast_kind(ctx.raw, c) != Z3_APP_AST: continue
+    if Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, c)) != 0: continue
+    let cid = astId(ctx, c)
+    if cid in minted and not rawMentionsId(ctx, t, cid):
+      return (id: cid, rhs: t)
+
 proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                         label: string; callerEnv: Env;
                         bodyOverride: IRStmt = nil;
@@ -8636,8 +8702,20 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   let savedCallerPc = currentCallerPc
   let savedCallerTaint = currentCallerTaint
   let savedCallerUb = currentCallerUb
-  let fallThrough = walk((if bodyOverride != nil: bodyOverride else: cb.body),
-                         @[bodyEntry], w)
+  # RFC-0016 HRV-13h (945): the call results the descent mints (`freshRetSym`)
+  # are logged, so the exit arms' definitions of them can be told from the
+  # arms' branch conditions (`flushArms`).
+  let mintStart = mintLog.len
+  inc mintLogDepth
+  let fallThrough =
+    try:
+      walk((if bodyOverride != nil: bodyOverride else: cb.body),
+           @[bodyEntry], w)
+    finally:
+      dec mintLogDepth
+  var mintedIds: HashSet[int]
+  for i in mintStart ..< mintLog.len: mintedIds.incl astId(ctx, mintLog[i].raw)
+  if mintLogDepth == 0: mintLog.setLen(0)
   closureBodyCallerPc = outerBodyPc
   currentCallerPc = savedCallerPc
   currentCallerTaint = savedCallerTaint
@@ -8925,16 +9003,87 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # branch and leave the result free on the label path) does not return: the
   # same facts reach the calling continuation through the exit-pc channel
   # (`mergedDefectPc` below), so there the guard holds and the binding fires.
+  var armRecs: seq[tuple[conds: seq[Z3Bool], eq: Z3Bool]]
   proc assertArm(branchConds, survivors: openArray[Z3Bool], eq: Z3Bool) =
-    let conds = @branchConds & @survivors
-    let ax = if conds.len == 0:
-               eq                          # single, unconditional return
-             else:
-               var guard = conds[0]
-               for k in 1 ..< conds.len: guard = guard and conds[k]
-               guard.implies(eq)
-    currentClosureCallAxioms.add ax
-    currentClosureCallAxiomStrs.add $ax    # stringify while the ctx is live
+    armRecs.add (conds: @branchConds & @survivors, eq: eq)
+  proc flushArms() =
+    ## RFC-0016 HRV-13h (945). Each arm's axiom `guard => eq`, with the
+    ## guard's definitions of the call results the descent minted hoisted
+    ## out of it. A conjunct `(= C T)` of a guard, `C` a 0-ary constant
+    ## minted in this descent (`mintedIds`) and absent from `T`, is a
+    ## conservative extension: `C` is fresh, so asserting its definition
+    ## changes no model of any other symbol. Left in the guard it is what
+    ## lets the solver falsify the guard (pick `C` away from `T`) and satisfy
+    ## the implication vacuously, leaving the arm's value unbound (a nested
+    ## `toTable` call's result fields in a lambda body). Hoisted only when
+    ## `C` is defined by one conjunct across every arm (a shared prefix's
+    ## conjunct is one) and the hoisted definitions are acyclic; a constant
+    ## two paths define differently stays guarded on both.
+    var armAtoms: seq[seq[Z3Bool]]
+    var defOf: Table[int, HashSet[int]]            ## C -> ids of defining atoms
+    var atomDef: Table[int, tuple[c: int, rhs: RawZ3Ast, atom: Z3Bool]]
+    for ar in armRecs:
+      var atoms: seq[Z3Bool]
+      for c in ar.conds: conjunctAtoms(ctx, c, atoms)
+      armAtoms.add atoms
+      if mintedIds.len == 0: continue
+      for a in atoms:
+        let d = definedMinted(ctx, a, mintedIds)
+        if d.id < 0: continue
+        let aid = astId(ctx, a.raw)
+        atomDef[aid] = (c: d.id, rhs: d.rhs, atom: a)
+        defOf.mgetOrPut(d.id, initHashSet[int]()).incl aid
+    # hoist candidates: one defining atom; then drop any in a dependency cycle
+    var cand: Table[int, int]                      ## C -> its defining atom id
+    for c, ats in defOf:
+      if ats.len == 1:
+        for aid in ats: cand[c] = aid
+    var deps: Table[int, HashSet[int]]
+    var candIds: HashSet[int]
+    for c in cand.keys: candIds.incl c
+    for c, aid in cand:
+      deps[c] = rawMentionedIds(ctx, atomDef[aid].rhs, candIds)
+    var changed = true
+    while changed:                                 # Kahn: keep the orderable
+      changed = false
+      var ready: seq[int]
+      var left = candIds
+      while true:
+        ready.setLen(0)
+        for c in left:
+          var ok = true
+          for d in deps[c]:
+            if d in left: ok = false
+          if ok: ready.add c
+        if ready.len == 0: break
+        for c in ready: left.excl c
+      if left.len > 0:
+        for c in left: candIds.excl c; cand.del c; deps.del c
+        changed = true
+        for c in candIds:
+          deps[c] = deps[c] * candIds
+    var hoistedAtoms: HashSet[int]
+    for c, aid in cand:
+      if aid notin hoistedAtoms:
+        hoistedAtoms.incl aid
+        let ax = atomDef[aid].atom
+        currentClosureCallAxioms.add ax
+        currentClosureCallAxiomStrs.add $ax
+    for i, ar in armRecs:
+      var rest: seq[Z3Bool]
+      var cut = false
+      for a in armAtoms[i]:
+        if astId(ctx, a.raw) notin hoistedAtoms: rest.add a
+        else: cut = true
+      if not cut: rest = ar.conds                # the guard as the arm built it
+      let ax = if rest.len == 0:
+                 ar.eq                          # single, unconditional return
+               else:
+                 var guard = rest[0]
+                 for k in 1 ..< rest.len: guard = guard and rest[k]
+                 guard.implies(ar.eq)
+      currentClosureCallAxioms.add ax
+      currentClosureCallAxiomStrs.add $ax    # stringify while the ctx is live
   var sawValue = false
   # SND-1b (RFC-chapulin-hardening, walker v39): a body sub-path tainted
   # `uncertain` (SND-1's `isUnsupported`/maxCallDepth taint) must NOT be folded
@@ -9080,6 +9229,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
                "result path, retTy kind " & $cb.retTy.kind & ") has no " &
                "sound zero-default (" & getCurrentExceptionMsg() &
                ") — path degraded to sxUnknown (feUnsupportedOp)")
+  flushArms()
   if uncertainDrop:
     # RFC-0005 S7: `dcFreshSymbol` -- the per-occurrence result is free under
     # the dropped arm; `closureDegrade` joins `{scSpurious}` onto the calling

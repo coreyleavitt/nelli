@@ -7374,3 +7374,13 @@ NOT fixed: a design fork, no code change (walker version unchanged, no mutation,
 (b) Assert the binding unguarded when the body has a single value exit: unsound for a call under a caller branch whose guard names an argument.
 (c) Accept: the claim stays safe (the native confirm / re-collect demotes it), only imprecise.
 Recommend (a); it changes the global axiom pool for every closure, so it needs the closure suites and an audit before landing.
+
+### HRV-13h: a lambda `toTable` mapped table bound, option (a) hoist (slice 114k, 2026-12-14)
+
+GREEN: `tsymex_0016_hrv13h_mappedtbl` rc 0, 15 tests all OK (the lambda pin passes; both twins, including the infeasible lambda twin at intendedCovered 0, pass).
+
+Change. `lower_expr.nim` `mintLog`/`mintLogDepth`/`noteMinted`: `freshRetSym` logs the leaf terms of every call result it mints while a closure descent is open (owning handles, so ids are never reused). `runtime.nim` `applyClosureGround`: the descent is bracketed (`inc mintLogDepth` ... `finally dec`), `mintedIds` is the set minted since its start. `assertArm` now records the arm; `flushArms` (before the `uncertainDrop` block) splits each guard into conjuncts and hoists `(= C T)` to an unguarded axiom iff C is a 0-ary constant in `mintedIds`, C absent from T, C defined by one distinct conjunct across all arms (a shared-prefix conjunct counts once), and the hoisted set is acyclic (Kahn; an added guard beyond the rule, so a cyclic pair of definitions cannot constrain the run). An arm with nothing hoisted keeps its guard term exactly as built. Walker version 944 -> 945 (`canonicalize.nim`), CR2 pin text updated, mappedtbl floor moved to 945.
+
+Added pin: "a lambda calling a two-path table routine reaches its gate" (`pickTable`, the call result bound differently on two paths; only the else path reaches the gate). It passes WITH the exactly-once check.
+
+NOT done (build budget): mutation A (disable the exactly-once check, expect the new pin red or a false claim; unconfirmed that `pickTable` really yields two definitions of one constant, so the pin may pass either way), mutation B (revert the hoist; the lambda pin was RED at 71ce6e9f, which is that evidence), the CR2_cachekey run (edited, never run), and all ten neighbour runs. Ordered remainder: CR2_cachekey, mutation A, then the neighbours (C2a, C2b, C5, CR1_CR5, snd1b, rfc0005_s7, hrv13h_mapped, tfuzzconcolicbridge) once each, then the control loop's eos closure gate.

@@ -93,6 +93,15 @@ setVarShift = map(integers(0, 100000), integers(0, 100000),
                     result.incl a + 250000
                     result.incl b + 250000)
 
+proc pickTable(a, b: int): Table[int, int] =
+  ## Two paths bind the call result differently; only the `else` one can
+  ## reach `tblGate` (its entries differ by `b - a`, the other's are equal).
+  if a > b: {1: a, 2: a}.toTable
+  else: {1: a, 2: b}.toTable
+
+let tblLamPick = map(integers(0, 100000), integers(0, 100000),
+                     proc(a, b: int): Table[int, int] = pickTable(a, b))
+
 let tblLam = map(integers(0, 100000), integers(0, 100000),
                  proc(a, b: int): Table[int, int] = {1: a, 2: b}.toTable)
 let tblLamNo = map(integers(0, 100000), integers(0, 100000),
@@ -100,7 +109,7 @@ let tblLamNo = map(integers(0, 100000), integers(0, 100000),
 
 suite "HRV-13h mapped table and set: walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 944
+    check parseInt(symexWalkerVersion) >= 945
 
 suite "HRV-13h mapped table and set: a let-held mapped value":
   test "a mapped table (named toTable) reaches its gate":
@@ -111,6 +120,8 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     reached run(tblBuilt, tblGate)
   test "a mapped table (lambda toTable) reaches its gate":
     reached run(tblLam, tblGate)
+  test "a lambda calling a two-path table routine reaches its gate":
+    reached run(tblLamPick, tblGate)
   test "twin: an infeasible lambda toTable gate claims nothing":
     claimsNothing run(tblLamNo, tblGateNo)
   test "a mapped set (incl) reaches its gate":

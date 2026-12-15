@@ -2470,6 +2470,17 @@ proc presenceWalk(cur, base: Z3AnyAst; added: bool): Z3Bool =
     memo[t] = result
   go(cur.raw)
 
+var mintLogDepth* {.threadvar.}: int
+  ## RFC-0016 HRV-13h (945). Nonzero while a closure body is descended
+  ## (`applyClosureGround`): `freshRetSym` then records the leaves of every
+  ## call result it mints in `mintLog`.
+var mintLog* {.threadvar.}: seq[Z3AnyAst]
+  ## The leaf terms minted by `freshRetSym` during the open descent(s), as
+  ## owning handles (an id of a live term is never reused). A descent reads
+  ## the entries from the length it saw at its start.
+
+proc noteMinted(sv: SymVal)   ## forward: defined after `svAsts`
+
 proc freshRetSym*(ty: IRType, name: string, pcOut: var seq[Z3Bool],
                  intOffsetPositions: seq[int] = @[]): SymVal =
   ## Phase 15 G3: allocate a fresh, well-typed symbol for a call's return
@@ -2498,6 +2509,7 @@ proc freshRetSym*(ty: IRType, name: string, pcOut: var seq[Z3Bool],
   # RFC-0016 PRC-NESTVAR-f: a returned nested layout carries no image (its
   # bytes are the callee's to say, and `retBindEq` binds slots only).
   if result.kind == svMultiVariant: result.mvImage = @[]
+  if mintLogDepth > 0: noteMinted(result)
 
 proc coerceIntLit*(proto: SymVal, ival: int64): SymVal =
   ## Build a SymVal representing literal `ival` at `proto`'s
@@ -4662,6 +4674,13 @@ proc svAsts*(sv: SymVal; acc: var seq[RawZ3Ast]) =
     acc.add sv.uninterpAst.raw
   of svClosure:
     if sv.closureEnv != nil: svAsts(sv.closureEnv[], acc)
+
+proc noteMinted(sv: SymVal) =
+  ## RFC-0016 HRV-13h (945). Record every leaf term of `sv` in `mintLog`.
+  let ctx = requireCurrentContext()
+  var acc: seq[RawZ3Ast]
+  svAsts(sv, acc)
+  for a in acc: mintLog.add wrap[Z3AnyAst](ctx, a)
 
 proc svAstIds*(ctx: Z3Context; sv: SymVal): HashSet[int] =
   ## RFC-0016 HRV-09h. The id of every Z3 term a value holds (`svAsts`' terms,

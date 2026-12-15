@@ -13733,7 +13733,13 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       # and bool cells. Each reads through the scalar arms above (a string's
       # bytes, a float's bits, a NaN giving none), so only the term wrapping
       # is new; the order is `flattenEntries`' for every kind.
-      if keyTy.kind notin {itInt, itBool, itString}: return false
+      # A float64 key's cell is its IEEE bits (`floatKeyCell`), the
+      # pattern `flattenConcolic` sorts by. A zero key and a NaN key give
+      # none: `-0.0` and `0.0` are one native key but the cell folds both
+      # onto +0.0, while native keeps the bits of the FIRST inserted, and a
+      # NaN is never found. A float32 key's cell is its 32 bits, not the
+      # float64 bits the native flattening casts to: no prediction.
+      if keyTy.kind notin {itInt, itBool, itString, itFloat64}: return false
       let valLeaf = if isTab: tabValLeaf(sv.tabValTy) else: tvCell
       if isTab and (sv.tabDataMore.len > 0 or
                     not (valLeaf in {tvStr, tvF32, tvF64} or
@@ -13753,7 +13759,12 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
           if not flattenModelValue(m, SymVal(kind: svString,
               str: wrap[Z3String](ctx, k)), one, roots): return false
         else:
-          one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, k)))
+          let kc = m.evalInt(wrap[Z3BitVec[64]](ctx, k))
+          if keyTy.kind == itFloat64 and
+             (kc == 0 or kc == 0x7FF8_0000_0000_0000'i64 or
+              (kc and 0x7FF0_0000_0000_0000'i64) == 0x7FF0_0000_0000_0000'i64 and
+              (kc and 0x000F_FFFF_FFFF_FFFF'i64) != 0): return false
+          one.add cscInt(kc)
         if isTab:
           let vr = checkedSelect(ctx, sv.tabDataRaw.raw, k)
           case valLeaf

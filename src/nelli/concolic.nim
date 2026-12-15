@@ -481,23 +481,68 @@ proc affine2Of(e: NimNode, xName, yName: string): Option[tuple[ax, ay, c: int64]
     else: none0
   else: none(tuple[ax, ay, c: int64])  # k2: fail-closed: none: the caller leaves the element free
 
-proc binderConjunctOf(pred: NimNode, xName, yName: string): NimNode =
-  ## The `ConcolicConjunct` literal of `x`'s filter predicate when it compares
-  ## the element with the `flatMap` parameter `y` linearly
-  ## (`a*x + b op -ay*y`), else nil.
-  let e = unwrapValueExpr(pred, vars = false)
+type BinderLeaf = object
+  ## Slice 114w': a one-draw `integers(..)` under a `map`/`filter` chain whose
+  ## filters are linear in the element and (some of them) in the enclosing
+  ## `flatMap` parameter. The leaf's value is `lA*x + lB` of the raw draw
+  ## `x`; each `conj` is a `ConcolicConjunct` literal over the RAW draw.
+  lA, lB: int64
+  conj: seq[NimNode]
+  hasRef: bool
+
+type BinderPred = tuple[op: PredOp, dv, dy, dc: int64]
+
+proc binderPredOf(e: NimNode, vName, yName: string): Option[BinderPred] =
+  ## `l op r` with both sides literal-affine in the filter's parameter `v` and
+  ## the binder `y`, as `dv*v + dy*y + dc op 0`. `not (..)` negates the
+  ## comparison, which is how `!=` is spelled in the typed AST.
+  let e = unwrapValueExpr(e, vars = false)
+  if e.kind in {nnkPrefix, nnkCall} and e.len == 2 and
+     e[0].kind in {nnkSym, nnkIdent} and e[0].strVal == "not":
+    let inner = binderPredOf(e[1], vName, yName)
+    if inner.isNone: return none(BinderPred)
+    let p = inner.get
+    return some((negatePredOp(p.op), p.dv, p.dy, p.dc))
   if e.kind != nnkInfix or e.len != 3 or e[0].kind notin {nnkSym, nnkIdent}:
-    return nil
+    return none(BinderPred)
   let opOpt = predOpOf(e[0].strVal)
-  if opOpt.isNone: return nil
-  let l = affine2Of(e[1], xName, yName)
-  let r = affine2Of(e[2], xName, yName)
-  if l.isNone or r.isNone: return nil
-  let a = l.get.ax - r.get.ax
-  let ay = l.get.ay - r.get.ay
-  let b = l.get.c - r.get.c
-  if a == 0 or ay == 0: return nil
-  let opLit = newLit(case opOpt.get
+  if opOpt.isNone: return none(BinderPred)
+  let l = affine2Of(e[1], vName, yName)
+  let r = affine2Of(e[2], vName, yName)
+  if l.isNone or r.isNone: return none(BinderPred)
+  some((opOpt.get, l.get.ax - r.get.ax, l.get.ay - r.get.ay, l.get.c - r.get.c))
+
+proc binderLeafOf(n: NimNode, yName: string): Option[BinderLeaf] =
+  ## The `BinderLeaf` of `integers(..)` under any chain of literal-affine
+  ## `map`s and linear `filter`s, else none (fail closed: the leaf stays
+  ## `clFree`). A filter on the mapped value `v = A*x + B` is restated over the
+  ## raw draw: `dv*(A*x + B) + dy*y + dc op 0`. One conjunct per filter, so a
+  ## chain is their conjunction.
+  let n = unwrapValueExpr(n)
+  let none0 = none(BinderLeaf)
+  if n.kind != nnkCall or n.len < 1: return none0
+  if isNelliStrategySym(n[0], ["integers"]):
+    return some(BinderLeaf(lA: 1, lB: 0))
+  if n[0].kind != nnkSym or n[0].strVal notin ["map", "filter"] or n.len != 3:
+    return none0
+  let inner = binderLeafOf(n[1], yName)
+  if inner.isNone: return none0
+  var cur = inner.get
+  let shape = procShapeOf(n[2])
+  if not shape.ok or shape.paramName == yName: return none0
+  if n[0].strVal == "map":
+    let aff = affineOf(shape.body, shape.paramName)
+    if aff.isNone: return none0
+    cur.lB = aff.get.a * cur.lB + aff.get.b
+    cur.lA = aff.get.a * cur.lA
+    return some(cur)
+  let p = binderPredOf(shape.body, shape.paramName, yName)
+  if p.isNone: return none0
+  let pr = p.get
+  let a = pr.dv * cur.lA
+  let b = pr.dv * cur.lB + pr.dc
+  if a == 0: return none0
+  let opLit = newLit(case pr.op
     of poEq: ccoEq
     of poNe: ccoNe
     of poLt: ccoLt
@@ -506,10 +551,16 @@ proc binderConjunctOf(pred: NimNode, xName, yName: string): NimNode =
     of poGe: ccoGe)
   let aLit = newLit(a)
   let bLit = newLit(b)
-  let rLit = newLit(-ay)
-  quote do:
-    ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64,
-                     refKind: crBinder, refA: `rLit`)
+  if pr.dy == 0:
+    cur.conj.add quote do:
+      ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64)
+  else:
+    let rLit = newLit(-pr.dy)
+    cur.conj.add quote do:
+      ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64,
+                       refKind: crBinder, refA: `rLit`)
+    cur.hasRef = true
+  some(cur)
 
 proc leafLayoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a one-draw strategy, or nil.
@@ -554,17 +605,17 @@ proc leafLayoutBase(n: NimNode): NimNode =
           ConcolicLayout(kind: clLeaf, lA: `fSym`.tA, lB: `fSym`.tB,
                          lConjuncts: `fSym`.tConjuncts)
     of dkOpaque, dkBranching:
-      # Slice 114w: `integers(..).filter(x => x <op> y)`, `y` the enclosing
-      # `flatMap`'s parameter: a conjunct against that draw's shared variable.
-      if flatMapBinder.len > 0 and n[0].strVal == "filter" and
-         classifyStrategyExpr(n[1]).kind == dkIdentity:
-        let shape = procShapeOf(n[2])
-        if shape.ok and shape.paramName != flatMapBinder:
-          let conj = binderConjunctOf(shape.body, shape.paramName, flatMapBinder)
-          if conj != nil:
-            return quote do:
-              ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64,
-                             lConjuncts: @[`conj`])
+      # Slice 114w/114w': a filter chain over `integers(..)` that compares the
+      # element with the enclosing `flatMap`'s parameter `y`: conjuncts
+      # against that draw's shared variable.
+      if flatMapBinder.len > 0:
+        let bl = binderLeafOf(n, flatMapBinder)
+        if bl.isSome and bl.get.hasRef:
+          let lA = newLit(bl.get.lA)
+          let lB = newLit(bl.get.lB)
+          let cs = newTree(nnkBracket, bl.get.conj)
+          return quote do:
+            ConcolicLayout(kind: clLeaf, lA: `lA`, lB: `lB`, lConjuncts: @(`cs`))
       return quote do: ConcolicLayout(kind: clFree)
   nil
 
@@ -1223,6 +1274,12 @@ proc layoutOf(n: NimNode): NimNode =
       if not shape.ok or not arms.ok: return nil
       var parts = @[firstLeaf]
       var gs: seq[NimNode]
+      # Slice 114w': the arms' element filters on the parameter are stated
+      # against the first draw, which the runtime keeps PINNED to its recorded
+      # value while guards exist (the arm bound is the one that value selects).
+      let savedArmBinder = flatMapBinder
+      flatMapBinder = shape.paramName
+      defer: flatMapBinder = savedArmBinder
       for k in 0 ..< arms.conds.len:
         let g = guardOf(arms.conds[k], shape.paramName)
         if g.isNone: return nil

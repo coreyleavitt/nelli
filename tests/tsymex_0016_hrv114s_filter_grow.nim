@@ -72,6 +72,24 @@ suite "114s: a filtered element grows":
     check toInt64(r.materialized[5].intVal) > 5
     check toInt64(r.materialized[7].intVal) > 5
 
+  test "grown elements respect an upper-bound conjunct the solver would not pick":
+    # `x < 3` over the domain 0..100000: an unconstrained slot is solved to
+    # a large value (measured: 34465), so this fails if a grown slot drops
+    # the conjunct (the mutation run).
+    let conj = ConcolicConjunct(drawIndex: 0, a: 1, b: 0, op: ccoLt, lit: 3)
+    let lay = ConcolicLayout(kind: clList, listMax: 0, parts: @[
+      ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[conj],
+                     lHasDom: true, lLo: 0'i64, lHi: 100000'i64)])
+    let b = @[ConcolicParamBinding(kind: cbLayout, layout: lay)]
+    let tr = @[booleanChoice(true, 0.9), integerChoice(1, 0, 100000, 0),
+               booleanChoice(true, 0.9), integerChoice(2, 0, 100000, 0),
+               booleanChoice(false, 0.9)]
+    let r = concolicFlip(lenGate4, tr, b, 0)
+    check r.coverage == ccoIntendedCovered
+    check r.materialized.len == 9
+    check toInt64(r.materialized[5].intVal) < 3
+    check toInt64(r.materialized[7].intVal) < 3
+
   test "a grown element is pinned by a later decision, within the filter":
     let b = @[ConcolicParamBinding(kind: cbLayout, layout: gtLayout())]
     let r1 = concolicFlip(elemGate9, rec2, b, 0)

@@ -2180,6 +2180,20 @@ proc retBindEq*(retSym, retVal: SymVal; lenOnly = false): Z3Bool =
       plainEnglishSymValKind(retSym.kind))
     mkBool(true)
 
+proc retBindCallEq*(retSym, retVal: SymVal): Z3Bool =
+  ## RFC-0016 HRV-13h (949). `retBindEq` at a CALL's return: a `Table` result
+  ## also binds its slot count (`cap`) to the callee exit's, the definition it
+  ## is (`retSym` is fresh per call). Left to `tableCapInvariant` alone, a
+  ## closure exit arm's guard held a disjunction over the legal counts, which
+  ## the solver falsified (`cap` 0 with a non-empty `len`), so the arm held
+  ## vacuously. As a `(= C T)` over a constant `noteMinted` logs, the closure
+  ## hoist takes it when one definition covers every arm. Top-level tables
+  ## only: one nested in a tuple keeps the invariant (the disjunction).
+  result = retBindEq(retSym, retVal)
+  if retSym.kind == svTable and retVal.kind == svTable and
+     tabCapacityKnown(retSym) and tabCapacityKnown(retVal):
+    result = result and (retSym.tabCap == retVal.tabCap)
+
 # ---------------------------------------------------------------------------
 
 

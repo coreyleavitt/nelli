@@ -4153,7 +4153,7 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
                 fallThrough.add forkPathTainted(cp, cp.pc, cp.env, d)
               else:
                 let (rSym, rVal) = reconcileInt(retSym, retVal)
-                fallThrough.add forkPath(cp, cp.pc & @[retBindEq(rSym, rVal)],
+                fallThrough.add forkPath(cp, cp.pc & @[retBindCallEq(rSym, rVal)],
                                          cp.env)
             else:
               # R2 (walker v90): a fallthrough path that never touched
@@ -4178,7 +4178,7 @@ proc walkCallArm(stmt: IRStmt, paths: seq[Path],
               try:
                 let zeroVal = defaultZero(stmt.retTy, stmt.retName & ".zerodefault")
                 let (rSym, rVal) = reconcileInt(retSym, zeroVal)
-                fallThrough.add forkPath(cp, cp.pc & @[retBindEq(rSym, rVal)],
+                fallThrough.add forkPath(cp, cp.pc & @[retBindCallEq(rSym, rVal)],
                                          cp.env)
               except ValueError:
                 # RFC-0005 S6b: `feUnsupportedOpHavoc` -- the free per-call
@@ -15221,7 +15221,33 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     if f.at <= targetBranchIndex:
       definedNow.add(not f.cond)
       if f.at == targetBranchIndex: targetOps.add f
-  let negatedTarget = mkAnd(@[not target.observedTruth] & definedNow)
+  # RFC-0016 HRV-13h (slice 114o): the decisions the replay took BEFORE the
+  # target, as it took them. The path condition of a flip of decision k is
+  # every earlier decision's observed truth and the target's negation. A
+  # decision inside a closure descent (`applyClosureGround` walks the body
+  # from an empty pc) is recorded in the trace, but its pc never joins the
+  # calling path: the exit reaches the caller only as the exit-coverage fact
+  # in `defectSurvivorPc`, which `prefixPc` excludes. So a later target's
+  # prefix did not confine the draws to the arm whose axiom defines the
+  # call's result (a two-path table routine called in a mapped combiner):
+  # the solver took the other arm, where the result is free, the gate held
+  # of a free value, and the seed's replay missed (`ccoUnrelatedCoverage`).
+  # Kept in every attempt (as `definedNow` is): with the arm dropped the
+  # result is unbound, so a seed found that way is no flip of the target.
+  # A truth the prefix already carries (a top-level decision) is not added
+  # again. Flipping the closure's own decision stays its own target.
+  var priorTruths: seq[Z3Bool]
+  block:
+    var have = initHashSet[int]()
+    for c in target.prefixPc: have.incl astId(ctx, c.raw)
+    for j in 0 ..< targetBranchIndex:
+      let t = collected.branchTrace[j].observedTruth
+      let id = astId(ctx, t.raw)
+      if id notin have:
+        have.incl id
+        priorTruths.add t
+  let pathKeep = definedNow & priorTruths
+  let negatedTarget = mkAnd(@[not target.observedTruth] & pathKeep)
 
   # ---- Attempt 0: exact — prefix AND negated-target, same bound as every
   # optimistic attempt (an exact query can hang just as easily as a relaxed
@@ -15285,6 +15311,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       for g in targetOps[i .. ^1]:
         if astEqual(c, not g.cond) or astEqual(not c, g.cond): own = true
       if not own: reach.add c
+    for t in priorTruths: reach.add t   # slice 114o: the path, as above
     let (st, sm) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs)
     inc result.flipCounters.solvesRun
     if st == zsSat:

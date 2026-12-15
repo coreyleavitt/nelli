@@ -2868,7 +2868,7 @@ proc completeReturn*(p: Path, w: var WalkCtx) =
   # is not pruned; string binds natively). This is what wires a
   # value-returning generic instantiated at `float64`/`string` to
   # flow its result into the caller.
-  let retConstraint = retBindEq(rSym, rVal)
+  let retConstraint = retBindCallEq(rSym, rVal)
   w.callStack[frameIx].exits.returnedPaths.park(forkPath(
     p, p.pc & @[retConstraint], p.env))
 

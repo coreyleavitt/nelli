@@ -7647,7 +7647,7 @@ Not done: cpp, neighbours, eos, sweeps.
 - Neighbours: `tsymex_0016_hrv114s2_flip_conjunct` 5 OK, `tfuzzconcolicbridge` 13 OK, `tsymex_0016_hrv13h_tablegrow` 13 OK, 0 failed each.
 - Not done: the no-override fallback is unpinned by a test; no cpp, no sweep.
 
-### Slice 114u: a branching flatMap and a branching user combinator
+## 2026-12-15 Slice 114u: a branching flatMap and a branching user combinator -- `wip/w5-clopc`
 
 - Lowered: `flatMap(leaf, f)` where `f` is an `if`/`elif`/`else` expression whose guards are affine comparisons of its parameter lowers to a `clThen` carrying a guard list and one layout per arm; `runtime.nim` evaluates the guards over the recorded first draw at bind time and binds that arm. A branching user combinator whose guards fold at compile time (`foldIfArm`/`foldConst` in `src/nelli/concolic.nim`; literal or const arguments) lowers to the selected arm's layout.
 - Still declines: `if` without `else`; statement-form `if`; `case` guards; non-affine or `and`/`or` guards over the parameter; a bool first draw; a non-int first leaf; an arm with no stated layout; a runtime-valued combinator argument (binds free, `paramsConcretized > 0`).

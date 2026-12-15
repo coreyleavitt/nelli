@@ -14663,18 +14663,19 @@ const defaultZ3TimeoutMs* = 0'u
   ## `concreteBranchOutcome` do. RFC-0016 INT-33: a non-zero timeout caps the
   ## solve's `queryTimeoutMs`.
 
-const defaultFlipRLimit* = 6_000_000'u
+const defaultFlipRLimit* = 14_000_000'u
   ## RFC-0016 HRV-13h. The step bound of one flip solve, below the settings'
   ## `queryRLimit` (250M) when that is larger. It is the 2000 ms wall clock it
-  ## replaces, converted at the slowest rate a heavy solve runs on a quiet
-  ## host, so it is no more generous than that clock was there. Measured on
-  ## eos (load 0.05) over `tsymex_0016_hrv13h_tablegrow_reach`: 217 flip
-  ## solves, 66,120,105 `rlimit count` units in 13,578.7 ms (4,869 units/ms
-  ## overall); the heaviest flip (Sat, 2,690,165 units, nine times) took
-  ## 872-891 ms, i.e. 3,019-3,084 units/ms; 2000 ms x 3,019 = 6.04M, rounded
-  ## down to 6M. The heaviest flip therefore fits with a 2.2x margin on every
-  ## host, where the wall clock gave it about 2.2x on a quiet one and none on
-  ## a loaded one.
+  ## replaces, converted at the FASTEST rate a heavy solve runs on a quiet
+  ## host, so every solve that clock let finish there still finishes, on
+  ## every host. Rates differ by query class, so the conversion is measured
+  ## per suite, each run alone on eos (load under 1) with the bound lifted:
+  ## `tablegrow_reach` 3,019-3,084 units/ms on its heaviest flips (Sat,
+  ## 2,690,165 units), `g2_flip` 4,449, `w3z_r4_concolic_undefined` up to
+  ## 7,279 (Unsat, 8,112,396 units in 1,114.5 ms). 2000 ms x 7,279 = 14.56M,
+  ## rounded down to 14M. The first conversion (6M, from `tablegrow_reach`
+  ## alone) cut the `w3z_r4` Unsat to `cfoTimedOut`, a verdict the clock had
+  ## never cut on a quiet host.
 
 proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
                settings: SymexSettings; z3TimeoutMs: uint):

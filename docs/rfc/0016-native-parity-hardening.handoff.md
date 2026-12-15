@@ -7276,3 +7276,7 @@ never the seed") is RED at the BASE 95669a13 too (`cfoTimedOut`, expected
 `cfoUnsat`), checked by rerunning with `src` at the base: it is the step bound
 (6M) starving that direct `concolicFlip` call, not this change. Open item; it
 needs a decision on the bound or the test, neither made here.
+
+### HRV-13h flip step bound re-measured across every flip suite: 14M (2026-12-14)
+
+The 6M bound (96b45d1a), converted from `tablegrow_reach` alone, turned `tsymex_0016_w3z_r4_concolic_undefined` U4 ("an out-of-range float -> int conversion is never the seed") from `cfoUnsat` into `cfoTimedOut`; that suite was missing from the gate list used for 96b45d1a. Re-measured with the bound lifted (probe at c4cd694f, never landed), each suite run alone on eos (load under 1): heavy-solve rates are 3,019-3,084 units/ms (`tablegrow_reach`), 4,449 (`g2_flip`, Sat 11.55M at 2,596 ms, over the old clock anyway) and up to 7,279 (`w3z_r4`, Unsat 8,112,396 units in 1,114.5 ms). The bound is now 2000 ms at the fastest rate, 14.56M, rounded down to 14M, so every solve the quiet-host clock let finish still finishes. Suites measured: w3z_r4, g2_flip, int33_flipsolve, tfuzzconcolicassist, tfuzzconcolicbridge, 163rev_concolic_flip_width, hrv13h_choiceflip, hrv13h_tablegrow, tfuzzconcolicmismatch, tfuzzconcolicdegrade. The gate list now includes w3z_r4.

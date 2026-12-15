@@ -7292,3 +7292,49 @@ The 6M bound (96b45d1a), converted from `tablegrow_reach` alone, turned `tsymex_
 - Pin. `tsymex_0016_hrv13h_flipmemo` "an assist expression instantiated three times answers from its memo each time" (a typed-parameter template used three times, three campaigns over one macro expansion). With the fix reverted: SIGSEGV after the fifth test, rc 1, no failed check. With it: 6 tests ok.
 - Results (c backend, `NELLI_MEM_MB=22000 dt-bounded.sh c ... 900`, each run once, rc / OK / FAILED): `tsymex_0016_hrv13d_concolic_compound` 0 / 16 / 0; `tsymex_0016_hrv13h_flipmemo` 0 / 6 / 0; `tsymex_0016_hrv13h_mappedvar_kinds` 0 / 7 / 0; `tfuzzconcolicbridge` 0 / 13 / 0; `tsymex_0016_w3z_r4_concolic_undefined` 0 / 4 / 0. Not run: cpp, eos, any sweep or gate.
 - Lesson. A closure that must outlive the code that built it must get its mutable state from a proc local, never from a `var`/`let` of generated block code; and a crash with no Nim trace and rc 1 here is the sanitizer build's job: preload handler for the frame, `--mm:orc -d:useMalloc` ASan for the cause (gdb in the dev image aborts in its rpm Python import).
+||||||| parent of f2032e12 (Ask an open replay branch under the path condition so a mapped toTable table reaches its gate)
+
+### HRV-13h: a mapped `toTable` reaches its gate; the replay asks an open branch under the `pc` (slice 114h, 2026-12-14)
+
+Diagnosis (c backend, seed 42, fuzz 30-60 iterations, `coverageHits / intendedCovered / outcomes`).
+- A mapped table built by `result[1] = a; result[2] = b` ALREADY reaches its gate at the base
+  (2 / 28 / solved-exact 28), for the `getOrDefault` gate and the `t[2]-t[1]` gate. The 114e
+  "mapped table never reaches" finding holds only for the `toTable` construction.
+- A mapped set built by `result.incl a; result.incl b` ALREADY reaches (`77777 in s`). 114e's 1/0/0
+  for it came from a gate `s.len == 2 and ...`, whose first branch is the flip target.
+- `toTable` fails whether or not it is mapped (also a property that builds `{1: p[0], 2: p[1]}.toTable`
+  itself): all flips `cfoUnsat`. The collect records 3 decisions, all inside `toTable` (the
+  `initTable(pairs.len)` guard of `parseInitContainer`, `dsl_parser.nim:18023`, and the two
+  `items`-loop length asserts); the gate is NOT a decision, so no flip targets it.
+- Cause: `followBranchOutcome` (`smt/walk_expr.nim`, the `foOpen` arm) asked a branch under the pins only
+  on the replay, and under the `pc` only on the tail walk. `toTable`'s table is a summarized call
+  result (`__sym_toTable_N_c1`) bound by the `pc`, not by a pin, so the gate read open and
+  `walkIfFollowConcrete` stopped the path before recording it. A literal `initTable(2)` is the same
+  family (`cfoUnmodelable`: no decision survives).
+
+Fix. The second ask under `wholePc & facts` is made on the replay too (`defs.len < wholePc.len`, not
+`w.tailGate`). The `pc` is true of the followed run, so an answer under it is that run's.
+Walker 943 -> 944 (placeholder); `tsymex_phase15_CR2_cachekey` pin moved to 944.
+
+Pins: `tests/tsymex_0016_hrv13h_mappedtbl.nim` (registered), `let`-held. Named-proc `toTable`
+(RED at the base: 1/0/0, `cfoUnsat` 84), `result[k]=v` table, `incl` set, an infeasible table
+twin and an infeasible set twin (claim nothing). GREEN: 6 of 6 OK (floor included).
+
+NOT done.
+- A mapped table by an inline LAMBDA that calls `toTable` (`proc(a, b: int): Table = {1: a, 2: b}.toTable`):
+  with the fix the flip is solved exact (84) but the replay never covers the gate (1/0), no `foOpen`
+  seen. The lambda is called as a closure value in the wrapper, so its table result is likely a free
+  closure-call result the model sets to the flipped value. Not diagnosed further; no pin.
+- The `var` forms and the `flattenModelValue` table/set arms: a model's table is a presence array
+  with no key list; enumerating it needs an array-model reader (`Z3_get_app_decl` store-chain walk
+  over `m.eval(tabPresentRaw)`), which nim-z3 does not expose as a helper. The arm was not written, so
+  the table-entry order mutation was not run, and no `var` pin or reassigned-`f` twin landed. A `var`
+  mapped table/set therefore still gives no prediction and claims nothing.
+- A literal `initTable(2)` combiner (`cfoUnmodelable`) is untouched.
+Proposed slicing: (1) an array-model reader in nim-z3 plus the `flattenModelValue` arms and `var`
+pins with the order mutation; (2) the lambda-`toTable` closure-call result; (3) `initTable(n)` literal.
+
+Neighbours (c backend, rc 0 each; builds run one at a time): tsymex_phase15_CR2_cachekey, hrv13h_mappedvar_kinds,
+hrv13h_mappedvar, hrv13h_mapped, hrv13h_mapped_compound, hrv13h_tableset, hrv13h_tablegrow,
+tfuzzconcolicbridge; mappedtbl 0 6/0. No sweep or gate run: the replay-wide walker change is
+unaudited beyond these suites.

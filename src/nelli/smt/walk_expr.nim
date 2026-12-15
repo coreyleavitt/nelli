@@ -3650,8 +3650,13 @@ proc followBranchOutcome*(w: var WalkCtx; dp: Path; cond: Z3Bool;
     else: foOpen
   result = read(concreteBranchAsk(w.z3, w.concreteEq, cond, w.settings,
                                   defs & facts, w.tailGate), w.tailGate)
-  if result == foOpen and w.tailGate and not scratchCapped and
-     defs.len < wholePc.len:
+  # RFC-0016 HRV-13h (slice 114g, 944): the replay asks again under the `pc`
+  # too. A routine's result the walk summarizes (`toTable`'s table) is a
+  # fresh constant bound by the `pc` alone, not by a pin, so the pins left
+  # `t.getOrDefault(2, 0) - ... == v` open and the walk stopped before the
+  # gate was recorded as a decision. The `pc` is true of the followed run, so
+  # an answer under it is that run's.
+  if result == foOpen and not scratchCapped and defs.len < wholePc.len:
     result = read(concreteBranchAsk(w.z3, w.concreteEq, cond, w.settings,
                                     wholePc & facts, w.tailGate), w.tailGate)
   if result == foOpen:

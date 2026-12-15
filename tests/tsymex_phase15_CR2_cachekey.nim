@@ -2041,7 +2041,8 @@ suite "Phase 15 CR-2 — version bumps":
     check parseInt(symexWalkerVersion) >= 931
     ## RFC-0016 HRV-13e item 2 (931->942, a placeholder number): a pure value-level `if` expression is one `ite` in the concolic follow walk (`mergeValueIf`), not a recorded decision. Verdicts change in the concolic assist only; key bytes change for a body with such an `if`.
     ## RFC-0016 HRV-13e item 2 (942->943, a placeholder number): the value join covers an `elif` chain and an ordinal `case` expression (nested `ite`s in the concolic follow walk); key bytes change for such a chain (`St<Iv:`).
-    check symexWalkerVersion == "943"
+    ## RFC-0016 HRV-13h (943->944, a placeholder number): the concolic replay asks a branch the pins leave open again under the path's `pc`; no key bytes change.
+    check symexWalkerVersion == "944"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

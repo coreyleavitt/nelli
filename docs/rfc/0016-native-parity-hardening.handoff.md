@@ -8185,3 +8185,40 @@ restored as `_deps/z3`): all 4 FAILED again, rc=1. Neighbours rc=0:
 in the container: absolutise them (a link into `$PWD` must stay relative).
 The older "`mkInt` is cint-only" trap above is obsolete once the lock is at
 `c2b5126`.
+
+## 2026-12-15 Slice 114w6: boolean element filters (and/or/not) -- wip/w5-xconj
+
+**Closes** the gap where a filter predicate using `and`, `or` or `not` over
+several comparisons left the list's elements `clFree`.
+
+**Design.** One representation, conjunctive normal form. A filter is the list
+of `ConcolicConjunct`s (AND of clauses, as before); a clause with several
+comparisons is the head conjunct plus `alts` (new field, OR-ed, same draw).
+`and` costs nothing new (more clauses). Producer: `predCnfOf` (`concolic.nim`)
+pushes `not` to the leaves by De Morgan (flipping the comparison) and
+distributes `or`; bounds: 8 comparisons, 8 clauses; a call or non-linear leaf
+is none (element stays free). It runs for literal filters (the single-
+comparison classifier declined them as opaque) and binder filters alike, each
+leaf restated over the raw draw as in 114w'. Runtime: `conjunctTerm` and
+`outerTerm` build the clause as a Z3 `or` over head and `alts` (literal or
+binder sides); `usesBinder` routes a clause with any binder alt to the
+pending-outer path. No concrete evaluator of conjuncts exists, so there is one
+interpreter. All clause terms are `unrepairable`, like single conjuncts.
+
+**Tests** (`tests/tsymex_0016_hrv114w6_filter_boolops.nim`, 6, registered after
+`114x_mkint64`). Gates are chosen so the solver's natural pick violates the
+filter (an `== 1005` gate is satisfied by luck: first draft passed on the old
+source, now replaced). RED on 05cbc287: 6/6 FAILED. GREEN 6/6.
+The declined-call test asserts the gate reached by exact target stays hit (no
+regression) and that an infeasible `== 1000` target yields `unsat == 0` (no
+formula stated, unlike the stated window's `unsat > 0`).
+
+**Mutations** (reverted): (a) or treated as and: the or test FAILED;
+(b) no flip under not: the De Morgan test FAILED; (c) second conjunct of an
+and dropped: the and-window, binder-window and infeasible-window tests FAILED.
+
+**No bump.** CR2_cachekey and neighbours (114w2 8, 114w 8, 114s 7, 114s2 5,
+114s3 11, 114w5 5, 13h_declines 6, k2a_census 24) 0 FAILED. cpp, sweeps not run.
+
+**Remains.** CNF distribution is bounded at 8 clauses (a larger `or` of ands
+declines); tConjuncts (scalar params) do not carry `alts`.

@@ -14206,14 +14206,14 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       var tys: seq[IRType]
       if isTab:
         if ty.tabFlavor != tfPlain or not isBackedTableTy(ty.tabKeyTy, ty.tabValTy) or
-           ty.tabKeyTy.kind notin {itInt, itString} or
+           ty.tabKeyTy.kind notin {itInt, itString, itFloat64} or
            ty.tabValTy.kind notin {itInt, itBool, itString}:
           ok = false
           return
         tys = @[ty.tabKeyTy, ty.tabValTy]
       else:
         if not isBackedSetElemTy(ty.setElemTy) or
-           ty.setElemTy.kind notin {itInt, itString}:
+           ty.setElemTy.kind notin {itInt, itString, itFloat64}:
           ok = false
           return
         tys = @[ty.setElemTy]
@@ -14245,9 +14245,16 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         var draws: seq[int]
         for k, pl in lay.parts:
           draws.add cur
+          let leafAt = cur
           parts.add bindLayout(tys[k], pl, name & "." & $n & "." & $k, cur,
                                false, false, ok)
           if not ok: return
+          # HRV-114n: a NaN key is never found (`NaN != NaN`), so each insert
+          # is a new entry the flattened form cannot count: decline it.
+          if k == 0 and tys[0].kind == itFloat64 and
+             trace[leafAt].kind == ckFloat and trace[leafAt].floatVal != trace[leafAt].floatVal:
+            ok = false
+            return
         entryDraws.add draws
         acc = if isTab: tableStoreSV(acc, parts[0], parts[1])
               else: setInclSV(acc, parts[0])
@@ -14264,6 +14271,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           entries.add bound[at ..< at + per]
           at += per
         bound.setLen(boundMark)
+        # HRV-114n: a float key's `-0.0` is `0.0` (one key, as `hash` and
+        # `==` have it); folded as the native flattening folds it.
+        if tys[0].kind == itFloat64:
+          for e in entries.mitems: canonZeroKey(e)
         bound.add flattenEntries(entries, isTab)
       # RFC-0016 HRV-13e item 2: a trailing table or set of int entries may
       # be grown by a flip, as a list is: `extra` more entries (each guarded
@@ -15046,14 +15057,24 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                   ## unsupported-kind case below.
     of ckBoolean:
       let solved = m.evalBool(drawVars[i].bo)
-      result[i] = booleanChoice(solved, trace[i].boolC.p)
+      # HRV-114n: a forced draw (p 0 or 1) cannot take the other value; a
+      # model that says it does left the draw out of the query, so the
+      # recorded node stands.
+      let p = trace[i].boolC.p
+      if (p >= 1.0 and not solved) or (p <= 0.0 and solved): discard
+      else: result[i] = booleanChoice(solved, p)
     of ckFloat:
       # RFC-0016 HRV-13c part 5 (float): the solved binary64, bit for bit
       # (`-0.0` and the model's NaN included); a value outside the node's
       # domain (unreachable: Step 2 asserts it) keeps the recorded node.
       let c = trace[i].floatC
-      let solved = m.evalFloat64(drawVars[i].fp64)
-      if c.permits(solved):
+      # HRV-114n: a draw the query left unconstrained (two key draws one
+      # solved equal to the other, say) evaluates to Z3's NaN AST, which has
+      # no numeral: keep the recorded node, an in-domain value the formula
+      # does not mention.
+      let solvedOpt = m.evalFloat64Opt(drawVars[i].fp64)
+      if solvedOpt.isSome and c.permits(solvedOpt.get):
+        let solved = solvedOpt.get
         result[i] = floatChoice(solved, c.min, c.max, c.allowNan,
                                 c.smallestNonzeroMagnitude, trace[i].wasForced)
     of ckString:

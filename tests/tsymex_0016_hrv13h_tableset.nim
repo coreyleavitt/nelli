@@ -43,7 +43,7 @@ proc fTable(t: Table[float, int]) {.cover.} =
 
 proc fTableNo(t: Table[float, int]) {.cover.} =
   # 2.5e9 is outside the key domain
-  if t.len >= 2 and 2.5e9 in t: discard "gate"
+  if 2.5e9 in t: discard "gate"
   else: discard "miss"
 
 proc fSet(s: HashSet[float]) {.cover.} =
@@ -51,11 +51,11 @@ proc fSet(s: HashSet[float]) {.cover.} =
   else: discard "miss"
 
 proc fSetNo(s: HashSet[float]) {.cover.} =
-  if s.len >= 2 and 2.5e9 in s: discard "gate"
+  if 2.5e9 in s: discard "gate"
   else: discard "miss"
 
 proc zeroOne(s: HashSet[float]) {.cover.} =
-  ## Both draws are a zero, of either sign: native one key.
+  ## Both draws must be a zero, of either sign: native one key.
   if s.len == 1 and 0.0 in s: discard "gate"
   else: discard "miss"
 
@@ -137,7 +137,7 @@ suite "HRV-114n float-keyed drawn tables and sets":
   test "an infeasible float-keyed set gate claims nothing":
     claimsNothing run(sets(floats(0.0, 1000.0, false), 2, 4), fSetNo)
   test "signed zeros are one set key":
-    reached run(sets(floats(-0.0, 0.0, false), 2, 2), zeroOne)
+    reached run(sets(floats(-1.0, 1.0, false), 2, 2), zeroOne)
   test "signed zeros never make two set keys":
     claimsNothing run(sets(floats(-0.0, 0.0, false), 2, 2), zeroTwo)
   test "signed zeros are one table key, the second write wins":

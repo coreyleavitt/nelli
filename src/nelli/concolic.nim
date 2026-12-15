@@ -38,6 +38,8 @@ export symex
 import ./fuzz
 import ./fuzzmacro
 import ./smt/transparency
+from ./strategy import Strategy
+from ./datasource import DataSource, newReplaySource
 # RFC-z3-optional S1b2, for `SoftlinkError` alone — see
 # `guardSolverUnavailable`. This module is already the Z3-bound side of the
 # seam, so naming softlink here costs nothing; naming it in `fuzz.nim`
@@ -1404,6 +1406,26 @@ proc memoizedFlipBridge*(solve: proc (trace: seq[ChoiceNode];
                      z3TimeoutMs, queryTimeoutMs)
     ConcolicBridgeResult(flip: flip, construct: wckIf)
 
+proc drawMapOf*[T](s: Strategy[T]): ConcolicDrawMap =
+  ## RFC-0016 HRV-114v. The strategy's own value for one recorded integer
+  ## draw: `s` run on a replay of that node. This is how an opaque `map` (a
+  ## closure VALUE whose body the walker cannot read) is still evaluated by
+  ## the assist, concretely. It calls the user's closure once per evaluation,
+  ## the way generation already does; a raise, a rejection or a run that does
+  ## not consume exactly one draw is `ok = false` (the assist declines), and
+  ## nothing here ever raises. Only an integer-valued strategy has one.
+  when T is SomeInteger:
+    result = proc (node: ChoiceNode): tuple[ok: bool, val: int64] {.closure.} =
+      try:
+        var src = newReplaySource(@[node])
+        let v = s.run(src)
+        if src.recorded.len == 1: (true, int64(v))
+        else: (false, 0'i64)
+      except CatchableError, Defect:
+        (false, 0'i64)
+  else:
+    result = nil
+
 proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: NimNode): NimNode =
   ## RFC-z3-optional: build a `ConcolicAssist` — a real, Z3-backed
   ## `ConcolicBridgeEntry` plus the activation policy that makes it fire —
@@ -1447,12 +1469,28 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     walkSym = mapped.wrapSym
     layoutNode = mapped.layout
   let predictLit = newLit(mapped.ok)
+  var drawMapSym: NimNode = nil
   let bindingNode =
     if layoutNode != nil:
       quote do: ConcolicParamBinding(kind: cbLayout, layout: `layoutNode`,
                                      predictOutput: `predictLit`)
     else:
-      bindingExprFor(classifyStrategyExpr(strat), newLit(0))
+      let desc = classifyStrategyExpr(strat)
+      let base = bindingExprFor(desc, newLit(0))
+      if desc.kind == dkOpaque:
+        # HRV-114v: the strategy value is in hand, so the opaque map can be
+        # evaluated and inverted instead of assumed away.
+        drawMapSym = genSym(nskLet, "nelliDrawMap")
+        let dm = drawMapSym
+        quote do:
+          block:
+            var nelliB = `base`
+            nelliB.drawMap = `dm`
+            nelliB
+      else:
+        base
+  if drawMapSym != nil:
+    stmts.add newLetStmt(drawMapSym, newCall(bindSym"drawMapOf", strat))
   # HRV-13h: a binding read through a `var` is confirmed natively; a `let`
   # or `const` one is exact by immutability. (A mapped plan binds the draws
   # the wrapper takes, not the value the property gets, so a `var` under one

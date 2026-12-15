@@ -2187,6 +2187,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13e_seed_retention",
             "tsymex_0016_hrv13e_let_bound",
             "tsymex_0016_hrv13h_declines",
+            "tsymex_0016_hrv114v_opaque_map",
             "tsymex_0016_hrv13h_mapped",
             "tsymex_0016_hrv13h_mapped_decision",
             "tsymex_0016_hrv13h_mapped_value",

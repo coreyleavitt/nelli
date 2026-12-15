@@ -13359,7 +13359,28 @@ type
     op*: ConcolicConjunctOp
     lit*: int64
 
+  ConcolicDrawMap* = proc (node: ChoiceNode): tuple[ok: bool, val: int64]
+                       {.closure.}
+    ## RFC-0016 HRV-114v. The strategy's own value for ONE integer draw: the
+    ## strategy run on a replay of `[node]`, so a mapped closure the assist
+    ## cannot read is still evaluated, not guessed. `ok` is false when the run
+    ## raises, rejects, or does not consume exactly one draw. Never raises.
+
+  ConcolicInversion* = object
+    ## RFC-0016 HRV-114v. A scalar bound as a FREE solver value (`outVar`, the
+    ## mapped output) over draw `drawIndex`: a solved `outVar` is turned back
+    ## into a draw by `invertDrawMap`.
+    drawIndex*: int
+    outVar*: SymVal
+    drawMap*: ConcolicDrawMap
+    recordedOut*: int64
+
   ConcolicParamBinding* = object
+    drawMap*: ConcolicDrawMap
+      ## RFC-0016 HRV-114v. Set (with `assumed`) on an opaque `cbDrawLinked`
+      ## scalar whose strategy value is in hand: the parameter then binds as a
+      ## free value pinned to `drawMap(recorded draw)`, and a flip is inverted
+      ## through the strategy by concrete evaluation (`invertDrawMap`).
     assumed*: bool
       ## RFC-0016 HRV-13e item 2: the binding stands for the draw only by
       ## assumption (the strategy's transform is opaque to the assist), not
@@ -13430,6 +13451,9 @@ type
     bound*: seq[ConcolicScalar]
       ## The flattened bound value, built by the same draw walk that builds the
       ## symbolic one (`bindLayout` and the scalar arms), in IR order.
+    inversions*: seq[ConcolicInversion]
+      ## RFC-0016 HRV-114v. The scalars bound free over a draw, inverted by
+      ## `applyInversions` after a model is materialized.
     assumedVars*: HashSet[string]
       ## RFC-0016 HRV-13e item 2: the names of the Z3 variables bound by an
       ## ASSUMED binding (`ConcolicParamBinding.assumed`), the solver's stand-in
@@ -14035,6 +14059,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var growths: seq[ConcolicGrowth]
   var choices: seq[ConcolicChoice]
   var assumedVars: HashSet[string]
+  var inversions: seq[ConcolicInversion]   ## HRV-114v
   var bound: seq[ConcolicScalar]   ## HRV-13h: the bound value, flattened
   for i in 0 ..< cappedLen:
     let node = trace[i]
@@ -14793,7 +14818,29 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         ((p.ty.kind == itInt and trace[b.drawIndex].kind == ckInteger and
           concolicIntRepresentable(trace[b.drawIndex])) or
          (p.ty.kind == itBool and trace[b.drawIndex].kind == ckBoolean))
-      if transparentAndInBounds:
+      # RFC-0016 HRV-114v. An opaque scalar map whose strategy is in hand: the
+      # parameter is a free value pinned to what the strategy makes of the
+      # recorded draw, not the draw itself.
+      var inverted = false
+      if transparentAndInBounds and not useBV and p.ty.kind == itInt and
+         b.drawMap != nil:
+        let ev = b.drawMap(trace[b.drawIndex])
+        if ev.ok:
+          let ov = mkIntVar(p.name)
+          initialPC.add(ov >= mkZ3IntLit(low(int64)))
+          initialPC.add(ov <= mkZ3IntLit(high(int64)))
+          concreteEq.add(ov == mkZ3IntLit(ev.val))
+          bound.add cscInt(ev.val)
+          let sv = SymVal(kind: svInt, zi: ov, ziWidth: p.ty.width,
+                          ziSigned: p.ty.signed)
+          env[p.name] = sv
+          inversions.add ConcolicInversion(drawIndex: b.drawIndex, outVar: sv,
+                                           drawMap: b.drawMap,
+                                           recordedOut: ev.val)
+          inverted = true
+      if inverted:
+        discard
+      elif transparentAndInBounds:
         if p.ty.kind == itBool:
           bound.add cscInt(if trace[b.drawIndex].boolVal: 1 else: 0)
         else:
@@ -15092,6 +15139,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   result.drawVars = drawVars
   result.unrepairableDomains = unrepairable
   result.assumedVars = assumedVars
+  result.inversions = inversions
   # HRV-13h (slice 114d): under a mapped plan the draws are not what the
   # property receives, so the bound value is the wrapper's output as the
   # walk's own model computes it (`predictMappedOutput`).
@@ -15254,6 +15302,94 @@ proc evalConcolicDrawInt64(m: Z3Model, sv: SymVal): int64 =
   else:
     raise newException(ValueError,  # [raise-audited: category-c: draw-representation-only reachability (drawVars/drawOverrides entries for a ckInteger draw are always svInt or a BV kind — see runConcolicCollectImpl's own construction sites)]
       "evalConcolicDrawInt64: not an int-representable SymVal — got " & $sv.kind)
+
+const invertMaxEvals = 64
+  ## RFC-0016 HRV-114v. The bisection's evaluation budget.
+
+proc invertDrawMap(f: ConcolicDrawMap; node: ChoiceNode; target: int64;
+                   found: var int64): bool =
+  ## RFC-0016 HRV-114v. A draw `d` in `node`'s domain with `f(d) == target`,
+  ## by evaluating `f` concretely: an affine solve when three probes are
+  ## collinear with an integer slope, else a bisection when the probes are
+  ## strictly monotone (at most `invertMaxEvals` evaluations). Every answer is
+  ## VERIFIED by one more evaluation, so a wrong guess (a non-monotone `f` the
+  ## probes mistook for monotone, an overflow, a target outside the image) is a
+  ## decline (`false`), never a claim. `f` is the generator's own closure: it
+  ## is called a bounded number of extra times per solve.
+  let lo = toInt64(node.intC.min)
+  let hi = toInt64(node.intC.max)
+  proc at(d: int64): tuple[ok: bool, val: int64] =
+    var n = node
+    n.intVal = toInt128(d)
+    f(n)
+  template verified(dArg: int64): bool =
+    block:
+      let d = dArg
+      var held = false
+      if d >= lo and d <= hi:
+        let r = at(d)
+        if r.ok and r.val == target:
+          found = d
+          held = true
+      held
+  # `hi - lo` and the midpoint stay in int64 only for a span that fits.
+  if lo < 0 and hi > high(int64) + lo: return false
+  if lo == hi: return verified(lo)
+  let mid = lo + (hi - lo) div 2
+  let p0 = at(lo)
+  let p1 = at(hi)
+  let pm = at(mid)
+  if not (p0.ok and p1.ok and pm.ok): return false
+  try:
+    # affine: slope `a`, then `d = lo + (target - f(lo)) / a`
+    let span = hi - lo
+    let dv = p1.val - p0.val
+    if dv != 0 and dv mod span == 0:
+      let a = dv div span
+      if pm.val == p0.val + a * (mid - lo):
+        let num = target - p0.val
+        if num mod a == 0 and verified(lo + num div a): return true
+    # strictly monotone probes: bisect
+    let inc = p0.val < pm.val and pm.val < p1.val
+    let dec = p0.val > pm.val and pm.val > p1.val
+    if not (inc or dec): return false
+    var a = lo
+    var z = hi
+    for _ in 0 ..< invertMaxEvals:
+      if a > z: break
+      let m = a + (z - a) div 2
+      let r = at(m)
+      if not r.ok: return false
+      if r.val == target:
+        return verified(m)
+      if (r.val < target) == inc: a = m + 1
+      else: z = m - 1
+    false
+  except CatchableError, Defect:
+    false
+
+proc applyInversions(m: Z3Model; trace: seq[ChoiceNode];
+                     collected: ConcolicCollectResult;
+                     seed: var seq[ChoiceNode]): bool =
+  ## RFC-0016 HRV-114v. Turn each solved mapped output back into a draw. True
+  ## when every inversion held; a failed one leaves the recorded draw in place
+  ## (the replay then takes the recorded arm, so nothing is claimed for it).
+  result = true
+  for inv in collected.inversions:
+    let i = inv.drawIndex
+    if i < 0 or i >= trace.len or i >= seed.len: continue
+    let target = evalConcolicDrawInt64(m, inv.outVar)
+    if target == inv.recordedOut:
+      seed[i] = trace[i]
+      continue
+    var d: int64
+    if invertDrawMap(inv.drawMap, trace[i], target, d):
+      seed[i] = integerChoice(d, toInt64(trace[i].intC.min),
+                              toInt64(trace[i].intC.max),
+                              toInt64(trace[i].intC.shrinkTowards))
+    else:
+      seed[i] = trace[i]
+      result = false
 
 proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],
@@ -15594,11 +15730,12 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     inc result.flipCounters.solvesRun
     if st == zsSat:
       seenUb.add (f.kind, f.site)
+      var undefInput = materializeConcolicModel(sm, trace, collected.drawVars,
+        collected.drawOverrides, min(trace.len, maxDraws), collected.growths,
+        collected.choices)
+      discard applyInversions(sm, trace, collected, undefInput)
       result.undefinedReached.add ConcolicUndefined(
-        kind: f.kind, site: f.site,
-        input: materializeConcolicModel(sm, trace, collected.drawVars,
-          collected.drawOverrides, min(trace.len, maxDraws), collected.growths,
-          collected.choices))
+        kind: f.kind, site: f.site, input: undefInput)
       inc result.flipCounters.undefinedReached
 
   if solved:
@@ -15606,6 +15743,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     result.materialized = materializeConcolicModel(model, trace, collected.drawVars,
                                                    collected.drawOverrides, cappedLen,
                                                    collected.growths, collected.choices)
+    # HRV-114v: a mapped output the solver chose, back to the draw that makes it.
+    let inversionsHeld = applyInversions(model, trace, collected, result.materialized)
     let outcome = if attemptsUsed == 0: cfoSolvedExact else: cfoSolvedOptimistic
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------
@@ -15613,7 +15752,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     let anyAssumed = queryReachesAssumed(ctx, collected.assumedVars,
                                          target.prefixPc, negatedTarget)
     let coverage =
-      if anyAssumed: ccoUnrelatedCoverage
+      if anyAssumed or not inversionsHeld: ccoUnrelatedCoverage
       elif targetBranchIndex < replay.soundBranches and
          replay.branchTrace[targetBranchIndex].armTaken != target.armTaken:
         ccoIntendedCovered

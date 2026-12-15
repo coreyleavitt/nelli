@@ -94,18 +94,16 @@ suite "HRV-13e item 2 declines: shapes that bind free":
     check r.stats.concolicYield.intendedCovered > 0
     check r.stats.concolicYield.paramsConcretized == 0
 
-  test "a scalar mapped by a closure VALUE is not steered":
-    # `dkOpaque` binds the parameter as the draw itself (`cbDrawLinked`), so the
-    # solver's model claims the gate (`intendedCovered`) while the native run,
-    # where the value is `draw + 1000`, never takes it. The pin is the native
-    # fact: the campaign does not reach the gate.
+  test "a scalar mapped by a closure VALUE is steered by inversion":
+    # Slice 114v. `dkOpaque` used to bind the parameter as the draw itself
+    # (`cbDrawLinked`), so the solver's model claimed a gate the native run,
+    # where the value is `draw + 1000`, never took (`coverageHits == 1`). The
+    # parameter now binds free and a solved value is inverted through the
+    # strategy by concrete evaluation, verified before it is a seed; the
+    # shapes it cannot invert are pinned in `tsymex_0016_hrv114v_opaque_map`.
     let r = run(integers(0, 100000).map(opaqueFn), intGate)
-    check r.coverageHits == 1
-    # the flip still solves (on the draw), but it is not claimed as intended
-    check r.stats.concolicYield.intendedCovered == 0
-    check r.stats.concolicYield.solvedExact +
-          r.stats.concolicYield.solvedOptimistic > 0
-    check r.stats.concolicYield.unrelatedCoverage > 0
+    check r.coverageHits == 2
+    check r.stats.concolicYield.intendedCovered > 0
     # twin: a walkable lambda is exact and counts as intended.
     let t = run(integers(0, 100000).map(proc(x: int): int = x + 1000), intGate)
     check t.coverageHits == 2

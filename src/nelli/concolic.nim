@@ -980,6 +980,25 @@ proc memoStore*(m: var FlipMemo; trace: seq[ChoiceNode]; target: int;
   m.keys.add k
   m.results.add r
 
+proc memoizedFlipBridge*(solve: proc (trace: seq[ChoiceNode];
+                                      target: int): ConcolicFlipResult {.closure.};
+                         z3TimeoutMs: uint; queryTimeoutMs: uint
+                        ): ConcolicBridgeEntry =
+  ## The bridge of one `concolicAssist`: `solve` behind the flip memo. The memo
+  ## is a local of THIS proc, so the returned closure's environment owns it
+  ## and it lives as long as the bridge does (the generated code must not
+  ## declare it itself: see `concolicAssistImpl`).
+  var memo: FlipMemo
+  result = proc (trace: seq[ChoiceNode];
+                 targetBranchIndex: int): ConcolicBridgeResult {.closure.} =
+    var flip: ConcolicFlipResult
+    if not memo.memoLookup(trace, targetBranchIndex, flip):
+      let started = getMonoTime()
+      flip = solve(trace, targetBranchIndex)
+      memo.memoStore(trace, targetBranchIndex, flip, started,
+                     z3TimeoutMs, queryTimeoutMs)
+    ConcolicBridgeResult(flip: flip, construct: wckIf)
+
 proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: NimNode): NimNode =
   ## RFC-z3-optional: build a `ConcolicAssist` — a real, Z3-backed
   ## `ConcolicBridgeEntry` plus the activation policy that makes it fire —
@@ -1035,26 +1054,24 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
   # is confirmed against the walk's own prediction of `f(draws)`:
   # `predictOutput`, `predictMappedOutput`.)
   let confirmLit = newLit(varResolvedSeen)
+  # The solve is a closure literal handed straight to `memoizedFlipBridge`,
+  # and the bridge the call returns goes straight into the `ConcolicAssist`:
+  # no `var`/`let` of this block holds anything the bridge reads. The memo is
+  # a local of that proc, so the closure's environment owns it. A memo
+  # declared HERE (a `var` of the generated block) is destroyed at the end of
+  # that block while the bridge, which outlives it, still reads it: at module
+  # level a block-scoped `var` is not lifted into an environment.
   stmts.add quote do:
-    block:
-      var nelliMemo: FlipMemo
-      let nelliConcolicBridge = proc (nelliTrace: seq[ChoiceNode];
-                                      nelliTargetBranchIndex: int): ConcolicBridgeResult {.closure.} =
-        var nelliFlip: ConcolicFlipResult
-        if not nelliMemo.memoLookup(nelliTrace, nelliTargetBranchIndex, nelliFlip):
-          let nelliStarted = getMonoTime()
+    ConcolicAssist(
+      bridge: guardSolverUnavailable(memoizedFlipBridge(
+        proc (nelliTrace: seq[ChoiceNode];
+              nelliTargetBranchIndex: int): ConcolicFlipResult {.closure.} =
           let nelliBindings = @[`bindingNode`]
-          nelliFlip = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
-          nelliFlip.confirmNative = `confirmLit`
-          nelliMemo.memoStore(nelliTrace, nelliTargetBranchIndex, nelliFlip,
-                              nelliStarted, defaultZ3TimeoutMs,
-                              defaultSymexSettings().budget.queryTimeoutMs)
-        ConcolicBridgeResult(flip: nelliFlip, construct: wckIf)
-      # S1b2: the production path is guarded by construction. Same
-      # wrapper the degrade suite drives directly — no test-only variant.
-      ConcolicAssist(bridge: guardSolverUnavailable(nelliConcolicBridge),
-                     stallRounds: `stallRoundsExpr`,
-                     maxBranchAttempts: `maxBranchAttemptsExpr`)
+          result = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
+          result.confirmNative = `confirmLit`,
+        defaultZ3TimeoutMs, defaultSymexSettings().budget.queryTimeoutMs)),
+      stallRounds: `stallRoundsExpr`,
+      maxBranchAttempts: `maxBranchAttemptsExpr`)
 
   result = stmts
 

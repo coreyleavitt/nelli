@@ -95,3 +95,27 @@ suite "HRV-13h flip memo: a campaign re-solves nothing it already solved":
     # the exact one and one relaxation, as the unmemoized run did per attempt)
     check y.flip.solvesRun == 2 * (attempts(y) - y.flip.memoHits)
     check y.intendedCovered == 0
+
+# A `typed` template parameter is checked once and its tree pasted at every use
+# of the parameter, so one `concolicAssist(...)` call is instantiated three
+# times here, and the three instantiations share the symbols the macro
+# generated. `tsymex_0016_hrv13d_concolic_compound` reads `run(...)` this way
+# (`reached` / `claimsNothing` name their parameter three times).
+proc campaign(a: ConcolicAssist): int =
+  var frontier = newCoverageFrontier()
+  let r = fuzz(integers(0, 100000), inProcessTarget(gateNo), frontier,
+               FuzzSettings(seed: 42'u64, maxIterations: 60), assist = a)
+  r.stats.concolicYield.flip.memoHits
+
+template threeCampaigns(a: ConcolicAssist): seq[int] =
+  @[campaign(a), campaign(a), campaign(a)]
+
+suite "HRV-13h flip memo: the memo lives as long as the bridge":
+  test "an assist expression instantiated three times answers from its memo each time":
+    # The memo was a `var` of the block the macro generated. The bridge
+    # outlived that block, whose end destroyed the memo: the next campaign
+    # read a freed `keys` seq (AddressSanitizer: heap-use-after-free in
+    # `find` under `memoLookup`; without it a crash, or a wrong seq copy).
+    let hits = threeCampaigns(concolicAssist(integers(0, 100000), gateNo))
+    check hits.len == 3
+    for h in hits: check h >= 1

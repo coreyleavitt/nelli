@@ -7921,3 +7921,72 @@ hit). One unit pin: a hand-built guarded `clThen`, second decision `cfoUnsat`.
 predicates, products of the element and y, a binder through a non-affine `map`
 stay free. Table/set growth still declines on any conjunct. cpp and sweeps not
 run.
+
+## 2026-12-15 Slice 114w'': the guard as a Z3 term, y moves within the arm -- wip/w5-xconj
+
+**Closes** the gap 114w' left: in a guarded flatMap the first draw y stayed
+pinned, so a gate needing y to move WITHIN the selected arm was never reached.
+
+**Design.** One guard IR (the postfix `GuardOp` program), two interpreters:
+the concrete `evalGuardProgram` and the new symbolic
+`guardProgramTerm(prog, x): Option[Z3Bool]` (`smt/runtime.nim`, `x` is the
+guard value `lA*draw + lB`). The term means "defined AND true at x".
+- Declines are EXCLUDED by side conditions conjoined into the term, never
+  modelled as values (not the `none` route). `none` is returned only for a
+  `gkBool` program or a malformed stack (the caller keeps y pinned, the 114w'
+  behaviour).
+- Values are mathematical Z3 Ints: `+ - *`, `abs`, unary minus are exact
+  under "result in int64" (precisely the concrete overflow rule); a `gkPred`
+  also requires `a*x+b` in int64. `div`/`mod` go through 64-bit
+  `bvsdiv`/`bvsrem` (truncating, as Nim; an Int `div` by a variable is
+  nonlinear and Euclidean) under `b != 0` and `not (a == low and b == -1)`.
+  Shifts and bitwise ops go through BV64 (`shl`, arithmetic `ashr`, and/or/xor)
+  under `0 <= b <= 63`. A bool is the Int 0/1.
+- `bindLayout` `clThen`: the arm is now decided BEFORE the pin. If the arm
+  compares with y (`refsBinder`) and every guard up to it has a term, y is
+  unpinned and "guard k true, guards before k false-and-defined" is asserted
+  over y's variable, in `initialPC` AND `unrepairable` (a relaxed arm term
+  would replay in another arm). "Defined and false" is the term of the
+  program with `gkNot` appended. Otherwise y stays pinned.
+
+**Tests** (`tests/tsymex_0016_hrv114w3_guard_symbolic.nim`, 5, registered after
+`114w2_binder_forms`): reach with y moving (`coverageHits == 2`,
+`intendedCovered > 0`, `gateHit`, plus the unassisted control); infeasible
+twin (`unsat > 0`); a `div` guard decline edge (both arms filter `x == y`, gate
+`s[3]+7 == 57` needs y == 50 where the guard declines; the unassisted control
+does not hit it; twin `== 45` reached); `and`/`or` guards; the differential
+property test (600 random depth-4 well-typed programs x 5 inputs, seeded
+`std/random`, edge literals incl. low/high int64 and shift widths 0/63/64;
+for each: the term is sat iff concrete == 1, and the `gkNot`-extended term is
+sat iff concrete == 0, so false is told from a decline; true/false/declined
+counts each > 50).
+- RED (reach tests, with the unpin disabled): 3 of 5 FAILED (reach, div,
+  and/or). The differential passes there (function only). The infeasible
+  twin passes pinned: it discriminates only mutation (b).
+- GREEN 5/5.
+- Mutations, all reverted: (a) `div` as floor division: differential FAILED
+  (concrete=1 symbolic=zsUnsat and the negated twin). (b) guard assertion
+  dropped while y stays unpinned: infeasible twin AND div test FAILED. (c)
+  `b != 0` dropped: div test FAILED (`unsat was 0`) and the differential.
+
+**No bump.** `tsymex_phase15_CR2_cachekey` 12 OK. Neighbours (c, 0 FAILED):
+`114w2_binder_forms` 8, `114w_xconj_grow` 8, `114u_branching` 8,
+`114u2_branching` 8, `114u4_branching` 8, `114u5_branching` 8,
+`k2a_census` 24 (no new `case .kind`).
+
+**Traps.**
+- A free `else` arm lets the FUZZER's own mutation of y reach a gate the
+  guarded arm cannot: an infeasible twin must constrain every arm (hence the
+  `x == y` filter in both div-test arms).
+- The corpus must satisfy the arm's filter (element 55 under `x == y`), or the
+  replay is rejected and the test measures nothing.
+- With BV `bvsdiv`, division by zero reads -1: a test whose guard is FALSE at
+  the decline point cannot see a dropped `b != 0`. The guard is `< 5` so the
+  decline point would hold.
+- `evalPredicate` raises `OverflowDefect` on `a*x+b` overflow under overflow
+  checks (the differential treats that as a decline); the runtime caller does
+  not catch it. Latent, not touched.
+
+**Remains.** A bool first draw (`gkBool`) and an arm that does not compare with
+y keep y pinned. Two symbolic multiplications stay Int-nonlinear. cpp and
+sweeps not run.

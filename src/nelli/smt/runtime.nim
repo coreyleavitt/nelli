@@ -13485,7 +13485,42 @@ proc mappedOutputName(s: IRStmt): string =
     if s.cargs.len == 1 and s.cargs[0].kind == iekVar: s.cargs[0].vname else: ""
   else: ""
 
-proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar]): bool =
+proc selectKeysOver(ctx: Z3Context; roots: seq[Z3Bool]; arr: RawZ3Ast
+                   ): Option[seq[RawZ3Ast]] =
+  ## HRV-13h (slice 114i). The index terms of every `select(arr, k)` the
+  ## constraints `roots` state over the free array constant `arr`: the keys
+  ## the walk's facts name (a summarized or closure-returned table is free
+  ## and bound only by such facts). `none` when `arr` is not a free
+  ## constant or the constraints are past a node bound.
+  if Z3_get_ast_kind(ctx.raw, arr) != Z3_APP_AST or
+     Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, arr)) != 0:
+    return none(seq[RawZ3Ast])
+  discard peelSelect(ctx, arr)   # reads `selectDeclKind`
+  var seen = initHashSet[int]()
+  var stack: seq[RawZ3Ast]
+  for r in roots: stack.add r.raw
+  var keys: seq[RawZ3Ast]
+  var nodes = 0
+  while stack.len > 0:
+    let a = stack.pop
+    let id = int(Z3_get_ast_id(ctx.raw, a))
+    if id in seen: continue
+    seen.incl id
+    inc nodes
+    if nodes > 200_000: return none(seq[RawZ3Ast])
+    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: continue
+    let app = Z3_to_app(ctx.raw, a)
+    let n = int(Z3_get_app_num_args(ctx.raw, app))
+    if n == 2 and ord(Z3_get_decl_kind(ctx.raw,
+         Z3_get_app_decl(ctx.raw, app))) + 1 == selectDeclKind and
+       Z3_get_ast_id(ctx.raw, Z3_get_app_arg(ctx.raw, app, 0)) ==
+       Z3_get_ast_id(ctx.raw, arr):
+      keys.add Z3_get_app_arg(ctx.raw, app, 1)
+    for i in 0 ..< n: stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+  some(keys)
+
+proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
+                       roots: seq[Z3Bool] = @[]): bool =
   ## HRV-13h (slice 114d). `sv` under the model `m`, flattened as
   ## `flattenConcolic` flattens the native value of the same type (ints and
   ## bools as integers, strings as bytes, tuples and arrays part by part).
@@ -13503,11 +13538,11 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar]): bool
     of svString: o.add cscStr(m.evalStrBytes(sv.str)); true
     of svTuple:
       for f in sv.fields:
-        if not flattenModelValue(m, f, o): return false
+        if not flattenModelValue(m, f, o, roots): return false
       true
     of svArray:
       for e in sv.arrElems:
-        if not flattenModelValue(m, e, o): return false
+        if not flattenModelValue(m, e, o, roots): return false
       true
     of svFloat64:
       # `flattenConcolic` lays a float out as the bits of its float64. A NaN
@@ -13530,7 +13565,43 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar]): bool
       if n < 0 or n > 1024: return false
       o.add cscInt(n)
       for i in 0 ..< int(n):
-        if not flattenModelValue(m, seqElemAt(sv, mkInt(i)), o): return false
+        if not flattenModelValue(m, seqElemAt(sv, mkInt(i)), o, roots): return false
+      true
+    of svTable, svSet:
+      # HRV-13h (slice 114i). The entries come from the symbolic side: the
+      # keys the walk stored (the index terms of the presence array's store
+      # chain over the empty array), each read under the model for its
+      # presence and value, deduplicated by evaluated key and flattened by
+      # `flattenEntries`, as the native value is. A chain that is not a
+      # plain run of stores over the empty array is a free array constant
+      # (a summarized or closure-returned table) whose keys are those the
+      # walk's constraints select at (`selectKeysOver`); anything else (a
+      # join) names no finite key list: no prediction.
+      let isTab = sv.kind == svTable
+      let keyTy = if isTab: sv.tabKeyTy else: sv.setElemTy
+      if keyTy.kind notin {itInt, itBool}: return false
+      if isTab and (sv.tabDataMore.len > 0 or
+                    tabValLeaf(sv.tabValTy) != tvCell or
+                    sv.tabValTy.kind notin {itInt, itBool}): return false
+      let ctx = if isTab: sv.tabSize.ctx else: sv.setSize.ctx
+      let presentRaw = if isTab: sv.tabPresentRaw else: sv.setMembersRaw
+      var keys = constFalseStoreKeys(ctx, presentRaw.raw)
+      if keys.isNone: keys = selectKeysOver(ctx, roots, presentRaw.raw)
+      if keys.isNone or keys.get.len > 1024: return false
+      var entries: seq[seq[ConcolicScalar]]
+      for k in keys.get:
+        let present = wrap[Z3Bool](ctx, checkedSelect(ctx, presentRaw.raw, k))
+        if not m.evalBool(present): continue
+        var one = @[cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, k)))]
+        if isTab:
+          one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx,
+            checkedSelect(ctx, sv.tabDataRaw.raw, k))))
+        entries.add one
+      let flat = flattenEntries(entries, isTab)
+      # The model's own size must agree with the entries counted.
+      if m.evalInt(if isTab: sv.tabSize else: sv.setSize) != flat[0].i:
+        return false
+      o.add flat
       true
     else: false
   except CatchableError:
@@ -13554,7 +13625,7 @@ proc predictMappedOutput(prog: SymexProgram; paths: seq[Path]; pinned: seq[Z3Boo
   let roots = pinned & globalRoots(pinned)
   let r = checkCapped(ctx, roots, settings, concreteBranchRLimit(settings))
   if r.status != zsSat: return false
-  flattenModelValue(r.m, paths[0].env[name], o)
+  flattenModelValue(r.m, paths[0].env[name], o, roots)
 
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],

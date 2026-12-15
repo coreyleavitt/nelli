@@ -63,6 +63,36 @@ let setLetNo = map(integers(0, 100000), integers(0, 100000),
                      result.incl a
                      result.incl b)
 
+proc pairTableShift(a, b: int): Table[int, int] = {1: a, 2: b + 1}.toTable
+
+var tblVarNamed = map(integers(0, 100000), integers(0, 100000), pairTable)
+var tblVarBuilt = map(integers(0, 100000), integers(0, 100000),
+                      proc(a, b: int): Table[int, int] =
+                        result[1] = a
+                        result[2] = b)
+var tblVarNamedShift = map(integers(0, 100000), integers(0, 100000), pairTable)
+tblVarNamedShift = map(integers(0, 100000), integers(0, 100000), pairTableShift)
+var tblVarBuiltShift = map(integers(0, 100000), integers(0, 100000),
+                           proc(a, b: int): Table[int, int] =
+                             result[1] = a
+                             result[2] = b)
+tblVarBuiltShift = map(integers(0, 100000), integers(0, 100000),
+                       proc(a, b: int): Table[int, int] =
+                         result[1] = a
+                         result[2] = b + 1)
+var setVar = map(integers(0, 100000), integers(0, 100000),
+                 proc(a, b: int): HashSet[int] =
+                   result.incl a
+                   result.incl b)
+var setVarShift = map(integers(0, 100000), integers(0, 100000),
+                      proc(a, b: int): HashSet[int] =
+                        result.incl a
+                        result.incl b)
+setVarShift = map(integers(0, 100000), integers(0, 100000),
+                  proc(a, b: int): HashSet[int] =
+                    result.incl a + 250000
+                    result.incl b + 250000)
+
 suite "HRV-13h mapped table and set: walker version":
   test "floor":
     check parseInt(symexWalkerVersion) >= 944
@@ -78,3 +108,18 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     reached run(setLet, setGate)
   test "twin: an infeasible mapped set gate claims nothing":
     claimsNothing run(setLetNo, setGateNo)
+
+
+suite "HRV-13h mapped table and set: a var-held mapped value":
+  test "a var-held mapped table (named toTable) reaches its gate":
+    reached run(tblVarNamed, tblGate)
+  test "a var-held mapped table built by []= reaches its gate":
+    reached run(tblVarBuilt, tblGate)
+  test "a var-held mapped set (incl) reaches its gate":
+    reached run(setVar, setGate)
+  test "twin: a named-toTable var reassigned to a shifted function claims nothing":
+    claimsNothing run(tblVarNamedShift, tblGate)
+  test "twin: a []= var reassigned to a shifted function claims nothing":
+    claimsNothing run(tblVarBuiltShift, tblGate)
+  test "twin: a set var reassigned to a shifted function claims nothing":
+    claimsNothing run(setVarShift, setGate)

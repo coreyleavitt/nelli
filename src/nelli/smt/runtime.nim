@@ -18,7 +18,7 @@
 
 import std/tables
 from ./transparency import PredicateSpec, PredOp, evalPredicateChecked,
-  mulChecked, addChecked, poEq, poNe,
+  affineChecked, poEq, poNe,
   poLt, poLe, poGt, poGe
 import ./walk_log
 export walk_log.walkUnitsLogEnv
@@ -13271,10 +13271,9 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int;
     case op.kind
     of gkPred:
       if b.isSome: return none(Z3Bool)
-      let m = mkZ3IntLit(op.pred.a) * x
-      let v = m + mkZ3IntLit(op.pred.b)
-      # the concrete side declines on the product AND the sum
-      sides.add inRange(m)
+      let v = mkZ3IntLit(op.pred.a) * x + mkZ3IntLit(op.pred.b)
+      # 114w4': the concrete side evaluates exactly (128-bit) and declines
+      # only when the FINAL value leaves int64; no side on the product
       sides.add inRange(v)
       let l = mkZ3IntLit(op.pred.lit)
       var c: Z3Bool
@@ -14515,9 +14514,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           if not concolicIntRepresentable(nd):
             ok = false
             return
-          var m = 0'i64
-          if not mulChecked(p0.lA, toInt64(nd.intVal), m) or
-             not addChecked(m, p0.lB, x):
+          if not affineChecked(p0.lA, toInt64(nd.intVal), p0.lB, x):
             ok = false  # the guard value leaves int64: decline, never raise
             return
         of ckBoolean: bv = nd.boolVal
@@ -14587,7 +14584,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       of ckInteger:
         if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
            (thenPin or not pushed):
-          initialPC.add(drawVars[cur].zi == mkInt(toInt64(nd.intVal)))
+          initialPC.add(drawVars[cur].zi == mkZ3IntLit(toInt64(nd.intVal)))
         if armTerm.isSome and not thenPin:
           initialPC.add armTerm.get
           unrepairable.add armTerm.get
@@ -14993,8 +14990,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         else:
           for j in 0 ..< growMax:
             let v = mkIntVar(name & ".grow." & $j)
-            initialPC.add(v >= mkInt(toInt64(growNode.intC.min)))
-            initialPC.add(v <= mkInt(toInt64(growNode.intC.max)))
+            initialPC.add(v >= mkZ3IntLit(toInt64(growNode.intC.min)))
+            initialPC.add(v <= mkZ3IntLit(toInt64(growNode.intC.max)))
             growSlots.add SymVal(kind: svInt, zi: v)
             slotInts.add v
       if growable:

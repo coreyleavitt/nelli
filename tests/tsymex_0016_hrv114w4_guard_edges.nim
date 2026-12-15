@@ -50,6 +50,37 @@ suite "114w4: int64 overflow in a guard declines":
     let r = runSeed(strat, gate60, corpus)
     check r.coverageHits >= 1
 
+  test "114w4': the (y - 5e18) + y guard now reaches its gate":
+    # the final value 2*y - 5e18 fits int64 at y = 4.62e18; only the
+    # intermediate 2*y does not, and user code never forms it
+    let strat = integers(0, high(int)).flatMap(proc(y: int): auto =
+      (if (y - 5_000_000_000_000_000_000) + y > 5:
+         lists(integers(0, 100000).filter(proc(x: int): bool = x > 3), 0, 6)
+       else: lists(integers(0, 100000), 0, 6)))
+    let corpus = @[integerChoice(4_620_000_000_000_000_000, 0, high(int), 0),
+                   booleanChoice(true, 0.9), integerChoice(900, 0, 100000, 0),
+                   booleanChoice(false, 0.9)]
+    let r = runSeed(strat, gate60, corpus)
+    check r.coverageHits == 2
+    check r.stats.concolicYield.intendedCovered > 0
+    check gateHit
+
+  test "114w4': a user intermediate that overflows yields no claim":
+    # every y in the guard's true region (> 4.7e18) makes the user's own
+    # `y + y` overflow, so the generator raises there: the extracted form is
+    # satisfiable but the candidate is rejected on replay, never claimed
+    let strat = integers(0, high(int)).flatMap(proc(y: int): auto =
+      (if (y + y) - 5_000_000_000_000_000_000 > 5 and
+          y > 4_700_000_000_000_000_000:
+         lists(integers(0, 100000).filter(proc(x: int): bool = x > 3), 0, 6)
+       else: lists(integers(0, 50), 0, 6)))
+    let corpus = @[integerChoice(100, 0, high(int), 0),
+                   booleanChoice(true, 0.9), integerChoice(20, 0, 50, 0),
+                   booleanChoice(false, 0.9)]
+    let r = runSeed(strat, gate60, corpus)
+    check not gateHit
+    check r.coverageHits == 1
+
 # ---- overflow: concrete declines exactly where the symbolic excludes ------
 
 const bigLits = [0'i64, 1, -1, 2, -2, 3, low(int64), high(int64),
@@ -109,3 +140,40 @@ suite "114w4: overflow is a decline on both interpreters":
       check nDecl > 50
       check nTrue > 20
       check nFalse > 20
+
+  test "114w4': decline set is the final value, concrete == symbolic":
+    var r = initRand(2277)
+    let ctx = newContext()
+    withContext(ctx):
+      const ops = [poEq, poNe, poLt, poLe, poGt, poGe]
+      var nFit, nDecl, nWide = 0
+      for i in 0 ..< 400:
+        let a = [2'i64, 3, 4, -2, -3, 5][r.rand(5)]
+        let x = [high(int64), high(int64) - 1, low(int64), low(int64) + 1,
+                 4_620_000_000_000_000_000'i64,
+                 -4_620_000_000_000_000_000'i64,
+                 3_100_000_000_000_000_000'i64][r.rand(6)]
+        # b cancels most of a*x, so the final value can fit where a*x does not
+        let want = bigLits[r.rand(bigLits.high)]
+        let b = (if (a > 0) == (x > 0): low(int64) + r.rand(3).int64 * 1_000_000
+                 else: high(int64) - r.rand(3).int64 * 1_000_000)
+        let pr = PredicateSpec(a: a, b: b, op: ops[r.rand(ops.high)],
+                               lit: want)
+        let prog = @[GuardOp(kind: gkPred, pred: pr)]
+        let c = evalGuardProgram(prog, true, x, false, false)
+        let t = guardProgramTerm(prog, mkZ3IntLit(x))
+        check t.isSome
+        let s = newSolver(ctx)
+        s.add t.get
+        let sat = s.check()
+        if (sat == zsSat) != (c == 1):
+          checkpoint "a=" & $a & " b=" & $b & " x=" & $x &
+                     " concrete=" & $c & " symbolic=" & $sat
+          fail()
+        if c >= 0:
+          inc nFit
+          if abs(a.float * x.float) > 9.3e18: inc nWide
+        else: inc nDecl
+      check nWide > 20  # final fits although a*x alone does not
+      check nFit > 50
+      check nDecl > 50

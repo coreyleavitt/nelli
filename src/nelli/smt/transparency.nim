@@ -140,33 +140,51 @@ proc evalPredicate*(p: PredicateSpec, rootVal: int64): bool =
   of poGt: v >  p.lit
   of poGe: v >= p.lit
 
-proc mulChecked*(a, b: int64; r: var int64): bool =
-  ## Slice 114w4. `r = a * b` when the product lies in int64; false (and `r`
-  ## untouched) when it does not. Never raises: the guard interpreters decline
-  ## on overflow, they do not rely on a catchable Defect.
-  if a == 0 or b == 0:
-    r = 0
-    return true
-  if (a == -1 and b == low(int64)) or (b == -1 and a == low(int64)):
-    return false
-  let p = a *% b
-  if p div b != a: return false
-  r = p
-  true
-
-proc addChecked*(a, b: int64; r: var int64): bool =
-  ## Slice 114w4. `r = a + b` when the sum lies in int64, else false.
-  let s = a +% b
-  if ((s xor a) and (s xor b)) < 0: return false
-  r = s
+proc affineChecked*(a, x, b: int64; r: var int64): bool =
+  ## Slice 114w4'. `r = a*x + b` computed EXACTLY in 128 bits, true only when
+  ## the final value lies in int64 (`r` untouched otherwise). The intermediate
+  ## product `a*x` may leave int64: the affine form is an extraction of the
+  ## user's code, whose own evaluation order differs (`(y-5e18)+y` against
+  ## `2*y-5e18`), so only the FINAL value is the decline condition. Never
+  ## raises and never wraps.
+  let neg = (a < 0) != (x < 0)
+  let ua = if a < 0: 0'u64 - cast[uint64](a) else: cast[uint64](a)
+  let ux = if x < 0: 0'u64 - cast[uint64](x) else: cast[uint64](x)
+  # |a| * |x| as a 128-bit (hi, lo) from 32-bit limbs
+  let a0 = ua and 0xFFFFFFFF'u64
+  let a1 = ua shr 32
+  let x0 = ux and 0xFFFFFFFF'u64
+  let x1 = ux shr 32
+  let p00 = a0 * x0
+  let p01 = a0 * x1
+  let p10 = a1 * x0
+  let p11 = a1 * x1
+  let mid = (p00 shr 32) + (p01 and 0xFFFFFFFF'u64) + (p10 and 0xFFFFFFFF'u64)
+  var lo = (p00 and 0xFFFFFFFF'u64) or (mid shl 32)
+  var hi = p11 + (p01 shr 32) + (p10 shr 32) + (mid shr 32)
+  if neg:  # two's complement negate of the 128-bit magnitude
+    lo = not lo
+    hi = not hi
+    lo = lo + 1
+    if lo == 0: hi = hi + 1
+  # + sign-extended b
+  let sum = lo + cast[uint64](b)
+  if sum < lo: hi = hi + 1
+  if b < 0: hi = hi + not 0'u64
+  lo = sum
+  # in int64 iff hi is the sign extension of lo
+  let ext = if (lo shr 63) == 1: not 0'u64 else: 0'u64
+  if hi != ext: return false
+  r = cast[int64](lo)
   true
 
 proc evalPredicateChecked*(p: PredicateSpec, rootVal: int64): int =
   ## Slice 114w4. `evalPredicate` without the raise: 1 true, 0 false, -1 when
-  ## `a*rootVal` or `a*rootVal + b` leaves int64 (a decline, matching the
-  ## symbolic guard term's side conditions on both).
-  var m, v: int64
-  if not mulChecked(p.a, rootVal, m) or not addChecked(m, p.b, v): return -1
+  ## the FINAL value `a*rootVal + b` leaves int64 (slice 114w4': the product
+  ## alone leaving int64 is no longer a decline, matching the symbolic guard
+  ## term's single side condition).
+  var v: int64
+  if not affineChecked(p.a, rootVal, p.b, v): return -1
   let t = case p.op
     of poEq: v == p.lit
     of poNe: v != p.lit

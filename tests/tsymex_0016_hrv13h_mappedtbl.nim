@@ -102,10 +102,36 @@ proc pickTable(a, b: int): Table[int, int] =
 let tblLamPick = map(integers(0, 100000), integers(0, 100000),
                      proc(a, b: int): Table[int, int] = pickTable(a, b))
 
+let tblLamPickNo = map(integers(0, 100000), integers(0, 100000),
+                       proc(a, b: int): Table[int, int] = pickTable(a, b))
+
 let tblLam = map(integers(0, 100000), integers(0, 100000),
                  proc(a, b: int): Table[int, int] = {1: a, 2: b}.toTable)
 let tblLamNo = map(integers(0, 100000), integers(0, 100000),
                    proc(a, b: int): Table[int, int] = {1: a, 2: b}.toTable)
+
+## One lambda applying a table-minting call TWICE with different arguments
+## (a named routine; a local closure applied twice defeats reach for a reason
+## independent of the hoist, see the 114l handoff entry): the descent
+## is per application, each minting its own constants, so the two hoisted
+## definitions are distinct and neither over-constrains the other.
+let tblLamTwiceNamed = map(integers(0, 100000), integers(0, 100000),
+                           proc(a, b: int): Table[int, int] =
+                             let p = pairTable(a, b)
+                             let q = pairTable(b, a)
+                             result[1] = p[2]
+                             result[2] = q[2])
+let tblLamTwiceNamedNo = map(integers(0, 100000), integers(0, 100000),
+                             proc(a, b: int): Table[int, int] =
+                               let p = pairTable(a, b)
+                               let q = pairTable(b, a)
+                               result[1] = p[2]
+                               result[2] = q[2])
+let tblLamOnceClo = map(integers(0, 100000), integers(0, 100000),
+                        proc(a, b: int): Table[int, int] =
+                          let mk = proc(x, y: int): Table[int, int] =
+                            {1: x, 2: y}.toTable
+                          mk(a, b))
 
 suite "HRV-13h mapped table and set: walker version":
   test "floor":
@@ -122,6 +148,14 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     reached run(tblLam, tblGate)
   test "a lambda calling a two-path table routine reaches its gate":
     reached run(tblLamPick, tblGate)
+  test "twin: an infeasible lambda two-path table gate claims nothing":
+    claimsNothing run(tblLamPickNo, tblGateNo)
+  test "a lambda applying a named table routine twice reaches its gate":
+    reached run(tblLamTwiceNamed, tblGate)
+  test "a lambda applying a local toTable closure once reaches its gate":
+    reached run(tblLamOnceClo, tblGate)
+  test "twin: an infeasible twice-applied table gate claims nothing":
+    claimsNothing run(tblLamTwiceNamedNo, tblGateNo)
   test "twin: an infeasible lambda toTable gate claims nothing":
     claimsNothing run(tblLamNo, tblGateNo)
   test "a mapped set (incl) reaches its gate":

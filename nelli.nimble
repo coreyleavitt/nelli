@@ -2192,6 +2192,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114w2_binder_forms",
             "tsymex_0016_hrv114w3_guard_symbolic",
             "tsymex_0016_hrv114w4_guard_edges",
+            "tsymex_0016_hrv114w5_cross_arm",
             "tsymex_0016_hrv13h_mapped",
             "tsymex_0016_hrv13h_mapped_decision",
             "tsymex_0016_hrv13h_mapped_value",

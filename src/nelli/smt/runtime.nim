@@ -14411,7 +14411,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let el0 = lay.parts[0]
       var growNode: ChoiceNode
       var growable = false
-      if trailing and el0.kind == clLeaf and el0.lConjuncts.len == 0 and
+      # HRV-114s: an element's filter conjuncts are relative to its own
+      # draw (`drawIndex` 0); each grown slot states the same conjuncts over
+      # its own variable. A conjunct on any other draw has no counterpart
+      # for a slot, so such an element still declines.
+      var conjOwn = el0.kind == clLeaf
+      if conjOwn:
+        for c in el0.lConjuncts:
+          if c.drawIndex != 0: conjOwn = false
+      if trailing and el0.kind == clLeaf and conjOwn and
          ty.seqElemTy.kind == itInt and finalNode.boolC.p > 0.0 and
          (listMaxOf(lay) == 0 or listMaxOf(lay) > elems.len):
         if elemDraws.len > 0:
@@ -14432,6 +14440,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           let bv = bvVar(ty.seqElemTy, name & ".grow." & $j)
           for c in traceIntervalConds(bv, growNode, ty.seqElemTy.signed):
             initialPC.add c
+          for c in el0.lConjuncts:
+            initialPC.add conjunctTerm(c, toZ3Int(bv))
           growSlots.add bv
       elif growable:
         if not (toInt64(growNode.intC.min) >= 0 and toInt64(growNode.intC.max) <= 255) or
@@ -14442,6 +14452,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             let v = mkIntVar(name & ".grow." & $j)
             initialPC.add(v >= mkInt(toInt64(growNode.intC.min)))
             initialPC.add(v <= mkInt(toInt64(growNode.intC.max)))
+            for c in el0.lConjuncts:
+              initialPC.add conjunctTerm(c, v)
             growSlots.add SymVal(kind: svInt, zi: v)
       if stringBacked:
         sv = allocateSym(ty, name, initialPC, stringBacked)

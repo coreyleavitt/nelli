@@ -54,10 +54,11 @@ suite "HRV-13e item 2 declines: walker version":
     check parseInt(symexWalkerVersion) >= 700
 
 suite "HRV-13e item 2 declines: shapes that bind free":
-  test "an element with filter conjuncts does not grow under a flip":
-    # `lists(integers(..).filter(p), ..)`: a new element would have to satisfy
-    # the filter, which the growth slots do not state.
-    let conj = ConcolicConjunct(drawIndex: 0, a: 1, b: 0, op: ccoGt, lit: 5)
+  test "an element with a conjunct on another draw does not grow under a flip":
+    # Slice 114s: an element's own-draw conjuncts now grow (see
+    # `tsymex_0016_hrv114s_filter_grow`); a conjunct on a draw other than the
+    # element's own has no counterpart for a grown slot and still declines.
+    let conj = ConcolicConjunct(drawIndex: 1, a: 1, b: 0, op: ccoGt, lit: 5)
     let lay = ConcolicLayout(kind: clList, listMax: 0, parts: @[
       ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[conj],
                      lHasDom: true, lLo: 0'i64, lHi: 100000'i64)])

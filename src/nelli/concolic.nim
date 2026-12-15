@@ -565,7 +565,7 @@ proc caseToIf(c: NimNode): NimNode =
   ## an `else`, as the equivalent `if`/`elif`/`else` expression; nil for any
   ## other `case`.
   let sel = c[0]
-  if sel.getType.typeKind notin {ntyInt .. ntyInt64}: return nil
+  if sel.getType.typeKind notin {ntyInt .. ntyInt64, ntyEnum}: return nil
   result = newTree(nnkIfExpr)
   var hasElse = false
   for k in 1 ..< c.len:
@@ -580,7 +580,8 @@ proc caseToIf(c: NimNode): NimNode =
       for j in 0 ..< b.len - 1:
         let o = b[j]
         var t: NimNode
-        if o.kind in {nnkIntLit .. nnkInt64Lit}:
+        if o.kind in {nnkIntLit .. nnkInt64Lit} or
+           (o.kind == nnkSym and o.symKind == nskEnumField):
           t = newTree(nnkInfix, ident("=="), sel, o)
         elif o.kind == nnkRange and o.len == 2 and
              o[0].kind in {nnkIntLit .. nnkInt64Lit} and
@@ -594,6 +595,12 @@ proc caseToIf(c: NimNode): NimNode =
       if v == nil: return nil
       result.add newTree(nnkElifExpr, cond, v)
     else: return nil
+  if not hasElse and sel.getType.typeKind == ntyEnum and result.len >= 2:
+    # An enum `case` is exhaustive (the compiler enforces it): its last
+    # branch is the `else`.
+    let last = result[result.len - 1]
+    result[result.len - 1] = newTree(nnkElseExpr, last[1])
+    hasElse = true
   if not hasElse or result.len < 2: return nil
 
 proc stmtsValue(sts: seq[NimNode]): NimNode =
@@ -740,6 +747,118 @@ proc depStrategyOf(f: NimNode): NimNode =
   if v != nil: return v
   branchValue(pn)
 
+proc enumLeafLayout(n: NimNode): NimNode =
+  ## Slice 114u''. The first leaf of a branching `flatMap` may be `enums[E]()`
+  ## of a consecutive enum: the draw is the ordinal, which a guard compares.
+  ## nil for anything else (a holey or explicitly valued enum included).
+  let n = unwrapValueExpr(n)
+  if n.kind != nnkCall or n.len != 1 or
+     not isNelliStrategySym(n[0], ["enums"]): return nil
+  let ti = n.getTypeInst
+  if ti.kind != nnkBracketExpr or ti.len != 2: return nil
+  let impl = ti[1].getTypeImpl
+  if impl.kind != nnkEnumTy: return nil
+  for c in impl:
+    if c.kind == nnkEnumFieldDef: return nil
+  quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
+
+proc enumOrdinal(sym: NimNode): int =
+  ## Slice 114u''. The ordinal of an enum field of a consecutive enum (no
+  ## explicit values: the `enums` strategy's index is its ordinal); -1 else.
+  let impl = sym.getType.getTypeImpl
+  if impl.kind != nnkEnumTy: return -1
+  var idx = -1
+  var pos = 0
+  for c in impl:
+    if c.kind == nnkEmpty: continue
+    if c.kind == nnkEnumFieldDef: return -1
+    if c.kind == nnkSym and c.strVal == sym.strVal: idx = pos
+    inc pos
+  idx
+
+proc intProg(e: NimNode, paramName: string): Option[seq[NimNode]] =
+  ## Slice 114u''. A postfix program (`GuardOp` literals) for a pure integer
+  ## expression of the parameter: literals, the parameter, a `let` bound to
+  ## such an expression, `+ - * div mod shl shr and or xor`, `abs`, unary
+  ## minus. The runtime evaluates it concretely over the recorded draw, so a
+  ## zero divisor, an overflow or a bad shift declines THAT bind. Anything
+  ## else (a call, a `var`, a captured variable) is none.
+  let e = unwrapValueExpr(e, vars = false)
+  let none0 = none(seq[NimNode])
+  let tk = e.getType.typeKind
+  if tk notin {ntyInt, ntyInt64, ntyEnum}: return none0
+  if e.kind in {nnkIntLit .. nnkInt64Lit} and tk != ntyEnum:
+    let v = newLit(e.intVal.int64)
+    return some(@[quote do: GuardOp(kind: gkConst, ival: `v`)])
+  if e.kind in {nnkIntLit .. nnkInt64Lit} and tk == ntyEnum:
+    # An enum constant in a `case` branch is an enum-typed int literal: its
+    # value is its ordinal when the enum is consecutive.
+    let impl = e.getType.getTypeImpl
+    if impl.kind != nnkEnumTy: return none0
+    for c in impl:
+      if c.kind == nnkEnumFieldDef: return none0
+    let v = newLit(e.intVal.int64)
+    return some(@[quote do: GuardOp(kind: gkConst, ival: `v`)])
+  if e.kind == nnkSym:
+    if e.strVal == paramName and e.symKind == nskParam:
+      return some(@[quote do: GuardOp(kind: gkX)])
+    if e.symKind == nskEnumField:
+      let o = enumOrdinal(e)
+      if o < 0: return none0
+      let v = newLit(o.int64)
+      return some(@[quote do: GuardOp(kind: gkConst, ival: `v`)])
+    return none0
+  if tk == ntyEnum: return none0
+  if e.kind == nnkPrefix and e.len == 2 and e[0].kind in {nnkSym, nnkIdent} and
+     e[0].strVal == "-":
+    let a = intProg(e[1], paramName)
+    if a.isNone: return none0
+    return some(a.get & @[quote do: GuardOp(kind: gkNeg)])
+  if e.kind == nnkCall and e.len == 2 and e[0].kind == nnkSym and
+     e[0].strVal == "abs":
+    let a = intProg(e[1], paramName)
+    if a.isNone: return none0
+    return some(a.get & @[quote do: GuardOp(kind: gkAbs)])
+  if e.kind == nnkInfix and e.len == 3 and e[0].kind in {nnkSym, nnkIdent}:
+    let a = intProg(e[1], paramName)
+    let b = intProg(e[2], paramName)
+    if a.isNone or b.isNone: return none0
+    let kn = case e[0].strVal
+      of "+": "gkAdd"
+      of "-": "gkSub"
+      of "*": "gkMul"
+      of "div": "gkDiv"
+      of "mod": "gkMod"
+      of "shl": "gkShl"
+      of "shr": "gkShr"
+      of "and": "gkBitAnd"
+      of "or": "gkBitOr"
+      of "xor": "gkBitXor"
+      else: ""
+    if kn == "": return none0
+    let kid = ident(kn)
+    let op = quote do: GuardOp(kind: `kid`)
+    return some(a.get & b.get & @[op])
+  none0
+
+proc cmpProg(e: NimNode, paramName: string): Option[seq[NimNode]] =
+  ## Slice 114u''. A comparison of two `intProg` operands, as a program.
+  let none0 = none(seq[NimNode])
+  if e.kind != nnkInfix or e.len != 3 or e[0].kind notin {nnkSym, nnkIdent}:
+    return none0
+  let op = e[0].strVal
+  if op notin ["==", "<", "<=", ">", ">="]: return none0
+  let a = intProg(e[1], paramName)
+  let b = intProg(e[2], paramName)
+  if a.isNone or b.isNone: return none0
+  let swap = op in [">", ">="]
+  let kid = ident(case op
+                  of "==": "gkEq"
+                  of "<", ">": "gkLt"
+                  else: "gkLe")
+  let g = quote do: GuardOp(kind: `kid`)
+  if swap: some(b.get & a.get & @[g]) else: some(a.get & b.get & @[g])
+
 proc guardOf(e: NimNode, paramName: string): Option[seq[NimNode]] =
   ## Slice 114u'. A postfix guard program (`GuardOp` literals) for a boolean
   ## combination (`and`, `or`, `not`) of affine comparisons of the parameter,
@@ -763,7 +882,7 @@ proc guardOf(e: NimNode, paramName: string): Option[seq[NimNode]] =
              else: quote do: GuardOp(kind: gkOr)
     return some(a.get & b.get & @[op])
   let g = predicateOf(e, paramName)
-  if g.isNone: return none0
+  if g.isNone: return cmpProg(e, paramName)
   let ga = newLit(g.get.a)
   let gb = newLit(g.get.b)
   let gop = newLit(g.get.op)
@@ -1001,17 +1120,24 @@ proc layoutOf(n: NimNode): NimNode =
     return r
   # `flatMap(s, f)`: the first draw is read by `f` alone, the property sees
   # only the dependent strategy's value, so a flip never moves it.
+  var firstLeaf = if isNelliStrategySym(n[0], ["flatMap"]) and n.len == 3:
+                    leafLayoutOf(n[1]) else: nil
+  let enumFirst = (if firstLeaf == nil and n.len == 3 and
+                      isNelliStrategySym(n[0], ["flatMap"]):
+                     enumLeafLayout(n[1]) else: nil)
   if isNelliStrategySym(n[0], ["flatMap"]) and n.len == 3 and
-     leafLayoutOf(n[1]) != nil:
+     (firstLeaf != nil or enumFirst != nil):
     let dep = depStrategyOf(n[2])
     if dep == nil: return nil
+    if firstLeaf == nil and dep.kind != nnkIfExpr: return nil
+    if firstLeaf == nil: firstLeaf = enumFirst
     if dep.kind == nnkIfExpr:
       # Slice 114u: one layout per arm; the runtime binds the arm the
       # recorded first draw selects (`clThen` pins that draw).
       let shape = procShapeOf(n[2])
       let arms = ifArmsOf(dep)
       if not shape.ok or not arms.ok: return nil
-      var parts = @[leafLayoutOf(n[1])]
+      var parts = @[firstLeaf]
       var gs: seq[NimNode]
       for k in 0 ..< arms.conds.len:
         let g = guardOf(arms.conds[k], shape.paramName)
@@ -1030,7 +1156,7 @@ proc layoutOf(n: NimNode): NimNode =
         ConcolicLayout(kind: clThen, parts: @(`parr`), guards: @(`garr`))
     let inner = layoutOf(dep)
     if inner == nil: return nil
-    let pre = leafLayoutOf(n[1])
+    let pre = firstLeaf
     return quote do: ConcolicLayout(kind: clThen, parts: @[`pre`, `inner`])
   # `tables(k, v, ..)` and `sets(e, ..)` of one-draw leaves: the draws are a
   # continue boolean and the entry, as a list's, folded through the insert.

@@ -5,8 +5,8 @@
 ## early-return form `if c: return A` then `B` are normalised to the
 ## expression form at lowering time, for a `flatMap` function and for a
 ## branching user combinator alike. A body with any other statement, a
-## guard over a variable that is not the parameter, and a non-affine `case`
-## selector stay declined.
+## guard over a variable that is not the parameter stay declined (a non-affine
+## `case` selector is lowered since slice 114u'': see its own test file).
 
 import std/[unittest, strutils]
 import nelli
@@ -81,11 +81,6 @@ proc otherStmt(x: int): Strategy[(int, int)] =
 proc overVar(x: int): Strategy[(int, int)] =
   if captured == x: big() else: small()
 
-proc modCase(x: int): Strategy[(int, int)] =
-  case x mod 3
-  of 1: big()
-  else: small()
-
 suite "114u': statement forms":
   test "if/else with return arms":
     reached run(integers(1, 1).flatMap(stmtIf), pairGate)
@@ -117,8 +112,4 @@ suite "114u': still declined":
 
   test "a guard over a variable that is not the parameter":
     let r = run(integers(1, 1).flatMap(overVar), pairGate)
-    check r.stats.concolicYield.intendedCovered == 0
-
-  test "a case on a non-affine selector":
-    let r = run(integers(1, 1).flatMap(modCase), pairGate)
     check r.stats.concolicYield.intendedCovered == 0

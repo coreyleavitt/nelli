@@ -13116,11 +13116,125 @@ type
     gkNot
     gkAnd
     gkOr
+    # Slice 114u''. Integer value steps: the program is a stack machine over
+    # int64 (a bool is 0/1), evaluated exactly over the recorded draw.
+    gkX      ## push the draw's value (`lA * draw + lB`)
+    gkConst  ## push `ival`
+    gkAdd
+    gkSub
+    gkMul
+    gkDiv
+    gkMod
+    gkShl
+    gkShr
+    gkBitAnd
+    gkBitOr
+    gkBitXor
+    gkAbs
+    gkNeg
+    gkEq     ## pop b, a: push a == b
+    gkLt     ## push a < b
+    gkLe     ## push a <= b
 
   GuardOp* = object
     kind*: GuardOpKind
     pred*: PredicateSpec  ## `gkPred` only
+    ival*: int64          ## `gkConst` only
 
+
+proc evalGuardProgram*(g: seq[GuardOp]; isInt: bool; x: int64;
+                       isBool, bv: bool): int =
+  ## Slice 114u''. Evaluates one postfix guard program over the recorded first
+  ## draw: 1 true, 0 false, -1 when it cannot be decided (a malformed program,
+  ## a draw of the wrong kind, a zero divisor, an overflow, a shift out of
+  ## range): the caller declines the bind, never guesses. Nim's semantics:
+  ## `div`/`mod` truncate toward zero.
+  var st: seq[int64]
+  template need(n: int) =
+    if st.len < n: return -1
+  template bin(body: untyped) =
+    need 2
+    let b {.inject.} = st.pop
+    let a {.inject.} = st[^1]
+    body
+  for op in g:
+    case op.kind
+    of gkPred:
+      if not isInt: return -1
+      st.add (if evalPredicate(op.pred, x): 1'i64 else: 0'i64)
+    of gkBool:
+      if not isBool: return -1
+      st.add (if bv: 1'i64 else: 0'i64)
+    of gkNot:
+      need 1
+      st[^1] = 1'i64 - st[^1]
+    of gkAnd:
+      bin:
+        st[^1] = (if a != 0 and b != 0: 1'i64 else: 0'i64)
+    of gkOr:
+      bin:
+        st[^1] = (if a != 0 or b != 0: 1'i64 else: 0'i64)
+    of gkX:
+      if not isInt: return -1
+      st.add x
+    of gkConst: st.add op.ival
+    of gkAdd:
+      bin:
+        let r = a +% b
+        if ((r xor a) and (r xor b)) < 0: return -1
+        st[^1] = r
+    of gkSub:
+      bin:
+        let r = a -% b
+        if ((a xor b) and (a xor r)) < 0: return -1
+        st[^1] = r
+    of gkMul:
+      bin:
+        if a != 0 and b != 0:
+          if (a == -1 and b == low(int64)) or (b == -1 and a == low(int64)):
+            return -1
+          let r = a *% b
+          if r div b != a: return -1
+          st[^1] = r
+        else: st[^1] = 0
+    of gkDiv, gkMod:
+      bin:
+        if b == 0 or (a == low(int64) and b == -1): return -1
+        st[^1] = (if op.kind == gkDiv: a div b else: a mod b)
+    of gkShl, gkShr:
+      bin:
+        if b < 0 or b > 63: return -1
+        st[^1] = (if op.kind == gkShl: a shl b else: a shr b)
+    of gkBitAnd:
+      bin:
+        st[^1] = a and b
+    of gkBitOr:
+      bin:
+        st[^1] = a or b
+    of gkBitXor:
+      bin:
+        st[^1] = a xor b
+    of gkAbs:
+      need 1
+      if st[^1] == low(int64): return -1
+      st[^1] = abs(st[^1])
+    of gkNeg:
+      need 1
+      if st[^1] == low(int64): return -1
+      st[^1] = -st[^1]
+    of gkEq:
+      bin:
+        st[^1] = (if a == b: 1'i64 else: 0'i64)
+    of gkLt:
+      bin:
+        st[^1] = (if a < b: 1'i64 else: 0'i64)
+    of gkLe:
+      bin:
+        st[^1] = (if a <= b: 1'i64 else: 0'i64)
+  if st.len != 1: return -1
+  if st[0] != 0: 1 else: 0
+
+type
   ConcolicLayoutKind* = enum
     clLeaf
       ## One draw, the value `lA * draw + lB` (an int; a bool, float or
@@ -14189,34 +14303,12 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           return
         arm = lay.guards.len + 1
         for k, g in lay.guards:
-          var st: seq[bool]
-          for op in g:
-            case op.kind
-            of gkPred:
-              if nd.kind != ckInteger:
-                ok = false
-                return
-              st.add evalPredicate(op.pred, x)
-            of gkBool:
-              if nd.kind != ckBoolean:
-                ok = false
-                return
-              st.add bv
-            of gkNot:
-              if st.len < 1:
-                ok = false
-                return
-              st[^1] = not st[^1]
-            of gkAnd, gkOr:
-              if st.len < 2:
-                ok = false
-                return
-              let b = st.pop
-              st[^1] = if op.kind == gkAnd: st[^1] and b else: st[^1] or b
-          if st.len != 1:
+          let t = evalGuardProgram(g, nd.kind == ckInteger, x,
+                                   nd.kind == ckBoolean, bv)
+          if t < 0:
             ok = false
             return
-          if st[0]:
+          if t == 1:
             arm = 1 + k
             break
       inc cur

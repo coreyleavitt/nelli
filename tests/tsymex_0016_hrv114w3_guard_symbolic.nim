@@ -35,11 +35,11 @@ proc gate5(s: seq[int]) {.cover.} =
   else: discard "miss"
 
 proc gate50(s: seq[int]) {.cover.} =
-  if s.len >= 4 and s[3] == 50: gateHit = true
+  if s.len >= 4 and s[3] + 7 == 57: gateHit = true
   else: discard "miss"
 
-proc gate52(s: seq[int]) {.cover.} =
-  if s.len >= 4 and s[3] == 52: gateHit = true
+proc gate45(s: seq[int]) {.cover.} =
+  if s.len >= 4 and s[3] + 7 == 52: gateHit = true
   else: discard "miss"
 
 template runSeed(strat, prop, corp: untyped): FuzzReport =
@@ -89,19 +89,23 @@ suite "114w'': the first draw moves within a guarded arm":
     check r.stats.concolicYield.unsat > 0
 
   test "a div guard: the solver never picks the y at which the guard declines":
-    # `60 div (y - 50) > 5` holds for y in 51..59 and DECLINES at y == 50.
-    # Elements equal y, so the gate `== 50` needs y == 50: infeasible. The
-    # twin `== 52` needs y == 52 (60 div 2 = 30 > 5): reached.
+    # `60 div (y - 50) < 5` holds for y in 40..49 (a negative quotient) and
+    # DECLINES at y == 50, where a vector `bvsdiv` by zero would read -1 and
+    # so "hold". Both arms keep only elements equal to y (a free `else` arm
+    # would let the fuzzer's own mutation of y reach the gate), so so the gate `== 50` needs y == 50:
+    # infeasible. The twin `== 45` needs y == 45: reached.
     let strat = integers(40, 60).flatMap(proc(y: int): auto =
       (if 60 div (y - 50) > 5:
          lists(integers(0, 100000).filter(proc(x: int): bool = x == y), 0, 6)
-       else: lists(integers(0, 100000), 0, 6)))
-    let corpus = one(55, 55, 40, 60)
+       else: lists(integers(0, 100000).filter(proc(x: int): bool = x == y), 0, 6)))
+    let corpus = one(45, 45, 40, 60)
+    discard runPlain(strat, gate50, corpus)   # the control: not reached unassisted
+    check not gateHit
     let r = runSeed(strat, gate50, corpus)
     check r.coverageHits == 1
     check not gateHit
     check r.stats.concolicYield.unsat > 0
-    let t = runSeed(strat, gate52, corpus)
+    let t = runSeed(strat, gate45, corpus)
     check t.coverageHits == 2
     check gateHit
 

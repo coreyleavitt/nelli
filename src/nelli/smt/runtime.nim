@@ -14016,7 +14016,16 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let j = i + c.drawIndex
       if j >= 0 and j < cappedLen and trace[j].kind == ckInteger and
          concolicIntRepresentable(trace[j]):
-        initialPC.add conjunctTerm(c, drawVars[j].zi)
+        if c.drawIndex == 0:
+          # HRV-114s': the element's own conjunct is over the variable the
+          # flip solves (`bvDraw`, not the idealized `drawVars[j]` that no
+          # query constrains), and no attempt may drop it: a value the
+          # filter rejects replays as a rejection.
+          let t = conjunctTerm(c, toZ3Int(bvDraw))
+          initialPC.add t
+          unrepairable.add t
+        else:
+          initialPC.add conjunctTerm(c, drawVars[j].zi)
     if lay.lA == 1 and lay.lB == 0: bvDraw
     else: binBV(binBV(bvDraw, bvConst(ty, lay.lA), `*`), bvConst(ty, lay.lB), `+`)
 
@@ -14766,7 +14775,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           if c.drawIndex >= 0 and c.drawIndex < cappedLen and
              trace[c.drawIndex].kind == ckInteger and
              concolicIntRepresentable(trace[c.drawIndex]):
-            let cv = drawVars[c.drawIndex].zi
+            let own = c.drawIndex == b.tDrawIndex
+            # HRV-114s': an own-draw conjunct reads the variable the flip
+            # solves and is kept in every attempt (see `layoutIntLeaf`).
+            let cv = if own and useBV: toZ3Int(drawOverrides[b.tDrawIndex].get)
+                     else: drawVars[c.drawIndex].zi
             let lhs = mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b)
             let rhsLit = mkZ3IntLit(c.lit)
             let conj =
@@ -14778,6 +14791,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
               of ccoGt: lhs >  rhsLit
               of ccoGe: lhs >= rhsLit
             initialPC.add(conj)
+            if own: unrepairable.add conj
       else:
         inc counters.paramsConcretized
         if b.tDrawIndex >= 0 and b.tDrawIndex < trace.len:

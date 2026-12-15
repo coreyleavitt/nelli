@@ -28,6 +28,11 @@ proc gtLeaf(): ConcolicLayout =
   ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[conj],
                  lHasDom: true, lLo: 0'i64, lHi: 1000'i64)
 
+proc scalarB(): seq[ConcolicParamBinding] =
+  let conj = ConcolicConjunct(drawIndex: 0, a: 1, b: 0, op: ccoGt, lit: 5)
+  @[ConcolicParamBinding(kind: cbTransformLinked, tDrawIndex: 0, tA: 1, tB: 0,
+                         tConjuncts: @[conj])]
+
 proc gtLayout(): ConcolicLayout =
   ConcolicLayout(kind: clList, listMax: 4, parts: @[gtLeaf()])
 
@@ -55,12 +60,12 @@ suite "114s2: a recorded list element":
 
 suite "114s2: a recorded scalar":
   test "twin: a flip toward x == 3 under x > 5 claims nothing":
-    let b = @[ConcolicParamBinding(kind: cbLayout, layout: gtLeaf())]
+    let b = scalarB()
     let r = concolicFlip(scalarGate3, @[integerChoice(10, 0, 1000, 0)], b, 0)
     check r.coverage != ccoIntendedCovered
 
   test "a flip toward x == 7 is covered":
-    let b = @[ConcolicParamBinding(kind: cbLayout, layout: gtLeaf())]
+    let b = scalarB()
     let r = concolicFlip(scalarGate7, @[integerChoice(10, 0, 1000, 0)], b, 0)
     check r.coverage == ccoIntendedCovered
     check toInt64(r.materialized[0].intVal) == 7

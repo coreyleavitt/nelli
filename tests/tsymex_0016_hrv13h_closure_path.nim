@@ -23,7 +23,9 @@ proc tblGate(t: Table[int, int]) {.cover.} =
   else: discard "miss"
 
 proc tblGateNo(t: Table[int, int]) {.cover.} =
-  if t.len == 2 and t[2] - t[1] == 250000: discard "gate"
+  # Infeasible by the model: `1000000 div x` lies in [-1000000, 1000000] and
+  # the draws in 0 .. 100000, so `t[2] - t[1]` is within +-1100000.
+  if t.len == 2 and t[2] - t[1] == 5000000: discard "gate"
   else: discard "miss"
 
 template run(strat, prop: untyped): FuzzReport =
@@ -57,6 +59,14 @@ proc pick2(a, b: int): Table[int, int] =
   if a > b: {1: a, 2: a}.toTable
   else: {1: a, 2: b}.toTable
 
+proc pick2Dead(a, b: int): Table[int, int] =
+  ## `pick2` with a decision that cannot flip (`b` is drawn from 0 .. 100000,
+  ## so `b < 0` is infeasible), as `pickTableDead` in the mappedtbl suite: a
+  ## covered flip of the routine's own decision would otherwise count as
+  ## `intendedCovered` and hide a claim on the gate.
+  if b < 0: {1: a, 2: a}.toTable
+  else: {1: a, 2: b}.toTable
+
 proc divTable(a, b: int): Table[int, int] =
   {1: a, 2: 1000000 div (b - 50000)}.toTable
 
@@ -69,7 +79,7 @@ let callerFact = map(integers(0, 100000), integers(0, 100000),
 let callerFactNo = map(integers(0, 100000), integers(0, 100000),
                        proc(a, b: int): Table[int, int] =
                          let k = 1000000 div (a - 50000)
-                         pick2(k, b))
+                         pick2Dead(k, b))
 # (b) the routine's own division is the defect.
 let survivor = map(integers(0, 100000), integers(0, 100000),
                    proc(a, b: int): Table[int, int] = divTable(a, b))
@@ -78,7 +88,7 @@ let survivorNo = map(integers(0, 100000), integers(0, 100000),
 
 suite "HRV-13h closure path: walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 950
+    check parseInt(symexWalkerVersion) >= 951
 
 suite "HRV-13h closure path: a flip through a closure descent":
   test "a decision in a routine after a caller's division reaches its gate":

@@ -950,6 +950,11 @@ type
       ## the RFC step-4 "prefix constraints up to that branch": solving
       ## `prefixPc ++ [not observedTruth]` keeps everything upstream of this
       ## decision fixed while forcing a different outcome AT it.
+    survivorPc*: seq[Z3Bool]
+      ## RFC-0016 HRV-13h (slice 114o'). The path's `defectSurvivorPc` as of
+      ## entering this decision: the facts under which the replay got here
+      ## alive, and the exit-coverage facts of the closure calls it made. A
+      ## flip must keep them (`runConcolicFlipImpl`).
     observedTruth*: Z3Bool
       ## The predicate that was concretely TRUE at this decision: the taken
       ## arm's own condition (`armTaken >= 0`), or the conjunction of every

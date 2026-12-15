@@ -495,7 +495,12 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
     # this point, not before — deliberately excluded from `prefixPc` (they
     # describe how THIS decision's own predicate was computed, not what held
     # on entry to it).
-    let branchPrefixPc = p.pc
+    # RFC-0016 HRV-13h (slice 114o'): inside a closure descent the path's own
+    # pc starts empty (`descentBase`); the caller's pc at the call
+    # (`closureBodyCallerPc`, composed through nested descents) is what the
+    # replay held on entering the body, so a flip of this decision keeps it.
+    let branchPrefixPc = closureBodyCallerPc & p.pc
+    let branchSurvivorPc = p.defectSurvivorPc
     # RFC-0005 S8i: a worklist of (next branch, path, negated earlier
     # conditions), since a drain can continue on more than one path.
     var states: seq[(int, Path, seq[Z3Bool])] = @[(0, p, newSeq[Z3Bool]())]
@@ -512,8 +517,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
         # condition (`mkAnd` on a singleton returns it unchanged, so this
         # collapses to `not condBool` for a plain if/else).
         w.branchTrace.add ConcolicBranchRecord(
-          prefixPc: branchPrefixPc, observedTruth: mkAnd(accumNegated),
-          armTaken: -1)
+          prefixPc: branchPrefixPc, survivorPc: branchSurvivorPc,
+          observedTruth: mkAnd(accumNegated), armTaken: -1)
         let elsePath = forkPath(sp, sp.pc & accumNegated, sp.env)
         if stmt.elseBody != nil:
           survivors.add walk(stmt.elseBody, @[elsePath], w)
@@ -555,7 +560,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
               continue
           # RFC-fuzzer-nextgen G2: the taken arm's own condition.
           w.branchTrace.add ConcolicBranchRecord(
-            prefixPc: branchPrefixPc, observedTruth: condBool, armTaken: i)
+            prefixPc: branchPrefixPc, survivorPc: branchSurvivorPc,
+            observedTruth: condBool, armTaken: i)
           let armPath = forkPath(dp, dp.pc & accumNegated & @[condBool], dp.env)
           survivors.add walk(stmt.branches[i].body, @[armPath], w)
         of foFalse:
@@ -15290,7 +15296,12 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         priorTruths.add t
   # HRV-114n': a domain the materialization cannot repair is in every
   # attempt, the optimistic ones included (see `unrepairableDomains`).
-  let pathKeep = definedNow & priorTruths & collected.unrepairableDomains
+  # Slice 114o' (b): and the defect-survivor facts the path held on entering
+  # the target (a closure exit arm's guard holds them, so without them the
+  # solver satisfies the gate on a model where the body's own defect fires and
+  # the mapped value is unbound).
+  let pathKeep = definedNow & priorTruths & target.survivorPc &
+                 collected.unrepairableDomains
   let negatedTarget = mkAnd(@[not target.observedTruth] & pathKeep)
 
   # ---- Attempt 0: exact — prefix AND negated-target, same bound as every
@@ -15356,6 +15367,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if astEqual(c, not g.cond) or astEqual(not c, g.cond): own = true
       if not own: reach.add c
     for t in priorTruths: reach.add t   # slice 114o: the path, as above
+    for t in target.survivorPc: reach.add t   # slice 114o' (b)
     for t in collected.unrepairableDomains: reach.add t   # 114n'
     let (st, sm) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs)
     inc result.flipCounters.solvesRun

@@ -36,15 +36,6 @@ proc pairGate(p: (int, int)) {.cover.} =
   if p[0] - p[1] == 77777: discard "gate"
   else: discard "miss"
 
-proc pick(big: bool): Strategy[(int, int)] =
-  if big: map(integers(0, 100000), integers(0, 100000))
-  else: map(integers(0, 10), integers(0, 10))
-
-const bigConst = true
-
-proc runPick(flag: bool): FuzzReport =
-  run(pick(flag), pairGate)
-
 suite "114u: walker version":
   test "floor":
     check parseInt(symexWalkerVersion) >= 700
@@ -62,6 +53,14 @@ proc small(): Strategy[(int, int)] =
 
 proc big(): Strategy[(int, int)] =
   map(integers(0, 100000), integers(0, 100000))
+
+proc pick(isBig: bool): Strategy[(int, int)] =
+  if isBig: big() else: small()
+
+const bigConst = true
+
+proc runPick(flag: bool): FuzzReport =
+  run(pick(flag), pairGate)
 
 suite "114u: branching flatMap":
   test "a gate in the arm the recorded draw selects is reached":

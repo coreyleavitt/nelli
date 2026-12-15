@@ -94,7 +94,17 @@ suite "114u: branching user combinator":
     reached run(pick(bigConst), pairGate)
 
   test "the guard selects the other arm: nothing reachable is claimed":
-    claimsNothing run(pick(false), pairGate)
+    let rr = run(pick(false), pairGate)
+    claimsNothing rr
+    # `small()` bounds its leaves (0..10, and 0..20 scaled), so no model
+    # satisfies `p[0] - p[1] == 77777` exactly: every flip is an optimistic
+    # solve with one relaxation attempt, never an exact one. Binding `big()`
+    # (the inverted fold) widens the layout, and each flip then burns a second
+    # relaxation attempt (measured 116 against 58 optimistic solves).
+    let y = rr.stats.concolicYield
+    check y.solvedExact == 0
+    check y.solvedOptimistic > 0
+    check y.relaxationAttemptsUsed == y.solvedOptimistic
 
   test "a runtime-valued argument stays declined":
     let r = runPick(true)

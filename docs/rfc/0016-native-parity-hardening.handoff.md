@@ -7636,3 +7636,13 @@ Not done: cpp, neighbours, eos, sweeps.
 - Walker: runtime-only, no bump (`symexWalkerVersion` stays 952).
 - Neighbours: `tsymex_0016_hrv13h_declines` 6 OK, `tsymex_0016_hrv13e_list_grow` 15 OK, `tsymex_0016_hrv114n2_draw_domains` 11 OK, 0 FAILED each. Not run: `tfuzzconcolicbridge`, cpp, sweeps.
 - Not done: the non-own (cross-draw) conjuncts remain over unlinked `drawVars`; the table/set entry leaf arms were not examined for the same unlinked-variable shape.
+
+## 2026-12-15 Slice 114s'': a conjunct on another draw is linked to the solved variable -- `wip/w5-clopc`
+
+- Cross-draw arm (BROKEN, fixed): a conjunct whose `drawIndex` names a draw other than the leaf or param that carries it (`layoutIntLeaf` with `drawIndex != 0`, and the `cbTransformLinked` non-own arm) was stated over `drawVars[j].zi`, relaxable and unlinked. Measured RED: a tuple whose first leaf carries a `> 5` conjunct on the second draw claimed `ccoIntendedCovered` for `p[1] == 3`; the mirror (conjunct on an earlier draw) and a table key leaf carrying a conjunct on the value did the same.
+- Fix (`runtime.nim`): such conjuncts are queued in `pendingCross` and stated after all bindings are made, over `toZ3Int(drawOverrides[j])` and added to `unrepairable`. A draw with no override (not modelled, or an Int-represented param) keeps the old relaxable `drawVars` conjunct; this is the pinned fallback and is not exercised by a test (no constructible case was found that reaches it with a representable draw). Also: a refused layout now rolls back `unrepairable` and `pendingCross` with the rest of its scratch state (114s' left its unrepairable adds behind).
+- Table/set entry arm (ALREADY CORRECT for own conjuncts): entry leaves go through `bindLayout` -> `layoutIntLeaf`, so 114s' covers them; measured on HEAD, set `3 in s` under own `> 5` and table `t[10] == 3` under an own value `> 5` claim nothing, and the `== 7` twins are covered. Entry leaves with conjuncts also decline growth (`pl.lConjuncts.len != 0`). Only the cross shape was broken, and the fix above covers it. Branch indices: set flip 1 (membership), table flip 2 (value compare; 1 is key presence).
+- Tests: `tests/tsymex_0016_hrv114s3_cross_conjunct.nim` (11). RED (3d5f0fd8): 3 twins failed (tuple next-draw, tuple earlier-draw, table cross). GREEN (c503efa9): 11/11. Mutation A (drop the `unrepairable.add`): the same 3 twins RED. Mutation B (link back to `drawVars`): the same 3 twins RED. Both reverted.
+- Walker: runtime-only, no bump.
+- Neighbours: `tsymex_0016_hrv114s2_flip_conjunct` 5 OK, `tfuzzconcolicbridge` 13 OK, `tsymex_0016_hrv13h_tablegrow` 13 OK, 0 failed each.
+- Not done: the no-override fallback is unpinned by a test; no cpp, no sweep.

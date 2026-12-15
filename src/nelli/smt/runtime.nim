@@ -13287,6 +13287,14 @@ type
       ## ASSUMED binding (`ConcolicParamBinding.assumed`), the solver's stand-in
       ## for a value the assist cannot state. A flip whose query reaches one
       ## is not claimed as intended coverage.
+    unrepairableDomains*: seq[Z3Bool]
+      ## HRV-114n'. The domains of the draws whose solved value the
+      ## materialization cannot repair: a forced boolean's value, a float's
+      ## range and NaN exclusion, a string's alphabet and length. An int
+      ## draw's bound is repaired by the clamp, so the optimistic fallback may
+      ## drop it; these have no clamp, so a flip query asserts them in EVERY
+      ## attempt (the fallback drops the last prefix conjuncts, and a draw's
+      ## domain is among the first).
     drawVars*: seq[SymVal]
       ## RFC-fuzzer-nextgen G2. The fresh symbolic Z3 var built for each of
       ## the first `min(trace.len, maxDraws)` draws, indexed exactly like
@@ -13871,6 +13879,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     ## own doc comment for the full rationale.
   var initialPC: seq[Z3Bool]
   var concreteEq: seq[Z3Bool]
+  var unrepairable: seq[Z3Bool]   ## HRV-114n': see `unrepairableDomains`
   var growths: seq[ConcolicGrowth]
   var choices: seq[ConcolicChoice]
   var assumedVars: HashSet[string]
@@ -13898,8 +13907,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let v = mkBoolVar("nelliConcolicDraw" & $i)
       if node.boolC.p <= 0.0:
         initialPC.add(v == false)
+        unrepairable.add(v == false)
       elif node.boolC.p >= 1.0:
         initialPC.add(v == true)
+        unrepairable.add(v == true)
       concreteEq.add(v == node.boolVal)
       drawVars[i] = SymVal(kind: svBool, bo: v)
       inc counters.drawsSymbolicated
@@ -13908,6 +13919,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # float model, over the node's declared domain, pinned bit for bit.
       let v = mkFloat64Var("nelliConcolicDraw" & $i)
       initialPC.add concolicFloatDomain(v, node.floatC)
+      unrepairable.add concolicFloatDomain(v, node.floatC)
       concreteEq.add concolicFloatPin(v, node.floatVal)
       drawVars[i] = SymVal(kind: svFloat64, fp64: v)
       inc counters.drawsSymbolicated
@@ -13917,7 +13929,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # concretizes below.
       if concolicStringRepresentable(node.strC):
         let v = mkStringVar("nelliConcolicDraw" & $i)
-        for c in concolicStringDomain(v, node.strC): initialPC.add c
+        for c in concolicStringDomain(v, node.strC):
+          initialPC.add c
+          unrepairable.add c
         concreteEq.add(v == mkString(node.strVal))
         drawVars[i] = SymVal(kind: svString, str: v)
         inc counters.drawsSymbolicated
@@ -14849,6 +14863,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   drainDedupedByMsg(result.errors, loweringDegradeErrors)
   result.definedFacts = w.definedFacts
   result.drawVars = drawVars
+  result.unrepairableDomains = unrepairable
   result.assumedVars = assumedVars
   # HRV-13h (slice 114d): under a mapped plan the draws are not what the
   # property receives, so the bound value is the wrapper's output as the
@@ -15056,27 +15071,33 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                   ## the ORIGINAL concrete value verbatim, same as the
                   ## unsupported-kind case below.
     of ckBoolean:
+      # HRV-114n': a forced draw's value is in every flip query
+      # (`unrepairableDomains`), so the model cannot set it the other way;
+      # `booleanChoice` raising on one that did is the assertion.
       let solved = m.evalBool(drawVars[i].bo)
-      # HRV-114n: a forced draw (p 0 or 1) cannot take the other value; a
-      # model that says it does left the draw out of the query, so the
-      # recorded node stands.
-      let p = trace[i].boolC.p
-      if (p >= 1.0 and not solved) or (p <= 0.0 and solved): discard
-      else: result[i] = booleanChoice(solved, p)
+      result[i] = booleanChoice(solved, trace[i].boolC.p)
     of ckFloat:
       # RFC-0016 HRV-13c part 5 (float): the solved binary64, bit for bit
-      # (`-0.0` and the model's NaN included); a value outside the node's
-      # domain (unreachable: Step 2 asserts it) keeps the recorded node.
+      # (`-0.0` and the model's NaN included).
+      # HRV-114n': the draw's domain is in every flip query, so the variable
+      # is always mentioned and the model gives it a value. Z3's NaN has no
+      # numeral (`evalFloat64Opt` is none for it), so a none is the model's
+      # NaN, which only a draw that allows NaN can have been given; a value
+      # outside the node's domain is a missing constraint, not a case to
+      # keep the recorded node for.
       let c = trace[i].floatC
-      # HRV-114n: a draw the query left unconstrained (two key draws one
-      # solved equal to the other, say) evaluates to Z3's NaN AST, which has
-      # no numeral: keep the recorded node, an in-domain value the formula
-      # does not mention.
       let solvedOpt = m.evalFloat64Opt(drawVars[i].fp64)
-      if solvedOpt.isSome and c.permits(solvedOpt.get):
-        let solved = solvedOpt.get
-        result[i] = floatChoice(solved, c.min, c.max, c.allowNan,
-                                c.smallestNonzeroMagnitude, trace[i].wasForced)
+      let solved = if solvedOpt.isSome: solvedOpt.get
+                   elif m.evalBool(isNaN(drawVars[i].fp64)): NaN
+                   else:
+                     raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`); a non-numeral that is not NaN is a broken invariant]
+                       "materializeConcolicModel: float draw " & $i & " has no value")
+      if not c.permits(solved):
+        raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`)]
+          "materializeConcolicModel: float draw " & $i & " solved to " & $solved &
+          " outside its domain")
+      result[i] = floatChoice(solved, c.min, c.max, c.allowNan,
+                              c.smallestNonzeroMagnitude, trace[i].wasForced)
     of ckString:
       # RFC-0016 HRV-13c part 5 (string): the solved bytes, one per ASCII
       # codepoint; an unsymbolicated draw keeps the recorded node.
@@ -15267,7 +15288,9 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if id notin have:
         have.incl id
         priorTruths.add t
-  let pathKeep = definedNow & priorTruths
+  # HRV-114n': a domain the materialization cannot repair is in every
+  # attempt, the optimistic ones included (see `unrepairableDomains`).
+  let pathKeep = definedNow & priorTruths & collected.unrepairableDomains
   let negatedTarget = mkAnd(@[not target.observedTruth] & pathKeep)
 
   # ---- Attempt 0: exact — prefix AND negated-target, same bound as every
@@ -15333,6 +15356,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if astEqual(c, not g.cond) or astEqual(not c, g.cond): own = true
       if not own: reach.add c
     for t in priorTruths: reach.add t   # slice 114o: the path, as above
+    for t in collected.unrepairableDomains: reach.add t   # 114n'
     let (st, sm) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs)
     inc result.flipCounters.solvesRun
     if st == zsSat:

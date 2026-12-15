@@ -10,7 +10,7 @@
 ## on a hand-built trace: the exact query is infeasible, so nothing may be
 ## solved by dropping a domain that cannot be dropped.
 
-import std/[unittest, sets, strutils]
+import std/[unittest, sets, strutils, math]
 import nelli
 import nelli/concolic
 import nelli/choice
@@ -86,6 +86,11 @@ suite "HRV-114n' a float draw's range and NaN exclusion are in every flip query"
     let r = concolicFlip(nanGate, @[floatChoice(0.25, 0.0, 1.0, false, 0.0)], one, 0)
     check r.outcome == cfoUnsat
     check r.coverage == ccoNotApplicable
+  test "twin: a NaN gate on a draw that allows NaN is solved to NaN":
+    let r = concolicFlip(nanGate, @[floatChoice(0.25, -1.0, 1.0, true, 0.0)], one, 0)
+    check r.outcome == cfoSolvedExact
+    check r.coverage == ccoIntendedCovered
+    check r.materialized[0].floatVal.isNaN
   test "twin: a gate inside the range flips exactly":
     let r = concolicFlip(inRange, @[floatChoice(0.25, 0.0, 1.0, false, 0.0)], one, 0)
     check r.outcome == cfoSolvedExact

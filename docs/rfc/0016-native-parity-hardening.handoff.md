@@ -7673,3 +7673,56 @@ Not done: cpp, neighbours, eos, sweeps.
 - Neighbours (c backend, rc 0, 0 failed): `tsymex_0016_hrv13h_mapped_flatmap` 5 OK, `tsymex_0016_hrv13h_mapped_compound` 9 OK, `tsymex_0016_hrv13h_declines` 6 OK, `tsymex_0016_hrv114u_branching` 8 OK. No neighbour pin asserted a decline that is now lowered, so none was re-pinned.
 - Walker: concolic/runtime only, no `symexWalkerVersion` bump.
 - Not done: cpp backend; no sweep or gate.
+
+## 2026-12-15 Slice 114u'': integer-operator guard program, pure lets, enum first leaf -- wip/w5-clopc
+
+Commits: 3d176433 (Part A), 18ad1d72 (Part B), e0b1e4c0 (census fix).
+
+**Part A (twins).** Every twin goes RED under the wrong-arm mutation. The bool
+twin is strengthened. Mutation (iv), `or` lowered as `and`, and mutation (v),
+`not` dropped, each turn a test RED.
+
+**Part B lowers.** A postfix int64 guard program (`evalGuardProgram`,
+`src/nelli/smt/runtime.nim`) covering `+ - * div mod shl shr and or xor`, `abs`
+and unary minus; pure `let` substitution through `unwrapValueExpr` (`intProg`
+rejects anything impure); an enum first leaf lowered through `enumLeafLayout`
+and `enumOrdinal` (consecutive enums only).
+
+**Still declines.** Float leaf, captured `var`, effectful `let`, narrow int
+types, holey enums, `char` (no strategy exists). A zero divisor, an overflow or
+a bad shift makes the evaluator return -1, which declines THAT bind only.
+
+**Evaluator semantics.** Nim `div` and `mod` truncate toward zero. `low(int)
+div -1`, add/sub/mul overflow, a zero divisor and a shift outside 0..63 are
+-1 (undecided), never a wrapped value.
+
+**Enum `case`.** Exhaustive: every branch lowers or the whole case declines.
+
+**Flip pins the first trace's enum draw.** Only the first recorded trace is
+flipped and its enum draw is pinned, so the enum tests loop over seeds (1..12).
+
+**Census fix.** `foldConst`'s final `else` is the literal
+`none(tuple[isBool: bool, v: int64])` tagged `# k2: fail-closed`. The allowlist
+is untouched. `tsymex_0016_k2a_census` is GREEN (rc=0).
+
+**Evidence.**
+- RED against pre-114u'' src (e96a6e07): u4 8/8 FAILED; u5 5 of 7 FAILED (the
+  `evalGuardProgram` unit-check lines and its import were removed for that run
+  only, not committed). The float decline and the effect/overflow decline stay
+  OK, as expected.
+- GREEN at HEAD: u4 8/8, u5 7/7.
+- Mutation, `nskLet` unfoldable in `intProg`: u4 let reach and let twin RED
+  (2 of 8).
+- Mutation, `enumOrdinal` returns `idx + 1`: u5 one-value-enum reach and twin
+  RED (2 of 7). The three-value enum tests stay GREEN under it (an
+  out-of-range pin lands on a valid draw, so the loop-over-seeds checks are
+  weak for ordinals). A middle-ordinal test I tried also stayed GREEN under the
+  mutation and was dropped rather than committed. Follow-up: a stronger
+  ordinal pin for multi-value enums.
+- Neighbours GREEN, rc=0: u 8, u2 8, u3 7, 13h_mapped_flatmap 5,
+  13h_mapped_compound 9, 13h_declines 6.
+
+**No bump.** `symexWalkerVersion` is unchanged: the guard program is a
+concolic-side lowering, not a walker semantics change.
+
+**Not run.** The cpp backend and any sweep or gate.

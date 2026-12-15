@@ -90,9 +90,8 @@ suite "HRV-13e item 2 mapped: flatMap":
     reached run(integers(1, 5).flatMap(
                   proc(n: int): Strategy[int] = integers(0, 100000)), intGate)
 
-  test "a dependent strategy that branches binds free":
-    let r = run(integers(1, 5).flatMap(
+  test "a dependent strategy that branches binds the arm the draw selects (114u)":
+    reached run(integers(1, 5).flatMap(
                   proc(n: int): Strategy[int] =
                     (if n > 2: integers(0, 100000) else: integers(0, 10))),
                 intGate)
-    check r.stats.concolicYield.intendedCovered == 0

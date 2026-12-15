@@ -102,8 +102,6 @@ suite "HRV-13e item 2 mapped: a user combinator":
   test "a user proc whose parameter is substituted":
     reached run(ofRange(100000), pairGate)
 
-  test "a user combinator that branches binds free":
-    let r = run(branchy(true), pairGate)
-    check r.stats.concolicYield.intendedCovered == 0
-    check r.stats.concolicYield.paramsConcretized > 0
+  test "a user combinator that branches on a literal argument is its arm":
+    reached run(branchy(true), pairGate)
 

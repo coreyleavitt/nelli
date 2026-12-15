@@ -93,9 +93,12 @@ suite "114w': a guarded flatMap, the first draw pinned":
     check not gateHit
 
   test "an infeasible twin claims nothing (y pinned 70, every element above it)":
+    # Slice 114w5 lets a flip select another arm, so the `else` arm is
+    # constrained too (every element above 50): the gate `< 10` stays
+    # infeasible in both arms, and the twin below stays reachable.
     let strat = integers(0, 100).flatMap(proc(y: int): auto =
       (if y > 50: lists(integers(0, 100000).filter(proc(x: int): bool = x > y), 0, 6)
-       else: lists(integers(0, 100000), 0, 6)))
+       else: lists(integers(0, 100000).filter(proc(x: int): bool = x > 50), 0, 6)))
     let r = runSeed(strat, gateBelow10, one(70, 900))
     check r.coverageHits == 1
     check not gateHit
@@ -107,7 +110,8 @@ suite "114w': a guarded flatMap, the first draw pinned":
 
   test "unit: the pinned first draw makes the second decision cfoUnsat":
     # Guards present: the first draw is pinned to 70, so x > y means x > 70;
-    # an unpinned first draw would be lowered to admit s[3] < 10.
+    # an unpinned first draw would be lowered to admit s[3] < 10. The else
+    # arm's elements exceed 50 too (114w5: a flip may select that arm).
     let conj = ConcolicConjunct(drawIndex: 0, a: 1, b: 0, op: ccoGt, lit: 0,
                                 refKind: crBinder, refA: 1)
     let lay = ConcolicLayout(kind: clThen, parts: @[
@@ -116,7 +120,9 @@ suite "114w': a guarded flatMap, the first draw pinned":
         ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[conj],
                        lHasDom: true, lLo: 0'i64, lHi: 100000'i64)]),
       ConcolicLayout(kind: clList, listMax: 4, parts: @[
-        ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[],
+        ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64,
+                       lConjuncts: @[ConcolicConjunct(drawIndex: 0, a: 1, b: 0,
+                                                      op: ccoGt, lit: 50)],
                        lHasDom: true, lLo: 0'i64, lHi: 100000'i64)])],
       guards: @[@[GuardOp(kind: gkPred,
                           pred: PredicateSpec(a: 1, b: 0, op: poGt, lit: 50))]])

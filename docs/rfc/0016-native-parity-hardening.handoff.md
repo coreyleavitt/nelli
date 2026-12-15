@@ -8047,3 +8047,46 @@ recorded draw did not select). Not started here.
 **Traps.** User code may not overflow where the extracted affine form does
 (intermediate product); the layout declines there. A run that raises inside a
 fuzz iteration aborts the whole test binary, hiding later tests in the log.
+
+## Slice 114w5: a flip may select another arm of a guarded flatMap
+
+A gate reachable only through ANOTHER arm's layout (a `flatMap` whose guard
+picks the list the dependent draws build) was out of reach: the recorded first
+draw pins the arm. The flip is now a case split over the arms.
+
+- Collect (`runConcolicCollectImpl`, the `clThen` arm of `bindLayout`): each
+  other arm is bound over the SAME draws in a sandbox, the collect state
+  restored after each. An arm is offered only when its symbolic value is
+  `sameSymVal` to the recorded one, it ends at the same draw position, and it
+  adds no choice, inversion or assumed var; anything else declines that arm.
+  At most one split per run (a second guarded `clThen` turns it off). The arm
+  selector is `(not g_0) and ... and g_k` through `guardProgramTerm`, which
+  gains an optional bool operand `b` (a bool first draw is the selector); its
+  live caller is this split. Result: `ConcolicCollectResult.crossSplit`.
+- Flip (`runConcolicFlipImpl`): only when the exact attempt is `zsUnsat`, one
+  `flipCheck` per alternative in arm order. The recorded arm's conjuncts are
+  dropped from `prefixPc` by `astId` and the alternative's added; the
+  alternative's lists replace the recorded arm's. Each query is counted in
+  `solvesRun` and in the new `ConcolicFlipCounters.crossArmSolves`.
+- Tests `tsymex_0016_hrv114w5_cross_arm.nim` (5/5): bool reach, int reach, an
+  infeasible twin (both arms constrained), a three-arm chain, and a unit test
+  on `concolicFlip` that pins the order: the satisfiable-in-recorded-arm target
+  gives `crossArmSolves == 0`, the other gives exactly 1.
+- Test 5 as drafted compared `solvesRun` with `solvedExact`, which are counted
+  differently (memo hits in the fuzz loop), and a fuzz-level `crossArmSolves
+  == 0` is also false: flipping the arm-selecting decision itself is a
+  legitimate cross-arm query. It became the per-flip unit test above.
+- RE-PINNED, not weakened: the infeasible twins of `114w3_guard_symbolic` and
+  `114w2_binder_forms` (and `114w2`'s unit layout) had a FREE `else` arm, which
+  this slice makes reachable (gate `< 10` hit through it). Their else arms now
+  filter `x > 50`, so both arms are constrained as in the div test; the
+  assertions (`coverageHits == 1`, `not gateHit`, `unsat > 0`, `cfoUnsat`) are
+  unchanged and still true twins.
+- Mutations (each reverted with `git checkout src/`): (a) the `not g_j` prefix
+  dropped: int reach and three-arm FAILED. (b) the recorded arm's conjuncts
+  reused for the alternative: bool, int, three-arm and the unit test FAILED.
+  (c) alternatives tried even when the exact attempt solved: the unit test
+  FAILED (`crossArmSolves == 0`).
+- Neighbours, 0 FAILED: `114w3` 5, `114w4` 3, `114w2` 8, `114w_xconj_grow` 8,
+  `114u` 8, `114u2` 8, `114u4` 8, `114u5` 8, `13h_declines` 6, `k2a_census`
+  24, `phase15_CR2_cachekey` 12. No walker bump.

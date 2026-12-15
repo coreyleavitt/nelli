@@ -7732,3 +7732,51 @@ is untouched. `tsymex_0016_k2a_census` is GREEN (rc=0).
 concolic-side lowering, not a walker semantics change.
 
 **Not run.** The cpp backend and any sweep or gate.
+
+## 2026-12-15 Slice 114v: invert a scalar map by a closure value -- wip/w5-clinv
+
+**Before / after.** An integer draw mapped by a closure VALUE (`dkOpaque`)
+bound the parameter as the draw itself, so a flip solved the draw while the
+property saw the mapped value. On the declines pin (closure-VALUE test) and the
+new file the gate counts moved `coverageHits` 1 -> 2 and `intendedCovered`
+0 -> >0. New file `tests/tsymex_0016_hrv114v_opaque_map.nim`: RED 2 FAILED on
+the old source, GREEN 6/6. `tsymex_0016_hrv13h_declines` (re-pinned) 6/6 OK.
+
+**Design.** `drawMapOf` (`concolic.nim`) captures the Strategy as an evaluator
+`f(draw) -> (ok, val)`. In `runConcolicCollectImpl` the param is a fresh int var
+pinned by `concreteEq` to f(recorded draw). `applyInversions` / `invertDrawMap`
+(`smt/runtime.nim`) turn the solved value back into a draw: probe lo, mid, hi;
+solve affinely when collinear with an integer slope, else bisect when strictly
+monotone (at most `invertMaxEvals` = 64 evaluations).
+
+**Soundness.** Every emitted seed is verified by one more execution of f
+(`f(d) == target`, `d` in range, no raise, no overflow); the native replay then
+re-confirms. A failed inversion keeps the recorded draw and forces
+`ccoUnrelatedCoverage`, so nothing is claimed.
+
+**Side effect.** f is the generator's own closure, so each solve calls it at
+most about 70 extra times (3 probes, up to 64 bisection steps, 1 verify).
+
+**No bump.** `symexWalkerVersion` is unchanged: the walker is untouched and the
+change is concolic/runtime only. Evidence: `tsymex_phase15_CR2_cachekey` 12 OK,
+no FAILED.
+
+**Mutations.**
+- (a) the verify condition replaced by `true or (...)`: RED, test "a closure
+  that raises on the target declines without crashing" FAILED (1 of 6). The
+  verify path is therefore pinned. A first, weaker variant (flag forced true
+  without setting `found`) was not a real mutant and stayed GREEN. An extra
+  test for an affine-looking map that skips the target was tried and did not
+  discriminate (the native replay also rejects the bad seed), so it was dropped.
+- (b) affine solve `+ 1`: SURVIVES 6/6. It is an equivalent mutant on
+  outcomes: the affine path is an optimisation, a rejected affine guess falls
+  through to the bisection, which is exact for any strictly monotone map. Only
+  the eval count differs, and no test observes it.
+- (c) bisection verifying `m - 1`: RED, "a monotone non-affine closure value
+  reaches the gate" FAILED.
+
+**Neighbours GREEN, no FAILED.** `13h_declines` 6, `13h_mapped` 10,
+`13h_recseq` 6, `114u_branching` 8, `k2a_census` 24, `CR2_cachekey` 12.
+
+**Remains.** Non-integer opaque maps (a float or string result) still bind as
+before, unsteered. The cpp backend and any sweep or gate were not run.

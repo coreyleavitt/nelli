@@ -13238,8 +13238,7 @@ proc evalGuardProgram*(g: seq[GuardOp]; isInt: bool; x: int64;
   if st.len != 1: return -1
   if st[0] != 0: 1 else: 0
 
-proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int;
-                       bo = none(Z3Bool)): Option[Z3Bool] =
+proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
   ## Slice 114w''. The SECOND interpreter of the one guard IR: the same
   ## postfix program `evalGuardProgram` runs, over a Z3 Int `x` (the guard's
   ## integer value, `lA * draw + lB`). The result is "the program is DEFINED
@@ -13281,11 +13280,7 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int;
       of poGt: c = v > l
       of poGe: c = v >= l
       st.add ofBool(c)
-    of gkBool:
-      # Slice 114w4. A bool draw is the Int 0/1, as the concrete side pushes
-      # it; without a bool operand (`bo`) the program has no term.
-      if bo.isNone: return none(Z3Bool)
-      st.add ofBool(bo.get)
+    of gkBool: return none(Z3Bool)
     of gkNot:
       if st.len < 1: return none(Z3Bool)
       st[^1] = one - st[^1]

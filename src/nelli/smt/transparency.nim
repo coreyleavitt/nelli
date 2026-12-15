@@ -140,6 +140,42 @@ proc evalPredicate*(p: PredicateSpec, rootVal: int64): bool =
   of poGt: v >  p.lit
   of poGe: v >= p.lit
 
+proc mulChecked*(a, b: int64; r: var int64): bool =
+  ## Slice 114w4. `r = a * b` when the product lies in int64; false (and `r`
+  ## untouched) when it does not. Never raises: the guard interpreters decline
+  ## on overflow, they do not rely on a catchable Defect.
+  if a == 0 or b == 0:
+    r = 0
+    return true
+  if (a == -1 and b == low(int64)) or (b == -1 and a == low(int64)):
+    return false
+  let p = a *% b
+  if p div b != a: return false
+  r = p
+  true
+
+proc addChecked*(a, b: int64; r: var int64): bool =
+  ## Slice 114w4. `r = a + b` when the sum lies in int64, else false.
+  let s = a +% b
+  if ((s xor a) and (s xor b)) < 0: return false
+  r = s
+  true
+
+proc evalPredicateChecked*(p: PredicateSpec, rootVal: int64): int =
+  ## Slice 114w4. `evalPredicate` without the raise: 1 true, 0 false, -1 when
+  ## `a*rootVal` or `a*rootVal + b` leaves int64 (a decline, matching the
+  ## symbolic guard term's side conditions on both).
+  var m, v: int64
+  if not mulChecked(p.a, rootVal, m) or not addChecked(m, p.b, v): return -1
+  let t = case p.op
+    of poEq: v == p.lit
+    of poNe: v != p.lit
+    of poLt: v <  p.lit
+    of poLe: v <= p.lit
+    of poGt: v >  p.lit
+    of poGe: v >= p.lit
+  if t: 1 else: 0
+
 # ---- composition algebra -----------------------------------------------------
 
 proc compose*(first, second: TransparencyDescriptor): TransparencyDescriptor

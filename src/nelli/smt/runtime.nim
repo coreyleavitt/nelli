@@ -17,7 +17,8 @@
 ## place, so cycle 5 only adds the promotion logic, not new families.
 
 import std/tables
-from ./transparency import PredicateSpec, PredOp, evalPredicate, poEq, poNe,
+from ./transparency import PredicateSpec, PredOp, evalPredicateChecked,
+  mulChecked, addChecked, poEq, poNe,
   poLt, poLe, poGt, poGe
 import ./walk_log
 export walk_log.walkUnitsLogEnv
@@ -13162,7 +13163,9 @@ proc evalGuardProgram*(g: seq[GuardOp]; isInt: bool; x: int64;
     case op.kind
     of gkPred:
       if not isInt: return -1
-      st.add (if evalPredicate(op.pred, x): 1'i64 else: 0'i64)
+      let pv = evalPredicateChecked(op.pred, x)
+      if pv < 0: return -1
+      st.add int64(pv)
     of gkBool:
       if not isBool: return -1
       st.add (if bv: 1'i64 else: 0'i64)
@@ -13235,7 +13238,8 @@ proc evalGuardProgram*(g: seq[GuardOp]; isInt: bool; x: int64;
   if st.len != 1: return -1
   if st[0] != 0: 1 else: 0
 
-proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
+proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int;
+                       bo = none(Z3Bool)): Option[Z3Bool] =
   ## Slice 114w''. The SECOND interpreter of the one guard IR: the same
   ## postfix program `evalGuardProgram` runs, over a Z3 Int `x` (the guard's
   ## integer value, `lA * draw + lB`). The result is "the program is DEFINED
@@ -13262,7 +13266,10 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
   for op in g:
     case op.kind
     of gkPred:
-      let v = mkZ3IntLit(op.pred.a) * x + mkZ3IntLit(op.pred.b)
+      let m = mkZ3IntLit(op.pred.a) * x
+      let v = m + mkZ3IntLit(op.pred.b)
+      # the concrete side declines on the product AND the sum
+      sides.add inRange(m)
       sides.add inRange(v)
       let l = mkZ3IntLit(op.pred.lit)
       var c: Z3Bool
@@ -13274,7 +13281,11 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
       of poGt: c = v > l
       of poGe: c = v >= l
       st.add ofBool(c)
-    of gkBool: return none(Z3Bool)
+    of gkBool:
+      # Slice 114w4. A bool draw is the Int 0/1, as the concrete side pushes
+      # it; without a bool operand (`bo`) the program has no term.
+      if bo.isNone: return none(Z3Bool)
+      st.add ofBool(bo.get)
     of gkNot:
       if st.len < 1: return none(Z3Bool)
       st[^1] = one - st[^1]
@@ -14471,7 +14482,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           if not concolicIntRepresentable(nd):
             ok = false
             return
-          x = p0.lA * toInt64(nd.intVal) + p0.lB
+          var m = 0'i64
+          if not mulChecked(p0.lA, toInt64(nd.intVal), m) or
+             not addChecked(m, p0.lB, x):
+            ok = false  # the guard value leaves int64: decline, never raise
+            return
         of ckBoolean: bv = nd.boolVal
         else:
           ok = false

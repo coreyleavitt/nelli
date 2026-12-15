@@ -7785,55 +7785,85 @@ no FAILED.
 **Remains.** Non-integer opaque maps (a float or string result) still bind as
 before, unsteered. The cpp backend and any sweep or gate were not run.
 
-## 2026-12-15 Slice 114w: a grown list element states its conjuncts over the draw each one names -- wip/w5-xconj
+## 2026-12-15 Slice 114w: a list element filtered on the outer flatMap draw -- wip/w5-xconj
 
-**Finding (Step 1).** `drawIndex` on a layout leaf is RELATIVE to the leaf's own
-draw (0 = itself; `layoutIntLeaf` reads `trace[i + drawIndex]`). The only
-producer of a layout conjunct is `leafLayoutBase` (`concolic.nim`), which
-flattens a `filter` descriptor with `bindingExprFor(desc, newLit(0))`: every
-emitted conjunct has `drawIndex` 0, and its operand is a LITERAL
-(`(a*x + b) op lit`). So neither posed shape arises from a real strategy.
-(a) an element filter on an OUTER draw (`x > y`, `y` a closure parameter) is
-not a modelled conjunct; measured end to end (`flatMap` into `lists(..filter..)`):
-`coverageHits` 1, `intendedCovered` 0, 60 iterations, nothing claimed, now
-pinned. It is also inexpressible as a relative index, since the offset to one
-absolute outer draw differs for every slot. (b) a sibling within an element:
-growth needs a `clLeaf` element, which has no siblings. What the relative index
-does express is a fixed stride, i.e. the previous element (offset -2: the flag
-then the element), so that is what is built and tested at the unit level.
+**Finding.** `drawIndex` on a layout conjunct is relative to the leaf's own draw
+and the only producer (`leafLayoutBase`) always writes 0 with a LITERAL operand.
+The real cross-draw shape is an element filter on an OUTER draw:
+`integers(0,100).flatMap(y => lists(integers(0,100000).filter(x => x > y), 0, 6))`.
+It was not modelled (`classifyStrategyExpr` degrades the predicate to opaque, the
+element becomes `clFree`): `coverageHits` 1, nothing claimed. A relative offset
+cannot express it (the offset to the one outer draw differs per slot). A first
+attempt built a relative-offset remap with no producer; that dormant generality
+is deleted.
 
-**Change (`smt/runtime.nim`, `clList` growth).** Slot `k`'s element is draw
-`conts[^1] + 1 + 2k`; a conjunct names draw `that + drawIndex`:
-- an earlier or the same slot: that slot's variable (own draw = 0);
-- a recorded integer draw before the final flag (an outer draw, a recorded
-  element): stated after all bindings over `drawOverrides[j]` via
-  `pendingCross` (the one shared variable, never a per-slot copy);
-- anything else (a flag, a later slot, outside the trace, a non-integer draw)
-  declines growth, fail closed.
-Grown-slot conjuncts are now also `unrepairable`, as a recorded element's are
-(114s'): before, the optimistic relaxation could drop them (unit twins claimed
-covered). Slot conjuncts are stated for every candidate slot whether or not the
-list ends up that long (sound; a slot past the final length is unconstrained
-by its own flag).
+**Design.**
+- `ConcolicConjunct` gains `refKind` (`crLiteral` default, `crBinder`) and
+  `refA`: with `crBinder` the conjunct is `(a*x + b) op (refA*binder + lit)`,
+  `binder` being the value of the first draw of the nearest enclosing `clThen`.
+  The subject is always the element's own draw (`drawIndex` 0).
+- Producer (`concolic.nim`): `layoutOf`'s unguarded `flatMap` arm records the
+  function's parameter name in `flatMapBinder` while laying out the dependent
+  strategy; `leafLayoutBase` sends `integers(..).filter(p)` whose predicate was
+  opaque through `binderConjunctOf`: both sides linear in `{x, y}` by literal
+  coefficients (`affine2Of`), `x` and `y` both present, else it stays `clFree`
+  (fail closed: non-linear, `x*y`, an inner `map`, a filter chain, `!=` through
+  `not`).
+- Runtime (`runtime.nim`): `bindLayout`'s `clThen` arm pushes a binder
+  `(draw index, lA, lB)` while binding its dependent part. A `crBinder`
+  conjunct (recorded element in `layoutIntLeaf`, grown slot in the `clList`
+  growth) is queued in `pendingOuter` and stated AFTER all bindings over the one
+  solver variable of the outer draw (`drawOverrides[j]` else `drawVars[j]`), for
+  every slot, and added to `unrepairable`. When the dependent layout refers to
+  the binder, has no guards and the first leaf has no conjunct of its own, the
+  `clThen` pin of that draw to its recorded value is dropped, so the flip solves
+  the outer draw jointly with the elements; otherwise it stays pinned. A
+  `crBinder` conjunct with no enclosing binder, or with `drawIndex != 0`,
+  declines the layout (bind) or growth (fail closed).
+- Removed: non-zero relative offsets in growth (`growSubject`, the
+  previous-element and shared-recorded-draw machinery). Any `drawIndex != 0`
+  declines growth; only the pre-114w `layoutIntLeaf` cross-draw path for a
+  recorded element (branching guards) remains.
+- Kept from the first attempt: grown-slot conjuncts are `unrepairable`.
 
-**Tests.** `tests/tsymex_0016_hrv114w_xconj_grow.nim` (6, registered next to
-`tsymex_0016_hrv114v_opaque_map`). RED on the old source: "grown slots state the
-conjunct over the previous element" FAILED (growth declined). The infeasible
-twins pass trivially there (decline) and discriminate under mutation. GREEN 6/6.
-`tsymex_0016_hrv13h_declines` re-pinned: offsets 1, -1, 2, -100 decline;
-offsets 0 and -2 and the conjunct-free layout grow (6/6 OK).
-- Mutation 1 (unshared: the recorded-draw conjunct over a fresh variable):
-  RED, "slot 0's conjunct is over the one recorded element every slot shares".
-- Mutation 2 (off-by-one in the remap for negative offsets): RED, 4 FAILED
-  (the previous-element, shared, contradiction and fail-closed tests).
-Both reverted with `git checkout src/`.
+**Tests** (`tests/tsymex_0016_hrv114w_xconj_grow.nim`, 8, all OK).
+- RED on d1437502 (old source): 5 FAILED, the end-to-end reach tests and the
+  joint tests (`[FAILED] a list grown past the recorded one reaches a gate over
+  its tail`, `... the affine form ...`, `... an infeasible twin ...` (its feasible
+  twin), `... moves y with it`, `... second recorded element`).
+- GREEN 8/8: reach `coverageHits == 2`, `intendedCovered > 0` AND the gate branch
+  itself ran (`gateHit`; `coverageHits` alone also counts the `s.len >= 4` side,
+  which a flip reaches without any filter model).
+- Joint flip: filter `x == y + 1`, y recorded 50000, gate `s[0] == 5` (or
+  `s[1] == 5`): reachable only with y = 4 and every element 5. A plain `x > y`
+  gate is NOT a discriminating joint test: the fuzzer's own boundary mutation
+  lowers y.
+- Infeasible twin: e2e (`y >= 10`, gate `s[3] < 10`: `coverageHits == 1`, gate
+  not run) and a unit pin on a hand-built `clThen` layout whose second decision
+  must be `cfoUnsat` (not merely `!= ccoIntendedCovered`: a relaxed solve is
+  classified unrelated by the replay, so the coverage check alone does not
+  discriminate).
+- Mutation (a), the conjunct stated against y's recorded value: RED, "a gate
+  pinning an element moves y with it" and "the same over a second recorded
+  element" FAILED (coverageHits, intendedCovered, gateHit). Reverted.
+- Mutation (b), `unrepairable` dropped for the outer conjuncts: with the first
+  version of the twin it SURVIVED (relaxation reached the conjunct, the replay
+  classified the claim unrelated); after pinning `outcome == cfoUnsat` it is RED
+  (`Check failed: r2.outcome == cfoUnsat`). Reverted.
+- `13h_declines` re-pinned: offsets 1, -1, 2, -2, -100 decline, offset 0 and the
+  conjunct-free layout grow.
 
-**No bump.** `symexWalkerVersion` unchanged: runtime-only, the walker is
-untouched; `tsymex_phase15_CR2_cachekey` 12 OK.
+**No bump.** `symexWalkerVersion` unchanged: runtime and macro only, the walker
+is untouched; `tsymex_phase15_CR2_cachekey` 12 OK.
 
 **Neighbours (c, 0 FAILED).** `114s_filter_grow` 7, `114s2_flip_conjunct` 5,
-`13h_declines` 6, `13e_list_grow` 15, `k2a_census` 24, `CR2_cachekey` 12.
+`114u_branching` 8, `13e_list_grow` 15, `13h_declines` 6, `CR2_cachekey` 12,
+`k2a_census` 24 (the new `case e.kind` in `affine2Of` ends in a declining
+`none(...)` else; census.txt not grown).
 
-**Remains.** No e2e for the previous-element or outer-draw shapes: no strategy
-emits them (the day a layout emitter writes a non-zero `drawIndex`, add one).
-Table/set entry growth still declines on any conjunct. cpp, sweeps not run.
+**Remains.** A branching (guarded) `flatMap` whose arm filters on the binder
+is not recognized (the producer sets the binder only for the unguarded arm; the
+runtime would keep that first draw pinned). The
+binder predicate forms `!=` (via `not`), a filter chain and an affine inner
+`map` stay free. Table/set entry growth still declines on any conjunct. cpp and
+sweeps not run.

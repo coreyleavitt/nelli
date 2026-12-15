@@ -479,7 +479,7 @@ proc affine2Of(e: NimNode, xName, yName: string): Option[tuple[ax, ay, c: int64]
         some((rc.c * lc.ax, rc.c * lc.ay, rc.c * lc.c))
       else: none0
     else: none0
-  else: none0  # k2: fail-closed: none: the caller leaves the element free
+  else: none(tuple[ax, ay, c: int64])  # k2: fail-closed: none: the caller leaves the element free
 
 proc binderConjunctOf(pred: NimNode, xName, yName: string): NimNode =
   ## The `ConcolicConjunct` literal of `x`'s filter predicate when it compares

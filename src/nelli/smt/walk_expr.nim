@@ -113,6 +113,15 @@ var currentCallerTaint* {.threadvar.}: Taint
 var currentCallerPc* {.threadvar.}: seq[Z3Bool]
   ## RFC-0005 S8cn. The branch conditions of that path. The body descends from an
   ## empty pc, since its axioms guard on its own branches.
+var currentCallerSurvivorPc* {.threadvar.}: seq[Z3Bool]
+  ## RFC-0016 HRV-13h (slice 114o''''). The defect-survivor facts of that path
+  ## (`defectSurvivorPc`: an array index in range, a drained raise's negation,
+  ## a closure exit's coverage): what held on the replay at the call, and not
+  ## in `currentCallerPc`.
+var closureBodyCallerSurvivorPc* {.threadvar.}: seq[Z3Bool]
+  ## Slice 114o''''. `currentCallerSurvivorPc` composed through nested descents,
+  ## as `closureBodyCallerPc` composes the pc: what a concolic flip of a
+  ## decision in the body must also keep (`survivorPc`).
 var closureBodyCallerPc* {.threadvar.}: seq[Z3Bool]
   ## RFC-0005 S8cn. What a target in the body being walked must also hold: the
   ## conditions on every calling path out to the routine (`isTargetLabel`).
@@ -135,6 +144,7 @@ proc seedCallerHeapThreadvars*(p: Path) {.inline.} =
   currentCallerTaint = p.taint                           ## RFC-0005 S8cn
   currentCallerUb = p.undefined                          ## RFC-0016 W1-d3
   currentCallerPc = p.pc                                 ## RFC-0005 S8cn
+  currentCallerSurvivorPc = p.defectSurvivorPc           ## slice 114o''''
   # Reset the exit-heap threadvars so a non-heap-writing closure doesn't
   # carry the PREVIOUS call's exit heap forward to the next call.
   currentClosureDidMutateHeap = false                     ## Phase 15 CR-1
@@ -4118,6 +4128,8 @@ proc resetWalkExprState*() =
   ## and cleared per concrete-branch ask; `uninterpDeclKind` caches the
   ## linked Z3's decl kind for the thread: neither is per-run.
   closureBodyCallerPc = @[]              ## RFC-0005 S8cn
+  closureBodyCallerSurvivorPc = @[]      ## slice 114o''''
+  currentCallerSurvivorPc = @[]          ## slice 114o''''
   currentCallerTaint = {}                ## RFC-0005 S8cn
   currentCallerUb = {}                   ## RFC-0016 W1-d3
   currentCallerPc = @[]                  ## RFC-0005 S8cn
@@ -4132,6 +4144,7 @@ import ../thread_state
 proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
   releaseToDefault(
     lastDrainedClosureExitPc, currentCallerUb, currentCallerTaint,
-    currentCallerPc, closureBodyCallerPc, scratchCapped, uninterpDeclKind)
+    currentCallerPc, closureBodyCallerPc, currentCallerSurvivorPc,
+    closureBodyCallerSurvivorPc, scratchCapped, uninterpDeclKind)
 
 registerThreadStateRelease(releaseThreadState)

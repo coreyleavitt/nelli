@@ -74,6 +74,15 @@ proc pickNe(a, b: int): Table[int, int] =
   if a != 50000: {1: a, 2: a}.toTable
   else: {1: a, 2: b}.toTable
 
+proc pickIdxDead(k, b: int): Table[int, int] =
+  ## The gate arm needs `k == 77`, which no element of `idxArr` is.
+  if k != 77: {1: k, 2: k}.toTable
+  else: {1: k, 2: b}.toTable
+
+const idxArr = [3, 4]
+  ## Two elements; the index below is `0` for every draw but `a mod 1000 == 999`,
+  ## where it is `2`: the one `IndexDefect` point, 1 draw in 1000.
+
 proc divTable(a, b: int): Table[int, int] =
   {1: a, 2: 1000000 div (b - 50000)}.toTable
 
@@ -102,6 +111,22 @@ let callerAssertNo = map(integers(0, 40000), integers(0, 100000),
                          proc(a, b: int): Table[int, int] =
                            doAssert a != 50000
                            pickNe(a, b))
+# (a2) a defect survivor of the caller at the call: `idxArr[...]` in range is a
+# survivor of the lambda's path, not a decision or a defined fact. The
+# routine's decision flips to the arm that needs `k == 77`: unsat with the
+# in-range fact, SAT without it (an out-of-range index leaves `k` free), and
+# that model is `a mod 1000 == 999`, the native `IndexDefect`.
+let callerIdx = map(integers(0, 100000), integers(0, 100000),
+                    proc(a, b: int): Table[int, int] =
+                      let k = idxArr[((a mod 1000) div 999) * 2]
+                      pickIdxDead(k, b))
+let callerLocal = map(integers(0, 100000), integers(0, 100000),
+                      proc(a, b: int): Table[int, int] =
+                        let k = 1000000 div (a - 50000)
+                        let g = proc(x, y: int): Table[int, int] =
+                          if x != 77: {1: x, 2: x}.toTable
+                          else: {1: x, 2: y}.toTable
+                        g(k, b))
 # (b) the routine's own division is the defect.
 let survivor = map(integers(0, 100000), integers(0, 100000),
                    proc(a, b: int): Table[int, int] = divTable(a, b))
@@ -113,7 +138,7 @@ proc tblGateCrash(t: Table[int, int]) {.cover.} =
 
 suite "HRV-13h closure path: walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 951
+    check parseInt(symexWalkerVersion) >= 952
 
 suite "HRV-13h closure path: a flip through a closure descent":
   test "a decision in a routine after a caller's division reaches its gate":
@@ -158,3 +183,46 @@ suite "HRV-13h closure path: a Defect a seed raises natively":
     except Defect: escaped = true
     check not escaped
     if not escaped: check r.irCrashes.len > 0
+
+
+# (a2) a defect survivor of the caller at the call that is NOT a defined fact:
+# a `range` conversion's in-range bound is a survivor fact of the lambda's path
+# (`drainRangeRaises`), while `definedFacts` holds only the unchecked-build
+# undefined ops. The local closure's decision is walked from an empty descent
+# path, so without the caller's survivors a flip of it may solve `x == 300`,
+# which no in-range value makes, with `a mod 997 == 996`: the native
+# conversion then raises `RangeDefect` (1 draw in 997, an interior value the
+# draws (0, 1, 100000, ...) do not favour).
+type R250 = range[0 .. 250]
+
+let rangeTrap = map(integers(0, 100000), integers(0, 100000),
+                    proc(a, b: int): Table[int, int] =
+                      let k = int(R250(((a mod 997) div 996) * 300))
+                      let g = proc(x, y: int): Table[int, int] =
+                        if x != 300: {1: x, 2: x}.toTable
+                        else: {1: x, 2: y}.toTable
+                      g(k, b))
+# The same shape with a reachable gate: `a div 1000 == 77` is in range.
+let rangeReach = map(integers(0, 100000), integers(0, 100000),
+                     proc(a, b: int): Table[int, int] =
+                       let k = int(R250(a div 1000 + ((a mod 997) div 996) * 300))
+                       let g = proc(x, y: int): Table[int, int] =
+                         if x != 77: {1: x, 2: x}.toTable
+                         else: {1: x, 2: y}.toTable
+                       g(k, b))
+
+suite "HRV-13h closure path: a caller's defect survivor at the call":
+  test "precondition: the draws alone do not trap the conversion":
+    var crashed = false
+    try:
+      var frontier = newCoverageFrontier()
+      discard fuzz(rangeTrap, inProcessTarget(tblGate), frontier,
+                   FuzzSettings(seed: 42'u64, maxIterations: 60))
+    except Defect: crashed = true
+    check not crashed
+  test "a flip inside a local closure keeps the caller's range bound":
+    # Gate: `x == 300` and `y - x == 77777`, `y` drawn up to 100000: only the
+    # out-of-range `x` makes it, so it is infeasible and claims nothing.
+    claimsNothing run(rangeTrap, tblGate)
+  test "a reachable gate behind the same conversion is reached":
+    reached run(rangeReach, tblGate)

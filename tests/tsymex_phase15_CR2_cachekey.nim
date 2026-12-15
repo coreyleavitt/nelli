@@ -2046,7 +2046,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-13h (945->949, a placeholder number): a summarized callee's Table result slot count is a definition the closure exit arm hoists; key bytes change for a closure whose body calls such a routine.
     ## RFC-0016 HRV-114n (949->950, a placeholder number): a drawn Table or HashSet with float keys is bound from its draws (`-0.0` and `0.0` one key); key bytes unchanged.
     ## RFC-0016 HRV-114o' (950->951, a placeholder number): a concolic collect records a decision's prefix with the caller's pc at a closure call and the path's defect survivors; key bytes unchanged.
-    check symexWalkerVersion == "951"
+    ## RFC-0016 HRV-114o'''' (951->952, a placeholder number): a concolic collect records a decision inside a closure descent with the calling path's defect survivors at the call; key bytes unchanged.
+    check symexWalkerVersion == "952"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

@@ -500,7 +500,10 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
     # (`closureBodyCallerPc`, composed through nested descents) is what the
     # replay held on entering the body, so a flip of this decision keeps it.
     let branchPrefixPc = closureBodyCallerPc & p.pc
-    let branchSurvivorPc = p.defectSurvivorPc
+    # Slice 114o'''': and the survivors the caller held at the call
+    # (`closureBodyCallerSurvivorPc`): an earlier lambda's in-range index
+    # reaches a later lambda's body only as a survivor of the calling path.
+    let branchSurvivorPc = closureBodyCallerSurvivorPc & p.defectSurvivorPc
     # RFC-0005 S8i: a worklist of (next branch, path, negated earlier
     # conditions), since a drain can continue on more than one path.
     var states: seq[(int, Path, seq[Z3Bool])] = @[(0, p, newSeq[Z3Bool]())]
@@ -8697,6 +8700,8 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # RFC-0005 S8bh: the body specialised to the call's shared locations.
   let outerBodyPc = closureBodyCallerPc
   closureBodyCallerPc = outerBodyPc & currentCallerPc
+  let outerBodySurvivorPc = closureBodyCallerSurvivorPc
+  closureBodyCallerSurvivorPc = outerBodySurvivorPc & currentCallerSurvivorPc
   # RFC-0016 HRV-09d: the body's own statements reseed the caller-path
   # threadvars (`seedCallerHeapThreadvars`) with the BODY's path, and
   # `restorePendingLowerEffects` puts back only the caller's heap. So after
@@ -8723,6 +8728,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   for i in mintStart ..< mintLog.len: mintedIds.incl astId(ctx, mintLog[i].raw)
   if mintLogDepth == 0: mintLog.setLen(0)
   closureBodyCallerPc = outerBodyPc
+  closureBodyCallerSurvivorPc = outerBodySurvivorPc
   currentCallerPc = savedCallerPc
   currentCallerTaint = savedCallerTaint
   currentCallerUb = savedCallerUb
@@ -11908,6 +11914,8 @@ proc runSymex*(prog: SymexProgram,
   # past the run (`tsymex_0016_s8cj_runctx`).
   currentCallerPc = @[]
   closureBodyCallerPc = @[]
+  currentCallerSurvivorPc = @[]
+  closureBodyCallerSurvivorPc = @[]
   satModels = @[]
   dropWalkSolveRunState()
   setCurrentContext(prevCtx)

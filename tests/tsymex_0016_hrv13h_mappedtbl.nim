@@ -238,6 +238,33 @@ let tblLamOnceClo = map(integers(0, 100000), integers(0, 100000),
                             {1: x, 2: y}.toTable
                           mk(a, b))
 
+let tblLocalIntTwice = map(integers(0, 100000), integers(0, 100000),
+                              proc(a, b: int): Table[int, int] =
+                                  let f = proc (x: int): int = x + 1
+                                  result[1] = f(a)
+                                  result[2] = f(b))
+let tblLocalIntTwiceNo = map(integers(0, 100000), integers(0, 100000),
+                                proc(a, b: int): Table[int, int] =
+                                    let f = proc (x: int): int = x + 1
+                                    result[1] = f(a)
+                                    result[2] = f(b))
+let tblLocalTblTwice = map(integers(0, 100000), integers(0, 100000),
+                              proc(a, b: int): Table[int, int] =
+                                  let mk = proc (x, y: int): Table[int, int] =
+                                    {1: x, 2: y}.toTable
+                                  let p = mk(a, b)
+                                  let q = mk(b, a)
+                                  result[1] = p[2]
+                                  result[2] = q[2])
+let tblLocalTblTwiceNo = map(integers(0, 100000), integers(0, 100000),
+                                proc(a, b: int): Table[int, int] =
+                                    let mk = proc (x, y: int): Table[int, int] =
+                                      {1: x, 2: y}.toTable
+                                    let p = mk(a, b)
+                                    let q = mk(b, a)
+                                    result[1] = p[2]
+                                    result[2] = q[2])
+
 var tblVarStr = map(integers(0, 100000), integers(0, 100000),
                     proc(a, b: int): Table[string, int] =
                       result[$a] = 1
@@ -384,7 +411,7 @@ let tblCapNo = map(integers(0, 100000), integers(0, 100000), capTbl)
 
 suite "HRV-13h mapped table and set: walker version":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 945
+    check parseInt(symexWalkerVersion) >= 949
 
 suite "HRV-13h mapped table and set: a let-held mapped value":
   test "a mapped table (named toTable) reaches its gate":
@@ -421,6 +448,14 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     reached run(tblLamTwiceNamed, tblGate)
   test "a lambda applying a local toTable closure once reaches its gate":
     reached run(tblLamOnceClo, tblGate)
+  test "a lambda applying a local int closure twice reaches its gate":
+    reached run(tblLocalIntTwice, tblGate)
+  test "twin: an infeasible local int closure twice gate claims nothing":
+    claimsNothing run(tblLocalIntTwiceNo, tblGateNo)
+  test "a lambda applying a local table closure twice reaches its gate":
+    reached run(tblLocalTblTwice, tblGate)
+  test "twin: an infeasible local table closure twice gate claims nothing":
+    claimsNothing run(tblLocalTblTwiceNo, tblGateNo)
   test "twin: an infeasible twice-applied table gate claims nothing":
     claimsNothing run(tblLamTwiceNamedNo, tblGateNo)
   test "twin: an infeasible lambda toTable gate claims nothing":

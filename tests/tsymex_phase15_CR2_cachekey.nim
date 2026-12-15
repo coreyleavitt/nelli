@@ -2043,7 +2043,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-13e item 2 (942->943, a placeholder number): the value join covers an `elif` chain and an ordinal `case` expression (nested `ite`s in the concolic follow walk); key bytes change for such a chain (`St<Iv:`).
     ## RFC-0016 HRV-13h (943->944, a placeholder number): the concolic replay asks a branch the pins leave open again under the path's `pc`; no key bytes change.
     ## RFC-0016 HRV-13h (944->945, a placeholder number): a closure body's exit arm hoists the definitions of the call results the descent minted out of its guard (`flushArms`); key bytes change for a closure whose body calls a value-returning routine.
-    check symexWalkerVersion == "945"
+    ## RFC-0016 HRV-13h (945->949, a placeholder number): a summarized callee's Table result slot count is a definition the closure exit arm hoists; key bytes change for a closure whose body calls such a routine.
+    check symexWalkerVersion == "949"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

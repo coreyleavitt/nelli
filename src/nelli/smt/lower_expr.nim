@@ -4681,6 +4681,10 @@ proc noteMinted(sv: SymVal) =
   var acc: seq[RawZ3Ast]
   svAsts(sv, acc)
   for a in acc: mintLog.add wrap[Z3AnyAst](ctx, a)
+  # RFC-0016 HRV-13h (949): a table's slot count is a leaf the minted value
+  # holds too (`svAsts` omits it).
+  if sv.kind == svTable and tabCapacityKnown(sv):
+    mintLog.add wrap[Z3AnyAst](ctx, sv.tabCap.raw)
 
 proc svAstIds*(ctx: Z3Context; sv: SymVal): HashSet[int] =
   ## RFC-0016 HRV-09h. The id of every Z3 term a value holds (`svAsts`' terms,

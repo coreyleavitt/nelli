@@ -12,6 +12,7 @@ import nelli
 import nelli/concolic
 import nelli/choice
 import nelli/symex
+import nelli/smt/runtime
 
 proc intGate(x: int) {.cover.} =
   if x == 77777: discard "gate"
@@ -43,6 +44,13 @@ proc makeBoom(k: int): proc(x: int): int =
     if x == k: raise newException(ValueError, "boom")
     x)
 let boomFn = makeBoom(77777)
+
+var countedCalls = 0
+proc makeCounted(k: int): proc(x: int): int =
+  (proc(x: int): int =
+    inc countedCalls
+    x + k)
+let countedFn = makeCounted(1000)
 
 suite "HRV-114v: a scalar mapped by a closure value is inverted":
   test "an affine closure value reaches the gate":
@@ -78,3 +86,17 @@ suite "HRV-114v: a scalar mapped by a closure value is inverted":
     let r = run(integers(0, 100000).map(proc(x: int): int = x + 1000), intGate)
     check r.coverageHits == 2
     check r.stats.concolicYield.intendedCovered > 0
+
+  test "an affine inversion costs exactly the affine evaluation budget":
+    # One solve, called directly: the evaluator is the strategy's own map, so
+    # `countedCalls` is the number of times the user closure ran. The affine
+    # path is 3 probes (lo, hi, mid) + 1 verify = 4. The bind-time evaluation
+    # at the recorded draw happens before the solve and is not part of it. If
+    # the affine guess were rejected the bisection would add about 17 more.
+    let f = drawMapOf(integers(0, 100000).map(countedFn))
+    let node = integerChoice(0, 0, 100000, 0)
+    countedCalls = 0
+    var d: int64
+    check invertDrawMap(f, node, 77777'i64, d)
+    check d == 76777
+    check countedCalls == 4

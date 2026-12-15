@@ -7740,7 +7740,7 @@ bound the parameter as the draw itself, so a flip solved the draw while the
 property saw the mapped value. On the declines pin (closure-VALUE test) and the
 new file the gate counts moved `coverageHits` 1 -> 2 and `intendedCovered`
 0 -> >0. New file `tests/tsymex_0016_hrv114v_opaque_map.nim`: RED 2 FAILED on
-the old source, GREEN 6/6. `tsymex_0016_hrv13h_declines` (re-pinned) 6/6 OK.
+the old source, GREEN 7/7 (6 behaviour tests + the evaluation-count test). `tsymex_0016_hrv13h_declines` (re-pinned) 6/6 OK.
 
 **Design.** `drawMapOf` (`concolic.nim`) captures the Strategy as an evaluator
 `f(draw) -> (ok, val)`. In `runConcolicCollectImpl` the param is a fresh int var
@@ -7768,10 +7768,14 @@ no FAILED.
   without setting `found`) was not a real mutant and stayed GREEN. An extra
   test for an affine-looking map that skips the target was tried and did not
   discriminate (the native replay also rejects the bad seed), so it was dropped.
-- (b) affine solve `+ 1`: SURVIVES 6/6. It is an equivalent mutant on
-  outcomes: the affine path is an optimisation, a rejected affine guess falls
-  through to the bisection, which is exact for any strictly monotone map. Only
-  the eval count differs, and no test observes it.
+- (b) affine solve `+ 1`: first SURVIVED 6/6, because the affine path is an
+  optimisation (a rejected guess falls through to the exact bisection) and
+  only the evaluation count differs. Closed by a count test: `invertDrawMap`
+  is now exported and called directly on a closure that counts its own
+  invocations; the affine path is exactly 3 probes + 1 verify = 4 calls (the
+  bind-time evaluation is outside the solve). Unmutated 7/7 GREEN; mutated
+  RED, `[FAILED] an affine inversion costs exactly the affine evaluation
+  budget`, the other 6 OK.
 - (c) bisection verifying `m - 1`: RED, "a monotone non-affine closure value
   reaches the gate" FAILED.
 

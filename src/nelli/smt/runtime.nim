@@ -15306,7 +15306,7 @@ proc evalConcolicDrawInt64(m: Z3Model, sv: SymVal): int64 =
 const invertMaxEvals = 64
   ## RFC-0016 HRV-114v. The bisection's evaluation budget.
 
-proc invertDrawMap(f: ConcolicDrawMap; node: ChoiceNode; target: int64;
+proc invertDrawMap*(f: ConcolicDrawMap; node: ChoiceNode; target: int64;
                    found: var int64): bool =
   ## RFC-0016 HRV-114v. A draw `d` in `node`'s domain with `f(d) == target`,
   ## by evaluating `f` concretely: an affine solve when three probes are

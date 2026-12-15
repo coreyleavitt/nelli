@@ -16,6 +16,7 @@
 import std/[unittest, strutils, tables]
 import nelli
 import nelli/concolic
+import nelli/choice
 import nelli/symex
 
 proc tblGate(t: Table[int, int]) {.cover.} =
@@ -39,7 +40,7 @@ template reached(body: untyped) =
   var crashed = false
   var r: FuzzReport
   try: r = body
-  except DivByZeroDefect: crashed = true
+  except Defect: crashed = true
   check not crashed
   if not crashed:
     check r.coverageHits == 2
@@ -49,7 +50,7 @@ template claimsNothing(body: untyped) =
   var crashed = false
   var r: FuzzReport
   try: r = body
-  except DivByZeroDefect: crashed = true
+  except Defect: crashed = true
   check not crashed
   if not crashed:
     check r.coverageHits == 1
@@ -67,6 +68,12 @@ proc pick2Dead(a, b: int): Table[int, int] =
   if b < 0: {1: a, 2: a}.toTable
   else: {1: a, 2: b}.toTable
 
+proc pickNe(a, b: int): Table[int, int] =
+  ## Only the `else` arm reaches the gate (its entries differ by `b - a`), and
+  ## it needs `a == 50000`.
+  if a != 50000: {1: a, 2: a}.toTable
+  else: {1: a, 2: b}.toTable
+
 proc divTable(a, b: int): Table[int, int] =
   {1: a, 2: 1000000 div (b - 50000)}.toTable
 
@@ -80,11 +87,29 @@ let callerFactNo = map(integers(0, 100000), integers(0, 100000),
                        proc(a, b: int): Table[int, int] =
                          let k = 1000000 div (a - 50000)
                          pick2Dead(k, b))
+# (a3) the caller's `doAssert a != 50000` is a DECISION of the lambda's own
+# descent (`if not cond: raise AssertionDefect`), not a pc fact: its raise arm
+# is a flip target like any other, and the flip is the finding. Slice 114o''
+# measured it: the crash of the 114o' probe was the flip of decision 0 (this
+# assertion), solved exact, not a gate flip that lacked the guard.
+let callerAssert = map(integers(0, 100000), integers(0, 100000),
+                       proc(a, b: int): Table[int, int] =
+                         doAssert a != 50000
+                         pickNe(a, b))
+# Its infeasible twin: every draw is below 50000 (0 .. 40000), so the
+# assertion's raise arm and the routine's gate arm are both unreachable.
+let callerAssertNo = map(integers(0, 40000), integers(0, 100000),
+                         proc(a, b: int): Table[int, int] =
+                           doAssert a != 50000
+                           pickNe(a, b))
 # (b) the routine's own division is the defect.
 let survivor = map(integers(0, 100000), integers(0, 100000),
                    proc(a, b: int): Table[int, int] = divTable(a, b))
 let survivorNo = map(integers(0, 100000), integers(0, 100000),
                      proc(a, b: int): Table[int, int] = divTable(a, b))
+
+proc tblGateCrash(t: Table[int, int]) {.cover.} =
+  if t.len == 2 and t[2] - t[1] == 77777: doAssert false, "gate"
 
 suite "HRV-13h closure path: walker version":
   test "floor":
@@ -99,3 +124,37 @@ suite "HRV-13h closure path: a flip through a closure descent":
     reached run(survivor, tblGate)
   test "twin: an infeasible gate over a routine's division claims nothing":
     claimsNothing run(survivorNo, tblGateNo)
+
+suite "HRV-13h closure path: a Defect a seed raises natively":
+  test "an assertion in a mapped combiner raises out of the ordinary worker":
+    # The worker the loop and the bridge's native run share
+    # (`newInProcessWorker`) catches `Rejection` and `Overrun` from a
+    # generator, not a `Defect`: a seed that reaches the assertion raises out
+    # of `submit`, not into a verdict.
+    let w = newInProcessWorker(callerAssert, inProcessTarget(tblGate))
+    var escaped = false
+    try:
+      discard w.submit(@[integerChoice(50000, 0, 100000, 0),
+                         integerChoice(0, 0, 100000, 0)])
+    except AssertionDefect: escaped = true
+    check escaped
+  test "the bridge's flip of that assertion raises out of the run the same way":
+    # The flip of decision 0 solves `a == 50000`; the bridge's native run goes
+    # through the same worker (`tryConcolicBridge` -> `Orchestrator.run`), so
+    # it escapes exactly as the ordinary runner's does: not contained, not
+    # swallowed.
+    var escaped = false
+    try: discard run(callerAssert, tblGate)
+    except AssertionDefect: escaped = true
+    check escaped
+  test "twin: an assertion no draw reaches claims nothing":
+    claimsNothing run(callerAssertNo, tblGate)
+  test "a Defect the property raises on a flipped seed is a finding":
+    # The property's own Defect is the verdict `observeInProcess` maps (the
+    # same for a seed the ordinary runner draws): the run returns.
+    var escaped = false
+    var r: FuzzReport
+    try: r = run(survivor, tblGateCrash)
+    except Defect: escaped = true
+    check not escaped
+    if not escaped: check r.irCrashes.len > 0

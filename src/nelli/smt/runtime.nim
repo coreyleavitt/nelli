@@ -17,7 +17,8 @@
 ## place, so cycle 5 only adds the promotion logic, not new families.
 
 import std/tables
-from ./transparency import PredicateSpec, evalPredicate
+from ./transparency import PredicateSpec, PredOp, evalPredicate, poEq, poNe,
+  poLt, poLe, poGt, poGe
 import ./walk_log
 export walk_log.walkUnitsLogEnv
 import std/options
@@ -13234,6 +13235,98 @@ proc evalGuardProgram*(g: seq[GuardOp]; isInt: bool; x: int64;
   if st.len != 1: return -1
   if st[0] != 0: 1 else: 0
 
+proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
+  ## Slice 114w''. The SECOND interpreter of the one guard IR: the same
+  ## postfix program `evalGuardProgram` runs, over a Z3 Int `x` (the guard's
+  ## integer value, `lA * draw + lB`). The result is "the program is DEFINED
+  ## and TRUE at `x`": every input the concrete interpreter declines (-1) is
+  ## EXCLUDED by a side condition conjoined into the term, never modelled as
+  ## a value, so no model can be an input the concrete guard declines (the
+  ## `none` route is used only for a bool draw or a malformed program).
+  ## Exactness: values are mathematical Ints, so `+ - *`, `abs`, unary minus
+  ## and `div`/`mod` are exact whenever their result lies in int64 (the
+  ## concrete overflow rule is exactly "the result leaves int64");
+  ## `div`/`mod` truncate toward zero (`bvsdiv`/`bvsrem`); shifts and
+  ## bitwise ops go through 64-bit vectors (two's complement, `shr` arithmetic) under the
+  ## side condition `0 <= b <= 63`.
+  var st: seq[Z3Int]
+  var sides: seq[Z3Bool]
+  let lo = mkZ3IntLit(low(int64))
+  let hi = mkZ3IntLit(high(int64))
+  let zero = mkZ3IntLit(0)
+  let one = mkZ3IntLit(1)
+  proc inRange(t: Z3Int): Z3Bool = (t >= lo) and (t <= hi)
+  proc bv(t: Z3Int): Z3BitVec[64] = intToBv(t, Z3BitVec[64])
+  proc ofBool(c: Z3Bool): Z3Int = ite(c, one, zero)
+  sides.add inRange(x)
+  for op in g:
+    case op.kind
+    of gkPred:
+      let v = mkZ3IntLit(op.pred.a) * x + mkZ3IntLit(op.pred.b)
+      sides.add inRange(v)
+      let l = mkZ3IntLit(op.pred.lit)
+      var c: Z3Bool
+      case op.pred.op
+      of poEq: c = v == l
+      of poNe: c = v != l
+      of poLt: c = v < l
+      of poLe: c = v <= l
+      of poGt: c = v > l
+      of poGe: c = v >= l
+      st.add ofBool(c)
+    of gkBool: return none(Z3Bool)
+    of gkNot:
+      if st.len < 1: return none(Z3Bool)
+      st[^1] = one - st[^1]
+    of gkAnd, gkOr:
+      if st.len < 2: return none(Z3Bool)
+      let b = st.pop
+      let a = st[^1]
+      st[^1] = ofBool(if op.kind == gkAnd: (a != zero) and (b != zero)
+                      else: (a != zero) or (b != zero))
+    of gkX: st.add x
+    of gkConst: st.add mkZ3IntLit(op.ival)
+    of gkAdd, gkSub, gkMul, gkEq, gkLt, gkLe, gkBitAnd, gkBitOr, gkBitXor,
+       gkDiv, gkMod, gkShl, gkShr:
+      if st.len < 2: return none(Z3Bool)
+      let b = st.pop
+      let a = st[^1]
+      case op.kind
+      of gkAdd, gkSub, gkMul:
+        let r = (if op.kind == gkAdd: a + b
+                 elif op.kind == gkSub: a - b else: a * b)
+        sides.add inRange(r)
+        st[^1] = r
+      of gkEq: st[^1] = ofBool(a == b)
+      of gkLt: st[^1] = ofBool(a < b)
+      of gkLe: st[^1] = ofBool(a <= b)
+      of gkDiv, gkMod:
+        # the concrete declines a zero divisor and `low(int64) div -1`; the
+        # vector `bvsdiv`/`bvsrem` truncate toward zero, as Nim does (and keep
+        # the query in decidable bit-vector arithmetic, unlike an Int `div`
+        # by a variable)
+        sides.add (b != zero)
+        sides.add (not ((a == lo) and (b == mkZ3IntLit(-1))))
+        st[^1] = (if op.kind == gkDiv: bvToInt(bvsdiv(bv(a), bv(b)), true)
+                  else: bvToInt(bvsrem(bv(a), bv(b)), true))
+      of gkShl, gkShr:
+        sides.add ((b >= zero) and (b <= mkZ3IntLit(63)))
+        st[^1] = (if op.kind == gkShl: bvToInt(bv(a) shl bv(b), true)
+                  else: bvToInt(ashr(bv(a), bv(b)), true))
+      of gkBitAnd: st[^1] = bvToInt(bv(a) and bv(b), true)
+      of gkBitOr: st[^1] = bvToInt(bv(a) or bv(b), true)
+      else: st[^1] = bvToInt(bv(a) xor bv(b), true)
+    of gkAbs, gkNeg:
+      if st.len < 1: return none(Z3Bool)
+      let a = st[^1]
+      let r = (if op.kind == gkNeg: -a else: ite(a >= zero, a, -a))
+      sides.add inRange(r)
+      st[^1] = r
+  if st.len != 1: return none(Z3Bool)
+  var t = st[0] != zero
+  for s in sides: t = t and s
+  some(t)
+
 type
   ConcolicLayoutKind* = enum
     clLeaf
@@ -14361,23 +14454,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # this draw (`crBinder`) and whose shape does not depend on it (no
       # guards) leaves the draw free: the flip solves it jointly with the
       # elements. Otherwise it stays pinned.
-      let thenPin = not (lay.guards.len == 0 and lay.parts.len == 2 and
-                         lay.parts[0].kind == clLeaf and
-                         lay.parts[0].lConjuncts.len == 0 and
-                         refsBinder(lay.parts[1]))
-      let pushed = lay.parts[0].kind == clLeaf and nd.kind == ckInteger and
-                   concolicIntRepresentable(nd) and drawVars[cur].kind == svInt
-      if pushed:
-        binders.add (cur, lay.parts[0].lA, lay.parts[0].lB)
-      case nd.kind
-      of ckInteger:
-        if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
-           (thenPin or not pushed):
-          initialPC.add(drawVars[cur].zi == mkInt(toInt64(nd.intVal)))
-      of ckBoolean:
-        if drawVars[cur].kind == svBool:
-          initialPC.add(drawVars[cur].bo == nd.boolVal)
-      else: discard
+      # Slice 114w'': a guarded flatMap's arm is the one the RECORDED first
+      # draw selects; it is decided first so the pin can depend on it.
       var arm = 1
       if lay.guards.len > 0:
         # Slice 114u: the arm is the one the recorded first draw selects. A
@@ -14408,6 +14486,55 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           if t == 1:
             arm = 1 + k
             break
+      var thenPin = not (lay.guards.len == 0 and lay.parts.len == 2 and
+                         lay.parts[0].kind == clLeaf and
+                         lay.parts[0].lConjuncts.len == 0 and
+                         refsBinder(lay.parts[1]))
+      # Slice 114w'': a GUARDED flatMap leaves the draw free too when the
+      # arm the recorded draw selects compares with it and every guard up to
+      # that arm states as a Z3 term (`guardProgramTerm`, the symbolic twin of
+      # `evalGuardProgram`): the term "arm `arm` is selected and no guard
+      # declines" is asserted over the draw's variable, so the draw moves only
+      # within the arm. A guard with no term keeps the draw pinned.
+      var armTerm = none(Z3Bool)
+      if lay.guards.len > 0 and nd.kind == ckInteger and
+         concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
+         lay.parts[0].lConjuncts.len == 0 and
+         refsBinder(lay.parts[arm]):
+        let xz = mkZ3IntLit(lay.parts[0].lA) * drawVars[cur].zi +
+                 mkZ3IntLit(lay.parts[0].lB)
+        var conj = mkBool(true)
+        var all = true
+        for k in 0 ..< min(arm, lay.guards.len):
+          # `arm == 1 + k`: guards before k must be false, guard k true; the
+          # `else` arm (`arm > guards.len`) needs every guard false
+          if k == arm - 1:
+            let t = guardProgramTerm(lay.guards[k], xz)
+            if t.isNone: all = false; break
+            conj = conj and t.get
+          else:
+            let t = guardProgramTerm(lay.guards[k] & @[GuardOp(kind: gkNot)], xz)
+            if t.isNone: all = false; break
+            conj = conj and t.get
+        if all:
+          armTerm = some(conj)
+          thenPin = false
+      let pushed = lay.parts[0].kind == clLeaf and nd.kind == ckInteger and
+                   concolicIntRepresentable(nd) and drawVars[cur].kind == svInt
+      if pushed:
+        binders.add (cur, lay.parts[0].lA, lay.parts[0].lB)
+      case nd.kind
+      of ckInteger:
+        if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
+           (thenPin or not pushed):
+          initialPC.add(drawVars[cur].zi == mkInt(toInt64(nd.intVal)))
+        if armTerm.isSome and not thenPin:
+          initialPC.add armTerm.get
+          unrepairable.add armTerm.get
+      of ckBoolean:
+        if drawVars[cur].kind == svBool:
+          initialPC.add(drawVars[cur].bo == nd.boolVal)
+      else: discard
       inc cur
       result = bindLayout(ty, lay.parts[arm], name, cur, trailing, stringBacked, ok)
       if pushed: binders.setLen(binders.len - 1)

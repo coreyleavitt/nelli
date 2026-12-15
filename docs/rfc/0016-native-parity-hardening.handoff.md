@@ -7404,3 +7404,8 @@ Fix. The twin now uses `pickTableDead` (`if a < 0`, `a` drawn from 0 .. 100000, 
 Mutation A (exactly-once check off, `ats.len >= 1`), re-run: ALL GREEN, rc 0, 20 OK. The check has NO witness in this file. The 114l claim that the twin witnessed it was wrong (the twin was red with the check on). No more pins built for it. src restored (`git diff src` clean).
 
 Runs (rc, OK): mappedtbl 0, 20 OK; mapped_compound 0, 9 OK; tfuzzconcolicbridge 0, 13 OK. Probes removed.
+
+### HRV-13h: a mapped `initTable(n)` combiner already reaches its gate; pinned, no fix (slice 114n, 2026-12-14)
+
+114g/114h reported a literal `initTable(2)` combiner as `cfoUnmodelable`. At 801f17be (walker 945) it is not. Probe, c backend, by pins in `tests/tsymex_0016_hrv13h_mappedtbl.nim`: a named proc `var t = initTable[int, int](2); t[1] = a; t[2] = b; t`, the same with `initTable()`, the same in a lambda, and a lambda `result = initTable[int, int](2); result[k] = v`. Each positive reaches `tblGate` (`coverageHits == 2`, `intendedCovered > 0`) and each infeasible twin (`tblGateNo`) claims nothing. 8 new tests, the suite is 28 OK / 0 FAILED, rc 0, no source change, walker unchanged. There is no RED, so no root cause and no mutation to show; the 114g finding is stale (the 114h `foOpen` ask under the `pc`, and the 945 hoist, landed after it). The pins are regression guards only; `parseInitContainer` (`dsl_parser.nim:17977`) models a literal size as a slot-count tag (`zvCap`), not as the plain empty table, so the capacity is NOT semantically free here (it drives iteration order) and "model it like `initTable()`" would have been wrong.
+Not done: neighbour suites (no source touched), a computed (non-literal) capacity combiner.

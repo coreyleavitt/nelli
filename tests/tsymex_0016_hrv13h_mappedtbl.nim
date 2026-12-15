@@ -65,6 +65,29 @@ let tblInitSizedNo = map(integers(0, 100000), integers(0, 100000), initSized)
 let tblInitBare = map(integers(0, 100000), integers(0, 100000), initBare)
 let tblInitBareNo = map(integers(0, 100000), integers(0, 100000), initBare)
 
+let tblInitLam = map(integers(0, 100000), integers(0, 100000),
+                     proc(a, b: int): Table[int, int] =
+                       var t = initTable[int, int](2)
+                       t[1] = a
+                       t[2] = b
+                       t)
+let tblInitLamNo = map(integers(0, 100000), integers(0, 100000),
+                       proc(a, b: int): Table[int, int] =
+                         var t = initTable[int, int](2)
+                         t[1] = a
+                         t[2] = b
+                         t)
+let tblInitRes = map(integers(0, 100000), integers(0, 100000),
+                     proc(a, b: int): Table[int, int] =
+                       result = initTable[int, int](2)
+                       result[1] = a
+                       result[2] = b)
+let tblInitResNo = map(integers(0, 100000), integers(0, 100000),
+                       proc(a, b: int): Table[int, int] =
+                         result = initTable[int, int](2)
+                         result[1] = a
+                         result[2] = b)
+
 let tblLet = map(integers(0, 100000), integers(0, 100000), pairTable)
 let tblLetNo = map(integers(0, 100000), integers(0, 100000), pairTable)
 let tblBuilt = map(integers(0, 100000), integers(0, 100000),
@@ -182,6 +205,14 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     reached run(tblInitBare, tblGate)
   test "twin: an infeasible initTable() table gate claims nothing":
     claimsNothing run(tblInitBareNo, tblGateNo)
+  test "a lambda building var t = initTable(2) reaches its gate":
+    reached run(tblInitLam, tblGate)
+  test "twin: an infeasible lambda initTable(2) gate claims nothing":
+    claimsNothing run(tblInitLamNo, tblGateNo)
+  test "a lambda assigning result = initTable(2) reaches its gate":
+    reached run(tblInitRes, tblGate)
+  test "twin: an infeasible result = initTable(2) gate claims nothing":
+    claimsNothing run(tblInitResNo, tblGateNo)
   test "a mapped table built by []= reaches its gate":
     reached run(tblBuilt, tblGate)
   test "a mapped table (lambda toTable) reaches its gate":

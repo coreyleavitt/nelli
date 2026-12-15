@@ -84,10 +84,15 @@ suite "114u': case":
   test "a combinator argument folds the case":
     reached run(pickCase(3), pairGate)
 
-  test "twin: the selected arm cannot satisfy the gate, nothing is claimed":
-    let rr = run(integers(2, 2).flatMap(caseRange), pairGateNo)
+  test "twin: the case selects the other arm, nothing reachable is claimed":
+    # `of 0` selects `small()`, which bounds its leaves: no model satisfies the
+    # gate exactly, so every flip is an optimistic solve with one relaxation
+    # attempt. Binding `big()` (a wrong arm) widens the layout: the same run
+    # measures 116 attempts against 58 optimistic solves.
+    let rr = run(integers(0, 0).flatMap(caseRange), pairGate)
     claimsNothing rr
     let y = rr.stats.concolicYield
+    check y.solvedOptimistic > 0
     check y.solvedExact == 0
     check y.relaxationAttemptsUsed == y.solvedOptimistic
 

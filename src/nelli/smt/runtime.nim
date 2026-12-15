@@ -13108,6 +13108,19 @@ const concolicGrowSlots* = 16
   ## flip may add to a list (the solver's search space, not a corpus bound).
 
 type
+  GuardOpKind* = enum
+    ## Slice 114u'. One step of a postfix guard program over the recorded
+    ## first draw of a branching `flatMap`.
+    gkPred   ## push an affine comparison of an integer draw
+    gkBool   ## push a boolean draw
+    gkNot
+    gkAnd
+    gkOr
+
+  GuardOp* = object
+    kind*: GuardOpKind
+    pred*: PredicateSpec  ## `gkPred` only
+
   ConcolicLayoutKind* = enum
     clLeaf
       ## One draw, the value `lA * draw + lB` (an int; a bool, float or
@@ -13173,7 +13186,7 @@ type
       listMax*: int
         ## `clList` only: the strategy's literal `maxLen` (0 = not known),
         ## the bound a flip's grown list respects.
-      guards*: seq[PredicateSpec]
+      guards*: seq[seq[GuardOp]]
         ## `clThen` only (slice 114u): one guard per non-final arm.
 
   ConcolicGrowth* = object
@@ -14159,14 +14172,51 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         # Slice 114u: the arm is the one the recorded first draw selects. A
         # draw the guards cannot be evaluated over declines the layout.
         let p0 = lay.parts[0]
-        if lay.parts.len != lay.guards.len + 2 or nd.kind != ckInteger or
-           not concolicIntRepresentable(nd) or p0.kind != clLeaf:
+        if lay.parts.len != lay.guards.len + 2 or p0.kind != clLeaf:
           ok = false
           return
-        let x = p0.lA * toInt64(nd.intVal) + p0.lB
+        var x = 0'i64
+        var bv = false
+        case nd.kind
+        of ckInteger:
+          if not concolicIntRepresentable(nd):
+            ok = false
+            return
+          x = p0.lA * toInt64(nd.intVal) + p0.lB
+        of ckBoolean: bv = nd.boolVal
+        else:
+          ok = false
+          return
         arm = lay.guards.len + 1
         for k, g in lay.guards:
-          if evalPredicate(g, x):
+          var st: seq[bool]
+          for op in g:
+            case op.kind
+            of gkPred:
+              if nd.kind != ckInteger:
+                ok = false
+                return
+              st.add evalPredicate(op.pred, x)
+            of gkBool:
+              if nd.kind != ckBoolean:
+                ok = false
+                return
+              st.add bv
+            of gkNot:
+              if st.len < 1:
+                ok = false
+                return
+              st[^1] = not st[^1]
+            of gkAnd, gkOr:
+              if st.len < 2:
+                ok = false
+                return
+              let b = st.pop
+              st[^1] = if op.kind == gkAnd: st[^1] and b else: st[^1] or b
+          if st.len != 1:
+            ok = false
+            return
+          if st[0]:
             arm = 1 + k
             break
       inc cur

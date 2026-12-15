@@ -99,10 +99,14 @@ suite "114u': statement forms":
   test "a statement-form combinator folds":
     reached run(pickStmt(true), pairGate)
 
-  test "twin: the selected arm cannot satisfy the gate, nothing is claimed":
-    let rr = run(integers(1, 1).flatMap(stmtIf), pairGateNo)
+  test "twin: the selected arm is the other one, nothing reachable is claimed":
+    # `x == 1` is false for 0: the `small()` arm, whose bounded layout never
+    # reaches the gate (one relaxation attempt per optimistic solve; a wrong
+    # `big()` binding measures twice that).
+    let rr = run(integers(0, 0).flatMap(stmtIf), pairGate)
     claimsNothing rr
     let y = rr.stats.concolicYield
+    check y.solvedOptimistic > 0
     check y.solvedExact == 0
     check y.relaxationAttemptsUsed == y.solvedOptimistic
 

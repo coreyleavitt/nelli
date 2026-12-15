@@ -519,6 +519,135 @@ proc straightLineValue(procNode: NimNode; allowCase = false): NimNode =
   if bad(last): return nil
   unwrapValueExpr(last, vars = false)
 
+proc hasCtl(n: NimNode): bool =
+  ## Slice 114u'. A statement-level control form inside a value.
+  if n.kind in {nnkLambda, nnkProcDef, nnkFuncDef}: return false
+  if n.kind in {nnkReturnStmt, nnkIfStmt, nnkWhileStmt, nnkForStmt, nnkTryStmt,
+                nnkRaiseStmt, nnkBlockStmt, nnkAsgn, nnkVarSection,
+                nnkCaseStmt}: return true
+  for c in n:
+    if hasCtl(c): return true
+  false
+
+proc branchValue(procNode: NimNode): NimNode
+
+proc armValue(n: NimNode): NimNode =
+  ## Slice 114u'. The value of one arm body of a statement-form branch: a bare
+  ## expression, `result = e`, `return e`, or a nested branch; nil for a body
+  ## with any other statement.
+  var b = n
+  while b.kind in {nnkStmtList, nnkStmtListExpr}:
+    var kept: seq[NimNode]
+    for c in b:
+      if c.kind notin {nnkEmpty, nnkCommentStmt}: kept.add c
+    if kept.len != 1: return nil
+    b = kept[0]
+  if b.kind == nnkReturnStmt:
+    b = b[0]
+    if b.kind == nnkEmpty: return nil
+  if b.kind == nnkAsgn:
+    if b[0].kind != nnkSym or b[0].strVal != "result": return nil
+    b = b[1]
+  if b.kind in {nnkIfStmt, nnkCaseStmt}:
+    return branchValue(newTree(nnkLambda, newEmptyNode(), newEmptyNode(),
+                               newEmptyNode(), newEmptyNode(), newEmptyNode(),
+                               newEmptyNode(), b))
+  if hasCtl(b): return nil
+  unwrapValueExpr(b, vars = false)
+
+proc endsInReturn(n: NimNode): bool =
+  var b = n
+  while b.kind in {nnkStmtList, nnkStmtListExpr} and b.len > 0: b = b[^1]
+  b.kind == nnkReturnStmt
+
+proc caseToIf(c: NimNode): NimNode =
+  ## Slice 114u'. A `case` over integer literals, ranges and comma lists with
+  ## an `else`, as the equivalent `if`/`elif`/`else` expression; nil for any
+  ## other `case`.
+  let sel = c[0]
+  if sel.getType.typeKind notin {ntyInt .. ntyInt64}: return nil
+  result = newTree(nnkIfExpr)
+  var hasElse = false
+  for k in 1 ..< c.len:
+    let b = c[k]
+    if b.kind == nnkElse:
+      let v = armValue(b[0])
+      if v == nil or k != c.len - 1: return nil
+      result.add newTree(nnkElseExpr, v)
+      hasElse = true
+    elif b.kind == nnkOfBranch and b.len >= 2:
+      var cond: NimNode = nil
+      for j in 0 ..< b.len - 1:
+        let o = b[j]
+        var t: NimNode
+        if o.kind in {nnkIntLit .. nnkInt64Lit}:
+          t = newTree(nnkInfix, ident("=="), sel, o)
+        elif o.kind == nnkRange and o.len == 2 and
+             o[0].kind in {nnkIntLit .. nnkInt64Lit} and
+             o[1].kind in {nnkIntLit .. nnkInt64Lit}:
+          t = newTree(nnkInfix, ident("and"),
+                      newTree(nnkInfix, ident(">="), sel, o[0]),
+                      newTree(nnkInfix, ident("<="), sel, o[1]))
+        else: return nil
+        cond = if cond == nil: t else: newTree(nnkInfix, ident("or"), cond, t)
+      let v = armValue(b[^1])
+      if v == nil: return nil
+      result.add newTree(nnkElifExpr, cond, v)
+    else: return nil
+  if not hasElse or result.len < 2: return nil
+
+proc stmtsValue(sts: seq[NimNode]): NimNode =
+  if sts.len == 0: return nil
+  let st = sts[0]
+  if st.kind == nnkIfStmt:
+    result = newTree(nnkIfExpr)
+    var hasElse = false
+    for k in 0 ..< st.len:
+      let b = st[k]
+      if b.kind == nnkElifBranch and b.len == 2:
+        let v = armValue(b[1])
+        if v == nil: return nil
+        if sts.len > 1 and not endsInReturn(b[1]): return nil
+        result.add newTree(nnkElifExpr, b[0], v)
+      elif b.kind == nnkElse and b.len == 1 and k == st.len - 1:
+        let v = armValue(b[0])
+        if v == nil or sts.len > 1: return nil
+        result.add newTree(nnkElseExpr, v)
+        hasElse = true
+      else: return nil
+    if not hasElse:
+      # The early-return form: `if c: return A` then the rest.
+      let rest = stmtsValue(sts[1 .. ^1])
+      if rest == nil: return nil
+      result.add newTree(nnkElseExpr, rest)
+    return
+  if sts.len != 1: return nil
+  if st.kind == nnkCaseStmt: return caseToIf(st)
+  armValue(st)
+
+proc branchValue(procNode: NimNode): NimNode =
+  ## Slice 114u'. The value expression of a proc whose body is a statement-
+  ## form branch (`if`/`case` with `return` or `result =` arms, or the
+  ## early-return form), normalised to an `if` expression; nil for any other
+  ## body.
+  var sts: seq[NimNode]
+  var body = procNode.body
+  # An implicit final value is spelled `result = (stmts; value)`.
+  if body.kind == nnkAsgn and body[0].kind == nnkSym and
+     body[0].strVal == "result" and body[1].kind == nnkStmtListExpr:
+    body = body[1]
+  if body.kind in {nnkStmtList, nnkStmtListExpr}:
+    for c in body: sts.add c
+  else: sts.add body
+  var lead = 0
+  while lead < sts.len and sts[lead].kind in {nnkLetSection, nnkConstSection,
+                                              nnkCommentStmt, nnkEmpty}:
+    if hasCtl(sts[lead]): return nil
+    inc lead
+  let v = stmtsValue(sts[lead .. ^1])
+  if v == nil or v.kind != nnkIfExpr: return nil
+  v
+
 proc substituteSyms(n: NimNode, formals, actuals: seq[NimNode]): NimNode =
   if n.kind == nnkSym:
     for k in 0 ..< formals.len:
@@ -541,7 +670,8 @@ proc userStrategyBody(n: NimNode): NimNode =
   for k in 1 ..< impl.params.len:
     for j in 0 ..< impl.params[k].len - 2: formals.add impl.params[k][j]
   if formals.len != n.len - 1: return nil
-  let v = straightLineValue(impl)
+  var v = straightLineValue(impl)
+  if v == nil: v = branchValue(impl)
   if v == nil: return nil
   var actuals: seq[NimNode]
   for k in 1 ..< n.len: actuals.add n[k]
@@ -606,7 +736,40 @@ proc depStrategyOf(f: NimNode): NimNode =
   elif u.kind == nnkSym and u.symKind == nskProc: pn = u.getImpl
   else: return nil
   if pn.kind notin {nnkLambda, nnkProcDef} or pn.params.len != 2: return nil
-  straightLineValue(pn)
+  let v = straightLineValue(pn)
+  if v != nil: return v
+  branchValue(pn)
+
+proc guardOf(e: NimNode, paramName: string): Option[seq[NimNode]] =
+  ## Slice 114u'. A postfix guard program (`GuardOp` literals) for a boolean
+  ## combination (`and`, `or`, `not`) of affine comparisons of the parameter,
+  ## or the parameter itself when it is a bool; none for anything else.
+  let e = unwrapValueExpr(e, vars = false)
+  let none0 = none(seq[NimNode])
+  if e.kind == nnkSym and e.strVal == paramName and
+     e.getType.typeKind == ntyBool:
+    return some(@[quote do: GuardOp(kind: gkBool)])
+  if e.kind == nnkPrefix and e.len == 2 and e[0].kind in {nnkSym, nnkIdent} and
+     e[0].strVal == "not":
+    let a = guardOf(e[1], paramName)
+    if a.isNone: return none0
+    return some(a.get & @[quote do: GuardOp(kind: gkNot)])
+  if e.kind == nnkInfix and e.len == 3 and e[0].kind in {nnkSym, nnkIdent} and
+     e[0].strVal in ["and", "or"]:
+    let a = guardOf(e[1], paramName)
+    let b = guardOf(e[2], paramName)
+    if a.isNone or b.isNone: return none0
+    let op = if e[0].strVal == "and": quote do: GuardOp(kind: gkAnd)
+             else: quote do: GuardOp(kind: gkOr)
+    return some(a.get & b.get & @[op])
+  let g = predicateOf(e, paramName)
+  if g.isNone: return none0
+  let ga = newLit(g.get.a)
+  let gb = newLit(g.get.b)
+  let gop = newLit(g.get.op)
+  let glit = newLit(g.get.lit)
+  some(@[quote do: GuardOp(kind: gkPred,
+          pred: PredicateSpec(a: `ga`, b: `gb`, op: `gop`, lit: `glit`))])
 
 type IfArms = object
   ok: bool
@@ -851,14 +1014,10 @@ proc layoutOf(n: NimNode): NimNode =
       var parts = @[leafLayoutOf(n[1])]
       var gs: seq[NimNode]
       for k in 0 ..< arms.conds.len:
-        let g = predicateOf(arms.conds[k], shape.paramName)
+        let g = guardOf(arms.conds[k], shape.paramName)
         if g.isNone: return nil
-        let ga = newLit(g.get.a)
-        let gb = newLit(g.get.b)
-        let gop = newLit(g.get.op)
-        let glit = newLit(g.get.lit)
-        gs.add quote do:
-          PredicateSpec(a: `ga`, b: `gb`, op: `gop`, lit: `glit`)
+        let opArr = newTree(nnkBracket, g.get)
+        gs.add quote do: @(`opArr`)
         let l = layoutOf(arms.vals[k])
         if l == nil: return nil
         parts.add l

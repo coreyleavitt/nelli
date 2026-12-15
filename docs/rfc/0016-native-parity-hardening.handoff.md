@@ -7394,3 +7394,13 @@ Per call, not per closure. `applyClosureGround` (`runtime.nim` ~8245, call sites
 CR2_cachekey (945): rc 0, 12 OK. Mutation A (exactly-once check off, `ats.len >= 1`): the original `pickTable` reach pin stays GREEN (no witness), the new two-path twin goes RED (false claim), so the twin is the witness of the check; src restored. Mutation B (hoist off, `continue` in place of `if mintedIds.len == 0: continue`): five lambda pins RED (lambda toTable, two-path, named twice, closure once, closure twice); src restored.
 
 Neighbours (rc/OK): C2a 0/3, C2b 0/3, C5 0/5, CR1_CR5 0/5, snd1b 0/7, rfc0005_s7 0/37, hrv13h_mapped 0/10, tfuzzconcolicbridge 0/13; mappedtbl 1/18 OK + 1 FAILED (the twin above).
+
+### HRV-13h: the two-path twin was the wrong assertion, not a false claim (slice 114m, 2026-12-14)
+
+Attribution of the 114l RED. Hypothesis held: `intendedCovered` counts a covered flip of ANY decision (`runConcolicFlipImpl` compares the target index's arm in the replay; nothing records which decision). Probe of the twin (`pickTable` through a lambda, gate `tblGateNo`), one echo per solved flip: 9 solves, one a cover, the flip of idx 0 (`pickTable`'s own `a > b`, arm 0 to -1); the gate's flips (idx 4 `len == 2`, idx 5 the difference test) were solved but never covered (same arm in the replay). The other 13 of the 14 are flip-memo hits (`memoHits`) of that one idx 0 flip, which `byCoverage` re-counts. Native: `coverageHits` 1, so no native run took the gate. No false claim on the gate; the hoist is not implicated. Controls: gate-free property gives 23 covers, `tblGate` (feasible) 58 with hits 2, so counts are not comparable across properties and no differential assertion exists.
+
+Fix. The twin now uses `pickTableDead` (`if a < 0`, `a` drawn from 0 .. 100000, so the combiner's decision is unflippable) and keeps `claimsNothing` unchanged (hits 1, intendedCovered 0): with the combiner's decision unable to cover, the gate's flips are the only possible source, so the assertion is as strong about the gate as before. Both arms still build their own definition of the minted result. Added the reach pin for the same lambda (`tblGate`, hits 2). Power: the twin with `tblGate` in place of `tblGateNo` goes RED (hits 2, intendedCovered 58); reverted. The feasible-decision `pickTable` stays covered by the reach pin only.
+
+Mutation A (exactly-once check off, `ats.len >= 1`), re-run: ALL GREEN, rc 0, 20 OK. The check has NO witness in this file. The 114l claim that the twin witnessed it was wrong (the twin was red with the check on). No more pins built for it. src restored (`git diff src` clean).
+
+Runs (rc, OK): mappedtbl 0, 20 OK; mapped_compound 0, 9 OK; tfuzzconcolicbridge 0, 13 OK. Probes removed.

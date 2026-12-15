@@ -102,8 +102,23 @@ proc pickTable(a, b: int): Table[int, int] =
 let tblLamPick = map(integers(0, 100000), integers(0, 100000),
                      proc(a, b: int): Table[int, int] = pickTable(a, b))
 
+proc pickTableDead(a, b: int): Table[int, int] =
+  ## `pickTable`'s shape with a combiner decision that cannot flip: `a` is
+  ## drawn from 0 .. 100000, so `a < 0` is infeasible and the flip of that
+  ## decision is unsat. `intendedCovered` counts a covered flip of ANY
+  ## decision, the combiner's own included (a `pickTable` twin reported 14
+  ## covers, every one a flip of its own `a > b`, with no native run ever
+  ## hitting the gate). Keeping the combiner's decision unflippable leaves the
+  ## gate's flips the only source of a cover, so `claimsNothing` still proves
+  ## no claim on the gate, at full strength, while both arms still build
+  ## their own definition of the minted call result.
+  if a < 0: {1: a, 2: a}.toTable
+  else: {1: a, 2: b}.toTable
+
 let tblLamPickNo = map(integers(0, 100000), integers(0, 100000),
-                       proc(a, b: int): Table[int, int] = pickTable(a, b))
+                       proc(a, b: int): Table[int, int] = pickTableDead(a, b))
+let tblLamPickDead = map(integers(0, 100000), integers(0, 100000),
+                         proc(a, b: int): Table[int, int] = pickTableDead(a, b))
 
 let tblLam = map(integers(0, 100000), integers(0, 100000),
                  proc(a, b: int): Table[int, int] = {1: a, 2: b}.toTable)
@@ -148,6 +163,8 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     reached run(tblLam, tblGate)
   test "a lambda calling a two-path table routine reaches its gate":
     reached run(tblLamPick, tblGate)
+  test "a lambda calling a two-path table routine with a dead arm reaches its gate":
+    reached run(tblLamPickDead, tblGate)
   test "twin: an infeasible lambda two-path table gate claims nothing":
     claimsNothing run(tblLamPickNo, tblGateNo)
   test "a lambda applying a named table routine twice reaches its gate":

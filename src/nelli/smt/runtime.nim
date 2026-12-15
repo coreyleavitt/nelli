@@ -13729,10 +13729,16 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       # join) names no finite key list: no prediction.
       let isTab = sv.kind == svTable
       let keyTy = if isTab: sv.tabKeyTy else: sv.setElemTy
-      if keyTy.kind notin {itInt, itBool}: return false
+      # Slice 114j: a string key, and a string or float value, join the int
+      # and bool cells. Each reads through the scalar arms above (a string's
+      # bytes, a float's bits, a NaN giving none), so only the term wrapping
+      # is new; the order is `flattenEntries`' for every kind.
+      if keyTy.kind notin {itInt, itBool, itString}: return false
+      let valLeaf = if isTab: tabValLeaf(sv.tabValTy) else: tvCell
       if isTab and (sv.tabDataMore.len > 0 or
-                    tabValLeaf(sv.tabValTy) != tvCell or
-                    sv.tabValTy.kind notin {itInt, itBool}): return false
+                    not (valLeaf in {tvStr, tvF32, tvF64} or
+                         (valLeaf == tvCell and
+                          sv.tabValTy.kind in {itInt, itBool}))): return false
       let ctx = if isTab: sv.tabSize.ctx else: sv.setSize.ctx
       let presentRaw = if isTab: sv.tabPresentRaw else: sv.setMembersRaw
       var keys = constFalseStoreKeys(ctx, presentRaw.raw)
@@ -13742,10 +13748,26 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       for k in keys.get:
         let present = wrap[Z3Bool](ctx, checkedSelect(ctx, presentRaw.raw, k))
         if not m.evalBool(present): continue
-        var one = @[cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, k)))]
+        var one: seq[ConcolicScalar]
+        if keyTy.kind == itString:
+          if not flattenModelValue(m, SymVal(kind: svString,
+              str: wrap[Z3String](ctx, k)), one, roots): return false
+        else:
+          one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, k)))
         if isTab:
-          one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx,
-            checkedSelect(ctx, sv.tabDataRaw.raw, k))))
+          let vr = checkedSelect(ctx, sv.tabDataRaw.raw, k)
+          case valLeaf
+          of tvStr:
+            if not flattenModelValue(m, SymVal(kind: svString,
+                str: wrap[Z3String](ctx, vr)), one, roots): return false
+          of tvF64:
+            if not flattenModelValue(m, SymVal(kind: svFloat64,
+                fp64: wrap[Z3Float64](ctx, vr)), one, roots): return false
+          of tvF32:
+            if not flattenModelValue(m, SymVal(kind: svFloat32,
+                fp32: wrap[Z3Float32](ctx, vr)), one, roots): return false
+          else:
+            one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, vr)))
         entries.add one
       let flat = flattenEntries(entries, isTab)
       # The model's own size must agree with the entries counted.

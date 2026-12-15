@@ -93,6 +93,11 @@ setVarShift = map(integers(0, 100000), integers(0, 100000),
                     result.incl a + 250000
                     result.incl b + 250000)
 
+let tblLam = map(integers(0, 100000), integers(0, 100000),
+                 proc(a, b: int): Table[int, int] = {1: a, 2: b}.toTable)
+let tblLamNo = map(integers(0, 100000), integers(0, 100000),
+                   proc(a, b: int): Table[int, int] = {1: a, 2: b}.toTable)
+
 suite "HRV-13h mapped table and set: walker version":
   test "floor":
     check parseInt(symexWalkerVersion) >= 944
@@ -104,6 +109,10 @@ suite "HRV-13h mapped table and set: a let-held mapped value":
     claimsNothing run(tblLetNo, tblGateNo)
   test "a mapped table built by []= reaches its gate":
     reached run(tblBuilt, tblGate)
+  test "a mapped table (lambda toTable) reaches its gate":
+    reached run(tblLam, tblGate)
+  test "twin: an infeasible lambda toTable gate claims nothing":
+    claimsNothing run(tblLamNo, tblGateNo)
   test "a mapped set (incl) reaches its gate":
     reached run(setLet, setGate)
   test "twin: an infeasible mapped set gate claims nothing":

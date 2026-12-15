@@ -28,6 +28,15 @@ proc pairGateNo(p: (int, int)) {.cover.} =
   if p[0] - p[1] == 250000: discard "gate"
   else: discard "miss"
 
+# Slice 114d': an array result, asymmetric in its two elements, so a
+# `flattenModelValue` that visits `svArray` elements in the wrong order
+# predicts [b, a] where native holds [a, b] and the claim is dropped.
+# Bounds: draws are 0..100000, so a - b == 77777 is feasible (measured:
+# the gate is reached, coverageHits == 2).
+proc arrGate(p: array[2, int]) {.cover.} =
+  if p[0] - p[1] == 77777: discard "gate"
+  else: discard "miss"
+
 template run(strat, prop: untyped): FuzzReport =
   block:
     let assist = concolicAssist(strat, prop)
@@ -55,6 +64,8 @@ var tupVar = map(integers(0, 100000), integers(0, 100000),
                  proc(a, b: int): (int, int) = (a, b + 1))
 var tupVarNo = map(integers(0, 100000), integers(0, 100000),
                    proc(a, b: int): (int, int) = (a, b + 1))
+var arrVar = map(integers(0, 100000), integers(0, 100000),
+                 proc(a, b: int): array[2, int] = [a, b])
 let diffLet = map(integers(0, 100000), integers(0, 100000),
                   proc(a, b: int): int = a - b)
 
@@ -87,6 +98,9 @@ suite "HRV-13h mapped var: a var under a mapped plan confirms":
 
   test "a var whose combining function builds a tuple":
     reached run(tupVar, pairGate)
+
+  test "a var whose combining function builds an array (element order)":
+    reached run(arrVar, arrGate)
 
   test "twin: an infeasible gate over the var claims nothing":
     claimsNothing run(diffVarNo, intGateNo)

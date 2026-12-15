@@ -512,6 +512,44 @@ proc binderPredOf(e: NimNode, vName, yName: string): Option[BinderPred] =
   if l.isNone or r.isNone: return none(BinderPred)
   some((opOpt.get, l.get.ax - r.get.ax, l.get.ay - r.get.ay, l.get.c - r.get.c))
 
+type PredCnf = seq[seq[BinderPred]]
+  ## Slice 114w6: a filter predicate in conjunctive normal form: the AND of
+  ## clauses, each the OR of linear comparisons.
+
+proc predCnfOf(e: NimNode, vName, yName: string, neg: bool,
+               budget: var int): Option[PredCnf] =
+  ## The predicate `e` (negated when `neg`) as CNF over linear comparisons.
+  ## `not` is pushed to the leaves by De Morgan and flips the comparison; `and`
+  ## concatenates clauses, `or` distributes. Anything else (a call, a
+  ## non-linear term) is none: the leaf stays free. `budget` bounds the
+  ## comparisons, and the clause product is bounded by the caller.
+  let e = unwrapValueExpr(e, vars = false)
+  let none0 = none(PredCnf)
+  if e.kind in {nnkPrefix, nnkCall} and e.len == 2 and
+     e[0].kind in {nnkSym, nnkIdent} and e[0].strVal == "not":
+    return predCnfOf(e[1], vName, yName, not neg, budget)
+  if e.kind in {nnkInfix, nnkCall} and e.len == 3 and
+     e[0].kind in {nnkSym, nnkIdent} and e[0].strVal in ["and", "or"]:
+    let l = predCnfOf(e[1], vName, yName, neg, budget)
+    if l.isNone: return none0
+    let r = predCnfOf(e[2], vName, yName, neg, budget)
+    if r.isNone: return none0
+    if (e[0].strVal == "and") != neg:
+      return some(l.get & r.get)
+    var prod: PredCnf
+    for cl in l.get:
+      for cr in r.get:
+        prod.add cl & cr
+        if prod.len > 8: return none0
+    return some(prod)
+  dec budget
+  if budget < 0: return none0
+  let p = binderPredOf(e, vName, yName)
+  if p.isNone: return none0
+  var q = p.get
+  if neg: q.op = negatePredOp(q.op)
+  some(@[@[q]])
+
 proc binderLeafOf(n: NimNode, yName: string): Option[BinderLeaf] =
   ## The `BinderLeaf` of `integers(..)` under any chain of literal-affine
   ## `map`s and linear `filter`s, else none (fail closed: the leaf stays
@@ -536,30 +574,46 @@ proc binderLeafOf(n: NimNode, yName: string): Option[BinderLeaf] =
     cur.lB = aff.get.a * cur.lB + aff.get.b
     cur.lA = aff.get.a * cur.lA
     return some(cur)
-  let p = binderPredOf(shape.body, shape.paramName, yName)
-  if p.isNone: return none0
-  let pr = p.get
-  let a = pr.dv * cur.lA
-  let b = pr.dv * cur.lB + pr.dc
-  if a == 0: return none0
-  let opLit = newLit(case pr.op
-    of poEq: ccoEq
-    of poNe: ccoNe
-    of poLt: ccoLt
-    of poLe: ccoLe
-    of poGt: ccoGt
-    of poGe: ccoGe)
-  let aLit = newLit(a)
-  let bLit = newLit(b)
-  if pr.dy == 0:
-    cur.conj.add quote do:
-      ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64)
-  else:
-    let rLit = newLit(-pr.dy)
-    cur.conj.add quote do:
-      ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64,
-                       refKind: crBinder, refA: `rLit`)
-    cur.hasRef = true
+  var budget = 8   # Slice 114w6: at most 8 comparisons, 8 clauses
+  let cnf = predCnfOf(shape.body, shape.paramName, yName, false, budget)
+  if cnf.isNone or cnf.get.len > 8: return none0
+  proc opLitOf(op: PredOp): NimNode =
+    newLit(case op
+      of poEq: ccoEq
+      of poNe: ccoNe
+      of poLt: ccoLt
+      of poLe: ccoLe
+      of poGt: ccoGt
+      of poGe: ccoGe)
+  proc conjOf(pr: BinderPred, a, b: int64): NimNode =
+    let opLit = opLitOf(pr.op)
+    let aLit = newLit(a)
+    let bLit = newLit(b)
+    if pr.dy == 0:
+      quote do:
+        ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64)
+    else:
+      let rLit = newLit(-pr.dy)
+      quote do:
+        ConcolicConjunct(drawIndex: 0, a: `aLit`, b: `bLit`, op: `opLit`, lit: 0'i64,
+                         refKind: crBinder, refA: `rLit`)
+  for clause in cnf.get:
+    var lits: seq[NimNode]
+    for pr in clause:
+      let a = pr.dv * cur.lA
+      if a == 0: return none0
+      lits.add conjOf(pr, a, pr.dv * cur.lB + pr.dc)
+      if pr.dy != 0: cur.hasRef = true
+    # the head clause literal carries the rest as `alts`
+    var head = lits[0]
+    if lits.len > 1:
+      let alts = newTree(nnkBracket, lits[1 .. ^1])
+      head = quote do:
+        block:
+          var nelliC = `head`
+          nelliC.alts = @(`alts`)
+          nelliC
+    cur.conj.add head
   some(cur)
 
 proc leafLayoutOf(n: NimNode): NimNode =
@@ -608,9 +662,11 @@ proc leafLayoutBase(n: NimNode): NimNode =
       # Slice 114w/114w': a filter chain over `integers(..)` that compares the
       # element with the enclosing `flatMap`'s parameter `y`: conjuncts
       # against that draw's shared variable.
-      if flatMapBinder.len > 0:
+      # Slice 114w6: and likewise a literal-only filter the single-comparison
+      # classifier declined (`and`/`or`/`not` over several comparisons).
+      block:
         let bl = binderLeafOf(n, flatMapBinder)
-        if bl.isSome and bl.get.hasRef:
+        if bl.isSome and (bl.get.hasRef or bl.get.conj.len > 0):
           let lA = newLit(bl.get.lA)
           let lB = newLit(bl.get.lB)
           let cs = newTree(nnkBracket, bl.get.conj)

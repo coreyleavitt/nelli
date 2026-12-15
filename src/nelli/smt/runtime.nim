@@ -13501,6 +13501,10 @@ type
     lit*: int64
     refKind*: ConcolicRefKind
     refA*: int64
+    alts*: seq[ConcolicConjunct]
+      ## Slice 114w6: further comparisons over the SAME draw, OR-ed with this
+      ## one (a clause of the filter's conjunctive normal form: `x < 10 or
+      ## x > 90`). A list of conjuncts is the AND of its clauses.
 
   ConcolicDrawMap* = proc (node: ChoiceNode): tuple[ok: bool, val: int64]
                        {.closure.}
@@ -14312,22 +14316,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   # reads must be of the kind its leaf's type takes and the trace must hold
   # every one; otherwise it was not the strategy that drew the trace and the
   # param stays free.
-  proc conjunctTerm(c: ConcolicConjunct, cv: Z3Int): Z3Bool =
-    let lhs = mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b)
-    let rhsLit = mkZ3IntLit(c.lit)
-    case c.op
-    of ccoEq: lhs == rhsLit
-    of ccoNe: lhs != rhsLit
-    of ccoLt: lhs <  rhsLit
-    of ccoLe: lhs <= rhsLit
-    of ccoGt: lhs >  rhsLit
-    of ccoGe: lhs >= rhsLit
-
-  proc outerTerm(c: ConcolicConjunct, cv, outer: Z3Int, bA, bB: int64): Z3Bool =
-    ## `(a*cv + b) op (refA*(bA*outer + bB) + lit)`
-    let lhs = mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b)
-    let rhs = mkZ3IntLit(c.refA * bA) * outer + mkZ3IntLit(c.refA * bB + c.lit)
-    case c.op
+  proc cmpTerm(op: ConcolicConjunctOp, lhs, rhs: Z3Int): Z3Bool =
+    case op
     of ccoEq: lhs == rhs
     of ccoNe: lhs != rhs
     of ccoLt: lhs <  rhs
@@ -14335,18 +14325,45 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     of ccoGt: lhs >  rhs
     of ccoGe: lhs >= rhs
 
+  proc usesBinder(c: ConcolicConjunct): bool =
+    if c.refKind == crBinder: return true
+    for a in c.alts:
+      if a.refKind == crBinder: return true
+    false
+
+  proc conjunctTerm(c: ConcolicConjunct, cv: Z3Int): Z3Bool =
+    ## The clause: the comparison OR-ed with its `alts` (literal sides).
+    result = cmpTerm(c.op, mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b),
+                     mkZ3IntLit(c.lit))
+    for a in c.alts:
+      result = result or cmpTerm(a.op, mkZ3IntLit(a.a) * cv + mkZ3IntLit(a.b),
+                                 mkZ3IntLit(a.lit))
+
+  proc outerTerm(c: ConcolicConjunct, cv, outer: Z3Int, bA, bB: int64): Z3Bool =
+    ## `(a*cv + b) op (refA*(bA*outer + bB) + lit)`, OR-ed over the `alts`
+    ## (each a literal or a binder comparison)
+    proc one(q: ConcolicConjunct): Z3Bool =
+      let lhs = mkZ3IntLit(q.a) * cv + mkZ3IntLit(q.b)
+      if q.refKind == crBinder:
+        cmpTerm(q.op, lhs, mkZ3IntLit(q.refA * bA) * outer +
+                           mkZ3IntLit(q.refA * bB + q.lit))
+      else:
+        cmpTerm(q.op, lhs, mkZ3IntLit(q.lit))
+    result = one(c)
+    for a in c.alts: result = result or one(a)
+
   proc binderResolvable(lay: ConcolicLayout): bool =
     ## every `crBinder` conjunct of a leaf names its own draw and has an
     ## enclosing `flatMap` first draw to resolve against
     for c in lay.lConjuncts:
-      if c.refKind == crBinder and (c.drawIndex != 0 or binders.len == 0):
+      if usesBinder(c) and (c.drawIndex != 0 or binders.len == 0):
         return false
     true
 
   proc refsBinder(lay: ConcolicLayout): bool =
     if lay.kind == clLeaf:
       for c in lay.lConjuncts:
-        if c.refKind == crBinder: return true
+        if usesBinder(c): return true
     if lay.kind in {clProduct, clRepeat, clList, clThen, clTable, clSet,
                     clOneOf, clAffine}:
       for q in lay.parts:
@@ -14363,7 +14380,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       initialPC.add c
     drawOverrides[i] = some(bvDraw)
     for c in lay.lConjuncts:
-      if c.refKind == crBinder:
+      if usesBinder(c):
         # the element's own variable, against the outer draw's shared one
         let bd = binders[^1]
         pendingOuter.add (toZ3Int(bvDraw), bd.j, c, bd.bA, bd.bB)
@@ -14973,7 +14990,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # draw, or a binder with none in scope, declines growth (fail closed).
       if growable:
         for c in el0.lConjuncts:
-          if c.drawIndex != 0 or (c.refKind == crBinder and binders.len == 0):
+          if c.drawIndex != 0 or (usesBinder(c) and binders.len == 0):
             growable = false
       var slotInts: seq[Z3Int]
       if growable and not stringBacked:
@@ -14997,7 +15014,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if growable:
         for k in 0 ..< growMax:
           for c in el0.lConjuncts:
-            if c.refKind == crBinder:
+            if usesBinder(c):
               let bd = binders[^1]
               pendingOuter.add (slotInts[k], bd.j, c, bd.bA, bd.bB)
             else:

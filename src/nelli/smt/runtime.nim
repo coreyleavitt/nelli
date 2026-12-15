@@ -13894,6 +13894,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var initialPC: seq[Z3Bool]
   var concreteEq: seq[Z3Bool]
   var unrepairable: seq[Z3Bool]   ## HRV-114n': see `unrepairableDomains`
+  var pendingCross: seq[tuple[j: int, c: ConcolicConjunct]]
+    ## HRV-114s'': a conjunct stated on ANOTHER draw than the binding that
+    ## carries it. Which variable the flip solves for that draw is known
+    ## only once every binding is made, so it is stated after them all.
   var growths: seq[ConcolicGrowth]
   var choices: seq[ConcolicChoice]
   var assumedVars: HashSet[string]
@@ -14025,7 +14029,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           initialPC.add t
           unrepairable.add t
         else:
-          initialPC.add conjunctTerm(c, drawVars[j].zi)
+          pendingCross.add (j, c)
     if lay.lA == 1 and lay.lB == 0: bvDraw
     else: binBV(binBV(bvDraw, bvConst(ty, lay.lA), `*`), bvConst(ty, lay.lB), `+`)
 
@@ -14592,6 +14596,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedChoices = choices.len
       let savedConcretized = counters.paramsConcretized
       let savedBound = bound.len
+      let savedUnrep = unrepairable.len
+      let savedCross = pendingCross.len
       var cur = 0
       var ok = true
       let sv = bindLayout(p.ty, b.layout, p.name, cur, true, p.isStringBacked, ok)
@@ -14602,6 +14608,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         env[p.name] = sv
         continue
       initialPC.setLen(savedPC)
+      unrepairable.setLen(savedUnrep)
+      pendingCross.setLen(savedCross)
       concreteEq.setLen(savedEq)
       drawOverrides = savedOverrides
       growths.setLen(savedGrowths)
@@ -14780,6 +14788,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             # solves and is kept in every attempt (see `layoutIntLeaf`).
             let cv = if own and useBV: toZ3Int(drawOverrides[b.tDrawIndex].get)
                      else: drawVars[c.drawIndex].zi
+            if not own:
+              pendingCross.add (c.drawIndex, c)
+              continue
             let lhs = mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b)
             let rhsLit = mkZ3IntLit(c.lit)
             let conj =
@@ -14798,6 +14809,18 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           env[p.name] = concretizeFromChoiceNode(p.ty, trace[b.tDrawIndex], useBV)
         else:
           env[p.name] = concolicScalarLiteral(p.ty, useBV, 0'i64)
+
+  # HRV-114s'': a conjunct on another draw is stated over the variable the
+  # flip solves for that draw (`drawOverrides`) and kept in every attempt;
+  # a draw no binding solves for (not modelled) keeps the idealized variable
+  # in the relaxable path condition only.
+  for (j, c) in pendingCross:
+    if j < drawOverrides.len and drawOverrides[j].isSome:
+      let t = conjunctTerm(c, toZ3Int(drawOverrides[j].get))
+      initialPC.add t
+      unrepairable.add t
+    else:
+      initialPC.add conjunctTerm(c, drawVars[j].zi)
 
   # ---- Step 3: follow the concrete trace, collecting modelable constraints
   let exitClock = newExitClock()

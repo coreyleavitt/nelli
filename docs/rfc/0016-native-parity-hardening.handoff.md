@@ -7990,3 +7990,60 @@ counts each > 50).
 **Remains.** A bool first draw (`gkBool`) and an arm that does not compare with
 y keep y pinned. Two symbolic multiplications stay Int-nonlinear. cpp and
 sweeps not run.
+
+## 2026-12-15 Slice 114w4: overflow in the guard interpreters is a decline -- wip/w5-xconj
+
+**Closes** the latent defect 114w'' recorded: `evalPredicate` raised
+`OverflowDefect` on `a*x+b` overflow and `bindLayout` did not catch it, so a
+recorded draw near the int64 limits crashed the concolic assist (and the fuzz
+run) instead of declining.
+
+**Change.** `transparency.nim`: `mulChecked`, `addChecked` (never raise) and
+`evalPredicateChecked` (1 / 0 / -1 decline when the product OR the sum leaves
+int64). `evalGuardProgram` uses it for `gkPred`; `bindLayout` computes the
+guard value `lA*draw+lB` with the same checked ops and declines the layout on
+overflow. `guardProgramTerm` gains a side condition on the product `a*x` as
+well as on `a*x+b`, so both interpreters decline on the same set. This is
+stricter than user code in one corner (user code computing `(y-5e18)+y` does
+not overflow where the extracted `2*y-5e18` has the intermediate `2*y` out of
+range): a decline, never a wrong answer. `evalPredicate` itself is unchanged
+(its algebra test still uses it). The other sites in `evalGuardProgram` were
+audited and were already checked declines: add, sub, mul, neg and abs of
+low(int64), `div`/`mod` by zero and low/-1, shifts outside 0..63.
+
+**Tests** (`tests/tsymex_0016_hrv114w4_guard_edges.nim`, 3, registered after
+`114w3_guard_symbolic`): an end-to-end run through `concolicAssist` + `fuzz`
+with the corpus above (completes, `coverageHits >= 1`); unit edges (predicate
+overflow on product and sum, neg/abs of low, `low div -1`, shift 64); a
+differential of 400 random overflow-prone predicates x 6 edge inputs calling
+`evalGuardProgram` directly (no try/except), symbolic sat iff concrete == 1,
+declines > 50, true > 20, false > 20.
+- RED: the end-to-end test aborted the binary with `Unhandled exception: over-
+  or underflow [OverflowDefect]` at `bindLayout` -> `evalGuardProgram` ->
+  `evalPredicate`.
+- GREEN 3/3.
+- Mutations, all reverted with `git checkout src/`: (a) the raising multiply
+  restored in `evalPredicateChecked`: all three tests FAILED with
+  OverflowDefect. (c) concrete side wraps (`*%`, `+%`) while the symbolic side
+  keeps its side conditions: the end-to-end test and the unit edges FAILED and
+  the differential FAILED with "concrete=1 symbolic=zsUnsat" lines.
+- Neighbours (c, 0 FAILED): `114w3` 5, `114w2` 8, `114w_xconj_grow` 8,
+  `114u` 8, `114u2` 8, `114u4` 8, `114u5` 8, `k2a_census` 24,
+  `phase15_CR2_cachekey` 12. No walker bump.
+
+**Rejected, stated plainly.** The brief's second half (a bool first draw)
+was DROPPED. A bool operand on `guardProgramTerm` and tests for it were built
+and then removed as dormant substrate: no product caller passed the operand.
+The reach premise also failed: the arm a bool draw selects fixes the bool's
+value, so leaving it free within the arm reaches nothing; a gate that needs
+the other arm needs the other arm's layout. A rewrite of the reach test into
+a characterisation (`not gateHit`) was likewise rejected as a weakened
+assertion and removed. The bool reach test was RED before any change.
+
+**Next slice: cross-arm.** A gate that needs the other arm's layout, for int
+and bool guards alike (a bind that can lay the draws out under an arm the
+recorded draw did not select). Not started here.
+
+**Traps.** User code may not overflow where the extracted affine form does
+(intermediate product); the layout declines there. A run that raises inside a
+fuzz iteration aborts the whole test binary, hiding later tests in the log.

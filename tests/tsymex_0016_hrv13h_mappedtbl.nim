@@ -36,6 +36,25 @@ proc tblIFGate(t: Table[int, float]) {.cover.} =
   if t.len == 2 and t[1] == 77777.0: discard "gate"
   else: discard "miss"
 
+proc tblSOrdGate(t: Table[string, int]) {.cover.} =
+  # Reached only when the key "77777" holds the second write and the other
+  # key is another string: the prediction's entry order is what the native
+  # confirm compares.
+  if t.len == 2 and "77777" in t and t["77777"] == 2: discard "gate"
+  else: discard "miss"
+
+proc tblFKGate(t: Table[float, int]) {.cover.} =
+  if t.len == 2 and 77777.0 in t: discard "gate"
+  else: discard "miss"
+
+proc tblIF32Gate(t: Table[int, float32]) {.cover.} =
+  if t.len == 2 and t[1] == 77777'f32: discard "gate"
+  else: discard "miss"
+
+proc setFGate(s: HashSet[float]) {.cover.} =
+  if s.len == 2 and 77777.0 in s: discard "gate"
+  else: discard "miss"
+
 proc setSGate(s: HashSet[string]) {.cover.} =
   if "77777" in s: discard "gate"
   else: discard "miss"
@@ -253,6 +272,55 @@ setVarStrShift = map(integers(0, 100000), integers(0, 100000),
                        result.incl $(a + 250000)
                        result.incl $(b + 250000))
 
+var tblVarSOrd = map(integers(0, 100000), integers(0, 100000),
+                     proc(a, b: int): Table[string, int] =
+                       result[$a] = 1
+                       result[$b] = 2)
+var tblVarSOrdShift = map(integers(0, 100000), integers(0, 100000),
+                          proc(a, b: int): Table[string, int] =
+                            result[$a] = 1
+                            result[$b] = 2)
+tblVarSOrdShift = map(integers(0, 100000), integers(0, 100000),
+                      proc(a, b: int): Table[string, int] =
+                        result[$(a + 250000)] = 1
+                        result[$(b + 250000)] = 2)
+var tblVarFK = map(integers(0, 100000), integers(0, 100000),
+                   proc(a, b: int): Table[float, int] =
+                     result[float(a)] = 1
+                     result[float(b)] = 2)
+var tblVarFKShift = map(integers(0, 100000), integers(0, 100000),
+                        proc(a, b: int): Table[float, int] =
+                          result[float(a)] = 1
+                          result[float(b)] = 2)
+tblVarFKShift = map(integers(0, 100000), integers(0, 100000),
+                    proc(a, b: int): Table[float, int] =
+                      result[float(a) + 250000.0] = 1
+                      result[float(b) + 250000.0] = 2)
+var setVarF = map(integers(0, 100000), integers(0, 100000),
+                  proc(a, b: int): HashSet[float] =
+                    result.incl float(a)
+                    result.incl float(b))
+var setVarFShift = map(integers(0, 100000), integers(0, 100000),
+                       proc(a, b: int): HashSet[float] =
+                         result.incl float(a)
+                         result.incl float(b))
+setVarFShift = map(integers(0, 100000), integers(0, 100000),
+                   proc(a, b: int): HashSet[float] =
+                     result.incl float(a) + 250000.0
+                     result.incl float(b) + 250000.0)
+var tblVarIF32 = map(integers(0, 100000), integers(0, 100000),
+                     proc(a, b: int): Table[int, float32] =
+                       result[1] = float32(a)
+                       result[2] = float32(b))
+var tblVarIF32Shift = map(integers(0, 100000), integers(0, 100000),
+                          proc(a, b: int): Table[int, float32] =
+                            result[1] = float32(a)
+                            result[2] = float32(b))
+tblVarIF32Shift = map(integers(0, 100000), integers(0, 100000),
+                      proc(a, b: int): Table[int, float32] =
+                        result[1] = float32(a) + 250000'f32
+                        result[2] = float32(b) + 250000'f32)
+
 proc capTbl(a, b: int): Table[int, int] =
   var t = initTable[int, int](a mod 4 + 1)
   t[1] = a
@@ -340,6 +408,22 @@ suite "HRV-13h mapped table and set: a var-held mapped value":
     claimsNothing run(tblVarIFShift, tblIFGate)
   test "twin: a HashSet[string] var reassigned to a shifted function claims nothing":
     claimsNothing run(setVarStrShift, setSGate)
+  test "a var-held mapped Table[string, int] gated on a value reaches its gate":
+    reached run(tblVarSOrd, tblSOrdGate)
+  test "twin: a value-gated Table[string, int] var reassigned claims nothing":
+    claimsNothing run(tblVarSOrdShift, tblSOrdGate)
+  test "a var-held mapped Table[float, int] reaches its gate":
+    reached run(tblVarFK, tblFKGate)
+  test "twin: a Table[float, int] var reassigned to a shifted function claims nothing":
+    claimsNothing run(tblVarFKShift, tblFKGate)
+  test "a var-held mapped HashSet[float] reaches its gate":
+    reached run(setVarF, setFGate)
+  test "twin: a HashSet[float] var reassigned to a shifted function claims nothing":
+    claimsNothing run(setVarFShift, setFGate)
+  test "a var-held mapped Table[int, float32] reaches its gate":
+    reached run(tblVarIF32, tblIF32Gate)
+  test "twin: a Table[int, float32] var reassigned to a shifted function claims nothing":
+    claimsNothing run(tblVarIF32Shift, tblIF32Gate)
 
 suite "HRV-13h mapped table and set: a computed initTable capacity":
   test "a mapped table built by initTable(a mod 4 + 1) reaches its gate":

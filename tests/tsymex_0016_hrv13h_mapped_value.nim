@@ -4,8 +4,9 @@
 ## infeasible-gate twin that claims nothing. The domain keeps the arm the gate
 ## needs rare (a tenth or a half percent of the draws), so no seed starts in
 ## it and the gate is reached only through the joined `ite`. Refuting twins:
-## a `case` over a string selector, and over an opaque (foreign) call, keep the
-## decision path and claim nothing. Split from `_mapped_decision` for memory
+## a `case` over an opaque (foreign) call claims nothing. A `case` over a
+## string selector is not joined either; it keeps the decision path, which
+## reaches the feasible gate in two hops (not at the one-hop budget of 8). Split from `_mapped_decision` for memory
 ## (about 7 campaigns per binary).
 
 import std/[unittest, strutils]
@@ -105,14 +106,40 @@ suite "HRV-13e item 2 mapped: an elif chain and a case expression are one ite":
                              of true: a - b - 90000
                              of false: 0)), rareGate)
 
-  test "twin: a `case` over a string selector keeps the decision path":
+  test "a `case` over a string selector is reached on the decision path, two hops":
     # A string selector is not ordinal: its `of` guards are not marked
-    # `ifValue`, so the followed arm is a recorded decision as before and the
-    # rare arm is not reached. (The decision path's `intendedCovered` is not
-    # pinned: it counts solved decision flips, which this twin has.)
-    let r = run(map(integers(0, 100000), integers(0, 100000),
+    # `ifValue`, so the followed arm is a recorded decision, not a joined
+    # `ite`. The gate is FEASIBLE (any a in 90000..99999 with
+    # a - b - 90000 == 2222), and it is reached in two hops: a flip of the
+    # case decision to the `"9"` arm, then a flip of the gate on that seed,
+    # whose path keeps the case decision's truth (slice 114o conjoins every
+    # earlier decision, closure-internal ones included). Before 114o the
+    # gate flip omitted that truth, the solver took the `else` arm where the
+    # mapped value is free, and the replay missed (ccoUnrelatedCoverage).
+    # Measured (seed 42, probe tests/zz_probe_mv.nim, c): 15 iterations hits
+    # 1 and the native gate never ran; 30 iterations hits 2 (native gate ran
+    # 6 times); 60 hits 2, intendedCovered 94. With the prior-decisions
+    # conjunct off, 60 iterations hit 1 (unrelated coverage 56 of 114 flips).
+    reached run(map(integers(0, 100000), integers(0, 100000),
                     proc(a, b: int): int =
                       (case $(a div 10000)
                        of "9": a - b - 90000
                        else: 0)), rareGate)
-    check r.coverageHits == 1
+
+  test "twin: a `case` over a string selector is not the one-hop joined ite":
+    # The ordinal `case` reaches the gate at 8 iterations (one hop, joined
+    # `ite`; the sibling pin above, measured hits 2). The string selector at
+    # the same budget, and at 15, does not (measured hits 1, native gate
+    # never ran): it needs the decision path's second hop.
+    let r8 = runN(map(integers(0, 100000), integers(0, 100000),
+                      proc(a, b: int): int =
+                        (case $(a div 10000)
+                         of "9": a - b - 90000
+                         else: 0)), rareGate, 8)
+    check r8.coverageHits == 1
+    let r15 = runN(map(integers(0, 100000), integers(0, 100000),
+                       proc(a, b: int): int =
+                         (case $(a div 10000)
+                          of "9": a - b - 90000
+                          else: 0)), rareGate, 15)
+    check r15.coverageHits == 1

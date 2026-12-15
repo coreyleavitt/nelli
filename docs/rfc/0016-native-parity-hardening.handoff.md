@@ -7484,3 +7484,17 @@ RED (a84ac36a+tests): the three reach pins (table, set, table-with-zero-keys) FA
 
 Neighbours (c; rc, OK/FAILED): tableset 0 16/0; hrv13c_concolic_draws 0 7/0; hrv81d_floatset 0 13/0; mappedtbl 0 56/0; tablegrow 0 13/0; tablegrow_reach 0 4/0; tfuzzconcolicbridge 0 13/0; CR2_cachekey 0 12/0; int124b_termtable 0 10/0; int64_totable 0 7/0; k4a_table 0 7/0; k9cg_unbacked_table 0 1/0; prc05l_tableview 0 8/0; prc42e_counttable 0 16/0; 163rev_table_elem 0 6/0; phase5_table 0 2/0. Not run: cpp, eos, sweeps, the other float suites (none draw through concolicAssist).
 Not done: a pin for the foldBound zero fold; float32 draws; a float VALUE key combination beyond int values (value types unchanged: int, bool, string).
+
+### Slice 114o gate red (HRV-13h): the string-selector twin's second hit is a precision gain
+
+Red: `tsymex_0016_hrv13h_mapped_value`, `twin: a case over a string selector keeps the decision path`, `r.coverageHits == 1` was 2 after 5d1bad63 (green at cf6b9064).
+
+Verdict: legitimate. The gate (`x == 2222`) is feasible, and the hit is a native one: a probe (`tests/zz_probe_mv.nim`, removed) counted native `rareGate` calls with `x == 2222` (0 at 8 and 15 iterations, 6 at 30, 16 at 60) and every solved flip at 30/60 iterations was `ccoIntendedCovered` (`intendedCovered` 39 and 94), none a fuzz-luck hit (the domain keeps the arm at a tenth of the draws and no seed starts in it).
+
+Mechanism. A string selector is not joined as an `ifValue` ite, so the case arm is a recorded decision inside the closure descent whose pc never joins the calling path. Hop 1: a flip of the case decision gives a seed in the `"9"` arm. Hop 2: a flip of the gate on that seed. Before 114o that query lacked the case decision's truth, so the solver took the `else` arm where the mapped value is free, satisfied `x == 2222` there, and the replay (which takes `"9"`) missed: ccoUnrelatedCoverage. With the prior decisions conjoined the gate flip is confined to the arm whose axiom defines the value and is solved to `a - b - 90000 == 2222`. Measured (seed 42, c), prior-truths off vs on, 60 iterations: unrelated coverage 56 of 114 flips vs 20 of 114 (flip outcomes 94 solved plus 20 unsat vs 114 solved); hits 1 vs 2. The ordinal sibling (joined ite) reaches at 8 iterations either way (hits 2, native gate 5).
+
+Re-pin (what still holds: the string selector is not ifValue-joined, it needs the decision path's two hops). The twin is replaced by two tests: `a case over a string selector is reached on the decision path, two hops` (60 iterations, `reached`: hits 2, intendedCovered > 0, paramsConcretized 0; measured 30 and 60 reach, 15 does not) and `twin: a case over a string selector is not the one-hop joined ite` (hits 1 at 8 and at 15 iterations, both measured; the ordinal case reaches at 8). No budget raised; the bounds are the measured readings above. Header comment updated.
+
+Mutation: `for j in 0 ..< targetBranchIndex` in `runConcolicFlipImpl`'s priorTruths replaced by `0 ..< 0`: exactly `a case over a string selector is reached on the decision path, two hops` FAILED (hits 1, line 36), 8 others OK; reverted. The not-joined twin stays OK in both states, as it should (it pins the budget bound, not the conjunct).
+
+Suites (c, rc / OK / FAILED, one run each, `NELLI_MEM_MB=22000`, 900): hrv13h_mapped_value 0/9/0; hrv13h_mapped_decision 0/7/0; hrv13h_mapped 0/10/0; hrv13h_mappedtbl 0/56/0; tfuzzconcolicbridge 0/13/0. Not run: cpp, eos, any sweep or gate.

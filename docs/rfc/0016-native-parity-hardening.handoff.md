@@ -7784,3 +7784,56 @@ no FAILED.
 
 **Remains.** Non-integer opaque maps (a float or string result) still bind as
 before, unsteered. The cpp backend and any sweep or gate were not run.
+
+## 2026-12-15 Slice 114w: a grown list element states its conjuncts over the draw each one names -- wip/w5-xconj
+
+**Finding (Step 1).** `drawIndex` on a layout leaf is RELATIVE to the leaf's own
+draw (0 = itself; `layoutIntLeaf` reads `trace[i + drawIndex]`). The only
+producer of a layout conjunct is `leafLayoutBase` (`concolic.nim`), which
+flattens a `filter` descriptor with `bindingExprFor(desc, newLit(0))`: every
+emitted conjunct has `drawIndex` 0, and its operand is a LITERAL
+(`(a*x + b) op lit`). So neither posed shape arises from a real strategy.
+(a) an element filter on an OUTER draw (`x > y`, `y` a closure parameter) is
+not a modelled conjunct; measured end to end (`flatMap` into `lists(..filter..)`):
+`coverageHits` 1, `intendedCovered` 0, 60 iterations, nothing claimed, now
+pinned. It is also inexpressible as a relative index, since the offset to one
+absolute outer draw differs for every slot. (b) a sibling within an element:
+growth needs a `clLeaf` element, which has no siblings. What the relative index
+does express is a fixed stride, i.e. the previous element (offset -2: the flag
+then the element), so that is what is built and tested at the unit level.
+
+**Change (`smt/runtime.nim`, `clList` growth).** Slot `k`'s element is draw
+`conts[^1] + 1 + 2k`; a conjunct names draw `that + drawIndex`:
+- an earlier or the same slot: that slot's variable (own draw = 0);
+- a recorded integer draw before the final flag (an outer draw, a recorded
+  element): stated after all bindings over `drawOverrides[j]` via
+  `pendingCross` (the one shared variable, never a per-slot copy);
+- anything else (a flag, a later slot, outside the trace, a non-integer draw)
+  declines growth, fail closed.
+Grown-slot conjuncts are now also `unrepairable`, as a recorded element's are
+(114s'): before, the optimistic relaxation could drop them (unit twins claimed
+covered). Slot conjuncts are stated for every candidate slot whether or not the
+list ends up that long (sound; a slot past the final length is unconstrained
+by its own flag).
+
+**Tests.** `tests/tsymex_0016_hrv114w_xconj_grow.nim` (6, registered next to
+`tsymex_0016_hrv114v_opaque_map`). RED on the old source: "grown slots state the
+conjunct over the previous element" FAILED (growth declined). The infeasible
+twins pass trivially there (decline) and discriminate under mutation. GREEN 6/6.
+`tsymex_0016_hrv13h_declines` re-pinned: offsets 1, -1, 2, -100 decline;
+offsets 0 and -2 and the conjunct-free layout grow (6/6 OK).
+- Mutation 1 (unshared: the recorded-draw conjunct over a fresh variable):
+  RED, "slot 0's conjunct is over the one recorded element every slot shares".
+- Mutation 2 (off-by-one in the remap for negative offsets): RED, 4 FAILED
+  (the previous-element, shared, contradiction and fail-closed tests).
+Both reverted with `git checkout src/`.
+
+**No bump.** `symexWalkerVersion` unchanged: runtime-only, the walker is
+untouched; `tsymex_phase15_CR2_cachekey` 12 OK.
+
+**Neighbours (c, 0 FAILED).** `114s_filter_grow` 7, `114s2_flip_conjunct` 5,
+`13h_declines` 6, `13e_list_grow` 15, `k2a_census` 24, `CR2_cachekey` 12.
+
+**Remains.** No e2e for the previous-element or outer-draw shapes: no strategy
+emits them (the day a layout emitter writes a non-zero `drawIndex`, add one).
+Table/set entry growth still declines on any conjunct. cpp, sweeps not run.

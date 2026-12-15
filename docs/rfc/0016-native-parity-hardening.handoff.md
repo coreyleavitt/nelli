@@ -8141,7 +8141,7 @@ every y; no gate hit, `coverageHits == 1`, no crash.
 
 **Traps.** `mkInt` is cint-only; use `mkZ3IntLit` for any int64.
 
-### Slice 114x: nim-z3 `mkInt` exact for every int (RFC-0016)
+## 2026-12-15 Slice 114x: nim-z3 `mkInt` exact for every int -- wip/w5-xconj
 
 **Closes** the crash class 114w4' found three instances of. nim-z3's
 `mkInt(ctx, n: int)` narrowed with `cint(n)`: `RangeDefect` for any value

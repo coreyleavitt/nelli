@@ -14,14 +14,6 @@ import nelli
 import nelli/concolic
 import nelli/symex
 
-proc intGate(x: int) {.cover.} =
-  if x == 77777: discard "gate"
-  else: discard "miss"
-
-proc intGateNo(x: int) {.cover.} =
-  if x == 500: discard "gate"
-  else: discard "miss"
-
 template run(strat, prop: untyped): FuzzReport =
   block:
     let assist = concolicAssist(strat, prop)
@@ -57,27 +49,43 @@ suite "114u: walker version":
   test "floor":
     check parseInt(symexWalkerVersion) >= 700
 
+# The arms differ in LAYOUT (a leaf scaled by 2 against a plain one): a
+# scalar result is bound to the draw whichever arm is chosen, and arms that are
+# both a bare `integers` have the same layout, so neither could tell a wrong
+# arm from the right one.
+proc pairGateNo(p: (int, int)) {.cover.} =
+  if p[0] - p[1] == 250000: discard "gate"
+  else: discard "miss"
+
+proc small(): Strategy[(int, int)] =
+  map(integers(0, 10), integers(0, 10).map(proc(x: int): int = x * 2))
+
+proc big(): Strategy[(int, int)] =
+  map(integers(0, 100000), integers(0, 100000))
+
 suite "114u: branching flatMap":
-  test "a gate in the arm the recorded draw does not take is reached":
+  test "a gate in the arm the recorded draw selects is reached":
+    # With the first draw recorded as 1 (half the iterations) the arm is
+    # `big`; binding `small`'s layout there mis-solves the scaled leaf.
     reached run(integers(0, 1).flatMap(
-                  proc(x: int): Strategy[int] =
-                    (if x == 0: integers(0, 10) else: integers(1000, 100000))),
-                intGate)
+                  proc(x: int): Strategy[(int, int)] =
+                    (if x == 0: small() else: big())),
+                pairGate)
 
   test "twin: a gate no arm can satisfy claims nothing":
     claimsNothing run(integers(0, 1).flatMap(
-                        proc(x: int): Strategy[int] =
-                          (if x == 0: integers(0, 10)
-                           else: integers(1000, 100000))),
-                      intGateNo)
+                        proc(x: int): Strategy[(int, int)] =
+                          (if x == 0: small() else: big())),
+                      pairGateNo)
 
   test "an elif chain binds the arm its guard selects":
-    reached run(integers(0, 2).flatMap(
-                  proc(x: int): Strategy[int] =
-                    (if x == 0: integers(0, 10)
-                     elif x == 1: integers(1000, 100000)
-                     else: integers(0, 5))),
-                intGate)
+    # Guard 0 never holds; guard 1 selects `big`; `else` is `small`.
+    reached run(integers(0, 1).flatMap(
+                  proc(x: int): Strategy[(int, int)] =
+                    (if x < 0: small()
+                     elif x == 1: big()
+                     else: small())),
+                pairGate)
 
 suite "114u: branching user combinator":
   test "a literal argument folds the guard":

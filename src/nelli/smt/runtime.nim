@@ -13733,13 +13733,13 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       # and bool cells. Each reads through the scalar arms above (a string's
       # bytes, a float's bits, a NaN giving none), so only the term wrapping
       # is new; the order is `flattenEntries`' for every kind.
-      # A float64 key's cell is its IEEE bits (`floatKeyCell`), the
-      # pattern `flattenConcolic` sorts by. A zero key and a NaN key give
-      # none: `-0.0` and `0.0` are one native key but the cell folds both
-      # onto +0.0, while native keeps the bits of the FIRST inserted, and a
-      # NaN is never found. A float32 key's cell is its 32 bits, not the
-      # float64 bits the native flattening casts to: no prediction.
-      if keyTy.kind notin {itInt, itBool, itString, itFloat64}: return false
+      # A float key's cell is its IEEE bits (`floatKeyCell`): a float64's
+      # are the pattern `flattenConcolic` sorts by, a float32's 32 bits are
+      # widened to float64 bits as native does. A zero cell is `+0.0`
+      # (native folds a zero key the same way, `canonZeroKey`); a NaN key
+      # is never found and gives no prediction.
+      if keyTy.kind notin {itInt, itBool, itString, itFloat64, itFloat32}:
+        return false
       let valLeaf = if isTab: tabValLeaf(sv.tabValTy) else: tvCell
       if isTab and (sv.tabDataMore.len > 0 or
                     not (valLeaf in {tvStr, tvF32, tvF64} or
@@ -13760,11 +13760,22 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
               str: wrap[Z3String](ctx, k)), one, roots): return false
         else:
           let kc = m.evalInt(wrap[Z3BitVec[64]](ctx, k))
-          if keyTy.kind == itFloat64 and
-             (kc == 0 or kc == 0x7FF8_0000_0000_0000'i64 or
-              (kc and 0x7FF0_0000_0000_0000'i64) == 0x7FF0_0000_0000_0000'i64 and
-              (kc and 0x000F_FFFF_FFFF_FFFF'i64) != 0): return false
-          one.add cscInt(kc)
+          if keyTy.kind == itFloat64:
+            # A NaN is never found; a zero cell is `+0.0` (the sign folded,
+            # as `flattenConcolic` folds it for a native key).
+            if kc == 0x7FF8_0000_0000_0000'i64 or
+               (kc and 0x7FF0_0000_0000_0000'i64) == 0x7FF0_0000_0000_0000'i64 and
+               (kc and 0x000F_FFFF_FFFF_FFFF'i64) != 0: return false
+            one.add cscInt(kc)
+          elif keyTy.kind == itFloat32:
+            # The 32-bit cell widened (exact) to the float64 bits native
+            # flattens a float32 key to.
+            let b32 = uint32(kc and 0xFFFF_FFFF'i64)
+            if (b32 and 0x7F80_0000'u32) == 0x7F80_0000'u32 and
+               (b32 and 0x007F_FFFF'u32) != 0: return false
+            one.add cscInt(cast[int64](float64(cast[float32](b32))))
+          else:
+            one.add cscInt(kc)
         if isTab:
           let vr = checkedSelect(ctx, sv.tabDataRaw.raw, k)
           case valLeaf

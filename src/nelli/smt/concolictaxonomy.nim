@@ -776,6 +776,15 @@ proc flattenEntries*(entries: seq[seq[ConcolicScalar]], isTable: bool
   result.add cscInt(uniq.len.int64)
   for e in uniq: result.add e
 
+func canonZeroKey*(one: var seq[ConcolicScalar]) =
+  ## A float table or set key's zero is one key: `-0.0 == 0.0` and both hash
+  ## alike, but the native table keeps the bits of whichever was inserted
+  ## first. The flattened form folds `-0.0` onto `+0.0` (as the walker's
+  ## `floatKeyCell` does), so a native value and a prediction agree modulo
+  ## the sign of a zero key.
+  if one.len > 0 and not one[0].isStr and one[0].i == low(int64):
+    one[0].i = 0
+
 proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
   ## Flatten a native value into the concrete form, in the order the IR lays
   ## its parts out. False (and `o` unspecified) for a type with no flat form
@@ -812,7 +821,9 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
     var entries: seq[seq[ConcolicScalar]]
     for k, v in x.pairs:
       var one: seq[ConcolicScalar]
-      if not flattenConcolic(k, one) or not flattenConcolic(v, one): return false
+      if not flattenConcolic(k, one): return false
+      when typeof(k) is SomeFloat: canonZeroKey(one)
+      if not flattenConcolic(v, one): return false
       entries.add one
     o.add flattenEntries(entries, true)
     true
@@ -821,6 +832,7 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
     for k in x:
       var one: seq[ConcolicScalar]
       if not flattenConcolic(k, one): return false
+      when typeof(k) is SomeFloat: canonZeroKey(one)
       entries.add one
     o.add flattenEntries(entries, false)
     true

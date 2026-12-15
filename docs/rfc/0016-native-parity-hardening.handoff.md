@@ -7573,3 +7573,17 @@ Fix: `closureBodyCallerSurvivorPc` (threadvar, `walk_expr.nim`) composes `curren
 Results (c, `dt-bounded.sh ... 900`, one build each): RED = the range-bound test FAILED (crashed); GREEN = `closure_path` rc 0; mutation (record `p.defectSurvivorPc` only) = the range-bound test FAILED, restored. Neighbours: `tsymex_0016_hrv13h_mapped_value` rc 0 (9 OK), `tfuzzconcolicbridge` rc 0 (13 OK).
 
 Not done: the CR2_cachekey suite itself was not run (only its pin edited), cpp, eos, sweeps, `tsymex_0016_hrv13h_flipmemo` and other concolic neighbours.
+
+### Slice 114q: a Defect raised while generating a value is a finding on every path
+
+Resolves item 2 of 114o'' (the ordinary runner was uneven: initial draw and `captureIR` dropped a generator Defect, the loop worker and the concolic bridge let it escape `fuzz`).
+
+Treatment: (B), a crash finding with its choice sequence in `irCrashes`. Reasons: (1) the shrinker already treats a strategy exception as a falsification (`shrinker.nim` `except CatchableError, Defect` returns "falsified, no value"), so (B) is the existing semantics, while (A) would make `fuzz` abort the whole campaign on one reachable value and lose the choice sequence that reproduces it; (2) `Observation`/`CrashInfo(ckException)`/`recordCrashIfInteresting` already carry a Defect verdict with dedup and `stopOnFirstCrash`, so the worker only has to return `vInteresting`; (3) Hypothesis reports an error in strategy code as a failing example, never hides it. Text is `generator crashed: <Name>: <msg>` (`generatorCrashMessage`), distinct from a property raise's `crashed: ...`.
+
+Catch sites changed in `src/nelli/fuzz.nim`: `choiceSeqTargetWorker` (now catches `CatchableError, Defect` after `Rejection, Overrun`, returns `vInteresting` with `ckException`); `captureIR` (returns `crashed`/`message`, with the prefix drawn so far as `choices`); the three preload loops (`initialIRCorpus`, DB resume, legacy key) add an `irCrashes` entry instead of counting `droppedSeeds`; the fallback initial draw adds an `irCrashes` entry. The bridge shares the worker, so it follows. Unchanged and distinct: `Rejection`/`Overrun` (filter/assume, misalignment) still reject or drop and count `droppedSeeds`; `replayInput`, `importCorpusDirAsIR`, `fuzzOnce`/`fuzzOnceIR` untouched (value-level helpers, not campaign paths). The initial-draw and preload crash entries bypass `crashRec` dedup (they precede it); a preload crash does not seed the corpus, so the loop does not re-hit it.
+
+Evidence: `tests/t0016_114q_generator_defect.nim` (5 tests). RED (commit before the fix): initial draw, preloaded seed and loop worker FAILED, the two rejection/misalignment guards OK. GREEN: 5/5, rc=0. Mutation: initial-draw crash entry restored to `discard`: `initial draw` FAILED, rc=1; reverted. Not covered by a test: the DB-resume and legacy-key preload loops (same one-line branch as the covered `initialIRCorpus` loop); an end-to-end loop-path `fuzz` run (the worker pin covers the one site).
+
+Re-pins (stronger, not weakened): in `tsymex_0016_hrv13h_closure_path.nim` the two 114o'' tests that asserted `AssertionDefect` escapes the worker and `run(callerAssert, tblGate)` now assert the worker returns `vInteresting` and the run returns with a `generator crashed` entry in `irCrashes`.
+
+Neighbours (c, rc / result): `tsymex_0016_hrv13h_closure_path` 0 / 12 OK; `tfuzzconcolicbridge` 0 / 13 OK; `tfuzzdroppedseed` 0 / 6 OK; `tfuzzrefactordeterminism` 0 / 2 OK. No walker change, no bump. Not run: cpp, eos, sweeps.

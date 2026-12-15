@@ -7867,3 +7867,57 @@ runtime would keep that first draw pinned). The
 binder predicate forms `!=` (via `not`), a filter chain and an affine inner
 `map` stay free. Table/set entry growth still declines on any conjunct. cpp and
 sweeps not run.
+
+## 2026-12-15 Slice 114w': guarded, `!=`, chained and mapped binder filters -- wip/w5-xconj
+
+**Closes** the four precision gaps 114w left `clFree`. Producer-only change
+(`concolic.nim`); the runtime is untouched.
+
+**Design.**
+- One recursive producer, `binderLeafOf`, replaces `binderConjunctOf`: an
+  `integers(..)` under any chain of literal-affine `map`s and linear `filter`s.
+  A filter on the mapped value `v = A*x + B` is restated over the RAW draw
+  (`dv*(A*x+B) + dy*y + dc op 0`), one conjunct per filter, so a chain is their
+  conjunction. A filter with no `y` is a literal conjunct, one with `y` a
+  `crBinder` one; the leaf is bound only when some conjunct references `y`
+  (`hasRef`), else the pre-existing classifier arms apply unchanged. The leaf's
+  value is `lA*x + lB`, so a `map` before or after the filter composes.
+- `!=` is `not (x == y)` in the typed AST: `binderPredOf` negates through
+  `not` (prefix or call spelling), so both spellings are one form.
+- Guarded flatMap, option (b): the producer now sets `flatMapBinder` while
+  laying out each arm. The runtime already keeps the first draw PINNED when
+  guards exist (`thenPin`), so the conjunct is stated against the pinned
+  recorded value. Option (a) (the guard as a Z3 term) was not taken: guard
+  programs are general postfix programs (`and`/`or`/`not`, `div`, `mod`,
+  shifts, bool draws), not only linear predicates, and the arm layout is
+  bound from the recorded draw; a partial translation would add a second
+  guard semantics to keep in step with `evalGuardProgram`. Consequence: y does
+  not move across arms, only within the recorded arm's elements.
+- Fail closed: `a == 0` after substitution, a non-linear term, a non-affine
+  `map`, a shadowed binder: the leaf stays `clFree`.
+
+**Tests** (`tests/tsymex_0016_hrv114w2_binder_forms.nim`, 8, registered in
+`nelli.nimble` after `114w_xconj_grow`). Reach tests assert `coverageHits == 2`,
+`intendedCovered > 0` and a `gateHit` global; every twin asserts
+`concolicYield.unsat > 0` (a dropped or relaxed conjunct is replayed and
+rejected, which leaves the gate unhit too, so `not gateHit` alone does not
+discriminate). Guarded reach has an unassisted control (`runPlain`, gate not
+hit). One unit pin: a hand-built guarded `clThen`, second decision `cfoUnsat`.
+- RED on c3641808: 7 of 8 FAILED (the unit pin passes there: runtime-only).
+- GREEN 8/8.
+- Mutation (a), the later filter of a chain skipped: RED ("two filters are a
+  conjunction", reach and `unsat > 0`). Mutation (b), the filter stated over
+  the raw draw: RED ("the filter applies to the mapped value 2*x+1"). Mutation
+  (c), y unpinned when guards exist (`thenPin` ignores guards): RED (the
+  guarded twin and the unit `cfoUnsat`). All reverted.
+
+**No bump.** `tsymex_phase15_CR2_cachekey` 12 OK.
+
+**Neighbours (c, 0 FAILED).** `114w_xconj_grow` 8, `114s_filter_grow` 7,
+`114u_branching` 8, `114u2_branching` 8, `13h_declines` 6, `CR2_cachekey` 12,
+`k2a_census` 24 (no new `case .kind`; `census.txt` not grown).
+
+**Remains.** y never moves in a guarded flatMap (option (b)). `and`/`or`
+predicates, products of the element and y, a binder through a non-affine `map`
+stay free. Table/set growth still declines on any conjunct. cpp and sweeps not
+run.

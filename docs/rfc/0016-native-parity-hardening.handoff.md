@@ -7264,3 +7264,15 @@ separate conjunct the interval argument never reads, so `float(a-b) == 250000.0`
 is never refuted by it whatever the conversion is (this was read from the code,
 not probed at the Z3 term level). The exact check still costs ~2 s once; the
 memo makes it cost once per distinct flip.
+
+Neighbours (c backend, rc, OK/FAILED), on the memo commit: flipmemo 0 5/0;
+g2_flip 0 8/0; int33_flipsolve 0 3/0; w3z_r4_concolic_undefined 1 3/1;
+tfuzzconcolicassist 0 4/0; tfuzzconcolicbridge 0 13/0; tablegrow_reach 0 4/0;
+choiceflip 0 11/0; mappedvar_kinds 0 7/0 (all seven, the float twin included).
+Contract pins naming the flip counters: 163rev_concolic_flip_width 0 13/0,
+g6_transform_binding 0 6/0, tfuzzconfigdefaults 0 19/0.
+`w3z_r4_concolic_undefined` U4 ("an out-of-range float -> int conversion is
+never the seed") is RED at the BASE 95669a13 too (`cfoTimedOut`, expected
+`cfoUnsat`), checked by rerunning with `src` at the base: it is the step bound
+(6M) starving that direct `concolicFlip` call, not this change. Open item; it
+needs a decision on the bound or the test, neither made here.

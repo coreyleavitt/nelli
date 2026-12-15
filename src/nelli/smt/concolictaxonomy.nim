@@ -290,6 +290,11 @@ type
       ## RFC-0016 HRV-13h (flip memo). How many solver checks this call ran
       ## (the exact check, each relaxation, each undefined-side check). `0` on
       ## a call answered from the flip memo.
+    crossArmSolves*: int
+      ## RFC-0016 slice 114w5. How many of `solvesRun` were a cross-arm
+      ## query (an alternative arm of a guarded `flatMap`, tried only after
+      ## the recorded arm's exact query was UNSAT). `0` when the recorded
+      ## arm already reached the target.
     memoHits*: int
       ## RFC-0016 HRV-13h (flip memo). `1` when this call was answered from
       ## the memo of an identical earlier flip (same trace, same target, same
@@ -449,6 +454,7 @@ proc foldFlipResult*(y: var ConcolicYield, r: ConcolicFlipResult,
   y.flip.relaxationAttemptsUsed += r.flipCounters.relaxationAttemptsUsed
   y.flip.undefinedReached += r.flipCounters.undefinedReached
   y.flip.solvesRun += r.flipCounters.solvesRun
+  y.flip.crossArmSolves += r.flipCounters.crossArmSolves
   y.flip.memoHits += r.flipCounters.memoHits
   for o in ConcolicFlipOutcome:
     y.flip.byOutcome[o] += r.flipCounters.byOutcome[o]

@@ -12,6 +12,7 @@ import nelli
 import nelli/concolic
 import nelli/choice
 import nelli/symex
+import nelli/smt/transparency
 
 var gateHit = false
 
@@ -57,6 +58,8 @@ suite "114w5: the flip may select another arm of a guarded flatMap":
     check r.coverageHits == 2
     check r.stats.concolicYield.intendedCovered > 0
     check gateHit
+    # the other arm was reached through a cross-arm query
+    check r.stats.concolicYield.flip.crossArmSolves > 0
     # the control: the fuzzer alone does not reach it
     discard runPlain(strat, gate60, oneB(true, 5))
     check not gateHit
@@ -102,15 +105,37 @@ suite "114w5: the flip may select another arm of a guarded flatMap":
     discard runPlain(strat, gate60, oneI(5, 5))
     check not gateHit
 
-  test "the recorded arm, when satisfiable, wins: one query per flip":
-    # the gate (element 5 at index 3) is reachable inside the recorded arm; the
-    # other arm (x > 50) cannot make it, so trying it first would cost a query.
-    let strat = booleans().flatMap(proc(b: bool): auto =
-      (if b: lists(integers(0, 100000).filter(proc(x: int): bool = x < 10), 0, 6)
-       else: lists(integers(0, 100000).filter(proc(x: int): bool = x > 50), 0, 6)))
-    let r = runSeed(strat, gate5, oneB(true, 9))
-    check r.coverageHits == 2
-    check r.stats.concolicYield.intendedCovered > 0
-    check gateHit
-    check r.stats.concolicYield.unsat == 0
-    check r.stats.concolicYield.flip.solvesRun == r.stats.concolicYield.solvedExact
+  test "unit: the recorded arm is tried first; an alternative only after UNSAT":
+    # y < 100 selects the list of elements < 10; else the list of elements
+    # > 50. The recorded trace is y = 5 with four elements (the fourth is 9).
+    # Flip branch 1 (`s[3] == K`): K = 5 is reachable inside the recorded arm,
+    # so no alternative is queried; K = 60 is not, so exactly the else arm is.
+    proc layout(): ConcolicLayout =
+      let lt10 = ConcolicConjunct(drawIndex: 0, a: 1, b: 0, op: ccoLt, lit: 10)
+      let gt50 = ConcolicConjunct(drawIndex: 0, a: 1, b: 0, op: ccoGt, lit: 50)
+      ConcolicLayout(kind: clThen, parts: @[
+        ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[]),
+        ConcolicLayout(kind: clList, listMax: 6, parts: @[
+          ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64,
+                         lConjuncts: @[lt10], lHasDom: true, lLo: 0'i64,
+                         lHi: 100000'i64)]),
+        ConcolicLayout(kind: clList, listMax: 6, parts: @[
+          ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64,
+                         lConjuncts: @[gt50], lHasDom: true, lLo: 0'i64,
+                         lHi: 100000'i64)])],
+        guards: @[@[GuardOp(kind: gkPred,
+                            pred: PredicateSpec(a: 1, b: 0, op: poLt,
+                                                lit: 100))]])
+    var trace = @[integerChoice(5, 0, 100, 0)]
+    for k in 0 ..< 4:
+      trace.add booleanChoice(true, 0.9)
+      trace.add integerChoice(if k == 3: 9 else: 5, 0, 100000, 0)
+    trace.add booleanChoice(false, 0.9)
+    let b = @[ConcolicParamBinding(kind: cbLayout, layout: layout())]
+    let near = concolicFlip(gate5, trace, b, 1)
+    check near.outcome == cfoSolvedExact
+    check near.flipCounters.crossArmSolves == 0
+    let far = concolicFlip(gate60, trace, b, 1)
+    check far.outcome == cfoSolvedExact
+    check far.flipCounters.crossArmSolves == 1
+    check far.coverage == ccoIntendedCovered

@@ -77,12 +77,13 @@ suite "114w'': the first draw moves within a guarded arm":
     check not gateHit
 
   test "an infeasible twin: the gate needs y outside the arm, claims nothing":
-    # inside `y > 50` every element exceeds 50, so `< 10` needs y <= 50, the
-    # other arm's layout (elements free): a model that left the arm would
-    # replay there and hit the gate.
+    # inside `y > 50` every element exceeds 50, and so does every element of
+    # the other arm (slice 114w5 lets a flip select another arm, so a free
+    # `else` arm would make the gate reachable: both arms are constrained,
+    # as in the div test below): the gate `< 10` is infeasible.
     let strat = integers(0, 100).flatMap(proc(y: int): auto =
       (if y > 50: lists(integers(0, 100000).filter(proc(x: int): bool = x > y), 0, 6)
-       else: lists(integers(0, 100000), 0, 6)))
+       else: lists(integers(0, 100000).filter(proc(x: int): bool = x > 50), 0, 6)))
     let r = runSeed(strat, gateBelow10, one(90, 900))
     check r.coverageHits == 1
     check not gateHit

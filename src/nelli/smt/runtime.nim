@@ -13238,7 +13238,8 @@ proc evalGuardProgram*(g: seq[GuardOp]; isInt: bool; x: int64;
   if st.len != 1: return -1
   if st[0] != 0: 1 else: 0
 
-proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
+proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int;
+                       b: Option[Z3Bool] = none(Z3Bool)): Option[Z3Bool] =
   ## Slice 114w''. The SECOND interpreter of the one guard IR: the same
   ## postfix program `evalGuardProgram` runs, over a Z3 Int `x` (the guard's
   ## integer value, `lA * draw + lB`). The result is "the program is DEFINED
@@ -13252,6 +13253,10 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
   ## `div`/`mod` truncate toward zero (`bvsdiv`/`bvsrem`); shifts and
   ## bitwise ops go through 64-bit vectors (two's complement, `shr` arithmetic) under the
   ## side condition `0 <= b <= 63`.
+  ## Slice 114w5: `b`, when given, is a BOOL first draw (the cross-arm split's
+  ## selector); a `gkBool` reads it, and an integer operand (`gkX`, `gkPred`)
+  ## is then undecidable, as the concrete interpreter declines it for a bool
+  ## draw. Without `b` a `gkBool` has no term (the draw stays pinned).
   var st: seq[Z3Int]
   var sides: seq[Z3Bool]
   let lo = mkZ3IntLit(low(int64))
@@ -13265,6 +13270,7 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
   for op in g:
     case op.kind
     of gkPred:
+      if b.isSome: return none(Z3Bool)
       let m = mkZ3IntLit(op.pred.a) * x
       let v = m + mkZ3IntLit(op.pred.b)
       # the concrete side declines on the product AND the sum
@@ -13280,7 +13286,9 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
       of poGt: c = v > l
       of poGe: c = v >= l
       st.add ofBool(c)
-    of gkBool: return none(Z3Bool)
+    of gkBool:
+      if b.isNone: return none(Z3Bool)
+      st.add ofBool(b.get)
     of gkNot:
       if st.len < 1: return none(Z3Bool)
       st[^1] = one - st[^1]
@@ -13290,7 +13298,9 @@ proc guardProgramTerm*(g: seq[GuardOp]; x: Z3Int): Option[Z3Bool] =
       let a = st[^1]
       st[^1] = ofBool(if op.kind == gkAnd: (a != zero) and (b != zero)
                       else: (a != zero) or (b != zero))
-    of gkX: st.add x
+    of gkX:
+      if b.isSome: return none(Z3Bool)
+      st.add x
     of gkConst: st.add mkZ3IntLit(op.ival)
     of gkAdd, gkSub, gkMul, gkEq, gkLt, gkLe, gkBitAnd, gkBitOr, gkBitXor,
        gkDiv, gkMod, gkShl, gkShr:
@@ -13443,6 +13453,28 @@ type
     toEnd*: bool
     choice*: Z3Int
     alts*: seq[seq[ConcolicFresh]]
+
+  ConcolicArmState* = object
+    ## RFC-0016 slice 114w5. What one arm of a guarded `flatMap` contributes
+    ## to a flip query: `arm` (the index into the layout's parts), the
+    ## conjuncts that select it and bind its draws (`conj`, as the path
+    ## condition holds them), those no attempt may drop (`unrep`), and the
+    ## lists it may lengthen. `pendOuter`/`pendCross` are conjuncts stated
+    ## only once every binding is made (see `runConcolicCollectImpl`).
+    arm*: int
+    conj*, unrep*: seq[Z3Bool]
+    growths*: seq[ConcolicGrowth]
+    pendOuter: seq[tuple[subject: Z3Int, j: int, c: ConcolicConjunct,
+                         bA, bB: int64]]
+    pendCross: seq[tuple[j: int, c: ConcolicConjunct]]
+
+  ConcolicCrossSplit* = object
+    ## The arm the recorded first draw selects, and every OTHER arm whose
+    ## layout binds over the same draws to the very same value terms (so the
+    ## flip target, a formula over that value, reads unchanged): a flip may
+    ## swap the recorded arm's conjuncts for an alternative's.
+    recorded*: ConcolicArmState
+    alts*: seq[ConcolicArmState]
 
   ConcolicConjunctOp* = enum
     ccoEq, ccoNe, ccoLt, ccoLe, ccoGt, ccoGe
@@ -13597,6 +13629,9 @@ type
       ## RFC-0016 HRV-13e item 3. The lists a flip may lengthen.
     choices*: seq[ConcolicChoice]
       ## RFC-0016 HRV-13e item 2. The `oneOf`s a flip may re-aim.
+    crossSplit*: seq[ConcolicCrossSplit]
+      ## RFC-0016 slice 114w5. At most one: the guarded `flatMap`'s other
+      ## arms, for a flip whose recorded arm cannot reach its target.
     drawOverrides*: seq[Option[SymVal]]
       ## Issue #163 review R24/R25. R16 (`concolicScalarPromotesSoundly`)
       ## made a `useBV` param binding allocate a FRESH, width/signedness-
@@ -14178,6 +14213,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     ## the enclosing `clThen` first draws, innermost last
   var growths: seq[ConcolicGrowth]
   var choices: seq[ConcolicChoice]
+  var crossSplit: seq[ConcolicCrossSplit]   ## slice 114w5
+  var splitSeen = 0       ## guarded `clThen`s met so far
+  var splitOff = false    ## a second one (or a refusal): no split is offered
   var assumedVars: HashSet[string]
   var inversions: seq[ConcolicInversion]   ## HRV-114v
   var bound: seq[ConcolicScalar]   ## HRV-13h: the bound value, flattened
@@ -14496,6 +14534,18 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           if t == 1:
             arm = 1 + k
             break
+      # Slice 114w5: what the recorded arm adds from here on (the draw's pin
+      # or arm term, then the arm's own layout) is the recorded half of a
+      # cross-arm split.
+      let guarded = lay.guards.len > 0
+      if guarded:
+        inc splitSeen
+        if splitSeen > 1: splitOff = true
+      let sI0 = initialPC.len
+      let sU0 = unrepairable.len
+      let sO0 = pendingOuter.len
+      let sC0 = pendingCross.len
+      let sG0 = growths.len
       var thenPin = not (lay.guards.len == 0 and lay.parts.len == 2 and
                          lay.parts[0].kind == clLeaf and
                          lay.parts[0].lConjuncts.len == 0 and
@@ -14545,8 +14595,85 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if drawVars[cur].kind == svBool:
           initialPC.add(drawVars[cur].bo == nd.boolVal)
       else: discard
+      let yAt = cur
       inc cur
       result = bindLayout(ty, lay.parts[arm], name, cur, trailing, stringBacked, ok)
+      if guarded and ok and not splitOff and crossSplit.len == 0 and
+         lay.parts[0].lConjuncts.len == 0 and
+         ((nd.kind == ckInteger and pushed) or
+          (nd.kind == ckBoolean and drawVars[yAt].kind == svBool)):
+        # The other arms, bound over the SAME draws in a sandbox: an arm is
+        # offered only when it binds to the very same value terms (so the
+        # flip target reads unchanged) and adds no choice, assumption or
+        # inversion; anything else declines that arm, never approximates.
+        var sp = ConcolicCrossSplit(recorded: ConcolicArmState(arm: arm,
+          conj: initialPC[sI0 ..< initialPC.len],
+          unrep: unrepairable[sU0 ..< unrepairable.len],
+          growths: growths[sG0 ..< growths.len],
+          pendOuter: pendingOuter[sO0 ..< pendingOuter.len],
+          pendCross: pendingCross[sC0 ..< pendingCross.len]))
+        let endCur = cur
+        let yInt = nd.kind == ckInteger
+        let xz = if yInt:
+                   mkZ3IntLit(lay.parts[0].lA) * drawVars[yAt].zi +
+                     mkZ3IntLit(lay.parts[0].lB)
+                 else: mkZ3IntLit(0)
+        let bb = if yInt: none(Z3Bool) else: some(drawVars[yAt].bo)
+        for a2 in 1 .. lay.guards.len + 1:
+          if a2 == arm: continue
+          # arm `a2` is selected: every guard before it false (and defined),
+          # its own true; the `else` arm needs every guard false
+          var sel = mkBool(true)
+          var have = true
+          for j in 0 ..< min(a2, lay.guards.len):
+            let t = if j == a2 - 1: guardProgramTerm(lay.guards[j], xz, bb)
+                    else: guardProgramTerm(lay.guards[j] &
+                                           @[GuardOp(kind: gkNot)], xz, bb)
+            if t.isNone:
+              have = false
+              break
+            sel = sel and t.get
+          if not have: continue
+          let mI = initialPC.len
+          let mEq = concreteEq.len
+          let mU = unrepairable.len
+          let mO = pendingOuter.len
+          let mC = pendingCross.len
+          let mG = growths.len
+          let mCh = choices.len
+          let mB = bound.len
+          let mInv = inversions.len
+          let mOv = drawOverrides
+          let mCnt = counters
+          let mAss = assumedVars
+          let mOff = splitOff
+          var c2 = yAt + 1
+          var ok2 = true
+          let sv2 = bindLayout(ty, lay.parts[a2], name, c2, trailing,
+                               stringBacked, ok2)
+          if ok2 and c2 == endCur and choices.len == mCh and
+             inversions.len == mInv and assumedVars.len == mAss.len and
+             splitOff == mOff and sameSymVal(sv2, result):
+            sp.alts.add ConcolicArmState(arm: a2,
+              conj: @[sel] & initialPC[mI ..< initialPC.len],
+              unrep: @[sel] & unrepairable[mU ..< unrepairable.len],
+              growths: growths[mG ..< growths.len],
+              pendOuter: pendingOuter[mO ..< pendingOuter.len],
+              pendCross: pendingCross[mC ..< pendingCross.len])
+          splitOff = mOff
+          initialPC.setLen(mI)
+          concreteEq.setLen(mEq)
+          unrepairable.setLen(mU)
+          pendingOuter.setLen(mO)
+          pendingCross.setLen(mC)
+          growths.setLen(mG)
+          choices.setLen(mCh)
+          bound.setLen(mB)
+          inversions.setLen(mInv)
+          drawOverrides = mOv
+          counters = mCnt
+          assumedVars = mAss
+        if sp.alts.len > 0: crossSplit.add sp
       if pushed: binders.setLen(binders.len - 1)
       return
     of clOneOf:
@@ -15011,6 +15138,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedConcretized = counters.paramsConcretized
       let savedBound = bound.len
       let savedUnrep = unrepairable.len
+      let savedSplit = (crossSplit, splitSeen, splitOff)
       let savedCross = pendingCross.len
       let savedOuter = pendingOuter.len
       var cur = 0
@@ -15031,6 +15159,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       drawOverrides = savedOverrides
       growths.setLen(savedGrowths)
       choices.setLen(savedChoices)
+      (crossSplit, splitSeen, splitOff) = savedSplit
       counters.paramsConcretized = savedConcretized
       bound.setLen(savedBound)
     # A Table or HashSet (a `tables`/`sets` strategy) is not one draw either:
@@ -15267,6 +15396,27 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     else:
       initialPC.add conjunctTerm(c, drawVars[j].zi)
 
+  # Slice 114w5: the split's pending conjuncts, stated as above (the arms'
+  # own draws share the overrides the recorded arm set).
+  if splitOff: crossSplit = @[]
+  for sp in crossSplit.mitems:
+    template flushArm(st: untyped) =
+      for (subj, j, c, bA, bB) in st.pendOuter:
+        let ov = if drawOverrides[j].isSome: toZ3Int(drawOverrides[j].get)
+                 else: drawVars[j].zi
+        let t = outerTerm(c, subj, ov, bA, bB)
+        st.conj.add t
+        st.unrep.add t
+      for (j, c) in st.pendCross:
+        if j < drawOverrides.len and drawOverrides[j].isSome:
+          let t = conjunctTerm(c, toZ3Int(drawOverrides[j].get))
+          st.conj.add t
+          st.unrep.add t
+        else:
+          st.conj.add conjunctTerm(c, drawVars[j].zi)
+    flushArm(sp.recorded)
+    for k in 0 ..< sp.alts.len: flushArm(sp.alts[k])
+
   # ---- Step 3: follow the concrete trace, collecting modelable constraints
   let exitClock = newExitClock()
   var w = WalkCtx(
@@ -15387,6 +15537,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   result.drawOverrides = drawOverrides
   result.growths = growths
   result.choices = choices
+  result.crossSplit = crossSplit
   # Issue #163 review R26 (continued) + the parse-error gap. Both fields'
   # own doc comments (`ConcolicCollectResult`, above) give the full
   # rationale; the short version: `obligationLog` is the SAME per-run
@@ -15913,6 +16064,44 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   of zsUnsat:
     discard
 
+  # ---- Slice 114w5: the other arms of a guarded `flatMap`. The recorded
+  # arm's exact query came back UNSAT (it cannot reach the target within the
+  # arm its recorded first draw selects), so each OTHER arm is tried in arm
+  # order: the recorded arm's conjuncts (the draw's pin or arm term, its
+  # layout) are swapped for the arm's own, which also frees the first draw
+  # to select it. One exact query per arm, bounded by the number of arms.
+  var crossAlt = -1
+  var usedPrefix = target.prefixPc
+  var usedNegated = negatedTarget
+  if not solved and exactStatus == zsUnsat and collected.crossSplit.len == 1:
+    let sp = collected.crossSplit[0]
+    var dropPc, dropUn: HashSet[int]
+    for c in sp.recorded.conj: dropPc.incl astId(ctx, c.raw)
+    for c in sp.recorded.unrep: dropUn.incl astId(ctx, c.raw)
+    for ai, alt in sp.alts:
+      var pre: seq[Z3Bool]
+      for c in target.prefixPc:
+        if astId(ctx, c.raw) notin dropPc: pre.add c
+      pre.add alt.conj
+      var keep = definedNow & priorTruths & target.survivorPc
+      for c in collected.unrepairableDomains:
+        if astId(ctx, c.raw) notin dropUn: keep.add c
+      keep.add alt.unrep
+      let neg = mkAnd(@[not target.observedTruth] & keep)
+      let (st, m) = flipCheck(ctx, pre, neg, settings, z3TimeoutMs)
+      inc result.flipCounters.solvesRun
+      inc result.flipCounters.crossArmSolves
+      case st
+      of zsSat:
+        model = m
+        solved = true
+        crossAlt = ai
+        usedPrefix = pre
+        usedNegated = neg
+      of zsUnknown: sawTimeout = true
+      of zsUnsat: discard
+      if solved: break
+
   # ---- Bounded optimistic fallback: drop prefix conjuncts in REVERSE-
   # COLLECTION order (deterministic, linear, never a 2^n subset search) —
   # attempt k drops the LAST k conjuncts. Stops at `maxRelaxationAttempts`
@@ -15974,9 +16163,21 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
 
   if solved:
     let cappedLen = min(trace.len, maxDraws)
+    # the arm's own lists replace the recorded arm's (the others are kept)
+    var growthsUsed = collected.growths
+    if crossAlt >= 0:
+      let sp = collected.crossSplit[0]
+      growthsUsed = @[]
+      for g in collected.growths:
+        var isRec = false
+        for r in sp.recorded.growths:
+          if r.insertAt == g.insertAt and astId(ctx, r.lenTerm.raw) ==
+             astId(ctx, g.lenTerm.raw): isRec = true
+        if not isRec: growthsUsed.add g
+      growthsUsed.add sp.alts[crossAlt].growths
     result.materialized = materializeConcolicModel(model, trace, collected.drawVars,
-                                                   collected.drawOverrides, cappedLen,
-                                                   collected.growths, collected.choices)
+      collected.drawOverrides, cappedLen,
+      growthsUsed, collected.choices)
     # HRV-114v: a mapped output the solver chose, back to the draw that makes it.
     let inversionsHeld = applyInversions(model, trace, collected, result.materialized)
     let outcome = if attemptsUsed == 0: cfoSolvedExact else: cfoSolvedOptimistic
@@ -15984,7 +16185,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # whether the SAME decision index now took a DIFFERENT arm. -----------
     let replay = runConcolicCollectImpl(prog, result.materialized, bindings, settings, maxDraws)
     let anyAssumed = queryReachesAssumed(ctx, collected.assumedVars,
-                                         target.prefixPc, negatedTarget)
+                                         usedPrefix, usedNegated)
     let coverage =
       if anyAssumed or not inversionsHeld: ccoUnrelatedCoverage
       elif targetBranchIndex < replay.soundBranches and

@@ -7358,3 +7358,19 @@ Limit: a key the model sets present that no fact names is not seen; the size che
 RED (c9b0e391, src stashed, test only): the three positive `var` pins FAIL on `intendedCovered > 0` (`coverageHits == 2` holds, random fuzz); the three reassigned twins pass. GREEN: `tsymex_0016_hrv13h_mappedtbl` rc 0, 12 OK / 0 FAILED (the six `var` pins added to that suite: `var` named-toTable, `var` `result[k]=v`, `var` `incl` set, and a reassigned-to-shifted twin each).
 Mutation: the new arm emitting the entries in reversed order turns the three positive `var` pins red (rc 1, the let-held pins unaffected); reverted.
 Neighbours (c, rc OK/FAILED): mappedtbl 0 12/0; mappedvar_kinds 0 7/0; mappedvar 0 8/0; varbound 0 8/0; tableset 0 7/0; tfuzzconcolicbridge 0 13/0; flipmemo 0 6/0. Not run: cpp, eos, any sweep or gate, CR2_cachekey (no version bump).
+
+### HRV-13h: a lambda `toTable` mapped table diagnosed, NOT fixed (slice 114j, 2026-12-14)
+
+RED (committed with the pin): `tsymex_0016_hrv13h_mappedtbl` rc 1, 13 tests, the positive lambda pin FAILS (`coverageHits` was 1, `intendedCovered` was 0); the lambda twin, and the 12 others, pass.
+
+Instrumented run (probes removed; `predictMappedOutput`, the confirm in `tryConcolicBridge`, and the roots handed to `flattenModelValue`).
+- The prediction exists: `name=nelliMapped`, `status=zsSat`, `flat=true`, kind `svTable`; bound = `[2, 1,-77779, 2,0]`. That value is OUTSIDE the draw domain (0..100000): the predicted table is not a function of the draws.
+- The confirm: `confirmNative` false, so no demotion there; the flip's coverage is already `ccoUnrelatedCoverage` from the walker's own re-collect, with `cfoSolvedExact`. The native run receives `[2, 1,34466, 2,34497]` (it varies per flip), never the bound.
+- Roots: the closure result `__closureRet.structured#1` has `.len == 2`, `select .present 1/2`, and the gate's `.data` difference, all from the PROPERTY's own decisions. Its `.data` is tied to nothing. The only binding is the closure axiom `(=> guard (= ret ...))` (`assertArm`, `runtime.nim` ~8917, guard = `cp.pc[0 ..< high]`).
+- Root cause: the guard holds the `toTable` callee's definitional conjuncts (`__sym_toTable_7_c1.len/.present/.data == <terms over the draws>`, plus `__tabSlotsUnknown#2`). Each defines a call-result constant that is FREE, so Z3 falsifies the guard (picks `toTable.data` other than its definition), the implication holds vacuously, and `ret.data` is free. The flip solves "exact" over a result unrelated to the draws. A named-proc `toTable` does not hit this: it is walked inline in the wrapper, its definitions are plain pc conjuncts.
+
+NOT fixed: a design fork, no code change (walker version unchanged, no mutation, no CR2). Options.
+(a) Hoist, out of `assertArm`'s guard, each conjunct `(= C T)` where C is a 0-ary constant minted during this descent and absent from T, provided C is defined by exactly one conjunct across all exit deltas (a multi-path callee binds one retSym per path under different guards). Needs a "minted during descent" mark; a walker semantic change (bump 945, CR2 pin).
+(b) Assert the binding unguarded when the body has a single value exit: unsound for a call under a caller branch whose guard names an argument.
+(c) Accept: the claim stays safe (the native confirm / re-collect demotes it), only imprecise.
+Recommend (a); it changes the global axiom pool for every closure, so it needs the closure suites and an audit before landing.

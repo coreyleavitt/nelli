@@ -59,6 +59,14 @@ proc colorCase(c: Color): Strategy[(int, int)] =
   of cRed: small()
   of cGreen, cBlue: big()
 
+proc greenGuard(c: Color): Strategy[(int, int)] =
+  if c == cGreen: big() else: small()
+
+proc greenCase(c: Color): Strategy[(int, int)] =
+  case c
+  of cGreen: big()
+  of cRed, cBlue: small()
+
 proc loneBig(c: Lone): Strategy[(int, int)] =
   if c == onlyOne: big() else: small()
 
@@ -109,6 +117,21 @@ suite "114u'': enum first leaf":
       let r = runSeed(enums[Color]().flatMap(colorCase), pairGate, sd)
       covered += r.stats.concolicYield.intendedCovered
     check covered > 0
+
+  test "a middle ordinal is exact: the gate is reached only on cGreen":
+    # `cGreen` is ordinal 1. The draw is the raw ordinal and the literal is
+    # folded separately, so a literal off by one pins red or blue, which
+    # never selects `big`; the gate being hit (coverageHits == 2) is the
+    # observable, not the yield counter.
+    var gHit = 0
+    var cHit = 0
+    for sd in 1'u64 .. 12'u64:
+      if runSeed(enums[Color]().flatMap(greenGuard), pairGate, sd).coverageHits == 2:
+        inc gHit
+      if runSeed(enums[Color]().flatMap(greenCase), pairGate, sd).coverageHits == 2:
+        inc cHit
+    check gHit > 0
+    check cHit > 0
 
   test "a one-value enum: the ordinal is exact":
     reached run(enums[Lone]().flatMap(loneBig), pairGate)

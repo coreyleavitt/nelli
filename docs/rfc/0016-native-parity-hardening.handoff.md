@@ -7710,15 +7710,21 @@ is untouched. `tsymex_0016_k2a_census` is GREEN (rc=0).
   `evalGuardProgram` unit-check lines and its import were removed for that run
   only, not committed). The float decline and the effect/overflow decline stay
   OK, as expected.
-- GREEN at HEAD: u4 8/8, u5 7/7.
+- GREEN at HEAD: u4 8/8, u5 8/8 (with the middle-ordinal test).
 - Mutation, `nskLet` unfoldable in `intProg`: u4 let reach and let twin RED
   (2 of 8).
-- Mutation, `enumOrdinal` returns `idx + 1`: u5 one-value-enum reach and twin
-  RED (2 of 7). The three-value enum tests stay GREEN under it (an
-  out-of-range pin lands on a valid draw, so the loop-over-seeds checks are
-  weak for ordinals). A middle-ordinal test I tried also stayed GREEN under the
-  mutation and was dropped rather than committed. Follow-up: a stronger
-  ordinal pin for multi-value enums.
+- Ordinal mutants. The draw and the guard literal do NOT share a mapping: the
+  draw is the raw recorded int (`enumLeafLayout` is `lA: 1, lB: 0`), the
+  literal is folded by `enumOrdinal`. So `enumOrdinal` returning `idx + 1` is
+  the literal-side mutant and is not equivalent. The existing blue-guard and
+  case tests do not see it (an out-of-range pin clamps onto blue), so a
+  middle-ordinal test was added: `greenGuard` and `greenCase` over seeds
+  1..12, observing that the gate is actually hit (`coverageHits == 2`), not the
+  yield counter. RED evidence, u5, three tests each time:
+  - literal side (`enumOrdinal` returns `idx + 1`): the middle-ordinal test,
+    the one-value reach and the one-value twin go RED.
+  - draw side (`lB: 1'i64` in `enumLeafLayout`): the same three go RED.
+  - unmutated: u5 8/8 GREEN.
 - Neighbours GREEN, rc=0: u 8, u2 8, u3 7, 13h_mapped_flatmap 5,
   13h_mapped_compound 9, 13h_declines 6.
 

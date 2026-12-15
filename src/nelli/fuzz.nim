@@ -578,6 +578,12 @@ type
       ## "dropped"), and it does *not* count mutants rejected mid-loop
       ## (`fuzz.nim`'s main loop `captureIR` call) — those are mutation
       ## outcomes, not seed-loading outcomes.
+    initialDrawExhausted*: bool
+      ## RFC-0016 114t. True iff no seed was preloaded and the generated
+      ## fallback seed could not be produced because every attempt was
+      ## rejected (`filter`/`assume`) past `Settings.maxRejections`. The run
+      ## then has no corpus and does zero iterations; this flag is the
+      ## health signal that says why, instead of a silent zero.
     dictionary*: Dictionary
       ## RFC-fuzzer-nextgen G5 deliverable 3: the auto-dictionary harvested
       ## from every non-rejected run's cmp log over the campaign — empty

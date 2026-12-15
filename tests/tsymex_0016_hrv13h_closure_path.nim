@@ -151,27 +151,33 @@ suite "HRV-13h closure path: a flip through a closure descent":
     claimsNothing run(survivorNo, tblGateNo)
 
 suite "HRV-13h closure path: a Defect a seed raises natively":
-  test "an assertion in a mapped combiner raises out of the ordinary worker":
-    # The worker the loop and the bridge's native run share
-    # (`newInProcessWorker`) catches `Rejection` and `Overrun` from a
-    # generator, not a `Defect`: a seed that reaches the assertion raises out
-    # of `submit`, not into a verdict.
+  test "an assertion in a mapped combiner is a finding of the ordinary worker":
+    # RFC-0016 114q: the worker the loop and the bridge share
+    # (`newInProcessWorker`) reports a Defect the generator raises as a
+    # `vInteresting` observation (as a property Defect is), not an escape.
+    # Stronger than the 114o'' pin, which only fixed that it escaped.
     let w = newInProcessWorker(callerAssert, inProcessTarget(tblGate))
     var escaped = false
+    var o: Observation[Table[int, int]]
     try:
-      discard w.submit(@[integerChoice(50000, 0, 100000, 0),
-                         integerChoice(0, 0, 100000, 0)])
-    except AssertionDefect: escaped = true
-    check escaped
-  test "the bridge's flip of that assertion raises out of the run the same way":
-    # The flip of decision 0 solves `a == 50000`; the bridge's native run goes
-    # through the same worker (`tryConcolicBridge` -> `Orchestrator.run`), so
-    # it escapes exactly as the ordinary runner's does: not contained, not
-    # swallowed.
+      o = w.submit(@[integerChoice(50000, 0, 100000, 0),
+                     integerChoice(0, 0, 100000, 0)])
+    except Defect: escaped = true
+    check not escaped
+    check o.verdict == vInteresting
+  test "the bridge's flip of that assertion is reported as a finding":
+    # The flip of decision 0 solves `a == 50000`; the native run goes through
+    # the same worker, so the run returns with the generator crash recorded.
     var escaped = false
-    try: discard run(callerAssert, tblGate)
-    except AssertionDefect: escaped = true
-    check escaped
+    var r: FuzzReport
+    try: r = run(callerAssert, tblGate)
+    except Defect: escaped = true
+    check not escaped
+    if not escaped:
+      var found = false
+      for c in r.irCrashes:
+        if "generator crashed" in c.message: found = true
+      check found
   test "twin: an assertion no draw reaches claims nothing":
     claimsNothing run(callerAssertNo, tblGate)
   test "a Defect the property raises on a flipped seed is a finding":

@@ -7409,3 +7409,15 @@ Runs (rc, OK): mappedtbl 0, 20 OK; mapped_compound 0, 9 OK; tfuzzconcolicbridge 
 
 114g/114h reported a literal `initTable(2)` combiner as `cfoUnmodelable`. At 801f17be (walker 945) it is not. Probe, c backend, by pins in `tests/tsymex_0016_hrv13h_mappedtbl.nim`: a named proc `var t = initTable[int, int](2); t[1] = a; t[2] = b; t`, the same with `initTable()`, the same in a lambda, and a lambda `result = initTable[int, int](2); result[k] = v`. Each positive reaches `tblGate` (`coverageHits == 2`, `intendedCovered > 0`) and each infeasible twin (`tblGateNo`) claims nothing. 8 new tests, the suite is 28 OK / 0 FAILED, rc 0, no source change, walker unchanged. There is no RED, so no root cause and no mutation to show; the 114g finding is stale (the 114h `foOpen` ask under the `pc`, and the 945 hoist, landed after it). The pins are regression guards only; `parseInitContainer` (`dsl_parser.nim:17977`) models a literal size as a slot-count tag (`zvCap`), not as the plain empty table, so the capacity is NOT semantically free here (it drives iteration order) and "model it like `initTable()`" would have been wrong.
 Not done: neighbour suites (no source touched), a computed (non-literal) capacity combiner.
+
+### Slice 114j (HRV-13h): table and set prediction for string keys, string and float values
+
+Design. The `svTable`/`svSet` arms of `flattenModelValue` (`smt/runtime.nim`) now accept a string key (`itString`) and a string, float64 or float32 value leaf (`tvStr`/`tvF64`/`tvF32`), besides int and bool cells. Each candidate key and value term is wrapped in a `SymVal` (`svString`/`svFloat64`/`svFloat32`) and passed back through `flattenModelValue`, so the byte and bit encodings and the NaN-gives-none rule are the existing scalar arms, not a copy. Ordering is `flattenEntries`' (string keys by `cmp` on bytes, as native), unchanged. Size check and the 1024 bound kept. Not a walker change: `symexWalkerVersion` unchanged (945).
+
+Pins (tests/tsymex_0016_hrv13h_mappedtbl.nim): var-held mapped Table[string,int], Table[int,string], Table[int,float], HashSet[string], each with a reassigned-`f` twin; plus a `let` combiner using `initTable[int,int](a mod 4 + 1)` with an infeasible twin.
+
+RED at the base (e71934ad): the four new var reach pins FAILED; all four twins OK. The computed-capacity pin and its twin were already OK at the base (a non-literal capacity is not a gap), so it is a regression pin only.
+
+GREEN: tsymex_0016_hrv13h_mappedtbl 38 OK, 0 FAILED, rc=0.
+
+Mutation: emitting string-key entries in reverse order turned `a var-held mapped HashSet[string] reaches its gate` FAILED. The three table pins stayed OK under the mutation, so they do not pin the string-key order (a two-key table's reach is not decided by the order); only the set pin does. Reverted.

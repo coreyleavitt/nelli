@@ -8140,3 +8140,48 @@ every y; no gate hit, `coverageHits == 1`, no crash.
   bump.
 
 **Traps.** `mkInt` is cint-only; use `mkZ3IntLit` for any int64.
+
+### Slice 114x: nim-z3 `mkInt` exact for every int (RFC-0016)
+
+**Closes** the crash class 114w4' found three instances of. nim-z3's
+`mkInt(ctx, n: int)` narrowed with `cint(n)`: `RangeDefect` for any value
+outside int32 (silent truncation with checks off). nelli has about 243
+non-literal `mkInt(` sites, so the three `mkZ3IntLit` substitutions fixed
+instances, not the class.
+
+**Change (nim-z3 `c2b5126`, pushed to main).** `mkInt` builds through
+`Z3_mk_int64`; `mkReal(num, den)` through `Z3_mk_real_int64`; RCF
+`mkSmallInt` keeps the `cint` fast path and falls back to the decimal string
+form past int32. Both FFI bindings already existed. Tests:
+`tests/tint_literal_64.nim` (5, registered in `run-tests.sh`) and one in
+`tests/trcf.nim`; each was seen RED before the fix. The other `cint(` uses in
+`src/z3` (fixedpoint `level`, which is a small count) are not 64-bit values.
+nim-z3 CHANGELOG not touched.
+
+**Change (nelli).** `milpa.lock` takes nim-z3 `c2b5126` (identity
+`dag-sha256:555d5490...a969a`; this also carries `14920ee`, the nil-context
+`Z3MemoryError`, which the lock had not yet taken). `mkZ3IntLit` is kept: it
+is now equal to `mkInt` for every int64 (pinned by test 4), a thin
+compatibility wrapper with 12 callers, left in place rather than a rename
+sweep.
+
+**Reachable site.** `lower_expr.nim` `x shr k` on an unstamped Int builds
+`mkInt(1'i64 shl k)`; any k >= 31 crashed the walk, which declined as
+`sxUnknown`. Test `tests/tsymex_0016_hrv114x_mkint64.nim` (4 tests, after
+`114w4_guard_edges` in `nelli.nimble`): `find('a') shr 40` and `shr 62` reach
+`sxSat`; `mkInt` agrees with `mkBigInt` at the int32/int64 edges;
+`mkZ3IntLit == mkInt`.
+
+**Evidence.** RED on the old pin: both shr tests `sxUnknown`, the other two
+`RangeDefect ... 2147483648 notin -2147483648 .. 2147483647`. GREEN after the
+bump: 4/4 `[OK]`, rc=0. Mutation (a copy of the nim-z3 source with `cint(n)`
+restored as `_deps/z3`): all 4 FAILED again, rc=1. Neighbours rc=0:
+`114w4_guard_edges` 6, `114w5_cross_arm` 5, `114w3_guard_symbolic` 5,
+`k2a_census` 24, `phase15_CR2_cachekey` 12. The INF-06 test
+(`tsymex_0016_inf06_z3error`) is not on this branch (it lives on
+`wip/w5-inf06`), so it was not run. No walker bump.
+
+**Traps.** Worktree `_deps/*` links from `milpa fetch` are relative and break
+in the container: absolutise them (a link into `$PWD` must stay relative).
+The older "`mkInt` is cint-only" trap above is obsolete once the lock is at
+`c2b5126`.

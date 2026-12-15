@@ -28,7 +28,7 @@ dep "z3" {
         url (url)"https://github.com/coreyleavitt/nim-z3"
         ref "main"
     }
-    identity "dag-sha256:487afd0e11c64de3630be4588c03d38913f87108b6dce7a3dd9abddceb0791d4"
+    identity "dag-sha256:555d5490ce3a7e88b53c1d7297a4fa62a85497bf91e956d3d9d6bbd5dfea969a"
     version "0.0.0"
     src_dir "src"
     requires "softlink"
@@ -37,6 +37,6 @@ dep "z3" {
         kind "git"
         url "https://github.com/coreyleavitt/nim-z3.git"
         ref "main"
-        commit_sha "66e3f82320296e2c9c281c39343574d777b9d5c1"
+        commit_sha "c2b51260af1fe01089abbafc755cbd436c34c4e8"
     }
 }

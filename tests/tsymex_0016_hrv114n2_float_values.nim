@@ -24,7 +24,13 @@ proc valHigh(t: Table[int, float]) {.cover.} =
   else: discard "miss"
 
 proc valNo(t: Table[int, float]) {.cover.} =
-  # 2.5e9 is outside the value domain
+  # at most 3 entries are drawn, so `len == 4` is not reachable
+  if t.len == 4 and t.getOrDefault(77777, 0.0) == 2.5: discard "gate"
+  else: discard "miss"
+
+proc valOut(t: Table[int, float]) {.cover.} =
+  # 2.5e9 is outside the value domain: never reached natively (the walker
+  # counts a key-presence flip as intended, as it does for an int value)
   if t.getOrDefault(77777, 0.0) == 2.5e9: discard "gate"
   else: discard "miss"
 
@@ -94,5 +100,6 @@ suite "114n' float table values":
     let r = run(tables(integers(0, 100000), floats(0.0, 1000.0, true), 1, 3), nanVal)
     check r.stats.concolicYield.paramsConcretized == 0
   test "an infeasible float value gate claims nothing":
-    claimsNothing run(tables(integers(0, 100000), floats(0.0, 1000.0, false), 1, 3),
-                      valNo)
+    let strat = tables(integers(0, 100000), floats(0.0, 1000.0, false), 1, 3)
+    claimsNothing run(strat, valNo)
+    check run(strat, valOut).coverageHits == 1

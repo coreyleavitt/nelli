@@ -6417,15 +6417,18 @@ proc hasSymexTransparentPragma(calleeSym: NimNode): bool =
   hasSymexPragma(calleeSym, "symexTransparent")
 
 proc coverEdgeSlot(body: NimNode): int =
-  ## RFC-0016 slice 114ab8. The native coverage slot of an `if` arm whose
-  ## body `{.cover.}` instrumented: the int literal of the
+  ## RFC-0016 slice 114ab8. The native coverage slot of an arm whose body
+  ## `{.cover.}` instrumented (an `if`/`elif`/`else` arm, and since slice
+  ## 114ab8' a `case` statement's `of`/`elif`/`else` arm and the arms of an
+  ## if-expression or case-expression): the int literal of the
   ## `recordEdge(slot)` call it puts as the arm's first statement. The
   ## parser deletes that call (a `{.symexTransparent.}` statement), so the
   ## IR arm takes the slot verbatim from it: the walker and the native
   ## counters name an arm by the same number, with nothing re-derived. -1
   ## when the arm has no such call (the proc is not instrumented).
   var n = body
-  while n.kind == nnkStmtList and n.len > 0: n = n[0]
+  # An expression arm's wrapper is a `nnkStmtListExpr` (slice 114ab8').
+  while n.kind in {nnkStmtList, nnkStmtListExpr} and n.len > 0: n = n[0]
   if n.kind in nnkCallKinds and n.len == 2 and n[0].kind == nnkSym and
      n[0].strVal == "recordEdge" and hasSymexTransparentPragma(n[0]):
     var a = n[1]
@@ -10373,9 +10376,12 @@ proc hoistCaseExpr(n: NimNode, preamble: var seq[IRStmt],
     parseExpr(n[0], preamble, ctx), preamble, ctx)
   # RFC-0016 W1-f (W-21): the `of` arms by value, then each `elif` in order,
   # then `else`. An `elif` condition's preamble runs only where every earlier
-  # arm failed, which is what `lowerCondChain` places.
+  # arm failed, which is what `lowerCondChain` places. RFC-0016 slice
+  # 114ab8': each source arm carries its `{.cover.}` slot (`coverEdgeSlot`);
+  # the synthesised zero `else` of an else-less case keeps -1.
   var arms: seq[CondArm]
   var elseBody: IRStmt = nil
+  var elseEdge = -1
   for i in 1 ..< n.len:
     let arm = n[i]
     case arm.kind
@@ -10383,13 +10389,16 @@ proc hoistCaseExpr(n: NimNode, preamble: var seq[IRStmt],
       let (cond, narrowTags) = lowerOfBranchLabels(arm, scrutinee, preamble, ctx)
       let armBody = withCaseNarrow(ctx, n[0], narrowTags):
         armBodyStmt(arm[arm.len - 1])
-      arms.add (newSeq[IRStmt](), mkBranch(cond, armBody))
+      arms.add (newSeq[IRStmt](), mkBranch(cond, armBody,
+                                           coverEdgeSlot(arm[arm.len - 1])))
     of nnkElifBranch, nnkElifExpr:
       var condPreamble: seq[IRStmt]
       let condIR = parseExpr(arm[0], condPreamble, ctx)
-      arms.add (condPreamble, mkBranch(condIR, armBodyStmt(arm[1])))
+      arms.add (condPreamble, mkBranch(condIR, armBodyStmt(arm[1]),
+                                       coverEdgeSlot(arm[1])))
     of nnkElse, nnkElseExpr:
       elseBody = armBodyStmt(arm[0])
+      elseEdge = coverEdgeSlot(arm[0])   # RFC-0016 slice 114ab8'
     else:
       error(&"RFC-0005 s1: unexpected case-arm kind {arm.kind}", arm)
 
@@ -10415,9 +10424,9 @@ proc hoistCaseExpr(n: NimNode, preamble: var seq[IRStmt],
     elseBody = mkLet(tmp, resultTy, zero)
 
   if arms.len == 0:
-    preamble.add mkIf(newSeq[IRBranch](), elseBody)
+    preamble.add mkIf(newSeq[IRBranch](), elseBody, elseEdge = elseEdge)
   else:
-    let chain = lowerCondChain(arms, elseBody, preamble)
+    let chain = lowerCondChain(arms, elseBody, preamble, elseEdge)
     # RFC-0016 HRV-13e item 2: an ordinal selector's `of` guards are exact
     # equalities, so the case is nested `ite`s in the follow walk. A string
     # or other non-ordinal selector keeps the decision path.
@@ -27995,17 +28004,20 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       (if bodyPre.len == 1: bodyPre[0] else: mkBlock(bodyPre))
     var arms: seq[CondArm]   # RFC-0005 review R1-01: `lowerCondChain`
     var elseBody: IRStmt = nil
+    var elseEdge = -1   # RFC-0016 slice 114ab8': each arm's `{.cover.}` slot
     for arm in n:
       case arm.kind
       of nnkElifBranch, nnkElifExpr:
         var condPre: seq[IRStmt]
         let condIR = parseExpr(arm[0], condPre, ctx)
-        arms.add (condPre, mkBranch(condIR, ifExprArmStmt(arm[1])))
+        arms.add (condPre, mkBranch(condIR, ifExprArmStmt(arm[1]),
+                                    coverEdgeSlot(arm[1])))
       of nnkElse, nnkElseExpr:
         elseBody = ifExprArmStmt(arm[0])
+        elseEdge = coverEdgeSlot(arm[0])
       else:
         error(&"symex M5: unexpected if-expr arm kind {arm.kind}", arm)
-    var ifSt = lowerCondChain(arms, elseBody, preamble)
+    var ifSt = lowerCondChain(arms, elseBody, preamble, elseEdge)
     markValueIf(ifSt)
     preamble.add ifSt
     mkVar(tmp)
@@ -40634,6 +40646,9 @@ proc parseStmtInner(n: NimNode,
       parseExpr(n[0], preamble3, ctx), preamble3, ctx)
     var arms: seq[CondArm]   # RFC-0016 W1-f: `of` arms, then `elif`s
     var elseBody: IRStmt = nil
+    # RFC-0016 slice 114ab8': every source arm carries its `{.cover.}` slot
+    # (`coverEdgeSlot`), as the `if` arm's do; no `else` keeps -1.
+    var elseEdge = -1
     for i in 1 ..< n.len:
       let arm = n[i]
       case arm.kind
@@ -40642,19 +40657,22 @@ proc parseStmtInner(n: NimNode,
         let (cond, narrowTags) = lowerOfBranchLabels(arm, scrutinee, preamble3, ctx)
         let armBody = withCaseNarrow(ctx, n[0], narrowTags):
           parseStmt(arm[arm.len - 1], ctx)
-        arms.add (newSeq[IRStmt](), mkBranch(cond, armBody))
+        arms.add (newSeq[IRStmt](), mkBranch(cond, armBody,
+                                             coverEdgeSlot(arm[arm.len - 1])))
       of nnkElifBranch, nnkElifExpr:
         # RFC-0016 W1-f (W-21). Tested in order, after every `of` arm.
         var condPreamble: seq[IRStmt]
         let condIR = parseExpr(arm[0], condPreamble, ctx)
-        arms.add (condPreamble, mkBranch(condIR, parseStmt(arm[1], ctx)))
+        arms.add (condPreamble, mkBranch(condIR, parseStmt(arm[1], ctx),
+                                         coverEdgeSlot(arm[1])))
       of nnkElse, nnkElseExpr:
         elseBody = parseStmt(arm[0], ctx)
+        elseEdge = coverEdgeSlot(arm[0])
       else:
         error(&"unexpected case-arm kind {arm.kind}", arm)
     let ifNode =
-      if arms.len == 0: mkIf(newSeq[IRBranch](), elseBody)
-      else: lowerCondChain(arms, elseBody, preamble3)
+      if arms.len == 0: mkIf(newSeq[IRBranch](), elseBody, elseEdge = elseEdge)
+      else: lowerCondChain(arms, elseBody, preamble3, elseEdge)
     # RFC-0016 W-71g: a `case` over an enum with no `else` names every tag;
     # a value no tag has falls to C's `__builtin_unreachable()`.
     if elseBody == nil and arms.len > 0 and n[0].typeKind == ntyEnum:

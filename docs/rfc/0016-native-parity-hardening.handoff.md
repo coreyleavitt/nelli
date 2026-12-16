@@ -8616,3 +8616,26 @@ Commits: `87df573e` (RED), `bca305af` (fix), then this entry.
 - Relax the S8cq by-value shared-memory parse decline (`dsl_parser.nim:19686-19695`, `nelliMapFn(nelliDraws[0], nelliDraws[1])` with a ref argument) when the closure body provably does not write through the ref.
 - The nil-capable `oneOf` field must model nil exactly (neither arm assumed).
 - Restore the goal assertion "a derived object's nested ref field reaches its gate", which the RED had and the committed file replaced with a decline pin; mutation (b) then becomes killable.
+
+## 2026-12-16 Slice 114ab5': nested ref fields are steered -- wip/w5-xconj
+
+RED 7e6abd55, GREEN e7559d75 (walker 955 -> 956, CR2 pin updated). Test `tests/tsymex_0016_hrv114ab5_nested_ref.nim`, 6/6 OK.
+
+**S8cq rationale.** `dsl_parser.nim` ~14620-14627 and ~19680-19695: a by-value actual that can reach shared memory declines (`byValueTouch` adds `sharedTouch`) because a callee that writes the cell the cursor formal reads would change the argument mid-call. `refActualHeld` already exempted a bare local ref.
+
+**Relaxation (`refSlotHeld`, dsl_parser.nim).** True only when every step of the actual is a field or an integer-literal index of a tuple/object host (no deref, no seq/array, no `var` host), the root is a `refActualHeld` local copied by value and not `var`, and a root formal is not passed by address (`{.byref.}`, `lent`). Soundness: for a ref actual only the pointer slot is copied; writes through the ref land on the pointee, which the heap models. The callee can overwrite the slot only by name, and a frame-owned path with no deref is reached only by the root's name, which the `n:<root>` touch catches at walk time. A slot in a heap object the callee reaches still declines (the SOUNDNESS test).
+
+**Ref arm (`bindLayout`, runtime.nim).** A derived `ref` field with a product layout binds as a fresh non-nil cell on a scratch pre-walk `allocPath` (freshRef, assertFreshness, noteAllocation, addrCellStore); its pc, heaps, allocCounters, liveRefs and freshnessAssertCount seed the initial path and roll back with a refused layout. Native grounding: derive.nim:236-258 (a derived ref field is always allocated).
+
+**Deviation (`boundPointees`).** A threadvar keyed by `refPointeeTypeId` lets `flattenModelValue`'s svRef arm resolve a fieldless `namedRefPlaceholder` pointee (dsl_typebridge.nim:3141) to the bound shape; with none it returns false (no prediction) instead of flattening an empty object, which was a wrong prediction (native [1,777,0,0] vs predicted [1,0]).
+
+**Mutations** (each reverted):
+- (a) `refSlotHeld` returns true: SOUNDNESS FAILS (`114ab5pm-a.log`: `Check failed: shared`, `r.status was sxSat`).
+- (b) `!= nil` for the allocated ref in `allocateSym`: "a field that can be nil" FAILS (`114ab5pm-b.log`: `Check failed: symexFind(pFree, tLabel("free_nil")).status == sxSat`).
+- (c) bindLayout ref arm `ok = false`: goal reach FAILS (`114ab5pm-c.log`: `Check failed: r.stats.concolicYield.intendedCovered > 0`).
+- (d) placeholder resolution removed (`pointee = boundPointees...; if pointee == nil: return false` replaced by `discard`): goal reach FAILS (`114ab5pm-d2.log`: `Check failed: r.stats.concolicYield.intendedCovered > 0`, also `holderHits > 0`, `coverageHits == 2`).
+  - The first (d) attempt (`114ab5pm-d.log`, `114ab5pm-d-probe.log`) only replaced the nil guard and left the resolution line, so it was not a mutation of the resolution and survived. An echo run (`114ab5pm-d-echo.log`) showed the placeholder branch hit 38 times with the pointee bound, so the code is live, not dead.
+
+**Neighbours** (0 failed each, `114ab5pn-*.log`): CR2_cachekey 12 ok; hrv114ab6_intended_honest 5 ok; hrv114ab2_derived_fields 7 ok; hrv114ab_derived_objects 8 ok; hrv13h_closure_path 12 ok; h_stepC_heapidentity 10 ok; tfuzzconcolicbridge 13 ok; the slice test 6 ok. The 41 s8cq/byval/shared suites are run by the control loop on another host.
+
+**Follow-up 114ab9.** A nil-ref layout marker for `just(nil)` and ref-valued `oneOf` arms, so a nil-capable ref field is modelled exactly instead of declined.

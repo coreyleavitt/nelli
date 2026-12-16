@@ -2750,7 +2750,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-114ab6 (953->954, a placeholder number): a closure body's allocation non-nil facts (`ref_k != nil`, from `assertFreshness`) are recorded in `freshNilLog` and hoisted to the ground closure-call axioms instead of being held inside the exit-arm guards, so a model cannot set a fresh ref nil and leave the closure result free. Only the `!= nil` fact is lifted, not distinctness. Verdicts change for closures that allocate; no key bytes change.
 ## - RFC-0016 HRV-114ab5 (954->955, a placeholder number): the concolic collect walk seeds its live sinks from the ref sorts, nil consts, distinct sorts and closure symbols/bodies env setup allocated before the walk (`publishLiveSinks`, shared with `runSymexImpl` and the tail walk), as the other walk drivers already did. A parameter whose ref sort is minted in env setup (a derived object's nested ref field) raised `KeyError` at its first deref (`nilDerefFork`); it now walks. No key bytes change.
 ## - RFC-0016 HRV-114ab5' (955->956, a placeholder number): a derived object's nested `ref` field with a product layout binds as a fresh, live heap cell holding its pointee's draws (`bindLayout`'s ref arm), so a gate past it is steered; and a ref actual in a frame-owned tuple/object slot (`refSlotHeld`) no longer meets the S8cq shared-memory decline. No key bytes change.
-const symexWalkerVersion* = "956"
+## - RFC-0016 HRV-114ab9 (956->957, a placeholder number): `just(nil)` of a `ref` type is a nil layout leaf (`clNil`), so a nil-capable ref field under a `oneOf` binds the recorded arm exactly (nil, or a fresh live cell) instead of declining the parameter. No key bytes change.
+const symexWalkerVersion* = "957"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

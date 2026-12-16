@@ -13368,6 +13368,9 @@ type
       ## One draw whose value passes through something the walker cannot
       ## see (an opaque `map`): the leaf is a free value, nothing over it is
       ## claimed, the draw still advances the layout.
+    clNil
+      ## RFC-0016 slice 114ab9, `just(nil)` of a `ref` type: no draw, the
+      ## nil of the field's sort. A `just` of any other value has no layout.
     clProduct
       ## A tuple from `map(sa, sb, ..)` (positional or named): `parts` in
       ## draw order, one per field.
@@ -13416,7 +13419,7 @@ type
         ## under any `map`/`filter`): the domain of an element a flip adds to
         ## a list that recorded none.
       lLo*, lHi*: int64
-    of clFree: discard
+    of clFree, clNil: discard
     of clProduct, clRepeat, clList, clThen, clTable, clSet, clOneOf, clAffine:
       parts*: seq[ConcolicLayout]
       pA*, pB*: int64
@@ -14583,6 +14586,18 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # nothing over it is claimed.
       inc counters.paramsConcretized
       allocateSym(ty, name, initialPC)
+    of clNil:
+      # RFC-0016 slice 114ab9: `just(nil)` of a ref type consumes no draw and
+      # yields nil (strategy.nim `just`): the field is the nil of its sort,
+      # exactly, and nothing is allocated. Under a `oneOf` this is the arm the
+      # recorded draws chose; the allocated arm is the product arm below.
+      if ty.kind != itRef or ty.refPointeeTy == nil:
+        ok = false
+        return
+      let pointee = ty.refPointeeTy
+      bound.add refTagCell(true)
+      return SymVal(kind: svRef, refPointee: pointee,
+                    refAst: refNilAst(SymVal(kind: svRef, refPointee: pointee)))
     of clProduct:
       if ty.kind == itRef:
         # RFC-0016 HRV-114ab5': a derived object's nested `ref` field. The

@@ -1312,6 +1312,16 @@ proc layoutOf(n: NimNode): NimNode =
     let arm = foldIfArm(n)
     if arm == nil: return nil
     return layoutOf(arm)
+  # Slice 114ab9: `just(nil)` draws nothing and is nil (a ref field's nil
+  # arm). A `just` of any other value is not known to be nil: no layout.
+  if n.kind == nnkCall and n.len == 2 and isNelliStrategySym(n[0], ["just"]):
+    var v = n[1]
+    while v.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkHiddenCallConv,
+                     nnkConv} and v.len > 0:
+      v = v[^1]
+    if v.kind == nnkNilLit:
+      return quote do: ConcolicLayout(kind: clNil)
+    return nil
   # `oneOf(branches)`: mute booleans, the index, then the chosen branch.
   if n.kind == nnkCall and n.len == 2 and isNelliStrategySym(n[0], ["oneOf"]):
     let items = bracketItems(n[1])

@@ -8512,3 +8512,13 @@ Item 3 (OrderedTable): the walker models `OrderedTable` (`tfOrdered`, `tabOrderK
 Item 4 (derive float32): NOT DONE. `src/nelli/derive.nim` ~line 425: `map(floats(min = -1e38, max = 1e38, allowNan = true), proc(x: float): float32 = float32(x))` -> `float32s(min = -1e38'f32, max = 1e38'f32, allowNan = true)` (float32(1e38) rounds to the same float32 the old map produced for the bound, so outputs are identical). Needs a RED (a derived record with a float32 field reached by concolic, plain control) and neighbours `grep -l "float32" tests/*derive*`.
 
 Resume: run mutations (a)/(b) and the neighbour list from the task, do item 4, run CR2, commit.
+
+## 2026-12-16 Slice 114n'' (completion): mutations, derive float32 -- wip/w5-xconj
+
+`symexWalkerVersion` stays 953 (CR2_cachekey 12/12 OK).
+
+Mutations on `tests/tsymex_0016_hrv114n3_float_tables.nim`, each reverted with `git checkout`, none survived (logs `114n4-mut{A,B,C}.log`): (a) grown float32 slots skip `fp.to_fp` -> 2 FAILED (grown float32 keys distinct after rounding; grown slots stay in domain). (b) float-value growth decline restored -> 3 FAILED (key rounding, float-keyed grow, domain). (c) float32 table value bound as the raw float64 draw -> 3 FAILED (value reached, key rounding, domain).
+
+Item 4: `derive.nim` float32 is now `float32s(min = -1e38'f32, max = 1e38'f32, allowNan = true)`. Test `a derived float32 strategy is steerable` (`arbitrary(float32)`, plain control coverageHits 1): RED before (coverageHits 1, intendedCovered 0, paramsConcretized 58; `114n4-red5.log`), GREEN after (8/8, `114n4-n-...float_tables.log`). Finding: a derived OBJECT is one opaque `newStrategy` (paramsConcretized 58 even for a float32 field), so no object field is steerable through derive today; only the leaf `arbitrary(float32)` is. A layout for derived objects is a separate slice. tderive 32/32 OK.
+
+Neighbours, 0 FAILED each: hrv114z_float32 8, hrv114n2_float_values 8, hrv114y_tableset_filter_grow 7, hrv114y2_binder_grow 6, hrv13h_tableset 16, hrv13h_tablegrow 13, hrv13h_tablegrow_reach 4, hrv13h_mappedtbl 56, hrv81d_floatset 13, tfuzzconcolicbridge 13, CR2_cachekey 12, k2a_census 24, tderive 32.

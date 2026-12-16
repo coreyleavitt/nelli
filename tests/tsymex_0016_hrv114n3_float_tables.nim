@@ -22,6 +22,11 @@ proc valTooHigh(t: Table[int, float32]) {.cover.} =
   if t.getOrDefault(77777, 0.0'f32) > 1000.5'f32: discard "gate"
   else: discard "miss"
 
+proc derTenth(y: float32) {.cover.} =
+  ## 0.1'f32 is not the float64 0.1: the value is the rounded draw.
+  if y == 0.1'f32: discard "gate"
+  else: discard "miss"
+
 proc growF64(t: Table[float, float]) {.cover.} =
   if t.len >= 3 and t.getOrDefault(2.5, 0.0) == 7.25: discard "gate"
   else: discard "miss"
@@ -165,3 +170,11 @@ suite "114n'' float table growth":
     check plainSeed(strat, growF32TooHigh, f64Seed).coverageHits == 1
     let r = runSeed(strat, growF32TooHigh, f64Seed)
     check r.coverageHits == 1
+
+suite "114n'' derived float32":
+  test "a derived float32 strategy is steerable":
+    # A derived OBJECT is one opaque `newStrategy` (no layout), so the
+    # derived float32 leaf is exercised through `arbitrary(float32)` itself.
+    let strat = arbitrary(float32)
+    check plain(strat, derTenth).coverageHits == 1
+    reached run(strat, derTenth)

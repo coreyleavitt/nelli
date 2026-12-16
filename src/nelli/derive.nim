@@ -424,8 +424,7 @@ macro arbitrary*(T: typedesc): untyped =
                                        toInt128(0)))))
     of "float32":
       return quote do:
-        map(floats(min = -1e38, max = 1e38, allowNan = true),
-            proc(x: float): float32 = float32(x))
+        float32s(min = -1e38'f32, max = 1e38'f32, allowNan = true)
     else: discard
     let impl = typ.getTypeImpl
     if impl.kind == nnkObjectTy:

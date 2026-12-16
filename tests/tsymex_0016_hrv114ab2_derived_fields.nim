@@ -63,6 +63,10 @@ proc optGate(w: WithOpt) {.cover.} =
   if w.o.isSome and w.o.get == 31337 and w.n == 4242: discard "gate"
   else: discard "miss"
 
+proc nestGate(t: (int, (int, int))) {.cover.} =
+  if t[0] == 77 and t[1][0] == 150000 and t[1][1] == 33: discard "gate"
+  else: discard "miss"
+
 proc oneGate(o: One) {.cover.} =
   if o.a == 31337: discard "gate"
   else: discard "miss"
@@ -121,12 +125,19 @@ suite "114ab' derived fields":
     let strat = map(integers(0, 100), integers(100000, 200000), mkTwo)
     check plain(strat, twoGate).coverageHits == 1
     reached run(strat, twoGate)
+    # a nested product part is told apart from the leaf before it: exchanging
+    # the two parts breaks the binding of every draw
+    let nest = map(integers(0, 100),
+                   map(integers(100000, 200000), integers(0, 50)))
+    check plain(nest, nestGate).coverageHits == 1
+    reached run(nest, nestGate)
   test "the derived strategies draw the choice sequence they always did":
     # recorded from the code BEFORE the single-field/enum/distinct/ref change
     check drawFp(arbitrary(One), 7'u64) == "5:0:5C99A4D4C022E74F"
     check drawFp(arbitrary(ROne), 7'u64) == "5:0:5C99A4D4C022E74F"
     check drawFp(arbitrary(WithEnum), 7'u64) == "10:0:EBD97688DECF3695"
-        
+    check drawFp(arbitrary(WithDist), 7'u64) == "10:0:B3DD41FC17928052"
+    check drawFp(arbitrary(Holder), 7'u64) == "15:0:2CA064DF0D786A64"
   test "an enum field is steerable":
     let strat = arbitrary(WithEnum)
     check plain(strat, enumGate).coverageHits == 1

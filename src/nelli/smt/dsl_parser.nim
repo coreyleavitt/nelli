@@ -14656,6 +14656,52 @@ proc refActualHeld(bare: NimNode; outer: seq[NimNode]): bool =
     symKind(bare) in {nskVar, nskLet, nskParam, nskForVar, nskTemp} and
     not containsSym(outer, bare)
 
+proc formalPassedByAddress(calleeSym: NimNode; k: int): bool  ## fwd decl
+
+proc refSlotHeld(bare: NimNode): bool =
+  ## RFC-0016 HRV-114ab5'. The reference in `bare` sits in a slot of a frame-owned
+  ## value (`t[0]`, `h.r`) that nothing but this frame can overwrite. For a ref
+  ## actual only the pointer slot is copied by value; a write through the ref
+  ## formal lands on the pointee, which the heap models. The one hazard is the
+  ## callee overwriting the slot (ARC/ORC frees the cell the cursor formal
+  ## reads), and a frame-owned path without a dereference is reached only by
+  ## the root's name, which the `n:<root>` touch `byValueTouch` adds catches at
+  ## walk time (the argument `refActualHeld` makes for a bare local). True only
+  ## when every step is a field or an integer-literal index of a tuple or
+  ## object host (no deref, no seq/array, no `var` host), the root is a
+  ## `refActualHeld` local copied by value, and a root formal is not passed by
+  ## address (`{.byref.}`, `lent`).
+  var t = bare
+  var steps = 0
+  while t.kind in {nnkDotExpr, nnkBracketExpr}:
+    if t.len != 2: return false
+    if t.kind == nnkBracketExpr and t[1].kind notin {nnkIntLit .. nnkUInt64Lit}:
+      return false
+    let host = t[0]
+    if host.typeKind notin {ntyTuple, ntyObject}: return false
+    t = host
+    inc steps
+  if steps == 0 or t.kind != nnkSym: return false
+  if not refActualHeld(t, @[]): return false
+  if t.typeKind == ntyVar or not typeCopiedByValue(t.getTypeInst): return false
+  if symKind(t) == nskParam:
+    let owner = t.owner
+    let impl = resolveRoutineImpl(owner)
+    if impl == nil or impl.len < 4 or impl[3].kind != nnkFormalParams:
+      return false
+    var pos = 0
+    var k = -1
+    for j in 1 ..< impl[3].len:
+      let d = impl[3][j]
+      if d.kind != nnkIdentDefs: continue
+      for m in 0 ..< d.len - 2:
+        var nm = d[m]
+        if nm.kind == nnkPragmaExpr: nm = nm[0]
+        if nm == t: k = pos
+        inc pos
+    if k < 0 or formalPassedByAddress(owner, k): return false
+  true
+
 proc typeIsLent(ty: NimNode): bool =
   ## RFC-0005 S8cq. `ty` spells `lent T`: `NimTypeKind` has no kind for it.
   if ty == nil or ty.kind == nnkEmpty: return false
@@ -14759,7 +14805,7 @@ proc byValueTouch(a: NimNode; touch: var seq[string]) =
     let nm = "n:" & s.strVal
     if nm notin touch: touch.add nm
   # A local reference is written by no body but through its name (`n:`).
-  if copied and refActualHeld(bare, @[]): return
+  if copied and (refActualHeld(bare, @[]) or refSlotHeld(bare)): return
   if sharedTouch notin touch: touch.add sharedTouch
 
 proc seqViewElems(n: NimNode; i: int): seq[int]  ## RFC-0005 S8cq fwd decl

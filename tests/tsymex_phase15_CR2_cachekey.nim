@@ -2050,7 +2050,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-114z (952->953, a placeholder number): a `float32s` param or key binds from its float64 draw rounded to float32; key bytes unchanged.
     ## RFC-0016 HRV-114ab6 (953->954, a placeholder number): a closure body's allocation non-nil facts are hoisted to the ground closure-call axioms; key bytes unchanged.
     ## RFC-0016 HRV-114ab5 (954->955, a placeholder number): the concolic collect walk seeds its live sinks from the pre-walk caches; key bytes unchanged.
-    check symexWalkerVersion == "955"
+    ## RFC-0016 HRV-114ab5' (955->956, a placeholder number): a derived nested ref field binds as a fresh live cell; a ref actual in a frame-owned slot is walked; key bytes unchanged.
+    check symexWalkerVersion == "956"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

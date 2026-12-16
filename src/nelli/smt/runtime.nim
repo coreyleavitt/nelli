@@ -14054,6 +14054,13 @@ proc selectKeysOver(ctx: Z3Context; roots: seq[Z3Bool]; arr: RawZ3Ast
     for i in 0 ..< n: stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
   some(keys)
 
+var boundPointees {.threadvar.}: Table[string, IRType]
+  ## RFC-0016 HRV-114ab5': the full pointee of each ref cell the collect's
+  ## layout binder allocated, by `refPointeeTypeId`. A ref-typed object
+  ## field's IR pointee is a named placeholder with no fields
+  ## (`namedRefPlaceholder`); the prediction reads the cell by the shape the
+  ## binder stored, which is the same nominal type.
+
 proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
                        roots: seq[Z3Bool] = @[]; p: Path = nil): bool =
   ## HRV-13h (slice 114d). `sv` under the model `m`, flattened as
@@ -14107,7 +14114,13 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       let nilNow = m.evalBool(isNilRef, modelCompletion = true)
       o.add refTagCell(nilNow)
       if nilNow: return true
-      flattenModelValue(m, addrCellValue(ctx, p, sv.refPointee, sv.refAst),
+      # A placeholder pointee states no fields: read the cell by the shape
+      # the binder stored, or make no prediction (never an empty object).
+      var pointee = sv.refPointee
+      if pointee.isPlaceholder:
+        pointee = boundPointees.getOrDefault(refPointeeTypeId(pointee), nil)
+        if pointee == nil: return false
+      flattenModelValue(m, addrCellValue(ctx, p, pointee, sv.refAst),
                         o, roots, p)
     of svSeq:
       # The length, then the elements: the native layout. A placeholder seq
@@ -14509,6 +14522,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       doAssert false, "bindFresh: layout not admitted by oneOfFreshOk"
       SymVal()
 
+  # RFC-0016 HRV-114ab5': the scratch pre-walk path a derived nested ref
+  # field's cell is allocated on (`bindLayout`'s ref arm); its condition
+  # joins `initialPC` and its heaps seed the initial path.
+  let allocPath = Path()
+  boundPointees.clear()
   proc bindLayout(ty: IRType, lay: ConcolicLayout, name: string, cur: var int,
                   trailing, stringBacked: bool, ok: var bool): SymVal =
     ## `ok` turns false when the layout does not explain the trace.
@@ -14566,6 +14584,28 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       inc counters.paramsConcretized
       allocateSym(ty, name, initialPC)
     of clProduct:
+      if ty.kind == itRef:
+        # RFC-0016 HRV-114ab5': a derived object's nested `ref` field. The
+        # derived strategy builds the object in one constructor, and a ref
+        # type's constructor always allocates (derive.nim): the field is a
+        # fresh, live cell holding the pointee its draws build. Only a
+        # direct self-reference leaf is nil, and that has no product layout.
+        let pointee = ty.refPointeeTy
+        if pointee == nil or pointee.kind != itTuple or
+           not fieldSplitPointee(pointee) or hierChain(pointee).len > 1 or
+           pointee.hasValueTag or pointee.fields.len != lay.parts.len:
+          ok = false
+          return
+        bound.add refTagCell(false)
+        let pv = bindLayout(pointee, lay, name & "[]", cur, trailing, false, ok)
+        if not ok: return
+        let typeId = refPointeeTypeId(pointee)
+        let newRef = freshRef(ctx, allocRefSort(ctx, pointee), typeId, allocPath)
+        assertFreshness(ctx, allocPath, typeId, newRef, settings)
+        noteAllocation(ctx, newRef)   # INT-82: apart from the entry state
+        discard addrCellStore(ctx, allocPath, pointee, newRef, pv)
+        boundPointees[typeId] = pointee
+        return SymVal(kind: svRef, refAst: newRef, refPointee: pointee)
       if ty.kind != itTuple or isCStringTy(ty) or ty.hasValueTag or
          ty.fields.len != lay.parts.len:
         ok = false
@@ -15353,6 +15393,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedSplit = (crossSplit, splitSeen, splitOff)
       let savedCross = pendingCross.len
       let savedOuter = pendingOuter.len
+      let savedAlloc = (allocPath.heaps, allocPath.allocCounters,
+                        allocPath.liveRefs, allocPath.pc.len,
+                        allocPath.freshnessAssertCount)
       var cur = 0
       var ok = true
       let sv = bindLayout(p.ty, b.layout, p.name, cur, true, p.isStringBacked, ok)
@@ -15374,6 +15417,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       (crossSplit, splitSeen, splitOff) = savedSplit
       counters.paramsConcretized = savedConcretized
       bound.setLen(savedBound)
+      allocPath.heaps = savedAlloc[0]
+      allocPath.allocCounters = savedAlloc[1]
+      allocPath.liveRefs = savedAlloc[2]
+      allocPath.pc.setLen(savedAlloc[3])
+      allocPath.freshnessAssertCount = savedAlloc[4]
     # A Table or HashSet (a `tables`/`sets` strategy) is not one draw either:
     # the int literal below mis-sorts it (a `FieldDefect` on `width`). So is a
     # `ref` object or a case object (slice 114ab): a derived one is one opaque
@@ -15647,7 +15695,13 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   # parameter's pre-walk ref sort (a derived object's nested ref field) had
   # no `nilConsts` entry and its first deref raised `KeyError`.
   publishLiveSinks(w)
+  # RFC-0016 HRV-114ab5': the derived nested ref cells bound above.
+  for c in allocPath.pc: initialPC.add c
   let initial = initialWalkPath(initialPC, env)
+  for k, v in allocPath.heaps: initial.heaps[k] = v
+  for k, v in allocPath.allocCounters: initial.allocCounters[k] = v
+  for k, v in allocPath.liveRefs: initial.liveRefs[k] = v
+  initial.freshnessAssertCount = allocPath.freshnessAssertCount
   # RFC-0005 S8j: a path that left through the SUT's own `return` is a
   # normal exit too; its constraints join the soundness pin below.
   let resultPaths =

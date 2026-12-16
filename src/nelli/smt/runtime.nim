@@ -14349,8 +14349,8 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
     of svSeq:
       # The length, then the elements: the native layout. A placeholder seq
       # (an unbacked element) and a length past the bound give no prediction.
-      if sv.isUnsupportedFieldPlaceholder: return false
-      let n = m.evalInt(sv.seqLen)
+      if sv.isUnsupportedFieldPlaceholder: return false # [placeholder-audited]
+      let n = m.evalInt(sv.seqLen) # [placeholder-audited]
       if n < 0 or n > 1024: return false
       o.add cscInt(n)
       for i in 0 ..< int(n):
@@ -15881,9 +15881,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedSplit = (crossSplit, splitSeen, splitOff)
       let savedCross = pendingCross.len
       let savedOuter = pendingOuter.len
-      let savedAlloc = (allocPath.heaps, allocPath.allocCounters,
-                        allocPath.liveRefs, allocPath.pc.len,
-                        allocPath.freshnessAssertCount)
+      # The whole scratch path, so a declined layout's cells leave with their
+      # counters (the INT-90 desync key) and every other heap record of them.
+      let savedAlloc = allocPath[]
       var cur = 0
       var ok = true
       let sv = bindLayout(p.ty, b.layout, p.name, cur, true, p.isStringBacked, ok)
@@ -15907,11 +15907,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       counters.paramsConcretized = savedConcretized
       bound.setLen(savedBound)
       trimAssumedCells(assumedCells, savedBound)
-      allocPath.heaps = savedAlloc[0]
-      allocPath.allocCounters = savedAlloc[1]
-      allocPath.liveRefs = savedAlloc[2]
-      allocPath.pc.setLen(savedAlloc[3])
-      allocPath.freshnessAssertCount = savedAlloc[4]
+      allocPath[] = savedAlloc
     # A Table or HashSet (a `tables`/`sets` strategy) is not one draw either:
     # the int literal below mis-sorts it (a `FieldDefect` on `width`). So is a
     # `ref` object or a case object (slice 114ab): a derived one is one opaque
@@ -16190,7 +16186,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   # RFC-0016 HRV-114ab5': the derived nested ref cells bound above.
   for c in allocPath.pc: initialPC.add c
   let initial = initialWalkPath(initialPC, env)
-  for k, v in allocPath.heaps: initial.heaps[k] = v
+  # The cells' stores went through `heapPut` on `allocPath` (its counters,
+  # the INT-90 desync key with them, are carried below): a carry here.
+  for k, v in pairs(allocPath.heaps): heapPut(initial, k, v, hwCarry)
   for k, v in allocPath.allocCounters: initial.allocCounters[k] = v
   for k, v in allocPath.liveRefs: initial.liveRefs[k] = v
   initial.freshnessAssertCount = allocPath.freshnessAssertCount

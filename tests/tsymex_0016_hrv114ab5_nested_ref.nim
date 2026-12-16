@@ -158,7 +158,9 @@ suite "114ab5 nested ref fields of derived objects":
     var shared = false
     for e in r.errors:
       parts.add $e.kind & ": " & e.msg
-      if "a by-value argument may share its memory" in e.msg: shared = true
+      # K9c: the decline is named by its kind, not only by its message
+      if e.kind == feUnsupportedOp and
+         "a by-value argument may share its memory" in e.msg: shared = true
     checkpoint $r.status & " [" & parts.join(", ") & "]"
     check r.status == sxUnknown
     check shared

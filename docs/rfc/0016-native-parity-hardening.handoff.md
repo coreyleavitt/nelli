@@ -8410,3 +8410,13 @@ compileTime calls inside a compileTime proc body means a zero-argument getter
 called as `let x = getter()` in such a body reads the global as it stands at
 SEM time, not run time. Not seen in the audited getters; worth a look if a
 zero-argument getter is ever called from a compileTime proc body.
+
+## 2026-12-15 Slice 114y: table and set growth under own-draw filter conjuncts -- wip/w5-xconj
+
+- Mechanism: the `clTable`/`clSet` growth arm of `bindLayout` (`runtime.nim`) declined whenever an entry leaf had `lConjuncts`. Now a leaf whose conjuncts are all on its own draw (`drawIndex == 0`, no `flatMap` binder) grows, and every grown key, value or element slot states the leaf's conjuncts over its own variable (`conjunctTerm(c, toZ3Int(bv))`, added to `initialPC` and `unrepairable`, as 114s' list slots are). A conjunct on another draw or a binder still declines. Distinctness of keys and elements is unchanged (the existing guarded store).
+- Runtime-only: no walker change, `symexWalkerVersion` stays 952.
+- RED (34e1a3f2): `tests/tsymex_0016_hrv114y_tableset_filter_grow.nim`; 6 of 7 failed. The unit flips returned `ccoNotApplicable` with an empty materialization (the decline), and both end-to-end reaches had `coverageHits` 1 (expected 2); the cross-draw twin passed (a guard). GREEN (e808dcbd): 7/7.
+- Test note: under `x < 3` only values 0..2 exist, so growth adds repeated entries (materialized length 13 / 19, not 7 / 10); the pin checks every grown element, key and value is below 3 and that the folded set/table has 3 members.
+- Mutation A (grown slots drop the conjuncts): the strength pin FAILED (`Check failed: x < 3`, `k < 3`, `v < 3`), as did the infeasible twin and both e2e reaches (`coverageHits == 2` failed). Mutation B (blanket decline restored): 6 of 7 FAILED, only the cross-draw twin OK. Both reverted; logs 114y-mutA.log, 114y-mutB.log in the scratchpad.
+- Neighbours (0 FAILED each): hrv13h_tablegrow 13 OK, tablegrow_reach 4, tableset 16, declines 6, hrv114s_filter_grow 7, hrv114w6_filter_boolops 6, hrv114w8_firstdraw_free 6, tfuzzconcolicbridge 13, phase15_CR2_cachekey 12, k2a_census 24.
+- Not run: cpp, the full suite or sweep, eos, the Windows legs. The cross-draw twin and `flatMap` binder conjuncts on table/set leaves still decline (no table/set `pendingOuter` equivalent).

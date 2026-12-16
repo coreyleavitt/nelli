@@ -22,8 +22,9 @@ import nelli/[rng, datasource]
 
 let lookStrat = orderedTables(integers(0, 20), integers(0, 40000), 0, 8)
 let orderStrat = orderedTables(integers(0, 1_000_000), integers(0, 9), 3, 8)
+let entryStrat = orderedTables(integers(0, 1_000_000), integers(0, 40000), 3, 8)
 
-var lookHits, orderHits, twinHits: int
+var lookHits, orderHits, firstValHits, twinHits: int
 
 proc lookGate(t: OrderedTable[int, int]) {.cover.} =
   if t.getOrDefault(7, 0) == 31337: inc lookHits
@@ -38,6 +39,19 @@ proc orderGate(t: OrderedTable[int, int]) {.cover.} =
     first = k
     break
   if first == 777777: inc orderHits
+  else: discard "miss"
+
+proc firstValGate(t: OrderedTable[int, int]) {.cover.} =
+  ## the VALUE of the first entry in iteration order. A first-key gate alone
+  ## cannot tell a reversed order: a solve that repeats the target key at
+  ## both ends of the draws satisfies either order (a repeated key keeps its
+  ## first position). Its value can: it is the LAST value drawn for that key,
+  ## so a reversed order names a different draw.
+  var v0 = -1
+  for k, v in t.pairs:
+    v0 = v
+    break
+  if v0 == 31337: inc firstValHits
   else: discard "miss"
 
 proc twinGate(t: OrderedTable[int, int]) {.cover.} =
@@ -135,6 +149,16 @@ suite "114ac OrderedTable steered":
     check y.intendedCovered > 0
     check y.unrelatedCoverage == 0
     check orderHits > 0
+  test "the first entry's value in insertion order is steered exactly":
+    firstValHits = 0
+    discard plain(entryStrat, firstValGate)
+    check firstValHits == 0
+    let r = run(entryStrat, firstValGate)
+    let y = r.stats.concolicYield
+    check y.paramsConcretized == 0
+    check y.intendedCovered > 0
+    check y.unrelatedCoverage == 0
+    check firstValHits > 0
   test "INFEASIBLE: a first key outside the key strategy's range claims nothing":
     twinHits = 0
     let r = run(orderStrat, twinGate)

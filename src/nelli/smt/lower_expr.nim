@@ -4705,12 +4705,57 @@ proc svAsts*(sv: SymVal; acc: var seq[RawZ3Ast]) =
   of svClosure:
     if sv.closureEnv != nil: svAsts(sv.closureEnv[], acc)
 
+proc svTerms(ctx: Z3Context; sv: SymVal; acc: var seq[Z3AnyAst]) =
+  ## RFC-0016 CRH-07. `svAsts`' terms as owned handles, each wrapped as it
+  ## is read from the owning value (as `svAstIds` reads ids): no raw handle
+  ## is held. Both cases are exhaustive over `SymValKind`, so a new kind
+  ## fails to compile until each names its terms.
+  template leaf(t: untyped) = acc.add wrap[Z3AnyAst](ctx, t)
+  case sv.kind
+  of svBV8, svBV16, svBV32, svBV64, svInt, svBool, svFloat32, svFloat64,
+     svString, svRef, svPtr, svBitSet:
+    leaf(rawAnyAstOf(sv))
+  of svTuple:
+    for f in sv.fields: svTerms(ctx, f, acc)
+  of svArray:
+    for f in sv.arrElems: svTerms(ctx, f, acc)
+  of svSeq:
+    for a in seqArrs(sv): acc.add a
+    leaf(sv.seqLen.raw) # [placeholder-audited]
+  of svTable:
+    acc.add sv.tabDataRaw
+    for m in sv.tabDataMore: acc.add m
+    acc.add sv.tabPresentRaw
+    leaf(sv.tabSize.raw)
+  of svSet:
+    acc.add sv.setMembersRaw
+    leaf(sv.setSize.raw)
+  of svVariant:
+    svTerms(ctx, sv.vDisc[], acc)
+    for fs in sv.vArmFields.values:
+      for f in fs: svTerms(ctx, f, acc)
+    for f in sv.vPlainFields: svTerms(ctx, f, acc)
+    for c in sv.vImage: leaf(c.raw)
+    if sv.vActive != nil: svTerms(ctx, sv.vActive[], acc)
+  of svMultiVariant:
+    for ax in sv.mvAxes:
+      svTerms(ctx, ax.disc[], acc)
+      if ax.active != nil: svTerms(ctx, ax.active[], acc)
+      for fs in ax.armFields.values:
+        for f in fs: svTerms(ctx, f, acc)
+    for f in sv.mvPlainFields: svTerms(ctx, f, acc)
+  of svDistinct:
+    leaf(sv.distinctAst.raw)
+    if sv.distinctBaseSym != nil: svTerms(ctx, sv.distinctBaseSym[], acc)
+  of svUninterpRef:
+    leaf(sv.uninterpAst.raw)
+  of svClosure:
+    if sv.closureEnv != nil: svTerms(ctx, sv.closureEnv[], acc)
+
 proc noteMinted(sv: SymVal) =
   ## RFC-0016 HRV-13h (945). Record every leaf term of `sv` in `mintLog`.
   let ctx = requireCurrentContext()
-  var acc: seq[RawZ3Ast]
-  svAsts(sv, acc)
-  for a in acc: mintLog.add wrap[Z3AnyAst](ctx, a)
+  svTerms(ctx, sv, mintLog)
   # RFC-0016 HRV-13h (949): a table's slot count is a leaf the minted value
   # holds too (`svAsts` omits it).
   if sv.kind == svTable and tabCapacityKnown(sv):
@@ -4718,50 +4763,10 @@ proc noteMinted(sv: SymVal) =
 
 proc svAstIds*(ctx: Z3Context; sv: SymVal): HashSet[int] =
   ## RFC-0016 HRV-09h. The id of every Z3 term a value holds (`svAsts`' terms,
-  ## read from the owning value, no raw handle held). Both cases are
-  ## exhaustive over `SymValKind`, so a new kind fails to compile until each
-  ## names its terms.
-  template leaf(t: untyped) = result.incl astId(ctx, t)
-  case sv.kind
-  of svBV8, svBV16, svBV32, svBV64, svInt, svBool, svFloat32, svFloat64,
-     svString, svRef, svPtr, svBitSet:
-    leaf(rawAnyAstOf(sv))
-  of svTuple:
-    for f in sv.fields: result.incl svAstIds(ctx, f)
-  of svArray:
-    for f in sv.arrElems: result.incl svAstIds(ctx, f)
-  of svSeq:
-    for a in seqArrs(sv): leaf(a.raw)
-    leaf(sv.seqLen.raw) # [placeholder-audited]
-  of svTable:
-    leaf(sv.tabDataRaw.raw)
-    for m in sv.tabDataMore: leaf(m.raw)
-    leaf(sv.tabPresentRaw.raw)
-    leaf(sv.tabSize.raw)
-  of svSet:
-    leaf(sv.setMembersRaw.raw)
-    leaf(sv.setSize.raw)
-  of svVariant:
-    result.incl svAstIds(ctx, sv.vDisc[])
-    for fs in sv.vArmFields.values:
-      for f in fs: result.incl svAstIds(ctx, f)
-    for f in sv.vPlainFields: result.incl svAstIds(ctx, f)
-    for c in sv.vImage: leaf(c.raw)
-    if sv.vActive != nil: result.incl svAstIds(ctx, sv.vActive[])
-  of svMultiVariant:
-    for ax in sv.mvAxes:
-      result.incl svAstIds(ctx, ax.disc[])
-      if ax.active != nil: result.incl svAstIds(ctx, ax.active[])
-      for fs in ax.armFields.values:
-        for f in fs: result.incl svAstIds(ctx, f)
-    for f in sv.mvPlainFields: result.incl svAstIds(ctx, f)
-  of svDistinct:
-    leaf(sv.distinctAst.raw)
-    if sv.distinctBaseSym != nil: result.incl svAstIds(ctx, sv.distinctBaseSym[])
-  of svUninterpRef:
-    leaf(sv.uninterpAst.raw)
-  of svClosure:
-    if sv.closureEnv != nil: result.incl svAstIds(ctx, sv.closureEnv[])
+  ## read from the owning value as `svTerms` owns them, no raw handle held).
+  var ts: seq[Z3AnyAst]
+  svTerms(ctx, sv, ts)
+  for t in ts: result.incl astId(ctx, t.raw)
 
 proc registerUnwritten*(ctx: Z3Context; sv: SymVal; part: string;
                         havoc: bool) =

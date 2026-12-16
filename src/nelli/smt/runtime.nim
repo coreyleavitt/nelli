@@ -7828,70 +7828,61 @@ func exitValueBinds(t: Taint): bool =
   ## fabricated or unanswered degrade) may hold a wrong value: never bound.
   scIncomplete notin t
 
-proc rawMentionsId(ctx: Z3Context; t: RawZ3Ast; id: int): bool =
+proc mentionsId(ctx: Z3Context; t: Z3AnyAst; id: int): bool =
   ## RFC-0016 HRV-13h (945). Whether the term `t` has a subterm of this id.
   var seen: HashSet[int]
-  var work = @[wrap[Z3AnyAst](ctx, t)]
+  var work = @[t]
   while work.len > 0:
     let x = work.pop()
     let xid = astId(ctx, x.raw)
     if xid == id: return true
     if xid in seen: continue
     seen.incl xid
-    if Z3_get_ast_kind(ctx.raw, x.raw) != Z3_APP_AST: continue
-    let app = Z3_to_app(ctx.raw, x.raw)
-    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
-      work.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
+    if getAstKind(x) != akApp: continue
+    for i in 0 ..< getAppNumArgs(x): work.add getAppArg(x, i)
 
-proc rawMentionedIds(ctx: Z3Context; t: RawZ3Ast;
-                     ids: HashSet[int]): HashSet[int] =
+proc mentionedIds(ctx: Z3Context; t: Z3AnyAst;
+                  ids: HashSet[int]): HashSet[int] =
   ## RFC-0016 HRV-13h (945). The members of `ids` that are subterms of `t`.
   var seen: HashSet[int]
-  var work = @[wrap[Z3AnyAst](ctx, t)]
+  var work = @[t]
   while work.len > 0:
     let x = work.pop()
     let xid = astId(ctx, x.raw)
     if xid in seen: continue
     seen.incl xid
     if xid in ids: result.incl xid
-    if Z3_get_ast_kind(ctx.raw, x.raw) != Z3_APP_AST: continue
-    let app = Z3_to_app(ctx.raw, x.raw)
-    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
-      work.add wrap[Z3AnyAst](ctx, Z3_get_app_arg(ctx.raw, app, cuint(i)))
+    if getAstKind(x) != akApp: continue
+    for i in 0 ..< getAppNumArgs(x): work.add getAppArg(x, i)
 
-proc appHeadName(ctx: Z3Context; t: RawZ3Ast): string =
+proc appHeadName[T](t: T): string =
   ## The head symbol of an application term (`"="`, `"and"`), else "".
-  if Z3_get_ast_kind(ctx.raw, t) != Z3_APP_AST: return ""
-  let app = Z3_to_app(ctx.raw, t)
-  $Z3_get_symbol_string(ctx.raw, Z3_get_decl_name(ctx.raw,
-    Z3_get_app_decl(ctx.raw, app)))
+  if getAstKind(t) != akApp: return ""
+  declName(t.ctx, getAppDecl(t))
 
 proc conjunctAtoms(ctx: Z3Context; t: Z3Bool; acc: var seq[Z3Bool]) =
   ## RFC-0016 HRV-13h (945). The conjuncts of `t`, an `and` split through.
-  if appHeadName(ctx, t.raw) == "and":
-    let app = Z3_to_app(ctx.raw, t.raw)
-    for i in 0 ..< int(Z3_get_app_num_args(ctx.raw, app)):
-      conjunctAtoms(ctx, wrap[Z3Bool](ctx, Z3_get_app_arg(ctx.raw, app,
-                                                          cuint(i))), acc)
+  if appHeadName(t) == "and":
+    for i in 0 ..< getAppNumArgs(t):
+      conjunctAtoms(ctx, wrap[Z3Bool](ctx, getAppArg(t, i).raw), acc)
   else:
     acc.add t
 
 proc definedMinted(ctx: Z3Context; atom: Z3Bool;
-                   minted: HashSet[int]): tuple[id: int, rhs: RawZ3Ast] =
+                   minted: HashSet[int]): tuple[id: int, rhs: Z3AnyAst] =
   ## RFC-0016 HRV-13h (945). `(= C T)` where `C` is a 0-ary constant minted
   ## in the descent (`minted`) and absent from `T`: `C`'s id and `T`; else
-  ## id -1.
+  ## id -1. `T` is returned owned (CRH-07).
   result.id = -1
-  if appHeadName(ctx, atom.raw) != "=": return
-  let app = Z3_to_app(ctx.raw, atom.raw)
-  if Z3_get_app_num_args(ctx.raw, app) != 2: return
+  if appHeadName(atom) != "=": return
+  if getAppNumArgs(atom) != 2: return
   for side in 0 .. 1:
-    let c = Z3_get_app_arg(ctx.raw, app, cuint(side))
-    let t = Z3_get_app_arg(ctx.raw, app, cuint(1 - side))
-    if Z3_get_ast_kind(ctx.raw, c) != Z3_APP_AST: continue
-    if Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, c)) != 0: continue
-    let cid = astId(ctx, c)
-    if cid in minted and not rawMentionsId(ctx, t, cid):
+    let c = getAppArg(atom, side)
+    let t = getAppArg(atom, 1 - side)
+    if getAstKind(c) != akApp: continue
+    if getAppNumArgs(c) != 0: continue
+    let cid = astId(ctx, c.raw)
+    if cid in minted and not mentionsId(ctx, t, cid):
       return (id: cid, rhs: t)
 
 proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
@@ -9044,7 +9035,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     ## two paths define differently stays guarded on both.
     var armAtoms: seq[seq[Z3Bool]]
     var defOf: Table[int, HashSet[int]]            ## C -> ids of defining atoms
-    var atomDef: Table[int, tuple[c: int, rhs: RawZ3Ast, atom: Z3Bool]]
+    var atomDef: Table[int, tuple[c: int, rhs: Z3AnyAst, atom: Z3Bool]]
     for ar in armRecs:
       var atoms: seq[Z3Bool]
       for c in ar.conds: conjunctAtoms(ctx, c, atoms)
@@ -9065,7 +9056,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
     var candIds: HashSet[int]
     for c in cand.keys: candIds.incl c
     for c, aid in cand:
-      deps[c] = rawMentionedIds(ctx, atomDef[aid].rhs, candIds)
+      deps[c] = mentionedIds(ctx, atomDef[aid].rhs, candIds)
     var changed = true
     while changed:                                 # Kahn: keep the orderable
       changed = false
@@ -14120,38 +14111,36 @@ proc mappedOutputName(s: IRStmt): string =
     if s.cargs.len == 1 and s.cargs[0].kind == iekVar: s.cargs[0].vname else: ""
   else: ""
 
-proc selectKeysOver(ctx: Z3Context; roots: seq[Z3Bool]; arr: RawZ3Ast
-                   ): Option[seq[RawZ3Ast]] =
+proc selectKeysOver(ctx: Z3Context; roots: seq[Z3Bool]; arr: Z3AnyAst
+                   ): Option[seq[Z3AnyAst]] =
   ## HRV-13h (slice 114i). The index terms of every `select(arr, k)` the
   ## constraints `roots` state over the free array constant `arr`: the keys
   ## the walk's facts name (a summarized or closure-returned table is free
   ## and bound only by such facts). `none` when `arr` is not a free
-  ## constant or the constraints are past a node bound.
-  if Z3_get_ast_kind(ctx.raw, arr) != Z3_APP_AST or
-     Z3_get_app_num_args(ctx.raw, Z3_to_app(ctx.raw, arr)) != 0:
-    return none(seq[RawZ3Ast])
-  discard peelSelect(ctx, arr)   # reads `selectDeclKind`
+  ## constant or the constraints are past a node bound. Every node walked
+  ## and every key returned is an owned term (CRH-07).
+  if getAstKind(arr) != akApp or getAppNumArgs(arr) != 0:
+    return none(seq[Z3AnyAst])
+  discard peelSelect(ctx, arr.raw)   # reads `selectDeclKind`
+  let arrId = astId(ctx, arr.raw)
   var seen = initHashSet[int]()
-  var stack: seq[RawZ3Ast]
-  for r in roots: stack.add r.raw
-  var keys: seq[RawZ3Ast]
+  var stack: seq[Z3AnyAst]
+  for r in roots: stack.add wrap[Z3AnyAst](ctx, r.raw)
+  var keys: seq[Z3AnyAst]
   var nodes = 0
   while stack.len > 0:
     let a = stack.pop
-    let id = int(Z3_get_ast_id(ctx.raw, a))
+    let id = astId(ctx, a.raw)
     if id in seen: continue
     seen.incl id
     inc nodes
-    if nodes > 200_000: return none(seq[RawZ3Ast])
-    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: continue
-    let app = Z3_to_app(ctx.raw, a)
-    let n = int(Z3_get_app_num_args(ctx.raw, app))
-    if n == 2 and ord(Z3_get_decl_kind(ctx.raw,
-         Z3_get_app_decl(ctx.raw, app))) + 1 == selectDeclKind and
-       Z3_get_ast_id(ctx.raw, Z3_get_app_arg(ctx.raw, app, 0)) ==
-       Z3_get_ast_id(ctx.raw, arr):
-      keys.add Z3_get_app_arg(ctx.raw, app, 1)
-    for i in 0 ..< n: stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+    if nodes > 200_000: return none(seq[Z3AnyAst])
+    if getAstKind(a) != akApp: continue
+    let n = getAppNumArgs(a)
+    if n == 2 and ord(Z3_get_decl_kind(ctx.raw, getAppDecl(a))) + 1 ==
+         selectDeclKind and astId(ctx, getAppArg(a, 0).raw) == arrId:
+      keys.add getAppArg(a, 1)
+    for i in 0 ..< n: stack.add getAppArg(a, i)
   some(keys)
 
 var collectPointeeShapes {.threadvar.}: Table[string, IRType]
@@ -14387,22 +14376,29 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       let ctx = if isTab: sv.tabSize.ctx else: sv.setSize.ctx
       let presentRaw = if isTab: sv.tabPresentRaw else: sv.setMembersRaw
       var keys = constFalseStoreKeys(ctx, presentRaw.raw)
-      if keys.isNone: keys = selectKeysOver(ctx, roots, presentRaw.raw)
-      if keys.isNone or keys.get.len > 1024: return false
+      # Owned at once (CRH-07): the loop below makes terms between reads.
+      var keyTerms: seq[Z3AnyAst]
+      if keys.isSome:
+        for k in keys.get: keyTerms.add wrap[Z3AnyAst](ctx, k)
+      else:
+        let sel = selectKeysOver(ctx, roots, presentRaw)
+        if sel.isNone: return false
+        keyTerms = sel.get
+      if keyTerms.len > 1024: return false
       var entries: seq[seq[ConcolicScalar]]
       var stamps: seq[int64]
-      for k in keys.get:
-        let present = wrap[Z3Bool](ctx, checkedSelect(ctx, presentRaw.raw, k))
+      for k in keyTerms:
+        let present = wrap[Z3Bool](ctx, checkedSelect(ctx, presentRaw.raw, k.raw))
         if not m.evalBool(present): continue
         if isTab and tabOrderKnown(sv):
           stamps.add m.evalInt(wrap[Z3Int](ctx,
-            checkedSelect(ctx, sv.tabOrdStamp.raw, k)))
+            checkedSelect(ctx, sv.tabOrdStamp.raw, k.raw)))
         var one: seq[ConcolicScalar]
         if keyTy.kind == itString:
           if not flattenModelValue(m, SymVal(kind: svString,
-              str: wrap[Z3String](ctx, k)), one, roots): return false
+              str: wrap[Z3String](ctx, k.raw)), one, roots): return false
         else:
-          let kc = m.evalInt(wrap[Z3BitVec[64]](ctx, k))
+          let kc = m.evalInt(wrap[Z3BitVec[64]](ctx, k.raw))
           if keyTy.kind == itFloat64:
             # A NaN is never found; a zero cell is `+0.0` (the sign folded,
             # as `flattenConcolic` folds it for a native key).
@@ -14421,7 +14417,7 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
             one.add cscInt(kc)
         if isTab:
           # Owned at once (CRH-07): the arms below make terms before they read it.
-          let vr = wrap[Z3AnyAst](ctx, checkedSelect(ctx, sv.tabDataRaw.raw, k))
+          let vr = wrap[Z3AnyAst](ctx, checkedSelect(ctx, sv.tabDataRaw.raw, k.raw))
           case valLeaf
           of tvStr:
             if not flattenModelValue(m, SymVal(kind: svString,
@@ -16901,22 +16897,20 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                              toEnd: c.toEnd, draws: draws)
   result = applyTraceEdits(result, inserts, splices)
 
-proc constNamesOf(ctx: Z3Context; t: RawZ3Ast): HashSet[string] =
-  ## The names of the uninterpreted constants (free variables) in `t`.
+proc constNamesOf(ctx: Z3Context; t: Z3Bool): HashSet[string] =
+  ## The names of the uninterpreted constants (free variables) in `t`. Every
+  ## subterm walked is an owned term (CRH-07).
   var seen: HashSet[int]
-  var work = @[t]
+  var work = @[wrap[Z3AnyAst](ctx, t.raw)]
   while work.len > 0:
     let x = work.pop()
-    let id = astId(ctx, x)
+    let id = astId(ctx, x.raw)
     if id in seen: continue
     seen.incl id
-    if Z3_get_ast_kind(ctx.raw, x) != Z3_APP_AST: continue
-    let app = Z3_to_app(ctx.raw, x)
-    let n = int(Z3_get_app_num_args(ctx.raw, app))
-    if n == 0:
-      result.incl $Z3_get_symbol_string(ctx.raw,
-        Z3_get_decl_name(ctx.raw, Z3_get_app_decl(ctx.raw, app)))
-    for i in 0 ..< n: work.add Z3_get_app_arg(ctx.raw, app, cuint(i))
+    if getAstKind(x) != akApp: continue
+    let n = getAppNumArgs(x)
+    if n == 0: result.incl declName(ctx, getAppDecl(x))
+    for i in 0 ..< n: work.add getAppArg(x, i)
 
 proc queryReachesAssumed(ctx: Z3Context; assumed: HashSet[string];
                          prefix: seq[Z3Bool]; goal: Z3Bool): bool =
@@ -16926,9 +16920,9 @@ proc queryReachesAssumed(ctx: Z3Context; assumed: HashSet[string];
   ## conjunct on an unrelated variable (every draw's bounds are in the prefix)
   ## does not count.
   if assumed.len == 0: return false
-  var cone = constNamesOf(ctx, goal.raw)
+  var cone = constNamesOf(ctx, goal)
   var sets: seq[HashSet[string]]
-  for c in prefix: sets.add constNamesOf(ctx, c.raw)
+  for c in prefix: sets.add constNamesOf(ctx, c)
   var taken = newSeq[bool](sets.len)
   var grew = true
   while grew:

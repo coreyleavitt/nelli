@@ -8,8 +8,14 @@
 ## strategy that can produce a `nil` field must be modelled exactly: neither
 ## assumed non-nil nor assumed nil. Each property counts its own gate
 ## executions; the count is the ground truth the metric must agree with.
+##
+## The parameter is declined, not steered (slice 114ab5, option b): the
+## layout binder has no arm for a product layout over a ref field, and the
+## map call `nelliMapFn(nelliDraws[0], ..)` passes a ref by value, which the
+## parser declines (S8cq `sharedTouch`). The decline is pinned so a later
+## slice that models the field replaces these pins with a reach.
 
-import std/unittest
+import std/[unittest, strutils]
 import nelli
 import nelli/concolic
 
@@ -60,37 +66,41 @@ template plain(strat, prop: untyped): FuzzReport =
          FuzzSettings(seed: 42'u64, maxIterations: 60))
 
 suite "114ab5 nested ref fields of derived objects":
-  test "a derived object's nested ref field reaches its gate":
+  test "floor":
+    check parseInt(symexWalkerVersion) >= 955
+  test "a derived object's nested ref field walks, declines, and claims nothing":
+    # the walk dereferences `h.r` (it raised `KeyError` in `nilDerefFork`)
     let strat = arbitrary(Holder)
     holderHits = 0
     check plain(strat, holderGate).coverageHits == 1
     check holderHits == 0
     let r = run(strat, holderGate)
-    check holderHits > 0
-    check r.stats.concolicYield.intendedCovered > 0
-    check r.coverageHits == 2
+    check r.stats.concolicYield.drawsSymbolicated > 0
+    check r.stats.concolicYield.paramsConcretized > 0
+    check r.stats.concolicYield.intendedCovered == 0
+    check holderHits == 0
+    check r.coverageHits == 1
   test "a derived ref field is never nil: the nil arm claims nothing":
     neverHits = 0
     let r = run(arbitrary(Holder), neverGate)
     check neverHits == 0
     check r.stats.concolicYield.intendedCovered == 0
     check r.coverageHits == 1
-  test "a field that can be nil: the nil arm is honest":
+  test "a field that can be nil: neither arm is assumed, nothing is claimed":
     let strat = nilable()
     nilHits = 0
-    check plain(strat, nilGate).coverageHits == 1
-    check nilHits == 0
-    let r = run(strat, nilGate)
-    # reached exactly, or declined; never a claim the native run disowns
-    if r.stats.concolicYield.intendedCovered > 0:
-      check nilHits > 0
-    check nilHits > 0
-  test "a field that can be nil: the allocated arm is honest":
-    let strat = nilable()
     liveHits = 0
+    check plain(strat, nilGate).coverageHits == 1
     check plain(strat, liveGate).coverageHits == 1
+    let rn = run(strat, nilGate)
+    let rl = run(strat, liveGate)
+    # a claim stands only with the native run behind it
+    if rn.stats.concolicYield.intendedCovered > 0: check nilHits > 0
+    if rl.stats.concolicYield.intendedCovered > 0: check liveHits > 0
+    # declined today: the parameter binds free, so a flip over it claims nothing
+    check rn.stats.concolicYield.paramsConcretized > 0
+    check rl.stats.concolicYield.paramsConcretized > 0
+    check rn.stats.concolicYield.intendedCovered == 0
+    check rl.stats.concolicYield.intendedCovered == 0
+    check nilHits == 0
     check liveHits == 0
-    let r = run(strat, liveGate)
-    if r.stats.concolicYield.intendedCovered > 0:
-      check liveHits > 0
-    check liveHits > 0

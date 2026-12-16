@@ -524,7 +524,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
         # collapses to `not condBool` for a plain if/else).
         w.branchTrace.add ConcolicBranchRecord(
           prefixPc: branchPrefixPc, survivorPc: branchSurvivorPc,
-          observedTruth: mkAnd(accumNegated), armTaken: -1)
+          observedTruth: mkAnd(accumNegated), armTaken: -1,
+          armEdge: stmt.elseEdge)   # RFC-0016 slice 114ab8
         let elsePath = forkPath(sp, sp.pc & accumNegated, sp.env)
         if stmt.elseBody != nil:
           survivors.add walk(stmt.elseBody, @[elsePath], w)
@@ -567,7 +568,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
           # RFC-fuzzer-nextgen G2: the taken arm's own condition.
           w.branchTrace.add ConcolicBranchRecord(
             prefixPc: branchPrefixPc, survivorPc: branchSurvivorPc,
-            observedTruth: condBool, armTaken: i)
+            observedTruth: condBool, armTaken: i,
+            armEdge: stmt.branches[i].edgeSlot)   # RFC-0016 slice 114ab8
           let armPath = forkPath(dp, dp.pc & accumNegated & @[condBool], dp.env)
           survivors.add walk(stmt.branches[i].body, @[armPath], w)
         of foFalse:
@@ -16881,6 +16883,13 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     result.boundKnown = replay.boundKnown
     result.boundValue = replay.bound
     result.boundAssumed = replay.boundAssumed
+    # RFC-0016 slice 114ab8: the native coverage slot of the arm the claim
+    # names -- the one the seed's replay took at the target decision -- so
+    # the bridge can confirm it against that arm's native edge counter.
+    result.aimedEdge =
+      if coverage == ccoIntendedCovered:
+        replay.branchTrace[targetBranchIndex].armEdge
+      else: -1
     finish(outcome, coverage)
   elif sawTimeout:
     finish(cfoTimedOut, ccoNotApplicable)

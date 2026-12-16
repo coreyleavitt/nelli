@@ -1564,6 +1564,11 @@ type
   IRBranch* = object
     cond*: IRExpr     ## guard for this arm (already negation-folded for elif)
     body*: IRStmt
+    edgeSlot*: int = -1
+      ## RFC-0016 slice 114ab8. The native coverage slot of this arm: the
+      ## literal of the `recordEdge(slot)` `{.cover.}` put as the arm's first
+      ## statement, read verbatim before the parser deletes the call. -1 when
+      ## the arm is not instrumented or the parser synthesised it.
 
   ExceptHandler* = object
     ## Phase 15 E1. One `except [T, …]: body` (or bare `except: body`) arm
@@ -1656,6 +1661,10 @@ type
         ## chain: m such operands forked 2^m paths. A pair it cannot join
         ## exactly (a composite value that differs, a heap or taint that
         ## differs, more than one body survivor) stays two paths, as before.
+      elseEdge*: int
+        ## RFC-0016 slice 114ab8. The native coverage slot of the `else:` arm
+        ## (`IRBranch.edgeSlot`'s twin): -1 when there is no instrumented
+        ## source `else:` (none, or a synthetic one).
     of isLet:
       lname*: string
       lty*: IRType
@@ -3506,9 +3515,9 @@ proc mkLabelledBlock*(label: string; stmts: seq[IRStmt]): IRStmt =
   IRStmt(kind: isBlock, stmts: stmts, blkLabel: label)
 
 proc mkIf*(branches: seq[IRBranch], elseBody: IRStmt = nil,
-           join = false, value = false): IRStmt =
+           join = false, value = false, elseEdge = -1): IRStmt =
   IRStmt(kind: isIf, branches: branches, elseBody: elseBody, ifJoin: join,
-         ifValue: value)
+         ifValue: value, elseEdge: elseEdge)
 
 proc mkLet*(name: string, ty: IRType, value: IRExpr,
            isIntOffsetLocal = false, isVarCopy = false): IRStmt =
@@ -5524,8 +5533,8 @@ proc mkAssume*(cond: IRExpr): IRStmt =
   ## constructs the distinct `isAssume` IR kind.
   IRStmt(kind: isAssume, acond: cond)
 
-proc mkBranch*(cond: IRExpr, body: IRStmt): IRBranch =
-  IRBranch(cond: cond, body: body)
+proc mkBranch*(cond: IRExpr, body: IRStmt, edgeSlot = -1): IRBranch =
+  IRBranch(cond: cond, body: body, edgeSlot: edgeSlot)
 
 proc mkTargetLabel*(name: string): IRStmt =
   IRStmt(kind: isTargetLabel, tname: name)

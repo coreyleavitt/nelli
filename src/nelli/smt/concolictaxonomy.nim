@@ -338,6 +338,13 @@ type
       ## RFC-0016 slice 114ab6r. The indices of the cells of `boundValue`
       ## that stand in for an ASSUMED component (an opaque `map` inside a
       ## compound parameter): never evidence (`boundEvidenced`).
+    aimedEdge*: int = -1
+      ## RFC-0016 slice 114ab8. The native coverage slot (`{.cover.}`'s
+      ## `recordEdge` literal) of the arm an `ccoIntendedCovered` claim names:
+      ## the arm the materialized seed's replay took at the target decision.
+      ## The bridge confirms the claim only when the native run hit that
+      ## slot. -1 when the arm is not instrumented (or the claim is not
+      ## intended), where the value evidence alone stands.
     outcome*:         ConcolicFlipOutcome
     coverage*:        ConcolicCoverageOutcome
     materialized*:    seq[ChoiceNode]

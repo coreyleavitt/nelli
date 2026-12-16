@@ -968,6 +968,10 @@ type
       ## Used post-solve to detect whether a materialized seed's replay
       ## actually changed the outcome AT THIS decision (the intended-vs-
       ## unrelated coverage split).
+    armEdge*: int
+      ## RFC-0016 slice 114ab8. The native coverage slot of the arm that
+      ## fired (`IRBranch.edgeSlot`, or the `if`'s `elseEdge` when
+      ## `armTaken == -1`): -1 when that arm is not `{.cover.}`-instrumented.
 
   ConcolicDefinedFact* = object
     ## RFC-0016 K10a-concolic (section 9.1 item 1). One operation a concolic

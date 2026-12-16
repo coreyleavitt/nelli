@@ -1051,7 +1051,8 @@ proc emitIRType*(t: IRType): NimNode =
       noCopyMemExpr(t))
 
 proc emitBranch(br: IRBranch): NimNode =
-  newCall(bindSym"mkBranch", emitExpr(br.cond), emitStmt(br.body))
+  newCall(bindSym"mkBranch", emitExpr(br.cond), emitStmt(br.body),
+          newLit(br.edgeSlot))   # RFC-0016 slice 114ab8
 
 proc emitExprSeq(xs: seq[IRExpr]): NimNode =
   var lit = newTree(nnkBracket)
@@ -1107,7 +1108,8 @@ proc emitStmt*(s: IRStmt): NimNode =
     for br in s.branches:
       seqLit.add emitBranch(br)
     newCall(bindSym"mkIf", prefix(seqLit, "@"), emitStmt(s.elseBody),
-            newLit(s.ifJoin), newLit(s.ifValue))   ## RFC-0005 S8w
+            newLit(s.ifJoin), newLit(s.ifValue),   ## RFC-0005 S8w
+            newLit(s.elseEdge))                    ## RFC-0016 slice 114ab8
   of isLet:
     newCall(bindSym"mkLet", newLit(s.lname), emitIRType(s.lty), emitExpr(s.lvalue),
             newLit(s.lIsIntOffsetLocal), newLit(s.lIsVarCopy))  ## PRC-05j
@@ -6414,6 +6416,23 @@ proc hasSymexTransparentPragma(calleeSym: NimNode): bool =
   ## soundness (never a false witness), on EITHER route.
   hasSymexPragma(calleeSym, "symexTransparent")
 
+proc coverEdgeSlot(body: NimNode): int =
+  ## RFC-0016 slice 114ab8. The native coverage slot of an `if` arm whose
+  ## body `{.cover.}` instrumented: the int literal of the
+  ## `recordEdge(slot)` call it puts as the arm's first statement. The
+  ## parser deletes that call (a `{.symexTransparent.}` statement), so the
+  ## IR arm takes the slot verbatim from it: the walker and the native
+  ## counters name an arm by the same number, with nothing re-derived. -1
+  ## when the arm has no such call (the proc is not instrumented).
+  var n = body
+  while n.kind == nnkStmtList and n.len > 0: n = n[0]
+  if n.kind in nnkCallKinds and n.len == 2 and n[0].kind == nnkSym and
+     n[0].strVal == "recordEdge" and hasSymexTransparentPragma(n[0]):
+    var a = n[1]
+    while a.kind in {nnkHiddenStdConv, nnkConv} and a.len == 2: a = a[1]
+    if a.kind in {nnkIntLit .. nnkInt64Lit}: return int(a.intVal)
+  -1
+
 const inertArgTypeKinds = {
   ntyBool, ntyChar, ntyString, ntyEnum, ntyRange,
   ntyInt, ntyInt8, ntyInt16, ntyInt32, ntyInt64,
@@ -9956,7 +9975,7 @@ type CondArm = tuple[pre: seq[IRStmt], br: IRBranch]
   ## branch and the preamble its CONDITION needs run before it is tested.
 
 proc lowerCondChain(arms: seq[CondArm]; elseBody: IRStmt;
-                    preamble: var seq[IRStmt]): IRStmt =
+                    preamble: var seq[IRStmt]; elseEdge = -1): IRStmt =
   ## RFC-0005 review R1-01. The `if` an `if c1: A elif c2: B ... else: E`
   ## chain lowers to. The first condition's preamble runs before the `if`,
   ## so it goes to `preamble`. A later condition's preamble runs only where
@@ -9976,9 +9995,11 @@ proc lowerCondChain(arms: seq[CondArm]; elseBody: IRStmt;
   while k < arms.len and arms[k].pre.len == 0:
     branches.add arms[k].br
     inc k
-  if k == arms.len: return mkIf(branches, elseBody)
+  # RFC-0016 slice 114ab8: the source `else:`'s coverage slot goes with it
+  # to the innermost `if`; a split's synthetic outer `else` has none.
+  if k == arms.len: return mkIf(branches, elseBody, elseEdge = elseEdge)
   var inner: seq[IRStmt]
-  let rest = lowerCondChain(arms[k ..< arms.len], elseBody, inner)
+  let rest = lowerCondChain(arms[k ..< arms.len], elseBody, inner, elseEdge)
   inner.add rest
   mkIf(branches, mkBlock(inner))
 
@@ -40534,19 +40555,22 @@ proc parseStmtInner(n: NimNode,
                   mkIntLit(int64(i + 1)))), body])
     var arms: seq[CondArm]
     var elseBody: IRStmt = nil
+    var elseEdge = -1
     for i, arm in n:
       case arm.kind
       of nnkElifBranch, nnkElifExpr:
         var condPreamble: seq[IRStmt]
         let condIR = parseExpr(arm[0], condPreamble, ctx)
-        arms.add (condPreamble, mkBranch(condIR, taken(i, parseArm(arm[1], ctx))))
+        arms.add (condPreamble, mkBranch(condIR, taken(i, parseArm(arm[1], ctx)),
+                                         coverEdgeSlot(arm[1])))
       of nnkElse, nnkElseExpr:
         elseBody = taken(i, parseArm(arm[0], ctx))
+        elseEdge = coverEdgeSlot(arm[0])   # RFC-0016 slice 114ab8
       else:
         error(&"symex: unexpected if-arm kind {arm.kind}", arm)
     if pathName.len > 0 and elseBody == nil:
       elseBody = taken(n.len, mkBlock(@[]))
-    lowerCondChain(arms, elseBody, preamble)
+    lowerCondChain(arms, elseBody, preamble, elseEdge)
   of nnkAsgn:
     return parseAsgn(n, nil, preamble, ctx)
   of nnkSinkAsgn:

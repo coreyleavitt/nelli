@@ -2052,9 +2052,18 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
       # stated value, no native value, or a different value is no claim.
       # Slice 114ab6r: judged over the cells the solve bound exactly; an
       # assumed component's cell is never evidence (`boundEvidenced`).
+      # Slice 114ab8: the value is evidence about the INPUT, not the BRANCH.
+      # A walker model of the condition that is wrong while the binding is
+      # right hands the property the bound value and runs the other arm, so
+      # a claim on a `{.cover.}`-instrumented arm also needs that arm's own
+      # native edge counter hit in this run. An uninstrumented arm
+      # (`aimedEdge == -1`) has no native ground truth; value evidence stands.
+      let aimedHit = flip.aimedEdge < 0 or
+                     (flip.aimedEdge < obs.coverage.counters.len and
+                      obs.coverage.counters[flip.aimedEdge] > 0'u8)
       let confirmed = flip.boundKnown and obs.nativeValue.isSome and
                       boundEvidenced(flip.boundValue, flip.boundAssumed,
-                                     obs.nativeValue.get)
+                                     obs.nativeValue.get) and aimedHit
       if (obs.verdict == vRejected or not confirmed) and
          flip.coverage == ccoIntendedCovered:
         flip.coverage = ccoUnrelatedCoverage

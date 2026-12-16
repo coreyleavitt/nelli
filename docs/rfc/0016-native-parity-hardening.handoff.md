@@ -8295,3 +8295,64 @@ fix undone: regression, far and near FAILED.
 **No bump.** Neighbours 0 FAILED: 114w7 5, 114w6 6, 114w2 8, 114w5 5, 114w4 6,
 114w3 5, 114u5 8, 13h_declines 6, k2a_census 24, CR2_cachekey 12. cpp, sweeps,
 gate not run.
+
+## 2026-12-15 Slice 114w6''': every let alias reported in one compile, and fixed -- wip/w5-xconj
+
+**VM semantics (probed, 114w6 repros).** At compile time a `let` of a
+string, seq, Table, object, array or tuple ALIASES its source when the source
+is later changed in place, for globals, locals and `var` params alike; `var`
+copies. A `let` of an int, or of a NimNode reassigned, copies. `let (a, b) =
+(g.x, g.y)` aliases each element. A proc that RETURNS a global aliases it.
+
+**Finding.** `tsymex_rfc0005_s8ab_letaudit` had been red since PRC-55b
+(ea70ae31, on `wip/w5-train`): `aggFork`'s `let l` failed the guard's import
+time assertion, so the compile never reached `concolic.nim`'s own audit, which
+is what would have named the `flatMapBinder` `let savedBinder` leak (114w6'').
+The guard stopped at the first scope and the first category. This slice
+repairs it: every scope records its report (`vmGuardRecordScope`), one
+failure names all of them (`-d:nelliVmAliasAuditCollect`, set by s8ab's cfg),
+each let hit carries its `file(line, col)`, tuple lets are paired per
+element, and `check_scan`, `check_options` and `tabslots` join the scope.
+A `let` whose bound expression was never type-checked (`tabslots.nim`
+`runTrace`: a raw `states.len` DotExpr, whose nodes carry no type, so
+`getTypeInst` aborts with "node has no type" and cannot be caught) is
+RECORDED as "untyped let: cannot prove copy semantics", never skipped. The
+type of a typed let is now read from the bound expression (the name node
+can carry none), with the `var` of a var-typed source stripped.
+
+**Fixed sites (`let` to `var`).**
+- dsl_parser.nim: aggFork `l` (34498)
+- check_scan.nim: scanInclude `fromFile` (467), walkWhen `(savedCur,
+  savedStack)` (741) and `grown` (755), walk `file` (799) and `before` (809),
+  scanWorld `pops` (870), defsWalk `fromFile` (1043), shapeOf `text` (1164)
+- check_options.nim: isStdlibNode `f` (230), callImportsNothing `ev` (516),
+  expTargetPath `r` (1462), scannedPosition `scan` (2954), stRegionAt `f0`
+  (3108), routineChecks `st`, `leaked`, `scan` (3267-3269)
+- tabslots.nim: relay `old` (346), runTrace `first` (508, untyped), viewTrace
+  `t0` (688)
+- concolic.nim `savedBinder` was already `var` (114w6'').
+
+**Evidence.** s8ab 30 OK 0 FAILED. hrv114w9 5 OK. Mutations: restoring
+`let savedBinder` plus `let l` makes s8ab fail with both in one report
+(`dsl_parser.nim:aggFork ... @ dsl_parser.nim(34498, 14)` and
+`concolic.nim:layoutOf: let savedBinder ... @ concolic.nim(1360, 22)`);
+cutting the fail text to its first scope fails hrv114w9 ("the final failure
+text carries every scope"). Neighbours 0 FAILED: hrv114w9 5, 114w8 6,
+114w6 6, 114u5 8, 13h_declines 6, k2a_census 24, CR2_cachekey 12,
+prc05n_backshift 8, int6s_scancost 2, danger 8. cpp, sweeps, gate not run.
+
+**Behavioural RED for check_scan:741 and tabslots:688.** No observable effect
+found: walkWhen's saved stack is re-assigned per alternative, and a
+two-alternative scenario that pushes in one branch needs the scan harness; no
+test was built. The sites are covered by the typed guard only.
+
+**Known gap (follow-up row).** The typed guard cannot see a proc that
+RETURNS a global (`let x = getGlobal()` aliases it). Compile-time procs that
+return a global of an aliasing type: `scoped_names.seenModuleGlobals`
+(`seenGlobals`, seq), `scoped_names.enterNameScope` (`nameScope`, object),
+`check_options` scan accessors returning `moduleScans[k]` (ModuleScan),
+`moduleDefsCache[k]` (ModuleDefs) and `configImportWhy` (string), and
+`proc_lift.routineUndefinedMemoised` (`routineUndefinedMemo[key]`, set). The
+NimNode-returning ones (`parsedAsts`, `bodyAsts`) are refs and excluded.
+Follow-up: audit each caller for a `let` that is then followed by an in-place
+change of the global, or return a copy.

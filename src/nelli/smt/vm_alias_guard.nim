@@ -217,6 +217,18 @@ proc rhsAliasKind*(n: NimNode): NimNode =
   if r.kind in {nnkCall, nnkCommand} and calleeReturnsVar(r): return r
   nil
 
+var vmGuardLetLocs* {.compileTime.}: seq[(string, string)]
+  ## Each let hit with the source position of its bound expression, so the
+  ## report can name `file(line, col)`. Kept beside the hit, not in it: the hit
+  ## string is the allowlist's key and must not move when a line does.
+
+proc vmGuardLetWithLoc*(h: string): string =
+  ## A let hit with the position(s) of its bound expression, for the report.
+  var at = ""
+  for (k, loc) in vmGuardLetLocs:
+    if k == h: at.add (if at.len > 0: ", " else: "") & loc
+  if at.len > 0: h & "  @ " & at else: h
+
 proc rawUntyped(n: NimNode): bool =
   ## The tree still holds a raw identifier or an overload choice: it was never
   ## type-checked (a `getImpl` body the compiler had not analysed, as
@@ -237,16 +249,21 @@ proc letHazard(nameNode: NimNode; rhs: NimNode; owner: string;
   ## whose type still cannot be resolved is RECORDED, never skipped: its copy
   ## semantics are unproven, and `var` copies in every probed case.
   let nm = macros.strVal(nameNode)
+  let loc = rhs.lineInfo
   var t: NimNode
   if not rawUntyped(rhs): t = rhs.getTypeInst()
   if not t.isNil and t.kind == nnkVarTy and t.len > 0: t = t[0]
   if t.isNil:
-    hits.add owner & ": untyped let: cannot prove copy semantics: let " &
+    let h = owner & ": untyped let: cannot prove copy semantics: let " &
       nm & " <- " & rhs.repr
+    hits.add h
+    vmGuardLetLocs.add (h, loc)
     return
   if t.typeKind notin objKinds: return
-  hits.add owner & ": let " & nm & " : " & t.repr &
+  let h = owner & ": let " & nm & " : " & t.repr &
     " (" & $t.typeKind & ") <- " & rhs.repr
+  hits.add h
+  vmGuardLetLocs.add (h, loc)
 
 proc walkLets*(n: NimNode; owner: string; hits: var seq[string]) =
   if n == nil: return
@@ -1097,7 +1114,7 @@ const selfScopeParamAllowlist* = [
 static:
   var unexpectedLets: seq[string]
   for h in selfScopeLetHits:
-    if h notin selfScopeLetAllowlist: unexpectedLets.add h
+    if h notin selfScopeLetAllowlist: unexpectedLets.add vmGuardLetWithLoc(h)
   var unexpectedParams: seq[string]
   for h in selfScopeParamHits:
     if h notin selfScopeParamAllowlist: unexpectedParams.add h

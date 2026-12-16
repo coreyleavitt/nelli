@@ -922,7 +922,7 @@ when defined(nelliVmAliasAudit):
   static:
     var unexpectedLets: seq[string]
     for h in symexSelfLetHits:
-      if h notin symexSelfLetAllowlist: unexpectedLets.add h
+      if h notin symexSelfLetAllowlist: unexpectedLets.add vmGuardLetWithLoc(h)
     var reachableGenerics: seq[string]
     for h in symexSelfReachHits:
       let genericKey = h.split(" -> ")[^1]

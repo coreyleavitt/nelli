@@ -1836,7 +1836,7 @@ when defined(nelliVmAliasAudit):
   static:
     var unexpectedLets: seq[string]
     for h in concolicSelfLetHits:
-      if h notin concolicSelfLetAllowlist: unexpectedLets.add h
+      if h notin concolicSelfLetAllowlist: unexpectedLets.add vmGuardLetWithLoc(h)
     var reachableGenerics: seq[string]
     for h in concolicSelfReachHits:
       let genericKey = h.split(" -> ")[^1]

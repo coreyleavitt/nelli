@@ -1631,6 +1631,34 @@ proc drawMapOf*[T](s: Strategy[T]): ConcolicDrawMap =
   else:
     result = nil
 
+proc drawMapFOf*[T](s: Strategy[T]): ConcolicDrawMapF =
+  ## RFC-0016 HRV-114v'. `drawMapOf` for a float-valued strategy.
+  when T is SomeFloat:
+    result = proc (node: ChoiceNode): tuple[ok: bool, val: float64] {.closure.} =
+      try:
+        var src = newReplaySource(@[node])
+        let v = s.run(src)
+        if src.recorded.len == 1: (true, float64(v))
+        else: (false, 0.0)
+      except CatchableError, Defect:
+        (false, 0.0)
+  else:
+    result = nil
+
+proc drawMapSOf*[T](s: Strategy[T]): ConcolicDrawMapS =
+  ## RFC-0016 HRV-114v'. `drawMapOf` for a string-valued strategy.
+  when T is string:
+    result = proc (node: ChoiceNode): tuple[ok: bool, val: string] {.closure.} =
+      try:
+        var src = newReplaySource(@[node])
+        let v = s.run(src)
+        if src.recorded.len == 1: (true, v)
+        else: (false, "")
+      except CatchableError, Defect:
+        (false, "")
+  else:
+    result = nil
+
 proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: NimNode): NimNode =
   ## RFC-z3-optional: build a `ConcolicAssist` — a real, Z3-backed
   ## `ConcolicBridgeEntry` plus the activation policy that makes it fire —
@@ -1674,7 +1702,7 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     walkSym = mapped.wrapSym
     layoutNode = mapped.layout
   let predictLit = newLit(mapped.ok)
-  var drawMapSym: NimNode = nil
+  var drawMapSym, drawMapFSym, drawMapSSym: NimNode = nil
   let bindingNode =
     if layoutNode != nil:
       quote do: ConcolicParamBinding(kind: cbLayout, layout: `layoutNode`,
@@ -1697,16 +1725,24 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
         # HRV-114v: the strategy value is in hand, so the opaque map can be
         # evaluated and inverted instead of assumed away.
         drawMapSym = genSym(nskLet, "nelliDrawMap")
+        drawMapFSym = genSym(nskLet, "nelliDrawMapF")
+        drawMapSSym = genSym(nskLet, "nelliDrawMapS")
         let dm = drawMapSym
+        let dmf = drawMapFSym
+        let dms = drawMapSSym
         quote do:
           block:
             var nelliB = `base`
             nelliB.drawMap = `dm`
+            nelliB.drawMapF = `dmf`
+            nelliB.drawMapS = `dms`
             nelliB
       else:
         base
   if drawMapSym != nil:
     stmts.add newLetStmt(drawMapSym, newCall(bindSym"drawMapOf", strat))
+    stmts.add newLetStmt(drawMapFSym, newCall(bindSym"drawMapFOf", strat))
+    stmts.add newLetStmt(drawMapSSym, newCall(bindSym"drawMapSOf", strat))
   # HRV-13h: a binding read through a `var` is confirmed natively; a `let`
   # or `const` one is exact by immutability. (A mapped plan binds the draws
   # the wrapper takes, not the value the property gets, so a `var` under one

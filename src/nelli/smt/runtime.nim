@@ -13513,16 +13513,41 @@ type
     ## cannot read is still evaluated, not guessed. `ok` is false when the run
     ## raises, rejects, or does not consume exactly one draw. Never raises.
 
+  ConcolicDrawMapF* = proc (node: ChoiceNode): tuple[ok: bool, val: float64]
+                        {.closure.}
+    ## RFC-0016 HRV-114v'. `ConcolicDrawMap` for a strategy whose result is a
+    ## float: the strategy run on a replay of one integer draw.
+
+  ConcolicDrawMapS* = proc (node: ChoiceNode): tuple[ok: bool, val: string]
+                        {.closure.}
+    ## RFC-0016 HRV-114v'. `ConcolicDrawMap` for a string-valued strategy.
+
+  ConcolicOutKind* = enum
+    cokInt, cokFloat, cokStr
+
   ConcolicInversion* = object
     ## RFC-0016 HRV-114v. A scalar bound as a FREE solver value (`outVar`, the
     ## mapped output) over draw `drawIndex`: a solved `outVar` is turned back
-    ## into a draw by `invertDrawMap`.
+    ## into a draw by `invertDrawMap` (HRV-114v' adds a float or string output,
+    ## `invertOrdered`).
     drawIndex*: int
     outVar*: SymVal
-    drawMap*: ConcolicDrawMap
-    recordedOut*: int64
+    case outKind*: ConcolicOutKind
+    of cokInt:
+      drawMap*: ConcolicDrawMap
+      recordedOut*: int64
+    of cokFloat:
+      drawMapF*: ConcolicDrawMapF
+      recordedF*: float64
+    of cokStr:
+      drawMapS*: ConcolicDrawMapS
+      recordedS*: string
 
   ConcolicParamBinding* = object
+    drawMapF*: ConcolicDrawMapF
+      ## RFC-0016 HRV-114v'. `drawMap` for a float-valued opaque map.
+    drawMapS*: ConcolicDrawMapS
+      ## RFC-0016 HRV-114v'. `drawMap` for a string-valued opaque map.
     drawMap*: ConcolicDrawMap
       ## RFC-0016 HRV-114v. Set (with `assumed`) on an opaque `cbDrawLinked`
       ## scalar whose strategy value is in hand: the parameter then binds as a
@@ -15177,6 +15202,42 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                   else: cscInt(cast[int64](trace[linkIdx].floatVal)))
         env[p.name] = lv.get
         continue
+    # RFC-0016 HRV-114v'. An opaque map whose RESULT is a float or a string:
+    # the parameter is a fresh variable of that sort pinned to what the
+    # strategy makes of the recorded integer draw, and a solved value is
+    # inverted back to a draw (`applyInversions`). A NaN or a non-ASCII string
+    # at the recorded draw is not modelled: the param binds as before.
+    if b.kind == cbDrawLinked and b.drawIndex >= 0 and b.drawIndex < cappedLen and
+       trace[b.drawIndex].kind == ckInteger and
+       concolicIntRepresentable(trace[b.drawIndex]):
+      if p.ty.kind == itFloat64 and b.drawMapF != nil:
+        let ev = b.drawMapF(trace[b.drawIndex])
+        if ev.ok and ev.val == ev.val:
+          let ov = mkFloat64Var(p.name)
+          initialPC.add(not isNaN(ov))
+          concreteEq.add concolicFloatPin(ov, ev.val)
+          bound.add cscInt(cast[int64](ev.val))
+          env[p.name] = SymVal(kind: svFloat64, fp64: ov)
+          inversions.add ConcolicInversion(drawIndex: b.drawIndex,
+            outVar: env[p.name], outKind: cokFloat, drawMapF: b.drawMapF,
+            recordedF: ev.val)
+          continue
+      elif p.ty.kind == itString and b.drawMapS != nil:
+        let ev = b.drawMapS(trace[b.drawIndex])
+        var ascii = ev.ok
+        if ascii:
+          for ch in ev.val:
+            if ch > '\x7f': ascii = false
+        if ascii:
+          let ov = mkStringVar(p.name)
+          initialPC.add matches(ov, star(range(mkString("\0"), mkString("\x7f"))))
+          concreteEq.add(ov == mkString(ev.val))
+          bound.add cscStr(ev.val)
+          env[p.name] = SymVal(kind: svString, str: ov)
+          inversions.add ConcolicInversion(drawIndex: b.drawIndex,
+            outVar: env[p.name], outKind: cokStr, drawMapS: b.drawMapS,
+            recordedS: ev.val)
+          continue
     # RFC-0016 HRV-13c: a compound param (a tuple, an array, a seq) or a
     # `float32` is not one draw (HRV-13d part 4 binds it from several), so
     # the int literal the fallbacks below build would mis-sort it (a tuple
@@ -15252,6 +15313,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           ziSigned: p.ty.signed)
           env[p.name] = sv
           inversions.add ConcolicInversion(drawIndex: b.drawIndex, outVar: sv,
+                                           outKind: cokInt,
                                            drawMap: b.drawMap,
                                            recordedOut: ev.val)
           inverted = true
@@ -15804,25 +15866,135 @@ proc invertDrawMap*(f: ConcolicDrawMap; node: ChoiceNode; target: int64;
   except CatchableError, Defect:
     false
 
+type InvertOutcome* = enum
+  ioFailed      ## no draw: nothing is emitted, nothing is claimed
+  ioExact       ## `f(d) == target`, verified by one more evaluation
+  ioBracket     ## the target lies between two images: a bracketing draw
+
+proc invertOrdered*[T](f: proc (node: ChoiceNode): tuple[ok: bool, val: T]
+                        {.closure.};
+                      node: ChoiceNode; target, recorded: T;
+                      found, other: var int64): InvertOutcome =
+  ## RFC-0016 HRV-114v'. `invertDrawMap` over an ordered, non-integer result
+  ## (a float under `<` with NaN excluded, a string under lexicographic `<`):
+  ## a bisection over the integer draw domain when `f` is strictly monotone,
+  ## increasing or decreasing, checked on the three probes and again on every
+  ## bisection step (a value on one side of the target must move toward it).
+  ## A NaN anywhere declines. At most `invertMaxEvals` bisection evaluations,
+  ## 3 probes and 1 verification. A target in the image is found exactly. A
+  ## target between two images yields a bracketing draw (`found`, the side
+  ## AWAY from the recorded value, where a flipped threshold usually lies) and
+  ## the other neighbour (`other`, equal to `found` when there is no
+  ## other). The solver claims nothing for it; the replay of the seed decides,
+  ## and the caller may replay `other` too.
+  let lo = toInt64(node.intC.min)
+  let hi = toInt64(node.intC.max)
+  proc at(d: int64): tuple[ok: bool, val: T] =
+    var n = node
+    n.intVal = toInt128(d)
+    let r = f(n)
+    (r.ok and r.val == r.val, r.val)
+  if lo < 0 and hi > high(int64) + lo: return ioFailed
+  if lo == hi: return ioFailed
+  let mid = lo + (hi - lo) div 2
+  let p0 = at(lo)
+  let p1 = at(hi)
+  let pm = at(mid)
+  if not (p0.ok and p1.ok and pm.ok): return ioFailed
+  let inc = p0.val < pm.val and pm.val < p1.val
+  let dec = p0.val > pm.val and pm.val > p1.val
+  if not (inc or dec): return ioFailed
+  var a = lo
+  var z = hi
+  var haveBelow, haveAbove = false
+  var belowV, aboveV: T
+  var belowAt, aboveAt = 0'i64
+  for _ in 0 ..< invertMaxEvals:
+    if a > z: break
+    let m = a + (z - a) div 2
+    let r = at(m)
+    if not r.ok: return ioFailed
+    if r.val == target:
+      let v = at(m)
+      if v.ok and v.val == target:
+        found = m
+        return ioExact
+      return ioFailed
+    let below = r.val < target
+    if below:
+      if haveBelow and not (belowV < r.val): return ioFailed
+      haveBelow = true; belowV = r.val; belowAt = m
+    else:
+      if haveAbove and not (r.val < aboveV): return ioFailed
+      haveAbove = true; aboveV = r.val; aboveAt = m
+    if below == inc: a = m + 1
+    else: z = m - 1
+  if a <= z: return ioFailed
+  # between two images (or beyond one end): the side away from the recorded
+  let wantAbove = recorded < target
+  var cand: int64
+  if wantAbove and haveAbove: cand = aboveAt
+  elif not wantAbove and haveBelow: cand = belowAt
+  elif haveAbove: cand = aboveAt
+  elif haveBelow: cand = belowAt
+  else: return ioFailed
+  let v = at(cand)
+  if not v.ok: return ioFailed
+  found = cand
+  other = cand
+  let alt = if cand == aboveAt and haveBelow: belowAt
+            elif cand == belowAt and haveAbove: aboveAt
+            else: cand
+  if alt != cand:
+    let w = at(alt)
+    if w.ok: other = alt
+  ioBracket
+
 proc applyInversions(m: Z3Model; trace: seq[ChoiceNode];
                      collected: ConcolicCollectResult;
-                     seed: var seq[ChoiceNode]): bool =
+                     seed: var seq[ChoiceNode]; inexact: var bool;
+                     alts: var seq[tuple[index: int, draw: int64]]): bool =
   ## RFC-0016 HRV-114v. Turn each solved mapped output back into a draw. True
   ## when every inversion held; a failed one leaves the recorded draw in place
   ## (the replay then takes the recorded arm, so nothing is claimed for it).
+  ## `inexact` is set when a float or string target fell between two images
+  ## and a bracketing draw was emitted instead (HRV-114v'): the caller must
+  ## not treat that solve as exact. `alts` lists, for each such draw, the
+  ## other bracketing draw (HRV-114v').
   result = true
   for inv in collected.inversions:
     let i = inv.drawIndex
     if i < 0 or i >= trace.len or i >= seed.len: continue
-    let target = evalConcolicDrawInt64(m, inv.outVar)
-    if target == inv.recordedOut:
-      seed[i] = trace[i]
-      continue
-    var d: int64
-    if invertDrawMap(inv.drawMap, trace[i], target, d):
+    var d, other: int64
+    var oc = ioFailed
+    case inv.outKind
+    of cokInt:
+      let target = evalConcolicDrawInt64(m, inv.outVar)
+      if target == inv.recordedOut:
+        seed[i] = trace[i]
+        continue
+      if invertDrawMap(inv.drawMap, trace[i], target, d): oc = ioExact
+    of cokFloat:
+      let t = m.evalFloat64Opt(inv.outVar.fp64, modelCompletion = true)
+      if t.isSome:
+        if t.get == inv.recordedF:
+          seed[i] = trace[i]
+          continue
+        oc = invertOrdered[float64](inv.drawMapF, trace[i], t.get,
+                                    inv.recordedF, d, other)
+    of cokStr:
+      let t = evalStrBytes(m, inv.outVar.str)
+      if t == inv.recordedS:
+        seed[i] = trace[i]
+        continue
+      oc = invertOrdered[string](inv.drawMapS, trace[i], t, inv.recordedS, d, other)
+    if oc != ioFailed:
       seed[i] = integerChoice(d, toInt64(trace[i].intC.min),
                               toInt64(trace[i].intC.max),
                               toInt64(trace[i].intC.shrinkTowards))
+      if oc == ioBracket:
+        inexact = true
+        if other != d: alts.add (index: i, draw: other)
     else:
       seed[i] = trace[i]
       result = false
@@ -16207,7 +16379,10 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       var undefInput = materializeConcolicModel(sm, trace, collected.drawVars,
         collected.drawOverrides, min(trace.len, maxDraws), collected.growths,
         collected.choices)
-      discard applyInversions(sm, trace, collected, undefInput)
+      var undefInexact = false
+      var undefAlts: seq[tuple[index: int, draw: int64]]
+      discard applyInversions(sm, trace, collected, undefInput, undefInexact,
+                              undefAlts)
       result.undefinedReached.add ConcolicUndefined(
         kind: f.kind, site: f.site, input: undefInput)
       inc result.flipCounters.undefinedReached
@@ -16230,11 +16405,33 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       collected.drawOverrides, cappedLen,
       growthsUsed, collected.choices)
     # HRV-114v: a mapped output the solver chose, back to the draw that makes it.
-    let inversionsHeld = applyInversions(model, trace, collected, result.materialized)
-    let outcome = if attemptsUsed == 0: cfoSolvedExact else: cfoSolvedOptimistic
+    var inversionInexact = false
+    var inversionAlts: seq[tuple[index: int, draw: int64]]
+    let inversionsHeld = applyInversions(model, trace, collected,
+                                         result.materialized, inversionInexact,
+                                         inversionAlts)
+    let outcome = if attemptsUsed == 0 and not inversionInexact: cfoSolvedExact
+                  else: cfoSolvedOptimistic
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------
-    let replay = runConcolicCollectImpl(prog, result.materialized, bindings, settings, maxDraws)
+    var replay = runConcolicCollectImpl(prog, result.materialized, bindings, settings, maxDraws)
+    # HRV-114v': a target between two images has two bracketing draws and the
+    # solver cannot say which side of the gate each is on. Only the replay can:
+    # when the first did not take the other arm, try the other neighbour, and
+    # keep whichever the replay confirms (the claim below is the replay's).
+    if inversionsHeld and inversionInexact and inversionAlts.len > 0 and
+       not (targetBranchIndex < replay.soundBranches and
+            replay.branchTrace[targetBranchIndex].armTaken != target.armTaken):
+      var seed2 = result.materialized
+      for a in inversionAlts:
+        seed2[a.index] = integerChoice(a.draw, toInt64(trace[a.index].intC.min),
+                                       toInt64(trace[a.index].intC.max),
+                                       toInt64(trace[a.index].intC.shrinkTowards))
+      let replay2 = runConcolicCollectImpl(prog, seed2, bindings, settings, maxDraws)
+      if targetBranchIndex < replay2.soundBranches and
+         replay2.branchTrace[targetBranchIndex].armTaken != target.armTaken:
+        result.materialized = seed2
+        replay = replay2
     let anyAssumed = queryReachesAssumed(ctx, collected.assumedVars,
                                          usedPrefix, usedNegated)
     let coverage =

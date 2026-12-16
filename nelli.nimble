@@ -2188,6 +2188,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13e_let_bound",
             "tsymex_0016_hrv13h_declines",
             "tsymex_0016_hrv114v_opaque_map",
+            "tsymex_0016_hrv114v2_float_map",
             "tsymex_0016_hrv114w_xconj_grow",
             "tsymex_0016_hrv114w2_binder_forms",
             "tsymex_0016_hrv114w3_guard_symbolic",

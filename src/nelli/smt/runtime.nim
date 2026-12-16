@@ -16252,30 +16252,6 @@ type
     toEnd*: bool
     draws*: seq[ChoiceNode]
 
-proc applyChoiceSplices*(trace: seq[ChoiceNode],
-                         splices: seq[ChoiceSplice]): seq[ChoiceNode] =
-  ## RFC-0016 slice 114ab9b. `trace` with every splice applied. Inner
-  ## (later `start`) splices go first, so an outer one sees the final span.
-  ## Arms may draw different counts: a splice inside an enclosing (earlier)
-  ## one's recorded span moves that span's end by the length it changed,
-  ## keeping the enclosing splice exact. A splice whose mutes and index are
-  ## not all in the trace is skipped; none built from a bound `oneOf` is,
-  ## since the binder declines one whose index is past the capped trace and
-  ## a splice only moves positions after its own index.
-  result = trace
-  var order = splices
-  order.sort(proc(a, b: ChoiceSplice): int = cmp(b.start, a.start))
-  for oi in 0 ..< order.len:
-    let c = order[oi]
-    if c.start + c.nb >= result.len: continue
-    let tailFrom = if c.toEnd: result.len else: min(c.recEnd, result.len)
-    result = result[0 ..< c.start] & c.draws & result[tailFrom .. ^1]
-    let delta = c.draws.len - (tailFrom - c.start)
-    if delta != 0:
-      for j in oi + 1 ..< order.len:
-        if order[j].start < c.start and order[j].recEnd >= tailFrom:
-          order[j].recEnd += delta
-
 type
   TraceInsert* = object
     ## RFC-0016 slice 114ab9c. A grown list's extra draws: they go before
@@ -16285,12 +16261,62 @@ type
 
 proc applyTraceEdits*(trace: seq[ChoiceNode], inserts: seq[TraceInsert],
                       splices: seq[ChoiceSplice]): seq[ChoiceNode] =
-  ## RFC-0016 slice 114ab9c. `trace` with every grown list's inserts and
-  ## every re-aimed `oneOf`'s splice applied.
+  ## RFC-0016 slices 114ab9b/114ab9c. `trace` with every grown list's
+  ## inserts and every re-aimed `oneOf`'s splice applied. Both name
+  ## positions in the RECORDED trace, so they are one edit list applied
+  ## from the last position back: an edit never moves a position an edit
+  ## still to come names, except an enclosing span's end, which is moved
+  ## by the length the edit inside it changed. At one position a splice
+  ## goes first, so an insert there lands before the spliced draws; an
+  ## insert at a span's recorded end is past it and moves nothing.
+  ## Arms may draw different counts: a splice inside an enclosing (earlier)
+  ## one's recorded span moves that span's end by the length it changed,
+  ## keeping the enclosing splice exact. A splice whose mutes and index are
+  ## not all in the trace is skipped; none built from a bound `oneOf` is,
+  ## since the binder declines one whose index is past the capped trace and
+  ## a splice only moves positions after its own index.
   result = trace
-  for g in inserts:
-    result = result[0 ..< g.at] & g.draws & result[g.at .. ^1]
-  result = applyChoiceSplices(result, splices)
+  var spans = splices
+  # (position, is an insert, index): descending position, splices first at
+  # a tie; the sort is stable, so equal splices keep their given order.
+  var order: seq[tuple[at: int, ins: bool, k: int]]
+  for k, c in splices: order.add (c.start, false, k)
+  for k, g in inserts: order.add (g.at, true, k)
+  order.sort(proc(a, b: tuple[at: int, ins: bool, k: int]): int =
+    result = cmp(b.at, a.at)
+    if result == 0: result = cmp(a.ins, b.ins))
+  for oi in 0 ..< order.len:
+    let e = order[oi]
+    var at, tailFrom, delta: int
+    if e.ins:
+      let g = inserts[e.k]
+      if g.at > result.len: continue
+      at = g.at
+      result = result[0 ..< at] & g.draws & result[at .. ^1]
+      tailFrom = at
+      delta = g.draws.len
+    else:
+      let c = spans[e.k]
+      if c.start + c.nb >= result.len: continue
+      at = c.start
+      tailFrom = if c.toEnd: result.len else: min(c.recEnd, result.len)
+      result = result[0 ..< c.start] & c.draws & result[tailFrom .. ^1]
+      delta = c.draws.len - (tailFrom - c.start)
+    if delta != 0:
+      for j in oi + 1 ..< order.len:
+        let o = order[j]
+        if o.ins: continue
+        # an enclosing span: it starts before this edit and its recorded
+        # end is at or past the edit's (strictly past an insert's point)
+        if spans[o.k].start < at and
+           (if e.ins: spans[o.k].recEnd > at else: spans[o.k].recEnd >= tailFrom):
+          spans[o.k].recEnd += delta
+
+proc applyChoiceSplices*(trace: seq[ChoiceNode],
+                         splices: seq[ChoiceSplice]): seq[ChoiceNode] =
+  ## RFC-0016 slice 114ab9b. `trace` with every splice applied
+  ## (`applyTraceEdits` with no inserts).
+  applyTraceEdits(trace, @[], splices)
 
 proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],

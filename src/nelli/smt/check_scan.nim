@@ -464,7 +464,7 @@ proc resolveInclude*(env: SourceEnv; fromFile, rel: string): string =
   ""
 
 proc scanInclude(sc: var Scanner; n: NimNode) =
-  let fromFile = sc.including[^1]
+  var fromFile = sc.including[^1]
   let rel = includePathOf(n)
   let path = if rel.len > 0: resolveInclude(sc.env, fromFile, rel) else: ""
   if path.len == 0:
@@ -738,7 +738,7 @@ proc walkWhen(sc: var Scanner; n: NimNode) =
     return
   # An undecided condition: every branch from the same state, then their union.
   # Branches that leave different stacks make the pops below them ambiguous.
-  let (savedCur, savedStack) = (sc.cur, sc.stack)
+  var (savedCur, savedStack) = (sc.cur, sc.stack)
   var joined = if exhaustive: CheckState() else: savedCur
   var stackJoin = savedStack
   var ambiguous = sc.ambiguous
@@ -752,7 +752,7 @@ proc walkWhen(sc: var Scanner; n: NimNode) =
     if sc.stack.len != savedStack.len:
       ambiguous = max(ambiguous, max(sc.stack.len, savedStack.len))
     if sc.stack.len > stackJoin.len:
-      let grown = sc.stack
+      var grown = sc.stack
       for i in 0 ..< stackJoin.len: stackJoin[i] = merge(stackJoin[i], grown[i])
       for i in stackJoin.len ..< grown.len: stackJoin.add grown[i]
     else:
@@ -796,7 +796,7 @@ proc walk(sc: var Scanner; n: NimNode) =
     if sc.nested == 0: addCompileEvent(sc, n, @[], call = true)
     if not sc.candOpen:
       let li = n.lineInfoObj
-      let file = sc.res.visits[sc.visit].file
+      var file = sc.res.visits[sc.visit].file
       for p in sc.knownPops:
         if p.file == file and p.line > li.line:
           sc.candSaved = sc.cur
@@ -806,7 +806,7 @@ proc walk(sc: var Scanner; n: NimNode) =
           break
   of nnkTemplateDef, nnkMacroDef:
     sc.res.visits[sc.visit].regions.add (first: n.lineInfoObj.line, last: lastLine(n))
-    let before = sc.hidden
+    var before = sc.hidden
     collectHidden(sc, n)
     if sc.hidden != before: sc.pending = true
   of nnkBlockStmt, nnkIfStmt, nnkElifBranch, nnkElse, nnkTryStmt, nnkExceptBranch,
@@ -867,7 +867,7 @@ proc scanWorld(env: SourceEnv; path, text: string;
   result.res.everything = start
   scanFile(result, path, text)
   if result.res.hiddenPops.len > 0:
-    let pops = result.res.hiddenPops
+    var pops = result.res.hiddenPops
     result = Scanner(cur: start, assume: assume, knownPops: pops, env: env)
     result.res.everything = start
     scanFile(result, path, text)
@@ -1040,7 +1040,7 @@ proc defsWalk(sc: var Scanner; md: var ModuleDefs; n: NimNode;
     exports.add n
   of nnkIncludeStmt:
     for c in n:
-      let fromFile = sc.including[^1]
+      var fromFile = sc.including[^1]
       let rel = includePathOf(c)
       let path = if rel.len > 0: resolveInclude(sc.env, fromFile, rel) else: ""
       if path.len == 0:
@@ -1161,7 +1161,7 @@ proc shapeOf(i: int) =
   ## RFC-0016 int6-s. Fills `parsedShapes[i]`, once per parsed text: linear in
   ## the text and its tree.
   if parsedShapes[i].done: return
-  let text = parsedShapes[i].text
+  var text = parsedShapes[i].text
   var defs: RoutineDefs
   collectDefs(parsedAsts[i], defs)
   parsedShapes[i].lines = text.count('\n') +

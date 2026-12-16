@@ -227,7 +227,7 @@ proc isStdlibFile(path: string): bool =
 
 proc isStdlibNode*(n: NimNode): bool =
   ## RFC-0016 PRC-STDROWS. `n` is a node of a file of the toolchain's `lib/`.
-  let f = n.lineInfoObj.filename
+  var f = n.lineInfoObj.filename
   let a = anchored(f)
   isStdlibFile(normalPath(if a.len > 0: a else: f))
 
@@ -513,7 +513,7 @@ proc callImportsNothing(m: ModuleScan; at: int; raw: string): string =
   ## is no name, is a template or macro anywhere so visible (an overload set
   ## mixing the two), is defined nowhere so read, or may come from a module
   ## the scan cannot place or read.
-  let ev = m.events[at]
+  var ev = m.events[at]
   if ev.callee.len == 0: return "its callee is not a name the scan reads"
   var queue = @[raw, configuredLibDir / "system.nim"]
   for j in 0 ..< at:
@@ -1459,7 +1459,7 @@ proc expTargetPath(t: string; why: var string): string =
       let path = if raw.len > 0: raw else: t
       if not (isOwnRuntime(normalPath(path)) or isOwnSource(path)): r.path = path
     expTargets[t] = r
-  let r = expTargets[t]
+  var r = expTargets[t]
   if r.why.len > 0: why = r.why
   r.path
 
@@ -2951,7 +2951,7 @@ proc scannedPosition*(impl: NimNode; file, root, rootRaw: string): ScanPosition 
   let li = impl.lineInfoObj
   result = scanSide(impl, file, root, rootRaw)
   if result.why.len > 0: return
-  let scan = result.scan
+  var scan = result.scan
   let st = stateAt(scan, file, li.line, li.column)
   # RFC-0016 int6-a2: a position read both ways may be decided by a
   # `defined(x)` the scan could not evaluate; the entry macro asks its call
@@ -3105,7 +3105,7 @@ proc stRegionAt(n: NimNode; line: int; lambda: bool; name: string;
     elif mentionsStackTrace(n): taint = true
     return srMissing
   if n.kind == nnkWhenStmt:
-    let f0 = frames
+    var f0 = frames
     for br in n:
       var fb = f0
       for c in br:
@@ -3264,9 +3264,9 @@ proc routineChecks*(impl: NimNode): RoutineChecks =
              "it makes is not read")
   if pos.why.len > 0:
     return RoutineChecks(checks: allChecks, assertsMaybeOff: true, why: pos.why)
-  let st = pos.st
-  let leaked = pos.leaked
-  let scan = pos.scan
+  var st = pos.st
+  var leaked = pos.leaked
+  var scan = pos.scan
   let rootStdlib = isStdlibFile(root)
   result.checks = deviation(st) + leaked
   result.assertsMaybeOff = pos.assertsMaybeOff

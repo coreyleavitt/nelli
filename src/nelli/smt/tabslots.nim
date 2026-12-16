@@ -343,7 +343,7 @@ func relay(t: var SlotTable; slots: int; dropKey: int64; drop: bool) =
   ## `enlarge` (`drop` false, `slots` doubled) or an OrderedTable's `del`
   ## (`drop` true, the same `slots`): the cells reinserted in entry order
   ## (an OrderedTable) or slot order (a plain Table).
-  let old = t.data
+  var old = t.data
   let order =
     if t.ordered: entryOrder(old, t.first)
     else:
@@ -505,7 +505,7 @@ func runTrace(t: var SlotTable; body: seq[SimStmt]; loopKey, loopHc: int64;
         while q < arm.body.len and arm.body[q].at == id:
           ops.add arm.body[q]
           inc q
-        let first = states.len
+        var first = states.len
         t.runTrace(ops, loopKey, loopHc, iter, slot, states, resized, depth,
                    acc, ch, subs, -1, tp)
         var after = began
@@ -685,7 +685,7 @@ func viewTrace*(t: var SlotTable; body: seq[SimStmt]; maxVisits: int;
   # With `breaks` (a body that splits so) a loop-level `break` ends its
   # path's walk: paths that break at different iterations are not one walk
   # otherwise.
-  let t0 = t
+  var t0 = t
   var ch = PathChooser(breaks: breaks)
   var subs: seq[ViewState]
   var visits = 0

@@ -157,13 +157,8 @@ proc unwrapHidden*(n: NimNode): NimNode =
     if result.len == 0: break
     result = result[^1]
 
-proc calleeReturnsVar*(callNode: NimNode): bool =
-  ## RFC-0005 S8af (closes S8ab's "`[]`-via-`nnkCall`" gap). True iff
-  ## `callNode` (an already-`unwrapHidden`-ed `nnkCall`) resolves to a
-  ## routine whose DECLARED return type is `var T` -- see the test file's
-  ## header for the full probe-backed rationale.
-  if callNode.kind notin {nnkCall, nnkCommand} or callNode.len == 0: return false
-  let callee = callNode[0]
+proc routineReturnsVar(callee: NimNode): bool =
+  ## `callee` is a symbol of a routine whose DECLARED return type is `var T`.
   if callee.kind != nnkSym or callee.symKind notin routineSymKinds: return false
   var impl: NimNode
   try: impl = callee.getImpl()
@@ -172,6 +167,14 @@ proc calleeReturnsVar*(callNode: NimNode): bool =
   let formals = impl[3]
   if formals.kind != nnkFormalParams or formals.len == 0: return false
   formals[0].kind == nnkVarTy
+
+proc calleeReturnsVar*(callNode: NimNode): bool =
+  ## RFC-0005 S8af (closes S8ab's "`[]`-via-`nnkCall`" gap). True iff
+  ## `callNode` (an already-`unwrapHidden`-ed `nnkCall`) resolves to a
+  ## routine whose DECLARED return type is `var T` -- see the test file's
+  ## header for the full probe-backed rationale.
+  if callNode.kind notin {nnkCall, nnkCommand} or callNode.len == 0: return false
+  routineReturnsVar(callNode[0])
 
 proc rootSym*(n: NimNode): NimNode =
   ## The base symbol of a `.field`/`[i]`/aliasing-call chain.
@@ -214,6 +217,37 @@ proc rhsAliasKind*(n: NimNode): NimNode =
   if r.kind in {nnkCall, nnkCommand} and calleeReturnsVar(r): return r
   nil
 
+proc rawUntyped(n: NimNode): bool =
+  ## The tree still holds a raw identifier or an overload choice: it was never
+  ## type-checked (a `getImpl` body the compiler had not analysed, as
+  ## `tabslots.nim` `runTrace`'s), so no node in it carries a type and
+  ## `getTypeInst` would abort the compile.
+  if n.kind in {nnkIdent, nnkOpenSymChoice, nnkClosedSymChoice}: return true
+  for c in n:
+    if rawUntyped(c): return true
+  false
+
+proc letHazard(nameNode: NimNode; rhs: NimNode; owner: string;
+               hits: var seq[string]) =
+  ## One `let` name bound to an aliasing RHS shape. The defining occurrence of
+  ## a `let` name can carry no type on its NODE (`getTypeInst` then aborts the
+  ## compile: "node has no type", `tabslots.nim` `runTrace`'s `first`) though
+  ## the binding has one, so the type is read from the bound expression, which
+  ## is always typed, stripping the `var` of a `var`-typed source. A binding
+  ## whose type still cannot be resolved is RECORDED, never skipped: its copy
+  ## semantics are unproven, and `var` copies in every probed case.
+  let nm = macros.strVal(nameNode)
+  var t: NimNode
+  if not rawUntyped(rhs): t = rhs.getTypeInst()
+  if not t.isNil and t.kind == nnkVarTy and t.len > 0: t = t[0]
+  if t.isNil:
+    hits.add owner & ": untyped let: cannot prove copy semantics: let " &
+      nm & " <- " & rhs.repr
+    return
+  if t.typeKind notin objKinds: return
+  hits.add owner & ": let " & nm & " : " & t.repr &
+    " (" & $t.typeKind & ") <- " & rhs.repr
+
 proc walkLets*(n: NimNode; owner: string; hits: var seq[string]) =
   if n == nil: return
   if n.kind == nnkLetSection:
@@ -236,10 +270,7 @@ proc walkLets*(n: NimNode; owner: string; hits: var seq[string]) =
           if root.kind == nnkSym and macros.strVal(root) in localNames: continue
           let nameNode = iddef[k]
           if nameNode.kind != nnkSym: continue
-          let t = nameNode.getTypeInst()
-          if t.isNil or t.typeKind notin objKinds: continue
-          hits.add owner & ": let " & macros.strVal(nameNode) & " : " & t.repr &
-            " (" & $t.typeKind & ") <- " & rhs.repr
+          letHazard(nameNode, rhs, owner, hits)
         continue
       let rhs = rhsAliasKind(iddef[^1])
       if rhs.isNil: continue
@@ -248,11 +279,7 @@ proc walkLets*(n: NimNode; owner: string; hits: var seq[string]) =
       for k in 0 ..< iddef.len - 2:
         let nameNode = iddef[k]
         if nameNode.kind != nnkSym: continue
-        let t = nameNode.getTypeInst()
-        if t.isNil: continue
-        if t.typeKind notin objKinds: continue
-        hits.add owner & ": let " & macros.strVal(nameNode) & " : " & t.repr &
-          " (" & $t.typeKind & ") <- " & rhs.repr
+        letHazard(nameNode, rhs, owner, hits)
   for c in n:
     walkLets(c, owner, hits)
 

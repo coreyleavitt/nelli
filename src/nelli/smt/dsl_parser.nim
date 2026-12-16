@@ -34495,7 +34495,7 @@ proc aggFork(tail0, c, o: NimNode; strs: seq[AggLeaf]; at: int;
     var st: AggScan
     aggMapKids(result, c, o, @[], true, keep, st)
     return
-  let l = strs[at]
+  var l = strs[at]
   let litBr = aggFork(tail0, c, o, strs, at + 1, keep & @[l.path])
   let ownBr = aggFork(tail0, c, o, strs, at + 1, keep)
   let haltBr = newStmtList(newCall(ident"nelliCursorHalt", newStrLitNode(

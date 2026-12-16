@@ -16276,6 +16276,22 @@ proc applyChoiceSplices*(trace: seq[ChoiceNode],
         if order[j].start < c.start and order[j].recEnd >= tailFrom:
           order[j].recEnd += delta
 
+type
+  TraceInsert* = object
+    ## RFC-0016 slice 114ab9c. A grown list's extra draws: they go before
+    ## the draw at `at`, a position in the RECORDED trace.
+    at*: int
+    draws*: seq[ChoiceNode]
+
+proc applyTraceEdits*(trace: seq[ChoiceNode], inserts: seq[TraceInsert],
+                      splices: seq[ChoiceSplice]): seq[ChoiceNode] =
+  ## RFC-0016 slice 114ab9c. `trace` with every grown list's inserts and
+  ## every re-aimed `oneOf`'s splice applied.
+  result = trace
+  for g in inserts:
+    result = result[0 ..< g.at] & g.draws & result[g.at .. ^1]
+  result = applyChoiceSplices(result, splices)
+
 proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],
                               drawOverrides: seq[Option[SymVal]],
@@ -16361,6 +16377,7 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
   # RFC-0016 HRV-13e item 3: a list the model lengthened draws the extra
   # `(continue, element)` pairs before its final `false` (kept as recorded,
   # not read from the free variable that stood for it).
+  var inserts: seq[TraceInsert]
   for g in growths:
     let extra = int(clamp(m.evalInt(g.lenTerm) - int64(g.recorded), 0'i64,
                           int64(g.slots.len)))
@@ -16393,7 +16410,7 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                 clamp(evalConcolicDrawInt64(m, g.slots[j * g.parts.len + p]), b.lo, b.hi),
                 b.lo, b.hi, b.shrink)
       result[g.insertAt] = trace[g.insertAt]
-      result = result[0 ..< g.insertAt] & ins & result[g.insertAt .. ^1]
+      inserts.add TraceInsert(at: g.insertAt, draws: ins)
   # RFC-0016 HRV-13e item 2: a `oneOf` the model aimed at another branch
   # draws that branch. The recorded mutes are kept, the chosen branch's own
   # enabled unless it already is; the index is its rank among the enabled
@@ -16434,7 +16451,7 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
     emitFresh(m, c.alts[chosen], p, draws)
     splices.add ChoiceSplice(start: c.start, nb: c.nb, recEnd: c.recEnd,
                              toEnd: c.toEnd, draws: draws)
-  result = applyChoiceSplices(result, splices)
+  result = applyTraceEdits(result, inserts, splices)
 
 proc constNamesOf(ctx: Z3Context; t: RawZ3Ast): HashSet[string] =
   ## The names of the uninterpreted constants (free variables) in `t`.

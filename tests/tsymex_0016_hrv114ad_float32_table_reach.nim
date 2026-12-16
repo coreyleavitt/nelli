@@ -143,50 +143,62 @@ proc candidates(c: FloatConstraints): seq[float32] =
         if a != NegInf.float32: a = down32(a); result.add a
         if b != Inf.float32: b = up32(b); result.add b
 
-proc checkDomain(c: FloatConstraints): int =
-  ## Returns the number of candidate values found in the image, after
-  ## checking every candidate against the oracle and its preimage.
+proc domainFaults(c: FloatConstraints): tuple[inImage: int, faults: seq[string]] =
+  ## Every candidate checked against the oracle: the image holds exactly the
+  ## values some permitted draw rounds to, each such value's preimage is a
+  ## permitted draw rounding to it bit for bit, and a value outside the
+  ## image has no preimage. Returns how many candidates lie in the image and
+  ## a line per disagreement.
   for v in candidates(c):
     let o = oracleSat(v, c)
-    checkpoint "v=" & $v & " bits=" & $bits32(v) & " oracle=" & $o
-    check imageSat(v, c) == o
+    let at = "v=" & $v & " bits=" & $bits32(v) & " oracle=" & $o & ": "
+    if imageSat(v, c) != o: result.faults.add at & "image disagrees"
     if o:
-      inc result
+      inc result.inImage
       let p = float32Preimage(v, c)
-      check c.permits(p)
-      if v != v: check float32(p) != float32(p)
-      else: check bits32(float32(p)) == bits32(v)
+      if not c.permits(p): result.faults.add at & "preimage " & $p & " not permitted"
+      let same = if v != v: float32(p) != float32(p)
+                 else: bits32(float32(p)) == bits32(v)
+      if not same: result.faults.add at & "preimage " & $p & " rounds elsewhere"
     elif v == v:
-      expect ValueError:
-        discard float32Preimage(v, c)
+      var raised = false
+      try: discard float32Preimage(v, c)
+      except ValueError: raised = true
+      if not raised: result.faults.add at & "a value outside the image has a preimage"
+
+template exact(c: FloatConstraints) =
+  let r = domainFaults(c)
+  for f in r.faults: checkpoint f
+  check r.faults.len == 0
+  check r.inImage > 0
 
 suite "114ad the float32 image domain is exact":
   let ctx {.used.} = newContext()
   template dom(lo, hi: float64; nan: bool; s: float64): FloatConstraints =
     FloatConstraints(min: lo, max: hi, allowNan: nan, smallestNonzeroMagnitude: s)
   test "[0.1, 0.3]: endpoints that are not float32 values":
-    check checkDomain(dom(0.1, 0.3, false, 0.0)) > 0
+    exact(dom(0.1, 0.3, false, 0.0))
   test "[1e-50, 1.0] with s = 1e-50: the low end rounds to +0":
-    check checkDomain(dom(1e-50, 1.0, false, 1e-50)) > 0
+    exact(dom(1e-50, 1.0, false, 1e-50))
   test "[-1.0, -1e-50] with s = 1e-50: the high end rounds to -0":
-    check checkDomain(dom(-1.0, -1e-50, false, 1e-50)) > 0
+    exact(dom(-1.0, -1e-50, false, 1e-50))
   test "[-1, 1] with s = 1e-50: both zeros, both subnormal edges":
-    check checkDomain(dom(-1.0, 1.0, false, 1e-50)) > 0
+    exact(dom(-1.0, 1.0, false, 1e-50))
   test "[-1, 1] with s = 1e-40: the split falls among float32 subnormals":
-    check checkDomain(dom(-1.0, 1.0, false, 1e-40)) > 0
+    exact(dom(-1.0, 1.0, false, 1e-40))
   test "[-2, 2] with NaN allowed":
-    check checkDomain(dom(-2.0, 2.0, true, 0.0)) > 0
+    exact(dom(-2.0, 2.0, true, 0.0))
   test "[0.1, 0.7] with NaN not allowed: NaN has no preimage":
     let c = dom(0.1, 0.7, false, 0.0)
-    check checkDomain(c) > 0
+    exact(c)
     check not imageSat(NaN.float32, c)
   test "[1 + 2^-24, 2]: a tie at the low end rounds to even (down)":
-    check checkDomain(dom(1.0 + pow(2.0, -24.0), 2.0, false, 0.0)) > 0
+    exact(dom(1.0 + pow(2.0, -24.0), 2.0, false, 0.0))
   test "[1 + 3 * 2^-24, 2]: a tie at the low end rounds to even (up)":
-    check checkDomain(dom(1.0 + 3.0 * pow(2.0, -24.0), 2.0, false, 0.0)) > 0
+    exact(dom(1.0 + 3.0 * pow(2.0, -24.0), 2.0, false, 0.0))
   test "[-1e300, 1e300]: the ends overflow to the infinities":
-    check checkDomain(dom(-1e300, 1e300, false, 0.0)) > 0
+    exact(dom(-1e300, 1e300, false, 0.0))
   test "[0, 0]: the zeros":
-    check checkDomain(dom(0.0, 0.0, false, 0.0)) > 0
+    exact(dom(0.0, 0.0, false, 0.0))
   test "[1e-46, 1e-45]: a range below the smallest float32 subnormal":
-    check checkDomain(dom(1e-46, 1e-45, false, 0.0)) > 0
+    exact(dom(1e-46, 1e-45, false, 0.0))

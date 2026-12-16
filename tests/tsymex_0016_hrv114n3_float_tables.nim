@@ -22,11 +22,6 @@ proc valTooHigh(t: Table[int, float32]) {.cover.} =
   if t.getOrDefault(77777, 0.0'f32) > 1000.5'f32: discard "gate"
   else: discard "miss"
 
-proc growF32(t: Table[float32, int]) {.cover.} =
-  ## a grown float32 key that needs the rounding, and a grown value
-  if t.len >= 3 and t.getOrDefault(0.1'f32, 0) == 77: discard "gate"
-  else: discard "miss"
-
 proc growF64(t: Table[float, float]) {.cover.} =
   if t.len >= 3 and t.getOrDefault(2.5, 0.0) == 7.25: discard "gate"
   else: discard "miss"
@@ -37,6 +32,10 @@ proc growF32TooHigh(t: Table[float, float32]) {.cover.} =
   else: discard "miss"
 
 proc f32Len3(t: Table[int, float32]) =
+  if t.len == 3: discard "a"
+  else: discard "b"
+
+proc f32KeyLen3(t: Table[float32, int]) =
   if t.len == 3: discard "a"
   else: discard "b"
 
@@ -104,20 +103,30 @@ suite "114n'' float32 table values":
     claimsNothing run(tables(integers(77777, 77777),
                              float32s(0.0'f32, 1000.0'f32, false), 1, 1), valTooHigh)
 
-let f32Seed = @[booleanChoice(true, 0.9),
-                floatChoice(1.0, 0.0, 1000.0, false, 0.0),
-                integerChoice(5, 0, 100, 0), booleanChoice(false, 0.9)]
 let f64Seed = @[booleanChoice(true, 0.9), floatChoice(1.0, 0.0, 1000.0, false, 0.0),
                 floatChoice(1.0, 0.0, 1000.0, false, 0.0),
                 booleanChoice(false, 0.9)]
 
 suite "114n'' float table growth":
-  test "a float32-keyed table grows a key that needs the rounding":
-    let strat = tables(float32s(0.0'f32, 1000.0'f32, false), integers(0, 100), 0, 6)
-    check plainSeed(strat, growF32, f32Seed).coverageHits == 1
-    let r = runSeed(strat, growF32, f32Seed)
-    check r.coverageHits == 2
-    check r.stats.concolicYield.paramsConcretized == 0
+  test "grown float32 keys are distinct AFTER rounding":
+    # Four float32s lie in [1, 1 + 3 ulp]; the float64 draws in that range
+    # are far more numerous, so slots that skip the rounding collide natively.
+    let hi = 1.0 + 3.0 * 1.1920928955078125e-7
+    let tr = @[booleanChoice(true, 0.9), floatChoice(1.0, 1.0, hi, false, 0.0),
+               integerChoice(5, 0, 100, 0), booleanChoice(false, 0.9)]
+    let r = concolicFlip(f32KeyLen3, tr,
+      @[ConcolicParamBinding(kind: cbLayout, layout: ConcolicLayout(kind: clTable,
+        parts: @[ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[]),
+                 ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[],
+                                lHasDom: true, lLo: 0, lHi: 100)],
+        listMax: 6))], 0)
+    check r.coverage == ccoIntendedCovered
+    var t: Table[float32, int]
+    var i = 1
+    while r.materialized[i - 1].boolVal:
+      t[float32(r.materialized[i].floatVal)] = int(toInt64(r.materialized[i + 1].intVal))
+      i += 3
+    check t.len == 3
   test "a float-keyed, float-valued table grows (a folded key cell)":
     let strat = tables(floats(0.0, 1000.0, false), floats(0.0, 1000.0, false), 0, 6)
     check plainSeed(strat, growF64, f64Seed).coverageHits == 1

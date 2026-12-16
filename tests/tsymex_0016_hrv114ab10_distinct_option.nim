@@ -21,7 +21,14 @@
 ## whose `a` was false lands on a seed that flips `a` without taking the
 ## `if`: unrelated by definition, and equally so for a plain `int` field.
 ## `unrelatedCoverage == 0` holds the binding to every claim it makes only
-## when the gate has no such second decision. Before this slice both fields declined the
+## when the gate has no such second decision. A gate over two fields sums
+## the `ord` of each test instead: each `ord` is a value if (no native edge,
+## so its claim stands on value evidence) and the gate's `if` is the one
+## decision with a native edge, which no flip lands on without taking it.
+## An Option gate reads
+## the payload through `get(otherwise)` (a value if): `get()`'s own raise
+## check is a decision no flip under its `isSome` prefix can take, and the
+## optimistic relaxation's landing there is unrelated by the same rule. Before this slice both fields declined the
 ## whole parameter.
 
 import std/[unittest, strutils, options]
@@ -64,16 +71,17 @@ proc distRTwinGate(w: WithDistR) {.cover.} =
   else: discard "miss"
 
 proc someGate(w: WithOpt) {.cover.} =
-  if w.o.isSome and w.o.get == 31337 and w.n == 4242: inc someHits
+  # `get(otherwise)` is a value if, and only the some arm yields 31337
+  if ord(w.o.get(0) == 31337) + ord(w.n == 4242) == 2: inc someHits
   else: discard "miss"
 
 proc noneGate(w: WithOpt) {.cover.} =
-  if w.o.isNone and w.n == 4242: inc noneHits
+  if ord(w.o.isNone) + ord(w.n == 4242) == 2: inc noneHits
   else: discard "miss"
 
 proc optTwinGate(w: WithOptR) {.cover.} =
   ## the payload strategy draws in [0, 1000]: unreachable
-  if w.o.isSome and int(w.o.get) > 1000 and w.n == 4242: inc optTwinHits
+  if int(w.o.get(Pct(0))) > 1000: inc optTwinHits
   else: discard "miss"
 
 template run(strat, prop: untyped): FuzzReport =
@@ -96,6 +104,23 @@ proc recordedArm(wantSome: bool): seq[ChoiceNode] =
     let w = arbitrary(WithOpt).generate(ds)
     if w.o.isSome == wantSome: return ds.recorded
   doAssert false, "no seed recorded the wanted arm"
+
+template flipBoth(assist, tr: untyped): seq[ChoiceNode] =
+  ## The gate records three decisions: the two `ord` value ifs (the option
+  ## test, then `w.n == 4242`) and the gate's `if`. A flip keeps every
+  ## earlier decision as its prefix, so the `if` itself is unsat from a trace
+  ## whose conjuncts were both false. Flip the option test (decision 0), then
+  ## `n` (decision 1) from the seed that produced: the second flip's prefix
+  ## holds the option test at the arm the first flip bound.
+  block:
+    let a = assist
+    let f0 = a.bridge(tr, 0).flip
+    check f0.outcome == cfoSolvedExact
+    check f0.coverage == ccoIntendedCovered
+    let f1 = a.bridge(f0.materialized, 1).flip
+    check f1.outcome == cfoSolvedExact
+    check f1.coverage == ccoIntendedCovered
+    f1.materialized
 
 proc replayed[T](s: Strategy[T], t: seq[ChoiceNode]): T =
   var ds = newReplaySource(t)
@@ -163,19 +188,15 @@ suite "114ab10 distinct and Option fields":
   test "flipping a recorded some to none binds the untaken none arm":
     let tr = recordedArm(wantSome = true)
     check replayed(arbitrary(WithOpt), tr).o.isSome
-    let f = concolicAssist(arbitrary(WithOpt), noneGate).bridge(tr, 0).flip
-    check f.outcome == cfoSolvedExact
-    check f.coverage == ccoIntendedCovered
-    let w = replayed(arbitrary(WithOpt), f.materialized)
+    let w = replayed(arbitrary(WithOpt),
+                     flipBoth(concolicAssist(arbitrary(WithOpt), noneGate), tr))
     check w.o.isNone
     check w.n == 4242
   test "flipping a recorded none to some binds the untaken payload":
     let tr = recordedArm(wantSome = false)
     check replayed(arbitrary(WithOpt), tr).o.isNone
-    let f = concolicAssist(arbitrary(WithOpt), someGate).bridge(tr, 0).flip
-    check f.outcome == cfoSolvedExact
-    check f.coverage == ccoIntendedCovered
-    let w = replayed(arbitrary(WithOpt), f.materialized)
+    let w = replayed(arbitrary(WithOpt),
+                     flipBoth(concolicAssist(arbitrary(WithOpt), someGate), tr))
     check w.o.isSome
     check w.o.get == 31337
     check w.n == 4242

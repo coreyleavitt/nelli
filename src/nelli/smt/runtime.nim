@@ -13409,6 +13409,12 @@ type
     clAffine
       ## `parts[0].map(x => pA * x + pB)` over a layout that is not one draw
       ## (a `oneOf`): the inner value, mapped.
+    clOptNone
+      ## RFC-0016 slice 114ab10, `just(none(T))` of `std/options`: no draw,
+      ## the `(val: default(T), has: false)` of an `Option[T]` over an int.
+    clOptSome
+      ## RFC-0016 slice 114ab10, `map(s, x => some(x))`: `parts[0]` is the
+      ## payload's layout, the value `(val: payload, has: true)`.
 
   ConcolicLayout* = object
     case kind*: ConcolicLayoutKind
@@ -13426,8 +13432,9 @@ type
         ## table and the leaf's value is `lTable[draw]` (an enum's declared
         ## ordinals, member by member: `enums[E]()` of a holey or explicitly
         ## valued enum). `lA`/`lB` are then the identity and unused.
-    of clFree, clNil: discard
-    of clProduct, clRepeat, clList, clThen, clTable, clSet, clOneOf, clAffine:
+    of clFree, clNil, clOptNone: discard
+    of clProduct, clRepeat, clList, clThen, clTable, clSet, clOneOf, clAffine,
+       clOptSome:
       parts*: seq[ConcolicLayout]
       pA*, pB*: int64
         ## `clAffine` only.
@@ -14019,7 +14026,8 @@ proc oneOfFixedDraws(lay: ConcolicLayout): int =
       if d < 0 or (n != -2 and d != n): return -1
       n = d
     lay.parts.len + 1 + n
-  of clNil: 0
+  of clNil, clOptNone: 0
+  of clOptSome: oneOfFixedDraws(lay.parts[0])
   of clProduct:
     # RFC-0016 slice 114ab9b: a ref arm's allocation draws its fields
     var n = 0
@@ -14098,6 +14106,31 @@ proc allocPointeeOk(pointee: IRType, nParts: int): bool =
   pointee != nil and pointee.kind == itTuple and fieldSplitPointee(pointee) and
     hierChain(pointee).len <= 1 and not pointee.hasValueTag and
     pointee.fields.len == nParts
+
+proc isOptionTuple(ty: IRType): bool =
+  ## RFC-0016 slice 114ab10. `ty` is the IR of `Option[T]` over an int `T`:
+  ## the object `(val: T, has: bool)` (`dsl_typebridge`'s stdlib Option).
+  ty != nil and ty.kind == itTuple and ty.fields.len == 2 and
+    ty.fieldNames == @["val", "has"] and ty.fields[0].kind == itInt and
+    ty.fields[1].kind == itBool and not ty.hasValueTag and
+    hierChain(ty).len <= 1
+
+proc optFreshOk(ty: IRType, lay: ConcolicLayout): bool =
+  ## RFC-0016 slice 114ab10. True when an arm of an `Option`-valued `oneOf`
+  ## the trace did not take can be bound from fresh variables: the none arm,
+  ## or a some arm whose payload is a `oneOfFreshOk` layout of fixed draws.
+  if not isOptionTuple(ty): return false
+  case lay.kind
+  of clOptNone: true
+  of clOptSome:
+    lay.parts.len == 1 and oneOfFreshOk(lay.parts[0]) and
+      oneOfFixedDraws(lay.parts[0]) >= 0
+  of clOneOf:
+    if lay.parts.len == 0: return false
+    for q in lay.parts:
+      if not optFreshOk(ty, q) or oneOfFixedDraws(q) < 0: return false
+    true
+  else: false
 
 proc refFreshOk(ty: IRType, lay: ConcolicLayout): bool =
   ## RFC-0016 slice 114ab9b. True when an arm of a ref-valued `oneOf` the
@@ -14603,6 +14636,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     discard addrCellStore(ctx, allocPath, pointee, newRef, pv)
     SymVal(kind: svRef, refAst: newRef, refPointee: pointee)
 
+  proc optNoneOf(ty: IRType): SymVal =
+    ## RFC-0016 slice 114ab10. `none(T)` of an `Option` over an int: the
+    ## object `(val: 0, has: false)` (`std/options`' `none` leaves `val` at
+    ## its default).
+    SymVal(kind: svTuple,
+           fields: @[bvConst(ty.fields[0], 0'i64),
+                     SymVal(kind: svBool, bo: mkBool(false))],
+           fieldNames: ty.fieldNames)
+
   proc bindFresh(ty: IRType, lay: ConcolicLayout, name: string,
                  script: var seq[ConcolicFresh]): SymVal =
     ## A `oneOfFreshOk` layout bound from fresh variables (no trace draw
@@ -14638,6 +14680,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     of clNil:
       # RFC-0016 slice 114ab9b: the `just(nil)` arm draws nothing and is nil
       nilRefOf(ty)
+    of clOptNone:
+      # RFC-0016 slice 114ab10: the none arm draws nothing
+      optNoneOf(ty)
+    of clOptSome:
+      # RFC-0016 slice 114ab10: the payload from fresh draws, `has` true
+      SymVal(kind: svTuple,
+             fields: @[bindFresh(ty.fields[0], lay.parts[0], name & ".val", script),
+                       SymVal(kind: svBool, bo: mkBool(true))],
+             fieldNames: ty.fieldNames)
     of clProduct:
       # RFC-0016 slice 114ab9b: the allocated arm (`refFreshOk`), its fields
       # bound from fresh draws, in a fresh live cell
@@ -14667,6 +14718,27 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if not ok: return
       return reboxDistinct(ty, base)
     case lay.kind
+    of clOptNone:
+      # RFC-0016 slice 114ab10: `just(none(T))` draws nothing; the field is
+      # `(val: 0, has: false)`, exactly.
+      if not isOptionTuple(ty):
+        ok = false
+        return
+      bound.add cscInt(0)
+      bound.add cscInt(0)
+      return optNoneOf(ty)
+    of clOptSome:
+      # RFC-0016 slice 114ab10: the payload from its draws, `has` true.
+      if not isOptionTuple(ty) or lay.parts.len != 1:
+        ok = false
+        return
+      let pv = bindLayout(ty.fields[0], lay.parts[0], name & ".val", cur,
+                          trailing, stringBacked, ok)
+      if not ok: return
+      bound.add cscInt(1)
+      return SymVal(kind: svTuple,
+                    fields: @[pv, SymVal(kind: svBool, bo: mkBool(true))],
+                    fieldNames: ty.fieldNames)
     of clLeaf, clFree:
       if cur >= cappedLen:
         ok = false
@@ -15045,6 +15117,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # draws after it keep their order.
       var flippable =
         if ty.kind == itRef: refFreshOk(ty, lay)
+        elif isOptionTuple(ty): optFreshOk(ty, lay)   # slice 114ab10
         else: ty.kind == itInt and oneOfFreshOk(lay)
       if flippable and not trailing and ty.kind == itInt:
         let d = oneOfFixedDraws(lay.parts[0])
@@ -15058,6 +15131,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              stringBacked, ok)
       if not ok: return
       let valKinds = if ty.kind == itRef: {svRef}
+                     elif isOptionTuple(ty): {svTuple}
                      else: {svBV8, svBV16, svBV32, svBV64}
       if vals[rec].kind notin valKinds:
         ok = false

@@ -1302,6 +1302,18 @@ proc bracketItems(n: NimNode): seq[NimNode] =
   if a.kind == nnkBracket:
     for c in a: result.add c
 
+proc isOptionsProc(s: NimNode, name: string): bool =
+  ## Slice 114ab10. `s` is `std/options`' routine `name`, by the file that
+  ## declares it (a user routine of the name is not).
+  if s.kind != nnkSym or s.strVal != name: return false
+  let impl = s.getImpl
+  if impl.kind == nnkNilLit: return false
+  var f = impl.lineInfoObj.filename
+  for c in f.mitems:
+    if c == '\\': c = '/'
+  const suffix = "/options.nim"
+  f.len >= suffix.len and f[f.len - suffix.len .. ^1] == suffix
+
 proc peelConv(n: NimNode): NimNode =
   ## Slice 114ab10. `n` under its type conversions and range checks.
   result = n
@@ -1367,6 +1379,28 @@ proc valueMapInner(n: NimNode): NimNode =
   if d.isNone or d.get[0] < rb.get[0] or d.get[1] > rb.get[1]: return nil
   m.inner
 
+proc optionSomeInner(n: NimNode): NimNode =
+  ## Slice 114ab10. `map(s, proc(x: T): Option[T] = some(x))`, the some arm
+  ## of a derived `Option[T]`: `s`, else nil.
+  let m = mapFnOf(n)
+  if m.inner == nil: return nil
+  let b = m.shape.body
+  if b.kind notin nnkCallKinds or b.len != 2: return nil
+  var callee = b[0]
+  if callee.kind == nnkBracketExpr and callee.len >= 1: callee = callee[0]
+  if not isOptionsProc(callee, "some"): return nil
+  let a = peelConv(b[1])
+  if a.kind != nnkSym or a.strVal != m.shape.paramName: return nil
+  m.inner
+
+proc isOptionsNone(v: NimNode): bool =
+  ## Slice 114ab10. `v` is `none(T)` / `none[T]()` of `std/options`.
+  var v = peelConv(unwrapValueExpr(v, vars = false))
+  if v.kind notin nnkCallKinds or v.len < 1: return false
+  var callee = v[0]
+  if callee.kind == nnkBracketExpr and callee.len >= 1: callee = callee[0]
+  isOptionsProc(callee, "none")
+
 const recursiveUnrollMax = 5
 
 proc layoutOf(n: NimNode): NimNode
@@ -1393,6 +1427,14 @@ proc partLayoutOf(n: NimNode): NimNode =
 
 proc layoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a compound or one-draw strategy, or nil.
+  # Slice 114ab10: `map(s, x => some(x))`, the some arm of an `Option[T]`
+  # over the payload's layout (before `leafLayoutOf`, which reads the map
+  # as an opaque one-draw leaf).
+  let someInner = optionSomeInner(n)
+  if someInner != nil:
+    let pl = partLayoutOf(someInner)
+    if pl == nil: return nil
+    return quote do: ConcolicLayout(kind: clOptSome, parts: @[`pl`])
   let leaf = leafLayoutOf(n)
   if leaf != nil: return leaf
   let n = unwrapValueExpr(n)
@@ -1415,6 +1457,9 @@ proc layoutOf(n: NimNode): NimNode =
       v = v[^1]
     if v.kind == nnkNilLit:
       return quote do: ConcolicLayout(kind: clNil)
+    # Slice 114ab10: `just(none(T))`, the none arm of an `Option[T]`.
+    if isOptionsNone(n[1]):
+      return quote do: ConcolicLayout(kind: clOptNone)
     return nil
   # `oneOf(branches)`: mute booleans, the index, then the chosen branch.
   if n.kind == nnkCall and n.len == 2 and isNelliStrategySym(n[0], ["oneOf"]):

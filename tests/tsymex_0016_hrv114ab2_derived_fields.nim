@@ -1,8 +1,8 @@
 ## RFC-0016 slice 114ab': fields of a derived object. The product's parts are
 ## told apart by their leaves, a single-field or nested-ref object carries a
 ## layout, and an enum or distinct field binds through its own draw (a holey
-## enum's through its ordinal table); an option field declines the whole
-## parameter.
+## enum's through its ordinal table); an option field binds through its
+## `oneOf` arm (slice 114ab10).
 
 import std/[unittest, strutils, options]
 import nelli
@@ -61,6 +61,7 @@ proc enumGate(w: WithEnum) {.cover.} =
   if w.c == cC and w.n == 4242: discard "gate"
   else: discard "miss"
 
+var optHits: int
 var bigHits, gapCHits, gapDHits, holeHits, gapTwoHits, holeTwoHits: int
 
 proc holeGate(w: WithHole) {.cover.} =
@@ -94,7 +95,9 @@ proc distGate(w: WithDist) {.cover.} =
   else: discard "miss"
 
 proc optGate(w: WithOpt) {.cover.} =
-  if w.o.isSome and w.o.get == 31337 and w.n == 4242: discard "gate"
+  # `ord`s and `get(otherwise)` are value ifs; the gate's `if` is the one
+  # decision with a native edge, and only the some arm yields 31337
+  if ord(w.o.get(0) == 31337) + ord(w.n == 4242) == 2: inc optHits
   else: discard "miss"
 
 proc nestGate(t: (int, (int, int))) {.cover.} =
@@ -217,8 +220,12 @@ suite "114ab' derived fields":
     check gapTwoHits == 0
   test "the walker version is at least the ordinal-table floor":
     check parseInt(symexWalkerVersion) >= 960
-  test "an option field is declined whole":
-    claimsNothing run(arbitrary(WithOpt), optGate)
+  test "an option field is steered through its some arm":
+    optHits = 0
+    check plain(arbitrary(WithOpt), optGate).coverageHits == 1
+    check optHits == 0
+    reached run(arbitrary(WithOpt), optGate)
+    check optHits > 0
   test "a single-field object":
     let strat = arbitrary(One)
     check plain(strat, oneGate).coverageHits == 1

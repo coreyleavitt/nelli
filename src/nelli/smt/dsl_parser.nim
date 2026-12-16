@@ -455,7 +455,10 @@ proc globalVarTy(name: string): IRType =
   ## stand-in whatever the type (`gArr[2] = k` then faulted reading
   ## `gArr[2]`).
   if not isGlobalEnvName(name): return nil
-  if globalTyCache.hasKey(name): return globalTyCache[name]
+  if globalTyCache.hasKey(name):
+    # RFC-0016 HRV-114ab9a: classified by an earlier parse, so its
+    # placeholders were recorded there; record them for this one too.
+    return notePointeeRoot(globalTyCache[name])
   let sym = globalSymOf(name)
   if sym != nil and sym.typeKind in {ntyBool, ntyChar, ntyEnum, ntyInt,
        ntyInt8, ntyInt16, ntyInt32, ntyInt64, ntyUInt, ntyUInt8, ntyUInt16,
@@ -45062,10 +45065,14 @@ proc collectPointeeShapes(ty: IRType; acc: var Table[string, IRType];
   else: discard
 
 proc emitPointeeShapes(params: seq[IRParam]): NimNode =
-  ## RFC-0016 HRV-114ab9a. `SymexProgram.pointeeShapes` for `params`.
+  ## RFC-0016 HRV-114ab9a. `SymexProgram.pointeeShapes`: every placeholder
+  ## the parse built or reused (`pointeeRoots`), not only those `params`
+  ## reach. A derived generator's program is a wrapper whose parameters are
+  ## draws; its ref fields' placeholders come from the routines it calls.
   var acc: Table[string, IRType]
   var seen: HashSet[string]
   for p in params: collectPointeeShapes(p.ty, acc, seen)
+  for t in pointeeRoots(): collectPointeeShapes(t, acc, seen)
   let tableId = genSym(nskVar, "shapes")
   result = newStmtList()
   result.add newVarStmt(tableId,
@@ -45388,6 +45395,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   procDef.expectKind walkableRoutineKinds
   let formalParams = procDef[3]
   formalParams.expectKind nnkFormalParams
+  resetPointeeRoots()   # RFC-0016 HRV-114ab9a: before any type is classified
   let ctx = newParseCtx(maxInstantiationsPerProc)
   ctx.entrySym = if procDef.len > 0 and procDef[0].kind == nnkSym: procDef[0]
                  else: nil

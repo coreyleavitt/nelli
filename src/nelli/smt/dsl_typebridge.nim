@@ -1185,6 +1185,27 @@ proc witnessTypeSym*(ty: IRType): NimNode =
   if ty.typeKey.len == 0: nil
   else: witnessTypeSyms.getOrDefault(ty.typeKey)
 
+var pointeeRootsOfParse {.compileTime.}: seq[IRType]
+  ## RFC-0016 HRV-114ab9a. Every type the current program parse holds that
+  ## may name a placeholder pointee: each placeholder as it is built, and
+  ## each cached type the parse reuses (`notePointeeRoot`). Reset at the
+  ## start of every parse (`resetPointeeRoots`), so the program's
+  ## `pointeeShapes` covers every placeholder its IR can carry, not only
+  ## those its entry parameters reach.
+
+proc notePointeeRoot*(t: IRType): IRType {.discardable.} =
+  ## RFC-0016 HRV-114ab9a. Record `t` for the current parse; returns `t`.
+  if t != nil: pointeeRootsOfParse.add t
+  t
+
+proc resetPointeeRoots*() =
+  ## RFC-0016 HRV-114ab9a. Start a new parse's record.
+  pointeeRootsOfParse.setLen 0
+
+proc pointeeRoots*(): seq[IRType] =
+  ## RFC-0016 HRV-114ab9a. The current parse's record.
+  pointeeRootsOfParse
+
 var hierPointees {.compileTime.}: Table[string, seq[IRType]]
   ## RFC-0016 INT-81. Every object type of an inheritance hierarchy whose
   ## run-type tag a walk tests (`of`, a down-conversion, a method dispatch),
@@ -2197,6 +2218,7 @@ proc classifyGenericInstance(head, impl: NimNode;
   if id in genericInProgress:
     let ph = tTuple(@[], @[], objectName = spelling, nominalId = id,
                     isPlaceholder = true)
+    notePointeeRoot(ph)   # RFC-0016 HRV-114ab9a
     var inst = nnkBracketExpr.newTree(head)
     for a in args: inst.add a.node
     witnessTypeSyms[id] = inst
@@ -3154,7 +3176,8 @@ proc namedRefPlaceholder(objSym: NimNode): IRType =
   ## typed AST), so an empty-fielded named placeholder is sufficient and FINITE.
   let nm = if objSym.kind in {nnkSym, nnkIdent}: objSym.strVal else: objSym.repr
   tTuple(@[], @[], objectName = nm, nominalId = nominalId(objSym),
-         isPlaceholder = true).keyedBySym(objSym).withInheritInfo(objSym)
+         isPlaceholder = true).keyedBySym(objSym).withInheritInfo(objSym).
+    notePointeeRoot   # RFC-0016 HRV-114ab9a
 
 proc isObjectTypeSym(sym: NimNode): bool =
   ## CR-19: Returns true iff `sym` (a nnkSym/nnkIdent) refers to a user-defined
@@ -3236,7 +3259,8 @@ proc classifyFieldType*(ty: NimNode): ClassifiedType =
       let nm = if inner.kind in {nnkSym, nnkIdent}: inner.strVal else: ""
       let placeholder = tTuple(@[], @[], objectName = nm,
                                nominalId = (if inner.kind in {nnkSym, nnkIdent}: nominalId(inner) else: ""),
-                               isPlaceholder = true).keyedBySym(inner).withInheritInfo(inner)
+                               isPlaceholder = true).keyedBySym(inner).withInheritInfo(inner).
+        notePointeeRoot   # RFC-0016 HRV-114ab9a
       return if resolved.kind == nnkRefTy: unranged(tRef(placeholder))
              else: unranged(tPtr(placeholder))
   classifyType(ty)

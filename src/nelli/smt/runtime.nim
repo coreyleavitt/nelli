@@ -14420,19 +14420,20 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
           else:
             one.add cscInt(kc)
         if isTab:
-          let vr = checkedSelect(ctx, sv.tabDataRaw.raw, k)
+          # Owned at once (CRH-07): the arms below make terms before they read it.
+          let vr = wrap[Z3AnyAst](ctx, checkedSelect(ctx, sv.tabDataRaw.raw, k))
           case valLeaf
           of tvStr:
             if not flattenModelValue(m, SymVal(kind: svString,
-                str: wrap[Z3String](ctx, vr)), one, roots): return false
+                str: wrap[Z3String](ctx, vr.raw)), one, roots): return false
           of tvF64:
             if not flattenModelValue(m, SymVal(kind: svFloat64,
-                fp64: wrap[Z3Float64](ctx, vr)), one, roots): return false
+                fp64: wrap[Z3Float64](ctx, vr.raw)), one, roots): return false
           of tvF32:
             if not flattenModelValue(m, SymVal(kind: svFloat32,
-                fp32: wrap[Z3Float32](ctx, vr)), one, roots): return false
+                fp32: wrap[Z3Float32](ctx, vr.raw)), one, roots): return false
           else:
-            one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, vr)))
+            one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, vr.raw)))
         entries.add one
       # Slice 114ac: an `OrderedTable` whose order is known flattens in
       # that order (increasing stamp), as `flattenConcolic` flattens a

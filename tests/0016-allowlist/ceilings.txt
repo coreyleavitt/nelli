@@ -21,8 +21,8 @@ nightly-msvc-known-red.txt	0
 nightly-z3-4.13.4-known-red.txt	0
 pragma.txt	0
 pushexempt.txt	2
-rawhold.txt	417
-rawlife.txt	81
+rawhold.txt	430
+rawlife.txt	84
 stdlib.txt	0
 typeclass.txt	0
 typeop.txt	0

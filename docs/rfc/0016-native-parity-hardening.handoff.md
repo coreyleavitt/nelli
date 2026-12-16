@@ -8222,3 +8222,37 @@ and dropped: the and-window, binder-window and infeasible-window tests FAILED.
 
 **Remains.** CNF distribution is bounded at 8 clauses (a larger `or` of ands
 declines); tConjuncts (scalar params) do not carry `alts`.
+
+## 2026-12-15 Slice 114w6': boolean scalar filters (and/or/not) -- wip/w5-xconj
+
+**Closes** the 114w6 remainder: a filter with `and`/`or`/`not` on a top-level
+scalar draw, or on a `flatMap`'s first draw, declined (scalar) or was stated
+only by pinning (first draw).
+
+**Design.** No second CNF path. The scalar binding in `concolicAssist` asks
+`binderLeafOf(strat, "")` (the 114w6 producer, `predCnfOf` underneath, same
+8-comparison / 8-clause bound and declines) when the classifier says opaque,
+and binds `cbTransformLinked` with `tConjuncts` carrying `alts`. The runtime's
+own-draw scalar conjunct is now built by `conjunctTerm` (the inline `case`
+that ignored `alts` is gone); still `unrepairable`. The flatMap first draw was
+pinned whenever its leaf had conjuncts; it is now left free when every clause
+is literal on its own draw (`firstConjsFree`, unguarded flatMaps only) and the
+clauses are stated over its variable (`conjunctTerm`, unrepairable). Guarded
+flatMaps keep the old pin.
+
+**Tests** (`tests/tsymex_0016_hrv114w7_scalar_boolops.nim`, 5, registered after
+`114w6_filter_boolops`). Gates are off every generator bound (a first draft
+with a `> 99990` disjunct let the plain fuzzer in via boundary draws). RED on
+0ec46ae8: 5/5 FAILED, only on concolic assertions (`coverageHits` 1,
+`intendedCovered` 0, `unsat` 0), every plain control held. The flatMap test
+requires y to move into the 50000 band (only the `or` admits it) with an
+element window `x > y and x < y + 10`. GREEN 5/5.
+
+**Mutations** (reverted): (a) `alts` dropped in the producer: or, De Morgan and
+flatMap tests FAILED; (b) no flip under `not`: the De Morgan test FAILED.
+
+**No bump.** Neighbours 0 FAILED: 114w6 6, 114w2 8, 114s 7, 114s2 5, 114w5 5,
+13h_declines 6, k2a_census 24, CR2_cachekey 12. cpp, sweeps, gate not run.
+
+**Remains.** A guarded flatMap's first draw with its own filter stays pinned;
+a first-draw clause that references an outer binder is not stated free.

@@ -14560,9 +14560,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let sO0 = pendingOuter.len
       let sC0 = pendingCross.len
       let sG0 = growths.len
+      # Slice 114w6': a free first draw may carry its own filter's clauses
+      # (literal ones); they are stated over its variable below.
+      var firstConjsFree = true
+      if lay.parts[0].kind == clLeaf:
+        for c in lay.parts[0].lConjuncts:
+          if usesBinder(c) or c.drawIndex != 0: firstConjsFree = false
       var thenPin = not (lay.guards.len == 0 and lay.parts.len == 2 and
                          lay.parts[0].kind == clLeaf and
-                         lay.parts[0].lConjuncts.len == 0 and
+                         firstConjsFree and
                          refsBinder(lay.parts[1]))
       # Slice 114w'': a GUARDED flatMap leaves the draw free too when the
       # arm the recorded draw selects compares with it and every guard up to
@@ -14597,6 +14603,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                    concolicIntRepresentable(nd) and drawVars[cur].kind == svInt
       if pushed:
         binders.add (cur, lay.parts[0].lA, lay.parts[0].lB)
+        if not thenPin and lay.guards.len == 0:
+          for c in lay.parts[0].lConjuncts:
+            let t = conjunctTerm(c, drawVars[cur].zi)
+            initialPC.add t
+            unrepairable.add t
       case nd.kind
       of ckInteger:
         if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
@@ -15373,16 +15384,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             if not own:
               pendingCross.add (c.drawIndex, c)
               continue
-            let lhs = mkZ3IntLit(c.a) * cv + mkZ3IntLit(c.b)
-            let rhsLit = mkZ3IntLit(c.lit)
-            let conj =
-              case c.op
-              of ccoEq: lhs == rhsLit
-              of ccoNe: lhs != rhsLit
-              of ccoLt: lhs <  rhsLit
-              of ccoLe: lhs <= rhsLit
-              of ccoGt: lhs >  rhsLit
-              of ccoGe: lhs >= rhsLit
+            let conj = conjunctTerm(c, cv)
             initialPC.add(conj)
             if own: unrepairable.add conj
       else:

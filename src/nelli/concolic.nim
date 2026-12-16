@@ -1676,7 +1676,18 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     else:
       let desc = classifyStrategyExpr(strat)
       let base = bindingExprFor(desc, newLit(0))
-      if desc.kind == dkOpaque:
+      # Slice 114w6': a boolean filter chain over one `integers(..)` draw the
+      # single-comparison classifier declined: the same clause list the
+      # element filters carry (`binderLeafOf`, with no enclosing binder).
+      let bl = if desc.kind == dkOpaque: binderLeafOf(strat, "")
+               else: none(BinderLeaf)
+      if bl.isSome and bl.get.conj.len > 0:
+        let tA = newLit(bl.get.lA)
+        let tB = newLit(bl.get.lB)
+        let cs = newTree(nnkBracket, bl.get.conj)
+        quote do: ConcolicParamBinding(kind: cbTransformLinked, tDrawIndex: 0,
+                                       tA: `tA`, tB: `tB`, tConjuncts: @(`cs`))
+      elif desc.kind == dkOpaque:
         # HRV-114v: the strategy value is in hand, so the opaque map can be
         # evaluated and inverted instead of assumed away.
         drawMapSym = genSym(nskLet, "nelliDrawMap")

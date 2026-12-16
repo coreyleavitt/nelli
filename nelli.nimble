@@ -2194,6 +2194,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114w4_guard_edges",
             "tsymex_0016_hrv114x_mkint64",
             "tsymex_0016_hrv114w6_filter_boolops",
+            "tsymex_0016_hrv114w7_scalar_boolops",
             "tsymex_0016_hrv114w5_cross_arm",
             "tsymex_0016_hrv13h_mapped",
             "tsymex_0016_hrv13h_mapped_decision",

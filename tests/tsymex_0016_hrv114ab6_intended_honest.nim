@@ -63,3 +63,21 @@ suite "114ab6 intendedCovered means the replay ran the target arm":
     check honestHits > 0
     check r.stats.concolicYield.intendedCovered > 0
     check r.coverageHits == 2
+
+suite "114ab6 the shared float cell":
+  test "two NaNs with different payloads and signs flatten to one cell":
+    let a = cast[float64](0x7ff8000000000000'u64)
+    let b = cast[float64](0x7ff8000000000abc'u64)
+    let c = cast[float64](0xfff0000000000001'u64)
+    check a != a and b != b and c != c
+    check floatCell(a) == floatCell(b)
+    check floatCell(a) == floatCell(c)
+    var fa, fb: seq[ConcolicScalar]
+    check flattenConcolic(a, fa)
+    check flattenConcolic(b, fb)
+    check fa == fb
+  test "a NaN cell is distinct from every number's, and zeros stay apart":
+    let nan = cast[float64](0x7ff8000000000000'u64)
+    check floatCell(nan) != floatCell(1.0)
+    check floatCell(nan) != floatCell(0.0)
+    check floatCell(0.0) != floatCell(-0.0)

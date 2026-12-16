@@ -8566,3 +8566,33 @@ Neighbours, 0 FAILED: hrv114ab2_derived_fields 6, hrv114ab_derived_objects 8, td
 Mutations (each reverted): `enumHasValues` forced false (the pre-fix behaviour): `[FAILED] a holey enum field is declined whole` (`114ab4-red-holey.log`); `lB: 1'i64` in `enumLeafLayout`: `[FAILED] an enum draw is its ordinal exactly (sixteen members, one gated)` (`114ab4-mut-lB.log`); the 3-value `an enum field is steerable` still survives `lB: 1`, which is why the counter pin exists.
 
 Neighbours, 0 FAILED: hrv114ab2_derived_fields 7, hrv114ab_derived_objects 8, tderive 32, hrv114u5_branching 8 (the only tsymex_0016 file naming `enums[`), tfuzzconcolicbridge 13, CR2_cachekey 12, k2a_census 24 (`114ab4-n-*.log`).
+
+## 2026-12-16 Slice 114ab6: intendedCovered requires native evidence -- wip/w5-xconj
+
+Commits: `44a2acda` (RED), `471d5336`, `9863cc9a`, then the closing commits (walker 954, 163rev, retention of a finding, float pin, this entry).
+
+**Root cause.** `ccoIntendedCovered` was confirmed from a walker re-collect through the same bindings the solve used (`runtime.nim` ~16486-16519), so a binding that misstated how the strategy turns draws into a value (a `map` assisted as its source, a ref or float layout the walk got wrong) confirmed itself. The only native check (`fuzz.nim`, `confirmNative`) ran for var-read bindings alone.
+
+**Decision.** A claim stands only when the native run of the solved seed handed the property exactly the value the binding states: `flip.boundKnown and obs.nativeValue.isSome and obs.nativeValue.get == flip.boundValue`. `confirmNative` and `varResolvedSeen` are deleted. No stated value, no native value, or a different value is no claim (`ccoUnrelatedCoverage`).
+
+**Shared encoding and producers.** One cell encoding in `concolictaxonomy.nim` for both sides: `floatCell` (float64 bits, every NaN one canonical cell, because the walker's float sorts hold a single NaN), `refTagCell` (0 nil, 1 non-nil, the pointee's cells follow), `flattenCellCap` (a cyclic ref graph has no flat form). Native side: `flattenConcolic` gained a ref arm. Bound side: `flattenModelValue` in `runtime.nim` states a NaN as that cell and reads a `svRef`'s pointee from the predicting path's heap; every draw-bound float site uses `floatCell`.
+
+**Closure non-nil hoist (`9863cc9a`).** A closure body's allocation facts (`ref_k != nil`, from `assertFreshness`) were trapped inside `flushArms`' exit guards, so the model could set the fresh ref nil and leave the closure result free (read off the base heap, not the body's stores). They are now recorded in `freshNilLog` (`lower_expr.nim`, `runtime_heap.nim`) and hoisted to the ground closure-call axioms, like the 945 mint hoist. Safe because a fresh address is non-nil in every execution that creates it and the constant is read by no execution that does not; only the `!= nil` fact is lifted, never distinctness of addresses.
+
+**Walker bump 953 -> 954.** The hoist changes closure-call axioms. History line in `canonicalize.nim`, CR2 pin moved to "954", version-floor pin `floor` (>= 954) in `tsymex_0016_hrv114ab6_intended_honest.nim`. CR2: 12 OK, 0 FAILED.
+
+**163rev fix.** `tests/tsymex_163rev_concolic_diagnostics.nim` was the long-standing known-red gate entry: it did not compile, because its three `provenanceCounts` array literals lacked `pvConcolicRetained` (added to `Provenance` in `8fe2dc9b`). The literals now carry `pvConcolicRetained: 0`, and two checks pin the member rendering (`"pvConcolicRetained=0" in s`, `j["provenanceCounts"]["pvConcolicRetained"].getInt() == 0`). 25 OK, 0 FAILED. Nothing deleted or loosened.
+
+**Stub fixture updates.** `tfuzzconcolicbridge`, `tfuzzcampaignstats`, `tfuzzconcolicdegrade`, `tsymex_0016_hrv13e_seed_retention` and `tsymex_0016_hrv13h_varbound` build `ConcolicCollectResult` stubs that stated a claim without native evidence; their stubs now carry a bound value and the native value, so the claim is the evidence-bearing one (fixtures only; no assertion weakened).
+
+**Finding retention.** `tsymex_0016_hrv13h_closure_path` ("the bridge's flip of that assertion is reported as a finding") went red under the new gate: the solved seed crashes in the generator before the property sees a value, so it has no native value and is demoted; it had previously reached the report only through retention, which required `ccoIntendedCovered`. Retention now also keeps a solved seed whose native observation is `vInteresting` (the finding is the evidence). 12 OK after.
+
+**Results** (c backend, `114ab6c-*.log`, `114ab6d-*.log`; ok / failed): 163rev 25/0; hrv114ab6_intended_honest 3/0 (5/0 with the float pin); hrv114ab_derived_objects 8/0; hrv114ab2_derived_fields 7/0; tfuzzconcolicbridge 13/0; tfuzzcampaignstats 13/0; tfuzzconcolicdegrade 5/0; hrv13e_seed_retention 8/0; hrv13h_varbound 8/0; w3z_r4_concolic_undefined 4/0; hrv114n3_float_tables 8/0; hrv114u5_branching 8/0; hrv13d_concolic_compound 16/0; k2a_census 24/0; hrv13h_closure_path 11/1 then 12/0 after retention; closure/heap neighbours: phase15_r13_closure_ref 1/0, phase15_CR1_CR5_closure_heap 5/0, rfc0005_s8ca_closures_heap 4/0, phase15_C2b_closure_call 3/0, snd1b_closure_uncertain_axiom 7/0. Not run: cpp, eos, sweeps, the other closure/heap/ref files.
+
+**Mutations** (each reverted; `114ab6m-*.log`):
+- (a) accept on `boundKnown` alone: `[FAILED] the native run must take the arm: an assist whose binding lies claims nothing` (`intendedCovered was 58`).
+- (b) `floatCell` returns raw bits: no existing test failed (hrv114ab6 ran 3/0). Added the pin `two NaNs with different payloads and signs flatten to one cell` (and a distinctness twin); green unmutated, under the mutation `[FAILED] two NaNs with different payloads and signs flatten to one cell` (`fa == fb`, bits 9221120237041090560 vs 9221120237041093308).
+- (c) `flattenConcolic` ref arm returns false: `[FAILED] a derived ref object reaches its gate` (`intendedCovered was 0`).
+- (d) drop the `freshNilLog` hoist in `flushArms`: `[FAILED] a derived ref object reaches its gate` (`intendedCovered was 0`).
+
+**Follow-up 114ab8.** Ground the claim in the target arm's native coverage edge rather than in the value the property received. That needs source identity on IR branches (which native edge an IR arm is), which the IR does not carry today.

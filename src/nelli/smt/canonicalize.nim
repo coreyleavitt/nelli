@@ -2746,7 +2746,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-114n (949->950, a placeholder number): a drawn `Table` or `HashSet` with float keys binds from its draws (`bindLayout`), the walker's float key cell (`-0.0` and `0.0` one key) folding the recorded entries; a NaN key declines. Verdicts change in the concolic assist only; no key bytes change.
 ## - RFC-0016 HRV-114o' (950->951, a placeholder number): a concolic collect records a decision's prefix as the calling path's pc composed with the descent's own (`closureBodyCallerPc`), and the path's `defectSurvivorPc` beside it (`survivorPc`), so a flip of a decision inside or after a closure descent keeps the caller's facts and the exit's defect survivors. Verdicts change in the concolic assist only; no key bytes change.
 ## - RFC-0016 HRV-114o'''' (951->952, a placeholder number): a concolic collect records a decision inside a closure descent with the calling path's defect-survivor facts at the call (`closureBodyCallerSurvivorPc`, composed through nested descents) beside its own, so a flip of a decision in a local closure keeps the caller's range bound and other survivors. Verdicts change in the concolic assist only; no key bytes change.
-const symexWalkerVersion* = "952"
+## - RFC-0016 HRV-114z (952->953, a placeholder number): a `float32s` param, or a `float32s` key or element of a drawn `Table` or `HashSet`, binds from its float64 draw rounded to float32 (`fp.to_fp`, RNE, the walker's own `toFloat32`), where a float32 was free. Verdicts change in the concolic assist only; no key bytes change.
+const symexWalkerVersion* = "953"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

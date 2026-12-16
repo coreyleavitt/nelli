@@ -639,3 +639,19 @@ proc floats*(min = NegInf, max = Inf, allowNan = true): Strategy[float] =
     run: proc(src: var DataSource): float =
     result = src.drawFloat(min, max, allowNan, 0.0)
     autoLabel(labelFloat(result)))
+
+proc float32s*(min = NegInf.float32, max = Inf.float32,
+               allowNan = true): Strategy[float32] =
+  ## `float32`s over `[min, max]`, as `floats` is over `float`. The draw is
+  ## the same float64 choice, rounded to nearest-even float32 (the shape of
+  ## Hypothesis' `floats(width=32)`): the bounds are float32 values and
+  ## rounding is monotone, so every result lies in `[min, max]`; NaN and
+  ## ±Inf stay as they are. Shrinking, replay and the corpus are the float
+  ## draw's own. Concolic reads it as the float64 draw rounded.
+  Strategy[float32](
+    constraintDigest: "float32s:min=" & $min & ";max=" & $max &
+                      ";nan=" & $allowNan,
+    run: proc(src: var DataSource): float32 =
+    let d = src.drawFloat(min.float, max.float, allowNan, 0.0)
+    result = d.float32
+    autoLabel(labelFloat(result.float)))

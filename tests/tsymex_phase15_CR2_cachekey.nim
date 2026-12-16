@@ -2047,7 +2047,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-114n (949->950, a placeholder number): a drawn Table or HashSet with float keys is bound from its draws (`-0.0` and `0.0` one key); key bytes unchanged.
     ## RFC-0016 HRV-114o' (950->951, a placeholder number): a concolic collect records a decision's prefix with the caller's pc at a closure call and the path's defect survivors; key bytes unchanged.
     ## RFC-0016 HRV-114o'''' (951->952, a placeholder number): a concolic collect records a decision inside a closure descent with the calling path's defect survivors at the call; key bytes unchanged.
-    check symexWalkerVersion == "952"
+    ## RFC-0016 HRV-114z (952->953, a placeholder number): a `float32s` param or key binds from its float64 draw rounded to float32; key bytes unchanged.
+    check symexWalkerVersion == "953"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

@@ -13932,6 +13932,15 @@ proc concolicLinkedNonInt(ty: IRType, node: ChoiceNode, dv: SymVal): Option[SymV
   else:
     none(SymVal)
 
+proc concolicLinkedFloat32(node: ChoiceNode, dv: SymVal): Option[SymVal] =
+  ## Slice 114z. A `float32s` param is its float64 draw rounded to float32
+  ## (`fp.to_fp`, round-nearest-even: the walker's own `toFloat32`), so the
+  ## solver moves the draw and the parameter follows the rounding.
+  if node.kind == ckFloat and dv.kind == svFloat64:
+    some(SymVal(kind: svFloat32, fp32: toFp(rmRNE(), dv.fp64, Z3Float32)))
+  else:
+    none(SymVal)
+
 proc traceIntervalConds(bv: SymVal, node: ChoiceNode, signed: bool): seq[Z3Bool] =
   ## The bounds of a recorded integer draw's interval (`node.intC`) on the
   ## bit-vector `bv` that stands for it. Every concolic binding of an integer
@@ -14478,7 +14487,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         case ty.kind
         of itInt: node.kind == ckInteger
         of itBool: node.kind == ckBoolean
-        of itFloat64: node.kind == ckFloat
+        of itFloat64, itFloat32: node.kind == ckFloat
         of itString: node.kind == ckString
         else: false
       if not kindFits:
@@ -14500,6 +14509,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if lv.isSome:
           bound.add(if ty.kind == itString: cscStr(node.strVal)
                     else: cscInt(cast[int64](node.floatVal)))
+          return lv.get
+      if identity and ty.kind == itFloat32:
+        let lv = concolicLinkedFloat32(node, drawVars[i])
+        if lv.isSome:
+          bound.add cscInt(cast[int64](float64(float32(node.floatVal))))
           return lv.get
       # An opaque `map` over an int draw: the component binds as the raw
       # draw, ASSUMED (as a scalar parameter does), so a flip over it solves
@@ -14840,14 +14854,14 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       var tys: seq[IRType]
       if isTab:
         if ty.tabFlavor != tfPlain or not isBackedTableTy(ty.tabKeyTy, ty.tabValTy) or
-           ty.tabKeyTy.kind notin {itInt, itString, itFloat64} or
+           ty.tabKeyTy.kind notin {itInt, itString, itFloat64, itFloat32} or
            ty.tabValTy.kind notin {itInt, itBool, itString, itFloat64}:
           ok = false
           return
         tys = @[ty.tabKeyTy, ty.tabValTy]
       else:
         if not isBackedSetElemTy(ty.setElemTy) or
-           ty.setElemTy.kind notin {itInt, itString, itFloat64}:
+           ty.setElemTy.kind notin {itInt, itString, itFloat64, itFloat32}:
           ok = false
           return
         tys = @[ty.setElemTy]
@@ -14885,7 +14899,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           if not ok: return
           # HRV-114n: a NaN key is never found (`NaN != NaN`), so each insert
           # is a new entry the flattened form cannot count: decline it.
-          if k == 0 and tys[0].kind == itFloat64 and
+          if k == 0 and tys[0].kind in {itFloat64, itFloat32} and
              trace[leafAt].kind == ckFloat and trace[leafAt].floatVal != trace[leafAt].floatVal:
             ok = false
             return
@@ -14907,7 +14921,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         bound.setLen(boundMark)
         # HRV-114n: a float key's `-0.0` is `0.0` (one key, as `hash` and
         # `==` have it); folded as the native flattening folds it.
-        bound.add foldBoundEntries(entries, isTab, tys[0].kind == itFloat64)
+        bound.add foldBoundEntries(entries, isTab, tys[0].kind in {itFloat64, itFloat32})
       # RFC-0016 HRV-13e item 2: a trailing table or set of int entries may
       # be grown by a flip, as a list is: `extra` more entries (each guarded
       # by its continue being true), `concolicGrowSlots` at most and never
@@ -15198,6 +15212,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if lv.isSome:
         bound.add(if p.ty.kind == itString: cscStr(trace[linkIdx].strVal)
                   else: cscInt(cast[int64](trace[linkIdx].floatVal)))
+        env[p.name] = lv.get
+        continue
+    # Slice 114z: a `float32s` param is its float64 draw rounded.
+    if p.ty.kind == itFloat32 and b.kind == cbTransformLinked and
+       b.tA == 1 and b.tB == 0 and b.tConjuncts.len == 0 and
+       b.tDrawIndex >= 0 and b.tDrawIndex < cappedLen:
+      let lv = concolicLinkedFloat32(trace[b.tDrawIndex], drawVars[b.tDrawIndex])
+      if lv.isSome:
+        bound.add cscInt(cast[int64](float64(float32(trace[b.tDrawIndex].floatVal))))
         env[p.name] = lv.get
         continue
     # RFC-0016 HRV-114v'. An opaque map whose RESULT is a float or a string:

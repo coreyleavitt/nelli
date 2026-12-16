@@ -636,7 +636,7 @@ proc leafLayoutOf(n: NimNode): NimNode =
 proc leafLayoutBase(n: NimNode): NimNode =
   let n = unwrapValueExpr(n)
   if n.kind != nnkCall or n.len < 1: return nil
-  if isNelliStrategySym(n[0], ["integers", "booleans", "floats", "strings"]):
+  if isNelliStrategySym(n[0], ["integers", "booleans", "floats", "float32s", "strings"]):
     return quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
   if n[0].kind == nnkSym and n[0].strVal in ["map", "filter"] and n.len == 3 and
      leafLayoutOf(n[1]) != nil:

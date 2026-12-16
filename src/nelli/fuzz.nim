@@ -2028,7 +2028,7 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
     # whether or not this attempt goes on to solve/admit, so
     # `CampaignStats.concolicYield` answers "how is the solver doing"
     # independent of admission outcome.
-    # RFC-0016 HRV-13h: the claim is native-confirmed, so the native run comes
+    # RFC-0016 HRV-13h, HRV-114ab6: every claim is native-confirmed, so the native run comes
     # BEFORE the fold. A solved seed the native run rejects (`filter`/`assume`
     # discarding it) never took the arm the solver aimed at, whatever the
     # walker's re-collect says: demote `ccoIntendedCovered` to
@@ -2042,16 +2042,16 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
       captureNativeValue = true
       try: obs = o.run(flip.materialized)
       finally: captureNativeValue = false
-      # HRV-13h: for a binding read through a `var`, the claim also needs the
-      # value the binding stated for the seed to BE the value the native run
-      # received. A `var` strategy
-      # reassigned after its initializer, an opaque `map`, a binding the
-      # walk cannot state: each leaves the arm the solver aimed at untaken
-      # natively. No stated value, no native value, or a different value is
-      # no claim.
-      let confirmed = not flip.confirmNative or
-                      (flip.boundKnown and obs.nativeValue.isSome and
-                       obs.nativeValue.get == flip.boundValue)
+      # HRV-114ab6: the claim needs the native run's own evidence. The walker's
+      # re-collect reads the seed through the same layout the solve used, so
+      # a layout that misstates how the strategy turns draws into a value (a
+      # `map` assisted as its source, a `var` reassigned after its
+      # initializer) confirms itself there. The value the native run handed
+      # the property must BE the value the binding stated for the seed;
+      # immutability makes a binding stable, not its layout correct. No
+      # stated value, no native value, or a different value is no claim.
+      let confirmed = flip.boundKnown and obs.nativeValue.isSome and
+                      obs.nativeValue.get == flip.boundValue
       if (obs.verdict == vRejected or not confirmed) and
          flip.coverage == ccoIntendedCovered:
         flip.coverage = ccoUnrelatedCoverage

@@ -63,7 +63,8 @@ suite "fuzz: Orchestrator.tryConcolicBridge (RFC-fuzzer-nextgen G3)":
     let bridge = proc(trace: ChoiceSeq; targetBranchIndex: int): ConcolicBridgeResult =
       bridgeCalls.add targetBranchIndex
       ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                           materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)]))
+                           materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)],
+                             bound = @[cscInt(0xCAFEBABE)]))
     let o = newOrchestrator(integers(0, 0xFFFFFFFF), target, frontier, concolicBridge = bridge, policy = orchestratorPolicy(stallRounds = 3))
     for i in 0 ..< 4:   # staleness climbs past k=3 without ever reaching slot 1
       discard admit(o, @[], o.run(@[integerChoice(0, 0, 0xFFFFFFFF, 0)]))
@@ -88,7 +89,8 @@ suite "fuzz: Orchestrator.tryConcolicBridge (RFC-fuzzer-nextgen G3)":
         ConcolicBridgeResult(flip: oneShotFlip(cfoUnsat, ccoNotApplicable))   # first 2 indices: no model
       else:
         ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                             materialized = @[integerChoice(7, 0, 100, 0)]))
+                             materialized = @[integerChoice(7, 0, 100, 0)],
+                             bound = @[cscInt(7)]))
     let o = newOrchestrator(integers(0, 100), target, frontier, concolicBridge = bridge, policy = orchestratorPolicy(stallRounds = 1))
     discard admit(o, @[], o.run(@[integerChoice(0, 0, 100, 0)]))   # admit #1: improves (staleness 0)
     discard admit(o, @[], o.run(@[integerChoice(0, 0, 100, 0)]))   # admit #2: no improvement -> stalled(1)
@@ -125,7 +127,8 @@ suite "fuzz: Orchestrator.tryConcolicBridge (RFC-fuzzer-nextgen G3)":
       # fallback behavior — see tfuzzreverify.nim's budget-exhaustion test).
       if targetBranchIndex == 0:
         ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                             materialized = @[integerChoice(1, 0, 10, 0)]))
+                             materialized = @[integerChoice(1, 0, 10, 0)],
+                             bound = @[cscInt(0)]))   # `just(0)`: the seed generates 0
       else:
         ConcolicBridgeResult(flip: oneShotFlip(cfoUnmodelable, ccoNotApplicable))
     var freshCalls = 0
@@ -175,7 +178,8 @@ suite "fuzz: Orchestrator.tryConcolicBridge (RFC-fuzzer-nextgen G3)":
       # superseded attempt instead of exhausting all 8.
       if targetBranchIndex == 0:
         ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                             materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)]))
+                             materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)],
+                             bound = @[cscInt(0xCAFEBABE)]))
       else:
         ConcolicBridgeResult(flip: oneShotFlip(cfoUnmodelable, ccoNotApplicable))
     let o = newOrchestrator(integers(0, 0xFFFFFFFF), target, frontier, concolicBridge = bridge,
@@ -218,7 +222,8 @@ suite "fuzz(): loop-level concolic-bridge wiring (RFC-fuzzer-nextgen G3 C3)":
       inc bridgeCalls
       if targetBranchIndex == 0:
         ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                             materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)]))
+                             materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)],
+                             bound = @[cscInt(0xCAFEBABE)]))
       else:
         ConcolicBridgeResult(flip: oneShotFlip(cfoUnmodelable, ccoNotApplicable))
     var frontier = newCoverageFrontier()
@@ -248,7 +253,8 @@ suite "fuzz(): loop-level concolic-bridge wiring (RFC-fuzzer-nextgen G3 C3)":
     let bridge = proc(trace: ChoiceSeq; targetBranchIndex: int): ConcolicBridgeResult =
       inc bridgeCalls
       ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                           materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)]))
+                           materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)],
+                             bound = @[cscInt(0xCAFEBABE)]))
     var frontier = newCoverageFrontier()
     let settings = FuzzSettings(seed: 42'u64, maxIterations: 5)
     discard fuzz(integers(0, 0xFFFFFFFF), gateTarget(), frontier, settings,

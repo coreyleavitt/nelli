@@ -108,11 +108,6 @@ import softlink
 # than-before defaults. `identity`/`affine`/`predicated` (the RFC's own
 # headline category) ARE fully wired.
 
-var varResolvedSeen {.compileTime.} = false
-  ## RFC-0016 HRV-13h. Set when `unwrapValueExpr` replaced a `var` by its
-  ## initializer: the bindings built from that expression are a hypothesis the
-  ## bridge must confirm against the native value (`confirmNative`).
-
 proc unwrapValueExpr(n: NimNode; vars = true): NimNode =
   ## Peel wrapper nodes that carry no semantic content of their own down to
   ## the expression they wrap: `nnkHiddenStdConv`/`nnkHiddenCallConv` (last
@@ -140,7 +135,6 @@ proc unwrapValueExpr(n: NimNode; vars = true): NimNode =
       # never replaced by their initializers.
       if cur.symKind notin {nskLet, nskConst} and
          not (vars and cur.symKind == nskVar): return cur
-      if cur.symKind == nskVar: varResolvedSeen = true
       let impl = cur.getImpl
       if impl.kind notin {nnkIdentDefs, nnkConstDef} or impl.len != 3 or
          impl[2].kind == nnkEmpty:
@@ -1786,7 +1780,6 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     stmts.add liftedDef
 
   # RFC-0016 HRV-13d: a compound strategy binds from its draw layout.
-  varResolvedSeen = false
   var layoutNode = compoundLayoutOf(strat)
   var walkSym = propSym
   let mapped = mappedPlanOf(strat, propSym)
@@ -1836,12 +1829,6 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
     stmts.add newLetStmt(drawMapSym, newCall(bindSym"drawMapOf", strat))
     stmts.add newLetStmt(drawMapFSym, newCall(bindSym"drawMapFOf", strat))
     stmts.add newLetStmt(drawMapSSym, newCall(bindSym"drawMapSOf", strat))
-  # HRV-13h: a binding read through a `var` is confirmed natively; a `let`
-  # or `const` one is exact by immutability. (A mapped plan binds the draws
-  # the wrapper takes, not the value the property gets, so a `var` under one
-  # is confirmed against the walk's own prediction of `f(draws)`:
-  # `predictOutput`, `predictMappedOutput`.)
-  let confirmLit = newLit(varResolvedSeen)
   # The solve is a closure literal handed straight to `memoizedFlipBridge`,
   # and the bridge the call returns goes straight into the `ConcolicAssist`:
   # no `var`/`let` of this block holds anything the bridge reads. The memo is
@@ -1855,8 +1842,7 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
         proc (nelliTrace: seq[ChoiceNode];
               nelliTargetBranchIndex: int): ConcolicFlipResult {.closure.} =
           let nelliBindings = @[`bindingNode`]
-          result = concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex)
-          result.confirmNative = `confirmLit`,
+          concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex),
         defaultZ3TimeoutMs, defaultSymexSettings().budget.queryTimeoutMs)),
       stallRounds: `stallRoundsExpr`,
       maxBranchAttempts: `maxBranchAttemptsExpr`)

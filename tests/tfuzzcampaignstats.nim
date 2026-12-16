@@ -174,7 +174,8 @@ suite "CampaignStats — provenance + concolic-yield surfacing (RFC-fuzzer-nextg
       inc bridgeCalls
       if targetBranchIndex == 0:
         ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                             materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)]))
+                             materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)],
+                             bound = @[cscInt(0xCAFEBABE)]))
       else:
         ConcolicBridgeResult(flip: oneShotFlip(cfoUnmodelable, ccoNotApplicable))
     var frontier = newCoverageFrontier()

@@ -107,17 +107,28 @@ type
 
   ConcolicCoverageOutcome* = enum
     ## The intended-branch-covered vs unrelated-coverage split: does
-    ## replaying the MATERIALIZED seed actually take the previously-untaken
+    ## running the MATERIALIZED seed actually take the previously-untaken
     ## arm at the targeted decision, or not?
     ccoNotApplicable
       ## No seed was materialized (`cfoUnsat`/`cfoTimedOut`/`cfoUnmodelable`).
     ccoIntendedCovered
       ## Re-collecting on the materialized seed reaches the SAME decision
-      ## index and takes a DIFFERENT arm than the original replay did.
+      ## index and takes a DIFFERENT arm than the original replay did, AND
+      ## the native run of that seed is evidence the re-collect bound the
+      ## value the property really receives: it reported a value for the
+      ## bound parameter equal to the flip's `boundValue` (RFC-0016
+      ## HRV-114ab6). The re-collect alone reads the seed through the same
+      ## draw layout the solve used, so a layout that misstates the strategy
+      ## would confirm itself. `runConcolicFlipImpl` proposes the claim;
+      ## `fuzz.nim`'s `tryConcolicBridge` keeps it only on that native
+      ## evidence and otherwise demotes it to `ccoUnrelatedCoverage`.
     ccoUnrelatedCoverage
       ## A seed WAS materialized, but replaying it does not flip the
       ## targeted decision (same arm as before, or the decision is no
       ## longer reached at all) — solved, but not the intended edge. Also
+      ## every claim the native run gave no evidence for (HRV-114ab6: no
+      ## stated `boundValue`, no native value reported, a different value,
+      ## or a seed the native run rejected). Also
       ## the outcome of a flip solved on an ASSUMED binding (HRV-13e item 2:
       ## an opaque transform bound as its draw): the landing is not
       ## provably where the solver aimed, so it is never `ccoIntendedCovered`.
@@ -312,11 +323,6 @@ type
     input*: seq[ChoiceNode]
 
   ConcolicFlipResult* = object
-    confirmNative*: bool
-      ## RFC-0016 HRV-13h. The binding was read through a `var`, so an
-      ## intended claim stands only if the native run's value equals
-      ## `boundValue`. `false` for a `let`/`const` binding (exact by
-      ## immutability) and for a hand-built result.
     boundKnown*: bool
       ## RFC-0016 HRV-13h. True when `boundValue` states the whole value the
       ## parameter was bound to for the MATERIALIZED seed (every part of it
@@ -392,15 +398,20 @@ type
 
 proc oneShotFlip*(outcome: ConcolicFlipOutcome, coverage: ConcolicCoverageOutcome,
                   materialized: seq[ChoiceNode] = @[],
-                  collectCounters: ConcolicYieldCounters = ConcolicYieldCounters()
+                  collectCounters: ConcolicYieldCounters = ConcolicYieldCounters(),
+                  bound: seq[ConcolicScalar] = @[]
                  ): ConcolicFlipResult =
   ## Convenience constructor matching `runConcolicFlipImpl`'s own `finish`
   ## invariant (exactly one `byOutcome`/`byCoverage` slot set per call,
   ## consistent with the top-level `outcome`/`coverage` fields) — for a
   ## fake/test bridge that only needs to name the outcome, not hand-roll a
-  ## `ConcolicFlipCounters` that could drift from it.
+  ## `ConcolicFlipCounters` that could drift from it. `bound` is the
+  ## flattened value the binding states for `materialized` (`boundValue`;
+  ## empty states none): a `ccoIntendedCovered` claim stands only when the
+  ## native run of the seed reports that same value (HRV-114ab6).
   result = ConcolicFlipResult(outcome: outcome, coverage: coverage,
-                              materialized: materialized, collectCounters: collectCounters)
+                              materialized: materialized, collectCounters: collectCounters,
+                              boundKnown: bound.len > 0, boundValue: bound)
   inc result.flipCounters.byOutcome[outcome]
   inc result.flipCounters.byCoverage[coverage]
 
@@ -760,6 +771,29 @@ proc ambiguousBranches*(y: ConcolicYield): int = y.collect.ambiguousBranches
 func cscInt*(v: int64): ConcolicScalar = (false, v, "")
 func cscStr*(v: string): ConcolicScalar = (true, 0'i64, v)
 
+const nanCellBits* = 0x7FF8_0000_0000_0000'i64
+  ## The one cell every NaN flattens to (slice 114ab6). The walker's float
+  ## sorts hold a single NaN (no payload, no sign), so a predicted NaN and a
+  ## native one agree only as "a NaN"; the host's payload is not compared.
+
+func floatCell*(f: float64): ConcolicScalar =
+  ## The flattened cell of a float (a float32 widened to float64 first): its
+  ## float64 bits, every NaN as `nanCellBits`. `flattenConcolic` (the native
+  ## value) and the walk's bound (`flattenModelValue` and the draw-bound
+  ## sites in `smt/runtime.nim`) all build a float cell here, so the two
+  ## sides cannot encode a float differently.
+  if f != f: cscInt(nanCellBits) else: cscInt(cast[int64](f))
+
+func refTagCell*(isNil: bool): ConcolicScalar =
+  ## The cell a ref flattens to ahead of its pointee (slice 114ab6): 0 for
+  ## nil (nothing follows), 1 for a non-nil ref (its pointee's cells follow).
+  ## A nil and a non-nil ref therefore never flatten equal.
+  cscInt(if isNil: 0 else: 1)
+
+const flattenCellCap* = 1 shl 16
+  ## The most cells a flattened value holds through a ref: a ref graph with
+  ## a cycle would flatten forever, so past this there is no flat form.
+
 func cmpScalarKey(a, b: seq[ConcolicScalar]): int =
   if a.len == 0 or b.len == 0: return cmp(a.len, b.len)
   if a[0].isStr: cmp(a[0].s, b[0].s) else: cmp(a[0].i, b[0].i)
@@ -805,8 +839,9 @@ func foldBoundEntries*(entries: seq[seq[ConcolicScalar]], isTab, floatKey: bool)
 proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
   ## Flatten a native value into the concrete form, in the order the IR lays
   ## its parts out. False (and `o` unspecified) for a type with no flat form
-  ## (a ref, a cstring, a case object): the caller then has no value to
-  ## confirm against.
+  ## (a cstring, a case object, a ref graph past `flattenCellCap`): the
+  ## caller then has no value to confirm against. A ref is its tag cell
+  ## (`refTagCell`) then, when not nil, its pointee's cells.
   when T is bool:
     o.add cscInt(if x: 1 else: 0)
     true
@@ -820,7 +855,7 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
       o.add cscInt(int64(x))
     true
   elif T is SomeFloat:
-    o.add cscInt(cast[int64](float64(x)))
+    o.add floatCell(float64(x))
     true
   elif T is string:
     o.add cscStr(x)
@@ -853,6 +888,10 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
       entries.add one
     o.add flattenEntries(entries, false)
     true
+  elif T is ref:
+    if o.len > flattenCellCap: return false
+    o.add refTagCell(x.isNil)
+    if x.isNil: true else: flattenConcolic(x[], o)
   elif T is tuple:
     for f in fields(x):
       if not flattenConcolic(f, o): return false

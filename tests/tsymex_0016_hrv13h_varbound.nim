@@ -88,7 +88,6 @@ proc stubOrch(frontier: var CoverageFrontier; native: Option[seq[ConcolicScalar]
   let bridge = proc(trace: ChoiceSeq; targetBranchIndex: int): ConcolicBridgeResult =
     var f = oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
                         materialized = @[integerChoice(1, 0, 10, 0)])
-    f.confirmNative = true
     f.boundKnown = known
     f.boundValue = bound
     ConcolicBridgeResult(flip: f)

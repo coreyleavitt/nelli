@@ -14039,13 +14039,15 @@ proc selectKeysOver(ctx: Z3Context; roots: seq[Z3Bool]; arr: RawZ3Ast
   some(keys)
 
 proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
-                       roots: seq[Z3Bool] = @[]): bool =
+                       roots: seq[Z3Bool] = @[]; p: Path = nil): bool =
   ## HRV-13h (slice 114d). `sv` under the model `m`, flattened as
   ## `flattenConcolic` flattens the native value of the same type (ints and
-  ## bools as integers, strings as bytes, tuples and arrays part by part).
-  ## False for every shape it does not state exactly (a table, a set, a
-  ## ref, a NaN, a term the model leaves free): the caller then has no
-  ## prediction, and no claim stands.
+  ## bools as integers, strings as bytes, floats as `floatCell`, tuples and
+  ## arrays part by part). Slice 114ab6: a ref is its `refTagCell` then, when
+  ## not nil, its pointee as the heap of `p` (the path that built it) holds
+  ## it. False for every shape it does not state exactly (a table, a set it
+  ## cannot enumerate, a ref with no path, a term the model leaves free): the
+  ## caller then has no prediction, and no claim stands.
   try:
     case sv.kind
     of svInt: o.add cscInt(m.evalInt(sv.zi)); true
@@ -14057,25 +14059,40 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
     of svString: o.add cscStr(m.evalStrBytes(sv.str)); true
     of svTuple:
       for f in sv.fields:
-        if not flattenModelValue(m, f, o, roots): return false
+        if not flattenModelValue(m, f, o, roots, p): return false
       true
     of svArray:
       for e in sv.arrElems:
-        if not flattenModelValue(m, e, o, roots): return false
+        if not flattenModelValue(m, e, o, roots, p): return false
       true
     of svFloat64:
-      # `flattenConcolic` lays a float out as the bits of its float64. A NaN
-      # has no exact prediction (its payload and sign are the host's), so it
-      # gives none; -0.0 and the infinities keep their bits.
-      if m.evalBool(isNaN(sv.fp64), modelCompletion = true): return false
+      # `floatCell`, as `flattenConcolic` lays a float out: the bits of its
+      # float64, -0.0 and the infinities keeping theirs. The sort holds one
+      # NaN, so a NaN is the one NaN cell (slice 114ab6), never its payload.
+      if m.evalBool(isNaN(sv.fp64), modelCompletion = true):
+        o.add floatCell(NaN); return true
       let v = m.evalFloat64Opt(sv.fp64, modelCompletion = true)
       if v.isNone: return false
-      o.add cscInt(cast[int64](v.get)); true
+      o.add floatCell(v.get); true
     of svFloat32:
-      if m.evalBool(isNaN(sv.fp32), modelCompletion = true): return false
+      if m.evalBool(isNaN(sv.fp32), modelCompletion = true):
+        o.add floatCell(NaN); return true
       let v = m.evalFloat32Opt(sv.fp32, modelCompletion = true)
       if v.isNone: return false
-      o.add cscInt(cast[int64](float64(v.get))); true
+      o.add floatCell(float64(v.get)); true
+    of svRef:
+      # Slice 114ab6: the tag, then the pointee read out of `p`'s heap at the
+      # address (`addrCellValue`, the walk's own deref of that cell). A ref
+      # graph past `flattenCellCap` (a cycle) gives no prediction.
+      if p == nil or o.len > flattenCellCap: return false
+      let ctx = requireCurrentContext()
+      let isNilRef = wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_eq(ctx.raw,
+        sv.refAst.raw, refNilAst(sv).raw))
+      let nilNow = m.evalBool(isNilRef, modelCompletion = true)
+      o.add refTagCell(nilNow)
+      if nilNow: return true
+      flattenModelValue(m, addrCellValue(ctx, p, sv.refPointee, sv.refAst),
+                        o, roots, p)
     of svSeq:
       # The length, then the elements: the native layout. A placeholder seq
       # (an unbacked element) and a length past the bound give no prediction.
@@ -14084,7 +14101,7 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       if n < 0 or n > 1024: return false
       o.add cscInt(n)
       for i in 0 ..< int(n):
-        if not flattenModelValue(m, seqElemAt(sv, mkInt(i)), o, roots): return false
+        if not flattenModelValue(m, seqElemAt(sv, mkInt(i)), o, roots, p): return false
       true
     of svTable, svSet:
       # HRV-13h (slice 114i). The entries come from the symbolic side: the
@@ -14142,7 +14159,7 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
             let b32 = uint32(kc and 0xFFFF_FFFF'i64)
             if (b32 and 0x7F80_0000'u32) == 0x7F80_0000'u32 and
                (b32 and 0x007F_FFFF'u32) != 0: return false
-            one.add cscInt(cast[int64](float64(cast[float32](b32))))
+            one.add floatCell(float64(cast[float32](b32)))
           else:
             one.add cscInt(kc)
         if isTab:
@@ -14188,7 +14205,7 @@ proc predictMappedOutput(prog: SymexProgram; paths: seq[Path]; pinned: seq[Z3Boo
   let roots = pinned & globalRoots(pinned)
   let r = checkCapped(ctx, roots, settings, concreteBranchRLimit(settings))
   if r.status != zsSat: return false
-  flattenModelValue(r.m, paths[0].env[name], o, roots)
+  flattenModelValue(r.m, paths[0].env[name], o, roots, paths[0])
 
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
@@ -14513,12 +14530,12 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         let lv = concolicLinkedNonInt(ty, node, drawVars[i])
         if lv.isSome:
           bound.add(if ty.kind == itString: cscStr(node.strVal)
-                    else: cscInt(cast[int64](node.floatVal)))
+                    else: floatCell(node.floatVal))
           return lv.get
       if identity and ty.kind == itFloat32:
         let lv = concolicLinkedFloat32(node, drawVars[i])
         if lv.isSome:
-          bound.add cscInt(cast[int64](float64(float32(node.floatVal))))
+          bound.add floatCell(float64(float32(node.floatVal)))
           return lv.get
       # An opaque `map` over an int draw: the component binds as the raw
       # draw, ASSUMED (as a scalar parameter does), so a flip over it solves
@@ -15248,7 +15265,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let lv = concolicLinkedNonInt(p.ty, trace[linkIdx], drawVars[linkIdx])
       if lv.isSome:
         bound.add(if p.ty.kind == itString: cscStr(trace[linkIdx].strVal)
-                  else: cscInt(cast[int64](trace[linkIdx].floatVal)))
+                  else: floatCell(trace[linkIdx].floatVal))
         env[p.name] = lv.get
         continue
     # Slice 114z: a `float32s` param is its float64 draw rounded.
@@ -15257,7 +15274,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
        b.tDrawIndex >= 0 and b.tDrawIndex < cappedLen:
       let lv = concolicLinkedFloat32(trace[b.tDrawIndex], drawVars[b.tDrawIndex])
       if lv.isSome:
-        bound.add cscInt(cast[int64](float64(float32(trace[b.tDrawIndex].floatVal))))
+        bound.add floatCell(float64(float32(trace[b.tDrawIndex].floatVal)))
         env[p.name] = lv.get
         continue
     # RFC-0016 HRV-114v'. An opaque map whose RESULT is a float or a string:
@@ -15274,7 +15291,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           let ov = mkFloat64Var(p.name)
           initialPC.add(not isNaN(ov))
           concreteEq.add concolicFloatPin(ov, ev.val)
-          bound.add cscInt(cast[int64](ev.val))
+          bound.add floatCell(ev.val)
           env[p.name] = SymVal(kind: svFloat64, fp64: ov)
           inversions.add ConcolicInversion(drawIndex: b.drawIndex,
             outVar: env[p.name], outKind: cokFloat, drawMapF: b.drawMapF,

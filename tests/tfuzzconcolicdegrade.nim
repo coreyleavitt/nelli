@@ -101,7 +101,8 @@ suite "RFC-z3-optional S1b2 — a campaign whose solver cannot load degrades, no
     let working = proc(trace: seq[ChoiceNode]; targetBranchIndex: int): ConcolicBridgeResult =
       inc calls
       ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                           materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)]))
+                           materialized = @[integerChoice(0xCAFEBABE, 0, 0xFFFFFFFF, 0)],
+                             bound = @[cscInt(0xCAFEBABE)]))
     var frontier = newCoverageFrontier()
     let report = fuzz(integers(0, 0xFFFFFFFF), inProcessTarget(degradeGate), frontier,
                       FuzzSettings(seed: 42'u64, maxIterations: 60),

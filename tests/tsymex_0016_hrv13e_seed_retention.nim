@@ -81,7 +81,8 @@ suite "RFC-0016 HRV-13e item 4: retention is its own outcome":
     let bridge = proc(trace: ChoiceSeq; i: int): ConcolicBridgeResult =
       if i == 0:
         ConcolicBridgeResult(flip: oneShotFlip(cfoSolvedExact, ccoIntendedCovered,
-                             materialized = @[integerChoice(7, 0, 10, 0)]))
+                             materialized = @[integerChoice(7, 0, 10, 0)],
+                             bound = @[cscInt(7)]))
       else:
         ConcolicBridgeResult(flip: oneShotFlip(cfoUnmodelable, ccoNotApplicable))
     var frontier = newCoverageFrontier()

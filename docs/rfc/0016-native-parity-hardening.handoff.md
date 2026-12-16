@@ -8256,3 +8256,42 @@ flatMap tests FAILED; (b) no flip under `not`: the De Morgan test FAILED.
 
 **Remains.** A guarded flatMap's first draw with its own filter stays pinned;
 a first-draw clause that references an outer binder is not stated free.
+
+## 2026-12-15 Slice 114w6'': a free first draw states its own filter -- wip/w5-xconj
+
+**Change.** In `bindLayout`'s `clThen` (`smt/runtime.nim`) a flatMap's first
+draw stays free whenever every clause of its own filter states (`firstStatable`),
+guarded or not, over its own variable or an outer binder in `binders`. Literal
+clauses go to `initialPC` and `unrepairable` via `conjunctTerm`; binder clauses
+go to `pendingOuter`. The armTerm and cross-split gates accept `firstStatable`,
+and the recorded half and every cross-arm alternative carry the clauses
+(`fPC` / `fPend`). A clause that cannot be stated (a call) keeps the pin.
+
+**The order-dependent failure, and its root cause.** The second guarded test of
+a binary failed (`coverageHits` 1, `intendedCovered` 0) while each passed alone.
+It was not runtime state. Tracing end to end: the second run's `bindLayout`
+declined at `cur=0` with `DBG shape decline parts=3 guards=1 p0=clFree`, so the
+layout literal itself differed; a compile-time echo then showed the second
+`layoutOf` of a flatMap starting with `binder=[y]` and the first-draw leaf
+`ConcolicLayout(kind: clFree)` (its filter lost), and a probe in the guarded arm
+section printed `saved=[y]` on the FIRST call. Root cause (`concolic.nim`
+`layoutOf`): `let savedArmBinder = flatMapBinder` (and `savedBinder` in the
+unguarded path) copies a compile-time global string, and the VM aliases a `let`
+copy, so the following `flatMapBinder = shape.paramName` rewrote the saved value
+too and the restore left `flatMapBinder = "y"` for the next strategy laid out in
+the same compilation. Fix: `var` for both saves. The leak predates this slice
+(the `let`s date from 114w/114w').
+
+**Evidence.** RED: `red.log` from 56c86a9d, the 3 reach tests failed on concolic
+asserts only. New regression test "two runs of one guarded strategy in one
+binary both reach". With the leak fix reverted (`let`): FAILED regression, far
+band, near band (`mutd.log`). GREEN 6/6 (`green7.log`).
+
+**Mutations** (reverted): (a) clauses not stated: infeasible twin, inner-draw,
+far-band and regression FAILED; (b) guarded pin kept: far-band, near-band and
+regression FAILED; (c) binder clauses rejected: inner-draw test FAILED; (d) leak
+fix undone: regression, far and near FAILED.
+
+**No bump.** Neighbours 0 FAILED: 114w7 5, 114w6 6, 114w2 8, 114w5 5, 114w4 6,
+114w3 5, 114u5 8, 13h_declines 6, k2a_census 24, CR2_cachekey 12. cpp, sweeps,
+gate not run.

@@ -13981,14 +13981,70 @@ proc concolicLinkedNonInt(ty: IRType, node: ChoiceNode, dv: SymVal): Option[SymV
   else:
     none(SymVal)
 
-proc concolicLinkedFloat32(node: ChoiceNode, dv: SymVal): Option[SymVal] =
-  ## Slice 114z. A `float32s` param is its float64 draw rounded to float32
-  ## (`fp.to_fp`, round-nearest-even: the walker's own `toFloat32`), so the
-  ## solver moves the draw and the parameter follows the rounding.
-  if node.kind == ckFloat and dv.kind == svFloat64:
-    some(SymVal(kind: svFloat32, fp32: toFp(rmRNE(), dv.fp64, Z3Float32)))
-  else:
-    none(SymVal)
+proc float32ImageOf(v: Z3Float32; lo, hi: float64): Z3Bool =
+  ## Slice 114ad. The float32 values a non-NaN float64 `d` in `[lo, hi]`
+  ## (IEEE order) rounds to (round-nearest-even, Nim's `float32(d)`).
+  ## Rounding is monotone and fixes every float32, so the image of an
+  ## interval is every float32 in `[float32(lo), float32(hi)]`: one below
+  ## `float32(lo)` would round to itself yet lie below `lo`. The one
+  ## exception is the sign of a zero, which the IEEE order does not see: a
+  ## positive `lo` rounding to `+0` reaches no `-0`, and a negative `hi`
+  ## rounding to `-0` no `+0`.
+  let l = float32(lo)
+  let h = float32(hi)
+  var cs = @[not isNaN(v), v >= mkFloat32(l), v <= mkFloat32(h)]
+  if l == 0'f32 and lo > 0.0: cs.add(not (isZero(v) and isNegative(v)))
+  if h == 0'f32 and hi < 0.0: cs.add(not (isZero(v) and isPositive(v)))
+  mkAnd(cs)
+
+proc concolicFloat32Domain(v: Z3Float32, c: FloatConstraints): Z3Bool =
+  ## Slice 114ad. The admissible set of a `float32s` value: the image under
+  ## rounding of its float64 draw's domain (`concolicFloatDomain`), as
+  ## constant bounds on the float32 itself. The domain is a union of at
+  ## most three intervals (the zeros, and the magnitudes at or past
+  ## `smallestNonzeroMagnitude` on either side), and the image of a union is
+  ## the union of the images (`float32ImageOf`).
+  let s = c.smallestNonzeroMagnitude
+  var arms: seq[Z3Bool]
+  if s > 0.0:
+    if c.min <= 0.0 and 0.0 <= c.max: arms.add isZero(v)
+    if max(c.min, s) <= c.max: arms.add float32ImageOf(v, max(c.min, s), c.max)
+    if c.min <= min(c.max, -s): arms.add float32ImageOf(v, c.min, min(c.max, -s))
+  elif c.min <= c.max:
+    arms.add float32ImageOf(v, c.min, c.max)
+  var inRange = mkBool(false)
+  for a in arms: inRange = inRange or a
+  if c.allowNan: isNaN(v) or inRange else: inRange
+
+proc float32Preimage(v: float32; c: FloatConstraints): float64 =
+  ## Slice 114ad. A float64 draw the domain `c` permits that rounds to `v`
+  ## bit for bit, for a `v` in `concolicFloat32Domain`: `v` itself when the
+  ## domain holds it, else the interval end it is the rounding of (a `v`
+  ## in an interval's image but outside the interval is the rounding of
+  ## that interval's end, `float32ImageOf`).
+  if v != v: return NaN
+  let w = float64(v)
+  if c.permits(w): return w
+  let s = c.smallestNonzeroMagnitude
+  for e in [c.min, c.max, s, -s]:
+    if c.permits(e) and cast[uint32](float32(e)) == cast[uint32](v): return e
+  raise newException(ValueError,  # [raise-audited: category-c: a float32 value's domain (`concolicFloat32Domain`) is asserted in every flip query; a value no permitted draw rounds to is a broken invariant]
+    "float32Preimage: no draw in the domain rounds to " & $v)
+
+proc concolicFloat32Var(name: string, node: ChoiceNode):
+    tuple[v: SymVal, dom, pin: Z3Bool] =
+  ## Slice 114z, re-encoded by slice 114ad. A `float32s` value is its
+  ## float64 draw rounded to float32. It binds as a float32 variable of its
+  ## own, under the image of the draw's domain (`concolicFloat32Domain`),
+  ## and the materialized draw is a preimage of the solved value
+  ## (`float32Preimage`): equisatisfiable with stating `fp.to_fp` of the
+  ## draw, without a rounding circuit per value. The pin is the recorded
+  ## value rounded, bit for bit.
+  let v = mkFloat32Var(name)
+  let rec = float32(node.floatVal)
+  let pin = if rec != rec: isNaN(v)
+            else: toIeeeBv(v) == mkBitVec[32](cast[int32](rec))
+  (SymVal(kind: svFloat32, fp32: v), concolicFloat32Domain(v, node.floatC), pin)
 
 proc traceIntervalConds(bv: SymVal, node: ChoiceNode, signed: bool): seq[Z3Bool] =
   ## The bounds of a recorded integer draw's interval (`node.intC`) on the
@@ -14935,11 +14991,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           bound.add(if ty.kind == itString: cscStr(node.strVal)
                     else: floatCell(node.floatVal))
           return lv.get
-      if identity and ty.kind == itFloat32:
-        let lv = concolicLinkedFloat32(node, drawVars[i])
-        if lv.isSome:
-          bound.add floatCell(float64(float32(node.floatVal)))
-          return lv.get
+      if identity and ty.kind == itFloat32 and node.kind == ckFloat and
+         drawVars[i].kind == svFloat64:
+        let f = concolicFloat32Var("nelliConcolicDraw" & $i & ".f32", node)
+        initialPC.add f.dom
+        unrepairable.add f.dom
+        concreteEq.add f.pin
+        drawVars[i] = f.v
+        bound.add floatCell(float64(float32(node.floatVal)))
+        return f.v
       # An opaque `map` over an int draw: the component binds as the raw
       # draw, ASSUMED (as a scalar parameter does), so a flip over it solves
       # the draw and is never counted as intended coverage.
@@ -15181,6 +15241,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           let mB = bound.len
           let mInv = inversions.len
           let mOv = drawOverrides
+          let mDv = drawVars   # slice 114ad: a float32 binding re-points its draw
           let mCnt = counters
           let mAss = assumedVars
           let mOff = splitOff
@@ -15209,6 +15270,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           trimAssumedCells(assumedCells, mB)
           inversions.setLen(mInv)
           drawOverrides = mOv
+          drawVars = mDv
           counters = mCnt
           assumedVars = mAss
         if sp.alts.len > 0: crossSplit.add sp
@@ -15471,17 +15533,31 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
               # HRV-114n'': the grown slot is a float64 draw variable under
               # the entry's domain (a key is never NaN: the fold declines
               # one); the bound value is the draw, rounded for a float32.
-              let fv = mkFloat64Var(name & ".grow." & $j & "." & $k)
-              let dom = concolicFloatDomain(fv, floatParts[k].get)
-              initialPC.add dom
-              unrepairable.add dom
-              if k == 0:
-                initialPC.add(not isNaN(fv))
-                unrepairable.add(not isNaN(fv))
-              slots.add SymVal(kind: svFloat64, fp64: fv)
-              parts.add(if tys[k].kind == itFloat32:
-                          SymVal(kind: svFloat32, fp32: toFp(rmRNE(), fv, Z3Float32))
-                        else: SymVal(kind: svFloat64, fp64: fv))
+              # Slice 114ad: a float32 part is a float32 variable under the
+              # image of the domain (`concolicFloat32Domain`), its draw a
+              # preimage at materialization, not the draw rounded.
+              let gname = name & ".grow." & $j & "." & $k
+              let sv =
+                if tys[k].kind == itFloat32:
+                  let fv = mkFloat32Var(gname)
+                  let dom = concolicFloat32Domain(fv, floatParts[k].get)
+                  initialPC.add dom
+                  unrepairable.add dom
+                  if k == 0:
+                    initialPC.add(not isNaN(fv))
+                    unrepairable.add(not isNaN(fv))
+                  SymVal(kind: svFloat32, fp32: fv)
+                else:
+                  let fv = mkFloat64Var(gname)
+                  let dom = concolicFloatDomain(fv, floatParts[k].get)
+                  initialPC.add dom
+                  unrepairable.add dom
+                  if k == 0:
+                    initialPC.add(not isNaN(fv))
+                    unrepairable.add(not isNaN(fv))
+                  SymVal(kind: svFloat64, fp64: fv)
+              slots.add sv
+              parts.add sv
               continue
             let bv = bvVar(tys[k], name & ".grow." & $j & "." & $k)
             let nd = integerChoice(bounds[k].lo, bounds[k].lo, bounds[k].hi,
@@ -15730,10 +15806,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     if p.ty.kind == itFloat32 and b.kind == cbTransformLinked and
        b.tA == 1 and b.tB == 0 and b.tConjuncts.len == 0 and
        b.tDrawIndex >= 0 and b.tDrawIndex < cappedLen:
-      let lv = concolicLinkedFloat32(trace[b.tDrawIndex], drawVars[b.tDrawIndex])
-      if lv.isSome:
-        bound.add floatCell(float64(float32(trace[b.tDrawIndex].floatVal)))
-        env[p.name] = lv.get
+      let di = b.tDrawIndex
+      if trace[di].kind == ckFloat and drawVars[di].kind == svFloat64:
+        let f = concolicFloat32Var("nelliConcolicDraw" & $di & ".f32", trace[di])
+        initialPC.add f.dom
+        unrepairable.add f.dom
+        concreteEq.add f.pin
+        drawVars[di] = f.v
+        bound.add floatCell(float64(float32(trace[di].floatVal)))
+        env[p.name] = f.v
         continue
     # RFC-0016 HRV-114v'. An opaque map whose RESULT is a float or a string:
     # the parameter is a fresh variable of that sort pinned to what the
@@ -15787,6 +15868,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let savedPC = initialPC.len
       let savedEq = concreteEq.len
       let savedOverrides = drawOverrides
+      let savedDrawVars = drawVars   # slice 114ad: a float32 binding re-points its draw
       let savedGrowths = growths.len
       let savedChoices = choices.len
       let savedConcretized = counters.paramsConcretized
@@ -15814,6 +15896,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       binders.setLen(0)
       concreteEq.setLen(savedEq)
       drawOverrides = savedOverrides
+      drawVars = savedDrawVars
       growths.setLen(savedGrowths)
       choices.setLen(savedChoices)
       (crossSplit, splitSeen, splitOff) = savedSplit
@@ -16640,6 +16723,28 @@ proc applyChoiceSplices*(trace: seq[ChoiceNode],
   ## (`applyTraceEdits` with no inserts).
   applyTraceEdits(trace, @[], splices)
 
+proc solvedFloatDraw(m: Z3Model; sv: SymVal; c: FloatConstraints;
+                     what: string): float64 =
+  ## A float draw's solved binary64, bit for bit (`-0.0` and the model's NaN
+  ## included). Its domain is in every flip query, so the variable is always
+  ## mentioned and the model gives it a value; Z3's NaN has no numeral, so
+  ## a none is the model's NaN. Slice 114ad: a `float32s` value solves as a
+  ## float32 (`concolicFloat32Var`) and its draw is a preimage of it.
+  if sv.kind == svFloat32:
+    let o = m.evalFloat32Opt(sv.fp32)
+    let v = if o.isSome: o.get
+            elif m.evalBool(isNaN(sv.fp32)): float32(NaN)
+            else:
+              raise newException(ValueError,  # [raise-audited: category-c: a float32 value's domain is asserted in every flip query (`unrepairableDomains`); a non-numeral that is not NaN is a broken invariant]
+                "materializeConcolicModel: " & what & " has no value")
+    return float32Preimage(v, c)
+  let o = m.evalFloat64Opt(sv.fp64)
+  if o.isSome: o.get
+  elif m.evalBool(isNaN(sv.fp64)): NaN
+  else:
+    raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`); a non-numeral that is not NaN is a broken invariant]
+      "materializeConcolicModel: " & what & " has no value")
+
 proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],
                               drawOverrides: seq[Option[SymVal]],
@@ -16698,12 +16803,7 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
       # outside the node's domain is a missing constraint, not a case to
       # keep the recorded node for.
       let c = trace[i].floatC
-      let solvedOpt = m.evalFloat64Opt(drawVars[i].fp64)
-      let solved = if solvedOpt.isSome: solvedOpt.get
-                   elif m.evalBool(isNaN(drawVars[i].fp64)): NaN
-                   else:
-                     raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`); a non-numeral that is not NaN is a broken invariant]
-                       "materializeConcolicModel: float draw " & $i & " has no value")
+      let solved = solvedFloatDraw(m, drawVars[i], c, "float draw " & $i)
       if not c.permits(solved):
         raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`)]
           "materializeConcolicModel: float draw " & $i & " solved to " & $solved &
@@ -16740,13 +16840,8 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
           for p, b in g.parts:
             if g.floatParts.len > p and g.floatParts[p].isSome:
               let c = g.floatParts[p].get
-              let v = g.slots[j * g.parts.len + p].fp64
-              let solvedOpt = m.evalFloat64Opt(v)
-              let solved = if solvedOpt.isSome: solvedOpt.get
-                           elif m.evalBool(isNaN(v)): NaN
-                           else:
-                             raise newException(ValueError,  # [raise-audited: category-c: a grown float slot's domain is in every flip query (`unrepairableDomains`); a non-numeral that is not NaN is a broken invariant]
-                               "materializeConcolicModel: grown float slot has no value")
+              let solved = solvedFloatDraw(m, g.slots[j * g.parts.len + p], c,
+                                           "grown float slot")
               if not c.permits(solved):
                 raise newException(ValueError,  # [raise-audited: category-c: a grown float slot's domain is in every flip query (`unrepairableDomains`)]
                   "materializeConcolicModel: grown float slot solved to " & $solved &

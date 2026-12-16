@@ -86,7 +86,7 @@ template plain(strat, prop: untyped): FuzzReport =
 
 suite "114ab9 nil-capable ref fields":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 958
+    check parseInt(symexWalkerVersion) >= 959
   test "the nil arm of a nil-capable field reaches its gate":
     nilHits = 0
     check plain(nilable(), nilGate).coverageHits == 1

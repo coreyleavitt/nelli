@@ -2053,7 +2053,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 HRV-114ab5' (955->956, a placeholder number): a derived nested ref field binds as a fresh live cell; a ref actual in a frame-owned slot is walked; key bytes unchanged.
     ## RFC-0016 HRV-114ab9 (956->957, a placeholder number): `just(nil)` of a ref type is a nil layout leaf; a nil-capable ref field binds its recorded arm exactly; key bytes unchanged.
     ## RFC-0016 HRV-114ab9a (957->958): a ref field's placeholder pointee resolves to the parser's full shape for its nominal type; key bytes unchanged.
-    check symexWalkerVersion == "958"
+    ## RFC-0016 HRV-114ab9b (958->959): a ref-valued oneOf is flippable, each arm bound exactly (nil, or a fresh live cell); key bytes unchanged.
+    check symexWalkerVersion == "959"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

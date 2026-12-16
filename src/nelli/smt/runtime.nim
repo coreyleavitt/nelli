@@ -14006,6 +14006,15 @@ proc oneOfFixedDraws(lay: ConcolicLayout): int =
       if d < 0 or (n != -2 and d != n): return -1
       n = d
     lay.parts.len + 1 + n
+  of clNil: 0
+  of clProduct:
+    # RFC-0016 slice 114ab9b: a ref arm's allocation draws its fields
+    var n = 0
+    for q in lay.parts:
+      let d = oneOfFixedDraws(q)
+      if d < 0: return -1
+      n += d
+    n
   else: -1
 
 proc mappedOutputName(s: IRStmt): string =
@@ -14069,6 +14078,37 @@ proc resolvePointee(ty: IRType): IRType =
   ## empty object, and never a guessed shape.
   if ty == nil or not ty.isPlaceholder: return ty
   collectPointeeShapes.getOrDefault(ty.nominalId, nil)
+
+proc allocPointeeOk(pointee: IRType, nParts: int): bool =
+  ## RFC-0016 HRV-114ab5'. The resolved pointee of a ref field a derived
+  ## constructor allocates can be bound field by field from `nParts` parts.
+  pointee != nil and pointee.kind == itTuple and fieldSplitPointee(pointee) and
+    hierChain(pointee).len <= 1 and not pointee.hasValueTag and
+    pointee.fields.len == nParts
+
+proc refFreshOk(ty: IRType, lay: ConcolicLayout): bool =
+  ## RFC-0016 slice 114ab9b. True when an arm of a ref-valued `oneOf` the
+  ## trace did not take can be bound from fresh variables (`bindFresh`): the
+  ## nil leaf (`just(nil)`), an allocation whose fields are `oneOfFreshOk`
+  ## int layouts, or a nested `oneOf` of the same. Every arm's draw count is
+  ## fixed.
+  if ty == nil or ty.kind != itRef: return false
+  case lay.kind
+  of clNil: ty.refPointeeTy != nil
+  of clProduct:
+    let pointee = resolvePointee(ty.refPointeeTy)
+    if not allocPointeeOk(pointee, lay.parts.len): return false
+    for k, ft in pointee.fields:
+      if ft.kind != itInt or not oneOfFreshOk(lay.parts[k]) or
+         oneOfFixedDraws(lay.parts[k]) < 0:
+        return false
+    true
+  of clOneOf:
+    if lay.parts.len == 0: return false
+    for q in lay.parts:
+      if not refFreshOk(ty, q) or oneOfFixedDraws(q) < 0: return false
+    true
+  else: false
 
 proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
                        roots: seq[Z3Bool] = @[]; p: Path = nil): bool =
@@ -14493,6 +14533,31 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     if lay.lA == 1 and lay.lB == 0: bvDraw
     else: binBV(binBV(bvDraw, bvConst(ty, lay.lA), `*`), bvConst(ty, lay.lB), `+`)
 
+  # RFC-0016 HRV-114ab5': the scratch pre-walk path a derived nested ref
+  # field's cell is allocated on (`bindLayout`'s ref arm, and
+  # `bindFresh`'s for an arm the trace did not take); its condition
+  # joins `initialPC` and its heaps seed the initial path.
+  let allocPath = Path()
+  collectPointeeShapes = prog.pointeeShapes   # RFC-0016 HRV-114ab9a
+
+  proc nilRefOf(ty: IRType): SymVal =
+    ## The nil of a ref field's sort, at its resolved pointee when one is
+    ## known (the allocated arm's), so both arms of a `oneOf` share a sort.
+    let rp = resolvePointee(ty.refPointeeTy)
+    let pointee = if rp != nil: rp else: ty.refPointeeTy
+    SymVal(kind: svRef, refPointee: pointee,
+           refAst: refNilAst(SymVal(kind: svRef, refPointee: pointee)))
+
+  proc allocRefCell(pointee: IRType, pv: SymVal): SymVal =
+    ## HRV-114ab5'. A fresh, live cell on `allocPath` holding `pv`: a ref
+    ## type's constructor always allocates.
+    let typeId = refPointeeTypeId(pointee)
+    let newRef = freshRef(ctx, allocRefSort(ctx, pointee), typeId, allocPath)
+    assertFreshness(ctx, allocPath, typeId, newRef, settings)
+    noteAllocation(ctx, newRef)   # INT-82: apart from the entry state
+    discard addrCellStore(ctx, allocPath, pointee, newRef, pv)
+    SymVal(kind: svRef, refAst: newRef, refPointee: pointee)
+
   proc bindFresh(ty: IRType, lay: ConcolicLayout, name: string,
                  script: var seq[ConcolicFresh]): SymVal =
     ## A `oneOfFreshOk` layout bound from fresh variables (no trace draw
@@ -14525,15 +14590,24 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       for k in countdown(nb - 2, 0):
         res = iteSV(cv == mkInt(k), vals[k], res)
       res
+    of clNil:
+      # RFC-0016 slice 114ab9b: the `just(nil)` arm draws nothing and is nil
+      nilRefOf(ty)
+    of clProduct:
+      # RFC-0016 slice 114ab9b: the allocated arm (`refFreshOk`), its fields
+      # bound from fresh draws, in a fresh live cell
+      let pointee = resolvePointee(ty.refPointeeTy)
+      var fields: seq[SymVal]
+      for k, ft in pointee.fields:
+        let suffix = if pointee.fieldNames[k].len > 0: "." & pointee.fieldNames[k]
+                     else: "." & $k
+        fields.add bindFresh(ft, lay.parts[k], name & "[]" & suffix, script)
+      allocRefCell(pointee, SymVal(kind: svTuple, fields: fields,
+                                   fieldNames: pointee.fieldNames))
     else:
       doAssert false, "bindFresh: layout not admitted by oneOfFreshOk"
       SymVal()
 
-  # RFC-0016 HRV-114ab5': the scratch pre-walk path a derived nested ref
-  # field's cell is allocated on (`bindLayout`'s ref arm); its condition
-  # joins `initialPC` and its heaps seed the initial path.
-  let allocPath = Path()
-  collectPointeeShapes = prog.pointeeShapes   # RFC-0016 HRV-114ab9a
   proc bindLayout(ty: IRType, lay: ConcolicLayout, name: string, cur: var int,
                   trailing, stringBacked: bool, ok: var bool): SymVal =
     ## `ok` turns false when the layout does not explain the trace.
@@ -14598,10 +14672,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if ty.kind != itRef or ty.refPointeeTy == nil:
         ok = false
         return
-      let pointee = ty.refPointeeTy
       bound.add refTagCell(true)
-      return SymVal(kind: svRef, refPointee: pointee,
-                    refAst: refNilAst(SymVal(kind: svRef, refPointee: pointee)))
+      return nilRefOf(ty)
     of clProduct:
       if ty.kind == itRef:
         # RFC-0016 HRV-114ab5': a derived object's nested `ref` field. The
@@ -14612,20 +14684,13 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         # HRV-114ab9a: a ref-typed field's placeholder pointee is read at
         # the full shape the parser classified for it, or declines.
         let pointee = resolvePointee(ty.refPointeeTy)
-        if pointee == nil or pointee.kind != itTuple or
-           not fieldSplitPointee(pointee) or hierChain(pointee).len > 1 or
-           pointee.hasValueTag or pointee.fields.len != lay.parts.len:
+        if not allocPointeeOk(pointee, lay.parts.len):
           ok = false
           return
         bound.add refTagCell(false)
         let pv = bindLayout(pointee, lay, name & "[]", cur, trailing, false, ok)
         if not ok: return
-        let typeId = refPointeeTypeId(pointee)
-        let newRef = freshRef(ctx, allocRefSort(ctx, pointee), typeId, allocPath)
-        assertFreshness(ctx, allocPath, typeId, newRef, settings)
-        noteAllocation(ctx, newRef)   # INT-82: apart from the entry state
-        discard addrCellStore(ctx, allocPath, pointee, newRef, pv)
-        return SymVal(kind: svRef, refAst: newRef, refPointee: pointee)
+        return allocRefCell(pointee, pv)
       if ty.kind != itTuple or isCStringTy(ty) or ty.hasValueTag or
          ty.fields.len != lay.parts.len:
         ok = false
@@ -14885,8 +14950,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # recorded one from its draws, the others from fresh variables) and the
       # draws after the `oneOf` either do not exist (it is the last part) or
       # keep their positions (every branch draws the same number).
-      var flippable = ty.kind == itInt and oneOfFreshOk(lay)
-      if flippable and not trailing:
+      # RFC-0016 slice 114ab9b: a ref-valued oneOf (a nil-capable field, its
+      # arms `just(nil)` and an allocation) is flippable when every arm's
+      # draw count is fixed, equal or not: the replay splices the chosen
+      # arm's draws over exactly the recorded arm's span (`recEnd`), so the
+      # draws after it keep their order.
+      var flippable =
+        if ty.kind == itRef: refFreshOk(ty, lay)
+        else: ty.kind == itInt and oneOfFreshOk(lay)
+      if flippable and not trailing and ty.kind == itInt:
         let d = oneOfFixedDraws(lay.parts[0])
         flippable = d >= 0 and oneOfFixedDraws(lay) == nb + 1 + d
       if not flippable:
@@ -14897,7 +14969,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       vals[rec] = bindLayout(ty, lay.parts[rec], name, cur, trailing,
                              stringBacked, ok)
       if not ok: return
-      if vals[rec].kind notin {svBV8, svBV16, svBV32, svBV64}:
+      let valKinds = if ty.kind == itRef: {svRef}
+                     else: {svBV8, svBV16, svBV32, svBV64}
+      if vals[rec].kind notin valKinds:
         ok = false
         return
       let recEnd = cur
@@ -16307,7 +16381,8 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
         emitFresh(m, f.branches[k], p, into)
   var order = choices
   order.sort(proc(a, b: ConcolicChoice): int = cmp(b.start, a.start))
-  for c in order:
+  for oi in 0 ..< order.len:
+    let c = order[oi]
     let chosen = int(clamp(m.evalInt(c.choice), 0'i64, int64(c.nb - 1)))
     if chosen == c.recorded or c.start + c.nb >= result.len: continue
     let p = trace[c.start].boolC.p
@@ -16326,6 +16401,14 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
     emitFresh(m, c.alts[chosen], p, draws)
     let tailFrom = if c.toEnd: result.len else: min(c.recEnd, result.len)
     result = result[0 ..< c.start] & draws & result[tailFrom .. ^1]
+    # RFC-0016 slice 114ab9b: arms may draw different counts, so a splice
+    # inside an enclosing (earlier) choice's recorded span moves that span's
+    # end by the length it changed, keeping the enclosing splice exact.
+    let delta = draws.len - (tailFrom - c.start)
+    if delta != 0:
+      for j in oi + 1 ..< order.len:
+        if order[j].start < c.start and order[j].recEnd >= tailFrom:
+          order[j].recEnd += delta
 
 proc constNamesOf(ctx: Z3Context; t: RawZ3Ast): HashSet[string] =
   ## The names of the uninterpreted constants (free variables) in `t`.

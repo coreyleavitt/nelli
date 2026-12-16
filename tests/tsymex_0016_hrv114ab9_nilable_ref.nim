@@ -15,6 +15,8 @@
 import std/[unittest, strutils]
 import nelli
 import nelli/concolic
+import nelli/choice
+import nelli/[rng, datasource]
 import nelli/symex
 
 type
@@ -84,6 +86,18 @@ template plain(strat, prop: untyped): FuzzReport =
     fuzz(strat, inProcessTarget(prop), frontier,
          FuzzSettings(seed: 42'u64, maxIterations: 60))
 
+proc recordedLive(): seq[ChoiceNode] =
+  ## a trace whose `oneOf` recorded the allocated arm
+  for seed in 1'u64 .. 500'u64:
+    var ds = newDataSource(initSplitMix64(seed))
+    let h = nilable().generate(ds)
+    if h.r != nil: return ds.recorded
+  doAssert false, "no seed recorded the allocated arm"
+
+proc replayed[T](s: Strategy[T], t: seq[ChoiceNode]): T =
+  var ds = newReplaySource(t)
+  s.generate(ds)
+
 suite "114ab9 nil-capable ref fields":
   test "floor":
     check parseInt(symexWalkerVersion) >= 959
@@ -97,6 +111,22 @@ suite "114ab9 nil-capable ref fields":
     check r.stats.concolicYield.intendedCovered > 0
     check nilHits > 0
     check r.coverageHits == 2
+  test "flipping a recorded allocated arm to nil binds the untaken nil arm":
+    # Fuzzing can reach nil on a trace that already recorded the nil arm.
+    # Here only the flip can: the recorded arm is allocated, so `h.r == nil`
+    # holds only through the fresh binding of the arm the trace did not take.
+    let tr = recordedLive()
+    check replayed(nilable(), tr).r != nil
+    let assist = concolicAssist(nilable(), nilGate)
+    let f = assist.bridge(tr, 0).flip
+    # exact: the nil arm's fresh binding is nil. A relaxation (dropped
+    # prefix conjuncts) would reach nil without it, and the native replay
+    # would still confirm the claim.
+    check f.outcome == cfoSolvedExact
+    check f.coverage == ccoIntendedCovered
+    check f.flipCounters.byCoverage[ccoIntendedCovered] == 1
+    let h = replayed(nilable(), f.materialized)
+    check h.r == nil
   test "the allocated arm of a nil-capable field reaches its gate":
     liveHits = 0
     check plain(nilable(), liveGate).coverageHits == 1

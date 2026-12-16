@@ -8797,3 +8797,25 @@ Mutations, each reverted with `git checkout --`, all killed with no strengthenin
 Neighbours at 1c12a10f, 0 FAILED each: tderive 32, hrv114ab_derived_objects 8, hrv114ab10_distinct_option 9, hrv114ab2_derived_fields 9, hrv114ab9_nilable_ref 8, hrv114ab8_arm_edge 9, hrv114ab6_intended_honest 5, hrv114ab6r_bound_evidence 5, tfuzzconcolicbridge 13, g1b_concolic 15, hrv114ab5_nested_ref 6, phase15_CR2_cachekey 12. The slice's own pin: 8/8.
 
 Still declines (inline draws in `derive`, bound free): more than one `case` section, a nested `case` inside an arm, an `else:` arm, a non-enum discriminator, range or set labels on an `of` branch. A case object with more than one `case` or a nested `case` also has no native flat form (`caseObjectPlan` declines it), so no claim over it is native-confirmable.
+
+## 2026-12-16 Slice 114ac: an OrderedTable strategy, steered with its insertion order -- wip/w5-xconj
+
+RED 3d250b0e, GREEN 5d067242, strengthening 982b547b. Pin: `tests/tsymex_0016_hrv114ac_ordered_table.nim`, 8/8.
+
+`orderedTables(k, v, minSize, maxSize)` (`src/nelli/strategy.nim:571`) shares the `tables` entry draws through `drawTableEntries` (`strategy.nim:534`), inserting in draw order; `arbitrary(OrderedTable[K, V])` derives to it. The concolic layout reads it as a `tables` layout (`clTable`; `src/nelli/concolic.nim:1742`).
+
+Order representation and binding. No new machinery: the bound value carries the drawn order through the walker's own PRC-42h representation (`svTable` `tabOrdKnown`/`tabOrdStamp`/`tabOrdNext`, `src/nelli/smt/symval.nim:327-360`). `bindLayout` accepts `tfOrdered` (`src/nelli/smt/runtime.nim:15327`) and folds the drawn entries from `defaultZero`'s empty ordered value through `tableStoreSV` (`lower_expr.nim:2233`), which appends a new key and keeps a repeated key in place, so the order is known and is the draw order; a `for` over a known-order table visits keys in stamp order. `tableStoreIfSV` (`lower_expr.nim:2351`) now keeps a known order across a guarded store (stamps and counter merged under `active`). No walker semantics change, so no `symexWalkerVersion` bump and no floor pin.
+
+Native-flatten finding. `flattenEntries` sorted every table by key, so the native value and the model prediction of an `OrderedTable` were compared in key order: a claim whose solved order was wrong was still confirmed. `flattenConcolic` now keeps an `OrderedTable` in insertion order (`concolictaxonomy.nim:850`, the `ordered` flag through `foldBoundEntries`), and the model prediction (`runtime.nim:14377`) sorts by stamp when the order is known and gives no prediction when a gated order's counter is -1.
+
+getOrDefault finding. The original infeasible twin, `t.getOrDefault(7, 0) == 50000`, claimed 57 intended flips, with the identical counters on a plain `tables(...)`: the gate is TWO decisions, the key-presence test inside `getOrDefault` (reachable) and the comparison. The twin now gates on the first key in iteration order past the key strategy's range (`first > 1_000_000`, keys in [0, 1_000_000]), one decision; it claims nothing, binds (`paramsConcretized` 0, `drawsSymbolicated` > 0) and never hits natively.
+
+Mutations, each reverted with `git checkout --`:
+(a) insertion order reversed in the binding fold: SURVIVED the first-key goal. The solve repeated the target key at both ends of the draws (`@[(777777, 2), (213584, 0)]`), which satisfies either order since a repeated key keeps its first position. Strengthened (982b547b) with a goal on the first entry's VALUE (the last value drawn for that key, so a reversed order names a different draw): killed (`intendedCovered` 0, `unrelatedCoverage` > 0, no hit). A LAST-key gate (full iteration, no `break`) was tried first and is not usable: every flip is `cfoUnsat` (464, `parseDeclines` 464) on the correct code too, a precision decline recorded below.
+(b) `bindLayout` back to `tfPlain` only: all four steered tests FAIL (`paramsConcretized` > 0).
+(c) table values bound free (`allocateSym` in place of the value draw): the lookup goal (no hit) and the first-value goal FAIL.
+(d) native flatten back to key-sorted for `OrderedTable` (prediction left stamp-ordered): the lookup, first-key and first-value goals FAIL on `unrelatedCoverage == 0`.
+
+Neighbours, 0 FAILED each: hrv13h_tableset 16, hrv13h_tablegrow_reach 4, hrv114n2_float_values 8, hrv114ab11_case_object 8, hrv114ab_derived_objects 8, hrv114ab2_derived_fields 9, hrv13h_assumed_tuple 4, tfuzzconcolicbridge 13, g1b_concolic 15, phase15_CR2_cachekey 12, tderive 32, tautolabels 15, tstrategies 10, prc42h_ordered 14, w19g_ordlast 11.
+
+Still declines: an order after a gated merge whose counter the model leaves -1 (no prediction, so no confirmable claim); a decision on the last key of a full iteration over the bound table (every flip unsat, `parseDeclines` per flip; not investigated); the key and value kinds `tables` declines (non-backed, non-int/string/float keys, values outside int/bool/string/float); `OrderedSet` (not wired here).

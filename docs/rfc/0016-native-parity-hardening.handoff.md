@@ -8596,3 +8596,23 @@ Commits: `44a2acda` (RED), `471d5336`, `9863cc9a`, then the closing commits (wal
 - (d) drop the `freshNilLog` hoist in `flushArms`: `[FAILED] a derived ref object reaches its gate` (`intendedCovered was 0`).
 
 **Follow-up 114ab8.** Ground the claim in the target arm's native coverage edge rather than in the value the property received. That needs source identity on IR branches (which native edge an IR arm is), which the IR does not carry today.
+
+## 2026-12-16 Slice 114ab5: nested ref fields of derived objects -- wip/w5-xconj
+
+Commits: `87df573e` (RED), `bca305af` (fix), then this entry.
+
+**Root cause.** A property over a derived `Holder = object r: InnerR; k: int` (`InnerR` a ref object) under `concolicAssist` crashed with `KeyError` at `runtime_heap.nim:378-380` (`nilDerefFork`). `runConcolicCollectImpl` published `currentLowerSinks = addr w.sinks` without first copying in the caches env setup had already filled (ref sorts, nil constants, ...), unlike `runSymexImpl` (~12756) and the tail walk (~12260). A declined parameter's `allocateSym` minted the `InnerR` nil constant before the walk, while `currentLowerSinks` was nil, so `syncRefSortEntry` (`walk_state.nim:464`) dropped it; the later in-walk `allocRefSort` found the type cached and never re-synced, so the first deref missed its `nilConsts` key.
+
+**Fix (`bca305af`).** `publishLiveSinks(w)` (`runtime.nim` ~12124) seeds the live sinks from every pre-walk cache and publishes `currentLowerSinks`/`currentWalkCtxPtr`; all three walk drivers (`runSymexImpl`, the tail walk, `runConcolicCollectImpl`) use it. Walker 954 -> 955; CR2 pin updated. The parameter is now declined cleanly (no crash, no claim), pinned by `tsymex_0016_hrv114ab5_nested_ref.nim`.
+
+**Results** (c backend, logs `114ab5*.log`; ok / failed): CR2_cachekey 12/0; nested_ref 4/0; hrv114ab2_derived_fields 7/0 (Holder fingerprint pin green); hrv114ab_derived_objects 8/0; hrv114ab6_intended_honest 5/0; hrv13h_closure_path 12/0; CR1_CR5_closure_heap 5/0; s8ca_closures_heap 4/0; snd1b_closure_uncertain_axiom 7/0; h_stepC_heapidentity 10/0; phase15_r1_refsort 2/0; tfuzzconcolicbridge 13/0; k2a_census 24/0.
+
+**Mutations** (each reverted):
+- (a) `114ab5m-seed.log`: `runConcolicCollectImpl` back to the bare `currentLowerSinks = addr w.sinks; currentWalkCtxPtr = addr w`: `Unhandled exception: key not found: __LyVJTmEyZkyOC9b0hT77Hfw [KeyError]` and `[FAILED] a derived object's nested ref field walks, declines, and claims nothing`.
+- (b) `114ab5m-nonnil.log`: `allocateSym`'s ref arm asserts the fresh ref `!= nil`: SURVIVED, nested_ref 4/0. The parameter is declined, so no claim depends on its nil-ness. It gets a real target in 114ab5'.
+
+**Follow-up 114ab5'.** Steer the declined parameter to its gate:
+- A ref arm in `bindLayout` (`runtime.nim` ~14571, which requires `itTuple` today) that allocates a fresh non-nil cell holding the bound pointee.
+- Relax the S8cq by-value shared-memory parse decline (`dsl_parser.nim:19686-19695`, `nelliMapFn(nelliDraws[0], nelliDraws[1])` with a ref argument) when the closure body provably does not write through the ref.
+- The nil-capable `oneOf` field must model nil exactly (neither arm assumed).
+- Restore the goal assertion "a derived object's nested ref field reaches its gate", which the RED had and the committed file replaced with a decline pin; mutation (b) then becomes killable.

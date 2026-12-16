@@ -13415,6 +13415,12 @@ type
     clOptSome
       ## RFC-0016 slice 114ab10, `map(s, x => some(x))`: `parts[0]` is the
       ## payload's layout, the value `(val: payload, has: true)`.
+    clVariantArm
+      ## RFC-0016 slice 114ab'', one arm of a derived case object's per-tag
+      ## `oneOf`: `map(common.., arm fields.., proc(..): T = T(kind: tag,
+      ## ..))` (or `just(T(kind: tag))`). `pA` is the tag's ordinal, `pB`
+      ## the number of common fields; `parts` are the common fields' layouts
+      ## then the arm's, each in declaration order (the draw order).
 
   ConcolicLayout* = object
     case kind*: ConcolicLayoutKind
@@ -13434,10 +13440,10 @@ type
         ## valued enum). `lA`/`lB` are then the identity and unused.
     of clFree, clNil, clOptNone: discard
     of clProduct, clRepeat, clList, clThen, clTable, clSet, clOneOf, clAffine,
-       clOptSome:
+       clOptSome, clVariantArm:
       parts*: seq[ConcolicLayout]
       pA*, pB*: int64
-        ## `clAffine` only.
+        ## `clAffine` and `clVariantArm` only.
       listMax*: int
         ## `clList` only: the strategy's literal `maxLen` (0 = not known),
         ## the bound a flip's grown list respects.
@@ -14028,8 +14034,9 @@ proc oneOfFixedDraws(lay: ConcolicLayout): int =
     lay.parts.len + 1 + n
   of clNil, clOptNone: 0
   of clOptSome: oneOfFixedDraws(lay.parts[0])
-  of clProduct:
+  of clProduct, clVariantArm:
     # RFC-0016 slice 114ab9b: a ref arm's allocation draws its fields
+    # (slice 114ab'': a case object's arm, its common then arm fields)
     var n = 0
     for q in lay.parts:
       let d = oneOfFixedDraws(q)
@@ -14132,6 +14139,51 @@ proc optFreshOk(ty: IRType, lay: ConcolicLayout): bool =
     true
   else: false
 
+proc variantArmOf(ty: IRType, lay: ConcolicLayout): int =
+  ## RFC-0016 slice 114ab''. The index in `ty.vArms` of the arm a
+  ## `clVariantArm` layout builds, when its field layouts match the IR
+  ## exactly (the common fields, then that arm's), else -1. A case object
+  ## with an `else:` arm, a nested case (a plain field that is itself a
+  ## case object) or a tracked union image (`--fieldChecks:off`, cpp's
+  ## active member) declines.
+  if ty == nil or ty.kind != itVariant or lay.kind != clVariantArm: return -1
+  if unionImageGate(ty).isSome or activeMemberTracked(ty): return -1
+  if lay.pB != ty.vPlainFieldTypes.len.int64: return -1
+  for k, arm in ty.vArms:
+    if arm.isElse: return -1
+  for k, arm in ty.vArms:
+    if arm.tagOrdinal.int64 == lay.pA:
+      if lay.parts.len != ty.vPlainFieldTypes.len + arm.fieldTypes.len:
+        return -1
+      return k
+  -1
+
+proc variantFieldTypes(ty: IRType, armIx: int): seq[IRType] =
+  ## RFC-0016 slice 114ab''. The types a `clVariantArm`'s parts bind, in
+  ## its order: the common fields, then arm `armIx`'s.
+  result = ty.vPlainFieldTypes
+  result.add ty.vArms[armIx].fieldTypes
+
+proc variantFreshOk(ty: IRType, lay: ConcolicLayout): bool =
+  ## RFC-0016 slice 114ab''. True when an arm of a case object's per-tag
+  ## `oneOf` the trace did not take can be bound from fresh variables: an
+  ## arm whose every field is an int `oneOfFreshOk` layout of fixed draws.
+  case lay.kind
+  of clVariantArm:
+    let ax = variantArmOf(ty, lay)
+    if ax < 0: return false
+    for k, ft in variantFieldTypes(ty, ax):
+      if ft.kind != itInt or not oneOfFreshOk(lay.parts[k]) or
+         oneOfFixedDraws(lay.parts[k]) < 0:
+        return false
+    true
+  of clOneOf:
+    if lay.parts.len == 0: return false
+    for q in lay.parts:
+      if not variantFreshOk(ty, q) or oneOfFixedDraws(q) < 0: return false
+    true
+  else: false
+
 proc refFreshOk(ty: IRType, lay: ConcolicLayout): bool =
   ## RFC-0016 slice 114ab9b. True when an arm of a ref-valued `oneOf` the
   ## trace did not take can be bound from fresh variables (`bindFresh`): the
@@ -14183,6 +14235,21 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       # Slice 114ab10: a distinct value is its base's (`flattenConcolic`
       # flattens the native one through `distinctBase`).
       flattenModelValue(m, ejectBase(sv), o, roots, p)
+    of svVariant:
+      # Slice 114ab'': a case object is its tag, its common fields, then the
+      # fields of the arm the tag selects (`flattenConcolic`'s layout).
+      if sv.vDisc == nil: return false
+      var tag: seq[ConcolicScalar]
+      if not flattenModelValue(m, sv.vDisc[], tag, roots, p) or tag.len != 1:
+        return false
+      o.add tag[0]
+      for f in sv.vPlainFields:
+        if not flattenModelValue(m, f, o, roots, p): return false
+      let t = int(tag[0].i)
+      if not sv.vArmFields.hasKey(t): return false
+      for f in sv.vArmFields[t]:
+        if not flattenModelValue(m, f, o, roots, p): return false
+      true
     of svArray:
       for e in sv.arrElems:
         if not flattenModelValue(m, e, o, roots, p): return false
@@ -14561,7 +14628,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       for c in lay.lConjuncts:
         if usesBinder(c): return true
     if lay.kind in {clProduct, clRepeat, clList, clThen, clTable, clSet,
-                    clOneOf, clAffine}:
+                    clOneOf, clAffine, clVariantArm}:
       for q in lay.parts:
         if refsBinder(q): return true
     false
@@ -14645,6 +14712,34 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                      SymVal(kind: svBool, bo: mkBool(false))],
            fieldNames: ty.fieldNames)
 
+  proc variantValueOf(ty: IRType, armIx: int, vals: seq[SymVal],
+                      name: string): SymVal =
+    ## RFC-0016 slice 114ab''. The case object of arm `armIx` with the
+    ## discriminator its literal tag, the common fields `vals[0 ..< n]` and
+    ## the arm's fields the rest. Every other arm's fields are placeholders
+    ## of their own sorts (never read: each access tests the tag first), so
+    ## every arm's value has one shape and the arms merge by `iteSV`.
+    let nc = ty.vPlainFieldTypes.len
+    let disc = new SymVal
+    disc[] = bvConst(ty.vDiscTy, ty.vArms[armIx].tagOrdinal.int64)
+    var armFields = initOrderedTable[int, seq[SymVal]]()
+    var armNames = initOrderedTable[int, seq[string]]()
+    var unused: seq[Z3Bool]
+    for k, arm in ty.vArms:
+      var fs: seq[SymVal]
+      if k == armIx:
+        fs = vals[nc ..< vals.len]
+      else:
+        for j, ft in arm.fieldTypes:
+          fs.add allocateSym(ft, name & ".@" & arm.tagName & "." &
+                             arm.fieldNames[j], unused)
+      armFields[arm.tagOrdinal] = fs
+      armNames[arm.tagOrdinal] = arm.fieldNames
+    SymVal(kind: svVariant, vDisc: disc, vDiscName: ty.vDiscName,
+           vObjectName: ty.vObjectName, vArmFields: armFields,
+           vArmFieldNames: armNames, vPlainFields: vals[0 ..< nc],
+           vPlainFieldNames: ty.vPlainFieldNames)
+
   proc bindFresh(ty: IRType, lay: ConcolicLayout, name: string,
                  script: var seq[ConcolicFresh]): SymVal =
     ## A `oneOfFreshOk` layout bound from fresh variables (no trace draw
@@ -14683,6 +14778,13 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     of clOptNone:
       # RFC-0016 slice 114ab10: the none arm draws nothing
       optNoneOf(ty)
+    of clVariantArm:
+      # RFC-0016 slice 114ab'': the arm's tag, its fields from fresh draws
+      let ax = variantArmOf(ty, lay)
+      var vals: seq[SymVal]
+      for k, ft in variantFieldTypes(ty, ax):
+        vals.add bindFresh(ft, lay.parts[k], name & "." & $k, script)
+      variantValueOf(ty, ax, vals, name)
     of clOptSome:
       # RFC-0016 slice 114ab10: the payload from fresh draws, `has` true
       SymVal(kind: svTuple,
@@ -14718,6 +14820,22 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if not ok: return
       return reboxDistinct(ty, base)
     case lay.kind
+    of clVariantArm:
+      # RFC-0016 slice 114ab'': one arm of a derived case object. The tag is
+      # the arm's literal; the common then the arm fields bind from their
+      # draws. The bound value is the tag, then the fields, as
+      # `flattenConcolic` lays a case object out.
+      let ax = variantArmOf(ty, lay)
+      if ax < 0:
+        ok = false
+        return
+      bound.add cscInt(lay.pA)
+      var vals: seq[SymVal]
+      for k, ft in variantFieldTypes(ty, ax):
+        vals.add bindLayout(ft, lay.parts[k], name & "." & $k, cur, trailing,
+                            stringBacked, ok)
+        if not ok: return
+      return variantValueOf(ty, ax, vals, name)
     of clOptNone:
       # RFC-0016 slice 114ab10: `just(none(T))` draws nothing; the field is
       # `(val: 0, has: false)`, exactly.
@@ -15118,6 +15236,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       var flippable =
         if ty.kind == itRef: refFreshOk(ty, lay)
         elif isOptionTuple(ty): optFreshOk(ty, lay)   # slice 114ab10
+        elif ty.kind == itVariant: variantFreshOk(ty, lay)   # slice 114ab''
         else: ty.kind == itInt and oneOfFreshOk(lay)
       if flippable and not trailing and ty.kind == itInt:
         let d = oneOfFixedDraws(lay.parts[0])
@@ -15132,6 +15251,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if not ok: return
       let valKinds = if ty.kind == itRef: {svRef}
                      elif isOptionTuple(ty): {svTuple}
+                     elif ty.kind == itVariant: {svVariant}
                      else: {svBV8, svBV16, svBV32, svBV64}
       if vals[rec].kind notin valKinds:
         ok = false

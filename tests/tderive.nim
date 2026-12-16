@@ -225,7 +225,7 @@ suite "derive: tuples":
       discard v.age
 
 suite "derive: object variants":
-  test "arbitrary(Shape) draws the discriminator first and matches the branch":
+  test "arbitrary(Shape) draws the arm choice first and matches the branch":
     let s = arbitrary(Shape)
     var ds = newDataSource(initSplitMix64(1))
     var saw: set[ShapeKind]
@@ -239,7 +239,12 @@ suite "derive: object variants":
         discard v.base
         discard v.height
     check saw.len >= 2  # variants are actually being chosen
-    check ds.recorded[0].kind == ckInteger  # discriminator drawn first
+    # Slice 114ab'': the per-tag `oneOf` draws first, one swarm mute boolean
+    # per discriminator value, then the arm index (the discriminator).
+    check ds.recorded[0].kind == ckBoolean
+    check ds.recorded[1].kind == ckBoolean
+    check ds.recorded[2].kind == ckBoolean
+    check ds.recorded[3].kind == ckInteger
     # Each branch has at least one float field — confirm those draws happen.
     # (A regression where single-field branches were silently skipped would
     # leave us with only discriminator integers in `recorded`.)

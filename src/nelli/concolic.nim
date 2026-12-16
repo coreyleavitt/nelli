@@ -1401,10 +1401,151 @@ proc isOptionsNone(v: NimNode): bool =
   if callee.kind == nnkBracketExpr and callee.len >= 1: callee = callee[0]
   isOptionsProc(callee, "none")
 
+proc enumOrdinalOf(enumTy, lab: NimNode): int64 =
+  ## Slice 114ab''. The ordinal of the enum member `lab` (a member symbol or
+  ## its folded literal) of `enumTy`'s implementation, or -1.
+  if lab.kind in {nnkIntLit .. nnkUInt64Lit}: return lab.intVal
+  if lab.kind notin {nnkSym, nnkIdent} or enumTy.kind != nnkEnumTy: return -1
+  var nextOrd = 0'i64
+  for c in enumTy[1 ..^ 1]:
+    var name = c
+    if c.kind == nnkEnumFieldDef:
+      name = c[0]
+      if c[1].kind in {nnkIntLit .. nnkUInt64Lit}: nextOrd = c[1].intVal
+      elif c[1].kind == nnkTupleConstr and c[1].len == 2 and
+           c[1][0].kind in {nnkIntLit .. nnkUInt64Lit}:
+        nextOrd = c[1][0].intVal
+    if name.kind in {nnkSym, nnkIdent} and name.strVal == lab.strVal:
+      return nextOrd
+    inc nextOrd
+  -1
+
+proc variantCtorTag(val: NimNode, params: seq[NimNode]): (int64, int) =
+  ## Slice 114ab''. `val` is `T(kind: <tag>, c1: p1, .., a1: .., ..)` over a
+  ## case object `T` with ONE top-level `case` over an enum and no `else:`:
+  ## the discriminator a literal member, then exactly `params`, one per
+  ## field, the common fields in declaration order then the fields of the
+  ## arm `<tag>` selects. The tag's ordinal and the number of common
+  ## fields, else `(-1, -1)`.
+  result = (-1'i64, -1)
+  if val == nil or val.kind != nnkObjConstr or val.len != params.len + 2:
+    return
+  var impl = val.getTypeImpl
+  if impl.kind != nnkObjectTy or impl.len < 3 or impl[1].kind != nnkEmpty or
+     impl[2].kind != nnkRecList:
+    return
+  var common: seq[string]
+  var rc: NimNode = nil
+  for d in impl[2]:
+    case d.kind
+    of nnkIdentDefs:
+      for j in 0 ..< d.len - 2: common.add d[j].strVal
+    of nnkRecCase:
+      if rc != nil: return
+      rc = d
+    else: return
+  if rc == nil: return
+  let disc = val[1]
+  if disc.kind != nnkExprColonExpr or disc[0].kind != nnkSym or
+     disc[0].strVal != rc[0][0].strVal:
+    return
+  var tagLit = disc[1]
+  while tagLit.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and
+        tagLit.len > 0:
+    tagLit = tagLit[^1]
+  let enumTy = rc[0][1].getTypeImpl
+  if enumTy.kind != nnkEnumTy: return
+  let tag = enumOrdinalOf(enumTy, tagLit)
+  if tag < 0: return
+  var armFields: seq[string]
+  var found = false
+  for br in rc[1 ..^ 1]:
+    if br.kind != nnkOfBranch: return
+    var hit = false
+    for i in 0 ..< br.len - 1:
+      if enumOrdinalOf(enumTy, br[i]) == tag: hit = true
+    if not hit: continue
+    found = true
+    let fs = br[^1]
+    var defs: seq[NimNode]
+    case fs.kind
+    of nnkRecList:
+      for d in fs:
+        if d.kind == nnkIdentDefs: defs.add d
+        elif d.kind notin {nnkNilLit, nnkEmpty}: return
+    of nnkIdentDefs: defs.add fs
+    of nnkNilLit, nnkEmpty: discard
+    else: return
+    for d in defs:
+      for j in 0 ..< d.len - 2: armFields.add d[j].strVal
+  if not found: return
+  let fields = common & armFields
+  if fields.len != params.len: return
+  for k in 0 ..< params.len:
+    let e = val[k + 2]
+    if e.kind != nnkExprColonExpr or e[0].kind != nnkSym or
+       e[0].strVal != fields[k] or e[1].kind != nnkSym or e[1] != params[k]:
+      return
+  result = (tag, common.len)
+
+proc partLayoutOf(n: NimNode): NimNode
+
+proc variantArmLayoutOf(n: NimNode): NimNode =
+  ## Slice 114ab''. One arm of a derived case object's per-tag `oneOf`:
+  ## `just(T(kind: tag))`, `map(s, ctor)` or `map(s1, .., sn, ctor)` whose
+  ## constructor is `variantCtorTag`'s shape. A `clVariantArm` over the
+  ## components' layouts, else nil.
+  let u = unwrapValueExpr(n)
+  if u.kind != nnkCall or u.len < 2: return nil
+  var comps: seq[NimNode]
+  var val: NimNode = nil
+  var params: seq[NimNode]
+  if u.len == 2 and isNelliStrategySym(u[0], ["just"]):
+    var v = u[1]
+    while v.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and v.len > 0:
+      v = v[^1]
+    val = v
+  else:
+    var callee: NimNode = nil
+    if u.len == 3 and u[0].kind == nnkSym and u[0].strVal == "map":
+      comps = @[u[1]]
+      callee = u[2]
+    else:
+      let pl = parseProductLam(n)
+      if not pl.ok or pl.vars.len < 2: return nil
+      let call = pl.last
+      if call.kind != nnkCall or call.len != pl.vars.len + 1: return nil
+      for k in 0 ..< pl.vars.len:
+        if call[k + 1] != pl.vars[k]: return nil
+      comps = pl.comps
+      callee = call[0]
+    var fn = fnCalleeOf(callee)
+    if fn == nil: return nil
+    if fn.kind == nnkSym: fn = fn.getImpl
+    if fn.kind notin {nnkLambda, nnkProcDef} or fn[2].kind != nnkEmpty:
+      return nil
+    for i in 1 ..< fn.params.len:
+      let d = fn.params[i]
+      for j in 0 ..< d.len - 2: params.add d[j]
+    if params.len != comps.len: return nil
+    val = straightLineValue(fn)
+  let (tag, nCommon) = variantCtorTag(val, params)
+  if tag < 0: return nil
+  var parts: seq[NimNode]
+  for c in comps:
+    let l = partLayoutOf(c)
+    if l == nil: return nil
+    parts.add l
+  let arr = newTree(nnkBracket, parts)
+  let tagLit = newLit(tag)
+  let ncLit = newLit(nCommon.int64)
+  quote do:
+    ConcolicLayout(kind: clVariantArm, parts: @(`arr`), pA: `tagLit`,
+                   pB: `ncLit`)
+
 const recursiveUnrollMax = 5
 
 proc layoutOf(n: NimNode): NimNode
-proc partLayoutOf(n: NimNode): NimNode
 
 proc partLayoutOf(n: NimNode): NimNode =
   ## The layout of one part of a derived object's product: any strategy
@@ -1430,6 +1571,10 @@ proc layoutOf(n: NimNode): NimNode =
   # Slice 114ab10: `map(s, x => some(x))`, the some arm of an `Option[T]`
   # over the payload's layout (before `leafLayoutOf`, which reads the map
   # as an opaque one-draw leaf).
+  # Slice 114ab'': one per-tag arm of a derived case object (before
+  # `leafLayoutOf`, which reads a one-field arm's map as an opaque leaf).
+  let arm = variantArmLayoutOf(n)
+  if arm != nil: return arm
   let someInner = optionSomeInner(n)
   if someInner != nil:
     let pl = partLayoutOf(someInner)

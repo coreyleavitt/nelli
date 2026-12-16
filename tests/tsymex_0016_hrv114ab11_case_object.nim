@@ -95,7 +95,6 @@ suite "114ab'' derived case object":
     check boxHits == 0
     let r = run(arbitrary(Fig), boxGate)
     let y = r.stats.concolicYield
-    checkpoint "concretized " & $y.paramsConcretized
     check y.paramsConcretized == 0
     check y.intendedCovered > 0
     check y.unrelatedCoverage == 0
@@ -151,3 +150,26 @@ suite "114ab'' derived case object":
     let f = replayed(arbitrary(Fig), f1.materialized)
     check f.kind == skBox
     check f.h == 4242
+  test "shrinking heads to the first discriminator value":
+    # the `oneOf` index shrinks toward 0 and its mutes toward muted (the
+    # never-all-muted fallback is arm 0): the first declared tag
+    let r = forAll(arbitrary(Fig), proc(f: Fig) = ensure false)
+    check r.outcome == otFalsified
+    check r.counterexample.get.kind == skDot
+    check r.counterexample.get.id == 0
+    # Under `kind == skDot` the mute mask decides the minimum. The shrinker
+    # lowers the mask's booleans left to right (false = muted) with the index
+    # following toward 0: the first mute lowers freely (skLine or skBox stays
+    # enabled), the second too (skBox stays enabled), and the third cannot
+    # (all muted is the arm-0 fallback, skDot, which passes). The least
+    # failing mask is (muted, muted, enabled): skBox alone, its fields at 0.
+    # skLine needs the second mute enabled, larger at that position, and no
+    # pass trades a mute flag for a dropped arm field, so skBox is the
+    # minimum the per-position reduction justifies.
+    let r2 = forAll(arbitrary(Fig), proc(f: Fig) = ensure f.kind == skDot)
+    check r2.outcome == otFalsified
+    let c2 = r2.counterexample.get
+    check c2.kind == skBox
+    check c2.id == 0
+    check int(c2.w) == 0
+    check c2.h == 0

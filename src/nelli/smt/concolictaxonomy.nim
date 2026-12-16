@@ -32,7 +32,7 @@
 ## (`foldFlipResult`) or one admission decision (`recordAdmitOutcome`) at a
 ## time, keyed by construct.
 
-import std/[tables, strutils, sets, algorithm, typetraits]
+import std/[tables, strutils, sets, algorithm, typetraits, macros]
 import ../choice
 import ./soundness
 import ./errorkind
@@ -871,6 +871,62 @@ func foldBoundEntries*(entries: seq[seq[ConcolicScalar]], isTab, floatKey: bool)
     for e in es.mitems: canonZeroKey(e)
   flattenEntries(es, isTab)
 
+
+type CaseObjectPlan = tuple[ok: bool, disc: string, common: seq[string]]
+
+macro caseObjectPlan(x: typed): CaseObjectPlan =
+  ## Slice 114ab''. The flat-form plan of a case object with ONE top-level
+  ## `case` (no subtype, no nested `case` in an arm): the discriminator's
+  ## name and the common fields' names. `flattenConcolic` emits the cells
+  ## as the walker binds the value: the discriminator, the common fields in
+  ## declaration order, then the selected arm's fields. Any other shape is
+  ## `ok = false` (no flat form). Only names are planned: the values are
+  ## read through `fieldPairs`, which (unlike a field access from this
+  ## module) reads a field the declaring module does not export.
+  let no = quote do: (ok: false, disc: "", common: newSeq[string]())
+  let impl = x.getTypeImpl
+  if impl.kind != nnkObjectTy or impl[1].kind != nnkEmpty or
+     impl[2].kind != nnkRecList:
+    return no
+  var common: seq[string]
+  var rc: NimNode = nil
+  for e in impl[2]:
+    case e.kind
+    of nnkIdentDefs:
+      for j in 0 ..< e.len - 2: common.add e[j].strVal
+    of nnkRecCase:
+      if rc != nil: return no
+      rc = e
+    else: return no
+  if rc == nil: return no
+  for br in rc[1 ..^ 1]:
+    let fs = br[^1]
+    case fs.kind
+    of nnkRecList:
+      for d in fs:
+        if d.kind notin {nnkIdentDefs, nnkNilLit, nnkEmpty}: return no
+    of nnkIdentDefs, nnkNilLit, nnkEmpty: discard
+    else: return no
+  let disc = newLit(rc[0][0].strVal)
+  let cs = newLit(common)
+  quote do: (ok: true, disc: `disc`, common: `cs`)
+
+macro isCaseObject(x: typed): bool =
+  ## Slice 114ab''. Whether `x`'s object type has a `case` section anywhere
+  ## in its field list. Such a value is never flattened through `fields`:
+  ## the iterator compiles for a case object and walks it in declaration
+  ## order, while the walker binds the discriminator first
+  ## (`caseObjectPlan`).
+  let impl = x.getTypeImpl
+  if impl.kind != nnkObjectTy or impl[2].kind != nnkRecList:
+    return newLit(false)
+  proc hasCase(n: NimNode): bool =
+    if n.kind == nnkRecCase: return true
+    for c in n:
+      if hasCase(c): return true
+    false
+  newLit(hasCase(impl[2]))
+
 proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
   ## Flatten a native value into the concrete form, in the order the IR lays
   ## its parts out. False (and `o` unspecified) for a type with no flat form
@@ -934,6 +990,23 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
     for f in fields(x):
       if not flattenConcolic(f, o): return false
     true
+  elif T is object and isCaseObject(x):
+    # Slice 114ab'': a case object flattens as the walker binds it, never
+    # through `fields` alone (declaration order); one whose shape the walker
+    # does not bind has no flat form
+    const plan = caseObjectPlan(x)
+    when not plan.ok: false
+    else:
+      for name, f in fieldPairs(x):
+        when name == plan.disc:
+          if not flattenConcolic(f, o): return false
+      for name, f in fieldPairs(x):
+        when name in plan.common:
+          if not flattenConcolic(f, o): return false
+      for name, f in fieldPairs(x):
+        when name != plan.disc and name notin plan.common:
+          if not flattenConcolic(f, o): return false
+      true
   elif T is object and compiles(for f in fields(x): discard):
     for f in fields(x):
       if not flattenConcolic(f, o): return false

@@ -2058,7 +2058,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ab8 (960->961): an IR if-arm carries its {.cover.} edge slot; an intended claim is confirmed by the aimed arm's native edge; key bytes unchanged.
     ## RFC-0016 slice 114ab8' (961->962): case arms and if/case-expression arms carry their {.cover.} edge slot; key bytes unchanged.
     ## RFC-0016 slice 114ab10 (962->963): a distinct field of a derived object carries its base's concolic layout, and an Option field binds through its none/some `oneOf` arms; key bytes unchanged.
-    check symexWalkerVersion == "963"
+    ## RFC-0016 slice 114ab'' (963->964): a derived case object binds through its per-tag `oneOf` arms (`clVariantArm`); key bytes unchanged.
+    check symexWalkerVersion == "964"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

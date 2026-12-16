@@ -157,6 +157,82 @@ proc fieldValueExpr(ftype: NimNode, selfName: string,
 
 # ---------- object / variant strategy builder ----------
 
+proc caseBranchFields(branch: NimNode): seq[NimNode] =
+  ## The field `IdentDefs` of an `of` branch (one bare `IdentDefs`, a
+  ## `RecList`, or none), or `@[nil]` for a shape this cannot read (a nested
+  ## `case`).
+  let body = branch[^1]
+  case body.kind
+  of nnkRecList:
+    for fd in body:
+      if fd.kind == nnkIdentDefs: result.add fd
+      elif fd.kind notin {nnkNilLit, nnkEmpty}: return @[nil]
+  of nnkIdentDefs: result.add body
+  of nnkNilLit, nnkEmpty: discard
+  else: return @[nil]
+
+proc variantArms(typeIdent, variantCase: NimNode,
+                 commonDefs: seq[NimNode]): seq[NimNode] =
+  ## Slice 114ab''. The per-tag arms of a case object's `oneOf`, in the
+  ## discriminator enum's declaration order, or empty when the discriminator
+  ## is not an enum every value of which names exactly one `of` branch by
+  ## itself (a range label, an `else:`, a nested `case`).
+  let discDef = variantCase[0]
+  let discName = $discDef[0]
+  let enumTy = discDef[1].getTypeImpl
+  if enumTy.kind != nnkEnumTy: return @[]
+  var tags: seq[(NimNode, int64)]
+  var nextOrd = 0'i64
+  for c in enumTy[1 ..^ 1]:
+    if c.kind == nnkEnumFieldDef:
+      if c[1].kind in {nnkIntLit .. nnkUInt64Lit}: nextOrd = c[1].intVal
+      elif c[1].kind == nnkTupleConstr and c[1].len == 2 and
+           c[1][0].kind in {nnkIntLit .. nnkUInt64Lit}:
+        nextOrd = c[1][0].intVal
+      tags.add (c[0], nextOrd)
+    elif c.kind in {nnkSym, nnkIdent}:
+      tags.add (c, nextOrd)
+    else: return @[]
+    inc nextOrd
+  var branchOf = newSeq[NimNode](tags.len)
+  for branch in variantCase[1 ..^ 1]:
+    if branch.kind != nnkOfBranch: return @[]
+    for i in 0 ..< branch.len - 1:
+      let lab = branch[i]
+      var hit = -1
+      for k, (t, o) in tags:
+        if (lab.kind in {nnkSym, nnkIdent} and lab.strVal == t.strVal) or
+           (lab.kind in {nnkIntLit .. nnkUInt64Lit} and lab.intVal == o):
+          hit = k
+      if hit < 0 or branchOf[hit] != nil: return @[]
+      branchOf[hit] = branch
+  for k, (t, _) in tags:
+    let branch = branchOf[k]
+    if branch == nil: return @[]
+    let armDefs = caseBranchFields(branch)
+    if armDefs.len == 1 and armDefs[0] == nil: return @[]
+    var comps, ctorParams: seq[NimNode]
+    let objConstr = newNimNode(nnkObjConstr)
+    objConstr.add typeIdent
+    objConstr.add nnkExprColonExpr.newTree(ident(discName), t)
+    for fd in commonDefs & armDefs:
+      let ftype = fd[fd.len - 2]
+      for i in 0 ..< fd.len - 2:
+        let p = genSym(nskParam, "f" & $comps.len)
+        comps.add fieldStrategyExpr(ftype)
+        ctorParams.add newIdentDefs(p, typeAsTypeSpec(ftype))
+        objConstr.add nnkExprColonExpr.newTree(newIdentNode($fd[i]), p)
+    if comps.len == 0:
+      result.add newCall(bindSym"just", objConstr)
+    else:
+      let ctor = newProc(params = @[typeIdent] & ctorParams,
+                         body = newAssignment(ident"result", objConstr),
+                         procType = nnkLambda)
+      let call = newCall(bindSym"map")
+      for c in comps: call.add c
+      call.add ctor
+      result.add call
+
 proc buildObjectStrategy(typeName, objTy: NimNode, isRef = false): NimNode =
   let recList = objTy[2]
   if recList.kind != nnkRecList:
@@ -320,8 +396,8 @@ proc buildObjectStrategy(typeName, objTy: NimNode, isRef = false): NimNode =
   # T(f1: p1, ..))`. It draws the fields in declaration order from one source,
   # exactly as the inline draws did (the choice sequence is unchanged), and it
   # is the shape `concolicAssist` reads a layout from -- the layout comes from
-  # the same expression that draws the value. A case object keeps the closure
-  # below (its draw count depends on the discriminator; no layout).
+  # the same expression that draws the value. A case object is the per-tag
+  # `oneOf` below (slice 114ab'').
   if not hasSelfRef and variantCase.isNil:
     var comps, ctorParams: seq[NimNode]
     let objConstr = newNimNode(nnkObjConstr)
@@ -341,6 +417,24 @@ proc buildObjectStrategy(typeName, objTy: NimNode, isRef = false): NimNode =
       for c in comps: call.add c
       call.add ctor
       return call
+
+  # Slice 114ab''. A case object over an enum discriminator is a `oneOf`
+  # with one arm per discriminator value, in the enum's declaration order:
+  # each arm is the field-order product of the common fields then the arm's
+  # own, `map(arbitrary(C1), .., arbitrary(A1), .., proc(..): T = T(kind:
+  # <tag>, c1: .., a1: ..))`, or `just(T(kind: <tag>))` for an arm with no
+  # field at all. The layout `concolicAssist` reads is this very expression:
+  # the `oneOf` index is the steering variable and the tag a literal per
+  # arm. The `oneOf` index shrinks toward the first arm (and the swarm mutes
+  # toward the first arm too, the never-all-muted fallback), so a shrunk
+  # value heads to the first declared tag, as the `enums` index draw did.
+  # Any other discriminator (a bool, an int range, a label range, an
+  # `else:`) keeps the inline draws below.
+  if not hasSelfRef and not variantCase.isNil:
+    let arms = variantArms(typeIdent, variantCase, commonDefs)
+    if arms.len > 0:
+      let bracket = newTree(nnkBracket, arms)
+      return newCall(bindSym"oneOf", bracket)
 
   if not hasSelfRef:
     let srcSym = genSym(nskParam, "src")

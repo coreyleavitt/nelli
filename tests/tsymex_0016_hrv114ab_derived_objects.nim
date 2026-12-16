@@ -2,8 +2,9 @@
 ## of an object or ref object type is `map(arbitrary(F1), .., arbitrary(Fn),
 ## ctor)` -- the product combinator the layout already reads -- so the draws
 ## the layout lists ARE the draws the value is built from, and a field of a
-## derived type is steerable. A case object, or a constructor that is not the
-## fields in declaration order, declines the whole parameter.
+## derived type is steerable. A constructor that is not the fields in
+## declaration order declines the whole parameter. (A case object declined
+## here too until slice 114ab'', which derives it as a per-tag `oneOf`.)
 
 import std/[unittest, strutils]
 import nelli
@@ -117,13 +118,20 @@ suite "114ab derived objects":
     let strat = arbitrary(RObj)
     check plain(strat, refGate).coverageHits == 1
     reached run(strat, refGate)
-  test "a case object stays unsteered (declined whole, never a prefix)":
-    claimsNothing run(arbitrary(Var), varGate)
+  test "a case object is bound through its per-tag arms (slice 114ab'')":
+    # Bound, not declined free; the per-arm goals are pinned in
+    # `tsymex_0016_hrv114ab11_case_object.nim`.
+    let r = run(arbitrary(Var), varGate)
+    check r.stats.concolicYield.paramsConcretized == 0
+    check r.stats.concolicYield.intendedCovered > 0
   test "the derived strategies draw the choice sequence they always did":
     check drawFp(arbitrary(Rec), 7'u64) == "15:0:72077CEAB2B0766D"
     check drawFp(arbitrary(Outer), 7'u64) == "20:0:9724FF0728B46FBB"
     check drawFp(arbitrary(RObj), 7'u64) == "10:0:F545D4054C4277B4"
-    check drawFp(arbitrary(Var), 7'u64) == "10:0:30F2ACCB4B3E0F6B"
+    # re-recorded by slice 114ab'' (was "10:0:30F2ACCB4B3E0F6B"): a case
+    # object now draws as a per-tag `oneOf` (arm mutes, then the arm index,
+    # then the arm's fields) instead of the inline tag-then-fields draws
+    check drawFp(arbitrary(Var), 7'u64) == "20:0:922D54A417F9A8F5"
   test "twin: an infeasible gate over a derived object claims nothing":
     # bound (nothing concretized), yet the gate cannot be claimed
     let r = run(arbitrary(Rec), infeasibleGate)

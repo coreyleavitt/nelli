@@ -219,8 +219,16 @@ suite "tsymex_rfc0005_s8cq_byvalue9":
     # RFC-0016 INT-tri1: a varargs formal packed from `gs` shares its memory.
     check parseInt(symexWalkerVersion) >= 744
   test "verdicts against Nim":
-    pin(pChain, "chain_r50", true, sxUnknown)
-    pin(pChain, "chain_rx", false, sxUnknown)
+    # RFC-0016 HRV-85h (walker 903): exact. `vchain(gs)` hands `v` the
+    # address of the global `gs`, which `gw` names, so `vchain` is
+    # specialised with `v` spelled as `gs` (`varGlobalAliasBinds`); the inner
+    # `gw(gs)` is a by-value seq actual whose global `gw` writes elements of,
+    # so `gw` is specialised with `a` spelled as `gs` (PRC-05c
+    # `globalAliasBinds`). One location by both names, as Nim's. The twins
+    # (another element, a read first, a copied type, a large object) are
+    # `tsymex_0016_hrv85h_varchain`.
+    pin(pChain, "chain_r50", true, sxSat)
+    pin(pChain, "chain_rx", false, sxUnsat)
     pin(pMeth, "meth_r50", true, sxUnknown)
     pin(pMeth, "meth_rx", false, sxUnknown)
     pin(pCb2, "cb2_r50", true, sxUnknown)

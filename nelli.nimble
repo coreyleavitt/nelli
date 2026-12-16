@@ -2788,6 +2788,7 @@ task test, "Run the test suite":
             "tsymex_0016_int30_refcfiber",
             "tsymex_0016_ci_stdlibeq",
             "tsymex_0016_hrv85h_aliasheap",
+            "tsymex_0016_hrv85h_varchain",
             "tsymex_rfc0005_r1_keyflags",
             "tsymex_rfc0005_r1_keyimpl",
             "tsymex_rfc0005_r1_keymethod",

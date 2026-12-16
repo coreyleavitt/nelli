@@ -8475,3 +8475,22 @@ Neighbours (rc 0, OK/FAILED): tableset 16/0, tablegrow 13/0, tablegrow_reach 4/0
 
 Findings: (1) an infeasible VALUE gate on a table (`getOrDefault(k) == out_of_domain`) reports intendedCovered ~58 for int values too (pre-existing; the native run never reaches it); the twin uses an infeasible `len` gate for the claims-nothing check plus a native `coverageHits == 1` check for the out-of-domain value. Unverified: why that claim is counted. (2) The RED commit 1ae57357 also contains the one-line admission (committed together by mistake).
 Still declines: float32 and container table values, NaN key, float values growing a table, OrderedTable, cpp/eos not run.
+
+## 2026-12-15 Slice 114z: a float32 strategy, steered by concolic -- wip/w5-xconj
+
+Closes the precision gap 114n recorded ("no float32 strategy exists").
+
+Strategy: `float32s(min, max, allowNan)` (`strategy.nim`, beside `floats`) draws the existing float64 choice and rounds it to nearest-even float32 (Hypothesis' `floats(width=32)`). The bounds are float32 values and rounding is monotone, so every result lies in `[min, max]`; NaN and +-Inf stay. No new draw kind: the choice IR, shrinking (toward 0), replay and the corpus format are unchanged. Digest `float32s:min=..;max=..;nan=..`.
+
+Concolic: `float32s` is a leaf like `floats` (`leafLayoutBase`). `bindLayout` and the scalar-param path (`smt/runtime.nim`) bind a float32 param or leaf as `concolicLinkedFloat32`: the float64 draw variable under `fp.to_fp` to Float32, RNE (the walker's own `toFloat32` form, no second conversion). The solver solves the float64 draw directly, so no inversion; `materializeConcolicModel` reads the draw back as for `floats`. The bound value is the native flattening (the float32 widened to float64 bits). A drawn `Table` key or `HashSet` element of float32 is admitted (key kinds, NaN decline, `foldBoundEntries` zero fold now cover float32). A param from an opaque `map` over a float draw stays free (114n's "float32 set claims nothing" pin is still true and kept: it names the opaque map).
+
+Walker 952 -> 953 (changelog line; CR2 pin and the new file's floor pin updated).
+
+RED (API present, concolic leaf reverted): `an exact float32 gate that needs the rounding is reached`, `a float32 threshold band is reached`, `a float32-keyed drawn table reaches its gate` FAILED; the property tests and the infeasible twins OK. (Log `114z-red2.log`.) With no API the file does not compile.
+GREEN: `tsymex_0016_hrv114z_float32` 8 OK / 0 FAILED. The rounding test also pins `y + 1.0'f32 == y and y < 2e7`, which a float64 model of `y` cannot satisfy, so the rounding is load-bearing beyond equality.
+
+Mutations (reverted): (a) the leaf binds the param as the float64 draw (no `fp.to_fp`): the three reach tests FAILED (the exact-equality, band and table reaches); property tests and twins OK. (b) `float32s` truncates toward zero instead of rounding: `a result is the float64 draw rounded to float32` FAILED, and the three reaches FAILED (the native replay no longer matches the solved value).
+
+Neighbours (c, rc 0, OK/FAILED): hrv114n2_float_values 8/0; hrv13h_tableset 16/0; hrv81d_floatset 13/0; hrv13c_concolic_draws 7/0; hrv114v2_float_map 8/0; tfuzzconcolicbridge 13/0; CR2_cachekey 12/0; k2a_census 24/0. No test lists the strategy set by name (no universe/inventory entry to add).
+
+Still declines: float32 as a table VALUE (value kinds remain int, bool, string, float64); a NaN float32 key; a `float32` from an opaque `map` over a float draw; `derive`'s float32 strategy (still `map(floats(..))`, opaque, not switched to `float32s`: a follow-up). Not run: cpp, eos, any sweep or gate.

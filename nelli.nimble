@@ -2195,6 +2195,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114ab_derived_objects",
             "tsymex_0016_hrv114ab2_derived_fields",
             "tsymex_0016_hrv114ab6_intended_honest",
+            "tsymex_0016_hrv114ab6r_bound_evidence",
             "tsymex_0016_hrv114ab5_nested_ref",
             "tsymex_0016_hrv114ab9_nilable_ref",
             "tsymex_0016_hrv114ab9_splices",

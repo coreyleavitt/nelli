@@ -14,6 +14,42 @@
 import std/[unittest, strutils]
 import nelli/smt/vm_alias_guard
 
+# A compile-time routine that RETURNS a compile-time global hands back a copy:
+# a `let` bound to the call does not follow later in-place changes of the
+# global (the getters the 114w6 audit listed: seq, object, index of a seq, set,
+# string). Each call takes a non-constant argument, as every real caller's does:
+# an all-constant call of a compileTime proc is folded during semantic
+# analysis, before the global holds anything, and reads as aliasing.
+import std/sets
+type FixObj = object
+  a: seq[int]
+  n: int
+var fixSeq {.compileTime.}: seq[int]
+var fixRows {.compileTime.}: seq[seq[int]]
+var fixObj {.compileTime.}: FixObj
+var fixSet {.compileTime.}: HashSet[string]
+var fixStr {.compileTime.}: string
+proc fixGetSeq(k: int): seq[int] {.compileTime.} = result = fixSeq
+proc fixGetRow(k: int): seq[int] {.compileTime.} = fixRows[k]
+proc fixGetObj(k: int): FixObj {.compileTime.} = fixObj
+proc fixGetSet(k: int): HashSet[string] {.compileTime.} = fixSet
+proc fixGetStr(k: int): string {.compileTime.} = fixStr
+proc getterResultsAreCopies(k: int): bool {.compileTime.} =
+  fixSeq = @[1]; fixRows = @[@[1]]; fixObj = FixObj(a: @[1], n: 1)
+  fixSet = initHashSet[string](); fixSet.incl "a"; fixStr = "a"
+  let s = fixGetSeq(k)
+  let r = fixGetRow(k)
+  let o = fixGetObj(k)
+  let h = fixGetSet(k)
+  let t = fixGetStr(k)
+  fixSeq.add 2; fixSeq[0] = 9
+  fixRows[0].add 2; fixRows[0][0] = 9
+  fixObj.a.add 2; fixObj.n = 5
+  fixSet.incl "b"; fixStr.add "b"
+  s == @[1] and r == @[1] and o.a == @[1] and o.n == 1 and h.len == 1 and
+    t == "a"
+const gettersCopy = getterResultsAreCopies(0)
+
 suite "tsymex_0016_hrv114w9_ct_alias":
   test "one report names a let hazard, a param hazard, an audit error and an unforced generic":
     let r = vmGuardViolationReport("14-file scope",
@@ -45,3 +81,6 @@ suite "tsymex_0016_hrv114w9_ct_alias":
 
   test "no recorded violation means no failure text":
     check vmGuardFailText(@[]) == ""
+
+  test "a let bound to a getter's result is independent of the global it returns":
+    check gettersCopy

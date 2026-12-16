@@ -8356,3 +8356,57 @@ return a global of an aliasing type: `scoped_names.seenModuleGlobals`
 NimNode-returning ones (`parsedAsts`, `bodyAsts`) are refs and excluded.
 Follow-up: audit each caller for a `let` that is then followed by an in-place
 change of the global, or return a copy.
+
+## 2026-12-15 Slice 114w6'''': getters that return a global do NOT alias; no guard extension -- wip/w5-xconj
+
+**Result.** The gap recorded by 114w6''' (a `let` bound to a call of a routine
+returning a compile-time global aliases it) is a probe artifact. The guard is
+not extended, no site changes, no `var` is needed at any call site.
+
+**Why the earlier probe misled.** `vmalias/repro4.nim` called `getStr()` with
+no arguments from inside a `{.compileTime.}` proc. Nim folds a call of a
+compileTime routine whose arguments are all constant during semantic analysis,
+before the global holds anything, so the `let` held the empty default and read
+as "ALIASED" (the same fold made `var x = getExp()` read as aliased, and a
+global seq/table "empty" in the callee). Evidence: `vmalias/repro8.nim` (all
+constant calls, in a proc): `ALIASED let getRes`, `let getRet`, `let getExp`,
+`var getExp`, then "index out of bounds, the container is empty" inside a
+getter that had just been filled. The same shapes with a non-constant argument
+(`vmalias/repro9.nim`, every getter takes `k: int`, each probe in its own
+proc, global set by a `setup()` call): all 21 print `copy`.
+
+**Probe table (repro9, `let` unless noted; the global is changed in place or
+reassigned after the binding).**
+- `result = g`, `return g`, expression body `g` (seq): copy
+- `var x = getExp()`: copy
+- `g[0] = 9`, `g = @[7, 8]` after the `let`: copy
+- Table-style index getter `tab[k]` (modelled as `seq[seq[int]]` indexed by `k`),
+  `result = tab[k]`, `var` binding, `tab[0].add 2`, `tab[0][0] = 9`: copy
+- HashSet getter + `incl`, string getter + `add` / reassign: copy
+- object getter + `go.a.add`, `go.n = 5`, `go.a[0] = 9`: copy
+- explicit copies (`@g`, `var t = g; t`, loop, `@(tab[k])`, `O(a: @(go.a), ..)`): copy
+
+So none of `scoped_names.seenModuleGlobals`, `enterNameScope`, the
+`check_options` accessors (`moduleScans[k]`, `moduleDefsCache[k]`,
+`configImportWhy`), or `proc_lift.routineUndefinedMemoised` can leak through a
+`let` at a call site. Nothing was changed in them.
+
+**Contrast that stays true.** A getter that returns `var T` does alias, and the
+existing guard (`calleeReturnsVar`) already covers it: with the fixture's
+`fixGetSeq` made `var seq[int]` the new test FAILED
+(`Check failed: gettersCopy`, `xconj-mut.log`), then reverted.
+
+**Test.** `tests/tsymex_0016_hrv114w9_ct_alias.nim` 6 OK (was 5): "a let bound
+to a getter's result is independent of the global it returns" pins seq,
+seq-of-seq index, object, set and string getters, each bound by `let` and the
+global then changed in place, with non-constant call arguments.
+
+**Neighbours, 0 FAILED each.** s8ab 30, 114w8_firstdraw_free 6, 13h_declines 6,
+k2a_census 24, CR2_cachekey 12, s8x_vm_alias 7, danger 8, N2_kindgate_audit 6.
+No source change, no walker bump, census untouched. cpp, sweeps, gate not run.
+
+**Side finding (not acted on).** The semantic-time fold of all-constant
+compileTime calls inside a compileTime proc body means a zero-argument getter
+called as `let x = getter()` in such a body reads the global as it stands at
+SEM time, not run time. Not seen in the audited getters; worth a look if a
+zero-argument getter is ever called from a compileTime proc body.

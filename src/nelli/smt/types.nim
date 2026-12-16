@@ -2568,6 +2568,17 @@ type
                                      ## (`heap_model.unionImageProgram`).
                                      ## Derived from the bodies' `@on{...}`
                                      ## scopes, so the key holds it already.
+    pointeeShapes*: Table[string, IRType]
+                                     ## RFC-0016 HRV-114ab9a. The full shape
+                                     ## of each named object a ref-typed
+                                     ## field of a parameter points to, by
+                                     ## `nominalId`: such a field's IR
+                                     ## pointee is a fieldless placeholder
+                                     ## (`namedRefPlaceholder`), and the
+                                     ## concolic layout binder and the
+                                     ## mapped-output prediction read the
+                                     ## cell by this shape
+                                     ## (`runtime.resolvePointee`).
 
   CallStat* = object
     name*:      string

@@ -44912,6 +44912,9 @@ type
     dupUnprobed*: seq[NimNode]
                               ## RFC-0016 PRC-44 (`dupHookProbes`).
     fieldImage*: bool         ## RFC-0016 int6-f (`SymexProgram.fieldImage`).
+    pointeeShapesNimNode*: NimNode
+                              ## RFC-0016 HRV-114ab9a. Emit-time AST yielding
+                              ## `SymexProgram.pointeeShapes`.
 
 func isLiteralInit(v: NimNode): bool =
   ## RFC-0005 S8as. `v` is a literal, possibly behind the conversion Nim
@@ -45020,6 +45023,57 @@ proc emitProcs(procs: Table[string, ProcSig]): NimNode =
     result.add newAssignment(
       newTree(nnkBracketExpr, tableId, newLit(name)),
       emitProcSig(sig))
+  result.add tableId
+  result = newTree(nnkBlockStmt, newEmptyNode(), result)
+
+proc collectPointeeShapes(ty: IRType; acc: var Table[string, IRType];
+                          seen: var HashSet[string]) =
+  ## RFC-0016 HRV-114ab9a. The full shape of every named object a placeholder
+  ## pointee in `ty` names (`namedRefPlaceholder`: a ref-typed object field
+  ## carries only the object's name), by `nominalId`, classified from the
+  ## symbol the placeholder was keyed by, and of the placeholders inside it.
+  ## A placeholder without a symbol, or whose symbol does not classify to a
+  ## plain fielded object of the same nominal id, records nothing: it stays
+  ## unresolved and its readers decline.
+  if ty == nil: return
+  case ty.kind
+  of itTuple:
+    if ty.isPlaceholder:
+      if ty.nominalId.len == 0 or seen.containsOrIncl(ty.nominalId): return
+      let sym = witnessTypeSym(ty)
+      if sym == nil: return
+      let full = classifyType(sym).ty
+      let pointee =
+        if full != nil and full.kind == itRef: full.refPointeeTy
+        elif full != nil and full.kind == itPtr: full.ptrPointeeTy
+        else: full
+      if pointee == nil or pointee.kind != itTuple or pointee.isPlaceholder or
+         pointee.nominalId != ty.nominalId:
+        return
+      acc[ty.nominalId] = pointee
+      for f in pointee.fields: collectPointeeShapes(f, acc, seen)
+    else:
+      for f in ty.fields: collectPointeeShapes(f, acc, seen)
+  of itRef: collectPointeeShapes(ty.refPointeeTy, acc, seen)
+  of itPtr: collectPointeeShapes(ty.ptrPointeeTy, acc, seen)
+  of itArray: collectPointeeShapes(ty.elemTy, acc, seen)
+  of itSeq: collectPointeeShapes(ty.seqElemTy, acc, seen)
+  of itDistinct: collectPointeeShapes(ty.distinctBase, acc, seen)
+  else: discard
+
+proc emitPointeeShapes(params: seq[IRParam]): NimNode =
+  ## RFC-0016 HRV-114ab9a. `SymexProgram.pointeeShapes` for `params`.
+  var acc: Table[string, IRType]
+  var seen: HashSet[string]
+  for p in params: collectPointeeShapes(p.ty, acc, seen)
+  let tableId = genSym(nskVar, "shapes")
+  result = newStmtList()
+  result.add newVarStmt(tableId,
+    newCall(newTree(nnkBracketExpr, bindSym"initTable",
+                                     bindSym"string", bindSym"IRType")))
+  for id, t in acc:
+    result.add newAssignment(
+      newTree(nnkBracketExpr, tableId, newLit(id)), emitIRType(t))
   result.add tableId
   result = newTree(nnkBlockStmt, newEmptyNode(), result)
 
@@ -45511,6 +45565,7 @@ proc parseProc*(procDef: NimNode, maxInstantiationsPerProc = 0): ParseResult =
   result.fieldImage = coField notin buildSemantics.checks or
                       ctx.fieldsUncheckedSomewhere   ## RFC-0016 int6-f
   result.userExnHierarchyNimNode = emitStrStrTable(ctx.userExnHierarchy)
+  result.pointeeShapesNimNode = emitPointeeShapes(params)   ## HRV-114ab9a
   # RFC-0005 S8as: after every routine is parsed, so every global the walk
   # can reach has been named.
   result.globals = collectGlobals(ctx)

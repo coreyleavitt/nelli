@@ -14057,12 +14057,18 @@ proc selectKeysOver(ctx: Z3Context; roots: seq[Z3Bool]; arr: RawZ3Ast
     for i in 0 ..< n: stack.add Z3_get_app_arg(ctx.raw, app, cuint(i))
   some(keys)
 
-var boundPointees {.threadvar.}: Table[string, IRType]
-  ## RFC-0016 HRV-114ab5': the full pointee of each ref cell the collect's
-  ## layout binder allocated, by `refPointeeTypeId`. A ref-typed object
-  ## field's IR pointee is a named placeholder with no fields
-  ## (`namedRefPlaceholder`); the prediction reads the cell by the shape the
-  ## binder stored, which is the same nominal type.
+var collectPointeeShapes {.threadvar.}: Table[string, IRType]
+  ## RFC-0016 HRV-114ab9a: the collected program's `pointeeShapes`, set at
+  ## `runConcolicCollectImpl` entry.
+
+proc resolvePointee(ty: IRType): IRType =
+  ## RFC-0016 HRV-114ab9a. `ty` at its full shape. A ref-typed object field's
+  ## IR pointee is a named placeholder with no fields (`namedRefPlaceholder`);
+  ## it resolves to the shape the parser classified for that nominal type
+  ## (`SymexProgram.pointeeShapes`), or to nil when none is known: never an
+  ## empty object, and never a guessed shape.
+  if ty == nil or not ty.isPlaceholder: return ty
+  collectPointeeShapes.getOrDefault(ty.nominalId, nil)
 
 proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
                        roots: seq[Z3Bool] = @[]; p: Path = nil): bool =
@@ -14119,10 +14125,8 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       if nilNow: return true
       # A placeholder pointee states no fields: read the cell by the shape
       # the binder stored, or make no prediction (never an empty object).
-      var pointee = sv.refPointee
-      if pointee.isPlaceholder:
-        pointee = boundPointees.getOrDefault(refPointeeTypeId(pointee), nil)
-        if pointee == nil: return false
+      let pointee = resolvePointee(sv.refPointee)
+      if pointee == nil: return false
       flattenModelValue(m, addrCellValue(ctx, p, pointee, sv.refAst),
                         o, roots, p)
     of svSeq:
@@ -14529,7 +14533,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   # field's cell is allocated on (`bindLayout`'s ref arm); its condition
   # joins `initialPC` and its heaps seed the initial path.
   let allocPath = Path()
-  boundPointees.clear()
+  collectPointeeShapes = prog.pointeeShapes   # RFC-0016 HRV-114ab9a
   proc bindLayout(ty: IRType, lay: ConcolicLayout, name: string, cur: var int,
                   trailing, stringBacked: bool, ok: var bool): SymVal =
     ## `ok` turns false when the layout does not explain the trace.
@@ -14605,7 +14609,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         # type's constructor always allocates (derive.nim): the field is a
         # fresh, live cell holding the pointee its draws build. Only a
         # direct self-reference leaf is nil, and that has no product layout.
-        let pointee = ty.refPointeeTy
+        # HRV-114ab9a: a ref-typed field's placeholder pointee is read at
+        # the full shape the parser classified for it, or declines.
+        let pointee = resolvePointee(ty.refPointeeTy)
         if pointee == nil or pointee.kind != itTuple or
            not fieldSplitPointee(pointee) or hierChain(pointee).len > 1 or
            pointee.hasValueTag or pointee.fields.len != lay.parts.len:
@@ -14619,7 +14625,6 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         assertFreshness(ctx, allocPath, typeId, newRef, settings)
         noteAllocation(ctx, newRef)   # INT-82: apart from the entry state
         discard addrCellStore(ctx, allocPath, pointee, newRef, pv)
-        boundPointees[typeId] = pointee
         return SymVal(kind: svRef, refAst: newRef, refPointee: pointee)
       if ty.kind != itTuple or isCStringTy(ty) or ty.hasValueTag or
          ty.fields.len != lay.parts.len:

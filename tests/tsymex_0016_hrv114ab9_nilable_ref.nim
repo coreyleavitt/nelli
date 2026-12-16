@@ -49,8 +49,10 @@ proc paramGate(h: Holder) {.cover.} =
   else: discard "miss"
 
 proc paramTwinGate(h: Holder) {.cover.} =
-  ## `a` cannot be two values: unreachable
-  if h.r.a == 777 and h.r.a == 778: inc paramTwinHits
+  ## `a` cannot exceed itself: unreachable. One condition, so no edge of
+  ## the gate is feasible (a conjunction's first conjunct is a real flip
+  ## target once the ref binds).
+  if h.r.a > h.r.a: inc paramTwinHits
   else: discard "miss"
 
 proc mkHolder(r: InnerR; k: int): Holder = Holder(r: r, k: k)
@@ -126,7 +128,7 @@ suite "114ab9 nil-capable ref fields":
     check r.stats.concolicYield.intendedCovered > 0
     check paramHits > 0
     check r.coverageHits == 2
-  test "INFEASIBLE: a map parameter's ref field cannot hold two values":
+  test "INFEASIBLE: a map parameter's ref field cannot exceed itself":
     paramTwinHits = 0
     let r = run(fromParam(), paramTwinGate)
     check r.stats.concolicYield.intendedCovered == 0

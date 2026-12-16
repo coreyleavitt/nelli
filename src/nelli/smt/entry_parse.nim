@@ -176,6 +176,7 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
   let digest = newLit(ik.digest)
   let open = newLit(ik.open)
   let fieldImage = newLit(p.fieldImage)   ## RFC-0016 int6-f
+  let shapesExpr = p.pointeeShapesNimNode  ## RFC-0016 HRV-114ab9a
   # RFC-0016 D1 (stack): the IR is built in a proc of its own. Inline, every
   # temporary of every IR node lands in the CALLER's frame, and a module top
   # level with many entry calls is one C function (`NimMainModule`); an MSVC
@@ -197,7 +198,7 @@ proc entryParse*(fn: NimNode; apiName: string; settings: SymexSettings;
                      retTy: `rtExpr`, userExnHierarchy: `uxhExpr`,
                      parseErrors: `peExpr`, annotationViolations: `avExpr`,
                      implDigest: `digest`, implOpen: `open`,
-                     fieldImage: `fieldImage`)
+                     fieldImage: `fieldImage`, pointeeShapes: `shapesExpr`)
       var `progSym` = `build`()
       `progSym`.globals = `glExpr`
       `progSym`

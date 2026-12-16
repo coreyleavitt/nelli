@@ -12123,16 +12123,18 @@ proc dedupedMsgCount(src: seq[SymexErrorInfo]): int =
   for e in dedupedByMsg(src):
     inc result
 
-proc publishLiveSinks(w: var WalkCtx) =
-  ## Make `w` the live walk: seed its sinks with every ref sort, nil const,
-  ## distinct sort and closure symbol/body the env setup allocated before the
-  ## walk (`currentLowerSinks` was nil then, so the `sync*` deposits were
-  ## dropped and only the threadvar caches hold them), then publish
-  ## `currentLowerSinks`/`currentWalkCtxPtr`. A parameter's ref sort is minted
+proc seedLiveSinks(w: var WalkCtx) =
+  ## Seed `w`'s sinks with every ref sort, nil const, distinct sort and
+  ## closure symbol/body the env setup allocated before the walk
+  ## (`currentLowerSinks` was nil then, so the `sync*` deposits were dropped
+  ## and only the threadvar caches hold them). The caller then publishes
+  ## `currentLowerSinks`/`currentWalkCtxPtr` itself, beside the walk it
+  ## starts, so every driver's set pairs visibly with its clear (the d3
+  ## census counts them). A parameter's ref sort is minted
   ## in env setup (`allocateSym`), and an in-walk `allocRefSort` of an already
   ## cached sort never re-syncs, so a walk published without this seeding
   ## misses its `nilConsts` key at the first deref (`nilDerefFork`). Every
-  ## walk driver publishes through here (RFC-0016 HRV-114ab5).
+  ## walk driver seeds through here (RFC-0016 HRV-114ab5).
   for tid, srt in currentRefSorts:
     if not w.sinks.refSorts.hasKey(tid): w.sinks.refSorts[tid] = srt
   for tid, nc in currentNilConsts:
@@ -12145,8 +12147,6 @@ proc publishLiveSinks(w: var WalkCtx) =
     if not w.sinks.closureSyms.hasKey(ck): w.sinks.closureSyms[ck] = fd
   for sk, cb in currentClosureBodies:
     if not w.sinks.closureBodies.hasKey(sk): w.sinks.closureBodies[sk] = cb
-  currentLowerSinks = addr w.sinks
-  currentWalkCtxPtr = addr w
 
 proc reachJoinParseErrors(parseErrors, walkRecords: seq[SymexErrorInfo]):
     seq[SymexErrorInfo] =
@@ -12283,7 +12283,9 @@ proc verifyTailDefinedKinds(prog: SymexProgram; settings: SymexSettings;
                            sutRetTy: prog.retTy,
                            globals: globalsTable(prog.globals)),
   )
-  publishLiveSinks(w)
+  seedLiveSinks(w)
+  currentLowerSinks = addr w.sinks
+  currentWalkCtxPtr = addr w
   let initial = initialWalkPath(initialPC, env)
   discard walk(prog.body, @[initial], w)
   currentLowerSinks = nil
@@ -12763,8 +12765,10 @@ proc runSymexImpl(prog: SymexProgram,
   # or try/finally here — Nim's c backend goto-exception model can silently
   # swallow re-raises from nested try blocks, breaking exception propagation.
   # CR-9 Stage 4: the caches env setup allocated (while `sync*` were no-ops)
-  # seed the live sinks before the walk reads them (`publishLiveSinks`).
-  publishLiveSinks(w)
+  # seed the live sinks before the walk reads them (`seedLiveSinks`).
+  seedLiveSinks(w)
+  currentLowerSinks = addr w.sinks
+  currentWalkCtxPtr = addr w
   discard walk(prog.body, @[initial], w)
   if walkWorkExhausted:
     # RFC-0016 K7. The one `ckWalkWork` site: the walk's checks spent
@@ -16180,7 +16184,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   # RFC-0016 HRV-114ab5: this driver published the sinks unseeded, so a
   # parameter's pre-walk ref sort (a derived object's nested ref field) had
   # no `nilConsts` entry and its first deref raised `KeyError`.
-  publishLiveSinks(w)
+  seedLiveSinks(w)
+  currentLowerSinks = addr w.sinks
+  currentWalkCtxPtr = addr w
   # RFC-0016 HRV-114ab5': the derived nested ref cells bound above.
   for c in allocPath.pc: initialPC.add c
   let initial = initialWalkPath(initialPC, env)

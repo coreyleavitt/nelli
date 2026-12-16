@@ -289,6 +289,7 @@ const
     ("exits.nim", "the exit channels, called by the walker not part of it"),
     ("concolictaxonomy.nim", "the concolic taxonomy (data)"),
     ("groundfold.nim", "INT-124b: folds numeral-only terms, z3 and stdlib only"),
+    ("transparency.nim", "114u: the Z3-free combinator-descriptor algebra; runtime reads its predicate type and the non-raising `evalPredicateChecked` only, no threadvar"),
     ("termtable.nim", "INT-124b: the per-context term table, z3 and stdlib only")]
 
 suite "RFC-0016 D3: codeOf reads code, not comments or strings":
@@ -1151,7 +1152,7 @@ suite "RFC-0016 INT-34 B4: the lower_expr leaf":
     for l in le.splitLines:
       if l.startsWith("var ") and "{.threadvar.}" in l:
         tvs.add leadIdent(l[4 .. ^1])
-    check tvs.len == 30   # 5 from R0, 25 from R1 (`injectedShape` sits in a `when`)
+    check tvs.len == 33   # 5 from R0, 25 from R1 (`injectedShape` sits in a `when`); +2 HRV-13h (mintLogDepth, mintLog), +1 HRV-114ab6 (freshNilLog)
     for n in tvs:
       checkpoint n
       if n in leNotPerRun:
@@ -1531,7 +1532,7 @@ suite "RFC-0016 INT-34 B6b: the walk_expr leaf":
     for l in we.splitLines:
       if l.startsWith("var ") and "{.threadvar.}" in l:
         tvs.add leadIdent(l[4 .. ^1])
-    check tvs.len == 7   # 5 from R0, 2 from R4
+    check tvs.len == 9   # 5 from R0, 2 from R4, 2 from slice 114o'''' (currentCallerSurvivorPc, closureBodyCallerSurvivorPc)
     for n in tvs:
       checkpoint n
       if n in wexNotPerRun:
@@ -1551,7 +1552,7 @@ suite "RFC-0016 INT-34 B6b: the walk_expr leaf":
         checkpoint name
         check body.contains(name)
         inc n
-    check n == 7
+    check n == 9   # + slice 114o'''': the two survivor-pc stacks
 
   test "resetSymexRunState calls resetWalkExprState and no longer resets its threadvars":
     let rt = readSmt("runtime.nim")

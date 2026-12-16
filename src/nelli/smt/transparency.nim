@@ -16,11 +16,13 @@
 ## pure functions, usable both at macro-expansion time (`fuzzmacro.nim`
 ## walks the captured strategy AST and classifies each combinator through
 ## it) and in ordinary test code (the algebra is exercised directly, no
-## walker/Z3 involved). `smt/runtime.nim` never imports this module: the
-## macro flattens a *finished* descriptor into the primitive fields of a
-## `ConcolicParamBinding` (drawIndex/coefficients/conjunct list) at
-## expansion time, so the Z3-facing runtime only ever sees plain
-## int64/enum data, not this module's ref-based tree.
+## walker/Z3 involved). The macro flattens a *finished* descriptor into the
+## primitive fields of a `ConcolicParamBinding` (drawIndex/coefficients/
+## conjunct list) at expansion time, so the Z3-facing runtime never sees
+## this module's ref-based tree. Since slice 114u `smt/runtime.nim` imports
+## only `PredicateSpec`/`PredOp` and the non-raising `evalPredicateChecked`
+## (it is listed in the d3 census's `noWalkerSites`), so a raise or a
+## threadvar added here reaches the walker unaudited: keep it pure.
 ##
 ## ---- The `∘` direction (PINNED) -------------------------------------------
 ##

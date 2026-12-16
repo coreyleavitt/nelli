@@ -2498,6 +2498,9 @@ var mintLogDepth* {.threadvar.}: int
   ## (`applyClosureGround`): `freshRetSym` then records the leaves of every
   ## call result it mints in `mintLog`.
 var mintLog* {.threadvar.}: seq[Z3AnyAst]
+  ## The leaf terms minted by `freshRetSym` during the open descent(s), as
+  ## owning handles (an id of a live term is never reused). A descent reads
+  ## the entries from the length it saw at its start.
 var freshNilLog* {.threadvar.}: seq[Z3Bool]
   ## RFC-0016 HRV-114ab6. While a closure body is descended, every
   ## `newRef != nil` fact `assertFreshness` states for an allocation in it.
@@ -2505,9 +2508,6 @@ var freshNilLog* {.threadvar.}: seq[Z3Bool]
   ## arm's guard must not hold it: a guard the solver may falsify by setting
   ## the fresh address to nil leaves the call's result (that address) free
   ## (`flushArms` hoists it). Read and reset beside `mintLog`.
-  ## The leaf terms minted by `freshRetSym` during the open descent(s), as
-  ## owning handles (an id of a live term is never reused). A descent reads
-  ## the entries from the length it saw at its start.
 
 proc noteMinted(sv: SymVal)   ## forward: defined after `svAsts`
 
@@ -7605,6 +7605,12 @@ proc resetLowerExprState*() =
   glWatched = initHashSet[string]()   ## RFC-0005 S8bz
   glVarGlobal = initTable[string, string]()   ## RFC-0005 batch 11
   noinitSerial = 0                    ## RFC-0005 S8bz
+  # RFC-0016 HRV-13h/HRV-114ab6: a run that raised out of a closure descent
+  # left the depth nonzero (every later mint logged) and the logs holding
+  # terms of the freed context.
+  mintLogDepth = 0
+  mintLog = @[]
+  freshNilLog = @[]
 
 # RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
 # default on `releaseSymexThreadState` (src/nelli/thread_state.nim), so
@@ -7620,7 +7626,8 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     uninitSeqBaseIds, uninitSeqAliases, uninitAliasHeld, uninitArrKinds,
     pendingPtrCompares, bvIvlDeclKinds, glUnwrittenCtx, glUnwritten,
     glPartHavoc, glWatched, glVarGlobal, glUnwrittenAsts, lowerAsReceiver,
-    globalEntryVals, noinitSerial, callGuardedNames)
+    globalEntryVals, noinitSerial, callGuardedNames, mintLogDepth, mintLog,
+    freshNilLog)
   when defined(symexTestInjectWalkerFault):
     releaseToDefault(injectedShape)
 

@@ -1206,6 +1206,44 @@ proc productComponents(n: NimNode): seq[NimNode] =
     if e.kind != nnkSym or e != pl.vars[k]: return @[]
   pl.comps
 
+proc objectCtorFits(callee: NimNode, nParams: int): bool =
+  ## Slice 114ab. `callee` is a proc (or lambda) that builds an object or
+  ## `ref` object of exactly `nParams` fields from its parameters, one per
+  ## field, in the type's declaration order, covering every field of a plain
+  ## (non-variant, non-subtype) object.
+  var fn = fnCalleeOf(callee)
+  if fn == nil: return false
+  if fn.kind == nnkSym: fn = fn.getImpl
+  if fn.kind notin {nnkLambda, nnkProcDef} or fn[2].kind != nnkEmpty:
+    return false
+  var params: seq[NimNode]
+  for i in 1 ..< fn.params.len:
+    let d = fn.params[i]
+    for j in 0 ..< d.len - 2: params.add d[j]
+  if params.len != nParams: return false
+  let val = straightLineValue(fn)
+  if val == nil or val.kind != nnkObjConstr or val.len != params.len + 1:
+    return false
+  var impl = val.getTypeImpl
+  while impl.kind == nnkRefTy and impl.len == 1: impl = impl[0]
+  if impl.kind == nnkSym: impl = impl.getTypeImpl
+  if impl.kind == nnkRefTy and impl.len == 1: impl = impl[0]
+  if impl.kind == nnkSym: impl = impl.getTypeImpl
+  if impl.kind != nnkObjectTy or impl.len < 3 or impl[1].kind != nnkEmpty or
+     impl[2].kind != nnkRecList:
+    return false
+  var fields: seq[string]
+  for d in impl[2]:
+    if d.kind != nnkIdentDefs: return false
+    for j in 0 ..< d.len - 2: fields.add d[j].strVal
+  if fields.len != params.len: return false
+  for k in 0 ..< params.len:
+    let e = val[k + 1]
+    if e.kind != nnkExprColonExpr or e[0].kind != nnkSym or
+       e[0].strVal != fields[k] or e[1].kind != nnkSym or e[1] != params[k]:
+      return false
+  true
+
 proc objectProductComponents(n: NimNode): seq[NimNode] =
   ## Slice 114ab. The component strategies of `map(s1, .., sn, ctor)` when
   ## `ctor` builds an object (or `ref` object) from exactly its parameters,
@@ -1220,36 +1258,7 @@ proc objectProductComponents(n: NimNode): seq[NimNode] =
   if call.kind != nnkCall or call.len != pl.vars.len + 1: return @[]
   for k in 0 ..< pl.vars.len:
     if call[k + 1] != pl.vars[k]: return @[]
-  var fn = fnCalleeOf(call[0])
-  if fn == nil: return @[]
-  if fn.kind == nnkSym: fn = fn.getImpl
-  if fn.kind notin {nnkLambda, nnkProcDef} or fn[2].kind != nnkEmpty: return @[]
-  var params: seq[NimNode]
-  for i in 1 ..< fn.params.len:
-    let d = fn.params[i]
-    for j in 0 ..< d.len - 2: params.add d[j]
-  if params.len != pl.vars.len: return @[]
-  let val = straightLineValue(fn)
-  if val == nil or val.kind != nnkObjConstr or val.len != params.len + 1:
-    return @[]
-  var impl = val.getTypeImpl
-  while impl.kind == nnkRefTy and impl.len == 1: impl = impl[0]
-  if impl.kind == nnkSym: impl = impl.getTypeImpl
-  if impl.kind == nnkRefTy and impl.len == 1: impl = impl[0]
-  if impl.kind == nnkSym: impl = impl.getTypeImpl
-  if impl.kind != nnkObjectTy or impl.len < 3 or impl[1].kind != nnkEmpty or
-     impl[2].kind != nnkRecList:
-    return @[]
-  var fields: seq[string]
-  for d in impl[2]:
-    if d.kind != nnkIdentDefs: return @[]
-    for j in 0 ..< d.len - 2: fields.add d[j].strVal
-  if fields.len != params.len: return @[]
-  for k in 0 ..< params.len:
-    let e = val[k + 1]
-    if e.kind != nnkExprColonExpr or e[0].kind != nnkSym or
-       e[0].strVal != fields[k] or e[1].kind != nnkSym or e[1] != params[k]:
-      return @[]
+  if not objectCtorFits(call[0], pl.vars.len): return @[]
   pl.comps
 
 var layoutEnv {.compileTime.}: seq[(NimNode, NimNode)]
@@ -1267,6 +1276,23 @@ proc bracketItems(n: NimNode): seq[NimNode] =
     for c in a: result.add c
 
 const recursiveUnrollMax = 5
+
+proc layoutOf(n: NimNode): NimNode
+proc partLayoutOf(n: NimNode): NimNode
+
+proc partLayoutOf(n: NimNode): NimNode =
+  ## The layout of one part of a derived object's product: any strategy
+  ## `layoutOf` reads, or a consecutive enum's index draw (`enums[E]()`). Kept out of `layoutOf` itself so
+  ## a whole-parameter `enums` or `distinct` strategy binds as it always did.
+  let u = unwrapValueExpr(n)
+  if u.kind == nnkCall and u.len == 3 and u[0].kind == nnkSym and
+     u[0].strVal == "map" and objectCtorFits(u[2], 1):
+    # Slice 114ab'. `map(s, ctor)` of a one-field object: the product of `s`.
+    let l = partLayoutOf(u[1])
+    if l == nil: return nil
+    return quote do: ConcolicLayout(kind: clProduct, parts: @[`l`])
+  result = layoutOf(n)
+  if result == nil: result = enumLeafLayout(n)
 
 proc layoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a compound or one-draw strategy, or nil.
@@ -1343,7 +1369,7 @@ proc layoutOf(n: NimNode): NimNode =
   if comps.len > 0:
     var parts: seq[NimNode]
     for c in comps:
-      let l = layoutOf(c)
+      let l = partLayoutOf(c)
       if l == nil: return nil
       parts.add l
     let arr = newTree(nnkBracket, parts)
@@ -1534,13 +1560,24 @@ proc mappedPlanOf(strat, propSym: NimNode): MappedPlan =
     fn = pl.last[0]
     var parts, tys: seq[NimNode]
     for k in 0 ..< pl.vars.len:
-      let l = layoutOf(pl.comps[k])
+      let l = partLayoutOf(pl.comps[k])
       if l == nil: return
       parts.add l
       tys.add pl.vars[k].getTypeInst
     let arr = newTree(nnkBracket, parts)
     layout = quote do: ConcolicLayout(kind: clProduct, parts: @(`arr`))
     paramTy = newTree(nnkTupleConstr, tys)
+    combine = true
+  elif n.kind == nnkCall and n.len == 3 and isNelliStrategySym(n[0], ["map"]) and
+       objectCtorFits(n[2], 1):
+    # Slice 114ab'. A one-field object: the product of its one draw.
+    fn = n[2]
+    let l = partLayoutOf(n[1])
+    if l == nil: return
+    layout = quote do: ConcolicLayout(kind: clProduct, parts: @[`l`])
+    let st = n[1].getTypeInst
+    if st.kind != nnkBracketExpr or st.len != 2: return
+    paramTy = newTree(nnkTupleConstr, @[st[1]])
     combine = true
   elif n.kind == nnkCall and n.len == 3 and isNelliStrategySym(n[0], ["map"]):
     # `map(s, f)` over a compound `s` (a leaf keeps the scalar descriptor).

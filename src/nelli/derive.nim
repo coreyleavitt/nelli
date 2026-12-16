@@ -333,7 +333,7 @@ proc buildObjectStrategy(typeName, objTy: NimNode, isRef = false): NimNode =
         comps.add fieldStrategyExpr(ftype)
         ctorParams.add newIdentDefs(p, typeAsTypeSpec(ftype))
         objConstr.add nnkExprColonExpr.newTree(newIdentNode($fd[i]), p)
-    if comps.len >= 2:
+    if comps.len >= 1:
       let ctor = newProc(params = @[typeIdent] & ctorParams,
                          body = newAssignment(ident"result", objConstr),
                          procType = nnkLambda)

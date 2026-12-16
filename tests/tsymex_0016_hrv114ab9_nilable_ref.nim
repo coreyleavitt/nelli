@@ -25,7 +25,7 @@ type
     r: InnerR
     k: int
 
-var nilHits, liveHits, twinHits, constHits: int
+var nilHits, liveHits, twinHits, constHits, paramHits, paramTwinHits: int
 
 proc nilGate(h: Holder) {.cover.} =
   if h.r == nil and h.k == 9001: inc nilHits
@@ -44,11 +44,24 @@ proc constGate(h: Holder) {.cover.} =
   if h.r != nil and h.k == 9001: inc constHits
   else: discard "miss"
 
+proc paramGate(h: Holder) {.cover.} =
+  if h.r.a == 777 and h.k == 9001: inc paramHits
+  else: discard "miss"
+
+proc paramTwinGate(h: Holder) {.cover.} =
+  ## `a` cannot be two values: unreachable
+  if h.r.a == 777 and h.r.a == 778: inc paramTwinHits
+  else: discard "miss"
+
 proc mkHolder(r: InnerR; k: int): Holder = Holder(r: r, k: k)
 
 proc nilable(): Strategy[Holder] =
   map(oneOf([just(InnerR(nil)), arbitrary(InnerR)]), integers(0, 1_000_000),
       mkHolder)
+
+proc fromParam(): Strategy[Holder] =
+  ## the ref is the map function's parameter, built by a non-nil strategy
+  map(arbitrary(InnerR), integers(0, 1_000_000), mkHolder)
 
 proc nilOnly(): Strategy[Holder] =
   map(just(InnerR(nil)), integers(0, 1_000_000), mkHolder)
@@ -71,7 +84,7 @@ template plain(strat, prop: untyped): FuzzReport =
 
 suite "114ab9 nil-capable ref fields":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 957
+    check parseInt(symexWalkerVersion) >= 958
   test "the nil arm of a nil-capable field reaches its gate":
     nilHits = 0
     check plain(nilable(), nilGate).coverageHits == 1
@@ -103,3 +116,19 @@ suite "114ab9 nil-capable ref fields":
     let r = run(constLive(), constGate)
     check r.stats.concolicYield.paramsConcretized > 0
     check r.stats.concolicYield.intendedCovered == 0
+  test "a ref built by a map function's parameter reaches its gate":
+    paramHits = 0
+    check plain(fromParam(), paramGate).coverageHits == 1
+    check paramHits == 0
+    let r = run(fromParam(), paramGate)
+    checkpoint "concretized " & $r.stats.concolicYield.paramsConcretized
+    check r.stats.concolicYield.drawsSymbolicated > 0
+    check r.stats.concolicYield.intendedCovered > 0
+    check paramHits > 0
+    check r.coverageHits == 2
+  test "INFEASIBLE: a map parameter's ref field cannot hold two values":
+    paramTwinHits = 0
+    let r = run(fromParam(), paramTwinGate)
+    check r.stats.concolicYield.intendedCovered == 0
+    check paramTwinHits == 0
+    check r.coverageHits == 1

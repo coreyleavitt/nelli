@@ -443,7 +443,7 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## runtime_floats.nim 3, heap_model.nim 1, lower_expr.nim 1.
     check total == 39
 
-  test "pattern (B) site inventory: 90 marked lines across the runtime family (80 runtime.nim + 0 runtime_strings.nim + 3 runtime_heap.nim + 6 runtime_exceptions/floats/closures when pinned)":
+  test "pattern (B) site inventory: 95 marked lines across the runtime family (85 runtime.nim + 0 runtime_strings.nim + 3 runtime_heap.nim + 6 runtime_exceptions/floats/closures when pinned)":
     ## N46-followup-3: runtime.nim 78 -> 75 (rawAnyAstOf/iekField/
     ## storeSeqElem no longer raw raises, not re-marked -- see this file's
     ## own N46-followup-3 header note and `symexWalkerVersion`'s doc comment).
@@ -532,9 +532,23 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## the `else` of its `case e.bop`. Category-c, the same argument as its
     ## five `unreachable` siblings: the enclosing `of bAnd, bOr, bXor` arm of
     ## `lower` (`lower_expr.nim:6283`) is the only caller dispatch, so no other op reaches it.
-    check total == 90
+    ## 90 -> 95 (RFC-0016 slices 114ad b63651aa and 114n'' f95deae4, audited
+    ## 2026-12-16). Five new marked sites in `runtime.nim`'s concolic model
+    ## materialization, all category-c and all after the solve, never in a
+    ## lowering: `solvedFloatDraw`'s two "has no value" raises (a draw's domain
+    ## is conjoined into every flip query through `unrepairableDomains`, so the
+    ## variable is mentioned and the model assigns it; a none that is not the
+    ## model's NaN is a broken invariant), `materializeConcolicModel`'s two
+    ## "solved outside its domain" raises (a float draw's, a grown float
+    ## slot's: the same conjoined domain excludes the value), and
+    ## `float32Preimage`'s (a `v` satisfying `concolicFloat32Domain` is the
+    ## image of a permitted draw: `v` itself, or, rounding being monotone, the
+    ## rounding of an interval end, one of the endpoints it tries). Their
+    ## siblings in the same proc (`booleanChoice`'s forced-draw assertion)
+    ## carry the same argument.
+    check total == 95
 
-  test "N46-followup-3: pattern (B) category breakdown -- 90 category-c, 0 category-d (runtime family) -- category-d backlog CLOSED":
+  test "N46-followup-3: pattern (B) category breakdown -- 95 category-c, 0 category-d (runtime family) -- category-d backlog CLOSED":
     ## Sub-breakdown of the pattern-(B) inventory above, pinned separately so
     ## a future slice that resolves a `category-d` (uncertain) entry into
     ## `category-c` (proven) -- or vice versa, if a `category-c` argument
@@ -568,7 +582,9 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## `iekConvFloatRange` operand-kind site added above (category-c).
     ## 89 -> 90 (RFC-0016 W-41): the same `bAnd`/`bOr`/`bXor` bridge site
     ## added above (category-c).
-    check cCount == 90
+    ## 90 -> 95 (RFC-0016 114ad, 114n''): the same five concolic
+    ## materialization sites added above (category-c).
+    check cCount == 95
     check dCount == 0
 
   test "N46-followup-2: pattern (A) LEDGERED-LIVE backlog CLOSED -- zero remain (runtime family)":

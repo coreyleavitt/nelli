@@ -8639,3 +8639,38 @@ RED 7e6abd55, GREEN e7559d75 (walker 955 -> 956, CR2 pin updated). Test `tests/t
 **Neighbours** (0 failed each, `114ab5pn-*.log`): CR2_cachekey 12 ok; hrv114ab6_intended_honest 5 ok; hrv114ab2_derived_fields 7 ok; hrv114ab_derived_objects 8 ok; hrv13h_closure_path 12 ok; h_stepC_heapidentity 10 ok; tfuzzconcolicbridge 13 ok; the slice test 6 ok. The 41 s8cq/byval/shared suites are run by the control loop on another host.
 
 **Follow-up 114ab9.** A nil-ref layout marker for `just(nil)` and ref-valued `oneOf` arms, so a nil-capable ref field is modelled exactly instead of declined.
+
+## 2026-12-16 Slice 114ab9: nil-capable ref fields are modelled exactly -- wip/w5-xconj
+
+Closes follow-up 114ab9 of slice 114ab5'. Walker 956 -> 959 over three sub-slices; the CR2 cache-key pin moved with each bump.
+
+**114ab9 (cf76b5a8, walker 957).** `just(nil)` for a ref field gets a `clNil` layout leaf, so a field that is always nil is bound as nil instead of being declined.
+
+**114ab9a (6abef64b, then 36acfb5b; walker 958).**
+- 6abef64b: a `pointeeShapes` table built at macro time replaces the `boundPointees` threadvar. A ref built by a map function's parameter is bound to its full shape.
+- The twin was reshaped because of evidence: all 58 claims targeted the first conjunct, and the body never ran.
+- 36acfb5b: pointee placeholders are recorded where they are built, scoped to the parse. `globalTyCache` hits re-record, so derived programs resolve their ref fields.
+
+**114ab9b (bfa34e07, walker 959).**
+- `bindFresh` gains `clNil` and ref arms.
+- A ref-valued `oneOf` can be flipped, including arms with different fixed draw counts: the replay splices the chosen arm's draws over exactly the recorded arm's span (`recEnd`).
+- A splice inside an enclosing choice's span shifts that choice's `recEnd` by the length it changed.
+
+**c73714a8: focused nil-flip test.** "flipping a recorded allocated arm to nil binds the untaken nil arm".
+- Finding: a coverage-only check cannot tell an exact model from a relaxed one. The first version passed under mutation (a) because the solve fell back to `cfoSolvedOptimistic`.
+- The test therefore pins `f.outcome == cfoSolvedExact`. Unmutated at c73714a8: 8/8 OK (`ab9b-unmut.log`).
+
+**a1219d10: splice helper.** The replay builds one exported `ChoiceSplice` per re-aimed `oneOf` and applies them with the pure `applyChoiceSplices`.
+- New unit test `tests/tsymex_0016_hrv114ab9_splices.nim` (5/5) pins the recEnd shift, which no end-to-end test killed.
+- Behaviour is unchanged: same descending-start order, same per-step guard against the current length, same shift. `emitFresh` only evaluates the model, so building the splices in recorded order is equivalent.
+- The new producer guard (`c.start + c.nb >= trace.len` -> skip) cannot drop a re-aimed choice:
+  - The `clOneOf` binder declines any `oneOf` with `cur + nb >= cappedLen`, and `cappedLen <= trace.len`.
+  - A splice only moves positions after its own index.
+  - The guard only keeps the `trace[c.start + k]` reads in range, so it skips rather than declining the model. A raise would also have to move the N36/N46 raise-inventory pins.
+
+**Mutations** (each reverted):
+- (a): killed by c73714a8's `cfoSolvedExact` pin.
+- (b) killed by the nil-flip test and the allocated-arm test.
+- (c) recEnd shift disabled in `applyChoiceSplices`: killed (`ab9b-mutC.log`). "an enclosing splice after an inner one changed length is exact" FAILS at splices.nim:25 and :30; the other 4 stay OK.
+
+**Results at a1219d10** (0 failed each): hrv114ab9_nilable_ref 8 ok; hrv114ab9_splices 5 ok; hrv114ab5_nested_ref 6 ok; CR2_cachekey (pin 959) 12 ok; hrv114ab6_intended_honest 5 ok; hrv114ab2_derived_fields 7 ok; hrv114w5_cross_arm 5 ok; hrv114ab_derived_objects 8 ok; tfuzzconcolicbridge 13 ok; g1b_concolic 15 ok (`ab9b-n-*.log`). No neighbour failed, so no baseline worktree at 36acfb5b was needed. The new test is registered nowhere, like `hrv114ab9_nilable_ref`.

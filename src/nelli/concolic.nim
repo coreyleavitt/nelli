@@ -1834,18 +1834,9 @@ when defined(nelliVmAliasAudit):
   const concolicSelfLetAllowlist: seq[string] = @[]
 
   static:
-    doAssert vmGuardWalkErrs.len == 0,
-      "concolic.nim self-audit: getImpl/audit-machinery error:\n" & vmGuardWalkErrs.join("\n")
     var unexpectedLets: seq[string]
     for h in concolicSelfLetHits:
       if h notin concolicSelfLetAllowlist: unexpectedLets.add h
-    doAssert unexpectedLets.len == 0,
-      "concolic.nim self-audit: unallowlisted compile-time VM let-aliasing " &
-      "hazard (RFC-0005 S8ab/S8x) -- fix it or add a reviewed allowlist " &
-      "entry with a justification:\n" & unexpectedLets.join("\n")
-    doAssert concolicSelfParamHits.len == 0,
-      "concolic.nim self-audit: unallowlisted compile-time VM param-aliasing " &
-      "hazard:\n" & concolicSelfParamHits.join("\n")
     var reachableGenerics: seq[string]
     for h in concolicSelfReachHits:
       let genericKey = h.split(" -> ")[^1]
@@ -1853,7 +1844,5 @@ when defined(nelliVmAliasAudit):
     var unforced: seq[string]
     for g in reachableGenerics:
       if g notin vmGuardForcedGenerics: unforced.add g
-    doAssert unforced.len == 0,
-      "concolic.nim self-audit: a macro directly (unquoted) calls a generic " &
-      "with no forced-instantiation audit (RFC-0005 S8ah item 1/3):\n" &
-      unforced.join("\n")
+    vmGuardRecordScope("concolic.nim", vmGuardWalkErrs, unexpectedLets,
+      concolicSelfParamHits, unforced)

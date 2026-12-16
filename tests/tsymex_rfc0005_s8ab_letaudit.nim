@@ -186,6 +186,9 @@ import nelli/smt/exn_hierarchy {.all.}
 import nelli/smt/stdlib_models {.all.}
 import nelli/smt/types {.all.}
 import nelli/smt/scan {.all.}  ## RFC-0005 S8af: added to scope, see the file header.
+import nelli/smt/check_scan {.all.}
+import nelli/smt/check_options {.all.}
+import nelli/smt/tabslots {.all.}
 import nelli/symex {.all.}
 import nelli/fuzzmacro {.all.}
 import nelli/derive {.all.}
@@ -195,6 +198,10 @@ import nelli/mutation {.all.}
 import nelli/concolic {.all.}
 import nelli/strategy {.all.}
 import nelli/parallel {.all.}
+
+# RFC-0016 114w6 (third pass): every audit block above has recorded its scope
+# by now (the guard's own, symex.nim's, concolic.nim's); fail once with all.
+static: vmGuardFailOnViolations()
 
 const smtDir = currentSourcePath().parentDir() / ".." / "src" / "nelli" / "smt"
 const rootDir = currentSourcePath().parentDir() / ".." / "src" / "nelli"
@@ -220,6 +227,9 @@ auditFile(smtDir, "stdlib_models.nim")
 auditFile(smtDir, "types.nim")
 # RFC-0005 S8af: added to scope -- see the file header's item above.
 auditFile(smtDir, "scan.nim")
+auditFile(smtDir, "check_scan.nim")
+auditFile(smtDir, "check_options.nim")
+auditFile(smtDir, "tabslots.nim")
 auditFile(rootDir, "symex.nim")
 auditFile(rootDir, "fuzzmacro.nim")
 auditFile(rootDir, "derive.nim")

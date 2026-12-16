@@ -224,6 +224,23 @@ proc walkLets*(n: NimNode; owner: string; hits: var seq[string]) =
         if iddef[k].kind == nnkSym: localNames.add macros.strVal(iddef[k])
     for iddef in n:
       if iddef.kind notin {nnkIdentDefs, nnkVarTuple}: continue
+      # `let (a, b) = (x.f, y)`: each name binds its own element, and the VM
+      # aliases each one (114w6 repro6), so pair them up.
+      let whole = unwrapHidden(iddef[^1])
+      if iddef.kind == nnkVarTuple and whole.kind in {nnkTupleConstr, nnkPar} and
+         whole.len == iddef.len - 2:
+        for k in 0 ..< whole.len:
+          let rhs = rhsAliasKind(whole[k])
+          if rhs.isNil: continue
+          let root = rootSym(rhs)
+          if root.kind == nnkSym and macros.strVal(root) in localNames: continue
+          let nameNode = iddef[k]
+          if nameNode.kind != nnkSym: continue
+          let t = nameNode.getTypeInst()
+          if t.isNil or t.typeKind notin objKinds: continue
+          hits.add owner & ": let " & macros.strVal(nameNode) & " : " & t.repr &
+            " (" & $t.typeKind & ") <- " & rhs.repr
+        continue
       let rhs = rhsAliasKind(iddef[^1])
       if rhs.isNil: continue
       let root = rootSym(rhs)
@@ -880,6 +897,50 @@ macro vmGuardAuditInstantiation*(callExpr: typed; fileTag: static string): untyp
 # case.
 # =============================================================================
 
+var vmGuardViolations* {.compileTime.}: seq[string]
+  ## RFC-0016 114w6 (third pass): every scope's report, kept until one failure
+  ## names them all. A scope that fails the compile on its own hides every
+  ## scope after it (`aggFork`'s `let` hid `concolic.nim`'s).
+
+proc vmGuardViolationReport*(scope: string; errs, lets, params,
+                             unforced: seq[string]): string =
+  ## One report for a scope, every category in it; "" when the scope is clean.
+  var parts: seq[string]
+  if errs.len > 0:
+    parts.add "audit-machinery errors:\n" & errs.join("\n")
+  if lets.len > 0:
+    parts.add "unallowlisted compile-time VM let-aliasing hazard (RFC-0005 " &
+      "S8ab/S8x) -- write `var`, or `var (a, b) = ...`:\n" & lets.join("\n")
+  if params.len > 0:
+    parts.add "unallowlisted compile-time VM param-aliasing hazard:\n" &
+      params.join("\n")
+  if unforced.len > 0:
+    parts.add "a macro directly (unquoted) calls a generic with no " &
+      "forced-instantiation audit (RFC-0005 S8ah item 1/3):\n" &
+      unforced.join("\n")
+  if parts.len == 0: return ""
+  scope & ":\n" & parts.join("\n")
+
+proc vmGuardFailText*(violations: seq[string]): string =
+  ## The one failure message: every recorded scope. "" when none.
+  if violations.len == 0: return ""
+  "vm_alias_guard: " & $violations.len & " scope(s) with compile-time VM " &
+    "aliasing hazards:\n\n" & violations.join("\n\n")
+
+proc vmGuardFailOnViolations*() =
+  ## Fails the compile once, with everything recorded so far.
+  doAssert vmGuardViolations.len == 0, vmGuardFailText(vmGuardViolations)
+
+proc vmGuardRecordScope*(scope: string; errs, lets, params,
+                         unforced: seq[string]) =
+  ## Records a scope's report. Fails at once unless the build defines
+  ## `nelliVmAliasAuditCollect`, which defers the failure to the one
+  ## `vmGuardFailOnViolations()` the build calls after its last scope.
+  let r = vmGuardViolationReport(scope, errs, lets, params, unforced)
+  if r.len > 0: vmGuardViolations.add r
+  when not defined(nelliVmAliasAuditCollect):
+    vmGuardFailOnViolations()
+
 import ./dsl_parser {.all.}
 import ./dsl_typebridge {.all.}
 import ./scoped_names {.all.}
@@ -887,6 +948,9 @@ import ./exn_hierarchy {.all.}
 import ./stdlib_models {.all.}
 import ./types {.all.}
 import ./scan {.all.}
+import ./check_scan {.all.}
+import ./check_options {.all.}
+import ./tabslots {.all.}
 import ../fuzzmacro {.all.}
 import ../derive {.all.}
 import ../dsl {.all.}
@@ -910,6 +974,9 @@ auditSelfScopeFile(selfScopeDir, "exn_hierarchy.nim")
 auditSelfScopeFile(selfScopeDir, "stdlib_models.nim")
 auditSelfScopeFile(selfScopeDir, "types.nim")
 auditSelfScopeFile(selfScopeDir, "scan.nim")
+auditSelfScopeFile(selfScopeDir, "check_scan.nim")
+auditSelfScopeFile(selfScopeDir, "check_options.nim")
+auditSelfScopeFile(selfScopeDir, "tabslots.nim")
 auditSelfScopeFile(selfRootDir, "fuzzmacro.nim")
 auditSelfScopeFile(selfRootDir, "derive.nim")
 auditSelfScopeFile(selfRootDir, "dsl.nim")
@@ -951,7 +1018,9 @@ const selfScopeReachHits = block:
     if h.startsWith("dsl_parser.nim:") or h.startsWith("dsl_typebridge.nim:") or
        h.startsWith("scoped_names.nim:") or h.startsWith("exn_hierarchy.nim:") or
        h.startsWith("stdlib_models.nim:") or h.startsWith("types.nim:") or
-       h.startsWith("scan.nim:") or h.startsWith("fuzzmacro.nim:") or
+       h.startsWith("scan.nim:") or h.startsWith("check_scan.nim:") or
+       h.startsWith("check_options.nim:") or h.startsWith("tabslots.nim:") or
+       h.startsWith("fuzzmacro.nim:") or
        h.startsWith("derive.nim:") or h.startsWith("dsl.nim:") or
        h.startsWith("coverage.nim:") or h.startsWith("mutation.nim:") or
        h.startsWith("strategy.nim:") or h.startsWith("parallel.nim:"):
@@ -999,22 +1068,12 @@ const selfScopeParamAllowlist* = [
 ]
 
 static:
-  doAssert vmGuardWalkErrs.len == 0,
-    "vm_alias_guard: getImpl/audit-machinery error in the 14-file self " &
-    "scope:\n" & vmGuardWalkErrs.join("\n")
   var unexpectedLets: seq[string]
   for h in selfScopeLetHits:
     if h notin selfScopeLetAllowlist: unexpectedLets.add h
-  doAssert unexpectedLets.len == 0,
-    "vm_alias_guard: unallowlisted compile-time VM let-aliasing hazard in " &
-    "the 14-file self scope (RFC-0005 S8ab/S8x) -- either fix it or add a " &
-    "reviewed allowlist entry with a justification:\n" & unexpectedLets.join("\n")
   var unexpectedParams: seq[string]
   for h in selfScopeParamHits:
     if h notin selfScopeParamAllowlist: unexpectedParams.add h
-  doAssert unexpectedParams.len == 0,
-    "vm_alias_guard: unallowlisted compile-time VM param-aliasing hazard " &
-    "in the 14-file self scope:\n" & unexpectedParams.join("\n")
   var reachableGenerics: seq[string]
   for h in selfScopeReachHits:
     let genericKey = h.split(" -> ")[^1]
@@ -1022,8 +1081,5 @@ static:
   var unforced: seq[string]
   for g in reachableGenerics:
     if g notin vmGuardForcedGenerics: unforced.add g
-  doAssert unforced.len == 0,
-    "vm_alias_guard: a macro in the 14-file self scope directly (unquoted) " &
-    "calls a generic with no forced-instantiation audit -- add a " &
-    "vmGuardAuditInstantiation call for it (RFC-0005 S8ah item 1/3):\n" &
-    unforced.join("\n")
+  vmGuardRecordScope("the 17-file self scope", vmGuardWalkErrs,
+    unexpectedLets, unexpectedParams, unforced)

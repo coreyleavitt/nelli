@@ -13426,6 +13426,11 @@ type
       ## continue): `lenTerm` counts entries, `slots` holds each extra
       ## entry's draws in order, and `parts[p]` bounds draw `p` of an entry.
       ## Empty for a list, whose one draw is bounded by `lo`/`hi`/`shrink`.
+    floatParts*: seq[Option[FloatConstraints]]
+      ## Slice 114n''. Parallel to `parts` (empty when no part is a float):
+      ## a `some` part is a float draw whose slot in `slots` is the float64
+      ## draw variable, materialized as a float choice under those
+      ## constraints; `parts[p]` is then unused.
 
   ConcolicFresh* = object
     ## RFC-0016 HRV-13e item 2 (choice flip). One piece of the draw script of
@@ -14931,10 +14936,25 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # final `false` is not pinned: `extra` decides it.
       let finalNode = trace[conts[^1]]
       var bounds: seq[tuple[lo, hi, shrink: int64]]
+      var floatParts: seq[Option[FloatConstraints]]
+      var anyFloatPart = false
       var growable = trailing and finalNode.boolC.p > 0.0 and
                      lay.listMax > n
       if growable:
         for k, pl in lay.parts:
+          # HRV-114n'': a float part grows as a fresh float64 draw under the
+          # recorded entry's own domain; it has no filter conjuncts, and
+          # needs a recorded entry to take the domain from.
+          if tys[k].kind in {itFloat64, itFloat32}:
+            if pl.lA != 1 or pl.lB != 0 or pl.lConjuncts.len > 0 or n == 0 or
+               trace[entryDraws[^1][k]].kind != ckFloat:
+              growable = false
+              break
+            bounds.add (0'i64, 0'i64, 0'i64)
+            anyFloatPart = true
+            floatParts.add some(trace[entryDraws[^1][k]].floatC)
+            continue
+          floatParts.add none(FloatConstraints)
           if tys[k].kind != itInt or pl.lA != 1 or pl.lB != 0:
             growable = false
             break
@@ -14972,6 +14992,22 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         for j in 0 ..< growMax:
           var parts: seq[SymVal]
           for k in 0 ..< lay.parts.len:
+            if floatParts[k].isSome:
+              # HRV-114n'': the grown slot is a float64 draw variable under
+              # the entry's domain (a key is never NaN: the fold declines
+              # one); the bound value is the draw, rounded for a float32.
+              let fv = mkFloat64Var(name & ".grow." & $j & "." & $k)
+              let dom = concolicFloatDomain(fv, floatParts[k].get)
+              initialPC.add dom
+              unrepairable.add dom
+              if k == 0:
+                initialPC.add(not isNaN(fv))
+                unrepairable.add(not isNaN(fv))
+              slots.add SymVal(kind: svFloat64, fp64: fv)
+              parts.add(if tys[k].kind == itFloat32:
+                          SymVal(kind: svFloat32, fp32: toFp(rmRNE(), fv, Z3Float32))
+                        else: SymVal(kind: svFloat64, fp64: fv))
+              continue
             let bv = bvVar(tys[k], name & ".grow." & $j & "." & $k)
             let nd = integerChoice(bounds[k].lo, bounds[k].lo, bounds[k].hi,
                                    bounds[k].shrink)
@@ -14993,7 +15029,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         concreteEq.add(extra == mkInt(0))
         growths.add ConcolicGrowth(insertAt: conts[^1], recorded: n,
           lenTerm: mkInt(n) + extra, slots: slots,
-          lo: 0, hi: 0, shrink: 0, parts: bounds)
+          lo: 0, hi: 0, shrink: 0, parts: bounds,
+          floatParts: (if anyFloatPart: floatParts else: @[]))
       else:
         initialPC.add(drawVars[conts[^1]].bo == trace[conts[^1]].boolVal)
       acc
@@ -16117,9 +16154,25 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                                 g.lo, g.hi, g.shrink)
         else:
           for p, b in g.parts:
-            ins.add integerChoice(
-              clamp(evalConcolicDrawInt64(m, g.slots[j * g.parts.len + p]), b.lo, b.hi),
-              b.lo, b.hi, b.shrink)
+            if g.floatParts.len > p and g.floatParts[p].isSome:
+              let c = g.floatParts[p].get
+              let v = g.slots[j * g.parts.len + p].fp64
+              let solvedOpt = m.evalFloat64Opt(v)
+              let solved = if solvedOpt.isSome: solvedOpt.get
+                           elif m.evalBool(isNaN(v)): NaN
+                           else:
+                             raise newException(ValueError,  # [raise-audited: category-c: a grown float slot's domain is in every flip query (`unrepairableDomains`); a non-numeral that is not NaN is a broken invariant]
+                               "materializeConcolicModel: grown float slot has no value")
+              if not c.permits(solved):
+                raise newException(ValueError,  # [raise-audited: category-c: a grown float slot's domain is in every flip query (`unrepairableDomains`)]
+                  "materializeConcolicModel: grown float slot solved to " & $solved &
+                  " outside its domain")
+              ins.add floatChoice(solved, c.min, c.max, c.allowNan,
+                                  c.smallestNonzeroMagnitude)
+            else:
+              ins.add integerChoice(
+                clamp(evalConcolicDrawInt64(m, g.slots[j * g.parts.len + p]), b.lo, b.hi),
+                b.lo, b.hi, b.shrink)
       result[g.insertAt] = trace[g.insertAt]
       result = result[0 ..< g.insertAt] & ins & result[g.insertAt .. ^1]
   # RFC-0016 HRV-13e item 2: a `oneOf` the model aimed at another branch

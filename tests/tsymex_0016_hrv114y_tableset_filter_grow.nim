@@ -91,19 +91,28 @@ suite "114y: a filtered set grows":
     # so this fails when a grown slot drops its conjuncts.
     let rs = concolicFlip(setLen3, setTr(1, 2), setB(leaf(conj(ccoLt, 3))), 0)
     check rs.coverage == ccoIntendedCovered
-    check rs.materialized.len == 7
-    check toInt64(rs.materialized[5].intVal) < 3
+    # growth may add repeated elements (only 0..2 are allowed); each one is
+    # below 3 and the set the replay folds has three members
+    var hs: HashSet[int]
+    var i = 1
+    while rs.materialized[i - 1].boolVal:
+      let x = int(toInt64(rs.materialized[i].intVal))
+      check x < 3
+      hs.incl x
+      i += 2
+    check hs.len == 3
     let rt = concolicFlip(tabLen3, tabTr(1, 1, 2, 2),
                           tabB(leaf(conj(ccoLt, 3)), leaf(conj(ccoLt, 3))), 0)
     check rt.coverage == ccoIntendedCovered
-    check rt.materialized.len == 10
-    check toInt64(rt.materialized[7].intVal) < 3
-    check toInt64(rt.materialized[8].intVal) < 3
-    # the grown key is a new one: the table really has three entries
     var t: Table[int, int]
-    for i in [1, 4, 7]:
-      t[int(toInt64(rt.materialized[i].intVal))] =
-        int(toInt64(rt.materialized[i + 1].intVal))
+    i = 1
+    while rt.materialized[i - 1].boolVal:
+      let k = int(toInt64(rt.materialized[i].intVal))
+      let v = int(toInt64(rt.materialized[i + 1].intVal))
+      check k < 3
+      check v < 3
+      t[k] = v
+      i += 3
     check t.len == 3
 
   test "a table grows with a conjunct on its key and one on its value":

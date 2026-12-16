@@ -14898,8 +14898,16 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                      lay.listMax > n
       if growable:
         for k, pl in lay.parts:
-          if tys[k].kind != itInt or pl.lA != 1 or pl.lB != 0 or
-             pl.lConjuncts.len != 0:
+          if tys[k].kind != itInt or pl.lA != 1 or pl.lB != 0:
+            growable = false
+            break
+          # HRV-114y: a leaf's filter conjuncts on its own draw are stated
+          # over each grown slot; one on another draw, or on a `flatMap`
+          # binder, has no counterpart for a slot and declines (as lists).
+          var conjOwn = true
+          for c in pl.lConjuncts:
+            if c.drawIndex != 0 or usesBinder(c): conjOwn = false
+          if not conjOwn:
             growable = false
             break
           var node: ChoiceNode
@@ -14929,6 +14937,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                                    bounds[k].shrink)
             for c in traceIntervalConds(bv, nd, tys[k].signed):
               initialPC.add c
+            for c in lay.parts[k].lConjuncts:
+              let t = conjunctTerm(c, toZ3Int(bv))
+              initialPC.add t
+              unrepairable.add t
             slots.add bv
             parts.add bv
           let active = extra > mkInt(j)

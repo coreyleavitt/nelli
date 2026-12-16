@@ -1,0 +1,105 @@
+## RFC-0016 slice 114ab9: a nil-capable `ref` field is modelled exactly.
+## Slice 114ab5' steers a derived object's nested ref field, which is always
+## allocated. A hand-written field strategy that can yield nil, here
+## `oneOf([just(InnerR(nil)), arbitrary(InnerR)])`, used to have no concolic
+## layout: the parameter was walked free and nothing over it was claimed.
+## `just(nil)` of a ref type is now a nil layout leaf: it binds the field to
+## the nil of its sort and allocates nothing. The `oneOf` binds the arm the
+## recorded mute and index draws chose (pinned, as for every oneOf whose arms
+## draw different counts before later draws), so each arm is exact: the nil
+## arm is nil, the allocated arm a fresh non-nil cell (114ab5'). A `just` of
+## any other constant ref is not known to be nil and still declines. Each
+## property counts its own gate executions: the native ground truth every
+## claim must agree with.
+
+import std/[unittest, strutils]
+import nelli
+import nelli/concolic
+import nelli/symex
+
+type
+  InnerR = ref object
+    a: int
+    b: int
+  Holder = object
+    r: InnerR
+    k: int
+
+var nilHits, liveHits, twinHits, constHits: int
+
+proc nilGate(h: Holder) {.cover.} =
+  if h.r == nil and h.k == 9001: inc nilHits
+  else: discard "miss"
+
+proc liveGate(h: Holder) {.cover.} =
+  if h.r != nil and h.r.a == 777: inc liveHits
+  else: discard "miss"
+
+proc twinGate(h: Holder) {.cover.} =
+  ## the strategy is `just(nil)` only: unreachable
+  if h.r != nil and h.k == 9001: inc twinHits
+  else: discard "miss"
+
+proc constGate(h: Holder) {.cover.} =
+  if h.r != nil and h.k == 9001: inc constHits
+  else: discard "miss"
+
+proc mkHolder(r: InnerR; k: int): Holder = Holder(r: r, k: k)
+
+proc nilable(): Strategy[Holder] =
+  map(oneOf([just(InnerR(nil)), arbitrary(InnerR)]), integers(0, 1_000_000),
+      mkHolder)
+
+proc nilOnly(): Strategy[Holder] =
+  map(just(InnerR(nil)), integers(0, 1_000_000), mkHolder)
+
+proc constLive(): Strategy[Holder] =
+  map(just(InnerR(a: 777, b: 1)), integers(0, 1_000_000), mkHolder)
+
+template run(strat, prop: untyped): FuzzReport =
+  block:
+    var frontier = newCoverageFrontier()
+    fuzz(strat, inProcessTarget(prop), frontier,
+         FuzzSettings(seed: 42'u64, maxIterations: 60),
+         assist = concolicAssist(strat, prop))
+
+template plain(strat, prop: untyped): FuzzReport =
+  block:
+    var frontier = newCoverageFrontier()
+    fuzz(strat, inProcessTarget(prop), frontier,
+         FuzzSettings(seed: 42'u64, maxIterations: 60))
+
+suite "114ab9 nil-capable ref fields":
+  test "floor":
+    check parseInt(symexWalkerVersion) >= 957
+  test "the nil arm of a nil-capable field reaches its gate":
+    nilHits = 0
+    check plain(nilable(), nilGate).coverageHits == 1
+    check nilHits == 0
+    let r = run(nilable(), nilGate)
+    checkpoint "concretized " & $r.stats.concolicYield.paramsConcretized
+    check r.stats.concolicYield.drawsSymbolicated > 0
+    check r.stats.concolicYield.intendedCovered > 0
+    check nilHits > 0
+    check r.coverageHits == 2
+  test "the allocated arm of a nil-capable field reaches its gate":
+    liveHits = 0
+    check plain(nilable(), liveGate).coverageHits == 1
+    check liveHits == 0
+    let r = run(nilable(), liveGate)
+    check r.stats.concolicYield.intendedCovered > 0
+    check liveHits > 0
+    check r.coverageHits == 2
+  test "INFEASIBLE: a just(nil) field is never allocated, nothing is claimed":
+    twinHits = 0
+    let r = run(nilOnly(), twinGate)
+    # modelled (bound nil), not declined to a free parameter
+    check r.stats.concolicYield.paramsConcretized == 0
+    check r.stats.concolicYield.intendedCovered == 0
+    check twinHits == 0
+    check r.coverageHits == 1
+  test "a just of a non-nil constant ref is not guessed: it declines":
+    constHits = 0
+    let r = run(constLive(), constGate)
+    check r.stats.concolicYield.paramsConcretized > 0
+    check r.stats.concolicYield.intendedCovered == 0

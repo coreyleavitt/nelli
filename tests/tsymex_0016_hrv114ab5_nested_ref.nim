@@ -123,24 +123,25 @@ suite "114ab5 nested ref fields of derived objects":
     check neverHits == 0
     check r.stats.concolicYield.intendedCovered == 0
     check r.coverageHits == 1
-  test "a field that can be nil: neither arm is assumed, nothing is claimed":
+  test "a field that can be nil: neither arm is assumed, each arm is claimed natively":
     let strat = nilable()
     nilHits = 0
     liveHits = 0
     check plain(strat, nilGate).coverageHits == 1
     check plain(strat, liveGate).coverageHits == 1
+    check nilHits == 0
+    check liveHits == 0
     let rn = run(strat, nilGate)
     let rl = run(strat, liveGate)
     # a claim stands only with the native run behind it
     if rn.stats.concolicYield.intendedCovered > 0: check nilHits > 0
     if rl.stats.concolicYield.intendedCovered > 0: check liveHits > 0
-    # `just(nil)` has no layout: the parameter binds free, nothing is claimed
-    check rn.stats.concolicYield.paramsConcretized > 0
-    check rl.stats.concolicYield.paramsConcretized > 0
-    check rn.stats.concolicYield.intendedCovered == 0
-    check rl.stats.concolicYield.intendedCovered == 0
-    check nilHits == 0
-    check liveHits == 0
+    # slice 114ab9: `just(nil)` is a nil leaf, the recorded arm binds
+    # exactly (nil, or a fresh live cell), and each gate is reached
+    check rn.stats.concolicYield.intendedCovered > 0
+    check rl.stats.concolicYield.intendedCovered > 0
+    check nilHits > 0
+    check liveHits > 0
     # the free binding models nil exactly: each arm is satisfiable
     check symexFind(pFree, tLabel("free_nil")).status == sxSat
     check symexFind(pFree, tLabel("free_live")).status == sxSat

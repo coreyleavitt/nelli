@@ -402,7 +402,7 @@ suite "#163 review round 11 -- CampaignStats.formatCampaignSummary (Finding L1a)
     let stats = CampaignStats(execs: 42, corpusSize: 5, coverageEdges: 7,
                               crashCount: 1, totalMutationOps: 9, cullCount: 2,
                               operatorPulls: @[1.5, 2.25],
-                              provenanceCounts: [pvMutation: 3, pvConcolic: 1, pvI2S: 0, pvImported: 0],
+                              provenanceCounts: [pvMutation: 3, pvConcolic: 1, pvI2S: 0, pvImported: 0, pvConcolicRetained: 0],
                               concolicYield: y)
     check formatCampaignSummary(stats) == formatCampaignSummary(stats)
 
@@ -421,7 +421,7 @@ suite "#163 review round 11 -- CampaignStats.formatCampaignSummary (Finding L1a)
     let stats = CampaignStats(execs: 42, corpusSize: 5, coverageEdges: 7,
                               crashCount: 1, totalMutationOps: 9, cullCount: 2,
                               operatorPulls: @[1.5, 2.25],
-                              provenanceCounts: [pvMutation: 3, pvConcolic: 1, pvI2S: 0, pvImported: 0])
+                              provenanceCounts: [pvMutation: 3, pvConcolic: 1, pvI2S: 0, pvImported: 0, pvConcolicRetained: 0])
     let s = formatCampaignSummary(stats)
     for name, _ in fieldPairs(stats):
       let marker = if name == "concolicYield": name & ":" else: name & "="
@@ -435,6 +435,7 @@ suite "#163 review round 11 -- CampaignStats.formatCampaignSummary (Finding L1a)
     check "cullCount=2" in s
     check "pvMutation=3" in s
     check "pvConcolic=1" in s
+    check "pvConcolicRetained=0" in s
 
   test "formatCampaignSummary's concolicYield section reflects the L1/D5 counters, nested and correct":
     var y: ConcolicYield
@@ -466,7 +467,7 @@ suite "#163 review round 12 -- CampaignStats/ConcolicYield toJson (Finding Q2 JS
     let stats = CampaignStats(execs: 42, corpusSize: 5, coverageEdges: 7,
                               crashCount: 1, totalMutationOps: 9, cullCount: 2,
                               operatorPulls: @[1.5, 2.25],
-                              provenanceCounts: [pvMutation: 3, pvConcolic: 1, pvI2S: 0, pvImported: 0])
+                              provenanceCounts: [pvMutation: 3, pvConcolic: 1, pvI2S: 0, pvImported: 0, pvConcolicRetained: 0])
     let j = parseJson(toJson(stats))
     for name, _ in fieldPairs(stats):
       checkpoint("missing JSON key: " & name)
@@ -480,6 +481,7 @@ suite "#163 review round 12 -- CampaignStats/ConcolicYield toJson (Finding Q2 JS
     check j["operatorPulls"].getElems().len == 2
     check j["provenanceCounts"]["pvMutation"].getInt() == 3
     check j["provenanceCounts"]["pvConcolic"].getInt() == 1
+    check j["provenanceCounts"]["pvConcolicRetained"].getInt() == 0
 
   test "toJson(CampaignStats) nests concolicYield structurally, not as an escaped string":
     var y: ConcolicYield

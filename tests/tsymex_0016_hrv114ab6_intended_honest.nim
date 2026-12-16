@@ -7,6 +7,7 @@
 ## executions; the count is the ground truth the metric must agree with.
 
 import std/unittest
+import std/strutils
 import nelli
 import nelli/concolic
 
@@ -33,6 +34,8 @@ template campaign(strat, ca, prop: untyped): FuzzReport =
          FuzzSettings(seed: 42'u64, maxIterations: 60), assist = ca)
 
 suite "114ab6 intendedCovered means the replay ran the target arm":
+  test "floor":
+    check parseInt(symexWalkerVersion) >= 954
   test "the native run must take the arm: an assist whose binding lies claims nothing":
     # The assist is built for `integers` (identity: the draw IS the value),
     # the campaign generates through `map(integers, succ1)`: every solved

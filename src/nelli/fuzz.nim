@@ -2087,7 +2087,12 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
       #
       # Retention is its own outcome: `ar` stays the admission verdict (not
       # admitted, superseded-by-race above) and `retained` carries the keep.
-      if flip.coverage == ccoIntendedCovered and
+      #
+      # HRV-114ab6: a solved seed whose native run is a finding (a generator
+      # crash raises before the property sees a value, so it has no native
+      # evidence and is no claim) is kept all the same: the finding is the
+      # evidence, and the caller records it from the retained observation.
+      if (flip.coverage == ccoIntendedCovered or obs.verdict == vInteresting) and
          o.concolicPaths.len < concolicRetainedSeedCap and
          bridged.flip.replayPath notin o.concolicPaths and
          retentionConfirmed(o, bridged.flip.materialized, obs):

@@ -22,6 +22,48 @@ proc valTooHigh(t: Table[int, float32]) {.cover.} =
   if t.getOrDefault(77777, 0.0'f32) > 1000.5'f32: discard "gate"
   else: discard "miss"
 
+proc growF32(t: Table[int, float32]) {.cover.} =
+  if t.len >= 3 and t.getOrDefault(777, 0.0'f32) == 0.1'f32: discard "gate"
+  else: discard "miss"
+
+proc growF64(t: Table[float, float]) {.cover.} =
+  if t.len >= 3 and t.getOrDefault(2.5, 0.0) == 7.25: discard "gate"
+  else: discard "miss"
+
+proc growF32TooHigh(t: Table[float, float32]) {.cover.} =
+  # keys are drawn from [0, 1000]: no grown key reaches 5000
+  if t.len >= 3 and t.getOrDefault(5000.0, 0.0'f32) == 1.0'f32: discard "gate"
+  else: discard "miss"
+
+proc fLen3(t: Table[float, float]) =
+  if t.len == 3: discard "a"
+  else: discard "b"
+
+proc fseed(k, v: float64): seq[ChoiceNode] =
+  @[booleanChoice(true, 0.9), floatChoice(k, 0.0, 10.0, false, 0.0),
+    floatChoice(v, 0.0, 10.0, false, 0.0), booleanChoice(false, 0.9)]
+
+proc fb(): seq[ConcolicParamBinding] =
+  @[ConcolicParamBinding(kind: cbLayout, layout: ConcolicLayout(kind: clTable,
+    parts: @[ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[]),
+             ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])],
+    listMax: 6))]
+
+template runSeed(strat, prop, sd: untyped): FuzzReport =
+  block:
+    let assist = concolicAssist(strat, prop)
+    var frontier = newCoverageFrontier()
+    fuzz(strat, inProcessTarget(prop), frontier,
+         FuzzSettings(seed: 42'u64, maxIterations: 60,
+                      initialIRCorpus: @[sd]), assist = assist)
+
+template plainSeed(strat, prop, sd: untyped): FuzzReport =
+  block:
+    var frontier = newCoverageFrontier()
+    fuzz(strat, inProcessTarget(prop), frontier,
+         FuzzSettings(seed: 42'u64, maxIterations: 60,
+                      initialIRCorpus: @[sd]))
+
 template run(strat, prop: untyped): FuzzReport =
   block:
     let assist = concolicAssist(strat, prop)
@@ -56,3 +98,44 @@ suite "114n'' float32 table values":
   test "twin: a float32 value gate past the domain claims nothing":
     claimsNothing run(tables(integers(77777, 77777),
                              float32s(0.0'f32, 1000.0'f32, false), 1, 1), valTooHigh)
+
+let f32Seed = @[booleanChoice(true, 0.9), integerChoice(5, 0, 100000, 0),
+                floatChoice(1.0, 0.0, 1000.0, false, 0.0),
+                booleanChoice(false, 0.9)]
+let f64Seed = @[booleanChoice(true, 0.9), floatChoice(1.0, 0.0, 1000.0, false, 0.0),
+                floatChoice(1.0, 0.0, 1000.0, false, 0.0),
+                booleanChoice(false, 0.9)]
+
+suite "114n'' float table growth":
+  test "a float32-valued table grows a slot that needs the rounding":
+    let strat = tables(integers(0, 100000), float32s(0.0'f32, 1000.0'f32, false), 0, 6)
+    check plainSeed(strat, growF32, f32Seed).coverageHits == 1
+    let r = runSeed(strat, growF32, f32Seed)
+    check r.coverageHits == 2
+    check r.stats.concolicYield.paramsConcretized == 0
+  test "a float-keyed, float-valued table grows (a folded key cell)":
+    let strat = tables(floats(0.0, 1000.0, false), floats(0.0, 1000.0, false), 0, 6)
+    check plainSeed(strat, growF64, f64Seed).coverageHits == 1
+    let r = runSeed(strat, growF64, f64Seed)
+    check r.coverageHits == 2
+    check r.stats.concolicYield.paramsConcretized == 0
+  test "grown float slots stay in their domain, keys distinct and not NaN":
+    # An unconstrained grown slot would be solved outside [0, 10] (or NaN).
+    let r = concolicFlip(fLen3, fseed(1.0, 1.0), fb(), 0)
+    check r.coverage == ccoIntendedCovered
+    var t: Table[float, float]
+    var i = 1
+    while r.materialized[i - 1].boolVal:
+      let k = r.materialized[i].floatVal
+      let v = r.materialized[i + 1].floatVal
+      check k >= 0.0 and k <= 10.0
+      check v >= 0.0 and v <= 10.0
+      t[k] = v
+      i += 3
+    check t.len == 3
+  test "twin: a float32 key gate outside the key domain claims nothing":
+    let strat = tables(floats(0.0, 1000.0, false),
+                       float32s(0.0'f32, 1000.0'f32, false), 0, 6)
+    check plainSeed(strat, growF32TooHigh, f64Seed).coverageHits == 1
+    let r = runSeed(strat, growF32TooHigh, f64Seed)
+    check r.coverageHits == 1

@@ -938,6 +938,20 @@ proc depStrategyOf(f: NimNode): NimNode =
   if v != nil: return v
   branchValue(pn)
 
+proc enumHasValues(t: NimNode): bool =
+  ## True when the enum type `t` is declared with explicit values (a holey or
+  ## explicitly valued enum), whose ordinal differs from its member index.
+  ## `getTypeImpl` rebuilds the members as bare symbols and never shows an
+  ## `nnkEnumFieldDef`, so the declaration is read through the named type's
+  ## `getImpl`. An enum whose declaration cannot be read counts as valued.
+  let t = if t.kind == nnkSym: t else: t.getTypeInst
+  if t.kind != nnkSym: return true
+  let d = t.getImpl
+  if d.kind != nnkTypeDef or d.len < 3 or d[2].kind != nnkEnumTy: return true
+  for c in d[2]:
+    if c.kind == nnkEnumFieldDef: return true
+  false
+
 proc enumLeafLayout(n: NimNode): NimNode =
   ## Slice 114u''. The first leaf of a branching `flatMap` may be `enums[E]()`
   ## of a consecutive enum: the draw is the ordinal, which a guard compares.
@@ -948,21 +962,18 @@ proc enumLeafLayout(n: NimNode): NimNode =
   let ti = n.getTypeInst
   if ti.kind != nnkBracketExpr or ti.len != 2: return nil
   let impl = ti[1].getTypeImpl
-  if impl.kind != nnkEnumTy: return nil
-  for c in impl:
-    if c.kind == nnkEnumFieldDef: return nil
+  if impl.kind != nnkEnumTy or enumHasValues(ti[1]): return nil
   quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
 
 proc enumOrdinal(sym: NimNode): int =
   ## Slice 114u''. The ordinal of an enum field of a consecutive enum (no
   ## explicit values: the `enums` strategy's index is its ordinal); -1 else.
   let impl = sym.getType.getTypeImpl
-  if impl.kind != nnkEnumTy: return -1
+  if impl.kind != nnkEnumTy or enumHasValues(sym.getTypeInst): return -1
   var idx = -1
   var pos = 0
   for c in impl:
     if c.kind == nnkEmpty: continue
-    if c.kind == nnkEnumFieldDef: return -1
     if c.kind == nnkSym and c.strVal == sym.strVal: idx = pos
     inc pos
   idx
@@ -985,9 +996,7 @@ proc intProg(e: NimNode, paramName: string): Option[seq[NimNode]] =
     # An enum constant in a `case` branch is an enum-typed int literal: its
     # value is its ordinal when the enum is consecutive.
     let impl = e.getType.getTypeImpl
-    if impl.kind != nnkEnumTy: return none0
-    for c in impl:
-      if c.kind == nnkEnumFieldDef: return none0
+    if impl.kind != nnkEnumTy or enumHasValues(e.getTypeInst): return none0
     let v = newLit(e.intVal.int64)
     return some(@[quote do: GuardOp(kind: gkConst, ival: `v`)])
   if e.kind == nnkSym:

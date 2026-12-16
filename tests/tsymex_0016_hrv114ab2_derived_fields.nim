@@ -21,12 +21,21 @@ type
     a: int
   Col = enum cA, cB, cC
   Hole = enum hA = 0, hB = 5, hC = 9
+  ## in-range ordinals: member index 2 holds value 3, index 3 holds value 4
+  Gap = enum gA = 0, gB = 1, gC = 3, gD = 4, gE = 5
+  Big = enum b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15
   Dist = distinct int
   WithEnum = object
     c: Col
     n: int
   WithHole = object
     c: Hole
+    n: int
+  WithBig = object
+    c: Big
+    n: int
+  WithGap = object
+    c: Gap
     n: int
   WithDist = object
     d: Dist
@@ -53,6 +62,20 @@ proc enumGate(w: WithEnum) {.cover.} =
 
 proc holeGate(w: WithHole) {.cover.} =
   if w.c == hC and w.n == 4242: discard "gate"
+  else: discard "miss"
+
+var bigHits, gapCHits, gapDHits: int
+
+proc bigGate(w: WithBig) {.cover.} =
+  if w.c == b11 and w.n == 4242: inc bigHits
+  else: discard "miss"
+
+proc gapCGate(w: WithGap) {.cover.} =
+  if w.c == gC and w.n == 4242: inc gapCHits
+  else: discard "miss"
+
+proc gapDGate(w: WithGap) {.cover.} =
+  if w.c == gD and w.n == 4242: inc gapDHits
   else: discard "miss"
 
 proc distGate(w: WithDist) {.cover.} =
@@ -142,8 +165,29 @@ suite "114ab' derived fields":
     let strat = arbitrary(WithEnum)
     check plain(strat, enumGate).coverageHits == 1
     reached run(strat, enumGate)
+  test "an enum draw is its ordinal exactly (sixteen members, one gated)":
+    # the property's own counter, not coverage: an off-by-one from draw to
+    # ordinal solves a neighbouring member and never reaches the gate
+    let strat = arbitrary(WithBig)
+    bigHits = 0
+    check plain(strat, bigGate).coverageHits == 1
+    check bigHits == 0
+    reached run(strat, bigGate)
+    check bigHits > 0
   test "a holey enum field is declined whole":
+    # the member index is not the ordinal, so no affine draw map states it:
+    # an out-of-range ordinal, and in-range ones at the index that holds a
+    # different value (3 sits at index 2, 4 at index 3)
     claimsNothing run(arbitrary(WithHole), holeGate)
+    let gap = arbitrary(WithGap)
+    gapCHits = 0
+    gapDHits = 0
+    check plain(gap, gapCGate).coverageHits == 1
+    check plain(gap, gapDGate).coverageHits == 1
+    claimsNothing run(gap, gapCGate)
+    claimsNothing run(gap, gapDGate)
+    check gapCHits == 0
+    check gapDHits == 0
   test "an option field is declined whole":
     claimsNothing run(arbitrary(WithOpt), optGate)
   test "a single-field object":

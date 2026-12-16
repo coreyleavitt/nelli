@@ -1739,7 +1739,9 @@ proc layoutOf(n: NimNode): NimNode =
   # continue boolean and the entry, as a list's, folded through the insert.
   # The literal `maxSize` (default 16) bounds the entries a flip may add; a
   # spelling that is not a literal leaves it unknown (0: no growth).
-  if isNelliStrategySym(n[0], ["tables"]) and n.len >= 3:
+  # Slice 114ac: `orderedTables` draws as `tables` does; the binding reads
+  # the parameter's flavor and carries the insertion order for it.
+  if isNelliStrategySym(n[0], ["tables", "orderedTables"]) and n.len >= 3:
     let kl = leafLayoutOf(n[1])
     let vl = leafLayoutOf(n[2])
     if kl == nil or vl == nil: return nil

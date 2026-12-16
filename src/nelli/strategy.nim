@@ -531,6 +531,29 @@ proc booleans*(): Strategy[bool] =
     result = src.drawBoolean(0.5)
     autoLabel(if result: "auto.bool:true" else: "auto.bool:false"))
 
+template drawTableEntries(src: var DataSource; acc: untyped;
+                          keyStrat, valStrat: untyped;
+                          minSize, maxSize: int) =
+  ## The entry draws of `tables` and `orderedTables`: a continue boolean
+  ## before each `(key, value)` entry (forced true below `minSize`, false at
+  ## `maxSize`), each entry inserted with `[]=` in draw order, then a final
+  ## `false`. One protocol, so both shrink alike (an entry span at a time).
+  var iter = 0
+  while true:
+    src.startSpan(labelTableEntry)
+    let p = if iter < minSize: 1.0
+            elif iter >= maxSize: 0.0
+            else: 0.9
+    if not src.drawBoolean(p):
+      src.endSpan()
+      break
+    let k = keyStrat.run(src)
+    let v = valStrat.run(src)
+    acc[k] = v
+    src.endSpan()
+    inc iter
+  autoLabel(labelLen("table-size", iter, minSize, maxSize))
+
 proc tables*[K, V](keyStrat: Strategy[K], valStrat: Strategy[V],
                    minSize = 0, maxSize = 16): Strategy[Table[K, V]] =
   ## A `Table[K, V]` strategy: generated entry-at-a-time with a per-entry
@@ -543,26 +566,22 @@ proc tables*[K, V](keyStrat: Strategy[K], valStrat: Strategy[V],
                       ";min=" & $minSize & ";max=" & $maxSize,
     run: proc(src: var DataSource): Table[K, V] =
     result = initTable[K, V]()
-    var iter = 0
-    while true:
-      src.startSpan(labelTableEntry)
-      let p = if iter < minSize: 1.0
-              elif iter >= maxSize: 0.0
-              else: 0.9
-      if not src.drawBoolean(p):
-        src.endSpan()
-        break
-      let k = keyStrat.run(src)
-      let v = valStrat.run(src)
-      result[k] = v
-      src.endSpan()
-      inc iter
-    autoLabel(labelLen("table-size", iter, minSize, maxSize)))
+    drawTableEntries(src, result, keyStrat, valStrat, minSize, maxSize))
 
 proc orderedTables*[K, V](keyStrat: Strategy[K], valStrat: Strategy[V],
                           minSize = 0, maxSize = 16): Strategy[OrderedTable[K, V]] =
-  Strategy[OrderedTable[K, V]](run: proc(src: var DataSource): OrderedTable[K, V] =
-    initOrderedTable[K, V]())
+  ## An `OrderedTable[K, V]` strategy: the draws of `tables` (so it shrinks
+  ## as `tables` does, toward the empty table), inserted in draw order. A
+  ## repeated key keeps its first position and takes the last value drawn
+  ## for it, as `OrderedTable`'s `[]=` has it, so `len` may be below the
+  ## iteration count.
+  Strategy[OrderedTable[K, V]](
+    constraintDigest: "orderedTables:k=" & keyStrat.constraintDigest &
+                      ";v=" & valStrat.constraintDigest &
+                      ";min=" & $minSize & ";max=" & $maxSize,
+    run: proc(src: var DataSource): OrderedTable[K, V] =
+    result = initOrderedTable[K, V]()
+    drawTableEntries(src, result, keyStrat, valStrat, minSize, maxSize))
 
 proc sets*[T](elemStrat: Strategy[T],
               minSize = 0, maxSize = 16): Strategy[HashSet[T]] =

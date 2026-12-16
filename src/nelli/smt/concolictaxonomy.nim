@@ -833,8 +833,8 @@ func cmpScalarKey(a, b: seq[ConcolicScalar]): int =
   if a.len == 0 or b.len == 0: return cmp(a.len, b.len)
   if a[0].isStr: cmp(a[0].s, b[0].s) else: cmp(a[0].i, b[0].i)
 
-proc flattenEntries*(entries: seq[seq[ConcolicScalar]], isTable: bool
-                    ): seq[ConcolicScalar] =
+proc flattenEntries*(entries: seq[seq[ConcolicScalar]], isTable: bool;
+                     ordered = false): seq[ConcolicScalar] =
   ## The one flattening of a table's or set's entries, shared by the binding
   ## (entries in draw order, a repeated key's LAST write wins) and the native
   ## value: the count of distinct keys, then each entry sorted by key.
@@ -847,7 +847,10 @@ proc flattenEntries*(entries: seq[seq[ConcolicScalar]], isTable: bool
         hit = true
         break
     if not hit: uniq.add e
-  uniq.sort(cmpScalarKey)
+  # Slice 114ac: an `OrderedTable`'s entries stay in insertion order (a
+  # repeated key in its first position, above), which a property iterating
+  # it observes; every other table or set is sorted by key.
+  if not ordered: uniq.sort(cmpScalarKey)
   result.add cscInt(uniq.len.int64)
   for e in uniq: result.add e
 
@@ -860,8 +863,8 @@ func canonZeroKey*(one: var seq[ConcolicScalar]) =
   if one.len > 0 and not one[0].isStr and one[0].i == low(int64):
     one[0].i = 0
 
-func foldBoundEntries*(entries: seq[seq[ConcolicScalar]], isTab, floatKey: bool):
-    seq[ConcolicScalar] =
+func foldBoundEntries*(entries: seq[seq[ConcolicScalar]], isTab, floatKey: bool;
+                       ordered = false): seq[ConcolicScalar] =
   ## The flattened form of the entries a layout bound from its draws (RFC-0016
   ## HRV-13h): a float key's zero is folded (`canonZeroKey`) exactly as
   ## `flattenConcolic` folds a native table's or set's key, so the bound value
@@ -869,7 +872,7 @@ func foldBoundEntries*(entries: seq[seq[ConcolicScalar]], isTab, floatKey: bool)
   var es = entries
   if floatKey:
     for e in es.mitems: canonZeroKey(e)
-  flattenEntries(es, isTab)
+  flattenEntries(es, isTab, ordered)
 
 
 type CaseObjectPlan = tuple[ok: bool, disc: string, common: seq[string]]
@@ -971,7 +974,7 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
       when typeof(k) is SomeFloat: canonZeroKey(one)
       if not flattenConcolic(v, one): return false
       entries.add one
-    o.add flattenEntries(entries, true)
+    o.add flattenEntries(entries, true, T is OrderedTable)
     true
   elif T is HashSet or T is OrderedSet:
     var entries: seq[seq[ConcolicScalar]]

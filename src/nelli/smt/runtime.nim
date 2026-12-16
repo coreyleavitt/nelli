@@ -14330,9 +14330,13 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       if keys.isNone: keys = selectKeysOver(ctx, roots, presentRaw.raw)
       if keys.isNone or keys.get.len > 1024: return false
       var entries: seq[seq[ConcolicScalar]]
+      var stamps: seq[int64]
       for k in keys.get:
         let present = wrap[Z3Bool](ctx, checkedSelect(ctx, presentRaw.raw, k))
         if not m.evalBool(present): continue
+        if isTab and tabOrderKnown(sv):
+          stamps.add m.evalInt(wrap[Z3Int](ctx,
+            checkedSelect(ctx, sv.tabOrdStamp.raw, k)))
         var one: seq[ConcolicScalar]
         if keyTy.kind == itString:
           if not flattenModelValue(m, SymVal(kind: svString,
@@ -14370,7 +14374,20 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
           else:
             one.add cscInt(m.evalInt(wrap[Z3BitVec[64]](ctx, vr)))
         entries.add one
-      let flat = flattenEntries(entries, isTab)
+      # Slice 114ac: an `OrderedTable` whose order is known flattens in
+      # that order (increasing stamp), as `flattenConcolic` flattens a
+      # native one in its iteration order; a gated order the model leaves
+      # unknown (counter -1) gives no prediction.
+      let ordered = isTab and tabOrderKnown(sv)
+      if ordered:
+        if sv.tabOrdGated and m.evalInt(sv.tabOrdNext) < 0: return false
+        var ix = newSeq[int](entries.len)
+        for i in 0 ..< ix.len: ix[i] = i
+        ix.sort(proc(a, b: int): int = cmp(stamps[a], stamps[b]))
+        var inOrder: seq[seq[ConcolicScalar]]
+        for i in ix: inOrder.add entries[i]
+        entries = inOrder
+      let flat = flattenEntries(entries, isTab, ordered)
       # The model's own size must agree with the entries counted.
       if m.evalInt(if isTab: sv.tabSize else: sv.setSize) != flat[0].i:
         return false
@@ -15307,7 +15324,12 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         return
       var tys: seq[IRType]
       if isTab:
-        if ty.tabFlavor != tfPlain or not isBackedTableTy(ty.tabKeyTy, ty.tabValTy) or
+        # Slice 114ac: an `OrderedTable` folds from `defaultZero`'s empty
+        # value, whose insertion order is known (PRC-42h), so each store
+        # appends the drawn key (or keeps a repeated key's position) and
+        # the bound value's order is the draw order, `tabOrderKnown`.
+        if ty.tabFlavor notin {tfPlain, tfOrdered} or
+           not isBackedTableTy(ty.tabKeyTy, ty.tabValTy) or
            ty.tabKeyTy.kind notin {itInt, itString, itFloat64, itFloat32} or
            ty.tabValTy.kind notin {itInt, itBool, itString, itFloat64, itFloat32}:
           ok = false
@@ -15378,7 +15400,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         trimAssumedCells(assumedCells, boundMark)
         # HRV-114n: a float key's `-0.0` is `0.0` (one key, as `hash` and
         # `==` have it); folded as the native flattening folds it.
-        bound.add foldBoundEntries(entries, isTab, tys[0].kind in {itFloat64, itFloat32})
+        bound.add foldBoundEntries(entries, isTab, tys[0].kind in {itFloat64, itFloat32},
+                                   isTab and ty.tabFlavor == tfOrdered)
       # RFC-0016 HRV-13e item 2: a trailing table or set of int entries may
       # be grown by a flip, as a list is: `extra` more entries (each guarded
       # by its continue being true), `concolicGrowSlots` at most and never

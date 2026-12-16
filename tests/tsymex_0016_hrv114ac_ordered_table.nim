@@ -41,8 +41,16 @@ proc orderGate(t: OrderedTable[int, int]) {.cover.} =
   else: discard "miss"
 
 proc twinGate(t: OrderedTable[int, int]) {.cover.} =
-  ## the values draw in [0, 40000]: unreachable
-  if t.getOrDefault(7, 0) == 50000: inc twinHits
+  ## the keys draw in [0, 1_000_000]: a first key past that is unreachable.
+  ## Not a `getOrDefault` gate: `t.getOrDefault(7, 0) == v` is TWO decisions,
+  ## the key-presence test inside `getOrDefault` and the comparison, and the
+  ## presence one is reachable, so its flips are genuine intended claims even
+  ## when the comparison cannot be met. One decision on the steered value.
+  var first = -1
+  for k in t.keys:
+    first = k
+    break
+  if first > 1_000_000: inc twinHits
   else: discard "miss"
 
 template run(strat, prop: untyped): FuzzReport =
@@ -127,9 +135,9 @@ suite "114ac OrderedTable steered":
     check y.intendedCovered > 0
     check y.unrelatedCoverage == 0
     check orderHits > 0
-  test "INFEASIBLE: a value outside the value strategy's range claims nothing":
+  test "INFEASIBLE: a first key outside the key strategy's range claims nothing":
     twinHits = 0
-    let r = run(lookStrat, twinGate)
+    let r = run(orderStrat, twinGate)
     let y = r.stats.concolicYield
     # modelled (bound from its draws), not declined to a free parameter
     check y.paramsConcretized == 0

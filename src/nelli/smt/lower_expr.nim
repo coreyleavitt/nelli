@@ -2351,8 +2351,10 @@ proc setInclSV*(recv, elemSV: SymVal): SymVal =
 proc tableStoreIfSV*(recv: SymVal; active: Z3Bool; keySV, val: SymVal): SymVal =
   ## RFC-0016 HRV-13e item 2. `if active: t[k] = v` as one value: the store
   ## of `tableStoreSV` merged with the receiver under `active` (the arrays,
-  ## the size and the slot count). The insertion order is not carried (the
-  ## concolic assist builds a plain `Table`), so it fails closed.
+  ## the size and the slot count). Slice 114ac: a known insertion order
+  ## (an `OrderedTable` the concolic assist builds, PRC-42h) is carried the
+  ## same way, the stamps and the counter merged under `active`; an unknown
+  ## one stays unknown (fails closed).
   let stored = tableStoreSV(recv, keySV, val)
   if stored.kind != svTable: return stored
   let ctx = recv.tabSize.ctx
@@ -2369,6 +2371,13 @@ proc tableStoreIfSV*(recv: SymVal; active: Z3Bool; keySV, val: SymVal): SymVal =
     tabKeyTy: recv.tabKeyTy, tabValTy: recv.tabValTy)
   if tabCapacityKnown(recv) and tabCapacityKnown(stored):
     result = result.withTabCap(simplify(ite(active, stored.tabCap, recv.tabCap)))
+  if tabOrderKnown(recv) and tabOrderKnown(stored):
+    result.tabOrdKnown = true
+    result.tabOrdStamp = wrap[Z3AnyAst](ctx, checkedIte(ctx, active.raw,
+      stored.tabOrdStamp.raw, recv.tabOrdStamp.raw))
+    result.tabOrdNext = ite(active, stored.tabOrdNext, recv.tabOrdNext)
+    result.tabOrdGated = recv.tabOrdGated
+    result.tabOrdFor = result.tabPresentRaw
 
 proc setInclIfSV*(recv: SymVal; active: Z3Bool; elemSV: SymVal): SymVal =
   ## RFC-0016 HRV-13e item 2. `if active: s.incl(x)` as one value.

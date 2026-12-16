@@ -31,7 +31,7 @@
 ## caller's scope, not this one. Without the re-export every caller would
 ## also have to `import nelli/symex` by hand. A future "narrow the
 ## re-export" cleanup would break every caller at a distance.
-import std/[macros, options, sequtils, monotimes, times]
+import std/[macros, options, sequtils, monotimes, times, enumutils]
 import ./serialize
 import ./symex
 export symex
@@ -932,32 +932,56 @@ proc depStrategyOf(f: NimNode): NimNode =
   if v != nil: return v
   branchValue(pn)
 
-proc enumHasValues(t: NimNode): bool =
-  ## True when the enum type `t` is declared with explicit values (a holey or
-  ## explicitly valued enum), whose ordinal differs from its member index.
-  ## `getTypeImpl` rebuilds the members as bare symbols and never shows an
-  ## `nnkEnumFieldDef`, so the declaration is read through the named type's
-  ## `getImpl`. An enum whose declaration cannot be read counts as valued.
+proc enumDecl(t: NimNode): tuple[readable, valued: bool] =
+  ## Whether the declaration of the enum type `t` can be read, and whether it
+  ## gives explicit values (a holey or explicitly valued enum, whose ordinal
+  ## differs from its member index). `getTypeImpl` rebuilds the members as
+  ## bare symbols and never shows an `nnkEnumFieldDef`, so the declaration is
+  ## read through the named type's `getImpl`.
   let t = if t.kind == nnkSym: t else: t.getTypeInst
-  if t.kind != nnkSym: return true
+  if t.kind != nnkSym: return (false, true)
   let d = t.getImpl
-  if d.kind != nnkTypeDef or d.len < 3 or d[2].kind != nnkEnumTy: return true
+  if d.kind != nnkTypeDef or d.len < 3 or d[2].kind != nnkEnumTy:
+    return (false, true)
   for c in d[2]:
-    if c.kind == nnkEnumFieldDef: return true
-  false
+    if c.kind == nnkEnumFieldDef: return (true, true)
+  (true, false)
 
-proc enumLeafLayout(n: NimNode): NimNode =
-  ## Slice 114u''. The first leaf of a branching `flatMap` may be `enums[E]()`
-  ## of a consecutive enum: the draw is the ordinal, which a guard compares.
-  ## nil for anything else (a holey or explicitly valued enum included).
+proc enumHasValues(t: NimNode): bool =
+  ## True when the enum type `t` is declared with explicit values; an enum
+  ## whose declaration cannot be read counts as valued.
+  enumDecl(t).valued
+
+proc enumOrdinalTable*[E: enum](): seq[int64] =
+  ## RFC-0016 slice 114ab7. The declared ordinals of `E` in member order:
+  ## entry `i` is the value `enums[E]()` yields for the drawn index `i`
+  ## (the same `enumutils.items` enumeration the strategy samples).
+  for e in E.items: result.add int64(ord(e))
+
+proc enumLeafLayout(n: NimNode; table = false): NimNode =
+  ## Slice 114u''. The leaf of `enums[E]()`: the draw is the member index.
+  ## For a consecutive enum the index is the ordinal (the identity leaf).
+  ## Slice 114ab7: with `table`, a holey or explicitly valued enum whose
+  ## declaration is readable is a table leaf, the value `lTable[draw]` of its
+  ## declared ordinals. nil for anything else (an unreadable declaration, or
+  ## a valued enum where no table is admitted: a `flatMap` guard compares
+  ## the draw itself).
   let n = unwrapValueExpr(n)
   if n.kind != nnkCall or n.len != 1 or
      not isNelliStrategySym(n[0], ["enums"]): return nil
   let ti = n.getTypeInst
   if ti.kind != nnkBracketExpr or ti.len != 2: return nil
   let impl = ti[1].getTypeImpl
-  if impl.kind != nnkEnumTy or enumHasValues(ti[1]): return nil
-  quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
+  if impl.kind != nnkEnumTy: return nil
+  let d = enumDecl(ti[1])
+  if not d.readable: return nil
+  if not d.valued:
+    return quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
+  if not table: return nil
+  let e = ti[1]
+  quote do:
+    ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[],
+                   lTable: enumOrdinalTable[`e`]())
 
 proc enumOrdinal(sym: NimNode): int =
   ## Slice 114u''. The ordinal of an enum field of a consecutive enum (no
@@ -1285,7 +1309,8 @@ proc partLayoutOf(n: NimNode): NimNode
 
 proc partLayoutOf(n: NimNode): NimNode =
   ## The layout of one part of a derived object's product: any strategy
-  ## `layoutOf` reads, or a consecutive enum's index draw (`enums[E]()`). Kept out of `layoutOf` itself so
+  ## `layoutOf` reads, or an enum's index draw (`enums[E]()`; a holey or
+  ## valued enum's through its ordinal table, slice 114ab7). Kept out of `layoutOf` itself so
   ## a whole-parameter `enums` or `distinct` strategy binds as it always did.
   let u = unwrapValueExpr(n)
   if u.kind == nnkCall and u.len == 3 and u[0].kind == nnkSym and
@@ -1295,7 +1320,7 @@ proc partLayoutOf(n: NimNode): NimNode =
     if l == nil: return nil
     return quote do: ConcolicLayout(kind: clProduct, parts: @[`l`])
   result = layoutOf(n)
-  if result == nil: result = enumLeafLayout(n)
+  if result == nil: result = enumLeafLayout(n, table = true)
 
 proc layoutOf(n: NimNode): NimNode =
   ## The `ConcolicLayout` literal of a compound or one-draw strategy, or nil.

@@ -2753,7 +2753,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 HRV-114ab9 (956->957, a placeholder number): `just(nil)` of a `ref` type is a nil layout leaf (`clNil`), so a nil-capable ref field under a `oneOf` binds the recorded arm exactly (nil, or a fresh live cell) instead of declining the parameter. No key bytes change.
 ## - RFC-0016 HRV-114ab9a (957->958): a ref-typed object field's placeholder pointee resolves to the full shape the parser classified for its nominal type (`SymexProgram.pointeeShapes`, `runtime.resolvePointee`), so the layout binder binds a map function's ref parameter as a fresh live cell, as it binds a derived one; the mapped-output prediction reads the cell by the same shape. An unresolvable placeholder still declines. No key bytes change.
 ## - RFC-0016 HRV-114ab9b (958->959): a ref-valued `oneOf` (a nil-capable field: `just(nil)` and an allocation) is flippable when every arm's draw count is fixed, equal or not; the arm the trace did not take binds from fresh draws (`bindFresh`: nil, or a fresh live cell), and the choice replay shifts an enclosing choice's recorded span by a nested splice's length change. Verdicts change in the concolic assist only; no key bytes change.
-const symexWalkerVersion* = "959"
+## - RFC-0016 slice 114ab7 (959->960): `enums[E]()` of a holey or explicitly valued enum, as a derived object's field, is a table leaf (`ConcolicLayout.lTable`): the draw is the member index, held to the table's range, and the value the declared ordinal at it (an ite chain over the index in the draw's bit-vector sort). Such a field was declined; a gate on any member is now steered and a hole is never produced. Verdicts change in the concolic assist only; no key bytes change.
+const symexWalkerVersion* = "960"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -13419,6 +13419,11 @@ type
         ## under any `map`/`filter`): the domain of an element a flip adds to
         ## a list that recorded none.
       lLo*, lHi*: int64
+      lTable*: seq[int64]
+        ## RFC-0016 slice 114ab7. Non-empty: the draw is an index into this
+        ## table and the leaf's value is `lTable[draw]` (an enum's declared
+        ## ordinals, member by member: `enums[E]()` of a holey or explicitly
+        ## valued enum). `lA`/`lB` are then the identity and unused.
     of clFree, clNil: discard
     of clProduct, clRepeat, clList, clThen, clTable, clSet, clOneOf, clAffine:
       parts*: seq[ConcolicLayout]
@@ -13984,7 +13989,8 @@ proc oneOfFreshOk(lay: ConcolicLayout): bool =
   ## states its literal domain and no filter, over `map`s that are affine and
   ## nested `oneOf`s of the same.
   case lay.kind
-  of clLeaf: lay.lHasDom and lay.lLo <= lay.lHi and lay.lConjuncts.len == 0
+  of clLeaf: lay.lHasDom and lay.lLo <= lay.lHi and lay.lConjuncts.len == 0 and
+             lay.lTable.len == 0
   of clAffine: lay.parts.len == 1 and oneOfFreshOk(lay.parts[0])
   of clOneOf:
     if lay.parts.len == 0: return false
@@ -14530,6 +14536,20 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           unrepairable.add t
         else:
           pendingCross.add (j, c)
+    if lay.lTable.len > 0:
+      # RFC-0016 slice 114ab7: the draw is the member index, held in
+      # `[0, n-1]` on every attempt (a flip never leaves the table), and the
+      # value is the declared ordinal at it, an ite chain over the index.
+      # Both stay in the draw's bit-vector sort (no `bv2int` bridge).
+      let n = lay.lTable.len
+      var inRange = bvEqConst(bvDraw, 0'i64)
+      for k in 1 ..< n: inRange = inRange or bvEqConst(bvDraw, int64(k))
+      initialPC.add inRange
+      unrepairable.add inRange
+      var v = bvConst(ty, lay.lTable[n - 1])
+      for k in countdown(n - 2, 0):
+        v = iteSV(bvEqConst(bvDraw, int64(k)), bvConst(ty, lay.lTable[k]), v)
+      return v
     if lay.lA == 1 and lay.lB == 0: bvDraw
     else: binBV(binBV(bvDraw, bvConst(ty, lay.lA), `*`), bvConst(ty, lay.lB), `+`)
 
@@ -14631,7 +14651,34 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         ok = false
         return
       let identity = lay.kind == clLeaf and lay.lA == 1 and lay.lB == 0 and
-                     lay.lConjuncts.len == 0
+                     lay.lConjuncts.len == 0 and lay.lTable.len == 0
+      if lay.kind == clLeaf and lay.lTable.len > 0:
+        # RFC-0016 slice 114ab7: a table leaf binds an int draw whose recorded
+        # index is in the table, or declines.
+        if ty.kind != itInt or not concolicIntRepresentable(node) or
+           lay.lConjuncts.len > 0:
+          ok = false
+          return
+        let ix = toInt64(node.intVal)
+        if ix < 0 or ix > int64(lay.lTable.high):
+          ok = false
+          return
+        # every ordinal is a value of the field's own sort (none wraps)
+        if ty.width < 64:
+          let lo = if ty.signed: -(1'i64 shl (ty.width - 1)) else: 0'i64
+          let hi = if ty.signed: (1'i64 shl (ty.width - 1)) - 1
+                   else: (1'i64 shl ty.width) - 1
+          for o in lay.lTable:
+            if o < lo or o > hi:
+              ok = false
+              return
+        elif not ty.signed:
+          for o in lay.lTable:
+            if o < 0:
+              ok = false
+              return
+        bound.add cscInt(lay.lTable[int(ix)])
+        return layoutIntLeaf(ty, i, lay)
       if lay.kind == clLeaf and ty.kind == itInt and concolicIntRepresentable(node):
         if not binderResolvable(lay):
           ok = false
@@ -14723,7 +14770,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         # Slice 114u: the arm is the one the recorded first draw selects. A
         # draw the guards cannot be evaluated over declines the layout.
         let p0 = lay.parts[0]
-        if lay.parts.len != lay.guards.len + 2 or p0.kind != clLeaf:
+        if lay.parts.len != lay.guards.len + 2 or p0.kind != clLeaf or
+           p0.lTable.len > 0:
           ok = false
           return
         var x = 0'i64

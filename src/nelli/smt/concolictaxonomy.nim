@@ -326,11 +326,18 @@ type
     boundKnown*: bool
       ## RFC-0016 HRV-13h. True when `boundValue` states the whole value the
       ## parameter was bound to for the MATERIALIZED seed (every part of it
-      ## from a draw the binding explains). A free, assumed or concretized
-      ## binding states none, and no claim over it is native-confirmable.
+      ## from a draw the binding explains). A free or concretized binding
+      ## states none, and no claim over it is native-confirmable. Slice
+      ## 114ab6r: an assumed COMPONENT of a compound parameter still has its
+      ## cell in `boundValue`, listed in `boundAssumed`, so the exact
+      ## components remain evidence; a wholly assumed binding states none.
     boundValue*: seq[ConcolicScalar]
       ## The flattened value the binding bound for `materialized`, produced
       ## by the same draw walk (`bindLayout`) that builds the symbolic value.
+    boundAssumed*: seq[int]
+      ## RFC-0016 slice 114ab6r. The indices of the cells of `boundValue`
+      ## that stand in for an ASSUMED component (an opaque `map` inside a
+      ## compound parameter): never evidence (`boundEvidenced`).
     outcome*:         ConcolicFlipOutcome
     coverage*:        ConcolicCoverageOutcome
     materialized*:    seq[ChoiceNode]
@@ -793,6 +800,27 @@ func refTagCell*(isNil: bool): ConcolicScalar =
 const flattenCellCap* = 1 shl 16
   ## The most cells a flattened value holds through a ref: a ref graph with
   ## a cycle would flatten forever, so past this there is no flat form.
+
+func boundEvidenced*(bound: seq[ConcolicScalar]; assumed: seq[int];
+                     native: seq[ConcolicScalar]): bool =
+  ## RFC-0016 slice 114ab6r. Whether the native run's flattened value
+  ## `native` is evidence for a claim over the bound value `bound`. The
+  ## cells at the indices in `assumed` are an ASSUMED binding's stand-in (an
+  ## opaque `map` component bound as its raw draw): the solve never stated
+  ## them, so they are never evidence, neither for nor against. Every other
+  ## cell is exact and must equal the native cell at the same index. The two
+  ## values must have the same shape, and at least one cell must be exact:
+  ## a value that is all stand-in states nothing the native run could
+  ## confirm.
+  if bound.len == 0 or native.len != bound.len: return false
+  var exact = 0
+  for i in 0 ..< bound.len:
+    if i in assumed: continue
+    if native[i] != bound[i]: return false
+    inc exact
+  for a in assumed:
+    if a < 0 or a >= bound.len: return false
+  exact > 0
 
 func cmpScalarKey(a, b: seq[ConcolicScalar]): int =
   if a.len == 0 or b.len == 0: return cmp(a.len, b.len)

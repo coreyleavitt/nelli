@@ -2050,8 +2050,11 @@ proc tryConcolicBridge*[T](o: Orchestrator[T]; trace: ChoiceSeq
       # the property must BE the value the binding stated for the seed;
       # immutability makes a binding stable, not its layout correct. No
       # stated value, no native value, or a different value is no claim.
+      # Slice 114ab6r: judged over the cells the solve bound exactly; an
+      # assumed component's cell is never evidence (`boundEvidenced`).
       let confirmed = flip.boundKnown and obs.nativeValue.isSome and
-                      obs.nativeValue.get == flip.boundValue
+                      boundEvidenced(flip.boundValue, flip.boundAssumed,
+                                     obs.nativeValue.get)
       if (obs.verdict == vRejected or not confirmed) and
          flip.coverage == ccoIntendedCovered:
         flip.coverage = ccoUnrelatedCoverage

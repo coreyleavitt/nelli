@@ -13652,6 +13652,11 @@ type
     bound*: seq[ConcolicScalar]
       ## The flattened bound value, built by the same draw walk that builds the
       ## symbolic one (`bindLayout` and the scalar arms), in IR order.
+    boundAssumed*: seq[int]
+      ## RFC-0016 slice 114ab6r. The cells of `bound` that stand in for an
+      ## ASSUMED component of a compound parameter (an opaque `map` bound as
+      ## its raw draw). `boundKnown` holds across them; they are never native
+      ## evidence (`boundEvidenced`).
     inversions*: seq[ConcolicInversion]
       ## RFC-0016 HRV-114v. The scalars bound free over a draw, inverted by
       ## `applyInversions` after a model is materialized.
@@ -14289,6 +14294,14 @@ proc predictMappedOutput(prog: SymexProgram; paths: seq[Path]; pinned: seq[Z3Boo
   if r.status != zsSat: return false
   flattenModelValue(r.m, paths[0].env[name], o, roots, paths[0])
 
+func trimAssumedCells(cells: var seq[tuple[cell: int, name: string]]; n: int) =
+  ## Slice 114ab6r: drop the stand-in cells at or past `n` when the bound
+  ## value is cut back to `n` cells.
+  var kept: seq[tuple[cell: int, name: string]]
+  for c in cells:
+    if c.cell < n: kept.add c
+  cells = kept
+
 proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                              bindings: seq[ConcolicParamBinding],
                              settings: SymexSettings = defaultSymexSettings(),
@@ -14360,6 +14373,12 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var assumedVars: HashSet[string]
   var inversions: seq[ConcolicInversion]   ## HRV-114v
   var bound: seq[ConcolicScalar]   ## HRV-13h: the bound value, flattened
+  var assumedCells: seq[tuple[cell: int, name: string]]
+    ## Slice 114ab6r: the cells of `bound` an assumed component stands in
+    ## for, with the assumed variable each one is.
+  var assumedCellsLost = false
+    ## Slice 114ab6r: a fold reordered cells an assumed component stands in
+    ## for, so which cells are exact is no longer known.
   for i in 0 ..< cappedLen:
     let node = trace[i]
     case node.kind
@@ -14705,6 +14724,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if lay.kind == clFree and ty.kind == itInt and
          concolicIntRepresentable(node) and drawVars[i].kind == svInt:
         assumedVars.incl "nelliConcolicDraw" & $i
+        # Slice 114ab6r: the component still has its one cell in the bound
+        # value, so the exact components stay evidence; the cell is listed
+        # as a stand-in and never compared (`boundEvidenced`).
+        assumedCells.add (bound.len, "nelliConcolicDraw" & $i)
+        bound.add cscInt(toInt64(node.intVal))
         return SymVal(kind: svInt, zi: drawVars[i].zi,
                       ziWidth: ty.width, ziSigned: ty.signed)
       # A value the walk cannot see (an unsymbolicated draw): a free leaf,
@@ -14960,6 +14984,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           growths.setLen(mG)
           choices.setLen(mCh)
           bound.setLen(mB)
+          trimAssumedCells(assumedCells, mB)
           inversions.setLen(mInv)
           drawOverrides = mOv
           counters = mCnt
@@ -15139,6 +15164,9 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           entries.add bound[at ..< at + per]
           at += per
         bound.setLen(boundMark)
+        for a in assumedCells:
+          if a.cell >= boundMark: assumedCellsLost = true
+        trimAssumedCells(assumedCells, boundMark)
         # HRV-114n: a float key's `-0.0` is `0.0` (one key, as `hash` and
         # `==` have it); folded as the native flattening folds it.
         bound.add foldBoundEntries(entries, isTab, tys[0].kind in {itFloat64, itFloat32})
@@ -15559,6 +15587,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       (crossSplit, splitSeen, splitOff) = savedSplit
       counters.paramsConcretized = savedConcretized
       bound.setLen(savedBound)
+      trimAssumedCells(assumedCells, savedBound)
       allocPath.heaps = savedAlloc[0]
       allocPath.allocCounters = savedAlloc[1]
       allocPath.liveRefs = savedAlloc[2]
@@ -15935,10 +15964,23 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var predictedOk = true
   if bindings.len == 1 and bindings[0].predictOutput:
     bound = @[]
+    assumedCells = @[]
     predictedOk = predictMappedOutput(prog, resultPaths, pinned, ctx, settings, bound)
   result.bound = bound
+  # Slice 114ab6r: an assumed variable is no obstacle when every one is a
+  # component whose cell the bound value lists as a stand-in; any other
+  # (a wholly assumed parameter, a stand-in a fold reordered) states no
+  # value the native run could confirm.
+  var assumedStated = not assumedCellsLost
+  if assumedStated:
+    for v in assumedVars:
+      var found = false
+      for a in assumedCells:
+        if a.name == v: found = true
+      if not found: assumedStated = false
+  for a in assumedCells: result.boundAssumed.add a.cell
   result.boundKnown = predictedOk and prog.params.len == 1 and bound.len > 0 and
-                      counters.paramsConcretized == 0 and assumedVars.len == 0
+                      counters.paramsConcretized == 0 and assumedStated
   result.drawOverrides = drawOverrides
   result.growths = growths
   result.choices = choices
@@ -16838,6 +16880,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     # native confirmation of the claim (`tryConcolicBridge`).
     result.boundKnown = replay.boundKnown
     result.boundValue = replay.bound
+    result.boundAssumed = replay.boundAssumed
     finish(outcome, coverage)
   elif sawTimeout:
     finish(cfoTimedOut, ccoNotApplicable)

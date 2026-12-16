@@ -22,8 +22,9 @@ proc valTooHigh(t: Table[int, float32]) {.cover.} =
   if t.getOrDefault(77777, 0.0'f32) > 1000.5'f32: discard "gate"
   else: discard "miss"
 
-proc growF32(t: Table[int, float32]) {.cover.} =
-  if t.len >= 3 and t.getOrDefault(777, 0.0'f32) == 0.1'f32: discard "gate"
+proc growF32(t: Table[float32, int]) {.cover.} =
+  ## a grown float32 key that needs the rounding, and a grown value
+  if t.len >= 3 and t.getOrDefault(0.1'f32, 0) == 77: discard "gate"
   else: discard "miss"
 
 proc growF64(t: Table[float, float]) {.cover.} =
@@ -34,6 +35,10 @@ proc growF32TooHigh(t: Table[float, float32]) {.cover.} =
   # keys are drawn from [0, 1000]: no grown key reaches 5000
   if t.len >= 3 and t.getOrDefault(5000.0, 0.0'f32) == 1.0'f32: discard "gate"
   else: discard "miss"
+
+proc f32Len3(t: Table[int, float32]) =
+  if t.len == 3: discard "a"
+  else: discard "b"
 
 proc fLen3(t: Table[float, float]) =
   if t.len == 3: discard "a"
@@ -99,16 +104,16 @@ suite "114n'' float32 table values":
     claimsNothing run(tables(integers(77777, 77777),
                              float32s(0.0'f32, 1000.0'f32, false), 1, 1), valTooHigh)
 
-let f32Seed = @[booleanChoice(true, 0.9), integerChoice(5, 0, 100000, 0),
+let f32Seed = @[booleanChoice(true, 0.9),
                 floatChoice(1.0, 0.0, 1000.0, false, 0.0),
-                booleanChoice(false, 0.9)]
+                integerChoice(5, 0, 100, 0), booleanChoice(false, 0.9)]
 let f64Seed = @[booleanChoice(true, 0.9), floatChoice(1.0, 0.0, 1000.0, false, 0.0),
                 floatChoice(1.0, 0.0, 1000.0, false, 0.0),
                 booleanChoice(false, 0.9)]
 
 suite "114n'' float table growth":
-  test "a float32-valued table grows a slot that needs the rounding":
-    let strat = tables(integers(0, 100000), float32s(0.0'f32, 1000.0'f32, false), 0, 6)
+  test "a float32-keyed table grows a key that needs the rounding":
+    let strat = tables(float32s(0.0'f32, 1000.0'f32, false), integers(0, 100), 0, 6)
     check plainSeed(strat, growF32, f32Seed).coverageHits == 1
     let r = runSeed(strat, growF32, f32Seed)
     check r.coverageHits == 2
@@ -133,6 +138,18 @@ suite "114n'' float table growth":
       t[k] = v
       i += 3
     check t.len == 3
+    # float32 values: the same domain, through the rounded binding
+    let rf = concolicFlip(f32Len3, @[booleanChoice(true, 0.9), integerChoice(5, 0, 100000, 0),
+      floatChoice(1.0, 0.0, 10.0, false, 0.0), booleanChoice(false, 0.9)],
+      @[ConcolicParamBinding(kind: cbLayout, layout: ConcolicLayout(kind: clTable,
+        parts: @[ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[],
+                                lHasDom: true, lLo: 0, lHi: 100000),
+                 ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])],
+        listMax: 6))], 0)
+    check rf.coverage == ccoIntendedCovered
+    check rf.materialized.len == 10
+    for at in [2, 5, 8]:
+      check rf.materialized[at].floatVal >= 0.0 and rf.materialized[at].floatVal <= 10.0
   test "twin: a float32 key gate outside the key domain claims nothing":
     let strat = tables(floats(0.0, 1000.0, false),
                        float32s(0.0'f32, 1000.0'f32, false), 0, 6)

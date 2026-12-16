@@ -16243,6 +16243,39 @@ proc applyInversions(m: Z3Model; trace: seq[ChoiceNode];
       seed[i] = trace[i]
       result = false
 
+type
+  ChoiceSplice* = object
+    ## RFC-0016 slice 114ab9b. One re-aimed `oneOf` of a recorded trace: at
+    ## `start` it recorded `nb` mutes, its index and its arm's draws up to
+    ## `recEnd` (everything to the end when `toEnd`); `draws` replace them.
+    start*, nb*, recEnd*: int
+    toEnd*: bool
+    draws*: seq[ChoiceNode]
+
+proc applyChoiceSplices*(trace: seq[ChoiceNode],
+                         splices: seq[ChoiceSplice]): seq[ChoiceNode] =
+  ## RFC-0016 slice 114ab9b. `trace` with every splice applied. Inner
+  ## (later `start`) splices go first, so an outer one sees the final span.
+  ## Arms may draw different counts: a splice inside an enclosing (earlier)
+  ## one's recorded span moves that span's end by the length it changed,
+  ## keeping the enclosing splice exact. A splice whose mutes and index are
+  ## not all in the trace is skipped; none built from a bound `oneOf` is,
+  ## since the binder declines one whose index is past the capped trace and
+  ## a splice only moves positions after its own index.
+  result = trace
+  var order = splices
+  order.sort(proc(a, b: ChoiceSplice): int = cmp(b.start, a.start))
+  for oi in 0 ..< order.len:
+    let c = order[oi]
+    if c.start + c.nb >= result.len: continue
+    let tailFrom = if c.toEnd: result.len else: min(c.recEnd, result.len)
+    result = result[0 ..< c.start] & c.draws & result[tailFrom .. ^1]
+    let delta = c.draws.len - (tailFrom - c.start)
+    if delta != 0:
+      for j in oi + 1 ..< order.len:
+        if order[j].start < c.start and order[j].recEnd >= tailFrom:
+          order[j].recEnd += delta
+
 proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],
                               drawOverrides: seq[Option[SymVal]],
@@ -16379,12 +16412,12 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
         for _ in 0 ..< nb: into.add booleanChoice(true, p)
         into.add integerChoice(int64(k), 0, int64(nb - 1), 0)
         emitFresh(m, f.branches[k], p, into)
-  var order = choices
-  order.sort(proc(a, b: ConcolicChoice): int = cmp(b.start, a.start))
-  for oi in 0 ..< order.len:
-    let c = order[oi]
+  var splices: seq[ChoiceSplice]
+  for c in choices:
     let chosen = int(clamp(m.evalInt(c.choice), 0'i64, int64(c.nb - 1)))
-    if chosen == c.recorded or c.start + c.nb >= result.len: continue
+    # The binder declined any `oneOf` whose index is past the capped trace,
+    # so the guard never drops a re-aimed choice; it keeps the reads in range.
+    if chosen == c.recorded or c.start + c.nb >= trace.len: continue
     let p = trace[c.start].boolC.p
     var mutes: seq[bool]
     for k in 0 ..< c.nb: mutes.add trace[c.start + k].boolVal
@@ -16399,16 +16432,9 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
     for k in 0 ..< c.nb: draws.add booleanChoice(mutes[k], p)
     draws.add integerChoice(int64(rank), 0, int64(enabledN - 1), 0)
     emitFresh(m, c.alts[chosen], p, draws)
-    let tailFrom = if c.toEnd: result.len else: min(c.recEnd, result.len)
-    result = result[0 ..< c.start] & draws & result[tailFrom .. ^1]
-    # RFC-0016 slice 114ab9b: arms may draw different counts, so a splice
-    # inside an enclosing (earlier) choice's recorded span moves that span's
-    # end by the length it changed, keeping the enclosing splice exact.
-    let delta = draws.len - (tailFrom - c.start)
-    if delta != 0:
-      for j in oi + 1 ..< order.len:
-        if order[j].start < c.start and order[j].recEnd >= tailFrom:
-          order[j].recEnd += delta
+    splices.add ChoiceSplice(start: c.start, nb: c.nb, recEnd: c.recEnd,
+                             toEnd: c.toEnd, draws: draws)
+  result = applyChoiceSplices(result, splices)
 
 proc constNamesOf(ctx: Z3Context; t: RawZ3Ast): HashSet[string] =
   ## The names of the uninterpreted constants (free variables) in `t`.

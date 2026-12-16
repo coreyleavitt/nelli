@@ -8462,3 +8462,16 @@ tfuzzconcolicbridge 13, CR2_cachekey 12, k2a_census 24.
 decline. Float32 results, the cpp backend and any sweep or gate were not run.
 The threshold test uses a nested window gate (a pure one-sided gate is hit by
 the plain fuzzer at the range end).
+
+## 2026-12-15 Slice 114n': float table values and the signed-zero fold pin -- wip/w5-xconj
+
+Runtime-only; walker NOT bumped (950 stands). `bindLayout`'s `clTable` arm (`smt/runtime.nim`) now admits `itFloat64` table VALUES (int, bool, string, float64), bound as a float draw is (`concolicLinkedNonInt`, IEEE bits). Only keys are compared by `flattenEntries`, so a NaN value does not decline (native `NaN` value never affects key dedup). Float values are not grown (growth stays int-only). Suite: `tests/tsymex_0016_hrv114n2_float_values.nim`, 8 tests, registered in `nelli.nimble`.
+
+Zero-fold pin: no product-reachable shape forces the solver to pick `-0.0`: a gate reads a key through the walker's folded key cell (`floatKeyCell`), so sign is not observable, and a value-only gate over `t.values` is not walked (tried: RED unmutated, log `114n2-valuesgate-unreachable.log`). The fold is therefore pinned at its own boundary: the bound fold was extracted to the exported `foldBoundEntries` (`smt/concolictaxonomy.nim`) and tested against `flattenConcolic` of native tables/sets holding `-0.0`.
+
+Evidence (logs in the scratchpad): RED `114n2-red.log` (5 value tests FAILED, with a walker `lowerCmp a.kind == b.kind` assertion on the declined path; twin also red). GREEN `114n2-green4.log` 8 OK / 0 FAILED. Mutation (a) `canonZeroKey` removed from `foldBoundEntries`: `114n2-mutA3.log`, the fold pin FAILED (both checks), rest OK. (An earlier mutation of the in-line fold in `foldBound` survived the reach pins, `114n2-mutA.log`, which is why the boundary was extracted.) Mutation (b) value decline restored: `114n2-mutB.log`, the five value tests and the twin FAILED, the two zero tests OK.
+
+Neighbours (rc 0, OK/FAILED): tableset 16/0, tablegrow 13/0, tablegrow_reach 4/0, mappedtbl 56/0, hrv81d_floatset 13/0, hrv13c_concolic_draws 7/0, hrv114y_tableset_filter_grow 7/0, int124b_termtable 10/0, prc42e_counttable 16/0, tfuzzconcolicbridge 13/0, CR2_cachekey 12/0, k2a_census 24/0 (logs `114n2-nb-*.log`).
+
+Findings: (1) an infeasible VALUE gate on a table (`getOrDefault(k) == out_of_domain`) reports intendedCovered ~58 for int values too (pre-existing; the native run never reaches it); the twin uses an infeasible `len` gate for the claims-nothing check plus a native `coverageHits == 1` check for the out-of-domain value. Unverified: why that claim is counted. (2) The RED commit 1ae57357 also contains the one-line admission (committed together by mistake).
+Still declines: float32 and container table values, NaN key, float values growing a table, OrderedTable, cpp/eos not run.

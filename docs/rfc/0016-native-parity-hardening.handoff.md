@@ -8742,3 +8742,17 @@ Mutations, each reverted with `git checkout --`: (a) drop the edge conjunct in `
 Neighbours at 8b32808d (c), 0 FAILED each: hrv114ab8_arm_edge 3, hrv114ab6_intended_honest 5, hrv114ab6r_bound_evidence 5, hrv13h_assumed_tuple 4, hrv13h_choiceflip 11, hrv13e_list_grow 15, hrv13h_mappedtbl 56, tfuzzconcolicbridge 13, g1b_concolic 15, hrv114ab2_derived_fields 9 (covers 114ab7), hrv114ab9_nilable_ref 8, phase15_CR2_cachekey 12, tsymex_0016_wiring_cover 1, tcoverage 8.
 
 Open: `case` arms (`of`) and `while` bodies carry no edge slot yet, so a claim on one keeps value evidence only (conservative: never a new false claim, the old precision).
+
+## 2026-12-16 Slice 114ab8': case arms and loop bodies carry their native edge -- wip/w5-xconj
+
+Slice 114ab8 read the `{.cover.}` slot only on a statement `if`'s arms. `coverage.nim` `instrumentNode` instruments four arm kinds: `if`/`when` arms (statement and expression), `case` arms (`of`, `elif`, `else`), and a `while` body. Each now has an answer.
+
+RED (a5961e9f, `tests/tsymex_0016_hrv114ab8_arm_edge.nim`): the same `leak = 0; poke(p)` trick through a case statement's `of` arm, an if-expression arm and a case-expression `of` arm (an expression arm with a side effect, `(inc hits; 1)`, so the arm is a recorded decision rather than an `ifValue` join), each with a faithful twin asserting `hits > 0`, `intendedCovered > 0` and `unrelatedCoverage == 0`. The faithful case twins aim at the SECOND `of` arm, so a slot read from the neighbour checks a true claim against an unhit edge. RED: each lying shape failed exactly at `y.intendedCovered == 0` (was 58; cfoSolvedExact=58, ccoIntendedCovered=58), plus the 962 floor; every faithful twin passed.
+
+GREEN (7092a9f2): `coverEdgeSlot` also descends `nnkStmtListExpr` (an expression arm's wrapper). The statement `case` arm (`dsl_parser.nim` `nnkCaseStmt` in `parseStmtInner`), `hoistCaseExpr`, and the `nnkIfExpr` arm of `parseExpr` pass each source arm's slot to `mkBranch` and the source `else:`'s slot as `elseEdge` to `lowerCondChain` / the arm-less `mkIf`. Walker 961 -> 962 (IR shape; no key bytes change); CR2 pin 962.
+
+Still -1, by design: an else-less case-expression's synthesised zero `else` and a split's synthetic outer `else` (no native counterpart), and every parser-internal `mkBranch` (stdlib models, raise dispatch, checks). A `while` body carries no slot: `walkWhileFollowConcrete` records no `ConcolicBranchRecord` for a loop guard, so no flip targets it and there is no claim to confirm; an `if` inside a loop body is an ordinary `if` arm and already carries its slot. `when` is resolved before the typed tree the parser sees.
+
+Mutations, each reverted with `git checkout --`: (a) the statement case's `of` arms back to -1: `[FAILED] a lying `of` arm of a case statement claims nothing` (intendedCovered 58). (b) an `of` arm takes the previous `of` arm's slot (`coverEdgeSlot(n[max(1, i - 1)][^1])`): `[FAILED] a faithful `of` arm of a case statement keeps its claim` (unrelatedCoverage 34).
+
+Neighbours at 7092a9f2 (c), 0 FAILED each: hrv114ab8_arm_edge 9, hrv114ab6_intended_honest 5, hrv114ab6r_bound_evidence 5, hrv13h_assumed_tuple 4, hrv13h_choiceflip 11, tfuzzconcolicbridge 13, g1b_concolic 15, hrv114ab2_derived_fields 9, hrv114ab9_nilable_ref 8, phase15_CR2_cachekey 12, tsymex_0016_wiring_cover 1, tcoverage 8, r7_caseexpr 5, rfc0005_s8bw_remainder_d 4.

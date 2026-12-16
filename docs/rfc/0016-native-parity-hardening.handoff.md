@@ -8430,3 +8430,35 @@ zero-argument getter is ever called from a compileTime proc body.
 - Mutation A (grown slots drop the binder conjunct: `discard bd`): the pin FAILED (`x < ys`, `k < yt`, `v < yt`); the e2e reaches survive (the end-to-end search finds a valid value without it; the pin is the strength check). Mutation B (decline restored): set, table, pin and twin FAILED; list and no-flatMap twin OK. Both reverted; logs 114y2-mutA.log, 114y2-mutB.log.
 - Neighbours (c, 0 FAILED): 114y 7, 114s 7, 114w8 6, 114w6 6, 13h_tablegrow 13, 13h_tableset 16, 13h_declines 6, 13e_list_grow 15, tfuzzconcolicbridge 13, CR2_cachekey 12, k2a_census 24.
 - Still declining: a table/set/list leaf conjunct on another draw (`drawIndex != 0`), and a binder conjunct with no enclosing `flatMap` first draw. Not run: cpp, suite, gate, eos, Windows.
+
+## 2026-12-15 Slice 114v': invert a float- or string-result closure map -- wip/w5-xconj
+
+**Before / after.** An integer draw mapped by a closure VALUE whose result is a
+float or a string bound as a literal (unsteered). New file
+`tests/tsymex_0016_hrv114v2_float_map.nim`: RED 4 FAILED (equality, threshold,
+decreasing, string; the controls and twins passed), GREEN 8/8.
+
+**Design.** The param binds as a fresh float (not NaN) or ASCII string variable
+pinned to f(recorded draw). `invertOrdered` (`smt/runtime.nim`) bisects the
+integer draw domain when f is strictly monotone (checked on the three probes
+and on every step; a NaN declines), within `invertMaxEvals` (unchanged) plus 3
+probes and 1 verify. A target in the image is found exactly. A target between
+two images emits the bracketing draw away from the recorded value and the flip
+replay tries the other neighbour when the first did not take the other arm; the
+claim is the replay's, and such a solve reports `cfoSolvedOptimistic`.
+`symexWalkerVersion` unchanged (CR2_cachekey 12 OK).
+
+**Mutations (logs in the scratchpad, `114v2-mut-{a,b,c}.log`).** (a) verify
+skipped: "an exact answer is verified by one more evaluation" FAILED.
+(b) non-monotone probe treated as monotone: the non-monotone twin FAILED
+(intendedCovered 58). (c) intendedCovered claimed on an inexact inversion: the
+between-images twin FAILED (intendedCovered 58).
+
+**Neighbours, 0 FAILED.** 114v_opaque_map 7, 13h_declines 6, 13h_mapped 10,
+13h_recseq 6, 114u5_branching 8, 81d_floatset 13, 13c_concolic_draws 7,
+tfuzzconcolicbridge 13, CR2_cachekey 12, k2a_census 24.
+
+**Remains.** Non-monotone, NaN-producing and non-ASCII string maps still
+decline. Float32 results, the cpp backend and any sweep or gate were not run.
+The threshold test uses a nested window gate (a pure one-sided gate is hit by
+the plain fuzzer at the range end).

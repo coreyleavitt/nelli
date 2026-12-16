@@ -791,6 +791,17 @@ func canonZeroKey*(one: var seq[ConcolicScalar]) =
   if one.len > 0 and not one[0].isStr and one[0].i == low(int64):
     one[0].i = 0
 
+func foldBoundEntries*(entries: seq[seq[ConcolicScalar]], isTab, floatKey: bool):
+    seq[ConcolicScalar] =
+  ## The flattened form of the entries a layout bound from its draws (RFC-0016
+  ## HRV-13h): a float key's zero is folded (`canonZeroKey`) exactly as
+  ## `flattenConcolic` folds a native table's or set's key, so the bound value
+  ## and the native value agree whichever zero was drawn.
+  var es = entries
+  if floatKey:
+    for e in es.mitems: canonZeroKey(e)
+  flattenEntries(es, isTab)
+
 proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
   ## Flatten a native value into the concrete form, in the order the IR lays
   ## its parts out. False (and `o` unspecified) for a type with no flat form

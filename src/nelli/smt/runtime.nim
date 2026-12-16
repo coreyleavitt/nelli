@@ -14907,9 +14907,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         bound.setLen(boundMark)
         # HRV-114n: a float key's `-0.0` is `0.0` (one key, as `hash` and
         # `==` have it); folded as the native flattening folds it.
-        if tys[0].kind == itFloat64:
-          for e in entries.mitems: canonZeroKey(e)
-        bound.add flattenEntries(entries, isTab)
+        bound.add foldBoundEntries(entries, isTab, tys[0].kind == itFloat64)
       # RFC-0016 HRV-13e item 2: a trailing table or set of int entries may
       # be grown by a flip, as a list is: `extra` more entries (each guarded
       # by its continue being true), `concolicGrowSlots` at most and never

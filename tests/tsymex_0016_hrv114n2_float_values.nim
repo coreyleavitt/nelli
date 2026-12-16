@@ -5,7 +5,7 @@
 ## flattens the key folded. A NaN value never breaks key dedup (only keys are
 ## compared), so it does not decline. About 6 campaigns per binary (memory).
 
-import std/[unittest, tables, strutils]
+import std/[unittest, tables, sets, strutils]
 import nelli
 import nelli/concolic
 import nelli/symex
@@ -78,6 +78,23 @@ suite "114n' float table values":
     let strat = tables(floats(-0.0, -0.0, false), integers(0, 100000), 1, 1)
     check plain(strat, negZeroKey).coverageHits == 1
     reached run(strat, negZeroKey)
+  test "the bound fold agrees with the native flattening for a -0.0 key":
+    # The solver never has to pick `-0.0` (a gate cannot read a key's sign
+    # through the walker's folded key cell), so the fold is pinned at its own
+    # boundary: a recorded `-0.0` key folded as `foldBoundEntries` does must
+    # equal the native table's flattening, whichever zero native stored.
+    let negBits = cast[int64](-0.0)
+    var nat: Table[float, int]
+    nat[-0.0] = 5
+    var natFlat: seq[ConcolicScalar]
+    check flattenConcolic(nat, natFlat)
+    check foldBoundEntries(@[@[cscInt(negBits), cscInt(5)]], true, true) == natFlat
+    var natSet: HashSet[float]
+    natSet.incl -0.0
+    natSet.incl 0.0
+    var setFlat: seq[ConcolicScalar]
+    check flattenConcolic(natSet, setFlat)
+    check foldBoundEntries(@[@[cscInt(negBits)], @[cscInt(0)]], false, true) == setFlat
   test "an exact float value gate is reached":
     let strat = tables(integers(0, 100000), floats(0.0, 1000.0, false), 1, 3)
     check plain(strat, valExact).coverageHits == 1

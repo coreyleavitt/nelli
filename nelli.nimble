@@ -2195,6 +2195,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114ab_derived_objects",
             "tsymex_0016_hrv114ab2_derived_fields",
             "tsymex_0016_hrv114ab6_intended_honest",
+            "tsymex_0016_hrv114ab5_nested_ref",
             "t0016_114q_generator_defect",
             "t0016_114t_fuzz_filter_start",
             "tsymex_0016_hrv114n2_draw_domains",

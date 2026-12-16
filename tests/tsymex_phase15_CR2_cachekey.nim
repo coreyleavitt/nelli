@@ -2057,7 +2057,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ab7 (959->960): a holey or valued enum field of a derived object is a table leaf, index to declared ordinal; key bytes unchanged.
     ## RFC-0016 slice 114ab8 (960->961): an IR if-arm carries its {.cover.} edge slot; an intended claim is confirmed by the aimed arm's native edge; key bytes unchanged.
     ## RFC-0016 slice 114ab8' (961->962): case arms and if/case-expression arms carry their {.cover.} edge slot; key bytes unchanged.
-    check symexWalkerVersion == "962"
+    ## RFC-0016 slice 114ab10 (962->963): a distinct field of a derived object carries its base's concolic layout; key bytes unchanged.
+    check symexWalkerVersion == "963"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

@@ -15,7 +15,13 @@
 ## recorded `none` to `some`.
 ##
 ## Each property counts its own gate executions: the native ground truth
-## every claim must agree with. Before this slice both fields declined the
+## every claim must agree with. A gate is ONE decision on the steered field.
+## A conjunction `a and b` is two decisions (the short-circuit `a`, then the
+## `if` over the merged value), and a flip aimed at the `if` from a trace
+## whose `a` was false lands on a seed that flips `a` without taking the
+## `if`: unrelated by definition, and equally so for a plain `int` field.
+## `unrelatedCoverage == 0` holds the binding to every claim it makes only
+## when the gate has no such second decision. Before this slice both fields declined the
 ## whole parameter.
 
 import std/[unittest, strutils, options]
@@ -45,16 +51,16 @@ type
 var distHits, distRHits, distRTwinHits, someHits, noneHits, optTwinHits: int
 
 proc distGate(w: WithDist) {.cover.} =
-  if int(w.d) == 31337 and w.n == 4242: inc distHits
+  if int(w.d) == 31337: inc distHits
   else: discard "miss"
 
 proc distRGate(w: WithDistR) {.cover.} =
-  if int(w.d) == 777 and w.n == 4242: inc distRHits
+  if int(w.d) == 777: inc distRHits
   else: discard "miss"
 
 proc distRTwinGate(w: WithDistR) {.cover.} =
   ## the base strategy draws in [0, 1000]: unreachable
-  if int(w.d) == 31337 and w.n == 4242: inc distRTwinHits
+  if int(w.d) == 31337: inc distRTwinHits
   else: discard "miss"
 
 proc someGate(w: WithOpt) {.cover.} =

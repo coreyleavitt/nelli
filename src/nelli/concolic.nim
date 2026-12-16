@@ -1302,6 +1302,71 @@ proc bracketItems(n: NimNode): seq[NimNode] =
   if a.kind == nnkBracket:
     for c in a: result.add c
 
+proc peelConv(n: NimNode): NimNode =
+  ## Slice 114ab10. `n` under its type conversions and range checks.
+  result = n
+  while true:
+    case result.kind
+    of nnkConv, nnkHiddenSubConv, nnkHiddenStdConv:
+      if result.len == 0: return
+      result = result[^1]
+    of nnkChckRange, nnkChckRange64:
+      if result.len == 0: return
+      result = result[0]
+    else: return
+
+proc rangeBoundsOf(t: NimNode): Option[(int64, int64)] =
+  ## Slice 114ab10. The literal bounds of an integer `range[lo .. hi]` type.
+  let impl = t.getTypeImpl
+  var r: NimNode = nil
+  if impl.kind == nnkBracketExpr and impl.len == 2: r = impl[1]
+  elif impl.kind == nnkRange: r = impl
+  if r == nil: return none((int64, int64))
+  var lo, hi: Option[int64]
+  if r.kind == nnkInfix and r.len == 3:
+    lo = intLitOf(r[1]); hi = intLitOf(r[2])
+  elif r.kind == nnkRange and r.len == 2:
+    lo = intLitOf(r[0]); hi = intLitOf(r[1])
+  if lo.isSome and hi.isSome: some((lo.get, hi.get)) else: none((int64, int64))
+
+proc mapFnOf(n: NimNode): tuple[inner, fimpl: NimNode, shape: tuple[ok: bool, paramName: string, body: NimNode]] =
+  ## Slice 114ab10. `map(s, f)` with a recoverable unary `f`: `s`, `f`'s
+  ## routine and its shape. `inner` is nil for anything else.
+  let u = unwrapValueExpr(n)
+  if u.kind != nnkCall or u.len != 3 or u[0].kind != nnkSym or
+     u[0].strVal != "map": return
+  let shape = procShapeOf(u[2])
+  if not shape.ok: return
+  let fnode = unwrapValueExpr(u[2])
+  let fimpl = if fnode.kind == nnkSym: fnode.getImpl else: fnode
+  if fimpl.kind notin {nnkLambda, nnkProcDef} or fimpl.params.len != 2:
+    return
+  (u[1], fimpl, shape)
+
+proc valueMapInner(n: NimNode): NimNode =
+  ## Slice 114ab10. `map(s, proc(u: B): T = T(u))` whose function only
+  ## converts its parameter to a type of the same value: a `distinct B` (a
+  ## distinct's value representation is its base's), or an integer
+  ## `range[lo .. hi]` of `B` when `s` draws inside it (`leafDomainOf`, so the
+  ## conversion never raises). `s`, else nil.
+  let m = mapFnOf(n)
+  if m.inner == nil: return nil
+  let body = peelConv(m.shape.body)
+  if body.kind != nnkSym or body.strVal != m.shape.paramName: return nil
+  let pt = m.fimpl.params[1][1]
+  let rt = m.fimpl.params[0]
+  if pt.kind == nnkEmpty or rt.kind == nnkEmpty: return nil
+  let rimpl = rt.getTypeImpl
+  if rimpl.kind == nnkDistinctTy and rimpl.len == 1:
+    if not sameType(rimpl[0], pt.getTypeInst): return nil
+    return m.inner
+  if pt.getTypeInst.typeKind notin {ntyInt .. ntyInt64}: return nil
+  let rb = rangeBoundsOf(rt)
+  if rb.isNone: return nil
+  let d = leafDomainOf(m.inner)
+  if d.isNone or d.get[0] < rb.get[0] or d.get[1] > rb.get[1]: return nil
+  m.inner
+
 const recursiveUnrollMax = 5
 
 proc layoutOf(n: NimNode): NimNode
@@ -1319,6 +1384,10 @@ proc partLayoutOf(n: NimNode): NimNode =
     let l = partLayoutOf(u[1])
     if l == nil: return nil
     return quote do: ConcolicLayout(kind: clProduct, parts: @[`l`])
+  # Slice 114ab10: a `distinct` (or an in-domain `range`) field's conversion
+  # map is the layout of the value it converts.
+  let conv = valueMapInner(n)
+  if conv != nil: return partLayoutOf(conv)
   result = layoutOf(n)
   if result == nil: result = enumLeafLayout(n, table = true)
 

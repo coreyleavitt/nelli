@@ -14146,6 +14146,10 @@ proc flattenModelValue(m: Z3Model, sv: SymVal, o: var seq[ConcolicScalar],
       for f in sv.fields:
         if not flattenModelValue(m, f, o, roots, p): return false
       true
+    of svDistinct:
+      # Slice 114ab10: a distinct value is its base's (`flattenConcolic`
+      # flattens the native one through `distinctBase`).
+      flattenModelValue(m, ejectBase(sv), o, roots, p)
     of svArray:
       for e in sv.arrElems:
         if not flattenModelValue(m, e, o, roots, p): return false
@@ -14653,6 +14657,15 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                   trailing, stringBacked: bool, ok: var bool): SymVal =
     ## `ok` turns false when the layout does not explain the trace.
     if not ok: return
+    if ty.kind == itDistinct and ty.distinctBase != nil and
+       lay.kind in {clLeaf, clFree, clOneOf, clAffine}:
+      # RFC-0016 slice 114ab10: a `distinct` field's value representation is
+      # its base's. The base binds from the draws, boxed in the distinct sort
+      # (`reboxDistinct`: no `inject` application), and every read ejects it.
+      let base = bindLayout(ty.distinctBase, lay, name, cur, trailing,
+                            stringBacked, ok)
+      if not ok: return
+      return reboxDistinct(ty, base)
     case lay.kind
     of clLeaf, clFree:
       if cur >= cappedLen:

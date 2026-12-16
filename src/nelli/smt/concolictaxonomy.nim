@@ -32,7 +32,7 @@
 ## (`foldFlipResult`) or one admission decision (`recordAdmitOutcome`) at a
 ## time, keyed by construct.
 
-import std/[tables, strutils, sets, algorithm]
+import std/[tables, strutils, sets, algorithm, typetraits]
 import ../choice
 import ./soundness
 import ./errorkind
@@ -877,7 +877,10 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
   ## (a cstring, a case object, a ref graph past `flattenCellCap`): the
   ## caller then has no value to confirm against. A ref is its tag cell
   ## (`refTagCell`) then, when not nil, its pointee's cells.
-  when T is bool:
+  when T is distinct:
+    # Slice 114ab10: a distinct value is its base's
+    flattenConcolic(distinctBase(x), o)
+  elif T is bool:
     o.add cscInt(if x: 1 else: 0)
     true
   elif T is enum or T is char:

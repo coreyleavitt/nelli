@@ -14855,7 +14855,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       if isTab:
         if ty.tabFlavor != tfPlain or not isBackedTableTy(ty.tabKeyTy, ty.tabValTy) or
            ty.tabKeyTy.kind notin {itInt, itString, itFloat64, itFloat32} or
-           ty.tabValTy.kind notin {itInt, itBool, itString, itFloat64}:
+           ty.tabValTy.kind notin {itInt, itBool, itString, itFloat64, itFloat32}:
           ok = false
           return
         tys = @[ty.tabKeyTy, ty.tabValTy]

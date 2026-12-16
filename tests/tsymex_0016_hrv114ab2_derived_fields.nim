@@ -1,7 +1,8 @@
 ## RFC-0016 slice 114ab': fields of a derived object. The product's parts are
 ## told apart by their leaves, a single-field or nested-ref object carries a
-## layout, and an enum or distinct field binds through its own draw; a holey
-## enum or an option field declines the whole parameter.
+## layout, and an enum or distinct field binds through its own draw (a holey
+## enum's through its ordinal table); an option field declines the whole
+## parameter.
 
 import std/[unittest, strutils, options]
 import nelli
@@ -60,11 +61,21 @@ proc enumGate(w: WithEnum) {.cover.} =
   if w.c == cC and w.n == 4242: discard "gate"
   else: discard "miss"
 
+var bigHits, gapCHits, gapDHits, holeHits, gapTwoHits, holeTwoHits: int
+
 proc holeGate(w: WithHole) {.cover.} =
-  if w.c == hC and w.n == 4242: discard "gate"
+  if w.c == hC and w.n == 4242: inc holeHits
   else: discard "miss"
 
-var bigHits, gapCHits, gapDHits: int
+proc holeTwoGate(w: WithHole) {.cover.} =
+  # ordinal 2 is the index of `hC`, never a member's value
+  if ord(w.c) == 2 and w.n == 4242: inc holeTwoHits
+  else: discard "miss"
+
+proc gapTwoGate(w: WithGap) {.cover.} =
+  # ordinal 2 is the hole of `Gap` (and the index of `gC`)
+  if ord(w.c) == 2 and w.n == 4242: inc gapTwoHits
+  else: discard "miss"
 
 proc bigGate(w: WithBig) {.cover.} =
   if w.c == b11 and w.n == 4242: inc bigHits
@@ -174,20 +185,38 @@ suite "114ab' derived fields":
     check bigHits == 0
     reached run(strat, bigGate)
     check bigHits > 0
-  test "a holey enum field is declined whole":
-    # the member index is not the ordinal, so no affine draw map states it:
-    # an out-of-range ordinal, and in-range ones at the index that holds a
-    # different value (3 sits at index 2, 4 at index 3)
-    claimsNothing run(arbitrary(WithHole), holeGate)
+  test "a holey enum field is steered through its ordinal table":
+    # the member index is not the ordinal: the draw is the index, the value
+    # the declared ordinal at it. An out-of-range ordinal (9 at index 2) and
+    # in-range ones at an index that holds a different value (3 at index 2,
+    # 4 at index 3) are each reached, the gate body runs
+    let hole = arbitrary(WithHole)
+    holeHits = 0
+    check plain(hole, holeGate).coverageHits == 1
+    check holeHits == 0
+    reached run(hole, holeGate)
+    check holeHits > 0
     let gap = arbitrary(WithGap)
     gapCHits = 0
     gapDHits = 0
     check plain(gap, gapCGate).coverageHits == 1
     check plain(gap, gapDGate).coverageHits == 1
-    claimsNothing run(gap, gapCGate)
-    claimsNothing run(gap, gapDGate)
     check gapCHits == 0
     check gapDHits == 0
+    reached run(gap, gapCGate)
+    check gapCHits > 0
+    reached run(gap, gapDGate)
+    check gapDHits > 0
+  test "a hole of an enum is never produced or claimed":
+    # ordinal 2 is no member of either enum (it is an index of both)
+    holeTwoHits = 0
+    gapTwoHits = 0
+    claimsNothing run(arbitrary(WithHole), holeTwoGate)
+    claimsNothing run(arbitrary(WithGap), gapTwoGate)
+    check holeTwoHits == 0
+    check gapTwoHits == 0
+  test "the walker version is at least the ordinal-table floor":
+    check parseInt(symexWalkerVersion) >= 960
   test "an option field is declined whole":
     claimsNothing run(arbitrary(WithOpt), optGate)
   test "a single-field object":

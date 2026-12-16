@@ -1454,6 +1454,17 @@ var captureNativeValue {.threadvar.}: bool
   ## materialized seed, so the in-process worker flattens the value it
   ## generated (an ordinary run pays nothing).
 
+# RFC-0016 S8ck-r (INF-04): this module's per-thread state goes back to
+# default on `releaseSymexThreadState` (src/nelli/thread_state.nim). A
+# threadvar added to this module is named here, or
+# tsymex_0016_s8ckr_threadstate_audit fails.
+import ./thread_state
+
+proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
+  releaseToDefault(captureNativeValue)
+
+registerThreadStateRelease(releaseThreadState)
+
 proc choiceSeqTargetWorker[T](s: Strategy[T]; target: Target[T]): Worker[T] =
   ## RFC-fuzzer-nextgen E1/E5: the shared ChoiceSeq->value->`Target.run`
   ## bridge — a `Worker[T]` over ANY `Target[T]`, in-process (E1) or an

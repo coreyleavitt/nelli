@@ -18403,6 +18403,7 @@ proc releaseThreadState() {.nimcall, gcsafe, raises: [].} =
     hofArmsSpurious,   # RFC-0016 HRV-09i
     elemOnlyWrites, elemOnlyArmDepth,   # RFC-0016 HRV-79i
     replacedLens, shrinkRecs, pendingShrink, capAssigned,   # RFC-0016 HRV-79j
-    shiftRecs)   # RFC-0016 HRV-79k
+    shiftRecs,   # RFC-0016 HRV-79k
+    collectPointeeShapes)   # RFC-0016 HRV-114ab9a
 
 registerThreadStateRelease(releaseThreadState)

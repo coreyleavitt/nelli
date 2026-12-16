@@ -14560,16 +14560,21 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let sO0 = pendingOuter.len
       let sC0 = pendingCross.len
       let sG0 = growths.len
-      # Slice 114w6': a free first draw may carry its own filter's clauses
-      # (literal ones); they are stated over its variable below.
-      var firstConjsFree = true
-      if lay.parts[0].kind == clLeaf:
+      # Slice 114w6'': a free first draw may carry its own filter's clauses,
+      # guarded flatMap or not. Each is STATED over the draw's variable
+      # (a literal clause) or against an enclosing binder's (a binder clause),
+      # unrepairable; a draw with a clause that cannot be stated stays pinned.
+      var firstStatable = lay.parts[0].kind == clLeaf
+      var firstUsesBinder = false
+      if firstStatable:
         for c in lay.parts[0].lConjuncts:
-          if usesBinder(c) or c.drawIndex != 0: firstConjsFree = false
+          if c.drawIndex != 0 or (usesBinder(c) and binders.len == 0):
+            firstStatable = false
+          if usesBinder(c): firstUsesBinder = true
       var thenPin = not (lay.guards.len == 0 and lay.parts.len == 2 and
                          lay.parts[0].kind == clLeaf and
-                         firstConjsFree and
-                         refsBinder(lay.parts[1]))
+                         firstStatable and
+                         (refsBinder(lay.parts[1]) or firstUsesBinder))
       # Slice 114w'': a GUARDED flatMap leaves the draw free too when the
       # arm the recorded draw selects compares with it and every guard up to
       # that arm states as a Z3 term (`guardProgramTerm`, the symbolic twin of
@@ -14579,7 +14584,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       var armTerm = none(Z3Bool)
       if lay.guards.len > 0 and nd.kind == ckInteger and
          concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
-         lay.parts[0].lConjuncts.len == 0 and
+         firstStatable and
          refsBinder(lay.parts[arm]):
         let xz = mkZ3IntLit(lay.parts[0].lA) * drawVars[cur].zi +
                  mkZ3IntLit(lay.parts[0].lB)
@@ -14601,13 +14606,24 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           thenPin = false
       let pushed = lay.parts[0].kind == clLeaf and nd.kind == ckInteger and
                    concolicIntRepresentable(nd) and drawVars[cur].kind == svInt
-      if pushed:
-        binders.add (cur, lay.parts[0].lA, lay.parts[0].lB)
-        if not thenPin and lay.guards.len == 0:
-          for c in lay.parts[0].lConjuncts:
+      var fPC: seq[Z3Bool]
+      var fPend: seq[tuple[subject: Z3Int, j: int, c: ConcolicConjunct,
+                           bA, bB: int64]]
+      if pushed and not thenPin:
+        let fO = pendingOuter.len
+        let fI = initialPC.len
+        for c in lay.parts[0].lConjuncts:
+          if usesBinder(c):
+            let bd = binders[^1]
+            pendingOuter.add (drawVars[cur].zi, bd.j, c, bd.bA, bd.bB)
+          else:
             let t = conjunctTerm(c, drawVars[cur].zi)
             initialPC.add t
             unrepairable.add t
+        fPC = initialPC[fI ..< initialPC.len]
+        fPend = pendingOuter[fO ..< pendingOuter.len]
+      if pushed:
+        binders.add (cur, lay.parts[0].lA, lay.parts[0].lB)
       case nd.kind
       of ckInteger:
         if concolicIntRepresentable(nd) and drawVars[cur].kind == svInt and
@@ -14624,7 +14640,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       inc cur
       result = bindLayout(ty, lay.parts[arm], name, cur, trailing, stringBacked, ok)
       if guarded and ok and not splitOff and crossSplit.len == 0 and
-         lay.parts[0].lConjuncts.len == 0 and
+         (lay.parts[0].lConjuncts.len == 0 or not thenPin) and
          ((nd.kind == ckInteger and pushed) or
           (nd.kind == ckBoolean and drawVars[yAt].kind == svBool)):
         # The other arms, bound over the SAME draws in a sandbox: an arm is
@@ -14680,10 +14696,10 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
              inversions.len == mInv and assumedVars.len == mAss.len and
              splitOff == mOff and sameSymVal(sv2, result):
             sp.alts.add ConcolicArmState(arm: a2,
-              conj: @[sel] & initialPC[mI ..< initialPC.len],
-              unrep: @[sel] & unrepairable[mU ..< unrepairable.len],
+              conj: @[sel] & fPC & initialPC[mI ..< initialPC.len],
+              unrep: @[sel] & fPC & unrepairable[mU ..< unrepairable.len],
               growths: growths[mG ..< growths.len],
-              pendOuter: pendingOuter[mO ..< pendingOuter.len],
+              pendOuter: fPend & pendingOuter[mO ..< pendingOuter.len],
               pendCross: pendingCross[mC ..< pendingCross.len])
           splitOff = mOff
           initialPC.setLen(mI)

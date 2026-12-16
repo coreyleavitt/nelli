@@ -1333,7 +1333,10 @@ proc layoutOf(n: NimNode): NimNode =
       # Slice 114w': the arms' element filters on the parameter are stated
       # against the first draw, which the runtime keeps PINNED to its recorded
       # value while guards exist (the arm bound is the one that value selects).
-      let savedArmBinder = flatMapBinder
+      # `var`, not `let`: the compile-time VM aliases a `let` copy of a global
+      # string, so the assignment below would rewrite the "saved" value too and
+      # the restore would leave the binder set for the next strategy laid out.
+      var savedArmBinder = flatMapBinder
       flatMapBinder = shape.paramName
       defer: flatMapBinder = savedArmBinder
       for k in 0 ..< arms.conds.len:
@@ -1351,7 +1354,10 @@ proc layoutOf(n: NimNode): NimNode =
       let garr = newTree(nnkBracket, gs)
       return quote do:
         ConcolicLayout(kind: clThen, parts: @(`parr`), guards: @(`garr`))
-    let savedBinder = flatMapBinder
+    # `var`, not `let`: the compile-time VM aliases a `let` copy of a global
+    # string, so the assignment below would rewrite the "saved" value too and
+    # the restore would leave the binder set for the next strategy laid out.
+    var savedBinder = flatMapBinder
     let depShape = procShapeOf(n[2])
     flatMapBinder = if depShape.ok: depShape.paramName else: ""
     let inner = layoutOf(dep)

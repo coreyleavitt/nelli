@@ -8819,3 +8819,33 @@ Mutations, each reverted with `git checkout --`:
 Neighbours, 0 FAILED each: hrv13h_tableset 16, hrv13h_tablegrow_reach 4, hrv114n2_float_values 8, hrv114ab11_case_object 8, hrv114ab_derived_objects 8, hrv114ab2_derived_fields 9, hrv13h_assumed_tuple 4, tfuzzconcolicbridge 13, g1b_concolic 15, phase15_CR2_cachekey 12, tderive 32, tautolabels 15, tstrategies 10, prc42h_ordered 14, w19g_ordlast 11.
 
 Still declines: an order after a gated merge whose counter the model leaves -1 (no prediction, so no confirmable claim); a decision on the last key of a full iteration over the bound table (every flip unsat, `parseDeclines` per flip; not investigated); the key and value kinds `tables` declines (non-backed, non-int/string/float keys, values outside int/bool/string/float); `OrderedSet` (not wired here).
+
+## 2026-12-16 Slice 114ad: a float32-valued table reaches its value gate -- wip/w5-xconj
+
+RED 229be022, GREEN b63651aa, exactness suite 4effb37f + c90855cc. Pin: `tests/tsymex_0016_hrv114ad_float32_table_reach.nim`, 17/17 (5 reach, 12 exactness).
+
+The RED: three float32-valued table reaches (`t.len >= 3 and t.getOrDefault(k, 0'f32) == 0.1'f32`, the same under a float key, and a `> 999.5'f32` band) reached only the length decision; every value flip timed out. The float64-valued twin reached its gate.
+
+| encoding of the value flip query (six float32 values under the gate's array select) | result |
+|---|---|
+| each value its float64 draw rounded, `((_ to_fp 8 24) RNE d)` (114z) | exhausts the 14M flip rlimit; sat in 8.5s unlimited |
+| the same values as BV32 array elements | equally slow |
+| each value a float32 variable under constant bounds | sat in 0.11s |
+
+Encoding (runtime only, `src/nelli/smt/runtime.nim`). A `float32s` value binds as its own float32 variable (`concolicFloat32Var`) under `concolicFloat32Domain`: the image of the draw's float64 domain under RNE as constant bounds `[float32(lo), float32(hi)]` per arm (`float32ImageOf`), the arms being the zeros and the magnitudes at or past `smallestNonzeroMagnitude` on either side, plus NaN when allowed. At materialization the float64 draw is `float32Preimage(v)`: `float64(v)` when the domain permits it, else the arm end that rounds to `v` bit for bit. The pin is the recorded value rounded, compared as IEEE bits. Sites: the layout leaf, the scalar `cbTransformLinked` param (both re-point `drawVars[i]`; both rollback paths restore `drawVars`), grown float32 table parts; `solvedFloatDraw` reads a solved float32 value through its preimage. The binding guards are unchanged from 114z (identity layout / `tA == 1, tB == 0`, no conjuncts), so a `filter` or a `map` after the draw is not newly bound: the old rounding term carried nothing the bounds do not.
+
+Exactness argument. RNE is monotone and fixes every float32. For an arm `[lo, hi]` and a non-NaN float32 `v` with `float32(lo) <= v <= float32(hi)`: if `lo <= v <= hi`, `float64(v)` is a permitted preimage; if `v < lo`, then `v = float32(v) <= float32(lo) <= v`, so `v` is the rounding of `lo` (and symmetrically `hi`); conversely monotonicity keeps every rounded draw inside the bounds. The IEEE order does not see the sign of a zero: a positive `lo` rounding to `+0` reaches no `-0` and a negative `hi` rounding to `-0` no `+0`, which the two extra conjuncts exclude. A float32 inside an arm at or past `s` has `|v| >= s`, so it is permitted itself; the only values not permitted are arm-end roundings, which the preimage finds among `[min, max, s, -s]`. Overflow is covered (`float32(-1e300) = -Inf` is the rounding of `min`). Finding: the encoding is exact; no proc changed.
+
+Unit suite (`114ad the float32 image domain is exact`). Oracle: the old encoding stated directly in Z3, some permitted float64 `d` with `to_fp RNE d` equal to `v` bit for bit. Candidates: `±0`, `±` smallest subnormal, `±Inf`, `±` max float32, NaN, `float32` of `min`, `max`, `s`, `-s`, each with three float32 neighbours either side. Per candidate: `concolicFloat32Domain` agrees with the oracle; in the image, `float32Preimage(v)` is permitted and rounds to `v` bit for bit; outside it, `float32Preimage` raises. Domains: `[0.1, 0.3]`; `[1e-50, 1]`, `[-1, -1e-50]`, `[-1, 1]` with `s = 1e-50`; `[-1, 1]` with `s = 1e-40` (the split among float32 subnormals); `[-2, 2]` with NaN; `[0.1, 0.7]` without NaN; the low-end ties `1 + 2^-24` (rounds down to even) and `1 + 3 * 2^-24` (up to even); `[-1e300, 1e300]`; `[0, 0]`; `[1e-46, 1e-45]`. 12/12. The three procs are exported for it. c90855cc moved the checks out of a helper proc: `check` outside a test body failed the run but left every test reported OK.
+
+Mutations, each reverted with `git checkout --`, all killed:
+(a) 229be022's runtime (the rounding binding): the three float32 reaches FAIL; the float64 control and the infeasible twin stay OK.
+(b) `float32ImageOf` comparing the value widened to float64 against the unrounded `lo`/`hi`: 7 of 12 exactness tests FAIL (non-representable ends, the zero-rounding ends, the subnormal split, the down tie, the overflow, the sub-subnormal range). The reach tests pass: `float32s` ends are float32 values, so rounded and unrounded coincide there.
+(c) `float32Preimage` off by about one float32 ulp (`float64(v) * (1 + 2e-7)`): 10 exactness tests and two reaches FAIL; in `hrv114z_float32` the exact-rounding gate and the float32-keyed table gate FAIL.
+(d) the pin dropped from `concreteEq` at both sites: the three float32 reaches FAIL, and in `hrv114z_float32` the exact gate, the threshold band and the float32-keyed table gate FAIL. The pin is load-bearing: without it the concrete-path follow sees a free float32 value.
+
+Neighbours, 0 FAILED each: hrv114z_float32 8, hrv114n2_float_values 8, hrv114n3_float_tables 8, hrv13h_tableset 16, hrv13h_tablegrow_reach 4, hrv81d_floatset 13, hrv13c_concolic_draws 7, hrv114v2_float_map 8, hrv114ac_ordered_table 8, tfuzzconcolicbridge 13, phase15_CR2_cachekey 12, hrv114ab_derived_objects 8, hrv13h_mappedtbl 56, prc_nestvar_d 12, phase15_F1_typebridge 2, phase15_F9a_array_float 3, r6_r6_emit_roundtrip 118.
+
+k2a_census: 22 OK, 2 FAILED (the site listing and K2F-4), pre-existing: identical at 229be022 in a detached worktree. Untagged sentinel `else`s at `src/nelli/concolic.nim` 1321 (`peelConv`), 1440 and 1471 (`variantCtorTag`), and unlisted transparent census sites in `derive.nim` (`caseBranchFields`) and `concolictaxonomy.nim` (`caseObjectPlan`, two). They come from the 114ab'' case-object work, not this slice (which touches only `runtime.nim` and its test); they need classifying before this branch lands.
+
+Walker unchanged (`symexWalkerVersion` 964): the change is in the concolic binding only, and `tsymex_phase15_CR2_cachekey` is 12/12.

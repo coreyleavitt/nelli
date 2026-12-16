@@ -92,6 +92,12 @@ proc reachesTypeThroughFields(t: NimNode, target: string,
 
 # ---------- per-field value emission ----------
 
+proc fieldStrategyExpr(ftype: NimNode): NimNode =
+  ## The strategy a non-self field is drawn from: the ONE place that names it,
+  ## shared by the inline draw (`fieldValueExpr`) and the product the plain
+  ## object path builds (`buildObjectStrategy`), so the two cannot drift.
+  newCall(ident"arbitrary", typeAsCallArg(ftype))
+
 proc fieldValueExpr(ftype: NimNode, selfName: string,
                     childSym, srcSym: NimNode, leafMode: bool): NimNode =
   ## Emit the expression that produces this field's value, drawing from
@@ -147,8 +153,7 @@ proc fieldValueExpr(ftype: NimNode, selfName: string,
     else: discard
 
   # Non-self field: just `arbitrary(ftype).run(srcSym)`.
-  let fArg = typeAsCallArg(ftype)
-  newCall(newDotExpr(newCall(ident"arbitrary", fArg), ident"run"), srcSym)
+  newCall(newDotExpr(fieldStrategyExpr(ftype), ident"run"), srcSym)
 
 # ---------- object / variant strategy builder ----------
 
@@ -308,6 +313,34 @@ proc buildObjectStrategy(typeName, objTy: NimNode, isRef = false): NimNode =
                  newIdentDefs(srcSym, newTree(nnkVarTy, ident"DataSource"))],
       body = body,
       procType = nnkLambda)
+
+  # Slice 114ab. A plain object of two or more fields is the product
+  # combinator over its field strategies with the whole-object constructor:
+  # `map(arbitrary(F1), .., arbitrary(Fn), proc(p1: F1, .., pn: Fn): T =
+  # T(f1: p1, ..))`. It draws the fields in declaration order from one source,
+  # exactly as the inline draws did (the choice sequence is unchanged), and it
+  # is the shape `concolicAssist` reads a layout from -- the layout comes from
+  # the same expression that draws the value. A case object keeps the closure
+  # below (its draw count depends on the discriminator; no layout).
+  if not hasSelfRef and variantCase.isNil:
+    var comps, ctorParams: seq[NimNode]
+    let objConstr = newNimNode(nnkObjConstr)
+    objConstr.add typeIdent
+    for fd in commonDefs:
+      let ftype = fd[fd.len - 2]
+      for i in 0 ..< fd.len - 2:
+        let p = genSym(nskParam, "f" & $comps.len)
+        comps.add fieldStrategyExpr(ftype)
+        ctorParams.add newIdentDefs(p, typeAsTypeSpec(ftype))
+        objConstr.add nnkExprColonExpr.newTree(newIdentNode($fd[i]), p)
+    if comps.len >= 2:
+      let ctor = newProc(params = @[typeIdent] & ctorParams,
+                         body = newAssignment(ident"result", objConstr),
+                         procType = nnkLambda)
+      let call = newCall(bindSym"map")
+      for c in comps: call.add c
+      call.add ctor
+      return call
 
   if not hasSelfRef:
     let srcSym = genSym(nskParam, "src")

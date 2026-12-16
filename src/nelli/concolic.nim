@@ -1206,6 +1206,52 @@ proc productComponents(n: NimNode): seq[NimNode] =
     if e.kind != nnkSym or e != pl.vars[k]: return @[]
   pl.comps
 
+proc objectProductComponents(n: NimNode): seq[NimNode] =
+  ## Slice 114ab. The component strategies of `map(s1, .., sn, ctor)` when
+  ## `ctor` builds an object (or `ref` object) from exactly its parameters,
+  ## one per field, in the object's declaration order -- the shape `derive`
+  ## emits. Such a value IS the product of its components: field `k` is draw
+  ## `k`, so it binds as a tuple of those draws. Any other combining function
+  ## (a different order, a fixed or computed field, a case object, a subtype)
+  ## is empty: the layout declines rather than bind a prefix or a permutation.
+  let pl = parseProductLam(n)
+  if not pl.ok or pl.vars.len < 2: return @[]
+  let call = pl.last
+  if call.kind != nnkCall or call.len != pl.vars.len + 1: return @[]
+  for k in 0 ..< pl.vars.len:
+    if call[k + 1] != pl.vars[k]: return @[]
+  var fn = fnCalleeOf(call[0])
+  if fn == nil: return @[]
+  if fn.kind == nnkSym: fn = fn.getImpl
+  if fn.kind notin {nnkLambda, nnkProcDef} or fn[2].kind != nnkEmpty: return @[]
+  var params: seq[NimNode]
+  for i in 1 ..< fn.params.len:
+    let d = fn.params[i]
+    for j in 0 ..< d.len - 2: params.add d[j]
+  if params.len != pl.vars.len: return @[]
+  let val = straightLineValue(fn)
+  if val == nil or val.kind != nnkObjConstr or val.len != params.len + 1:
+    return @[]
+  var impl = val.getTypeImpl
+  while impl.kind == nnkRefTy and impl.len == 1: impl = impl[0]
+  if impl.kind == nnkSym: impl = impl.getTypeImpl
+  if impl.kind == nnkRefTy and impl.len == 1: impl = impl[0]
+  if impl.kind == nnkSym: impl = impl.getTypeImpl
+  if impl.kind != nnkObjectTy or impl.len < 3 or impl[1].kind != nnkEmpty or
+     impl[2].kind != nnkRecList:
+    return @[]
+  var fields: seq[string]
+  for d in impl[2]:
+    if d.kind != nnkIdentDefs: return @[]
+    for j in 0 ..< d.len - 2: fields.add d[j].strVal
+  if fields.len != params.len: return @[]
+  for k in 0 ..< params.len:
+    let e = val[k + 1]
+    if e.kind != nnkExprColonExpr or e[0].kind != nnkSym or
+       e[0].strVal != fields[k] or e[1].kind != nnkSym or e[1] != params[k]:
+      return @[]
+  pl.comps
+
 var layoutEnv {.compileTime.}: seq[(NimNode, NimNode)]
   ## The strategy parameters of an `extend` being unrolled, each with the
   ## layout of the strategy it stands for.
@@ -1293,6 +1339,7 @@ proc layoutOf(n: NimNode): NimNode =
     return quote do:
       ConcolicLayout(kind: clAffine, parts: @[`inner`], pA: `aLit`, pB: `bLit`)
   var comps = productComponents(n)
+  if comps.len == 0: comps = objectProductComponents(n)
   if comps.len > 0:
     var parts: seq[NimNode]
     for c in comps:

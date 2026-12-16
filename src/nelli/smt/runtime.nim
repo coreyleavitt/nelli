@@ -15342,8 +15342,11 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       counters.paramsConcretized = savedConcretized
       bound.setLen(savedBound)
     # A Table or HashSet (a `tables`/`sets` strategy) is not one draw either:
-    # the int literal below mis-sorts it (a `FieldDefect` on `width`).
-    if p.ty.kind in {itTuple, itArray, itSeq, itFloat32, itTable, itSet}:
+    # the int literal below mis-sorts it (a `FieldDefect` on `width`). So is a
+    # `ref` object or a case object (slice 114ab): a derived one is one opaque
+    # strategy until it has a layout, and it bound the int literal and crashed.
+    if p.ty.kind in {itTuple, itArray, itSeq, itFloat32, itTable, itSet,
+                     itRef, itVariant, itMultiVariant}:
       inc counters.paramsConcretized
       env[p.name] = allocateSym(p.ty, p.name, initialPC, p.isStringBacked)
       continue

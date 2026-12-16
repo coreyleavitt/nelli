@@ -2192,6 +2192,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114n2_float_values",
             "tsymex_0016_hrv114z_float32",
             "tsymex_0016_hrv114n3_float_tables",
+            "tsymex_0016_hrv114ab_derived_objects",
             "t0016_114q_generator_defect",
             "t0016_114t_fuzz_filter_start",
             "tsymex_0016_hrv114n2_draw_domains",

@@ -8720,6 +8720,7 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
   # are logged, so the exit arms' definitions of them can be told from the
   # arms' branch conditions (`flushArms`).
   let mintStart = mintLog.len
+  let freshNilStart = freshNilLog.len
   inc mintLogDepth
   let fallThrough =
     try:
@@ -8729,7 +8730,12 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
       dec mintLogDepth
   var mintedIds: HashSet[int]
   for i in mintStart ..< mintLog.len: mintedIds.incl astId(ctx, mintLog[i].raw)
-  if mintLogDepth == 0: mintLog.setLen(0)
+  var freshNilIds: HashSet[int]   ## HRV-114ab6: the body's `new != nil` facts
+  for i in freshNilStart ..< freshNilLog.len:
+    freshNilIds.incl astId(ctx, freshNilLog[i].raw)
+  if mintLogDepth == 0:
+    mintLog.setLen(0)
+    freshNilLog.setLen(0)
   closureBodyCallerPc = outerBodyPc
   closureBodyCallerSurvivorPc = outerBodySurvivorPc
   currentCallerPc = savedCallerPc
@@ -9078,6 +9084,19 @@ proc applyClosureGround(clo: SymVal, argSyms: seq[SymVal],
         for c in candIds:
           deps[c] = deps[c] * candIds
     var hoistedAtoms: HashSet[int]
+    # RFC-0016 HRV-114ab6: an allocation's `newRef != nil` (`freshNilLog`)
+    # is a fact of every execution that mints `newRef`, a constant no
+    # execution that does not mint it reads. Left in the guard, the solver
+    # falsified it by setting the fresh address to nil, and a body that
+    # returns that address (a ref object constructor) left the call's
+    # result free, read off the base heap rather than the body's stores.
+    for atoms in armAtoms:
+      for a in atoms:
+        let aid = astId(ctx, a.raw)
+        if aid in freshNilIds and aid notin hoistedAtoms:
+          hoistedAtoms.incl aid
+          currentClosureCallAxioms.add a
+          currentClosureCallAxiomStrs.add $a
     for c, aid in cand:
       if aid notin hoistedAtoms:
         hoistedAtoms.incl aid

@@ -2489,6 +2489,13 @@ var mintLogDepth* {.threadvar.}: int
   ## (`applyClosureGround`): `freshRetSym` then records the leaves of every
   ## call result it mints in `mintLog`.
 var mintLog* {.threadvar.}: seq[Z3AnyAst]
+var freshNilLog* {.threadvar.}: seq[Z3Bool]
+  ## RFC-0016 HRV-114ab6. While a closure body is descended, every
+  ## `newRef != nil` fact `assertFreshness` states for an allocation in it.
+  ## The fact is true of every execution that mints `newRef`, so an exit
+  ## arm's guard must not hold it: a guard the solver may falsify by setting
+  ## the fresh address to nil leaves the call's result (that address) free
+  ## (`flushArms` hoists it). Read and reset beside `mintLog`.
   ## The leaf terms minted by `freshRetSym` during the open descent(s), as
   ## owning handles (an id of a live term is never reused). A descent reads
   ## the entries from the length it saw at its start.

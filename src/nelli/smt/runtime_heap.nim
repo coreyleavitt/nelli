@@ -134,7 +134,9 @@ proc assertFreshness*(ctx: Z3Context, path: Path, typeId: string,
     not wrap[Z3Bool](ctx, checkedEq(ctx, a.raw, b.raw))
   # 1. newRef != nil (always — not pairwise, not capped).
   if currentNilConsts.hasKey(typeId):
-    path.pc.add mkNeq(newRef, currentNilConsts[typeId])
+    let nonNil = mkNeq(newRef, currentNilConsts[typeId])
+    path.pc.add nonNil
+    if mintLogDepth > 0: freshNilLog.add nonNil   # HRV-114ab6 (`flushArms`)
   # 2. newRef != every prior live ref of this sort on THIS path (capped).
   let priors = path.liveRefs.getOrDefault(typeId, @[])
   let cap = settings.budget.maxFreshnessAssertions

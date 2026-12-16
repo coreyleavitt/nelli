@@ -2189,6 +2189,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13h_declines",
             "tsymex_0016_hrv114v_opaque_map",
             "tsymex_0016_hrv114v2_float_map",
+            "tsymex_0016_hrv114n2_float_values",
             "t0016_114q_generator_defect",
             "t0016_114t_fuzz_filter_start",
             "tsymex_0016_hrv114n2_draw_domains",

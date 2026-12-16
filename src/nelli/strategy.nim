@@ -559,6 +559,11 @@ proc tables*[K, V](keyStrat: Strategy[K], valStrat: Strategy[V],
       inc iter
     autoLabel(labelLen("table-size", iter, minSize, maxSize)))
 
+proc orderedTables*[K, V](keyStrat: Strategy[K], valStrat: Strategy[V],
+                          minSize = 0, maxSize = 16): Strategy[OrderedTable[K, V]] =
+  Strategy[OrderedTable[K, V]](run: proc(src: var DataSource): OrderedTable[K, V] =
+    initOrderedTable[K, V]())
+
 proc sets*[T](elemStrat: Strategy[T],
               minSize = 0, maxSize = 16): Strategy[HashSet[T]] =
   ## A `HashSet[T]` strategy: generated element-at-a-time with per-element

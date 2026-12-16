@@ -607,6 +607,11 @@ macro arbitrary*(T: typedesc): untyped =
       let vArg = typeAsCallArg(typ[2])
       return quote do:
         tables(arbitrary(`kArg`), arbitrary(`vArg`))
+    if typ.len >= 3 and $typ[0] == "OrderedTable":
+      let kArg = typeAsCallArg(typ[1])
+      let vArg = typeAsCallArg(typ[2])
+      return quote do:
+        orderedTables(arbitrary(`kArg`), arbitrary(`vArg`))
     if typ.len >= 3 and $typ[0] == "array":
       let rangeNode = typ[1]
       let elemArg = typeAsCallArg(typ[2])

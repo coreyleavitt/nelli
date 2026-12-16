@@ -176,7 +176,7 @@ const
   ## `isUnsupportedFieldPlaceholder` of both values, or reads the length
   ## of a write-back value the closure itself built (never a placeholder);
   ## category (a).
-  markerPins = [("runtime.nim", 48), ("runtime_strings.nim", 4),
+  markerPins = [("runtime.nim", 50), ("runtime_strings.nim", 4),
                 ("heap_model.nim", 23), ("runtime_heap.nim", 11),
                 ("symval.nim", 2), ("lower_expr.nim", 60),
                 ("walk_solve.nim", 27), ("walk_ctx.nim", 1),
@@ -463,7 +463,13 @@ suite "symex N27 — permanent placeholder-field-read regression audit":
     ## elements that gate accepted (kind (a)): their callers run
     ## `flatShapeWhy` first, and `unwrittenIndependent` hands `flatTerms`
     ## only a flat read's fresh value. 178 + 3 = 181.
-    check pinnedTotal == 181
+    ## RFC-0016 HRV-13h (+2, runtime.nim 48 -> 50; dec5da4f, audited
+    ## 2026-12-16): `flattenModelValue`'s svSeq arm reads the flag in its
+    ## own gate (kind (d): it returns false, no prediction) and then
+    ## `sv.seqLen` only after that gate has returned on it (kind (a)). It
+    ## evaluates a model value for the native-value prediction, lowering
+    ## nothing. 181 + 2 = 183.
+    check pinnedTotal == 183
     check total == pinnedTotal
 
   test "scanner escape-hatch (round-6 review Low, mini re-review): a bogus marker on a genuinely unguarded read trips the audit, then reverts clean":

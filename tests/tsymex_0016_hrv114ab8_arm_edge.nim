@@ -71,6 +71,11 @@ suite "114ab8 an intended claim is confirmed by the aimed arm's native edge":
     let drawn = integers(0, 1_000_000)
     faithfulHits = 0
     let r = campaign(drawn, concolicAssist(drawn, faithfulBranch), faithfulBranch)
+    let y = r.stats.concolicYield
+    checkpoint "yield: " & $y
     check faithfulHits > 0
-    check r.stats.concolicYield.intendedCovered > 0
+    check y.intendedCovered > 0
+    # Every claim here is true, whichever arm it aims at: confirming one
+    # against the wrong arm's edge demotes a true claim.
+    check y.unrelatedCoverage == 0
     check r.coverageHits == 2

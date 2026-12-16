@@ -877,6 +877,31 @@ func foldBoundEntries*(entries: seq[seq[ConcolicScalar]], isTab, floatKey: bool;
 
 type CaseObjectPlan = tuple[ok: bool, disc: string, common: seq[string]]
 
+proc planRecCase(fields: NimNode; common: var seq[string]): NimNode =
+  ## Slice 114ab''. The one `case` of an object's top-level field list
+  ## `fields`, adding the common fields' names to `common`; nil when the
+  ## list holds no `case`, a second one, or any other node.
+  for e in fields:
+    case e.kind
+    of nnkIdentDefs:
+      for j in 0 ..< e.len - 2: common.add e[j].strVal
+    of nnkRecCase:
+      if result != nil: return nil
+      result = e
+    else: return nil  # k2: fail-closed: nil: caseObjectPlan is ok = false, so flattenConcolic has no flat form for the value
+
+proc planArmReadable(br: NimNode): bool =
+  ## Slice 114ab''. Whether a `case` arm's fields are plain `IdentDefs` (one,
+  ## a `RecList` of them, or none): a nested `case` is not.
+  let fs = br[^1]
+  case fs.kind
+  of nnkRecList:
+    for d in fs:
+      if d.kind notin {nnkIdentDefs, nnkNilLit, nnkEmpty}: return false
+    true
+  of nnkIdentDefs, nnkNilLit, nnkEmpty: true
+  else: false  # k2: fail-closed: false: caseObjectPlan is ok = false, so flattenConcolic has no flat form for the value
+
 macro caseObjectPlan(x: typed): CaseObjectPlan =
   ## Slice 114ab''. The flat-form plan of a case object with ONE top-level
   ## `case` (no subtype, no nested `case` in an arm): the discriminator's
@@ -892,24 +917,10 @@ macro caseObjectPlan(x: typed): CaseObjectPlan =
      impl[2].kind != nnkRecList:
     return no
   var common: seq[string]
-  var rc: NimNode = nil
-  for e in impl[2]:
-    case e.kind
-    of nnkIdentDefs:
-      for j in 0 ..< e.len - 2: common.add e[j].strVal
-    of nnkRecCase:
-      if rc != nil: return no
-      rc = e
-    else: return no
+  let rc = planRecCase(impl[2], common)
   if rc == nil: return no
   for br in rc[1 ..^ 1]:
-    let fs = br[^1]
-    case fs.kind
-    of nnkRecList:
-      for d in fs:
-        if d.kind notin {nnkIdentDefs, nnkNilLit, nnkEmpty}: return no
-    of nnkIdentDefs, nnkNilLit, nnkEmpty: discard
-    else: return no
+    if not planArmReadable(br): return no
   let disc = newLit(rc[0][0].strVal)
   let cs = newLit(common)
   quote do: (ok: true, disc: `disc`, common: `cs`)

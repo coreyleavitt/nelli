@@ -157,19 +157,20 @@ proc fieldValueExpr(ftype: NimNode, selfName: string,
 
 # ---------- object / variant strategy builder ----------
 
-proc caseBranchFields(branch: NimNode): seq[NimNode] =
-  ## The field `IdentDefs` of an `of` branch (one bare `IdentDefs`, a
-  ## `RecList`, or none), or `@[nil]` for a shape this cannot read (a nested
-  ## `case`).
+proc caseBranchFields(branch: NimNode; defs: var seq[NimNode]): bool =
+  ## Whether this reads the fields of an `of` branch (one bare `IdentDefs`,
+  ## a `RecList` of them, or none), adding their `IdentDefs` to `defs`;
+  ## false for a shape it cannot read (a nested `case`).
   let body = branch[^1]
+  result = true
   case body.kind
   of nnkRecList:
     for fd in body:
-      if fd.kind == nnkIdentDefs: result.add fd
-      elif fd.kind notin {nnkNilLit, nnkEmpty}: return @[nil]
-  of nnkIdentDefs: result.add body
+      if fd.kind == nnkIdentDefs: defs.add fd
+      elif fd.kind notin {nnkNilLit, nnkEmpty}: return false
+  of nnkIdentDefs: defs.add body
   of nnkNilLit, nnkEmpty: discard
-  else: return @[nil]
+  else: result = false  # k2: fail-closed: false: variantArms is empty, so derive keeps the inline draws and steers nothing per tag
 
 proc variantArms(typeIdent, variantCase: NimNode,
                  commonDefs: seq[NimNode]): seq[NimNode] =
@@ -209,8 +210,8 @@ proc variantArms(typeIdent, variantCase: NimNode,
   for k, (t, _) in tags:
     let branch = branchOf[k]
     if branch == nil: return @[]
-    let armDefs = caseBranchFields(branch)
-    if armDefs.len == 1 and armDefs[0] == nil: return @[]
+    var armDefs: seq[NimNode]
+    if not caseBranchFields(branch, armDefs): return @[]
     var comps, ctorParams: seq[NimNode]
     let objConstr = newNimNode(nnkObjConstr)
     objConstr.add typeIdent

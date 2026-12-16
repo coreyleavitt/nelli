@@ -1325,7 +1325,7 @@ proc peelConv(n: NimNode): NimNode =
     of nnkChckRange, nnkChckRange64:
       if result.len == 0: return
       result = result[0]
-    else: return
+    else: return  # k2: n/a: the end of the peel; every caller matches the node it returns exactly
 
 proc rangeBoundsOf(t: NimNode): Option[(int64, int64)] =
   ## Slice 114ab10. The literal bounds of an integer `range[lo .. hi]` type.
@@ -1443,7 +1443,7 @@ proc variantCtorTag(val: NimNode, params: seq[NimNode]): (int64, int) =
     of nnkRecCase:
       if rc != nil: return
       rc = d
-    else: return
+    else: return  # k2: fail-closed: (-1, -1): not the constructor shape, so variantArmLayoutOf has no layout and the arm declines
   if rc == nil: return
   let disc = val[1]
   if disc.kind != nnkExprColonExpr or disc[0].kind != nnkSym or
@@ -1475,7 +1475,7 @@ proc variantCtorTag(val: NimNode, params: seq[NimNode]): (int64, int) =
         elif d.kind notin {nnkNilLit, nnkEmpty}: return
     of nnkIdentDefs: defs.add fs
     of nnkNilLit, nnkEmpty: discard
-    else: return
+    else: return  # k2: fail-closed: (-1, -1): an arm this cannot read, so variantArmLayoutOf has no layout and the arm declines
     for d in defs:
       for j in 0 ..< d.len - 2: armFields.add d[j].strVal
   if not found: return

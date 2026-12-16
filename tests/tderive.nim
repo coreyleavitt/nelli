@@ -459,3 +459,39 @@ suite "derive: recursive types":
       check depth(v) <= 8  # bounded depth — never blows up
       if v.kind == rtBranch: sawBranch = true
     check sawBranch  # extends past the leaf at least once
+
+suite "derive: case objects the per-tag oneOf does not read":
+  # Slice 114ab'' reads a case object whose arms are each one enum member
+  # with plain fields; another shape (a range label, a nested `case`)
+  # declines the per-tag plan and keeps the inline draws, so it must still
+  # derive, compile and generate a value of its own arm. (An `else:` arm is
+  # refused by derive with a compile error, before any plan.)
+  type
+    EkKind = enum ekA, ekB, ekC
+    RangeLabel = object
+      case kind: EkKind
+      of ekA .. ekB: ab: int
+      of ekC: c: bool
+    InnerKind = enum ikX, ikY
+    Nested = object
+      case kind: EkKind
+      of ekA:
+        case inner: InnerKind
+        of ikX: x: int
+        of ikY: y: bool
+      of ekB: b: int
+      of ekC: discard
+
+  test "a range label and a nested case derive and draw":
+    var ds = newDataSource(initSplitMix64(7))
+    var sawR, sawN: set[EkKind]
+    for _ in 0 ..< 60:
+      let r = arbitrary(RangeLabel).generate(ds)
+      sawR.incl r.kind
+      if r.kind == ekC: discard r.c else: discard r.ab
+      let n = arbitrary(Nested).generate(ds)
+      sawN.incl n.kind
+      if n.kind == ekA:
+        if n.inner == ikX: discard n.x else: discard n.y
+    check sawR.card >= 2
+    check sawN.card >= 2

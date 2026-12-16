@@ -8880,3 +8880,20 @@ Seven audit suites green at the train base (3a64bad1) were red on wip/w5-xconj. 
 - `tsymex_0016_crh07_rawhold_census` (18 unlisted). Code fixed: `flattenModelValue`'s table value select (cb7bab4c) is owned at once (removes a rawlocal and a rawspan site). Audited, 13 into rawhold.txt and 3 rawget into rawlife.txt, ceilings 417 -> 430 and 81 -> 84 in the same commit (the d56ea516 precedent): `noteMinted`'s leaf seq, `rawMentionsId`, `rawMentionedIds`, `appHeadName`, `definedMinted`'s result and `flushArms`' `atomDef` (fd4e2f1f; each rhs is an argument of the owned `atom` kept in the same tuple), `selectKeysOver`'s six rawtype and three rawget sites (f349373f; subterms of the caller's owned `roots`, getters only), and `constNamesOf` (bec5ef68; signature).
 
 No soundness defect found beyond the stale mint-log state across an aborted run and the narrower rollback above. Walker semantics unchanged; `symexWalkerVersion` not bumped.
+
+### 2026-12-16 Correction: the CRH-07 raw-handle sites conform by code -- wip/w5-xconj
+
+The CRH-07 disposition recorded above is superseded. 00bb3cbd had added
+thirteen `rawhold.txt` and three `rawlife.txt` entries and raised the two
+ceilings (417 -> 430, 81 -> 84); ceilings only fall, so 775f5983 reverts all
+three files to their a7e9e22c content and rewrites the sixteen sites instead.
+`rawMentionsId`/`rawMentionedIds` (now `mentionsId`/`mentionedIds`),
+`appHeadName`, `definedMinted`, `flushArms`'s `atomDef`, `selectKeysOver` and
+`constNamesOf` in `runtime.nim` walk owned `Z3AnyAst` terms through nim-z3's
+safe accessors; `noteMinted` in `lower_expr.nim` uses one new helper,
+`svTerms`, which `svAstIds` now derives its ids from, so the walk exists once.
+Ceilings end at 417 and 81, unchanged. Evidence at 775f5983: 23 of 24
+neighbour and audit suites green on eos (all seven audits, K2a, the ceilings
+suite, CR2, the 114ab/114ad neighbours, the concolic bridge), and
+`hrv13h_mappedtbl` 56 OK, 0 failed, locally (it was killed at 900 s under eos
+load 52).

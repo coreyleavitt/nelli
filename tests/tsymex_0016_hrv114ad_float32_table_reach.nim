@@ -7,7 +7,10 @@
 ## its gate. Each property counts its own gate executions, the native ground
 ## truth every claim must agree with.
 
-import std/[unittest, tables]
+import std/[unittest, tables, math]
+import z3
+import nelli/choice
+import nelli/smt/runtime
 import nelli
 import nelli/concolic
 
@@ -84,3 +87,106 @@ suite "114ad float32 table values reach":
     check y.drawsSymbolicated > 0
     check y.intendedCovered == 0
     check twinHits == 0
+
+# --- The image domain is exact (slice 114ad). A float32 value binds as its
+# own variable under `concolicFloat32Domain`, and a solved value maps back to
+# a draw by `float32Preimage`. Both are checked against an oracle that states
+# the old encoding directly: some float64 `d` the draw's domain permits
+# rounds (RNE, `fp.to_fp`) to `v` bit for bit.
+
+func bits32(v: float32): uint32 = cast[uint32](v)
+func of32(b: uint32): float32 = cast[float32](b)
+
+func up32(v: float32): float32 =
+  ## The next float32 above `v` in IEEE order (`-0` steps to the smallest
+  ## positive subnormal, as `+0` does).
+  if v == 0'f32: of32(1'u32)
+  elif v > 0'f32: of32(bits32(v) + 1)
+  else: of32(bits32(v) - 1)
+
+func down32(v: float32): float32 = -up32(-v)
+
+proc oracleSat(v: float32; c: FloatConstraints): bool =
+  let d = mkFloat64Var("oracleD")
+  var dom = @[not isNaN(d), d >= mkFloat64(c.min), d <= mkFloat64(c.max)]
+  if c.smallestNonzeroMagnitude > 0.0:
+    dom.add(isZero(d) or abs(d) >= mkFloat64(c.smallestNonzeroMagnitude))
+  let inDom = if c.allowNan: isNaN(d) or mkAnd(dom) else: mkAnd(dom)
+  let r = toFp(rmRNE(), d, Z3Float32)
+  let hit = if v != v: isNaN(r)
+            else: toIeeeBv(r) == mkBitVec[32](cast[int32](v))
+  let s = newSolver()
+  s.add(inDom and hit)
+  let st = s.check()
+  doAssert st != zsUnknown
+  st == zsSat
+
+proc imageSat(v: float32; c: FloatConstraints): bool =
+  let s = newSolver()
+  s.add(concolicFloat32Domain(mkFloat32(v), c))
+  let st = s.check()
+  doAssert st != zsUnknown
+  st == zsSat
+
+proc candidates(c: FloatConstraints): seq[float32] =
+  let s = c.smallestNonzeroMagnitude
+  var seeds = @[0'f32, copySign(0'f32, -1'f32), of32(1'u32), -of32(1'u32), Inf.float32,
+                NegInf.float32, of32(0x7F7FFFFF'u32),
+                -of32(0x7F7FFFFF'u32), NaN.float32,
+                float32(c.min), float32(c.max), float32(s), float32(-s)]
+  for e in seeds:
+    result.add e
+    if e == e:
+      var a = e
+      var b = e
+      for _ in 0 ..< 3:
+        if a != NegInf.float32: a = down32(a); result.add a
+        if b != Inf.float32: b = up32(b); result.add b
+
+proc checkDomain(c: FloatConstraints): int =
+  ## Returns the number of candidate values found in the image, after
+  ## checking every candidate against the oracle and its preimage.
+  for v in candidates(c):
+    let o = oracleSat(v, c)
+    checkpoint "v=" & $v & " bits=" & $bits32(v) & " oracle=" & $o
+    check imageSat(v, c) == o
+    if o:
+      inc result
+      let p = float32Preimage(v, c)
+      check c.permits(p)
+      if v != v: check float32(p) != float32(p)
+      else: check bits32(float32(p)) == bits32(v)
+    elif v == v:
+      expect ValueError:
+        discard float32Preimage(v, c)
+
+suite "114ad the float32 image domain is exact":
+  let ctx {.used.} = newContext()
+  template dom(lo, hi: float64; nan: bool; s: float64): FloatConstraints =
+    FloatConstraints(min: lo, max: hi, allowNan: nan, smallestNonzeroMagnitude: s)
+  test "[0.1, 0.3]: endpoints that are not float32 values":
+    check checkDomain(dom(0.1, 0.3, false, 0.0)) > 0
+  test "[1e-50, 1.0] with s = 1e-50: the low end rounds to +0":
+    check checkDomain(dom(1e-50, 1.0, false, 1e-50)) > 0
+  test "[-1.0, -1e-50] with s = 1e-50: the high end rounds to -0":
+    check checkDomain(dom(-1.0, -1e-50, false, 1e-50)) > 0
+  test "[-1, 1] with s = 1e-50: both zeros, both subnormal edges":
+    check checkDomain(dom(-1.0, 1.0, false, 1e-50)) > 0
+  test "[-1, 1] with s = 1e-40: the split falls among float32 subnormals":
+    check checkDomain(dom(-1.0, 1.0, false, 1e-40)) > 0
+  test "[-2, 2] with NaN allowed":
+    check checkDomain(dom(-2.0, 2.0, true, 0.0)) > 0
+  test "[0.1, 0.7] with NaN not allowed: NaN has no preimage":
+    let c = dom(0.1, 0.7, false, 0.0)
+    check checkDomain(c) > 0
+    check not imageSat(NaN.float32, c)
+  test "[1 + 2^-24, 2]: a tie at the low end rounds to even (down)":
+    check checkDomain(dom(1.0 + pow(2.0, -24.0), 2.0, false, 0.0)) > 0
+  test "[1 + 3 * 2^-24, 2]: a tie at the low end rounds to even (up)":
+    check checkDomain(dom(1.0 + 3.0 * pow(2.0, -24.0), 2.0, false, 0.0)) > 0
+  test "[-1e300, 1e300]: the ends overflow to the infinities":
+    check checkDomain(dom(-1e300, 1e300, false, 0.0)) > 0
+  test "[0, 0]: the zeros":
+    check checkDomain(dom(0.0, 0.0, false, 0.0)) > 0
+  test "[1e-46, 1e-45]: a range below the smallest float32 subnormal":
+    check checkDomain(dom(1e-46, 1e-45, false, 0.0)) > 0

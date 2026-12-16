@@ -13981,7 +13981,7 @@ proc concolicLinkedNonInt(ty: IRType, node: ChoiceNode, dv: SymVal): Option[SymV
   else:
     none(SymVal)
 
-proc float32ImageOf(v: Z3Float32; lo, hi: float64): Z3Bool =
+proc float32ImageOf*(v: Z3Float32; lo, hi: float64): Z3Bool =
   ## Slice 114ad. The float32 values a non-NaN float64 `d` in `[lo, hi]`
   ## (IEEE order) rounds to (round-nearest-even, Nim's `float32(d)`).
   ## Rounding is monotone and fixes every float32, so the image of an
@@ -13997,7 +13997,7 @@ proc float32ImageOf(v: Z3Float32; lo, hi: float64): Z3Bool =
   if h == 0'f32 and hi < 0.0: cs.add(not (isZero(v) and isPositive(v)))
   mkAnd(cs)
 
-proc concolicFloat32Domain(v: Z3Float32, c: FloatConstraints): Z3Bool =
+proc concolicFloat32Domain*(v: Z3Float32, c: FloatConstraints): Z3Bool =
   ## Slice 114ad. The admissible set of a `float32s` value: the image under
   ## rounding of its float64 draw's domain (`concolicFloatDomain`), as
   ## constant bounds on the float32 itself. The domain is a union of at
@@ -14016,7 +14016,7 @@ proc concolicFloat32Domain(v: Z3Float32, c: FloatConstraints): Z3Bool =
   for a in arms: inRange = inRange or a
   if c.allowNan: isNaN(v) or inRange else: inRange
 
-proc float32Preimage(v: float32; c: FloatConstraints): float64 =
+proc float32Preimage*(v: float32; c: FloatConstraints): float64 =
   ## Slice 114ad. A float64 draw the domain `c` permits that rounds to `v`
   ## bit for bit, for a `v` in `concolicFloat32Domain`: `v` itself when the
   ## domain holds it, else the interval end it is the rounding of (a `v`

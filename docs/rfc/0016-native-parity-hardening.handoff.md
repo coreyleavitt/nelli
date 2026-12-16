@@ -8849,3 +8849,16 @@ Neighbours, 0 FAILED each: hrv114z_float32 8, hrv114n2_float_values 8, hrv114n3_
 k2a_census: 22 OK, 2 FAILED (the site listing and K2F-4), pre-existing: identical at 229be022 in a detached worktree. Untagged sentinel `else`s at `src/nelli/concolic.nim` 1321 (`peelConv`), 1440 and 1471 (`variantCtorTag`), and unlisted transparent census sites in `derive.nim` (`caseBranchFields`) and `concolictaxonomy.nim` (`caseObjectPlan`, two). They come from the 114ab'' case-object work, not this slice (which touches only `runtime.nim` and its test); they need classifying before this branch lands.
 
 Walker unchanged (`symexWalkerVersion` 964): the change is in the concolic binding only, and `tsymex_phase15_CR2_cachekey` is 12/12.
+
+## 2026-12-16 K2a census conformance for the 114ab10/114ab'' sites -- wip/w5-xconj
+
+`tsymex_0016_k2a_census` was 22 OK / 2 FAILED (site listing, K2F-4), from c7114167 (`peelConv`, 114ab10) and 1c12a10f (`variantCtorTag`, `caseBranchFields`, `caseObjectPlan`, 114ab''). No census line added; each site now conforms by construction (8cb6e692):
+
+- `concolic.nim` `peelConv` (`else: return`): n/a. The bare return ends the peel and yields the exact node every caller then matches.
+- `concolic.nim` `variantCtorTag`, two cases (`else: return`): fail-closed. `(-1, -1)` makes `variantArmLayoutOf` return nil, so the arm has no layout.
+- `derive.nim` `caseBranchFields`: was transparent (`return @[nil]`, a marker the caller decoded). Now a `bool` with the `IdentDefs` in an out parameter; `else: result = false`, fail-closed: `variantArms` is empty and derive keeps the inline draws (no per-tag `oneOf`).
+- `concolictaxonomy.nim` `caseObjectPlan`, two cases: was transparent (`return no`, a variable). Factored into `planRecCase` (nil) and `planArmReadable` (false), fail-closed: the plan is `ok = false`, so `flattenConcolic` has no flat form.
+
+tderive gains a range-label and a nested-case variant (decline the plan, still derive and draw): 33 OK. A case object with an `else:` arm is not in that test: derive refuses it with a compile error, and did so before 114ab'' (probe at 1c12a10f^ fails with the same "`else:` catch-all branch" error, an unconditional check in `emitBody`), so it is not a regression.
+
+Results, 0 FAILED: k2a_census 24, hrv114ab11_case_object 8, hrv114ab10_distinct_option 9, hrv114ab_derived_objects 8, hrv114ab2_derived_fields 8, tderive 33, and every other audit/census/ratchet suite by name except seven that are red identically at f13b3077 (crh07_rawhold_census, d3_include_census, int90_heapput_audit, k9c_census, s8ckr_threadstate_audit, r6_n27_placeholder_read_audit, r6_n36_raise_class_audit). Those seven are pre-existing and need their own work. Mutation: `caseBranchFields`'s `else` made transparent (`discard`) turns the census red again as an unlisted site.

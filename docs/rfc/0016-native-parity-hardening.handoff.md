@@ -8951,3 +8951,84 @@ the gate is not steered; the pin checks no claim is made.
 Remaining gap, queued as slice 114ac''' (not deferred out of scope): a table
 of five or more entries meets the concrete follow's `maxLoopUnwind = 5`, so
 a post-loop gate is reachable only from tables of up to four entries.
+
+## 2026-12-17 Slice 114ac''': a post-loop gate on a table of five or more entries -- wip/w5-xconj
+
+Commits: a3e93ce3 (RED pin), 92b9cc28 (GREEN), 235f8ecb (counted_exit and
+tail_open pins, registered in `nelli.nimble`), bd174a72 (the `ite` descent
+removed; see below).
+
+Sizes are honoured. `drawTableEntries` forces its size booleans
+(`datasource.nim:146-147`, `engine/eval.nim:80`), so a drawn table has
+every entry the strategy asks for; `t.len` is below the draw count only
+when keys merge. No soundness defect was found: a 4-entry trace's own gate
+decision was sound.
+
+Cause chain. (1) The concrete follow unwound a table `for` at most
+`maxLoopUnwind` (5) times. A five-entry table needs a sixth guard (the one
+that exits), so the follow was cut (`soundBranches = followCutAt`) and no
+decision after the loop was flippable. (2) `walkTabKeysArm` spelled key
+facts for only `maxLoopUnwind` positions, so a later position was a free
+select. (3) The relaxation of an exact-UNSAT flip could drop the counted
+loop's exit fact. The model it found was then off the path, and it counted
+as `ccoUnrelatedCoverage`, which by design counts missed flips. (4) The
+GREEN commit also had `constFalseStoreKeys` descend through `ite` growth
+slots, so that a drawn table's key domain was known. That descent had no
+killer and was removed (bd174a72; see the mutations below).
+
+Counted loops. `parseTableForLoop` alone sets `IRStmt.wCounted` on the
+`while` it lowers. `walkWhileFollowConcrete` iterates `while iter < unwind
+or pinsDecide`. While the run's pins decide every guard, a counted loop is
+followed to its exit. An open guard on the tail walk forks both ways and
+clears `pinsDecide`, so the loop is then cut at `unwind` like any other
+loop. No bound is raised. The loop terminates by its structure (`iv` from 0
+by one to the lowered length `L`, both fixed by the lowering). Its cost is
+linear in a length that the strategy's `maxSize` bounds, and `walkRLimit`
+(`shouldStop`) is the backstop. `maxLoopUnwind` is unchanged and still
+cuts uncounted loops (`tsymex_0016_k7c_followcut` green).
+
+Relaxation guard. `WalkCtx.countedExitIds` records each counted loop's exit
+fact. A branch record's `relaxFloor` is one past the newest such fact in its
+prefix, and the relaxation loop runs `while k <= maxRelaxationAttempts and
+n - k >= target.relaxFloor`. Every term after the loop was computed for the
+replay's trip count, so a model past the exit is off the path by
+construction. Walker 965 -> 966 (CR2 updated).
+
+Pins: `tsymex_0016_hrv114acpp_ordered_five` (5/5),
+`tsymex_0016_hrv114acpp_counted_exit` (3/3),
+`tsymex_0016_hrv114acpp_tail_open` (3/3: an open counted loop on the tail
+walk still reports `ubIndeterminateRead` after the loop, for a table
+parameter and for a global table).
+
+Mutations, each reverted with `git checkout --`:
+- (a), (f): killed by counted_exit.
+- (b) `while iter < unwind or pinsDecide` -> `while iter < unwind`: killed
+  by ordered_five (all three steered tests fail `intendedCovered > 0`);
+  counted_exit survives it.
+- (c): killed by tail_open.
+- (d) fix 1 back to `maxLoopUnwind` positions: SURVIVES ordered_five and
+  counted_exit. A five-entry table's last key is at position 4, which is
+  below `maxLoopUnwind`. A killer needs a post-loop gate that a seed with
+  six or more distinct keys reaches. A six-to-eight entry pin (gate `t.len
+  >= 6 and last == 4242`) found no such seed. With `seed: 42` and 60
+  iterations the fuzzer's integer draws collide, every trace reaching the
+  gate had `len` 3 or 4, and `relaxFloor` then correctly keeps the trip
+  count, so each flip is `cfoUnsat`. The draft is kept outside the tree.
+  Fix 1 stays (it is reached by a table built by more than
+  `maxLoopUnwind` stores from the empty one) but has no killer yet.
+- (e) the `ite` descent in `constFalseStoreKeys` removed: SURVIVES
+  ordered_five. The d2-era evidence was a 22-draw trace's collect with
+  `dom = -1`, `positions = 5`, which is the same unreached past-position
+  case as (d). With no program needing it, the descent was removed as
+  dormant substrate (bd174a72). On the removal, the slice pins and the
+  regression set below are all green.
+
+Regressions on bd174a72, all green: k7c_followcut 6/6,
+hrv114acp_ordered_last 6/6, hrv114acp_alias_write 7/7,
+hrv114ac_ordered_table 8/8, hrv13h_tablegrow_reach 4/4, hrv13h_tableset
+16/16, phase15_CR2_cachekey 12/12, tfuzzconcolicbridge 13/13,
+hrv114n2_draw_domains 11/11, hrv114u_branching 8/8.
+
+Open finding, queued as slice 114ac^5 (not deferred): `iekSeqAdd: receiver
+lowered to fixed-width integer (weInternalWalkerFault)` on about half of
+the 25-draw replays in ordered_five.

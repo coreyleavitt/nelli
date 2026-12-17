@@ -1948,6 +1948,10 @@ var constArrayDeclKind* {.threadvar.}: int
   ## RFC-0005 batch 4. The `Z3_decl_kind` ordinal (+ 1) of a constant array
   ## (`(as const ...)`), read off a probe term as `storeDeclKind` is.
 
+var iteDeclKind* {.threadvar.}: int
+  ## RFC-0005 S8ax. The `Z3_decl_kind` ordinal of an `ite`, read off a probe
+  ## term as `storeDeclKind` is; 0 until first read.
+
 proc constFalseStoreKeys*(ctx: Z3Context; arr: RawZ3Ast): Option[seq[RawZ3Ast]] =
   ## RFC-0005 batch 4. The index terms of `arr` when it is a chain of
   ## `store`s over the constant-false array (`store(...store(K false, k1,
@@ -1955,6 +1959,13 @@ proc constFalseStoreKeys*(ctx: Z3Context; arr: RawZ3Ast): Option[seq[RawZ3Ast]] 
   ## or `none`. A term `x` with `select(arr, x)` true is then one of
   ## `k1..kn`: any other reads the base, false. A theorem of the array
   ## theory, so asserting it prunes no model.
+  ##
+  ## RFC-0016 slice 114ac''': a chain through `ite`s as well (a conditional
+  ## store, `tableStoreIfSV`: the growth slots of a drawn table). The keys
+  ## of both arms, each array and each key once: a true select reads one
+  ## arm, whose keys are among them, so the theorem is unchanged. Before,
+  ## a table with a growth slot was `none`, its key positions past
+  ## `maxLoopUnwind` were spelled no facts, and a fold's last key was free.
   if storeDeclKind == 0:
     discard storedAt(ctx, arr, arr)   # reads `storeDeclKind`
   if constArrayDeclKind == 0:
@@ -1963,25 +1974,44 @@ proc constFalseStoreKeys*(ctx: Z3Context; arr: RawZ3Ast): Option[seq[RawZ3Ast]] 
     let probe = pc.checkErr Z3_mk_const_array(pc.raw, s, mkBool(pc, false).raw)
     constArrayDeclKind = ord(Z3_get_decl_kind(pc.raw,
       Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, probe)))) + 1
+  if iteDeclKind == 0:
+    let pc = probeContext()
+    let a = mkArrayVar[Z3Int, Z3Int](pc, "__114acppp_ite_probe_a")
+    let b = mkArrayVar[Z3Int, Z3Int](pc, "__114acppp_ite_probe_b")
+    let it = checkedIte(pc, mkBoolVar(pc, "__114acppp_ite_probe_c").raw,
+                        a.raw, b.raw)
+    iteDeclKind = ord(Z3_get_decl_kind(pc.raw,
+      Z3_get_app_decl(pc.raw, Z3_to_app(pc.raw, it)))) + 1
   var keys: seq[RawZ3Ast]
-  var a = arr
-  while true:
-    if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return none(seq[RawZ3Ast])
-    let app = Z3_to_app(ctx.raw, a)
-    let k = ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) + 1
-    if k == storeDeclKind and Z3_get_app_num_args(ctx.raw, app) == 3:
-      keys.add Z3_get_app_arg(ctx.raw, app, 1)
-      a = Z3_get_app_arg(ctx.raw, app, 0)
-    elif k == constArrayDeclKind and Z3_get_app_num_args(ctx.raw, app) == 1:
-      if Z3_get_bool_value(ctx.raw, Z3_get_app_arg(ctx.raw, app, 0)) != Z3_L_FALSE:
+  var seenKeys = initHashSet[uint]()
+  var seenArrs = initHashSet[uint]()
+  var todo = @[arr]
+  while todo.len > 0:
+    var a = todo.pop()
+    while true:
+      if Z3_get_ast_kind(ctx.raw, a) != Z3_APP_AST: return none(seq[RawZ3Ast])
+      let aid = uint(Z3_get_ast_id(ctx.raw, a))
+      if aid in seenArrs: break
+      seenArrs.incl aid
+      let app = Z3_to_app(ctx.raw, a)
+      let k = ord(Z3_get_decl_kind(ctx.raw, Z3_get_app_decl(ctx.raw, app))) + 1
+      if k == storeDeclKind and Z3_get_app_num_args(ctx.raw, app) == 3:
+        let key = Z3_get_app_arg(ctx.raw, app, 1)
+        let kid = uint(Z3_get_ast_id(ctx.raw, key))
+        if kid notin seenKeys:
+          seenKeys.incl kid
+          keys.add key
+        a = Z3_get_app_arg(ctx.raw, app, 0)
+      elif k == constArrayDeclKind and Z3_get_app_num_args(ctx.raw, app) == 1:
+        if Z3_get_bool_value(ctx.raw, Z3_get_app_arg(ctx.raw, app, 0)) != Z3_L_FALSE:
+          return none(seq[RawZ3Ast])
+        break
+      elif k == iteDeclKind and Z3_get_app_num_args(ctx.raw, app) == 3:
+        todo.add Z3_get_app_arg(ctx.raw, app, 2)
+        a = Z3_get_app_arg(ctx.raw, app, 1)
+      else:
         return none(seq[RawZ3Ast])
-      return some(keys)
-    else:
-      return none(seq[RawZ3Ast])
-
-var iteDeclKind* {.threadvar.}: int
-  ## RFC-0005 S8ax. The `Z3_decl_kind` ordinal of an `ite`, read off a probe
-  ## term as `storeDeclKind` is; 0 until first read.
+  some(keys)
 
 var intCellFactSeen* {.threadvar.}: HashSet[uint]
   ## RFC-0005 S8ax. The `select(base, idx)` terms `intCellRangeFacts` has

@@ -2060,7 +2060,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ab10 (962->963): a distinct field of a derived object carries its base's concolic layout, and an Option field binds through its none/some `oneOf` arms; key bytes unchanged.
     ## RFC-0016 slice 114ab'' (963->964): a derived case object binds through its per-tag `oneOf` arms (`clVariantArm`); key bytes unchanged.
     ## RFC-0016 slice 114ac' (964->965): a table `for` whose body cannot write the table emits no length-assert or removal check; key bytes unchanged.
-    check symexWalkerVersion == "965"
+    ## RFC-0016 slice 114ac''' (965->966): a table `for` is a counted loop the concrete follow unwinds to its exit while the pins decide it, and a flip's relaxation keeps its exit fact; key bytes unchanged.
+    check symexWalkerVersion == "966"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

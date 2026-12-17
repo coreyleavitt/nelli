@@ -1712,6 +1712,16 @@ type
                          ## Default `false` for every non-generic-while
                          ## construction site (the closed-form scan
                          ## recognizers never build a plain `isWhile`).
+      wCounted*: bool  ## RFC-0016 slice 114ac'''. The lowering of a `for`
+                       ## over a `Table`/`OrderedTable` (`parseTableForLoop`):
+                       ## the guard is `iv < trip`, `iv` a fresh counter from
+                       ## 0 raised by one at the end of every iteration (a
+                       ## `continue` reaches it) and written nowhere else,
+                       ## `trip` the entry length fixed before the loop. Its
+                       ## trip count is the length the run's pins fix, so the
+                       ## concrete follow (`walkWhileFollowConcrete`) unwinds
+                       ## it while the pins decide every guard, past
+                       ## `maxLoopUnwind`. `false` at every other site.
     of isBreak:
       brkLabel*: string
         ## RFC-0005 S8m. "" leaves the innermost LOOP (`isWhile`), skipping
@@ -3478,9 +3488,10 @@ proc mkAssign*(name: string, value: IRExpr): IRStmt =
   ## K9e: the assignment carries no target type).
   IRStmt(kind: isAssign, aname: name, avalue: value)
 
-proc mkWhile*(cond: IRExpr, body: IRStmt, hasAssumedBound = false): IRStmt =
+proc mkWhile*(cond: IRExpr, body: IRStmt, hasAssumedBound = false,
+              counted = false): IRStmt =
   IRStmt(kind: isWhile, wcond: cond, wbody: body,
-         wHasAssumedBound: hasAssumedBound)
+         wHasAssumedBound: hasAssumedBound, wCounted: counted)
 
 proc mkBreak*(label = ""): IRStmt = IRStmt(kind: isBreak, brkLabel: label)
 proc mkContinue*(): IRStmt = IRStmt(kind: isContinue)

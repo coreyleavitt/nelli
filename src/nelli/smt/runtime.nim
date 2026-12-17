@@ -507,6 +507,15 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
     # (`closureBodyCallerSurvivorPc`): an earlier lambda's in-range index
     # reaches a later lambda's body only as a survivor of the calling path.
     let branchSurvivorPc = closureBodyCallerSurvivorPc & p.defectSurvivorPc
+    # RFC-0016 slice 114ac''': the prefix conjuncts a flip's relaxation must
+    # keep (through the newest counted-loop exit fact).
+    var branchRelaxFloor = 0
+    if w.countedExitIds.len > 0:
+      for j in countdown(branchPrefixPc.high, 0):
+        let f = branchPrefixPc[j]
+        if astId(f.ctx, f.raw) in w.countedExitIds:
+          branchRelaxFloor = j + 1
+          break
     # RFC-0005 S8i: a worklist of (next branch, path, negated earlier
     # conditions), since a drain can continue on more than one path.
     var states: seq[(int, Path, seq[Z3Bool])] = @[(0, p, newSeq[Z3Bool]())]
@@ -525,7 +534,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
         w.branchTrace.add ConcolicBranchRecord(
           prefixPc: branchPrefixPc, survivorPc: branchSurvivorPc,
           observedTruth: mkAnd(accumNegated), armTaken: -1,
-          armEdge: stmt.elseEdge)   # RFC-0016 slice 114ab8
+          armEdge: stmt.elseEdge,   # RFC-0016 slice 114ab8
+          relaxFloor: branchRelaxFloor)   # RFC-0016 slice 114ac'''
         let elsePath = forkPath(sp, sp.pc & accumNegated, sp.env)
         if stmt.elseBody != nil:
           survivors.add walk(stmt.elseBody, @[elsePath], w)
@@ -569,7 +579,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
           w.branchTrace.add ConcolicBranchRecord(
             prefixPc: branchPrefixPc, survivorPc: branchSurvivorPc,
             observedTruth: condBool, armTaken: i,
-            armEdge: stmt.branches[i].edgeSlot)   # RFC-0016 slice 114ab8
+            armEdge: stmt.branches[i].edgeSlot,   # RFC-0016 slice 114ab8
+            relaxFloor: branchRelaxFloor)   # RFC-0016 slice 114ac'''
           let armPath = forkPath(dp, dp.pc & accumNegated & @[condBool], dp.env)
           survivors.add walk(stmt.branches[i].body, @[armPath], w)
         of foFalse:
@@ -633,7 +644,17 @@ proc walkWhileFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Su
   # honest behavior for an explicit 0: exhausted immediately, same as any
   # other implausibly-tight budget — not silently reinterpreted as infinite.
   let unwind = w.settings.budget.maxLoopUnwind
-  for iter in 0 ..< unwind:
+  # RFC-0016 slice 114ac''': a counted loop (`IRStmt.wCounted`, a table
+  # `for`'s lowering) runs exactly as many times as the trip count the pins
+  # fix, so while the pins decide every one of its guards it is followed past
+  # `unwind` to its exit. No bound is raised: the trip count is the drawn
+  # length, and `shouldStop` (the walk-work budget) still stops it. A guard
+  # the pins leave open (the tail walk's fork below) is not that run's count,
+  # and ends the exemption: the loop is then cut at `unwind` as any other.
+  var pinsDecide = stmt.wCounted
+  var iter = 0
+  while iter < unwind or pinsDecide:
+    inc iter
     if w.shouldStop: return exact(survivors)
     if active.len == 0: break
     var nextActive: seq[Path]
@@ -659,6 +680,7 @@ proc walkWhileFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Su
           if w.tailGate:
             # RFC-0016 W3-z R2/R6: an open guard on the tail walk forks both
             # ways, as the explore walk's unroll does.
+            pinsDecide = false
             let truePath = forkPath(dp, dp.pc & @[cond], dp.env)
             let afterBody = walk(stmt.wbody, @[truePath], w)
             let cps = w.loopStack[frameIx].exits.continuePaths.takeAll()
@@ -687,7 +709,12 @@ proc walkWhileFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Su
           # Concretely exited this iteration: fold cond=false, no further
           # iterations for this path. No cond=true continuation here — the
           # trace did not continue.
-          survivors.add forkPath(dp, dp.pc & @[not cond], dp.env)
+          let exitFact = not cond
+          if stmt.wCounted:
+            # RFC-0016 slice 114ac''': a flip's relaxation keeps this fact
+            # (`ConcolicBranchRecord.relaxFloor`).
+            w.countedExitIds.incl astId(exitFact.ctx, exitFact.raw)
+          survivors.add forkPath(dp, dp.pc & @[exitFact], dp.env)
     active = nextActive
   for bp in w.loopStack[frameIx].exits.breakPaths:
     survivors.add bp
@@ -2149,8 +2176,9 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
   # sequence a `for` over a Table's `pairs` / `keys` / `values` walks
   # (`parseTableForLoop`). Bound to a FRESH `seq[K]` `ks` whose length is
   # the table's size; for every position `j` a loop can reach
-  # (`j < maxLoopUnwind`: the k-unroll walks no further, and declines past
-  # it), `j < size` implies
+  # (`j < positions` below: the k-unroll walks no further than
+  # `maxLoopUnwind` and declines past it; a counted follow, RFC-0016 slice
+  # 114ac''', reaches every position below the size), `j < size` implies
   #
   #   * `ks[j]` is present in the table, and
   #   * `pos[ks[j]] == j` for one fresh array `pos` from keys to positions,
@@ -2193,6 +2221,19 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
       seqDataRaw: allocateSeqDataRaw(keyTy, freshDegradeName("__tabKeys")),
       seqElemTy: keyTy)
     let dom = constFalseStoreKeys(ctx, tsv.tabPresentRaw.raw)
+    # RFC-0016 slice 114ac''': the positions spelled. A counted follow
+    # (`IRStmt.wCounted`) walks a table `for` to its exit, so a position at
+    # or past `maxLoopUnwind` is read there, and a position with no facts is
+    # a free select: a fold's last key was then unbound, the solver set it
+    # to the gate's literal, and the seed's replay left the gate undecided
+    # (`ambiguousBranches`). A table built from the empty one (`dom`) has at
+    # most as many entries as stores, so that many positions are spelled.
+    # No bound is raised: the count is the store chain's own, already
+    # walked; `maxLoopUnwind` stays the floor (the k-unroll's reach), and a
+    # table of unknown origin keeps it.
+    let positions =
+      if dom.isSome: max(w.settings.budget.maxLoopUnwind, dom.get.len)
+      else: w.settings.budget.maxLoopUnwind
     block literalKeys:
       # RFC-0016 S8cg. Keys the SUT stored as integer literals: each of the
       # first `maxLoopUnwind` positions is spelled as a choice among them
@@ -2212,7 +2253,7 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
         if not dup: lits.add d
       var hold: seq[Z3AnyAst]
       var data = ks.seqDataRaw.raw # [placeholder-audited]
-      for j in 0 ..< w.settings.budget.maxLoopUnwind:
+      for j in 0 ..< positions:
         var t = lits[^1]
         for i in countdown(lits.len - 2, 0):
           let sel = mkBoolVar(ctx, freshDegradeName("__tabKeyChoice"))
@@ -2242,7 +2283,7 @@ proc walkTabKeysArm(stmt: IRStmt, paths: seq[Path],
     let gated = ordered and tsv.tabOrdGated
     var ordFacts: seq[Z3Bool]
     var prevStamp = none(Z3Int)
-    for j in 0 ..< w.settings.budget.maxLoopUnwind:
+    for j in 0 ..< positions:
       let kj = seqElemAt(ks, mkZ3IntLit(int64(j)))
       facts.add seqStrElemConds(kj)
       let term = tabKeyTerm(kj, keyTy)
@@ -17085,11 +17126,16 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   # OR once the prefix is fully drained, whichever is smaller: EITHER bound
   # alone guarantees this loop runs a bounded, fixed number of one-shot
   # timed-out-capped Z3 checks and then gives up. -------------------------
+  # RFC-0016 slice 114ac''': and never past the target's `relaxFloor`: a
+  # counted loop's exit fact is kept, since every term after the loop was
+  # computed for the replay's trip count (a model past the exit is off-path
+  # by construction). The flip is then not attempted through relaxation at
+  # that depth, as when the attempts are exhausted.
   var attemptsUsed = 0
   if not solved:
     let n = target.prefixPc.len
     var k = 1
-    while k <= maxRelaxationAttempts and k <= n:
+    while k <= maxRelaxationAttempts and n - k >= target.relaxFloor:
       let relaxed = target.prefixPc[0 ..< (n - k)]
       inc attemptsUsed
       let (r, m) = flipCheck(ctx, relaxed, negatedTarget, settings, z3TimeoutMs)

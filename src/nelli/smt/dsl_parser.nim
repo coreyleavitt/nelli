@@ -1117,7 +1117,7 @@ proc emitStmt*(s: IRStmt): NimNode =
     newCall(bindSym"mkAssign", newLit(s.aname), emitExpr(s.avalue))
   of isWhile:
     newCall(bindSym"mkWhile", emitExpr(s.wcond), emitStmt(s.wbody),
-            newLit(s.wHasAssumedBound))
+            newLit(s.wHasAssumedBound), newLit(s.wCounted))
   of isBreak:
     newCall(bindSym"mkBreak", newLit(s.brkLabel))
   of isContinue:
@@ -38975,7 +38975,10 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
                   "are not modelled -- path degraded to sxUnknown"),
           "a key removed from the Table while iterating over it"))])
   loopStmts.add mkAssign(ivName, mkBinop(bAdd, mkVar(ivName), mkIntLit(1)))
-  pre.add mkWhile(mkBinop(bLt, mkVar(ivName), trip), mkBlock(loopStmts))
+  # Slice 114ac''': `ivName` is raised only by the assign above and `trip`
+  # is fixed before the loop, so the loop is counted (`IRStmt.wCounted`).
+  pre.add mkWhile(mkBinop(bLt, mkVar(ivName), trip), mkBlock(loopStmts),
+                  counted = true)
   mkBlock(pre)
 
 proc insertArgs(elemTy: IRType; args: seq[IRExpr];

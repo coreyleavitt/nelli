@@ -972,6 +972,13 @@ type
       ## RFC-0016 slice 114ab8. The native coverage slot of the arm that
       ## fired (`IRBranch.edgeSlot`, or the `if`'s `elseEdge` when
       ## `armTaken == -1`): -1 when that arm is not `{.cover.}`-instrumented.
+    relaxFloor*: int
+      ## RFC-0016 slice 114ac'''. How many leading `prefixPc` conjuncts the
+      ## flip's optimistic relaxation must keep: one past the newest exit
+      ## fact of a counted loop (`IRStmt.wCounted`) in the prefix, 0 when
+      ## there is none. Every term computed after that loop was computed for
+      ## the replay's trip count, so a model past the exit is off-path by
+      ## construction (`runConcolicFlipImpl`).
 
   ConcolicDefinedFact* = object
     ## RFC-0016 K10a-concolic (section 9.1 item 1). One operation a concolic
@@ -1297,6 +1304,12 @@ type
                       ## still iterating (valid when `followCut`): every record
                       ## from there on is on the fabricated continuation.
     followCut*: bool   ## RFC-0016 K7c. Whether that cut happened.
+    countedExitIds*: HashSet[int]
+                      ## RFC-0016 slice 114ac'''. The AST ids of the exit
+                      ## facts (`not cond`) the follow walk folded when a
+                      ## counted loop (`IRStmt.wCounted`) concretely left;
+                      ## each branch record's `relaxFloor` is derived from
+                      ## them. Ids only, no Z3 handle is held.
 
   CallCacheEntry* = object
     ## Function summary: the (callee, argShape) pair maps to the Z3

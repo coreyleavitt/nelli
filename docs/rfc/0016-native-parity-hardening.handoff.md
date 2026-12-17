@@ -9032,3 +9032,15 @@ hrv114n2_draw_domains 11/11, hrv114u_branching 8/8.
 Open finding, queued as slice 114ac^5 (not deferred): `iekSeqAdd: receiver
 lowered to fixed-width integer (weInternalWalkerFault)` on about half of
 the 25-draw replays in ordered_five.
+
+Fix 1 (positions spelled up to the store chain's length) stays, pinned
+deterministically by `tsymex_0016_hrv114acpp_past_unwind` (9ece2a52). The
+fuzzer-driven candidate could not kill reverting it to `maxLoopUnwind`
+positions, for two reasons: biased draws rarely give six or more distinct
+keys, and an input table has no store chain from the empty one (`dom` is
+none), so fix 1 is reachable only for a table the SUT builds. The pin
+builds a seven-key OrderedTable from six literals and one drawn key, folds
+the keys in a counted `for`, and flips `last == 4242`: cfoSolvedExact,
+ccoIntendedCovered, drawn key 4242; the twin (seventh key `x mod 1000`) is
+cfoUnsat. Under the reversion both flips are cfoUnmodelable, so the test
+kills it. 3/3 green unmutated.

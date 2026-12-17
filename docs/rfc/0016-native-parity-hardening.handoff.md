@@ -8818,7 +8818,7 @@ Mutations, each reverted with `git checkout --`:
 
 Neighbours, 0 FAILED each: hrv13h_tableset 16, hrv13h_tablegrow_reach 4, hrv114n2_float_values 8, hrv114ab11_case_object 8, hrv114ab_derived_objects 8, hrv114ab2_derived_fields 9, hrv13h_assumed_tuple 4, tfuzzconcolicbridge 13, g1b_concolic 15, phase15_CR2_cachekey 12, tderive 32, tautolabels 15, tstrategies 10, prc42h_ordered 14, w19g_ordlast 11.
 
-Still declines: an order after a gated merge whose counter the model leaves -1 (no prediction, so no confirmable claim); a decision on the last key of a full iteration over the bound table (every flip unsat, `parseDeclines` per flip; not investigated); the key and value kinds `tables` declines (non-backed, non-int/string/float keys, values outside int/bool/string/float); `OrderedSet` (not wired here).
+Still declines: an order after a gated merge whose counter the model leaves -1 (no prediction, so no confirmable claim); a decision on the last key of a full iteration over the bound table (every flip unsat, `parseDeclines` per flip; resolved by slice 114ac', below, for tables of up to four entries); the key and value kinds `tables` declines (non-backed, non-int/string/float keys, values outside int/bool/string/float); `OrderedSet` (not wired here).
 
 ## 2026-12-16 Slice 114ad: a float32-valued table reaches its value gate -- wip/w5-xconj
 
@@ -8897,3 +8897,57 @@ neighbour and audit suites green on eos (all seven audits, K2a, the ceilings
 suite, CR2, the 114ab/114ad neighbours, the concolic bridge), and
 `hrv13h_mappedtbl` 56 OK, 0 failed, locally (it was killed at 900 s under eos
 load 52).
+
+## 2026-12-17 Slice 114ac': an OrderedTable reaches a gate on its last key -- wip/w5-xconj
+
+RED 61974674, GREEN ca3d579d (walker 965), alias pin f554a04f. Pins:
+`tests/tsymex_0016_hrv114acp_ordered_last.nim` 6/6,
+`tests/tsymex_0016_hrv114acp_alias_write.nim` 7/7.
+
+Root cause: `parseTableForLoop` emitted, per iteration of a table held in
+a variable, the iterator's length assert (`t.len != L`) and the
+key-removal check. When the body cannot write the table both are false on
+every path, yet the concrete follow recorded each as a decision of its own,
+which no input can flip. A four-entry fold's post-loop gate sat at trace
+index 8, past the bridge's `concolicMaxBranchAttempts = 8`, so every flip
+was `cfoUnsat`; the removal check's decline was also a parse record of a
+loop that cannot reach it.
+
+Design: `bodyKeepsContainer` (next to `lentLoopDecline`) resolves the
+table's root variable (`lvalueRoot`) and asks the existing conservative
+`mayWriteRoot` scan whether the body may write it; a root it cannot name is
+"may write". When it cannot, `tableKept` suppresses both checks and the
+removal check's decline record. Walker 965.
+
+Alias analysis (dropping the length assert is sound only if no write can
+reach the table under another name). `mayWriteRoot` already answers "may
+write" for every shape; `bodyKeepsContainer` needed no change:
+- a closure capturing the table, called through a proc value: a call
+  through a proc value is not admitted (`wsProcValue`);
+- a nested routine capturing it, and a global written by a callee: the
+  callee reaches the root by name (`calleeOuterSyms`);
+- a `var` formal of a callee: the actual is a `nnkHiddenAddr` of the root;
+- a second ref to the object holding the table (`b.t` iterated, `c.t`
+  written): the container is behind a dereference, so `rootReachedByPointer`
+  holds and `mayWriteWhy` sees the heap write;
+- a `ptr` from `addr`: `rootReachedByPointer` holds (`addrTakenIn`); the
+  shape also declines earlier, at the `addr` of a Table (RFC-0005 S8ax);
+- a `TableRef` / `ref Table` container is not an `itTable` variable, so this
+  lowering never takes it.
+The alias pin writes the table through each shape: natively the iterator's
+`AssertionDefect` fires at the first iteration; symbolically each label
+after the loop is `sxRaised` (the `ptr` shape `sxUnknown`), never `sxSat`.
+
+Mutations, each reverted with `git checkout --`: (a) `if live and not
+tableKept:` back to `if live:` fails the three last-key tests of the 114ac'
+pin; (b) `bodyKeepsContainer` true unconditionally fails five of the six
+alias tests (each becomes `sxSat`; the `ptr` shape declines first) and two
+of `tsymex_rfc0005_s8bx_iterchange` (a false `sxUnsat`, the decline lost).
+
+Control: the same fold over a plain `Table` claims nothing. Its iteration
+order is free (hash order, not modelled), so the last key is ambiguous and
+the gate is not steered; the pin checks no claim is made.
+
+Remaining gap, queued as slice 114ac''' (not deferred out of scope): a table
+of five or more entries meets the concrete follow's `maxLoopUnwind = 5`, so
+a post-loop gate is reachable only from tables of up to four entries.

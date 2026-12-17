@@ -34,12 +34,13 @@ proc addThenGate(x: int) =
   else: discard "miss"
 
 proc addThenGateInfeasible(x: int) =
-  ## the gate after the add contradicts the decision that reached it
+  ## `x mod 1000` is in (-1000, 1000) whatever the draw: the gate is
+  ## unreachable with or without the decision before the add (a relaxation
+  ## may drop that decision)
   if x >= 100:
     lensA.add x
-    if x == 50: discard "hit"
-    else: discard "miss"
-  else: discard "low"
+  if x mod 1000 == 4242: discard "hit"
+  else: discard "miss"
 
 proc tableAdd(t: OrderedTable[int, int]) =
   var last = 0
@@ -90,8 +91,9 @@ suite "114ac^5 a replay that appends to a module-level seq":
     check r.outcome == cfoSolvedExact
     check r.coverage == ccoIntendedCovered
     check toInt64(r.materialized[0].intVal) == 4242
-  test "twin: a gate after the add that contradicts its prefix claims nothing":
+  test "twin: an unreachable gate after the add claims nothing":
     let r = concolicFlip(addThenGateInfeasible,
                          @[integerChoice(150, 0, 100000, 0)], one, 1)
+    check r.collectCounters.walkDegradeCount == 0
     check r.outcome == cfoUnsat
     check r.coverage == ccoNotApplicable

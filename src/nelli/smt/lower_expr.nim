@@ -6105,8 +6105,16 @@ proc lowerExpr*(env: Env, e: IRExpr, proto: Option[SymVal]): SymVal =
       # collection at THIS point (nothing bound it), and Track E's
       # re-verify gate (ADR-0031 D3) is what keeps any resulting admission
       # sound, not this walker's soundness.
+      #
+      # RFC-0016 slice 114ac^5: the havoc is a value of the global's
+      # declared type (`vGlobalTy`, set by the emitter), as the explore arm
+      # above does (S8bw item 1). Typed by the prototype or `int` alone, a
+      # module-level `seq` receiver lowered to an integer and its `add`
+      # reported `weInternalWalkerFault` on every replay that reached it.
       var fresh: seq[Z3Bool]
-      let ty = if proto.isSome: tyOf(proto.get) else: tInt(64, true)
+      let ty = if e.vGlobalTy != nil: e.vGlobalTy
+               elif proto.isSome: tyOf(proto.get)
+               else: tInt(64, true)
       allocateSym(ty, "__freeRefHavoc_" & e.vname, fresh)
   of iekField:
     # Lower the receiver, then pick the field by index (tuple) or

@@ -2059,7 +2059,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ab8' (961->962): case arms and if/case-expression arms carry their {.cover.} edge slot; key bytes unchanged.
     ## RFC-0016 slice 114ab10 (962->963): a distinct field of a derived object carries its base's concolic layout, and an Option field binds through its none/some `oneOf` arms; key bytes unchanged.
     ## RFC-0016 slice 114ab'' (963->964): a derived case object binds through its per-tag `oneOf` arms (`clVariantArm`); key bytes unchanged.
-    check symexWalkerVersion == "964"
+    ## RFC-0016 slice 114ac' (964->965): a table `for` whose body cannot write the table emits no length-assert or removal check; key bytes unchanged.
+    check symexWalkerVersion == "965"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

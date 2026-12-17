@@ -33587,6 +33587,19 @@ proc lentLoopWhy(container, loopVar, bodyNode: NimNode; ctx: ParseCtx): string =
   if lentReadsEnd(container, loopVar, bodyNode, ctx): return ""
   why
 
+proc bodyKeepsContainer(container, bodyNode: NimNode; ctx: ParseCtx): bool =
+  ## RFC-0016 slice 114ac'. The body of a `for` over `container` cannot write
+  ## it: the container is reached from a variable (`lvalueRoot`) and no
+  ## statement of the body may write that root (`mayWriteRoot`: by name, as a
+  ## `var` actual, through `addr`, by a callee reaching it, through a pointer
+  ## where one may reach it; an unlisted node kind may write). Conservative:
+  ## a root it cannot name is "may write".
+  var steps: seq[NimNode]
+  let root = lvalueRoot(unwrapHidden(container), steps)
+  if root == nil or root.kind != nnkSym: return false
+  var copied = ctx.copiedIterFormals   # a copy: a VM `let` of this location aliases it (S8ab)
+  mayWriteRoot(bodyNode, root, steps, copied).len == 0
+
 proc lentLoopDecline(n, container, loopVar, bodyNode: NimNode; ctx: ParseCtx;
                      what: string): IRStmt =
   ## RFC-0005 S8cn. The decline of a `for` over `container` whose variable
@@ -38873,7 +38886,18 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   if posOk: loopStmts.add mkAssign(posName,
                                    mkIntLit(if bodyIsList: -1 else: 0))
   loopStmts.add body
-  if live:
+  # RFC-0016 slice 114ac'. A body that cannot write the table
+  # (`bodyKeepsContainer`) leaves its length and its keys as the iteration
+  # began: the iterator's length assert and the removal check below are
+  # false on every path, by construction, so they are not emitted. Each was
+  # a decision of its own per iteration, which a concolic follow records and
+  # no input can flip, spent ahead of every decision after the loop (a
+  # fold's gate sat past the bridge's attempt bound on a four-entry table);
+  # and the removal check's decline was a parse record of a loop that cannot
+  # reach it. An `mpairs`/`mvalues` view's write-back stores at the yielded
+  # key, present unless the body removed it, which writes the table by name.
+  let tableKept = live and bodyKeepsContainer(container, n[^1], ctx)
+  if live and not tableKept:
     var inner2: seq[IRStmt]
     let lenNow = mkSeqLen(parseExpr(container, inner2, ctx))
     loopStmts.add inner2

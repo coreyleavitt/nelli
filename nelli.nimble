@@ -2201,6 +2201,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114ab11_case_object",
             "tsymex_0016_hrv114ac_ordered_table",
             "tsymex_0016_hrv114acp_ordered_last",
+            "tsymex_0016_hrv114acp_alias_write",
             "tsymex_0016_hrv114ad_float32_table_reach",
             "tsymex_0016_hrv114ab5_nested_ref",
             "tsymex_0016_hrv114ab9_nilable_ref",

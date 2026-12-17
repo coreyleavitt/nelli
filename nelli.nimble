@@ -2206,6 +2206,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114acpp_counted_exit",
             "tsymex_0016_hrv114acpp_past_unwind",
             "tsymex_0016_hrv114acpp_tail_open",
+            "tsymex_0016_hrv114ac5_seqadd",
             "tsymex_0016_hrv114ad_float32_table_reach",
             "tsymex_0016_hrv114ab5_nested_ref",
             "tsymex_0016_hrv114ab9_nilable_ref",

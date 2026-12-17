@@ -9044,3 +9044,51 @@ the keys in a counted `for`, and flips `last == 4242`: cfoSolvedExact,
 ccoIntendedCovered, drawn key 4242; the twin (seventh key `x mod 1000`) is
 cfoUnsat. Under the reversion both flips are cfoUnmodelable, so the test
 kills it. 3/3 green unmutated.
+
+## 2026-12-17 Slice 114ac^5: a replay that appends to a module-level seq -- wip/w5-xconj
+
+Commits: 52124116 (RED pin), a594260c (GREEN).
+
+Reproduction. The fault in ordered_five came from the properties' own
+bookkeeping, `hitLens.add t.len`, where `hitLens` is a module-level
+`seq[int]`. Tables play no part: `if x == 4242: lensA.add x` under
+`concolicCollect` reports the same `iekSeqAdd: receiver lowered to
+fixed-width integer (weInternalWalkerFault)`. It shows on every replay
+that reaches the add, which is why only about half of the ordered_five
+replays (the ones that hit the gate) reported it.
+
+Root cause. The concrete follow (`wmFollowConcrete`) does not bind
+module-level globals. A read of an unbound name falls to the G3fix safety
+net in `lower`'s `iekVar` arm (`__freeRefHavoc_`, `lower_expr.nim`), which
+typed the havoc by the read's prototype, or `tInt(64)` when there was
+none. It ignored `iekVar.vGlobalTy`, the declared type the emitter puts on
+every global read (RFC-0005 S8bw). The explore arm just above already used
+it (S8bw item 1). The follow arm did not, so a seq receiver lowered to an
+integer.
+
+Fix. The follow havoc takes `vGlobalTy` first, then the prototype, then
+`int`. No decline was added and none was suppressed. The value is still a
+free havoc, under the same G3fix policy as before. Walker 966 -> 967 (CR2
+updated; the slice test pins `>= 967`).
+
+Pin: `tsymex_0016_hrv114ac5_seqadd` (5/5), registered in `nelli.nimble`.
+It covers no fault on the add (a direct collect and a five-entry
+OrderedTable fold), a gate after the add flipping to 4242 exactly
+(`cfoSolvedExact`, `ccoIntendedCovered`, `walkDegradeCount == 0`), and a
+twin whose gate after the add is unreachable (`x mod 1000 == 4242`,
+`cfoUnsat`). The RED commit's twin contradicted the prefix (`x >= 100`
+then `x == 50`). That twin was wrong: relaxation may drop the prefix, so
+the flip is `cfoSolvedOptimistic` / `ccoUnrelatedCoverage` by design. A
+twin gated on `x > 100000` was also not UNSAT: a `cbDrawLinked` integer
+does not carry its draw's bounds into the solve, the reason past_unwind's
+twin uses `mod` too. The GREEN commit replaces the twin.
+
+Mutation: the `lower_expr.nim` hunk reverted -> 4 of 5 tests fail (both
+collect tests on `errors`, the flip and the twin on `walkDegradeCount`).
+Restored.
+
+Regressions, all green on a594260c: hrv114acpp_ordered_five 5/5 (no
+`iekSeqAdd` or `weInternalWalkerFault` in its log), hrv114acpp_counted_exit
+3/3, hrv114acpp_past_unwind 3/3, hrv114ac_ordered_table 8/8,
+phase15_CR2_cachekey 12/12, g1b_concolic 15/15, rfc0005_s8bw_remainder_d
+4/4, tfuzzconcolicdegrade 5/5.

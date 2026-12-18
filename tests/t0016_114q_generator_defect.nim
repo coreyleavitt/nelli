@@ -76,6 +76,13 @@ proc lowGuard(sameMessage: bool): Strategy[int] =
       else: doAssert false, "low value " & $x
     x)
 
+proc zeroOnlyGuard(): Strategy[int] =
+  ## Raises only for 0, so a random first draw is clean and a crash entry can
+  ## only come from the seed that was replayed.
+  integers(0, 1000).map(proc(x: int): int =
+    doAssert x != 0, "generator saw zero"
+    x)
+
 proc crashesWith(r: FuzzReport; text: string): int =
   for c in r.irCrashes:
     if "generator crashed" in c.message and text in c.message: inc result
@@ -86,24 +93,29 @@ proc lowSeeds(): seq[seq[ChoiceNode]] =
 suite "114q follow-ups: preload paths, loop path, and dedup":
   test "DB-resumed seed: a generator Defect is an irCrashes entry, not dropped":
     let db = inMemoryDatabase()
-    db.saveCorpus(fuzzCorpusKey("camp", "bin1"), @[integerChoice(0, 0, 0, 0)])
+    let seed = @[integerChoice(0, 0, 1000, 0)]
+    db.saveCorpus(fuzzCorpusKey("camp", "bin1"), seed)
     var fr = newCoverageFrontier("bin1")
-    let r = fuzz(zeroGuard(), okTarget, fr,
-                 FuzzSettings(maxIterations: 5, seed: 1, database: db,
+    let r = fuzz(zeroOnlyGuard(), okTarget, fr,
+                 FuzzSettings(maxIterations: 1, seed: 1, database: db,
                               persistKey: "camp"))
-    check anyGeneratorCrash(r)
     check r.droppedSeeds == 0
-    for c in r.irCrashes:
-      if "generator saw zero" in c.message: check c.choices.len == 1
+    # the initial draw is not a crash, so this entry is the DB seed's
+    check r.irCrashes.len == 1
+    check r.irCrashes[0].choices == seed
+    check "generator saw zero" in r.irCrashes[0].message
   test "legacy-key seed: a generator Defect is an irCrashes entry, not dropped":
     let db = inMemoryDatabase()
-    db.saveCorpus("camp#", @[integerChoice(0, 0, 0, 0)])
+    let seed = @[integerChoice(0, 0, 1000, 0)]
+    db.saveCorpus("camp#", seed)
     var fr = newCoverageFrontier()
-    let r = fuzz(zeroGuard(), okTarget, fr,
-                 FuzzSettings(maxIterations: 5, seed: 1, database: db,
+    let r = fuzz(zeroOnlyGuard(), okTarget, fr,
+                 FuzzSettings(maxIterations: 1, seed: 1, database: db,
                               persistKey: "camp"))
-    check anyGeneratorCrash(r)
     check r.droppedSeeds == 0
+    check r.irCrashes.len == 1
+    check r.irCrashes[0].choices == seed
+    check "generator saw zero" in r.irCrashes[0].message
   test "end to end: a Defect on a loop-path draw returns normally with one entry":
     var fr = newCoverageFrontier()
     var r: FuzzReport

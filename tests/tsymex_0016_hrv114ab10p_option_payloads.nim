@@ -201,7 +201,7 @@ template claimsNothing(strat, gate: untyped; hits: var int) =
 
 suite "114ab10' Option payloads of float, string and ref":
   test "floor":
-    check parseInt(symexWalkerVersion) >= 970
+    check parseInt(symexWalkerVersion) >= 971
 
   test "an Option[float] some arm reaches a payload equality":
     reaches(arbitrary(WithF), fGate, fHits)

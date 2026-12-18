@@ -20,7 +20,7 @@
 ## with a constant store; the whole read 73.7M/89.3M and 83.7M/73.9M; the
 ## carry 73.7M/89.3M and 83.8M/73.9M -- never above the 114mt bound of twice
 ## the local spend plus 2M. So the walk of a program that only reads cells
-## it stored must build no input-cell fact set (`heapCellWfCount`), and the
+## it stored must build no input-cell fact set (`containerCard.cellWfBuilt`), and the
 ## walk of a ref parameter's read, at each site, must still build them.
 ##
 ## And by soundness: a read that reaches the input cell (a ref parameter, or
@@ -142,9 +142,8 @@ template reproduces(call: untyped; label: string): bool =
 
 template wfBuilt(body: untyped): int =
   block:
-    let c0 = heapCellWfCount
     body
-    heapCellWfCount - c0
+    containerCard.cellWfBuilt   # the run's own count, reset at its entry
 
 suite "114mt': a variant read of a stored ref cell asserts no input-cell facts":
   test "walker version floor":

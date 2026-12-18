@@ -374,6 +374,11 @@ type ContainerCardRegistry* = object
     ## RFC-0016 PRC-42e. Every INPUT `CountTable`: a real one holds a key
     ## iff its count is not 0 (`rawGet` stops at a 0 cell), so `present(k)
     ## => data(k) /= 0` holds at every key term (`containerCardConds`).
+  cellWfBuilt*: int
+    ## RFC-0016 slice 114mt'. How many input-cell well-formedness fact sets
+    ## (`heapCellWfConds`, a type that has any) this run has built. A read of
+    ## a cell the program stored builds none; the 114mt' suite reads this where
+    ## the facts cost Z3 too little to pin by spend.
   seen:      HashSet[pointer]
 
 var containerCard* {.threadvar.}: ContainerCardRegistry
@@ -2288,12 +2293,6 @@ proc svCellWf*(sv: SymVal; ty: IRType; nested: bool; bounded = true): seq[Z3Bool
   else:
     if nested: readRangeConds(sv, ty) else: @[]   # RFC-0016 INT-85
 
-var heapCellWfCount* {.threadvar.}: int
-  ## RFC-0016 slice 114mt'. How many input-cell well-formedness fact sets
-  ## (`heapCellWfConds`, a type that has any) the walks of this thread have
-  ## built. A read of a cell the program stored builds none; the 114mt'
-  ## suite reads this where the facts cost Z3 too little to pin by spend.
-
 proc heapCellWfConds*(ctx: Z3Context; key: string; refSort: RawZ3Sort;
                      valTy: IRType; refAst: Z3AnyAst): seq[Z3Bool] =
   ## RFC-0005 S8ap. The well-formedness of the INPUT cell at `refAst` (see
@@ -2305,7 +2304,7 @@ proc heapCellWfConds*(ctx: Z3Context; key: string; refSort: RawZ3Sort;
   ## render. Empty for any other type (a scalar's range facts are the read
   ## site's `rangeCondsIfNeeded`, unchanged).
   if not heapWfTy(valTy): return @[]
-  inc heapCellWfCount
+  inc containerCard.cellWfBuilt
   var input: HeapCell
   for i, suffix in heapLeafSuffixes(valTy):
     input.add (key & suffix,

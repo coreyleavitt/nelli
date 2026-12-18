@@ -31,7 +31,7 @@
 ## caller's scope, not this one. Without the re-export every caller would
 ## also have to `import nelli/symex` by hand. A future "narrow the
 ## re-export" cleanup would break every caller at a distance.
-import std/[macros, options, sequtils, monotimes, times, enumutils]
+import std/[macros, options, sequtils, enumutils]
 import ./serialize
 import ./symex
 export symex
@@ -2011,14 +2011,14 @@ proc memoLookup*(m: var FlipMemo; trace: seq[ChoiceNode]; target: int;
   true
 
 proc memoStore*(m: var FlipMemo; trace: seq[ChoiceNode]; target: int;
-                r: ConcolicFlipResult; started: MonoTime;
-                z3TimeoutMs: uint; queryTimeoutMs: uint) =
-  ## Remember `r` only when no wall clock can have shaped it: no `z3TimeoutMs`,
-  ## and the whole flip (collect, every solve, the replay) finished inside the
-  ## settings' `queryTimeoutMs` (0 means none), so no solve was cut by it.
-  if z3TimeoutMs != 0'u: return
-  if queryTimeoutMs != 0'u and
-     (getMonoTime() - started).inMilliseconds >= int64(queryTimeoutMs): return
+                r: ConcolicFlipResult; z3TimeoutMs: uint) =
+  ## Remember `r` by what it is, never by how long it took (a slow host must
+  ## not change what later passes see): every result is kept, UNSAT, step-bound
+  ## UNKNOWN and SAT alike (`flipCheck`'s own memo already keeps an UNKNOWN
+  ## only when the step bound ended it). Two results are not kept: one a
+  ## wall clock ended a solve of (`clockCuts`), and any under the caller's own
+  ## `z3TimeoutMs`, whose answers are the clock's.
+  if z3TimeoutMs != 0'u or r.flipCounters.clockCuts > 0: return
   let k = flipMemoKey(trace, target)
   if k in m.keys: return
   m.keys.add k
@@ -2030,7 +2030,7 @@ proc memoizedFlipBridge*(solve: proc (trace: seq[ChoiceNode]; target: int;
                                       queryMemo: FlipQueryMemo
                                      ): ConcolicFlipResult {.closure.};
                          queryMemo: FlipQueryMemo;
-                         z3TimeoutMs: uint; queryTimeoutMs: uint
+                         z3TimeoutMs: uint
                         ): ConcolicBridgeEntry =
   ## The bridge of one `concolicAssist`: `solve` behind the flip memo. The memo
   ## is a local of THIS proc, so the returned closure's environment owns it
@@ -2041,10 +2041,8 @@ proc memoizedFlipBridge*(solve: proc (trace: seq[ChoiceNode]; target: int;
                  targetBranchIndex: int): ConcolicBridgeResult {.closure.} =
     var flip: ConcolicFlipResult
     if not memo.memoLookup(trace, targetBranchIndex, flip):
-      let started = getMonoTime()
       flip = solve(trace, targetBranchIndex, queryMemo)
-      memo.memoStore(trace, targetBranchIndex, flip, started,
-                     z3TimeoutMs, queryTimeoutMs)
+      memo.memoStore(trace, targetBranchIndex, flip, z3TimeoutMs)
     ConcolicBridgeResult(flip: flip, construct: wckIf)
 
 proc drawMapOf*[T](s: Strategy[T]): ConcolicDrawMap =
@@ -2201,7 +2199,7 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
           let nelliBindings = @[`bindingNode`]
           concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex,
                        queryMemo = nelliQueryMemo),
-        `queryMemoSym`, defaultZ3TimeoutMs, defaultSymexSettings().budget.queryTimeoutMs)),
+        `queryMemoSym`, defaultZ3TimeoutMs)),
       stallRounds: `stallRoundsExpr`,
       maxBranchAttempts: `maxBranchAttemptsExpr`)
 

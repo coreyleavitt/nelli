@@ -329,6 +329,11 @@ type
       ## the memo of an identical earlier flip (same trace, same target, same
       ## solve bounds): the attempt still counts in `byOutcome` and
       ## `byCoverage`, with the outcome the first one had, and ran no solve.
+    clockCuts*: int
+      ## RFC-0016 HRV-13h load. How many of this call's solves a wall clock
+      ## ended (`z3TimeoutMs`, or the stall backstop) before the step bound
+      ## did: each is UNKNOWN, never a verdict, and a result with any is not
+      ## remembered by the flip memo. `0` on every host the bound ends on.
 
   ConcolicUndefined* = object
     ## RFC-0016 K10a-concolic (section 9.1 item 5). One operation of the
@@ -499,6 +504,7 @@ proc foldFlipResult*(y: var ConcolicYield, r: ConcolicFlipResult,
   y.flip.solvesRun += r.flipCounters.solvesRun
   y.flip.crossArmSolves += r.flipCounters.crossArmSolves
   y.flip.memoHits += r.flipCounters.memoHits
+  y.flip.clockCuts += r.flipCounters.clockCuts
   for o in ConcolicFlipOutcome:
     y.flip.byOutcome[o] += r.flipCounters.byOutcome[o]
     y.byConstruct.mgetOrPut(construct, ConstructTally()).flipOutcomes[o] += r.flipCounters.byOutcome[o]

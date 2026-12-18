@@ -51,6 +51,8 @@ suite "HRV-13h flip clock: the verdict does not depend on the wall clock":
     check loaded.outcome == quiet.outcome
     check loaded.coverage == quiet.coverage
     check loaded.materialized == quiet.materialized
+    check loaded.flipCounters.clockCuts == 0
+    check quiet.flipCounters.clockCuts == 0
 
   test "a flip that needs relaxation keeps its verdict under an expired clock":
     let quiet = concolicFlip(productNever, tr(7, 7), binds, 0)
@@ -59,6 +61,37 @@ suite "HRV-13h flip clock: the verdict does not depend on the wall clock":
     check loaded.outcome == quiet.outcome
     check loaded.coverage == quiet.coverage
     check loaded.flipCounters.byOutcome == quiet.flipCounters.byOutcome
+
+suite "HRV-13h flip clock: a clock that does cut is reported, not hidden":
+  test "a caller's z3TimeoutMs that ends a solve is a counted degrade":
+    # `z3TimeoutMs` is the caller's own wall-clock cap; 1 ms ends the product
+    # query before Z3 answers. The result is an explicit timeout with the cut
+    # counted, never a verdict equal to the uncut one.
+    let r = concolicFlip(productGate, tr(7, 7), binds, 0, z3TimeoutMs = 1)
+    check r.outcome == cfoTimedOut
+    check r.flipCounters.clockCuts >= 1
+    check r.flipCounters.clockCuts <= r.flipCounters.solvesRun
+
+  test "a result a clock cut is not remembered":
+    var solves = 0
+    let q = newFlipQueryMemo()
+    let bridge = memoizedFlipBridge(
+      proc (trace: seq[ChoiceNode]; target: int;
+            queryMemo: FlipQueryMemo): ConcolicFlipResult {.closure.} =
+        inc solves
+        result.flipCounters.clockCuts = 1,
+      q, 0'u)
+    discard bridge(tr(7, 7), 0)
+    let b = bridge(tr(7, 7), 0).flip
+    check solves == 2
+    check b.flipCounters.memoHits == 0
+
+  test "the campaign tally carries the cuts":
+    var y: ConcolicYield
+    var r = ConcolicFlipResult()
+    r.flipCounters.clockCuts = 2
+    foldFlipResult(y, r)
+    check y.flip.clockCuts == 2
 
 suite "HRV-13h flip clock: the trace memo stores by result, not elapsed time":
   test "a slow flip is remembered":
@@ -70,7 +103,7 @@ suite "HRV-13h flip clock: the trace memo stores by result, not elapsed time":
         inc solves
         sleep(20)   # longer than the 1 ms clock below, on every host
         ConcolicFlipResult(outcome: cfoSolvedExact),
-      q, 0'u, 1'u)
+      q, 0'u)
     let a = bridge(tr(7, 7), 0).flip
     let b = bridge(tr(7, 7), 0).flip
     check solves == 1

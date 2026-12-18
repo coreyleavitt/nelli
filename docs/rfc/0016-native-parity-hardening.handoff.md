@@ -9371,3 +9371,33 @@ Regression: `tsymex_0016_prc39_cursor` "a call result's provenance follows the c
 Cause: `walkIfFollowConcrete` serves the concolic flip and the whole-run gate's tail walk (`tailGate`). The join exists for the flip. On the tail walk the pins decide the condition and the witness's own arm is exact, but the join built `ite(k > 0, "pos", "neg" ++ str.from_int(k))`, a string term that spent the run's tail budget (`tailWalkCappedChecks`), so the tail failed closed. Confirmed before the fix: the tail walk made one join on that witness and the result was untrusted.
 
 Fix: `walkIfFollowConcrete` joins only when `not w.tailGate`; the tail follows the witness's arm as at a66bb85d. No budget changed. Walker 975 -> 976. Pins in `tsymex_0016_hrv13e_tailfollow`: the target is trusted sat, the tail walk makes zero joins (`containerCard.valueIfMergedTail`, a run-scoped registry field, not a threadvar), and a concolic campaign still joins (`valueIfMergedConcolic > 0`).
+
+### HRV-13h cost: per-bridge flip query memo (2026-12-18)
+
+Design. The trace-and-target flip memo missed because a flip's Z3 context is
+fresh and its trace bytes differ while its query does not. `concolicAssist`
+now makes one `FlipQueryMemo` per bridge (also exposed as
+`ConcolicAssist.queryMemo`). `flipCheck` keys a query on the step bound plus
+the sorted, distinct `astId`s of its roots after `Z3_translate` into a context
+the memo owns (roots held so ids are never recycled; sorts are part of the
+key). UNSAT is stored; UNKNOWN only when `ownContextUnits` grew by at least
+`queryRLimit` (so a wall-clock cut is never stored); SAT is stored as a model
+translated into the memo context and translated back on a hit. A hit skips
+`checkCapped` and the `symexZ3CallCount` increment. The memo tallies
+`distinctQueries`, `solves` and `hits` from the real solve path; the pin is
+`solves == distinctQueries` and `hits > 0`.
+
+Numbers (eos, c). Zero-keyed Table[float,int]: 76 Z3 calls and 413M units
+before, 20 calls and 108M units after. Twin: 38 before, 19 after. The 20 is
+19 distinct queries plus a second SAT flip whose roots and units differ from
+the first, so it is a different query, not a repeat (the old RED `== 19` was
+76 / 4 passes, never a count of distinct queries). x/y-keyed Table[string,int]:
+11 solves, 19 asks answered from the memo. Whole `tsymex_0016_hrv13h_mappedtbl`:
+454M units and 359 s CPU, from 1,173M units and about 664 s. Mutation (lookup
+always misses) turns the pin red (76 solves vs 20 distinct, hits 0).
+
+Next slice (load sensitivity). `memoStore` (concolic.nim ~2013) refuses to
+store once wall-clock elapsed reaches `queryTimeoutMs`, and `flipCheck`'s
+`queryTimeoutMs` cap (runtime.nim ~16569) can turn a slow query UNKNOWN. Either
+can move `coverageHits` under load; one mappedtbl `coverageHits == 2` check
+failed once under eos load.

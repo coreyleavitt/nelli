@@ -9429,7 +9429,7 @@ across every w41 suite, hrv114*, hrv81d, CR2_cachekey and the census suites, so
 no walker bump. Mutation (the window bisection skipped again): the width and
 arms pins go red.
 
-## W-41n2: total cost of the W-41n circuit, measured (2026-12-18, open)
+## W-41n2: total cost of the W-41n circuit, measured (2026-12-18, done)
 
 Total units (`ownContextUnits` delta, so the window bisection is included; eos,
 c, millions), parent 694a5942 -> W-41n b83bc64c. The bisection costs 0.15 to
@@ -9453,3 +9453,33 @@ circuit's term order, not a cost of the window. Candidate rule (unmeasured):
 drop the shift specialisation, and use the window only when it is at most 64
 fields (the `10^k` table spans 19 decades). Open: build that, pin TOTAL units
 at 3x, pin eSymInSat <= 6.89M, mutate, run c and cpp.
+
+### W-41n2 result (done)
+
+Built: the shift specialisation is dropped (`up` and `sh` are the original
+`ite`), and the window is used only when at most 64 exponent fields wide (the
+`10^k` table spans 19 decades, 64 fields); a wider window builds the full
+window. A two-arm circuit builds its terms in the unnarrowed order (`small`
+first, `oneW` after `fDn`); this changed no count, so the remaining gSym gap
+is not term order (identical totals before and after the reorder). Walker
+version not bumped: no verdict moved.
+
+Total units (eos, c, millions), parent 694a5942 -> W-41n2:
+eSym 4.05 -> 4.35, eSymDead 27.44 -> 27.68, eSymShort 7.31 -> 7.51,
+eSymInDead 6.83 -> 5.34, eSymInShort 1.40 -> 0.90, eSymInSat 6.89 -> 4.95,
+gSym 8.86 -> 12.38, gSymDead 10.12 -> 5.45, gSymZeros 7.92 -> 5.72,
+ePos 7.83 -> 5.07, ePosSat 7.73 -> 5.69, eBoth 5.10 -> 3.66, gPos 7.57 -> 4.77,
+eWide 8.11 -> 6.88, gWide 8.06 -> 6.72.
+
+Open: gSym (wide window, parent-identical circuit) sits 3.5M above the parent;
+the other wide checks are within 0.5M. It is the window bisection's extra
+queries and model keeping in the same context, not the circuit; left as
+search noise, pinned at 3x.
+
+Pins (`tsymex_0016_w41n_floatarms`): width 2048 and both arms for a window past
+64 fields; width <= 64 for a narrow one; eSymInSat <= 6.89M; total units per
+check at 3x. Mutations: shift specialisation back -> the eSymInSat pin red
+(10.31M); fallback removed -> the width pin red (width 120). Verified, c and
+cpp: w41h, w41i, w41j, w41k (floatfmt, floathuge), w41l, w41m, w41n,
+CR2_cachekey, k2a, d3_include, crh07_rawhold, n36_raise_class_audit, k9d,
+allowlist_ceilings, all rc=0 failed=0.

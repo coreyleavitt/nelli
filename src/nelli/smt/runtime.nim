@@ -13474,6 +13474,13 @@ type
         ## table and the leaf's value is `lTable[draw]` (an enum's declared
         ## ordinals, member by member: `enums[E]()` of a holey or explicitly
         ## valued enum). `lA`/`lB` are then the identity and unused.
+      lDraw*: seq[ChoiceNode]
+        ## RFC-0016 slice 114ab10'. A bare `floats(..)` or `strings(..)`
+        ## leaf whose arguments are closed (literals and constants): one draw
+        ## of that strategy, sampled when the layout is built. Its declared
+        ## constraints are exactly the strategy's domain (the value drawn is
+        ## not used), the domain a fresh float or string draw is bound under
+        ## (`freshLeafNode`). Empty for every other leaf.
     of clFree, clNil, clOptNone: discard
     of clProduct, clRepeat, clList, clThen, clTable, clSet, clOneOf, clAffine,
        clOptSome, clVariantArm:
@@ -13516,6 +13523,10 @@ type
     of false:
       v*: SymVal
       lo*, hi*, shrink*: int64
+      node*: seq[ChoiceNode]
+        ## RFC-0016 slice 114ab10'. Non-empty for a float or string draw:
+        ## the leaf's `lDraw`, whose constraints the solved value is drawn
+        ## under (`lo`/`hi`/`shrink` are then unused).
     of true:
       cv*: Z3Int
       branches*: seq[seq[ConcolicFresh]]
@@ -14204,6 +14215,22 @@ proc allocPointeeOk(pointee: IRType, nParts: int): bool =
     hierChain(pointee).len <= 1 and not pointee.hasValueTag and
     pointee.fields.len == nParts
 
+proc freshLeafNode(ty: IRType, lay: ConcolicLayout): Option[ChoiceNode] =
+  ## RFC-0016 slice 114ab10'. The domain a fresh draw of a float or string
+  ## leaf is bound under: the leaf's sampled draw (`lDraw`) when the leaf is
+  ## the bare strategy (no map, filter or table) and the draw is one the
+  ## walker models exactly (a binary64; an ASCII interval set, one byte per
+  ## codepoint). A leaf without one is not fresh-bindable: a value outside
+  ## the strategy's domain would be a witness the replay cannot draw.
+  if lay.kind != clLeaf or lay.lDraw.len != 1 or lay.lA != 1 or
+     lay.lB != 0 or lay.lConjuncts.len > 0 or lay.lTable.len > 0:
+    return none(ChoiceNode)
+  let nd = lay.lDraw[0]
+  if ty.kind == itFloat64 and nd.kind == ckFloat: some(nd)
+  elif ty.kind == itString and nd.kind == ckString and
+       concolicStringRepresentable(nd.strC): some(nd)
+  else: none(ChoiceNode)
+
 proc isRefOption(ty: IRType): bool =
   ## RFC-0016 slice 114ab10'. `ty` is the IR of `Option[ref T]`: the
   ## one-field object `(val: ref T)` (`std/options` keeps no `has` for a
@@ -14231,9 +14258,9 @@ proc optFreshOk(ty: IRType, lay: ConcolicLayout, rec = -1): bool =
   ## `Option`-valued `oneOf` the trace did not take can be bound from fresh
   ## variables: the none arm, a some arm whose int payload is a
   ## `oneOfFreshOk` layout of fixed draws, or whose ref payload is a
-  ## `refFreshOk` allocation. A float or string payload has no fresh draw
-  ## (`ConcolicFresh` scripts int draws only), so an untaken some arm over
-  ## one declines the flip. `rec` is the arm the trace took at this
+  ## `refFreshOk` allocation, or whose float or string payload is a bare
+  ## leaf carrying its strategy's domain (`freshLeafNode`); any other
+  ## payload declines the flip. `rec` is the arm the trace took at this
   ## `oneOf`: it binds from its draws, never fresh, and is not asked.
   if not isOptionTuple(ty): return false
   case lay.kind
@@ -14243,6 +14270,7 @@ proc optFreshOk(ty: IRType, lay: ConcolicLayout, rec = -1): bool =
     case ty.fields[0].kind
     of itInt: oneOfFreshOk(lay.parts[0])
     of itRef: refFreshOk(ty.fields[0], lay.parts[0])
+    of itFloat64, itString: freshLeafNode(ty.fields[0], lay.parts[0]).isSome
     else: false
   of clOneOf:
     if lay.parts.len == 0: return false
@@ -14897,6 +14925,27 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     ## stands for them); `script` is the draws it would make, in order.
     case lay.kind
     of clLeaf:
+      let fnd = freshLeafNode(ty, lay)
+      if fnd.isSome:
+        # RFC-0016 slice 114ab10': a float or string draw, a fresh variable
+        # under the strategy's own domain, asserted in every attempt (a
+        # model outside it is no draw the replay can make).
+        let nd = fnd.get
+        var sv: SymVal
+        var dom: seq[Z3Bool]
+        if nd.kind == ckFloat:
+          let v = mkFloat64Var(name)
+          dom = @[concolicFloatDomain(v, nd.floatC)]
+          sv = SymVal(kind: svFloat64, fp64: v)
+        else:
+          let v = mkStringVar(name)
+          dom = concolicStringDomain(v, nd.strC)
+          sv = SymVal(kind: svString, str: v)
+        for c in dom:
+          initialPC.add c
+          unrepairable.add c
+        script.add ConcolicFresh(isChoice: false, v: sv, node: @[nd])
+        return sv
       let bv = bvVar(ty, name)
       let nd = integerChoice(lay.lLo, lay.lLo, lay.lHi, clamp(0'i64, lay.lLo, lay.lHi))
       for c in traceIntervalConds(bv, nd, ty.signed):
@@ -16958,7 +17007,28 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
   proc emitFresh(m: Z3Model, script: seq[ConcolicFresh], p: float,
                  into: var seq[ChoiceNode]) =
     for f in script:
-      if not f.isChoice:
+      if not f.isChoice and f.node.len == 1:
+        # RFC-0016 slice 114ab10': a fresh float or string draw, its solved
+        # value under the leaf's declared constraints (asserted in every
+        # attempt, so a value outside them is a broken invariant).
+        let nd = f.node[0]
+        if nd.kind == ckFloat:
+          let c = nd.floatC
+          let solved = solvedFloatDraw(m, f.v, c, "fresh float draw")
+          if not c.permits(solved):
+            raise newException(ValueError,  # [raise-audited: category-c: a fresh float draw's domain is asserted in every flip query (`unrepairableDomains`)]
+              "materializeConcolicModel: fresh float draw solved to " &
+              $solved & " outside its domain")
+          into.add floatChoice(solved, c.min, c.max, c.allowNan,
+                               c.smallestNonzeroMagnitude, false)
+        else:
+          let c = nd.strC
+          let solved = evalStrBytes(m, f.v.str)
+          if not c.permits(solved):
+            raise newException(ValueError,  # [raise-audited: category-c: a fresh string draw's domain is asserted in every flip query (`unrepairableDomains`)]
+              "materializeConcolicModel: fresh string draw solved outside its domain")
+          into.add stringChoice(solved, c.intervals, c.minSize, c.maxSize, false)
+      elif not f.isChoice:
         into.add integerChoice(clamp(evalConcolicDrawInt64(m, f.v), f.lo, f.hi),
                                f.lo, f.hi, f.shrink)
       else:

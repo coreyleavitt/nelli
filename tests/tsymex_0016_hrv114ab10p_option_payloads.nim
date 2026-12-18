@@ -15,19 +15,11 @@
 ## its conjuncts, so the gate's `if` is the one decision with a native edge;
 ## each infeasible twin is a single unreachable decision. A flip from a
 ## recorded `some` to `none` needs only the untaken none arm bound fresh; the
-## reverse needs fresh payload draws, which a ref payload of int fields has
-## and a float or string payload does not (that flip declines).
-##
-## The decline, pinned: a fresh float or string draw would need the payload
-## strategy's own domain (float bounds and NaN, string alphabet and length),
-## which the layout leaf does not carry, so the untaken some arm is not
-## bound and the `oneOf` keeps its recorded none arm. A flip aiming a
-## recorded none at the payload is then infeasible exactly; the bounded
-## relaxation finds a seed that does not take the aimed arm
-## (`cfoSolvedOptimistic`, `ccoUnrelatedCoverage`), never an intended claim.
-## A campaign that starts from none seeds therefore records such flips as
-## unrelated, every one of them a relaxed solve, and reaches a payload
-## equality from a recorded some only (the chained flips below).
+## reverse needs fresh payload draws: a ref payload's int fields, or one
+## float or string draw under the payload strategy's own domain (its
+## constraints, sampled from the strategy when the layout is built), so a
+## fresh payload outside `floats(0.0, 10.0)` or past `strings()`' 100
+## characters is never claimed.
 
 import std/[unittest, strutils, options]
 import nelli
@@ -52,6 +44,21 @@ type
 
 var fHits, fNoneHits, fTwinHits, sHits, sNoneHits, sTwinHits: int
 var rHits, rNoneHits, rTwinHits: int
+var bHits, bTwinHits: int
+
+let bounded = oneOf([
+  just(none(float)),
+  map(floats(0.0, 10.0, allowNan = false),
+      proc(x: float): Option[float] = some(x))])
+
+proc bGate(o: Option[float]) {.cover.} =
+  if o.get(-1.0) == 7.5: inc bHits
+  else: discard "miss"
+
+proc bTwinGate(o: Option[float]) {.cover.} =
+  ## the payload strategy draws in [0.0, 10.0]: unreachable
+  if o.get(-1.0) > 10.0: inc bTwinHits
+  else: discard "miss"
 
 proc fGate(w: WithF) {.cover.} =
   if ord(w.o.get(0.0) == 31337.5) + ord(w.n == 4242) == 2: inc fHits
@@ -145,23 +152,6 @@ template reaches(strat, gate: untyped; hits: var int) =
   check r.coverageHits == 2
   check hits > 0
 
-template reachesDeclining(strat, gate: untyped; hits: var int) =
-  ## A float or string payload: the campaign's unrelated flips are the named
-  ## none-to-some decline, each a relaxed solve; no exact solve misses.
-  hits = 0
-  check plain(strat, gate).coverageHits == 1
-  check hits == 0
-  let r = run(strat, gate)
-  let y = r.stats.concolicYield
-  checkpoint "concretized " & $y.paramsConcretized & " intended " &
-    $y.intendedCovered & " unrelated " & $y.unrelatedCoverage &
-    " optimistic " & $y.solvedOptimistic
-  check y.paramsConcretized == 0
-  check y.intendedCovered > 0
-  check y.unrelatedCoverage <= y.solvedOptimistic
-  check r.coverageHits == 2
-  check hits > 0
-
 template someReachesBy(strat, gate, isSome: untyped; hits: var int): untyped =
   ## The gate reached from a recorded some by chained flips (the payload
   ## equality, then `n`), confirmed by the gate's own native arm.
@@ -174,14 +164,27 @@ template someReachesBy(strat, gate, isSome: untyped; hits: var int): untyped =
     check hits == 1
     w
 
-template noneDeclines(strat, gate, isSome: untyped) =
-  ## The named decline: a recorded none aimed at the payload is not re-aimed.
+template noneFlipsToSome(strat, gate, isSome: untyped; hits: var int): untyped =
+  ## A recorded none re-aimed at the some arm: the payload's fresh draw is
+  ## solved and replayed (then `n`), confirmed by the gate's native arm.
+  block:
+    let s = strat
+    let tr = recordedArm(s, isSome, wantSome = false)
+    check not isSome(replayed(s, tr))
+    let w = replayed(s, flipBoth(concolicAssist(s, gate), tr))
+    hits = 0
+    gate(w)
+    check hits == 1
+    w
+
+template noneNeverLeavesDomain(strat, gate, isSome: untyped) =
+  ## A recorded none aimed at a payload outside the strategy's domain: no
+  ## exact solve, nothing intended, and no off-domain payload replayed.
   let s = strat
   let tr = recordedArm(s, isSome, wantSome = false)
   let f = concolicAssist(s, gate).bridge(tr, 0).flip
-  check f.outcome == cfoSolvedOptimistic
-  check f.coverage == ccoUnrelatedCoverage
-  check not isSome(replayed(s, f.materialized))
+  check f.outcome != cfoSolvedExact
+  check f.coverage != ccoIntendedCovered
 
 template claimsNothing(strat, gate: untyped; hits: var int) =
   hits = 0
@@ -201,14 +204,19 @@ suite "114ab10' Option payloads of float, string and ref":
     check parseInt(symexWalkerVersion) >= 970
 
   test "an Option[float] some arm reaches a payload equality":
+    reaches(arbitrary(WithF), fGate, fHits)
+  test "chained flips from a recorded Option[float] some":
     let w = someReachesBy(arbitrary(WithF), fGate,
                           proc(w: WithF): bool = w.o.isSome, fHits)
     check w.o.get == 31337.5
     check w.n == 4242
-  test "a recorded Option[float] none does not flip to some (no fresh float draw)":
-    noneDeclines(arbitrary(WithF), fGate, proc(w: WithF): bool = w.o.isSome)
+  test "flipping a recorded Option[float] none to some draws the payload":
+    let w = noneFlipsToSome(arbitrary(WithF), fGate,
+                            proc(w: WithF): bool = w.o.isSome, fHits)
+    check w.o.get == 31337.5
+    check w.n == 4242
   test "an Option[float] none arm reaches its gate":
-    reachesDeclining(arbitrary(WithF), fNoneGate, fNoneHits)
+    reaches(arbitrary(WithF), fNoneGate, fNoneHits)
   test "flipping a recorded Option[float] some to none":
     let tr = recordedArm(arbitrary(WithF), proc(w: WithF): bool = w.o.isSome,
                          wantSome = true)
@@ -221,14 +229,19 @@ suite "114ab10' Option payloads of float, string and ref":
     claimsNothing(arbitrary(WithF), fTwinGate, fTwinHits)
 
   test "an Option[string] some arm reaches a payload equality":
+    reaches(arbitrary(WithS), sGate, sHits)
+  test "chained flips from a recorded Option[string] some":
     let w = someReachesBy(arbitrary(WithS), sGate,
                           proc(w: WithS): bool = w.s.isSome, sHits)
     check w.s.get == "zz9"
     check w.n == 4242
-  test "a recorded Option[string] none does not flip to some (no fresh string draw)":
-    noneDeclines(arbitrary(WithS), sGate, proc(w: WithS): bool = w.s.isSome)
+  test "flipping a recorded Option[string] none to some draws the payload":
+    let w = noneFlipsToSome(arbitrary(WithS), sGate,
+                            proc(w: WithS): bool = w.s.isSome, sHits)
+    check w.s.get == "zz9"
+    check w.n == 4242
   test "an Option[string] none arm reaches its gate":
-    reachesDeclining(arbitrary(WithS), sNoneGate, sNoneHits)
+    reaches(arbitrary(WithS), sNoneGate, sNoneHits)
   test "flipping a recorded Option[string] some to none":
     let tr = recordedArm(arbitrary(WithS), proc(w: WithS): bool = w.s.isSome,
                          wantSome = true)
@@ -264,3 +277,21 @@ suite "114ab10' Option payloads of float, string and ref":
     check w.n == 4242
   test "INFEASIBLE: an Option[ref] payload field outside its range claims nothing":
     claimsNothing(arbitrary(WithR), rTwinGate, rTwinHits)
+  test "INFEASIBLE: a recorded Option[string] none is never re-aimed past 100 characters":
+    noneNeverLeavesDomain(arbitrary(WithS), sTwinGate,
+                          proc(w: WithS): bool = w.s.isSome)
+
+  test "a recorded none flips to a payload inside floats(0.0, 10.0)":
+    let tr = recordedArm(bounded, proc(o: Option[float]): bool = o.isSome,
+                         wantSome = false)
+    let f = concolicAssist(bounded, bGate).bridge(tr, 0).flip
+    check f.outcome == cfoSolvedExact
+    check f.coverage == ccoIntendedCovered
+    let o = replayed(bounded, f.materialized)
+    check o.isSome
+    check o.get == 7.5
+  test "INFEASIBLE: a recorded none is never re-aimed above floats' max":
+    noneNeverLeavesDomain(bounded, bTwinGate,
+                          proc(o: Option[float]): bool = o.isSome)
+  test "INFEASIBLE: an Option payload above floats' max claims nothing":
+    claimsNothing(bounded, bTwinGate, bTwinHits)

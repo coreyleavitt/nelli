@@ -38,8 +38,10 @@ export symex
 import ./fuzz
 import ./fuzzmacro
 import ./smt/transparency
-from ./strategy import Strategy
-from ./datasource import DataSource, newReplaySource
+from ./strategy import Strategy, generate
+from ./datasource import DataSource, newReplaySource, newDataSource
+from ./rng import initSplitMix64
+from ./choice import ChoiceNode
 # RFC-z3-optional S1b2, for `SoftlinkError` alone — see
 # `guardSolverUnavailable`. This module is already the Z3-bound side of the
 # seam, so naming softlink here costs nothing; naming it in `fuzz.nim`
@@ -627,9 +629,48 @@ proc leafLayoutOf(n: NimNode): NimNode =
         nelliL.lHi = `hi`
       nelliL
 
+proc concolicLeafDraw*[T](s: Strategy[T]): seq[ChoiceNode] =
+  ## RFC-0016 slice 114ab10'. One draw of a one-draw strategy, sampled from a
+  ## fixed seed: its declared constraints are the strategy's domain
+  ## (`ConcolicLayout.lDraw`). Empty when the strategy does not make exactly
+  ## one draw or raises (a constructor whose arguments are inconsistent):
+  ## the leaf then carries no domain and nothing fresh is bound over it.
+  try:
+    var ds = newDataSource(initSplitMix64(0'u64))
+    discard s.generate(ds)
+    if ds.recorded.len == 1: result = ds.recorded
+  except CatchableError:
+    result = @[]
+
+proc closedArg(n: NimNode): bool =
+  ## Slice 114ab10'. `n` names no local, parameter or variable: literals,
+  ## constants, routines and types only, so it can be evaluated where the
+  ## layout is built (outside any lambda the strategy sits in).
+  case n.kind
+  of nnkSym:
+    n.symKind in {nskConst, nskProc, nskFunc, nskConverter, nskType,
+                  nskEnumField, nskTemplate, nskMacro, nskGenericParam}
+  of nnkIdent: false
+  of nnkLambda, nnkProcDef, nnkDo: false
+  else:
+    for c in n:
+      if not closedArg(c): return false
+    true
+
 proc leafLayoutBase(n: NimNode): NimNode =
   let n = unwrapValueExpr(n)
   if n.kind != nnkCall or n.len < 1: return nil
+  if isNelliStrategySym(n[0], ["floats", "strings"]):
+    # Slice 114ab10': a bare float or string leaf carries its domain, a
+    # sampled draw of the strategy itself, when its arguments are closed.
+    var closed = true
+    for k in 1 ..< n.len:
+      if not closedArg(n[k]): closed = false
+    if closed:
+      let call = copyNimTree(n)
+      return quote do:
+        ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[],
+                       lDraw: concolicLeafDraw(`call`))
   if isNelliStrategySym(n[0], ["integers", "booleans", "floats", "float32s", "strings"]):
     return quote do: ConcolicLayout(kind: clLeaf, lA: 1'i64, lB: 0'i64, lConjuncts: @[])
   if n[0].kind == nnkSym and n[0].strVal in ["map", "filter"] and n.len == 3 and

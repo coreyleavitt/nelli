@@ -164,3 +164,57 @@ suite "114q follow-ups: preload paths, loop path, and dedup":
     check r.crashesWith("low value 0") == 1
     check r.crashesWith("low value 1") == 1
     check r.crashesWith("low value 2") == 1
+
+# 114qf2: `stopOnFirstCrash` ends the campaign at a preload or initial-draw
+# crash, exactly as it does in the main loop.
+
+suite "114qf2: stopOnFirstCrash honoured at preload sites":
+  test "initialIRCorpus: first crash stops before later seeds and the loop":
+    var fr = newCoverageFrontier()
+    let r = fuzz(lowGuard(false), okTarget, fr,
+                 FuzzSettings(maxIterations: 50, seed: 1, stopOnFirstCrash: true,
+                              initialIRCorpus: lowSeeds()))
+    check r.irCrashes.len == 1
+    check r.crashesWith("low value 0") == 1
+    check r.crashesWith("low value 1") == 0
+    check r.crashesWith("low value 2") == 0
+    check r.iterations == 0
+  test "DB-resumed seeds: first crash stops before later seeds and the loop":
+    let db = inMemoryDatabase()
+    db.saveCorpus(fuzzCorpusKey("camp", "bin1"), @[integerChoice(0, 0, 10, 0)])
+    db.saveCorpus(fuzzCorpusKey("camp", "bin1"), @[integerChoice(1, 0, 10, 0)])
+    var fr = newCoverageFrontier("bin1")
+    let r = fuzz(lowGuard(false), okTarget, fr,
+                 FuzzSettings(maxIterations: 50, seed: 1, database: db,
+                              persistKey: "camp", stopOnFirstCrash: true))
+    check r.irCrashes.len == 1
+    check r.iterations == 0
+  test "a crash in initialIRCorpus skips the DB preload":
+    let db = inMemoryDatabase()
+    db.saveCorpus(fuzzCorpusKey("camp", "bin1"), @[integerChoice(1, 0, 10, 0)])
+    var fr = newCoverageFrontier("bin1")
+    let r = fuzz(lowGuard(false), okTarget, fr,
+                 FuzzSettings(maxIterations: 50, seed: 1, database: db,
+                              persistKey: "camp", stopOnFirstCrash: true,
+                              initialIRCorpus: @[@[integerChoice(0, 0, 10, 0)]]))
+    check r.crashesWith("low value 0") == 1
+    check r.crashesWith("low value 1") == 0
+    check r.iterations == 0
+  test "initial draw crash stops the campaign":
+    let always = integers(0, 1000).map(proc(x: int): int =
+      doAssert false, "always bad"
+      x)
+    var fr = newCoverageFrontier()
+    let r = fuzz(always, okTarget, fr,
+                 FuzzSettings(maxIterations: 50, seed: 1, stopOnFirstCrash: true))
+    check r.crashesWith("always bad") == 1
+    check r.iterations == 0
+  test "twin, stopOnFirstCrash false: both distinct crashes recorded, loop runs":
+    var fr = newCoverageFrontier()
+    let r = fuzz(lowGuard(false), okTarget, fr,
+                 FuzzSettings(maxIterations: 3, seed: 1,
+                              initialIRCorpus: @[@[integerChoice(0, 0, 10, 0)],
+                                                 @[integerChoice(1, 0, 10, 0)]]))
+    check r.crashesWith("low value 0") == 1
+    check r.crashesWith("low value 1") == 1
+    check r.iterations > 0

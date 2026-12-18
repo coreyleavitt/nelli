@@ -2489,13 +2489,21 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
       report.irCrashes.add (choices: choices, message: obs.message)
     decision.shouldStop
 
+  # RFC-0016 114qf2: a crash at a preload or initial-draw site that
+  # `recordCrashIfInteresting` says should stop the campaign
+  # (`stopOnFirstCrash`) ends it there: no later preload entry runs and the
+  # main loop does zero iterations. The report is then assembled by the
+  # same post-loop code as a main-loop stop.
+  var stopNow = false
   var corpus = FuzzCorpusStore()
   for seed in settings.initialIRCorpus:
+    if stopNow: break
     let cap = captureIR(s, seed)
     if cap.ok: addSeed(corpus, cap.choices, cap.spans)
-    elif cap.crashed: discard recordCrashIfInteresting(cap.choices, cap.obs, result)
+    elif cap.crashed:
+      if recordCrashIfInteresting(cap.choices, cap.obs, result): stopNow = true
     else: inc result.droppedSeeds   # F7: misaligned seed, dropped before assembly
-  if loadCorpusActive:                           # resume: persisted corpus as seeds (6b)
+  if loadCorpusActive and not stopNow:                           # resume: persisted corpus as seeds (6b)
     # F1: the fuzz corpus lives in the DB's dedicated `corpus` section, not
     # `primary` — `primary` is the regression-replay channel `dbReusePhase`
     # prunes on pass/reject, which is the wrong lifecycle for coverage seeds
@@ -2504,29 +2512,33 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
     guardDb(orchestrator, "loadCorpus"):
       resumed = settings.database.loadCorpus(testId)
     for choices in resumed:
+      if stopNow: break
       let cap = captureIR(s, choices)
       if cap.ok: addSeed(corpus, cap.choices, cap.spans)
-      elif cap.crashed: discard recordCrashIfInteresting(cap.choices, cap.obs, result)
+      elif cap.crashed:
+        if recordCrashIfInteresting(cap.choices, cap.obs, result): stopNow = true
       else: inc result.droppedSeeds   # F7: same, for DB-resumed seeds
     # Legacy-key migration (see `fuzzCorpusKey`): campaigns persisted before
     # the dangling-`#` fix live under `"<persistKey>#"`. Read them once and
     # fold in; saves go to the new key only, so the legacy file simply goes
     # stale rather than being rewritten forever.
-    if frontier.targetId.len == 0 and settings.persistKey.len > 0:
+    if not stopNow and frontier.targetId.len == 0 and settings.persistKey.len > 0:
       var legacy: seq[seq[ChoiceNode]]
       guardDb(orchestrator, "loadCorpus"):
         legacy = settings.database.loadCorpus(settings.persistKey & "#")
       for choices in legacy:
+        if stopNow: break
         let cap = captureIR(s, choices)
         if cap.ok: addSeed(corpus, cap.choices, cap.spans)
-        elif cap.crashed: discard recordCrashIfInteresting(cap.choices, cap.obs, result)
+        elif cap.crashed:
+          if recordCrashIfInteresting(cap.choices, cap.obs, result): stopNow = true
         else: inc result.droppedSeeds
   let preloadedCount = corpus.len   # F2: entries above are real seeds (user- or
                                      # DB-supplied); the fallback single random
                                      # entry added just below is not — it keeps
                                      # its pre-F2 "empty = unrun" coverage so the
                                      # no-preloaded-seeds trajectory is untouched.
-  if corpus.len == 0:
+  if corpus.len == 0 and not stopNow:
     # RFC-0016 114t: a `filter`/`assume` rejection on the first draw retries
     # with fresh randomness, bounded by the property runner's own rejection
     # budget (`Settings.maxRejections`), as `forAll`'s random phase does.
@@ -2547,8 +2559,9 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
       except CatchableError, Defect:
         # RFC-0016 114q: strategy code raised on the first draw. A finding
         # with the prefix drawn so far, not a silent drop.
-        discard recordCrashIfInteresting(ds.recorded,
-          generatorCrashObservation[T](getCurrentException()), result)
+        if recordCrashIfInteresting(ds.recorded,
+            generatorCrashObservation[T](getCurrentException()), result):
+          stopNow = true
         seeded = true   # a finding, not a rejection: do not retry
     if not seeded: result.initialDrawExhausted = true
   result.corpus = FuzzCorpus(kind: fckIR, irEntries: @[])
@@ -2700,7 +2713,7 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
         guardDb(orchestrator, "saveCorpus"):
           settings.database.saveCorpus(testId, cap.choices, corpusLimit)
 
-  while corpus.len > 0:
+  while corpus.len > 0 and not stopNow:
     if settings.maxIterations > 0 and iter >= settings.maxIterations: break
     if hasDeadline:
       let elapsed = getMonoTime() - started

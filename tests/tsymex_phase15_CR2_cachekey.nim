@@ -2064,7 +2064,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ac^5 (966->967): the concrete follow's havoc for an unbound module-level global has the global's declared type; key bytes unchanged.
     ## RFC-0016 slice 114ac'' (967->968): OrderedSet walked as an insertion-ordered element->true table; new `:ordset` key bytes only for OrderedSet-typed programs.
     ## RFC-0016 slice 114dq (968->969): emitIRType threads isChar, itArray.lo and seqDeque; char / array[lo..hi] / Deque parameters gain their key marks at runtime.
-    check symexWalkerVersion == "969"
+    ## RFC-0016 slice 114ab10' (969->970): an Option field over a float, string or ref payload binds through its none/some arms (a ref Option has no `has`); key bytes unchanged.
+    check symexWalkerVersion == "970"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

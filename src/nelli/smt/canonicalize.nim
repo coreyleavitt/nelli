@@ -2763,7 +2763,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 slice 114ac^5 (966->967): the concrete follow's havoc for an unbound module-level global is a value of its declared type (`vGlobalTy`), not an `int`; an `add` to a module-level seq on a replay no longer reports `weInternalWalkerFault`.
 ## - RFC-0016 slice 114ac'' (967->968): `OrderedSet[T]` is walked as an OrderedTable of element->true (`tabOrdSet`), keyed `:ordset`; incl/excl/contains/len/card/items and `toOrderedSet` are modelled in insertion order.
 ## - RFC-0016 slice 114dq (968->969): `emitIRType` threads `isChar`, `itArray.lo` and `seqDeque` across the macro round trip; a char / array[lo..hi] / Deque parameter now keys `:c` / `:lo=` / `:deque` at runtime instead of colliding with uint8 / array[N] / seq.
-const symexWalkerVersion* = "969"
+## - RFC-0016 slice 114ab10' (969->970): an `Option[T]` field of a derived object over a float or string `T` binds as `(val, has)` with `val` the payload's own float or string draw (none: `(0.0 | "", false)`), and `Option[ref T]` as the one-field `(val: ref T)` (none: nil; some: the fresh live cell the derived constructor allocates; no `has`, as in `std/options`). An Option `oneOf` is flippable when every arm the trace did not take is fresh-bindable (the recorded arm binds from its draws): some->none flips for every payload, none->some for an int or int-field ref payload only. It declined the whole parameter before. Verdicts change in the concolic assist only; no key bytes change.
+const symexWalkerVersion* = "970"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

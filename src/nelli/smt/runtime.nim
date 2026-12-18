@@ -14204,27 +14204,50 @@ proc allocPointeeOk(pointee: IRType, nParts: int): bool =
     hierChain(pointee).len <= 1 and not pointee.hasValueTag and
     pointee.fields.len == nParts
 
+proc isRefOption(ty: IRType): bool =
+  ## RFC-0016 slice 114ab10'. `ty` is the IR of `Option[ref T]`: the
+  ## one-field object `(val: ref T)` (`std/options` keeps no `has` for a
+  ## pointer payload; `none` is the nil `val`, and `some` asserts non-nil).
+  ty != nil and ty.kind == itTuple and ty.fields.len == 1 and
+    ty.fieldNames == @["val"] and ty.fields[0].kind == itRef and
+    ty.fields[0].refPointeeTy != nil and not ty.hasValueTag and
+    hierChain(ty).len <= 1
+
 proc isOptionTuple(ty: IRType): bool =
-  ## RFC-0016 slice 114ab10. `ty` is the IR of `Option[T]` over an int `T`:
-  ## the object `(val: T, has: bool)` (`dsl_typebridge`'s stdlib Option).
+  ## RFC-0016 slices 114ab10 and 114ab10'. `ty` is the IR of `Option[T]`
+  ## (`dsl_typebridge`'s stdlib Option): the object `(val: T, has: bool)`
+  ## over an int, float or string `T`, or `(val: ref T)` (`isRefOption`).
+  if isRefOption(ty): return true
   ty != nil and ty.kind == itTuple and ty.fields.len == 2 and
-    ty.fieldNames == @["val", "has"] and ty.fields[0].kind == itInt and
+    ty.fieldNames == @["val", "has"] and
+    ty.fields[0].kind in {itInt, itFloat64, itString} and
     ty.fields[1].kind == itBool and not ty.hasValueTag and
     hierChain(ty).len <= 1
 
-proc optFreshOk(ty: IRType, lay: ConcolicLayout): bool =
-  ## RFC-0016 slice 114ab10. True when an arm of an `Option`-valued `oneOf`
-  ## the trace did not take can be bound from fresh variables: the none arm,
-  ## or a some arm whose payload is a `oneOfFreshOk` layout of fixed draws.
+proc refFreshOk(ty: IRType, lay: ConcolicLayout): bool
+
+proc optFreshOk(ty: IRType, lay: ConcolicLayout, rec = -1): bool =
+  ## RFC-0016 slices 114ab10 and 114ab10'. True when every arm of an
+  ## `Option`-valued `oneOf` the trace did not take can be bound from fresh
+  ## variables: the none arm, a some arm whose int payload is a
+  ## `oneOfFreshOk` layout of fixed draws, or whose ref payload is a
+  ## `refFreshOk` allocation. A float or string payload has no fresh draw
+  ## (`ConcolicFresh` scripts int draws only), so an untaken some arm over
+  ## one declines the flip. `rec` is the arm the trace took at this
+  ## `oneOf`: it binds from its draws, never fresh, and is not asked.
   if not isOptionTuple(ty): return false
   case lay.kind
   of clOptNone: true
   of clOptSome:
-    lay.parts.len == 1 and oneOfFreshOk(lay.parts[0]) and
-      oneOfFixedDraws(lay.parts[0]) >= 0
+    if lay.parts.len != 1 or oneOfFixedDraws(lay.parts[0]) < 0: return false
+    case ty.fields[0].kind
+    of itInt: oneOfFreshOk(lay.parts[0])
+    of itRef: refFreshOk(ty.fields[0], lay.parts[0])
+    else: false
   of clOneOf:
     if lay.parts.len == 0: return false
-    for q in lay.parts:
+    for k, q in lay.parts:
+      if k == rec: continue
       if not optFreshOk(ty, q) or oneOfFixedDraws(q) < 0: return false
     true
   else: false
@@ -14818,13 +14841,26 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     discard addrCellStore(ctx, allocPath, pointee, newRef, pv)
     SymVal(kind: svRef, refAst: newRef, refPointee: pointee)
 
-  proc optNoneOf(ty: IRType): SymVal =
-    ## RFC-0016 slice 114ab10. `none(T)` of an `Option` over an int: the
-    ## object `(val: 0, has: false)` (`std/options`' `none` leaves `val` at
-    ## its default).
+  proc optNoneOf(ty: IRType, name: string): SymVal =
+    ## RFC-0016 slices 114ab10 and 114ab10'. `none(T)`: the object
+    ## `(val: default(T), has: false)` (`std/options`' `none` leaves `val`
+    ## at its default: 0, 0.0 or ""), or for a ref payload `(val: nil)`.
+    if isRefOption(ty):
+      return SymVal(kind: svTuple, fields: @[nilRefOf(ty.fields[0])],
+                    fieldNames: ty.fieldNames)
+    let v = if ty.fields[0].kind == itInt: bvConst(ty.fields[0], 0'i64)
+            else: defaultZero(ty.fields[0], name & ".val")
     SymVal(kind: svTuple,
-           fields: @[bvConst(ty.fields[0], 0'i64),
-                     SymVal(kind: svBool, bo: mkBool(false))],
+           fields: @[v, SymVal(kind: svBool, bo: mkBool(false))],
+           fieldNames: ty.fieldNames)
+
+  proc optSomeOf(ty: IRType, pv: SymVal): SymVal =
+    ## RFC-0016 slice 114ab10'. `some(pv)`: `(val: pv, has: true)`, or for a
+    ## ref payload `(val: pv)`, a live cell (no `has`).
+    if isRefOption(ty):
+      return SymVal(kind: svTuple, fields: @[pv], fieldNames: ty.fieldNames)
+    SymVal(kind: svTuple,
+           fields: @[pv, SymVal(kind: svBool, bo: mkBool(true))],
            fieldNames: ty.fieldNames)
 
   proc variantValueOf(ty: IRType, armIx: int, vals: seq[SymVal],
@@ -14892,7 +14928,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       nilRefOf(ty)
     of clOptNone:
       # RFC-0016 slice 114ab10: the none arm draws nothing
-      optNoneOf(ty)
+      optNoneOf(ty, name)
     of clVariantArm:
       # RFC-0016 slice 114ab'': the arm's tag, its fields from fresh draws
       let ax = variantArmOf(ty, lay)
@@ -14902,10 +14938,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       variantValueOf(ty, ax, vals, name)
     of clOptSome:
       # RFC-0016 slice 114ab10: the payload from fresh draws, `has` true
-      SymVal(kind: svTuple,
-             fields: @[bindFresh(ty.fields[0], lay.parts[0], name & ".val", script),
-                       SymVal(kind: svBool, bo: mkBool(true))],
-             fieldNames: ty.fieldNames)
+      # (slice 114ab10': a ref payload's fresh live cell, no `has`)
+      optSomeOf(ty, bindFresh(ty.fields[0], lay.parts[0], name & ".val", script))
     of clProduct:
       # RFC-0016 slice 114ab9b: the allocated arm (`refFreshOk`), its fields
       # bound from fresh draws, in a fresh live cell
@@ -14953,13 +14987,19 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       return variantValueOf(ty, ax, vals, name)
     of clOptNone:
       # RFC-0016 slice 114ab10: `just(none(T))` draws nothing; the field is
-      # `(val: 0, has: false)`, exactly.
+      # `(val: default(T), has: false)`, exactly. Slice 114ab10': its cells
+      # are `flattenConcolic`'s: the val's (0, 0.0, "" or a nil tag), then
+      # `has`, which a ref payload does not have.
       if not isOptionTuple(ty):
         ok = false
         return
-      bound.add cscInt(0)
-      bound.add cscInt(0)
-      return optNoneOf(ty)
+      case ty.fields[0].kind
+      of itRef: bound.add refTagCell(true)
+      of itFloat64: bound.add floatCell(0.0)
+      of itString: bound.add cscStr("")
+      else: bound.add cscInt(0)
+      if not isRefOption(ty): bound.add cscInt(0)
+      return optNoneOf(ty, name)
     of clOptSome:
       # RFC-0016 slice 114ab10: the payload from its draws, `has` true.
       if not isOptionTuple(ty) or lay.parts.len != 1:
@@ -14968,10 +15008,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       let pv = bindLayout(ty.fields[0], lay.parts[0], name & ".val", cur,
                           trailing, stringBacked, ok)
       if not ok: return
-      bound.add cscInt(1)
-      return SymVal(kind: svTuple,
-                    fields: @[pv, SymVal(kind: svBool, bo: mkBool(true))],
-                    fieldNames: ty.fieldNames)
+      if not isRefOption(ty): bound.add cscInt(1)
+      return optSomeOf(ty, pv)
     of clLeaf, clFree:
       if cur >= cappedLen:
         ok = false
@@ -15356,7 +15394,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # draws after it keep their order.
       var flippable =
         if ty.kind == itRef: refFreshOk(ty, lay)
-        elif isOptionTuple(ty): optFreshOk(ty, lay)   # slice 114ab10
+        elif isOptionTuple(ty): optFreshOk(ty, lay, rec)   # 114ab10, 114ab10'
         elif ty.kind == itVariant: variantFreshOk(ty, lay)   # slice 114ab''
         else: ty.kind == itInt and oneOfFreshOk(lay)
       if flippable and not trailing and ty.kind == itInt:

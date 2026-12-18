@@ -2762,7 +2762,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 slice 114ac''' (965->966): a `for` over a Table/OrderedTable lowers to a counted `while` (`IRStmt.wCounted`), which the concrete follow unwinds past `maxLoopUnwind` while the run's pins decide every guard: a table of five or more entries is followed to its exit, and the decisions after the loop are flippable instead of cut (`ckLoopUnwindFollow`). `maxLoopUnwind` still cuts every other loop and an open guard on the tail walk. A flip's optimistic relaxation never drops a counted loop's exit fact (`ConcolicBranchRecord.relaxFloor`): every term after the loop was computed for the replay's trip count, so a model past the exit is off-path by construction, and such a flip is not attempted through relaxation. The table's key facts are spelled for every position of a table built by stores from the empty one (`max(maxLoopUnwind, domain length)`).
 ## - RFC-0016 slice 114ac^5 (966->967): the concrete follow's havoc for an unbound module-level global is a value of its declared type (`vGlobalTy`), not an `int`; an `add` to a module-level seq on a replay no longer reports `weInternalWalkerFault`.
 ## - RFC-0016 slice 114ac'' (967->968): `OrderedSet[T]` is walked as an OrderedTable of element->true (`tabOrdSet`), keyed `:ordset`; incl/excl/contains/len/card/items and `toOrderedSet` are modelled in insertion order.
-const symexWalkerVersion* = "968"
+## - RFC-0016 slice 114dq (968->969): `emitIRType` threads `isChar`, `itArray.lo` and `seqDeque` across the macro round trip; a char / array[lo..hi] / Deque parameter now keys `:c` / `:lo=` / `:deque` at runtime instead of colliding with uint8 / array[N] / seq.
+const symexWalkerVersion* = "969"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

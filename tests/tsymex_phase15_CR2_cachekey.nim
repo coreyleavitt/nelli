@@ -2063,7 +2063,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ac''' (965->966): a table `for` is a counted loop the concrete follow unwinds to its exit while the pins decide it, and a flip's relaxation keeps its exit fact; key bytes unchanged.
     ## RFC-0016 slice 114ac^5 (966->967): the concrete follow's havoc for an unbound module-level global has the global's declared type; key bytes unchanged.
     ## RFC-0016 slice 114ac'' (967->968): OrderedSet walked as an insertion-ordered element->true table; new `:ordset` key bytes only for OrderedSet-typed programs.
-    check symexWalkerVersion == "968"
+    ## RFC-0016 slice 114dq (968->969): emitIRType threads isChar, itArray.lo and seqDeque; char / array[lo..hi] / Deque parameters gain their key marks at runtime.
+    check symexWalkerVersion == "969"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

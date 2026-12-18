@@ -830,7 +830,13 @@ proc emitIRType*(t: IRType): NimNode =
     # walker never sees the macro-time `IRType`, only the value rebuilt here,
     # so bounds left out here default to absent at runtime no matter what
     # `classifyType` computed, and a range-typed field goes unconstrained.
-    let base = newCall(bindSym"tInt", newLit(t.width), newLit(t.signed))
+    #
+    # RFC-0016 114dq (walker v969): `isChar` rides on the BASE call, never
+    # on a wrapper -- `withRange`/`withEnumName`/`withEnumOrds` rebuild the
+    # `IRType` from scratch and would not carry it. Dropped, a `char`
+    # parameter crossed as a `uint8` and shared its verdict cache key.
+    let base = newCall(bindSym"tInt", newLit(t.width), newLit(t.signed),
+                       newTree(nnkExprEqExpr, ident"isChar", newLit(t.isChar)))
     let ranged = if t.hasRange:
       newCall(bindSym"withRange", base, newLit(t.rangeLo), newLit(t.rangeHi))
     else:
@@ -923,7 +929,11 @@ proc emitIRType*(t: IRType): NimNode =
       call.add newTree(nnkExprEqExpr, ident"recStdEq", newLit(true))
     call
   of itArray:
-    newCall(bindSym"tArray", emitIRType(t.elemTy), newLit(t.size))
+    # RFC-0016 114dq (walker v969): the low bound crosses too. Dropped, an
+    # `array[1..3, int]` parameter crossed as `array[3, int]` (the `:lo=`
+    # cache-key mark defaulted to 0) and shared that SUT's stored verdicts.
+    newCall(bindSym"tArray", emitIRType(t.elemTy), newLit(t.size),
+            newLit(t.lo))
   of itSeq:
     # Round-6 Bug #2 (B5 lesson: an unserialized field silently reverts to
     # its default across the macro round trip). `t.seqUnsupportedFieldReason`
@@ -948,6 +958,15 @@ proc emitIRType*(t: IRType): NimNode =
       newCall(bindSym"tUnsupportedFieldSeq", emitIRType(t.seqElemTy),
               newLit(t.seqUnsupportedFieldReason),
               newLit(t.seqUnsupportedFieldKind))
+    #
+    # RFC-0016 114dq (walker v969): `seqDeque` crosses too. Dropped, a
+    # `Deque[T]` parameter crossed as a `seq[T]` (no `:deque` cache-key
+    # mark) and shared a same-bodied seq SUT's stored verdicts. The
+    # placeholder branch above never sees a Deque: both macro-time
+    # placeholder origins (`dsl_typebridge` field declines) build a plain
+    # `itSeq`, so `seqDeque` is false there by construction.
+    elif t.seqDeque:
+      newCall(bindSym"tDeque", emitIRType(t.seqElemTy))
     else:
       newCall(bindSym"tSeq", emitIRType(t.seqElemTy))
   of itTable:

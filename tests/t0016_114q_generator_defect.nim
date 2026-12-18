@@ -146,11 +146,16 @@ suite "114q follow-ups: preload paths, loop path, and dedup":
                               initialIRCorpus: @[@[integerChoice(2, 0, 10, 0)]]))
     check r.crashesWith("low value") == 1
   test "dedup: a preload crash and the initial-draw crash of the same Defect are one":
+    # every value crashes with one message, so the initial draw (random choice)
+    # and the preload (value 7) are the same Defect from different sequences
+    let always = integers(0, 1000).map(proc(x: int): int =
+      doAssert false, "always bad"
+      x)
     var fr = newCoverageFrontier()
-    let r = fuzz(zeroGuard(), okTarget, fr,
+    let r = fuzz(always, okTarget, fr,
                  FuzzSettings(maxIterations: 5, seed: 1,
-                              initialIRCorpus: @[@[integerChoice(0, 0, 0, 0)]]))
-    check r.crashesWith("generator saw zero") == 1
+                              initialIRCorpus: @[@[integerChoice(7, 0, 1000, 0)]]))
+    check r.crashesWith("always bad") == 1
   test "distinct Defects stay distinct entries":
     var fr = newCoverageFrontier()
     let r = fuzz(lowGuard(false), okTarget, fr,

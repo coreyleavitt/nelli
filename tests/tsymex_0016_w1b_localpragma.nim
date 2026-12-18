@@ -1,7 +1,7 @@
 ## RFC-0016 W1-b -- a local pragma outside the allowlist declines
 ## `feLocalPragma` (W-02). `{.cursor.}` makes the local share the source's
 ## memory, which the walk modelled as a copy: the verdict was a trusted false
-## pair. PRC-39 models the alias (`tsymex_0016_prc39_cursor`): the two cursor
+## pair. PRC-39 models the alias (`tsymex_0016_prc39_cursor_alias`, `_moves`, `_paths`): the two cursor
 ## shapes here are exact now. `noinit` and `global` stay modelled.
 import std/[unittest, os, strutils]
 import nelli

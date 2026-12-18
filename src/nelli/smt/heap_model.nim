@@ -389,7 +389,7 @@ type ContainerCardRegistry* = object
     ## RFC-0016 W-41m. How many in-window `e`/`g` text circuits
     ## (`fmtSciRoundW`) this run built over a pattern that is not a ground
     ## term. A float the path fixes (`x == 0.1`) formats through a constant
-    ## (`provenFloatTextLet`, `fixedOnly`), so the count is 0; one the path
+    ## (`provenFloatTextLet`, `inWindow`), so the count is 0; one the path
     ## leaves open counts, and the circuit is 224 bits wide.
   floatCircuitArms*: int
     ## RFC-0016 W-41n. The `j >= 0` and `j < 0` arms (`fmtSciRoundW`: the

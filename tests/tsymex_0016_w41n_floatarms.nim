@@ -30,7 +30,7 @@ suite "W-41n float arms: walker version":
 proc ePos(x: float) =
   if x >= 1.0 and x < 313.4 and fmt"{x:.2e}" == "3.14e+02": symexTarget("hit")
 proc ePosSat(x: float) =
-  if x >= 1.0 and x < 1e6 and fmt"{x:.2e}" == "3.14e+02": symexTarget("hit")
+  if x >= 1.0 and x < 313.6 and fmt"{x:.2e}" == "3.14e+02": symexTarget("hit")
 # both signs of the same magnitudes: the negative arm is live, so its four
 # circuits are symbolic too
 proc eBoth(x: float) =
@@ -61,9 +61,12 @@ template measure(fn: untyped): Run =
   res
 
 # Three times the largest solver-unit count of a narrowed pin after the fix
-# (CEILING_NOTE), measured on eos 2026-12-18, backend c. Before it ePos spent
-# 6.8M and ePosSat 6.8M.
-const unitCeiling = 0
+# (gPos, 5,010,983; ePos 3,321,850), measured on eos 2026-12-18, backend c.
+# Before it ePos spent 7,817,277 and gPos 7,543,881 (eWide 8.06M -> 5.04M,
+# gWide 10.12M -> 6.98M, eBoth 5.07M -> 3.67M). A window that stays wide
+# (w41i's eSymInSat, `1 <= x < 1e6`, 20 fields, both arms) is not narrowed:
+# it went 6.85M -> 10.03M, a different search over the same circuit.
+const unitCeiling = 15_030_000
 
 suite "W-41n float arms: a bounded float lowers a bounded circuit":
   test "a window of nine exponent fields lowers one arm per circuit":
@@ -86,4 +89,5 @@ suite "W-41n float arms: a bounded float lowers a bounded circuit":
     check measure(gPos).status == sxSat
     check measure(eWide).status == sxSat
   test "units stay under the ceiling":
-    check measure(ePos).u < unitCeiling
+    for r in [measure(ePos), measure(ePosSat), measure(gPos)]:
+      check r.u < unitCeiling

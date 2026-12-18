@@ -1851,6 +1851,8 @@ task test, "Run the test suite":
             "tsymex_0016_int129_strground",
             # RFC-0016 slice 114mt: a read of a stored ref cell asserts no input-cell facts.
             "tsymex_0016_114mt_storedcell",
+            # RFC-0016 slice 114mt: a zero times an integer-sourced float is a signed zero.
+            "tsymex_0016_114mt_zeroproduct",
             # RFC-0016 INT-55: a by-reference base in a parsed routine.
             "tsymex_0016_int55_parsedbyref",
             # RFC-0016 INT-58 / INT-60: an unsat target past a float rounding;

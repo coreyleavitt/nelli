@@ -3233,6 +3233,44 @@ proc cmpFloat*(a, b: SymVal, op: IRBinop): SymVal =
     of bGe: ofBool(a.fp64 >= b.fp64)
     else: raise newException(ValueError, "cmpFloat: not a comparison op")  # [raise-audited: category-c: op-narrowed by caller dispatch (see cmpFloat above)]
 
+proc intSourcedNegative(x: Z3AnyAst): Option[Z3Bool] =
+  ## RFC-0016 slice 114mt. When `x` is a float converted from a machine
+  ## integer (`to_fp` of a signed, or `to_fp_unsigned` of an unsigned,
+  ## bit-vector of at most 64 bits), the condition that it is negative: it
+  ## is finite, and below zero exactly when the signed source is (0
+  ## converts to +0.0); an unsigned source never is. `none` otherwise.
+  let ctx = x.ctx
+  let c = ctx.raw
+  if getAstKind(x) != akApp or getAppNumArgs(x) != 2: return
+  let name = declName(ctx, getAppDecl(x))
+  if name != "to_fp" and name != "to_fp_unsigned": return
+  let src = getAppArg(x, 1)
+  let srt = Z3_get_sort(c, src.raw)
+  if Z3_get_sort_kind(c, srt) != Z3_BV_SORT: return
+  let w = int(Z3_get_bv_sort_size(c, srt))
+  if w < 1 or w > 64: return
+  if name == "to_fp_unsigned": return some(mkBool(ctx, false))
+  let zero = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_int(c, 0, srt))
+  some(wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_bvslt(c, src.raw, zero.raw)))
+
+proc zeroProduct[E, S: static int](a, b: Z3Fp[E, S]): Option[Z3Fp[E, S]] =
+  ## RFC-0016 slice 114mt. `a * b` where one factor is a zero numeral and the
+  ## other an integer-sourced float (`intSourcedNegative`): IEEE 754 makes
+  ## the product of a finite value and a zero that zero with the XOR of the
+  ## two signs, in every rounding mode, so it is a signed zero chosen by the
+  ## source's sign, with no multiply for Z3 to bit-blast.
+  let ctx = a.ctx
+  let c = ctx.raw
+  for (x, z) in [(a, b), (b, a)]:
+    if not Z3_is_numeral_ast(c, z.raw) or
+       not Z3_fpa_is_numeral_zero(c, z.raw): continue
+    let neg = intSourcedNegative(toAnyAst(x))
+    if neg.isNone: continue
+    let zNeg = Z3_fpa_is_numeral_negative(c, z.raw)
+    return some(ite(neg.get, mkFpZero[E, S](ctx, not zNeg),
+                    mkFpZero[E, S](ctx, zNeg)))
+  none(Z3Fp[E, S])
+
 proc arithFloat*(a, b: SymVal, op: IRBinop): SymVal =
   ## Phase 15 F3: IEEE arithmetic via Z3 FP theory. The Z3Fp `+ - * /`
   ## operators default to round-to-nearest-even (ADR-0005 / OQ2). Division
@@ -3248,7 +3286,7 @@ proc arithFloat*(a, b: SymVal, op: IRBinop): SymVal =
       (case op
        of bAdd: a.fp32 + b.fp32
        of bSub: a.fp32 - b.fp32
-       of bMul: a.fp32 * b.fp32
+       of bMul: zeroProduct(a.fp32, b.fp32).get(a.fp32 * b.fp32)
        of bDiv: a.fp32 / b.fp32
        of bMod: fmodBits(a.fp32, b.fp32)   # RFC-0016 PRC-41: `mod` on floats is C `fmod`
        else: raise newException(ValueError, "arithFloat: " & $op & " not a float arith op")))  # [raise-audited: category-c: op-narrowed by caller dispatch; Nim also has no mod for floats]
@@ -3257,7 +3295,7 @@ proc arithFloat*(a, b: SymVal, op: IRBinop): SymVal =
       (case op
        of bAdd: a.fp64 + b.fp64
        of bSub: a.fp64 - b.fp64
-       of bMul: a.fp64 * b.fp64
+       of bMul: zeroProduct(a.fp64, b.fp64).get(a.fp64 * b.fp64)
        of bDiv: a.fp64 / b.fp64
        of bMod: fmodBits(a.fp64, b.fp64)   # RFC-0016 PRC-41
        else: raise newException(ValueError, "arithFloat: " & $op & " not a float arith op")))  # [raise-audited: category-c: op-narrowed by caller dispatch (see arithFloat above)]

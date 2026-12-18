@@ -38104,9 +38104,6 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   ## `keys` too, a bool-keyed one (char and enum keys are integers), and
   ## `values` (`valsIter`), whose variable, as `keys`', views the slot and
   ## is not read after a change.
-  # RFC-0016 114ac'': an OrderedSet's history (`incl`, `excl`) is not
-  # simulated; its walk is the stamp order the map carries.
-  if tabTy.tabOrdSet: return
   let flavor = tabTy.tabFlavor
   let keyKind = tabTy.tabKeyTy.kind
   let strKey = keyKind == itString and (flavor == tfPlain or not view)

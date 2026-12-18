@@ -2768,7 +2768,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 slice 114mt (971->972): a deref read whose every leaf is the value the heap's last store wrote at that address (`cellStoredAt`) asserts no well-formedness of the input cell there; the facts constrained a cell the read never sees (a ref the program built), and their byte-string regex membership slowed every query of the K8c ref string suite 5-16x. Verdicts unchanged; no key bytes change.
 ## - RFC-0016 slice 114mt (972->973): the product of a zero numeral and a float converted from a machine integer lowers to the signed zero the IEEE sign rule gives (`ite(src < 0, ...)`), not an `fp.mul` over `to_fp`; the same values, and Z3 no longer bit-blasts a multiplier for it (the HRV-13h zero-key pin's flips timed out on it). No key bytes change.
 ## - RFC-0016 slice 114mt' (973->974): the variant reads of a ref cell -- the whole read `p[]`, the arm field read, and the carry of a same-branch discriminator move -- assert the input cell's well-formedness only where the read is not of the value the heap's last store wrote there (`cellStoredAt`), as 114mt made the plain deref. Verdicts unchanged; no key bytes change.
-const symexWalkerVersion* = "974"
+## - RFC-0016 slice 114mt'' (974->975): `checkExact`'s uncapped route asks a query that mentions a string / seq but has no leaf to cap theory-free first (`groundFactsFirst`: no sequence theory plus `seqRangeFacts`, under `factsFirstRLimit`), returning its UNSAT before the sequence search. An unknown can become UNSAT. No key bytes change.
+const symexWalkerVersion* = "975"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged

@@ -6364,7 +6364,27 @@ proc checkExact*(ctx: Z3Context; query: openArray[Z3Bool];
   # the capped steps do. Under `queryRLimit` alone (250M, lowered to the
   # walk's 1G over `seqSearchUnitWeight`: 62.5M) one such check outran the
   # 900 s bound: `fmt"{x}:{y}" == s and s == "1234567890:-5"`.
-  if caps.len == 0: plain(plainSeqBounded(ctx, rootsIn))
+  if caps.len == 0:
+    # RFC-0016 114mt'': a query that mentions a string / seq but has no leaf
+    # to cap (no free string: a ref cell read that resolved to the value
+    # its last store wrote, indexed by a free integer) is asked theory-free
+    # first, under `factsFirstRLimit`, as `checkCapped`'s facts-first step
+    # asks a capped one (RFC-0005 S8ay): the query with no sequence theory
+    # plus `seqRangeFacts`, every fact valid in the theory, so its models
+    # are a superset of the real ones and an UNSAT is the query's own.
+    # Anything else (SAT, or unknown) falls through to the unchanged full
+    # search below, which decides it as before. Before this, such a query
+    # paid the sequence solver's search (at `seqSearchUnitWeight`) for an
+    # UNSAT the theory-free search finds in a few thousand units.
+    let seqBound = plainSeqBounded(ctx, rootsIn)
+    if seqBound:
+      let pre = if rlimit == 0: factsFirstRLimit
+                else: min(rlimit, factsFirstRLimit)
+      let sPre = ownContextSolver(ctx, rootsIn & seqRangeFacts(ctx, rootsIn),
+                                  pre, seqTheory = false)
+      if counted("groundFactsFirst", ownContextCheck(sPre)) == zsUnsat:
+        return (zsUnsat, sPre, nil, "")
+    plain(seqBound)
   # Every step below decides the query with each byte equality in its
   # character form (`seqLenCaps`): the same predicate, so the same models.
   var roots = newSeq[Z3Bool](rootsIn.len)

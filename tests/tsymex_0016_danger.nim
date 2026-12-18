@@ -158,7 +158,7 @@ suite "PRC-08: -d:danger, one SUT per unchecked kind":
 
   test "indeterminate: a noinit read of an unwritten slot":
     decided:
-      let r = symexFind(sutNoinit, tLabel("z"), settings = pinSettingsConst)
+      let r = pinFind(sutNoinit, tLabel("z"), settings = pinSettingsConst)
       checkpoint show(r.errors) & " " & $r.soundness
       check not r.trusted
       check not r.errors.named(feCheckOption)

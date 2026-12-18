@@ -69,7 +69,7 @@ suite "CR3 H7: setLenUninit in a lent loop body":
     declined("slu_one")
     declined("slu_other")
   test "precision: a shrink of another seq stays decided":
-    let r = symexFind(hSetLenUninitRead, tLabel("slr_one"))
+    let r = pinFind(hSetLenUninitRead, tLabel("slr_one"))
     checkpoint $r.status & "\n" & show(r.errors)
     check r.status == sxSat
     check r.trusted

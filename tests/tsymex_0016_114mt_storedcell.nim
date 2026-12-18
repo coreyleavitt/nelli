@@ -85,7 +85,7 @@ suite "114mt: a read of a stored ref cell asserts no input-cell facts":
   twins("aux", sxUnsat)
 
   test "a ref parameter's string field is still a byte string":
-    let r = symexFind(paramField, tLabel("hi"))
+    let r = pinFind(paramField, tLabel("hi"))
     check r.status == sxSat
     if r.status == sxSat:
       let o = r.witness[0]

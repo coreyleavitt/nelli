@@ -62,7 +62,7 @@ suite "INT-26: RegexError through symexFindAllWitnesses":
                       "h1_regex_caught")
     checkpoint $f.status & " " & $f.soundness
     check f.status == sfSat
-    check symexFind(rejectedCaught, tLabel("h1_regex_caught")).status == sxSat
+    check pinFind(rejectedCaught, tLabel("h1_regex_caught")).status == sxSat
 
   test "the parent type's handler takes it":
     check "h1_regex_parent" in nativeHits(rejectedCaughtAsParent("x"))

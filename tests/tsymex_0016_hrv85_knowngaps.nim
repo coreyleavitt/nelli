@@ -196,7 +196,7 @@ suite "RFC-0016 HRV-85: exact at head":
     sat boxLoc
     unsat boxNo
   test "a generic ref object parameter":
-    check symexFind(boxPar, tLabel("hit")).status == sxSat
+    check pinFind(boxPar, tLabel("hit")).status == sxSat
     check symexFind(boxParNo, tLabel("hit")).status == sxUnsat
   test "new of a ref with a HashSet field, and of an int-only ref":
     sat newSet

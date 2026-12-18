@@ -159,7 +159,7 @@ proc satSubject*(code: string): tuple[sat: bool, subject: string] =
   var named = false
   for w in checkWords:
     if hasWord(code, w): named = true
-  if not named: return
+  if not named or hasWord(code, "not"): return   # a negation asserts no sat
   var i = code.find(".status")
   while i >= 0:
     var j = i + ".status".len
@@ -175,8 +175,11 @@ proc satSubject*(code: string): tuple[sat: bool, subject: string] =
 
 proc bindsIdent(code, x: string): bool =
   let t = code.strip()
-  if (t.startsWith("let (") or t.startsWith("var (") or t.startsWith("for ")) and
-     hasWord(code, x): return true
+  if t.startsWith("let (") or t.startsWith("var ("):
+    if hasWord(code, x): return true
+  elif t.startsWith("for "):
+    let p = t.find(" in ")      # the loop variables, not the iterable
+    if hasWord(if p >= 0: t[0 ..< p] else: t, x): return true
   var i = code.find(x)
   while i >= 0:
     var j = i + x.len
@@ -325,6 +328,8 @@ suite "K9d-witness: every SAT check is confirmed by a native run":
     check unreplayedSat("check symexFind(f, t).status == sxSat\n") == @[1]
     check unreplayedSat("let r = symexFind(f, t)\nif " & x & ":\n  discard\n").len == 0
     check unreplayedSat("let r = symexFind(f, t)\ncheck r.status != sxSat\n").len == 0
+    check unreplayedSat("let r = symexFind(f, t)\ncheck not (" & x & ")\n").len == 0
+    check unreplayedSat("let r = pinFind(f, t)\nfor x in [r]:\n  check x.status == sxSat\n") == @[3]
     check unreplayedSat("let s = \"check " & x & "\"\n").len == 0
     check unreplayedSat("let s = \"\"\"\ncheck " & x & "\n\"\"\"\n").len == 0
     check unreplayedSat("let r = symexFind(f, t)\ncheck " & x &

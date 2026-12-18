@@ -28,7 +28,7 @@ suite "zero-argument SUT":
     check fs[0].status == sfUnsat
 
   test "symexFind: reachable is sxSat, unreachable is sxUnsat":
-    check symexFind(sutHit, tLabel("hit")).status == sxSat
+    check pinFind(sutHit, tLabel("hit")).status == sxSat
     check symexFind(sutDead, tLabel("dead")).status == sxUnsat
 
   test "assertCoveredBy accepts a zero-argument SUT":

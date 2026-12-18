@@ -217,7 +217,7 @@ suite "114mt': a variant read of a stored ref cell asserts no input-cell facts":
 
   template feasible(p: typed) =
     test "an input cell read by " & astToStr(p) & " solves to a byte string":
-      let r = symexFind(p, tLabel("hi"))
+      let r = pinFind(p, tLabel("hi"))
       checkpoint($r.status)
       check r.status == sxSat
       if r.status == sxSat:

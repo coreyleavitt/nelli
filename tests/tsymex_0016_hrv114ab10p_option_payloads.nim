@@ -295,3 +295,123 @@ suite "114ab10' Option payloads of float, string and ref":
                           proc(o: Option[float]): bool = o.isSome)
   test "INFEASIBLE: an Option payload above floats' max claims nothing":
     claimsNothing(bounded, bTwinGate, bTwinHits)
+
+# --- Named declines (slice 114ab10', third pass) ----------------------------
+# A fresh payload binds only under a domain recorded at layout build: a bare
+# `floats(..)` / `strings(..)` call over closed arguments, whose string
+# alphabet is ASCII. Each payload below has no such domain, so the untaken
+# some arm is not bound and a recorded none is not re-aimed at the payload:
+# the exact flip is infeasible and the bounded relaxation finds a seed that
+# keeps the none (`cfoSolvedOptimistic`, `ccoUnrelatedCoverage`).
+
+let mappedF = oneOf([
+  just(none(float)),
+  map(map(floats(0.0, 10.0, allowNan = false), proc(x: float): float = x * 0.5),
+      proc(x: float): Option[float] = some(x))])
+let filteredF = oneOf([
+  just(none(float)),
+  map(filter(floats(0.0, 10.0, allowNan = false), proc(x: float): bool = x != 3.0),
+      proc(x: float): Option[float] = some(x))])
+let mappedS = oneOf([
+  just(none(string)),
+  map(map(strings(0, 5), proc(x: string): string = x & "!"),
+      proc(x: string): Option[string] = some(x))])
+let filteredS = oneOf([
+  just(none(string)),
+  map(filter(strings(0, 5), proc(x: string): bool = x != "q"),
+      proc(x: string): Option[string] = some(x))])
+let latinS = oneOf([
+  just(none(string)),
+  map(strings(intervals([(0x61'i32, 0x7a'i32), (0xe9'i32, 0xe9'i32)]), 0, 5),
+      proc(x: string): Option[string] = some(x))])
+let badS = oneOf([
+  just(none(string)),
+  map(strings(5, 2), proc(x: string): Option[string] = some(x))])
+let f32 = oneOf([
+  just(none(float32)),
+  map(float32s(0'f32, 10'f32, allowNan = false),
+      proc(x: float32): Option[float32] = some(x))])
+let boundF = flatMap(floats(0.0, 5.0, allowNan = false),
+  proc(lo: float): Strategy[Option[float]] =
+    oneOf([just(none(float)),
+           map(floats(lo, lo + 10.0, allowNan = false),
+               proc(x: float): Option[float] = some(x))]))
+
+proc dfGate(o: Option[float]) {.cover.} =
+  if o.get(-1.0) == 2.5: inc bHits
+  else: discard "miss"
+
+proc dsGate(o: Option[string]) {.cover.} =
+  if o.get("") == "ab": inc bHits
+  else: discard "miss"
+
+proc d32Gate(o: Option[float32]) {.cover.} =
+  if o.get(-1'f32) == 2.5'f32: inc bHits
+  else: discard "miss"
+
+proc isSome32(o: Option[float32]): bool = o.isSome
+proc isSomeF(o: Option[float]): bool = o.isSome
+proc isSomeS(o: Option[string]): bool = o.isSome
+
+template noneDeclines(strat, gate, isSome: untyped) =
+  ## The named decline: a recorded none aimed at the payload is not re-aimed.
+  let s = strat
+  let tr = recordedArm(s, isSome, wantSome = false)
+  let f = concolicAssist(s, gate).bridge(tr, 0).flip
+  check f.outcome == cfoSolvedOptimistic
+  check f.coverage == ccoUnrelatedCoverage
+  check not isSome(replayed(s, f.materialized))
+
+template noneDeclinesS(strat, gate, isSome: untyped) =
+  ## The named decline for a string payload: no relaxation keeps the gate's
+  ## equality satisfiable over the none arm's "" either.
+  let s = strat
+  let tr = recordedArm(s, isSome, wantSome = false)
+  let f = concolicAssist(s, gate).bridge(tr, 0).flip
+  checkpoint "outcome " & $f.outcome & " " & $f.coverage & " " & $f.materialized.len
+  check f.outcome == cfoUnsat
+  check f.coverage == ccoNotApplicable
+
+proc noneTrace[T](s: Strategy[Option[T]]): seq[ChoiceNode] =
+  ## a recorded none of a strategy whose some arm raises
+  for seed in 1'u64 .. 500'u64:
+    var ds = newDataSource(initSplitMix64(seed))
+    try:
+      if s.generate(ds).isNone: return ds.recorded
+    except ValueError: discard
+  doAssert false, "no seed recorded none"
+
+suite "114ab10' named declines":
+  test "DECLINE: a mapped float payload has no domain; none stays none":
+    noneDeclines(mappedF, dfGate, isSomeF)
+  test "DECLINE: a filtered float payload has no domain; none stays none":
+    noneDeclines(filteredF, dfGate, isSomeF)
+  test "DECLINE: a mapped string payload has no domain; none stays none":
+    noneDeclinesS(mappedS, dsGate, isSomeS)
+  test "DECLINE: a filtered string payload has no domain; none stays none":
+    noneDeclinesS(filteredS, dsGate, isSomeS)
+  test "DECLINE: a non-ASCII string alphabet is not modelled; none stays none":
+    noneDeclinesS(latinS, dsGate, isSomeS)
+  test "DECLINE: a payload strategy that raises has no domain":
+    let tr = noneTrace(badS)
+    let f = concolicAssist(badS, dsGate).bridge(tr, 0).flip
+    checkpoint "outcome " & $f.outcome & " " & $f.coverage
+    check f.outcome == cfoUnsat
+    check f.coverage == ccoNotApplicable
+  test "DECLINE: a binder-dependent float payload has no domain; none stays none":
+    noneDeclines(boundF, bGate, isSomeF)
+  test "a binder-dependent float payload stays exact from its recorded some":
+    let tr = recordedArm(boundF, isSomeF, wantSome = true)
+    let f = concolicAssist(boundF, bGate).bridge(tr, 0).flip
+    check f.outcome == cfoSolvedExact
+    check f.coverage == ccoIntendedCovered
+    check replayed(boundF, f.materialized).get == 7.5
+  test "DECLINE: an Option[float32] parameter is not modelled (no float32 payload)":
+    let tr = recordedArm(f32, isSome32, wantSome = false)
+    let f = concolicAssist(f32, d32Gate).bridge(tr, 0).flip
+    check f.outcome == cfoUnmodelable
+    check f.coverage == ccoNotApplicable
+    let tr2 = recordedArm(f32, isSome32, wantSome = true)
+    let f2 = concolicAssist(f32, d32Gate).bridge(tr2, 0).flip
+    check f2.outcome == cfoUnmodelable
+    check f2.coverage == ccoNotApplicable

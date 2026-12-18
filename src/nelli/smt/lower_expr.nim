@@ -3240,18 +3240,17 @@ proc intSourcedNegative(x: Z3AnyAst): Option[Z3Bool] =
   ## is finite, and below zero exactly when the signed source is (0
   ## converts to +0.0); an unsigned source never is. `none` otherwise.
   let ctx = x.ctx
-  let c = ctx.raw
   if getAstKind(x) != akApp or getAppNumArgs(x) != 2: return
   let name = declName(ctx, getAppDecl(x))
   if name != "to_fp" and name != "to_fp_unsigned": return
   let src = getAppArg(x, 1)
-  let srt = Z3_get_sort(c, src.raw)
-  if Z3_get_sort_kind(c, srt) != Z3_BV_SORT: return
-  let w = int(Z3_get_bv_sort_size(c, srt))
+  let srt = Z3_get_sort(ctx.raw, src.raw)
+  if Z3_get_sort_kind(ctx.raw, srt) != Z3_BV_SORT: return
+  let w = int(Z3_get_bv_sort_size(ctx.raw, srt))
   if w < 1 or w > 64: return
   if name == "to_fp_unsigned": return some(mkBool(ctx, false))
-  let zero = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_int(c, 0, srt))
-  some(wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_bvslt(c, src.raw, zero.raw)))
+  let zero = wrap[Z3AnyAst](ctx, ctx.checkErr Z3_mk_int(ctx.raw, 0, srt))
+  some(wrap[Z3Bool](ctx, ctx.checkErr Z3_mk_bvslt(ctx.raw, src.raw, zero.raw)))
 
 proc zeroProduct[E, S: static int](a, b: Z3Fp[E, S]): Option[Z3Fp[E, S]] =
   ## RFC-0016 slice 114mt. `a * b` where one factor is a zero numeral and the
@@ -3260,13 +3259,12 @@ proc zeroProduct[E, S: static int](a, b: Z3Fp[E, S]): Option[Z3Fp[E, S]] =
   ## two signs, in every rounding mode, so it is a signed zero chosen by the
   ## source's sign, with no multiply for Z3 to bit-blast.
   let ctx = a.ctx
-  let c = ctx.raw
   for (x, z) in [(a, b), (b, a)]:
-    if not Z3_is_numeral_ast(c, z.raw) or
-       not Z3_fpa_is_numeral_zero(c, z.raw): continue
+    if not Z3_is_numeral_ast(ctx.raw, z.raw) or
+       not Z3_fpa_is_numeral_zero(ctx.raw, z.raw): continue
     let neg = intSourcedNegative(toAnyAst(x))
     if neg.isNone: continue
-    let zNeg = Z3_fpa_is_numeral_negative(c, z.raw)
+    let zNeg = Z3_fpa_is_numeral_negative(ctx.raw, z.raw)
     return some(ite(neg.get, mkFpZero[E, S](ctx, not zNeg),
                     mkFpZero[E, S](ctx, zNeg)))
   none(Z3Fp[E, S])

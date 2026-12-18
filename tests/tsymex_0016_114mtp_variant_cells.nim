@@ -33,6 +33,7 @@ import nelli/symex
 import nelli/smt/runtime
 import nelli/smt/heap_model
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 type
   K = enum kA, kB, kC

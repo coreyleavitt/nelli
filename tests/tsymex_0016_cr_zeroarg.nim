@@ -5,6 +5,7 @@ import std/unittest
 import nelli
 import nelli/symex
 import nelli/engine/types
+import ./s8cu_helpers
 
 proc sutHit() =
   symexTarget("hit")

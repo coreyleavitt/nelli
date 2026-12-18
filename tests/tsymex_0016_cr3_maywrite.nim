@@ -13,7 +13,7 @@
 ## `FakeVarParams`, every `msVarStmt` row of `magicAxis`, and every magic
 ## declared under `lib/` with a `var` or `out` formal is in `mayWriteMagics`
 ## or carries a reason in `mayWriteMagicsExempt`.
-from ./s8cu_helpers import named
+import ./s8cu_helpers
 import std/[unittest, strutils, os, sets, compilesettings]
 import nelli/symex
 import nelli/smt/canonicalize

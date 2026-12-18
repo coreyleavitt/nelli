@@ -9399,3 +9399,32 @@ No verdict moved (neighbour suites green on c and cpp), so no walker version
 bump. Next slice: the symbolic twins (w41i gBareE, gSym, eSymDead) are
 legitimately symbolic and cost 6 to 9M each; narrowing them needs the
 exponent window for the in-window circuit, which `fixedOnly` skips.
+
+## W-41n: the in-window float circuit lowers the path's exponent window (2026-12-18)
+
+Measured (eos, c, units; the w41i symbolic checks before the slice): eSymDead 27.2M,
+gSymDead 10.1M, gSym 8.8M, gSymZeros 7.9M, eSymShort 7.1M, eSymInSat 6.8M,
+eSymInDead 6.8M, eSym 3.8M, eSymInShort 1.4M; every fixed check is 1.5K to 3K.
+
+- Lead 1 (dead sign arm) is not real. On `x >= 1` the negative sign arm's facts
+  query is `zsUnsat` and its four circuits are ground (W-41m); only the live
+  arm's circuits are symbolic. Pinned: a two-sign twin builds exactly twice
+  the symbolic circuits of the positive-only float.
+- Lead 2 is real. `provenFloatTextFacts(fixedOnly)` skipped the bisection, so a
+  path that bounds the float (`1 <= x < 313.4`: fields 1023..1031) was still
+  lowered over 0..2047 with both the `j >= 0` arm and the `j < 0` arm.
+  Now `fmtSciRoundW` reads the window (`provenFloatTextFacts(inWindow)`
+  bisects), clamps the `5^j` and `10^k` tables to the `j` range it implies
+  (`fmtSciE0` is monotone), and lowers an arm only if the window reaches it
+  (and one shift direction when `e + j`'s sign is settled). A default window
+  builds the circuit as before. Only UNSAT narrows.
+
+Pins: `tests/tsymex_0016_w41n_floatarms.nim` (`floatCircuitWidthMax`,
+`floatCircuitArms`, run-scoped registry fields). Units, before -> after:
+ePos 7.82M -> 3.32M, gPos 7.54M -> 5.01M, eBoth 5.07M -> 3.67M, eWide 8.06M ->
+5.04M, gWide 10.12M -> 6.98M; w41i's eSymInSat (`1 <= x < 1e6`, 20 fields, both
+arms) is not narrowed and measured 6.85M -> 10.03M in one probe (a different
+search over the same circuit). Ceiling 15.03M. No verdict moved on c or cpp
+across every w41 suite, hrv114*, hrv81d, CR2_cachekey and the census suites, so
+no walker bump. Mutation (the window bisection skipped again): the width and
+arms pins go red.

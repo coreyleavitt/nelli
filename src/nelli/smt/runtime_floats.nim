@@ -778,9 +778,12 @@ proc fmtSciRoundW[WS, WN: static int](a: SymVal; p: int):
   doAssert p >= 0 and p <= fmtFloatPrecCapF
   # RFC-0016 W-41m: the pattern under the path's facts (`fmtFloatTextBits`),
   # so a pattern the path fixes is a constant and the circuit is ground
-  let bits = fmtFloatTextBits(a).bits
+  let (bits, fLo, fHi) = fmtFloatTextBits(a)
   if not isNumeralAst(bits.ctx, bits.raw):
     inc containerCard.floatCircuitSymbolic
+    inc containerCard.floatCircuitArms, 2
+    containerCard.floatCircuitWidthMax =
+      max(containerCard.floatCircuitWidthMax, fHi - fLo + 1)
   let fld = extract(bits, 62, 52)
   let frac = extract(bits, 51, 0)
   let m = concat(mkBitVec[1](1'u), frac)

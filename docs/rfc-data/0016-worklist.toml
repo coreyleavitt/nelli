@@ -1789,7 +1789,7 @@ source = "W1-b's designed decline; three-way row in the handoff (2026-11-07, W1-
 moves = "an exact local `{.cursor.}` model: a cursor local is a non-owning alias of its source's storage (no copy, no destroy), so `var c {.cursor.} = gs; gs[0] = 9` reads 9 through `c`; replaces `feLocalPragma` for `cursor` only, other non-allowlisted local pragmas keep the decline; native pins on c and cpp"
 evidence = "RED p39-red1 (14 failures), GREEN p39-g2 (c, rc=0, prc39_cursor), p39-g1 (c: w1b_localpragma, k3c_pragmaaxis, CR2_cachekey rc=0), mutation p39-mut1 (cursor as a copy: 4 pin groups red), probes p39-probe1c (c, c refc) and p39-probe1p (cpp)"
 cells = ["pragma:local/cursor"]
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths", "tsymex_0016_w1b_localpragma"]
+pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_w1b_localpragma"]
 
 [[row]]
 id = "PRC-40"
@@ -6153,7 +6153,7 @@ source = "PRC-55 (split 2026-12-12)"
 moves = "a per-field cursor: a plain-copy local for the scalar fields and the source's own name for each managed one; native pins on c and cpp"
 evidence = "RED p55b-prc39_cursor-c-red (51 OK, 5 groups FAILED, rc=1); GREEN p55b-prc39_cursor-c2 (57 OK, rc=0), p55b-prc39_cursor-cpp, p55b-CR2_cachekey-c, p55b-int116_litwrite-c; native agreement by `pinExact` in `tests/tsymex_0016_prc39_cursor.nim` (`m*` pins, declines `dAgg*`); probes P2 and P3 in scratchpad cursor-probe-results.md"
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_alias"]
 
 [[row]]
 id = "PRC-55f"
@@ -6179,7 +6179,7 @@ source = "PRC-55c (split 2026-12-12)"
 moves = "the cursor of a hooked scalar-only type is a plain local the walk binds with no hook call; the five `pinDecline` pins (`dHookCopy`, `dHookDestroy`, `dHookNested`, `dHookArray`, `dHookTuple`) become exact pins with refuting twins, plus a generic hooked instance"
 evidence = "RED p55d-prc39_cursor-c-red (parser at the base, the hook pins fail); GREEN p55d-prc39_cursor-c (52 OK, rc=0), p55d-prc39_cursor-cpp, p55d-CR2_cachekey-c; native agreement of the counter and `+ 1` shapes by `nativeRun` in `tests/tsymex_0016_prc39_cursor.nim`"
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_moves"]
 
 [[row]]
 id = "PRC-55e"
@@ -6205,7 +6205,7 @@ source = "PRC-39 (split 2026-12-10)"
 moves = "the source-moved proof over a field path (`o.s`: no resize or reassignment of `o.s` or `o`), and an element with a constant index or an index no statement writes; native pins on c and cpp"
 evidence = "RED p56-prc39_cursor-c-red (c, the PRC-56 call-result test failed), GREEN p56-prc39_cursor-c (42 OK, rc=0), p56-prc39_cursor-cpp (42 OK, rc=0), p56-CR2_cachekey-c (12 OK), p56-k6a_maywrite-c (26 OK); native pins in `tests/tsymex_0016_prc39_cursor.nim`"
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_paths"]
 
 [[row]]
 id = "PRC-56b"
@@ -6244,7 +6244,7 @@ source = "PRC-39 (split 2026-12-10)"
 moves = "a source moved after the cursor's last use is exact; a use after the move stays a named decline of undefined native behaviour"
 evidence = "GREEN tests/tsymex_0016_prc39_cursor (c and cpp, 5 sat/refuting pairs), CR2_cachekey, crh07_rawhold_census, allowlist_ceilings, k8c_findings (c); native probe P7 and P8 (cursor-probe-results)"
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_moves"]
 
 [[row]]
 id = "PRC-57b"
@@ -6270,7 +6270,7 @@ source = "PRC-39 (split 2026-12-10)"
 moves = "a `var` actual of an element-only callee, a copy of the cursor and an unrelated nested routine are exact; a resize, a resizing callee and a capture are named declines"
 evidence = "GREEN tests/tsymex_0016_prc39_cursor (c and cpp, 5 sat/refuting pairs), CR2_cachekey (c); native probes P8, P9 (cursor-probe-results)"
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_moves"]
 
 [[row]]
 id = "PRC-59"
@@ -6283,7 +6283,7 @@ source = "PRC-39 (split 2026-12-10)"
 moves = "the by-name effect summaries (`calleeStoresElementsOnly` and its kin) reading a routine body with its cursors spelled away, after which a global seq's write through a cursor and a module-level ref's cursor are admitted; native pins on c and cpp"
 evidence = "RED p59-prc39_cursor-c-red (c, 5 groups failed), GREEN p59-prc39_cursor-c (31 OK, rc=0), p59-prc39_cursor-cpp, p59-CR2_cachekey-c, p59-k6a_maywrite-c; native pins on c and cpp in `tests/tsymex_0016_prc39_cursor.nim`; probe P10 (cursor-probe-results.md)"
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_moves"]
 
 [[row]]
 id = "PRC-59b"

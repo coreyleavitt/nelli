@@ -122,13 +122,18 @@ suite "K10a-axis: the definedness axis":
                feUnsupportedOp, needle = "noalias")
 
   test "noalias with no pointer-like peer, or no pragma, is not declined":
-    template notDeclined(r: untyped) =
+    block:
+      let r = pinFind(sutNoaliasOne, tLabel("hit"))
       checkpoint show(r.errors)
       check r.status == sxSat
       check r.trusted
       check not r.errors.named(feUnsupportedOp)
-    notDeclined(symexFind(sutNoaliasOne, tLabel("hit")))
-    notDeclined(symexFind(sutPlainPtrs, tLabel("hit")))
+    block:
+      let r = pinFind(sutPlainPtrs, tLabel("hit"))
+      checkpoint show(r.errors)
+      check r.status == sxSat
+      check r.trusted
+      check not r.errors.named(feUnsupportedOp)
 
   when defined(cpp) or replayReexecs:
     test "skipped: the replay stack is not the scrubbed one":

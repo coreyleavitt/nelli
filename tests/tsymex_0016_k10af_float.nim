@@ -184,7 +184,7 @@ suite "K10a-float: the narrowed conversion wraps, defined":
     check admitDefined(aoConvert, ocFloatToIntVia, dsConvert).admitted
 
   test "int8(300.0) == 44: an exact, trusted, replay-confirmed verdict":
-    let r = symexFind(sutI8Wrap, tLabel("hit"))
+    let r = pinFind(sutI8Wrap, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted
@@ -199,35 +199,35 @@ suite "K10a-float: the narrowed conversion wraps, defined":
     check r.trusted
 
   test "int16 and int32 wrap the same way":
-    let a = symexFind(sutI16Wrap, tLabel("hit"))
+    let a = pinFind(sutI16Wrap, tLabel("hit"))
     check a.status == sxSat and a.trusted and a.undefined.len == 0
     check reproduces(sutI16Wrap(a.witness[0]), "hit")
-    let b = symexFind(sutI32Wrap, tLabel("hit"))
+    let b = pinFind(sutI32Wrap, tLabel("hit"))
     check b.status == sxSat and b.trusted and b.undefined.len == 0
     check reproduces(sutI32Wrap(b.witness[0]), "hit")
 
   test "a negative value wraps too":
-    let r = symexFind(sutI8Neg, tLabel("hit"))
+    let r = pinFind(sutI8Neg, tLabel("hit"))
     check r.status == sxSat and r.trusted and r.undefined.len == 0
     check reproduces(sutI8Neg(r.witness[0]), "hit")
     check reproduces(sutI8Neg(-156.0), "hit")
 
   test "a float32 operand narrows through int32":
-    let r = symexFind(sutF32I8Wrap, tLabel("hit"))
+    let r = pinFind(sutF32I8Wrap, tLabel("hit"))
     check r.status == sxSat and r.trusted and r.undefined.len == 0
     check reproduces(sutF32I8Wrap(r.witness[0]), "hit")
-    let s = symexFind(sutF32I16Wrap, tLabel("hit"))
+    let s = pinFind(sutF32I16Wrap, tLabel("hit"))
     check s.status == sxSat and s.trusted and s.undefined.len == 0
     check reproduces(sutF32I16Wrap(s.witness[0]), "hit")
 
   test "undefined only outside the intermediate: NaN, an infinity, past int64":
-    let free = symexFind(sutI8Free, tUndefined())
+    let free = pinFind(sutI8Free, tUndefined())
     check free.status == sxSat
     check free.witness[0].isNaN or abs(free.witness[0]) >= 9.2e18
     let inside = symexFind(sutI8Bounded, tUndefined())
     check inside.status == sxUnsat
     check inside.trusted
-    let beyond = symexFind(sutI8Beyond, tUndefined())
+    let beyond = pinFind(sutI8Beyond, tUndefined())
     check beyond.status == sxSat
     check beyond.soundness.undefinedKinds == {UbKind(ubFloatToIntRange)}
     check not beyond.trusted
@@ -236,15 +236,15 @@ suite "K10a-float: the narrowed conversion wraps, defined":
     let inside = symexFind(sutF32I8Bounded, tUndefined())
     check inside.status == sxUnsat
     check inside.trusted
-    let beyond = symexFind(sutF32I8Beyond, tUndefined())
+    let beyond = pinFind(sutF32I8Beyond, tUndefined())
     check beyond.status == sxSat
     check beyond.witness[0] >= 2147483648.0'f32
 
   test "unsigned targets convert directly: out of range is still undefined":
-    let r = symexFind(sutU8Wrap, tUndefined())
+    let r = pinFind(sutU8Wrap, tUndefined())
     check r.status == sxSat
     check not r.trusted
-    let n = symexFind(sutU32Neg, tUndefined())
+    let n = pinFind(sutU32Neg, tUndefined())
     check n.status == sxSat
 
   test "the narrowed cell is evidenced: the free conversion halts":
@@ -264,7 +264,7 @@ suite "K10a-float: float -> int is undefined out of range":
     check ord(ubFloatToIntRange) == ord(ubSignedDivZero) + 1
 
   test "tUndefined finds NaN, an infinity or a too-large operand":
-    let r = symexFind(sutInt, tUndefined({UbKind(ubFloatToIntRange)}))
+    let r = pinFind(sutInt, tUndefined({UbKind(ubFloatToIntRange)}))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.soundness.undefinedKinds == {UbKind(ubFloatToIntRange)}
@@ -273,15 +273,15 @@ suite "K10a-float: float -> int is undefined out of range":
     check w.isNaN or abs(w) >= 9.2e18
 
   test "a narrow target is undefined past its intermediate's range":
-    let r = symexFind(sutInt32, tUndefined())
+    let r = pinFind(sutInt32, tUndefined())
     check r.status == sxSat
     check abs(r.witness[0]) >= 9.2e18 or r.witness[0].isNaN
-    let u = symexFind(sutU8, tUndefined())
+    let u = pinFind(sutU8, tUndefined())
     check u.status == sxSat
     check u.witness[0].isNaN or u.witness[0] <= -1.0 or u.witness[0] >= 256.0
 
   test "a float32 operand":
-    let r = symexFind(sutF32, tUndefined())
+    let r = pinFind(sutF32, tUndefined())
     check r.status == sxSat
     check r.soundness.undefinedKinds == {UbKind(ubFloatToIntRange)}
 
@@ -292,7 +292,7 @@ suite "K10a-float: float -> int is undefined out of range":
     check r.trusted
 
   test "under a label search the conversion is listed as a finding":
-    let r = symexFind(sutInt, tLabel("hit"))
+    let r = pinFind(sutInt, tLabel("hit"))
     check r.status == sxSat
     check r.witness[0] == 7.0 or (r.witness[0] >= 7.0 and r.witness[0] < 8.0)
     check reproduces(sutInt(r.witness[0]), "hit")
@@ -309,7 +309,7 @@ suite "K10a-float: float -> int is undefined out of range":
     check not r.trusted
 
   test "in range the truncation is exact and replay-confirmed":
-    let r = symexFind(sutGuarded, tLabel("hit"))
+    let r = pinFind(sutGuarded, tLabel("hit"))
     check r.status == sxSat
     check r.witness[0] >= 7.0 and r.witness[0] < 8.0
     check reproduces(sutGuarded(r.witness[0]), "hit")
@@ -317,26 +317,26 @@ suite "K10a-float: float -> int is undefined out of range":
     check r.trusted
 
   test "-0.5 truncates toward zero":
-    let r = symexFind(sutTruncNeg, tLabel("hit"))
+    let r = pinFind(sutTruncNeg, tLabel("hit"))
     check r.status == sxSat
     check r.witness[0] < 0.0 and r.witness[0] > -1.0
     check reproduces(sutTruncNeg(r.witness[0]), "hit")
 
   test "boundary: the largest float below 2^63 converts, 2^63 is undefined":
-    let below = symexFind(sutBelow, tLabel("hit"))
+    let below = pinFind(sutBelow, tLabel("hit"))
     checkpoint show(below.errors)
     check below.status == sxSat
     check below.undefined.len == 0
     check reproduces(sutBelow(9223372036854774784.0), "hit")
-    let at = symexFind(sutTwo63, tUndefined())
+    let at = pinFind(sutTwo63, tUndefined())
     check at.status == sxSat
     check at.witness[0] == 9223372036854775808.0
 
   test "0.5 and -0.0 convert to 0":
-    let h = symexFind(sutHalf, tLabel("hit"))
+    let h = pinFind(sutHalf, tLabel("hit"))
     check h.status == sxSat and h.undefined.len == 0
     check reproduces(sutHalf(0.5), "hit")
-    let z = symexFind(sutNegZero, tLabel("hit"))
+    let z = pinFind(sutNegZero, tLabel("hit"))
     check z.status == sxSat and z.undefined.len == 0
     check reproduces(sutNegZero(-0.0), "hit")
 

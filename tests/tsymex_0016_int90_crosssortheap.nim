@@ -479,7 +479,7 @@ suite "INT-90: two sorts' heaps at one address":
   test "CR4-M2: a NaN payload in the int view is no witness the float can rebuild":
     # the model's float has one NaN, the witness renders Nim's canonical one:
     # the cell's int view would read 0x7FF8000000000000, not ...0001
-    let r = symexFind(nanPayload, tLabel("hit"))
+    let r = pinFind(nanPayload, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check not r.trusted

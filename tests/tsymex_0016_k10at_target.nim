@@ -32,7 +32,7 @@ suite "K10a-target: tUndefined as a target":
     check parseInt(symexWalkerVersion) >= 293
 
   test "the zero divisor is found: sxSat with a witness":
-    let r = symexFind(sutUDiv, tUndefined())
+    let r = pinFind(sutUDiv, tUndefined())
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.witness[0] == 0'u64
@@ -45,7 +45,7 @@ suite "K10a-target: tUndefined as a target":
     check not r.trusted          # the halted zero side still voids a proof
 
   test "the listed kind is a hit":
-    let r = symexFind(sutUDiv, tUndefined({UbKind(ubUnsignedDivZero)}))
+    let r = pinFind(sutUDiv, tUndefined({UbKind(ubUnsignedDivZero)}))
     check r.status == sxSat
     check r.witness[0] == 0'u64
 
@@ -68,7 +68,7 @@ suite "K10a-target: tUndefined as a target":
 
 suite "K10a-target: UndefinedFinding under another target":
   test "a label search lists the undefined behaviour it reached":
-    let r = symexFind(sutUDivSat, tLabel("hit"))
+    let r = pinFind(sutUDivSat, tLabel("hit"))
     check r.status == sxSat
     check r.witness[0] == 2'u64
     check r.undefined.len == 1

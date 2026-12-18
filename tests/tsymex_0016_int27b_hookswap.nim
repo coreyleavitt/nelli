@@ -13,7 +13,7 @@
 ## target, a report that does not end in a name, and a SUT that displaces
 ## both observers confirm nothing (the sound side).
 from ./s8cu_helpers import crashForms, crashForm, pinCrashSelf, cellKey,
-  faGeneric, ceDefect
+  faGeneric, ceDefect, pinFind
 import std/[unittest, strutils]
 import nelli
 import nelli/symex
@@ -133,9 +133,8 @@ suite "INT-27b: a SUT that replaces unhandledExceptionHook while it runs":
                  "hsAssert", ceDefect)
 
   test "a label hit after the hook is cleared, then a panic: confirmed":
-    let r = symexFind(hsLabelThenPanic, tLabel("hs"))
+    let r = pinFind(hsLabelThenPanic, tLabel("hs"))
     checkpoint $r.status & " " & $r.soundness
-    # k9d-witness: the SUT panics with the hook cleared right after the label, so an in-process native run would end this process; the engine's child replay is asserted below (rsConfirmed)
     check r.status in {sxSat, sxRaised}
     check r.soundness.replay == rsConfirmed
 

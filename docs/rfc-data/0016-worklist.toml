@@ -6166,7 +6166,7 @@ source = "PRC-55b (split 2026-12-12)"
 moves = "each shape either exact with native pins on c and cpp, or declined with a measured native reason"
 evidence = "declines named in `cursorAggReason` and `aggLeafReason` (`dsl_parser.nim`); no probe yet"
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_alias"]
 
 [[row]]
 id = "PRC-55d"
@@ -6231,7 +6231,7 @@ source = "PRC-56b (split 2026-12-12)"
 moves = "the string field and element cursor; the outer-versus-inner resize split; the seq parameter of `pinExact`"
 evidence = ""
 cells = []
-pins = ["tsymex_0016_prc39_cursor_alias", "tsymex_0016_prc39_cursor_moves", "tsymex_0016_prc39_cursor_paths"]
+pins = ["tsymex_0016_prc39_cursor_paths"]
 
 [[row]]
 id = "PRC-57"

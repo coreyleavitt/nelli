@@ -2062,7 +2062,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ac' (964->965): a table `for` whose body cannot write the table emits no length-assert or removal check; key bytes unchanged.
     ## RFC-0016 slice 114ac''' (965->966): a table `for` is a counted loop the concrete follow unwinds to its exit while the pins decide it, and a flip's relaxation keeps its exit fact; key bytes unchanged.
     ## RFC-0016 slice 114ac^5 (966->967): the concrete follow's havoc for an unbound module-level global has the global's declared type; key bytes unchanged.
-    check symexWalkerVersion == "967"
+    ## RFC-0016 slice 114ac'' (967->968): OrderedSet walked as an insertion-ordered element->true table; new `:ordset` key bytes only for OrderedSet-typed programs.
+    check symexWalkerVersion == "968"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

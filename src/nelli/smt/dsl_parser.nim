@@ -954,8 +954,12 @@ proc emitIRType*(t: IRType): NimNode =
     # RFC-0016 PRC-42e: the flavor crosses the round trip too (it was
     # dropped here, so a `CountTable` parameter was allocated as a plain
     # `Table`: an absent key raised `KeyError`, and no zero-count fact held).
-    newCall(bindSym"tTable", emitIRType(t.tabKeyTy), emitIRType(t.tabValTy),
-            newLit(t.tabFlavor))
+    # RFC-0016 114ac'': so does an OrderedSet's mark (a parameter bound
+    # from an `orderedSets` layout is told from an OrderedTable by it).
+    if t.tabOrdSet: newCall(bindSym"tOrderedSet", emitIRType(t.tabKeyTy))
+    else:
+      newCall(bindSym"tTable", emitIRType(t.tabKeyTy), emitIRType(t.tabValTy),
+              newLit(t.tabFlavor))
   of itSet:
     newCall(bindSym"tSet", emitIRType(t.setElemTy))
   of itBitSet:     ## RFC-0005 S8bq
@@ -18069,11 +18073,14 @@ proc parseInitContainer(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   ## its value and the host: that path is declined, scoped to it.
   if calleeSym.kind != nnkSym or
      calleeSym.strVal notin ["initTable", "initHashSet", "initOrderedTable",
-                             "initCountTable"] or
+                             "initCountTable", "initOrderedSet"] or
      not isStdlibDecl(calleeSym) or n.len > 2:
     return nil
   let cls = classifyType(n)
   if cls.ty.kind notin {itTable, itSet}: return nil
+  # RFC-0016 114ac'': `initOrderedSet` sizes its store as `initOrderedTable`
+  # does (`slotsNeeded` of the same default), the ordered map it is held as.
+  if (calleeSym.strVal == "initOrderedSet") != isOrdSetTy(cls.ty): return nil
   # RFC-0016 W-19h: a Table's slot count, when it is not the default (`zvCap`).
   var slots = 0'i64
   var sizeVar = ""   ## RFC-0016 PRC-05m: a computed size's variable
@@ -18963,20 +18970,30 @@ proc parseToHashSet(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   ## as a `var s: HashSet[T]` is. `nil` for any other call.
   ## RFC-0016 HRV-81h: an array of any size and a string (its chars) too;
   ## past 64 elements the fold is a loop, as a seq's is.
-  if calleeSym.kind != nnkSym or calleeSym.strVal != "toHashSet" or
+  ## RFC-0016 114ac'': `toOrderedSet(keys)` is the same fold into the
+  ## ordered map (`tOrderedSet`), each `incl` a store of `true` in element
+  ## order. Its store is sized by `keys.len`, which the fold does not
+  ## carry: the slot count is unknown (`withZeroCap(-1)`, as `clear`'s).
+  if calleeSym.kind != nnkSym or
+     calleeSym.strVal notin ["toHashSet", "toOrderedSet"] or
      n.len != 2 or not isStdlibDecl(calleeSym):
     return nil
   let setTy = classifyType(n).ty
-  if setTy.kind != itSet: return nil
+  let ordSet = calleeSym.strVal == "toOrderedSet"
+  if ordSet != isOrdSetTy(setTy) or
+     (not ordSet and setTy.kind != itSet): return nil
   var lit = n[1]
   while lit.kind in {nnkHiddenStdConv, nnkConv} and lit.len >= 1:
     lit = lit[lit.len - 1]
   let res = freshSynth(ctx, "hsnew")
-  let ety = setTy.setElemTy
+  let ety = if ordSet: setTy.tabKeyTy else: setTy.setElemTy
+  let empty = if ordSet: zeroValueForType(setTy).withZeroCap(-1)
+              else: zeroValueForType(setTy)
   proc inclOf(kv: string): IRStmt =
-    mkAssign(res, mkSetIncl(mkVar(res), mkVar(kv)))
+    if ordSet: mkAssign(res, mkTableSet(mkVar(res), mkVar(kv), mkBoolLit(true)))
+    else: mkAssign(res, mkSetIncl(mkVar(res), mkVar(kv)))
   if lit.kind == nnkBracket and lit.len <= 64:
-    preamble.add mkLet(res, setTy, zeroValueForType(setTy))
+    preamble.add mkLet(res, setTy, empty)
     for e in lit:
       let kv = freshSynth(ctx, "hsk")
       preamble.add mkLet(kv, ety, parseExpr(e, preamble, ctx))
@@ -18985,7 +19002,7 @@ proc parseToHashSet(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   let acls = classifyType(lit)
   if acls.ty.kind == itArray and acls.ty.size <= 64 and
      acls.ty.elemTy == ety:
-    preamble.add mkLet(res, setTy, zeroValueForType(setTy))
+    preamble.add mkLet(res, setTy, empty)
     let src = liftIndexContainer(parseExpr(lit, preamble, ctx), acls.ty,
                                  preamble, ctx)
     for i in 0 ..< acls.ty.size:
@@ -19001,7 +19018,7 @@ proc parseToHashSet(n, calleeSym: NimNode; preamble: var seq[IRStmt];
   let isSeq = acls.ty.kind == itSeq and acls.ty.seqElemTy == ety
   let isStr = acls.ty.kind == itString and ety.kind == itInt and ety.isChar
   if isArr or isSeq or isStr:
-    preamble.add mkLet(res, setTy, zeroValueForType(setTy))
+    preamble.add mkLet(res, setTy, empty)
     let src = freshSynth(ctx, "hssrc")
     preamble.add mkLet(src, acls.ty, parseExpr(lit, preamble, ctx))
     let ln = freshSynth(ctx, "hskn")
@@ -25412,6 +25429,14 @@ proc parseExpr*(n: NimNode, preamble: var seq[IRStmt], ctx: ParseCtx): IRExpr =
       let ceIR = parseCountTableEq(n, preamble, ctx)   # RFC-0016 PRC-42f
       if ceIR != nil: return ceIR
       let oeIR = parseOrderedTableEq(n, preamble, ctx)   # RFC-0016 PRC-42h
+      if oeIR != nil: return oeIR
+    # RFC-0016 114ac'': `==` of two OrderedSets (`sets.==`: the same length,
+    # then both chains walked in step) is the OrderedTable `==` of the maps
+    # they are held as, every value `true`.
+    if n.len == 3 and n[0].kind == nnkSym and n[0].strVal == "==" and
+       isStdlibDecl(n[0]) and moduleStemOf(n[0]) == "sets" and
+       isOrdSetTy(classifyType(n[1]).ty) and isOrdSetTy(classifyType(n[2]).ty):
+      let oeIR = parseOrderedTableEq(n, preamble, ctx)
       if oeIR != nil: return oeIR
     # RFC-0005 S8c: an operator whose head resolved to a USER routine (`+` on
     # a `distinct int`, `==` on an object, `<` with custom semantics, ...) is
@@ -35522,7 +35547,7 @@ proc isKnownMutatingReceiverCall(calleeName: string, recv: NimNode,
   of "add": (cls.ty.kind in {itString, itSeq}) and argc == 3
   of "del": (cls.ty.kind in {itSeq, itTable}) and argc == 3
   of "insert": cls.ty.kind == itSeq and argc == 4
-  of "incl", "excl": cls.ty.kind == itSet and argc == 3
+  of "incl", "excl": (cls.ty.kind == itSet or isOrdSetTy(cls.ty)) and argc == 3
   of "[]=": cls.ty.kind == itTable and cls.ty.tabFlavor != tfCount and
             argc == 4
   else: false
@@ -36224,6 +36249,7 @@ type DottedOp = enum
   ## (`parseStmtInner`), one per mutation: `dottedFieldMutate` applies to a
   ## field's old value the same one the bare arm applies to a variable's.
   doSeqAdd, doSeqDel, doSeqInsert, doTabDel, doTabSet, doSetIncl, doSetExcl,
+  doOrdSetIncl,     ## RFC-0016 114ac'': an OrderedSet's `incl`, `[]=` of `true`
   doStrConcat, doStrUnsupported, doStrIndexAssign,
   doSeqInsertGrow,  ## RFC-0005 S8ar: `insert`'s grow phase
   doSeqAddAll       ## RFC-0016 INT-80: `add` of an `openArray` (`&=`)
@@ -36248,8 +36274,10 @@ proc mutationOp(calleeName: string; fk: IRTypeKind; n: NimNode): DottedOp =
     else: doStrUnsupported
   of "del": (if fk == itSeq: doSeqDel else: doTabDel)
   of "insert": doSeqInsert
-  of "incl": doSetIncl
-  of "excl": doSetExcl
+  # RFC-0016 114ac'': an OrderedSet (an `itTable`) is the ordered map of its
+  # elements to `true`; `excl` is its `del`.
+  of "incl": (if fk == itTable: doOrdSetIncl else: doSetIncl)
+  of "excl": (if fk == itTable: doTabDel else: doSetExcl)
   else: doTabSet  # "[]="
 
 proc elemLvalueBracket(n: NimNode): NimNode =
@@ -38076,6 +38104,9 @@ proc tableWalkSim(n: NimNode; keysIter, valsIter, view: bool;
   ## `keys` too, a bool-keyed one (char and enum keys are integers), and
   ## `values` (`valsIter`), whose variable, as `keys`', views the slot and
   ## is not read after a change.
+  # RFC-0016 114ac'': an OrderedSet's history (`incl`, `excl`) is not
+  # simulated; its walk is the stamp order the map carries.
+  if tabTy.tabOrdSet: return
   let flavor = tabTy.tabFlavor
   let keyKind = tabTy.tabKeyTy.kind
   let strKey = keyKind == itString and (flavor == tfPlain or not view)
@@ -38226,13 +38257,24 @@ proc parseTableForLoop(n: NimNode; ctx: ParseCtx): IRStmt =
   if iterExpr.kind notin {nnkCall, nnkCommand} or iterExpr.len != 2 or
      iterExpr[0].kind != nnkSym or
      iterExpr[0].strVal notin ["pairs", "keys", "values", "mpairs",
-                               "mvalues"] or
+                               "mvalues", "items"] or
      not isStdlibDecl(iterExpr[0]):
     return nil
   let container = iterExpr[1]
   let tabCls = classifyType(container)
   if tabCls.ty.kind != itTable: return nil
-  let iterName = iterExpr[0].strVal
+  var iterName = iterExpr[0].strVal
+  # RFC-0016 114ac'': an OrderedSet's `items` is its map's `keys` (the same
+  # `first`/`next` chain, `setimpl.nim`); its `pairs` yields `(index, key)`,
+  # not the map's `(key, true)`, and is not modelled.
+  if isOrdSetTy(tabCls.ty):
+    if iterName == "pairs":
+      return ctx.declineAtSite(feUnsupportedOp,
+        siteMsg(n, "`pairs` of an OrderedSet (its `(index, element)` " &
+                "pairs) is not modelled -- path degraded to sxUnknown"),
+        "`pairs` of an OrderedSet is not modelled")
+    if iterName == "items": iterName = "keys"
+  elif iterName == "items": return nil
   var vars: seq[NimNode]
   for i in 0 ..< n.len - 2:
     if n[i].kind == nnkVarTuple:
@@ -39009,6 +39051,7 @@ proc dottedOpExpr(op: DottedOp; old: IRExpr; args: seq[IRExpr]): IRExpr =
   of doTabDel:    mkTableDel(old, args[0])
   of doTabSet:    mkTableSet(old, args[0], args[1])
   of doSetIncl:   mkSetIncl(old, args[0])
+  of doOrdSetIncl: mkTableSet(old, args[0], mkBoolLit(true))
   of doSetExcl:   mkSetExcl(old, args[0])
   of doStrConcat: mkStrOp(iekStrConcat, "&", @[old, args[0]])
   of doStrUnsupported:
@@ -42294,6 +42337,18 @@ proc parseStmtInner(n: NimNode,
           elif calleeName == "del" and recvCls.ty.kind == itTable and n.len == 3:
             let key = parseExpr(n[2], preamble, ctx)
             mkAssign(recvName, mkTableDel(mkVar(recvName), key))
+          # RFC-0016 114ac'': `s.incl(x)` / `s.excl(x)` on an OrderedSet, the
+          # ordered map of its elements to `true`: `incl` is `[]=` of `true`
+          # (a present element keeps its position, as a present key does),
+          # `excl` is the OrderedTable `del` (both rebuild the chain without
+          # the element, `setimpl.exclImpl` / `tables.del`).
+          elif calleeName in ["incl", "excl"] and isOrdSetTy(recvCls.ty) and
+               n.len == 3 and isStdlibDecl(calleeSym):
+            let v = parseExpr(n[2], preamble, ctx)
+            if calleeName == "incl":
+              mkAssign(recvName, mkTableSet(mkVar(recvName), v, mkBoolLit(true)))
+            else:
+              mkAssign(recvName, mkTableDel(mkVar(recvName), v))
           # `s.incl(x)` on a HashSet
           elif calleeName == "incl" and recvCls.ty.kind == itSet and n.len == 3:
             let v = parseExpr(n[2], preamble, ctx)

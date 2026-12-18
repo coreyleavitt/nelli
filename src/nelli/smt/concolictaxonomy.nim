@@ -994,7 +994,8 @@ proc flattenConcolic*[T](x: T; o: var seq[ConcolicScalar]): bool =
       if not flattenConcolic(k, one): return false
       when typeof(k) is SomeFloat: canonZeroKey(one)
       entries.add one
-    o.add flattenEntries(entries, false)
+    # Slice 114ac'': an `OrderedSet` in its iteration (insertion) order.
+    o.add flattenEntries(entries, false, T is OrderedSet)
     true
   elif T is ref:
     if o.len > flattenCellCap: return false

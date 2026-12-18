@@ -15422,8 +15422,14 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
       # over either (`clFree`) or a draw the walk cannot see leaves the
       # whole parameter free.
       let isTab = lay.kind == clTable
+      # Slice 114ac'': an `orderedSets` layout binds an OrderedSet, the
+      # ordered map of its elements to `true` (`tOrderedSet`): each element
+      # is stored as an OrderedTable key, so a repeated one keeps its first
+      # position and the bound order is the draw order (`tabOrderKnown`).
+      let ordSet = not isTab and isOrdSetTy(ty)
       if (isTab and (ty.kind != itTable or lay.parts.len != 2)) or
-         (not isTab and (ty.kind != itSet or lay.parts.len != 1)):
+         (not isTab and ((ty.kind != itSet and not ordSet) or
+                         lay.parts.len != 1)):
         ok = false
         return
       var tys: seq[IRType]
@@ -15439,6 +15445,12 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
           ok = false
           return
         tys = @[ty.tabKeyTy, ty.tabValTy]
+      elif ordSet:
+        if not isBackedTableTy(ty.tabKeyTy, ty.tabValTy) or
+           ty.tabKeyTy.kind notin {itInt, itString, itFloat64, itFloat32}:
+          ok = false
+          return
+        tys = @[ty.tabKeyTy]
       else:
         if not isBackedSetElemTy(ty.setElemTy) or
            ty.setElemTy.kind notin {itInt, itString, itFloat64, itFloat32}:
@@ -15454,7 +15466,8 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         return
       var acc = defaultZero(ty, name)
       let boundMark = bound.len
-      if isTab: acc = acc.withTabCap(mkInt(64))
+      if isTab or ordSet: acc = acc.withTabCap(mkInt(64))
+      let member = SymVal(kind: svBool, bo: mkBool(true))   ## 114ac'': `incl`
       let concretizedBefore = counters.paramsConcretized
       var n = 0
       var conts: seq[int]
@@ -15485,6 +15498,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             return
         entryDraws.add draws
         acc = if isTab: tableStoreSV(acc, parts[0], parts[1])
+              elif ordSet: tableStoreSV(acc, parts[0], member)
               else: setInclSV(acc, parts[0])
         inc n
       if counters.paramsConcretized != concretizedBefore:
@@ -15505,7 +15519,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         # HRV-114n: a float key's `-0.0` is `0.0` (one key, as `hash` and
         # `==` have it); folded as the native flattening folds it.
         bound.add foldBoundEntries(entries, isTab, tys[0].kind in {itFloat64, itFloat32},
-                                   isTab and ty.tabFlavor == tfOrdered)
+                                   (isTab and ty.tabFlavor == tfOrdered) or ordSet)
       # RFC-0016 HRV-13e item 2: a trailing table or set of int entries may
       # be grown by a flip, as a list is: `extra` more entries (each guarded
       # by its continue being true), `concolicGrowSlots` at most and never
@@ -15618,6 +15632,7 @@ proc runConcolicCollectImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
             parts.add bv
           let active = extra > mkInt(j)
           acc = if isTab: tableStoreIfSV(acc, active, parts[0], parts[1])
+                elif ordSet: tableStoreIfSV(acc, active, parts[0], member)
                 else: setInclIfSV(acc, active, parts[0])
         concreteEq.add(extra == mkInt(0))
         growths.add ConcolicGrowth(insertAt: conts[^1], recorded: n,
@@ -18321,6 +18336,13 @@ proc readOrderedTableAs*[K, V](w: RawWitness, name: string): OrderedTable[K, V] 
   ## `Table` witness (insertion order is not modelled, so any order stands).
   result = initOrderedTable[K, V]()
   for k, v in pairs(readTableAs[K, V](w, name)): result[k] = v
+
+proc readOrderedSetAs*[K](w: RawWitness, name: string): OrderedSet[K] =
+  ## RFC-0016 114ac''. A witness `OrderedSet[K]`: the keys of the ordered
+  ## map of its elements to `true` (`tOrderedSet`), any order, as
+  ## `readOrderedTableAs`.
+  result = initOrderedSet[K]()
+  for k in keys(readTableAs[K, bool](w, name)): result.incl k
 
 proc readCountTableAs*[K](w: RawWitness, name: string): CountTable[K] =
   ## RFC-0016 PRC-42e. A witness `CountTable[K]`: the entries of the `Table`

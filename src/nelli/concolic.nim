@@ -1749,7 +1749,9 @@ proc layoutOf(n: NimNode): NimNode =
     let mxLit = newLit(int(mx.get(0)))
     return quote do:
       ConcolicLayout(kind: clTable, parts: @[`kl`, `vl`], listMax: `mxLit`)
-  if isNelliStrategySym(n[0], ["sets"]) and n.len >= 2:
+  # Slice 114ac'': `orderedSets` draws as `sets` does; the binding reads
+  # the parameter's type (an OrderedSet is the ordered map, `tOrderedSet`).
+  if isNelliStrategySym(n[0], ["sets", "orderedSets"]) and n.len >= 2:
     let el = leafLayoutOf(n[1])
     if el == nil: return nil
     let mx = if n.len >= 4: intLitOf(n[3]) else: some(16'i64)

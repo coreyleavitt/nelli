@@ -8,15 +8,18 @@
 ## is the hole W-19h closed for tables (`tagTableCapacity`). The walker never
 ## iterates a HashSet: the `for` declines by name (`sets.HashSet/iteration
 ## Order`, a `never` cell: the order is the hash order), whatever the counts,
-## so no set verdict depended on the count and the sets stay untagged. An
-## OrderedSet is not modelled at all, and a HashSet's `clear` has no stdlib
-## row: both decline `feUnadmitted` before the loop.
+## so no set verdict depended on the count and the sets stay untagged. A
+## HashSet's `clear` has no stdlib row: it declines `feUnadmitted` before the
+## loop. An OrderedSet (slice 114ac'') is the OrderedTable map of its
+## elements, so its walk under another slot count takes W-19h's decline, as
+## an OrderedTable's does (`capOrd16over8`).
 import std/[unittest, sets, strutils]
 import nelli
 import nelli/symex
 import ./s8cu_helpers
 
 const setOrder = cellKey(axStdlibBody, "sets.HashSet/iterationOrder")
+const removedKey = cellKey(faGeneric, "w19h_removedKept")
 
 # ---- (0) a HashSet under a wholesale assignment of another slot count ------
 
@@ -138,8 +141,10 @@ suite "W-19i (0): a HashSet `for` declines by name, whatever its slot count":
   test "the same slot count":
     pinDecline(setSameCount, setOrder, feUnsupportedStmtKind,
                needle = "sets.HashSet/iterationOrder")
-  test "an OrderedSet is not modelled (`initOrderedSet` has no row)":
-    unadmitted(ordSetCap16over8, "stdlib:sets.initOrderedSet")
+  test "an OrderedSet declines as an OrderedTable of 16 slots over 8 does":
+    # slice 114ac'': was `feUnadmitted` (`stdlib:sets.initOrderedSet`)
+    pinDecline(ordSetCap16over8, removedKey, feUnsupportedOp,
+               needle = "removed from the Table")
 
 suite "W-19i: version":
   test "measured against walker 751 or later":

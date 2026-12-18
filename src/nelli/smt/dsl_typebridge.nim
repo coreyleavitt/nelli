@@ -2950,8 +2950,8 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
   if resolved.kind == nnkBracketExpr and
      isBuiltinTypeHead(resolved[0],
                        ["seq", "Table", "OrderedTable", "CountTable",
-                        "HashSet", "Atomic", "openArray", "Deque",
-                        "varargs"]):
+                        "HashSet", "OrderedSet", "Atomic", "openArray",
+                        "Deque", "varargs"]):
     let head = resolved[0].strVal
     case head
     of "seq", "openArray", "varargs":
@@ -2988,6 +2988,13 @@ proc classifyResolvedType(resolved: NimNode): ClassifiedType =
               resolved)
       return unranged(tTable(classifyType(resolved[1]).ty,
                              classifyType(resolved[2]).ty, tfOrdered))
+    of "OrderedSet":
+      # RFC-0016 114ac''. The ordered map of its elements to `true`
+      # (`tOrderedSet`): its insertion order is the OrderedTable's.
+      if resolved.len != 2:
+        error("symex (114ac''): OrderedSet type must be `OrderedSet[T]`",
+              resolved)
+      return unranged(tOrderedSet(classifyType(resolved[1]).ty))
     of "CountTable":
       # RFC-0016 PRC-42b. `Table[K, int]` whose absent key reads 0.
       if resolved.len != 2:

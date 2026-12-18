@@ -483,6 +483,8 @@ type
       tabKeyTy*: IRType
       tabValTy*: IRType
       tabFlavor*: TabFlavor   ## RFC-0016 PRC-42b (default `tfPlain`)
+      tabOrdSet*: bool        ## RFC-0016 114ac'': `sets.OrderedSet[K]`, the
+                              ## `tfOrdered` map of its elements to `true`
     of itSet:
       setElemTy*: IRType
     of itBitSet:
@@ -3823,6 +3825,20 @@ proc tabFlavorOrPlain*(t: IRType): TabFlavor =
 proc tTable*(keyTy, valTy: IRType; flavor = tfPlain): IRType =
   IRType(kind: itTable, tabKeyTy: keyTy, tabValTy: valTy, tabFlavor: flavor)
 
+proc tOrderedSet*(elemTy: IRType): IRType =
+  ## RFC-0016 114ac''. `sets.OrderedSet[T]`: Nim's `OrderedTable` layout
+  ## without values (`setimpl.nim`: the same probe, the same `first`/`next`
+  ## chain), held as the ordered map of its elements to `true`, so its
+  ## insertion order is the OrderedTable's (PRC-42h). `incl` of a present
+  ## element keeps its position, as `[]=` of a present key does; `excl`
+  ## rebuilds the chain without it, as OrderedTable `del` does.
+  IRType(kind: itTable, tabKeyTy: elemTy, tabValTy: tBool(),
+         tabFlavor: tfOrdered, tabOrdSet: true)
+
+proc isOrdSetTy*(ty: IRType): bool =
+  ## RFC-0016 114ac''. `ty` is an `OrderedSet` (`tOrderedSet`).
+  ty != nil and ty.kind == itTable and ty.tabOrdSet
+
 proc tSet*(elemTy: IRType): IRType =
   IRType(kind: itSet, setElemTy: elemTy)
 
@@ -4607,6 +4623,7 @@ proc isRenderableFlavoredParamTy*(ty: IRType): bool =
     # seq witness (`toDeque`); top level only.
     return ty.seqElemTy.kind in {itInt, itFloat32, itFloat64, itBool, itString} and
       isRenderableWitnessTy(tSeq(ty.seqElemTy))
+  ## RFC-0016 114ac'': an `OrderedSet` too (`readOrderedSetAs`).
   ty.kind == itTable and ty.tabFlavor in {tfOrdered, tfCount} and
     isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)
 
@@ -4775,7 +4792,10 @@ proc isRenderableWitnessTy*(ty: IRType): bool =
     # RFC-0016 PRC-42f: an OrderedTable / CountTable too (nested in a field:
     # `readOrderedTableAs`, `readCountTableAs`, and the cell arms of
     # `readCellField`).
-    ty.tabFlavor in {tfPlain, tfOrdered, tfCount} and
+    # RFC-0016 114ac'': an OrderedSet's witness is rendered at the top level
+    # only (`isRenderableFlavoredParamTy`, `readOrderedSetAs`); nested in a
+    # field no reader builds one.
+    ty.tabFlavor in {tfPlain, tfOrdered, tfCount} and not ty.tabOrdSet and
       isRenderableTableTy(ty.tabKeyTy, ty.tabValTy)   ## leaf-only (no recursion)
   of itSet:
     isRenderableSetElemTy(ty.setElemTy)             ## leaf-only (no recursion)
@@ -4957,7 +4977,7 @@ proc `==`*(a, b: IRType): bool =
   of itArray: a.size == b.size and a.elemTy == b.elemTy
   of itSeq:   a.seqElemTy == b.seqElemTy and a.seqDeque == b.seqDeque
   of itTable: a.tabKeyTy == b.tabKeyTy and a.tabValTy == b.tabValTy and
-    a.tabFlavor == b.tabFlavor
+    a.tabFlavor == b.tabFlavor and a.tabOrdSet == b.tabOrdSet
   of itSet:   a.setElemTy == b.setElemTy
   of itBitSet: a.bsElemTy == b.bsElemTy and                ## RFC-0005 S8bq
     bitSetDomain(a.bsElemTy) == bitSetDomain(b.bsElemTy)
@@ -5041,7 +5061,9 @@ proc `$`*(t: IRType): string =
   of itTable:
     case t.tabFlavor
     of tfPlain:   "Table[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"
-    of tfOrdered: "OrderedTable[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"
+    of tfOrdered:
+      if t.tabOrdSet: "OrderedSet[" & $t.tabKeyTy & "]"
+      else: "OrderedTable[" & $t.tabKeyTy & ", " & $t.tabValTy & "]"
     of tfCount:   "CountTable[" & $t.tabKeyTy & "]"
   of itSet:
     "HashSet[" & $t.setElemTy & "]"

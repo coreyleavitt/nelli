@@ -2761,7 +2761,8 @@ const renderAsChoicesVersion* = "12"
 ## - RFC-0016 slice 114ac' (964->965): a `for` over a Table's `pairs`/`keys`/`values` whose body cannot write the table (`bodyKeepsContainer`: the table is reached from a variable and `mayWriteRoot` finds no write of that root in the body) no longer emits the iterator's length-assert check or the key-removal check (both false on every path); the removal check's decline is no longer a parse record of such a loop. A concolic follow records two fewer decisions per iteration, so a decision after the loop is within the bridge's attempt bound. Key bytes unchanged.
 ## - RFC-0016 slice 114ac''' (965->966): a `for` over a Table/OrderedTable lowers to a counted `while` (`IRStmt.wCounted`), which the concrete follow unwinds past `maxLoopUnwind` while the run's pins decide every guard: a table of five or more entries is followed to its exit, and the decisions after the loop are flippable instead of cut (`ckLoopUnwindFollow`). `maxLoopUnwind` still cuts every other loop and an open guard on the tail walk. A flip's optimistic relaxation never drops a counted loop's exit fact (`ConcolicBranchRecord.relaxFloor`): every term after the loop was computed for the replay's trip count, so a model past the exit is off-path by construction, and such a flip is not attempted through relaxation. The table's key facts are spelled for every position of a table built by stores from the empty one (`max(maxLoopUnwind, domain length)`).
 ## - RFC-0016 slice 114ac^5 (966->967): the concrete follow's havoc for an unbound module-level global is a value of its declared type (`vGlobalTy`), not an `int`; an `add` to a module-level seq on a replay no longer reports `weInternalWalkerFault`.
-const symexWalkerVersion* = "967"
+## - RFC-0016 slice 114ac'' (967->968): `OrderedSet[T]` is walked as an OrderedTable of element->true (`tabOrdSet`), keyed `:ordset`; incl/excl/contains/len/card/items and `toOrderedSet` are modelled in insertion order.
+const symexWalkerVersion* = "968"
   ## RFC-0016 W3-z int2: the lanes above were each bumped from their own
   ## base; integration renumbers them into one sequence (311 + one per
   ## lane bump, in merge order), so 340 is the first walker of the merged
@@ -8555,7 +8556,7 @@ proc canonicalize*(t: IRType): string =
     "Ty<Tb:" & canonicalize(t.tabKeyTy) & ";" & canonicalize(t.tabValTy) &
       (case t.tabFlavor    # PRC-42b: a plain table's key is unchanged
        of tfPlain: ""
-       of tfOrdered: ":ordered"
+       of tfOrdered: (if t.tabOrdSet: ":ordset" else: ":ordered")
        of tfCount: ":count") & ">"
   of itSet:
     "Ty<Se:" & canonicalize(t.setElemTy) & ">"

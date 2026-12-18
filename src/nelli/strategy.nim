@@ -583,6 +583,26 @@ proc orderedTables*[K, V](keyStrat: Strategy[K], valStrat: Strategy[V],
     result = initOrderedTable[K, V]()
     drawTableEntries(src, result, keyStrat, valStrat, minSize, maxSize))
 
+template drawSetElems(src: var DataSource; acc: untyped;
+                      elemStrat: untyped; minSize, maxSize: int) =
+  ## The element draws of `sets` and `orderedSets`: a continue boolean before
+  ## each element (forced true below `minSize`, false at `maxSize`), each
+  ## element inserted with `incl` in draw order, then a final `false`. One
+  ## protocol, so both shrink alike (an element span at a time).
+  var iter = 0
+  while true:
+    src.startSpan(labelSetEntry)
+    let p = if iter < minSize: 1.0
+            elif iter >= maxSize: 0.0
+            else: 0.9
+    if not src.drawBoolean(p):
+      src.endSpan()
+      break
+    acc.incl(elemStrat.run(src))
+    src.endSpan()
+    inc iter
+  autoLabel(labelLen("set-size", iter, minSize, maxSize))
+
 proc sets*[T](elemStrat: Strategy[T],
               minSize = 0, maxSize = 16): Strategy[HashSet[T]] =
   ## A `HashSet[T]` strategy: generated element-at-a-time with per-element
@@ -593,19 +613,20 @@ proc sets*[T](elemStrat: Strategy[T],
                       ";min=" & $minSize & ";max=" & $maxSize,
     run: proc(src: var DataSource): HashSet[T] =
     result = initHashSet[T]()
-    var iter = 0
-    while true:
-      src.startSpan(labelSetEntry)
-      let p = if iter < minSize: 1.0
-              elif iter >= maxSize: 0.0
-              else: 0.9
-      if not src.drawBoolean(p):
-        src.endSpan()
-        break
-      result.incl(elemStrat.run(src))
-      src.endSpan()
-      inc iter
-    autoLabel(labelLen("set-size", iter, minSize, maxSize)))
+    drawSetElems(src, result, elemStrat, minSize, maxSize))
+
+proc orderedSets*[T](elemStrat: Strategy[T],
+                     minSize = 0, maxSize = 16): Strategy[OrderedSet[T]] =
+  ## An `OrderedSet[T]` strategy: the draws of `sets` (so it shrinks as
+  ## `sets` does, toward the empty set), included in draw order. A repeated
+  ## element keeps its first position, as `OrderedSet`'s `incl` has it, so
+  ## `len` may be below the iteration count.
+  Strategy[OrderedSet[T]](
+    constraintDigest: "orderedSets:elem=" & elemStrat.constraintDigest &
+                      ";min=" & $minSize & ";max=" & $maxSize,
+    run: proc(src: var DataSource): OrderedSet[T] =
+    result = initOrderedSet[T]()
+    drawSetElems(src, result, elemStrat, minSize, maxSize))
 
 proc bitsets*[T: Ordinal](): Strategy[set[T]] =
   ## A strategy for Nim's built-in `set[T]` bitset: draws an include-boolean

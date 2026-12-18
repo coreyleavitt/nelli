@@ -110,6 +110,8 @@ proc stdName(name: string): NimNode =
   of "readTableAs": bindSym"readTableAs"   # RFC-0005 S8ar
   of "readOrderedTableAs": bindSym"readOrderedTableAs"   # RFC-0016 PRC-42d
   of "readCountTableAs": bindSym"readCountTableAs"       # RFC-0016 PRC-42e
+  of "readOrderedSetAs": bindSym"readOrderedSetAs"       # RFC-0016 114ac''
+  of "OrderedSet": bindSym"OrderedSet"                   # RFC-0016 114ac''
   of "Deque": bindSym"Deque"                             # RFC-0016 PRC-42f
   of "toDeque": bindSym"toDeque"                         # RFC-0016 PRC-42f
   of "OrderedTable": bindSym"OrderedTable"               # RFC-0016 PRC-42d
@@ -719,7 +721,20 @@ proc emitTyAndReaderShared(ty: IRType, path: string,
   of itTable:
     # Phase 5 cycle 5: Table[string, int]. RFC-0005 S8z: and every other
     # renderable value type, read through `readTableAs[K, V]` (S8ar).
-    if ty.tabFlavor == tfOrdered and isRenderableTableTy(ty.tabKeyTy, ty.tabValTy):
+    if ty.tabOrdSet and isRenderableTableTy(ty.tabKeyTy, ty.tabValTy):
+      # RFC-0016 114ac'': a parameter `OrderedSet[K]` (top level only): the
+      # keys of its map's witness.
+      let (keyTyNode, _) = emitTyAndReader(ty.tabKeyTy, path, witId)
+      (newTree(nnkBracketExpr, stdName("OrderedSet"), keyTyNode),
+       newCall(newTree(nnkBracketExpr, stdName("readOrderedSetAs"),
+                       copyNimTree(keyTyNode)),
+               witId, newLit(path)))
+    elif ty.tabOrdSet:
+      let (keyTyNode, _) = emitTyAndReader(ty.tabKeyTy, path, witId)
+      (newTree(nnkBracketExpr, stdName("OrderedSet"), keyTyNode),
+       unrenderedReader("OrderedSet witness reader for " & $ty &
+                        " not yet implemented"))
+    elif ty.tabFlavor == tfOrdered and isRenderableTableTy(ty.tabKeyTy, ty.tabValTy):
       # RFC-0016 PRC-42d: a parameter `OrderedTable[K, V]` (top level only,
       # `demoteUnrenderableWitnessTy`): the entries of the Table's witness,
       # in the flavor's own type.

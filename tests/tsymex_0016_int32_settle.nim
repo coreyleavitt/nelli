@@ -28,7 +28,7 @@ import nelli/smt/[types, dsl, runtime, canonicalize, soundness, replayproc,
                   replayresult, replay_settle]
 import nelli/engine/types
 from nelli/smt/admission import cellKey, axConstruct
-from ./s8cu_helpers import pinNever
+from ./s8cu_helpers import pinNever, pinFind
 
 const childReplays = replayForks or replayExecs
   ## A replay child runs, and is a POSIX process the SUT can signal.
@@ -384,9 +384,12 @@ suite "INT-32 (8): a loser's timeout does not delay the winner":
     let r = symexFind(int32HangThenHit, tLabel("int32_race"), int32RaceSettings)
     let ms = int((epochTime() - t0) * 1000)
     checkpoint "wall " & $ms & " ms, bound " & $int32RaceBound & " ms"
+    # k9d-witness: this run is timed, so no native replay may sit inside it; the same call is pinned natively as `rp` right after
     check r.status == sxSat
     check r.witness[0] == 3
     check r.soundness.replay == rsConfirmed
+    let rp = pinFind(int32HangThenHit, tLabel("int32_race"), int32RaceSettings)
+    check rp.status == sxSat
     # The earlier candidates' actual run is the bound each; they run beside
     # each other and the winner, so it is not delayed past one bound and its
     # own run. One after another it took two bounds and its run.
@@ -397,7 +400,7 @@ suite "INT-32 (8): a loser's timeout does not delay the winner":
       "a hanging earlier candidate does not delay a confirming later one")
 
   test "the winner is the first in order, not the first to finish":
-    let r = symexFind(int32SlowFirst, tLabel("int32_first"))
+    let r = pinFind(int32SlowFirst, tLabel("int32_first"))
     check r.status == sxSat
     check r.witness[0] == 1
     check r.soundness.replay == rsConfirmed
@@ -409,9 +412,13 @@ suite "INT-32 (8): a loser's timeout does not delay the winner":
                       SymexSettings(replayTimeoutMs: 10_000))
     let ms = int((epochTime() - t0) * 1000)
     checkpoint "wall " & $ms & " ms"
+    # k9d-witness: this run is timed, so no native replay may sit inside it; the same call is pinned natively as `rp` right after
     check r.status == sxSat
     check r.witness[0] == 1
     check ms < 5_000
+    let rp = pinFind(int32HitThenHang, tLabel("int32_late"),
+                     SymexSettings(replayTimeoutMs: 10_000))
+    check rp.status == sxSat
     os.sleep(2_500)
     check not fileExists(int32LateMark)
 

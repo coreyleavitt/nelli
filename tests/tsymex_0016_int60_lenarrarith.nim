@@ -50,7 +50,7 @@ suite "INT-60: `len` of an array as an arithmetic operand is exact":
   test "walker 417: the version floor":
     check parseInt(symexWalkerVersion) >= 417
   test "control: `len` of an array in a comparison is exact (sat)":
-    let r = symexFind(i60Cmp, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(i60Cmp, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " trusted=" & $r.trusted & " errors " & $r.errors
     check r.trusted
     check r.status == sxSat

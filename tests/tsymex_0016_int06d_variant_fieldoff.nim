@@ -79,6 +79,7 @@ template ubOnly(fn: untyped) =
   checkpoint $r.status & " " & show(r.errors)
   check r.status != sxSat
   check not (r.status == sxUnsat and r.trusted)
+  # k9d-witness: the target is tUndefined, an inactive-member read that is undefined behaviour in C++ with no defined native outcome to replay
   check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
 
 suite "INT-06d: a variant element's unchecked state at a symbolic index":

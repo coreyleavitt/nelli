@@ -59,7 +59,7 @@ suite "INT-64: a `toTable` table is exact":
     check parseInt(symexWalkerVersion) >= 422
   let all = exhaustive(toSeq(low(int8) .. high(int8)))
   test "control: a table built by `initTable` and `[]=` is exact (sat)":
-    let r = symexFind(i64Init, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(i64Init, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " trusted=" & $r.trusted & " errors " & $r.errors
     check r.trusted
     check r.status == sxSat
@@ -68,7 +68,7 @@ suite "INT-64: a `toTable` table is exact":
                      tLabel("hit"), all)
     check r.status == sxSat
   test "`{1: t, 2: 3}.toTable`: `len + x[1] == 9` is exact (sat)":
-    let r = symexFind(i64ToTableLen, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(i64ToTableLen, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " trusted=" & $r.trusted & " errors " & $r.errors
     check r.trusted
     check r.status == sxSat
@@ -77,12 +77,12 @@ suite "INT-64: a `toTable` table is exact":
                      tLabel("hit"), all)
     check r.status == sxUnsat
   test "`for k, v in items(s)` over a seq of tuples is exact (sat)":
-    let r = symexFind(i64SeqUnpack, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(i64SeqUnpack, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " trusted=" & $r.trusted & " errors " & $r.errors
     check r.trusted
     check r.status == sxSat
   test "`for k, v in items([...])` over an array of tuples is exact (sat)":
-    let r = symexFind(i64ArrUnpack, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(i64ArrUnpack, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " trusted=" & $r.trusted & " errors " & $r.errors
     check r.trusted
     check r.status == sxSat

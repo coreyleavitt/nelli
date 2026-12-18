@@ -142,6 +142,7 @@ suite "INT-22: the splat runs in a child":
       # `pinExact` runs the witness in this process, which `quit` would end:
       # the same judgement, with the native run in a child of this binary.
       let res = symexFind(quitAfter, tLabel("hit"))
+      # k9d-witness: replayed natively by pinJudge(res, ...) below, in a child (runCrashForm); pinFind refuses a SUT that quits, which would end this process
       check res.status == sxSat
       check res.trusted
       proc runW(w: typeof(res.witness)): NativeRun =

@@ -51,12 +51,14 @@ suite "INT-69: an undefined answer that native reproduces is the row's":
     test "a `{.noinit.}` read before a write (`ubIndeterminateRead`)":
       let r = judged(i69Noinit, cellKey(axDefinedness, "read/uninitialised"),
                      {UbKind(ubIndeterminateRead)})
+      # k9d-witness: r comes from `judged`, a template over pinExactImpl, which replays the witness natively
       check r.status == sxSat
       check not r.trusted
       check UbKind(ubIndeterminateRead) in r.soundness.undefinedKinds
   test "an opaque foreign body (`ubTailUnverified`)":
     let r = judged(i69Opaque, cellKey(axDefinedness, "call/opaqueBody"),
                    {UbKind(ubTailUnverified)})
+    # k9d-witness: r comes from `judged`, a template over pinExactImpl, which replays the witness natively
     check r.status == sxSat
     check not r.trusted
 

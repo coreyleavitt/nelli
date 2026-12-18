@@ -19,7 +19,7 @@ suite "r3":
     proc inner(w: int): int = int(R(w))
     proc outer(v: int) =
       if inner(v) == 300: symexTarget("hit")
-    let x = symexFind(outer, tLabel("hit"))
+    let x = pinFind(outer, tLabel("hit"))
     checkpoint show(x.errors)
     check x.status in {sxRaised, sxUnsat, sxSat, sxUnknown}
   test "y":

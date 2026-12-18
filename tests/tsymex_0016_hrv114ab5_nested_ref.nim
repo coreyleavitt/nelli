@@ -21,6 +21,7 @@ import std/[unittest, strutils, sets]
 import nelli
 import nelli/concolic
 import nelli/symex
+import ./s8cu_helpers
 
 type
   InnerR = ref object
@@ -143,11 +144,11 @@ suite "114ab5 nested ref fields of derived objects":
     check nilHits > 0
     check liveHits > 0
     # the free binding models nil exactly: each arm is satisfiable
-    check symexFind(pFree, tLabel("free_nil")).status == sxSat
-    check symexFind(pFree, tLabel("free_live")).status == sxSat
+    check pinFind(pFree, tLabel("free_nil")).status == sxSat
+    check pinFind(pFree, tLabel("free_live")).status == sxSat
   test "a ref actual in a frame-owned slot is walked; its writes are the heap's":
     check "tup_51" in natHits
-    let r = symexFind(pTup, tLabel("tup_51"))
+    let r = pinFind(pTup, tLabel("tup_51"))
     var parts: seq[string]
     for e in r.errors: parts.add $e.kind & ": " & e.msg
     checkpoint $r.status & " [" & parts.join(", ") & "]"

@@ -170,7 +170,7 @@ suite "PRC-07: --boundChecks:off":
     check not r.errors.named(feCheckOption)
 
   test "the out-of-bounds side is a finding with its site, the run stays trusted":
-    let r = symexFind(sutSeqRead, tLabel("hit"))
+    let r = pinFind(sutSeqRead, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.witness[0] == 2
@@ -185,6 +185,7 @@ suite "PRC-07: --boundChecks:off":
   test "tUndefined asks for the out-of-bounds input (seq write, array)":
     for r in [symexFind(sutSeqOob, tUndefined({UbKind(ubArrayOutOfBounds)})),
               symexFind(sutArrOob, tUndefined({UbKind(ubArrayOutOfBounds)}))]:
+      # k9d-witness: the target is tUndefined, an out-of-bounds access that is undefined behaviour natively; its UB is pinned by pinDecline above
       check r.status == sxSat
       check not r.trusted
       check r.soundness.undefinedKinds == {UbKind(ubArrayOutOfBounds)}

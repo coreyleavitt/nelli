@@ -90,14 +90,14 @@ suite "int6 D1b: the walk budget charges each query's fixed cost":
     pinCap(filterHooked, "ckWalkWork", tLabel("hit"), cut4)
 
   test "a loop over plain values no longer explodes: under the cut it is trusted":
-    let r = symexFind(filterNested, tLabel("hit"), cut)
+    let r = pinFind(filterNested, tLabel("hit"), cut)
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check r.trusted
     check not r.errors.named(beBudgetExhaustedPrune)
 
   test "within the budget the answer is unchanged":
-    let r = symexFind(filterNested, tLabel("hit"), whole)
+    let r = pinFind(filterNested, tLabel("hit"), whole)
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check r.trusted

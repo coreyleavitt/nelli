@@ -292,7 +292,7 @@ suite "int6-u: a routine at the module's level inside a template's push":
 
   test "a chain within the read depth is read, not declined":
     check native(outerCapATop(7)) == "hit"
-    let r = symexFind(outerCapATop, tLabel("hit"))
+    let r = pinFind(outerCapATop, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted
@@ -305,7 +305,7 @@ suite "int6-u: a routine at the module's level inside a template's push":
 
   test "a routine a non-pushing local template produces is read (control)":
     check native(outerProd(7)) == "hit"
-    let r = symexFind(outerProd, tLabel("hit"))
+    let r = pinFind(outerProd, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.trusted

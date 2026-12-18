@@ -134,7 +134,7 @@ template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
 ## Never a trusted verdict that the replay would refute: not unsat, and not
 ## a trusted sat (an unheld message cannot be driven by a witness).
 template notWrong(f: untyped) =
-  let r = symexFind(f, tLabel("hit"))
+  let r = pinFind(f, tLabel("hit"))
   check r.status != sxUnsat
   check not (r.status == sxSat and r.trusted)
 

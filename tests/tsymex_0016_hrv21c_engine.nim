@@ -314,7 +314,7 @@ suite "RFC-0016 HRV-21c: an except arm nested in another (C++ crash)":
 
   test "inside the inner arm, before it is left (sat on both)":
     when defined(cpp):
-      check symexFind(ncInside, tLabel("inside")).status == sxSat
+      check pinFind(ncInside, tLabel("inside")).status == sxSat
     else:
       check pinFind(ncInside, tLabel("inside")).status == sxSat
 

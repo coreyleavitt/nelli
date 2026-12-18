@@ -460,7 +460,7 @@ template raises(fn: untyped) =
   check not r.errors.named(feCheckOption)
 
 template exactSeven(fn: untyped) =
-  let r = symexFind(fn, tLabel("hit"), pinSettingsConst)
+  let r = pinFind(fn, tLabel("hit"), pinSettingsConst)
   checkpoint show(r.errors)
   check r.status == sxSat
   check r.trusted
@@ -554,7 +554,7 @@ suite "PRC-07: --fieldChecks:off":
       check not r.errors.named(feCheckOption)
 
   test "the in-branch side of a pick is exact, the other side is its own":
-    let r = symexFind(sutPick, tLabel("hit"))
+    let r = pinFind(sutPick, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.witness[0] == 5
@@ -587,7 +587,7 @@ suite "PRC-07: --fieldChecks:off":
     # `ubInactiveVariantField`; the walker holds no active-member state, so
     # the side is declined on its own path (`fieldChecksOffLayout`) on cpp.
     # On c the bytes `a` and `b` share are the active arm's: exact.
-    let r = symexFind(sutWrongWrite, tLabel("hit"))
+    let r = pinFind(sutWrongWrite, tLabel("hit"))
     checkpoint show(r.errors)
     check r.undefined.len == 0
     check not r.errors.named(feCheckOption)
@@ -602,7 +602,7 @@ suite "PRC-07: --fieldChecks:off":
   test "a read through the discriminator's branch after a wrong-branch write":
     # C++: `x.b = 5` made `b` the active member; `x.a` is then an inactive
     # member read, undefined where it happens. C: the same bytes.
-    let r = symexFind(sutWrongWriteReadOwn, tLabel("hit"))
+    let r = pinFind(sutWrongWriteReadOwn, tLabel("hit"))
     checkpoint show(r.errors)
     when defined(cpp):
       check r.status != sxSat
@@ -634,7 +634,7 @@ suite "PRC-07: --fieldChecks:off":
     # cpp: the member becomes active (defined); c: the active `a` covers every
     # byte of `b`. The ref carries the active member and the image, so both
     # are exact and trusted.
-    let r = symexFind(sutRefWrongWrite, tLabel("hit"))
+    let r = pinFind(sutRefWrongWrite, tLabel("hit"))
     checkpoint show(r.errors)
     check r.undefined.len == 0
     check r.status == sxSat
@@ -652,6 +652,7 @@ suite "PRC-07: --fieldChecks:off":
   test "tUndefined asks for the wrong-branch input (cpp), nothing on c":
     let r = symexFind(sutPick, tUndefined({UbKind(ubInactiveVariantField)}))
     when defined(cpp):
+      # k9d-witness: the target is tUndefined, an inactive-member read that is undefined behaviour in C++ and has no defined native outcome to replay
       check r.status == sxSat
       check r.witness[0] <= 0
       check r.soundness.undefinedKinds == {UbKind(ubInactiveVariantField)}
@@ -659,7 +660,7 @@ suite "PRC-07: --fieldChecks:off":
       check r.status != sxSat
 
   test "a branch-changing discriminator write holds the old bytes":
-    let r = symexFind(sutDiscChange, tLabel("hit"))
+    let r = pinFind(sutDiscChange, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.witness[0] == 3
@@ -672,7 +673,7 @@ suite "PRC-07: --fieldChecks:off":
   test "a branch-changing discriminator write through a ref is exact":
     # c: the union image carries the bytes; cpp: the old member stays active
     # and the walker havocs the new arm's fields (`feUncheckedDiscBytes`)
-    let r = symexFind(sutRefDiscChange, tLabel("hit"))
+    let r = pinFind(sutRefDiscChange, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.witness[0] == 3
@@ -692,7 +693,7 @@ when not defined(cpp):
 
   template indeterminate(fn: untyped) =
     scrub()
-    let r = symexFind(fn, tLabel("hit"))
+    let r = pinFind(fn, tLabel("hit"))
     checkpoint $r.status & " " & $r.soundness & " " & show(r.errors)
     check r.status == sxSat
     check not r.trusted
@@ -706,7 +707,7 @@ when not defined(cpp):
     ## with the havoc decline, as a `{.noinit.}` read does. Never trusted,
     ## never an exact verdict.
     scrub()
-    let r = symexFind(fn, tLabel("hit"))
+    let r = pinFind(fn, tLabel("hit"))
     checkpoint $r.status & " " & $r.soundness & " " & show(r.errors)
     check not r.trusted
     check r.status in {sxSat, sxUnknown}
@@ -977,7 +978,7 @@ when not defined(cpp):
       # sxUnknown (`tsymex_0016_wa_undefined_e2e`, `tsymex_0016_k10aa_axis`:
       # only the scrubbed stack confirms one). Either way it is never trusted.
       scrub()
-      let r = symexFind(sutCtorResult, tLabel("hit"))
+      let r = pinFind(sutCtorResult, tLabel("hit"))
       checkpoint $r.status & " " & $r.soundness & " " & show(r.errors)
       check r.status in {sxUnknown, sxSat}
       check not r.trusted

@@ -49,7 +49,7 @@ suite "INT-67: a borrowed `.` on a distinct object is exact":
                      tLabel("hit"), all)
     check r.status == sxUnsat
   test "a distinct parameter's fields":
-    let r = symexFind(i67Param, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(i67Param, tLabel("hit"), pinSettingsConst)
     checkpoint $r.status & " trusted=" & $r.trusted & " errors " & show(r.errors)
     check r.status == sxSat
     check r.trusted

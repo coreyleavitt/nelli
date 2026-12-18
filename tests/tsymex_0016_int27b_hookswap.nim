@@ -135,6 +135,7 @@ suite "INT-27b: a SUT that replaces unhandledExceptionHook while it runs":
   test "a label hit after the hook is cleared, then a panic: confirmed":
     let r = symexFind(hsLabelThenPanic, tLabel("hs"))
     checkpoint $r.status & " " & $r.soundness
+    # k9d-witness: the SUT panics with the hook cleared right after the label, so an in-process native run would end this process; the engine's child replay is asserted below (rsConfirmed)
     check r.status in {sxSat, sxRaised}
     check r.soundness.replay == rsConfirmed
 

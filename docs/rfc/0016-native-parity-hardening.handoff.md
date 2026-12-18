@@ -9230,3 +9230,72 @@ Neighbours, all green at 599f11c9: prc42f_containers 27/27, k4c_cells
 10/10, prc42d_containers 10/10, hrv114acpp2_ordered_set 19/19,
 phase15_CR2_cachekey 12/12, prc42c_deque 15/15, rfc0005_s8am_remainder
 29/29 (char and `array[1..3, int]` parameters), hrv81_shapes 11/11.
+
+## 2026-12-17 Slice 114ab10': Option payloads of float, string and ref -- wip/w5-xconj
+
+Closes the decline 114ab10 left: an `Option` field whose payload is a float,
+a string or a ref declined the whole parameter (every steered goal
+concretized it, 58 times a run). Commits ee7b087e (RED), c70d9fde, 26246362,
+db82642c, ea8f4356, cbf884ff. Walker 969 -> 971.
+
+Shapes (runtime.nim). `isOptionTuple` accepts `(val, has)` with `val` an
+int, float or string, and `isRefOption` the one-field `(val: ref T)` that
+PRC-42b gives `Option[ref T]`: none is the nil `val`, and there is no `has`
+cell, because `std/options`' `some` rejects nil and a derived ref always
+allocates, so some(nil) is not a value. `optNoneOf`/`optSomeOf` build each
+kind; the bound cells match `flattenConcolic` (val then has, or val alone).
+`optFreshOk` takes the recorded arm and skips it: that arm binds from the
+trace, only the untaken one must be fresh-bindable.
+
+Fresh float and string payloads (26246362). An untaken float/string some
+arm is bound fresh under the domain of the strategy that draws it:
+- clLeaf carries `lDraw: seq[ChoiceNode]`. At macro time `leafLayoutBase`
+  fills it only for a bare `floats(..)`/`strings(..)` call whose arguments
+  are closed (`closedArg`: literals, constants, routines, types), through
+  `concolicLeafDraw`, which runs the strategy once and keeps its single
+  recorded node; that node's `floatC`/`strC` is the strategy's domain.
+  A mapped, filtered, table or binder-dependent leaf gets none.
+- `freshLeafNode` admits an identity leaf with a float node, or a string
+  node whose alphabet is ASCII (`concolicStringRepresentable`).
+- `bindFresh` makes the variable and adds `concolicFloatDomain` /
+  `concolicStringDomain` to both the initial path condition and the
+  unrepairable set, so relaxation never drops the domain.
+- `emitFresh` turns the model back into a draw (`floatChoice` /
+  `stringChoice`) after a `permits` check; an off-domain model raises.
+
+c70d9fde was green only because it edited the RED test: the float and
+string none-to-some goals became decline pins and `unrelatedCoverage == 0`
+was loosened to `<= solvedOptimistic`. 26246362 reverted those edits and
+made the original goals pass instead. Walker 971 (db82642c) also corrects
+the 970 history line, which had said none-to-some held for int payloads
+only.
+
+Named declines, each pinned to its exact outcome (ea8f4356): a mapped or
+filtered float payload (optimistic, unrelated, replay stays none); a mapped
+or filtered string payload, a non-ASCII alphabet and a raising strategy
+(`cfoUnsat`, not applicable: no relaxation keeps a string equality
+satisfiable over the none arm's ""); a binder-dependent float payload (the
+none-to-some flip declines, the recorded some stays exact); `Option[float32]`
+(not admitted: `cfoUnmodelable` from either arm; admitting it needs a
+float32 fresh binding).
+
+Slice test `tsymex_0016_hrv114ab10p_option_payloads`: 32/32.
+
+Mutations (each reverted): (a) no `itFloat64` in `isOptionTuple`: 12
+checks fail; (b) no `itString`: 10; (c) no `isRefOption`: 5; (d) no
+recorded-arm skip: survived, killed by the new "a mapped float payload's
+recorded some still flips to none"; (e) a ref none allocates: 4; (f) no
+float domain: the above-max and claims-nothing twins; (g) no string domain:
+the length-bound twins; (h) no `closedArg` guard: a compile error in the
+flatMap `boundF` test; (i1) no `lDraw.len != 1` in `freshLeafNode`: an
+IndexDefect in 7 checks; (i2) the one-draw check in `concolicLeafDraw`
+survived and was removed in cbf884ff (a bare `floats`/`strings` call
+records exactly one node, and `freshLeafNode` guards the length).
+
+Neighbours, all green at cbf884ff: hrv114ab10_distinct_option 9/9,
+hrv114ab9_nilable_ref 8/8, hrv114ab2_derived_fields 9/9,
+hrv114ab_derived_objects 8/8, hrv114n2_float_values 8/8,
+tfuzzconcolicbridge 13/13, g1b_concolic 15/15, phase15_CR2_cachekey 12/12,
+tderive 33/33. Every plain `floats()`/`strings()` leaf in a derived layout
+now runs one generate when the layout is built; no neighbour came near its
+bound, but no before-and-after timing was taken.

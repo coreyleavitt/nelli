@@ -9558,3 +9558,16 @@ and its twin in `tsymex_0016_hrv13h_mtblcost`. Verified on eos, c and cpp: 36
 suites (flipclock, mtblcost, mappedtbl, flipmemo, every concolic/flip suite, CR2
 cachekey, k2a, crh07, d3, n36, k9d) all rc=0 failed=0; no verdict moved, so no
 `symexWalkerVersion` bump.
+
+### W-41n closure: the gSym unit rise is process-global solver state, not the circuit (2026-12-18)
+
+The one check that rose under W-41n2, gSym (8.86M to 12.38M `ownContextUnits`), was traced to the end and needs no source change. Measured on eos, backend c, parent 694a5942 against 32086176:
+
+- **Same query.** The expensive query (parent call 35, HEAD call 71) is the same in both trees: same assertion DAG (length 12147, same hash), same Z3 AST-id creation order, same rlimit bound (250M), first share never exhausted, no assumptions, sat. W-41n's contract holds: a window wider than 64 fields builds the parent's circuit.
+- **The difference is outside the query.** Re-solved three times in fresh contexts within each process, the identical assertions cost 10,979,940 units in the parent's process and 12,228,161 in HEAD's. Each figure is stable within its process. So the count follows process-global Z3 state shaped by what ran earlier (35 against 71 prior queries), the effect S8cj recorded, not anything W-41n builds.
+- **Earlier explanations were wrong.** A second `pathRoots` build costs 0 units. The 7.40M "facts probe off" reading came from a run killed at 900 s. The parent's in-run 8.78M is itself a favourable history, not the query's own cost.
+
+Disposition:
+- No 9.75M pin. It would bound Z3's history sensitivity, not anything the product owes. gSym stays under its sourced 3x total-unit ceiling (37.14M).
+- W-41n stands: total cost for the 15 checks went from 125.2M to about 101M.
+- Probes: `$S/w41n7-zdump6.nim`, `$S/w41n7-final-instr.diff`. eos logs: `er-w41n6-*`, `er-w41n7-*`.

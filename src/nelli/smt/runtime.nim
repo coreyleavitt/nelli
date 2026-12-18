@@ -16543,8 +16543,63 @@ const defaultFlipRLimit* = 14_000_000'u
   ## alone) cut the `w3z_r4` Unsat to `cfoTimedOut`, a verdict the clock had
   ## never cut on a quiet host.
 
+type
+  FlipKey* = tuple[rlimit: uint, roots: seq[int]]
+    ## RFC-0016 HRV-13h cost. A flip query's identity: the step bound it runs
+    ## under and the sorted, distinct ids of its roots in the memo's context.
+
+  FlipVerdict = object
+    status: Z3Status
+    model: Z3Model   ## SAT only: the model, translated into the memo context
+
+  FlipMemoState* = ref object of RootObj
+    ## The payload of a `FlipQueryMemo`: a context of its own (the memo
+    ## context), every root of every query asked translated into it, and the
+    ## verdicts. Z3 hash-conses inside a context, so two roots are one AST
+    ## exactly when they are the same term over the same declarations (a
+    ## declaration is its name AND sort), whichever context built them: the
+    ## key needs no text. `held` keeps each translated root referenced for the
+    ## memo's life, so Z3 never recycles an id a key still names.
+    ctx: Z3Context
+    held: seq[Z3Bool]
+    heldIds: HashSet[int]
+    verdicts: Table[FlipKey, FlipVerdict]
+    asked: HashSet[FlipKey]   ## every key ever asked, stored or not
+
+proc flipMemoState(memo: FlipQueryMemo): FlipMemoState =
+  if memo.state == nil:
+    # `newContext` makes the new context the thread's current one; the
+    # caller's stays current.
+    let prev = currentContext()
+    let st = FlipMemoState(ctx: newContext())
+    setCurrentContext(prev)
+    memo.state = st
+  FlipMemoState(memo.state)
+
+proc flipQueryKey*(memo: FlipQueryMemo; roots: seq[Z3Bool]; rlimit: uint): FlipKey =
+  ## RFC-0016 HRV-13h cost. The key of the query `roots` (a conjunction, so
+  ## a set) under `rlimit`: each root translated into the memo context, its
+  ## id there, sorted and de-duplicated.
+  let st = flipMemoState(memo)
+  result.rlimit = rlimit
+  for r in roots:
+    let t = translate(r, st.ctx)
+    let id = astId(st.ctx, t.raw)
+    result.roots.add id
+    if id notin st.heldIds:
+      st.heldIds.incl id
+      st.held.add t
+  result.roots.sort()
+  var w = 0
+  for i in 0 ..< result.roots.len:
+    if i == 0 or result.roots[i] != result.roots[i - 1]:
+      result.roots[w] = result.roots[i]
+      inc w
+  result.roots.setLen w
+
 proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
-               settings: SymexSettings; z3TimeoutMs: uint):
+               settings: SymexSettings; z3TimeoutMs: uint;
+               queryMemo: FlipQueryMemo):
                tuple[status: Z3Status, m: Z3Model] =
   ## RFC-0016 INT-33 (R1-27, PRC-25). One flip solve, as a walker query:
   ## `conjuncts` and `target` with the run-wide facts every walker query
@@ -16577,8 +16632,38 @@ proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
   var q = conjuncts
   q.add target
   let roots = q & globalRoots(q)
+  # RFC-0016 HRV-13h cost: the bridge's memo. The flip's context is fresh, its
+  # query often the one the last trace asked, so the key is the roots' ids in
+  # the memo context (`flipQueryKey`), never this context's.
+  var key: FlipKey
+  var st: FlipMemoState
+  if queryMemo != nil:
+    key = flipQueryKey(queryMemo, roots, s.budget.queryRLimit)
+    st = flipMemoState(queryMemo)
+    if not st.asked.containsOrIncl(key): inc queryMemo.distinctQueries
+    if key in st.verdicts:
+      let hit = st.verdicts[key]
+      inc queryMemo.hits
+      if hit.status == zsSat:
+        # Sound: the stored model satisfies a query of identical declarations,
+        # so it is a model this solve could have returned.
+        return (zsSat, hit.model.translate(ctx))
+      return (hit.status, Z3Model(nil))
   inc symexZ3CallCount
+  if queryMemo != nil: inc queryMemo.solves
+  let unitsBefore = ownContextUnits
   let r = checkCapped(ctx, roots, s, s.budget.queryRLimit)
+  if queryMemo != nil:
+    # UNSAT and SAT are verdicts whatever the clock did. UNKNOWN is stored
+    # only when the check spent the whole step bound (deterministic), never
+    # when the wall-clock `queryTimeoutMs` may have cut it.
+    if r.status == zsUnsat:
+      st.verdicts[key] = FlipVerdict(status: zsUnsat)
+    elif r.status == zsSat and r.m != nil:
+      st.verdicts[key] = FlipVerdict(status: zsSat, model: r.m.translate(st.ctx))
+    elif r.status == zsUnknown and s.budget.queryRLimit > 0'u and
+         uint(max(ownContextUnits - unitsBefore, 0)) >= s.budget.queryRLimit:
+      st.verdicts[key] = FlipVerdict(status: zsUnknown)
   (r.status, r.m)
 
 proc evalConcolicDrawInt64(m: Z3Model, sv: SymVal): int64 =
@@ -17120,7 +17205,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           settings: SymexSettings = defaultSymexSettings(),
                           maxDraws: int = defaultMaxConcolicDraws,
                           maxRelaxationAttempts: int = defaultMaxRelaxationAttempts,
-                          z3TimeoutMs: uint = defaultZ3TimeoutMs
+                          z3TimeoutMs: uint = defaultZ3TimeoutMs,
+                          queryMemo: FlipQueryMemo = nil
                          ): ConcolicFlipResult =
   ## RFC-fuzzer-nextgen G2 steps 4-5, built entirely on `runConcolicCollectImpl`
   ## (G1b, called once here — no re-implementation of draw-symbolication or
@@ -17209,7 +17295,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var solved = false
   var sawTimeout = false
   let (exactStatus, exactModel) = flipCheck(ctx, target.prefixPc, negatedTarget,
-                                             settings, z3TimeoutMs)
+                                             settings, z3TimeoutMs, queryMemo)
   inc result.flipCounters.solvesRun
   case exactStatus
   of zsSat:
@@ -17244,7 +17330,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if astId(ctx, c.raw) notin dropUn: keep.add c
       keep.add alt.unrep
       let neg = mkAnd(@[not target.observedTruth] & keep)
-      let (st, m) = flipCheck(ctx, pre, neg, settings, z3TimeoutMs)
+      let (st, m) = flipCheck(ctx, pre, neg, settings, z3TimeoutMs, queryMemo)
       inc result.flipCounters.solvesRun
       inc result.flipCounters.crossArmSolves
       case st
@@ -17276,7 +17362,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     while k <= maxRelaxationAttempts and n - k >= target.relaxFloor:
       let relaxed = target.prefixPc[0 ..< (n - k)]
       inc attemptsUsed
-      let (r, m) = flipCheck(ctx, relaxed, negatedTarget, settings, z3TimeoutMs)
+      let (r, m) = flipCheck(ctx, relaxed, negatedTarget, settings, z3TimeoutMs, queryMemo)
       inc result.flipCounters.solvesRun
       case r
       of zsSat:
@@ -17310,7 +17396,7 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     for t in priorTruths: reach.add t   # slice 114o: the path, as above
     for t in target.survivorPc: reach.add t   # slice 114o' (b)
     for t in collected.unrepairableDomains: reach.add t   # 114n'
-    let (st, sm) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs)
+    let (st, sm) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs, queryMemo)
     inc result.flipCounters.solvesRun
     if st == zsSat:
       seenUb.add (f.kind, f.site)

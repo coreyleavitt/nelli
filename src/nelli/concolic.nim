@@ -2024,8 +2024,12 @@ proc memoStore*(m: var FlipMemo; trace: seq[ChoiceNode]; target: int;
   m.keys.add k
   m.results.add r
 
-proc memoizedFlipBridge*(solve: proc (trace: seq[ChoiceNode];
-                                      target: int): ConcolicFlipResult {.closure.};
+proc newFlipQueryMemo*(): FlipQueryMemo = FlipQueryMemo()
+
+proc memoizedFlipBridge*(solve: proc (trace: seq[ChoiceNode]; target: int;
+                                      queryMemo: FlipQueryMemo
+                                     ): ConcolicFlipResult {.closure.};
+                         queryMemo: FlipQueryMemo;
                          z3TimeoutMs: uint; queryTimeoutMs: uint
                         ): ConcolicBridgeEntry =
   ## The bridge of one `concolicAssist`: `solve` behind the flip memo. The memo
@@ -2038,7 +2042,7 @@ proc memoizedFlipBridge*(solve: proc (trace: seq[ChoiceNode];
     var flip: ConcolicFlipResult
     if not memo.memoLookup(trace, targetBranchIndex, flip):
       let started = getMonoTime()
-      flip = solve(trace, targetBranchIndex)
+      flip = solve(trace, targetBranchIndex, queryMemo)
       memo.memoStore(trace, targetBranchIndex, flip, started,
                      z3TimeoutMs, queryTimeoutMs)
     ConcolicBridgeResult(flip: flip, construct: wckIf)
@@ -2181,14 +2185,23 @@ proc concolicAssistImpl(strat, prop, stallRoundsExpr, maxBranchAttemptsExpr: Nim
   # declared HERE (a `var` of the generated block) is destroyed at the end of
   # that block while the bridge, which outlives it, still reads it: at module
   # level a block-scoped `var` is not lifted into an environment.
+  # RFC-0016 HRV-13h cost: the bridge's flip-query verdicts, shared by every
+  # flip the bridge asks (a flip's context is fresh, its query often the same
+  # as the last trace's). A ref, so the bridge's closure and the assist's
+  # `queryMemo` (the tallies a test reads) share one object.
+  let queryMemoSym = genSym(nskLet, "nelliQueryMemo")
+  stmts.add newLetStmt(queryMemoSym, newCall(bindSym"newFlipQueryMemo"))
   stmts.add quote do:
     ConcolicAssist(
+      queryMemo: `queryMemoSym`,
       bridge: guardSolverUnavailable(memoizedFlipBridge(
         proc (nelliTrace: seq[ChoiceNode];
-              nelliTargetBranchIndex: int): ConcolicFlipResult {.closure.} =
+              nelliTargetBranchIndex: int;
+              nelliQueryMemo: FlipQueryMemo): ConcolicFlipResult {.closure.} =
           let nelliBindings = @[`bindingNode`]
-          concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex),
-        defaultZ3TimeoutMs, defaultSymexSettings().budget.queryTimeoutMs)),
+          concolicFlip(`walkSym`, nelliTrace, nelliBindings, nelliTargetBranchIndex,
+                       queryMemo = nelliQueryMemo),
+        `queryMemoSym`, defaultZ3TimeoutMs, defaultSymexSettings().budget.queryTimeoutMs)),
       stallRounds: `stallRoundsExpr`,
       maxBranchAttempts: `maxBranchAttemptsExpr`)
 

@@ -351,6 +351,10 @@ proc d32Gate(o: Option[float32]) {.cover.} =
 
 proc isSome32(o: Option[float32]): bool = o.isSome
 proc isSomeF(o: Option[float]): bool = o.isSome
+
+proc dnGate(o: Option[float]) {.cover.} =
+  if o.isNone: inc bHits
+  else: discard "miss"
 proc isSomeS(o: Option[string]): bool = o.isSome
 
 template noneDeclines(strat, gate, isSome: untyped) =
@@ -384,6 +388,14 @@ proc noneTrace[T](s: Strategy[Option[T]]): seq[ChoiceNode] =
 suite "114ab10' named declines":
   test "DECLINE: a mapped float payload has no domain; none stays none":
     noneDeclines(mappedF, dfGate, isSomeF)
+  test "a mapped float payload's recorded some still flips to none":
+    # the taken arm binds from its own draws; only the untaken arms must be
+    # fresh-bindable, and `none` always is
+    let tr = recordedArm(mappedF, isSomeF, wantSome = true)
+    let f = concolicAssist(mappedF, dnGate).bridge(tr, 0).flip
+    check f.outcome == cfoSolvedExact
+    check f.coverage == ccoIntendedCovered
+    check replayed(mappedF, f.materialized).isNone
   test "DECLINE: a filtered float payload has no domain; none stays none":
     noneDeclines(filteredF, dfGate, isSomeF)
   test "DECLINE: a mapped string payload has no domain; none stays none":

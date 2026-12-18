@@ -630,15 +630,16 @@ proc leafLayoutOf(n: NimNode): NimNode =
       nelliL
 
 proc concolicLeafDraw*[T](s: Strategy[T]): seq[ChoiceNode] =
-  ## RFC-0016 slice 114ab10'. One draw of a one-draw strategy, sampled from a
-  ## fixed seed: its declared constraints are the strategy's domain
-  ## (`ConcolicLayout.lDraw`). Empty when the strategy does not make exactly
-  ## one draw or raises (a constructor whose arguments are inconsistent):
-  ## the leaf then carries no domain and nothing fresh is bound over it.
+  ## RFC-0016 slice 114ab10'. The draws of a bare `floats(..)` /
+  ## `strings(..)` call, sampled once from a fixed seed: the one node's
+  ## declared constraints are the strategy's domain (`ConcolicLayout.lDraw`).
+  ## Empty when the strategy raises (a constructor whose arguments are
+  ## inconsistent): the leaf then carries no domain, and `freshLeafNode`
+  ## binds nothing fresh over it.
   try:
     var ds = newDataSource(initSplitMix64(0'u64))
     discard s.generate(ds)
-    if ds.recorded.len == 1: result = ds.recorded
+    result = ds.recorded
   except CatchableError:
     result = @[]
 

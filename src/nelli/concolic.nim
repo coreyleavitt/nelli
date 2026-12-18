@@ -651,12 +651,17 @@ proc closedArg(n: NimNode): bool =
   of nnkSym:
     n.symKind in {nskConst, nskProc, nskFunc, nskConverter, nskType,
                   nskEnumField, nskTemplate, nskMacro, nskGenericParam}
-  of nnkIdent: false
-  of nnkLambda, nnkProcDef, nnkDo: false
-  else:
+  of nnkCharLit..nnkUInt64Lit, nnkFloatLit..nnkFloat64Lit,
+     nnkStrLit..nnkTripleStrLit, nnkNilLit:
+    true
+  of nnkCall, nnkCommand, nnkInfix, nnkPrefix, nnkPar, nnkTupleConstr,
+     nnkBracket, nnkCurly, nnkDotExpr, nnkBracketExpr, nnkObjConstr,
+     nnkExprColonExpr, nnkExprEqExpr, nnkHiddenStdConv, nnkConv, nnkCast,
+     nnkOpenSymChoice, nnkClosedSymChoice:
     for c in n:
       if not closedArg(c): return false
     true
+  else: false  # k2: fail-closed: false leaves the leaf without lDraw, so its payload is never fresh-bound
 
 proc leafLayoutBase(n: NimNode): NimNode =
   let n = unwrapValueExpr(n)

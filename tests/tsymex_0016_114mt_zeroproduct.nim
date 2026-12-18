@@ -17,6 +17,7 @@ import nelli
 import nelli/symex
 import nelli/smt/runtime
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc prodPos(a: int) =
   let z = float(a) * 0.0
@@ -62,6 +63,8 @@ suite "114mt: the product of an integer-sourced float and a zero":
         ps = r.status
         if lab == "neg" and r.status == sxSat: check r.witness[0] < 0
         if lab == "pos" and r.status == sxSat: check r.witness[0] >= 0
+        if r.status == sxSat:
+          check lab in nativeHits(prodPos(r.witness[0]))   # native replay
       let tu = spend:
         ts = symexFind(twinPos, tLabel(lab)).status
       echo "114mt ", lab, ": product units=", pu, " twin units=", tu
@@ -76,7 +79,9 @@ suite "114mt: the product of an integer-sourced float and a zero":
   test "a negative zero factor flips the sign":
     let r = symexFind(prodNeg, tLabel("neg"))
     check r.status == sxSat
-    if r.status == sxSat: check r.witness[0] >= 0   # -0.0 * +0.0 is -0.0
+    if r.status == sxSat:
+      check r.witness[0] >= 0   # -0.0 * +0.0 is -0.0
+      check "neg" in nativeHits(prodNeg(r.witness[0]))   # native replay
     check symexFind(prodNeg, tLabel("never")).status == sxUnsat
 
   test "an unsigned source times -0.0 is -0.0":

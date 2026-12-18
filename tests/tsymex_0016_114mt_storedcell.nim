@@ -21,6 +21,7 @@ import nelli
 import nelli/symex
 import nelli/smt/runtime
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 type R = ref object
   f: string
@@ -68,7 +69,10 @@ suite "114mt: a read of a stored ref cell asserts no input-cell facts":
     test "the ref program's " & lab & " target costs what the local one's does":
       var rs, ls: SymexStatusKind
       let refUnits = spend:
-        rs = symexFind(refInc, tLabel(lab)).status
+        let r = symexFind(refInc, tLabel(lab))
+        rs = r.status
+        if r.status == sxSat:
+          check lab in nativeHits(refInc(r.witness[0]))   # native replay
       let locUnits = spend:
         ls = symexFind(locInc, tLabel(lab)).status
       echo "114mt ", lab, ": ref units=", refUnits, " local units=", locUnits
@@ -88,3 +92,4 @@ suite "114mt: a read of a stored ref cell asserts no input-cell facts":
       check o != nil
       check o.f.len == 1
       check o.f[0] == '\xfe'
+      check "hi" in nativeHits(paramField(o))   # native replay

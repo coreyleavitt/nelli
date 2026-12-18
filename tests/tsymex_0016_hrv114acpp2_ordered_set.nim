@@ -157,6 +157,11 @@ proc ordPairs(v: int) =
   for i, e in s.pairs:
     if i == 0 and e == 4: symexTarget("hit")
 
+proc ordParam(s: OrderedSet[int]) =
+  ## a parameter OrderedSet: its witness is read back (`readOrderedSetAs`)
+  ## and replayed natively by `pinFind`
+  if 7 in s and 9 in s and s.len == 2: symexTarget("hit")
+
 template sat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxSat
 template unsat(f: untyped) = check pinFind(f, tLabel("hit")).status == sxUnsat
 
@@ -201,6 +206,10 @@ suite "114ac'' OrderedSet: the walker":
       if e.kind == feUnsupportedOp and "`pairs` of an OrderedSet" in e.msg:
         named = true
     check named
+  test "a parameter OrderedSet's witness replays":
+    let r = pinFind(ordParam, tLabel("hit"))
+    check r.status == sxSat
+    check r.trusted
 
 # ---- the strategy and the concolic steering ---------------------------------
 

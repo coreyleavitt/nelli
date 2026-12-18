@@ -9311,3 +9311,55 @@ Fixes. (1) `cellStoredAt` (heap_model): a deref read whose every leaf is the val
 Before/after (same host, same load, uncached builds). `k8c_ref_str`: wall 530 -> 239 s, run 333 -> 99 s, 135/15/0 unchanged, 0 findings. `hrv13h_mappedtbl`: wall 685 (profiled build at 507412c3) -> 454 s, 56/0; the after run was not split per test.
 
 Pins: `tests/tsymex_0016_114mt_storedcell.nim` (Z3 units of a ref program bounded by its local twin's: `old` 106.0M/12.0M before, 11.5M/12.0M after; a ref parameter's string field keeps its byte facts), `tests/tsymex_0016_114mt_zeroproduct.nim` (each sign, each zero, an UNSAT, units vs a twin stating the zero: 226357/419 before, 340/419 after). Both RED before their fix, GREEN after; registered after `int129_strground`. CR2 `== "973"`. Neighbours green on c: CR2_cachekey 12, k8c_ref_seq 2 (90/60/0, 0 findings; no earlier count on record), int118_heapown 13, phase15_r2_new 4, k8c_findings 3. Not run: cpp, eos, the other K8c suites, any gate. The other `heapCellWfConds` sites (variant whole read, arm field, variant carry) still assert unconditionally; not measured.
+
+## 2026-12-17 Slice 114mt': initial-cell facts at variant reads, and ground string routing -- wip/w5-xconj
+
+Commits: 0b7bf8f3 (RED 114mt'), 05d97d0f (GREEN 114mt', walker 973 -> 974), bdaf5e0c (RED 114mt''), 2985c750 (GREEN 114mt'', walker 974 -> 975).
+
+**114mt': the three variant guards.** 114mt routed the plain deref through `cellStoredAt`. Three more ref-variant reads still asserted the input cell's `heapCellWfConds` unconditionally. They now do so only when the read is not of the value the heap's last store wrote there (`src/nelli/smt/runtime_heap.nim`):
+- the whole read `p[]` (`refVariantWholeRead`, ~3975), once per part;
+- the arm field read (~4807), once per matching arm;
+- the carry of a same-branch discriminator move (~6032), once per tag, into the path condition.
+
+**The structural count test, and why it is not a cost twin.** `tests/tsymex_0016_114mtp_variant_cells.nim` pins 114mt' by `heapCellWfCount`, a per-thread counter of the input-cell fact sets built. A walk that only reads cells it stored must build none, and a ref parameter's read at each site must still build them. These sites cannot be pinned by spend as 114mt is. Before the fix, no variant program tried (arm, whole and carry, each with `old` and with a constant store) went above 114mt's bound of `2*local + 2M`. The regex the facts add costs Z3 nothing measurable there. Soundness twins check that a read reaching the input cell (`paramWholeHigh`/`paramArmHigh`/`paramCarryHigh`, `otherWholeHigh`/`otherArmHigh`) still builds its byte facts, and that the byte-string UNSATs (`paramWholeByte`, `paramCarryByte`) still hold.
+
+**114mt'': the cost regression 114mt' exposed.** bdaf5e0c adds an `auxSpend` bound (`spent <= 2*localAux + 2_000_000`) for the arm, whole and carry shapes. With the facts gone, each `aux` walk spent about 32.1M units against a bound of 3.23M (local twin 617K). Diagnosis:
+- The read is correct. It resolves entirely to the stored value, so the query has no heap select. `__variantLit` survives only under `ite true`, and the string terms are `str.at` / `str.substr` of literals indexed by the free integer `k`.
+- `seqLenCaps` finds no leaf to cap, so `checkExact` took `if caps.len == 0: plain(plainSeqBounded(...))`. That skips facts-first, 1b and 1c and runs the full sequence-theory search (0.86M + 1.12M raw units), which `ownContextCheck` charges at `seqSearchUnitWeight` (16x).
+- Before 114mt', the input-cell facts happened to add a free string, which gave the query caps and so the cheap route.
+
+**Fix choice, measured.**
+- (A) Fold ground sequence terms with `Z3_simplify` before routing, and take the folded query theory-free only when it no longer mentions a sequence sort. Measured with no effect (32,124,495 / 32,123,081 / 32,132,977 units, unchanged). The terms are not ground: `str.at(<literal ite>, k)` keeps a free index, so `simplify` leaves a sequence sort and the query correctly keeps its sequence route. Dropped; the patch is in the session scratchpad.
+- (B) Kept. In the `caps.len == 0` branch, a query that mentions a sequence sort is asked theory-free first (`smt.string_solver = none` plus `seqRangeFacts`, under `min(rlimit, factsFirstRLimit)`, step `groundFactsFirst`). This mirrors `checkCapped`'s facts-first step (S8ay). Its models are a superset of the real ones, so only its UNSAT is returned; SAT or unknown falls through to the unchanged sequence search. No weight, budget or limit changed, and a query that still needs sequence search is charged as before.
+
+Units (c, Z3 5.1):
+
+| shape | before (bdaf5e0c) | after (2985c750) | bound |
+|---|---|---|---|
+| arm aux | 32,124,495 | 646,189 | 3,234,266 |
+| whole aux | 32,123,081 | 646,047 | 3,234,266 |
+| carry aux | 32,132,977 | 648,107 | 3,234,266 |
+| local twin aux | 617,133 | 617,133 | -- |
+| arm / whole / carry new (SAT) | 7,432,582 / 7,431,339 / 7,435,712 | 7,480,565 / 7,479,281 / 7,484,451 | -- |
+
+The SAT walks pay about 48K units (0.65%) for the extra theory-free check.
+
+Mutations (each on 2985c750, restored with `git checkout HEAD --`; all killed):
+
+| mutation | killed by |
+|---|---|
+| GREEN routing reverted (walk_solve.nim at bdaf5e0c) | arm, whole and carry aux spend |
+| whole guard dropped (`if true:`) | whole "builds no input-cell facts" (new, aux) |
+| arm guard dropped | arm, whole and carry "builds no input-cell facts" (new, aux): every shape reads the arm |
+| carry guard dropped | carry "builds no input-cell facts" (new, aux) |
+| whole guard never asserts (`if false:`) | paramWholeHigh, otherWholeHigh counts; paramWholeByte UNSAT |
+| arm guard never asserts | paramArmHigh count |
+| carry guard never asserts | paramCarryHigh count; paramCarryByte UNSAT |
+
+Neighbours (c, one at a time, at 2985c750):
+- Green: 114mt_storedcell 5, CR2_cachekey 12, k8c_ref_str 2, k8c_ref_seq 2, int118_heapown 13, int61_strlenbound 11, k20_probes_child 7.
+- Red, not from 114mt'':
+  - `tsymex_rfc0005_s8bp_isolation` "the walks reached every step". The seen set has the extra `bvIntForm` and `bvIntFormPinned` labels from the bvIntForm steps. `groundFactsFirst` is not among the labels it saw.
+  - `tsymex_0016_d3_include_census` "every run-state threadvar of heap_model.nim is reset by resetHeapModel" (count 40 against 39). 0b7bf8f3 added `heapCellWfCount`, a cumulative counter read as a delta. It belongs in `hmProcessStable` with the count raised to 40; resetting it per run would break the 114mt' delta read. This is left for a decision because it is a census entry.
+
+Not run: cpp, eos, any gate.

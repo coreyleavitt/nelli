@@ -9371,3 +9371,31 @@ Regression: `tsymex_0016_prc39_cursor` "a call result's provenance follows the c
 Cause: `walkIfFollowConcrete` serves the concolic flip and the whole-run gate's tail walk (`tailGate`). The join exists for the flip. On the tail walk the pins decide the condition and the witness's own arm is exact, but the join built `ite(k > 0, "pos", "neg" ++ str.from_int(k))`, a string term that spent the run's tail budget (`tailWalkCappedChecks`), so the tail failed closed. Confirmed before the fix: the tail walk made one join on that witness and the result was untrusted.
 
 Fix: `walkIfFollowConcrete` joins only when `not w.tailGate`; the tail follows the witness's arm as at a66bb85d. No budget changed. Walker 975 -> 976. Pins in `tsymex_0016_hrv13e_tailfollow`: the target is trusted sat, the tail walk makes zero joins (`containerCard.valueIfMergedTail`, a run-scoped registry field, not a threadvar), and a concolic campaign still joins (`valueIfMergedConcolic > 0`).
+
+## W-41m: a fixed float formats through a constant under fmt e and g (2026-12-18)
+
+`fmtSciRoundW` read the IEEE pattern of the operand as a term, so a float the
+path fixes (`x == 0.1`) built a 224-bit symbolic circuit at precision above 16
+(162M solver units for one `.20e` pin). Now the in-window `$fsci:`/`$fgen:`
+text asks the path for fixedness only (`provenFloatTextFacts(fixedOnly)`) and
+the circuit reads the pattern through `fmtFloatTextBits`. Two causes kept some
+circuits symbolic, found with an echo in the facts query:
+
+- The sign fork's negative arm of a fixed float is an infeasible path. The
+  facts query there is `zsUnsat` with 7 roots (`x == lit` and the negative-sign
+  root both on the path), not undecided: no value reaches the circuit, so a
+  constant pattern is sound and the circuit is ground.
+- `FloatTextFacts.bitsId` named its pattern by Z3 node id without holding the
+  node; the temporary `fmtIeeeBits64` builds was dropped when the query
+  returned and a later build of the same pattern got another id (48 vs 52),
+  so `$fgen` read no facts. Now `bitsRef` holds it. This also applied to the
+  W-41k outside circuits.
+
+Pins: `tests/tsymex_0016_w41m_floatunits.nim` (`floatCircuitSymbolic`, per-run
+registry). Units after the fix (eos, c): e20 2,103, e20Dead 15, e32Mid 4,743,
+ff20 2,103, g20 5,033, all with 0 symbolic circuits; the ceiling is 15,100.
+Symbolic twins e2Sym (6.6M, 8 circuits) and g20Sym (9.3M, 2) stay symbolic.
+No verdict moved (neighbour suites green on c and cpp), so no walker version
+bump. Next slice: the symbolic twins (w41i gBareE, gSym, eSymDead) are
+legitimately symbolic and cost 6 to 9M each; narrowing them needs the
+exponent window for the in-window circuit, which `fixedOnly` skips.

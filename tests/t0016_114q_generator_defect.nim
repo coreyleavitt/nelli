@@ -63,3 +63,87 @@ suite "114q: a generator Defect is a finding on every path":
                               initialIRCorpus: @[@[booleanChoice(true, 0.5)]]))
     check r.droppedSeeds == 1
     check r.irCrashes.len == 0
+
+# 114q follow-ups: DB-resume and legacy-key preload, an end-to-end loop-path
+# run, and crash identity (one dedup, decided in `recordCrashIfInteresting`).
+
+proc lowGuard(sameMessage: bool): Strategy[int] =
+  ## Raises for x < 3. `sameMessage` keeps the text identical across values,
+  ## otherwise it names the value (distinct Defects).
+  integers(0, 10).map(proc(x: int): int =
+    if x < 3:
+      if sameMessage: doAssert false, "low value"
+      else: doAssert false, "low value " & $x
+    x)
+
+proc crashesWith(r: FuzzReport; text: string): int =
+  for c in r.irCrashes:
+    if "generator crashed" in c.message and text in c.message: inc result
+
+proc lowSeeds(): seq[seq[ChoiceNode]] =
+  for i in 0 .. 2: result.add @[integerChoice(i, 0, 10, 0)]
+
+suite "114q follow-ups: preload paths, loop path, and dedup":
+  test "DB-resumed seed: a generator Defect is an irCrashes entry, not dropped":
+    let db = inMemoryDatabase()
+    db.saveCorpus(fuzzCorpusKey("camp", "bin1"), @[integerChoice(0, 0, 0, 0)])
+    var fr = newCoverageFrontier("bin1")
+    let r = fuzz(zeroGuard(), okTarget, fr,
+                 FuzzSettings(maxIterations: 5, seed: 1, database: db,
+                              persistKey: "camp"))
+    check anyGeneratorCrash(r)
+    check r.droppedSeeds == 0
+    for c in r.irCrashes:
+      if "generator saw zero" in c.message: check c.choices.len == 1
+  test "legacy-key seed: a generator Defect is an irCrashes entry, not dropped":
+    let db = inMemoryDatabase()
+    db.saveCorpus("camp#", @[integerChoice(0, 0, 0, 0)])
+    var fr = newCoverageFrontier()
+    let r = fuzz(zeroGuard(), okTarget, fr,
+                 FuzzSettings(maxIterations: 5, seed: 1, database: db,
+                              persistKey: "camp"))
+    check anyGeneratorCrash(r)
+    check r.droppedSeeds == 0
+  test "end to end: a Defect on a loop-path draw returns normally with one entry":
+    var fr = newCoverageFrontier()
+    var r: FuzzReport
+    var escaped = false
+    try:
+      r = fuzz(lowGuard(true), okTarget, fr,
+               FuzzSettings(maxIterations: 300, seed: 3,
+                            initialIRCorpus: @[@[integerChoice(9, 0, 10, 0)]]))
+    except Defect: escaped = true
+    check not escaped
+    check r.droppedSeeds == 0
+    # the preload was clean, so every entry below came from the loop worker
+    check r.crashesWith("low value") == 1
+  test "dedup: the same Defect from several choice sequences is one entry (preload)":
+    var fr = newCoverageFrontier()
+    let r = fuzz(lowGuard(true), okTarget, fr,
+                 FuzzSettings(maxIterations: 1, seed: 1,
+                              initialIRCorpus: lowSeeds()))
+    check r.crashesWith("low value") == 1
+  test "dedup: DB-resume and legacy seeds share the same identity":
+    let db = inMemoryDatabase()
+    db.saveCorpus("camp", @[integerChoice(0, 0, 10, 0)])
+    db.saveCorpus("camp#", @[integerChoice(1, 0, 10, 0)])
+    var fr = newCoverageFrontier()
+    let r = fuzz(lowGuard(true), okTarget, fr,
+                 FuzzSettings(maxIterations: 1, seed: 1, database: db,
+                              persistKey: "camp",
+                              initialIRCorpus: @[@[integerChoice(2, 0, 10, 0)]]))
+    check r.crashesWith("low value") == 1
+  test "dedup: a preload crash and the initial-draw crash of the same Defect are one":
+    var fr = newCoverageFrontier()
+    let r = fuzz(zeroGuard(), okTarget, fr,
+                 FuzzSettings(maxIterations: 5, seed: 1,
+                              initialIRCorpus: @[@[integerChoice(0, 0, 0, 0)]]))
+    check r.crashesWith("generator saw zero") == 1
+  test "distinct Defects stay distinct entries":
+    var fr = newCoverageFrontier()
+    let r = fuzz(lowGuard(false), okTarget, fr,
+                 FuzzSettings(maxIterations: 1, seed: 1,
+                              initialIRCorpus: lowSeeds()))
+    check r.crashesWith("low value 0") == 1
+    check r.crashesWith("low value 1") == 1
+    check r.crashesWith("low value 2") == 1

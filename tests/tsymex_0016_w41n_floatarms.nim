@@ -91,3 +91,81 @@ suite "W-41n float arms: a bounded float lowers a bounded circuit":
   test "units stay under the ceiling":
     for r in [measure(ePos), measure(ePosSat), measure(gPos)]:
       check r.u < unitCeiling
+
+# ---- W-41n2: the window is used only when it is narrow, and the shift is
+# never specialised
+#
+# The probes the total-cost table (handoff, W-41n2) was measured on. Each is
+# a symbolic check whose refutation or witness builds the text circuit.
+proc eSym(x: float) =
+  if x > -1e6 and x < 1e6 and fmt"{x:.2e}" == "3.14e+02": symexTarget("hit")
+proc eSymDead(x: float) =
+  if x > -1e6 and x < 1e6 and x < 313.4 and fmt"{x:.2e}" == "3.14e+02":
+    symexTarget("hit")
+proc eSymShort(x: float) =
+  if x > -1e6 and x < 1e6 and fmt"{x:.2e}" == "3.14e+2": symexTarget("hit")
+proc eSymInDead(x: float) =
+  if x >= 1.0 and x < 1e6 and x < 313.4 and fmt"{x:.2e}" == "3.14e+02":
+    symexTarget("hit")
+proc eSymInShort(x: float) =
+  if x >= 1.0 and x < 1e6 and fmt"{x:.2e}" == "3.14e+2": symexTarget("hit")
+proc eSymInSat(x: float) =
+  if x >= 1.0 and x < 1e6 and fmt"{x:.2e}" == "3.14e+02": symexTarget("hit")
+proc gSym(x: float) =
+  if x > -1e6 and x < 1e6 and fmt"{x:g}" == "3.14": symexTarget("hit")
+proc gSymDead(x: float) =
+  if x >= 1.0 and x < 1e6 and x > 3.15 and fmt"{x:g}" == "3.14":
+    symexTarget("hit")
+proc gSymZeros(x: float) =
+  if x >= 1.0 and x < 1e6 and fmt"{x:g}" == "3.140": symexTarget("hit")
+
+# Total units of a check, the window bisection included (`ownContextUnits`
+# delta; `rlimitDelta` alone misses 0.15M to 0.5M of it).
+template total(fn: untyped): tuple[u: int, r: Run] =
+  let o0 = ownContextUnits
+  let rr = measure(fn)
+  let tu = ownContextUnits - o0
+  echo "W41N2UNITS ", astToStr(fn), " total=", tu
+  (tu, rr)
+
+suite "W-41n2 float arms: the window fallback":
+  test "a window wider than 64 fields builds the full-width circuit":
+    # (-1e6, 1e6) admits a nonzero value down to 2^-100: a 120-field window,
+    # past the 19 decades the `10^k` table spans, so it is not used
+    for r in [measure(eSym), measure(gSym)]:
+      check r.sym > 0
+      check r.width == 2048
+      check r.arms == 2 * r.sym
+  test "a window of at most 64 fields is used":
+    # `1 <= x < 1e6` is 20 fields, and the 31-field eWide twin above
+    for r in [measure(eSymInSat), measure(eSymInDead)]:
+      check r.sym > 0
+      check r.width <= 64
+      check r.width < 2048
+    check measure(eWide).width <= 64
+
+suite "W-41n2 float arms: total units":
+  test "eSymInSat stays at the parent's cost (no shift specialisation)":
+    # 6.89M at the parent (694a5942); the shift specialisation made it 10.31M
+    check total(eSymInSat).u <= 6_890_000
+  test "total units per check stay under three times the measured cost":
+    # measured on eos 2026-12-18, backend c, at the fix
+    template ceil(fn: untyped; c: int; st: SymexStatusKind) =
+      let t = total(fn)
+      check t.u < c
+      check t.r.status == st
+    ceil(eSym, 13_060_000, sxSat)
+    ceil(eSymDead, 83_040_000, sxUnsat)
+    ceil(eSymShort, 22_530_000, sxUnsat)
+    ceil(eSymInDead, 16_030_000, sxUnsat)
+    ceil(eSymInShort, 2_700_000, sxUnsat)
+    ceil(eSymInSat, 14_860_000, sxSat)
+    ceil(gSym, 37_140_000, sxSat)
+    ceil(gSymDead, 16_360_000, sxUnsat)
+    ceil(gSymZeros, 17_160_000, sxUnsat)
+    ceil(ePos, 15_220_000, sxUnsat)
+    ceil(ePosSat, 17_080_000, sxSat)
+    ceil(eBoth, 10_990_000, sxUnsat)
+    ceil(gPos, 14_330_000, sxSat)
+    ceil(eWide, 20_650_000, sxSat)
+    ceil(gWide, 20_180_000, sxSat)

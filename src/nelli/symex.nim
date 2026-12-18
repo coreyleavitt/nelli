@@ -476,7 +476,8 @@ macro concolicFlip*(fn: typed, trace, bindings: typed,
                     settings: static SymexSettings = defaultSymexSettings(),
                     maxDraws: static int = defaultMaxConcolicDraws,
                     maxRelaxationAttempts: static int = defaultMaxRelaxationAttempts,
-                    z3TimeoutMs: static uint = defaultZ3TimeoutMs
+                    z3TimeoutMs: static uint = defaultZ3TimeoutMs,
+                    queryMemo: typed = nil
                    ): ConcolicFlipResult =
   ## The G2 entry: branch-flip solve + choice-sequence materialization (RFC
   ## §G-concolic steps 4-5), with the bounded optimistic fallback. Same
@@ -486,7 +487,7 @@ macro concolicFlip*(fn: typed, trace, bindings: typed,
   ## along the concrete replay, i.e. an index into the collected
   ## `branchTrace`) to flip — a caller-supplied designator at G2; G3 wires
   ## frontier-stall selection on top of this later.
-  concolicFlipImpl(bindSym"concolicFlip", fn, trace, bindings, targetBranchIndex, settings, maxDraws, maxRelaxationAttempts, z3TimeoutMs)
+  concolicFlipImpl(bindSym"concolicFlip", fn, trace, bindings, targetBranchIndex, settings, maxDraws, maxRelaxationAttempts, z3TimeoutMs, queryMemo)
 
 # ---- allRaiseFindings -------------------------------------------------------
 

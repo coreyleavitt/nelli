@@ -285,6 +285,24 @@ type
                                 ## (`ConcolicCollectResult`) is the detail
                                 ## seq this counts; see its own doc comment.
 
+  FlipQueryMemo* = ref object
+    ## RFC-0016 HRV-13h cost. One bridge's flip-query verdicts, shared by every
+    ## flip the bridge asks. This module is Z3-free, so the payload is opaque
+    ## here: `smt/runtime.nim` fills `state` with a `FlipMemoState` (a Z3
+    ## context of its own, the queries' roots translated into it, the verdicts
+    ## keyed on those roots' ids). The memo owns that payload, and the payload
+    ## its context, so releasing the bridge releases them.
+    state*: RootRef
+    distinctQueries*: int
+      ## Test-readable tallies, set by the flip solve itself
+      ## (`smt/runtime.nim` `flipCheck`): the distinct queries (keys) asked of
+      ## this memo, the solver checks actually run, and the asks answered from
+      ## the memo. The memo's contract is that no query is solved twice, so
+      ## `solves == distinctQueries` unless an UNKNOWN the clock may have cut
+      ## (never stored) is asked again.
+    solves*: int
+    hits*: int
+
   ConcolicFlipCounters* = object
     ## Keyed by outcome enum (never a string) — `array[Enum, int]` indexing
     ## is exhaustive at compile time, so every taxonomy value has a slot.

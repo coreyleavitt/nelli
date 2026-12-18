@@ -894,6 +894,10 @@ type
       ## admits with no coverage improvement. A non-nil `bridge` with
       ## `stallRounds <= 0` resolves to `1` at the mapping site rather
       ## than being inert — assist present ⇒ assist active.
+    queryMemo*: FlipQueryMemo
+      ## The bridge's flip-query memo (set by `concolicAssist`; `nil` for a
+      ## hand-written assist). Its tallies are what a test reads to pin that
+      ## no flip query was solved twice.
     maxBranchAttempts*: int
       ## Bounded recorded-branch-index attempts per stall round. Any value
       ## `<= 0` resolves to `8`, matching `tryConcolicBridge`'s own default.

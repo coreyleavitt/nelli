@@ -260,14 +260,14 @@ proc concolicCollectImpl*(self: NimNode; fn: NimNode; trace: NimNode; bindings: 
       let prog = `progExpr`
       runConcolicCollectImpl(prog, `trace`, `bindings`, `settings`, `maxDraws`)
 
-proc concolicFlipImpl*(self: NimNode; fn: NimNode; trace: NimNode; bindings: NimNode; targetBranchIndex: NimNode; settings: SymexSettings; maxDraws: int; maxRelaxationAttempts: int; z3TimeoutMs: uint): NimNode =
+proc concolicFlipImpl*(self: NimNode; fn: NimNode; trace: NimNode; bindings: NimNode; targetBranchIndex: NimNode; settings: SymexSettings; maxDraws: int; maxRelaxationAttempts: int; z3TimeoutMs: uint; queryMemo: NimNode): NimNode =
   ## RFC-0016 D6: the body of the `concolicFlip` macro (`symex.nim`); `self` is the macro's symbol.
   # RFC-0005 S8bn (item 6): register the methods `fn` calls, then again.
   # Review R1-11: the prelude and the parse are `entryParse`'s.
   let e = entryParse(fn, "concolicFlip", settings,
     newCall(self, fn, trace, bindings, targetBranchIndex,
             newLit(settings), newLit(maxDraws), newLit(maxRelaxationAttempts),
-            newLit(z3TimeoutMs)))
+            newLit(z3TimeoutMs), queryMemo))
   if e.again != nil: return e.again
   let progExpr = e.prog
   result = quote do:
@@ -275,5 +275,5 @@ proc concolicFlipImpl*(self: NimNode; fn: NimNode; trace: NimNode; bindings: Nim
       let prog = `progExpr`
       runConcolicFlipImpl(prog, `trace`, `bindings`, `targetBranchIndex`,
                          `settings`, `maxDraws`, `maxRelaxationAttempts`,
-                         `z3TimeoutMs`)
+                         `z3TimeoutMs`, `queryMemo`)
 

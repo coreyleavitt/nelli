@@ -9455,3 +9455,25 @@ Pins: `tsymex_0016_hrv13h_flipclock` (`queryTimeoutMs = 1` stands for a loaded
 host: the verdict, coverage and materialized input equal the default-clock run;
 a `z3TimeoutMs = 1` cut is counted; a slow or cut result's memo handling).
 Mutation (restore the cap, restore the elapsed gate) turns the pin red.
+
+Follow-up (2026-12-18, flip clock, collect passes). On eos under load (about 38
+on 12 cores) `tsymex_0016_hrv13h_flipclock` failed two checks (`cfoUnmodelable`
+for the SAT flip, `ccoUnrelatedCoverage` for the relaxation flip) though it was
+green on a quiet host. The clock left was the COLLECT: `runConcolicFlipImpl`
+passed the settings to `runConcolicCollectImpl` (first collect and both
+replays), and `resetSymexRunState` sets `queryTimeoutMsCur` from
+`queryTimeoutMs`, so the pin's `queryTimeoutMs = 1` cut a concrete-pinned check
+once the host was slow enough to spend 1 ms before Z3 answered. `flipCheck` was
+already clean. The fixed small walker caps (`pointTimeoutMs`, `limitWorldTimeoutMs`)
+apply under a run clock only (INT-59), so with the clock dropped they are off.
+Fix: `flipCollectSettings` drops `queryTimeoutMs` whenever `queryRLimit` is
+non-zero, applied to all three collect calls of a flip; the stall backstop is
+the safety stop; `queryRLimit = 0` keeps the settings' clock (no other bound).
+No rlimit, budget or weight changed. Pins: two unit pins on
+`flipCollectSettings` in the flipclock suite (host speed itself cannot be
+pinned, so the pin is on the settings the collects receive; mutation `if false`
+turns it red on eos), and `flip.clockCuts == 0` for the reached float-key shape
+and its twin in `tsymex_0016_hrv13h_mtblcost`. Verified on eos, c and cpp: 36
+suites (flipclock, mtblcost, mappedtbl, flipmemo, every concolic/flip suite, CR2
+cachekey, k2a, crh07, d3, n36, k9d) all rc=0 failed=0; no verdict moved, so no
+`symexWalkerVersion` bump.

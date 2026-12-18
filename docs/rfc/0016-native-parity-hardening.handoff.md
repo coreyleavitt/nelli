@@ -9428,3 +9428,28 @@ search over the same circuit). Ceiling 15.03M. No verdict moved on c or cpp
 across every w41 suite, hrv114*, hrv81d, CR2_cachekey and the census suites, so
 no walker bump. Mutation (the window bisection skipped again): the width and
 arms pins go red.
+
+## W-41n2: total cost of the W-41n circuit, measured (2026-12-18, open)
+
+Total units (`ownContextUnits` delta, so the window bisection is included; eos,
+c, millions), parent 694a5942 -> W-41n b83bc64c. The bisection costs 0.15 to
+0.5M per check; W-41n's own units read (`rlimitDelta` sum) understated it by
+that much.
+
+eSym 4.05 -> 5.54, eSymDead 27.44 -> 29.39, eSymShort 7.31 -> 7.18,
+eSymInDead 6.83 -> 3.58, eSymInShort 1.40 -> 0.31, eSymInSat 6.89 -> 10.31,
+gSym 8.86 -> 10.41, gSymDead 10.12 -> 6.97, gSymZeros 7.92 -> 6.27,
+ePos 7.83 -> 3.48, ePosSat 7.73 -> 1.06, eBoth 5.10 -> 3.98, gPos 7.57 -> 5.10,
+eWide 8.11 -> 5.38, gWide 8.06 -> 7.08. Sum 125.2 -> 106.0.
+
+Regressions: eSym, eSymDead, eSymInSat, gSym. Knock-out variants (all 15):
+the shift specialisation (`up` settled by the window) alone costs eSymInSat
+(10.31 -> 4.95 without it) and eSymDead (29.39 -> 27.33); sum without it 105.6,
+every narrowed check still below the parent. eSym and gSym sit on a 120-field
+window (923 .. 1042: the path's |x| >= 2^-100 bound), where neither table
+shrinks: full tables give eSym 4.35, dropping the arm prune gives gSym 6.82,
+and all three off gives gSym 12.38, so those two are search noise of the
+circuit's term order, not a cost of the window. Candidate rule (unmeasured):
+drop the shift specialisation, and use the window only when it is at most 64
+fields (the `10^k` table spans 19 decades). Open: build that, pin TOTAL units
+at 3x, pin eSymInSat <= 6.89M, mutate, run c and cpp.

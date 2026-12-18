@@ -2066,7 +2066,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114dq (968->969): emitIRType threads isChar, itArray.lo and seqDeque; char / array[lo..hi] / Deque parameters gain their key marks at runtime.
     ## RFC-0016 slice 114ab10' (969->970): an Option field over a float, string or ref payload binds through its none/some arms (a ref Option has no `has`); key bytes unchanged.
     ## RFC-0016 slice 114ab10' (970->971): a fresh float or string Option payload binds under its strategy's recorded domain; key bytes unchanged.
-    check symexWalkerVersion == "971"
+    ## RFC-0016 slice 114mt (971->972): a deref read of the value its address's last store wrote asserts no input-cell facts; key bytes unchanged.
+    check symexWalkerVersion == "972"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

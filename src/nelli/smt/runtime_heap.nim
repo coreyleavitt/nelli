@@ -5130,8 +5130,9 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
         childPc = childPc & readRangeConds(domSV, stmt.dElemTy)
         # RFC-0005 S8ap: the input cell of a compound / string value is one
         # Nim can hold (see `heapCellWfConds`).
-        childPc = childPc & heapCellWfConds(ctx, heapKey, refSort, stmt.dElemTy,
-                                            refAst)
+        if not cellStoredAt(ctx, cell, refAst):
+          childPc = childPc & heapCellWfConds(ctx, heapKey, refSort, stmt.dElemTy,
+                                              refAst)
         # Carry the (possibly freshly-materialised) heap forward on the surviving
         # path so a SECOND deref of the SAME ref reads the SAME array (a genuine
         # functional read — `p[] == 42 and p[] == 43` is unsat).

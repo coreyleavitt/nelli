@@ -2189,6 +2189,15 @@ type HeapCell* = seq[tuple[key: string; arr: Z3AnyAst]]
   ## RFC-0005 S8ap. The leaf heaps of one cell's value: one entry for a
   ## scalar, one per `heapLeafSuffixes` entry for a compound value.
 
+proc cellStoredAt*(ctx: Z3Context; cell: HeapCell; refAst: Z3AnyAst): bool =
+  ## RFC-0016 slice 114mt. Whether every leaf of `cell` holds at `refAst` the
+  ## value its last store wrote there (`storedAt`), so a read of the cell at
+  ## `refAst` is that value and never the INPUT cell.
+  if cell.len == 0: return false
+  for c in cell:
+    if storedAt(ctx, c.arr.raw, refAst.raw).isNone: return false
+  true
+
 proc heapCellSelect*(ctx: Z3Context; cell: HeapCell; refAst: Z3AnyAst;
                     valTy: IRType): SymVal =
   ## RFC-0005 S8ap. The value at `refAst`: `heapSelect` for a scalar; for a

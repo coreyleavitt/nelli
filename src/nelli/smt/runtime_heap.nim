@@ -3970,7 +3970,10 @@ proc refVariantWholeRead(ctx: Z3Context; p: Path; refSort: RawZ3Sort;
     let v = heapCellSelect(ctx, cell, refAst, s.ty)
     parts.add v
     for c in cell: result.cells.add c
-    result.conds.add heapCellWfConds(ctx, s.key, refSort, s.ty, refAst)
+    # RFC-0016 slice 114mt': a part the program stored (a constructor
+    # writes every part) is that value, never the input cell.
+    if not cellStoredAt(ctx, cell, refAst):
+      result.conds.add heapCellWfConds(ctx, s.key, refSort, s.ty, refAst)
     result.conds.add readRangeConds(v, s.ty)
   var scratchPC: seq[Z3Bool]
   let proto = allocateSym(ty, "__refVariantWholeProto", scratchPC)
@@ -4800,7 +4803,9 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
                                          hit.fieldTy, objTy)
             for c in armCell: armHeaps.add (c.key, c.arr)
             armSelects.add (hit.tagOrd, heapCellSelect(ctx, armCell, refAst, hit.fieldTy))
-            armWf.add heapCellWfConds(ctx, armHeapKey, refSort, hit.fieldTy, refAst)
+            # RFC-0016 slice 114mt': only a read of the input cell.
+            if not cellStoredAt(ctx, armCell, refAst):
+              armWf.add heapCellWfConds(ctx, armHeapKey, refSort, hit.fieldTy, refAst)
           # Issue #163 review R3 (Part A). A ranged arm-specific field never
           # passed through `allocateSym`'s `itInt` arm either (the per-(arm,
           # field) heap array above is materialised lazily, right here, on
@@ -6020,8 +6025,12 @@ proc walkHeapArm*(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survivors =
                 let refSortC = allocRefSort(ctx, objTy)
                 for t in g:
                   let k = baseId & "__@" & $t & "__" & fname
-                  cells.add heapCellArrays(ctx, cpS, k, refSortC, fty, objTy)
-                  wf.add heapCellWfConds(ctx, k, refSortC, fty, refAst)
+                  let c = heapCellArrays(ctx, cpS, k, refSortC, fty, objTy)
+                  cells.add c
+                  # RFC-0016 slice 114mt': a tag's cell the program
+                  # stored carries that value, not the input cell's.
+                  if not cellStoredAt(ctx, c, refAst):
+                    wf.add heapCellWfConds(ctx, k, refSortC, fty, refAst)
                 var carried = heapCellSelect(ctx, cells[^1], refAst, fty)
                 for k in countdown(g.len - 2, 0):
                   carried = heapCellIte(ctx, variantDiscEq(oldDisc, int64(g[k])),

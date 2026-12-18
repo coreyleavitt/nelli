@@ -2068,7 +2068,8 @@ suite "Phase 15 CR-2 — version bumps":
     ## RFC-0016 slice 114ab10' (970->971): a fresh float or string Option payload binds under its strategy's recorded domain; key bytes unchanged.
     ## RFC-0016 slice 114mt (971->972): a deref read of the value its address's last store wrote asserts no input-cell facts; key bytes unchanged.
     ## RFC-0016 slice 114mt (972->973): a zero times an integer-sourced float lowers to a signed zero; key bytes unchanged.
-    check symexWalkerVersion == "973"
+    ## RFC-0016 slice 114mt' (973->974): the variant reads of a stored ref cell assert no input-cell facts; key bytes unchanged.
+    check symexWalkerVersion == "974"
     check parseInt(symexWalkerVersion) >= 797
 
   test "CR-2 sub-test 5b: walkRLimit changes canonical form":

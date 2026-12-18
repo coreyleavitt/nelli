@@ -42,7 +42,7 @@ suite "HRV-13e: the tail walk follows the witness's arm of a value if":
     discard pinExact(dStrUnknown, cur)
 
   test "the tail walk joins no value-level if on that witness":
-    let r = symexFind(dStrUnknown, tLabel("hit"))
+    let r = pinFind(dStrUnknown, tLabel("hit"))
     checkpoint($r.errors)
     check r.status == sxSat
     check r.trusted

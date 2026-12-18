@@ -342,8 +342,8 @@ proc floatTextOutsideOp*(e: IRExpr): bool =
 proc floatTextInWindowOp*(e: IRExpr): bool =
   ## RFC-0016 W-41m. `e` is the text of a float inside `fmtSciRoundW`'s
   ## window (`$fsci:` and `$fgen:`; the colon keeps the `H` and `T` forms
-  ## out). That circuit ignores the exponent window, so only a pattern the
-  ## path fixes helps it (`provenFloatTextFacts`, `fixedOnly`).
+  ## out). Its circuit reads the pattern the path fixes and, W-41n, the
+  ## exponent window the path bounds (`provenFloatTextFacts`, `inWindow`).
   if e == nil or e.kind != iekIntToStr: return false
   e.strOp.startsWith("$fsci:") or e.strOp.startsWith("$fgen:")
 
@@ -370,7 +370,7 @@ proc provenFloatTextLet*(w: WalkCtx; path: Path; e: IRExpr): FloatTextFacts =
   ## RFC-0016 W-41k. The facts `path` proves of the float `e` formats
   ## (`provenFloatTextFacts`), when `e` is an outside text op
   ## (`floatTextOutsideOp`), an in-window `e`/`g` text (`floatTextInWindowOp`,
-  ## W-41m: fixedness only) or `$fint` over a bound float variable (the
+  ## W-41m, W-41n) or `$fint` over a bound float variable (the
   ## shape `fmt`'s DSL emits, `dsl_parser.formatFloatText`); the default
   ## (off) for any other `let`. The walker sets `floatTextFacts` to it
   ## around the lowering of the `let`, so the circuits read it back.
@@ -384,7 +384,7 @@ proc provenFloatTextLet*(w: WalkCtx; path: Path; e: IRExpr): FloatTextFacts =
   let a = path.env[name]
   if a.kind notin {svFloat32, svFloat64}: return
   provenFloatTextFacts(w.z3, path, fmtIeeeBits64(a), w.settings,
-                       fixedOnly = inWindow)
+                       inWindow = inWindow)
 
 proc armEnumeratesKeys*(body: IRStmt): bool =
   ## RFC-0016 INT-100. `body` holds a Table key enumeration (`isTabKeys`,

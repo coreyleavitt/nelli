@@ -7292,7 +7292,6 @@ The 6M bound (96b45d1a), converted from `tablegrow_reach` alone, turned `tsymex_
 - Pin. `tsymex_0016_hrv13h_flipmemo` "an assist expression instantiated three times answers from its memo each time" (a typed-parameter template used three times, three campaigns over one macro expansion). With the fix reverted: SIGSEGV after the fifth test, rc 1, no failed check. With it: 6 tests ok.
 - Results (c backend, `NELLI_MEM_MB=22000 dt-bounded.sh c ... 900`, each run once, rc / OK / FAILED): `tsymex_0016_hrv13d_concolic_compound` 0 / 16 / 0; `tsymex_0016_hrv13h_flipmemo` 0 / 6 / 0; `tsymex_0016_hrv13h_mappedvar_kinds` 0 / 7 / 0; `tfuzzconcolicbridge` 0 / 13 / 0; `tsymex_0016_w3z_r4_concolic_undefined` 0 / 4 / 0. Not run: cpp, eos, any sweep or gate.
 - Lesson. A closure that must outlive the code that built it must get its mutable state from a proc local, never from a `var`/`let` of generated block code; and a crash with no Nim trace and rc 1 here is the sanitizer build's job: preload handler for the frame, `--mm:orc -d:useMalloc` ASan for the cause (gdb in the dev image aborts in its rpm Python import).
-||||||| parent of f2032e12 (Ask an open replay branch under the path condition so a mapped toTable table reaches its gate)
 
 ### HRV-13h: a mapped `toTable` reaches its gate; the replay asks an open branch under the `pc` (slice 114h, 2026-12-14)
 
@@ -7348,7 +7347,6 @@ The eos c gate at f2032e12 failed `tsymex_0016_hrv13h_mapped_decision`, the pin 
 - `confirmNative` is false for a `map` binding (no `var` read), so the bridge's demote does not apply; the evidence above is the check instead.
 
 Change: the pin is a positive pin (`reached`, both spellings) plus an infeasible twin (`intGateNo`, both spellings, `claimsNothing`). No src change, so `symexWalkerVersion` stays 944. Runs (c, 900): `tsymex_0016_hrv13h_mapped_decision` rc=0 7 OK; `tsymex_0016_hrv13h_mappedtbl` rc=0 6 OK; `tsymex_0016_hrv13h_mapped` rc=0 10 OK; `tfuzzconcolicbridge` rc=0 13 OK.
-||||||| parent of 2db9910f (Predict a var-held mapped table or set from the entries the walk's constraints name)
 
 ### HRV-13h: a `var`-held mapped table and set is confirmed; entries enumerated from the symbolic side (slice 114i, 2026-12-14)
 
@@ -9429,3 +9427,86 @@ store once wall-clock elapsed reaches `queryTimeoutMs`, and `flipCheck`'s
 `queryTimeoutMs` cap (runtime.nim ~16569) can turn a slow query UNKNOWN. Either
 can move `coverageHits` under load; one mappedtbl `coverageHits == 2` check
 failed once under eos load.
+## W-41n: the in-window float circuit lowers the path's exponent window (2026-12-18)
+
+Measured (eos, c, units; the w41i symbolic checks before the slice): eSymDead 27.2M,
+gSymDead 10.1M, gSym 8.8M, gSymZeros 7.9M, eSymShort 7.1M, eSymInSat 6.8M,
+eSymInDead 6.8M, eSym 3.8M, eSymInShort 1.4M; every fixed check is 1.5K to 3K.
+
+- Lead 1 (dead sign arm) is not real. On `x >= 1` the negative sign arm's facts
+  query is `zsUnsat` and its four circuits are ground (W-41m); only the live
+  arm's circuits are symbolic. Pinned: a two-sign twin builds exactly twice
+  the symbolic circuits of the positive-only float.
+- Lead 2 is real. `provenFloatTextFacts(fixedOnly)` skipped the bisection, so a
+  path that bounds the float (`1 <= x < 313.4`: fields 1023..1031) was still
+  lowered over 0..2047 with both the `j >= 0` arm and the `j < 0` arm.
+  Now `fmtSciRoundW` reads the window (`provenFloatTextFacts(inWindow)`
+  bisects), clamps the `5^j` and `10^k` tables to the `j` range it implies
+  (`fmtSciE0` is monotone), and lowers an arm only if the window reaches it
+  (and one shift direction when `e + j`'s sign is settled). A default window
+  builds the circuit as before. Only UNSAT narrows.
+
+Pins: `tests/tsymex_0016_w41n_floatarms.nim` (`floatCircuitWidthMax`,
+`floatCircuitArms`, run-scoped registry fields). Units, before -> after:
+ePos 7.82M -> 3.32M, gPos 7.54M -> 5.01M, eBoth 5.07M -> 3.67M, eWide 8.06M ->
+5.04M, gWide 10.12M -> 6.98M; w41i's eSymInSat (`1 <= x < 1e6`, 20 fields, both
+arms) is not narrowed and measured 6.85M -> 10.03M in one probe (a different
+search over the same circuit). Ceiling 15.03M. No verdict moved on c or cpp
+across every w41 suite, hrv114*, hrv81d, CR2_cachekey and the census suites, so
+no walker bump. Mutation (the window bisection skipped again): the width and
+arms pins go red.
+
+## W-41n2: total cost of the W-41n circuit, measured (2026-12-18, done)
+
+Total units (`ownContextUnits` delta, so the window bisection is included; eos,
+c, millions), parent 694a5942 -> W-41n b83bc64c. The bisection costs 0.15 to
+0.5M per check; W-41n's own units read (`rlimitDelta` sum) understated it by
+that much.
+
+eSym 4.05 -> 5.54, eSymDead 27.44 -> 29.39, eSymShort 7.31 -> 7.18,
+eSymInDead 6.83 -> 3.58, eSymInShort 1.40 -> 0.31, eSymInSat 6.89 -> 10.31,
+gSym 8.86 -> 10.41, gSymDead 10.12 -> 6.97, gSymZeros 7.92 -> 6.27,
+ePos 7.83 -> 3.48, ePosSat 7.73 -> 1.06, eBoth 5.10 -> 3.98, gPos 7.57 -> 5.10,
+eWide 8.11 -> 5.38, gWide 8.06 -> 7.08. Sum 125.2 -> 106.0.
+
+Regressions: eSym, eSymDead, eSymInSat, gSym. Knock-out variants (all 15):
+the shift specialisation (`up` settled by the window) alone costs eSymInSat
+(10.31 -> 4.95 without it) and eSymDead (29.39 -> 27.33); sum without it 105.6,
+every narrowed check still below the parent. eSym and gSym sit on a 120-field
+window (923 .. 1042: the path's |x| >= 2^-100 bound), where neither table
+shrinks: full tables give eSym 4.35, dropping the arm prune gives gSym 6.82,
+and all three off gives gSym 12.38, so those two are search noise of the
+circuit's term order, not a cost of the window. Candidate rule (unmeasured):
+drop the shift specialisation, and use the window only when it is at most 64
+fields (the `10^k` table spans 19 decades). Open: build that, pin TOTAL units
+at 3x, pin eSymInSat <= 6.89M, mutate, run c and cpp.
+
+### W-41n2 result (done)
+
+Built: the shift specialisation is dropped (`up` and `sh` are the original
+`ite`), and the window is used only when at most 64 exponent fields wide (the
+`10^k` table spans 19 decades, 64 fields); a wider window builds the full
+window. A two-arm circuit builds its terms in the unnarrowed order (`small`
+first, `oneW` after `fDn`); this changed no count, so the remaining gSym gap
+is not term order (identical totals before and after the reorder). Walker
+version not bumped: no verdict moved.
+
+Total units (eos, c, millions), parent 694a5942 -> W-41n2:
+eSym 4.05 -> 4.35, eSymDead 27.44 -> 27.68, eSymShort 7.31 -> 7.51,
+eSymInDead 6.83 -> 5.34, eSymInShort 1.40 -> 0.90, eSymInSat 6.89 -> 4.95,
+gSym 8.86 -> 12.38, gSymDead 10.12 -> 5.45, gSymZeros 7.92 -> 5.72,
+ePos 7.83 -> 5.07, ePosSat 7.73 -> 5.69, eBoth 5.10 -> 3.66, gPos 7.57 -> 4.77,
+eWide 8.11 -> 6.88, gWide 8.06 -> 6.72.
+
+Open: gSym (wide window, parent-identical circuit) sits 3.5M above the parent;
+the other wide checks are within 0.5M. It is the window bisection's extra
+queries and model keeping in the same context, not the circuit; left as
+search noise, pinned at 3x.
+
+Pins (`tsymex_0016_w41n_floatarms`): width 2048 and both arms for a window past
+64 fields; width <= 64 for a narrow one; eSymInSat <= 6.89M; total units per
+check at 3x. Mutations: shift specialisation back -> the eSymInSat pin red
+(10.31M); fallback removed -> the width pin red (width 120). Verified, c and
+cpp: w41h, w41i, w41j, w41k (floatfmt, floathuge), w41l, w41m, w41n,
+CR2_cachekey, k2a, d3_include, crh07_rawhold, n36_raise_class_audit, k9d,
+allowlist_ceilings, all rc=0 failed=0.

@@ -778,12 +778,19 @@ proc fmtSciRoundW[WS, WN: static int](a: SymVal; p: int):
   doAssert p >= 0 and p <= fmtFloatPrecCapF
   # RFC-0016 W-41m: the pattern under the path's facts (`fmtFloatTextBits`),
   # so a pattern the path fixes is a constant and the circuit is ground
-  let (bits, fLo, fHi) = fmtFloatTextBits(a)
+  let (bits, fLo0, fHi0) = fmtFloatTextBits(a)
   # RFC-0016 W-41n: the exponent window `fLo .. fHi` (proven by the path,
   # `provenFloatTextFacts`; 0 .. 2047 when it proved nothing) bounds `E0`
   # (`fmtSciE0` is monotone) and so `j = p - E0`. An entry of the `5^j` or
   # `10^k` tables outside `jLo .. jHi` is never selected, and an arm that
-  # `j`'s sign (or the shift's) settles over the window is built once.
+  # `j`'s sign settles over the window is built once.
+  #
+  # A window wider than the `10^k` table's own span (19 decades, 64 fields)
+  # shrinks neither table, so it is not used: the full window is the circuit
+  # as it was, sound for any path. Measured (W-41n2, eos, c): at 109 to 120
+  # fields (a witness over `(-1e6, 1e6)`) the narrowed circuit searched
+  # slower, eSym 4.05M -> 5.54M, gSym 8.86M -> 10.41M units.
+  let (fLo, fHi) = if fHi0 - fLo0 + 1 > 64: (0, 2047) else: (fLo0, fHi0)
   let jLo = p - fmtSciE0(fHi - 1023)
   let jHi = p - fmtSciE0(fLo - 1023)
   let sArm = jHi >= 0           # the `j >= 0` arm is reachable
@@ -801,9 +808,13 @@ proc fmtSciRoundW[WS, WN: static int](a: SymVal; p: int):
   let e0 = ashr(bexp * mkBitVec[64](78913'u), mkBitVec[64](18'u))
   let pB = mkBitVec[64](uint64(p))
   let jS = pB - e0                      # j, signed
+  # the sign of `j`, built where the unnarrowed circuit built it (a path
+  # that leaves both arms open must lower byte-identical terms to the full
+  # window: the solver's search depends on term construction order)
+  let zero64 = mkBitVec[64](0'u)
+  let small = if sArm and lArm: bvsge(jS, zero64) else: mkBool(false)
   # e = f - 1075, signed 64-bit
   let eB = zeroExtend(fld, 64 - 11) - mkBitVec[64](1075'u)
-  let zero64 = mkBitVec[64](0'u)
   # ---- j >= 0: z = m * 5^j * 2^(e+j) in WS bits
   let (fS, hS, stS) = block:
     if not sArm:
@@ -815,28 +826,16 @@ proc fmtSciRoundW[WS, WN: static int](a: SymVal; p: int):
         p5 = ite(jS == mkBitVec[64](uint64(j)), mkBigBitVec[WS](fmtPow5Dec(j)), p5)
       let aSc = zeroExtend(m, WS - 53) * p5
       let bS = eB + jS                  # binary exponent of z, signed
-      let bLo = (fLo - 1075) + jLo
-      let bHi = (fHi - 1075) + jHi
-      let oneW = mkBitVec[WS](1'u)
-      let up = if bLo >= 0: mkBool(true)
-               elif bHi < 0: mkBool(false)
-               else: bvsge(bS, zero64)
-      # a shift the window settles is built one way only
-      let sh = zeroExtend(
-        (if bLo >= 0: bS elif bHi < 0: zero64 - bS
-         else: ite(up, bS, zero64 - bS)), WS - 64)
+      let up = bvsge(bS, zero64)
+      let sh = zeroExtend(ite(up, bS, zero64 - bS), WS - 64)
       let fUp = aSc shl sh
       let fDn = lshr(aSc, sh)
+      let oneW = mkBitVec[WS](1'u)
       let hDn = (lshr(aSc, sh - oneW) and oneW) == oneW
       let lowMask = (oneW shl (sh - oneW)) - oneW
       let stDn = (aSc and lowMask) != mkBitVec[WS](0'u)
-      if bLo >= 0:
-        (extract(fUp, WN - 1, 0), mkBool(false), mkBool(false))
-      elif bHi < 0:
-        (extract(fDn, WN - 1, 0), hDn, stDn)
-      else:
-        (extract(ite(up, fUp, fDn), WN - 1, 0), ite(up, mkBool(false), hDn),
-         ite(up, mkBool(false), stDn))
+      (extract(ite(up, fUp, fDn), WN - 1, 0), ite(up, mkBool(false), hDn),
+       ite(up, mkBool(false), stDn))
   # ---- j < 0: I = floor(|x|) (unsigned 64-bit), k = -j
   let (fL, hL, stL) = block:
     if not lArm:
@@ -862,7 +861,6 @@ proc fmtSciRoundW[WS, WN: static int](a: SymVal; p: int):
       (fW, h, st)
   # ---- the rounding
   if sArm and lArm:
-    let small = bvsge(jS, zero64)
     return sciRoundTail[WN](ite(small, fS, fL), ite(small, hS, hL),
                             ite(small, stS, stL), e0, p)
   if sArm: return sciRoundTail[WN](fS, hS, stS, e0, p)

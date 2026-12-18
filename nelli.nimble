@@ -2198,6 +2198,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv114ab6r_bound_evidence",
             "tsymex_0016_hrv114ab8_arm_edge",
             "tsymex_0016_hrv114ab10_distinct_option",
+            "tsymex_0016_hrv114ab10p_option_payloads",
             "tsymex_0016_hrv114ab11_case_object",
             "tsymex_0016_hrv114ac_ordered_table",
             "tsymex_0016_hrv114acpp2_ordered_set",

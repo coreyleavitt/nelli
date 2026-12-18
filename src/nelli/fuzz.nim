@@ -1348,9 +1348,17 @@ proc generatorCrashMessage(e: ref Exception): string =
   ## raise ("crashed: ..."), so every path reports it the same way.
   "generator crashed: " & $e.name & ": " & e.msg
 
+proc generatorCrashObservation[T](e: ref Exception): Observation[T] =
+  ## RFC-0016 114q follow-up: the one `Observation` for a strategy-raised
+  ## exception, built by the loop worker and by every preload/initial-draw
+  ## site, so all of them reach `recordCrashIfInteresting` with one identity.
+  let msg = generatorCrashMessage(e)
+  Observation[T](verdict: vInteresting, message: msg,
+    crash: some(CrashInfo(kind: ckException, defect: $e.name, message: msg)))
+
 proc captureIR[T](s: Strategy[T], choices: seq[ChoiceNode]):
     tuple[ok: bool, choices: seq[ChoiceNode], spans: seq[Span],
-          crashed: bool, message: string] =
+          crashed: bool, obs: Observation[T]] =
   ## Replay `choices` through `s` to recover the structural spans the
   ## strategy emits. Used during corpus promotion: a mutator hands us a
   ## new choice sequence; before the loop can splice/delete against it
@@ -1364,12 +1372,13 @@ proc captureIR[T](s: Strategy[T], choices: seq[ChoiceNode]):
   try:
     discard s.generate(ds)
   except Rejection, Overrun:
-    return (ok: false, choices: choices, spans: @[], crashed: false, message: "")
+    return (ok: false, choices: choices, spans: @[], crashed: false,
+            obs: Observation[T]())
   except CatchableError, Defect:
-    let e = getCurrentException()
     return (ok: false, choices: ds.recorded, spans: @[], crashed: true,
-            message: generatorCrashMessage(e))
-  (ok: true, choices: ds.recorded, spans: ds.spans, crashed: false, message: "")
+            obs: generatorCrashObservation[T](getCurrentException()))
+  (ok: true, choices: ds.recorded, spans: ds.spans, crashed: false,
+   obs: Observation[T]())
 
 proc observeInProcess[T](prop: proc(x: T); probe: CoverageProbe; x: T): Observation[T] =
   ## Shared execute-and-observe body (RFC-fuzzer-nextgen E1 C1/C2): reset the
@@ -1494,10 +1503,7 @@ proc choiceSeqTargetWorker[T](s: Strategy[T]; target: Target[T]): Worker[T] =
       # RFC-0016 114q: strategy code raised on a value the generator can
       # legally reach. A finding, reported like a property raise (the shrinker
       # already counts it as a falsification), never an escape from `fuzz`.
-      let e = getCurrentException()
-      let msg = generatorCrashMessage(e)
-      return Observation[T](verdict: vInteresting, message: msg,
-        crash: some(CrashInfo(kind: ckException, defect: $e.name, message: msg)))
+      return generatorCrashObservation[T](getCurrentException())
     var flat: seq[ConcolicScalar]
     let haveFlat = captureNativeValue and flattenConcolic(x, flat)
     result = target.run(x)
@@ -2460,13 +2466,44 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
   # `energy`) atomically in lockstep. `addSeed` is the not-yet-run-seed
   # shape (placeholder coverage/timing/cmpLog — see that proc's doc); the F2
   # preload-replay pass below backfills real observations via `setObserved`.
+  # RFC-fuzzer-nextgen R27: crash de-dup (6a) + F4's stop-on-first-crash
+  # decision + S5a's `lastCrashIter` bookkeeping, owned by `CrashRecorder`
+  # (fuzzcrash.nim) — see that module's doc for why it takes a
+  # pre-computed key rather than `Coverage`/`Observation[T]` directly.
+  var crashRec = newCrashRecorder(settings.keepAllCrashes, settings.stopOnFirstCrash)
+  var iter = 0
+  # RFC-0016 114q follow-up: declared before the preload loops so a generator
+  # crash at ANY site (preload, initial draw, loop) is identified, deduped and
+  # recorded here and nowhere else. Per-campaign state (a local of `fuzz`).
+  proc recordCrashIfInteresting(choices: seq[ChoiceNode]; obs: Observation[T];
+                                report: var FuzzReport): bool =
+    ## Returns true iff the loop should stop (`stopOnFirstCrash` and this
+    ## crash is new). Shared by the mutation and concolic-bridge paths —
+    ## a concolic-materialized seed that happens to falsify the property
+    ## is exactly as reportable as a mutation-found one.
+    if obs.verdict notin {vInteresting, vTimedOut}: return false
+    let key = if settings.crashKey != nil: settings.crashKey(obs.coverage, obs.message)
+              else: defaultCrashKey(obs.coverage, obs.message, obs.crash)
+    let decision = observe(crashRec, iter, key)
+    if decision.recordable:
+      report.irCrashes.add (choices: choices, message: obs.message)
+    decision.shouldStop
+
+  # RFC-0016 114qf2: a crash at a preload or initial-draw site that
+  # `recordCrashIfInteresting` says should stop the campaign
+  # (`stopOnFirstCrash`) ends it there: no later preload entry runs and the
+  # main loop does zero iterations. The report is then assembled by the
+  # same post-loop code as a main-loop stop.
+  var stopNow = false
   var corpus = FuzzCorpusStore()
   for seed in settings.initialIRCorpus:
+    if stopNow: break
     let cap = captureIR(s, seed)
     if cap.ok: addSeed(corpus, cap.choices, cap.spans)
-    elif cap.crashed: result.irCrashes.add (choices: cap.choices, message: cap.message)
+    elif cap.crashed:
+      if recordCrashIfInteresting(cap.choices, cap.obs, result): stopNow = true
     else: inc result.droppedSeeds   # F7: misaligned seed, dropped before assembly
-  if loadCorpusActive:                           # resume: persisted corpus as seeds (6b)
+  if loadCorpusActive and not stopNow:                           # resume: persisted corpus as seeds (6b)
     # F1: the fuzz corpus lives in the DB's dedicated `corpus` section, not
     # `primary` — `primary` is the regression-replay channel `dbReusePhase`
     # prunes on pass/reject, which is the wrong lifecycle for coverage seeds
@@ -2475,29 +2512,33 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
     guardDb(orchestrator, "loadCorpus"):
       resumed = settings.database.loadCorpus(testId)
     for choices in resumed:
+      if stopNow: break
       let cap = captureIR(s, choices)
       if cap.ok: addSeed(corpus, cap.choices, cap.spans)
-      elif cap.crashed: result.irCrashes.add (choices: cap.choices, message: cap.message)
+      elif cap.crashed:
+        if recordCrashIfInteresting(cap.choices, cap.obs, result): stopNow = true
       else: inc result.droppedSeeds   # F7: same, for DB-resumed seeds
     # Legacy-key migration (see `fuzzCorpusKey`): campaigns persisted before
     # the dangling-`#` fix live under `"<persistKey>#"`. Read them once and
     # fold in; saves go to the new key only, so the legacy file simply goes
     # stale rather than being rewritten forever.
-    if frontier.targetId.len == 0 and settings.persistKey.len > 0:
+    if not stopNow and frontier.targetId.len == 0 and settings.persistKey.len > 0:
       var legacy: seq[seq[ChoiceNode]]
       guardDb(orchestrator, "loadCorpus"):
         legacy = settings.database.loadCorpus(settings.persistKey & "#")
       for choices in legacy:
+        if stopNow: break
         let cap = captureIR(s, choices)
         if cap.ok: addSeed(corpus, cap.choices, cap.spans)
-        elif cap.crashed: result.irCrashes.add (choices: cap.choices, message: cap.message)
+        elif cap.crashed:
+          if recordCrashIfInteresting(cap.choices, cap.obs, result): stopNow = true
         else: inc result.droppedSeeds
   let preloadedCount = corpus.len   # F2: entries above are real seeds (user- or
                                      # DB-supplied); the fallback single random
                                      # entry added just below is not — it keeps
                                      # its pre-F2 "empty = unrun" coverage so the
                                      # no-preloaded-seeds trajectory is untouched.
-  if corpus.len == 0:
+  if corpus.len == 0 and not stopNow:
     # RFC-0016 114t: a `filter`/`assume` rejection on the first draw retries
     # with fresh randomness, bounded by the property runner's own rejection
     # budget (`Settings.maxRejections`), as `forAll`'s random phase does.
@@ -2518,8 +2559,9 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
       except CatchableError, Defect:
         # RFC-0016 114q: strategy code raised on the first draw. A finding
         # with the prefix drawn so far, not a silent drop.
-        result.irCrashes.add (choices: ds.recorded,
-                              message: generatorCrashMessage(getCurrentException()))
+        if recordCrashIfInteresting(ds.recorded,
+            generatorCrashObservation[T](getCurrentException()), result):
+          stopNow = true
         seeded = true   # a finding, not a rejection: do not retry
     if not seeded: result.initialDrawExhausted = true
   result.corpus = FuzzCorpus(kind: fckIR, irEntries: @[])
@@ -2613,12 +2655,6 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
 
   let started = getMonoTime()
   let hasDeadline = settings.timeBudget.inNanoseconds > 0
-  # RFC-fuzzer-nextgen R27: crash de-dup (6a) + F4's stop-on-first-crash
-  # decision + S5a's `lastCrashIter` bookkeeping, owned by `CrashRecorder`
-  # (fuzzcrash.nim) — see that module's doc for why it takes a
-  # pre-computed key rather than `Coverage`/`Observation[T]` directly.
-  var crashRec = newCrashRecorder(settings.keepAllCrashes, settings.stopOnFirstCrash)
-  var iter = 0
   var cullCount = 0
     ## RFC-fuzzer-nextgen S5a: how many times the S4 cull block below
     ## actually compacted the corpus this campaign — see `CampaignStats.cullCount`.
@@ -2677,21 +2713,7 @@ proc fuzz*[T](s: Strategy[T]; target: Target[T]; frontier: var CoverageFrontier;
         guardDb(orchestrator, "saveCorpus"):
           settings.database.saveCorpus(testId, cap.choices, corpusLimit)
 
-  proc recordCrashIfInteresting(choices: seq[ChoiceNode]; obs: Observation[T];
-                                report: var FuzzReport): bool =
-    ## Returns true iff the loop should stop (`stopOnFirstCrash` and this
-    ## crash is new). Shared by the mutation and concolic-bridge paths —
-    ## a concolic-materialized seed that happens to falsify the property
-    ## is exactly as reportable as a mutation-found one.
-    if obs.verdict notin {vInteresting, vTimedOut}: return false
-    let key = if settings.crashKey != nil: settings.crashKey(obs.coverage, obs.message)
-              else: defaultCrashKey(obs.coverage, obs.message, obs.crash)
-    let decision = observe(crashRec, iter, key)
-    if decision.recordable:
-      report.irCrashes.add (choices: choices, message: obs.message)
-    decision.shouldStop
-
-  while corpus.len > 0:
+  while corpus.len > 0 and not stopNow:
     if settings.maxIterations > 0 and iter >= settings.maxIterations: break
     if hasDeadline:
       let elapsed = getMonoTime() - started

@@ -9092,3 +9092,79 @@ Regressions, all green on a594260c: hrv114acpp_ordered_five 5/5 (no
 3/3, hrv114acpp_past_unwind 3/3, hrv114ac_ordered_table 8/8,
 phase15_CR2_cachekey 12/12, g1b_concolic 15/15, rfc0005_s8bw_remainder_d
 4/4, tfuzzconcolicdegrade 5/5.
+
+## 2026-12-17 Slice 114ac'': OrderedSet -- wip/w5-xconj
+
+Commits: 8a55a852 (RED), 14281e95 (GREEN), cbc4c40d (parameter witness
+replay), d6653ecd (dormant code removed).
+
+What was wired. `sets.OrderedSet[T]` is modelled as the OrderedTable map
+of its elements to `true` (`tOrderedSet`: an `itTable` of flavour
+`tfOrdered` with the `tabOrdSet` flag; canonical key `:ordset`). `incl` is
+`[]=` of `true`, so a repeated `incl` keeps the element's first position;
+`excl` is the table `del`, per Nim 2.2.10 `setimpl.exclImpl`, which
+rebuilds the chain without the element, so `excl` then `incl` moves it
+last. Both are wired for a bare variable and through a field path
+(`doOrdSetIncl`, `doTabDel`). `items` walks the map's `keys` in insertion
+order; `in`, `contains`, `len`, `card`, `initOrderedSet` and
+`toOrderedSet` (a fold in element order, slot count unknown) are
+modelled; `==` of two OrderedSets routes from the `sets` module to
+`parseOrderedTableEq`. The `orderedSets` strategy draws through a shared
+`drawSetElems` template; `bindLayout` binds it in insertion order
+(`clSet` fold); the native flatten takes `T is OrderedSet` in iteration
+order; a top-level parameter's witness is read by `readOrderedSetAs` and
+rendered by `witness_emit`. Walker 967 -> 968 (CR2 updated; the slice test
+pins `>= 968`).
+
+First-build fixes. The first GREEN build failed until two pieces were
+added: `emitIRType` (dsl_parser.nim) dropped `tabOrdSet`, so a parameter
+bound as an OrderedSet came back a plain OrderedTable; it now emits
+`tOrderedSet` when the flag is set. And `==` on two OrderedSets resolves
+to `sets.==`, not the tables one, so it needed its own route to
+`parseOrderedTableEq`.
+
+W-19i: the OrderedSet case in `tsymex_0016_w19i_slotlayout` was
+`feUnadmitted` (`stdlib:sets.initOrderedSet` had no row); it now takes
+W-19h's removed-kept decline, as an OrderedTable of 16 slots over 8 does.
+
+Pin: `tsymex_0016_hrv114acpp2_ordered_set` (19/19), registered in
+`nelli.nimble`. w19i 9/9.
+
+Mutations (each reverted; killer named):
+
+| Mutation | Result |
+|---|---|
+| bare-variable `excl` a no-op | killed (`excl` then `incl` moves the element last; membership tests) |
+| OrderedSet `items` not mapped to `keys` | killed (5 tests: first position, excl/incl, toOrderedSet, callee order, field) |
+| `pairs` decline removed | killed (`pairs` declines by name) |
+| field-path `incl` -> `doSetIncl` | killed (`incl` / `excl` through a field) |
+| field-path `excl` -> `doSetExcl` | killed (`incl` / `excl` through a field) |
+| "toOrderedSet" dropped from `parseToHashSet` | killed (`toOrderedSet` folds in element order) |
+| `bindLayout` OrderedSet branch off | killed (paramsConcretized on all three steering tests) |
+| native flatten `T is OrderedSet` -> false | killed (unrelatedCoverage / intendedCovered) |
+| `tableWalkSim` OrderedSet early return removed | survived the new test and w19i; removed as dormant (d6653ecd): `incl` / `excl` are not simulated table ops, so `simHistory` already declines any set they built, and an empty set's walk is the same either way |
+| `readOrderedSetAs` returns an empty set | killed (a parameter OrderedSet's witness replays) |
+| `emitIRType` `tOrderedSet` branch; `sets` `==` route | killed by the first build (above) |
+
+Neighbours, all green at d6653ecd: hrv114ac_ordered_table 8/8,
+w19h_capacity 14/14, hrv13h_tableset 16/16, tstrategies 10/10,
+phase15_CR2_cachekey 12/12, tfuzzconcolicbridge 13/13, tderive 33/33,
+hrv114acpp_ordered_five 5/5.
+
+Remaining declines and precision gaps:
+- `pairs` of an OrderedSet declines `feUnsupportedOp` by name: it yields
+  `(index, element)`, not the map's `(element, true)`.
+- `$` of an OrderedSet declines.
+- `containsOrIncl`, `missingOrExcl` and `hash` are not wired.
+- The witness reader covers a top-level parameter only; an OrderedSet
+  nested in a field has no witness reader (`isRenderableTableTy` excludes
+  it).
+- Flatten mismatch, safe direction: a map flattened into an OrderedSet
+  slot does not line up with the set's flatten. It costs coverage
+  attribution, not soundness.
+- `arbitrary(OrderedSet[T])` is not in `derive.nim`; only the explicit
+  `orderedSets` strategy draws one.
+
+Trap: `emitIRType` drops Deque's `seqDeque` flag the same way it dropped
+`tabOrdSet`, so a parameter bound as a Deque comes back a plain seq. This
+is queued as its own slice.

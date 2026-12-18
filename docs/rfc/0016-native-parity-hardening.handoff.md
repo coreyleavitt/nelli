@@ -9429,3 +9429,29 @@ store once wall-clock elapsed reaches `queryTimeoutMs`, and `flipCheck`'s
 `queryTimeoutMs` cap (runtime.nim ~16569) can turn a slow query UNKNOWN. Either
 can move `coverageHits` under load; one mappedtbl `coverageHits == 2` check
 failed once under eos load.
+
+### HRV-13h load: flip verdicts do not depend on the wall clock (2026-12-18)
+
+What each clock site protected. `memoStore`'s elapsed gate guarded only the
+trace-and-target memo against storing a result a `queryTimeoutMs` cut might have
+shaped; the per-query memo and the step bound already cover that, so the gate
+only made a slow host behave differently. `flipCheck`'s `queryTimeoutMs` cap
+was NOT the only bound of a query: `queryRLimit` is clamped to
+`defaultFlipRLimit` (14M) whenever it is non-zero, so every flip query is step
+bounded unless a caller sets `queryRLimit = 0`.
+
+Fix. `memoStore` keeps every result except one a clock cut (`clockCuts > 0`) or
+one under the caller's own `z3TimeoutMs`; it reads no clock. `flipCheck`, with a
+step bound set, drops the settings' `queryTimeoutMs` and runs under the stall
+backstop (`stallBackstopMs`, 600 s, already documented as past where the step
+bounds end a search whose counter advances); only the caller's explicit
+`z3TimeoutMs` caps it further. A solve a clock ends is UNKNOWN, counted in
+`ConcolicFlipCounters.clockCuts` (folded into the campaign tally), and its
+result is never stored. With `queryRLimit = 0` the settings' clock stays, the
+one bound left. No budget, rlimit or weight changed. Not changed: the collect
+pass's own checks still run under the settings' `queryTimeoutMs`.
+
+Pins: `tsymex_0016_hrv13h_flipclock` (`queryTimeoutMs = 1` stands for a loaded
+host: the verdict, coverage and materialized input equal the default-clock run;
+a `z3TimeoutMs = 1` cut is counted; a slow or cut result's memo handling).
+Mutation (restore the cap, restore the elapsed gate) turns the pin red.

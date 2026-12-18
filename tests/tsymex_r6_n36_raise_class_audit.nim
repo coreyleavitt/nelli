@@ -538,9 +538,11 @@ suite "symex N36 — permanent raw-raise-in-lower CLASS regression audit":
     ## lowering: `solvedFloatDraw`'s two "has no value" raises (a draw's domain
     ## is conjoined into every flip query through `unrepairableDomains`, so the
     ## variable is mentioned and the model assigns it; a none that is not the
-    ## model's NaN is a broken invariant), `materializeConcolicModel`'s two
-    ## "solved outside its domain" raises (a float draw's, a grown float
-    ## slot's: the same conjoined domain excludes the value), and
+    ## model's NaN is a broken invariant), `permittedFloatDraw`'s and
+    ## `permittedStringDraw`'s "solved outside its domain" raises (every float
+    ## a model hands back -- a recorded draw, a grown slot, a fresh payload --
+    ## and a fresh string payload: the same conjoined domain excludes the
+    ## value), and
     ## `float32Preimage`'s (a `v` satisfying `concolicFloat32Domain` is the
     ## image of a permitted draw: `v` itself, or, rounding being monotone, the
     ## rounding of an interval end, one of the endpoints it tries). Their

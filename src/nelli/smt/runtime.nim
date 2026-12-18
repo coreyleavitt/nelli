@@ -16889,6 +16889,27 @@ proc solvedFloatDraw(m: Z3Model; sv: SymVal; c: FloatConstraints;
     raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`); a non-numeral that is not NaN is a broken invariant]
       "materializeConcolicModel: " & what & " has no value")
 
+proc permittedFloatDraw(m: Z3Model; sv: SymVal; c: FloatConstraints;
+                        what: string): float64 =
+  ## `solvedFloatDraw`, held to the draw's domain. That domain is conjoined
+  ## to every flip query (`unrepairableDomains`), so a model value outside it
+  ## is a missing constraint, never a value to replay. One check for every
+  ## float a model hands back: a recorded draw, a grown slot, a fresh payload.
+  result = solvedFloatDraw(m, sv, c, what)
+  if not c.permits(result):
+    raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`)]
+      "materializeConcolicModel: " & what & " solved to " & $result &
+      " outside its domain")
+
+proc permittedStringDraw(m: Z3Model; v: Z3String; c: StringConstraints;
+                         what: string): string =
+  ## The string counterpart of `permittedFloatDraw`, for a draw whose domain
+  ## is in every flip query (a fresh payload, slice 114ab10').
+  result = evalStrBytes(m, v)
+  if not c.permits(result):
+    raise newException(ValueError,  # [raise-audited: category-c: a fresh string draw's domain is asserted in every flip query (`unrepairableDomains`)]
+      "materializeConcolicModel: " & what & " solved outside its domain")
+
 proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
                               drawVars: seq[SymVal],
                               drawOverrides: seq[Option[SymVal]],
@@ -16947,11 +16968,7 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
       # outside the node's domain is a missing constraint, not a case to
       # keep the recorded node for.
       let c = trace[i].floatC
-      let solved = solvedFloatDraw(m, drawVars[i], c, "float draw " & $i)
-      if not c.permits(solved):
-        raise newException(ValueError,  # [raise-audited: category-c: a float draw's domain is asserted in every flip query (`unrepairableDomains`)]
-          "materializeConcolicModel: float draw " & $i & " solved to " & $solved &
-          " outside its domain")
+      let solved = permittedFloatDraw(m, drawVars[i], c, "float draw " & $i)
       result[i] = floatChoice(solved, c.min, c.max, c.allowNan,
                               c.smallestNonzeroMagnitude, trace[i].wasForced)
     of ckString:
@@ -16984,12 +17001,8 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
           for p, b in g.parts:
             if g.floatParts.len > p and g.floatParts[p].isSome:
               let c = g.floatParts[p].get
-              let solved = solvedFloatDraw(m, g.slots[j * g.parts.len + p], c,
-                                           "grown float slot")
-              if not c.permits(solved):
-                raise newException(ValueError,  # [raise-audited: category-c: a grown float slot's domain is in every flip query (`unrepairableDomains`)]
-                  "materializeConcolicModel: grown float slot solved to " & $solved &
-                  " outside its domain")
+              let solved = permittedFloatDraw(m, g.slots[j * g.parts.len + p], c,
+                                              "grown float slot")
               ins.add floatChoice(solved, c.min, c.max, c.allowNan,
                                   c.smallestNonzeroMagnitude)
             else:
@@ -17014,19 +17027,12 @@ proc materializeConcolicModel(m: Z3Model, trace: seq[ChoiceNode],
         let nd = f.node[0]
         if nd.kind == ckFloat:
           let c = nd.floatC
-          let solved = solvedFloatDraw(m, f.v, c, "fresh float draw")
-          if not c.permits(solved):
-            raise newException(ValueError,  # [raise-audited: category-c: a fresh float draw's domain is asserted in every flip query (`unrepairableDomains`)]
-              "materializeConcolicModel: fresh float draw solved to " &
-              $solved & " outside its domain")
+          let solved = permittedFloatDraw(m, f.v, c, "fresh float draw")
           into.add floatChoice(solved, c.min, c.max, c.allowNan,
                                c.smallestNonzeroMagnitude, false)
         else:
           let c = nd.strC
-          let solved = evalStrBytes(m, f.v.str)
-          if not c.permits(solved):
-            raise newException(ValueError,  # [raise-audited: category-c: a fresh string draw's domain is asserted in every flip query (`unrepairableDomains`)]
-              "materializeConcolicModel: fresh string draw solved outside its domain")
+          let solved = permittedStringDraw(m, f.v.str, c, "fresh string draw")
           into.add stringChoice(solved, c.intervals, c.minSize, c.maxSize, false)
       elif not f.isChoice:
         into.add integerChoice(clamp(evalConcolicDrawInt64(m, f.v), f.lo, f.hi),

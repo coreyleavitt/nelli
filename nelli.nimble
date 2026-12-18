@@ -2248,6 +2248,7 @@ task test, "Run the test suite":
             "tsymex_0016_hrv13h_mapped",
             "tsymex_0016_hrv13h_mapped_decision",
             "tsymex_0016_hrv13h_mapped_value",
+            "tsymex_0016_hrv13e_tailfollow",
             "tsymex_0016_hrv13h_recseq",
             "tsymex_0016_hrv13h_choiceflip",
             "tsymex_0016_hrv13h_flipmemo",

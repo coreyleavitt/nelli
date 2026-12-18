@@ -379,6 +379,14 @@ type ContainerCardRegistry* = object
     ## (`heapCellWfConds`, a type that has any) this run has built. A read of
     ## a cell the program stored builds none; the 114mt' suite reads this where
     ## the facts cost Z3 too little to pin by spend.
+  valueIfMergedTail*: int
+    ## RFC-0016 HRV-13e. How many value-level `if` expressions (`mergeValueIf`)
+    ## the whole-run gate's tail walk joined to one `ite` this run. The tail
+    ## walk follows the witness's own arm (its pins decide the condition), so
+    ## the count is 0; a join there builds the string term of both arms and
+    ## spends the run's tail budget (`ubTailUnverified`).
+  valueIfMergedConcolic*: int
+    ## The same count for the concolic follow walk, whose flip needs the join.
   seen:      HashSet[pointer]
 
 var containerCard* {.threadvar.}: ContainerCardRegistry

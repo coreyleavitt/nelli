@@ -9363,3 +9363,11 @@ Neighbours (c, one at a time, at 2985c750):
   - `tsymex_0016_d3_include_census` "every run-state threadvar of heap_model.nim is reset by resetHeapModel" (count 40 against 39). 0b7bf8f3 added `heapCellWfCount`, a cumulative counter read as a delta. It belongs in `hmProcessStable` with the count raised to 40; resetting it per run would break the 114mt' delta read. This is left for a decision because it is a census entry.
 
 Not run: cpp, eos, any gate.
+
+## HRV-13e item 2: the value-if join is the concolic walk's only (walker 976)
+
+Regression: `tsymex_0016_prc39_cursor` "a call result's provenance follows the callee's paths" (`dStrUnknown`) went from trusted sat to `ubTailUnverified`. Bisected: green at a66bb85d, red from 26447404 (the `ifValue` join, `mergeValueIf`), which 22e22f77 extended to `elif` and ordinal `case`.
+
+Cause: `walkIfFollowConcrete` serves the concolic flip and the whole-run gate's tail walk (`tailGate`). The join exists for the flip. On the tail walk the pins decide the condition and the witness's own arm is exact, but the join built `ite(k > 0, "pos", "neg" ++ str.from_int(k))`, a string term that spent the run's tail budget (`tailWalkCappedChecks`), so the tail failed closed. Confirmed before the fix: the tail walk made one join on that witness and the result was untrusted.
+
+Fix: `walkIfFollowConcrete` joins only when `not w.tailGate`; the tail follows the witness's arm as at a66bb85d. No budget changed. Walker 975 -> 976. Pins in `tsymex_0016_hrv13e_tailfollow`: the target is trusted sat, the tail walk makes zero joins (`containerCard.valueIfMergedTail`, a run-scoped registry field, not a threadvar), and a concolic campaign still joins (`valueIfMergedConcolic > 0`).

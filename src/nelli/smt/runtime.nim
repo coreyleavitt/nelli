@@ -459,6 +459,13 @@ proc mergeValueIf(stmt: IRStmt, dp: Path, condBool: Z3Bool,
   let foundMark = w.found.len
   let traceMark = w.branchTrace.len
   let r = mergeValueArm(stmt, 0, dp, condBool, w)
+  ## Only the concolic follow walk joins: the whole-run gate's tail walk
+  ## (`tailGate`) follows the witness's own arm, which its pins decide, and a
+  ## join there builds both arms' terms (a string `ite`) and spends the run's
+  ## tail budget.
+  if r.isSome:
+    if w.tailGate: inc containerCard.valueIfMergedTail
+    else: inc containerCard.valueIfMergedConcolic
   if r.isNone:
     # A rest that was split by a condition's preamble walks its own `if`
     # (a join, or the decision path): nothing it recorded is the run's.
@@ -570,7 +577,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
           # silently dropped — attributed to `wckIf` (R28).
           return exact(survivors & dp)
         of foTrue:
-          if stmt.ifValue and i == 0 and stmt.elseBody != nil:
+          if stmt.ifValue and not w.tailGate and i == 0 and
+             stmt.elseBody != nil:
             let m = mergeValueIf(stmt, dp, condBool, w)
             if m.isSome:
               survivors.add m.get
@@ -584,7 +592,8 @@ proc walkIfFollowConcrete(stmt: IRStmt, paths: seq[Path], w: var WalkCtx): Survi
           let armPath = forkPath(dp, dp.pc & accumNegated & @[condBool], dp.env)
           survivors.add walk(stmt.branches[i].body, @[armPath], w)
         of foFalse:
-          if stmt.ifValue and i == 0 and stmt.elseBody != nil:
+          if stmt.ifValue and not w.tailGate and i == 0 and
+             stmt.elseBody != nil:
             let m = mergeValueIf(stmt, dp, condBool, w)
             if m.isSome:
               survivors.add m.get

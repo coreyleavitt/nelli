@@ -7715,7 +7715,8 @@ var symexIfArmsChecked* {.threadvar.}: int
   ## sent to the solver. Always on; tests reset it and read it.
 
 proc provenFloatTextFacts*(ctx: Z3Context; path: Path; bits: Z3BitVec[64];
-                           settings: SymexSettings): FloatTextFacts =
+                           settings: SymexSettings;
+                           fixedOnly = false): FloatTextFacts =
   ## RFC-0016 W-41k. What `path` PROVES of the float whose IEEE pattern is
   ## `bits`, for the text circuits outside `fmtSciRound`'s window
   ## (`fmtSciRoundHuge`/`Tiny`, `fmtIntegerBits`), which were built over
@@ -7734,10 +7735,20 @@ proc provenFloatTextFacts*(ctx: Z3Context; path: Path; bits: Z3BitVec[64];
   ## summary stays keyed on it); an undecided query keeps the full window
   ## (0 .. 2047), which is the circuit as it was. Sound: the circuit over
   ## the window agrees with the full one on every value the path allows.
-  result = FloatTextFacts(on: true, bitsId: astId(ctx, bits.raw),
+  result = FloatTextFacts(on: true, bitsId: astId(ctx, bits.raw), bitsRef: bits,
                           fldLo: 0, fldHi: 2047)
   let roots = pathRoots(path)
   let r = checkCapped(ctx, roots, settings, loopPruneRLimit(settings))
+  if r.status == zsUnsat and fixedOnly:
+    # RFC-0016 W-41m. The path itself is infeasible (the sign fork's
+    # negative arm of `x == 0.1`): no value reaches the circuit, so a
+    # constant pattern is sound and the circuit is ground, not the 224-bit
+    # symbolic one the dead arm would otherwise build.
+    result.fixed = true
+    result.bits = 0
+    result.fldLo = 0
+    result.fldHi = 0
+    return
   if r.status != zsSat or r.m == nil: return
   keepSatModel(ctx, r.m, roots)
   let c = cast[uint64](evalInt(r.m, bits))
@@ -7748,6 +7759,10 @@ proc provenFloatTextFacts*(ctx: Z3Context; path: Path; bits: Z3BitVec[64];
     result.fldLo = f
     result.fldHi = f
     return
+  # RFC-0016 W-41m. `fixedOnly`: the in-window `e`/`g` circuit
+  # (`fmtSciRoundW`) ignores the exponent window, so the bisection's (up to
+  # 22) queries would buy it nothing; the full window stands.
+  if fixedOnly: return
   let fld = extract(bits, 62, 52)
   let f0 = int((c shr 52) and 0x7FF'u64)
   # the least field the path allows: `fld < b` is infeasible for every

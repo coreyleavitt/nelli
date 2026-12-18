@@ -16,6 +16,7 @@ import z3
 import ./types
 import ./symval
 import ./walk_state
+from ./heap_model import containerCard   ## RFC-0016 W-41m: the per-run `floatCircuitSymbolic`
 import ./z3check       # `foldedBoolValue`
 import ./definedness
 import ./stdlib_rows  ## RFC-0016 W-41h: `fmtPow10`, `fmtFloatPrecCap`
@@ -775,9 +776,11 @@ proc fmtSciRoundW[WS, WN: static int](a: SymVal; p: int):
   ## 5^63 < 2^200`). The `j < 0` arm reads `I < 2^63`, so `F` is still a
   ## 64-bit quotient there, widened.
   doAssert p >= 0 and p <= fmtFloatPrecCapF
-  let x64 = (if a.kind == svFloat32: toFp(rmRNE(), a.fp32, Z3Float64)
-             else: a.fp64)
-  let bits = toIeeeBv(x64)
+  # RFC-0016 W-41m: the pattern under the path's facts (`fmtFloatTextBits`),
+  # so a pattern the path fixes is a constant and the circuit is ground
+  let bits = fmtFloatTextBits(a).bits
+  if not isNumeralAst(bits.ctx, bits.raw):
+    inc containerCard.floatCircuitSymbolic
   let fld = extract(bits, 62, 52)
   let frac = extract(bits, 51, 0)
   let m = concat(mkBitVec[1](1'u), frac)

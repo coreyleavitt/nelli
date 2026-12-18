@@ -339,6 +339,14 @@ proc floatTextOutsideOp*(e: IRExpr): bool =
     if e.strOp.startsWith(pre): return true
   false
 
+proc floatTextInWindowOp*(e: IRExpr): bool =
+  ## RFC-0016 W-41m. `e` is the text of a float inside `fmtSciRoundW`'s
+  ## window (`$fsci:` and `$fgen:`; the colon keeps the `H` and `T` forms
+  ## out). That circuit ignores the exponent window, so only a pattern the
+  ## path fixes helps it (`provenFloatTextFacts`, `fixedOnly`).
+  if e == nil or e.kind != iekIntToStr: return false
+  e.strOp.startsWith("$fsci:") or e.strOp.startsWith("$fgen:")
+
 proc armFloatTextOutside*(body: IRStmt): bool =
   ## RFC-0016 W-41k. `body` binds the text of a float from 2^63 up or below
   ## 2^-100 (`floatTextOutsideOp`: a wide restoring division or
@@ -361,19 +369,22 @@ proc armFloatTextOutside*(body: IRStmt): bool =
 proc provenFloatTextLet*(w: WalkCtx; path: Path; e: IRExpr): FloatTextFacts =
   ## RFC-0016 W-41k. The facts `path` proves of the float `e` formats
   ## (`provenFloatTextFacts`), when `e` is an outside text op
-  ## (`floatTextOutsideOp`) or `$fint` over a bound float variable (the
+  ## (`floatTextOutsideOp`), an in-window `e`/`g` text (`floatTextInWindowOp`,
+  ## W-41m: fixedness only) or `$fint` over a bound float variable (the
   ## shape `fmt`'s DSL emits, `dsl_parser.formatFloatText`); the default
   ## (off) for any other `let`. The walker sets `floatTextFacts` to it
   ## around the lowering of the `let`, so the circuits read it back.
   if e == nil or e.kind != iekIntToStr: return
-  if not (floatTextOutsideOp(e) or e.strOp == "$fint"): return
+  let inWindow = floatTextInWindowOp(e)
+  if not (floatTextOutsideOp(e) or inWindow or e.strOp == "$fint"): return
   # W-36n: a second operand is `$fgen`'s variable `decimalSep`
   if e.strArgs.len notin 1 .. 2 or e.strArgs[0].kind != iekVar: return
   let name = e.strArgs[0].vname
   if not path.env.hasKey(name): return
   let a = path.env[name]
   if a.kind notin {svFloat32, svFloat64}: return
-  provenFloatTextFacts(w.z3, path, fmtIeeeBits64(a), w.settings)
+  provenFloatTextFacts(w.z3, path, fmtIeeeBits64(a), w.settings,
+                       fixedOnly = inWindow)
 
 proc armEnumeratesKeys*(body: IRStmt): bool =
   ## RFC-0016 INT-100. `body` holds a Table key enumeration (`isTabKeys`,

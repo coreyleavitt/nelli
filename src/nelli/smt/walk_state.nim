@@ -784,6 +784,12 @@ type FloatTextFacts* = object
   ## `5^j` tables and selects the working width.
   on*: bool
   bitsId*: int
+  bitsRef*: Z3BitVec[64]
+    ## RFC-0016 W-41m. Holds the pattern `bitsId` names. Z3 reuses the id of
+    ## a node nothing references, and the temporary `fmtIeeeBits64` builds
+    ## is dropped when the facts query returns, so a later build of the same
+    ## pattern got another id and read no facts (a symbolic `$fgen` circuit
+    ## under `x == 0.1`).
   fixed*: bool
   bits*: uint64
   fldLo*, fldHi*: int

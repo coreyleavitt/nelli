@@ -385,6 +385,12 @@ type ContainerCardRegistry* = object
     ## walk follows the witness's own arm (its pins decide the condition), so
     ## the count is 0; a join there builds the string term of both arms and
     ## spends the run's tail budget (`ubTailUnverified`).
+  floatCircuitSymbolic*: int
+    ## RFC-0016 W-41m. How many in-window `e`/`g` text circuits
+    ## (`fmtSciRoundW`) this run built over a pattern that is not a ground
+    ## term. A float the path fixes (`x == 0.1`) formats through a constant
+    ## (`provenFloatTextLet`, `fixedOnly`), so the count is 0; one the path
+    ## leaves open counts, and the circuit is 224 bits wide.
   valueIfMergedConcolic*: int
     ## The same count for the concolic follow walk, whose flip needs the join.
   seen:      HashSet[pointer]

@@ -462,7 +462,7 @@ suite "RFC-0016 PRC-53e: a packed object":
       discard pinExact(pkB, uk, domain = du)
       discard pinExact(pkBSat, uk, domain = du)
   test "a packed formal of one `case` part is admitted":
-    let r = symexFind(pkParam, tLabel("hit"))
+    let r = pinFind(pkParam, tLabel("hit"))
     check r.status == sxSat
     check symexFind(pkParamWrong, tLabel("hit")).status == sxUnsat
   test "a plain packed object is admitted (PRC-53f)":

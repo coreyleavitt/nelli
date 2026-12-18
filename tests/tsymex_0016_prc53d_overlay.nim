@@ -251,7 +251,7 @@ suite "RFC-0016 PRC-53d: a packed variant of one `case` part (PRC-53e)":
     else:
       discard pinExact(sPacked, uk, domain = sampled([0xAABBCCDD'u32, 0, 1, 0xDD, 9]))
   test "a formal is admitted too":
-    let r = symexFind(sPackedParam, tLabel("hit"))
+    let r = pinFind(sPackedParam, tLabel("hit"))
     check r.status == sxSat
 
 suite "RFC-0016 PRC-53d: the walker version":

@@ -139,6 +139,20 @@ proc domPut*[T](s: var seq[T]; v: sink T) {.inline.} =
 
 proc domLen*[T](s: seq[T]): int {.inline.} = system.len(s)
 
+proc domFlatten*[T](chunks: seq[seq[T]]): seq[T] =
+  ## The values of a generated object domain, in order. Each chunk was built
+  ## at its final size and this is too: a `seq` of an object type is never
+  ## GROWN (PKDOM: growing a `seq` of a `{.packed.}` variant corrupts the
+  ## heap in the Nim runtime, see `tsymex_0016_pkdom_packed_variant_domain`).
+  var total = 0
+  for c in chunks: total += system.len(c)
+  result = newSeq[T](total)
+  var at = 0
+  for c in chunks:
+    for i in 0 ..< system.len(c):
+      result[at] = c[i]
+      inc at
+
 proc domHas*[T](s: seq[T]; v: T): bool =
   ## membership; a float compares by its bits (NaN is a member of a domain
   ## that holds it, and -0.0 is not 0.0)
@@ -1481,7 +1495,10 @@ proc domLeaf(cx: DomCtx; fields: seq[NimNode];
     body.add quote do:
       if not `d`.exhaustive: `exh` = false
   let fr = genSym(nskLet, "fr")
-  let row = genSym(nskForVar, "row")
+  let row = genSym(nskLet, "row")
+  let ri = genSym(nskForVar, "ri")
+  let chunk = genSym(nskVar, "chunk")
+  let elT = if cx.refTy != nil: cx.refTy else: cx.ty
   let o = genSym(if cx.refTy != nil: nskVar else: nskLet, "o")
   let od = nnkDerefExpr.newTree(o)
   let ov = genSym(nskVar, "ov")
@@ -1489,7 +1506,11 @@ proc domLeaf(cx: DomCtx; fields: seq[NimNode];
   body.add quote do:
     let `fr` = fieldRows(@`sizes`)
     if not `fr`.full: `exh` = false
+    # the chunk is built at its final size and filled by index, never grown
+    var `chunk` = newSeq[`elT`](domLen(`fr`.rows))
   let setup = newStmtList()
+  setup.add quote do:
+    let `row` = `fr`.rows[`ri`]
   let refTy = cx.refTy
   if refTy != nil:
     # INT-81: a hierarchy object is built in its cell, never copied by
@@ -1521,12 +1542,15 @@ proc domLeaf(cx: DomCtx; fields: seq[NimNode];
   let free = bindSym"freeBlock"
   if refTy != nil:
     setup.add quote do:
-      `put`(`vals`, `o`)
+      `chunk`[`ri`] = `o`
   else:
     setup.add quote do:
-      `put`(`vals`, `o`[])
+      `chunk`[`ri`] = `o`[]
       when not `decl`(`ty`): `free`(`o`)
-  body.add nnkForStmt.newTree(row, newDotExpr(fr, ident"rows"), setup)
+  body.add nnkForStmt.newTree(ri, nnkInfix.newTree(ident"..<", newLit(0),
+    newCall(bindSym"domLen", newDotExpr(fr, ident"rows"))), setup)
+  body.add quote do:
+    `put`(`vals`, `chunk`)
   result = newStmtList(nnkBlockStmt.newTree(newEmptyNode(), body))
 
 proc freshCond(c: NimNode): NimNode =
@@ -1627,10 +1651,10 @@ macro objectDomain(T: typedesc): untyped =
     gen = domEmit(cx, domItemsOf(ty), @[], @[])
   result = quote do:
     block:
-      var `vals`: seq[`T`]
+      var `vals`: seq[seq[`T`]]
       var `exh` = true
       `gen`
-      Domain[`T`](values: `vals`, exhaustive: `exh`)
+      Domain[`T`](values: domFlatten(`vals`), exhaustive: `exh`)
 
 macro objectRefDomain(R: typedesc): untyped =
   ## INT-81. `objectDomain` of a hierarchy object type `R`'s pointee, each
@@ -1648,10 +1672,10 @@ macro objectRefDomain(R: typedesc): untyped =
   let gen = domEmit(cx, domItemsOf(r), @[], @[])
   result = quote do:
     block:
-      var `vals`: seq[`R`]
+      var `vals`: seq[seq[`R`]]
       var `exh` = true
       `gen`
-      Domain[`R`](values: `vals`, exhaustive: `exh`)
+      Domain[`R`](values: domFlatten(`vals`), exhaustive: `exh`)
 
 # --- the collection domains (K9d-7) -----------------------------------------
 #

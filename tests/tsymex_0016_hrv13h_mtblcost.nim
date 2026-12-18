@@ -67,6 +67,9 @@ suite "HRV-13h mapped table cost: a flip query is solved once":
     let calls = symexZ3CallCount - c0
     check r.coverageHits == 2
     check r.stats.concolicYield.intendedCovered > 0
+    # No wall clock ended a solve: the outcome is the step bound's, so it is
+    # the same on a loaded host (HRV-13h load).
+    check r.stats.concolicYield.flip.clockCuts == 0
     # The memo's contract: every distinct flip query is solved exactly once,
     # and the memo engaged (a later trace asked a query already solved).
     check memo.solves == memo.distinctQueries
@@ -86,6 +89,7 @@ suite "HRV-13h mapped table cost: a flip query is solved once":
     let calls = symexZ3CallCount - c0
     check r.coverageHits == 1
     check r.stats.concolicYield.intendedCovered == 0
+    check r.stats.concolicYield.flip.clockCuts == 0
     check memo.solves == memo.distinctQueries
     check calls == memo.solves
     check memo.hits > 0

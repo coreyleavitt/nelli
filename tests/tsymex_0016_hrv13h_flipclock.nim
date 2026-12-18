@@ -22,6 +22,7 @@ import nelli/concolic
 import nelli/int128
 import nelli/symex
 import nelli/smt/concolictaxonomy
+import nelli/smt/runtime
 
 # a query that takes Z3 well over a millisecond (a wide product), SAT
 proc productGate(a, b: int) =
@@ -61,6 +62,24 @@ suite "HRV-13h flip clock: the verdict does not depend on the wall clock":
     check loaded.outcome == quiet.outcome
     check loaded.coverage == quiet.coverage
     check loaded.flipCounters.byOutcome == quiet.flipCounters.byOutcome
+
+suite "HRV-13h flip clock: the collect passes run under the step bound alone":
+  # The collect (and each replay) of a flip ran under the settings'
+  # `queryTimeoutMs`: a host slow enough to spend 1 ms before Z3 answered a
+  # concrete-pinned check made the flip `cfoUnmodelable` (seen on eos under
+  # load, never on a quiet host). Whether a host is slow cannot be pinned, so
+  # the pin is on the settings the collect passes receive.
+  test "a step-bounded flip drops the settings' clock for its collects":
+    var s = defaultSymexSettings()
+    s.budget.queryTimeoutMs = 1
+    check flipCollectSettings(s).budget.queryTimeoutMs == 0
+    check flipCollectSettings(s).budget.queryRLimit == s.budget.queryRLimit
+
+  test "with the step bound off the settings' clock stays the one bound":
+    var s = defaultSymexSettings()
+    s.budget.queryRLimit = 0
+    s.budget.queryTimeoutMs = 1
+    check flipCollectSettings(s).budget.queryTimeoutMs == 1
 
 suite "HRV-13h flip clock: a clock that does cut is reported, not hidden":
   test "a caller's z3TimeoutMs that ends a solve is a counted degrade":

@@ -17218,6 +17218,16 @@ proc queryReachesAssumed(ctx: Z3Context; assumed: HashSet[string];
         grew = true
   (cone * assumed).len > 0
 
+func flipCollectSettings*(settings: SymexSettings): SymexSettings =
+  ## RFC-0016 HRV-13h load. The collect passes of a flip (the first, and each
+  ## replay) answer to the step bound alone, as `flipCheck` does: with
+  ## `queryRLimit` set, the settings' `queryTimeoutMs` is dropped, so a host
+  ## that spends the clock before Z3 answers cannot turn a collect check
+  ## UNKNOWN (the flip `cfoUnmodelable`). The run's stall backstop remains the
+  ## safety stop. With `queryRLimit = 0` the clock is the one bound and stays.
+  result = settings
+  if result.budget.queryRLimit > 0'u: result.budget.queryTimeoutMs = 0'u
+
 proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           bindings: seq[ConcolicParamBinding],
                           targetBranchIndex: int,
@@ -17233,7 +17243,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   ## designator (G2 scope — G3 wires frontier-stall selection on top of this
   ## later): an index into the collected `branchTrace`, i.e. the Nth `if`
   ## decision encountered along the concrete replay.
-  let collected = runConcolicCollectImpl(prog, trace, bindings, settings, maxDraws)
+  let collected = runConcolicCollectImpl(prog, trace, bindings,
+                                       flipCollectSettings(settings), maxDraws)
   result.collectCounters = collected.counters
   result.annotationViolations = collected.annotationViolations   # RFC-0016 K8-0
   # RFC-0016 FX-13d: no flip target follows this one on the trace.
@@ -17461,7 +17472,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                   else: cfoSolvedOptimistic
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------
-    var replay = runConcolicCollectImpl(prog, result.materialized, bindings, settings, maxDraws)
+    var replay = runConcolicCollectImpl(prog, result.materialized, bindings,
+                                     flipCollectSettings(settings), maxDraws)
     # HRV-114v': a target between two images has two bracketing draws and the
     # solver cannot say which side of the gate each is on. Only the replay can:
     # when the first did not take the other arm, try the other neighbour, and
@@ -17474,7 +17486,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         seed2[a.index] = integerChoice(a.draw, toInt64(trace[a.index].intC.min),
                                        toInt64(trace[a.index].intC.max),
                                        toInt64(trace[a.index].intC.shrinkTowards))
-      let replay2 = runConcolicCollectImpl(prog, seed2, bindings, settings, maxDraws)
+      let replay2 = runConcolicCollectImpl(prog, seed2, bindings,
+                                         flipCollectSettings(settings), maxDraws)
       if targetBranchIndex < replay2.soundBranches and
          replay2.branchTrace[targetBranchIndex].armTaken != target.armTaken:
         result.materialized = seed2

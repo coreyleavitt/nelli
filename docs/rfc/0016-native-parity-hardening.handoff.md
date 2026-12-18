@@ -9168,3 +9168,65 @@ Remaining declines and precision gaps:
 Trap: `emitIRType` drops Deque's `seqDeque` flag the same way it dropped
 `tabOrdSet`, so a parameter bound as a Deque comes back a plain seq. This
 is queued as its own slice.
+
+## 2026-12-17 Slice 114dq: IR marks across the round trip (Deque, char, array lo) -- wip/w5-xconj
+
+RED 804fefa8, GREEN 599f11c9. Walker 968 -> 969.
+
+The runtime program never sees the macro-time `IRType`; it sees the value
+`emitIRType` (`dsl_parser.nim`) rebuilds. That rebuild dropped three
+fields that `symexCacheKey` reads, and the key omits the SUT name, so two
+same-bodied SUTs whose parameter types differed only in these marks shared
+a key and each was served the other's stored verdicts and witnesses:
+
+| Field | Key mark | Collided pair | Served |
+|---|---|---|---|
+| `itSeq.seqDeque` | `:deque` | `Deque[T]` / `seq[T]` | a seq SUT's verdict and seq-shaped witness for a Deque SUT, and the reverse |
+| `itInt.isChar` | `:c` | `char` / `uint8` | a uint8 SUT's verdict and witness for a char SUT, and the reverse |
+| `itArray.lo` | `:lo=` | `array[1..3, int]` / `array[3, int]` | a 0-based array SUT's verdict and witness for a 1-based one, and the reverse |
+
+Fix (`emitIRType`):
+- `itSeq`: after the `tUnsupportedFieldSeq` branch, `seqDeque` emits
+  `tDeque(elem)`. The placeholder branch cannot see a Deque: both
+  macro-time placeholder origins (`dsl_typebridge` field declines,
+  1556/1573) build a plain `itSeq`; the other `tUnsupportedFieldSeq`
+  callers are walk-time (`lower_expr`, `runtime`) and never cross the
+  emit.
+- `itArray`: passes `newLit(t.lo)` to `tArray`.
+- `itInt`: `isChar` goes on the base `tInt(width, signed, isChar = ...)`.
+  It must be on the base: `withRange` / `withEnumName` / `withEnumOrds`
+  rebuild the `IRType` and do not carry it.
+
+Field audit of `emitIRType` (from the RED slice): every other field is
+emitted. Dropped but unobservable: `typeKey`; `itTuple.nameIsRefAlias`
+(witness-rendering only, deliberately not threaded per the comment in the
+tuple arm, and excluded from `IRType ==`); `itVariant.vIsAxisView`
+(set and read at walk time only).
+
+Runtime behaviour beyond the key: none found. Readers of the three marks
+outside the key are macro-time emitters, which already saw the macro-time
+type: `witness_emit` (`isChar` char-vs-uint8 site, `ty.lo` declared index
+range, `seqDeque` `toDeque` reader), `types.nim` renderability
+(`seqWitnessReader`, `isRenderableFlavoredParamTy`), and
+`witness_fidelity` (via `cover_emit` / `replay_emit`). `readChar` shares
+`readUInt8`'s model cell. No `runtime*` / `walk_*` / `lower_*` module
+reads `isChar`, `itArray.lo` or `seqDeque`. `IRType ==` compares
+`seqDeque` (not `lo`, not `isChar`); every program type now crosses with
+the flag, so a Deque's types stay mutually equal at runtime, and the
+neighbours below exercise Deque walks end to end.
+
+Pin: `tsymex_0016_114dq_ir_marks` 5/5 (control, three collisions, walker
+floor >= 969), registered in `nelli.nimble`.
+
+Mutations (each emit reverted alone; killer named):
+
+| Mutation | Result |
+|---|---|
+| `seqDeque` -> `tDeque` branch removed | killed (a Deque parameter is not a seq parameter) only |
+| `isChar` dropped from base `tInt` | killed (a char parameter is not a uint8 parameter) only |
+| `lo` dropped from `tArray` | killed (an array's low bound keys it) only |
+
+Neighbours, all green at 599f11c9: prc42f_containers 27/27, k4c_cells
+10/10, prc42d_containers 10/10, hrv114acpp2_ordered_set 19/19,
+phase15_CR2_cachekey 12/12, prc42c_deque 15/15, rfc0005_s8am_remainder
+29/29 (char and `array[1..3, int]` parameters), hrv81_shapes 11/11.

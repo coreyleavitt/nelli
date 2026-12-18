@@ -82,6 +82,18 @@ proc storedCarry(k: int) =
   if o.s.len != len0: symexTarget("aux")
   if o.s[1-k] == 'z': symexTarget("aux")
 
+# The local twin of the three: the same program over a by-value object.
+# Its "aux" target is the spend bound of theirs.
+proc localArm(k: int) =
+  if k < 0 or k > 1: return
+  var o = VObj(kind: kA, s: "ab")
+  let before = o.s[k]
+  let len0 = o.s.len
+  o.s[k] = 'z'
+  if o.s[k] != before: symexTarget("new")
+  if o.s.len != len0: symexTarget("aux")
+  if o.s[1-k] == 'z': symexTarget("aux")
+
 # --- reads that reach the input cell --------------------------------------
 # `s > "\xff"` with `s.len == 1` holds of no byte string; a solver string
 # whose one character lies outside `0..255` satisfies it.
@@ -159,6 +171,36 @@ suite "114mt': a variant read of a stored ref cell asserts no input-cell facts":
   stored("whole", storedWhole, "aux", sxUnsat)
   stored("carry", storedCarry, "new", sxSat)
   stored("carry", storedCarry, "aux", sxUnsat)
+
+  # The spend of an "aux" target, whose last check reads `o.s[1-k]` after
+  # the store. Dropping the input-cell facts left that query with no free
+  # string at all (every read resolves to a stored constant), so it went
+  # straight to the full sequence-theory solve, charged at the HANG-1
+  # weight: 32.1M units against the local twin's 0.62M (0.50M with the
+  # facts), where the facts' free cell had routed it through the
+  # theory-free refutation. The bound is 114mt's rule: a read of a stored
+  # ref cell costs at most twice its local twin plus 2M.
+  var localAux = -1
+  test "the local twin's aux spend":
+    let u0 = ownContextUnits
+    let r = symexFind(localArm, tLabel("aux"))
+    localAux = ownContextUnits - u0
+    echo "114mtp local aux: units=", localAux, " ", r.status
+    check r.status == sxUnsat
+
+  template auxSpend(site: static string; p: typed) =
+    test "the " & site & " read's aux spend is within 114mt's bound":
+      require localAux > 0
+      let u0 = ownContextUnits
+      let r = symexFind(p, tLabel("aux"))
+      let spent = ownContextUnits - u0
+      echo "114mtp ", site, " aux: units=", spent, " local=", localAux
+      check r.status == sxUnsat
+      check spent <= 2 * localAux + 2_000_000   # 114mt's bound
+
+  auxSpend("arm", storedArm)
+  auxSpend("whole", storedWhole)
+  auxSpend("carry", storedCarry)
 
   template infeasible(p: typed) =
     test "an input cell read by " & astToStr(p) & " is still a byte string":

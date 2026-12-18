@@ -16600,7 +16600,7 @@ proc flipQueryKey*(memo: FlipQueryMemo; roots: seq[Z3Bool]; rlimit: uint): FlipK
 proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
                settings: SymexSettings; z3TimeoutMs: uint;
                queryMemo: FlipQueryMemo):
-               tuple[status: Z3Status, m: Z3Model] =
+               tuple[status: Z3Status, m: Z3Model, clockCut: bool] =
   ## RFC-0016 INT-33 (R1-27, PRC-25). One flip solve, as a walker query:
   ## `conjuncts` and `target` with the run-wide facts every walker query
   ## asserts (`globalRoots`: the closure-call axioms, the entry values' type
@@ -16614,21 +16614,39 @@ proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
   ## a caller wanting a deterministic `cfoTimedOut` needs one that starves
   ## this query and still lets the collect's concrete-pinned checks finish
   ## (`tests/tsymex_g2_flip.nim`'s R26 suite).
+  ## RFC-0016 HRV-13h load: the step bound is the only bound a verdict
+  ## answers to. While it is set (`queryRLimit` non-zero) the settings'
+  ## `queryTimeoutMs` does not cap the query (a clock a loaded host spends
+  ## before Z3 finishes would turn a SAT flip UNKNOWN, and the run's
+  ## coverage would depend on the host); the query runs under the stall
+  ## backstop alone (`stallBackstopMs`, set past where the step bounds end a
+  ## search whose counter advances), and only a caller's own `z3TimeoutMs`
+  ## caps it. With the step bound off (0) the settings' clock is the one
+  ## bound left and stays. A query a clock ended is not a verdict: it is
+  ## UNKNOWN with `clockCut` set, which the caller counts (`clockCuts`).
   ## The collect that built the formula restored the thread's context on its
   ## way out; the pools `globalRoots` drains are still its run's.
   var s = settings
   if s.budget.queryRLimit > defaultFlipRLimit:   # 0 (unbounded) is the caller's own opt-out
     s.budget.queryRLimit = defaultFlipRLimit
+  if s.budget.queryRLimit > 0'u:
+    s.budget.queryTimeoutMs = 0'u   # the stall backstop is the safety stop
   if z3TimeoutMs != 0'u and (s.budget.queryTimeoutMs == 0'u or
                              s.budget.queryTimeoutMs > z3TimeoutMs):
     s.budget.queryTimeoutMs = z3TimeoutMs
   let prevCtx = currentContext()
   let savedTimeout = queryTimeoutMsCur
+  let savedTimedOut = queryTimedOutFlag
+  let savedStalled = walkStalled
+  var clockCut = false
   defer:
     setCurrentContext(prevCtx)
     queryTimeoutMsCur = savedTimeout
+    queryTimedOutFlag = savedTimedOut or clockCut
+    walkStalled = savedStalled
   setCurrentContext(ctx)
   queryTimeoutMsCur = s.budget.queryTimeoutMs
+  queryTimedOutFlag = false
   var q = conjuncts
   q.add target
   let roots = q & globalRoots(q)
@@ -16647,12 +16665,13 @@ proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
       if hit.status == zsSat:
         # Sound: the stored model satisfies a query of identical declarations,
         # so it is a model this solve could have returned.
-        return (zsSat, hit.model.translate(ctx))
-      return (hit.status, Z3Model(nil))
+        return (zsSat, hit.model.translate(ctx), false)
+      return (hit.status, Z3Model(nil), false)
   inc symexZ3CallCount
   if queryMemo != nil: inc queryMemo.solves
   let unitsBefore = ownContextUnits
   let r = checkCapped(ctx, roots, s, s.budget.queryRLimit)
+  clockCut = r.status == zsUnknown and queryTimedOutFlag
   if queryMemo != nil:
     # UNSAT and SAT are verdicts whatever the clock did. UNKNOWN is stored
     # only when the check spent the whole step bound (deterministic), never
@@ -16664,7 +16683,7 @@ proc flipCheck(ctx: Z3Context; conjuncts: seq[Z3Bool]; target: Z3Bool;
     elif r.status == zsUnknown and s.budget.queryRLimit > 0'u and
          uint(max(ownContextUnits - unitsBefore, 0)) >= s.budget.queryRLimit:
       st.verdicts[key] = FlipVerdict(status: zsUnknown)
-  (r.status, r.m)
+  (r.status, r.m, clockCut)
 
 proc evalConcolicDrawInt64(m: Z3Model, sv: SymVal): int64 =
   ## Issue #163 review R24/R25. Evaluate a concolic draw's ACTUAL Z3
@@ -17199,6 +17218,16 @@ proc queryReachesAssumed(ctx: Z3Context; assumed: HashSet[string];
         grew = true
   (cone * assumed).len > 0
 
+func flipCollectSettings*(settings: SymexSettings): SymexSettings =
+  ## RFC-0016 HRV-13h load. The collect passes of a flip (the first, and each
+  ## replay) answer to the step bound alone, as `flipCheck` does: with
+  ## `queryRLimit` set, the settings' `queryTimeoutMs` is dropped, so a host
+  ## that spends the clock before Z3 answers cannot turn a collect check
+  ## UNKNOWN (the flip `cfoUnmodelable`). The run's stall backstop remains the
+  ## safety stop. With `queryRLimit = 0` the clock is the one bound and stays.
+  result = settings
+  if result.budget.queryRLimit > 0'u: result.budget.queryTimeoutMs = 0'u
+
 proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                           bindings: seq[ConcolicParamBinding],
                           targetBranchIndex: int,
@@ -17214,7 +17243,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   ## designator (G2 scope — G3 wires frontier-stall selection on top of this
   ## later): an index into the collected `branchTrace`, i.e. the Nth `if`
   ## decision encountered along the concrete replay.
-  let collected = runConcolicCollectImpl(prog, trace, bindings, settings, maxDraws)
+  let collected = runConcolicCollectImpl(prog, trace, bindings,
+                                       flipCollectSettings(settings), maxDraws)
   result.collectCounters = collected.counters
   result.annotationViolations = collected.annotationViolations   # RFC-0016 K8-0
   # RFC-0016 FX-13d: no flip target follows this one on the trace.
@@ -17294,9 +17324,10 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
   var model: Z3Model
   var solved = false
   var sawTimeout = false
-  let (exactStatus, exactModel) = flipCheck(ctx, target.prefixPc, negatedTarget,
-                                             settings, z3TimeoutMs, queryMemo)
+  let (exactStatus, exactModel, exactCut) = flipCheck(ctx, target.prefixPc,
+    negatedTarget, settings, z3TimeoutMs, queryMemo)
   inc result.flipCounters.solvesRun
+  if exactCut: inc result.flipCounters.clockCuts
   case exactStatus
   of zsSat:
     model = exactModel
@@ -17330,8 +17361,9 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         if astId(ctx, c.raw) notin dropUn: keep.add c
       keep.add alt.unrep
       let neg = mkAnd(@[not target.observedTruth] & keep)
-      let (st, m) = flipCheck(ctx, pre, neg, settings, z3TimeoutMs, queryMemo)
+      let (st, m, cut) = flipCheck(ctx, pre, neg, settings, z3TimeoutMs, queryMemo)
       inc result.flipCounters.solvesRun
+      if cut: inc result.flipCounters.clockCuts
       inc result.flipCounters.crossArmSolves
       case st
       of zsSat:
@@ -17362,8 +17394,9 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     while k <= maxRelaxationAttempts and n - k >= target.relaxFloor:
       let relaxed = target.prefixPc[0 ..< (n - k)]
       inc attemptsUsed
-      let (r, m) = flipCheck(ctx, relaxed, negatedTarget, settings, z3TimeoutMs, queryMemo)
+      let (r, m, cut) = flipCheck(ctx, relaxed, negatedTarget, settings, z3TimeoutMs, queryMemo)
       inc result.flipCounters.solvesRun
+      if cut: inc result.flipCounters.clockCuts
       case r
       of zsSat:
         model = m
@@ -17396,8 +17429,9 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
     for t in priorTruths: reach.add t   # slice 114o: the path, as above
     for t in target.survivorPc: reach.add t   # slice 114o' (b)
     for t in collected.unrepairableDomains: reach.add t   # 114n'
-    let (st, sm) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs, queryMemo)
+    let (st, sm, cut) = flipCheck(ctx, reach, f.cond, settings, z3TimeoutMs, queryMemo)
     inc result.flipCounters.solvesRun
+    if cut: inc result.flipCounters.clockCuts
     if st == zsSat:
       seenUb.add (f.kind, f.site)
       var undefInput = materializeConcolicModel(sm, trace, collected.drawVars,
@@ -17438,7 +17472,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
                   else: cfoSolvedOptimistic
     # ---- Coverage split: re-collect on the materialized seed and check
     # whether the SAME decision index now took a DIFFERENT arm. -----------
-    var replay = runConcolicCollectImpl(prog, result.materialized, bindings, settings, maxDraws)
+    var replay = runConcolicCollectImpl(prog, result.materialized, bindings,
+                                     flipCollectSettings(settings), maxDraws)
     # HRV-114v': a target between two images has two bracketing draws and the
     # solver cannot say which side of the gate each is on. Only the replay can:
     # when the first did not take the other arm, try the other neighbour, and
@@ -17451,7 +17486,8 @@ proc runConcolicFlipImpl*(prog: SymexProgram, trace: seq[ChoiceNode],
         seed2[a.index] = integerChoice(a.draw, toInt64(trace[a.index].intC.min),
                                        toInt64(trace[a.index].intC.max),
                                        toInt64(trace[a.index].intC.shrinkTowards))
-      let replay2 = runConcolicCollectImpl(prog, seed2, bindings, settings, maxDraws)
+      let replay2 = runConcolicCollectImpl(prog, seed2, bindings,
+                                         flipCollectSettings(settings), maxDraws)
       if targetBranchIndex < replay2.soundBranches and
          replay2.branchTrace[targetBranchIndex].armTaken != target.armTaken:
         result.materialized = seed2

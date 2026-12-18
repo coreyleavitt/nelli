@@ -335,6 +335,7 @@ template ubOnly(fn: untyped) =
   check r.status != sxSat
   check not (r.status == sxUnsat and r.trusted)
   check not r.errors.named(feUncheckedDiscBytes)
+  # k9d-witness: tUndefined target: an inactive-variant-member read is undefined behaviour, which pinFind does not judge and no native run can observe
   check symexFind(fn, tUndefined({UbKind(ubInactiveVariantField)})).status == sxSat
 
 suite "PRC-NESTVAR-d: the layout of a nested case object":

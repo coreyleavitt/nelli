@@ -47,7 +47,7 @@ else:
       check buildSemantics.fwrapv
 
     test "an opaque signed add under -fwrapv is a defined wrap: no ubSignedOverflow":
-      let r = symexFind(sutOpaqueTail, tLabel("hit"), pinSettingsConst)
+      let r = pinFind(sutOpaqueTail, tLabel("hit"), pinSettingsConst)
       checkpoint show(r.errors) & " " & $r.soundness
       check r.status == sxSat
       check UbKind(ubSignedOverflow) notin r.soundness.undefinedKinds
@@ -89,6 +89,7 @@ else:
     test "an opaque signed div under -fwrapv may divide by zero: never a trusted sat":
       let r = symexFind(sutDiv, tLabel("hit"), pinSettingsConst)
       checkpoint show(r.errors) & " " & $r.soundness
+      # k9d-witness: the witness divides by zero (signed, -fwrapv): undefined behaviour, untrusted by design, so no native run observes it
       check r.status == sxSat
       check not r.trusted
       check UbKind(ubSignedDivZero) in r.soundness.undefinedKinds
@@ -96,12 +97,13 @@ else:
     test "an opaque signed mod under -fwrapv may divide by zero: never a trusted sat":
       let r = symexFind(sutMod, tLabel("hit"), pinSettingsConst)
       checkpoint show(r.errors) & " " & $r.soundness
+      # k9d-witness: the witness divides by zero (signed, -fwrapv): undefined behaviour, untrusted by design, so no native run observes it
       check r.status == sxSat
       check not r.trusted
       check UbKind(ubSignedDivZero) in r.soundness.undefinedKinds
 
     test "control: an opaque signed add under -fwrapv is a defined wrap":
-      let r = symexFind(sutAdd, tLabel("hit"), pinSettingsConst)
+      let r = pinFind(sutAdd, tLabel("hit"), pinSettingsConst)
       checkpoint show(r.errors) & " " & $r.soundness
       check r.status == sxSat
       check UbKind(ubSignedOverflow) notin r.soundness.undefinedKinds
@@ -291,13 +293,13 @@ else:
       checkpoint $a.status & " " & show(a.errors)
       check a.status == sxSat
     test "a proc-typed let in the body: the plain call finds the label":
-      let r = symexFind(sutLetPlain, tLabel("hit"))
+      let r = pinFind(sutLetPlain, tLabel("hit"))
       checkpoint $r.status & " " & show(r.errors)
       check r.status == sxSat
       check not r.errors.named(feUnsupportedOp)
     test "a proc-typed let in the body: the aliased call answers as the plain":
       let p = symexFind(sutLetPlain, tLabel("hit"))
-      let r = symexFind(sutLetAliased, tLabel("hit"))
+      let r = pinFind(sutLetAliased, tLabel("hit"))
       checkpoint $r.status & " " & show(r.errors)
       check r.status == sxSat
       check r.status == p.status

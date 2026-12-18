@@ -34,7 +34,7 @@
 ##
 ## Every label is checked natively as well (`exitVerdict`).
 
-from ./s8cu_helpers import named
+from ./s8cu_helpers import named, pinFind
 import std/[unittest, strutils, macros]
 import nelli/symex
 import nelli/smt/canonicalize
@@ -75,7 +75,7 @@ template nsut(nm, rn: untyped; want: int) =
 template exitVerdict(fn: typed) =
   block:
     check "ok" in hits(fn(1))
-    let ok = symexFind(fn, tLabel("ok"))
+    let ok = pinFind(fn, tLabel("ok"))
     checkpoint "ok " & $ok.status & "\n" & show(ok.errors)
     check ok.status == sxSat
     let bad = symexFind(fn, tLabel("bad"))

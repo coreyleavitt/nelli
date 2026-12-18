@@ -121,7 +121,7 @@ suite "W-36e: cmp past its sign, string comparators, symbolic slice bounds":
     # the magnitude there is `memcmp`'s, the C library's
     let c = cellKey(axStdlibBody, "system.cmp/string")
     pinDecline(q1, c, feUnsupportedOp, needle = render(c))
-    let r = symexFind(q2, tLabel("hit"))
+    let r = pinFind(q2, tLabel("hit"))
     check r.status == sxSat   # the prefix path reaches it ("" vs "x")
     check pinFind(q2, tLabel("hit")).status == sxSat
 

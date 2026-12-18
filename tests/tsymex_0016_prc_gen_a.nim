@@ -121,7 +121,7 @@ suite "PRC-GEN a: std/options.Option":
   test "an Option parameter is a free (val, has) pair":
     proc op(o: Option[int]) =
       if o.isSome and o.get == 3: symexTarget("hit")
-    let r = symexFind(op, tLabel("hit"))
+    let r = pinFind(op, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
 

@@ -111,7 +111,7 @@ suite "W3-z P2: closure iterator check scope, default build":
     check native(sutInlineInPushed(5)) == "hit"
 
   test "a pushed closure iterator raises FloatInvalidOpDefect":
-    let r = symexFind(sutClosure, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(sutClosure, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors) & " " & $r.soundness
     check r.status == sxSat
     check r.trusted
@@ -122,7 +122,7 @@ suite "W3-z P2: closure iterator check scope, default build":
     check r.status != sxSat
 
   test "a default closure iterator under a pushed caller does not raise":
-    let r = symexFind(callsPlainClosure, tLabel("hit"), pinSettingsConst)
+    let r = pinFind(callsPlainClosure, tLabel("hit"), pinSettingsConst)
     checkpoint show(r.errors) & " " & $r.soundness
     check r.status == sxSat
 
@@ -130,6 +130,6 @@ suite "W3-z P2: closure iterator check scope, default build":
     let a = symexFind(sutInline, tLabel("hit"), pinSettingsConst)
     checkpoint show(a.errors) & " " & $a.soundness
     check a.status != sxSat
-    let b = symexFind(sutInlineInPushed, tLabel("hit"), pinSettingsConst)
+    let b = pinFind(sutInlineInPushed, tLabel("hit"), pinSettingsConst)
     checkpoint show(b.errors) & " " & $b.soundness
     check b.status == sxSat

@@ -12,7 +12,7 @@ import nelli/symex
 import nelli/smt/canonicalize
 import nelli/smt/pcre_syntax
 import nelli/smt/pcre_select
-from ./s8cu_helpers import named, show
+from ./s8cu_helpers import named, show, pinFind
 
 template verdict(fn: typed; lbl: string): untyped =
   block:
@@ -78,14 +78,14 @@ suite "S8co item 10: a single attempt that stops only on a miss":
     check find('a'.repeat(30) & "c", re"^(?:(a|a)*b|c)") == -8
 
   test "past the safe length, startsWith's miss is read: sxSat":
-    let r = verdict(swLen, "sw_len")
+    let r = pinFind(swLen, tLabel("sw_len"))
     check r.status == sxSat
     if r.status == sxSat:
       let s = r.witness[0]
       check s.len == 31 and not s.startsWith(re"(a|a)*b|c")
 
   test "an anchored pattern's contains: sxSat":
-    let r = verdict(ctLen, "ct_len")
+    let r = pinFind(ctLen, tLabel("ct_len"))
     check r.status == sxSat
     if r.status == sxSat:
       check not r.witness[0].contains(re"^(?:(a|a)*b|c)")

@@ -267,7 +267,7 @@ suite "PRC-07: range conversions with --rangeChecks:off":
     # The out-of-array side is reachable, and it is on the definedness axis,
     # so it does not taint the run: the witness is the native one and the
     # verdict stays trusted. The undefined side is a finding with its site.
-    let r = symexFind(sutArrIdx, tLabel("hit"))
+    let r = pinFind(sutArrIdx, tLabel("hit"))
     checkpoint show(r.errors)
     check r.status == sxSat
     check r.witness[0] == 5
@@ -280,6 +280,7 @@ suite "PRC-07: range conversions with --rangeChecks:off":
     check r.undefined[0].witness[0] notin 0 .. 10
 
   test "tUndefined asks for the out-of-array input":
+    # k9d-witness: tUndefined target: an out-of-array index is undefined behaviour, which pinFind does not judge and no native run can observe
     let r = symexFind(sutArrIdx, tUndefined({UbKind(ubArrayOutOfBounds)}))
     check r.status == sxSat
     check r.witness[0] notin 0 .. 10

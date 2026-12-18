@@ -126,7 +126,7 @@ suite "W1-d1b unsigned division by zero":
     check r.errors.named(ubUnsignedDivZero)
 
   test "r == 5 at k == 2 stays sxSat (the defined side)":
-    let r = symexFind(sutUDivSat, tLabel("hit"))
+    let r = pinFind(sutUDivSat, tLabel("hit"))
     check r.status == sxSat
     check r.witness[0] == 2'u64
     let ok = nativeRun(sutUDivSat(2))

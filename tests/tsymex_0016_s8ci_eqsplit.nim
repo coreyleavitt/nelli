@@ -65,7 +65,7 @@ suite "S8ci: Z3's defaults get the first share of a search's bound":
 
   test "a query decided within its first share is never split":
     let n = splits:
-      check symexFind(chainStrip, tLabel("s8ci_chain_strip")).status == sxSat
+      check pinFind(chainStrip, tLabel("s8ci_chain_strip")).status == sxSat
       # The K9 record: the tied-lengths query is decided exactly (its witness
       # hits natively) through the split's first share.
       check pinExact(lengthsTied, cellKey(axMagic, "LengthStr"),

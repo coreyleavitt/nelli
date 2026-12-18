@@ -66,6 +66,7 @@ suite "S8cj: a run's context does not outlive the run":
     joinThread(th)
     checkpoint "status=" & $probe.status & " alloc before=" & $probe.allocBefore &
       " after=" & $probe.allocAfter
+    # k9d-witness: probe.status is the verdict of the pinFind call in runOnThread, replayed there; the check reads it through a thread-shared record
     check probe.status == sxSat
     check probe.ctxBefore
     check probe.ctxAfter

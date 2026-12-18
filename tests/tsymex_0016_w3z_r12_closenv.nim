@@ -70,7 +70,7 @@ suite "W3-z R12: a start-value closure R11 declined (fork)":
     # replay confirms the hit; the lookup's hash arithmetic is unchecked,
     # which keeps the claim's own undefinedness open (not this slice's).
     mkStartTable()
-    let r = symexFind(sutStartTable, tLabel("t"))
+    let r = pinFind(sutStartTable, tLabel("t"))
     gStartTable = nil
     checkpoint show(r.errors)
     check r.status == sxSat

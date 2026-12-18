@@ -139,11 +139,11 @@ proc pq(p: ptr int) =
   if p == nil and p != nil: symexTarget("hit")
 suite "P16 param":
   test "param probes":
-    check symexFind(pp, tLabel("hit")).status == sxSat
-    check symexFind(pp2, tLabel("hit")).status == sxSat
-    check symexFind(pp3, tLabel("hit")).status == sxSat
-    check symexFind(pp4, tLabel("hit")).status == sxSat
-    check symexFind(pp5, tLabel("hit")).status == sxSat
+    check pinFind(pp, tLabel("hit")).status == sxSat
+    check pinFind(pp2, tLabel("hit")).status == sxSat
+    check pinFind(pp3, tLabel("hit")).status == sxSat
+    check pinFind(pp4, tLabel("hit")).status == sxSat
+    check pinFind(pp5, tLabel("hit")).status == sxSat
   test "a nil-guarded param is unsat on the nil side":
     check symexFind(pq, tLabel("hit")).status == sxUnsat
   test "walker version floor":

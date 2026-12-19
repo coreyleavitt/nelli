@@ -32,7 +32,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
-from ./s8cu_helpers import nativeHits
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
+from ./s8cu_helpers import nativeHits, pinFind
 
 type E4 = enum e0, e1, e2, e3
 
@@ -69,7 +73,8 @@ suite "S8bv: walker version":
 
 suite "S8bv (1): for x in a builtin set":
   test "ascending order":
-    let r = verdict(itOrder, "bv_it_order")
+    let r = pinFind(itOrder, tLabel("bv_it_order"))
+    note(r, "bv_it_order")
     check r.status == sxSat
     check r.errors.len == 0
     check $r.witness == "({e1, e3},)"

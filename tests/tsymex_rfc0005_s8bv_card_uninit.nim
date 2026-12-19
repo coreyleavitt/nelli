@@ -38,7 +38,11 @@ template verdict(sut: untyped; label: string): SymexResult =
              (if r.status == sxSat: $r.witness else: "-")
   r
 
-from ./s8cu_helpers import nativeHits
+template note(r: untyped; label: string) =
+  checkpoint label & ": " & $r.status & " " & show(r.errors) & " witness=" &
+             (if r.status == sxSat: $r.witness else: "-")
+
+from ./s8cu_helpers import nativeHits, pinFind
 
 # ---- item 3: pigeonhole-hard card queries -----------------------------------
 
@@ -160,7 +164,8 @@ suite "S8bv (3): pigeonhole-hard card queries decide":
   test "a set splits into its difference and intersection":
     check verdict(phSplit, "bv_ph_split").status == sxUnsat
   test "a satisfiable count query still finds its model":
-    let r = verdict(phSat, "bv_ph_sat")
+    let r = pinFind(phSat, tLabel("bv_ph_sat"))
+    note(r, "bv_ph_sat")
     check r.status == sxSat
     check r.errors.len == 0
     check "bv_ph_sat" in nativeHits(phSat({'\x00'..'\x63'}, {'\x32'..'\x95'}))
@@ -207,7 +212,8 @@ suite "S8bv (4): newSeqUninit taints only an unwritten element's read":
     # path, `ceUnsupportedHof`), so it reads the unwritten element 1 too; the
     # hit is a witness, found, and its path carries that read's taint (the
     # replay confirms it).
-    let r = verdict(unMappedWritten, "bv_un_mapped_written")
+    let r = pinFind(unMappedWritten, tLabel("bv_un_mapped_written"))
+    note(r, "bv_un_mapped_written")
     check r.status == sxSat
     check not r.errors.hasKind(ceUnsupportedHof)
     check "bv_un_mapped_written" in nativeHits(unMappedWritten(2, 3))

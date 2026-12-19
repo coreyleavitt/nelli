@@ -82,6 +82,7 @@ template decides(r: SymexResult) =
   ## without it (a compiler lacking patch 0008, or a library build) cannot
   ## confirm it, so a walk that dispatches a method declines.
   when hasMethodTable:
+    # k9d-witness: `r` is this template's parameter, not a binding: every call site binds it from pinFind, which replays the witness natively
     check r.status == sxSat
     check r.trusted
   else:

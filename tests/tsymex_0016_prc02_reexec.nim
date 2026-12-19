@@ -161,7 +161,7 @@ suite "PRC-02: proc values cross to the re-executed child":
     if hostAdmission().isSome:
       skipUnadmitted()
     else:
-      let r = symexFind(sutNimcall, tLabel("t"))
+      let r = pinFind(sutNimcall, tLabel("t"))
       checkpoint show(r.errors)
       check r.status == sxSat
       check r.soundness.replay == rsConfirmed
@@ -318,7 +318,7 @@ suite "W3-z R7: the replayed run's proc-value callee":
     if hostAdmission().isSome:
       skipUnadmitted()
     else:
-      let r = symexFind(sutOvf, tLabel("t"))
+      let r = pinFind(sutOvf, tLabel("t"))
       checkpoint show(r.errors)
       check r.status == sxSat
       check r.soundness.replay == rsConfirmed
@@ -523,7 +523,7 @@ suite "W3-z R12: a start-value closure R11 declined (re-exec)":
     # The lookup's hash arithmetic is unchecked, which keeps the claim's own
     # undefinedness open (not this slice's); the replay confirms the hit.
     mkStartTable()
-    let r = symexFind(sutStartTable, tLabel("t"))
+    let r = pinFind(sutStartTable, tLabel("t"))
     gStartTable = nil
     checkpoint show(r.errors)
     check r.status == sxSat

@@ -256,7 +256,14 @@ suite "symex iteSV mergedegrade -- svSeq genuine (non-placeholder) merge, walker
       check "seqmerge_sibling_second_hit" in symexCaptureEnd()
 
 suite "symex iteSV mergedegrade -- tyOf plain-field threading for merge-degraded variants, walker v115":
-  test "array[2, Variant] param symbolic-index merge, then a plain-field read -- classified decline, never the parser-blame raise":
+  test "array[2, Variant] param symbolic-index merge, then a plain-field read -- exact (INT-06d), never the parser-blame raise":
+    ## RFC-0016 INT-06d (walker 752, afdbf2cb): `iteSV` merges two variants of
+    ## one shape as the `ite` of the discriminator, every plain field and
+    ## every arm's fields, so the merged element's plain `label` is the
+    ## selected element's own. This was a classified `feUnsupportedOp`
+    ## decline ("iteSV ... variant"); the decline is closed, and the hit is
+    ## exact: the witness indexes a real element whose `label` is 99, the
+    ## verdict is trusted, and the native run reaches the label.
     type
       Mv2Kind = enum mv2A, mv2B
       Mv2Shape = object
@@ -269,16 +276,20 @@ suite "symex iteSV mergedegrade -- tyOf plain-field threading for merge-degraded
         let v = arr[i]
         if v.label == 99:
           symexTarget("item2_variant_plain_read_hit")
-    let r = symexFind(probeVariantMergeThenPlainRead, tLabel("item2_variant_plain_read_hit"))
-    check r.status == sxUnknown
+    let r = pinFind(probeVariantMergeThenPlainRead, tLabel("item2_variant_plain_read_hit"))
+    check r.status == sxSat
+    check r.trusted
     for e in r.errors:
       check "A-normalised" notin e.msg
       check e.kind != weInternalWalkerFault
-    var sawClassified = false
-    for e in r.errors:
-      if e.kind == feUnsupportedOp and "iteSV" in e.msg and "variant" in e.msg:
-        sawClassified = true
-    check sawClassified
+      check not (e.kind == feUnsupportedOp and "iteSV" in e.msg)
+    if r.status == sxSat:
+      check r.witness[1] in 0 .. 1
+      if r.witness[1] in 0 .. 1:
+        check r.witness[0][r.witness[1]].label == 99
+      symexCaptureBegin()
+      probeVariantMergeThenPlainRead(r.witness[0], r.witness[1])
+      check "item2_variant_plain_read_hit" in symexCaptureEnd()
 
 suite "symex iteSV mergedegrade -- walker version pin":
   test "walker version floor >= 115 (item 1 re-opened + item 2: iteSV/tyOf merge-degrade fixes)":

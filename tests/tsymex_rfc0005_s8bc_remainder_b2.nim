@@ -14,6 +14,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -94,7 +95,7 @@ suite "S8bc (5): newSeq":
 
 
   test "newSeq[T](n) is n zero elements":
-    let r = symexFind(nsLen, tLabel("ns_len"))
+    let r = pinFind(nsLen, tLabel("ns_len"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -108,7 +109,7 @@ suite "S8bc (5): newSeq":
     check d2.status == sxUnsat
 
   test "a negative length raises RangeDefect":
-    let r = symexFind(nsRange, tLabel("ns_range"))
+    let r = pinFind(nsRange, tLabel("ns_range"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(nsRange(r.witness[0]), "ns_range")
@@ -127,7 +128,7 @@ suite "S8bc (5): newSeq":
   test "a length above the bound declines, scoped":
     # The label before the call is found; the one past the 2^20 bound is
     # an honest sxUnknown, never a false sxUnsat.
-    let r = symexFind(nsHuge, tLabel("ns_small"))
+    let r = pinFind(nsHuge, tLabel("ns_small"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let h = symexFind(nsHuge, tLabel("ns_huge"))
@@ -136,7 +137,7 @@ suite "S8bc (5): newSeq":
     check h.errors.hasKind(feUnsupportedOp)
 
   test "newSeq(s, n) on a seq[string]":
-    let r = symexFind(nsVar, tLabel("ns_var"))
+    let r = pinFind(nsVar, tLabel("ns_var"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -147,7 +148,7 @@ suite "S8bc (5): newSeq":
     check d.status == sxUnsat
 
   test "newSeq[int8]() and a write into newSeq[int8](3)":
-    let r = symexFind(nsWrite, tLabel("ns_write"))
+    let r = pinFind(nsWrite, tLabel("ns_write"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

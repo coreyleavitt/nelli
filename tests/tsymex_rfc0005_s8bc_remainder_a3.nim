@@ -14,6 +14,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -95,7 +96,7 @@ proc brUser(d: BDBox) =
 
 suite "S8bc (2): a non-operator {.borrow.} routine":
   test "len of a distinct seq":
-    let r = symexFind(brLen, tLabel("br_len"))
+    let r = pinFind(brLen, tLabel("br_len"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(brLen(r.witness[0]), "br_len")
@@ -104,7 +105,7 @@ suite "S8bc (2): a non-operator {.borrow.} routine":
     check d.status == sxUnsat
 
   test "abs of a distinct int, rewrapped":
-    let r = symexFind(brAbs, tLabel("br_abs"))
+    let r = pinFind(brAbs, tLabel("br_abs"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(brAbs(r.witness[0]), "br_abs")
@@ -113,19 +114,19 @@ suite "S8bc (2): a non-operator {.borrow.} routine":
     check d.status == sxUnsat
 
   test "$ of a distinct int":
-    let r = symexFind(brStr, tLabel("br_str"))
+    let r = pinFind(brStr, tLabel("br_str"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(brStr(r.witness[0]), "br_str")
 
   test "len of a distinct string":
-    let r = symexFind(brStrLen, tLabel("br_strlen"))
+    let r = pinFind(brStrLen, tLabel("br_strlen"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(brStrLen(r.witness[0]), "br_strlen")
 
   test "a var-parameter borrow (inc)":
-    let r = symexFind(brInc, tLabel("br_inc"))
+    let r = pinFind(brInc, tLabel("br_inc"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check r.witness[0] == 5
@@ -134,7 +135,7 @@ suite "S8bc (2): a non-operator {.borrow.} routine":
     check d.status == sxUnsat
 
   test "a var-parameter borrow on a distinct seq (add)":
-    let r = symexFind(brAdd, tLabel("br_add"))
+    let r = pinFind(brAdd, tLabel("br_add"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check r.witness[0] == 9
@@ -143,7 +144,7 @@ suite "S8bc (2): a non-operator {.borrow.} routine":
     check d.status == sxUnsat
 
   test "a borrow of a user routine":
-    let r = symexFind(brUser, tLabel("br_user"))
+    let r = pinFind(brUser, tLabel("br_user"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(brUser, tLabel("br_user_dead"))

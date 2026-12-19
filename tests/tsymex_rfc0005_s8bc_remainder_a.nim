@@ -14,6 +14,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -94,14 +95,14 @@ suite "S8bc (1): getOrDefault":
     check not r.errors.hasKind(weInternalWalkerFault)
 
   test "a present key's value":
-    let r = symexFind(godPresent, tLabel("god_present"))
+    let r = pinFind(godPresent, tLabel("god_present"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
     if r.status == sxSat: replays(godPresent(r.witness[0]), "god_present")
 
   test "an absent key is default(V)":
-    let r = symexFind(godAbsent, tLabel("god_absent"))
+    let r = pinFind(godAbsent, tLabel("god_absent"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(godAbsent(r.witness[0]), "god_absent")
@@ -110,7 +111,7 @@ suite "S8bc (1): getOrDefault":
     check d.status == sxUnsat
 
   test "under `and`":
-    let r = symexFind(godAnd, tLabel("god_and"))
+    let r = pinFind(godAnd, tLabel("god_and"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(weInternalWalkerFault)
@@ -118,7 +119,7 @@ suite "S8bc (1): getOrDefault":
       replays(godAnd(r.witness[0], r.witness[1]), "god_and")
 
   test "an explicit default":
-    let r = symexFind(godDef, tLabel("god_def"))
+    let r = pinFind(godDef, tLabel("god_def"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(godDef(r.witness[0]), "god_def")
@@ -132,7 +133,7 @@ suite "S8bc (1): getOrDefault":
       check d.status == sxUnsat
 
   test "a local table":
-    let r = symexFind(godLocal, tLabel("god_local"))
+    let r = pinFind(godLocal, tLabel("god_local"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -142,20 +143,20 @@ suite "S8bc (1): getOrDefault":
     check d.status == sxUnsat
 
   test "a seq value: absent is the empty seq":
-    let r = symexFind(godSeq, tLabel("god_seq"))
+    let r = pinFind(godSeq, tLabel("god_seq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(godSeq(r.witness[0]), "god_seq")
     let d = symexFind(godSeq, tLabel("god_seq_dead"))
     checkpoint $d.status & " " & show(d.errors)
     check d.status == sxUnsat
-    let p = symexFind(godSeq, tLabel("god_seq_present"))
+    let p = pinFind(godSeq, tLabel("god_seq_present"))
     checkpoint $p.status & " " & show(p.errors)
     check p.status == sxSat
     if p.status == sxSat: replays(godSeq(p.witness[0]), "god_seq_present")
 
   test "a NaN key is never found, so it is the default":
-    let r = symexFind(godNan, tLabel("god_nan"))
+    let r = pinFind(godNan, tLabel("god_nan"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     let d = symexFind(godNan, tLabel("god_nan_dead"))

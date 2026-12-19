@@ -14,6 +14,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -82,13 +83,13 @@ proc litConv(y: int) =
 
 suite "S8bc (8): a conversion of an inlined iterator's parameter":
   test "an explicit widening of a typed literal (not a walker fault)":
-    let r = symexFind(litConv, tLabel("lit_conv"))
+    let r = pinFind(litConv, tLabel("lit_conv"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
       check r.witness[0] in 2147483648 .. 2147483649
       check reproduces(litConv(r.witness[0]), "lit_conv")
-    let r2 = symexFind(litConv, tLabel("lit_conv2"))
+    let r2 = pinFind(litConv, tLabel("lit_conv2"))
     checkpoint $r2.status & " " & show(r2.errors)
     check r2.status == sxSat
     if r2.status == sxSat: check reproduces(litConv(r2.witness[0]), "lit_conv2")
@@ -97,7 +98,7 @@ suite "S8bc (8): a conversion of an inlined iterator's parameter":
     check d.status == sxUnsat
 
   test "int(n) of an int parameter":
-    let r = symexFind(icPlain, tLabel("ic_plain"))
+    let r = pinFind(icPlain, tLabel("ic_plain"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(icPlain(r.witness[0]), "ic_plain")
@@ -106,7 +107,7 @@ suite "S8bc (8): a conversion of an inlined iterator's parameter":
     check d.status == sxUnsat
 
   test "a widening conversion of an int8 parameter":
-    let r = symexFind(icWiden, tLabel("ic_widen"))
+    let r = pinFind(icWiden, tLabel("ic_widen"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(icWiden(r.witness[0]), "ic_widen")
@@ -115,7 +116,7 @@ suite "S8bc (8): a conversion of an inlined iterator's parameter":
     check d.status == sxUnsat
 
   test "a hidden conversion of an int32 parameter":
-    let r = symexFind(icHidden, tLabel("ic_hidden"))
+    let r = pinFind(icHidden, tLabel("ic_hidden"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(icHidden(r.witness[0]), "ic_hidden")
@@ -124,7 +125,7 @@ suite "S8bc (8): a conversion of an inlined iterator's parameter":
     check d.status == sxUnsat
 
   test "a narrowing conversion of an expression over the parameter":
-    let r = symexFind(icMasked, tLabel("ic_masked"))
+    let r = pinFind(icMasked, tLabel("ic_masked"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: check reproduces(icMasked(r.witness[0]), "ic_masked")
@@ -158,7 +159,7 @@ proc enSet(s: HashSet[Col]) =
 
 suite "S8bc (9): a seq[char] / seq[enum] witness replays at its own type":
   test "seq[char]":
-    let r = symexFind(chSeq, tLabel("ch_seq"))
+    let r = pinFind(chSeq, tLabel("ch_seq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -166,7 +167,7 @@ suite "S8bc (9): a seq[char] / seq[enum] witness replays at its own type":
       replays(chSeq(r.witness[0]), "ch_seq")
 
   test "seq[enum]":
-    let r = symexFind(enSeq, tLabel("en_seq"))
+    let r = pinFind(enSeq, tLabel("en_seq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:
@@ -174,25 +175,25 @@ suite "S8bc (9): a seq[char] / seq[enum] witness replays at its own type":
       replays(enSeq(r.witness[0]), "en_seq")
 
   test "array[2, enum]":
-    let r = symexFind(enArr, tLabel("en_arr"))
+    let r = pinFind(enArr, tLabel("en_arr"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(enArr(r.witness[0]), "en_arr")
 
   test "seq[char] and seq[enum] object fields":
-    let r = symexFind(chObj, tLabel("ch_obj"))
+    let r = pinFind(chObj, tLabel("ch_obj"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(chObj(r.witness[0]), "ch_obj")
 
   test "a seq[char] Table value":
-    let r = symexFind(chTabSeq, tLabel("ch_tabseq"))
+    let r = pinFind(chTabSeq, tLabel("ch_tabseq"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(chTabSeq(r.witness[0]), "ch_tabseq")
 
   test "HashSet[enum]":
-    let r = symexFind(enSet, tLabel("en_set"))
+    let r = pinFind(enSet, tLabel("en_set"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat: replays(enSet(r.witness[0]), "en_set")

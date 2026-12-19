@@ -13,6 +13,7 @@ import nelli
 import nelli/symex
 import nelli/smt/types
 import nelli/smt/canonicalize
+import ./s8cu_helpers
 
 proc show(errs: seq[SymexErrorInfo]): string =
   var parts: seq[string]
@@ -55,7 +56,7 @@ suite "S8bc (6): Table iteration":
     ## the product's overflow check splits on them (`mulOverflowSplit`), so
     ## the defaults find Nim's own witness (`a == 6`, replayed natively) on
     ## both pinned Z3s.
-    let r = symexFind(tiTuple, tLabel("ti_tuple"))
+    let r = pinFind(tiTuple, tLabel("ti_tuple"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     if r.status == sxSat:

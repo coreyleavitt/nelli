@@ -186,7 +186,7 @@ suite "S8cl (4): newString is fresh memory":
     clean(sutWrite, "nw_dead", sxUnsat)
 
   test "its length":
-    let r = symexFind(sutLength, tLabel("nl"))
+    let r = pinFind(sutLength, tLabel("nl"))
     checkpoint $r.status & " " & show(r.errors)
     check r.status == sxSat
     clean(sutLength, "nl_dead", sxUnsat)

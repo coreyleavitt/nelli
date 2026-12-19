@@ -8,6 +8,7 @@
 ## type a file.
 import std/[unittest, strutils, sets]
 import nelli/symex
+from ./s8cu_helpers import pinFind
 import nelli/smt/canonicalize
 import nelli/engine/markers
 

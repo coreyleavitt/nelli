@@ -10,6 +10,7 @@
 
 import std/[unittest, strutils, sets, tables]
 import nelli/symex
+from ./s8cu_helpers import pinFind
 import nelli/smt/canonicalize
 import nelli/engine/markers
 
@@ -25,7 +26,7 @@ proc hasKind(errs: seq[SymexErrorInfo], k: SymexErrorKind): bool =
 
 template reached(fn: typed, lbl: string; st: SymexSettings = SymexSettings()) =
   block:
-    let r = symexFind(fn, tLabel(lbl), st)
+    let r = pinFind(fn, tLabel(lbl), st)
     checkpoint lbl & " " & $r.status & " " & show(r.errors)
     check r.status == sxSat
     check not r.errors.hasKind(feReplayRefuted)
